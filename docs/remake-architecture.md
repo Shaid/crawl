@@ -93,6 +93,26 @@ Not in the in-shell view yet: audio, touch controls (click on the picture only),
 - **Coverage honesty, again.** About a third of the rows are `stub` / `hyp` / `open` (new-game party, chest placement, loot-screen input, entity kinds 2, 8-13, 21-25, level-up timing, turn tick): the engine says so in `coverage()` and the plan.
 - **`viewFactory` worked first time** for a title whose walker renderer already existed: `createWalkerSurface` with a pose reader and a loader (a copy of the walker page's `loadWizardry6` without its DOM; `walker.ts` itself untouched).
 
+## Input and UI styles across the titles (survey 2026-11-29)
+
+Evidence is from the repo's own docs; what a title does that we have not decoded is marked open. The `Engine` contract does not change: it takes `Cmd`s, and UI stays outside it.
+
+| Title | Style | Evidence |
+|---|---|---|
+| Black Crypt | Mouse first. Two kinds of click: **view hotspots** written per frame by the draw handlers (codes `0x64` door switch, `0x69` alcove, `0x6A`/`0x6F` plaque, `0x6B` door lock, `0x6D` switch, `0x6E` fountain; `walker-plan.md`) and **2D panel regions** (spell-book memorise `+0xF548`, party-member target, cursor item) routed by the input dispatcher `+0xD6D8` (event-code jump table `A4+0x1EB2`, clicked-region id `A4+0x1EB4`, screen mode `A4+0x174A`). | game-rules 14.x, 16.2 (region table: TODO `bc-input-dispatcher`) |
+| Ishar 1-3 | Mouse is a game entity (`SOURIS`); doors and levers open from an empty-hand click on the thing in the 3D view. | `docs/ishar/TODO.md` 2026-11-23/25 |
+| Eye of the Beholder, Dungeon Master | Map data carries per-wall click events. Screen UI not surveyed here. | `eotb-maze-spec.md`, `eotb2-formats-research.md` |
+| MM2 | Keyboard only: one key read per member turn through a subtract chain (A, B, C cast, D, E party order, F, P, Q/V view, R, S, U; ESC = member picker). Handler names per key are hyp. | game-rules 14.7 |
+| Wizardry 6 | Not documented in the repo (menus are marked UI, not harnessed). | game-rules 7-12 |
+
+**What this asks of the shell, without touching the engine contract**
+- A title supplies its own input mapping (a `ui.ts` beside `keys.ts`): raw key and pointer events (surface coordinates, button, modifiers) to `Cmd[]`. The shell forwards events and stays blind to the game.
+- Two hit-test sources: the **view** (`ViewSurface` gains an optional `pick(x, y)` returning a hotspot code, because BC's hotspots exist only as drawn) and **panel regions** (a static table per screen mode, decoded from the game's dispatcher, not invented).
+- Keys and mouse are both offered where the original had both; a keyboard-only title (MM2) needs nothing new.
+- Held or modal states (BC's "party held") are the engine's `view()` data; the mapping reads them, it does not reimplement them.
+
+Order of work: decode BC's dispatcher (region table, held whitelist), then pointer support for the BC view and panels in the shell, then check whether the same hook fits Ishar or EOB before generalising.
+
 ## Status
 
 Engines: Black Crypt (`docs/blackcrypt/remake-plan.md`), Might & Magic II (`docs/mm2/remake-plan.md`, turn based) and Wizardry 6 (`docs/wizardry6/remake-plan.md`, turn based). The contract is settled by those three (the third needed no edit) and stays open to change when a fourth title implements it; shared parity / diff-save helpers become worth extracting then.
