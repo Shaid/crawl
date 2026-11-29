@@ -94,6 +94,25 @@ describe('sound notes in the unified sim', () => {
     expect(boss(0x8e, 2)).toEqual([0]); expect(boss(0x8e, 3)).toEqual([]);
     expect(boss(0x90, 4)).toEqual([0]); expect(boss(0x90, 3)).toEqual([]);
   });
+  it('weapon box (+0x13768, harness gate): a bare-handed left click swings (sfx 9 in the melee), into a wall sfx 9 at the click, a right click with nothing to use is silent', () => {
+    const s = mkSim({ monsters: [], cfg: { sound } });
+    s.step1([{ kind: 'attack', char: 0 }]); expect(sfx(s.log as L[])).toEqual([9]);
+    const w = mkSim({ monsters: [], cfg: { sound } }); w.party(10, 11, 3);
+    w.step1([{ kind: 'attack', char: 0 }]); expect((w.log as L[]).filter(l => l.what === 'sfx').map(l => [l.id, l.site])).toEqual([[9, 0x13e84]]);
+    const r = mkSim({ monsters: [], cfg: { sound } });
+    r.step1([{ kind: 'attack', char: 0, hand: 1 }]); expect(sfx(r.log as L[])).toEqual([]);
+    const back = mkSim({ monsters: [], cfg: { sound } });   // the back row (formation position 2) with its front character alive: nothing
+    back.step1([{ kind: 'attack', char: back.a.w(0x1e74 + 4) }]); expect(sfx(back.log as L[])).toEqual([]);
+  });
+  it('monster disease / poison (bits 14 / 15, monsterSpecial): the attack sample when a target is picked, then the counter and the damage', () => {
+    const s = mkSim({ monsters: [], cfg: { sound }, hp: [30, 30, 30, 30] });
+    const P = s.addMonster(mon({ x: 12, y: 11, gfx: 0x80b3, hp: 40, maxHp: 40, awake: true }));
+    for (let k = 0; k < 4; k++) { s.a.setB(0x1758 + 0xa8 * k + 0x69, 0); s.a.setB(0x1758 + 0xa8 * k + 0x83, 0); }
+    (s as any).special(P, 15, { x: 12, y: 11 });
+    const m = (s.log as L[]).filter(l => l.what === 'msfx');
+    expect(m.map(l => l.kind)).toEqual([0]);
+    expect((s.log as L[]).some(l => l.what === 'poisoned')).toBe(true);
+  });
   it('without the tables the notes still name the sound (req null); asleep (A4+0x1746 = 2) the requests are empty', () => {
     const s = mkSim({ monsters: [] });
     s.party(10, 11, 3); s.step1([{ kind: 'move', dir: 'forward' }]);

@@ -17,7 +17,7 @@ import {
   castRay, castSpell, castFacing, castRefresh, healTarget, memoriseClick, rechargeTick, pickSquareTargets, A4Mem, RAY_SPELLS,
   monsterPossessStone, type RayDeath, type RayWorld, type RayObj, type SpellBook, type SpChar, type SpFull,
 } from './rules-spell';
-import { awardXp, hpAtLeastMorale, runBehaviour, vitalsTick, VM_CALLS, type AiScripts, type VmMonster, type VmCall } from './rules-monster';
+import { awardXp, hpAtLeastMorale, monsterSpecial, runBehaviour, vitalsTick, VM_CALLS, type AiScripts, type VmMonster, type VmCall } from './rules-monster';
 import { MoveWorld, activationScan as _unusedMoveScan, pursue, approach, wander, monsterAct as moveAct, pathfind, addToSquare, type ActEnv, type MoveCall } from './rules-move';
 import {
   OBJ, CELL, QN, allocObj, freeObj, unlinkObj, insertObj, adjustWeight, scheduleEvent, activationScan, swingCooldown, swingTail, hitReadyDelay, pickTargetsMem, castSpell9,
@@ -27,6 +27,7 @@ import { popDue, type DueEvent } from './rules-pop';
 import { monsterDeath, damageCharacter, enterParty, cancelEventsFor, triggerActions } from './rules-death';
 import { executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHooks } from './rules-action';
 import { useItem, lightEffect, type ItemCallee } from './rules-item';
+import { attackGate } from './rules-attack';
 import { equipEffect } from './rules-equip';
 import { reorder } from './rules-reorder';
 import { fountainClick, plaqueClick } from './rules-panel';
@@ -309,12 +310,21 @@ export class BcSim extends ObjectWorld {
   }
 
   // ------------------------------------------------------------------ player melee
-  private swing(k: number, hand = 0) {
+  private swing(k: number, button = 0) {
     const a = this.a, c = CH(k);
     if (a.sw(c + 0x4e) <= 0) return;
+    // the click +0x13768 up to its dispatch (rules-attack.ts attackGate, harness): the hand is the game's (busy byte +0x5F == 1 -> the item word +0x1C, else +0x1A), the
+    // command's `hand` is the mouse button (0 = left press, 1 = right press = use the item); kind 0, the back row with a live front character and a refused item do nothing
+    const pos = [0, 1, 2, 3].find(i => a.w(0x1e74 + 2 * i) === k) ?? 0;
+    const g = attackGate(a, pos, button === 1 ? 4 : 2);
+    for (const m of g.msgs) this.note('attack-refused', { ch: k, why: m === 1 ? 'no charges' : 'class' });
+    if (g.act === 'wall') { if (g.wallSound) this.sfx(9, 0x13e84); return; }   // +0x13E7A: kinds 0..2 swing into the wall (no blow)
+    if (g.act === 'none') return;
+    if (g.act !== 'melee') { this.note('attack-unported', { ch: k, act: g.act, kind: g.kind }); return; }   // zap (+0x12FEA), bow / throw, scroll menu: not in the sim
+    const hand = g.first;
     const mask = 2 - hand;
     if ((a.b(c + 0x5f) & mask) !== 0) return;                       // the hand is still busy (event 0x14 clears the bit)
-    // +0x1453C: the melee routine's first act is the swing sound (also a swing into a wall, +0x13E84); before the target search, so a miss into the air sounds too
+    // +0x1453C: the melee routine's first act is the swing sound; before the target search, so a miss into the air sounds too
     this.sfx(9, 0x1453c);
     const [dx, dy] = DIRS[a.w(0x1744)];
     const fx = a.w(0x1742) + dx, fy = a.w(0x1740) + dy;
@@ -356,12 +366,22 @@ export class BcSim extends ObjectWorld {
   }
   /** bits 12 / 13 of the monster's spell set: possession and flesh-to-stone (rules-spell.ts monsterPossessStone, harness 1,600 / 1,600), applied to the image */
   private special(P: number, bit: number, pos: { x: number; y: number }) {
-    if (bit !== 12 && bit !== 13) { this.note('special', { P, bit }); return; }   // bits 14 / 15 (disease, poison) arrive as damage calls from the act routine
+    if (bit < 12 || bit > 15) { this.note('special', { P, bit }); return; }
     const a = this.a, S = a.w(OBJ(P) + 0x10);
     const dx = a.w(0x1742) - pos.x, dy = a.w(0x1740) - pos.y;
     let dir = 4;
     if (dx > 0 && Math.abs(dx) > Math.abs(dy)) dir = 1; else if (dx < 0 && Math.abs(dx) > Math.abs(dy)) dir = 3; else if (dy > 0 && Math.abs(dy) > Math.abs(dx)) dir = 0; else if (dy < 0 && Math.abs(dy) > Math.abs(dx)) dir = 2;
     const chs = [0, 1, 2, 3];
+    if (bit === 14 || bit === 15) {
+      // disease / poison (rules-monster.ts monsterSpecial, harness 1,500 / 1,500): the same one-target pick, then the attack sample (+0x994C) when a target was found,
+      // the resistance and shield rolls, the protection byte (+0x88 disease, +0x8B poison) and DamageCharacter(target, rand16(10) + 1, kind 6 / 5, flag 1) after the counter (+0x97 / +0x9A) += 1
+      const out = monsterSpecial({ bit, dir, pos: a.b(OBJ(S) + 0xb), facing: a.w(0x1744), maxHp: s16(a.w(OBJ(S) + 8)), form: chs.map(i => a.w(0x1e74 + 2 * i)), hp: chs.map(k => a.sw(CH(k) + 0x4e)),
+        resist: chs.map(k => a.b(CH(k) + 0x69)), shield: chs.map(k => a.b(CH(k) + 0x83)), prot: chs.map(k => a.b(CH(k) + (bit === 14 ? 0x88 : 0x8b))), con: chs.map(k => a.b(CH(k) + 0x67)) }, this.t.statBonusT1, this.rng);
+      if (out.sched) this.msfx(P, pos.x, pos.y, 0, 0x994c);
+      for (let k = 0; k < 4; k++) { if (out.disease[k]) a.setB(CH(k) + 0x97, a.b(CH(k) + 0x97) + out.disease[k]); if (out.poison[k]) a.setB(CH(k) + 0x9a, a.b(CH(k) + 0x9a) + out.poison[k]); }
+      for (const [ch, dmg, kind] of out.dmg) { this.note(bit === 14 ? 'diseased' : 'poisoned', { P, ch }); this.damage(ch, dmg, kind, 1); }
+      return;
+    }
     const out = monsterPossessStone({
       bit, gfx: a.w(OBJ(P)), dir, pos: a.b(OBJ(S) + 0xb), facing: a.w(0x1744), maxHp: s16(a.w(OBJ(S) + 8)), form: chs.map(i => a.w(0x1e74 + 2 * i)), hp: chs.map(k => a.sw(CH(k) + 0x4e)),
       resist: chs.map(k => a.b(CH(k) + 0x69)), shield: chs.map(k => a.b(CH(k) + 0x83)), prot12: chs.map(k => a.b(CH(k) + 0x8f)), prot13: chs.map(k => a.b(CH(k) + 0x87)), carried: a.w(OBJ(P) + 0xa),
@@ -666,6 +686,11 @@ export class BcSim extends ObjectWorld {
   private invHooks(): InvHooks {
     return {
       ...this.itemHooks(),
+      ui: (off: number, args: number[]) => {
+        // region 0x10 (+0x16502, the tablet box; its body is UI and not ported): every path past the reader test ends in sfx 7 (+0x16A42, code): a class-0x30 cursor item whose byte +7 is the current character
+        if (off === 0x16502) { const cur = this.a.w(0x1a22); if (cur !== 0 && this.a.b(OBJ(cur) + 5) === 0x30 && this.a.b(OBJ(cur) + 7) === this.a.w(0x1a16)) this.sfx(7, 0x16a4c); }
+        else this.itemHooks().ui(off, args);
+      },
       useItem: (ch, item) => { this.useItem(ch, item, {}); },
       equipEffect: (ch, page, slot, flag) => {
         const ac = this.a.b(CH(ch) + 0x62);

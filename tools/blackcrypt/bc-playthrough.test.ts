@@ -13,7 +13,7 @@ export function playthrough(seed: string) {
   s.breakWall(14, 11, 1); s.breakWall(15, 11, 1);                       // the doorway: (14,11) -> door square (15,11) -> (16,11)
   s.party(11, 11, 1);
   startingParty(V.tables).forEach((c, k) => s.setChar(k, { ...c, hp: 60, maxHp: 60 }));
-  s.give(0, s.item(30, { gfx: 3, weight: 20 }), 0x1c);                 // the fighter's sword
+  s.give(0, s.item(30, { gfx: 3, weight: 20 }), 0x1c);                 // the fighter's sword, in the item word +0x1C: a left click on an idle fighter uses +0x1A first (rules-attack.ts), so the fight is bare-handed
   s.a.setB(CH(1) + 0x49, 41);                                           // cleric: REMOVE TRAP in slot 0
   s.a.setB(CH(2) + 0x49, 0);                                            // magic user: ray spell 0 in slot 0
   const door = s.structure(15, 11, { b5: 0x11, wE: 0 });
@@ -59,13 +59,14 @@ const UI_SOUND = new Set(['sfx', 'msfx']);   // the sound notes (rules-sound.ts)
 const compact = (s: BcSim) => s.log.filter(l => !UI_SOUND.has(l.what)).map(l => `${l.tick}:${l.what}${l.P ? '#' + l.P : ''}${l.ch !== undefined ? '/' + l.ch : ''}${l.hit !== undefined ? (l.hit ? '+' : '-') : ''}${l.dmg ? '=' + l.dmg : ''}`);
 const SEED = 'a27740bfd561';
 const GOLDEN: string[] = [
-  '0:step-party', '1:step-party', '2:step-party', '3:blocked', '4:door open', '5:step-party', '6:cast/1', '7:step#3', '7:step-party', '8:monster-dead#3', '8:ray/2',
-  '8:cast/2', '11:step#5', '16:step#5', '21:step#5', '22:swing#5/0-', '26:monster-hit#5/1=3', '26:damage/1=3', '27:swing#5/0-',
-  '32:swing#5/0-', '37:swing#5/0+=3', '42:swing#5/0-', '47:swing#5/0-', '52:swing#5/0-', '57:swing#5/0-', '62:swing#5/0-', '67:swing#5/0-',
-  '72:swing#5/0-', '77:swing#5/0-', '82:swing#5/0-', '87:swing#5/0-', '92:swing#5/0-', '97:swing#5/0-', '102:swing#5/0-', '107:swing#5/0-',
-  '112:swing#5/0-', '117:swing#5/0-', '122:swing#5/0-', '127:swing#5/0-', '132:swing#5/0-', '137:swing#5/0-', '141:monster-hit#5/0=3',
-  '141:damage/0=3', '142:swing#5/0-', '147:swing#5/0-', '152:swing#5/0-', '157:swing#5/0-', '162:swing#5/0-', '167:swing#5/0-', '172:swing#5/0-',
-  '177:swing#5/0+=8', '177:monster-dead#5', '179:step-party', '180:pickup/0', '181:pickup/0', '182:equip/0',
+  '0:step-party', '1:step-party', '2:step-party', '3:blocked', '4:door open', '5:step-party', '6:cast/1', '7:step#3', '7:step-party',
+  '8:monster-dead#3', '8:ray/2', '8:cast/2', '11:step#5', '16:step#5', '21:step#5', '22:swing#5/0-', '26:monster-hit#5/1=3', '26:damage/1=3',
+  '27:swing#5/0-', '32:swing#5/0-', '37:swing#5/0+=4', '42:swing#5/0-', '47:swing#5/0-', '52:swing#5/0-', '57:swing#5/0-', '62:swing#5/0-',
+  '67:swing#5/0-', '72:swing#5/0-', '77:swing#5/0-', '82:swing#5/0-', '87:swing#5/0-', '92:swing#5/0-', '97:swing#5/0-', '102:swing#5/0-',
+  '107:swing#5/0-', '112:swing#5/0-', '117:swing#5/0-', '122:swing#5/0-', '127:swing#5/0-', '132:swing#5/0-', '137:swing#5/0-',
+  '141:monster-hit#5/0=3', '141:damage/0=3', '142:swing#5/0-', '147:swing#5/0-', '152:swing#5/0-', '157:swing#5/0-', '162:swing#5/0-',
+  '167:swing#5/0-', '172:swing#5/0-', '177:swing#5/0+=4', '182:swing#5/0-', '187:swing#5/0-', '192:swing#5/0-', '197:swing#5/0+=4',
+  '197:monster-dead#5', '199:step-party', '200:pickup/0', '201:pickup/0', '202:equip/0',
 ];
 describe('reference playthrough (unified world): two rooms, a door, a trap, a ray, melee, loot', () => {
   it('asserts the whole timeline (a regression guard of this implementation: every rule inside is oracle-diffed)', () => {
