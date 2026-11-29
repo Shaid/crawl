@@ -43,3 +43,36 @@ describe('floor pick-up and drop through the engine', () => {
     expect(BcEngine.view(st).cursor).toBe(0);
   });
 });
+
+// ---- the inventory screen through the engine
+import { allocObj } from '../rules-spell9';
+function obj(st: BcState, f: { w0?: number; b4?: number; b5?: number; b6?: number; b7?: number; w8?: number; wA?: number; wC?: number; wE?: number; w10?: number }): number {
+  const a = st.sim.a, id = allocObj(a), o = OBJ(id);
+  a.setW(o, f.w0 ?? 0x12); a.setB(o + 4, f.b4 ?? 0xff); a.setB(o + 5, f.b5 ?? 0x15); a.setB(o + 6, f.b6 ?? 0); a.setB(o + 7, f.b7 ?? 0); a.setW(o + 8, f.w8 ?? 1); a.setW(o + 0xa, f.wA ?? 1);
+  a.setW(o + 0xc, f.wC ?? 0); a.setW(o + 0xe, f.wE ?? 0); a.setW(o + 0x10, f.w10 ?? 0); a.setW(o + 0x12, 0);
+  return id;
+}
+describe('inventory screen clicks through the engine', () => {
+  it('opens a container, puts the cursor item into a cell, takes it back, and a hand box takes a weapon', () => {
+    const st = room(() => {}); const a = st.sim.a;
+    const bag = obj(st, { b5: 0x13, w0: 0x13, b7: 0xfe, w10: 8, wE: 1000, w8: 5 });
+    const sword = obj(st, { b5: 0x15, w0: 0x20, b4: 0xff, w8: 40 });
+    a.setW(CH(0) + 0x3a, bag); a.setB(CH(0) + 0x44, 0xff);
+    play(st, { kind: 'inv', id: 0x14, cur: 0, char: 0 });                          // click the container box: it opens (+0x44 = 0)
+    expect(a.b(CH(0) + 0x44)).toBe(0);
+    a.setW(0x1a22, sword);                                                          // the cursor holds the sword
+    play(st, { kind: 'inv', id: 0x1e + 3, cur: 0, char: 0 });                       // cell 3
+    expect(BcEngine.view(st).cursor).toBe(0);
+    expect(a.w(OBJ(bag) + 0xc)).toBe(sword); expect(a.b(OBJ(sword) + 6)).toBe(3);
+    play(st, { kind: 'inv', id: 0x1e + 3, cur: 0, char: 0 });                       // take it back
+    expect(BcEngine.view(st).cursor).toBe(sword); expect(a.w(OBJ(bag) + 0xc)).toBe(0);
+    play(st, { kind: 'hand', char: 0, hand: 2, active: 0 });                        // the hand box (page 0 slot 2) takes it
+    expect(BcEngine.view(st).cursor).toBe(0); expect(a.w(CH(0) + 0x16 + 4)).toBe(sword);
+    expect(BcEngine.view(st).party[0].handGfx[1]).toBe(0x20);
+  });
+  it('null control: a cell click without an open container does nothing', () => {
+    const st = room(() => {}); const a = st.sim.a; const it_ = obj(st, {}); a.setW(0x1a22, it_);
+    play(st, { kind: 'inv', id: 0x1e, cur: 0, char: 0 });
+    expect(BcEngine.view(st).cursor).toBe(it_);
+  });
+});

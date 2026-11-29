@@ -91,7 +91,7 @@ export function itemWeight(a: A4Mem, id: number): [number, number] {
 export function adjustWeight(a: A4Mem, ch: number, add: number, rem: number): number {
   const wa = add ? s16(itemWeight(a, add)[0]) : 0, wr = rem ? s16(itemWeight(a, rem)[0]) : 0;
   const nw = (getL(a, CH(ch) + 0xa4) | 0) + wa - wr;
-  if (nw > s16(s8(a.b(CH(ch) + 0x6e))) * 1000) return 0;
+  if (nw > s16((s8(a.b(CH(ch) + 0x6e)) * 1000) & 0xffff)) return 0;   // muls.w #1000 then ext.l keeps only the LOW WORD of the product (max >= 33 wraps; found by the inventory harness, game-rules 18.2)
   setL(a, CH(ch) + 0xa4, nw >>> 0);
   if (nw < 0) setL(a, CH(ch) + 0xa4, 0);
   return 1;

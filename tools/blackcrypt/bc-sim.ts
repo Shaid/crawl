@@ -30,6 +30,7 @@ import { useItem, lightEffect, type ItemCallee } from './rules-item';
 import { ramBossItem } from './rules-boss';
 import { ObjectWorld } from './object-world';
 import { floorQuadrant, alcoveClick } from './rules-floor';
+import { inventoryClick, equipClick, type InvHooks } from './rules-inventory';
 
 void _unusedMoveScan;
 const CH = (k: number) => 0x1758 + 0xa8 * k;
@@ -84,6 +85,10 @@ export type Cmd =
   | { kind: 'memorise'; char: number; row: number }
   /** the four floor boxes of the viewport (+0x11ADA, q 0..3): pick up into / drop from the cursor (rules-floor.ts, harness); `char` becomes the active character first */
   | { kind: 'floor'; q: number; char?: number }
+  /** the inventory screen's region handler (+0xF0D6, screen mode 2): `id` = region id, `cur` = the character whose inventory is open (A4+0x1A16); rules-inventory.ts, harness */
+  | { kind: 'inv'; id: number; cur: number; char?: number }
+  /** a hand box of the adventure screen (+0xE56A with page 0, slot 2 / 3 = region ids 0x14.. in mode 1): swap with the cursor item */
+  | { kind: 'hand'; char: number; hand: 2 | 3; active?: number }
   /** the alcove box (+0x11BE6): take from / put into the alcove in front */
   | { kind: 'alcove'; char?: number }
   | { kind: 'pickup'; char: number; item: number }
@@ -536,6 +541,8 @@ export class BcSim extends ObjectWorld {
       case 'cast': this.castAny(c.char, c.slot, { pick: c.pick, map: c.map }); break;
       case 'memorise': this.memorise(c.char, c.row); break;
       case 'floor': { if (c.char !== undefined) a.setW(0x1a24, c.char); this.itemClick('floor', () => floorQuadrant(a, this.t.statBonusT1, c.q, this.itemHooks()), { q: c.q }); break; }
+      case 'inv': { if (c.char !== undefined) a.setW(0x1a24, c.char); a.setW(0x1a16, c.cur); this.invClick(() => inventoryClick(a, this.t.statBonusT1, c.id, this.invHooks()), 2, { id: c.id }); break; }
+      case 'hand': { if (c.active !== undefined) a.setW(0x1a24, c.active); this.invClick(() => { equipClick(a, this.t.statBonusT1, c.char, 0, c.hand, this.invHooks()); return true; }, 1, { char: c.char, hand: c.hand }); break; }
       case 'alcove': { if (c.char !== undefined) a.setW(0x1a24, c.char); this.itemClick('alcove', () => alcoveClick(a, this.t.statBonusT1, this.itemHooks()), {}); break; }
       case 'pickup': { const xy = this.itemSquare(c.item); if (xy && this.pickup(c.char, c.item, xy[0], xy[1])) this.stow(c.char, c.item); break; }
       case 'drop': { this.unstow(c.char, c.item); this.drop(c.char, c.item); break; }
@@ -546,6 +553,25 @@ export class BcSim extends ObjectWorld {
   }
   /** hooks of the item clicks (rules-floor.ts): TriggerActionsAt runs the action chains in-line, UI calls are not simulated */
   private itemHooks() { return { trigger: (x: number, y: number, t: number) => this.trigger(x, y, t) }; }
+  /** hooks of the inventory clicks (rules-inventory.ts): item use goes through the sim's own use path; equipment effects (+0x18088) and the spell-page learner (+0xF3A0) are open */
+  private invHooks(): InvHooks {
+    return {
+      ...this.itemHooks(),
+      useItem: (ch, item) => { this.useItem(ch, item, {}); },
+      equipEffect: (ch, page, slot, flag) => this.note('equip-effect-open', { ch, page, slot, flag }),
+      msg: off => this.note('message', { off }),
+      ui: off => { if (off === 0xf3a0) this.note('learn-page-open', {}); },
+    };
+  }
+  /** run one inventory click with the screen-mode word (A4+0x174A) set for the call and restored after */
+  private invClick(run: () => boolean, mode: number, extra: Record<string, unknown>) {
+    const a = this.a, was = a.w(0x174a), item0 = a.w(0x1a22);
+    a.setW(0x174a, mode);
+    run();
+    a.setW(0x174a, was);
+    const after = a.w(0x1a22);
+    this.note('inventory-click', { ...extra, cursor: after, was: item0 });
+  }
   /** run one item click and note what the cursor did (picked up / put down / refused) */
   private itemClick(what: string, run: () => void, extra: Record<string, unknown>) {
     const a = this.a, before = a.w(0x1a22), item = before;

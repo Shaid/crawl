@@ -8,7 +8,7 @@ src = (here / 'make_vectors_pass8.py').read_text().split("\nSTRUCT = {")[0]
 src = src.replace("rnd = random.Random(0x8A55508)", "rnd = random.Random(0xF1004E5)")
 exec(compile(src, 'pass8-prefix', 'exec'))
 N = int(sys.argv[4]) if len(sys.argv) > 4 else 300
-KEEP_ITEM = 'K 0x17EEA K 0x11992 K 0x2B4 H 0xCF34 0'
+KEEP_ITEM = 'K 0x17EEA K 0x11992 K 0x2B4 K 0x11502 K 0x4130 K 0x714 K 0x5EA H 0xCF34 0'
 LOGGED = {0xCF34}
 
 def chars_basic(w):

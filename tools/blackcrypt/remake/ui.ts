@@ -146,6 +146,8 @@ export class BcUi {
     const out: UiOut = { cmds: [], actions, notes: [] };
     // a spell-book row (mode 3, ids 0-3, +0xF548): the memorise click of the open page (the rule is the harness-verified `memorise`; the routing beyond +0xF548 is code-read)
     if (r.entered && st.mode === 3 && r.entered.label === 0xf548 && r.entered.id <= 3) out.cmds.push({ kind: 'memorise', char: st.cur, row: r.entered.id });
+    // the inventory screen's handler +0xF0D6 (also the container boxes' +0x12128 leaf): rules-inventory.ts, harness-verified against the real routine
+    else if (modeBefore === 2 && st.mode === 2 && (r.entered?.label === 0xf0d6 || r.calls.some(l => l.off === 0x12128))) out.cmds.push({ kind: 'inv', id: r.entered?.id ?? st.id, cur: st.cur, char: st.active });
     else if (r.entered) out.notes.push(`screen ${st.mode} region ${r.entered.id}: handler +0x${r.entered.label.toString(16)} not ported (bc-input-mode24-handlers)`);
     for (const a of actions) this.toCommands(a, v, out, modeBefore);
     if (st.exit !== 0) { out.notes.push('game menu (SAVE AND PLAY / SAVE AND QUIT / RESUME): use the shell\'s save slots'); st.exit = 0; }
@@ -180,7 +182,7 @@ export class BcUi {
       case 'searchAlcove': out.cmds.push({ kind: 'alcove', char }); break;
       case 'readPlaque': out.notes.push('plaque: +0x15D82 / +0x15F4C are not in the sim yet'); break;
       case 'fountainOrPanel': out.notes.push('fountain / panel: not in the sim yet'); break;
-      case 'handSlot': out.notes.push(`hand box ${a.hand} of ${a.char}: needs the cursor-item panel (bc-remake-ui-panel)`); break;
+      case 'handSlot': out.cmds.push({ kind: 'hand', char: a.char, hand: a.hand, active: st.active }); break;
       case 'charTab': st.sel = a.char; break;   // +0xFDD8 writes A4+0x1A14 = its argument (+0xFE4E) and redraws the right panel
       case 'statusIcon': break;
     }

@@ -305,7 +305,8 @@ export const BcEngine = {
       { area: 'dead tombstone, hand-box damage splat, polymorph face, gem slide, message log', grade: 'open', note: '+0x233CC / +0x233B6 / +0x60-0x61 not drawn (bc-remake-ui-panel)' },
       { area: 'inventory screen (mode 2): background, frames, crest, face / tab / page art, silhouettes, equipment pages, containers, cells, stipple, vitals bars', grade: 'code', note: 'panel-screens.ts from S_1 +0x14DAC / +0x23F5C / +0x15102 / +0x240F4 tables and the mode-2 region records' },
       { area: 'inventory: armour box position, tab-face stencil, per-type icon variants; spell book row text, ink and level column', grade: 'hyp', note: 'panel-screens.ts SCREEN_COVERAGE' },
-      { area: 'inventory / spell-book clicks beyond the screen switch', grade: 'stub', note: 'a spell-book row memorises (memoriseClick, harness); equipment, container, cell, page and page-turn clicks are routed only (bc-input-mode24-handlers)' },
+      { area: 'inventory screen clicks: equipment and hand boxes (page search, two-wide bracers), container boxes, the 16 cells, the mouth (food, drink), page flip, tabs', grade: 'harness', note: 'rules-inventory.ts against the real +0xF0D6 (game-rules 18.2; 4,000 vectors incl. null controls)' },
+      { area: 'equipment effects when an item is worn / removed (+0x18088), spell-page learning (+0xF3A0), spell-book page turning, plaque / face clicks', grade: 'open', note: 'the sim notes equip-effect-open / learn-page-open; a spell-book row memorises (memoriseClick, harness)' }
       { area: 'character creation', grade: 'code', note: 'names, stats (min..20, pool 25), portraits; templates game-rules 1.3; whether the screen demands a spent pool is hyp; no creation UI' },
     ];
   },
