@@ -6,6 +6,8 @@ Evidence grades: **harness** = diffed against the game's real 68k routine run in
 
 Companion data: `game-rules-spells.json` (60-spell table, machine readable), `game-rules-world.json` (field maps, vitals constants, item-effect tables). Exported by `buildAssets`: `public/assets/blackcrypt/amiga/data/rules-tables.json` (see §6).
 
+> **Sound (2026-11-29, §20):** the in-dungeon sound player (request routines, positional volume, monster tables, the vblank Paula driver) is harness-verified; the call sites are code-graded in §20.4; no music plays in the dungeon (§20.1).
+
 ## 2026-11-23 status summary (pass 2 in §8-§9, pass 3 in §10, pass 4 in §11, pass 5 in §12, pass 6 in §13, **pass 7 (final) in §14: §14.1 is the current status of every system, §14.7 the final not-verified list, §14.6 the build guide**; the first table below is the pass-2 state, kept for history)
 
 | Area | Done | Open |
@@ -1074,3 +1076,70 @@ The name-bar click (ids 0xA-0xD, 17.2) opens two pickers (`+0x10852`, mode 10: i
 
 ### 19.7 Still open after pass 12
 Mode 4 `+0xFC18` (the character chooser's id 0-3 bodies: `A4+0x1A16 = id`, `+0x154C2(0)` = the character sheet draw, UI only); the typed-answer plate `+0x15F4C` and the modals `+0x163D4`, `+0x164E4`; the mode-10 pickers as UI; the message banner's true on-screen placement (19.5).
+
+## 20. Pass 13 (2026-11-29): the in-dungeon sound player (`rules-sound.ts`, `oracle_sound.c`, `make_vectors_sound.py` -> `vectors_sound.json.gz`, 1,600 cases, 73 KB; `rules-sound.test.ts`)
+
+### 20.1 Which code plays sound in the dungeon, and music (**code**)
+Only S_1. `bcdfu`'s sound code belongs to the epilogue player; `bcdfq`'s OctaMED engine is the intro / title music. The dungeon boot `+0x1DEF8..+0x1DF6E` writes INTENA `$7FFF`, DMACON `$7FFF`, CIA-A ICR `$7F` then `$88` (keyboard only), takes the level-2 / level-3 vectors (`$68`, `$6C`) and enables VERTB only (`$C020`); DMACON `$83E0` enables bitplanes, copper, blitter and sprites but no audio channel. The only custom-chip audio writes in S_1 are the driver below (`lea $A0(a6)` at `+0x1EF00`). So **no music plays in the dungeon** (no CIA timer, no OS interrupt server, no other AUDx writer); every sound is a one-shot effect.
+
+### 20.2 The request routines (**harness**)
+* **`+0x26C64` request(id, volume, channel)**: state byte `+0x1EF80[ch] = 2`, volume word `+0x1EF94[ch]`, entry pointer `+0x1EF84[ch] = +0x26C9A + 6 id`. The 6-byte entry: word offset into the A5+0x28 sample buffer, word length in **words**, word Paula period.
+* **`+0x4AE` PlaySfx(id, positional, x, y)** (corrects the row in data-structure.md "Supporting routines", which reads `PlaySfx(id, x, y, flag)` with defaults "when x == 0": the second argument is the positional flag, the third and fourth are the column and row): returns at once when `A4+0x1746 == 2` (the whole party asleep, §B(b)). Positional 0: base 64, both sides 100. Otherwise the helper `+0x2FE(x, y, &left, &right, &base)`; then `right' = base * right / 100`, `left' = base * left / 100` (16-bit `mulu` / `divu`) and `request(id, right', 1)` when non-zero, `request(id, left', 0)` when non-zero. Channels: 1 is the right speaker, 0 the left (Paula hard stereo 0 / 3 left, 1 / 2 right).
+* **`+0x2FE` the positional helper**: the area nibble (bits 16-19 of the map cell long) of the party square and of (x, y) differ -> all 0 (silent: another part of the level). Same square -> 100 / 100 / 64. Else `dx = |x - px|`, `dy = |y - py|`, `max`, `min`; index `max (max + 1) / 2 + min - 1` into the 65-byte distance table at **S_2 A4-0x7C32** (64 61 58 56 52 ... a triangular table, 0 past index 0x40); then on facing 0 / 2: a source east of the party (x > px) scales the **left** side by `dy * 100 / (dx + dy)`, west scales the right; facing 2 swaps the sides; facing 1 / 3 the same with the y axis (y > py scales the right side by `dx * 100 / (dx + dy)`), facing 3 swaps.
+* **`+0x825C` MonsterSfx(object, x, y, kind)**: the same rest mute and the same helper (always positional), then **both** channels are requested even at volume 0 (a zero request silences that channel): channel 2 with the right side, channel 3 with the left. The key is the object's word 0 low byte; the key table `+0x26D44` (26 pairs key, index, zero-terminated) gives the index into **`+0x26E56` (kind 0: the attack / cry sample)** or **`+0x26DAE` (kind != 0: the movement sample)**; an unknown key or an entry with offset 0 requests nothing. Every key belongs to exactly one level and both of its samples lie inside that level's bank (checked for the 24 placed keys against S_1 `+0x22002` sizes and the bcdfs placements). Quirk: index 25 (key 0x0A) of the movement table reads 6 bytes of code (`+0x26E44`): an 8-byte request at period 18,663, reproduced by the port.
+* **The A5+0x28 buffer** (42,346 B allocated, data-structure.md `+0x1DA02` position 10): bcdfa's effect bank (28,846 B, bcdfa 0x6F4D..0xDFFB) at 0, the level loader `+0x21F88` reads the current level's bank (`sfx[level]` bytes, the tail of bcdfb..bcdfn) to **0x70AE**. So effect offsets are bank-relative and monster offsets are 0x70AE + offset into `audio/level<NN>-sfx.raw`. This closes level-sfx-banks.json's "boundary table not yet located": the per-sample boundaries are the two monster tables.
+
+| id | offset | bytes | period | Hz (PAL) | sample (bcspeed-sfx-NN) | DOS `clipper.clp` |
+|---|---|---|---|---|---|---|
+| 0 | 0 | 4456 | 1012 | 3505 | 0 | #181 |
+| 1 | 4456 | 2186 | 899 | 3945 | 1 | #182 |
+| 2 | 6642 | 9020 | 477 | 7436 | 2 | #183 |
+| 3 | 15662 | 2748 | 1272 | 2788 | 3 | #184 |
+| 4 | 18410 | 1750 | 474 | 7483 | 4 | #185 |
+| 5 | 20160 | 598 | 480 | 7389 | 5 | #186 |
+| 6 | 20758 | 878 | 294 | 12064 | 6 | #187 |
+| 7 | 21636 | 3974 | 452 | 7847 | 7 | #188 |
+| 8 | 25610 | 1040 | 573 | 6190 | 8 | #189 |
+| 9 | 26650 | 2196 | 428 | 8287 | 9 | #190 |
+| 10 | 4456 | 2186 | 1507 | 2354 | 1, lower | #191 |
+| 11 | 26650 | 2196 | 226 | 15694 | 9, higher | #192 |
+| 12 | 8180 | 7482 | 954 | 3718 | the middle of 2 | #193 |
+| 13 | 0 | 4456 | 356 | 9963 | 0, higher | #194 |
+
+The DOS port's "System Sounds" block (#181-#194, sizes in order) is this table entry for entry (ids 10-13 reuse 1, 9, part of 2, 0 at other periods), and its "Attack Sounds" / "Movement Sounds" blocks are the monster tables' two kinds: an independent check of the kind naming (**code**).
+
+### 20.3 The driver `+0x1EEF0` (**harness**)
+In the level-3 interrupt chain (`+0x1E94A`), once per vertical blank, channels 3..0: state < 0 idle; **2** -> DMACON = `1 << ch` (channel off); **1** -> AUDxLC = A5+0x28 + offset, AUDxLEN = words, AUDxVOL = the volume word, AUDxPER = period, DMACON = `$8000 | 1 << ch`; **0 (or >= 3)** -> AUDxLEN = 16, AUDxLC = A5+0x74 (the all-zero null-sprite buffer); then the state is decremented. So a request starts on the vblank after the one that saw it, plays once (Paula latches the next LC / LEN at once, so the silent 32-byte loop follows the sample) and a newer request on the same channel replaces the older one at once (voice stealing). Effects own channels 0 / 1, monsters 2 / 3. Vectors: 1,600 cases (`sfx` 642 incl. muted / other area / far / every facing, `msfx` 534 incl. unknown keys and kind 2, `req` 212, `steal` 212 with vblanks between two requests), every channel-table byte and every custom-chip write in order exact; null controls: a flat distance table (>100 differ), facing ignored (>50), the two monster tables swapped (>100).
+
+### 20.4 Who calls it (call-site census, 64 `+0x4AE` + 7 `+0x825C` + 4 direct `+0x26C64` calls; grade of the trigger)
+| Trigger | Call | Sound | Grade | Remake (`bc-sim` note) |
+|---|---|---|---|---|
+| monster movement step (approach `+0x940C`, wander `+0x9626` unless its argument byte, pursue `+0xA664`, the act routine's turn-and-step) | `+0x825C(P, new x, new y, 1)` after the mover | movement sample | **harness** (5,470 calls in the move vectors, `rules-move.ts` `msound`) | `msfx` kind 1 |
+| monster melee (target found) / bolt (bit != 0) | `+0x825C(P, x, y, 0)` before the blow | attack sample | **harness** (move vectors) | `msfx` kind 0 |
+| monster special bits 12-15 `+0x98A8` after the one-target pick != 4 | `+0x994C` | attack sample | code (pick harness) | bits 12 / 13 only |
+| door click `+0x1110A` | sfx 3, the slide, (open only) sfx 1; sfx 0 instead (and no slide) when A4+0x1E5C == 5 or A4+0x1E60 != 0; no slide sound on a dark party square (bit 29), sfx 1 still | 3 / 1 / 0 | code | `sfx` 3 before the state change, 1 with `after: 'slide'` |
+| door slide marker (close script, before step 20) | `+0x26406` / `+0x26418` direct | sample 2 at volume 64, channels 0 and 1, not muted while asleep | code (data-structure.md door animation) | the view plays it at the step (`DoorSlide.soundAt`) |
+| locked door | none (message only) | - | code | - |
+| switch / plate / trap square `TriggerActionsAt +0xCF34`: record found and not busy, unless type 0x1E with byte +7 == 1 | `+0xCFEC` | sfx 5 | code | `sfx` 5 |
+| executor second pass `+0xCEAC` (jump table `+0xCED8`): ops 3-8, 0xF-0x11, 0x18-0x1A, 0x20-0x23 | `+0xCECE`, positional at the action square | sfx 10 | code | `sfx` 10 |
+| trap fire / ice ops 0x1C / 0x1D (`+0xC236` / `+0xC288`) | at entry | sfx 10 | code | `sfx` 10 |
+| create-wall expiry (event 0x22, `+0x1D1E`) | positional at the square | sfx 10 | code | `sfx` 10 |
+| glyph `+0x4662` | at entry | sfx 10 | code | `sfx` 10 |
+| party bump: wall (`+0x17014`), enter verdicts 1 and 7 (`+0x16D6C`; 8 = monster is silent) | | sfx 8 | code | `sfx` 8 |
+| teleporter with a message (verdict 9, `+0x16ED6`) | | sfx 13 | code | `sfx` 13 |
+| pit fall (`+0x16E02` and the executor's pit `+0xC3FA` -> `+0x23B28`) | direct, when the fall scroll reaches 0 (step 9) | sample 8 at volume 64, channels 0 / 1 | code (step timing hyp: 1 vblank per step) | `sfx` direct, `delayMs` 180 |
+| player melee `+0x1451E` (first act, before the target search) and a swing into a wall (`+0x13E7A`, weapon kinds 0-2) | | sfx 9 | code (kind 0 without a wall swings silently: not modelled, hyp) | `sfx` 9 on every swing past the busy check |
+| DamageCharacter `+0x17686`: fatal at once (`+0x176EC`); survivable: event 0x0A at tick + 2 (`+0x17BE8`) whose consumer `+0x1338` plays it | | sfx 4 | code (the event is in the harnessed DamageCharacter port) | `sfx` 4 (deaths in world effects too) |
+| monster death `+0x7ED0` (script header not 0x15) | `+0x7FB0` | sfx 0 | code | `sfx` 0 |
+| monster opens a door `+0x9056` | positional at the door | sfx 0 | code | `sfx` 0 |
+| key on a lock `+0x16AA8` (cursor item of type 6) | before the lock lookup | sfx 6 | code | `sfx` 6 |
+| spell handlers: HEALING / CURE / RESTORE / SHIELD / STRENGTH / SUSTENANCE / RAISE DEAD / HASTE / REFRESH / the party shields | | sfx 7 | code (site); **hyp** (played when the cast is spent) | `SPELL_SFX` |
+| BINDING / DISPEL / REMOVE GLYPH / CREATE WALL / COMPASS / LIGHT / CREATE FOOD / WIZARD SIGHT / REMOVE TRAP / DETECT TRAP / READ RUNE / DISMISS / REVEAL TRUTH | | sfx 0 | code / hyp as above | `SPELL_SFX` |
+| CastSpellRay `+0x6D9A`: pre-effect 0x66 (QUAKE) | `+0x6DE8` + screen shake | sfx 12 | code | `sfx` 12 |
+| CastSpellRay, other rays (not the fire-ray fizzle on a bit-31 square outside level 3) | `+0x6E4E` | sfx 0 | code | `sfx` 0 |
+| spell-page learned `+0xF3A0`, item use `+0x12FEA` (`+0x13082`, `+0x131DC`), the mouth's item use `+0x16502` | | sfx 7 | code | learned page only (**open** for item use) |
+| key typed while the key gate is busy (`+0xD93E`, `+0xD9E0`) | | sfx 0 | harness (rules-input.ts logs it) | **open** (ui.ts drops it) |
+| plaque answer `+0x15F4C`, cursor drop `+0x13F10` (dead), the ram-boss stages `+0x78DA..+0x7C40`, item-only `+0x61B0` / `+0x62D0` | | 10 / 11 / 0 / 7 / 0 | code | **open** |
+
+### 20.5 What the remake gets
+`rules-sound.ts` (`SoundRules.playSfx` / `monsterSfx` / `request`, `PaulaDriver`), `bc-sim` notes `sfx` / `msfx` with the resolved requests (`cfg.sound` = rules-tables.json `sound`), `remake/sound.ts` turns them into shell voices (`tools/remake/audio.ts`). Not modelled: the one-frame gap between the DMA-off vblank and the start (the remake starts every voice one vblank after its tick), Paula's output filter.
