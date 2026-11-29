@@ -411,6 +411,9 @@ export class BcSim extends ObjectWorld {
     const x = a.w(0x1742), y = a.w(0x1740);
     if ((getL(a, CELL(x, y)) & (0x1000 << f)) !== 0) { this.sfx(8, 0x1701e); this.note('blocked', { why: 'wall' }); return; }
     const [dx, dy] = DIRS[f]; const nx = x + dx, ny = y + dy;
+    // remake guard, not the game's: the original has no edge test (the cell's own wall bits are the only check, and every reachable square is enclosed by walls); a party placed inside
+    // solid rock (cell bit 28, no wall bits) could otherwise walk off the 64 x 64 cell array into the memory around it
+    if (nx < 0 || ny < 0 || nx > 63 || ny > 63) { this.note('blocked', { why: 'edge', x: nx, y: ny }); return; }
     const r = enterParty(a, nx, ny, a.w(0x1744), true);
     // +0x16D48..+0x16D76: verdicts 1 / 7 / 8 bounce back, the bump sound for 1 and 7 (not for a monster, 8)
     if (r.code === 1 || r.code === 7) this.sfx(8, 0x16d76);
