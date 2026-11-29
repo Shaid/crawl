@@ -133,3 +133,25 @@ describe('spell-page learning through the engine (rules-learn.ts)', () => {
     expect(BcEngine.view(st).book!.pages[6].owned).toBe(true);
   });
 });
+
+describe('the mouth through the engine (eat and drink)', () => {
+  it('food raises the food word by twice its value and is eaten up; a healing draught heals through the harnessed item use and spends a charge', () => {
+    const st = room(() => {}); const a = st.sim.a;
+    a.setW(CH(0) + 0x52, 1000);
+    const bread = obj(st, { b5: 0x0e, w0: 0x20, wE: 300, w10: 2, w8: 1 });
+    a.setW(0x1a22, bread);
+    play(st, { kind: 'inv', id: 0x11, cur: 0, char: 0 });
+    expect(a.sw(CH(0) + 0x52)).toBe(1599); expect(a.w(OBJ(bread) + 0x10)).toBe(1); expect(BcEngine.view(st).cursor).toBe(bread);   // one portion left, still in the cursor
+    play(st, { kind: 'inv', id: 0x11, cur: 0, char: 0 });
+    expect(a.sw(CH(0) + 0x52)).toBe(2199); expect(BcEngine.view(st).cursor).toBe(0);                                                  // eaten up: the object is freed
+    a.setW(CH(0) + 0x52, 4901); const bread2 = obj(st, { b5: 0x0e, w0: 0x20, wE: 300, w10: 1, w8: 1 }); a.setW(0x1a22, bread2);
+    play(st, { kind: 'inv', id: 0x11, cur: 0, char: 0 });
+    expect(a.sw(CH(0) + 0x52)).toBe(4901); expect(BcEngine.view(st).cursor).toBe(bread2);                                             // too full: refused (null control)
+    a.setW(0x1a22, 0);
+    a.setW(CH(0) + 0x4e, 10); a.setW(CH(0) + 0x50, 60);
+    const draught = obj(st, { b5: 0x05, w0: 0x20, wE: 0x96, b7: 2, w8: 1 }); a.setW(0x1a22, draught);
+    const ev = play(st, { kind: 'inv', id: 0x11, cur: 0, char: 0, });
+    expect(a.sw(CH(0) + 0x4e)).toBeGreaterThan(10); expect(a.b(OBJ(draught) + 7)).toBe(1);
+    expect(BcEngine.view(st).cursor).toBe(draught); expect(ev.some(e => e.what === 'inventory-click')).toBe(true);
+  });
+});
