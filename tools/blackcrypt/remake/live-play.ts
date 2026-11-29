@@ -2,7 +2,8 @@
  * Glue between the engine and the walker view: `createBcLive` builds the `BlackCryptLive` plug (live entity source, monster and effect overlay, hotspot -> command)
  * that both the browser shell and the headless renderer attach with `BlackCryptView.setLive`. UI-free; the only inputs are the engine state getter and the loaded banks.
  */
-import type { PieceBankLookup, Pose, DrawItem, EntityRecord } from '@seer-project/dungeon';
+import { resolveFrameName, type PieceBankLookup, type Pose, type DrawItem, type EntityRecord } from '@seer-project/dungeon';
+import type { DrawnHotspot } from './ui';
 import type { BlackCryptLive } from '../../walker/games';
 import { BcEngine, type BcState, type BcCmd } from './engine';
 import { CELL } from '../rules-spell9';
@@ -13,7 +14,7 @@ export interface BcLiveOptions {
   banks: PieceBankLookup;
   groups: MonsterGroup[];
   getPose: () => Pose;
-  /** a click on a door / lever hotspot while live */
+  /** a click on a door / lever hotspot through the package's own pick (legacy path; the front ends now route clicks through ui.ts and leave this unset) */
   onCommand?: (c: BcCmd) => void;
   /** effect sprite frames (BCSPEED atlas names); defaults are a guess at "hit" and "cast" (hyp) */
   effectFrames?: { hit: string[]; cast: string[] };
@@ -25,6 +26,24 @@ export interface BcLive extends BlackCryptLive {
   /** advance the effect timers one tick */
   tick(): void;
   readonly effects: ReturnType<EffectTracker['tick']>;
+}
+
+/**
+ * The hotspots the view builder drew this frame (`DrawItem.hotspot`, the package's per-piece codes) with each piece's destination rectangle, resolved the way the
+ * package's own `pickHotspot` sizes it (srcW/srcH, else the bank frame). Input for `ui.ts` `frameHotspots`, which picks the game's three per-frame slots.
+ */
+export function drawnHotspots(items: readonly DrawItem[], banks: PieceBankLookup, tick: number): DrawnHotspot[] {
+  const out: DrawnHotspot[] = [];
+  for (const it of items) {
+    if (!it.hotspot) continue;
+    const bank = banks[it.bank]; if (!bank) continue;
+    let name: string;
+    try { name = resolveFrameName(it.frame, tick, it.cellX !== undefined && it.cellY !== undefined ? { x: it.cellX, y: it.cellY } : undefined); } catch { continue; }
+    if (!bank.hasFrame(name)) continue;
+    const f = bank.frame(name);
+    out.push({ code: it.hotspot.code, depth: it.depth, lateral: it.lateral, x: it.destX, y: it.destY, w: it.srcW ?? f.w, h: it.srcH ?? f.h });
+  }
+  return out;
 }
 
 export function createBcLive(o: BcLiveOptions): BcLive {

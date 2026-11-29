@@ -7,6 +7,7 @@
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { extractAiScripts, listScripts, aiOpName } from './rules-monster';
+import { readRegionLists } from './rules-input';
 
 const S1_BASE = 0x80058; // S_1 load address; absolute pointers in S_2 = S1_BASE + S_1 offset
 
@@ -127,6 +128,8 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
       next: spells.map(sp => sp.nextInPage), level: spells.map(sp => sp.spellLevel), rechargeBase: spells.map(sp => sp.recharge),
     },
     weaponBase: decodeWeaponSwitch(s1),
+    // pass 10: the input region lists (S_2 linked lists read by readRegionLists, game-rules 17.1-17.4); the remake's ui.ts hit-tests against them. Generated from the user's S_2, never committed.
+    inputRegions: readRegionLists(s2),
   };
 }
 

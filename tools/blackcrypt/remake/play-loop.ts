@@ -21,10 +21,17 @@ export type Region = keyof typeof TICK_MS;
 export type KeyBinding = GenericBinding<BcCmd>;
 
 const turn = (by: 1 | -1): BcCmd => ({ kind: 'turn', by });
+const step = (dir: 'forward' | 'right' | 'back' | 'left'): BcCmd => ({ kind: 'move', dir });
+/**
+ * Convenience keys (shell policy, they repeat when held) plus the game's own six bindings for the text-HUD fallback. With a graphical surface the game keys (cursor keys,
+ * Del, Help = Insert, Esc, F1-F4) are consumed first by `ui.ts`, which runs them through the game's dispatcher and key gate (no repeat), so the entries below only
+ * matter there for W A S D Q E O Space 1-4. The cursor keys follow the game's map (game-rules 17.6): left / right STRAFE, Del / Insert turn.
+ */
 export const DEFAULT_KEYMAP: Record<string, KeyBinding> = {
-  KeyW: { cmd: { kind: 'move', dir: 'forward' }, repeat: true }, ArrowUp: { cmd: { kind: 'move', dir: 'forward' }, repeat: true },
-  KeyS: { cmd: { kind: 'move', dir: 'back' }, repeat: true }, ArrowDown: { cmd: { kind: 'move', dir: 'back' }, repeat: true },
-  KeyQ: { cmd: turn(-1), repeat: true }, ArrowLeft: { cmd: turn(-1), repeat: true }, KeyE: { cmd: turn(1), repeat: true }, ArrowRight: { cmd: turn(1), repeat: true },
+  KeyW: { cmd: step('forward'), repeat: true }, ArrowUp: { cmd: step('forward'), repeat: true },
+  KeyS: { cmd: step('back'), repeat: true }, ArrowDown: { cmd: step('back'), repeat: true },
+  KeyA: { cmd: step('left'), repeat: true }, ArrowLeft: { cmd: step('left'), repeat: true }, KeyD: { cmd: step('right'), repeat: true }, ArrowRight: { cmd: step('right'), repeat: true },
+  KeyQ: { cmd: turn(-1), repeat: true }, Delete: { cmd: turn(-1), repeat: true }, KeyE: { cmd: turn(1), repeat: true }, Insert: { cmd: turn(1), repeat: true },
   KeyO: { cmd: { kind: 'openDoor' }, repeat: false },
   Space: { cmd: { kind: 'attack', char: 0 }, repeat: true }, Digit1: { cmd: { kind: 'attack', char: 0 }, repeat: true }, Digit2: { cmd: { kind: 'attack', char: 1 }, repeat: true },
   Digit3: { cmd: { kind: 'attack', char: 2 }, repeat: true }, Digit4: { cmd: { kind: 'attack', char: 3 }, repeat: true },

@@ -69,10 +69,13 @@ export interface CharSpec {
 }
 export type Cmd =
   | { kind: 'attack'; char: number; hand?: number }
-  | { kind: 'move'; dir: 'forward' | 'back' }
+  /** a step relative to the facing: MoveParty +0x16CC4(rel) steps in direction (facing + rel) & 3 (0 forward, 1 right, 2 back, 3 left): the move keys strafe, they do not turn (game-rules 17.6) */
+  | { kind: 'move'; dir: 'forward' | 'right' | 'back' | 'left' }
   | { kind: 'turn'; by: 1 | -1 }
   | { kind: 'openDoor'; char?: number }
   | { kind: 'trigger'; x: number; y: number; type: number }
+  /** the wall switch / button / lever hotspot 0x6D (+0xDC70): AdjustVitals(char, -2, -1, -1), then TriggerActionsAt(party x, party y, 0x1D) */
+  | { kind: 'pull'; char?: number }
   | { kind: 'useKey'; char?: number }
   | { kind: 'cursor'; char: number; item: number }
   | { kind: 'use'; char: number; item: number; pick?: number }
@@ -83,6 +86,8 @@ export type Cmd =
   | { kind: 'equip'; char: number; item: number; hand: number }
   | { kind: 'rest'; on: boolean }
   | { kind: 'wait' };
+
+const MOVE_REL = { forward: 0, right: 1, back: 2, left: 3 } as const;
 
 export interface BcConfig {
   tables: RuleTables; weaponBase: WeaponBase; scripts: AiScripts; seed: string;
@@ -329,9 +334,10 @@ export class BcSim extends ObjectWorld {
   }
 
   // ------------------------------------------------------------------ party movement
-  private move(back: boolean) {
+  /** MoveParty +0x16CC4 (code: its argument only enters as `dir = (facing + rel) & 3` at +0x16CCC..+0x16CD8; the wall bit, the step +0x2B4 and the enter test all use `dir`, the enter test is still handed the party's own facing word) */
+  private move(rel: number) {
     const a = this.a;
-    const f = back ? (a.w(0x1744) + 2) & 3 : a.w(0x1744);
+    const f = (a.w(0x1744) + rel) & 3;
     const x = a.w(0x1742), y = a.w(0x1740);
     if ((getL(a, CELL(x, y)) & (0x1000 << f)) !== 0) { this.note('blocked', { why: 'wall' }); return; }
     const [dx, dy] = DIRS[f]; const nx = x + dx, ny = y + dy;
@@ -514,10 +520,11 @@ export class BcSim extends ObjectWorld {
     const a = this.a;
     switch (c.kind) {
       case 'attack': this.swing(c.char, c.hand ?? 0); break;
-      case 'move': this.move(c.dir === 'back'); break;
+      case 'move': this.move(MOVE_REL[c.dir]); break;
       case 'turn': a.setW(0x1744, (a.w(0x1744) + 4 + c.by) & 3); for (let k = 0; k < 4; k++) adjustVitals(a, this.t.statBonusT1, k, 0xffff, 0xffff, 0xffff); break;
       case 'openDoor': { a.setW(0x1a24, c.char ?? a.w(0x1a24)); const [dx, dy] = DIRS[a.w(0x1744)]; const e0 = this.doorState(a.w(0x1742) + dx, a.w(0x1740) + dy); const dx2 = a.w(0x1742) + dx, dy2 = a.w(0x1740) + dy; this.effect(() => { const e1 = this.doorState(dx2, dy2); return e0 === 0 && e1 === 1 ? 'door open' : e0 === 1 && e1 === 0 ? 'door close' : e0 === 2 ? 'door locked' : 'door-click'; }, () => doorClick(a, this.rng, this.t.statBonusT1, this.execHooks()), { was: e0 }); break; }
       case 'trigger': this.trigger(c.x, c.y, c.type); break;
+      case 'pull': { const k = c.char ?? a.w(0x1a24); adjustVitals(a, this.t.statBonusT1, k, 0xfffe, 0xffff, 0xffff); this.note('pull', { ch: k }); this.trigger(a.w(0x1742), a.w(0x1740), 0x1d); break; }
       case 'use': this.useItem(c.char, c.item, { pick: c.pick }); break;
       case 'cursor': this.unstow(c.char, c.item); a.setW(0x1a22, c.item); this.note('cursor', { ch: c.char, item: c.item }); break;
       case 'useKey': { a.setW(0x1a24, c.char ?? a.w(0x1a24)); const held = a.w(0x1a22); this.effect('use-key', () => keyUse(a, this.rng, this.t.statBonusT1, this.execHooks()), () => ({ item: held, used: held !== 0 && a.w(0x1a22) === 0 })); break; }

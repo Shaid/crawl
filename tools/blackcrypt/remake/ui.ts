@@ -1,0 +1,178 @@
+/**
+ * Black Crypt input for the remake front ends (host shell surface and the walker-page hook): raw pointer and key events -> the game's own input model
+ * (`../rules-input.ts`, harness-verified: region lists, hit test, dispatcher, keyboard map, held-party whitelist; game-rules section 17) -> engine commands.
+ * Pure: no DOM, no fetch. The caller supplies the region lists (read from the user's S_2 by the asset pipeline: rules-tables.json `inputRegions`), the
+ * engine View (held counter, party HP, cursor item) and the hotspots the view builder actually drew this frame.
+ *
+ * What is the game's and what is ours:
+ *  - the region priority (first match in list order), the button masks, the dispatcher's routing and the held whitelist (mouse ids 8 / 9 / 0x5B, key Esc) are the game's;
+ *  - per-frame hotspots: the game's draw handlers write three slot records every frame (17.3). Here the slots are filled from the walker's drawn pieces (its rectangle,
+ *    clipped to the 208x140 viewport): door switch 0x64 / lock 0x6B at depth 1 in the centre column (the draw handler's own condition is lateral 0; the walker also draws the switch of a door one column left, which the game does not make clickable), alcove 0x69 and plaque 0x6A / 0x6F at depth 0 in the centre column (hyp: the draw
+ *    routine's d2 / d4 / d5 indices are not mapped onto the walker's depth / lateral). They sit before the floor quadrants in the list, so they win, as in the game;
+ *  - the key gate: key timer 1 runs 10 units after a step and further presses queue (ring of 10, 9 usable). The unit is not converted in the rules (`bc-input-timer`);
+ *    here 1 unit = tickMs / 10, so the gate is one step per 160 ms tick (hyp). A held key does not repeat (the CIA keyboard reports one press), so OS auto-repeat is dropped.
+ */
+import { applyHotspots, dispatch, pressEvent, pickRegion, listFor, keyEvent, actionsOf, newInputState, type RegionLists, type RegionRect, type Hotspot, type InputState, type UiAction, type InputEvent, type Leaf } from '../rules-input';
+import type { BcCmd, BcView } from './engine';
+
+/** The 3D viewport at the screen origin (the confirmed blit descriptors; walker `slots.json` `viewport`). */
+export const VIEWPORT = { w: 208, h: 140 } as const;
+
+/** One piece the view builder drew with a hotspot code, in screen pixels. */
+export interface DrawnHotspot { code: number; depth: number; lateral: number; x: number; y: number; w: number; h: number }
+
+const DOOR_CODES = new Set([0x64, 0x6b]);
+const WALL_CODES = new Set([0x69, 0x6a, 0x6f]);
+const NEAR_CODES = new Set([0x6d, 0x6e]);
+
+/** Which drawn pieces get one of the three per-frame slots (17.3; the selection by depth is hyp, see the module note). Door / lock take slot 0 as in the game. */
+export function frameHotspots(drawn: readonly DrawnHotspot[]): Hotspot[] {
+  const clip = (d: DrawnHotspot) => {
+    const x0 = Math.max(0, d.x), y0 = Math.max(0, d.y), x1 = Math.min(VIEWPORT.w, d.x + d.w), y1 = Math.min(VIEWPORT.h, d.y + d.h);
+    return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+  };
+  const want = (d: DrawnHotspot) => (DOOR_CODES.has(d.code) && d.depth === 1 && d.lateral === 0) || (WALL_CODES.has(d.code) && d.depth === 0 && d.lateral === 0) || (NEAR_CODES.has(d.code) && d.depth <= 1 && d.lateral === 0);
+  const picked = drawn.filter(want).sort((a, b) => a.depth - b.depth || Math.abs(a.lateral) - Math.abs(b.lateral));
+  const out: Hotspot[] = []; const free: (0 | 1 | 2)[] = [1, 2, 0];
+  const door = picked.find(d => DOOR_CODES.has(d.code));
+  if (door) { const r = clip(door); if (r) { out.push({ slot: 0, ...r, id: door.code }); free.splice(free.indexOf(0), 1); } }
+  for (const d of picked) {
+    if (DOOR_CODES.has(d.code) || !free.length) continue;
+    const r = clip(d); if (r) out.push({ slot: free.shift()!, ...r, id: d.code });
+  }
+  return out;
+}
+
+export interface UiOut {
+  /** engine commands to play on the next tick */
+  cmds: BcCmd[];
+  /** what the dispatcher asked for (the semantic layer of rules-input.ts) */
+  actions: UiAction[];
+  /** one-line notes for the status bar (actions with no rule in the sim, screen switches with no panel drawn, the game menu) */
+  notes: string[];
+  /** the library event the input became (absent for a timer-only advance) */
+  event?: InputEvent;
+}
+const empty = (): UiOut => ({ cmds: [], actions: [], notes: [] });
+
+/** the raw keys the game reads (17.6): the six configurable bindings (defaults cursor keys, Del, Help = Insert here), Esc, F1-F4. F5 (hyp overview) and F6-F10 stay the browser's. */
+export const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete', 'Insert', 'Escape', 'F1', 'F2', 'F3', 'F4']);
+const REL_DIR = ['forward', 'right', 'back', 'left'] as const;
+const SCREEN_MODE = { adventure: 1, inventory: 2, spellbook: 3 } as const;
+
+export interface BcUiOptions {
+  /** the region lists from the user's S_2 (rules-tables.json `inputRegions`); null = hotspots only, no panel regions (the asset pipeline has not run) */
+  lists: RegionLists | null;
+  /** the engine tick in ms (PAL 160): the key timer unit is tickMs / 10 (hyp) */
+  tickMs: number;
+  /** the six configured raw keycodes (configuration.dat +0x58..+0x5D); default = the shipped file */
+  keys?: number[];
+}
+
+export class BcUi {
+  readonly st: InputState;
+  private readonly lists: RegionLists | null;
+  private readonly unitMs: number;
+  /** software timers started by the dispatcher (leaf +0x1F462 d0 = timer, d1 = units): ms left */
+  private readonly timers = new Map<number, number>();
+  constructor(o: BcUiOptions) {
+    this.lists = o.lists; this.unitMs = o.tickMs / 10; this.st = newInputState();
+    if (o.keys) this.st.keys = [...o.keys];
+  }
+  get hasRegions() { return !!this.lists; }
+
+  /** copy what the dispatcher reads from the engine: the hold counter (17.5), the party's HP (dead characters are skipped), the cursor item */
+  sync(v: BcView) {
+    this.st.held = v.held; this.st.hp = v.party.map(p => p.hp); this.st.cursor = v.cursor;
+  }
+
+  /** the list a press is tested against now: the screen mode's static list with this frame's hotspot slots written in (17.3) */
+  regionsNow(drawn: readonly DrawnHotspot[]): RegionRect[] {
+    const hot = frameHotspots(drawn);
+    const list = this.lists ? listFor(this.lists, this.st.mode, this.st.options !== 0) : null;
+    if (list) return applyHotspots(list, hot);
+    // no lists: the three slots alone, left button (the slot records' own mask is in the data we do not have here)
+    return hot.map(h => ({ x: h.x, y: h.y, w: h.w, h: h.h, id: h.id, mask: 0x20, a4: 0, slot: h.slot }));
+  }
+  /** the region id at (x, y) for the left button, null = none (the surface's `pick`) */
+  pick(x: number, y: number, drawn: readonly DrawnHotspot[]): number | null { return pickRegion(this.regionsNow(drawn), x, y, 'left'); }
+
+  /** a button press at screen (x, y) */
+  pointer(x: number, y: number, button: 'left' | 'right', v: BcView, drawn: readonly DrawnHotspot[]): UiOut {
+    this.sync(v);
+    const rects = this.regionsNow(drawn);
+    const ev = pressEvent(rects, x, y, button);
+    return { ...this.run(ev, v, rects), event: ev };
+  }
+  /** a key press (DOM code); null = not a key the game reads. Auto-repeat presses are swallowed (the original sees one press per key down). */
+  key(code: string, v: BcView, repeat = false): UiOut | null {
+    if (!GAME_KEYS.has(code)) return null;
+    const ev = keyEvent(code); if (!ev) return null;
+    if (repeat) return empty();
+    this.sync(v);
+    return { ...this.run(ev, v), event: ev };
+  }
+  /** advance the software timers by dtMs; timer 1 expiring pops one queued key (event 0x800, 17.6) */
+  advance(dtMs: number, v: BcView): UiOut {
+    const out = empty();
+    for (const [id, left] of [...this.timers]) {
+      const now = left - dtMs;
+      if (now > 0) { this.timers.set(id, now); continue; }
+      this.timers.delete(id);
+      this.sync(v);
+      const r = this.run({ code: 0x800, id, x: 0, y: 0 }, v);
+      out.cmds.push(...r.cmds); out.actions.push(...r.actions); out.notes.push(...r.notes);
+    }
+    return out;
+  }
+  /** true while key timer 1 runs (the gate) */
+  get gated() { return this.timers.has(1); }
+  /** keys waiting in the type-ahead ring */
+  get queued() { return (this.st.head - this.st.tail + 10) % 10; }
+
+  private run(ev: InputEvent, v: BcView, rects?: RegionRect[]): UiOut {
+    const st = this.st;
+    st.poll = this.timers.has(1) ? 1 : 0;
+    const modeBefore = st.mode;
+    const r = dispatch(st, ev, rects ?? (this.lists ? listFor(this.lists, st.mode, st.options !== 0) ?? undefined : undefined));
+    this.startTimers(r.calls);
+    const actions = actionsOf(r.calls, st);
+    const out: UiOut = { cmds: [], actions, notes: [] };
+    if (r.entered) out.notes.push(`screen ${st.mode} region ${r.entered.id}: handler +0x${r.entered.label.toString(16)} not ported (bc-input-mode24-handlers)`);
+    for (const a of actions) this.toCommands(a, v, out, modeBefore);
+    if (st.exit !== 0) { out.notes.push('game menu (SAVE AND PLAY / SAVE AND QUIT / RESUME): use the shell\'s save slots'); st.exit = 0; }
+    return out;
+  }
+  private startTimers(calls: Leaf[]) {
+    for (const l of calls) if (l.off === 0x1f462 && l.d0 !== undefined) {
+      const units = l.d1 ?? 0;
+      if (units > 0) this.timers.set(l.d0, units * this.unitMs); else this.timers.delete(l.d0);
+    }
+  }
+  private toCommands(a: UiAction, v: BcView, out: UiOut, modeBefore: number) {
+    const st = this.st, char = st.active;
+    switch (a.kind) {
+      case 'step': out.cmds.push({ kind: 'move', dir: REL_DIR[a.rel] }); break;
+      case 'turn': out.cmds.push({ kind: 'turn', by: a.by }); break;
+      case 'openDoor': out.cmds.push({ kind: 'openDoor', char }); break;
+      case 'useKey': out.cmds.push({ kind: 'useKey', char }); break;
+      case 'trigger': out.cmds.push({ kind: 'pull', char }); break;
+      case 'attack': out.cmds.push({ kind: 'attack', char: st.order[a.char] ?? a.char, hand: a.hand }); break;
+      case 'cast': out.cmds.push({ kind: 'cast', char: a.char, slot: a.slot }); break;
+      case 'camp': out.cmds.push({ kind: 'rest', on: !v.resting }); break;
+      case 'selectActive': out.notes.push(`active character: ${v.party[a.char]?.name ?? a.char}`); break;
+      case 'screen': {
+        const m = SCREEN_MODE[a.screen]; if (m !== modeBefore) st.prev = modeBefore; st.mode = m;
+        out.notes.push(a.screen === 'adventure' ? 'adventure screen' : `${a.screen} of ${v.party[st.cur]?.name ?? st.cur} (panel not drawn yet: bc-remake-ui-panel; right-click empty space to go back)`);
+        break;
+      }
+      case 'options': out.notes.push(a.on ? 'options panel (rest / game menu) on' : 'arrow pad on'); break;
+      case 'floorItem': out.notes.push(`floor quadrant ${a.quadrant}: pick-up / drop +0x11ADA is not in the sim yet`); break;
+      case 'searchAlcove': out.notes.push('alcove: +0x11BE6 is not in the sim yet'); break;
+      case 'readPlaque': out.notes.push('plaque: +0x15D82 / +0x15F4C are not in the sim yet'); break;
+      case 'fountainOrPanel': out.notes.push('fountain / panel: not in the sim yet'); break;
+      case 'handSlot': out.notes.push(`hand box ${a.hand} of ${a.char}: needs the cursor-item panel (bc-remake-ui-panel)`); break;
+      case 'statusIcon': case 'charTab': break;
+    }
+  }
+}

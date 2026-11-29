@@ -5,7 +5,8 @@ import type { EngineEntry, ViewContext, ViewSurface } from './registry';
 import { detectAll, memorySource } from './detect';
 import { GameSession } from './session';
 import { SlotStore, memoryKV } from './slots';
-import { ViewHost } from './viewhost';
+import { ViewHost, toSurface, buttonName } from './viewhost';
+import type { SurfacePointer, SurfaceKey } from './registry';
 import { registry } from './engines';
 
 interface FState { x: number }
@@ -91,6 +92,43 @@ describe('view surface', () => {
     const bad2: EngineEntry = { ...base, hints: { ...base.hints, viewFactory: async () => ({ render() { throw new Error('boom'); }, dispose() { d++; } }) } };
     const b = await open(bad2); b.host.frame(0, 0); await flush(); b.host.frame(16, 0);
     expect(b.host.error).toBe('boom'); expect(d).toBe(1); expect(b.host.ready).toBe(false);
+  });
+  it('pointer and key events reach the surface untouched (title-blind); a consumed key is reported, pick asks the surface', async () => {
+    const got: { p: SurfacePointer[]; k: SurfaceKey[] } = { p: [], k: [] };
+    const entry: EngineEntry = { ...base, hints: { ...base.hints, viewFactory: async ctx => ({
+      render() {}, dispose() {},
+      pointer: e => { got.p.push(e); if (e.button === 'right') ctx.command('right'); },
+      key: e => { got.k.push(e); return e.code === 'ArrowLeft'; },
+      pick: (x, y) => (x < 10 && y < 10 ? 0x64 : null),
+    }) } };
+    const { s, host } = await open(entry);
+    const ptr: SurfacePointer = { type: 'down', x: 5, y: 7, button: 'right', shift: true, ctrl: false, alt: false, meta: false };
+    host.pointer(ptr); expect(got.p).toEqual([]);                          // no surface yet: dropped, not queued
+    host.frame(0, 0); await flush();
+    host.pointer(ptr); expect(got.p).toEqual([ptr]);
+    run(s, host, 100); expect((s.state as FState).x).toBe(6);              // the surface turned it into a command through the context
+    const k = (code: string): SurfaceKey => ({ type: 'down', code, repeat: false, shift: false, ctrl: false, alt: false, meta: false });
+    expect(host.key(k('ArrowLeft'))).toBe(true); expect(host.key(k('KeyD'))).toBe(false); expect(got.k.map(e => e.code)).toEqual(['ArrowLeft', 'KeyD']);
+    expect(host.pick(3, 3)).toBe(0x64); expect(host.pick(50, 50)).toBeNull();
+    host.dispose(); host.pointer(ptr); expect(got.p).toHaveLength(1); expect(host.key(k('ArrowLeft'))).toBe(false);
+  });
+  it('NULL CONTROL: a surface without pointer / key / pick hooks takes nothing and the shell keeps its key map', async () => {
+    const log: Log = { made: [] }; const { host } = await open(withFactory(log)); host.frame(0, 0); await flush();
+    host.pointer({ type: 'down', x: 1, y: 1, button: 'left', shift: false, ctrl: false, alt: false, meta: false });
+    expect(host.key({ type: 'down', code: 'KeyD', repeat: false, shift: false, ctrl: false, alt: false, meta: false })).toBe(false);
+    expect(host.pick(1, 1)).toBeNull(); expect(host.error).toBeNull();
+  });
+  it('a throwing pointer hook is reported, not fatal', async () => {
+    const entry: EngineEntry = { ...base, hints: { ...base.hints, viewFactory: async () => ({ render() {}, dispose() {}, pointer() { throw new Error('bad click'); } }) } };
+    const { host } = await open(entry); host.frame(0, 0); await flush();
+    host.pointer({ type: 'down', x: 1, y: 1, button: 'left', shift: false, ctrl: false, alt: false, meta: false });
+    expect(host.error).toBe('bad click'); expect(host.ready).toBe(true);
+  });
+  it('client pixels map to the 320x200 picture space whatever the CSS scale; DOM buttons get names', () => {
+    expect(toSurface({ left: 100, top: 50, width: 960, height: 600 }, 100, 50)).toEqual({ x: 0, y: 0 });
+    expect(toSurface({ left: 100, top: 50, width: 960, height: 600 }, 100 + 480, 50 + 300)).toEqual({ x: 160, y: 100 });
+    expect(toSurface({ left: 0, top: 0, width: 640, height: 400 }, 639, 399)).toEqual({ x: 319, y: 199 });
+    expect([0, 1, 2].map(buttonName)).toEqual(['left', 'middle', 'right']);
   });
   it('the shipped registry: Black Crypt and Might and Magic II opt in', () => {
     expect(typeof registry.get('blackcrypt')?.hints.viewFactory).toBe('function'); expect(typeof registry.get('mm2')?.hints.viewFactory).toBe('function');

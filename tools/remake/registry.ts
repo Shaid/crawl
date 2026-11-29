@@ -49,10 +49,26 @@ export interface ViewContext {
   setStatus(text: string): void;
 }
 
+/** Modifier keys held during an input event. */
+export interface InputMods { shift: boolean; ctrl: boolean; alt: boolean; meta: boolean }
+/**
+ * A raw pointer event the shell forwards to the surface, title-blind: `x`, `y` in the picture's own 320x200 space (the canvas backing store, so the game's screen pixels),
+ * may lie outside it on a drag; `button` as the DOM numbers it mapped to names. The shell never interprets it.
+ */
+export interface SurfacePointer extends InputMods { type: 'down' | 'up' | 'move'; x: number; y: number; button: 'left' | 'middle' | 'right' }
+/** A raw key event (DOM `KeyboardEvent.code`); `repeat` = an OS auto-repeat of a key already down. */
+export interface SurfaceKey extends InputMods { type: 'down' | 'up'; code: string; repeat: boolean }
+
 /** What a view factory returns. */
 export interface ViewSurface {
   /** once per animation frame. `view` = `engine.view(state)` now; `ticks` = engine ticks that ran since the last frame; `events` = their raw events (empty when none) */
   render(view: unknown, frame: { dtMs: number; ticks: number; events: readonly unknown[] }): void;
+  /** optional: a pointer event on the picture. The title maps it to commands (through `ViewContext.command`); absent = the shell ignores pointers */
+  pointer?(e: SurfacePointer): void;
+  /** optional: a key event while this surface is up. Return true when the title consumed it (the shell then skips its own key map for that event) */
+  key?(e: SurfaceKey): boolean;
+  /** optional: what is clickable at (x, y) in the frame last drawn (a title-defined hotspot, e.g. Black Crypt's region id), null = nothing; for debug overlays and tests */
+  pick?(x: number, y: number): unknown;
   /** called exactly once when the session ends (back to the launcher), or when a slot / new game replaces the state; remove listeners and DOM the factory added */
   dispose(): void;
 }

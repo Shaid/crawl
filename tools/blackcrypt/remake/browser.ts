@@ -7,13 +7,21 @@ import { BcEngine, describeEvent, type BcState } from './engine';
 import { fileSetFromMap } from '../../remake/engine';
 import { PlayLoop, DEFAULT_KEYMAP, type Region } from './play-loop';
 import { createBcLive, type BcLive } from './live-play';
-import { bcEngine } from './shell-entry';
+import { bcEngine, fetchRegionLists } from './shell-entry';
+import { BcUi, type UiOut } from './ui';
+import { drawnHotspots } from './live-play';
 import type { BlackCryptView } from '../../walker/games';
 
 interface PoseLike { level: number; x: number; y: number; facing: 0 | 1 | 2 | 3 }
 interface ViewLike { setPose(p: PoseLike): void; readonly pose: PoseLike }
-export interface PlayHost { getView(): ViewLike; loadMap(level: number, pose: PoseLike): Promise<void>; setStatus(t: string): void; assetBase: string }
-type LiveView = ViewLike & Pick<BlackCryptView, 'setLive' | 'refreshLive' | 'banks'>;
+export interface PlayHost {
+  getView(): ViewLike; loadMap(level: number, pose: PoseLike): Promise<void>; setStatus(t: string): void; assetBase: string;
+  /** the picture: pointer events on it go through the game's input model (ui.ts); absent = keys only */
+  canvas?: HTMLCanvasElement;
+  /** a mouse event -> surface (screen) pixels */
+  surfacePoint?(ev: MouseEvent): { x: number; y: number };
+}
+type LiveView = ViewLike & Pick<BlackCryptView, 'setLive' | 'refreshLive' | 'banks' | 'items' | 'currentTick'>;
 
 export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   const q = new URLSearchParams(window.location.search);
@@ -37,7 +45,21 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   // spell book keys (shell policy, not the game's UI): T selects the character, Z X C V memorise row 0-3 of the open page, G H J K L cast slot 0-4
   let sel = 0;
   const rows: Record<string, number> = { KeyZ: 0, KeyX: 1, KeyC: 2, KeyV: 3 }, slotKeys: Record<string, number> = { KeyG: 0, KeyH: 1, KeyJ: 2, KeyK: 3, KeyL: 4 };
+  // the game's input model (game-rules 17): region lists from the user's S_2 (via rules-tables.json), the per-frame hotspots of what the walker drew, the dispatcher
+  const ui = new BcUi({ lists: await fetchRegionLists(host.assetBase), tickMs: loop.tickMs });
+  if (!ui.hasRegions) host.setStatus('input: region tables not generated (npm run build-assets); only the view hotspots are clickable');
+  const apply = (o: UiOut | null) => { if (!o) return; for (const c of o.cmds) loop.command(c); if (o.notes.length) { logLines.push(...o.notes); host.setStatus(o.notes.join(' / ')); } };
+  const drawn = () => { const v = host.getView() as unknown as LiveView; return v.items && v.banks ? drawnHotspots(v.items, v.banks, v.currentTick) : []; };
+  if (host.canvas && host.surfacePoint) {
+    host.canvas.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0 && ev.button !== 2) return;
+      const p = host.surfacePoint!(ev); apply(ui.pointer(p.x, p.y, ev.button === 2 ? 'right' : 'left', BcEngine.view(st), drawn())); draw();
+    });
+    host.canvas.addEventListener('contextmenu', ev => ev.preventDefault());
+  }
   window.addEventListener('keydown', ev => {
+    const g = ui.key(ev.code, BcEngine.view(st), ev.repeat);
+    if (g) { apply(g); ev.preventDefault(); return; }
     if (ev.code === 'KeyT' && !ev.repeat) { sel = (sel + 1) & 3; draw(); ev.preventDefault(); }
     else if (rows[ev.code] !== undefined && !ev.repeat) { loop.command({ kind: 'memorise', char: sel, row: rows[ev.code] }); ev.preventDefault(); }
     else if (slotKeys[ev.code] !== undefined && !ev.repeat) { loop.command({ kind: 'cast', char: sel, slot: slotKeys[ev.code] }); ev.preventDefault(); }
@@ -53,7 +75,7 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
     const v = host.getView() as unknown as LiveView;
     if (v === attached || typeof v.setLive !== 'function' || !v.banks?.['monsters']) return;
     attached = v;
-    live = createBcLive({ state: () => st, banks: v.banks, groups, getPose: () => v.pose, onCommand: c => loop.command(c) });
+    live = createBcLive({ state: () => st, banks: v.banks, groups, getPose: () => v.pose });   // clicks go through ui.ts, not the package pick
     v.setLive(live);
   };
 
@@ -63,13 +85,14 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
     const pg = v.book?.pages[v.party[sel].page];
     const bookLine = pg ? `book p${pg.page}${pg.owned ? '' : ' (not owned)'}: ${pg.spells.map((s, r) => `${'ZXCV'[r]}=${s.id}(L${s.level}${s.timer ? ` ${s.timer}t` : ''})`).join(' ')}` : 'no spell book';
     const ahead = v.ahead.monsters.length ? `ahead: ${v.ahead.monsters.length} monster(s)` : '';
-    hud.textContent = `map ${v.map}  tick ${v.tick}  (${v.pose.x},${v.pose.y}) ${'NESW'[v.pose.facing]}  ${ahead}${v.gameOver ? '  GAME OVER' : ''}\n${prow.join('\n')}\n${bookLine}\n\n${logLines.slice(-14).join('\n')}\n\nW/S move, Q/E turn (hold to repeat), O open door, Space or 1-4 attack, click a door\nT select char, Z X C V memorise, G H J K L cast slot`;
+    hud.textContent = `map ${v.map}  tick ${v.tick}  (${v.pose.x},${v.pose.y}) ${'NESW'[v.pose.facing]}  ${ahead}${v.gameOver ? '  GAME OVER' : ''}\n${prow.join('\n')}\n${bookLine}\n\n${logLines.slice(-14).join('\n')}\n\ncursor keys move / strafe, Del / Insert turn, F1-F4 inventory, Esc menu (game keys, one step per press); W/S/A/D Q/E O Space 1-4 (hold to repeat)\nclick a door switch / lock, right-click empty = inventory / back; T select char, Z X C V memorise, G H J K L cast slot`;
   };
   draw();
   return {
     /** call once per animation frame; returns the pose to render when it changed */
     update(dtMs: number): PoseLike | null {
       attach();
+      apply(ui.advance(dtMs, BcEngine.view(st)));
       const before = BcEngine.view(st).map;
       const { ticks, events } = loop.update(dtMs);
       if (ticks === 0) return null;

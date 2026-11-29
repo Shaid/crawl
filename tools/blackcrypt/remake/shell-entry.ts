@@ -5,6 +5,7 @@
 import { BcEngine, describeEvent, type BcRulesData, type BcView, type BcEvent } from './engine';
 import { DEFAULT_KEYMAP } from './play-loop';
 import type { EngineEntry, AssetAccess } from '../../remake/registry';
+import type { RegionLists } from '../rules-input';
 
 const QUIET = new Set(['step-party', 'ramp']);
 
@@ -23,6 +24,11 @@ export async function bcEngine(assets: AssetAccess) {
   return BcEngine.withRules({ tables: V.tables, weaponBase: V.weaponBase, scripts: V.aiScripts, spells: rt?.spellBook });
 }
 
+/** the input region lists the asset pipeline exported from the user's S_2 (rules-tables.json `inputRegions`, game-rules 17); null when it has not run */
+export async function fetchRegionLists(assetBase: string): Promise<RegionLists | null> {
+  try { const r = await fetch(`${assetBase}/data/rules-tables.json`); if (!r.ok) return null; return ((await r.json()) as { inputRegions?: RegionLists }).inputRegions ?? null; } catch { return null; }
+}
+
 export const bcEntry: EngineEntry = {
   id: 'blackcrypt',
   title: 'Black Crypt (Amiga)',
@@ -32,7 +38,7 @@ export const bcEntry: EngineEntry = {
   bind: assets => bcEngine(assets),
   hints: {
     keymap: DEFAULT_KEYMAP,
-    help: 'W/S move, Q/E turn (hold to repeat), O open door (or click the door), Space or 1-4 attack. Spell keys are in the walker page only.',
+    help: 'Game keys (one step per press, the game\'s key gate): cursor keys move and strafe, Del / Insert (Help) turn, F1-F4 inventory, Esc game menu. Mouse: click a door switch, lock or lever in the view; right-click empty space = inventory / back. Convenience (hold to repeat): W/S/A/D move and strafe, Q/E turn, O open door, Space or 1-4 attack. Spell keys are in the walker page only.',
     describeEvent: (e: BcEvent) => (QUIET.has(e.what) ? null : `${e.tick} ${describeEvent(e)}`),
     hud: bcHud,
     regions: { PAL: 160, NTSC: 1000 / 6 },

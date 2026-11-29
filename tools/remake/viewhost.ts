@@ -4,7 +4,14 @@
  * load / import / new game, then build a fresh one) and the fallback (no factory, or a factory that throws = text HUD only, reason in `error`).
  */
 import type { GameSession } from './session';
-import type { ViewContext, ViewSurface } from './registry';
+import type { ViewContext, ViewSurface, SurfacePointer, SurfaceKey } from './registry';
+
+/** A client (CSS pixel) position on an element with bounding rect `r` -> the picture's backing-store space (`w` x `h`, 320x200 for the shell canvas). */
+export function toSurface(r: { left: number; top: number; width: number; height: number }, clientX: number, clientY: number, w = 320, h = 200): { x: number; y: number } {
+  return { x: Math.floor(((clientX - r.left) / (r.width || 1)) * w), y: Math.floor(((clientY - r.top) / (r.height || 1)) * h) };
+}
+/** DOM `MouseEvent.button` -> the shell's button names (0 left, 1 middle, 2 right; anything else counts as left) */
+export const buttonName = (b: number): SurfacePointer['button'] => (b === 2 ? 'right' : b === 1 ? 'middle' : 'left');
 
 export class ViewHost {
   /** why there is no picture (factory threw); null = fine or no factory */
@@ -43,6 +50,18 @@ export class ViewHost {
     try { this.surface.render(this.session.view(), { dtMs, ticks, events: ticks ? this.session.lastEvents : [] }); }
     catch (e) { this.error = (e as Error).message ?? String(e); this.teardown(); }
   }
+  /** forward a pointer event to the surface (ignored while there is none, or it takes no pointers); a throw is reported like a render throw but keeps the surface */
+  pointer(e: SurfacePointer) {
+    if (this.dead || !this.surface?.pointer) return;
+    try { this.surface.pointer(e); } catch (err) { this.error = (err as Error).message ?? String(err); }
+  }
+  /** forward a key event; true = the title consumed it and the shell must not also play it through its key map */
+  key(e: SurfaceKey): boolean {
+    if (this.dead || !this.surface?.key) return false;
+    try { return this.surface.key(e) === true; } catch (err) { this.error = (err as Error).message ?? String(err); return false; }
+  }
+  /** the surface's hotspot at (x, y), null when there is none or the surface does not say */
+  pick(x: number, y: number): unknown { return this.surface?.pick ? this.surface.pick(x, y) ?? null : null; }
   /** the session ended */
   dispose() { this.dead = true; this.teardown(); }
 }

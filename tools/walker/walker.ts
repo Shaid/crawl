@@ -577,7 +577,15 @@ async function main() {
   if (startGame === 'blackcrypt' && new URLSearchParams(window.location.search).get('play') === '1') {
     const { attachBlackCryptPlay } = await import('../blackcrypt/remake/browser.ts');
     play = await attachBlackCryptPlay(
-      { getView: () => view, loadMap: (level, pose) => loadGame('blackcrypt', level, pose), setStatus, assetBase: getAssetBasePath('blackcrypt', 'amiga') },
+      {
+        getView: () => view, loadMap: (level, pose) => loadGame('blackcrypt', level, pose), setStatus, assetBase: getAssetBasePath('blackcrypt', 'amiga'),
+        // the game's own mouse model (tools/blackcrypt/remake/ui.ts): pointer events in surface (screen) pixels
+        canvas,
+        surfacePoint: (ev: MouseEvent) => {
+          const r = canvas.getBoundingClientRect();
+          return { x: Math.floor((((ev.clientX - r.left) / r.width) * canvas.width) / presenter.scale), y: Math.floor((((ev.clientY - r.top) / r.height) * canvas.height) / presenter.scale) };
+        },
+      },
       startLevel,
     );
   }

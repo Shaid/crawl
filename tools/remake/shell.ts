@@ -6,7 +6,7 @@
 import { registry } from './engines';
 import { detectAll, type DataSource, type DetectionReport, type Found } from './detect';
 import { GameSession } from './session';
-import { ViewHost } from './viewhost';
+import { ViewHost, toSurface, buttonName } from './viewhost';
 import { SlotStore, SlotError, localKV, memoryKV, type KV } from './slots';
 import { loadSettings, saveSettings, type Settings } from './settings';
 import type { CoverageRow } from './engine';
@@ -120,8 +120,22 @@ function playView(s: GameSession, f: Found) {
         el('h3', { textContent: 'Coverage' }), coverageBar(rows), coverageTable(rows))));
   renderSlots();
 
-  const down = (ev: KeyboardEvent) => { if (!(ev.target instanceof HTMLInputElement) && s.loop.has(ev.code)) { s.loop.keyDown(ev.code); ev.preventDefault(); } };
-  const up = (ev: KeyboardEvent) => { if (s.loop.has(ev.code)) s.loop.keyUp(ev.code); };
+  // input: the surface (the title's own input mapping) sees every key and pointer event first; a key it does not consume falls to the entry's key map
+  const mods = (ev: KeyboardEvent | MouseEvent) => ({ shift: ev.shiftKey, ctrl: ev.ctrlKey, alt: ev.altKey, meta: ev.metaKey });
+  const typing = (ev: Event) => ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement || ev.target instanceof HTMLTextAreaElement;
+  const down = (ev: KeyboardEvent) => {
+    if (typing(ev)) return;
+    if (host.key({ type: 'down', code: ev.code, repeat: ev.repeat, ...mods(ev) })) { ev.preventDefault(); return; }
+    if (s.loop.has(ev.code)) { s.loop.keyDown(ev.code); ev.preventDefault(); }
+  };
+  const up = (ev: KeyboardEvent) => { if (host.key({ type: 'up', code: ev.code, repeat: false, ...mods(ev) })) return; if (s.loop.has(ev.code)) s.loop.keyUp(ev.code); };
+  const ptr = (type: 'down' | 'up' | 'move') => (ev: PointerEvent) => {
+    const p = toSurface(canvas.getBoundingClientRect(), ev.clientX, ev.clientY, canvas.width, canvas.height);
+    host.pointer({ type, x: p.x, y: p.y, button: buttonName(ev.button), ...mods(ev) });
+    if (type === 'down') ev.preventDefault();
+  };
+  canvas.addEventListener('pointerdown', ptr('down')); canvas.addEventListener('pointerup', ptr('up'));
+  canvas.addEventListener('contextmenu', ev => ev.preventDefault());   // right button is a game button (Black Crypt: inventory / back)
   const blur = () => s.loop.releaseAll();
   window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
   let last = performance.now();

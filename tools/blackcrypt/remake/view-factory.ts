@@ -1,29 +1,54 @@
 /**
  * Black Crypt's in-shell 3D view: the walker's `BlackCryptView` (loaded by `tools/walker/bc-loader.ts`, the same stack as the walker page's `?play=1`) with the engine's live
- * scene attached (`createBcLive`: monsters, doors, floor items, hit effects, door clicks -> `openDoor`), driven from `BcEngine.view()` every frame. Imported lazily by the
- * entry's `viewFactory`, so the shell's registry does not pull the walker in until a game starts.
+ * scene attached (`createBcLive`: monsters, doors, floor items, hit effects), driven from `BcEngine.view()` every frame, plus the game's own input model (`ui.ts`): the shell's
+ * raw pointer and key events go through the region lists, the per-frame hotspots of what was drawn and the dispatcher, and come out as engine commands. Imported lazily by
+ * the entry's `viewFactory`, so the shell's registry does not pull the walker in until a game starts.
  */
-import { BcEngine, type BcState, type BcView } from './engine';
-import { createBcLive, type BcLive } from './live-play';
+import { BcEngine, TICK_MS, type BcState, type BcView } from './engine';
+import { createBcLive, drawnHotspots, type BcLive } from './live-play';
+import { BcUi, GAME_KEYS, type UiOut } from './ui';
 import { loadBlackCryptView } from '../../walker/bc-loader';
 import { createWalkerSurface } from '../../remake/walker-surface';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import type { BlackCryptView } from '../../walker/games';
+import { fetchRegionLists } from './shell-entry';
 
 export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
-  const groups = ((await (await fetch(`${ctx.assetBase}/data/monster-names.json`)).json()) as { groups: Parameters<typeof createBcLive>[0]['groups'] }).groups;
+  const [groups, lists] = await Promise.all([
+    (async () => ((await (await fetch(`${ctx.assetBase}/data/monster-names.json`)).json()) as { groups: Parameters<typeof createBcLive>[0]['groups'] }).groups)(),
+    fetchRegionLists(ctx.assetBase),
+  ]);
   const poseOf = (v: BcView) => ({ level: v.map, x: v.pose.x, y: v.pose.y, facing: v.pose.facing as 0 | 1 | 2 | 3 });
-  let live: BcLive | null = null;
-  return createWalkerSurface(ctx, poseOf(BcEngine.view(ctx.state() as BcState)), {
+  let live: BcLive | null = null, gv: BlackCryptView | null = null;
+  const ui = new BcUi({ lists, tickMs: TICK_MS });
+  if (!lists) ctx.setStatus('input: region tables not generated (npm run build-assets); only the view hotspots are clickable');
+  const view = () => BcEngine.view(ctx.state() as BcState);
+  const drawn = () => (gv ? drawnHotspots(gv.items, gv.banks, gv.currentTick) : []);
+  const apply = (o: UiOut | null) => { if (!o) return; for (const c of o.cmds) ctx.command(c); if (o.notes.length) ctx.setStatus(o.notes.join(' / ')); };
+  const surf = await createWalkerSurface(ctx, poseOf(view()), {
     poseOf,
     load: (level, pose) => loadBlackCryptView(ctx.assetBase, level, pose, { play: true, onInteract: ctx.setStatus }),
-    attach(gv) {
-      const v = gv as BlackCryptView;
-      live = createBcLive({ state: () => ctx.state() as BcState, banks: v.banks, groups, getPose: () => v.pose, onCommand: c => ctx.command(c) });
+    attach(g) {
+      const v = g as BlackCryptView; gv = v;
+      // no onCommand: clicks are routed by ui.ts (the package's own pick still runs on the canvas click and is ignored)
+      live = createBcLive({ state: () => ctx.state() as BcState, banks: v.banks, groups, getPose: () => v.pose });
       v.setLive(live);
       return (_view, f) => {
         if (f.ticks) { live!.feed(f.events as Parameters<BcLive['feed']>[0]); for (let i = 0; i < f.ticks; i++) live!.tick(); v.refreshLive(); }
       };
     },
   });
+  return {
+    render(v, f) { apply(ui.advance(f.dtMs, v as BcView)); surf.render(v, f); },
+    pointer(e) {
+      if (e.type !== 'down' || e.button === 'middle') return;
+      apply(ui.pointer(e.x, e.y, e.button, view(), drawn()));
+    },
+    key(e) {
+      if (e.type === 'up') return GAME_KEYS.has(e.code);
+      const o = ui.key(e.code, view(), e.repeat); apply(o); return o !== null;
+    },
+    pick: (x, y) => ui.pick(x, y, drawn()),
+    dispose() { surf.dispose(); },
+  };
 }

@@ -110,6 +110,8 @@ export interface BcView {
   /** what is on the square ahead */
   ahead: { x: number; y: number; wall: boolean; monsters: { id: number; gfx: number; hp: number }[]; structures: { id: number; type: number; state: number }[]; items: { id: number; gfx: number }[] };
   light: number; resting: boolean; gameOver: boolean; cursor: number;
+  /** the party hold counter A4+0x1756 (> 0 = held: the sim drops commands; the input dispatcher's whitelist reads it, game-rules 17.5) */
+  held: number;
   /** the spell book: null when the engine was loaded without the book tables */
   book: { pages: { page: number; owned: boolean; spells: { id: number; level: number; timer: number }[] }[] } | null;
   /** the squares in sight, depth 0 (own square) to 3 and lateral -1 (left) .. 1 (right) of the facing, in the walker's `project()` convention, each with its live contents */
@@ -215,7 +217,7 @@ export const BcEngine = {
     }
     const bk = st.sim.book;
     const book = bk ? { pages: bk.pageHead.map((head, page) => { const spells: { id: number; level: number; timer: number }[] = []; for (let id = head, g = 0; id !== 0xff && g < 8; id = bk.next[id], g++) spells.push({ id, level: bk.level[id], timer: bk.timers[id] }); return { page, owned: !!bk.owned[page], spells }; }) } : null;
-    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), resting: a.w(0x1746) !== 0, gameOver: st.sim.gameOver, cursor: a.w(0x1a22), book, scene };
+    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), resting: a.w(0x1746) !== 0, gameOver: st.sim.gameOver, cursor: a.w(0x1a22), book, scene };
   },
 
   /**
@@ -268,8 +270,15 @@ export const BcEngine = {
       { area: 'doors, enter test, traps, plates, glyphs, pits, keys, item use, boss items', grade: 'harness', note: 'executor, glyph, pit, keys, shell are harnessed (pass 8)' },
       { area: 'vitals, hunger, weight, light counter', grade: 'harness' }, { area: 'map load from bcdfs', grade: 'code', note: 'records verbatim; runtime ids are sequential (hyp)' },
       { area: 'stairs / map change', grade: 'stub', note: 'characters, carried items, buffs and clock kept; +0x16C62 itself is open' },
-      { area: 'starting kit and party', grade: 'hyp', note: 'bcdfp 0x585C records, ids 1-20; start pose = first corridor square' }, { area: 'rest, LIGHT, held-party click whitelist', grade: 'code' },
+      { area: 'starting kit and party', grade: 'hyp', note: 'bcdfp 0x585C records, ids 1-20; start pose = first corridor square' }, { area: 'rest, LIGHT', grade: 'code' },
       { area: 'spell book memorise / recharge', grade: 'harness', note: 'memoriseClick / rechargeTick; needs rules.spells (BcEngine.withRules); initial owned pages 0 / 5 / 10 code, page items (learnPage) stub' },
+      { area: 'relative steps (strafe left / right)', grade: 'code', note: 'MoveParty +0x16CC4(rel): dir = (facing + rel) & 3, read from the disassembly; forward / back paths harness, the two side steps share them' },
+      { area: 'wall switch click (0x6D)', grade: 'code', note: 'AdjustVitals(active, -2, -1, -1) + TriggerActionsAt(party square, 0x1D), read at +0xDD1C..+0xDD48' },
+      { area: 'input: region lists, hit test, dispatcher, keyboard map, held-party whitelist (17.5)', grade: 'harness', note: 'rules-input.ts (game-rules 17); ui.ts maps it to commands' },
+      { area: 'input: per-frame view hotspots from the drawn pieces', grade: 'hyp', note: 'drawn rect of the walker piece, door / lock at depth 1, alcove / plaque at depth 0 lateral 0 (17.3 index mapping hyp)' },
+      { area: 'input: key gate timer unit', grade: 'hyp', note: '10 units of timer 1 = one 160 ms tick; type-ahead 9 (harness); no held-key repeat for the game keys' },
+      { area: 'floor quadrant pick-up / drop, alcove, plaque, fountain clicks', grade: 'open', note: 'routed (17.3) but +0x11ADA / +0x11BE6 / +0x15D82 / +0x15F4C / +0x27D28 are not in the sim' },
+      { area: 'inventory / spell-book screens, party panels', grade: 'stub', note: 'right-click and F1-F4 switch the input mode; the panels are not drawn (bc-remake-ui-panel)' },
       { area: 'character creation', grade: 'code', note: 'names, stats (min..20, pool 25), portraits; templates game-rules 1.3; whether the screen demands a spent pool is hyp; no creation UI' },
     ];
   },
