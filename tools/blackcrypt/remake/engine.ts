@@ -111,7 +111,10 @@ export interface BcView {
     /** the five memorised-spell bytes +0x49.. in line order, 0xFF = empty line (`spells` drops the empties) */ slots: number[];
     /** busy-hand bits +0x5F (bit 1 = hand box 0, bit 0 = hand box 1; the panel greys a busy hand) */ busy: number;
     /** item gfx number (record word 0, low byte) of `hands` / `pack`, 0 = empty: the panel's icon key */ handGfx: [number, number]; packGfx: number[];
-    /** status-icon mask +0xFD40: bit i (0-5) = byte +0x82 + i non-zero, bit 1 also for +0x69, bit 6 = +0x8F */ status: number }[];
+    /** status-icon mask +0xFD40: bit i (0-5) = byte +0x82 + i non-zero, bit 1 also for +0x69, bit 6 = +0x8F */ status: number;
+    /** inventory screen: the equipment page shown (+0x45, 0..2; `pack` is 3 pages of 6 words) and the open container (+0x44, 0xFF = none) */ invPage: number; openBox: number;
+    /** the five container words +0x3A.. (bag boxes 0-3 and the chest box) and their gfx */ boxes: number[]; boxGfx: number[];
+    /** the open container's capacity (record +0x10) and contents (chain +0x0C / +0x12, cell = byte +6), +0x11FDC */ boxCap: number; boxItems: { id: number; gfx: number; cell: number }[] }[];
   /** the compass word A4+0x1E28 (non-zero: the panel shows the facing letter instead of the skull, +0x148F6) */
   compass: boolean;
   /** what is on the square ahead */
@@ -205,13 +208,20 @@ export const BcEngine = {
       else ahead.items.push({ id, gfx: g });
     }
     const gfxOf = (id: number) => (id ? a.w(OBJ(id)) & 0xff : 0);
+    const boxOf = (box: number) => {
+      const boxItems: { id: number; gfx: number; cell: number }[] = [];
+      if (box) for (let id = a.w(OBJ(box) + 0xc), g = 0; id && g < 32; id = a.w(OBJ(id) + 0x12), g++) boxItems.push({ id, gfx: gfxOf(id), cell: a.b(OBJ(id) + 6) });
+      return { boxCap: box ? a.w(OBJ(box) + 0x10) : 0, boxItems };
+    };
     const party = [0, 1, 2, 3].map(k => {
       const o = CH(k);
       return { name: st.names[k], portrait: st.portraits[k], page: a.b(o + 0x47), cls: a.w(o), level: a.b(o + 0x5e), xp: ((a.w(o + 0xa0) << 16) | a.w(o + 0xa2)) >>> 0, hp: a.sw(o + 0x4e), maxHp: a.sw(o + 0x50), food: a.sw(o + 0x52), water: a.sw(o + 0x54), energy: a.sw(o + 0x56),
         alive: a.sw(o + 0x4e) > 0, spells: [0, 1, 2, 3, 4].map(i => a.b(o + 0x49 + i)).filter(v => v !== 0xff), hands: [a.w(o + 0x1c), a.w(o + 0x1a)] as [number, number], pack: Array.from({ length: 18 }, (_, i) => a.w(o + 0x16 + 2 * i)),
         ac: (a.b(o + 0x62) << 24) >> 24, slots: [0, 1, 2, 3, 4].map(i => a.b(o + 0x49 + i)), busy: a.b(o + 0x5f),
         handGfx: [gfxOf(a.w(o + 0x1c)), gfxOf(a.w(o + 0x1a))] as [number, number], packGfx: Array.from({ length: 18 }, (_, i) => gfxOf(a.w(o + 0x16 + 2 * i))),
-        status: [0, 1, 2, 3, 4, 5].reduce((m, i) => m | (a.b(o + 0x82 + i) ? 1 << i : 0), 0) | (a.b(o + 0x69) ? 2 : 0) | (a.b(o + 0x8f) ? 0x40 : 0) };
+        status: [0, 1, 2, 3, 4, 5].reduce((m, i) => m | (a.b(o + 0x82 + i) ? 1 << i : 0), 0) | (a.b(o + 0x69) ? 2 : 0) | (a.b(o + 0x8f) ? 0x40 : 0),
+        invPage: a.b(o + 0x45), openBox: a.b(o + 0x44), boxes: [0, 1, 2, 3, 4].map(i => a.w(o + 0x3a + 2 * i)), boxGfx: [0, 1, 2, 3, 4].map(i => gfxOf(a.w(o + 0x3a + 2 * i))),
+        ...boxOf(a.b(o + 0x44) < 5 ? a.w(o + 0x3a + 2 * a.b(o + 0x44)) : 0) };
     });
     const scene: BcSceneCell[] = [];
     const [rx, ry] = DIRS[(f + 1) & 3];
@@ -292,7 +302,9 @@ export const BcEngine = {
       { area: 'adventure-screen panel: art and positions', grade: 'code', note: 'panel.ts: S_1 draw tables / descriptors (scripts/extract_adventure_ui.py) and the S_2 region records the draw code reads; text offsets, HP bar, colours, mode-1 gradient read from the code' },
       { area: 'adventure-screen panel: portraits from bcdfo, skull without compass, static palette for non-strip sprites', grade: 'hyp' },
       { area: 'dead tombstone, hand-box damage splat, polymorph face, gem slide, message log', grade: 'open', note: '+0x233CC / +0x233B6 / +0x60-0x61 not drawn (bc-remake-ui-panel)' },
-      { area: 'inventory / spell-book screens', grade: 'stub', note: 'right-click and F1-F4 switch the input mode; the screens are not drawn yet (bc-remake-ui-panel)' },
+      { area: 'inventory screen (mode 2): background, frames, crest, face / tab / page art, silhouettes, equipment pages, containers, cells, stipple, vitals bars', grade: 'code', note: 'panel-screens.ts from S_1 +0x14DAC / +0x23F5C / +0x15102 / +0x240F4 tables and the mode-2 region records' },
+      { area: 'inventory: armour box position, tab-face stencil, per-type icon variants; spell book row text, ink and level column', grade: 'hyp', note: 'panel-screens.ts SCREEN_COVERAGE' },
+      { area: 'inventory / spell-book clicks beyond the screen switch', grade: 'stub', note: 'a spell-book row memorises (memoriseClick, harness); equipment, container, cell, page and page-turn clicks are routed only (bc-input-mode24-handlers)' },
       { area: 'character creation', grade: 'code', note: 'names, stats (min..20, pool 25), portraits; templates game-rules 1.3; whether the screen demands a spent pool is hyp; no creation UI' },
     ];
   },

@@ -68,7 +68,7 @@ How a title opts in: `viewFactory: async ctx => (await import('./view-factory'))
 
 **Panels around the 3D view (2026-11-29, Black Crypt).** A title draws its own screen furniture on the same canvas from its `render` hook, after the walker surface has drawn: no shell change and no contract change. Black Crypt's surface paints `panel.ts`'s draw operations (pure: View + its input state words -> sprites, text in palette colours, fills) with `panel-canvas.ts` (atlases, the game font tinted per colour, a per-row palette for the copper gradient) every frame; the walker only re-presents when its draw list changes, so the painter blacks out the panel area first. Layout data are generated from the user's files at asset time (art by blit descriptor, positions from the draw tables), never embedded; the input surface (`ui.ts`) and the painter share the same region lists, so what is clickable is what is drawn.
 
-Not in the in-shell view yet: audio, touch controls (pointer events are forwarded, but no on-screen pad), the BC message log and inventory / spell-book details (`bc-remake-ui-panel`), automap zoom, BC spell keys (walker page only), MM2 live scene (`mm2-remake-view`: static map, no monsters, doors not drawn open).
+Not in the in-shell view yet: audio, touch controls (pointer events are forwarded, but no on-screen pad), the BC message log and the inventory / spell-book click handlers (`bc-remake-ui-panel`, `bc-input-mode24-handlers`; the screens themselves are drawn), automap zoom, BC spell keys (walker page only), MM2 live scene (`mm2-remake-view`: static map, no monsters, doors not drawn open).
 
 ## What the second engine (Might & Magic II, 2026-11-27) taught the contract
 

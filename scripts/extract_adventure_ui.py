@@ -127,6 +127,48 @@ def render_rows(idx, mask, y0, base, grad):
     return out
 
 
+def fills(s1, p):
+    """a +0x21388 fill list: 10-byte records {x, y, w, h, colour}, ended by a negative word"""
+    out = []
+    while True:
+        x, y, w, h, c = struct.unpack_from('>5h', s1, p)
+        out.append({'x': x, 'y': y, 'w': w, 'h': h, 'colour': c})
+        p += 10
+        if struct.unpack_from('>h', s1, p)[0] < 0:
+            return out
+
+
+def draw_list(s1, p):
+    """a +0x23212 draw list: word offset from +0x1D9E6 to a descriptor, x, y; 0-terminated"""
+    out = []
+    while True:
+        w = struct.unpack_from('>H', s1, p)[0]
+        if not w:
+            return out
+        x, y = struct.unpack_from('>hh', s1, p + 2)
+        out.append({'frame': f'd{DESC_BASE + w:05X}', 'x': x, 'y': y})
+        p += 6
+
+
+def sil(s1, p):
+    """+0x2435C: (icon of item bank 0, x, y) triples, ended by a negative word"""
+    out = []
+    while struct.unpack_from('>h', s1, p)[0] >= 0:
+        out.append(list(struct.unpack_from('>3h', s1, p)))
+        p += 6
+    return out
+
+
+def clear_rect(s1, at_moveq, at_lea, at_size):
+    """+0x24ADE / +0x24B2E: a blitter fill of colour MOVEQ #c,D1 from plane offset LEA d(A1) with BLTSIZE MOVE.W #s,$58(A6)"""
+    c = moveq(s1, at_moveq, 1)
+    op(s1, at_lea, 0x43E9)
+    off = struct.unpack_from('>H', s1, at_lea + 2)[0]
+    op(s1, at_size, 0x3D7C)
+    size = struct.unpack_from('>H', s1, at_size + 2)[0]
+    return {'x': off % 40 * 8, 'y': off // 40, 'w': (size & 63) * 16, 'h': size >> 6, 'colour': c}
+
+
 def main():
     amiga = bclib.data_dir('blackcrypt', 'amiga')
     s1_path = bclib.cache_dir('blackcrypt') / 'bcdft_decompressed.bin'
@@ -167,6 +209,20 @@ def main():
     words[:16] = struct.unpack_from('>16H', s1, warm_at)
     book = bclib.spell_book_background(res)
     sprites.append(('spell_book', bclib.to_rgba(book, bclib.ehb_palette(words))))
+    # the inventory's three vitals bars (+0x24142): per row one byte per plane from an 8-byte pattern (+0x241A0 + 8 bar; empty +0x241B6)
+    def pattern(at):
+        return np.array([[sum(((s1[at + p] >> (7 - x)) & 1) << p for p in range(6)) for x in range(8)]], dtype=np.uint8)
+    bar_tab, bar_empty = 0x24150 + struct.unpack('b', s1[0x24151:0x24152])[0], lea_pc_an(s1, 0x2415E, 3)
+    op(s1, 0x2414E, 0x45FB)   # lea d8(pc,d0.w),a2
+    for b in range(3):
+        sprites.append((f'bar{b}', bclib.to_rgba(pattern(bar_tab + 8 * b), ehb)))
+    sprites.append(('barE', bclib.to_rgba(pattern(bar_empty), ehb)))
+    bar_off = imm_w(s1, 0x24146, 0x343C)
+    vitals = {'x': bar_off % 40 * 8, 'y': bar_off // 40, 'h': moveq(s1, 0x24152, 3) + 1, 'step': 8, 'frames': ['bar0', 'bar1', 'bar2'], 'empty': 'barE'}
+    # the inventory's big chest box: +0x23EFC copies 24 rows of 6 bytes from entry 5 +0x75E0 (open: +0x360 more) to screen offset $1B32
+    assert struct.unpack_from('>H', s1, 0x23F1A)[0] == 0x75E0 and struct.unpack_from('>H', s1, 0x23F22)[0] == 0x360
+    for n, off in ((0, 0x75E0), (1, 0x75E0 + 0x360)):
+        sprites.append((f'chest{n}', bclib.to_rgba(bclib.decode_planar(res[off:off + 6 * 24 * 6], 48, 24, 6), ehb)))
 
     # bottom strip: the descriptor list +0x2333A (word offset from +0x1D9E6, x, y; 0-terminated), walked by +0x23212
     assert lea_pc(s1, 0x23318) == 0x2333A
@@ -222,6 +278,28 @@ def main():
             'icons': [f'd{lea_pc(s1, 0x2461A) + 28 * i:05X}' for i in range(6)], 'bit6': f'd{lea_pc(s1, 0x2463A):05X}',
             'empty': [f'd{lea_pc_an(s1, 0x245EC, 3):05X}', f'd{lea_pc_an(s1, 0x245F6, 3):05X}'],
             'pos': [[list(struct.unpack_from('>hh', s1, lea_pc_an(s1, 0x24602, 2) + 24 * k + 4 * i)) for i in range(6)] for k in range(5)],
+        },
+        # screen mode 2 (+0x14DAC -> +0x23F5C): clears, frames and fills, crest / face / book, tab highlight, page crest, empty-slot silhouettes,
+        # the 16 pack cells and the stipple over the cells a container does not have
+        'inv': {
+            'clear': [clear_rect(s1, 0x24AE2, 0x24B12, 0x24B1A), clear_rect(s1, 0x24B32, 0x24B60, 0x24B68)],
+            'fills': fills(s1, lea_pc(s1, 0x23F6E)) + fills(s1, lea_pc(s1, 0x23F86)),
+            'frames': draw_list(s1, lea_pc(s1, 0x23F76)) + draw_list(s1, lea_pc(s1, 0x23F7E)),
+            'crest': {'base': f'd{lea_pc(s1, 0x241C4):05X}', 'x': imm_w(s1, 0x241CC, 0x303C), 'y': moveq(s1, 0x241D0, 1)},
+            'face': {'x': imm_w(s1, 0x241E6, 0x303C), 'y': moveq(s1, 0x241EA, 1)},
+            'book': f'd{lea_pc(s1, 0x241F0):05X}',
+            'tabFrames': draw_list(s1, lea_pc(s1, 0x24230)),
+            'tabMark': {'frame': f'd{lea_pc(s1, 0x24246):05X}', 'x': list(struct.unpack_from('>4h', s1, lea_pc_a1(s1, 0x2423A))), 'y': moveq(s1, 0x24244, 1)},
+            'page': f'd{lea_pc(s1, 0x24348):05X}',
+            'silhouettes': [sil(s1, lea_pc_an(s1, 0x24362, 2)), sil(s1, lea_pc_an(s1, 0x2436C, 2))],
+            'cells': draw_list(s1, lea_pc(s1, 0x24278)),
+            'ghost': [list(struct.unpack_from('>hh', s1, lea_pc_an(s1, 0x24284, 2) + 4 * i)) for i in range(16)],
+            'vitals': vitals,
+            # chest armour box: +0x2080A draws chest-armour record LUT[gfx] (+0x270CA, 0 = the empty silhouette) of slot $DC; page 2 draws the item icon at
+            # (MOVE.W #x,D0; MOVEQ #y,D1) +0x20736 instead
+            'armourLut': list(s1[lea_pc_a1(s1, 0x20818):lea_pc_a1(s1, 0x20818) + 236]),
+            'page2Icon': {'x': imm_w(s1, 0x20736, 0x303C), 'y': moveq(s1, 0x2073A, 1)},
+            'chest': {'x': 0x1B32 % 40 * 8, 'y': 0x1B32 // 40, 'frames': ['chest0', 'chest1']},
         },
         'faces': [f'd{0x2484A + 28 * i:05X}' for i in range(8)],
     }

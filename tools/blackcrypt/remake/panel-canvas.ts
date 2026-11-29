@@ -34,15 +34,15 @@ export class PanelPainter {
   static async load(assetBase: string, lists: RegionLists | null): Promise<PanelPainter | null> {
     if (!lists) return null;
     try {
-      const [ui, rt, palJ, adv, portraits, items, font] = await Promise.all([
+      const [ui, rt, palJ, adv, portraits, items, font, armour] = await Promise.all([
         fetch(`${assetBase}/data/adventure-ui.json`).then(r => { if (!r.ok) throw new Error('adventure-ui.json'); return r.json() as Promise<AdvUiData>; }),
         fetch(`${assetBase}/data/rules-tables.json`).then(r => r.json() as Promise<{ spells?: { idx: number; name: string }[] }>),
         fetch(`${assetBase}/palettes/ui.json`).then(r => r.json() as Promise<{ colors: { r: number; g: number; b: number }[] }>),
-        sheet(assetBase, 'adventure-ui'), sheet(assetBase, 'portraits'), sheet(assetBase, 'items'), sheet(assetBase, 'font-micro'),
+        sheet(assetBase, 'adventure-ui'), sheet(assetBase, 'portraits'), sheet(assetBase, 'items'), sheet(assetBase, 'font-micro'), sheet(assetBase, 'armour'),
       ]);
       const names: string[] = []; for (const s of rt.spells ?? []) names[s.idx] = s.name;
       const pal = palJ.colors.map(c => [c.r, c.g, c.b] as RGB);
-      return new PanelPainter(panelLayout(lists, ui), names, { ui: adv, portraits, items }, font, pal);
+      return new PanelPainter(panelLayout(lists, ui), names, { ui: adv, portraits, items, armour }, font, pal);
     } catch { return null; }
   }
 
@@ -60,8 +60,8 @@ export class PanelPainter {
     for (const op of ops) {
       if (op.k === 'sprite') {
         const sh = this.sheets[op.atlas], f = sh.at.get(op.frame); if (!f) continue;
-        const w = op.crop ? Math.min(f.w, op.crop.w) : f.w, h = op.crop ? Math.min(f.h, op.crop.h) : f.h;
-        ctx.drawImage(sh.img, f.x, f.y, w, h, op.x, op.y, w, h);
+        const sx = op.src?.x ?? 0, sy = op.src?.y ?? 0, w = Math.min(f.w - sx, op.src?.w ?? f.w), h = Math.min(f.h - sy, op.src?.h ?? f.h);
+        if (w > 0 && h > 0) ctx.drawImage(sh.img, f.x + sx, f.y + sy, w, h, op.x, op.y, w, h);
       } else if (op.k === 'fill') {
         if (Array.isArray(op.colour)) { ctx.fillStyle = css(op.colour); ctx.fillRect(op.x, op.y, op.w, op.h); continue; }
         for (let y = op.y; y < op.y + op.h; y++) { ctx.fillStyle = css(this.rgb(op.colour, y, o.gradient)); ctx.fillRect(op.x, y, op.w, 1); }

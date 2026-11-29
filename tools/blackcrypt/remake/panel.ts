@@ -16,6 +16,7 @@
  */
 import type { RegionLists, RegionRect } from '../rules-input';
 import type { BcView } from './engine';
+import { inventoryOps, spellBookOps } from './panel-screens';
 
 /** the generated layout file (data/adventure-ui.json) */
 export interface AdvUiData {
@@ -43,9 +44,9 @@ export function gradientWord(ui: Pick<AdvUiData, 'gradient'>, idx: number, y: nu
 }
 export interface Placed { frame: string; x: number; y: number }
 
-export type Atlas = 'ui' | 'portraits' | 'items';
+export type Atlas = 'ui' | 'portraits' | 'items' | 'armour';
 export type DrawOp =
-  | { k: 'sprite'; atlas: Atlas; frame: string; x: number; y: number; /** draw only the top-left w x h of the frame */ crop?: { w: number; h: number } }
+  | { k: 'sprite'; atlas: Atlas; frame: string; x: number; y: number; /** draw only this sub-rectangle of the frame (frame-relative) */ src?: { x: number; y: number; w: number; h: number } }
   | { k: 'text'; text: string; x: number; y: number; colour: number }
   | { k: 'fill'; x: number; y: number; w: number; h: number; colour: number | [number, number, number] };
 
@@ -110,7 +111,7 @@ export interface PanelState {
 
 /** the game's colour numbers (palette indices) the panel uses */
 export const COL = { name: 0x13, shadow: 0x15, text: 0x17, hp: 0x1b, black: 0 } as const;
-/** an item's icon: the 236-byte LUT of +0x20674 by gfx number; the empty hand box draws icon 0 (+0x14ABE -> +0x2062C(0)) */
+/** an item's icon: the 236-byte LUT of +0x20674 by gfx number (item bank 0, slot $D4); the empty hand box draws bank-1 record 0 = icon 175 (+0x14ABE -> +0x2062C(0) reads slot $D8) */
 export const iconFrame = (ui: AdvUiData, gfx: number) => `item${String(ui.iconLut[gfx & 0xff] ?? 0).padStart(3, '0')}`;
 /** the number formatter +0x28012: right-aligned in `width` with spaces */
 export const fmtNum = (v: number, width: number) => String(Math.max(0, v)).padStart(width, ' ');
@@ -142,7 +143,7 @@ export function adventureOps(v: BcView, s: PanelState, L: PanelLayout, spellName
       for (let h = 0; h < 2; h++) {
         const box = L.hands[slot][h], gfx = c.handGfx[h], busyBit = 2 - h;
         if (c.hands[h]) ops.push({ k: 'sprite', atlas: 'items', frame: iconFrame(ui, gfx), x: box.x, y: box.y });
-        else if (h === 1) ops.push({ k: 'sprite', atlas: 'items', frame: 'item000', x: box.x, y: box.y });
+        else if (h === 1) ops.push({ k: 'sprite', atlas: 'items', frame: 'item175', x: box.x, y: box.y });
         if ((c.busy & busyBit) || held) ops.push({ k: 'sprite', atlas: 'ui', frame: GHOST, x: box.x, y: box.y });
       }
       ops.push({ k: 'text', text: name, x: nb.x + 0x1c - 2 * name.length, y: nb.y + 1, colour: COL.name });
@@ -187,6 +188,8 @@ const GHOST = 'd23EB2';
 
 /** the panel for the screen mode now (the viewport stays the walker's) */
 export function panelOps(v: BcView, s: PanelState, L: PanelLayout, spellNames: readonly string[]): DrawOp[] {
+  if (s.mode === 2) return inventoryOps(v, s, L);
+  if (s.mode === 3) return spellBookOps(v, s, L, spellNames);
   return adventureOps(v, s, L, spellNames);
 }
 
