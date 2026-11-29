@@ -367,6 +367,8 @@ Common prefix: one-target pick, `rand8(100) < +0x69` resists, then `+0x83 && ran
 * **Item effects (code from the dispatch jump table at S_1 `+0x136FA`, names from the shipped `bcdfs` item records whose effect word `+0xE` has the value)**: **0x8D PROTECTOR** (map 8) -> `+0x78DA` (event 0x25: +75 resistance `+0x69` to every living character for 200 ticks); **0x8E SOULFREEZER** (map 5) -> `+0x79C2`, **0x8F VORTEX** (map 7) -> `+0x7B2E`, **0x90 FORCEHAMMER** (map 10) -> `+0x7C40`: the three Ram-boss stage-machine routines on `A4+0x1A1E` (decoded in pass 4, §11.3). Other holders seen in the data: 0x8A HORN OF PLENTY, 0x8B ORB OF LIFE / ROD OF RESURRECTION, 0x8C MIRROR SHIELD.
 * **Counter `+0x89`** (effect index 0x1B in `+0x82 + (effect - 0x14)`): no direct reader or writer exists in S_1 (searched all `0x17E1(a4)` forms and every constant 0x1B), so it is **unused** (negative evidence, code).
 * **Held party** (`+0x1756 > 0`, input dispatcher `+0xD6D8`, "party-click whitelist"): mouse events (event codes 2 and 4) are ignored while held **except** in screen mode 1 (`A4+0x174A == 1`) when the clicked region id `A4+0x1EB4` is 8, 9 or 0x5B (code); keyboard / movement events while held are diverted to `+0x14920(0, 1)` unless the screen mode is 1 (code). What regions 8 / 9 / 0x5B are is **hyp** (the on-screen turn controls); not harnessed.
+
+> **Correction (2026-11-29):** two parts of the held-party bullet were wrong, see section 17.5. (1) The diverted event is code 0x80 (a RIGHT-button press outside every region), not a keyboard / movement event; while held, such a press outside screen mode 1 goes to the adventure screen (`+0x148C8(0, 1)`), in mode 1 it works as usual. Key presses (event 8) are ignored while held except Esc (raw key 0x45, region-free), which still leaves the loop for the game menu. (2) Regions 8 / 9 are the options-panel toggle and 0x5B is the game-menu exit, **harness**.
 * **Starting vitals (code, direct instructions in the new-game init, bcdfp)**: `+0x52` food = `0x1388` (5000), `+0x54` water = `0x1388` (5000), `+0x56` energy = `0x2710` (10000), confirmed from the `MOVE.W #imm,disp(A0,D0)` stores (the S_1 routine `+0x5AA6` that also writes 5000 is the refill used by sustenance effects).
 
 ### 10.7 Combat sim (`tools/blackcrypt/combat-sim.ts`, tests `combat-sim.test.ts`, 9 tests)
@@ -878,4 +880,102 @@ Still open in Black Crypt (not reached this pass): stairs map-load I/O `+0x16C62
 
 The hold effect runs for real (`make_vectors_hold.py`, `vectors_hold.json.gz`, 60 cases): `A4+0x1756 += n` (word wrap); only when the screen mode `A4+0x174A` is 1 or 10 does it call the UI routine `+0x14920(1, 1)` and set `A4+0x174C = 1`; then `A4+0x1E80 = A4+0x1E82 = 0`, returns 1, no RNG. TS `holdEffect` (`rules-item.ts`); `rules-light.test.ts` (60 / 60, null control without the mode gate disagrees). This upgrades section 11.8's "hold effect (code)" to harness; the mode gate (1 / 10) was not stated before.
 
-The click whitelist itself lives in the input dispatcher `+0xD6D8` (event read via `+0x1FD5E`, a jump table on `A4+0x1EB2`, heavy UI). Smallest next step: run `+0xD6D8` with the table-driven handlers stubbed and log which handler offsets each `(A4+0x1EB2, 0x1EB4, 0x1756, 0x174A)` combination reaches; that proves the 8 / 9 / 0x5B rule without porting the UI. Not done. The ray-kill composition and the stairs `+0x16C62` load I/O are likewise untouched.
+The click whitelist itself lives in the input dispatcher `+0xD6D8` (event read via `+0x1FD5E`, a jump table on `A4+0x1EB2`, heavy UI). Smallest next step: run `+0xD6D8` with the table-driven handlers stubbed and log which handler offsets each `(A4+0x1EB2, 0x1EB4, 0x1756, 0x174A)` combination reaches; that proves the 8 / 9 / 0x5B rule without porting the UI. Not done.
+
+> **Correction (2026-11-29):** done in section 17: the dispatcher ran for real in musashi (`oracle_input`, 2,400 randomised cases + 25,112 hit-test probes, null controls). The whitelist is confirmed, regions 8 / 9 / 0x5B are the options-panel toggle and the game-menu exit (not turn controls), and the `+0x1FD5E` / `+0x14920` offsets quoted here and in 10.6 are the ABSOLUTE addresses minus 0x80000: the file offsets are `+0x1FD06` (GetEvent) and `+0x148C8` (switch to the adventure screen). The ray-kill composition and the stairs `+0x16C62` load I/O are likewise untouched.
+
+
+## 17. Pass 10 (2026-11-29): the input dispatcher, region tables, hit test and keyboard (`rules-input.ts`)
+
+**Status.** The dispatcher `+0xD6D8` and the handlers it descends into run for real in musashi (`rules_oracle/oracle_input.c`: every call to a routine outside the input code is logged and skipped with D0 = 0 unless a vector sets it, the library GetEvent is replaced by a scripted event queue). `rules_oracle/make_vectors_input.py` -> `vectors_input.json.gz` (2,400 random state/event sequences, 135 KB, **harness**); `make_vectors_regions.py` -> `vectors_regions.json.gz` runs the library's own `SetRegions` (`+0x1FF9C`) and the two hit-test loops (`+0x1F028` left press, `+0x1F094` right press) over all seven region lists (25,112 probes incl. every rectangle edge, 86 KB, **harness**; only a sha1 of each converted table and the probe results are stored, no rectangle data). TS: `tools/blackcrypt/rules-input.ts` (pure functions) + `rules-input.test.ts` (15 tests; the list tests read the user's own `build/cache/blackcrypt/bcdft_s2_data.bin` and skip without it). Null controls: dropping region 0x5B from the held whitelist, swapping two key bindings, ignoring the held gate, widening every rectangle by one pixel all disagree with the real code.
+
+Offset convention (a trap found here): an absolute `JSR $9xxxx.l` in the disassembly is **S_1 base 0x80058 + file offset**. The input library's reader is therefore at S_1 `+0x1FD06` (`0x9FD5E` - `0x80058`); the `+0x1FD5E` quoted in 16.2 is `0x9FD5E - 0x80000`, a label inside it. Every offset in this section is a S_1 **file** offset.
+
+### 17.1 The event model (library at S_1 `+0x1E8xx`-`+0x20xxx`; **harness** for the dispatcher side, **code** for the library side)
+
+The library keeps a ring of 8-byte events (code, data, x, y) written to `A4+0x1EB2..0x1EB8` by `GetEvent(+0x1FD06)`; `+0x1EB4` is the region id / key / timer number, `+0x1EB6/8` the mouse position. The game enables events with `SetMask(0x0CAF)` at `+0x1A7CA`: 1, 2, 4, 8, 0x20, 0x80, 0x400, 0x800. Key-up (0x10) and button releases (0x40, 0x100) are masked off.
+
+| Code | Source (library) | Dispatcher |
+|---|---|---|
+| 1 | idle tick (`SetIdlePeriod(10)`, 160 ms PAL, section 10.1) | `+0x8B2`, the periodic rules block; runs **even while the party is held** |
+| 2 | left press inside a region, data = region id (sign-extended byte, 0xFF = -1) | mouse handler of the screen mode |
+| 4 | right press inside a region | same, `+0x1EB2 == 4` selects the second action where a handler cares |
+| 0x20 | left press on no region | ignored |
+| 0x80 | right press on no region (regions with the right bit only: 0x4B-0x4E) | "back" / open inventory (17.4) |
+| 8 | key press, data = Amiga raw keycode | `+0xD93E(1)` (17.6); while held only Esc 0x45 gets through |
+| 0x400 | library stream drain (`+0x1EA84`), origin **hyp** | mode 3 only: refresh the spell book (`+0x152D8`, SetRegions, redraw) |
+| 0x800 | software timer expiry, data = timer index (`+0x1F43C`) | timer 1 = key-gate: pop one queued key (`+0xD9E0`); timer 2 = release the arrow-button highlight |
+
+If the modal byte `A4+0x1A26` is non-zero every event except 1 and 0x800 is swallowed by the modal handler (`+0x15F26` / `+0x163D4` / `+0x164E4` for 1 / 2 / other) (**harness**; what the three dialogs are is open).
+
+**Region record and hit test (harness).** `SetRegions(a0 = list head)` walks a linked list of 14-byte records `{x, y, w, h : u16; id : s8; mask : u8; next : u32}` and writes 10-byte table entries `{x, y, x+w-1, y+h : u16; id; mask}` to lib `+0x158`, ended by 0xFFFF. A press scans the table in order and takes the **first** record whose mask has the button bit (left 0x20, right 0x80) and with `x <= px <= x+w-1`, `y <= py < y+h` (signed word compares). The `next` pointers stored in S_2 are 0x80 below the real S_2 address (same quirk as the AI script table); `readRegionLists` follows them with that base. A region id has its byte sign-extended: 0xFF arrives as 0xFFFF.
+
+Lists are chained, so the order below is also the priority order. Chains: `mode1 head A4-0x7652`; its last record (id 0x4E at A4-0x74CA, next word at A4-0x74C0) is **re-pointed** by region 8 / 9 to the arrow panel (A4-0x76B4: ids 5 2 6 3 1 4 and 8) or the options panel (A4-0x76DE: ids 9, 0x5B, 0x5A), flag `A4+0x1E72`; then the shared tail (71-73, 80-84, the three viewport hotspot slots, the four floor quadrants 101-104). Mode 2 head A4-0x74BC, mode 3 A4-0x72C4, mode 4 A4-0x7200 (also the target picker of mode 10), mode 10 variants A4-0x720E / A4-0x71AC; all end in the same viewport tail.
+
+### 17.2 Screen mode 1 (adventure), the static regions (rect = x, y, w, h; mask 0x20 left unless noted; handler `+0xE190`; **harness** for the call, **code** for the label)
+
+| Id | Rect | Call (S_1 offset, args) | Meaning |
+|---|---|---|---|
+| 0xF-0x12 | (60,163,6x7) (309,163) (309,190) (60,190) | `+0x234C8` highlight old/new, `A4+0x1A24` = char | **select the active character** (the one that acts on the world: door, switch, floor items cost it vitals) |
+| 0xA-0xD | (9,146,57x7) (258,146) (258,173) (9,173) | `+0x1017E` (D1 = char) | name bar: party reorder (opens the picker, mode 10, then swaps `A4+0x1E74`), **hyp** on the label |
+| 0xE | (221,11,50x11) | `+0x1546C(0,1)` after `A4+0x1A16 = A4+0x1A14` | open the spell book (screen mode 3); only if `A4+0x1A14 != 0` |
+| 0x14 0x15 / 0x1E 0x1F / 0x28 0x29 / 0x32 0x33 | 24x24 at (72,146) (97,146) / (198,146) (223,146) / (198,173) (223,173) / (72,173) (97,173) | `+0xE56A(char, 0, 3 - (id & 1))` | the two hand-item boxes of a character: swap with the cursor item. Char = `order[id/10 - 2]` |
+| 0x3C-0x3F | (127,146) (161,146) (161,173) (127,173), 31x24, **both buttons** (0xA0) | `+0x13768(id - 0x3C, right ? 1 : 0)` | weapon box = **attack**, left button hand 0, right button hand 1 (melee, section 2.2 / 12) |
+| 0x41-0x44 | (11,155,53x6) (260,155) (260,182) (11,182) | `+0xE01E(char, (x - rect.x)/9 + 1)` | status-icon bar of a character: the n-th icon shows its text |
+| 0x47 0x48 0x49 | (271,11,11x11) (283,11) (295,11) | `+0xFDD8(id - 0x46)` if that character lives | character tabs 1-3 of the top strip (`A4+0x1A14`) |
+| 0x4B-0x4E | (3,145,63x25) (252,145) (252,172) (3,172), **right button only** (0x80) | `A4+0x1A16 = order[id-0x4B]`, `+0x14DAC(0,1)` | **portrait, right click: open that character's inventory** (a left click on a portrait is event 0x20: nothing) |
+| 0x50-0x54 | (222,35 / 43 / 51 / 59 / 67, 83x8) | `+0x7044(id - 0x50)` | the five memorised-spell lines of the current character: **cast** (section A.1, harness) |
+| 1-6 | arrow pad: (258,123) back, (257,107) forward, (241,123) strafe left, (274,123) strafe right, (241,107) turn left, (272,107) turn right, each 15x15 | the bound key (17.6): `+0xDA6C` highlight, `+0x16CC4(rel)` / `+0x1702A(turn)` | **move / turn**; id 1 = key[0] ... id 6 = key[5] |
+| 8 | (219,81,88x24) | `+0x23D4E(1)`, `+0x1FF9C`, `+0x1FE12`, `A4+0x1E72 = 1` | **toggle to the options panel** (the "Save / Rest" art) |
+| 9 | (219,81,88x24) in the options panel | same with 0, `A4+0x1E72 = 0` | back to the arrow pad |
+| 0x5A | (264,113,18x20) options panel only | `+0x1038E` | **camp / rest** (section B.b) |
+| 0x5B | (240,113,18x20) options panel only | `A4+0x1E88 = 1` | **leave to the game menu** (SAVE AND PLAY / SAVE AND QUIT / RESUME, the main loop's `1e88 == 1` branch) |
+| 0x64-0x6F, 0xFF | the viewport hotspots, 17.3 | `+0xDC70` | see below |
+| 101-104 | floor quadrants (13,123,86x17) (109,123) (13,102,86x21) (109,102) | `+0x11ADA(q)` with q = 0 1 3 2 for ids 0x65 0x66 0x67 0x68 | pick up / drop the cursor item on that corner of the square in front (0..3 = NW NE SE SW) |
+
+The rectangles are read from the user's own S_2 by `readRegionLists` (none are embedded in the code). The jump table (`+0xE550`; ids >= 0x5C and every id with no entry go to `+0xDC70`).
+
+### 17.3 Viewport hotspots: **per-frame**, the draw handlers write them (code, S_1 `+0x2xxx`)
+
+Three slot records live in the tail of every list: A4-0x77B0, A4-0x77A2, A4-0x7794 (id byte at +8). `+0x2CF4` resets all three each frame to id 0xFF, x = y = 0 (w and h keep their last value, so a stale slot swallows clicks at the top-left corner but id 0xFF does nothing); the draw handler of the piece writes x, y, w, h and the id. They sit in front of the four floor quadrants in list order, so a hotspot beats a floor click. **Everything else in the lists is static.**
+
+| Id | Handler call | Rect written (x, y, w, h) | Written by (S_1) / condition | Piece |
+|---|---|---|---|---|
+| 0x64 | `+0x1110A` door click (harness rules) | (31 or 156, 40, 21x37): 156 when `d2 == 2` | `+0x2B30`, structure type 0x0F at depth `d4 == 1`, lateral `d5 == 0`, `d2 > 1` | door |
+| 0x6B | `+0x16AA8` key on lock (harness rules) | same rect, slot 0 | `+0x2A7C`, type 0x22 (lock), same conditions | lock |
+| 0x69 | `+0x11BE6` | (64,54,80x24) | `+0x28AE`, `d3 == d2 == d4 == 0` | alcove |
+| 0x6A / 0x6F | `+0x15D82(0)` / `+0x15F4C` | (58,20,90x68) | `+0x2914` / `+0x291C`: 0x6A when the structure byte +5 is 0x20, else 0x6F; `d3 == d2 == d4 == 0` | plaque |
+| 0x6D | `+0x17EEA(active, -2, -1, -1)` then `TriggerActionsAt(+0xCF34, type 0x1D)` | (44,22,140x70) | `+0x299E` | wall switch / button / lever |
+| 0x6E | `+0x2B4` (step in front) then `+0x27D28` (view test) | (63,39,81x70) | `+0x246C` (the type 0x1F fountain / panel handler, `+0x2460`) | fountain / special panel |
+
+The conditions use the draw routine's own indices (`d2` face, `d4` depth, `d5` lateral, in its numbering); the remake's view builder knows its own piece geometry, so it should attach these rectangles and ids by piece type and depth rather than reproduce `d2`/`d4`/`d5` (**hyp** on the mapping of those indices to the walker's depth/lateral). Id 0x6C (cursor-item drop, `+0x13F10`) exists in `+0xDC70` but no draw handler writes it: dead.
+
+### 17.4 Screen modes 2, 3, 4 and the pickers (code; first routing **harness** where TS emits calls, the rest entered-only)
+
+Right-click on no region and left-click on a region of the modes 2-4 go through `+0xF0D6` (mode 2), `+0xF548` (mode 3), `+0xFC18` (mode 4); the viewport tail (17.3) is shared by all of them, so the 3D view stays clickable on every screen.
+
+| Mode | Screen | Regions (ids) -> routine |
+|---|---|---|
+| 2 | character / inventory | 0-3 = character tabs (213 + 27k, 121, 23x22): `A4+0x1A16 = id`, `+0x14DAC(0,1)`; 5, 6, 7, 0xA-0x11 = paper-doll / page / stats boxes (`+0xF122`, `+0xF1CC` page flip writes char `+0x45`, `+0x154C2`, `+0xF26A`, `+0x16502`, `+0xECF0`, state dependent); 0x14-0x18 = the five equipment boxes: `+0x12128(id - 0x14)`; 0x1E-0x2D = the 16 pack cells: `+0x11D04` |
+| 3 | spell book | 0-3 = the four spell rows (75,159+10k,186x10): the memorise click `+0xF548` (harness-verified rules, section 4/12: `memorise`); 0xA, 0x14, 0x1F-0x23 (page tabs), 0x28/0x29 (page left / right), 0x47-0x49 (character tabs, `+0xFDD8`), 0x50-0x54 = cast (`+0x7044`) |
+| 4 | character chooser (also the mode-10 picker, list A4-0x7200 / A4-0x71AC) | 0-3 = the four portraits (231,39) (265,39) (265,66) (231,66) 31x24: `A4+0x1A16 = id`, `+0x154C2(0)`; id 4 = the rest of the screen |
+
+Right press on no region (event 0x80), in order: held and mode != 1 -> `+0x148C8(0,1)` (adventure screen); mode 2 -> `+0x148C8(0,1)`; otherwise make `A4+0x1A16` a living character (the first living one, **harness**); mode 1 -> `+0x14DAC(0,1)` (**open the current character's inventory**); modes 0, 3, 4, 5, 10 -> by the previous screen `A4+0x1EBA`: 1 -> `+0x148C8(0,1)`, 2 -> `+0x14DAC(0,1)`. So right-click on empty space is the game's "inventory / back" button.
+
+The mode-10 loops (`+0x10852` character picker, `+0x10E70` second picker, `+0x16072` prompt) run their own GetEvent loops: ids 0-3 pick a living character, 4 cancels, everything else falls to `+0xDC70`; not ported (code).
+
+### 17.5 The held party whitelist, closed (**harness**; supersedes 10.6 and 16.2)
+
+`A4+0x1756 > 0` (hold counter, section 16.2) gates three things in the dispatcher and nothing else: **mouse events 2 and 4**: while held, ignored unless `A4+0x174A == 1` and the region id is 8, 9 or 0x5B (options toggle on / off, game menu); **key presses (event 8)**: ignored unless the raw key is 0x45 (Esc, leaves to the game menu, `A4+0x1E88 = 1`); **right press on no region (0x80)**: outside mode 1 it sends the player to the adventure screen. The tick (event 1) and the key timer (0x800) run regardless. While held the camp button (0x5A) and every world / party click are dead, the arrow pad is replaced by the options panel only if the player toggles it, and the left / right arrow keys do nothing: held + keys has no exception but Esc. Vectors: 2,400 cases, every combination of held x mode x event incl. the whitelist ids (`vectors_input.json.gz`), null controls above.
+
+### 17.6 Keyboard map (**harness** for the dispatch, **code** for the config mapping)
+
+Keys arrive as event 8 with the **Amiga raw keycode** (library `+0x1F122`, CIA keyboard). Dispatch (`+0xD93E` -> `+0xDAB4`): the key is compared with six bindings read from the configuration block at `*(A4+0x1E6C) + 0x58 .. 0x5D`: **back, forward, left, right, turn left, turn right**; the shipped `configuration.dat` (8 bytes `4D 4C 4F 4E 46 5F 01 00`; the CONFIGURE KEYBOARD prompts are KEY TO MOVE BACKWARDS / FOREWARD / LEFT / RIGHT, KEY TO TURN LEFT / RIGHT in that order, and the block is exactly 8 bytes `+0x58..+0x5F`; byte->field mapping is **code**, not harness) gives the defaults cursor down 0x4D (back), cursor up 0x4C (forward), cursor left 0x4F (strafe left), cursor right 0x4E (strafe right), Del 0x46 (turn left), Help 0x5F (turn right). A match calls the arrow-highlight animation (`+0xDA6C`, only in mode 1 with the arrow pad) and `+0x16CC4(rel)` (0 forward, 1 right, 2 back, 3 left: **the move keys strafe, they do not turn**) or `+0x1702A(3 | 1)` (turn left / right: facing + 3 / + 1 mod 4, costs -1 -1 -1 on each of the four characters). Fixed keys (not configurable): **Esc 0x45** = `A4+0x1E88 = arg` (game menu), **F1-F4 (0x50-0x53)** = open that character's inventory (`A4+0x1A16 = n`, `+0x14DAC(0,1)`, only if alive, not in mode 10 or while a modal is up), **F5 (0x54)** = `+0x3B94` if `A4+0x1E2A != 0` (**hyp**: overview, unnamed). Nothing else is bound. The arrow-pad regions 1-6 are literally the same six keys: the click writes the bound key into `A4+0x1EB4` and calls `+0xD93E(0)`.
+
+**Rate gate.** `+0xD93E` polls key timer 1 (`+0x1F472`): if the timer runs or keys are queued, the press goes into a 10-slot ring (`A4+0x1EBC` keys, `A4+0x1EC6` args, head `0x1E80`, tail `0x1E82`; full at 9) unless the UI-busy word `A4+0x1A1A` is set; otherwise it acts at once and starts timer 1 for 10 units. Timer 1 expiry (event 0x800, id 1) pops one key and restarts the timer (`+0xD9E0`). The effective repeat is therefore one step per 10 timer units, with a 9-deep type-ahead; the original never repeats a held key (keyboard CIA reports one press). The unit of the timer table (`+0x1F43C`, scaled by `hz / 10`) was not converted to milliseconds (**open**, `bc-input-timer`).
+
+### 17.7 What the remake gets (`rules-input.ts`)
+
+`readRegionLists(s2)`, `pickRegion` / `pressEvent` (library hit test), `applyHotspots` (the per-frame slots), `listFor`, `dispatch(state, event) -> calls`, `actionsOf(calls, state) -> UiAction[]` (step, turn, openDoor, useKey, attack, cast, handSlot, floorItem, selectActive, screen, camp, ...), `keyEvent(KeyboardEvent.code)`, `AMIGA_RAW`, `DEFAULT_KEYS`. The caller supplies the 14 state words (`InputState`) and the per-frame hotspots from its own view builder; `dispatch` mutates the state words it owns (current / active character, options flag, key ring, exit word).
+
+**Not harness-verified here (open, TODO `bc-input-*`)**: the bodies of the mode 2 / 3 / 4 region handlers beyond the first routing (54 of 2,400 vector cases reach `entered`, compared as routed only); the three modal dialogs of `A4+0x1A26`; the mode-10 pickers; what `+0x1017E`, `+0x154C2`, `+0xF1CC` do beyond their call sites; the unit of timer 1; the byte mapping of the configuration file; the library's mouse read (`+0x1F7DC`, hardware) and the event 0x400 origin. Mouse position units are assumed to be the 320x200 screen pixels the region rectangles use (**code**: the same registers feed both).

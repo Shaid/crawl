@@ -59,7 +59,7 @@ Tests: `chargen.test.ts` (16): each rejection, pool arithmetic exactly 25 / 26, 
 - Starting kit: bcdfp `0x585C` records as ids 1-20, five per character in pack row 0 (hyp); no weapon is equipped (bare hand until one is found).
 - Spell book: wired (see above); page items and the book / creation UI are stubs.
 - Browser harness: live monsters, doors, items and hit flashes are drawn (placement hyp); no right-hand / bottom UI panels, no audio, no automap hookup for engine moves beyond the walker's own.
-- Not in the sim at all (see `game-rules.md` 14.7 / 15.6): LIGHT effect, held-party click whitelist, ray-kill composed harness.
+- Not in the sim at all (see `game-rules.md` 14.7 / 15.6): LIGHT effect, held-party click whitelist (closed, game-rules 17.5), ray-kill composed harness.
 
 ## Next steps
 
@@ -67,6 +67,6 @@ Tests: `chargen.test.ts` (16): each rejection, pool arithmetic exactly 25 / 26, 
 2. The UI panels (party, portraits, stats, message log) and a creation / book screen (`bc-remake-ui-panel`).
 3. Map-change fidelity once the RE pass closes `+0x16C62`; per-map arrival poses.
 4. Save slots and a launcher in the shared host shell; a second engine (MM2 or W6) to settle the contract.
-5. Mouse hotspots beyond the door click; the game's own key-repeat behaviour if it can be decoded.
+5. ~~Mouse hotspots beyond the door click; the game's own key-repeat behaviour~~ decoded 2026-11-29: region tables, hit test, dispatcher, keyboard map and the key rate gate are in `amiga/game-rules.md` section 17 (`tools/blackcrypt/rules-input.ts`); wiring is `bc-remake-mouse`.
 
 Frames (gitignored, retail art): `build/blackcrypt/remake-play.png` (milestone 1: engine driving pose and HUD), `remake-play-live.png` (browser, live scene + book HUD), `live-*.png` (headless).
