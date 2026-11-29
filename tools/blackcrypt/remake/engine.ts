@@ -325,7 +325,8 @@ export const BcEngine = {
       { area: 'spell-book screen: next character, next page, page strip, character tabs (+0xF548)', grade: 'harness', note: 'rules-book.ts against the real handler (game-rules 18.3); a row click memorises (memoriseClick, harness)' },
       { area: 'new-game starting kit: objects 1..20 at bcdfp+0x585E, chest / legs / container / weapon placement, weight', grade: 'code', note: 'bcdfp +0x816 read, game-rules 18.4; the other hand starts empty' },
       { area: 'sound player: PlaySfx, positional volume, monster sample tables, the vblank Paula driver', grade: 'harness', note: 'rules-sound.ts, 1,600 vectors with every custom-chip write (game-rules 20); monster step / attack calls harness through the move vectors' },
-      { area: 'sound call sites (doors, switches, executor, bumps, swings, damage, deaths, spells, keys, pits)', grade: 'code', note: 'game-rules 20.4; spell-handler conditions hyp; item use, key-gate beep, plaque answer open' },
+      { area: 'sound call sites (doors, switches, executor, bumps, damage, deaths, keys, pits, tablet box)', grade: 'code', note: 'game-rules 20.4' },
+      { area: 'sound call sites: spell handlers, item use, Ram-boss items, the weapon-box click (melee / wall swing)', grade: 'harness', note: 'game-rules 20.6: CastSpell, +0x12FEA and +0x13768 with PlaySfx hooked (3,480 vectors); typed-answer plate, throw, scroll menu open (not in the sim)' },
       { area: 'character creation', grade: 'code', note: 'names, stats (min..20, pool 25), portraits; templates game-rules 1.3; whether the screen demands a spent pool is hyp; no creation UI' },
     ];
   },
