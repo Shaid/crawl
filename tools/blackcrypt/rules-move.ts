@@ -46,7 +46,10 @@ export type MoveCall =
   | { fn: 'sched' }
   | { fn: 'hold'; n: number }
   | { fn: 'special'; bit: number }
-  | { fn: 'ev'; type: number; due: number; x: number; y: number; id: number };
+  | { fn: 'ev'; type: number; due: number; x: number; y: number; id: number }
+  /** MonsterSfx `+0x825C(mon, x, y, kind)` (UI, rules-sound.ts): kind 1 after every movement step, kind 0 when an attack is made (game-rules 20) */
+  | { fn: 'msound'; mon: number; x: number; y: number; kind: number };
+const msound = (w: MoveWorld, mon: number, pos: { x: number; y: number }, kind: number) => w.log.push({ fn: 'msound', mon, x: pos.x, y: pos.y, kind });
 
 /** +0x2B4: 0 -> y+1, 1 -> x+1, 2 -> y-1, 3 -> x-1 (other values leave the square unchanged). */
 export function step(x: number, y: number, dir: number): [number, number] {
@@ -392,6 +395,7 @@ export function monsterAct(w: MoveWorld, mon: number, pos: { x: number; y: numbe
     if (rr !== dist) return { ret: 2, out };
     w.setB(S, 0xd, d2);
     const ret = moveMonster(w, mon, pos, rng);
+    msound(w, mon, pos, 1);   // +0x9F46
     out = 1;
     return { ret, out };
   }
@@ -427,6 +431,7 @@ export function monsterAct(w: MoveWorld, mon: number, pos: { x: number; y: numbe
     if (bit === 11) { w.log.push({ fn: 'hold', n: 18 }); bit = 0; w.setB(mon, 7, w.b(mon, 7) - 1); }
     else if (bit >= 12) { w.log.push({ fn: 'special', bit }); bit = 0; }
     if (bit !== 0) {
+      msound(w, mon, pos, 0);   // +0xA340, after the redraw +0x8388 and S.b0A = 1
       const [t1, t2] = pickTargets(d2, env.party.facing, env.form, env.chars.map((c) => c.hp));
       for (const [k, t] of [t1, t2].entries()) {
         if (t === 4) continue;
@@ -450,6 +455,7 @@ export function monsterAct(w: MoveWorld, mon: number, pos: { x: number; y: numbe
   if (pos0 !== 4) tgt = d2 === pos0 ? t1 : ((pos0 + 3) & 3) === d2 ? t2 : 4;
   else if (t1 === 4) tgt = t2; else if (t2 === 4) tgt = t1; else tgt = [t1, t2][rng.rand16(2)];
   if (tgt === 4) return { ret: 0, out };
+  msound(w, mon, pos, 0);   // +0xA598
   w.log.push({ fn: 'sched' });
   const thr = Math.max(2, Math.min(20, ((env.chars[tgt].ac << 24) >> 24) + 8 - ((m - 1) >> 1) - sp));
   if (rng.rand8(20) + 1 >= thr) dmg(tgt, rng.rand16(4 * m) + m, 4, 1);
@@ -536,7 +542,7 @@ export function pursue(w: MoveWorld, mon: number, pos: { x: number; y: number },
       if (outv === 0) pickDirection(w, S, r.list, rng); else d7 = 1;
     }
   }
-  if (d7 === 0) d6 = moveMonster(w, mon, pos, rng);
+  if (d7 === 0) { d6 = moveMonster(w, mon, pos, rng); msound(w, mon, pos, 1); }   // +0xA81E
   return d6;
 }
 
@@ -567,16 +573,19 @@ export function approach(w: MoveWorld, mon: number, pos: { x: number; y: number 
     if (adj.result !== 3) pickDirection(w, S, listFromMask(nw), rng);
     else { w.setB(S, 0xe, w.lastDist); w.setB(S, 0xd, 4); }
   }
-  return moveMonster(w, mon, pos, rng);
+  const ret = moveMonster(w, mon, pos, rng);
+  msound(w, mon, pos, 1);   // +0x9616
+  return ret;
 }
 
-/** +0x9626: the wander step (VM op 0x1E): adjacency scan, choose among the open directions, step. Returns the mover result (0 with nothing open). **harness** */
-export function wander(w: MoveWorld, mon: number, pos: { x: number; y: number }, rng: BcRng): number {
+/** +0x9626: the wander step (VM op 0x1E): adjacency scan, choose among the open directions, step. Returns the mover result (0 with nothing open). **harness**
+ *  `quiet` = the op's argument byte (word arg 0x12 high byte): non-zero skips the step sound (code; the vectors run quiet = 0) */
+export function wander(w: MoveWorld, mon: number, pos: { x: number; y: number }, rng: BcRng, quiet = 0): number {
   const S = w.w(mon, 0x10);
   const P = w.party;
   const adj = adjacent(w, mon, pos.x, pos.y, P.x, P.y);
   if (w.b(S, 0x13) === 1) { w.setB(S, 0xe, w.lastDist); w.setW(S, 0, P.x); w.setW(S, 2, P.y); }
-  if (adj.result !== 3) { pickDirection(w, S, adj.list, rng); return moveMonster(w, mon, pos, rng); }
+  if (adj.result !== 3) { pickDirection(w, S, adj.list, rng); const ret = moveMonster(w, mon, pos, rng); if (!quiet) msound(w, mon, pos, 1); return ret; }   // +0x96C8
   w.setB(S, 0xe, w.lastDist); w.setB(S, 0xd, 4);
   return 0;
 }

@@ -382,6 +382,8 @@ export interface PossessOut {
   /** statue object created: (x, y) from the position table and the type byte 0x2F; the statue remembers the character */
   statue: { char: number; x: number; y: number } | null;
   gfx: number; hp: number; maxHp: number; carried: 'corpse' | number; sched: number; b0A: number;
+  /** the one-target pick +0x97F0 (4 = none); the routine's sound +0x994C follows a pick != 4 (UI, rules-sound.ts) */
+  target?: number;
 }
 
 /**
@@ -397,6 +399,7 @@ export interface PossessOut {
 export function monsterPossessStone(i: PossessIn, stonePos: [number, number][], rng: BcRng): PossessOut {
   const out: PossessOut = { dmg: [], corpseFor: null, statue: null, gfx: i.gfx, hp: 50, maxHp: i.maxHp, carried: i.carried, sched: 0, b0A: 0 };
   const tgt = pickTarget(i.dir, i.pos, i.facing, i.form, i.hp, rng);
+  out.target = tgt;
   if (tgt === 4) return out;
   out.sched = 1; out.b0A = 1;
   if (rng.rand8(100) < (((i.resist[tgt] << 24) >> 24) & 0xffff)) return out;

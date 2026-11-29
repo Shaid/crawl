@@ -12,6 +12,7 @@ const callStr = (l: MoveCall) => {
     case 'hold': return ` |hold ${l.n}`;
     case 'special': return ` |special ${l.bit}`;
     case 'ev': return ` |ev ${l.type} ${l.due} ${l.x} ${l.y} ${l.id}`;
+    case 'msound': return ` |msound ${l.mon} ${l.x} ${l.y} ${l.kind}`;
   }
 };
 
@@ -89,7 +90,7 @@ export function interpret(line: string, perturb = false): string {
 
 /** Normalises an oracle line to the port's comparable form (drops hook-log details). */
 export function norm(o: string, scan = false): string {
-  // map the oracle's hook log to the port's call list; the redraw hooks (+0x8388, +0x825C) are cosmetic and dropped
+  // map the oracle's hook log to the port's call list; the redraw hook +0x8388 is cosmetic and dropped; +0x825C is the monster sound request (rules-sound.ts)
   return o.replace(/log (\d+)((?: \|[0-9a-f]+(?:,\d+)*)*)/, (_m, _cnt, rest) => {
     const calls: string[] = [];
     for (const e of (rest.match(/\|[0-9a-f]+(?:,\d+)*/g) ?? []) as string[]) {
@@ -99,6 +100,7 @@ export function norm(o: string, scan = false): string {
       else if (off === '5ea') calls.push(scan ? `ev ${Number(a[0]) >> 8} ${((Number(a[1]) << 16) | Number(a[2])) >>> 0} ${Number(a[3]) >> 8} ${Number(a[4]) >> 8} ${a[7]}` : 'sched');
       else if (off === '58fa') calls.push(`hold ${a[0]}`);
       else if (off === '98a8') calls.push(`special ${a[3]}`);
+      else if (off === '825c') calls.push(`msound ${a[0]} ${a[1]} ${a[2]} ${a[3]}`);
     }
     return `log ${calls.length}` + calls.map((c) => ' |' + c).join('');
   }).trim().replace(/\s+/g, ' ');

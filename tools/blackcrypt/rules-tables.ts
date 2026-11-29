@@ -8,6 +8,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { extractAiScripts, listScripts, aiOpName } from './rules-monster';
 import { readRegionLists } from './rules-input';
+import { extractSoundTables } from './rules-sound';
 
 const S1_BASE = 0x80058; // S_1 load address; absolute pointers in S_2 = S1_BASE + S_1 offset
 
@@ -133,6 +134,8 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
     weaponBase: decodeWeaponSwitch(s1),
     // pass 10: the input region lists (S_2 linked lists read by readRegionLists, game-rules 17.1-17.4); the remake's ui.ts hit-tests against them. Generated from the user's S_2, never committed.
     inputRegions: readRegionLists(s2),
+    // the in-dungeon sound player's tables (rules-sound.ts, game-rules 20): effect / monster sample entries (offset, words, Paula period), the monster key table, the S_2 distance table. Numbers only; the PCM stays in the user's bcdfa / bcdfb-n
+    sound: extractSoundTables(s1, s2),
   };
 }
 

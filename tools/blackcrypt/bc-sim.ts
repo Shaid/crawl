@@ -38,6 +38,7 @@ import { ObjectWorld } from './object-world';
 import { floorQuadrant, alcoveClick } from './rules-floor';
 import { inventoryClick, equipClick, type InvHooks } from './rules-inventory';
 import { bookClick } from './rules-book';
+import { SoundRules, type SoundTables, type SoundState, type ChannelRequest } from './rules-sound';
 
 void _unusedMoveScan;
 const CH = (k: number) => 0x1758 + 0xa8 * k;
@@ -120,6 +121,8 @@ export interface BcConfig {
   spells?: { pageHead: number[]; next: number[]; level: number[]; pageNext: number[]; pageKey?: number[]; timers?: number[]; owned?: number[] };
   /** the plaque text table (S_2 A4-0x7B90, 6 bytes: line count, pointer; `off` = the S_1 offset of the first line; numbers only, the text itself stays in the user's files) */
   plaqueText?: { count: number; off: number }[];
+  /** the sound tables (rules-sound.ts extractSoundTables, rules-tables.json `sound`): with them every `sfx` / `msfx` note carries the channel requests the game would make */
+  sound?: SoundTables;
 }
 /** a line the game printed in its message area (`+0x1F3A8`): S_1 offset of the text, colour 1 / 2, optional character whose name comes first */
 export interface BcMessage { tick: number; off: number; colour: number; ch?: number }
@@ -138,9 +141,11 @@ export class BcSim extends ObjectWorld {
   /** P ids of every monster ever added, in order */
   monsterIds: number[] = [];
   light = 0;
+  private soundRules: SoundRules | null = null;
   constructor(cfg: BcConfig, freeIds = 60) {
     super(cfg.tables, cfg.seed, freeIds);
     this.cfg = cfg;
+    if (cfg.sound) this.soundRules = new SoundRules(cfg.sound);
     this.mw = new MemMoveWorld(this.a);
     this.a.setW(0x1a18, 1);   // the UI's "input ready" word the door click waits on
     (cfg.plaqueText ?? []).forEach((e, t) => { const o = -0x7b90 + 6 * t; this.a.setW(o, e.count); this.a.setW(o + 2, (e.off + 0x80058) >>> 16); this.a.setW(o + 4, (e.off + 0x80058) & 0xffff); });
@@ -223,6 +228,23 @@ export class BcSim extends ObjectWorld {
   monsterAlive(P: number) { return this.monsterXY(P) !== null; }
   monsterHp(P: number) { return this.a.sw(OBJ(P) + 8); }
 
+  // ------------------------------------------------------------------ sound (rules-sound.ts, game-rules 20): the UI calls the rules ports do not make, noted where the game makes them
+  private soundState(): SoundState { const a = this.a; return { px: a.w(0x1742), py: a.w(0x1740), facing: a.w(0x1744), rest: a.w(0x1746), cell: (x, y) => getL(a, CELL(x & 0x3f, y & 0x3f)) }; }
+  /** PlaySfx `+0x4AE(id, positional, x, y)`; `site` = the S_1 offset of the call; `after` = 'slide' for the door click's second sound (played when the slide ends) */
+  sfx(id: number, site: number, flag = 0, x = 0, y = 0, extra: Record<string, unknown> = {}) {
+    const req: ChannelRequest[] | null = this.soundRules ? this.soundRules.playSfx(this.soundState(), id, flag, x, y) : null;
+    this.note('sfx', { id, site, flag, x, y, req, ...extra });
+  }
+  /** the bare request `+0x26C64(id, volume, ch)` on the given channels (the pit landing; not muted by the rest state); `delayMs` = when it plays after the event */
+  sample(id: number, vol: number, chs: number[], site: number, delayMs = 0) {
+    this.note('sfx', { id, site, direct: true, delayMs, req: this.soundRules ? chs.map(ch => this.soundRules!.request(id, vol, ch)) : null });
+  }
+  /** MonsterSfx `+0x825C(P, x, y, kind)`: kind 1 = movement, 0 = attack */
+  msfx(P: number, x: number, y: number, kind: number, site: number) {
+    const req = this.soundRules ? this.soundRules.monsterSfx(this.soundState(), this.a.w(OBJ(P)), x, y, kind) : null;
+    this.note('msfx', { P, x, y, kind, site, req });
+  }
+
   // ------------------------------------------------------------------ events
   scheduleMonster(P: number, delay: number) { const xy = this.monsterXY(P) ?? [0, 0]; scheduleEvent(this.a, 1, (this.tick + delay) >>> 0, xy[0] & 0xff, xy[1] & 0xff, 0, 0, P); }
 
@@ -235,7 +257,7 @@ export class BcSim extends ObjectWorld {
     if (this.hpOf(ch) <= 0) return;
     const r = damageCharacter(this.a, this.rng, this.t.statBonusT1, ch, dmg & 0xffff, kind, flag, this.tick);
     this.note('damage', { ch, dmg, kind, hp: this.hpOf(ch) });
-    if (r.died) this.note('death', { ch });
+    if (r.died) { this.sfx(4, 0x176f6); this.note('death', { ch }); }
     if (r.gameOver) { this.gameOver = true; this.note('game-over'); }
   }
   killMonster(P: number, skipXp = false, xpBefore?: number[]) {
@@ -246,7 +268,7 @@ export class BcSim extends ObjectWorld {
       if (v.level !== lv) this.note('levelup', { ch: k, level: v.level });
     }, skipXp);
     if (r.held) { this.note('monster-held', { P, why: r.held }); return; }
-    if (r.dead) { this.note('monster-dead', { P, x: xy[0], y: xy[1], xp: [0, 1, 2, 3].map(k => getL(this.a, CH(k) + 0xa0) - before[k]) }); if (r.scan) activationScan(this.a, this.rng, this.tick); }
+    if (r.dead) { this.sfx(0, 0x7fb8); this.note('monster-dead', { P, x: xy[0], y: xy[1], xp: [0, 1, 2, 3].map(k => getL(this.a, CH(k) + 0xa0) - before[k]) }); if (r.scan) activationScan(this.a, this.rng, this.tick); }
   }
 
   // ------------------------------------------------------------------ world effects (pass 8: action executor, glyph, pit, doors, keys; all harness-diffed ports)
@@ -265,15 +287,23 @@ export class BcSim extends ObjectWorld {
     fn();
     const lost = [0, 1, 2, 3].map(k => hp0[k] - this.hpOf(k));
     this.note(typeof label === 'function' ? label() : label, { ...(typeof extra === 'function' ? extra() : extra), ...(lost.some(v => v > 0) ? { lost } : {}) });
-    for (let k = 0; k < 4; k++) if (hp0[k] > 0 && this.hpOf(k) <= 0) this.note('death', { ch: k });
+    for (let k = 0; k < 4; k++) if (hp0[k] > 0 && this.hpOf(k) <= 0) { this.sfx(4, 0x176f6); this.note('death', { ch: k }); }
     if (a.w(0x1e88) === 2 && !this.gameOver) { this.gameOver = true; this.note('game-over'); }
   }
   runAction(id: number) {
-    const a = this.a, r = 0x836 + 8 * id;
-    this.effect('action', () => executeAction(a, this.rng, this.t.statBonusT1, id, this.execHooks()), { id, op: a.b(r), x: a.b(r + 2), y: a.b(r + 3), v: a.b(r + 6) });
+    const a = this.a, r = 0x836 + 8 * id, op = a.b(r), x = a.b(r + 2), y = a.b(r + 3), px = a.w(0x1742), py = a.w(0x1740);
+    this.effect('action', () => executeAction(a, this.rng, this.t.statBonusT1, id, this.execHooks()), { id, op, x, y, v: a.b(r + 6) });
+    // the fire / ice trap handlers +0xC236 / +0xC288 (ops 0x1C / 0x1D) play sfx 0xA; a pit op that drops the party plays the fall's landing thud (+0xC3FA -> +0x23B28)
+    if (op === 0x1c || op === 0x1d) this.sfx(0xa, op === 0x1c ? 0xc24a : 0xc29c);
+    if (op >= 6 && op <= 8 && (a.w(0x1742) !== px || a.w(0x1740) !== py)) this.sample(8, 0x40, [0, 1], 0x23b54, 9 * 20);
+    // the executor's second pass (+0xCEAC): ops 3-8, 0xF-0x11, 0x18-0x1A, 0x20-0x23 sound sfx 0xA at the action's square
+    if (SECOND_PASS_SOUND.has(op)) this.sfx(0xa, 0xcece, 1, x, y);
   }
   /** TriggerActionsAt (+0xCF34) with its immediate records run in-line by the executor: plates, levers, buttons, trap squares */
   trigger(x: number, y: number, type: number) {
+    // +0xCFEC: the click of a switch / plate whose record is found and not busy, before its actions run (none for a type-0x1E record with byte +7 == 1)
+    const sid = lookupType(this.a, x, y, type);
+    if (sid && this.a.w(OBJ(sid) + 0xa) === 0 && !(this.a.b(OBJ(sid) + 5) === 0x1e && this.a.b(OBJ(sid) + 7) === 1)) this.sfx(5, 0xcff6);
     const res = triggerActions(this.a, x, y, type, this.tick, id => this.runAction(id));
     if (res.ran) this.note('trigger', { x, y, type, executed: res.executed });
   }
@@ -284,6 +314,8 @@ export class BcSim extends ObjectWorld {
     if (a.sw(c + 0x4e) <= 0) return;
     const mask = 2 - hand;
     if ((a.b(c + 0x5f) & mask) !== 0) return;                       // the hand is still busy (event 0x14 clears the bit)
+    // +0x1453C: the melee routine's first act is the swing sound (also a swing into a wall, +0x13E84); before the target search, so a miss into the air sounds too
+    this.sfx(9, 0x1453c);
     const [dx, dy] = DIRS[a.w(0x1744)];
     const fx = a.w(0x1742) + dx, fy = a.w(0x1740) + dy;
     if ((getL(a, CELL(a.w(0x1742), a.w(0x1740))) & (0x1000 << a.w(0x1744))) !== 0) return;   // a wall in front
@@ -317,8 +349,9 @@ export class BcSim extends ObjectWorld {
     for (const c of calls) {
       if (c.fn === 'damage') { this.note('monster-hit', { P, ch: c.ch, dmg: c.dmg, kind: c.kind }); this.damage(c.ch, c.dmg, c.kind, c.flag); }
       else if (c.fn === 'hold') { a.setW(0x1756, a.w(0x1756) + c.n); this.note('hold', { P, ticks: c.n }); }
-      else if (c.fn === 'openDoor') { openDoor(a, c.x, c.y); this.note('monster-opens-door', { P, x: c.x, y: c.y }); }
+      else if (c.fn === 'openDoor') { openDoor(a, c.x, c.y); this.note('monster-opens-door', { P, x: c.x, y: c.y }); this.sfx(0, 0x90ce, 1, c.x, c.y); }
       else if (c.fn === 'special') this.special(P, c.bit, pos);
+      else if (c.fn === 'msound') this.msfx(c.mon, c.x, c.y, c.kind, 0x825c);
     }
   }
   /** bits 12 / 13 of the monster's spell set: possession and flesh-to-stone (rules-spell.ts monsterPossessStone, harness 1,600 / 1,600), applied to the image */
@@ -333,6 +366,7 @@ export class BcSim extends ObjectWorld {
       bit, gfx: a.w(OBJ(P)), dir, pos: a.b(OBJ(S) + 0xb), facing: a.w(0x1744), maxHp: s16(a.w(OBJ(S) + 8)), form: chs.map(i => a.w(0x1e74 + 2 * i)), hp: chs.map(k => a.sw(CH(k) + 0x4e)),
       resist: chs.map(k => a.b(CH(k) + 0x69)), shield: chs.map(k => a.b(CH(k) + 0x83)), prot12: chs.map(k => a.b(CH(k) + 0x8f)), prot13: chs.map(k => a.b(CH(k) + 0x87)), carried: a.w(OBJ(P) + 0xa),
     } as never, STONE_POS, this.rng);
+    if (out.target !== undefined && out.target !== 4) this.msfx(P, pos.x, pos.y, 0, 0x994c);   // +0x994C: after the one-target pick
     for (const [ch, dmg, kind, flag] of out.dmg) this.damage(ch, dmg, kind, flag);
     if (out.corpseFor !== null) this.note('possessed', { P, ch: out.corpseFor });
     if (out.statue) {
@@ -359,7 +393,7 @@ export class BcSim extends ObjectWorld {
       if (c.off === VM_CALLS.attack) res = moveAct(w, P, pos, c.w5 ?? 4, 1, env, this.rng).ret;
       else if (c.off === VM_CALLS.move) res = pursue(w, P, pos, c.w5 ?? 4, env, this.rng);
       else if (c.off === VM_CALLS.spell) res = approach(w, P, pos, c.w5 ?? 0xb, env, this.rng);
-      else if (c.off === VM_CALLS.special) res = wander(w, P, pos, this.rng);
+      else if (c.off === VM_CALLS.special) res = wander(w, P, pos, this.rng, ((c.w5 ?? 0) >> 8) & 0xff);
       this.applyCalls(P, w.log.splice(0), pos);
       return { res, x: pos.x, y: pos.y, s0e: a.b(s + 0xe), vars: [0, 1, 2, 3, 4].map(i => a.b(s + 0xf + i)), hp: a.sw(o + 8), b7: a.b(o + 7) };
     };
@@ -375,17 +409,21 @@ export class BcSim extends ObjectWorld {
     const a = this.a;
     const f = (a.w(0x1744) + rel) & 3;
     const x = a.w(0x1742), y = a.w(0x1740);
-    if ((getL(a, CELL(x, y)) & (0x1000 << f)) !== 0) { this.note('blocked', { why: 'wall' }); return; }
+    if ((getL(a, CELL(x, y)) & (0x1000 << f)) !== 0) { this.sfx(8, 0x1701e); this.note('blocked', { why: 'wall' }); return; }
     const [dx, dy] = DIRS[f]; const nx = x + dx, ny = y + dy;
     const r = enterParty(a, nx, ny, a.w(0x1744), true);
+    // +0x16D48..+0x16D76: verdicts 1 / 7 / 8 bounce back, the bump sound for 1 and 7 (not for a monster, 8)
+    if (r.code === 1 || r.code === 7) this.sfx(8, 0x16d76);
     if (r.code === 1 || r.code === 8) { this.note('blocked', { why: r.code === 8 ? 'monster' : 'structure', x: nx, y: ny }); return; }
     a.setW(0x1742, r.x); a.setW(0x1740, r.y);
     if (r.code >= 2 && r.code <= 4 || r.code === 9) a.setW(0x1744, r.facing);
     this.note('step-party', { x: r.x, y: r.y, verdict: r.code });
     // the move routine +0x16CC4 after the enter test: 2 = pit / stairs down (+0x1734A damage), 3 = teleporter / stairs (+0x16C62 when the teleporter's byte +7 names a map), 5 = glyph +0x4662,
     // 6 = trap square: TriggerActionsAt(x, y, 0x1E); 7 (a kind-2 field) does nothing here
-    if (r.code === 2) this.effect('pit', () => pitEffect(a, this.rng, this.t.statBonusT1), { x: r.x, y: r.y });
+    if (r.code === 2) { this.effect('pit', () => pitEffect(a, this.rng, this.t.statBonusT1), { x: r.x, y: r.y }); this.sample(8, 0x40, [0, 1], 0x23b54, 9 * 20); }   // the fall +0x23B28: the thud when the scroll reaches 0 (step 9)
+    if (r.code === 9) this.sfx(0xd, 0x16ee0);   // the teleporter with a message
     if (r.code === 3) { const s = lookupType(a, nx, ny, 0x12); const map = s ? a.b(OBJ(s) + 7) : 0; if (map) this.execHooks().stairs!(map); else this.note('teleport', { x: r.x, y: r.y }); }
+    if (r.code === 5) this.sfx(0xa, 0x46a2);   // the glyph routine +0x4662 starts with it
     if (r.code === 5) this.effect('glyph', () => glyphEffect(a, this.rng, this.t.statBonusT1), { x: r.x, y: r.y, kind: r.code });
     if (r.code === 6) { this.note('trap', { x: r.x, y: r.y }); this.trigger(r.x, r.y, 0x1e); }
     const flipped = stepCost(a, this.t.statBonusT1); void flipped;
@@ -426,8 +464,10 @@ export class BcSim extends ObjectWorld {
   castAny(k: number, slot: number, ui: { pick?: number; map?: number } = {}) {
     const a = this.a, spell = a.b(CH(k) + 0x49 + slot);
     if (spell === 0xff || this.hpOf(k) <= 0) return;
-    if (spell === 34 || spell === 43) { this.castFacingSpell(k, spell as 34 | 43); this.spendSlot(k, slot); this.note('cast', { ch: k, spell, spent: true }); return; }
-    if (spell === 46 && this.book) { castRefresh(this.book, a.b(CH(k) + 0x46), this.cfg.spells!.pageNext); this.spendSlot(k, slot); this.note('cast', { ch: k, spell, spent: true }); return; }
+    const anti = (getL(a, CELL(a.w(0x1742), a.w(0x1740))) & 0x40000000) !== 0;   // the precondition +0x70CA: SPELL FAILED before any handler (no handler sound)
+    const castSfx = (ok: boolean, ray = false) => { if (anti || !ok) return; if (ray) this.sfx(spell === 59 ? 0xc : 0, spell === 59 ? 0x6de8 : 0x6e4e); else if (SPELL_SFX[spell] !== undefined) this.sfx(SPELL_SFX[spell], 0x4ae, 0, 0, 0, { spell }); };
+    if (spell === 34 || spell === 43) { castSfx(true); this.castFacingSpell(k, spell as 34 | 43); this.spendSlot(k, slot); this.note('cast', { ch: k, spell, spent: true }); return; }
+    if (spell === 46 && this.book) { castSfx(true); castRefresh(this.book, a.b(CH(k) + 0x46), this.cfg.spells!.pageNext); this.spendSlot(k, slot); this.note('cast', { ch: k, spell, spent: true }); return; }
     const NINE = new Set([10, 2, 51, 41, 26, 22, 24, 21, 4, 18, 44]);
     if (NINE.has(spell)) {
       a.setW(0x1a14, k);
@@ -435,6 +475,7 @@ export class BcSim extends ObjectWorld {
       for (const e of r.events) scheduleEvent(a, e.type, e.due, e.a1, e.a2, e.a3, 0, 0);
       const spent = r.ret > 0;
       if (spent) this.spendSlot(k, slot);
+      castSfx(spent);
       this.note('cast', { ch: k, spell, spent, failed: r.ret < 0 });
       return;
     }
@@ -462,6 +503,7 @@ export class BcSim extends ObjectWorld {
       this.note('ray', { ch: k, spell, total: r.ray.total, hits: r.ray.hits.map(h => ({ P: h.id, dmg: h.dmg, killed: h.killed })) });
     }
     if (r.spent) this.spendSlot(k, slot);
+    castSfx(!!r.spent && (!RAY_SPELLS[spell] || !!r.ray), RAY_SPELLS[spell] !== undefined);
     this.note('cast', { ch: k, spell, spent: r.spent });
   }
 
@@ -558,7 +600,7 @@ export class BcSim extends ObjectWorld {
       case 'attack': this.swing(c.char, c.hand ?? 0); break;
       case 'move': this.move(MOVE_REL[c.dir]); break;
       case 'turn': a.setW(0x1744, (a.w(0x1744) + 4 + c.by) & 3); for (let k = 0; k < 4; k++) adjustVitals(a, this.t.statBonusT1, k, 0xffff, 0xffff, 0xffff); break;
-      case 'openDoor': { a.setW(0x1a24, c.char ?? a.w(0x1a24)); const [dx, dy] = DIRS[a.w(0x1744)]; const e0 = this.doorState(a.w(0x1742) + dx, a.w(0x1740) + dy); const dx2 = a.w(0x1742) + dx, dy2 = a.w(0x1740) + dy; this.effect(() => { const e1 = this.doorState(dx2, dy2); return e0 === 0 && e1 === 1 ? 'door open' : e0 === 1 && e1 === 0 ? 'door close' : e0 === 2 ? 'door locked' : 'door-click'; }, () => doorClick(a, this.rng, this.t.statBonusT1, this.execHooks()), { was: e0 }); if (e0 === 2 && this.doorState(dx2, dy2) === 2) this.say(0x1d716); break; }
+      case 'openDoor': { a.setW(0x1a24, c.char ?? a.w(0x1a24)); const [dx, dy] = DIRS[a.w(0x1744)]; const e0 = this.doorState(a.w(0x1742) + dx, a.w(0x1740) + dy); const dx2 = a.w(0x1742) + dx, dy2 = a.w(0x1740) + dy; const at0 = this.log.length; this.effect(() => { const e1 = this.doorState(dx2, dy2); return e0 === 0 && e1 === 1 ? 'door open' : e0 === 1 && e1 === 0 ? 'door close' : e0 === 2 ? 'door locked' : 'door-click'; }, () => doorClick(a, this.rng, this.t.statBonusT1, this.execHooks()), { was: e0 }); if (e0 === 2 && this.doorState(dx2, dy2) === 2) this.say(0x1d716); this.doorSounds(e0, this.doorState(dx2, dy2), at0); break; }
       case 'fountain': { if (c.char !== undefined) a.setW(0x1a24, c.char); const before = a.w(0x1a22); fountainClick(a, this.t.statBonusT1, this.panelHooks()); this.note('fountain-click', { cursor: a.w(0x1a22), was: before }); break; }
       case 'plaque': { if (c.char !== undefined) a.setW(0x1a24, c.char); this.plaque = null; plaqueClick(a, 0, this.panelHooks()); const pl = this.plaque as BcPlaque | null; this.note(pl ? 'plaque-read' : 'plaque-click', pl ? { ...pl } : {}); break; }
       case 'reorder': { const o0 = [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)); reorder(a, c.a, () => c.b); this.note('reorder', { a: c.a, b: c.b, order: [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)), was: o0 }); break; }
@@ -567,7 +609,7 @@ export class BcSim extends ObjectWorld {
       case 'pull': { const k = c.char ?? a.w(0x1a24); adjustVitals(a, this.t.statBonusT1, k, 0xfffe, 0xffff, 0xffff); this.note('pull', { ch: k }); this.trigger(a.w(0x1742), a.w(0x1740), 0x1d); break; }
       case 'use': this.useItem(c.char, c.item, { pick: c.pick }); break;
       case 'cursor': this.unstow(c.char, c.item); a.setW(0x1a22, c.item); this.note('cursor', { ch: c.char, item: c.item }); break;
-      case 'useKey': { a.setW(0x1a24, c.char ?? a.w(0x1a24)); const held = a.w(0x1a22); this.effect('use-key', () => keyUse(a, this.rng, this.t.statBonusT1, this.execHooks()), () => ({ item: held, used: held !== 0 && a.w(0x1a22) === 0 })); break; }
+      case 'useKey': { a.setW(0x1a24, c.char ?? a.w(0x1a24)); const held = a.w(0x1a22); if (held && a.b(OBJ(held) + 5) === 6) this.sfx(6, 0x16ae4); this.effect('use-key', () => keyUse(a, this.rng, this.t.statBonusT1, this.execHooks()), () => ({ item: held, used: held !== 0 && a.w(0x1a22) === 0 })); break; }
       case 'cast': this.castAny(c.char, c.slot, { pick: c.pick, map: c.map }); break;
       case 'memorise': this.memorise(c.char, c.row); break;
       case 'floor': { if (c.char !== undefined) a.setW(0x1a24, c.char); this.itemClick('floor', () => floorQuadrant(a, this.t.statBonusT1, c.q, this.itemHooks()), { q: c.q }); break; }
@@ -621,6 +663,7 @@ export class BcSim extends ObjectWorld {
         if (!bk || !nx || !isReadablePage(this.a)) return;
         const head0 = bk.pageHead.slice();
         const ok = learnPageRule(this.a, { pageKey: bk.pageKey!, pageHead: bk.pageHead, owned: bk.owned }, nx);
+        if (ok) this.sfx(7, 0xf512);
         this.note(ok ? 'page-learned' : 'page-refused', { ch: this.a.w(0x1a16), moved: bk.pageHead.findIndex((h, i) => h !== head0[i]) });
       },
     };
@@ -656,6 +699,15 @@ export class BcSim extends ObjectWorld {
     for (let k = 0; k < 5; k++) { const o = CH(ch) + 0x3a + 2 * k; if (a.w(o) === item) a.setW(o, 0); }
   }
   /** the state word +0xE of the door in front of the party at (x, y), -1 when there is none */
+  /** the door click's sounds (+0x1110A, code): no slide sound on a dark party square (bit 29); sfx 0 instead of 3 when A4+0x1E5C == 5 or A4+0x1E60 != 0; sfx 1 after an opening slide unless the same */
+  private doorSounds(e0: number, e1: number, at: number) {
+    const a = this.a, open = e0 === 0 && e1 === 1, close = e0 === 1 && e1 === 0;
+    if (!open && !close) return;
+    const dark = ((getL(a, CELL(a.w(0x1742), a.w(0x1740))) >>> 29) & 1) === 1, alt = a.w(0x1e5c) === 5 || a.w(0x1e60) !== 0;
+    // the first sound precedes the state change in the game: noted at the click's start
+    if (!dark) { this.sfx(alt ? 0 : 3, open ? (alt ? 0x1129c : 0x11270) : (alt ? 0x11456 : 0x1142a), 0, 0, 0, { door: open ? 'open' : 'close' }); this.log.splice(at, 0, this.log.pop()!); }
+    if (open && !alt) this.sfx(1, 0x112ce, 0, 0, 0, { door: 'open', after: 'slide' });
+  }
   private doorState(x: number, y: number): number { const d = lookupType(this.a, x, y, 0x11); return d ? this.a.w(OBJ(d) + 0xe) : -1; }
   itemSquare(item: number): [number, number] | null { return this.monsterXY(item); }
   private memorise(k: number, row: number) {
@@ -687,7 +739,7 @@ export class BcSim extends ObjectWorld {
       else if (call.kind === 'scan') activationScan(a, this.rng, t);
     }
     if (this.book) rechargeTick(this.book, { resting, showActive: false, openPage: 0xff, mem: this.rechargeMem() });
-    popDue(a, { slot: (_ev, idx) => { if (!this.gameOver) this.runAction(idx); }, unknown: ev => { if (!this.gameOver) this.dispatchUnknown(ev); }, applied: ev => { if (ev.type >= 0x1e && ev.type <= 0x25 && ev.type !== 0x22) this.note('expire', { type: ev.type, ch: ev.a1 }); } });
+    popDue(a, { slot: (_ev, idx) => { if (!this.gameOver) this.runAction(idx); }, unknown: ev => { if (!this.gameOver) this.dispatchUnknown(ev); }, applied: ev => { if (ev.type >= 0x1e && ev.type <= 0x25 && ev.type !== 0x22) this.note('expire', { type: ev.type, ch: ev.a1 }); if (ev.type === 0x0a) this.sfx(4, 0x1342); if (ev.type === 0x22) this.sfx(0xa, 0x1d90, 1, ev.a1, ev.a2); } });
   }
   private rechargeMem(): number[] {
     const mem = new Array(0x1a0b - 0x19f8).fill(0);
@@ -699,5 +751,10 @@ export class BcSim extends ObjectWorld {
 }
 /** the statue square of each character (S_2 +0x24C, read through the flesh-to-stone harness vectors) */
 export const STONE_POS: [number, number][] = [[2, 10], [2, 13], [3, 14], [9, 14]];
+/** the executor's second pass (+0xCEAC, jump table +0xCED8): the opcodes that sound sfx 0xA at the action's square (code) */
+const SECOND_PASS_SOUND = new Set([3, 4, 5, 6, 7, 8, 0xf, 0x10, 0x11, 0x18, 0x19, 0x1a, 0x20, 0x21, 0x22, 0x23]);
+/** the spell handlers' sound (game-rules 20.4, code for the site; hyp: played when the cast is spent): sfx 7 for the healing / blessing handlers, 0 for the rest; rays: 0xC for QUAKE (pre-effect 0x66), else 0 */
+export const SPELL_SFX: Record<number, number> = { 3: 7, 9: 7, 53: 7, 7: 7, 5: 7, 54: 7, 42: 7, 6: 7, 15: 7, 27: 7, 20: 7, 40: 7, 4: 7, 48: 7, 46: 7, 45: 7, 56: 7,
+  43: 0, 22: 0, 24: 0, 21: 0, 44: 0, 13: 0, 1: 0, 32: 0, 10: 0, 12: 0, 41: 0, 19: 0, 26: 0, 34: 0, 2: 0, 51: 0 };
 const SIMPLE = new Set([1, 32, 3, 53, 9, 7, 5, 54, 6, 42, 40, 15, 27, 20, 45, 56, 12, 13, 19, 48]);
 void QN; void insertObj; void lookupType; void unlinkObj; void freeObj; void cancelEventsFor; void pickSquareTargets; void castRay;

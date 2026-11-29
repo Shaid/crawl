@@ -7,7 +7,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cache="$here/../../../build/cache/blackcrypt"
 [ -f "$cache/bcdft_decompressed.bin" ] || { echo "run tools/bcdft_decompress/build.sh run first"; exit 1; }
-"$here/build.sh"; "$here/build_move.sh"; "$here/build_spell.sh"; "$here/build_input.sh"
+"$here/build.sh"; "$here/build_move.sh"; "$here/build_spell.sh"; "$here/build_input.sh"; "$here/build_sound.sh"
 mkdir -p "$here/generated"
 python3 "$here/make_vectors_move.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/generated/vectors_move.json.gz"
 python3 "$here/make_vectors_spell.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/generated/vectors_spell.json.gz"
@@ -31,4 +31,5 @@ python3 "$here/make_vectors_equip.py" "$cache/bcdft_decompressed.bin" "$cache/bc
 python3 "$here/make_vectors_panel.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_panel.json.gz" 600
 python3 "$here/make_vectors_reorder.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_reorder.json.gz" 400
 python3 "$here/make_vectors_learn.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_learn.json.gz" 500
+python3 "$here/make_vectors_sound.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_sound.json.gz" 1600
 echo "generated vectors in $here/generated (events, boss and spells9 fixtures rewritten in place: they are small and committed)"

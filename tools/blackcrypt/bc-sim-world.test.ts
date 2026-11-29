@@ -104,11 +104,11 @@ describe('bc-sim world effects (pass 8)', () => {
   it('the party door click opens and closes an unlocked door and refuses to close it on a monster', () => {
     const s = mkSim({ monsters: [] });
     const door = s.structure(12, 11, { b5: 0x11, wE: 0 });
-    s.command({ kind: 'openDoor' }); expect(s.a.w(OBJ(door) + 0xe)).toBe(1); expect(s.log.at(-1)!.what).toBe('door open');
+    s.command({ kind: 'openDoor' }); expect(s.a.w(OBJ(door) + 0xe)).toBe(1); expect(s.log.filter(l => l.what !== 'sfx').at(-1)!.what).toBe('door open');
     s.addMonster(mon({ x: 12, y: 11, hp: 5, maxHp: 5 }));
     s.command({ kind: 'openDoor' }); expect(s.a.w(OBJ(door) + 0xe)).toBe(1);                // a monster in the doorway
     const t = mkSim({ monsters: [] }); const d2 = t.structure(12, 11, { b5: 0x11, wE: 1 });
-    t.command({ kind: 'openDoor' }); expect(t.a.w(OBJ(d2) + 0xe)).toBe(0); expect(t.log.at(-1)!.what).toBe('door close');
+    t.command({ kind: 'openDoor' }); expect(t.a.w(OBJ(d2) + 0xe)).toBe(0); expect(t.log.filter(l => l.what !== 'sfx').at(-1)!.what).toBe('door close');
   });
   it('ray kills run the death routine at the hit: loot is dropped BEFORE the XP draws (the order the 68k uses)', () => {
     const seed = 'a27740bfd561';

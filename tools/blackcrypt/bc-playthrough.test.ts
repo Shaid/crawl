@@ -55,7 +55,8 @@ export function plan(w: ReturnType<typeof playthrough>) {
     return [{ kind: 'wait' }];
   };
 }
-const compact = (s: BcSim) => s.log.map(l => `${l.tick}:${l.what}${l.P ? '#' + l.P : ''}${l.ch !== undefined ? '/' + l.ch : ''}${l.hit !== undefined ? (l.hit ? '+' : '-') : ''}${l.dmg ? '=' + l.dmg : ''}`);
+const UI_SOUND = new Set(['sfx', 'msfx']);   // the sound notes (rules-sound.ts) are UI, not part of the rules timeline
+const compact = (s: BcSim) => s.log.filter(l => !UI_SOUND.has(l.what)).map(l => `${l.tick}:${l.what}${l.P ? '#' + l.P : ''}${l.ch !== undefined ? '/' + l.ch : ''}${l.hit !== undefined ? (l.hit ? '+' : '-') : ''}${l.dmg ? '=' + l.dmg : ''}`);
 const SEED = 'a27740bfd561';
 const GOLDEN: string[] = [
   '0:step-party', '1:step-party', '2:step-party', '3:blocked', '4:door open', '5:step-party', '6:cast/1', '7:step#3', '7:step-party', '8:monster-dead#3', '8:ray/2',
@@ -170,7 +171,7 @@ export function plan2(w: ReturnType<typeof playthrough2>) {
     return [{ kind: 'wait' }];
   };
 }
-const compact2 = (s: BcSim) => s.log.map(l => `${l.tick}:${l.what}${l.id !== undefined ? '#' + l.id : ''}${l.op !== undefined ? '@' + (l.op as number).toString(16) : ''}${l.ch !== undefined ? '/' + l.ch : ''}${l.verdict !== undefined ? 'v' + l.verdict : ''}`);
+const compact2 = (s: BcSim) => s.log.filter(l => !UI_SOUND.has(l.what)).map(l => `${l.tick}:${l.what}${l.id !== undefined ? '#' + l.id : ''}${l.op !== undefined ? '@' + (l.op as number).toString(16) : ''}${l.ch !== undefined ? '/' + l.ch : ''}${l.verdict !== undefined ? 'v' + l.verdict : ''}`);
 describe('reference playthrough 2 (pass 8): trap, plate, glyph, locked door and key, pit, item, boss stages', () => {
   it('runs the whole sequence and asserts its facts', () => {
     const w = playthrough2(SEED2), s = w.s; s.play(60, plan2(w));
