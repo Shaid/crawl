@@ -134,7 +134,7 @@ function playView(s: GameSession, f: Found) {
     host.pointer({ type, x: p.x, y: p.y, button: buttonName(ev.button), ...mods(ev) });
     if (type === 'down') ev.preventDefault();
   };
-  canvas.addEventListener('pointerdown', ptr('down')); canvas.addEventListener('pointerup', ptr('up'));
+  canvas.addEventListener('pointerdown', ptr('down')); canvas.addEventListener('pointerup', ptr('up')); canvas.addEventListener('pointermove', ptr('move'));   // views that draw a pointer (Black Crypt's cursor item) follow it; the rest ignore 'move'
   canvas.addEventListener('contextmenu', ev => ev.preventDefault());   // right button is a game button (Black Crypt: inventory / back)
   const blur = () => s.loop.releaseAll();
   window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);

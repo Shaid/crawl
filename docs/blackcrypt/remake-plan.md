@@ -89,7 +89,7 @@ Art and positions, by source:
 - Map change (`+0x16C62` itself is open, game-rules 14.7): characters, carried items (and containers), light / compass / sight / haste counters, the clock and the buff / swing events are carried, everything else is the destination map; the ramp is only logged by the sim.
 - Runtime object ids are sequential from 21 (ids 1-20 = starting kit); the game allocates from its free list. Rules read records, not numbers.
 - Start pose: first corridor square of the map (`entrancePose`, same rule as the walker); the real new-game position is not in the data we decoded.
-- Starting kit: bcdfp `0x585C` records as ids 1-20, five per character in pack row 0 (hyp); no weapon is equipped (bare hand until one is found).
+- Starting kit: bcdfp `0x585E` records as ids 1-20 (game-rules 18.4, code): per character chest armour, legs, the first container (with its child) and the weapon in the hand word +0x1A, as the game's new-game init places them; the other hand starts empty. Visual check 2026-11-29: the hand boxes and AC values match the reference screenshot (hammer, mace, staff, dagger; AC 8 / 6 / 8 / 8).
 - Spell book: wired (see above); page items and the book / creation UI are stubs.
 - Browser harness: live monsters, doors, items and hit flashes are drawn (placement hyp); the adventure-screen panels are drawn ("Panels" above); no message log, no audio, no automap hookup for engine moves beyond the walker's own.
 - Not in the sim at all (see `game-rules.md` 14.7 / 15.6): LIGHT effect, held-party click whitelist (closed, game-rules 17.5), ray-kill composed harness.
@@ -103,3 +103,7 @@ Art and positions, by source:
 5. ~~Mouse hotspots beyond the door click; the game's own key-repeat behaviour~~ decoded 2026-11-29: region tables, hit test, dispatcher, keyboard map and the key rate gate are in `amiga/game-rules.md` section 17 (`tools/blackcrypt/rules-input.ts`); wired 2026-11-29 ("Input" above). Left: the panels themselves, the floor / alcove / plaque rules, `configuration.dat` bindings.
 
 Frames (gitignored, retail art): `build/blackcrypt/remake-play.png` (milestone 1: engine driving pose and HUD), `remake-play-live.png` (browser, live scene + book HUD), `live-*.png` (headless).
+
+
+## Items and the mouse (2026-11-29)
+Floor quadrants and alcoves (`rules-floor.ts`), the inventory screen (`rules-inventory.ts`: equipment / hand boxes, container boxes, 16 cells, mouth, page flip) and the spell-book page turning (`rules-book.ts`) are harness-verified ports (game-rules 18) wired as sim commands `floor` / `alcove` / `inv` / `hand` / `book` and routed from `ui.ts`. The view carries `cursorGfx`; the shell view draws that item's icon centred on the pointer (hyp for the hotspot) and the shell now forwards `pointermove`. Visual check (headless Chromium, `build/bc-items/`): the starting kit matches the reference screenshot, opening a container, lifting an item, swapping with a hand box and dropping the hammer on the floor all behave; open: equipment effects (`+0x18088`) are not applied when an item is worn, spell-page learning, plaque / fountain clicks.

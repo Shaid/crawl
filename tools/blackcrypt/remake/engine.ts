@@ -124,7 +124,7 @@ export interface BcView {
   compass: boolean;
   /** what is on the square ahead */
   ahead: { x: number; y: number; wall: boolean; monsters: { id: number; gfx: number; hp: number }[]; structures: { id: number; type: number; state: number }[]; items: { id: number; gfx: number }[] };
-  light: number; resting: boolean; gameOver: boolean; cursor: number;
+  light: number; resting: boolean; gameOver: boolean; cursor: number; /** item gfx number (record word 0, low byte) of the cursor item, 0 when empty: the item icon is the mouse pointer */ cursorGfx: number;
   /** the party hold counter A4+0x1756 (> 0 = held: the sim drops commands; the input dispatcher's whitelist reads it, game-rules 17.5) */
   held: number;
   /** the spell book: null when the engine was loaded without the book tables */
@@ -243,7 +243,7 @@ export const BcEngine = {
     }
     const bk = st.sim.book;
     const book = bk ? { pages: bk.pageHead.map((head, page) => { const spells: { id: number; level: number; timer: number }[] = []; for (let id = head, g = 0; id !== 0xff && g < 8; id = bk.next[id], g++) spells.push({ id, level: bk.level[id], timer: bk.timers[id] }); return { page, owned: !!bk.owned[page], spells }; }) } : null;
-    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, gameOver: st.sim.gameOver, cursor: a.w(0x1a22), book, scene };
+    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, gameOver: st.sim.gameOver, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
   },
 
   /**
@@ -312,6 +312,7 @@ export const BcEngine = {
       { area: 'inventory: armour box position, tab-face stencil, per-type icon variants; spell book row text, ink and level column', grade: 'hyp', note: 'panel-screens.ts SCREEN_COVERAGE' },
       { area: 'inventory screen clicks: equipment and hand boxes (page search, two-wide bracers), container boxes, the 16 cells, the mouth (food, drink), page flip, tabs', grade: 'harness', note: 'rules-inventory.ts against the real +0xF0D6 (game-rules 18.2; 4,000 vectors incl. null controls)' },
       { area: 'equipment effects when an item is worn / removed (+0x18088), spell-page learning (+0xF3A0), plaque / face clicks', grade: 'open', note: 'the sim notes equip-effect-open / learn-page-open' },
+      { area: 'cursor item drawn as the mouse pointer (the item icon, 24x24)', grade: 'hyp', note: 'drawn centred on the pointer in the shell view; the original pointer hotspot is not traced' },
       { area: 'spell-book screen: next character, next page, page strip, character tabs (+0xF548)', grade: 'harness', note: 'rules-book.ts against the real handler (game-rules 18.3); a row click memorises (memoriseClick, harness)' },
       { area: 'new-game starting kit: objects 1..20 at bcdfp+0x585E, chest / legs / container / weapon placement, weight', grade: 'code', note: 'bcdfp +0x816 read, game-rules 18.4; the other hand starts empty' },
       { area: 'character creation', grade: 'code', note: 'names, stats (min..20, pool 25), portraits; templates game-rules 1.3; whether the screen demands a spent pool is hyp; no creation UI' },

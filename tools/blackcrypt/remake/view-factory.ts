@@ -15,7 +15,7 @@ import type { BlackCryptView } from '../../walker/games';
 import { fetchRegionLists } from './shell-entry';
 import { fetchDoorAnim } from './door-anim';
 import { PanelPainter } from './panel-canvas';
-import { panelOps } from './panel';
+import { panelOps, iconFrame } from './panel';
 
 export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const [groups, lists, doorAnim] = await Promise.all([
@@ -30,6 +30,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const painter = await PanelPainter.load(ctx.assetBase, lists);
   if (lists && !painter) ctx.setStatus('panel: adventure-screen art not generated (python3 scripts/extract_adventure_ui.py); viewport only');
   const g2d = ctx.canvas.getContext('2d')!;
+  let pt: { x: number; y: number } | null = null;   // the pointer in surface pixels (moves and clicks)
   const view = () => BcEngine.view(ctx.state() as BcState);
   const drawn = () => (gv ? drawnHotspots(gv.items, gv.banks, gv.currentTick) : []);
   const apply = (o: UiOut | null) => { if (!o) return; for (const c of o.cmds) ctx.command(c); if (o.notes.length) ctx.setStatus(o.notes.join(' / ')); };
@@ -51,9 +52,16 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   return {
     render(v, f) {
       apply(ui.advance(f.dtMs, v as BcView)); surf.render(v, f);
-      if (painter) painter.paint(g2d, panelOps(v as BcView, ui.panelState(), painter.layout, painter.spellNames), { clear: true, gradient: ui.st.mode === 1 });
+      if (painter) {
+        const ops = panelOps(v as BcView, ui.panelState(), painter.layout, painter.spellNames);
+        // the cursor item: the game uses the item's 24x24 icon as the mouse pointer (hyp: drawn centred on the pointer; the original's hotspot is not traced)
+        const cg = (v as BcView).cursorGfx;
+        if (cg && pt && painter.layout.ui) ops.push({ k: 'sprite', atlas: 'items', frame: iconFrame(painter.layout.ui, cg), x: pt.x - 12, y: pt.y - 12 });
+        painter.paint(g2d, ops, { clear: true, gradient: ui.st.mode === 1 });
+      }
     },
     pointer(e) {
+      pt = { x: e.x, y: e.y };
       if (e.type !== 'down' || e.button === 'middle') return;
       if (live?.animating) return;   // the game is inside the door click while the slide plays (no input is read); dropped, not queued (hyp)
       apply(ui.pointer(e.x, e.y, e.button, view(), drawn()));

@@ -22,6 +22,7 @@ describe('floor pick-up and drop through the engine', () => {
     const e0 = st.sim.a.w(CH(0) + 0x56);
     const ev1 = play(st, { kind: 'floor', q: 0, char: 0 });
     expect(BcEngine.view(st).cursor).toBe(id);
+    expect(BcEngine.view(st).cursorGfx).toBe(0x12);                // the icon drawn as the pointer
     expect(chainOf(st, 11, 11)).toEqual([]);
     expect(st.sim.a.w(CH(0) + 0x56)).toBe(e0 - 2);              // +0x4130's AdjustVitals(-1, -1, -1) and PutTake's (-1, 0, 0)
     expect(ev1.some(e => e.what === 'floor-picked-up')).toBe(true);
