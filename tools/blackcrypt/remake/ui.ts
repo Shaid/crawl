@@ -88,7 +88,7 @@ export class BcUi {
 
   /** copy what the dispatcher reads from the engine: the hold counter (17.5), the party's HP (dead characters are skipped), the cursor item */
   sync(v: BcView) {
-    this.st.held = v.held; this.st.hp = v.party.map(p => p.hp); this.st.cursor = v.cursor;
+    this.st.held = v.held; this.st.modal = v.modal; this.st.hp = v.party.map(p => p.hp); this.st.cursor = v.cursor;
   }
 
   /** the list a press is tested against now: the screen mode's static list with this frame's hotspot slots written in (17.3) */
@@ -187,8 +187,9 @@ export class BcUi {
       case 'options': out.notes.push(a.on ? 'options panel (rest / game menu) on' : 'arrow pad on'); break;
       case 'floorItem': out.cmds.push({ kind: 'floor', q: a.quadrant, char }); break;
       case 'searchAlcove': out.cmds.push({ kind: 'alcove', char }); break;
-      case 'readPlaque': out.notes.push('plaque: +0x15D82 / +0x15F4C are not in the sim yet'); break;
-      case 'fountainOrPanel': out.notes.push('fountain / panel: not in the sim yet'); break;
+      case 'readPlaque': if (a.variant === 0) out.cmds.push({ kind: 'plaque', char }); else out.notes.push('typed-answer plate (+0x15F4C): not ported (bc-input-modals)'); break;
+      case 'fountainOrPanel': out.cmds.push({ kind: 'fountain', char }); break;
+      case 'dismissModal': out.cmds.push({ kind: 'dismiss' }); break;
       case 'handSlot': out.cmds.push({ kind: 'hand', char: a.char, hand: a.hand, active: st.active }); break;
       case 'charTab': st.sel = a.char; break;   // +0xFDD8 writes A4+0x1A14 = its argument (+0xFE4E) and redraws the right panel
       case 'statusIcon': break;

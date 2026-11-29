@@ -20,8 +20,8 @@ export const bcHud = (v: BcView): string[] => {
 /** the rules tables: committed vectors (no retail data) + the generated spell-book tables when the asset pipeline has produced them */
 export async function bcEngine(assets: AssetAccess) {
   const V = (await import('../rules_oracle/vectors.json')).default as unknown as { tables: BcRulesData['tables']; weaponBase: BcRulesData['weaponBase']; aiScripts: BcRulesData['scripts'] };
-  const rt = await assets.json<{ spellBook?: BcRulesData['spells'] }>('data/rules-tables.json');
-  return BcEngine.withRules({ tables: V.tables, weaponBase: V.weaponBase, scripts: V.aiScripts, spells: rt?.spellBook });
+  const rt = await assets.json<{ spellBook?: BcRulesData['spells']; plaqueText?: BcRulesData['plaqueText'] }>('data/rules-tables.json');
+  return BcEngine.withRules({ tables: V.tables, weaponBase: V.weaponBase, scripts: V.aiScripts, spells: rt?.spellBook, plaqueText: rt?.plaqueText });
 }
 
 /** the input region lists the asset pipeline exported from the user's S_2 (rules-tables.json `inputRegions`, game-rules 17); null when it has not run */

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { BcEngine, type BcState, type BcCmd, type BcEvent } from './engine';
-import { MapBuilder, item, monster, world, rulesBook } from './synth';
+import { MapBuilder, item, monster, world, rulesBook, door } from './synth';
 import { OBJ, CELL } from '../rules-spell9';
 
 // Item clicks through the engine (synthetic maps): the rules are the harness-verified ports (rules-floor.test.ts); these tests check the wiring.
@@ -153,5 +153,47 @@ describe('the mouth through the engine (eat and drink)', () => {
     const ev = play(st, { kind: 'inv', id: 0x11, cur: 0, char: 0, });
     expect(a.sw(CH(0) + 0x4e)).toBeGreaterThan(10); expect(a.b(OBJ(draught) + 7)).toBe(1);
     expect(BcEngine.view(st).cursor).toBe(draught); expect(ev.some(e => e.what === 'inventory-click')).toBe(true);
+  });
+});
+
+// ---- the viewport hotspot handlers (rules-panel.ts) and the message area
+import { rec, node } from './synth';
+describe('plaque, fountain and the message area through the engine', () => {
+  const plaqueWorld = (levelReq: number, text = 3) => {
+    const b = new MapBuilder().room(10, 10, 24, 12);
+    b.put(11, 11, node(rec({ w0: 1, b5: 0x20, wC: text, wE: levelReq })));
+    const w = { ...world([b.build()]), rules: { ...world([b.build()]).rules, plaqueText: [{ count: 1, off: 0x1a000 }, { count: 2, off: 0x1a100 }, { count: 4, off: 0x1a200 }] } };
+    return BcEngine.newGame(w, 7, { pose: { x: 11, y: 11, facing: 1 } });
+  };
+  it('a plaque opens its text dialog for a reader of enough level; a closed dialog takes the next press; a low level is refused with a message', () => {
+    const st = plaqueWorld(1); const a = st.sim.a;
+    a.setB(CH(0) + 0x5e, 3); a.setW(CH(0) + 0x38, 0);
+    const ev = play(st, { kind: 'plaque', char: 0 });
+    expect(ev.some(e => e.what === 'plaque-read')).toBe(true);
+    expect(BcEngine.view(st).plaque).toEqual({ index: 2, count: 4, off: 0x1a200 }); expect(BcEngine.view(st).modal).toBe(1);
+    play(st, { kind: 'dismiss' });
+    expect(BcEngine.view(st).modal).toBe(0); expect(BcEngine.view(st).plaque).toBeNull();
+    const low = plaqueWorld(9); low.sim.a.setB(CH(0) + 0x5e, 3);
+    const ev2 = play(low, { kind: 'plaque', char: 0 });
+    expect(BcEngine.view(low).plaque).toBeNull(); expect(BcEngine.view(low).modal).toBe(0);
+    expect(ev2.some(e => e.what === 'message' && e.off === 0x1d843 && e.ch === 0)).toBe(true);
+    expect(BcEngine.view(low).messages.at(-1)?.off).toBe(0x1d843);
+  });
+  it('a locked door answers in the message area; the area keeps the newest 8 lines', () => {
+    const b = new MapBuilder().room(10, 10, 24, 12); b.put(12, 11, door(2));
+    const st = BcEngine.newGame(world([b.build()]), 7, { pose: { x: 11, y: 11, facing: 1 } });
+    play(st, { kind: 'openDoor', char: 0 });
+    expect(BcEngine.view(st).messages.some(m => m.off === 0x1d716)).toBe(true);
+    for (let i = 0; i < 12; i++) st.sim.say(0x1d716 + i);
+    expect(BcEngine.view(st).messages.length).toBe(8);
+  });
+  it('a flask dipped in a fountain takes its effect; a null control: the same click without a fountain does nothing', () => {
+    const b = new MapBuilder().room(10, 10, 24, 12); b.put(12, 11, node(rec({ w0: 1, b5: 0x1f, wE: 0, b7: 2, w8: 0x9e })));
+    const st = BcEngine.newGame(world([b.build()]), 7, { pose: { x: 11, y: 11, facing: 1 } }); const a = st.sim.a;
+    const flask = obj(st, { w0: 0x12, b5: 0x05 }); a.setW(0x1a22, flask);
+    const ev = play(st, { kind: 'fountain', char: 0 });
+    expect(a.w(OBJ(flask) + 0xe)).toBe(0x9e); expect(ev.some(e => e.what === 'message' && e.off === 0x1d588 && e.colour === 2)).toBe(true);
+    const none = room(() => {}); const f2 = obj(none, { w0: 0x12, b5: 0x05 }); none.sim.a.setW(0x1a22, f2);
+    play(none, { kind: 'fountain', char: 0 }); expect(none.sim.a.w(OBJ(f2) + 0xe)).toBe(0);
   });
 });

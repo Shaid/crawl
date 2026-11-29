@@ -13,7 +13,7 @@ export const rules: BcRulesData = { tables: V.tables, weaponBase: V.weaponBase, 
 const SB = JSON.parse(readFileSync(resolve(here, '../rules_oracle/spellbook.json'), 'utf8'));
 export const rulesBook: BcRulesData = { ...rules, spells: { pageHead: SB.pageHead, pageKey: SB.pageKey, pageNext: SB.pageNext, next: SB.next, level: SB.level } };
 
-const rec = (f: { w0?: number; b5?: number; b7?: number; w8?: number; wA?: number; wC?: number; wE?: number; w10?: number; b0d?: number }) => {
+export const rec = (f: { w0?: number; b5?: number; b7?: number; w8?: number; wA?: number; wC?: number; wE?: number; w10?: number; b0d?: number }) => {
   const r = new Uint8Array(20);
   const sw = (o: number, v: number) => { r[o] = v >> 8; r[o + 1] = v & 0xff; };
   sw(0, f.w0 ?? 1); r[5] = f.b5 ?? 0; r[7] = f.b7 ?? 0; sw(8, f.w8 ?? 0); sw(0xa, f.wA ?? 0); sw(0xc, f.wC ?? 0); sw(0xe, f.wE ?? 0); sw(0x10, f.w10 ?? 0); r[0xd] = f.b0d ?? r[0xd];

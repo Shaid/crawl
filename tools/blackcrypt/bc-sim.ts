@@ -28,6 +28,7 @@ import { monsterDeath, damageCharacter, enterParty, cancelEventsFor, triggerActi
 import { executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHooks } from './rules-action';
 import { useItem, lightEffect, type ItemCallee } from './rules-item';
 import { equipEffect } from './rules-equip';
+import { fountainClick, plaqueClick } from './rules-panel';
 import { learnPage as learnPageRule, isReadablePage } from './rules-learn';
 /** S_2 +0x1F2 page-record key bytes of the shipped game (initial state); the retail tables replace them through cfg.spells.pageKey */
 const DEFAULT_PAGE_KEYS = [1, 2, 3, 4, 5, 1, 3, 4, 2, 5, 1, 4, 3, 2, 5];
@@ -101,6 +102,10 @@ export type Cmd =
   | { kind: 'pickup'; char: number; item: number }
   | { kind: 'drop'; char: number; item: number }
   | { kind: 'equip'; char: number; item: number; hand: number }
+  /** the fountain / receptacle hotspot 0x6E (+0xDD8E, rules-panel.ts, harness) and the plaque hotspot 0x6A (+0x15D82(0)); `dismiss` = the plaque dialog's close (+0x15F26: A4+0x1A26 = 0, code) */
+  | { kind: 'fountain'; char?: number }
+  | { kind: 'plaque'; char?: number }
+  | { kind: 'dismiss' }
   | { kind: 'rest'; on: boolean }
   | { kind: 'wait' };
 
@@ -110,13 +115,23 @@ export interface BcConfig {
   tables: RuleTables; weaponBase: WeaponBase; scripts: AiScripts; seed: string;
   levelRamps?: number[];   // S_2 +0x39E: the per-map accent ramp, applied by the stairs follow-up +0x16C62
   spells?: { pageHead: number[]; next: number[]; level: number[]; pageNext: number[]; pageKey?: number[]; timers?: number[]; owned?: number[] };
+  /** the plaque text table (S_2 A4-0x7B90, 6 bytes: line count, pointer; `off` = the S_1 offset of the first line; numbers only, the text itself stays in the user's files) */
+  plaqueText?: { count: number; off: number }[];
 }
+/** a line the game printed in its message area (`+0x1F3A8`): S_1 offset of the text, colour 1 / 2, optional character whose name comes first */
+export interface BcMessage { tick: number; off: number; colour: number; ch?: number }
+/** the open plaque dialog (modal A4+0x1A26 = 1): text index, line count and the S_1 offset of its first line */
+export interface BcPlaque { index: number; count: number; off: number }
 
 export class BcSim extends ObjectWorld {
   cfg: BcConfig;
   mw: MemMoveWorld;
   book: SpellBook | null = null;
   gameOver = false;
+  /** the message area: the newest 8 lines (ephemeral, not saved) */
+  messages: BcMessage[] = [];
+  /** the plaque dialog that is up, null = none */
+  plaque: BcPlaque | null = null;
   /** P ids of every monster ever added, in order */
   monsterIds: number[] = [];
   light = 0;
@@ -125,6 +140,7 @@ export class BcSim extends ObjectWorld {
     this.cfg = cfg;
     this.mw = new MemMoveWorld(this.a);
     this.a.setW(0x1a18, 1);   // the UI's "input ready" word the door click waits on
+    (cfg.plaqueText ?? []).forEach((e, t) => { const o = -0x7b90 + 6 * t; this.a.setW(o, e.count); this.a.setW(o + 2, (e.off + 0x80058) >>> 16); this.a.setW(o + 4, (e.off + 0x80058) & 0xffff); });
     if (cfg.spells) {
       const sp = cfg.spells;
       this.book = { pageHead: [...sp.pageHead], pageKey: [...(sp.pageKey ?? DEFAULT_PAGE_KEYS)], next: sp.next, level: sp.level, timers: [...(sp.timers ?? sp.next.map(() => 0))], owned: [...(sp.owned ?? sp.pageHead.map(() => 1))] };
@@ -539,7 +555,10 @@ export class BcSim extends ObjectWorld {
       case 'attack': this.swing(c.char, c.hand ?? 0); break;
       case 'move': this.move(MOVE_REL[c.dir]); break;
       case 'turn': a.setW(0x1744, (a.w(0x1744) + 4 + c.by) & 3); for (let k = 0; k < 4; k++) adjustVitals(a, this.t.statBonusT1, k, 0xffff, 0xffff, 0xffff); break;
-      case 'openDoor': { a.setW(0x1a24, c.char ?? a.w(0x1a24)); const [dx, dy] = DIRS[a.w(0x1744)]; const e0 = this.doorState(a.w(0x1742) + dx, a.w(0x1740) + dy); const dx2 = a.w(0x1742) + dx, dy2 = a.w(0x1740) + dy; this.effect(() => { const e1 = this.doorState(dx2, dy2); return e0 === 0 && e1 === 1 ? 'door open' : e0 === 1 && e1 === 0 ? 'door close' : e0 === 2 ? 'door locked' : 'door-click'; }, () => doorClick(a, this.rng, this.t.statBonusT1, this.execHooks()), { was: e0 }); break; }
+      case 'openDoor': { a.setW(0x1a24, c.char ?? a.w(0x1a24)); const [dx, dy] = DIRS[a.w(0x1744)]; const e0 = this.doorState(a.w(0x1742) + dx, a.w(0x1740) + dy); const dx2 = a.w(0x1742) + dx, dy2 = a.w(0x1740) + dy; this.effect(() => { const e1 = this.doorState(dx2, dy2); return e0 === 0 && e1 === 1 ? 'door open' : e0 === 1 && e1 === 0 ? 'door close' : e0 === 2 ? 'door locked' : 'door-click'; }, () => doorClick(a, this.rng, this.t.statBonusT1, this.execHooks()), { was: e0 }); if (e0 === 2 && this.doorState(dx2, dy2) === 2) this.say(0x1d716); break; }
+      case 'fountain': { if (c.char !== undefined) a.setW(0x1a24, c.char); const before = a.w(0x1a22); fountainClick(a, this.t.statBonusT1, this.panelHooks()); this.note('fountain-click', { cursor: a.w(0x1a22), was: before }); break; }
+      case 'plaque': { if (c.char !== undefined) a.setW(0x1a24, c.char); this.plaque = null; plaqueClick(a, 0, this.panelHooks()); const pl = this.plaque as BcPlaque | null; this.note(pl ? 'plaque-read' : 'plaque-click', pl ? { ...pl } : {}); break; }
+      case 'dismiss': a.setB(0x1a26, 0); this.plaque = null; break;
       case 'trigger': this.trigger(c.x, c.y, c.type); break;
       case 'pull': { const k = c.char ?? a.w(0x1a24); adjustVitals(a, this.t.statBonusT1, k, 0xfffe, 0xffff, 0xffff); this.note('pull', { ch: k }); this.trigger(a.w(0x1742), a.w(0x1740), 0x1d); break; }
       case 'use': this.useItem(c.char, c.item, { pick: c.pick }); break;
@@ -565,8 +584,23 @@ export class BcSim extends ObjectWorld {
       case 'wait': break;
     }
   }
+  /** record a line in the message area and the event log */
+  say(off: number, colour = 1, ch?: number) {
+    this.messages.push({ tick: this.tick, off, colour, ch }); if (this.messages.length > 8) this.messages.shift();
+    this.note('message', { off, colour, ch });
+  }
+  /** hooks of the viewport hotspot handlers (rules-panel.ts): messages go to the message area, the plaque text request opens the dialog */
+  private panelHooks() {
+    return {
+      ...this.itemHooks(),
+      ui: (off: number, args: number[]) => {
+        if (off === 0x1f3a8) this.say(args[0], args[1] ?? 1, args[2]);
+        else if (off === 0x15c36) { const ptr = ((args[1] << 16) | args[2]) >>> 0; this.plaque = { index: args[4], count: args[3], off: ptr - 0x80058 }; }
+      },
+    };
+  }
   /** hooks of the item clicks (rules-floor.ts): TriggerActionsAt runs the action chains in-line, UI calls are not simulated */
-  private itemHooks() { return { trigger: (x: number, y: number, t: number) => this.trigger(x, y, t) }; }
+  private itemHooks() { return { trigger: (x: number, y: number, t: number) => this.trigger(x, y, t), ui: (off: number, args: number[]) => { if (off === 0x1f3a8) this.say(args[0], args[1] ?? 1); } }; }
   /** hooks of the inventory clicks (rules-inventory.ts): item use goes through the sim's own use path; equipment effects (+0x18088, rules-equip.ts) are applied; the spell-page learner (+0xF3A0) is open */
   private invHooks(): InvHooks {
     return {
@@ -577,7 +611,7 @@ export class BcSim extends ObjectWorld {
         equipEffect(this.a, this.t.statBonusT1, ch, page, slot, flag, { automap: () => this.note('automap-refresh', { ch }) });
         if (flag === 0 && this.a.b(CH(ch) + 0x62) !== ac) this.note('equip-effect', { ch, page, slot, ac: this.a.b(CH(ch) + 0x62) });
       },
-      msg: off => this.note('message', { off }),
+      msg: off => this.say(off),
       learn: () => {
         const bk = this.book, nx = this.cfg.spells?.pageNext;
         if (!bk || !nx || !isReadablePage(this.a)) return;

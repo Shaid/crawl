@@ -128,6 +128,8 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
       pageKey: Array.from({ length: 15 }, (_, p) => s2[0x1f2 + 6 * p]),
       next: spells.map(sp => sp.nextInPage), level: spells.map(sp => sp.spellLevel), rechargeBase: spells.map(sp => sp.recharge),
     },
+    // pass 12: the plaque text table (S_2 A4-0x7B90 = +0x46E: 6 bytes, line count + pointer into S_1; offsets only, the text stays in the user's S_1)
+    plaqueText: readPlaqueTable(s2, s1.length),
     weaponBase: decodeWeaponSwitch(s1),
     // pass 10: the input region lists (S_2 linked lists read by readRegionLists, game-rules 17.1-17.4); the remake's ui.ts hit-tests against them. Generated from the user's S_2, never committed.
     inputRegions: readRegionLists(s2),
@@ -138,4 +140,28 @@ export function buildRulesTables(cacheDir: string, dataDir: string) {
   const f1 = `${cacheDir}/bcdft_decompressed.bin`, f2 = `${cacheDir}/bcdft_s2_data.bin`;
   if (!existsSync(f1) || !existsSync(f2)) return null;
   return extractRulesTables(readFileSync(f1), readFileSync(f2), readFileSync(`${dataDir}/bcdfp`));
+}
+
+/** the plaque text table at S_2 +0x46E: entries (line count word, pointer long) while the pointer falls inside S_1 (S_1 is linked at 0x80058). `off` = S_1 offset of the first line. */
+export function readPlaqueTable(s2: Uint8Array, s1len: number): { count: number; off: number }[] {
+  const out: { count: number; off: number }[] = [];
+  for (let o = 0x46e; o + 6 <= s2.length; o += 6) {
+    const count = (s2[o] << 8) | s2[o + 1], ptr = ((s2[o + 2] << 24) | (s2[o + 3] << 16) | (s2[o + 4] << 8) | s2[o + 5]) >>> 0, off = ptr - 0x80058;
+    if (count === 0 || count > 12 || off < 0x1a000 || off >= s1len) break;
+    out.push({ count, off });
+  }
+  return out;
+}
+
+/** every NUL-terminated printable-ASCII string of S_1's text region (0x1A000..0x20000, at least 1 character) by its offset, plus the message ink gradients (S_1 +0x1E738, 8 words per colour). Generated from the user's S_1, never committed. */
+export function extractMessageText(s1: Uint8Array): { strings: Record<string, string>; ink: number[][] } {
+  const strings: Record<string, string> = {};
+  let start = -1;
+  for (let i = 0x1a000; i < Math.min(0x20000, s1.length); i++) {
+    const c = s1[i];
+    if (c >= 0x20 && c < 0x7f) { if (start < 0) start = i; }
+    else { if (c === 0 && start >= 0 && i - start >= 1) strings[start] = String.fromCharCode(...s1.subarray(start, i)); start = -1; }
+  }
+  const ink = Array.from({ length: 24 }, (_, k) => Array.from({ length: 8 }, (_, r) => (s1[0x1e738 + 16 * k + 2 * r] << 8) | s1[0x1e739 + 16 * k + 2 * r]));
+  return { strings, ink };
 }

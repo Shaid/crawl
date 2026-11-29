@@ -17,7 +17,7 @@ export type { CharDraft };
 
 export type { Cmd as BcCmd };
 export type BcEvent = { tick: number; what: string; [k: string]: unknown };
-export interface BcRulesData { tables: RuleTables; weaponBase: WeaponBase; scripts: AiScripts; spells?: BcConfig['spells'] }
+export interface BcRulesData { tables: RuleTables; weaponBase: WeaponBase; scripts: AiScripts; spells?: BcConfig['spells']; plaqueText?: BcConfig['plaqueText'] }
 export interface BcWorld { rules: BcRulesData; maps: BcMap[]; /** 20 starting-kit records (4 characters x 5), when bcdfp was supplied */ kit: Uint8Array[] | null }
 
 const CH = (k: number) => 0x1758 + 0xa8 * k;
@@ -47,7 +47,7 @@ export class BcState {
 }
 
 function makeSim(world: BcWorld, seed: number): BcSim {
-  return new BcSim({ tables: world.rules.tables, weaponBase: world.rules.weaponBase, scripts: world.rules.scripts, spells: world.rules.spells, seed: seedToRng(seed) }, 0);
+  return new BcSim({ tables: world.rules.tables, weaponBase: world.rules.weaponBase, scripts: world.rules.scripts, spells: world.rules.spells, plaqueText: world.rules.plaqueText, seed: seedToRng(seed) }, 0);
 }
 
 /** the new-game party (docs 1.3) plus the 20-record starting kit when available. Hyp: kit item ids 1..20 in the table's order, 5 per character, in pack row 0 */
@@ -127,6 +127,12 @@ export interface BcView {
   light: number; resting: boolean; gameOver: boolean; cursor: number; /** item gfx number (record word 0, low byte) of the cursor item, 0 when empty: the item icon is the mouse pointer */ cursorGfx: number;
   /** the party hold counter A4+0x1756 (> 0 = held: the sim drops commands; the input dispatcher's whitelist reads it, game-rules 17.5) */
   held: number;
+  /** the modal dialog code A4+0x1A26 (1 = a plaque text is up; the input dispatcher routes every press to the dialog's close, game-rules 17) */
+  modal: number;
+  /** the open plaque dialog: text index, line count, S_1 offset of its first line (the text itself is read from the user's files by the shell) */
+  plaque: { index: number; count: number; off: number } | null;
+  /** the message area, newest last: S_1 offset of the text (`+0x1F3A8`), colour 1 / 2, the speaking character's index when its name comes first */
+  messages: { tick: number; off: number; colour: number; ch?: number }[];
   /** the spell book: null when the engine was loaded without the book tables */
   book: { pages: { page: number; owned: boolean; spells: { id: number; level: number; timer: number }[] }[] } | null;
   /** the squares in sight, depth 0 (own square) to 3 and lateral -1 (left) .. 1 (right) of the facing, in the walker's `project()` convention, each with its live contents */
@@ -243,7 +249,7 @@ export const BcEngine = {
     }
     const bk = st.sim.book;
     const book = bk ? { pages: bk.pageHead.map((head, page) => { const spells: { id: number; level: number; timer: number }[] = []; for (let id = head, g = 0; id !== 0xff && g < 8; id = bk.next[id], g++) spells.push({ id, level: bk.level[id], timer: bk.timers[id] }); return { page, owned: !!bk.owned[page], spells }; }) } : null;
-    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, gameOver: st.sim.gameOver, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
+    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), modal: a.b(0x1a26), plaque: st.sim.plaque ? { ...st.sim.plaque } : null, messages: st.sim.messages.map(m => ({ ...m })), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, gameOver: st.sim.gameOver, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
   },
 
   /**
