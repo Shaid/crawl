@@ -52,8 +52,10 @@ export interface UiOut {
   notes: string[];
   /** the library event the input became (absent for a timer-only advance) */
   event?: InputEvent;
+  /** sound requests the dispatcher made itself (leaf +0x4AE: PlaySfx(id, 0, 0, 0)): the key gate's busy beep, sfx 0 (rules-input.ts, harness) */
+  sfx: number[];
 }
-const empty = (): UiOut => ({ cmds: [], actions: [], notes: [] });
+const empty = (): UiOut => ({ cmds: [], actions: [], notes: [], sfx: [] });
 
 /** the raw keys the game reads (17.6): the six configurable bindings (defaults cursor keys, Del, Help = Insert here), Esc, F1-F4. F5 (hyp overview) and F6-F10 stay the browser's. */
 export const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete', 'Insert', 'Escape', 'F1', 'F2', 'F3', 'F4']);
@@ -89,6 +91,7 @@ export class BcUi {
   /** copy what the dispatcher reads from the engine: the hold counter (17.5), the party's HP (dead characters are skipped), the cursor item */
   sync(v: BcView) {
     this.st.held = v.held; this.st.order = v.order.slice(); this.st.modal = v.modal; this.st.hp = v.party.map(p => p.hp); this.st.cursor = v.cursor;
+    this.st.busy = v.busy;   // A4+0x1A1A: keys beep (sfx 0) and the ring is dropped while it is set
   }
 
   /** the list a press is tested against now: the screen mode's static list with this frame's hotspot slots written in (17.3) */
@@ -127,7 +130,7 @@ export class BcUi {
       if (id === 2) this.flash = null;
       this.sync(v);
       const r = this.run({ code: 0x800, id, x: 0, y: 0 }, v);
-      out.cmds.push(...r.cmds); out.actions.push(...r.actions); out.notes.push(...r.notes);
+      out.cmds.push(...r.cmds); out.actions.push(...r.actions); out.notes.push(...r.notes); out.sfx.push(...r.sfx);
     }
     return out;
   }
@@ -143,7 +146,7 @@ export class BcUi {
     const r = dispatch(st, ev, rects ?? (this.lists ? listFor(this.lists, st.mode, st.options !== 0) ?? undefined : undefined));
     this.startTimers(r.calls);
     const actions = actionsOf(r.calls, st);
-    const out: UiOut = { cmds: [], actions, notes: [] };
+    const out: UiOut = { cmds: [], actions, notes: [], sfx: r.calls.filter(l => l.off === 0x4ae).map(l => l.w?.[0] ?? 0) };
     // a spell-book row (mode 3, ids 0-3, +0xF548): the memorise click of the open page (the rule is the harness-verified `memorise`; the routing beyond +0xF548 is code-read)
     if (r.entered && st.mode === 3 && r.entered.label === 0xf548 && r.entered.id <= 3) out.cmds.push({ kind: 'memorise', char: st.cur, row: r.entered.id });
     // the spell-book page turning and character clicks (+0xF548 ids 0x0A, 0x14, 0x1F-0x23, 0x47-0x49): rules-book.ts, harness; the UI state follows the port (next living character / tab)

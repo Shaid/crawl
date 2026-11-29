@@ -125,7 +125,7 @@ export interface BcView {
   compass: boolean;
   /** what is on the square ahead */
   ahead: { x: number; y: number; wall: boolean; monsters: { id: number; gfx: number; hp: number }[]; structures: { id: number; type: number; state: number }[]; items: { id: number; gfx: number }[] };
-  light: number; resting: boolean; gameOver: boolean; cursor: number; /** item gfx number (record word 0, low byte) of the cursor item, 0 when empty: the item icon is the mouse pointer */ cursorGfx: number;
+  light: number; resting: boolean; /** A4+0x1746 itself (2 = the whole party asleep: PlaySfx requests nothing) */ rest: number; /** A4+0x1A1A, the input dispatcher's busy word (game-rules 20.6: the glyph the renderer draws at view slot (1, 0), `+0x2348`; that writer is renderer code, not in the sim, so it stays 0 unless a save carries it) */ busy: number; gameOver: boolean; cursor: number; /** item gfx number (record word 0, low byte) of the cursor item, 0 when empty: the item icon is the mouse pointer */ cursorGfx: number;
   /** the party hold counter A4+0x1756 (> 0 = held: the sim drops commands; the input dispatcher's whitelist reads it, game-rules 17.5) */
   held: number;
   /** the party formation A4+0x1E74: character in each name-bar position (front-left, front-right, back-right, back-left as the game numbers its bars) */
@@ -252,7 +252,7 @@ export const BcEngine = {
     }
     const bk = st.sim.book;
     const book = bk ? { pages: bk.pageHead.map((head, page) => { const spells: { id: number; level: number; timer: number }[] = []; for (let id = head, g = 0; id !== 0xff && g < 8; id = bk.next[id], g++) spells.push({ id, level: bk.level[id], timer: bk.timers[id] }); return { page, owned: !!bk.owned[page], spells }; }) } : null;
-    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), order: [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)), modal: a.b(0x1a26), plaque: st.sim.plaque ? { ...st.sim.plaque } : null, messages: st.sim.messages.map(m => ({ ...m })), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, gameOver: st.sim.gameOver, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
+    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), order: [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)), modal: a.b(0x1a26), plaque: st.sim.plaque ? { ...st.sim.plaque } : null, messages: st.sim.messages.map(m => ({ ...m })), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, rest: a.w(0x1746), busy: a.w(0x1a1a), gameOver: st.sim.gameOver, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
   },
 
   /**

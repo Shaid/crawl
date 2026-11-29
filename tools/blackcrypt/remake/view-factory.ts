@@ -64,7 +64,13 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   };
   const view = () => BcEngine.view(ctx.state() as BcState);
   const drawn = () => (gv ? drawnHotspots(gv.items, gv.banks, gv.currentTick) : []);
-  const apply = (o: UiOut | null) => { if (!o) return; for (const c of o.cmds) ctx.command(c); if (o.notes.length) ctx.setStatus(o.notes.join(' / ')); };
+  // the dispatcher's own requests (the key gate's busy beep, sfx 0): PlaySfx not positional, at once (not on an engine tick)
+  const uiSound = (ids: readonly number[]) => {
+    if (!audio || !bank || !soundRules || !ids.length) return;
+    const st = { px: 0, py: 0, facing: 0, rest: view().rest, cell: () => 0 };
+    for (const id of ids) for (const r of soundRules.playSfx(st, id, 0, 0, 0)) audio.play(voiceFor(bank, r, region(), 0, `sfx ${id} key gate`));
+  };
+  const apply = (o: UiOut | null) => { if (!o) return; uiSound(o.sfx); for (const c of o.cmds) ctx.command(c); if (o.notes.length) ctx.setStatus(o.notes.join(' / ')); };
   const surf = await createWalkerSurface(ctx, poseOf(view()), {
     poseOf,
     load: (level, pose) => loadBlackCryptView(ctx.assetBase, level, pose, { play: true, onInteract: ctx.setStatus }),

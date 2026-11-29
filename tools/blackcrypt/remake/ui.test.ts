@@ -161,3 +161,14 @@ describe('BcUi with the game\'s region lists (user S_2)', () => {
     const [x, y] = centre(find(lists!.mode1, 0x65)); expect(ui.pick(x, y, [])).toBe(0x65);
   });
 });
+
+describe('BcUi sound requests of the dispatcher (game-rules 20.6)', () => {
+  it('a key while the busy word A4+0x1A1A is set beeps (sfx 0) and empties the ring; null control: not busy, no beep', () => {
+    const st = corridor(); st.sim.a.setW(0x1a1a, 7);
+    const ui = new BcUi({ lists: null, tickMs: TICK }); const v = BcEngine.view(st); ui.sync(v);
+    const o = ui.key('ArrowUp', v)!;
+    expect(o.sfx).toEqual([0]);
+    const free = new BcUi({ lists: null, tickMs: TICK }); st.sim.a.setW(0x1a1a, 0); const v2 = BcEngine.view(st); free.sync(v2);
+    expect(free.key('ArrowUp', v2)!.sfx).toEqual([]);
+  });
+});
