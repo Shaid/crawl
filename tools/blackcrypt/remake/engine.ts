@@ -21,7 +21,7 @@ export interface BcRulesData { tables: RuleTables; weaponBase: WeaponBase; scrip
 export interface BcWorld { rules: BcRulesData; maps: BcMap[]; /** 20 starting-kit records (4 characters x 5), when bcdfp was supplied */ kit: Uint8Array[] | null }
 
 const CH = (k: number) => 0x1758 + 0xa8 * k;
-const BCDFS_SIZE = 171005, KIT_OFFSET = 0x585c;
+const BCDFS_SIZE = 171005, KIT_OFFSET = 0x585e;   // object ids 1..20 of bcdfp's initial A4 image: id k = A4' - 0x7E20 + 20 k, A4' = data hunk + 0x7FFE (game-rules 18.3)
 export const TICK_MS = 160;   // SetIdlePeriod(10): 8 vblanks PAL (game-rules 10.1)
 const CLASS_NAMES = ['FIGHTER', 'CLERIC', 'MAGIC USER', 'DRUID'];
 /** the char-record words that survive a map change (light, compass, wizard sight, detect, haste, cursor item) */
@@ -64,11 +64,16 @@ function newParty(sim: BcSim, world: BcWorld, drafts: CharDraft[]) {
   // only page 0 of each of the three books starts owned (game-rules A.1, code): pages 0, 5, 10
   if (sim.book) sim.book.owned = sim.book.pageHead.map((_h, p) => (CLASS_FIRST_PAGE.includes(p as 0 | 5 | 10) ? 1 : 0));
   if (!world.kit) return;
-  const slotWords = [0x16, 0x18, 0x1e, 0x20, 0x22];
-  world.kit.forEach((rec, i) => {
-    const id = i + 1; for (let b = 0; b < 20; b++) sim.a.setB(OBJ(id) + b, rec[b]);
-    sim.give(Math.floor(i / 5), id, slotWords[i % 5]);
-  });
+  // the new-game init (bcdfp +0x816..+0x98A, code): object ids 5i+1..5i+5 are character i's kit; id 5i+1 (chest armour, class 0x1B) goes to word +0x2C, 5i+2 (legs, 0x1C) to +0x24,
+  // 5i+3 (the container, its child 5i+4 is already linked by the record) to the first container word +0x3A, 5i+5 (the weapon) to the hand word +0x1A; the carried weight is the sum of the
+  // five records' word +8 (a long at +0xA4); +2 armour (both bytes +0x62 / +0x63) for the worn pieces (already part of `ac` above)
+  world.kit.forEach((rec, i) => { for (let b = 0; b < 20; b++) sim.a.setB(OBJ(i + 1) + b, rec[b]); });
+  for (let k = 0; k < 4; k++) {
+    const o = CH(k), id = (n: number) => 5 * k + n;
+    sim.a.setW(o + 0x2c, id(1)); sim.a.setW(o + 0x24, id(2)); sim.a.setW(o + 0x3a, id(3)); sim.a.setW(o + 0x1a, id(5));
+    let wsum = 0; for (let n = 1; n <= 5; n++) wsum += sim.a.w(OBJ(id(n)) + 8);
+    sim.a.setW(o + 0xa4, wsum >>> 16); sim.a.setW(o + 0xa6, wsum & 0xffff);
+  }
 }
 const kitReserved = (world: BcWorld) => new Set(world.kit ? Array.from({ length: 20 }, (_, i) => i + 1) : []);
 
@@ -306,7 +311,9 @@ export const BcEngine = {
       { area: 'inventory screen (mode 2): background, frames, crest, face / tab / page art, silhouettes, equipment pages, containers, cells, stipple, vitals bars', grade: 'code', note: 'panel-screens.ts from S_1 +0x14DAC / +0x23F5C / +0x15102 / +0x240F4 tables and the mode-2 region records' },
       { area: 'inventory: armour box position, tab-face stencil, per-type icon variants; spell book row text, ink and level column', grade: 'hyp', note: 'panel-screens.ts SCREEN_COVERAGE' },
       { area: 'inventory screen clicks: equipment and hand boxes (page search, two-wide bracers), container boxes, the 16 cells, the mouth (food, drink), page flip, tabs', grade: 'harness', note: 'rules-inventory.ts against the real +0xF0D6 (game-rules 18.2; 4,000 vectors incl. null controls)' },
-      { area: 'equipment effects when an item is worn / removed (+0x18088), spell-page learning (+0xF3A0), spell-book page turning, plaque / face clicks', grade: 'open', note: 'the sim notes equip-effect-open / learn-page-open; a spell-book row memorises (memoriseClick, harness)' }
+      { area: 'equipment effects when an item is worn / removed (+0x18088), spell-page learning (+0xF3A0), plaque / face clicks', grade: 'open', note: 'the sim notes equip-effect-open / learn-page-open' },
+      { area: 'spell-book screen: next character, next page, page strip, character tabs (+0xF548)', grade: 'harness', note: 'rules-book.ts against the real handler (game-rules 18.3); a row click memorises (memoriseClick, harness)' },
+      { area: 'new-game starting kit: objects 1..20 at bcdfp+0x585E, chest / legs / container / weapon placement, weight', grade: 'code', note: 'bcdfp +0x816 read, game-rules 18.4; the other hand starts empty' },
       { area: 'character creation', grade: 'code', note: 'names, stats (min..20, pool 25), portraits; templates game-rules 1.3; whether the screen demands a spent pool is hyp; no creation UI' },
     ];
   },

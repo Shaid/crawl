@@ -3153,6 +3153,8 @@ from the starting-equipment table in `bcdfp`'s DATA hunk (file offset
 > and a red shirt — i.e. no starting body armour at all, and nothing for the
 > equipment panel's paperdoll to draw.
 >
+> **Correction (2026-11-29):** the records start at `0x585E`, not `0x585C` (they are object ids 1..20 of the initial A4 image; see game-rules 18.4). Read at `+0x585E` word 0 is the gfx number, word 1 the name word (bit 15 + index), byte +5 the item class. The table below keeps the old two-byte-early offsets.
+>
 > Corrected reading of the 20-byte record at `bcdfp` file offset `0x585C`:
 >
 > | Bytes | Field | Notes |

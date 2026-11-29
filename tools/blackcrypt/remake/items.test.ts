@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { BcEngine, type BcState, type BcCmd, type BcEvent } from './engine';
-import { MapBuilder, item, monster, world } from './synth';
+import { MapBuilder, item, monster, world, rulesBook } from './synth';
 import { OBJ, CELL } from '../rules-spell9';
 
 // Item clicks through the engine (synthetic maps): the rules are the harness-verified ports (rules-floor.test.ts); these tests check the wiring.
@@ -74,5 +74,23 @@ describe('inventory screen clicks through the engine', () => {
     const st = room(() => {}); const a = st.sim.a; const it_ = obj(st, {}); a.setW(0x1a22, it_);
     play(st, { kind: 'inv', id: 0x1e, cur: 0, char: 0 });
     expect(BcEngine.view(st).cursor).toBe(it_);
+  });
+});
+
+describe('spell-book page turning through the engine', () => {
+  it('the next-page click walks the character\'s page chain and wraps; the page strip jumps; the next character skips the Fighter', () => {
+    const b0 = new MapBuilder().room(10, 10, 24, 12);
+    const st = BcEngine.newGame({ ...world([b0.build()]), rules: rulesBook }, 7, { pose: { x: 11, y: 11, facing: 1 } }); const a = st.sim.a; expect(st.sim.book).toBeTruthy();
+    a.setB(CH(1) + 0x46, 0); a.setB(CH(1) + 0x47, 0); a.setB(CH(1) + 0x48, 1); a.setW(CH(1) + 0x4e, 50); a.setW(CH(2) + 0x4e, 50);
+    play(st, { kind: 'book', id: 0x14, sel: 1, ready: true });
+    expect(a.b(CH(1) + 0x47)).toBe(1); expect(a.b(CH(1) + 0x48)).toBe(2);
+    play(st, { kind: 'book', id: 0x22, sel: 1, ready: true });                  // the page strip: page number 4 = the 4th page of the chain
+    expect(a.b(CH(1) + 0x47)).toBe(3); expect(a.b(CH(1) + 0x48)).toBe(4);
+    play(st, { kind: 'book', id: 0x14, sel: 1, ready: true }); play(st, { kind: 'book', id: 0x14, sel: 1, ready: true });
+    expect(a.b(CH(1) + 0x47)).toBe(0); expect(a.b(CH(1) + 0x48)).toBe(1);        // past the last page: back to the first
+    play(st, { kind: 'book', id: 0x0a, sel: 1, ready: true });
+    expect(a.w(0x1a14)).toBe(2);
+    play(st, { kind: 'book', id: 0x14, sel: 1, ready: false });                  // null control: not ready = nothing
+    expect(a.b(CH(1) + 0x47)).toBe(0);
   });
 });

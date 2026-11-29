@@ -53,7 +53,9 @@ describe.skipIf(!have)('BcEngine on the retail files', () => {
     const w = eng.load(fs, 'amiga') as ReturnType<typeof BcEngine.load>;
     const st = BcEngine.newGame(w, 7);
     const v = BcEngine.view(st);
-    expect(v.party.map(p => p.pack.filter(Boolean).length)).toEqual([5, 5, 5, 5]);
+    expect(v.party.map(p => p.pack.filter(Boolean).length)).toEqual([3, 3, 3, 3]);
+    // the game's new-game init (game-rules 18.3): ids 5i+1 / 5i+2 are the worn chest and leg pieces, 5i+5 sits in the hand word +0x1A, 5i+3 is the first container
+    for (let k = 0; k < 4; k++) { const o = 0x1758 + 0xa8 * k, a = st.sim.a; expect([a.w(o + 0x2c), a.w(o + 0x24), a.w(o + 0x3a), a.w(o + 0x1a)]).toEqual([5 * k + 1, 5 * k + 2, 5 * k + 3, 5 * k + 5]); expect(a.w(-0x6e7a + 0x14 * (5 * k + 1) + 4)).toBe(0x0f1b); }
     const ev: BcEvent[] = [];
     for (let t = 0; t < 4; t++) ev.push(...BcEngine.step(st, [{ kind: 'move', dir: 'forward' }]));
     expect(ev.some(e => e.what === 'step-party')).toBe(true);

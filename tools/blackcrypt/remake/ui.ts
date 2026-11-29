@@ -146,6 +146,13 @@ export class BcUi {
     const out: UiOut = { cmds: [], actions, notes: [] };
     // a spell-book row (mode 3, ids 0-3, +0xF548): the memorise click of the open page (the rule is the harness-verified `memorise`; the routing beyond +0xF548 is code-read)
     if (r.entered && st.mode === 3 && r.entered.label === 0xf548 && r.entered.id <= 3) out.cmds.push({ kind: 'memorise', char: st.cur, row: r.entered.id });
+    // the spell-book page turning and character clicks (+0xF548 ids 0x0A, 0x14, 0x1F-0x23, 0x47-0x49): rules-book.ts, harness; the UI state follows the port (next living character / tab)
+    else if (r.entered && st.mode === 3 && r.entered.label === 0xf548 && r.entered.id > 3) {
+      const id = r.entered.id, sel0 = st.sel;
+      out.cmds.push({ kind: 'book', id, sel: sel0, ready: st.ready !== 0, x: ev.x });
+      if (st.ready !== 0 && id === 0x0a) { let s = (sel0 + 1) & 3; for (let g = 0; g < 8 && (s === 0 || st.hp[s] < 1); g++) s = (s + 1) & 3; st.sel = s; st.cur = s; }
+      if (st.ready !== 0 && id >= 0x47 && id <= 0x49 && st.hp[id - 0x46] >= 1 && sel0 !== id - 0x46) { st.sel = id - 0x46; st.cur = id - 0x46; }
+    }
     // the inventory screen's handler +0xF0D6 (also the container boxes' +0x12128 leaf): rules-inventory.ts, harness-verified against the real routine
     else if (modeBefore === 2 && st.mode === 2 && (r.entered?.label === 0xf0d6 || r.calls.some(l => l.off === 0x12128))) out.cmds.push({ kind: 'inv', id: r.entered?.id ?? st.id, cur: st.cur, char: st.active });
     else if (r.entered) out.notes.push(`screen ${st.mode} region ${r.entered.id}: handler +0x${r.entered.label.toString(16)} not ported (bc-input-mode24-handlers)`);

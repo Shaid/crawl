@@ -31,6 +31,7 @@ import { ramBossItem } from './rules-boss';
 import { ObjectWorld } from './object-world';
 import { floorQuadrant, alcoveClick } from './rules-floor';
 import { inventoryClick, equipClick, type InvHooks } from './rules-inventory';
+import { bookClick } from './rules-book';
 
 void _unusedMoveScan;
 const CH = (k: number) => 0x1758 + 0xa8 * k;
@@ -85,6 +86,8 @@ export type Cmd =
   | { kind: 'memorise'; char: number; row: number }
   /** the four floor boxes of the viewport (+0x11ADA, q 0..3): pick up into / drop from the cursor (rules-floor.ts, harness); `char` becomes the active character first */
   | { kind: 'floor'; q: number; char?: number }
+  /** the spell-book screen's page turning / character clicks (+0xF548 ids 0x0A 0x14 0x1F-0x23 0x28 0x29 0x47-0x49; rules-book.ts, harness): `sel` = the book's character (A4+0x1A14) before the click, `x` = the pointer x */
+  | { kind: 'book'; id: number; sel: number; ready: boolean; x?: number }
   /** the inventory screen's region handler (+0xF0D6, screen mode 2): `id` = region id, `cur` = the character whose inventory is open (A4+0x1A16); rules-inventory.ts, harness */
   | { kind: 'inv'; id: number; cur: number; char?: number }
   /** a hand box of the adventure screen (+0xE56A with page 0, slot 2 / 3 = region ids 0x14.. in mode 1): swap with the cursor item */
@@ -541,6 +544,13 @@ export class BcSim extends ObjectWorld {
       case 'cast': this.castAny(c.char, c.slot, { pick: c.pick, map: c.map }); break;
       case 'memorise': this.memorise(c.char, c.row); break;
       case 'floor': { if (c.char !== undefined) a.setW(0x1a24, c.char); this.itemClick('floor', () => floorQuadrant(a, this.t.statBonusT1, c.q, this.itemHooks()), { q: c.q }); break; }
+      case 'book': {
+        const bk = this.cfg.spells; if (!bk) break;
+        a.setW(0x1a14, c.sel); a.setW(0x1a18, c.ready ? 1 : 0); a.setW(0x1eb8, c.x ?? 0);
+        bookClick(a, bk.pageNext, c.id, { ui: () => {} });
+        this.note('book-click', { id: c.id, sel: a.w(0x1a14), page: a.b(CH(a.w(0x1a14)) + 0x47) });
+        break;
+      }
       case 'inv': { if (c.char !== undefined) a.setW(0x1a24, c.char); a.setW(0x1a16, c.cur); this.invClick(() => inventoryClick(a, this.t.statBonusT1, c.id, this.invHooks()), 2, { id: c.id }); break; }
       case 'hand': { if (c.active !== undefined) a.setW(0x1a24, c.active); this.invClick(() => { equipClick(a, this.t.statBonusT1, c.char, 0, c.hand, this.invHooks()); return true; }, 1, { char: c.char, hand: c.hand }); break; }
       case 'alcove': { if (c.char !== undefined) a.setW(0x1a24, c.char); this.itemClick('alcove', () => alcoveClick(a, this.t.statBonusT1, this.itemHooks()), {}); break; }

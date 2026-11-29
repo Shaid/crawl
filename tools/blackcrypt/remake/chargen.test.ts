@@ -152,7 +152,7 @@ describe.skipIf(!['bcdfs', 'bcdfp', 'bcdft'].every(n => existsSync(resolve(DATA,
     const party = defaultParty(); party[1] = { name: 'ABBOT', stats: [12, 8, 20, 6, 12], portrait: 3 };
     const st = BcEngine.newGame(w, 11, { party });
     const v0 = BcEngine.view(st);
-    expect(v0.party.map(p => p.pack.filter(Boolean).length)).toEqual([5, 5, 5, 5]);   // the kit is still there
+    expect(v0.party.map(p => p.pack.filter(Boolean).length)).toEqual([3, 3, 3, 3]);   // chest, legs and the hand weapon (the container word is separate); game-rules 18.3
     expect(v0.party[1].name).toBe('ABBOT'); expect(st.sim.a.b(CH(1) + 0x65)).toBe(20);   // WIS
     run(st, 300, [{ kind: 'turn', by: 1 }]);
     expect(BcEngine.view(st).party[1].name).toBe('ABBOT');

@@ -26,4 +26,5 @@ python3 "$here/make_vectors_regions.py" "$cache/bcdft_decompressed.bin" "$cache/
 python3 "$here/make_vectors_inv.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_inv.json.gz" 700
 python3 "$here/make_vectors_inv.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/generated/vectors_inv.json.gz" 4000
 python3 "$here/make_vectors_floor.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_floor.json.gz" 500
+python3 "$here/make_vectors_book.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_book.json.gz" 500
 echo "generated vectors in $here/generated (events, boss and spells9 fixtures rewritten in place: they are small and committed)"
