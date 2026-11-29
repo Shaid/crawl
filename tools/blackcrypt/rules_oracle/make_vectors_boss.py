@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate vectors_boss.json.gz: the Ram-boss stage-machine item effects PROTECTOR (S_1 +0x78DA), SOULFREEZER (+0x79C2), VORTEX (+0x7B2E)
+"""Generate vectors_boss.json.gz: the Estoroth stage-machine item effects PROTECTOR (S_1 +0x78DA), SOULFREEZER (+0x79C2), VORTEX (+0x7B2E)
 run in the real 68k (oracle_spell 'script' mode, hooks on the UI / scheduler calls). Usage: make_vectors_boss.py <s1.bin> <s2.bin> [out.json.gz].
 FORCEHAMMER (+0x7C40) is not harnessed (animation + object removal); see game-rules.md section 11. Evidence: harness."""
 import gzip, json, random, subprocess, sys, pathlib

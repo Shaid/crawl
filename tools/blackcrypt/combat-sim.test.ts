@@ -257,7 +257,7 @@ describe('combat-sim: executable form of game-rules.md section 9', () => {
     });
   });
 
-  describe('Ram-boss stage machine (rules-boss.ts, 900 / 900 vs the 68k)', () => {
+  describe('Estoroth stage machine (rules-boss.ts, 900 / 900 vs the 68k)', () => {
     const bossSim = (o: Partial<SimConfig> = {}) => {
       const p = startingParty(tables); p.forEach(c => { c.hp = c.maxHp = 5000; }); p[0].weapon = { gfx: 3, extra: 0 };
       return new CombatSim(cfg({ party: p, width: 10, initiallyActive: true, monsters: [monster({ x: 2, y: 1, gfx: 0x80c5, hp: 80, maxHp: 400, b2: 1, sb0a: 1 })], ...o }));

@@ -100,10 +100,10 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
     },
     // item use effects (object word +0xE, dispatch table S_1 +0x12FEA): 0x8D-0x90 resolved this pass (code for the routine, bcdfs item data for the names)
     itemEffects890: {
-      0x8d: { routine: 0x78da, name: 'PROTECTOR', what: 'Ram-boss stage 1 -> 2 (harness): +75 magic resistance (+0x69) to every living character below 75 for 200 ticks (event 0x25 expiry sets the stage back to 1)' },
-      0x8e: { routine: 0x79c2, name: 'SOULFREEZER', what: 'Ram-boss stage 2 -> 3 (harness, rules-boss.ts): face the boss (gfx 0x80C5), freeze it 200 ticks' },
-      0x8f: { routine: 0x7b2e, name: 'VORTEX', what: 'Ram-boss stage 3 -> 4 (harness, rules-boss.ts)' },
-      0x90: { routine: 0x7c40, name: 'FORCEHAMMER', what: 'Ram-boss stage 4 -> 5 (code): removes the boss, ending (game-rules.md 11.3)' },
+      0x8d: { routine: 0x78da, name: 'PROTECTOR', what: 'Estoroth stage 1 -> 2 (harness): +75 magic resistance (+0x69) to every living character below 75 for 200 ticks (event 0x25 expiry sets the stage back to 1)' },
+      0x8e: { routine: 0x79c2, name: 'SOULFREEZER', what: 'Estoroth stage 2 -> 3 (harness, rules-boss.ts): face the boss (gfx 0x80C5), freeze it 200 ticks' },
+      0x8f: { routine: 0x7b2e, name: 'VORTEX', what: 'Estoroth stage 3 -> 4 (harness, rules-boss.ts)' },
+      0x90: { routine: 0x7c40, name: 'FORCEHAMMER', what: 'Estoroth stage 4 -> 5 (code): removes the boss, ending (game-rules.md 11.3)' },
     },
     // pass 7: world-rule constants the unified sim (bc-sim.ts) uses; each is read from the data or fixed by a harnessed routine (game-rules.md section 14)
     worldRules: {

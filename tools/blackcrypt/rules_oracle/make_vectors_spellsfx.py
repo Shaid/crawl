@@ -48,7 +48,7 @@ def gen(spell):
     pflags |= 0x40000000 if rnd.random() < 0.1 else 0
     pflags |= rnd.choice([0, 0, 0, 0x10000, 0x30000])
     w.l(CELL(px, py), pflags); w.px, w.py = px, py
-    # the front squares: a monster group (sometimes the ram boss), a structure (glyph / trap / wall), or nothing
+    # the front squares: a monster group (sometimes Estoroth), a structure (glyph / trap / wall), or nothing
     for k in (1, 2):
         fx, fy = px + DX[f][0] * k, py + DX[f][1] * k
         r = rnd.random(); base_id = 1 + 6 * (k - 1); chain = []
@@ -89,7 +89,7 @@ for spell in range(60):
         cell = [v for k, o, v in w.p if k == 'l' and o == CELL(w.px, w.py)][-1]
         cases.append(dict(spell=spell, seed=sd, pick=pick, anti=1 if cell & 0x40000000 else 0))   # the world is reproducible from the generator (deterministic); only what the test reads is stored
 # family 'item': the item-use dispatcher +0x12FEA (character, item) with the effect routines it calls running FOR REAL (LIGHT, DISPEL, the rays, HEALING,
-# RAISE DEAD, the four Ram-boss items), so the case records the whole sound sequence of using that item; the boss stage A4+0x1A1E is drawn 0..5
+# RAISE DEAD, the four Estoroth items), so the case records the whole sound sequence of using that item; the boss stage A4+0x1A1E is drawn 0..5
 for n in range(N * 12):
     w = gen(0xFF); ch = rnd.randrange(4); item = 30; eff = rnd.choice(list(range(0x7E, 0xAB)) + [0x8D, 0x8E, 0x8F, 0x90] * 3)
     w.w(OB(item), rnd.choice([0x12, 0x13])); w.b(OB(item) + 5, 0x15); w.w(OB(item) + 0xE, eff); w.w(OB(item) + 0x10, rnd.randrange(0, 4000)); w.w(OB(item) + 0x12, 0)

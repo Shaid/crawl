@@ -6,7 +6,7 @@ Evidence grades: **harness** = diffed against the game's real 68k routine run in
 
 Companion data: `game-rules-spells.json` (60-spell table, machine readable), `game-rules-world.json` (field maps, vitals constants, item-effect tables). Exported by `buildAssets`: `public/assets/blackcrypt/amiga/data/rules-tables.json` (see §6).
 
-> **Sound (2026-11-29, §20):** the in-dungeon sound player (request routines, positional volume, monster tables, the vblank Paula driver) is harness-verified; the call sites are graded in §20.4, with the spell handlers, item use, the Ram-boss items and the weapon-box click harness-verified in §20.6; no music plays in the dungeon (§20.1).
+> **Sound (2026-11-29, §20):** the in-dungeon sound player (request routines, positional volume, monster tables, the vblank Paula driver) is harness-verified; the call sites are graded in §20.4, with the spell handlers, item use, the Estoroth items and the weapon-box click harness-verified in §20.6; no music plays in the dungeon (§20.1).
 
 ## 2026-11-23 status summary (pass 2 in §8-§9, pass 3 in §10, pass 4 in §11, pass 5 in §12, pass 6 in §13, **pass 7 (final) in §14: §14.1 is the current status of every system, §14.7 the final not-verified list, §14.6 the build guide**; the first table below is the pass-2 state, kept for history)
 
@@ -248,7 +248,7 @@ One game tick = one call of the tick handler, which the main loop runs when the 
 * **RNG**: the six-byte state starts as the constant `2D 14 CA 66 59 AF` (S_1 +0x26882) and is advanced by (the sum of the four bytes of `seconds + microseconds` from Intuition `CurrentTime`, mod 256) + 1 steps (S_1 +0xD390 -> +0x26888), once at program start. Remake: seed from any entropy source.
 
 ### 8.10 Items and the small open items
-* Item use effects 0x80-0x90 (code, `+0x12FEA`): 0x80 light, 0x81 dispel, 0x82 pestilence ray, 0x83 fireball ray, 0x84 healing I, 0x85 stone fire ray, 0x86 healing II, 0x87 chant of orlin ray, 0x88 freeze ray, 0x89 quake ray, 0x8A sustenance (food / water to 5000), 0x8B raise dead, 0x8C boss-killer ray (magnitude 200, only gfx 0x80BE / 0x80C5-class targets, §A.5); **0x8D-0x90** call `+0x78DA` (+75 resistance to every living character for 200 ticks, event 0x25) and `+0x79C2` / `+0x7B2E` / `+0x7C40` (the Ram-boss stage machine on `A4+0x1A1E`, 1 -> 2 -> 3, spawns the stage-2 monster); which index calls which routine, and the item names, are **open** (smallest step: read the dispatch table at `+0x12FEA`).
+* Item use effects 0x80-0x90 (code, `+0x12FEA`): 0x80 light, 0x81 dispel, 0x82 pestilence ray, 0x83 fireball ray, 0x84 healing I, 0x85 stone fire ray, 0x86 healing II, 0x87 chant of orlin ray, 0x88 freeze ray, 0x89 quake ray, 0x8A sustenance (food / water to 5000), 0x8B raise dead, 0x8C boss-killer ray (magnitude 200, only gfx 0x80BE / 0x80C5-class targets, §A.5); **0x8D-0x90** call `+0x78DA` (+75 resistance to every living character for 200 ticks, event 0x25) and `+0x79C2` / `+0x7B2E` / `+0x7C40` (the Estoroth stage machine on `A4+0x1A1E`, 1 -> 2 -> 3, spawns the stage-2 monster); which index calls which routine, and the item names, are **open** (smallest step: read the dispatch table at `+0x12FEA`).
 * **Ogre Blade "life force will slowly drain"**: gfx 140 (0x8C) appears in code only in the weapon-rule table (`+0xBF92`: triple damage against the 0xB2 / 0xBE bosses); the periodic block above has no per-weapon HP loss and the clue text (S_1 +0x1BA6F) is flavour (**negative evidence, code**).
 * **Mask of True Sight** (gfx 0xC0, the item at character offset +0x36): without it the weapon bonus against monster type 0xB1 is -10 (`+0xBFFE`, part of the **harness-verified** weapon matrix).
 * Counters `+0x89`, `+0x8D`, `+0x8E`: `+0x8D` / `+0x8E` are the ice / fire bolt resist flags (A.4); `+0x89` still **open** (no reader found in the tick, melee or special-attack paths).
@@ -295,7 +295,7 @@ Five memorised slots per character, no mana, no failure roll (anti-magic squares
 Monsters carry one item chain (record word +0xA) dropped on death; no gold, shops or random encounters; the only spawners are generator structures (type 0x2E: spawn when count > 0, cooldown 30 + rand(30) ticks, live monsters in range <= limit, Appendix B e). Items, weights and enchantments: Appendix B(g).
 
 ### 9.9 What the spec still lacks (after pass 3; the current list is §11.11)
-See §11.11. In short: the real pathfinder search order beyond what §10.3 harnesses, the ranged / spell branch of monster acts as harness, party-side spell effects wired into `combat-sim.ts`, square stacking beyond the cases listed in §10.3, the weight term of the swing cooldown and per-step cost, the Ram-boss stage machine (item effects 0x8E-0x90, gfx 0x80C5), and the generator scan `+0xB614`.
+See §11.11. In short: the real pathfinder search order beyond what §10.3 harnesses, the ranged / spell branch of monster acts as harness, party-side spell effects wired into `combat-sim.ts`, square stacking beyond the cases listed in §10.3, the weight term of the swing cooldown and per-step cost, the Estoroth stage machine (item effects 0x8E-0x90, gfx 0x80C5), and the generator scan `+0xB614`.
 
 **Status table, pass 4 (current; grades: H harness, C code, h hyp, O open; detail in §11)**
 
@@ -305,7 +305,7 @@ See §11.11. In short: the real pathfinder search order beyond what §10.3 harne
 | 2 Combat | player melee, monster act (melee, bolts, hold, specials), behaviour VM, pathfinder, mover, stacking, activation scan and type-10 switch, pursue / approach / wander, XP, vitals tick (all H); `combat-sim.ts` now runs the real chain (§11.1) | possession / stone not applied in the sim, monster VM `TELEPORT` op, generator half of `+0xB614`, weight term of cooldown and step cost |
 | 3 Spells | cast dispatcher for rays and 20 simple spells, memorise, recharge, DISMISS / BINDING / REFRESH, **buff-expiry events 0x1E-0x25 (H, 600 / 600, §11.2)** | RAISE DEAD, TELEPORT, CREATE FOOD, REVEAL TRUTH, REMOVE GLYPH, DISPEL MAGIC, REMOVE TRAP, CREATE WALL, READ RUNE (C only; the `G` harness token of §11.2 makes them cheap) |
 | 4 World | vitals, resting, traps, locks, doors (`+0x9056`, C), no random encounters, no shops | A4+0x1A22 / 0x1A24 interaction events, generator structure half of `+0xB614` |
-| 5 Boss | **Ram-boss stage machine: PROTECTOR, SOULFREEZER, VORTEX (H, 900 / 900, §11.3)**, FORCEHAMMER (C), hold at 49 hp (H) | FORCEHAMMER animation / ending, boss `TELEPORT` and `TRANSFORM` VM ops in the sim |
+| 5 Boss | **Estoroth stage machine: PROTECTOR, SOULFREEZER, VORTEX (H, 900 / 900, §11.3)**, FORCEHAMMER (C), hold at 49 hp (H) | FORCEHAMMER animation / ending, boss `TELEPORT` and `TRANSFORM` VM ops in the sim |
 | 6 Remake spec | §9 + §11.10 (graded system list) | §11.11 |
 
 ## 10. Pass 3 (2026-11-23): real tick length, movement, player spells, specials, combat-sim
@@ -366,7 +366,7 @@ Directions: 0 = y+1, 1 = x+1, 2 = y-1, 3 = x-1; a cell wall bit `0x1000 << d` bl
 Common prefix: one-target pick, `rand8(100) < +0x69` resists, then `+0x83 && rand8(100) > 50` resists. **Possession (bit 12)** acts only for gfx 0x80B7: picks the two front targets, swaps when `rand16(100) > 50`, takes the first with `+0x8F == 0`, kills it (DamageCharacter with its full HP, kind 4, flag 0), creates a corpse object linked into the monster's carried chain, turns the monster into gfx 0x80B8 with hp = maxHp = 150 and sets UI flags `A4-0x708E = 0x15`, `A4-0x708A = 10`. **Stone (bit 13)** acts for any monster: the prefix target unless `+0x87 != 0`, same kill, creates a type 0x2F statue at the per-character position table (S_2 `+0x24C`) remembering the character.
 
 ### 10.6 Item effects 0x8D-0x90, counter `+0x89`, held-party input, starting vitals
-* **Item effects (code from the dispatch jump table at S_1 `+0x136FA`, names from the shipped `bcdfs` item records whose effect word `+0xE` has the value)**: **0x8D PROTECTOR** (map 8) -> `+0x78DA` (event 0x25: +75 resistance `+0x69` to every living character for 200 ticks); **0x8E SOULFREEZER** (map 5) -> `+0x79C2`, **0x8F VORTEX** (map 7) -> `+0x7B2E`, **0x90 FORCEHAMMER** (map 10) -> `+0x7C40`: the three Ram-boss stage-machine routines on `A4+0x1A1E` (decoded in pass 4, §11.3). Other holders seen in the data: 0x8A HORN OF PLENTY, 0x8B ORB OF LIFE / ROD OF RESURRECTION, 0x8C MIRROR SHIELD.
+* **Item effects (code from the dispatch jump table at S_1 `+0x136FA`, names from the shipped `bcdfs` item records whose effect word `+0xE` has the value)**: **0x8D PROTECTOR** (map 8) -> `+0x78DA` (event 0x25: +75 resistance `+0x69` to every living character for 200 ticks); **0x8E SOULFREEZER** (map 5) -> `+0x79C2`, **0x8F VORTEX** (map 7) -> `+0x7B2E`, **0x90 FORCEHAMMER** (map 10) -> `+0x7C40`: the three Estoroth stage-machine routines on `A4+0x1A1E` (decoded in pass 4, §11.3). Other holders seen in the data: 0x8A HORN OF PLENTY, 0x8B ORB OF LIFE / ROD OF RESURRECTION, 0x8C MIRROR SHIELD.
 * **Counter `+0x89`** (effect index 0x1B in `+0x82 + (effect - 0x14)`): no direct reader or writer exists in S_1 (searched all `0x17E1(a4)` forms and every constant 0x1B), so it is **unused** (negative evidence, code).
 * **Held party** (`+0x1756 > 0`, input dispatcher `+0xD6D8`, "party-click whitelist"): mouse events (event codes 2 and 4) are ignored while held **except** in screen mode 1 (`A4+0x174A == 1`) when the clicked region id `A4+0x1EB4` is 8, 9 or 0x5B (code); keyboard / movement events while held are diverted to `+0x14920(0, 1)` unless the screen mode is 1 (code). What regions 8 / 9 / 0x5B are is **hyp** (the on-screen turn controls); not harnessed.
 
@@ -384,19 +384,19 @@ An executable §9: a headless tick loop over a small rectangular map. Composed f
 
 ### 10.9 What the spec still lacked after pass 3 (superseded by §11.11; kept for history)
 1. Combat-sim does not yet use `rules-move.ts` (pursue / activation scan) or the spell memorise / recharge / heal functions.
-2. The generator half of `+0xB614`, the door-open routine `+0x9056`, the hold effect `+0x58FA`, the Ram-boss stage machine (`+0x79C2` / `+0x7B2E` / `+0x7C40`, gfx 0x80C5).
+2. The generator half of `+0xB614`, the door-open routine `+0x9056`, the hold effect `+0x58FA`, the Estoroth stage machine (`+0x79C2` / `+0x7B2E` / `+0x7C40`, gfx 0x80C5).
 3. Buff-expiry event handlers (0x1E-0x24), RAISE DEAD / TELEPORT / CREATE FOOD and the other code-read spells.
 4. The real wall-clock region (PAL or NTSC) of the shipped disk; the weight term of cooldown / step cost.
 5. The `A4+0x1A26` branches in the pursue routine (`+0x95F7E`, `+0x9642C`, `+0x9653C`).
 
-## 11. Pass 4 (2026-11-23): sim wired to the verified chain, expiry events, Ram-boss stage machine, remake spec completion
+## 11. Pass 4 (2026-11-23): sim wired to the verified chain, expiry events, Estoroth stage machine, remake spec completion
 
 Evidence labels as before (**harness**, **code**, **hyp**, **open**). New harness pieces: `oracle_spell.c` gains `G start stop` (run a mid-function range, with `D n v` / `A n v` register presets) so a piece of a big function can be diffed without a call frame; `make_vectors_events.py` / `vectors_events.json.gz`, `make_vectors_boss.py` / `vectors_boss.json.gz`; TS in `rules-spell.ts` (`applyExpiry`, `A4Mem`) and the new `rules-boss.ts`. No protection data was read or recorded.
 
 | Rule | Routine (S_1) | Parity | Null control |
 |---|---|---|---|
 | Buff-expiry events 0x1E, 0x1F, 0x20, 0x21, 0x23, 0x24, 0x25 (char bytes, counters, global words, redraw flags) | dispatch chain +0x1F34, handlers +0x1968..+0x1F2C | 600 / 600 | dropping the `a2 == 0` gate on the AC subtraction: > 10 disagree |
-| Ram-boss item effects PROTECTOR / SOULFREEZER / VORTEX (stage, resistance bytes, alert byte, cleared byte, hook call sequence incl. due tick) | +0x78DA, +0x79C2, +0x7B2E | 900 / 900 | starting one stage later: > 100 disagree |
+| Estoroth item effects PROTECTOR / SOULFREEZER / VORTEX (stage, resistance bytes, alert byte, cleared byte, hook call sequence incl. due tick) | +0x78DA, +0x79C2, +0x7B2E | 900 / 900 | starting one stage later: > 100 disagree |
 | Movement and spell sets (unchanged from §10) | | same as the §10 table | |
 
 ### 11.1 Combat sim, current scope (`tools/blackcrypt/combat-sim.ts`, `combat-sim.test.ts`, 23 tests)
@@ -405,7 +405,7 @@ The sim keeps its own state as the truth and mirrors it into a `MoveWorld` (the 
 * **Consequence found while wiring (activation window, H).** A monster further than 3 squares (square window, +-3 in x and y) from the party is never touched by the scan, so it stays asleep, not merely idle; inside the window a path shorter than 5 wakes it, otherwise it is parked in type 10 (guards, type 1, stay put). A remake must not walk monsters towards a distant party.
 * **Party spells**: `memorise` (`memoriseClick`), per-tick `rechargeTick`, `cast` (rays and the 20 simple spells through `castSpell`; DISMISS / BINDING via `castFacing`, BINDING's +200 reschedule; REFRESH via `castRefresh`), antimagic squares, slot shift after a spent cast (`+0x4876`: later slots move down, **C**), buff expiry events through `applyExpiry` (**H**), `plotItem` for PROTECTOR / SOULFREEZER / VORTEX (**H**), boss hold at 49 hp and the boss-act stage reset (**H** / **C**).
 * **Held party.** A hold bolt calls `+0x58FA` with 18: it adds `n` to the word `A4+0x1756` (**C**), which the tick handler decrements by one per tick; while it is non-zero party input is ignored (§10.6, **C**), the effect also clears `A4+0x1E80 / 0x1E82`, prints a message and sets a redraw flag. The sim blocks all commands while held.
-* **Tests** (null controls in brackets): determinism and seed divergence; composition (first act equals `monsterMelee` on the same stream); XP and level-ups; vitals cadence; game over; AC [high AC gives fewer hits]; a wall between monster and party parks the monster [same map without the wall: it hits]; activation window and 16-tick scan; fire-bolt caster hits from range [no spells: no hits]; hold bolt blocks commands then expires; corner stacking and target order; free rays and kill XP; memorise / recharge timing (resting runs it faster); HEAL spends the slot and shifts the rest [empty slot: no heal]; antimagic fizzles and still spends; SHIELD AC rises and the expiry event restores it; ray from a slot [empty slot: no damage]; whole-run determinism with monsters, spells and recharge; the Ram-boss sequence [without PROTECTOR the later steps do nothing], PROTECTOR expiry resets the stage, the frozen boss act resets stages 3-4.
+* **Tests** (null controls in brackets): determinism and seed divergence; composition (first act equals `monsterMelee` on the same stream); XP and level-ups; vitals cadence; game over; AC [high AC gives fewer hits]; a wall between monster and party parks the monster [same map without the wall: it hits]; activation window and 16-tick scan; fire-bolt caster hits from range [no spells: no hits]; hold bolt blocks commands then expires; corner stacking and target order; free rays and kill XP; memorise / recharge timing (resting runs it faster); HEAL spends the slot and shifts the rest [empty slot: no heal]; antimagic fizzles and still spends; SHIELD AC rises and the expiry event restores it; ray from a slot [empty slot: no damage]; whole-run determinism with monsters, spells and recharge; the Estoroth sequence [without PROTECTOR the later steps do nothing], PROTECTOR expiry resets the stage, the frozen boss act resets stages 3-4.
 * **Still not in the sim**: possession and flesh-to-stone are logged but not applied (`monsterPossessStone` is harness-verified in `rules-spell.ts`), no doors, items, loot drops, generators, inventory weight, the remaining 9 spells, FORCEHAMMER, monster `TELEPORT` (VM op 0x0A; the VM harness covers the op, but the position change it asks for is an event argument whose consumer is not decoded).
 
 ### 11.2 Buff-expiry events (**harness**, `applyExpiry`)
@@ -414,7 +414,9 @@ Event node: 12 bytes at `A4+0x1036 + 12*i`: due long, `+4` type, `+5` a1, `+6` a
 * The pass-3 spell harness already produced the matching counters (`+0x82`, `+0x78`, `+0x85`, `+0x84` per character), so a cast and its expiry now close the loop (the sim test SHIELD checks AC goes back).
 * Event 0x22 (type 34) is not a buff: it looks up a type-0x10 structure at (a2, a1) and resets its state words (mechanism timer, **C**, not decoded further).
 
-### 11.3 Ram-boss stage machine (**harness** for PROTECTOR / SOULFREEZER / VORTEX, **code** for FORCEHAMMER; `rules-boss.ts`)
+### 11.3 Estoroth stage machine (**harness** for PROTECTOR / SOULFREEZER / VORTEX, **code** for FORCEHAMMER; `rules-boss.ts`)
+> **Correction (2026-11-30):** earlier passes called this the "Ram-boss" stage machine. Gfx `0xC5` is **Estoroth Paingiver**, the only monster on map 13 (data-structure.md, the map-13 row of the boss table); the Ram Demon (`0xB5`, map 7) and the Ram Lord (`0xB6`, map 8) are separate monsters and play no part in it. FORCEHAMMER's `A4+0x1E88 = 3` is the game's ending, matching epilogue panel 10's final battle with Estoroth. Renamed throughout (`rules-boss.ts` `ramBossItem` -> `estorothItem`, TODO `bc-rules-ram-boss` -> `bc-rules-estoroth`); no rule or vector changed.
+
 `A4+0x1A1E` is the stage; the boss is the monster with gfx 0x80C5. Item effect words 0x8D-0x8F are the shipped plot items PROTECTOR (map 8), SOULFREEZER (map 5), VORTEX (map 7), FORCEHAMMER (map 10).
 1. **0 -> 1** (monster-death routine `+0x7F2E`, **H** through the ray harness, **C** for melee): the boss never dies below 50 hp; its hp is set to 49 and the stage becomes 1 if it was 0.
 2. **PROTECTOR** (`+0x78DA`): needs stage != 0. Every living character whose *signed* resistance byte is below 75 gets +75 (byte add: a start value of 53 or more wraps to a negative resistance, so those characters then resist nothing and the expiry never restores them, a game quirk). Stage 1 becomes 2. Pending type-0x25 events are cancelled and a new one is scheduled at `tick + 200`; its handler (§11.2) removes 75 and sets the stage to 1 **whatever it was**.
@@ -456,7 +458,7 @@ Vector sets: §6 (build-time generation, small committed subsets, 91 tests in `t
 | Damage, death, XP award, vitals, hunger, poison | C / H | §9.5, §9.6, §8.5, §8.6 |
 | Spells: memorise, recharge, rays (26), heals / cures / buffs (20), DISMISS / BINDING / REFRESH, antimagic | H | §10.4; `rules-spell.ts` |
 | Buff expiry (7 event types) | H | §11.2; `applyExpiry` |
-| Ram-boss stages 0-4 | H, stage 5 C | §11.3; `rules-boss.ts` |
+| Estoroth stages 0-4 | H, stage 5 C | §11.3; `rules-boss.ts` |
 | Held party | C | §10.6, §11.1 |
 | 9 remaining spells, recast cancel, generators, doors in the sim, loot, weight | C / O | §11.11 |
 
@@ -504,7 +506,7 @@ Evidence labels as before (**harness**, **code**, **hyp**, **open**). No protect
 * **CREATE WALL (44)**: needs the front side open and the front square EMPTY; creates a type-0x10 structure (`+0xC = +0xE = 1`) and schedules event 0x22 at `tick + ((D4 * 180) & 0xFFFF)` with a1 = x, a2 = y; returns -1 (fail 0) when the square is occupied. *Quirk:* with a wall ahead it returns the **caller's D3** (the caster's stat bonus) because d3 is never initialised on that path, so the dispatcher then calls spend with argument `D3 - 1` (stat bonus above 0), fail with `-1 - D3` (below 0) or does nothing (exactly 0).
 * **READ RUNE (26)**: when the byte at `A4-0x779A` is 0x6A it opens the reader and removes its own slot (later slots move down, last = 0xFF) and returns 0 (so the dispatcher does not spend it again); otherwise returns 1.
 **Door open (`+0x9056`, x, y).** The type-0x11 structure at (x, y) gets state word `+0xE = 1`; with none, the write lands on object 0 (harmless). The rest is redraw and sound. Who may open a door is the enter test (§10.3) and the monster flag `b6` bit 0; **the party-side door and key rules are not harnessed** (Appendix B(d), **code**).
-**FORCEHAMMER (`+0x7C40`).** Stage 4, no wall ahead, the Ram boss (gfx 0x80C5) as first target of the front square (`+0xB308` on raw memory, `pickTargetsMem`): the boss is unlinked, its primary then its secondary record are freed, its events cancelled (`+0xB25A(id)`), the state word `+0xA` of the type-0x12 structure at (x = 12, y = 17) is cleared (object 0 if there is none), stage = 5, word `A4+0x1E88 = 3` (ending). §11.3 step 5 is now **harness**.
+**FORCEHAMMER (`+0x7C40`).** Stage 4, no wall ahead, Estoroth (gfx 0x80C5) as first target of the front square (`+0xB308` on raw memory, `pickTargetsMem`): the boss is unlinked, its primary then its secondary record are freed, its events cancelled (`+0xB25A(id)`), the state word `+0xA` of the type-0x12 structure at (x = 12, y = 17) is cleared (object 0 if there is none), stage = 5, word `A4+0x1E88 = 3` (ending). §11.3 step 5 is now **harness**.
 **Inventory weight (`+0x126D2 (char, add, remove)`).** Item weight (`+0x11992`): the word at `+8`; containers (type 0x13 / 0x23) add their contents' `+8` words recursively (chain `+0xC`, next `+0x12`); the second sum (`+0xA`) is added for type 0x13 only. New carried weight = long at char `+0xA4` + signed(w(add)) - signed(w(remove)); if it exceeds `signed(char +0x6E) * 1000` the call **refuses** (returns 0, the "too heavy" message; this is the pickup limit) else it is stored (negative stored as 0).
 **AdjustVitals (`+0x17EEA`, char, dEnergy, dFood, dWater).** Skip when hp <= 0. All words wrap. Sustenance byte `+0x90 != 0`: food delta becomes `(d >> 1) + 1` (arithmetic shift, so -1 / -2 become 0). Clamps: energy <= 10000, food / water <= 5000, everything >= 0. **Tired crossing** (energy crosses 1000 either way): STR (`+0x64`) and DEX (`+0x68`) change by +1 up / -1 down; AC (`+0x62`) is unchanged on the way up and changes by `T1[dex-1] - T1[dex]` on the way down (an asymmetry in the original); the redraw call follows.
 **Per-step cost.** Every character: `dEnergy = -1 - (carried >> 11)` (arithmetic shift of the long at `+0xA4`, word subtraction), food -1, water -1. Turning costs -1 / -1 / -1 with no weight term (`+0x1702A`, **code**).
@@ -533,7 +535,7 @@ RAISE DEAD scans the four formation slots for living characters holding a corpse
 | `rules-monster.ts` | behaviour VM (`runBehaviour`), `monsterMelee`, `awardXp`, `vitalsTick` (periodic block) |
 | `rules-move.ts` | `MoveWorld`, pathfinder, `pursue` / `approach` / `wander`, `monsterAct`, stacking, activation scan |
 | `rules-spell.ts` | spells (`castSpell`, rays, memorise, recharge, DISMISS / BINDING / REFRESH), `A4Mem`, `applyExpiry` |
-| `rules-boss.ts` | Ram-boss stage machine (PROTECTOR / SOULFREEZER / VORTEX) |
+| `rules-boss.ts` | Estoroth stage machine (PROTECTOR / SOULFREEZER / VORTEX) |
 | `rules-spell9.ts` | object primitives, the seven party-state spells, door open, FORCEHAMMER, inventory weight, `adjustVitals`, `stepCost`, swing cooldown and tail |
 | `combat-sim.ts` | `CombatSim`: tick loop composing the modules |
 
@@ -687,14 +689,14 @@ Evidence labels as before. No protection data was read or recorded. New files: `
 * **Vitals-tick DamageCharacter flag (resolved, harness).** In the committed tick vectors all 1,157 `+0x17686` calls from the tick handler carry flag 1; the sim passes 1.
 
 ### 15.5 `bc-sim.ts` after this pass
-New commands: `openDoor` (party click), `trigger {x, y, type}` (plate / lever), `useKey`, `cursor`, `use {char, item, pick?}`. `move` runs pit / glyph / teleporter / trap verdicts; the effect slot (event 0x28) runs the real executor; DISMISS / BINDING (facing, with the real death), REFRESH, the boss items (PROTECTOR / SOULFREEZER / VORTEX via `ramBossItem`, FORCEHAMMER via `forceHammer`) are wired. `useItem` supplies the callee routines from the ports harnessed elsewhere; LIGHT (`+0x58C6`) is **harness** since 2026-11-26 (`lightEffect`, section 16.1; was hyp). Tests: `bc-sim.test.ts` (17), `bc-sim-world.test.ts` (12: trap, delayed plate, lever, glyphs, pit, key, door, ray-kill order, item use, boss items, DISMISS / BINDING), `bc-playthrough.test.ts` (second playthrough: trap, plate, glyph, locked door and key, pit, potion, PROTECTOR, SOULFREEZER, VORTEX, FORCEHAMMER, with facts, null controls and a golden timeline). `combat-sim.ts` is **not retired**: its 26 tests still cover the legacy path; bc-sim is the superset and the module to build the remake on.
+New commands: `openDoor` (party click), `trigger {x, y, type}` (plate / lever), `useKey`, `cursor`, `use {char, item, pick?}`. `move` runs pit / glyph / teleporter / trap verdicts; the effect slot (event 0x28) runs the real executor; DISMISS / BINDING (facing, with the real death), REFRESH, the boss items (PROTECTOR / SOULFREEZER / VORTEX via `estorothItem`, FORCEHAMMER via `forceHammer`) are wired. `useItem` supplies the callee routines from the ports harnessed elsewhere; LIGHT (`+0x58C6`) is **harness** since 2026-11-26 (`lightEffect`, section 16.1; was hyp). Tests: `bc-sim.test.ts` (17), `bc-sim-world.test.ts` (12: trap, delayed plate, lever, glyphs, pit, key, door, ray-kill order, item use, boss items, DISMISS / BINDING), `bc-playthrough.test.ts` (second playthrough: trap, plate, glyph, locked door and key, pit, potion, PROTECTOR, SOULFREEZER, VORTEX, FORCEHAMMER, with facts, null controls and a golden timeline). `combat-sim.ts` is **not retired**: its 26 tests still cover the legacy path; bc-sim is the superset and the module to build the remake on.
 
 ### 15.6 What is NOT harness-verified (final list)
 * **Code only:** the stairs / teleporter map load `+0x16C62` (I/O); the ray-kill composition (damage -> death) as one routine; the callee spell routines inside item use as composed (each is harnessed alone).
 * **UI only:** text, redraw flags, sounds, the executor's second-pass sound, the `+0x8C54E` presentation.
 * **Hyp:** PAL as default region; negative corpse index; generator real-time rate; hand 0 = `+0x1C`; glyph kinds 0 and >= 5 register garbage.
 * **Open, small:** a composed harness for ray -> death; LIGHT in isolation; the held-party click whitelist; turn cost.
-Everything else in the combat and world rules (melee, monsters, spells, events, doors, traps, glyphs, pits, locks, items, death and loot, vitals, Ram boss) is harness-graded.
+Everything else in the combat and world rules (melee, monsters, spells, events, doors, traps, glyphs, pits, locks, items, death and loot, vitals, Estoroth) is harness-graded.
 
 ## Appendix A — Spells (from the spells analysis; all offsets S_1)
 
@@ -1139,7 +1141,7 @@ In the level-3 interrupt chain (`+0x1E94A`), once per vertical blank, channels 3
 | CastSpellRay, other rays (not the fire-ray fizzle on a bit-31 square outside level 3) | `+0x6E4E` | sfx 0 | **harness** (20.6; the fizzle itself code) | `sfx` 0, before the kills |
 | spell-page learned `+0xF3A0`, item use `+0x12FEA` (`+0x13082`, `+0x131DC`), the tablet box `+0x16502` (`+0x16A4C`) | | sfx 7 | code (page, tablet); **harness** (item use, 20.6) | all three (`itemSfx`; the tablet box on a class-0x30 cursor item read by the current character) |
 | key typed while the busy word A4+0x1A1A is set (`+0xD93E`, `+0xD9E0`) | | sfx 0 | harness (rules-input.ts logs it) | `UiOut.sfx`, played by the view at once; the word's writer (renderer `+0x2348`) is not in the sim (20.6) |
-| the Ram-boss items `+0x78DA` / `+0x79C2` / `+0x7B2E` / `+0x7C40` | first call | sfx 0 | **harness** (20.6) | `sfx` 0 at their stage |
+| the Estoroth items `+0x78DA` / `+0x79C2` / `+0x7B2E` / `+0x7C40` | first call | sfx 0 | **harness** (20.6) | `sfx` 0 at their stage |
 | typed-answer plate `+0x15F4C` (`+0x1636A`), the throw's drop `+0x13F10` (`+0x140A4` / `+0x140DC`), the scroll menu's `+0x61B0` / `+0x62D0` | | 10 / 11 / 7 / 0 | code (20.6) | **open**: the routines around them are not in the sim |
 
 ### 20.5 What the remake gets

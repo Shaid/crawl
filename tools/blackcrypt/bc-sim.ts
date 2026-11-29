@@ -34,7 +34,7 @@ import { fountainClick, plaqueClick } from './rules-panel';
 import { learnPage as learnPageRule, isReadablePage } from './rules-learn';
 /** S_2 +0x1F2 page-record key bytes of the shipped game (initial state); the retail tables replace them through cfg.spells.pageKey */
 const DEFAULT_PAGE_KEYS = [1, 2, 3, 4, 5, 1, 3, 4, 2, 5, 1, 4, 3, 2, 5];
-import { ramBossItem } from './rules-boss';
+import { estorothItem } from './rules-boss';
 import { ObjectWorld } from './object-world';
 import { floorQuadrant, alcoveClick } from './rules-floor';
 import { inventoryClick, equipClick, type InvHooks } from './rules-inventory';
@@ -582,7 +582,7 @@ export class BcSim extends ObjectWorld {
     }
     const px = a.w(0x1742), py = a.w(0x1740), f = a.w(0x1744), rw = this.ray();
     const wall = ((getL(a, CELL(px, py)) >>> (12 + f)) & 1) === 1;
-    const r = ramBossItem(fx, { stage: a.w(0x1a1e), tick: this.tick, px, py, facing: f, wall, world: rw, chars: [0, 1, 2, 3].map(k => ({ hp: this.hpOf(k), res: a.b(CH(k) + 0x69) })) });
+    const r = estorothItem(fx, { stage: a.w(0x1a1e), tick: this.tick, px, py, facing: f, wall, world: rw, chars: [0, 1, 2, 3].map(k => ({ hp: this.hpOf(k), res: a.b(CH(k) + 0x69) })) });
     a.setW(0x1a1e, r.stage);
     for (let k = 0; k < 4; k++) a.setB(CH(k) + 0x69, r.res[k]);
     for (const [S, al] of Object.entries(r.alert)) a.setB(OBJ(+S) + 0x12, al);
@@ -599,7 +599,7 @@ export class BcSim extends ObjectWorld {
   }
   /**
    * USE AN ITEM (`+0x12FEA`, harness for the shell, the effect map and the inline potions: rules-item.ts). The routines the effects 0x80..0x90 call are supplied here from the ports that are harnessed
-   * elsewhere (rays: castRay with the constant parameters, DISPEL: dispel, HEALING: healTarget, RAISE DEAD: raiseDead, the boss items: ramBossItem / forceHammer); LIGHT (`+0x58C6`, `lightEffect`, harness 40 / 40) adds
+   * elsewhere (rays: castRay with the constant parameters, DISPEL: dispel, HEALING: healTarget, RAISE DEAD: raiseDead, the boss items: estorothItem / forceHammer); LIGHT (`+0x58C6`, `lightEffect`, harness 40 / 40) adds
    * 120 to the light counter.
    */
   useItem(k: number, item: number, ui: { pick?: number } = {}): number {

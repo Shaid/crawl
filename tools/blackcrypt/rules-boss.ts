@@ -1,5 +1,5 @@
 /**
- * The Ram-boss stage machine (A4+0x1A1E; boss = the monster with gfx 0x80C5), as far as it is isolated and harnessed.
+ * The Estoroth stage machine (A4+0x1A1E; boss = the monster with gfx 0x80C5), as far as it is isolated and harnessed.
  * Item effect routines of the three plot items (dispatch table S_1 +0x136FA, effect words 0x8D..0x90 in the shipped bcdfs item records):
  *   0x8D PROTECTOR   +0x78DA   0x8E SOULFREEZER +0x79C2   0x8F VORTEX +0x7B2E   0x90 FORCEHAMMER +0x7C40 (code only, see game-rules.md section 11)
  * Original TypeScript; PROTECTOR / SOULFREEZER / VORTEX are diffed against the game's own 68k code (rules_oracle/make_vectors_boss.py, test rules-boss.test.ts).
@@ -39,7 +39,7 @@ function frontBoss(s: BossState): number {
   return id !== 0 && s.world.objs[id].gfx === 0x80c5 ? id : 0;
 }
 
-export function ramBossItem(fx: 'prot' | 'sf' | 'vx', s: BossState): BossOut {
+export function estorothItem(fx: 'prot' | 'sf' | 'vx', s: BossState): BossOut {
   const out: BossOut = { stage: s.stage, alert: {}, clearB0a: [], res: s.chars.map(c => c.res), calls: [] };
   if (fx === 'prot') {
     if (s.stage === 0) return out;

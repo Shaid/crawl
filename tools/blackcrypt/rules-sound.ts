@@ -181,7 +181,7 @@ export function spellSfx(spell: number, o: { anti: boolean; ret: number; ray?: b
  * The sounds of using an item, `+0x12FEA` (game-rules 20.6). HARNESS: the item-use dispatcher with every effect routine it calls running for real
  * (make_vectors_spellsfx.py family `item`, 480 cases). The shell itself: effects 0x96..0xA9 except 0x9E (water) sfx 7 before the effect (`+0x13082`), FEAST 0x8A sfx 7 (`+0x131DC`);
  * the anti-magic square stops everything first. The routines the effects 0x80..0x90 call sound as the spells do: LIGHT 0x80 and DISPEL 0x81 sfx 0; the rays sfx 0xC for
- * pre-effect 0x66 (0x89), else 0 (not when a 0x67 fire ray fizzles); HEALING 0x84 / 0x86 and RAISE DEAD 0x8B sfx 7 on success (return 2); PROTECTOR 0x8D sfx 0 when the Ram-boss
+ * pre-effect 0x66 (0x89), else 0 (not when a 0x67 fire ray fizzles); HEALING 0x84 / 0x86 and RAISE DEAD 0x8B sfx 7 on success (return 2); PROTECTOR 0x8D sfx 0 when the Estoroth
  * stage A4+0x1A1E != 0, SOULFREEZER 0x8E when it is 2, VORTEX 0x8F when 3, FORCEHAMMER 0x90 when 4 (each before its other tests). `e` = the effect after the 0x95 draw.
  */
 export const ITEM_RAY_PRE: Record<number, number> = { 0x82: 0x67, 0x83: 0x67, 0x85: 0x67, 0x87: 1, 0x88: 1, 0x89: 0x66, 0x8c: 0x64 };

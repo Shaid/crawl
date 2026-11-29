@@ -497,7 +497,7 @@ const CHAR = (k: number) => 0x1758 + 0xa8 * k;
  *  0x21  wizard sight: every living char (hp > 0) with byte +0x85 != 0: -= 1 and word A4+0x1E2A -= 1.
  *  0x23  detect trap:  same with +0x84 and word A4+0x1E2C.
  *  0x24  haste:        word A4+0x1E2E -= 1.
- *  0x25  PROTECTOR:    every char with signed +0x69 >= 75: -= 75; afterwards A4+0x1A1E = 1 (the Ram-boss stage variable) and redraw flag +0x1748 = 1.
+ *  0x25  PROTECTOR:    every char with signed +0x69 >= 75: -= 75; afterwards A4+0x1A1E = 1 (the Estoroth stage variable) and redraw flag +0x1748 = 1.
  * UI redraw flags (A4+0x174C / 0x174D / 0x1748) follow the screen mode word A4+0x174A as in the original.
  */
 export function applyExpiry(a: A4Mem, ev: { type: number; a1: number; a2: number; a3: number }): void {

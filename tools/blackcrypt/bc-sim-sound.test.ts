@@ -83,7 +83,7 @@ describe('sound notes in the unified sim', () => {
     expect(use(0x9e)).toEqual([]);
     expect(use(0x96, true)).toEqual([]);
   });
-  it('the Ram-boss items sound only at their stage: PROTECTOR at any stage but 0, SOULFREEZER at 2, FORCEHAMMER at 4 (harness: boss and spells9 vectors)', () => {
+  it('the Estoroth items sound only at their stage: PROTECTOR at any stage but 0, SOULFREEZER at 2, FORCEHAMMER at 4 (harness: boss and spells9 vectors)', () => {
     const boss = (eff: number, stage: number) => {
       const s = mkSim({ monsters: [], cfg: { sound } }); s.a.setW(0x1a1e, stage);
       const it = s.item(40, { gfx: 0x12 }); s.a.setW(OBJ(it) + 0xe, eff); s.a.setB(OBJ(it) + 7, 0xff);

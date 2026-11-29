@@ -23,7 +23,7 @@ import {
   awardXp, hpAtLeastMorale, runBehaviour, vitalsTick, VM_CALLS,
   type AiScripts, type VmMonster, type VmCall,
 } from './rules-monster';
-import { ramBossItem } from './rules-boss';
+import { estorothItem } from './rules-boss';
 import { adjustVitals as adjustVitalsMem, swingCooldown } from './rules-spell9';
 import {
   MoveWorld, addToSquare, removeFromSquare, activationScan, pursue, approach, wander, monsterAct as moveAct, pathfind,
@@ -131,7 +131,7 @@ export type SimCmd =
   | { kind: 'memorise'; char: number; row: number }
   /** cast the memorised spell in `slot` of `char`; `pick` = clicked party slot for the single-target spells */
   | { kind: 'cast'; char: number; slot: number; pick?: number }
-  /** use a plot item effect: 'prot' PROTECTOR (0x8D), 'sf' SOULFREEZER (0x8E), 'vx' VORTEX (0x8F); the Ram-boss stage machine (rules-boss.ts) */
+  /** use a plot item effect: 'prot' PROTECTOR (0x8D), 'sf' SOULFREEZER (0x8E), 'vx' VORTEX (0x8F); the Estoroth stage machine (rules-boss.ts) */
   | { kind: 'plotItem'; fx: 'prot' | 'sf' | 'vx' }
   | { kind: 'rest'; on: boolean }
   | { kind: 'wait' };
@@ -164,7 +164,7 @@ export class CombatSim {
   formation: number[];
   light = 0; hold = 0;
   compass = 0; wizSight = 0; detect = 0; haste = 0;
-  /** A4+0x1A1E: set to 1 by the event 0x25 handler (PROTECTOR's expiry); the Ram-boss stage variable (game-rules.md 11) */
+  /** A4+0x1A1E: set to 1 by the event 0x25 handler (PROTECTOR's expiry); the Estoroth stage variable (game-rules.md 11) */
   a1a1e = 0;
   resting = false;
   hazard: boolean;
@@ -504,11 +504,11 @@ export class CombatSim {
     this.log.push({ t: this.tick, ev: 'cast', char: k, spell, spent });
   }
 
-  /** PROTECTOR / SOULFREEZER / VORTEX [H rules-boss.ts ramBossItem, 900 / 900 against the 68k]: applies the stage change, alert bump, resistance and event calls. */
+  /** PROTECTOR / SOULFREEZER / VORTEX [H rules-boss.ts estorothItem, 900 / 900 against the 68k]: applies the stage change, alert bump, resistance and event calls. */
   private plotItem(fx: 'prot' | 'sf' | 'vx') {
     const rw = this.rayWorld();
     const wall = ((this.mw.cell(this.px + OFF, this.py + OFF) >>> (12 + this.facing)) & 1) === 1;
-    const r = ramBossItem(fx, { stage: this.a1a1e, tick: this.tick, px: this.px + OFF, py: this.py + OFF, facing: this.facing, wall, world: rw, chars: this.chars.map(c => ({ hp: c.hp, res: c.resist & 0xff })) });
+    const r = estorothItem(fx, { stage: this.a1a1e, tick: this.tick, px: this.px + OFF, py: this.py + OFF, facing: this.facing, wall, world: rw, chars: this.chars.map(c => ({ hp: c.hp, res: c.resist & 0xff })) });
     this.a1a1e = r.stage;
     this.chars.forEach((c, k) => { c.resist = (r.res[k] << 24) >> 24; });
     for (const [S, al] of Object.entries(r.alert)) this.mw.setB(+S, 0x12, al);

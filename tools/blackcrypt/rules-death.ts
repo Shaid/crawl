@@ -26,7 +26,7 @@ export const DEATH_SCRIPT_PC: Record<number, number> = { 5: 10 };
 export interface DeathResult { dead: boolean; held?: string; xp: number[]; levelUps: number[]; scan: boolean }
 /**
  * MonsterDeath (+0x7ED0), HARNESS. `P` = primary record id, `(x, y)` its square. Order of effects:
- *  1. gfx 0x80C5 (the Ram boss) with hp < 50: A4+0x1A1E = 1 if it was 0 and hp is held at 49 (so it never dies by hp alone);
+ *  1. gfx 0x80C5 (Estoroth) with hp < 50: A4+0x1A1E = 1 if it was 0 and hp is held at 49 (so it never dies by hp alone);
  *  2. hp >= 1 (signed): nothing else happens;
  *  3. behaviour type (word +0xE) 5: the script starts with op 0x15: the secondary's pc word +4 = 10 and the monster does NOT die (hp stays < 1);
  *  4. the primary is unlinked from the square; its carried chain (word +0xA) is inserted one object at a time at the END of the square's chain (the InsertObj rule: one rand16(4) draw each,

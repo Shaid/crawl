@@ -113,7 +113,7 @@ describe('reference playthrough (unified world): two rooms, a door, a trap, a ra
 //   (14,11) a poison GLYPH (kind 4)                                                                                                -> glyph effect, the glyph is consumed
 //   (16,11) a LOCKED DOOR (state 2) with a one-key lock; the key opens, unlocks and consumes                                       -> bump, key-on-lock, door click
 //   (18,11) a PIT whose destination is (22,11)                                                                                     -> pit damage, relocation
-//   (22,11) a healing potion (use), then the RAM BOSS at (23,11): PROTECTOR, SOULFREEZER, VORTEX, FORCEHAMMER                      -> item dispatcher, boss stage machine, FORCEHAMMER
+//   (22,11) a healing potion (use), then ESTOROTH at (23,11): PROTECTOR, SOULFREEZER, VORTEX, FORCEHAMMER                      -> item dispatcher, boss stage machine, FORCEHAMMER
 // ====================================================================================================================================================================================
 const SEED2 = 'a27740bfd561';
 function records(s: BcSim, structure: number, recs: { op: number; x: number; y: number; v?: number; delay?: number }[], base: number) {

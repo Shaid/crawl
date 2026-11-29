@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ramBossItem, type BossState } from './rules-boss';
+import { estorothItem, type BossState } from './rules-boss';
 import type { RayObj } from './rules-spell';
 
 const V = JSON.parse(gunzipSync(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'rules_oracle/vectors_boss.json.gz'))).toString());
@@ -18,14 +18,14 @@ const state = (c: any): BossState => {
   return { stage: c.stage, tick: c.tick, px: c.px, py: c.py, facing: c.f, wall: c.walls !== 0, world: { cells, objs, px: c.px, py: c.py, facing: c.f, item36: false, b1E5C: 0, chars: [] }, chars: c.chars };
 };
 
-describe('Ram-boss stage machine item effects vs the real 68k (PROTECTOR, SOULFREEZER, VORTEX)', () => {
+describe('Estoroth stage machine item effects vs the real 68k (PROTECTOR, SOULFREEZER, VORTEX)', () => {
   const fxOf = (c: any) => c.fx as 'prot' | 'sf' | 'vx';
   const run = (c: any, tweak = false) => {
     const s = state(c);
     if (tweak) s.stage = Math.min(5, s.stage + 1);
-    return ramBossItem(fxOf(c), s);
+    return estorothItem(fxOf(c), s);
   };
-  const same = (c: any, r: ReturnType<typeof ramBossItem>): boolean => {
+  const same = (c: any, r: ReturnType<typeof estorothItem>): boolean => {
     if (r.stage !== c.out.stage) return false;
     if (JSON.stringify(r.res) !== JSON.stringify(c.out.res)) return false;
     // alert bytes (S +0x12) and the cleared secondary byte (+0x0A)

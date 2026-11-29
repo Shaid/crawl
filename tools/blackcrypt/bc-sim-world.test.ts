@@ -137,7 +137,7 @@ describe('bc-sim world effects (pass 8)', () => {
     const b = mk(true); b.s.useItem(0, b.it);
     expect(b.s.hpOf(0)).toBe(10); expect(b.s.a.b(OBJ(b.it) + 7)).toBe(3);
   });
-  it('the Ram-boss items in order: PROTECTOR, then SOULFREEZER and VORTEX on the boss in front, then FORCEHAMMER removes it', () => {
+  it('the Estoroth items in order: PROTECTOR, then SOULFREEZER and VORTEX on the boss in front, then FORCEHAMMER removes it', () => {
     const s = mkSim({ monsters: [], hp: [60, 60, 60, 60] });
     s.structure(12, 17, { b5: 0x12, wA: 1 });
     s.a.setW(CELL(12, 17) + 0, s.a.w(CELL(12, 17)));

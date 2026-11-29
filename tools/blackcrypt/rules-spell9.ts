@@ -163,7 +163,7 @@ export function swingTail(a: A4Mem, t1: number[], ch: number, hand: number, cool
 /** Event 0x15 delay of a hit (+0x1451E, HARNESS 47 / 47 hits): 5 ticks; with haste min(5, (cooldown >> 1) + 1). */
 export const hitReadyDelay = (haste: boolean, cooldown: number): number => haste ? Math.min(5, (s16(cooldown) >> 1) + 1) : 5;
 
-// ---- doors and the last Ram-boss stage
+// ---- doors and the last Estoroth stage
 /** Door open (+0x9056, x, y; HARNESS): the type-0x11 structure at (x, y) gets state word +0xE = 1 (open). With no such structure the write lands on OBJECT 0 (record at -0x6E7A), a harmless quirk.
  * Everything else the routine does is redraw / sound (the visibility call +0x8388 and the UI helpers are hooked out in the harness). The monster-side rule (who may open a closed door) is the
  * enter test of section 10.3; a locked door has state 2 and is never touched by this routine's callers. */
@@ -180,7 +180,7 @@ export function pickTargetsMem(a: A4Mem, x: number, y: number): [number, number]
   const d3 = (f + 3) & 3, d4 = (f + 2) & 3;
   return [slots[d3] || slots[(d3 + 1) & 3], slots[d4] || slots[(d4 + 3) & 3]];
 }
-/** FORCEHAMMER (+0x7C40, plot item effect 0x90; HARNESS for the world changes): needs stage 4, no wall ahead and the Ram boss (gfx 0x80C5) as the first target of the front square.
+/** FORCEHAMMER (+0x7C40, plot item effect 0x90; HARNESS for the world changes): needs stage 4, no wall ahead and Estoroth (gfx 0x80C5) as the first target of the front square.
  * Then: the boss is unlinked from its square and both its records are freed (primary first, then the secondary; its events are cancelled, `cancelled` receives the id), the state word +0xA
  * of the type-0x12 structure at (x = 12, y = 17) is cleared (object 0 when there is none), stage = 5 and the ending sequence starts (word A4+0x1E88 = 3). Animation / text / music are UI. */
 export function forceHammer(a: A4Mem, cancelled: number[]): void {
