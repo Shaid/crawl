@@ -108,7 +108,7 @@ function playView(s: GameSession, f: Found) {
   const pause = el('button', { textContent: 'Pause' }); pause.onclick = () => { s.loop.paused = !s.loop.paused; pause.textContent = s.loop.paused ? 'Resume' : 'Pause'; };
   const rows = f.entry.engine.coverage();
   // the picture: the shell owns the canvas and the layout; the entry's viewFactory fills it (none = the text HUD alone)
-  const canvas = el('canvas', { class: 'viewport', width: 320, height: 200 }), side = el('div', { class: 'viewside' }), viewNote = el('div', { class: 'tag' });
+  const vh = hints.viewHeight ?? 200, canvas = el('canvas', { class: 'viewport', width: 320, height: vh, style: `aspect-ratio: 320 / ${vh}` }), side = el('div', { class: 'viewside' }), viewNote = el('div', { class: 'tag' });
   const host = new ViewHost(s, { canvas, side, setStatus: t => { viewNote.textContent = t; } });
   const link = hints.viewUrl && !host.wanted ? el('a', { href: hints.viewUrl, textContent: 'open the 3D view (walker page, separate session)', style: 'color:var(--accent)' }) : '';
   const stage = host.wanted ? el('div', { class: 'stage' }, el('div', { class: 'viewrow' }, canvas, side), viewNote) : null;

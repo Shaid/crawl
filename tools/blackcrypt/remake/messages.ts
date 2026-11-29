@@ -5,8 +5,10 @@
  *  - Plaque dialog (`+0x15C36(0, ptr, count)`): `count` consecutive NUL-terminated lines, each centred on x = 0xD8 + 0x31 - 2 len (= 265 - 2 len: the grey box of the right stone panel), first line at
  *    y = 0x37 - (3 count + count / 2), 7 rows apart; two shadow passes in colour 0x15 at (x + 1, y - 1) and (x + 2, y - 1), the ink in 0x18 (code, `+0x15C8E..+0x15CEC`). Drawn with the micro font.
  *  - Message banner (`+0x1F3A8(text, colour, duration)`): one line of the 8x8 message-log font, centred ((40 - len) / 2 characters in), 8 rows, each row tinted by the gradient `ink[colour][row]`
- *    (S_1 `+0x1E738`, 8 words per colour), shown for duration x (vblank rate / 10) vblanks. The copper list puts the banner at display line 242 (savestate chip RAM: DIWSTRT 0xF281 / DIWSTOP 0xFAC1), below the
- *    200-row picture the shell has: it is drawn on the bottom 8 rows over a black band (hyp: position; hyp: ink = the gradient of the colour argument; hyp: 1.8 s = 18 units of 0.1 s).
+ *    (S_1 `+0x1E738`, 8 words per colour), shown for duration x (vblank rate / 10) vblanks. Position (code): the dungeon copper list (bcdfp file `+0x2466`) opens the picture window at display
+ *    lines 40-239 (DIWSTRT 0x2881 / DIWSTOP 0xF0C1); the message list it chains to waits for line 240, points the one bitplane at the message buffer and opens a second window at lines
+ *    242-249 (0xF281 / 0xFAC1, savestate chip RAM). So the line sits 2 blank lines under the 200-row picture: rows 202-209 of a 210-row canvas (`viewHeight`). Still hyp: the horizontal
+ *    offset (DDFSTRT 0x30 vs 0x38 and the BPLCON1 scroll byte the printer patches), ink = the gradient of the colour argument, 1.8 s = 18 units of 0.1 s.
  */
 import type { BcView } from './engine';
 import type { DrawOp } from './panel';
@@ -20,6 +22,8 @@ export function plaqueLines(t: MessageText, off: number, count: number): string[
   for (let i = 0; i < count; i++) { const s = textAt(t, o); out.push(s); o += s.length + 1; }
   return out;
 }
+/** picture row of the message line's first row: display line 242 with the picture starting at line 40 */
+export const BANNER_Y = 242 - 40;
 export const MESSAGE_TTL_TICKS = 11;   // 1.8 s at the 160 ms tick (hyp)
 export interface Banner { text: string; ink: number[]; x: number; y: number }
 /** the newest message younger than the lifetime, as text + per-row ink (12-bit words) */
@@ -28,7 +32,7 @@ export function banner(v: BcView, t: MessageText): Banner | null {
   if (!m || v.tick - m.tick > MESSAGE_TTL_TICKS) return null;
   const text = ((m.ch !== undefined ? v.party[m.ch]?.name ?? '' : '') + textAt(t, m.off)).toUpperCase();
   if (!text) return null;
-  return { text, ink: t.ink[m.colour] ?? t.ink[0], x: Math.max(0, Math.floor((40 - text.length) / 2)) * 8, y: 192 };
+  return { text, ink: t.ink[m.colour] ?? t.ink[0], x: Math.max(0, Math.floor((40 - text.length) / 2)) * 8, y: BANNER_Y };
 }
 /** the plaque dialog's text as panel draw ops (micro font), [] when no dialog is up */
 export function plaqueOps(v: BcView, t: MessageText): DrawOp[] {

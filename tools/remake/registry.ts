@@ -31,11 +31,13 @@ export interface ShellHints {
    * Returns a surface the shell calls every animation frame with the engine's current View. Absent = the text HUD only (also the fallback when the factory throws).
    */
   viewFactory?(ctx: ViewContext): Promise<ViewSurface> | ViewSurface;
+  /** rows of the picture's backing store (default 200): a title whose display shows more than the 200-row picture (Black Crypt's message line under it) asks for them; the width stays 320 */
+  viewHeight?: number;
 }
 
 /** What the shell hands a `viewFactory`: the surfaces it owns and read-only access to the running game. The factory never sees the session or the engine's internals beyond `state()`. */
 export interface ViewContext {
-  /** the main picture: backing store 320x200, scaled by CSS; the shell owns its layout */
+  /** the main picture: backing store 320 x `hints.viewHeight` (default 200), scaled by CSS; the shell owns its layout */
   canvas: HTMLCanvasElement;
   /** an empty element beside / under the picture for minimap-like panels the factory may fill */
   side: HTMLElement;

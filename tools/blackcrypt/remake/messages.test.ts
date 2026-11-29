@@ -19,7 +19,7 @@ describe('message area and plaque dialog layout', () => {
   it('the banner shows the newest line while it is young, with the speaker name first, centred; null control: expired / unknown text', () => {
     const m = [{ tick: 48, off: 200, colour: 1, ch: 0 }];
     const b = banner(view({ messages: m }), T)!;
-    expect(b.text).toBe('ZED NAME TEXT'); expect(b.x).toBe(Math.floor((40 - 13) / 2) * 8); expect(b.ink).toEqual(T.ink[1]); expect(b.y).toBe(192);
+    expect(b.text).toBe('ZED NAME TEXT'); expect(b.x).toBe(Math.floor((40 - 13) / 2) * 8); expect(b.ink).toEqual(T.ink[1]); expect(b.y).toBe(202);
     expect(banner(view({ messages: m, tick: 48 + MESSAGE_TTL_TICKS + 1 }), T)).toBeNull();
     expect(banner(view({ messages: [{ tick: 49, off: 999, colour: 0 }] }), T)).toBeNull();
     expect(banner(view({}), T)).toBeNull();

@@ -21,7 +21,7 @@ export class WalkerMount {
   private readonly canvas: HTMLCanvasElement;
   constructor(canvas: HTMLCanvasElement, side: HTMLElement) {
     this.canvas = canvas;
-    canvas.width = 320; canvas.height = 200;
+    canvas.width = 320; canvas.height = Math.max(200, canvas.height);   // the shell may ask for rows under the 200-row picture (hints.viewHeight); the walker draws rows 0-199
     this.presenter = new CanvasPresenter(canvas.getContext('2d')!);
     const mk = (title: string) => { const c = side.ownerDocument.createElement('canvas'); c.className = 'panelcanvas'; c.title = title; c.style.display = 'none'; side.append(c); return c; };
     this.miniCanvas = mk('minimap'); this.autoCanvas = mk('automap');

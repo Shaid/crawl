@@ -58,7 +58,7 @@ export class PanelPainter {
   /** draw the ops; `clear` blacks out the panel area (right 112 px and the bottom 60 rows) first, so a screen change leaves nothing behind */
   paint(ctx: CanvasRenderingContext2D, ops: readonly DrawOp[], o: { clear: boolean; gradient: boolean }) {
     ctx.imageSmoothingEnabled = false;
-    if (o.clear) { ctx.fillStyle = '#000'; ctx.fillRect(208, 0, 112, 200); ctx.fillRect(0, 140, 208, 60); }
+    if (o.clear) { ctx.fillStyle = '#000'; ctx.fillRect(208, 0, 112, 200); ctx.fillRect(0, 140, 208, 60); if (ctx.canvas.height > 200) ctx.fillRect(0, 200, 320, ctx.canvas.height - 200); }
     for (const op of ops) {
       if (op.k === 'sprite') {
         const sh = this.sheets[op.atlas], f = sh.at.get(op.frame); if (!f) continue;

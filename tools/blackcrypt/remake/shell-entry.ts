@@ -6,6 +6,7 @@ import { BcEngine, describeEvent, type BcRulesData, type BcView, type BcEvent } 
 import { DEFAULT_KEYMAP } from './play-loop';
 import type { EngineEntry, AssetAccess } from '../../remake/registry';
 import type { RegionLists } from '../rules-input';
+import { BANNER_Y } from './messages';
 
 const QUIET = new Set(['step-party', 'ramp']);
 
@@ -44,5 +45,6 @@ export const bcEntry: EngineEntry = {
     regions: { PAL: 160, NTSC: 1000 / 6 },
     viewUrl: '/tools/walker/index.html?game=blackcrypt&play=1',
     viewFactory: async ctx => (await import('./view-factory')).createBcView(ctx),
+    viewHeight: BANNER_Y + 8,   // the message line under the picture (messages.ts)
   },
 };
