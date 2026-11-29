@@ -167,6 +167,8 @@ export interface BlackCryptLive {
   source: LiveSource;
   /** extra items for the current pose (monsters, effects); called when the live scene is refreshed */
   overlay(pose: Pose, base: DrawItem[]): DrawItem[];
+  /** replace pieces of the static view list that the live state draws differently (Black Crypt: the pulled door chain); called before `overlay` */
+  rewrite?(base: DrawItem[]): DrawItem[];
   /** a click on a hotspot while live: the shell turns it into an engine command instead of patching the static record */
   onHotspot?(hotspot: { code: number }, entity: import('@seer-project/dungeon').EntityRecord | null, handle: string | null): void;
 }
@@ -293,7 +295,8 @@ export class BlackCryptView implements GameView {
     const base = this.baseItems();
     if (!this.live) return base;
     if (this.liveCache && this.liveCache.base === base && this.liveCache.version === this.liveVersion) return this.liveCache.out;
-    const out = [...base, ...this.live.overlay(this.walker.pose, base)];
+    const b = this.live.rewrite ? this.live.rewrite(base) : base;
+    const out = [...b, ...this.live.overlay(this.walker.pose, b)];
     this.liveCache = { base, version: this.liveVersion, out };
     return out;
   }
