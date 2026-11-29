@@ -42,7 +42,9 @@ export class PanelPainter {
       ]);
       const names: string[] = []; for (const s of rt.spells ?? []) names[s.idx] = s.name;
       const pal = palJ.colors.map(c => [c.r, c.g, c.b] as RGB);
-      return new PanelPainter(panelLayout(lists, ui), names, { ui: adv, portraits, items, armour }, font, pal);
+      const painter = new PanelPainter(panelLayout(lists, ui), names, { ui: adv, portraits, items, armour }, font, pal);
+      painter.mono = await sheet(assetBase, 'font-mono').catch(() => null);
+      return painter;
     } catch { return null; }
   }
 
@@ -67,6 +69,32 @@ export class PanelPainter {
         for (let y = op.y; y < op.y + op.h; y++) { ctx.fillStyle = css(this.rgb(op.colour, y, o.gradient)); ctx.fillRect(op.x, y, op.w, 1); }
       } else this.text(ctx, op.text, op.x, op.y, op.colour, o.gradient);
     }
+  }
+
+  /** the message banner: 8x8 mono font glyphs (font-mono atlas, 0x20-0x5F), one gradient word per row, on a black band */
+  banner(ctx: CanvasRenderingContext2D, b: { text: string; ink: number[]; x: number; y: number }) {
+    if (!this.mono) return;
+    ctx.fillStyle = '#000'; ctx.fillRect(0, b.y, 320, 8);
+    for (let row = 0; row < 8; row++) {
+      const tint = this.tintMono(word2rgb(b.ink[row] ?? 0xfff));
+      for (let i = 0; i < b.text.length; i++) {
+        const c = b.text.charCodeAt(i); if (c < 0x20 || c > 0x5f) continue;
+        const f = this.mono.at.get(`glyph${String(c - 0x20).padStart(3, '0')}_0x${c.toString(16).toUpperCase()}`); if (!f) continue;
+        ctx.drawImage(tint, f.x, f.y + row, 8, 1, b.x + 8 * i, b.y + row, 8, 1);
+      }
+    }
+  }
+  mono: Sheet | null = null;
+  private readonly tintedMono = new Map<string, HTMLCanvasElement>();
+  private tintMono(rgb: RGB): HTMLCanvasElement {
+    const key = css(rgb); let c = this.tintedMono.get(key);
+    if (!c) {
+      const img = this.mono!.img as HTMLImageElement;
+      c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d')!; g.drawImage(img, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = key; g.fillRect(0, 0, c.width, c.height);
+      this.tintedMono.set(key, c);
+    }
+    return c;
   }
 
   /** 4-px cells, 5 rows (+0x20010 / +0x20082): set glyph pixels take the colour, the rest of the cell is left alone */

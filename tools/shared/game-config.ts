@@ -144,6 +144,10 @@ export const GAME_CONFIGS: GameConfig[] = defineGameConfig([{
         if (t) {
           writeJson(resolve(assetDir('data', 'blackcrypt', 'amiga'), 'rules-tables.json'), t);
           console.log('  Extracted rules-tables.json (bcdft S_1/S_2 + bcdfp)');
+          // the message area and plaque dialog text (S_1 strings by offset + the ink gradients): the user's own text, read by the shell at runtime, never committed
+          const { extractMessageText } = await import('../blackcrypt/rules-tables.ts');
+          writeJson(resolve(assetDir('data', 'blackcrypt', 'amiga'), 'messages.json'), extractMessageText(readFileSync(resolve(dataDir, '../../../build/cache/blackcrypt/bcdft_decompressed.bin'))));
+          console.log('  Extracted messages.json (S_1 text by offset)');
         } else console.log('  Skipped rules tables (run tools/bcdft_decompress first)');
       } catch (e) { console.log('  Skipped rules tables:', e); }
       // Door slide table (scripts, leaf descriptors, stencils) for the remake, from the user's S_1 + tilesets (tools/blackcrypt/remake/door-anim-build.ts).

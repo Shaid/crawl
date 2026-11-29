@@ -16,6 +16,7 @@ import { fetchRegionLists } from './shell-entry';
 import { fetchDoorAnim } from './door-anim';
 import { PanelPainter } from './panel-canvas';
 import { panelOps, iconFrame } from './panel';
+import { banner, plaqueOps, inDialogBox, type MessageText } from './messages';
 
 export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const [groups, lists, doorAnim] = await Promise.all([
@@ -30,6 +31,8 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const painter = await PanelPainter.load(ctx.assetBase, lists);
   if (lists && !painter) ctx.setStatus('panel: adventure-screen art not generated (python3 scripts/extract_adventure_ui.py); viewport only');
   const g2d = ctx.canvas.getContext('2d')!;
+  // the user's own message / plaque text (asset pipeline `messages.json`); without it the dialogs and the message line are silent
+  const texts: MessageText | null = await fetch(`${ctx.assetBase}/data/messages.json`).then(r => (r.ok ? (r.json() as Promise<MessageText>) : null)).catch(() => null);
   let pt: { x: number; y: number } | null = null;   // the pointer in surface pixels (moves and clicks)
   const view = () => BcEngine.view(ctx.state() as BcState);
   const drawn = () => (gv ? drawnHotspots(gv.items, gv.banks, gv.currentTick) : []);
@@ -53,11 +56,14 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     render(v, f) {
       apply(ui.advance(f.dtMs, v as BcView)); surf.render(v, f);
       if (painter) {
-        const ops = panelOps(v as BcView, ui.panelState(), painter.layout, painter.spellNames);
+        let ops = panelOps(v as BcView, ui.panelState(), painter.layout, painter.spellNames);
+        if (texts && (v as BcView).plaque) ops = [...ops.filter(o => !inDialogBox(o)), ...plaqueOps(v as BcView, texts)];
         // the cursor item: the game uses the item's 24x24 icon as the mouse pointer (hyp: drawn centred on the pointer; the original's hotspot is not traced)
         const cg = (v as BcView).cursorGfx;
         if (cg && pt && painter.layout.ui) ops.push({ k: 'sprite', atlas: 'items', frame: iconFrame(painter.layout.ui, cg), x: pt.x - 12, y: pt.y - 12 });
         painter.paint(g2d, ops, { clear: true, gradient: ui.st.mode === 1 });
+        const bn = texts ? banner(v as BcView, texts) : null;
+        if (bn) painter.banner(g2d, bn);
       }
     },
     pointer(e) {
