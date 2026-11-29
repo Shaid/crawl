@@ -176,8 +176,8 @@ export class BcUi {
         break;
       }
       case 'options': out.notes.push(a.on ? 'options panel (rest / game menu) on' : 'arrow pad on'); break;
-      case 'floorItem': out.notes.push(`floor quadrant ${a.quadrant}: pick-up / drop +0x11ADA is not in the sim yet`); break;
-      case 'searchAlcove': out.notes.push('alcove: +0x11BE6 is not in the sim yet'); break;
+      case 'floorItem': out.cmds.push({ kind: 'floor', q: a.quadrant, char }); break;
+      case 'searchAlcove': out.cmds.push({ kind: 'alcove', char }); break;
       case 'readPlaque': out.notes.push('plaque: +0x15D82 / +0x15F4C are not in the sim yet'); break;
       case 'fountainOrPanel': out.notes.push('fountain / panel: not in the sim yet'); break;
       case 'handSlot': out.notes.push(`hand box ${a.hand} of ${a.char}: needs the cursor-item panel (bc-remake-ui-panel)`); break;

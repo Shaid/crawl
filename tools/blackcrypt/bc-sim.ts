@@ -29,6 +29,7 @@ import { executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHook
 import { useItem, lightEffect, type ItemCallee } from './rules-item';
 import { ramBossItem } from './rules-boss';
 import { ObjectWorld } from './object-world';
+import { floorQuadrant, alcoveClick } from './rules-floor';
 
 void _unusedMoveScan;
 const CH = (k: number) => 0x1758 + 0xa8 * k;
@@ -81,6 +82,10 @@ export type Cmd =
   | { kind: 'use'; char: number; item: number; pick?: number }
   | { kind: 'cast'; char: number; slot: number; pick?: number; map?: number }
   | { kind: 'memorise'; char: number; row: number }
+  /** the four floor boxes of the viewport (+0x11ADA, q 0..3): pick up into / drop from the cursor (rules-floor.ts, harness); `char` becomes the active character first */
+  | { kind: 'floor'; q: number; char?: number }
+  /** the alcove box (+0x11BE6): take from / put into the alcove in front */
+  | { kind: 'alcove'; char?: number }
   | { kind: 'pickup'; char: number; item: number }
   | { kind: 'drop'; char: number; item: number }
   | { kind: 'equip'; char: number; item: number; hand: number }
@@ -530,12 +535,24 @@ export class BcSim extends ObjectWorld {
       case 'useKey': { a.setW(0x1a24, c.char ?? a.w(0x1a24)); const held = a.w(0x1a22); this.effect('use-key', () => keyUse(a, this.rng, this.t.statBonusT1, this.execHooks()), () => ({ item: held, used: held !== 0 && a.w(0x1a22) === 0 })); break; }
       case 'cast': this.castAny(c.char, c.slot, { pick: c.pick, map: c.map }); break;
       case 'memorise': this.memorise(c.char, c.row); break;
+      case 'floor': { if (c.char !== undefined) a.setW(0x1a24, c.char); this.itemClick('floor', () => floorQuadrant(a, this.t.statBonusT1, c.q, this.itemHooks()), { q: c.q }); break; }
+      case 'alcove': { if (c.char !== undefined) a.setW(0x1a24, c.char); this.itemClick('alcove', () => alcoveClick(a, this.t.statBonusT1, this.itemHooks()), {}); break; }
       case 'pickup': { const xy = this.itemSquare(c.item); if (xy && this.pickup(c.char, c.item, xy[0], xy[1])) this.stow(c.char, c.item); break; }
       case 'drop': { this.unstow(c.char, c.item); this.drop(c.char, c.item); break; }
       case 'equip': { this.unstow(c.char, c.item); a.setW(CH(c.char) + 0x16 + HAND_WORD[c.hand] - 0x16, c.item); this.note('equip', { ch: c.char, item: c.item, hand: c.hand }); break; }
       case 'rest': a.setW(0x1746, c.on ? 1 : 0); for (let k = 0; k < 4; k++) a.setB(0x1a07 + k, c.on ? 1 : 0); break;
       case 'wait': break;
     }
+  }
+  /** hooks of the item clicks (rules-floor.ts): TriggerActionsAt runs the action chains in-line, UI calls are not simulated */
+  private itemHooks() { return { trigger: (x: number, y: number, t: number) => this.trigger(x, y, t) }; }
+  /** run one item click and note what the cursor did (picked up / put down / refused) */
+  private itemClick(what: string, run: () => void, extra: Record<string, unknown>) {
+    const a = this.a, before = a.w(0x1a22), item = before;
+    run();
+    const after = a.w(0x1a22);
+    const kind = before === 0 && after !== 0 ? 'picked-up' : before !== 0 && after === 0 ? 'put-down' : 'none';
+    this.note(`${what}-${kind}`, { ...extra, item: kind === 'picked-up' ? after : item });
   }
   /** first free pack word (rows 0..2, columns 0..5) that is not a hand slot */
   private stow(ch: number, item: number) {

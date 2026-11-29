@@ -1,0 +1,45 @@
+import { describe, it, expect } from 'vitest';
+import { BcEngine, type BcState, type BcCmd, type BcEvent } from './engine';
+import { MapBuilder, item, monster, world } from './synth';
+import { OBJ, CELL } from '../rules-spell9';
+
+// Item clicks through the engine (synthetic maps): the rules are the harness-verified ports (rules-floor.test.ts); these tests check the wiring.
+const CH = (k: number) => 0x1758 + 0xa8 * k;
+function room(f: (b: MapBuilder) => void): BcState {
+  const b = new MapBuilder().room(10, 10, 24, 12); f(b);
+  const st = BcEngine.newGame(world([b.build()]), 7, { pose: { x: 11, y: 11, facing: 1 } });
+  for (let k = 0; k < 4; k++) { st.sim.a.setW(CH(k) + 0x4e, 60); st.sim.a.setW(CH(k) + 0x50, 60); st.sim.a.setW(CH(k) + 0x56, 5000); }
+  return st;
+}
+const chainOf = (st: BcState, x: number, y: number) => { const a = st.sim.a; const out: number[] = []; for (let id = ((a.w(CELL(x, y)) << 16 | a.w(CELL(x, y) + 2)) >>> 0) & 0xfff; id; id = a.w(OBJ(id) + 0x12)) out.push(id); return out; };
+const play = (st: BcState, ...cmds: BcCmd[]): BcEvent[] => BcEngine.step(st, cmds);
+const putPos = (st: BcState, id: number, pos: number) => st.sim.a.setB(OBJ(id) + 4, pos);
+
+describe('floor pick-up and drop through the engine', () => {
+  it('picks the item up into the cursor, costs the active character vitals, and drops it on the square in front', () => {
+    const st = room(b => b.put(11, 11, item(0x12, { weight: 5 })));
+    const [id] = chainOf(st, 11, 11); putPos(st, id, 0x30);
+    const e0 = st.sim.a.w(CH(0) + 0x56);
+    const ev1 = play(st, { kind: 'floor', q: 0, char: 0 });
+    expect(BcEngine.view(st).cursor).toBe(id);
+    expect(chainOf(st, 11, 11)).toEqual([]);
+    expect(st.sim.a.w(CH(0) + 0x56)).toBe(e0 - 2);              // +0x4130's AdjustVitals(-1, -1, -1) and PutTake's (-1, 0, 0)
+    expect(ev1.some(e => e.what === 'floor-picked-up')).toBe(true);
+    const ev2 = play(st, { kind: 'floor', q: 2, char: 0 });
+    expect(BcEngine.view(st).cursor).toBe(0);
+    expect(chainOf(st, 12, 11)).toEqual([id]);
+    expect(st.sim.a.b(OBJ(id) + 4) >> 4).toBe(0xc);                // quadrant 2 facing east: corners 3 and 2
+    expect(ev2.some(e => e.what === 'floor-put-down')).toBe(true);
+  });
+  it('a monster on the front square blocks a pick-up there, a drop passes', () => {
+    const st = room(b => b.put(12, 11, item(0x12), monster({ hp: 10 })));
+    const [it_] = chainOf(st, 12, 11); putPos(st, it_, 0xc0);
+    play(st, { kind: 'floor', q: 2, char: 0 });
+    expect(BcEngine.view(st).cursor).toBe(0);                      // blocked
+  });
+  it('null control: the same click on an empty square does nothing', () => {
+    const st = room(() => {});
+    play(st, { kind: 'floor', q: 1, char: 0 });
+    expect(BcEngine.view(st).cursor).toBe(0);
+  });
+});

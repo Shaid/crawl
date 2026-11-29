@@ -125,7 +125,7 @@ describe('BcUi with the game\'s region lists (user S_2)', () => {
     const over: DrawnHotspot = { code: 0x64, depth: 1, lateral: 0, x: quad.x, y: quad.y, w: quad.w, h: quad.h };
     expect(ui.pointer(qx, qy, 'left', v, [over]).cmds).toEqual([{ kind: 'openDoor', char: 0 }]);
     const bare = ui.pointer(qx, qy, 'left', v, []);
-    expect(bare.event).toMatchObject({ code: 2, id: 0x65 }); expect(bare.actions).toEqual([{ kind: 'floorItem', quadrant: 0 }]); expect(bare.cmds).toEqual([]);
+    expect(bare.event).toMatchObject({ code: 2, id: 0x65 }); expect(bare.actions).toEqual([{ kind: 'floorItem', quadrant: 0 }]); expect(bare.cmds).toEqual([{ kind: 'floor', q: 0, char: 0 }]);
   });
   withLists('the arrow pad clicks are the six bound keys: strafe buttons step sideways through the same gate', () => {
     const st = corridor(); const ui = new BcUi({ lists, tickMs: TICK });
