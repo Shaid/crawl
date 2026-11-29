@@ -11,7 +11,7 @@ export const rules: BcRulesData = { tables: V.tables, weaponBase: V.weaponBase, 
 
 /** the spell book tables (committed 0.5 KB fixture `rules_oracle/spellbook.json`): rules with the book wired */
 const SB = JSON.parse(readFileSync(resolve(here, '../rules_oracle/spellbook.json'), 'utf8'));
-export const rulesBook: BcRulesData = { ...rules, spells: { pageHead: SB.pageHead, pageNext: SB.pageNext, next: SB.next, level: SB.level } };
+export const rulesBook: BcRulesData = { ...rules, spells: { pageHead: SB.pageHead, pageKey: SB.pageKey, pageNext: SB.pageNext, next: SB.next, level: SB.level } };
 
 const rec = (f: { w0?: number; b5?: number; b7?: number; w8?: number; wA?: number; wC?: number; wE?: number; w10?: number; b0d?: number }) => {
   const r = new Uint8Array(20);

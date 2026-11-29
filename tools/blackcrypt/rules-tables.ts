@@ -125,6 +125,7 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
     spellBook: {
       pageHead: Array.from({ length: 15 }, (_, p) => u16(s2, 0x1f2 + 6 * p + 2)),
       pageNext: Array.from({ length: 15 }, (_, p) => u16(s2, 0x1f2 + 6 * p + 4)),
+      pageKey: Array.from({ length: 15 }, (_, p) => s2[0x1f2 + 6 * p]),
       next: spells.map(sp => sp.nextInPage), level: spells.map(sp => sp.spellLevel), rechargeBase: spells.map(sp => sp.recharge),
     },
     weaponBase: decodeWeaponSwitch(s1),

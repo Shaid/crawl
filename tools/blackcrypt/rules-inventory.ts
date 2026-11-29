@@ -24,6 +24,8 @@ export const SLOT_CLASS = [11, 10, 254, 254, 7, 9, 255, 28, 42, 42, 255, 27, 255
 export interface InvHooks extends ItemHooks {
   /** equipment-effect recompute +0x18088 (character, page, slot, 1 = remove the old item / 0 = apply the new one): NOT ported (open) */
   equipEffect?: (ch: number, page: number, slot: number, flag: number) => void;
+  /** +0xF3A0 the spell-page learner (rules-learn.ts); without it the call is only reported through `ui`. */
+  learn?: () => void;
   /** +0x12FEA item use for the potion / water class */
   useItem?: (ch: number, item: number) => void;
   /** messages (offset of the text, UI) */
@@ -186,7 +188,7 @@ export function inventoryClick(a: A4Mem, t1: number[], id: number, h: InvHooks =
     // +0xF122: the face box. Character 0 (the fighter) has no spell book: nothing. A class-0x0C cursor item for this very character is a spell page (+0xF3A0, hooked: open, bc-learn-page), for another one a message.
     if (cur !== 0) {
       const it = a.w(0x1a22);
-      if (it !== 0 && a.b(OBJ(it) + 5) === 0x0c) { if (a.w(OBJ(it) + 0xe) === cur) h.ui?.(0xf3a0, []); else h.msg?.(0x1d69c); }
+      if (it !== 0 && a.b(OBJ(it) + 5) === 0x0c) { if (a.w(OBJ(it) + 0xe) === cur) { if (h.learn) h.learn(); else h.ui?.(0xf3a0, []); } else h.msg?.(0x1d69c); }
       else h.ui?.(0x1546c, [0, 1]);
     }
   }

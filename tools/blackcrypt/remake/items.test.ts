@@ -95,3 +95,41 @@ describe('spell-book page turning through the engine', () => {
     expect(a.b(CH(1) + 0x47)).toBe(0);
   });
 });
+
+describe('equipment effects through the engine (rules-equip.ts)', () => {
+  it('wearing armour adds its AC term and stat bonus, taking it off removes them; a plain item changes nothing', () => {
+    const st = room(() => {}); const a = st.sim.a;
+    const plate = obj(st, { b5: 0x1b, w0: 0x30, b4: 0xff, wC: 3, wE: 0, w10: 2, b7: 1, w8: 20 });
+    const rag = obj(st, { b5: 0x1b, w0: 0x30, b4: 0xff, wC: 0, wE: 0, w10: 0, b7: 0, w8: 1 });
+    const ac0 = a.b(CH(0) + 0x62), acB = a.b(CH(0) + 0x63), str0 = a.b(CH(0) + 0x64);
+    a.setW(CH(0) + 0x16 + 12 + 10, 0); a.setW(0x1a22, plate);   // the kit's chest armour is not the subject here
+    play(st, { kind: 'inv', id: 0xf, cur: 0, char: 0 });                           // armour box (page 1 slot 5: the mode-2 click finds the page)
+    expect(a.w(CH(0) + 0x16 + 12 + 10)).toBe(plate);
+    expect(a.b(CH(0) + 0x62)).toBe((ac0 + 3) & 0xff); expect(a.b(CH(0) + 0x63)).toBe((acB + 3) & 0xff);
+    expect(a.b(CH(0) + 0x64)).toBe((str0 + 2) & 0xff);
+    expect(BcEngine.view(st).party[0].ac).toBe((ac0 + 3) & 0xff);
+    a.setW(0x1a22, rag);                                                            // swap: the plate comes off, the rag goes on (no effect)
+    play(st, { kind: 'inv', id: 0xf, cur: 0, char: 0 });
+    expect(a.b(CH(0) + 0x62)).toBe(ac0); expect(a.b(CH(0) + 0x63)).toBe(acB); expect(a.b(CH(0) + 0x64)).toBe(str0);
+    expect(BcEngine.view(st).cursor).toBe(plate);
+  });
+});
+
+describe('spell-page learning through the engine (rules-learn.ts)', () => {
+  it('a page item on the face box gives the first unowned slot of the book, swaps key and head, consumes the item; another character gets nothing', () => {
+    const b0 = new MapBuilder().room(10, 10, 24, 12);
+    const st = BcEngine.newGame({ ...world([b0.build()]), rules: rulesBook }, 7, { pose: { x: 11, y: 11, facing: 1 } }); const a = st.sim.a, bk = st.sim.book!;
+    expect(bk.owned.slice(5, 10)).toEqual([1, 0, 0, 0, 0]); expect(bk.pageKey!.slice(5, 10)).toEqual([1, 3, 4, 2, 5]);
+    const head6 = bk.pageHead[6], head8 = bk.pageHead[8];
+    const page = obj(st, { b5: 0x0c, w0: 0x20, wC: 2, wE: 2, w8: 1 });                    // key 2 = page 8 of the mage's book, readable by character 2
+    a.setW(0x1a22, page);
+    play(st, { kind: 'inv', id: 5, cur: 1, char: 0 });                                    // character 1 (the cleric) holds a page for character 2: message only
+    expect(BcEngine.view(st).cursor).toBe(page); expect(bk.owned.slice(5, 10)).toEqual([1, 0, 0, 0, 0]);
+    const ev = play(st, { kind: 'inv', id: 5, cur: 2, char: 0 });
+    expect(BcEngine.view(st).cursor).toBe(0);
+    expect(bk.owned.slice(5, 10)).toEqual([1, 1, 0, 0, 0]);
+    expect(bk.pageKey!.slice(5, 10)).toEqual([1, 2, 4, 3, 5]); expect(bk.pageHead[6]).toBe(head8); expect(bk.pageHead[8]).toBe(head6);
+    expect(ev.some(e => e.what === 'page-learned')).toBe(true);
+    expect(BcEngine.view(st).book!.pages[6].owned).toBe(true);
+  });
+});

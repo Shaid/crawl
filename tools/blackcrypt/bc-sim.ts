@@ -27,6 +27,10 @@ import { popDue, type DueEvent } from './rules-pop';
 import { monsterDeath, damageCharacter, enterParty, cancelEventsFor, triggerActions } from './rules-death';
 import { executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHooks } from './rules-action';
 import { useItem, lightEffect, type ItemCallee } from './rules-item';
+import { equipEffect } from './rules-equip';
+import { learnPage as learnPageRule, isReadablePage } from './rules-learn';
+/** S_2 +0x1F2 page-record key bytes of the shipped game (initial state); the retail tables replace them through cfg.spells.pageKey */
+const DEFAULT_PAGE_KEYS = [1, 2, 3, 4, 5, 1, 3, 4, 2, 5, 1, 4, 3, 2, 5];
 import { ramBossItem } from './rules-boss';
 import { ObjectWorld } from './object-world';
 import { floorQuadrant, alcoveClick } from './rules-floor';
@@ -105,7 +109,7 @@ const MOVE_REL = { forward: 0, right: 1, back: 2, left: 3 } as const;
 export interface BcConfig {
   tables: RuleTables; weaponBase: WeaponBase; scripts: AiScripts; seed: string;
   levelRamps?: number[];   // S_2 +0x39E: the per-map accent ramp, applied by the stairs follow-up +0x16C62
-  spells?: { pageHead: number[]; next: number[]; level: number[]; pageNext: number[]; timers?: number[]; owned?: number[] };
+  spells?: { pageHead: number[]; next: number[]; level: number[]; pageNext: number[]; pageKey?: number[]; timers?: number[]; owned?: number[] };
 }
 
 export class BcSim extends ObjectWorld {
@@ -123,7 +127,7 @@ export class BcSim extends ObjectWorld {
     this.a.setW(0x1a18, 1);   // the UI's "input ready" word the door click waits on
     if (cfg.spells) {
       const sp = cfg.spells;
-      this.book = { pageHead: sp.pageHead, next: sp.next, level: sp.level, timers: [...(sp.timers ?? sp.next.map(() => 0))], owned: [...(sp.owned ?? sp.pageHead.map(() => 1))] };
+      this.book = { pageHead: [...sp.pageHead], pageKey: [...(sp.pageKey ?? DEFAULT_PAGE_KEYS)], next: sp.next, level: sp.level, timers: [...(sp.timers ?? sp.next.map(() => 0))], owned: [...(sp.owned ?? sp.pageHead.map(() => 1))] };
     }
   }
 
@@ -563,14 +567,24 @@ export class BcSim extends ObjectWorld {
   }
   /** hooks of the item clicks (rules-floor.ts): TriggerActionsAt runs the action chains in-line, UI calls are not simulated */
   private itemHooks() { return { trigger: (x: number, y: number, t: number) => this.trigger(x, y, t) }; }
-  /** hooks of the inventory clicks (rules-inventory.ts): item use goes through the sim's own use path; equipment effects (+0x18088) and the spell-page learner (+0xF3A0) are open */
+  /** hooks of the inventory clicks (rules-inventory.ts): item use goes through the sim's own use path; equipment effects (+0x18088, rules-equip.ts) are applied; the spell-page learner (+0xF3A0) is open */
   private invHooks(): InvHooks {
     return {
       ...this.itemHooks(),
       useItem: (ch, item) => { this.useItem(ch, item, {}); },
-      equipEffect: (ch, page, slot, flag) => this.note('equip-effect-open', { ch, page, slot, flag }),
+      equipEffect: (ch, page, slot, flag) => {
+        const ac = this.a.b(CH(ch) + 0x62);
+        equipEffect(this.a, this.t.statBonusT1, ch, page, slot, flag, { automap: () => this.note('automap-refresh', { ch }) });
+        if (flag === 0 && this.a.b(CH(ch) + 0x62) !== ac) this.note('equip-effect', { ch, page, slot, ac: this.a.b(CH(ch) + 0x62) });
+      },
       msg: off => this.note('message', { off }),
-      ui: off => { if (off === 0xf3a0) this.note('learn-page-open', {}); },
+      learn: () => {
+        const bk = this.book, nx = this.cfg.spells?.pageNext;
+        if (!bk || !nx || !isReadablePage(this.a)) return;
+        const head0 = bk.pageHead.slice();
+        const ok = learnPageRule(this.a, { pageKey: bk.pageKey!, pageHead: bk.pageHead, owned: bk.owned }, nx);
+        this.note(ok ? 'page-learned' : 'page-refused', { ch: this.a.w(0x1a16), moved: bk.pageHead.findIndex((h, i) => h !== head0[i]) });
+      },
     };
   }
   /** run one inventory click with the screen-mode word (A4+0x174A) set for the call and restored after */

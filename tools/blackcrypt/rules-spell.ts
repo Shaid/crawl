@@ -301,6 +301,8 @@ export interface SpellBook {
   timers: number[];
   /** page -> owned flag (page record byte +1) */
   owned: number[];
+  /** page -> key (page record byte +0, the number a spell-page item's word +0xC carries; swapped with the head spell by the learner `+0xF3A0`, rules-learn.ts) */
+  pageKey?: number[];
 }
 
 /**
