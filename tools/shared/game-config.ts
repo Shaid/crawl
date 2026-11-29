@@ -43,6 +43,7 @@ import {
   readPaletteWords,
 } from './amiga-planar.ts';
 import { buildRulesTables } from '../blackcrypt/rules-tables.ts';
+import { buildDoorAnim } from '../blackcrypt/remake/door-anim-build.ts';
 import { assetDir, manifestEntry, writeJson, writeManifest, writePlatformIndex, syncDataManifest } from './asset-paths.ts';
 
 /** bcdfo portrait tiles: 32×24 @ 6bpp sequential planar, 96 bytes per plane. */
@@ -145,6 +146,12 @@ export const GAME_CONFIGS: GameConfig[] = defineGameConfig([{
           console.log('  Extracted rules-tables.json (bcdft S_1/S_2 + bcdfp)');
         } else console.log('  Skipped rules tables (run tools/bcdft_decompress first)');
       } catch (e) { console.log('  Skipped rules tables:', e); }
+      // Door slide table (scripts, leaf descriptors, stencils) for the remake, from the user's S_1 + tilesets (tools/blackcrypt/remake/door-anim-build.ts).
+      try {
+        const t = buildDoorAnim(resolve(dataDir, '../../../build/cache/blackcrypt'), dataDir);
+        if (t) { writeJson(resolve(assetDir('data', 'blackcrypt', 'amiga'), 'door-anim.json'), t); console.log('  Extracted door-anim.json (bcdft S_1 + bcdfx/y/z)'); }
+        else console.log('  Skipped door-anim.json (run tools/bcdft_decompress first)');
+      } catch (e) { console.log('  Skipped door-anim.json:', e); }
 
       // Character portrait atlas from bcdfo.
       //

@@ -9,6 +9,7 @@ import { BcEngine, type BcState, type BcCmd } from './engine';
 import { CELL } from '../rules-spell9';
 import { DIRS } from '../bc-sim';
 import { MonsterSprites, EffectTracker, entityFromRaw, monsterItems, effectItems, type BcEventLike, type MonsterGroup, type FrameInfo } from './live-scene';
+import { DoorSlide, parseDoorScript, leafFor, leafItems, withoutFrontLeaf, type DoorAnimTable } from './door-anim';
 
 export interface BcLiveOptions {
   state: () => BcState;
@@ -19,6 +20,8 @@ export interface BcLiveOptions {
   onCommand?: (c: BcCmd) => void;
   /** effect sprite frames (BCSPEED atlas names); defaults are a guess at "hit" and "cast" (hyp) */
   effectFrames?: { hit: string[]; cast: string[] };
+  /** the door slide table (`data/door-anim.json`, generated from the user's S_1 by `door-anim-build.ts`); absent = doors switch state without a slide */
+  doorAnim?: DoorAnimTable | null;
 }
 
 export interface BcLive extends BlackCryptLive {
@@ -27,6 +30,19 @@ export interface BcLive extends BlackCryptLive {
   /** advance the effect timers one tick */
   tick(): void;
   readonly effects: ReturnType<EffectTracker['tick']>;
+  /** advance real time (the door slide runs one script step per PAL vblank); true when the picture changed and the view needs `refreshLive` */
+  advance(dtMs: number): boolean;
+  /** a door slide is playing: the game is inside the door click (blocked), the front ends hold input off meanwhile */
+  readonly animating: boolean;
+  /** the slide in progress (tests, debug) */
+  readonly slide: DoorSlide | null;
+}
+
+/** the party's square bits under which the click skips the slide (`+0x1124C`: bit 29 dark; `+0x11258`: level 5 or the water re-tint, `+0x2D8E` sets it from bit 31 except on level 3; hyp for the level numbering) */
+export function slideSkipped(cell: number, map: number): boolean {
+  if ((cell >>> 29) & 1) return true;
+  if (map === 5) return true;
+  return map !== 3 && ((cell >>> 31) & 1) === 1;
 }
 
 /**
@@ -51,22 +67,12 @@ export function drawnHotspots(items: readonly DrawItem[], banks: PieceBankLookup
  * The pulled door chain. The game draws a door switch (structure type 0x0F) from its own record word +2 (S_1 `+0x2ACC`..`+0x2B2A`): 0 = the hanging chain at
  * depths 1-3 (`+0x25F9E`, descriptors `+0x26000` records 0-2), 1 = the long pulled chain `pull-chain-0` (16x38, `+0x26100`, record 3) drawn ONLY for the
  * switch directly in front (depth 1, lateral 0), at the same top-left as the hanging one on the reachable side ((158, 50), `+0x26136`). The party door click
- * `+0x1110A` (harness, `rules-action.ts doorClick`) sets +2 = 1, redraws the viewport (`+0x2D46`) and flips buffers, changes the door, redraws again, and
- * clears +2 at the end WITHOUT a further redraw (code). So after an open or a close the screen keeps the pulled chain beside the moved door until the next
- * viewport redraw. Which events redraw the viewport is not traced: the remake keeps the pulled chain until the party's pose changes (hyp).
+ * `+0x1110A` (harness, `rules-action.ts doorClick`) sets +2 = 1, redraws the viewport (`+0x2D46`) and flips, changes the door, plays the slide (`door-anim.ts`),
+ * then clears +2 (`+0x114DC`) and redraws + flips again (`+0x114E0` / `+0x114EA`, code). So the pulled chain is on screen for the click's first flip and the whole
+ * slide, and the hanging chain is back on the click's last redraw. (Correction: an earlier reading had no redraw after the clear and latched the pulled chain
+ * until the pose changed; the `JSR $82D9E.l` at `+0x114E4` is that redraw.)
  */
 export interface PulledChain { map: number; x: number; y: number; px: number; py: number; facing: number }
-
-/** the latch after one tick's events: set by a door that opened or closed (door click, or a key that opened its lock), cleared when the pose changes */
-export function pulledAfter(prev: PulledChain | null, events: readonly BcEventLike[], pose: { map: number; x: number; y: number; facing: number }, doorMoved: (e: BcEventLike) => boolean): PulledChain | null {
-  let cur = prev && prev.map === pose.map && prev.px === pose.x && prev.py === pose.y && prev.facing === pose.facing ? prev : null;
-  for (const e of events) {
-    if (!doorMoved(e)) continue;
-    const [dx, dy] = DIRS[pose.facing & 3];
-    cur = { map: pose.map, x: pose.x + dx, y: pose.y + dy, px: pose.x, py: pose.y, facing: pose.facing };
-  }
-  return cur;
-}
 
 /** the static view list with the pulled chain in place of the hanging one (same piece, same destination, frame `pull-chain-0`) */
 export function withPulledChain(base: DrawItem[], latch: PulledChain | null, pose: { map: number; x: number; y: number; facing: number }): DrawItem[] {
@@ -86,7 +92,8 @@ export function createBcLive(o: BcLiveOptions): BcLive {
   const sprites = new MonsterSprites(o.groups, frameOf('monsters'));
   const fx = new EffectTracker(o.effectFrames ?? { hit: ['gfk03_f1'], cast: ['gfk02_f2'] });
   const wallAt = (st: BcState, x: number, y: number, d: number) => x >= 0 && y >= 0 && x < 64 && y < 64 && ((((st.sim.a.w(CELL(x, y)) << 16) | st.sim.a.w(CELL(x, y) + 2)) >>> 0) & (0x1000 << d)) !== 0;
-  let pulled: PulledChain | null = null;
+  let slide: DoorSlide | null = null;
+  const cellAt = (st: BcState, x: number, y: number) => (((st.sim.a.w(CELL(x, y)) << 16) | st.sim.a.w(CELL(x, y) + 2)) >>> 0);
   const poseNow = () => { const st = o.state(), p = BcEngine.view(st).pose; return { map: st.map, x: p.x, y: p.y, facing: p.facing }; };
   const doorMoved = (e: BcEventLike) => e.what === 'door open' || e.what === 'door close' || (e.what === 'use-key' && e.used === true && frontDoorOpen());
   const frontDoorOpen = () => {
@@ -94,7 +101,20 @@ export function createBcLive(o: BcLiveOptions): BcLive {
     return BcEngine.entitiesAt(st, p.x + dx, p.y + dy).some(e => e.raw[5] === 0x11 && ((e.raw[0xe] << 8) | e.raw[0xf]) === 1);
   };
   const live: BcLive = {
-    rewrite(base) { return withPulledChain(base, pulled, poseNow()); },
+    rewrite(base) {
+      const s = slide, pose = poseNow();
+      if (!s || s.done) return base;
+      const w = s.where;
+      if (w.map !== pose.map || w.px !== pose.x || w.py !== pose.y || w.facing !== pose.facing) return base;
+      // the saved background is the open view with the pulled chain (module comment of door-anim.ts); the step's leaf goes on top of it
+      const piece = base.find(it => it.propType === 'door' && it.depth === 1 && it.lateral === 0 && it.cellX === w.x && it.cellY === w.y);
+      const b = withPulledChain(withoutFrontLeaf(base, w), { map: w.map, x: w.x, y: w.y, px: w.px, py: w.py, facing: w.facing }, pose);
+      const t = o.doorAnim; if (!piece || !t) return b;
+      const leaf = leafFor(t, w.gfx), bank = o.banks[piece.bank];
+      if (!bank || !bank.hasFrame(leaf.frame)) return b;
+      const f = bank.frame(leaf.frame), tileset = piece.bank.replace(/^dungeon-/, '');
+      return [...b, ...leafItems({ bank: piece.bank, frame: f, frameName: leaf.frame, rows: s.rows, destX: leaf.destX, destY: leaf.destY, stencil: t.stencils[tileset] ?? null, stencilRow0: t.stencilRow0, stencilRows: t.stencilRows })];
+    },
     source: {
       entities(x, y) {
         const st = o.state();
@@ -115,11 +135,29 @@ export function createBcLive(o: BcLiveOptions): BcLive {
       if (entity && entity.type === 0x11) o.onCommand?.({ kind: 'openDoor' });
     },
     feed(events) {
-      pulled = pulledAfter(pulled, events, poseNow(), doorMoved);
+      const t = o.doorAnim;
+      for (const e of events) {
+        if (!t || !doorMoved(e)) continue;
+        const st = o.state(), p = poseNow(), [dx, dy] = DIRS[p.facing & 3], fx2 = p.x + dx, fy2 = p.y + dy;
+        if (slideSkipped(cellAt(st, p.x, p.y), p.map)) { slide = null; continue; }
+        const door = BcEngine.entitiesAt(st, fx2, fy2).find(d => d.raw[5] === 0x11);
+        const dir = e.what === 'door close' ? 'close' : 'open';
+        slide = new DoorSlide(dir, parseDoorScript(dir === 'open' ? t.open : t.close), t.msPerStep, { map: p.map, x: fx2, y: fy2, px: p.x, py: p.y, facing: p.facing, gfx: door ? (door.raw[0] << 8) | door.raw[1] : 0x35 });
+      }
       const st = o.state(), v = BcEngine.view(st);
       fx.feed(events, id => { const c = v.scene.find(k => k.monsters.some(m => m.id === id)); return c ? { depth: c.depth, lateral: c.lateral } : null; });
     },
     tick() { fx.tick(); },
+    advance(dtMs) {
+      const s = slide; if (!s) return false;
+      const p = poseNow(), w = s.where;
+      if (w.map !== p.map || w.px !== p.x || w.py !== p.y || w.facing !== p.facing) { slide = null; return true; }
+      const changed = s.advance(dtMs);
+      if (s.done) slide = null;
+      return changed;
+    },
+    get animating() { return !!slide && !slide.done; },
+    get slide() { return slide; },
     get effects() { return fx.effects; },
   };
   return live;

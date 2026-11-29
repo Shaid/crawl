@@ -13,13 +13,15 @@ import { createWalkerSurface } from '../../remake/walker-surface';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import type { BlackCryptView } from '../../walker/games';
 import { fetchRegionLists } from './shell-entry';
+import { fetchDoorAnim } from './door-anim';
 import { PanelPainter } from './panel-canvas';
 import { panelOps } from './panel';
 
 export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
-  const [groups, lists] = await Promise.all([
+  const [groups, lists, doorAnim] = await Promise.all([
     (async () => ((await (await fetch(`${ctx.assetBase}/data/monster-names.json`)).json()) as { groups: Parameters<typeof createBcLive>[0]['groups'] }).groups)(),
     fetchRegionLists(ctx.assetBase),
+    fetchDoorAnim(ctx.assetBase),
   ]);
   const poseOf = (v: BcView) => ({ level: v.map, x: v.pose.x, y: v.pose.y, facing: v.pose.facing as 0 | 1 | 2 | 3 });
   let live: BcLive | null = null, gv: BlackCryptView | null = null;
@@ -37,9 +39,11 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     attach(g) {
       const v = g as BlackCryptView; gv = v;
       // no onCommand: clicks are routed by ui.ts (the package's own pick still runs on the canvas click and is ignored)
-      live = createBcLive({ state: () => ctx.state() as BcState, banks: v.banks, groups, getPose: () => v.pose });
+      live = createBcLive({ state: () => ctx.state() as BcState, banks: v.banks, groups, getPose: () => v.pose, doorAnim });
       v.setLive(live);
       return (_view, f) => {
+        // the door slide runs in real time (one script step per PAL vblank) whether or not an engine tick ran; ticks keep running meanwhile (presentation only)
+        if (live!.advance(f.dtMs)) v.refreshLive();
         if (f.ticks) { live!.feed(f.events as Parameters<BcLive['feed']>[0]); for (let i = 0; i < f.ticks; i++) live!.tick(); v.refreshLive(); }
       };
     },
@@ -51,10 +55,12 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     },
     pointer(e) {
       if (e.type !== 'down' || e.button === 'middle') return;
+      if (live?.animating) return;   // the game is inside the door click while the slide plays (no input is read); dropped, not queued (hyp)
       apply(ui.pointer(e.x, e.y, e.button, view(), drawn()));
     },
     key(e) {
       if (e.type === 'up') return GAME_KEYS.has(e.code);
+      if (live?.animating) return GAME_KEYS.has(e.code);
       const o = ui.key(e.code, view(), e.repeat); apply(o); return o !== null;
     },
     pick: (x, y) => ui.pick(x, y, drawn()),

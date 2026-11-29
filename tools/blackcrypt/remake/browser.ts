@@ -10,6 +10,7 @@ import { createBcLive, type BcLive } from './live-play';
 import { bcEngine, fetchRegionLists } from './shell-entry';
 import { BcUi, type UiOut } from './ui';
 import { drawnHotspots } from './live-play';
+import { fetchDoorAnim } from './door-anim';
 import type { BlackCryptView } from '../../walker/games';
 
 interface PoseLike { level: number; x: number; y: number; facing: 0 | 1 | 2 | 3 }
@@ -33,6 +34,7 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   const eng = await bcEngine({ json: async p => ((await fetch(`${host.assetBase}/${p}`)).json().catch(() => null)) });
   const world = eng.load(files, det.variant) as ReturnType<typeof BcEngine.load>;
   const groups = ((await (await fetch(`${host.assetBase}/data/monster-names.json`)).json()) as { groups: Parameters<typeof createBcLive>[0]['groups'] }).groups;
+  const doorAnim = await fetchDoorAnim(host.assetBase);
   const v0 = host.getView().pose;
   const st: BcState = BcEngine.newGame(world, (Date.now() >>> 0), { map: level, pose: { x: v0.x, y: v0.y, facing: v0.facing } });
   const region: Region = q.get('region')?.toLowerCase() === 'ntsc' ? 'NTSC' : 'PAL';
@@ -53,11 +55,13 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   if (host.canvas && host.surfacePoint) {
     host.canvas.addEventListener('pointerdown', ev => {
       if (ev.button !== 0 && ev.button !== 2) return;
+      if (live?.animating) return;   // inside the door click: no input (see view-factory.ts)
       const p = host.surfacePoint!(ev); apply(ui.pointer(p.x, p.y, ev.button === 2 ? 'right' : 'left', BcEngine.view(st), drawn())); draw();
     });
     host.canvas.addEventListener('contextmenu', ev => ev.preventDefault());
   }
   window.addEventListener('keydown', ev => {
+    if (live?.animating) { if (DEFAULT_KEYMAP[ev.code]) ev.preventDefault(); return; }
     const g = ui.key(ev.code, BcEngine.view(st), ev.repeat);
     if (g) { apply(g); ev.preventDefault(); return; }
     if (ev.code === 'KeyT' && !ev.repeat) { sel = (sel + 1) & 3; draw(); ev.preventDefault(); }
@@ -75,7 +79,7 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
     const v = host.getView() as unknown as LiveView;
     if (v === attached || typeof v.setLive !== 'function' || !v.banks?.['monsters']) return;
     attached = v;
-    live = createBcLive({ state: () => st, banks: v.banks, groups, getPose: () => v.pose });   // clicks go through ui.ts, not the package pick
+    live = createBcLive({ state: () => st, banks: v.banks, groups, getPose: () => v.pose, doorAnim });   // clicks go through ui.ts, not the package pick
     v.setLive(live);
   };
 
@@ -95,6 +99,8 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
       apply(ui.advance(dtMs, BcEngine.view(st)));
       const before = BcEngine.view(st).map;
       const { ticks, events } = loop.update(dtMs);
+      // the door slide: real time, one script step per PAL vblank (door-anim.ts)
+      if (live?.advance(dtMs) && ticks === 0) { attached?.refreshLive(); return null; }
       if (ticks === 0) return null;
       for (const e of events) if (!['step-party', 'ramp'].includes(e.what)) logLines.push(`${e.tick} ${describeEvent(e)}`);
       live?.feed(events); live?.tick();
