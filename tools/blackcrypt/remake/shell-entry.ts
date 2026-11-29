@@ -8,7 +8,7 @@ import type { EngineEntry, AssetAccess } from '../../remake/registry';
 import type { RegionLists } from '../rules-input';
 import { BANNER_Y } from './messages';
 
-const QUIET = new Set(['step-party', 'ramp']);
+const QUIET = new Set(['step-party', 'ramp', 'sfx', 'msfx']);   // the sound notes go to the audio layer (sound.ts)
 
 export const bcHud = (v: BcView): string[] => {
   const ahead = v.ahead.monsters.length ? `ahead: ${v.ahead.monsters.length} monster(s)` : '';
@@ -21,8 +21,8 @@ export const bcHud = (v: BcView): string[] => {
 /** the rules tables: committed vectors (no retail data) + the generated spell-book tables when the asset pipeline has produced them */
 export async function bcEngine(assets: AssetAccess) {
   const V = (await import('../rules_oracle/vectors.json')).default as unknown as { tables: BcRulesData['tables']; weaponBase: BcRulesData['weaponBase']; aiScripts: BcRulesData['scripts'] };
-  const rt = await assets.json<{ spellBook?: BcRulesData['spells']; plaqueText?: BcRulesData['plaqueText'] }>('data/rules-tables.json');
-  return BcEngine.withRules({ tables: V.tables, weaponBase: V.weaponBase, scripts: V.aiScripts, spells: rt?.spellBook, plaqueText: rt?.plaqueText });
+  const rt = await assets.json<{ spellBook?: BcRulesData['spells']; plaqueText?: BcRulesData['plaqueText']; sound?: BcRulesData['sound'] }>('data/rules-tables.json');
+  return BcEngine.withRules({ tables: V.tables, weaponBase: V.weaponBase, scripts: V.aiScripts, spells: rt?.spellBook, plaqueText: rt?.plaqueText, sound: rt?.sound });
 }
 
 /** the input region lists the asset pipeline exported from the user's S_2 (rules-tables.json `inputRegions`, game-rules 17); null when it has not run */

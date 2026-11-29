@@ -17,6 +17,9 @@ import { fetchDoorAnim } from './door-anim';
 import { PanelPainter } from './panel-canvas';
 import { panelOps, iconFrame } from './panel';
 import { banner, plaqueOps, inDialogBox, type MessageText } from './messages';
+import { loadBcBank, voicesFor, voiceFor, slideMarker, type BcBank } from './sound';
+import { SoundRules, type SoundTables } from '../rules-sound';
+import type { Voice } from '../../remake/audio';
 
 export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const [groups, lists, doorAnim] = await Promise.all([
@@ -34,6 +37,31 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   // the user's own message / plaque text (asset pipeline `messages.json`); without it the dialogs and the message line are silent
   const texts: MessageText | null = await fetch(`${ctx.assetBase}/data/messages.json`).then(r => (r.ok ? (r.json() as Promise<MessageText>) : null)).catch(() => null);
   let pt: { x: number; y: number } | null = null;   // the pointer in surface pixels (moves and clicks)
+  // sound (sound.ts): the user's own banks, the level bank reloaded on a map change; without the shell audio service or the assets the view is silent
+  const audio = ctx.audio ?? null;
+  const tables = audio ? await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).then(j => (j?.sound ?? null) as SoundTables | null).catch(() => null) : null;
+  const soundRules = tables ? new SoundRules(tables) : null;
+  let bank: BcBank | null = null, fxBytes: Uint8Array | null = null, bankFor = 0;
+  const wantBank = (level: number) => { if (!audio || bankFor === level) return; bankFor = level; void loadBcBank(ctx.assetBase, level, fxBytes).then(r => { if (r && bankFor === level) { bank = r.bank; fxBytes = r.fx; } }); };
+  let pendingAfterSlide: Voice[] = [], slideSeen: unknown = null, slideStep = -1;
+  const region = () => audio?.region ?? 'PAL';
+  const sound = (f: { events: readonly unknown[] }) => {
+    if (!audio || !bank) return;
+    const { now, afterSlide } = voicesFor(f.events, bank, region());
+    for (const v of now) audio.play(v);
+    if (afterSlide.length) { if (live?.animating) pendingAfterSlide.push(...afterSlide); else for (const v of afterSlide) audio.play(v); }
+  };
+  // the slide's marker sound at its script step (door-anim.ts soundAt) and the click's second sound once the slide is over
+  const slideSound = () => {
+    if (!audio || !bank) return;
+    const s = live?.slide ?? null;
+    if (s !== slideSeen) { slideSeen = s; slideStep = -1; }
+    if (s && !s.done && soundRules) {
+      const i = s.index;
+      if (i !== slideStep) { for (let k = slideStep + 1; k <= i; k++) if (s.soundAt.includes(k)) for (const r of slideMarker(soundRules)) audio.play(voiceFor(bank, r, region(), 0, 'slide marker sample 2')); slideStep = i; }
+    }
+    if (!live?.animating && pendingAfterSlide.length) { for (const v of pendingAfterSlide) audio.play(v); pendingAfterSlide = []; }
+  };
   const view = () => BcEngine.view(ctx.state() as BcState);
   const drawn = () => (gv ? drawnHotspots(gv.items, gv.banks, gv.currentTick) : []);
   const apply = (o: UiOut | null) => { if (!o) return; for (const c of o.cmds) ctx.command(c); if (o.notes.length) ctx.setStatus(o.notes.join(' / ')); };
@@ -55,6 +83,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   return {
     render(v, f) {
       apply(ui.advance(f.dtMs, v as BcView)); surf.render(v, f);
+      wantBank((v as BcView).map); if (f.ticks) sound(f); slideSound();
       if (painter) {
         ui.sync(v as BcView);
         let ops = panelOps(v as BcView, ui.panelState(), painter.layout, painter.spellNames);
@@ -79,6 +108,6 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
       const o = ui.key(e.code, view(), e.repeat); apply(o); return o !== null;
     },
     pick: (x, y) => ui.pick(x, y, drawn()),
-    dispose() { surf.dispose(); },
+    dispose() { surf.dispose(); audio?.stop(); },
   };
 }
