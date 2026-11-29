@@ -49,6 +49,8 @@ export interface ViewContext {
   command(c: unknown): void;
   /** one line of status for the shell to show */
   setStatus(text: string): void;
+  /** optional: the shell's audio service (audio.ts: signed 8-bit PCM on 4 channels with stealing, master volume / mute, Paula rates for the session's region); absent in headless hosts and tests */
+  audio?: import('./audio').ShellAudio;
 }
 
 /** Modifier keys held during an input event. */

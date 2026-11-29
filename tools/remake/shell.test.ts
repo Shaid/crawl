@@ -133,7 +133,7 @@ describe('save slots', () => {
 describe('settings', () => {
   it('round trip and clamping; junk falls back to defaults', () => {
     const kv = memoryKV(); expect(loadSettings(kv)).toMatchObject({ region: 'PAL', volume: 0.8 });
-    saveSettings(kv, { region: 'NTSC', volume: 2, autosaveSec: 30 }); expect(loadSettings(kv)).toEqual({ region: 'NTSC', volume: 1, autosaveSec: 30 });
+    saveSettings(kv, { region: 'NTSC', volume: 2, muted: false, autosaveSec: 30 }); expect(loadSettings(kv)).toEqual({ region: 'NTSC', volume: 1, muted: false, autosaveSec: 30 });
     kv.set('crawl.shell.settings', '{{'); expect(loadSettings(kv).region).toBe('PAL');
   });
 });

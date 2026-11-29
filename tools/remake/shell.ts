@@ -9,6 +9,7 @@ import { GameSession } from './session';
 import { ViewHost, toSurface, buttonName } from './viewhost';
 import { SlotStore, SlotError, localKV, memoryKV, type KV } from './slots';
 import { loadSettings, saveSettings, type Settings } from './settings';
+import { ShellAudio, type AudioContextLike } from './audio';
 import type { CoverageRow } from './engine';
 import type { AssetAccess, EngineEntry } from './registry';
 
@@ -20,6 +21,12 @@ const root = document.getElementById('root')!;
 const kv: KV = (() => { try { localStorage.setItem('crawl.probe', '1'); localStorage.removeItem('crawl.probe'); return localKV(localStorage); } catch { return memoryKV(); } })();
 const slots = new SlotStore(kv);
 let settings: Settings = loadSettings(kv);
+// the audio service: one per page, unlocked on the first user gesture (browsers keep audio suspended until then); exposed as window.__crawlAudio for debugging (its `log` lists every voice)
+const audio = new ShellAudio(() => { const C = (window as unknown as { AudioContext?: new () => AudioContextLike; webkitAudioContext?: new () => AudioContextLike }); const K = C.AudioContext ?? C.webkitAudioContext; return K ? new K() : null; },
+  { region: settings.region, volume: settings.volume, muted: settings.muted });
+(window as unknown as { __crawlAudio: ShellAudio }).__crawlAudio = audio;
+const unlock = () => audio.unlock();
+window.addEventListener('pointerdown', unlock, true); window.addEventListener('keydown', unlock, true);
 
 const source: DataSource = {
   async list() { const r = await fetch('/data-index.json'); if (!r.ok) throw new Error(`data listing: ${r.status} (is the dev server running?)`); return ((await r.json()) as { files: { path: string; size: number }[] }).files; },
@@ -29,11 +36,12 @@ const assetsFor = (e: EngineEntry): AssetAccess => ({ async json<T>(p: string) {
 
 // ---- settings bar ----
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-$<HTMLSelectElement>('region').value = settings.region; $<HTMLInputElement>('volume').value = String(settings.volume); $<HTMLSelectElement>('autosave').value = String(settings.autosaveSec);
+$<HTMLSelectElement>('region').value = settings.region; $<HTMLInputElement>('volume').value = String(settings.volume); $<HTMLInputElement>('mute').checked = settings.muted; $<HTMLSelectElement>('autosave').value = String(settings.autosaveSec);
 let session: GameSession | null = null;
-const persist = () => { saveSettings(kv, settings); session?.setRegion(settings.region); session?.setAutosave(settings.autosaveSec); };
+const persist = () => { saveSettings(kv, settings); session?.setRegion(settings.region); session?.setAutosave(settings.autosaveSec); audio.region = settings.region; audio.setVolume(settings.volume); audio.setMuted(settings.muted); };
 $('region').onchange = e => { settings = { ...settings, region: (e.target as HTMLSelectElement).value as Settings['region'] }; persist(); };
 $('volume').oninput = e => { settings = { ...settings, volume: Number((e.target as HTMLInputElement).value) }; persist(); };
+$('mute').onchange = e => { settings = { ...settings, muted: (e.target as HTMLInputElement).checked }; persist(); };
 $('autosave').onchange = e => { settings = { ...settings, autosaveSec: Number((e.target as HTMLSelectElement).value) }; persist(); };
 
 // ---- coverage ----
@@ -109,7 +117,7 @@ function playView(s: GameSession, f: Found) {
   const rows = f.entry.engine.coverage();
   // the picture: the shell owns the canvas and the layout; the entry's viewFactory fills it (none = the text HUD alone)
   const vh = hints.viewHeight ?? 200, canvas = el('canvas', { class: 'viewport', width: 320, height: vh, style: `aspect-ratio: 320 / ${vh}` }), side = el('div', { class: 'viewside' }), viewNote = el('div', { class: 'tag' });
-  const host = new ViewHost(s, { canvas, side, setStatus: t => { viewNote.textContent = t; } });
+  const host = new ViewHost(s, { canvas, side, setStatus: t => { viewNote.textContent = t; }, audio });
   const link = hints.viewUrl && !host.wanted ? el('a', { href: hints.viewUrl, textContent: 'open the 3D view (walker page, separate session)', style: 'color:var(--accent)' }) : '';
   const stage = host.wanted ? el('div', { class: 'stage' }, el('div', { class: 'viewrow' }, canvas, side), viewNote) : null;
   root.replaceChildren(el('div', { class: 'row' }, back, el('strong', { textContent: f.detection.title }), pause, fresh, link),
@@ -140,7 +148,7 @@ function playView(s: GameSession, f: Found) {
   window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
   let last = performance.now();
   const frame = (now: number) => {
-    if (session !== s) { host.dispose(); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); return; }
+    if (session !== s) { host.dispose(); audio.stop(); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); return; }
     const dt = now - last; const n = s.update(dt); last = now;
     host.frame(dt, n);
     if (host.error) viewNote.textContent = `3D view unavailable (text HUD only): ${host.error}`;

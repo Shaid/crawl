@@ -8,6 +8,7 @@ import { SlotStore, memoryKV } from './slots';
 import { ViewHost, toSurface, buttonName } from './viewhost';
 import type { SurfacePointer, SurfaceKey } from './registry';
 import { registry } from './engines';
+import { ShellAudio } from './audio';
 
 interface FState { x: number }
 const fake: Engine<null, FState, 'right', { x: number }, { x: number }> = {
@@ -56,6 +57,14 @@ describe('view surface', () => {
     const log: Log = { made: [] }; const { s, host } = await open(withFactory(log));
     host.frame(0, 0); await flush();
     const c = log.made[0].ctx; expect(c.state()).toBe(s.state); c.command('right'); run(s, host, 100); expect((s.state as FState).x).toBe(6);
+  });
+  it('the shell audio service reaches the factory through the context; without one the member is absent (null control)', async () => {
+    const log: Log = { made: [] }; const { host } = await open(withFactory(log)); host.frame(0, 0); await flush();
+    expect(log.made[0].ctx.audio).toBeUndefined();
+    const rep = await detectAll(src, [withFactory(log)]); const s2 = await GameSession.open(rep.found[0], src, { json: async () => null }, new SlotStore(memoryKV())); s2.newGame(5);
+    const audio = new ShellAudio(() => null);
+    const h2 = new ViewHost(s2, { canvas: {} as never, side: {} as never, setStatus: () => undefined, audio }); h2.frame(0, 0); await flush();
+    expect(log.made.at(-1)!.ctx.audio).toBe(audio);
   });
   it('is disposed exactly once on exit, and no frame reaches it afterwards', async () => {
     const log: Log = { made: [] }; const { s, host } = await open(withFactory(log));
