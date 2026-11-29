@@ -38,7 +38,7 @@ import { ObjectWorld } from './object-world';
 import { floorQuadrant, alcoveClick } from './rules-floor';
 import { inventoryClick, equipClick, type InvHooks } from './rules-inventory';
 import { bookClick } from './rules-book';
-import { SoundRules, type SoundTables, type SoundState, type ChannelRequest } from './rules-sound';
+import { SoundRules, spellSfx, type SoundTables, type SoundState, type ChannelRequest } from './rules-sound';
 
 void _unusedMoveScan;
 const CH = (k: number) => 0x1758 + 0xa8 * k;
@@ -468,9 +468,10 @@ export class BcSim extends ObjectWorld {
     const a = this.a, spell = a.b(CH(k) + 0x49 + slot);
     if (spell === 0xff || this.hpOf(k) <= 0) return;
     const anti = (getL(a, CELL(a.w(0x1742), a.w(0x1740))) & 0x40000000) !== 0;   // the precondition +0x70CA: SPELL FAILED before any handler (no handler sound)
-    const castSfx = (ok: boolean, ray = false) => { if (anti || !ok) return; if (ray) this.sfx(spell === 59 ? 0xc : 0, spell === 59 ? 0x6de8 : 0x6e4e); else if (SPELL_SFX[spell] !== undefined) this.sfx(SPELL_SFX[spell], 0x4ae, 0, 0, 0, { spell }); };
-    if (spell === 34 || spell === 43) { castSfx(true); this.castFacingSpell(k, spell as 34 | 43); this.spendSlot(k, slot); this.note('cast', { ch: k, spell, spent: true }); return; }
-    if (spell === 46 && this.book) { castSfx(true); castRefresh(this.book, a.b(CH(k) + 0x46), this.cfg.spells!.pageNext); this.spendSlot(k, slot); this.note('cast', { ch: k, spell, spent: true }); return; }
+    // the handler's own sound (rules-sound.ts spellSfx, harness: CastSpell with PlaySfx hooked, game-rules 20.6)
+    const castSfx = (ret: number, o: { ray?: boolean; built?: boolean } = {}) => { const id = spellSfx(spell, { anti, ret, ...o }); if (id !== null) this.sfx(id, o.ray ? (id === 0xc ? 0x6de8 : 0x6e4e) : 0x4ae, 0, 0, 0, { spell }); };
+    if (spell === 34 || spell === 43) { castSfx(1); this.castFacingSpell(k, spell as 34 | 43); this.spendSlot(k, slot); this.note('cast', { ch: k, spell, spent: true }); return; }
+    if (spell === 46 && this.book) { castSfx(1); castRefresh(this.book, a.b(CH(k) + 0x46), this.cfg.spells!.pageNext); this.spendSlot(k, slot); this.note('cast', { ch: k, spell, spent: true }); return; }
     const NINE = new Set([10, 2, 51, 41, 26, 22, 24, 21, 4, 18, 44]);
     if (NINE.has(spell)) {
       a.setW(0x1a14, k);
@@ -478,7 +479,7 @@ export class BcSim extends ObjectWorld {
       for (const e of r.events) scheduleEvent(a, e.type, e.due, e.a1, e.a2, e.a3, 0, 0);
       const spent = r.ret > 0;
       if (spent) this.spendSlot(k, slot);
-      castSfx(spent);
+      castSfx(r.ret, { built: r.events.some(e => e.type === 0x22) });
       this.note('cast', { ch: k, spell, spent, failed: r.ret < 0 });
       return;
     }
@@ -506,7 +507,7 @@ export class BcSim extends ObjectWorld {
       this.note('ray', { ch: k, spell, total: r.ray.total, hits: r.ray.hits.map(h => ({ P: h.id, dmg: h.dmg, killed: h.killed })) });
     }
     if (r.spent) this.spendSlot(k, slot);
-    castSfx(!!r.spent && (!RAY_SPELLS[spell] || !!r.ray), RAY_SPELLS[spell] !== undefined);
+    if (RAY_SPELLS[spell] !== undefined) { if (r.ray) castSfx(1, { ray: true }); } else castSfx(r.spent ? 1 : 0);
     this.note('cast', { ch: k, spell, spent: r.spent });
   }
 
@@ -756,8 +757,5 @@ export class BcSim extends ObjectWorld {
 export const STONE_POS: [number, number][] = [[2, 10], [2, 13], [3, 14], [9, 14]];
 /** the executor's second pass (+0xCEAC, jump table +0xCED8): the opcodes that sound sfx 0xA at the action's square (code) */
 const SECOND_PASS_SOUND = new Set([3, 4, 5, 6, 7, 8, 0xf, 0x10, 0x11, 0x18, 0x19, 0x1a, 0x20, 0x21, 0x22, 0x23]);
-/** the spell handlers' sound (game-rules 20.4, code for the site; hyp: played when the cast is spent): sfx 7 for the healing / blessing handlers, 0 for the rest; rays: 0xC for QUAKE (pre-effect 0x66), else 0 */
-export const SPELL_SFX: Record<number, number> = { 3: 7, 9: 7, 53: 7, 7: 7, 5: 7, 54: 7, 42: 7, 6: 7, 15: 7, 27: 7, 20: 7, 40: 7, 4: 7, 48: 7, 46: 7, 45: 7, 56: 7,
-  43: 0, 22: 0, 24: 0, 21: 0, 44: 0, 13: 0, 1: 0, 32: 0, 10: 0, 12: 0, 41: 0, 19: 0, 26: 0, 34: 0, 2: 0, 51: 0 };
 const SIMPLE = new Set([1, 32, 3, 53, 9, 7, 5, 54, 6, 42, 40, 15, 27, 20, 45, 56, 12, 13, 19, 48]);
 void QN; void insertObj; void lookupType; void unlinkObj; void freeObj; void cancelEventsFor; void pickSquareTargets; void castRay;

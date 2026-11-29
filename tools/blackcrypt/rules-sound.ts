@@ -149,3 +149,30 @@ export class PaulaDriver {
 
 /** Paula clocks (Hz); sample rate = clock / period */
 export const PAULA_CLOCK = { pal: 3546895, ntsc: 3579545 } as const;
+
+/**
+ * The sound a spell handler requests (game-rules 20.6). HARNESS: every spell id 0..59 through the real CastSpell +0x7044 with PlaySfx hooked
+ * (make_vectors_spellsfx.py -> vectors_spellsfx.json.gz, 2,400 cases, rules-sound-spell.test.ts). All are PlaySfx(id, 0, 0, 0) (not positional).
+ *   - antimagic party square (cell bit 30): the dispatcher's own SPELL FAILED (+0x717E) before any handler: no sound (the slot is spent anyway).
+ *   - rays (`ray`: `+0x6D9A`, `RAY_SPELLS`): sfx 0xC for QUAKE (59, pre-effect 0x66), else 0, at the ray's start (a kill adds the death routine's own sfx 0).
+ *   - sfx 7 when the cast succeeds: HEALING I / II (3, 9), CURE WOUNDS (53), RESTORE (7), CURE POISON (5, 54), CURE DISEASE (6), SHIELD / PROTECTION (15, 27),
+ *     STRENGTH (20), RAISE DEAD (4: return 2 only, code: the success branch +0x6044; no success case is reachable in the synthetic worlds);
+ *     always: POISON PURGE (42), SUSTENANCE (40), REFRESH (46), HASTE (48), ETHEREAL / SHADOW SHIELD (45, 56).
+ *   - sfx 0 always: LIGHT (1, 32), REVEAL TRUTH / DISPEL ILLUSION (2, 51), CREATE FOOD (10), WIZARD SIGHT (12), COMPASS (13), DETECT TRAP (19),
+ *     REMOVE GLYPH (21), DISPEL MAGIC (22, 24), DISMISS (34), REMOVE TRAP (41), BINDING (43); READ RUNE (26) also when the rune reader opens
+ *     and the cast is not spent yet; CREATE WALL (44) only when the wall is built (not on an occupied square, not facing a wall: there it
+ *     returns the caller's uninitialised d3, spent or not, silently).
+ *   - none: TELEPORT (18).
+ * `ret` = the handler's result (> 0 spent, < 0 failed); `built` = CREATE WALL scheduled its expiry event 0x22.
+ */
+export const SPELL_SFX_ON_SUCCESS: Record<number, number> = { 3: 7, 9: 7, 53: 7, 7: 7, 5: 7, 54: 7, 6: 7, 15: 7, 27: 7, 20: 7 };
+export const SPELL_SFX_ALWAYS: Record<number, number> = { 42: 7, 40: 7, 46: 7, 48: 7, 45: 7, 56: 7,
+  1: 0, 32: 0, 2: 0, 51: 0, 10: 0, 12: 0, 13: 0, 19: 0, 21: 0, 22: 0, 24: 0, 34: 0, 41: 0, 43: 0, 26: 0 };
+export function spellSfx(spell: number, o: { anti: boolean; ret: number; ray?: boolean; built?: boolean }): number | null {
+  if (o.anti) return null;
+  if (o.ray) return spell === 59 ? 0xc : 0;
+  if (spell === 4) return o.ret === 2 ? 7 : null;
+  if (spell === 44) return o.built ? 0 : null;
+  if (SPELL_SFX_ON_SUCCESS[spell] !== undefined) return o.ret > 0 ? SPELL_SFX_ON_SUCCESS[spell] : null;
+  return SPELL_SFX_ALWAYS[spell] ?? null;
+}
