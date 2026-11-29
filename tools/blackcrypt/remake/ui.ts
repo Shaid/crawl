@@ -75,10 +75,15 @@ export class BcUi {
   private readonly unitMs: number;
   /** software timers started by the dispatcher (leaf +0x1F462 d0 = timer, d1 = units): ms left */
   private readonly timers = new Map<number, number>();
+  /** the arrow button whose press highlight is up (+0xDA6C draws it, key timer 2 takes it down), null = none */
+  flash: number | null = null;
   constructor(o: BcUiOptions) {
     this.lists = o.lists; this.unitMs = o.tickMs / 10; this.st = newInputState();
     if (o.keys) this.st.keys = [...o.keys];
+    this.st.sel = 1;   // the new-game set-up writes A4+0x1A14 = 1 (MOVE.W #1 at +0x19566, code): the first caster's tab is open
   }
+  /** what the panel reads (panel.ts `PanelState`) */
+  panelState() { const st = this.st; return { mode: st.mode, options: st.options, sel: st.sel, cur: st.cur, active: st.active, order: st.order, flash: this.flash }; }
   get hasRegions() { return !!this.lists; }
 
   /** copy what the dispatcher reads from the engine: the hold counter (17.5), the party's HP (dead characters are skipped), the cursor item */
@@ -119,6 +124,7 @@ export class BcUi {
       const now = left - dtMs;
       if (now > 0) { this.timers.set(id, now); continue; }
       this.timers.delete(id);
+      if (id === 2) this.flash = null;
       this.sync(v);
       const r = this.run({ code: 0x800, id, x: 0, y: 0 }, v);
       out.cmds.push(...r.cmds); out.actions.push(...r.actions); out.notes.push(...r.notes);
@@ -144,6 +150,7 @@ export class BcUi {
     return out;
   }
   private startTimers(calls: Leaf[]) {
+    for (const l of calls) if (l.off === 0x23230 && l.d0 !== undefined) this.flash = l.d0;
     for (const l of calls) if (l.off === 0x1f462 && l.d0 !== undefined) {
       const units = l.d1 ?? 0;
       if (units > 0) this.timers.set(l.d0, units * this.unitMs); else this.timers.delete(l.d0);
@@ -163,7 +170,7 @@ export class BcUi {
       case 'selectActive': out.notes.push(`active character: ${v.party[a.char]?.name ?? a.char}`); break;
       case 'screen': {
         const m = SCREEN_MODE[a.screen]; if (m !== modeBefore) st.prev = modeBefore; st.mode = m;
-        out.notes.push(a.screen === 'adventure' ? 'adventure screen' : `${a.screen} of ${v.party[st.cur]?.name ?? st.cur} (panel not drawn yet: bc-remake-ui-panel; right-click empty space to go back)`);
+        out.notes.push(a.screen === 'adventure' ? 'adventure screen' : `${a.screen} of ${v.party[st.cur]?.name ?? st.cur} (right-click empty space to go back)`);
         break;
       }
       case 'options': out.notes.push(a.on ? 'options panel (rest / game menu) on' : 'arrow pad on'); break;
@@ -172,7 +179,8 @@ export class BcUi {
       case 'readPlaque': out.notes.push('plaque: +0x15D82 / +0x15F4C are not in the sim yet'); break;
       case 'fountainOrPanel': out.notes.push('fountain / panel: not in the sim yet'); break;
       case 'handSlot': out.notes.push(`hand box ${a.hand} of ${a.char}: needs the cursor-item panel (bc-remake-ui-panel)`); break;
-      case 'statusIcon': case 'charTab': break;
+      case 'charTab': st.sel = a.char; break;   // +0xFDD8 writes A4+0x1A14 = its argument (+0xFE4E) and redraws the right panel
+      case 'statusIcon': break;
     }
   }
 }

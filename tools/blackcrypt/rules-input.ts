@@ -325,8 +325,11 @@ export type UiAction =
   | { kind: 'screen'; screen: 'adventure' | 'inventory' | 'spellbook' }
   | { kind: 'statusIcon'; char: number; icon: number } | { kind: 'charTab'; char: number }
   | { kind: 'camp' } | { kind: 'menu' } | { kind: 'options'; on: boolean };
-/** Map the dispatcher's calls to what the remake should do (only the calls that change the game). `cur` = current character after the dispatch. */
-export function actionsOf(calls: Leaf[], st: Pick<InputState, 'cur' | 'active'>): UiAction[] {
+/**
+ * Map the dispatcher's calls to what the remake should do (only the calls that change the game). `cur` = current character after the dispatch.
+ * A cast line is the spell-book character's (`sel`, A4+0x1A14): +0x7044 reads A4+0x1A14 at +0x7056 / +0x7088 (code; corrected 2026-11-29, was `cur`).
+ */
+export function actionsOf(calls: Leaf[], st: Pick<InputState, 'cur' | 'active'> & Partial<Pick<InputState, 'sel'>>): UiAction[] {
   const out: UiAction[] = [];
   for (const l of calls) {
     const a = l.w ?? [];
@@ -342,7 +345,7 @@ export function actionsOf(calls: Leaf[], st: Pick<InputState, 'cur' | 'active'>)
       case 0xcf34: out.push({ kind: 'trigger' }); break;
       case 0x27d28: out.push({ kind: 'fountainOrPanel' }); break;
       case 0x13768: out.push({ kind: 'attack', char: a[0], hand: a[1] as 0 | 1 }); break;
-      case 0x7044: out.push({ kind: 'cast', char: st.cur, slot: a[0] }); break;
+      case 0x7044: out.push({ kind: 'cast', char: st.sel ?? st.cur, slot: a[0] }); break;
       case 0xe56a: out.push({ kind: 'handSlot', char: a[0], hand: a[2] as 2 | 3 }); break;
       case 0x234c8: if (l.d1 === 1) out.push({ kind: 'selectActive', char: st.active }); break;
       case 0xe01e: out.push({ kind: 'statusIcon', char: a[0], icon: a[1] }); break;

@@ -106,7 +106,14 @@ function changeMap(st: BcState, map: number) {
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 export interface BcView {
   tick: number; map: number; pose: { map: number; x: number; y: number; facing: number };
-  party: { name: string; portrait: number; /** the book page open (+0x47) */ page: number; cls: number; level: number; xp: number; hp: number; maxHp: number; food: number; water: number; energy: number; alive: boolean; spells: number[]; hands: [number, number]; pack: number[] }[];
+  party: { name: string; portrait: number; /** the book page open (+0x47) */ page: number; cls: number; level: number; xp: number; hp: number; maxHp: number; food: number; water: number; energy: number; alive: boolean; spells: number[]; hands: [number, number]; pack: number[];
+    /** armour class, signed byte +0x62 (the panel's AC:) */ ac: number;
+    /** the five memorised-spell bytes +0x49.. in line order, 0xFF = empty line (`spells` drops the empties) */ slots: number[];
+    /** busy-hand bits +0x5F (bit 1 = hand box 0, bit 0 = hand box 1; the panel greys a busy hand) */ busy: number;
+    /** item gfx number (record word 0, low byte) of `hands` / `pack`, 0 = empty: the panel's icon key */ handGfx: [number, number]; packGfx: number[];
+    /** status-icon mask +0xFD40: bit i (0-5) = byte +0x82 + i non-zero, bit 1 also for +0x69, bit 6 = +0x8F */ status: number }[];
+  /** the compass word A4+0x1E28 (non-zero: the panel shows the facing letter instead of the skull, +0x148F6) */
+  compass: boolean;
   /** what is on the square ahead */
   ahead: { x: number; y: number; wall: boolean; monsters: { id: number; gfx: number; hp: number }[]; structures: { id: number; type: number; state: number }[]; items: { id: number; gfx: number }[] };
   light: number; resting: boolean; gameOver: boolean; cursor: number;
@@ -197,10 +204,14 @@ export const BcEngine = {
       else if (t >= 0x10 && t !== 0x15) ahead.structures.push({ id, type: t, state: a.w(OBJ(id) + 0xe) });
       else ahead.items.push({ id, gfx: g });
     }
+    const gfxOf = (id: number) => (id ? a.w(OBJ(id)) & 0xff : 0);
     const party = [0, 1, 2, 3].map(k => {
       const o = CH(k);
       return { name: st.names[k], portrait: st.portraits[k], page: a.b(o + 0x47), cls: a.w(o), level: a.b(o + 0x5e), xp: ((a.w(o + 0xa0) << 16) | a.w(o + 0xa2)) >>> 0, hp: a.sw(o + 0x4e), maxHp: a.sw(o + 0x50), food: a.sw(o + 0x52), water: a.sw(o + 0x54), energy: a.sw(o + 0x56),
-        alive: a.sw(o + 0x4e) > 0, spells: [0, 1, 2, 3, 4].map(i => a.b(o + 0x49 + i)).filter(v => v !== 0xff), hands: [a.w(o + 0x1c), a.w(o + 0x1a)] as [number, number], pack: Array.from({ length: 18 }, (_, i) => a.w(o + 0x16 + 2 * i)) };
+        alive: a.sw(o + 0x4e) > 0, spells: [0, 1, 2, 3, 4].map(i => a.b(o + 0x49 + i)).filter(v => v !== 0xff), hands: [a.w(o + 0x1c), a.w(o + 0x1a)] as [number, number], pack: Array.from({ length: 18 }, (_, i) => a.w(o + 0x16 + 2 * i)),
+        ac: (a.b(o + 0x62) << 24) >> 24, slots: [0, 1, 2, 3, 4].map(i => a.b(o + 0x49 + i)), busy: a.b(o + 0x5f),
+        handGfx: [gfxOf(a.w(o + 0x1c)), gfxOf(a.w(o + 0x1a))] as [number, number], packGfx: Array.from({ length: 18 }, (_, i) => gfxOf(a.w(o + 0x16 + 2 * i))),
+        status: [0, 1, 2, 3, 4, 5].reduce((m, i) => m | (a.b(o + 0x82 + i) ? 1 << i : 0), 0) | (a.b(o + 0x69) ? 2 : 0) | (a.b(o + 0x8f) ? 0x40 : 0) };
     });
     const scene: BcSceneCell[] = [];
     const [rx, ry] = DIRS[(f + 1) & 3];
@@ -217,7 +228,7 @@ export const BcEngine = {
     }
     const bk = st.sim.book;
     const book = bk ? { pages: bk.pageHead.map((head, page) => { const spells: { id: number; level: number; timer: number }[] = []; for (let id = head, g = 0; id !== 0xff && g < 8; id = bk.next[id], g++) spells.push({ id, level: bk.level[id], timer: bk.timers[id] }); return { page, owned: !!bk.owned[page], spells }; }) } : null;
-    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), resting: a.w(0x1746) !== 0, gameOver: st.sim.gameOver, cursor: a.w(0x1a22), book, scene };
+    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, gameOver: st.sim.gameOver, cursor: a.w(0x1a22), book, scene };
   },
 
   /**
@@ -278,7 +289,10 @@ export const BcEngine = {
       { area: 'input: per-frame view hotspots from the drawn pieces', grade: 'hyp', note: 'drawn rect of the walker piece, door / lock at depth 1, alcove / plaque at depth 0 lateral 0 (17.3 index mapping hyp)' },
       { area: 'input: key gate timer unit', grade: 'hyp', note: '10 units of timer 1 = one 160 ms tick; type-ahead 9 (harness); no held-key repeat for the game keys' },
       { area: 'floor quadrant pick-up / drop, alcove, plaque, fountain clicks', grade: 'open', note: 'routed (17.3) but +0x11ADA / +0x11BE6 / +0x15D82 / +0x15F4C / +0x27D28 are not in the sim' },
-      { area: 'inventory / spell-book screens, party panels', grade: 'stub', note: 'right-click and F1-F4 switch the input mode; the panels are not drawn (bc-remake-ui-panel)' },
+      { area: 'adventure-screen panel: art and positions', grade: 'code', note: 'panel.ts: S_1 draw tables / descriptors (scripts/extract_adventure_ui.py) and the S_2 region records the draw code reads; text offsets, HP bar, colours, mode-1 gradient read from the code' },
+      { area: 'adventure-screen panel: portraits from bcdfo, skull without compass, static palette for non-strip sprites', grade: 'hyp' },
+      { area: 'dead tombstone, hand-box damage splat, polymorph face, gem slide, message log', grade: 'open', note: '+0x233CC / +0x233B6 / +0x60-0x61 not drawn (bc-remake-ui-panel)' },
+      { area: 'inventory / spell-book screens', grade: 'stub', note: 'right-click and F1-F4 switch the input mode; the screens are not drawn yet (bc-remake-ui-panel)' },
       { area: 'character creation', grade: 'code', note: 'names, stats (min..20, pool 25), portraits; templates game-rules 1.3; whether the screen demands a spent pool is hyp; no creation UI' },
     ];
   },

@@ -2,7 +2,8 @@
  * Black Crypt's in-shell 3D view: the walker's `BlackCryptView` (loaded by `tools/walker/bc-loader.ts`, the same stack as the walker page's `?play=1`) with the engine's live
  * scene attached (`createBcLive`: monsters, doors, floor items, hit effects), driven from `BcEngine.view()` every frame, plus the game's own input model (`ui.ts`): the shell's
  * raw pointer and key events go through the region lists, the per-frame hotspots of what was drawn and the dispatcher, and come out as engine commands. Imported lazily by
- * the entry's `viewFactory`, so the shell's registry does not pull the walker in until a game starts.
+ * the entry's `viewFactory`, so the shell's registry does not pull the walker in until a game starts. Around the viewport the adventure-screen panel (`panel.ts`, painted
+ * by `panel-canvas.ts` from the generated `adventure-ui` assets) is drawn from the same View and the input state words, after the walker has drawn.
  */
 import { BcEngine, TICK_MS, type BcState, type BcView } from './engine';
 import { createBcLive, drawnHotspots, type BcLive } from './live-play';
@@ -12,6 +13,8 @@ import { createWalkerSurface } from '../../remake/walker-surface';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import type { BlackCryptView } from '../../walker/games';
 import { fetchRegionLists } from './shell-entry';
+import { PanelPainter } from './panel-canvas';
+import { panelOps } from './panel';
 
 export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const [groups, lists] = await Promise.all([
@@ -22,6 +25,9 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   let live: BcLive | null = null, gv: BlackCryptView | null = null;
   const ui = new BcUi({ lists, tickMs: TICK_MS });
   if (!lists) ctx.setStatus('input: region tables not generated (npm run build-assets); only the view hotspots are clickable');
+  const painter = await PanelPainter.load(ctx.assetBase, lists);
+  if (lists && !painter) ctx.setStatus('panel: adventure-screen art not generated (python3 scripts/extract_adventure_ui.py); viewport only');
+  const g2d = ctx.canvas.getContext('2d')!;
   const view = () => BcEngine.view(ctx.state() as BcState);
   const drawn = () => (gv ? drawnHotspots(gv.items, gv.banks, gv.currentTick) : []);
   const apply = (o: UiOut | null) => { if (!o) return; for (const c of o.cmds) ctx.command(c); if (o.notes.length) ctx.setStatus(o.notes.join(' / ')); };
@@ -39,7 +45,10 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     },
   });
   return {
-    render(v, f) { apply(ui.advance(f.dtMs, v as BcView)); surf.render(v, f); },
+    render(v, f) {
+      apply(ui.advance(f.dtMs, v as BcView)); surf.render(v, f);
+      if (painter) painter.paint(g2d, panelOps(v as BcView, ui.panelState(), painter.layout, painter.spellNames), { clear: true, gradient: ui.st.mode === 1 });
+    },
     pointer(e) {
       if (e.type !== 'down' || e.button === 'middle') return;
       apply(ui.pointer(e.x, e.y, e.button, view(), drawn()));
