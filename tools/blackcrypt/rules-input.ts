@@ -324,7 +324,7 @@ export type UiAction =
   | { kind: 'selectChar'; char: number }             // make this the current character (+ open the inventory screen where the leaf says so)
   | { kind: 'screen'; screen: 'adventure' | 'inventory' | 'spellbook' }
   | { kind: 'statusIcon'; char: number; icon: number } | { kind: 'charTab'; char: number }
-  | { kind: 'camp' } | { kind: 'menu' } | { kind: 'options'; on: boolean } | { kind: 'dismissModal' };
+  | { kind: 'reorder'; char: number } | { kind: 'camp' } | { kind: 'menu' } | { kind: 'options'; on: boolean } | { kind: 'dismissModal' };
 /**
  * Map the dispatcher's calls to what the remake should do (only the calls that change the game). `cur` = current character after the dispatch.
  * A cast line is the spell-book character's (`sel`, A4+0x1A14): +0x7044 reads A4+0x1A14 at +0x7056 / +0x7088 (code; corrected 2026-11-29, was `cur`).
@@ -354,6 +354,7 @@ export function actionsOf(calls: Leaf[], st: Pick<InputState, 'cur' | 'active'> 
       case 0x148c8: out.push({ kind: 'screen', screen: 'adventure' }); break;
       case 0x1546c: out.push({ kind: 'screen', screen: 'spellbook' }); break;
       case 0x1038e: out.push({ kind: 'camp' }); break;
+      case 0x1017e: out.push({ kind: 'reorder', char: l.d1 ?? 0 }); break;
       case 0x15f26: out.push({ kind: 'dismissModal' }); break;   // the plaque dialog's close (+0x15F26: A4+0x1A26 = 0, redraw)
       case 0x23d4e: out.push({ kind: 'options', on: l.d0 === 1 }); break;
       default: break;

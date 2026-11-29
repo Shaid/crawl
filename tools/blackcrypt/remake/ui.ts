@@ -88,7 +88,7 @@ export class BcUi {
 
   /** copy what the dispatcher reads from the engine: the hold counter (17.5), the party's HP (dead characters are skipped), the cursor item */
   sync(v: BcView) {
-    this.st.held = v.held; this.st.modal = v.modal; this.st.hp = v.party.map(p => p.hp); this.st.cursor = v.cursor;
+    this.st.held = v.held; this.st.order = v.order.slice(); this.st.modal = v.modal; this.st.hp = v.party.map(p => p.hp); this.st.cursor = v.cursor;
   }
 
   /** the list a press is tested against now: the screen mode's static list with this frame's hotspot slots written in (17.3) */
@@ -160,6 +160,8 @@ export class BcUi {
     if (st.exit !== 0) { out.notes.push('game menu (SAVE AND PLAY / SAVE AND QUIT / RESUME): use the shell\'s save slots'); st.exit = 0; }
     return out;
   }
+  /** the name-bar position picked first by the reorder dialog, null = none */
+  pendingReorder: number | null = null;
   private startTimers(calls: Leaf[]) {
     for (const l of calls) if (l.off === 0x23230 && l.d0 !== undefined) this.flash = l.d0;
     for (const l of calls) if (l.off === 0x1f462 && l.d0 !== undefined) {
@@ -189,6 +191,13 @@ export class BcUi {
       case 'searchAlcove': out.cmds.push({ kind: 'alcove', char }); break;
       case 'readPlaque': if (a.variant === 0) out.cmds.push({ kind: 'plaque', char }); else out.notes.push('typed-answer plate (+0x15F4C): not ported (bc-input-modals)'); break;
       case 'fountainOrPanel': out.cmds.push({ kind: 'fountain', char }); break;
+      case 'reorder': {
+        // the name bar opens the game's two-pick dialog (+0x10852 twice): here the first press picks a bar, the second names the bar it swaps with (hyp: the dialog's own clicks); the swap is the harnessed `+0x1017E`
+        const pos = st.order.indexOf(a.char);
+        if (this.pendingReorder === null) { this.pendingReorder = pos; out.notes.push(`reorder: ${v.party[a.char]?.name ?? a.char} picked, press the other name bar (the same bar cancels)`); }
+        else { const first = this.pendingReorder; this.pendingReorder = null; out.cmds.push({ kind: 'reorder', a: first === pos ? 4 : first, b: first === pos ? 4 : pos }); }
+        break;
+      }
       case 'dismissModal': out.cmds.push({ kind: 'dismiss' }); break;
       case 'handSlot': out.cmds.push({ kind: 'hand', char: a.char, hand: a.hand, active: st.active }); break;
       case 'charTab': st.sel = a.char; break;   // +0xFDD8 writes A4+0x1A14 = its argument (+0xFE4E) and redraws the right panel

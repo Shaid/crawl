@@ -28,6 +28,7 @@ import { monsterDeath, damageCharacter, enterParty, cancelEventsFor, triggerActi
 import { executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHooks } from './rules-action';
 import { useItem, lightEffect, type ItemCallee } from './rules-item';
 import { equipEffect } from './rules-equip';
+import { reorder } from './rules-reorder';
 import { fountainClick, plaqueClick } from './rules-panel';
 import { learnPage as learnPageRule, isReadablePage } from './rules-learn';
 /** S_2 +0x1F2 page-record key bytes of the shipped game (initial state); the retail tables replace them through cfg.spells.pageKey */
@@ -106,6 +107,8 @@ export type Cmd =
   | { kind: 'fountain'; char?: number }
   | { kind: 'plaque'; char?: number }
   | { kind: 'dismiss' }
+  /** the party reorder `+0x1017E` (rules-reorder.ts, harness): swap the name-bar positions `a` and `b` (4 = cancel) */
+  | { kind: 'reorder'; a: number; b: number }
   | { kind: 'rest'; on: boolean }
   | { kind: 'wait' };
 
@@ -558,6 +561,7 @@ export class BcSim extends ObjectWorld {
       case 'openDoor': { a.setW(0x1a24, c.char ?? a.w(0x1a24)); const [dx, dy] = DIRS[a.w(0x1744)]; const e0 = this.doorState(a.w(0x1742) + dx, a.w(0x1740) + dy); const dx2 = a.w(0x1742) + dx, dy2 = a.w(0x1740) + dy; this.effect(() => { const e1 = this.doorState(dx2, dy2); return e0 === 0 && e1 === 1 ? 'door open' : e0 === 1 && e1 === 0 ? 'door close' : e0 === 2 ? 'door locked' : 'door-click'; }, () => doorClick(a, this.rng, this.t.statBonusT1, this.execHooks()), { was: e0 }); if (e0 === 2 && this.doorState(dx2, dy2) === 2) this.say(0x1d716); break; }
       case 'fountain': { if (c.char !== undefined) a.setW(0x1a24, c.char); const before = a.w(0x1a22); fountainClick(a, this.t.statBonusT1, this.panelHooks()); this.note('fountain-click', { cursor: a.w(0x1a22), was: before }); break; }
       case 'plaque': { if (c.char !== undefined) a.setW(0x1a24, c.char); this.plaque = null; plaqueClick(a, 0, this.panelHooks()); const pl = this.plaque as BcPlaque | null; this.note(pl ? 'plaque-read' : 'plaque-click', pl ? { ...pl } : {}); break; }
+      case 'reorder': { const o0 = [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)); reorder(a, c.a, () => c.b); this.note('reorder', { a: c.a, b: c.b, order: [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)), was: o0 }); break; }
       case 'dismiss': a.setB(0x1a26, 0); this.plaque = null; break;
       case 'trigger': this.trigger(c.x, c.y, c.type); break;
       case 'pull': { const k = c.char ?? a.w(0x1a24); adjustVitals(a, this.t.statBonusT1, k, 0xfffe, 0xffff, 0xffff); this.note('pull', { ch: k }); this.trigger(a.w(0x1742), a.w(0x1740), 0x1d); break; }

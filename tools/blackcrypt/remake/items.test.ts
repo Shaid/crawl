@@ -197,3 +197,14 @@ describe('plaque, fountain and the message area through the engine', () => {
     play(none, { kind: 'fountain', char: 0 }); expect(none.sim.a.w(OBJ(f2) + 0xe)).toBe(0);
   });
 });
+
+describe('party reorder through the engine (rules-reorder.ts)', () => {
+  it('swaps two name-bar positions in the formation; a cancel pick (4) changes nothing', () => {
+    const st = room(() => {});
+    expect(BcEngine.view(st).order).toEqual([0, 1, 2, 3]);
+    const ev = play(st, { kind: 'reorder', a: 0, b: 2 });
+    expect(BcEngine.view(st).order).toEqual([2, 1, 0, 3]); expect(ev.some(e => e.what === 'reorder')).toBe(true);
+    play(st, { kind: 'reorder', a: 4, b: 1 });
+    expect(BcEngine.view(st).order).toEqual([2, 1, 0, 3]);
+  });
+});

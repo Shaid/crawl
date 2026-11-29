@@ -52,6 +52,7 @@ function makeSim(world: BcWorld, seed: number): BcSim {
 
 /** the new-game party (docs 1.3) plus the 20-record starting kit when available. Hyp: kit item ids 1..20 in the table's order, 5 per character, in pack row 0 */
 function newParty(sim: BcSim, world: BcWorld, drafts: CharDraft[]) {
+  for (let k = 0; k < 4; k++) sim.a.setW(0x1e74 + 2 * k, k);   // the formation starts as the class order (hyp: the new-game init is not traced)
   startingParty(world.rules.tables).forEach((c, k) => {
     const d = drafts[k], t = world.rules.tables;
     const [str, int, wis, dex, con] = d.stats;
@@ -127,6 +128,8 @@ export interface BcView {
   light: number; resting: boolean; gameOver: boolean; cursor: number; /** item gfx number (record word 0, low byte) of the cursor item, 0 when empty: the item icon is the mouse pointer */ cursorGfx: number;
   /** the party hold counter A4+0x1756 (> 0 = held: the sim drops commands; the input dispatcher's whitelist reads it, game-rules 17.5) */
   held: number;
+  /** the party formation A4+0x1E74: character in each name-bar position (front-left, front-right, back-right, back-left as the game numbers its bars) */
+  order: number[];
   /** the modal dialog code A4+0x1A26 (1 = a plaque text is up; the input dispatcher routes every press to the dialog's close, game-rules 17) */
   modal: number;
   /** the open plaque dialog: text index, line count, S_1 offset of its first line (the text itself is read from the user's files by the shell) */
@@ -249,7 +252,7 @@ export const BcEngine = {
     }
     const bk = st.sim.book;
     const book = bk ? { pages: bk.pageHead.map((head, page) => { const spells: { id: number; level: number; timer: number }[] = []; for (let id = head, g = 0; id !== 0xff && g < 8; id = bk.next[id], g++) spells.push({ id, level: bk.level[id], timer: bk.timers[id] }); return { page, owned: !!bk.owned[page], spells }; }) } : null;
-    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), modal: a.b(0x1a26), plaque: st.sim.plaque ? { ...st.sim.plaque } : null, messages: st.sim.messages.map(m => ({ ...m })), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, gameOver: st.sim.gameOver, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
+    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), order: [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)), modal: a.b(0x1a26), plaque: st.sim.plaque ? { ...st.sim.plaque } : null, messages: st.sim.messages.map(m => ({ ...m })), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, gameOver: st.sim.gameOver, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
   },
 
   /**

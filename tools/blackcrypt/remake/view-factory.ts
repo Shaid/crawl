@@ -56,6 +56,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     render(v, f) {
       apply(ui.advance(f.dtMs, v as BcView)); surf.render(v, f);
       if (painter) {
+        ui.sync(v as BcView);
         let ops = panelOps(v as BcView, ui.panelState(), painter.layout, painter.spellNames);
         if (texts && (v as BcView).plaque) ops = [...ops.filter(o => !inDialogBox(o)), ...plaqueOps(v as BcView, texts)];
         // the cursor item: the game uses the item's 24x24 icon as the mouse pointer (hyp: drawn centred on the pointer; the original's hotspot is not traced)
