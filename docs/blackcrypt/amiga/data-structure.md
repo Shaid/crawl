@@ -5838,6 +5838,8 @@ mask over dest rows 9–17 at **720/720 px** in `bcdfx` and `bcdfz`.
    2 px wide) uncorrected overhang — a genuine, minor shipping artifact in that
    tileset, not evidence against the stencil.
 
+**Script bytes, pacing and skip branches (code, 2026-11-29; remake `tools/blackcrypt/remake/door-anim.ts`).** The walker at `+0x262F4..+0x26426`: the first byte is always a step (leaf rows); after it a byte >= 0 is a step, a byte < 0 means a marker byte follows; a marker < 0 ends the script, a marker >= 0 plays a sound (`+0x26C64` twice, sample 2 of the 6-byte table `+0x26C9A`, word 0x40 = volume hyp, channels 0 and 1) and the next byte is a step or (< 0) the end. Only the signs of marker bytes are tested; a 0-row step is the restore alone. Pacing: one step per vertical blank (PAL 50 Hz): the flip `+0x203A0` sets `+0x46D(A5)` and spins until the level-3 handler (`+0x1E928` -> `+0x1E9A2`) commits the bitplanes; INTENA `$C020` at `+0x1DF6E` enables only VERTB. "One step fits in one frame" is an estimate. The door click skips the slide when the party square has bit 29 (dark: waits `10 x A5+0x156` vblanks instead, `+0x1124C`) or when `A4+0x1E5C == 5` / `A4+0x1E60 != 0` (runs `+0x237E0` instead, not traced; `+0x11258`, `+0x11412`).
+
 A side-by-side render of `bcdfz`'s depth-1 door at five animation steps, with
 and without the pass, is at `build/cache/blackcrypt/slot0c_door_stencil.png`
 (verification artifact, not a web asset): without it the leaf's square top
