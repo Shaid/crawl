@@ -88,6 +88,17 @@ for spell in range(60):
         lines.append(' '.join(['S', sd, KEEP_REAL, hooks, PTRS] + ['%s %d %d' % (k, A4 + o, v) for k, o, v in w.p] + ['C 0x7044 1 2 0']))
         cell = [v for k, o, v in w.p if k == 'l' and o == CELL(w.px, w.py)][-1]
         cases.append(dict(spell=spell, seed=sd, pick=pick, anti=1 if cell & 0x40000000 else 0))   # the world is reproducible from the generator (deterministic); only what the test reads is stored
+# family 'item': the item-use dispatcher +0x12FEA (character, item) with the effect routines it calls running FOR REAL (LIGHT, DISPEL, the rays, HEALING,
+# RAISE DEAD, the four Ram-boss items), so the case records the whole sound sequence of using that item; the boss stage A4+0x1A1E is drawn 0..5
+for n in range(N * 12):
+    w = gen(0xFF); ch = rnd.randrange(4); item = 30; eff = rnd.choice(list(range(0x7E, 0xAB)) + [0x8D, 0x8E, 0x8F, 0x90] * 3)
+    w.w(OB(item), rnd.choice([0x12, 0x13])); w.b(OB(item) + 5, 0x15); w.w(OB(item) + 0xE, eff); w.w(OB(item) + 0x10, rnd.randrange(0, 4000)); w.w(OB(item) + 0x12, 0)
+    w.b(OB(item) + 7, rnd.choice([0xFF, 0xFF, 1, 2, 5])); w.w(0x1A24, rnd.randrange(4)); stage = rnd.choice([0, 1, 2, 3, 4, 5]); w.w(0x1A1E, stage)
+    sd = ''.join('%02x' % rnd.randrange(256) for _ in range(6)); pick = rnd.choice([0, 1, 2, 3, 0, 1, 4, 0xFFFF])
+    hooks = ' '.join('H 0x%X %d' % (o, pick if o == 0x10852 else 0) for o in LOGGED)
+    lines.append(' '.join(['S', sd, KEEP_REAL, 'K 0x12FEA K 0x2B4', hooks, PTRS] + ['%s %d %d' % (k, A4 + o, v) for k, o, v in w.p] + ['C 0x12FEA 2 2 %d 2 %d' % (item, ch)]))
+    cell = [v for k, o, v in w.p if k == 'l' and o == CELL(w.px, w.py)][-1]
+    cases.append(dict(fam='item', eff=eff, stage=stage, seed=sd, pick=pick, anti=1 if cell & 0x40000000 else 0))
 res = run(lines)
 assert len(res) == len(cases)
 for c, r in zip(cases, res):

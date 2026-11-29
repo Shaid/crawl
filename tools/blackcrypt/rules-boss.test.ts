@@ -35,7 +35,7 @@ describe('Ram-boss stage machine item effects vs the real 68k (PROTECTOR, SOULFR
     if (JSON.stringify(b0a) !== JSON.stringify(c.out.b0a)) return false;
     // calls: the oracle logs hooks as [offset, words]; compare the sequence of offsets and the schedule words
     const offs = c.out.calls.map((e: number[]) => e[0]);
-    const want = r.calls.flatMap(x => x.fn === 'msg' ? [0x4ae] : x.fn === 'cancelType' ? [0x714] : x.fn === 'sched' ? [0x5ea] : x.fn === 'cancelEvents' ? [0xb25a] : [0x2d46]);
+    const want = r.calls.flatMap(x => x.fn === 'sfx' ? [0x4ae] : x.fn === 'cancelType' ? [0x714] : x.fn === 'sched' ? [0x5ea] : x.fn === 'cancelEvents' ? [0xb25a] : [0x2d46]);
     if (JSON.stringify(offs) !== JSON.stringify(want)) return false;
     for (const e of c.out.calls) if (e[0] === 0x5ea) {
       const due = (e[2] * 65536 + e[3]) >>> 0; const sc = r.calls.find(x => x.fn === 'sched')!;

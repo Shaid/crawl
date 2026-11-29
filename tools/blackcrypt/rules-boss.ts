@@ -17,9 +17,10 @@
  *           found at lookup(0x0C, 0x11, type 0x12) and then runs the ending text; sets S = 5.
  *   any >= 3 -> 2  whenever the boss's behaviour VM runs (+0xAB5E) while S >= 3 (so the three steps must finish before the boss's next act, 200 ticks after SOULFREEZER).
  */
+// > Correction (2026-11-29): the call these routines make first (`+0x4AE`, logged as 'msg' until now) is PlaySfx(0, 0, 0, 0), the sound request, not a message (game-rules 20.6).
 import { pickSquareTargets, stepPos, type RayWorld } from './rules-spell';
 
-export interface BossCall { fn: 'msg' | 'cancelType' | 'sched' | 'cancelEvents' | 'palette'; type?: number; due?: number; x?: number; y?: number; id?: number }
+export interface BossCall { fn: 'sfx' | 'cancelType' | 'sched' | 'cancelEvents' | 'palette'; type?: number; due?: number; x?: number; y?: number; id?: number }
 export interface BossState {
   stage: number; tick: number;
   /** party square and facing; `wall` = wall bit on the party square in the facing direction */
@@ -44,12 +45,12 @@ export function ramBossItem(fx: 'prot' | 'sf' | 'vx', s: BossState): BossOut {
     if (s.stage === 0) return out;
     s.chars.forEach((c, k) => { if (c.hp > 0 && ((out.res[k] << 24) >> 24) < 0x4b) out.res[k] = (out.res[k] + 0x4b) & 0xff; });
     if (s.stage === 1) out.stage = 2;
-    out.calls.push({ fn: 'msg' }, { fn: 'cancelType', type: 0x25 }, { fn: 'sched', type: 0x25, due: (s.tick + 200) >>> 0 });
+    out.calls.push({ fn: 'sfx' }, { fn: 'cancelType', type: 0x25 }, { fn: 'sched', type: 0x25, due: (s.tick + 200) >>> 0 });
     return out;
   }
   const need = fx === 'sf' ? 2 : 3;
   if (s.stage !== need) return out;
-  out.calls.push({ fn: 'msg' });
+  out.calls.push({ fn: 'sfx' });
   const id = frontBoss(s);
   if (!id) return out;
   const S = s.world.objs[id].S!;

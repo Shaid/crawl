@@ -493,6 +493,8 @@ export class BcSim extends ObjectWorld {
     if (RAY_SPELLS[spell] === undefined && !SIMPLE.has(spell)) { this.note('cast-unsupported', { ch: k, spell }); return; }
     // the real ray runs the death routine at each hit (+0x702E), so the kill goes through the image at that point: loot first, then XP, then the level-up (pass 8: this fixes the draw order of ray kills)
     const death = this.rayDeath(sp, rw);
+    // a ray sounds at its start (+0x6DE8 / +0x6E4E), before the death routine's sound of a kill
+    if (RAY_SPELLS[spell] !== undefined && !w.antimagic && !rayFizzles(rw, RAY_SPELLS[spell]({ d3: 0, d4: 0, d5: 0 }).pre)) castSfx(1, { ray: true });
     const r = castSpell(w, spell, ui.pick ?? 0, this.t, this.rng, awardXp, death);
     sp.forEach((c, i) => {
       const o = CH(i);
@@ -507,7 +509,7 @@ export class BcSim extends ObjectWorld {
       this.note('ray', { ch: k, spell, total: r.ray.total, hits: r.ray.hits.map(h => ({ P: h.id, dmg: h.dmg, killed: h.killed })) });
     }
     if (r.spent) this.spendSlot(k, slot);
-    if (RAY_SPELLS[spell] !== undefined) { if (r.ray) castSfx(1, { ray: true }); } else castSfx(r.spent ? 1 : 0);
+    if (RAY_SPELLS[spell] === undefined) castSfx(r.spent ? 1 : 0);
     this.note('cast', { ch: k, spell, spent: r.spent });
   }
 
@@ -527,6 +529,8 @@ export class BcSim extends ObjectWorld {
   private doRay(args: { mag: number; dmg: number; base: number; pre: number; range: number }, label: string): number {
     const a = this.a, sp = this.spChars(), rw = this.ray();
     rw.chars = sp as unknown as RayWorld['chars']; for (const c of sp) c.xp ??= 0;
+    // +0x6DE8 / +0x6E4E: the ray's sound at its start, before any kill (0xC for pre-effect 0x66; none when a 0x67 fire ray fizzles on a bit-31 square)
+    if (!rayFizzles(rw, args.pre)) this.sfx(args.pre === 0x66 ? 0xc : 0, args.pre === 0x66 ? 0x6de8 : 0x6e4e);
     const r = castRay(rw, args, this.rng, awardXp, this.rayDeath(sp, rw));
     for (const h of r.hits) { if (!h.killed) a.setW(OBJ(h.id) + 8, rw.objs[h.id].hp!); a.setB(OBJ(rw.objs[h.id].S!) + 0x12, rw.objs[rw.objs[h.id].S!].alert!); }
     this.note(label, { total: r.total, hits: r.hits.map(h => ({ P: h.id, dmg: h.dmg, killed: h.killed })) });
@@ -551,6 +555,7 @@ export class BcSim extends ObjectWorld {
     const a = this.a;
     if (fx === 'hammer') {
       const cancelled: number[] = []; const stage0 = a.w(0x1a1e);
+      if (stage0 === 4) this.sfx(0, 0x7c5a);   // +0x7C52: PlaySfx(0) first thing at stage 4 (harness: the spells9 hammer family logs it iff the stage is 4)
       forceHammer(a, cancelled); for (const id of cancelled) cancelEventsFor(a, id);
       this.note('forcehammer', { stage: a.w(0x1a1e), done: stage0 === 4 && a.w(0x1a1e) === 5 });
       return 1;
@@ -561,8 +566,10 @@ export class BcSim extends ObjectWorld {
     a.setW(0x1a1e, r.stage);
     for (let k = 0; k < 4; k++) a.setB(CH(k) + 0x69, r.res[k]);
     for (const [S, al] of Object.entries(r.alert)) a.setB(OBJ(+S) + 0x12, al);
+    const site = { prot: 0x797c, sf: 0x79dc, vx: 0x7b48 }[fx];
     for (const call of r.calls) {
-      if (call.fn === 'cancelType') { for (let n = a.b(0x173f), guard = 0; n !== 0x96 && guard < 200; guard++) { const nx = a.b(QN(n) + 9); if (a.b(QN(n) + 4) === call.type) cancelEvent(a, n); n = nx; } }
+      if (call.fn === 'sfx') this.sfx(0, site);   // harness (rules-boss.test.ts: the hook sequence)
+      else if (call.fn === 'cancelType') { for (let n = a.b(0x173f), guard = 0; n !== 0x96 && guard < 200; guard++) { const nx = a.b(QN(n) + 9); if (a.b(QN(n) + 4) === call.type) cancelEvent(a, n); n = nx; } }
       else if (call.fn === 'cancelEvents') cancelEventsFor(a, call.id!);
       else if (call.fn === 'sched') scheduleEvent(a, call.type!, call.due! >>> 0, call.type === 1 ? (call.x ?? 0) : 0, call.type === 1 ? (call.y ?? 0) : 0, 0, 0, call.type === 1 ? call.id! : 0);
     }
@@ -580,11 +587,12 @@ export class BcSim extends ObjectWorld {
     a.setW(0x1a24, k);
     const callee: ItemCallee = (off, args) => {
       switch (off) {
+        // the routines' own sounds (rules-sound.ts itemSfx, harness: +0x12FEA with them running for real)
         case 0x6d9a: return this.doRay({ mag: args[0], dmg: args[1], base: args[2], pre: args[3], range: args[4] }, 'item-ray');
-        case 0x4c46: return dispel(a, args[0], 2);
-        case 0x5070: { const tgt = a.w(0x1e74 + 2 * (ui.pick ?? k)); const c = this.spChars()[tgt]; healTarget(c as unknown as SpChar, args[0], this.rng); a.setW(CH(tgt) + 0x4e, c.hp); return 1; }
-        case 0x5cfa: return raiseDead(a, this.t.statBonusT1, ui.pick ?? 0xffff);
-        case 0x58c6: return lightEffect(a);
+        case 0x4c46: this.sfx(0, 0x4cfc); return dispel(a, args[0], 2);
+        case 0x5070: { const tgt = a.w(0x1e74 + 2 * (ui.pick ?? k)); const c = this.spChars()[tgt]; healTarget(c as unknown as SpChar, args[0], this.rng); a.setW(CH(tgt) + 0x4e, c.hp); this.sfx(7, 0x50c2); return 1; }
+        case 0x5cfa: { const r = raiseDead(a, this.t.statBonusT1, ui.pick ?? 0xffff); if (r === 2) this.sfx(7, 0x604e); return r; }
+        case 0x58c6: this.sfx(0, 0x58ec); return lightEffect(a);
         case 0x78da: return this.bossItem('prot');
         case 0x79c2: return this.bossItem('sf');
         case 0x7b2e: return this.bossItem('vx');
@@ -592,6 +600,9 @@ export class BcSim extends ObjectWorld {
         default: return 0;
       }
     };
+    // the shell's own sound (+0x13082: effects 0x96..0xA9 except water 0x9E; +0x131DC: FEAST 0x8A), after the anti-magic gate; harness (rules-sound.ts itemSfx)
+    const e = a.w(OBJ(item) + 0xe), anti = (getL(a, CELL(a.w(0x1742), a.w(0x1740))) & 0x40000000) !== 0;
+    if (!anti && ((e >= 0x96 && e <= 0xa9 && e !== 0x9e) || e === 0x8a)) this.sfx(7, e === 0x8a ? 0x131dc : 0x13082);
     const r = useItem(a, this.rng, this.t.statBonusT1, k, item, callee);
     this.note('use-item', { ch: k, item, result: r });
     return r;
@@ -753,6 +764,8 @@ export class BcSim extends ObjectWorld {
   }
   play(ticks: number, plan: (s: BcSim) => Cmd[] = () => []) { for (let i = 0; i < ticks && !this.gameOver; i++) this.step1(plan(this)); return this; }
 }
+/** CastSpellRay's fizzle (+0x6DFA): a 0x67 fire ray on a party square with cell bit 31, unless A4+0x1E5C == 3 (rules-spell.ts castRay) */
+const rayFizzles = (rw: RayWorld, pre: number) => pre === 0x67 && ((rw.cells.get(rw.py * 256 + rw.px) ?? 0) >>> 31) === 1 && rw.b1E5C !== 3;
 /** the statue square of each character (S_2 +0x24C, read through the flesh-to-stone harness vectors) */
 export const STONE_POS: [number, number][] = [[2, 10], [2, 13], [3, 14], [9, 14]];
 /** the executor's second pass (+0xCEAC, jump table +0xCED8): the opcodes that sound sfx 0xA at the action's square (code) */

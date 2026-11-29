@@ -69,6 +69,31 @@ describe('sound notes in the unified sim', () => {
     s.command({ kind: 'trigger', x: 12, y: 12, type: 0x1f });
     expect(sfx(s.log as L[])).toEqual([5, 0xa]);
   });
+  it('item use (+0x12FEA): a potion of the 0x96..0xA9 group is sfx 7, water (0x9E) is silent, the anti-magic square silences both (harness: rules-sound itemSfx)', () => {
+    const use = (eff: number, anti = false) => {
+      const s = mkSim({ monsters: [], cfg: { sound } });
+      if (anti) s.mw.setCell(11, 11, s.mw.cell(11, 11) | 0x40000000);
+      const it = s.item(40, { gfx: 0x12 }); s.a.setW(OBJ(it) + 0xe, eff); s.a.setB(OBJ(it) + 7, 0xff); s.a.setW(OBJ(it) + 0x10, 100);
+      s.log.length = 0; s.command({ kind: 'use', char: 0, item: it });
+      return sfx(s.log as L[]);
+    };
+    expect(use(0x96)).toEqual([7]);
+    expect(use(0x8a)).toEqual([7]);
+    expect(use(0x80)).toEqual([0]);
+    expect(use(0x9e)).toEqual([]);
+    expect(use(0x96, true)).toEqual([]);
+  });
+  it('the Ram-boss items sound only at their stage: PROTECTOR at any stage but 0, SOULFREEZER at 2, FORCEHAMMER at 4 (harness: boss and spells9 vectors)', () => {
+    const boss = (eff: number, stage: number) => {
+      const s = mkSim({ monsters: [], cfg: { sound } }); s.a.setW(0x1a1e, stage);
+      const it = s.item(40, { gfx: 0x12 }); s.a.setW(OBJ(it) + 0xe, eff); s.a.setB(OBJ(it) + 7, 0xff);
+      s.log.length = 0; s.command({ kind: 'use', char: 0, item: it });
+      return sfx(s.log as L[]);
+    };
+    expect(boss(0x8d, 1)).toEqual([0]); expect(boss(0x8d, 0)).toEqual([]);
+    expect(boss(0x8e, 2)).toEqual([0]); expect(boss(0x8e, 3)).toEqual([]);
+    expect(boss(0x90, 4)).toEqual([0]); expect(boss(0x90, 3)).toEqual([]);
+  });
   it('without the tables the notes still name the sound (req null); asleep (A4+0x1746 = 2) the requests are empty', () => {
     const s = mkSim({ monsters: [] });
     s.party(10, 11, 3); s.step1([{ kind: 'move', dir: 'forward' }]);
