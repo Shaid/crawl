@@ -28,7 +28,8 @@ export function loadMapInto(sim: BcSim, map: BcMap, reserved: Set<number>, first
     for (const act of n.actions) for (let i = 0; i < 8; i++) a.setB(0x836 + 8 * act.id + i, act.bytes[i]);
   };
   for (let i = 0; i < 4096; i++) {
-    if (!map.present[i]) continue;
+    // the grid clear +0x1E4 (called by the loader +0x18852 before it reads): every square 0x0FF00000 (auto-map tile 0xFF = not seen, area 0); only the high word is non-zero
+    if (!map.present[i]) { a.setW(CELL(i & 63, i >> 6), 0x0ff0); continue; }
     const x = i & 63, y = i >> 6;
     let v = map.cells[i];
     const chain = map.chains.get(i);

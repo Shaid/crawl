@@ -173,7 +173,7 @@ export interface EnterResult { code: number; x: number; y: number; facing: numbe
  *   trap 0x1E (+0xA == 0)            6;   0x2F (+0xA == 0) 1
  * An object with word +0xA != 0 (a timer running or an already-sprung structure) is passed over for 0x14 / 0x12 / 0x17 / 0x10 / 0x1E / 0x2F.
  */
-export function enterParty(a: A4Mem, x: number, y: number, facing: number, msgDone: boolean): EnterResult {
+export function enterParty(a: A4Mem, x: number, y: number, facing: number, msgDone: boolean, reveal?: () => void): EnterResult {
   let code = 0, id = getL(a, CELL(x, y)) & 0xfff;
   let rx = x, ry = y, rf = facing;
   while (id !== 0 && code === 0) {
@@ -186,6 +186,7 @@ export function enterParty(a: A4Mem, x: number, y: number, facing: number, msgDo
         if (!inert) {
           if (!msgDone) code = 1;
           else if (!(t === 0x14 && a.w(o + 0x10) === 1)) {
+            reveal?.();   // +0x27C52: the auto-map reveal (rules-automap.ts) at the party's position before the relocation
             if (a.w(o + 0x10) !== 4) { rx = a.w(o + 0xc); ry = a.w(o + 0xe); }
             rf = (a.w(o + 8) + rf) & 3;
             code = t === 0x14 ? 2 : a.w(o + 0x10) === 2 || a.w(o + 0x10) === 3 ? 3 : a.w(o + 0x10) === 4 ? 4 : 9;

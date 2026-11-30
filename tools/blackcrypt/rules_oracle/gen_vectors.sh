@@ -36,5 +36,7 @@ python3 "$here/make_vectors_missile.py" "$cache/bcdft_decompressed.bin" "$cache/
 python3 "$here/make_vectors_missile.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/generated/vectors_missile.json.gz" 900
 python3 "$here/make_vectors_picker.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_picker.json.gz" 50
 python3 "$here/make_vectors_picker.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/generated/vectors_picker.json.gz" 300
+python3 "$here/make_vectors_automap.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_automap.json.gz" 300
+python3 "$here/make_vectors_automap.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/generated/vectors_automap.json.gz" 2000
 python3 "$here/make_vectors_spellsfx.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_spellsfx.json.gz" 40
 echo "generated vectors in $here/generated (events, boss and spells9 fixtures rewritten in place: they are small and committed)"

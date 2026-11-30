@@ -28,6 +28,7 @@ import { popDue, type DueEvent } from './rules-pop';
 import { monsterDeath, damageCharacter, enterParty, cancelEventsFor, triggerActions } from './rules-death';
 import { executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHooks } from './rules-action';
 import { useItem, lightEffect, type ItemCallee } from './rules-item';
+import { revealAround } from './rules-automap';
 import { pickerSetup, pickerOpen, pickerClose, mapClose } from './rules-picker';
 import { weaponBoxClick, clickPreview, scrollReturn, scrollLines, scrollRead, detectRoutine, stoneToFlesh, possessionWard, SCROLL_RAY } from './rules-missile';
 import { equipEffect } from './rules-equip';
@@ -87,6 +88,9 @@ export type Cmd =
   | { kind: 'scrollPick'; line: number; pick?: number; map?: number; ask?: boolean }
   /** the character picker's / map pick's answer (rules-picker.ts): runs the held command with `pick` (0..3 a position, 4 cancel) or `map` ((x << 8) | y, 0 cancel) */
   | { kind: 'pickAnswer'; pick?: number; map?: number }
+  /** the overview map `+0x3B94` as a screen (no TELEPORT): the F5 key when Wizard Sight (A4+0x1E2A) is on (+0xDC14), or the Wizard Sight status icon of `char` when its counter +0x85 is non-zero
+   *  (+0xE01E icon 4, +0xE120); the click's answer is thrown away. The world stands still while it is up (no event loop). */
+  | { kind: 'automap'; char?: number }
   /** a step relative to the facing: MoveParty +0x16CC4(rel) steps in direction (facing + rel) & 3 (0 forward, 1 right, 2 back, 3 left): the move keys strafe, they do not turn (game-rules 17.6) */
   | { kind: 'move'; dir: 'forward' | 'right' | 'back' | 'left' }
   | { kind: 'turn'; by: 1 | -1 }
@@ -139,7 +143,7 @@ export interface BcMessage { tick: number; off: number; colour: number; ch?: num
 export interface BcPlaque { index: number; count: number; off: number }
 /** the scroll menu that is up (the reader +0x10BCE inside its own event loop, screen mode A4+0x174A = 10): the click's state when it reached the reader */
 /** the picker that is up: the held command and what the routine asked (rules-picker.ts) */
-export interface BcPicker { kind: 'char' | 'map'; routine: number; spell?: number; line?: number; effect?: number; cmd: Cmd; opened: number }
+export interface BcPicker { kind: 'char' | 'map'; routine: number; spell?: number; line?: number; effect?: number; cmd: Cmd; opened: number; /** the overview opened for itself (F5 / the status icon): the answer only closes it */ viewOnly?: boolean }
 /** thrown inside a command run with `ask` when a routine reaches the picker without an answer */
 class AskPick { readonly info: Omit<BcPicker, 'cmd' | 'opened'> & { setup: 'party' | 'raise' | 'none' }; constructor(info: AskPick['info']) { this.info = info; } }
 export interface BcReader { ch: number; pos: number; first: number; item: number; cd: number; lines: number[]; level: number; opened: number }
@@ -304,6 +308,7 @@ export class BcSim extends ObjectWorld {
   private execHooks(): ExecHooks {
     return {
       scan: () => activationScan(this.a, this.rng, this.tick),
+      reveal: () => revealAround(this.a),
       stairs: map => { this.note('map-change', { map }); if (this.cfg.levelRamps?.[map - 1] !== undefined) this.a.setW(0x1e62, this.cfg.levelRamps[map - 1]); },
       equipRemove: (ch, row, slot) => this.note('unequip-effects', { ch, row, slot }),
       palette: ramp => this.note('ramp', { ramp }),
@@ -531,7 +536,7 @@ export class BcSim extends ObjectWorld {
     // remake guard, not the game's: the original has no edge test (the cell's own wall bits are the only check, and every reachable square is enclosed by walls); a party placed inside
     // solid rock (cell bit 28, no wall bits) could otherwise walk off the 64 x 64 cell array into the memory around it
     if (nx < 0 || ny < 0 || nx > 63 || ny > 63) { this.note('blocked', { why: 'edge', x: nx, y: ny }); return; }
-    const r = enterParty(a, nx, ny, a.w(0x1744), true);
+    const r = enterParty(a, nx, ny, a.w(0x1744), true, () => revealAround(a));
     // +0x16D48..+0x16D76: verdicts 1 / 7 / 8 bounce back, the bump sound for 1 and 7 (not for a monster, 8)
     if (r.code === 1 || r.code === 7) this.sfx(8, 0x16d76);
     if (r.code === 1 || r.code === 8) { this.note('blocked', { why: r.code === 8 ? 'monster' : 'structure', x: nx, y: ny }); return; }
@@ -548,6 +553,7 @@ export class BcSim extends ObjectWorld {
     if (r.code === 6) { this.note('trap', { x: r.x, y: r.y }); this.trigger(r.x, r.y, 0x1e); }
     const flipped = stepCost(a, this.t.statBonusT1); void flipped;
     activationScan(a, this.rng, this.tick);
+    revealAround(a);   // +0x1700C: the auto-map reveal (rules-automap.ts; nothing without Wizard Sight)
   }
 
   // ------------------------------------------------------------------ spells
@@ -752,6 +758,11 @@ export class BcSim extends ObjectWorld {
     const a = this.a;
     switch (c.kind) {
       case 'attack': if (c.menu && c.line === undefined && !this.reader) this.openReader(c.char, c.hand ?? 0); else this.swing(c.char, c.hand ?? 0, { line: c.line, pick: c.pick, map: c.map }); break;
+      case 'automap': {
+        const ok = c.char === undefined ? a.w(0x1e2a) !== 0 : a.b(CH(c.char) + 0x85) !== 0;
+        if (ok && !this.picker) { this.picker = { kind: 'map', routine: 0x3b94, cmd: { kind: 'wait' }, opened: this.tick, viewOnly: true }; this.note('picker-open', { kind: 'map', routine: 0x3b94 }); }
+        break;
+      }
       case 'scrollPick': if (this.reader) this.closeReader(c.line, { pick: c.pick, map: c.map }); break;
       case 'move': this.move(MOVE_REL[c.dir]); break;
       case 'turn': a.setW(0x1744, (a.w(0x1744) + 4 + c.by) & 3); for (let k = 0; k < 4; k++) adjustVitals(a, this.t.statBonusT1, k, 0xffff, 0xffff, 0xffff); break;
@@ -827,6 +838,7 @@ export class BcSim extends ObjectWorld {
   private answerPicker(pick?: number, map?: number) {
     const p = this.picker; if (!p) return;
     this.picker = null;
+    if (p.viewOnly) { mapClose(this.a); this.note('picker-answer', { kind: 'map', map: map ?? 0 }); return; }
     const c = { ...p.cmd, ask: false, ...(p.kind === 'char' ? { pick: pick ?? 4 } : { map: map ?? 0 }) } as Cmd;
     this.note('picker-answer', { kind: p.kind, pick: p.kind === 'char' ? pick ?? 4 : undefined, map: p.kind === 'map' ? map ?? 0 : undefined });
     this.command(c);
@@ -875,7 +887,7 @@ export class BcSim extends ObjectWorld {
       useItem: (ch, item) => { this.useItem(ch, item, {}); },
       equipEffect: (ch, page, slot, flag) => {
         const ac = this.a.b(CH(ch) + 0x62);
-        equipEffect(this.a, this.t.statBonusT1, ch, page, slot, flag, { automap: () => this.note('automap-refresh', { ch }) });
+        equipEffect(this.a, this.t.statBonusT1, ch, page, slot, flag, { automap: () => { revealAround(this.a); this.note('automap-refresh', { ch }); } });
         if (flag === 0 && this.a.b(CH(ch) + 0x62) !== ac) this.note('equip-effect', { ch, page, slot, ac: this.a.b(CH(ch) + 0x62) });
       },
       msg: off => this.say(off),

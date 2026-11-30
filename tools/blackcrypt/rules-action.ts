@@ -37,6 +37,7 @@ const setL = (a: A4Mem, o: number, v: number) => { a.setW(o, (v >>> 16) & 0xffff
 
 export interface ExecHooks {
   /** the activation scan `+0xB614` */ scan(): void;
+  /** the auto-map reveal `+0x382A` (rules-automap.ts), called right after the scan where the party moves (`+0xC40A`, `+0xCA7A`, `+0xCD32`) and at the door click's end (`+0x114F6`) */ reveal?(): void;
   /** the stairs / teleporter follow-up `+0x16C62(arg)` */ stairs?(arg: number): void;
   /** the equipment-effect recompute `+0x18088 (char, row, slot, 1)` run when a hand item leaves the pack */ equipRemove?(ch: number, row: number, slot: number): void;
   /** the dungeon accent-ramp setter `+0x26900` */ palette?(ramp: number): void;
@@ -72,7 +73,7 @@ export function pitDrop(a: A4Mem, id: number, x: number, y: number, h: ExecHooks
     }
     o = next;
   }
-  if (a.w(0x1742) === x && a.w(0x1740) === y) { a.setW(0x1742, dx); a.setW(0x1740, dy); h.scan(); }
+  if (a.w(0x1742) === x && a.w(0x1740) === y) { a.setW(0x1742, dx); a.setW(0x1740, dy); h.scan(); h.reveal?.(); }
 }
 
 /** `+0xC052` (x, y): the "items drop" action */
@@ -200,12 +201,12 @@ export function executeAction(a: A4Mem, rng: BcRng, t1: number[], id: number, h:
     case 0x15:
       a.setW(0x1742, x); a.setW(0x1740, y);
       if (v > 0) h.stairs?.(v);
-      h.scan(); break;
+      h.scan(); h.reveal?.(); break;
     case 0x18: withType(0x11, o => { word(o + 0xe, w => w ^ 1); if ((a.b(o + 0xf) & 1) === 0) crushSquare(a, x, y); flag(); }); break;
     case 0x19: withType(0x11, o => { a.setW(o + 0xe, (a.w(o + 0xe) & 0xfe) + 1); flag(); }); break;
     case 0x1a: withType(0x11, o => { a.setW(o + 0xe, a.w(o + 0xe) & 0xfe); crushSquare(a, x, y); flag(); }); break;
     case 0x1c: case 0x1d: partyDamage(a, rng, t1, v); break;
-    case 0x1e: h.palette?.(v); a.setW(0x1e62, v); a.setW(0x1742, x); a.setW(0x1740, y); h.scan(); break;
+    case 0x1e: h.palette?.(v); a.setW(0x1e62, v); a.setW(0x1742, x); a.setW(0x1740, y); h.scan(); h.reveal?.(); break;
     case 0x1f: a.setW(0x1e62, v); h.palette?.(v); break;
     case 0x20: withType(0x10, o => { word(o + 0xa, w => w ^ 1); if (a.w(o + 0xa) === 0) crushSquare(a, x, y); flag(); }); break;
     case 0x21: withType(0x10, o => { a.setW(o + 0xa, 0); crushSquare(a, x, y); flag(); }); break;
@@ -254,6 +255,7 @@ export function doorClick(a: A4Mem, rng: BcRng, t1: number[], h: ExecHooks): voi
     trig(2);
   }
   if (d3 !== 0) a.setW(OBJ(d3) + 2, 0);
+  h.reveal?.();   // +0x114F6: the common tail (open, close, locked); the blocked close returns before it
 }
 
 /**

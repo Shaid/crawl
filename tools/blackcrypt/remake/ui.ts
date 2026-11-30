@@ -59,7 +59,7 @@ export interface UiOut {
 const empty = (): UiOut => ({ cmds: [], actions: [], notes: [], sfx: [] });
 
 /** the raw keys the game reads (17.6): the six configurable bindings (defaults cursor keys, Del, Help = Insert here), Esc, F1-F4. F5 (hyp overview) and F6-F10 stay the browser's. */
-export const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete', 'Insert', 'Escape', 'F1', 'F2', 'F3', 'F4']);
+export const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete', 'Insert', 'Escape', 'F1', 'F2', 'F3', 'F4', 'F5']);
 const REL_DIR = ['forward', 'right', 'back', 'left'] as const;
 const SCREEN_MODE = { adventure: 1, inventory: 2, spellbook: 3 } as const;
 
@@ -91,7 +91,7 @@ export class BcUi {
 
   /** copy what the dispatcher reads from the engine: the hold counter (17.5), the party's HP (dead characters are skipped), the cursor item */
   sync(v: BcView) {
-    this.st.held = v.held; this.st.order = v.order.slice(); this.st.modal = v.modal; this.st.hp = v.party.map(p => p.hp); this.st.cursor = v.cursor;
+    this.st.held = v.held; this.st.a1e2a = v.wizSight; this.st.order = v.order.slice(); this.st.modal = v.modal; this.st.hp = v.party.map(p => p.hp); this.st.cursor = v.cursor;
     this.st.busy = v.busy;   // A4+0x1A1A: keys beep (sfx 0) and the ring is dropped while it is set
     // the scroll menu (the reader +0x10BCE): screen mode 10 while the engine's reader is up (it writes A4+0x1EBA = 1, the mode word 10; 1 again when it closes)
     if (v.reader || v.picker) { this.st.mode = 10; this.st.prev = 1; } else if (this.st.mode === 10) this.st.mode = 1;
@@ -241,7 +241,9 @@ export class BcUi {
       case 'dismissModal': out.cmds.push({ kind: 'dismiss' }); break;
       case 'handSlot': out.cmds.push({ kind: 'hand', char: a.char, hand: a.hand, active: st.active }); break;
       case 'charTab': st.sel = a.char; break;   // +0xFDD8 writes A4+0x1A14 = its argument (+0xFE4E) and redraws the right panel
-      case 'statusIcon': break;
+      // the status icons +0xE01E: icon 4 (the Wizard Sight counter +0x85) opens the overview (+0xE120); the other icons' texts are not wired
+      case 'statusIcon': if (a.icon === 4) out.cmds.push({ kind: 'automap', char: a.char }); break;
+      case 'automap': out.cmds.push({ kind: 'automap' }); break;
     }
   }
 }

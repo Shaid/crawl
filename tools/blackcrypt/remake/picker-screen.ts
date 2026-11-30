@@ -11,8 +11,9 @@
  * **hyp**: the faces 0..3 are drawn with the party's chosen portraits (as the panel does; the game's face records are runtime copies), the wipe `+0x2376C` is not drawn.
  *
  * The overview (**code** for the geometry, `rules-picker.ts` mapTiles, harness): one hires column = 4 low-res pixels, one interlaced row of 8 lines = 4 rows; the 8x8 auto-map
- * tiles are scaled to 4 x 4 here (**hyp**: the remake's 320 x 200 picture; the original runs its own hires interlaced screen), on black (**hyp**: the screen's other set-up
- * calls are not traced). A left press answers with the square under it (`mapPickAt`).
+ * tiles are scaled to 4 x 4 here (**hyp**: the remake's 320 x 200 picture; the original runs its own hires interlaced screen at the same size, so only detail is lost), on
+ * black (COLOR0 of the overview's copper list +0x1E886, the palette the tiles are cut in; the screen's other set-up calls are not traced). A left press answers with the square
+ * under it (`mapPickAt`). The same screen opens for itself on F5 with Wizard Sight (+0xDC22) and on the Wizard Sight status icon (+0xE120): `BcSim` `automap`.
  */
 import type { BcView } from './engine';
 import { tile, type DrawOp, type PanelLayout, type AdvUiData } from './panel';
@@ -87,5 +88,7 @@ export function mapOps(v: BcView): DrawOp[] {
 export const PICKER_COVERAGE = [
   { area: 'character picker: loop, regions (S_2 A4-0x7200), set-up, cancel, the routines that open it', grade: 'harness', note: 'rules-picker.ts, vectors_picker.json.gz (setup / loop / cancel)' },
   { area: 'character picker screen: side panel, box, per-position fills / faces / icons / stipple, prompt placement and colours', grade: 'code', note: 'extract_adventure_ui.py picker block; faces with the chosen portraits hyp' },
-  { area: 'map pick: frame, tiles, the click\'s square', grade: 'harness', note: 'rules-picker.ts mapFrame / mapTiles / mapPickAt (vectors_picker map); the screen itself (hires, palette, other set-up) hyp' },
+  { area: 'map pick: frame, tiles, the click\'s square', grade: 'harness', note: 'rules-picker.ts mapFrame / mapTiles / mapPickAt (vectors_picker map); the screen itself (hires, other set-up) hyp' },
+  { area: 'auto-map reveal (cell bits 20-27): RevealAroundParty / RevealWalls and their call points (step, relocations, door click, Wizard Sight item)', grade: 'harness', note: 'rules-automap.ts, vectors_automap.json.gz; game-rules 22' },
+  { area: 'overview screen on F5 / the Wizard Sight status icon', grade: 'code', note: 'BcSim automap; the tiles drawn 4 x 4 (hyp)' },
 ] as const;

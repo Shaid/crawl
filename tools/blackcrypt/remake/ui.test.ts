@@ -90,7 +90,10 @@ describe('BcUi keys (17.6)', () => {
     expect(k('ArrowLeft')).toEqual([{ kind: 'move', dir: 'left' }]); expect(k('ArrowRight')).toEqual([{ kind: 'move', dir: 'right' }]);
     expect(k('ArrowUp')).toEqual([{ kind: 'move', dir: 'forward' }]); expect(k('ArrowDown')).toEqual([{ kind: 'move', dir: 'back' }]);
     expect(k('Delete')).toEqual([{ kind: 'turn', by: -1 }]); expect(k('Insert')).toEqual([{ kind: 'turn', by: 1 }]);
-    expect(ui.key('KeyW', v)).toBeNull(); expect(ui.key('F5', v)).toBeNull();
+    expect(ui.key('KeyW', v)).toBeNull(); expect(ui.key('F6', v)).toBeNull();
+    // F5: the overview, only with Wizard Sight on (+0xDC14)
+    ui.advance(TICK * 3, v); expect(ui.key('F5', v)!.cmds).toEqual([]);
+    ui.advance(TICK * 3, v); expect(ui.key('F5', { ...v, wizSight: 1 })!.cmds).toEqual([{ kind: 'automap' }]);
   });
   it('the key gate: a second press inside the timer waits in the ring and plays when timer 1 expires (one step per tick); OS auto-repeat is dropped', () => {
     const ui = new BcUi({ lists: null, tickMs: TICK }); const v = BcEngine.view(corridor());

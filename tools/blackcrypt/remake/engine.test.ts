@@ -126,6 +126,15 @@ describe('save / restore', () => {
     expect(Buffer.from(BcEngine.save(b)).equals(Buffer.from(BcEngine.save(a)))).toBe(true);
     expect(ea.length).toBeGreaterThan(5);
   });
+  it('the auto-map tiles (cell bits 20-27) survive a save / restore', () => {
+    const a = corridor(() => {}); a.sim.a.setW(0x1e2a, 1);
+    run(a, 6, (_s, t) => (t < 3 ? [{ kind: 'move', dir: 'forward' }] : []));
+    const cell = (st: BcState, x: number, y: number) => (((st.sim.a.w(-0x37ca + (y << 8) + (x << 2)) << 16) >>> 20) & 0xff);
+    expect(cell(a, 14, 11)).toBe(0x0f);
+    const b = BcEngine.restore(a.world, BcEngine.save(a));
+    expect(Buffer.from(BcEngine.save(b)).equals(Buffer.from(BcEngine.save(a)))).toBe(true);
+    expect(cell(b, 14, 11)).toBe(0x0f);
+  });
   it('null control: a different command stream after the snapshot diverges', () => {
     const a = mk(); run(a, 40, plan);
     const b = BcEngine.restore(a.world, BcEngine.save(a));

@@ -349,6 +349,7 @@ export type UiAction =
   | { kind: 'selectChar'; char: number }             // make this the current character (+ open the inventory screen where the leaf says so)
   | { kind: 'screen'; screen: 'adventure' | 'inventory' | 'spellbook' }
   | { kind: 'statusIcon'; char: number; icon: number } | { kind: 'charTab'; char: number }
+  /** the overview map `+0x3B94` (F5 with Wizard Sight on, +0xDC22) */ | { kind: 'automap' }
   | { kind: 'reorder'; char: number } | { kind: 'camp' } | { kind: 'menu' } | { kind: 'options'; on: boolean } | { kind: 'dismissModal' };
 /**
  * Map the dispatcher's calls to what the remake should do (only the calls that change the game). `cur` = current character after the dispatch.
@@ -374,6 +375,7 @@ export function actionsOf(calls: Leaf[], st: Pick<InputState, 'cur' | 'active'> 
       case 0xe56a: out.push({ kind: 'handSlot', char: a[0], hand: a[2] as 2 | 3 }); break;
       case 0x234c8: if (l.d1 === 1) out.push({ kind: 'selectActive', char: st.active }); break;
       case 0xe01e: out.push({ kind: 'statusIcon', char: a[0], icon: a[1] }); break;
+      case 0x3b94: out.push({ kind: 'automap' }); break;
       case 0xfdd8: out.push({ kind: 'charTab', char: a[0] }); break;
       case 0x14dac: out.push({ kind: 'screen', screen: 'inventory' }); break;
       case 0x148c8: out.push({ kind: 'screen', screen: 'adventure' }); break;
