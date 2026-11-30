@@ -95,7 +95,7 @@ describe('bc-sim: monsters, spells, world rules on the one image', () => {
     expect(Math.abs(xy[0] - 11) + Math.abs(xy[1] - 11)).toBeLessThan(4);
   });
 
-  it('possession (gfx 0x80B7, bit 12) kills a character and turns the monster into 0x80B8 / 150 hp; flesh-to-stone (bit 13) makes a type-0x2F statue on the character\'s square', () => {
+  it('possession (gfx 0x80B7, bit 12) kills a character and turns the monster into 0x80B8 / 150 hp; flesh-to-stone (bit 13) fills the type-0x2F statue standing on the character\'s square (+0xE = character, +0xA = 0: +0x9B94, code)', () => {
     let poss = 0, stone = 0;
     for (let i = 0; i < 40 && (!poss || !stone); i++) {
       const s = mkSim({ cfg: { seed: sd(i + 50) }, monsters: [{ x: 12, y: 11, gfx: 0x80b7 }] });
@@ -103,12 +103,13 @@ describe('bc-sim: monsters, spells, world rules on the one image', () => {
       (s as any).special(P, 12, { x: 12, y: 11 });
       if (s.a.w(OBJ(P)) === 0x80b8) { poss++; expect(s.a.sw(OBJ(P) + 8)).toBe(150); expect([0, 1, 2, 3].filter(k => s.hpOf(k) <= 0).length).toBe(1); }
       const t = mkSim({ cfg: { seed: sd(i + 90) }, monsters: [{ x: 12, y: 11, gfx: 0x80b3 }] });
+      for (const [sx, sy] of [[2, 10], [2, 13], [3, 14], [9, 14]]) t.structure(sx, sy, { b5: 0x2f, wA: 1, wE: 4 });   // the map's (hidden) statues
       (t as any).special(t.monsterIds[0], 13, { x: 12, y: 11 });
       const dead = [0, 1, 2, 3].filter(k => t.hpOf(k) <= 0);
       if (dead.length) {
         stone++;
         const [sx, sy] = [[2, 10], [2, 13], [3, 14], [9, 14]][dead[0]];
-        expect(t.chain(sx, sy).some(id => t.a.b(OBJ(id) + 5) === 0x2f && t.a.w(OBJ(id) + 0xc) === dead[0])).toBe(true);
+        expect(t.chain(sx, sy).some(id => t.a.b(OBJ(id) + 5) === 0x2f && t.a.w(OBJ(id) + 0xe) === dead[0] && t.a.w(OBJ(id) + 0xa) === 0)).toBe(true);
       }
     }
     expect(poss).toBeGreaterThan(0); expect(stone).toBeGreaterThan(0);

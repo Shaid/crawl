@@ -20,14 +20,14 @@ import {
 import { awardXp, hpAtLeastMorale, monsterSpecial, runBehaviour, vitalsTick, VM_CALLS, type AiScripts, type VmMonster, type VmCall } from './rules-monster';
 import { MoveWorld, activationScan as _unusedMoveScan, pursue, approach, wander, monsterAct as moveAct, pathfind, addToSquare, type ActEnv, type MoveCall } from './rules-move';
 import {
-  OBJ, CELL, QN, allocObj, freeObj, unlinkObj, insertObj, adjustWeight, scheduleEvent, activationScan, swingCooldown, swingTail, hitReadyDelay, pickTargetsMem, castSpell9,
-  openDoor, stepCost, adjustVitals, lookupType, cancelEvent, forceHammer, dispel, raiseDead,
+  OBJ, CELL, QN, freeObj, unlinkObj, insertObj, adjustWeight, scheduleEvent, activationScan, hitReadyDelay, pickTargetsMem, castSpell9,
+  openDoor, stepCost, adjustVitals, lookupType, cancelEvent, forceHammer, dispel, raiseDead, removeTrap, teleport,
 } from './rules-spell9';
 import { popDue, type DueEvent } from './rules-pop';
 import { monsterDeath, damageCharacter, enterParty, cancelEventsFor, triggerActions } from './rules-death';
 import { executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHooks } from './rules-action';
 import { useItem, lightEffect, type ItemCallee } from './rules-item';
-import { attackGate } from './rules-attack';
+import { weaponBoxClick, scrollRead, detectRoutine, stoneToFlesh, possessionWard, SCROLL_RAY } from './rules-missile';
 import { equipEffect } from './rules-equip';
 import { reorder } from './rules-reorder';
 import { fountainClick, plaqueClick } from './rules-panel';
@@ -79,7 +79,8 @@ export interface CharSpec {
   ac: number; resist: number; food: number; water: number; energy: number; b6c: number; slots?: number[]; regen?: number; prot86?: number; sustain?: number;
 }
 export type Cmd =
-  | { kind: 'attack'; char: number; hand?: number }
+  /** the weapon-box click: `hand` = the mouse button (0 left, 1 right); `line` = the scroll menu's choice (0..2, 4 = leave), `pick` = a character picker's answer (position), `map` = TELEPORT's map pick */
+  | { kind: 'attack'; char: number; hand?: number; line?: number; pick?: number; map?: number }
   /** a step relative to the facing: MoveParty +0x16CC4(rel) steps in direction (facing + rel) & 3 (0 forward, 1 right, 2 back, 3 left): the move keys strafe, they do not turn (game-rules 17.6) */
   | { kind: 'move'; dir: 'forward' | 'right' | 'back' | 'left' }
   | { kind: 'turn'; by: 1 | -1 }
@@ -149,6 +150,8 @@ export class BcSim extends ObjectWorld {
     if (cfg.sound) this.soundRules = new SoundRules(cfg.sound);
     this.mw = new MemMoveWorld(this.a);
     this.a.setW(0x1a18, 1);   // the UI's "input ready" word the door click waits on
+    this.a.setW(0x1e5e, 1);   // the view-on word: 1 from the new-game set-up (+0x1950A), 0 only while the whole party sleeps (+0x104F6); gates the flight animation and its sfx 11
+    for (let k = 0; k < 4; k++) this.a.setW(0x19f8 + 2 * k, k);   // the per-character screen slot (the inverse of the order array A4+0x1E74, swapped with it by the reorder): the missile's side
     (cfg.plaqueText ?? []).forEach((e, t) => { const o = -0x7b90 + 6 * t; this.a.setW(o, e.count); this.a.setW(o + 2, (e.off + 0x80058) >>> 16); this.a.setW(o + 4, (e.off + 0x80058) & 0xffff); });
     if (cfg.spells) {
       const sp = cfg.spells;
@@ -261,17 +264,22 @@ export class BcSim extends ObjectWorld {
     if (r.died) { this.sfx(4, 0x176f6); this.note('death', { ch }); }
     if (r.gameOver) { this.gameOver = true; this.note('game-over'); }
   }
-  killMonster(P: number, skipXp = false, xpBefore?: number[]) {
-    const xy = this.monsterXY(P); if (!xy) return;
+  /** the death routine +0x7ED0 on the image (rules-death.ts monsterDeath, harness) in the game's order: its sound (+0x7FB8) first, the loot, the activation scan +0xB614, then the XP and the
+   * level-up check per character; `at` = the square the caller names (a missile names its landing square), else the monster's own */
+  killMonster(P: number, skipXp = false, xpBefore?: number[], at?: [number, number]) {
+    const xy = at ?? this.monsterXY(P); if (!xy) return;
     const before = xpBefore ?? [0, 1, 2, 3].map(k => getL(this.a, CH(k) + 0xa0));
+    const mark = this.log.length;
     const r = monsterDeath(this.a, this.rng, P, xy[0], xy[1], k => {
       const v = this.charView(k), lv = v.level; levelUp(v, this.t, this.rng);
       if (v.level !== lv) this.note('levelup', { ch: k, level: v.level });
-    }, skipXp);
+    }, skipXp, () => activationScan(this.a, this.rng, this.tick));
     if (r.held) { this.note('monster-held', { P, why: r.held }); return; }
-    if (r.dead) { this.sfx(0, 0x7fb8); this.note('monster-dead', { P, x: xy[0], y: xy[1], xp: [0, 1, 2, 3].map(k => getL(this.a, CH(k) + 0xa0) - before[k]) }); if (r.scan) activationScan(this.a, this.rng, this.tick); }
+    if (r.dead) {
+      this.sfx(0, 0x7fb8); this.log.splice(mark, 0, this.log.pop()!);
+      this.note('monster-dead', { P, x: xy[0], y: xy[1], xp: [0, 1, 2, 3].map(k => getL(this.a, CH(k) + 0xa0) - before[k]) });
+    }
   }
-
   // ------------------------------------------------------------------ world effects (pass 8: action executor, glyph, pit, doors, keys; all harness-diffed ports)
   /** hooks for the pieces the rules do not own: the activation scan runs for real, map loads / UI are logged */
   private execHooks(): ExecHooks {
@@ -309,40 +317,80 @@ export class BcSim extends ObjectWorld {
     if (res.ran) this.note('trigger', { x, y, type, executed: res.executed });
   }
 
-  // ------------------------------------------------------------------ player melee
-  private swing(k: number, button = 0) {
-    const a = this.a, c = CH(k);
-    if (a.sw(c + 0x4e) <= 0) return;
-    // the click +0x13768 up to its dispatch (rules-attack.ts attackGate, harness): the hand is the game's (busy byte +0x5F == 1 -> the item word +0x1C, else +0x1A), the
-    // command's `hand` is the mouse button (0 = left press, 1 = right press = use the item); kind 0, the back row with a live front character and a refused item do nothing
+  // ------------------------------------------------------------------ the weapon-box click (rules-missile.ts weaponBoxClick, harness: the whole +0x13768 with its missile / scroll paths)
+  /**
+   * One click on character k's weapon box: the game's hand (busy byte +0x5F == 1 -> the item word +0x1C, else +0x1A); `button` 0 = left press, 1 = right press (use the item).
+   * The click's own paths and its tail (event 0x14, busy byte, AdjustVitals: also after a blow into a wall) are the harnessed port; the melee body is the sim's
+   * (weaponInfo / meleeAttack, harness), the zap is useItem, the scroll is readScroll; `ui` carries the scroll menu's line (0..2, 4 = leave), the character pick and the map pick.
+   */
+  private swing(k: number, button = 0, ui: { line?: number; pick?: number; map?: number } = {}) {
+    const a = this.a;   // no hp guard of its own: the click tests hp == 0 (+0x137B0; a negative hp word passes, as in the game)
     const pos = [0, 1, 2, 3].find(i => a.w(0x1e74 + 2 * i) === k) ?? 0;
-    const g = attackGate(a, pos, button === 1 ? 4 : 2);
-    for (const m of g.msgs) this.note('attack-refused', { ch: k, why: m === 1 ? 'no charges' : 'class' });
-    if (g.act === 'wall') { if (g.wallSound) this.sfx(9, 0x13e84); return; }   // +0x13E7A: kinds 0..2 swing into the wall (no blow)
-    if (g.act === 'none') return;
-    if (g.act !== 'melee') { this.note('attack-unported', { ch: k, act: g.act, kind: g.kind }); return; }   // zap (+0x12FEA), bow / throw, scroll menu: not in the sim
-    const hand = g.first;
-    const mask = 2 - hand;
-    if ((a.b(c + 0x5f) & mask) !== 0) return;                       // the hand is still busy (event 0x14 clears the bit)
+    const g = weaponBoxClick(a, this.rng, this.t, this.cfg.weaponBase, pos, button === 1 ? 4 : 2, {
+      sfx: (id, site) => this.sfx(id, site),
+      sched: (type, due, a1, a2, a3, a4, wd) => scheduleEvent(a, type, due, a1, a2, a3, a4, wd),
+      death: (P, x, y) => this.killMonster(P, false, undefined, [x, y]),
+      melee: (item, ch, first, _pos, cd) => this.melee(ch, item, first, cd),
+      useItem: (ch, item) => this.useItem(ch, item, ui),
+      scroll: item => this.readScroll(k, item, ui),
+      ui: (what, args) => {
+        if (what === 'refused') this.note('attack-refused', { ch: k, why: args.why === 1 ? 'no charges' : args.why === 2 ? 'class' : 'weight' });
+        else if (what === 'flight') this.note('flight', { ch: k, ...args });
+      },
+    });
+    if (g.act === 'bow' || g.act === 'throw') {
+      const m = g.missile;
+      if (m) this.note(g.act === 'bow' ? 'shot' : 'throw', { ch: k, item: g.act === 'bow' ? undefined : g.item, range: m.range, steps: m.steps, blocked: m.blocked, x: m.x, y: m.y, stuck: m.stuck ? m.hit : undefined, hit: (m.ret & 0x100) !== 0, dmg: m.dmg, P: m.hit || undefined });
+      else this.note('attack-none', { ch: k, act: g.act, why: 'no arrows' });
+    } else if (g.act === 'wall') this.note('attack-wall', { ch: k, kind: g.kind });
+  }
+  /** the melee +0x1451E(item, ch, first, position, cooldown) (harness: rules.ts weaponInfo / meleeAttack): sfx 9 first (also into the air), the target pick, the roll, event 0x15 on a hit (the click's tail follows) */
+  private melee(k: number, item: number, hand: number, cd: number) {
+    const a = this.a, c = CH(k);
     // +0x1453C: the melee routine's first act is the swing sound; before the target search, so a miss into the air sounds too
     this.sfx(9, 0x1453c);
     const [dx, dy] = DIRS[a.w(0x1744)];
     const fx = a.w(0x1742) + dx, fy = a.w(0x1740) + dy;
-    if ((getL(a, CELL(a.w(0x1742), a.w(0x1740))) & (0x1000 << a.w(0x1744))) !== 0) return;   // a wall in front
     const P = pickTargetsMem(a, fx, fy)[0];
     if (!P) return;
-    const item = a.w(c + 0x16 + HAND_WORD[hand] - 0x16);
     const gfx = item ? a.w(OBJ(item)) : 0, extra = item ? a.w(OBJ(item) + 0xc) : 0;
-    const info = weaponInfo({ cls: a.w(c), level: a.b(c + 0x5e), gfx, extra, monType: a.b(OBJ(P) + 1), activeItem36Gfx: 0 }, this.cfg.weaponBase);
+    const it36 = a.w(CH(a.w(0x1a24)) + 0x36);   // the 0x80B1 rule of +0xBDE8 reads the active character's (A4+0x1A24) item word +0x36 (+0xBFD4, harness through the missile vectors)
+    const info = weaponInfo({ cls: a.w(c), level: a.b(c + 0x5e), gfx, extra, monType: a.b(OBJ(P) + 1), activeItem36Gfx: it36 ? a.w(OBJ(it36)) : 0 }, this.cfg.weaponBase);
     if (!info) return;
     const r = meleeAttack({ level: a.b(c + 0x5e), str: a.b(c + 0x64), b6c: a.b(c + 0x6c), monHit: a.b(OBJ(P) + 2), monHp: a.sw(OBJ(P) + 8), info, item: item ? 1 : 0 }, this.t, this.rng);
     a.setW(OBJ(P) + 8, r.monHp);
-    const cd = swingCooldown(a, this.t.speedT3, k, item);
-    swingTail(a, this.t.statBonusT1, k, hand, cd, this.tick, true, (type, due, a1, a2, a3, a4) => scheduleEvent(a, type, due, a1, a2, a3, a4, 0));
     if (r.hit) { a.setW(c + 0x58 + 2 * hand, 1); scheduleEvent(a, 0x15, (this.tick + hitReadyDelay(a.w(0x1e2e) !== 0, cd)) >>> 0, k, 0, hand, 0, 0); }
     if (a.w(OBJ(P)) === 0x80c5 && a.sw(OBJ(P) + 8) < 50) { if (a.w(0x1a1e) === 0) a.setW(0x1a1e, 1); a.setW(OBJ(P) + 8, 49); }
     this.note('swing', { ch: k, hit: r.hit, dmg: r.damage, P, monHp: a.sw(OBJ(P) + 8) });
     if (a.sw(OBJ(P) + 8) < 1) this.killMonster(P);
+  }
+
+  /**
+   * The scroll reader +0x10BCE (rules-missile.ts scrollRead, harness) with the routine of the picked line run on the image: DISPEL MAGIC / REMOVE GLYPH (dispel), RAISE DEAD, HEALING II,
+   * DETECT, CURE POISON, the line-19 ray, REMOVE TRAP, STONE TO FLESH, the possession ward, TELEPORT (each the harnessed port, with the routine's own sound at its site). Returns the reader's result.
+   */
+  readScroll(k: number, item: number, ui: { line?: number; pick?: number; map?: number } = {}): number {
+    const a = this.a, pick = ui.pick ?? 0xffff, sh = { sfx: (id: number, site: number) => this.sfx(id, site), sched: (type: number, due: number, a1: number, a2: number, a3: number, a4: number, wd: number) => scheduleEvent(a, type, due, a1, a2, a3, a4, wd) };
+    a.setW(0x1a14, k);
+    const tgt = () => a.w(0x1e74 + 2 * pick);
+    const r = scrollRead(a, item, ui.line ?? 4, (_line, off, arg) => {
+      switch (off) {
+        case 0x4c46: this.sfx(0, 0x4cfc); return dispel(a, arg, 2);
+        case 0x4e0a: { const v = dispel(a, arg, 3); this.sfx(0, 0x4ed8); return v; }
+        case 0x5cfa: { const v = raiseDead(a, this.t.statBonusT1, pick); if (v === 2) this.sfx(7, 0x604e); return v; }
+        case 0x5070: { if ((pick & 0xffff) >= 4) return -2; const ch = tgt(), c = this.spChars()[ch]; healTarget(c as unknown as SpChar, 2, this.rng); a.setW(CH(ch) + 0x4e, c.hp); this.sfx(7, 0x50c2); return 2; }
+        case 0x52d6: { if ((pick & 0xffff) >= 4) return -2; a.setB(CH(tgt()) + 0x9a, 0); this.sfx(7, 0x5326); return 2; }
+        case 0x641e: return detectRoutine(a, arg, sh);
+        case 0x6d9a: return this.doRay(SCROLL_RAY, 'scroll-ray');
+        case 0x60be: { const v = removeTrap(a); this.sfx(0, 0x6170); return v; }
+        case 0x62d0: { const v = stoneToFlesh(a, this.t.statBonusT1, sh); if (v.revived !== null) this.note('stone-to-flesh', { ch: v.revived }); return v.ret; }
+        case 0x61b0: return possessionWard(a, pick, sh);
+        case 0x6af0: return teleport(a, ui.map ?? 0);
+        default: return 0;
+      }
+    }, off => this.say(off));
+    this.note('scroll', { ch: k, item, lines: r.lines, line: r.line, result: r.result, ret: r.ret, cleared: r.cleared, antimagic: r.antimagic || undefined });
+    return r.ret;
   }
 
   // ------------------------------------------------------------------ monsters
@@ -390,10 +438,11 @@ export class BcSim extends ObjectWorld {
     for (const [ch, dmg, kind, flag] of out.dmg) this.damage(ch, dmg, kind, flag);
     if (out.corpseFor !== null) this.note('possessed', { P, ch: out.corpseFor });
     if (out.statue) {
-      const id = allocObj(a); const o = OBJ(id);
-      a.setW(o, 1); a.setB(o + 5, 0x2f); a.setW(o + 0xc, out.statue.char); a.setW(o + 0x12, 0); a.setW(o + 0xa, 0);
-      this.mw.setCell(out.statue.x, out.statue.y, this.mw.cell(out.statue.x, out.statue.y));
-      addToSquare(this.mw, id, out.statue.x, out.statue.y); this.note('stoned', { P, ch: out.statue.char });
+      // +0x9B94..+0x9BE0 (code): the routine does not create a statue, it looks up the type-0x2F statue already standing on the character's square (S_2 +0x24C table) and writes the
+      // character into its word +0xE and 0 into its state word +0xA (no statue there: the writes land on object 0, as in the game); STONE TO FLESH (+0x62D0) reads the same two words
+      const id = lookupType(a, out.statue.x, out.statue.y, 0x2f);
+      a.setW(OBJ(id) + 0xe, out.statue.char); a.setW(OBJ(id) + 0xa, 0);
+      this.note('stoned', { P, ch: out.statue.char, statue: id || undefined });
     }
     a.setW(OBJ(P), out.gfx); a.setW(OBJ(P) + 8, out.hp); a.setW(OBJ(S) + 8, out.maxHp);
   }
@@ -632,7 +681,7 @@ export class BcSim extends ObjectWorld {
   command(c: Cmd) {
     const a = this.a;
     switch (c.kind) {
-      case 'attack': this.swing(c.char, c.hand ?? 0); break;
+      case 'attack': this.swing(c.char, c.hand ?? 0, { line: c.line, pick: c.pick, map: c.map }); break;
       case 'move': this.move(MOVE_REL[c.dir]); break;
       case 'turn': a.setW(0x1744, (a.w(0x1744) + 4 + c.by) & 3); for (let k = 0; k < 4; k++) adjustVitals(a, this.t.statBonusT1, k, 0xffff, 0xffff, 0xffff); break;
       case 'openDoor': { a.setW(0x1a24, c.char ?? a.w(0x1a24)); const [dx, dy] = DIRS[a.w(0x1744)]; const e0 = this.doorState(a.w(0x1742) + dx, a.w(0x1740) + dy); const dx2 = a.w(0x1742) + dx, dy2 = a.w(0x1740) + dy; const at0 = this.log.length; this.effect(() => { const e1 = this.doorState(dx2, dy2); return e0 === 0 && e1 === 1 ? 'door open' : e0 === 1 && e1 === 0 ? 'door close' : e0 === 2 ? 'door locked' : 'door-click'; }, () => doorClick(a, this.rng, this.t.statBonusT1, this.execHooks()), { was: e0 }); if (e0 === 2 && this.doorState(dx2, dy2) === 2) this.say(0x1d716); this.doorSounds(e0, this.doorState(dx2, dy2), at0); break; }

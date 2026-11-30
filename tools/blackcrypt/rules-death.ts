@@ -34,7 +34,8 @@ export interface DeathResult { dead: boolean; held?: string; xp: number[]; level
  *     activation scan `+0xB614` runs (the caller); then every living character gets xp += rand16(secondary maxHp) + rand16(primary byte +2) + secondary word +6 (two draws per
  *     character, slot order), followed by the level-up check (the caller).
  */
-export function monsterDeath(a: A4Mem, rng: BcRng, P: number, x: number, y: number, onLevel?: (k: number) => void, skipXp = false): DeathResult {
+/** `onScan` runs the activation scan where the routine calls it (+0x8190: after the event purge, before the XP draws); without it the caller runs it after (res.scan) */
+export function monsterDeath(a: A4Mem, rng: BcRng, P: number, x: number, y: number, onLevel?: (k: number) => void, skipXp = false, onScan?: () => void): DeathResult {
   const res: DeathResult = { dead: false, xp: [], levelUps: [], scan: false };
   const S = a.w(OBJ(P) + 0x10), w0 = a.w(OBJ(P));
   if (w0 === 0x80c5 && a.sw(OBJ(P) + 8) < 0x32) { if (a.w(0x1a1e) === 0) a.setW(0x1a1e, 1); a.setW(OBJ(P) + 8, 0x31); }
@@ -48,6 +49,7 @@ export function monsterDeath(a: A4Mem, rng: BcRng, P: number, x: number, y: numb
   freeObj(a, S); freeObj(a, P);
   cancelEventsFor(a, P);
   res.scan = true; res.dead = true;
+  onScan?.();
   const sw = S, pw = P;
   void sw; void pw;
   for (let k = 0; k < 4; k++) {

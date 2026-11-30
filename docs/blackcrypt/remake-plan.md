@@ -20,7 +20,7 @@ All rules are the harness-verified ports (`../bc-sim.ts` over `rules*.ts`, see `
 
 Flow: `BcEngine.detect(files)` -> `load(files, 'amiga')` (maps, starting kit; the rules tables are bound with `BcEngine.withRules(rules)` from the committed `rules_oracle/vectors.json`) -> `newGame(world, seed)` -> `step(state, cmds)` once per 160 ms, returning that tick's events -> `view(state)`.
 Determinism: the seed maps to the game's 6-byte RNG (`seedToRng`); the same seed and command stream give the same events and bytes. State is one mutable A4 image, so `step` mutates in place (the draft contract's value semantics were dropped); `save`/`restore` is the snapshot (JSON bytes: A4 image, RNG, spell book, flags).
-Commands are the sim's `Cmd` (`move`, `turn`, `attack`, `openDoor`, `cast`, `memorise`, `pickup`, `drop`, `equip`, `use`, `useKey`, `cursor`, `trigger`, `rest`, `wait`).
+Commands are the sim's `Cmd` (`move`, `turn`, `attack` (with `line` / `pick` / `map` for a scroll), `openDoor`, `cast`, `memorise`, `pickup`, `drop`, `equip`, `use`, `useKey`, `cursor`, `trigger`, `rest`, `wait`).
 
 ## Covered (all through the verified ports)
 
@@ -121,5 +121,8 @@ The game's own sound player is harness-verified (`rules-sound.ts`, game-rules 20
 - No music in the dungeon (game-rules 20.1, code).
 - Call sites graded (game-rules 20.6): the spell handlers (`spellSfx`, harness), item use (`itemSfx`, harness), the Estoroth items (harness), the weapon-box click gate (`rules-attack.ts`, harness: the sim's attack now takes the game's hand and reads the command's hand as the mouse button; kind 0 and the back row do nothing), monster disease / poison (bits 14 / 15) through the harnessed `monsterSpecial`, the tablet box (code), the key gate's busy beep (`UiOut.sfx`, played at once by the view).
 - **Browser check 2** (same save): Space / 1 / 2 on the front row facing a monster: sfx 9 from the melee (`+0x1453C`); 3 / 4 (back row, front alive): silent, no blow; facing a wall (east, then south): sfx 9 at the click (`+0x13E84`) and no blow. No page errors. Item use, spells and the boss items are covered by the sim tests (`bc-sim-sound.test.ts`), not driven in the browser.
-- Open (`bc-remake-sound`): the typed-answer plate's sfx 10, the throw's drop (sfx 11), the scroll menu's two routines: the routines around them are not in the sim; the busy word A4+0x1A1A has no writer in the sim.
+- Open (`bc-remake-sound`): the typed-answer plate's sfx 10 (the dialog is not in the sim); the busy word A4+0x1A1A has no writer in the sim. Done 2026-11-30 (game-rules 21): the flight's sfx 11 and the scroll routines' sounds come from the ported click.
+
+## Weapon box: bow, throw, zap, scroll (2026-11-30)
+The weapon-box click is ported whole (`rules-missile.ts`, harness, game-rules 21) and `bc-sim`'s `attack` runs it: a bow shoots the arrow in +0x1C (the quiver at +0x3E refills the hand), a throwing item leaves +0x1A (the belt at +0x40 refills it), both resolved at the click by the ray march (no projectile object): an arrow that hits sticks in the monster (dropped with its loot), anything else lands at the end of its flight, and can be picked up again; a wand / zap item runs the item use; a scroll opens the reader (the command's `line`: 0..2 a line, 4 leave; `pick` / `map` for the line's picker). Every path ends in the click's cooldown (event 0x14), also a blow into a wall (a behaviour change: the sim used to give that one for free). The flight animation (throwing-item / floor-item sprites, `+0x21A78` / `+0x219B6`) and the hit number are not drawn yet; the scroll menu has no remake screen (`bc-remake-scroll-menu`): from the panel a scroll click leaves the menu.
 

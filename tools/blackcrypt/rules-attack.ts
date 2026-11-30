@@ -15,6 +15,7 @@
  *       (formation[1] for 2, formation[0] for 3) is dead (HP <= 0). Then, a wall on the party square in the facing direction and a kind other than 3 / 5:
  *       no action, kinds 0..2 play the swing sound sfx 9 (`+0x13E84`); else the kind's path: 1 / 2 melee `+0x1451E` (which plays sfx 9 first), 3 the item use `+0x12FEA`,
  *       4 the bow (only with arrows, type 0x25, in the item word +0x1C and the busy byte 0) and 6 the throw (both `+0x12E20` first), 5 the scroll menu (`+0x20674`, `+0x10BCE`).
+ * The paths themselves and the click's tail (which also runs after a blow into a wall) are rules-missile.ts weaponBoxClick (harness, game-rules 21); bc-sim uses that.
  */
 import type { A4Mem } from './rules-spell';
 import { OBJ, CELL } from './rules-spell9';

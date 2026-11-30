@@ -326,7 +326,8 @@ export const BcEngine = {
       { area: 'new-game starting kit: objects 1..20 at bcdfp+0x585E, chest / legs / container / weapon placement, weight', grade: 'code', note: 'bcdfp +0x816 read, game-rules 18.4; the other hand starts empty' },
       { area: 'sound player: PlaySfx, positional volume, monster sample tables, the vblank Paula driver', grade: 'harness', note: 'rules-sound.ts, 1,600 vectors with every custom-chip write (game-rules 20); monster step / attack calls harness through the move vectors' },
       { area: 'sound call sites (doors, switches, executor, bumps, damage, deaths, keys, pits, tablet box)', grade: 'code', note: 'game-rules 20.4' },
-      { area: 'sound call sites: spell handlers, item use, Estoroth items, the weapon-box click (melee / wall swing)', grade: 'harness', note: 'game-rules 20.6: CastSpell, +0x12FEA and +0x13768 with PlaySfx hooked (3,480 vectors); typed-answer plate, throw, scroll menu open (not in the sim)' },
+      { area: 'sound call sites: spell handlers, item use, Estoroth items, the weapon-box click (melee / wall swing)', grade: 'harness', note: 'game-rules 20.6: CastSpell, +0x12FEA and +0x13768 with PlaySfx hooked (3,480 vectors); typed-answer plate open (not in the sim); flight sfx 11 and the scroll routines: game-rules 21' },
+      { area: 'weapon box: bow, throw (no projectile object: resolved at the click), zap, scroll reader, the click\'s cooldown tail (also at a wall)', grade: 'harness', note: 'rules-missile.ts, 5,400 vectors (game-rules 21); the flight animation, the hit number and the scroll-menu screen are not drawn (a panel scroll click leaves the menu)' },
       { area: 'character creation', grade: 'code', note: 'names, stats (min..20, pool 25), portraits; templates game-rules 1.3; whether the screen demands a spent pool is hyp; no creation UI' },
     ];
   },
@@ -336,6 +337,8 @@ export function describeEvent(e: BcEvent): string {
   const n = (k: string) => String(e[k] ?? '');
   switch (e.what) {
     case 'swing': return `${CLASS_NAMES[e.ch as number] ?? 'char'} swings: ${e.hit ? `hits for ${n('dmg')}` : 'misses'}`;
+    case 'shot': case 'throw': return `${CLASS_NAMES[e.ch as number] ?? 'char'} ${e.what === 'shot' ? 'shoots' : 'throws'}: ${e.hit ? `hits monster #${n('P')} for ${n('dmg')}` : e.stuck ? 'the arrow sticks' : `lands at (${n('x')}, ${n('y')})`}`;
+    case 'scroll': return `${CLASS_NAMES[e.ch as number] ?? 'char'} reads a scroll: ${e.line === null || e.line === undefined ? 'nothing chosen' : `line ${n('line')}${e.cleared ? ' (used)' : ''}`}`;
     case 'monster-hit': return `monster #${n('P')} hits ${CLASS_NAMES[e.ch as number]} for ${n('dmg')}`;
     case 'monster-dead': return `monster #${n('P')} dies`;
     case 'blocked': return `blocked (${n('why')})`;
