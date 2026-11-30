@@ -222,6 +222,36 @@ def scroll_menu(s1, s2_path, descs):
     }
 
 
+def one_fill(s1, p):
+    x, y, w, h, c = struct.unpack_from('>5h', s1, p)
+    return {'x': x, 'y': y, 'w': w, 'h': h, 'colour': c}
+
+
+def picker_panel(s1, s2_path):
+    """The character picker's screen (+0x10852 draw part; the panel +0x2364C), read at the instructions."""
+    s2 = s2_path.read_bytes()
+    op(s1, 0x108A0, 0x41EC); box = 0x7FFE + struct.unpack_from('>h', s1, 0x108A2)[0]          # LEA d16(A4),A0 -> +0x214E2: one fill record in S_2
+    x, y, w, h, c = struct.unpack_from('>5h', s2, box)
+    # +0x236BA(MOVEQ #$B,D0 at +0x2367E): the blank strip (entry 5 +0x62C4, MOVEQ #$16 + 1 rows) at that row, then the stone panel's rows 0x444 / 14 on (MOVEQ #$3E + 1 rows) below it
+    strip_rows = moveq(s1, 0x236CA, 1) + 1
+    op(s1, 0x23702, 0x343C); stone_from = struct.unpack_from('>H', s1, 0x23704)[0] // 14
+    return {
+        'clear': clear_rect(s1, 0x24AE2, 0x24B12, 0x24B1A),
+        'fills': [one_fill(s1, lea_pc(s1, 0x23658)), one_fill(s1, lea_pc(s1, 0x23660))],
+        'plate': {'frame': f'd{lea_pc(s1, 0x23668):05X}', 'x': imm_w(s1, 0x2366C, 0x303C), 'y': moveq(s1, 0x23670, 1)},
+        'own': f'd{lea_pc(s1, 0x23676):05X}',
+        'stone': {'row': moveq(s1, 0x2367E, 0), 'stripRows': strip_rows, 'stoneFrom': stone_from, 'stoneRows': moveq(s1, 0x23706, 1) + 1},
+        'box': {'x': x, 'y': y, 'w': w, 'h': h, 'colour': c},
+        # per position (the mode-4 list records 0..3): fill (x - 1, y - 1, 0x21, 0x1A, 0x16) (+0x108D8), the face +0x2482A at (x, y), or an item word: colour-0 fill (+0x10950) and the icon +0x3EBE at
+        # (x + ADDQ 3, y); a state without bit 1: the stipple +0x23E9C at (x, y) and (x + ADDQ 6, y)
+        'slot': {'w': imm_w(s1, 0x108E0, 0x3F3C), 'h': imm_w(s1, 0x108DC, 0x3F3C), 'colour': imm_w(s1, 0x108D8, 0x3F3C), 'iconDx': (op(s1, 0x10974, 0x5040, 0xF1FF) >> 9) & 7 or 8,
+                 'ghostDx': (op(s1, 0x109B4, 0x5040, 0xF1FF) >> 9) & 7 or 8},
+        # the prompt (A4+0x1A00: three strings): first row MOVEQ #$10 / #$D / #9 (+0x109CA..), step ADDQ 7 (+0x10A50), shadows colour MOVEQ #$15 at (x + 1, y - 1) / (x + 2, y - 1), ink MOVEQ #$18
+        'prompt': {'y': [moveq(s1, 0x109CA, 3), moveq(s1, 0x109D0, 3), moveq(s1, 0x109D8, 3)], 'step': (op(s1, 0x10A50, 0x5043, 0xF1FF) >> 9) & 7 or 8,
+                   'shadow': moveq(s1, 0x10A00, 3), 'ink': moveq(s1, 0x10A3C, 3)},
+    }
+
+
 def main():
     amiga = bclib.data_dir('blackcrypt', 'amiga')
     s1_path = bclib.cache_dir('blackcrypt') / 'bcdft_decompressed.bin'
@@ -314,6 +344,7 @@ def main():
     # the scroll menu (the reader +0x10BCE, screen mode 10): parchment row, top roller, the bottom roller descriptor, the unroll steps, the text placement
     scroll = scroll_menu(s1, s2_path, descs)
     sprites.append(('scroll_piece', bclib.to_rgba(bclib.decode_planar(res[scroll['pieceSrc']:scroll['pieceSrc'] + 6 * 14], 112, 1, 6), ehb)))
+    sprites.append(('stone_strip', bclib.to_rgba(bclib.decode_planar(res[0x62C4:0x62C4 + 6 * 14 * 23], 112, 23, 6), ehb)))
     top_src = scroll.pop('topSrc')
     sprites.append(('scroll_top', bclib.to_rgba(bclib.decode_planar(res[top_src:top_src + 6 * 14 * scroll['top']['h']], 112, scroll['top']['h'], 6), ehb)))
 
@@ -363,6 +394,7 @@ def main():
         },
         'faces': [f'd{0x2484A + 28 * i:05X}' for i in range(8)],
         'scroll': scroll,
+        'picker': picker_panel(s1, s2_path),
     }
     bclib.write_json(bclib.asset_dir('data') / 'adventure-ui.json', layout, pretty=True)
     print(f'  sprites/adventure-ui: {len(packed)} frames ({sheet.shape[1]}x{sheet.shape[0]}); data/adventure-ui.json: {len(strip)} strip pieces')

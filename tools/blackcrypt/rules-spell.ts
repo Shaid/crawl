@@ -60,10 +60,14 @@ function shieldAll(w: SpWorld, base: number, min: number, lvl: number): void {
  * target-pick +0x908AA is the only input). Returns whether the memorised charge was spent (+0x4876) or the
  * cast was cancelled (+0x4960). Ray spells: see castRay. Cancel-old-buff paths (+0x49B4 found an event) are CODE only.
  */
+/** the castSimple spells whose routine opens the character picker +0x10852 (HEALING, RESTORE, CURE POISON, CURE DISEASE, the AC buffs, STRENGTH) */
+export const PICKER_SPELLS = new Set([3, 53, 9, 7, 5, 54, 6, 15, 27, 20]);
 export function castSimple(w: SpWorld, spell: number, pick: number, t: RuleTables, rng: BcRng): CastResult {
   const caster = w.chars[w.active];
   const { d4 } = casterValues(caster, t);
   const res: CastResult = { spent: true, failed: false, picks: [] };
+  // the character picker's cancel (pick >= 4): the routine returns -2 before any effect, CastSpell calls +0x4960 (a redraw) and keeps the charge (HARNESS: vectors_picker `cancel`)
+  if (PICKER_SPELLS.has(spell) && (pick & 0xffff) >= 4) return { spent: false, failed: true, picks: [] };
   const tgt = () => { res.picks.push(pick); return w.formation[pick]; };
   switch (spell) {
     case 1: case 32: w.light = (w.light + 120) & 0xffff; break;

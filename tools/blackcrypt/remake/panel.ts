@@ -44,9 +44,9 @@ export function gradientWord(ui: Pick<AdvUiData, 'gradient'>, idx: number, y: nu
 }
 export interface Placed { frame: string; x: number; y: number }
 
-export type Atlas = 'ui' | 'portraits' | 'items' | 'armour';
+export type Atlas = 'ui' | 'portraits' | 'items' | 'armour' | 'automap';
 export type DrawOp =
-  | { k: 'sprite'; atlas: Atlas; frame: string; x: number; y: number; /** draw only this sub-rectangle of the frame (frame-relative) */ src?: { x: number; y: number; w: number; h: number } }
+  | { k: 'sprite'; atlas: Atlas; frame: string; x: number; y: number; /** draw only this sub-rectangle of the frame (frame-relative) */ src?: { x: number; y: number; w: number; h: number }; /** scaled to this size (the overview's hires tiles) */ dw?: number; dh?: number }
   | { k: 'text'; text: string; x: number; y: number; colour: number }
   | { k: 'fill'; x: number; y: number; w: number; h: number; colour: number | [number, number, number] };
 

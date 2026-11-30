@@ -136,6 +136,8 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
     inputRegions: readRegionLists(s2),
     // the in-dungeon sound player's tables (rules-sound.ts, game-rules 20): effect / monster sample entries (offset, words, Paula period), the monster key table, the S_2 distance table. Numbers only; the PCM stays in the user's bcdfa / bcdfb-n
     sound: extractSoundTables(s1, s2),
+    // pass 15: the character picker's prompt (game-rules 21.8): S_1 offsets only, the text stays in the user's files
+    picker: extractPickerText(s1, s2),
   };
 }
 
@@ -168,3 +170,32 @@ export function extractMessageText(s1: Uint8Array): { strings: Record<string, st
   const ink = Array.from({ length: 24 }, (_, k) => Array.from({ length: 8 }, (_, r) => (s1[0x1e738 + 16 * k + 2 * r] << 8) | s1[0x1e739 + 16 * k + 2 * r]));
   return { strings, ink };
 }
+
+/** the picker routines (rules-picker.ts) whose verb is fixed in their own body, and the two that copy their caller's (HEALING +0x5070, the AC buff +0x54E2) */
+const PICK_FIXED = [0x51de, 0x52d6, 0x540e, 0x5710, 0x61b0, 0x5cfa], PICK_ARG = [0x5070, 0x54e2];
+/** the last `PEA abs.l` (0x4879) before the first call of one of `targets` (JSR abs.l 0x4EB9 or JSR d16(PC) 0x4EBA) in [from, from + len), stopping at the handler's BRA.W / RTS: [target, S_1 offset] */
+function peaBeforeCall(s1: Uint8Array, from: number, len: number, targets: number[], stop = true): [number, number] | null {
+  let last = -1;
+  for (let p = from; p < from + len && p + 6 <= s1.length; p += 2) {
+    const op = u16(s1, p);
+    if (stop && (op === 0x6000 || op === 0x4e75)) return null;   // BRA.W / RTS: the handler ends without calling one
+    if (op === 0x4879) { last = u32(s1, p + 2) - 0x80058; continue; }
+    const t = op === 0x4eb9 ? u32(s1, p + 2) - 0x80058 : op === 0x4eba ? p + 2 + ((u16(s1, p + 2) << 16) >> 16) : -1;
+    if (t >= 0 && targets.includes(t)) return [t, last];
+  }
+  return null;
+}
+/**
+ * The picker's prompt: the buffer at *(A4-0x7170) (two fixed lines, then the verb at +0x20, copied by the routine from its own PEA or its caller's), as S_1 offsets.
+ * `routine` = each fixed-verb routine's own PEA before its JSR +0x908AA; `spell` = each CastSpell handler's PEA before its call of HEALING / the AC buff (handlers: words at
+ * +0x7822 from +0x78AC); `line` = the same for the scroll's line handlers (words at +0x1101C from +0x11068); `effect` = the item effects' text argument (rules-item ITEM_EFFECTS).
+ */
+export function extractPickerText(s1: Uint8Array, s2: Uint8Array) {
+  const prompt = u32(s2, 0x7ffe - 0x7170) - 0x80058;
+  const routine: Record<number, number> = {}, spell: Record<number, number> = {}, line: Record<number, number> = {};
+  for (const r of PICK_FIXED) { const f = peaBeforeCall(s1, r, 0x400, [0x10852], false); if (f && f[1] >= 0) routine[r] = f[1]; }
+  for (let sp = 0; sp < 60; sp++) { const h = 0x78ac + ((u16(s1, 0x7822 + 2 * sp) << 16) >> 16); const f = peaBeforeCall(s1, h, 0x30, PICK_ARG); if (f && f[1] >= 0) spell[sp] = f[1]; }
+  for (let l = 0; l < 31; l++) { const h = 0x11068 + ((u16(s1, 0x1101c + 2 * l) << 16) >> 16); const f = peaBeforeCall(s1, h, 0x30, PICK_ARG); if (f && f[1] >= 0) line[l] = f[1]; }
+  return { prompt, verbAt: 0x20, routine, spell, line, effect: { 0x84: (9 << 16 | 0xd403) - 0x80058, 0x86: (9 << 16 | 0xd403) - 0x80058 } as Record<number, number> };
+}
+

@@ -114,6 +114,6 @@ describe.skipIf(!lists)('ui.ts: caster tab, spell-book row, spell line', () => {
     expect(u.pointer(rx, ry, 'left', BcEngine.view(g), []).cmds).toEqual([{ kind: 'memorise', char: 1, row: 1 }]);
     u.st.mode = 1; u.st.cur = 0; u.st.sel = 2;
     const [lx, ly] = centre(lists!, 'mode1', 0x50);
-    expect(u.pointer(lx, ly, 'left', BcEngine.view(g), []).cmds).toEqual([{ kind: 'cast', char: 2, slot: 0 }]);
+    expect(u.pointer(lx, ly, 'left', BcEngine.view(g), []).cmds).toEqual([{ kind: 'cast', char: 2, slot: 0, ask: true }]);
   });
 });

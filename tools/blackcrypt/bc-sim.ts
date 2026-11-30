@@ -16,6 +16,7 @@ import { levelUp, meleeAttack, weaponInfo, type RuleTables, type WeaponBase } fr
 import {
   castRay, castSpell, castFacing, castRefresh, healTarget, memoriseClick, rechargeTick, pickSquareTargets, A4Mem, RAY_SPELLS,
   monsterPossessStone, type RayDeath, type RayWorld, type RayObj, type SpellBook, type SpChar, type SpFull,
+  PICKER_SPELLS,
 } from './rules-spell';
 import { awardXp, hpAtLeastMorale, monsterSpecial, runBehaviour, vitalsTick, VM_CALLS, type AiScripts, type VmMonster, type VmCall } from './rules-monster';
 import { MoveWorld, activationScan as _unusedMoveScan, pursue, approach, wander, monsterAct as moveAct, pathfind, addToSquare, type ActEnv, type MoveCall } from './rules-move';
@@ -27,6 +28,7 @@ import { popDue, type DueEvent } from './rules-pop';
 import { monsterDeath, damageCharacter, enterParty, cancelEventsFor, triggerActions } from './rules-death';
 import { executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHooks } from './rules-action';
 import { useItem, lightEffect, type ItemCallee } from './rules-item';
+import { pickerSetup, pickerOpen, pickerClose, mapClose } from './rules-picker';
 import { weaponBoxClick, clickPreview, scrollReturn, scrollLines, scrollRead, detectRoutine, stoneToFlesh, possessionWard, SCROLL_RAY } from './rules-missile';
 import { equipEffect } from './rules-equip';
 import { reorder } from './rules-reorder';
@@ -80,9 +82,11 @@ export interface CharSpec {
 }
 export type Cmd =
   /** the weapon-box click: `hand` = the mouse button (0 left, 1 right); `line` = the scroll menu's choice (0..2, 4 = leave), `pick` = a character picker's answer (position), `map` = TELEPORT's map pick */
-  | { kind: 'attack'; char: number; hand?: number; line?: number; pick?: number; map?: number; /** the remake's screen: a click that reaches the scroll reader opens it (`reader`) instead of reading at once; `scrollPick` answers it */ menu?: boolean }
+  | { kind: 'attack'; char: number; hand?: number; line?: number; pick?: number; map?: number; ask?: boolean; /** the remake's screen: a click that reaches the scroll reader opens it (`reader`) instead of reading at once; `scrollPick` answers it */ menu?: boolean }
   /** the open scroll menu's answer (the reader's own loop +0x10E7A: 0..2 = a line, 4 = leave): runs the reader and the rest of the click; read even while the party is held (the loop does not test the hold) */
-  | { kind: 'scrollPick'; line: number; pick?: number; map?: number }
+  | { kind: 'scrollPick'; line: number; pick?: number; map?: number; ask?: boolean }
+  /** the character picker's / map pick's answer (rules-picker.ts): runs the held command with `pick` (0..3 a position, 4 cancel) or `map` ((x << 8) | y, 0 cancel) */
+  | { kind: 'pickAnswer'; pick?: number; map?: number }
   /** a step relative to the facing: MoveParty +0x16CC4(rel) steps in direction (facing + rel) & 3 (0 forward, 1 right, 2 back, 3 left): the move keys strafe, they do not turn (game-rules 17.6) */
   | { kind: 'move'; dir: 'forward' | 'right' | 'back' | 'left' }
   | { kind: 'turn'; by: 1 | -1 }
@@ -92,15 +96,16 @@ export type Cmd =
   | { kind: 'pull'; char?: number }
   | { kind: 'useKey'; char?: number }
   | { kind: 'cursor'; char: number; item: number }
-  | { kind: 'use'; char: number; item: number; pick?: number }
-  | { kind: 'cast'; char: number; slot: number; pick?: number; map?: number }
+  | { kind: 'use'; char: number; item: number; pick?: number; ask?: boolean }
+  /** `ask`: a command whose routine asks for a target (the character picker +0x10852, the map pick +0x3B94) and carries no answer opens the picker (`picker`) instead and runs on `pickAnswer` */
+  | { kind: 'cast'; char: number; slot: number; pick?: number; map?: number; ask?: boolean }
   | { kind: 'memorise'; char: number; row: number }
   /** the four floor boxes of the viewport (+0x11ADA, q 0..3): pick up into / drop from the cursor (rules-floor.ts, harness); `char` becomes the active character first */
   | { kind: 'floor'; q: number; char?: number }
   /** the spell-book screen's page turning / character clicks (+0xF548 ids 0x0A 0x14 0x1F-0x23 0x28 0x29 0x47-0x49; rules-book.ts, harness): `sel` = the book's character (A4+0x1A14) before the click, `x` = the pointer x */
   | { kind: 'book'; id: number; sel: number; ready: boolean; x?: number }
   /** the inventory screen's region handler (+0xF0D6, screen mode 2): `id` = region id, `cur` = the character whose inventory is open (A4+0x1A16); rules-inventory.ts, harness */
-  | { kind: 'inv'; id: number; cur: number; char?: number }
+  | { kind: 'inv'; id: number; cur: number; char?: number; pick?: number; ask?: boolean }
   /** a hand box of the adventure screen (+0xE56A with page 0, slot 2 / 3 = region ids 0x14.. in mode 1): swap with the cursor item */
   | { kind: 'hand'; char: number; hand: 2 | 3; active?: number }
   /** the alcove box (+0x11BE6): take from / put into the alcove in front */
@@ -133,6 +138,10 @@ export interface BcMessage { tick: number; off: number; colour: number; ch?: num
 /** the open plaque dialog (modal A4+0x1A26 = 1): text index, line count and the S_1 offset of its first line */
 export interface BcPlaque { index: number; count: number; off: number }
 /** the scroll menu that is up (the reader +0x10BCE inside its own event loop, screen mode A4+0x174A = 10): the click's state when it reached the reader */
+/** the picker that is up: the held command and what the routine asked (rules-picker.ts) */
+export interface BcPicker { kind: 'char' | 'map'; routine: number; spell?: number; line?: number; effect?: number; cmd: Cmd; opened: number }
+/** thrown inside a command run with `ask` when a routine reaches the picker without an answer */
+class AskPick { readonly info: Omit<BcPicker, 'cmd' | 'opened'> & { setup: 'party' | 'raise' | 'none' }; constructor(info: AskPick['info']) { this.info = info; } }
 export interface BcReader { ch: number; pos: number; first: number; item: number; cd: number; lines: number[]; level: number; opened: number }
 
 export class BcSim extends ObjectWorld {
@@ -146,6 +155,10 @@ export class BcSim extends ObjectWorld {
   plaque: BcPlaque | null = null;
   /** the scroll menu that is up, null = none (the remake's two-step click: `attack` with `menu` opens it, `scrollPick` or a forced cancel closes it) */
   reader: BcReader | null = null;
+  /** the character picker / map pick that is up, null = none */
+  picker: BcPicker | null = null;
+  /** the answers of the command being run (`pick` / `map`) and whether it may open the picker (`ask`) */
+  private curUi: { pick?: number; map?: number; ask?: boolean } | null = null;
   /** P ids of every monster ever added, in order */
   monsterIds: number[] = [];
   light = 0;
@@ -404,22 +417,23 @@ export class BcSim extends ObjectWorld {
    * DETECT, CURE POISON, the line-19 ray, REMOVE TRAP, STONE TO FLESH, the possession ward, TELEPORT (each the harnessed port, with the routine's own sound at its site). Returns the reader's result.
    */
   readScroll(k: number, item: number, ui: { line?: number; pick?: number; map?: number } = {}): number {
-    const a = this.a, pick = ui.pick ?? 0xffff, sh = { sfx: (id: number, site: number) => this.sfx(id, site), sched: (type: number, due: number, a1: number, a2: number, a3: number, a4: number, wd: number) => scheduleEvent(a, type, due, a1, a2, a3, a4, wd) };
+    const a = this.a, pick0 = ui.pick ?? 0xffff, sh = { sfx: (id: number, site: number) => this.sfx(id, site), sched: (type: number, due: number, a1: number, a2: number, a3: number, a4: number, wd: number) => scheduleEvent(a, type, due, a1, a2, a3, a4, wd) };
     a.setW(0x1a14, k);
-    const tgt = () => a.w(0x1e74 + 2 * pick);
-    const r = scrollRead(a, item, ui.line ?? 4, (_line, off, arg) => {
+    const tgt = (pick: number) => a.w(0x1e74 + 2 * pick);
+    const ask = (off: number, line: number, setup: 'party' | 'raise') => this.askChar(off, { line }, setup, pick0, ui.pick);
+    const r = scrollRead(a, item, ui.line ?? 4, (line, off, arg) => {
       switch (off) {
         case 0x4c46: this.sfx(0, 0x4cfc); return dispel(a, arg, 2);
         case 0x4e0a: { const v = dispel(a, arg, 3); this.sfx(0, 0x4ed8); return v; }
-        case 0x5cfa: { const v = raiseDead(a, this.t.statBonusT1, pick); if (v === 2) this.sfx(7, 0x604e); return v; }
-        case 0x5070: { if ((pick & 0xffff) >= 4) return -2; const ch = tgt(), c = this.spChars()[ch]; healTarget(c as unknown as SpChar, 2, this.rng); a.setW(CH(ch) + 0x4e, c.hp); this.sfx(7, 0x50c2); return 2; }
-        case 0x52d6: { if ((pick & 0xffff) >= 4) return -2; a.setB(CH(tgt()) + 0x9a, 0); this.sfx(7, 0x5326); return 2; }
+        case 0x5cfa: { const pick = this.raiseCandidates() ? ask(off, line, 'raise') : pick0; const v = raiseDead(a, this.t.statBonusT1, pick); if (v === 2) this.sfx(7, 0x604e); return v; }
+        case 0x5070: { const pick = ask(off, line, 'party'); if ((pick & 0xffff) >= 4) return -2; const ch = tgt(pick), c = this.spChars()[ch]; healTarget(c as unknown as SpChar, 2, this.rng); a.setW(CH(ch) + 0x4e, c.hp); this.sfx(7, 0x50c2); return 2; }
+        case 0x52d6: { const pick = ask(off, line, 'party'); if ((pick & 0xffff) >= 4) return -2; a.setB(CH(tgt(pick)) + 0x9a, 0); this.sfx(7, 0x5326); return 2; }
         case 0x641e: return detectRoutine(a, arg, sh);
         case 0x6d9a: return this.doRay(SCROLL_RAY, 'scroll-ray');
         case 0x60be: { const v = removeTrap(a); this.sfx(0, 0x6170); return v; }
         case 0x62d0: { const v = stoneToFlesh(a, this.t.statBonusT1, sh); if (v.revived !== null) this.note('stone-to-flesh', { ch: v.revived }); return v.ret; }
-        case 0x61b0: return possessionWard(a, pick, sh);
-        case 0x6af0: return teleport(a, ui.map ?? 0);
+        case 0x61b0: return possessionWard(a, ask(off, line, 'party'), sh);
+        case 0x6af0: return teleport(a, a.w(0x1e2a) !== 0 ? this.askMap(off, { line }, ui.map) : ui.map ?? 0);
         default: return 0;
       }
     }, off => this.say(off));
@@ -578,7 +592,11 @@ export class BcSim extends ObjectWorld {
     const NINE = new Set([10, 2, 51, 41, 26, 22, 24, 21, 4, 18, 44]);
     if (NINE.has(spell)) {
       a.setW(0x1a14, k);
-      const r = castSpell9(a, this.rng, this.t, slot, this.tick, ui);
+      // RAISE DEAD opens the picker only when a candidate exists; TELEPORT's map pick only with Wizard Sight (neither on an anti-magic square: castSpell9 stops first)
+      let u = ui;
+      if (!anti && spell === 4 && this.raiseCandidates()) u = { ...ui, pick: this.askChar(0x5cfa, { spell }, 'raise', ui.pick ?? 0xffff, ui.pick) };
+      if (!anti && spell === 18 && a.w(0x1e2a) !== 0) u = { ...ui, map: this.askMap(0x6af0, { spell }, ui.map) };
+      const r = castSpell9(a, this.rng, this.t, slot, this.tick, u);
       for (const e of r.events) scheduleEvent(a, e.type, e.due, e.a1, e.a2, e.a3, 0, 0);
       const spent = r.ret > 0;
       if (spent) this.spendSlot(k, slot);
@@ -594,11 +612,14 @@ export class BcSim extends ObjectWorld {
       antimagic: (getL(a, CELL(a.w(0x1742), a.w(0x1740))) & 0x40000000) !== 0,
     };
     if (RAY_SPELLS[spell] === undefined && !SIMPLE.has(spell)) { this.note('cast-unsupported', { ch: k, spell }); return; }
+    // the picker spells (HEALING, RESTORE, CURE POISON / DISEASE, the AC buffs, STRENGTH): their routine opens the character picker (not on an anti-magic square: castSpell stops first)
+    let pick = ui.pick ?? 0;
+    if (PICKER_SPELLS.has(spell) && !w.antimagic) pick = this.askChar(SPELL_ROUTINE[spell], { spell }, 'party', ui.pick ?? 0, ui.pick);
     // the real ray runs the death routine at each hit (+0x702E), so the kill goes through the image at that point: loot first, then XP, then the level-up (pass 8: this fixes the draw order of ray kills)
     const death = this.rayDeath(sp, rw);
     // a ray sounds at its start (+0x6DE8 / +0x6E4E), before the death routine's sound of a kill
     if (RAY_SPELLS[spell] !== undefined && !w.antimagic && !rayFizzles(rw, RAY_SPELLS[spell]({ d3: 0, d4: 0, d5: 0 }).pre)) castSfx(1, { ray: true });
-    const r = castSpell(w, spell, ui.pick ?? 0, this.t, this.rng, awardXp, death);
+    const r = castSpell(w, spell, pick, this.t, this.rng, awardXp, death);
     sp.forEach((c, i) => {
       const o = CH(i);
       a.setW(o + 0x4e, c.hp); a.setB(o + 0x62, c.ac); a.setB(o + 0x64, c.str); a.setB(o + 0x9a, c.poison); a.setB(o + 0x97, c.disease); a.setW(o + 0x52, c.food); a.setW(o + 0x54, c.water);
@@ -688,13 +709,13 @@ export class BcSim extends ObjectWorld {
   useItem(k: number, item: number, ui: { pick?: number } = {}): number {
     const a = this.a;
     a.setW(0x1a24, k);
-    const callee: ItemCallee = (off, args) => {
+    const callee: ItemCallee = (off, args, effect) => {
       switch (off) {
         // the routines' own sounds (rules-sound.ts itemSfx, harness: +0x12FEA with them running for real)
         case 0x6d9a: return this.doRay({ mag: args[0], dmg: args[1], base: args[2], pre: args[3], range: args[4] }, 'item-ray');
         case 0x4c46: this.sfx(0, 0x4cfc); return dispel(a, args[0], 2);
-        case 0x5070: { const tgt = a.w(0x1e74 + 2 * (ui.pick ?? k)); const c = this.spChars()[tgt]; healTarget(c as unknown as SpChar, args[0], this.rng); a.setW(CH(tgt) + 0x4e, c.hp); this.sfx(7, 0x50c2); return 1; }
-        case 0x5cfa: { const r = raiseDead(a, this.t.statBonusT1, ui.pick ?? 0xffff); if (r === 2) this.sfx(7, 0x604e); return r; }
+        case 0x5070: { const pick = this.askChar(off, { effect }, 'party', k, ui.pick); if ((pick & 0xffff) >= 4) return -2; const tgt = a.w(0x1e74 + 2 * pick); const c = this.spChars()[tgt]; healTarget(c as unknown as SpChar, args[0], this.rng); a.setW(CH(tgt) + 0x4e, c.hp); this.sfx(7, 0x50c2); return 1; }
+        case 0x5cfa: { const r = raiseDead(a, this.t.statBonusT1, this.raiseCandidates() ? this.askChar(off, { effect }, 'raise', 0xffff, ui.pick) : ui.pick ?? 0xffff); if (r === 2) this.sfx(7, 0x604e); return r; }
         case 0x58c6: this.sfx(0, 0x58ec); return lightEffect(a);
         case 0x78da: return this.bossItem('prot');
         case 0x79c2: return this.bossItem('sf');
@@ -713,6 +734,21 @@ export class BcSim extends ObjectWorld {
 
   // ------------------------------------------------------------------ commands and the tick
   command(c: Cmd) {
+    if (c.kind === 'pickAnswer') { this.answerPicker(c.pick, c.map); return; }
+    const u = c as { pick?: number; map?: number; ask?: boolean };
+    if (u.ask && this.picker) return;   // the picker's loop owns the input: no second targeted command while it is up
+    if (u.ask && u.pick === undefined && u.map === undefined) {
+      const snap = this.snapshot();
+      this.curUi = { ask: true };
+      try { this.runCmd(c); }
+      catch (e) { if (!(e instanceof AskPick)) throw e; this.restore(snap); this.openPicker(c, e.info); }
+      finally { this.curUi = null; }
+      return;
+    }
+    this.curUi = { pick: u.pick, map: u.map };
+    try { this.runCmd(c); } finally { this.curUi = null; }
+  }
+  private runCmd(c: Cmd) {
     const a = this.a;
     switch (c.kind) {
       case 'attack': if (c.menu && c.line === undefined && !this.reader) this.openReader(c.char, c.hand ?? 0); else this.swing(c.char, c.hand ?? 0, { line: c.line, pick: c.pick, map: c.map }); break;
@@ -749,6 +785,67 @@ export class BcSim extends ObjectWorld {
       case 'wait': break;
     }
   }
+  // ------------------------------------------------------------------ the character picker +0x10852 and the map pick +0x3B94 (rules-picker.ts, harness)
+  /**
+   * A routine's call of the character picker. With an answer (the command's `pick`, or `explicit`) the picker's own writes are made (the set-up +0x100EA for the routines that
+   * call it, A4+0x1A05 = 0, the open / close words) and the answer returned; in a command run with `ask` and no answer the command stops here (AskPick); else `legacy`
+   * (the sim's old default, no writes: commands that never name a pick behave as before).
+   */
+  private askChar(routine: number, ctx: { spell?: number; line?: number; effect?: number }, setup: 'party' | 'raise' | 'none', legacy: number, explicit?: number): number {
+    const a = this.a, pick = explicit ?? this.curUi?.pick;
+    if (pick !== undefined) {
+      if (setup === 'party') pickerSetup(a);
+      a.setB(0x1a05, 0);
+      pickerOpen(a); pickerClose(a, 0);
+      return pick;
+    }
+    if (this.curUi?.ask) throw new AskPick({ kind: 'char', routine, ...ctx, setup });
+    return legacy;
+  }
+  /** TELEPORT's map pick +0x3B94: as askChar (its only write is the mode word 1 at the end) */
+  private askMap(routine: number, ctx: { spell?: number; line?: number }, explicit?: number): number {
+    const map = explicit ?? this.curUi?.map;
+    if (map !== undefined) { mapClose(this.a); return map; }
+    if (this.curUi?.ask) throw new AskPick({ kind: 'map', routine, ...ctx, setup: 'none' });
+    return 0;
+  }
+  /** the command stopped at the picker: the image as it was before the command, plus the routine's set-up and the picker's writes before its loop (+0x100EA / RAISE DEAD's
+   *  candidate tables, A4+0x1A05 = 0, +0x1085C..: A4+0x1EBA, the mode word 10, A4+0x1E9E). The map pick writes nothing before its click and stops the world (no event loop). */
+  private openPicker(cmd: Cmd, info: AskPick['info']) {
+    const a = this.a;
+    if (info.kind === 'char') {
+      if (info.setup === 'party') pickerSetup(a);
+      else if (info.setup === 'raise') raiseDead(a, this.t.statBonusT1, 4);   // its writes before the picker: the candidate tables, A4-0x5556, A4+0x1A05
+      a.setB(0x1a05, 0);
+      pickerOpen(a);
+    }
+    const { setup: _s, ...rest } = info;
+    this.picker = { ...rest, cmd, opened: this.tick };
+    this.note('picker-open', { kind: info.kind, routine: info.routine, spell: info.spell, line: info.line, effect: info.effect });
+  }
+  /** the answer: the held command runs whole with it (the part before the picker runs now, not when it opened: game-rules 21.8) */
+  private answerPicker(pick?: number, map?: number) {
+    const p = this.picker; if (!p) return;
+    this.picker = null;
+    const c = { ...p.cmd, ask: false, ...(p.kind === 'char' ? { pick: pick ?? 4 } : { map: map ?? 0 }) } as Cmd;
+    this.note('picker-answer', { kind: p.kind, pick: p.kind === 'char' ? pick ?? 4 : undefined, map: p.kind === 'map' ? map ?? 0 : undefined });
+    this.command(c);
+  }
+  /** RAISE DEAD's candidate test (+0x5CFA, on a copy of the image): a living character in the formation holds a corpse */
+  private raiseCandidates(): boolean {
+    const b = new A4Mem(); b.m = new Map(this.a.m);
+    raiseDead(b, this.t.statBonusT1, 4);
+    return [0, 1, 2, 3].some(k => b.b(0x1a07 + k) === 3);
+  }
+  private snapshot() {
+    return { m: new Map(this.a.m), rng: [...(this.rng as unknown as { s: number[] }).s], log: this.log.length, messages: this.messages.map(m => ({ ...m })), book: this.book ? JSON.stringify(this.book) : null,
+      monsterIds: [...this.monsterIds], plaque: this.plaque, reader: this.reader, gameOver: this.gameOver, light: this.light, nextFixed: (this as unknown as { nextFixed: number }).nextFixed };
+  }
+  private restore(s: ReturnType<BcSim['snapshot']>) {
+    this.a.m = s.m; (this.rng as unknown as { s: number[] }).s = s.rng; this.log.length = s.log; this.messages = s.messages; this.book = s.book ? JSON.parse(s.book) : null;
+    this.monsterIds = s.monsterIds; this.plaque = s.plaque; this.reader = s.reader; this.gameOver = s.gameOver; this.light = s.light; (this as unknown as { nextFixed: number }).nextFixed = s.nextFixed;
+  }
+
   /** record a line in the message area and the event log */
   say(off: number, colour = 1, ch?: number) {
     this.messages.push({ tick: this.tick, off, colour, ch }); if (this.messages.length > 8) this.messages.shift();
@@ -847,7 +944,9 @@ export class BcSim extends ObjectWorld {
   step1(cmds: Cmd[] = []) {
     if (this.gameOver) return;
     const a = this.a;
-    for (const c of cmds) if (a.w(0x1756) === 0 || c.kind === 'scrollPick') this.command(c);
+    // the map pick has no event loop (+0x3DEC waits on the mouse button): the world stands still until it is answered
+    if (this.picker?.kind === 'map') { for (const c of cmds) if (c.kind === 'pickAnswer') this.command(c); if (this.picker) return; }
+    for (const c of cmds) if (a.w(0x1756) === 0 || c.kind === 'scrollPick' || c.kind === 'pickAnswer') this.command(c);
     const t = (this.tick + 1) >>> 0; a.setW(0x1750, t >>> 16); a.setW(0x1752, t & 0xffff);
     const resting = a.w(0x1746) !== 0;
     const hazard = (getL(a, CELL(a.w(0x1742), a.w(0x1740))) & 0x80000000) !== 0;
@@ -865,6 +964,8 @@ export class BcSim extends ObjectWorld {
     if (this.book) rechargeTick(this.book, { resting, showActive: false, openPage: 0xff, mem: this.rechargeMem() });
     popDue(a, { slot: (_ev, idx) => { if (!this.gameOver) this.runAction(idx); }, unknown: ev => { if (!this.gameOver) this.dispatchUnknown(ev); }, applied: ev => { if (ev.type >= 0x1e && ev.type <= 0x25 && ev.type !== 0x22) this.note('expire', { type: ev.type, ch: ev.a1 }); if (ev.type === 0x0a) this.sfx(4, 0x1342); if (ev.type === 0x22) this.sfx(0xa, 0x1d90, 1, ev.a1, ev.a2); } });
     // the reader's loop tests A4+0x1E9E after every event (+0x10F10): a character death in screen mode 1 / 10 (rules-death.ts) or the hand-items drop (rules-action.ts) sets it, and the menu shuts as if left (pick 4)
+    // the character picker's loop is the inner one (a scroll line's routine runs after the reader's loop has ended): +0x10B7E takes A4+0x1E9E first, as pick 4
+    if (this.picker?.kind === 'char' && a.b(0x1e9e) !== 0) { a.setB(0x1e9e, 0); this.note('picker-forced', {}); this.answerPicker(4); }
     if (this.reader && a.b(0x1e9e) !== 0) this.closeReader(4, {}, true);
   }
   private rechargeMem(): number[] {
@@ -881,5 +982,7 @@ const rayFizzles = (rw: RayWorld, pre: number) => pre === 0x67 && ((rw.cells.get
 export const STONE_POS: [number, number][] = [[2, 10], [2, 13], [3, 14], [9, 14]];
 /** the executor's second pass (+0xCEAC, jump table +0xCED8): the opcodes that sound sfx 0xA at the action's square (code) */
 const SECOND_PASS_SOUND = new Set([3, 4, 5, 6, 7, 8, 0xf, 0x10, 0x11, 0x18, 0x19, 0x1a, 0x20, 0x21, 0x22, 0x23]);
+/** the routine each picker spell calls (the CastSpell handlers +0x7822 table, game-rules 7) */
+const SPELL_ROUTINE: Record<number, number> = { 3: 0x5070, 9: 0x5070, 53: 0x5070, 7: 0x51de, 5: 0x52d6, 54: 0x52d6, 6: 0x540e, 15: 0x54e2, 27: 0x54e2, 20: 0x5710 };
 const SIMPLE = new Set([1, 32, 3, 53, 9, 7, 5, 54, 6, 42, 40, 15, 27, 20, 45, 56, 12, 13, 19, 48]);
 void QN; void insertObj; void lookupType; void unlinkObj; void freeObj; void cancelEventsFor; void pickSquareTargets; void castRay;

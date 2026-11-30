@@ -40,9 +40,10 @@ export class PanelPainter {
         fetch(`${assetBase}/palettes/ui.json`).then(r => r.json() as Promise<{ colors: { r: number; g: number; b: number }[] }>),
         sheet(assetBase, 'adventure-ui'), sheet(assetBase, 'portraits'), sheet(assetBase, 'items'), sheet(assetBase, 'font-micro'), sheet(assetBase, 'armour'),
       ]);
+      const automap = await sheet(assetBase, 'automap').catch(() => adv);
       const names: string[] = []; for (const s of rt.spells ?? []) names[s.idx] = s.name;
       const pal = palJ.colors.map(c => [c.r, c.g, c.b] as RGB);
-      const painter = new PanelPainter(panelLayout(lists, ui), names, { ui: adv, portraits, items, armour }, font, pal);
+      const painter = new PanelPainter(panelLayout(lists, ui), names, { ui: adv, portraits, items, armour, automap }, font, pal);
       painter.mono = await sheet(assetBase, 'font-mono').catch(() => null);
       return painter;
     } catch { return null; }
@@ -63,7 +64,7 @@ export class PanelPainter {
       if (op.k === 'sprite') {
         const sh = this.sheets[op.atlas], f = sh.at.get(op.frame); if (!f) continue;
         const sx = op.src?.x ?? 0, sy = op.src?.y ?? 0, w = Math.min(f.w - sx, op.src?.w ?? f.w), h = Math.min(f.h - sy, op.src?.h ?? f.h);
-        if (w > 0 && h > 0) ctx.drawImage(sh.img, f.x + sx, f.y + sy, w, h, op.x, op.y, w, h);
+        if (w > 0 && h > 0) ctx.drawImage(sh.img, f.x + sx, f.y + sy, w, h, op.x, op.y, op.dw ?? w, op.dh ?? h);
       } else if (op.k === 'fill') {
         if (Array.isArray(op.colour)) { ctx.fillStyle = css(op.colour); ctx.fillRect(op.x, op.y, op.w, op.h); continue; }
         for (let y = op.y; y < op.y + op.h; y++) { ctx.fillStyle = css(this.rgb(op.colour, y, o.gradient)); ctx.fillRect(op.x, y, op.w, 1); }

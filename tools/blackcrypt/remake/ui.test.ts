@@ -181,18 +181,51 @@ describe('BcUi: the scroll menu (screen mode 10, list A4-0x71AC)', () => {
     st.sim.a.setW(CH(1) + 0x1a, scroll);
     const [hx, hy] = centre(find(lists!.mode1, 0x3d));
     const o = ui.pointer(hx, hy, 'left', BcEngine.view(st), []);
-    expect(o.cmds).toEqual([{ kind: 'attack', char: 1, hand: 0, menu: true }]);
+    expect(o.cmds).toEqual([{ kind: 'attack', char: 1, hand: 0, menu: true, ask: true }]);
     step(st, o.cmds);
     const v = BcEngine.view(st);
     expect(v.reader).toMatchObject({ char: 1, item: scroll, lines: [0, 1], level: 4 });
     const [lx, ly] = centre(find(lists!.pickB, 1));
-    expect(ui.pointer(lx, ly, 'left', v, []).cmds).toEqual([{ kind: 'scrollPick', line: 1 }]);
+    expect(ui.pointer(lx, ly, 'left', v, []).cmds).toEqual([{ kind: 'scrollPick', line: 1, ask: true }]);
     expect(ui.st.mode).toBe(10);
     const [bx, by] = centre(find(lists!.pickB, 4));
-    expect(ui.pointer(bx, by, 'left', v, []).cmds).toEqual([{ kind: 'scrollPick', line: 4 }]);
-    expect(ui.pointer(lx, ly, 'right', v, []).cmds).toEqual([{ kind: 'scrollPick', line: 4 }]);
+    expect(ui.pointer(bx, by, 'left', v, []).cmds).toEqual([{ kind: 'scrollPick', line: 4, ask: true }]);
+    expect(ui.pointer(lx, ly, 'right', v, []).cmds).toEqual([{ kind: 'scrollPick', line: 4, ask: true }]);
     step(st, [{ kind: 'scrollPick', line: 4 }]);
     ui.sync(BcEngine.view(st));
     expect(ui.st.mode).toBe(1);
+  });
+});
+
+describe('BcUi: the character picker (list A4-0x7200) and the map pick', () => {
+  const find = (l: RegionRect[], id: number) => l.find(r => r.id === id)!;
+  withLists('a picker spell cast opens the picker; a portrait answers its position, a dead one is not pickable, a right press cancels, region clicks wait while held', () => {
+    const st = corridor(); const ui = new BcUi({ lists, tickMs: TICK });
+    for (let k = 0; k < 4; k++) st.sim.a.setW(CH(k) + 0x4e, 5);
+    st.sim.a.setW(CH(3) + 0x4e, 0);                                         // position 3 dead
+    st.sim.a.setB(CH(1) + 0x49, 3);                                         // HEALING I
+    step(st, [{ kind: 'cast', char: 1, slot: 0, ask: true }]);
+    const v = BcEngine.view(st);
+    expect(v.picker).toMatchObject({ kind: 'char', spell: 3, states: [3, 3, 3, 0] });
+    const press = (id: number, b: 'left' | 'right' = 'left') => { const [x, y] = centre(find(lists!.mode4, id)); return ui.pointer(x, y, b, BcEngine.view(st), []).cmds; };
+    expect(press(3)).toEqual([]);
+    expect(press(2)).toEqual([{ kind: 'pickAnswer', pick: 2 }]);
+    expect(press(4)).toEqual([{ kind: 'pickAnswer', pick: 4 }]);
+    expect(press(0, 'right')).toEqual([{ kind: 'pickAnswer', pick: 4 }]);
+    st.sim.a.setW(0x1756, 9);
+    expect(press(2)).toEqual([]);
+    st.sim.a.setW(0x1756, 0);
+    step(st, [{ kind: 'pickAnswer', pick: 2 }]);
+    expect(BcEngine.view(st).picker).toBeNull();
+    ui.sync(BcEngine.view(st)); expect(ui.st.mode).toBe(1);
+  });
+  it('the map pick answers the square under a left press (mapPickAt)', () => {
+    const st = corridor(); const ui = new BcUi({ lists, tickMs: TICK });
+    st.sim.a.setB(CH(1) + 0x49, 18); st.sim.a.setW(0x1e2a, 1);
+    step(st, [{ kind: 'cast', char: 1, slot: 0, ask: true }]);
+    const v = BcEngine.view(st), f = v.picker!.frame!;
+    expect(v.picker!.kind).toBe('map');
+    const x = (14 - f.x0 + f.ox) * 4 + 1, y = (f.oy - (11 - f.y0)) * 4 + 1;   // the square (14, 11) on the overview
+    expect(ui.pointer(x, y, 'left', v, []).cmds).toEqual([{ kind: 'pickAnswer', map: (14 << 8) | 11 }]);
   });
 });

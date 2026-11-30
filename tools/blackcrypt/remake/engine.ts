@@ -3,6 +3,8 @@
  * on the game's own A4 layout). It adds only what the sim lacks: map loading from the user's `bcdfs`, a new-game party and kit, map changes through stairs, a seed -> RNG mapping,
  * JSON save / restore, and a view model. No rule logic lives here.
  */
+import { mapFrame, mapTiles, type MapFrame } from '../rules-picker';
+import { PICKER_COVERAGE } from './picker-screen';
 import { BcSim, type Cmd, type BcConfig } from '../bc-sim';
 import { startingParty } from '../combat-sim';
 import type { RuleTables, WeaponBase } from '../rules';
@@ -136,6 +138,9 @@ export interface BcView {
   plaque: { index: number; count: number; off: number } | null;
   /** the scroll menu that is up (screen mode 10, the reader +0x10BCE in its loop): the reading character, the scroll (object id, gfx), its line ids (the S_2 name table A4-0x7DAA index) and level word +0x10 */
   reader: { char: number; item: number; gfx: number; lines: number[]; level: number } | null;
+  /** the character picker (+0x10852) or the map pick (+0x3B94) that is up: what asked (routine, spell / scroll line / item effect), the per-position state bytes A4+0x1A07.. and
+   *  face words A4+0x1A0C.., and for the map the overview's frame and tiles (rules-picker.ts) */
+  picker: { kind: 'char' | 'map'; routine: number; spell?: number; line?: number; effect?: number; states: number[]; faces: number[]; /** A4+0x1A06 */ keyMode: number; frame?: MapFrame; tiles?: { col: number; row: number; tile: number }[] } | null;
   /** the message area, newest last: S_1 offset of the text (`+0x1F3A8`), colour 1 / 2, the speaking character's index when its name comes first */
   messages: { tick: number; off: number; colour: number; ch?: number }[];
   /** the spell book: null when the engine was loaded without the book tables */
@@ -254,7 +259,9 @@ export const BcEngine = {
     }
     const bk = st.sim.book;
     const book = bk ? { pages: bk.pageHead.map((head, page) => { const spells: { id: number; level: number; timer: number }[] = []; for (let id = head, g = 0; id !== 0xff && g < 8; id = bk.next[id], g++) spells.push({ id, level: bk.level[id], timer: bk.timers[id] }); return { page, owned: !!bk.owned[page], spells }; }) } : null;
-    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), order: [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)), modal: a.b(0x1a26), plaque: st.sim.plaque ? { ...st.sim.plaque } : null, reader: st.sim.reader ? { char: st.sim.reader.ch, item: st.sim.reader.item, gfx: gfxOf(st.sim.reader.item), lines: st.sim.reader.lines.slice(), level: st.sim.reader.level } : null, messages: st.sim.messages.map(m => ({ ...m })), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, rest: a.w(0x1746), busy: a.w(0x1a1a), gameOver: st.sim.gameOver, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
+    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, light: a.w(0x1754), held: a.w(0x1756), order: [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)), modal: a.b(0x1a26), plaque: st.sim.plaque ? { ...st.sim.plaque } : null, picker: st.sim.picker ? { kind: st.sim.picker.kind, routine: st.sim.picker.routine, spell: st.sim.picker.spell, line: st.sim.picker.line, effect: st.sim.picker.effect,
+      states: [0, 1, 2, 3].map(k => a.b(0x1a07 + k)), faces: [0, 1, 2, 3].map(k => a.w(0x1a0c + 2 * k)), keyMode: a.b(0x1a06),
+      ...(st.sim.picker.kind === 'map' ? (() => { const frame = mapFrame(a); return { frame, tiles: mapTiles(a, frame) }; })() : {}) } : null, reader: st.sim.reader ? { char: st.sim.reader.ch, item: st.sim.reader.item, gfx: gfxOf(st.sim.reader.item), lines: st.sim.reader.lines.slice(), level: st.sim.reader.level } : null, messages: st.sim.messages.map(m => ({ ...m })), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, rest: a.w(0x1746), busy: a.w(0x1a1a), gameOver: st.sim.gameOver, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
   },
 
   /**
@@ -286,7 +293,7 @@ export const BcEngine = {
     const keys = [...st.sim.a.m.keys()].sort((p, q) => p - q);
     const rng = (st.sim.rng as unknown as { s: number[] }).s;
     const doc = { v: 1, engine: 'blackcrypt', seed: st.seed, map: st.map, names: st.names, portraits: st.portraits, gameOver: st.sim.gameOver, monsterIds: st.sim.monsterIds, nextFixed: (st.sim as unknown as { nextFixed: number }).nextFixed,
-      rng, book: st.sim.book, reader: st.sim.reader, a4: { k: keys, b: keys.map(k => st.sim.a.m.get(k)!) } };
+      rng, book: st.sim.book, reader: st.sim.reader, picker: st.sim.picker, a4: { k: keys, b: keys.map(k => st.sim.a.m.get(k)!) } };
     return new TextEncoder().encode(JSON.stringify(doc));
   },
   restore(world: BcWorld, bytes: Uint8Array): BcState {
@@ -296,7 +303,7 @@ export const BcEngine = {
     st.sim = makeSim(world, d.seed); st.map = d.map; st.names = d.names; st.portraits = d.portraits ?? [0, 9, 18, 27];
     st.sim.a.m = new Map<number, number>(d.a4.k.map((k: number, i: number) => [k, d.a4.b[i]]));
     (st.sim.rng as unknown as { s: number[] }).s = d.rng;
-    st.sim.gameOver = d.gameOver; st.sim.monsterIds = d.monsterIds; (st.sim as unknown as { nextFixed: number }).nextFixed = d.nextFixed; st.sim.book = d.book; st.sim.reader = d.reader ?? null;
+    st.sim.gameOver = d.gameOver; st.sim.monsterIds = d.monsterIds; (st.sim as unknown as { nextFixed: number }).nextFixed = d.nextFixed; st.sim.book = d.book; st.sim.reader = d.reader ?? null; st.sim.picker = d.picker ?? null;
     return st;
   },
 
@@ -330,7 +337,8 @@ export const BcEngine = {
       { area: 'sound call sites (doors, switches, executor, bumps, damage, deaths, keys, pits, tablet box)', grade: 'code', note: 'game-rules 20.4' },
       { area: 'sound call sites: spell handlers, item use, Estoroth items, the weapon-box click (melee / wall swing)', grade: 'harness', note: 'game-rules 20.6: CastSpell, +0x12FEA and +0x13768 with PlaySfx hooked (3,480 vectors); typed-answer plate open (not in the sim); flight sfx 11 and the scroll routines: game-rules 21' },
       { area: 'weapon box: bow, throw (no projectile object: resolved at the click), zap, scroll reader, the click\'s cooldown tail (also at a wall)', grade: 'harness', note: 'rules-missile.ts, 5,400 vectors (game-rules 21); the flight animation and the hit number are not drawn' },
-      { area: 'scroll menu screen (mode 10): the reader\'s loop, its regions (S_2 A4-0x71AC), parchment / rollers / line names / heading / level line, forced shut by A4+0x1E9E', grade: 'code', note: 'remake/scroll-menu.ts, game-rules 21.7; the click is split in two (clickPreview, then scrollReturn after the pick: harness pieces); the unroll timing and the character / map pickers of the line routines are open' },
+      { area: 'scroll menu screen (mode 10): the reader\'s loop, its regions (S_2 A4-0x71AC), parchment / rollers / line names / heading / level line, forced shut by A4+0x1E9E', grade: 'code', note: 'remake/scroll-menu.ts, game-rules 21.7; the click is split in two (clickPreview, then scrollReturn after the pick: harness pieces); the unroll timing is open; the line routines\' pickers: next rows' },
+      ...PICKER_COVERAGE,
       { area: 'character creation', grade: 'code', note: 'names, stats (min..20, pool 25), portraits; templates game-rules 1.3; whether the screen demands a spent pool is hyp; no creation UI' },
     ];
   },
@@ -341,6 +349,8 @@ export function describeEvent(e: BcEvent): string {
   switch (e.what) {
     case 'swing': return `${CLASS_NAMES[e.ch as number] ?? 'char'} swings: ${e.hit ? `hits for ${n('dmg')}` : 'misses'}`;
     case 'shot': case 'throw': return `${CLASS_NAMES[e.ch as number] ?? 'char'} ${e.what === 'shot' ? 'shoots' : 'throws'}: ${e.hit ? `hits monster #${n('P')} for ${n('dmg')}` : e.stuck ? 'the arrow sticks' : `lands at (${n('x')}, ${n('y')})`}`;
+    case 'picker-open': return `${e.kind === 'map' ? 'map pick' : 'character picker'} opens (routine +0x${(e.routine as number).toString(16)})`;
+    case 'picker-answer': return e.kind === 'map' ? `map pick: ${e.map ? `(${(e.map as number) >> 8}, ${(e.map as number) & 0xff})` : 'cancelled'}` : `picked: ${e.pick === 4 ? 'cancelled' : `position ${e.pick}`}`;
     case 'scroll-open': return `${CLASS_NAMES[e.ch as number] ?? 'char'} unrolls a scroll (${(e.lines as number[]).length} line(s))`;
     case 'scroll-close': return `scroll menu closed${e.forced ? ' (forced: A4+0x1E9E)' : ''}${e.tail ? `, cooldown ${n('cooldown')}` : ''}`;
     case 'scroll': return `${CLASS_NAMES[e.ch as number] ?? 'char'} reads a scroll: ${e.line === null || e.line === undefined ? 'nothing chosen' : `line ${n('line')}${e.cleared ? ' (used)' : ''}`}`;
