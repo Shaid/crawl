@@ -11,7 +11,9 @@ The remake's party panel (`tools/blackcrypt/remake/panel.ts`) draws the 320x200 
   data/adventure-ui.json            the positions the code draws them at, read from the user's decompressed bcdft S_1 (never committed):
                                     the bottom-strip draw list (+0x2333A), the stone panel copy (+0x25C76), gem stone (+0x23D0C), the skull
                                     states (+0x23D3A), the arrow pad / options descriptors' own dest, the active-character marker table
-                                    (+0x234F4), the character tabs (+0x23530), the spell book (+0x246E6, data-structure.md "Spell Book").
+                                    (+0x234F4), the character tabs (+0x23530), the spell book (+0x246E6, data-structure.md "Spell Book"),
+                                    the scroll menu (`scroll`: the reader +0x10BCE / +0x24428 / +0x24468; frames scroll_piece, scroll_top; S_1 text offsets of
+                                    the line names via the S_2 table A4-0x7DAA, game-rules 21.7).
 
 Every immediate is read at its instruction and the opcode checked, so a different build fails loudly instead of drawing at a wrong place.
 Requires build/cache/blackcrypt/bcdft_decompressed.bin (scripts/decompress_bcdft.py). Output is gitignored retail art.
@@ -169,6 +171,57 @@ def clear_rect(s1, at_moveq, at_lea, at_size):
     return {'x': off % 40 * 8, 'y': off // 40, 'w': (size & 63) * 16, 'h': size >> 6, 'colour': c}
 
 
+def abs_l(s1, at, opcode):       # pea / lea xxx.l: the long after the opcode, as an S_1 offset (S_1 is linked at 0x80058)
+    op(s1, at, opcode)
+    return struct.unpack_from('>I', s1, at + 2)[0] - 0x80058
+
+
+def scroll_menu(s1, s2_path, descs):
+    """The scroll reader's screen, read at its instructions (S_1 +0x10BCE draw part, +0x24428 parchment, +0x24468 rollers / unroll, +0x15C14 centring)."""
+    # +0x24428: 84 rows (MOVEQ #$53,D0 + 1) of the 84-byte parchment row (entry 5 + ADDI.L #$6DEC) from screen offset MOVE.W #$4A2,D2
+    op(s1, 0x24434, 0x0683)
+    piece_src = struct.unpack_from('>I', s1, 0x24436)[0]
+    body_off = imm_w(s1, 0x2443A, 0x343C)
+    body_rows = moveq(s1, 0x2443E, 0) + 1
+    # +0x24468: the top roller copy descriptor (LEA +0x24484 -> slot, src, bytes-1, rows-1, ..., dest offset), the bottom roller descriptor (LEA +0x24492)
+    # at x MOVE.W #$D0,D0, the unroll y from MOVEQ #$1D,D3 by the step bytes at LEA +0x244A2, switching to LEA +0x244B4 once y >= d0 + 6 (ADDQ.W #6,D2)
+    top = lea_pc(s1, 0x24484)
+    t_slot, t_src, t_bytes, t_rows = struct.unpack_from('>HIhh', s1, top)
+    t_dest = struct.unpack_from('>h', s1, top + 0x10)[0]
+    assert t_slot == bclib.SLOT_TEXT_RESOURCE and t_bytes + 1 == 14
+    bottom = lea_pc(s1, 0x24492)
+    bottom_x = imm_w(s1, 0x2448C, 0x303C)
+    y0 = moveq(s1, 0x244A8, 3)
+    add_d2 = (op(s1, 0x24472, 0x5042, 0xF1FF) >> 9) & 7 or 8   # ADDQ.W #n,D2
+    def steps(at):
+        out, p = [], at
+        while s1[p]:
+            out.append(s1[p]); p += 1
+        return out
+    a_at = lea_pc_an(s1, 0x244A2, 2); b_at = lea_pc_an(s1, 0x244B4, 2)
+    # the reader calls +0x24468 with MOVEQ #$4D,D0 (+0x10E5A) when it opened from screen mode 1
+    switch_d0 = moveq(s1, 0x10E5A, 0)
+    # +0x15C14: x = MOVEQ #$31 - 2 * strlen + ADDI.W #$D8; rows MOVEA.W #$25 (+0x10C94) step ADDA.W #$E (+0x10CF2); heading MOVEA.W #$5D (+0x10CFA), level line ADDQ.W #7;
+    # colour MOVEQ #$21,D3 (+0x10CDE); strings: the S_2 pointer table A4-0x7DAA (LEA +0x10CAC) by line id, the heading PEA +0x10CFE, the level suffix PEA +0x10E0C
+    centre = moveq(s1, 0x15C18, 0) + imm_w(s1, 0x15C2E, 0x0640)
+    op(s1, 0x10C94, 0x347C); row0 = struct.unpack_from('>h', s1, 0x10C96)[0]
+    op(s1, 0x10CF2, 0xD4FC); step = struct.unpack_from('>h', s1, 0x10CF4)[0]
+    op(s1, 0x10CFA, 0x347C); head_y = struct.unpack_from('>h', s1, 0x10CFC)[0]
+    level_dy = (op(s1, 0x10D2A, 0x504A, 0xF1FF) >> 9) & 7 or 8
+    colour = moveq(s1, 0x10CDE, 3)
+    op(s1, 0x10CAC, 0x41EC); table = 0x7FFE + struct.unpack_from('>h', s1, 0x10CAE)[0]
+    s2 = s2_path.read_bytes()
+    line_off = [struct.unpack_from('>I', s2, table + 4 * i)[0] - 0x80058 for i in range(31)]
+    return {
+        'pieceSrc': piece_src, 'piece': 'scroll_piece', 'body': {'x': body_off % 40 * 8, 'y': body_off // 40, 'rows': body_rows},
+        'topSrc': t_src, 'top': {'frame': 'scroll_top', 'x': t_dest % 40 * 8, 'y': t_dest // 40, 'h': t_rows + 1},
+        'bottom': {'frame': f'd{bottom:05X}', 'x': bottom_x, 'h': descs[bottom]['h']},
+        'unroll': {'y0': y0, 'switchAt': switch_d0 + add_d2, 'a': steps(a_at), 'b': steps(b_at)},
+        'text': {'centre': centre, 'y0': row0, 'step': step, 'headY': head_y, 'levelDy': level_dy, 'colour': colour},
+        'lineOff': line_off, 'headOff': abs_l(s1, 0x10CFE, 0x4879), 'levelOff': abs_l(s1, 0x10E0C, 0x4879),
+    }
+
+
 def main():
     amiga = bclib.data_dir('blackcrypt', 'amiga')
     s1_path = bclib.cache_dir('blackcrypt') / 'bcdft_decompressed.bin'
@@ -179,6 +232,7 @@ def main():
         print(f'No {s1_path} — run scripts/decompress_bcdft.py first')
         return
     s1 = s1_path.read_bytes()
+    s2_path = bclib.cache_dir('blackcrypt') / 'bcdft_s2_data.bin'
     chunks = bclib.read_container_chunks(s1, (amiga / 'bcdfa').read_bytes(), bclib.rle_decompress)
     ehb = bclib.ehb_palette(ui_palette((amiga / 'bcdfq').read_bytes()))
 
@@ -257,6 +311,12 @@ def main():
         sprites.append((name, render_rows(idx, mask, p['y'], base_words, grad)))
         p['frame'] = name
 
+    # the scroll menu (the reader +0x10BCE, screen mode 10): parchment row, top roller, the bottom roller descriptor, the unroll steps, the text placement
+    scroll = scroll_menu(s1, s2_path, descs)
+    sprites.append(('scroll_piece', bclib.to_rgba(bclib.decode_planar(res[scroll['pieceSrc']:scroll['pieceSrc'] + 6 * 14], 112, 1, 6), ehb)))
+    top_src = scroll.pop('topSrc')
+    sprites.append(('scroll_top', bclib.to_rgba(bclib.decode_planar(res[top_src:top_src + 6 * 14 * scroll['top']['h']], 112, scroll['top']['h'], 6), ehb)))
+
     sheet, packed = bclib.pack_atlas(sprites, max_width=512)
     bclib.write_atlas('adventure-ui', sheet, packed)
     layout = {
@@ -302,6 +362,7 @@ def main():
             'chest': {'x': 0x1B32 % 40 * 8, 'y': 0x1B32 // 40, 'frames': ['chest0', 'chest1']},
         },
         'faces': [f'd{0x2484A + 28 * i:05X}' for i in range(8)],
+        'scroll': scroll,
     }
     bclib.write_json(bclib.asset_dir('data') / 'adventure-ui.json', layout, pretty=True)
     print(f'  sprites/adventure-ui: {len(packed)} frames ({sheet.shape[1]}x{sheet.shape[0]}); data/adventure-ui.json: {len(strip)} strip pieces')

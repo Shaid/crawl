@@ -267,6 +267,31 @@ function mouse(st: InputState, ev: InputEvent, c: Leaf[], res: DispatchResult, r
   else if (st.mode >= 2 && st.mode <= 4) otherModeClick(st, ev, c, res);
 }
 
+/**
+ * The scroll reader's own event loop (+0x10E7A..+0x10F1C, **code**), which replaces the dispatcher while the menu is up (screen mode 10, region list A4-0x71AC): event 1 = the
+ * tick (+0x8B2); 2 = a left press in a region: ids 0..2 pick that line when id <= lines - 1 (unsigned: a scroll with no line takes any of them, and the reader then leaves),
+ * 4 leaves, 0x6A does nothing, every other id goes to the viewport handler +0xDC70; 8 = a key: +0xD93E(0) (argument 0, so Esc is a no-op here); 0x80 = a right press outside
+ * every region: leave; 0x800 timer 1: the key ring (+0xD9E0). No hold or modal test. `pick` = the answer (0..2, 4) or null while the menu stays up. Mutates `st`.
+ */
+export function readerEvent(st: InputState, ev: InputEvent, lines: number): { pick: number | null; calls: Leaf[] } {
+  const c: Leaf[] = []; let pick: number | null = null;
+  switch (ev.code) {
+    case 1: c.push(L(0x8b2)); break;
+    case 2: {
+      const id = ev.id; st.id = id;
+      if (id <= 2) { if (((lines - 1) & 0xffff) >= id) pick = id; }
+      else if (id === 4) pick = 4;
+      else if (id !== 0x6a) viewportClick(st, c, id, ev.x);
+      break;
+    }
+    case 8: st.id = ev.id; keyIn(st, 0, c); break;
+    case 0x80: pick = 4; break;
+    case 0x800: if (ev.id === 1) ringPop(st, c); break;
+    default: break;
+  }
+  return { pick, calls: c };
+}
+
 /** Process one library event the way +0xD6D8 does. Mutates `st`. */
 export function dispatch(st: InputState, ev: InputEvent, rects?: RegionRect[]): DispatchResult {
   const c: Leaf[] = []; const res: DispatchResult = { calls: c };

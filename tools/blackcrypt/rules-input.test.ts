@@ -195,3 +195,30 @@ describe('keys and the semantic layer', () => {
     expect(st.head).toBe(9);   // full at 9 entries: the tenth would meet the tail
   });
 });
+
+// the scroll reader's loop (+0x10E7A, code-read; game-rules 21.7)
+import { readerEvent } from './rules-input';
+describe('readerEvent: the scroll menu loop', () => {
+  const ev = (code: number, id = 0, x = 0) => ({ code, id, x, y: 0 });
+  it('ids 0..2 pick a present line, 4 leaves, 0x6A is ignored, other ids reach the viewport handler; right press outside = leave', () => {
+    const st = newInputState(); st.mode = 10;
+    expect(readerEvent(st, ev(2, 0), 2).pick).toBe(0);
+    expect(readerEvent(st, ev(2, 1), 2).pick).toBe(1);
+    expect(readerEvent(st, ev(2, 2), 2).pick).toBeNull();          // a missing line
+    expect(readerEvent(st, ev(2, 2), 0).pick).toBe(2);             // (lines - 1) as an unsigned word: no line at all takes any id (the reader then leaves)
+    expect(readerEvent(st, ev(2, 4), 1).pick).toBe(4);
+    expect(readerEvent(st, ev(2, 0x6a), 1)).toEqual({ pick: null, calls: [] });
+    expect(readerEvent(st, ev(2, 0x65), 1).calls).toEqual([{ off: 0x11ada, w: [0] }]);
+    expect(readerEvent(st, ev(0x80), 1).pick).toBe(4);
+    expect(readerEvent(st, ev(4, 0), 1).pick).toBeNull();          // a right press inside a region: not handled by the loop
+    expect(readerEvent(st, ev(1), 1).calls).toEqual([{ off: 0x8b2 }]);
+  });
+  it('keys go to +0xD93E with argument 0: a move key moves, Esc does not open the game menu, F1 is blocked in mode 10', () => {
+    const st = newInputState(); st.mode = 10;
+    expect(readerEvent(st, ev(8, DEFAULT_KEYS[1]), 1).calls.some(l => l.off === 0x16cc4)).toBe(true);
+    const st2 = newInputState(); st2.mode = 10;
+    readerEvent(st2, ev(8, 0x45), 1); expect(st2.exit).toBe(0);
+    const st3 = newInputState(); st3.mode = 10;
+    expect(readerEvent(st3, ev(8, 0x50), 1).calls.some(l => l.off === 0x14dac)).toBe(false);
+  });
+});

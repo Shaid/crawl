@@ -172,3 +172,27 @@ describe('BcUi sound requests of the dispatcher (game-rules 20.6)', () => {
     expect(free.key('ArrowUp', v2)!.sfx).toEqual([]);
   });
 });
+
+describe('BcUi: the scroll menu (screen mode 10, list A4-0x71AC)', () => {
+  const find = (l: RegionRect[], id: number) => l.find(r => r.id === id)!;
+  withLists('a weapon-box click sends attack { menu }; with the reader up the line regions send scrollPick, the bottom area leaves, a right press leaves; closing returns to mode 1', () => {
+    const st = corridor(); const ui = new BcUi({ lists, tickMs: TICK });
+    const scroll = 40; st.sim.object(scroll, { w0: 3, b5: 4, w8: 1, wC: 3, wE: 0, w10: 4, next: 0 }); st.sim.a.setB(-0x6e7a + 0x14 * scroll + 4, 0xf);   // usable by every class
+    st.sim.a.setW(CH(1) + 0x1a, scroll);
+    const [hx, hy] = centre(find(lists!.mode1, 0x3d));
+    const o = ui.pointer(hx, hy, 'left', BcEngine.view(st), []);
+    expect(o.cmds).toEqual([{ kind: 'attack', char: 1, hand: 0, menu: true }]);
+    step(st, o.cmds);
+    const v = BcEngine.view(st);
+    expect(v.reader).toMatchObject({ char: 1, item: scroll, lines: [0, 1], level: 4 });
+    const [lx, ly] = centre(find(lists!.pickB, 1));
+    expect(ui.pointer(lx, ly, 'left', v, []).cmds).toEqual([{ kind: 'scrollPick', line: 1 }]);
+    expect(ui.st.mode).toBe(10);
+    const [bx, by] = centre(find(lists!.pickB, 4));
+    expect(ui.pointer(bx, by, 'left', v, []).cmds).toEqual([{ kind: 'scrollPick', line: 4 }]);
+    expect(ui.pointer(lx, ly, 'right', v, []).cmds).toEqual([{ kind: 'scrollPick', line: 4 }]);
+    step(st, [{ kind: 'scrollPick', line: 4 }]);
+    ui.sync(BcEngine.view(st));
+    expect(ui.st.mode).toBe(1);
+  });
+});

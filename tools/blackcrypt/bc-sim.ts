@@ -27,7 +27,7 @@ import { popDue, type DueEvent } from './rules-pop';
 import { monsterDeath, damageCharacter, enterParty, cancelEventsFor, triggerActions } from './rules-death';
 import { executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHooks } from './rules-action';
 import { useItem, lightEffect, type ItemCallee } from './rules-item';
-import { weaponBoxClick, scrollRead, detectRoutine, stoneToFlesh, possessionWard, SCROLL_RAY } from './rules-missile';
+import { weaponBoxClick, clickPreview, scrollReturn, scrollLines, scrollRead, detectRoutine, stoneToFlesh, possessionWard, SCROLL_RAY } from './rules-missile';
 import { equipEffect } from './rules-equip';
 import { reorder } from './rules-reorder';
 import { fountainClick, plaqueClick } from './rules-panel';
@@ -80,7 +80,9 @@ export interface CharSpec {
 }
 export type Cmd =
   /** the weapon-box click: `hand` = the mouse button (0 left, 1 right); `line` = the scroll menu's choice (0..2, 4 = leave), `pick` = a character picker's answer (position), `map` = TELEPORT's map pick */
-  | { kind: 'attack'; char: number; hand?: number; line?: number; pick?: number; map?: number }
+  | { kind: 'attack'; char: number; hand?: number; line?: number; pick?: number; map?: number; /** the remake's screen: a click that reaches the scroll reader opens it (`reader`) instead of reading at once; `scrollPick` answers it */ menu?: boolean }
+  /** the open scroll menu's answer (the reader's own loop +0x10E7A: 0..2 = a line, 4 = leave): runs the reader and the rest of the click; read even while the party is held (the loop does not test the hold) */
+  | { kind: 'scrollPick'; line: number; pick?: number; map?: number }
   /** a step relative to the facing: MoveParty +0x16CC4(rel) steps in direction (facing + rel) & 3 (0 forward, 1 right, 2 back, 3 left): the move keys strafe, they do not turn (game-rules 17.6) */
   | { kind: 'move'; dir: 'forward' | 'right' | 'back' | 'left' }
   | { kind: 'turn'; by: 1 | -1 }
@@ -130,6 +132,8 @@ export interface BcConfig {
 export interface BcMessage { tick: number; off: number; colour: number; ch?: number }
 /** the open plaque dialog (modal A4+0x1A26 = 1): text index, line count and the S_1 offset of its first line */
 export interface BcPlaque { index: number; count: number; off: number }
+/** the scroll menu that is up (the reader +0x10BCE inside its own event loop, screen mode A4+0x174A = 10): the click's state when it reached the reader */
+export interface BcReader { ch: number; pos: number; first: number; item: number; cd: number; lines: number[]; level: number; opened: number }
 
 export class BcSim extends ObjectWorld {
   cfg: BcConfig;
@@ -140,6 +144,8 @@ export class BcSim extends ObjectWorld {
   messages: BcMessage[] = [];
   /** the plaque dialog that is up, null = none */
   plaque: BcPlaque | null = null;
+  /** the scroll menu that is up, null = none (the remake's two-step click: `attack` with `menu` opens it, `scrollPick` or a forced cancel closes it) */
+  reader: BcReader | null = null;
   /** P ids of every monster ever added, in order */
   monsterIds: number[] = [];
   light = 0;
@@ -363,6 +369,34 @@ export class BcSim extends ObjectWorld {
     if (a.w(OBJ(P)) === 0x80c5 && a.sw(OBJ(P) + 8) < 50) { if (a.w(0x1a1e) === 0) a.setW(0x1a1e, 1); a.setW(OBJ(P) + 8, 49); }
     this.note('swing', { ch: k, hit: r.hit, dmg: r.damage, P, monHp: a.sw(OBJ(P) + 8) });
     if (a.sw(OBJ(P) + 8) < 1) this.killMonster(P);
+  }
+
+  /**
+   * The weapon-box click with the scroll menu as a screen (the remake's two steps; the game runs the reader's event loop inside the click). The click's gates are
+   * `clickPreview` (no side effect); a click that reaches kind 5 stops at the reader: its writes before the loop (A4+0x1EBA = 1, the mode word 1 then 10, A4+0x1E9E = 0,
+   * +0x10BDE..+0x10C10 and +0x10E76) are made and the menu stays up while the world ticks. Any other click runs whole (`swing`).
+   */
+  private openReader(k: number, button: number) {
+    const a = this.a, pos = [0, 1, 2, 3].find(i => a.w(0x1e74 + 2 * i) === k) ?? 0;
+    const p = clickPreview(a, this.t, pos, button === 1 ? 4 : 2);
+    if (p.kind !== 5) { this.swing(k, button); return; }
+    a.setW(0x1eba, 1);
+    if (a.w(0x174a) !== 1) a.setW(0x174a, 1);
+    a.setW(0x174a, 10);
+    a.setB(0x1e9e, 0);
+    this.reader = { ch: p.ch, pos, first: p.first, item: p.item, cd: p.cd, lines: scrollLines(a, p.item), level: a.w(OBJ(p.item) + 0x10), opened: this.tick };
+    this.note('scroll-open', { ch: p.ch, item: p.item, lines: this.reader.lines, level: this.reader.level });
+  }
+  /** the menu's answer (or 4 when A4+0x1E9E forced it shut): the reader from its loop on (`readScroll`, harness) and the click after it (`scrollReturn`, harness) */
+  private closeReader(line: number, ui: { pick?: number; map?: number } = {}, forced = false) {
+    const r = this.reader; if (!r) return;
+    this.reader = null;
+    const ret = this.readScroll(r.ch, r.item, { line, pick: ui.pick, map: ui.map });
+    const s = scrollReturn(this.a, this.t, r.ch, r.first, r.item, ret, r.cd, {
+      sched: (type, due, a1, a2, a3, a4, wd) => scheduleEvent(this.a, type, due, a1, a2, a3, a4, wd),
+      ui: (what, args) => { if (what === 'refused') this.note('attack-refused', { ch: r.ch, why: args.why === 3 ? 'weight' : args.why }); },
+    });
+    this.note('scroll-close', { ch: r.ch, line, forced: forced || undefined, tail: s.tail, cooldown: s.cooldown });
   }
 
   /**
@@ -681,7 +715,8 @@ export class BcSim extends ObjectWorld {
   command(c: Cmd) {
     const a = this.a;
     switch (c.kind) {
-      case 'attack': this.swing(c.char, c.hand ?? 0, { line: c.line, pick: c.pick, map: c.map }); break;
+      case 'attack': if (c.menu && c.line === undefined && !this.reader) this.openReader(c.char, c.hand ?? 0); else this.swing(c.char, c.hand ?? 0, { line: c.line, pick: c.pick, map: c.map }); break;
+      case 'scrollPick': if (this.reader) this.closeReader(c.line, { pick: c.pick, map: c.map }); break;
       case 'move': this.move(MOVE_REL[c.dir]); break;
       case 'turn': a.setW(0x1744, (a.w(0x1744) + 4 + c.by) & 3); for (let k = 0; k < 4; k++) adjustVitals(a, this.t.statBonusT1, k, 0xffff, 0xffff, 0xffff); break;
       case 'openDoor': { a.setW(0x1a24, c.char ?? a.w(0x1a24)); const [dx, dy] = DIRS[a.w(0x1744)]; const e0 = this.doorState(a.w(0x1742) + dx, a.w(0x1740) + dy); const dx2 = a.w(0x1742) + dx, dy2 = a.w(0x1740) + dy; const at0 = this.log.length; this.effect(() => { const e1 = this.doorState(dx2, dy2); return e0 === 0 && e1 === 1 ? 'door open' : e0 === 1 && e1 === 0 ? 'door close' : e0 === 2 ? 'door locked' : 'door-click'; }, () => doorClick(a, this.rng, this.t.statBonusT1, this.execHooks()), { was: e0 }); if (e0 === 2 && this.doorState(dx2, dy2) === 2) this.say(0x1d716); this.doorSounds(e0, this.doorState(dx2, dy2), at0); break; }
@@ -812,7 +847,7 @@ export class BcSim extends ObjectWorld {
   step1(cmds: Cmd[] = []) {
     if (this.gameOver) return;
     const a = this.a;
-    if (a.w(0x1756) === 0) for (const c of cmds) this.command(c);
+    for (const c of cmds) if (a.w(0x1756) === 0 || c.kind === 'scrollPick') this.command(c);
     const t = (this.tick + 1) >>> 0; a.setW(0x1750, t >>> 16); a.setW(0x1752, t & 0xffff);
     const resting = a.w(0x1746) !== 0;
     const hazard = (getL(a, CELL(a.w(0x1742), a.w(0x1740))) & 0x80000000) !== 0;
@@ -829,6 +864,8 @@ export class BcSim extends ObjectWorld {
     }
     if (this.book) rechargeTick(this.book, { resting, showActive: false, openPage: 0xff, mem: this.rechargeMem() });
     popDue(a, { slot: (_ev, idx) => { if (!this.gameOver) this.runAction(idx); }, unknown: ev => { if (!this.gameOver) this.dispatchUnknown(ev); }, applied: ev => { if (ev.type >= 0x1e && ev.type <= 0x25 && ev.type !== 0x22) this.note('expire', { type: ev.type, ch: ev.a1 }); if (ev.type === 0x0a) this.sfx(4, 0x1342); if (ev.type === 0x22) this.sfx(0xa, 0x1d90, 1, ev.a1, ev.a2); } });
+    // the reader's loop tests A4+0x1E9E after every event (+0x10F10): a character death in screen mode 1 / 10 (rules-death.ts) or the hand-items drop (rules-action.ts) sets it, and the menu shuts as if left (pick 4)
+    if (this.reader && a.b(0x1e9e) !== 0) this.closeReader(4, {}, true);
   }
   private rechargeMem(): number[] {
     const mem = new Array(0x1a0b - 0x19f8).fill(0);

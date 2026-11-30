@@ -202,13 +202,9 @@ export function weaponBoxClick(a: A4Mem, rng: BcRng, t: RuleTables, wb: WeaponBa
     } else flag = false;
   } else if (kind === 5) {
     out.act = 'scroll';
-    if ((h.scroll ? h.scroll(d5) : 0) === 1) {
-      out.done = true;
-      if (a.w(OBJ(d5) + 0xc) === 0 && a.w(OBJ(d5) + 0xe) === 0) {
-        freeObj(a, d5); if (!adjustWeight(a, ch, 0, d5)) h.ui?.('refused', { why: 3 }); a.setW(c + 0x16 + 2 * (3 - first), 0);
-      }
-      cd = 12;
-    } else flag = false;
+    const s = scrollReturn(a, t, ch, first, d5, h.scroll ? h.scroll(d5) : 0, cd, h);
+    out.done = s.done; out.tail = s.tail; out.cooldown = s.cooldown;
+    return out;
   } else {
     out.act = 'throw';
     if (!wallAhead(a)) {
@@ -219,15 +215,59 @@ export function weaponBoxClick(a: A4Mem, rng: BcRng, t: RuleTables, wb: WeaponBa
       if (m.ret & 0x100) { hitWord(m.ret); h.sched(0x15, (tick + cd) >>> 0, ch, 0, first, 0, 0); }
     } else flag = false;
   }
-  if (flag) {
-    if (a.w(0x1e2e) !== 0) cd = s16(s16(cd) >> 1) + 1;
-    h.sched(0x14, (tick + s16(cd)) >>> 0, ch & 0xff, 0, first, 2 - first, 0);
-    a.setB(c + 0x5f, a.b(c + 0x5f) + (2 - first));
-    adjustVitals(a, t.statBonusT1, ch, 0xfffc, 0xfffe, 0xffff);
-    out.tail = true;
-  }
+  if (flag) { cd = clickTail(a, t, ch, first, cd, tick, h); out.tail = true; }
   out.cooldown = cd;
   return out;
+}
+
+/** the click's tail (+0x13E92..): haste (A4+0x1E2E != 0) makes c = (c >> 1) + 1; event 0x14 at tick + c (ch, 0, first, 2 - first); busy byte += 2 - first; AdjustVitals(ch, -4, -2, -1). Returns c */
+function clickTail(a: A4Mem, t: RuleTables, ch: number, first: number, cd: number, tick: number, h: Pick<MissileHooks, 'sched'>): number {
+  const c = CH(ch);
+  if (a.w(0x1e2e) !== 0) cd = s16(s16(cd) >> 1) + 1;
+  h.sched(0x14, (tick + s16(cd)) >>> 0, ch & 0xff, 0, first, 2 - first, 0);
+  a.setB(c + 0x5f, a.b(c + 0x5f) + (2 - first));
+  adjustVitals(a, t.statBonusT1, ch, 0xfffc, 0xfffe, 0xffff);
+  return cd;
+}
+
+/**
+ * The weapon-box click up to its dispatch, without a side effect (the gates of `weaponBoxClick`: character state / hp, the hand, `useKind`, the back-row rule): what the click
+ * would do now. `kind` 0 = nothing (refused or gated). The remake opens the scroll menu on kind 5 before it runs the reader (`scrollReturn` finishes the click afterwards).
+ */
+export function clickPreview(a: A4Mem, t: RuleTables, pos: number, button: number): { kind: number; ch: number; first: number; item: number; cd: number } {
+  const ch = a.w(0x1e74 + 2 * (pos & 3)), c = CH(ch);
+  const none = { kind: 0, ch, first: 0, item: 0, cd: 5 };
+  if (a.b(c + 0x5f) === 3 || a.w(c + 0x4e) === 0) return none;
+  const frontDead = pos >= 2 ? a.sw(CH(a.w(0x1e74 + 2 * (pos === 2 ? 1 : 0))) + 0x4e) <= 0 : false;
+  const first = a.b(c + 0x5f) === 1 ? 0 : 1, item = a.w(c + (first ? 0x1a : 0x1c));
+  const kind = useKind(a, item, ch, first, button);
+  if (kind === 0 || (kind <= 2 && pos > 1 && !frontDead)) return { ...none, first, item };
+  let cd = 5;
+  if (item !== 0) { cd = s16(Math.floor(a.w(OBJ(item) + 8) / 0x17) + s16(t.speedT3[s8(a.b(c + 0x68))])); if (cd < 5) cd = 5; }
+  return { kind, ch, first, item, cd };
+}
+
+/**
+ * The scroll path of the click after the reader +0x10BCE returned `ret` (+0x13C26..): 1 = an emptied scroll (+0xC == +0xE == 0) is freed (+0x46), its weight removed
+ * (+0x126D2), the hand word +0x16 + 2 (3 - first) cleared, c = 12 and the tail runs (tick read NOW: the game reads A4+0x1750 after the reader returns, +0x13EB6); another
+ * result clears the flag (no tail, c stays `cd0`).
+ */
+export function scrollReturn(a: A4Mem, t: RuleTables, ch: number, first: number, item: number, ret: number, cd0: number, h: Pick<MissileHooks, 'sched' | 'ui'>): { done: boolean; tail: boolean; cooldown: number } {
+  if (ret !== 1) return { done: false, tail: false, cooldown: cd0 };
+  if (a.w(OBJ(item) + 0xc) === 0 && a.w(OBJ(item) + 0xe) === 0) {
+    freeObj(a, item); if (!adjustWeight(a, ch, 0, item)) h.ui?.('refused', { why: 3 }); a.setW(CH(ch) + 0x16 + 2 * (3 - first), 0);
+  }
+  return { done: true, tail: true, cooldown: clickTail(a, t, ch, first, 12, getL(a, 0x1750), h) };
+}
+
+/** the scroll's lines as the reader builds them (+0x10C20): for bit 0..14, word +0xC bit (line = bit) then word +0xE bit (line = 16 + bit) */
+export function scrollLines(a: A4Mem, item: number): number[] {
+  const o = OBJ(item), lines: number[] = [];
+  for (let b = 0; b < 15; b++) {
+    if (a.w(o + 0xc) & (1 << b)) lines.push(b);
+    if (a.w(o + 0xe) & (1 << b)) lines.push(b + 16);
+  }
+  return lines;
 }
 
 /** the routine each scroll line calls (+0x11068 jump table, 31 entries by line id = bit of word +0xC, or 16 + bit of word +0xE); `arg` = the scroll's level word +0x10 where the routine takes one */
@@ -256,11 +296,7 @@ export function scrollRead(a: A4Mem, item: number, pick: number, call: (line: nu
   a.setW(0x1eba, 1);
   if (a.w(0x174a) !== 1) a.setW(0x174a, 1);
   a.setW(0x174a, 10);
-  const lines: number[] = [];
-  for (let b = 0; b < 15; b++) {
-    if (a.w(o + 0xc) & (1 << b)) lines.push(b);
-    if (a.w(o + 0xe) & (1 << b)) lines.push(b + 16);
-  }
+  const lines = scrollLines(a, item);
   const n = lines.length, level = a.w(o + 0x10);
   a.setB(0x1e9e, 0);
   let d2 = pick === 4 || (pick <= 2 && pick <= n - 1) ? pick : 4;

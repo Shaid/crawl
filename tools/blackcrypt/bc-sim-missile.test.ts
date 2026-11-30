@@ -108,3 +108,54 @@ describe('the weapon-box click in the sim: bow, throw, zap, scroll (no attack-un
     expect(s.a.w(CH(0) + 0x56)).toBe(e0 - 4);
   });
 });
+
+// The remake's scroll menu (game-rules 21.7): the click split at the reader (clickPreview, the reader's pre-loop writes, then scrollRead + scrollReturn after the pick).
+describe('the scroll menu as a screen: attack { menu } opens the reader, scrollPick answers it', () => {
+  const setup = (seed = 0) => {
+    const s = mkSim({ cfg: seed ? { seed: (0x2000a0b0c0d0 + seed * 7919).toString(16).padStart(12, '0') } : undefined, monsters: [] });
+    const scroll = thing(s, 40, { b5: 4, weight: 1, wC: 1 | 4, w10: 9 });
+    s.a.setW(CH(1) + 0x1a, scroll);
+    s.structure(12, 11, { b5: 0x10, wC: 2, wE: 3 });
+    return { s, scroll };
+  };
+  const mem = (s: BcSim) => [...s.a.m.entries()].sort((p, q) => p[0] - q[0]);
+  it('open + pick in the same tick leaves the image exactly as the one-step click (the harnessed path), for a pick and for leaving', () => {
+    for (const line of [0, 1, 4]) for (const seed of [1, 2, 3]) {
+      const one = setup(seed), two = setup(seed);
+      one.s.step1([{ kind: 'attack', char: 1, line }]);
+      two.s.step1([{ kind: 'attack', char: 1, menu: true }, { kind: 'scrollPick', line }]);
+      expect(mem(two.s)).toEqual(mem(one.s));
+      expect(two.s.reader).toBeNull();
+    }
+  });
+  it('the menu stays up across ticks (mode word 10, lines and level from the scroll), then the pick casts and the tail reads the tick at the pick', () => {
+    const { s, scroll } = setup();
+    s.step1([{ kind: 'attack', char: 1, menu: true }]);
+    expect(s.reader).toMatchObject({ ch: 1, item: scroll, lines: [0, 2], level: 9 });
+    expect(s.a.w(0x174a)).toBe(10); expect(s.a.w(0x1eba)).toBe(1);
+    expect(queued(s, 0x14)).toEqual([]);
+    s.play(5);
+    const t = s.tick;
+    s.step1([{ kind: 'scrollPick', line: 0 }]);
+    expect(s.reader).toBeNull(); expect(s.a.w(0x174a)).toBe(1);
+    expect(at(s, 'scroll')[0]).toMatchObject({ ret: 1, line: 0, cleared: true });
+    expect(queued(s, 0x14)).toEqual([t + 12]);                             // the command runs before the tick counter moves: due = the tick at the pick + 12
+  });
+  it('A4+0x1E9E shuts the menu as a leave (no line, no tail); the pick is read while the party is held', () => {
+    const { s, scroll } = setup();
+    s.step1([{ kind: 'attack', char: 1, menu: true }]);
+    s.a.setB(0x1e9e, 1);
+    s.step1([]);
+    expect(s.reader).toBeNull(); expect(at(s, 'scroll-close')[0]).toMatchObject({ line: 4, forced: true, tail: false });
+    expect(s.a.w(OBJ(scroll) + 0xc)).toBe(5); expect(s.a.b(0x1e9e)).toBe(0); expect(s.a.w(0x174a)).toBe(1);
+    s.step1([{ kind: 'attack', char: 1, menu: true }]);
+    s.a.setW(0x1756, 30);
+    s.step1([{ kind: 'scrollPick', line: 4 }]);
+    expect(s.reader).toBeNull();
+  });
+  it('a click that is not a scroll runs whole (menu is ignored)', () => {
+    const s = mkSim({ monsters: [] });
+    s.step1([{ kind: 'attack', char: 0, menu: true }]);
+    expect(s.reader).toBeNull(); expect(queued(s, 0x14).length).toBe(1);
+  });
+});

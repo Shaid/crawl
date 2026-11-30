@@ -12,7 +12,7 @@
  *  - the key gate: key timer 1 runs 10 units after a step and further presses queue (ring of 10, 9 usable). The unit is not converted in the rules (`bc-input-timer`);
  *    here 1 unit = tickMs / 10, so the gate is one step per 160 ms tick (hyp). A held key does not repeat (the CIA keyboard reports one press), so OS auto-repeat is dropped.
  */
-import { applyHotspots, dispatch, pressEvent, pickRegion, listFor, keyEvent, actionsOf, newInputState, type RegionLists, type RegionRect, type Hotspot, type InputState, type UiAction, type InputEvent, type Leaf } from '../rules-input';
+import { applyHotspots, dispatch, readerEvent, pressEvent, pickRegion, listFor, keyEvent, actionsOf, newInputState, type RegionLists, type RegionRect, type Hotspot, type InputState, type UiAction, type InputEvent, type Leaf } from '../rules-input';
 import type { BcCmd, BcView } from './engine';
 
 /** The 3D viewport at the screen origin (the confirmed blit descriptors; walker `slots.json` `viewport`). */
@@ -92,12 +92,14 @@ export class BcUi {
   sync(v: BcView) {
     this.st.held = v.held; this.st.order = v.order.slice(); this.st.modal = v.modal; this.st.hp = v.party.map(p => p.hp); this.st.cursor = v.cursor;
     this.st.busy = v.busy;   // A4+0x1A1A: keys beep (sfx 0) and the ring is dropped while it is set
+    // the scroll menu (the reader +0x10BCE): screen mode 10 while the engine's reader is up (it writes A4+0x1EBA = 1, the mode word 10; 1 again when it closes)
+    if (v.reader) { this.st.mode = 10; this.st.prev = 1; } else if (this.st.mode === 10) this.st.mode = 1;
   }
 
   /** the list a press is tested against now: the screen mode's static list with this frame's hotspot slots written in (17.3) */
   regionsNow(drawn: readonly DrawnHotspot[]): RegionRect[] {
     const hot = frameHotspots(drawn);
-    const list = this.lists ? listFor(this.lists, this.st.mode, this.st.options !== 0) : null;
+    const list = this.lists ? (this.st.mode === 10 ? this.lists.pickB : listFor(this.lists, this.st.mode, this.st.options !== 0)) : null;
     if (list) return applyHotspots(list, hot);
     // no lists: the three slots alone, left button (the slot records' own mask is in the data we do not have here)
     return hot.map(h => ({ x: h.x, y: h.y, w: h.w, h: h.h, id: h.id, mask: 0x20, a4: 0, slot: h.slot }));
@@ -143,6 +145,7 @@ export class BcUi {
     const st = this.st;
     st.poll = this.timers.has(1) ? 1 : 0;
     const modeBefore = st.mode;
+    if (st.mode === 10 && v.reader) return this.runReader(ev, v);
     const r = dispatch(st, ev, rects ?? (this.lists ? listFor(this.lists, st.mode, st.options !== 0) ?? undefined : undefined));
     this.startTimers(r.calls);
     const actions = actionsOf(r.calls, st);
@@ -163,6 +166,15 @@ export class BcUi {
     if (st.exit !== 0) { out.notes.push('game menu (SAVE AND PLAY / SAVE AND QUIT / RESUME): use the shell\'s save slots'); st.exit = 0; }
     return out;
   }
+  /** the reader's own loop (rules-input readerEvent, code): a line pick or a leave becomes `scrollPick`; viewport clicks and keys go on as in the dispatcher */
+  private runReader(ev: InputEvent, v: BcView): UiOut {
+    const st = this.st, r = readerEvent(st, ev, v.reader?.lines.length ?? 0);
+    this.startTimers(r.calls);
+    const out: UiOut = { cmds: [], actions: actionsOf(r.calls, st), notes: [], sfx: r.calls.filter(l => l.off === 0x4ae).map(l => l.w?.[0] ?? 0) };
+    if (r.pick !== null) out.cmds.push({ kind: 'scrollPick', line: r.pick });
+    for (const a of out.actions) this.toCommands(a, v, out, 10);
+    return out;
+  }
   /** the name-bar position picked first by the reorder dialog, null = none */
   pendingReorder: number | null = null;
   private startTimers(calls: Leaf[]) {
@@ -180,7 +192,7 @@ export class BcUi {
       case 'openDoor': out.cmds.push({ kind: 'openDoor', char }); break;
       case 'useKey': out.cmds.push({ kind: 'useKey', char }); break;
       case 'trigger': out.cmds.push({ kind: 'pull', char }); break;
-      case 'attack': out.cmds.push({ kind: 'attack', char: st.order[a.char] ?? a.char, hand: a.hand }); break;
+      case 'attack': out.cmds.push({ kind: 'attack', char: st.order[a.char] ?? a.char, hand: a.hand, menu: true }); break;   // menu: a scroll opens the reader's screen (scroll-menu.ts)
       case 'cast': out.cmds.push({ kind: 'cast', char: a.char, slot: a.slot }); break;
       case 'camp': out.cmds.push({ kind: 'rest', on: !v.resting }); break;
       case 'selectActive': out.notes.push(`active character: ${v.party[a.char]?.name ?? a.char}`); break;

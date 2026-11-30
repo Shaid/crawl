@@ -160,5 +160,5 @@ describe('the weapon-box click +0x13768 whole, the missile +0x12E20 / +0x13F10, 
     const walls = fam('click').filter(c => tsClick(c).r.act === 'wall');
     expect(walls.length).toBeGreaterThan(5);
     expect(walls.every(c => oracleLog(c).some(e => e[0] === 'sched' && e[1] === 0x14))).toBe(true);
-  });
+  }, 30000);   // five passes over the full generated set when it is present (about 5 s on an idle machine)
 });

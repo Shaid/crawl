@@ -17,6 +17,7 @@ import { fetchDoorAnim } from './door-anim';
 import { PanelPainter } from './panel-canvas';
 import { panelOps, iconFrame } from './panel';
 import { banner, plaqueOps, inDialogBox, type MessageText } from './messages';
+import { scrollMenuOps } from './scroll-menu';
 import { loadBcBank, voicesFor, voiceFor, slideMarker, type BcBank } from './sound';
 import { SoundRules, type SoundTables } from '../rules-sound';
 import type { Voice } from '../../remake/audio';
@@ -36,7 +37,8 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const g2d = ctx.canvas.getContext('2d')!;
   // the user's own message / plaque text (asset pipeline `messages.json`); without it the dialogs and the message line are silent
   const texts: MessageText | null = await fetch(`${ctx.assetBase}/data/messages.json`).then(r => (r.ok ? (r.json() as Promise<MessageText>) : null)).catch(() => null);
-  let pt: { x: number; y: number } | null = null;   // the pointer in surface pixels (moves and clicks)
+  let pt: { x: number; y: number } | null = null;
+  let readerSeen: unknown = null, readerSince = 0;   // the scroll menu's open time (the unroll runs in real time, scroll-menu.ts)   // the pointer in surface pixels (moves and clicks)
   // sound (sound.ts): the user's own banks, the level bank reloaded on a map change; without the shell audio service or the assets the view is silent
   const audio = ctx.audio ?? null;
   const tables = audio ? await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).then(j => (j?.sound ?? null) as SoundTables | null).catch(() => null) : null;
@@ -94,10 +96,13 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
         ui.sync(v as BcView);
         let ops = panelOps(v as BcView, ui.panelState(), painter.layout, painter.spellNames);
         if (texts && (v as BcView).plaque) ops = [...ops.filter(o => !inDialogBox(o)), ...plaqueOps(v as BcView, texts)];
+        const rd = (v as BcView).reader, rk = rd ? `${rd.char}:${rd.item}` : null;
+        if (rk !== readerSeen) { readerSeen = rk; readerSince = performance.now(); }
+        if (rd) ops = [...ops, ...scrollMenuOps(v as BcView, painter.layout, texts, performance.now() - readerSince)];
         // the cursor item: the game uses the item's 24x24 icon as the mouse pointer (hyp: drawn centred on the pointer; the original's hotspot is not traced)
         const cg = (v as BcView).cursorGfx;
         if (cg && pt && painter.layout.ui) ops.push({ k: 'sprite', atlas: 'items', frame: iconFrame(painter.layout.ui, cg), x: pt.x - 12, y: pt.y - 12 });
-        painter.paint(g2d, ops, { clear: true, gradient: ui.st.mode === 1 });
+        painter.paint(g2d, ops, { clear: true, gradient: ui.st.mode === 1 || ui.st.mode === 10 });
         const bn = texts ? banner(v as BcView, texts) : null;
         if (bn) painter.banner(g2d, bn);
       }
