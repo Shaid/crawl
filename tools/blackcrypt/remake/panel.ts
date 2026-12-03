@@ -17,6 +17,7 @@
 import type { RegionLists, RegionRect } from '../rules-input';
 import type { BcView } from './engine';
 import { inventoryOps, spellBookOps } from './panel-screens';
+import { fmt28012, stripCalls, tombstone, type FeedbackTables, type FxCall, type StripChar } from '../rules-feedback';
 
 /** the generated layout file (data/adventure-ui.json) */
 export interface AdvUiData {
@@ -44,7 +45,7 @@ export function gradientWord(ui: Pick<AdvUiData, 'gradient'>, idx: number, y: nu
 }
 export interface Placed { frame: string; x: number; y: number }
 
-export type Atlas = 'ui' | 'portraits' | 'items' | 'armour' | 'automap';
+export type Atlas = 'ui' | 'portraits' | 'items' | 'armour' | 'automap' | 'throw' | 'floor';
 export type DrawOp =
   | { k: 'sprite'; atlas: Atlas; frame: string; x: number; y: number; /** draw only this sub-rectangle of the frame (frame-relative) */ src?: { x: number; y: number; w: number; h: number }; /** scaled to this size (the overview's hires tiles) */ dw?: number; dh?: number }
   | { k: 'text'; text: string; x: number; y: number; colour: number }
@@ -58,6 +59,8 @@ export interface PanelLayout {
   inv: { equip: Rect[]; pack: Rect[]; tabs: Rect[]; boxes: Record<number, Rect> } | null;
   /** mode 3: the four spell rows, page tabs, page arrows */
   book: { rows: Rect[]; tabs: Rect[]; arrows: Rect[] } | null;
+  /** the combat-feedback tables of the user's S_1 (rules-tables.json `feedback`, game-rules 25); absent in older generated assets: no tombstone then */
+  fx?: FeedbackTables | null;
 }
 export interface Rect { x: number; y: number; w: number; h: number }
 
@@ -107,14 +110,33 @@ export interface PanelState {
   order: number[];
   /** the arrow button being flashed (+0xDA6C: index into the six highlight descriptors), null = none */
   flash: number | null;
+  /** the gem slide's current frame (rules-feedback `gemSlide`, between two flips): drawn instead of the gem, the skull and the arrow pad / options panel */
+  gemFrame?: FxCall[] | null;
+  /** hide the hand-box hit splats (while the flight animation runs: the game draws the splat after the flight returns, +0x13B5E) */
+  hideHits?: boolean;
 }
 
 /** the game's colour numbers (palette indices) the panel uses */
 export const COL = { name: 0x13, shadow: 0x15, text: 0x17, hp: 0x1b, black: 0 } as const;
+/** the generated adventure-ui sheet names a sprite by its descriptor's S_1 offset */
+export const dname = (d: number) => `d${d.toString(16).toUpperCase().padStart(5, '0')}`;
+/** rules-feedback blits and fills as draw operations on the ui sheet (a cropped blit = rows of the full descriptor's image) */
+export function fxOps(ui: AdvUiData, calls: readonly FxCall[]): DrawOp[] {
+  const ops: DrawOp[] = [];
+  for (const c of calls) {
+    if (c.f === 'fill') ops.push({ k: 'fill', x: c.x, y: c.y, w: c.w, h: c.h, colour: c.c });
+    else if (c.f === 'blit') {
+      if (!c.crop) { ops.push({ k: 'sprite', atlas: 'ui', frame: dname(c.d), x: c.x, y: c.y }); continue; }
+      const f = ui.frames[dname(c.crop.of)];
+      ops.push({ k: 'sprite', atlas: 'ui', frame: dname(c.crop.of), x: c.x, y: c.y, src: { x: 0, y: c.crop.row, w: f?.w ?? 64, h: c.crop.rows } });
+    }
+  }
+  return ops;
+}
 /** an item's icon: the 236-byte LUT of +0x20674 by gfx number (item bank 0, slot $D4); the empty hand box draws bank-1 record 0 = icon 175 (+0x14ABE -> +0x2062C(0) reads slot $D8) */
 export const iconFrame = (ui: AdvUiData, gfx: number) => `item${String(ui.iconLut[gfx & 0xff] ?? 0).padStart(3, '0')}`;
-/** the number formatter +0x28012: right-aligned in `width` with spaces */
-export const fmtNum = (v: number, width: number) => String(Math.max(0, v)).padStart(width, ' ');
+/** the number formatter +0x28012 (rules-feedback `fmt28012`, harness): right-aligned in `width` with spaces */
+export const fmtNum = (v: number, width: number) => fmt28012(width, v);
 /** +0x17100..+0x1714E: the HP bar length in pixels (1..22) */
 export const hpBarLen = (hp: number, max: number) => (max > 0 ? Math.floor((Math.trunc((hp * 100) / max) * 21) / 100) + 1 : 1);
 
@@ -126,36 +148,46 @@ export function adventureOps(v: BcView, s: PanelState, L: PanelLayout, spellName
   const sprite = (p: Placed, atlas: Atlas = 'ui') => ops.push({ k: 'sprite', atlas, frame: p.frame, x: p.x, y: p.y });
   sprite(ui.stonePanel);
   for (const p of ui.strip) sprite(p);
-  // gem stone and its centre: the facing letter N / E / S / W with a compass (A4+0x1E28, +0x148F6 -> +0x23CF4(facing)), else the skull (state 4, hyp: initial A5+0x4A2)
-  sprite(ui.gem); sprite(ui.skull[v.compass ? v.pose.facing & 3 : 4]);
-  sprite(s.options ? ui.options : ui.arrows);
-  if (s.flash !== null && !s.options) {
+  // gem stone and its centre: the facing letter N / E / S / W with a compass (A4+0x1E28, +0x148F6 -> +0x23CF4(facing)), else the skull (state 4, hyp: initial A5+0x4A2);
+  // during the gem slide (+0x23D4E, game-rules 25) the frame's own blits instead
+  if (s.gemFrame) ops.push(...fxOps(ui, s.gemFrame));
+  else { sprite(ui.gem); sprite(ui.skull[v.compass ? v.pose.facing & 3 : 4]); sprite(s.options ? ui.options : ui.arrows); }
+  if (s.flash !== null && !s.options && !s.gemFrame) {
     const f = ui.frames[ARROW_FLASH[s.flash]]; if (f) ops.push({ k: 'sprite', atlas: 'ui', frame: ARROW_FLASH[s.flash], x: f.x, y: f.y });
   }
-  const held = v.held > 0;
-  for (let slot = 0; slot < 4; slot++) {
-    const ch = s.order[slot] ?? slot, c = v.party[ch]; if (!c) continue;
-    const pr = L.portrait[slot], nb = L.nameBar[slot];
-    const name = c.name.slice(0, 13);
-    if (c.alive) {
-      ops.push({ k: 'sprite', atlas: 'portraits', frame: tile(c.portrait), x: pr.x, y: pr.y });
-      const m = ui.marker.pos[slot]; ops.push({ k: 'sprite', atlas: 'ui', frame: ch === s.active ? ui.marker.on : ui.marker.off, x: m.x, y: m.y });
-      for (let h = 0; h < 2; h++) {
-        const box = L.hands[slot][h], gfx = c.handGfx[h], busyBit = 2 - h;
-        if (c.hands[h]) ops.push({ k: 'sprite', atlas: 'items', frame: iconFrame(ui, gfx), x: box.x, y: box.y });
-        else if (h === 1) ops.push({ k: 'sprite', atlas: 'items', frame: 'item175', x: box.x, y: box.y });
-        if ((c.busy & busyBit) || held) ops.push({ k: 'sprite', atlas: 'ui', frame: GHOST, x: box.x, y: box.y });
+  // the bottom strip: the per-slot part of the redraw +0x148C8 (rules-feedback `stripCalls`, harness), each call drawn as the game's routine draws it
+  const chars: StripChar[] = v.party.map(c => ({ name: c.name, hp: c.hpWord, hands: c.hands, busy: c.busy, hurt: c.hurt, kind: c.hurtKind, dmg: c.hurtDmg, hits: s.hideHits ? [0, 0] : c.hits, level: c.level, ac: c.ac }));
+  const rect = (i: number): Rect => (i >= 0x11 ? L.portrait[i - 0x11] : i >= 9 ? L.hands[(i - 9) >> 1][(i - 9) & 1] : L.nameBar[i - 4]);
+  const order = [0, 1, 2, 3].map(sl => s.order[sl] ?? sl);
+  if (chars.length < 4) return ops;
+  // the unlit marker of a living, non-active character (part of the strip art the full redraw lays down; the redraw itself only lights the active one)
+  order.forEach((ch, slot) => { if (chars[ch].hp & 0xffff && ch !== s.active) { const m = ui.marker.pos[slot]; ops.push({ k: 'sprite', atlas: 'ui', frame: ui.marker.off, x: m.x, y: m.y }); } });
+  for (const c of stripCalls(chars, order, s.active, v.held > 0, rect)) {
+    switch (c.f) {
+      case 'status': statusOps(ops, ui, c.slot, v.party[c.ch].status); break;
+      case 'marker': { const m = ui.marker.pos[c.slot]; ops.push({ k: 'sprite', atlas: 'ui', frame: ui.marker.on, x: m.x, y: m.y }); break; }
+      // face records 0..3 are the characters' portraits (copied at creation, hyp: drawn from bcdfo); 4..6 the hurt kinds, 7 the dead face
+      case 'face':
+        if (c.k < 4) ops.push({ k: 'sprite', atlas: 'portraits', frame: tile(v.party[c.k].portrait), x: c.x, y: c.y });
+        else ops.push({ k: 'sprite', atlas: 'ui', frame: L.fx ? dname(L.fx.faces + 28 * c.k) : ui.faces[c.k], x: c.x, y: c.y });
+        break;
+      case 'icon': {
+        ops.push({ k: 'sprite', atlas: 'items', frame: iconFrame(ui, v.party[c.ch].handGfx[c.h]), x: c.x, y: c.y });
+        if (c.busy) ops.push({ k: 'sprite', atlas: 'ui', frame: GHOST, x: c.x, y: c.y });   // +0x3FF2 = the icon, then the stipple (+0x401A)
+        break;
       }
-      ops.push({ k: 'text', text: name, x: nb.x + 0x1c - 2 * name.length, y: nb.y + 1, colour: COL.name });
-      ops.push({ k: 'text', text: fmtNum(c.level, 2), x: nb.x + 0x0f, y: nb.y + 0x12, colour: COL.text });
-      ops.push({ k: 'text', text: fmtNum(c.ac, 3), x: nb.x + 0x25, y: nb.y + 0x12, colour: COL.text });
-      statusOps(ops, ui, slot, c.status);
-      const len = hpBarLen(c.hp, c.maxHp), bx = nb.x - 4, by = nb.y + 1;
-      ops.push({ k: 'fill', x: bx, y: by, w: 2, h: 22, colour: COL.black }, { k: 'fill', x: bx, y: by + 22 - len, w: 2, h: len, colour: COL.hp });
-    } else {
-      // dead (+0x14C9C): face record 7 at the portrait (the tombstone panel +0x233CC is not drawn: hyp gap), the name centred on the 40-px plate
-      ops.push({ k: 'sprite', atlas: 'ui', frame: ui.faces[7], x: pr.x, y: pr.y });
-      ops.push({ k: 'text', text: name, x: nb.x + 0x28 - 2 * name.length - 0x14, y: nb.y + 1, colour: COL.name });
+      case 'empty': ops.push({ k: 'sprite', atlas: 'items', frame: 'item175', x: c.x, y: c.y }); break;
+      case 'ghost': ops.push({ k: 'sprite', atlas: 'ui', frame: GHOST, x: c.x, y: c.y }); break;
+      case 'splat': ops.push({ k: 'sprite', atlas: 'ui', frame: L.fx ? dname(L.fx.splat) : 'd20C96', x: c.x, y: c.y }); break;
+      case 'text': ops.push({ k: 'text', text: c.text, x: c.x, y: c.y, colour: c.c }); break;
+      case 'hp': {
+        const ch = v.party[c.ch], nb = L.nameBar[order.indexOf(c.ch)];
+        const len = hpBarLen(ch.hp, ch.maxHp), bx = nb.x - 4, by = nb.y + 1;
+        ops.push({ k: 'fill', x: bx, y: by, w: 2, h: 22, colour: COL.black }, { k: 'fill', x: bx, y: by + 22 - len, w: 2, h: len, colour: COL.hp });
+        break;
+      }
+      case 'tomb': if (L.fx) ops.push(...fxOps(ui, tombstone(L.fx, c.slot))); break;
+      case 'dead': break;
     }
   }
   // right panel (+0xFDD8): the three caster tabs, then the spell-book character's name and memorised lines
@@ -197,7 +229,9 @@ export const PANEL_COVERAGE = [
   { area: 'adventure screen art: stone panel, bottom strip, gem, skull, arrow pad / options, marker, caster tabs', grade: 'code', note: 'S_1 draw tables and descriptor dests (scripts/extract_adventure_ui.py)' },
   { area: 'portraits, hand boxes, names, LV / AC, spell lines positions', grade: 'code', note: 'region records the draw code reads (S_2), offsets cited in panel.ts' },
   { area: 'HP bar', grade: 'code', note: '+0x17100..+0x171B4; the per-line COLOR19/26/27 copper gradient of mode 1 is not reproduced (static palette)' },
-  { area: 'dead character tombstone (+0x233CC), status icons (+0xFD40 / +0xA463A), damage splat in a hand box (+0x233B6), skull animation (A5+0x4A2), gem slide', grade: 'open' },
+  { area: 'bottom strip per slot: faces (portrait / hurt kind / dead), hurt number, hand icons, empty hand, stipple, hit splat and number, tombstone, names, LV / AC', grade: 'harness', note: 'rules-feedback stripCalls / tombstone vs +0x148C8 / +0x233CC (vectors_feedback); portraits from bcdfo hyp' },
+  { area: 'gem slide on the options toggle (+0x23D4E)', grade: 'harness', note: 'frame calls; 20 ms per flip (PAL vertical blank) hyp' },
+  { area: 'status icons (+0xFD40 / +0xA463A), skull animation (A5+0x4A2)', grade: 'open' },
   { area: 'inventory screen (mode 2)', grade: 'hyp', note: 'cells at their region rects (S_2); background colours, the vitals columns and which pack word sits in which cell are hyp' },
   { area: 'spell book (mode 3)', grade: 'hyp', note: 'book art at (0, 144) and its palette (copper +0x1E4CE) code; row text placement, colours and the page-tab art choice hyp' },
 ] as const;

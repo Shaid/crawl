@@ -5,7 +5,7 @@
  * The loop (code, confirmed by the harness): head = byte A4+0x173F (0x96 = empty); if the head node's due long != the tick counter (A4+0x1750) the loop ends. NOT "<=": an overdue
  * head (due < tick) blocks the whole queue forever, only `==` fires. A due node is dispatched on its type byte (+4) with a1 = +5, a2 = +6, a3 = +7, a4 = +8, word +0xA, then POPPED:
  * the active head becomes node.next (+9), the node is pushed on the free list (A4+0x173E) and the loop restarts. Several events with the same due all fire in the same tick, in queue order.
- * Dispatch (chain +0x1F34): 1, 5, 0xA, 0xB are the monster / structure timers (not here, UI only or owned by the monster chain); 0x14 swing-ready; 0x15 hit-ready; 0x16 cast-ready; 0x1E-0x25
+ * Dispatch (chain +0x1F34): 1, 5, 0xA, 0xB are the monster / structure timers (not here, UI only or owned by the monster chain); 0x14 swing-ready; 0x15 hit-ready; 0x16 hurt-display expiry (was "cast-ready"); 0x1E-0x25
  * buff / state expiry (`applyExpiry`, section 11.2); 0x22 CREATE WALL expiry; 0x28 effect-script slot; 0x29 structure timer; any other type pops without effect.
  */
 import { A4Mem, applyExpiry } from './rules-spell';
@@ -29,7 +29,7 @@ export function hitReady(a: A4Mem, ev: DueEvent): void {
   a.setW(c + 0x58 + 2 * ev.a3, 0);
   if ((mode === 1 || mode === 10) && a.sw(c + 0x4e) > 0) a.setB(0x174c, 1);
 }
-/** cast-ready (+0x17F2): byte +0x60 -= 1; at zero for a living character the redraw flag is set (mode 1 / 10: 0x174C; mode 2 / 4 for the viewed character unless A4+0x1A26 == 3, or mode 3 for the active one: 0x174D), then bytes +0x61 and word +0x5C are cleared */
+/** hurt-display expiry (+0x17F2; the old label "cast-ready" was wrong, game-rules 25.1): byte +0x60 -= 1; at zero for a living character the redraw flag is set (mode 1 / 10: 0x174C; mode 2 / 4 for the viewed character unless A4+0x1A26 == 3, or mode 3 for the active one: 0x174D), then bytes +0x61 and word +0x5C are cleared */
 export function castReady(a: A4Mem, ev: DueEvent): void {
   const c = CHAR(ev.a1), mode = a.w(0x174a);
   a.setB(c + 0x60, a.b(c + 0x60) - 1);

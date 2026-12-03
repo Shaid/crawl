@@ -126,7 +126,10 @@ export interface BcView {
     /** status-icon mask +0xFD40: bit i (0-5) = byte +0x82 + i non-zero, bit 1 also for +0x69, bit 6 = +0x8F */ status: number;
     /** inventory screen: the equipment page shown (+0x45, 0..2; `pack` is 3 pages of 6 words) and the open container (+0x44, 0xFF = none) */ invPage: number; openBox: number;
     /** the five container words +0x3A.. (bag boxes 0-3 and the chest box) and their gfx */ boxes: number[]; boxGfx: number[];
-    /** the open container's capacity (record +0x10) and contents (chain +0x0C / +0x12, cell = byte +6), +0x11FDC */ boxCap: number; boxItems: { id: number; gfx: number; cell: number }[] }[];
+    /** the open container's capacity (record +0x10) and contents (chain +0x0C / +0x12, cell = byte +6), +0x11FDC */ boxCap: number; boxItems: { id: number; gfx: number; cell: number }[];
+    /** the hp word +0x4E unsigned (the strip redraw tests it for zero only: a negative hp is drawn alive) */ hpWord: number;
+    /** the hurt display (game-rules 25): count byte +0x60 (DamageCharacter adds 1, event 0x16 five ticks later takes 1), kind byte +0x61 (the face record shown), damage word +0x5C */ hurt: number; hurtKind: number; hurtDmg: number;
+    /** the hit words +0x58 / +0x5A (hand box 0 / 1): the damage of the last hit, shown with the splat until the hit-ready event 0x15 clears it */ hits: [number, number] }[];
   /** the compass word A4+0x1E28 (non-zero: the panel shows the facing letter instead of the skull, +0x148F6) */
   compass: boolean;
   /** what is on the square ahead */
@@ -247,7 +250,8 @@ export const BcEngine = {
         handGfx: [gfxOf(a.w(o + 0x1c)), gfxOf(a.w(o + 0x1a))] as [number, number], packGfx: Array.from({ length: 18 }, (_, i) => gfxOf(a.w(o + 0x16 + 2 * i))),
         status: [0, 1, 2, 3, 4, 5].reduce((m, i) => m | (a.b(o + 0x82 + i) ? 1 << i : 0), 0) | (a.b(o + 0x69) ? 2 : 0) | (a.b(o + 0x8f) ? 0x40 : 0),
         invPage: a.b(o + 0x45), openBox: a.b(o + 0x44), boxes: [0, 1, 2, 3, 4].map(i => a.w(o + 0x3a + 2 * i)), boxGfx: [0, 1, 2, 3, 4].map(i => gfxOf(a.w(o + 0x3a + 2 * i))),
-        ...boxOf(a.b(o + 0x44) < 5 ? a.w(o + 0x3a + 2 * a.b(o + 0x44)) : 0) };
+        ...boxOf(a.b(o + 0x44) < 5 ? a.w(o + 0x3a + 2 * a.b(o + 0x44)) : 0),
+        hpWord: a.w(o + 0x4e), hurt: a.b(o + 0x60), hurtKind: a.b(o + 0x61), hurtDmg: a.w(o + 0x5c), hits: [a.w(o + 0x58), a.w(o + 0x5a)] as [number, number] };
     });
     const scene: BcSceneCell[] = [];
     const [rx, ry] = DIRS[(f + 1) & 3];

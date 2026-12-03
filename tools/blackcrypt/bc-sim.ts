@@ -389,7 +389,8 @@ export class BcSim extends ObjectWorld {
     if (!info) return;
     const r = meleeAttack({ level: a.b(c + 0x5e), str: a.b(c + 0x64), b6c: a.b(c + 0x6c), monHit: a.b(OBJ(P) + 2), monHp: a.sw(OBJ(P) + 8), info, item: item ? 1 : 0 }, this.t, this.rng);
     a.setW(OBJ(P) + 8, r.monHp);
-    if (r.hit) { a.setW(c + 0x58 + 2 * hand, 1); scheduleEvent(a, 0x15, (this.tick + hitReadyDelay(a.w(0x1e2e) !== 0, cd)) >>> 0, k, 0, hand, 0, 0); }
+    // +0x1482A: the hit word is the damage dealt (d5, at least 1), the number the hand box shows until the hit-ready event clears it (game-rules 25)
+    if (r.hit) { a.setW(c + 0x58 + 2 * hand, r.damage & 0xffff); scheduleEvent(a, 0x15, (this.tick + hitReadyDelay(a.w(0x1e2e) !== 0, cd)) >>> 0, k, 0, hand, 0, 0); }
     if (a.w(OBJ(P)) === 0x80c5 && a.sw(OBJ(P) + 8) < 50) { if (a.w(0x1a1e) === 0) a.setW(0x1a1e, 1); a.setW(OBJ(P) + 8, 49); }
     this.note('swing', { ch: k, hit: r.hit, dmg: r.damage, P, monHp: a.sw(OBJ(P) + 8) });
     if (a.sw(OBJ(P) + 8) < 1) this.killMonster(P);

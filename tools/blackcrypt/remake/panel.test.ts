@@ -56,7 +56,8 @@ const fakeL: PanelLayout = {
 };
 const char = (name: string, over: Partial<BcView['party'][number]> = {}): BcView['party'][number] => ({
   name, portrait: 3, page: 0, cls: 0, level: 2, xp: 0, hp: 20, maxHp: 40, food: 0, water: 0, energy: 0, alive: true, spells: [], hands: [0, 0], pack: [], ac: 7,
-  slots: [0xff, 0xff, 0xff, 0xff, 0xff], busy: 0, handGfx: [0, 0], packGfx: [], status: 0, invPage: 0, openBox: 0xff, boxes: [0, 0, 0, 0, 0], boxGfx: [0, 0, 0, 0, 0], boxCap: 0, boxItems: [], ...over,
+  slots: [0xff, 0xff, 0xff, 0xff, 0xff], busy: 0, handGfx: [0, 0], packGfx: [], status: 0, invPage: 0, openBox: 0xff, boxes: [0, 0, 0, 0, 0], boxGfx: [0, 0, 0, 0, 0], boxCap: 0, boxItems: [],
+  hpWord: (over.hp ?? 20) & 0xffff, hurt: 0, hurtKind: 0, hurtDmg: 0, hits: [0, 0], ...over,
 });
 const view = (party: BcView['party'], over: Partial<BcView> = {}) => ({ party, held: 0, compass: false, pose: { map: 1, x: 0, y: 0, facing: 2 }, ...over }) as BcView;
 const st = (over: Partial<PanelState> = {}): PanelState => ({ mode: 1, options: 0, sel: 1, cur: 0, active: 0, order: [0, 1, 2, 3], flash: null, ...over });

@@ -117,10 +117,10 @@ describe.skipIf(!haveData || !haveAssets())('live scene on the retail files (hea
   const HANDLED = new Set([0x16, 0x20, 0x21, 0x12, 0x0f, 0x22, 0x1e, 0x11]);
   const isLoot = (st: BcState, x: number, y: number) => !!FI && st.sim.chain(x, y).some(id => { const a = st.sim.a, t = a.b(OBJ(id) + 5), g = FI.gfxToGroup[a.b(OBJ(id) + 1)]; return (a.w(OBJ(id)) & 0x8000) === 0 && !HANDLED.has(t) && g !== undefined && g !== FI.noneGroup; });
 
-  function frame(map: number, st: BcState, pose: { x: number; y: number; facing: number }, name: string) {
+  function frame(map: number, st: BcState, pose: { x: number; y: number; facing: number }, name: string, hitFlash = false) {
     const scene = loadViewHeadless(map, { level: map, x: pose.x, y: pose.y, facing: pose.facing as 0 | 1 | 2 | 3 });
     st.sim.party(pose.x, pose.y, pose.facing);
-    const live = attachLive(scene, () => st);
+    const live = attachLive(scene, () => st, { hitFlash });
     scene.view.setPose({ level: map, x: pose.x, y: pose.y, facing: pose.facing as 0 | 1 | 2 | 3 });
     scene.view.refreshLive();
     const r = renderRGBA(scene, 2);
@@ -155,12 +155,15 @@ describe.skipIf(!haveData || !haveAssets())('live scene on the retail files (hea
   }, 120000);
   const isMonId = (st: BcState, id: number) => (st.sim.a.w(OBJ(id)) & 0x8000) !== 0;
 
-  it('a hit shows an effect flash over the monster for a few ticks and then it is gone', () => {
+  it('a hit draws nothing over the monster by default (the game shows only the hand-box splat, game-rules 25); the optional flash shows for a few ticks and then it is gone', () => {
     for (let map = 1; map <= 13; map++) {
       const s = find(map, isMon, 2); if (!s) continue;
       const p = { ...s.at(1), facing: s.f };
-      const base = frame(map, s.st, p, `effect-map${map}-before`);
       const id = s.st.sim.chain(s.x, s.y).find(i => isMonId(s.st, i))!;
+      const plain = frame(map, s.st, p, `effect-map${map}-plain`);
+      plain.live.feed([{ what: 'swing', hit: true, P: id, tick: 1 }]); plain.scene.view.refreshLive();
+      expect(plain.scene.view.items.filter(i => i.propType === 'effect')).toHaveLength(0);
+      const base = frame(map, s.st, p, `effect-map${map}-before`, true);
       base.live.feed([{ what: 'swing', hit: true, P: id, tick: 1 }]);
       base.scene.view.refreshLive();
       const fx = base.scene.view.items.filter(i => i.propType === 'effect');

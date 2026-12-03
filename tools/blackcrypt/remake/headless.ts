@@ -65,9 +65,9 @@ export function loadViewHeadless(unitId: number, startPose?: Pose): HeadlessScen
 }
 
 /** attach the engine's live scene to a headless view (the same wiring the browser shell uses) */
-export function attachLive(scene: HeadlessScene, st: () => BcState) {
+export function attachLive(scene: HeadlessScene, st: () => BcState, opts: { hitFlash?: boolean } = {}) {
   const groups = json<{ groups: { index: number; name: string; gfxId: string; frames: string[] }[] }>('data/monster-names.json').groups;
-  const live = createBcLive({ state: st, banks: scene.banks, groups, getPose: () => scene.view.pose, doorAnim: tryJson<DoorAnimTable>('data/door-anim.json') });
+  const live = createBcLive({ state: st, banks: scene.banks, groups, getPose: () => scene.view.pose, doorAnim: tryJson<DoorAnimTable>('data/door-anim.json'), hitFlash: opts.hitFlash });
   scene.view.setLive(live);
   return live;
 }

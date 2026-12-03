@@ -20,6 +20,8 @@ export interface BcLiveOptions {
   onCommand?: (c: BcCmd) => void;
   /** effect sprite frames (BCSPEED atlas names); defaults are a guess at "hit" and "cast" (hyp) */
   effectFrames?: { hit: string[]; cast: string[] };
+  /** draw a flash over a monster hit by a swing (default off: the game draws nothing on the monster, only the splat and number in the hand box, game-rules 25) */
+  hitFlash?: boolean;
   /** the door slide table (`data/door-anim.json`, generated from the user's S_1 by `door-anim-build.ts`); absent = doors switch state without a slide */
   doorAnim?: DoorAnimTable | null;
 }
@@ -90,7 +92,7 @@ export function withPulledChain(base: DrawItem[], latch: PulledChain | null, pos
 export function createBcLive(o: BcLiveOptions): BcLive {
   const frameOf = (b: string) => (name: string): FrameInfo | undefined => { try { const r = o.banks[b].frame(name); return { name, x: r.x, y: r.y, w: r.w, h: r.h }; } catch { return undefined; } };
   const sprites = new MonsterSprites(o.groups, frameOf('monsters'));
-  const fx = new EffectTracker(o.effectFrames ?? { hit: ['gfk03_f1'], cast: ['gfk02_f2'] });
+  const fx = new EffectTracker(o.effectFrames ?? { hit: ['gfk03_f1'], cast: ['gfk02_f2'] }, 4, o.hitFlash ?? false);
   const wallAt = (st: BcState, x: number, y: number, d: number) => x >= 0 && y >= 0 && x < 64 && y < 64 && ((((st.sim.a.w(CELL(x, y)) << 16) | st.sim.a.w(CELL(x, y) + 2)) >>> 0) & (0x1000 << d)) !== 0;
   let slide: DoorSlide | null = null;
   const cellAt = (st: BcState, x: number, y: number) => (((st.sim.a.w(CELL(x, y)) << 16) | st.sim.a.w(CELL(x, y) + 2)) >>> 0);

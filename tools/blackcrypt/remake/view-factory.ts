@@ -23,6 +23,7 @@ import { loadBcBank, voicesFor, voiceFor, slideMarker, type BcBank } from './sou
 import { SoundRules, type SoundTables } from '../rules-sound';
 import type { Voice } from '../../remake/audio';
 import { EndingScreen } from './ending-view';
+import { FxPlayer, gemFrames, flightFrames, flightOps, flightItem } from './feedback-view';
 
 export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const [groups, lists, doorAnim] = await Promise.all([
@@ -69,6 +70,11 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     if (!live?.animating && pendingAfterSlide.length) { for (const v of pendingAfterSlide) audio.play(v); pendingAfterSlide = []; }
   };
   const view = () => BcEngine.view(ctx.state() as BcState);
+  // the game's blocking feedback animations (feedback-view.ts, game-rules 25): the gem slide on the options toggle, the flight of a shot / thrown item; input is dropped meanwhile
+  let gem: FxPlayer | null = null, fly: FxPlayer | null = null, optionsSeen: number | null = null;
+  let fxSlow = 1;   // `?debug=1`: __bcShell.slowFx(n) stretches the feedback frames n times (screenshots)
+  const blankMs = () => (audio?.region === 'NTSC' ? 1000 / 60 : 20) * fxSlow;
+  const fxBusy = () => !!(gem && !gem.done) || !!(fly && !fly.done);
   // the ending (game-rules 24): once FORCEHAMMER has set A4+0x1E88 = 3 the picture is the victory page, then the epilogue overlay from the user's bcdfu / bcdfv (ending-view.ts)
   let ending: EndingScreen | null = null;
   const startEnding = (v: BcView) => new EndingScreen({
@@ -77,7 +83,11 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     line: painter?.mono && texts ? (c, text, x, y) => painter.banner(c, { text, ink: texts.ink[1] ?? texts.ink[0], x, y }) : undefined,
   }, v.victoryText);
   // `?debug=1`: the session state and the ending on window.__bcShell for headless checks (as browser.ts's __bc)
-  if (new URLSearchParams(globalThis.location?.search ?? '').get('debug') === '1') (globalThis as unknown as { __bcShell: unknown }).__bcShell = { state: () => ctx.state(), ending: () => ending };
+  if (new URLSearchParams(globalThis.location?.search ?? '').get('debug') === '1') (globalThis as unknown as { __bcShell: unknown }).__bcShell = {
+    state: () => ctx.state(), ending: () => ending, slowFx: (n: number) => { fxSlow = n; },
+    // play a flight as the `flight` UI note would (feedback-view.ts): item = { kind } or { gfx }
+    flight: (item: { kind: 0 | 1 } | { gfx: number }, depth: number, side: number) => { const fx = painter?.layout.fx; if (fx) fly = new FxPlayer(flightFrames(fx, item, depth, side), blankMs()); },
+  };
   const drawn = () => (gv ? drawnHotspots(gv.items, gv.banks, gv.currentTick) : []);
   // the dispatcher's own requests (the key gate's busy beep, sfx 0): PlaySfx not positional, at once (not on an engine tick)
   const uiSound = (ids: readonly number[]) => {
@@ -106,9 +116,20 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
       if ((v as BcView).won) { if (!ending) { audio?.stop(); ending = startEnding(v as BcView); } ending.draw(g2d, f.dtMs); return; }
       apply(ui.advance(f.dtMs, v as BcView)); surf.render(v, f);
       wantBank((v as BcView).map); if (f.ticks) sound(f); slideSound();
+      const fx = painter?.layout.fx ?? null;
+      if (fx && f.ticks) for (const e of f.events as { what: string; kind?: unknown; gfx?: unknown; depth?: unknown; side?: unknown }[]) {
+        if (e.what === 'flight') fly = new FxPlayer(flightFrames(fx, flightItem(e), Number(e.depth), Number(e.side)), blankMs());
+      }
+      const flyFrame = fly ? fly.advance(f.dtMs) : null; if (fly?.done) fly = null;
       if (painter) {
         ui.sync(v as BcView);
-        let ops = panelOps(v as BcView, ui.panelState(), painter.layout, painter.spellNames);
+        const ps = ui.panelState();
+        // the options toggle runs the gem slide +0x23D4E(new flag) before the panel shows the other pad; skull state as the panel draws it
+        if (fx && optionsSeen !== null && ps.options !== optionsSeen && ps.mode === 1) gem = new FxPlayer(gemFrames(fx, ps.options ? 1 : 0, (v as BcView).compass ? (v as BcView).pose.facing & 3 : 4), blankMs());
+        optionsSeen = ps.options;
+        const gemFrame = gem ? gem.advance(f.dtMs) : null; if (gem?.done) gem = null;
+        let ops = panelOps(v as BcView, { ...ps, gemFrame, hideHits: !!flyFrame }, painter.layout, painter.spellNames);
+        if (fx && flyFrame) ops = [...flightOps(fx, flyFrame), ...ops];
         if (texts && (v as BcView).plaque) ops = [...ops.filter(o => !inDialogBox(o)), ...plaqueOps(v as BcView, texts)];
         const rd = (v as BcView).reader, rk = rd ? `${rd.char}:${rd.item}` : null;
         if (rk !== readerSeen) { readerSeen = rk; readerSince = performance.now(); }
@@ -128,13 +149,13 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
       if (ending) { if (e.type !== 'move' && e.button !== 'middle') ending.button(e.type === 'down'); return; }
       pt = { x: e.x, y: e.y };
       if (e.type !== 'down' || e.button === 'middle') return;
-      if (live?.animating) return;   // the game is inside the door click while the slide plays (no input is read); dropped, not queued (hyp)
+      if (live?.animating || fxBusy()) return;   // the game is inside the door click / the gem slide / the flight while they play (no input is read); dropped, not queued (hyp)
       apply(ui.pointer(e.x, e.y, e.button, view(), drawn()));
     },
     key(e) {
       if (ending) return GAME_KEYS.has(e.code);   // the epilogue reads only the mouse buttons (+0xEEA)
       if (e.type === 'up') return GAME_KEYS.has(e.code);
-      if (live?.animating) return GAME_KEYS.has(e.code);
+      if (live?.animating || fxBusy()) return GAME_KEYS.has(e.code);
       const o = ui.key(e.code, view(), e.repeat); apply(o); return o !== null;
     },
     pick: (x, y) => ui.pick(x, y, drawn()),

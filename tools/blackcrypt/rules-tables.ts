@@ -9,6 +9,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { extractAiScripts, listScripts, aiOpName } from './rules-monster';
 import { readRegionLists } from './rules-input';
 import { extractSoundTables } from './rules-sound';
+import { extractFeedbackTables } from './rules-feedback';
 
 const S1_BASE = 0x80058; // S_1 load address; absolute pointers in S_2 = S1_BASE + S_1 offset
 
@@ -114,7 +115,7 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
       // hand slots (pack row 0 words at record +0x16 + 2 k): hand 0 = k 3 (+0x1C, busy mask 2), hand 1 = k 2 (+0x1A, mask 1); the pack is 3 rows x 6 words (12-byte rows), equipment 5 words at +0x3A
       handWords: [0x1c, 0x1a], packRows: 3, packCols: 6, equipmentWordsAt: 0x3a, equipmentWords: 5,
       // due-event consumers (pop loop +0x12BA, harness): type -> effect
-      events: { 0x01: 'monster act (behaviour VM)', 0x05: 'monster ranged / secondary act (UI timer, owned by the monster chain)', 0x0a: 'damage flash (UI)', 0x0b: 'structure 0x2C animation timer (UI)', 0x14: 'swing-ready: char +0x5F -= a4', 0x15: 'hit-ready: char word +0x58 + 2*a3 = 0', 0x16: 'cast-ready: char +0x60 -= 1, then +0x61 and word +0x5C cleared at zero', 0x1e: 'AC buff expiry', 0x1f: 'stat buff expiry', 0x20: 'compass expiry', 0x21: 'wizard sight expiry', 0x22: 'create-wall expiry', 0x23: 'detect-trap expiry', 0x24: 'haste expiry', 0x25: 'protector expiry', 0x28: 'effect-script slot (UI queue)', 0x29: 'structure timer: +0xA -= 1' },
+      events: { 0x01: 'monster act (behaviour VM)', 0x05: 'monster ranged / secondary act (UI timer, owned by the monster chain)', 0x0a: 'damage flash (UI)', 0x0b: 'structure 0x2C animation timer (UI)', 0x14: 'swing-ready: char +0x5F -= a4', 0x15: 'hit-ready: char word +0x58 + 2*a3 = 0', 0x16: 'hurt display expiry: char +0x60 -= 1, then +0x61 (face kind) and word +0x5C (damage) cleared at zero (game-rules 25.1)', 0x1e: 'AC buff expiry', 0x1f: 'stat buff expiry', 0x20: 'compass expiry', 0x21: 'wizard sight expiry', 0x22: 'create-wall expiry', 0x23: 'detect-trap expiry', 0x24: 'haste expiry', 0x25: 'protector expiry', 0x28: 'effect-script slot (UI queue)', 0x29: 'structure timer: +0xA -= 1' },
       // party square-enter test +0x27BAA verdicts (harness)
       enterVerdicts: { 0: 'free', 1: 'blocked', 2: 'stairs / pit relocation', 3: 'teleporter (+0x10 == 2 or 3)', 4: 'teleporter (+0x10 == 4, no position change)', 5: 'glyph kind 3', 6: 'trap 0x1E', 7: 'glyph kind 2', 8: 'monster', 9: 'teleporter with message' },
     },
@@ -138,6 +139,8 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
     sound: extractSoundTables(s1, s2),
     // pass 15: the character picker's prompt (game-rules 21.8): S_1 offsets only, the text stays in the user's files
     picker: extractPickerText(s1, s2),
+    // pass 18: the combat-feedback draw tables (game-rules 25): gem-slide y bytes, flight path and hot spots, tombstone positions, floor-item LUT (numbers of the user's S_1)
+    feedback: extractFeedbackTables(s1),
   };
 }
 

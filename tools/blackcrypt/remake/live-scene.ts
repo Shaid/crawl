@@ -124,18 +124,20 @@ export interface Effect { frame: string; depth: number; lateral: number; ttl: nu
 export interface BcEventLike { what: string; [k: string]: unknown }
 
 /**
- * Effects from the engine's events, shown for a few ticks over the monster that was hit (swing hit, monster killed) or down the middle (cast). Which of the 16
- * BCSPEED sprite sets belongs to which spell is not decoded per spell here: hit = the set `hit`, cast = the set `cast` (both caller-chosen, hyp).
+ * Effects from the engine's events, shown for a few ticks over the monster that was hit (swing hit; only with `hitFlash`: the game itself draws nothing on a monster it
+ * hits, game-rules 25) or down the middle (cast). Which of the 16 BCSPEED sprite sets belongs to which spell is not decoded per spell here: hit = the set `hit`, cast = the
+ * set `cast` (both caller-chosen, hyp).
  */
 export class EffectTracker {
   effects: Effect[] = [];
   private readonly frames: { hit: string[]; cast: string[] };
   private readonly ttl: number;
-  constructor(frames: { hit: string[]; cast: string[] }, ttl = 4) { this.frames = frames; this.ttl = ttl; }
+  private readonly hitFlash: boolean;
+  constructor(frames: { hit: string[]; cast: string[] }, ttl = 4, hitFlash = true) { this.frames = frames; this.ttl = ttl; this.hitFlash = hitFlash; }
   /** `where(id)` = the scene position of monster `id` ({depth, lateral}) when it is in sight */
   feed(events: BcEventLike[], where: (monsterId: number) => { depth: number; lateral: number } | null) {
     for (const e of events) {
-      if (e.what === 'swing' && e.hit) { const w = where(e.P as number); if (w) this.effects.push({ frame: this.frames.hit[0], ...w, ttl: this.ttl }); }
+      if (e.what === 'swing' && e.hit) { if (!this.hitFlash) continue; const w = where(e.P as number); if (w) this.effects.push({ frame: this.frames.hit[0], ...w, ttl: this.ttl }); }
       else if (e.what === 'cast') this.effects.push({ frame: this.frames.cast[0], depth: 2, lateral: 0, ttl: this.ttl });
     }
   }
