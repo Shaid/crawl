@@ -39,6 +39,8 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   const st: BcState = BcEngine.newGame(world, (Date.now() >>> 0), { map: level, pose: { x: v0.x, y: v0.y, facing: v0.facing } });
   const region: Region = q.get('region')?.toLowerCase() === 'ntsc' ? 'NTSC' : 'PAL';
   const loop = new PlayLoop(st, { region });
+  // `&debug=1`: the live state on window.__bc for headless checks (not the game's)
+  if (q.get('debug') === '1') (window as unknown as { __bc: unknown }).__bc = { st, loop, BcEngine };
   const logLines: string[] = [];
   const hud = document.createElement('pre');
   hud.style.cssText = 'font:12px monospace;margin:0;padding:6px;white-space:pre-wrap;max-height:40vh;overflow:auto;background:#111;color:#ddd';

@@ -113,6 +113,70 @@ describe('map change (stairs)', () => {
   });
 });
 
+describe('map change: the TempDungeons store (game-rules 23)', () => {
+  const cellTile = (st: BcState, x: number, y: number) => (((st.sim.a.w(-0x37ca + (y << 8) + (x << 2)) << 16) >>> 20) & 0xff);
+  /** an auto-map tile far from the walk (as if seen earlier): only the store keeps it */
+  const seeFar = (st: BcState) => { const o = -0x37ca + (11 << 8) + (23 << 2); st.sim.a.setW(o, (st.sim.a.w(o) & 0xf00f) | (0x0f << 4)); };
+  const mk = () => {
+    const m1 = new MapBuilder().room(10, 10, 24, 12).put(13, 11, stairs(2, 20, 11)).put(11, 12, item(0x30, { weight: 1 }));
+    const m2 = new MapBuilder().room(15, 10, 30, 12).put(21, 11, stairs(1, 12, 11)).put(25, 11, monster({ hp: 9 }));
+    const st = BcEngine.newGame(world([m1.build(1), m2.build(2)]), 9, { pose: { x: 11, y: 11, facing: 1 } });
+    st.sim.a.setW(0x1e2a, 1);   // Wizard Sight on: the steps reveal the auto-map
+    return st;
+  };
+  /** step forward until the party is on map `map` (or give up) */
+  const walkTo = (st: BcState, map: number, n = 12) => { const ev: BcEvent[] = []; for (let t = 0; t < n && st.map !== map; t++) ev.push(...BcEngine.step(st, [{ kind: 'move', dir: 'forward' }])); return ev; };
+  it('a map left and re-entered is as the party left it: auto-map, a changed record, a hurt monster', () => {
+    const st = mk();
+    const potion = st.sim.chain(11, 12)[0];
+    st.sim.a.setW(OBJ(potion) + 8, 0x1234);                      // a change to a record on map 1
+    seeFar(st);
+    const ev1 = walkTo(st, 2);
+    expect(at(ev1, 'map-loaded')).toEqual([expect.objectContaining({ map: 2 })]);
+    expect(st.dungeon[0]).not.toBeNull();                         // map 1 went to TempDungeons
+    const P = st.sim.monsterIds[0];
+    expect(st.sim.chain(25, 11)).toContain(P);
+    st.sim.a.setW(OBJ(P) + 8, 3);                                 // hurt the monster on map 2
+    walkTo(st, 1);
+    expect(BcEngine.view(st).pose).toMatchObject({ map: 1, x: 12, y: 11 });
+    expect(cellTile(st, 23, 11)).toBe(0x0f);                       // a square seen before the stairs is still seen
+    const back = st.sim.chain(11, 12);
+    expect(back).toHaveLength(1);
+    expect(st.sim.a.w(OBJ(back[0]) + 8)).toBe(0x1234);            // the changed record came back (under a new id from the free list)
+    walkTo(st, 2);
+    const P2 = st.sim.monsterIds[0];
+    expect(st.sim.a.w(OBJ(P2) + 8)).toBe(3);                      // the monster is still hurt
+    expect(cellTile(st, 20, 11)).toBe(0x0f);
+  });
+  it('null control: without the store (every map read back as the original) the changes are lost', () => {
+    const st = mk();
+    const potion = st.sim.chain(11, 12)[0];
+    st.sim.a.setW(OBJ(potion) + 8, 0x1234); seeFar(st);
+    walkTo(st, 2);
+    st.dungeon[0] = null;
+    walkTo(st, 1);
+    expect(st.sim.a.w(OBJ(st.sim.chain(11, 12)[0]) + 8)).toBe(1);
+    expect(cellTile(st, 23, 11)).not.toBe(0x0f);
+  });
+  it('the store is in the save: save / restore after a map change round-trips, and a save without it still loads', () => {
+    const st = mk(); seeFar(st);
+    walkTo(st, 2);
+    const snap = BcEngine.save(st);
+    const b = BcEngine.restore(st.world, snap);
+    expect(Buffer.from(BcEngine.save(b)).equals(Buffer.from(snap))).toBe(true);
+    walkTo(b, 1); walkTo(st, 1);
+    expect(Buffer.from(BcEngine.save(b)).equals(Buffer.from(BcEngine.save(st)))).toBe(true);
+    expect(cellTile(b, 23, 11)).toBe(0x0f);
+    // an older save (no `dungeon` field) loads, and every map is then read back as the original
+    const old = JSON.parse(new TextDecoder().decode(snap)); delete old.dungeon;
+    const c = BcEngine.restore(st.world, new TextEncoder().encode(JSON.stringify(old)));
+    expect(c.dungeon.every(d => d === null)).toBe(true);
+    walkTo(c, 1);
+    expect(c.map).toBe(1);
+    expect(cellTile(c, 23, 11)).not.toBe(0x0f);
+  });
+});
+
 describe('save / restore', () => {
   const plan = (_s: BcState, t: number): BcCmd[] => (t % 3 === 0 ? [{ kind: 'attack', char: 0 }] : t % 7 === 0 ? [{ kind: 'wait' }] : []);
   const mk = () => corridor(b => b.put(12, 11, monster({ hp: 30, xp: 60 })));

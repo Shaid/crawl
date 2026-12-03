@@ -9,8 +9,9 @@ import { BcSim, type Cmd, type BcConfig } from '../bc-sim';
 import { startingParty } from '../combat-sim';
 import type { RuleTables, WeaponBase } from '../rules';
 import type { AiScripts } from '../rules-monster';
-import { OBJ, CELL, QN, activationScan, scheduleEvent } from '../rules-spell9';
-import { parseBcdfs, entrancePose, isMonster, type BcMap } from './bcdfs';
+import { OBJ, CELL, activationScan } from '../rules-spell9';
+import { parseBcdfs, entrancePose, isMonster, serializeMap, lastRowOf, type BcMap } from './bcdfs';
+import { packMap, unpackMap, bcdfsSlots } from '../rules-mapstore';
 import { loadMapInto } from './world-load';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 import { CLASS_TEMPLATES, CLASS_FIRST_PAGE, defaultParty, checkDraft, portraitIndex, type CharDraft } from './chargen';
@@ -20,15 +21,13 @@ export type { CharDraft };
 export type { Cmd as BcCmd };
 export type BcEvent = { tick: number; what: string; [k: string]: unknown };
 export interface BcRulesData { tables: RuleTables; weaponBase: WeaponBase; scripts: AiScripts; spells?: BcConfig['spells']; plaqueText?: BcConfig['plaqueText']; /** the sound tables (rules-tables.json `sound`): with them the `sfx` / `msfx` events carry channel requests */ sound?: BcConfig['sound'] }
-export interface BcWorld { rules: BcRulesData; maps: BcMap[]; /** 20 starting-kit records (4 characters x 5), when bcdfp was supplied */ kit: Uint8Array[] | null }
+export interface BcWorld { rules: BcRulesData; maps: BcMap[]; /** 20 starting-kit records (4 characters x 5), when bcdfp was supplied */ kit: Uint8Array[] | null;
+  /** the 13 per-map images of the user's bcdfs (what a fresh TempDungeons holds); absent (synthetic worlds) = `serializeMap` of `maps` */ slots?: Uint8Array[] }
 
 const CH = (k: number) => 0x1758 + 0xa8 * k;
 const BCDFS_SIZE = 171005, KIT_OFFSET = 0x585e;   // object ids 1..20 of bcdfp's initial A4 image: id k = A4' - 0x7E20 + 20 k, A4' = data hunk + 0x7FFE (game-rules 18.3)
 export const TICK_MS = 160;   // SetIdlePeriod(10): 8 vblanks PAL (game-rules 10.1)
 const CLASS_NAMES = ['FIGHTER', 'CLERIC', 'MAGIC USER', 'DRUID'];
-/** the char-record words that survive a map change (light, compass, wizard sight, detect, haste, cursor item) */
-const CARRY_WORDS = [0x1754, 0x1e28, 0x1e2a, 0x1e2c, 0x1e2e, 0x1a22];
-const CARRY_EVENTS = new Set([0x14, 0x15, 0x1e, 0x1f, 0x20, 0x21, 0x23, 0x24, 0x25]);
 
 /** seed -> the game's 6-byte RNG state (the original seeds from the clock; any deterministic mapping will do) */
 export function seedToRng(seed: number): string {
@@ -45,7 +44,9 @@ export class BcState {
   /** absolute portrait index (0..35, bcdfo) per character */
   portraits = [0, 9, 18, 27];
   world: BcWorld;
-  constructor(world: BcWorld, seed: number) { this.world = world; this.seed = seed; }
+  /** TempDungeons: the image each map was packed into when the party last left it (game-rules 23); null = never left, the original image is read */
+  dungeon: (Uint8Array | null)[];
+  constructor(world: BcWorld, seed: number) { this.world = world; this.seed = seed; this.dungeon = world.maps.map(() => null); }
 }
 
 function makeSim(world: BcWorld, seed: number): BcSim {
@@ -83,33 +84,34 @@ const kitReserved = (world: BcWorld) => new Set(world.kit ? Array.from({ length:
 function enterMap(st: BcState, map: number, reserved: Set<number>) {
   const m = st.world.maps[map - 1]; if (!m) throw new Error(`no map ${map}`);
   loadMapInto(st.sim, m, reserved);
+  st.sim.a.setB(0x1f12, lastRowOf(m));   // the last row byte the loader +0x18852 sets (the pack walks rows 0..it)
   st.map = map;
 }
 
-/** the stairs follow-up (`+0x16C62`, map load I/O, game-rules 14.7 open): keep the characters, what they carry, the buffs and the clock; everything else is the destination map */
-function changeMap(st: BcState, map: number) {
-  const old = st.sim, oa = old.a;
-  const carried = new Set<number>();
-  const take = (id: number) => { if (!id || carried.has(id)) return; carried.add(id); const o = OBJ(id); if (oa.b(o + 5) === 0x13 || oa.b(o + 5) === 0x23) for (let c = oa.w(o + 0xc); c && !carried.has(c); c = oa.w(OBJ(c) + 0x12)) take(c); };
-  for (let k = 0; k < 4; k++) { for (let i = 0; i < 18; i++) take(oa.w(CH(k) + 0x16 + 2 * i)); for (let i = 0; i < 5; i++) take(oa.w(CH(k) + 0x3a + 2 * i)); }
-  take(oa.w(0x1a22));
-  const events: { type: number; due: number; a1: number; a2: number; a3: number; a4: number; wd: number }[] = [];
-  for (let n = oa.b(0x173f), g = 0; n !== 0x96 && g < 200; n = oa.b(QN(n) + 9), g++) {
-    const t = oa.b(QN(n) + 4);
-    if (CARRY_EVENTS.has(t)) events.push({ type: t, due: ((oa.w(QN(n)) << 16) | oa.w(QN(n) + 2)) >>> 0, a1: oa.b(QN(n) + 5), a2: oa.b(QN(n) + 6), a3: oa.b(QN(n) + 7), a4: oa.b(QN(n) + 8), wd: oa.w(QN(n) + 0xa) });
-  }
-  const fresh = makeSim(st.world, st.seed);
-  fresh.rng = old.rng; fresh.book = old.book; fresh.monsterIds = [];
-  const na = fresh.a;
-  for (let o = CH(0); o < CH(4); o++) na.setB(o, oa.b(o));
-  for (const id of carried) for (let b = 0; b < 20; b++) na.setB(OBJ(id) + b, oa.b(OBJ(id) + b));
-  for (const o of [0x1750, 0x1752, 0x1742, 0x1740, 0x1744, ...CARRY_WORDS]) na.setW(o, oa.w(o));
-  for (let k = 0; k < 4; k++) na.setW(0x1e74 + 2 * k, oa.w(0x1e74 + 2 * k));
-  st.sim = fresh;
-  enterMap(st, map, carried);
-  for (const e of events) scheduleEvent(na, e.type, e.due, e.a1, e.a2, e.a3, e.a4, e.wd);
-  activationScan(na, fresh.rng, fresh.tick);
+/** the image a map is read back from: the stored one, else the original (the user's bcdfs slot, or the synthetic map serialised) */
+function mapImage(st: BcState, map: number): Uint8Array {
+  return st.dungeon[map - 1] ?? st.world.slots?.[map - 1] ?? serializeMap(st.world.maps[map - 1]);
 }
+/**
+ * The map switch of the stairs / teleporter follow-up `+0x16C62(map)` -> `+0x1A578(old, map)` (game-rules 23), run from inside the move by the sim's `mapLoader` hook: the current map
+ * is packed with flag 1 (its records freed, its monster / 0x22 / 0x28 / 0x29 / type-5 events cancelled; every other queued event, the characters and what they carry stay) and stored
+ * as that map's TempDungeons image; A4+0x1E5C = the new map; the new map's image is unpacked (ids from the free list, timers shifted by the time away). Then the code's own resets:
+ * A4+0x1A1E cleared for maps 1-12 (+0x1A67E), +0x1A710: A4+0x1E60 / 0x1E80 / 0x1E82 cleared, screen mode A4+0x174A = 1. The ramp A4+0x1E62 is the sim's (`levelRamps`).
+ */
+function switchMap(st: BcState, map: number) {
+  const sim = st.sim, a = sim.a;
+  if (map < 1 || map > st.world.maps.length) { sim.note('map-change-ignored', { map }); return; }
+  st.dungeon[st.map - 1] = packMap(a, true);
+  a.setW(0x1e5c, map); st.map = map;
+  unpackMap(a, mapImage(st, map));
+  if (map <= 12) a.setW(0x1a1e, 0);
+  for (const o of [0x1e60, 0x1e80, 0x1e82]) a.setW(o, 0);
+  a.setW(0x174a, 1);
+  sim.monsterIds = [];
+  for (let i = 0; i < 4096; i++) for (let id = a.w(CELL(i & 63, i >> 6) + 2) & 0xfff, g = 0; id && g < 700; id = a.w(OBJ(id) + 0x12), g++) if (a.w(OBJ(id)) & 0x8000) sim.monsterIds.push(id);
+  sim.note('map-loaded', { map });
+}
+const attach = (st: BcState) => { st.sim.mapLoader = m => switchMap(st, m); return st; };
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 export interface BcView {
@@ -181,11 +183,11 @@ export const BcEngine = {
   load(files: FileSet, _variant: string, rules?: BcRulesData): BcWorld {
     if (!rules) throw new Error('BcEngine.load needs the rules data (use BcEngine.withRules)');
     const bcdfs = files.read('bcdfs'); if (!bcdfs) throw new Error('bcdfs missing');
-    const maps = parseBcdfs(bcdfs);
+    const maps = parseBcdfs(bcdfs), slots = bcdfsSlots(bcdfs);
     const p = files.read('bcdfp');
     let kit: Uint8Array[] | null = null;
     if (p && p.length >= KIT_OFFSET + 400) { kit = Array.from({ length: 20 }, (_, i) => p.slice(KIT_OFFSET + 20 * i, KIT_OFFSET + 20 * i + 20)); if (kit.some(r => r[0] !== 0)) kit = null; }
-    return { rules, maps, kit };
+    return { rules, maps, kit, slots };
   },
   /** the contract's `load(files, variant)` with the rules bound */
   withRules(rules: BcRulesData) { return { ...BcEngine, load: (f: FileSet, v: string) => BcEngine.load(f, v, rules) }; },
@@ -202,6 +204,8 @@ export const BcEngine = {
     st.names = drafts.map(d => d.name); st.portraits = drafts.map((d, k) => portraitIndex(k, d));
     newParty(st.sim, world, drafts);
     enterMap(st, map, kitReserved(world));
+    st.sim.a.setW(0x1e5c, map);
+    attach(st);
     const p = opts.pose ?? entrancePose(world.maps[map - 1]);
     st.sim.party(p.x, p.y, p.facing);
     activationScan(st.sim.a, st.sim.rng, st.sim.tick);
@@ -211,10 +215,7 @@ export const BcEngine = {
   step(st: BcState, cmds: Cmd[] = []): BcEvent[] {
     const sim = st.sim;
     sim.step1(cmds);
-    const out = sim.log.splice(0) as BcEvent[];
-    const ch = out.find(e => e.what === 'map-change' && typeof e.map === 'number' && e.map >= 1 && e.map <= st.world.maps.length && e.map !== st.map);
-    if (ch) { changeMap(st, ch.map as number); out.push({ tick: st.sim.tick, what: 'map-loaded', map: ch.map }); }
-    return out;
+    return sim.log.splice(0) as BcEvent[];   // a map change ran inside the step (sim.mapLoader -> switchMap) and logged 'map-loaded'
   },
 
   view(st: BcState): BcView {
@@ -293,7 +294,9 @@ export const BcEngine = {
     const keys = [...st.sim.a.m.keys()].sort((p, q) => p - q);
     const rng = (st.sim.rng as unknown as { s: number[] }).s;
     const doc = { v: 1, engine: 'blackcrypt', seed: st.seed, map: st.map, names: st.names, portraits: st.portraits, gameOver: st.sim.gameOver, monsterIds: st.sim.monsterIds, nextFixed: (st.sim as unknown as { nextFixed: number }).nextFixed,
-      rng, book: st.sim.book, reader: st.sim.reader, picker: st.sim.picker, a4: { k: keys, b: keys.map(k => st.sim.a.m.get(k)!) } };
+      rng, book: st.sim.book, reader: st.sim.reader, picker: st.sim.picker, a4: { k: keys, b: keys.map(k => st.sim.a.m.get(k)!) },
+      /** TempDungeons: the maps left behind (base64 images, null = untouched); saves before 2026-12 have none and read every map back as the original */
+      dungeon: st.dungeon.map(img => (img ? b64(img) : null)) };
     return new TextEncoder().encode(JSON.stringify(doc));
   },
   restore(world: BcWorld, bytes: Uint8Array): BcState {
@@ -303,6 +306,8 @@ export const BcEngine = {
     st.sim = makeSim(world, d.seed); st.map = d.map; st.names = d.names; st.portraits = d.portraits ?? [0, 9, 18, 27];
     st.sim.a.m = new Map<number, number>(d.a4.k.map((k: number, i: number) => [k, d.a4.b[i]]));
     (st.sim.rng as unknown as { s: number[] }).s = d.rng;
+    if (Array.isArray(d.dungeon)) d.dungeon.forEach((img: string | null, i: number) => { if (i < st.dungeon.length) st.dungeon[i] = img ? unb64(img) : null; });
+    attach(st);
     st.sim.gameOver = d.gameOver; st.sim.monsterIds = d.monsterIds; (st.sim as unknown as { nextFixed: number }).nextFixed = d.nextFixed; st.sim.book = d.book; st.sim.reader = d.reader ?? null; st.sim.picker = d.picker ?? null;
     return st;
   },
@@ -313,7 +318,7 @@ export const BcEngine = {
       { area: 'death, loot, XP, level-up, DamageCharacter', grade: 'harness' }, { area: 'event queue, expiries', grade: 'harness' }, { area: 'party spells (9 + RAISE DEAD, TELEPORT), rays, 20 simple spells', grade: 'harness' },
       { area: 'doors, enter test, traps, plates, glyphs, pits, keys, item use, boss items', grade: 'harness', note: 'executor, glyph, pit, keys, shell are harnessed (pass 8)' },
       { area: 'vitals, hunger, weight, light counter', grade: 'harness' }, { area: 'map load from bcdfs', grade: 'code', note: 'records verbatim; runtime ids are sequential (hyp)' },
-      { area: 'stairs / map change', grade: 'stub', note: 'characters, carried items, buffs and clock kept; +0x16C62 itself is open' },
+      { area: 'stairs / map change: the TempDungeons per-map store (pack +0x1900E, unpack +0x18852)', grade: 'harness', note: 'rules-mapstore.ts (game-rules 23): a map left is packed and read back as left (auto-map, doors, monsters, items, levers, timers frozen); the UI parts of +0x16C62 (banner, delay, redraw) are not modelled' },
       { area: 'starting kit and party', grade: 'hyp', note: 'bcdfp 0x585C records, ids 1-20; start pose = first corridor square' }, { area: 'rest, LIGHT', grade: 'code' },
       { area: 'spell book memorise / recharge', grade: 'harness', note: 'memoriseClick / rechargeTick; needs rules.spells (BcEngine.withRules); initial owned pages 0 / 5 / 10 code, page items (learnPage) stub' },
       { area: 'relative steps (strafe left / right)', grade: 'code', note: 'MoveParty +0x16CC4(rel): dir = (facing + rel) & 3, read from the disassembly; forward / back paths harness, the two side steps share them' },
@@ -343,6 +348,9 @@ export const BcEngine = {
     ];
   },
 };
+
+const b64 = (u: Uint8Array) => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
 export function describeEvent(e: BcEvent): string {
   const n = (k: string) => String(e[k] ?? '');

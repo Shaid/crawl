@@ -86,7 +86,7 @@ Art and positions, by source:
 
 ## Stubbed or hypothesised
 
-- Map change (`+0x16C62` itself is open, game-rules 14.7): characters, carried items (and containers), light / compass / sight / haste counters, the clock and the buff / swing events are carried, everything else is the destination map; the ramp is only logged by the sim.
+- ~~Map change (`+0x16C62` itself is open, game-rules 14.7)~~ done 2026-12-03 (game-rules 23): a map left is packed into its TempDungeons image and read back as left (auto-map, doors, monsters, items, levers, frozen timers); `BcState.dungeon`, in the save. Still hyp: the first map's runtime ids (next item).
 - Runtime object ids are sequential from 21 (ids 1-20 = starting kit); the game allocates from its free list. Rules read records, not numbers.
 - Start pose: first corridor square of the map (`entrancePose`, same rule as the walker); the real new-game position is not in the data we decoded.
 - Starting kit: bcdfp `0x585E` records as ids 1-20 (game-rules 18.4, code): per character chest armour, legs, the first container (with its child) and the weapon in the hand word +0x1A, as the game's new-game init places them; the other hand starts empty. Visual check 2026-11-29: the hand boxes and AC values match the reference screenshot (hammer, mace, staff, dagger; AC 8 / 6 / 8 / 8).
@@ -98,7 +98,7 @@ Art and positions, by source:
 
 1. Monster placement from the game's own blit code, facing / attack poses, per-spell effect sprites (`bc-remake-monster-placement`).
 2. ~~The UI panels~~ adventure screen drawn 2026-11-29 ("Panels"); left: message log, dead / splat / polymorph states, a creation screen (`bc-remake-ui-panel`).
-3. Map-change fidelity once the RE pass closes `+0x16C62`; per-map arrival poses.
+3. ~~Map-change fidelity once the RE pass closes `+0x16C62`~~ done 2026-12-03 (game-rules 23); left: the new game's first map through the real unpack, per-map arrival poses.
 4. Save slots and a launcher in the shared host shell; a second engine (MM2 or W6) to settle the contract.
 5. ~~Mouse hotspots beyond the door click; the game's own key-repeat behaviour~~ decoded 2026-11-29: region tables, hit test, dispatcher, keyboard map and the key rate gate are in `amiga/game-rules.md` section 17 (`tools/blackcrypt/rules-input.ts`); wired 2026-11-29 ("Input" above). Left: the panels themselves, the floor / alcove / plaque rules, `configuration.dat` bindings.
 

@@ -165,6 +165,9 @@ export class BcSim extends ObjectWorld {
   private curUi: { pick?: number; map?: number; ask?: boolean } | null = null;
   /** P ids of every monster ever added, in order */
   monsterIds: number[] = [];
+  /** the map load of the stairs / teleporter follow-up `+0x16C62` (the pack / unpack of rules-mapstore.ts, game-rules 23), run inside the move like the game does: the remake engine
+   *  sets it; without one (the parity tests) the change is only logged */
+  mapLoader: ((map: number) => void) | null = null;
   light = 0;
   private soundRules: SoundRules | null = null;
   constructor(cfg: BcConfig, freeIds = 60) {
@@ -309,7 +312,7 @@ export class BcSim extends ObjectWorld {
     return {
       scan: () => activationScan(this.a, this.rng, this.tick),
       reveal: () => revealAround(this.a),
-      stairs: map => { this.note('map-change', { map }); if (this.cfg.levelRamps?.[map - 1] !== undefined) this.a.setW(0x1e62, this.cfg.levelRamps[map - 1]); },
+      stairs: map => { this.note('map-change', { map }); if (this.cfg.levelRamps?.[map - 1] !== undefined) this.a.setW(0x1e62, this.cfg.levelRamps[map - 1]); this.mapLoader?.(map); },
       equipRemove: (ch, row, slot) => this.note('unequip-effects', { ch, row, slot }),
       palette: ramp => this.note('ramp', { ramp }),
     };

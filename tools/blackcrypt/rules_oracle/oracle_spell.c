@@ -367,13 +367,13 @@ int main(int argc,char**argv){
   } else if(!strcmp(mode,"script")){
     /* generic: tokens  S seed | H off ret | b/w/l addr val (poke) | C off n sz val.. | r8/r16/r16s/r32 addr (peek, after C) ; ';' ends tokens
        addr is absolute. Output: peeks, then log (off w0 w1 w2 w3 l0), then seed. */
-    static char big[1<<16];
+    static char big[1<<21];   /* `X addr hex` bulk pokes (map images) make long lines */
     while(fgets(big,sizeof big,stdin)){
       char*sp; char*t=strtok_r(big," \t\r\n",&sp); if(!t) continue;
       memcpy(mem,snap,MEM_SIZE); hooks_clear(); stop_pc=RET_SENTINEL; regm=0;
       unsigned char sd[6]={0}; 
       uint32_t coff=0; int cn=0; int csz[16]; uint32_t cval[16]; int called=0;
-      char peekk[256][8]; uint32_t peeka[256]; int np=0;
+      char peekk[256][8]; uint32_t peeka[256]; int np=0; uint32_t dumpa=0, dumpn=0;
       /* first pass: apply pokes/hooks */
       do{
         if(!strcmp(t,"S")){ char*h=strtok_r(NULL," \t\r\n",&sp); for(int i=0;i<6;i++){unsigned q; sscanf(h+2*i,"%2x",&q); sd[i]=q;} set_seed(sd); }
@@ -385,6 +385,8 @@ int main(int argc,char**argv){
           for(int i=0;i<cn;i++){ csz[i]=atoi(strtok_r(NULL," \t\r\n",&sp)); cval[i]=(uint32_t)strtol(strtok_r(NULL," \t\r\n",&sp),0,0);} called=1; }
         else if(!strcmp(t,"G")){ coff=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); stop_pc=S1_BASE+strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); cn=0; called=1; }
         else if(!strcmp(t,"D")||!strcmp(t,"A")){ int n=atoi(strtok_r(NULL," \t\r\n",&sp)); uint32_t vv=(uint32_t)strtol(strtok_r(NULL," \t\r\n",&sp),0,0); int ix=(t[0]=='D'?0:8)+n; regv[ix]=vv; regm|=1u<<ix; }
+        else if(!strcmp(t,"X")){ uint32_t a=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); const char*h=strtok_r(NULL," \t\r\n",&sp); for(size_t i=0;h[2*i]&&h[2*i+1];i++){unsigned q; sscanf(h+2*i,"%2x",&q); w8(a+i,q);} }  /* X addr hex: poke a byte string */
+        else if(!strcmp(t,"M")){ dumpa=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); dumpn=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); }  /* M addr n: print n bytes at addr after the run (hex, before the A4 diff) */
         else if(t[0]=='r'){ strncpy(peekk[np],t,7); peekk[np][7]=0; peeka[np]=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); np++; }
       } while((t=strtok_r(NULL," \t\r\n",&sp)));
       static unsigned char before[0x10000]; uint32_t dlo=A4V-0x8000u, dn=0xA000u;
@@ -397,6 +399,7 @@ int main(int argc,char**argv){
       printf(" | %d",nlog);
       for(int i=0;i<nlog;i++) printf(" %x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",logv[i].off,logv[i].w[0],logv[i].w[1],logv[i].w[2],logv[i].w[3],logv[i].w[4],logv[i].w[5],logv[i].w[6],logv[i].w[7],logv[i].d[1],logv[i].d[2],logv[i].d[3]);
       unsigned char sa[6]; get_seed(sa); printf(" | %02x%02x%02x%02x%02x%02x D0 %d A2 %d A3 %d |",sa[0],sa[1],sa[2],sa[3],sa[4],sa[5],(int)(int16_t)m68k_get_reg(NULL,M68K_REG_D0),(int)(int16_t)m68k_get_reg(NULL,M68K_REG_A2),(int)(int32_t)m68k_get_reg(NULL,M68K_REG_A3));
+      if(dumpn){ printf(" M "); for(uint32_t i=0;i<dumpn;i++) printf("%02x",r8(dumpa+i)); printf(" |"); }
       for(uint32_t i=0;i<dn;i++) if(before[i]!=mem[dlo+i]) printf(" %x:%x",i,mem[dlo+i]);   /* offset from A4-0x8000 */
       printf("\n");
     }
