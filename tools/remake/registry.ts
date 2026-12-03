@@ -53,6 +53,11 @@ export interface ViewContext {
   audio?: import('./audio').ShellAudio;
   /** optional: put a state in the shell's save slots under `name` (default: the live state); a title's own save screen uses it. Absent in hosts without slots */
   saveSlot?(name: string, state?: unknown): void;
+  /**
+   * optional: load the shell's save slot `name` (a title's own load screen uses it): resolves true once the session runs the loaded state (the surface is then rebuilt for it,
+   * as after the shell's own Load button), false when there is no such slot or it cannot be restored (the running game is untouched). Absent in hosts without slots
+   */
+  loadSlot?(name: string): Promise<boolean>;
 }
 
 /** Modifier keys held during an input event. */

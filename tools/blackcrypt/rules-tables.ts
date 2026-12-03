@@ -141,6 +141,8 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
     picker: extractPickerText(s1, s2),
     // pass 18: the combat-feedback draw tables (game-rules 25): gem-slide y bytes, flight path and hot spots, tombstone positions, floor-item LUT (numbers of the user's S_1)
     feedback: extractFeedbackTables(s1),
+    // pass 21: the game menu's pages and delays (game-rules 28): S_1 offsets and DOS ticks read from the game function's own instructions; the text stays in the user's S_1
+    gameMenu: extractGameMenuTables(s1),
   };
 }
 
@@ -202,3 +204,24 @@ export function extractPickerText(s1: Uint8Array, s2: Uint8Array) {
   return { prompt, verbAt: 0x20, routine, spell, line, effect: { 0x84: (9 << 16 | 0xd403) - 0x80058, 0x86: (9 << 16 | 0xd403) - 0x80058 } as Record<number, number> };
 }
 
+
+/**
+ * The game function's pages and delays (S_1 +0xD40C, game-rules 28), every operand checked against its instruction: MOVE.W #1,-(A7); PEA abs.l (the page after a load from
+ * the main menu, from the game menu, after the save-and-play item), CLR.W -(A7); PEA abs.l (the resume item refused), MOVE.L #n,D1 / MOVEQ #n,D1 before Delay (JSR -0xC6(A6)), and
+ * +0x19D28's CLR.W -(A7); PEA d16(PC) failure pages. null when the image is not the one the port knows.
+ */
+export function extractGameMenuTables(s1: Uint8Array) {
+  if (s1.length < 0x19d90) return null;
+  const peaAbs = (o: number, word: number) => (u16(s1, o) === (word ? 0x3f3c : 0x4267) && (!word || u16(s1, o + 2) === word) && u16(s1, o + (word ? 4 : 2)) === 0x4879 ? u32(s1, o + (word ? 6 : 4)) - S1_BASE : -1);
+  const delay = (o: number) => (u16(s1, o) === 0x223c && u16(s1, o + 6) === 0x4eae ? u32(s1, o + 2) : (u16(s1, o) & 0xff00) === 0x7200 && u16(s1, o + 2) === 0x4eae ? s1[o + 1] : -1);
+  const peaPc = (o: number) => (u16(s1, o) === 0x4267 && u16(s1, o + 2) === 0x487a ? o + 4 + s16(s1, o + 4) : -1);
+  const t = {
+    begin: { page: peaAbs(0xd43a, 1), delay: delay(0xd456) },
+    load: { page: peaAbs(0xd4ce, 1), delay: delay(0xd4e6) },
+    resume: { page: peaAbs(0xd5a6, 1), delay: delay(0xd5be) },
+    refuse: peaAbs(0xd604, 0),
+    loadError: [peaPc(0x19d5a), peaPc(0x19d70), peaPc(0x19d86)],
+  };
+  const all = [t.begin.page, t.begin.delay, t.load.page, t.load.delay, t.resume.page, t.resume.delay, t.refuse, ...t.loadError];
+  return all.every(v => v >= 0) ? t : null;
+}

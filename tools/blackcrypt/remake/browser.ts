@@ -55,7 +55,13 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   // the game's input model (game-rules 17): region lists from the user's S_2 (via rules-tables.json), the per-frame hotspots of what the walker drew, the dispatcher
   const ui = new BcUi({ lists: await fetchRegionLists(host.assetBase), tickMs: loop.tickMs });
   if (!ui.hasRegions) host.setStatus('input: region tables not generated (npm run build-assets); only the view hotspots are clickable');
-  const apply = (o: UiOut | null) => { if (!o) return; for (const c of o.cmds) loop.command(c); if (o.notes.length) { logLines.push(...o.notes); host.setStatus(o.notes.join(' / ')); } };
+  const apply = (o: UiOut | null) => {
+    if (!o) return;
+    // the game menu (Esc / region 0x5B, game-rules 28) is drawn by the shell's view only: here the world is not stopped and the request is reported
+    if (o.gameMenu) o.notes.push('game menu (A4+0x1E88 = 1): open the shell (tools/remake/index.html) for BlackCrypt\'s menu screen and the save slots');
+    for (const c of o.cmds) if (c.kind !== 'gameMenu') loop.command(c);
+    if (o.notes.length) { logLines.push(...o.notes); host.setStatus(o.notes.join(' / ')); }
+  };
   const drawn = () => { const v = host.getView() as unknown as LiveView; return v.items && v.banks ? drawnHotspots(v.items, v.banks, v.currentTick) : []; };
   if (host.canvas && host.surfacePoint) {
     host.canvas.addEventListener('pointerdown', ev => {

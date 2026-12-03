@@ -31,6 +31,21 @@ describe('BcEngine scenarios (synthetic maps, no retail data)', () => {
     run(st, 1, () => [{ kind: 'turn', by: 1 }]);
     expect(BcEngine.view(st).pose.facing).toBe(2);
   });
+  it('the game menu (game-rules 28): Esc / region 0x5B stop the world (A4+0x1E88 = 1, even while held); the resume item plays on; a save made meanwhile loads playing (null control: without resume nothing moves)', () => {
+    const st = corridor(() => {});
+    st.sim.a.setW(0x1756, 5);                                      // held: the game menu still gets through
+    run(st, 1, () => [{ kind: 'gameMenu' }]);
+    expect(st.sim.a.w(0x1e88)).toBe(1); st.sim.a.setW(0x1756, 0);
+    const t0 = st.sim.tick, clock = st.sim.a.w(0x1752);
+    run(st, 10, () => [{ kind: 'move', dir: 'forward' }]);
+    expect(BcEngine.view(st).pose.x).toBe(11); expect(st.sim.a.w(0x1752)).toBe(clock); expect(st.sim.tick).toBe(t0);
+    const saved = BcEngine.restore(st.world, BcEngine.save(st));
+    expect(saved.sim.a.w(0x1e88)).toBe(0);                         // the game function clears it after a load (+0xD44A)
+    run(st, 1, () => [{ kind: 'resume' }]);
+    expect(st.sim.a.w(0x1e88)).toBe(0);
+    run(st, 3, () => [{ kind: 'move', dir: 'forward' }]);
+    expect(BcEngine.view(st).pose.x).toBeGreaterThan(11);
+  });
   it('fights a monster to death: XP is awarded, the log says so', () => {
     const st = corridor(b => b.put(12, 11, monster({ hp: 4, xp: 60 })));
     const xp0 = BcEngine.view(st).party[0].xp;

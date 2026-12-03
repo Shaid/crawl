@@ -25,6 +25,8 @@ import type { Voice } from '../../remake/audio';
 import { EndingScreen } from './ending-view';
 import { FxPlayer, gemFrames, flightFrames, flightOps, flightItem, runeOps, type EffectsJson } from './feedback-view';
 import { renderBusy } from '../rules-rune';
+import { GameMenuScreen, loadMenuFiles, type MenuFiles } from './game-menu-view';
+import { setLoadIntro, takeLoadIntro, type GameMenuTables, type LoadIntro } from './game-menu';
 
 export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const [groups, lists, doorAnim] = await Promise.all([
@@ -46,7 +48,8 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   // the picker's prompt offsets (rules-tables.json `picker`, the user's S_1 / S_2)
   // BCSPEED.EFF's groups (asset pipeline, the user's bcdfa): the glyph's rune (game-rules 27)
   const effects: EffectsJson | null = await fetch(`${ctx.assetBase}/data/bcspeed-effects.json`).then(r => (r.ok ? (r.json() as Promise<EffectsJson>) : null)).catch(() => null);
-  const pickerText: PickerText | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).then(j => (j?.picker ?? null) as PickerText | null).catch(() => null);   // the scroll menu's open time (the unroll runs in real time, scroll-menu.ts)   // the pointer in surface pixels (moves and clicks)
+  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const pickerText: PickerText | null = rulesTables?.picker ?? null;
   // sound (sound.ts): the user's own banks, the level bank reloaded on a map change; without the shell audio service or the assets the view is silent
   const audio = ctx.audio ?? null;
   const tables = audio ? await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).then(j => (j?.sound ?? null) as SoundTables | null).catch(() => null) : null;
@@ -87,9 +90,53 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     save: ctx.saveSlot ? letter => { ctx.saveSlot!(`game ${letter}`, endingSaveState(ctx.state() as BcState)); return `saved as game ${letter} (the shell's save slots): load it to play on`; } : undefined,
     line: painter?.mono && texts ? (c, text, x, y) => painter.banner(c, { text, ink: texts.ink[1] ?? texts.ink[0], x, y }) : undefined,
   }, v.victoryText);
+  // the game menu (game-rules 28): Esc / region 0x5B (A4+0x1E88 = 1) or the whole party dead (2) hand the picture to BlackCrypt's menu screen and the game function's menu
+  // loop; a save goes to the shell slot "game <letter>", a load loads it (the session then runs it and this view is rebuilt: the page after the load is the new view's)
+  const fetchData = async (n: string) => { const r = await fetch(`/data/blackcrypt/amiga/${n}`); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; };
+  const menuFiles: Promise<MenuFiles | null> = loadMenuFiles(fetchData);
+  const gmTables: GameMenuTables | null = rulesTables?.gameMenu ?? null;
+  let gm: GameMenuScreen | null = null, gmOver: string | null = null, deadMenu = false;
+  const st0 = () => ctx.state() as BcState;
+  const openGameMenu = (mode: { kind: 'menu'; exit: 1 | 2 } | { kind: 'intro'; intro: LoadIntro }) => {
+    void menuFiles.then(files => {
+      if (!files || !gmTables) {
+        ctx.setStatus('game menu: BlackCrypt or the rules tables not found (npm run build-assets): use the shell\'s save slots; the game plays on');
+        if (mode.kind === 'menu' && mode.exit === 1) ctx.command({ kind: 'resume' });
+        if (mode.kind === 'intro') ctx.command({ kind: 'resume' });
+        return;
+      }
+      gm = new GameMenuScreen(files, gmTables, texts, mode.kind === 'menu' ? { ...mode, eb0: st0().sim.a.w(0x1eb0) } : mode, {
+        save: letter => { if (!ctx.saveSlot) { ctx.setStatus(`game ${letter}: no save slots in this front end`); return 1; } ctx.saveSlot(`game ${letter}`); ctx.setStatus(`saved as game ${letter} (the shell's save slots)`); return 0; },
+        load: async (letter, page, delay, work, fl) => {
+          if (!ctx.loadSlot) return 1;
+          const old = ctx.state();
+          if (!(await ctx.loadSlot(`game ${letter}`))) return 1;
+          const ns = ctx.state() as BcState; if (ns === old) return 1;
+          // the game function goes on with the loaded world: A4+0x1EB0 is not saved (it stays as it was), the page and Delay come before the main loop (+0xD4C0..+0xD4F6)
+          ns.sim.a.setW(0x1e88, 1); if (ns.sim.a.w(0x1eb0) !== fl.eb0) ns.sim.a.setW(0x1eb0, fl.eb0);
+          setLoadIntro(ns, { page, delay, work, eb0: fl.eb0 });
+          return 0;
+        },
+        status: ctx.setStatus,
+      }, blankMs());
+    });
+  };
+  const closeGameMenu = () => {
+    const g = gm; if (!g?.end) return;
+    gm = null;
+    const a = st0().sim.a;
+    switch (g.end.kind) {
+      case 'play':   // A4+0x1E88 = 0, A4+0x1E72 = 1 (the options panel, its region list A4-0x76DE): no gem slide, the display set-up redraws it
+        if (a.w(0x1eb0) !== g.flow.eb0) a.setW(0x1eb0, g.flow.eb0); ui.st.options = 1; optionsSeen = 1; ctx.command({ kind: 'resume' }); break;
+      case 'loaded': break;   // the session runs the loaded game; this view is about to be rebuilt
+      case 'quit': gmOver = 'BlackCrypt quits to AmigaDOS (message 0): in the remake, back to the launcher or load a slot'; ctx.setStatus(gmOver); break;
+      case 'newParty': gmOver = 'BlackCrypt runs the character creation overlay (message 1, bcdfp; not ported): use the shell\'s New game'; ctx.setStatus(gmOver); break;
+    }
+  };
+  { const intro = takeLoadIntro(ctx.state()); if (intro) openGameMenu({ kind: 'intro', intro }); }
   // `?debug=1`: the session state and the ending on window.__bcShell for headless checks (as browser.ts's __bc)
   if (new URLSearchParams(globalThis.location?.search ?? '').get('debug') === '1') (globalThis as unknown as { __bcShell: unknown }).__bcShell = {
-    state: () => ctx.state(), ending: () => ending, slowFx: (n: number) => { fxSlow = n; },
+    state: () => ctx.state(), ending: () => ending, gameMenu: () => gm, slowFx: (n: number) => { fxSlow = n; },
     // play a flight as the `flight` UI note would (feedback-view.ts): item = { kind } or { gfx }
     flight: (item: { kind: 0 | 1 } | { gfx: number }, depth: number, side: number) => { const fx = painter?.layout.fx; if (fx) fly = new FxPlayer(flightFrames(fx, item, depth, side), blankMs()); },
   };
@@ -100,7 +147,10 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     const st = { px: 0, py: 0, facing: 0, rest: view().rest, cell: () => 0 };
     for (const id of ids) for (const r of soundRules.playSfx(st, id, 0, 0, 0)) audio.play(voiceFor(bank, r, region(), 0, `sfx ${id} key gate`));
   };
-  const apply = (o: UiOut | null) => { if (!o) return; uiSound(o.sfx); for (const c of o.cmds) ctx.command(c); if (o.notes.length) ctx.setStatus(o.notes.join(' / ')); };
+  const apply = (o: UiOut | null) => {
+    if (!o) return; uiSound(o.sfx); for (const c of o.cmds) ctx.command(c); if (o.notes.length) ctx.setStatus(o.notes.join(' / '));
+    if (o.gameMenu === 1 && !gm) openGameMenu({ kind: 'menu', exit: 1 });
+  };
   const surf = await createWalkerSurface(ctx, poseOf(view()), {
     poseOf,
     load: (level, pose) => loadBlackCryptView(ctx.assetBase, level, pose, { play: true, onInteract: ctx.setStatus }),
@@ -119,6 +169,9 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   return {
     render(v, f) {
       if ((v as BcView).won) { if (!ending) { audio?.stop(); ending = startEnding(v as BcView); } ending.draw(g2d, f.dtMs); return; }
+      if (gm) { gm.draw(g2d, f.dtMs); if (gm.end) closeGameMenu(); return; }
+      if (gmOver) { g2d.fillStyle = '#000'; g2d.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); return; }
+      if ((v as BcView).gameOver && st0().sim.a.w(0x1e88) === 2 && !deadMenu) { deadMenu = true; audio?.stop(); openGameMenu({ kind: 'menu', exit: 2 }); }
       apply(ui.advance(f.dtMs, v as BcView)); surf.render(v, f);
       wantBank((v as BcView).map); if (f.ticks) sound(f); slideSound();
       const fx = painter?.layout.fx ?? null;
@@ -160,6 +213,8 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
       }
     },
     pointer(e) {
+      if (gm) { if (e.type !== 'move' && e.button !== 'middle') gm.button(e.type === 'down', e.x, e.y, e.button === 'right' ? 'right' : 'left'); return; }
+      if (gmOver) return;
       if (ending) { if (e.type !== 'move' && e.button !== 'middle') ending.button(e.type === 'down', e.x, e.y, e.button === 'right' ? 'right' : 'left'); return; }
       pt = { x: e.x, y: e.y };
       if (e.type !== 'down' || e.button === 'middle') return;
@@ -167,7 +222,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
       apply(ui.pointer(e.x, e.y, e.button, view(), drawn()));
     },
     key(e) {
-      if (ending) return GAME_KEYS.has(e.code);   // the epilogue reads only the mouse buttons (+0xEEA)
+      if (ending || gm || gmOver) return GAME_KEYS.has(e.code);   // the epilogue and BlackCrypt's menu screen read only the mouse buttons (+0xEEA, LAB_0057)
       if (e.type === 'up') return GAME_KEYS.has(e.code);
       if (live?.animating || fxBusy()) return GAME_KEYS.has(e.code);
       const o = ui.key(e.code, view(), e.repeat); apply(o); return o !== null;

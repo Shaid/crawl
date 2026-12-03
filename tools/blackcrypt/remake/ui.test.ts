@@ -110,7 +110,7 @@ describe('BcUi keys (17.6)', () => {
     const st = corridor(); st.sim.a.setW(0x1756, 20); const ui = new BcUi({ lists: null, tickMs: TICK }); const v = BcEngine.view(st);
     expect(v.held).toBe(20);
     expect(ui.key('ArrowUp', v)!.cmds).toEqual([]); expect(ui.key('F1', v)!.actions).toEqual([]);
-    expect(ui.key('Escape', v)!.notes.join()).toMatch(/game menu/);
+    { const o = ui.key('Escape', v)!; expect(o.gameMenu).toBe(1); expect(o.cmds).toEqual([{ kind: 'gameMenu' }]); }
     const free = new BcUi({ lists: null, tickMs: TICK }); st.sim.a.setW(0x1756, 0);
     expect(free.key('ArrowUp', BcEngine.view(st))!.cmds).toHaveLength(1);   // NULL CONTROL: not held
   });
@@ -155,7 +155,7 @@ describe('BcUi with the game\'s region lists (user S_2)', () => {
     const [ax, ay] = centre(find(lists!.mode1, 2)); expect(ui.pointer(ax, ay, 'left', v(), []).cmds).toEqual([]);
     expect(ui.pointer(155, 60, 'left', v(), [doorSwitch]).cmds).toEqual([]);
     const [ox, oy] = centre(find(lists!.mode1, 8)); expect(ui.pointer(ox, oy, 'left', v(), []).actions).toEqual([{ kind: 'options', on: true }]);
-    const [mx, my] = centre(find(lists!.mode1Options, 0x5b)); expect(ui.pointer(mx, my, 'left', v(), []).notes.join()).toMatch(/game menu/);
+    const [mx, my] = centre(find(lists!.mode1Options, 0x5b)); expect(ui.pointer(mx, my, 'left', v(), []).gameMenu).toBe(1);
     const [cx, cy] = centre(find(lists!.mode1Options, 0x5a)); expect(ui.pointer(cx, cy, 'left', v(), []).cmds).toEqual([]);   // camp is dead while held
   });
   withLists('pick reports the region id at a point (the surface\'s pick), with this frame\'s hotspots', () => {

@@ -124,6 +124,10 @@ export type Cmd =
   /** the party reorder `+0x1017E` (rules-reorder.ts, harness): swap the name-bar positions `a` and `b` (4 = cancel) */
   | { kind: 'reorder'; a: number; b: number }
   | { kind: 'rest'; on: boolean }
+  /** leave to the game menu (game-rules 28): Esc (raw 0x45) or the options panel's region 0x5B write A4+0x1E88 = 1 (+0xDAB4, +0xE190); the main loop +0xD6D8 then returns and
+   *  the game function +0xD40C runs its menu loop: the world stands still until `resume` (the menu's resume item, or the page after a load / after a save-and-play: A4+0x1E88 = 0, +0xD4BC / +0xD594 / +0xD616) */
+  | { kind: 'gameMenu' }
+  | { kind: 'resume' }
   | { kind: 'wait' };
 
 const MOVE_REL = { forward: 0, right: 1, back: 2, left: 3 } as const;
@@ -802,6 +806,8 @@ export class BcSim extends ObjectWorld {
       case 'equip': { this.unstow(c.char, c.item); a.setW(CH(c.char) + 0x16 + HAND_WORD[c.hand] - 0x16, c.item); this.note('equip', { ch: c.char, item: c.item, hand: c.hand }); break; }
       case 'rest': a.setW(0x1746, c.on ? 1 : 0); for (let k = 0; k < 4; k++) a.setB(0x1a07 + k, c.on ? 1 : 0); break;
       case 'wait': break;
+      case 'gameMenu': a.setW(0x1e88, 1); break;
+      case 'resume': break;   // handled at the top of step1 (the world does not run while A4+0x1E88 != 0)
     }
   }
   // ------------------------------------------------------------------ the character picker +0x10852 and the map pick +0x3B94 (rules-picker.ts, harness)
@@ -966,9 +972,11 @@ export class BcSim extends ObjectWorld {
     const a = this.a;
     // the map pick has no event loop (+0x3DEC waits on the mouse button): the world stands still until it is answered
     if (this.picker?.kind === 'map') { for (const c of cmds) if (c.kind === 'pickAnswer') this.command(c); if (this.picker) return; }
-    for (const c of cmds) if (!this.won && (a.w(0x1756) === 0 || c.kind === 'scrollPick' || c.kind === 'pickAnswer')) this.command(c);
-    // the main loop tests A4+0x1E88 at its top (+0xD6E0): after FORCEHAMMER nothing else of the world runs (hyp: the rest of this tick is skipped)
-    if (this.won) return;
+    // the game menu (game-rules 28): A4+0x1E88 = 1 means the main loop has returned to the game function's menu loop; nothing of the world runs until the menu resumes
+    if (a.w(0x1e88) === 1) { if (cmds.some(c => c.kind === 'resume')) a.setW(0x1e88, 0); else return; }
+    for (const c of cmds) if (!this.won && (a.w(0x1756) === 0 || c.kind === 'scrollPick' || c.kind === 'pickAnswer' || c.kind === 'gameMenu')) this.command(c);
+    // the main loop tests A4+0x1E88 at its top (+0xD6E0): after FORCEHAMMER, or once Esc / region 0x5B asked for the game menu, nothing else of the world runs (hyp: the rest of this tick is skipped)
+    if (this.won || a.w(0x1e88) === 1) return;
     const t = (this.tick + 1) >>> 0; a.setW(0x1750, t >>> 16); a.setW(0x1752, t & 0xffff);
     const resting = a.w(0x1746) !== 0;
     const hazard = (getL(a, CELL(a.w(0x1742), a.w(0x1740))) & 0x80000000) !== 0;

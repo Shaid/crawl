@@ -316,7 +316,12 @@ export const BcEngine = {
     (st.sim.rng as unknown as { s: number[] }).s = d.rng;
     if (Array.isArray(d.dungeon)) d.dungeon.forEach((img: string | null, i: number) => { if (i < st.dungeon.length) st.dungeon[i] = img ? unb64(img) : null; });
     attach(st);
-    st.sim.gameOver = d.gameOver; st.sim.won = d.won ?? false; st.sim.monsterIds = d.monsterIds; (st.sim as unknown as { nextFixed: number }).nextFixed = d.nextFixed; st.sim.book = d.book; st.sim.reader = d.reader ?? null; st.sim.picker = d.picker ?? null;
+    st.sim.gameOver = d.gameOver; st.sim.won = d.won ?? false;
+    // a game saved while its menu was up comes back playing: the game function clears A4+0x1E88 after every load (+0xD44A / +0xD4BC, game-rules 28); A4+0x1EB0 (a load
+    // failed) is not saved and is cleared when the game function starts (+0xD430): a load from the game menu keeps the old value (the view writes it back)
+    if (st.sim.a.w(0x1e88) === 1) st.sim.a.setW(0x1e88, 0);
+    if (st.sim.a.w(0x1eb0)) st.sim.a.setW(0x1eb0, 0);
+    st.sim.monsterIds = d.monsterIds; (st.sim as unknown as { nextFixed: number }).nextFixed = d.nextFixed; st.sim.book = d.book; st.sim.reader = d.reader ?? null; st.sim.picker = d.picker ?? null;
     return st;
   },
 

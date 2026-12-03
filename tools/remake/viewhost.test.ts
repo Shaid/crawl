@@ -65,6 +65,18 @@ describe('view surface', () => {
     await s.loadSlot('game A'); expect((s.state as FState).x).toBe(42);
     await s.loadSlot('live'); expect((s.state as FState).x).toBe(5);
   });
+  it('a title loads a shell slot through the context: true and the surface is rebuilt for the loaded state; false for a missing slot, the running game untouched (null control)', async () => {
+    const log: Log = { made: [] }; const { s, host } = await open(withFactory(log));
+    host.frame(0, 0); await flush();
+    const c = log.made[0].ctx; c.saveSlot!('game B', { x: 77 });
+    const before = s.state;
+    expect(await c.loadSlot!('game C')).toBe(false); expect(s.state).toBe(before); expect(s.lastError).toMatch(/no slot/);
+    expect(await c.loadSlot!('game B')).toBe(true); expect((s.state as FState).x).toBe(77);
+    host.frame(16, 0); await flush();
+    expect(log.made.length).toBe(2); expect(log.made[0].disposed).toBe(1);
+    host.frame(16, 0); expect((log.made[1].frames.at(-1)!.view as { x: number }).x).toBe(77);
+    expect(log.made[1].ctx.state()).toBe(s.state);
+  });
   it('the shell audio service reaches the factory through the context; without one the member is absent (null control)', async () => {
     const log: Log = { made: [] }; const { host } = await open(withFactory(log)); host.frame(0, 0); await flush();
     expect(log.made[0].ctx.audio).toBeUndefined();

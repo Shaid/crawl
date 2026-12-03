@@ -1,0 +1,77 @@
+/**
+ * The game menu as a screen of the remake (game-rules 28): BlackCrypt's menu screen (`menu-screen.ts`, harness) driven by the game function's menu loop (`game-menu.ts`,
+ * code), in real time. DOM-light like `ending-view.ts`: it draws into a 2D context the caller owns and takes the mouse buttons from the caller; the caller supplies the
+ * shell's save / load and acts on the end (play on, a loaded game, quit, new party).
+ * Two modes: `menu` (the main loop returned with A4+0x1E88 = 1 or 2) and `intro` (a freshly loaded game: its page and Delay, then play).
+ * The executable, its configuration byte and the page texts are the user's (fetched from the dev server's `/data/`, `rules-tables.json`, `messages.json`).
+ */
+import { parseMenuExe, MenuMachine, type MenuExe, type MenuMsg } from './menu-screen';
+import { FlowClock, gameFunction, introFlow, type FlowEnd, type FlowState, type GameMenuTables, type LoadIntro } from './game-menu';
+import { textAt, type MessageText } from './messages';
+
+export interface MenuFiles { exe: MenuExe; cfg: number }
+let cached: Promise<MenuFiles | null> | null = null;
+/** BlackCrypt and Configuration.Dat byte 6 (0 floppy, 1 hard disk), read once per page load */
+export function loadMenuFiles(fetchBytes: (name: string) => Promise<Uint8Array | null>): Promise<MenuFiles | null> {
+  cached ??= Promise.all([fetchBytes('BlackCrypt'), fetchBytes('configuration.dat').then(c => c ?? fetchBytes('Configuration.Dat'))]).then(([x, c]) => {
+    const exe = x ? parseMenuExe(x) : null;
+    return exe ? { exe, cfg: c && c.length > 6 ? c[6] : 0 } : null;
+  }).catch(() => null);
+  return cached;
+}
+
+/** a page's lines: NUL-ended strings from an S_1 offset until an empty one (LAB_008A's loop), as bytes */
+export function pageLines(texts: MessageText | null, off: number): Uint8Array[] {
+  if (!texts) return [];
+  const out: Uint8Array[] = []; const enc = new TextEncoder();
+  for (let i = 0, o = off; i < 24; i++) { const s = textAt(texts, o); if (!s) break; out.push(enc.encode(s)); o += s.length + 1; }
+  return out;
+}
+
+export interface GameMenuHooks {
+  /** load the shell slot of `letter`; 0 = loaded (the session now runs it), 1 = could not */
+  load(letter: string, page: number, delay: number, work: Uint16Array, st: FlowState): Promise<number>;
+  /** save the running game as the shell slot of `letter`; 0 = saved */
+  save(letter: string): number;
+  status(text: string): void;
+}
+export type GameMenuMode = { kind: 'menu'; exit: 1 | 2; eb0: number } | { kind: 'intro'; intro: LoadIntro };
+
+export class GameMenuScreen {
+  readonly machine: MenuMachine;
+  readonly flow: FlowState;
+  private readonly clock: FlowClock<FlowEnd | void>;
+  private readonly queue: MenuMsg[] = [];
+  private img: ImageData | null = null; private rev = -1;
+  /** set when the flow has ended: what the caller does next */
+  end: FlowEnd | null = null;
+  constructor(files: MenuFiles, tables: GameMenuTables, texts: MessageText | null, mode: GameMenuMode, hooks: GameMenuHooks, blankMs = 20) {
+    this.machine = new MenuMachine(files.exe);
+    for (let i = 0; i < 32; i++) this.machine.shown[i] = 0;
+    const lines = (off: number) => pageLines(texts, off);
+    if (mode.kind === 'intro') {
+      this.machine.work.set(mode.intro.work);
+      this.flow = { eb0: mode.intro.eb0 };
+      this.clock = new FlowClock<FlowEnd | void>(introFlow(this.machine, lines(mode.intro.page), mode.intro.delay), this.queue, blankMs,
+        { load: async () => 1, save: () => 1 });
+    } else {
+      this.flow = { eb0: mode.eb0 };
+      this.clock = new FlowClock<FlowEnd | void>(gameFunction(this.machine, files.cfg, tables, lines, this.flow, mode.exit), this.queue, blankMs, {
+        load: (letter, page, delay) => hooks.load(letter, page, delay, this.machine.work.slice(), this.flow),
+        save: letter => hooks.save(letter),
+        note: hooks.status,
+      });
+    }
+  }
+  get done() { return this.clock.done; }
+  /** a mouse button at (x, y) of the 320 x 200 picture (IDCMP MOUSEBUTTONS: 0x68 left press, 0x69 right press, | 0x80 release) */
+  button(down: boolean, x: number, y: number, which: 'left' | 'right') { if (!this.clock.done) this.clock.press({ x, y, code: (which === 'left' ? 0x68 : 0x69) | (down ? 0 : 0x80) }); }
+  draw(ctx: CanvasRenderingContext2D, dtMs: number) {
+    if (!this.clock.done) { this.clock.advance(dtMs); if (this.clock.done) this.end = (this.clock.result as FlowEnd | undefined) ?? { kind: 'play' }; }
+    if (!this.img) this.img = ctx.createImageData(320, 200);
+    if (this.machine.rev !== this.rev) { this.rev = this.machine.rev; this.machine.rgba(this.img.data); }
+    ctx.putImageData(this.img, 0, 0);
+    const W = ctx.canvas.width, H = ctx.canvas.height;
+    if (H > 200) { ctx.fillStyle = '#000'; ctx.fillRect(0, 200, W, H - 200); }
+  }
+}

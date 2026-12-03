@@ -4,9 +4,10 @@
          LAB_0057 fed with batches of IntuiMessages (left / right button codes at random positions, item rows and the gaps between them), the fade out, the clear.
   page   LAB_008A (message 10's page) with synthetic text lines, the message word 0 / 1 / 2 and the text passed in the message or as the argument.
   seq    the ending's order: the page (word 1), then menu 3, on one machine (the fade's working palette carries over).
+  chain  the game menu's orders (game-rules 28): menus 2 / 3 / 4 / 6 / 1 and pages with word 0 (the click prompt) / 1 on one machine.
 The trace is every WaitTOF with FNV-1a hashes of the 48,000-byte bitmap and the shown palette when either changed, the batches Wait() took and the return value: no
 pixels, text or colours of the game are stored (the page lines are synthetic).
-Usage: make_vectors_menu.py <BlackCrypt> [out]. Deterministic. Evidence: harness. See docs/blackcrypt/amiga/game-rules.md section 26."""
+Usage: make_vectors_menu.py <BlackCrypt> [out]. Deterministic. Evidence: harness. See docs/blackcrypt/amiga/game-rules.md sections 26 and 28."""
 import gzip, json, random, re, struct, subprocess, sys, pathlib
 here = pathlib.Path(__file__).resolve().parent
 EXE = sys.argv[1]
@@ -55,6 +56,21 @@ for _ in range(8):
     ls = lines(); b1 = batches((rnd.randrange(0, 320), rnd.randrange(0, 200), 0x68)); cfg = rnd.choice([0, 1])
     b2 = batches((rnd.randrange(72, 256), 8 * (8 + 2 * rnd.randrange(0, 6)) + rnd.randrange(8), 0x68))
     cases.append(dict(kind='seq', cfg=cfg, lines=ls, batches=b1, batches2=b2, line=page(1, 0, ls, b1) + f' ; menu 3 {cfg} ' + bt_str(b2)))
+
+# chain: the game menu's sequences on one machine (game-rules 28): menu 2 -> menu 3 -> the resume page (word 1); menu 2 -> menu 4 -> a failure page (word 0, the prompt)
+# -> menu 4 -> menu 2; menu 2 -> the refused-resume page (word 0) -> menu 2; the party dead: menu 6 -> menu 1 -> menu 4 -> the begin page (word 1). Answers are random items.
+def pick(n, cfg):
+    cnt = {1: 4, 2: 6, 3: 3 if cfg == 0 else 6, 4: 3 if cfg == 0 else 6, 6: 10}[n]
+    return batches((rnd.randrange(72, 256), 8 * (8 + 2 * rnd.randrange(0, min(cnt, 6))) + rnd.randrange(8), 0x68))
+def any_click(): return batches((rnd.randrange(0, 320), rnd.randrange(0, 200), 0x68))
+SHAPES = [['m2', 'm3', 'p1'], ['m2', 'm4', 'p0', 'm4', 'm2'], ['m2', 'p0', 'm2'], ['m6', 'm1', 'm4', 'p1'], ['m6', 'm1', 'm4', 'p0', 'm4', 'p1'], ['m2', 'm3', 'm2', 'm4', 'p1']]
+for k in range(24):
+    cfg = rnd.choice([0, 1]); calls = []
+    for step in SHAPES[k % len(SHAPES)]:
+        if step[0] == 'm': calls.append(dict(kind='menu', menu=int(step[1]), cfg=cfg, batches=pick(int(step[1]), cfg)))
+        else: calls.append(dict(kind='page', word=int(step[1]), ptr=0, lines=lines(), batches=any_click()))
+    line = ' ; '.join(f"menu {c['menu']} {c['cfg']} " + bt_str(c['batches']) if c['kind'] == 'menu' else page(c['word'], 0, c['lines'], c['batches']) for c in calls)
+    cases.append(dict(kind='chain', calls=calls, line=line))
 
 out = subprocess.run([ORACLE, EXE, hex(o00D7), hex(o005F), hex(o008A)], input='\n'.join(c['line'] for c in cases) + '\n', capture_output=True, text=True, check=True).stdout.split('\n')
 for c, l in zip(cases, out): c['trace'] = l; del c['line']

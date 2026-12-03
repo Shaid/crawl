@@ -55,6 +55,8 @@ export interface UiOut {
   event?: InputEvent;
   /** sound requests the dispatcher made itself (leaf +0x4AE: PlaySfx(id, 0, 0, 0)): the key gate's busy beep, sfx 0 (rules-input.ts, harness) */
   sfx: number[];
+  /** A4+0x1E88 written by the dispatcher (1: Esc or region 0x5B, the game menu; game-rules 28) */
+  gameMenu?: number;
 }
 const empty = (): UiOut => ({ cmds: [], actions: [], notes: [], sfx: [] });
 
@@ -166,7 +168,8 @@ export class BcUi {
     else if (modeBefore === 2 && st.mode === 2 && (r.entered?.label === 0xf0d6 || r.calls.some(l => l.off === 0x12128))) out.cmds.push({ kind: 'inv', id: r.entered?.id ?? st.id, cur: st.cur, char: st.active, ask: true });
     else if (r.entered) out.notes.push(`screen ${st.mode} region ${r.entered.id}: handler +0x${r.entered.label.toString(16)} not ported (bc-input-mode24-handlers)`);
     for (const a of actions) this.toCommands(a, v, out, modeBefore);
-    if (st.exit !== 0) { out.notes.push('game menu (SAVE AND PLAY / SAVE AND QUIT / RESUME): use the shell\'s save slots'); st.exit = 0; }
+    // Esc / the options panel's region 0x5B wrote A4+0x1E88 = 1: the main loop returns to the game function's menu (game-rules 28); the view opens it and the engine stops
+    if (st.exit !== 0) { out.gameMenu = st.exit; out.cmds.push({ kind: 'gameMenu' }); st.exit = 0; }
     return out;
   }
   /** the picker that is up (the view's), null = none */
