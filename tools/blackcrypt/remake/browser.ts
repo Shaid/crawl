@@ -7,6 +7,7 @@ import { BcEngine, describeEvent, type BcState } from './engine';
 import { fileSetFromMap } from '../../remake/engine';
 import { PlayLoop, DEFAULT_KEYMAP, type Region } from './play-loop';
 import { createBcLive, type BcLive } from './live-play';
+import type { FloorItemTables } from '../rules-flooritem';
 import { bcEngine, fetchRegionLists } from './shell-entry';
 import { BcUi, type UiOut } from './ui';
 import { drawnHotspots } from './live-play';
@@ -37,6 +38,8 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   const world = eng.load(files, det.variant) as ReturnType<typeof BcEngine.load>;
   const groups = ((await (await fetch(`${host.assetBase}/data/monster-names.json`)).json()) as { groups: Parameters<typeof createBcLive>[0]['groups'] }).groups;
   const doorAnim = await fetchDoorAnim(host.assetBase);
+  // the floor-item drawers' tables (rules-tables.json `floorItem`, game-rules 33): items where the game draws them, as in the shell view; without them the package's anchors stay
+  const floorItems = await fetch(`${host.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).then(j => (j?.floorItem ?? null) as FloorItemTables | null).catch(() => null);
   const v0 = host.getView().pose;
   const st: BcState = BcEngine.newGame(world, (Date.now() >>> 0), { map: level, pose: { x: v0.x, y: v0.y, facing: v0.facing } });
   const region: Region = q.get('region')?.toLowerCase() === 'ntsc' ? 'NTSC' : 'PAL';
@@ -90,7 +93,7 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
     const v = host.getView() as unknown as LiveView;
     if (v === attached || typeof v.setLive !== 'function' || !v.banks?.['monsters']) return;
     attached = v;
-    live = createBcLive({ state: () => st, banks: v.banks, groups, getPose: () => v.pose, doorAnim });   // clicks go through ui.ts, not the package pick
+    live = createBcLive({ state: () => st, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems, mirror: () => (v as unknown as { mirrorToggleActive?: boolean }).mirrorToggleActive ?? false });   // clicks go through ui.ts, not the package pick
     v.setLive(live);
   };
 
@@ -129,7 +132,7 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
       // the door slide: real time, one script step per PAL vblank (door-anim.ts)
       if (live?.advance(dtMs) && ticks === 0) { attached?.refreshLive(); return null; }
       if (ticks === 0) return null;
-      for (const e of events) if (!['step-party', 'ramp'].includes(e.what)) logLines.push(`${e.tick} ${describeEvent(e)}`);
+      for (const e of events) if (!['step-party', 'ramp', 'wipe'].includes(e.what)) logLines.push(`${e.tick} ${describeEvent(e)}`);
       live?.feed(events); live?.tick();
       const v = BcEngine.view(st);
       const p = { level: v.map, x: v.pose.x, y: v.pose.y, facing: v.pose.facing as 0 | 1 | 2 | 3 };
