@@ -8,7 +8,7 @@ import type { EngineEntry, AssetAccess } from '../../remake/registry';
 import type { RegionLists } from '../rules-input';
 import { BANNER_Y } from './messages';
 
-const QUIET = new Set(['step-party', 'ramp', 'sfx', 'msfx']);   // the sound notes go to the audio layer (sound.ts)
+const QUIET = new Set(['step-party', 'ramp', 'sfx', 'msfx', 'wipe']);   // the sound notes go to the audio layer (sound.ts)
 
 export const bcHud = (v: BcView): string[] => {
   const ahead = v.ahead.monsters.length ? `ahead: ${v.ahead.monsters.length} monster(s)` : '';
@@ -40,7 +40,7 @@ export const bcEntry: EngineEntry = {
   hints: {
     keymap: DEFAULT_KEYMAP,
     help: 'Game keys (one step per press, the game\'s key gate): cursor keys move and strafe, Del / Insert (Help) turn, F1-F4 inventory, Esc game menu. Mouse: click a door switch, lock or lever in the view; right-click empty space = inventory / back. Convenience (hold to repeat): W/S/A/D move and strafe, Q/E turn, O open door, Space or 1-4 attack. Spell keys are in the walker page only.',
-    describeEvent: (e: BcEvent) => (QUIET.has(e.what) ? null : `${e.tick} ${describeEvent(e)}`),
+    describeEvent: (e: BcEvent, st?: { names?: string[] }) => (QUIET.has(e.what) ? null : `${e.tick} ${describeEvent(e, st?.names)}`),
     hud: bcHud,
     regions: { PAL: 160, NTSC: 1000 / 6 },
     viewUrl: '/tools/walker/index.html?game=blackcrypt&play=1',

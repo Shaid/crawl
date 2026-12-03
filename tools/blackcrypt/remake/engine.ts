@@ -384,26 +384,28 @@ export function endingSaveState(st: BcState): BcState {
   return c;
 }
 
-export function describeEvent(e: BcEvent): string {
+/** one event as a log line; `names` = the party's names by character (BcState.names, the creation screen's), else the class names of the default party */
+export function describeEvent(e: BcEvent, names: readonly string[] = CLASS_NAMES): string {
   const n = (k: string) => String(e[k] ?? '');
+  const who = (fallback = 'char') => { const k = e.ch as number; return (names[k] ?? '').trim() || CLASS_NAMES[k] || fallback; };
   switch (e.what) {
-    case 'swing': return `${CLASS_NAMES[e.ch as number] ?? 'char'} swings: ${e.hit ? `hits for ${n('dmg')}` : 'misses'}`;
-    case 'shot': case 'throw': return `${CLASS_NAMES[e.ch as number] ?? 'char'} ${e.what === 'shot' ? 'shoots' : 'throws'}: ${e.hit ? `hits monster #${n('P')} for ${n('dmg')}` : e.stuck ? 'the arrow sticks' : `lands at (${n('x')}, ${n('y')})`}`;
+    case 'swing': return `${who()} swings: ${e.hit ? `hits for ${n('dmg')}` : 'misses'}`;
+    case 'shot': case 'throw': return `${who()} ${e.what === 'shot' ? 'shoots' : 'throws'}: ${e.hit ? `hits monster #${n('P')} for ${n('dmg')}` : e.stuck ? 'the arrow sticks' : `lands at (${n('x')}, ${n('y')})`}`;
     case 'picker-open': return `${e.kind === 'map' ? 'map pick' : 'character picker'} opens (routine +0x${(e.routine as number).toString(16)})`;
     case 'picker-answer': return e.kind === 'map' ? `map pick: ${e.map ? `(${(e.map as number) >> 8}, ${(e.map as number) & 0xff})` : 'cancelled'}` : `picked: ${e.pick === 4 ? 'cancelled' : `position ${e.pick}`}`;
-    case 'scroll-open': return `${CLASS_NAMES[e.ch as number] ?? 'char'} unrolls a scroll (${(e.lines as number[]).length} line(s))`;
+    case 'scroll-open': return `${who()} unrolls a scroll (${(e.lines as number[]).length} line(s))`;
     case 'scroll-close': return `scroll menu closed${e.forced ? ' (forced: A4+0x1E9E)' : ''}${e.tail ? `, cooldown ${n('cooldown')}` : ''}`;
-    case 'scroll': return `${CLASS_NAMES[e.ch as number] ?? 'char'} reads a scroll: ${e.line === null || e.line === undefined ? 'nothing chosen' : `line ${n('line')}${e.cleared ? ' (used)' : ''}`}`;
-    case 'monster-hit': return `monster #${n('P')} hits ${CLASS_NAMES[e.ch as number]} for ${n('dmg')}`;
+    case 'scroll': return `${who()} reads a scroll: ${e.line === null || e.line === undefined ? 'nothing chosen' : `line ${n('line')}${e.cleared ? ' (used)' : ''}`}`;
+    case 'monster-hit': return `monster #${n('P')} hits ${who()} for ${n('dmg')}`;
     case 'monster-dead': return `monster #${n('P')} dies`;
     case 'blocked': return `blocked (${n('why')})`;
     case 'door open': return 'the door opens';
     case 'trap': return 'a trap is sprung';
-    case 'pickup': return `${CLASS_NAMES[e.ch as number]} picks up item ${n('item')}`;
-    case 'cast': return `${CLASS_NAMES[e.ch as number]} casts spell ${n('spell')}`;
-    case 'death': return `${CLASS_NAMES[e.ch as number]} dies`;
+    case 'pickup': return `${who()} picks up item ${n('item')}`;
+    case 'cast': return `${who()} casts spell ${n('spell')}`;
+    case 'death': return `${who()} dies`;
     case 'game-over': return 'the party has fallen';
-    case 'levelup': return `${CLASS_NAMES[e.ch as number]} reaches level ${n('level')}`;
+    case 'levelup': return `${who()} reaches level ${n('level')}`;
     case 'map-loaded': return `map ${n('map')}`;
     case 'sfx': case 'msfx': return '';   // the sound notes are for the audio layer (sound.ts), not the event log
     default: return e.what;

@@ -77,6 +77,16 @@ describe('view surface', () => {
     host.frame(16, 0); expect((log.made[1].frames.at(-1)!.view as { x: number }).x).toBe(77);
     expect(log.made[1].ctx.state()).toBe(s.state);
   });
+  it('a rebuilt surface starts with a clear status line (the old surface\'s last text is not left over a loaded game); the first build leaves it alone (null control)', async () => {
+    const log: Log = { made: [] };
+    const rep = await detectAll(src, [withFactory(log)]); const s = await GameSession.open(rep.found[0], src, { json: async () => null }, new SlotStore(memoryKV())); s.newGame(5);
+    const status: string[] = [];
+    const host = new ViewHost(s, { canvas: {} as never, side: {} as never, setStatus: t => { status.push(t); } });
+    host.frame(0, 0); await flush(); expect(status).toEqual([]);
+    log.made[0].ctx.setStatus('the end'); log.made[0].ctx.saveSlot!('game A', { x: 9 });
+    await s.loadSlot('game A'); host.frame(16, 0); await flush();
+    expect(status).toEqual(['the end', '']); expect(log.made.length).toBe(2);
+  });
   it('the shell audio service reaches the factory through the context; without one the member is absent (null control)', async () => {
     const log: Log = { made: [] }; const { host } = await open(withFactory(log)); host.frame(0, 0); await flush();
     expect(log.made[0].ctx.audio).toBeUndefined();

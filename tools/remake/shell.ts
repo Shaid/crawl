@@ -10,6 +10,7 @@ import { ViewHost, toSurface, buttonName, holdsKeys } from './viewhost';
 import { SlotStore, SlotError, localKV, memoryKV, slotListKey, type KV } from './slots';
 import { loadSettings, saveSettings, titleStore, type Settings } from './settings';
 import { ShellAudio, type AudioContextLike } from './audio';
+import { pictureScale, pictureSize } from './layout';
 import type { CoverageRow } from './engine';
 import type { AssetAccess, EngineEntry } from './registry';
 
@@ -121,17 +122,33 @@ function playView(s: GameSession, f: Found) {
   const pause = el('button', { textContent: 'Pause' }); pause.onclick = () => { s.loop.paused = !s.loop.paused; pause.textContent = s.loop.paused ? 'Resume' : 'Pause'; };
   const rows = f.entry.engine.coverage();
   // the picture: the shell owns the canvas and the layout; the entry's viewFactory fills it (none = the text HUD alone)
-  const vh = hints.viewHeight ?? 200, canvas = el('canvas', { class: 'viewport', width: 320, height: vh, style: `aspect-ratio: 320 / ${vh}` }), side = el('div', { class: 'viewside' }), viewNote = el('div', { class: 'tag' });
+  const vh = hints.viewHeight ?? 200, canvas = el('canvas', { class: 'viewport', width: 320, height: vh }), side = el('div', { class: 'viewside' }), viewNote = el('div', { class: 'tag status' });
   const host = new ViewHost(s, { canvas, side, setStatus: t => { viewNote.textContent = t; }, audio, store: titleStore(kv, f.detection.engine) });
   const link = hints.viewUrl && !host.wanted ? el('a', { href: hints.viewUrl, textContent: 'open the 3D view (walker page, separate session)', style: 'color:var(--accent)' }) : '';
-  const stage = host.wanted ? el('div', { class: 'stage' }, el('div', { class: 'viewrow' }, canvas, side), viewNote) : null;
-  root.replaceChildren(el('div', { class: 'row' }, back, el('strong', { textContent: f.detection.title }), pause, fresh, link),
-    el('div', { class: `play${stage ? ' withview' : ''}` },
-      ...(stage ? [stage] : []),
-      el('div', { class: 'info' }, hud, el('h3', { textContent: 'Event log' }), log, el('p', { class: 'tag', textContent: hints.help ?? '' }), msg),
-      el('div', {}, el('h3', { textContent: 'Save slots' }), el('div', { class: 'row' }, name, save), slotBox, el('div', { class: 'row' }, el('span', { class: 'tag', textContent: 'Import:' }), imp),
-        el('h3', { textContent: 'Coverage' }), coverageBar(rows), coverageTable(rows))));
+  // the picture column: the canvas scaled to the space it has (layout.ts; the setting picks fit / integer), the status line under it, the walker's debug canvases (the mini map
+  // and the strip some views draw into ctx.side) folded away under a label
+  const scaleSel = el('select', { title: 'picture scaling' }, el('option', { value: 'fit', textContent: 'fit' }), el('option', { value: 'integer', textContent: 'whole pixels' }));
+  scaleSel.value = settings.scale;
+  const sideBox = el('details', { class: 'viewside-box' }, el('summary', { textContent: 'walker debug views (mini map, strip)' }), side);
+  const stage = host.wanted ? el('div', { class: 'stage' }, canvas, viewNote, sideBox) : null;
+  const coverage = el('details', { class: 'coverage' }, el('summary', { textContent: `Coverage: ${coverageSummary(rows)}` }), coverageBar(rows), coverageTable(rows));
+  const slotsPanel = el('div', {}, el('h3', { textContent: 'Save slots' }), el('div', { class: 'row' }, name, save), slotBox, el('div', { class: 'row' }, el('span', { class: 'tag', textContent: 'Import:' }), imp));
+  const info = el('div', { class: 'info' }, hud, el('h3', { textContent: 'Event log' }), log, el('p', { class: 'tag', textContent: hints.help ?? '' }), msg);
+  root.replaceChildren(el('div', { class: 'row' }, back, el('strong', { textContent: f.detection.title }), pause, fresh, link, ...(stage ? [el('span', { class: 'grow' }), el('label', {}, 'Picture', scaleSel)] : [])),
+    stage ? el('div', { class: 'play withview' }, stage, el('div', { class: 'sidebar' }, info, slotsPanel, coverage))
+      : el('div', { class: 'play' }, info, el('div', {}, slotsPanel, coverage)));
   renderSlots();
+  const fitPicture = () => {
+    if (!stage) return;
+    const r = stage.getBoundingClientRect(), narrow = window.innerWidth <= 800;
+    // the height left in the window under the stage's top, less the status line and the folded debug views; on a narrow page the width alone decides
+    const availH = narrow ? Infinity : window.innerHeight - Math.max(0, r.top) - 56;
+    const sz = pictureSize(320, vh, pictureScale(stage.clientWidth, availH, 320, vh, settings.scale));
+    canvas.style.width = `${sz.width}px`; canvas.style.height = `${sz.height}px`;
+  };
+  scaleSel.onchange = () => { settings = { ...settings, scale: scaleSel.value === 'integer' ? 'integer' : 'fit' }; persist(); fitPicture(); };
+  const ro = typeof ResizeObserver !== 'undefined' && stage ? new ResizeObserver(fitPicture) : null;
+  ro?.observe(stage!); window.addEventListener('resize', fitPicture); fitPicture();
 
   // input: the surface (the title's own input mapping) sees every key and pointer event first; a key it does not consume falls to the entry's key map
   const mods = (ev: KeyboardEvent | MouseEvent) => ({ shift: ev.shiftKey, ctrl: ev.ctrlKey, alt: ev.altKey, meta: ev.metaKey });
@@ -154,7 +171,7 @@ function playView(s: GameSession, f: Found) {
   window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
   let last = performance.now();
   const frame = (now: number) => {
-    if (session !== s) { host.dispose(); audio.stop(); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); return; }
+    if (session !== s) { host.dispose(); audio.stop(); ro?.disconnect(); window.removeEventListener('resize', fitPicture); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); return; }
     const dt = now - last; const n = s.update(dt); last = now;
     host.frame(dt, n);
     if (host.error) viewNote.textContent = `3D view unavailable (text HUD only): ${host.error}`;

@@ -48,7 +48,8 @@ export class ViewHost {
   /** call once per animation frame after `session.update`; `ticks` is its return value */
   frame(dtMs: number, ticks: number) {
     if (!this.wanted || this.dead) return;
-    if (this.bound !== this.session.loop) { this.teardown(); this.error = null; this.build(); return; }
+    // the state was replaced (slot load / import / new game): a fresh surface, and the status line no longer speaks of the old one
+    if (this.bound !== this.session.loop) { const again = this.bound !== null; this.teardown(); this.error = null; if (again) this.ctx.setStatus(''); this.build(); return; }
     if (!this.surface) return;
     try { this.surface.render(this.session.view(), { dtMs, ticks, events: ticks ? this.session.lastEvents : [] }); }
     catch (e) { this.error = (e as Error).message ?? String(e); this.teardown(); }

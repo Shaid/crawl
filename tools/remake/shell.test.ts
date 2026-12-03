@@ -8,6 +8,7 @@ import { detectAll, memorySource, type DataSource } from './detect';
 import { GameSession } from './session';
 import { SlotStore, SlotError, memoryKV, importSlot, slotListKey, AUTOSAVE } from './slots';
 import { loadSettings, saveSettings, titleStore } from './settings';
+import { pictureScale, pictureSize } from './layout';
 import { registry } from './engines';
 
 // ---- the fake engine: files `fake.dat` ('FAKE' + 4 table bytes); state = position on a line, moved by 'right' / 'left' ----
@@ -32,7 +33,7 @@ const fake: Engine<FWorld, FState, FCmd, FEv, { x: number }> = {
 };
 const entry: EngineEntry = {
   id: 'fake', title: 'Fake Game', dataDirs: ['fake/v1'], engine: fake,
-  hints: { keymap: { KeyD: { cmd: 'right', repeat: true }, KeyA: { cmd: 'left', repeat: true } }, describeEvent: (e: FEv) => `moved to ${e.x}`, hud: (v: { x: number }) => [`x=${v.x}`], regions: { PAL: 100, NTSC: 120 } },
+  hints: { keymap: { KeyD: { cmd: 'right', repeat: true }, KeyA: { cmd: 'left', repeat: true } }, describeEvent: (e: FEv, st?: FState) => `moved to ${e.x}${st ? ` at t${st.t}` : ''}`, hud: (v: { x: number }) => [`x=${v.x}`], regions: { PAL: 100, NTSC: 120 } },
 };
 const dat = (table: number[]) => new Uint8Array([70, 65, 75, 69, ...table]);
 const src = (table = [1, 2, 3, 4]) => memorySource({ 'fake/v1/fake.dat': dat(table), 'other/readme.txt': new Uint8Array(3) });
@@ -86,7 +87,7 @@ describe('session: loop, regions, key map', () => {
     expect(session.hudLines()).toEqual(['x=3']);
     expect(session.update(99)).toBe(0); session.loop.keyDown('KeyD');
     expect(session.update(1)).toBe(1); expect(session.view().x).toBe(4);
-    expect(session.logLines).toEqual(['moved to 4']);
+    expect(session.logLines).toEqual(['moved to 4 at t1']);   // the entry reads the state after the tick (BC: the party's names)
     session.loop.keyUp('KeyD');
     session.setRegion('NTSC'); expect(session.tickMs).toBe(120);
     expect(session.update(119)).toBe(0); expect(session.update(1)).toBe(1);
@@ -141,10 +142,23 @@ describe('save slots', () => {
   });
 });
 
+describe('picture scaling (layout.ts)', () => {
+  it('fit: the largest aspect-correct size; integer: the largest whole multiple, fit below 1x; the narrower side decides', () => {
+    expect(pictureScale(1000, 2000, 320, 200, 'fit')).toBeCloseTo(3.125); expect(pictureScale(1000, 2000, 320, 200, 'integer')).toBe(3);
+    expect(pictureScale(2000, 450, 320, 200, 'fit')).toBeCloseTo(2.25); expect(pictureScale(2000, 450, 320, 200, 'integer')).toBe(2);
+    expect(pictureScale(200, 900, 320, 200, 'integer')).toBeCloseTo(0.625);
+    expect(pictureScale(1000, Infinity, 320, 210, 'fit')).toBeCloseTo(3.125);
+    expect(pictureScale(0, 0, 320, 200, 'fit')).toBe(1);
+    expect(pictureSize(320, 210, 2.5)).toEqual({ width: 800, height: 525 });
+  });
+});
+
 describe('settings', () => {
   it('round trip and clamping; junk falls back to defaults', () => {
     const kv = memoryKV(); expect(loadSettings(kv)).toMatchObject({ region: 'PAL', volume: 0.8 });
-    saveSettings(kv, { region: 'NTSC', volume: 2, muted: false, autosaveSec: 30 }); expect(loadSettings(kv)).toEqual({ region: 'NTSC', volume: 1, muted: false, autosaveSec: 30 });
+    expect(loadSettings(kv).scale).toBe('fit');
+    saveSettings(kv, { region: 'NTSC', volume: 2, muted: false, autosaveSec: 30, scale: 'integer' }); expect(loadSettings(kv)).toEqual({ region: 'NTSC', volume: 1, muted: false, autosaveSec: 30, scale: 'integer' });
+    kv.set('crawl.shell.settings', JSON.stringify({ scale: 'huge' })); expect(loadSettings(kv).scale).toBe('fit');
     kv.set('crawl.shell.settings', '{{'); expect(loadSettings(kv).region).toBe('PAL');
   });
   it('a title store keeps its own keys apart from other titles and from the slots', () => {

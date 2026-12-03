@@ -55,6 +55,11 @@ describe('BcEngine scenarios (synthetic maps, no retail data)', () => {
     expect(BcEngine.view(st).party[0].xp).toBeGreaterThan(xp0);
     expect(BcEngine.view(st).ahead.monsters).toHaveLength(0);
     expect(describeEvent(at(ev, 'monster-dead')[0])).toMatch(/dies/);
+    // the log names the party's own characters (the creation screen's names), the class names without them (null control)
+    const sw = at(ev, 'swing')[0];
+    expect(describeEvent(sw, ['ARN', 'BEL', 'CAS', 'DOR'])).toMatch(/^ARN swings/);
+    expect(describeEvent(sw)).toMatch(/^FIGHTER swings/);
+    expect(describeEvent(sw, ['  ', '', '', ''])).toMatch(/^FIGHTER swings/);
   });
   it('null control: a party that never attacks does not kill the monster', () => {
     const st = corridor(b => b.put(12, 11, monster({ hp: 4, xp: 60 })));

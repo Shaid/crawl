@@ -63,7 +63,7 @@ export class GameSession {
     this.lastEvents = events;
     if (ticks === 0) return 0;
     const d = this.found.entry.hints.describeEvent;
-    for (const e of events) { const t = d ? d(e) : null; if (t) this.logLines.push(t); }
+    for (const e of events) { const t = d ? d(e, this.loop.st) : null; if (t) this.logLines.push(t); }
     if (this.logLines.length > this.logLimit) this.logLines.splice(0, this.logLines.length - this.logLimit);
     if (this.autosaveMs > 0) { this.sinceAutosave += dtMs; if (this.sinceAutosave >= this.autosaveMs) this.saveSlot(AUTOSAVE); }
     return ticks;

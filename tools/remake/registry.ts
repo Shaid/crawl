@@ -16,8 +16,8 @@ export interface ShellHints {
   keymap?: KeyMap<any>;   // eslint-disable-line @typescript-eslint/no-explicit-any
   /** one line of help text under the HUD */
   help?: string;
-  /** event -> log line; null / absent = not shown */
-  describeEvent?(e: any): string | null;   // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** event -> log line; null / absent = not shown. `state` is the session's engine state after the tick (e.g. for the party's names), read-only */
+  describeEvent?(e: any, state?: any): string | null;   // eslint-disable-line @typescript-eslint/no-explicit-any
   /** view -> HUD lines (the shell has no idea what a view contains) */
   hud?(view: any): string[];   // eslint-disable-line @typescript-eslint/no-explicit-any
   /** per-region tick period in ms, when the title has a PAL/NTSC difference; absent = the engine's `timing.tickMs`, no region setting */
