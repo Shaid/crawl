@@ -10,6 +10,7 @@ import { extractAiScripts, listScripts, aiOpName } from './rules-monster';
 import { readRegionLists } from './rules-input';
 import { extractSoundTables } from './rules-sound';
 import { extractFeedbackTables } from './rules-feedback';
+import { extractFieldTables } from './rules-field';
 
 const S1_BASE = 0x80058; // S_1 load address; absolute pointers in S_2 = S1_BASE + S_1 offset
 
@@ -143,6 +144,8 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
     feedback: extractFeedbackTables(s1),
     // pass 21: the game menu's pages and delays (game-rules 28): S_1 offsets and DOS ticks read from the game function's own instructions; the text stays in the user's S_1
     gameMenu: extractGameMenuTables(s1),
+    // pass 21: the magic field / teleporter drawer +0x21504 / +0x214F4 (game-rules 29): piece table, copper band and colour cycle (numbers of the user's S_1)
+    field: extractFieldTables(s1),
   };
 }
 

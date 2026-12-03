@@ -25,6 +25,7 @@ import type { Voice } from '../../remake/audio';
 import { EndingScreen } from './ending-view';
 import { FxPlayer, gemFrames, flightFrames, flightOps, flightItem, runeOps, type EffectsJson } from './feedback-view';
 import { renderBusy } from '../rules-rune';
+import { fieldsInView, fieldFrame, type FieldTables } from '../rules-field';
 import { GameMenuScreen, loadMenuFiles, type MenuFiles } from './game-menu-view';
 import { setLoadIntro, takeLoadIntro, type GameMenuTables, type LoadIntro } from './game-menu';
 
@@ -48,8 +49,11 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   // the picker's prompt offsets (rules-tables.json `picker`, the user's S_1 / S_2)
   // BCSPEED.EFF's groups (asset pipeline, the user's bcdfa): the glyph's rune (game-rules 27)
   const effects: EffectsJson | null = await fetch(`${ctx.assetBase}/data/bcspeed-effects.json`).then(r => (r.ok ? (r.json() as Promise<EffectsJson>) : null)).catch(() => null);
-  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null; field?: FieldTables | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
   const pickerText: PickerText | null = rulesTables?.picker ?? null;
+  // the magic field / teleporter drawer (game-rules 29): piece table, copper band and colour cycle from the user's S_1
+  const fieldT: FieldTables | null = rulesTables?.field ?? null;
+  let blanks = 0;   // vertical blanks so far: the field's colour cycle steps once per blank (+0x1ECC2)
   // sound (sound.ts): the user's own banks, the level bank reloaded on a map change; without the shell audio service or the assets the view is silent
   const audio = ctx.audio ?? null;
   const tables = audio ? await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).then(j => (j?.sound ?? null) as SoundTables | null).catch(() => null) : null;
@@ -195,7 +199,16 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
           if (a.w(0x1a1a) !== r.busy) a.setW(0x1a1a, r.busy);
           rune = runeOps(effects, r.runes);
         }
-        let ops = [...rune, ...panelOps(v as BcView, { ...ps, gemFrame, hideHits: !!flyFrame }, painter.layout, painter.spellNames)];
+        // the magic field / teleporter (game-rules 29): its checkerboard pieces in the copper band's shimmering COLOR19, over the walker's picture (occlusion hyp)
+        blanks += f.dtMs / blankMs() * fxSlow;
+        const fieldOps: DrawOp[] = [];
+        if (fieldT && (ps.mode === 1 || ps.mode === 10) && (v as BcView).picker?.kind !== 'map') {
+          const a = (ctx.state() as BcState).sim.a;
+          const fl = a.w(0x1e5e) ? fieldsInView(a) : [];
+          for (const p of fieldFrame(fieldT, fl, Math.floor(blanks), i => { const c = painter.rgb(i, 0, false); return ((c[0] >> 4) << 8) | ((c[1] >> 4) << 4) | (c[2] >> 4); }))
+            fieldOps.push({ k: 'fill', x: p.x, y: p.y, w: 1, h: 1, colour: [((p.rgb >> 8) & 15) * 17, ((p.rgb >> 4) & 15) * 17, (p.rgb & 15) * 17] });
+        }
+        let ops = [...fieldOps, ...rune, ...panelOps(v as BcView, { ...ps, gemFrame, hideHits: !!flyFrame }, painter.layout, painter.spellNames)];
         if (fx && flyFrame) ops = [...flightOps(fx, flyFrame), ...ops];
         if (texts && (v as BcView).plaque) ops = [...ops.filter(o => !inDialogBox(o)), ...plaqueOps(v as BcView, texts)];
         const rd = (v as BcView).reader, rk = rd ? `${rd.char}:${rd.item}` : null;

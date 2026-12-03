@@ -52,3 +52,5 @@ if [ -f "$bcdata/bcdfu" ] && [ -f "$bcdata/bcdfv" ]; then "$here/build_ending.sh
 if [ -f "$bcdata/BlackCrypt" ]; then "$here/build_menu.sh"; python3 "$here/make_vectors_menu.py" "$bcdata/BlackCrypt" "$here/vectors_menu.json.gz"; fi
 # the glyph's busy word and rune (game-rules 27): needs the user's bcdfa (BCSPEED.EFF)
 if [ -f "$bcdata/bcdfa" ]; then python3 "$here/make_vectors_rune.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$bcdata/bcdfa" "$here/vectors_rune.json.gz"; fi
+# the magic field / teleporter drawer and its piece blitter (game-rules 29; oracle_spell token Q captures the blitter registers)
+python3 "$here/make_vectors_field.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_field.json.gz"
