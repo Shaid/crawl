@@ -33,7 +33,7 @@ describe('the epilogue overlay (bcdfu), game-rules 24', () => {
   });
   it.skipIf(!have)('every input script: the waits, the screen and the palette at each wait, the music calls and cues are the overlay\'s', () => {
     for (const c of V.cases) expect(endingTrace(F, c.hz, ranges(c)), c.name).toBe(c.trace);
-  });
+  }, 60_000); // ~2.5 s alone; times out at the 5 s default under heavy machine load
   it.skipIf(!have)('null control: the ruin keeping plane 4 (the old extractor\'s reading) disagrees', () => {
     const c = V.cases[0];
     const t = patchedTrace(c, p => { const clear = p.clear as (this: unknown, a: number, n: number) => void; p.clear = function (this: unknown, a: number, n: number) { if (a !== 0x7d00) clear.call(this, a, n); }; });
