@@ -11,6 +11,8 @@ export function toSurface(r: { left: number; top: number; width: number; height:
   return { x: Math.floor(((clientX - r.left) / (r.width || 1)) * w), y: Math.floor(((clientY - r.top) / (r.height || 1)) * h) };
 }
 /** DOM `MouseEvent.button` -> the shell's button names (0 left, 1 middle, 2 right; anything else counts as left) */
+/** the page's focused element (tag name) is a form control that keeps the keys (`typing`) or turns Space / Enter into a click: a press on the picture takes the focus back */
+export const holdsKeys = (tag: string | null | undefined): boolean => !!tag && ['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(tag.toUpperCase());
 export const buttonName = (b: number): SurfacePointer['button'] => (b === 2 ? 'right' : b === 1 ? 'middle' : 'left');
 
 export class ViewHost {

@@ -6,8 +6,8 @@
 import { registry } from './engines';
 import { detectAll, type DataSource, type DetectionReport, type Found } from './detect';
 import { GameSession } from './session';
-import { ViewHost, toSurface, buttonName } from './viewhost';
-import { SlotStore, SlotError, localKV, memoryKV, type KV } from './slots';
+import { ViewHost, toSurface, buttonName, holdsKeys } from './viewhost';
+import { SlotStore, SlotError, localKV, memoryKV, slotListKey, type KV } from './slots';
 import { loadSettings, saveSettings, titleStore, type Settings } from './settings';
 import { ShellAudio, type AudioContextLike } from './audio';
 import type { CoverageRow } from './engine';
@@ -98,9 +98,14 @@ function playView(s: GameSession, f: Found) {
   const slotBox = el('div', {}), name = el('input', { value: 'slot 1', size: 14 });
   const back = el('button', { textContent: 'Back to games' }); back.onclick = () => { session = null; void detect().then(r => launcher(r)); };
   const fail = (e: unknown) => { msg.textContent = e instanceof SlotError ? e.message : String((e as Error).message ?? e); };
+  // called on every engine tick: rebuilt only when the list changed (a rebuild between a button's press and release would swallow the click)
+  let shownSlots: string | null = null;
   const renderSlots = () => {
+    const list = slots.list(f.detection.engine), k = slotListKey(list);
+    if (k === shownSlots) return;
+    shownSlots = k;
     slotBox.replaceChildren();
-    for (const r of slots.list(f.detection.engine)) {
+    for (const r of list) {
       const load = el('button', { textContent: 'Load' }); load.onclick = () => { msg.textContent = ''; s.loadSlot(r.name).catch(fail); };
       const exp = el('button', { textContent: 'Export' }); exp.onclick = () => { const b = el('a', { href: URL.createObjectURL(new Blob([exportBytes(r)], { type: 'application/json' })), download: `${f.detection.engine}-${r.name}.crawlsave` }); b.click(); };
       const del = el('button', { textContent: 'x' }); del.onclick = () => { slots.remove(r.engine, r.name); renderSlots(); };
@@ -140,7 +145,8 @@ function playView(s: GameSession, f: Found) {
   const ptr = (type: 'down' | 'up' | 'move') => (ev: PointerEvent) => {
     const p = toSurface(canvas.getBoundingClientRect(), ev.clientX, ev.clientY, canvas.width, canvas.height);
     host.pointer({ type, x: p.x, y: p.y, button: buttonName(ev.button), ...mods(ev) });
-    if (type === 'down') ev.preventDefault();
+    // preventDefault keeps the focus where it was: a volume slider, the slot name or a button would go on taking the game's keys, so drop it here
+    if (type === 'down') { ev.preventDefault(); const a = document.activeElement; if (a instanceof HTMLElement && holdsKeys(a.tagName)) a.blur(); }
   };
   canvas.addEventListener('pointerdown', ptr('down')); canvas.addEventListener('pointerup', ptr('up')); canvas.addEventListener('pointermove', ptr('move'));   // views that draw a pointer (Black Crypt's cursor item) follow it; the rest ignore 'move'
   canvas.addEventListener('contextmenu', ev => ev.preventDefault());   // right button is a game button (Black Crypt: inventory / back)

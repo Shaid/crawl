@@ -6,7 +6,7 @@ import type { Engine, FileSet, Detection } from './engine';
 import { Registry, type EngineEntry } from './registry';
 import { detectAll, memorySource, type DataSource } from './detect';
 import { GameSession } from './session';
-import { SlotStore, SlotError, memoryKV, importSlot, AUTOSAVE } from './slots';
+import { SlotStore, SlotError, memoryKV, importSlot, slotListKey, AUTOSAVE } from './slots';
 import { loadSettings, saveSettings, titleStore } from './settings';
 import { registry } from './engines';
 
@@ -97,6 +97,17 @@ describe('session: loop, regions, key map', () => {
 });
 
 describe('save slots', () => {
+  it('the slot list key changes only with the list (the page rebuilds its buttons then, not on every tick); null control: playing on leaves it alone', async () => {
+    const { session, kv } = await open(src()); const store = new SlotStore(kv);
+    const k0 = slotListKey(store.list('fake'));
+    session.loop.command('right'); session.update(100);
+    expect(slotListKey(store.list('fake'))).toBe(k0);                       // ticks alone: same list
+    session.saveSlot('one'); const k1 = slotListKey(store.list('fake'));
+    expect(k1).not.toBe(k0);
+    session.loop.command('right'); session.update(100); expect(slotListKey(store.list('fake'))).toBe(k1);
+    session.saveSlot('one'); expect(slotListKey(store.list('fake'))).not.toBe(k1);   // overwritten: tick / time differ
+    store.remove('fake', 'one'); expect(slotListKey(store.list('fake'))).toBe(k0);
+  });
   it('save, move on, load: state and the re-loaded world come back; autosave and export / import too', async () => {
     const { session, kv } = await open(src()); const store = new SlotStore(kv);
     session.loop.command('right'); session.update(100);

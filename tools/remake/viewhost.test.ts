@@ -5,7 +5,7 @@ import type { EngineEntry, ViewContext, ViewSurface } from './registry';
 import { detectAll, memorySource } from './detect';
 import { GameSession } from './session';
 import { SlotStore, memoryKV } from './slots';
-import { ViewHost, toSurface, buttonName } from './viewhost';
+import { ViewHost, toSurface, buttonName, holdsKeys } from './viewhost';
 import type { SurfacePointer, SurfaceKey } from './registry';
 import { registry } from './engines';
 import { ShellAudio } from './audio';
@@ -160,5 +160,12 @@ describe('view surface', () => {
   });
   it('the shipped registry: Black Crypt and Might and Magic II opt in', () => {
     expect(typeof registry.get('blackcrypt')?.hints.viewFactory).toBe('function'); expect(typeof registry.get('mm2')?.hints.viewFactory).toBe('function');
+  });
+});
+
+describe('focus (shell page)', () => {
+  it('a press on the picture takes the keys back from a form control (slider, checkbox, select, slot name, button); null control: the body and the canvas keep nothing', () => {
+    for (const t of ['INPUT', 'input', 'SELECT', 'TEXTAREA', 'BUTTON']) expect(holdsKeys(t)).toBe(true);
+    for (const t of ['BODY', 'CANVAS', 'DIV', '', null, undefined]) expect(holdsKeys(t)).toBe(false);
   });
 });

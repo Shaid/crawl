@@ -47,6 +47,8 @@ export class SlotStore {
   remove(engine: string, name: string) { this.kv.remove(key(engine, name)); }
 }
 
+/** what the shell's slot list shows (name, time, tick): the page rebuilds the list only when this changes, so a button is not replaced between its press and release */
+export const slotListKey = (rows: readonly Pick<SlotRecord, 'name' | 'savedAt' | 'tick'>[]): string => rows.map(r => `${r.name}\u0000${r.savedAt}\u0000${r.tick}`).join('\u0001');
 export const exportSlot = (r: SlotRecord): Uint8Array => new TextEncoder().encode(JSON.stringify(r));
 export function importSlot(bytes: Uint8Array): SlotRecord {
   let j: unknown; try { j = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new SlotError('not a crawl save slot (unreadable)'); }
