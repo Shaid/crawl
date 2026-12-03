@@ -229,6 +229,6 @@ describe('reference playthrough 2 (pass 8): trap, plate, glyph, locked door and 
 const GOLDEN2: string[] = [
   '0:step-partyv6', '0:trap', '0:action#1@1c', '0:action#2@10', '0:trigger', '1:step-partyv0', '2:step-partyv5', '2:glyph', '3:trigger', '4:step-partyv0',
   '5:action#0@b', '8:blocked', '9:blocked', '10:cursor/1', '11:use-key', '12:step-partyv0', '13:step-partyv0', '14:step-partyv2', '14:pit', '15:monster-hit/0',
-  '15:damage/0', '15:blocked', '16:use-item/3', '17:boss-item', '17:use-item/2', '18:boss-item', '18:use-item/2', '19:boss-item', '19:use-item/2', '20:forcehammer',
+  '15:damage/0', '15:blocked', '16:use-item/3', '17:boss-item', '17:use-item/2', '18:boss-item', '18:use-item/2', '19:boss-item', '19:use-item/2', '20:forcehammer', '20:ending',
   '20:use-item/2',
 ];

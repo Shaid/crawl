@@ -72,12 +72,12 @@ def draw_text(buf, font, records):
 
 
 def blit_credits(buf, credits):
-    """LAB_0076: 240x153 at (32,0), one bitplane, into screen plane 4."""
+    """LAB_0076: 240x153 at (37,0) (dest byte 4, blitter A shift 5), one bitplane, into screen plane 4."""
     base = V.CREDITS_PLANE * V.SCREEN_PLANE_BYTES
     for r in range(V.CREDITS_HEIGHT):
-        src = r * V.CREDITS_ROW_BYTES
-        dst = base + r * 40 + 4
-        buf[dst:dst + V.CREDITS_ROW_BYTES] = credits[src:src + V.CREDITS_ROW_BYTES]
+        row = int.from_bytes(credits[r * V.CREDITS_ROW_BYTES:(r + 1) * V.CREDITS_ROW_BYTES], 'big') << (8 * (40 - V.CREDITS_ROW_BYTES - 4)) >> 5
+        dst = base + r * 40
+        buf[dst:dst + 40] = row.to_bytes(40, 'big')
 
 
 def main():
@@ -112,15 +112,17 @@ def main():
     buf = blank_screen(); put_planes(buf, blocks['crypt'])
     bclib.write_png(scr_dir / 'ending-crypt.png', screen_rgb(buf, pals['crypt']))
 
-    # LAB_005E decompresses crypt_ruin over planes 0-3 only; plane 4 survives
-    # from `crypt`, which is what puts the fire colours (indices 16-31 of
-    # LAB_000F) into the sky.
+    # LAB_005E unpacks crypt_ruin over planes 0-3 and then clears plane 4 (LAB_0026, +0xA4A: 8,000 bytes at
+    # +0x7D00), so the ruin itself uses indices 0-15 of LAB_000F. Correction (2026-12-04, harness: the whole
+    # overlay run in rules_oracle/oracle_ending.c): plane 4 is NOT kept from `crypt`.
     ruin = blank_screen(); put_planes(ruin, blocks['crypt']); put_planes(ruin, blocks['crypt_ruin'])
+    ruin[4 * V.SCREEN_PLANE_BYTES:5 * V.SCREEN_PLANE_BYTES] = bytes(V.SCREEN_PLANE_BYTES)
     bclib.write_png(scr_dir / 'ending-crypt-ruined.png', screen_rgb(ruin, pals['crypt_ruin']))
 
-    credits = blank_screen(); put_planes(credits, blocks['crypt'])
+    # the credits scroll through that empty plane 4 over the ruin, so they take indices 16-31 of LAB_000F
+    credits = bytearray(ruin)
     blit_credits(credits, blocks['credits'])
-    bclib.write_png(scr_dir / 'ending-credits.png', screen_rgb(credits, pals['crypt']))
+    bclib.write_png(scr_dir / 'ending-credits.png', screen_rgb(credits, pals['crypt_ruin']))
 
     # --- the ten composed scenes, exactly as bcdfu draws them ---------------
     for i, name in enumerate(V.PANEL_NAMES):

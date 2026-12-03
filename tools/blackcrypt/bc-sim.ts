@@ -153,6 +153,9 @@ export class BcSim extends ObjectWorld {
   mw: MemMoveWorld;
   book: SpellBook | null = null;
   gameOver = false;
+  /** FORCEHAMMER finished Estoroth: A4+0x1E88 = 3. The game's main loop (+0xD6D8) returns at its next pass, the game function sends no further message and ends (+0xD686 / +0xD6A8), and
+   * the BCMain task plays the epilogue overlay bcdfu (game-rules 24.1). The sim stops like a game over. */
+  won = false;
   /** the message area: the newest 8 lines (ephemeral, not saved) */
   messages: BcMessage[] = [];
   /** the plaque dialog that is up, null = none */
@@ -691,6 +694,7 @@ export class BcSim extends ObjectWorld {
       if (stage0 === 4) this.sfx(0, 0x7c5a);   // +0x7C52: PlaySfx(0) first thing at stage 4 (harness: the spells9 hammer family logs it iff the stage is 4)
       forceHammer(a, cancelled); for (const id of cancelled) cancelEventsFor(a, id);
       this.note('forcehammer', { stage: a.w(0x1a1e), done: stage0 === 4 && a.w(0x1a1e) === 5 });
+      if (a.w(0x1e88) === 3 && !this.won) { this.won = true; this.note('ending', {}); }
       return 1;
     }
     const px = a.w(0x1742), py = a.w(0x1740), f = a.w(0x1744), rw = this.ray();
@@ -854,11 +858,11 @@ export class BcSim extends ObjectWorld {
   }
   private snapshot() {
     return { m: new Map(this.a.m), rng: [...(this.rng as unknown as { s: number[] }).s], log: this.log.length, messages: this.messages.map(m => ({ ...m })), book: this.book ? JSON.stringify(this.book) : null,
-      monsterIds: [...this.monsterIds], plaque: this.plaque, reader: this.reader, gameOver: this.gameOver, light: this.light, nextFixed: (this as unknown as { nextFixed: number }).nextFixed };
+      monsterIds: [...this.monsterIds], plaque: this.plaque, reader: this.reader, gameOver: this.gameOver, won: this.won, light: this.light, nextFixed: (this as unknown as { nextFixed: number }).nextFixed };
   }
   private restore(s: ReturnType<BcSim['snapshot']>) {
     this.a.m = s.m; (this.rng as unknown as { s: number[] }).s = s.rng; this.log.length = s.log; this.messages = s.messages; this.book = s.book ? JSON.parse(s.book) : null;
-    this.monsterIds = s.monsterIds; this.plaque = s.plaque; this.reader = s.reader; this.gameOver = s.gameOver; this.light = s.light; (this as unknown as { nextFixed: number }).nextFixed = s.nextFixed;
+    this.monsterIds = s.monsterIds; this.plaque = s.plaque; this.reader = s.reader; this.gameOver = s.gameOver; this.won = s.won; this.light = s.light; (this as unknown as { nextFixed: number }).nextFixed = s.nextFixed;
   }
 
   /** record a line in the message area and the event log */
@@ -957,11 +961,13 @@ export class BcSim extends ObjectWorld {
 
   /** one tick (S_1 +0x08B2, code order): commands, the counter, vitals / hazards, spell recharge, the due-event pop loop */
   step1(cmds: Cmd[] = []) {
-    if (this.gameOver) return;
+    if (this.gameOver || this.won) return;
     const a = this.a;
     // the map pick has no event loop (+0x3DEC waits on the mouse button): the world stands still until it is answered
     if (this.picker?.kind === 'map') { for (const c of cmds) if (c.kind === 'pickAnswer') this.command(c); if (this.picker) return; }
-    for (const c of cmds) if (a.w(0x1756) === 0 || c.kind === 'scrollPick' || c.kind === 'pickAnswer') this.command(c);
+    for (const c of cmds) if (!this.won && (a.w(0x1756) === 0 || c.kind === 'scrollPick' || c.kind === 'pickAnswer')) this.command(c);
+    // the main loop tests A4+0x1E88 at its top (+0xD6E0): after FORCEHAMMER nothing else of the world runs (hyp: the rest of this tick is skipped)
+    if (this.won) return;
     const t = (this.tick + 1) >>> 0; a.setW(0x1750, t >>> 16); a.setW(0x1752, t & 0xffff);
     const resting = a.w(0x1746) !== 0;
     const hazard = (getL(a, CELL(a.w(0x1742), a.w(0x1740))) & 0x80000000) !== 0;
@@ -989,7 +995,7 @@ export class BcSim extends ObjectWorld {
     for (let k = 0; k < 4; k++) mem[0x1a07 - 0x19f8 + k] = this.a.b(0x1a07 + k);
     return mem;
   }
-  play(ticks: number, plan: (s: BcSim) => Cmd[] = () => []) { for (let i = 0; i < ticks && !this.gameOver; i++) this.step1(plan(this)); return this; }
+  play(ticks: number, plan: (s: BcSim) => Cmd[] = () => []) { for (let i = 0; i < ticks && !this.gameOver && !this.won; i++) this.step1(plan(this)); return this; }
 }
 /** CastSpellRay's fizzle (+0x6DFA): a 0x67 fire ray on a party square with cell bit 31, unless A4+0x1E5C == 3 (rules-spell.ts castRay) */
 const rayFizzles = (rw: RayWorld, pre: number) => pre === 0x67 && ((rw.cells.get(rw.py * 256 + rw.px) ?? 0) >>> 31) === 1 && rw.b1E5C !== 3;

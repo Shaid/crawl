@@ -42,3 +42,6 @@ python3 "$here/make_vectors_spellsfx.py" "$cache/bcdft_decompressed.bin" "$cache
 python3 "$here/make_vectors_mapstore.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_mapstore.json.gz" 60 0.12
 python3 "$here/make_vectors_mapstore.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/generated/vectors_mapstore.json.gz" 600 0.3
 echo "generated vectors in $here/generated (events, boss and spells9 fixtures rewritten in place: they are small and committed)"
+# the epilogue overlay (game-rules 24): needs the user's bcdfu / bcdfv
+bcdata="$here/../../../data/blackcrypt/amiga"
+if [ -f "$bcdata/bcdfu" ] && [ -f "$bcdata/bcdfv" ]; then "$here/build_ending.sh"; python3 "$here/make_vectors_ending.py" "$bcdata/bcdfu" "$bcdata/bcdfv" "$here/vectors_ending.json.gz"; fi

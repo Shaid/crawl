@@ -26,6 +26,8 @@ export interface BcWorld { rules: BcRulesData; maps: BcMap[]; /** 20 starting-ki
 
 const CH = (k: number) => 0x1758 + 0xa8 * k;
 const BCDFS_SIZE = 171005, KIT_OFFSET = 0x585e;   // object ids 1..20 of bcdfp's initial A4 image: id k = A4' - 0x7E20 + 20 k, A4' = data hunk + 0x7FFE (game-rules 18.3)
+/** S_1 offset of the page FORCEHAMMER sends to the BCMain port (message 10, +0x7E46: 11 NUL-ended lines, the menu screen's text page) before the save offer and the epilogue */
+export const VICTORY_TEXT = 0x1d3b0;
 export const TICK_MS = 160;   // SetIdlePeriod(10): 8 vblanks PAL (game-rules 10.1)
 const CLASS_NAMES = ['FIGHTER', 'CLERIC', 'MAGIC USER', 'DRUID'];
 
@@ -129,7 +131,9 @@ export interface BcView {
   compass: boolean;
   /** what is on the square ahead */
   ahead: { x: number; y: number; wall: boolean; monsters: { id: number; gfx: number; hp: number }[]; structures: { id: number; type: number; state: number }[]; items: { id: number; gfx: number }[] };
-  light: number; /** Wizard Sight, A4+0x1E2A (the F5 overview's gate) */ wizSight: number; resting: boolean; /** A4+0x1746 itself (2 = the whole party asleep: PlaySfx requests nothing) */ rest: number; /** A4+0x1A1A, the input dispatcher's busy word (game-rules 20.6: the glyph the renderer draws at view slot (1, 0), `+0x2348`; that writer is renderer code, not in the sim, so it stays 0 unless a save carries it) */ busy: number; gameOver: boolean; cursor: number; /** item gfx number (record word 0, low byte) of the cursor item, 0 when empty: the item icon is the mouse pointer */ cursorGfx: number;
+  light: number; /** Wizard Sight, A4+0x1E2A (the F5 overview's gate) */ wizSight: number; resting: boolean; /** A4+0x1746 itself (2 = the whole party asleep: PlaySfx requests nothing) */ rest: number; /** A4+0x1A1A, the input dispatcher's busy word (game-rules 20.6: the glyph the renderer draws at view slot (1, 0), `+0x2348`; that writer is renderer code, not in the sim, so it stays 0 unless a save carries it) */ busy: number; gameOver: boolean;
+  /** A4+0x1E88 = 3: FORCEHAMMER has ended the game; the shell plays the epilogue (`ending.ts`, game-rules 24) after the game's victory page (S_1 `victoryText`, 11 lines) */
+  won: boolean; victoryText: number; cursor: number; /** item gfx number (record word 0, low byte) of the cursor item, 0 when empty: the item icon is the mouse pointer */ cursorGfx: number;
   /** the party hold counter A4+0x1756 (> 0 = held: the sim drops commands; the input dispatcher's whitelist reads it, game-rules 17.5) */
   held: number;
   /** the party formation A4+0x1E74: character in each name-bar position (front-left, front-right, back-right, back-left as the game numbers its bars) */
@@ -262,7 +266,7 @@ export const BcEngine = {
     const book = bk ? { pages: bk.pageHead.map((head, page) => { const spells: { id: number; level: number; timer: number }[] = []; for (let id = head, g = 0; id !== 0xff && g < 8; id = bk.next[id], g++) spells.push({ id, level: bk.level[id], timer: bk.timers[id] }); return { page, owned: !!bk.owned[page], spells }; }) } : null;
     return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, wizSight: a.w(0x1e2a), light: a.w(0x1754), held: a.w(0x1756), order: [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)), modal: a.b(0x1a26), plaque: st.sim.plaque ? { ...st.sim.plaque } : null, picker: st.sim.picker ? { kind: st.sim.picker.kind, routine: st.sim.picker.routine, spell: st.sim.picker.spell, line: st.sim.picker.line, effect: st.sim.picker.effect,
       states: [0, 1, 2, 3].map(k => a.b(0x1a07 + k)), faces: [0, 1, 2, 3].map(k => a.w(0x1a0c + 2 * k)), keyMode: a.b(0x1a06),
-      ...(st.sim.picker.kind === 'map' ? (() => { const frame = mapFrame(a); return { frame, tiles: mapTiles(a, frame) }; })() : {}) } : null, reader: st.sim.reader ? { char: st.sim.reader.ch, item: st.sim.reader.item, gfx: gfxOf(st.sim.reader.item), lines: st.sim.reader.lines.slice(), level: st.sim.reader.level } : null, messages: st.sim.messages.map(m => ({ ...m })), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, rest: a.w(0x1746), busy: a.w(0x1a1a), gameOver: st.sim.gameOver, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
+      ...(st.sim.picker.kind === 'map' ? (() => { const frame = mapFrame(a); return { frame, tiles: mapTiles(a, frame) }; })() : {}) } : null, reader: st.sim.reader ? { char: st.sim.reader.ch, item: st.sim.reader.item, gfx: gfxOf(st.sim.reader.item), lines: st.sim.reader.lines.slice(), level: st.sim.reader.level } : null, messages: st.sim.messages.map(m => ({ ...m })), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, rest: a.w(0x1746), busy: a.w(0x1a1a), gameOver: st.sim.gameOver, won: st.sim.won, victoryText: VICTORY_TEXT, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
   },
 
   /**
@@ -293,7 +297,7 @@ export const BcEngine = {
   save(st: BcState): Uint8Array {
     const keys = [...st.sim.a.m.keys()].sort((p, q) => p - q);
     const rng = (st.sim.rng as unknown as { s: number[] }).s;
-    const doc = { v: 1, engine: 'blackcrypt', seed: st.seed, map: st.map, names: st.names, portraits: st.portraits, gameOver: st.sim.gameOver, monsterIds: st.sim.monsterIds, nextFixed: (st.sim as unknown as { nextFixed: number }).nextFixed,
+    const doc = { v: 1, engine: 'blackcrypt', seed: st.seed, map: st.map, names: st.names, portraits: st.portraits, gameOver: st.sim.gameOver, won: st.sim.won, monsterIds: st.sim.monsterIds, nextFixed: (st.sim as unknown as { nextFixed: number }).nextFixed,
       rng, book: st.sim.book, reader: st.sim.reader, picker: st.sim.picker, a4: { k: keys, b: keys.map(k => st.sim.a.m.get(k)!) },
       /** TempDungeons: the maps left behind (base64 images, null = untouched); saves before 2026-12 have none and read every map back as the original */
       dungeon: st.dungeon.map(img => (img ? b64(img) : null)) };
@@ -308,7 +312,7 @@ export const BcEngine = {
     (st.sim.rng as unknown as { s: number[] }).s = d.rng;
     if (Array.isArray(d.dungeon)) d.dungeon.forEach((img: string | null, i: number) => { if (i < st.dungeon.length) st.dungeon[i] = img ? unb64(img) : null; });
     attach(st);
-    st.sim.gameOver = d.gameOver; st.sim.monsterIds = d.monsterIds; (st.sim as unknown as { nextFixed: number }).nextFixed = d.nextFixed; st.sim.book = d.book; st.sim.reader = d.reader ?? null; st.sim.picker = d.picker ?? null;
+    st.sim.gameOver = d.gameOver; st.sim.won = d.won ?? false; st.sim.monsterIds = d.monsterIds; (st.sim as unknown as { nextFixed: number }).nextFixed = d.nextFixed; st.sim.book = d.book; st.sim.reader = d.reader ?? null; st.sim.picker = d.picker ?? null;
     return st;
   },
 
@@ -317,6 +321,7 @@ export const BcEngine = {
       { area: 'melee, weapons, swing timing', grade: 'harness' }, { area: 'monster behaviour VM, pursuit, ranged, activation, generators', grade: 'harness' },
       { area: 'death, loot, XP, level-up, DamageCharacter', grade: 'harness' }, { area: 'event queue, expiries', grade: 'harness' }, { area: 'party spells (9 + RAISE DEAD, TELEPORT), rays, 20 simple spells', grade: 'harness' },
       { area: 'doors, enter test, traps, plates, glyphs, pits, keys, item use, boss items', grade: 'harness', note: 'executor, glyph, pit, keys, shell are harnessed (pass 8)' },
+      { area: 'the ending: FORCEHAMMER -> A4+0x1E88 = 3, the epilogue overlay bcdfu (ending.ts)', grade: 'harness', note: 'hand-over messages code; save offer and music not done (game-rules 24)' },
       { area: 'vitals, hunger, weight, light counter', grade: 'harness' }, { area: 'map load from bcdfs', grade: 'code', note: 'records verbatim; runtime ids are sequential (hyp)' },
       { area: 'stairs / map change: the TempDungeons per-map store (pack +0x1900E, unpack +0x18852)', grade: 'harness', note: 'rules-mapstore.ts (game-rules 23): a map left is packed and read back as left (auto-map, doors, monsters, items, levers, timers frozen); the UI parts of +0x16C62 (banner, delay, redraw) are not modelled' },
       { area: 'starting kit and party', grade: 'hyp', note: 'bcdfp 0x585C records, ids 1-20; start pose = first corridor square' }, { area: 'rest, LIGHT', grade: 'code' },

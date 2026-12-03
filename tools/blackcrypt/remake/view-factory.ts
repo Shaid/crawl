@@ -22,6 +22,7 @@ import { pickerOps, mapOps, type PickerText } from './picker-screen';
 import { loadBcBank, voicesFor, voiceFor, slideMarker, type BcBank } from './sound';
 import { SoundRules, type SoundTables } from '../rules-sound';
 import type { Voice } from '../../remake/audio';
+import { EndingScreen } from './ending-view';
 
 export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const [groups, lists, doorAnim] = await Promise.all([
@@ -68,6 +69,15 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     if (!live?.animating && pendingAfterSlide.length) { for (const v of pendingAfterSlide) audio.play(v); pendingAfterSlide = []; }
   };
   const view = () => BcEngine.view(ctx.state() as BcState);
+  // the ending (game-rules 24): once FORCEHAMMER has set A4+0x1E88 = 3 the picture is the victory page, then the epilogue overlay from the user's bcdfu / bcdfv (ending-view.ts)
+  let ending: EndingScreen | null = null;
+  const startEnding = (v: BcView) => new EndingScreen({
+    fetchBytes: async n => { const r = await fetch(`/data/blackcrypt/amiga/${n}`); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; },
+    texts, region: audio?.region === 'NTSC' ? 'NTSC' : 'PAL', status: ctx.setStatus,
+    line: painter?.mono && texts ? (c, text, x, y) => painter.banner(c, { text, ink: texts.ink[1] ?? texts.ink[0], x, y }) : undefined,
+  }, v.victoryText);
+  // `?debug=1`: the session state and the ending on window.__bcShell for headless checks (as browser.ts's __bc)
+  if (new URLSearchParams(globalThis.location?.search ?? '').get('debug') === '1') (globalThis as unknown as { __bcShell: unknown }).__bcShell = { state: () => ctx.state(), ending: () => ending };
   const drawn = () => (gv ? drawnHotspots(gv.items, gv.banks, gv.currentTick) : []);
   // the dispatcher's own requests (the key gate's busy beep, sfx 0): PlaySfx not positional, at once (not on an engine tick)
   const uiSound = (ids: readonly number[]) => {
@@ -93,6 +103,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   });
   return {
     render(v, f) {
+      if ((v as BcView).won) { if (!ending) { audio?.stop(); ending = startEnding(v as BcView); } ending.draw(g2d, f.dtMs); return; }
       apply(ui.advance(f.dtMs, v as BcView)); surf.render(v, f);
       wantBank((v as BcView).map); if (f.ticks) sound(f); slideSound();
       if (painter) {
@@ -114,12 +125,14 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
       }
     },
     pointer(e) {
+      if (ending) { if (e.type !== 'move' && e.button !== 'middle') ending.button(e.type === 'down'); return; }
       pt = { x: e.x, y: e.y };
       if (e.type !== 'down' || e.button === 'middle') return;
       if (live?.animating) return;   // the game is inside the door click while the slide plays (no input is read); dropped, not queued (hyp)
       apply(ui.pointer(e.x, e.y, e.button, view(), drawn()));
     },
     key(e) {
+      if (ending) return GAME_KEYS.has(e.code);   // the epilogue reads only the mouse buttons (+0xEEA)
       if (e.type === 'up') return GAME_KEYS.has(e.code);
       if (live?.animating) return GAME_KEYS.has(e.code);
       const o = ui.key(e.code, view(), e.repeat); apply(o); return o !== null;

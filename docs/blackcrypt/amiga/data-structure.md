@@ -7886,6 +7886,16 @@ enforces.
 > colours of `LAB_000F`) into the destroyed screen's sky. Rendered at 4bpp it
 > looks like a plausible but flat grey ruin; the retained fifth plane is the
 > difference between "renders" and "correct".
+>
+> **Correction (2026-12-04, harness):** plane 4 is **not** kept. Right after the
+> unpack `LAB_005E` calls `LAB_0026` (bcdfu `+0xA4A`), which clears the 8,000 bytes
+> at `12(A5)+$7D00` = plane 4; the ruin is a 16-colour picture under indices 0-15
+> of `LAB_000F`. Indices 16-31 of `LAB_000F` are the **credits'** colours: the
+> credits scroll through that empty plane 4 (below). Verified by running the whole
+> overlay in musashi on the user's files (`tools/blackcrypt/rules_oracle/oracle_ending.c`)
+> and diffing the screen hash at every wait against the port
+> (`tools/blackcrypt/remake/ending.ts`, game-rules section 24); a port that keeps plane 4
+> fails the vectors. `scripts/extract_bcdfv.py` corrected.
 
 > **Correction — the old "Phase 1 / Phase 2" split was an artefact.** Blocks
 > 1–13 are the epilogue's *screens in presentation order*, not an "intro" that
@@ -7972,6 +7982,11 @@ typewriter effect. All 29 decoded lines use column 6 and rows 139–179 at a
 remainder. Drawn into plane 4 over the intact facade, so it takes palette
 index 16 (`LAB_000D` word 16 = `$A0E`, purple).
 
+> **Correction (2026-12-04, harness):** the credits are drawn over the **ruined**
+> facade (plane 4 cleared by `LAB_005E`), under `LAB_000F`, so a set credits bit
+> shows `LAB_000F` word 16 + the ruin's index; and the blit's A shift of 5 puts
+> the graphic at x = 37, not 32. See game-rules section 24.
+
 #### Palettes (in bcdfu, 32 big-endian 12-bit words each)
 
 File offsets, i.e. disassembly address + the `0x24` hunk delta:
@@ -7984,9 +7999,9 @@ File offsets, i.e. disassembly address + the `0x24` hunk delta:
 | `panel_c` | `0x46C` | LAB_000A | Panels 04, 05, 07 |
 | `panel_d` | `0x4AC` | LAB_000B | Panels 09, 10 |
 | `panel_e` | `0x4EC` | LAB_000C | Panel 06 |
-| `crypt` | `0x52C` | LAB_000D | Facade intact + credits |
+| `crypt` | `0x52C` | LAB_000D | Facade intact (the credits use `crypt_ruin`, corrected 2026-12-04) |
 | `crypt_lit` | `0x56C` | LAB_000E | Lightning-flash variant (`LAB_0023` alternates 000E/000D) |
-| `crypt_ruin` | `0x5AC` | LAB_000F | Facade destroyed |
+| `crypt_ruin` | `0x5AC` | LAB_000F | Facade destroyed (0-15) and the credits (16-31) |
 
 `LAB_004F` calls `LoadRGB4(vp, table, 32)` while the screen is 6 planes deep —
 32 registers for 64 indices, i.e. **EHB**, the same convention as the rest of
@@ -8042,8 +8057,8 @@ all show the same grey frame.
 | `screens/ending-frame.png` | Empty picture frame |
 | `screens/ending-scene01…10.png` | The ten narrated scenes, composited exactly as bcdfu draws them |
 | `screens/ending-crypt.png` | Black Crypt facade, intact |
-| `screens/ending-crypt-ruined.png` | Black Crypt facade, destroyed (planes 0–3 from block 15 + plane 4 from block 14) |
-| `screens/ending-credits.png` | Credits graphic over the facade |
+| `screens/ending-crypt-ruined.png` | Black Crypt facade, destroyed (planes 0–3 from block 15, plane 4 cleared; corrected 2026-12-04) |
+| `screens/ending-credits.png` | Credits graphic over the destroyed facade, `LAB_000F` (corrected 2026-12-04) |
 | `sprites/ending-panels.{png,json}` | 10 × 160×99 panels |
 | `sprites/ending-font.{png,json}` | 59 × 8×8 glyphs, ASCII `0x20`–`0x5A` |
 | `palettes/ending-*.json` | The nine epilogue palettes |

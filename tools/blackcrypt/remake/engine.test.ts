@@ -92,6 +92,50 @@ describe('BcEngine scenarios (synthetic maps, no retail data)', () => {
   });
 });
 
+describe('the ending (game-rules 11.3, 24.1)', () => {
+  it('Estoroth beaten down to stage 1, then PROTECTOR, SOULFREEZER, VORTEX, FORCEHAMMER: A4+0x1E88 = 3, the game stops and the view asks for the epilogue; a save keeps it', () => {
+    const st = corridor(b => {
+      b.put(12, 11, monster({ hp: 6, xp: 10, gfx: 0x80c5 }));
+      for (const e of [0x8d, 0x8e, 0x8f, 0x90]) b.put(11, 11, item(0x31, { weight: 1, wE: e }));
+    });
+    const items = st.sim.chain(11, 11).slice();
+    expect(items).toHaveLength(4);
+    run(st, 4, (_s, t) => [{ kind: 'pickup', char: 2, item: items[t] }]);
+    // melee until the death routine refuses: hp 49, stage 0 -> 1
+    run(st, 600, s => (s.sim.a.w(0x1a1e) === 0 ? [{ kind: 'attack', char: 0 }, { kind: 'attack', char: 1 }] : []));
+    expect(st.sim.a.w(0x1a1e)).toBe(1);
+    const boss = BcEngine.view(st).ahead.monsters[0];
+    expect(boss).toMatchObject({ gfx: 0x80c5, hp: 49 });
+    const ev = run(st, 4, (_s, t) => [{ kind: 'use', char: 2, item: items[t] }]);
+    expect(at(ev, 'boss-item').map(e => e.stage)).toEqual([2, 3, 4]);
+    expect(at(ev, 'forcehammer')[0]).toMatchObject({ stage: 5, done: true });
+    expect(at(ev, 'ending')).toHaveLength(1);
+    const v = BcEngine.view(st);
+    expect(v.won).toBe(true); expect(v.gameOver).toBe(false); expect(v.victoryText).toBe(0x1d3b0);
+    expect(st.sim.a.w(0x1e88)).toBe(3);
+    expect(v.ahead.monsters).toHaveLength(0);
+    const tick = v.tick;
+    expect(run(st, 10, () => [{ kind: 'move', dir: 'forward' }])).toHaveLength(0);
+    expect(BcEngine.view(st).tick).toBe(tick);
+    const back = BcEngine.restore(st.world, BcEngine.save(st));
+    expect(BcEngine.view(back).won).toBe(true);
+  });
+  it('null control: FORCEHAMMER at stage 3 (VORTEX skipped) does nothing and the game goes on', () => {
+    const st = corridor(b => {
+      b.put(12, 11, monster({ hp: 60, xp: 10, gfx: 0x80c5 }));
+      for (const e of [0x8d, 0x8e, 0x90]) b.put(11, 11, item(0x31, { weight: 1, wE: e }));
+    });
+    const items = st.sim.chain(11, 11).slice();
+    run(st, 3, (_s, t) => [{ kind: 'pickup', char: 2, item: items[t] }]);
+    st.sim.a.setW(0x1a1e, 1);
+    const ev = run(st, 3, (_s, t) => [{ kind: 'use', char: 2, item: items[t] }]);
+    expect(at(ev, 'ending')).toHaveLength(0);
+    expect(BcEngine.view(st).won).toBe(false);
+    expect(run(st, 2, () => []).length).toBeGreaterThanOrEqual(0);
+    expect(BcEngine.view(st).ahead.monsters).toHaveLength(1);
+  });
+});
+
 describe('map change (stairs)', () => {
   it('takes the party to the destination map and keeps characters, carried items and the clock', () => {
     const m1 = new MapBuilder().room(10, 10, 24, 12).put(13, 11, stairs(2, 20, 11)).put(11, 11, item(0x30, { weight: 1, wE: 0x96, b7: 2 }));

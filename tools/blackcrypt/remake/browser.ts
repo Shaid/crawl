@@ -12,6 +12,8 @@ import { BcUi, type UiOut } from './ui';
 import { drawnHotspots } from './live-play';
 import { fetchDoorAnim } from './door-anim';
 import type { BlackCryptView } from '../../walker/games';
+import { EndingScreen } from './ending-view';
+import type { MessageText } from './messages';
 
 interface PoseLike { level: number; x: number; y: number; facing: 0 | 1 | 2 | 3 }
 interface ViewLike { setPose(p: PoseLike): void; readonly pose: PoseLike }
@@ -40,7 +42,8 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   const region: Region = q.get('region')?.toLowerCase() === 'ntsc' ? 'NTSC' : 'PAL';
   const loop = new PlayLoop(st, { region });
   // `&debug=1`: the live state on window.__bc for headless checks (not the game's)
-  if (q.get('debug') === '1') (window as unknown as { __bc: unknown }).__bc = { st, loop, BcEngine };
+  const dbg: { st: BcState; loop: PlayLoop; BcEngine: typeof BcEngine; ending?: EndingScreen } = { st, loop, BcEngine };
+  if (q.get('debug') === '1') (window as unknown as { __bc: unknown }).__bc = dbg;
   const logLines: string[] = [];
   const hud = document.createElement('pre');
   hud.style.cssText = 'font:12px monospace;margin:0;padding:6px;white-space:pre-wrap;max-height:40vh;overflow:auto;background:#111;color:#ddd';
@@ -94,9 +97,24 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
     hud.textContent = `map ${v.map}  tick ${v.tick}  (${v.pose.x},${v.pose.y}) ${'NESW'[v.pose.facing]}  ${ahead}${v.gameOver ? '  GAME OVER' : ''}\n${prow.join('\n')}\n${bookLine}\n\n${logLines.slice(-14).join('\n')}\n\ncursor keys move / strafe, Del / Insert turn, F1-F4 inventory, Esc menu (game keys, one step per press); W/S/A/D Q/E O Space 1-4 (hold to repeat)\nclick a door switch / lock, right-click empty = inventory / back; T select char, Z X C V memorise, G H J K L cast slot`;
   };
   draw();
+  // the ending (game-rules 24): a 320 x 200 picture over the page once FORCEHAMMER has ended the game (ending-view.ts); mouse buttons only, as the original
+  let ending: EndingScreen | null = null, endCtx: CanvasRenderingContext2D | null = null;
+  const startEnding = async () => {
+    const texts = await fetch(`${host.assetBase}/data/messages.json`).then(r => (r.ok ? (r.json() as Promise<MessageText>) : null)).catch(() => null);
+    const c = document.createElement('canvas'); c.width = 320; c.height = 200; c.id = 'bc-ending';
+    c.style.cssText = 'position:fixed;inset:0;margin:auto;width:min(100vw,160vh);height:auto;aspect-ratio:320/200;image-rendering:pixelated;background:#000;z-index:1000';
+    c.addEventListener('pointerdown', ev => { if (ev.button === 0 || ev.button === 2) ending?.button(true); ev.preventDefault(); });
+    c.addEventListener('pointerup', ev => { if (ev.button === 0 || ev.button === 2) ending?.button(false); });
+    c.addEventListener('contextmenu', ev => ev.preventDefault());
+    document.body.appendChild(c); endCtx = c.getContext('2d');
+    ending = new EndingScreen({ fetchBytes: async n => { const r = await fetch(`/data/blackcrypt/amiga/${n}`); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; }, texts, region, status: t => host.setStatus(t) }, BcEngine.view(st).victoryText);
+    dbg.ending = ending;
+  };
+  let endingAsked = false;
   return {
     /** call once per animation frame; returns the pose to render when it changed */
     update(dtMs: number): PoseLike | null {
+      if (BcEngine.view(st).won) { if (!endingAsked) { endingAsked = true; void startEnding(); } if (ending && endCtx) ending.draw(endCtx, dtMs); return null; }
       attach();
       apply(ui.advance(dtMs, BcEngine.view(st)));
       const before = BcEngine.view(st).map;
