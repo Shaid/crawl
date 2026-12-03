@@ -40,6 +40,10 @@ export interface Voice {
   /** free text for the debug log */
   tag?: string;
 }
+/** a pull source of stereo PCM (a title's music player): fills both arrays (same length) with samples at `rate`, in order, each call continuing the last */
+export interface StreamSource { render(left: Float32Array, right: Float32Array, rate: number): void }
+/** a running stream */
+export interface StreamHandle { stop(): void; readonly active: boolean; readonly tag?: string; /** context seconds scheduled so far */ readonly scheduled: number }
 /** what the service did with a voice (the debug log; `window.__crawlAudio.log` in the shell page) */
 export interface Played { at: number; channel: number; samples: number; rate: number; volume: number; pan: number; delayMs: number; tag?: string; result: 'played' | 'locked' | 'muted' | 'empty' }
 
@@ -69,8 +73,13 @@ export class ShellAudio {
   private vol: number; private mute: boolean;
   private readonly make: () => AudioContextLike | null;
   /** `make` builds the context on the first unlock (null = no audio available) */
-  constructor(make: () => AudioContextLike | null, o: { channels?: number; region?: Region; volume?: number; muted?: boolean } = {}) {
+  private readonly streams: { src: StreamSource; next: number; live: BufferSourceLike[]; active: boolean; tag?: string; lead: number; chunk: number }[] = [];
+  private readonly every: ((fn: () => void, ms: number) => () => void) | null;
+  private cancelPump: (() => void) | null = null;
+  /** `every` drives the stream pump (default: setInterval when there is one; null = the caller calls `pump`) */
+  constructor(make: () => AudioContextLike | null, o: { channels?: number; region?: Region; volume?: number; muted?: boolean; every?: ((fn: () => void, ms: number) => () => void) | null } = {}) {
     this.make = make; this.channels = o.channels ?? 4; this.region = o.region ?? 'PAL';
+    this.every = o.every !== undefined ? o.every : typeof setInterval === 'function' ? (fn, ms) => { const h = setInterval(fn, ms); return () => clearInterval(h); } : null;
     this.vol = clamp01(o.volume ?? 0.8); this.mute = !!o.muted;
     this.live = new Array(this.channels).fill(null);
   }
@@ -122,7 +131,45 @@ export class ShellAudio {
   }
   /** is a voice live on the channel (started and not ended) */
   busy(ch: number) { return this.live[ch] !== null; }
-  dispose() { this.stop(); void this.ctx?.close?.().catch(() => undefined); this.ctx = null; this.master = null; }
+
+  /**
+   * A continuous stereo stream beside the voice channels (a title's music): the service pulls `chunk` frames at a time from the source at the context's rate and schedules
+   * them back to back, keeping `leadMs` ahead of the context clock, through the master gain (volume / mute apply). Nothing is pulled while the context is locked; the source
+   * keeps its own time and can catch up when it starts. Stop it with the handle.
+   */
+  stream(src: StreamSource, o: { tag?: string; leadMs?: number; chunk?: number } = {}): StreamHandle {
+    const st = { src, next: 0, live: [] as BufferSourceLike[], active: true, tag: o.tag, lead: (o.leadMs ?? 250) / 1000, chunk: o.chunk ?? 2048 };
+    this.streams.push(st);
+    if (!this.cancelPump && this.every) this.cancelPump = this.every(() => this.pump(), 40);
+    this.pump();
+    const self = this;
+    return {
+      get active() { return st.active; }, get tag() { return st.tag; }, get scheduled() { return st.next; },
+      stop() { if (!st.active) return; st.active = false; for (const s of st.live) { try { s.stop(); } catch { /* ended */ } } st.live.length = 0; self.dropStream(st); },
+    };
+  }
+  private dropStream(st: (typeof this.streams)[number]) {
+    const i = this.streams.indexOf(st); if (i >= 0) this.streams.splice(i, 1);
+    if (!this.streams.length && this.cancelPump) { this.cancelPump(); this.cancelPump = null; }
+  }
+  /** schedule every stream up to its lead (called by the pump timer; tests call it) */
+  pump(): void {
+    const c = this.ctx;
+    if (!c || !this.master || c.state !== 'running') return;
+    for (const st of this.streams) {
+      if (st.next < c.currentTime) st.next = c.currentTime + 0.02;   // start, or an underrun: resume a little ahead
+      while (st.next < c.currentTime + st.lead) {
+        const n = st.chunk, l = new Float32Array(n), r = new Float32Array(n);
+        st.src.render(l, r, c.sampleRate);
+        const buf = c.createBuffer(2, n, c.sampleRate); buf.getChannelData(0).set(l); buf.getChannelData(1).set(r);
+        const s = c.createBufferSource(); s.buffer = buf; s.connect(this.master);
+        s.onended = () => { const k = st.live.indexOf(s); if (k >= 0) st.live.splice(k, 1); };
+        s.start(st.next); st.live.push(s);
+        st.next += n / c.sampleRate;
+      }
+    }
+  }
+  dispose() { for (const st of [...this.streams]) { st.active = false; for (const s of st.live) { try { s.stop(); } catch { /* ended */ } } this.dropStream(st); } this.stop(); void this.ctx?.close?.().catch(() => undefined); this.ctx = null; this.master = null; }
 }
 const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 

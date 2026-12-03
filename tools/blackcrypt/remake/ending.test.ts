@@ -4,6 +4,7 @@ import { gunzipSync } from 'node:zlib';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EndingPlayer, EndingClock, endingTrace, endingFilesOk, SONG_C_CUES, SONG_C_LOOP, MUSIC_TICK_MS, type EndingFiles } from './ending';
+import { MedPlayer, MusicTimeline, musicFile } from './music';
 
 // Harness: rules_oracle/vectors_ending.json.gz (make_vectors_ending.py: the bcdfu overlay's whole main routine in musashi on the user's bcdfu / bcdfv; the MED song start and
 // player tick run for real). The vectors hold hashes and counts only; the port needs the user's two files, so the trace tests skip without them. game-rules 24.
@@ -90,5 +91,28 @@ describe('the real-time driver (remake)', () => {
     for (let ms = 0; ms < 6 * 60 * 1000; ms += 20) idle.advance(20);
     expect(idle.done).toBe(false);
     expect(idle.player.shown).toBe(1);
+  });
+  it.skipIf(!have)('the music calls in real time: A, its fade, stop, C, stop, B, its fade, stop; every cue ends on a tick where the ported player\'s track-3 byte is 0x0F (game-rules 30)', () => {
+    const k = new EndingClock(F, 'PAL');
+    const ev: [string, number][] = [];
+    k.onMusic = (e, vb) => ev.push([e, vb]);
+    const cueEnds: number[] = [];
+    const next = k.player.next.bind(k.player); let last: string | null = null;
+    k.player.next = () => { if (last === 'c') cueEnds.push(k.frames); const w = next(); last = w; return w; };
+    for (let ms = 0; ms < 20 * 60 * 1000 && !k.done; ms += 20) { k.held = (ms / 20) % 400 < 2; k.advance(20); }
+    expect(k.done).toBe(true);
+    const seq = ev.map(([e]) => e).join(' ').replace(/(fade ?)+/g, 'fade* ');
+    expect(seq.trim()).toBe('m1 fade* m5 m4 m5 m3 fade* m5');
+    expect(ev.filter(([e]) => e === 'fade').length).toBe(212);
+    const m4 = ev.find(([e]) => e === 'm4')![1];
+    expect(cueEnds.length).toBe(4);
+    const mf = musicFile(F.bcdfu, 'bcdfu')!;
+    for (const vb of cueEnds) {
+      const line = new MusicTimeline(new MedPlayer(mf.chip, 50)); line.start(mf.songs.C); line.runTo((vb - m4) * line.E);
+      expect(line.player.cueByte, `cue at vb ${vb}`).toBe(0x0f);
+      // null control: one frame earlier the byte is not up yet unless that frame was already inside the same range
+      const l0 = new MusicTimeline(new MedPlayer(mf.chip, 50)); l0.start(mf.songs.C); l0.runTo((vb - 1 - m4) * l0.E);
+      expect(l0.player.cueByte === 0x0f && vb - 1 >= m4).toBe(false);
+    }
   });
 });

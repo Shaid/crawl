@@ -11,7 +11,8 @@
  * against the real overlay (`rules_oracle/oracle_ending.c`, `vectors_ending.json.gz`, `ending.test.ts`).
  *
  * Palettes, the narration records and the dissolve / slide tables are read from the user's bcdfu at their hunk offsets; the pictures and font come from bcdfv. Nothing of the
- * game's text, art or music is in this file. The music itself is not played (no MED player in the remake); its cue points are (`SONG_C_CUES`, harness, the player run for real).
+ * game's text, art or music is in this file. The music calls and the fade frames go out through `EndingClock.onMusic` (played by music.ts, the port of the overlay's MED player,
+ * game-rules 30); the cue points are `SONG_C_CUES` (harness, the player run for real; music.test.ts checks the port gives the same).
  */
 
 export const BCDFU_SIZE = 141388, BCDFV_SIZE = 191917;
@@ -169,8 +170,10 @@ export class EndingPlayer {
   private *tof(): Generator<EndingWait, void, void> { yield 't'; this.irq(); }
   private *waitTimer(): Gen { while (this.timer) yield* this.tof(); }   // +0xA72
   private *waitTimerOrClick(): Gen { while (this.timer && !this.click) yield* this.tof(); }   // +0xA7A
-  /** +0xA88: the music fade, 106 frames (the channel volumes only) */
-  private *musicFade(): Gen { for (let i = 0; i < 106; i++) yield* this.tof(); }
+  /** +0xA88: the music fade, 106 frames (the channel volumes only): WaitTOF, then the fade body (music.ts `fadeFrame`, called through `musicFadeFrame`) */
+  private *musicFade(): Gen { for (let i = 0; i < 106; i++) { yield* this.tof(); this.musicFadeFrame(); } }
+  /** the music fade's body for one frame (the remake's music player hooks it; the wait sequence does not depend on it) */
+  musicFadeFrame: () => void = () => undefined;
 
   // ---------------------------------------------------------------------------------------------------------------- palette
   private palAt(off: number): number[] { const u = this.f.bcdfu, o = H0 + off; return Array.from({ length: 32 }, (_, i) => (u[o + 2 * i] << 8) | u[o + 2 * i + 1]); }
@@ -361,13 +364,18 @@ export class EndingClock {
   private acc = 0; private vb = 0; private m4At = -1; private cueUntil = -1; private bovp = 0;
   readonly vbMs: number;
   readonly region: 'PAL' | 'NTSC';
+  /** the music calls as they run, with the vertical blank they run at: 'm1' / 'm3' / 'm4' start song A / B / C, 'm5' stops, 'fade' = one frame of the music fade */
+  onMusic: ((ev: 'm1' | 'm3' | 'm4' | 'm5' | 'fade', vb: number) => void) | null = null;
   constructor(files: EndingFiles, region: 'PAL' | 'NTSC' = 'PAL') {
     this.region = region;
     this.player = new EndingPlayer(files, region === 'PAL' ? 50 : 60);
     this.player.button = () => this.held;
+    this.player.musicFadeFrame = () => this.onMusic?.('fade', this.vb);
     this.vbMs = region === 'PAL' ? 20 : 1000 / 60;
   }
   get done() { return this.player.done; }
+  /** vertical blanks of real time so far (the music's clock) */
+  get frames() { return this.vb; }
   /** vertical blanks to hold at a cue reached `vb` frames after song C started (0 when the cue byte is already up) */
   static cueWait(sinceStartVb: number, vbMs: number, tickMs: number): number {
     const t = sinceStartVb * vbMs;
@@ -391,7 +399,8 @@ export class EndingClock {
       if (w === null) return;
       if (w === 't') return;
       if (w === 'b') { if (++this.bovp % 3 === 0) return; continue; }
-      if (w === 'm4') { this.m4At = this.vb; continue; }
+      if (w === 'm4') this.m4At = this.vb;
+      if (w === 'm1' || w === 'm3' || w === 'm4' || w === 'm5') { this.onMusic?.(w, this.vb); continue; }
       if (w === 'c') {
         const n = this.m4At < 0 ? 0 : EndingClock.cueWait(this.vb - this.m4At, this.vbMs, MUSIC_TICK_MS[this.region]);
         if (n > 0) { this.cueUntil = this.vb + n; this.player.irq(); return; }

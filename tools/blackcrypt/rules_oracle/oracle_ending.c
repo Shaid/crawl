@@ -17,6 +17,8 @@
  * stdout, one line per case: the wait points in order. "t<n>" = n vblank waits (WaitTOF or loop pass) with nothing changed, "b<n>" = n WaitBOVP waits with nothing changed;
  * "T<s>.<p>" / "B<s>.<p>" = a wait at which the screen (FNV-1a 32 of the 48,000-byte bitmap) or the palette (FNV-1a of the last LoadRGB4's 32 words) changed since the
  * previous wait point; "m<k>" music call (1 = song A +0x1D04, 3 = song B +0x1D2C, 4 = song C +0x1D4C, 5 = stop +0x1D6C); "c" = music cue wait; "x<vblanks>" = return.
+ * Mode `paula` (game-rules 30): the MED player's own routines (song start, tick, the music fade, stop) with every AUDx / DMACON / CIA write logged; see run_paula.
+ *   For bcdfq's copy of the player pass bcdfq as the first file and source `q`.
  * Usage: oracle_ending <bcdfu> <bcdfv> < cases
  */
 #include <stdio.h>
@@ -64,9 +66,14 @@ unsigned int m68k_read_disassembler_32(unsigned int a){ return m68k_read_memory_
 static void blit(void);
 static void chipw(unsigned r, unsigned v){ if(r<0x200){ creg[r>>1]=v; if(r==0x58) blit(); } }
 static unsigned ciaTimer[2]; static int ciaSeen;
-void m68k_write_memory_8(unsigned int a, unsigned int v){ if(a>=0xBFD000&&a<0xBFF000){ if(a==0xBFD600||a==0xBFD400){ ciaTimer[0]=v&0xff; ciaSeen=1; } if(a==0xBFD700||a==0xBFD500){ ciaTimer[1]=v&0xff; ciaSeen=1; } return; } if(a>=CHIP&&a<CHIP+0x200){ return; } if(a<MEM_SIZE) mem[a]=v; }
-void m68k_write_memory_16(unsigned int a, unsigned int v){ if(a>=CHIP&&a<CHIP+0x200){ chipw(a-CHIP,v&0xffff); return; } if(a+1<MEM_SIZE){mem[a]=v>>8;mem[a+1]=v;} }
-void m68k_write_memory_32(unsigned int a, unsigned int v){ if(a>=CHIP&&a<CHIP+0x200){ chipw(a-CHIP,v>>16); chipw(a-CHIP+2,v&0xffff); return; } if(a+3<MEM_SIZE){mem[a]=v>>24;mem[a+1]=v>>16;mem[a+2]=v>>8;mem[a+3]=v;} }
+/* paula mode: every audio / DMACON / CIA write the player makes, in order (see run_paula) */
+static int plog; static char *pbuf; static size_t pn, pcap;
+static void plogf(const char *fmt, unsigned a, unsigned b){ char t[48]; int l=snprintf(t,sizeof t,fmt,a,b); if(pn+l+2>pcap){ pcap=(pcap+l+64)*2; pbuf=realloc(pbuf,pcap); } if(pn&&pbuf[pn-1]!=':') pbuf[pn++]=','; memcpy(pbuf+pn,t,l); pn+=l; pbuf[pn]=0; }
+static void plogtag(const char *tag){ size_t l=strlen(tag); if(pn+l+3>pcap){ pcap=(pcap+l+64)*2; pbuf=realloc(pbuf,pcap); } if(pn) pbuf[pn++]=' '; memcpy(pbuf+pn,tag,l); pn+=l; pbuf[pn++]=':'; pbuf[pn]=0; }
+static int audreg(unsigned r){ return (r>=0xA0&&r<0xE0)||r==0x96; }
+void m68k_write_memory_8(unsigned int a, unsigned int v){ if(a>=0xBFD000&&a<0xBFF000){ if(a==0xBFD600||a==0xBFD400){ ciaTimer[0]=v&0xff; ciaSeen=1; if(plog) plogf("tlo=%x",v&0xff,0); } if(a==0xBFD700||a==0xBFD500){ ciaTimer[1]=v&0xff; ciaSeen=1; if(plog) plogf("thi=%x",v&0xff,0); } if(plog&&(a==0xBFDF00||a==0xBFDE00)) plogf("cr=%x",v&0xff,0); if(plog&&a==0xBFE001) plogf("led=%x",(v>>1)&1,0); return; } if(a>=CHIP&&a<CHIP+0x200){ if(plog&&audreg((a-CHIP)&~1u)) plogf("%x.b=%x",a-CHIP,v&0xff); return; } if(a<MEM_SIZE) mem[a]=v; }
+void m68k_write_memory_16(unsigned int a, unsigned int v){ if(a>=CHIP&&a<CHIP+0x200){ if(plog&&audreg(a-CHIP)) plogf("%x=%x",a-CHIP,v&0xffff); chipw(a-CHIP,v&0xffff); return; } if(a+1<MEM_SIZE){mem[a]=v>>8;mem[a+1]=v;} }
+void m68k_write_memory_32(unsigned int a, unsigned int v){ if(a>=CHIP&&a<CHIP+0x200){ unsigned r=a-CHIP; if(plog&&audreg(r)){ if((r&0xF)==0) plogf("lc%x=%x",(r-0xA0)>>4,v-H1); else { plogf("%x=%x",r,v>>16); plogf("%x=%x",r+2,v&0xffff); } } chipw(r,v>>16); chipw(r+2,v&0xffff); return; } if(a+3<MEM_SIZE){mem[a]=v>>24;mem[a+1]=v>>16;mem[a+2]=v>>8;mem[a+3]=v;} }
 void m68k_write_memory_32_pd(unsigned int a, unsigned int v){ m68k_write_memory_32(a,v); }
 unsigned int m68k_int_ack_callback(int l){ (void)l; return M68K_INT_ACK_AUTOVECTOR; }
 static void w16(uint32_t a, unsigned v){ mem[a]=v>>8; mem[a+1]=v; }
@@ -144,6 +151,62 @@ static int load_hunks(const unsigned char *d, size_t n){
   return 0;
 }
 
+/* paula mode: run one player routine (song start, tick, fade, stop) to its RTS with the library calls hooked; WaitTOF calls `tof` */
+static void (*tof_cb)(void);
+static int callsub(uint32_t entry, uint32_t a5, uint32_t stack){
+  uint32_t sp=stack-4; w32(sp,RET_SENTINEL);
+  m68k_set_reg(M68K_REG_A7,sp); m68k_set_reg(M68K_REG_A5,a5); m68k_set_reg(M68K_REG_A1,0); m68k_set_reg(M68K_REG_PC,entry); m68k_set_reg(M68K_REG_SR,0x2000);
+  for(long steps=0;;steps++){
+    uint32_t pc=m68k_get_reg(NULL,M68K_REG_PC);
+    if(pc==RET_SENTINEL) return 0;
+    if(pc<0x8000 && pc>=0x3000){
+      uint32_t base= pc>=RES-0x400&&pc<RES?RES: pc>=GFX-0x400&&pc<GFX?GFX: pc>=EXEC-0x400&&pc<EXEC?EXEC:0; int lvo=(int)pc-(int)base; unsigned d0=0;
+      if(base==EXEC){ if(lvo==-498) d0=RES; else if(lvo==-120||lvo==-126){} else { fprintf(stderr,"paula: exec lvo %d\n",lvo); return 1; } }
+      else if(base==RES){ d0=0; }   /* AddICRVector succeeds (timer B), RemICRVector */
+      else if(base==GFX&&lvo==-270){ if(tof_cb) tof_cb(); }
+      else { fprintf(stderr,"paula: lvo %d at %x\n",lvo,pc); return 1; }
+      m68k_set_reg(M68K_REG_D0,d0); do_rts(); continue; }
+    m68k_execute(1);
+    if(steps>50000000L){ fprintf(stderr,"paula runaway at %x\n",pc); return 1; }
+  }
+}
+/* time in units of 1 / (E-clock x vblank rate): a vblank lasts E units, a CIA timer period of `latch` E-clocks lasts latch x hz units (integers, exact) */
+static uint64_t pT, pNextTick; static unsigned pHz, pTickN, pFrame; static uint32_t pTickPc, pA5;
+static unsigned latchNow(void){ return ciaTimer[0]|(ciaTimer[1]<<8); }
+static int run_tick(void){ unsigned L=latchNow(); char tg[16]; snprintf(tg,sizeof tg,"%u",++pTickN); plogtag(tg); pT=pNextTick;
+  unsigned regs[16]; for(int i=0;i<16;i++) regs[i]=m68k_get_reg(NULL,(m68k_register_t)(M68K_REG_D0+i)); unsigned pc=m68k_get_reg(NULL,M68K_REG_PC), sr=m68k_get_reg(NULL,M68K_REG_SR);
+  int r=callsub(pTickPc,pA5,ISTACK);
+  for(int i=0;i<16;i++) m68k_set_reg((m68k_register_t)(M68K_REG_D0+i),regs[i]); m68k_set_reg(M68K_REG_PC,pc); m68k_set_reg(M68K_REG_SR,sr);
+  pNextTick=pT+(uint64_t)L*pHz; return r; }
+static void paula_tof(void){
+  uint64_t E= pHz==50?709379u:715909u; uint64_t v=(pT/E+1)*E;
+  while(pNextTick<=v) if(run_tick()) exit(1);
+  pT=v; char tg[16]; snprintf(tg,sizeof tg,"f%u",++pFrame); plogtag(tg);
+}
+/* paula <u|q> <hz> <song>[@<module file>]:<n>[:<flags>]...: per segment the song start routine (tag S; song 1 / 3 / 4 = A / B / C of bcdfu, any for bcdfq's one song), n player ticks
+   (tags = the tick number, counted over the whole case), then with flag f the overlay's music fade +0xA88 run for real (tag F; each WaitTOF advances to the next vertical
+   blank, running the ticks due before it, tags f1..f106 for the fade's own writes) and with flag s the stop routine (tag X). The machine (channel structures, the player's
+   variables, the module images) carries over from segment to segment, as in the overlay. One output line per case. */
+static int run_paula(char *sv){
+  char *src=strtok_r(NULL," \t\r\n",&sv); pHz=atoi(strtok_r(NULL," \t\r\n",&sv)); int q= src[0]=='q';
+  uint32_t stopPc= q?0x11DE:0x1D6C; pTickPc=H0+(q?0xAD2:0x163C); pA5=H0+0x2EC;
+  mem[EXEC+530]=pHz; m68k_pulse_reset(); pn=0; if(pbuf) pbuf[0]=0; pTickN=0; tof_cb=paula_tof; ciaTimer[0]=ciaTimer[1]=0;
+  w32(pA5+8,GFX); plog=1;
+  char *t; while((t=strtok_r(NULL," \t\r\n",&sv))){
+    unsigned song=0, n=0; char fl[8]={0}, path[512]={0};
+    if(strchr(t,'@')){ sscanf(t,"%u@%511[^:]:%u:%7s",&song,path,&n,fl);   /* a module file loaded over song C's place (0x1A1A0 in the chip hunk) before the start */
+      FILE *mf=fopen(path,"rb"); if(!mf){ perror(path); return 1; } fread(mem+H1+0x1A1A0,1,MEM_SIZE-(H1+0x1A1A0)-0x100000,mf); fclose(mf); song=4; }
+    else sscanf(t,"%u:%u:%7s",&song,&n,fl);
+    uint32_t start= q?0x11B6: song==1?0x1D04:song==3?0x1D2C:0x1D4C;
+    pT=0; pFrame=0; plogtag("S"); if(callsub(H0+start,pA5,STACK_TOP)) return 1;
+    pNextTick=(uint64_t)latchNow()*pHz;
+    for(unsigned k=0;k<n;k++) if(run_tick()) return 1;
+    if(strchr(fl,'f')){ plogtag("F"); if(callsub(H0+0xA88,pA5,STACK_TOP)) return 1; }
+    if(strchr(fl,'s')){ plogtag("X"); if(callsub(H0+stopPc,pA5,STACK_TOP)) return 1; }
+  }
+  plog=0; printf("%s\n",pbuf?pbuf:""); fflush(stdout); return 0;
+}
+
 int main(int argc,char**argv){
   if(argc<3){ fprintf(stderr,"usage: oracle_ending bcdfu bcdfv < cases\n"); return 2; }
   mem=calloc(1,MEM_SIZE);
@@ -158,6 +221,7 @@ int main(int argc,char**argv){
   while(fgets(line,sizeof line,stdin)){
     memcpy(mem,snap,MEM_SIZE); memset(creg,0,sizeof creg); memset(pal,0,sizeof pal); vpos=0; vbn=0; nPress=0; outn=0; runN=0; lastS=lastP=0;
     char *sv=NULL; char *t=strtok_r(line," \t\r\n",&sv); if(!t) continue;
+    if(!strcmp(t,"paula")){ if(run_paula(sv)) return 1; continue; }
     int music=0; unsigned song=0, nticks=0;
     if(!strcmp(t,"music")){ music=1; t=strtok_r(NULL," \t\r\n",&sv); song=atoi(strtok_r(NULL," \t\r\n",&sv)); nticks=atoi(strtok_r(NULL," \t\r\n",&sv)); }
     unsigned hz=(unsigned)strtol(t,NULL,0); mem[EXEC+530]=hz;

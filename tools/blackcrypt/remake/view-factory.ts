@@ -90,7 +90,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   let ending: EndingScreen | null = null;
   const startEnding = (v: BcView) => new EndingScreen({
     fetchBytes: async n => { const r = await fetch(`/data/blackcrypt/amiga/${n}`); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; },
-    texts, region: audio?.region === 'NTSC' ? 'NTSC' : 'PAL', status: ctx.setStatus,
+    texts, region: audio?.region === 'NTSC' ? 'NTSC' : 'PAL', status: ctx.setStatus, audio,
     save: ctx.saveSlot ? letter => { ctx.saveSlot!(`game ${letter}`, endingSaveState(ctx.state() as BcState)); return `saved as game ${letter} (the shell's save slots): load it to play on`; } : undefined,
     line: painter?.mono && texts ? (c, text, x, y) => painter.banner(c, { text, ink: texts.ink[1] ?? texts.ink[0], x, y }) : undefined,
   }, v.victoryText);
@@ -241,6 +241,6 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
       const o = ui.key(e.code, view(), e.repeat); apply(o); return o !== null;
     },
     pick: (x, y) => ui.pick(x, y, drawn()),
-    dispose() { surf.dispose(); audio?.stop(); },
+    dispose() { surf.dispose(); audio?.stop(); ending?.dispose(); },
   };
 }

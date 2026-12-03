@@ -48,6 +48,8 @@ echo "generated vectors in $here/generated (events, boss and spells9 fixtures re
 # the epilogue overlay (game-rules 24): needs the user's bcdfu / bcdfv
 bcdata="$here/../../../data/blackcrypt/amiga"
 if [ -f "$bcdata/bcdfu" ] && [ -f "$bcdata/bcdfv" ]; then "$here/build_ending.sh"; python3 "$here/make_vectors_ending.py" "$bcdata/bcdfu" "$bcdata/bcdfv" "$here/vectors_ending.json.gz"; fi
+# the MED player (game-rules 30): needs the user's bcdfu / bcdfq (the synthetic modules are generated)
+if [ -f "$bcdata/bcdfu" ] && [ -f "$bcdata/bcdfq" ]; then "$here/build_ending.sh"; python3 "$here/make_vectors_music.py" "$bcdata/bcdfu" "$bcdata/bcdfq" "$here/vectors_music.json.gz"; fi
 # the BlackCrypt main task's menu screen (game-rules 26): needs the user's BlackCrypt executable
 if [ -f "$bcdata/BlackCrypt" ]; then "$here/build_menu.sh"; python3 "$here/make_vectors_menu.py" "$bcdata/BlackCrypt" "$here/vectors_menu.json.gz"; fi
 # the glyph's busy word and rune (game-rules 27): needs the user's bcdfa (BCSPEED.EFF)

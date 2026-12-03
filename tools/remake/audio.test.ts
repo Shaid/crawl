@@ -60,6 +60,40 @@ describe('ShellAudio', () => {
   });
 });
 
+describe('ShellAudio streams (a title\'s music)', () => {
+  const ramp = () => { let n = 0; const calls: number[] = []; return { calls, src: { render(l: Float32Array, r: Float32Array, rate: number) { calls.push(rate); for (let i = 0; i < l.length; i++) { l[i] = (n % 100) / 100; r[i] = -l[i]; n++; } } } }; };
+  it('pulls nothing while locked; once unlocked, schedules chunks back to back up to the lead, through the master gain', async () => {
+    const fake = new FakeCtx(); const a = new ShellAudio(() => fake, { every: null });
+    const { calls, src } = ramp();
+    const h = a.stream(src, { tag: 'music', leadMs: 200, chunk: 4800 });
+    expect(calls.length).toBe(0); expect(h.active).toBe(true);
+    a.unlock(); await Promise.resolve(); a.pump();
+    // 4800 frames = 0.1 s at 48 kHz: start at 1.52, chunks until 1.5 + 0.2 is covered
+    expect(calls).toEqual([48000, 48000]);
+    expect(fake.sources.map(s => s.startedAt)).toEqual([1.52, 1.62].map(x => expect.closeTo(x, 9)));
+    expect(fake.sources.every(s => (s.dest[0] as unknown) === fake.gains[0])).toBe(true);
+    fake.currentTime = 1.65; a.pump(); expect(calls.length).toBe(4);   // 1.72 -> 1.82 -> 1.92 covers 1.85
+    // null control: nothing new while the lead is covered
+    a.pump(); expect(calls.length).toBe(4);
+    a.setMuted(true); expect(fake.gains[0].gain.value).toBe(0);
+  });
+  it('an underrun resumes a little ahead of the clock; stop ends the stream and its scheduled chunks', async () => {
+    const fake = new FakeCtx(); const a = new ShellAudio(() => fake, { every: null }); a.unlock(); await Promise.resolve();
+    const { calls, src } = ramp(); const h = a.stream(src, { leadMs: 100, chunk: 4800 });
+    fake.currentTime = 10; a.pump();
+    expect(fake.sources.at(-1)!.startedAt).toBeCloseTo(10.02, 9);
+    const n = calls.length; h.stop(); expect(h.active).toBe(false);
+    expect(fake.sources.every(s => s.stopped)).toBe(true);
+    fake.currentTime = 20; a.pump(); expect(calls.length).toBe(n);
+  });
+  it('the pump timer runs while a stream is open and is cancelled with the last one', () => {
+    let live = 0; const every = () => { live++; return () => { live--; }; };
+    const a = new ShellAudio(() => new FakeCtx(), { every });
+    const h1 = a.stream(ramp().src), h2 = a.stream(ramp().src);
+    expect(live).toBe(1); h1.stop(); expect(live).toBe(1); h2.stop(); expect(live).toBe(0);
+  });
+});
+
 describe('Paula helpers and the hold resampler', () => {
   it('rate = clock / period for PAL and NTSC; hard stereo 0 / 3 left, 1 / 2 right', () => {
     expect(paulaRate(1012)).toBeCloseTo(3504.84, 1); expect(paulaRate(1012, 'NTSC')).toBeCloseTo(3537.1, 1); expect(paulaRate(0)).toBe(0);
