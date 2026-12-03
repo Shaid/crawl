@@ -106,6 +106,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     texts, region: audio?.region === 'NTSC' ? 'NTSC' : 'PAL', status: ctx.setStatus, audio,
     save: ctx.saveSlot ? letter => { ctx.saveSlot!(`game ${letter}`, endingSaveState(ctx.state() as BcState)); return `saved as game ${letter} (the shell's save slots): load it to play on`; } : undefined,
     line: painter?.mono && texts ? (c, text, x, y) => painter.banner(c, { text, ink: texts.ink[1] ?? texts.ink[0], x, y }) : undefined,
+    onOver: () => openFront(false, true),
   }, v.victoryText);
   // the game menu (game-rules 28): Esc / region 0x5B (A4+0x1E88 = 1) or the whole party dead (2) hand the picture to BlackCrypt's menu screen and the game function's menu
   // loop; a save goes to the shell slot "game <letter>", a load loads it (the session then runs it and this view is rebuilt: the page after the load is the new view's)
@@ -175,22 +176,30 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const loadIntro = takeLoadIntro(ctx.state());
   if (loadIntro) openGameMenu({ kind: 'intro', intro: loadIntro });
   let frontPending = false;
-  if (!loadIntro && isFresh(ctx.state()) && introParam !== '0') {
-    st0().sim.a.setW(0x1e88, 1); frontPending = true;
-    const wantIntro = !introShown && introParam !== 'menu';
+  // the main menu after the ending (the epilogue returns to BlackCrypt, which shows LAB_001C, code): the won world stays stopped (A4+0x1E88 = 3), only a load or a new party leaves it
+  let frontAfterEnding = false;
+  const openFront = (wantIntro: boolean, afterEnding: boolean) => {
+    frontPending = true; frontAfterEnding = afterEnding;
     void Promise.all([menuFiles, wantIntro ? loadIntroFiles(fetchData) : Promise.resolve(null)]).then(([files, intro]) => {
       frontPending = false;
-      if (!files || !gmTables) { ctx.setStatus('start-up: BlackCrypt or the rules tables not found (npm run build-assets): straight into the game'); ctx.command({ kind: 'resume' }); return; }
+      if (!files || !gmTables) {
+        if (afterEnding) { gmOver = 'the end: BlackCrypt or the rules tables not found (npm run build-assets), no main menu: back to the launcher or load a slot'; ctx.setStatus(gmOver); return; }
+        ctx.setStatus('start-up: BlackCrypt or the rules tables not found (npm run build-assets): straight into the game'); ctx.command({ kind: 'resume' }); return;
+      }
       if (wantIntro && !intro) ctx.setStatus('intro: bcdfq / bcdfr not found or not recognised: the main menu');
       if (intro) introShown = true;
       front = new FrontScreen({ menu: files, tables: gmTables, texts, intro, region: audio?.region === 'NTSC' ? 'NTSC' : 'PAL', audio, hooks: menuHooks(files), canvas: ctx.canvas });
     });
+  };
+  if (!loadIntro && isFresh(ctx.state()) && introParam !== '0') {
+    st0().sim.a.setW(0x1e88, 1);
+    openFront(!introShown && introParam !== 'menu', false);
   }
   const closeFront = () => {
     const fr = front; if (!fr?.end) return;
     front = null; fr.dispose();
     if (fr.end.kind === 'quit') { gmOver = 'BlackCrypt quits to AmigaDOS: in the remake, back to the launcher or load a slot'; ctx.setStatus(gmOver); }
-    else if (fr.end.kind !== 'loaded') ctx.command({ kind: 'resume' });
+    else if (fr.end.kind !== 'loaded') { if (frontAfterEnding) { gmOver = 'the end'; ctx.setStatus(gmOver); } else ctx.command({ kind: 'resume' }); }
   };
   // `?debug=1`: the session state and the ending on window.__bcShell for headless checks (as browser.ts's __bc)
   if (new URLSearchParams(globalThis.location?.search ?? '').get('debug') === '1') (globalThis as unknown as { __bcShell: unknown }).__bcShell = {
@@ -226,9 +235,11 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   });
   return {
     render(v, f) {
-      if ((v as BcView).won) { if (!ending) { audio?.stop(); ending = startEnding(v as BcView); } ending.draw(g2d, f.dtMs); return; }
+      // the main menu (start-up, and after the ending) owns the picture before the won world does
       if (front) { front.draw(g2d, f.dtMs); if (front.end) closeFront(); return; }
       if (frontPending) { g2d.fillStyle = '#000'; g2d.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); return; }
+      if (gmOver && frontAfterEnding) { g2d.fillStyle = '#000'; g2d.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); return; }
+      if ((v as BcView).won) { if (!ending) { audio?.stop(); ending = startEnding(v as BcView); } ending.draw(g2d, f.dtMs); return; }
       if (gm) { gm.draw(g2d, f.dtMs); if (gm.end) closeGameMenu(); return; }
       if (gmOver) { g2d.fillStyle = '#000'; g2d.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); return; }
       if ((v as BcView).gameOver && st0().sim.a.w(0x1e88) === 2 && !deadMenu) { deadMenu = true; audio?.stop(); openGameMenu({ kind: 'menu', exit: 2 }); }

@@ -5,6 +5,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EndingPlayer, EndingClock, endingTrace, endingFilesOk, SONG_C_CUES, SONG_C_LOOP, MUSIC_TICK_MS, type EndingFiles } from './ending';
 import { MedPlayer, MusicTimeline, musicFile } from './music';
+import { EndingScreen } from './ending-view';
 
 // Harness: rules_oracle/vectors_ending.json.gz (make_vectors_ending.py: the bcdfu overlay's whole main routine in musashi on the user's bcdfu / bcdfv; the MED song start and
 // player tick run for real). The vectors hold hashes and counts only; the port needs the user's two files, so the trace tests skip without them. game-rules 24.
@@ -114,5 +115,25 @@ describe('the real-time driver (remake)', () => {
       const l0 = new MusicTimeline(new MedPlayer(mf.chip, 50)); l0.start(mf.songs.C); l0.runTo((vb - 1 - m4) * l0.E);
       expect(l0.player.cueByte === 0x0f && vb - 1 >= m4).toBe(false);
     }
+  });
+});
+
+describe('after the epilogue (remake: ending-view.ts)', () => {
+  // BlackCrypt shows its main menu when the overlay returns (code); the view opens it from `onOver`. Without the executable the warning page is the plain fallback and a
+  // press starts the epilogue; a held button skips its pages.
+  const screen = (status: string[], over: { n: number }) => new EndingScreen({
+    fetchBytes: async n => (n === 'bcdfu' ? F.bcdfu : n === 'bcdfv' ? F.bcdfv : null), texts: null, status: t => { status.push(t); }, onOver: () => { over.n++; },
+  }, 0);
+  const settle = () => new Promise(r => setTimeout(r, 0));
+  it.skipIf(!have)('the end hands over once (onOver) and says the main menu follows; null control: no hand-over while the epilogue runs', async () => {
+    const status: string[] = [], over = { n: 0 };
+    const s = screen(status, over); await settle();
+    expect(s.phase).toBe('warning');
+    s.button(true); expect(s.phase).toBe('epilogue');
+    s.advance(1000); expect(over.n).toBe(0);                                   // null control
+    for (let i = 0; i < 20000 && s.phase === 'epilogue'; i++) { s.button(i % 2 === 0); s.advance(1000); }
+    expect(s.phase).toBe('over'); expect(over.n).toBe(1);
+    s.advance(1000); s.advance(1000); expect(over.n).toBe(1);                 // once
+    expect(status.at(-1)).toMatch(/main menu/);
   });
 });

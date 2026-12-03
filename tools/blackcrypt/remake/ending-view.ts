@@ -7,7 +7,8 @@
  * harness: font, border, fades, click wait from the user's `BlackCrypt`). A slot choice saves the game as it stands (Estoroth gone, stage 5; A4+0x1E88 is set to 3 only
  * after the save): the remake hands that to the shell's save slots (`save`), named after the game's slot letter. Without the executable the page falls back to centred
  * lines on black and the menu is skipped (status line says so).
- * End: the overlay returns and BlackCrypt shows its main menu (+0x01D6 LAB_001C, code); the remake shows a black screen and says so in the status line.
+ * End: the overlay returns and BlackCrypt shows its main menu (+0x01D6 LAB_001C, code); the remake calls `onOver` once (the shell view opens the main menu there, as the
+ * start-up does) and draws black until the caller takes the picture.
  * Music (game-rules 30): the overlay's songs A, C, B play through the shell's audio service (`audio`) as the overlay's script starts, fades and stops them (`EndingClock.onMusic`).
  * The files (`BlackCrypt`, `Configuration.Dat`, `bcdfu`, `bcdfv`) are fetched from the dev server's `/data/` middleware like the rest of the retail bytes; nothing of the game is in this file.
  */
@@ -30,6 +31,8 @@ export interface EndingScreenOpts {
   save?(letter: string): string | null;
   /** the shell's audio service: the epilogue's music (music.ts, the overlay's MED player ported) plays through it as a stream; none = silent */
   audio?: ShellAudio | null;
+  /** the epilogue is over (called once): BlackCrypt goes back to its main menu */
+  onOver?(): void;
 }
 
 /** what FORCEHAMMER does with menu 3's answer (+0x7E5E..+0x7E92, code): with the configuration byte 0 items 1 / 2 save, 3 cancels; with 1 items 1..5 save, 6 cancels */
@@ -128,15 +131,19 @@ export class EndingScreen {
     }
     this.startEpilogue();   // message 9, whatever the answer
   }
-  /** advance by real time and draw (the picture is 320 x 200 at the top of the context) */
-  draw(ctx: CanvasRenderingContext2D, dtMs: number) {
-    const W = ctx.canvas.width, H = ctx.canvas.height;
+  /** advance by real time (no drawing): the menu screen's waits, the epilogue's clock, the end */
+  advance(dtMs: number) {
     if (this.phase === 'warning' || this.phase === 'menu') this.menuStep(dtMs);
     if (this.phase === 'epilogue' && this.clock) {
       this.clock.advance(Math.min(dtMs, 1000));
       this.music?.syncTo(this.clock.frames);
-      if (this.clock.done) { this.phase = 'over'; this.dispose(); this.o.status?.('the end: the game returns to its main menu (in the remake: back to the launcher)'); }
+      if (this.clock.done) { this.phase = 'over'; this.dispose(); this.o.status?.('the end: the game returns to its main menu'); this.o.onOver?.(); }
     }
+  }
+  /** advance by real time and draw (the picture is 320 x 200 at the top of the context) */
+  draw(ctx: CanvasRenderingContext2D, dtMs: number) {
+    const W = ctx.canvas.width, H = ctx.canvas.height;
+    this.advance(dtMs);
     if ((this.phase === 'warning' || this.phase === 'menu') && this.machine) {
       if (!this.img) this.img = ctx.createImageData(320, 200);
       if (this.machine.rev !== this.rev) { this.rev = this.machine.rev; this.machine.rgba(this.img.data); }
