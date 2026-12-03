@@ -8,7 +8,7 @@ import { detectAll, type DataSource, type DetectionReport, type Found } from './
 import { GameSession } from './session';
 import { ViewHost, toSurface, buttonName } from './viewhost';
 import { SlotStore, SlotError, localKV, memoryKV, type KV } from './slots';
-import { loadSettings, saveSettings, type Settings } from './settings';
+import { loadSettings, saveSettings, titleStore, type Settings } from './settings';
 import { ShellAudio, type AudioContextLike } from './audio';
 import type { CoverageRow } from './engine';
 import type { AssetAccess, EngineEntry } from './registry';
@@ -117,7 +117,7 @@ function playView(s: GameSession, f: Found) {
   const rows = f.entry.engine.coverage();
   // the picture: the shell owns the canvas and the layout; the entry's viewFactory fills it (none = the text HUD alone)
   const vh = hints.viewHeight ?? 200, canvas = el('canvas', { class: 'viewport', width: 320, height: vh, style: `aspect-ratio: 320 / ${vh}` }), side = el('div', { class: 'viewside' }), viewNote = el('div', { class: 'tag' });
-  const host = new ViewHost(s, { canvas, side, setStatus: t => { viewNote.textContent = t; }, audio });
+  const host = new ViewHost(s, { canvas, side, setStatus: t => { viewNote.textContent = t; }, audio, store: titleStore(kv, f.detection.engine) });
   const link = hints.viewUrl && !host.wanted ? el('a', { href: hints.viewUrl, textContent: 'open the 3D view (walker page, separate session)', style: 'color:var(--accent)' }) : '';
   const stage = host.wanted ? el('div', { class: 'stage' }, el('div', { class: 'viewrow' }, canvas, side), viewNote) : null;
   root.replaceChildren(el('div', { class: 'row' }, back, el('strong', { textContent: f.detection.title }), pause, fresh, link),

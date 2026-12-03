@@ -58,6 +58,8 @@ export interface ViewContext {
    * as after the shell's own Load button), false when there is no such slot or it cannot be restored (the running game is untouched). Absent in hosts without slots
    */
   loadSlot?(name: string): Promise<boolean>;
+  /** optional: the title's own persistent settings (`settings.ts` `titleStore`: kept per title in the shell's storage, not in a save slot); absent in hosts without storage */
+  store?: import('./settings').TitleStore;
 }
 
 /** Modifier keys held during an input event. */

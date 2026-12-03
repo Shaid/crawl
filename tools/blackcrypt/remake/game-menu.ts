@@ -19,16 +19,17 @@
  *   main task, BlackCrypt     message 0: LAB_001B (reply, wait for the game task, Delay(25), UnLoadSeg) and exit. Message 1: LAB_001B and LAB_003E(bcdfp, 4).
  *                             Message 8: LAB_001B and the **main menu** LAB_001C (menu 1): 1 load game -> menu 4, a slot starts the game task (LAB_003E(bcdft, 5));
  *                             its game function loads with +0x19D28(0): loaded -> page (+0xD43E's PEA), Delay(200), play; a cancel in its menu 4 -> message 8
- *                             (main menu again), its error return 1 -> message 0; 2 create new party; 3 configuration menu (LAB_007C, its own screen, not ported);
+ *                             (main menu again), its error return 1 -> message 0; 2 create new party (bcdfp: `newParty`); 3 configuration menu (LAB_007C: `config-menu.ts`);
  *                             4 exit to AmigaDOS.
  * Grades: the menus and pages on the screen are harness (`menu-screen.ts`, `oracle_menu.c`, the `chain` vectors); the order and the branches here are code (the routines
  * above, read in the user's S_1 and BlackCrypt). The page texts and Delay lengths come from the user's S_1 (`rules-tables.json` `gameMenu`), never from this file.
  * The remake's own: a save is the shell's slot "game <letter>" (the menu's letter); a load is that slot (a missing slot is the game's failure 1, "could not load"); the
  * load itself replaces the session's state, so the page after it is shown by the next view (`loadIntro`). Not modelled: the disk checks and requesters, save failures
- * (a shell slot cannot fail), the configuration menu, character creation (the shell's New game stands in), quitting to AmigaDOS (the view goes black).
+ * (a shell slot cannot fail), bcdfp's creation screens (the new party is the default one, game-rules 31.3), quitting to AmigaDOS (the view goes black).
  */
 import { menuSaves, slotLetter } from './ending-view';
 import type { MenuMsg, MenuYield } from './menu-screen';
+import type { CfgAnswer } from './config-menu';
 
 /** the page texts and delays of the game function, as S_1 offsets and DOS ticks (1/50 s) read from the user's S_1 (rules-tables.json `gameMenu`) */
 export interface GameMenuTables {
@@ -47,11 +48,12 @@ export interface MenuScreen {
 /* eslint-enable @typescript-eslint/no-explicit-any */
 /** the flow's requests beyond the screen: Delay(n) (DOS ticks, 50 per second), a load / save of slot `letter` (answered with the game's result: 0 = done, 1 = could not),
  *  a note (a branch the remake does not run, for the status line) */
-export type FlowYield = MenuYield | { delay: number } | { load: string; page: number; delay: number } | { save: string } | { note: string };
+export type FlowYield = MenuYield | { delay: number } | { load: string; page: number; delay: number } | { save: string; fresh?: boolean } | { note: string }
+  | { cfgWrite: Uint8Array } | { cfgRead: true };
 /** how the flow ends: `play` = the main loop runs again (A4+0x1E88 = 0, A4+0x1E72 = 1); `loaded` = a slot was loaded (the page and delay come after, on the loaded game);
  *  `quit` = message 0 (BlackCrypt exits to AmigaDOS); `newParty` = message 1 (character creation) */
 export type FlowEnd = { kind: 'play' } | { kind: 'loaded'; letter: string } | { kind: 'quit' } | { kind: 'newParty' };
-export type FlowGen<T> = Generator<FlowYield, T, MenuMsg[] | number | undefined>;
+export type FlowGen<T> = Generator<FlowYield, T, MenuMsg[] | number | CfgAnswer | undefined>;
 /** A4+0x1EB0: set by a failed load, cleared only when the game function starts (+0xD430) */
 export interface FlowState { eb0: number }
 
@@ -73,8 +75,8 @@ export function* loadLoop(scr: MenuScreen, cfg: number, T: GameMenuTables, lines
 }
 
 /** the game function's loop from the main loop's return with A4+0x1E88 = `exit` (1 the game menu, 2 the party dead) */
-export function* gameFunction(scr: MenuScreen, cfg: number, T: GameMenuTables, lines: PageLines, st: FlowState, exit: 1 | 2): FlowGen<FlowEnd> {
-  if (exit === 2) { yield* scr.menu(6, cfg); return yield* mainTask(scr, cfg, T, lines, st); }   // message 7 menu 6, then message 8
+export function* gameFunction(scr: MenuScreen, cfg: number, T: GameMenuTables, lines: PageLines, st: FlowState, exit: 1 | 2, x?: MainMenuExtras): FlowGen<FlowEnd> {
+  if (exit === 2) { yield* scr.menu(6, cfg); return yield* mainTask(scr, cfg, T, lines, st, x); }   // message 7 menu 6, then message 8
   for (;;) {
     const d3 = yield* scr.menu(2, cfg);
     if (d3 === 1) {
@@ -91,7 +93,11 @@ export function* gameFunction(scr: MenuScreen, cfg: number, T: GameMenuTables, l
           return { kind: 'play' };
         }
       }
-    } else if (d3 === 4) return { kind: 'newParty' };
+    } else if (d3 === 4) {                     // message 1: bcdfp; its cancel sends message 8 (the main menu)
+      if (!x) return { kind: 'newParty' };
+      const r = yield* newParty(scr, cfg, T, lines, st, x);
+      return r ?? (yield* mainTask(scr, cfg, T, lines, st, x));
+    }
     else if (d3 === 5) {
       if (!st.eb0) return { kind: 'play' };
       yield* scr.page(lines(T.refuse), 0, true);
@@ -99,10 +105,45 @@ export function* gameFunction(scr: MenuScreen, cfg: number, T: GameMenuTables, l
   }
 }
 
-/** message 8: BlackCrypt's LAB_001B (Delay(25)) and its main menu LAB_001C; a load starts a new game function (A4+0x1EB0 cleared, +0xD430) that loads the chosen slot */
-export function* mainTask(scr: MenuScreen, cfg: number, T: GameMenuTables, lines: PageLines, st: FlowState): FlowGen<FlowEnd> {
+/** what the main menu's other entries run: the configuration menu (`config-menu.ts`, BlackCrypt LAB_007C) and the stand-in for the character creation overlay (bcdfp) */
+export interface MainMenuExtras {
+  /** LAB_007C: its own screen and loop, back to the main menu after it (the menu then fades in again) */
+  config?: () => FlowGen<void>;
+  /** the character creation screens of bcdfp before its save (not ported: the remake's party is the new game's); a note for the status line */
+  creation?: string;
+}
+/** bcdfp's Delay after the new party is written (bcdfp LAB_004E: `MOVE.L #$FA,D1; JSR Delay`), DOS ticks */
+export const NEW_PARTY_DELAY = 250;
+
+/**
+ * bcdfp's end (LAB_0047, code): message 7 with menu 3 (where to save the new party); a slot (the FORCEHAMMER test) writes the config word +0x60, checks the disk, reads bcdfs
+ * and writes OrigDungeons / TempDungeons and the party (`CHARACTERS<slot>`), Delay(250), message 2: BlackCrypt's LAB_001B (Delay(25)) and the game task, whose game
+ * function loads that slot (+0x19D28(0): the begin page, Delay(200), play). Cancel: message 8 (the main menu). Its write failures (pages, menu 3 again) are not modelled:
+ * a shell slot cannot fail. Returns null for message 8.
+ */
+export function* newParty(scr: MenuScreen, cfg: number, T: GameMenuTables, lines: PageLines, st: FlowState, x?: MainMenuExtras): FlowGen<FlowEnd | null> {
+  if (x?.creation) yield { note: x.creation };
+  const a = yield* scr.menu(3, cfg);
+  if (!menuSaves(a, cfg)) return null;
+  const letter = slotLetter(a);
+  yield { save: letter, fresh: true };
+  yield { delay: NEW_PARTY_DELAY };
+  yield { delay: 25 };
+  st.eb0 = 0;
+  const r = yield* loadLoop(scr, cfg, T, lines, st, letter, T.begin);
+  if (r === 0) return { kind: 'loaded', letter };
+  if (r === 1) return { kind: 'quit' };
+  return null;
+}
+
+/**
+ * BlackCrypt's main menu LAB_001C (menu 1, code): 1 load game -> menu 4, a slot starts the game task (LAB_003E(bcdft, 5)) whose game function loads it (+0x19D28(0): the
+ * begin page and Delay(200) when loaded; its own failure pages and menu 4 otherwise; a cancel there returns 3 -> message 8; result 1 -> message 0); 2 create a new party
+ * (LAB_003E(bcdfp, 4): `newParty`, or the end `newParty` when the caller has no stand-in); 3 the configuration menu LAB_007C; 4 exit to AmigaDOS. Message 8 is LAB_001B
+ * (Delay(25)) and the main menu again. Entered straight after the intro (BlackCrypt's start-up) or after message 8 (`mainTask`).
+ */
+export function* mainMenu(scr: MenuScreen, cfg: number, T: GameMenuTables, lines: PageLines, st: FlowState, x?: MainMenuExtras): FlowGen<FlowEnd> {
   for (;;) {
-    yield { delay: 25 };
     for (;;) {
       const d2 = yield* scr.menu(1, cfg);
       if (d2 === 1) {
@@ -114,11 +155,23 @@ export function* mainTask(scr: MenuScreen, cfg: number, T: GameMenuTables, lines
         if (r === 1) return { kind: 'quit' };
         break;                                   // 3: message 8 again
       }
-      if (d2 === 2) return { kind: 'newParty' };
-      if (d2 === 3) { yield { note: 'the configuration menu (BlackCrypt LAB_007C) is not ported: back to the main menu' }; continue; }
+      if (d2 === 2) {
+        if (!x) return { kind: 'newParty' };
+        const r = yield* newParty(scr, cfg, T, lines, st, x);
+        if (r) return r;
+        break;                                   // message 8
+      }
+      if (d2 === 3) { if (x?.config) yield* x.config(); else yield { note: 'the configuration menu (BlackCrypt LAB_007C) is not available here: back to the main menu' }; continue; }
       if (d2 === 4) return { kind: 'quit' };
     }
+    yield { delay: 25 };
   }
+}
+
+/** message 8: BlackCrypt's LAB_001B (Delay(25)) and its main menu LAB_001C; a load starts a new game function (A4+0x1EB0 cleared, +0xD430) that loads the chosen slot */
+export function* mainTask(scr: MenuScreen, cfg: number, T: GameMenuTables, lines: PageLines, st: FlowState, x?: MainMenuExtras): FlowGen<FlowEnd> {
+  yield { delay: 25 };
+  return yield* mainMenu(scr, cfg, T, lines, st, x);
 }
 
 /** the page and Delay after a load, on the loaded game (+0xD43A..+0xD46A / +0xD4C0..+0xD4F6): `work` = the menu screen's working palette (LAB_0109) carried over */
@@ -138,10 +191,14 @@ export function* introFlow(scr: MenuScreen, lines: Uint8Array[], delay: number):
  * Real-time driver (as `MenuClock`): one 'tof' per vertical blank, presses queued like the window's IDCMP port, Delay in DOS ticks of 20 ms, the load / save requests
  * through `hooks` (a load is asynchronous: the flow waits, the screen stays as it is).
  */
-export interface FlowHooks { load(letter: string, page: number, delay: number): Promise<number>; save(letter: string): number; note?(text: string): void }
+export interface FlowHooks {
+  load(letter: string, page: number, delay: number): Promise<number>; save(letter: string, fresh?: boolean): number; note?(text: string): void;
+  /** the configuration menu's Write / Read of Configuration.dat (`config-menu.ts`); absent = the Open fails */
+  cfgWrite?(bytes: Uint8Array): CfgAnswer; cfgRead?(): CfgAnswer;
+}
 export class FlowClock<T> {
   done = false; result: T | undefined;
-  private acc = 0; private waiting = false; private tof = false; private delayMs = 0; private pending = false; private inp: MenuMsg[] | number | undefined;
+  private acc = 0; private waiting = false; private tof = false; private delayMs = 0; private pending = false; private inp: MenuMsg[] | number | CfgAnswer | undefined;
   private readonly gen: FlowGen<T>; private readonly queue: MenuMsg[]; private readonly blankMs: number; private readonly hooks: FlowHooks;
   constructor(gen: FlowGen<T>, queue: MenuMsg[], blankMs: number, hooks: FlowHooks) { this.gen = gen; this.queue = queue; this.blankMs = blankMs; this.hooks = hooks; this.pump(); }
   private pump() {
@@ -157,7 +214,9 @@ export class FlowClock<T> {
       else if (y === 'tof') this.tof = true;
       else if ('load' in y) { this.pending = true; void this.hooks.load(y.load, y.page, y.delay).then(v => v, () => 1).then(v => { this.pending = false; this.inp = v; this.pump(); }); return; }
       else if ('delay' in y) this.delayMs = y.delay * 20;
-      else if ('save' in y) this.inp = this.hooks.save(y.save);
+      else if ('save' in y) this.inp = this.hooks.save(y.save, y.fresh);
+      else if ('cfgWrite' in y) this.inp = this.hooks.cfgWrite?.(y.cfgWrite) ?? { open: false };
+      else if ('cfgRead' in y) this.inp = this.hooks.cfgRead?.() ?? { open: false };
       else this.hooks.note?.(y.note);
     }
   }

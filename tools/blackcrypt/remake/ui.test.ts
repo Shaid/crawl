@@ -232,3 +232,12 @@ describe('BcUi: the character picker (list A4-0x7200) and the map pick', () => {
     expect(ui.pointer(x, y, 'left', v, []).cmds).toEqual([{ kind: 'pickAnswer', map: (14 << 8) | 11 }]);
   });
 });
+
+describe('the configured keys (Configuration.Dat bytes 0..5, game-rules 31.4)', () => {
+  it('a reconfigured key is a game key, the default one no longer is; Esc and F1-F5 always are', () => {
+    const ui = new BcUi({ lists: null, tickMs: 160, keys: [0x21, 0x11, 0x20, 0x22, 0x10, 0x12] });
+    expect(['KeyW', 'KeyS', 'Escape', 'F1', 'F5'].map(k => ui.isGameKey(k))).toEqual([true, true, true, true, true]);
+    expect(['ArrowUp', 'Delete', 'Insert', 'KeyZ', 'F6'].map(k => ui.isGameKey(k))).toEqual([false, false, false, false, false]);
+    expect(new BcUi({ lists: null, tickMs: 160 }).isGameKey('ArrowUp')).toBe(true);
+  });
+});

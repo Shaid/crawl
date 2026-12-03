@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gameFunction, loadLoop, FlowClock, setLoadIntro, takeLoadIntro, type MenuScreen, type GameMenuTables, type FlowYield, type FlowEnd, type FlowState } from './game-menu';
+import { gameFunction, mainMenu, loadLoop, FlowClock, NEW_PARTY_DELAY, setLoadIntro, takeLoadIntro, type MenuScreen, type GameMenuTables, type FlowYield, type FlowEnd, type FlowState } from './game-menu';
 import { extractGameMenuTables } from '../rules-tables';
 import type { MenuMsg, MenuYield } from './menu-screen';
 
@@ -29,7 +29,8 @@ function run(gen: Generator<FlowYield, FlowEnd | number, unknown>, log: Ev[], lo
     if (y === 'tof' || y === 'wait') continue;
     if ('load' in y) { log.push(`load${y.load}@${y.page}/${y.delay}`); inp = loads[y.load] ?? 1; }
     else if ('delay' in y) log.push(`delay${y.delay}`);
-    else if ('save' in y) { log.push(`save${y.save}`); inp = saves[y.save] ?? 0; }
+    else if ('save' in y) { log.push(`save${y.save}${y.fresh ? '*' : ''}`); inp = saves[y.save] ?? 0; }
+    else if ('cfgWrite' in y || 'cfgRead' in y) { log.push('cfg'); inp = { open: false }; }
     else log.push(`note`);
   }
 }
@@ -109,5 +110,34 @@ describe('the tables from the user\'s S_1', () => {
   });
   it('null control: an image without those instructions gives null', () => {
     expect(extractGameMenuTables(new Uint8Array(0x20000))).toBeNull();
+  });
+});
+
+describe('BlackCrypt\'s main menu at start-up (LAB_001C) and the new party (bcdfp LAB_0047), game-rules 31', () => {
+  const main = (answers: number[], cfg: number, loads?: Record<string, number>, withExtras = true) => {
+    const log: Ev[] = []; const st = { eb0: 1 };
+    const x = withExtras ? { creation: 'stand-in', config: function* () { log.push('config'); yield 'tof' as const; } } : undefined;
+    const end = run(mainMenu(screen(answers, log), cfg, T, lines, st, x), log, loads); return { log, end, st };
+  };
+  it('load: menu 4, the slot loads in the new game function (A4+0x1EB0 cleared, the begin page and Delay(200) come with the load); no Delay(25) before the first menu', () => {
+    const r = main([1, 2], 1, { B: 0 });
+    expect(r.log).toEqual(['menu1=1', 'menu4=2', 'loadB@1000/200']); expect(r.end).toEqual({ kind: 'loaded', letter: 'B' }); expect(r.st.eb0).toBe(0);
+  });
+  it('new party: the creation stand-in, menu 3, a slot is written as a fresh party, Delay(250), LAB_001B\'s Delay(25), then that slot is loaded', () => {
+    const r = main([2, 3], 1, { C: 0 });
+    expect(r.log).toEqual(['menu1=2', 'note', 'menu3=3', 'saveC*', `delay${NEW_PARTY_DELAY}`, 'delay25', 'loadC@1000/200']);
+    expect(r.end).toEqual({ kind: 'loaded', letter: 'C' });
+    // cancel in menu 3 (cfg 0: item 3): message 8, Delay(25), the main menu again; null control: item 3 with cfg 1 is slot C
+    expect(main([2, 3, 4], 0).log).toEqual(['menu1=2', 'note', 'menu3=3', 'delay25', 'menu1=4']);
+  });
+  it('configuration: its screen, then the main menu again without a delay; exit quits; without the extras new party ends the flow (message 1)', () => {
+    expect(main([3, 4], 1).log).toEqual(['menu1=3', 'config', 'menu1=4']);
+    expect(main([4], 1).end).toEqual({ kind: 'quit' });
+    expect(main([2], 1, {}, false).end).toEqual({ kind: 'newParty' });
+  });
+  it('the game menu\'s create-new-party (menu 2 item 4) runs the same bcdfp end; its cancel lands in the main menu (message 8)', () => {
+    const log: Ev[] = [];
+    const end = run(gameFunction(screen([4, 6, 4], log), 1, T, lines, { eb0: 0 }, 1, { creation: 'x' }), log);
+    expect(log).toEqual(['menu2=4', 'note', 'menu3=6', 'delay25', 'menu1=4']); expect(end).toEqual({ kind: 'quit' });
   });
 });

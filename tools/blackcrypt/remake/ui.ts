@@ -13,7 +13,7 @@
  *    here 1 unit = tickMs / 10, so the gate is one step per 160 ms tick (hyp). A held key does not repeat (the CIA keyboard reports one press), so OS auto-repeat is dropped.
  */
 import { pickerEvent, mapPickAt } from '../rules-picker';
-import { applyHotspots, dispatch, readerEvent, pressEvent, pickRegion, listFor, keyEvent, actionsOf, newInputState, type RegionLists, type RegionRect, type Hotspot, type InputState, type UiAction, type InputEvent, type Leaf } from '../rules-input';
+import { applyHotspots, dispatch, readerEvent, pressEvent, pickRegion, listFor, keyEvent, AMIGA_RAW, actionsOf, newInputState, type RegionLists, type RegionRect, type Hotspot, type InputState, type UiAction, type InputEvent, type Leaf } from '../rules-input';
 import type { BcCmd, BcView } from './engine';
 
 /** The 3D viewport at the screen origin (the confirmed blit descriptors; walker `slots.json` `viewport`). */
@@ -62,6 +62,8 @@ const empty = (): UiOut => ({ cmds: [], actions: [], notes: [], sfx: [] });
 
 /** the raw keys the game reads (17.6): the six configurable bindings (defaults cursor keys, Del, Help = Insert here), Esc, F1-F4. F5 (hyp overview) and F6-F10 stay the browser's. */
 export const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete', 'Insert', 'Escape', 'F1', 'F2', 'F3', 'F4', 'F5']);
+/** the raw keys the dispatcher reads whatever the configuration: Esc, F1-F5 */
+const FIXED_RAW = new Set([0x45, 0x50, 0x51, 0x52, 0x53, 0x54]);
 const REL_DIR = ['forward', 'right', 'back', 'left'] as const;
 const SCREEN_MODE = { adventure: 1, inventory: 2, spellbook: 3 } as const;
 
@@ -119,8 +121,10 @@ export class BcUi {
     return { ...this.run(ev, v, rects), event: ev };
   }
   /** a key press (DOM code); null = not a key the game reads. Auto-repeat presses are swallowed (the original sees one press per key down). */
+  /** a key the game reads: Esc, F1-F5 and the six configured movement keys (`st.keys`, Configuration.Dat bytes 0..5; game-rules 17.6, 31.4) */
+  isGameKey(code: string): boolean { const raw = AMIGA_RAW[code]; return raw !== undefined && (FIXED_RAW.has(raw) || this.st.keys.includes(raw)); }
   key(code: string, v: BcView, repeat = false): UiOut | null {
-    if (!GAME_KEYS.has(code)) return null;
+    if (!this.isGameKey(code)) return null;
     const ev = keyEvent(code); if (!ev) return null;
     if (repeat) return empty();
     this.sync(v);

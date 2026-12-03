@@ -7,7 +7,7 @@ import { Registry, type EngineEntry } from './registry';
 import { detectAll, memorySource, type DataSource } from './detect';
 import { GameSession } from './session';
 import { SlotStore, SlotError, memoryKV, importSlot, AUTOSAVE } from './slots';
-import { loadSettings, saveSettings } from './settings';
+import { loadSettings, saveSettings, titleStore } from './settings';
 import { registry } from './engines';
 
 // ---- the fake engine: files `fake.dat` ('FAKE' + 4 table bytes); state = position on a line, moved by 'right' / 'left' ----
@@ -135,6 +135,12 @@ describe('settings', () => {
     const kv = memoryKV(); expect(loadSettings(kv)).toMatchObject({ region: 'PAL', volume: 0.8 });
     saveSettings(kv, { region: 'NTSC', volume: 2, muted: false, autosaveSec: 30 }); expect(loadSettings(kv)).toEqual({ region: 'NTSC', volume: 1, muted: false, autosaveSec: 30 });
     kv.set('crawl.shell.settings', '{{'); expect(loadSettings(kv).region).toBe('PAL');
+  });
+  it('a title store keeps its own keys apart from other titles and from the slots', () => {
+    const kv = memoryKV(), a = titleStore(kv, 'blackcrypt'), b = titleStore(kv, 'mm2');
+    a.set('config', '4d4c'); expect(a.get('config')).toBe('4d4c'); expect(b.get('config')).toBeNull();
+    expect(new SlotStore(kv).list('blackcrypt')).toEqual([]);
+    a.remove('config'); expect(a.get('config')).toBeNull();
   });
 });
 

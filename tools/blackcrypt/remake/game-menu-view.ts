@@ -6,7 +6,8 @@
  * The executable, its configuration byte and the page texts are the user's (fetched from the dev server's `/data/`, `rules-tables.json`, `messages.json`).
  */
 import { parseMenuExe, MenuMachine, type MenuExe, type MenuMsg } from './menu-screen';
-import { FlowClock, gameFunction, introFlow, type FlowEnd, type FlowState, type GameMenuTables, type LoadIntro } from './game-menu';
+import { FlowClock, gameFunction, introFlow, mainMenu, type FlowEnd, type FlowState, type GameMenuTables, type LoadIntro, type MainMenuExtras } from './game-menu';
+import { ConfigMenu, type CfgAnswer, type ConfigDef } from './config-menu';
 import { textAt, type MessageText } from './messages';
 
 export interface MenuFiles { exe: MenuExe; cfg: number }
@@ -31,11 +32,16 @@ export function pageLines(texts: MessageText | null, off: number): Uint8Array[] 
 export interface GameMenuHooks {
   /** load the shell slot of `letter`; 0 = loaded (the session now runs it), 1 = could not */
   load(letter: string, page: number, delay: number, work: Uint16Array, st: FlowState): Promise<number>;
-  /** save the running game as the shell slot of `letter`; 0 = saved */
-  save(letter: string): number;
+  /** save the running game (`fresh`: a new game, the party the character creation would have written) as the shell slot of `letter`; 0 = saved */
+  save(letter: string, fresh?: boolean): number;
   status(text: string): void;
+  /** the configuration menu (main menu item 3): its strings, the running 8 configuration bytes (changed in place) and the Configuration.dat Write / Read */
+  config?: { def: ConfigDef; bytes: Uint8Array; write(b: Uint8Array): CfgAnswer; read(): CfgAnswer };
+  /** the note for the character creation overlay the remake does not show (main menu item 2) */
+  creation?: string;
 }
-export type GameMenuMode = { kind: 'menu'; exit: 1 | 2; eb0: number } | { kind: 'intro'; intro: LoadIntro };
+/** `menu`: the game menu (A4+0x1E88 = 1) or the party-dead menus (2); `intro`: a freshly loaded game's page and Delay; `main`: BlackCrypt's main menu (start-up, after the intro) */
+export type GameMenuMode = { kind: 'menu'; exit: 1 | 2; eb0: number } | { kind: 'intro'; intro: LoadIntro } | { kind: 'main' };
 
 export class GameMenuScreen {
   readonly machine: MenuMachine;
@@ -55,17 +61,24 @@ export class GameMenuScreen {
       this.clock = new FlowClock<FlowEnd | void>(introFlow(this.machine, lines(mode.intro.page), mode.intro.delay), this.queue, blankMs,
         { load: async () => 1, save: () => 1 });
     } else {
-      this.flow = { eb0: mode.eb0 };
-      this.clock = new FlowClock<FlowEnd | void>(gameFunction(this.machine, files.cfg, tables, lines, this.flow, mode.exit), this.queue, blankMs, {
+      this.flow = { eb0: mode.kind === 'menu' ? mode.eb0 : 0 };
+      const cfg = hooks.config, machine = this.machine;
+      const extras: MainMenuExtras = { creation: hooks.creation, config: cfg ? function* () { yield* new ConfigMenu(machine, cfg.def, cfg.bytes).run(); } : undefined };
+      const gen = mode.kind === 'menu' ? gameFunction(machine, files.cfg, tables, lines, this.flow, mode.exit, extras) : mainMenu(machine, files.cfg, tables, lines, this.flow, extras);
+      this.clock = new FlowClock<FlowEnd | void>(gen, this.queue, blankMs, {
         load: (letter, page, delay) => hooks.load(letter, page, delay, this.machine.work.slice(), this.flow),
-        save: letter => hooks.save(letter),
+        save: (letter, fresh) => hooks.save(letter, fresh),
         note: hooks.status,
+        cfgWrite: cfg ? b => cfg.write(b) : undefined,
+        cfgRead: cfg ? () => cfg.read() : undefined,
       });
     }
   }
   get done() { return this.clock.done; }
   /** a mouse button at (x, y) of the 320 x 200 picture (IDCMP MOUSEBUTTONS: 0x68 left press, 0x69 right press, | 0x80 release) */
   button(down: boolean, x: number, y: number, which: 'left' | 'right') { if (!this.clock.done) this.clock.press({ x, y, code: (which === 'left' ? 0x68 : 0x69) | (down ? 0 : 0x80) }); }
+  /** a key (Amiga raw code) went down / up: IDCMP RAWKEY, queued like the buttons (only the configuration menu's key screen reads it) */
+  key(raw: number, down: boolean) { if (!this.clock.done) this.clock.press({ x: 0, y: 0, code: (raw & 0x7f) | (down ? 0 : 0x80), cls: 0x400 }); }
   draw(ctx: CanvasRenderingContext2D, dtMs: number) {
     if (!this.clock.done) { this.clock.advance(dtMs); if (this.clock.done) this.end = (this.clock.result as FlowEnd | undefined) ?? { kind: 'play' }; }
     if (!this.img) this.img = ctx.createImageData(320, 200);

@@ -19,8 +19,9 @@
  */
 import { fnv1a } from './ending';
 
-/** one IntuiMessage the click wait reads: class 8 assumed (MOUSEBUTTONS), `code` 0x68 = left press, 0xE8 = left release, 0x69 = right press */
-export interface MenuMsg { x: number; y: number; code: number }
+/** one IntuiMessage: class `cls` 8 MOUSEBUTTONS (the default; `code` 0x68 = left press, 0xE8 = left release, 0x69 = right press) or 0x400 RAWKEY (`code` = the raw key,
+ *  | 0x80 on release; only the configuration menu's key wait reads them, the click wait skips them) */
+export interface MenuMsg { x: number; y: number; code: number; cls?: number }
 /** a menu line call: centred title (LAB_0049) or item (LAB_0046) */
 interface MenuCall { row: number; str: number; item: boolean }
 interface MenuDef { calls: [MenuCall[], MenuCall[]]; count: [number, number] }
@@ -29,6 +30,8 @@ export interface MenuExe {
   font: number; borderA: number; borderB: number; palette: number; work: number; prompt: number;
   /** menus by number (LAB_005F's jump table; 0 and 5 have no routine) */
   menus: Map<number, MenuDef>;
+  /** LAB_0049 (centred line), LAB_0046 (item line), LAB_008A (the page) in the code hunk */
+  centredAt: number; itemAt: number; pageAt: number;
 }
 
 const u16 = (b: Uint8Array, o: number) => (b[o] << 8) | b[o + 1];
@@ -110,7 +113,9 @@ export function parseMenuExe(file: Uint8Array): MenuExe | null {
       menus.set(n, { calls: [a.calls, b.calls], count: [a.count, b.count] });
     }
     if (!menus.has(3)) return null;
-    return { code: c, font, borderA, borderB, palette, work, prompt, menus };
+    // LAB_008A: LINK.W A5,#0; MOVEM.L D2/A2-A3,-(A7); MOVEA.L 8(A5),A3
+    const pageAt = one(c, [0x4e, 0x55, 0x00, 0x00, 0x48, 0xe7, 0x20, 0x30, 0x26, 0x6d, 0x00, 0x08]);
+    return { code: c, font, borderA, borderB, palette, work, prompt, menus, centredAt: centred, itemAt: item, pageAt };
   } catch { return null; }
 }
 
@@ -186,7 +191,7 @@ export class MenuMachine {
     while (d4 === 0) {
       const batch = (yield 'wait') ?? [];
       for (const m of batch) {
-        if (m.code !== 0x68) continue;
+        if ((m.cls ?? 8) !== 8 || m.code !== 0x68) continue;
         const col = (m.x << 16 >> 16) >> 3, d2 = (((m.y << 16 >> 16) >> 3) - 8) << 16 >> 16;
         if (col < 9 || col > 31 || (d2 & 1)) { if (n === 10) d4 = 1; continue; }
         const it = d2 >> 1;

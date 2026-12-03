@@ -9,10 +9,12 @@ import { parseMenuExe, menuTrace, MenuMachine, MenuClock, codeHunk, type MenuMsg
 // hashes, counts and synthetic page lines only; the port reads the font, border, palette and menu texts from the user's file, so the trace tests skip without it. game-rules 26.
 const here = dirname(fileURLToPath(import.meta.url));
 type B = [number, number, number][][];
-const V = JSON.parse(gunzipSync(readFileSync(resolve(here, '../rules_oracle/vectors_menu.json.gz'))).toString()) as {
+const VA = JSON.parse(gunzipSync(readFileSync(resolve(here, '../rules_oracle/vectors_menu.json.gz'))).toString()) as {
   offsets: Record<string, number>;
-  cases: { kind: 'menu' | 'page' | 'seq' | 'chain'; menu?: number; cfg?: number; word?: number; ptr?: number; lines?: string[]; batches: B; batches2?: B; trace: string;
+  cases: { kind: 'menu' | 'page' | 'seq' | 'chain' | 'config'; menu?: number; cfg?: number; word?: number; ptr?: number; lines?: string[]; batches: B; batches2?: B; trace: string;
     calls?: { kind: 'menu' | 'page'; menu?: number; cfg?: number; word?: number; ptr?: number; lines?: string[]; batches: B }[] }[] };
+// the configuration menu's family (game-rules 31) is tested in config-menu.test.ts
+const V = { ...VA, cases: VA.cases.filter(c => c.kind !== 'config') };
 const exePath = resolve(here, '../../../data/blackcrypt/amiga/BlackCrypt');
 const exe: MenuExe | null = existsSync(exePath) ? parseMenuExe(new Uint8Array(readFileSync(exePath))) : null;
 const msgs = (b: B): MenuMsg[][] => b.map(bt => bt.map(([x, y, code]) => ({ x, y, code })));

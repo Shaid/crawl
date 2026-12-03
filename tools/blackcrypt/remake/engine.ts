@@ -170,6 +170,10 @@ export const SCENE_DEPTH = 3;
 
 const DIRS: [number, number][] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 
+/** states made by `newGame` (not restored from a save): the shell view starts these at BlackCrypt's start-up (the intro and the main menu, game-rules 31) */
+export const freshStates = new WeakSet<object>();
+export const isFresh = (st: unknown) => !!st && typeof st === 'object' && freshStates.has(st);
+
 export const BcEngine = {
   id: 'blackcrypt',
   timing: { tickMs: TICK_MS },
@@ -216,6 +220,7 @@ export const BcEngine = {
     const p = opts.pose ?? entrancePose(world.maps[map - 1]);
     st.sim.party(p.x, p.y, p.facing);
     activationScan(st.sim.a, st.sim.rng, st.sim.tick);
+    freshStates.add(st);
     return st;
   },
 

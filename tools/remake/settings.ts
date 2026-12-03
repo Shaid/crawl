@@ -18,3 +18,13 @@ export function loadSettings(kv: KV): Settings {
   } catch { return { ...DEFAULT_SETTINGS }; }
 }
 export const saveSettings = (kv: KV, s: Settings) => kv.set(KEY, JSON.stringify(s));
+
+/**
+ * A title's own persistent settings (e.g. Black Crypt's Configuration.Dat as its configuration menu saves it): string values under keys of the title's choosing, kept in the
+ * shell's KV under `crawl.title.<engine>.<key>`, so titles cannot read each other's. Values are small; a title encodes its own bytes.
+ */
+export interface TitleStore { get(key: string): string | null; set(key: string, value: string): void; remove(key: string): void }
+export function titleStore(kv: KV, engine: string): TitleStore {
+  const k = (key: string) => `crawl.title.${engine}.${encodeURIComponent(key)}`;
+  return { get: key => kv.get(k(key)), set: (key, v) => kv.set(k(key), v), remove: key => kv.remove(k(key)) };
+}

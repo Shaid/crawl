@@ -179,7 +179,15 @@ describe('keys and the semantic layer', () => {
     expect(act('ArrowRight')).toEqual([{ kind: 'step', rel: 1 }]);
     expect(act('Delete')).toEqual([{ kind: 'turn', by: -1 }]);
     expect(act('Insert')).toEqual([{ kind: 'turn', by: 1 }]);
-    expect(keyEvent('KeyQ')).toBeNull();
+    // every key has its raw code now (a reconfigured binding can be any key, game-rules 31.4); an unbound one does nothing, a key the Amiga lacks has no event
+    expect(keyEvent('KeyQ')).toEqual({ code: 8, id: 0x10, x: 0, y: 0 }); expect(act('KeyQ')).toEqual([]);
+    expect(keyEvent('MediaPlayPause')).toBeNull();
+  });
+  it('a reconfigured binding (Configuration.Dat bytes 0..5) moves with its own key, the old one no longer does', () => {
+    const st = newInputState(); st.keys = [0x21, 0x11, 0x20, 0x22, 0x10, 0x12];   // S back, W forward, A / D strafe, Q / E turn
+    const act = (code: string) => { const e = keyEvent(code)!; const r = dispatch(st, e); st.head = st.tail = 0; st.poll = 0; return actionsOf(r.calls, st); };
+    expect(act('KeyW')).toEqual([{ kind: 'step', rel: 0 }]); expect(act('KeyE')).toEqual([{ kind: 'turn', by: 1 }]);
+    expect(act('ArrowUp')).toEqual([]);
   });
   it('Esc leaves the loop to the game menu even while the party is held; other keys do not act', () => {
     const st = newInputState(); st.held = 5;
