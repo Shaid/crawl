@@ -63,3 +63,18 @@ export function flightOps(T: FeedbackTables, frame: readonly FxCall[]): DrawOp[]
 
 /** the item a `flight` UI note names (rules-missile.ts: `kind` for an arrow / dagger, else `gfx`) */
 export const flightItem = (e: { kind?: unknown; gfx?: unknown }): { kind: 0 | 1 } | { gfx: number } => (e.kind === 0 || e.kind === 1 ? { kind: e.kind } : { gfx: Number(e.gfx ?? 0) });
+
+/** BCSPEED.EFF as the asset pipeline exports it (`data/bcspeed-effects.json`, from the user's bcdfa): each effect's groups of 6-byte records */
+export interface EffectsJson { effects: { index: number; groups: { gfkRecord: number; gfkFrame: number; x: number; y: number }[][] }[] }
+/** the glyph's rune (game-rules 27): PlayEffect +0x2558C draws group `group` of effect `effect` statically, every record a 16 x 16 GFK sprite at (x, y) of the screen, in
+ *  record order (rules-rune.ts effectGroup, harness; the exported groups are the same runs). A group past the effect's last (the code walks on into the next bytes;
+ *  no shipped glyph has one) draws nothing here. */
+export function runeOps(E: EffectsJson | null, runes: readonly { effect: number; group: number }[]): DrawOp[] {
+  const ops: DrawOp[] = [];
+  for (const r of runes) {
+    const g = E?.effects.find(e => e.index === r.effect)?.groups[r.group]; if (!g) continue;
+    for (const p of g) ops.push({ k: 'sprite', atlas: 'bcspeed', frame: `gfk${String(p.gfkRecord).padStart(2, '0')}_f${p.gfkFrame}`, x: p.x & 0xff, y: p.y & 0xff });
+  }
+  return ops;
+}
+

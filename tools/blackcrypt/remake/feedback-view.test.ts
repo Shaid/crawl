@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { framesOf, FxPlayer, gemFrames, flightFrames, flightOps, flightItem } from './feedback-view';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { framesOf, FxPlayer, gemFrames, flightFrames, flightOps, flightItem, runeOps, type EffectsJson } from './feedback-view';
+import { effectGroup } from '../rules-rune';
 import { adventureOps, type AdvUiData, type PanelLayout, type PanelState, type DrawOp } from './panel';
 import type { FeedbackTables } from '../rules-feedback';
 import type { BcView } from './engine';
@@ -115,5 +119,29 @@ describe('the panel draws the feedback from the View', () => {
     expect(has(g, { frame: 'gem' })).toBe(false); expect(has(g, { frame: 'arr' })).toBe(false);
     expect(has(g, { frame: 'd20A2E', x: 219, y: 110 })).toBe(true);
     expect(g.find(o => o.k === 'sprite' && o.frame === 'd21112')).toMatchObject({ x: 239, y: 133, src: { x: 0, y: 25, w: 64, h: 6 } });
+  });
+});
+
+describe('the glyph\'s rune as draw operations (game-rules 27)', () => {
+  const E = { effects: [{ index: 2, groups: [[{ gfkRecord: 14, gfkFrame: 1, x: 96, y: 13 }, { gfkRecord: 3, gfkFrame: 0, x: 300, y: 2 }], [{ gfkRecord: 1, gfkFrame: 2, x: 0, y: 0 }]] }] };
+  it('every record of the group as a BCSPEED sprite at its screen position, in record order', () => {
+    expect(runeOps(E, [{ effect: 2, group: 0 }])).toEqual([
+      { k: 'sprite', atlas: 'bcspeed', frame: 'gfk14_f1', x: 96, y: 13 }, { k: 'sprite', atlas: 'bcspeed', frame: 'gfk03_f0', x: 300 & 0xff, y: 2 }]);
+  });
+  it('null controls: no effects file, another group, a group past the last: nothing or other sprites', () => {
+    expect(runeOps(null, [{ effect: 2, group: 0 }])).toEqual([]);
+    expect(runeOps(E, [{ effect: 2, group: 1 }])[0]).toMatchObject({ frame: 'gfk01_f2' });
+    expect(runeOps(E, [{ effect: 2, group: 5 }])).toEqual([]);
+  });
+  const effPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../public/assets/blackcrypt/amiga/data/bcspeed-effects.json');
+  const bcdfa = resolve(dirname(fileURLToPath(import.meta.url)), '../../../data/blackcrypt/amiga/bcdfa');
+  const s1 = resolve(dirname(fileURLToPath(import.meta.url)), '../../../build/cache/blackcrypt/bcdft_decompressed.bin');
+  it.skipIf(!existsSync(effPath) || !existsSync(bcdfa) || !existsSync(s1))('the exported groups are the runs PlayEffect walks (effects 1-4, every group)', () => {
+    const J = JSON.parse(readFileSync(effPath, 'utf8')) as EffectsJson;
+    const bank = new Uint8Array(readFileSync(bcdfa)).subarray(0x15f8d, 0x15f8d + 20195), S = readFileSync(s1);
+    for (let k = 1; k <= 4; k++) {
+      const e = J.effects.find(x => x.index === k)!;
+      e.groups.forEach((g, gi) => expect(g.map(p => [p.x, p.y, p.gfkRecord, p.gfkFrame]), `${k}/${gi}`).toEqual(effectGroup(bank, S.readUInt32BE(0x2598a + 4 * k), gi)));
+    }
   });
 });

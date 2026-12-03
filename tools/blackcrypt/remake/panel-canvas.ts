@@ -1,7 +1,7 @@
 /**
  * Paints `panel.ts`'s draw operations on the shell's 320x200 picture (browser only). Art is the generated, gitignored atlases under the asset base: `sprites/adventure-ui`
  * (scripts/extract_adventure_ui.py), `sprites/portraits` (bcdfo), `sprites/items` (the 180 icons), `sprites/font-micro` (the 4x5 font the panel text uses: the string
- * builder +0x20010 packs two glyphs per byte from font region B, +0x200 into the font bank), `sprites/throwing-items` and `sprites/floor-items` (the flight, game-rules 25). Colours of text and fills are palette indices: `palettes/ui.json` plus mode 1's
+ * builder +0x20010 packs two glyphs per byte from font region B, +0x200 into the font bank), `sprites/throwing-items` and `sprites/floor-items` (the flight, game-rules 25), `sprites/bcspeed` (the BCSPEED.GFK sprites: the glyph's rune, game-rules 27). Colours of text and fills are palette indices: `palettes/ui.json` plus mode 1's
  * per-row copper gradient for registers 19 / 26 / 27 (`gradientWord`). Returns null when the assets have not been generated (the shell then shows the viewport only).
  */
 import { gradientWord, panelLayout, type AdvUiData, type DrawOp, type PanelLayout, type Atlas } from './panel';
@@ -41,10 +41,10 @@ export class PanelPainter {
         fetch(`${assetBase}/palettes/ui.json`).then(r => r.json() as Promise<{ colors: { r: number; g: number; b: number }[] }>),
         sheet(assetBase, 'adventure-ui'), sheet(assetBase, 'portraits'), sheet(assetBase, 'items'), sheet(assetBase, 'font-micro'), sheet(assetBase, 'armour'),
       ]);
-      const [automap, thrown, floor] = await Promise.all([sheet(assetBase, 'automap').catch(() => adv), sheet(assetBase, 'throwing-items').catch(() => adv), sheet(assetBase, 'floor-items').catch(() => adv)]);
+      const [automap, thrown, floor, bcspeed] = await Promise.all([sheet(assetBase, 'automap').catch(() => adv), sheet(assetBase, 'throwing-items').catch(() => adv), sheet(assetBase, 'floor-items').catch(() => adv), sheet(assetBase, 'bcspeed').catch(() => adv)]);
       const names: string[] = []; for (const s of rt.spells ?? []) names[s.idx] = s.name;
       const pal = palJ.colors.map(c => [c.r, c.g, c.b] as RGB);
-      const painter = new PanelPainter({ ...panelLayout(lists, ui), fx: rt.feedback ?? null }, names, { ui: adv, portraits, items, armour, automap, throw: thrown, floor }, font, pal);
+      const painter = new PanelPainter({ ...panelLayout(lists, ui), fx: rt.feedback ?? null }, names, { ui: adv, portraits, items, armour, automap, throw: thrown, floor, bcspeed }, font, pal);
       painter.mono = await sheet(assetBase, 'font-mono').catch(() => null);
       return painter;
     } catch { return null; }

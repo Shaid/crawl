@@ -50,3 +50,5 @@ bcdata="$here/../../../data/blackcrypt/amiga"
 if [ -f "$bcdata/bcdfu" ] && [ -f "$bcdata/bcdfv" ]; then "$here/build_ending.sh"; python3 "$here/make_vectors_ending.py" "$bcdata/bcdfu" "$bcdata/bcdfv" "$here/vectors_ending.json.gz"; fi
 # the BlackCrypt main task's menu screen (game-rules 26): needs the user's BlackCrypt executable
 if [ -f "$bcdata/BlackCrypt" ]; then "$here/build_menu.sh"; python3 "$here/make_vectors_menu.py" "$bcdata/BlackCrypt" "$here/vectors_menu.json.gz"; fi
+# the glyph's busy word and rune (game-rules 27): needs the user's bcdfa (BCSPEED.EFF)
+if [ -f "$bcdata/bcdfa" ]; then python3 "$here/make_vectors_rune.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$bcdata/bcdfa" "$here/vectors_rune.json.gz"; fi

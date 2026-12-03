@@ -134,7 +134,7 @@ export interface BcView {
   compass: boolean;
   /** what is on the square ahead */
   ahead: { x: number; y: number; wall: boolean; monsters: { id: number; gfx: number; hp: number }[]; structures: { id: number; type: number; state: number }[]; items: { id: number; gfx: number }[] };
-  light: number; /** Wizard Sight, A4+0x1E2A (the F5 overview's gate) */ wizSight: number; resting: boolean; /** A4+0x1746 itself (2 = the whole party asleep: PlaySfx requests nothing) */ rest: number; /** A4+0x1A1A, the input dispatcher's busy word (game-rules 20.6: the glyph the renderer draws at view slot (1, 0), `+0x2348`; that writer is renderer code, not in the sim, so it stays 0 unless a save carries it) */ busy: number; gameOver: boolean;
+  light: number; /** Wizard Sight, A4+0x1E2A (the F5 overview's gate) */ wizSight: number; resting: boolean; /** A4+0x1746 itself (2 = the whole party asleep: PlaySfx requests nothing) */ rest: number; /** A4+0x1A1A, the input dispatcher's busy word (game-rules 20.6: the glyph the renderer draws at view slot (1, 0), `+0x2348`; that writer is renderer code, not in the sim: the shell view rewrites it each frame, rules-rune.ts renderBusy, game-rules 27) */ busy: number; gameOver: boolean;
   /** A4+0x1E88 = 3: FORCEHAMMER has ended the game; the shell plays the epilogue (`ending.ts`, game-rules 24) after the game's victory page (S_1 `victoryText`, 11 lines) */
   won: boolean; victoryText: number; cursor: number; /** item gfx number (record word 0, low byte) of the cursor item, 0 when empty: the item icon is the mouse pointer */ cursorGfx: number;
   /** the party hold counter A4+0x1756 (> 0 = held: the sim drops commands; the input dispatcher's whitelist reads it, game-rules 17.5) */

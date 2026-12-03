@@ -15,7 +15,7 @@ import type { BlackCryptView } from '../../walker/games';
 import { fetchRegionLists } from './shell-entry';
 import { fetchDoorAnim } from './door-anim';
 import { PanelPainter } from './panel-canvas';
-import { panelOps, iconFrame } from './panel';
+import { panelOps, iconFrame, type DrawOp } from './panel';
 import { banner, plaqueOps, inDialogBox, type MessageText } from './messages';
 import { scrollMenuOps } from './scroll-menu';
 import { pickerOps, mapOps, type PickerText } from './picker-screen';
@@ -23,7 +23,8 @@ import { loadBcBank, voicesFor, voiceFor, slideMarker, type BcBank } from './sou
 import { SoundRules, type SoundTables } from '../rules-sound';
 import type { Voice } from '../../remake/audio';
 import { EndingScreen } from './ending-view';
-import { FxPlayer, gemFrames, flightFrames, flightOps, flightItem } from './feedback-view';
+import { FxPlayer, gemFrames, flightFrames, flightOps, flightItem, runeOps, type EffectsJson } from './feedback-view';
+import { renderBusy } from '../rules-rune';
 
 export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const [groups, lists, doorAnim] = await Promise.all([
@@ -43,6 +44,8 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   let pt: { x: number; y: number } | null = null;
   let readerSeen: unknown = null, readerSince = 0;
   // the picker's prompt offsets (rules-tables.json `picker`, the user's S_1 / S_2)
+  // BCSPEED.EFF's groups (asset pipeline, the user's bcdfa): the glyph's rune (game-rules 27)
+  const effects: EffectsJson | null = await fetch(`${ctx.assetBase}/data/bcspeed-effects.json`).then(r => (r.ok ? (r.json() as Promise<EffectsJson>) : null)).catch(() => null);
   const pickerText: PickerText | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).then(j => (j?.picker ?? null) as PickerText | null).catch(() => null);   // the scroll menu's open time (the unroll runs in real time, scroll-menu.ts)   // the pointer in surface pixels (moves and clicks)
   // sound (sound.ts): the user's own banks, the level bank reloaded on a map change; without the shell audio service or the assets the view is silent
   const audio = ctx.audio ?? null;
@@ -130,7 +133,16 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
         if (fx && optionsSeen !== null && ps.options !== optionsSeen && ps.mode === 1) gem = new FxPlayer(gemFrames(fx, ps.options ? 1 : 0, (v as BcView).compass ? (v as BcView).pose.facing & 3 : 4), blankMs());
         optionsSeen = ps.options;
         const gemFrame = gem ? gem.advance(f.dtMs) : null; if (gem?.done) gem = null;
-        let ops = panelOps(v as BcView, { ...ps, gemFrame, hideHits: !!flyFrame }, painter.layout, painter.spellNames);
+        // the view redraw +0x2D46 (game-rules 27): it clears the busy word A4+0x1A1A, and the structure drawer sets it to a hidden glyph one square ahead and draws the
+        // glyph's rune; the remake redraws the view every frame of the adventure screen, so the word is rewritten here (into the game state: the key gate reads it)
+        let rune: DrawOp[] = [];
+        if (ps.mode === 1 || ps.mode === 10) {
+          const a = (ctx.state() as BcState).sim.a;
+          const r = a.w(0x1e5e) ? renderBusy(a) : { busy: 0, runes: [] };
+          if (a.w(0x1a1a) !== r.busy) a.setW(0x1a1a, r.busy);
+          rune = runeOps(effects, r.runes);
+        }
+        let ops = [...rune, ...panelOps(v as BcView, { ...ps, gemFrame, hideHits: !!flyFrame }, painter.layout, painter.spellNames)];
         if (fx && flyFrame) ops = [...flightOps(fx, flyFrame), ...ops];
         if (texts && (v as BcView).plaque) ops = [...ops.filter(o => !inDialogBox(o)), ...plaqueOps(v as BcView, texts)];
         const rd = (v as BcView).reader, rk = rd ? `${rd.char}:${rd.item}` : null;
