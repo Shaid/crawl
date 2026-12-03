@@ -118,10 +118,10 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const menuHooks = (files: MenuFiles): GameMenuHooks => {
     const def = parseConfig(files.exe);
     return {
-      save: (letter, fresh) => {
+      save: (letter, fresh, party) => {
         if (!ctx.saveSlot) { ctx.setStatus(`game ${letter}: no save slots in this front end`); return 1; }
-        // a new party (bcdfp's save, after the character creation the remake does not show): a new game in the user's world, the default party
-        if (fresh) ctx.saveSlot(`game ${letter}`, BcEngine.newGame(st0().world, (Date.now() >>> 0)));
+        // a new party (bcdfp's save after its creation screen): a new game in the user's world with the party created (the default one without bcdfp / bcdfo)
+        if (fresh) ctx.saveSlot(`game ${letter}`, BcEngine.newGame(st0().world, (Date.now() >>> 0), party ? { party } : {}));
         else ctx.saveSlot(`game ${letter}`);
         ctx.setStatus(`saved as game ${letter} (the shell's save slots)`); return 0;
       },
@@ -136,7 +136,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
         return 0;
       },
       status: ctx.setStatus,
-      creation: 'character creation (the bcdfp overlay) is not ported: the new party is the default one (the four class templates); choose where to save it',
+      creation: 'character creation: bcdfp or bcdfo not found, the new party is the default one (the four class templates); choose where to save it',
       config: def ? {
         def, bytes: config,
         write: b => { const r = fileOps.write(b); if (r.open) applyConfig(b); else ctx.setStatus('configuration: no settings storage in this front end'); return r; },
@@ -164,7 +164,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
         if (a.w(0x1eb0) !== g.flow.eb0) a.setW(0x1eb0, g.flow.eb0); ui.st.options = 1; optionsSeen = 1; ctx.command({ kind: 'resume' }); break;
       case 'loaded': break;   // the session runs the loaded game; this view is about to be rebuilt
       case 'quit': gmOver = 'BlackCrypt quits to AmigaDOS (message 0): in the remake, back to the launcher or load a slot'; ctx.setStatus(gmOver); break;
-      case 'newParty': gmOver = 'BlackCrypt runs the character creation overlay (message 1, bcdfp; not ported): use the shell\'s New game'; ctx.setStatus(gmOver); break;
+      case 'newParty': gmOver = 'BlackCrypt runs the character creation overlay (message 1, bcdfp): use the shell\'s New game'; ctx.setStatus(gmOver); break;
     }
   };
   // BlackCrypt's start-up (game-rules 31): a new game (the session's first, or the shell's New game) starts at the intro and the main menu, the world held meanwhile
@@ -302,7 +302,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     key(e) {
       // BlackCrypt's menu screen: keys queue on its window's port as RAWKEY messages (only the configuration menu's key screen reads them; the click wait drops them)
       const raw = AMIGA_RAW[e.code];
-      if (front || gm) { if (raw !== undefined && !e.repeat) (front ?? gm)!.key(raw, e.type === 'down'); return raw !== undefined; }
+      if (front || gm) { if (raw !== undefined && !e.repeat) (front ?? gm)!.key(raw, e.type === 'down', e.shift ? 1 : 0); return raw !== undefined; }
       if (frontPending) return raw !== undefined;
       if (ending || gmOver) return ui.isGameKey(e.code);   // the epilogue reads only the mouse buttons (+0xEEA)
       if (e.type === 'up') return ui.isGameKey(e.code);

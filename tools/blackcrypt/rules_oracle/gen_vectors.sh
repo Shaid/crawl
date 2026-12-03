@@ -56,3 +56,5 @@ if [ -f "$bcdata/BlackCrypt" ]; then "$here/build_menu.sh"; python3 "$here/make_
 if [ -f "$bcdata/bcdfa" ]; then python3 "$here/make_vectors_rune.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$bcdata/bcdfa" "$here/vectors_rune.json.gz"; fi
 # the magic field / teleporter drawer and its piece blitter (game-rules 29; oracle_spell token Q captures the blitter registers)
 python3 "$here/make_vectors_field.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_field.json.gz"
+# bcdfp's character creation screen (game-rules 32): needs the user's bcdfp / bcdfo
+if [ -f "$bcdata/bcdfp" ] && [ -f "$bcdata/bcdfo" ]; then "$here/build_chargen.sh"; python3 "$here/make_vectors_chargen.py" "$bcdata/bcdfp" "$bcdata/bcdfo" "$here/vectors_chargen.json.gz"; fi

@@ -16,7 +16,7 @@ describe('draft validation', () => {
   it('the template parties are valid', () => { [0, 1, 2, 3].forEach(c => expect(checkDraft(c, defaultDraft(c))).toEqual([])); });
   it('rejects every kind of bad draft, and each fix removes exactly its complaint', () => {
     const d = defaultDraft(0);
-    expect(checkDraft(0, { ...d, name: '' })).toContain('name is empty');
+    expect(checkDraft(0, { ...d, name: '' })).toEqual([]);   // the creation screen leaves with an empty name (game-rules 32)
     expect(checkDraft(0, { ...d, name: 'ABCDEFGHIJKLM' }).join()).toMatch(/longer than 12/);
     expect(checkDraft(0, { ...d, name: 'ABCDEFGHIJKL' })).toEqual([]);   // 12 is fine
     expect(checkDraft(0, { ...d, stats: [13, 8, 6, 12, 10] }).join()).toMatch(/STR 13 is below the FIGHTER minimum 14/);
@@ -68,8 +68,8 @@ describe('newGame from created characters', () => {
     expect(dflt.party.map(p => p.hp)).toEqual([20, 20, 20, 20]);
   });
   it('an invalid party throws with the reasons and builds nothing', () => {
-    const bad = defaultParty(); bad[1] = { name: '', stats: [12, 8, 21, 6, 10], portrait: 0 };
-    expect(() => game(bad)).toThrow(/CLERIC: name is empty.*CLERIC: WIS 21 is above 20/);
+    const bad = defaultParty(); bad[1] = { name: 'TOO LONG A NAME', stats: [12, 8, 21, 6, 10], portrait: 0 };
+    expect(() => game(bad)).toThrow(/CLERIC: name is longer than 12.*CLERIC: WIS 21 is above 20/);
     expect(() => BcEngine.newGame(world([room()]), 1, { party: defaultParty().slice(0, 3) })).toThrow(/four characters/);
   });
   it('a created party plays: 400 ticks with a fight, and survives a save / restore round trip with names and portraits', () => {

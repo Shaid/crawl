@@ -21,7 +21,7 @@ import { fnv1a } from './ending';
 
 /** one IntuiMessage: class `cls` 8 MOUSEBUTTONS (the default; `code` 0x68 = left press, 0xE8 = left release, 0x69 = right press) or 0x400 RAWKEY (`code` = the raw key,
  *  | 0x80 on release; only the configuration menu's key wait reads them, the click wait skips them) */
-export interface MenuMsg { x: number; y: number; code: number; cls?: number }
+export interface MenuMsg { x: number; y: number; code: number; cls?: number; /** the key's qualifier (bit 0 / 1 = a shift key; only bcdfp's creation screen reads it) */ qual?: number }
 /** a menu line call: centred title (LAB_0049) or item (LAB_0046) */
 interface MenuCall { row: number; str: number; item: boolean }
 interface MenuDef { calls: [MenuCall[], MenuCall[]]; count: [number, number] }

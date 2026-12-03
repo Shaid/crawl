@@ -3,8 +3,8 @@
  * creation edits each one's name, five stats and portrait. Pure code, no retail data: the templates are the numbers of game-rules section 1.3 (the same ones
  * `combat-sim.startingParty` uses), and the allocation rules are the ones read from bcdfp `+0x1996` (raise) and `+0x1A46` (lower).
  *
- * Grades: stat range [class minimum, 20], pool 25, name <= 12 characters, 9 portraits per class: **code** (game-rules 8.9). Not decoded (**hyp**): whether the real screen
- * demands the pool be fully spent before it accepts the party (we accept leftover points), and which characters the name field allows (we allow printable ASCII).
+ * Grades: stat range [class minimum, 20], pool 25, name <= 12 characters, 9 portraits per class: **code** (game-rules 8.9); the creation screen itself is `creation.ts`
+ * (**harness**, game-rules 32): it leaves by its enter button with no check, so an unspent pool and an empty name are accepted; it types only A-Z and space (we allow printable ASCII).
  */
 
 /** stats in the template (creation screen) order */
@@ -37,7 +37,6 @@ export const portraitIndex = (cls: number, d: CharDraft) => CLASS_TEMPLATES[cls]
 export function checkDraft(cls: number, d: CharDraft): string[] {
   const t = CLASS_TEMPLATES[cls], bad: string[] = [];
   if (!t) return [`no class ${cls}`];
-  if (d.name.length < 1) bad.push('name is empty');
   if (d.name.length > NAME_MAX) bad.push(`name is longer than ${NAME_MAX}`);
   if (/[^\x20-\x7e]/.test(d.name)) bad.push('name has non-printable characters');
   STAT_NAMES.forEach((n, i) => {

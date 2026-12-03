@@ -1,6 +1,7 @@
 /**
  * BlackCrypt's start-up as a screen of the remake (game-rules 31): the intro (bcdfq's entry, `intro.ts`, harness) with the title song (`music.ts`), then BlackCrypt's main
- * menu LAB_001C and everything it reaches (`game-menu.ts` `mainMenu`: load game, create a new party, the configuration menu `config-menu.ts`, exit), on the menu screen.
+ * menu LAB_001C and everything it reaches (`game-menu.ts` `mainMenu`: load game, create a new party (bcdfp's creation screen, `creation.ts`), the configuration menu
+ * `config-menu.ts`, exit), on the menu screen.
  * DOM-light like `ending-view.ts`: it draws into a 2D context the caller owns, takes the mouse buttons and keys from the caller; the caller supplies the shell's save / load
  * and the configuration store and acts on the end (a loaded game: the session now runs it; quit: a black picture).
  *
@@ -92,8 +93,8 @@ export class FrontScreen {
     if (this.phase === 'intro') { if (which === 'left') this.intro?.press(down); return; }
     this.menu?.button(down, x, y, which);
   }
-  /** a key as an Amiga raw code: the menu screen's port queues it (the configuration menu's key screen reads it); the intro does not read keys */
-  key(raw: number, down: boolean) { if (this.phase === 'menu') this.menu?.key(raw, down); }
+  /** a key as an Amiga raw code: the menu screen's port queues it (the configuration menu's key screen and the creation screen read it); the intro does not read keys */
+  key(raw: number, down: boolean, qual = 0) { if (this.phase === 'menu') this.menu?.key(raw, down, qual); }
   draw(ctx: CanvasRenderingContext2D, dtMs: number) {
     const W = ctx.canvas.width, H = ctx.canvas.height;
     if (this.phase === 'intro' && this.intro) {
