@@ -5,7 +5,7 @@
  * the entry's `viewFactory`, so the shell's registry does not pull the walker in until a game starts. Around the viewport the adventure-screen panel (`panel.ts`, painted
  * by `panel-canvas.ts` from the generated `adventure-ui` assets) is drawn from the same View and the input state words, after the walker has drawn.
  */
-import { BcEngine, TICK_MS, type BcState, type BcView } from './engine';
+import { BcEngine, TICK_MS, endingSaveState, type BcState, type BcView } from './engine';
 import { createBcLive, drawnHotspots, type BcLive } from './live-play';
 import { BcUi, GAME_KEYS, type UiOut } from './ui';
 import { loadBlackCryptView } from '../../walker/bc-loader';
@@ -75,11 +75,13 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   let fxSlow = 1;   // `?debug=1`: __bcShell.slowFx(n) stretches the feedback frames n times (screenshots)
   const blankMs = () => (audio?.region === 'NTSC' ? 1000 / 60 : 20) * fxSlow;
   const fxBusy = () => !!(gem && !gem.done) || !!(fly && !fly.done);
-  // the ending (game-rules 24): once FORCEHAMMER has set A4+0x1E88 = 3 the picture is the victory page, then the epilogue overlay from the user's bcdfu / bcdfv (ending-view.ts)
+  // the ending (game-rules 24 / 26): once FORCEHAMMER has set A4+0x1E88 = 3 the picture is BlackCrypt's menu screen (the warning page, the save-slot menu: a slot choice goes to
+  // the shell's save slots as "game <letter>", the world before the ending), then the epilogue overlay from the user's bcdfu / bcdfv (ending-view.ts)
   let ending: EndingScreen | null = null;
   const startEnding = (v: BcView) => new EndingScreen({
     fetchBytes: async n => { const r = await fetch(`/data/blackcrypt/amiga/${n}`); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; },
     texts, region: audio?.region === 'NTSC' ? 'NTSC' : 'PAL', status: ctx.setStatus,
+    save: ctx.saveSlot ? letter => { ctx.saveSlot!(`game ${letter}`, endingSaveState(ctx.state() as BcState)); return `saved as game ${letter} (the shell's save slots): load it to play on`; } : undefined,
     line: painter?.mono && texts ? (c, text, x, y) => painter.banner(c, { text, ink: texts.ink[1] ?? texts.ink[0], x, y }) : undefined,
   }, v.victoryText);
   // `?debug=1`: the session state and the ending on window.__bcShell for headless checks (as browser.ts's __bc)
@@ -146,7 +148,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
       }
     },
     pointer(e) {
-      if (ending) { if (e.type !== 'move' && e.button !== 'middle') ending.button(e.type === 'down'); return; }
+      if (ending) { if (e.type !== 'move' && e.button !== 'middle') ending.button(e.type === 'down', e.x, e.y, e.button === 'right' ? 'right' : 'left'); return; }
       pt = { x: e.x, y: e.y };
       if (e.type !== 'down' || e.button === 'middle') return;
       if (live?.animating || fxBusy()) return;   // the game is inside the door click / the gem slide / the flight while they play (no input is read); dropped, not queued (hyp)

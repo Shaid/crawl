@@ -103,8 +103,9 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
     const texts = await fetch(`${host.assetBase}/data/messages.json`).then(r => (r.ok ? (r.json() as Promise<MessageText>) : null)).catch(() => null);
     const c = document.createElement('canvas'); c.width = 320; c.height = 200; c.id = 'bc-ending';
     c.style.cssText = 'position:fixed;inset:0;margin:auto;width:min(100vw,160vh);height:auto;aspect-ratio:320/200;image-rendering:pixelated;background:#000;z-index:1000';
-    c.addEventListener('pointerdown', ev => { if (ev.button === 0 || ev.button === 2) ending?.button(true); ev.preventDefault(); });
-    c.addEventListener('pointerup', ev => { if (ev.button === 0 || ev.button === 2) ending?.button(false); });
+    const at = (ev: PointerEvent) => { const r = c.getBoundingClientRect(); return [Math.floor(((ev.clientX - r.left) / (r.width || 1)) * 320), Math.floor(((ev.clientY - r.top) / (r.height || 1)) * 200)] as const; };
+    c.addEventListener('pointerdown', ev => { if (ev.button === 0 || ev.button === 2) ending?.button(true, ...at(ev), ev.button === 2 ? 'right' : 'left'); ev.preventDefault(); });
+    c.addEventListener('pointerup', ev => { if (ev.button === 0 || ev.button === 2) ending?.button(false, ...at(ev), ev.button === 2 ? 'right' : 'left'); });
     c.addEventListener('contextmenu', ev => ev.preventDefault());
     document.body.appendChild(c); endCtx = c.getContext('2d');
     ending = new EndingScreen({ fetchBytes: async n => { const r = await fetch(`/data/blackcrypt/amiga/${n}`); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; }, texts, region, status: t => host.setStatus(t) }, BcEngine.view(st).victoryText);

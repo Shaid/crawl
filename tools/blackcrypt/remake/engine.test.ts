@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { BcEngine, describeEvent, type BcState, type BcCmd, type BcEvent } from './engine';
+import { BcEngine, describeEvent, endingSaveState, type BcState, type BcCmd, type BcEvent } from './engine';
 import { MapBuilder, monster, item, door, fireTrap, stairs, world } from './synth';
 import { OBJ } from '../rules-spell9';
 import { BcRng } from '../rules';
@@ -119,6 +119,15 @@ describe('the ending (game-rules 11.3, 24.1)', () => {
     expect(BcEngine.view(st).tick).toBe(tick);
     const back = BcEngine.restore(st.world, BcEngine.save(st));
     expect(BcEngine.view(back).won).toBe(true);
+    // the save-slot menu's save (game-rules 26): the world before A4+0x1E88 = 3, through a shell slot's bytes; it plays on at stage 5 and the hammer cannot end it again
+    const game = BcEngine.restore(st.world, BcEngine.save(endingSaveState(st)));
+    expect(BcEngine.view(st).won).toBe(true);                          // the live game is untouched
+    expect(BcEngine.view(game).won).toBe(false); expect(game.sim.a.w(0x1e88)).toBe(0); expect(game.sim.a.w(0x1a1e)).toBe(5);
+    expect(BcEngine.view(game).ahead.monsters).toHaveLength(0);
+    run(game, 3, () => [{ kind: 'move', dir: 'forward' }]);
+    expect(BcEngine.view(game).tick).toBe(tick + 3); expect(BcEngine.view(game).pose.x).toBeGreaterThan(11);
+    const ev2 = run(game, 1, () => [{ kind: 'use', char: 2, item: items[3] }]);
+    expect(at(ev2, 'ending')).toHaveLength(0); expect(BcEngine.view(game).won).toBe(false);
   });
   it('null control: FORCEHAMMER at stage 3 (VORTEX skipped) does nothing and the game goes on', () => {
     const st = corridor(b => {

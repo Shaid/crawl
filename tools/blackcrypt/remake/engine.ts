@@ -325,7 +325,7 @@ export const BcEngine = {
       { area: 'melee, weapons, swing timing', grade: 'harness' }, { area: 'monster behaviour VM, pursuit, ranged, activation, generators', grade: 'harness' },
       { area: 'death, loot, XP, level-up, DamageCharacter', grade: 'harness' }, { area: 'event queue, expiries', grade: 'harness' }, { area: 'party spells (9 + RAISE DEAD, TELEPORT), rays, 20 simple spells', grade: 'harness' },
       { area: 'doors, enter test, traps, plates, glyphs, pits, keys, item use, boss items', grade: 'harness', note: 'executor, glyph, pit, keys, shell are harnessed (pass 8)' },
-      { area: 'the ending: FORCEHAMMER -> A4+0x1E88 = 3, the epilogue overlay bcdfu (ending.ts)', grade: 'harness', note: 'hand-over messages code; save offer and music not done (game-rules 24)' },
+      { area: 'the ending: FORCEHAMMER -> A4+0x1E88 = 3, the epilogue overlay bcdfu (ending.ts)', grade: 'harness', note: 'hand-over messages code; the warning page and save menu on BlackCrypt\'s menu screen harness, the save into the shell slots code (game-rules 26); music not done' },
       { area: 'vitals, hunger, weight, light counter', grade: 'harness' }, { area: 'map load from bcdfs', grade: 'code', note: 'records verbatim; runtime ids are sequential (hyp)' },
       { area: 'stairs / map change: the TempDungeons per-map store (pack +0x1900E, unpack +0x18852)', grade: 'harness', note: 'rules-mapstore.ts (game-rules 23): a map left is packed and read back as left (auto-map, doors, monsters, items, levers, timers frozen); the UI parts of +0x16C62 (banner, delay, redraw) are not modelled' },
       { area: 'starting kit and party', grade: 'hyp', note: 'bcdfp 0x585C records, ids 1-20; start pose = first corridor square' }, { area: 'rest, LIGHT', grade: 'code' },
@@ -360,6 +360,18 @@ export const BcEngine = {
 
 const b64 = (u: Uint8Array) => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+/**
+ * The game the save-slot menu after FORCEHAMMER saves (game-rules 26, code): FORCEHAMMER sends the menu (message 7, menu 3) and saves (+0x18D00(0), +0x1957A(0)) before it
+ * sets A4+0x1E88 = 3 (+0x7EC0), so the saved game is the world as FORCEHAMMER left it: Estoroth gone, stage A4+0x1A1E = 5 (a saved scalar), 0x1E88 = 0 (not saved; the game
+ * function clears it on load, +0xD44A). The sim stops at FORCEHAMMER's return (the rest of that tick is skipped), so its image is that state with 0x1E88 = 3: this copy clears
+ * it and `won`. Loading it plays on; FORCEHAMMER needs stage 4 (+0x7C48), so the ending cannot start again from it.
+ */
+export function endingSaveState(st: BcState): BcState {
+  const c = BcEngine.restore(st.world, BcEngine.save(st));
+  c.sim.a.setW(0x1e88, 0); c.sim.won = false;
+  return c;
+}
 
 export function describeEvent(e: BcEvent): string {
   const n = (k: string) => String(e[k] ?? '');

@@ -58,6 +58,13 @@ describe('view surface', () => {
     host.frame(0, 0); await flush();
     const c = log.made[0].ctx; expect(c.state()).toBe(s.state); c.command('right'); run(s, host, 100); expect((s.state as FState).x).toBe(6);
   });
+  it('a title saves a state of its own choosing into the shell slots through the context (the live state when none is given)', async () => {
+    const log: Log = { made: [] }; const { s, host } = await open(withFactory(log));
+    host.frame(0, 0); await flush();
+    const c = log.made[0].ctx; c.saveSlot!('game A', { x: 42 }); c.saveSlot!('live');
+    await s.loadSlot('game A'); expect((s.state as FState).x).toBe(42);
+    await s.loadSlot('live'); expect((s.state as FState).x).toBe(5);
+  });
   it('the shell audio service reaches the factory through the context; without one the member is absent (null control)', async () => {
     const log: Log = { made: [] }; const { host } = await open(withFactory(log)); host.frame(0, 0); await flush();
     expect(log.made[0].ctx.audio).toBeUndefined();

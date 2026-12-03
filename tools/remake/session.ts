@@ -70,11 +70,12 @@ export class GameSession {
   }
 
   // ---- slots ----
-  private record(name: string): SlotRecord {
+  private record(name: string, st: unknown = this.loop.st): SlotRecord {
     const d = this.found.detection;
-    return { format: 'crawl-slot', version: 1, engine: d.engine, variant: d.variant, fingerprint: evidenceKey(d), name, savedAt: this.now(), tick: this.loop.ticks, seed: this.seed, data: b64encode(this.engine.save(this.loop.st)) };
+    return { format: 'crawl-slot', version: 1, engine: d.engine, variant: d.variant, fingerprint: evidenceKey(d), name, savedAt: this.now(), tick: this.loop.ticks, seed: this.seed, data: b64encode(this.engine.save(st as never)) };
   }
-  saveSlot(name: string): SlotRecord { const r = this.record(name); this.slots.put(r); this.sinceAutosave = 0; return r; }
+  /** save the live state, or a state the title hands over (a game's own save point, e.g. Black Crypt's save menu after FORCEHAMMER: the world before the ending started) */
+  saveSlot(name: string, st?: unknown): SlotRecord { const r = this.record(name, st ?? this.loop.st); this.slots.put(r); this.sinceAutosave = 0; return r; }
   exportSlot(name = 'export'): Uint8Array { return exportSlot(this.record(name)); }
   /** restore a record (from a slot or an imported file): checked against this install, world re-loaded, then engine.restore; on any failure the running game is untouched */
   async restoreRecord(r: SlotRecord): Promise<void> {

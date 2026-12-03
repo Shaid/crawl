@@ -22,8 +22,8 @@ export class ViewHost {
   private bound: unknown = null;            // the ShellLoop the current surface was built for
   private building = 0;                     // generation counter; a build finishing for an old generation is disposed at once
   private dead = false;
-  private readonly session: GameSession; private readonly ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase'>;
-  constructor(session: GameSession, ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase'>) {
+  private readonly session: GameSession; private readonly ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase' | 'saveSlot'>;
+  constructor(session: GameSession, ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase' | 'saveSlot'>) {
     this.session = session; this.ctx = ctx;
     this.wanted = !!session.found.entry.hints.viewFactory;
   }
@@ -32,7 +32,7 @@ export class ViewHost {
   private teardown() { const s = this.surface; this.surface = null; this.building++; try { s?.dispose(); } catch { /* a faulty dispose must not break the shell */ } }
   private build() {
     const f = this.session.found.entry.hints.viewFactory!; const gen = ++this.building; const loop = this.session.loop; this.bound = loop;
-    const ctx: ViewContext = { ...this.ctx, assetBase: this.session.found.entry.assetBase ?? '', state: () => this.session.state, command: c => this.session.loop.command(c) };
+    const ctx: ViewContext = { ...this.ctx, assetBase: this.session.found.entry.assetBase ?? '', state: () => this.session.state, command: c => this.session.loop.command(c), saveSlot: (name, st) => { this.session.saveSlot(name, st); } };
     void (async () => {
       try {
         const s = await f(ctx);

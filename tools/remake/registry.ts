@@ -51,6 +51,8 @@ export interface ViewContext {
   setStatus(text: string): void;
   /** optional: the shell's audio service (audio.ts: signed 8-bit PCM on 4 channels with stealing, master volume / mute, Paula rates for the session's region); absent in headless hosts and tests */
   audio?: import('./audio').ShellAudio;
+  /** optional: put a state in the shell's save slots under `name` (default: the live state); a title's own save screen uses it. Absent in hosts without slots */
+  saveSlot?(name: string, state?: unknown): void;
 }
 
 /** Modifier keys held during an input event. */
