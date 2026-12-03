@@ -29,7 +29,7 @@ import { EndingScreen } from './ending-view';
 import { FxPlayer, gemFrames, flightFrames, flightOps, flightItem, runeOps, type EffectsJson } from './feedback-view';
 import { renderBusy } from '../rules-rune';
 import { fieldsInView, fieldFrame, type FieldTables } from '../rules-field';
-import type { FloorItemTables } from '../rules-flooritem';
+import { viewCleared, type FloorItemTables } from '../rules-flooritem';
 import { GameMenuScreen, loadMenuFiles, type MenuFiles, type GameMenuHooks } from './game-menu-view';
 import { setLoadIntro, takeLoadIntro, type GameMenuTables, type LoadIntro } from './game-menu';
 
@@ -277,8 +277,11 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
           for (const p of fieldFrame(fieldT, fl, Math.floor(blanks), i => { const c = painter.rgb(i, 0, false); return ((c[0] >> 4) << 8) | ((c[1] >> 4) << 4) | (c[2] >> 4); }))
             fieldOps.push({ k: 'fill', x: p.x, y: p.y, w: 1, h: 1, colour: [((p.rgb >> 8) & 15) * 17, ((p.rgb >> 4) & 15) * 17, (p.rgb & 15) * 17] });
         }
-        let ops = [...fieldOps, ...rune, ...panelOps(v as BcView, { ...ps, gemFrame, hideHits: !!flyFrame }, painter.layout, painter.spellNames)];
-        if (fx && flyFrame) ops = [...flightOps(fx, flyFrame), ...ops];
+        // the dark square (game-rules 33.4): after the list is drawn, cell bit 29 under the party with the light counter A4+0x1754 at 0 clears the 208 x 140 view to colour 0
+        // (+0x35AE -> +0x230A0(0)); LIGHT (+120) lifts it. The fields and the rune are list items, so they go too; the flight is drawn later, over it
+        const dark: DrawOp[] = (ps.mode === 1 || ps.mode === 10) && (v as BcView).picker?.kind !== 'map' && viewCleared((ctx.state() as BcState).sim.a) ? [{ k: 'fill', x: 0, y: 0, w: 208, h: 140, colour: 0 }] : [];
+        const flyOps = fx && flyFrame ? flightOps(fx, flyFrame) : [], panelDraw = panelOps(v as BcView, { ...ps, gemFrame, hideHits: !!flyFrame }, painter.layout, painter.spellNames);
+        let ops = dark.length ? [...fieldOps, ...rune, ...dark, ...flyOps, ...panelDraw] : [...flyOps, ...fieldOps, ...rune, ...panelDraw];
         if (texts && (v as BcView).plaque) ops = [...ops.filter(o => !inDialogBox(o)), ...plaqueOps(v as BcView, texts)];
         const rd = (v as BcView).reader, rk = rd ? `${rd.char}:${rd.item}` : null;
         if (rk !== readerSeen) { readerSeen = rk; readerSince = performance.now(); }
