@@ -6,8 +6,9 @@
 import { BcEngine, describeEvent, type BcState } from './engine';
 import { fileSetFromMap } from '../../remake/engine';
 import { PlayLoop, DEFAULT_KEYMAP, type Region } from './play-loop';
-import { createBcLive, type BcLive } from './live-play';
+import { createBcLive, type BcLive, type MonsterViewData } from './live-play';
 import type { FloorItemTables } from '../rules-flooritem';
+import type { SlotTableFile } from '@seer-project/dungeon';
 import { bcEngine, fetchRegionLists } from './shell-entry';
 import { BcUi, type UiOut } from './ui';
 import { drawnHotspots } from './live-play';
@@ -39,7 +40,8 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   const groups = ((await (await fetch(`${host.assetBase}/data/monster-names.json`)).json()) as { groups: Parameters<typeof createBcLive>[0]['groups'] }).groups;
   const doorAnim = await fetchDoorAnim(host.assetBase);
   // the floor-item drawers' tables (rules-tables.json `floorItem`, game-rules 33): items where the game draws them, as in the shell view; without them the package's anchors stay
-  const floorItems = await fetch(`${host.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).then(j => (j?.floorItem ?? null) as FloorItemTables | null).catch(() => null);
+  const rt = await fetch(`${host.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null) as { floorItem?: FloorItemTables | null; monsterView?: MonsterViewData | null } | null;
+  const floorItems = rt?.floorItem ?? null, monsterView = rt?.monsterView ?? null;   // monsters where the game draws them (game-rules 34)
   const v0 = host.getView().pose;
   const st: BcState = BcEngine.newGame(world, (Date.now() >>> 0), { map: level, pose: { x: v0.x, y: v0.y, facing: v0.facing } });
   const region: Region = q.get('region')?.toLowerCase() === 'ntsc' ? 'NTSC' : 'PAL';
@@ -93,7 +95,7 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
     const v = host.getView() as unknown as LiveView;
     if (v === attached || typeof v.setLive !== 'function' || !v.banks?.['monsters']) return;
     attached = v;
-    live = createBcLive({ state: () => st, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems, mirror: () => (v as unknown as { mirrorToggleActive?: boolean }).mirrorToggleActive ?? false });   // clicks go through ui.ts, not the package pick
+    live = createBcLive({ state: () => st, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems, monsterView, slots: () => (v as unknown as { slots?: SlotTableFile }).slots ?? null, mirror: () => (v as unknown as { mirrorToggleActive?: boolean }).mirrorToggleActive ?? false });   // clicks go through ui.ts, not the package pick
     v.setLive(live);
   };
 

@@ -12,6 +12,8 @@ import { MonsterSprites, EffectTracker, entityFromRaw, monsterItems, effectItems
 import { DoorSlide, parseDoorScript, leafFor, leafItems, withoutFrontLeaf, type DoorAnimTable } from './door-anim';
 import { cropToViewport } from './live-scene';
 import { floorItemsInView, type FloorItemTables } from '../rules-flooritem';
+import { monstersInView, type MonsterViewTables, type MonsterLevel, type MonsterDesc, type MonsterRec } from '../rules-monsterview';
+import type { PieceBank, SlotTableFile } from '@seer-project/dungeon';
 
 export interface BcLiveOptions {
   state: () => BcState;
@@ -30,7 +32,14 @@ export interface BcLiveOptions {
   floorItems?: FloorItemTables | null;
   /** the view's mirror flag A5+0x48F (starts the scatter counters at 4); default off */
   mirror?: () => boolean;
+  /** the monster drawer's tables (rules-tables.json `monsterView`: the S_1 tables and the 13 level tables of the user's bcdfb..bcdfn); absent = the old placement (hyp tiers) */
+  monsterView?: MonsterViewData | null;
+  /** the view's slot table (gfx 0xB9's wall pieces) */
+  slots?: () => SlotTableFile | null;
 }
+export interface MonsterViewData { tables: MonsterViewTables | null; levels: (MonsterLevel | null)[] }
+/** a dying monster the picture still shows (the death routine's first redraw, game-rules 34.4) */
+export type MonsterGhost = MonsterRec & { x: number; y: number };
 
 export const FLOOR_ITEM_BANK = 'dungeon-floor-items';
 /**
@@ -48,14 +57,89 @@ export function withFloorItems(base: DrawItem[], T: FloorItemTables, st: BcState
     if (!b.hasFrame(frame)) continue;
     const c = cropToViewport(b.frame(frame), d.x, d.y); if (!c) continue;
     const cellX = x0 + d.depth * fx + d.lateral * rx, cellY = y0 + d.depth * fy + d.lateral * ry;
-    out.push({ kind: 'prop', depth: d.depth, lateral: d.lateral, propType: 'floor-item', cellX, cellY, bank, frame, blend: 'mask', ...c,
+    const item: DrawItem = { kind: 'prop', depth: d.depth, lateral: d.lateral, propType: 'floor-item', cellX, cellY, bank, frame, blend: 'mask', ...c,
       entityHandle: `live:${st.map}:${cellY}:${cellX}:${d.obj}`,
-      origin: `bcdft S_1+0x${d.alcove ? '218FA' : '21C84'} (object #${d.obj}, dir ${d.dir}, sprite floor${d.group}-d${d.size} at (${d.x}, ${d.y}))` });
+      origin: `bcdft S_1+0x${d.alcove ? '218FA' : '21C84'} (object #${d.obj}, dir ${d.dir}, sprite floor${d.group}-d${d.size} at (${d.x}, ${d.y}))` };
+    PRIO.set(item, d.prio); out.push(item);
+  }
+  return out;
+}
+
+/** the list priority of a draw item (game-rules 33.1 / 34.2): ours from the builder, the package's props by their kind's priority */
+const PRIO = new WeakMap<DrawItem, number>();
+/** the drain-loop priority of the package's prop kinds (the builder +0x2D46: plates kind 4 0x80, alcove / plaque kinds 8 / 9 0x5A, the door frame kind 11 0x3C, stairs 0x3B (kind 12,
+ * hyp), the door lock / switch kinds 2 / 3 0x32; code) */
+const PROP_PRIO: Record<string, number> = { 'floor-plate': 0x80, alcove: 0x5a, plaque: 0x5a, door: 0x3c, stairs: 0x3b, 'door-switch': 0x32, 'door-lock': 0x32 };
+/**
+ * The game's painter's order on the package's sort (depth far first, then side / front / prop, stable): the drain visits the squares of a depth as lateral -1, +1, 0, each
+ * square's walls then its props by priority (game-rules 33.1, 34.2). The package draws a depth's walls before every prop of it, so a monster or item on a lateral square went
+ * over the centre square's side wall; here a lateral square's pieces are moved half (-1) or a quarter (+1) of a depth back, and the props are put in priority order.
+ */
+export function inListOrder(items: DrawItem[]): DrawItem[] {
+  const out = items.map(it => (it.lateral === -1 || it.lateral === 1) && Number.isInteger(it.depth) ? { ...it, depth: it.depth + (it.lateral === -1 ? 0.5 : 0.25) } : it);
+  items.forEach((it, i) => { if (out[i] !== it && PRIO.has(it)) PRIO.set(out[i], PRIO.get(it)!); });
+  const prio = (it: DrawItem) => PRIO.get(it) ?? PROP_PRIO[it.propType ?? ''] ?? 0x40;
+  // the package's sort is stable on (depth, kind): the props only need to be in priority order among themselves (Array.sort is stable)
+  return [...out.filter(it => it.kind !== 'prop'), ...out.filter(it => it.kind === 'prop').sort((p, q) => prio(q) - prio(p))];
+}
+/** the floor items' priorities for `inListOrder` */
+
+/** a sprite's top-left (x, y) clipped to the 208 x 140 view (+0x24D46, the clip path of every monster and floor-item blit: flag bit 0 of the descriptor, game-rules 34.2); mirrored, the
+ * source columns are taken from the other side */
+export function cropMirrored(rect: { x: number; y: number; w: number; h: number }, dx: number, dy: number, mirror: boolean) {
+  const c = cropToViewport(rect, dx, dy); if (!c || !mirror) return c;
+  const left = c.destX - dx;
+  return { ...c, srcX: rect.x + rect.w - left - c.srcW };
+}
+export const MONSTER_BANK = 'monsters', STONE_BANK = 'monsters-stone';
+export const monsterFrame = (map: number, d: MonsterDesc) => `m${map}_off${d.src}_${d.w}x${d.h}`;
+/**
+ * The grey copy's bank (+0x22B8A / +0x27F5E: every colour index c drawn as T[c]): the monster bank with its indices remapped. The bank's indices are the tileset's EHB palette
+ * (reindexed at load), taken as the game's colour numbers (hyp where two colours share one RGB: the reindex picked the lower). PieceBank has no public constructor for this,
+ * so the copy is made on its prototype with the index plane replaced.
+ */
+export function stoneBank(b: PieceBank, T: number[]): PieceBank | null {
+  if (b.palette.length < 64) return null;
+  const index = Uint8Array.from(b.index, v => (v < 64 ? T[v] : v));
+  return Object.assign(Object.create(Object.getPrototypeOf(b)) as PieceBank, b, { index });
+}
+/**
+ * The game's monsters as draw items (game-rules 34: `monstersInView`, the kind-13 handler +0x25B0 and its drawers, harness): the level table's descriptor named as the
+ * monster atlas frame `m<map>_off<src>_<w>x<h>`, mirrored with flag 0x0400, at the blit's top-left, clipped to the view; a hp <= 0 record (a dying monster's first redraw)
+ * from the grey bank; gfx 0xB9's wall pieces from the view's slots.
+ */
+export function withMonsters(base: DrawItem[], M: MonsterViewData, st: BcState, banks: PieceBankLookup, ghosts: MonsterGhost[] = [], slots: SlotTableFile | null = null): DrawItem[] {
+  const L = M.levels[st.map - 1], T = M.tables;
+  if (!L || !T) return base;
+  const out = [...base];
+  const a = st.sim.a, f = a.w(0x1744) & 3, [fx, fy] = DIRS[f], [rx, ry] = DIRS[(f + 1) & 3], x0 = a.w(0x1742), y0 = a.w(0x1740);
+  if (!banks[STONE_BANK] && banks[MONSTER_BANK]) { const sb = stoneBank(banks[MONSTER_BANK], T.stone); if (sb) (banks as Record<string, PieceBank>)[STONE_BANK] = sb; }
+  for (const m of monstersInView(T, L, a, ghosts)) {
+    const cellX = x0 + m.depth * fx + m.lateral * rx, cellY = y0 + m.depth * fy + m.lateral * ry;
+    // gfx 0xB9 (map 7's wall monster) is drawn as wall pieces through +0x22C78 (d0 = lateral -1..1: the front-wall row, 3 / 4: the left / right side wall; d1 = depth), the
+    // package's own `front:` / `side:` slots (the mirror toggle's overrides are not applied here: hyp); its attack pose is a sprite
+    for (const [d0, d1] of m.walls) {
+      const key = d0 === 3 ? `side:L:${d1}` : d0 === 4 ? `side:R:${d1}` : `front:${d0}:${d1}`, slot = slots?.slots[key];
+      for (const draw of slot?.draws ?? []) out.push({ ...draw, kind: d0 >= 3 ? 'side' : 'front', depth: d1, lateral: d0 >= 3 ? 0 : d0, ...(d0 >= 3 ? { side: d0 === 3 ? 'L' as const : 'R' as const } : {}), cellX, cellY,
+        origin: `bcdft S_1+0x220F0 (gfx 0xB9 monster #${m.obj}: wall piece ${key})` } as DrawItem);
+    }
+    for (const b of m.blits) {
+    const bank = b.kind === 'stone' ? STONE_BANK : MONSTER_BANK, bk = banks[bank], d = L.desc[b.desc];
+    const frame = monsterFrame(st.map, d);
+    if (!bk || !bk.hasFrame(frame)) continue;
+    const c = cropMirrored(bk.frame(frame), b.x, b.y, b.mirror); if (!c) continue;
+    const item: DrawItem = { kind: 'prop', depth: m.depth, lateral: m.lateral, propType: 'monster', cellX, cellY,
+      bank, frame, blend: 'mask', ...(b.mirror ? { mirrorX: true } : {}), ...c,
+      origin: `bcdft S_1+0x${b.kind === 'square' ? '220F0' : b.kind === 'attack' ? '221C0' : '22B8A'} (${m.ghost ? 'dying ' : ''}monster #${m.obj}, descriptor ${b.desc} at (${b.x}, ${b.y}))` };
+    PRIO.set(item, m.prio); out.push(item);
+    }
   }
   return out;
 }
 
 export interface BcLive extends BlackCryptLive {
+  /** dying monsters the picture shows during the death routine's first wipe (set and cleared by the view) */
+  ghosts: MonsterGhost[];
   /** feed one tick's engine events (spawns effects); call before `refresh` */
   feed(events: BcEventLike[]): void;
   /** advance the effect timers one tick */
@@ -132,9 +216,11 @@ export function createBcLive(o: BcLiveOptions): BcLive {
     return BcEngine.entitiesAt(st, p.x + dx, p.y + dy).some(e => e.raw[5] === 0x11 && ((e.raw[0xe] << 8) | e.raw[0xf]) === 1);
   };
   const live: BcLive = {
+    ghosts: [],
     rewrite(base0) {
       const s = slide, pose = poseNow();
-      const base = o.floorItems ? withFloorItems(base0, o.floorItems, o.state(), o.banks, o.mirror?.() ?? false) : base0;
+      const items = o.floorItems ? withFloorItems(base0, o.floorItems, o.state(), o.banks, o.mirror?.() ?? false) : base0;
+      const base = o.monsterView?.tables ? inListOrder(withMonsters(items, o.monsterView, o.state(), o.banks, live.ghosts, o.slots?.() ?? null)) : items;
       if (!s || s.done) return base;
       const w = s.where;
       if (w.map !== pose.map || w.px !== pose.x || w.py !== pose.y || w.facing !== pose.facing) return base;
@@ -159,7 +245,7 @@ export function createBcLive(o: BcLiveOptions): BcLive {
         const c = v.scene.find(k => k.depth === depth && k.lateral === 0);
         return !!c && wallAt(st, c.x, c.y, (pose.facing + (s === 1 ? 1 : 3)) & 3);
       };
-      const mons = monsterItems(v.scene, st.map, sprites, 'monsters', side);
+      const mons = o.monsterView?.tables && o.monsterView.levels[st.map - 1] ? [] : monsterItems(v.scene, st.map, sprites, 'monsters', side);
       return [...mons, ...effectItems(fx.effects, 'bcspeed', n => { const f = frameOf('bcspeed')(n); return f; })];
     },
     onHotspot(_h: { code: number }, entity: EntityRecord | null, _handle: string | null) {

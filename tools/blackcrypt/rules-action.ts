@@ -41,6 +41,7 @@ export interface ExecHooks {
   /** the stairs / teleporter follow-up `+0x16C62(arg)` */ stairs?(arg: number): void;
   /** the equipment-effect recompute `+0x18088 (char, row, slot, 1)` run when a hand item leaves the pack */ equipRemove?(ch: number, row: number, slot: number): void;
   /** the dungeon accent-ramp setter `+0x26900` */ palette?(ramp: number): void;
+  /** the view wipe `+0x237E0(d0)` (rules-wipe.ts); `black`: the view was cleared first (`+0x230A0(0)`), so the wipe dissolves to colour 0 (game-rules 34.6) */ wipe?(d0: number, black?: boolean): void;
   /** the monster-spawn visibility / scan flag */
 }
 
@@ -201,12 +202,14 @@ export function executeAction(a: A4Mem, rng: BcRng, t1: number[], id: number, h:
     case 0x15:
       a.setW(0x1742, x); a.setW(0x1740, y);
       if (v > 0) h.stairs?.(v);
+      else h.wipe?.(0);   // +0xCA5C..+0xCA6E: the mirror toggle, the redraw and the slow wipe (code)
       h.scan(); h.reveal?.(); break;
     case 0x18: withType(0x11, o => { word(o + 0xe, w => w ^ 1); if ((a.b(o + 0xf) & 1) === 0) crushSquare(a, x, y); flag(); }); break;
     case 0x19: withType(0x11, o => { a.setW(o + 0xe, (a.w(o + 0xe) & 0xfe) + 1); flag(); }); break;
     case 0x1a: withType(0x11, o => { a.setW(o + 0xe, a.w(o + 0xe) & 0xfe); crushSquare(a, x, y); flag(); }); break;
     case 0x1c: case 0x1d: partyDamage(a, rng, t1, v); break;
-    case 0x1e: h.palette?.(v); a.setW(0x1e62, v); a.setW(0x1742, x); a.setW(0x1740, y); h.scan(); h.reveal?.(); break;
+    // +0xCCE6..+0xCD28: the view cleared and wiped to black (+0x230A0(0), +0x237E0(0)), the ramp set, the party moved, the redraw and a second slow wipe (code)
+    case 0x1e: h.wipe?.(0, true); h.palette?.(v); a.setW(0x1e62, v); a.setW(0x1742, x); a.setW(0x1740, y); h.wipe?.(0); h.scan(); h.reveal?.(); break;
     case 0x1f: a.setW(0x1e62, v); h.palette?.(v); break;
     case 0x20: withType(0x10, o => { word(o + 0xa, w => w ^ 1); if (a.w(o + 0xa) === 0) crushSquare(a, x, y); flag(); }); break;
     case 0x21: withType(0x10, o => { a.setW(o + 0xa, 0); crushSquare(a, x, y); flag(); }); break;

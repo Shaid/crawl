@@ -13,6 +13,7 @@ import { extractFeedbackTables } from './rules-feedback';
 import { extractFieldTables } from './rules-field';
 import { extractFloorItemTables } from './rules-flooritem';
 import { extractWipeTables } from './rules-wipe';
+import { extractMonsterViewTables, parseMonsterLevel, type MonsterLevel } from './rules-monsterview';
 
 const S1_BASE = 0x80058; // S_1 load address; absolute pointers in S_2 = S1_BASE + S_1 offset
 
@@ -47,7 +48,7 @@ export function decodeWeaponSwitch(s1: Uint8Array): Record<string, [number, numb
   return out;
 }
 
-export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8Array) {
+export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8Array, levelFiles: (Uint8Array | null)[] = []) {
   const words = (o: number, n: number) => Array.from({ length: n }, (_, i) => s16(s2, o + 2 * i));
   // class templates: bcdfp DATA hunk (file 0x566C + 0x146), 38 B each
   const base = 0x566c + 0x146;
@@ -152,13 +153,17 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
     floorItem: extractFloorItemTables(s1),
     // the view wipe +0x237E0 (game-rules 33.6): the two modes' step counts, blit sizes, modulos, offset and pattern tables (numbers of the user's S_1)
     wipe: extractWipeTables(s1),
+    // pass 27: monsters in the view (game-rules 34): the S_1 position / scatter / grey tables and, per level 1-13, the first 1402 bytes of bcdfb..bcdfn as the level load
+    // reads them (the two family gfx words, the 42 blit descriptors, attack positions, registration; numbers of the user's files)
+    monsterView: { tables: extractMonsterViewTables(s1), levels: levelFiles.map(f => (f ? parseMonsterLevel(f) : null)) as (MonsterLevel | null)[] },
   };
 }
 
 export function buildRulesTables(cacheDir: string, dataDir: string) {
   const f1 = `${cacheDir}/bcdft_decompressed.bin`, f2 = `${cacheDir}/bcdft_s2_data.bin`;
   if (!existsSync(f1) || !existsSync(f2)) return null;
-  return extractRulesTables(readFileSync(f1), readFileSync(f2), readFileSync(`${dataDir}/bcdfp`));
+  const levels = 'bcdefghijklmn'.split('').map(c => (existsSync(`${dataDir}/bcdf${c}`) ? new Uint8Array(readFileSync(`${dataDir}/bcdf${c}`)) : null));
+  return extractRulesTables(readFileSync(f1), readFileSync(f2), readFileSync(`${dataDir}/bcdfp`), levels);
 }
 
 /** the plaque text table at S_2 +0x46E: entries (line count word, pointer long) while the pointer falls inside S_1 (S_1 is linked at 0x80058). `off` = S_1 offset of the first line. */

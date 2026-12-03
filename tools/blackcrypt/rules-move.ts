@@ -431,6 +431,7 @@ export function monsterAct(w: MoveWorld, mon: number, pos: { x: number; y: numbe
     if (bit === 11) { w.log.push({ fn: 'hold', n: 18 }); bit = 0; w.setB(mon, 7, w.b(mon, 7) - 1); }
     else if (bit >= 12) { w.log.push({ fn: 'special', bit }); bit = 0; }
     if (bit !== 0) {
+      w.setB(S, 0xa, 1);   // +0xA32E: the attack pose (game-rules 34.3; no event 5 on this path, the next plain draw clears it)
       msound(w, mon, pos, 0);   // +0xA340, after the redraw +0x8388 and S.b0A = 1
       const [t1, t2] = pickTargets(d2, env.party.facing, env.form, env.chars.map((c) => c.hp));
       for (const [k, t] of [t1, t2].entries()) {
@@ -455,6 +456,7 @@ export function monsterAct(w: MoveWorld, mon: number, pos: { x: number; y: numbe
   if (pos0 !== 4) tgt = d2 === pos0 ? t1 : ((pos0 + 3) & 3) === d2 ? t2 : 4;
   else if (t1 === 4) tgt = t2; else if (t2 === 4) tgt = t1; else tgt = [t1, t2][rng.rand16(2)];
   if (tgt === 4) return { ret: 0, out };
+  w.setB(S, 0xa, 1);   // +0xA586: the attack pose, ended by event 5 at tick + 2 (the 'sched' below; game-rules 34.3)
   msound(w, mon, pos, 0);   // +0xA598
   w.log.push({ fn: 'sched' });
   const thr = Math.max(2, Math.min(20, ((env.chars[tgt].ac << 24) >> 24) + 8 - ((m - 1) >> 1) - sp));

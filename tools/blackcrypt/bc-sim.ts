@@ -30,6 +30,7 @@ import { executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHook
 import { useItem, lightEffect, type ItemCallee } from './rules-item';
 import { revealAround } from './rules-automap';
 import { stepWipe } from './rules-wipe';
+import { attackEvent, inRedrawBox, ATTACK_EVENT } from './rules-monsterview';
 import { pickerSetup, pickerOpen, pickerClose, mapClose } from './rules-picker';
 import { weaponBoxClick, clickPreview, scrollReturn, scrollLines, scrollRead, detectRoutine, stoneToFlesh, possessionWard, SCROLL_RAY } from './rules-missile';
 import { equipEffect } from './rules-equip';
@@ -288,6 +289,11 @@ export class BcSim extends ObjectWorld {
 
   private dispatchUnknown(ev: DueEvent) {
     if (ev.type === 1) { const P = ev.wd; if (this.monsterXY(P)) this.runMonster(P); }
+    // +0xB486: the attack pose's steps (rules-monsterview.ts attackEvent, harness); the boss's party roll on its step 0 is not ported (game-rules 34.3)
+    if (ev.type === ATTACK_EVENT && this.monsterXY(ev.wd)) {
+      const r = attackEvent(this.a, ev.wd, ev.a3);
+      if (r.next !== null) scheduleEvent(this.a, ATTACK_EVENT, (this.tick + 2) >>> 0, ev.a1, ev.a2, r.next, 0, ev.wd);
+    }
   }
 
   // ------------------------------------------------------------------ damage, death, loot
@@ -300,8 +306,12 @@ export class BcSim extends ObjectWorld {
   }
   /** the death routine +0x7ED0 on the image (rules-death.ts monsterDeath, harness) in the game's order: its sound (+0x7FB8) first, the loot, the activation scan +0xB614, then the XP and the
    * level-up check per character; `at` = the square the caller names (a missile names its landing square), else the monster's own */
-  killMonster(P: number, skipXp = false, xpBefore?: number[], at?: [number, number]) {
+  killMonster(P: number, skipXp = false, xpBefore?: number[], at?: [number, number], dismiss = false) {
     const xy = at ?? this.monsterXY(P); if (!xy) return;
+    // +0x804E: with the caller's flag 0 (every caller but DISMISS +0x6AD6) a dying monster is redrawn (hp < 1: the grey copy +0x22B8A) and shown by the fast wipe, then
+    // unlinked with its loot and shown by a second fast wipe (code, game-rules 34.4); the grey picture needs the records, which the death routine frees
+    const own = this.monsterXY(P), S = this.a.w(OBJ(P) + 0x10);
+    const ghost = own ? { x: own[0], y: own[1], gfx: this.a.w(OBJ(P)), b0a: this.a.b(OBJ(S) + 0xa), b0b: this.a.b(OBJ(S) + 0xb), b0c: this.a.b(OBJ(S) + 0xc) } : null;
     const before = xpBefore ?? [0, 1, 2, 3].map(k => getL(this.a, CH(k) + 0xa0));
     const mark = this.log.length;
     const r = monsterDeath(this.a, this.rng, P, xy[0], xy[1], k => {
@@ -311,6 +321,7 @@ export class BcSim extends ObjectWorld {
     if (r.held) { this.note('monster-held', { P, why: r.held }); return; }
     if (r.dead) {
       this.sfx(0, 0x7fb8); this.log.splice(mark, 0, this.log.pop()!);
+      if (!dismiss) this.log.splice(mark + 1, 0, { tick: this.tick, what: 'wipe', d0: 1, flagged: false, cause: 'dying', ghost }, { tick: this.tick, what: 'wipe', d0: 1, flagged: false, cause: 'death' });
       this.note('monster-dead', { P, x: xy[0], y: xy[1], xp: [0, 1, 2, 3].map(k => getL(this.a, CH(k) + 0xa0) - before[k]) });
     }
   }
@@ -323,6 +334,7 @@ export class BcSim extends ObjectWorld {
       stairs: map => { this.note('map-change', { map }); if (this.cfg.levelRamps?.[map - 1] !== undefined) this.a.setW(0x1e62, this.cfg.levelRamps[map - 1]); this.mapLoader?.(map); },
       equipRemove: (ch, row, slot) => this.note('unequip-effects', { ch, row, slot }),
       palette: ramp => this.note('ramp', { ramp }),
+      wipe: (d0, black) => this.note('wipe', { d0, flagged: false, ...(black ? { black: true } : {}), cause: 'action' }),
     };
   }
   /** run a world effect that may hurt the party through the raw DamageCharacter port, then log the visible consequences (damage, deaths, game over) */
@@ -450,7 +462,7 @@ export class BcSim extends ObjectWorld {
         case 0x60be: { const v = removeTrap(a); this.sfx(0, 0x6170); return v; }
         case 0x62d0: { const v = stoneToFlesh(a, this.t.statBonusT1, sh); if (v.revived !== null) this.note('stone-to-flesh', { ch: v.revived }); return v.ret; }
         case 0x61b0: return possessionWard(a, ask(off, line, 'party'), sh);
-        case 0x6af0: return teleport(a, a.w(0x1e2a) !== 0 ? this.askMap(off, { line }, ui.map) : ui.map ?? 0);
+        case 0x6af0: { const v = teleport(a, a.w(0x1e2a) !== 0 ? this.askMap(off, { line }, ui.map) : ui.map ?? 0); if (v === 2) this.note('wipe', { d0: 0, flagged: false, cause: 'teleport' }); return v; }
         default: return 0;
       }
     }, off => this.say(off));
@@ -472,7 +484,15 @@ export class BcSim extends ObjectWorld {
     for (const c of calls) {
       if (c.fn === 'damage') { this.note('monster-hit', { P, ch: c.ch, dmg: c.dmg, kind: c.kind }); this.damage(c.ch, c.dmg, c.kind, c.flag); }
       else if (c.fn === 'hold') { a.setW(0x1756, a.w(0x1756) + c.n); this.note('hold', { P, ticks: c.n }); }
-      else if (c.fn === 'openDoor') { openDoor(a, c.x, c.y); this.note('monster-opens-door', { P, x: c.x, y: c.y }); this.sfx(0, 0x90ce, 1, c.x, c.y); }
+      else if (c.fn === 'openDoor') {
+        openDoor(a, c.x, c.y); this.note('monster-opens-door', { P, x: c.x, y: c.y }); this.sfx(0, 0x90ce, 1, c.x, c.y);
+        // +0x9056: the door square inside the redraw box of +0x8388 (depth 1..3, lateral -1..1) -> the redraw and the slow wipe +0x237E0(0) (code, game-rules 34.6)
+        if (inRedrawBox(a, c.x, c.y)) this.note('wipe', { d0: 0, flagged: false, cause: 'monster-door' });
+      }
+      else if (c.fn === 'sched') {
+        // +0xA5BA: event 5 at tick + 2 ends the attack pose S.b0A = 1 set at +0xA586 (game-rules 34.3)
+        scheduleEvent(a, ATTACK_EVENT, (this.tick + 2) >>> 0, pos.x & 0xff, pos.y & 0xff, 0, 0, P);
+      }
       else if (c.fn === 'special') this.special(P, c.bit, pos);
       else if (c.fn === 'msound') this.msfx(c.mon, c.x, c.y, c.kind, 0x825c);
     }
@@ -619,6 +639,7 @@ export class BcSim extends ObjectWorld {
       if (!anti && spell === 4 && this.raiseCandidates()) u = { ...ui, pick: this.askChar(0x5cfa, { spell }, 'raise', ui.pick ?? 0xffff, ui.pick) };
       if (!anti && spell === 18 && a.w(0x1e2a) !== 0) u = { ...ui, map: this.askMap(0x6af0, { spell }, ui.map) };
       const r = castSpell9(a, this.rng, this.t, slot, this.tick, u);
+      if (spell === 18 && r.ret === 2) this.note('wipe', { d0: 0, flagged: false, cause: 'teleport' });   // +0x6C2E..+0x6C46: the party moved, the redraw and the slow wipe (code)
       for (const e of r.events) scheduleEvent(a, e.type, e.due, e.a1, e.a2, e.a3, 0, 0);
       const spent = r.ret > 0;
       if (spent) this.spendSlot(k, slot);
@@ -690,7 +711,7 @@ export class BcSim extends ObjectWorld {
     const sp = this.spChars(); rw.chars = sp as unknown as RayWorld['chars'];
     const [fx, fy] = [0, 0];
     void fx; void fy;
-    const r = castFacing(rw, spell, this.rng, awardXp, id => { a.setW(OBJ(id) + 8, 0); this.killMonster(id); });
+    const r = castFacing(rw, spell, this.rng, awardXp, id => { a.setW(OBJ(id) + 8, 0); this.killMonster(id, false, undefined, undefined, spell === 34); });
     for (const [id, o] of Object.entries(rw.objs)) if (o.kind === 'sec') a.setB(OBJ(+id) + 0x12, o.alert!);
     for (const id of r.cancelled) if (!r.killed.includes(id)) cancelEventsFor(a, id);
     for (const sc of r.sched) { const xy = this.monsterXY(sc.id) ?? [0, 0]; scheduleEvent(a, 1, (tick + 200) >>> 0, xy[0] & 0xff, xy[1] & 0xff, 0, 0, sc.id); }
@@ -956,6 +977,8 @@ export class BcSim extends ObjectWorld {
     const a = this.a, open = e0 === 0 && e1 === 1, close = e0 === 1 && e1 === 0;
     if (!open && !close) return;
     const dark = ((getL(a, CELL(a.w(0x1742), a.w(0x1740))) >>> 29) & 1) === 1, alt = a.w(0x1e5c) === 5 || a.w(0x1e60) !== 0;
+    // +0x11294 / +0x1144E: with the alternative (no slide) the door's new state is shown by the slow wipe +0x237E0(0) (code, game-rules 34.6)
+    if (!dark && alt) this.note('wipe', { d0: 0, flagged: false, cause: 'door' });
     // the first sound precedes the state change in the game: noted at the click's start
     if (!dark) { this.sfx(alt ? 0 : 3, open ? (alt ? 0x1129c : 0x11270) : (alt ? 0x11456 : 0x1142a), 0, 0, 0, { door: open ? 'open' : 'close' }); this.log.splice(at, 0, this.log.pop()!); }
     if (open && !alt) this.sfx(1, 0x112ce, 0, 0, 0, { door: 'open', after: 'slide' });

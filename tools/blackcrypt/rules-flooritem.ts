@@ -108,7 +108,7 @@ export const singleWall = (b4: number) => [0x10, 0x20, 0x40, 0x80].includes(b4 &
 export function resetCounters(mirror: number): { counters: Uint8Array; w498: number } { return { counters: new Uint8Array(48).fill(mirror ? 4 : 0), w498: 0 }; }
 
 /** the blits of the view's floor items in the game's drain order (far first; per square: kinds 8 / 9, then dir 0 / 1, then dir 2 / 3, each in chain order) */
-export interface FloorItemDraw extends FloorBlit { depth: number; lateral: number; obj: number; dir: number; /** drawn by +0x218FA (an item lying in the alcove faced) */ alcove: boolean }
+export interface FloorItemDraw extends FloorBlit { depth: number; lateral: number; obj: number; dir: number; /** drawn by +0x218FA (an item lying in the alcove faced) */ alcove: boolean; /** the list priority (+0x2B86 / the builder) */ prio: number }
 export function floorItemsInView(T: FloorItemTables, a: A4Mem, mirror = 0): FloorItemDraw[] {
   const x0 = a.w(0x1742), y0 = a.w(0x1740), f = a.w(0x1744) & 3, [fx, fy] = DIRS[f], [rx, ry] = DIRS[(f + 1) & 3];
   let { counters, w498 } = resetCounters(mirror);
@@ -131,10 +131,10 @@ export function floorItemsInView(T: FloorItemTables, a: A4Mem, mirror = 0): Floo
       if (it.alcove) {
         if (it.dir !== 0 || depth >= 3) continue;
         const r = alcoveDraw(T, gfx, depth, lateral, w498); w498 = r.w498;
-        if (r.blit) out.push({ ...r.blit, depth, lateral, obj: it.obj, dir: 0, alcove: true });
+        if (r.blit) out.push({ ...r.blit, depth, lateral, obj: it.obj, dir: 0, alcove: true, prio: it.prio });
       } else {
         const b = cornerDraw(T, gfx, depth, lateral, it.dir, counters);
-        if (b) out.push({ ...b, depth, lateral, obj: it.obj, dir: it.dir, alcove: false });
+        if (b) out.push({ ...b, depth, lateral, obj: it.obj, dir: it.dir, alcove: false, prio: it.prio });
       }
     }
   }

@@ -55,7 +55,7 @@ export function plan(w: ReturnType<typeof playthrough>) {
     return [{ kind: 'wait' }];
   };
 }
-const UI_SOUND = new Set(['sfx', 'msfx']);   // the sound notes (rules-sound.ts) are UI, not part of the rules timeline
+const UI_SOUND = new Set(['sfx', 'msfx', 'wipe']);   // the sound notes (rules-sound.ts) and the view-wipe notes (rules-wipe.ts) are UI, not part of the rules timeline
 const compact = (s: BcSim) => s.log.filter(l => !UI_SOUND.has(l.what)).map(l => `${l.tick}:${l.what}${l.P ? '#' + l.P : ''}${l.ch !== undefined ? '/' + l.ch : ''}${l.hit !== undefined ? (l.hit ? '+' : '-') : ''}${l.dmg ? '=' + l.dmg : ''}`);
 const SEED = 'a27740bfd561';
 const GOLDEN: string[] = [

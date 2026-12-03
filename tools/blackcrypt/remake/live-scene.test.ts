@@ -148,7 +148,8 @@ describe.skipIf(!haveData || !haveAssets())('live scene on the retail files (hea
         const st2 = BcEngine.restore(w, BcEngine.save(s.st));
         for (const id of st2.sim.chain(s.x, s.y)) if (isMonId(st2, id)) st2.sim.a.setW(OBJ(id), st2.sim.a.w(OBJ(id)) & 0x7fff);
         const r2 = frame(map, st2, { ...p, facing: s.f }, `monster-map${map}-d${d}-none`).r;
-        expect(diff(r.indexed.data, r2.indexed.data)).toBeGreaterThan(100);
+        // (the game's own far sprites are small: a depth-3 Rock Eye is 16 x 17; the sprite's opaque area, not a fixed count)
+        expect(diff(r.indexed.data, r2.indexed.data)).toBeGreaterThan(Math.min(100, (mons[0].srcW! * mons[0].srcH!) / 4));
       }
       expect(sizes[0]).toBeGreaterThanOrEqual(sizes[2]);   // nearer is not smaller
     }

@@ -6,7 +6,7 @@
  * by `panel-canvas.ts` from the generated `adventure-ui` assets) is drawn from the same View and the input state words, after the walker has drawn.
  */
 import { BcEngine, TICK_MS, endingSaveState, isFresh, type BcState, type BcView } from './engine';
-import { createBcLive, drawnHotspots, type BcLive } from './live-play';
+import { createBcLive, drawnHotspots, type BcLive, type MonsterViewData, type MonsterGhost } from './live-play';
 import { BcUi, type UiOut } from './ui';
 import { AMIGA_RAW } from '../rules-input';
 import { FrontScreen, loadIntroFiles, effectiveConfig, configFile } from './front-view';
@@ -64,7 +64,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   // the picker's prompt offsets (rules-tables.json `picker`, the user's S_1 / S_2)
   // BCSPEED.EFF's groups (asset pipeline, the user's bcdfa): the glyph's rune (game-rules 27)
   const effects: EffectsJson | null = await fetch(`${ctx.assetBase}/data/bcspeed-effects.json`).then(r => (r.ok ? (r.json() as Promise<EffectsJson>) : null)).catch(() => null);
-  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null; field?: FieldTables | null; floorItem?: FloorItemTables | null; wipe?: WipeTables | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null; field?: FieldTables | null; floorItem?: FloorItemTables | null; wipe?: WipeTables | null; monsterView?: MonsterViewData | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
   const pickerText: PickerText | null = rulesTables?.picker ?? null;
   // the magic field / teleporter drawer (game-rules 29): piece table, copper band and colour cycle from the user's S_1
   const fieldT: FieldTables | null = rulesTables?.field ?? null;
@@ -103,8 +103,18 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   // dissolves into the new one over 2 blanks per step; the game is inside MoveParty meanwhile, so input is dropped (the remake's ticks run on: presentation only, hyp)
   const wipeT: WipeTables | null = rulesTables?.wipe ?? null;
   const revealOf = new Map<WipeMode, Int16Array>();
-  let wipe: { mode: WipeMode; steps: Int16Array; blanks: number; old: ImageData } | null = null, lastView: ImageData | null = null;
-  const fxBusy = () => !!(gem && !gem.done) || !!(fly && !fly.done) || !!wipe;
+  // the other callers (game-rules 34.6) queue: the death routine's two fast wipes (the first to the dying monster's grey copy, `ghost`), the action executor's op 0x1E (a wipe
+  // to black, then one to the new square), TELEPORT, a monster opening a door in sight, the door click without a slide
+  type WipeReq = { mode: WipeMode; black: boolean; ghost: MonsterGhost | null };
+  let wipe: { mode: WipeMode; steps: Int16Array; blanks: number; old: ImageData; black: boolean; ghost: boolean } | null = null, lastView: ImageData | null = null;
+  const wipeQueue: WipeReq[] = [];
+  const blackView = () => { const im = new ImageData(208, 140); for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255; return im; };   // colour 0 (+0x230A0(0)) is black
+  const startWipe = (r: WipeReq, old: ImageData) => {
+    if (!revealOf.has(r.mode)) revealOf.set(r.mode, revealSteps(r.mode));
+    wipe = { mode: r.mode, steps: revealOf.get(r.mode)!, blanks: 0, old, black: r.black, ghost: !!r.ghost };
+    if (r.ghost && live) { live.ghosts = [r.ghost]; gv?.refreshLive(); }
+  };
+  const fxBusy = () => !!(gem && !gem.done) || !!(fly && !fly.done) || !!wipe || wipeQueue.length > 0;
   // the ending (game-rules 24 / 26): once FORCEHAMMER has set A4+0x1E88 = 3 the picture is BlackCrypt's menu screen (the warning page, the save-slot menu: a slot choice goes to
   // the shell's save slots as "game <letter>", the world before the ending), then the epilogue overlay from the user's bcdfu / bcdfv (ending-view.ts)
   let ending: EndingScreen | null = null;
@@ -232,7 +242,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
       const v = g as BlackCryptView; gv = v;
       // no onCommand: clicks are routed by ui.ts (the package's own pick still runs on the canvas click and is ignored)
       // floor items where the game draws them (game-rules 33): per corner, scattered, from the user's S_1 tables; without them the package's one-anchor items stay
-      live = createBcLive({ state: () => ctx.state() as BcState, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems: rulesTables?.floorItem ?? null, mirror: () => v.mirrorToggleActive });
+      live = createBcLive({ state: () => ctx.state() as BcState, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems: rulesTables?.floorItem ?? null, monsterView: rulesTables?.monsterView ?? null, slots: () => v.slots, mirror: () => v.mirrorToggleActive });
       v.setLive(live);
       return (_view, f) => {
         // the door slide runs in real time (one script step per PAL vblank) whether or not an engine tick ran; ticks keep running meanwhile (presentation only)
@@ -311,18 +321,21 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
         // pointer / cursor item sprites) is kept as the next frame's old picture
         const inView = (ps.mode === 1 || ps.mode === 10) && pk?.kind !== 'map';
         if (wipeT && inView) {
-          if (f.ticks) for (const e of f.events as { what: string; d0?: number; flagged?: boolean }[]) if (e.what === 'wipe' && lastView) {
-            const mode = wipeMode(wipeT, e.d0 ?? 0, !!e.flagged);
-            if (!revealOf.has(mode)) revealOf.set(mode, revealSteps(mode));
-            wipe = { mode, steps: revealOf.get(mode)!, blanks: 0, old: lastView };
-          }
+          if (f.ticks && lastView) for (const e of f.events as { what: string; d0?: number; flagged?: boolean; black?: boolean; ghost?: MonsterGhost | null }[]) if (e.what === 'wipe')
+            wipeQueue.push({ mode: wipeMode(wipeT, e.d0 ?? 0, !!e.flagged), black: !!e.black, ghost: e.ghost ?? null });
+          if (!wipe && wipeQueue.length && lastView) startWipe(wipeQueue.shift()!, lastView);
           if (wipe) {
             wipe.blanks += f.dtMs / blankMs();
-            if (wipe.blanks >= wipeBlanks(wipe.mode)) wipe = null;
-            else { const cur = g2d.getImageData(0, 0, 208, 140); composeWipe(wipe.steps, stepsShown(wipe.mode, Math.floor(wipe.blanks)), wipe.old.data, cur.data, cur.data); g2d.putImageData(cur, 0, 0); }
+            const cur = wipe.black ? blackView() : g2d.getImageData(0, 0, 208, 140);
+            if (wipe.blanks >= wipeBlanks(wipe.mode)) {
+              if (wipe.ghost && live) { live.ghosts = []; gv?.refreshLive(); }
+              wipe = null;
+              g2d.putImageData(cur, 0, 0);
+              if (wipeQueue.length) startWipe(wipeQueue.shift()!, cur);
+            } else { composeWipe(wipe.steps, stepsShown(wipe.mode, Math.floor(wipe.blanks)), wipe.old.data, cur.data, cur.data); g2d.putImageData(cur, 0, 0); }
           }
           lastView = g2d.getImageData(0, 0, 208, 140);
-        } else { wipe = null; lastView = null; }
+        } else { wipe = null; wipeQueue.length = 0; if (live?.ghosts.length) live.ghosts = []; lastView = null; }
         if (cursorOps.length) painter.paint(g2d, cursorOps, { clear: false, gradient });
         const bn = texts ? banner(v as BcView, texts) : null;
         if (bn) painter.banner(g2d, bn);
