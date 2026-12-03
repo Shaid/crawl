@@ -29,6 +29,7 @@ import { monsterDeath, damageCharacter, enterParty, cancelEventsFor, triggerActi
 import { executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHooks } from './rules-action';
 import { useItem, lightEffect, type ItemCallee } from './rules-item';
 import { revealAround } from './rules-automap';
+import { stepWipe } from './rules-wipe';
 import { pickerSetup, pickerOpen, pickerClose, mapClose } from './rules-picker';
 import { weaponBoxClick, clickPreview, scrollReturn, scrollLines, scrollRead, detectRoutine, stoneToFlesh, possessionWard, SCROLL_RAY } from './rules-missile';
 import { equipEffect } from './rules-equip';
@@ -554,6 +555,10 @@ export class BcSim extends ObjectWorld {
     a.setW(0x1742, r.x); a.setW(0x1740, r.y);
     if (r.code >= 2 && r.code <= 4 || r.code === 9) a.setW(0x1744, r.facing);
     this.note('step-party', { x: r.x, y: r.y, verdict: r.code });
+    // MoveParty's tail (+0x16ED0..+0x16F78, code): verdicts 4 / 9 run the flagged view wipe +0x237CE, the others reaching +0x16F0A the plain one +0x237E0(d0 = 0) when cell bit 29
+    // differs between the old and the new square and the light counter is 0 (the darkness transition, rules-wipe.ts, harness for the wipe). Presentation only: a note for the view
+    const wipe = stepWipe(r.code, getL(a, CELL(x, y)), getL(a, CELL(r.x, r.y)), a.w(0x1754));
+    if (wipe) this.note('wipe', { ...wipe, verdict: r.code });
     // the move routine +0x16CC4 after the enter test: 2 = pit / stairs down (+0x1734A damage), 3 = teleporter / stairs (+0x16C62 when the teleporter's byte +7 names a map), 5 = glyph +0x4662,
     // 6 = trap square: TriggerActionsAt(x, y, 0x1E); 7 (a kind-2 field) does nothing here
     if (r.code === 2) { this.effect('pit', () => pitEffect(a, this.rng, this.t.statBonusT1), { x: r.x, y: r.y }); this.sample(8, 0x40, [0, 1], 0x23b54, 9 * 20); }   // the fall +0x23B28: the thud when the scroll reaches 0 (step 9)

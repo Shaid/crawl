@@ -12,6 +12,7 @@ import { extractSoundTables } from './rules-sound';
 import { extractFeedbackTables } from './rules-feedback';
 import { extractFieldTables } from './rules-field';
 import { extractFloorItemTables } from './rules-flooritem';
+import { extractWipeTables } from './rules-wipe';
 
 const S1_BASE = 0x80058; // S_1 load address; absolute pointers in S_2 = S1_BASE + S_1 offset
 
@@ -149,6 +150,8 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
     field: extractFieldTables(s1),
     // pass 26: the floor-item drawers +0x21C84 / +0x218FA (game-rules 33): corner positions, sizes, registration, scatter, alcove anchors (numbers of the user's S_1)
     floorItem: extractFloorItemTables(s1),
+    // the view wipe +0x237E0 (game-rules 33.6): the two modes' step counts, blit sizes, modulos, offset and pattern tables (numbers of the user's S_1)
+    wipe: extractWipeTables(s1),
   };
 }
 

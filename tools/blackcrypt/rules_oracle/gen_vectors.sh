@@ -58,5 +58,7 @@ if [ -f "$bcdata/bcdfa" ]; then python3 "$here/make_vectors_rune.py" "$cache/bcd
 python3 "$here/make_vectors_field.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_field.json.gz"
 # the floor-item drawers, the alcove item, the corner enqueue and the dark-square view clear (game-rules 33)
 python3 "$here/make_vectors_flooritem.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_flooritem.json.gz"
+# the view wipe +0x237E0 / +0x237CE: the darkness transition and the teleporter dissolve (game-rules 33.6; token Q)
+python3 "$here/make_vectors_wipe.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_wipe.json.gz"
 # bcdfp's character creation screen (game-rules 32): needs the user's bcdfp / bcdfo
 if [ -f "$bcdata/bcdfp" ] && [ -f "$bcdata/bcdfo" ]; then "$here/build_chargen.sh"; python3 "$here/make_vectors_chargen.py" "$bcdata/bcdfp" "$bcdata/bcdfo" "$here/vectors_chargen.json.gz"; fi

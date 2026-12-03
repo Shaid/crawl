@@ -30,6 +30,7 @@ import { FxPlayer, gemFrames, flightFrames, flightOps, flightItem, runeOps, type
 import { renderBusy } from '../rules-rune';
 import { fieldsInView, fieldFrame, type FieldTables } from '../rules-field';
 import { viewCleared, type FloorItemTables } from '../rules-flooritem';
+import { wipeMode, revealSteps, stepsShown, wipeBlanks, composeWipe, type WipeTables, type WipeMode } from '../rules-wipe';
 import { GameMenuScreen, loadMenuFiles, type MenuFiles, type GameMenuHooks } from './game-menu-view';
 import { setLoadIntro, takeLoadIntro, type GameMenuTables, type LoadIntro } from './game-menu';
 
@@ -63,7 +64,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   // the picker's prompt offsets (rules-tables.json `picker`, the user's S_1 / S_2)
   // BCSPEED.EFF's groups (asset pipeline, the user's bcdfa): the glyph's rune (game-rules 27)
   const effects: EffectsJson | null = await fetch(`${ctx.assetBase}/data/bcspeed-effects.json`).then(r => (r.ok ? (r.json() as Promise<EffectsJson>) : null)).catch(() => null);
-  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null; field?: FieldTables | null; floorItem?: FloorItemTables | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null; field?: FieldTables | null; floorItem?: FloorItemTables | null; wipe?: WipeTables | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
   const pickerText: PickerText | null = rulesTables?.picker ?? null;
   // the magic field / teleporter drawer (game-rules 29): piece table, copper band and colour cycle from the user's S_1
   const fieldT: FieldTables | null = rulesTables?.field ?? null;
@@ -98,7 +99,12 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   let gem: FxPlayer | null = null, fly: FxPlayer | null = null, optionsSeen: number | null = null;
   let fxSlow = 1;   // `?debug=1`: __bcShell.slowFx(n) stretches the feedback frames n times (screenshots)
   const blankMs = () => (audio?.region === 'NTSC' ? 1000 / 60 : 20) * fxSlow;
-  const fxBusy = () => !!(gem && !gem.done) || !!(fly && !fly.done);
+  // the view wipe (game-rules 33.6, rules-wipe.ts): MoveParty's darkness transition (+0x237E0, d0 = 0) and the teleporter dissolve (+0x237CE): the picture shown before the step
+  // dissolves into the new one over 2 blanks per step; the game is inside MoveParty meanwhile, so input is dropped (the remake's ticks run on: presentation only, hyp)
+  const wipeT: WipeTables | null = rulesTables?.wipe ?? null;
+  const revealOf = new Map<WipeMode, Int16Array>();
+  let wipe: { mode: WipeMode; steps: Int16Array; blanks: number; old: ImageData } | null = null, lastView: ImageData | null = null;
+  const fxBusy = () => !!(gem && !gem.done) || !!(fly && !fly.done) || !!wipe;
   // the ending (game-rules 24 / 26): once FORCEHAMMER has set A4+0x1E88 = 3 the picture is BlackCrypt's menu screen (the warning page, the save-slot menu: a slot choice goes to
   // the shell's save slots as "game <letter>", the world before the ending), then the epilogue overlay from the user's bcdfu / bcdfv (ending-view.ts)
   let ending: EndingScreen | null = null;
@@ -298,8 +304,26 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
         if (ctx.canvas.style.cursor !== cur) ctx.canvas.style.cursor = cur;
         let at = pt;
         if (cg && pt && !config[7]) { const due = now - 3 * blankMs() / fxSlow; for (const h of ptHist) if (h.t <= due) at = h; if (ptHist.length && ptHist[0].t > due) at = ptHist[0]; }
-        if (cg && at && painter.layout.ui) ops.push({ k: 'sprite', atlas: 'items', frame: iconFrame(painter.layout.ui, cg), x: at.x - 12, y: at.y - 12 });
-        painter.paint(g2d, ops, { clear: true, gradient: (ui.st.mode === 1 || ui.st.mode === 10) && (v as BcView).picker?.kind !== 'map' });
+        const cursorOps: DrawOp[] = cg && at && painter.layout.ui ? [{ k: 'sprite', atlas: 'items', frame: iconFrame(painter.layout.ui, cg), x: at.x - 12, y: at.y - 12 }] : [];
+        const gradient = (ui.st.mode === 1 || ui.st.mode === 10) && (v as BcView).picker?.kind !== 'map';
+        painter.paint(g2d, ops, { clear: true, gradient });
+        // the view wipe: the step's note starts it on the adventure screen with the picture shown last frame as the old one; the composed view (the bitplanes, not the
+        // pointer / cursor item sprites) is kept as the next frame's old picture
+        const inView = (ps.mode === 1 || ps.mode === 10) && pk?.kind !== 'map';
+        if (wipeT && inView) {
+          if (f.ticks) for (const e of f.events as { what: string; d0?: number; flagged?: boolean }[]) if (e.what === 'wipe' && lastView) {
+            const mode = wipeMode(wipeT, e.d0 ?? 0, !!e.flagged);
+            if (!revealOf.has(mode)) revealOf.set(mode, revealSteps(mode));
+            wipe = { mode, steps: revealOf.get(mode)!, blanks: 0, old: lastView };
+          }
+          if (wipe) {
+            wipe.blanks += f.dtMs / blankMs();
+            if (wipe.blanks >= wipeBlanks(wipe.mode)) wipe = null;
+            else { const cur = g2d.getImageData(0, 0, 208, 140); composeWipe(wipe.steps, stepsShown(wipe.mode, Math.floor(wipe.blanks)), wipe.old.data, cur.data, cur.data); g2d.putImageData(cur, 0, 0); }
+          }
+          lastView = g2d.getImageData(0, 0, 208, 140);
+        } else { wipe = null; lastView = null; }
+        if (cursorOps.length) painter.paint(g2d, cursorOps, { clear: false, gradient });
         const bn = texts ? banner(v as BcView, texts) : null;
         if (bn) painter.banner(g2d, bn);
       }
