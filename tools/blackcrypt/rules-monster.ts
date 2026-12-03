@@ -71,7 +71,7 @@ export interface VmEvent { type: number; due: number; a1: number; a2: number }
 export interface VmResult { ops: Set<number>; m: VmMonster; calls: { off: number; w0?: number; w5?: number }[]; event: VmEvent | null; clearedActive: boolean }
 
 /** Hook offsets (S_1) the VM reaches; the oracle logs these. */
-export const VM_CALLS = { move: 0xa664, attack: 0x9d28, spell: 0x940c, special: 0x9626, step: 0x8d7e, flee: 0x866c, steal: 0xa906, message: 0x1f3a8, sched: 0x5ea } as const;
+export const VM_CALLS = { move: 0xa664, attack: 0x9d28, spell: 0x940c, special: 0x9626, step: 0x8d7e, flee: 0x866c, steal: 0xa906, message: 0x1f3a8, sched: 0x5ea, teleport: 0xada2 } as const;
 
 const s8 = (v: number) => v & 0xff;
 const bool = (v: boolean) => (v ? 1 : 0);
@@ -86,7 +86,7 @@ export function aiCompare(value: number, thr: number, w: number): boolean {
 }
 
 /** Run the behaviour VM for one monster activation (S_1 +0xAAFC). `scripts` is not mutated. */
-export type VmCall = { off: number; w0?: number; w5?: number };
+export type VmCall = { off: number; w0?: number; w5?: number; /** op 0x0A's target square */ x?: number; y?: number };
 /** Optional live callback (used by combat-sim): performs the action and returns its result code (0 none, 1 interrupted, 2 removed/blocked) and, for a pursuit step, the monster's new position. */
 /** the callback also receives the VM's live monster state (so a live world can mirror it into its records first) and may return fields the routine changed (the VM reads S.b0E / S.vars directly in the original) */
 export type VmOnCall = (c: VmCall, m: VmMonster) => number | { res: number; x?: number; y?: number; s0e?: number; vars?: number[]; hp?: number; b7?: number };
@@ -121,11 +121,22 @@ export function runBehaviour(m0: VmMonster, w: VmWorld, sc: AiScripts, rng: BcRn
         res = act({ off: w1 === 1 ? VM_CALLS.move : VM_CALLS.attack, w0: id, w5: op }); pc++; break;
       case 5: d5 = w1; pc++; break;
       case 6: d5 = m.b5 & 0x7f; pc++; break;
-      case 9:
-        calls.push({ off: VM_CALLS.step, w0: id });
-        if (w.a1e8e === 0) { d5 = m.b5 & 0x7f; } else throw new Error('op 9 with free directions not modelled');
+      case 9: {
+        // +0xAC38: the scan +0x8D7E around the party's square; with a live callback (game-rules 35.5) it runs the scan and the move beside the party (rules-monsterfx.ts
+        // vmBeside) and answers res 1 when the monster moved (pc + 1, S.b0E = 1, the script runs on) or 0 (nothing open: the delay b5 & 0x7F, pc stays)
+        const c: VmCall = { off: VM_CALLS.step, w0: id };
+        calls.push(c);
+        if (onCall) {
+          const r = onCall(c, m);
+          const moved = typeof r === 'number' ? r === 1 : r.res === 1;
+          if (typeof r !== 'number') { if (r.x !== undefined) x = r.x; if (r.y !== undefined) y = r.y; if (r.s0e !== undefined) m.s0e = r.s0e; }
+          if (moved) pc++; else d5 = m.b5 & 0x7f;
+        } else if (w.a1e8e === 0) { d5 = m.b5 & 0x7f; } else throw new Error('op 9 with free directions not modelled');
         break;
+      }
       case 0x0a: {
+        // +0xADA2: with a live callback the records move (rules-monsterfx.ts vmTeleport: unlink, link, the redraws and fast wipes); without, only the act event's square
+        if (onCall) { const c: VmCall = { off: VM_CALLS.teleport, w0: id, x: a, y: w1 }; calls.push(c); onCall(c, m); }
         x = a; y = w1;
         m.s0e = s8(Math.abs(w.px - y) + Math.abs(w.py - y)); // sic: the code subtracts y from both coordinates
         pc++; break;

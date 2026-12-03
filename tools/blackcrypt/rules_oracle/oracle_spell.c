@@ -38,9 +38,10 @@ unsigned int m68k_read_disassembler_32(unsigned int a){ return m68k_read_memory_
 void m68k_write_memory_8(unsigned int a, unsigned int v){ if(a<MEM_SIZE) mem[a]=v; }
 /* `Q base` (script mode): a custom-chip block placed in RAM at base (A5+0x50C pointed at it); every 16-bit write to its BLTSIZE (+0x58) records the blitter registers
    +0x40..+0x75 as they stand with the new BLTSIZE (the blit the hardware would start), so the register programming of a blitter routine can be compared */
-static uint32_t qbase=0; static int nq=0; static uint16_t qreg[256][27];
+#define QMAX 40000   /* raised from 256 for the DISMISS shrink (game-rules 35: thousands of one-row blits per run) */
+static uint32_t qbase=0; static int nq=0; static uint16_t qreg[QMAX][27];
 void m68k_write_memory_16(unsigned int a, unsigned int v){ if(a+1<MEM_SIZE){mem[a]=v>>8;mem[a+1]=v;}
-  if(qbase && a==qbase+0x58 && nq<256){ for(int i=0;i<27;i++) qreg[nq][i]=(uint16_t)((mem[qbase+0x40+2*i]<<8)|mem[qbase+0x41+2*i]); nq++; } }
+  if(qbase && a==qbase+0x58 && nq<QMAX){ for(int i=0;i<27;i++) qreg[nq][i]=(uint16_t)((mem[qbase+0x40+2*i]<<8)|mem[qbase+0x41+2*i]); nq++; } }
 void m68k_write_memory_32(unsigned int a, unsigned int v){ if(a+3<MEM_SIZE){mem[a]=v>>24;mem[a+1]=v>>16;mem[a+2]=v>>8;mem[a+3]=v;} }
 void m68k_write_memory_32_pd(unsigned int a, unsigned int v){ m68k_write_memory_32(a,v); }
 unsigned int m68k_int_ack_callback(int l){ (void)l; return M68K_INT_ACK_AUTOVECTOR; }

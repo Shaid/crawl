@@ -14,6 +14,7 @@ import { extractFieldTables } from './rules-field';
 import { extractFloorItemTables } from './rules-flooritem';
 import { extractWipeTables } from './rules-wipe';
 import { extractMonsterViewTables, parseMonsterLevel, type MonsterLevel } from './rules-monsterview';
+import { extractMonsterFxTables } from './rules-monsterfx';
 
 const S1_BASE = 0x80058; // S_1 load address; absolute pointers in S_2 = S1_BASE + S_1 offset
 
@@ -156,6 +157,8 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
     // pass 27: monsters in the view (game-rules 34): the S_1 position / scatter / grey tables and, per level 1-13, the first 1402 bytes of bcdfb..bcdfn as the level load
     // reads them (the two family gfx words, the 42 blit descriptors, attack positions, registration; numbers of the user's files)
     monsterView: { tables: extractMonsterViewTables(s1), levels: levelFiles.map(f => (f ? parseMonsterLevel(f) : null)) as (MonsterLevel | null)[] },
+    // pass 28: the monster effects (game-rules 35): DISMISS's shrink regions, Estoroth's stage-4 fill / effect and his roar key (numbers of the user's S_1)
+    monsterFx: extractMonsterFxTables(s1),
   };
 }
 

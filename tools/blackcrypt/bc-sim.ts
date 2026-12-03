@@ -19,7 +19,8 @@ import {
   PICKER_SPELLS,
 } from './rules-spell';
 import { awardXp, hpAtLeastMorale, monsterSpecial, runBehaviour, vitalsTick, VM_CALLS, type AiScripts, type VmMonster, type VmCall } from './rules-monster';
-import { MoveWorld, activationScan as _unusedMoveScan, pursue, approach, wander, monsterAct as moveAct, pathfind, addToSquare, type ActEnv, type MoveCall } from './rules-move';
+import { MoveWorld, activationScan as _unusedMoveScan, pursue, approach, wander, monsterAct as moveAct, pathfind, adjacent, addToSquare, type ActEnv, type MoveCall } from './rules-move';
+import { vmBeside, vmTeleport, bossFrameTick, bossRoar, type MonsterFxTables, type RelocHooks } from './rules-monsterfx';
 import {
   OBJ, CELL, QN, freeObj, unlinkObj, insertObj, adjustWeight, scheduleEvent, activationScan, hitReadyDelay, pickTargetsMem, castSpell9,
   openDoor, stepCost, adjustVitals, lookupType, cancelEvent, forceHammer, dispel, raiseDead, removeTrap, teleport,
@@ -142,6 +143,8 @@ export interface BcConfig {
   plaqueText?: { count: number; off: number }[];
   /** the sound tables (rules-sound.ts extractSoundTables, rules-tables.json `sound`): with them every `sfx` / `msfx` note carries the channel requests the game would make */
   sound?: SoundTables;
+  /** the monster-effect constants (rules-monsterfx.ts extractMonsterFxTables, rules-tables.json `monsterFx`): Estoroth's roar key; without them the roar is not noted */
+  monsterFx?: MonsterFxTables | null;
 }
 /** a line the game printed in its message area (`+0x1F3A8`): S_1 offset of the text, colour 1 / 2, optional character whose name comes first */
 export interface BcMessage { tick: number; off: number; colour: number; ch?: number }
@@ -289,10 +292,16 @@ export class BcSim extends ObjectWorld {
 
   private dispatchUnknown(ev: DueEvent) {
     if (ev.type === 1) { const P = ev.wd; if (this.monsterXY(P)) this.runMonster(P); }
-    // +0xB486: the attack pose's steps (rules-monsterview.ts attackEvent, harness); the boss's party roll on its step 0 is not ported (game-rules 34.3)
+    // +0xB486: the attack pose's steps (rules-monsterview.ts attackEvent, harness); Estoroth's step 0 then roars (+0xB578: rules-monsterfx.ts bossRoar, harness; game-rules 35.3)
     if (ev.type === ATTACK_EVENT && this.monsterXY(ev.wd)) {
+      const S = this.a.w(OBJ(ev.wd) + 0x10), set = this.a.b(OBJ(S) + 0xa) !== 0;
       const r = attackEvent(this.a, ev.wd, ev.a3);
       if (r.next !== null) scheduleEvent(this.a, ATTACK_EVENT, (this.tick + 2) >>> 0, ev.a1, ev.a2, r.next, 0, ev.wd);
+      if (set && ev.a3 === 0 && this.a.w(OBJ(ev.wd)) === 0x80c5 && this.cfg.monsterFx) {
+        const calls = bossRoar(this.cfg.monsterFx, this.soundState(), ev.a1, ev.a2, i => this.cfg.sound?.distance[i] ?? 0);
+        if (calls.length) this.note('msfx', { P: ev.wd, x: ev.a1, y: ev.a2, kind: 0, site: 0xb5b6, roar: true,
+          req: this.soundRules ? calls.map(([key, vol, ch]) => this.soundRules!.monsterRequest(key, vol, ch, 0)).filter(q => q !== null) : null });
+      }
     }
   }
 
@@ -322,6 +331,12 @@ export class BcSim extends ObjectWorld {
     if (r.dead) {
       this.sfx(0, 0x7fb8); this.log.splice(mark, 0, this.log.pop()!);
       if (!dismiss) this.log.splice(mark + 1, 0, { tick: this.tick, what: 'wipe', d0: 1, flagged: false, cause: 'dying', ghost }, { tick: this.tick, what: 'wipe', d0: 1, flagged: false, cause: 'death' });
+      // DISMISS (the fourth argument 1): the monster is unlinked, the view redrawn and the shrinking draw +0x227DA(gfx, distance, corner, 2) plays (rules-monsterfx.ts shrinkPlan,
+      // harness; game-rules 35.1); the caller's d0 is the object offset (the gfx 0xB9 fallback's fast wipe)
+      else if (ghost) {
+        const f = this.a.w(0x1744), dist = (Math.abs(ghost.x - this.a.w(0x1742)) + Math.abs(ghost.y - this.a.w(0x1740))) & 0xffff;
+        this.log.splice(mark + 1, 0, { tick: this.tick, what: 'shrink', P, x: ghost.x, y: ghost.y, gfx: ghost.gfx, depth: dist, corner: ghost.b0b === 4 ? 4 : (ghost.b0b + 4 - f) & 3, facing: 2, d0: (P * 20) >>> 0 });
+      }
       this.note('monster-dead', { P, x: xy[0], y: xy[1], xp: [0, 1, 2, 3].map(k => getL(this.a, CH(k) + 0xa0) - before[k]) });
     }
   }
@@ -548,6 +563,17 @@ export class BcSim extends ObjectWorld {
       else if (c.off === VM_CALLS.move) res = pursue(w, P, pos, c.w5 ?? 4, env, this.rng);
       else if (c.off === VM_CALLS.spell) res = approach(w, P, pos, c.w5 ?? 0xb, env, this.rng);
       else if (c.off === VM_CALLS.special) res = wander(w, P, pos, this.rng, ((c.w5 ?? 0) >> 8) & 0xff);
+      else if (c.off === VM_CALLS.step || c.off === VM_CALLS.teleport) {
+        // the VM's relocations (rules-monsterfx.ts, harness; game-rules 35.4-35.5): op 9 appears beside the party (the scan +0x8D7E around the party's square with S.b0B = 4 for
+        // the call, rules-move.ts adjacent), op 0x0A moves to its square; each runs the tick-end flush and a fast wipe when a square it touches is in sight
+        const hooks: RelocHooks = { redraw: () => {}, reveal: () => revealAround(a), wipe: d0 => this.note('wipe', { d0, flagged: false, cause: 'vm', P }) };
+        if (c.off === VM_CALLS.step) {
+          const px = a.w(0x1742), py = a.w(0x1740), b0b = a.b(s + 0xb);
+          a.setB(s + 0xb, 4); const list = adjacent(w, P, px, py, px, py).list; a.setB(s + 0xb, b0b);
+          const to = vmBeside(a, P, [pos.x, pos.y], list, this.rng, hooks);
+          if (to) { pos.x = to[0]; pos.y = to[1]; res = 1; }
+        } else { vmTeleport(a, P, [pos.x, pos.y], [c.x ?? pos.x, c.y ?? pos.y], hooks); pos.x = c.x ?? pos.x; pos.y = c.y ?? pos.y; }
+      }
       this.applyCalls(P, w.log.splice(0), pos);
       return { res, x: pos.x, y: pos.y, s0e: a.b(s + 0xe), vars: [0, 1, 2, 3, 4].map(i => a.b(s + 0xf + i)), hp: a.sw(o + 8), b7: a.b(o + 7) };
     };
@@ -1006,6 +1032,7 @@ export class BcSim extends ObjectWorld {
     // the main loop tests A4+0x1E88 at its top (+0xD6E0): after FORCEHAMMER, or once Esc / region 0x5B asked for the game menu, nothing else of the world runs (hyp: the rest of this tick is skipped)
     if (this.won || a.w(0x1e88) === 1) return;
     const t = (this.tick + 1) >>> 0; a.setW(0x1750, t >>> 16); a.setW(0x1752, t & 0xffff);
+    for (const o of [0x174d, 0x174c, 0x1749, 0x1748]) a.setB(o, 0);   // +0x8D4..+0x8E0: the tick clears the four redraw flags after the counter (code; the VM's relocations test A4+0x1748)
     const resting = a.w(0x1746) !== 0;
     const hazard = (getL(a, CELL(a.w(0x1742), a.w(0x1740))) & 0x80000000) !== 0;
     const v = vitalsTick({
@@ -1020,6 +1047,7 @@ export class BcSim extends ObjectWorld {
       else if (call.kind === 'scan') activationScan(a, this.rng, t);
     }
     if (this.book) rechargeTick(this.book, { resting, showActive: false, openPage: 0xff, mem: this.rechargeMem() });
+    bossFrameTick(a);   // +0x129E: Estoroth's vortex group A4+0x1A20 turns every tick at stage 4 (rules-monsterfx.ts, harness)
     popDue(a, { slot: (_ev, idx) => { if (!this.gameOver) this.runAction(idx); }, unknown: ev => { if (!this.gameOver) this.dispatchUnknown(ev); }, applied: ev => { if (ev.type >= 0x1e && ev.type <= 0x25 && ev.type !== 0x22) this.note('expire', { type: ev.type, ch: ev.a1 }); if (ev.type === 0x0a) this.sfx(4, 0x1342); if (ev.type === 0x22) this.sfx(0xa, 0x1d90, 1, ev.a1, ev.a2); } });
     // the reader's loop tests A4+0x1E9E after every event (+0x10F10): a character death in screen mode 1 / 10 (rules-death.ts) or the hand-items drop (rules-action.ts) sets it, and the menu shuts as if left (pick 4)
     // the character picker's loop is the inner one (a scroll line's routine runs after the reader's loop has ended): +0x10B7E takes A4+0x1E9E first, as pick 4

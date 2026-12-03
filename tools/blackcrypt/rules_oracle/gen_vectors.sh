@@ -62,3 +62,5 @@ python3 "$here/make_vectors_flooritem.py" "$cache/bcdft_decompressed.bin" "$cach
 python3 "$here/make_vectors_wipe.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_wipe.json.gz"
 # bcdfp's character creation screen (game-rules 32): needs the user's bcdfp / bcdfo
 if [ -f "$bcdata/bcdfp" ] && [ -f "$bcdata/bcdfo" ]; then "$here/build_chargen.sh"; python3 "$here/make_vectors_chargen.py" "$bcdata/bcdfp" "$bcdata/bcdfo" "$here/vectors_chargen.json.gz"; fi
+# the monster effects (game-rules 35): DISMISS's shrink, Estoroth's stage-4 backdrop / vortex tick / roar, the VM's relocations (token Q, synthetic tables)
+python3 "$here/make_vectors_monsterfx.py" "$cache/bcdft_decompressed.bin" "$cache/bcdft_s2_data.bin" "$here/vectors_monsterfx.json.gz"

@@ -31,6 +31,8 @@ import { renderBusy } from '../rules-rune';
 import { fieldsInView, fieldFrame, type FieldTables } from '../rules-field';
 import { viewCleared, type FloorItemTables } from '../rules-flooritem';
 import { wipeMode, revealSteps, stepsShown, wipeBlanks, composeWipe, type WipeTables, type WipeMode } from '../rules-wipe';
+import { shrinkPlan, shrinkShown, shrinkBlanks, type ShrinkPlan, type MonsterFxTables } from '../rules-monsterfx';
+import { drawShrinkStep, drawBossBackdrop } from './monsterfx-view';
 import { GameMenuScreen, loadMenuFiles, type MenuFiles, type GameMenuHooks } from './game-menu-view';
 import { setLoadIntro, takeLoadIntro, type GameMenuTables, type LoadIntro } from './game-menu';
 
@@ -64,7 +66,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   // the picker's prompt offsets (rules-tables.json `picker`, the user's S_1 / S_2)
   // BCSPEED.EFF's groups (asset pipeline, the user's bcdfa): the glyph's rune (game-rules 27)
   const effects: EffectsJson | null = await fetch(`${ctx.assetBase}/data/bcspeed-effects.json`).then(r => (r.ok ? (r.json() as Promise<EffectsJson>) : null)).catch(() => null);
-  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null; field?: FieldTables | null; floorItem?: FloorItemTables | null; wipe?: WipeTables | null; monsterView?: MonsterViewData | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null; field?: FieldTables | null; floorItem?: FloorItemTables | null; wipe?: WipeTables | null; monsterView?: MonsterViewData | null; monsterFx?: MonsterFxTables | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
   const pickerText: PickerText | null = rulesTables?.picker ?? null;
   // the magic field / teleporter drawer (game-rules 29): piece table, copper band and colour cycle from the user's S_1
   const fieldT: FieldTables | null = rulesTables?.field ?? null;
@@ -105,13 +107,15 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   const revealOf = new Map<WipeMode, Int16Array>();
   // the other callers (game-rules 34.6) queue: the death routine's two fast wipes (the first to the dying monster's grey copy, `ghost`), the action executor's op 0x1E (a wipe
   // to black, then one to the new square), TELEPORT, a monster opening a door in sight, the door click without a slide
-  type WipeReq = { mode: WipeMode; black: boolean; ghost: MonsterGhost | null };
-  let wipe: { mode: WipeMode; steps: Int16Array; blanks: number; old: ImageData; black: boolean; ghost: boolean } | null = null, lastView: ImageData | null = null;
+  // DISMISS's shrink (game-rules 35.1, rules-monsterfx.ts / monsterfx-view.ts) goes through the same queue: one step per blank over the view without the monster
+  type WipeReq = { mode: WipeMode; black: boolean; ghost: MonsterGhost | null; shrink?: { plan: ShrinkPlan; map: number } };
+  let wipe: { mode: WipeMode; steps: Int16Array; blanks: number; old: ImageData; black: boolean; ghost: boolean; shrink?: { plan: ShrinkPlan; map: number } } | null = null, lastView: ImageData | null = null;
+  const fxT: MonsterFxTables | null = rulesTables?.monsterFx ?? null;
   const wipeQueue: WipeReq[] = [];
   const blackView = () => { const im = new ImageData(208, 140); for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255; return im; };   // colour 0 (+0x230A0(0)) is black
   const startWipe = (r: WipeReq, old: ImageData) => {
     if (!revealOf.has(r.mode)) revealOf.set(r.mode, revealSteps(r.mode));
-    wipe = { mode: r.mode, steps: revealOf.get(r.mode)!, blanks: 0, old, black: r.black, ghost: !!r.ghost };
+    wipe = { mode: r.mode, steps: revealOf.get(r.mode)!, blanks: 0, old, black: r.black, ghost: !!r.ghost, shrink: r.shrink };
     if (r.ghost && live) { live.ghosts = [r.ghost]; gv?.refreshLive(); }
   };
   const fxBusy = () => !!(gem && !gem.done) || !!(fly && !fly.done) || !!wipe || wipeQueue.length > 0;
@@ -320,14 +324,31 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
         // the view wipe: the step's note starts it on the adventure screen with the picture shown last frame as the old one; the composed view (the bitplanes, not the
         // pointer / cursor item sprites) is kept as the next frame's old picture
         const inView = (ps.mode === 1 || ps.mode === 10) && pk?.kind !== 'map';
+        // Estoroth at stage 4 in front (game-rules 35.2): the fill, the vortex group A4+0x1A20, his sprite on top
+        const mvd = rulesTables?.monsterView, st = ctx.state() as BcState, lvl = mvd?.levels[st.map - 1];
+        if (inView && fxT && gv && mvd?.tables && lvl && !viewCleared(st.sim.a) && st.sim.a.w(0x1a1e) === 4) {
+          const img = g2d.getImageData(0, 0, 208, 140), c0 = painter.rgb(0, 0, false);
+          if (drawBossBackdrop(img, gv.banks, mvd.tables, lvl, fxT, st.sim.a, st.map, effects, [c0[0], c0[1], c0[2]])) g2d.putImageData(img, 0, 0);
+        }
         if (wipeT && inView) {
-          if (f.ticks && lastView) for (const e of f.events as { what: string; d0?: number; flagged?: boolean; black?: boolean; ghost?: MonsterGhost | null }[]) if (e.what === 'wipe')
-            wipeQueue.push({ mode: wipeMode(wipeT, e.d0 ?? 0, !!e.flagged), black: !!e.black, ghost: e.ghost ?? null });
+          if (f.ticks && lastView) for (const e of f.events as { what: string; d0?: number; flagged?: boolean; black?: boolean; ghost?: MonsterGhost | null; gfx?: number; depth?: number; corner?: number; facing?: number }[]) {
+            if (e.what === 'wipe') wipeQueue.push({ mode: wipeMode(wipeT, e.d0 ?? 0, !!e.flagged), black: !!e.black, ghost: e.ghost ?? null });
+            if (e.what === 'shrink' && mvd?.tables && lvl) {
+              const plan = shrinkPlan(mvd.tables, lvl, e.gfx ?? 0, e.depth ?? 0, e.corner ?? 4, e.facing ?? 2, e.d0 ?? 0);
+              if (plan.kind === 'wipe') wipeQueue.push({ mode: wipeMode(wipeT, plan.d0, false), black: false, ghost: null });
+              else if (plan.kind === 'shrink') wipeQueue.push({ mode: wipeT.fast, black: false, ghost: null, shrink: { plan, map: st.map } });
+            }
+          }
           if (!wipe && wipeQueue.length && lastView) startWipe(wipeQueue.shift()!, lastView);
           if (wipe) {
             wipe.blanks += f.dtMs / blankMs();
             const cur = wipe.black ? blackView() : g2d.getImageData(0, 0, 208, 140);
-            if (wipe.blanks >= wipeBlanks(wipe.mode)) {
+            const sh = wipe.shrink, lv = sh ? mvd?.levels[sh.map - 1] : null;
+            if (sh && lv && gv && wipe.blanks < shrinkBlanks(sh.plan)) {
+              // the shrink: the old picture until the first swap, then step k over the view without the monster
+              const k = shrinkShown(sh.plan, wipe.blanks);
+              if (k < 0) g2d.putImageData(wipe.old, 0, 0); else { drawShrinkStep(cur, gv.banks, lv, sh.map, sh.plan, k); g2d.putImageData(cur, 0, 0); }
+            } else if (sh || wipe.blanks >= wipeBlanks(wipe.mode)) {
               if (wipe.ghost && live) { live.ghosts = []; gv?.refreshLive(); }
               wipe = null;
               g2d.putImageData(cur, 0, 0);

@@ -173,8 +173,8 @@ Cells are 6 bytes: `op:1, a:1, w1:2, w2:2` at S_2 +0xE92..+0x1149 (116 cells; th
 |---|---|---|
 | 02 / 03 / 04 | ACT_MELEE / ACT_RANGED / ACT_ANY | `w1 == 1`: pursue one step (`+0xA664`); otherwise act in place (`+0x9D28`, op = permitted modes: 2 melee, 3 ranged, 4 either). result = return value; pc++ |
 | 05 / 06 / 2B | WAIT / WAIT_SPEED / WAIT_DOUBLE | delay = `w1` / `b5 & 0x7F` / `2*(b5 & 0x7F)` ticks |
-| 09 | STEP_RANDOM | one step to a random free neighbour (`+0x8D7E` list); with no free square the delay is `b5 & 0x7F` and **pc stays** |
-| 0A | TELEPORT | move to square (x = `a`, y = `w1`); `S.b0E := |partyX - y| + |partyY - y|` (the code subtracts y from both axes) |
+| 09 | APPEAR_BESIDE | **corrected (§35.5, harness)**: not a random step of the monster. The scan `+0x8D7E` runs around the **party's** square (S.b0B = 4 for the call); the monster is moved to a random open neighbour of the party, turned to face it, with the tick-end flush and a fast wipe when in sight; with no open square the delay is `b5 & 0x7F` and **pc stays** |
+| 0A | TELEPORT | move to square (x = `a`, y = `w1`); `S.b0E := |partyX - y| + |partyY - y|` (the code subtracts y from both axes); the records move with a fast wipe for each square in sight (§35.4, harness) |
 | 0B | ACT_SPELL | `+0x940C` ranged spell cast (result code) |
 | 0D | HEAL | if charges (`P.b7`) and `P.wC & 3` and `S.maxHp - 5 > P.hp`: `n = (wC & 2) ? 20 : 10`, `hp += rand16(n) + n/2` (cap max), `b7--`; pc++ either way |
 | 0E | GOTO | pc = w2 |
@@ -196,7 +196,7 @@ Cells are 6 bytes: `op:1, a:1, w1:2, w2:2` at S_2 +0xE92..+0x1149 (116 cells; th
 |---|---|---|
 | 0, 4, 7, 8 | 1: ACT_ANY(pursue) 2: WAIT_SPEED 3: GOTO 1 | relentless chaser; attacks when adjacent |
 | 1 | 1: VAR0=0 2: ACT_MELEE(in place) 3: WAIT_SPEED 4: GOTO 2 | stationary guard, swings at the adjacent square |
-| 2 | 1: STEP_RANDOM 2: WAIT 3: ACT_ANY(pursue) 4: WAIT 5: GOTO 1 | wanderer that pursues |
+| 2 | 1: APPEAR_BESIDE 2: WAIT 3: ACT_ANY(pursue) 4: WAIT 5: GOTO 1 | ambusher: appears beside the party, then attacks (§35.5; earlier read as a wanderer) |
 | 3 (thief) | wander until adjacent; STEAL; chase 5 times; TELEPORT to (60, 7); come back when the party is far; ... | steals a hand item then teleports to a hideout |
 | 5 (possessor) | chase / random-step loops on distance; on var1 > 0xFE or var0 > 0 transforms 0x80B7 -> 0x80B8 (200 / 150 HP); ACT_SPECIAL | the possession boss behaviour (§8.6) |
 | 6 (caster) | 1: pursue 2: wait 3: IF_HP_OK -> 1; 4: ACT_SPELL 5: wait 6: IF_NOT_ADJACENT -> 4; 7: HEAL 8: wait 9: GOTO 1 | pursues while healthy; below its morale threshold casts and heals |
@@ -1591,13 +1591,13 @@ Method: `oracle_spell`'s `script` mode as §33, with the verbose hook log. Famil
 
 ### 34.3 The attack pose (**harness** for the drawer and event 5, **code** for the sites)
 * `+0x221C0(gfx, corner, S.b0A - 1)` on (1, 0) only: f as above; corner < 2 (the square's far corners) -> `+0x220F0(gfx, 1, 0, corner, 2)` (the plain sprite turned to the party); else descriptor **36 + 2f** (+1 when S.b0A >= 2) at the attack position table [f][corner - 2][frame] (`+0x226DC`), no registration, no scatter, no mirror, blit `+0x24C6E`. S.b0A is not cleared on this path.
-* S.b0A is set to 1 by the monster's melee (`+0xA586`, then event 5 at tick + 2: `+0xA5BA`), by its spell bolt (`+0xA32E`, no event) and at `+0x993E` (with event 5). Event 5 `+0xB486(obj, x, y, step)`: S.b0A = 0 unless gfx 0x80B3 (step 0: +1, event step 1; step 1: -1, event step 2; then 0: **1 -> 2 -> 1 -> 0, two ticks each**) or 0x80C5 (step 0: +1 and event step 1, then 0); then `+0x8388` (the redraw flag when the square is in sight). The boss's step 0 also runs a party roll (`+0x2FE`, `+0x26E44` twice) that is **not ported** (open).
+* S.b0A is set to 1 by the monster's melee (`+0xA586`, then event 5 at tick + 2: `+0xA5BA`), by its spell bolt (`+0xA32E`, no event) and at `+0x993E` (with event 5). Event 5 `+0xB486(obj, x, y, step)`: S.b0A = 0 unless gfx 0x80B3 (step 0: +1, event step 1; step 1: -1, event step 2; then 0: **1 -> 2 -> 1 -> 0, two ticks each**) or 0x80C5 (step 0: +1 and event step 1, then 0); then `+0x8388` (the redraw flag when the square is in sight). The boss's step 0 also runs **a roar, not a party roll** (corrected, §35.3, harness): `+0x2FE` and the monster sound request `+0x26E44` twice.
 * The sim (`rules-move.ts` monsterAct, `bc-sim.ts`): the melee and the bolt write S.b0A = 1, the melee's 'sched' schedules event 5, the event runs `attackEvent`. Before this pass the sim never set S.b0A, so the view never showed an attack.
 * So a Rock Eye (0x80B3) in front opens its red eye, flares, and closes again over 8 ticks; the wall monster (0x80B9) shows its face only in the attack pose.
 
 ### 34.4 The grey copy: a dying monster (**harness** for the copy and the remap, **code** for its use)
 * `+0x22B8A`: the same position as `+0x220F0` without the scatter; the sprite copied to A5+0xAC + 0x2710 (mirrored by `+0x24B7C`, which writes one row past the sprite), the six colour planes passed through `+0x27F5E` (each pixel's colour c becomes T[c], T = the 64 bytes at `+0x27FCE`, greys; the routine's bit loop runs 17 shifts per word, one pixel of lag), blit `+0x24C6E` with the descriptor's slot / source swapped to the buffer and back (harness, 60 cases, bit-exact).
-* Who sees it: the death routine `+0x7ED0` with its fourth argument 0 (melee `+0x14504`, ray `+0x702E`, `+0x148BC`) redraws (`+0x2D46(1)`) while the dying monster (hp < 1) is still on its square and runs the fast wipe `+0x237E0(1)`; then it unlinks the monster, drops the loot, redraws and runs the fast wipe again (`+0x804E..+0x8078`, code). So a kill dissolves the monster to its grey copy, then the grey copy to the empty square with the loot (2 x 16 blanks). DISMISS (`+0x6AD6`, argument 1) runs the shrinking draw `+0x227DA` instead (**open**; its fallback for an undrawable record is the wipe tail `+0x228B8`).
+* Who sees it: the death routine `+0x7ED0` with its fourth argument 0 (melee `+0x14504`, ray `+0x702E`, `+0x148BC`) redraws (`+0x2D46(1)`) while the dying monster (hp < 1) is still on its square and runs the fast wipe `+0x237E0(1)`; then it unlinks the monster, drops the loot, redraws and runs the fast wipe again (`+0x804E..+0x8078`, code). So a kill dissolves the monster to its grey copy, then the grey copy to the empty square (2 x 16 blanks). **Correction (§35.6, code):** the loot is linked only after both wipes, and appears at the plain redraw `+0x8180` that follows; it is not part of the second dissolve. DISMISS (`+0x6AD6`, argument 1) runs the shrinking draw `+0x227DA` instead (**harness**, §35.1; its fallback for gfx 0xB9 is the wipe tail `+0x228B8`).
 
 ### 34.5 What the remake gets (monsters)
 * `rules-monsterview.ts`: `parseMonsterLevel`, `extractMonsterViewTables` (each table read through its instruction; rules-tables.json `monsterView` = the S_1 tables and the 13 level tables of the user's bcdfb..bcdfn), `monsterEnqueue`, `squareDraw`, `attackDraw`, `monsterDraw` / `recordDraw`, `stoneRemap`, `mirrorRows`, `attackEvent` (harness), `monstersInView` (the builder's order, code), `inRedrawBox` (`+0x8388`, code).
@@ -1611,9 +1611,98 @@ Method: `oracle_spell`'s `script` mode as §33, with the verbose hook log. Famil
 | `+0x6C46` (0) | TELEPORT `+0x6AF0` (spell 18 and the scroll line): the party moved, mirror toggle, redraw | wired (`cause: 'teleport'`) |
 | `+0x805E`, `+0x8078` (1, 1) | the death routine, argument 0: the grey copy, then the empty square (34.4) | wired (`'dying'` with the records as `ghost`, then `'death'`) |
 | `+0x90D6` (0) | a monster opens a door (`+0x9056`) whose square is in the redraw box of `+0x8388` (depth 1..3, lateral -1..1) | wired (`'monster-door'`) |
-| `+0xAD8A`, `+0xADDA`, `+0xAE24` (1) | the behaviour VM's relocation (op 0x0A: unlink, insert elsewhere, each with the redraw flag) when the flag is set | **open**: the sim's op 0x0A only moves the event's square (rules-monster.ts) |
+| `+0xAD8A` (1); `+0xADDA`, `+0xAE24` (1) | `+0xAD8A` is op 9's (the monster appears beside the party), `+0xADDA` / `+0xAE24` op 0x0A's (the old square, then the new one), each when the redraw flag is set (§35.4-35.5) | wired (`'vm'`, harness) |
 | `+0xCA6E` (0) | the action executor op 0x15 with value 0 (the party moved on the map; a value names a map: no wipe) | wired (`ExecHooks.wipe`, `'action'`) |
 | `+0xCCF6`, `+0xCD28` (0, 0) | op 0x1E: the view cleared (`+0x230A0(0)`) and wiped to black, the ramp set, the party moved, redraw, wiped again | wired (`black: true`, then plain) |
 | `+0x112A4`, `+0x1145E` (0) | the door click when A4+0x1E5C = 5 or A4+0x1E60 != 0 (no slide; on a dark square neither) | wired (`'door'`) |
-| `+0x228B8` (caller's) | the DISMISS shrink's fallback | open with the shrink |
+| `+0x228B8` (caller's) | the DISMISS shrink's fallback (gfx 0xB9, d0 = the object offset) | wired (a fast wipe; §35.1) |
 The redraw flag A4+0x1748 itself (a monster step, the light running out, event 5) is redrawn at the tick's end `+0x82A` **without** a wipe (code). The shell view queues the wipes (`view-factory.ts`): a black stage dissolves to colour 0, a ghost stage draws the dying monster's grey copy (`BcLive.ghosts`) until it ends; input is dropped while any is queued. Tests: `bc-sim-monsterview.test.ts` (the kill's two wipes with the ghost, ops 0x15 / 0x1E with null controls, the door click with and without the alternative and on a dark square).
+
+## 35. Pass 28 (2026-12-04): DISMISS's shrink, Estoroth's stage-4 backdrop and roar, the VM's relocations (`rules-monsterfx.ts`, `make_vectors_monsterfx.py` -> `vectors_monsterfx.json.gz`, 48 + 40 + 120 + 60 + 300 cases on synthetic level tables and maps, 42 KB; `rules-monsterfx.test.ts`, `bc-sim-monsterfx.test.ts`, `remake/monsterfx-view.test.ts`; remake `remake/monsterfx-view.ts`, `view-factory.ts`)
+
+Method: `oracle_spell`'s `script` mode as §33-34. Token Q (the custom chips as a block in RAM, now up to 40,000 blits) records every blit's registers plus BLTBDAT; the test hashes the used registers (FNV-1a 32, `rules-wipe.ts` `usedRegs`) and compares the hashes. The VM family also needs the lookup `+0x27D28`'s two immediates (`+0x27D2E` / `+0x27D34`) patched to A4-0x37CA / A4-0x6E7A: the decompressed image's absolute S_2 references sit 0x80 low, as in `make_vectors_spells9.py`. A new token S seeds the RNG. Only synthetic tables, numbers and hashes are stored. Null controls (all fail):
+* the shrink: the scale rounded, the steps moved 8 rows down instead of 4, the restore from the buffer + A5+0x4B4, the x shift dropped;
+* the backdrop: the fill read as one pass (no remainder pass);
+* the roar: the two channels' sides swapped;
+* the VM: no door opened, no flush of a pending redraw, the monster not turned to the party, the teleport without its wipes.
+
+The tick family has no null control; its test checks both the stage-4 case and the other stages.
+
+### 35.1 DISMISS's shrink `+0x227DA(gfx, depth, corner, facing)` (**harness**, 48 cases; timing **hyp**)
+* **Caller:** the death routine's DISMISS path (`+0x7ED0` with argument 1, at `+0x80BA`). The order is:
+  1. Unlink the monster (`+0xFE`).
+  2. Redraw the view without it (`+0x2D46(1)`).
+  3. Call the shrink with the gfx, depth = the Manhattan distance to the party, the corner rebased to the facing, and facing 2 (turned to the party). The caller's d0 is the object offset (object id x 20).
+* **Edge cases:**
+  * gfx 0xB9 (the wall monster): a tail BRA to the wipe `+0x237E0` with that d0, which is a fast wipe.
+  * depth - 1 < 0: nothing.
+* **Position:** that of the grey copy (§34.4: `+0x220F0`'s placement without the scatter, lateral 0). A corner-table y below 0 draws nothing; a sprite y below 0 is clamped to 0.
+* **Steps:** n = (h - 8) >> 3. Step k (from 0) draws h - 8(k + 1) rows at y + 4k. The scale is h / rows in 16.16, and output row i shows source row (i * scale) >> 16. So the sprite squashes toward its middle, 8 rows per step, keeping its top row and dropping the bottom rows past the last sample.
+* **Blits, in order:**
+  1. Save the view `+0x26482(0, 0, 208, 140)`.
+  2. Per step: restore `+0x26538` (from A5+0xAC without the `+0x4B4` offset), one 6-plane blit per output row (minterm 0xFCA, AFWM 0xFFFF, ALWM 0, moduli 0, no x clip, no mirror), then the buffer swap `+0x203A0`.
+  3. At the end: restore, wait for A5+0x514 (patched to NOP in the harness), swap, copy `+0x249DA`.
+* **Port:** `shrinkPlan` / `shrinkRow` / `shrinkBlits` reproduce every blit's registers for all 48 cases, sprite heights 16..140.
+* **Open:**
+  * Under h = 16 the row-table loop overruns memory (not modelled; no shipped sprite is that small).
+  * The swap waits for the vertical blank, so the remake shows one step per blank (`shrinkBlanks` = steps + 1, the old picture for the first): **hyp**.
+
+### 35.2 Estoroth at stage 4: the fill and the vortex (**harness**, 40 cases)
+* At stage A4+0x1A1E = 4, with Estoroth (gfx 0x80C5) on square (1, 0) in front, the kind-13 handler `+0x25B0` calls these before his sprite:
+  1. `+0x214B4(40, 9, 127, 94, colour 0)`: a rectangle filled through `+0x2139E`.
+  2. PlayEffect `+0x2558C(0x5D, A4+0x1A20)`: BCSPEED.EFF effect 0x5D, group A4+0x1A20, the four-group vortex.
+* At any other stage, depth or lateral he is drawn as §34.2 says. `extractMonsterFxTables` reads the rectangle and the effect number from their push instructions (`+0x272A..+0x2738`, `+0x2750`).
+* **The tick `+0x129E` (harness, 60 cases):** at stage 4, A4+0x1A20 = (A4+0x1A20 + 1) & 3 and the redraw flag A4+0x1748 = 1, every tick. So the vortex turns at the tick rate. `bossFrameTick` ports it.
+* The tick itself starts by clearing the four redraw flags A4+0x174D / 0x174C / 0x1749 / 0x1748 (`+0x8D4..+0x8E0`, code). The sim did not do this before this pass.
+
+### 35.3 Estoroth's event 5, step 0: a roar (**harness**, 120 cases)
+* **Correction to §34.3:** `+0xB578..+0xB5DE` is not a party roll. Unless the party is resting (A4+0x1746 == 2) it does three things:
+  1. Computes the positional volumes `+0x2FE` of the monster's square relative to the party (§20).
+  2. Requests the monster sound `+0x26E44(key 0x0A, base * right / 100, channel 2)`.
+  3. Requests `+0x26E44(0x0A, base * left / 100, channel 3)`.
+* `+0x26E44` is the monster attack-table request of §20.1 with the key-table lookup. Key 0x0A's attack entry is Estoroth's cry.
+* `bossRoar` returns the two requests. The key is read from the user's S_1 (`+0xB5B2` / `+0xB5B4`).
+
+### 35.4 VM op 0x0A, TELEPORT `+0xADA2` (**harness**, part of 300 cases)
+* **Sequence:**
+  1. The tick-end flush `+0x82A`, so a pending redraw is drawn first.
+  2. The redraw test `+0x8388` on the old square.
+  3. Unlink (`+0xFE`).
+  4. If A4+0x1748 is set: redraw `+0x2D46` and the fast wipe `+0x237E0(1)` (`+0xADDA`), then clear the flag.
+  5. The redraw test on the new square.
+  6. Link at the new square's head (`+0x74`).
+  7. If the flag is set: redraw and the fast wipe (`+0xAE24`).
+  8. The §14.4 bookkeeping (S.b0E).
+* So a teleporting monster vanishes with a dissolve when its old square is in sight and appears with one when its new square is.
+* `vmTeleport` ports it, with hooks for the redraw, the wipe and the auto-map reveal.
+
+### 35.5 VM op 9 `+0xAC38`: the monster appears beside the party (**harness**, part of 300 cases)
+* **Correction to §8.3:** op 9 is not a random step. Sequence:
+  1. With the monster's S.b0B set to 4 for the call, the scan `+0x8D7E(id, px, py, px, py)` lists the open squares around **the party**. The count A4+0x1E8E is the list's length (code).
+  2. With none open, the delay is `b5 & 0x7F` and pc stays.
+  3. Otherwise: the flush; d = list[rand16(count)]; S.b0D = d; S.b0C = (d + 2) & 3.
+  4. The redraw test on the old square, then unlink.
+  5. new = the party's square stepped by d.
+  6. The redraw test on the new square. A door (type 0x11) there with word +0xE = 0 gets word +0xE = 1.
+  7. Link, then the redraw test again; S.b0D = S.b0C (turned to the party).
+  8. One redraw + fast wipe if flagged (`+0xAD8A`); S.b0E = 1; pc + 1.
+* Scripts 2 and 5 use it. Type 2 is an ambusher, not a wanderer.
+* `vmBeside` ports it. `rules-monster.ts`'s `runBehaviour` hands both ops to its `onCall` (`VM_CALLS.step` / `VM_CALLS.teleport`). Without an `onCall` the old behaviour stays. The combat sim answers 0, so its results do not change.
+
+### 35.6 What the remake gets (code)
+* **The sim (`bc-sim.ts`):**
+  * The tick clears the four redraw flags, then `bossFrameTick`.
+  * Op 9 runs the scan as `rules-move.ts` `adjacent` around the party with S.b0B = 4, then `vmBeside`. Op 0x0A runs `vmTeleport`. Both move the act event's square and note `wipe` (`cause: 'vm'`, d0 1) through the hooks.
+  * A DISMISS kill notes `shrink` (P, x, y, gfx, depth, corner, facing 2, d0) in place of the two death wipes.
+  * Estoroth's event 5 step 0 notes `msfx` with `roar: true` and the two channel requests (needs rules-tables.json `monsterFx`). The shell plays them from the user's level-13 sample bank like any other `msfx` (`remake/sound.ts` `voicesFor`).
+* **The shell view (`view-factory.ts`, `monsterfx-view.ts`):**
+  * The `shrink` note goes through the wipe queue: the old picture for one blank, then step k over the view without the monster, from the user's monster atlas frame, unmirrored, rows sampled by `shrinkRow`. Input is dropped meanwhile. Gfx 0xB9 gets the fast wipe.
+  * At stage 4 with Estoroth in front: the fill in colour 0, the effect's group A4+0x1A20 from the user's BCSPEED atlas (`bcspeed-effects.json`), then his sprite again on top. **hyp:** the remake paints after the walker, so anything nearer than his square inside the rectangle is covered.
+* **Loot after a kill (corrects §34.4; code):** the loot is linked after both wipes and shows at the redraw `+0x8180`. The sim's order already matched this.
+* **Open:**
+  * Both squares of an op 0x0A move are tested against the party's current redraw box (as the game does), but the remake shows one picture per frame, so two wipes in one tick play back to back (**hyp**).
+* **Browser check** (2026-12-04, shell `?launch=blackcrypt&debug=1&intro=0`, headless Chromium, `build/bc-monsterfx/`):
+  * `dismiss-before`, `dismiss-00..23`, `dismiss-after`: map 1's Rock Eye at (6, 2) from (5, 2) facing east, DISMISS cast with the effects slowed 8x. The ball squashes over 6 steps and the clean view follows.
+  * `boss-stage4-*`, `boss-stage3`: map 13, Estoroth from the square south of him, stage poked to 4. The black rectangle with the blue vortex around him; at stage 3 the plain view.
+  * The sim's own act resets the stage to 2 after a few ticks (`bc-sim.ts`, existing behaviour), so only the first frames show stage 4.
+  * No page errors.

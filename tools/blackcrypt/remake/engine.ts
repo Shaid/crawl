@@ -20,7 +20,7 @@ export type { CharDraft };
 
 export type { Cmd as BcCmd };
 export type BcEvent = { tick: number; what: string; [k: string]: unknown };
-export interface BcRulesData { tables: RuleTables; weaponBase: WeaponBase; scripts: AiScripts; spells?: BcConfig['spells']; plaqueText?: BcConfig['plaqueText']; /** the sound tables (rules-tables.json `sound`): with them the `sfx` / `msfx` events carry channel requests */ sound?: BcConfig['sound'] }
+export interface BcRulesData { tables: RuleTables; weaponBase: WeaponBase; scripts: AiScripts; spells?: BcConfig['spells']; plaqueText?: BcConfig['plaqueText']; /** the sound tables (rules-tables.json `sound`): with them the `sfx` / `msfx` events carry channel requests */ sound?: BcConfig['sound']; /** rules-tables.json `monsterFx` (Estoroth's roar key) */ monsterFx?: BcConfig['monsterFx'] }
 export interface BcWorld { rules: BcRulesData; maps: BcMap[]; /** 20 starting-kit records (4 characters x 5), when bcdfp was supplied */ kit: Uint8Array[] | null;
   /** the 13 per-map images of the user's bcdfs (what a fresh TempDungeons holds); absent (synthetic worlds) = `serializeMap` of `maps` */ slots?: Uint8Array[] }
 
@@ -52,7 +52,7 @@ export class BcState {
 }
 
 function makeSim(world: BcWorld, seed: number): BcSim {
-  return new BcSim({ tables: world.rules.tables, weaponBase: world.rules.weaponBase, scripts: world.rules.scripts, spells: world.rules.spells, plaqueText: world.rules.plaqueText, sound: world.rules.sound, seed: seedToRng(seed) }, 0);
+  return new BcSim({ tables: world.rules.tables, weaponBase: world.rules.weaponBase, scripts: world.rules.scripts, spells: world.rules.spells, plaqueText: world.rules.plaqueText, sound: world.rules.sound, monsterFx: world.rules.monsterFx, seed: seedToRng(seed) }, 0);
 }
 
 /** the new-game party (docs 1.3) plus the 20-record starting kit when available. Hyp: kit item ids 1..20 in the table's order, 5 per character, in pack row 0 */
