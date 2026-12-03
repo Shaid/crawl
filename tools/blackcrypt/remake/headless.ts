@@ -16,6 +16,7 @@ import { BlackCryptView, bcEntrancePose } from '../../walker/games';
 import { BcEngine, type BcState } from './engine';
 import { createBcLive } from './live-play';
 import type { DoorAnimTable } from './door-anim';
+import type { FloorItemTables } from '../rules-flooritem';
 
 export const ASSETS = resolve(__dirname, '../../../public/assets/blackcrypt/amiga');
 export const haveAssets = () => existsSync(resolve(ASSETS, 'dungeon/levels.json')) && existsSync(resolve(ASSETS, 'sprites/monsters.png')) && existsSync(resolve(ASSETS, 'sprites/bcspeed.png'));
@@ -65,9 +66,10 @@ export function loadViewHeadless(unitId: number, startPose?: Pose): HeadlessScen
 }
 
 /** attach the engine's live scene to a headless view (the same wiring the browser shell uses) */
-export function attachLive(scene: HeadlessScene, st: () => BcState, opts: { hitFlash?: boolean } = {}) {
+export function attachLive(scene: HeadlessScene, st: () => BcState, opts: { hitFlash?: boolean; /** false: keep the package's one-anchor floor items */ floorItems?: boolean } = {}) {
   const groups = json<{ groups: { index: number; name: string; gfxId: string; frames: string[] }[] }>('data/monster-names.json').groups;
-  const live = createBcLive({ state: st, banks: scene.banks, groups, getPose: () => scene.view.pose, doorAnim: tryJson<DoorAnimTable>('data/door-anim.json'), hitFlash: opts.hitFlash });
+  const live = createBcLive({ state: st, banks: scene.banks, groups, getPose: () => scene.view.pose, doorAnim: tryJson<DoorAnimTable>('data/door-anim.json'), hitFlash: opts.hitFlash,
+    floorItems: opts.floorItems === false ? null : tryJson<{ floorItem?: FloorItemTables | null }>('data/rules-tables.json')?.floorItem ?? null });
   scene.view.setLive(live);
   return live;
 }

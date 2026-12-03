@@ -44,7 +44,7 @@ and the character / map pickers (no scroll or TELEPORT at hand), the party-dead 
 
 ## Open, ranked by how much it hurts play
 
-1. **Floor items drawn away from where they are taken** (`bc-remake-item-floor-height`, raised to high). An item on the party's own square is drawn at mid-wall height
+1. **Fixed 2026-12-04** (game-rules 33, `rules-flooritem.ts`; drawn at their corner by the game's corner drawer, the click takes what is drawn). **Floor items drawn away from where they are taken** (`bc-remake-item-floor-height`, raised to high). An item on the party's own square is drawn at mid-wall height
    (one anchor per depth and lateral, own square y 75) and not at its quadrant; the click that takes it is the floor quadrant at the bottom of the view. A player
    clicks the item and nothing happens. Needs the quadrant placement of the floor-item drawer read and harnessed.
 2. **LIGHT has no visible effect** (`bc-remake-light-view`, new). The counter runs, the picture does not change; what the renderer does with light is not read.

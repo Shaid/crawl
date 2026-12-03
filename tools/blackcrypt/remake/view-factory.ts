@@ -29,6 +29,7 @@ import { EndingScreen } from './ending-view';
 import { FxPlayer, gemFrames, flightFrames, flightOps, flightItem, runeOps, type EffectsJson } from './feedback-view';
 import { renderBusy } from '../rules-rune';
 import { fieldsInView, fieldFrame, type FieldTables } from '../rules-field';
+import type { FloorItemTables } from '../rules-flooritem';
 import { GameMenuScreen, loadMenuFiles, type MenuFiles, type GameMenuHooks } from './game-menu-view';
 import { setLoadIntro, takeLoadIntro, type GameMenuTables, type LoadIntro } from './game-menu';
 
@@ -62,7 +63,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   // the picker's prompt offsets (rules-tables.json `picker`, the user's S_1 / S_2)
   // BCSPEED.EFF's groups (asset pipeline, the user's bcdfa): the glyph's rune (game-rules 27)
   const effects: EffectsJson | null = await fetch(`${ctx.assetBase}/data/bcspeed-effects.json`).then(r => (r.ok ? (r.json() as Promise<EffectsJson>) : null)).catch(() => null);
-  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null; field?: FieldTables | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null; field?: FieldTables | null; floorItem?: FloorItemTables | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
   const pickerText: PickerText | null = rulesTables?.picker ?? null;
   // the magic field / teleporter drawer (game-rules 29): piece table, copper band and colour cycle from the user's S_1
   const fieldT: FieldTables | null = rulesTables?.field ?? null;
@@ -224,7 +225,8 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     attach(g) {
       const v = g as BlackCryptView; gv = v;
       // no onCommand: clicks are routed by ui.ts (the package's own pick still runs on the canvas click and is ignored)
-      live = createBcLive({ state: () => ctx.state() as BcState, banks: v.banks, groups, getPose: () => v.pose, doorAnim });
+      // floor items where the game draws them (game-rules 33): per corner, scattered, from the user's S_1 tables; without them the package's one-anchor items stay
+      live = createBcLive({ state: () => ctx.state() as BcState, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems: rulesTables?.floorItem ?? null, mirror: () => v.mirrorToggleActive });
       v.setLive(live);
       return (_view, f) => {
         // the door slide runs in real time (one script step per PAL vblank) whether or not an engine tick ran; ticks keep running meanwhile (presentation only)

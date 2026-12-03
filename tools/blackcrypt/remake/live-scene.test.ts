@@ -11,6 +11,7 @@ import { MapBuilder, monster, item, door, world, rules } from './synth';
 import { monsterTiers, cropToViewport, entityFromRaw, LiveEntityLevel, MonsterSprites, monsterItems, VIEW_W, VIEW_H, type FrameInfo } from './live-scene';
 import { CELL, OBJ } from '../rules-spell9';
 import { haveAssets, loadViewHeadless, attachLive, renderRGBA, writePng } from './headless';
+import { cornerOf } from '../rules-flooritem';
 
 const f = (name: string, w: number, h: number): FrameInfo => ({ name, x: 0, y: 0, w, h });
 
@@ -117,10 +118,10 @@ describe.skipIf(!haveData || !haveAssets())('live scene on the retail files (hea
   const HANDLED = new Set([0x16, 0x20, 0x21, 0x12, 0x0f, 0x22, 0x1e, 0x11]);
   const isLoot = (st: BcState, x: number, y: number) => !!FI && st.sim.chain(x, y).some(id => { const a = st.sim.a, t = a.b(OBJ(id) + 5), g = FI.gfxToGroup[a.b(OBJ(id) + 1)]; return (a.w(OBJ(id)) & 0x8000) === 0 && !HANDLED.has(t) && g !== undefined && g !== FI.noneGroup; });
 
-  function frame(map: number, st: BcState, pose: { x: number; y: number; facing: number }, name: string, hitFlash = false) {
+  function frame(map: number, st: BcState, pose: { x: number; y: number; facing: number }, name: string, hitFlash = false, floorItems = true) {
     const scene = loadViewHeadless(map, { level: map, x: pose.x, y: pose.y, facing: pose.facing as 0 | 1 | 2 | 3 });
     st.sim.party(pose.x, pose.y, pose.facing);
-    const live = attachLive(scene, () => st, { hitFlash });
+    const live = attachLive(scene, () => st, { hitFlash, floorItems });
     scene.view.setPose({ level: map, x: pose.x, y: pose.y, facing: pose.facing as 0 | 1 | 2 | 3 });
     scene.view.refreshLive();
     const r = renderRGBA(scene, 2);
@@ -215,6 +216,42 @@ describe.skipIf(!haveData || !haveAssets())('live scene on the retail files (hea
       for (const id of st2.sim.chain(s.x, s.y)) if (!isMonId(st2, id)) st2.sim.a.setB(OBJ(id) + 5, 0x13), st2.sim.a.setW(OBJ(id), 0);
       const b = frame(map, st2, { ...p, facing: s.f }, `item-map${map}-gone`);
       expect(b.scene.view.items.filter(i => i.propType === 'floor-item').length).toBeLessThan(floor.length);
+    }
+    expect(done).toBe(true);
+  }, 120000);
+
+  // game-rules 33: the corner drawer +0x21C84 puts an item on the party's own square at the bottom of the view, inside the floor click region of its quadrant (region ids
+  // 0x65 / 0x66, rectangles from the user's S_2 via rules-tables.json), and that click takes it. Null control: the package's one anchor per square draws it above them.
+  const RT = existsSync(resolve(__dirname, '../../../public/assets/blackcrypt/amiga/data/rules-tables.json'))
+    ? JSON.parse(readFileSync(resolve(__dirname, '../../../public/assets/blackcrypt/amiga/data/rules-tables.json'), 'utf8')) as { floorItem?: unknown; inputRegions?: { mode1: { x: number; y: number; w: number; h: number; id: number }[] } } : null;
+  it.skipIf(!RT?.floorItem || !RT?.inputRegions)('an item on the party square is drawn inside its quadrant\'s floor click region and the click there takes it', () => {
+    let done = false;
+    for (let map = 1; map <= 13 && !done; map++) {
+      const st = BcEngine.newGame(w, 1, { map });
+      for (let y = 0; y < 64 && !done; y++) for (let x = 0; x < 64 && !done; x++) {
+        const ids = st.sim.chain(x, y);
+        if (ids.length !== 1 || !isLoot(st, x, y)) continue;
+        const id = ids[0], corner = cornerOf(st.sim.a.b(OBJ(id) + 4));
+        if (corner < 0) continue;
+        for (const q of [0, 1]) {
+          const facing = (corner - q + 4) & 3;
+          const a = frame(map, st, { x, y, facing }, `flooritem-map${map}-q${q}`);
+          const it = a.scene.view.items.find(i => i.propType === 'floor-item' && i.cellX === x && i.cellY === y && i.depth === 0);
+          expect(it, `map ${map} (${x}, ${y}) q ${q}`).toBeTruthy();
+          const reg = RT!.inputRegions!.mode1.find(r => r.id === 0x65 + q)!;
+          const cx = it!.destX + (it!.srcW ?? 0) / 2, bottom = it!.destY + (it!.srcH ?? 0);
+          expect(cx >= reg.x && cx < reg.x + reg.w && bottom > reg.y, JSON.stringify({ it, reg })).toBe(true);
+          // null control: the package's anchor (own square, y 75) is above the region
+          const b = frame(map, st, { x, y, facing }, `flooritem-map${map}-q${q}-anchor`, false, false);
+          const old = b.scene.view.items.find(i => i.propType === 'floor-item' && i.cellX === x && i.cellY === y);
+          if (old) expect(old.destY + (old.srcH ?? 0) <= reg.y).toBe(true);
+          // the click on that region (BcUi routes 0x65 / 0x66 to the floor quadrant q) takes the item into the cursor
+          const st2 = BcEngine.restore(w, BcEngine.save(st)); st2.sim.party(x, y, facing);
+          BcEngine.step(st2, [{ kind: 'floor', q, char: 0 }]);
+          expect(st2.sim.a.w(0x1a22)).toBe(id); expect(st2.sim.chain(x, y)).not.toContain(id);
+        }
+        done = true;
+      }
     }
     expect(done).toBe(true);
   }, 120000);

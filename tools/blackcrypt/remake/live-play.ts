@@ -10,6 +10,8 @@ import { CELL } from '../rules-spell9';
 import { DIRS } from '../bc-sim';
 import { MonsterSprites, EffectTracker, entityFromRaw, monsterItems, effectItems, type BcEventLike, type MonsterGroup, type FrameInfo } from './live-scene';
 import { DoorSlide, parseDoorScript, leafFor, leafItems, withoutFrontLeaf, type DoorAnimTable } from './door-anim';
+import { cropToViewport } from './live-scene';
+import { floorItemsInView, type FloorItemTables } from '../rules-flooritem';
 
 export interface BcLiveOptions {
   state: () => BcState;
@@ -24,6 +26,33 @@ export interface BcLiveOptions {
   hitFlash?: boolean;
   /** the door slide table (`data/door-anim.json`, generated from the user's S_1 by `door-anim-build.ts`); absent = doors switch state without a slide */
   doorAnim?: DoorAnimTable | null;
+  /** the floor-item drawers' tables (rules-tables.json `floorItem`, from the user's S_1); absent = the package's own floor items (one anchor per square) stay */
+  floorItems?: FloorItemTables | null;
+  /** the view's mirror flag A5+0x48F (starts the scatter counters at 4); default off */
+  mirror?: () => boolean;
+}
+
+export const FLOOR_ITEM_BANK = 'dungeon-floor-items';
+/**
+ * The view list with the package's floor items (one anchor per square) replaced by the game's: `floorItemsInView` (game-rules 33: the corner drawer +0x21C84 and the
+ * alcove item +0x218FA, harness; the builder's order, code) as draw items of their square's depth in drain order, clipped to the 208 x 140 view (hyp: the blit's clip
+ * path +0x24D46). Their painter's order against the other props of the same depth follows the package's (walls, then props in list order; hyp).
+ */
+export function withFloorItems(base: DrawItem[], T: FloorItemTables, st: BcState, banks: PieceBankLookup, mirror: boolean, bank = FLOOR_ITEM_BANK): DrawItem[] {
+  const b = banks[bank];
+  const out = base.filter(it => it.propType !== 'floor-item');
+  if (!b) return out;
+  const a = st.sim.a, f = a.w(0x1744) & 3, [fx, fy] = DIRS[f], [rx, ry] = DIRS[(f + 1) & 3], x0 = a.w(0x1742), y0 = a.w(0x1740);
+  for (const d of floorItemsInView(T, a, mirror ? 4 : 0)) {
+    const frame = `floor${String(d.group).padStart(2, '0')}-d${d.size}`;
+    if (!b.hasFrame(frame)) continue;
+    const c = cropToViewport(b.frame(frame), d.x, d.y); if (!c) continue;
+    const cellX = x0 + d.depth * fx + d.lateral * rx, cellY = y0 + d.depth * fy + d.lateral * ry;
+    out.push({ kind: 'prop', depth: d.depth, lateral: d.lateral, propType: 'floor-item', cellX, cellY, bank, frame, blend: 'mask', ...c,
+      entityHandle: `live:${st.map}:${cellY}:${cellX}:${d.obj}`,
+      origin: `bcdft S_1+0x${d.alcove ? '218FA' : '21C84'} (object #${d.obj}, dir ${d.dir}, sprite floor${d.group}-d${d.size} at (${d.x}, ${d.y}))` });
+  }
+  return out;
 }
 
 export interface BcLive extends BlackCryptLive {
@@ -103,8 +132,9 @@ export function createBcLive(o: BcLiveOptions): BcLive {
     return BcEngine.entitiesAt(st, p.x + dx, p.y + dy).some(e => e.raw[5] === 0x11 && ((e.raw[0xe] << 8) | e.raw[0xf]) === 1);
   };
   const live: BcLive = {
-    rewrite(base) {
+    rewrite(base0) {
       const s = slide, pose = poseNow();
+      const base = o.floorItems ? withFloorItems(base0, o.floorItems, o.state(), o.banks, o.mirror?.() ?? false) : base0;
       if (!s || s.done) return base;
       const w = s.where;
       if (w.map !== pose.map || w.px !== pose.x || w.py !== pose.y || w.facing !== pose.facing) return base;

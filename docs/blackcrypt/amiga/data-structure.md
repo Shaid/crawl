@@ -7580,6 +7580,10 @@ The table's largest group index is `0x30` (48), i.e. **49 groups**, and
 begins — zero slack. That is a third independent agreement with the already-
 documented "147 frames = 49 floor graphics × 3 view depths".
 
+> **Correction (2026-12-04, harness, game-rules.md 33):** `+0x218FA` draws only an item with ONE wall bit (an item lying in the alcove the party faces); an item on the floor
+> has a corner-pair nibble and is drawn by `+0x21C84(gfx, depth, lateral, dir)` (argument order from the caller `+0x2B5C`; the kind table above lists it as (gfx, dir,
+> depth, lateral)) from its own corner table `+0x21D5C`, size table `+0x21E1C` and 48 scatter counters at `+0x21E2C`.
+
 `+0x218FA` also applies a per-item scatter: at `depth == 0` it steps the
 global `$498(A5)` down 8 → 0 → 8 and adds the corresponding `(dx, dy)` from a
 9-entry table at `+0x220CC`, so several items dropped on the party's own
