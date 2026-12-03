@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { extractMonsterFxTables, shrinkPlan, shrinkBlits, shrinkRow, blitDigest, fillBlits, bossBackdrop, bossFrameTick, bossRoar, vmTeleport, vmBeside, type MonsterFxTables, type ShrinkPlan, type RelocHooks } from './rules-monsterfx';
+import { extractMonsterFxTables, shrinkPlan, shrinkBlits, shrinkRow, blitDigest, shrinkSchedule, blitClocks, busModel, SHRINK_CPU, fillBlits, bossBackdrop, bossFrameTick, bossRoar, bossStageReset, vmTeleport, vmBeside, type MonsterFxTables, type ShrinkPlan, type RelocHooks } from './rules-monsterfx';
 import { extractMonsterViewTables, parseMonsterLevel, monsterDraw, type MonsterViewTables } from './rules-monsterview';
 import { usedRegs } from './rules-wipe';
 import { extractSoundTables } from './rules-sound';
@@ -19,13 +19,14 @@ const here = dirname(fileURLToPath(import.meta.url));
 type Scr = { b46c: number; p7c: number[]; p94: number[]; buf: number; o4b4: number; o4b8: number };
 const V = JSON.parse(gunzipSync(readFileSync(resolve(here, 'rules_oracle/vectors_monsterfx.json.gz'))).toString()) as {
   levels: string[];
-  shrink: { level: number; gfx: number; depth: number; corner: number; facing: number; d0: number; screen: Scr; wipe: number[]; blits: number; hash: number; rows: number; first: number[] | null;
+  shrink: { level: number; gfx: number; depth: number; corner: number; facing: number; d0: number; screen: Scr; wipe: number[]; blits: number; hash: number; rows: number; first: number[] | null; cyc: number[];
     after: { p464: number; p468: number; b46c: number; b46d: number; shown: number[] } }[];
   boss: { level: number; stage: number; depth: number; lat: number; w1a20: number; b0a: number; b0b: number; b0c: number; facing: number; screen: Scr; calls: number[][]; blits: number[][] }[];
   roar: { px: number; py: number; x: number; y: number; facing: number; rest: number; b0a: number; step: number; area: number; area2: number; after: number; calls: number[][] }[];
   tick: { stage: number; f: number; t0: number; rest: number; after: number[] }[];
   vm: { typ: number; pc: number; px: number; py: number; facing: number; x: number; y: number; gfx: number; prim: string; sec: string; first: boolean; pre: boolean; door: number[] | null; dstate: number;
     f1748: number; list: number[]; cells: number[][]; seed: string; calls: number[][]; diff: number[][]; seedAfter: string }[];
+  stage: { gfx: number; typ: number; pc: number; stage: number; after: number }[];
 };
 const cache = [resolve(here, '../../build/cache/blackcrypt'), resolve(here, '../../data/blackcrypt/extracted')];
 const file = (n: string) => cache.map(d => resolve(d, n)).find(p => existsSync(p));
@@ -77,6 +78,48 @@ describe('DISMISS\'s shrink +0x227DA, game-rules 35.1', () => {
   });
 });
 
+describe('the shrink\'s timing, game-rules 35.1 (CPU clocks: harness; the bus: a model)', () => {
+  it.skipIf(!T || !F)('the 68000 clocks by phase (token Y: the stamp of each 0x9F0 group and the total) against SHRINK_CPU: set-up 1 %, save, every step 0.5 %, last restore', () => {
+    let steps = 0;
+    for (const c of V.shrink) {
+      const plan = shrinkPlan(T!, levels[c.level], c.gfx, c.depth, c.corner, c.facing, c.d0), why = JSON.stringify({ ...c, screen: undefined });
+      if (plan.kind !== 'shrink') { expect(c.cyc, why).toEqual([]); continue; }
+      const n = plan.steps.length, d = c.cyc.slice(1).map((v, i) => v - c.cyc[i]);
+      expect(c.cyc.length, why).toBe(n + 4);
+      expect(Math.abs(c.cyc[0] - SHRINK_CPU.setup(n)) / c.cyc[0], why).toBeLessThan(0.01);
+      expect(Math.abs(d[0] - SHRINK_CPU.save), why).toBeLessThanOrEqual(2);
+      plan.steps.forEach((st, k) => { expect(Math.abs(d[1 + k] - SHRINK_CPU.step(st.rows)) / d[1 + k], why).toBeLessThan(0.005); steps++; });
+      expect(Math.abs(d[n + 1] - SHRINK_CPU.last), why).toBeLessThanOrEqual(2);
+    }
+    expect(steps).toBeGreaterThan(200);
+  });
+  it.skipIf(!T || !F)('null controls: the per-row clocks halved, the set-up without its per-step term: each misses', () => {
+    const miss = (f: (rows: number) => number, setup: (n: number) => number) => V.shrink.some(c => {
+      const plan = shrinkPlan(T!, levels[c.level], c.gfx, c.depth, c.corner, c.facing, c.d0); if (plan.kind !== 'shrink') return false;
+      const d = c.cyc.slice(1).map((v, i) => v - c.cyc[i]);
+      return Math.abs(c.cyc[0] - setup(plan.steps.length)) / c.cyc[0] >= 0.01 || plan.steps.some((st, k) => Math.abs(d[1 + k] - f(st.rows)) / d[1 + k] >= 0.005);
+    });
+    expect(miss(SHRINK_CPU.step, SHRINK_CPU.setup)).toBe(false);
+    expect(miss(r => 1767 + 527 * r, SHRINK_CPU.setup)).toBe(true);
+    expect(miss(SHRINK_CPU.step, () => SHRINK_CPU.setup(8))).toBe(true);
+  });
+  it.skipIf(!T || !F)('the schedule: steps in order, at least a blank apart, the clean view after the last; the blit clocks of the ported registers; NTSC is slower', () => {
+    for (const c of V.shrink) {
+      const plan = shrinkPlan(T!, levels[c.level], c.gfx, c.depth, c.corner, c.facing, c.d0); if (plan.kind !== 'shrink') continue;
+      const s = shrinkSchedule(F!, levels[c.level], plan), sn = shrinkSchedule(F!, levels[c.level], plan, 'NTSC');
+      expect(s.shown.length).toBe(plan.steps.length);
+      s.shown.forEach((b, k) => expect(b).toBeGreaterThan(k ? s.shown[k - 1] : 0));
+      expect(s.clean).toBeGreaterThanOrEqual(s.shown.at(-1)! + 2);
+      expect(sn.clean).toBeGreaterThanOrEqual(s.clean);
+    }
+    // a whole-view copy (6 planes of 13 x 140 words, A + D) is 21,840 colour clocks, a row blit of a 96-pixel sprite (7 words, A + B + C + D) 28
+    expect(blitClocks([0x9f0, 0, 0, 0, 0, 0, 0, 0, (140 << 6) | 13, 0, 0, 0, 0, 0]) * 6).toBe(21840);
+    expect(blitClocks([0x0fca, 0, 0, 0, 0, 0, 0, 0, (1 << 6) | 7, 0, 0, 0, 0, 0])).toBe(28);
+    const pal = busModel('PAL');
+    expect(Math.round(pal.frameCc)).toBe(70824); expect(pal.free).toBeCloseTo(0.542, 3);
+  });
+});
+
 describe('Estoroth at stage 4 and his roar, game-rules 35.2-35.3', () => {
   it.skipIf(!T || !F)('the backdrop: the fill +0x2139E\'s blits (registers and BLTBDAT) and PlayEffect(0x5D, A4+0x1A20) before the sprite, only at stage 4 on (1, 0)', () => {
     for (const c of V.boss) {
@@ -116,6 +159,21 @@ describe('Estoroth at stage 4 and his roar, game-rules 35.2-35.3', () => {
     expect(V.roar.filter(c => c.calls.some(k => k[0] === 0x26e44)).length).toBeGreaterThan(30);
     // null control: the two channels' sides swapped
     expect(V.roar.every(c => { const w = c.calls.filter(k => k[0] === 0x26e44); return w.length === 0 || w[0][2] === w[1][2]; })).toBe(false);
+  });
+});
+
+describe('Estoroth\'s stage reset at his activation (+0xAAFC entry), game-rules 35.7', () => {
+  it('every case: gfx 0x80C5 with a stage >= 3 (unsigned) comes back at 2 before the script, any other gfx or stage is left alone', () => {
+    expect(V.stage.length).toBe(60);
+    expect(V.stage.filter(c => c.gfx === 0x80c5 && c.stage >= 3).length).toBeGreaterThan(20);
+    for (const c of V.stage) { const a = new A4Mem(); a.setW(0x1a1e, c.stage); bossStageReset(a, c.gfx); expect(a.w(0x1a1e), JSON.stringify(c)).toBe(c.after); }
+  });
+  it('null controls: a signed compare (0x8000 / 0xFFFF kept), the reset only at stage 4, any gfx with 0xC5 in the low byte: each disagrees', () => {
+    const all = (f: (stage: number, gfx: number) => number) => V.stage.every(c => f(c.stage, c.gfx) === c.after);
+    expect(all((s, g) => (g === 0x80c5 && s >= 3 ? 2 : s))).toBe(true);
+    expect(all((s, g) => (g === 0x80c5 && ((s << 16) >> 16) >= 3 ? 2 : s))).toBe(false);
+    expect(all((s, g) => (g === 0x80c5 && s === 4 ? 2 : s))).toBe(false);
+    expect(all((s, g) => ((g & 0xff) === 0xc5 && s >= 3 ? 2 : s))).toBe(false);
   });
 });
 

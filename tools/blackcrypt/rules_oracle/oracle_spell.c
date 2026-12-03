@@ -40,8 +40,11 @@ void m68k_write_memory_8(unsigned int a, unsigned int v){ if(a<MEM_SIZE) mem[a]=
    +0x40..+0x75 as they stand with the new BLTSIZE (the blit the hardware would start), so the register programming of a blitter routine can be compared */
 #define QMAX 40000   /* raised from 256 for the DISMISS shrink (game-rules 35: thousands of one-row blits per run) */
 static uint32_t qbase=0; static int nq=0; static uint16_t qreg[QMAX][27];
+/* `Y` (with Q): also stamp each recorded blit with the 68000 clock count since the call started (musashi's per-instruction cycles, no wait states, no DMA contention;
+   the custom block is RAM, so the blitter waits never spin): the CPU time between blits, for the timing model of game-rules 35.1 */
+static int ycyc=0; static unsigned long long cyc=0; static unsigned long long qcyc[QMAX];
 void m68k_write_memory_16(unsigned int a, unsigned int v){ if(a+1<MEM_SIZE){mem[a]=v>>8;mem[a+1]=v;}
-  if(qbase && a==qbase+0x58 && nq<QMAX){ for(int i=0;i<27;i++) qreg[nq][i]=(uint16_t)((mem[qbase+0x40+2*i]<<8)|mem[qbase+0x41+2*i]); nq++; } }
+  if(qbase && a==qbase+0x58 && nq<QMAX){ for(int i=0;i<27;i++) qreg[nq][i]=(uint16_t)((mem[qbase+0x40+2*i]<<8)|mem[qbase+0x41+2*i]); qcyc[nq]=cyc; nq++; } }
 void m68k_write_memory_32(unsigned int a, unsigned int v){ if(a+3<MEM_SIZE){mem[a]=v>>24;mem[a+1]=v>>16;mem[a+2]=v>>8;mem[a+3]=v;} }
 void m68k_write_memory_32_pd(unsigned int a, unsigned int v){ m68k_write_memory_32(a,v); }
 unsigned int m68k_int_ack_callback(int l){ (void)l; return M68K_INT_ACK_AUTOVECTOR; }
@@ -127,7 +130,7 @@ static unsigned long run_call(uint32_t off, int n, const int *sz, const uint32_t
   while(m68k_get_reg(NULL,M68K_REG_PC)!=stop_pc){
     if(nhook && hook_hit(m68k_get_reg(NULL,M68K_REG_PC))) { steps++; continue; }
     if(getenv("TRACE")) fprintf(stderr,"%05x a0=%x d0=%x\n",m68k_get_reg(NULL,M68K_REG_PC)-S1_BASE,m68k_get_reg(NULL,M68K_REG_A0),m68k_get_reg(NULL,M68K_REG_D0));
-    m68k_execute(1); if(getenv("TRACE")) fprintf(stderr,"  -> pc=%x a0=%x\n",m68k_get_reg(NULL,M68K_REG_PC),m68k_get_reg(NULL,M68K_REG_A0)); if(++steps>2000000){ fprintf(stderr,"runaway at off %x\n",off); break; }
+    cyc+=m68k_execute(1); if(getenv("TRACE")) fprintf(stderr,"  -> pc=%x a0=%x\n",m68k_get_reg(NULL,M68K_REG_PC),m68k_get_reg(NULL,M68K_REG_A0)); if(++steps>2000000){ fprintf(stderr,"runaway at off %x\n",off); break; }
   }
   return steps;
 }
@@ -375,7 +378,7 @@ int main(int argc,char**argv){
     static char big[1<<21];   /* `X addr hex` bulk pokes (map images) make long lines */
     while(fgets(big,sizeof big,stdin)){
       char*sp; char*t=strtok_r(big," \t\r\n",&sp); if(!t) continue;
-      memcpy(mem,snap,MEM_SIZE); hooks_clear(); stop_pc=RET_SENTINEL; regm=0; qbase=0; nq=0;
+      memcpy(mem,snap,MEM_SIZE); hooks_clear(); stop_pc=RET_SENTINEL; regm=0; qbase=0; nq=0; ycyc=0; cyc=0;
       unsigned char sd[6]={0}; 
       uint32_t coff=0; int cn=0; int csz[16]; uint32_t cval[16]; int called=0;
       char peekk[256][8]; uint32_t peeka[256]; int np=0; uint32_t dumpa=0, dumpn=0; int vlog=0;
@@ -393,6 +396,7 @@ int main(int argc,char**argv){
         else if(!strcmp(t,"X")){ uint32_t a=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); const char*h=strtok_r(NULL," \t\r\n",&sp); for(size_t i=0;h[2*i]&&h[2*i+1];i++){unsigned q; sscanf(h+2*i,"%2x",&q); w8(a+i,q);} }  /* X addr hex: poke a byte string */
         else if(!strcmp(t,"M")){ dumpa=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); dumpn=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); }  /* M addr n: print n bytes at addr after the run (hex, before the A4 diff) */
         else if(!strcmp(t,"Q")){ qbase=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); }   /* Q base: record the blits of a custom block at base (see m68k_write_memory_16) */
+        else if(!strcmp(t,"Y")) ycyc=1;   /* Y: with Q, print the blits' clock stamps and the call's total (" Y n total c0 c1 ... |") */
         else if(!strcmp(t,"V")) vlog=1;  /* V: verbose hook log, each entry also gets d0, a0, the words at a0+0x12 / +0x14 (a blit descriptor's dest), the five words at a0 (a fill record x, y, w, h, colour) the C string at a0 and the one at the first stacked long (hex, printable bytes, up to 19 each) */
         else if(t[0]=='r'){ strncpy(peekk[np],t,7); peekk[np][7]=0; peeka[np]=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); np++; }
       } while((t=strtok_r(NULL," \t\r\n",&sp)));
@@ -407,7 +411,7 @@ int main(int argc,char**argv){
       for(int i=0;i<nlog;i++){ printf(" %x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",logv[i].off,logv[i].w[0],logv[i].w[1],logv[i].w[2],logv[i].w[3],logv[i].w[4],logv[i].w[5],logv[i].w[6],logv[i].w[7],logv[i].d[1],logv[i].d[2],logv[i].d[3]); if(vlog){ printf(",%u,%u,%u,%u,%u,%u,%u,%u,%u,",logv[i].d[0],logv[i].a0,logv[i].dx,logv[i].dy,logv[i].aw[0],logv[i].aw[1],logv[i].aw[2],logv[i].aw[3],logv[i].aw[4]); for(int k=0;logv[i].str[k];k++) printf("%02x",(unsigned char)logv[i].str[k]); printf(","); for(int k=0;logv[i].str2[k];k++) printf("%02x",(unsigned char)logv[i].str2[k]); } }
       unsigned char sa[6]; get_seed(sa); printf(" | %02x%02x%02x%02x%02x%02x D0 %d A2 %d A3 %d |",sa[0],sa[1],sa[2],sa[3],sa[4],sa[5],(int)(int16_t)m68k_get_reg(NULL,M68K_REG_D0),(int)(int16_t)m68k_get_reg(NULL,M68K_REG_A2),(int)(int32_t)m68k_get_reg(NULL,M68K_REG_A3));
       if(dumpn){ printf(" M "); for(uint32_t i=0;i<dumpn;i++) printf("%02x",r8(dumpa+i)); printf(" |"); }
-      if(qbase){ printf(" Q %d",nq); for(int i=0;i<nq;i++){ printf(" "); for(int k=0;k<27;k++) printf("%s%x",k?",":"",qreg[i][k]); } printf(" |"); qbase=0; }
+      if(qbase){ printf(" Q %d",nq); for(int i=0;i<nq;i++){ printf(" "); for(int k=0;k<27;k++) printf("%s%x",k?",":"",qreg[i][k]); } printf(" |"); if(ycyc){ printf(" Y %d %llu",nq,cyc); for(int i=0;i<nq;i++) printf(" %llu",qcyc[i]); printf(" |"); } qbase=0; }
       for(uint32_t i=0;i<dn;i++) if(before[i]!=mem[dlo+i]) printf(" %x:%x",i,mem[dlo+i]);   /* offset from A4-0x8000 */
       printf("\n");
     }

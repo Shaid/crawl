@@ -14,6 +14,8 @@ import { cropToViewport } from './live-scene';
 import { floorItemsInView, type FloorItemTables } from '../rules-flooritem';
 import { monstersInView, type MonsterViewTables, type MonsterLevel, type MonsterDesc, type MonsterRec } from '../rules-monsterview';
 import type { PieceBank, SlotTableFile } from '@seer-project/dungeon';
+import { bossBackdrop, type MonsterFxTables } from '../rules-monsterfx';
+import type { EffectsJson } from './feedback-view';
 
 export interface BcLiveOptions {
   state: () => BcState;
@@ -36,7 +38,10 @@ export interface BcLiveOptions {
   monsterView?: MonsterViewData | null;
   /** the view's slot table (gfx 0xB9's wall pieces) */
   slots?: () => SlotTableFile | null;
+  /** Estoroth's stage-4 backdrop (rules-tables.json `monsterFx` and the user's `bcspeed-effects.json`); absent = he is drawn plain at stage 4 */
+  bossFx?: BossFx | null;
 }
+export interface BossFx { tables: MonsterFxTables; effects: EffectsJson | null }
 export interface MonsterViewData { tables: MonsterViewTables | null; levels: (MonsterLevel | null)[] }
 /** a dying monster the picture still shows (the death routine's first redraw, game-rules 34.4) */
 export type MonsterGhost = MonsterRec & { x: number; y: number };
@@ -108,14 +113,17 @@ export function stoneBank(b: PieceBank, T: number[]): PieceBank | null {
  * monster atlas frame `m<map>_off<src>_<w>x<h>`, mirrored with flag 0x0400, at the blit's top-left, clipped to the view; a hp <= 0 record (a dying monster's first redraw)
  * from the grey bank; gfx 0xB9's wall pieces from the view's slots.
  */
-export function withMonsters(base: DrawItem[], M: MonsterViewData, st: BcState, banks: PieceBankLookup, ghosts: MonsterGhost[] = [], slots: SlotTableFile | null = null): DrawItem[] {
+export function withMonsters(base: DrawItem[], M: MonsterViewData, st: BcState, banks: PieceBankLookup, ghosts: MonsterGhost[] = [], slots: SlotTableFile | null = null, bossFx: BossFx | null = null, hidden: readonly number[] = []): DrawItem[] {
   const L = M.levels[st.map - 1], T = M.tables;
   if (!L || !T) return base;
   const out = [...base];
   const a = st.sim.a, f = a.w(0x1744) & 3, [fx, fy] = DIRS[f], [rx, ry] = DIRS[(f + 1) & 3], x0 = a.w(0x1742), y0 = a.w(0x1740);
   if (!banks[STONE_BANK] && banks[MONSTER_BANK]) { const sb = stoneBank(banks[MONSTER_BANK], T.stone); if (sb) (banks as Record<string, PieceBank>)[STONE_BANK] = sb; }
-  for (const m of monstersInView(T, L, a, ghosts)) {
+  for (const m of monstersInView(T, L, a, ghosts, hidden)) {
     const cellX = x0 + m.depth * fx + m.lateral * rx, cellY = y0 + m.depth * fy + m.lateral * ry;
+    // Estoroth at stage 4 on (1, 0): the kind-13 handler fills the rectangle and draws the vortex group right before his sprite, so they take his place in the list (game-rules
+    // 35.2, harness; 35.6: what the list draws after him, the rest of his square by priority and the party's own square, goes over them)
+    if (m.boss && bossFx) for (const it of bossBackdropItems(bossFx, a, banks, m.depth, m.lateral, cellX, cellY)) { PRIO.set(it, m.prio); out.push(it); }
     // gfx 0xB9 (map 7's wall monster) is drawn as wall pieces through +0x22C78 (d0 = lateral -1..1: the front-wall row, 3 / 4: the left / right side wall; d1 = depth), the
     // package's own `front:` / `side:` slots (the mirror toggle's overrides are not applied here: hyp); its attack pose is a sprite
     for (const [d0, d1] of m.walls) {
@@ -137,9 +145,41 @@ export function withMonsters(base: DrawItem[], M: MonsterViewData, st: BcState, 
   return out;
 }
 
+export const FILL_BANK = 'bc-fill';
+/** a bank of one frame `fill` (w x h, every pixel colour `colour` of the tileset palette, opaque): the fill +0x2139E as a draw item. PieceBank has no public constructor for
+ *  this, so it is made on the template's prototype (as `stoneBank`) */
+export function fillBank(tmpl: PieceBank, w: number, h: number, colour: number): PieceBank {
+  return Object.assign(Object.create(Object.getPrototypeOf(tmpl)) as PieceBank, { width: w, height: h, index: new Uint8Array(w * h).fill(colour), mask: new Uint8Array(w * h).fill(1),
+    palette: tmpl.palette, frames: new Map([['fill', { x: 0, y: 0, w, h }]]) });
+}
+/**
+ * Estoroth's backdrop as draw items, in the handler's order: the rectangle +0x214B4(x, y, w, h, colour) and group A4+0x1A20 of BCSPEED.EFF effect 0x5D (+0x2558C), each
+ * record a 16 x 16 GFK sprite at (x, y) (rules-rune.ts effectGroup's convention); none unless he stands on (1, 0) at stage 4 (`bossBackdrop`, harness).
+ */
+export function bossBackdropItems(B: BossFx, a: BcState['sim']['a'], banks: PieceBankLookup, depth: number, lateral: number, cellX: number, cellY: number): DrawItem[] {
+  const bd = bossBackdrop(B.tables, a, 0x80c5, depth, lateral), tmpl = banks[MONSTER_BANK];
+  if (!bd || !tmpl) return [];
+  const [x, y, w, h, colour] = bd.fill, key = `${FILL_BANK}:${w}x${h}:${colour}`;
+  if (!banks[key]) (banks as Record<string, PieceBank>)[key] = fillBank(tmpl, w, h, colour);
+  const at = { kind: 'prop' as const, depth, lateral, propType: 'monster', cellX, cellY, blend: 'mask' as const };
+  const out: DrawItem[] = [];
+  const c = cropToViewport({ x: 0, y: 0, w, h }, x, y);
+  if (c) out.push({ ...at, bank: key, frame: 'fill', ...c, origin: `bcdft S_1+0x214B4 (Estoroth's backdrop: (${x}, ${y}) ${w} x ${h} in colour ${colour})` });
+  const fxb = banks['bcspeed'], g = B.effects?.effects.find(e => e.index === bd.effect)?.groups[bd.group];
+  if (fxb && g) for (const p of g) {
+    const name = `gfk${String(p.gfkRecord).padStart(2, '0')}_f${p.gfkFrame}`;
+    if (!fxb.hasFrame(name)) continue;
+    const cc = cropToViewport(fxb.frame(name), p.x & 0xff, p.y & 0xff); if (!cc) continue;
+    out.push({ ...at, bank: 'bcspeed', frame: name, ...cc, origin: `bcdft S_1+0x2558C (effect 0x${bd.effect.toString(16)}, group ${bd.group})` });
+  }
+  return out;
+}
+
 export interface BcLive extends BlackCryptLive {
   /** dying monsters the picture shows during the death routine's first wipe (set and cleared by the view) */
   ghosts: MonsterGhost[];
+  /** monsters the picture leaves out while a wipe plays (VM op 0x0A's first wipe: the records are unlinked from both squares then; set and cleared by the view) */
+  hidden: number[];
   /** feed one tick's engine events (spawns effects); call before `refresh` */
   feed(events: BcEventLike[]): void;
   /** advance the effect timers one tick */
@@ -217,10 +257,11 @@ export function createBcLive(o: BcLiveOptions): BcLive {
   };
   const live: BcLive = {
     ghosts: [],
+    hidden: [],
     rewrite(base0) {
       const s = slide, pose = poseNow();
       const items = o.floorItems ? withFloorItems(base0, o.floorItems, o.state(), o.banks, o.mirror?.() ?? false) : base0;
-      const base = o.monsterView?.tables ? inListOrder(withMonsters(items, o.monsterView, o.state(), o.banks, live.ghosts, o.slots?.() ?? null)) : items;
+      const base = o.monsterView?.tables ? inListOrder(withMonsters(items, o.monsterView, o.state(), o.banks, live.ghosts, o.slots?.() ?? null, o.bossFx ?? null, live.hidden)) : items;
       if (!s || s.done) return base;
       const w = s.where;
       if (w.map !== pose.map || w.px !== pose.x || w.py !== pose.y || w.facing !== pose.facing) return base;

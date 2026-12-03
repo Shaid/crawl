@@ -5,7 +5,8 @@
             waits for the vertical blank patched to NOP, as the wipe's harness does, the wait for A5+0x514 at +0x228A4 patched to NOP, the copy +0x249DA / +0x2494A) on a
             synthetic level table poked at S_1 +0x2223A (two family gfx words, 42 random descriptors of heights 16..140, random registration); the wipe +0x237E0 (the gfx 0xB9
             fallback) hooked with its d0. The custom chips are a block in RAM (token Q): every blit's registers. Out: a hash of the used registers of every blit (FNV-1a 32,
-            the port computes the same), the blit and swap counts, the first row blit's registers, the screen state after.
+            the port computes the same), the blit and swap counts, the first row blit's registers, the screen state after; with token Y the 68000 clock stamp of each 0x9F0
+            group's first blit and the call's total (`cyc`, game-rules 36.3: the CPU side of the timing model).
   boss      the kind-13 handler +0x25B0 on Estoroth (gfx 0x80C5) with the stage A4+0x1A1E and the effect frame A4+0x1A20 varied: the fill +0x214B4 / +0x2139E real (token Q),
             PlayEffect +0x2558C hooked (d0 = effect, d1 = group), the sprite blits +0x24BF8 / +0x24C6E hooked.
   roar      event 5 +0xB486 on Estoroth's step 0 (the step the port left open): the positional helper +0x2FE real on random cells / party squares / facings, the rest state
@@ -14,6 +15,7 @@
   vm        the behaviour VM +0xAAFC run for real from its op 0x0A (TELEPORT) or op 0x09 (the step beside the party) cells of scripts 2 / 3 / 5, on a synthetic map: the
             unlink +0xFE, the link +0x74, the redraw test +0x8388, the lookup +0x27D28, the step +0x2B4, the tick-end flush +0x82A real; the redraw +0x2D46, the wipe +0x237E0,
             the event push +0x5EA and the scan +0x8D7E hooked (its count A4+0x1E8E and list A4+0x1E8A preset, as the harnessed scan would leave them, rules-move.ts `adjacent`).
+  stage     the VM entry +0xAAFC on Estoroth (gfx 0x80C5) and other gfx with the stage A4+0x1A1E varied (0..6, 0x8000, 0xFFFF): the stage after (game-rules 36.1).
 No pixels of the game and no S_1 bytes are stored: synthetic tables, numbers and hashes only. Usage: make_vectors_monsterfx.py <s1.bin> <s2.bin> [out]. Deterministic. Evidence: harness."""
 import gzip, json, random, struct, subprocess, sys, pathlib
 here = pathlib.Path(__file__).resolve().parent
@@ -64,11 +66,12 @@ def run(lines):
                              a0=int(f[13]) if len(f) > 13 and f[13] else 0))
         m = next((p.split()[1] for p in parts if p.strip().startswith('M ')), '')
         q = next((p.split()[2:] for p in parts if p.strip().startswith('Q ')), [])
+        y = next(([int(v) for v in p.split()[2:]] for p in parts if p.strip().startswith('Y ')), [])
         blits = []
         for b in q:
             r = [int(v, 16) for v in b.split(',')]
             blits.append([r[0], r[1], r[2], r[3], (r[4] << 16) | r[5], (r[6] << 16) | r[7], (r[8] << 16) | r[9], (r[10] << 16) | r[11], r[12], r[16], r[17], r[18], r[19], r[26], r[25]])   # + BLTBDAT
-        res.append((peeks, ents, bytes.fromhex(m), blits))
+        res.append((peeks, ents, bytes.fromhex(m), blits, y))
     return res
 
 
@@ -114,7 +117,7 @@ def digest(blits):
 
 
 # ---- shrink: +0x227DA
-SHRINK_K = ['V', 'K', '0x227da', 'K', '0x2030e', 'K', '0x2201c', 'K', '0x22042', 'K', '0x2204e', 'K', '0x22a76', 'K', '0x2293c', 'K', '0x22ae4', 'K', '0x26482', 'K', '0x26538',
+SHRINK_K = ['V', 'Y', 'K', '0x227da', 'K', '0x2030e', 'K', '0x2201c', 'K', '0x22042', 'K', '0x2204e', 'K', '0x22a76', 'K', '0x2293c', 'K', '0x22ae4', 'K', '0x26482', 'K', '0x26538',
             'K', '0x203a0', 'K', '0x249da', 'K', '0x2494a', 'w', str(BASE + 0x203DC), '0x4e71', 'w', str(BASE + 0x203F6), '0x4e71', 'w', str(BASE + 0x228A4), '0x4e71',
             'H', '0x237e0', '0']
 shrink = []
@@ -127,7 +130,7 @@ for i in range(48):
     sc, st = screen()
     t = SHRINK_K + st + ['X', hex(LEVEL), lv.hex(), 'D', '0', str(d0)] + AFTER + ['C', '0x227da', '4', '2', str(facing), '2', str(corner), '2', str(depth), '2', str(gfx)]
     shrink.append(dict(level=li, gfx=gfx, depth=depth, corner=corner, facing=facing, d0=d0, screen=sc, t=t))
-for c, (pk, ents, m, blits) in zip(shrink, run([c['t'] for c in shrink])):
+for c, (pk, ents, m, blits, y) in zip(shrink, run([c['t'] for c in shrink])):
     del c['t']
     c['wipe'] = [e['d'][0] for e in ents if e['off'] == 0x237E0]
     c['blits'] = len(blits); c['hash'] = digest(blits)
@@ -135,6 +138,11 @@ for c, (pk, ents, m, blits) in zip(shrink, run([c['t'] for c in shrink])):
     c['rows'] = len(rows); c['first'] = rows[0] if rows else None
     c['after'] = after(pk, m)
     assert len(blits) < 40000
+    # the 68000 clocks (token Y, musashi, no wait states / DMA): the stamp at the first blit of each 0x9F0 group of six (the save, each step's restore, the last restore,
+    # the copy) and the call's total; the timing model (rules-monsterfx.ts shrinkTiming) checks its CPU term against these
+    g = [i for i, b in enumerate(blits) if (b[0] & 0xFFFF) == 0x9F0]
+    assert len(g) % 6 == 0
+    c['cyc'] = [y[1 + i] for i in g[0::6]] + [y[0]] if blits else []
 
 
 # ---- boss: +0x25B0 on Estoroth, the fill +0x214B4 / +0x2139E real
@@ -152,7 +160,7 @@ for i in range(40):
          'w', str(A4 + 0x1744), str(facing), 'w', str(A4 + 0x1A1E), str(stage), 'w', str(A4 + 0x1A20), str(w1a20), 'w', str(A5 + 0x494), '0',
          'C', '0x25b0', '3', '2', str(lat & 0xFFFF), '2', str(depth), '2', '7']
     boss.append(dict(level=li, stage=stage, depth=depth, lat=lat, w1a20=w1a20, b0a=b0a, b0b=b0b, b0c=b0c, facing=facing, screen=sc, t=t))
-for c, (pk, ents, m, blits) in zip(boss, run([c['t'] for c in boss])):
+for c, (pk, ents, m, blits, _) in zip(boss, run([c['t'] for c in boss])):
     del c['t']
     c['calls'] = [[e['off'], e['d'][0] & 0xFFFF, e['d'][1] & 0xFFFF] if e['off'] == 0x2558C else [e['off'], (e['a0'] - DESC) // 28 if e['a0'] >= DESC else -1] for e in ents]
     c['blits'] = [[b[i] if i in used(b[0]) else -1 for i in range(14)] + [b[14]] for b in blits]
@@ -173,7 +181,7 @@ for i in range(120):
          'H', '0x5ea', '0', 'H', '0x8388', '0', 'H', '0x26e44', '0', 'r8', str(OBJ(S) + 0xA),
          'C', '0xb486', '4', '1', str(step), '2', str(y), '2', str(x), '2', str(obj)]
     roar.append(dict(px=px, py=py, x=x, y=y, facing=facing, rest=rest, b0a=b0a, step=step, area=area, area2=area2 if (x, y) != (px, py) else area, t=t))
-for c, (pk, ents, m, blits) in zip(roar, run([c['t'] for c in roar])):
+for c, (pk, ents, m, blits, _) in zip(roar, run([c['t'] for c in roar])):
     del c['t']
     c['after'] = pk[0]; c['calls'] = [[e['off']] + (e['w'][:3] if e['off'] == 0x26E44 else []) for e in ents]
 
@@ -184,7 +192,7 @@ for i in range(60):
     t = ['w', str(A4 + 0x174E), '1', 'l', str(A4 + 0x1750), str(t0), 'b', str(A4 + 0x173F), str(0x96), 'w', str(A4 + 0x1A1E), str(stage), 'w', str(A4 + 0x1A20), str(f),
          'w', str(A4 + 0x1746), str(rest), 'r16', str(A4 + 0x1A20), 'r8', str(A4 + 0x1748), 'C', '0x8b2', '0']
     tick.append(dict(stage=stage, f=f, t0=t0, rest=rest, t=t))
-for c, (pk, ents, m, blits) in zip(tick, run([c['t'] for c in tick])):
+for c, (pk, ents, m, blits, _) in zip(tick, run([c['t'] for c in tick])):
     del c['t']; c['after'] = pk
 
 # ---- vm: +0xAAFC from op 0x0A / op 0x09
@@ -249,6 +257,23 @@ for c, l in zip(vm, subprocess.run([ORACLE, S1, S2, 'script'], input='\n'.join('
     c['diff'] = [[int(k, 16) - 0x8000, int(v, 16)] for k, v in (p.split(':') for p in parts[-1].split() if ':' in p)]
     c['seedAfter'] = parts[2].split()[0]
 
-res = dict(levels=[l.hex() for l, _ in LEVELS], shrink=shrink, boss=boss, roar=roar, tick=tick, vm=vm)
+# ---- stage: +0xAAFC's entry on Estoroth (+0xAB54..+0xAB6A): gfx 0x80C5 with A4+0x1A1E >= 3 (unsigned) -> 2, before the script runs; other gfx as controls. The script cells
+# are the vm family's op 0x09 / 0x0A starts with the scan / redraw / wipe hooked as there (nothing in them writes the stage)
+stage = []
+for i in range(60):
+    typ = rnd.choice([2, 3, 5]); pc = rnd.choice(STARTS[typ]); st0 = rnd.choice([0, 1, 2, 3, 3, 4, 4, 4, 5, 6, 0x8000, 0xFFFF])
+    gfx = 0x80C5 if i % 4 else rnd.choice([0x80B2, 0x80B3, 0x00C5, 0x80C4, 0x80C6])
+    px, py = rnd.randrange(4, 60), rnd.randrange(4, 60); x, y = (px + 2) & 63, py
+    prim = bytearray(20); struct.pack_into('>H', prim, 0, gfx); struct.pack_into('>h', prim, 8, 300); struct.pack_into('>H', prim, 0xE, typ); struct.pack_into('>H', prim, 0x10, 400)
+    sec = bytearray(20); struct.pack_into('>H', sec, 4, pc); struct.pack_into('>h', sec, 8, 400); sec[0xB] = 4
+    seed = bytes(rnd.randrange(256) for _ in range(6)).hex()
+    t = VMK + FIX + ['S', seed, 'X', hex(OBJ(7)), prim.hex(), 'X', hex(OBJ(400)), sec.hex(), 'w', str(A4 + 0x1742), str(px), 'w', str(A4 + 0x1740), str(py),
+         'l', str(A4 + 0x1750), '500', 'w', str(A4 + 0x1A1E), str(st0), 'b', str(A4 + 0x1E8E), '0', 'l', str(CELL(x, y)), str(7),
+         'r16', str(A4 + 0x1A1E), 'C', '0xaafc', '3', '2', str(y), '2', str(x), '2', '7']
+    stage.append(dict(gfx=gfx, typ=typ, pc=pc, stage=st0, t=t))
+for c, (pk, ents, m, blits, _) in zip(stage, run([c['t'] for c in stage])):
+    del c['t']; c['after'] = pk[0]
+
+res = dict(levels=[l.hex() for l, _ in LEVELS], shrink=shrink, boss=boss, roar=roar, tick=tick, vm=vm, stage=stage)
 with gzip.open(OUT, 'wt') as f: json.dump(res, f, separators=(',', ':'))
 print(OUT, {k: len(v) for k, v in res.items() if k != 'levels'})

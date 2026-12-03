@@ -31,8 +31,8 @@ import { renderBusy } from '../rules-rune';
 import { fieldsInView, fieldFrame, type FieldTables } from '../rules-field';
 import { viewCleared, type FloorItemTables } from '../rules-flooritem';
 import { wipeMode, revealSteps, stepsShown, wipeBlanks, composeWipe, type WipeTables, type WipeMode } from '../rules-wipe';
-import { shrinkPlan, shrinkShown, shrinkBlanks, type ShrinkPlan, type MonsterFxTables } from '../rules-monsterfx';
-import { drawShrinkStep, drawBossBackdrop } from './monsterfx-view';
+import { shrinkPlan, shrinkShown, shrinkBlanks, shrinkSchedule, type ShrinkPlan, type ShrinkSchedule, type MonsterFxTables } from '../rules-monsterfx';
+import { drawShrinkStep } from './monsterfx-view';
 import { GameMenuScreen, loadMenuFiles, type MenuFiles, type GameMenuHooks } from './game-menu-view';
 import { setLoadIntro, takeLoadIntro, type GameMenuTables, type LoadIntro } from './game-menu';
 
@@ -100,6 +100,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   // the game's blocking feedback animations (feedback-view.ts, game-rules 25): the gem slide on the options toggle, the flight of a shot / thrown item; input is dropped meanwhile
   let gem: FxPlayer | null = null, fly: FxPlayer | null = null, optionsSeen: number | null = null;
   let fxSlow = 1;   // `?debug=1`: __bcShell.slowFx(n) stretches the feedback frames n times (screenshots)
+  let qualBits = 0;   // the shift keys held (bcdfp's qualifier bits 0 / 1)
   const blankMs = () => (audio?.region === 'NTSC' ? 1000 / 60 : 20) * fxSlow;
   // the view wipe (game-rules 33.6, rules-wipe.ts): MoveParty's darkness transition (+0x237E0, d0 = 0) and the teleporter dissolve (+0x237CE): the picture shown before the step
   // dissolves into the new one over 2 blanks per step; the game is inside MoveParty meanwhile, so input is dropped (the remake's ticks run on: presentation only, hyp)
@@ -108,15 +109,18 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
   // the other callers (game-rules 34.6) queue: the death routine's two fast wipes (the first to the dying monster's grey copy, `ghost`), the action executor's op 0x1E (a wipe
   // to black, then one to the new square), TELEPORT, a monster opening a door in sight, the door click without a slide
   // DISMISS's shrink (game-rules 35.1, rules-monsterfx.ts / monsterfx-view.ts) goes through the same queue: one step per blank over the view without the monster
-  type WipeReq = { mode: WipeMode; black: boolean; ghost: MonsterGhost | null; shrink?: { plan: ShrinkPlan; map: number } };
-  let wipe: { mode: WipeMode; steps: Int16Array; blanks: number; old: ImageData; black: boolean; ghost: boolean; shrink?: { plan: ShrinkPlan; map: number } } | null = null, lastView: ImageData | null = null;
+  // `hide`: VM op 0x0A's first wipe (game-rules 35.6, code): the game redraws with the monster unlinked from both squares and dissolves to that picture, then links it and
+  // wipes again; the remake leaves the monster out of the picture while the first wipe plays, so the two wipes show old -> empty -> new as the game's do
+  type WipeReq = { mode: WipeMode; black: boolean; ghost: MonsterGhost | null; hide?: number | null; shrink?: { plan: ShrinkPlan; map: number; sched: ShrinkSchedule } };
+  let wipe: { mode: WipeMode; steps: Int16Array; blanks: number; old: ImageData; black: boolean; ghost: boolean; shrink?: { plan: ShrinkPlan; map: number; sched: ShrinkSchedule } } | null = null, lastView: ImageData | null = null;
   const fxT: MonsterFxTables | null = rulesTables?.monsterFx ?? null;
   const wipeQueue: WipeReq[] = [];
   const blackView = () => { const im = new ImageData(208, 140); for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255; return im; };   // colour 0 (+0x230A0(0)) is black
   const startWipe = (r: WipeReq, old: ImageData) => {
     if (!revealOf.has(r.mode)) revealOf.set(r.mode, revealSteps(r.mode));
-    wipe = { mode: r.mode, steps: revealOf.get(r.mode)!, blanks: 0, old, black: r.black, ghost: !!r.ghost, shrink: r.shrink };
+    wipe = { mode: r.mode, steps: revealOf.get(r.mode)!, blanks: 0, old, black: r.black, ghost: !!r.ghost || r.hide != null, shrink: r.shrink };
     if (r.ghost && live) { live.ghosts = [r.ghost]; gv?.refreshLive(); }
+    if (r.hide != null && live) { live.hidden = [r.hide]; gv?.refreshLive(); }
   };
   const fxBusy = () => !!(gem && !gem.done) || !!(fly && !fly.done) || !!wipe || wipeQueue.length > 0;
   // the ending (game-rules 24 / 26): once FORCEHAMMER has set A4+0x1E88 = 3 the picture is BlackCrypt's menu screen (the warning page, the save-slot menu: a slot choice goes to
@@ -246,7 +250,8 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
       const v = g as BlackCryptView; gv = v;
       // no onCommand: clicks are routed by ui.ts (the package's own pick still runs on the canvas click and is ignored)
       // floor items where the game draws them (game-rules 33): per corner, scattered, from the user's S_1 tables; without them the package's one-anchor items stay
-      live = createBcLive({ state: () => ctx.state() as BcState, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems: rulesTables?.floorItem ?? null, monsterView: rulesTables?.monsterView ?? null, slots: () => v.slots, mirror: () => v.mirrorToggleActive });
+      live = createBcLive({ state: () => ctx.state() as BcState, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems: rulesTables?.floorItem ?? null, monsterView: rulesTables?.monsterView ?? null, slots: () => v.slots, mirror: () => v.mirrorToggleActive,
+        bossFx: fxT ? { tables: fxT, effects } : null });
       v.setLive(live);
       return (_view, f) => {
         // the door slide runs in real time (one script step per PAL vblank) whether or not an engine tick ran; ticks keep running meanwhile (presentation only)
@@ -324,19 +329,17 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
         // the view wipe: the step's note starts it on the adventure screen with the picture shown last frame as the old one; the composed view (the bitplanes, not the
         // pointer / cursor item sprites) is kept as the next frame's old picture
         const inView = (ps.mode === 1 || ps.mode === 10) && pk?.kind !== 'map';
-        // Estoroth at stage 4 in front (game-rules 35.2): the fill, the vortex group A4+0x1A20, his sprite on top
+        // Estoroth at stage 4 in front (game-rules 35.2): the fill and the vortex group are draw items in his place in the list (live-play.ts bossBackdropItems, 35.6)
         const mvd = rulesTables?.monsterView, st = ctx.state() as BcState, lvl = mvd?.levels[st.map - 1];
-        if (inView && fxT && gv && mvd?.tables && lvl && !viewCleared(st.sim.a) && st.sim.a.w(0x1a1e) === 4) {
-          const img = g2d.getImageData(0, 0, 208, 140), c0 = painter.rgb(0, 0, false);
-          if (drawBossBackdrop(img, gv.banks, mvd.tables, lvl, fxT, st.sim.a, st.map, effects, [c0[0], c0[1], c0[2]])) g2d.putImageData(img, 0, 0);
-        }
         if (wipeT && inView) {
-          if (f.ticks && lastView) for (const e of f.events as { what: string; d0?: number; flagged?: boolean; black?: boolean; ghost?: MonsterGhost | null; gfx?: number; depth?: number; corner?: number; facing?: number }[]) {
-            if (e.what === 'wipe') wipeQueue.push({ mode: wipeMode(wipeT, e.d0 ?? 0, !!e.flagged), black: !!e.black, ghost: e.ghost ?? null });
+          if (f.ticks && lastView) for (const e of f.events as { what: string; d0?: number; flagged?: boolean; black?: boolean; ghost?: MonsterGhost | null; gfx?: number; depth?: number; corner?: number; facing?: number; cause?: string; at?: string; P?: number }[]) {
+            if (e.what === 'wipe') wipeQueue.push({ mode: wipeMode(wipeT, e.d0 ?? 0, !!e.flagged), black: !!e.black, ghost: e.ghost ?? null, hide: e.cause === 'vm' && e.at === 'old' ? e.P ?? null : null });
             if (e.what === 'shrink' && mvd?.tables && lvl) {
               const plan = shrinkPlan(mvd.tables, lvl, e.gfx ?? 0, e.depth ?? 0, e.corner ?? 4, e.facing ?? 2, e.d0 ?? 0);
               if (plan.kind === 'wipe') wipeQueue.push({ mode: wipeMode(wipeT, plan.d0, false), black: false, ghost: null });
-              else if (plan.kind === 'shrink') wipeQueue.push({ mode: wipeT.fast, black: false, ghost: null, shrink: { plan, map: st.map } });
+              // the steps' blanks (game-rules 35.1: the swaps wait for the blank, the drawing's length a bus model; without the S_1 constants one step a blank)
+              else if (plan.kind === 'shrink') wipeQueue.push({ mode: wipeT.fast, black: false, ghost: null, shrink: { plan, map: st.map,
+                sched: fxT ? shrinkSchedule(fxT, lvl, plan, audio?.region === 'NTSC' ? 'NTSC' : 'PAL') : { shown: plan.steps.map((_, k) => k + 1), clean: plan.steps.length + 2 } } });
             }
           }
           if (!wipe && wipeQueue.length && lastView) startWipe(wipeQueue.shift()!, lastView);
@@ -344,19 +347,19 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
             wipe.blanks += f.dtMs / blankMs();
             const cur = wipe.black ? blackView() : g2d.getImageData(0, 0, 208, 140);
             const sh = wipe.shrink, lv = sh ? mvd?.levels[sh.map - 1] : null;
-            if (sh && lv && gv && wipe.blanks < shrinkBlanks(sh.plan)) {
+            if (sh && lv && gv && wipe.blanks < shrinkBlanks(sh.plan, sh.sched)) {
               // the shrink: the old picture until the first swap, then step k over the view without the monster
-              const k = shrinkShown(sh.plan, wipe.blanks);
+              const k = shrinkShown(sh.plan, wipe.blanks, sh.sched);
               if (k < 0) g2d.putImageData(wipe.old, 0, 0); else { drawShrinkStep(cur, gv.banks, lv, sh.map, sh.plan, k); g2d.putImageData(cur, 0, 0); }
             } else if (sh || wipe.blanks >= wipeBlanks(wipe.mode)) {
-              if (wipe.ghost && live) { live.ghosts = []; gv?.refreshLive(); }
+              if (wipe.ghost && live) { live.ghosts = []; live.hidden = []; gv?.refreshLive(); }
               wipe = null;
               g2d.putImageData(cur, 0, 0);
               if (wipeQueue.length) startWipe(wipeQueue.shift()!, cur);
             } else { composeWipe(wipe.steps, stepsShown(wipe.mode, Math.floor(wipe.blanks)), wipe.old.data, cur.data, cur.data); g2d.putImageData(cur, 0, 0); }
           }
           lastView = g2d.getImageData(0, 0, 208, 140);
-        } else { wipe = null; wipeQueue.length = 0; if (live?.ghosts.length) live.ghosts = []; lastView = null; }
+        } else { wipe = null; wipeQueue.length = 0; if (live?.ghosts.length) live.ghosts = []; if (live?.hidden.length) live.hidden = []; lastView = null; }
         if (cursorOps.length) painter.paint(g2d, cursorOps, { clear: false, gradient });
         const bn = texts ? banner(v as BcView, texts) : null;
         if (bn) painter.banner(g2d, bn);
@@ -376,7 +379,10 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     key(e) {
       // BlackCrypt's menu screen: keys queue on its window's port as RAWKEY messages (only the configuration menu's key screen reads them; the click wait drops them)
       const raw = AMIGA_RAW[e.code];
-      if (front || gm) { if (raw !== undefined && !e.repeat) (front ?? gm)!.key(raw, e.type === 'down', e.shift ? 1 : 0); return raw !== undefined; }
+      // the qualifier byte 202(A5) of bcdfp's keyboard handler (+0x2A4C..+0x2A80, code): raw codes 0x60..0x67 set / clear bit (code - 0x60), so bit 0 = the left shift,
+      // bit 1 = the right shift (game-rules 32.4); the creation screen tests bits 0 | 1, so either shift erases the whole name
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { const b = e.code === 'ShiftLeft' ? 1 : 2; qualBits = e.type === 'down' ? qualBits | b : qualBits & ~b; }
+      if (front || gm) { if (raw !== undefined && !e.repeat) (front ?? gm)!.key(raw, e.type === 'down', qualBits || (e.shift ? 1 : 0)); return raw !== undefined; }
       if (frontPending) return raw !== undefined;
       if (ending || gmOver) return ui.isGameKey(e.code);   // the epilogue reads only the mouse buttons (+0xEEA)
       if (e.type === 'up') return ui.isGameKey(e.code);

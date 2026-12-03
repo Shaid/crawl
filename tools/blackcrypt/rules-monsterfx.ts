@@ -15,6 +15,7 @@
  *             with colour 0 (+0x2139E: per plane BLTBDAT = the colour's bit, minterm 0xCA on C / D, a second pass for the last w & 15 pixels) and PlayEffect `+0x2558C(0x5D,
  *             A4+0x1A20)` draws group A4+0x1A20 of BCSPEED.EFF effect 0x5D statically (game-rules 27.2).                                                        harness
  *   +0x129E   the tick (+0x8B2, every tick): at stage 4, A4+0x1A20 = (A4+0x1A20 + 1) & 3 and the redraw flag A4+0x1748 = 1: the vortex turns one group a tick.         harness
+ *   +0xAB54   the VM entry +0xAAFC on Estoroth (gfx 0x80C5): A4+0x1A1E >= 3 (unsigned) -> 2 before the script (game-rules 11.3 item 6, 35.7).                       harness
  *   +0xB578   event 5's step 0 on Estoroth (game-rules 34.3's "party roll"): unless the party sleeps (A4+0x1746 == 2), the positional helper +0x2FE on his square and the
  *             monster sound request +0x26E44 (the attack table) with key 0x0A twice: channel 2 at base * right / 100, channel 3 at base * left / 100. His roar.         harness
  *   +0xADA2   the behaviour VM's op 0x0A (TELEPORT to (a, w1)): the tick-end flush +0x82A (a pending redraw: +0x2D46(1), then the four flags cleared), the redraw test +0x8388
@@ -84,10 +85,57 @@ export function shrinkPlan(T: MonsterViewTables, L: MonsterLevel, gfx: number, d
 }
 /** the sprite row that output row `i` of a step shows (+0x22AE4: the 16.16 accumulator's high word) */
 export const shrinkRow = (s: ShrinkStep, i: number) => Math.floor((i * s.scale) / 0x10000) & 0xffff;
-/** the steps on the screen `blanks` vertical blanks after the routine started (one swap per step, each shown at the next blank: hyp that the drawing fits); -1 = still
- *  the old picture, steps.length = the clean view (the routine's last swap) */
-export const shrinkShown = (p: ShrinkPlan, blanks: number) => Math.min(p.kind === 'shrink' ? p.steps.length : 0, Math.floor(blanks) - 1);
-export const shrinkBlanks = (p: ShrinkPlan) => (p.kind === 'shrink' ? p.steps.length + 1 : 0);
+
+// ------------------------------------------------------------------ the shrink's timing (game-rules 35.1)
+/**
+ * When each step reaches the screen. The code fixes the order (harness / code):
+ *   - every swap +0x203A0 sets A5+0x46D and spins until the vertical blank clears it, so step k is shown from the first blank after its drawing ends, and step k + 1 is drawn
+ *     after that blank;
+ *   - each row blit is started and waited for (`btst #6, DMACONR` at +0x22B6E) before the next is set up: the CPU and the blitter take turns, never overlap;
+ *   - at the end the saved view is restored, A5+0x514 is cleared and awaited (the level-3 handler sets it at its end, +0x1E982), then the swap: the clean view comes one
+ *     blank after the blank that follows the restore.
+ * The CPU side is the harness's own 68000 clock count (token Y, musashi, no wait states), fitted per phase within 0.5 % (`SHRINK_CPU`); the blits are the ported registers
+ * (`shrinkBlits`, harness). How long those take on the machine is a bus model (hyp, no cycle-exact capture): the blitter costs 2 colour clocks a word with A + D (0x9F0) and
+ * 4 with A + B + C + D (0xFCA) and only gets the slots the display leaves (`busModel`: the dungeon's 6-plane low-resolution window, display lines 40-239, DDF 0x38-0xD0,
+ * game-rules 19.x; refresh, disk, audio and sprite slots); the CPU runs at full speed outside the fetch window and at half speed inside it (6 planes leave it 2 slots in 8).
+ * The model's answer for the shipped DISMISS targets (heights 31..128): small sprites one blank a step, the tall ones two or three blanks a step at first.        hyp (model)
+ */
+export interface BusModel { /** colour clocks a frame */ frameCc: number; /** the share of a frame's slots the blitter gets */ free: number; /** CPU wall time / its clock count / 2 */ stretch: number }
+export function busModel(region: 'PAL' | 'NTSC'): BusModel {
+  const lines = region === 'PAL' ? 312 : 262, perLine = region === 'PAL' ? 227 : 227.5, display = 200, fetch = 160, planes = 120, fixed = 27;
+  const frameCc = lines * perLine;
+  return { frameCc, free: (lines * (perLine - fixed) - display * planes) / frameCc, stretch: 1 + (display * fetch) / frameCc };
+}
+/** the routine's 68000 clocks by phase, fitted to the harness's clock stamps (48 cases, every step within 0.5 %): the set-up (both tables, n = steps), the save, a step of
+ *  `rows` rows (the restore, the row blits, the swap), the last restore (+ the A5+0x514 wait's own instructions) */
+export const SHRINK_CPU = { setup: (n: number) => 12990 + 347 * n, save: 1026, step: (rows: number) => 1767 + 1054 * rows, last: 1757 };
+/** the blitter's colour clocks for one blit (words x 2 for one source + D, x 4 for A + B + C + D; HRM's per-word figures, hyp) */
+export function blitClocks(b: Blit): number {
+  const size = b[8] & 0xffff, words = (size & 63 || 64) * ((size >>> 6) || 1024), chans = [0x800, 0x400, 0x200].filter(m => b[0] & m).length;
+  return words * (chans >= 3 ? 4 : chans === 2 ? 3 : 2);
+}
+export interface ShrinkSchedule { /** the blank (from the call) at which step k is first shown */ shown: number[]; /** the blank at which the clean view is shown */ clean: number }
+/** the schedule of `plan` (the call taken to start on a blank: hyp, it follows the death routine's redraw) */
+export function shrinkSchedule(F: MonsterFxTables, L: MonsterLevel, plan: ShrinkPlan, region: 'PAL' | 'NTSC' = 'PAL'): ShrinkSchedule {
+  if (plan.kind !== 'shrink') return { shown: [], clean: 0 };
+  const bus = busModel(region), run = shrinkBlits(F, L, plan, { a5: 0, p7c: [0, 0, 0, 0, 0, 0], p94: [0, 0, 0, 0, 0, 0], b46c: 0, buf: 0, o4b4: 0, o4b8: 0 }, () => 0);
+  const T = (cpu: number, dma: number) => dma / bus.free + (cpu / 2) * bus.stretch;
+  // the blits between swaps: [0, swaps[0]) = the save and step 0, then one span per step, then the last restore (and the copy, after the last swap)
+  const dma = (from: number, to: number) => run.blits.slice(from, to).reduce((n, b) => n + blitClocks(b), 0);
+  const ends = run.swaps, F0 = bus.frameCc, n = plan.steps.length, shown: number[] = [];
+  let t = T(SHRINK_CPU.setup(n) + SHRINK_CPU.save + SHRINK_CPU.step(plan.steps[0].rows), dma(0, ends[0])), B = Math.max(1, Math.ceil(t / F0));
+  shown.push(B);
+  for (let k = 1; k < n; k++) { t = B * F0 + T(SHRINK_CPU.step(plan.steps[k].rows), dma(ends[k - 1], ends[k])); B = Math.max(B + 1, Math.ceil(t / F0)); shown.push(B); }
+  t = B * F0 + T(SHRINK_CPU.last, dma(ends[n - 1], ends[n]));
+  return { shown, clean: Math.max(B + 1, Math.ceil(t / F0)) + 1 };
+}
+/** the step on the screen `blanks` vertical blanks after the call: -1 = still the old picture, steps.length = the clean view */
+export function shrinkShown(p: ShrinkPlan, blanks: number, s: ShrinkSchedule): number {
+  if (p.kind !== 'shrink') return 0;
+  if (blanks >= s.clean) return p.steps.length;
+  return s.shown.filter(b => b <= blanks).length - 1;
+}
+export const shrinkBlanks = (p: ShrinkPlan, s: ShrinkSchedule) => (p.kind === 'shrink' ? s.clean : 0);
 
 /** the screen state the routine works on (as rules-wipe.ts WipeEnv): A5's plane tables, the buffer state, the save buffer and its offsets */
 export interface ScreenEnv { a5: number; p7c: number[]; p94: number[]; b46c: number; buf: number; o4b4: number; o4b8: number }
@@ -185,6 +233,13 @@ export function fillBlits(fill: number[], back: number[]): { blit: Blit; bdat: n
 export function bossBackdrop(F: MonsterFxTables, a: A4Mem, gfx: number, depth: number, lateral: number): { fill: number[]; effect: number; group: number } | null {
   if ((gfx & 0xffff) !== 0x80c5 || a.w(0x1a1e) !== 4 || depth !== 1 || lateral !== 0) return null;
   return { fill: F.fill, effect: F.effect, group: a.w(0x1a20) };
+}
+/**
+ * +0xAB54..+0xAB6A, the behaviour VM's entry (+0xAAFC): Estoroth's activation drops the stage back to 2 whenever it is 3 or more (unsigned word compare: 5 and 0xFFFF too)
+ * before his script runs. So SOULFREEZER's 200-tick act reschedule (game-rules 11.3) is the window for VORTEX and FORCEHAMMER: the reset is the game's, not a sim fault.  harness
+ */
+export function bossStageReset(a: A4Mem, gfx: number): void {
+  if ((gfx & 0xffff) === 0x80c5 && a.w(0x1a1e) >= 3) a.setW(0x1a1e, 2);
 }
 /** +0x129E..+0x12B4 in the tick: the vortex's group */
 export function bossFrameTick(a: A4Mem): void {

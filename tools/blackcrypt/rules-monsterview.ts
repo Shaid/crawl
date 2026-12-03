@@ -169,7 +169,7 @@ export interface MonsterInView extends MonsterDraw { depth: number; lateral: num
  * running through them from the list reset's 0 (+0x24AAE: A5+0x496 is only ever cleared). `ghosts` = records the image no longer holds but the picture still shows
  * (a dying monster's grey copy between the death routine's two redraws), drawn after the square's own monsters with hp 0.
  */
-export function monstersInView(T: MonsterViewTables, L: MonsterLevel, a: A4Mem, ghosts: (MonsterRec & { x: number; y: number })[] = []): MonsterInView[] {
+export function monstersInView(T: MonsterViewTables, L: MonsterLevel, a: A4Mem, ghosts: (MonsterRec & { x: number; y: number })[] = [], hidden: readonly number[] = []): MonsterInView[] {
   const x0 = a.w(0x1742), y0 = a.w(0x1740), f = a.w(0x1744) & 3;
   const D: [number, number][] = [[0, 1], [1, 0], [0, -1], [-1, 0]], [fx, fy] = D[f], [rx, ry] = D[(f + 1) & 3];
   const out: MonsterInView[] = [];
@@ -181,7 +181,7 @@ export function monstersInView(T: MonsterViewTables, L: MonsterLevel, a: A4Mem, 
     const cell = CELL(x, y);
     let id = a.w(cell + 2) & 0xfff;
     for (let guard = 0; id && guard < 4096; guard++, id = a.w(OBJ(id) + 0x12)) {
-      if (!(a.b(OBJ(id)) & 0x80)) continue;
+      if (!(a.b(OBJ(id)) & 0x80) || hidden.includes(id)) continue;   // `hidden`: records the game has unlinked at this moment (a remake picture between two wipes)
       const rec = monsterRec(a, id);
       list.push({ rec, obj: id, prio: monsterEnqueue(rec.b0b, f).prio, ghost: false });
     }

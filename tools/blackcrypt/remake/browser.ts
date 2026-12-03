@@ -6,7 +6,9 @@
 import { BcEngine, describeEvent, type BcState } from './engine';
 import { fileSetFromMap } from '../../remake/engine';
 import { PlayLoop, DEFAULT_KEYMAP, type Region } from './play-loop';
-import { createBcLive, type BcLive, type MonsterViewData } from './live-play';
+import { createBcLive, type BcLive, type MonsterViewData, type BossFx } from './live-play';
+import type { MonsterFxTables } from '../rules-monsterfx';
+import type { EffectsJson } from './feedback-view';
 import type { FloorItemTables } from '../rules-flooritem';
 import type { SlotTableFile } from '@seer-project/dungeon';
 import { bcEngine, fetchRegionLists } from './shell-entry';
@@ -15,6 +17,7 @@ import { drawnHotspots } from './live-play';
 import { fetchDoorAnim } from './door-anim';
 import type { BlackCryptView } from '../../walker/games';
 import { EndingScreen } from './ending-view';
+import { ShellAudio, type AudioContextLike } from '../../remake/audio';
 import type { MessageText } from './messages';
 
 interface PoseLike { level: number; x: number; y: number; facing: 0 | 1 | 2 | 3 }
@@ -40,8 +43,11 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   const groups = ((await (await fetch(`${host.assetBase}/data/monster-names.json`)).json()) as { groups: Parameters<typeof createBcLive>[0]['groups'] }).groups;
   const doorAnim = await fetchDoorAnim(host.assetBase);
   // the floor-item drawers' tables (rules-tables.json `floorItem`, game-rules 33): items where the game draws them, as in the shell view; without them the package's anchors stay
-  const rt = await fetch(`${host.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null) as { floorItem?: FloorItemTables | null; monsterView?: MonsterViewData | null } | null;
+  const rt = await fetch(`${host.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null) as { floorItem?: FloorItemTables | null; monsterView?: MonsterViewData | null; monsterFx?: MonsterFxTables | null } | null;
   const floorItems = rt?.floorItem ?? null, monsterView = rt?.monsterView ?? null;   // monsters where the game draws them (game-rules 34)
+  // Estoroth's stage-4 backdrop (game-rules 35.2) in his place in the list
+  const effects = rt?.monsterFx ? await fetch(`${host.assetBase}/data/bcspeed-effects.json`).then(r => (r.ok ? (r.json() as Promise<EffectsJson>) : null)).catch(() => null) : null;
+  const bossFx: BossFx | null = rt?.monsterFx ? { tables: rt.monsterFx, effects } : null;
   const v0 = host.getView().pose;
   const st: BcState = BcEngine.newGame(world, (Date.now() >>> 0), { map: level, pose: { x: v0.x, y: v0.y, facing: v0.facing } });
   const region: Region = q.get('region')?.toLowerCase() === 'ntsc' ? 'NTSC' : 'PAL';
@@ -95,7 +101,7 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
     const v = host.getView() as unknown as LiveView;
     if (v === attached || typeof v.setLive !== 'function' || !v.banks?.['monsters']) return;
     attached = v;
-    live = createBcLive({ state: () => st, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems, monsterView, slots: () => (v as unknown as { slots?: SlotTableFile }).slots ?? null, mirror: () => (v as unknown as { mirrorToggleActive?: boolean }).mirrorToggleActive ?? false });   // clicks go through ui.ts, not the package pick
+    live = createBcLive({ state: () => st, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems, monsterView, bossFx, slots: () => (v as unknown as { slots?: SlotTableFile }).slots ?? null, mirror: () => (v as unknown as { mirrorToggleActive?: boolean }).mirrorToggleActive ?? false });   // clicks go through ui.ts, not the package pick
     v.setLive(live);
   };
 
@@ -110,7 +116,15 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   draw();
   // the ending (game-rules 24): a 320 x 200 picture over the page once FORCEHAMMER has ended the game (ending-view.ts); mouse buttons only, as the original
   let ending: EndingScreen | null = null, endCtx: CanvasRenderingContext2D | null = null;
+  // the epilogue's music (game-rules 30) through an audio service of the hook's own (the shell's is not here): made at the ending, unlocked by the page's first gesture
+  // (the click that ends the fight or any later one; browsers keep audio suspended until then)
+  let audio: ShellAudio | null = null;
+  const unlockAudio = () => audio?.unlock();
+  window.addEventListener('pointerdown', unlockAudio, true); window.addEventListener('keydown', unlockAudio, true);
   const startEnding = async () => {
+    const C = window as unknown as { AudioContext?: new () => AudioContextLike; webkitAudioContext?: new () => AudioContextLike }, K = C.AudioContext ?? C.webkitAudioContext;
+    audio = new ShellAudio(() => (K ? new K() : null), { region });
+    audio.unlock();   // allowed when the page has had a gesture already (the last click of the fight); otherwise the next click unlocks it
     const texts = await fetch(`${host.assetBase}/data/messages.json`).then(r => (r.ok ? (r.json() as Promise<MessageText>) : null)).catch(() => null);
     const c = document.createElement('canvas'); c.width = 320; c.height = 200; c.id = 'bc-ending';
     c.style.cssText = 'position:fixed;inset:0;margin:auto;width:min(100vw,160vh);height:auto;aspect-ratio:320/200;image-rendering:pixelated;background:#000;z-index:1000';
@@ -119,7 +133,7 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
     c.addEventListener('pointerup', ev => { if (ev.button === 0 || ev.button === 2) ending?.button(false, ...at(ev), ev.button === 2 ? 'right' : 'left'); });
     c.addEventListener('contextmenu', ev => ev.preventDefault());
     document.body.appendChild(c); endCtx = c.getContext('2d');
-    ending = new EndingScreen({ fetchBytes: async n => { const r = await fetch(`/data/blackcrypt/amiga/${n}`); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; }, texts, region, status: t => host.setStatus(t) }, BcEngine.view(st).victoryText);
+    ending = new EndingScreen({ fetchBytes: async n => { const r = await fetch(`/data/blackcrypt/amiga/${n}`); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; }, texts, region, status: t => host.setStatus(t), audio }, BcEngine.view(st).victoryText);
     dbg.ending = ending;
   };
   let endingAsked = false;

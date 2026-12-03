@@ -15,6 +15,8 @@ import type { AtlasMeta } from '@seer-project/core';
 import { BlackCryptView, bcEntrancePose } from '../../walker/games';
 import { BcEngine, type BcState } from './engine';
 import { createBcLive, type MonsterViewData } from './live-play';
+import type { MonsterFxTables } from '../rules-monsterfx';
+import type { EffectsJson } from './feedback-view';
 import type { DoorAnimTable } from './door-anim';
 import type { FloorItemTables } from '../rules-flooritem';
 
@@ -67,10 +69,11 @@ export function loadViewHeadless(unitId: number, startPose?: Pose): HeadlessScen
 
 /** attach the engine's live scene to a headless view (the same wiring the browser shell uses) */
 export function attachLive(scene: HeadlessScene, st: () => BcState, opts: { hitFlash?: boolean; /** false: keep the package's one-anchor floor items */ floorItems?: boolean; /** false: the old monster placement (hyp tiers) */ monsters?: boolean } = {}) {
-  const rt = tryJson<{ floorItem?: FloorItemTables | null; monsterView?: MonsterViewData | null }>('data/rules-tables.json');
+  const rt = tryJson<{ floorItem?: FloorItemTables | null; monsterView?: MonsterViewData | null; monsterFx?: MonsterFxTables | null }>('data/rules-tables.json');
   const groups = json<{ groups: { index: number; name: string; gfxId: string; frames: string[] }[] }>('data/monster-names.json').groups;
   const live = createBcLive({ state: st, banks: scene.banks, groups, getPose: () => scene.view.pose, doorAnim: tryJson<DoorAnimTable>('data/door-anim.json'), hitFlash: opts.hitFlash,
-    floorItems: opts.floorItems === false ? null : rt?.floorItem ?? null, monsterView: opts.monsters === false ? null : rt?.monsterView ?? null, slots: () => scene.view.slots });
+    floorItems: opts.floorItems === false ? null : rt?.floorItem ?? null, monsterView: opts.monsters === false ? null : rt?.monsterView ?? null, slots: () => scene.view.slots,
+    bossFx: rt?.monsterFx ? { tables: rt.monsterFx, effects: tryJson<EffectsJson>('data/bcspeed-effects.json') } : null });
   scene.view.setLive(live);
   return live;
 }

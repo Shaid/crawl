@@ -423,7 +423,7 @@ Event node: 12 bytes at `A4+0x1036 + 12*i`: due long, `+4` type, `+5` a1, `+6` a
 3. **SOULFREEZER** (`+0x79C2`): needs stage 2, no wall on the party square towards the facing, and the boss as first target of the front square (`+0xB308`). Stage 3; boss alert byte `S+0x12` += 1; the boss's pending events are cancelled (`+0xB25A`) and an act event is scheduled at `tick + 200`; a non-zero `S+0x0A` is cleared (palette call).
 4. **VORTEX** (`+0x7B2E`): needs stage 3, same facing / target test; stage 4; alert += 1.
 5. **FORCEHAMMER** (`+0x7C40`, **code**): needs stage 4 and the same test; plays an animation, removes the boss from its square and frees its records, clears the state word (`+0xA`) of the structure that `lookup(x = 0x0C, y = 0x11, type 0x12)` returns, sets stage 5 and runs the ending text.
-6. **Reset** (`+0xAB5E`, in the behaviour VM entry): whenever the boss's VM runs while the stage is 3 or more it becomes 2. SOULFREEZER moves the boss's next act 200 ticks out, so SOULFREEZER, VORTEX and FORCEHAMMER must all be used within 200 ticks, and PROTECTOR's own 200-tick expiry (stage -> 1) must not fire first, i.e. all three within PROTECTOR's window.
+6. **Reset** (`+0xAB54..+0xAB6A`, in the behaviour VM entry `+0xAAFC`; **harness** since §36.1, 60 cases): whenever the boss's VM runs while the stage is 3 or more (an unsigned word compare: 5 and 0xFFFF too) it becomes 2, before his script runs. SOULFREEZER moves the boss's next act 200 ticks out, so SOULFREEZER, VORTEX and FORCEHAMMER must all be used within 200 ticks, and PROTECTOR's own 200-tick expiry (stage -> 1) must not fire first, i.e. all three within PROTECTOR's window.
 Rendering side (stage 4: `A4+0x1A20` frame counter advances on the tick for the boss sprite, `+0x2718`, `+0x12A0`) is cosmetic.
 
 ### 11.4 Tie order of equal-due events (**code**)
@@ -1480,7 +1480,7 @@ Method: **intro**: `rules_oracle/oracle_intro.c` runs bcdfq's entry (hunk 0 + 0)
 * Byte 6 (floppy / hard disk) is never changed here (a loaded file can change it; it then counts from the next menu, not modelled: the remake reads it at start-up).
 
 ### 31.5 Configuration.Dat byte 7: the cursor item (**code**, library `+0x1F6C2` / `+0x1F718`, `+0x1F7F0`)
-* The game hands byte 7 (config +0x5F) to the library's pointer routine `+0x1F7F0(d0, byte 7)` at the display set-ups `+0x1A6BC` / `+0x1A7B8` (the routine is also called at `+0x3BCA`, `+0x3C0E`, `+0x3DE4` with arguments not read here); it lands in the library's +0x12F. Every vertical blank the pointer sprite is placed by `+0x1F6C2`: at the mouse, except **with byte 7 set while the library's word +0x128 is set**: hidden (position 0, 0). That +0x128 means "an item is on the cursor" is **hyp** (its writer is not traced; with it clear the item sprites are parked at 0, 0, which fits). The cursor item's sprites (`+0x1F718`) are placed 12 px up-left of a position (+0x12A / +0x12C = -12, -12 at set-up): **byte 7 set: the mouse itself; clear: a 4-entry position ring read 3 vertical blanks behind the write** (the item trails the visible pointer). So byte 7 set = the item is the pointer; clear = the pointer stays and the item follows it.
+* The game hands byte 7 (config +0x5F) to the library's pointer routine `+0x1F7F0(d0, byte 7)` at the display set-ups `+0x1A6BC` / `+0x1A7B8` (the routine is also called at `+0x3BCA`, `+0x3C0E`, `+0x3DE4` with arguments not read here); it lands in the library's +0x12F. Every vertical blank the pointer sprite is placed by `+0x1F6C2`: at the mouse, except **with byte 7 set while the library's word +0x128 is set**: hidden (position 0, 0). +0x128 is the cursor item's gfx number (**code**, §36.4): `+0x1FAC4(gfx)` writes 0 for none, or builds the item's sprites from the icon bank (LUT `+0x26EF2`, MULU 0x1B0) and then writes the gfx. The cursor item's sprites (`+0x1F718`) are placed 12 px up-left of a position (+0x12A / +0x12C = -12, -12 at set-up): **byte 7 set: the mouse itself; clear: a 4-entry position ring read 3 vertical blanks behind the write** (the item trails the visible pointer). So byte 7 set = the item is the pointer; clear = the pointer stays and the item follows it.
 
 ### 31.6 What the remake gets
 * `intro.ts`: `parseIntro` (every table from the user's bcdfq through its instructions: the three palettes, the working palette, the chunk tables, the copy sizes, the timers, the dissolve's offset pairs and patterns, the music fade count, the song), `IntroMachine` (the entry as a generator over 'tof' / 'tick' / the music calls), `IntroTime` (the CIA ticks of the ported player against the blanks, `MusicTimeline`), `introTrace` (the oracle's format), `IntroClock` (real time; hyp: a press shorter than a tick still counts at the next tick).
@@ -1489,7 +1489,7 @@ Method: **intro**: `rules_oracle/oracle_intro.c` runs bcdfq's entry (hunk 0 + 0)
 * `front-view.ts` + `view-factory.ts`: **a new game starts at BlackCrypt's start-up**: the shell's first new game of a page load plays the intro (pointer hidden, the title song through `BcMusic` on the shell's audio stream: start, the 106 fade frames, stop at their blanks), then the main menu; a later New game shows the main menu. Meanwhile the world is held (A4+0x1E88 = 1; `engine.ts` `isFresh` marks states made by `newGame`). Load / new party end in a loaded slot (the session runs it; its view shows the begin page and Delay(200), then play); exit goes black (status line). URL `?intro=0`: straight into play (the old behaviour; the walker hook `?game=blackcrypt&map=1&play=1` never had a start-up); `?intro=menu`: the main menu without the intro.
 * Configuration: the shell's new **per-title store** (`tools/remake/settings.ts` `titleStore`, `ViewContext.store`, under `crawl.title.<engine>.<key>`) is the remake's Configuration.dat: the menu's save writes it, its load reads it (else the user's own Configuration.Dat). The game runs with the stored bytes, else the user's file (else the shipped defaults, hyp: the original refuses to start without the file). Bytes 0..5 go to `ui.ts`'s key map (`BcUi.isGameKey`; `rules-input.ts` `AMIGA_RAW` now maps the whole keyboard by position, so any key the menu accepts works); byte 7 to the cursor item (31.5: set = the browser's pointer hidden while an item is held and the item on the mouse; clear = the pointer shown and the item trailing it by 3 blanks of time). The shell's own convenience keys (W / S / A / D, Q / E, ...) are not affected by the bindings.
 * Browser check (headless Chromium, 2026-12-04, shell `?launch=blackcrypt&debug=1`, `build/bc-intro/`): the logo at 2.5 s (timer 431, pointer hidden), the title at 13.5 s, the title with its banner at 18.5 s (timer 0, waiting), a click -> the plot text, a click -> fade, music fade, the main menu (A4+0x1E88 = 1); configuration -> define keys: S, W, W (refused), F1 (refused), A, D, Q, E -> bytes 21 11 20 22 10 12; the pointer item toggled; save -> the per-title store holds the 8 bytes and the main menu fades in; create new party -> menu 3 -> slot A ("game A" in the shell's slots) -> after Delay(250 + 25) the begin page (the loaded game, A4+0x1E88 = 1) -> a click, Delay(200), play (A4+0x1E88 = 0) with W moving forward. `?intro=0`: play at once, Esc still opens the game menu; `?intro=menu`: the main menu; the walker hook unchanged. No page errors. Listening quality not checked by the agent.
-* Not modelled / open: bcdfp's creation screens (since ported, section 32), its disk checks and write failures, the disk check on a floppy configuration (byte 6 = 0), the game's own pointer sprite image (the browser's pointer stands in), a loaded configuration's byte 6 before the next start, the intro's disk time.
+* Not modelled / open: bcdfp's creation screens (since ported, section 32), its disk checks and write failures, the disk check on a floppy configuration (byte 6 = 0), the game's own pointer sprite image (the browser's pointer stands in), a loaded configuration's byte 6 before the next start, the intro's disk time. Graded in §36.4: the disk items do not apply to a remake, and the menus use the system pointer. Open: the in-dungeon and creation pointer sprite, and the intro's disk time.
 
 ## 32. Pass 25 (2026-12-04): bcdfp's character creation screen (`remake/creation.ts`, `oracle_chargen.c`, `make_vectors_chargen.py` -> `vectors_chargen.json.gz`, 240 cases, 53 KB; `remake/creation.test.ts`, `remake/game-menu.test.ts`, `remake/chargen.test.ts`)
 
@@ -1514,13 +1514,14 @@ Method: `rules_oracle/oracle_chargen.c` loads the user's bcdfp (code hunk at 0x1
 ### 32.4 Display effects (**code**: the vertical blank's routines and the copper list read, not run)
 * Fades (LAB_0131): 16 steps, each at a vertical blank where 1113(A5) (toggled every blank) is set, so every second blank; in: every gun +1 towards LAB_0148 when it differs (no direction check); out: every non-zero gun -1. The copper palette before the fade in is taken as black (**hyp**: BlackCrypt faded its menu screen out before message 1).
 * The cursor's blink: LAB_00CD(1) puts seven MOVE COLOR19 into a copper list, LAB_00CC(k) moves its seven WAITs to the band of character k (lines from a 4-word table: the name row's line, display window from line 0x28); every vertical blank a counter runs down: dark green 0x020 for 15 blanks, the 7-step ramp for 26; LAB_00D1(38) shows the ramp for 38 blanks at once (each typed key). Below the band colour 19 keeps the last value for the rest of the frame (the highlight frame above it keeps the palette's dark green). LAB_00CD(0) turns the MOVEs into WAITs.
-* Not modelled: the fade's write to the copper byte at 970(A5) (a WAIT line moved by the step, purpose not read); the pointer sprite (the browser's pointer stands in).
+* The fade's copper byte 970(A5) (**code**, §36.4) is DIWSTRT's line byte of the second display window, the message band at lines 242-249 (the list `+0x24E0`, as the dungeon's). A fade out closes the band over its first 8 steps, a fade in opens it from the bottom. bcdfp prints nothing into that band, so nothing visible changes and the remake draws no band.
+* Not modelled: the pointer sprite (the browser's pointer stands in).
 
 ### 32.5 What the remake gets
 * `creation.ts`: `parseCreation(bcdfp, bcdfo)` (the descriptors, the portrait descriptor, the region list, the templates, the raw-key table, the arrow boxes, the number places, the palette, the two fonts, the copper ramp, the band lines and the display window, each found from the instruction that reads it), `CreationMachine` (both screens, the blits, every routine of 32.2-32.3 as a generator, the fade, `vblank()` for the copper effect, `rgba()` with colour 19 per row, `party()`), `creationTrace` (the oracle's format), `creationFlow` (inside the menu flow: 'tof' per waited blank, 'wait' when GetEvent has nothing, a left press becomes the region under it, a key down its raw code; the browser's shift sets qualifier bit 0, **hyp**).
 * `game-menu.ts` `newParty`: with the creation screen (`MainMenuExtras.create`, the user's bcdfp and bcdfo fetched with BlackCrypt): Delay(200), the screen, then menu 3; the save carries the party (`FlowYield.save.party`, `FlowHooks.save(letter, fresh, party)`), and `view-factory.ts` starts `BcEngine.newGame(world, seed, { party })`. Without the files the old note and the default party. A cancel in menu 3 drops the party (message 8, the main menu).
 * Browser check (headless Chromium, 2026-12-04, shell `?launch=blackcrypt&debug=1&intro=menu`, `build/bc-chargen/`): main menu -> create new party -> after Delay(200) and the fade the creation screen; shift + Backspace, five letters, a portrait, STR raised three times; the Cleric's panel, two Backspaces, INT raised; the enter button -> the save menu -> slot A -> the begin page -> play with the created names, portraits and stats (the debug pane lists them). No page errors.
-* Open (`bc-remake-chargen-edges`, low): bcdfp's disk check and its write-failure pages (a shell slot cannot fail), the fade's copper byte, the qualifier mapping (which shift sets which bit), the pointer image.
+* Open (`bc-remake-chargen-edges`, low): graded in §36.4. Only the pointer image is left (`bc-remake-pointer-sprite`).
 
 
 ## 33. Pass 26 (2026-12-04): floor items where the game draws them; the dark square; the view wipe (`rules-flooritem.ts`, `rules-wipe.ts`, `make_vectors_flooritem.py` -> `vectors_flooritem.json.gz`, 600 + 400 + 300 + 24 + 200 + 1 cases, 31 KB; `rules-flooritem.test.ts`, `remake/live-scene.test.ts`; remake `remake/live-play.ts` `withFloorItems`, `view-factory.ts`)
@@ -1643,9 +1644,9 @@ The tick family has no null control; its test checks both the stage-4 case and t
   2. Per step: restore `+0x26538` (from A5+0xAC without the `+0x4B4` offset), one 6-plane blit per output row (minterm 0xFCA, AFWM 0xFFFF, ALWM 0, moduli 0, no x clip, no mirror), then the buffer swap `+0x203A0`.
   3. At the end: restore, wait for A5+0x514 (patched to NOP in the harness), swap, copy `+0x249DA`.
 * **Port:** `shrinkPlan` / `shrinkRow` / `shrinkBlits` reproduce every blit's registers for all 48 cases, sprite heights 16..140.
-* **Open:**
-  * Under h = 16 the row-table loop overruns memory (not modelled; no shipped sprite is that small).
-  * The swap waits for the vertical blank, so the remake shows one step per blank (`shrinkBlanks` = steps + 1, the old picture for the first): **hyp**.
+* **Edges (§36.3):**
+  * Under h = 16 the step count goes to 0xFFFF and the table loop writes 512 KB from `+0x228BC` (h = 8: a divide by zero first); at h >= 136 the step table runs 2 bytes into `+0x2293C`'s first instruction. Neither can happen in the shipped game: DISMISS only reaches the square in front (descriptors 12f + 2, heights 31..128 on the 13 levels).
+  * Timing: a bus model on the harness's CPU clocks (§36.3), **hyp**; it replaces "one step per blank".
 
 ### 35.2 Estoroth at stage 4: the fill and the vortex (**harness**, 40 cases)
 * At stage A4+0x1A1E = 4, with Estoroth (gfx 0x80C5) on square (1, 0) in front, the kind-13 handler `+0x25B0` calls these before his sprite:
@@ -1697,12 +1698,73 @@ The tick family has no null control; its test checks both the stage-4 case and t
   * Estoroth's event 5 step 0 notes `msfx` with `roar: true` and the two channel requests (needs rules-tables.json `monsterFx`). The shell plays them from the user's level-13 sample bank like any other `msfx` (`remake/sound.ts` `voicesFor`).
 * **The shell view (`view-factory.ts`, `monsterfx-view.ts`):**
   * The `shrink` note goes through the wipe queue: the old picture for one blank, then step k over the view without the monster, from the user's monster atlas frame, unmirrored, rows sampled by `shrinkRow`. Input is dropped meanwhile. Gfx 0xB9 gets the fast wipe.
-  * At stage 4 with Estoroth in front: the fill in colour 0, the effect's group A4+0x1A20 from the user's BCSPEED atlas (`bcspeed-effects.json`), then his sprite again on top. **hyp:** the remake paints after the walker, so anything nearer than his square inside the rectangle is covered.
+  * At stage 4 with Estoroth in front: the fill in colour 0 and the effect's group A4+0x1A20 from the user's BCSPEED atlas (`bcspeed-effects.json`) are draw items in his place in the list, right before his sprite (`live-play.ts` `bossBackdropItems`, since §36.2; before that they were painted over the finished picture).
 * **Loot after a kill (corrects §34.4; code):** the loot is linked after both wipes and shows at the redraw `+0x8180`. The sim's order already matched this.
-* **Open:**
-  * Both squares of an op 0x0A move are tested against the party's current redraw box (as the game does), but the remake shows one picture per frame, so two wipes in one tick play back to back (**hyp**).
+* **Two wipes in one op 0x0A (settled in §36.2, code):** the game's wipes are blocking calls, so they play back to back in the game too; the first ends on a picture with the monster on neither square. The sim notes `at: 'old' | 'new'`, and the shell leaves the monster out of the picture during the `old` wipe.
 * **Browser check** (2026-12-04, shell `?launch=blackcrypt&debug=1&intro=0`, headless Chromium, `build/bc-monsterfx/`):
   * `dismiss-before`, `dismiss-00..23`, `dismiss-after`: map 1's Rock Eye at (6, 2) from (5, 2) facing east, DISMISS cast with the effects slowed 8x. The ball squashes over 6 steps and the clean view follows.
   * `boss-stage4-*`, `boss-stage3`: map 13, Estoroth from the square south of him, stage poked to 4. The black rectangle with the blue vortex around him; at stage 3 the plain view.
-  * The sim's own act resets the stage to 2 after a few ticks (`bc-sim.ts`, existing behaviour), so only the first frames show stage 4.
+  * The sim's own act resets the stage to 2 after a few ticks, so only the first frames show stage 4. That is the game's rule (§11.3 item 6, harness in §36.1): the poke skipped SOULFREEZER's 200-tick reschedule of his act.
   * No page errors.
+
+## 36. Pass 29 (2026-12-04): Estoroth's stage reset, the boss backdrop in list order, the VM's two wipes, the shrink's timing and edges, the chargen / configuration edges (`rules-monsterfx.ts`, `make_vectors_monsterfx.py` -> `vectors_monsterfx.json.gz` (new family `stage`, 60 cases; the shrink family's CPU clock stamps), 44 KB; `rules-monsterfx.test.ts`, `bc-sim-monsterfx.test.ts`, `remake/monsterfx-view.test.ts`, `remake/monster-view.test.ts`; remake `live-play.ts`, `view-factory.ts`, `browser.ts`, `headless.ts`)
+
+Method: `oracle_spell` gains token **Y**. With Q it stamps every recorded blit with the 68000 clock count since the call started (musashi's per-instruction cycles, no wait states, no DMA). The new **stage** family runs the VM entry `+0xAAFC` for real on Estoroth and on other gfx, with the stage A4+0x1A1E varied (0..6, 0x8000, 0xFFFF). The other families' records are byte-identical to pass 28 (deterministic regeneration checked).
+
+### 36.1 Estoroth's stage reset is the game's (**harness**, 60 cases)
+* `+0xAB54..+0xAB6A`: `cmpi.l #$80C5` on the gfx word, `cmpi.w #3` on A4+0x1A1E with `bcs` (unsigned), then `move.w #2`.
+* So any stage from 3 up (5 and 0xFFFF too) drops to 2 when he activates, before his script runs. Other gfx (0x00C5, 0x80C4, 0x80C6, ...) are left alone.
+* The sim's reset (`bc-sim.ts` `runMonster`, now `bossStageReset`) was right. The pass-28 browser check saw it because the stage was poked without SOULFREEZER's 200-tick reschedule of his act (§11.3).
+* Null controls (each fails): a signed compare, a reset only at stage 4, a test on the low byte only.
+
+### 36.2 The backdrop in list order; the VM's two wipes (**code** for the order; the routines are harness, §35)
+* **Backdrop:** the kind-13 handler draws the fill and the vortex right before his sprite, at his place in the drain (§34.1). The list draws these after him and over the backdrop: the rest of his square by priority (near-corner monsters 0x14 after a centre one), then the depth-0 squares (lateral -1, +1, 0: their walls and floor items).
+  * The remake now builds the fill (a one-frame bank `bc-fill:<w>x<h>:<colour>` in the tileset palette) and the group's GFK sprites as draw items with his priority (`live-play.ts` `bossBackdropItems`, through `withMonsters`). The package's painter and `inListOrder` put them in the game's order.
+  * The shell, the walker hook and the headless renderer all get it (`BcLiveOptions.bossFx`). `monsterfx-view.ts` no longer paints over the finished picture.
+  * Test (synthetic): his square's alcove is under the fill; an item on the party square is over it; the old paint-after order covers that item (null control).
+  * Test (retail, map 13 headless): the fill, then only GFK sprites, then his sprite; nothing at stage 3.
+* **Two wipes:** `+0x237E0` is a blocking call (its 16 or 8 steps wait inside it, §33.6), so op 0x0A's two wipes run back to back in the game too. Between them the back screen holds the redraw with the monster unlinked from both squares.
+  * The sim's VM wipe note carries `at: 'old'` (no square holds the records) or `'new'`.
+  * The shell (`view-factory.ts`, a wipe request's `hide`) leaves that monster out of the picture during an `old` wipe (`BcLive.hidden`, `monstersInView`'s `hidden`). So two wipes show old -> empty -> new.
+  * Test: party facing +x at (35, 18), monster (37, 19) -> (38, 18): notes `old`, `new`.
+
+### 36.3 The shrink: edges and timing
+* **Short and tall sprites (code + census):**
+  * The step table at `+0x228BC` has 0x80 bytes: a count word and 8 bytes a step. So 15 steps fit, and h >= 136 (16 steps) writes its last rows word over `+0x2293C`'s first instruction (`move.l d2, -(a7)`). That is harmless for the call that does it (`+0x2293C` already ran) but breaks the next call.
+  * h < 16 gives d5 = -1: the DBRA runs 65,536 times, writing 512 KB from `+0x228BC` over the rest of S_1 and beyond. h = 8 divides by zero (`divu` by h - 8) first.
+  * Neither happens in the shipped game. DISMISS acts on the front square only (§10.4), so depth = 1 and the descriptor is 12f + 2. Their heights on the user's 13 levels are 31..128; the h < 16 descriptors (levels 2, 3, 5: depth index 2) are never DISMISS targets.
+  * `shrinkPlan` returns `none` for h < 16, as before.
+* **What fixes the timing (code):**
+  * Every swap `+0x203A0` sets A5+0x46D and spins until the vertical blank clears it.
+  * Every row blit is started and then waited for (`btst #6, 2(a6)` at `+0x22B6E`), so the CPU and the blitter take turns.
+  * At the end: the restore, then A5+0x514 is cleared and awaited (the level-3 handler sets it, `+0x1E982`), then the swap. So the clean view comes one blank after the blank that follows the restore.
+* **CPU clocks (harness, token Y):** `SHRINK_CPU`, every phase within 0.5 % (the set-up 1 %): set-up 12,990 + 347 n, save 1,026, a step 1,767 + 1,054 rows, the last restore 1,757. Null controls: the per-row clocks halved; the set-up without its n term.
+* **The bus (hyp, a model; `busModel`, `blitClocks`, `shrinkSchedule`):**
+  * The blitter costs 2 colour clocks a word for A + D and 4 for A + B + C + D. It gets only the slots the display leaves: 6 low-resolution planes on display lines 40-239 (DDF 0x38-0xD0, 120 of each line's 227 clocks), plus 27 fixed slots a line.
+  * The CPU runs at half speed inside the fetch window.
+  * PAL: 70,824 clocks a frame, 54 % free. NTSC: 59,605, 48 %.
+* **Result on the shipped targets (PAL, blanks a step):**
+  * A 64 x 38 sprite: 2, 1, 1, clean at blank 6.
+  * A 96 x 126 sprite: 4, 3, 3, 3, then mostly 2, the last 1s, clean at blank 33 (0.66 s).
+  * NTSC is slower (39 blanks).
+  * Before, the remake showed one step a blank. Whether the real machine matches needs a capture.
+* The shell takes the schedule from `shrinkSchedule` with the shell's region (one step a blank without the S_1 constants).
+
+### 36.4 Creation and configuration edges (**code**)
+* **bcdfp's qualifier byte 202(A5):** its keyboard handler (`+0x2A4C..+0x2A80`) sets bit (code - 0x60) on a press of raw codes 0x60..0x67 and clears it on release. So bit 0 = the left shift, bit 1 = the right shift, bit 2 = caps lock, ...
+  * The creation screen tests bits 0 | 1, so either shift erases the whole name.
+  * The shell now maps ShiftLeft / ShiftRight to bits 0 / 1 (`view-factory.ts`; before, any shift gave bit 0: same behaviour).
+* **970(A5):** the line byte of the second window's DIWSTRT (§32.4: the message band; the fade's curtain). bcdfp prints nothing into the band (no BSR to its band printer `+0x2C94`; a call through a table is not ruled out), so nothing visible changes.
+* **The library's +0x128:** the cursor item's gfx (`+0x1FAC4`, §31.5). This settles the hyp.
+* **Disk edges (do not apply to a remake):**
+  * bcdfp's disk check and its write-protected / disk-full pages; the configuration menu's floppy check `LAB_0030` (byte 6 = 0: Lock the volume, a page until it is there).
+  * A loaded file's byte 6: it only selects those checks.
+  * A missing Configuration.Dat: a fatal exit in the original. The remake keeps the shipped defaults on purpose.
+  * The shell has no volumes and its slots and store cannot fail.
+* **The pointer:**
+  * BlackCrypt's menu screens use the Intuition pointer: no SetPointer call; the -270 calls there are graphics' WaitTOF. So the system's pointer is right there, and the browser's stands in.
+  * In the dungeon and on bcdfp's creation screen the pointer is the game's hardware sprite (bcdfa entry 5 `+0x7110` / bcdfo `+0xA028`, the same 11 x 11 arrow; DOS-confirmed). The remake does not draw it yet: open, `bc-remake-pointer-sprite`.
+
+### 36.5 Music (`bc-remake-music-open`)
+* The walker hook's ending now has an audio service of its own (`browser.ts`: a `ShellAudio` made at the ending, unlocked by the page's gestures). The epilogue's songs play there as in the shell.
+* Still open: the A500 output filter model (not compared with a machine) and the intro's disk time.

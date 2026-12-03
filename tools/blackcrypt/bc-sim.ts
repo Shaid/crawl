@@ -20,7 +20,7 @@ import {
 } from './rules-spell';
 import { awardXp, hpAtLeastMorale, monsterSpecial, runBehaviour, vitalsTick, VM_CALLS, type AiScripts, type VmMonster, type VmCall } from './rules-monster';
 import { MoveWorld, activationScan as _unusedMoveScan, pursue, approach, wander, monsterAct as moveAct, pathfind, adjacent, addToSquare, type ActEnv, type MoveCall } from './rules-move';
-import { vmBeside, vmTeleport, bossFrameTick, bossRoar, type MonsterFxTables, type RelocHooks } from './rules-monsterfx';
+import { vmBeside, vmTeleport, bossFrameTick, bossRoar, bossStageReset, type MonsterFxTables, type RelocHooks } from './rules-monsterfx';
 import {
   OBJ, CELL, QN, freeObj, unlinkObj, insertObj, adjustWeight, scheduleEvent, activationScan, hitReadyDelay, pickTargetsMem, castSpell9,
   openDoor, stepCost, adjustVitals, lookupType, cancelEvent, forceHammer, dispel, raiseDead, removeTrap, teleport,
@@ -551,7 +551,7 @@ export class BcSim extends ObjectWorld {
     const a = this.a, w = this.mw, S = a.w(OBJ(P) + 0x10), o = OBJ(P), s = OBJ(S);
     const xy = this.monsterXY(P); if (!xy) return;
     const pos = { x: xy[0], y: xy[1] };
-    if (a.w(o) === 0x80c5 && a.w(0x1a1e) >= 3) a.setW(0x1a1e, 2);
+    bossStageReset(a, a.w(o));   // +0xAB54: Estoroth's activation drops a stage >= 3 to 2 (rules-monsterfx.ts, harness; game-rules 35.7): the game's behaviour
     const vm: VmMonster = { gfx: a.w(o), b3: a.b(o + 3), b5: a.b(o + 5), b7: a.b(o + 7), hp: a.sw(o + 8), w0c: a.w(o + 0xc), type: a.w(o + 0xe), pc: a.w(s + 4), maxHp: s16(a.w(s + 8)), s0e: a.b(s + 0xe), vars: [0, 1, 2, 3, 4].map(i => a.b(s + 0xf + i)) };
     const pathRes = vm.type === 10 ? pathfind(w, P, pos.x, pos.y, w.party.x, w.party.y).result : 0;
     const world = { px: a.w(0x1742), py: a.w(0x1740), x: pos.x, y: pos.y, hookRet: 0, tick: this.tick, a1e8e: pathRes };
@@ -566,7 +566,8 @@ export class BcSim extends ObjectWorld {
       else if (c.off === VM_CALLS.step || c.off === VM_CALLS.teleport) {
         // the VM's relocations (rules-monsterfx.ts, harness; game-rules 35.4-35.5): op 9 appears beside the party (the scan +0x8D7E around the party's square with S.b0B = 4 for
         // the call, rules-move.ts adjacent), op 0x0A moves to its square; each runs the tick-end flush and a fast wipe when a square it touches is in sight
-        const hooks: RelocHooks = { redraw: () => {}, reveal: () => revealAround(a), wipe: d0 => this.note('wipe', { d0, flagged: false, cause: 'vm', P }) };
+        // `at`: op 0x0A wipes once with the records unlinked from both squares (`old`) and once after the link (`new`); op 9 only after the link (game-rules 35.6, code)
+        const hooks: RelocHooks = { redraw: () => {}, reveal: () => revealAround(a), wipe: d0 => this.note('wipe', { d0, flagged: false, cause: 'vm', P, at: this.monsterXY(P) ? 'new' : 'old' }) };
         if (c.off === VM_CALLS.step) {
           const px = a.w(0x1742), py = a.w(0x1740), b0b = a.b(s + 0xb);
           a.setB(s + 0xb, 4); const list = adjacent(w, P, px, py, px, py).list; a.setB(s + 0xb, b0b);

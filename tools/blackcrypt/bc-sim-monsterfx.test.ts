@@ -44,8 +44,22 @@ describe('the VM\'s relocations in the world (game-rules 35.4-35.5)', () => {
     expect(s.monsterXY(P)).toEqual([38, 18]);
     const w = (s.log as L[]).filter(l => l.what === 'wipe' && l.cause === 'vm');
     expect(w.map(l => l.d0)).toEqual([1]);
+    expect(w.map(l => l.at)).toEqual(['old']);   // the records are unlinked from both squares at this wipe
     // the old square is empty
     expect(s.a.w(CELL(12, 11) + 2) & 0xfff).not.toBe(P);
+  });
+});
+
+describe('op 0x0A with both squares in sight: two wipes, the first with the monster on neither square (game-rules 35.6, code)', () => {
+  it('old then new, each d0 1; the shell hides the monster during the first (view-factory.ts `hide`)', () => {
+    const s = mkSim({ monsters: [] });
+    const P = s.addMonster(mon({ x: 37, y: 19, gfx: 0x80b2, moveType: 5, awake: true }));
+    s.a.setW(OBJ(s.a.w(OBJ(P) + 0x10)) + 4, 21);
+    s.a.setW(0x1742, 35); s.a.setW(0x1740, 18); s.a.setW(0x1744, 1);   // facing +x: the box is x 36..38, y 17..19, both (37, 19) and (38, 18) inside
+    s.step1([]); s.step1([]);
+    expect(s.monsterXY(P)).toEqual([38, 18]);
+    const w = (s.log as L[]).filter(l => l.what === 'wipe' && l.cause === 'vm');
+    expect(w.map(l => [l.at, l.d0, l.P])).toEqual([['old', 1, P], ['new', 1, P]]);
   });
 });
 
@@ -67,6 +81,20 @@ describe('DISMISS and Estoroth in the world (game-rules 35.1-35.3)', () => {
       expect(log.indexOf(sh[0])).toBeLessThan(log.findIndex(l => l.what === 'monster-dead'));
     }
     expect(done).toBe(true);
+  });
+  it('Estoroth\'s activation drops stage 4 back to 2 (+0xAB54, harness in rules-monsterfx.test.ts: the game\'s rule, not a sim fault); another monster\'s does not', () => {
+    const run = (gfx: number) => {
+      const s = mkSim({ monsters: [], hp: [300, 300, 300, 300] });
+      s.addMonster(mon({ x: 12, y: 11, gfx, hp: 600, maxHp: 600, awake: true }));
+      s.a.setW(0x1a1e, 4);
+      const seen: number[] = [];
+      for (let i = 0; i < 10; i++) { s.step1([]); seen.push(s.a.w(0x1a1e)); }
+      return seen;
+    };
+    const boss = run(0x80c5);
+    expect(boss.at(-1)).toBe(2);
+    expect(boss.indexOf(2)).toBeGreaterThanOrEqual(0);   // at his first act after the poke, and it stays there
+    expect(run(0x80b2).every(v => v === 4)).toBe(true);
   });
   it('the vortex group A4+0x1A20 turns every tick at stage 4 only', () => {
     const s = mkSim({ monsters: [] });

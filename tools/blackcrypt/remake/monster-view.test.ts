@@ -99,6 +99,31 @@ describe.skipIf(!haveData || !haveAssets() || !MV)('monsters where the game draw
     expect(checked).toBeGreaterThan(5);
     expect(differ).toBeGreaterThan(checked / 2);
   }, 240000);
+  it('Estoroth at stage 4 one square ahead (map 13): the fill and the vortex group are list items right before his sprite (game-rules 35.6); at stage 3 neither', () => {
+    const st = BcEngine.newGame(w, 1, { map: 13 }), a = st.sim.a;
+    let at: [number, number] | null = null;
+    for (let y = 1; y < 63 && !at; y++) for (let x = 1; x < 63 && !at; x++) if (st.sim.chain(x, y).some(id => a.w(OBJ(id)) === 0x80c5)) at = [x, y];
+    expect(at).toBeTruthy();
+    const frames = (stage: number) => {
+      for (let f = 0; f < 4; f++) {
+        const p = { x: at![0] - D4[f][0], y: at![1] - D4[f][1], facing: f };
+        if (st.sim.chain(p.x, p.y).length) continue;
+        a.setW(0x1a1e, stage);
+        const scene = loadViewHeadless(13, { level: 13, x: p.x, y: p.y, facing: f as 0 | 1 | 2 | 3 });
+        st.sim.party(p.x, p.y, f);
+        attachLive(scene, () => st); scene.view.setPose({ level: 13, x: p.x, y: p.y, facing: f as 0 | 1 | 2 | 3 }); scene.view.refreshLive();
+        const r = renderRGBA(scene, 2); writePng(resolve(OUT, `monsterview-boss-stage${stage}.png`), r.rgba, r.width, r.height);
+        return paintOrder(scene.view.items).filter(i => i.propType === 'monster').map(i => String(i.frame));
+      }
+      return null;
+    };
+    const s4 = frames(4)!, s3 = frames(3)!;
+    expect(s4).toBeTruthy();
+    const fill = s4.indexOf('fill'), boss = s4.findIndex(f => f.startsWith('m13_'));
+    expect(fill).toBeGreaterThanOrEqual(0); expect(boss).toBeGreaterThan(fill);
+    expect(s4.slice(fill + 1, boss).every(f => f.startsWith('gfk'))).toBe(true);
+    expect(s3.includes('fill')).toBe(false);
+  }, 60000);
   it("map 7's wall monster (gfx 0x80B9) two squares ahead is the front-wall piece of its square (+0x22C78 through the package slot front:0:1), not a sprite", () => {
     const st = BcEngine.newGame(w, 1, { map: 7 }), a = st.sim.a;
     const mon = st.sim.chain(7, 5).find(id => a.w(OBJ(id)) === 0x80b9);
