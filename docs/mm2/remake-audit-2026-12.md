@@ -1,0 +1,80 @@
+# Might & Magic II remake: gap audit (2026-12-04)
+
+What a player of the Amiga original sees and does from launch to the end of the game, set against what crawl has today, and the rounds that take the
+remake to "playable start to finish in the shell", the way Black Crypt got there (`docs/blackcrypt/remake-audit-2026-12.md`): per round, harness the
+game's routine in Unicorn, port it, wire it into the engine and the shell view, tests with null controls, screenshots.
+
+Sources: the engine and its plan (`tools/mm2/remake/`, `docs/mm2/remake-plan.md`), the rules status block of `docs/mm2/amiga/game-rules.md`,
+`docs/mm2/amiga/data-structure.md`, `docs/mm2/TODO.md`, and a headless run of the shell and the walker hook (below). Vairn/MM2 is a behaviour reference
+only; nothing of it is ported. Retail text is described, never quoted.
+
+## What works today (headless run, 2026-12-04)
+
+Playwright Chromium against the dev server: the shell (`/tools/remake/index.html?launch=mm2`) and the walker hook (`/tools/walker/index.html?game=mm2&play=1`).
+Screenshots: `build/mm2-audit/` (before this round) and `build/mm2-events/` (after), gitignored.
+
+| Step | Result |
+|---|---|
+| Launcher | MM2 detected by names and sizes; coverage bar shown |
+| Launch | straight into play: the six retail starters in Middlegate, explore mode. No title, intro, menu, roster or Inn |
+| 3D view | town walls, sky and torches; follows moves and turns. The picture sits in the top-left of the stage (the frame is narrower than the 320x200 canvas) |
+| Walk, turn, rest | work; rest does not move the clock (open) |
+| M (debug encounter), A, Space rounds | the prompt lists the monsters; the battle runs round by round in the HUD; the 3D view does not change (no monster picture) |
+| Party wipe | game over; every key refused; only New game |
+| Save, reload, load | restores exactly; the slot shows a tick count that means nothing for a turn-based game (cosmetic) |
+| Console | no errors or warnings |
+| **Before this round:** event cells | silently filtered: no signs, services, exits, fights |
+| **After this round:** event cells | the first steps north show a sign, then reach the temple's door (reported as a service); key waits, fixed fights and map transitions run (tests) |
+
+## The game, part by part
+
+Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine stands in), **hyp**, **missing**. Size: S (a day), M (a round), L (several rounds).
+
+| Part | What the original does | crawl today | Evidence / oracle | Size |
+|---|---|---|---|---|
+| Title, intro | animated title from the `.anm`/`.32` art, then the main menu (overlay hunk) | missing | `.anm` / `.32` codecs verified-real (`anm.ts`, `image32.ts`); the overlay hunk is mapped in the harness (pass 4); the intro's sequencing is not read | M |
+| Copy protection | a question answered from the manual / code wheel (`globe.32` is XOR-coded; opcode 0x30 compares a typed answer) | missing | `copy-protection.ts` decodes the blob; the check's routine is not traced. Answers are never written anywhere; a remake would compare against the user's own data | S-M |
+| Roster, party creation | create / view characters, party in / out (the Inn) | partial: creation, exchange stats and the party toggle are harnessed (14.2, 15.6) but not exposed; a new game takes the six starters | `rules5.ts createCharacter`, `rosterToggle`; the screens are overlay UI loops (mid-function method works, 15.4) | M |
+| Towns: inn, tavern, temple, mage guild, blacksmith, training, specials | entered by event cells (opcode 0x0E services 1-8, 100, 126-131, 201-207, 226, 253) | partial: the interpreter reaches them (this round) and reports the service; training (hall loop) and the shop's price / buy / sell are harnessed but the shop stock and the other screens are not | game-rules 5.4, 14.5, 15.3, 15.4, 16; service routines located (16) | L (2 rounds) |
+| First-person view | the 3D window with walls, doors, signs, sky; the party's view of the square ahead | partial: the walker's frustum renderer driven by the engine pose; opened doors not drawn open; sign pictures (opcode 0x0B) not drawn; picture does not fill its stage | `tools/walker-mm`, `mm2-remake-view`; sign index tables are in the DATA hunk (16) | M |
+| Screen furniture | party roster lines, the text window, the message line, the compass / time | missing: a plain-text HUD and the shell's event log | the draw routines are UI (not traced); font and layout from the user's files are not decoded | M |
+| Party command menu | per-member keys (attack, cast, quick action, order exchange, view, use, ...) | stub: engine commands stand in; the walker hook queues per-member orders | key map code-read (14.7); every branch ends in a harnessed rule | M |
+| Combat screen | the monster's animated picture in the view window, battle text, the command menu per member | partial: the battle rules are harnessed and run (round driver proven equal); no monster picture, text in the HUD | `.anm` decode verified; which sequence block is idle / attack is open (TODO ledger) | M |
+| Event scripts: signs, quests, teleports, fixed fights, traps | the `event.dat` interpreter on every event cell | **done this round** (game-rules 16): all 51 opcodes, the deferred 60..70 records, the cell fight, key waits and typed answers; host calls (sign pictures, sound, services) are events | `evcell` 2,987 + `evretail` 2,730 vectors (every retail triplet), null controls | done |
+| Overland and dungeons | 60 screens; neighbours by attrib; passability by terrain and skills | partial: movement on the real maps (code: Vairn-derived collision), screen borders; skills (mountaineering, pathfinding, walk on water) missing | `mm2-overland-passability-0x9424`, `mm2-env-from-attrib` | M |
+| Wandering encounters | a roll in the step handler | stub (engine option, 5% on the pages) | the main loop CODE+0xF1C is located, not harnessed (`mm2-remake-wander`) | S-M |
+| Time, calendar, eras | per-step clock, ageing, the era (time travel) and calendar gates | partial: `advance_time` harnessed and called per step; rest does not advance time; the era byte gates event scripts (16) | 13.7, 16 | S |
+| Rest, food | rest heals, eats, may be interrupted | done (5.5), except the time a rest takes | 5.5, 14.7 census | S |
+| Treasure, chests, traps | the found-item screen, chest disarm, trap effects | partial: treasure roll, disarm and trap damage harnessed; the hand-over UI, the trap picker and services 126-129 are not | 12.3, 15.6, 15.7 | M |
+| Sound, music | sound ids 0..9 from scripts (CODE+0x6FB8), combat sounds; music not surveyed | missing (the shell has an audio service) | not surveyed: sample banks and the player are not located | M |
+| Saving | the inn saves the roster and the game | done in the shell (JSON slots, mid-battle and mid-event saves restore exactly) | `engine.test.ts`, `events.test.ts` | done |
+| Endgame | the final quests, the control room (service 253), time travel, the win | missing beyond what the interpreter runs; selector 254 on screen 23 is undefined in the game | 16 | L |
+
+## Rounds to "playable start to finish in the shell" (priority order)
+
+1. **Event interpreter** (done 2026-12-04; why first: without it no town service, sign, exit, dungeon entrance, fixed fight or quest exists, so nothing past
+   walking around the first town can be played). Harness: CODE+0x175E2 with every opcode; port `rules7.ts`; engine main loop, key waits by replay, battle by
+   suspend / resume, map transitions; tests with null controls; screenshots `build/mm2-events/`.
+2. **Town services I: training, blacksmith, temple, inn** (`mm2-remake-services`). The service routines located in 16: harness each screen's logic
+   by mid-function entries (the 15.4 method), the blacksmith's stock list, the temple's prices, the inn's party in / out and save. Wire as an engine
+   'service' mode entered from the event's service call. The most-used services first: without them a party cannot heal, buy or level.
+3. **Screen and text window** (`mm2-remake-ui-screen`): the Amiga screen layout (view window, party lines, text window) drawn on the shell canvas from the
+   user's own art; event text in the game's window; sign pictures; the view filling its stage.
+4. **Party command menu and combat screen** (`mm2-remake-command-menu`, `mm2-remake-combat-screen`): harness CODE+0x119C2 per key (14.7's smallest next
+   step), the monster picture from `.anm` in the view window (trace which sequence block plays when).
+5. **Front end** (`mm2-remake-frontend`): title / intro, main menu, the roster and creation screens over the harnessed creation rules, the protection
+   check described and run against the user's data only.
+6. **Main loop and world** (`mm2-remake-mainloop`): the step handler's wandering roll and per-step work (CODE+0xF1C), rest time, overland passability and
+   skills (0x9424), the found-item screen (`A4-31052`).
+7. **Town services II and specials**: tavern, mage guild, the special halls, vendors, traps and found items (126-129), chests' hand-over and the trap picker.
+8. **Sound** (`mm2-remake-sound`): locate the sample bank and the player CODE+0x6FB8; play through the shell's audio service.
+9. **Endgame** (`mm2-remake-endgame`): the control room service, the eras and the win; then a full play audit as Black Crypt's.
+
+## This round in numbers
+
+- Harness: `tools/mm2/rules_oracle/rules8.py` units `evcell` (2,987 vectors; 277 synthetic committed in `vectors/evcell.json.gz`) and `evretail` (2,730, every
+  retail triplet, `generated/` only). All 51 opcodes and every host call occur in the committed subset.
+- Port: `tools/mm2/rules7.ts` (`cellEvents`, `runHandler`, `parseRecord`, `loadRecord`, `resumeAfterBattle`); tests `tools/mm2/__tests__/rules7.test.ts`
+  (matches; null controls: no facing bit, no era gate, no token-length table, no battle continuation).
+- Engine: `tools/mm2/remake/engine.ts` (event loop, 'event' mode, `answer` / `answerLine` / `trigger` commands, save / restore of a waiting event and a
+  pending event fight), `image.ts` (the event file mapped read only), shell keys (Y, N, Esc, digits) and HUD text; tests `tools/mm2/remake/events.test.ts`.

@@ -1,5 +1,8 @@
 # Might & Magic II remake: engine core (milestone 1, 2026-11-27)
 
+> **2026-12-04:** gap audit and the round plan to "playable start to finish": `docs/mm2/remake-audit-2026-12.md`. Round 1 (the event.dat interpreter,
+> game-rules 16) is done; the rows below are updated.
+
 The second implementation of the shell contract (`tools/remake/engine.ts`, `docs/remake-architecture.md`), written to settle that contract with a turn-based game after Black Crypt's real-time one.
 Code: `tools/mm2/remake/`. It contains no rule logic and no UI: every rule is a harness-verified port in `tools/mm2/rules*.ts` (see `amiga/game-rules.md`, "MM2 rules status"). Retail data is read at runtime from the user's files (`data/mm2/amiga/data/`, gitignored) and is never committed; the retail-data tests skip cleanly when it is absent.
 
@@ -25,7 +28,7 @@ Flow: `detect(files)` (file names and sizes of `mm2` 181,524, `map.dat`, `attrib
 
 ## Commands
 
-`move forward|back`, `turn +-1`, `rest`, `unlock`, `bash`, `equip`, `cast`, `encounter` (forces one), `prompt attack|hide|run|bribe`, `round` (with per-member `attack | shoot | cast | run | wait` orders), `takeLoot`, `shopBuy`, `shopSell`, `train`, `warp` (debug).
+`move forward|back`, `turn +-1`, `rest`, `unlock`, `bash`, `equip`, `cast`, `encounter` (forces one), `prompt attack|hide|run|bribe`, `round` (with per-member `attack | shoot | cast | run | wait` orders; in the event mode it answers Space), `takeLoot`, `shopBuy`, `shopSell`, `train`, `answer` (a key to a waiting event script), `answerLine` (a typed answer), `warp` and `trigger` (debug: run the cell's events).
 
 ## What is wired, and through which verified rule
 
@@ -47,7 +50,8 @@ Flow: `detect(files)` (file names and sizes of `mm2` 181,524, `map.dat`, `attrib
 | Retreat after a successful Run | hyp | CODE+0x11646 is not harnessed; the party is put back where it came from. |
 | Melee hit save flags | hyp | `applyHit` (CODE+0xFF42) is UI + damage; the engine hands `damage_char` no luck / percentage save and no damage type. The attack-verb `rand(1,8)` the routine draws is drawn after the roll (order hyp). |
 | Monster special `CODE+0x1042C` and spell verbs 9, 11-14, 29 | open | Reported as events, no effect. |
-| event.dat scripts (signs, shops, inns, quests, teleports, fixed monsters) | stub | Event cells (`collision & 0x80`) are reported (`event-cell`), not executed; the opcode disassembler exists (`event-vm.ts`). Shops are therefore a one-line stock built by the command. |
+| event.dat scripts (signs, shops, inns, quests, teleports, fixed monsters) | **harness** (2026-12-04) | The interpreter is `rules7.ts` (game-rules 16): after a step the engine runs the main loop's re-run (`eventLoop`); a key or typed answer puts the engine in the `event` mode (answer with `answer` / `answerLine`; the call is replayed from the memory before the events, so the draws are exact); a fight stops the routine (`BattleSuspend`), runs the harnessed encounter with the script's monsters and finishes with `resumeAfterBattle`; a map transition loads the screen. Without `event.dat` (optional file) cells are only reported. |
+| Event host calls | stub | The service screens behind opcode 0x0E (inn, tavern, temple, mage guild, blacksmith stock, specials) are reported as `event-service` with a role [hyp, from their screen text]; sign pictures and sounds are events only; the map loader beyond the event state is `enterScreen` (code). Shops are still the one-line stock built by the command. |
 | Door / chest trap effect | stub | The damage half is harnessed (15.7) but the picker that chooses the effect is UI; a sprung trap is reported (`trap: true`), no damage. |
 | Gold / gems / loot hand-over after a fight | hyp | The UI part is not harnessed; policy above. |
 | Which town screen holds a Hall of Training | hyp | Training is allowed on screens 0-9 (the hall tables are indexed by the screen). |
