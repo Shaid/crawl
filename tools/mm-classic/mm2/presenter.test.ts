@@ -68,9 +68,11 @@ describe.skipIf(!have)('MM2 original mode: font, painter, overlays, hotspots (re
     expect(byClick.id).toBe('bash');
     expect(byClick.cmd).toEqual(p.keyAction(st, 'KeyB')!.cmd);
     const party = p.hotspots.find(x => x.id === 'action:view.4')!;
-    p.apply(st, p.clickAction(st, party.c0 * 8, party.r0 * 8 + 8)!.id);
-    expect(p.adapter.ui.sheet).toBe(3);
-    p.apply(st, 'sheet.close'); p.update(st);
+    const pick = p.clickAction(st, party.c0 * 8, party.r0 * 8 + 8)!;
+    expect(pick.cmd).toEqual({ kind: 'command', key: 0x34 });   // the character sheet CODE+0x907A, run by the game's routine (game-rules 24.3)
+    p.apply(st, pick.id);
+    expect(p.adapter.ui.selected).toBe(3);
+    p.update(st);
     const key = p.hotspots.find(x => x.id === 'action:panel.protect')!;
     p.apply(st, p.clickAction(st, key.c0 * 8, key.r0 * 8 + 8)!.id);
     expect(p.adapter.ui.panel).toBe('protect');
@@ -83,8 +85,8 @@ describe.skipIf(!have)('MM2 original mode: font, painter, overlays, hotspots (re
     expect(Mm2Engine.view(st).service?.need).toBe('line');
     const row = () => { p.update(st); const s = composeScreen({ m: st.mem, exe: a.exe, v: Mm2Engine.view(st), ui: p.adapter.ui, monsterName: () => '' });
       const rows = s.cells.map(r => r.map(c => (c ? String.fromCharCode(c.ch) : ' ')).join(''));
-      return rows[rows.findIndex(l => l.includes('number, Enter:')) + 1] ?? ''; };
-    expect(row().slice(2, 4)).toBe('_ ');
+      return rows.find(l => /[0-9]*_ *$/.test(l.replace(/[^ -~]/g, ' ').trimEnd())) ?? ''; };   // the remake's entry line under the routine's own screen
+    expect(row()).toMatch(/_/);
     p.apply(st, p.keyAction(st, 'Digit1')!.id); p.apply(st, p.keyAction(st, 'Digit2')!.id);
     expect(row()).toContain('12_');
     p.apply(st, p.keyAction(st, 'Backspace')!.id); expect(row()).toContain('1_');

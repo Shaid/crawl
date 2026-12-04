@@ -14,6 +14,7 @@ import { TextScreen, type TextWindow } from './textscreen';
 import type { Mm2Exe } from './exe';
 import type { Mm2View } from '../../mm2/remake/engine';
 import type { Mm2Ui } from './adapter';
+import { GfxPages } from '../../mm2/cpu';
 
 const A4V = 0x167ffe;
 const ascii = (s: string) => [...s].map(c => { const v = c.charCodeAt(0); return v < 0x80 ? v : 0x3f; });
@@ -104,6 +105,13 @@ export function composeScreen(i: ComposeIn): TextScreen {
       lines.push('', ...(opts.length ? opts.map(o => o.slice(0, 24)) : ['1 open', '2 disarm', '3 detect', '4 leave']));
     }
     popupText(lines);
+  } else if (v.mode === 'command' && v.command?.gfx) {
+    // an explore command's routine (game-rules 24.3), drawn over this screen as the game draws it
+    new GfxPages(scr.pages).replay(v.command.gfx);
+  } else if (v.mode === 'service' && v.service?.gfx) {
+    // the service's own screen (game-rules 24): its routine run on the 68000 interpreter, its drawing replayed over this screen on the game's two pages
+    new GfxPages(scr.pages).replay(v.service.gfx);
+    if (v.service.need === 'line') msg(`${ui.bribe?.amount ?? ''}_`);   // the typed number CODE+0x3EE0 is the remake's entry line (hyp: where the game echoes it)
   } else if (v.mode === 'service' && v.service) {
     const s = v.service, lines: string[] = [];
     if (s.message) lines.push(...wrap(s.message.text, 24));
@@ -129,6 +137,8 @@ export function composeScreen(i: ComposeIn): TextScreen {
   }
   else if (ui.note && v.mode === 'explore') msg(`${ui.note}: not in the remake yet`);
   else if (v.mode === 'explore' && v.loot.length) msg(`L takes ${v.loot.length} item${v.loot.length > 1 ? 's' : ''}`);
+  // the main loop's message (a blocked step, the water hazard) as the game's routine draws it, while its redraw flag stands (game-rules 24.4)
+  if (v.line && !v.gameOver) new GfxPages(scr.pages).replay(v.line);
   return scr;
 }
 

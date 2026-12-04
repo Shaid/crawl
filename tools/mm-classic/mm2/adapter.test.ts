@@ -40,7 +40,7 @@ const bytes = (st: Mm2State) => Buffer.from(Mm2Engine.save(st));
 // one walk, the panel toggles, a member view, a forced encounter, a bribe attempt typed in full, then one battle round ordered member by member
 const KEYS: Step[] = ['ArrowRight', 'ArrowLeft', 'Numpad8', 'KeyP', 'KeyO', 'Digit2', 'Escape', 'ArrowDown', { engine: { kind: 'encounter' } },
   'KeyB', 'Digit2', 'Digit1', 'Digit0', 'Enter'];
-const IDS: (string | { engine: Mm2Cmd })[] = ['turn.right', 'turn.left', 'move.forward', 'panel.protect', 'panel.options', 'view.2', 'sheet.close', 'move.back', { engine: { kind: 'encounter' } },
+const IDS: (string | { engine: Mm2Cmd })[] = ['turn.right', 'turn.left', 'move.forward', 'panel.protect', 'panel.options', 'view.2', 'cmd.key.Escape', 'move.back', { engine: { kind: 'encounter' } },
   'prompt.bribe', 'bribe.gold', 'bribe.digit.1', 'bribe.digit.0', 'bribe.pay'];
 
 describe.skipIf(!have)('MM2 adapter: keys and the action list send the same commands', () => {

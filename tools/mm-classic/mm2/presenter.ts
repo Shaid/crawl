@@ -172,7 +172,7 @@ export function hotspotsFor(v: Mm2View, actions: MmAction[], exe: Mm2Exe, st: Mm
       const p = st.mem.r32(0x167ffe - 29722 + 4 * k);
       const first = p >= 0x100000 && p < 0x100000 + exe.code.length ? exe.code[p - 0x100000] : 0;
       const L = String.fromCharCode(first);
-      const id = first < 0x20 ? arrows[arrow++] : ({ B: 'bash', R: 'rest', U: 'unlock', C: 'todo.controls', D: 'todo.dismiss', E: 'todo.exchange', Q: 'todo.quickref', S: 'todo.search', '#': 'view.1' } as Record<string, string>)[L];
+      const id = first < 0x20 ? arrows[arrow++] : ({ B: 'bash', R: 'rest', U: 'unlock', C: 'cmd.controls', D: 'cmd.dismiss', E: 'cmd.exchange', Q: 'cmd.quickref', S: 'search', '#': 'view.1' } as Record<string, string>)[L];
       if (id) at(28, k + 1, 38, k + 1, id);
     }
     at(1, 17, 11, 17, 'panel.protect'); at(1, 17, 11, 17, 'panel.options');

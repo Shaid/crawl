@@ -88,16 +88,16 @@ answer was typed or recorded; the typed-number prompt got arbitrary small number
 
 ### Open, ranked by how much it hurts play
 
-1. **Service text is not the game's** (`mm2-remake-service-text`, new). The services run whole and take the right keys, but the original-mode view shows the
+1. **Done 2026-12-05 (game-rules 24.1-24.2).** **Service text is not the game's** (`mm2-remake-service-text`, new). The services run whole and take the right keys, but the original-mode view shows the
    remake's provisional popups: a door shows only "Y N" (no question), the temple / guild / training show prices and spell numbers without names, a guild
    non-member sees an empty window, the services of game-rules 21.7 (tavern, specials, vendors, the teleport square) show a generic key list and
    "message N", the typed-number prompt has no question. The tavern is unplayable without its text. Needs the routines' text calls drawn (their strings are in
    the user's executable and str.dat; read at run time, never committed).
 2. **Battle screen layout** (`mm-ui-layout-capture`, existing). The battle's cell picture is laid over the explore screen: the options header and one options
    row (the unlock command) stay visible beside the monster list. Which rows the game clears is open until the user's screenshots.
-3. **Explore commands C, D, E, Q** (`mm2-remake-explore-commands`, new; with `mm2-remake-sheet-explore`). Controls (the game's own sound switches outside
+3. **Done 2026-12-05 (game-rules 24.3).** **Explore commands C, D, E, Q** (`mm2-remake-explore-commands`, new; with `mm2-remake-sheet-explore`). Controls (the game's own sound switches outside
    battle), dismiss, exchange and the quick reference are taken by the key and reported "not in the remake yet"; the explore sheet (1-6) is a remake popup.
-4. **Messages of the main loop are not drawn** (`mm2-remake-mainloop-messages`, new). A blocked step (skill, deep water, a wall) and similar main-loop
+4. **Done 2026-12-05 for the blocked step and the water hazard (game-rules 24.4; other callers: `mm2-remake-message-callers`).** **Messages of the main loop are not drawn** (`mm2-remake-mainloop-messages`, new). A blocked step (skill, deep water, a wall) and similar main-loop
    messages go to the event log only; the game prints them (the message pointers A4-29750, game-rules 20.3) on the status row.
 5. **No land wandering fights around Middlegate** (`mm2-wander-set10-check`, new, hyp-check). The harnessed rule says a set-10 screen rolls only on water,
    and the map loader (harness, `mlgotoretail`) gives screen 11 set 10 (its attrib byte +4 is 0xAA, as for screens 7, 8, 11-16). Both pieces are verified, so

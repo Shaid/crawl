@@ -73,7 +73,7 @@ describe('MM2 control room CODE+0x14EA4 against the game', () => {
       expect(r.calls).toEqual(calls(v));
       if (r.scr) { expect(r.pics).toEqual(v.pics); expect(rowsOf(r.scr)).toEqual(v.rows); }
     }
-  }, 300_000);
+  });
   it('the vectors cover the three endings', { timeout: 300_000 }, () => {
     const ends = new Set(V.map((v: any) => playCtl(v, {}, false).end));
     for (const e of ['wrong', 'timeout', 'won']) expect(ends.has(e), e).toBe(true);
@@ -109,7 +109,7 @@ describe('MM2 map loader CODE+0x1B2A against the game', () => {
       expect(r.m.changes()).toEqual(v.fin);
       expect(r.calls).toEqual(v.calls);
     }
-  }, 300_000);
+  });
   it('the vectors cover a screen change with image loads, the graphics set file and a same-screen move', { timeout: 120_000 }, () => {
     const has = (f: (v: any) => boolean) => V.some(f);
     expect(has(v => v.calls.some((c: any) => c[0] === 'load'))).toBe(true);
@@ -128,5 +128,5 @@ describe.skipIf(!existsSync(RETAIL))('MM2 map loader CODE+0x1B2A with the retail
   it('footprint and host calls', { timeout: 120_000 }, () => {
     const V = JSON.parse(readFileSync(RETAIL, 'utf8'));
     for (const v of V) { const r = playGoto(v); if (r.err) throw r.err; expect(r.m.changes()).toEqual(v.fin); expect(r.calls).toEqual(v.calls); }
-  }, 300_000);
+  });
 });

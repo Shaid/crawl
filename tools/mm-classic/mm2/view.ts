@@ -65,7 +65,6 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
     const st = ctx.state() as Mm2State;
     const cmd = pres.apply(st, a.id);
     if (cmd) ctx.command(cmd);
-    if (a.id.startsWith('todo.')) ctx.setStatus(`${a.label}: the remake does not run this command yet`);
     return true;
   };
   // debug / audit access (as MM1's `__mm1Shell`, Black Crypt's `__bcShell`): the live engine state, its view, the presenter and the shell's command queue

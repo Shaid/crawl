@@ -63,10 +63,12 @@ export class Mm2Classic {
         add('rest', { kind: 'rest' }, ['KeyR'], 'rest');
         add('unlock', { kind: 'unlock', char: this.ui.selected }, ['KeyU'], 'unlock', { member: this.ui.selected });
         add(this.ui.panel === 'options' ? 'panel.protect' : 'panel.options', null, [this.ui.panel === 'options' ? 'KeyP' : 'KeyO'], this.ui.panel === 'options' ? 'protection' : 'options');
-        v.party.forEach((_, i) => add(`view.${i + 1}`, null, NUMPAD(i + 1), `view member ${i + 1}`, { member: i }));
-        // the game's commands the remake does not run yet: the key is taken (so it does nothing else) and the status row says so
+        // a member's digit: the character sheet CODE+0x907A run by the game's own routine (game-rules 24.3)
+        v.party.forEach((_, i) => add(`view.${i + 1}`, { kind: 'command', key: 0x31 + i }, NUMPAD(i + 1), `view member ${i + 1}`, { member: i }));
         add('search', { kind: 'search' }, ['KeyS'], 'search');
-        for (const [k, id] of [['KeyC', 'controls'], ['KeyD', 'dismiss'], ['KeyE', 'exchange'], ['KeyQ', 'quickref']] as const) add(`todo.${id}`, null, [k], id);
+        // C controls, D dismiss, E exchange, Q quick reference: the dispatch's routines on the 68000 interpreter (game-rules 24.3). The dispatch's M (CODE+0x223A, not on
+        // the options panel) runs through the engine's `command` but has no key here: the shell keeps M for its map
+        for (const [k, id, c] of [['KeyC', 'controls', 0x43], ['KeyD', 'dismiss', 0x44], ['KeyE', 'exchange', 0x45], ['KeyQ', 'quickref', 0x51]] as const) add(`cmd.${id}`, { kind: 'command', key: c }, [k], id);
         if (v.loot.length) add('loot.take', { kind: 'takeLoot', char: this.ui.selected }, ['KeyL'], 'take the loot');
         break;
       }
@@ -158,6 +160,14 @@ export class Mm2Classic {
         for (const [code, k] of keys) add(`ctl.key.${code}`, { kind: 'ctlKey', key: k }, [code], code);
         break;
       }
+      case 'command': {
+        // an explore command's routine reads raw keys: letters as capitals, digits, Space, Enter, Esc, Backspace
+        const keys: [string, number][] = [['Enter', 0x0d], ['NumpadEnter', 0x0d], ['Escape', 0x1b], ['Backspace', 0x08], ['Space', 0x20],
+          ...Array.from({ length: 10 }, (_, d) => [`Digit${d}`, 0x30 + d] as [string, number]), ...Array.from({ length: 9 }, (_, d) => [`Numpad${d + 1}`, 0x31 + d] as [string, number]),
+          ...Array.from({ length: 26 }, (_, i) => [`Key${String.fromCharCode(65 + i)}`, 65 + i] as [string, number])];
+        for (const [code, k] of keys) add(`cmd.key.${code}`, { kind: 'cmdKey', key: k }, [code], code);
+        break;
+      }
       case 'service': {
         if (v.service?.need === 'line') {
           // a typed number (service 126): the remake's own entry line (digits, Enter), sent as the typed answer
@@ -190,7 +200,7 @@ export class Mm2Classic {
     this.ui.note = null;
     if (id === 'panel.protect') this.ui.panel = 'protect';
     else if (id === 'panel.options') this.ui.panel = 'options';
-    else if (id.startsWith('view.')) { this.ui.selected = a.member!; this.ui.sheet = a.member!; }
+    else if (id.startsWith('view.')) this.ui.selected = a.member!;
     else if (id === 'sheet.close') this.ui.sheet = null;
     else if (id === 'prompt.bribe') this.ui.bribe = { what: null, amount: '' };
     else if (id === 'bribe.back') this.ui.bribe = null;
@@ -208,7 +218,7 @@ export class Mm2Classic {
   /** the layer's view model */
   view(v: Mm2View): MmClassicView {
     const actions = this.actions(v);
-    const mode: Mode = v.gameOver ? 'over' : v.mode === 'event' || v.mode === 'control' ? 'message' : v.mode;
+    const mode: Mode = v.gameOver ? 'over' : v.mode === 'event' || v.mode === 'control' || v.mode === 'command' ? 'message' : v.mode;
     const member = (p: Mm2View['party'][number]): MmMember => ({
       slot: p.slot, name: p.name, cls: p.clsId, race: p.race, sex: p.sex, align: p.align, level: p.level, xp: p.xp, age: p.age,
       stats: { cur: p.stats.cur, base: p.stats.base }, hp: p.hp, maxHp: p.maxHp, sp: p.sp, maxSp: p.maxSp, spellLevel: p.spellLevel,

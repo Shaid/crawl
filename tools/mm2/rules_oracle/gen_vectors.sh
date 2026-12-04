@@ -95,3 +95,57 @@ $PY rules16.py bcsheet generated/bcsheet.json --n 600   # ~0.3 s a vector
 $PY rules16.py subset generated/bcsheet.json vectors/bcsheet.json.gz --n 40 --synthetic
 $PY rules16.py bcopts generated/bcopts.json --n 600
 $PY rules16.py subset generated/bcopts.json vectors/bcopts.json.gz --n 24 --synthetic
+# pass 15 (rules17.py, game-rules 24): every town service of opcode 0x0E (pic*) and the explore commands C D E M Q / a digit (exp*) run whole with str.dat
+# synthetic and nothing quiet but the OS: both drawing pages hashed at every key wait; the TS side runs them on the remake's 68000 interpreter (cpu.ts)
+$PY rules17.py picinn generated/picinn.json --n 200
+$PY rules17.py pack generated/picinn.json vectors/picinn.json.gz --n 16
+$PY rules17.py pictrain generated/pictrain.json --n 200
+$PY rules17.py pack generated/pictrain.json vectors/pictrain.json.gz --n 16
+$PY rules17.py pictemple generated/pictemple.json --n 200
+$PY rules17.py pack generated/pictemple.json vectors/pictemple.json.gz --n 16
+$PY rules17.py picguild generated/picguild.json --n 200
+$PY rules17.py pack generated/picguild.json vectors/picguild.json.gz --n 16
+$PY rules17.py picshop generated/picshop.json --n 150
+$PY rules17.py pack generated/picshop.json vectors/picshop.json.gz --n 16
+$PY rules17.py pictavern generated/pictavern.json --n 200
+$PY rules17.py pack generated/pictavern.json vectors/pictavern.json.gz --n 14
+$PY rules17.py pictele generated/pictele.json --n 150
+$PY rules17.py pack generated/pictele.json vectors/pictele.json.gz --n 16
+$PY rules17.py picfight generated/picfight.json --n 150
+$PY rules17.py pack generated/picfight.json vectors/picfight.json.gz --n 16
+$PY rules17.py picportal generated/picportal.json --n 150
+$PY rules17.py pack generated/picportal.json vectors/picportal.json.gz --n 16
+$PY rules17.py picitem generated/picitem.json --n 150
+$PY rules17.py pack generated/picitem.json vectors/picitem.json.gz --n 16
+$PY rules17.py picxp1 generated/picxp1.json --n 150
+$PY rules17.py pack generated/picxp1.json vectors/picxp1.json.gz --n 16
+$PY rules17.py picxp2 generated/picxp2.json --n 150
+$PY rules17.py pack generated/picxp2.json vectors/picxp2.json.gz --n 16
+$PY rules17.py picgems generated/picgems.json --n 150
+$PY rules17.py pack generated/picgems.json vectors/picgems.json.gz --n 16
+$PY rules17.py pichp generated/pichp.json --n 150
+$PY rules17.py pack generated/pichp.json vectors/pichp.json.gz --n 16
+$PY rules17.py picera generated/picera.json --n 150
+$PY rules17.py pack generated/picera.json vectors/picera.json.gz --n 16
+$PY rules17.py picskill generated/picskill.json --n 150
+$PY rules17.py pack generated/picskill.json vectors/picskill.json.gz --n 16
+$PY rules17.py picarena generated/picarena.json --n 150
+$PY rules17.py pack generated/picarena.json vectors/picarena.json.gz --n 16
+$PY rules17.py picjoke generated/picjoke.json --n 150
+$PY rules17.py pack generated/picjoke.json vectors/picjoke.json.gz --n 16
+$PY rules17.py picctl generated/picctl.json --n 150
+$PY rules17.py pack generated/picctl.json vectors/picctl.json.gz --n 16
+$PY rules17.py picwell generated/picwell.json --n 150
+$PY rules17.py pack generated/picwell.json vectors/picwell.json.gz --n 16
+$PY rules17.py picquest generated/picquest.json --n 150
+$PY rules17.py pack generated/picquest.json vectors/picquest.json.gz --n 16
+$PY rules17.py expopts generated/expopts.json --n 300
+$PY rules17.py pack generated/expopts.json vectors/expopts.json.gz --n 16
+$PY rules17.py expdismiss generated/expdismiss.json --n 300
+$PY rules17.py pack generated/expdismiss.json vectors/expdismiss.json.gz --n 16
+$PY rules17.py expexchange generated/expexchange.json --n 300
+$PY rules17.py pack generated/expexchange.json vectors/expexchange.json.gz --n 16
+$PY rules17.py expmkey generated/expmkey.json --n 300
+$PY rules17.py pack generated/expmkey.json vectors/expmkey.json.gz --n 16
+$PY rules17.py expsheet generated/expsheet.json --n 300
+$PY rules17.py pack generated/expsheet.json vectors/expsheet.json.gz --n 16
