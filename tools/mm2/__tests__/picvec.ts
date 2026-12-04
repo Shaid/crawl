@@ -24,6 +24,8 @@ export const PIC_ENTRY: Record<string, number> = {
   pichp: 0x146e4, picera: 0x1480a, picskill: 0xa62c, picarena: 0x9d76, picjoke: 0x18204, picctl: 0x1493c, picwell: 0xdf04, picquest: 0x1980a,
   // the explore commands of the main loop's dispatch (game-rules 24.3): C, D, E, M, Q / a member digit
   expopts: 0x13cce, expdismiss: 0x141f4, expexchange: 0x20f58, expmkey: 0x0223a, expsheet: 0x0907a,
+  // the view redraw (game-rules 25.4, rules18.py): its clip blits with their handles (`blits`)
+  view3d: 0x053a0,
 };
 function* lcg(seed: number) { let x = seed >>> 0; for (;;) { x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff; yield x >>> 8; } }
 const nx = (it: Generator<number>) => it.next().value as number;
@@ -64,7 +66,7 @@ export function playPic(v: any, unit: string, o: PicOpts = {}) {
   const keys = [...v.keys], nums = [...v.nums], vict = [...v.vict];
   if (o.keyDelta && keys.length) keys[0] = keys[0] === 0x1b ? 0x20 : 0x1b;
   const pages = new GfxPages(startPages(v.seed));
-  const pics: number[] = [], calls: [string, number[]][] = [];
+  const pics: number[] = [], calls: [string, number[]][] = [], blits: number[][] = [];
   const str = synthStrdat(v.seed);
   const mc = new Machine(img!, m, {
     key: () => { if (!keys.length) throw new Error('key script exhausted'); return keys.shift()!; },
@@ -73,12 +75,13 @@ export function playPic(v: any, unit: string, o: PicOpts = {}) {
     file: n => (/str\.dat$/i.test(n) ? str : null),
     calls, pages,
     onKeyWait: () => pics.push(pages.digest()),
+    onBlit: (h, c, x, y) => { blits.push([h, c, x, y]); },
   });
   if (o.noPen) { const orig = pages.call.bind(pages); pages.call = (mm, name, a, t) => orig(mm, name === 'APen' ? 'none' : name, a, t); }
   if (o.flipZero) { const c = mc.cpu, s = c.step.bind(c); let n = 0; c.step = () => { s(); if (++n % 1000 === 0) c.z ^= 1; }; }
   let err: unknown = null, ret = 0;
   try { ret = mc.call(PIC_ENTRY[unit], v.arg === undefined ? [] : [v.arg]); } catch (e) { err = e; }
-  return { m, calls, pics, pages, err, ret, left: keys.length };
+  return { m, calls, pics, pages, err, ret, left: keys.length, blits };
 }
 export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 export function picAgrees(v: any, unit: string, o: PicOpts = {}): string | null {
@@ -87,6 +90,7 @@ export function picAgrees(v: any, unit: string, o: PicOpts = {}): string | null 
   if (r.left) return `${r.left} keys left`;
   if (!same(r.m.changes(), unruns(v.fin))) return 'writes';
   if (!same(r.calls, v.calls)) return 'calls';
+  if (v.blits && !same(r.blits, v.blits)) return 'blits';
   if (!same(r.pics, v.pics)) return 'pictures at the key waits';
   if (!same(r.pages.rows(0), v.rows) || !same(r.pages.rows(1), v.rows1)) return 'final pictures';
   if ((r.ret & 0xffff) !== (v.ret & 0xffff)) return 'return value';

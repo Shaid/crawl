@@ -1,9 +1,11 @@
 /**
- * MM2 original mode in the shell: the surface the entry's `viewFactory` returns (see `presenter.ts` for what is drawn and from which files). The walker's `MM2View`
- * draws the 3D view on an offscreen canvas; its view window is copied into the frame's interior; the text screen is painted over it.
+ * MM2 original mode in the shell: the surface the entry's `viewFactory` returns (see `presenter.ts` for what is drawn and from which files). The 3D view is the
+ * game's own view redraw run on the interpreter (`viewPicture`, `view3d.ts`) from the user's .32 pictures; the walker's `MM2View` only when that cannot run; the
+ * text screen is painted over it.
  */
 import type { Mm2State, Mm2View } from '../../mm2/remake/engine';
-import { Mm2Engine } from '../../mm2/remake/engine';
+import { Mm2Engine, viewPicture } from '../../mm2/remake/engine';
+import { paintBlits } from './view3d';
 import { composeAnmFrame } from '../../mm2/anm';
 import { paletteWordsToRGB } from '../../mm2/image32';
 import { blitIndexed, W, H } from './painter';
@@ -103,7 +105,12 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
       }
       ctlMs = 0;
       const pic = pres.picture(st);
-      if (pic === 'view') { walker.render(view, frame); g.drawImage(viewCanvas, VIEW.srcX, VIEW.srcY, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h); }
+      if (pic === 'view') {
+        // the game's own view redraw (CODE+0x53A0 on the interpreter, game-rules 25.4) from the user's .32 pictures; the walker only when it cannot run
+        const v3 = viewPicture(st);
+        if (v3) { const buf = new Uint8ClampedArray(W * H * 4); paintBlits(buf, v3.blits, n => pres.image(n)); pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0); }
+        else { walker.render(view, frame); g.drawImage(viewCanvas, VIEW.srcX, VIEW.srcY, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h); }
+      }
       else if (typeof pic === 'object') {
         const a = pres.anm(pic.picture);
         if (a) {
@@ -116,6 +123,9 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
         }
       }
       g.drawImage(textCanvas, 0, 0);
+      // a command routine's own clip blits over its screen (M: the auto-map's tiles, game-rules 25.5; hyp: drawn over the text layer)
+      const cb = st.mode === 'command' ? Mm2Engine.view(st).command?.blits : undefined;
+      if (cb?.length) { const buf = new Uint8ClampedArray(W * H * 4); paintBlits(buf, cb, n => pres.image(n), { x0: 0, y0: 0, x1: W - 1, y1: H - 1 }); pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0); }
     },
     key(e) {
       if (e.type === 'down' && !e.repeat) hush();

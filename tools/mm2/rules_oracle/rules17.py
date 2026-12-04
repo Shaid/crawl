@@ -134,7 +134,10 @@ def pic_emu(trace=False):
     e.stub(0x14EA4, 'control', fn=log('control'), quiet=True)
     e.stub(0x0339C, 'rsave', fn=log('rsave'), quiet=True)
     e.stub(0x1A1F8, 'roster', fn=log('roster'), quiet=True)
-    e.stub(0x2367C, 'blit', fn=lambda e, sp: st['calls'].append(['blit', [e.r16(sp + 4), e.r16(sp + 6), e.r16(sp + 8)]]), quiet=True)
+    def blit(e, sp):
+        st['calls'].append(['blit', [e.r16(sp + 4), e.r16(sp + 6), e.r16(sp + 8)]])
+        if 'blits' in st: st['blits'].append([e.r32(sp + 2), e.r16(sp + 6), e.r16(sp + 8), e.r16(sp + 10)])   # rules18: the whole frame (handle, clip, x, y)
+    e.stub(0x2367C, 'blit', fn=blit, quiet=True)
     def battle(e, sp):
         st['calls'].append(['battle', [e.r8(g(-4574) + k) for k in range(11)] + [e.r8(g(-30654)), e.r8(g(-31083))]])
         v = st['vict'].pop(0) if st['vict'] else 0

@@ -177,6 +177,10 @@ export interface CpuHost {
   pages: GfxPages | null;
   /** called at every key wait with the visible page (the oracle's `pics`) */
   onKeyWait?(): void;
+  /** a host that acts on a logged call (the map loader `goto`, the roster save `rsave`, ...) inside the routine, on the routine's memory, after it is logged */
+  onCall?(name: string, args: number[]): void;
+  /** every clip blit CODE+0x2367C (driver command 0x13): the picture's handle, the clip, x, y (the logged `blit` call keeps the oracle's three words) */
+  onBlit?(handle: number, clip: number, x: number, y: number): void;
 }
 
 const GFX: Record<number, string> = { 0x257ba: 'Move', 0x25778: 'Draw', 0x25828: 'Text', 0x257e8: 'APen', 0x257f8: 'BPen', 0x25808: 'DrMd' };
@@ -248,13 +252,13 @@ export class Machine {
     this.stub(0x257cc, (_, sp) => { const a = Array.from({ length: 7 }, (__, i) => r32(sp + 4 * i)); me.h.pages?.scroll(me.mem, a[0], a[1], a[2], a[3], a[4], a[5], a[6]); });
     for (const off of KEY_READERS) this.stub(off, () => { me.h.onKeyWait?.(); return me.h.key(); });
     this.stub(0x03ee0, () => (me.h.num ? me.h.num() : 0));
-    const log = (name: string, n: number): Stub => (_, sp) => { me.h.calls.push([name, Array.from({ length: n }, (__, i) => r16(sp + 2 * i))]); };
+    const log = (name: string, n: number): Stub => (_, sp) => { const a = Array.from({ length: n }, (__, i) => r16(sp + 2 * i)); me.h.calls.push([name, a]); me.h.onCall?.(name, a); };
     this.stub(0x01b2a, log('goto', 3));
     this.stub(0x06fb8, log('sound', 1));
     this.stub(0x14ea4, log('control', 0));
     this.stub(0x0339c, log('rsave', 0));
     this.stub(0x1a1f8, log('roster', 0));
-    this.stub(0x2367c, (_, sp) => { me.h.calls.push(['blit', [r16(sp + 4), r16(sp + 6), r16(sp + 8)]]); });
+    this.stub(0x2367c, (_, sp) => { me.h.calls.push(['blit', [r16(sp + 4), r16(sp + 6), r16(sp + 8)]]); me.h.onBlit?.(r32(sp + 2), r16(sp + 6), r16(sp + 8), r16(sp + 10)); });
     this.stub(0x051c2, () => {
       const m = me.mem;
       me.h.calls.push(['battle', [...Array.from({ length: 11 }, (_, k) => m.r8(g(-4574) + k)), m.r8(g(-30654)), m.r8(g(-31083))]]);

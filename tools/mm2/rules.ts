@@ -9,6 +9,7 @@
  * `Mem` (rules-mem.ts) whose byte layout is the game's own, so ports read and
  * write the same globals the 68k code does.
  */
+import { soundCall } from './sound-calls.ts';
 import { type Mem, g } from './rules-mem.ts';
 
 /* ------------------------------------------------------------------ RNG */
@@ -538,6 +539,7 @@ export function xpAward(m: Mem, opts: { allMembers?: boolean } = {}): { treasure
     if (m.r8(ch + 38) >= 0x80) continue;
     m.w32(ch + 98, m.r32(ch + 98) + m.r32(g(-28614)));
   }
+  soundCall(3); // CODE+0x125F8 the victory message's sound
   return { treasure };
 }
 

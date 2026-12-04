@@ -97,12 +97,12 @@ answer was typed or recorded; the typed-number prompt got arbitrary small number
    row (the unlock command) stay visible beside the monster list. Which rows the game clears is open until the user's screenshots.
 3. **Done 2026-12-05 (game-rules 24.3).** **Explore commands C, D, E, Q** (`mm2-remake-explore-commands`, new; with `mm2-remake-sheet-explore`). Controls (the game's own sound switches outside
    battle), dismiss, exchange and the quick reference are taken by the key and reported "not in the remake yet"; the explore sheet (1-6) is a remake popup.
-4. **Done 2026-12-05 for the blocked step and the water hazard (game-rules 24.4; other callers: `mm2-remake-message-callers`).** **Messages of the main loop are not drawn** (`mm2-remake-mainloop-messages`, new). A blocked step (skill, deep water, a wall) and similar main-loop
+4. **Done 2026-12-05 for the blocked step and the water hazard (game-rules 24.4); search and rest done 2026-12-05 (25.2, `mm2-remake-message-callers`).** **Messages of the main loop are not drawn** (`mm2-remake-mainloop-messages`, new). A blocked step (skill, deep water, a wall) and similar main-loop
    messages go to the event log only; the game prints them (the message pointers A4-29750, game-rules 20.3) on the status row.
 5. **No land wandering fights around Middlegate** (`mm2-wander-set10-check`, new, hyp-check). The harnessed rule says a set-10 screen rolls only on water,
    and the map loader (harness, `mlgotoretail`) gives screen 11 set 10 (its attrib byte +4 is 0xAA, as for screens 7, 8, 11-16). Both pieces are verified, so
    this is the game's behaviour unless the two vector sets never met on a real screen; a player's memory of fights near Middlegate is the cheap check.
-6. **The 3D view** (`mm2-remake-view`, existing): the overland has no sky or ground (black above and below the trees and water), Middlegate's start square shows a
+6. **Done 2026-12-05 for sky, ground and walls (game-rules 25.4): the view is the game's own redraw CODE+0x53A0 on the interpreter, painted from the user's `.32` pictures; monsters in the scene stay open.** **The 3D view** (`mm2-remake-view`, existing): the overland has no sky or ground (black above and below the trees and water), Middlegate's start square shows a
    checker ceiling where the attrib entry square shows sky; opened doors and monsters are not in the scene.
 7. **Saves from before this audit** have no roster disk copy: a party death there reads back the user's roster.dat, so characters created in that game are
    empty records at the inn (new games are fine). Not worth a migration.
@@ -121,7 +121,7 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
 | Copy protection | a question answered from the manual / code wheel (`globe.32` is XOR-coded; opcode 0x30 compares a typed answer) | missing | `copy-protection.ts` decodes the blob; the check's routine is not traced. Answers are never written anywhere; a remake would compare against the user's own data | S-M |
 | Roster, party creation | create / view characters, party in / out (the Inn) | partial: creation, exchange stats and the party toggle are harnessed (14.2, 15.6) but not exposed; a new game takes the six starters | `rules5.ts createCharacter`, `rosterToggle`; the screens are overlay UI loops (mid-function method works, 15.4) | M |
 | Towns: inn, tavern, temple, mage guild, blacksmith, training, specials | entered by event cells (opcode 0x0E services 1-8, 100, 126-131, 201-207, 226, 253) | **partial (round 2 done)**: inn, training, temple, mage guild and blacksmith (with its four stock lists) harnessed whole and played in the 'service' mode; the inn's roster screen, the tavern and the specials are open | game-rules 17 (`svcinn` / `svctrain` / `svctemple` / `svcguild` / `svcshop`, 12,600 vectors); tavern code-read (17.6) | M (round 7) |
-| First-person view | the 3D window with walls, doors, signs, sky; the party's view of the square ahead | partial: the walker's frustum renderer driven by the engine pose; opened doors not drawn open; sign pictures (opcode 0x0B) not drawn; picture does not fill its stage | `tools/walker-mm`, `mm2-remake-view`; sign index tables are in the DATA hunk (16) | M |
+| First-person view | the 3D window with walls, doors, signs, sky; the party's view of the square ahead | **done 2026-12-05 for the picture** (game-rules 25.4): the game's view redraw on the interpreter from the user's `.32` files (the walker only as a fallback); before: the walker's frustum renderer driven by the engine pose; opened doors not drawn open; sign pictures (opcode 0x0B) not drawn; picture does not fill its stage | `tools/walker-mm`, `mm2-remake-view`; sign index tables are in the DATA hunk (16) | M |
 | Screen furniture | party roster lines, the text window, the message line, the compass / time | missing: a plain-text HUD and the shell's event log | the draw routines are UI (not traced); font and layout from the user's files are not decoded | M |
 | Party command menu | per-member keys (attack, cast, quick action, order exchange, view, use, ...) | stub: engine commands stand in; the walker hook queues per-member orders | key map code-read (14.7); every branch ends in a harnessed rule | M |
 | Combat screen | the monster's animated picture in the view window, battle text, the command menu per member | partial: the battle rules are harnessed and run (round driver proven equal); no monster picture, text in the HUD | `.anm` decode verified; which sequence block is idle / attack is open (TODO ledger) | M |
@@ -201,3 +201,14 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
   (`__tests__/rules9.test.ts`, 13 tests with 6 null controls); engine `front.test.ts` 5 tests (menu, creation parity with the routine, save / restore
   mid-screen, the roster screen into play, the inn's hand-over).
 - Screenshots: `build/mm2-frontend/` (title with the menu open, creation, roster screen, viewer).
+
+## Gaps round 2026-12-05 (game-rules 25)
+
+- `mm2-remake-explore-hostcalls` **done**: the sheet's / cast's map-loader calls run the verified loader inside the interpreter's run; a census shows no explore routine reaches a fight or the roster save, so `command-error` now means an interpreter error only.
+- `mm2-remake-message-callers` **done**: search with nothing and rest draw the game's own message line (row 17 only, since the rest routine also redraws the party lines).
+- `mm2-remake-sound-battle` **done**: the battle ports call a sound sink at the game's call points, checked against the game's code on the interpreter over 21,900 battle vectors.
+- `mm2-remake-view` **done for the picture**: the overland's sky and ground and the town start square's sky come from the game's redraw (unit `view3d`); hyp: per-clip palettes. Renders in `build/mm2-gaps/` (gitignored).
+- `mm2-remake-mkey` **identified**: M is the auto-map; drawn when the engine is in its command mode, still without an original-mode key.
+
+Tests: `npx vitest run --maxWorkers=2 tools/mm2 tools/mm-classic/mm2`: 46 files, 536 tests passing after this round (before the docs).
+

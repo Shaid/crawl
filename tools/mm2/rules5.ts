@@ -4,6 +4,7 @@
  * retail executable under Unicorn (tools/mm2/rules_oracle/rules5.py); see docs/mm2/amiga/game-rules.md section 14.
  * Overlay offsets are `OVL+0xNNNN`. Conventions as in rules.ts.
  */
+import { soundCall } from './sound-calls.ts';
 import { type Mem, g } from './rules-mem.ts';
 import { charPtr, damageChar, randRange } from './rules.ts';
 import { type CastIo, type Calls, confirmNc, pickMemberNc } from './rules4.ts';
@@ -409,7 +410,7 @@ export function pickItemSlot(m: Mem, keys: number[]): number {
     m.w16(g(-16138), 0);
     m.w16(g(-16136), 0);
   }
-  if (m.r8(g(-21974)) & 2) k = ESC;
+  if (m.r8(g(-21974)) & 2) { k = ESC; soundCall(9); } // CODE+0xCB52
   return k;
 }
 
@@ -457,7 +458,7 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
         m.w8(g(-31204), 1);
         m.w8(g(-31210), 1);
       }
-      if (!fail) done(m);
+      if (!fail) done(m); else soundCall(9); // CODE+0xCB52 'spell failed' (sound 9)
       break;
     }
     case 80: {
@@ -469,7 +470,7 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
       if (r2 < 50 && m.r8(c + 0x21) >= 0x12 && !o.noAge) {
         m.w8(c + 0x21, m.r8(c + 0x21) - r1);
         done(m);
-      } else ageAdd(c, r1);
+      } else { ageAdd(c, r1); soundCall(9); } // CODE+0xCB52
       break;
     }
     case 91: {
@@ -488,18 +489,18 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
           m.w8(g(-31210), 1);
         }
       }
-      if (!fail) done(m);
+      if (!fail) done(m); else soundCall(9); // CODE+0xCB52 'spell failed' (sound 9)
       break;
     }
     case 94: {
       const k = pickMemberNc(m, io, calls);
       if (k === ESC) break;
       const c = charPtr(m, k);
-      if (m.r8(c + 0x26) < 0x80) break;
+      if (m.r8(c + 0x26) < 0x80) { soundCall(9); break; } // CODE+0xCB52
       ageAdd(caster(), 1);
       ageAdd(c, 5);
       let en = m.r8(c + 0x27);
-      if (en === 0 && !o.noEndurance) break;
+      if (en === 0 && !o.noEndurance) { soundCall(9); break; } // CODE+0xCB52
       en = (en - 1) & 0xff;
       m.w8(c + 0x73, en);
       m.w8(c + 0x27, en);
@@ -511,7 +512,7 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
       const k = pickItemSlot(m, io.ikeys);
       if (k === ESC) break;
       const c = caster() + k;
-      if (m.r8(c + 0x40) === 0xff && mut !== 'v95') break;
+      if (m.r8(c + 0x40) === 0xff && mut !== 'v95') { soundCall(9); break; } // CODE+0xCB52
       m.w8(c + 0x40, 1);
       done(m);
       break;
@@ -520,7 +521,7 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
       const k = pickItemSlot(m, io.ikeys);
       if (k === ESC) break;
       const c = caster() + k;
-      if (m.r8(c + 0x40) === 0 && mut !== 'v34') break;
+      if (m.r8(c + 0x40) === 0 && mut !== 'v34') { soundCall(9); break; } // CODE+0xCB52
       m.w8(c + 0x40, m.r8(c + 0x40) + (randRange(m, 1, 6) & 0xff));
       done(m);
       break;
@@ -550,7 +551,7 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
           }
         }
       }
-      if (!fail && k !== ESC) { done(m); m.w8(g(-31208), 1); }
+      if (!fail && k !== ESC) { done(m); m.w8(g(-31208), 1); } else if (fail) soundCall(9); // CODE+0xCB52
       break;
     }
     case 47: {
@@ -561,7 +562,7 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
       let lo = m.r8(c + 0x46) & 0x3f;
       const cost = (lo * (mut === 'v47' ? 25 : 50)) & 0xffff;
       m.w16(g(-16138), cost);
-      if (m.r16(caster() + 0x58) < cost) break;
+      if (m.r16(caster() + 0x58) < cost) { soundCall(9); break; } // CODE+0xCB52
       if (lo <= 0x3f) lo++;
       lo = (lo | hi) & 0xff;
       m.w8(c + 0x46, lo);
@@ -570,7 +571,7 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
     }
     case 38: {
       if (!ok()) break;
-      if (m.r8(g(-22016)) & 0x20 && mut !== 'v38') break;
+      if (m.r8(g(-22016)) & 0x20 && mut !== 'v38') { soundCall(9); break; } // CODE+0xCB52
       const d = m.r8(g(-31153));
       let dx = 0, dy = 0;
       if (d === 0x45) dx = 1;
@@ -614,6 +615,7 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
         if ((m.r8(g(-21946) + idx(y1, x1)) & mask()) !== 0 && mut !== 'v10') fail++;
         else if ((m.r8(g(-21690) + idx(y1, x1)) & mask() & 0x55) !== 0) fail++;
       }
+      if (fail) soundCall(9); // CODE+0xCB52
       if (!fail) {
         m.w8(g(-31204), 1);
         m.w8(g(-31210), 1);
@@ -642,7 +644,7 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
           m.w8(g(-31210), 1);
         }
       }
-      if (!fail) done(m);
+      if (!fail) done(m); else soundCall(9); // CODE+0xCB52 'spell failed' (sound 9)
       break;
     }
     case 15: { // Fly: letter A-E (region) then 1-4 (spot): screen A4-28976[(region*4) + spot]
@@ -670,7 +672,7 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
           }
         }
       }
-      if (!fail) done(m);
+      if (!fail) done(m); else soundCall(9); // CODE+0xCB52 'spell failed' (sound 9)
       break;
     }
     case 30: { // Teleport: key 1-9 = squares ahead (no wall test; refused on A4-22016 bit 4 squares); reload flags only on success
@@ -696,7 +698,7 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
           m.w8(g(-31210), 1);
         }
       }
-      if (!fail) done(m);
+      if (!fail) done(m); else soundCall(9); // CODE+0xCB52 'spell failed' (sound 9)
       break;
     }
     case 57: { // Nature's Gate (0xB0EA): only on the overland map (A4-31158 == 9) and off no-teleport squares; the calendar word picks one of 13 gates
@@ -726,19 +728,20 @@ export function castNonCombat2(m: Mem, spell: number, io: CastIo & { ikeys: numb
         m.w8(g(-31056), 1);
         m.w8(g(-31210), 1);
       }
-      if (!fail) done(m);
+      if (!fail) done(m); else soundCall(9); // CODE+0xCB52 'spell failed' (sound 9)
       break;
     }
     case 87: { // Raise Dead (0xC9B6): the target must be dead (0x81); both age one year; d100 < 11 fails (a 10 erases the body: 0xFF); else condition 0 and 1 hit point
       const k = pickMemberNc(m, io, calls);
       if (k === ESC) break;
       const c = charPtr(m, k);
-      if (m.r8(c + 0x26) !== 0x81) break;
+      if (m.r8(c + 0x26) !== 0x81) { soundCall(9); break; } // CODE+0xCB52
       ageAdd(caster(), 1);
       if (mut !== 'v87') ageAdd(c, 1);
       const r = s16(randRange(m, 1, 100));
       if (r < 11) {
         if (r === 10) m.w8(c + 0x26, 0xff);
+        soundCall(9); // CODE+0xCB52
         break;
       }
       m.w8(c + 0x26, 0);

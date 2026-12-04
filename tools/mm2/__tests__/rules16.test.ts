@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { load } from './vectors.ts';
-import { PIC_ENTRY, picAgrees, have, type PicOpts } from './picvec.ts';
+import { PIC_ENTRY, picAgrees, have, unruns, type PicOpts } from './picvec.ts';
 
 const UNITS = Object.keys(PIC_ENTRY);
 const avail = (u: string) => existsSync(resolve('tools/mm2/rules_oracle/generated', `${u}.json`)) || existsSync(resolve('tools/mm2/rules_oracle/vectors', `${u}.json.gz`));
@@ -29,5 +29,16 @@ describe.skipIf(!have)('town service screens and explore commands on the 68000 i
       const broken = V.filter((v: any) => picAgrees(v, 'pictemple', o) !== null).length;
       expect(broken, JSON.stringify(o)).toBeGreaterThan(V.length / 2);
     }
+  });
+  it.skipIf(!avail('view3d'))('view3d null control (game-rules 25.4): another facing letter in the read footprint changes the clip blits or the picture', () => {
+    const V = load('view3d').filter((v: any) => v.blits.length > 2).slice(0, 12);
+    const FACE = 0x167ffe - 31153, L = [0x4e, 0x45, 0x53, 0x57];
+    const broken = V.filter((v: any) => {
+      const init = unruns(v.init), k = String(FACE);
+      if (!(k in init)) return true;
+      return picAgrees({ ...v, init: { ...init, [k]: L[(L.indexOf(init[k]) + 1) & 3] } }, 'view3d') !== null;
+    }).length;
+    expect(V.length).toBeGreaterThan(5);
+    expect(broken).toBeGreaterThan(V.length / 2);
   });
 });

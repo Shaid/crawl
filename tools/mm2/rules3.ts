@@ -3,6 +3,7 @@
  * Ported from the game's 68000 code and diffed against the retail executable under Unicorn
  * (tools/mm2/rules_oracle/); see docs/mm2/amiga/game-rules.md section 11. Conventions as in rules.ts.
  */
+import { soundCall } from './sound-calls.ts';
 import { type Mem, g } from './rules-mem.ts';
 import { charPtr, killReward, luckSave, monsterUsesAbility, randRange, statBonus, unpackMonster } from './rules.ts';
 
@@ -45,6 +46,7 @@ export function removeMonster(m: Mem, o: { noShift?: boolean } = {}): void {
       }
     }
   }
+  soundCall(8); // CODE+0x10DEE
 }
 
 /**
@@ -418,6 +420,7 @@ export function monsterSpecial(m: Mem, o: { noChance?: boolean; noLuck?: boolean
   const ch = charPtr(m, m.r8(g(-1272)));
   if (m.r8(ch + 38) >= 0x40) {
     if (m.r8(g(-24141)) < m.r16(g(-31066))) m.w8(g(-24141), m.r8(g(-24141)) + 1);
+    soundCall(6); // CODE+0xFE08
   }
   if (m.r8(g(-1270)) !== 0 || m.r8(g(-4537)) === 0 || m.r8(g(-24114)) !== 0) return 0;
   if (m.r8(ch + 38) >= 0x80) return 0;
@@ -430,7 +433,9 @@ export function monsterSpecial(m: Mem, o: { noChance?: boolean; noLuck?: boolean
   let e = m.r8(g(-4537));
   if (e === 0x1f) e = randRange(m, 1, 30) & 0xff;
   m.w8(g(-4537), e);
-  return setCondition(m, ch);
+  const r = setCondition(m, ch);
+  soundCall(9); // CODE+0xFF14 (hyp placement, checked by rules18)
+  return r;
 }
 
 /* ----------------------------------------------------------- spell gates */

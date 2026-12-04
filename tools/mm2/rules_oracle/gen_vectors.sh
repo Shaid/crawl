@@ -149,3 +149,7 @@ $PY rules17.py expmkey generated/expmkey.json --n 300
 $PY rules17.py pack generated/expmkey.json vectors/expmkey.json.gz --n 16
 $PY rules17.py expsheet generated/expsheet.json --n 300
 $PY rules17.py pack generated/expsheet.json vectors/expsheet.json.gz --n 16
+# pass 16 (rules18.py, game-rules 25.4): the view redraw CODE+0x53A0 run whole, its clip blits with their handles (the battle sounds of 25.3 are checked on the
+# interpreter against the existing battle units, __tests__/rules18.test.ts)
+$PY rules18.py view3d generated/view3d.json --n 3000
+$PY rules18.py pack generated/view3d.json vectors/view3d.json.gz --n 45

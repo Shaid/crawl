@@ -26,8 +26,9 @@ import { decodeItems } from '../items';
 import { setFacing } from '../../walker-mm/maze3d';
 import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, ServiceBattle, type BattleTag, type EventIo } from '../rules7';
 import { runService2, serviceAfterBattle, SERVICE2_OF_SELECTOR, SERVICE2_ENTRY, type Service2Name, type SvcIo2 } from '../rules12';
-import { runPicture } from './screenrun';
-import type { GfxOp } from '../cpu';
+import { runPicture, imageOf, type Blit } from './screenrun';
+import { withSounds } from '../sound-calls';
+import { CODE_BASE, type GfxOp } from '../cpu';
 import { runService, spellLevelOf, SERVICE_ENTRY, type ServiceName, type SvcIo } from '../rules8';
 import { unpackGlobe, GLOBE_LEN, noText, type MenuItem, type FeText } from '../rules9';
 import { characterSheet, optionsScreen } from '../rules15';
@@ -175,7 +176,9 @@ export interface Mm2State {
   /** the 48 roster records as the last roster save wrote them (memory form; null = the user's roster.dat as loaded): what the game-over routine reads back */
   disk?: Uint8Array | null;
 }
-export interface CmdWait { name: string; entry: number; args: number[]; key: number; snap: FlatMem; keys: number[]; shown: number; gfx: GfxOp[] | null }
+export interface CmdWait { name: string; entry: number; args: number[]; key: number; snap: FlatMem; keys: number[]; shown: number; gfx: GfxOp[] | null;
+  /** the routine's clip blits (M's auto-map tiles, game-rules 25.5) */
+  blits?: ViewBlit[] }
 /** the routines the main loop's dispatch CODE+0x1482 calls for C, D, E, M and Q / a member digit (rules10 `dispatch`'s host calls; harness rules17 exp*) */
 const EXPLORE_CMD: Record<string, number> = { controls: 0x13cce, dismiss: 0x141f4, exchange: 0x20f58, mkey: 0x0223a, view: 0x0907a };
 export interface CtlWait { snap: FlatMem; keys: number[]; shown: number; tag: BattleTag; phase: string }
@@ -289,10 +292,11 @@ function enterScreen(st: Mm2State, screen: number, x: number, y: number, facing:
 }
 /** the map loader's host calls: a file load answers a handle that names the file (its CODE offset), the event record is rules7 `loadRecord` (harness); the screen
  * drawing is the view's */
-function gotoIo(st: Mm2State): GotoIo {
+function gotoIo(st: Mm2State): GotoIo { return gotoIoOn(st, st.mem); }
+function gotoIoOn(st: Mm2State, m: FlatMem): GotoIo {
   return { call: (name, args) => {
     if (name === 'load') return 0x3c0000 + args[0];
-    if (name === 'evrec' && st.world.evf.length) loadRecord(st.mem);
+    if (name === 'evrec' && st.world.evf.length) loadRecord(m);
     return 0;
   } };
 }
@@ -506,7 +510,8 @@ function playRound(st: Mm2State, snap: FlatMem, keys: number[], emit: Emit, t: B
   };
   emit('round', { n: st.round + 1 });
   try {
-    r.over = battleRound(m, {
+    // the ported rules' calls of the sound player CODE+0x6FB8 (sound-calls.ts; checked against the game's code on the interpreter, rules18.test.ts, game-rules 25.3)
+    r.over = withSounds(id => emit('sound', { id }), () => battleRound(m, {
       party: i => {
         const was = partyN(m), cond = m.r8(charPtr(m, i) + 38);
         const end = commandMenu(B);
@@ -516,7 +521,7 @@ function playRound(st: Mm2State, snap: FlatMem, keys: number[], emit: Emit, t: B
         else if (end === 'exchange') emit('exchange', { char: i });
       },
       monster: i => monsterAct(sub, i, emit),
-    });
+    }));
     r.done = true;
   } catch (e) {
     if (!(e instanceof NeedBattleKey)) throw e;
@@ -580,7 +585,8 @@ function castParty(st: Mm2State, idx: number, spell: number, target: number, emi
   // A4-16140 = 1 (confirms auto-accept) and A4-31209 = 1 while it runs; afterwards A4-16140 = A4-31064 (did the spell happen), A4-31209 = 0 (rules4 `castSpell`, harness 13.1)
   m.w8(A(-16140), 1); m.w8(A(-31209), 1);
   m.killHook = () => monsterDies(m);
-  try {
+  let ran = false;
+  try { ran = withSounds(id => emit('sound', { id }), (): boolean => {
     // in a fight the cast command's own routing decides (anywhere spells -> the non-combat handlers, the rest -> the combat ones); outside a fight the party menu goes to the
     // non-combat dispatcher itself (game-rules 14.7, code), so a spell that only has a non-combat handler runs there
     const nc = disp[0] === 'dispNC' || (m.r8(A(MODE)) !== 2 && (NC_SPELLS.includes(spell) || NC_SPELLS2.includes(spell)));
@@ -590,7 +596,9 @@ function castParty(st: Mm2State, idx: number, spell: number, target: number, emi
     } else if (NC_SPELLS.includes(spell)) castNonCombat(m, spell, io);
     else if (NC_SPELLS2.includes(spell)) castNonCombat2(m, spell, io);
     else { emit('cast-unmodelled', { char: idx, spell }); m.w16(A(SPELL_COST_SLOT), 0); m.w16(A(SPELL_GEMS_SLOT), 0); return false; }
-  } finally { m.killHook = null; m.w8(A(-16140), m.r8(A(-31064))); m.w8(A(-31209), 0); }
+    return true;
+  }); } finally { m.killHook = null; m.w8(A(-16140), m.r8(A(-31064))); m.w8(A(-31209), 0); }
+  if (!ran) return false;
   const ok = m.r8(A(-31064)) !== 0;
   if (ok) chargeCast(m); else { m.w16(A(SPELL_COST_SLOT), 0); m.w16(A(SPELL_GEMS_SLOT), 0); }
   const after = monsters(m);
@@ -653,7 +661,7 @@ function monsterAct(st: Mm2State, idx: number, emit: Emit) {
         emit('monster-spell', { mon: who, verb, lost: hp0.map((h, i) => Math.max(0, h - m.r16(charPtr(m, i) + 94))) });
         break;
       }
-      case 'special': emit('monster-special-unmodelled', { mon: who }); break;   // CODE+0x1042C: open (game-rules 11.1)
+      case 'special': emit('sound', { id: 9 }); emit('monster-special-unmodelled', { mon: who }); break;   // CODE+0x1042C: open (game-rules 11.1); its first act is a message and sound 9 (code, 25.3)
       case 'partyEffect': {
         m.killHook = () => monsterDies(m);
         try { partyEffect(m, [args[0], args[1], args[2]], killOracle(m)); } finally { m.killHook = null; }
@@ -681,7 +689,7 @@ function endBattle(st: Mm2State, emit: Emit) {
   m.w8(A(MODE), 0);
   if (victory && anyLive) {
     const pool = m.r32(A(-28614));
-    const r = xpAward(m);
+    const r = withSounds(id => emit('sound', { id }), () => xpAward(m));   // sound 3 (CODE+0x125F8, 25.3)
     emit('xp', { share: m.r32(A(-28614)), pool });
     // the gold and gems the monsters dropped (killReward, harness 4.6) and the rolled items (treasure, harness) stay in the found buffer: the battle's end
     // marks it a chest (A4-31052 = 0, in xpAward) and the party takes it with Search (the chest screen and hand-over, rules10, harness 20.5); a step empties it
@@ -1031,6 +1039,7 @@ export function controlPicture(st: Mm2State, t: BcTty, s: FeText): { phase: stri
 function prepEncounter(m: FlatMem) { clearMonsters(m); m.w8(A(-31083), 0); m.w8(A(-4564), 0); }
 
 function startEncounter(st: Mm2State, emit: Emit, keep = false) {
+  emit('sound', { id: 2 });   // CODE+0x51C2, the fight's entry: its message, then sound 2 (code, game-rules 25.3)
   const m = st.mem; if (!keep) prepEncounter(m);   // keep: an event script set the monsters (fixed: A4-31083 = 0x80) or left them empty (random)
   // preview on a copy: monster list and the surprise roll do not depend on the answer, so the prompt can show them before the choice is made and the real run replays the same draws
   const c = m.clone();
@@ -1171,6 +1180,12 @@ function movement(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'move' | 'turn' }>,
 }
 
 /** the blocked step's message: LAB_0380 CODE+0x5918(r) (rules10 `blocked`, harness) run on the 68000 interpreter from the memory before the step for its drawing */
+/** a command's routine run whole on a copy of `before` with `keys` for its message line's drawing (null when it does not end) */
+function cmdLine(st: Mm2State, before: FlatMem, entry: number, keys: number[]): GfxOp[] | null {
+  if (!st.world.exe) return null;
+  const r = runPicture(st.world.exe, before.clone(), entry, [], keys, st.world.strdat);
+  return r.stop === 'done' ? r.ops : null;
+}
 function lineMessage(st: Mm2State, r: number, before: FlatMem) {
   st.line = st.world.exe ? runPicture(st.world.exe, before, 0x5918, [r & 0xffff], []).ops : null;
 }
@@ -1180,8 +1195,11 @@ function restCmd(st: Mm2State, emit: Emit) {
   const m = st.mem;
   syncCell(st);
   if (!mlBegin(st)) { emit('cannot-act', {}); return; }
-  const io = mlIo(st, emit, [0x59]);
+  const io = mlIo(st, emit, [0x59]), before = m.clone();
   const r = restCommand(m, io);
+  // its message line (refused on a no-rest square, unpaid hirelings, rested: CODE+0x54F2 and the text CODE+0x19D3C prints) drawn by the game's routine run whole on a copy
+  // of the memory before it with the same answer (game-rules 25.2); an ambush goes on to the fight
+  if (r !== 'ambush') st.line = cmdLine(st, before, 0x19e20, [0x59]);
   emit('rest', { result: r, interrupted: r === 'ambush', food: Array.from({ length: partyN(m) }, (_, i) => m.r8(charPtr(m, i) + 37)) });
   if (r === 'ambush') { st.cont = { step: 'rest', key: 0x52 }; startEncounter(st, emit, true); return; }
   restTail(m); commandEnd(m);
@@ -1204,16 +1222,69 @@ function exploreCmd(st: Mm2State, k: number, emit: Emit) {
 /** the command's routine from the memory after the dispatch with the keys so far: a key wait keeps the 'command' mode (its picture for the view), the end commits the memory */
 function runCmd(st: Mm2State, emit: Emit) {
   const c = st.xc!, work = c.snap.clone();
-  const r = runPicture(st.world.exe!, work, c.entry, c.args, c.keys, st.world.strdat);
+  // the routines' host calls applied inside the run (game-rules 25.1): the map loader CODE+0x1B2A (the sheet's cast, CODE+0x907A / 0x6E08, after a spell changed the
+  // screen) is the engine's own port on the routine's memory; the roster save CODE+0x339C keeps the roster as it is at the call (the remake's disk)
+  let loaded = st.screen, moved = false, saved: Uint8Array | null = null;
+  const onCall = (n: string, a: number[]) => {
+    if (n === 'goto') { if (cmdGoto(st, work, loaded, a[0], a[1], a[2])) { loaded = work.r8(A(SCREEN)); moved = true; } }
+    else if (n === 'rsave') saved = rosterBytes(work);
+  };
+  const r = runPicture(st.world.exe!, work, c.entry, c.args, c.keys, st.world.strdat, undefined, { onCall, blits: true });
   for (const [n, a] of r.calls.slice(c.shown)) if (n === 'sound') emit('sound', { id: a[0] });
   c.shown = Math.max(c.shown, r.calls.length);
-  if (r.stop === 'key' || r.stop === 'line') { c.gfx = r.ops; st.mode = 'command'; emit('command-input', { command: c.name }); return; }
+  if (r.stop === 'key' || r.stop === 'line') { c.gfx = r.ops; c.blits = blitFiles(st, r.blits ?? []); st.mode = 'command'; emit('command-input', { command: c.name }); return; }
   st.xc = null; st.mode = 'explore';
-  if (r.stop !== 'done') { emit('command-error', { command: c.name, why: r.error ?? r.stop }); commandEnd(st.mem); return; }   // the memory is left as before the command
+  // an interpreter error, or a fight (no explore routine reaches CODE+0x51C2: closed call-graph census, game-rules 25.1), leaves the memory as before the command
+  if (r.stop !== 'done') { emit('command-error', { command: c.name, why: r.error ?? r.stop }); commandEnd(st.mem); return; }
   st.mem.win.set(work.win);
+  if (moved) {   // the screen the loader made current inside the routine is the engine's now
+    if (st.screen !== loaded) st.evText = [];
+    st.screen = loaded; st.facing = Math.max(0, LETTERS.indexOf(st.mem.r8(A(FACE)))); syncCell(st);
+    emit('command-goto', { screen: st.screen, x: st.mem.r8(A(PX)), y: st.mem.r8(A(PY)) });
+  }
+  if (saved) { st.disk = saved; emit('command-rsave', {}); }
   emit('command', { command: c.name, keys: c.keys.length, calls: r.calls.map(x => x[0]) });
   commandEnd(st.mem);
   worldRound(st, emit, c.key);
+}
+/** the map loader called by an explore routine (code): the live pages of the screen loaded so far go back to the live map first (the loader reads the neighbours'
+ * pages from it; the routine has already set A4-31218 to 0xFF, so the engine's record names the screen), then rules13 `mapLoader` (harness 22.2) on the routine's memory */
+function cmdGoto(st: Mm2State, m: FlatMem, from: number, sc: number, x: number, y: number): boolean {
+  if (sc >= 60) return false;
+  if (from < 60) { const o = from * 512; for (let i = 0; i < 256; i++) { st.maps[o + i] = m.r8(A(-21946) + i); st.maps[o + 256 + i] = m.r8(A(-21690) + i); } }
+  mapLoader(m, gotoIoOn(st, m), sc, x, y);
+  return true;
+}
+/** a picture handle as the engine's loader makes it (0x3C0000 + the file name's CODE offset, `gotoIo`) to the file name in the user's executable */
+function handleName(st: Mm2State, h: number): string | null {
+  if (!st.world.exe || h < 0x3c0000 || h >= 0x3c0000 + 0x40000) return null;
+  const code = imageOf(st.world.exe).code; let s = '';
+  for (let i = h - 0x3c0000; i < code.length && code[i] && s.length < 16; i++) s += String.fromCharCode(code[i]);
+  return /^[a-z0-9]+\.32$/i.test(s) ? s.toLowerCase() : null;
+}
+function blitFiles(st: Mm2State, b: Blit[]): ViewBlit[] {
+  const out: ViewBlit[] = [];
+  for (const [h, clip, x, y] of b) { const file = handleName(st, h); if (file) out.push({ file, clip, x, y }); }
+  return out;
+}
+
+/** a clip of one of the user's `.32` pictures as the game blits it (CODE+0x2367C): pixel-window coordinates (the routine adds 8 to y for the screen) */
+export interface ViewBlit { file: string; clip: number; x: number; y: number }
+/** the 3D view as the game draws it now (game-rules 25.4): the view redraw CODE+0x53A0 (the dark view, the indoor composer CODE+0x2ECE, the overland one
+ * CODE+0x18870) run on the 68000 interpreter over a copy of the memory; its clip blits, and the dark view's drawing (cell picture, page 1) */
+export interface View3d { blits: ViewBlit[]; ops: GfxOp[]; dark: boolean }
+const view3dCache = new WeakMap<Mm2State, { key: string; v: View3d | null }>();
+export function viewPicture(st: Mm2State): View3d | null {
+  if (!st.world.exe) return null;
+  const m = st.mem, key = `${st.tick}|${st.mode}|${st.screen}|${m.r8(A(PX))}|${m.r8(A(PY))}|${m.r8(A(FACE))}`;
+  const c = view3dCache.get(st); if (c && c.key === key) return c.v;
+  const work = m.clone();
+  // the start-up loads sky.32 (the name pointer A4-30774) into A4-31234 (OVL+0x660..0x66A, code); the engine's handles name the file
+  if (work.r32(A(-31234)) === 0) work.w32(A(-31234), (0x3c0000 + work.r32(A(-30774)) - CODE_BASE) >>> 0);
+  const r = runPicture(st.world.exe, work, 0x53a0, [], [], undefined, 2_000_000, { blits: true });
+  const v = r.stop === 'done' ? { blits: blitFiles(st, r.blits ?? []), ops: r.ops, dark: work.r8(A(-31201)) !== 0 } : null;
+  view3dCache.set(st, { key, v });
+  return v;
 }
 
 /** S: search CODE+0x4800 and the chest screen CODE+0x1B19C (rules10, harness). The keys are replayed from the snapshot, as the event scripts are */
@@ -1244,7 +1315,7 @@ function runChest(st: Mm2State, emit: Emit, snap: FlatMem, keys: number[], shown
   }
   flush();
   st.chest = null; st.mode = 'explore';
-  if (!found) emit('search-nothing', {});
+  if (!found) { emit('search-nothing', {}); st.line = cmdLine(st, snap, 0x4800, []); }   // CODE+0x4800 draws its own text, A4-31205 = 1 (game-rules 25.2)
   else {
     const left = [0, 1, 2].map(i => m.r8(A(-16156) + i));
     emit('search', { gold: gold0 - m.r32(A(-16144)), gems: gems0 - m.r16(A(-16146)), items: items0.filter((id, i) => id && !left[i]).map(id => st.world.itemNames[id]) });
@@ -1429,7 +1500,7 @@ export interface Mm2View {
     menu: BattleAsk | null; keys: number } | null;
   loot: { id: number; name: string }[];
   /** an explore command waiting for a key (game-rules 24.3): its routine's picture (replay over the explore screen) */
-  command?: { name: string; keys: number; gfx: GfxOp[] | null } | null;
+  command?: { name: string; keys: number; gfx: GfxOp[] | null; /** its clip blits (M: the auto-map tiles of the area's picture, 25.5) */ blits: ViewBlit[] } | null;
   /** the main loop's message line as the game draws it (a blocked step, the water hazard; game-rules 24.4), while the status line waits to be redrawn */
   line?: GfxOp[] | null;
   /** the found buffer (A4-16144 gold, -16146 gems, -16156 items): what Search would hand over here; a step empties it */
@@ -1582,7 +1653,7 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       event: { text: [...st.evText], need: st.hz ? 'key' : st.ev && !st.svc ? st.ev.need : null, ...(st.hz ? { hazard: true } : {}) },
       service: st.svc ? serviceView(st, st.svc) : null,
       line: (st.mode === 'explore' || (st.mode === 'event' && st.hz)) && st.line && m.r8(A(-31205)) ? st.line : null,
-      command: st.mode === 'command' && st.xc ? { name: st.xc.name, keys: st.xc.keys.length, gfx: st.xc.gfx } : null,
+      command: st.mode === 'command' && st.xc ? { name: st.xc.name, keys: st.xc.keys.length, gfx: st.xc.gfx, blits: st.xc.blits ?? [] } : null,
       messages: [...st.msgLog],
       front: st.mode === 'front' && st.fe ? { screen: st.fe.screen, keys: st.fe.keys.length } : null,
       control: st.mode === 'control' && st.ctl ? { phase: st.ctl.phase, time: m.r32(A(-31050)), keys: st.ctl.keys.length } : null,

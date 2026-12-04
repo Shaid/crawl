@@ -137,10 +137,19 @@ export function composeScreen(i: ComposeIn): TextScreen {
   }
   else if (ui.note && v.mode === 'explore') msg(`${ui.note}: not in the remake yet`);
   else if (v.mode === 'explore' && v.loot.length) msg(`L takes ${v.loot.length} item${v.loot.length > 1 ? 's' : ''}`);
-  // the main loop's message (a blocked step, the water hazard) as the game's routine draws it, while its redraw flag stands (game-rules 24.4)
-  if (v.line && !v.gameOver) new GfxPages(scr.pages).replay(v.line);
+  // the main loop's message (a blocked step, the water hazard, search, rest) as the game's routine draws it, while its redraw flag stands (game-rules 24.4, 25.2): the
+  // routine is replayed over a copy of the screen and only the message line (row 17) is taken, since the rest command's own full redraw (the party panel) is the
+  // engine's to draw from its state
+  if (v.line && !v.gameOver) {
+    const tmp = new GfxPages(scr.pages.map(pg => pg.map(r => r.slice())));
+    tmp.replay(v.line);
+    scr.pages[0][MSG_ROW] = tmp.pages[0][MSG_ROW];
+  }
   return scr;
 }
+
+/** the main loop's message line on the screen (CODE+0x54F2 / 0x5918 / 0x4800 draw at text row 17) */
+export const MSG_ROW = 17;
 
 /** CODE+0x12C6E's monster list window (code-read): (22, 1)-(38, n + 2 + 3 * (count > 10)), one name per row, "+N" and the eleventh name when count > 10 */
 export function encounterList(scr: TextScreen, exe: Mm2Exe, names: string[], count: number, boxPen: number, textPen: number) {

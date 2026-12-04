@@ -3,6 +3,7 @@
  * Ported from the game's 68000 code and diffed against the retail executable under Unicorn
  * (tools/mm2/rules_oracle/rules4.py); see docs/mm2/amiga/game-rules.md section 13. Conventions as in rules.ts.
  */
+import { soundCall } from './sound-calls.ts';
 import { type Mem, g } from './rules-mem.ts';
 import { charPtr, monsterSpellDamage, randRange, unpackMonster } from './rules.ts';
 
@@ -186,7 +187,8 @@ const flag = (m: Mem) => m.w8(g(-31064), 1);
 /** CODE+0xD390 'cast on everything' confirm: 1 unless the square forbids area spells (A4-21974 bit 1). The key prompt it has when A4-16140 == 0 is unreachable from the cast command. */
 export function confirmAll(m: Mem): number {
   if (m.r8(g(-16140)) === 0) throw new Error('interactive confirm not modelled');
-  return m.r8(g(-21974)) & 2 ? 0 : 1;
+  if (m.r8(g(-21974)) & 2) { soundCall(9); return 0; } // CODE+0xD29C 'cannot' (sound 9)
+  return 1;
 }
 
 /** CODE+0xD43C pick a monster group: returns 0x1b (cancel) or the group index (0..); a single group is confirmed through confirmAll; the square's antimagic flag (A4-21974 bit 1) turns a pick into a cancel. */
@@ -210,7 +212,7 @@ export function pickGroup(m: Mem, io: CastIo, calls: Calls): number {
     k = (k - 0x41) & 0xff;
     m.w8(g(-31064), 1);
   }
-  if (m.r8(g(-31064)) !== 0 && m.r8(g(-21974)) & 2) k = ESC;
+  if (m.r8(g(-31064)) !== 0 && m.r8(g(-21974)) & 2) { k = ESC; soundCall(9); } // CODE+0xD29C / 0xCB52 (sound 9)
   return k;
 }
 
@@ -227,7 +229,7 @@ export function pickMember(m: Mem, io: CastIo, calls: Calls): number {
     k = (k - 0x31) & 0xffff;
     m.w8(g(-31064), 1);
   }
-  if (m.r8(g(-31064)) !== 0 && m.r8(g(-21974)) & 2) k = ESC;
+  if (m.r8(g(-31064)) !== 0 && m.r8(g(-21974)) & 2) { k = ESC; soundCall(9); } // CODE+0xD29C / 0xCB52 (sound 9)
   return k & 0xffff;
 }
 
@@ -240,7 +242,7 @@ function monsterSpell(m: Mem, io: CastIo, calls: Calls, early: boolean, check: b
   const t = pickGroup(m, io, calls);
   if (t === ESC) return;
   if (early) flag(m);
-  if (check && t < m.r8(g(-1316))) return; // CODE+0xD29C 'cannot' message
+  if (check && t < m.r8(g(-1316))) { soundCall(9); return; } // CODE+0xD29C 'cannot' message (sound 9)
   run(t);
   if (!early) flag(m);
 }
@@ -325,7 +327,7 @@ export function castCombat(m: Mem, spell: number, io: CastIo, o: { noRangeCheck?
       flag(m);
       const bit = spell === 25 ? 8 : 1;
       const d = spell === 25 ? -1315 : -1314;
-      if (m.r8(g(-22016)) & bit) break;
+      if (m.r8(g(-22016)) & bit) { soundCall(9); break; } // CODE+0xD29C
       m.w8(g(d), m.r8(g(d)) + 1);
       flag(m);
       break;
@@ -362,11 +364,11 @@ export function castCombat(m: Mem, spell: number, io: CastIo, o: { noRangeCheck?
       if (k === ESC) break;
       flag(m);
       const c = charPtr(m, k);
-      if (m.r8(g(-1308)) !== 0) break;
+      if (m.r8(g(-1308)) !== 0) { soundCall(9); break; } // CODE+0xD29C
       m.w8(g(-1308), m.r8(g(-1308)) + 1);
-      if (m.r8(c + 38) !== 0) break;
+      if (m.r8(c + 38) !== 0) { soundCall(9); break; } // CODE+0xD29C
       m.w8(c + 38, 0x40);
-      if (m.r8(c + 115) === 0) break;
+      if (m.r8(c + 115) === 0) { soundCall(9); break; } // CODE+0xD29C
       m.w8(c + 115, m.r8(c + 115) - 1);
       m.w16(c + 94, 0);
       const d = (m.r8(c + 76) + m.r8(c + 77) + 10) & 0xffff;
@@ -395,7 +397,7 @@ export function castCombat(m: Mem, spell: number, io: CastIo, o: { noRangeCheck?
     case 92: { // Divine Intervention: once per fight, ages the caster 5 years, clears every condition except 0xFF and refills everyone's HP
       if (confirmAll(m) === 0) break;
       flag(m);
-      if (m.r8(g(-1306)) !== 0) break;
+      if (m.r8(g(-1306)) !== 0) { soundCall(9); break; } // CODE+0xD29C
       m.w8(g(-1306), m.r8(g(-1306)) + 1);
       const ch = m.r32(g(-18380));
       m.w8(ch + 33, m.r8(ch + 33) + 5);
@@ -430,7 +432,7 @@ export function confirmNc(m: Mem, io: CastIo, calls: Calls, noAntimagic = false)
       ok = 0;
     }
   }
-  if (ok && !noAntimagic && m.r8(g(-21974)) & 2) ok = 0;
+  if (ok && !noAntimagic && m.r8(g(-21974)) & 2) { ok = 0; soundCall(9); } // CODE+0xCB52 (sound 9)
   return ok;
 }
 
@@ -450,7 +452,7 @@ export function pickMemberNc(m: Mem, io: CastIo, calls: Calls): number {
     k = (k - 0x31) & 0xffff;
     m.w8(g(-31064), 1);
   }
-  if (m.r8(g(-31064)) !== 0 && m.r8(g(-21974)) & 2) k = ESC;
+  if (m.r8(g(-31064)) !== 0 && m.r8(g(-21974)) & 2) { k = ESC; soundCall(9); } // CODE+0xD29C / 0xCB52 (sound 9)
   return k & 0xffff;
 }
 
@@ -459,7 +461,7 @@ function healMember(m: Mem, io: CastIo, calls: Calls, amount: number): void {
   const k = pickMemberNc(m, io, calls);
   if (k === ESC) return;
   const c = charPtr(m, k);
-  if (m.r8(c + 38) >= 0x80) return; // fizzle message
+  if (m.r8(c + 38) >= 0x80) { soundCall(9); return; } // fizzle message CODE+0xCB52 (sound 9)
   m.w8(c + 38, m.r8(c + 38) & 0x2f);
   m.w16(c + 94, m.r16(c + 94) + (amount & 0xffff));
   if (m.r16(c + 94) > m.r16(c + 116)) m.w16(c + 94, m.r16(c + 116));
@@ -492,12 +494,12 @@ export function castNonCombat(m: Mem, spell: number, io: CastIo, o: { noAntimagi
     const c = charPtr(m, k);
     const cd = m.r8(c + 38);
     if (only !== undefined) {
-      if (cd !== only) return;
+      if (cd !== only) { soundCall(9); return; } // CODE+0xCB52
       m.w8(c + 38, 0);
       flag(m);
       return;
     }
-    if (cd >= 0x80) return;
+    if (cd >= 0x80) { soundCall(9); return; } // CODE+0xCB52
     if (and === null) m.w8(c + 38, 0);
     else m.w8(c + 38, cd & and);
     if (c === m.r32(g(-18380))) m.w8(g(-31208), 1);
@@ -547,7 +549,7 @@ export function castNonCombat(m: Mem, spell: number, io: CastIo, o: { noAntimagi
     case 63: { // +8 to the caster's byte +0x25 below 0x28
       if (!ok()) break;
       const ch = m.r32(g(-18380));
-      if (m.r8(ch + 37) >= 0x28) break;
+      if (m.r8(ch + 37) >= 0x28) { soundCall(9); break; } // CODE+0xCB52
       m.w8(ch + 37, m.r8(ch + 37) + 8);
       flag(m);
       m.w8(g(-31208), 1);
