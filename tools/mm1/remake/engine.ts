@@ -1,15 +1,17 @@
 /**
- * Might & Magic I (DOS/EGA) remake engine, rounds 1-2 (docs/mm1/remake-plan.md): the fourth implementation of tools/remake/engine.ts and the
+ * Might & Magic I (DOS/EGA) remake engine, rounds 1-4 (docs/mm1/remake-plan.md): the fourth implementation of tools/remake/engine.ts and the
  * first for MM1. A thin, UI-free layer over the harness-verified rules in tools/mm1/*.ts (no rule code shared with MM2: see
  * docs/mm1/mm2-engine-port-study.md). Everything lives in one memory image laid out as the game lays it out (`image.ts`), so the verified ports run
  * on it exactly as they ran in the Unicorn oracle.
  *
- * Modes: explore (walk: `Step`, `cellLoad`, edge exits through `screenKey`), greeting (the encounter menu `Surprise` after `encGen`), battle
- * (`combatInit` + the round driver `CombatLoop`, fed the game's own keys), event (round 2: the game's own bytes run by the interpreter in
+ * Modes: explore (walk: `Step`, `cellLoad`, edge exits through `screenKey`), greeting and battle (round 4: `encounter` 0x2F87 and the round driver
+ * run from the image with video, so the game draws them; rounds 1-3 ran the ports `Surprise` / `combatInit` + `CombatLoop`, kept for old saves), event
+ * (round 2: the game's own bytes run by the interpreter in
  * `runtime.ts` - special cells, shops / temple / tavern / training / food / statues reached from them, the inn and the main menu, the chest flow),
  * over (party dead / the deliberate age hang).
- * Prompts are replayed, not resumed: the greeting, the battle and an event keep a memory snapshot taken where they began plus the keys given so far,
- * and each new key re-runs the routine from that snapshot with the longer script (all state, RNG included, is in memory, so the replay is exact).
+ * Prompts: an event run (round 4: the greeting and the battle too) stops at a key wait with its CPU state; the engine keeps a memory and video snapshot
+ * there and the next key continues the run from it (rounds 1-3 replayed the routine from its start with the longer script; all state, RNG included, is
+ * in memory, so both are exact).
  * `draw` is the engine's `arrive`: the verified cell loader, then the game's own `stclr` (special cell -> the overlay dispatcher and handler, else
  * the wandering-encounter flag, else the main loop) run from the image.
  *
@@ -20,7 +22,9 @@ import { Mm1Video, type VideoSave } from './video.ts';
 import { cellLoad, parseOvr, tableLayout, dispatch, type Ovr } from '../ovr.ts';
 import { parseMapSlugsFromExe, MM1_MAP_FILE_SIZE } from '../map.ts';
 import { Step, Surprise, Rest, Door } from '../world.ts';
-import { rtRun, RT, INN_WAIT, type RtOut } from './runtime.ts';
+import { rtRun, RT, INN_WAIT, type RtOut, type RtPhase } from './runtime.ts';
+import type { CpuState } from '../x86.ts';
+import { siteOf } from './battle.ts';
 import { encGen, victory, resOut } from '../after.ts';
 import { CombatLoop, combatInit, Unmodelled, WON, RAN, ALLDEAD, NEEDKEY, type Site } from '../round.ts';
 import { RNG_STATE, type Call } from '../rules.ts';
@@ -32,7 +36,7 @@ export interface Mm1World { files: Mm1Files; base: Mm1Mem; ovr: Map<number, Ovr>
 
 export type Mm1Mode = 'explore' | 'greeting' | 'battle' | 'event' | 'over';
 /** what an event run is: a special cell (and the screens its handler leads to), the inn / main menu, the chest */
-export type Mm1EventKind = 'cell' | 'inn' | 'chest' | 'explore' | 'create';
+export type Mm1EventKind = 'cell' | 'inn' | 'chest' | 'explore' | 'create' | 'greeting' | 'battle' | 'pause';
 export type Mm1Cmd =
   | { kind: 'move'; dir: 'forward' | 'back' }
   | { kind: 'turn'; dir: 'left' | 'right' }
@@ -71,6 +75,14 @@ export interface EventRun extends Replay {
   /** `mykbhit` polls answered "no key" before it reports one (the runtime's default 1); an arrival chained inside one command gets 0 (**hyp**): a
    *  spinning floor or an avalanche that redraws until a key is down stops at the second pass instead of looping */
   kbk?: number;
+  /** round 4: battle-end marks already reported (a replay passes them again) */
+  marksShown?: number;
+  /** round 4: where the run stopped at its last key wait (the snapshot is then taken there, `keys` are the keys since): the CPU state, the
+   *  `mykbhit` poll count and the phase. A key continues the run from there instead of replaying it from its start (the same run, by construction:
+   *  all state is in the memory, the video and this CPU state); without it (an older save) the run replays from its entry with all its keys. */
+  cpu?: CpuState; kn?: number; phase?: RtPhase;
+  /** round 4: the run stopped at a timed pause (`RT.PAUSE`): the next key only continues it */
+  paused?: boolean;
 }
 export interface Mm1State {
   world: Mm1World;
@@ -78,8 +90,11 @@ export interface Mm1State {
   mode: Mm1Mode;
   screen: number;
   tick: number;
+  /** rounds 1-3 (the ports; kept so older saves restore): the greeting / battle replays. Round 4 runs both from the image as an event run. */
   greet?: Replay;
   battle?: Replay & { site?: Site };
+  /** round 4: where the battle waits (from the `wait_` return address of the image run) */
+  site?: Site;
   event?: EventRun;
   /** ROSTER.DTA as the game keeps it on disk (base64): read by `loadgo`, written by `saveros` at the inn */
   roster: string;
@@ -166,8 +181,8 @@ function arrive(st: Mm1State, out: Mm1Event[]) {
     const lay = tableLayout(o);
     const cell = c.r8(0x3c3a);
     emit(st, out, { what: 'special', cell, handler: lay ? dispatch(o, lay, cell, c.r8(0x3c3d)) : 'custom' });
-    // DEMON's table-less handler is a typed-word gate (game-rules 5.1): deliberately not run
-    if (!lay) { st.mem = c; emit(st, out, { what: 'refused', why: 'typed-word gate (not run by the remake)' }); return; }
+    // DEMON's table-less handler (a typed-word gate, game-rules 5.1) runs from the image like every other handler (round 4): the player types, the
+    // game's own code compares, against the user's own overlay; nothing about the word is recorded anywhere (no vector, no test answer, no doc)
   }
   script(st, out, RT.DRAW, {}, 'cell', true, st.chain > 1 ? 0 : undefined);
 }
@@ -192,7 +207,8 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   const ev = st.event!;
   const m = applyRuns(st.world.base, ev.snap);
   const video = Mm1Video.restore(ev.vsnap);
-  const r = rtRun(m, ev.entry, { keys: ev.keys, regs: ev.regs, roster: unb64(ev.roster0), video, enter: ev.enter, pix: pixOf(st), kbk: ev.kbk });
+  const r = rtRun(m, ev.entry, { keys: ev.keys, regs: ev.regs, roster: unb64(ev.roster0), video, enter: ev.enter, pix: pixOf(st), kbk: ev.kbk,
+    resume: ev.cpu ? { cpu: ev.cpu, kn: ev.kn ?? 0, phase: ev.phase, at: ev.paused ? 'stop' : undefined } : undefined });
   const refusedKey = r.stop === 'unmodelled' || r.stop === RT.CREATE || r.stop === RT.VIEWALL;
   if (refusedKey) {
     const why = r.stop === 'unmodelled' ? r.why! : r.stop === RT.CREATE ? 'character creation screen' : 'view-all screen';
@@ -209,10 +225,36 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   }
   for (const t of merged) say(st, out, t.text, t.row, t.col);
   ev.shown = r.texts.length;
+  for (let i = ev.marksShown ?? 0; i < r.marks.length; i++) emit(st, out, { what: 'battle', result: r.marks[i] });
+  ev.marksShown = r.marks.length;
   st.mem = m;
   st.video = video;
   st.roster = b64(r.roster);
-  if (r.stop === 'key') { ev.waitAt = r.waitAt; emit(st, out, { what: 'prompt', mode: 'event', kind: ev.kind }); return; }
+  st.site = undefined;
+  if (r.stop === RT.PAUSE) {
+    // the battle won's timed pause: the message stays until a key (the key is not given to the game)
+    ev.snap = diffRuns(m, st.world.base); ev.vsnap = video.save(); ev.roster0 = st.roster;
+    ev.cpu = r.cpu; ev.kn = r.kn; ev.phase = r.phase; ev.keys = []; ev.shown = 0; ev.marksShown = 0; ev.paused = true;
+    ev.kind = 'pause'; st.mode = 'event';
+    emit(st, out, { what: 'prompt', mode: 'event', kind: 'pause' }); return;
+  }
+  if (r.stop === 'key') {
+    ev.waitAt = r.waitAt;
+    // continue from here next time (round 4): the snapshot moves to this key wait
+    ev.snap = diffRuns(m, st.world.base); ev.vsnap = video.save(); ev.roster0 = st.roster;
+    ev.cpu = r.cpu; ev.kn = r.kn; ev.phase = r.phase; ev.keys = []; ev.shown = 0; ev.marksShown = 0; ev.paused = false;
+    // round 4: the encounter and the battle are image runs too; the mode follows the phase the run is in
+    if (r.phase === 'greeting' || r.phase === 'battle') {
+      if (ev.kind !== r.phase) { if (r.phase === 'battle') emit(st, out, { what: 'encounter', monsters: m.r8(0x3c1d) }); ev.kind = r.phase; }
+      st.mode = r.phase;
+      st.site = r.phase === 'battle' ? siteOf(r.waitAt) : undefined;
+      emit(st, out, { what: 'prompt', mode: st.mode, site: st.site, kind: ev.kind });
+      return;
+    }
+    if (ev.kind === 'greeting' || ev.kind === 'battle' || ev.kind === 'pause') ev.kind = 'cell';
+    st.mode = 'event';
+    emit(st, out, { what: 'prompt', mode: 'event', kind: ev.kind }); return;
+  }
   st.event = undefined;
   st.mode = 'explore';
   terminal(st, out, r);
@@ -231,7 +273,9 @@ function terminal(st: Mm1State, out: Mm1Event[], r: RtOut) {
       emit(st, out, { what: 'screen', screen: scr, slug: st.world.files.slugs[scr] }); script(st, out, INNOUT, {}, 'cell'); return;
     }
     case RT.ENCOUNTER: startEncounter(st, out); return;
-    case RT.ALLDEAD: st.mode = 'over'; st.over = 'party dead'; emit(st, out, { what: 'over', why: st.over }); return;
+    case RT.ALLDEAD:
+      if (r.phase === 'battle') emit(st, out, { what: 'battle', result: 'dead' });
+      st.mode = 'over'; st.over = 'party dead'; emit(st, out, { what: 'over', why: st.over }); return;
     case RT.INWAIT: {   // a key a handler read goes to the main loop's dispatch: the engine applies the movement / rest / search / bash keys
       const k = r.ax & 0xff;
       const cmd: Mm1Cmd | undefined = k === 0x0d || k === 0xc8 ? { kind: 'move', dir: 'forward' } : k === 0xd0 ? { kind: 'move', dir: 'back' }
@@ -244,8 +288,15 @@ function terminal(st: Mm1State, out: Mm1Event[], r: RtOut) {
   }
 }
 
-/** `encounter` CODE+0x2F87: the group (harness `encGen`), then the greeting menu (harness `Surprise`) */
-function startEncounter(st: Mm1State, out: Mm1Event[]) {
+/** `encounter` CODE+0x2F87 from the image (round 4): the group, the monster picture (`monstpix`), the greeting menu, `combat` and the round
+ *  driver, `victory` / `runcomb`, `resorlp2` and `draw`, with the game's own display routines; the keys are the player's (an event run) */
+function startEncounter(st: Mm1State, out: Mm1Event[], entry: number = RT.ENCOUNTER) {
+  script(st, out, entry, {}, 'greeting');
+}
+
+/** rounds 1-3: the encounter through the verified ports (`encGen`, `Surprise`, `combatInit` + `CombatLoop`), which draw nothing; kept for saves
+ *  made inside a ported greeting / battle (version 3) */
+export function startEncounterPorts(st: Mm1State, out: Mm1Event[]) {
   const m = st.mem;
   const g = encGen(m);
   emit(st, out, { what: 'calls', calls: g.calls });
@@ -375,7 +426,7 @@ function restCmd(st: Mm1State, out: Mm1Event[]) {
   const r = new Rest(st.mem, []).run();
   emit(st, out, { what: 'calls', calls: r.calls });
   if (r.stop === 0x7100) { st.mode = 'over'; st.over = 'an aged stat reached 0 (the game hangs here)'; emit(st, out, { what: 'over', why: st.over }); }
-  else if (r.stop === 0x45fd) startEncounter(st, out);
+  else if (r.stop === 0x45fd) startEncounter(st, out, 0x45fd);   // the ambush text 0x45FD, then `encounter` (from the image)
 }
 
 /** `inn`: start at the inn of `town` (the game's own inn screen: pick the party with the game's keys, X leaves) instead of a formed party */
@@ -438,19 +489,21 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
       const refuse = (why: string) => emit(st, out, { what: 'refused', why });
       if (st.mode === 'over') { refuse('game over'); continue; }
       if (c.kind === 'key') {
-        if (st.mode === 'greeting') { st.greet!.keys.push(c.key & 0xff); greetRun(st, out); continue; }
-        if (st.mode === 'battle') { st.battle!.keys.push(c.key & 0xff); battleRun(st, out); continue; }
-        if (st.mode === 'event') {
+        if (st.mode === 'greeting' && st.greet) { st.greet.keys.push(c.key & 0xff); greetRun(st, out); continue; }
+        if (st.mode === 'battle' && st.battle) { st.battle.keys.push(c.key & 0xff); battleRun(st, out); continue; }
+        if (st.mode === 'event' || st.mode === 'greeting' || st.mode === 'battle') {
           let k = c.key & 0xff;
           // the shell sends no Ctrl+letter: at the inn's roster wait the digits 1..9 stand for Ctrl+A..Ctrl+I (add / drop member 1..9)
           if (st.event!.waitAt === INN_WAIT && k >= 0x31 && k <= 0x39) k -= 0x30;
-          st.event!.keys.push(k); scriptRun(st, out); continue;
+          if (!st.event!.paused) st.event!.keys.push(k);      // a pause takes any key and gives it to nobody
+          scriptRun(st, out); continue;
         }
         explore(st, out, c); continue;
       }
       if (st.mode === 'event' && (c.kind === 'move' || c.kind === 'turn')) {
         // an event's key wait reads the arrows as the game's own codes (forward 0xC8, back 0xD0, left 0xCB, right 0xCD); `inwait` applies them
-        st.event!.keys.push(ARROW[c.dir]); scriptRun(st, out); continue;
+        if (!st.event!.paused) st.event!.keys.push(ARROW[c.dir]);
+        scriptRun(st, out); continue;
       }
       if (st.mode !== 'explore') { refuse(`${c.kind} in ${st.mode}`); continue; }
       explore(st, out, c);
@@ -478,17 +531,17 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     return {
       mode: st.mode,
       pose: { screen: st.screen, slug: st.world.files.slugs[st.screen], x: m.r8(X), y: m.r8(Y), facing: facingOf(m) },
-      party, monsters, site: st.battle?.site, over: st.over, kind: st.event?.kind, lines: st.lines.slice(-8),
+      party, monsters, site: st.site ?? st.battle?.site, over: st.over, kind: st.event?.kind, lines: st.lines.slice(-8),
     };
   },
   save(st: Mm1State): Uint8Array {
-    const o = { v: 3, mode: st.mode, screen: st.screen, tick: st.tick, mem: diffRuns(st.mem, st.world.base), greet: st.greet, battle: st.battle, event: st.event, roster: st.roster, lines: st.lines, over: st.over, video: st.video.save() };
+    const o = { v: 4, mode: st.mode, site: st.site, screen: st.screen, tick: st.tick, mem: diffRuns(st.mem, st.world.base), greet: st.greet, battle: st.battle, event: st.event, roster: st.roster, lines: st.lines, over: st.over, video: st.video.save() };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world: Mm1World, bytes: Uint8Array): Mm1State {
     const o = JSON.parse(new TextDecoder().decode(bytes));
-    if (o.v !== 1 && o.v !== 2 && o.v !== 3) throw new Error('MM1 save: unknown version');
-    return { world, mem: applyRuns(world.base, o.mem), mode: o.mode, screen: o.screen, tick: o.tick, greet: o.greet, battle: o.battle, event: o.event,
+    if (![1, 2, 3, 4].includes(o.v)) throw new Error('MM1 save: unknown version');
+    return { world, mem: applyRuns(world.base, o.mem), mode: o.mode, site: o.site, screen: o.screen, tick: o.tick, greet: o.greet, battle: o.battle, event: o.event,
       roster: o.roster ?? b64(world.files.roster.subarray(0, 0x900)), lines: o.lines ?? [], over: o.over, video: Mm1Video.restore(o.video) };
   },
   coverage(): CoverageRow[] { return COVERAGE; },
@@ -498,11 +551,11 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'movement, walls, doors, edge exits, wandering-encounter roll (Step)', grade: 'harness' },
   { area: 'cell loader, dark rule (cellLoad); screen keys (screenKey)', grade: 'harness' },
   { area: 'edge loaders yplus / xplus / ymin / xmin, loadmaze file loads', grade: 'code' },
-  { area: 'encounter group (encGen), greeting / surprise / bribe / run (Surprise)', grade: 'harness' },
-  { area: 'battle set-up (combatInit) and round driver (CombatLoop: attack, fight, shoot, block, run, delay, exchange, cast; monster turns)', grade: 'harness' },
-  { area: 'combat use item (UseItem inside the loop)', grade: 'code', note: 'UseItem is harness-verified alone; not in the loop vectors' },
-  { area: 'battle won: XP, treasure roll (victory)', grade: 'harness' },
-  { area: 'after the battle: resorlp2, runcomb', grade: 'code' },
+  { area: 'encounter (0x2F87 whole: group, monster picture, greeting / surprise / bribe / run) from the image with video', grade: 'harness', note: 'every encgen / surprise vector replays from the image (battle-image.test); rtbattle records whole runs with the engine stub set' },
+  { area: 'battle set-up and round driver (attack, fight, shoot, block, run, delay, exchange, cast, use, view; monster turns) from the image, drawn by the game\'s display routines', grade: 'harness', note: 'every combatinit / combatloop vector replays from the image; display scratch census (250 battles); rtbattle with video' },
+  { area: 'battle won (victory), resorlp2, runcomb from the image', grade: 'harness', note: 'victory vectors from the image; rtbattle / rtview runs through to draw' },
+  { area: 'continuing an event / battle at its key wait (CPU state) instead of replaying it', grade: 'code', note: 'key by key equals one run with the whole script (engine / events tests)' },
+  { area: 'the battle won\'s timed pause (0xA1D5) held until a key; other timed delays pass at once', grade: 'hyp' },
   { area: 'search (Door) -> chest flow 0x3740 run from the image; bash -> door trap 0x3749', grade: 'harness', note: 'Door and the chest / trap flows are harness-replayed alone; the engine stub set is replayed by rtcell' },
   { area: 'rest (Rest)', grade: 'harness' },
   { area: 'party formation at the inn exit, roster load, town starts', grade: 'code', note: 'the inn screen itself now runs from the image (rtinn vectors)' },
@@ -510,10 +563,9 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'shops, food, temple, tavern, training, statues reached from handlers', grade: 'harness', note: 'each flow harness-replayed alone (game-rules 5.3, 6.3); run here with the engine stub set (code for the composition)' },
   { area: 'inn (retfmaze, town 0x6036, main menu gostart) and ROSTER.DTA in / out', grade: 'harness', note: 'rtinn vectors; file layer stubbed by the engine (code)' },
   { area: 'the screen: puts and the printers, clears, outline, party lines, command list, character sheet, setgraph -> to_ega, and draw (cell loader + view plot) run from the image over the EGA model', grade: 'harness', note: 'rtscreen vectors (Unicorn with video memory mapped); the EGA plane store behind the map mask is the documented hardware behaviour (code)' },
-  { area: 'the view and monster pictures: getshape / monstpix / uncomp from the image; readpix_ (the WALLPIX / MONPIX file layer) by the engine', grade: 'code', note: 'readpix_ is code-read; draw with synthetic shapes is harness (rtscreen)' },
+  { area: 'the view and monster pictures: getshape / monstpix / uncomp from the image; readpix_ (the WALLPIX / MONPIX file layer) by the engine', grade: 'code', note: 'readpix_ is code-read; draw with synthetic shapes (rtscreen) and uncomp + monstpix with synthetic picture bytes (rtbattle) are harness' },
   { area: 'start-up state (start_ 0x19C2..0x1A66) and the EGA configuration (scrnset_ branch 0x4D0) run from the image at load', grade: 'code' },
-  { area: 'explore keys other than movement / R / S / B: the game\'s inwait 0x4CDC from the image (Q, O, P, V, U, C, digits -> the character sheet and its commands)', grade: 'code', note: 'the dispatch and the screens run from the image; the screens themselves are harness (rtscreen), the composition is not recorded whole' },
+  { area: 'explore keys other than movement / R / S / B: the game\'s inwait 0x4CDC from the image (Q, O, P, V, U, C, digits -> the character sheet and its commands)', grade: 'harness', note: 'rtview records inwait with explore keys and draw (with special cells and wandering encounters) whole, with video and the engine stub set' },
   { area: 'character creation and view all from the main menu (create 0x530C, viewall 0x5CC6) from the image', grade: 'code', note: 'the rolls and the commit are harness-verified alone (units_chargen)' },
-  { area: 'greeting and battle screens (the verified ports draw nothing; the shell shows a remake panel)', grade: 'hyp' },
-  { area: 'DEMON typed-word gate', grade: 'stub' },
+  { area: 'DEMON\'s table-less handler (typed-word gate) from the image', grade: 'code', note: 'runs like every handler; deliberately not harness-recorded (no vector may hold a typed word)' },
 ];

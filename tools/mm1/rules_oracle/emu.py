@@ -39,6 +39,7 @@ class Emu:
         uc.hook_add(UC_HOOK_CODE, self._code_hook)
         self.stops = set()
         self.stopped_at = None
+        self.enter_ip = None  # a run that starts AT a stop address (the remake enters `draw` / `inwait`, which are its terminals): set in setup
         self.reset_state()
 
     def reset_state(self):
@@ -60,6 +61,9 @@ class Emu:
     def _code_hook(self, uc, addr, size, ud):
         ip = addr - CS_BASE
         if ip in self.stops:
+            if self.enter_ip == ip:
+                self.enter_ip = None
+                return
             self.stopped_at = ip
             uc.emu_stop()
             return

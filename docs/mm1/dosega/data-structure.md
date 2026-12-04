@@ -592,6 +592,12 @@ the current-monster pointer) and writes DS:3BB8 / 3BBA; `pmonname` writes DS:38B
 DS:3CB4 / 38B2 seen in the loop sets them first (hyp; `mm1-loop-display-scratch`). `clropt` 0xBFD1 and `clragone` 0xBFE9 are **state**, not screen
 calls (option letters DS:38B4..38B7; acted flags DS:3855..3869), see `game-rules.md` 7.
 
+> **Update (2026-12-04, remake round 4):** closed by census (`game-rules.md` 10.2): with the display routines running for real, 250 whole battles reach
+> the same stop and the same memory as the verified loop outside the display scratch, which is wider than listed above: `xoffset` DS:0xE0, the `puts`
+> cursor / work words DS:0x10F..0x114 and 0x130 / 0x131, `savedigit` DS:0x1EB8..0x1EDC and DS:0x33BA / 0x33BB, DS:0x38B2, DS:0x38BA..0x38D9 (`pmonname`
+> pointer and name buffer, `pcharco` DS:0x38BC, `puttoscr` DS:0x38D9), DS:0x3BB8..0x3BBA, the text pointer DS:0x3BD4 and cursor DS:0x3BDC / 0x3BDD, `pdec`'s
+> DS:0x3C12..0x3C14 and `setmony2`'s DS:0x3CB4 / 0x3CB5. No game state reads them first.
+
 ## Screen memory and fonts in play (EGA, remake round 3, 2026-12-04)
 
 Code-read from `MM.EXE` and harness-verified through the routines that use them (`game-rules.md` section 9, `rtscreen` vectors). Values are offsets; the
@@ -606,6 +612,8 @@ bytes are the user's.
 | Fonts | CGA font DS:0x48FC (16 B a glyph, 2 bpp), EGA narrow font DS:0x4D0C (8 B a glyph, 1 bpp), **65 glyphs each** (codes 0x20..0x60); 0x60 is the command list's rule glyph, 0x5B..0x5E the four arrows | the narrow font ends at DS:0x4F14 (`clrset`) |
 | Command list | 16 string pointers DS:0x1DD2, printed at column 30, rows 0-15 of the back buffer by `pcomand` CODE+0x4200 | each string: rule glyph, key character, label |
 | View window | 240 x 128 pixels at (0, 0) of the back buffer (`scrn` CODE+0x120D clears 30 bytes x 128 lines) | `to_ega` copies lines 0-129 in colour, 130-199 from plane 0 |
+| Monster picture (round 4) | `monstpix` CODE+0xDC1C: `pix_` DS:0x90B8 = the picture number, colours DS:0xE4 / 0xE6 from a table below `pix_` (0xDF38), `readmon_` -> `readpix_` (entry into `compbuf_` DS:0x5238, length `lengthh_` DS:0xD06; `uncomp`'s escape byte DS:0xD08), `uncomp` 0x14FB into DS:0x86F8 (0x9C0 bytes, `widthh_` DS:0xD04 = 0x1A), the EGA path converts it through `compbuf_` and `to_ega_s` puts it on the screen | harness `rtbattle` (synthetic picture bytes) |
+| Greeting / battle screen (round 4) | the greeting lists the group in the right-hand column over the command list and puts the picture in the view window; the battle replaces the view window and the command list with text: header and round (`pdatal` 0xB6CE, `pround` 0xB776), rank marks (`pnums` 0xB79F), the monsters from row 0, column 11 (`pmonst` 0xB958; `+` = inside the melee line DS:0x3C11; conditions from `conl` DS:0x37B4), the member's options in the bottom rows | harness `rtbattle` |
 
 ## Start positions (2026-11-13 audit)
 

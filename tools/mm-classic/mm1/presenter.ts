@@ -1,9 +1,9 @@
 /**
  * MM1 original mode, the DOM-free part (the shell surface `view.ts` and tests): the game's own 320 x 200 EGA screen as the engine's run-time drew it
  * (`Mm1State.video`: the game's `draw` -> `plot` -> `setgraph` for the view from WALLPIX.DTA, `pcomand` for the command list, `pnames` / `pnames2` for the
- * party lines, `puts` for every message; tools/mm1/remake/video.ts, harness `rtscreen`), plus, while the engine's verified ports run the greeting and the battle
- * (which do not draw), a panel in the view window with what they wait for (remake UI, **hyp**: the game's own encounter and battle screens are drawn by
- * display routines the combat harness stubs, `mm1-remake-battle-screen`). The panel's letters use the game's own 8 x 8 EGA font (DS:0x4D0C, 65 glyphs) read
+ * party lines, `puts` for every message; tools/mm1/remake/video.ts, harness `rtscreen`). Round 4: the encounter and the battle run from the image too, so their
+ * screens (monster picture from MONPIX.DTA, monster list, option lines, round messages) are the game's own (harness `rtbattle`). Only the end of the game
+ * (the party dead: the engine stops at `alldead`) shows a remake panel (**hyp**), lettered with the game's own 8 x 8 EGA font (DS:0x4D0C, 65 glyphs) read
  * from the running image; no retail text or art is in this file.
  *
  * Input: keys go through the adapter's action list (`Mm1Classic`); a click on a row of the command list (cells 30-39 x rows 2-15) resolves to that row's action.
@@ -53,11 +53,12 @@ export class Mm1Presenter {
     this.sig = sig;
     st.video.dirty = false;
     this.rgba.set(st.video.rgba());
-    if (v.mode === 'greeting' || v.mode === 'battle' || v.mode === 'over') this.panel(st, v);
+    // round 4: the encounter and the battle are drawn by the game's own display routines (run from the image); only the end of the game keeps a panel
+    if (v.mode === 'over' || st.greet || st.battle) this.panel(st, v);
     return true;
   }
 
-  /** the remake's panel in the view window (hyp layout): what the verified greeting / battle ports are waiting for */
+  /** the remake's panel in the view window (hyp layout): the end of the game; also what the rounds 1-3 greeting / battle ports wait for (old saves) */
   private panel(st: Mm1State, v: Mm1View) {
     const lines: string[] = [];
     if (v.mode === 'over') lines.push('GAME OVER', '', ...wrap(v.over ?? '', 28));

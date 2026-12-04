@@ -5,8 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { Mm1Engine, type Mm1State, type Mm1Event } from './engine';
-import { applyRuns, Mm1Mem, image, member, PARTY_COPY, PARTY_STRIDE } from './image';
-import { CombatLoop } from '../round';
+import { Mm1Mem, image, member, PARTY_COPY, PARTY_STRIDE } from './image';
+import { rtRun, RT } from './runtime';
 import { haveRetail, retailFiles } from './node-files';
 
 const d = haveRetail() ? describe : describe.skip;
@@ -44,19 +44,24 @@ d('MM1 engine (retail data)', () => {
       ev = Mm1Engine.step(st, [{ kind: 'key', key }]);
       if (ev.some(e => e.what === 'refused')) Mm1Engine.step(st, [{ kind: 'key', key: 0x42 }]);
     }
-    expect(['explore', 'over']).toContain(Mm1Engine.view(st).mode);
+    // round 4: a battle won holds its experience message until a key (the victory pause)
+    if (Mm1Engine.view(st).kind === 'pause') Mm1Engine.step(st, [{ kind: 'key', key: 0x20 }]);
+    expect(['explore', 'over', 'event']).toContain(Mm1Engine.view(st).mode);
   });
-  it('replaying the battle key by key equals one CombatLoop run with the whole script', () => {
+  it('round 4: the battle runs from the image; feeding it key by key equals one run with the whole script (picture included)', () => {
+    const keys = [0x41, 0x41, 0x42, 0x41, 0x41, 0x42, 0x41];
     const st = fresh(23);
-    Mm1Engine.step(st, [{ kind: 'encounter' }, { kind: 'key', key: 0x41 }]);
-    if (Mm1Engine.view(st).mode !== 'battle') return;
-    const snap = st.battle!.snap;
-    const keys = [0x41, 0x42, 0x41, 0x41, 0x42, 0x41];
-    for (const k of keys) { if (Mm1Engine.view(st).mode !== 'battle') break; Mm1Engine.step(st, [{ kind: 'key', key: k }]); }
-    if (Mm1Engine.view(st).mode !== 'battle') return;
-    const m = applyRuns(st.world.base, snap);
-    new CombatLoop(m, st.battle!.keys).run();
+    // the state before the command (the engine continues its run at each key wait; one run from here with every key must give the same)
+    const m = st.mem.clone(), video = st.video.clone();
+    Mm1Engine.step(st, [{ kind: 'encounter' }]);
+    expect(Mm1Engine.view(st).mode).toBe('greeting');
+    expect(st.event?.kind).toBe('greeting');
+    const given: number[] = [];
+    for (const k of keys) { if (!['greeting', 'battle'].includes(Mm1Engine.view(st).mode)) break; Mm1Engine.step(st, [{ kind: 'key', key: k }]); given.push(k); }
+    if (!['greeting', 'battle'].includes(Mm1Engine.view(st).mode)) return;
+    rtRun(m, RT.ENCOUNTER, { keys: given, roster: new Uint8Array(0x900), video, pix: { wallpix: files!.read('WALLPIX.DTA')!, monpix: files!.read('MONPIX.DTA')! } });
     expect(Buffer.from(m.ds).equals(Buffer.from(st.mem.ds))).toBe(true);
+    for (let p = 0; p < 4; p++) expect(Buffer.from(video.planes[p]).equals(Buffer.from(st.video.planes[p]))).toBe(true);
   });
   it('save / restore round-trips mid-battle and plays on identically', () => {
     const st = fresh(5);

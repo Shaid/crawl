@@ -15,6 +15,8 @@ export const SP0 = 0xfe00;
 const TRACK_END = 0xf000;
 
 export type StubDef = { name: string; args?: (m: X86) => number[]; fn?: (m: X86) => void };
+/** a saved CPU state (`X86.cpuSave` / `resume`): registers ax bx cx dx sp bp si di, flags cf zf sf of df, ds / es, ip, the stack from sp up (base64) */
+export interface CpuState { r: number[]; f: number[]; s: number[]; ip: number; stack: string }
 /** the data segment's paragraph (CS 0x1000 + 0x107B, emu.py): DS = ES = SS at entry, and the only segment the tracked memory holds */
 export const DSEG = 0x207b;
 /** a memory segment outside DS (video memory, the back buffer, the shape buffer): byte reads and writes at segment offsets */
@@ -189,9 +191,30 @@ export class X86 {
     }
   }
 
+  /** the CPU state (registers, flags, segment registers, ip and the live stack above sp) to continue a run later (round 4: the remake's event runs
+   *  stop at a key wait and go on from there with the next key instead of replaying from their start) */
+  cpuSave(): CpuState {
+    let st = '';
+    for (let a = this.sp & 0xffff; a < 0x10000; a++) st += String.fromCharCode(this.r8(a));
+    return { r: [this.ax, this.bx, this.cx, this.dx, this.sp, this.bp, this.si, this.di], f: [this.cf, this.zf, this.sf, this.of, this.df], s: [this.ds, this.es], ip: this.ip, stack: btoa(st) };
+  }
+  /** continue at a saved state (the memory and the segments are the caller's: the state they were in when `cpuSave` ran) */
+  resume(c: CpuState, maxSteps = 40_000_000, enterStop = false): void {
+    [this.ax, this.bx, this.cx, this.dx, this.sp, this.bp, this.si, this.di] = c.r;
+    [this.cf, this.zf, this.sf, this.of, this.df] = c.f;
+    [this.ds, this.es] = c.s;
+    const st = atob(c.stack);
+    for (let i = 0; i < st.length; i++) this.w8(this.sp + i, st.charCodeAt(i));
+    this.loop(c.ip, maxSteps, enterStop);
+  }
+
   /** run from `ip` with regs preset; two sentinel return addresses are pushed like the oracle's Emu.call */
   run(ip: number, maxSteps = 40_000_000, enterStop = false): void {
-    this.ip = ip; this.sp = SP0 - 4; this.w16(this.sp, SENT); this.w16(this.sp + 2, SENT); this.cf = 0; this.zf = 0; this.sf = 0; this.of = 0;
+    this.sp = SP0 - 4; this.w16(this.sp, SENT); this.w16(this.sp + 2, SENT); this.cf = 0; this.zf = 0; this.sf = 0; this.of = 0;
+    this.loop(ip, maxSteps, enterStop);
+  }
+  private loop(ip: number, maxSteps: number, enterStop: boolean): void {
+    this.ip = ip;
     let first = enterStop;
     for (;;) {
       if (this.ip === SENT) return;

@@ -30,7 +30,7 @@ const PARTYTAB = 0x3ca8, NPARTY = 0x3bc0, CURIDX = 0x3bf4, PARTYG = 0x3855, RANK
 const OPT_F = 0x38b4, OPT_S = 0x38b5, OPT_C = 0x38b6, OPT_A = 0x38b7;
 
 /** where the battle waits for a key (stop 0x4582) */
-export type Site = 'command' | 'fightTarget' | 'shootTarget' | 'exchange' | 'delay' | 'cast' | 'use';
+export type Site = 'command' | 'fightTarget' | 'shootTarget' | 'exchange' | 'delay' | 'cast' | 'use' | 'view';
 /** terminal stops */
 export const WON = 0x9fc1, RAN = 0xa242, ALLDEAD = 0x6555, NEEDKEY = 0x4582;
 /** deliberately wrong variants for the null controls (each must disagree with the game on some vector) */

@@ -9,11 +9,13 @@
  * level, so `ptext` / `ph2` / `cout` / `pdec` and the cursor bookkeeping run for real) and the same test replays them strictly.
  * What stays outside: screen drawing, sound, timing, the keyboard and the file layer, which the leaves below replace.
  *
- * Leaves return at once (logged); `wait_` reads the key script and throws `NeedKey` when it is exhausted (the engine keeps a snapshot and
- * replays the run with the longer script, as round 1 does for the greeting and the battle); terminals stop the run where the engine takes over
- * with its own verified ports (movement, the encounter, a screen change) or where the run leaves code the engine models (the inn exit).
+ * Leaves return at once (logged); `wait_` reads the key script and throws `NeedKey` when it is exhausted (round 4: the run's CPU state is
+ * returned with it and the engine continues the run there with the next key, `RtOpts.resume`); terminals stop the run where the engine takes over
+ * with its own verified ports (movement, a screen change) or where the run leaves code the engine models (the inn exit).
+ * Round 4: with video the encounter, the greeting and the battle run here too (`TERMINALS_V` has no `encounter`; `PHASES` / `MARKS` tell the engine
+ * where the run is); `units_battle.py` records whole runs with this stub set (`rtbattle`, `rtview`).
  */
-import { X86, X86Unsupported, type StubDef } from '../x86.ts';
+import { X86, X86Unsupported, type StubDef, type CpuState } from '../x86.ts';
 import type { Mm1Video } from './video.ts';
 import { imageFetch } from '../ovr.ts';
 import type { Mm1Mem } from './image.ts';
@@ -47,10 +49,25 @@ export const RT = {
   TOWN: 0x6036, GOSTART: 0x5202,
   /** the chest flow `search` 0x3740 (after `searchit`), the bare trap 0x3749 (a door trap) */
   SEARCH: 0x3740, TRAP: 0x3749,
+  /** round 4 (video runs): the battle won's timed pause 0xA1D5 (after the experience message: up to 0x700 `machdelay`s, then `resorlp2`). The
+   *  engine stops there so the message stays on the screen until the player presses a key (a turn-based remake has no clock: **hyp**) */
+  PAUSE: 0xa1d5,
 } as const;
 const TERMINALS = [RT.IDLE, RT.INWAIT, RT.DRAW, RT.LOADNEXT, RT.ENCOUNTER, RT.ALLDEAD, RT.INNEXIT, RT.CREATE, RT.VIEWALL];
-/** round 3: with video memory the main menu's create and view-all screens run from the image too (they are screens, not engine terminals) */
-const TERMINALS_V = TERMINALS.filter(t => t !== RT.CREATE && t !== RT.VIEWALL);
+/** round 3: with video memory the main menu's create and view-all screens run from the image too (they are screens, not engine terminals);
+ *  round 4: so do the encounter, the greeting and the battle (`encounter` 0x2F87 -> `loadcom` -> `combat` 0x9736 -> the round driver -> `victory` /
+ *  `runcomb` -> `resorlp2` -> `draw`), whose display routines draw the game's own encounter and battle screens */
+export const TERMINALS_V = [...TERMINALS.filter(t => t !== RT.CREATE && t !== RT.VIEWALL && t !== RT.ENCOUNTER), RT.PAUSE];
+
+/** round 4: where a run is, from the last of these addresses it executed (the engine's modes while a key wait is open) */
+export const PHASES: Record<number, RtPhase> = {
+  0x2f87: 'greeting',      // `encounter`: the group, the greeting menu
+  0x9736: 'battle',        // `combat`: set-up, the round driver
+  0xa255: 'cell',          // `resorlp2`: the battle is over, `draw` follows
+};
+export type RtPhase = 'greeting' | 'battle' | 'cell';
+/** round 4: how a battle ended (addresses the run passed): `victory` 0x9FC1, `runcomb` 0xA242 */
+export const MARKS: Record<number, string> = { 0x9fc1: 'won', 0xa242: 'ran' };
 
 export class NeedKey extends Error { constructor() { super('needs a key'); } }
 
@@ -67,6 +84,12 @@ export interface RtOut {
   keysUsed: number;
   /** the return address of the last `wait_` call (where the game is waiting when stop = 'key') */
   waitAt: number;
+  /** round 4 (video runs): the phase the run was in when it stopped (`PHASES`), the battle-end marks it passed in order (`MARKS`) */
+  phase?: RtPhase;
+  marks: string[];
+  /** stop = 'key': the CPU state at the key wait and the `mykbhit` poll count, to continue the run with the next key (`RtOpts.resume`) */
+  cpu?: CpuState;
+  kn: number;
 }
 
 /** the text-cursor rule of `puts` CODE+0xBCC (code-read): column DS:0x10F / row DS:0x111 (words); a column past 39 is pulled back to 39 on
@@ -103,7 +126,9 @@ export const LEAVES: Record<number, string> = {
 /** round 3 (`mm1-runtime-puts`): the screen routines the engine runs for real when it has video memory (`RtOpts.video`); `puts`, `home` and
  *  `outline` too. Each is harness-verified against Unicorn with video memory mapped (`rtscreen`, units_screen.py `DRAWN`). */
 export const DRAWN = new Set(['clrbtm2', 'clrall7', 'setgraph', 'pnames', 'clrtext4', 'clr13to19', 'clr40', 'namestxt', 'clr2024', 'clrp2', 'pcomand', 'pnames2',
-  'escbtm', 'settext', 'scrn', 'notparty', 'btmview']);
+  'escbtm', 'settext', 'scrn', 'notparty', 'btmview',
+  // round 4: `puttoscr` CODE+0xC5AD (one character at a cursor through `puts`: the battle screen's rules), harness `rtbattle`
+  'puttoscr']);
 
 export interface RtOpts {
   keys: number[];
@@ -118,6 +143,9 @@ export interface RtOpts {
   enter?: boolean;
   /** WALLPIX.DTA / MONPIX.DTA for `readpix_` (round 3) */
   pix?: { wallpix?: Uint8Array; monpix?: Uint8Array };
+  /** round 4: continue a run that stopped at a key wait (its memory and video are the caller's `m` / `video`): the CPU state, the `mykbhit` poll
+   *  count and the phase it had; `keys` are the keys from there on. Exactly the run that a replay from the start with the whole script would make. */
+  resume?: { cpu: CpuState; kn: number; phase?: RtPhase; at?: 'stop' };
 }
 
 /** code ranges whose printing is screen furniture, not a message: pnames / pnames2 / pcomand 0x4118..0x42C3, namestxt 0x83F0..0x8470, the character
@@ -149,7 +177,7 @@ export function x86Video(m: X86['mem'], fetch: (ip: number) => number[], stubs: 
 }
 
 /** the engine's stub set over `m` (exported for the replay test, which runs the same set on strict memory) */
-export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { n: number; at?: number }): Map<number, StubDef> {
+export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { n: number; at?: number; kn?: number }): Map<number, StubDef> {
   const s = new Map<number, StubDef>();
   // round 3: the speaker-off routine `Noteoff_` 0x197B (`in al, 61h` / `out 61h, al`; reached from V, the volume toggle) is a sound leaf with video
   if (o.video) s.set(0x197b, { name: 'noteoff' });
@@ -168,9 +196,9 @@ export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { 
     args: x => { used.at = x.r16(x.sp); if (used.n >= o.keys.length) throw new NeedKey(); return [o.keys[used.n++]]; },
     fn: x => { x.ax = (x.ax & 0xff00) | (x.calls[x.calls.length - 1][1][0] & 0xff); },
   });
-  let kn = 0;
+  used.kn = o.resume?.kn ?? 0;
   const kbk = o.kbk ?? 1;
-  s.set(0x306, { name: 'mykbhit', args: () => [++kn <= kbk ? 0 : 0xff], fn: x => { x.ax = (x.ax & 0xff00) | x.calls[x.calls.length - 1][1][0]; } });
+  s.set(0x306, { name: 'mykbhit', args: () => [(used.kn = (used.kn ?? 0) + 1) <= kbk ? 0 : 0xff], fn: x => { x.ax = (x.ax & 0xff00) | x.calls[x.calls.length - 1][1][0]; } });
   // file layer: ROSTER.DTA in and out of the roster buffer DS:0x3CFA (the same bytes the maze record overlays)
   s.set(0x188, { name: 'readrost', fn: x => { for (let i = 0; i < ROSTER_SIZE; i++) x.mem.w8(ROSTER + i, roster[i]); } });
   s.set(0x1ba, { name: 'writrost', fn: x => { for (let i = 0; i < ROSTER_SIZE; i++) roster[i] = x.mem.r8(ROSTER + i); } });
@@ -184,27 +212,36 @@ export const INN_WAIT = 0x6276;
 export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
   const texts: RtText[] = [];
   const roster = o.roster.slice();
-  const used: { n: number; at?: number } = { n: 0 };
+  const used: { n: number; at?: number; kn?: number } = { n: 0 };
   // the image's code bytes as a view (no copy per instruction; an instruction that would run past CS:FFFF falls back to the wrapping fetch)
   const wrapFetch = imageFetch(a => m.cs[a]);
   const fetch = (ip: number) => (ip <= 0xfff8 ? m.cs.subarray(ip, ip + 8) as unknown as number[] : wrapFetch(ip));
   const stubs = rtStubs(o, texts, roster, used);
   // with video, `puts` runs for real; its text is logged (putsModel on a scratch cursor) for the message lines and the text HUD
   // (not the screen furniture: text printed from inside the party lines, the command list or the character sheet stays out of the message log)
-  const watch = o.video ? new Map([[0xbcc, (x: X86) => {
+  let phase: RtPhase | undefined = o.resume?.phase;
+  const marks: string[] = [];
+  const watch = o.video ? new Map<number, (x: X86) => void>([[0xbcc, (x: X86) => {
     for (let a = x.sp; a < 0xfe00; a += 2) { const r = x.r16(a); if (FURNITURE.some(([lo, hi]) => r >= lo && r < hi)) return; }
     const c = { w: new Map<number, number>() }; putsModel({ r8: a => x.mem.r8(a), r16: a => c.w.get(a) ?? x.mem.r16(a), w16: (a, v) => c.w.set(a, v) }, texts);
   }]]) : undefined;
+  if (watch) {
+    for (const [a, p] of Object.entries(PHASES)) watch.set(Number(a), () => { phase = p; });
+    for (const [a, k] of Object.entries(MARKS)) watch.set(Number(a), () => { marks.push(k); });
+  }
   const x = o.video ? x86Video(m, fetch, stubs, TERMINALS_V, o.video, undefined, watch) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
   if (o.regs) for (const [k, v] of Object.entries(o.regs)) (x as unknown as Record<string, number>)[k] = (v ?? 0) & 0xffff;
-  const res = (stop: RtOut['stop'], why?: string): RtOut => ({ stop, why, ax: x.ax, bx: x.bx, bp: x.bp, texts, calls: x.calls, roster, keysUsed: used.n, waitAt: used.at ?? -1 });
+  const res = (stop: RtOut['stop'], why?: string): RtOut => ({ stop, why, ax: x.ax, bx: x.bx, bp: x.bp, texts, calls: x.calls, roster, keysUsed: used.n, waitAt: used.at ?? -1, phase, marks, kn: used.kn ?? 0 });
   try {
-    x.run(entry, o.maxSteps ?? 5_000_000, o.enter);
+    if (o.resume) x.resume(o.resume.cpu, o.maxSteps ?? 5_000_000, o.resume.at === 'stop');
+    else x.run(entry, o.maxSteps ?? 5_000_000, o.enter);
   } catch (e) {
-    if (e instanceof NeedKey) return res('key');
+    if (e instanceof NeedKey) return { ...res('key'), cpu: x.cpuSave() };
     if (e instanceof X86Unsupported) return res('unmodelled', e.message);
     if (e instanceof Error && /step limit|divide/.test(e.message)) return res('unmodelled', e.message);
     throw e;
   }
+  // a pause is continued like a key wait (the CPU state at the stop; the next run skips the stop at its first instruction)
+  if (x.stop === RT.PAUSE) return { ...res(x.stop), cpu: x.cpuSave() };
   return res(x.stop >= 0 ? x.stop : 'return');
 }

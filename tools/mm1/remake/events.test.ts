@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { Mm1Engine, type Mm1State, type Mm1Event, type Mm1World } from './engine';
-import { applyRuns, member, loadScreen } from './image';
+import { applyRuns, member, loadScreen, diffRuns, setFacing } from './image';
 import { rtRun, RT } from './runtime';
 import { Mm1Video } from './video';
 import { tableLayout, dispatch, cellLoad, OVR_CODE, type Ovr } from '../ovr';
@@ -147,8 +147,11 @@ d('MM1 engine round 2: events, towns, inn, chest (retail data)', () => {
   it('an event fed key by key equals one run of the same code with the whole script (the replay is exact)', () => {
     const st = fresh(9);
     const g = cellFor(sorp(), 0x2544)!;
+    // round 4: the engine continues an event at each key wait, so the snapshot of the run's start is the state before the command
+    const pre = st.mem.clone(), vpre = st.video.save();
     Mm1Engine.step(st, [{ kind: 'goto', ...g }]);
-    const ev = st.event!, snap = ev.snap, entry = ev.entry, roster0 = ev.roster0, vsnap = ev.vsnap, enter = ev.enter;
+    pre.w8(0x3c38, g.x & 15); pre.w8(0x3c39, g.y & 15); setFacing(pre, g.facing);
+    const ev = st.event!, snap = diffRuns(pre, world.base), entry = ev.entry, roster0 = ev.roster0, vsnap = vpre, enter = ev.enter;
     const ks = [Y, 0x41, 0x31, 0x42, 0x31];
     keys(st, ks);
     if (Mm1Engine.view(st).mode !== 'event') return;

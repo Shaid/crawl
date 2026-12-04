@@ -45,7 +45,8 @@ cited by offset; ScummVM's (GPL) MM1 engine was **not** used as a source.
 | Combat loop (`mm1-combat-loop`): battle set-up `combat` 0x9736 (`movemond` 0xC310, `setplusp` 0xBC03, `setinit`) and the round driver from `topround` 0x9799 (party actor pick, `poption` 0xBE00, command dispatch `getcharg` 0x9809, attack / fight / shoot / block / run / delay / exchange / cast, monster pick, `ability`, `chkmisl` 0xAE83, melee target pick 0x9BB1, `frommiss` 0x9C9E, `rolldmg` report 0xC061, `doneatm` 0x9E94, end of round) | `tools/mm1/round.ts` (`combatInit`, `CombatLoop`), section 7 | harness (set-up 400 vectors, loop 1000 whole battles; 3 + 7 null controls) |
 | Remake runtime (`mm1-x86-runtime`): `x86.ts` image-fetch mode over the user's MM.EXE / `.OVR`; the engine stub set (text at `puts`, file layer, terminals); the inn `town` 0x6036, main menu 0x5202, `retfmaze` 0x5123, inn exit; where the chest is entered (Search) | `tools/mm1/remake/runtime.ts`, section 8 | harness (every recorded code vector replayed by image fetch; `rtcell` 400 + `rtinn` 400 runs with the engine stub set; null controls); `puts` cursor rule and `outline` code; `mykbhit` policy hyp |
 | The screen in the remake (`mm1-runtime-puts`): `puts` CODE+0xBCC and the printers over it, the clears, `outline`, the party lines, the command list `pcomand`, the character sheet `notparty` / `btmview`, `setgraph` -> `to_ega`, and `draw` 0xF45 whole (cell loader, `scrn`, wall `plot`s, `setgraph`), run by `x86.ts` (segments, string ops, ports) over the EGA model | `tools/mm1/remake/video.ts`, section 9 | harness (`rtscreen` 800 vectors, 100 committed: strict DS footprint, ports, ints, plane / back-buffer hashes; 2 null controls); EGA plane store code |
-| Still open: thievery/skills beyond lock/bash/search, class-specific rules beyond the inventory in section 5, internals of the terminal screens (`statue` 0x276C, `loadnext` chain, `encounter` 0x2F87 wrapper, `getinfo` 0x46CB, `gatgold` 0x7636), handlers' unreached 14 % | **open** | `mm1-rules-world`, `mm1-ovr-code` |
+| The encounter and the battle drawn by the game (`mm1-remake-battle-screen`): `encounter` 0x2F87 -> greeting with `monstpix` -> `combat` -> round driver with every display routine (`pmonst`, `pmonname`, `pcharn`, `pcharco`, `pnums`, `pround`, `pinit`, `pdatal`, `puttoscr`, option lines, round texts) -> `victory` / `runcomb` -> `resorlp2` -> `draw`, from the image; the engine's composition after a command (`draw`, `inwait`) with video (`mm1-remake-rtview`); the display routines' scratch (`mm1-loop-display-scratch`) | `tools/mm1/remake/runtime.ts`, `battle.ts`, section 10 | harness (image replay of every `combatloop` / `combatinit` / `encgen` / `victory` / `surprise` vector; `rtbattle` 160 + `rtview` 200 whole runs with video and the engine's stub set; 250-battle display-scratch census; null controls); continuing a run at its key wait code; the victory pause hyp |
+| Still open: thievery/skills beyond lock/bash/search, class-specific rules beyond the inventory in section 5, handlers' unreached code (section 6.6); the `encounter` 0x2F87 wrapper is now run whole (section 10) | **open** | `mm1-rules-world`, `mm1-ovr-code` |
 
 ### Build guide (what a remake takes from this)
 
@@ -437,4 +438,74 @@ commands); the main menu's create 0x530C and view-all 0x5CC6 run from the image 
 table overlays through the engine with video, one facing each, Y then Esc): 0 unmodelled opcodes; CAVE2's slide chains 25 arrivals in one command, so
 the arrival bound is 128 (was 24). The greeting and the battle are still the verified ports, which draw nothing: the shell shows a remake panel there
 (**hyp**, `mm1-remake-battle-screen`).
+
+## 10. The encounter and the battle drawn by the game; the composition as harness (`mm1-remake-battle-screen`, `mm1-remake-rtview`, remake round 4, 2026-12-04)
+
+Grades as in section 3. Round 3 drew the explore screen with the game's code, but the greeting and the battle still ran the verified ports (`world.ts`
+`Surprise`, `round.ts` `CombatLoop`), which draw nothing. Round 4 runs them **from the image** like every other screen, so the game's own display routines
+draw the encounter (the monster picture from MONPIX.DTA through `readpix_` -> `uncomp` -> `monstpix`, the monster list in the right-hand column, the
+greeting options) and the battle (combat and round headers, rank marks, monster list with conditions, the member's option line, every attack / damage /
+spell text). Nothing drawn is committed. Choice by evidence: the interpreter executes the battle code exactly as the game (10.1) and the display routines
+do not change the battle (10.2), so running the round driver from the image loses nothing the ports verified and gains the game's screen.
+
+### 10.1 The image run equals the verified units (harness; `__tests__/battle-image.test.ts`)
+
+Every vector of the five units the encounter and battle are made of replays strictly (DS reads, writes, write set, registers, stop, call log) with the
+instructions fetched from the user's MM.EXE and the **same stub set the oracle used** (screen leaves logged; `clropt` / `clragone` with their writes;
+`wait_` from the key script, stop 0x4582 when it runs out; `ph2` with the cursor model for the greeting): `combatloop` (1000 whole battles), `combatinit`
+(400), `encgen` (1200), `victory` (600), `surprise` (2500). The ports are verified on the same vectors, so on everything the vectors reach the image run
+and the ports agree. Null controls: ADC / SBB without carry-in fails `victory` (the loop's own ADCs all follow CLC, so the loop vectors cannot see that
+variant); the loop's key script shifted by one fails 773 of 1000.
+
+### 10.2 The display routines' scratch (`mm1-loop-display-scratch`, closed; harness census)
+
+The combat units stub the display routines; their own writes were never modelled. Census: 250 `combatloop` vectors, each run twice from the same memory
+(the engine image + the vector's footprint): the verified `CombatLoop`, and the round driver from the image with the display routines running for real on
+video memory (`puts`, `ptext`, `pmonst`, `pmonname`, `pcharn`, `pcharco`, `pnums`, `pround`, `pinit`, `pdatal`, `puttoscr`, `clropt`, `clragone`, the
+option lines; only sound / timing / keyboard leaves stubbed). Result: the same stop on every vector, and the memory below DS:0xF000 equal **except** on
+the display routines' own scratch: `xoffset` DS:0xE0; the `puts` cursor and work words DS:0x10F..0x114, 0x130 / 0x131; the number printer's digit buffer
+`savedigit` DS:0x1EB8..0x1EDC and `pround`'s copy DS:0x33BA / 0x33BB; DS:0x38B2 and `setmony2`'s monster pointer DS:0x3CB4 / 0x3CB5 (`pmonst`);
+`pmonname`'s pointer DS:0x38BA and name buffer DS:0x38C9..0x38D8; `pcharco`'s DS:0x38BC; `puttoscr`'s character DS:0x38D9; the zero page
+DS:0x3BB8..0x3BBA; the text pointer DS:0x3BD4 and cursor DS:0x3BDC / 0x3BDD; `pdec`'s number DS:0x3C12..0x3C14. No game state reads them before
+writing them on any of those runs, so stubbing the display in the round-1 units was exact. (`clearkey`'s DS:0x61 stays a keyboard leaf.)
+
+### 10.3 Whole runs with video and the engine's stub set (harness: `rtbattle` 160 + `rtview` 200 vectors, 16 + 40 committed)
+
+`units_battle.py` records under Unicorn, with A000, the back buffer and the shape segments mapped (the `rtscreen` video model) and **the remake's own
+video stub set** (runtime.ts `rtStubs` with video and the picture files: every screen and battle display routine for real; sound, timing, keyboard and the
+file layer stubbed; `wait_` from a key script, stop 0x4582 when it runs out, that call not logged; `mykbhit` "no key" once, then "key"; stops = the
+engine's video terminals except the victory pause 0xA1D5, which the recorded runs pass through: the engine continues there with the same CPU state):
+- `rtbattle`: `encounter` 0x2F87 from a field state on a real overlay (greeting answers, then battle commands: A F S B R D E C, targets, digits, ESC,
+  junk keys), or `topround` 0x9799 from a mid-battle state; the runs end waiting for a key in the greeting / battle, or at `draw` after the battle, or
+  at `alldead`.
+- `rtview`: what the engine composes after a command: `draw` 0xF45 on a random square of a random overlay (special cells forced on half of them, the
+  wandering-encounter flag on a third: the view, `stclr`, the handler or `encountr` and the whole battle, else the main loop's key wait), or `inwait`
+  0x4CDC with an explore key (quick reference, order, protect, volume, unlock, cast, a character sheet), each with a key script.
+
+`readpix_` (the WALLPIX / MONPIX file layer) is replaced by synthetic picture bytes in `uncomp`'s own run form (escape byte, count, value) from the recorded
+seed, so `uncomp`, `monstpix` and `to_ega_s` run for real on them. No retail text or art: fonts, party and item names, the command table and pictures are
+synthetic, and a run that reads a run of three or more letters (monster names, messages) is repeated with those bytes replaced until it reads none.
+Recorded: the DS footprint (packed as byte runs), the call log, `int`s, the port writes (SHA-1 and count: a battle makes thousands of map-mask writes),
+SHA-1 of the four planes and the back buffer. `__tests__/rtbattle.test.ts` replays every vector strictly through `x86.ts` + the EGA model. Null controls:
+an EGA model without the map mask; the key script shifted by one; other picture bytes from `readpix_`.
+
+### 10.4 What the engine runs (code: the composition; the pieces are harness)
+
+- **Phases.** With video, `encounter` 0x2F87 is no longer an engine terminal: an arrival that reaches it (a wandering encounter, a handler's
+  `encountr`), the rest ambush (0x45FD) and the debug encounter run on in the same event run through the greeting, `loadcom` 0x4FEF, `combat`, the round
+  driver, `victory` / `runcomb`, `resorlp2` and `draw`. The engine's mode follows the last of `encounter` (greeting), `combat` 0x9736 (battle) and
+  `resorlp2` 0xA255 the run executed; the battle reports `won` / `ran` when it passes `victory` 0x9FC1 / `runcomb` 0xA242 and `dead` at `alldead`.
+- **Where the battle waits** (`remake/battle.ts`, from the return address of the `wait_` call): 0x980C command (`getcharg`), 0x9974 exchange, 0xA2E2 fight
+  target, 0xA35A shoot target, 0xB6B7 delay digit, 0xC19E / 0xC1F1 quick reference / view, 0xC651 use; the spell code (`comcast` 0xC7C7.., handlers
+  0x8794..0x9736) cast. In-battle view, protect and quick-reference screens (which the port refused as unmodelled) run too.
+- **Continuing at a key wait.** An event run now stops at a key wait with its CPU state (registers, flags, segment registers, ip and the live stack:
+  `x86.ts` `cpuSave` / `resume`), and the next key continues it there instead of replaying the run from its start with the longer script (rounds 1-3).
+  All other state is in the memory and the video, so the two are the same run (tested: key by key equals one run with the whole script, for an event and
+  for a battle, picture included); a battle no longer costs more per key as it goes on (census: 24 battles, 4784 random keys, about 25 ms a key).
+- **The battle won's timed pause** 0xA1D5 (after the experience message: up to 0x700 `machdelay`s, then `resorlp2`): the engine stops there and continues
+  on any key, which the game does not see (**hyp**: a turn-based remake has no clock; without it `draw` would replace the message at once). The game's
+  other timed delays (`delay` 0xC219 between battle messages, `machdelay` leaves) still pass at once (`mm1-remake-delays`).
+- **DEMON's table-less handler** runs from the image like every other handler (no longer refused). It is deliberately not recorded in any vector and its
+  tests type no word.
+- The ports (`Surprise`, `combatInit`, `CombatLoop`) stay the verified reference and restore saves made inside a ported greeting / battle (save version 3).
 

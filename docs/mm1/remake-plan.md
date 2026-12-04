@@ -1,4 +1,4 @@
-# Might & Magic I remake: engine plan, rounds 1-3 (2026-12-04)
+# Might & Magic I remake: engine plan, rounds 1-4 (2026-12-04)
 
 MM1 (DOS/EGA) gets its own engine plugin, `tools/mm1/remake/`, the fourth implementation of the shell contract (`tools/remake/engine.ts`,
 `docs/remake-architecture.md`). It shares **no rule code** with the MM2 engine: the two games' verified rules are different algorithms and their
@@ -109,18 +109,48 @@ and inn. `window.__mm1Shell` exposes the state and the presenter for audits. Scr
 | `mykbhit` policy | hyp |
 | DEMON gate | stub |
 
-## Round 4 (next)
+## Round 4 (done, 2026-12-04)
 
-1. `mm1-remake-battle-screen`: the game's own encounter and battle screens. The combat units stub the display routines (`pmonst`, `pmonname`, `pcharco`,
-   the round's text); harness them with video as `rtscreen` does, then let the engine run them around the verified round driver (or run the round driver
-   from the image, now that the interpreter covers the screen).
-2. The monster picture in the view (`monstpix` from the image at the encounter: MONPIX.DTA through the same `readpix_`).
-3. `rtview`: record whole engine-composed runs (a step with its `draw`, an explore key through `inwait`) under Unicorn with video, as `rtcell` does for
-   the round-2 stub set, so the composition is harness too.
+The encounter and the battle are drawn by the game: they run from the image like every other screen. The engine's composition is harness too. Details and
+evidence: `dosega/game-rules.md` section 10.
+
+| Item | Result | Where |
+|---|---|---|
+| `mm1-remake-battle-screen` | Chosen by evidence: the interpreter replays every recorded `combatloop` (1000) / `combatinit` (400) / `encgen` (1200) / `victory` (600) / `surprise` (2500) vector strictly from the image with the oracle's stub set, so the image run equals the verified ports wherever the vectors reach; the engine now runs `encounter` 0x2F87 -> greeting (monster picture through `readpix_` -> `uncomp` -> `monstpix`) -> `combat` -> the round driver -> `victory` / `runcomb` -> `resorlp2` -> `draw` from the image with video, so the game's display routines draw the encounter and the battle. The remake panel is gone (it stays only for the end of the game). Where the battle waits comes from the `wait_` return address (`battle.ts`). The in-battle view / protect / quick-reference screens, which the port refused, run too. | `remake/runtime.ts` (`PHASES`, `MARKS`), `remake/battle.ts`, `__tests__/battle-image.test.ts`, game-rules 10.1, 10.4 |
+| `mm1-loop-display-scratch` | Closed by census: 250 battles with the display routines running for real reach the same stop and the same memory as `CombatLoop` outside the display routines' own scratch (listed); nothing reads that scratch first. | `__tests__/battle-image.test.ts`, game-rules 10.2, data-structure "Party and roster memory in play" |
+| `mm1-remake-rtview` | New Unicorn units with video and **the engine's own stub set**: `rtbattle` (the encounter whole, or the round driver mid-battle, with key scripts) and `rtview` (`draw` on random squares with special cells and wandering encounters forced, `inwait` with explore keys): 160 + 200 runs, 16 + 40 committed, strict DS footprint, call log, ports (hash), planes, back buffer; synthetic picture bytes through `uncomp`; 3 null controls. | `rules_oracle/units_battle.py`, `__tests__/rtbattle.test.ts`, game-rules 10.3 |
+| Continuing at key waits | An event run (greeting and battle included) stops at a key wait with its CPU state (`x86.ts` `cpuSave` / `resume`); the next key continues it there instead of replaying from the start, so a long battle costs the same per key (24 battles, 4784 random keys: about about 25 ms a key). Key by key equals one run with the whole script (tests). | `x86.ts`, `remake/runtime.ts`, `remake/engine.ts` |
+| Victory pause | The battle won's timed pause 0xA1D5 is held until a key (not given to the game), so the experience message can be read (hyp). | `RT.PAUSE` |
+| DEMON | The table-less handler (a typed-word gate) runs from the image like every handler; nothing about the word is recorded; its test types only digits and spaces. | `engine.ts` `arrive`, `battle.test.ts` |
+| Spells outside combat | Already in round 3: `C` while exploring runs `qcast` from the image through `inwait` (now harness through `rtview`). | |
+
+### Coverage after round 4 (also `Mm1Engine.coverage()`)
+
+| Area | Grade |
+|---|---|
+| Movement, walls, doors, edge exits; cell loader; screen keys; rest | harness |
+| Encounter, greeting, battle (set-up, round driver, every command, monster turns), battle won / ran, drawn by the game | harness (image replay of the unit vectors; `rtbattle`; display-scratch census) |
+| Special cells, shops, temple, tavern, training, statues, inn and main menu from the image | harness (runtime vectors; composition code) |
+| The screen: printers, clears, frame, party lines, command list, character sheet, `setgraph`, `draw` with its view, monster picture | harness (`rtscreen`, `rtbattle` with synthetic pictures); EGA plane store code |
+| The composition after a command: `draw` (with handlers and wandering encounters), explore keys through `inwait` | harness (`rtview`) |
+| Continuing a run at its key wait | code (tested equal to one run with the whole script) |
+| `readpix_` file layer, start-up state, EGA configuration, edge loaders, `loadmaze` | code |
+| `mykbhit` policy, the victory pause, the other timed delays passing at once | hyp |
+| DEMON gate | code (run, not recorded) |
+
+Screenshots of the encounter, the battle, the in-battle screens and the victory pause: `build/mm1-r4/` (gitignored).
+
+## Round 5 (next)
+
+1. `mm1-remake-delays`: the game's timed delays (`delay` 0xC219 between battle messages, the `machdelay` leaves, the spinning / sliding squares) pass at
+   once; a shell-side playback (video snapshots at each delay, shown at the shell's tick) would show the battle as it unfolds.
+2. `mm1-remake-alldead`: the party's death still ends in the engine's panel; run `alldead` 0x6555 from the image (its screen, then the main menu).
+3. `mm1-start-nontown`: walker start squares for non-town screens.
 4. Shared helpers (study 4.3) once the MM2 work has landed.
 
 ## Open items (`docs/mm1/TODO.md`)
 
-`mm1-remake-battle-screen`, `mm1-remake-rtview`, `mm1-loop-display-scratch`, `mm1-start-nontown`, `mm1-rules-world`. Closed in round 3:
+`mm1-remake-delays`, `mm1-remake-alldead`, `mm1-start-nontown`, `mm1-rules-world`. Closed in round 4: `mm1-remake-battle-screen`,
+`mm1-remake-rtview`, `mm1-loop-display-scratch`. Closed in round 3:
 `mm1-runtime-puts`, `mm1-remake-view`, `mm1-remake-explore-keys`, `mm1-remake-create`. Closed in round 2: `mm1-x86-runtime`, `mm1-remake-events`,
 `mm1-remake-chest`.
