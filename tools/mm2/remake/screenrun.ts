@@ -104,3 +104,17 @@ export function typedRead(exe: Uint8Array, mem: FlatMem, maxlen: number, keys: n
   if (r.stop === 'key') { const l = r.line?.keys ?? []; return { done: false, value: 0, used: r.used, text: typedNumber(l, maxlen).text, max: maxlen > 5 ? 5 : maxlen }; }
   throw new Error(`typed number: the reader stopped (${r.stop}${r.error ? `: ${r.error}` : ''})`);
 }
+
+/**
+ * A rules routine of the user's executable run at run time on the interpreter over the engine's own memory (not a copy: its writes are the engine's), with no
+ * picture: the text layer has nothing to draw on, and any key, typed number, battle or host call it would need is an error (only routines without them are run
+ * this way: `retreat` CODE+0x11646, game-rules 29.1). Returns D0.
+ */
+export function runRoutine(exe: Uint8Array, mem: FlatMem, entry: number, args: (number | [number, number])[] = [], max = 2_000_000): number {
+  const calls: [string, number[]][] = [];
+  const no = (what: string) => () => { throw new Error(`mm2 routine CODE+0x${entry.toString(16)}: ${what}`); };
+  const mc = new Machine(imageOf(exe), mem, { key: no('a key'), num: no('a typed number'), battle: no('a battle'), calls, pages: null }, engineInMem(mem));
+  const r = mc.call(entry, args, max);
+  if (calls.length) throw new Error(`mm2 routine CODE+0x${entry.toString(16)}: host call ${calls[0][0]}`);
+  return r;
+}

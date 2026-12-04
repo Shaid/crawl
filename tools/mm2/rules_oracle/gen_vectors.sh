@@ -158,3 +158,14 @@ $PY rules19.py numline generated/numline.json --n 2000
 $PY rules19.py pack generated/numline.json vectors/numline.json.gz --n 24
 $PY rules19.py exptrade generated/exptrade.json --n 400
 $PY rules19.py pack generated/exptrade.json vectors/exptrade.json.gz --n 12
+# pass 18 (rules20.py, game-rules 29): retreat CODE+0x11646, the monster melee hit's application CODE+0xFF42, the game-over routine CODE+0x5376 -> 0x14106
+$PY rules20.py retreat generated/retreat.json --n 3000
+$PY rules20.py pack generated/retreat.json vectors/retreat.json.gz --n 40
+$PY rules20.py mhit generated/mhit.json --n 3000
+$PY rules20.py pack generated/mhit.json vectors/mhit.json.gz --n 40
+$PY rules20.py gameover generated/gameover.json --n 300
+$PY rules20.py pack generated/gameover.json vectors/gameover.json.gz --n 16
+$PY rules20.py mverb generated/mverb.json --n 3000
+$PY rules20.py pack generated/mverb.json vectors/mverb.json.gz --n 40
+$PY rules20.py mspecial generated/mspecial.json --n 300
+$PY rules20.py pack generated/mspecial.json vectors/mspecial.json.gz --n 12

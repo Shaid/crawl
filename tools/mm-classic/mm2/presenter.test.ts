@@ -115,6 +115,14 @@ describe.skipIf(!have)('MM2 original mode: font, painter, overlays, hotspots (re
     expect(s.cells[6][7]!.ch).toBe(0x10); expect(s.cells[0x11][0x21]!.ch).toBe(0x13);   // the popup corners
     expect(s.cells.slice(7, 17).filter(r => r.slice(8, 33).some(c => c && c.ch > 0x20)).length).toBeGreaterThan(4);
     expect(p.adapter.actions(Mm2Engine.view(st)).map(x => x.keys)).toEqual([['Enter', 'NumpadEnter']]);
+    // the window is the routine's own picture (CODE+0x14106 on the interpreter, harness `gameover`, game-rules 29.3); the code-read stand-in draws the same text
+    const v = Mm2Engine.view(st);
+    expect(v.gameOverGfx?.length).toBeGreaterThan(0);
+    const t = composeScreen({ m: st.mem, exe: a.exe, v: { ...v, gameOverGfx: null }, ui: p.adapter.ui, monsterName: () => '' });
+    const txt = (sc: typeof s) => sc.cells.slice(6, 18).map(r => r.slice(7, 34).map(c => String.fromCharCode(c?.ch ?? 0x20)).join(''));
+    expect(txt(t)).toEqual(txt(s));
+    // the frame's pen is the routine's own (the stand-in's frame pen was a guess and differs: the routine's picture is what the view shows)
+    expect(s.cells[6][7]!.fg).not.toBe(t.cells[6][7]!.fg);
   });
 
   it('party lines: the number after "/" is the current hit points (+0x5E), not the maximum (+0x74); the game prints no maximum (game-rules 26.1)', () => {

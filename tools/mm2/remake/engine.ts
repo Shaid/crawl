@@ -9,9 +9,10 @@
  */
 import { FlatMem, dataImage, MON_BASE, EVF_BASE, GLOBE_BASE, RES_BASE, RES_LEN, ATT_BASE, OS_BASE, OS_LEN } from './image';
 import { g } from '../rules-mem';
-import { randRange, charPtr, spellSpCost, spellGemGate, spellSpGate, xpAward, SPELL_COST_SLOT, SPELL_GEMS_SLOT } from '../rules';
-import { pickTargetMelee, pickTargetRanged, monsterTurn, monsterSpecial, resolvePartyHit, damageMonster, monsterDies, treasure } from '../rules3';
-import { monsterMelee, damageChar } from '../rules';
+import { charPtr, spellSpCost, spellGemGate, spellSpGate, xpAward, SPELL_COST_SLOT, SPELL_GEMS_SLOT } from '../rules';
+import { pickTargetMelee, pickTargetRanged, monsterTurn, resolvePartyHit, damageMonster, monsterDies, treasure } from '../rules3';
+import { monsterMelee } from '../rules';
+import { applyHit, retreat, gameOverStart, gameOverEnd as rulesGameOverEnd, monsterVerbLeaf, VERB_LEAVES, type VerbLeaf } from '../rules16';
 import { encounter, type PromptScript } from '../rules2';
 import { castSpell, castCombat, castNonCombat, monsterSpellVerb, partyEffect, callForHelp, equipCommand, NC_SPELLS, CB_SPELLS, type CastIo } from '../rules4';
 import { loadTable, rosterToggle, unlockDoor, bashDoor, shopPrice, buyItem, chargeCast, castNonCombat2, NC_SPELLS2 } from '../rules5';
@@ -26,7 +27,7 @@ import { decodeItems } from '../items';
 import { setFacing } from '../../walker-mm/maze3d';
 import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, ServiceBattle, type BattleTag, type EventIo } from '../rules7';
 import { runService2, serviceAfterBattle, SERVICE2_OF_SELECTOR, SERVICE2_ENTRY, type Service2Name, type SvcIo2 } from '../rules12';
-import { runPicture, imageOf, typedRead, type Blit } from './screenrun';
+import { runPicture, runRoutine, imageOf, typedRead, type Blit } from './screenrun';
 import { typedNumber, type TypedNumber } from '../numline';
 import { withSounds } from '../sound-calls';
 import { CODE_BASE, type GfxOp } from '../cpu';
@@ -195,6 +196,17 @@ export interface CmdWait { name: string; entry: number; args: number[]; key: num
  * sheet reads the party from it (`view().command.party`), the typed-number reader's line from `line` (`view().command.amount`, game-rules 27) */
 interface CmdAt { n: number; work: FlatMem; at?: number; line?: { keys: number[]; max: number } }
 const cmdWork = new WeakMap<CmdWait, CmdAt>();
+/** the game-over window as the routine draws it, per memory (the 'over' mode changes nothing until Enter) */
+const overPics = new WeakMap<FlatMem, GfxOp[] | null>();
+/** CODE+0x14106 run on a copy of the memory up to its key wait (the picture only: the state half is `partyLost`, the port of the same routine, game-rules 29.3) */
+function gameOverPicture(st: Mm2State): GfxOp[] | null {
+  if (!st.world.exe) return null;
+  if (overPics.has(st.mem)) return overPics.get(st.mem)!;
+  const r = runPicture(st.world.exe, st.mem.clone(), 0x14106, [], [], undefined, 4_000_000);
+  const ops = r.stop === 'key' ? r.ops : null;
+  overPics.set(st.mem, ops);
+  return ops;
+}
 /** the routines the main loop's dispatch CODE+0x1482 calls for C, D, E, M and Q / a member digit (rules10 `dispatch`'s host calls; harness rules17 exp*) */
 const EXPLORE_CMD: Record<string, number> = { controls: 0x13cce, dismiss: 0x141f4, exchange: 0x20f58, mkey: 0x0223a, view: 0x0907a };
 export interface CtlWait { snap: FlatMem; keys: number[]; shown: number; tag: BattleTag; phase: string }
@@ -267,36 +279,30 @@ function readBackRoster(st: Mm2State) {
 const ROSTER_SAVES = new Set(['roster-saved', 'service-save', 'front-save']);
 
 /**
- * The party cannot act: the loop head's party-dead call CODE+0x5376 -> the game-over routine CODE+0x14106 (code, game-rules 22.1 and the play audit): the death
- * counter A4-31090 + 1, a window with the ten lines of A4-28000, sound 7, then a wait for Enter (the engine's 'over' mode; `answer` 0x0D ends it in `gameOverEnd`)
+ * The party cannot act: the loop head's party-dead call CODE+0x5376 -> the game-over routine CODE+0x14106 (harness `gameover`, game-rules 29.3; rules16
+ * `gameOverStart` / `gameOverEnd`): the death counter A4-31090 + 1, a window with the ten lines of A4-28000 (the view draws the routine's own picture,
+ * `gameOverGfx`), sound 7, then a wait for Enter (the engine's 'over' mode; the game reads and drops any other key; `answer` 0x0D ends it in `gameOverEnd`)
  */
 function partyLost(st: Mm2State, emit: Emit) {
   if (st.mode === 'over') return;
-  const m = st.mem;
-  m.w16(A(-31090), (m.r16(A(-31090)) + 1) & 0xffff);
-  st.mode = 'over'; emit('party-wiped', {}); emit('sound', { id: 7 });
+  emit('party-wiped', {});
+  withSounds(id => emit('sound', { id }), () => gameOverStart(st.mem));
+  st.mode = 'over';
 }
 /**
- * `retreat` CODE+0x11646 (code, read from the routine; fuzz audit `mm2-fuzz-fled-party`): the party is put on the attrib entry square A4-22028 (low nibble x, high
- * nibble y), the found buffer is cleared (CODE+0x63EE: gold A4-16144, gems A4-16146, the item bytes A4-16150 / -16153 / -16156), A4-31086 + 1, A4-20302 = 1, and
- * unless A4-1315 is set every member left in the party with a condition of 0x10 or more becomes dead (0x81). The prompt's Run and a fight a member ran from
- * (A4-24140, the round driver's end, 10.3) both end here. Before, the remake moved the party back to the square it came from (hyp) and a fight with a runner
- * ended with no retreat at all, so the members left behind unconscious kept exploring with nobody able to act.
+ * `retreat` CODE+0x11646 (harness `retreat`, game-rules 29.1; the fuzz audit's `mm2-fuzz-fled-party`): the party on the attrib entry square A4-22028, the found buffer
+ * cleared, A4-31086 + 1, A4-20302 = 1, and unless A4-1315 every member with a condition of 0x10 or more dead (0x81). The prompt's Run and a fight a member ran from
+ * (A4-24140, the round driver's end, 10.3) both end here. With the user's executable the routine itself runs on the 68000 interpreter over the engine's memory
+ * (`runRoutine`); without it the port `rules16` `retreat` (equal on every vector, `__tests__/rules20.test.ts`).
  */
 function retreatParty(st: Mm2State) {
-  const m = st.mem, e = m.r8(A(-22028));
-  m.w8(A(PX), e & 0x0f); m.w8(A(PY), e >> 4);
-  m.w32(A(-16144), 0); m.w16(A(-16146), 0);
-  for (let i = 0; i < 3; i++) { m.w8(A(-16150) + i, 0); m.w8(A(-16153) + i, 0); m.w8(A(-16156) + i, 0); }
-  m.w16(A(-31086), (m.r16(A(-31086)) + 1) & 0xffff);
-  m.w16(A(-20302), 1);
-  if (!m.r8(A(-1315))) for (let i = 0; i < s16(m.r16(A(PSIZE))); i++) { const p = charPtr(m, i); if (m.r8(p + 38) >= 0x10) m.w8(p + 38, 0x81); }
+  if (st.world.exe) runRoutine(st.world.exe, st.mem, 0x11646);
+  else retreat(st.mem);
   syncCell(st);
 }
-/** CODE+0x14106's end after Enter (code): the home town A4-31148 into the screen byte, the roster read back CODE+0x3290, the inn's hand-over CODE+0x1A1F8 */
+/** CODE+0x14106's end after Enter (harness `gameover`): the home town A4-31148 into the screen byte, the roster read back CODE+0x3290, the inn's hand-over CODE+0x1A1F8 */
 function gameOverEnd(st: Mm2State, emit: Emit) {
-  const m = st.mem;
-  m.w8(A(SCREEN), m.r8(A(-31148)));
+  rulesGameOverEnd(st.mem);
   readBackRoster(st);
   st.bk = null; st.bwait = null; st.prompt = null; st.cont = null; st.chest = null; st.hz = null; st.ev = null; st.evBattle = null; st.svc = null;
   emit('roster-read', {});
@@ -671,12 +677,9 @@ function monsterAct(st: Mm2State, idx: number, emit: Emit) {
         const target = m.r8(A(-1272)), hpBefore = m.r16(charPtr(m, target) + 94), condBefore = m.r8(charPtr(m, target) + 38);
         const r = monsterMelee(m);
         const [dmg, hits] = r.calls[0][1];
-        randRange(m, 1, 8);   // CODE+0xFF42 also draws the attack verb: rand(1,8) (game-rules 4.1); its place before or after the damage is hyp
-        if (hits > 0) {
-          m.w8(A(-22064), 0); m.w8(A(-22063), 0); m.w8(A(-22062), 0xff);   // hyp: a melee hit carries no luck / percentage save and no damage type
-          damageChar(m, charPtr(m, target), dmg, A(-22064), A(-22063), A(-22062));
-          monsterSpecial(m);
-        }
+        // CODE+0xFF42 (rules16 applyHit, harness `mhit`, game-rules 29.2): the verb's rand(1, 8) for a melee attack only, then with damage (not hits) > 0:
+        // A4-1270 cleared, the protection halvings A4-31130 / A4-31131, damage_char with the routine's own save flags (none) and the special attack
+        applyHit(m);
         const ch = charPtr(m, target);
         emit('monster-attack', { mon: who, target, hits, damage: dmg, hp: m.r16(ch + 94), lost: Math.max(0, hpBefore - m.r16(ch + 94)), down: m.r8(ch + 38) !== condBefore });
         break;
@@ -688,18 +691,23 @@ function monsterAct(st: Mm2State, idx: number, emit: Emit) {
       }
       case 'spell': {
         const verb = m.r8(A(-4540));
-        const hp0 = Array.from({ length: partyN(m) }, (_, i) => m.r16(charPtr(m, i) + 94));
+        // by record, not slot: verb 14 swaps party slots (game-rules 29.4)
+        const ptrs = Array.from({ length: partyN(m) }, (_, i) => charPtr(m, i)), hp0 = ptrs.map(p => m.r16(p + 94)), mon0 = monsters(m).length;
         for (const [leaf, la] of monsterSpellVerb(m, verb)) {
           if (leaf === 'spray1') monsterSpray(m);
           else if (leaf === 'sprayAll') monsterHitOne(m);
           else if (leaf === 'cond') monsterCondAll(m, la[0]);
           else if (leaf === 'cond2') monsterCondOne(m, la[0]);
+          // verbs 9, 11-14, 29 (rules16 monsterVerbLeaf, harness `mverb`, game-rules 29.4): self-destruct, drain SP / spell level, gold, juggle the party
+          else if ((VERB_LEAVES as readonly string[]).includes(leaf)) monsterVerbLeaf(m, leaf as VerbLeaf);
           else emit('monster-effect-unmodelled', { verb, leaf });
         }
-        emit('monster-spell', { mon: who, verb, lost: hp0.map((h, i) => Math.max(0, h - m.r16(charPtr(m, i) + 94))) });
+        emit('monster-spell', { mon: who, verb, lost: hp0.map((h, i) => Math.max(0, h - m.r16(ptrs[i] + 94))) });
+        if (monsters(m).length < mon0) emit('monster-dead', { by: 'self' });   // verbs 9 and 29: the caster dies by its own spell
         break;
       }
-      case 'special': emit('sound', { id: 9 }); emit('monster-special-unmodelled', { mon: who }); break;   // CODE+0x1042C: open (game-rules 11.1); its first act is a message and sound 9 (code, 25.3)
+      // CODE+0x1042C (harness `mspecial`, game-rules 29.5): a message, sound 9 and a timed wait; it changes nothing (the monster's group spell fails)
+      case 'special': emit('sound', { id: 9 }); emit('monster-special', { mon: who }); break;
       case 'partyEffect': {
         m.killHook = () => monsterDies(m);
         try { partyEffect(m, [args[0], args[1], args[2]], killOracle(m)); } finally { m.killHook = null; }
@@ -1664,6 +1672,9 @@ export interface Mm2View {
    * the trap level and the detect result when known */
   chest: { screen: string; picture?: number; trapLevel?: number; magic?: boolean; trapped?: boolean; textPtr?: number; optionPtrs?: number[] } | null;
   gameOver: boolean;
+  /** the game-over routine's own picture (CODE+0x14106 on the 68000 interpreter up to its wait for Enter, harness `gameover`, game-rules 29.3); null without the
+   * user's executable */
+  gameOverGfx?: GfxOp[] | null;
   /** the event message area (the user's own event.dat text) and what a waiting script needs */
   event?: { text: string[]; need: 'key' | 'line' | null; /** the water hazard's message waits (the string at CODE+0x121C on the message line) */ hazard?: boolean };
   /** the town service open now ('service' mode) */
@@ -1832,6 +1843,7 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       found: { gold: m.r32(A(-16144)), gems: m.r16(A(-16146)), items: [0, 1, 2].map(i => m.r8(A(-16156) + i)).filter(Boolean).map(id => ({ id, name: st.world.itemNames[id] })) },
       chest: st.mode === 'chest' && st.chest ? { screen: st.chest.screen, ...chestInfo(st.chest) } : null,
       gameOver: st.mode === 'over',
+      gameOverGfx: st.mode === 'over' ? gameOverPicture(st) : null,
       event: { text: [...st.evText], need: st.hz ? 'key' : st.ev && !st.svc ? st.ev.need : null, ...(st.hz ? { hazard: true } : {}) },
       service: st.svc ? serviceView(st, st.svc) : null,
       line: (st.mode === 'explore' || (st.mode === 'event' && st.hz)) && st.line && m.r8(A(-31205)) ? st.line : null,
@@ -1902,6 +1914,7 @@ export function describeEvent(e: Mm2Event): string {
     case 'cast-refused': return `${n(e.char)} cannot cast ${e.spell} (${e.why})`;
     case 'monster-attack': return `monster ${(e.mon as number) + 1} hits ${n(e.target)} ${e.hits}x for ${e.damage}`;
     case 'monster-dead': return 'a monster dies';
+    case 'monster-special': return 'a monster\'s power fails';
     case 'xp': return `each survivor gains ${e.share} experience`;
     case 'loot': return `treasure: ${(e.items as { name: string }[]).map(i => i.name).join(', ')}`;
     case 'victory': return 'victory';
@@ -1976,9 +1989,9 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Encounter prompt: surprise, Hide, Run, Bribe', grade: 'harness', note: '10.2; the bribe payments are the verified pool routines (15.2)' },
   { area: 'Turn order and the round loop', grade: 'harness', note: '10.3; the engine round driver is proven equal to roundLoop (round.test.ts)' },
   { area: 'Party melee and ranged attacks, damage and death of monsters', grade: 'harness', note: '4.2, 11.4' },
-  { area: 'Monster turn: flee, ability gate, melee / ranged / advance / spell', grade: 'harness', note: '11.1, 11.2, 15.1; monsters special CODE+0x1042C is open (stub)' },
-  { area: 'Monster melee damage to a character, saves, 30 special effects', grade: 'harness', note: '4.1, 4.3, 11.3; the save flags of a melee hit are hyp (none)' },
-  { area: 'Monster spell verbs and the four leaves', grade: 'harness', note: '13.5, 15.1; verbs 9, 11-14, 29 (v140E..v141F) are not derived (event only)' },
+  { area: 'Monster turn: flee, ability gate, melee / ranged / advance / spell', grade: 'harness', note: '11.1, 11.2, 15.1; the special leaf CODE+0x1042C is a message, sound 9 and no effect (harness mspecial, 29.5)' },
+  { area: 'Monster melee damage to a character, saves, 30 special effects', grade: 'harness', note: '4.1, 4.3, 11.3; the hit\'s application CODE+0xFF42 (rules16 applyHit, harness mhit, 29.2): verb draw for melee only, damage 0 = no hit, the protection halvings, save flags none' },
+  { area: 'Monster spell verbs and the four leaves', grade: 'harness', note: '13.5, 15.1; verbs 9, 11-14, 29 (rules16 monsterVerbLeaf, harness mverb, 29.4)' },
   { area: 'Party spells: cast command, gates, 51 combat + 25 non-combat handlers, charge', grade: 'harness', note: '13, 14.5, 14.6, 15.1; the book bits and school per class are 5.3 (harness); casting outside the cast command\'s own gates, e.g. which squares forbid it, is the map flag only' },
   { area: 'End of battle: XP split, kill reward, treasure roll', grade: 'harness', note: '4.6, 4.7, 12.3; the gold, gems and items stay in the found buffer for Search (20.5)' },
   { area: 'Rest command: no-rest square, hirelings\' pay, ambush, rest, AC, advance_time(0x55), return to the present era', grade: 'harness', note: '5.5, 13.7, 20.4 (rules10 restCommand run whole); the Y / N question is answered Y' },
@@ -1989,8 +2002,8 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Blacksmith stock, prices, buy, sell, examine', grade: 'harness', note: '14.5, 15.3, 17.5: the four town lists from the executable, list 2 by the calendar day; the debug shopBuy / shopSell commands remain' },
   { area: 'Hall of Training: eligibility, cost, level gain', grade: 'harness', note: '5.4, 12.2, 15.4, 17.2: the hall opens from its event cell; the debug train command remains' },
   { area: 'Tavern, the special halls, vendors, rest spots, traps and found items of opcode 0x0E', grade: 'harness', note: 'game-rules 21.7 (rules12: selectors 3, 7, 8, 100, 126-131, 201-207, 226, 253 run whole with key scripts); the service mode replays keys and typed numbers; a service\'s fight is the engine\'s battle, then the service\'s rest; the press-a-key wait after it is answered (remake); their text is the routine\'s report (`service-ui`), drawn by the remake' },
-  { area: 'The control room after service 253 and the win', grade: 'harness', note: 'game-rules 22.1 (rules13 controlRoom, unit ctlroom: the word, the substitution, the timed prompt, the experience, the closing pictures, every key and picture); the control mode replays keys and idle polls (ctlWait: the clock runs only with them, hyp); the time-out\'s game-over routine CODE+0x14106 is code (as the party\'s death below)' },
-  { area: 'Party death: the game-over routine', grade: 'code', note: 'the loop head\'s party-dead call CODE+0x5376 -> CODE+0x14106: death counter, the ten-line window, sound 7, Enter, the home town, the roster read back (the remake\'s disk = its last roster save), the inn (play audit 2026-12-04)' },
+  { area: 'The control room after service 253 and the win', grade: 'harness', note: 'game-rules 22.1 (rules13 controlRoom, unit ctlroom: the word, the substitution, the timed prompt, the experience, the closing pictures, every key and picture); the control mode replays keys and idle polls (ctlWait: the clock runs only with them, hyp); the time-out\'s game-over routine CODE+0x14106 is harness (as the party\'s death below)' },
+  { area: 'Party death: the game-over routine', grade: 'harness', note: 'the loop head\'s party-dead call CODE+0x5376 -> CODE+0x14106 (rules16, harness gameover, 29.3): death counter, the window (the routine\'s own picture on the interpreter), sound 7, Enter (other keys dropped), the home town, the roster read back (the remake\'s disk = its last roster save), the inn' },
   { area: 'Character creation, roster party toggle', grade: 'harness', note: '14.2, 15.6, 19.3: the creation screen runs whole in the front end (feKey); starting gold is 0 (census)' },
   { area: 'Front end: title menu, text pages, roster viewer (rename / delete), creation screen, roster screen (party, town), inn hand-over', grade: 'harness', note: 'game-rules 19 (rules9.ts): each screen run whole with key scripts, the picture checked at every key wait; the menu strip itself is Intuition (the remake draws it); a new game in the shell starts here (?front=0 skips it)' },
   { area: 'Copy-protection screen of the start-up', grade: 'stub', note: 'game-rules 19.6: described, not run (the remake goes from the menu straight to the roster screen)' },
@@ -1998,7 +2011,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Title tune and clip animation', grade: 'harness', note: '19.5: the routine (notes, clip scripts) is harnessed; the view plays the clips on a private copy of the memory; the tune\'s notes run through CODE+0x77AA (rules14 tuneNotes, unit sndtune, game-rules 23.3) and the view plays them on the shell audio stream' },
   { area: 'Movement: step forward / back, turn, passability with mountaineering / pathfinding / walk on water, screen borders, view cells, step counters, the step tick', grade: 'harness', note: '20.1-20.3 (rules10 run whole: mlpass, mlcells, mlpages, mainloop); every screen change runs the map loader CODE+0x1B2A (rules13 mapLoader, harness mlgoto, 22.2)' },
   { area: 'Wandering encounters, water monsters, the overland water hazard', grade: 'harness', note: '20.2: the loop head\'s roll rand(1, attrib +0x09) == 1, void after a step or a won fight; the hazard\'s message waits for a key in the event mode (`hz`, replayed from the loop head)' },
-  { area: 'Retreat after a successful Run', grade: 'hyp', note: 'CODE+0x11646 is not harnessed; the party is put back where it came from' },
+  { area: 'Retreat after a successful Run or a fight a member ran from', grade: 'harness', note: 'CODE+0x11646 (harness retreat, 29.1) runs on the interpreter (the port without the executable): the attrib entry square, the found buffer cleared, members at condition 0x10 and above dead unless A4-1315' },
   { area: 'event.dat interpreter: cell trigger, all 51 opcodes, deferred 60..70 records, fixed / random / cell fights', grade: 'harness', note: 'game-rules 16 (rules7.ts, every retail triplet and synthetic scripts); keys and the typed answer wait in the event mode' },
   { area: 'Event host calls: map transition, signs, sound', grade: 'harness', note: 'the transition runs the map loader CODE+0x1B2A (rules13 mapLoader, unit mlgoto, game-rules 22.2); sign pictures are events; sounds play in the view (game-rules 23); opcode 0x1D is the timed wait CODE+0x6798 (event-wait, code), not a tune' },
   { area: 'Food outside rest', grade: 'harness', note: 'none exists (closed census, 14.7)' },

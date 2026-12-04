@@ -28,6 +28,8 @@ export const PIC_ENTRY: Record<string, number> = {
   view3d: 0x053a0,
   // the typed-number reader CODE+0x3EE0 run as the game's code (game-rules 27, rules19.py): alone, and inside the sheet's trade of gold / gems / food
   numline: 0x03ee0, exptrade: 0x0907a,
+  // the party-dead call CODE+0x5376 -> the game-over routine CODE+0x14106 (game-rules 29.3, rules20.py)
+  gameover: 0x05376,
 };
 /** the units whose run keeps CODE+0x3EE0 as the game's code (its key reader answers from the key script) */
 export const NUM_REAL = new Set(['numline', 'exptrade']);

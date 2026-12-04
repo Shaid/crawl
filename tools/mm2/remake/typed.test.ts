@@ -9,7 +9,8 @@ import { Mm2Engine, type Mm2World, type Mm2State, type Mm2Cmd } from './engine';
 import { retailFiles, haveRetail } from './node-files';
 import { charPtr } from '../rules';
 import { g as A } from '../rules-mem';
-import { typedRead } from './screenrun';
+import { typedRead, runRoutine } from './screenrun';
+import { retreat } from '../rules16';
 import { typedNumber } from '../numline';
 
 const have = haveRetail();
@@ -196,5 +197,19 @@ describe.skipIf(!have)('fuzz audit: a fight a member ran from ends in `retreat` 
       return;
     }
     expect(tried).toBeGreaterThan(0);
+  });
+  it('the engine runs the routine itself on the interpreter over its memory; the port (used without the executable) writes the same bytes (game-rules 29.1)', () => {
+    for (let seed = 1; seed < 9; seed++) {
+      const st = Mm2Engine.newGame(world(), seed) as Mm2State;
+      run(st, { kind: 'warp', screen: 17 + seed });
+      const n = V(st).party.length;
+      for (let i = 0; i < n; i++) st.mem.w8(charPtr(st.mem, i) + 38, [0, 0x10, 0x40, 0x0f, 0x81, 0x20][(i + seed) % 6]);
+      st.mem.w8(A(-1315), seed % 3 === 0 ? 1 : 0); st.mem.w32(A(-16144), 1234 * seed); st.mem.w8(A(-16156), seed);
+      const a = st.mem.clone(), b = st.mem.clone();
+      runRoutine(world().exe!, a, 0x11646);
+      retreat(b);
+      expect(Buffer.from(a.win).equals(Buffer.from(b.win))).toBe(true);
+      expect(Buffer.from(a.win).equals(Buffer.from(st.mem.win))).toBe(false);
+    }
   });
 });

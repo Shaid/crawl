@@ -260,6 +260,7 @@ export class Machine {
     this.stub(0x14ea4, log('control', 0));
     this.stub(0x0339c, log('rsave', 0));
     this.stub(0x1a1f8, log('roster', 0));
+    this.stub(0x03290, log('rload', 0));   // the roster read back from disk (only the game-over routine CODE+0x14106 calls it; game-rules 29.3)
     this.stub(0x2367c, (_, sp) => { me.h.calls.push(['blit', [r16(sp + 4), r16(sp + 6), r16(sp + 8)]]); me.h.onBlit?.(r32(sp + 2), r16(sp + 6), r16(sp + 8), r16(sp + 10)); });
     this.stub(0x051c2, () => {
       const m = me.mem;

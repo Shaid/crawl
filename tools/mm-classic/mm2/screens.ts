@@ -126,8 +126,11 @@ export function composeScreen(i: ComposeIn): TextScreen {
     else lines.push('', s.keys.map(k => k.key).join(' '));
     popupText(lines);
   }
-  if (v.gameOver) {
-    // the game-over routine CODE+0x14106 (code): a window (7, 6)-(33, 17), the ten lines of the pointer table A4-28000 (strings in the user's executable) at
+  if (v.gameOver && v.gameOverGfx) {
+    // the game-over routine CODE+0x14106 run on the 68000 interpreter up to its wait for Enter (harness `gameover`, game-rules 29.3): its own window and lines
+    new GfxPages(scr.pages).replay(v.gameOverGfx);
+  } else if (v.gameOver) {
+    // without the routine's picture (code): a window (7, 6)-(33, 17), the ten lines of the pointer table A4-28000 (strings in the user's executable) at
     // (2, 1 + i), then the wait for Enter; the window's pens and the line cursor's origin are as the other popups draw them (hyp)
     openWindow(scr, 7, 6, 0x21, 0x11, boxPen, textPen);
     for (let k = 0; k < 10; k++) {
