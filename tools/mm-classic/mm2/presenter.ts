@@ -132,6 +132,10 @@ export class Mm2Presenter {
     this.hotspots = hotspotsFor(v, this.adapter.actions(v), this.assets.exe, st);
     return true;
   }
+  /** the composed text screen's rows (the game's own text, read from the user's files at run time; matched or shown, never stored); [] before the first update */
+  textRows(): string[] {
+    return this.scr ? this.scr.cells.map(row => row.map(c => (c && c.ch >= 0x20 && c.ch < 0x7f ? String.fromCharCode(c.ch) : ' ')).join('')) : [];
+  }
   /** what to show in the view window */
   picture(st: Mm2State): 'view' | { picture: number } | 'none' | 'title' | 'create' {
     const v = Mm2Engine.view(st);

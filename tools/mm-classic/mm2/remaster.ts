@@ -13,6 +13,9 @@
  *   monster list (targets in battle) or the shop's stock beside them;
  * - message pane (656, 408): the engine's message stream, and the presentation switch.
  * The front end and the control room are the original frame at 3 x with its own pointer (forwarded).
+ * Polish round (r3): the sheet's follow-up questions (trade, use, cast, share, gather, equip, remove, drop) are laid out from the routine's key wait
+ * (`sheet-wait.ts`, `remaster-sheet.ts`; `plan:` regions = guarded key plans), the battle menu's sheet / book page / quick reference / options are remaster
+ * screens (`remaster-battle.ts`), the pointer runs on the shared `PointerCore` and the tweens on the shared `remaster/tween.ts`.
  *
  * Text shown is the engine's view (names read from the user's files at run time) or the remake's own wording; no retail string is written here.
  */
@@ -20,15 +23,18 @@ import { Mm2Engine, type Mm2Member, type Mm2State, type Mm2View } from '../../mm
 import { equipClass } from '../../mm2/rules4';
 import { ROSTER_RACES } from '../../mm2/roster';
 import { GfxPages } from '../../mm2/cpu';
-import { Scene, THEME, SW, SH, fitText, wrapText, type Region } from '../remaster/scene';
+import { Scene, THEME, SW, SH, fitText, wrapText } from '../remaster/scene';
 import { CLASS_ICON, type IconId } from '../remaster/icons';
 import { actionById } from '../dispatch';
-import { keyName, cap, drawPanel, drawButton, drawGrid, drawTooltip, drawPills } from '../remaster/widgets';
+import { keyName, cap, drawPanel, drawButton, drawGrid, drawTooltip, drawPills, PointerCore } from '../remaster/widgets';
+import { Tweens, drawTweenView, drawTweenSwitch, type Tween } from '../remaster/tween';
 import type { MmAction } from '../model';
 import { TextScreen } from './textscreen';
 import { VIEW, type Mm2Presenter } from './presenter';
-import { battleLayout, battlePicture, battleCommands } from './remaster-battle';
+import { battleLayout, battlePicture, battleCommands, battleScreen, optionsPanel, quickRefPanel, bookPanel } from './remaster-battle';
 import { automapPanel } from './remaster-map';
+import { sheetSite } from './sheet-wait';
+import { SheetPlan, parsePlan, tradePlan, pickRows, sheetQuestion, sheetLevel, sheetBook } from './remaster-sheet';
 
 export const PANES = {
   pic: { x: 8, y: 8, w: 640, h: 400 },
@@ -89,17 +95,8 @@ export interface PointerIn { type: 'down' | 'up' | 'move'; x: number; y: number;
 /** what a pointer event asks of the surface: action ids to run in order, a forwarded pointer for the original frame, the presentation switch */
 export interface PointerOut { send: string[]; forward?: { x: number; y: number }; toggle?: boolean; /** the tween setting changed (the surface keeps it in the title store) */ tweens?: boolean }
 
-/** a view-only step / turn animation (docs 2.4 rule 4): it never delays, reorders or drops a command; a key or click cancels it */
-export interface Tween { kind: 'turnLeft' | 'turnRight' | 'forward' | 'back'; t0: number }
-export const TWEEN_MS = 180;
-/** the step a pose change was, or null (another screen, a jump, a teleport: no tween). Facing 0-3 = N E S W; row 0 is the south edge, so north is y + 1 */
-export function poseTween(a: Mm2View['pose'], b: Mm2View['pose']): Tween['kind'] | null {
-  if (a.screen !== b.screen) return null;
-  if (a.x === b.x && a.y === b.y) { const d = ((b.facing & 3) - (a.facing & 3) + 4) % 4; return d === 1 ? 'turnRight' : d === 3 ? 'turnLeft' : null; }
-  if ((a.facing & 3) !== (b.facing & 3)) return null;
-  const [dx, dy] = [[0, 1], [1, 0], [0, -1], [-1, 0]][a.facing & 3], mx = b.x - a.x, my = b.y - a.y;
-  return mx === dx && my === dy ? 'forward' : mx === -dx && my === -dy ? 'back' : null;
-}
+/** the view-only step / turn animations (shared: remaster/tween.ts; facing 0-3 = N E S W, row 0 is the south edge, so north is y + 1) */
+export { poseTween, TWEEN_MS, type Tween } from '../remaster/tween';
 
 /** the text of rows of a routine's drawing (the game's own text, read from the user's executable at run time; shown, never stored) */
 export function drawnRows(gfx: Parameters<GfxPages['replay']>[0] | null | undefined, rows: number[]): string[] {
@@ -109,29 +106,28 @@ export function drawnRows(gfx: Parameters<GfxPages['replay']>[0] | null | undefi
 }
 
 export class Mm2Remaster {
-  hover: { x: number; y: number } | null = null;
-  private down: Region | null = null;
-  drag: { payload: string; x0: number; y0: number; x: number; y: number; active: boolean } | null = null;
-  scene = new Scene();
+  /** the pointer core (shared: remaster/widgets.ts): hover, press / release, drags over the scene's regions */
+  readonly ptr = new PointerCore();
+  get scene(): Scene { return this.ptr.scene; }
+  get hover() { return this.ptr.hover; }
+  set hover(h: { x: number; y: number } | null) { this.ptr.hover = h; }
+  get drag() { return this.ptr.drag; }
   readonly pres: Mm2Presenter;
-  /** presentation state only: the automap panel beside the view in explore, the step / turn animations (setting, on by default) */
+  /** presentation state only: the automap panel beside the view in explore, the step / turn animations (setting, on by default; shared: remaster/tween.ts) */
   showMap = false;
-  tweens = true;
-  tween: Tween | null = null;
-  private lastPose: Mm2View['pose'] | null = null;
+  readonly tw = new Tweens();
+  get tweens() { return this.tw.on; }
+  set tweens(on: boolean) { this.tw.on = on; }
+  get tween(): Tween | null { return this.tw.tween; }
+  set tween(t: Tween | null) { this.tw.tween = t; }
   constructor(pres: Mm2Presenter) { this.pres = pres; }
 
   /** note the engine's pose before a frame is drawn; true = a tween starts now (the surface keeps the frame it drew last as the picture `prev`) */
   observe(st: Mm2State, now: number): boolean {
-    const v = Mm2Engine.view(st), was = this.lastPose;
-    this.lastPose = v.mode === 'explore' && !v.gameOver ? { ...v.pose } : null;
-    if (!this.lastPose || !was) { this.tween = null; return false; }
-    const kind = this.tweens ? poseTween(was, this.lastPose) : null;
-    if (!kind) { if (was.screen !== v.pose.screen || was.x !== v.pose.x || was.y !== v.pose.y || was.facing !== v.pose.facing) this.tween = null; return false; }
-    this.tween = { kind, t0: now };
-    return true;
+    const v = Mm2Engine.view(st);
+    return this.tw.observe(v.mode === 'explore' && !v.gameOver ? v.pose : null, now);
   }
-  cancelTween() { this.tween = null; }
+  cancelTween() { this.tw.cancel(); }
 
   /** the actions legal now (the adapter's list, the one dispatch path) */
   actions(st: Mm2State): MmAction[] { return this.pres.adapter.actions(Mm2Engine.view(st)); }
@@ -146,9 +142,9 @@ export class Mm2Remaster {
   /** the screen now; `now` (ms, the clock `observe` was given) draws a running tween; without it no tween is drawn */
   compose(st: Mm2State, now?: number): Scene {
     const v = Mm2Engine.view(st), acts = this.pres.adapter.actions(v), s = new Scene();
-    if (this.tween && (now === undefined || now - this.tween.t0 >= TWEEN_MS)) { if (now !== undefined) this.tween = null; }
+    this.tw.settle(now);
     this.now = now;
-    this.scene = s;
+    this.ptr.scene = s;
     s.rect(0, 0, SW, SH, THEME.bg);
     if (v.mode === 'front' || v.mode === 'control') {
       s.image('original', 0, 0, 320, 200, 0, 0, SW, SH);
@@ -157,7 +153,7 @@ export class Mm2Remaster {
     }
     const sheet = this.sheetMember(v);
     this.picturePane(s, st, v, acts, sheet);
-    this.partyPane(s, v, acts, sheet);
+    this.partyPane(s, st, v, acts, sheet);
     this.commandPane(s, st, v, acts, sheet);
     this.logPane(s, v);
     this.overlay(s, v);
@@ -201,6 +197,12 @@ export class Mm2Remaster {
       return;
     }
     if (sheet !== null) { this.sheetPane(s, st, v, sheet); return; }
+    // the battle menu's own screens where the view describes them (the sheet, its book page and quick reference, options); protection stays the frame
+    const bs = battleScreen(v, () => { this.pres.update(st); return this.pres.textRows(); });
+    if (bs?.kind === 'sheet') { this.sheetPane(s, st, v, bs.member, false); return; }
+    if (bs?.kind === 'book') { bookPanel(this, s, st, v, bs.member); return; }
+    if (bs?.kind === 'quickref') { quickRefPanel(this, s, v); return; }
+    if (bs?.kind === 'options') { optionsPanel(this, s, st, acts); return; }
     if (battleLayout(v)) { battlePicture(this, s, st, v, acts); return; }
     if (v.mode === 'command' && v.command?.name === 'mkey') {
       // the game's auto-map screen M is waiting: the remaster draws its own map from the same marks (any key ends the routine; Esc is a button below)
@@ -214,24 +216,10 @@ export class Mm2Remaster {
   }
 
   /** the 3D view (the original frame's view window) into `R`; during a tween the frame before the change (`prev`) slides or zooms out of it */
-  private viewImage(s: Scene, R: { x: number; y: number; w: number; h: number }) {
-    const t = this.tween, now = this.now;
-    const p = t && now !== undefined ? Math.max(0, Math.min(1, (now - t.t0) / TWEEN_MS)) : 1;
-    if (!t || p >= 1) { s.image('original', VIEW.x, VIEW.y, VIEW.w, VIEW.h, R.x, R.y, R.w, R.h); return; }
-    const e = p * p * (3 - 2 * p);   // smoothstep
-    if (t.kind === 'turnLeft' || t.kind === 'turnRight') {
-      // the old view slides out to the side opposite the turn, the new one in behind it; cropped by source rectangles (no clip op)
-      const k = Math.round(VIEW.w * e), dk = (k * R.w) / VIEW.w, right = t.kind === 'turnRight';
-      if (VIEW.w - k > 0) s.image('prev', VIEW.x + (right ? k : 0), VIEW.y, VIEW.w - k, VIEW.h, right ? R.x : R.x + dk, R.y, R.w - dk, R.h);
-      if (k > 0) s.image('original', VIEW.x + (right ? 0 : VIEW.w - k), VIEW.y, k, VIEW.h, right ? R.x + R.w - dk : R.x, R.y, dk, R.h);
-      return;
-    }
-    // a step: forward zooms into the old view, back zooms the new view out from its centre
-    const z = t.kind === 'forward' ? 1 + 0.3 * e : 1.3 - 0.3 * e, sw = VIEW.w / z, sh = VIEW.h / z;
-    s.image(t.kind === 'forward' ? 'prev' : 'original', VIEW.x + (VIEW.w - sw) / 2, VIEW.y + (VIEW.h - sh) / 2, sw, sh, R.x, R.y, R.w, R.h);
-  }
+  private viewImage(s: Scene, R: { x: number; y: number; w: number; h: number }) { drawTweenView(s, this.tw.tween, this.now, VIEW, R); }
 
-  private sheetPane(s: Scene, st: Mm2State, v: Mm2View, idx: number) {
+  /** the character sheet; `live` = the explore sheet routine waiting (its keys: item rows, drags, the questions); false = the battle menu's sheet (read only) */
+  private sheetPane(s: Scene, st: Mm2State, v: Mm2View, idx: number, live = true) {
     const P = PANES.pic, party = v.command?.party ?? v.party, m = party[idx] ?? v.party[idx];
     this.panel(s, P);
     if (!m) return;
@@ -256,6 +244,12 @@ export class Mm2Remaster {
     const kv: [string, string | number][] = [['AC', m.ac], ['Gold', m.gold], ['Spell lvl', m.spellLevel], ['Gems', m.gems], ['Thievery', `${m.thievery}%`], ['Food', m.food]];
     kv.forEach(([k, val], i) => { const x = P.x + 12 + (i % 2) * 118; s.text(x, y, k, 12, THEME.dim); s.text(x + 76, y, String(val), 12); if (i % 2) y += 15; });
     this.condPills(s, m, P.x + 12, y + 3, 226);
+    // the game's own prompt rows (20-23 of its sheet: the command legend, or the question it asks now), its pixels at 2 x
+    const strip = () => s.image('original', 8, 8 + 20 * 8, 304, 32, P.x + 16, P.y + P.h - 66, 608, 64);
+    // the sheet routine's key wait (read off the routine on the interpreter, view only): at the cast picker the book replaces the item lists
+    const site = live ? sheetSite(st) : null;
+    if (site === 'castLevel' || site === 'castSpell') { sheetBook(s, st, v, idx, this.actions(st), { x: P.x + 248, y: P.y + 80, w: P.w - 260, h: 6 * 34 + 36 }); strip(); return; }
+    const pick = pickRows(site);
     // the items: six equipped (the game's keys 1-6), six in the backpack (A-F); a click sends the slot's key, a drag plays the game's own command
     const cols = [{ x: P.x + 248, title: 'Equipped', items: m.equippedItems, key: (i: number) => `Digit${i + 1}`, mark: (i: number) => String(i + 1), drop: 'drop:equipped', tag: 'eq' },
       { x: P.x + 444, title: 'Backpack', items: m.packItems, key: (i: number) => `Key${'ABCDEF'[i]}`, mark: (i: number) => 'ABCDEF'[i], drop: 'drop:pack', tag: 'pk' }];
@@ -265,20 +259,23 @@ export class Mm2Remaster {
       const hot = dragging && ((c.tag === 'eq' && dragging.startsWith('pk:')) || (c.tag === 'pk' && dragging.startsWith('eq:')));
       s.rect(c.x - 4, top - 22, w + 8, 6 * rh + 28, hot ? THEME.panel2 : undefined, hot ? THEME.accent : THEME.border);
       s.text(c.x, top - 18, c.title, 12, THEME.dim, { bold: true });
-      s.region(c.drop, c.x - 4, top - 22, w + 8, 6 * rh + 28);
+      if (live) s.region(c.drop, c.x - 4, top - 22, w + 8, 6 * rh + 28);
       for (let i = 0; i < 6; i++) {
         const it = c.items.find(q => (q.slot ?? c.items.indexOf(q)) === i);
-        const y0 = top + i * rh;
-        s.rect(c.x, y0, w, rh - 4, THEME.panel2, THEME.border);
+        const y0 = top + i * rh, asked = !!it && (c.tag === 'pk' ? pick.pack : pick.equipped);
+        s.rect(c.x, y0, w, rh - 4, asked ? THEME.button : THEME.panel2, asked ? THEME.accent : THEME.border, asked ? 2 : 1);
         s.text(c.x + 6, y0 + 9, c.mark(i), 12, THEME.faint, { bold: true });
         if (it) {
           const cat = itemCategory(it.id), ok = usableBy(st.world.itemsRaw, it.id, m.clsId);
           s.icon(cat.icon, c.x + 22, y0 + 3, 26, ok ? THEME.accent : THEME.bad);
           s.text(c.x + 54, y0 + 9, it.name.trim(), 13, ok ? THEME.text : THEME.dim, { w: w - 58 });
-          s.region(`action:cmd.key.${c.key(i)}`, c.x, y0, w, rh - 4, `${it.name.trim()}: ${cat.label}${ok ? '' : ` (a ${m.cls} cannot use it)`}. Click = the key ${c.mark(i)}; drag to ${c.tag === 'pk' ? 'Equipped to equip, or the bin to drop' : 'Backpack to remove'}`, `${c.tag}:${c.mark(i)}`);
-        } else s.region(`action:cmd.key.${c.key(i)}`, c.x, y0, w, rh - 4, `empty slot (the key ${c.mark(i)})`);
+          const what = `${it.name.trim()}: ${cat.label}${ok ? '' : ` (a ${m.cls} cannot use it)`}`;
+          if (!live) s.region('ui:item', c.x, y0, w, rh - 4, what);
+          else s.region(`action:cmd.key.${c.key(i)}`, c.x, y0, w, rh - 4, `${what}. Click = the key ${c.mark(i)}; drag to ${c.tag === 'pk' ? 'Equipped to equip, the bin to drop, or a member card to trade' : 'Backpack to remove'}`, `${c.tag}:${c.mark(i)}`);
+        } else if (live) s.region(`action:cmd.key.${c.key(i)}`, c.x, y0, w, rh - 4, `empty slot (the key ${c.mark(i)})`);
       }
     }
+    if (!live) return;
     // the drop well: a backpack item dragged here plays the game's Drop (D, then its letter)
     const bx = P.x + 444, by = P.y + 80 + 6 * 34 + 10;
     const hotBin = dragging?.startsWith('pk:');
@@ -286,15 +283,16 @@ export class Mm2Remaster {
     s.icon('drop', bx + 4, by + 4, 20, THEME.dim);
     s.text(bx + 30, by + 8, 'drag here to drop', 12, THEME.dim);
     s.region('drop:discard', bx - 4, by, 196, 28);
-    // the game's own prompt rows (20-23 of its sheet: the command legend, or the question it asks now), its pixels at 2 x
-    s.image('original', 8, 8 + 20 * 8, 304, 32, P.x + 16, P.y + P.h - 66, 608, 64);
+    strip();
   }
 
   private condPills(s: Scene, m: Mm2Member, x: number, y: number, w: number) { drawPills(s, m.conds, x, y, w); }
 
-  private partyPane(s: Scene, v: Mm2View, acts: MmAction[], sheet: number | null) {
+  private partyPane(s: Scene, st: Mm2State, v: Mm2View, acts: MmAction[], sheet: number | null) {
     const P = PANES.party, party = v.command?.party ?? v.party, sel = this.pres.adapter.ui.selected;
     const actor = v.mode === 'battle' ? v.battle?.menu?.member ?? null : null;
+    // the sheet's trade: at its 'with whom' question a card is the member's digit; at the command wait a card takes a backpack item dragged onto it (the whole trade)
+    const site = sheet !== null ? sheetSite(st) : null, dragging = this.drag?.active ? this.drag.payload : null;
     this.panel(s, P);
     party.forEach((m, i) => {
       const x = P.x + 4, y = P.y + 4 + i * 48, w = P.w - 8, h = 46;
@@ -310,9 +308,15 @@ export class Mm2Remaster {
       s.text(x + 194, y + 32, m.conds.length ? fitText(m.conds.join(','), w - 198, 11) : `${m.sp}/${m.maxSp}`, 11, m.conds.length ? THEME.bad : THEME.dim);
       const tip = `${m.name}: level ${m.level} ${ROSTER_RACES[m.race] ?? ''} ${m.cls}, HP ${m.hp}/${m.maxHp}, SP ${m.sp}/${m.maxSp}, AC ${m.ac}, ${m.conds.length ? m.conds.join(', ') : 'good'}`;
       const open = actionById(acts, `view.${i + 1}`), ctx = v.mode === 'battle' ? v.battle?.menu?.ctx : undefined;
-      const digit = ctx === 'cast' || ctx === 'place' ? actionById(acts, `menu.digit.${i + 1}`) : null;
+      const digit = ctx === 'cast' || ctx === 'place' ? actionById(acts, `menu.digit.${i + 1}`) : ctx === 'sheet' ? actionById(acts, `sheet.member.${i + 1}`) : null;
       if (actor === i) { s.rect(x + w - 50, y + 31, 44, 12, THEME.accent); s.text(x + w - 28, y + 32, 'acting', 9, '#12141a', { align: 'center', bold: true }); }
-      if (digit) { s.rect(x, y, w, h, undefined, THEME.good, 2); s.region(`action:${digit.id}`, x, y, w, h, `${tip}. Click: the key ${keyName(digit.keys[0])} (${ctx === 'cast' ? 'cast on this member' : 'this position'})`); }
+      const tradeTo = site === 'tradeWith' ? actionById(acts, `cmd.key.Digit${i + 1}`) : null;
+      if (site === 'command' && i !== sheet) {
+        if (dragging?.startsWith('pk:')) s.rect(x, y, w, h, undefined, THEME.accent, 2);
+        s.region(`drop:member.${i + 1}`, x, y, w, h);
+      }
+      if (tradeTo) { s.rect(x, y, w, h, undefined, THEME.good, 2); s.region(`action:${tradeTo.id}`, x, y, w, h, `${tip}. Click: the key ${i + 1} (trade with this member)`); }
+      else if (digit) { s.rect(x, y, w, h, undefined, THEME.good, 2); s.region(`action:${digit.id}`, x, y, w, h, `${tip}. Click: the key ${keyName(digit.keys[0])} (${ctx === 'cast' ? 'cast on this member' : ctx === 'sheet' ? 'this member\'s sheet' : 'this position'})`); }
       else if (open && v.mode === 'explore') s.region(`action:${open.id}`, x, y, w, h, `${tip}. Click: the character sheet (${keyName(open.keys[0])})`);
       else s.region('ui:member', x, y, w, h, tip);
     });
@@ -354,11 +358,20 @@ export class Mm2Remaster {
     }
     if (battleLayout(v)) { battleCommands(this, s, v, acts); return; }
     if (sheet !== null) {
+      // a question the sheet routine asks (read off its key wait): the remake's words, the answers as buttons, Back
+      const q = sheetQuestion(sheetSite(st), sheetLevel(st));
+      if (q) {
+        s.text(inner.x, inner.y + 2, q.ask, 14, THEME.accent, { bold: true, w: inner.w });
+        q.buttons.forEach(([code, icon, label], i) => this.button(s, A(`cmd.key.${code}`), inner.x + i * 156, inner.y + 30, 148, 44, icon, label, { hint: keyName(code) }));
+        this.button(s, A('cmd.key.Escape'), inner.x, inner.y + 86, 148, 36, 'x', 'Back', { hint: 'Esc' });
+        s.text(inner.x, inner.y + 134, 'the game asks: its own question is in the strip above; every key still works on the keyboard', 11, THEME.faint, { w: inner.w });
+        return;
+      }
       // the sheet routine's commands, then the digits its prompts ask for (a member, a slot, an amount: the game's own question is in the strip above)
       SHEET_CMDS.forEach(([code, icon, label], i) => this.button(s, A(`cmd.key.${code}`), inner.x + (i % 5) * 126, inner.y + Math.floor(i / 5) * 42, 120, 36, icon, label, { hint: keyName(code) }));
       for (let d = 1; d <= 8; d++) this.button(s, A(`cmd.key.Digit${d}`), inner.x + (d - 1) * 66, inner.y + 92, 60, 32, undefined, String(d), { hint: '' });
       this.button(s, A('cmd.key.Enter'), inner.x + 8 * 66, inner.y + 92, 92, 32, 'check', 'Enter', { hint: '' });
-      s.text(inner.x, inner.y + 134, 'drag: Backpack to Equipped = equip, Equipped to Backpack = remove, Backpack to the bin = drop', 11, THEME.faint, { w: inner.w });
+      s.text(inner.x, inner.y + 134, 'drag: Backpack to Equipped = equip, Equipped to Backpack = remove, Backpack to the bin = drop, Backpack onto a member = trade', 11, THEME.faint, { w: inner.w });
       return;
     }
     if (v.mode === 'prompt' && v.prompt) {
@@ -424,9 +437,7 @@ export class Mm2Remaster {
     s.icon('screen', P.x + P.w - 84, P.y + 6, 14, THEME.dim);
     s.text(P.x + P.w - 66, P.y + 7, 'original', 11, THEME.dim);
     s.region('ui:toggle', P.x + P.w - 88, P.y + 4, 82, 18, 'switch to the original screen (F9)');
-    s.rect(P.x + P.w - 160, P.y + 4, 68, 18, THEME.button, THEME.border);
-    s.text(P.x + P.w - 126, P.y + 7, this.tweens ? 'anim on' : 'anim off', 11, this.tweens ? THEME.dim : THEME.faint, { align: 'center' });
-    s.region('ui:tweens', P.x + P.w - 160, P.y + 4, 68, 18, this.tweens ? 'step and turn animations are on (view only); click to turn them off' : 'step and turn animations are off; click to turn them on');
+    drawTweenSwitch(s, this.tweens, P.x + P.w - 160, P.y + 4, THEME);
     const lines: string[] = [];
     for (const m of v.messages.slice(-24)) lines.push(...wrapText(m.text, P.w - 16, 11));
     const n = Math.floor((P.h - 30) / 13);
@@ -449,14 +460,7 @@ export class Mm2Remaster {
   // ---------------------------------------------------------------- input
 
   /** the region id at a point of the last composed screen (drop targets only when nothing else is there) */
-  pick(x: number, y: number): string | null { return this.topRegion(x, y)?.id ?? null; }
-  private topRegion(x: number, y: number): Region | null {
-    for (let i = this.scene.regions.length - 1; i >= 0; i--) {
-      const r = this.scene.regions[i];
-      if (!r.id.startsWith('drop:') && x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h) return r;
-    }
-    return null;
-  }
+  pick(x: number, y: number): string | null { return this.ptr.topRegion(x, y)?.id ?? null; }
 
   /** what a region does when clicked: action ids (checked against `acts`), a forward, the switch */
   regionOut(id: string | null, acts: MmAction[], e?: PointerIn): PointerOut {
@@ -476,32 +480,30 @@ export class Mm2Remaster {
     return [];
   }
 
+  /** a guarded key plan at the sheet (a trade by drag, a spell in one click): each key goes out only when the routine waits at the question it answers */
+  readonly plan = new SheetPlan();
+  /** the plan's next key once the engine took the last one (the surface calls this every frame; tests after each step); [] = nothing to send now */
+  resume(st: Mm2State): string[] { return this.plan.active ? this.plan.resume(st, this.actions(st)) : []; }
+
   /** a pointer event on the remaster screen (in its 960 x 600 space) */
   pointer(st: Mm2State, e: PointerIn): PointerOut {
     const acts = this.actions(st);
     if (this.scene.regions.some(r => r.id === 'ui:frame')) return this.regionOut('ui:frame', acts, e);
-    if (e.type === 'move') {
-      this.hover = { x: e.x, y: e.y };
-      if (this.drag) { this.drag.x = e.x; this.drag.y = e.y; if (Math.hypot(e.x - this.drag.x0, e.y - this.drag.y0) > 6) this.drag.active = true; }
-      return { send: [] };
-    }
-    if (e.button !== 'left') return { send: [] };
-    if (e.type === 'down') {
-      this.tween = null;   // a click during an animation ends it; the command goes out unchanged
-      this.down = this.topRegion(e.x, e.y);
-      this.drag = this.down?.drag ? { payload: this.down.drag, x0: e.x, y0: e.y, x: e.x, y: e.y, active: false } : null;
-      return { send: [] };
-    }
-    const d = this.drag, down = this.down;
-    this.drag = null; this.down = null;
-    if (d?.active) {
-      const seq = Mm2Remaster.dropSequence(d.payload, this.scene.at(e.x, e.y, 'drop:')?.id ?? null);
+    if (e.type === 'down' && e.button === 'left') this.tw.cancel();   // a click during an animation ends it; the command goes out unchanged
+    const r = this.ptr.feed(e);
+    if (r.kind === 'none') return { send: [] };
+    if (r.kind === 'drop') {
+      // a backpack item onto another member's card: the game's trade, played as a guarded plan (from the sheet's command wait only)
+      const mt = /^drop:member\.(\d)$/.exec(r.target ?? ''), [tag, mark] = r.payload.split(':');
+      if (mt && tag === 'pk') return { send: this.plan.start(st, tradePlan(mark, Number(mt[1])), acts) };
+      const seq = Mm2Remaster.dropSequence(r.payload, r.target);
       return { send: seq.every(i => actionById(acts, i)) ? seq : [] };
     }
-    const up = this.topRegion(e.x, e.y);
-    if (!down || !up || up.id !== down.id) return { send: [] };
+    const up = r.region;
+    const steps = parsePlan(up.id);
+    if (steps) return { send: this.plan.start(st, steps, acts) };
     if (up.id === 'ui:automap') { this.showMap = !this.showMap; return { send: [] }; }
-    if (up.id === 'ui:tweens') { this.tweens = !this.tweens; this.tween = null; return { send: [], tweens: this.tweens }; }
+    if (up.id === 'ui:tweens') return { send: [], tweens: this.tw.toggle() };
     return this.regionOut(up.id, acts, e);
   }
 }

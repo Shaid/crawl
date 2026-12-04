@@ -14,6 +14,8 @@
  * - command pane (8, 416): movement pad + the game's command list as buttons (explore), the battle's options, the sheet's commands, or the offered keys;
  * - message pane (656, 408): the texts the game printed, and the presentation switch.
  * While the game's timed delays play back (`Mm1Presenter.advance`) the picture is the frame of the delay at 2 x; a click ends that delay, as a key does.
+ * Polish round (r3): view-only step / turn tweens (shared `remaster/tween.ts`, the same `mmtween` / `?tweens=` switch as MM2), the battle's member sheet
+ * (`doview`) and the quick reference (explore, sheet and battle `Q`) as remaster screens, item names on the sheet's item questions.
  *
  * Text shown is the user's game's (read from the running image at run time) or the remake's own wording; no retail string is written here.
  */
@@ -21,6 +23,7 @@ import type { Mm1State, Mm1View, Mm1Member } from '../../mm1/remake/engine';
 import { Scene, THEME, SW, SH, fitText, wrapText } from '../remaster/scene';
 import type { IconId } from '../remaster/icons';
 import { keyName, cap, drawPanel, drawButton, drawGrid, drawTooltip, drawPills, PointerCore, regionActions, type PointerIn } from '../remaster/widgets';
+import { Tweens, drawTweenView, drawTweenSwitch } from '../remaster/tween';
 import { actionById, actionForKey } from '../dispatch';
 import type { MmAction } from '../model';
 import { condFlags } from './adapter';
@@ -29,7 +32,7 @@ import { INN_WAIT } from '../../mm1/remake/runtime';
 import { screenText, keyTokens, type KeyToken } from './screen-text';
 import {
   itemInfo, itemCategory, usableBy, CLASS_ICON, CLASS_NAME, RACE_NAME, SEX_NAME, ALIGN_NAME, STAT_NAMES, monsterNames, currentMember, battleOptions,
-  sheetWait, GREETING_WAIT, type SheetWait,
+  sheetWait, GREETING_WAIT, quickRefWait, battleViewWait, type SheetWait,
 } from './remaster-data';
 
 export const PANES = {
@@ -55,7 +58,8 @@ export function iconFor(id: string): IconId | undefined {
 const CMD_ICON: Record<string, IconId> = { O: 'exchange', P: 'shield', R: 'rest', S: 'search', B: 'bash', U: 'key', Q: 'list', C: 'star', V: 'sliders' };
 
 /** what a pointer event asks of the surface */
-export interface PointerOut { send: string[]; toggle?: boolean; /** a click while the game's delays play: it ends the delay it falls in (as a key) */ skip?: boolean }
+export interface PointerOut { send: string[]; toggle?: boolean; /** a click while the game's delays play: it ends the delay it falls in (as a key) */ skip?: boolean;
+  /** the tween setting changed (the surface keeps it in the title store as `mmtween`, shared with MM2) */ tweens?: boolean }
 
 /** the members' item lists as the sheet shows them: the filled slots in order, lettered 1-6 (equipped) and A-F (backpack) */
 export function itemRows(p: Mm1Member): { eq: { id: number; mark: string }[]; pk: { id: number; mark: string }[] } {
@@ -65,11 +69,24 @@ export function itemRows(p: Mm1Member): { eq: { id: number; mark: string }[]; pk
   };
 }
 const actionId = (mark: string) => `key.${mark}`;
+/** the sheet's questions that ask for an item, in the remake's words */
+const SHEET_ASK: Partial<Record<SheetWait, string>> = {
+  use: 'Use: which item?', equip: 'Equip: which item?', remove: 'Remove: which item?', discard: 'Discard: which item?', tradeItem: 'Trade: which item?',
+};
 
 export class Mm1Remaster {
   readonly pres: Mm1Presenter;
   readonly ptr = new PointerCore();
+  /** the view-only step / turn animations (shared with MM2: remaster/tween.ts; same off switch) */
+  readonly tw = new Tweens();
+  private now: number | undefined;
   constructor(pres: Mm1Presenter) { this.pres = pres; }
+
+  /** note the engine's pose before a frame is drawn (exploring, no delay playing); true = a tween starts now (the surface keeps its last frame as `prev`) */
+  observe(st: Mm1State, now: number): boolean {
+    const v = this.pres.view(st);
+    return this.tw.observe(v.mode === 'explore' && !this.pres.playing ? v.pose : null, now);
+  }
   get scene(): Scene { return this.ptr.scene; }
   get hover() { return this.ptr.hover; }
   set hover(h: { x: number; y: number } | null) { this.ptr.hover = h; }
@@ -85,9 +102,11 @@ export class Mm1Remaster {
   /** the actions legal now (the adapter's list, the one dispatch path) */
   actions(st: Mm1State): MmAction[] { return this.pres.actions(st); }
 
-  /** the screen now */
-  compose(st: Mm1State): Scene {
+  /** the screen now; `now` (ms, the clock `observe` was given) draws a running tween; without it no tween is drawn */
+  compose(st: Mm1State, now?: number): Scene {
     const v = this.pres.view(st), acts = this.pres.adapter.actions(v), s = new Scene();
+    this.tw.settle(now);
+    this.now = now;
     this.ptr.scene = s;
     s.rect(0, 0, SW, SH, THEME.bg);
     if (this.pres.playing) {
@@ -102,14 +121,16 @@ export class Mm1Remaster {
       drawTooltip(s, this.hover);
       return s;
     }
-    const sheet = sheetWait(st);
+    const sheet = sheetWait(st), bview = battleViewWait(st);
     const rows = this.text(st);
     if (v.mode === 'explore') this.explore(s, st, v, acts);
     else if (sheet) this.sheet(s, st, v, acts, sheet);
+    else if (bview) this.sheet(s, st, v, acts, 'command', false);
     else if (v.mode === 'greeting' && st.event?.waitAt === GREETING_WAIT) this.greeting(s, st, v, acts);
+    else if (quickRefWait(st)) this.quickRef(s, st, v, acts, rows);
     else if (v.mode === 'battle' && st.site && st.site !== 'view') this.battle(s, st, v, acts);
     else this.fallback(s, st, v, acts, rows);
-    this.partyPane(s, st, v, acts, sheet);
+    this.partyPane(s, st, v, acts, sheet ?? (bview ? 'command' : null));
     this.logPane(s, st);
     this.overlay(s, st, v);
     return s;
@@ -120,7 +141,7 @@ export class Mm1Remaster {
   private explore(s: Scene, st: Mm1State, v: Mm1View, acts: MmAction[]) {
     const P = PANES.pic, R = VIEWR;
     s.rect(P.x, P.y, P.w, P.h, '#000000');
-    s.image('original', VIEW.x, VIEW.y, VIEW.w, VIEW.h, R.x, R.y, R.w, R.h);
+    drawTweenView(s, this.tw.tween, this.now, VIEW, R);
     s.rect(R.x - 1, R.y - 1, R.w + 2, R.h + 2, undefined, THEME.border);
     const third = R.w / 3;
     (['turn.left', 'move.forward', 'turn.right'] as const).forEach((id, i) => {
@@ -193,7 +214,7 @@ export class Mm1Remaster {
     const who = actor !== null ? v.party[actor]?.name ?? '' : '';
     const ask: Record<string, string> = {
       command: `${who}: choose an option`, fightTarget: 'Fight: which monster?', shootTarget: 'Shoot: which monster?', exchange: 'Exchange: with which member?',
-      delay: 'Delay: how long (a digit)?', cast: 'Cast: level, then number (digits)', use: 'Use: which item?',
+      delay: 'Delay: how long (a digit)?', cast: 'Cast: level, then number (digits)', use: 'Use: which item? (its slot key)',
     };
     s.text(P.x + 12, P.y + 10, 'Battle', 16, THEME.accent, { bold: true });
     s.text(P.x + 90, P.y + 12, ask[site] ?? site, 13, THEME.text, { w: P.w - 102 });
@@ -256,7 +277,9 @@ export class Mm1Remaster {
 
   // ---------------------------------------------------------------- the character sheet
 
-  private sheet(s: Scene, st: Mm1State, v: Mm1View, acts: MmAction[], wait: SheetWait) {
+  /** the character sheet; `live` = the explore sheet routine waiting (its commands, drags, questions); false = the battle's member sheet `doview` (read only:
+   *  it takes a member digit or Esc) */
+  private sheet(s: Scene, st: Mm1State, v: Mm1View, acts: MmAction[], wait: SheetWait, live = true) {
     const P = PANES.pic, idx = currentMember(st), m = idx !== null ? v.party[idx] : null, A = (id: string) => actionById(acts, id);
     drawPanel(s, P);
     const r8 = (a: number) => st.mem.r8(a);
@@ -297,7 +320,7 @@ export class Mm1Remaster {
         const hot = dragging && ((c.tag === 'eq' && dragging.startsWith('pk:')) || (c.tag === 'pk' && dragging.startsWith('eq:')));
         s.rect(c.x - 4, top - 22, w + 8, 6 * rh + 28, hot ? THEME.panel2 : undefined, hot ? THEME.accent : THEME.border);
         s.text(c.x, top - 18, c.title, 12, THEME.dim, { bold: true });
-        s.region(c.drop, c.x - 4, top - 22, w + 8, 6 * rh + 28);
+        if (live) s.region(c.drop, c.x - 4, top - 22, w + 8, 6 * rh + 28);
         for (let i = 0; i < 6; i++) {
           const it = c.items[i], y0 = top + i * rh, mark = c.marks[i];
           const a = it && c.pick ? A(actionId(mark)) : null;
@@ -310,16 +333,18 @@ export class Mm1Remaster {
           s.text(c.x + 54, y0 + 9, name, 13, ok ? THEME.text : THEME.dim, { w: w - 58 });
           const tip = `${name}: ${cat.label}${ok ? '' : ` (a ${CLASS_NAME[m.cls] ?? 'member'} cannot use it)`}`;
           if (a) s.region(`action:${a.id}`, c.x, y0, w, rh - 4, `${tip}. Click: the key ${mark} (the game asks for an item)`);
-          else if (wait === 'command') s.region(`ui:item.${c.tag}.${mark}`, c.x, y0, w, rh - 4, `${tip}. Drag to ${c.tag === 'pk' ? 'Equipped to equip, or the bin to discard' : 'Backpack to remove'}`, `${c.tag}:${mark}`);
+          else if (wait === 'command' && live) s.region(`ui:item.${c.tag}.${mark}`, c.x, y0, w, rh - 4, `${tip}. Drag to ${c.tag === 'pk' ? 'Equipped to equip, or the bin to discard' : 'Backpack to remove'}`, `${c.tag}:${mark}`);
           else s.region(`ui:item.${c.tag}.${mark}`, c.x, y0, w, rh - 4, tip);
         }
       }
-      const bx = P.x + 444, by = P.y + 80 + 6 * 34 + 10;
-      const hotBin = dragging?.startsWith('pk:');
-      s.rect(bx - 4, by, 196, 28, hotBin ? '#3a2020' : THEME.panel2, hotBin ? THEME.bad : THEME.border);
-      s.icon('drop', bx + 4, by + 4, 20, THEME.dim);
-      s.text(bx + 30, by + 8, 'drag here to discard', 12, THEME.dim);
-      s.region('drop:discard', bx - 4, by, 196, 28);
+      if (live) {
+        const bx = P.x + 444, by = P.y + 80 + 6 * 34 + 10;
+        const hotBin = dragging?.startsWith('pk:');
+        s.rect(bx - 4, by, 196, 28, hotBin ? '#3a2020' : THEME.panel2, hotBin ? THEME.bad : THEME.border);
+        s.icon('drop', bx + 4, by + 4, 20, THEME.dim);
+        s.text(bx + 30, by + 8, 'drag here to discard', 12, THEME.dim);
+        s.region('drop:discard', bx - 4, by, 196, 28);
+      }
     }
     // the game's own bottom rows (its legend, or the question a command asks), read off its screen
     const rows = this.text(st).slice(SHEET_STRIP.from).map(r => r.trimEnd()).filter(r => r.trim()).slice(-4);
@@ -329,6 +354,27 @@ export class Mm1Remaster {
     const C = PANES.cmd;
     drawPanel(s, C);
     const inner = { x: C.x + 10, y: C.y + 10 };
+    if (!live) {
+      // the battle's member sheet: another member's digit (also the party cards) or Back
+      s.text(inner.x, inner.y + 2, 'Battle: a member\'s sheet (read only)', 14, THEME.accent, { bold: true });
+      for (let d = 1; d <= v.party.length; d++) drawButton(s, A(`key.${d}`), inner.x + (d - 1) * 104, inner.y + 30, 98, 40, 'person', v.party[d - 1]?.name ?? String(d), { hint: String(d) });
+      drawButton(s, A('key.Esc'), inner.x, inner.y + 84, 140, 36, 'x', 'Back');
+      return;
+    }
+    // at a question that asks for an item, the slot buttons carry the item's name (the remake's labels; the game's own question is in the strip above)
+    const ask = SHEET_ASK[wait];
+    if (ask && m) {
+      const { eq, pk } = itemRows(m), r8i = (a: number) => st.mem.r8(a), pick = { eq: wait === 'remove' || wait === 'use' || wait === 'tradeItem', pk: wait !== 'remove' };
+      s.text(inner.x, inner.y + 2, ask, 14, THEME.accent, { bold: true });
+      const list = [...(pick.eq ? eq : []), ...(pick.pk ? pk : [])].slice(0, 12);
+      list.forEach((it, i) => {
+        const info = itemInfo(r8i, it.id), cat = itemCategory(it.id);
+        drawButton(s, A(actionId(it.mark)), inner.x + (i % 4) * 155, inner.y + 26 + Math.floor(i / 4) * 32, 149, 28, cat.icon, info?.name ?? `#${it.id}`, { hint: it.mark });
+      });
+      if (!list.length) s.text(inner.x, inner.y + 34, 'no item to choose', 12, THEME.faint);
+      drawButton(s, A('key.Esc'), inner.x, inner.y + 26 + Math.max(1, Math.ceil(list.length / 4)) * 32 + 4, 140, 30, 'x', 'Back');
+      return;
+    }
     const cmds: [string, IconId, string][] = [['E', 'equip', 'Equip'], ['R', 'remove', 'Remove'], ['D', 'drop', 'Discard'], ['T', 'exchange', 'Trade'], ['U', 'flask', 'Use'],
       ['C', 'star', 'Cast'], ['S', 'share', 'Share'], ['G', 'gather', 'Gather'], ['Q', 'list', 'Quick ref'], ['Esc', 'x', 'Back']];
     cmds.forEach(([k, icon, label], i) => drawButton(s, A(`key.${k}`), inner.x + (i % 5) * 126, inner.y + Math.floor(i / 5) * 42, 120, 36, icon, label, { hint: k }));
@@ -341,13 +387,15 @@ export class Mm1Remaster {
 
   // ---------------------------------------------------------------- everything else: the game's frame
 
-  private fallback(s: Scene, st: Mm1State, v: Mm1View, acts: MmAction[], rows: string[]) {
+  private fallback(s: Scene, st: Mm1State, v: Mm1View, acts: MmAction[], rows: string[], picture = true) {
     const P = PANES.pic;
-    s.rect(P.x, P.y, P.w, P.h, '#000000');
-    s.image('original', 0, 0, 320, 200, P.x, P.y, 640, 400);
     // the keys the screen offers, clickable where the game drew them (2 x: a cell is 16 x 16)
     const toks = keyTokens(rows).map(t => ({ t, a: actionForKey(acts, t.code) })).filter((q): q is { t: KeyToken; a: MmAction } => !!q.a);
-    for (const { t, a } of toks) s.region(`action:${a.id}`, P.x + t.col * 16, P.y + t.row * 16, Math.min(t.len, 40 - t.col) * 16, 16, `${t.label || t.key} (${keyName(a.keys[0])})`);
+    if (picture) {
+      s.rect(P.x, P.y, P.w, P.h, '#000000');
+      s.image('original', 0, 0, 320, 200, P.x, P.y, 640, 400);
+      for (const { t, a } of toks) s.region(`action:${a.id}`, P.x + t.col * 16, P.y + t.row * 16, Math.min(t.len, 40 - t.col) * 16, 16, `${t.label || t.key} (${keyName(a.keys[0])})`);
+    }
     const C = PANES.cmd;
     drawPanel(s, C);
     const inner = { x: C.x + 10, y: C.y + 10, w: C.w - 20, h: C.h - 36 };
@@ -366,6 +414,29 @@ export class Mm1Remaster {
     s.text(inner.x, C.y + C.h - 18, v.mode === 'over' ? 'the game is over' : 'the game\'s own screen: click a key where it is drawn, a button, or type', 11, THEME.faint);
   }
 
+  // ---------------------------------------------------------------- the quick reference
+
+  /** the quick reference (explore Q, the sheet's Q, the battle's Q): the party table from the view; the keys it takes are the fallback's buttons */
+  private quickRef(s: Scene, st: Mm1State, v: Mm1View, acts: MmAction[], rows: string[]) {
+    const P = PANES.pic;
+    drawPanel(s, P);
+    s.text(P.x + 20, P.y + 16, 'Quick reference', 18, THEME.accent, { bold: true });
+    s.text(P.x + P.w - 20, P.y + 20, v.mode === 'battle' ? 'in battle' : '', 12, THEME.dim, { align: 'right' });
+    v.party.forEach((m, i) => {
+      const y = P.y + 56 + i * 52, conds = condFlags(m.cond);
+      s.rect(P.x + 16, y, P.w - 32, 46, THEME.panel2, THEME.border);
+      s.icon(CLASS_ICON[m.cls] ?? 'person', P.x + 24, y + 7, 30, !(m.cond & 0xc0) ? THEME.accent : THEME.faint);
+      s.text(P.x + 64, y + 6, `${i + 1} ${m.name}`, 13, THEME.text, { bold: true, w: 180 });
+      s.text(P.x + 64, y + 26, `L${m.level} ${CLASS_NAME[m.cls] ?? ''}`, 11, THEME.dim, { w: 180 });
+      s.bar(P.x + 250, y + 8, 150, 8, m.hp, m.maxHp, THEME.hp); s.text(P.x + 408, y + 4, `${m.hp}/${m.maxHp}`, 11, THEME.text);
+      s.bar(P.x + 250, y + 26, 150, 8, m.sp, m.maxSp, THEME.sp); s.text(P.x + 408, y + 22, `${m.sp}/${m.maxSp}`, 11, THEME.dim);
+      s.text(P.x + 480, y + 4, `AC ${m.ac}   Food ${m.food}`, 11, THEME.text);
+      s.text(P.x + 480, y + 22, conds.length ? conds.join(', ') : 'good', 11, conds.length ? THEME.bad : THEME.good, { w: P.w - 500 });
+      s.region('ui:member', P.x + 16, y, P.w - 32, 46, `${m.name}: HP ${m.hp}/${m.maxHp}, SP ${m.sp}/${m.maxSp}, AC ${m.ac}, food ${m.food}`);
+    });
+    this.fallback(s, st, v, acts, rows, false);
+  }
+
   // ---------------------------------------------------------------- party, log, overlay
 
   private partyPane(s: Scene, st: Mm1State, v: Mm1View, acts: MmAction[], sheet: SheetWait | null) {
@@ -375,7 +446,7 @@ export class Mm1Remaster {
     const actor = v.mode === 'battle' && st.site === 'command' ? cur : null;
     const shown = sheet ? cur : null;
     // where a click on a card is the member's digit: exploring (the game opens the sheet), the sheet (another member), the battle's exchange / trade prompts
-    const digits = !this.pres.playing && (v.mode === 'explore' || sheet === 'command' || sheet === 'trade' || (v.mode === 'battle' && st.site === 'exchange'));
+    const digits = !this.pres.playing && (v.mode === 'explore' || sheet === 'command' || sheet === 'trade' || (v.mode === 'battle' && (st.site === 'exchange' || st.site === 'command' || battleViewWait(st))));
     v.party.forEach((m, i) => {
       const x = P.x + 4, y = P.y + 4 + i * 64, w = P.w - 8, h = 60;
       const alive = !(m.cond & 0xc0);
@@ -396,7 +467,7 @@ export class Mm1Remaster {
       const tip = `${m.name}: level ${m.level} ${RACE_NAME[m.race] ?? ''} ${CLASS_NAME[m.cls] ?? ''}, HP ${m.hp}/${m.maxHp}, SP ${m.sp}/${m.maxSp}, AC ${m.ac}, ${conds.length ? conds.join(', ') : 'good'}`;
       const a = digits ? actionById(acts, `key.${i + 1}`) : null;
       if (a) {
-        const what = v.mode === 'explore' ? 'the character sheet' : sheet === 'command' ? 'this member\'s sheet' : 'this member';
+        const what = v.mode === 'explore' || (v.mode === 'battle' && st.site === 'command') ? 'the character sheet' : sheet === 'command' ? 'this member\'s sheet' : 'this member';
         s.region(`action:${a.id}`, x, y, w, h, `${tip}. Click: ${what} (${keyName(a.keys[0])})`);
       } else s.region('ui:member', x, y, w, h, tip);
     });
@@ -410,6 +481,7 @@ export class Mm1Remaster {
     s.icon('screen', P.x + P.w - 84, P.y + 6, 14, THEME.dim);
     s.text(P.x + P.w - 66, P.y + 7, 'original', 11, THEME.dim);
     s.region('ui:toggle', P.x + P.w - 88, P.y + 4, 82, 18, 'switch to the original screen (F9)');
+    drawTweenSwitch(s, this.tw.on, P.x + P.w - 160, P.y + 4, THEME);
     const lines: string[] = [];
     for (const t of st.lines.slice(-24)) for (const part of t.split('\n')) { const q = part.replace(/\s+/g, ' ').trim(); if (q) lines.push(...wrapText(q, P.w - 16, 11)); }
     const n = Math.floor((P.h - 30) / 13);
@@ -450,6 +522,7 @@ export class Mm1Remaster {
 
   /** a pointer event on the remaster screen (in its 960 x 600 space) */
   pointer(st: Mm1State, e: PointerIn): PointerOut {
+    if (e.type === 'down' && e.button === 'left') this.tw.cancel();   // a click during an animation ends it; the command goes out unchanged
     const r = this.ptr.feed(e);
     if (r.kind === 'none') return { send: [] };
     const acts = this.actions(st);
@@ -459,6 +532,7 @@ export class Mm1Remaster {
       const seq = Mm1Remaster.dropSequence(r.payload, r.target);
       return { send: seq.every(i => actionById(acts, i)) ? seq : [] };
     }
+    if (r.region.id === 'ui:tweens') return { send: [], tweens: this.tw.toggle() };
     if (this.pres.playing) return { send: [], skip: true };
     // a click acts on what is on screen now: the screen is composed again for the current state and must still have the pressed region there
     // (the MM1 adapter lists every game key at every wait, so a stale target row would otherwise send its letter to whatever waits next)

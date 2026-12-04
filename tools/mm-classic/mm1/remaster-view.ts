@@ -11,6 +11,7 @@ import type { Mm1State } from '../../mm1/remake/engine';
 import { W, H } from '../../mm1/remake/video';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { drawScene } from '../remaster/canvas';
+import { wantsTweens } from '../remaster/prefs';
 import { SW, SH } from '../remaster/scene';
 import { createMm1OriginalSurface } from './view';
 import { Mm1Remaster } from './remaster';
@@ -20,6 +21,10 @@ export function createMm1RemasterView(ctx: ViewContext): ViewSurface {
   const off = doc.createElement('canvas'); off.width = W; off.height = H;
   const { surface: orig, pres } = createMm1OriginalSurface({ ...ctx, canvas: off });
   const rem = new Mm1Remaster(pres);
+  rem.tw.on = wantsTweens(ctx);
+  // the last frame drawn and, while a tween runs, the frame before the pose changed (view only, as MM2's)
+  const mk = () => { const c = doc.createElement('canvas'); c.width = W; c.height = H; return c; };
+  const last = mk(), prev = mk(), lastG = last.getContext('2d')!, prevG = prev.getContext('2d')!;
   const g = ctx.canvas.getContext('2d')!;
   const styleWas = ctx.canvas.style.imageRendering;
   let remaster = true;
@@ -38,17 +43,22 @@ export function createMm1RemasterView(ctx: ViewContext): ViewSurface {
     render(view, frame) {
       orig.render(view, frame);
       size();
-      if (!remaster) { g.drawImage(off, 0, 0); return; }
-      drawScene(g, rem.compose(st()), src => (src === 'original' ? off : null));
+      if (!remaster) { g.drawImage(off, 0, 0); lastG.drawImage(off, 0, 0); return; }
+      const now = performance.now();
+      if (rem.observe(st(), now)) prevG.drawImage(last, 0, 0);
+      lastG.drawImage(off, 0, 0);
+      drawScene(g, rem.compose(st(), now), src => (src === 'original' ? off : src === 'prev' ? prev : null));
     },
     key(e) {
       if (e.code === 'F9') { if (e.type === 'down' && !e.repeat) toggle(); return true; }
+      if (e.type === 'down') rem.tw.cancel();   // a key during an animation ends it; the key itself goes on unchanged
       return orig.key?.(e) ?? false;
     },
     pointer(e) {
       if (!remaster) { orig.pointer?.(e); return; }
       const out = rem.pointer(st(), e);
       if (out.toggle) toggle();
+      if (out.tweens !== undefined) ctx.store?.set('mmtween', out.tweens ? 'on' : 'off');
       // a click during the game's delays ends the delay it falls in, as a key does (presenter.keyDuring, game-rules 12.2)
       if (out.skip) { pres.keyDuring(null); return; }
       // a sequence (a drag at the sheet) goes out in order; every id was checked against the list legal now, and the sheet routine reads each key

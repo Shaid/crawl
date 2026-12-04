@@ -210,3 +210,80 @@ export function battleCommands(rem: Mm2Remaster, s: Scene, v: Mm2View, acts: MmA
   const label = (a: MmAction) => (a.id.startsWith('menu.digit.') && mn && role[mn.ctx] ? `${role[mn.ctx]} ${a.id.slice(11)}` : a.id === 'battle.round' ? 'Round' : a.label ? a.label[0].toUpperCase() + a.label.slice(1) : a.id);
   rem.grid(s, list, { x: inner.x, y: inner.y, w: inner.w, h: inner.h - (hint ? 16 : 0) }, v.mode === 'prompt' && rem.pres.adapter.ui.bribe?.what ? 6 : 5, 32, 6, label);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------- the menu's own screens
+
+/**
+ * The battle menu's own screens (game-rules 23.4: the character sheet CODE+0x907A run on the round's keys, its spell book page and quick reference, the options
+ * screen CODE+0x13CCE) as remaster screens where the view can describe them: which member the sheet shows is the digit its row 1 starts with (the game's own
+ * drawing, read off the presenter's text screen at run time; matched, never stored), the stats and items are the view's, the options' values the live memory
+ * (A4-31152 sounds, -31151 step sound, -31150 encounter difficulty 0..3, -31149 delay 0..9; rules15, harness). The protection screen (P) stays the original frame:
+ * the view has nothing to describe it with. Every button is a listed action (the adapter's sheet / options keys); words are the remake's.
+ */
+export type BattleScreen = { kind: 'sheet' | 'book'; member: number } | { kind: 'quickref' } | { kind: 'options' } | null;
+export function battleScreen(v: Mm2View, rows: () => string[]): BattleScreen {
+  const ctx = v.mode === 'battle' && !v.gameOver ? v.battle?.menu?.ctx : undefined;
+  if (ctx === 'options') return { kind: 'options' };
+  if (ctx !== 'sheet' && ctx !== 'book') return null;
+  const r = rows(), d = /^\s*(\d)\)/.exec(r[1] ?? '');
+  if (d && Number(d[1]) >= 1 && Number(d[1]) <= v.party.length) return { kind: ctx, member: Number(d[1]) - 1 };
+  // the sheet's quick reference: a table of every member (no member digit on row 1)
+  if (ctx === 'sheet' && /^\s*1\)/.test(r[3] ?? '')) return { kind: 'quickref' };
+  return null;
+}
+
+/** the options screen: the four switches with their values now, each the game's digit */
+export function optionsPanel(rem: Mm2Remaster, s: Scene, st: Mm2State, acts: MmAction[]) {
+  const P = PANES.pic, A4 = (off: number) => st.mem.r8(0x167ffe + off);
+  rem.panel(s, P);
+  s.text(P.x + 20, P.y + 16, 'Options', 18, THEME.accent, { bold: true });
+  s.text(P.x + 20, P.y + 42, 'each click is the game\'s digit for that switch; the game shows the change at once', 12, THEME.dim, { w: P.w - 40 });
+  const rows: [string, string, string, string][] = [
+    ['options.sounds', 'sounds', 'Sounds', A4(-31152) ? 'on' : 'off'], ['options.step', 'step', 'Step sound', A4(-31151) ? 'on' : 'off'],
+    ['options.difficulty', 'sliders', 'Encounter difficulty', `${A4(-31150)} of 0-3`], ['options.delay', 'clock', 'Message delay', `${A4(-31149)} of 0-9`],
+  ];
+  rows.forEach(([id, , label, val], i) => {
+    const y = P.y + 76 + i * 62, a = actionById(acts, id);
+    rem.button(s, a, P.x + 20, y, 300, 50, 'sliders', label, { hint: a ? keyName(a.keys[0]) : '' });
+    s.rect(P.x + 336, y, 180, 50, THEME.panel2, THEME.border);
+    s.text(P.x + 426, y + 17, val, 15, THEME.text, { align: 'center', bold: true });
+  });
+}
+
+/** the quick reference: every member's HP and SP (the view's) */
+export function quickRefPanel(rem: Mm2Remaster, s: Scene, v: Mm2View) {
+  const P = PANES.pic;
+  rem.panel(s, P);
+  s.text(P.x + 20, P.y + 16, 'Quick reference', 18, THEME.accent, { bold: true });
+  v.party.forEach((m, i) => {
+    const y = P.y + 56 + i * 40;
+    s.rect(P.x + 16, y, P.w - 32, 34, THEME.panel2, THEME.border);
+    s.text(P.x + 26, y + 10, `${i + 1} ${m.name}`, 13, m.alive ? THEME.text : THEME.dim, { bold: true, w: 200 });
+    s.bar(P.x + 236, y + 8, 160, 8, m.hp, m.maxHp, THEME.hp); s.text(P.x + 404, y + 4, `${m.hp}/${m.maxHp}`, 11, THEME.text);
+    s.bar(P.x + 236, y + 20, 160, 8, m.sp, m.maxSp, THEME.sp); s.text(P.x + 404, y + 17, `${m.sp}/${m.maxSp}`, 11, THEME.dim);
+    s.text(P.x + P.w - 26, y + 10, m.conds.length ? m.conds.join(', ') : 'good', 11, m.conds.length ? THEME.bad : THEME.good, { align: 'right', w: 150 });
+    s.region('ui:member', P.x + 16, y, P.w - 32, 34, `${m.name}: HP ${m.hp}/${m.maxHp}, SP ${m.sp}/${m.maxSp}`);
+  });
+}
+
+/** the sheet's spell book page: the member's book per level (read only: the page takes only Esc) */
+export function bookPanel(rem: Mm2Remaster, s: Scene, st: Mm2State, v: Mm2View, member: number) {
+  const P = PANES.pic, book = spellBook(v, member), m = v.party[member];
+  rem.panel(s, P);
+  s.text(P.x + 20, P.y + 16, `Spell book of ${m?.name ?? ''}`, 18, THEME.accent, { bold: true, w: P.w - 40 });
+  if (!book.length) { s.text(P.x + 20, P.y + 56, 'no spell levels', 13, THEME.faint); return; }
+  const bw = 56, rh = Math.min(44, Math.floor((P.h - 90) / book.length));
+  book.forEach((row, k) => {
+    const y = P.y + 56 + k * rh;
+    s.text(P.x + 20, y + 10, `Level ${row.level}`, 13, THEME.text);
+    row.spells.forEach(sp => {
+      const x = P.x + 110 + (sp.n - 1) * (bw + 6), d = spellData(st.world.spellsRaw, sp.flat);
+      s.rect(x, y, bw, rh - 6, sp.known ? THEME.button : THEME.panel, sp.known ? THEME.border : '#2a2e38');
+      s.icon('star', x + 4, y + 4, 12, sp.known ? THEME.accent : '#2f3440');
+      s.text(x + bw / 2 + 5, y + 4, String(sp.n), 12, sp.known ? THEME.text : THEME.disabled, { align: 'center' });
+      if (rh >= 36) s.text(x + bw / 2, y + 20, { anywhere: 'any', 'in combat': 'fight', 'outside combat': 'out', never: '-' }[d.where] ?? '', 10, sp.known ? THEME.dim : THEME.disabled, { align: 'center' });
+      if (sp.known) s.region('ui:spell', x, y, bw, rh - 6, `level ${row.level} spell ${sp.n}: cast ${d.where}${d.gems ? `, ${d.gems} gems` : ''}`);
+    });
+  });
+  s.text(P.x + 20, P.y + P.h - 24, 'dim = not in the book. The page takes only Back (Esc)', 11, THEME.faint);
+}

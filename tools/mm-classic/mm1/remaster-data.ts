@@ -85,6 +85,13 @@ export function sheetWait(st: Mm1State): SheetWait | null {
   return null;
 }
 
+/** the quick reference's key waits (the party table: from explore `Q`, from the sheet's `Q`, from the battle's `Q` = `doqr`) and the battle's member sheet
+ *  (`doview`, a member digit at the option line); return addresses of their `wait_` calls, read off the engine's runs */
+export const QUICKREF_WAITS = [0x4d10, 0x6eb2, 0xc19e];
+export const BATTLE_VIEW_WAIT = 0xc1f1;
+export const quickRefWait = (st: Mm1State): boolean => !!st.event && QUICKREF_WAITS.includes(st.event.waitAt ?? -1);
+export const battleViewWait = (st: Mm1State): boolean => st.mode === 'battle' && st.event?.waitAt === BATTLE_VIEW_WAIT;
+
 /** the encounter menu's wait (`encounter` 0x2F87's option line: A attack, B bribe, R retreat, S surrender) */
 export const GREETING_WAIT = 0x32e9;
 

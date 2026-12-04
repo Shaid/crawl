@@ -51,10 +51,12 @@ export async function createMm2RemasterView(ctx: ViewContext, fetchData: FetchDa
       if (rem.observe(st, now)) prevG.drawImage(last, 0, 0);
       lastG.drawImage(off, 0, 0);
       drawScene(g, rem.compose(st, now), src => (src === 'original' ? off : src === 'prev' ? prev : null));
+      // a guarded plan at the sheet (a trade by drag, a spell in one click): its next key once the engine took the last one and the routine asks for it
+      for (const id of rem.resume(st)) send(id);
     },
     key(e) {
       if (e.code === 'F9') { if (e.type === 'down' && !e.repeat) toggle(); return true; }
-      if (e.type === 'down') rem.cancelTween();   // a key during an animation ends it; the key itself goes on unchanged
+      if (e.type === 'down') { rem.cancelTween(); rem.plan.clear(); }   // a key ends an animation and a click's key plan; the key itself goes on unchanged
       return orig.key?.(e) ?? false;
     },
     pointer(e) {

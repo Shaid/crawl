@@ -107,6 +107,15 @@ the spell digit, the picker's own keys; spells are labelled by level and number,
 button, title store `mmtween`, `?tweens=0`). Engine additions (view only): `Mm2Member.spellCap`, `view().spellTable`, `view().battle.keyLog`, `view().automap`.
 Tests: 15 in `remaster.test.ts` (clicks = keys byte for byte for a short battle and a cast; tweens on / off give the same commands and bytes).
 
+Polish round (r3, 2026-12-05): the explore sheet's follow-up questions are laid out from the sheet routine's key wait, read off the routine on the 68000
+interpreter (`tools/mm-classic/mm2/sheet-wait.ts`: the routine run again on a copy of its start memory with the keys so far, the return addresses above the key
+reader read off the stack; view only). Trade = drag a backpack item onto another member's card (T, 4, the member digit, the item letter as a guarded plan: each key
+only when the routine asks that question) or the what / whom / which buttons; use = the item rows; cast = the caster's book (one click = level and spell digits, a
+plan), Enter casts; share / gather / equip / remove / drop answered by buttons or rows (`remaster-sheet.ts`). The battle menu's sheet, its spell book page and
+quick reference and the options screen are remaster screens (protection stays the frame: the view has nothing to describe it). The pointer runs on the shared
+`PointerCore`, the tweens on the shared `remaster/tween.ts` (no output change: the round-2 scenes hash the same). No engine change. Spell names: none; the game
+itself labels spells by level and number (its guild screen prints the same notation), so the remake's labels stay. Tests: 21 in `remaster.test.ts`.
+
 ## Playing it
 
 `npm run dev`, then `/tools/walker/index.html?game=mm2&play=1` (dev server only: the retail files come through the `/data/` middleware). W/S move, Q/E turn, R rest, U unlock, B bash, T train, M meets monsters (debug); at an encounter A attack, H hide, R run, B bribe 100 gold; in battle Space plays a round, 1-6 select a member, C queues that member's first combat spell, F run, X wait, V shoot. The walker view draws the static map, so an opened door is not drawn open (the HUD says what is ahead). Headless frames were looked at in a real browser (the engine pose drives the 3D view and the minimap); they are not committed (retail art). A town service (two steps north of the start is the temple) or an event script waiting takes every letter, digit, Space and Esc as the game's own key read (the HUD lists the keys the service accepts); F1-F5 open the inn, training, temple, guild and blacksmith without their cells (debug). In the shell (`/tools/remake/index.html?launch=mm2`) the in-picture view hands those keys to the waiting service before the static key map. Screenshots of this round: `build/mm2-services/` (gitignored).

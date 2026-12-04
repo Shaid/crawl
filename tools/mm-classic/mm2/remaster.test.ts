@@ -20,6 +20,8 @@ import { actionById } from '../dispatch';
 import { Raster } from '../remaster/raster';
 import { Scene, SW, SH, fitText, wrapText } from '../remaster/scene';
 import { ICONS } from '../remaster/icons';
+import { parsePlan, tradePlan } from './remaster-sheet';
+import { sheetSite } from './sheet-wait';
 
 const have = haveRetail() && existsSync(resolve(RETAIL_DIR, 'fonts/mm2/8'));
 const fetchDisk: FetchData = async n => { const p = resolve(RETAIL_DIR, n); return existsSync(p) ? new Uint8Array(readFileSync(p)) : null; };
@@ -68,6 +70,11 @@ function checkRegions(rem: Mm2Remaster, st: Mm2State) {
       n++;
     } else if (r.id.startsWith('seq:')) {
       for (const id of r.id.slice(4).split('|')) expect(actionById(acts, id)).not.toBeNull();
+    } else if (r.id.startsWith('plan:')) {
+      // a guarded plan (the sheet): every step an action of the list, the first one at the wait the routine is at now
+      const steps = parsePlan(r.id)!;
+      for (const q of steps) expect(actionById(acts, q.id), q.id).not.toBeNull();
+      expect(sheetSite(st)).toBe(steps[0].site);
     } else {
       expect(r.id).toMatch(/^(ui|drop):/);
       if (r.id !== 'ui:toggle' && r.id !== 'ui:frame') expect(rem.regionOut(r.id, acts).send).toEqual([]);
@@ -481,5 +488,241 @@ describe.skipIf(!have)('MM2 remaster round 2: battle layout, automap, spell list
     a.rem.compose(a.st);
     expect(click(a.rem, a.st, 'ui:tweens')).toEqual({ send: [], tweens: false });
     expect(a.rem.tweens).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------- polish round (r3)
+
+/** send ids, then the plan's further keys as the surface does each frame (`resume` once the engine took the last key); records the key codes */
+function drive(rem: Mm2Remaster, st: Mm2State, first: string[], log: Mm2Cmd[], codes: string[]) {
+  const sent: string[] = [];
+  let ids = first;
+  for (let guard = 0; ids.length && guard < 8; guard++) {
+    expect(rem.resume(st)).toEqual([]);   // a frame before the engine took the key: nothing more
+    for (const a of ids) {
+      const act = actionById(rem.actions(st), a);
+      expect(act, `${a} listed when it is sent`).not.toBeNull();
+      codes.push(act!.keys[0]); sent.push(a);
+      const c = rem.pres.apply(st, a);
+      if (c) { log.push(c); Mm2Engine.step(st, [c]); }
+    }
+    ids = rem.resume(st);
+  }
+  return sent;
+}
+/** click a region and drive what it sends (a plan's keys included) */
+function clickPlan(rem: Mm2Remaster, st: Mm2State, id: string, log: Mm2Cmd[], codes: string[]) {
+  rem.compose(st);
+  const out = click(rem, st, id);
+  expect(out, `${id} on the screen`).not.toBeNull();
+  return drive(rem, st, out!.send, log, codes);
+}
+const dragTo = (rem: Mm2Remaster, st: Mm2State, payload: string, target: string) => {
+  rem.compose(st);
+  const src = rem.scene.regions.find(r => r.drag === payload)!, dst = rem.scene.regions.find(r => r.id === target)!;
+  expect(src, payload).toBeTruthy(); expect(dst, target).toBeTruthy();
+  rem.pointer(st, { type: 'down', x: src.x + 5, y: src.y + 5, button: 'left' });
+  rem.pointer(st, { type: 'move', x: dst.x + dst.w / 2, y: dst.y + dst.h / 2, button: 'left' });
+  return { out: rem.pointer(st, { type: 'up', x: dst.x + dst.w / 2, y: dst.y + dst.h / 2, button: 'left' }), dst };
+};
+
+describe('MM2 remaster r3: plans (no retail data)', () => {
+  it('plan ids round-trip; the trade plan is T, 4, the member digit, the item letter, each at its question', () => {
+    expect(parsePlan('plan:cmd.key.Digit1@castLevel|cmd.key.Digit2@castSpell')).toEqual([{ id: 'cmd.key.Digit1', site: 'castLevel' }, { id: 'cmd.key.Digit2', site: 'castSpell' }]);
+    expect(parsePlan('action:x')).toBeNull();
+    expect(parsePlan('plan:broken')).toBeNull();
+    expect(tradePlan('B', 3).map(q => `${q.id}@${q.site}`)).toEqual(['cmd.key.KeyT@command', 'cmd.key.Digit4@tradeWhat', 'cmd.key.Digit3@tradeWith', 'cmd.key.KeyB@tradeItem']);
+  });
+});
+
+describe.skipIf(!have)('MM2 remaster r3: the explore sheet\'s trade / use / cast (retail files)', () => {
+  it('the sheet\'s key waits are read off the routine: each question lays out its answers, every region is listed', async () => {
+    const { st, pres, rem } = await setup(1);
+    run(rem, st, ['view.1']);
+    expect(sheetSite(st)).toBe('command');
+    expect(checkRegions(rem, st)).toBeGreaterThan(20);
+    // the cards of the other members take a dragged backpack item (drop targets)
+    expect(rem.scene.regions.filter(r => /^drop:member\.\d$/.test(r.id)).length).toBe(Mm2Engine.view(st).party.length - 1);
+    run(rem, st, ['cmd.key.KeyT']);
+    expect(sheetSite(st)).toBe('tradeWhat');
+    expect(checkRegions(rem, st)).toBeGreaterThan(0);
+    expect(rem.scene.regions.some(r => r.id === 'action:cmd.key.Digit4' && r.y > 400), 'the item trade').toBe(true);
+    run(rem, st, ['cmd.key.Digit4']);
+    expect(sheetSite(st)).toBe('tradeWith');
+    checkRegions(rem, st);
+    // the party cards are the member digits
+    expect(rem.scene.regions.filter(r => /^action:cmd\.key\.Digit\d$/.test(r.id) && r.x >= 656).length).toBe(Mm2Engine.view(st).party.length);
+    shot('sheet-trade-with-r3', rem.compose(st), pres, await frame(pres, st));
+    run(rem, st, ['cmd.key.Digit2']);
+    expect(sheetSite(st)).toBe('tradeItem');
+    checkRegions(rem, st);
+    run(rem, st, ['cmd.key.Escape']);
+    for (const [k, site] of [['KeyU', 'use'], ['KeyE', 'equip'], ['KeyR', 'remove'], ['KeyD', 'drop'], ['KeyS', 'share'], ['KeyG', 'gather']] as const) {
+      while (sheetSite(st) !== 'command' && st.mode === 'command') run(rem, st, ['cmd.key.Escape']);
+      run(rem, st, [`cmd.key.${k}`]);
+      expect(sheetSite(st), k).toBe(site);
+      expect(checkRegions(rem, st)).toBeGreaterThan(0);
+      if (site === 'use') shot('sheet-use-r3', rem.compose(st), pres, await frame(pres, st));
+    }
+  });
+
+  it('a trade by drag (a backpack item onto a member card) = the game\'s keys T 4 digit letter: commands and save bytes; a plan stops when the routine asks something else', async () => {
+    const a = await setup(1), b = await setup(1);
+    const log: Mm2Cmd[] = [], codes: string[] = [];
+    clickRun(a.rem, a.st, 'action:view.1', log, codes);
+    // an item into the backpack first: equipped slot 1 -> the backpack (R 1)
+    drive(a.rem, a.st, dragTo(a.rem, a.st, 'eq:1', 'drop:pack').out.send, log, codes);
+    const item = Mm2Engine.view(a.st).command!.party![0].packItems[0];
+    expect(item).toBeTruthy();
+    // drag it onto member 2's card: the first key goes now, the rest only as the routine asks each question
+    a.rem.compose(a.st);
+    const src = a.rem.scene.regions.find(r => r.drag === 'pk:A')!, dst = a.rem.scene.regions.find(r => r.id === 'drop:member.2')!;
+    a.rem.pointer(a.st, { type: 'down', x: src.x + 5, y: src.y + 5, button: 'left' });
+    a.rem.pointer(a.st, { type: 'move', x: dst.x + 30, y: dst.y + 20, button: 'left' });
+    shot('sheet-trade-drag-r3', a.rem.compose(a.st), a.pres, await frame(a.pres, a.st));
+    const out = a.rem.pointer(a.st, { type: 'up', x: dst.x + 30, y: dst.y + 20, button: 'left' });
+    expect(out.send).toEqual(['cmd.key.KeyT']);
+    expect(drive(a.rem, a.st, out.send, log, codes)).toEqual(['cmd.key.KeyT', 'cmd.key.Digit4', 'cmd.key.Digit2', 'cmd.key.KeyA']);
+    expect(a.rem.plan.active).toBe(false);
+    const p2 = Mm2Engine.view(a.st).command?.party ?? Mm2Engine.view(a.st).party;
+    expect(p2[1].packItems.map(i => i.id)).toContain(item.id);
+    expect(p2[0].packItems.map(i => i.id)).not.toContain(item.id);
+    clickRun(a.rem, a.st, 'action:cmd.key.Escape', log, codes);
+    expect(a.st.mode).toBe('explore');
+    const logB = keysRun(b.pres, b.st, codes);
+    expect(codes).toEqual(['Digit1', 'KeyR', 'Digit1', 'KeyT', 'Digit4', 'Digit2', 'KeyA', 'Escape']);
+    expect(log).toEqual(logB);
+    expect(Buffer.from(Mm2Engine.save(a.st)).equals(Buffer.from(Mm2Engine.save(b.st)))).toBe(true);
+
+    // null controls: a plan whose next question does not come (a key typed in between) sends nothing more; a drop on a card away from the command wait sends nothing
+    const c = await setup(1);
+    run(c.rem, c.st, ['view.1', 'cmd.key.KeyR', 'cmd.key.Digit1']);
+    c.rem.compose(c.st);
+    const s2 = c.rem.scene.regions.find(r => r.drag === 'pk:A')!, d2 = c.rem.scene.regions.find(r => r.id === 'drop:member.3')!;
+    c.rem.pointer(c.st, { type: 'down', x: s2.x + 5, y: s2.y + 5, button: 'left' });
+    c.rem.pointer(c.st, { type: 'move', x: d2.x + 30, y: d2.y + 20, button: 'left' });
+    expect(c.rem.pointer(c.st, { type: 'up', x: d2.x + 30, y: d2.y + 20, button: 'left' }).send).toEqual(['cmd.key.KeyT']);
+    run(c.rem, c.st, ['cmd.key.KeyT', 'cmd.key.Escape']);   // the T, then a key of the player's own: the routine is back at the command wait
+    const before = Buffer.from(Mm2Engine.save(c.st));
+    expect(c.rem.resume(c.st)).toEqual([]);
+    expect(c.rem.plan.active).toBe(false);
+    expect(Buffer.from(Mm2Engine.save(c.st)).equals(before)).toBe(true);
+    run(c.rem, c.st, ['cmd.key.KeyU']);
+    expect(sheetSite(c.st)).toBe('use');
+    expect(c.rem.plan.start(c.st, tradePlan('A', 3), c.rem.actions(c.st))).toEqual([]);   // not at the command wait: nothing
+    expect(c.rem.compose(c.st).regions.some(r => r.id.startsWith('drop:member.'))).toBe(false);
+  });
+
+  it('use by clicks (the Use button, then an item row) = by keys', async () => {
+    const a = await setup(1), b = await setup(1);
+    const log: Mm2Cmd[] = [], codes: string[] = [];
+    clickRun(a.rem, a.st, 'action:view.1', log, codes);
+    clickRun(a.rem, a.st, 'action:cmd.key.KeyU', log, codes);
+    expect(sheetSite(a.st)).toBe('use');
+    // the equipped row 1 (the item's key 1)
+    a.rem.compose(a.st);
+    const row = a.rem.scene.regions.find(r => r.id === 'action:cmd.key.Digit1' && r.x < 640)!;
+    expect(row).toBeTruthy();
+    a.rem.pointer(a.st, { type: 'down', x: row.x + 5, y: row.y + 5, button: 'left' });
+    const out = a.rem.pointer(a.st, { type: 'up', x: row.x + 5, y: row.y + 5, button: 'left' });
+    expect(out.send).toEqual(['cmd.key.Digit1']);
+    run(a.rem, a.st, out.send, log); codes.push('Digit1');
+    for (let i = 0; i < 4 && a.st.mode === 'command'; i++) clickRun(a.rem, a.st, 'action:cmd.key.Escape', log, codes);
+    const logB = keysRun(b.pres, b.st, codes);
+    expect(log).toEqual(logB);
+    expect(Buffer.from(Mm2Engine.save(a.st)).equals(Buffer.from(Mm2Engine.save(b.st)))).toBe(true);
+  });
+
+  it('cast at the sheet: the book is the picker\'s list, one click plays the level and the spell digits as each is asked, Enter casts; clicks = keys', async () => {
+    const a = await setup(1), b = await setup(1);
+    const v0 = Mm2Engine.view(a.st), caster = v0.party.findIndex(m => m.clsId === 4 && m.spells.length);
+    expect(caster).toBeGreaterThanOrEqual(0);
+    const log: Mm2Cmd[] = [], codes: string[] = [];
+    clickRun(a.rem, a.st, `action:view.${caster + 1}`, log, codes);
+    clickRun(a.rem, a.st, 'action:cmd.key.KeyC', log, codes);
+    expect(sheetSite(a.st)).toBe('castLevel');
+    expect(checkRegions(a.rem, a.st)).toBeGreaterThan(0);
+    const plans = a.rem.scene.regions.filter(r => r.id.startsWith('plan:'));
+    expect(plans.length).toBe(v0.party[caster].spells.length);
+    shot('sheet-cast-r3', a.rem.compose(a.st), a.pres, await frame(a.pres, a.st));
+    // a spell that may be cast anywhere or outside combat (the user's spells.dat), so the routine goes on to its confirm
+    const { spellBook, spellData } = await import('./remaster-battle');
+    const sp = spellBook(v0, caster).flatMap(r => r.spells.map(q => ({ ...q, level: r.level }))).find(q => q.known && ['anywhere', 'outside combat'].includes(spellData(a.st.world.spellsRaw, q.flat).where))!;
+    expect(sp).toBeTruthy();
+    clickPlan(a.rem, a.st, `plan:cmd.key.Digit${sp.level}@castLevel|cmd.key.Digit${sp.n}@castSpell`, log, codes);
+    expect(codes.slice(-2)).toEqual([`Digit${sp.level}`, `Digit${sp.n}`]);
+    expect(sheetSite(a.st)).not.toBe('castLevel');
+    expect(sheetSite(a.st)).not.toBe('castSpell');
+    if (sheetSite(a.st) === 'castConfirm') {
+      expect(checkRegions(a.rem, a.st)).toBeGreaterThan(0);
+      clickRun(a.rem, a.st, 'action:cmd.key.Enter', log, codes);
+    }
+    for (let i = 0; i < 4 && a.st.mode === 'command'; i++) clickRun(a.rem, a.st, 'action:cmd.key.Escape', log, codes);
+    const logB = keysRun(b.pres, b.st, codes);
+    expect(codes).toContain('KeyC');
+    expect(log).toEqual(logB);
+    expect(Buffer.from(Mm2Engine.save(a.st)).equals(Buffer.from(Mm2Engine.save(b.st)))).toBe(true);
+  });
+});
+
+describe.skipIf(!have)('MM2 remaster r3: the battle menu\'s own screens (retail files)', () => {
+  it('sheet, book page, quick reference and options are remaster screens with listed actions; protection stays the frame; clicks = keys', async () => {
+    const a = await setup(5), b = await setup(5);
+    for (const x of [a, b]) Mm2Engine.step(x.st, [{ kind: 'encounter' }]);
+    const log: Mm2Cmd[] = [], codes: string[] = [];
+    if (a.st.mode === 'prompt') clickRun(a.rem, a.st, 'action:prompt.attack', log, codes);
+    expect(ctx(a.st)).toBe('menu');
+    const me = Mm2Engine.view(a.st).battle!.menu!.member;
+    await frame(a.pres, a.st);
+    clickRun(a.rem, a.st, 'action:order.view', log, codes);
+    expect(ctx(a.st)).toBe('sheet');
+    await frame(a.pres, a.st);
+    expect(checkRegions(a.rem, a.st)).toBeGreaterThan(5);
+    expect(bigFrame(a.rem.scene)).toBe(false);
+    // the sheet of the member the menu asks; the cards are the sheet's member digits
+    expect(a.rem.scene.ops.some(o => o.op === 'text' && o.text.startsWith(`${me + 1}) `))).toBe(true);
+    expect(a.rem.scene.regions.filter(r => /^action:sheet\.member\.\d$/.test(r.id)).length).toBeGreaterThanOrEqual(Mm2Engine.view(a.st).party.length);
+    expect(a.rem.scene.regions.some(r => r.id.startsWith('drop:'))).toBe(false);
+    shot('battle-sheet-r3', a.rem.compose(a.st), a.pres, await frame(a.pres, a.st));
+    const other = me === 0 ? 2 : 1;
+    clickRun(a.rem, a.st, `action:sheet.member.${other}`, log, codes);
+    await frame(a.pres, a.st);
+    a.rem.compose(a.st);
+    expect(a.rem.scene.ops.some(o => o.op === 'text' && o.text.startsWith(`${other}) `))).toBe(true);
+    clickRun(a.rem, a.st, 'action:sheet.book', log, codes);
+    expect(ctx(a.st)).toBe('book');
+    await frame(a.pres, a.st);
+    expect(checkRegions(a.rem, a.st)).toBeGreaterThan(0);
+    expect(bigFrame(a.rem.scene)).toBe(false);
+    shot('battle-book-r3', a.rem.compose(a.st), a.pres, await frame(a.pres, a.st));
+    clickRun(a.rem, a.st, 'action:menu.esc', log, codes);
+    clickRun(a.rem, a.st, 'action:sheet.quickref', log, codes);
+    await frame(a.pres, a.st);
+    checkRegions(a.rem, a.st);
+    if (!bigFrame(a.rem.scene)) shot('battle-quickref-r3', a.rem.compose(a.st), a.pres, await frame(a.pres, a.st));
+    for (let i = 0; i < 3 && ctx(a.st) !== 'menu'; i++) clickRun(a.rem, a.st, 'action:menu.esc', log, codes);
+    expect(ctx(a.st)).toBe('menu');
+    clickRun(a.rem, a.st, 'action:order.options', log, codes);
+    expect(ctx(a.st)).toBe('options');
+    await frame(a.pres, a.st);
+    expect(checkRegions(a.rem, a.st)).toBeGreaterThanOrEqual(5);
+    expect(bigFrame(a.rem.scene)).toBe(false);
+    const was = a.st.mem.r8(g(-31150));
+    clickRun(a.rem, a.st, 'action:options.difficulty', log, codes);
+    expect(a.st.mem.r8(g(-31150))).toBe((was + 1) % 4);
+    a.rem.compose(a.st);
+    expect(a.rem.scene.ops.some(o => o.op === 'text' && o.text === `${(was + 1) % 4} of 0-3`)).toBe(true);
+    shot('battle-options-r3', a.rem.compose(a.st), a.pres, await frame(a.pres, a.st));
+    clickRun(a.rem, a.st, 'action:menu.esc', log, codes);
+    // protection: the original frame (the view has nothing to describe it)
+    clickRun(a.rem, a.st, 'action:order.protection', log, codes);
+    expect(ctx(a.st)).toBe('protection');
+    await frame(a.pres, a.st);
+    checkRegions(a.rem, a.st);
+    expect(bigFrame(a.rem.scene)).toBe(true);
+    clickRun(a.rem, a.st, 'action:menu.esc', log, codes);
+    const logB = keysRun(b.pres, b.st, codes);
+    expect(log).toEqual(logB);
+    expect(Buffer.from(Mm2Engine.save(a.st)).equals(Buffer.from(Mm2Engine.save(b.st)))).toBe(true);
   });
 });

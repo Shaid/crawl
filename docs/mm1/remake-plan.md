@@ -197,6 +197,12 @@ character, the battle's option letters, the sheet's key waits, the screen's text
 Tests: `tools/mm-classic/mm1/remaster.test.ts` (11): the region -> listed action contract, null controls, clicks = keys for explore moves, a battle
 round and a sheet open / equip / remove / close (commands and save bytes). Renders and browser shots in `build/mm1-remaster/` (gitignored).
 
+Polish round (r3, 2026-12-05): view-only step / turn tweens on the shared `tools/mm-classic/remaster/tween.ts` (moved out of MM2's composer; the same off
+switch: the `anim` button, the title store's `mmtween`, `?tweens=0`), with the parity test (on / off: the same regions, commands and save bytes); the battle's
+member sheet (`doview`, wait 0xC1F1: a member digit at the option line, the party cards are the digits) and the quick reference (explore 0x4D10, sheet 0x6EB2,
+battle 0xC19E) as remaster screens; the sheet's item questions (use, equip, remove, discard, trade) carry the items' names on their slot buttons. Spell names
+are not shown: MM.EXE has no spell-name table (data-structure "Spells"), the cast prompt stays digits. Tests: 15.
+
 ## Open items (`docs/mm1/TODO.md`)
 
 `mm1-remake-slide-hold`, `mm1-rules-world`, `mm1-live-capture`, `mm1-remaster-mm2-art`, `mm1-remaster-polish`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,

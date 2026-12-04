@@ -20,6 +20,7 @@ import { actionById } from '../dispatch';
 import { Raster } from '../remaster/raster';
 import { SW, SH, type Scene } from '../remaster/scene';
 import { PointerCore, regionActions } from '../remaster/widgets';
+import { Tweens, TWEEN_MS } from '../remaster/tween';
 
 vi.setConfig({ testTimeout: 180000 });
 const have = haveRetail();
@@ -327,5 +328,139 @@ describe.skipIf(!have)('MM1 remaster (retail data)', () => {
     expect(canvas.width).toBe(320);
     surf.dispose();
     expect(store.get('mmui')).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------- polish round (r3)
+
+describe('MM1 remaster r3: the shared tween state (no retail data)', () => {
+  it('Tweens: a one-square step or quarter turn starts an animation, other changes cancel it, off = none; settle ends it after TWEEN_MS', () => {
+    const t = new Tweens();
+    const p = (x: number, y: number, facing: number, screen = 0) => ({ screen, x, y, facing });
+    expect(t.observe(p(8, 3, 0), 0)).toBe(false);                 // first pose: nothing to animate from
+    expect(t.observe(p(8, 4, 0), 10)).toBe(true);                 // north is y + 1 in MM1 too
+    expect(t.tween?.kind).toBe('forward');
+    expect(t.observe(p(8, 4, 1), 20)).toBe(true);
+    expect(t.tween?.kind).toBe('turnRight');
+    expect(t.observe(p(3, 3, 1), 30)).toBe(false);                // a jump: no tween, the running one cancelled
+    expect(t.tween).toBeNull();
+    expect(t.observe(null, 40)).toBe(false);                      // not exploring
+    t.observe(p(3, 3, 1), 50); t.observe(p(4, 3, 1), 60);
+    t.settle(60 + TWEEN_MS / 2); expect(t.tween).not.toBeNull();
+    t.settle(60 + TWEEN_MS); expect(t.tween).toBeNull();
+    expect(t.toggle()).toBe(false);
+    expect(t.observe(p(5, 3, 1), 70)).toBe(false);                 // off: no animation
+  });
+});
+
+describe.skipIf(!have)('MM1 remaster r3: tweens (retail data)', () => {
+  it('tweens never change the action stream or the state bytes: the same clicks with animations on and off, clicks arriving mid-animation', () => {
+    const a = setup(11), b = setup(11);
+    a.rem.tw.on = true; b.rem.tw.on = false;
+    const script = ['action:move.forward', 'action:turn.right', 'action:move.forward', 'action:turn.left', 'action:move.back', 'action:turn.left', 'action:move.forward'];
+    const logs: Mm1Cmd[][] = [[], []];
+    let t = 1000, tweened = 0;
+    for (const id of script) {
+      const scenes = [a, b].map((x, k) => {
+        x.rem.observe(x.st, t);
+        const s = x.rem.compose(x.st, t + TWEEN_MS / 2);
+        if (k === 0 && s.ops.some(o => o.op === 'image' && o.src === 'prev')) tweened++;
+        return s;
+      });
+      // the same regions with and without the animation
+      expect(scenes[0].regions.map(r => `${r.id}@${r.x},${r.y},${r.w},${r.h}`)).toEqual(scenes[1].regions.map(r => `${r.id}@${r.x},${r.y},${r.w},${r.h}`));
+      [a, b].forEach((x, k) => {
+        const r = x.rem.scene.regions.find(q => q.id === id);
+        if (!r) return;
+        x.rem.pointer(x.st, { type: 'down', x: r.x + r.w / 2, y: r.y + r.h / 2, button: 'left' });
+        const out = x.rem.pointer(x.st, { type: 'up', x: r.x + r.w / 2, y: r.y + r.h / 2, button: 'left' });
+        run(x.rem, x.st, out.send, logs[k]);
+      });
+      // an event a move ran into (a sign, a message) is answered the same way on both
+      for (const x of [a, b]) if (x.st.mode === 'event' && sheetWait(x.st) === null) key(x.st, 0x1b);
+      t += 50;   // the next click arrives during the animation
+    }
+    expect(tweened).toBeGreaterThan(0);
+    expect(logs[0].length).toBeGreaterThan(3);
+    expect(logs[0]).toEqual(logs[1]);
+    expect(Buffer.from(Mm1Engine.save(a.st)).equals(Buffer.from(Mm1Engine.save(b.st)))).toBe(true);
+    // the setting is a ui: region that sends nothing (and the same id as MM2's)
+    const s = a.rem.compose(a.st);
+    const sw = s.regions.find(r => r.id === 'ui:tweens')!;
+    a.rem.pointer(a.st, { type: 'down', x: sw.x + 3, y: sw.y + 3, button: 'left' });
+    expect(a.rem.pointer(a.st, { type: 'up', x: sw.x + 3, y: sw.y + 3, button: 'left' })).toEqual({ send: [], tweens: false });
+    expect(a.rem.tw.on).toBe(false);
+    // a mid-step frame for the record
+    a.rem.tw.on = true;
+    a.rem.observe(a.st, 0); run(a.rem, a.st, ['turn.right']); a.rem.observe(a.st, 10);
+    shot('explore-tween-r3', a.rem.compose(a.st, 10 + TWEEN_MS / 2), a.st, a.pres);
+  });
+});
+
+describe.skipIf(!have)('MM1 remaster r3: the battle\'s member sheet, the quick reference, the use prompt (retail data)', () => {
+  const bigFrame = (s: Scene) => s.ops.some(o => o.op === 'image' && o.src === 'original' && o.dw === 640 && o.dh === 400);
+  it('the battle\'s member sheet and quick reference are remaster screens; cards and buttons are the keys they take; clicks = keys', () => {
+    const a = setup(7), b = setup(7);
+    step(a.st, { kind: 'encounter' }); step(b.st, { kind: 'encounter' });
+    expect(a.st.site).toBe('command');
+    const la: Mm1Cmd[] = [], lb: Mm1Cmd[] = [];
+    // a member digit at the option line: that member's sheet (doview), read only
+    clickRun(a.rem, a.st, 'action:key.2', la);
+    expect(a.st.site).toBe('view');
+    expect(checkRegions(a.rem, a.st)).toBeGreaterThan(5);
+    let s = a.rem.compose(a.st);
+    expect(bigFrame(s)).toBe(false);
+    expect(s.ops.some(o => o.op === 'text' && o.text.startsWith('2) '))).toBe(true);
+    expect(s.regions.some(r => r.id.startsWith('drop:') || r.drag)).toBe(false);
+    shot('battle-view-r3', s, a.st, a.pres);
+    // another member by its card
+    const card = s.regions.find(r => r.id === 'action:key.4' && r.x >= PANES.party.x)!;
+    expect(card).toBeTruthy();
+    clickRun(a.rem, a.st, 'action:key.4', la);
+    s = a.rem.compose(a.st);
+    expect(s.ops.some(o => o.op === 'text' && o.text.startsWith('4) '))).toBe(true);
+    clickRun(a.rem, a.st, 'action:key.Esc', la);
+    expect(a.st.site).toBe('command');
+    // the quick reference
+    clickRun(a.rem, a.st, 'action:key.Q', la);
+    expect(a.st.site).toBe('view');
+    expect(checkRegions(a.rem, a.st)).toBeGreaterThan(0);
+    s = a.rem.compose(a.st);
+    expect(bigFrame(s)).toBe(false);
+    expect(regionIds(s, 'ui:member').length).toBeGreaterThanOrEqual(Mm1Engine.view(a.st).party.length);
+    shot('battle-quickref-r3', s, a.st, a.pres);
+    clickRun(a.rem, a.st, 'action:key.Esc', la);
+    keyRun(b.pres, b.st, ['Digit2', 'Digit4', 'Escape', 'KeyQ', 'Escape'], lb);
+    expect(la).toEqual(lb);
+    expect(Buffer.from(Mm1Engine.save(a.st)).equals(Buffer.from(Mm1Engine.save(b.st)))).toBe(true);
+    // explore Q: the same panel
+    const q = setup(7);
+    keyRun(q.pres, q.st, ['KeyQ']);
+    expect(checkRegions(q.rem, q.st)).toBeGreaterThan(0);
+    expect(bigFrame(q.rem.compose(q.st))).toBe(false);
+  });
+
+  it('the sheet\'s use prompt: the slot buttons carry the items\' names; a click is the slot\'s key; = by keys', () => {
+    const a = setup(7), b = setup(7);
+    const la: Mm1Cmd[] = [], lb: Mm1Cmd[] = [];
+    clickRun(a.rem, a.st, 'action:key.3', la);
+    clickRun(a.rem, a.st, 'action:key.U', la);
+    expect(sheetWait(a.st)).toBe('use');
+    expect(checkRegions(a.rem, a.st)).toBeGreaterThan(0);
+    const s = a.rem.compose(a.st), p = Mm1Engine.view(a.st).party[2];
+    // one named button per filled slot in the command pane (equipped and backpack)
+    const n = p.equipped.filter(Boolean).length + p.pack.filter(Boolean).length;
+    expect(s.regions.filter(r => /^action:key\.[1-6A-F]$/.test(r.id) && r.y >= PANES.cmd.y).length).toBe(Math.min(12, n));
+    shot('sheet-use-r3', s, a.st, a.pres);
+    const btn = s.regions.find(r => r.id === 'action:key.1' && r.y >= PANES.cmd.y)!;
+    a.rem.pointer(a.st, { type: 'down', x: btn.x + 4, y: btn.y + 4, button: 'left' });
+    const out = a.rem.pointer(a.st, { type: 'up', x: btn.x + 4, y: btn.y + 4, button: 'left' });
+    expect(out.send).toEqual(['key.1']);
+    run(a.rem, a.st, out.send, la);
+    for (let i = 0; i < 3 && a.st.mode !== 'explore'; i++) { if (actionById(a.rem.actions(a.st), 'key.Esc')) run(a.rem, a.st, ['key.Esc'], la); }
+    keyRun(b.pres, b.st, ['Digit3', 'KeyU', 'Digit1'], lb);
+    for (let i = 0; i < 3 && b.st.mode !== 'explore'; i++) { if (b.pres.keyAction(b.st, 'Escape')) keyRun(b.pres, b.st, ['Escape'], lb); }
+    expect(la).toEqual(lb);
+    expect(Buffer.from(Mm1Engine.save(a.st)).equals(Buffer.from(Mm1Engine.save(b.st)))).toBe(true);
   });
 });
