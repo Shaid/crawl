@@ -163,7 +163,7 @@ export function rosterList(F: Fe, page: number, town: number) {
 }
 
 /** CODE+0x36AE: the condition word for condition byte `c` (the table A4-0x78A0) */
-function condition(F: Fe, c: number) {
+export function condition(F: Fe, c: number) {
   let i = 0;
   if (c === 0) i = 0;
   else if (c > 0x7f) i = c === 0x81 ? 8 : c === 0x82 ? 9 : 10;

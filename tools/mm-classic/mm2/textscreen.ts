@@ -52,6 +52,8 @@ export class TextScreen {
     const fg = this.apen[this.page];
     const r = (w.y0 + w.cy) & 0xff, c0 = (w.x0 + w.cx) & 0xff, cells = this.pages[this.page];
     codes.forEach((ch, i) => { if (r < ROWS && c0 + i < COLS) cells[r][c0 + i] = { ch, fg, bg: this.rpB, mode }; });
+    // CODE+0x2232C: a pen other than the fill field is handed back to the fill field after the Text() call
+    if (w.pen !== this.fillField) this.apen[this.page] = this.fillField;
   }
   /** graphics driver command 2 (CODE+0x22CF0): both rastports' APen */
   private setPen(p: number) { this.apen[0] = this.apen[1] = p & 0xff; }

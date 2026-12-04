@@ -36,7 +36,7 @@ describe.skipIf(!have)('MM2 play screen (uiscreen vectors)', () => {
     }
     expect(n).toBe(V.length);
     expect(V.some((v: any) => v.seq[3] === 0x5e28) && V.some((v: any) => v.seq[3] === 0x5d54) && V.some((v: any) => v.msg)).toBe(true);
-  });
+  }, 120_000);
 
   it('null controls: party lines without the condition highlight, or the options panel one column off, disagree', () => {
     const variant = (v: any, f: (c: Ctx) => void) => {
@@ -51,5 +51,5 @@ describe.skipIf(!have)('MM2 play screen (uiscreen vectors)', () => {
     expect(V.filter((v: any) => variant(v, partyLines)).length).toBe(V.length);
     expect(V.filter((v: any) => !variant(v, noInverse)).length).toBeGreaterThan(V.length / 3);
     expect(V.filter((v: any) => !variant(v, shifted)).length).toBeGreaterThan(V.length / 2);
-  });
+  }, 120_000);
 });

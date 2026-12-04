@@ -28,6 +28,7 @@ import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, ServiceBattle
 import { runService2, serviceAfterBattle, SERVICE2_OF_SELECTOR, type Service2Name, type SvcIo2 } from '../rules12';
 import { runService, spellLevelOf, SERVICE_ENTRY, type ServiceName, type SvcIo } from '../rules8';
 import { unpackGlobe, GLOBE_LEN, noText, type MenuItem, type FeText } from '../rules9';
+import { characterSheet, optionsScreen } from '../rules15';
 import { commandMenu, nullBcTty, monsterList, partyLines, type Bc, type BcTty, type BcAllowed } from '../rules11';
 import { playFront, menuPick, type FeScreen, type FeWait } from './front';
 import { mapLoader, controlRoom, type CtlSecret, type CtlEnd, type GotoIo } from '../rules13';
@@ -269,7 +270,7 @@ export function newGameState(world: Mm2World, seed: number, o: Mm2NewGame = {}):
   loadRoster(m, world.rosterRaw);
   for (let k = 0; k < 8; k++) m.w16(A(PSLOTS) + 2 * k, 0xffff);
   m.w16(A(PSIZE), 0);
-  m.w8(A(-31150), o.difficulty ?? 2);   // hyp: A4-31150 is the difficulty setting (0..3); 2 = unchanged power
+  m.w8(A(-31150), o.difficulty ?? 2);   // A4-31150: the encounter difficulty the options screen steps 0..3 (harness, game-rules 23.4); the start value 2 (unchanged power) is hyp
   const party = o.party ?? (o.front ? [] : [0, 1, 2, 3, 4, 5]);
   party.forEach((idx, n) => { m.w8(A(-24162), n); m.w8(A(-24161), 0); rosterToggle(m, idx); });
   const at = world.attrib[o.screen ?? 0];
@@ -439,7 +440,10 @@ function playRound(st: Mm2State, snap: FlatMem, keys: number[], emit: Emit, t: B
             }
             return ok;
           }
-          case 'view': case 'options': emit('battle-screen', { what: name, char: me }); return 0;
+          // the character sheet CODE+0x907A and the options screen CODE+0x13CCE run whole (rules15, harness 23.4) on the round's keys ('sheet' / 'book' / 'options'
+          // prompts); in battle the sheet's 'goto' / 'reenter' / 'panel1' calls do not occur (the screen and position do not change)
+          case 'view': emit('battle-screen', { screen: name, char: me, key: args[0] }); characterSheet(B, args[0]); return 0;
+          case 'options': emit('battle-screen', { screen: name, char: me }); optionsScreen(B); emit('options', { sounds: m.r8(A(-31152)), step: m.r8(A(-31151)), difficulty: m.r8(A(-31150)), delay: m.r8(A(-31149)) }); return 0;
           case 'imsg': emit('item-msg', { char: me, n: args[0] }); return 0;
           default: return 0;   // save / restore: the pop-up's save-under (the text layer's own)
         }
@@ -771,7 +775,10 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
         go = { screen: args[0], x: args[1], y: args[2] };
         if (args[0] < 60) { m.w8(A(SCREEN), args[0]); m.w16(A(-31060), 0xffff); }   // what the map loader CODE+0x1B2A does to the event state before the routine goes on
         out.push(['event-goto', { screen: args[0], x: args[1], y: args[2] }]);
-      } else if (name === 'sound' || name === 'tune') out.push(['event-sound', { kind: name, id: args[0] }]);
+      } else if (name === 'sound') out.push(['event-sound', { kind: name, id: args[0] }]);
+      // opcode 0x1D's host call is CODE+0x6798, a timed wait (correction, game-rules 23.1; the harness stub keeps its old name 'tune'): max(1, n / 2) + 1
+      // Delay(1) ticks, cut short by a key (code)
+      else if (name === 'tune') out.push(['event-wait', { ticks: Math.max(1, Math.trunc((args[0] << 16 >> 16) / 2)) + 1 }]);
       else if (name === 'signpic') out.push(['event-sign', { pic: args[0] }]);
       else if (name.startsWith('svc')) {
         const s2 = service2Of(name, args);
@@ -992,14 +999,16 @@ function answerPrompt(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'prompt' }>, em
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // ---- the main loop and the world round (rules10, game-rules 20) ------------------------------------------------------------------------------------------------------------------
 /** the host side of the main loop's calls: the map loader, the fight the loop starts, a hazard's message */
-function mlIo(st: Mm2State, emit: Emit, keys: number[] = []): MlIo & { battle: boolean } {
+function mlIo(st: Mm2State, emit: Emit, keys: number[] = [], replay = false): MlIo & { battle: boolean } {
+  let keyed = false;   // a replay (the hazard's key) does not sound again what it sounded before the key
   const io: MlIo & { battle: boolean } = {
     calls: [] as MlCalls, battle: false,
-    key: () => { if (keys.length) return keys.shift()!; throw new MlStop(); },
+    key: () => { if (keys.length) { keyed = true; return keys.shift()!; } throw new MlStop(); },
     onCall: (name, args) => {
       if (name === 'goto') gotoScreen(st, args[0], args[1], args[2]);
       else if (name === 'battle') io.battle = true;
       else if (name === 'gameover') { st.mode = 'over'; emit('party-wiped', {}); }
+      else if (name === 'sound' && !(replay && !keyed)) emit('sound', { id: args[0] });   // CODE+0x6FB8 (rules14, harness 23.2): the view plays it
     },
     ui: what => { if (what === 'hazard') emit('swept', {}); },   // the message, then the key wait (worldRound)
   };
@@ -1023,11 +1032,11 @@ function mlBegin(st: Mm2State): boolean {
 }
 /** the loop head after a command `k` (rules10 `loopHead`, harness): the wandering roll (attrib +0x09; void after a move or a won fight), the water
  * monsters, the overland water hazard; a fight runs in the engine's prompt / battle modes and the events come after it */
-function worldRound(st: Mm2State, emit: Emit, k: number, keys: number[] = []) {
+function worldRound(st: Mm2State, emit: Emit, k: number, keys: number[] = [], replay = false) {
   if (st.mode !== 'explore') return;
   // the water hazard's message (CODE+0x54F2 with the string at CODE+0x121C) waits for a key (CODE+0x22586, game-rules 20.2): without one the loop head stops there,
   // the engine waits in the 'event' mode (`hz`) and the key replays the loop head from the memory before it (same draws)
-  const m = st.mem, io = mlIo(st, emit, keys), snap = m.clone();
+  const m = st.mem, io = mlIo(st, emit, keys, replay), snap = m.clone();
   let r: ReturnType<typeof loopHead>;
   try { r = loopHead(m, io, { key: k, quit: false }, { hostTail: true }); }
   catch (e) { if (!(e instanceof MlStop)) throw e; st.hz = { snap, k }; st.mode = 'event'; emit('event-input', { need: 'key', hazard: true }); return; }
@@ -1041,7 +1050,7 @@ function hazardKey(st: Mm2State, key: number, emit: Emit) {
   const h = st.hz!; st.hz = null;
   if ((key & 0xffff) === 0) key = 0x20;   // CODE+0x1230 waits for a non-zero key
   st.mem.setFrom(h.snap); st.mode = 'explore';
-  worldRound(st, emit, h.k, [key & 0xffff]);
+  worldRound(st, emit, h.k, [key & 0xffff], true);
 }
 function mainTail(st: Mm2State, emit: Emit) {
   const m = st.mem;
@@ -1564,6 +1573,9 @@ export function describeEvent(e: Mm2Event): string {
     case 'service-input': return '';
     case 'event-sign': return 'a sign';
     case 'event-sound': return '';
+    case 'event-wait': return '';
+    case 'sound': return '';
+    case 'options': return '';
     default: return e.what;
   }
 }
@@ -1592,15 +1604,16 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Character creation, roster party toggle', grade: 'harness', note: '14.2, 15.6, 19.3: the creation screen runs whole in the front end (feKey); starting gold is 0 (census)' },
   { area: 'Front end: title menu, text pages, roster viewer (rename / delete), creation screen, roster screen (party, town), inn hand-over', grade: 'harness', note: 'game-rules 19 (rules9.ts): each screen run whole with key scripts, the picture checked at every key wait; the menu strip itself is Intuition (the remake draws it); a new game in the shell starts here (?front=0 skips it)' },
   { area: 'Copy-protection screen of the start-up', grade: 'stub', note: 'game-rules 19.6: described, not run (the remake goes from the menu straight to the roster screen)' },
-  { area: 'Title tune and clip animation', grade: 'harness', note: '19.5: the routine (notes, clip scripts) is harnessed; the view plays the clips on a private copy of the memory; the tune is not played (open)' },
+  { area: 'Sound player CODE+0x6FB8 and audio start-up', grade: 'harness', note: 'game-rules 23 (rules14, units sndinit / sndplay / sndretail): the audio.device request stream (writes, PERVOL, FINISH, CheckIO / WaitIO, Delay ticks, key polls); no sample bank exists: the wave is computed; the mixer (Paula semantics of the requests) is hyp' },
+  { area: 'Title tune and clip animation', grade: 'harness', note: '19.5: the routine (notes, clip scripts) is harnessed; the view plays the clips on a private copy of the memory; the tune\'s notes run through CODE+0x77AA (rules14 tuneNotes, unit sndtune, game-rules 23.3) and the view plays them on the shell audio stream' },
   { area: 'Movement: step forward / back, turn, passability with mountaineering / pathfinding / walk on water, screen borders, view cells, step counters, the step tick', grade: 'harness', note: '20.1-20.3 (rules10 run whole: mlpass, mlcells, mlpages, mainloop); every screen change runs the map loader CODE+0x1B2A (rules13 mapLoader, harness mlgoto, 22.2)' },
   { area: 'Wandering encounters, water monsters, the overland water hazard', grade: 'harness', note: '20.2: the loop head\'s roll rand(1, attrib +0x09) == 1, void after a step or a won fight; the hazard\'s message waits for a key in the event mode (`hz`, replayed from the loop head)' },
   { area: 'Retreat after a successful Run', grade: 'hyp', note: 'CODE+0x11646 is not harnessed; the party is put back where it came from' },
   { area: 'event.dat interpreter: cell trigger, all 51 opcodes, deferred 60..70 records, fixed / random / cell fights', grade: 'harness', note: 'game-rules 16 (rules7.ts, every retail triplet and synthetic scripts); keys and the typed answer wait in the event mode' },
-  { area: 'Event host calls: map transition, signs, sound', grade: 'harness', note: 'the transition runs the map loader CODE+0x1B2A (rules13 mapLoader, unit mlgoto, game-rules 22.2); sign pictures and sound are events only' },
+  { area: 'Event host calls: map transition, signs, sound', grade: 'harness', note: 'the transition runs the map loader CODE+0x1B2A (rules13 mapLoader, unit mlgoto, game-rules 22.2); sign pictures are events; sounds play in the view (game-rules 23); opcode 0x1D is the timed wait CODE+0x6798 (event-wait, code), not a tune' },
   { area: 'Food outside rest', grade: 'harness', note: 'none exists (closed census, 14.7)' },
   { area: 'Main command loop (key dispatch, loop head and tail)', grade: 'harness', note: '20.1 (rules10 mainLoop, unit mainloop); C / D / E / M / Q / bash / unlock are host calls, the engine\'s own commands for bash / unlock' },
-  { area: 'Party command menu (battle)', grade: 'harness', note: 'game-rules 21 (rules11 commandMenu, unit bcmenu: footprint, keys, host calls, the picture at every key wait); battleKey replays the round from its start; the round command feeds it the orders\' keys (remake shortcut); the character sheet and options screens in battle are events only; the cast confirm Y / N is answered Y (hyp)' },
+  { area: 'Party command menu (battle)', grade: 'harness', note: 'game-rules 21 (rules11 commandMenu, unit bcmenu: footprint, keys, host calls, the picture at every key wait); battleKey replays the round from its start; the round command feeds it the orders\' keys (remake shortcut); the character sheet CODE+0x907A and the options screen CODE+0x13CCE run whole on the round\'s keys (rules15, units bcsheet / bcopts, game-rules 23.4); the cast confirm Y / N is answered Y (hyp)' },
   { area: 'Traps on squares, chest disarm', grade: 'harness', note: 'the rules are harnessed (15.6, 15.7); the event services 126-131 run (game-rules 21.7)' },
   { area: 'Spells moving the party between screens, other entity kinds, quests', grade: 'open', note: 'handlers run; their screen loading is the engine\'s' },
 ];

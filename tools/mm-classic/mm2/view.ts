@@ -14,6 +14,9 @@ import type { MmAction } from '../model';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { createWalkerSurface } from '../../remake/walker-surface';
 import { loadMM2View } from '../../walker/games-mm';
+import { Mm2Sound, Mm2Mixer } from '../../mm2/remake/sound';
+import type { StreamHandle } from '../../remake/audio';
+import { g as A } from '../../mm2/rules-mem';
 
 
 /** the shell surface: the original-mode screen on the shell's 320 x 200 canvas */
@@ -31,6 +34,32 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
   const tg = textCanvas.getContext('2d')!, pg = picCanvas.getContext('2d')!;
   let t = 0, ctlMs = 0;
   const anim = new TitleAnim();
+  // sound (game-rules 23): the game's own routines on a private memory (sound.ts `Mm2Sound`, harness) produce audio.device request streams; the mixer plays them
+  // on the shell's audio stream from the computed waveform. No sample data is read: the game has none. Without the shell audio service the view is silent
+  const snd = ctx.audio ? new Mm2Sound(assets.raw) : null;
+  const mixer = snd ? new Mm2Mixer(snd.waveBytes()) : null;
+  let stream: StreamHandle | null = null, onTitle = false;
+  const play = (ev: ReturnType<Mm2Sound['sound']>) => {
+    if (!mixer || !ev.length) return;
+    if (!stream?.active) stream = ctx.audio!.stream(mixer, { tag: 'mm2 sound' });
+    mixer.push(ev);
+  };
+  const sounds = (st: Mm2State, events: readonly unknown[]) => {
+    if (!snd) return;
+    for (const e of events as { what: string; id?: number; kind?: string }[]) {
+      if ((e.what === 'sound' || (e.what === 'event-sound' && e.kind === 'sound')) && typeof e.id === 'number') {
+        // CODE+0x6FB8 reads the two switches itself (A4-31152 sounds, A4-31151 the step sound); the engine's memory holds them
+        play(snd.sound(e.id & 0xffff, { sounds: st.mem.r8(A(-31152)), step: st.mem.r8(A(-31151)) }));
+      }
+    }
+    // the title tune (OVL+0x2AC0 mode 0, harness) as the title opens; leaving the title cuts it
+    const title = st.mode === 'front' && Mm2Engine.view(st).front?.screen === 'title';
+    if (title && !onTitle) play(snd.tune());
+    else if (!title && onTitle) mixer!.cut();
+    onTitle = title;
+  };
+  // a key stops a sound at its next note in the game (the routines poll the keyboard before each note); the remake cuts at once (hyp)
+  const hush = () => { if (mixer?.busy) mixer.cut(); };
   const send = (a: MmAction | null) => {
     if (!a) return false;
     const st = ctx.state() as Mm2State;
@@ -43,6 +72,7 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
     render(view, frame) {
       const st = ctx.state() as Mm2State;
       t += frame.dtMs;
+      sounds(st, frame.events);
       if (pres.update(st)) tg.putImageData(new ImageData(pres.text, W, H), 0, 0);
       g.fillStyle = '#000'; g.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
       if (st.mode === 'front') {
@@ -87,6 +117,7 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
       g.drawImage(textCanvas, 0, 0);
     },
     key(e) {
+      if (e.type === 'down' && !e.repeat) hush();
       if (e.type === 'down' && (ctx.state() as Mm2State).mode === 'front' && Mm2Engine.view(ctx.state() as Mm2State).front?.screen !== 'title') {
         // a front-end screen reads raw keys (CODE+0x22586): every key goes to it as typed, Ctrl-letters included (the roster's add / remove, the viewer's delete / rename)
         const k = frontKey(e.code, { ctrl: !!e.ctrl, shift: !!e.shift });
@@ -101,9 +132,9 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
       return true;
     },
     // left clicks pick the drawn hotspots; on the title either button works the menu strip (the Amiga's is on the right button)
-    pointer(e) { if (e.type === 'down' && (e.button === 'left' || (e.button === 'right' && (ctx.state() as Mm2State).mode === 'front'))) send(pres.clickAction(ctx.state() as Mm2State, e.x, e.y)); },
+    pointer(e) { if (e.type === 'down') hush(); if (e.type === 'down' && (e.button === 'left' || (e.button === 'right' && (ctx.state() as Mm2State).mode === 'front'))) send(pres.clickAction(ctx.state() as Mm2State, e.x, e.y)); },
     pick(x, y) { return pres.pick(x, y); },
-    dispose() { walker.dispose(); },
+    dispose() { stream?.stop(); walker.dispose(); },
   };
 }
 

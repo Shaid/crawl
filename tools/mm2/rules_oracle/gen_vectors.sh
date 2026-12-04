@@ -78,3 +78,20 @@ $PY rules15.py subset generated/ctlroom.json vectors/ctlroom.json.gz --n 30
 $PY rules15.py mlgoto generated/mlgoto.json --n 3000
 $PY rules15.py subset generated/mlgoto.json vectors/mlgoto.json.gz --n 8
 $PY rules15.py mlgotoretail generated/mlgotoretail.json --n 1000
+# pass 14 (game-rules 23): the sound player CODE+0x6FB8 / CODE+0x77AA / CODE+0x76AC with the audio start-up CODE+0x7070 / 0x766E, the title tune OVL+0x2AC0 mode 0
+# (rules16.py: synthetic scripts in sndplay / sndtune; the retail runs stay in generated/ and only their request-stream hashes are committed), and the battle
+# menu's character sheet CODE+0x907A and options screen CODE+0x13CCE run whole (bcsheet / bcopts)
+$PY rules16.py sndinit generated/sndinit.json --n 50
+$PY rules16.py subset generated/sndinit.json vectors/sndinit.json.gz --n 3 --synthetic
+$PY rules16.py sndplay generated/sndplay.json --n 3000
+$PY rules16.py subset generated/sndplay.json vectors/sndplay.json.gz --n 150 --synthetic
+$PY rules16.py sndtune generated/sndtune.json --n 300
+$PY rules16.py subset generated/sndtune.json vectors/sndtune.json.gz --n 12 --synthetic
+$PY rules16.py sndretail generated/sndretail.json --n 400
+$PY rules16.py hashes generated/sndretail.json vectors/sndretail-hash.json.gz
+$PY rules16.py sndtuneretail generated/sndtuneretail.json --n 25
+$PY rules16.py hashes generated/sndtuneretail.json vectors/sndtune-hash.json.gz
+$PY rules16.py bcsheet generated/bcsheet.json --n 600   # ~0.3 s a vector
+$PY rules16.py subset generated/bcsheet.json vectors/bcsheet.json.gz --n 40 --synthetic
+$PY rules16.py bcopts generated/bcopts.json --n 600
+$PY rules16.py subset generated/bcopts.json vectors/bcopts.json.gz --n 24 --synthetic

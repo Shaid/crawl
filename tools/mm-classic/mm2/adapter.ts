@@ -103,8 +103,18 @@ export class Mm2Classic {
             key('order.exchange', 0x45, ['KeyE'], 'exchange');
             key('order.protection', 0x50, ['KeyP'], 'protection');
             key('order.view', 0x56, ['KeyV'], 'view');
+            key('order.quickref', 0x51, ['KeyQ'], 'quick reference');
+            key('order.options', 0x44, ['KeyD'], 'options');
             key('order.quick', 0x01, [], 'quick attack');
-          } else {
+          } else if (mn.ctx === 'sheet') {
+            // the character sheet CODE+0x907A (game-rules 23.4): a member's digit, V the spell book, Q the quick reference, Esc back to the menu
+            for (let d = 1; d <= v.party.length; d++) key(`sheet.member.${d}`, 0x30 + d, NUMPAD(d), `member ${d}`);
+            key('sheet.book', 0x56, ['KeyV'], 'spell book');
+            key('sheet.quickref', 0x51, ['KeyQ'], 'quick reference');
+          } else if (mn.ctx === 'options') {
+            // the options screen CODE+0x13CCE: 1 sounds, 2 step sound, 3 encounter difficulty, 4 delay
+            (['sounds', 'step', 'difficulty', 'delay'] as const).forEach((w, i) => key(`options.${w}`, 0x31 + i, NUMPAD(i + 1), w));
+          } else if (mn.ctx !== 'book') {
             const letters = mn.ctx === 'target' ? Math.max(1, Math.min(v.battle!.monsters.length, 10)) : mn.ctx === 'item' ? 6 : mn.ctx === 'cast' ? 10 : 0;
             for (let i = 0; i < letters; i++) key(`menu.letter.${i}`, 0x41 + i, [`Key${String.fromCharCode(65 + i)}`], String.fromCharCode(65 + i));
             const digits = mn.ctx === 'level' ? 9 : mn.ctx === 'spell' ? 7 : mn.ctx === 'item' ? 6 : mn.ctx === 'place' || mn.ctx === 'cast' ? 8 : 0;

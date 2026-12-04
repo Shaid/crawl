@@ -32,7 +32,7 @@ export const VIEW = { x: 8, y: 16, w: 208, h: 120, srcX: 8, srcY: 8 };
 /** the title's menu bar and item height (OVL+0x2DDA: items 0x0B high; the bar is Intuition's screen title bar of the same height) */
 export const MENU_H = 11;
 
-export interface Mm2Assets { exe: Mm2Exe; font: AmigaFont; pal: Rgb[]; fetch: FetchData }
+export interface Mm2Assets { exe: Mm2Exe; font: AmigaFont; pal: Rgb[]; fetch: FetchData; /** the executable's bytes (the sound state runs on its DATA hunk) */ raw: Uint8Array }
 export async function loadAssets(fetchData: FetchData = fetchRetail): Promise<Mm2Assets> {
   // the screen palette: the image loader (22C24 command 0x10, CODE+0x23322) reads an image's 32-word palette into A4-1264 and CODE+0x23ED2 loads it; the start-up's
   // last load before the main loop is nwcp.32 (OVL+0x688), after sky.32 (OVL+0x660) -> the pens of the text screen (1 white, 2 red, 8 the popup box, 14 the popup fill)
@@ -41,7 +41,7 @@ export async function loadAssets(fetchData: FetchData = fetchRetail): Promise<Mm
   if (!font) throw new Error('fonts/mm2/8 not found');
   const src = nwcp ?? sky;
   const pal = src ? paletteWordsToRGB(decodeImage32(src).paletteWords) : paletteWordsToRGB([0, 0xfff, 0xe00, 0x775, ...new Array(28).fill(0)]);
-  return { exe: new Mm2Exe(exe), font: parseAmigaFont(font), pal, fetch: fetchData };
+  return { exe: new Mm2Exe(exe), font: parseAmigaFont(font), pal, fetch: fetchData, raw: exe };
 }
 
 /** a hotspot drawn on the screen: a cell rectangle and the region id (`action:<id>`) */

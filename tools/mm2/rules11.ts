@@ -127,6 +127,8 @@ export function winOpen(B: Bc, x0: number, y0: number, x1: number, y1: number): 
   p.push(w);
   return w;
 }
+/** the window's record in the text window pool (CODE+0x21624 hands out the records at A4-914, 20 bytes each, the start-up window in the first): its address */
+export function winAddr(B: Bc, w: Win): number { return A(-914) + 20 * pool(B).indexOf(w); }
 export function winSelect(B: Bc, w: Win) {
   B.t.select(w.w);
   if ((w.type & 0x7f) === 1) {

@@ -105,4 +105,44 @@ describe.skipIf(!have)('MM2 battle through the party command menu', () => {
     }
     throw new Error('no fight won by menu keys');
   });
+
+  it('V opens the character sheet (CODE+0x907A, game-rules 23.4): the sheet asks, V the spell book, Esc back to the orders', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const st = battle(seed); if (!st) continue;
+      const a = V(st).battle!.menu; if (!a || a.ctx !== 'menu') continue;
+      const ev = run(st, { kind: 'battleKey', key: 'V' });
+      expect(at(ev, 'battle-screen').length).toBe(1);
+      expect(V(st).battle!.menu!.ctx).toBe('sheet');
+      run(st, { kind: 'battleKey', key: 'V' });
+      expect(V(st).battle!.menu!.ctx).toBe('book');
+      run(st, { kind: 'battleKey', key: 0x1b });
+      expect(V(st).battle!.menu!.ctx).toBe('sheet');
+      run(st, { kind: 'battleKey', key: 'Q' });   // Q ends the member's sheet into the quick reference
+      expect(V(st).battle!.menu!.ctx).toBe('sheet');
+      run(st, { kind: 'battleKey', key: 0x1b });
+      expect(V(st).battle!.menu).toEqual(a);
+      return;
+    }
+    throw new Error('no battle');
+  });
+
+  it('D opens the options screen (CODE+0x13CCE): 1 toggles the sounds, 4 steps the delay, Esc back; the switches stay changed', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const st = battle(seed); if (!st) continue;
+      const a = V(st).battle!.menu; if (!a || a.ctx !== 'menu') continue;
+      const s0 = st.mem.r8(0x167ffe - 31152), d0 = st.mem.r8(0x167ffe - 31149);
+      run(st, { kind: 'battleKey', key: 'D' });
+      expect(V(st).battle!.menu!.ctx).toBe('options');
+      run(st, { kind: 'battleKey', key: '1' }, { kind: 'battleKey', key: '4' });
+      const ev = run(st, { kind: 'battleKey', key: 0x1b });
+      expect(V(st).battle!.menu!.ctx).toBe('menu');
+      const o = at(ev, 'options');
+      expect(o.length).toBe(1);
+      expect(o[0].sounds).toBe(s0 ^ 1);
+      expect(o[0].delay).toBe(((d0 + 1) & 0xff) > 9 ? 0 : d0 + 1);
+      expect(st.mem.r8(0x167ffe - 31152)).toBe(s0 ^ 1);
+      return;
+    }
+    throw new Error('no battle');
+  });
 });
