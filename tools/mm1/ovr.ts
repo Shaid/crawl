@@ -80,6 +80,11 @@ export function stubTable(keys: number[], kbk: number): Map<number, StubDef> {
   return s;
 }
 
+/** image-fetch for `X86` (`mm1-x86-runtime`): 8 bytes at CS:ip from a code-segment reader (the engine image, MM.EXE + the loaded overlay) */
+export function imageFetch(cs: (a: number) => number): (ip: number) => number[] {
+  return (ip: number) => { const b: number[] = []; for (let k = 0; k < 8; k++) b.push(cs((ip + k) & 0xffff)); return b; };
+}
+
 export function codeMap(code: Record<string, string>): Map<number, number[]> {
   const c = new Map<number, number[]>();
   for (const [k, h] of Object.entries(code)) c.set(Number(k), [...Buffer.from(h, 'hex')]);
@@ -88,9 +93,9 @@ export function codeMap(code: Record<string, string>): Map<number, number[]> {
 
 export interface RunOut { m: X86; stop: number }
 /** Execute the dispatcher (or any CS offset) with recorded code and the stub set, on `mem` (a StrictMem over the vector's footprint). */
-export function runOverlay(mem: Mem, code: Record<string, string>, ip: number, keys: number[], kbk: number, stops: number[] = [], wrong?: 'noCarryIn'): RunOut {
+export function runOverlay(mem: Mem, code: Record<string, string>, ip: number, keys: number[], kbk: number, stops: number[] = [], wrong?: 'noCarryIn', fetch?: (ip: number) => number[]): RunOut {
   const stubs = stubTable(keys, kbk);
-  const m = new X86({ mem, code: codeMap(code), stubs, stops, wrong });
+  const m = new X86({ mem, code: fetch ? undefined : codeMap(code), fetch, stubs, stops, wrong });
   m.run(ip);
   return { m, stop: m.stop };
 }
@@ -127,14 +132,14 @@ export function townStubs(keys: number[]): Map<number, StubDef> {
 }
 /** extra leaves of the terminal-screen units (getinfo / statue / loadnext): these run for real inside the older town flows, so they are stubbed only here */
 const SCR_ENTRIES: number[] = [0x46cb, 0x276c, 0x509d, 0x7636];
-export function runTown(mem: Mem, code: Record<string, string>, entry: number, keys: number[], wrong?: 'noCarryIn', regs?: Record<string, number>): X86 {
+export function runTown(mem: Mem, code: Record<string, string>, entry: number, keys: number[], wrong?: 'noCarryIn', regs?: Record<string, number>, fetch?: (ip: number) => number[]): X86 {
   const stubs = townStubs(keys);
   if (SCR_ENTRIES.includes(entry)) {
     for (const [o, n] of [[0x246b, 'clear7'], [0x1c, 'ovloader'], [0x128c, 'getshape'], [0x42ca, 'clrp2'], [0x4200, 'pcomand'], [0x418f, 'pnames2'], [0xf45, 'draw']] as [number, string][]) stubs.set(o, { name: n });
     stubs.set(0x142, { name: 'readmaze', args: m => [m.r16(0x138)] });
   }
   if (entry === 0x7636) stubs.delete(0x7636);   // the unit runs gatgold itself
-  const m = new X86({ mem, code: codeMap(code), stubs, wrong });
+  const m = new X86({ mem, code: fetch ? undefined : codeMap(code), fetch, stubs, wrong });
   if (regs) Object.assign(m, Object.fromEntries(Object.entries(regs).filter(([k]) => ['ax', 'bx', 'cx', 'dx', 'si', 'di', 'bp'].includes(k))));
   m.run(entry);
   return m;

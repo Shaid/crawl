@@ -1,4 +1,4 @@
-# Might & Magic I remake: engine plan and round 1 (2026-12-04)
+# Might & Magic I remake: engine plan, rounds 1-2 (2026-12-04)
 
 MM1 (DOS/EGA) gets its own engine plugin, `tools/mm1/remake/`, the fourth implementation of the shell contract (`tools/remake/engine.ts`,
 `docs/remake-architecture.md`). It shares **no rule code** with the MM2 engine: the two games' verified rules are different algorithms and their
@@ -47,19 +47,47 @@ ESC; while exploring R rests), `encounter` (debug: meet monsters here). Shell ke
 | Special cells: dispatcher decision | harness; handlers not run yet |
 | Towns, shops, temple, training, chests, spells outside combat | stub |
 
-## Round 2 (next)
+## Round 2 (done, 2026-12-04)
 
-1. `mm1-x86-runtime`: an image-fetch mode for `x86.ts` (instruction length from the decoder, the same opcode subset; unsupported opcodes throw and
-   the engine reports `unmodelled`); test by running the recorded `ovcell` / town vectors through the image fetch, results identical. Runtime
-   paths outside the vectors are graded `code`; `StrictMem` guarantees do not hold at run time (same trade as MM2).
-2. `mm1-remake-events`: run the special-cell handlers and miss paths from the user's `.OVR` bytes (`ovr.ts` `runOverlay` on the engine image);
-   stubs answered by the engine: text -> events, `wait_` -> prompt keys, `loadnext` -> screen change, `encountr` -> encounter, shop / food /
-   temple / tavern / training -> a `town` mode replayed through `runTown`. The DEMON typed-word gate stays a refusing stub.
-3. `mm1-remake-chest`: the chest flow after a won battle (0x3740, `runTown`), and where the game enters it.
-4. `mm1-remake-view`: the walker's `MM1View` driven from `view().pose` (`createWalkerSurface`), later the `tools/mm-classic` adapter.
-5. Shared helpers (study 4.3: `turn.ts` mode guard, `image-diff.ts`, `parity.ts`) once the MM2 work has landed; MM1 is their fourth user.
+| Item | Result | Where |
+|---|---|---|
+| `mm1-x86-runtime` | Chosen by evidence over hand ports: the event table is a behaviour census of 628 handlers (175 of 206 teleport destinations register-computed, 5.4 % of handler code never reached by the fuzz), while the interpreter needed **no new opcode**: every dispatched cell x facing of the 54 table overlays (2204 runs) completes with 0 unmodelled. `X86` gained an image-fetch mode (decoder lengths; recorded mode now checks them too) and `X86Unsupported`. Verified: all recorded code vectors (`ovdisp`, `ovcell`, 17 town / chest / inventory / terminal units) replay identically from the image and every recorded instruction equals the image; new units `rtcell` / `rtinn` record whole runs with the engine's own stub set under Unicorn (400 + 400; 60 + 30 committed; null controls). | `x86.ts`, `ovr.ts` `imageFetch`, `remake/runtime.ts`, `rules_oracle/units_runtime.py`, `__tests__/runtime.test.ts`, game-rules 8.1-8.2 |
+| `mm1-remake-events` | `arrive` = the game's `draw`: the verified cell loader, then `stclr` 0x11D3 (or the dark branch) run from the image: special cell -> dispatcher -> handler (texts, key waits, teleports, encounters, traps, flags), else the wandering-encounter flag, else the main loop. Mode `event` replays the run from a snapshot with the keys so far (like round 1's prompts); terminals hand back to the engine: `draw` (arrive again), `loadnext` (screen change), `encounter` (round 1's verified group + greeting), `inwait` (movement / rest / search / bash keys a handler read), `alldead`, the inn exit. DEMON's typed-word gate is not run (refused). | `remake/engine.ts`, game-rules 8.2, 8.5 |
+| Towns | Shops, food, temple, tavern, training and statues are just what the town handlers jump to, so they run inside the same event (their flows are harness-replayed alone, game-rules 5.3 / 6.3). The inn: the inn cells' `loadgo` + `retfmaze` write the party back to ROSTER.DTA (kept as engine state, saved) and run the inn `town` 0x6036 and the main menu; the inn exit forms the party copies at DS:0x45FC and stops at 0x64A0 for the engine's screen load. `newGame({ inn: true })` starts at the inn as the game does. | game-rules 8.3 |
+| `mm1-remake-chest` | The game has no chest screen after a battle: `victory` leaves the treasure, `resorlp2` jumps to `draw`, and **Search** (`S`, harness `Door`) enters the chest flow 0x3740, run from the image; **Bash** (`B`) can spring the door trap 0x3749. | game-rules 8.4 |
+
+### Commands (round 2 additions)
+
+While exploring: `S` search (a chest), `B` bash. In an event every key goes to the game's key wait (arrows as the game's codes 0xC8 / 0xD0 / 0xCB /
+0xCD). The shell cannot send Ctrl+letters: at the inn's roster wait (return address 0x6276) the digits 1..9 stand for Ctrl+A..Ctrl+I. Debug: `inn`
+(F2: the inn cells' own sequence), `goto` (stand on a square of the current screen and arrive). `view()` carries `kind` and the last printed lines.
+
+### Coverage after round 2 (also `Mm1Engine.coverage()`)
+
+| Area | Grade |
+|---|---|
+| Movement, walls, doors, edge exits, wandering-encounter roll; cell loader; screen keys | harness |
+| Edge loaders, `loadmaze` file loads, town starts | code |
+| Encounter group, greeting; battle set-up and round driver; battle won | harness |
+| Special cells: `stclr` + dispatcher + handlers + miss paths from the image | harness (runtime vectors, census) |
+| Shops, food, temple, tavern, training, statues from their cells | harness alone; composition code |
+| Inn, main menu, `retfmaze`, inn exit | harness (`rtinn`); file layer code |
+| Search -> chest flow; bash -> trap | harness pieces; wiring code |
+| Text output (`puts` cursor rule), UI leaves | code |
+| `mykbhit` policy | hyp |
+| DEMON gate, character creation, view-all, unlock (U), spells outside combat (`qcast` from explore), quick reference / order / protect screens | stub |
+
+## Round 3 (next)
+
+1. `mm1-remake-view`: the walker's `MM1View` driven from `view().pose` (`createWalkerSurface`), later the `tools/mm-classic` adapter; show `lines`.
+2. `mm1-remake-explore-keys`: run the rest of `inwait`'s explore commands from the image (`U` unlock through the `Door` port with a member prompt,
+   `Q` quick reference, `O` order, `P` protect, `V` volume, digits = view character -> `viewmo` with equip / remove / trade / discard / cast / use, all
+   harnessed alone) and `qcast` outside combat.
+3. `mm1-remake-create`: character creation from the main menu (`create` 0x530C; the rolls and commit are harness-verified in `rules.ts`).
+4. Shared helpers (study 4.3: `turn.ts` mode guard, `image-diff.ts`, `parity.ts`) once the MM2 work has landed; MM1 is their fourth user.
 
 ## Open items (`docs/mm1/TODO.md`)
 
-`mm1-x86-runtime`, `mm1-remake-events`, `mm1-remake-chest`, `mm1-remake-view`, `mm1-loop-display-scratch` (the display routines' own scratch writes
-are not modelled), `mm1-start-nontown`, `mm1-rules-world`.
+`mm1-remake-view`, `mm1-remake-explore-keys`, `mm1-remake-create`, `mm1-runtime-puts` (the `puts` cursor rule and `outline` are code-read; harness
+them with video memory mapped), `mm1-loop-display-scratch` (the display routines' own scratch writes are not modelled), `mm1-start-nontown`,
+`mm1-rules-world`. Closed in round 2: `mm1-x86-runtime`, `mm1-remake-events`, `mm1-remake-chest`.

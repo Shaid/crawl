@@ -43,6 +43,7 @@ cited by offset; ScummVM's (GPL) MM1 engine was **not** used as a source.
 | Maze layer bits 0x02 anti-magic / 0x08 no-rest / 0x20 dark | existing ports + `maze-bits.test.ts`, section 6.4 | harness (null controls) |
 | Thief skill census, `gatgold` 0x7636 | census + `x86.ts` replay, section 6.5 | harness (400) / code |
 | Combat loop (`mm1-combat-loop`): battle set-up `combat` 0x9736 (`movemond` 0xC310, `setplusp` 0xBC03, `setinit`) and the round driver from `topround` 0x9799 (party actor pick, `poption` 0xBE00, command dispatch `getcharg` 0x9809, attack / fight / shoot / block / run / delay / exchange / cast, monster pick, `ability`, `chkmisl` 0xAE83, melee target pick 0x9BB1, `frommiss` 0x9C9E, `rolldmg` report 0xC061, `doneatm` 0x9E94, end of round) | `tools/mm1/round.ts` (`combatInit`, `CombatLoop`), section 7 | harness (set-up 400 vectors, loop 1000 whole battles; 3 + 7 null controls) |
+| Remake runtime (`mm1-x86-runtime`): `x86.ts` image-fetch mode over the user's MM.EXE / `.OVR`; the engine stub set (text at `puts`, file layer, terminals); the inn `town` 0x6036, main menu 0x5202, `retfmaze` 0x5123, inn exit; where the chest is entered (Search) | `tools/mm1/remake/runtime.ts`, section 8 | harness (every recorded code vector replayed by image fetch; `rtcell` 400 + `rtinn` 400 runs with the engine stub set; null controls); `puts` cursor rule and `outline` code; `mykbhit` policy hyp |
 | Still open: thievery/skills beyond lock/bash/search, class-specific rules beyond the inventory in section 5, internals of the terminal screens (`statue` 0x276C, `loadnext` chain, `encounter` 0x2F87 wrapper, `getinfo` 0x46CB, `gatgold` 0x7636), handlers' unreached 14 % | **open** | `mm1-rules-world`, `mm1-ovr-code` |
 
 ### Build guide (what a remake takes from this)
@@ -297,3 +298,73 @@ counter DS:3BDB = 1, the monster order table DS:3C58 = slots 0..14 in order, the
 > **Correction (2026-12-04):** section 6.2 said `poption` offers S "when class is 3 (Archer) **or** the character's +0x6A is non-zero". The code
 > (0xBEA5..0xBEDF) offers S only when +0x6A is non-zero **and** the member is off the melee ranks or is an Archer; an Archer without a missile weapon
 > gets no S, and A / F are offered only on a melee rank.
+
+## 8. The remake runtime: the game's own bytes at run time (`mm1-x86-runtime`, `mm1-remake-events`, `mm1-remake-chest`, 2026-12-04)
+
+Grades as in section 3. The remake engine (`tools/mm1/remake/`, `docs/mm1/remake-plan.md` round 2) runs the special-cell handlers and the MM.EXE screens
+they lead to with the same 8086 interpreter (`x86.ts`) that replays the overlay and town vectors, now fed the user's own `MM.EXE` / `.OVR` bytes from the
+engine image at run time (nothing committed). Choice by evidence: the pass-4/5 event table (section 5.2) is a behaviour census, not a scripted-event
+language (628 handlers, 175 of 206 teleport destinations register-computed, 5.4 % of reachable handler code never reached), so hand ports per handler
+would be 628 small unverifiable translations; the interpreter needed no new opcode for any of them (census below).
+
+### 8.1 Image-fetch mode (harness)
+
+`X86` takes either the recorded `addr -> bytes` map or a `fetch(ip)` over the image; the instruction length comes from the decoder (operand bytes
+consumed), and in recorded mode the decoded length must equal the recorded length (checked on every replayed vector). An opcode or form outside the
+modelled subset throws `X86Unsupported` (the engine reports it as unmodelled and refuses the key that led there). Evidence
+(`__tests__/runtime.test.ts`, skips without data): every recorded vector that carries executed code - `ovdisp`, `ovcell`, and the 17 `runTown`
+units (food, general store, temple, tavern, training, trap effect, chest, chest trap, equip, remove, trade, discard, `poption`, `getinfo`, `statue`,
+`loadnext`, `gatgold`) - replays identically (strict reads, writes, registers, UI log) with the code fetched from MM.EXE (+ the vector's overlay at
+CS:0xF48F), and every recorded instruction is byte-equal to the image. Null controls: the overlay of another screen in the image; a fetch shifted by
+one byte at the entry.
+
+### 8.2 The engine stub set (harness: `rtcell` 400 + `rtinn` 400 vectors, 60 + 30 committed)
+
+What runs for real: the dispatcher, the handlers, `stanp`, `erase`, `random`, `ptext` / `ph2` / `ph1` / `cout` / `pdec` and their cursor
+bookkeeping, `chkall`, `wait1` / `inwait` up to the key wait, the services, `statue`, `getinfo`, `gatgold`, `retfmaze`, the inn `town` 0x6036, the
+main menu 0x5202, the inn exit 0x6368..0x64A0, `outbl2`, `resgrph`. Stubbed: the character output `puts` CODE+0xBCC (cursor rule: column word
+DS:0x10F, row word DS:0x111; a column past 39 is pulled back to 39 on the row above; each character advances, wrapping at 40; 0x0D starts a row; bit 7 =
+inverse video; **code**, the rest of the text path is harness), `home` (DS:3BDC/3BDD = 0) and `outline` (home, the frame, then
+`push [3BB9] ... pop [3BDD]`: the word at 3BB9 ends in 3BDD/3BDE; **code**), the screen / sound / timing / keyboard leaves (`runtime.ts LEAVES`), the
+file layer (`readrost_` 0x188, `writrost_` 0x1BA: the engine keeps ROSTER.DTA as state), `mykbhit` (answers "no key" once, then "key": **hyp**, a
+turn-based remake has no real-time keyboard). Engine terminals (where the run stops and the engine continues with its verified ports): 0x4CD9 the main
+loop's key wait, 0x4CDC `inwait` (AL = a key a handler read; forward 0x0D / 0xC8, back 0xD0, left 0x08 / 0xCB, right 0xCD, R, S / 0xD3, B are applied),
+0xF45 `draw` (the engine's arrival), 0x509D `loadnext`, 0x2F87 `encounter`, 0x6555 `alldead`, 0x64A0 the inn exit, 0x530C create and 0x5CC6 view-all
+(refused). `rtcell` runs `stclr` 0x11D3 on random special cells of random overlays with random party state and keys; `rtinn` runs `town`, the main
+menu and `retfmaze` on a synthetic roster. Both are recorded under Unicorn **with this stub set** and replayed through `runtime.ts rtStubs` on strict
+memory (the replay takes `puts`'s cursor result from the vector; the string bytes stay out of the footprint, and item names read by `getinfo` are
+overwritten with synthetic letters before each run, so no retail text is in the committed vectors). Null controls: ADC without carry-in; the key script
+shifted by one.
+
+Census (`remake/events.test.ts`, every dispatched cell x facing of the 54 table overlays, 2204 runs from a real engine state with a fixed key
+script): **0 unmodelled**; 989 end in `encounter`, 773 in `inwait`, 208 in `loadnext`, 201 in `draw`, 33 still waiting for a key. DEMON's table-less
+typed-word gate (section 5.1) is deliberately not run.
+
+### 8.3 The inn and the main menu (harness: `rtinn`)
+
+- **`retfmaze`** 0x5123 (AL = town digit '1'..'5', from the five inn cells after `loadgo` re-read ROSTER.DTA): clears `inparty`, copies each party copy's
+  first 0x7E bytes back to the roster record named by its byte +0x7E, fills `inparty` back to front and reverses it over all six bytes (the members
+  end up in the last slots, in order), sets each member's town byte DS:0x45E8+slot, `saveros`, then the inn.
+- **The inn** `town` 0x6036 (AL = town digit; DS:3BBC = the town number): lists the roster records whose town byte is this town as lines A.. (an `@`
+  marks a member); a letter shows that character (`notparty`, ESC back); **Ctrl+letter** (key values 1..n) adds the line to the first free party slot or
+  drops it (a full party ignores the key); `X` leaves when the party is not empty; ESC goes to the main menu. A town with nobody prints a notice and
+  waits for ESC.
+- **Inn exit** 0x6368..0x64A0: party table DS:3CA8 = 0x45FC + 0x80 i, the roster records of `inparty` copied in order, DS:3BC0 incremented per member
+  (not cleared first: the code relies on `retfmaze` / start-up leaving 0), facing masks and square of the town start (data-structure "Town starts"),
+  then `loadmaze` with area class 1.
+- **Main menu** 0x5202: `C` create, `V` view all, `1`..`5` the inn of that town; other keys are ignored.
+
+### 8.4 Where the chest comes from (code + harness pieces)
+
+There is no chest screen after a battle. `victory` (section 3) leaves the treasure in DS:3C78..3C7F; `resorlp2` 0xA255 restores the order, redraws the
+names and **jumps to `draw`**, so the square's special cell runs again after every battle; the party finds the chest with **Search** (`searchit`
+0x4A28, harness `Door`): any of DS:3C7A..3C7F non-zero -> the chest flow 0x3740 (section 6.1, harness), else "nothing" and the key wait 0x4A19.
+`runcomb` 0xA242 (the party ran) clears DS:3C78..3C7F, so a chest is lost by running. A door bash or pick-lock that springs a trap goes to 0x3749 (the
+trap effect, section 5.3).
+
+### 8.5 The main loop around a cell (code)
+
+`draw` 0xF45 ends in `stclr` 0x11D3 (or the dark branch 0x11F8, which prints and then reaches `stclr`): DS:3C19 = 0; page-1 bit 7 -> `special`
+(`call [DS:0x134]`); else the wandering-encounter flag DS:3C18 -> cleared, DS:3C19 incremented, `encountr`; else `wait1` (`chkall`, key wait, `inwait`).
+A shop / temple / tavern / training / food / statue exit goes through `outbl2` (turn 180 degrees) -> `resgrph` -> `draw`, so the same cell's handler is
+dispatched again with the turned facing and its mask normally refuses it.

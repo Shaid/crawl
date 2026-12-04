@@ -563,12 +563,12 @@ Where the remake engine (`tools/mm1/remake/image.ts`) keeps the party, roster an
 | What | Where | How the game fills it | Grade |
 |------|-------|-----------------------|-------|
 | Roster buffer | DS:0x3CFA, 0x900 bytes (18 x 127-byte records, then the 18 town bytes at DS:0x45E8 `endroster`) | `readrost_` CODE+0x188 reads all of `ROSTER.DTA`; `writrost_` 0x1BA (`saveros` 0x64AC) writes it back | code |
-| Party slots | DS:0x2395 `inparty`, 6 bytes: roster index per member, 0xFF = empty (cleared by CODE+0x51F1) | the inn's party menu | code |
-| **Party records in play** | **DS:0x45FC + 0x80 * i** (i = 0..5; 127 bytes copied, one spare byte each) | the inn exit CODE+0x637D..0x63F3: the party table gets 0x45FC, 0x467C, ...; each non-empty `inparty` slot's roster record is copied in order and DS:0x3BC0 counts the members | code |
+| Party slots | DS:0x2395 `inparty`, 6 bytes: roster index per member, 0xFF = empty (cleared by CODE+0x51F1) | the inn's party menu (`town` 0x6036: Ctrl+letter toggles a listed roster line in / out) | harness (`rtinn`, game-rules 8.3) |
+| **Party records in play** | **DS:0x45FC + 0x80 * i** (i = 0..5; 127 bytes copied, one spare byte each) | the inn exit CODE+0x637D..0x63F3: the party table gets 0x45FC, 0x467C, ...; each non-empty `inparty` slot's roster record is copied in order and DS:0x3BC0 counts the members (incremented, never cleared here) | harness (`rtinn`, game-rules 8.3) |
 | Party table | DS:0x3CA8, 6 words -> the copies above; DS:0x3BC0 = party size | as above; the battle's exchange command swaps entries | harness (every combat unit) |
 | Current member | DS:0x3BD6 `CHARP` (word), DS:0x3BF4 its index | set per action | harness |
 | Maze buffer | DS:0x3CFA page 0 (walls), DS:0x3DFA page 1 (layer), 512 bytes | `loadmaze` 0xD35 -> `readmaze_` 0x142 reads the screen's MAZEDATA record **over roster slots 0..4**: this is why the party lives in its own copies during play | code (cell loader: harness) |
-| Back to the inn | - | `retfmaze` CODE+0x5123: each copy's +0x7E (its roster index, see the ROSTER.DTA correction above) selects the roster record its first 0x7E bytes are copied back to; `inparty` is rebuilt from the same bytes; `endroster[slot]` = the town; `saveros` writes the file | code |
+| Back to the inn | - | `retfmaze` CODE+0x5123: each copy's +0x7E (its roster index, see the ROSTER.DTA correction above) selects the roster record its first 0x7E bytes are copied back to; `inparty` is rebuilt from the same bytes; `endroster[slot]` = the town; `saveros` writes the file; `inparty` is filled back to front and then reversed over all six bytes, so the members sit at the end of the six slots | harness (`rtinn`; the file layer is the engine's) |
 | Battle order backup | DS:0x3848 `oldor`, 12 bytes | `combat` 0x9736 copies the party table there; `resorlp2` 0xA255 copies it back after the battle (exchange is battle-only) | harness (set-up) / code (restore) |
 | Combat block | DS:0x3840..0x38A6 cleared, DS:3897 = monster count, ranks DS:3C08..3C0D, round counter DS:3BDB = 1, monster order DS:3C58 | `combat` 0x9736 | harness |
 

@@ -17,12 +17,19 @@ const TRACK_END = 0xf000;
 export type StubDef = { name: string; args?: (m: X86) => number[]; fn?: (m: X86) => void };
 export interface X86Opts {
   mem: Mem;
-  code: Map<number, number[]>;
+  /** recorded mode: the bytes of every instruction the oracle executed (`addr -> bytes`); an address outside it throws */
+  code?: Map<number, number[]>;
+  /** image-fetch mode (`mm1-x86-runtime`): up to 8 code bytes at CS:ip from the running image; the instruction length comes from the decoder.
+   *  Used only when `code` has no entry for ip. */
+  fetch?: (ip: number) => number[];
   stubs: Map<number, StubDef>;
   stops?: number[];
   /** null-control variants: an interpreter that drops the carry-in of ADC/SBB */
   wrong?: 'noCarryIn';
 }
+
+/** an opcode / form outside the modelled subset (image-fetch mode reaches code no vector recorded; the engine reports it as unmodelled) */
+export class X86Unsupported extends Error {}
 
 export class X86 {
   ax = 0; bx = 0; cx = 0; dx = 0; sp = 0; bp = 0; si = 0; di = 0;
@@ -33,12 +40,13 @@ export class X86 {
   steps = 0;
   private stack = new Map<number, number>();
   readonly mem: Mem;
-  private code: Map<number, number[]>;
+  private code?: Map<number, number[]>;
+  private fetch?: (ip: number) => number[];
   private stubs: Map<number, StubDef>;
   private stops: Set<number>;
   private wrong?: 'noCarryIn';
   constructor(o: X86Opts) {
-    this.mem = o.mem; this.code = o.code; this.stubs = o.stubs; this.stops = new Set(o.stops ?? []); this.wrong = o.wrong;
+    this.mem = o.mem; this.code = o.code; this.fetch = o.fetch; this.stubs = o.stubs; this.stops = new Set(o.stops ?? []); this.wrong = o.wrong;
   }
 
   // ---- memory (DS space, stack above TRACK_END) ----
@@ -95,7 +103,7 @@ export class X86 {
         case 3: { const c = v & 1; v = ((v >> 1) | (this.cf ? top : 0)) & mask; this.cf = c; break; }           // rcr
         case 4: case 6: { this.cf = (v & top) ? 1 : 0; v = (v << 1) & mask; break; }                             // shl
         case 5: { this.cf = v & 1; v = v >> 1; break; }                                                         // shr
-        default: throw new Error('sar unsupported');
+        default: throw new X86Unsupported('sar unsupported');
       }
     }
     if (n > 0 && (kind >= 4)) { this.zf = v === 0 ? 1 : 0; this.sf = (v & top) ? 1 : 0; }
@@ -135,7 +143,7 @@ export class X86 {
       case 8: return this.sf === 1;
       case 12: return this.sf !== this.of;
       case 14: return this.zf === 1 || this.sf !== this.of;
-      default: throw new Error('unsupported condition ' + c);
+      default: throw new X86Unsupported('unsupported condition ' + c);
     }
   }
 
@@ -158,14 +166,19 @@ export class X86 {
   }
 
   private step() {
-    const b = this.code.get(this.ip);
+    const rec = this.code?.get(this.ip);
+    const b = rec ?? this.fetch?.(this.ip);
     if (!b) throw new Error(`no recorded instruction at CS:${this.ip.toString(16)}`);
     const p = { i: 0 };
     let seg: 'd' | 'c' = 'd';
     let op = b[p.i++];
     if (op === 0x2e) { seg = 'c'; op = b[p.i++]; }
-    const next = (): number => (this.ip + b.length) & 0xffff;
-    const ni = next();
+    /** the next instruction's address: the decoder's length (all operand bytes consumed before this is used); a recorded instruction must
+     *  have exactly that length, so the decoder is checked on every replayed vector */
+    const nx = (): number => {
+      if (rec && p.i !== rec.length) throw new Error(`decoded length ${p.i} != recorded ${rec.length} at CS:${this.ip.toString(16)}`);
+      return (this.ip + p.i) & 0xffff;
+    };
     const imm8 = () => b[p.i++];
     const imm16 = () => { const v = b[p.i] | (b[p.i + 1] << 8); p.i += 2; return v; };
     const rel8 = () => { const d = b[p.i++]; return d > 127 ? d - 256 : d; };
@@ -179,14 +192,14 @@ export class X86 {
         else { const r = this.alu(aop, this.getR(e.reg, w), this.rd(e, w), w); if (r !== null) this.setR(e.reg, w, r); }
       } else if (form === 4) { const r = this.alu(aop, this.ax & 255, imm8(), false); if (r !== null) this.setR(0, false, r); }
       else { const r = this.alu(aop, this.ax, imm16(), true); if (r !== null) this.ax = r; }
-      this.ip = ni; return;
+      this.ip = nx(); return;
     }
     if (op >= 0x40 && op <= 0x4f) {                           // inc/dec r16 (CF kept)
-      const r = op & 7, cf = this.cf; const v = this.alu(op < 0x48 ? 0 : 5, this.getR(r, true), 1, true)!; this.setR(r, true, v); this.cf = cf; this.ip = ni; return;
+      const r = op & 7, cf = this.cf; const v = this.alu(op < 0x48 ? 0 : 5, this.getR(r, true), 1, true)!; this.setR(r, true, v); this.cf = cf; this.ip = nx(); return;
     }
-    if (op >= 0x50 && op <= 0x57) { this.push(this.getR(op & 7, true)); this.ip = ni; return; }
-    if (op >= 0x58 && op <= 0x5f) { this.setR(op & 7, true, this.pop()); this.ip = ni; return; }
-    if (op >= 0x70 && op <= 0x7f) { const d = rel8(); const pos = this.cond(op & 14); const take = (op & 1) ? !pos : pos; this.ip = take ? (ni + d) & 0xffff : ni; return; }
+    if (op >= 0x50 && op <= 0x57) { this.push(this.getR(op & 7, true)); this.ip = nx(); return; }
+    if (op >= 0x58 && op <= 0x5f) { this.setR(op & 7, true, this.pop()); this.ip = nx(); return; }
+    if (op >= 0x70 && op <= 0x7f) { const d = rel8(); const pos = this.cond(op & 14); const take = (op & 1) ? !pos : pos; this.ip = take ? (nx() + d) & 0xffff : nx(); return; }
     switch (op) {
       case 0x80: case 0x81: case 0x83: {
         const w = op !== 0x80, e = this.ea(b, p, seg);
@@ -213,10 +226,10 @@ export class X86 {
         const w = (op & 1) === 1, e = this.ea(b, p, seg); const n = op < 0xd2 ? 1 : this.cx & 31;
         this.wr(e, w, this.shift(e.reg, this.rd(e, w), n, w)); break;
       }
-      case 0xe2: { const d = rel8(); this.cx = (this.cx - 1) & 0xffff; this.ip = this.cx !== 0 ? (ni + d) & 0xffff : ni; return; }   // loop
-      case 0xe8: { const d = rel16(); this.push(ni); this.ip = (ni + d) & 0xffff; return; }
-      case 0xe9: { const d = rel16(); this.ip = (ni + d) & 0xffff; return; }
-      case 0xeb: { const d = rel8(); this.ip = (ni + d) & 0xffff; return; }
+      case 0xe2: { const d = rel8(); this.cx = (this.cx - 1) & 0xffff; this.ip = this.cx !== 0 ? (nx() + d) & 0xffff : nx(); return; }   // loop
+      case 0xe8: { const d = rel16(); this.push(nx()); this.ip = (nx() + d) & 0xffff; return; }
+      case 0xe9: { const d = rel16(); this.ip = (nx() + d) & 0xffff; return; }
+      case 0xeb: { const d = rel8(); this.ip = (nx() + d) & 0xffff; return; }
       case 0xf6: case 0xf7: {
         const w = op === 0xf7, e = this.ea(b, p, seg);
         switch (e.reg) {
@@ -234,7 +247,7 @@ export class X86 {
             else { const n = this.ax; const q = Math.floor(n / d); if (q > 255) throw new Error('divide overflow'); this.setR(0, false, q); this.setR(4, false, n % d); }
             break;
           }
-          default: throw new Error('unsupported f6/f7 form ' + e.reg);
+          default: throw new X86Unsupported('unsupported f6/f7 form ' + e.reg);
         }
         break;
       }
@@ -245,17 +258,17 @@ export class X86 {
       case 0xfe: case 0xff: {
         const w = op === 0xff, e = this.ea(b, p, seg);
         if (e.reg === 0 || e.reg === 1) { const cf = this.cf; const v = this.alu(e.reg === 0 ? 0 : 5, this.rd(e, w), 1, w)!; this.wr(e, w, v); this.cf = cf; }
-        else if (op === 0xff && e.reg === 2) { const t = this.rd(e, true); this.push(ni); this.ip = t; return; }
+        else if (op === 0xff && e.reg === 2) { const t = this.rd(e, true); this.push(nx()); this.ip = t; return; }
         else if (op === 0xff && e.reg === 4) { this.ip = this.rd(e, true); return; }
         else if (op === 0xff && e.reg === 6) { this.push(this.rd(e, true)); }
-        else throw new Error('unsupported ff/fe form ' + e.reg);
+        else throw new X86Unsupported('unsupported ff/fe form ' + e.reg);
         break;
       }
       default:
         if (op >= 0xb0 && op <= 0xb7) { this.setR(op & 7, false, imm8()); break; }
         if (op >= 0xb8 && op <= 0xbf) { this.setR(op & 7, true, imm16()); break; }
-        throw new Error(`unsupported opcode ${op.toString(16)} at CS:${this.ip.toString(16)}`);
+        throw new X86Unsupported(`unsupported opcode ${op.toString(16)} at CS:${this.ip.toString(16)}`);
     }
-    this.ip = ni;
+    this.ip = nx();
   }
 }
