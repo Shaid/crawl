@@ -42,6 +42,8 @@ What a remake rules core can take **as is**. Each unit is a real routine run in 
 
 **Pass 6 (2026-11-26, `rules7.py` / `rules5.ts` additions, 14.2, 14.7, 15.6, 15.7):** exchange-stats OVL+0x201A (3,000), roster-screen party add/remove CODE+0x6E0 (3,000), chest disarm CODE+0x1AEC2 / 0x1AF6E (3,000 each), trap damage on the party CODE+0x1A90E with the real `damage_char` (3,000). Closed by census: starting gold = 0, roster-full is a message, no roster delete exists, food is consumed only by rest, the thief byte `+0x1E` has four readers (unlock, party average, disarm, display).
 
+**Pass 7 (2026-12-04, `rules8.py` / `rules7.ts`, section 16): the event.dat script interpreter.** The cell trigger CODE+0x175E2 with the record parser, the handler runner (segment skip, era gate, opcode loop), all 51 opcode routines and their helpers, the deferred handlers of the location 60..70 records (loaded by the real CODE+0x92F2) and the no-match fight: `evcell` 2,987 vectors (synthetic event files, every opcode, every host call; 277 committed) and `evretail` 2,730 (every triplet of the user's event.dat, never committed), null controls (facing bit, era gate, token length table, the battle continuation).
+
 **Open after pass 6:**
 - `mm2-rules-world`: the party command menu CODE+0x119C2 (UI; key map recorded in 14.7) and the main command loop CODE+0xF1C; trap animation/picker are UI.
 - `mm2-rules-chargen`: none.
@@ -599,3 +601,53 @@ The main command loop CODE+0xF1C dispatches the keys (move: step handler `LAB_03
 
 > **Correction (2026-11-26):** the pass-4 vectors for the Beacon, Fly, Teleport and Town Portal handlers scripted a confirm key even when the cast skipped the confirm (`A4-16140 != 0`), so the *direction/spot key* those handlers read was the confirm key: their success paths were barely exercised. `ncspell2` now scripts the prompt only when it occurs; the ports passed unchanged.
 > **Correction (2026-11-26):** harness trap: Unicorn does not apply hooks added after a block was translated; a setup that ran game code left that code unrecorded (missing reads in the footprint). `Rec.run` now flushes translated blocks after the setup.
+
+## 16. Pass 7: the event.dat script interpreter (harness; `rules8.py` / `rules7.ts` / `__tests__/rules7.test.ts`)
+
+Unit `evcell`: CODE+0x175E2 `run_cell_events()` run whole on a party, a position, a facing and a resident event file (synthetic files for the committed subset; the user's own file for the gitignored full set and the `evretail` sweep of all 2,730 triplets of screens 0..59). Real callees: `char_ptr`, `damage_char`, the able tests 0x47A2 / 0x47EC, the title count 0x4614, the pack remove 0x46F0, `pay_gold` / `pay_gems` (15.2), `in_range` 0x63CC, `rand`, the record loader 0x92F2. Logged stubs (they become the engine's host calls): the three key readers (0x97A2, 0x1E9CE, 0x22586), the line input 0x3E32, sound 0x6FB8, the audio wait 0x6798, the sign picture calls 0x3266 / 0x316E, the map loader 0x1B2A, the battle routine 0x51C2, and the 24 service routines of opcode 0x0E. Text, windows and redraws are quiet. A vector whose script ran the program counter out of the A4 window (a runaway token skip, undefined memory in the game) is dropped.
+
+**Memory.** The current location's record is copied into the buffer `A4-18376` (at most 0x8AC bytes) by CODE+0x92F2 from the resident file (pointer `A4-4360`; location `A4-31218`, 6-byte big-endian header entries). The map loader sets `A4-31060 = 0xFFFF` so the next trigger parses the record (CODE+0x1754A: the triplets up to `00 00 00`, then `A4-31060` = the string table = the word's position + the little-endian word, `A4-23620` = the first script). Program counter `A4-31062` (a signed index into the buffer), abort byte `A4-31210`, condition byte `A4-31057`, redraw flags `A4-31056` (bit 0 status, 1 text window, 2 view), text buffer `A4-23868`.
+
+**Trigger** (CODE+0x175E2; the main loop calls it while the cell byte `A4-21974` has bit 7 and `A4-31058` is set, clearing `A4-31058` first; a step and the map loader set it, CODE+0x1372 / 0x1CE0, code). Facing bit = `u8[]@A4-27622[A4-21975]` = 0x10 / 0x20 / 0x40 / 0x80. The triplets are walked from the start; the first `(y << 4) | x` match whose condition byte has the facing bit runs its handler and ends the walk; matches with the wrong facing still count as matches. Then a **deferred handler** (`A4-23878 != 0xFF`, set by opcode 0x0E) runs on the location 60..70 record left in the buffer (`A4-31060` = its first little-endian word, program counter 2), after which the screen's own record is reloaded and re-parsed. **An event cell with no triplet at all fights**: the monster slots `A4-4574[0..10]`, the count `A4-30654` and `A4-31083` are cleared and the battle routine runs (it generates a random encounter, 10.1); afterwards, if the party is still on the cell, the cell's event bit is cleared in both the cell byte and the collision page (one fight per cell), otherwise `A4-31058 = 1`.
+
+**Handler** (CODE+0x17262 `run(h)`): skip `h` 0xFF-terminated segments; if the program counter is not below the string table, only the end test runs. **Era gate:** the handler runs only when its first opcode is 0x22 (the era range test) or the screen's era byte `A4-22027` (from the attrib record) equals the current era `A4-31157` (the low byte of `A4-31158`); otherwise it returns without the cleanup. The loop executes opcodes while the next byte is not 0xFF and the abort byte is clear; at a 0xFF with no abort the cleanup CODE+0x171AC runs (sign off, `A4-21960 = 0xFF`, redraws by `A4-31056`, bit 2 also clears `A4-30046`; `A4-31056 = 0`). Opcode 0x00 and any opcode >= 0x33 set the abort byte.
+
+**Opcodes** (operand counts as `event-vm.ts`; every one harness-verified; `cond` = `A4-31057`):
+
+| Op | Routine | Behaviour |
+|---|---|---|
+| 01-06 | 0x15924..0x15AEE | text string `k` of the location (the k-th 0xFF-terminated string from `A4-31060`) copied to `A4-23868`, bit 7 dropped, `@` -> line break; 01 sets flag bit 0, 02 bit 1, 03 bits 0-1; 04-06 draw nothing when `A4-31201` is set; 06 replaces `-` by `{` (scanning one byte past an empty string, as the game does) |
+| 07 / 08 | 0x15CE6 | wait for Space (07 reads keys with 0x1E9CE when `A4-31202` is 0, else 0x22586; 08 sets `A4-29148 = 0xFD` and reads 0x97A2) |
+| 09 / 0A | 0x15D3C | `cond = 0`; read keys (same readers) until Y or N after `toupper`; Y -> `cond = 1` |
+| 0B | 0x15DB0 | sign picture: `A4-21960` = 75 for an operand >= 0x80, else a byte of one of five tables chosen by the area type `A4-31203` (0..6); flag bit 2 |
+| 0C | 0x15E12 | map transition: screen operand bit 6 -> `rand(1,20)+5` (+0x10 when >= 0x11, bit 7 set); bit 7 -> the square is `rand(1,255)`; `A4-31217/-31216` = the square, the loader runs with `screen & 0x3F`, the script ends (abort + cleanup) and `A4-31058 = 1` |
+| 0D / 1D | | sound id / audio wait `n*7+1` (host) |
+| 0E | 0x160C2 | abort set, `A4-31046 = 2`; selector 1 (`A4-31046 = 1`), 2-8, 100, 126-131, 201-207, 226 run a service routine; 253 runs one whose answer in the abort byte selects two follow-ups (2: `A4-31218 = A4-31148`, 3: another routine; else abort 1); any other selector in the ranges 9-16, 17-55, 56-75, 76-84, 86-91, 92-94, 101-105, 106-124, 151-152, 227-243, 244-251 loads location 60..70 (CODE+0x92F2 with `A4-31218` swapped) and sets the deferred handler `selector - base` (bases 8, 16, 55, 75, 85, 91, 100, 105, 150, 226, 243). A selector outside them uses an uninitialised local in the game (retail has one such selector, on screen 23: open) |
+| 0F / 29 / 14 | | end (abort + cleanup) / abort only / end and clear the cell's event bit (page and cell byte) |
+| 10 / 11 / 2B | 0x157FC | skip `n` tokens when cond != 0 / cond == 0 / the latch `A4-30653` != 0; a token's length is the word table `A4-27848[opcode]` (entry 0 is 0) |
+| 12 / 13 | 0x16300 | fight: ten monster bytes to `A4-4574`; 12 (fixed, `A4-31083 = 0x80`) also slot 10 `A4-4564` and the count `A4-30654`, 13 (random) clears both; `A4-20302 = 0`; battle; the script ends (abort, no cleanup); a party still able to act re-runs the cell when `A4-30653` or `A4-20302` is set |
+| 15 / 18 | 0x16426 | member field test / masked write: member spec (0 = everyone, 1..party, 9 = the picked member, bit 7 = use the old condition as the value), field selector `A4-23870` (the low byte: the member-field table below), mask; test ORs `field & mask` (mask 0 = the whole byte) into cond, write stores `(field & mask) | value` |
+| 16 / 28 | 0x16520 / 0x16C86 | item scan (pack +0x3A or equipped +0x28, count matches of the first member that has any) / remove the first pack copy (CODE+0x46F0) |
+| 17 / 1A | 0x15620 | load / store a script variable: ids 0-23 `A4-31115+id`, 0x23 `-31144`, 0x27-0x2A `-31140..`, 0x2B `-31136`, 0x2C `-31135`, 0x32 `-31126`, 0x33 `-31120`, 0x3B-0x3E `-31119..-31116`, 0x80-0x83 `-31125..`, 0x84 the era byte `-31157`; any other id sets flag bit 0 and points at address 0 |
+| 19 | 0x165D8 | give item (id, charges, flags; bit 7 of the member spec = the id is cond; the spec is otherwise ignored): the first free pack slot of the first member with one, else the first free of the three found-item slots `A4-16156/-16153/-16150` and `A4-31052 = 0xFF` |
+| 1B / 1C | | cond < n -> 0 / cond = `rand(1, n)` |
+| 1E | | wait up to n polls of key reader 0x22586 (any key ends it) |
+| 1F / 20 | 0x1690E (field update 0x167B0) | add (saturating at the field's width) / subtract (refused below zero: cond 0, nothing written for this and later members) a 24-bit value (or cond, bit 7) to the member field, writing the low `op` bytes (3 counts as 4) through the field pointer `A4-1192` |
+| 21 | | patch the square (y, x nibble byte): visual page `A4-21946`, collision page `A4-21690`; flag bit 2 |
+| 22 / 23 | | cond = era in [lo, hi] / day gate: 0xB5 odd, 0xB6 even, else [lo, hi] on the calendar byte `A4-31198[era]+1` |
+| 24 / 25 | | pay gold (little-endian word) / gems (big-endian word) from the party pool (15.2); cond = paid |
+| 26 / 27 | 0x16BC0 | pick a member (a digit 1..party with condition < 0x81; ESC ends the script): cond = `A4-23874` = `A4-23871` = the member |
+| 2A | | the found-item buffer: gold (24 bit) `A4-16144`, gems `A4-16146`, three items; `A4-31052 = 0xFF` |
+| 2C | | `A4-31160 += n`, flag bit 0 |
+| 2D | 0x16DBA | class (+0x0F), race (+0x0C, bit 6) or sex (+0x0E, bit 7) equal to one of two values: every member (bit 5 clear) or any (bit 5) |
+| 2E | | OR a value into byte `81 + (operand - 0x6E)` of members whose class is 4 / 2 (or 3 / 1, operand bit 7) |
+| 2F / 30 | 0x16FEA / 0x17034 | a typed answer of up to 10 characters (space padded) / compare it, upper-cased, with ten stored bytes `0x11A - c` (cond = all equal). The stored bytes are copy-protection or riddle answers: never written down |
+| 31 | 0x170BC | damage (little-endian word, or cond) one member, the picked one or everyone through `damage_char` with no saves; the script aborts when nobody can act |
+| 32 | 0x17190 | cond = the title-nibble count (CODE+0x4614) |
+
+**Member field** CODE+0x17766 (selector byte, bit 7 = the low byte of a word / long field): selector 0 = the roster index of the record (CODE+0x181B0), 1 = the same with hirelings as 0x80, 2 = byte +0; 3..127 map to fixed record offsets (the 128-entry table, `rules7.ts FIELD`); width word for 0x20, 0x28, 0x35, 0x38, 0x3A, 0x3C, long for 0x31, 0x3E. The value is read into `A4-1194` / `A4-1196` / `A4-1200`.
+
+**Battle continuation.** Everything the routine does after the battle routine returns is fixed (the fight opcodes end their script; the no-match path only clears or re-arms the cell), so a turn-based host can stop at the battle and finish later: `resumeAfterBattle` (verified against the uninterrupted vectors, with a null control). The engine passes the latch bytes back as the real encounter rule (10.2) left them.
+
+**Grades of what remains:** the map loader CODE+0x1B2A beyond the event state (pages, attrib, the screen's area checks) is the engine's `enterScreen` (code); the services behind opcode 0x0E are separate screens, located but not harnessed (roles read from their screen text: inn, training, tavern, temple, mage guild, blacksmith, two special halls, rest, vendors, trap and found-item handlers, a control room); the sign pictures and sounds are not drawn or played; selector 254 on screen 23 is undefined in the game.
+

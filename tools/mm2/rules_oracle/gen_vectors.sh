@@ -35,3 +35,7 @@ for spec in cgxchg:3000:120 trapfx:3000:300 partytoggle:3000:150 disarm:3000:500
   $PY rules7.py $unit generated/$unit.json --n ${n:-2000}
   $PY rules7.py subset generated/$unit.json vectors/$unit.json.gz --n $sub $flags
 done
+# pass 7 (the event.dat script interpreter): rules8.py; `evcell` commits synthetic event files only, `evretail` (every retail triplet) stays in generated/
+$PY rules8.py evcell generated/evcell.json --n 3000
+$PY rules8.py subset generated/evcell.json vectors/evcell.json.gz --n 200 --synthetic
+$PY rules8.py evretail generated/evretail.json

@@ -169,7 +169,7 @@ export function payPool(m: Mem, kind: 'gold' | 'gems' | 'food', amount: number, 
 /* ------------------------------------------------------------------ shop: sell and examine */
 
 /** CODE+0x46F0 remove_item(buyer, slot): pack slots above `slot` move down one (id +0x3A, charges +0x40, flags +0x46), the last slot (5) is cleared. */
-function removePackItem(m: Mem, who: number, slot: number): void {
+export function removePackItem(m: Mem, who: number, slot: number): void {
   let s = slot & 0xffff;
   while (s !== 5) {
     const x = s16(s);
