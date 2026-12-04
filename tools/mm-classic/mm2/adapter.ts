@@ -66,10 +66,9 @@ export class Mm2Classic {
         // a member's digit: the character sheet CODE+0x907A run by the game's own routine (game-rules 24.3)
         v.party.forEach((_, i) => add(`view.${i + 1}`, { kind: 'command', key: 0x31 + i }, NUMPAD(i + 1), `view member ${i + 1}`, { member: i }));
         add('search', { kind: 'search' }, ['KeyS'], 'search');
-        // C controls, D dismiss, E exchange, Q quick reference: the dispatch's routines on the 68000 interpreter (game-rules 24.3). The dispatch's M (CODE+0x223A, the auto-map
-        // screen, game-rules 25.5; not on the options panel) runs through the engine's `command` and draws its tiles (`command.blits`), but has no key here: the shell
-        // keeps M for its map
-        for (const [k, id, c] of [['KeyC', 'controls', 0x43], ['KeyD', 'dismiss', 0x44], ['KeyE', 'exchange', 0x45], ['KeyQ', 'quickref', 0x51]] as const) add(`cmd.${id}`, { kind: 'command', key: c }, [k], id);
+        // C controls, D dismiss, E exchange, M the auto-map (CODE+0x223A, game-rules 25.5; not on the options panel: its tiles are `command.blits`), Q quick reference:
+        // the dispatch's routines on the 68000 interpreter (game-rules 24.3). The entry's debug 'meet monsters' that M was before is F6 in the shell key map (26.2)
+        for (const [k, id, c] of [['KeyC', 'controls', 0x43], ['KeyD', 'dismiss', 0x44], ['KeyE', 'exchange', 0x45], ['KeyM', 'automap', 0x4d], ['KeyQ', 'quickref', 0x51]] as const) add(`cmd.${id}`, { kind: 'command', key: c }, [k], id);
         if (v.loot.length) add('loot.take', { kind: 'takeLoot', char: this.ui.selected }, ['KeyL'], 'take the loot');
         break;
       }

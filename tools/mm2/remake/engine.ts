@@ -166,6 +166,10 @@ export interface Mm2State {
   bwait?: BattleAsk | null;
   /** the control room CODE+0x14EA4 waiting for a key ('control' mode, game-rules 22): the memory before it, the keys and idle polls so far, the interpreter's tag to resume */
   ctl?: CtlWait | null;
+  /** the screen palette's source (game-rules 26.4, code): every image load (CODE+0x23322) reads the file's 32 colours into A4-1264, and the map loader's end
+   * (CODE+0x1CC8) and an encounter's picture load (CODE+0x23ACA) put A4-1264 on the screen (LoadRGB4 CODE+0x23ED2). `file`: the `.32` the loader loaded last;
+   * `anm`: the `NN.anm` an encounter loaded since (colours 0-17 from it, 18-31 kept from the screen); null = nothing recorded (an old save) */
+  scrPal?: { file: string | null; anm: number | null } | null;
   /** the water hazard's message waiting for a key (game-rules 20.2): the memory before the loop head and the command key it ran after */
   hz?: { snap: FlatMem; k: number } | null;
   /** an explore command's routine waiting for a key ('command' mode, game-rules 24.3): replayed on the 68000 interpreter from the memory after the dispatch with the keys so far */
@@ -295,7 +299,12 @@ function enterScreen(st: Mm2State, screen: number, x: number, y: number, facing:
 function gotoIo(st: Mm2State): GotoIo { return gotoIoOn(st, st.mem); }
 function gotoIoOn(st: Mm2State, m: FlatMem): GotoIo {
   return { call: (name, args) => {
-    if (name === 'load') return 0x3c0000 + args[0];
+    if (name === 'load') {
+      // CODE+0x23322 reads the file's palette into A4-1264 (0x2340A); the loader's end loads it into the screen (0x1CC8): the last file wins (game-rules 26.4)
+      const h = 0x3c0000 + args[0], file = handleName(st, h);
+      if (file) st.scrPal = { file, anm: null };
+      return h;
+    }
     if (name === 'evrec' && st.world.evf.length) loadRecord(m);
     return 0;
   } };
@@ -1047,6 +1056,9 @@ function startEncounter(st: Mm2State, emit: Emit, keep = false) {
   const ids = Array.from({ length: Math.min(c.r8(A(MCOUNT)), 10) }, (_, i) => c.r8(A(SLOTTYPE) + i));
   st.prompt = { surprise: c.r8(A(-31083)), monsters: ids.map(id => ({ id, name: st.world.monsterNames[id] })), count: c.r8(A(MCOUNT)) };
   st.mode = 'prompt';
+  // CODE+0x12C6E -> 0x316E: the group's picture (the record byte & 0x7F, CODE+0x4ED2) is loaded and its colours 0-17 go on the screen with 18-31 kept
+  // (CODE+0x23A92 .. 0x23ACA, game-rules 26.4); the load is skipped when an event script shows the same picture (A4-21960, not modelled)
+  if (ids.length) st.scrPal = { file: st.scrPal?.file ?? null, anm: st.world.monstersRaw[ids[0] * 26 + 0x15] & 0x7f };
   emit('encounter', { surprise: st.prompt.surprise, monsters: st.prompt.monsters.map(x => x.name), count: st.prompt.count });
   if (st.prompt.surprise === 3) answerPrompt(st, { kind: 'prompt', choice: 'attack' }, emit);   // the monsters surprised the party: no prompt (10.2)
 }
@@ -1666,7 +1678,7 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       fe: st.fe ? { screen: st.fe.screen, snap: b64(st.fe.snap.win), keys: st.fe.keys, shown: st.fe.shown } : null,
       bk: st.bk ? { snap: b64(st.bk.snap.win), keys: st.bk.keys, shown: st.bk.shown } : null, bwait: st.bwait ?? null,
       ctl: st.ctl ? { snap: b64(st.ctl.snap.win), keys: st.ctl.keys, shown: st.ctl.shown, tag: st.ctl.tag, phase: st.ctl.phase } : null,
-      hz: st.hz ? { snap: b64(st.hz.snap.win), k: st.hz.k } : null, xc: st.xc ? { ...st.xc, snap: b64(st.xc.snap.win) } : null, line: st.line ?? null, disk: st.disk ? b64(st.disk) : null };
+      hz: st.hz ? { snap: b64(st.hz.snap.win), k: st.hz.k } : null, xc: st.xc ? { ...st.xc, snap: b64(st.xc.snap.win) } : null, line: st.line ?? null, disk: st.disk ? b64(st.disk) : null, scrPal: st.scrPal ?? null };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world, bytes): Mm2State {
@@ -1689,7 +1701,7 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
     if (o.hz) { const snap = loadMem(world, res); snap.win.set(unb64(o.hz.snap)); wireResident(snap, world, res); hz = { snap, k: o.hz.k }; }
     let xc: CmdWait | null = null;
     if (o.xc) { const snap = loadMem(world, res); snap.win.set(unb64(o.xc.snap)); wireResident(snap, world, res); xc = { ...o.xc, snap }; }
-    const st: Mm2State = { world, seed: o.seed, tick: o.tick, mem, maps: res.subarray(0, maps.length), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot ?? [], chest, cont: o.cont ?? null, screen: o.screen, from: o.from, ev, evBattle: o.evBattle ?? null, evText: o.evText ?? [], svc: o.svc ?? null, msgLog: o.msgLog ?? [], fe, bk, bwait: o.bwait ?? null, ctl, hz, xc, line: o.line ?? null, disk: o.disk ? unb64(o.disk) : null };
+    const st: Mm2State = { world, seed: o.seed, tick: o.tick, mem, maps: res.subarray(0, maps.length), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot ?? [], chest, cont: o.cont ?? null, screen: o.screen, from: o.from, ev, evBattle: o.evBattle ?? null, evText: o.evText ?? [], svc: o.svc ?? null, msgLog: o.msgLog ?? [], fe, bk, bwait: o.bwait ?? null, ctl, hz, xc, line: o.line ?? null, disk: o.disk ? unb64(o.disk) : null, scrPal: o.scrPal ?? null };
     // a battle saved before game-rules 21 (no menu wait recorded): who the menu asks first
     if (st.mode === 'battle' && !o.bk && o.bwait === undefined) st.bwait = peekRound(st);
     // version 1 (before game-rules 20): the map loader's area bytes, the neighbour pages and the view cells were not kept; fill them in (the wandering-roll option is dropped)

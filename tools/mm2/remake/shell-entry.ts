@@ -21,6 +21,8 @@ export const MM2_KEYMAP: Record<string, { cmd: Mm2Cmd; repeat: boolean }> = {
   ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map(d => [`Digit${d}`, k({ kind: 'answer', key: 0x30 + d })])),
   // debug: open a town service without its event cell (in the picture, a waiting service takes every key through the view's own key hook)
   ...Object.fromEntries(VISIT_KEYS.map((s, i) => [`F${i + 1}`, k({ kind: 'visit', service: s })])),
+  // debug: meet monsters (M in the walker view; the original-mode view gives M to the game's auto-map, game-rules 26.2)
+  F6: k({ kind: 'encounter' }),
 };
 
 /** the debug text HUD (`?hud=1`) and the old walker-only picture (`?mm2view=walker`) stay behind page flags; the default picture is the original-mode screen */
@@ -34,7 +36,7 @@ export const mm2Entry: EngineEntry = {
   engine: Mm2Engine,
   hints: {
     keymap: MM2_KEYMAP,
-    help: 'The game\'s keys: cursor keys / keypad 8 2 4 6 move and turn, B bash, R rest, U unlock, P / O protection / options panel, 1-8 view a member; at an encounter A attack, B bribe (1-3, amount, Enter), H hide, R run; in battle one key per member: A attack, F fight, S shoot, B block, R run, C cast (Space fights the round now); events and services take their own keys. W/S/Q/E also move; M meets monsters, F1-F5 open the inn, training, temple, guild, shop (debug). ?hud=1 shows the debug HUD, ?mm2view=walker the old view. A new game starts at the title: its menu strip (click the bar) has the roster viewer, new characters and the way to town; ?front=0 skips it.',
+    help: 'The game\'s keys: cursor keys / keypad 8 2 4 6 move and turn, B bash, R rest, U unlock, P / O protection / options panel, 1-8 view a member; at an encounter A attack, B bribe (1-3, amount, Enter), H hide, R run; in battle one key per member: A attack, F fight, S shoot, B block, R run, C cast (Space fights the round now); events and services take their own keys. M the auto-map. W/S/Q/E also move; F6 meets monsters (M in the walker view), F1-F5 open the inn, training, temple, guild, shop (debug). ?hud=1 shows the debug HUD, ?mm2view=walker the old view. A new game starts at the title: its menu strip (click the bar) has the roster viewer, new characters and the way to town; ?front=0 skips it.',
     describeEvent: (e: Mm2Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
     hud: (v: Mm2View) => (flag('hud') || flag('mm2view', 'walker') ? hudLines(v, new Mm2Keys(), []).filter(l => !l.startsWith('W/S move')).slice(0, 18) : []),
     // a new game starts at the front end (title, menu, roster screen: game-rules 19) in the original-mode view; ?front=0 starts in town with the roster's first six

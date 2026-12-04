@@ -8,6 +8,7 @@ import { Mm2Engine, type Mm2World, type Mm2State, type Mm2Cmd } from '../../mm2/
 import { retailFiles, haveRetail } from '../../mm2/remake/node-files';
 import { Mm2Classic } from './adapter';
 import { actionForKey } from '../dispatch';
+import { MM2_KEYMAP } from '../../mm2/remake/shell-entry';
 
 const have = haveRetail();
 let W: Mm2World | null = null;
@@ -78,10 +79,26 @@ describe.skipIf(!have)('MM2 adapter: keys and the action list send the same comm
     expect(other.log).not.toEqual(k.log);
   });
 
-  it('the game\'s keys only: W and M are not actions of the original mode (the shell map keeps them as aliases)', () => {
+  it('the game\'s keys only: W is not an action of the original mode (the shell key map keeps it as an alias); M is the game\'s auto-map', () => {
     const st = Mm2Engine.newGame(world(), 1, {}) as Mm2State, ad = new Mm2Classic(), acts = ad.actions(Mm2Engine.view(st));
-    for (const k of ['KeyW', 'KeyM']) expect(actionForKey(acts, k)).toBeNull();
-    for (const k of ['ArrowUp', 'Numpad4', 'KeyB', 'KeyR', 'KeyU', 'KeyP', 'Digit1', 'KeyS']) expect(actionForKey(acts, k)).not.toBeNull();
+    expect(actionForKey(acts, 'KeyW')).toBeNull();
+    for (const k of ['ArrowUp', 'Numpad4', 'KeyB', 'KeyR', 'KeyU', 'KeyP', 'Digit1', 'KeyS', 'KeyM']) expect(actionForKey(acts, k)).not.toBeNull();
+  });
+
+  it('M runs the dispatch\'s CODE+0x223A (the auto-map, game-rules 25.5) as the game\'s command; Esc leaves it; the debug encounter moved to F6 in the shell key map', () => {
+    const st = Mm2Engine.newGame(world(), 1, {}) as Mm2State, ad = new Mm2Classic();
+    const a = actionForKey(ad.actions(Mm2Engine.view(st)), 'KeyM')!;
+    expect(a.cmd).toEqual({ kind: 'command', key: 0x4d });
+    Mm2Engine.step(st, [ad.apply(Mm2Engine.view(st), a.id)!]);
+    expect(st.mode).toBe('command');
+    expect(Mm2Engine.view(st).command).toBeTruthy();   // the routine's screen (tiles only for squares the view redraw marked, A4-20300)
+    const esc = actionForKey(ad.actions(Mm2Engine.view(st)), 'Escape')!;
+    Mm2Engine.step(st, [ad.apply(Mm2Engine.view(st), esc.id)!]);
+    expect(st.mode).toBe('explore');
+    expect(MM2_KEYMAP.F6.cmd).toEqual({ kind: 'encounter' });
+    // null control: outside explore (an encounter's prompt) M is not the auto-map
+    Mm2Engine.step(st, [{ kind: 'encounter' }]);
+    if (st.mode !== 'explore') expect(actionForKey(ad.actions(Mm2Engine.view(st)), 'KeyM')?.cmd ?? null).not.toEqual({ kind: 'command', key: 0x4d });
   });
 
   it('S searches (the game\'s own command, game-rules 20.5); the chest screen takes 1-4 and its picker a digit or Esc', () => {

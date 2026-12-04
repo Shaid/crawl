@@ -9,7 +9,7 @@ import { paintBlits } from './view3d';
 import { composeAnmFrame } from '../../mm2/anm';
 import { paletteWordsToRGB } from '../../mm2/image32';
 import { blitIndexed, W, H } from './painter';
-import { Mm2Presenter, loadAssets, fetchRetail, animFrame, VIEW, type FetchData } from './presenter';
+import { Mm2Presenter, loadAssets, fetchRetail, animFrame, VIEW, MONSTER_BOX, monsterBox, type FetchData } from './presenter';
 import { frontPicture, TitleAnim } from './front-view';
 import { frontKey } from './front-keys';
 import type { MmAction } from '../model';
@@ -27,7 +27,8 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
   const pres = new Mm2Presenter(assets);
   const doc = ctx.canvas.ownerDocument;
   const mk = () => { const c = doc.createElement('canvas'); c.width = W; c.height = H; return c; };
-  const viewCanvas = mk(), textCanvas = mk(), picCanvas = mk();
+  const viewCanvas = mk(), textCanvas = mk(), picCanvas = mk(), boxCanvas = mk();
+  const bg = boxCanvas.getContext('2d')!;
   const poseOf = (v: Mm2View) => ({ level: v.pose.screen, x: v.pose.x, y: v.pose.y, facing: (v.pose.facing & 3) as 0 | 1 | 2 | 3 });
   const st0 = ctx.state() as Mm2State;
   const walker = await createWalkerSurface({ ...ctx, canvas: viewCanvas }, poseOf(Mm2Engine.view(st0)), { poseOf, load: (level, pose) => loadMM2View(ctx.assetBase, level, pose) });
@@ -105,21 +106,30 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
       }
       ctlMs = 0;
       const pic = pres.picture(st);
-      if (pic === 'view') {
-        // the game's own view redraw (CODE+0x53A0 on the interpreter, game-rules 25.4) from the user's .32 pictures; the walker only when it cannot run
+      // the screen palette (game-rules 26.4): the last image the map loader loaded, with an encounter picture's colours 0-17
+      const spal = pres.screenPalette(st);
+      // the game's own view redraw (CODE+0x53A0 on the interpreter, game-rules 25.4) from the user's .32 pictures; the walker only when it cannot run
+      const drawView = () => {
         const v3 = viewPicture(st);
-        if (v3) { const buf = new Uint8ClampedArray(W * H * 4); paintBlits(buf, v3.blits, n => pres.image(n)); pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0); }
+        if (v3) { const buf = new Uint8ClampedArray(W * H * 4); paintBlits(buf, v3.blits, n => pres.image(n), undefined, spal); pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0); }
         else { walker.render(view, frame); g.drawImage(viewCanvas, VIEW.srcX, VIEW.srcY, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h); }
-      }
+      };
+      if (pic === 'view') drawView();
       else if (typeof pic === 'object') {
+        // an encounter's picture (game-rules 26.3, code): over the view, in a 96 x 96 box the game composes at (64, 40) of the view's page and copies to (64, 40)
+        // at the prompt or to (16, 20) in battle; the rest of the view window in battle keeps the view (hyp)
+        drawView();
         const a = pres.anm(pic.picture);
         if (a) {
           const f = animFrame(a, t);
           const img = composeAnmFrame(a, f, a.image.frames[0].width, a.image.frames[0].height);
+          const S = MONSTER_BOX.size, src = MONSTER_BOX.src, box = monsterBox(st.mode === 'battle');
           const buf = new Uint8ClampedArray(W * H * 4);
-          // hyp placement: centred in the view window (mm-ui-layout-capture)
-          blitIndexed(buf, img, paletteWordsToRGB(a.image.paletteWords), VIEW.x + ((VIEW.w - img.width) >> 1), VIEW.y + ((VIEW.h - img.height) >> 1), { x0: VIEW.x, y0: VIEW.y, x1: VIEW.x + VIEW.w - 1, y1: VIEW.y + VIEW.h - 1 });
-          pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0);
+          blitIndexed(buf, img, spal ?? paletteWordsToRGB(a.image.paletteWords), src.x + MONSTER_BOX.inset.x, src.y + MONSTER_BOX.inset.y, { x0: src.x, y0: src.y, x1: src.x + S - 1, y1: src.y + S - 1 });
+          pg.putImageData(new ImageData(buf, W, H), 0, 0);
+          // the view behind the box goes with it (through a copy: the two rectangles overlap)
+          if (box.x !== src.x || box.y !== src.y) { bg.clearRect(0, 0, S, S); bg.drawImage(ctx.canvas, src.x, src.y, S, S, 0, 0, S, S); g.drawImage(boxCanvas, 0, 0, S, S, box.x, box.y, S, S); }
+          g.drawImage(picCanvas, src.x, src.y, S, S, box.x, box.y, S, S);
         }
       }
       g.drawImage(textCanvas, 0, 0);

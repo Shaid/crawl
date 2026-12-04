@@ -78,11 +78,32 @@ export class Mm2Presenter {
     return img ? paletteWordsToRGB(img.paletteWords) : this.assets.pal;
   }
 
+  /** the screen palette's 32 words in play (game-rules 26.4, code): the map loader's end loads A4-1264, the colours of the last `.32` it loaded (the image
+   * loader CODE+0x23322 reads them at 0x2340A); an encounter's picture load keeps colours 18-31 of the screen and takes 0-17 from the `.anm` (CODE+0x23A92).
+   * The area pictures use colours 0-3 and 18-31 only, the monster pictures 0-17; the text pens in play are 1, 2 and the popup pens 18 / 22 the start-up sets
+   * (19.6). Null while a file is loading or missing (the caller keeps `assets.pal`). An old save without the record: the slot the area's last load fills */
+  screenWords(st: Mm2State): number[] | null {
+    const src = st.scrPal ?? { file: this.lastAreaFile(st), anm: null };
+    const img = src.file ? this.image(src.file) : null;
+    if (!img) return null;
+    const w = img.paletteWords.slice(0, 32);
+    if (src.anm !== null) { const a = this.anm(src.anm); if (!a) return null; for (let i = 0; i < 18; i++) w[i] = a.image.paletteWords[i] ?? 0; }
+    return w;
+  }
+  screenPalette(st: Mm2State): Rgb[] | null { const w = this.screenWords(st); return w ? paletteWordsToRGB(w) : null; }
+  /** CODE+0x173C's load order (rules13 `AREA_FILES`): the last file of each area case goes to A4-31262 (town, cave, castle) or A4-31266 (the overland) */
+  private lastAreaFile(st: Mm2State): string | null {
+    const t = st.mem.r8(0x167ffe - 31203), h = st.mem.r32(0x167ffe + ([3, 4, 6].includes(t) ? -31266 : -31262)), code = this.assets.exe.code;
+    if (h < 0x3c0000 || h >= 0x3c0000 + code.length) return null;
+    let s = ''; for (let i = h - 0x3c0000; code[i] && s.length < 16; i++) s += String.fromCharCode(code[i]);
+    return /^[a-z0-9]+\.32$/i.test(s) ? s.toLowerCase() : null;
+  }
+
   /** recompose the text screen when the engine or the UI state changed; true when it did */
   update(st: Mm2State): boolean {
     const v = Mm2Engine.view(st);
     this.adapter.sync(v);
-    const k = `${st.tick}|${JSON.stringify(this.adapter.ui)}|${v.mode}|${this.openMenu}|${this.pics.size}`;
+    const k = `${st.tick}|${JSON.stringify(this.adapter.ui)}|${v.mode}|${this.openMenu}|${this.pics.size}|${v.mode === 'front' ? '' : this.screenWords(st)?.join(',')}`;
     if (k === this.key && this.scr) return false;
     this.key = k;
     if (v.mode === 'front') {
@@ -107,7 +128,7 @@ export class Mm2Presenter {
     this.scr = composeScreen({ m: st.mem, exe: this.assets.exe, v, ui: this.adapter.ui, monsterName: id => st.world.monsterNames[id] ?? '',
       battle: scr => { battlePicture(st, scr as unknown as BcTty, exeText(this.assets.exe)); } });
     this.text.fill(0);
-    paintText(this.text, this.scr, this.assets.font, this.assets.pal);
+    paintText(this.text, this.scr, this.assets.font, this.screenPalette(st) ?? this.assets.pal);
     this.hotspots = hotspotsFor(v, this.adapter.actions(v), this.assets.exe, st);
     return true;
   }
@@ -180,6 +201,13 @@ export function hotspotsFor(v: Mm2View, actions: MmAction[], exe: Mm2Exe, st: Mm
   }
   return out;
 }
+
+/** where the game draws an encounter's picture (game-rules 26.3, code): the driver's command 0x17 CODE+0x23C8C composes a 96 x 96 box on the view's page at
+ * (64, 40) (the view behind it, saved at the load, CODE+0x23C3A; the 84 x 86 base frame as clip 1 at (70, 49), CODE+0x23DF4) and copies the box to the screen at
+ * (x, y + 8); the key reader CODE+0x97A2 animates it with (x, y) = (0x40, 0x20), or (0x10, 0x0C) in the battle mode (A4-31154 = 2, CODE+0x97B2). So the box is
+ * (64, 40)-(159, 135) at an encounter and (16, 20)-(111, 115) in battle, the picture 6 right and 9 down inside it */
+export const MONSTER_BOX = { src: { x: 64, y: 40 }, explore: { x: 64, y: 40 }, battle: { x: 16, y: 20 }, size: 96, inset: { x: 6, y: 9 } } as const;
+export const monsterBox = (battle: boolean) => (battle ? MONSTER_BOX.battle : MONSTER_BOX.explore);
 
 /** the frame of the first sequence block at time `ms` (pairs of composed state and delay in ~60 Hz ticks, data-structure 2); which block plays when is open */
 export function animFrame(a: AnmParsed, ms: number): number {

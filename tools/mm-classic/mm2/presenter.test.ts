@@ -14,6 +14,10 @@ import { composeScreen } from './screens';
 import { paintText, W } from './painter';
 import { rowsOf } from './grid-hash';
 import { parseAnm } from '../../mm2/anm';
+import { Mm2Exe } from './exe';
+import type { TextScreen } from './textscreen';
+
+const rowsText = (s: TextScreen) => s.cells.map(r => r.map(c => (c ? String.fromCharCode(c.ch) : ' ')).join(''));
 
 const have = haveRetail() && existsSync(resolve(RETAIL_DIR, 'fonts/mm2/8'));
 const fetchDisk: FetchData = async n => { const p = resolve(RETAIL_DIR, n); return existsSync(p) ? new Uint8Array(readFileSync(p)) : null; };
@@ -106,6 +110,25 @@ describe.skipIf(!have)('MM2 original mode: font, painter, overlays, hotspots (re
     expect(s.cells[6][7]!.ch).toBe(0x10); expect(s.cells[0x11][0x21]!.ch).toBe(0x13);   // the popup corners
     expect(s.cells.slice(7, 17).filter(r => r.slice(8, 33).some(c => c && c.ch > 0x20)).length).toBeGreaterThan(4);
     expect(p.adapter.actions(Mm2Engine.view(st)).map(x => x.keys)).toEqual([['Enter', 'NumpadEnter']]);
+  });
+
+  it('party lines: the number after "/" is the current hit points (+0x5E), not the maximum (+0x74); the game prints no maximum (game-rules 26.1)', () => {
+    const st = Mm2Engine.newGame(world(), 1, {}) as Mm2State;
+    Mm2Engine.step(st, [{ kind: 'warp', screen: 53 }, { kind: 'encounter' }]);
+    if (st.mode === 'prompt') Mm2Engine.step(st, [{ kind: 'prompt', choice: 'attack' }]);
+    for (let r = 0; r < 3 && st.mode === 'battle'; r++) Mm2Engine.step(st, [{ kind: 'round' }]);
+    const A = (d: number) => 0x167ffe + d, exe = new Mm2Exe(new Uint8Array(readFileSync(resolve(RETAIL_DIR, 'mm2'))));
+    const rows = rowsText(mainScreen(st.mem, exe, { mode: 0 }).scr);
+    let hurt = 0;
+    for (let i = 0; i < 8; i++) {
+      const slot = st.mem.r16(A(-31082) + 2 * i); if (slot === 0xffff) continue;
+      const ch = A(-10814) + ((slot << 16) >> 16) * 0x82, cur = st.mem.r16(ch + 0x5e), max = st.mem.r16(ch + 0x74);
+      const line = rows[0x13 + (i >> 1)].slice(i & 1 ? 0x14 : 1, i & 1 ? 0x27 : 0x14);
+      const shown = Number(/\/(\d+)/.exec(line)![1]);
+      expect(shown).toBe(cur);
+      if (cur !== max) { hurt++; expect(shown).not.toBe(max); }   // null control: the maximum would disagree here
+    }
+    expect(hurt).toBeGreaterThan(0);
   });
 
   it('a monster picture animates through its first sequence block', () => {
