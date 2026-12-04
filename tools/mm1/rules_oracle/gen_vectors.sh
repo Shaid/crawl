@@ -3,7 +3,8 @@
 # Needs a venv with unicorn+capstone (reuse ../../mm2/rules_oracle/.venv, or set MM1_PY)
 set -e
 cd "$(dirname "$0")"
-PY=${MM1_PY:-$(realpath ../../mm2/rules_oracle/.venv/bin/python)}
+# no realpath: resolving the venv symlink lands on the system python, which lacks unicorn
+PY=${MM1_PY:-$(pwd)/../../mm2/rules_oracle/.venv/bin/python}
 mkdir -p generated vectors
 # unit:count:subset-size
 for spec in random:2000:80 rollstat:800:30 raceadj:600:40 pclass:600:30 setspell:600:40 hpbonus:1000:50 createcommit:600:20 resetac:1500:50 \

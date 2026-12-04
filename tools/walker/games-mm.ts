@@ -147,12 +147,13 @@ function pagesFromCells(cells: CellJson[][]): { visual: Uint8Array; collision: U
   return { visual, collision };
 }
 
-/** MM1 town start cells + facings, ScummVM `Maps::loadTown` (screen index ->
- * start). Other screens have no fixed start (entered via exits/stairs). */
+/** MM1 town start cells + facings (screen index -> start), from the game's inn exit
+ * (CODE+0x63F5..0x649A, docs/mm1/dosega/data-structure.md "Town starts"). Other
+ * screens have no fixed start (entered via exits/stairs). */
 export const MM1_TOWN_START: Record<number, { x: number; y: number; facing: number }> = {
   0: { x: 8, y: 3, facing: 0 }, // Sorpigal, N
   1: { x: 3, y: 12, facing: 3 }, // Portsmith, W
-  2: { x: 14, y: 8, facing: 3 }, // Algary, W
+  2: { x: 14, y: 13, facing: 3 }, // Algary, W (the game's code; an older note said y 8)
   3: { x: 11, y: 8, facing: 1 }, // Dusk, E
   4: { x: 4, y: 4, facing: 0 }, // Erliquin, N
 };

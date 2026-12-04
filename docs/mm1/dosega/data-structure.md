@@ -585,7 +585,7 @@ the facing masks DS:3C3D..3C44, the light counter, the party effects DS:3C95..3C
 Sorpigal (4, 6) x 8 y 3 N; Portsmith (3, 0x0C) x 3 y 12 W; Algary (3, 2) x 14 y 13 W; Dusk (2, 8) x 11 y 8 E; Erliquin (0x1A, 0x0B) x 4 y 4 N. (code)
 
 > **Correction (2026-12-04):** the start-positions note below (from ScummVM `Maps::loadTown`) gives Algary (14,8); the game's own code puts the party at
-> **(14,13)** facing W (`mov bp,0xD` -> DS:3C39). The other four towns agree. `MM1_TOWN_START` in `tools/walker/games-mm.ts` still has (14,8).
+> **(14,13)** facing W (`mov bp,0xD` -> DS:3C39). The other four towns agree. `MM1_TOWN_START` in `tools/walker/games-mm.ts` now has (14,13).
 
 **Not modelled by the engine's display stubs** (the battle oracle stubs them as screen calls): `pmonst` 0xB958 calls `setmony2` (DS:3CB4 / 38B2,
 the current-monster pointer) and writes DS:3BB8 / 3BBA; `pmonname` writes DS:38BA / 38C9..; `pcharco` DS:38BC; `clearkey` DS:0x61. Every reader of
