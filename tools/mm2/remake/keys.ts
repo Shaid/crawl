@@ -13,14 +13,7 @@ export class Mm2Keys {
 
   key(code: string, v: Mm2View): Mm2Cmd | null {
     if (v.gameOver) return null;
-    if (v.mode === 'event') {   // an event script waits: the key goes to it (Space, Y / N, a member digit, Esc), as the game's own key read
-      const d = /^Digit([0-9])$/.exec(code), l = /^Key([A-Z])$/.exec(code);
-      if (code === 'Space' || code === 'Enter') return { kind: 'answer', key: 0x20 };
-      if (code === 'Escape') return { kind: 'answer', key: 0x1b };
-      if (d) return { kind: 'answer', key: 0x30 + +d[1] };
-      if (l) return { kind: 'answer', key: l[1].charCodeAt(0) };
-      return null;
-    }
+    if (v.mode === 'event' || v.mode === 'service') return modalKey(code, v);
     const digit = /^Digit([1-6])$/.exec(code);
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }
     if (v.mode === 'prompt') {
@@ -58,8 +51,26 @@ export class Mm2Keys {
       case 'KeyT': return { kind: 'train', char: this.sel };
       case 'KeyL': return { kind: 'takeLoot', char: this.sel };
     }
+    const f = /^F([1-5])$/.exec(code);
+    if (f) return { kind: 'visit', service: VISIT_KEYS[+f[1] - 1] };
     return null;
   }
+}
+
+/** debug: F1..F5 open a town service without its event cell */
+export const VISIT_KEYS = ['inn', 'training', 'temple', 'guild', 'shop'] as const;
+
+/**
+ * An event script or a town service waits for the game's own key read: the key goes to it as the character the game reads (Space, Y / N, a letter, a member digit, Esc).
+ * Used by the walker page and by the shell's in-picture surface (it consumes the key before the shell's static map, which cannot know the mode).
+ */
+export function modalKey(code: string, v: Mm2View): Mm2Cmd | null {
+  const d = /^Digit([0-9])$/.exec(code), l = /^Key([A-Z])$/.exec(code);
+  const k = code === 'Space' || code === 'Enter' ? 0x20 : code === 'Escape' ? 0x1b : d ? 0x30 + +d[1] : l ? l[1].charCodeAt(0) : -1;
+  if (k < 0) return null;
+  if (v.mode === 'service') return { kind: 'svcKey', key: k };
+  if (v.mode === 'event') return { kind: 'answer', key: k };
+  return null;
 }
 
 /** the HUD as plain text lines (the shell only prints them) */
@@ -72,7 +83,22 @@ export function hudLines(v: Mm2View, k: Mm2Keys, log: string[]): string[] {
   if (v.loot.length) out.push(`loot: ${v.loot.map(l => l.name).join(', ')} (L takes it)`);
   if (v.event?.text.length) out.push(...v.event.text.flatMap(t => t.split('\n')));
   if (v.event?.need) out.push(v.event.need === 'line' ? '(the script asks for a typed answer)' : '(the script waits for a key: Space, Y / N, 1-8, Esc)');
+  if (v.service) out.push(...serviceLines(v));
   out.push('', ...log.slice(-12));
-  out.push('', 'W/S move, Q/E turn, R rest, U unlock, B bash, T train, M meet monsters (debug)');
+  out.push('', 'W/S move, Q/E turn, R rest, U unlock, B bash, T train, M meet monsters, F1-F5 inn / training / temple / guild / shop (debug)');
+  return out;
+}
+
+/** the open town service as text (a HUD menu; the real screens are the next round) */
+export function serviceLines(v: Mm2View): string[] {
+  const s = v.service!;
+  const who = s.member !== null && v.party[s.member] ? ` - ${s.member + 1} ${v.party[s.member].name} (${v.party[s.member].gold} gold)` : '';
+  const out = [`${s.name.toUpperCase()}${s.visit ? ' (debug visit)' : ''}: ${s.screen}${who}`];
+  if (s.training) out.push(s.training.eligible ? `  level ${s.training.level} -> ${s.training.level + 1}: ${s.training.cost} gold` : `  needs ${s.training.need} experience (has ${s.training.xp})`);
+  if (s.temple && 'heal' in s.temple) out.push(`  heal ${s.temple.heal}  alignment ${s.temple.align}  donation ${s.temple.donate}  spells ${s.temple.spells.map(x => `${x.spell}:${x.cost || '-'}`).join(' ')}`);
+  if (s.guild) out.push(s.guild.isMember ? `  spells ${s.guild.spells.map(x => `${x.spell}:${x.cost || '-'}`).join(' ')}` : '  not a member of this guild');
+  if (s.shop?.list) s.shop.stock.forEach((q, j) => { if (q.id) out.push(`  ${'ABCDEF'[j]}) ${q.name}${q.plus ? ` +${q.plus}` : ''} ${q.price}`); });
+  if (s.message) out.push(`  * ${s.message.text}`);
+  out.push(`  keys: ${s.keys.map(k => `${k.key} ${k.label}`).join(', ')}`);
   return out;
 }

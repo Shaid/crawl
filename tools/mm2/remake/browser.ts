@@ -30,7 +30,7 @@ export async function attachMm2Play(host: PlayHost, level: number) {
   const draw = () => { hud.textContent = hudLines(Mm2Engine.view(st), keys, log).join('\n'); };
   window.addEventListener('keydown', ev => {
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    if (/^Key|^Arrow|^Space|^Enter|^Digit|^Escape/.test(ev.code)) { queue.push(ev.code); ev.preventDefault(); }
+    if (/^Key|^Arrow|^Space|^Enter|^Digit|^Escape|^F[1-5]$/.test(ev.code)) { queue.push(ev.code); ev.preventDefault(); }
   });
   for (const code of (q.get('keys') ?? '').split(',')) if (code) queue.push(code);
   draw();

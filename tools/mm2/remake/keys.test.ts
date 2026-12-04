@@ -2,12 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { Mm2Keys, hudLines } from './keys';
 import { MM2_KEYMAP, mm2Entry } from './shell-entry';
 import { Registry } from '../../remake/registry';
-import type { Mm2View } from './engine';
+import type { Mm2View, Mm2Member } from './engine';
 
 const view = (o: Partial<Mm2View> = {}): Mm2View => ({
   tick: 0, mode: 'explore', pose: { screen: 0, x: 7, y: 5, facing: 0 }, outdoor: false, ahead: { code: 0, blocked: false, locked: false }, clock: { day: 1, year: 900, sub: 0 },
-  party: [0, 1, 2].map(i => ({ name: `P${i}`, cls: 'Knight', level: 1, xp: 0, hp: 10, maxHp: 10, sp: 0, maxSp: 0, gems: 0, gold: 0, food: 10, cond: 0, ac: 1, alive: true, able: true, spells: i === 1 ? [3, 50] : [], equipped: [], pack: [] })),
-  prompt: null, battle: null, loot: [], gameOver: false, ...o,
+  party: [0, 1, 2].map(i => ({ name: `P${i}`, cls: 'Knight', level: 1, xp: 0, hp: 10, maxHp: 10, sp: 0, maxSp: 0, gems: 0, gold: 0, food: 10, cond: 0, ac: 1, alive: true, able: true, spells: i === 1 ? [3, 50] : [], equipped: [], pack: [] }) as unknown as Mm2Member),
+  prompt: null, battle: null, loot: [], gameOver: false, service: null, messages: [], ...o,
 });
 
 describe('Mm2 key policy (pure)', () => {

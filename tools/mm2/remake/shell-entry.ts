@@ -5,7 +5,7 @@
  * Registering is ONE line in tools/remake/engines.ts: `import { mm2Entry } from '../mm2/remake/shell-entry';` and add `mm2Entry` to the list.
  */
 import { Mm2Engine, describeEvent, type Mm2Cmd, type Mm2View, type Mm2Event } from './engine';
-import { Mm2Keys, hudLines } from './keys';
+import { Mm2Keys, hudLines, VISIT_KEYS } from './keys';
 import type { EngineEntry } from '../../remake/registry';
 
 const k = (cmd: Mm2Cmd, repeat = false) => ({ cmd, repeat });
@@ -19,6 +19,8 @@ export const MM2_KEYMAP: Record<string, { cmd: Mm2Cmd; repeat: boolean }> = {
   // an event script's key read (Y / N questions, a member digit, Esc); refused (harmless) when no script waits
   KeyY: k({ kind: 'answer', key: 0x59 }), KeyN: k({ kind: 'answer', key: 0x4e }), Escape: k({ kind: 'answer', key: 0x1b }),
   ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map(d => [`Digit${d}`, k({ kind: 'answer', key: 0x30 + d })])),
+  // debug: open a town service without its event cell (in the picture, a waiting service takes every key through the view's own key hook)
+  ...Object.fromEntries(VISIT_KEYS.map((s, i) => [`F${i + 1}`, k({ kind: 'visit', service: s })])),
 };
 
 export const mm2Entry: EngineEntry = {
@@ -29,9 +31,9 @@ export const mm2Entry: EngineEntry = {
   engine: Mm2Engine,
   hints: {
     keymap: MM2_KEYMAP,
-    help: 'W/S move, Q/E turn, R rest, U unlock, B bash, M meet monsters (debug); at an encounter A attack / H hide / F run; in battle Space plays a round (everyone attacks); when an event waits: Space, Y / N, 1-8, Esc.',
+    help: 'W/S move, Q/E turn, R rest, U unlock, B bash, M meet monsters (debug); at an encounter A attack / H hide / F run; in battle Space plays a round (everyone attacks); when an event waits: Space, Y / N, 1-8, Esc; in a town service its own letters, digits, Esc (the HUD lists them); F1-F5 open the inn, training, temple, guild, shop (debug).',
     describeEvent: (e: Mm2Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
-    hud: (v: Mm2View) => hudLines(v, new Mm2Keys(), []).filter(l => !l.startsWith('W/S move')).slice(0, 14),
+    hud: (v: Mm2View) => hudLines(v, new Mm2Keys(), []).filter(l => !l.startsWith('W/S move')).slice(0, 18),
     newGameOptions: { wanderPct: 5 },
     viewUrl: '/tools/walker/index.html?game=mm2&play=1',
     viewFactory: async ctx => (await import('./view-factory')).createMm2View(ctx),

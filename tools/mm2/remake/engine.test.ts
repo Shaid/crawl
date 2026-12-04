@@ -68,7 +68,11 @@ describe.skipIf(!have)('Mm2Engine scenarios (retail files)', () => {
   it('walks, turns, is stopped by a wall, and the world clock ticks once per step', () => {
     const st = Mm2Engine.newGame(world(), 4);
     const sub0 = V(st).clock.sub;
-    const ev = run(st, ...Array.from({ length: 12 }, () => ({ kind: 'move', dir: 'forward' }) as Mm2Cmd));
+    const ev: Mm2Event[] = [];
+    for (let i = 0; i < 12; i++) {
+      ev.push(...run(st, { kind: 'move', dir: 'forward' }));
+      if (st.mode === 'service') ev.push(...run(st, { kind: 'svcKey', key: 'N' }));   // the temple's door on the way north (event.dat): decline
+    }
     expect(at(ev, 'step').length).toBeGreaterThan(0);
     expect(at(ev, 'blocked').length).toBeGreaterThan(0);
     expect(V(st).clock.sub - sub0).toBe(at(ev, 'step').length);
