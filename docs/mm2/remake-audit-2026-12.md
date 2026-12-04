@@ -25,6 +25,7 @@ Screenshots: `build/mm2-audit/` (before this round) and `build/mm2-events/` (aft
 | Console | no errors or warnings |
 | **Before this round:** event cells | silently filtered: no signs, services, exits, fights |
 | **After this round:** event cells | the first steps north show a sign, then reach the temple's door (reported as a service); key waits, fixed fights and map transitions run (tests) |
+| **After round 2 (services):** temple door | Y opens the temple: heal / alignment / donation prices and the town's clerical spells in the HUD with the keys it accepts; Esc leaves. F1-F5 (debug) open the inn, training, temple, guild and blacksmith; buying in a list pays the shown price (walker hook and shell; screenshots `build/mm2-services/`, no console errors) |
 
 ## The game, part by part
 
@@ -35,7 +36,7 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
 | Title, intro | animated title from the `.anm`/`.32` art, then the main menu (overlay hunk) | missing | `.anm` / `.32` codecs verified-real (`anm.ts`, `image32.ts`); the overlay hunk is mapped in the harness (pass 4); the intro's sequencing is not read | M |
 | Copy protection | a question answered from the manual / code wheel (`globe.32` is XOR-coded; opcode 0x30 compares a typed answer) | missing | `copy-protection.ts` decodes the blob; the check's routine is not traced. Answers are never written anywhere; a remake would compare against the user's own data | S-M |
 | Roster, party creation | create / view characters, party in / out (the Inn) | partial: creation, exchange stats and the party toggle are harnessed (14.2, 15.6) but not exposed; a new game takes the six starters | `rules5.ts createCharacter`, `rosterToggle`; the screens are overlay UI loops (mid-function method works, 15.4) | M |
-| Towns: inn, tavern, temple, mage guild, blacksmith, training, specials | entered by event cells (opcode 0x0E services 1-8, 100, 126-131, 201-207, 226, 253) | partial: the interpreter reaches them (this round) and reports the service; training (hall loop) and the shop's price / buy / sell are harnessed but the shop stock and the other screens are not | game-rules 5.4, 14.5, 15.3, 15.4, 16; service routines located (16) | L (2 rounds) |
+| Towns: inn, tavern, temple, mage guild, blacksmith, training, specials | entered by event cells (opcode 0x0E services 1-8, 100, 126-131, 201-207, 226, 253) | **partial (round 2 done)**: inn, training, temple, mage guild and blacksmith (with its four stock lists) harnessed whole and played in the 'service' mode; the inn's roster screen, the tavern and the specials are open | game-rules 17 (`svcinn` / `svctrain` / `svctemple` / `svcguild` / `svcshop`, 12,600 vectors); tavern code-read (17.6) | M (round 7) |
 | First-person view | the 3D window with walls, doors, signs, sky; the party's view of the square ahead | partial: the walker's frustum renderer driven by the engine pose; opened doors not drawn open; sign pictures (opcode 0x0B) not drawn; picture does not fill its stage | `tools/walker-mm`, `mm2-remake-view`; sign index tables are in the DATA hunk (16) | M |
 | Screen furniture | party roster lines, the text window, the message line, the compass / time | missing: a plain-text HUD and the shell's event log | the draw routines are UI (not traced); font and layout from the user's files are not decoded | M |
 | Party command menu | per-member keys (attack, cast, quick action, order exchange, view, use, ...) | stub: engine commands stand in; the walker hook queues per-member orders | key map code-read (14.7); every branch ends in a harnessed rule | M |
@@ -55,9 +56,9 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
 1. **Event interpreter** (done 2026-12-04; why first: without it no town service, sign, exit, dungeon entrance, fixed fight or quest exists, so nothing past
    walking around the first town can be played). Harness: CODE+0x175E2 with every opcode; port `rules7.ts`; engine main loop, key waits by replay, battle by
    suspend / resume, map transitions; tests with null controls; screenshots `build/mm2-events/`.
-2. **Town services I: training, blacksmith, temple, inn** (`mm2-remake-services`). The service routines located in 16: harness each screen's logic
-   by mid-function entries (the 15.4 method), the blacksmith's stock list, the temple's prices, the inn's party in / out and save. Wire as an engine
-   'service' mode entered from the event's service call. The most-used services first: without them a party cannot heal, buy or level.
+2. **Town services I: training, blacksmith, temple, inn** (`mm2-remake-services`; **done 2026-12-04**, with the mage guild). Each routine run whole
+   with key scripts (better than mid-function entries: the door, the messages and every key the service consumes are in the vector); ported
+   (`rules8.ts`) and wired as the engine's 'service' mode inside the interpreter's 0x0E call. Open from it: the inn's roster screen (front end).
 3. **Screen and text window** (`mm2-remake-ui-screen`): the Amiga screen layout (view window, party lines, text window) drawn on the shell canvas from the
    user's own art; event text in the game's window; sign pictures; the view filling its stage.
 4. **Party command menu and combat screen** (`mm2-remake-command-menu`, `mm2-remake-combat-screen`): harness CODE+0x119C2 per key (14.7's smallest next
@@ -66,11 +67,22 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
    check described and run against the user's data only.
 6. **Main loop and world** (`mm2-remake-mainloop`): the step handler's wandering roll and per-step work (CODE+0xF1C), rest time, overland passability and
    skills (0x9424), the found-item screen (`A4-31052`).
-7. **Town services II and specials**: tavern, mage guild, the special halls, vendors, traps and found items (126-129), chests' hand-over and the trap picker.
+7. **Town services II and specials** (`mm2-remake-services-2`): tavern, the special halls, vendors, rest choices, traps and found items (126-131), the control room, chests' hand-over and the trap picker.
 8. **Sound** (`mm2-remake-sound`): locate the sample bank and the player CODE+0x6FB8; play through the shell's audio service.
 9. **Endgame** (`mm2-remake-endgame`): the control room service, the eras and the win; then a full play audit as Black Crypt's.
 
-## This round in numbers
+## Round 2 (services) in numbers
+
+- Harness: `tools/mm2/rules_oracle/rules9.py`, five units run whole with key scripts: `svcinn` 600, `svctrain` 3,000, `svctemple` 3,000, `svcguild` 3,000,
+  `svcshop` 3,000 (subsets 40 / 150 / 200 / 150 / 200 committed; synthetic parties and item records, the executable's own tables).
+- Port: `tools/mm2/rules8.ts` (`runService`, `innService`, `trainingService`, `templeService`, `guildService`, `shopService`, `restock`, the price helpers);
+  tests `tools/mm2/__tests__/rules8.test.ts` (5 matches, 5 null controls).
+- Engine: 'service' mode (the service runs at the interpreter's 0x0E call; keys replay from the snapshot; saves mid-service), `svcKey` and debug `visit`
+  commands, `view().service` (screen, member, message, prices, stock, eligibility, accepted keys), `view().party[]` with stats, race, sex, alignment, age,
+  decoded conditions and item ids, `view().messages` (the message stream); HUD menu; the shell's in-picture view hands keys to a waiting service.
+  Tests `tools/mm2/remake/services.test.ts` (11: parity with the verified routines, null controls, save / restore mid-service).
+
+## Round 1 (events) in numbers
 
 - Harness: `tools/mm2/rules_oracle/rules8.py` units `evcell` (2,987 vectors; 277 synthetic committed in `vectors/evcell.json.gz`) and `evretail` (2,730, every
   retail triplet, `generated/` only). All 51 opcodes and every host call occur in the committed subset.
