@@ -39,3 +39,9 @@ done
 $PY rules8.py evcell generated/evcell.json --n 3000
 $PY rules8.py subset generated/evcell.json vectors/evcell.json.gz --n 200 --synthetic
 $PY rules8.py evretail generated/evretail.json
+# pass 8 (the town services of opcode 0x0E, whole routines with key scripts): rules9.py  unit:count:subset-size
+for spec in svcinn:600:40 svctrain:3000:150 svctemple:3000:200 svcguild:3000:150 svcshop:3000:200 "$@"; do
+  IFS=: read unit n sub flags <<<"$spec"
+  $PY rules9.py $unit generated/$unit.json --n ${n:-2000}
+  $PY rules9.py subset generated/$unit.json vectors/$unit.json.gz --n $sub $flags
+done

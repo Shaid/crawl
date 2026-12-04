@@ -20,6 +20,7 @@ npx vitest run tools/mm2/__tests__/rules.test.ts
 | `rules6.py` | pass 5 generators (undead engine, monster leaves, advance, shop sell/examine, party pool, Hall loop via `Emu.call_range(frame=)` + `Rec.run(call_fn=)`; merges into `rules.UNITS`) |
 | `rules7.py` | pass 6 generators (exchange stats, roster party toggle, chest disarm, trap damage) |
 | `rules8.py` | pass 7: the event.dat script interpreter (`evcell`: synthetic event files, committed subset; `evretail`: every triplet of the user's event.dat, `generated/` only), game-rules 16 |
+| `rules9.py` | pass 8: the town services of opcode 0x0E run whole with key scripts (`svcinn`, `svctrain`, `svctemple`, `svcguild`, `svcshop`; the key stub records the keys consumed), game-rules 17 |
 | `rules.py` | vector generators per unit (`rules.py UNIT OUT.json --n N`, `rules.py subset IN OUT.gz --n N`) |
 | `replay.py` | replay one recorded vector with a trace of `rand()` calls |
 | `resolve_asm.py`, `funcs.py`, `v.py`, `summ.py`, `lab.sh`, `show.sh` | listing helpers over the IRA disassembly (`data/mm2/amiga/mm2.asm`, gitignored; build it from the root hunks only: IRA rejects `HUNK_OVERLAY`, so `head -c $((0x28818)) mm2 > mm2root`, set `CODE $18 - $2593C` in the `.cnf`, then `resolve_asm.py`) |
