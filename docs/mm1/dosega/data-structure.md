@@ -226,6 +226,12 @@ from ScummVM `data/roster.cpp` (`Roster::synchronize`, 18 `Character`s) +
 | +0x70 | 14 | `_flags[14]` |
 | +0x7E | 1 | portrait |
 
+> **Correction (2026-12-04):** `+0x7E` is the record's own roster index (0..17; the shipped file holds 0..17 in order,
+> and creation leaves it untouched), not a portrait. MM2's DOS import of MM1 characters reads it to choose the MM2
+> roster slot (`6 + byte`). `+0x7D` (the last `_flags` byte) is the endgame byte: bits 0-4 are set by the five
+> projector cells on screen 54, bit 6 by the DEMON screen's handler, and the endgame sets the whole byte to 0xFF for
+> worthy members (bit 7 = finished). See `docs/mm1/mm1-vs-mm2.md` sections 1-2.
+
 Then 18 town bytes (1 = Sorpigal; the shipped party all start in Sorpigal).
 Decoded record 0 = **"CRAG THE HACK"** (Knight, lvl 1, 14/14 HP, 60 XP, 200
 gold) — the canonical MM1 starter party (Crag the Hack, Sir Galand =

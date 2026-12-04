@@ -113,6 +113,20 @@ Flat code overlays loaded by `MM2.EXE`'s overlay manager; combat logic lives
 in `2COMBAT.OVL`. The sprite decode itself is in `CGA.DRV`/`EGA.DRV`.
 Not analysed here.
 
+**Load model (2026-12-04, code-read; harness-checked for `1MENU2.OVL`):** `MM2.EXE` is a Phoenix PLINK overlaid
+program. MZ header 0x800 bytes; load image = file `0x800..0x8610`. Image segment 0 is the resident code and every
+module runs with **CS = segment 0**. Segment 0x6BF holds the overlay table (16-byte records: load paragraph, end
+paragraph, size in paragraphs, ...) and, from 0x6BF:0x19A, 12-byte call thunks
+`CALL FAR 077D:0344 ; db overlay, 0x80 ; JMP FAR 0000:target` (overlay 0 = the resident code). Overlays load at fixed
+paragraphs: region A at 0x7E1 (`1MENU2`, `2COMBAT`, `2PLAY`) and region B at 0xC13 (the other eleven), so their code
+sits at CS:0x7E10 / CS:0xC130 and their near calls land on the thunks. DGROUP is segment 0xD85 (the four
+relocations of segment 0); its initial bytes are file `0x8630..`. The same core tables as the Amiga build are in
+DGROUP (stat bonus thresholds DS:0x4D84, monster tier thresholds DS:0x103A, class hit dice DS:0x2F18, XP rows
+DS:0x2E64 / 0x2E88). `1MENU2.OVL` holds the title menu, including the **import of Might and Magic I characters**
+(converter CODE 0x913A, harness `tools/mm2/dos_oracle/import_mm1.py`, port `tools/mm2/import-mm1.ts`; see
+`docs/mm1/mm1-vs-mm2.md` section 1). `DEFAULT.DAT` (780 B) = the six stock characters (6 x 130 B) that import reloads
+into roster slots 0..5.
+
 ## Still open
 
 - GOG `STR.DAT`/`MONSTERS.DAT`/`ATTRIB.DAT` LZW wrapper: confirmed

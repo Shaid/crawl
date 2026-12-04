@@ -355,6 +355,8 @@ What it means:
 
 ## 6. "Two worlds": one party between VARN and CRON (optional, non-canonical)
 
+> **Superseded in part (2026-12-04):** MM2's DOS build does import MM1 characters (1MENU2.OVL CODE 0x913A, harness-verified, `tools/mm2/import-mm1.ts`); the Amiga build has none. The "no import found" finding and the conversion table below are replaced by `docs/mm-classic-two-worlds.md` (the revised design: canonical MM1 -> MM2, invented return) and `docs/mm1/mm1-vs-mm2.md` (the converter field by field, the MM1 ending and the Gates). MM1 has no portrait byte: +0x7E is the roster index.
+
 ### 6.1 What is faithful and what is invented
 
 | Part | Status | Evidence |
