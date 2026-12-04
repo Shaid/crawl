@@ -349,6 +349,9 @@ export interface PromptScript {
   keys: number[];
   nums: number[];
   pays: number[];
+  /** the remake (game-rules 28): when set, every key and the typed number (CODE+0x3EE0 with its maxlen, 4 at CODE+0x13000) come from here instead of the
+   * lists; a reader that has no answer yet throws, and the caller replays the routine from its start with more keys */
+  read?: { key(submenu: boolean): number; num(maxlen: number): number };
 }
 
 /**
@@ -370,7 +373,7 @@ export function encounter(m: Mem, sc: PromptScript, o: { noSurprise?: boolean; h
   const nums = [...sc.nums];
   const pays = [...sc.pays];
   const getKey = (submenu: boolean): number => {
-    const k = keys.length ? keys.shift()! : submenu ? 0x1b : 0x41;
+    const k = sc.read ? sc.read.key(submenu) : keys.length ? keys.shift()! : submenu ? 0x1b : 0x41;
     calls.push(['key', [k]]);
     return k;
   };
@@ -425,7 +428,7 @@ export function encounter(m: Mem, sc: PromptScript, o: { noSurprise?: boolean; h
         do key = getKey(true);
         while (key !== 0x1b && key !== 0x31 && key !== 0x32 && key !== 0x33);
         if (key !== 0x1b) {
-          num = nums.length ? nums.shift()! : 0;
+          num = sc.read ? sc.read.num(4) & 0xffff : nums.length ? nums.shift()! : 0;
           calls.push(['num', [num]]);
         }
         if (key !== 0x1b && num !== 0) {

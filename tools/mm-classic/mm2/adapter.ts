@@ -26,20 +26,21 @@ export interface Mm2Ui {
   actor: number | null;
   /** a line for the status row the game would show for a command the remake does not have yet */
   note: string | null;
-  /** encounter prompt: B opened the bribe menu (CODE+0x12FAE: 1 food, 2 gold, 3 gems, Esc back), then the amount is typed (digits, Enter) */
-  bribe: { what: 'food' | 'gold' | 'gems' | null; amount: string } | null;
+  /** an event script's typed line (event.dat's text answer, read by the host: game-rules 16): the remake's entry line, letters and digits, Enter sends it. The
+   * encounter prompt's bribe and service 126's typed numbers are the game's own reader in the engine (game-rules 28: `view().prompt.ask` / `service.line`) */
+  line: string | null;
 }
 
 const DIGITS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8'];
 const NUMPAD = (d: number) => [`Digit${d}`, `Numpad${d}`];
 
 export class Mm2Classic {
-  ui: Mm2Ui = { selected: 0, sheet: null, panel: 'options', orders: [], actor: null, note: null, bribe: null };
+  ui: Mm2Ui = { selected: 0, sheet: null, panel: 'options', orders: [], actor: null, note: null, line: null };
 
   /** keep the UI state consistent with a new engine view (a mode change resets the battle orders, a member index past the party is reset) */
   sync(v: Mm2View) {
     if (this.ui.selected >= v.party.length) this.ui.selected = 0;
-    if (v.mode !== 'prompt' && !(v.mode === 'service' && v.service?.need === 'line')) this.ui.bribe = null;
+    if (!(v.mode === 'event' && v.event?.need === 'line')) this.ui.line = null;
     // battle: the member the game's menu asks (the engine's replay of the round); the remake takes no orders of its own any more
     this.ui.orders = [];
     this.ui.actor = v.mode === 'battle' ? v.battle?.menu?.member ?? null : null;
@@ -73,19 +74,22 @@ export class Mm2Classic {
         break;
       }
       case 'prompt': {
-        const b = this.ui.bribe;
-        if (!b) {
+        // the prompt CODE+0x12C6E (rules2, harness) reads its keys itself (game-rules 28): A / B / H / R; after B the bribe's 1 food / 2 gold / 3 gems or Esc; then the
+        // amount through the game's reader CODE+0x3EE0 (digits, Backspace, Enter; Esc or 0 goes back to the menu)
+        const ask = v.prompt?.ask ?? 'menu', pk = (k: number): Mm2Cmd => ({ kind: 'promptKey', key: k });
+        if (ask === 'menu') {
           add('prompt.attack', { kind: 'prompt', choice: 'attack' }, ['KeyA'], 'attack');
-          add('prompt.bribe', null, ['KeyB'], 'bribe');
+          add('prompt.bribe', pk(0x42), ['KeyB'], 'bribe');
           add('prompt.hide', { kind: 'prompt', choice: 'hide' }, ['KeyH'], 'hide');
           add('prompt.run', { kind: 'prompt', choice: 'run' }, ['KeyR'], 'run');
-        } else if (!b.what) {
-          (['food', 'gold', 'gems'] as const).forEach((w, i) => add(`bribe.${w}`, null, NUMPAD(i + 1), w));
-          add('bribe.back', null, ['Escape'], 'back');
+        } else if (ask === 'bribe') {
+          (['food', 'gold', 'gems'] as const).forEach((w, i) => add(`bribe.${w}`, pk(0x31 + i), NUMPAD(i + 1), w));
+          add('bribe.back', pk(0x1b), ['Escape'], 'back');
         } else {
-          for (let d = 0; d <= 9; d++) add(`bribe.digit.${d}`, null, NUMPAD(d), String(d));
-          add('bribe.pay', { kind: 'prompt', choice: 'bribe', bribe: { what: b.what, amount: Number(b.amount || '0') } }, ['Enter', 'NumpadEnter'], 'offer');
-          add('bribe.back', null, ['Escape'], 'back');
+          for (let d = 0; d <= 9; d++) add(`bribe.digit.${d}`, pk(0x30 + d), NUMPAD(d), String(d));
+          add('bribe.delete', pk(0x08), ['Backspace'], 'delete');
+          add('bribe.pay', pk(0x0d), ['Enter', 'NumpadEnter'], 'offer');
+          add('bribe.back', pk(0x1b), ['Escape'], 'back');
         }
         break;
       }
@@ -140,6 +144,19 @@ export class Mm2Classic {
         break;
       }
       case 'event': {
+        if (v.event?.need === 'line') {
+          // fuzz audit (mm2-fuzz-event-line): an event script's typed line (event.dat's text answer) is read by the host: the remake's entry line (letters, digits, Space,
+          // Backspace), Enter sends it, Esc sends an empty line (the game's line input CODE+0x3E32 returns an empty line on Esc, game-rules 19.1). Before, only single
+          // keys were listed here, which the line could never take: the script waited for good
+          const t = this.ui.line ?? '';
+          for (let i = 0; i < 26; i++) add(`line.key.${String.fromCharCode(65 + i)}`, null, [`Key${String.fromCharCode(65 + i)}`], String.fromCharCode(65 + i));
+          for (let d = 0; d <= 9; d++) add(`line.key.${d}`, null, NUMPAD(d), String(d));
+          add('line.key.space', null, ['Space'], 'space');
+          add('line.back', null, ['Backspace'], 'delete');
+          add('line.enter', { kind: 'answerLine', text: t }, ['Enter', 'NumpadEnter'], 'enter');
+          add('line.esc', { kind: 'answerLine', text: '' }, ['Escape'], 'cancel');
+          break;
+        }
         const keys: [string, number][] = [['Space', 0x20], ['Enter', 0x20], ['Escape', 0x1b], ...DIGITS.map((d, i) => [d, 0x31 + i] as [string, number]),
           ...Array.from({ length: 26 }, (_, i) => [`Key${String.fromCharCode(65 + i)}`, 65 + i] as [string, number])];
         for (const [code, k] of keys) add(`event.key.${code}`, { kind: 'answer', key: k }, [code], `key ${code}`);
@@ -150,7 +167,15 @@ export class Mm2Classic {
         // its keys are the raw key reads of the routine (the view sends every key, with Ctrl and Shift, as feKey; Esc / Space / Enter / Backspace are listed here too)
         if (v.front?.screen === 'title') {
           for (const item of ['about', 'town', 'backups', 'ram', 'roster', 'create'] as const) add(`menu.${item}`, { kind: 'menu', item }, item === 'town' ? ['Enter'] : [], item);
-        } else for (const [code, k] of [['Escape', 0x1b], ['Space', 0x20], ['Enter', 0x0d], ['Backspace', 0x08]] as [string, number][]) add(`front.key.${code}`, { kind: 'feKey', key: k }, [code], code);
+        } else {
+          for (const [code, k] of [['Escape', 0x1b], ['Space', 0x20], ['Enter', 0x0d], ['Backspace', 0x08]] as [string, number][]) add(`front.key.${code}`, { kind: 'feKey', key: k }, [code], code);
+          // fuzz audit (mm2-fuzz-front-keys): the front-end routines read letters and digits too (the roster screen CODE+0x826: A-X a character page, 1-5 a town,
+          // Z leave, Y / N after Esc; creation's name and answers, game-rules 19.2-19.3), and Ctrl-A..X adds a member; listed so the action list covers every key
+          // the screen reads (the view already sent them); Ctrl has no DOM code of its own here (the view sends Ctrl+letter itself)
+          for (let i = 0; i < 26; i++) add(`front.key.Key${String.fromCharCode(65 + i)}`, { kind: 'feKey', key: 65 + i }, [`Key${String.fromCharCode(65 + i)}`], String.fromCharCode(65 + i));
+          for (let d = 0; d <= 9; d++) add(`front.key.Digit${d}`, { kind: 'feKey', key: 0x30 + d }, [`Digit${d}`, `Numpad${d}`], String(d));
+          if (v.front?.screen === 'roster') for (let i = 0; i < 24; i++) add(`front.ctrl.${String.fromCharCode(65 + i)}`, { kind: 'feKey', key: 1 + i }, [], `Ctrl-${String.fromCharCode(65 + i)}`);
+        }
         break;
       }
       case 'control': {
@@ -171,11 +196,12 @@ export class Mm2Classic {
       }
       case 'service': {
         if (v.service?.need === 'line') {
-          // a typed number (service 126): the remake's own entry line (digits, Enter), sent as the typed answer
-          const t = this.ui.bribe?.amount ?? '';
-          for (let d = 0; d <= 9; d++) add(`line.digit.${d}`, null, NUMPAD(d), String(d));
-          add('line.back', null, ['Backspace'], 'delete');
-          add('line.enter', { kind: 'answerLine', text: t || '0' }, ['Enter', 'NumpadEnter'], 'enter');
+          // a typed number (service 126's x / y): the game's own reader CODE+0x3EE0 takes the raw keys (game-rules 28): digits, Backspace, Enter, Esc
+          const sk = (k: number): Mm2Cmd => ({ kind: 'svcKey', key: k });
+          for (let d = 0; d <= 9; d++) add(`line.digit.${d}`, sk(0x30 + d), NUMPAD(d), String(d));
+          add('line.back', sk(0x08), ['Backspace'], 'delete');
+          add('line.enter', sk(0x0d), ['Enter', 'NumpadEnter'], 'enter');
+          add('line.esc', sk(0x1b), ['Escape'], 'cancel');
           break;
         }
         for (const k of v.service?.keys ?? []) {
@@ -203,14 +229,9 @@ export class Mm2Classic {
     else if (id === 'panel.options') this.ui.panel = 'options';
     else if (id.startsWith('view.')) this.ui.selected = a.member!;
     else if (id === 'sheet.close') this.ui.sheet = null;
-    else if (id === 'prompt.bribe') this.ui.bribe = { what: null, amount: '' };
-    else if (id === 'bribe.back') this.ui.bribe = null;
-    else if (id.startsWith('line.digit.')) { this.ui.bribe = { what: null, amount: ((this.ui.bribe?.amount ?? '') + id.slice(11)).slice(0, 3) }; }
-    else if (id === 'line.back') { this.ui.bribe = { what: null, amount: (this.ui.bribe?.amount ?? '').slice(0, -1) }; }
-    else if (id === 'line.enter') this.ui.bribe = null;
-    else if (id.startsWith('bribe.digit.') && this.ui.bribe) { if (this.ui.bribe.amount.length < 6) this.ui.bribe.amount += id.slice(12); }
-    else if (/^bribe\.(food|gold|gems)$/.test(id) && this.ui.bribe) this.ui.bribe.what = id.slice(6) as 'food' | 'gold' | 'gems';
-    else if (id === 'bribe.pay') this.ui.bribe = null;
+    else if (id.startsWith('line.key.')) { const c = id.slice(9); this.ui.line = ((this.ui.line ?? '') + (c === 'space' ? ' ' : c)).slice(0, 20); }
+    else if (id === 'line.back' && v.mode === 'event') this.ui.line = (this.ui.line ?? '').slice(0, -1);
+    else if (id === 'line.enter' || id === 'line.esc') this.ui.line = null;
     else if (id.startsWith('todo.')) this.ui.note = id.slice(5);
 
     return (a.cmd as Mm2Cmd | null) ?? null;
@@ -245,4 +266,12 @@ export class Mm2Classic {
       messages: v.messages, actions, gameOver: v.gameOver,
     };
   }
+}
+
+/** the bribe being typed at the prompt (game-rules 28): what is offered (the sub-key the prompt took last) and the digits the game's reader holds; null elsewhere */
+export function bribeOffer(v: Mm2View): { what: 'food' | 'gold' | 'gems'; text: string } | null {
+  const p = v.prompt;
+  if (v.mode !== 'prompt' || !p || p.ask !== 'amount') return null;
+  const k = [...(p.keys ?? [])].reverse().find(x => x >= 0x31 && x <= 0x33) ?? 0x32;
+  return { what: (['food', 'gold', 'gems'] as const)[k - 0x31], text: p.amount?.text ?? '' };
 }

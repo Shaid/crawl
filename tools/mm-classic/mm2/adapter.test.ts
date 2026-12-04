@@ -50,7 +50,9 @@ describe.skipIf(!have)('MM2 adapter: keys and the action list send the same comm
     expect(k.log.length).toBeGreaterThan(4);
     expect(k.log).toEqual(i.log);
     expect(bytes(k.st).equals(bytes(i.st))).toBe(true);
-    expect(k.log.some(c => c.kind === 'prompt' && c.choice === 'bribe' && c.bribe?.amount === 10 && c.bribe.what === 'gold')).toBe(true);
+    // the bribe is the prompt's own keys (game-rules 28): B, 2 gold, the amount through the game's reader (1 0 Enter)
+    const pk = k.log.filter(c => c.kind === 'promptKey').map(c => (c as { key: number }).key);
+    expect(pk).toEqual([0x42, 0x32, 0x31, 0x30, 0x0d]);
   });
 
   it('battle: every key goes to the game\'s party command menu (battleKey); the menu\'s member and prompt come from the engine', () => {

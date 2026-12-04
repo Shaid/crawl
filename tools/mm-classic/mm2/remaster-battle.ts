@@ -18,6 +18,7 @@ import { Scene, THEME, textW } from '../remaster/scene';
 type Rect = { x: number; y: number; w: number; h: number };
 import { actionById } from '../dispatch';
 import type { MmAction } from '../model';
+import { bribeOffer } from './adapter';
 import { MONSTER_BOX, monsterBox } from './presenter';
 import { itemCategory, keyName, PANES, type Mm2Remaster } from './remaster';
 
@@ -91,8 +92,8 @@ export function battlePicture(rem: Mm2Remaster, s: Scene, st: Mm2State, v: Mm2Vi
   } else if (v.prompt) {
     s.text(ax, y, `${v.prompt.count} monster${v.prompt.count === 1 ? '' : 's'}`, 16, THEME.accent, { bold: true });
     s.text(ax, y + 22, v.prompt.surprise ? 'they are surprised' : 'what will the party do?', 12, THEME.text, { w: AS });
-    const b = rem.pres.adapter.ui.bribe;
-    if (b?.what) s.text(ax, y + 40, `offer ${b.amount || '0'} ${b.what}`, 13, THEME.accent);
+    const b = bribeOffer(v);
+    if (b) s.text(ax, y + 40, `offer ${b.text || '0'} ${b.what}`, 13, THEME.accent);
   }
   const R = { x: ax + AS + 16, y: ay, w: P.x + P.w - (ax + AS + 16) - 10, h: P.h - 20 };
   const mn = v.mode === 'battle' ? v.battle?.menu ?? null : null;
@@ -208,7 +209,7 @@ export function battleCommands(rem: Mm2Remaster, s: Scene, v: Mm2View, acts: MmA
   // the digits' role at this prompt in the remake's words (the key is the hint)
   const role: Record<string, string> = { level: 'Level', spell: 'Spell', place: 'Position', cast: 'Member' };
   const label = (a: MmAction) => (a.id.startsWith('menu.digit.') && mn && role[mn.ctx] ? `${role[mn.ctx]} ${a.id.slice(11)}` : a.id === 'battle.round' ? 'Round' : a.label ? a.label[0].toUpperCase() + a.label.slice(1) : a.id);
-  rem.grid(s, list, { x: inner.x, y: inner.y, w: inner.w, h: inner.h - (hint ? 16 : 0) }, v.mode === 'prompt' && rem.pres.adapter.ui.bribe?.what ? 6 : 5, 32, 6, label);
+  rem.grid(s, list, { x: inner.x, y: inner.y, w: inner.w, h: inner.h - (hint ? 16 : 0) }, bribeOffer(v) ? 6 : 5, 32, 6, label);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------- the menu's own screens

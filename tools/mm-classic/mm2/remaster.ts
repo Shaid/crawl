@@ -29,6 +29,7 @@ import { actionById } from '../dispatch';
 import { keyName, cap, drawPanel, drawButton, drawGrid, drawTooltip, drawPills, PointerCore } from '../remaster/widgets';
 import { Tweens, drawTweenView, drawTweenSwitch, type Tween } from '../remaster/tween';
 import type { MmAction } from '../model';
+import { bribeOffer } from './adapter';
 import { TextScreen } from './textscreen';
 import { VIEW, type Mm2Presenter } from './presenter';
 import { battleLayout, battlePicture, battleCommands, battleScreen, optionsPanel, quickRefPanel, bookPanel } from './remaster-battle';
@@ -383,9 +384,9 @@ export class Mm2Remaster {
       for (const q of v.prompt.monsters) groups.set(q.name, (groups.get(q.name) ?? 0) + 1);
       [...groups].slice(0, 8).forEach(([name, n], i) => s.text(inner.x, inner.y + 20 + i * 15, `${name}${n > 1 ? `  x${n}` : ''}`, 12, THEME.text, { w: lw }));
       if (v.prompt.count > v.prompt.monsters.length) s.text(inner.x, inner.y + 20 + Math.min(groups.size, 8) * 15, `+${v.prompt.count - v.prompt.monsters.length} more`, 12, THEME.dim);
-      const b = this.pres.adapter.ui.bribe;
-      if (b?.what) s.text(inner.x, inner.y + 140, `offer ${b.amount || '0'} ${b.what}`, 13, THEME.accent);
-      this.grid(s, acts, { x: inner.x + lw + 10, y: inner.y, w: inner.w - lw - 10, h: inner.h }, b?.what ? 4 : 2, 36);
+      const b = bribeOffer(v);
+      if (b) s.text(inner.x, inner.y + 140, `offer ${b.text || '0'} ${b.what}`, 13, THEME.accent);
+      this.grid(s, acts, { x: inner.x + lw + 10, y: inner.y, w: inner.w - lw - 10, h: inner.h }, b ? 4 : 2, 36);
       return;
     }
     if (v.mode === 'battle' && v.battle) {

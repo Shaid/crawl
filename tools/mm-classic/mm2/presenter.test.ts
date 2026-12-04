@@ -82,20 +82,25 @@ describe.skipIf(!have)('MM2 original mode: font, painter, overlays, hotspots (re
     expect(p.adapter.ui.panel).toBe('protect');
   });
 
-  it('play audit: a typed number shows its digits as typed; Enter sends them as the typed answer', async () => {
+  it('a typed number (service 126) is the game\'s reader: digits, Backspace and Enter go to the engine as keys; the routine\'s picture echoes them (game-rules 28)', async () => {
     const a = await loadAssets(fetchDisk);
     const st = Mm2Engine.newGame(world(), 1, {}) as Mm2State, p = new Mm2Presenter(a);
     Mm2Engine.step(st, [{ kind: 'visit', service: 'tele' }]);
     expect(Mm2Engine.view(st).service?.need).toBe('line');
-    const row = () => { p.update(st); const s = composeScreen({ m: st.mem, exe: a.exe, v: Mm2Engine.view(st), ui: p.adapter.ui, monsterName: () => '' });
-      const rows = s.cells.map(r => r.map(c => (c ? String.fromCharCode(c.ch) : ' ')).join(''));
-      return rows.find(l => /[0-9]*_ *$/.test(l.replace(/[^ -~]/g, ' ').trimEnd())) ?? ''; };   // the remake's entry line under the routine's own screen
-    expect(row()).toMatch(/_/);
-    p.apply(st, p.keyAction(st, 'Digit1')!.id); p.apply(st, p.keyAction(st, 'Digit2')!.id);
-    expect(row()).toContain('12_');
-    p.apply(st, p.keyAction(st, 'Backspace')!.id); expect(row()).toContain('1_');
-    p.apply(st, p.keyAction(st, 'Digit2')!.id);
-    expect(p.keyAction(st, 'Enter')!.cmd).toEqual({ kind: 'answerLine', text: '12' });
+    const rows = () => { p.update(st); const s = composeScreen({ m: st.mem, exe: a.exe, v: Mm2Engine.view(st), ui: p.adapter.ui, monsterName: () => '' });
+      return s.cells.map(r => r.map(c => (c ? String.fromCharCode(c.ch) : ' ')).join('')); };
+    const before = rows();
+    const key = (code: string) => { const c = p.apply(st, p.keyAction(st, code)!.id); expect(c).not.toBeNull(); Mm2Engine.step(st, [c!]); };
+    expect(p.keyAction(st, 'Digit1')!.cmd).toEqual({ kind: 'svcKey', key: 0x31 });
+    key('Digit1'); key('Digit2');
+    expect(Mm2Engine.view(st).service?.line?.text).toBe('12');
+    // the game's reader echoes the digits on the routine's own screen
+    expect(rows().some((r, i) => r.includes('12') && !before[i].includes('12'))).toBe(true);
+    key('Backspace'); expect(Mm2Engine.view(st).service?.line?.text).toBe('1');
+    key('Digit2'); key('Enter');
+    // x = 12 taken: the routine asks y (a new line, empty)
+    expect(Mm2Engine.view(st).service?.need).toBe('line');
+    expect(Mm2Engine.view(st).service?.line?.text).toBe('');
   });
 
   it('play audit: the game-over window (CODE+0x14106) draws the executable\'s ten lines at (7, 6); Enter is its only key', async () => {

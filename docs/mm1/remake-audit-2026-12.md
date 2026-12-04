@@ -59,3 +59,11 @@ death, the party's hit points set to 1 through `__mm1Shell.state().mem`. Screens
 
 `npx tsc --noEmit -p .`: no errors in the touched files; `npx vitest run tools/mm1 tools/mm-classic/mm1 --maxWorkers=2`: 21 files, 283 tests passing,
 4 skipped.
+
+## Fuzz audit (2026-12-05)
+
+The same fuzzer as MM2 (`tools/mm-classic/fuzz.ts`, `mm1` target; docs/mm2/remake-audit-2026-12.md "Fuzz audit" for the checks) drives the MM1 engine through `Mm1Classic`'s listed actions with the presenter's delays off. Starts: towns 1-5, the main menu, an inn, three non-town arrivals (`tools/mm1/starts.ts`). The signature includes the video planes' hashes, so a key that only redraws counts as progress. The fuzzer never types words: on the DEMON overlay's screens (slug `demon*`) letters and commands are filtered out, so the gate is only left by Esc; nothing that would pass it is recorded.
+
+Runs: 300 steps (seed 1) and 3,000 steps (seed 3, 10 episodes, 104 s): explore, cell / explore / inn / menu events, greeting, battle (command, view, delay, cast, exchange, use, shoot target). **No finding**: no stuck wait, no exception, save / restore round trips equal, remaster regions only name listed actions. One harness change: Esc is weighted up at event waits so episodes leave long menus. Committed test: `tools/mm-classic/fuzz.test.ts` (80 steps with the remaster's regions, with the user's files).
+
+Open: these runs did not reach character creation's typed name; the DEMON gate's success path is never run (by rule).

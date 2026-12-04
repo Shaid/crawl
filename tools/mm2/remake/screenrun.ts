@@ -5,7 +5,7 @@
  */
 import { Machine, GfxPages, setupScreen, loadImage, CODE_BASE, type GfxOp, type Image } from '../cpu';
 import { g } from '../rules-mem';
-import { NUM_KEY_RET } from '../numline';
+import { NUM_KEY_RET, typedNumber } from '../numline';
 import { DATA_BASE, WIN, MON_BASE, MON_LEN, EVF_BASE, GLOBE_BASE, RES_BASE, RES_LEN, ATT_BASE, OS_BASE, OS_LEN, type FlatMem } from './image';
 
 /** the addresses the engine's memory holds (FlatMem's regions); the interpreter keeps anything else as zero scratch */
@@ -44,6 +44,8 @@ export interface PicRun {
   waitAt?: number;
   /** at a key stop inside the typed-number reader: the keys it took so far and its maxlen (the routine's own, at 8(A5)) */
   line?: { keys: number[]; max: number };
+  /** at 'done': the routine's return value (D0) */
+  ret?: number;
 }
 
 /** a typed line as the engine's ported routines read it (a decimal number) */
@@ -82,11 +84,23 @@ export function runPicture(exe: Uint8Array, mem: FlatMem, entry: number, args: (
   }, engineInMem(mem));
   if (mem.r32(g(-31302)) === 0) setupScreen(mc);
   mc.h.pages = pages;
-  let stop: PicRun['stop'] = 'done', error: string | undefined;
-  try { mc.call(entry, args, max); }
+  let stop: PicRun['stop'] = 'done', error: string | undefined, ret: number | undefined;
+  try { ret = mc.call(entry, args, max); }
   catch (e) {
     if (e instanceof StopRun) stop = e.why as PicRun['stop'];
     else { stop = 'error'; error = String(e); }
   }
-  return { ops: pages.log!, stop, calls, used: i, ...(error ? { error } : {}), ...(o.blits ? { blits } : {}), ...(stop === 'key' && waitAt !== undefined ? { waitAt } : {}), ...(line ? { line } : {}) };
+  return { ops: pages.log!, stop, calls, used: i, ...(error ? { error } : {}), ...(o.blits ? { blits } : {}), ...(stop === 'key' && waitAt !== undefined ? { waitAt } : {}), ...(line ? { line } : {}), ...(stop === 'done' && ret !== undefined ? { ret } : {}) };
+}
+
+/**
+ * The typed-number reader CODE+0x3EE0(maxlen) run alone as the game's code (game-rules 27, harness `numline`) on a copy of `mem` with the raw keys typed so far
+ * (digits, Backspace 0x08, Esc, Enter): done = Enter or Esc ended it (`value` its return value, `used` the keys it took); otherwise it waits for a key with
+ * `text` held. The engine answers a ported routine's typed-number call with it (the bribe in CODE+0x12C6E, service 126's x / y: game-rules 28).
+ */
+export function typedRead(exe: Uint8Array, mem: FlatMem, maxlen: number, keys: number[]): { done: boolean; value: number; used: number; text: string; max: number } {
+  const r = runPicture(exe, mem.clone(), 0x3ee0, [maxlen], keys, undefined, 4_000_000, { numReal: true });
+  if (r.stop === 'done') return { done: true, value: (r.ret ?? 0) & 0xffff, used: r.used, text: '', max: maxlen > 5 ? 5 : maxlen };
+  if (r.stop === 'key') { const l = r.line?.keys ?? []; return { done: false, value: 0, used: r.used, text: typedNumber(l, maxlen).text, max: maxlen > 5 ? 5 : maxlen }; }
+  throw new Error(`typed number: the reader stopped (${r.stop}${r.error ? `: ${r.error}` : ''})`);
 }

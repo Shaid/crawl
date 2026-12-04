@@ -62,10 +62,12 @@ export function composeScreen(i: ComposeIn): TextScreen {
   };
 
   if (v.mode === 'prompt' && v.prompt) {
-    // CODE+0x12C6E: the options row (the string at CODE+0x12F74) while the prompt waits; B opens the bribe menu (CODE+0x12FBC); the amount entry is the remake's own line
-    if (!ui.bribe) messageLine({ scr, m, exe, mode: 0 }, exe.peaString(0x12f74));
-    else if (!ui.bribe.what) messageLine({ scr, m, exe, mode: 0 }, exe.peaString(0x12fbc));
-    else msg(`${ui.bribe.what}: ${ui.bribe.amount || '0'}_`);
+    // CODE+0x12C6E: the options row (the string at CODE+0x12F74) while the prompt waits; B opens the bribe menu (CODE+0x12FBC); the amount: the question at
+    // CODE+0x12FF6, printed the same way, then the game's reader CODE+0x3EE0 echoes the digits after it (game-rules 28; the echo's place: code)
+    const ask = v.prompt.ask ?? 'menu';
+    if (ask === 'menu') messageLine({ scr, m, exe, mode: 0 }, exe.peaString(0x12f74));
+    else if (ask === 'bribe') messageLine({ scr, m, exe, mode: 0 }, exe.peaString(0x12fbc));
+    else messageLine({ scr, m, exe, mode: 0 }, [...exe.peaString(0x12ff6), ...ascii(v.prompt.amount?.text ?? '')]);
     encounterList(scr, exe, v.prompt.monsters.map(q => q.name), v.prompt.count, boxPen, textPen);
     scr.select(main);
   } else if (v.mode === 'battle' && v.battle) {
@@ -111,7 +113,7 @@ export function composeScreen(i: ComposeIn): TextScreen {
   } else if (v.mode === 'service' && v.service?.gfx) {
     // the service's own screen (game-rules 24): its routine run on the 68000 interpreter, its drawing replayed over this screen on the game's two pages
     new GfxPages(scr.pages).replay(v.service.gfx);
-    if (v.service.need === 'line') msg(`${ui.bribe?.amount ?? ''}_`);   // the typed number CODE+0x3EE0 is the remake's entry line (hyp: where the game echoes it)
+    // the typed number: the routine's picture runs the game's reader with the keys so far (game-rules 28), which echoes the digits itself
   } else if (v.mode === 'service' && v.service) {
     const s = v.service, lines: string[] = [];
     if (s.message) lines.push(...wrap(s.message.text, 24));
@@ -119,8 +121,8 @@ export function composeScreen(i: ComposeIn): TextScreen {
     if (s.temple && 'heal' in s.temple) lines.push(`A heal ${s.temple.heal}`, `B align ${s.temple.align}`, `C donate ${s.temple.donate}`);
     if (s.shop?.list) s.shop.stock.forEach((q, j) => { if (q.id) lines.push(`${'ABCDEF'[j]} ${q.name.trim().slice(0, 16)} ${q.price}`); });
     if (s.guild?.isMember) s.guild.spells.forEach((x, j) => lines.push(`${'ABCD'[j]} spell ${x.spell} ${x.cost}`));
-    // a typed number (service 126 asks two in turn): the remake's entry line shows the digits typed so far (the routine's own prompt text is not drawn yet, hyp)
-    if (s.need === 'line') lines.push('number, Enter:', `${ui.bribe?.amount ?? ''}_`);
+    // a typed number (service 126 asks two in turn), without the routine's picture: the digits the game's reader holds (game-rules 28)
+    if (s.need === 'line') lines.push('number, Enter:', `${s.line?.text ?? ''}_`);
     else lines.push('', s.keys.map(k => k.key).join(' '));
     popupText(lines);
   }

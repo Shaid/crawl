@@ -26,7 +26,7 @@ import { decodeItems } from '../items';
 import { setFacing } from '../../walker-mm/maze3d';
 import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, ServiceBattle, type BattleTag, type EventIo } from '../rules7';
 import { runService2, serviceAfterBattle, SERVICE2_OF_SELECTOR, SERVICE2_ENTRY, type Service2Name, type SvcIo2 } from '../rules12';
-import { runPicture, imageOf, type Blit } from './screenrun';
+import { runPicture, imageOf, typedRead, type Blit } from './screenrun';
 import { typedNumber, type TypedNumber } from '../numline';
 import { withSounds } from '../sound-calls';
 import { CODE_BASE, type GfxOp } from '../cpu';
@@ -86,6 +86,8 @@ export type Mm2Cmd =
   | { kind: 'cast'; char: number; spell: number; target?: number }
   | { kind: 'encounter' }
   | { kind: 'prompt'; choice: 'attack' | 'hide' | 'run' | 'bribe'; bribe?: { what: 'food' | 'gold' | 'gems'; amount: number } }
+  /** one key to the encounter prompt CODE+0x12C6E as the game reads it (A / B / H / R; the bribe's 1-3 and Esc; the amount's digits, Backspace, Enter, Esc; game-rules 28) */
+  | { kind: 'promptKey'; key: number }
   | { kind: 'round'; orders?: (Order | null)[] }
   /** a key for the party command menu CODE+0x119C2 (battle; game-rules 21): the member's order (A B C D E F P Q R S U V, Ctrl-A = 0x01), then its prompts (a target letter, a spell level and number, an item, a place, Esc) */
   | { kind: 'battleKey'; key: number | string }
@@ -126,7 +128,12 @@ export type Mm2Cmd =
 export type Mm2Event = { tick: number; what: string; [k: string]: unknown };
 export type Mode = 'explore' | 'prompt' | 'battle' | 'over' | 'event' | 'service' | 'front' | 'chest' | 'control' | 'command';
 
-export interface Prompt { surprise: number; monsters: { id: number; name: string }[]; count: number }
+export interface Prompt { surprise: number; monsters: { id: number; name: string }[]; count: number;
+  /** the keys the prompt CODE+0x12C6E took so far (game-rules 28; none in a save from before: the prompt starts again) */
+  keys?: number[];
+  /** what the prompt waits for: the A / B / H / R menu, the bribe's 1 food / 2 gold / 3 gems (Esc back), or the typed amount (the digits held, its maxlen) */
+  ask?: 'menu' | 'bribe' | 'amount';
+  amount?: { text: string; max: number } | null }
 
 export interface Mm2State {
   world: Mm2World;
@@ -268,6 +275,23 @@ function partyLost(st: Mm2State, emit: Emit) {
   const m = st.mem;
   m.w16(A(-31090), (m.r16(A(-31090)) + 1) & 0xffff);
   st.mode = 'over'; emit('party-wiped', {}); emit('sound', { id: 7 });
+}
+/**
+ * `retreat` CODE+0x11646 (code, read from the routine; fuzz audit `mm2-fuzz-fled-party`): the party is put on the attrib entry square A4-22028 (low nibble x, high
+ * nibble y), the found buffer is cleared (CODE+0x63EE: gold A4-16144, gems A4-16146, the item bytes A4-16150 / -16153 / -16156), A4-31086 + 1, A4-20302 = 1, and
+ * unless A4-1315 is set every member left in the party with a condition of 0x10 or more becomes dead (0x81). The prompt's Run and a fight a member ran from
+ * (A4-24140, the round driver's end, 10.3) both end here. Before, the remake moved the party back to the square it came from (hyp) and a fight with a runner
+ * ended with no retreat at all, so the members left behind unconscious kept exploring with nobody able to act.
+ */
+function retreatParty(st: Mm2State) {
+  const m = st.mem, e = m.r8(A(-22028));
+  m.w8(A(PX), e & 0x0f); m.w8(A(PY), e >> 4);
+  m.w32(A(-16144), 0); m.w16(A(-16146), 0);
+  for (let i = 0; i < 3; i++) { m.w8(A(-16150) + i, 0); m.w8(A(-16153) + i, 0); m.w8(A(-16156) + i, 0); }
+  m.w16(A(-31086), (m.r16(A(-31086)) + 1) & 0xffff);
+  m.w16(A(-20302), 1);
+  if (!m.r8(A(-1315))) for (let i = 0; i < s16(m.r16(A(PSIZE))); i++) { const p = charPtr(m, i); if (m.r8(p + 38) >= 0x10) m.w8(p + 38, 0x81); }
+  syncCell(st);
 }
 /** CODE+0x14106's end after Enter (code): the home town A4-31148 into the screen byte, the roster read back CODE+0x3290, the inn's hand-over CODE+0x1A1F8 */
 function gameOverEnd(st: Mm2State, emit: Emit) {
@@ -715,7 +739,10 @@ function endBattle(st: Mm2State, emit: Emit) {
   } else if (!anyLive && !victory) {
     partyLost(st, emit);
   } else if (fled && !victory) {
-    clearMonsters(m); st.mode = 'explore'; emit('battle-fled', {});
+    // the round driver's end with a runner or A4-1315 (rules2 `battleRound`, harness 10.3): `retreat` CODE+0x11646 (code); with nobody able left the loop head's
+    // party-dead test ends the game (below, harness 20)
+    clearMonsters(m); retreatParty(st); st.mode = 'explore'; emit('battle-fled', {});
+    if (!partyAble(m)) partyLost(st, emit);
   } else partyLost(st, emit);
   if (victory) clearMonsters(m);
   afterEventBattle(st, emit);
@@ -735,6 +762,28 @@ function battleKey(st: Mm2State, key: number, emit: Emit) {
 class NeedInput extends Error {
   need: 'key' | 'line'; which: number;
   constructor(need: 'key' | 'line', which: number) { super('event input'); this.need = need; this.which = which; }
+}
+/**
+ * A typed number's answer (service 126's x / y, game-rules 28): the raw keys the player typed, read by the game's own reader CODE+0x3EE0 (maxlen 2 at its call
+ * CODE+0xD576), marked by a leading -1. An answer without the marker is a typed line of an older save (or the debug `answerLine` command): its digits as a
+ * decimal number, as before.
+ */
+const RAW_LINE = -1, TELE_MAXLEN = 2;
+const rawLine = (a: number | number[] | undefined): a is number[] => Array.isArray(a) && a[0] === RAW_LINE;
+/** a raw typed number the reader has not ended yet (the model, game-rules 27.1: harness-equal to the routine on every `numline` vector) */
+const openLine = (a: number | number[] | undefined) => rawLine(a) && !typedNumber(a.slice(1), TELE_MAXLEN).done;
+/** the answers as the service's picture run takes them: raw typed numbers as their keys for the real reader (`numReal`), or, when an older line is among them,
+ * every line as its value (the reader stubbed) */
+function pictureAnswers(rest: (number | number[])[]): { answers: (number | number[])[]; real: boolean } {
+  if (!rest.some(a => Array.isArray(a) && !rawLine(a))) return { answers: rest.flatMap(a => (rawLine(a) ? a.slice(1) : [a])), real: true };
+  const out: (number | number[])[] = [];
+  for (const a of rest) {
+    if (!rawLine(a)) { out.push(a); continue; }
+    const t = typedNumber(a.slice(1), TELE_MAXLEN);
+    if (!t.done) break;
+    out.push(Array.from(String(t.value), c => c.charCodeAt(0)));
+  }
+  return { answers: out, real: false };
 }
 /** the services opcode 0x0E reaches: role by the routine's own screen text, read not quoted [hyp for the ones not ported]; inn, training, temple, guild and shop run (rules8, harness) */
 export const SERVICE_ROLE: Record<string, string> = {
@@ -835,7 +884,14 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
       calls: [],
       key: () => { const k = nextKey(9); w.msg = null; w.lastKey = k >= 0x61 && k <= 0x7a ? k - 32 : k; return k; },
       num: () => {
-        if (ai < answers.length && Array.isArray(answers[ai])) { const l = answers[ai++] as number[]; const v = parseInt(String.fromCharCode(...l).trim(), 10); return Number.isFinite(v) ? v & 0xffff : 0; }
+        const a = answers[ai];
+        if (rawLine(a) && st.world.exe) {
+          // the game's own reader on the interpreter over the keys typed (game-rules 28); not ended yet: the service waits at the line with them
+          const r = typedRead(st.world.exe, m, TELE_MAXLEN, a.slice(1));
+          if (!r.done) throw new NeedInput('line', 0);
+          ai++; return r.value;
+        }
+        if (ai < answers.length && Array.isArray(a)) { ai++; const v = parseInt(String.fromCharCode(...a).trim(), 10); return Number.isFinite(v) ? v & 0xffff : 0; }
         throw new NeedInput('line', 0);
       },
       battle: () => { throw new ServiceBattle(); },
@@ -899,8 +955,8 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
       const w = svc as SvcWait | null;
       const en = ent as { snap: FlatMem; ai0: number; entry: number; args: number[] } | null;
       if (w && en && st.world.exe) {
-        const rest = answers.slice(en.ai0), r = runPicture(st.world.exe, en.snap, en.entry, en.args, rest, st.world.strdat);
-        w.gfx = r.ops; w.gfxOk = r.stop === e.need && r.used === rest.length;
+        const pa = pictureAnswers(answers.slice(en.ai0)), r = runPicture(st.world.exe, en.snap, en.entry, en.args, pa.answers, st.world.strdat, undefined, pa.real ? { numReal: true } : {});
+        w.gfx = r.ops; w.gfxOk = r.stop === (pa.real && e.need === 'line' ? 'key' : e.need) && r.used === pa.answers.length;
       }
       st.ev = { snap, answers, need: e.need, which: e.which, shown: Math.max(shown, out.length), ...(visit ? { visit, visitArg } : {}) };
       st.svc = w ? { ...w, data: { ...w.data } } : null;
@@ -934,8 +990,16 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
 
 function answerEvent(st: Mm2State, a: number | number[], emit: Emit) {
   const ev = st.ev!;
+  let answers = [...ev.answers, a];
+  if (ev.need === 'line' && typeof a === 'number') {
+    // a key at a typed line: a service's typed number takes it as a raw key of the game's reader (game-rules 28); an event script's text line takes only a
+    // whole line (`answerLine`): a lone key there is refused (before, it was kept as an answer the line could never take: the script waited for good)
+    if (!st.svc) { emit('refused', { cmd: 'answer', why: 'a typed line' }); return; }
+    const last = ev.answers[ev.answers.length - 1];
+    answers = openLine(last) ? [...ev.answers.slice(0, -1), [...(last as number[]), a & 0xffff]] : [...ev.answers, [RAW_LINE, a & 0xffff]];
+  }
   st.mem.setFrom(ev.snap);
-  if (vmRun(st, ev.snap, [...ev.answers, a], ev.shown, emit, ev.visit, ev.visitArg ?? 0) && !ev.visit) mainTail(st, emit);
+  if (vmRun(st, ev.snap, answers, ev.shown, emit, ev.visit, ev.visitArg ?? 0) && !ev.visit) mainTail(st, emit);
 }
 
 /** a fight an event script started has ended (won, fled, avoided, lost): the rest of the cell-events routine, then the main loop's re-run */
@@ -1068,29 +1132,59 @@ function startEncounter(st: Mm2State, emit: Emit, keep = false) {
   if (st.prompt.surprise === 3) answerPrompt(st, { kind: 'prompt', choice: 'attack' }, emit);   // the monsters surprised the party: no prompt (10.2)
 }
 
-function answerPrompt(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'prompt' }>, emit: Emit) {
+/** the encounter prompt CODE+0x12C6E (rules2 `encounter`, harness) waits for a key or the bribe's typed amount: what it asks */
+class PromptWait extends Error { ask: 'menu' | 'bribe' | 'amount'; amount: { text: string; max: number } | null; constructor(ask: PromptWait['ask'], amount: PromptWait['amount'] = null) { super(ask); this.ask = ask; this.amount = amount; } }
+/** the prompt's answers: the keys so far, and the typed amount read by the game's own reader CODE+0x3EE0 (game-rules 28: maxlen 4 at CODE+0x13000) from the same keys */
+function promptRead(st: Mm2State, keys: number[], m: FlatMem): NonNullable<PromptScript['read']> {
+  let i = 0;
+  return {
+    key: sub => { if (i < keys.length) return keys[i++]; throw new PromptWait(sub ? 'bribe' : 'menu'); },
+    num: maxlen => {
+      const r = typedRead(st.world.exe!, m, maxlen, keys.slice(i));
+      if (!r.done) throw new PromptWait('amount', { text: r.text, max: r.max });
+      i += r.used; return r.value;
+    },
+  };
+}
+/** a 'prompt' command as the keys the game reads for it: A / H / R, or B, the bribe's 1-3, the amount's digits and Enter */
+function promptCmdKeys(cmd: Extract<Mm2Cmd, { kind: 'prompt' }>): number[] {
+  if (cmd.choice !== 'bribe') return [{ attack: 0x41, hide: 0x48, run: 0x52 }[cmd.choice]];
+  const b = cmd.bribe ?? { what: 'gold', amount: 0 };
+  return [0x42, { food: 0x31, gold: 0x32, gems: 0x33 }[b.what], ...Array.from(String(Math.max(0, Math.trunc(b.amount))), c => c.charCodeAt(0)), 0x0d];
+}
+function answerPrompt(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'prompt' }>, emit: Emit) { promptKeys(st, promptCmdKeys(cmd), emit, cmd.choice); }
+/**
+ * The prompt replayed from its start with every key given so far (game-rules 28, code; the routine is harness): a run that asks for more waits in the 'prompt' mode
+ * (`Prompt.ask`: the A / B / H / R menu, the bribe's 1-3 / Esc, or the amount with the digits held); a run that ends is played on the live memory. The bribe's
+ * amount is the game's own typed-number reader on the interpreter over the same keys, so Esc or an amount of 0 goes back to the menu as in the game (the loop
+ * at CODE+0x1301C), and only a bribe the routine reaches pays (the payment found on a copy first, as before).
+ */
+function promptKeys(st: Mm2State, add: number[], emit: Emit, choice = 'key') {
   const m = st.mem, pr = st.prompt!;
-  const ack = pr.surprise !== 0 && pr.surprise !== 3 ? [0x20] : [];
-  const key = { attack: 0x41, hide: 0x48, run: 0x52, bribe: 0x42 }[cmd.choice];
-  const sc: PromptScript = { keys: [...ack, key], nums: [], pays: [] };
-  if (cmd.choice === 'bribe') {
-    const b = cmd.bribe ?? { what: 'gold', amount: 0 };
-    sc.keys.push({ food: 0x31, gold: 0x32, gems: 0x33 }[b.what]); sc.nums.push(b.amount);
-    // does the encounter reach the payment? ask a copy (the payment itself must not happen unless it does)
-    const probe = encounter(m.clone(), { ...sc, keys: [...sc.keys], nums: [...sc.nums], pays: [1] });
-    const pay = probe.calls.find(c => c[0] === 'payFood' || c[0] === 'payGold' || c[0] === 'payGems');
-    if (pay) sc.pays.push(payPool(m, b.what, pay[1][0]));
+  pr.keys = [...(pr.keys ?? []), ...add.map(k => k & 0xffff)];
+  const keys = [...(pr.surprise !== 0 && pr.surprise !== 3 ? [0x20] : []), ...pr.keys];
+  let probe: ReturnType<typeof encounter>;
+  try { const c = m.clone(); probe = encounter(c, { keys: [], nums: [], pays: [1], read: promptRead(st, keys, c) }); }
+  catch (e) {
+    if (!(e instanceof PromptWait)) throw e;
+    pr.ask = e.ask; pr.amount = e.amount;
+    emit('prompt-input', { ask: e.ask });
+    return;
   }
+  const pay = probe.calls.find(c => c[0] === 'payFood' || c[0] === 'payGold' || c[0] === 'payGems');
+  const sc: PromptScript = { keys: [], nums: [], pays: pay ? [payPool(m, ({ payFood: 'food', payGold: 'gold', payGems: 'gems' } as const)[pay[0] as 'payFood'], pay[1][0])] : [], read: promptRead(st, keys, m) };
   const r = encounter(m, sc);
+  const last = r.calls.filter(c => c[0] === 'key').pop()?.[1][0] ?? 0;
+  if (choice === 'key') choice = ({ 0x41: 'attack', 0x48: 'hide', 0x52: 'run' } as Record<number, string>)[last & 0xdf] ?? (pay ? 'bribe' : 'key');
   st.prompt = null;
-  if (r.calls.some(c => c[0] === 'battle')) { emit('fight', { choice: cmd.choice }); enterBattle(st, emit); return; }
+  if (r.calls.some(c => c[0] === 'battle')) { emit('fight', { choice }); enterBattle(st, emit); return; }
   if (r.calls.some(c => c[0] === 'retreat')) {
     clearMonsters(m);
-    if (st.from) { flushPages(st); enterScreen(st, st.from.screen, st.from.x, st.from.y, st.facing); }   // hyp: CODE+0x11646 moves the party back to where it came from
+    retreatParty(st);
     st.mode = 'explore'; emit('retreated', {}); afterEventBattle(st, emit); return;
   }
   clearMonsters(m); st.mode = 'explore';
-  emit(m.r8(A(-30653)) ? 'avoided' : 'encounter-ended', { choice: cmd.choice });
+  emit(m.r8(A(-30653)) ? 'avoided' : 'encounter-ended', { choice });
   afterEventBattle(st, emit);
 }
 
@@ -1418,6 +1512,7 @@ function shopSellCmd(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'shopSell' }>, e
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+const EXPLORE_CMDS = new Set<Mm2Cmd['kind']>(['move', 'turn', 'rest', 'unlock', 'bash', 'equip', 'cast', 'encounter', 'search', 'command', 'visit', 'trigger', 'takeLoot', 'shopBuy', 'shopSell', 'train', 'controlRoom', 'warp']);
 export function stepState(st: Mm2State, cmds: Mm2Cmd[]): Mm2Event[] {
   const events: Mm2Event[] = [];
   for (const cmd of cmds) {
@@ -1436,6 +1531,10 @@ export function stepState(st: Mm2State, cmds: Mm2Cmd[]): Mm2Event[] {
       continue;
     }
     const needs = (modes: Mode[]) => { if (modes.includes(st.mode)) return true; emit('refused', { cmd: cmd.kind, why: st.mode }); return false; };
+    // the main loop's head tests the party before it reads a key (LAB_00FB, rules10 `loopHead`, harness 20): nobody able -> the game-over routine. The engine
+    // can come back to 'explore' without passing the head (a fight's end, an event's), so the test runs here before an explore command (fuzz audit
+    // `mm2-fuzz-fled-party`: a debug encounter with nobody able ran the monsters' target pick CODE+0x103BA, which never ends without a target)
+    if (st.mode === 'explore' && partyN(m) > 0 && !partyAble(m) && EXPLORE_CMDS.has(cmd.kind)) { partyLost(st, emit); emit('refused', { cmd: cmd.kind, why: 'game over' }); continue; }
     switch (cmd.kind) {
       case 'move': case 'turn': if (needs(['explore'])) movement(st, cmd, emit); break;
       case 'rest': if (needs(['explore'])) restCmd(st, emit); break;
@@ -1450,6 +1549,7 @@ export function stepState(st: Mm2State, cmds: Mm2Cmd[]): Mm2Event[] {
       } break;
       case 'encounter': if (needs(['explore'])) startEncounter(st, emit); break;
       case 'prompt': if (needs(['prompt'])) answerPrompt(st, cmd, emit); break;
+      case 'promptKey': if (needs(['prompt'])) promptKeys(st, [cmd.key], emit); break;
       case 'round': if (st.mode === 'event' && st.hz) hazardKey(st, 0x20, emit); else if (st.mode === 'event') answerEvent(st, 0x20, emit); else if (needs(['battle'])) runRound(st, cmd.orders ?? [], emit); break;
       case 'battleKey': if (needs(['battle'])) battleKey(st, typeof cmd.key === 'string' ? cmd.key.charCodeAt(0) & 0xff : cmd.key & 0xffff, emit); break;
       case 'answer': if (st.mode === 'chest') chestKey(st, cmd.key, emit); else if (st.mode === 'event' && st.hz) hazardKey(st, cmd.key, emit); else if (needs(['event', 'service'])) answerEvent(st, cmd.key, emit); break;
@@ -1515,6 +1615,8 @@ export interface Mm2ServiceView {
   name: ServiceName | Service2Name; screen: string; visit: boolean;
   /** what the routine waits for: a key, or a typed number (the teleport square's x and y, service 126) */
   need: 'key' | 'line';
+  /** at a typed number: the digits the game's reader CODE+0x3EE0 holds and its maxlen (game-rules 28) */
+  line?: { text: string; max: number };
   /** the routine's own report for its screen (rules12 `ui`: the member, prices, the item handed out, ...) */
   data: Record<string, unknown>;
   /** the member the screen acts for (party slot) */
@@ -1648,7 +1750,12 @@ function serviceView(st: Mm2State, w: SvcWait): Mm2ServiceView {
   const esc = { key: 'Esc', label: 'leave' };
   if (two) {
     // the services of game-rules 21.7 (rules12): their routines filter the keys themselves; the view offers the keys they read (letters, digits, Y / N, Space, Esc)
-    if (v.need === 'line') v.keys = [];
+    if (v.need === 'line') {
+      // the typed number (service 126): the digits the game's reader holds (game-rules 28); its keys are digits, Backspace, Enter and Esc
+      const last = st.ev?.answers[st.ev.answers.length - 1];
+      v.line = { text: openLine(last) ? typedNumber((last as number[]).slice(1), TELE_MAXLEN).text : '', max: TELE_MAXLEN };
+      v.keys = [];
+    }
     else v.keys = [...'ABCDEFG'.split('').map(k => ({ key: k, label: k })), ...Array.from({ length: 8 }, (_, i) => ({ key: String(i + 1), label: String(i + 1) })),
       { key: 'Y', label: 'yes' }, { key: 'N', label: 'no' }, { key: 'Space', label: 'continue' }, esc];
     return v;
@@ -1857,6 +1964,7 @@ export function describeEvent(e: Mm2Event): string {
     case 'event-wait': return '';
     case 'sound': return '';
     case 'options': return '';
+    case 'prompt-input': return '';
     default: return e.what;
   }
 }
