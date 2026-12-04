@@ -4,7 +4,7 @@
  * and keys and clicks both resolve through it (`dispatch.ts`), so a click can do nothing a key cannot.
  */
 export type Title = 'mm1' | 'mm2';
-export type Mode = 'explore' | 'prompt' | 'battle' | 'service' | 'chest' | 'message' | 'over';
+export type Mode = 'explore' | 'prompt' | 'battle' | 'service' | 'chest' | 'message' | 'over' | 'front';
 
 export interface MmItemRef { id: number; name: string; charges?: number; flags?: number; cursed?: boolean }
 

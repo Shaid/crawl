@@ -7,7 +7,7 @@
  *
  * Evidence grades used in the notes: harness = the routine is diffed against the retail 68k code; code = read from the code, not run; hyp = a guess marked as such.
  */
-import { FlatMem, dataImage, MON_BASE, EVF_BASE } from './image';
+import { FlatMem, dataImage, MON_BASE, EVF_BASE, GLOBE_BASE } from './image';
 import { g } from '../rules-mem';
 import { randRange, charPtr, partyAttack, spellSpCost, spellGemGate, spellSpGate, xpAward, SPELL_COST_SLOT, SPELL_GEMS_SLOT } from '../rules';
 import { pickTargetMelee, pickTargetRanged, monsterTurn, monsterSpecial, resolvePartyHit, damageMonster, monsterDies, treasure } from '../rules3';
@@ -24,12 +24,14 @@ import { decodeItems } from '../items';
 import { stepParty, setFacing, type ScreenLike } from '../../walker-mm/maze3d';
 import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, type BattleTag, type EventIo } from '../rules7';
 import { runService, spellLevelOf, type ServiceName, type SvcIo } from '../rules8';
+import { unpackGlobe, GLOBE_LEN, type MenuItem } from '../rules9';
+import { playFront, menuPick, type FeScreen, type FeWait } from './front';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 export const REQUIRED: Record<string, number> = { 'mm2': 181524, 'map.dat': 30720, 'attrib.dat': 3840, 'monsters.dat': 6656, 'items.dat': 5120, 'spells.dat': 256, 'roster.dat': 8320 };
 /** read when present, not part of detection (an older save's fingerprint stays valid): event.dat drives the event scripts */
-export const OPTIONAL = ['event.dat'];
+export const OPTIONAL = ['event.dat', 'globe.32'];
 const ROSTER = -10814, CH = 130;
 const CLASS_NAMES = ['Knight', 'Paladin', 'Archer', 'Cleric', 'Sorcerer', 'Robber', 'Ninja', 'Barbarian'];
 
@@ -46,6 +48,8 @@ export interface Mm2World {
   itemNames: string[];
   /** the user's event.dat (empty when absent: event cells are then only reported) */
   evf: Uint8Array;
+  /** the user's globe.32 (the title menu's text pages and the viewer's prompts; empty when absent) */
+  globe?: Uint8Array;
 }
 
 export type Order =
@@ -79,10 +83,14 @@ export type Mm2Cmd =
   /** a key for the open town service (a character such as 'A', 'Y', '1', or a key code; Esc = 0x1B) */
   | { kind: 'svcKey'; key: number | string }
   /** debug: open a town service directly, without its event cell (the game reaches them only through opcode 0x0E) */
-  | { kind: 'visit'; service: ServiceName };
+  | { kind: 'visit'; service: ServiceName }
+  /** the title's menu (front end): one of the six items of the menu strip */
+  | { kind: 'menu'; item: MenuItem }
+  /** a key for the front-end screen waiting (roster screen, creation, viewer, a text page) */
+  | { kind: 'feKey'; key: number | string };
 
 export type Mm2Event = { tick: number; what: string; [k: string]: unknown };
-export type Mode = 'explore' | 'prompt' | 'battle' | 'over' | 'event' | 'service';
+export type Mode = 'explore' | 'prompt' | 'battle' | 'over' | 'event' | 'service' | 'front';
 
 export interface Prompt { surprise: number; monsters: { id: number; name: string }[]; count: number }
 
@@ -115,6 +123,8 @@ export interface Mm2State {
   svc: SvcWait | null;
   /** the message stream (last 16 described events) */
   msgLog: { tick: number; text: string }[];
+  /** the front-end screen open ('front' mode): the title, a text page, the viewer, creation, the roster screen (game-rules 19) */
+  fe?: FeWait | null;
 }
 export interface EvWait { snap: FlatMem; answers: (number | number[])[]; need: 'key' | 'line'; which: number; shown: number; visit?: ServiceName }
 export interface SvcWait { name: ServiceName; screen: string; data: Record<string, unknown>; msg: number | null; lastKey: number; visit: boolean }
@@ -138,6 +148,10 @@ function loadMem(world: Mm2World): FlatMem {
   loadTable(m, 'spells', Array.from(world.spellsRaw));
   loadTable(m, 'monsters', Array.from(world.monstersRaw), MON_BASE);
   if (world.evf.length) m.w32(A(-4360), EVF_BASE);   // the event file is resident (CODE+0x92F2 copies records from it)
+  if (world.globe?.length) {   // the start-up's globe.32 load and unpack (OVL+0x7C2..0x9A2, harness `feglobe`): the strings stay at GLOBE_BASE
+    m.glb = new Uint8Array(GLOBE_LEN); m.glb.set(world.globe.subarray(0, GLOBE_LEN));
+    m.w32(A(-31290), GLOBE_BASE); unpackGlobe(m);
+  }
   return m;
 }
 
@@ -196,16 +210,63 @@ export function newGameState(world: Mm2World, seed: number, o: Mm2NewGame = {}):
   for (let k = 0; k < 8; k++) m.w16(A(PSLOTS) + 2 * k, 0xffff);
   m.w16(A(PSIZE), 0);
   m.w8(A(-31150), o.difficulty ?? 2);   // hyp: A4-31150 is the difficulty setting (0..3); 2 = unchanged power
-  const party = o.party ?? [0, 1, 2, 3, 4, 5];
+  const party = o.party ?? (o.front ? [] : [0, 1, 2, 3, 4, 5]);
   party.forEach((idx, n) => { m.w8(A(-24162), n); m.w8(A(-24161), 0); rosterToggle(m, idx); });
   const at = world.attrib[o.screen ?? 0];
   const ent = at.entryCoord;
   enterScreen(st, o.screen ?? 0, o.x ?? (ent & 15), o.y ?? (ent >> 4), o.facing ?? 0);
   // each character wields the first thing in the pack (the starters carry their weapon there): the real equip command (harness 13.6)
-  if (o.equipAll !== false) for (let s = 0; s < s16(m.r16(A(PSIZE))); s++) equipCommand(m, charPtr(m, s), { keys: [], picks: [0x41], kills: [] });
+  if (o.equipAll !== false && !o.front) for (let s = 0; s < s16(m.r16(A(PSIZE))); s++) equipCommand(m, charPtr(m, s), { keys: [], picks: [0x41], kills: [] });
+  if (o.front) openFront(st, 'title', () => {});
   return st;
 }
-export interface Mm2NewGame { party?: number[]; screen?: number; x?: number; y?: number; facing?: number; wanderPct?: number; difficulty?: number; equipAll?: boolean }
+/** `front`: start at the title (the front end: menu, roster viewer, creation, then the roster screen picks the party and the town); otherwise the party `party` (default the
+ * roster's first six) starts on `screen` */
+export interface Mm2NewGame { party?: number[]; screen?: number; x?: number; y?: number; facing?: number; wanderPct?: number; difficulty?: number; equipAll?: boolean; front?: boolean }
+
+// ---- the front end (game-rules 19, front.ts) ------------------------------------------------------------------------------------------------------------------------------------
+function openFront(st: Mm2State, screen: FeScreen, emit: Emit) {
+  st.mode = 'front';
+  st.fe = { screen, snap: st.mem.clone(), keys: [], shown: 0 };
+  emit('front-open', { screen });
+  if (screen !== 'title') runFront(st, emit);
+}
+function runFront(st: Mm2State, emit: Emit) {
+  const w = st.fe!;
+  st.mem.setFrom(w.snap);
+  const r = playFront(w, st.mem);
+  for (const [name, args] of r.calls.slice(w.shown)) emit(`front-${name}`, { screen: w.screen, args });   // host calls so far (the replay repeats the earlier ones)
+  w.shown = Math.max(w.shown, r.calls.length);
+  if (r.kind === 'need') { emit('front-input', { screen: w.screen }); return; }
+  const m = st.mem;
+  if (r.kind === 'quit') { openFront(st, 'title', emit); return; }   // the game quits to the Workbench (CODE+0x5360); the remake goes back to its title
+  if (w.screen === 'roster' || w.screen === 'inn') {
+    // into play: the town the roster screen chose (A4-31148) at the position and facing the town tables gave (CODE+0x826's exit), or the inn's map load
+    const go = r.calls.find(c => c[0] === 'goto')?.[1];
+    const town = go ? go[0] : m.r8(A(-31148)), x = go ? go[1] : m.r8(A(PX)), y = go ? go[2] : m.r8(A(PY));
+    const facing = Math.max(0, 'NESW'.indexOf(String.fromCharCode(m.r8(A(-31153)))));
+    st.fe = null; st.mode = 'explore';
+    m.w8(A(SCREEN), st.screen); flushPages(st);
+    enterScreen(st, town, x, y, facing);
+    emit('front-play', { screen: town, x, y, party: partyN(m) });
+    return;
+  }
+  openFront(st, 'title', emit);
+}
+function frontCmd(st: Mm2State, cmd: Mm2Cmd, emit: Emit) {
+  const w = st.fe!;
+  if (cmd.kind === 'menu') {
+    if (w.screen !== 'title') { emit('refused', { cmd: 'menu', why: w.screen }); return; }
+    const to = menuPick(st.mem, cmd.item);
+    emit('front-menu', { item: cmd.item });
+    openFront(st, to === 'town' ? 'roster' : to, emit);
+  } else if (cmd.kind === 'feKey') {
+    if (w.screen === 'title') { emit('refused', { cmd: 'feKey', why: 'title' }); return; }
+    const k = typeof cmd.key === 'string' ? cmd.key.charCodeAt(0) & 0xff : cmd.key & 0xffff;
+    w.keys.push(k);
+    runFront(st, emit);
+  }
+}
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 type Emit = (what: string, d?: Record<string, unknown>) => void;
@@ -556,6 +617,8 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
   st.ev = null; st.svc = null; st.mode = 'explore';
   finishGoto();
   syncCell(st);
+  // the inn's sign-in hands over to the roster screen (CODE+0x1A1F8, harness `feinn`): the front end's roster screen, then the map load of the chosen town
+  if (out.some(([w]) => w === 'service-roster')) { openFront(st, 'inn', emit); return false; }
   return true;
 }
 
@@ -716,6 +779,7 @@ export function stepState(st: Mm2State, cmds: Mm2Cmd[]): Mm2Event[] {
       case 'shopBuy': if (needs(['explore'])) shopBuyCmd(st, cmd, emit); break;
       case 'shopSell': if (needs(['explore'])) shopSellCmd(st, cmd, emit); break;
       case 'train': if (needs(['explore'])) trainCmd(st, cmd.char, emit); break;
+      case 'menu': case 'feKey': if (needs(['front'])) frontCmd(st, cmd, emit); break;
       case 'warp': if (needs(['explore'])) { flushPages(st); enterScreen(st, cmd.screen, cmd.x ?? (st.world.attrib[cmd.screen].entryCoord & 15), cmd.y ?? (st.world.attrib[cmd.screen].entryCoord >> 4), cmd.facing ?? 0); emit('warp', { screen: cmd.screen }); } break;
     }
   }
@@ -786,6 +850,8 @@ export interface Mm2View {
   service: Mm2ServiceView | null;
   /** the message stream: the last lines the engine described (events, service messages), oldest first */
   messages: { tick: number; text: string }[];
+  /** the front-end screen open ('front' mode) and the keys it has taken */
+  front?: { screen: FeScreen; keys: number } | null;
 }
 
 const idList = (m: FlatMem, ch: number, off: number) => Array.from({ length: 6 }, (_, i) => m.r8(ch + off + i));
@@ -883,6 +949,7 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       img: dataImage(get('mm2')), map: get('map.dat'), attribRaw, attrib: decodeAttrib(attribRaw), monstersRaw, itemsRaw, spellsRaw: get('spells.dat'), rosterRaw: get('roster.dat'),
       monsterNames: decodeMonsters(monstersRaw).map(r => r.name), itemNames: decodeItems(itemsRaw).map(r => r.name),
       evf: files.has('event.dat') ? (files.read('event.dat') ?? new Uint8Array(0)) : new Uint8Array(0),
+      globe: files.has('globe.32') ? (files.read('globe.32') ?? undefined) : undefined,
     };
   },
   newGame(world, seed, opts?: unknown) { return newGameState(world, seed, opts as Mm2NewGame | undefined); },
@@ -905,11 +972,13 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       event: { text: [...st.evText], need: st.ev && !st.svc ? st.ev.need : null },
       service: st.svc ? serviceView(st, st.svc) : null,
       messages: [...st.msgLog],
+      front: st.mode === 'front' && st.fe ? { screen: st.fe.screen, keys: st.fe.keys.length } : null,
     };
   },
   save(st): Uint8Array {
     const ev = st.ev ? { snap: b64(st.ev.snap.win), answers: st.ev.answers, need: st.ev.need, which: st.ev.which, shown: st.ev.shown, visit: st.ev.visit } : null;
-    const o = { v: 1, seed: st.seed, tick: st.tick, facing: st.facing, mode: st.mode, prompt: st.prompt, round: st.round, loot: st.loot, wanderPct: st.wanderPct, screen: st.screen, from: st.from, mem: b64(st.mem.win), maps: b64(st.maps), ev, evBattle: st.evBattle, evText: st.evText, svc: st.svc, msgLog: st.msgLog };
+    const o = { v: 1, seed: st.seed, tick: st.tick, facing: st.facing, mode: st.mode, prompt: st.prompt, round: st.round, loot: st.loot, wanderPct: st.wanderPct, screen: st.screen, from: st.from, mem: b64(st.mem.win), maps: b64(st.maps), ev, evBattle: st.evBattle, evText: st.evText, svc: st.svc, msgLog: st.msgLog,
+      fe: st.fe ? { screen: st.fe.screen, snap: b64(st.fe.snap.win), keys: st.fe.keys, shown: st.fe.shown } : null };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world, bytes): Mm2State {
@@ -919,7 +988,9 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
     mem.win.set(unb64(o.mem));
     let ev: EvWait | null = null;
     if (o.ev) { const snap = loadMem(world); snap.win.set(unb64(o.ev.snap)); ev = { snap, answers: o.ev.answers, need: o.ev.need, which: o.ev.which, shown: o.ev.shown, ...(o.ev.visit ? { visit: o.ev.visit } : {}) }; }
-    return { world, seed: o.seed, tick: o.tick, mem, maps: unb64(o.maps), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot, wanderPct: o.wanderPct, screen: o.screen, from: o.from, ev, evBattle: o.evBattle ?? null, evText: o.evText ?? [], svc: o.svc ?? null, msgLog: o.msgLog ?? [] };
+    let fe: FeWait | null = null;
+    if (o.fe) { const snap = loadMem(world); snap.win.set(unb64(o.fe.snap)); fe = { screen: o.fe.screen, snap, keys: o.fe.keys, shown: o.fe.shown }; }
+    return { world, seed: o.seed, tick: o.tick, mem, maps: unb64(o.maps), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot, wanderPct: o.wanderPct, screen: o.screen, from: o.from, ev, evBattle: o.evBattle ?? null, evText: o.evText ?? [], svc: o.svc ?? null, msgLog: o.msgLog ?? [], fe };
   },
   coverage(): CoverageRow[] { return COVERAGE; },
 };
@@ -962,7 +1033,15 @@ export function describeEvent(e: Mm2Event): string {
     case 'service-msg': return String(e.text);
     case 'service-blessed': return '';
     case 'service-save': return 'the inn keeps the party (roster saved)';
-    case 'service-roster': return 'the roster screen (not modelled yet: the party stays)';
+    case 'service-roster': return 'the roster screen';
+    case 'front-open': return e.screen === 'title' ? 'the title' : '';
+    case 'front-input': return '';
+    case 'front-menu': return '';
+    case 'front-save': return 'the roster is saved';
+    case 'front-spellbook': return 'the spell book (not modelled yet)';
+    case 'front-goto': return '';
+    case 'front-blit': case 'front-clip': case 'front-unclip': return '';
+    case 'front-play': return `the party (${e.party}) sets out from town ${(e.screen as number) + 1}`;
     case 'service-close': return `leaves the ${e.service}`;
     case 'service-input': return '';
     case 'event-sign': return 'a sign';
@@ -990,7 +1069,10 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Blacksmith stock, prices, buy, sell, examine', grade: 'harness', note: '14.5, 15.3, 17.5: the four town lists from the executable, list 2 by the calendar day; the debug shopBuy / shopSell commands remain' },
   { area: 'Hall of Training: eligibility, cost, level gain', grade: 'harness', note: '5.4, 12.2, 15.4, 17.2: the hall opens from its event cell; the debug train command remains' },
   { area: 'Tavern, the special halls, vendors, rest spots, traps and found items of opcode 0x0E', grade: 'stub', note: 'located (game-rules 17.6), reported as events, not modelled' },
-  { area: 'Character creation, roster party toggle', grade: 'harness', note: '14.2, 15.6; not exposed as commands (a new game takes the roster\'s starter characters); starting gold is 0 (census)' },
+  { area: 'Character creation, roster party toggle', grade: 'harness', note: '14.2, 15.6, 19.3: the creation screen runs whole in the front end (feKey); starting gold is 0 (census)' },
+  { area: 'Front end: title menu, text pages, roster viewer (rename / delete), creation screen, roster screen (party, town), inn hand-over', grade: 'harness', note: 'game-rules 19 (rules9.ts): each screen run whole with key scripts, the picture checked at every key wait; the menu strip itself is Intuition (the remake draws it); a new game in the shell starts here (?front=0 skips it)' },
+  { area: 'Copy-protection screen of the start-up', grade: 'stub', note: 'game-rules 19.6: described, not run (the remake goes from the menu straight to the roster screen)' },
+  { area: 'Title tune and clip animation', grade: 'harness', note: '19.5: the routine (notes, clip scripts) is harnessed; the view plays the clips on a private copy of the memory; the tune is not played (open)' },
   { area: 'Movement on the real maps (map.dat, attrib.dat neighbours)', grade: 'code', note: 'the walker\'s stepParty (Vairn-derived collision rule); passability skills and overland terrain classes are open (mm2-overland-passability-0x9424)' },
   { area: 'Wandering encounters', grade: 'stub', note: 'the step handler\'s encounter roll is not harnessed; a percentage per step is an engine option (default off)' },
   { area: 'Retreat after a successful Run', grade: 'hyp', note: 'CODE+0x11646 is not harnessed; the party is put back where it came from' },

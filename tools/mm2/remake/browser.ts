@@ -43,7 +43,7 @@ export async function attachMm2Play(host: PlayHost, level: number) {
     g.fillStyle = '#000'; g.fillRect(0, 0, 320, 200);
     const pic = classic.picture(st);
     if (pic === 'view') { const og = off.getContext('2d')!; host.getView().renderCanvas?.(og); g.drawImage(off, VIEW.srcX, VIEW.srcY, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h); }
-    else if (pic !== 'none') {
+    else if (typeof pic === 'object') {
       const a = classic.anm(pic.picture);
       if (a) {
         const img = composeAnmFrame(a, animFrame(a, t), a.image.frames[0].width, a.image.frames[0].height), buf = new Uint8ClampedArray(320 * 200 * 4);

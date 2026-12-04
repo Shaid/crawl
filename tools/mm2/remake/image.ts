@@ -10,6 +10,8 @@ import type { Mem } from '../rules-mem';
 export const CODE_BASE = 0x100000, DATA_BASE = 0x160000, WIN = 0x8000, MON_BASE = 0x170000, MON_LEN = 0x1a00;
 /** the resident event.dat (read only): the game keeps the whole file in memory at the pointer A4-4360 when there is room (CODE+0x92F2) */
 export const EVF_BASE = 0x180000;
+/** the unpacked globe.32 text (the start-up allocates it, OVL+0x7C2, and keeps it; the oracle places it here too, rules11.py GLOBE): shared, written once at load */
+export const GLOBE_BASE = 0x4f0000;
 const DATA_LEN = 8604;
 
 /** Parse the root hunks of an AmigaDOS load file and return the relocated DATA hunk (the three root hunks CODE / DATA / BSS; the overlay hunk is not needed). */
@@ -55,15 +57,18 @@ export class FlatMem implements Mem {
   killHook: (() => void) | null = null;
   /** the user's event.dat, mapped read only at EVF_BASE (shared, never copied or saved) */
   evf: Uint8Array;
+  /** the user's globe.32 at GLOBE_BASE (empty when absent): unpacked in place once at load (rules9 `unpackGlobe`), then only read */
+  glb: Uint8Array = new Uint8Array(0);
   constructor(win: Uint8Array, mon: Uint8Array = new Uint8Array(MON_LEN), evf: Uint8Array = new Uint8Array(0)) { this.win = win; this.mon = mon; this.evf = evf; }
   static fresh(img: Uint8Array, evf?: Uint8Array): FlatMem { return new FlatMem(Uint8Array.from(img), undefined, evf); }
-  clone(): FlatMem { const m = new FlatMem(Uint8Array.from(this.win), Uint8Array.from(this.mon), this.evf); return m; }
+  clone(): FlatMem { const m = new FlatMem(Uint8Array.from(this.win), Uint8Array.from(this.mon), this.evf); m.glb = this.glb; return m; }
   /** copy another image's mutable parts into this one (a snapshot taken with `clone`) */
   setFrom(o: FlatMem): void { this.win.set(o.win); this.mon.set(o.mon); }
   private at(a: number): [Uint8Array, number] {
     if (a >= DATA_BASE && a < DATA_BASE + WIN) return [this.win, a - DATA_BASE];
     if (a >= MON_BASE && a < MON_BASE + MON_LEN) return [this.mon, a - MON_BASE];
     if (a >= EVF_BASE && a < EVF_BASE + this.evf.length) return [this.evf, a - EVF_BASE];
+    if (a >= GLOBE_BASE && a < GLOBE_BASE + this.glb.length) return [this.glb, a - GLOBE_BASE];
     throw new Error(`mm2 memory: address ${a.toString(16)} outside the A4 window`);
   }
   r8(a: number): number { const [b, i] = this.at(a); return b[i]; }

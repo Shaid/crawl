@@ -11,11 +11,13 @@
 import type { Mm2State, Mm2View } from '../../mm2/remake/engine';
 import { Mm2Engine } from '../../mm2/remake/engine';
 import { parseAnm, type AnmParsed } from '../../mm2/anm';
-import { decodeImage32, paletteWordsToRGB } from '../../mm2/image32';
+import { paletteWordsToRGB } from '../../mm2/image32';
 import { Mm2Exe } from './exe';
 import { parseAmigaFont, type AmigaFont } from './font';
 import { Mm2Classic } from './adapter';
 import { composeScreen } from './screens';
+import { frontScreen, menuStrip, type FeMenu } from './front-screen';
+import { decodeImage32, type Image32File } from '../../mm2/image32';
 import { paintText, W, H, type Rgb } from './painter';
 import type { TextScreen } from './textscreen';
 import { actionForKey, actionForRegion } from '../dispatch';
@@ -26,6 +28,8 @@ export const fetchRetail: FetchData = async n => { const r = await fetch(`/data/
 
 /** the view window (the frame's interior: cells 1-26 x 1-15) on the screen, and where the walker draws the same picture on its own 320 x 200 canvas (ORIGIN_X 8, SKY_Y 8) */
 export const VIEW = { x: 8, y: 16, w: 208, h: 120, srcX: 8, srcY: 8 };
+/** the title's menu bar and item height (OVL+0x2DDA: items 0x0B high; the bar is Intuition's screen title bar of the same height) */
+export const MENU_H = 11;
 
 export interface Mm2Assets { exe: Mm2Exe; font: AmigaFont; pal: Rgb[]; fetch: FetchData }
 export async function loadAssets(fetchData: FetchData = fetchRetail): Promise<Mm2Assets> {
@@ -49,15 +53,46 @@ export class Mm2Presenter {
   private anms = new Map<number, AnmParsed | null | 'loading'>();
   private key = ''; private scr: TextScreen | null = null; hotspots: Hotspot[] = [];
   readonly text = new Uint8ClampedArray(W * H * 4);
-  constructor(assets: Mm2Assets) { this.assets = assets; }
+  /** front end: the title's menu strip (labels from the executable), the menu open on it, the creation band's blits, the pictures (loaded once) */
+  menus: FeMenu[];
+  openMenu: number | null = null;
+  blits: [number, number, number][] = [];
+  private pics = new Map<string, Image32File | null | 'loading'>();
+  constructor(assets: Mm2Assets) { this.assets = assets; this.menus = menuStrip(assets.exe); }
+
+  /** a `.32` picture of the front end (intro.32 the title, introclips.32 its clips, throw.32 the creation band), loaded once; null while loading or when missing */
+  image(name: string): Image32File | null {
+    const a = this.pics.get(name);
+    if (a === undefined) {
+      this.pics.set(name, 'loading');
+      void this.assets.fetch(name).then(b => this.pics.set(name, b ? decodeImage32(b) : null)).catch(() => this.pics.set(name, null));
+      return null;
+    }
+    return a === 'loading' ? null : a;
+  }
+  /** the palette the front-end screen shows (hyp: the title and its pages with intro.32's, creation with throw.32's, the roster screen with the explore screen's) */
+  frontPalette(v: Mm2View): Rgb[] {
+    const s = v.front?.screen;
+    const img = s === 'create' ? this.image('throw.32') : s === 'roster' || s === 'inn' ? null : this.image('intro.32');
+    return img ? paletteWordsToRGB(img.paletteWords) : this.assets.pal;
+  }
 
   /** recompose the text screen when the engine or the UI state changed; true when it did */
   update(st: Mm2State): boolean {
     const v = Mm2Engine.view(st);
     this.adapter.sync(v);
-    const k = `${st.tick}|${JSON.stringify(this.adapter.ui)}|${v.mode}`;
+    const k = `${st.tick}|${JSON.stringify(this.adapter.ui)}|${v.mode}|${this.openMenu}|${this.pics.size}`;
     if (k === this.key && this.scr) return false;
     this.key = k;
+    if (v.mode === 'front') {
+      const f = frontScreen(st, this.assets.exe);
+      this.scr = f.scr; this.blits = f.blits;
+      this.text.fill(0);
+      paintText(this.text, this.scr, this.assets.font, this.frontPalette(v));
+      this.hotspots = [];
+      return true;
+    }
+    if (this.openMenu !== null) this.openMenu = null;
     this.scr = composeScreen({ m: st.mem, exe: this.assets.exe, v, ui: this.adapter.ui, monsterName: id => st.world.monsterNames[id] ?? '' });
     this.text.fill(0);
     paintText(this.text, this.scr, this.assets.font, this.assets.pal);
@@ -65,8 +100,9 @@ export class Mm2Presenter {
     return true;
   }
   /** what to show in the view window */
-  picture(st: Mm2State): 'view' | { picture: number } | 'none' {
+  picture(st: Mm2State): 'view' | { picture: number } | 'none' | 'title' | 'create' {
     const v = Mm2Engine.view(st);
+    if (v.mode === 'front') return v.front?.screen === 'title' ? 'title' : v.front?.screen === 'create' ? 'create' : 'none';
     const id = v.mode === 'prompt' ? v.prompt?.monsters[0]?.id : v.mode === 'battle' ? v.battle?.monsters[0]?.id : undefined;
     if (id !== undefined) return { picture: st.world.monstersRaw[id * 26 + 0x15] & 0x7f };   // monsters.dat byte 0x15 & 0x7F = the NN.anm picture (data-structure 4)
     return v.gameOver ? 'none' : 'view';
@@ -90,7 +126,25 @@ export class Mm2Presenter {
     const c = Math.floor(x / 8), r = Math.floor((y - 8) / 8);
     return this.hotspots.find(h => c >= h.c0 && c <= h.c1 && r >= h.r0 && r <= h.r1)?.id ?? null;
   }
-  clickAction(st: Mm2State, x: number, y: number): MmAction | null { const v = Mm2Engine.view(st); return actionForRegion(this.adapter.actions(v), this.pick(x, y)); }
+  clickAction(st: Mm2State, x: number, y: number): MmAction | null {
+    const v = Mm2Engine.view(st);
+    if (v.mode === 'front' && v.front?.screen === 'title') return this.menuClick(v, x, y);
+    return actionForRegion(this.adapter.actions(v), this.pick(x, y));
+  }
+  /** the title's menu strip: a click on the bar opens (or closes) a menu, a click on an open menu's item picks it (MENU_H rows of 11 pixels under the bar) */
+  menuClick(v: Mm2View, x: number, y: number): MmAction | null {
+    if (y < MENU_H) {
+      const i = this.menus.findIndex((m, k) => x >= m.x && x < (this.menus[k + 1]?.x ?? m.x + 8 * (m.title.length + 2)));
+      this.openMenu = i < 0 || i === this.openMenu ? null : i;
+      this.key = '';
+      return null;
+    }
+    const m = this.openMenu !== null ? this.menus[this.openMenu] : null;
+    this.openMenu = null; this.key = '';
+    if (!m || x < m.x || x >= m.x + m.width) return null;
+    const it = m.items[Math.floor((y - MENU_H) / MENU_H)];
+    return it ? actionForRegion(this.adapter.actions(v), `action:menu.${it.item}`) : null;
+  }
 }
 
 /** the clickable cells: the explore options list (each label's leading key picks the action; the four arrow rows are forward, back, left, right in order), the party lines, the panel key */

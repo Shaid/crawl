@@ -34,10 +34,11 @@ export const mm2Entry: EngineEntry = {
   engine: Mm2Engine,
   hints: {
     keymap: MM2_KEYMAP,
-    help: 'The game\'s keys: cursor keys / keypad 8 2 4 6 move and turn, B bash, R rest, U unlock, P / O protection / options panel, 1-8 view a member; at an encounter A attack, B bribe (1-3, amount, Enter), H hide, R run; in battle one key per member: A attack, F fight, S shoot, B block, R run, C cast (Space fights the round now); events and services take their own keys. W/S/Q/E also move; M meets monsters, F1-F5 open the inn, training, temple, guild, shop (debug). ?hud=1 shows the debug HUD, ?mm2view=walker the old view.',
+    help: 'The game\'s keys: cursor keys / keypad 8 2 4 6 move and turn, B bash, R rest, U unlock, P / O protection / options panel, 1-8 view a member; at an encounter A attack, B bribe (1-3, amount, Enter), H hide, R run; in battle one key per member: A attack, F fight, S shoot, B block, R run, C cast (Space fights the round now); events and services take their own keys. W/S/Q/E also move; M meets monsters, F1-F5 open the inn, training, temple, guild, shop (debug). ?hud=1 shows the debug HUD, ?mm2view=walker the old view. A new game starts at the title: its menu strip (click the bar) has the roster viewer, new characters and the way to town; ?front=0 skips it.',
     describeEvent: (e: Mm2Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
     hud: (v: Mm2View) => (flag('hud') || flag('mm2view', 'walker') ? hudLines(v, new Mm2Keys(), []).filter(l => !l.startsWith('W/S move')).slice(0, 18) : []),
-    newGameOptions: { wanderPct: 5 },
+    // a new game starts at the front end (title, menu, roster screen: game-rules 19) in the original-mode view; ?front=0 starts in town with the roster's first six
+    newGameOptions: { wanderPct: 5, front: !flag('front', '0') && !flag('mm2view', 'walker') },
     viewUrl: '/tools/walker/index.html?game=mm2&play=1',
     viewFactory: async ctx => (flag('mm2view', 'walker') ? (await import('./view-factory')).createMm2View(ctx) : (await import('../../mm-classic/mm2/view')).createMm2ClassicView(ctx)),
   },

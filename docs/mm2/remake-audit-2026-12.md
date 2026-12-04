@@ -58,7 +58,7 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
    suspend / resume, map transitions; tests with null controls; screenshots `build/mm2-events/`.
 2. **Town services I: training, blacksmith, temple, inn** (`mm2-remake-services`; **done 2026-12-04**, with the mage guild). Each routine run whole
    with key scripts (better than mid-function entries: the door, the messages and every key the service consumes are in the vector); ported
-   (`rules8.ts`) and wired as the engine's 'service' mode inside the interpreter's 0x0E call. Open from it: the inn's roster screen (front end).
+   (`rules8.ts`) and wired as the engine's 'service' mode inside the interpreter's 0x0E call. The inn's roster screen came with round 5.
 3. **Screen and text window** (`mm2-remake-ui-screen`; **mostly done 2026-12-04**, design phase A): the original-mode screen (`tools/mm-classic/`) is the
    shell's default MM2 view and the walker hook's; the explore screen (frame, status line, party lines, options / protection panel, message line) is
    harness-verified (game-rules 18, `uiscreen` 2,000 / 2,000 cell for cell), the 3D view sits in the frame's interior, text in the user's own font, keys and
@@ -66,8 +66,12 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
 4. **Party command menu and combat screen** (`mm2-remake-command-menu`, `mm2-remake-combat-screen`; **partly done**): the encounter screen (code-read monster
    list window, options row, bribe menu) and the `.anm` monster picture in the view window (hyp centre, first block looped) are drawn; battle orders are
    asked per member by key. Not done: the CODE+0x119C2 harness, the battle screen's own layout (`mm-ui-layout-capture`).
-5. **Front end** (`mm2-remake-frontend`): title / intro, main menu, the roster and creation screens over the harnessed creation rules, the protection
-   check described and run against the user's data only.
+5. **Front end** (`mm2-remake-frontend`; **done 2026-12-04**): the roster screen CODE+0x826 (with the character page and the inn's hand-over CODE+0x1A1F8),
+   character creation OVL+0x277E, the title menu loop OVL+0x2DDA, its text pages, the roster viewer OVL+0x37FE (delete, rename), the title animation
+   OVL+0x2AC0 and the globe.32 unpack run whole with key scripts, the two drawing pages recorded as cell pictures and hashed at every key wait
+   (`rules11.py`, 11,860 vectors; game-rules 19), ported (`rules9.ts`) and wired as the engine's 'front' mode (keys replay from the screen's snapshot,
+   saves mid-screen). A new game in the shell starts at the title (`?front=0` skips it); the inn's sign-in now runs the roster screen and sets out from the
+   chosen town. The copy-protection step is described (19.6) and skipped (`mm2-remake-protection`); the tune is not played.
 6. **Main loop and world** (`mm2-remake-mainloop`): the step handler's wandering roll and per-step work (CODE+0xF1C), rest time, overland passability and
    skills (0x9424), the found-item screen (`A4-31052`).
 7. **Town services II and specials** (`mm2-remake-services-2`): tavern, the special halls, vendors, rest choices, traps and found items (126-131), the control room, chests' hand-over and the trap picker.
@@ -102,3 +106,11 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
   (matches; null controls: no facing bit, no era gate, no token-length table, no battle continuation).
 - Engine: `tools/mm2/remake/engine.ts` (event loop, 'event' mode, `answer` / `answerLine` / `trigger` commands, save / restore of a waiting event and a
   pending event fight), `image.ts` (the event file mapped read only), shell keys (Y, N, Esc, digits) and HUD text; tests `tools/mm2/remake/events.test.ts`.
+
+## Round 5 (front end) in numbers
+
+- Harness `rules11.py`: `feroster` 3,000, `feinn` 1,000, `fecreate` 3,000, `feview` 3,000, `femenu` 500, `fetext` 300, `feintro` 1,000, `feglobe` 60
+  (643 committed, synthetic only, pictures as hashes); the port (`tools/mm2/rules9.ts`) matches every footprint, key count, host call and picture
+  (`__tests__/rules9.test.ts`, 13 tests with 6 null controls); engine `front.test.ts` 5 tests (menu, creation parity with the routine, save / restore
+  mid-screen, the roster screen into play, the inn's hand-over).
+- Screenshots: `build/mm2-frontend/` (title with the menu open, creation, roster screen, viewer).

@@ -54,13 +54,14 @@ Flow: `detect(files)` (file names and sizes of `mm2` 181,524, `map.dat`, `attrib
 | event.dat scripts (signs, shops, inns, quests, teleports, fixed monsters) | **harness** (2026-12-04) | The interpreter is `rules7.ts` (game-rules 16): after a step the engine runs the main loop's re-run (`eventLoop`); a key or typed answer puts the engine in the `event` mode (answer with `answer` / `answerLine`; the call is replayed from the memory before the events, so the draws are exact); a fight stops the routine (`BattleSuspend`), runs the harnessed encounter with the script's monsters and finishes with `resumeAfterBattle`; a map transition loads the screen. Without `event.dat` (optional file) cells are only reported. |
 | Event host calls | stub | Sign pictures and sounds are events only; the map loader beyond the event state is `enterScreen` (code). |
 | Town services not ported | stub | Tavern (3), selectors 7 / 8 / 100, 201 / 202, vendors 203..207, 226, traps / found items 126..131, control room 253: reported as `event-service` with a role [hyp, from their screen text] (`mm2-remake-services-2`). |
-| Inn sign-in | stub | The routine's roster save and roster screen are host calls (`service-save`, `service-roster` events); the party stays in play (`mm2-remake-inn-roster`). |
+| Inn sign-in | **harness** (2026-12-04) | The roster save is a host call (`service-save`); the roster screen is the front end's (CODE+0x1A1F8, game-rules 19.2): the engine enters the 'front' mode on it and, when Z leaves it, loads the chosen town at its position (`front-play`). |
+| Front end | **harness** (2026-12-04) | `front.ts` over `rules9.ts` (game-rules 19): `newGame(..., { front: true })` starts at the title; `menu` picks a menu item (about, town, backups, ram, roster, create), `feKey` answers the screen waiting (roster screen, creation, viewer, a text page); keys replay from the screen's snapshot; saved mid-screen (`fe` in the save). 'town' runs the start-up's roster screen; Z with a party sets out from the town it shows (position and facing from the town tables). The copy-protection step is skipped (19.6). |
 | Door / chest trap effect | stub | The damage half is harnessed (15.7) but the picker that chooses the effect is UI; a sprung trap is reported (`trap: true`), no damage. |
 | Gold / gems / loot hand-over after a fight | hyp | The UI part is not harnessed; policy above. |
 | Which town screen holds a Hall of Training | closed | The halls are the event file's selector-2 cells (game-rules 17.2); only the debug `train` command still allows screens 0-9. |
 | Time a rest takes | open | `rest` does not advance the clock. |
 | Passability skills, overland terrain classes | open | `mm2-overland-passability-0x9424`. |
-| Starting gold, roster delete / full flows | closed | Starting gold is 0 (census); the retail starter characters are used as they ship (Sir Felgar carries 200 gold). |
+| Starting gold, roster delete / full flows | closed | Starting gold is 0 (census); the retail starter characters are used as they ship. Roster delete and rename are in the title menu's viewer (19.4, front end). |
 
 ## Tests (`tools/mm2/remake/`, 50; the 26 retail ones skip (or set `MM2_DATA_DIR` to an empty dir to check) without `data/mm2/amiga/data/`)
 

@@ -114,6 +114,14 @@ export class Mm2Classic {
         for (const [code, k] of keys) add(`event.key.${code}`, { kind: 'answer', key: k }, [code], `key ${code}`);
         break;
       }
+      case 'front': {
+        // the title: the six menu items (the menu strip is mouse only in the game; Enter is the remake's shortcut for the town item); a front-end screen:
+        // its keys are the raw key reads of the routine (the view sends every key, with Ctrl and Shift, as feKey; Esc / Space / Enter / Backspace are listed here too)
+        if (v.front?.screen === 'title') {
+          for (const item of ['about', 'town', 'backups', 'ram', 'roster', 'create'] as const) add(`menu.${item}`, { kind: 'menu', item }, item === 'town' ? ['Enter'] : [], item);
+        } else for (const [code, k] of [['Escape', 0x1b], ['Space', 0x20], ['Enter', 0x0d], ['Backspace', 0x08]] as [string, number][]) add(`front.key.${code}`, { kind: 'feKey', key: k }, [code], code);
+        break;
+      }
       case 'service': {
         for (const k of v.service?.keys ?? []) {
           const code = k.key === 'Esc' ? 'Escape' : k.key === 'Space' ? 'Space' : /^[0-9]$/.test(k.key) ? `Digit${k.key}` : `Key${k.key}`;

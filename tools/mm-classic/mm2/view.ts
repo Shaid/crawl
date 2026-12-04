@@ -8,6 +8,8 @@ import { composeAnmFrame } from '../../mm2/anm';
 import { paletteWordsToRGB } from '../../mm2/image32';
 import { blitIndexed, W, H } from './painter';
 import { Mm2Presenter, loadAssets, fetchRetail, animFrame, VIEW, type FetchData } from './presenter';
+import { frontPicture, TitleAnim } from './front-view';
+import { frontKey } from './front-keys';
 import type { MmAction } from '../model';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { createWalkerSurface } from '../../remake/walker-surface';
@@ -28,6 +30,7 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
   ctx.canvas.width = W; if (ctx.canvas.height < H) ctx.canvas.height = H;
   const tg = textCanvas.getContext('2d')!, pg = picCanvas.getContext('2d')!;
   let t = 0;
+  const anim = new TitleAnim();
   const send = (a: MmAction | null) => {
     if (!a) return false;
     const st = ctx.state() as Mm2State;
@@ -42,9 +45,16 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
       t += frame.dtMs;
       if (pres.update(st)) tg.putImageData(new ImageData(pres.text, W, H), 0, 0);
       g.fillStyle = '#000'; g.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      if (st.mode === 'front') {
+        // the front end: the text screen, then the picture layer (the title, or the creation band the game blits after clearing it)
+        g.drawImage(textCanvas, 0, 0);
+        const buf = frontPicture(pres, st, anim, frame.dtMs);
+        if (buf) { pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0); }
+        return;
+      }
       const pic = pres.picture(st);
       if (pic === 'view') { walker.render(view, frame); g.drawImage(viewCanvas, VIEW.srcX, VIEW.srcY, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h); }
-      else if (pic !== 'none') {
+      else if (typeof pic === 'object') {
         const a = pres.anm(pic.picture);
         if (a) {
           const f = animFrame(a, t);
@@ -58,13 +68,21 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
       g.drawImage(textCanvas, 0, 0);
     },
     key(e) {
+      if (e.type === 'down' && (ctx.state() as Mm2State).mode === 'front' && Mm2Engine.view(ctx.state() as Mm2State).front?.screen !== 'title') {
+        // a front-end screen reads raw keys (CODE+0x22586): every key goes to it as typed, Ctrl-letters included (the roster's add / remove, the viewer's delete / rename)
+        const k = frontKey(e.code, { ctrl: !!e.ctrl, shift: !!e.shift });
+        if (k === null || e.meta || e.alt) return false;
+        if (!e.repeat) ctx.command({ kind: 'feKey', key: k });
+        return true;
+      }
       if (e.type !== 'down' || e.ctrl || e.meta || e.alt) return false;
       const a = pres.keyAction(ctx.state() as Mm2State, e.code);
       if (!a) return false;
       if (!e.repeat || a.id.startsWith('move.') || a.id.startsWith('turn.')) send(a);
       return true;
     },
-    pointer(e) { if (e.type === 'down' && e.button === 'left') send(pres.clickAction(ctx.state() as Mm2State, e.x, e.y)); },
+    // left clicks pick the drawn hotspots; on the title either button works the menu strip (the Amiga's is on the right button)
+    pointer(e) { if (e.type === 'down' && (e.button === 'left' || (e.button === 'right' && (ctx.state() as Mm2State).mode === 'front'))) send(pres.clickAction(ctx.state() as Mm2State, e.x, e.y)); },
     pick(x, y) { return pres.pick(x, y); },
     dispose() { walker.dispose(); },
   };

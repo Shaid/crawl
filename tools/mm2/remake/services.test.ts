@@ -94,8 +94,14 @@ describe.skipIf(!have)('MM2 engine: town services (retail files)', () => {
       const ref = direct(st, name, ks);
       run(st, { kind: 'visit', service: name });
       for (const k of ks) { expect(st.mode).toBe('service'); run(st, { kind: 'svcKey', key: k }); }
-      expect(st.mode).toBe('explore');
-      expect(same(st, ref)).toBe(true);
+      if (name === 'inn') {
+        // the sign-in hands over to the front end's roster screen (game-rules 19.2): the memory it opens on is the service's result
+        expect(st.mode).toBe('front'); expect(st.fe!.screen).toBe('inn');
+        expect(Buffer.from(st.fe!.snap.win).equals(Buffer.from(ref.win))).toBe(true);
+      } else {
+        expect(st.mode).toBe('explore');
+        expect(same(st, ref)).toBe(true);
+      }
       const alt = direct(Mm2Engine.newGame(world(), 5), name, keysOf('N'));
       expect(Buffer.from(alt.win).equals(Buffer.from(ref.win))).toBe(false);
     });

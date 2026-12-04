@@ -48,3 +48,10 @@ done
 # pass 9 (the play screen as the game draws it: frame, status line, party lines, right panel, message line; graphics calls recorded as a cell picture): rules10.py
 $PY rules10.py uiscreen generated/uiscreen.json --n 2000
 $PY rules10.py subset generated/uiscreen.json vectors/uiscreen.json.gz --n 120 --synthetic
+# pass 10 (the front end: roster screen, inn hand-over, creation, roster viewer, title menu, text pages, title animation, globe.32 unpack; whole routines with
+# key scripts, the two drawing pages recorded as cell pictures, a picture hash at every key wait): rules11.py  unit:count:subset-size
+for spec in feroster:3000:150 feinn:1000:60 fecreate:3000:150 feview:3000:150 femenu:500:40 fetext:300:30 feintro:1000:60 feglobe:60:3; do
+  IFS=: read unit n sub <<<"$spec"
+  $PY rules11.py $unit generated/$unit.json --n $n
+  $PY rules11.py subset generated/$unit.json vectors/$unit.json.gz --n $sub --synthetic
+done
