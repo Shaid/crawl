@@ -21,8 +21,24 @@ import type { StreamHandle } from '../../remake/audio';
 import { g as A } from '../../mm2/rules-mem';
 
 
-/** the shell surface: the original-mode screen on the shell's 320 x 200 canvas */
+/**
+ * The presentation the player chose (docs/mm-classic-ui-design.md principle 1: original is the default): `?mmui=remaster` / `?mmui=original` on the page, kept in
+ * the title's store (`mmui`); the remaster's own switch (F9 or its button) writes the store too.
+ */
+export function wantsRemaster(ctx: Pick<ViewContext, 'store'>, search = typeof location !== 'undefined' ? location.search : ''): boolean {
+  const q = new URLSearchParams(search).get('mmui');
+  if (q === 'remaster' || q === 'original') { ctx.store?.set('mmui', q); return q === 'remaster'; }
+  return ctx.store?.get('mmui') === 'remaster';
+}
+
+/** the shell surface: the original-mode screen on the shell's 320 x 200 canvas, or the remaster (remaster-view.ts) when chosen */
 export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchData = fetchRetail): Promise<ViewSurface> {
+  if (wantsRemaster(ctx)) return (await import('./remaster-view')).createMm2RemasterView(ctx, fetchData);
+  return (await createMm2OriginalSurface(ctx, fetchData)).surface;
+}
+
+/** the original-mode surface and its presenter (the remaster draws this surface's canvas and shares its adapter) */
+export async function createMm2OriginalSurface(ctx: ViewContext, fetchData: FetchData = fetchRetail): Promise<{ surface: ViewSurface; pres: Mm2Presenter }> {
   const assets = await loadAssets(fetchData);
   const pres = new Mm2Presenter(assets);
   const doc = ctx.canvas.ownerDocument;
@@ -72,7 +88,7 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
   };
   // debug / audit access (as MM1's `__mm1Shell`, Black Crypt's `__bcShell`): the live engine state, its view, the presenter and the shell's command queue
   (globalThis as unknown as { __mm2Shell?: unknown }).__mm2Shell = { state: () => ctx.state() as Mm2State, view: () => Mm2Engine.view(ctx.state() as Mm2State), presenter: pres, command: ctx.command };
-  return {
+  const surface: ViewSurface = {
     render(view, frame) {
       const st = ctx.state() as Mm2State;
       t += frame.dtMs;
@@ -157,5 +173,6 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
     pick(x, y) { return pres.pick(x, y); },
     dispose() { stream?.stop(); walker.dispose(); },
   };
+  return { surface, pres };
 }
 

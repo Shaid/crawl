@@ -86,6 +86,19 @@ overlays: code-read encounter window, hyp popups), `mm2/adapter.ts` (`Mm2Classic
 `mm2/presenter.ts` (font, palette, `.anm` pictures, hotspots), `mm2/view.ts` (the shell surface). Retail files are read at run time. `?hud=1` brings back the debug
 HUD, `?mm2view=walker` the old walker-only view (shell) and `&hud=1` the old HUD in the walker hook. The shell-policy keys (W/S/Q/E, F1-F5) stay as aliases; M is the game's auto-map and F6 the debug encounter (game-rules 26.2).
 
+## Remaster mode (design phase A2, first round, 2026-12-05)
+
+Optional and off by default: `?mmui=remaster` on the shell page (or the title store's `mmui`; `?mmui=original` goes back). The remaster
+(`tools/mm-classic/mm2/remaster.ts`, surface `remaster-view.ts`, drawing model `tools/mm-classic/remaster/`) runs the original surface unchanged on a canvas of its own
+and draws a 960 x 600 mouse-first screen around its picture: the game's own 3D view at 3 x (click the left / centre / right third to turn / step), a movement pad and
+command buttons with original vector icons, party cards (class badge, HP / SP bars, conditions; a click opens the game's sheet), a message pane, hover tooltips, and
+a character sheet with item icons by the game's equip classes where equip / remove / drop are drags that play the game's own keys (E + letter, R + digit, D + letter)
+into the sheet routine (game-rules 24.3). Encounter, battle (monster rows are the target letters), shops (stock rows with the routine's prices) and the other modes
+show the original frame at 2 x with buttons for the adapter's listed actions; the front end and the control room are the original frame at 3 x. Keys are the
+original mode's; F9 or the screen's switch flips presentations. Every clickable region is an action the adapter lists at that moment (tests:
+`tools/mm-classic/mm2/remaster.test.ts`, 8; renders in the gitignored `build/mm2-remaster/`). Engine additions (view only): `Mm2Item.slot`, `view().command.party`
+(the party in the waiting routine's memory; absent after a restore until the next key).
+
 ## Playing it
 
 `npm run dev`, then `/tools/walker/index.html?game=mm2&play=1` (dev server only: the retail files come through the `/data/` middleware). W/S move, Q/E turn, R rest, U unlock, B bash, T train, M meets monsters (debug); at an encounter A attack, H hide, R run, B bribe 100 gold; in battle Space plays a round, 1-6 select a member, C queues that member's first combat spell, F run, X wait, V shoot. The walker view draws the static map, so an opened door is not drawn open (the HUD says what is ahead). Headless frames were looked at in a real browser (the engine pose drives the 3D view and the minimap); they are not committed (retail art). A town service (two steps north of the start is the temple) or an event script waiting takes every letter, digit, Space and Esc as the game's own key read (the HUD lists the keys the service accepts); F1-F5 open the inn, training, temple, guild and blacksmith without their cells (debug). In the shell (`/tools/remake/index.html?launch=mm2`) the in-picture view hands those keys to the waiting service before the static key map. Screenshots of this round: `build/mm2-services/` (gitignored).

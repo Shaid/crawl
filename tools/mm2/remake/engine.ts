@@ -183,6 +183,8 @@ export interface Mm2State {
 export interface CmdWait { name: string; entry: number; args: number[]; key: number; snap: FlatMem; keys: number[]; shown: number; gfx: GfxOp[] | null;
   /** the routine's clip blits (M's auto-map tiles, game-rules 25.5) */
   blits?: ViewBlit[] }
+/** the routine's working memory at its key wait (not saved: a restored wait has none until its next key); the remaster's sheet reads the party from it (`view().command.party`) */
+const cmdWork = new WeakMap<CmdWait, FlatMem>();
 /** the routines the main loop's dispatch CODE+0x1482 calls for C, D, E, M and Q / a member digit (rules10 `dispatch`'s host calls; harness rules17 exp*) */
 const EXPLORE_CMD: Record<string, number> = { controls: 0x13cce, dismiss: 0x141f4, exchange: 0x20f58, mkey: 0x0223a, view: 0x0907a };
 export interface CtlWait { snap: FlatMem; keys: number[]; shown: number; tag: BattleTag; phase: string }
@@ -1244,7 +1246,7 @@ function runCmd(st: Mm2State, emit: Emit) {
   const r = runPicture(st.world.exe!, work, c.entry, c.args, c.keys, st.world.strdat, undefined, { onCall, blits: true });
   for (const [n, a] of r.calls.slice(c.shown)) if (n === 'sound') emit('sound', { id: a[0] });
   c.shown = Math.max(c.shown, r.calls.length);
-  if (r.stop === 'key' || r.stop === 'line') { c.gfx = r.ops; c.blits = blitFiles(st, r.blits ?? []); st.mode = 'command'; emit('command-input', { command: c.name }); return; }
+  if (r.stop === 'key' || r.stop === 'line') { c.gfx = r.ops; c.blits = blitFiles(st, r.blits ?? []); cmdWork.set(c, work); st.mode = 'command'; emit('command-input', { command: c.name }); return; }
   st.xc = null; st.mode = 'explore';
   // an interpreter error, or a fight (no explore routine reaches CODE+0x51C2: closed call-graph census, game-rules 25.1), leaves the memory as before the command
   if (r.stop !== 'done') { emit('command-error', { command: c.name, why: r.error ?? r.stop }); commandEnd(st.mem); return; }
@@ -1466,7 +1468,7 @@ function takeLoot(st: Mm2State, char: number, emit: Emit) {
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 /** an item as the view shows it: id, charges and flag byte (plus count = flags & 0x3F; 0xFF = cursed, equip rules 13.6) */
-export interface Mm2Item { id: number; name: string; charges: number; flags: number; plus: number; cursed: boolean }
+export interface Mm2Item { id: number; name: string; charges: number; flags: number; plus: number; cursed: boolean; /** the slot (0-5) in the member's six (equipped 1-6, backpack A-F) */ slot?: number }
 export interface Mm2Member {
   slot: number; roster: number; hireling: boolean;
   name: string; cls: string; clsId: number; race: number; sex: number; align: number; alignBase: number; age: number; town: number;
@@ -1512,7 +1514,8 @@ export interface Mm2View {
     menu: BattleAsk | null; keys: number } | null;
   loot: { id: number; name: string }[];
   /** an explore command waiting for a key (game-rules 24.3): its routine's picture (replay over the explore screen) */
-  command?: { name: string; keys: number; gfx: GfxOp[] | null; /** its clip blits (M: the auto-map tiles of the area's picture, 25.5) */ blits: ViewBlit[] } | null;
+  command?: { name: string; keys: number; gfx: GfxOp[] | null; /** its clip blits (M: the auto-map tiles of the area's picture, 25.5) */ blits: ViewBlit[];
+    /** the party in the routine's working memory at the wait (what its screen shows; committed when the routine ends) */ party?: Mm2Member[] } | null;
   /** the main loop's message line as the game draws it (a blocked step, the water hazard; game-rules 24.4), while the status line waits to be redrawn */
   line?: GfxOp[] | null;
   /** the found buffer (A4-16144 gold, -16146 gems, -16156 items): what Search would hand over here; a step empties it */
@@ -1533,6 +1536,13 @@ export interface Mm2View {
   control?: { phase: string; time: number; keys: number } | null;
 }
 
+/** the party as the waiting routine's memory holds it (its equips, removes and trades are committed only when it ends); absent after a restore until the next key */
+function cmdParty(st: Mm2State, c: CmdWait): { party?: Mm2Member[] } {
+  const work = cmdWork.get(c);
+  if (!work) return {};
+  const ws = { ...st, mem: work } as Mm2State;
+  return { party: Array.from({ length: partyN(work) }, (_, i) => memberView(ws, i)) };
+}
 const idList = (m: FlatMem, ch: number, off: number) => Array.from({ length: 6 }, (_, i) => m.r8(ch + off + i));
 
 /** condition byte +0x26 -> names (bits from the game's own messages paired with the harnessed masks, game-rules 11.3; 0x80 and above: 0x81 dead, 0xFF eradicated, others dead or stone [hyp]) */
@@ -1550,7 +1560,7 @@ function itemsAt(st: Mm2State, ch: number, base: number): Mm2Item[] {
     const id = m.r8(ch + base + i);
     if (id === 0) continue;
     const flags = m.r8(ch + base + 12 + i);
-    out.push({ id, name: st.world.itemNames[id] ?? `#${id}`, charges: m.r8(ch + base + 6 + i), flags, plus: flags & 0x3f, cursed: flags === 0xff });
+    out.push({ id, name: st.world.itemNames[id] ?? `#${id}`, charges: m.r8(ch + base + 6 + i), flags, plus: flags & 0x3f, cursed: flags === 0xff, slot: i });
   }
   return out;
 }
@@ -1665,7 +1675,7 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       event: { text: [...st.evText], need: st.hz ? 'key' : st.ev && !st.svc ? st.ev.need : null, ...(st.hz ? { hazard: true } : {}) },
       service: st.svc ? serviceView(st, st.svc) : null,
       line: (st.mode === 'explore' || (st.mode === 'event' && st.hz)) && st.line && m.r8(A(-31205)) ? st.line : null,
-      command: st.mode === 'command' && st.xc ? { name: st.xc.name, keys: st.xc.keys.length, gfx: st.xc.gfx, blits: st.xc.blits ?? [] } : null,
+      command: st.mode === 'command' && st.xc ? { name: st.xc.name, keys: st.xc.keys.length, gfx: st.xc.gfx, blits: st.xc.blits ?? [], ...cmdParty(st, st.xc) } : null,
       messages: [...st.msgLog],
       front: st.mode === 'front' && st.fe ? { screen: st.fe.screen, keys: st.fe.keys.length } : null,
       control: st.mode === 'control' && st.ctl ? { phase: st.ctl.phase, time: m.r32(A(-31050)), keys: st.ctl.keys.length } : null,

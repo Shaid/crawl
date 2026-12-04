@@ -223,8 +223,8 @@ export class Mm2Classic {
       slot: p.slot, name: p.name, cls: p.clsId, race: p.race, sex: p.sex, align: p.align, level: p.level, xp: p.xp, age: p.age,
       stats: { cur: p.stats.cur, base: p.stats.base }, hp: p.hp, maxHp: p.maxHp, sp: p.sp, maxSp: p.maxSp, spellLevel: p.spellLevel,
       gold: p.gold, gems: p.gems, food: p.food, ac: p.ac, cond: { raw: p.cond, flags: p.conds },
-      equipped: p.equippedItems.map(i => ({ id: i.id, name: i.name, charges: i.charges, flags: i.flags, cursed: i.cursed })),
-      pack: p.packItems.map(i => ({ id: i.id, name: i.name, charges: i.charges, flags: i.flags, cursed: i.cursed })),
+      equipped: p.equippedItems.map(i => ({ id: i.id, name: i.name, charges: i.charges, flags: i.flags, cursed: i.cursed, slot: i.slot })),
+      pack: p.packItems.map(i => ({ id: i.id, name: i.name, charges: i.charges, flags: i.flags, cursed: i.cursed, slot: i.slot })),
       spells: p.spells, hireling: p.hireling,
     });
     const s = v.service;

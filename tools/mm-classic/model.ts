@@ -6,7 +6,7 @@
 export type Title = 'mm1' | 'mm2';
 export type Mode = 'explore' | 'prompt' | 'battle' | 'service' | 'chest' | 'message' | 'over' | 'front';
 
-export interface MmItemRef { id: number; name: string; charges?: number; flags?: number; cursed?: boolean }
+export interface MmItemRef { id: number; name: string; charges?: number; flags?: number; cursed?: boolean; /** the slot in the member's six (equipped / backpack), when the title has fixed slots */ slot?: number }
 
 export interface MmMember {
   slot: number; name: string;

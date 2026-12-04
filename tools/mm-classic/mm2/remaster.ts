@@ -1,0 +1,473 @@
+/**
+ * MM2 remaster mode, the DOM-free part (docs/mm-classic-ui-design.md section 4, phase A2, first round): a mouse-first screen composed from the same engine view
+ * and the same adapter (`Mm2Classic` inside the original presenter) as the original mode. It adds no rule: every clickable region is an action of the adapter's
+ * list at that moment (`action:<id>`), or a sequence of them (a drag in the sheet: the game's own key, then the slot's key), or presentation state only (`ui:`).
+ * Keys are the original mode's, unchanged (the surface hands them to the original surface).
+ *
+ * The 960 x 600 screen (3 x the game's, so the shell's 16:10 layout and pointer mapping hold):
+ * - picture pane (8, 8, 640 x 400): explore = the game's own 3D view (the original frame's view window, CODE+0x53A0's clips) at 3 x, its left / centre / right
+ *   thirds turn left / step forward / turn right, a status line under it; the character sheet (the game's sheet routine waiting, `command` 'view') = the remaster
+ *   sheet with item icons and the game's own prompt rows under it; every other mode = the original frame at 2 x (the fallback the design allows);
+ * - party pane (656, 8): one card per member (class badge, name, level, HP / SP bars, condition pills); a click opens the member's sheet (the game's digit);
+ * - command pane (8, 416): explore = movement pad + command buttons; encounter / battle / services / chest / events = buttons for the listed actions, with the
+ *   monster list (targets in battle) or the shop's stock beside them;
+ * - message pane (656, 408): the engine's message stream, and the presentation switch.
+ * The front end and the control room are the original frame at 3 x with its own pointer (forwarded).
+ *
+ * Text shown is the engine's view (names read from the user's files at run time) or the remake's own wording; no retail string is written here.
+ */
+import { Mm2Engine, type Mm2Member, type Mm2State, type Mm2View } from '../../mm2/remake/engine';
+import { equipClass } from '../../mm2/rules4';
+import { ROSTER_RACES } from '../../mm2/roster';
+import { GfxPages } from '../../mm2/cpu';
+import { Scene, THEME, SW, SH, fitText, wrapText, textW, type Region } from '../remaster/scene';
+import { CLASS_ICON, type IconId } from '../remaster/icons';
+import { actionById } from '../dispatch';
+import type { MmAction } from '../model';
+import { TextScreen } from './textscreen';
+import { VIEW, type Mm2Presenter } from './presenter';
+
+export const PANES = {
+  pic: { x: 8, y: 8, w: 640, h: 400 },
+  party: { x: 656, y: 8, w: 296, h: 392 },
+  cmd: { x: 8, y: 416, w: 640, h: 176 },
+  log: { x: 656, y: 408, w: 296, h: 184 },
+} as const;
+/** the 3D view at 3 x in the picture pane */
+export const VIEW3 = { x: 16, y: 8, w: VIEW.w * 3, h: VIEW.h * 3 };
+
+/** item categories from the game's own equip classes (rules4 `equipClass`, harness 13.6 / 12.1); the words are the remake's */
+const CATEGORY: Record<string, [IconId, string]> = {
+  A: ['sword', 'one-handed weapon'], B: ['axe', 'two-handed weapon'], R: ['bow', 'missile weapon'], C: ['shield', 'shield'], D: ['armour', 'body armour'], E: ['helm', 'helm'],
+};
+export function itemCategory(id: number): { icon: IconId; label: string } {
+  const c = equipClass(id);
+  return c ? { icon: CATEGORY[c][0], label: CATEGORY[c][1] } : { icon: 'pouch', label: 'other item' };
+}
+/** items.dat +0x0D: a set bit = the class cannot use it (K P A C S R N B = 0x80..0x01; data-structure 3); data, shown as a tint, never a refusal */
+export function usableBy(itemsRaw: Uint8Array, id: number, cls: number): boolean { return cls > 7 || !(itemsRaw[id * 20 + 0x0d] & (0x80 >> cls)); }
+
+const STAT_LABELS = ['Might', 'Intellect', 'Personality', 'Endurance', 'Speed', 'Accuracy', 'Luck'];
+const SEX = ['male', 'female'];
+/** alignment +0x6A: 1 neutral is seen on the start party's sheet; 0 good / 2 evil are hyp */
+const ALIGN = ['good', 'neutral', 'evil'];
+const FACING = 'NESW';
+
+/** the game's keys as short names for button hints */
+export function keyName(code: string | undefined): string {
+  if (!code) return '';
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return code.slice(6);
+  return ({ ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Escape: 'Esc', Enter: 'Enter', Space: 'Space', Backspace: 'Bksp', NumpadEnter: 'Enter' } as Record<string, string>)[code] ?? code;
+}
+
+/** an icon for an action id (the remaster's own mapping; none = a text button) */
+export function iconFor(id: string): IconId | undefined {
+  const exact: Record<string, IconId> = {
+    'move.forward': 'up', 'move.back': 'down', 'turn.left': 'turnLeft', 'turn.right': 'turnRight', bash: 'bash', rest: 'rest', unlock: 'key', search: 'search',
+    'cmd.automap': 'map', 'cmd.quickref': 'list', 'cmd.controls': 'gear', 'cmd.dismiss': 'dismiss', 'cmd.exchange': 'exchange', 'panel.protect': 'shield', 'panel.options': 'sliders',
+    'loot.take': 'pouch', 'prompt.attack': 'sword', 'prompt.bribe': 'coins', 'prompt.hide': 'eye', 'prompt.run': 'run', 'bribe.food': 'food', 'bribe.gold': 'coins', 'bribe.gems': 'gem',
+    'bribe.pay': 'check', 'bribe.back': 'x', 'order.attack': 'sword', 'order.fight': 'fight', 'order.shoot': 'bow', 'order.cast': 'star', 'order.block': 'shield', 'order.run': 'run',
+    'order.use': 'flask', 'order.exchange': 'exchange', 'order.protection': 'shield', 'order.view': 'eye', 'order.quickref': 'list', 'order.options': 'sliders', 'order.quick': 'bolt',
+    'menu.esc': 'x', 'battle.round': 'play', 'chest.open': 'chest', 'chest.disarm': 'key', 'chest.detect': 'search', 'chest.leave': 'run', 'chest.cancel': 'x', 'chest.done': 'check',
+    'sheet.book': 'tome', 'sheet.quickref': 'list', 'over.enter': 'check', 'line.enter': 'check', 'line.back': 'x',
+  };
+  if (exact[id]) return exact[id];
+  if (id.startsWith('view.') || id.startsWith('chest.member.') || id.startsWith('sheet.member.')) return 'person';
+  if (/\.key\.(Escape)$/.test(id) || id === 'service.key.Esc') return 'x';
+  if (/\.key\.(Space|Enter)$/.test(id)) return 'play';
+  return undefined;
+}
+
+/** the sheet routine's commands (CODE+0x907A's member page, game-rules 24.3; keys code-read from its own legend at run time, wording the remake's) */
+const SHEET_CMDS: [string, IconId, string][] = [
+  ['KeyE', 'equip', 'Equip'], ['KeyR', 'remove', 'Remove'], ['KeyD', 'drop', 'Drop'], ['KeyT', 'exchange', 'Trade'], ['KeyU', 'flask', 'Use'],
+  ['KeyC', 'star', 'Cast'], ['KeyS', 'share', 'Share'], ['KeyG', 'gather', 'Gather'], ['KeyQ', 'list', 'Quick ref'], ['Escape', 'x', 'Back'],
+];
+
+export interface PointerIn { type: 'down' | 'up' | 'move'; x: number; y: number; button: 'left' | 'middle' | 'right' }
+/** what a pointer event asks of the surface: action ids to run in order, a forwarded pointer for the original frame, the presentation switch */
+export interface PointerOut { send: string[]; forward?: { x: number; y: number }; toggle?: boolean }
+
+/** the text of rows of a routine's drawing (the game's own text, read from the user's executable at run time; shown, never stored) */
+export function drawnRows(gfx: Parameters<GfxPages['replay']>[0] | null | undefined, rows: number[]): string[] {
+  if (!gfx) return rows.map(() => '');
+  const s = new TextScreen(); new GfxPages(s.pages).replay(gfx);
+  return rows.map(r => s.cells[r].map(c => (c && c.ch >= 0x20 && c.ch < 0x7f ? String.fromCharCode(c.ch) : ' ')).join('').trim());
+}
+
+export class Mm2Remaster {
+  hover: { x: number; y: number } | null = null;
+  private down: Region | null = null;
+  drag: { payload: string; x0: number; y0: number; x: number; y: number; active: boolean } | null = null;
+  scene = new Scene();
+  readonly pres: Mm2Presenter;
+  constructor(pres: Mm2Presenter) { this.pres = pres; }
+
+  /** the actions legal now (the adapter's list, the one dispatch path) */
+  actions(st: Mm2State): MmAction[] { return this.pres.adapter.actions(Mm2Engine.view(st)); }
+
+  /** the member whose sheet the game's sheet routine shows (row 1 starts with the member's digit as the routine draws it); null when no sheet is up */
+  sheetMember(v: Mm2View): number | null {
+    if (v.mode !== 'command' || v.command?.name !== 'view') return null;
+    const d = drawnRows(v.command.gfx, [1])[0].charCodeAt(0) - 0x31;
+    return d >= 0 && d < v.party.length ? d : null;
+  }
+
+  compose(st: Mm2State): Scene {
+    const v = Mm2Engine.view(st), acts = this.pres.adapter.actions(v), s = new Scene();
+    this.scene = s;
+    s.rect(0, 0, SW, SH, THEME.bg);
+    if (v.mode === 'front' || v.mode === 'control') {
+      s.image('original', 0, 0, 320, 200, 0, 0, SW, SH);
+      s.region('ui:frame', 0, 0, SW, SH);
+      return s;
+    }
+    const sheet = this.sheetMember(v);
+    this.picturePane(s, st, v, acts, sheet);
+    this.partyPane(s, v, acts, sheet);
+    this.commandPane(s, st, v, acts, sheet);
+    this.logPane(s, v);
+    this.overlay(s, v);
+    return s;
+  }
+
+  // ---------------------------------------------------------------- panes
+
+  private panel(s: Scene, p: { x: number; y: number; w: number; h: number }, title?: string) {
+    s.rect(p.x, p.y, p.w, p.h, THEME.panel, THEME.border);
+    if (title) s.text(p.x + 8, p.y + 5, title, 12, THEME.dim, { bold: true });
+  }
+
+  private picturePane(s: Scene, st: Mm2State, v: Mm2View, acts: MmAction[], sheet: number | null) {
+    const P = PANES.pic;
+    if (v.mode === 'explore' && !v.gameOver) {
+      s.rect(P.x, P.y, P.w, P.h, '#000000');
+      s.image('original', VIEW.x, VIEW.y, VIEW.w, VIEW.h, VIEW3.x, VIEW3.y, VIEW3.w, VIEW3.h);
+      s.rect(VIEW3.x - 1, VIEW3.y - 1, VIEW3.w + 2, VIEW3.h + 2, undefined, THEME.border);
+      // the view's thirds: turn left, step forward, turn right (docs 4.1)
+      const third = VIEW3.w / 3;
+      (['turn.left', 'move.forward', 'turn.right'] as const).forEach((id, i) => {
+        const a = actionById(acts, id);
+        if (a) s.region(`action:${id}`, VIEW3.x + i * third, VIEW3.y, third, VIEW3.h, `${a.label} (${keyName(a.keys[0])})`);
+      });
+      // the status line: position, facing, clock, what is ahead (view values), and the main loop's message as the game draws it (row 17 of its routine's drawing)
+      const y = VIEW3.y + VIEW3.h + 6;
+      const ahead = v.ahead.code === 0 ? 'open ahead' : v.ahead.code === 2 ? (v.ahead.locked ? 'locked door ahead' : 'door ahead') : 'wall ahead';
+      s.text(VIEW3.x, y, `Screen ${v.pose.screen}  (${v.pose.x}, ${v.pose.y})  facing ${FACING[v.pose.facing & 3]}   day ${v.clock.day}  year ${v.clock.year}   ${v.outdoor ? 'outdoors' : ahead}`, 13, THEME.dim, { w: VIEW3.w });
+      const line = v.line ? drawnRows(v.line, [17])[0] : '';
+      if (line) s.text(VIEW3.x, y + 16, line, 13, THEME.accent, { w: VIEW3.w });
+      return;
+    }
+    if (sheet !== null) { this.sheetPane(s, st, v, sheet); return; }
+    // the fallback: the original frame at 2 x (the game's own screen for this mode)
+    s.rect(P.x, P.y, P.w, P.h, '#000000');
+    s.image('original', 0, 0, 320, 200, P.x, P.y, 640, 400);
+  }
+
+  private sheetPane(s: Scene, st: Mm2State, v: Mm2View, idx: number) {
+    const P = PANES.pic, party = v.command?.party ?? v.party, m = party[idx] ?? v.party[idx];
+    this.panel(s, P);
+    if (!m) return;
+    s.rect(P.x + 10, P.y + 10, 44, 44, THEME.panel2, THEME.border);
+    s.icon(CLASS_ICON[m.clsId] ?? 'person', P.x + 16, P.y + 16, 32, THEME.accent);
+    s.text(P.x + 64, P.y + 10, `${idx + 1}) ${m.name}`, 20, THEME.text, { bold: true, w: 360 });
+    s.text(P.x + 64, P.y + 36, `${SEX[m.sex] ?? '?'} ${ALIGN[m.align] ?? '?'} ${ROSTER_RACES[m.race] ?? '?'} ${m.cls}`, 13, THEME.dim, { w: 330 });
+    s.text(P.x + P.w - 12, P.y + 12, `Level ${m.level}   Age ${m.age}`, 13, THEME.text, { align: 'right' });
+    s.text(P.x + P.w - 12, P.y + 30, `XP ${m.xp}`, 13, THEME.dim, { align: 'right' });
+    // stats and the derived values (all from the view: the routine's working memory while the sheet waits)
+    let y = P.y + 62;
+    STAT_LABELS.forEach((label, i) => {
+      const cur = m.stats.cur[i], base = m.stats.base[i];
+      s.text(P.x + 12, y, label, 12, THEME.dim);
+      s.text(P.x + 120, y, cur === base ? String(cur) : `${cur} (${base})`, 12, cur < base ? THEME.bad : cur > base ? THEME.good : THEME.text);
+      s.bar(P.x + 176, y + 2, 50, 9, cur, 40, THEME.accent);
+      y += 16;
+    });
+    y += 4;
+    s.text(P.x + 12, y, 'HP', 12, THEME.dim); s.bar(P.x + 40, y + 1, 110, 10, m.hp, m.maxHp, THEME.hp); s.text(P.x + 156, y, `${m.hp}/${m.maxHp}`, 12); y += 17;
+    s.text(P.x + 12, y, 'SP', 12, THEME.dim); s.bar(P.x + 40, y + 1, 110, 10, m.sp, m.maxSp, THEME.sp); s.text(P.x + 156, y, `${m.sp}/${m.maxSp}`, 12); y += 19;
+    const kv: [string, string | number][] = [['AC', m.ac], ['Gold', m.gold], ['Spell lvl', m.spellLevel], ['Gems', m.gems], ['Thievery', `${m.thievery}%`], ['Food', m.food]];
+    kv.forEach(([k, val], i) => { const x = P.x + 12 + (i % 2) * 118; s.text(x, y, k, 12, THEME.dim); s.text(x + 76, y, String(val), 12); if (i % 2) y += 15; });
+    this.condPills(s, m, P.x + 12, y + 3, 226);
+    // the items: six equipped (the game's keys 1-6), six in the backpack (A-F); a click sends the slot's key, a drag plays the game's own command
+    const cols = [{ x: P.x + 248, title: 'Equipped', items: m.equippedItems, key: (i: number) => `Digit${i + 1}`, mark: (i: number) => String(i + 1), drop: 'drop:equipped', tag: 'eq' },
+      { x: P.x + 444, title: 'Backpack', items: m.packItems, key: (i: number) => `Key${'ABCDEF'[i]}`, mark: (i: number) => 'ABCDEF'[i], drop: 'drop:pack', tag: 'pk' }];
+    const dragging = this.drag?.active ? this.drag.payload : null;
+    for (const c of cols) {
+      const top = P.y + 80, w = 188, rh = 34;
+      const hot = dragging && ((c.tag === 'eq' && dragging.startsWith('pk:')) || (c.tag === 'pk' && dragging.startsWith('eq:')));
+      s.rect(c.x - 4, top - 22, w + 8, 6 * rh + 28, hot ? THEME.panel2 : undefined, hot ? THEME.accent : THEME.border);
+      s.text(c.x, top - 18, c.title, 12, THEME.dim, { bold: true });
+      s.region(c.drop, c.x - 4, top - 22, w + 8, 6 * rh + 28);
+      for (let i = 0; i < 6; i++) {
+        const it = c.items.find(q => (q.slot ?? c.items.indexOf(q)) === i);
+        const y0 = top + i * rh;
+        s.rect(c.x, y0, w, rh - 4, THEME.panel2, THEME.border);
+        s.text(c.x + 6, y0 + 9, c.mark(i), 12, THEME.faint, { bold: true });
+        if (it) {
+          const cat = itemCategory(it.id), ok = usableBy(st.world.itemsRaw, it.id, m.clsId);
+          s.icon(cat.icon, c.x + 22, y0 + 3, 26, ok ? THEME.accent : THEME.bad);
+          s.text(c.x + 54, y0 + 9, it.name.trim(), 13, ok ? THEME.text : THEME.dim, { w: w - 58 });
+          s.region(`action:cmd.key.${c.key(i)}`, c.x, y0, w, rh - 4, `${it.name.trim()}: ${cat.label}${ok ? '' : ` (a ${m.cls} cannot use it)`}. Click = the key ${c.mark(i)}; drag to ${c.tag === 'pk' ? 'Equipped to equip, or the bin to drop' : 'Backpack to remove'}`, `${c.tag}:${c.mark(i)}`);
+        } else s.region(`action:cmd.key.${c.key(i)}`, c.x, y0, w, rh - 4, `empty slot (the key ${c.mark(i)})`);
+      }
+    }
+    // the drop well: a backpack item dragged here plays the game's Drop (D, then its letter)
+    const bx = P.x + 444, by = P.y + 80 + 6 * 34 + 10;
+    const hotBin = dragging?.startsWith('pk:');
+    s.rect(bx - 4, by, 196, 28, hotBin ? '#3a2020' : THEME.panel2, hotBin ? THEME.bad : THEME.border);
+    s.icon('drop', bx + 4, by + 4, 20, THEME.dim);
+    s.text(bx + 30, by + 8, 'drag here to drop', 12, THEME.dim);
+    s.region('drop:discard', bx - 4, by, 196, 28);
+    // the game's own prompt rows (20-23 of its sheet: the command legend, or the question it asks now), its pixels at 2 x
+    s.image('original', 8, 8 + 20 * 8, 304, 32, P.x + 16, P.y + P.h - 66, 608, 64);
+  }
+
+  private condPills(s: Scene, m: Mm2Member, x: number, y: number, w: number) {
+    const names = m.conds.length ? m.conds : ['good'];
+    let cx = x;
+    for (const n of names) {
+      const tw = textW(n, 11) + 10;
+      if (cx + tw > x + w) break;
+      const bad = n !== 'good';
+      s.rect(cx, y, tw, 15, bad ? '#3a1d1d' : '#1d3a24', bad ? THEME.bad : THEME.good);
+      s.text(cx + 5, y + 2, n, 11, bad ? '#f2b8b5' : '#b5f2c0');
+      cx += tw + 4;
+    }
+  }
+
+  private partyPane(s: Scene, v: Mm2View, acts: MmAction[], sheet: number | null) {
+    const P = PANES.party, party = v.command?.party ?? v.party, sel = this.pres.adapter.ui.selected;
+    const actor = v.mode === 'battle' ? v.battle?.menu?.member ?? null : null;
+    this.panel(s, P);
+    party.forEach((m, i) => {
+      const x = P.x + 4, y = P.y + 4 + i * 48, w = P.w - 8, h = 46;
+      const hi = sheet === i || actor === i || (v.mode === 'explore' && sel === i);
+      s.rect(x, y, w, h, hi ? THEME.panel2 : THEME.panel, hi ? THEME.accent : THEME.border, hi ? 2 : 1);
+      s.rect(x + 5, y + 5, 36, 36, '#15181f', THEME.border);
+      s.icon(CLASS_ICON[m.clsId] ?? 'person', x + 9, y + 9, 28, m.alive ? THEME.accent : THEME.faint);
+      s.text(x + 48, y + 4, `${i + 1} ${m.name}`, 13, m.alive ? THEME.text : THEME.dim, { bold: true, w: 150 });
+      s.text(x + w - 6, y + 5, `L${m.level} ${m.cls}`, 11, THEME.dim, { align: 'right' });
+      s.bar(x + 48, y + 22, 140, 8, m.hp, m.maxHp, THEME.hp);
+      s.bar(x + 48, y + 33, 140, 8, m.sp, m.maxSp, THEME.sp);
+      s.text(x + 194, y + 20, `${m.hp}/${m.maxHp}`, 11, THEME.text);
+      s.text(x + 194, y + 32, m.conds.length ? fitText(m.conds.join(','), w - 198, 11) : `${m.sp}/${m.maxSp}`, 11, m.conds.length ? THEME.bad : THEME.dim);
+      const tip = `${m.name}: level ${m.level} ${ROSTER_RACES[m.race] ?? ''} ${m.cls}, HP ${m.hp}/${m.maxHp}, SP ${m.sp}/${m.maxSp}, AC ${m.ac}, ${m.conds.length ? m.conds.join(', ') : 'good'}`;
+      const open = actionById(acts, `view.${i + 1}`);
+      if (open && v.mode === 'explore') s.region(`action:${open.id}`, x, y, w, h, `${tip}. Click: the character sheet (${keyName(open.keys[0])})`);
+      else s.region('ui:member', x, y, w, h, tip);
+    });
+    if (!party.length) s.text(P.x + 10, P.y + 10, 'no party', 13, THEME.dim);
+  }
+
+  /** a button for a listed action (greyed with no region when it is not legal now) */
+  private button(s: Scene, a: MmAction | null, x: number, y: number, w: number, h: number, icon: IconId | undefined, label: string, o: { hint?: string; big?: boolean } = {}) {
+    const on = !!a;
+    s.rect(x, y, w, h, on ? THEME.button : THEME.panel, on ? THEME.border : '#2a2e38');
+    const col = on ? THEME.text : THEME.disabled, hint = o.hint ?? keyName(a?.keys[0]);
+    if (o.big && icon) {
+      s.icon(icon, x + (w - 30) / 2, y + 7, 30, on ? THEME.accent : THEME.disabled);
+      s.text(x + w / 2, y + h - 30, label, 11, col, { align: 'center', w: w - 4 });
+      if (hint) s.text(x + w / 2, y + h - 16, hint, 10, on ? THEME.dim : THEME.disabled, { align: 'center' });
+    } else {
+      let tx = x + 8;
+      if (icon) { s.icon(icon, x + 6, y + (h - 18) / 2, 18, on ? THEME.accent : THEME.disabled); tx = x + 30; }
+      const hw = hint ? Math.min(textW(hint, 10) + 6, 48) : 0;
+      s.text(tx, y + (h - 12) / 2, label, 12, col, { w: x + w - tx - hw - 4 });
+      if (hint) s.text(x + w - 5, y + (h - 10) / 2, hint, 10, on ? THEME.dim : THEME.disabled, { align: 'right' });
+    }
+    if (a) s.region(`action:${a.id}`, x, y, w, h, hint ? `${label} (${hint})` : label);
+  }
+
+  /** buttons for `list` in a grid inside `r`; returns the count drawn */
+  private grid(s: Scene, list: MmAction[], r: { x: number; y: number; w: number; h: number }, cols: number, bh = 34, gap = 6) {
+    const bw = Math.floor((r.w - (cols - 1) * gap) / cols), rows = Math.max(1, Math.floor((r.h + gap) / (bh + gap)));
+    const shown = list.slice(0, cols * rows);
+    shown.forEach((a, i) => this.button(s, a, r.x + (i % cols) * (bw + gap), r.y + Math.floor(i / cols) * (bh + gap), bw, bh, iconFor(a.id), labelFor(a)));
+    return shown.length;
+  }
+
+  private commandPane(s: Scene, st: Mm2State, v: Mm2View, acts: MmAction[], sheet: number | null) {
+    const P = PANES.cmd;
+    this.panel(s, P);
+    const A = (id: string) => actionById(acts, id);
+    const inner = { x: P.x + 10, y: P.y + 10, w: P.w - 20, h: P.h - 20 };
+    if (v.mode === 'explore' && !v.gameOver && !this.pres.adapter.ui.sheet) {
+      // the movement pad (docs 4.1): forward, back, turn left / right; the title has no strafe
+      const px = P.x + 12, py = P.y + 14, b = 52, g = 6;
+      this.button(s, A('turn.left'), px, py, b, b, 'turnLeft', '', { big: true });
+      this.button(s, A('move.forward'), px + b + g, py, b, b, 'up', '', { big: true });
+      this.button(s, A('turn.right'), px + 2 * (b + g), py, b, b, 'turnRight', '', { big: true });
+      this.button(s, A('move.back'), px + b + g, py + b + g, b, b, 'down', '', { big: true });
+      s.text(px, py + 2 * (b + g) + 4, 'arrows / keypad', 10, THEME.faint);
+      const ids: [string, string][] = [['bash', 'Bash'], ['unlock', 'Unlock'], ['search', 'Search'], ['rest', 'Rest'], ['cmd.automap', 'Map'], ['cmd.quickref', 'Quick ref'],
+        ['cmd.exchange', 'Exchange'], ['cmd.dismiss', 'Dismiss'], ['cmd.controls', 'Controls'], this.pres.adapter.ui.panel === 'options' ? ['panel.protect', 'Protection'] : ['panel.options', 'Options'], ['loot.take', 'Take loot']];
+      const x0 = px + 3 * (b + g) + 14, bw = 70, bh = 74;
+      ids.forEach(([id, label], i) => {
+        const a = A(id);
+        if (!a && id === 'loot.take') return;
+        this.button(s, a, x0 + (i % 6) * (bw + 6), py + Math.floor(i / 6) * (bh + 6), bw, bh, iconFor(id), label, { big: true });
+      });
+      return;
+    }
+    if (sheet !== null) {
+      // the sheet routine's commands, then the digits its prompts ask for (a member, a slot, an amount: the game's own question is in the strip above)
+      SHEET_CMDS.forEach(([code, icon, label], i) => this.button(s, A(`cmd.key.${code}`), inner.x + (i % 5) * 126, inner.y + Math.floor(i / 5) * 42, 120, 36, icon, label, { hint: keyName(code) }));
+      for (let d = 1; d <= 8; d++) this.button(s, A(`cmd.key.Digit${d}`), inner.x + (d - 1) * 66, inner.y + 92, 60, 32, undefined, String(d), { hint: '' });
+      this.button(s, A('cmd.key.Enter'), inner.x + 8 * 66, inner.y + 92, 92, 32, 'check', 'Enter', { hint: '' });
+      s.text(inner.x, inner.y + 134, 'drag: Backpack to Equipped = equip, Equipped to Backpack = remove, Backpack to the bin = drop', 11, THEME.faint, { w: inner.w });
+      return;
+    }
+    if (v.mode === 'prompt' && v.prompt) {
+      const lw = 260;
+      s.text(inner.x, inner.y, `${v.prompt.count} monster${v.prompt.count === 1 ? '' : 's'}${v.prompt.surprise ? '  (surprise)' : ''}`, 13, THEME.accent, { bold: true });
+      const groups = new Map<string, number>();
+      for (const q of v.prompt.monsters) groups.set(q.name, (groups.get(q.name) ?? 0) + 1);
+      [...groups].slice(0, 8).forEach(([name, n], i) => s.text(inner.x, inner.y + 20 + i * 15, `${name}${n > 1 ? `  x${n}` : ''}`, 12, THEME.text, { w: lw }));
+      if (v.prompt.count > v.prompt.monsters.length) s.text(inner.x, inner.y + 20 + Math.min(groups.size, 8) * 15, `+${v.prompt.count - v.prompt.monsters.length} more`, 12, THEME.dim);
+      const b = this.pres.adapter.ui.bribe;
+      if (b?.what) s.text(inner.x, inner.y + 140, `offer ${b.amount || '0'} ${b.what}`, 13, THEME.accent);
+      this.grid(s, acts, { x: inner.x + lw + 10, y: inner.y, w: inner.w - lw - 10, h: inner.h }, b?.what ? 4 : 2, 36);
+      return;
+    }
+    if (v.mode === 'battle' && v.battle) {
+      const lw = 270, mn = v.battle.menu;
+      s.text(inner.x, inner.y, `Round ${v.battle.round}${v.battle.queued ? `, ${v.battle.queued} more waiting` : ''}${mn ? `  - ${v.party[mn.member]?.name ?? ''}` : ''}`, 12, THEME.accent, { bold: true, w: lw });
+      v.battle.monsters.slice(0, 10).forEach((q, i) => {
+        const y = inner.y + 18 + i * 14, a = A(`menu.letter.${i}`), target = mn?.ctx === 'target' && a;
+        if (target) s.rect(inner.x - 2, y - 1, lw, 14, THEME.button);
+        s.text(inner.x, y, `${String.fromCharCode(65 + i)} ${q.name}`, 12, q.hp > 0 ? THEME.text : THEME.faint, { w: lw - 80 });
+        s.text(inner.x + lw - 6, y, `${q.hp} hp`, 11, THEME.dim, { align: 'right' });
+        if (target) s.region(`action:${a.id}`, inner.x - 2, y - 1, lw, 14, `target ${q.name} (${keyName(a.keys[0])})`);
+        else s.region('ui:monster', inner.x - 2, y - 1, lw, 14, `${q.name}: ${q.hp} hp, status ${q.status}`);
+      });
+      // the remake's 'fight the round' first, then the menu's keys in the adapter's order
+      const rest = (mn?.ctx === 'target' ? acts.filter(a => !a.id.startsWith('menu.letter.')) : acts).slice().sort((a, b) => Number(b.id === 'battle.round') - Number(a.id === 'battle.round'));
+      this.grid(s, rest, { x: inner.x + lw + 10, y: inner.y, w: inner.w - lw - 10, h: inner.h }, 3, 26, 5);
+      return;
+    }
+    if (v.mode === 'service' && v.service?.shop?.stock.some(q => q.id)) {
+      // a shop list: the stock with icons and the prices the game's routine computed (view), each row the service's letter key
+      const lw = 330, sv = v.service;
+      sv.shop!.stock.forEach((q, j) => {
+        if (!q.id) return;
+        const L = 'ABCDEF'[j], a = A(`service.key.${L}`), y = inner.y + j * 26;
+        s.rect(inner.x, y, lw, 23, a ? THEME.button : THEME.panel, THEME.border);
+        s.text(inner.x + 6, y + 5, L, 12, THEME.faint, { bold: true });
+        const buyer = sv.member !== null ? v.party[sv.member] : null, ok = !buyer || usableBy(st.world.itemsRaw, q.id, buyer.clsId);
+        s.icon(itemCategory(q.id).icon, inner.x + 20, y + 2, 19, ok ? THEME.accent : THEME.bad);
+        s.text(inner.x + 44, y + 5, q.name.trim(), 12, THEME.text, { w: lw - 120 });
+        s.text(inner.x + lw - 6, y + 5, `${q.price} gp`, 12, THEME.accent, { align: 'right' });
+        if (a) s.region(`action:${a.id}`, inner.x, y, lw, 23, `${cap(a.label)} (${L}): ${itemCategory(q.id).label}${ok ? '' : `, a ${buyer!.cls} cannot use it`}`);
+      });
+      this.grid(s, acts.filter(a => !/^service\.key\.[A-F]$/.test(a.id)), { x: inner.x + lw + 10, y: inner.y, w: inner.w - lw - 10, h: inner.h }, 2, 30);
+      return;
+    }
+    // everything else: the listed actions as buttons; the modes that take raw keys show the common ones (every key still works on the keyboard)
+    let list = acts;
+    if (v.mode === 'event' || v.mode === 'command') {
+      const keep = new Set(['Escape', 'Space', 'Enter', 'KeyY', 'KeyN', ...Array.from({ length: 8 }, (_, i) => `Digit${i + 1}`)]);
+      const seen = new Set<string>();
+      list = acts.filter(a => a.keys.some(k => keep.has(k))).filter(a => { const k = JSON.stringify(a.cmd); if (seen.has(k)) return false; seen.add(k); return true; });
+      if (v.mode === 'event' && v.event?.text.length) s.text(inner.x, inner.y + inner.h - 14, 'the game is waiting: its text is in the picture and the messages', 11, THEME.faint);
+    }
+    this.grid(s, list, { x: inner.x, y: inner.y, w: inner.w, h: inner.h - (v.mode === 'event' ? 18 : 0) }, 4, 32);
+  }
+
+  private logPane(s: Scene, v: Mm2View) {
+    const P = PANES.log;
+    this.panel(s, P, 'Messages');
+    s.rect(P.x + P.w - 88, P.y + 4, 82, 18, THEME.button, THEME.border);
+    s.icon('screen', P.x + P.w - 84, P.y + 6, 14, THEME.dim);
+    s.text(P.x + P.w - 66, P.y + 7, 'original', 11, THEME.dim);
+    s.region('ui:toggle', P.x + P.w - 88, P.y + 4, 82, 18, 'switch to the original screen (F9)');
+    const lines: string[] = [];
+    for (const m of v.messages.slice(-24)) lines.push(...wrapText(m.text, P.w - 16, 11));
+    const n = Math.floor((P.h - 30) / 13);
+    lines.slice(-n).forEach((l, i) => s.text(P.x + 8, P.y + 26 + i * 13, l, 11, THEME.text));
+  }
+
+  private overlay(s: Scene, v: Mm2View) {
+    // a drag in progress: the item under the pointer
+    if (this.drag?.active) {
+      const [tag, mark] = this.drag.payload.split(':');
+      const m = (v.command?.party ?? v.party)[this.sheetMember(v) ?? 0];
+      const it = (tag === 'eq' ? m?.equippedItems : m?.packItems)?.find(q => q.slot === (tag === 'eq' ? Number(mark) - 1 : 'ABCDEF'.indexOf(mark)));
+      if (it) { s.rect(this.drag.x - 16, this.drag.y - 16, 32, 32, '#000000aa', THEME.accent); s.icon(itemCategory(it.id).icon, this.drag.x - 13, this.drag.y - 13, 26, THEME.accent); }
+      return;
+    }
+    // the tooltip of the region under the pointer
+    const h = this.hover, r = h ? s.at(h.x, h.y) : null;
+    if (!h || !r?.tip) return;
+    const lines = wrapText(r.tip, 280, 12).slice(0, 6), w = Math.max(...lines.map(l => textW(l, 12))) + 14, ht = lines.length * 15 + 10;
+    const x = Math.min(SW - w - 4, h.x + 14), y = h.y + 18 + ht > SH ? h.y - ht - 6 : h.y + 18;
+    s.rect(x, y, w, ht, THEME.tipBg, THEME.accent);
+    lines.forEach((l, i) => s.text(x + 7, y + 6 + i * 15, l, 12, THEME.text));
+  }
+
+  // ---------------------------------------------------------------- input
+
+  /** the region id at a point of the last composed screen (drop targets only when nothing else is there) */
+  pick(x: number, y: number): string | null { return this.topRegion(x, y)?.id ?? null; }
+  private topRegion(x: number, y: number): Region | null {
+    for (let i = this.scene.regions.length - 1; i >= 0; i--) {
+      const r = this.scene.regions[i];
+      if (!r.id.startsWith('drop:') && x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h) return r;
+    }
+    return null;
+  }
+
+  /** what a region does when clicked: action ids (checked against `acts`), a forward, the switch */
+  regionOut(id: string | null, acts: MmAction[], e?: PointerIn): PointerOut {
+    if (!id) return { send: [] };
+    if (id === 'ui:toggle') return { send: [], toggle: true };
+    if (id === 'ui:frame' && e) return { send: [], forward: { x: e.x / 3, y: e.y / 3 } };
+    const ids = id.startsWith('action:') ? [id.slice(7)] : id.startsWith('seq:') ? id.slice(4).split('|') : [];
+    return { send: ids.every(i => actionById(acts, i)) ? ids : [] };
+  }
+
+  /** a drag's payload dropped on a target: the game's own key sequence (E then the letter: equip; R then the digit: remove; D then the letter: drop) */
+  static dropSequence(payload: string, target: string | null): string[] {
+    const [tag, mark] = payload.split(':');
+    if (tag === 'pk' && target === 'drop:equipped') return ['cmd.key.KeyE', `cmd.key.Key${mark}`];
+    if (tag === 'pk' && target === 'drop:discard') return ['cmd.key.KeyD', `cmd.key.Key${mark}`];
+    if (tag === 'eq' && target === 'drop:pack') return ['cmd.key.KeyR', `cmd.key.Digit${mark}`];
+    return [];
+  }
+
+  /** a pointer event on the remaster screen (in its 960 x 600 space) */
+  pointer(st: Mm2State, e: PointerIn): PointerOut {
+    const acts = this.actions(st);
+    if (this.scene.regions.some(r => r.id === 'ui:frame')) return this.regionOut('ui:frame', acts, e);
+    if (e.type === 'move') {
+      this.hover = { x: e.x, y: e.y };
+      if (this.drag) { this.drag.x = e.x; this.drag.y = e.y; if (Math.hypot(e.x - this.drag.x0, e.y - this.drag.y0) > 6) this.drag.active = true; }
+      return { send: [] };
+    }
+    if (e.button !== 'left') return { send: [] };
+    if (e.type === 'down') {
+      this.down = this.topRegion(e.x, e.y);
+      this.drag = this.down?.drag ? { payload: this.down.drag, x0: e.x, y0: e.y, x: e.x, y: e.y, active: false } : null;
+      return { send: [] };
+    }
+    const d = this.drag, down = this.down;
+    this.drag = null; this.down = null;
+    if (d?.active) {
+      const seq = Mm2Remaster.dropSequence(d.payload, this.scene.at(e.x, e.y, 'drop:')?.id ?? null);
+      return { send: seq.every(i => actionById(acts, i)) ? seq : [] };
+    }
+    const up = this.topRegion(e.x, e.y);
+    return down && up && up.id === down.id ? this.regionOut(up.id, acts, e) : { send: [] };
+  }
+}
+
+const cap = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+/** a button's words: the adapter's label, or for a raw key read the key's role (the remake's wording) */
+function labelFor(a: MmAction): string {
+  if (a.id === 'battle.round') return 'Round';
+  if (!/\.key\./.test(a.id) || a.id.startsWith('service.')) return cap(a.label);
+  const k = a.keys[0];
+  return ({ Space: 'Continue', Escape: 'Back', Enter: 'Enter', KeyY: 'Yes', KeyN: 'No' } as Record<string, string>)[k] ?? keyName(k);
+}
