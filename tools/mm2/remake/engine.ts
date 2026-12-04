@@ -1478,6 +1478,8 @@ export interface Mm2Member {
   gems: number; gold: number; food: number; ac: number;
   cond: number; conds: string[]; alive: boolean; able: boolean;
   spells: number[];
+  /** +0x72: the highest level the spell picker CODE+0x79C6 takes as its level key (1..this) */
+  spellCap: number;
   equipped: string[]; pack: string[]; equippedItems: Mm2Item[]; packItems: Mm2Item[];
 }
 /** a key the open service accepts now, and what it does there */
@@ -1511,7 +1513,14 @@ export interface Mm2View {
   prompt: Prompt | null;
   battle: { round: number; melee: number; queued: number; monsters: { slot: number; id: number; name: string; hp: number; status: number }[];
     /** the party command menu: the member it asks, the prompt (menu, target, level, spell, item, place, protection, cast) and the orders the member may give; keys given this round */
-    menu: BattleAsk | null; keys: number } | null;
+    menu: BattleAsk | null; keys: number;
+    /** the keys the round's menu has taken so far (the replay's script, oldest first; view only: the remaster finds the level key of a spell pick in it) */
+    keyLog?: number[] } | null;
+  /** the spell picker's level table (CODE+0x79C6): per level 1..9 the first spell (A4-29662) and the count (A4-29653) of each school's 48 */
+  spellTable?: { base: number; count: number }[];
+  /** the auto-map of the current screen (view only): `seen` = per row y (0 = south) the squares the view redraw marked in A4-20300 (bit x set = the game's bit word
+   * A4-30190[x] is set in the row's word), `cells` = the screen's visual page A4-21946 (y * 16 + x: W bits 0-1, S 2-3, E 4-5, N 6-7; 0 open, 1 wall, 2 door, 3 torch) */
+  automap?: { screen: number; seen: number[]; cells: number[] };
   loot: { id: number; name: string }[];
   /** an explore command waiting for a key (game-rules 24.3): its routine's picture (replay over the explore screen) */
   command?: { name: string; keys: number; gfx: GfxOp[] | null; /** its clip blits (M: the auto-map tiles of the area's picture, 25.5) */ blits: ViewBlit[];
@@ -1536,6 +1545,18 @@ export interface Mm2View {
   control?: { phase: string; time: number; keys: number } | null;
 }
 
+/** the auto-map bits and the visual page of the current screen (the M routine CODE+0x223A reads the same: game-rules 25.5) */
+function automapView(m: FlatMem): Mm2View['automap'] {
+  const sc = m.r8(A(SCREEN)), seen: number[] = [], cells: number[] = [];
+  for (let y = 0; y < 16; y++) {
+    const w = m.r16(A(-20300) + sc * 32 + y * 2);
+    let row = 0;
+    for (let x = 0; x < 16; x++) if (w & m.r16(A(-30190) + x * 2)) row |= 1 << x;
+    seen.push(row);
+  }
+  for (let i = 0; i < 256; i++) cells.push(m.r8(A(-21946) + i));
+  return { screen: sc, seen, cells };
+}
 /** the party as the waiting routine's memory holds it (its equips, removes and trades are committed only when it ends); absent after a restore until the next key */
 function cmdParty(st: Mm2State, c: CmdWait): { party?: Mm2Member[] } {
   const work = cmdWork.get(c);
@@ -1579,7 +1600,7 @@ function memberView(st: Mm2State, i: number): Mm2Member {
     stats: { cur: STAT_PAIRS.map(([c]) => m.r8(ch + c)), base: STAT_PAIRS.map(([, b]) => m.r8(ch + b)) },
     gems: m.r16(ch + 0x5c), gold: m.r32(ch + 0x66), food: m.r8(ch + 0x25), ac: m.r8(ch + 0x24),
     cond, conds: conditionNames(cond), alive: cond < 0x80, able: cond < 0x10,
-    spells: knownSpells(m, i),
+    spells: knownSpells(m, i), spellCap: m.r8(ch + 0x72),
     equipped: name(idList(m, ch, 0x28)), pack: name(idList(m, ch, 0x3a)), equippedItems, packItems,
   };
 }
@@ -1667,7 +1688,9 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       party: Array.from({ length: n }, (_, i) => memberView(st, i)),
       prompt: st.prompt,
       battle: st.mode === 'battle' ? { round: st.round, melee: m.r8(A(-1316)), queued: Math.max(0, m.r8(A(MCOUNT)) - 10), monsters: monsters(m).map(q => ({ ...q, name: st.world.monsterNames[q.id] ?? `#${q.id}` })),
-        menu: st.bwait ?? null, keys: st.bk?.keys.length ?? 0 } : null,
+        menu: st.bwait ?? null, keys: st.bk?.keys.length ?? 0, keyLog: [...(st.bk?.keys ?? [])] } : null,
+      spellTable: Array.from({ length: 9 }, (_, lv) => ({ base: m.r8(A(-29662) + lv), count: m.r8(A(-29653) + lv) })),
+      automap: automapView(m),
       loot: st.loot.map(l => ({ id: l.id, name: st.world.itemNames[l.id] })),
       found: { gold: m.r32(A(-16144)), gems: m.r16(A(-16146)), items: [0, 1, 2].map(i => m.r8(A(-16156) + i)).filter(Boolean).map(id => ({ id, name: st.world.itemNames[id] })) },
       chest: st.mode === 'chest' && st.chest ? { screen: st.chest.screen, ...chestInfo(st.chest) } : null,

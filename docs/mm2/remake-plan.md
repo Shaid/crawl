@@ -99,6 +99,14 @@ original mode's; F9 or the screen's switch flips presentations. Every clickable 
 `tools/mm-classic/mm2/remaster.test.ts`, 8; renders in the gitignored `build/mm2-remaster/`). Engine additions (view only): `Mm2Item.slot`, `view().command.party`
 (the party in the waiting routine's memory; absent after a restore until the next key).
 
+Round 2 (2026-12-05): the encounter and the battle are a remaster layout (`remaster-battle.ts`: the game's encounter box at 3 x, monster rows that are the target
+letters when the menu asks for one, party cards that are the member digits in the cast / position prompts, the actor's items at the use prompt, the listed actions as
+buttons; the menu's own sub-screens stay the 2 x frame); the cast's level prompt shows the caster's book as one button per known spell (one click = the level digit and
+the spell digit, the picker's own keys; spells are labelled by level and number, the user's `spells.dat` gives where / gems); an automap panel from the game's own marks
+(`remaster-map.ts`, beside the view on the status line's map switch, and in place of the frame while M waits); view-only step / turn tweens with an off switch (`anim`
+button, title store `mmtween`, `?tweens=0`). Engine additions (view only): `Mm2Member.spellCap`, `view().spellTable`, `view().battle.keyLog`, `view().automap`.
+Tests: 15 in `remaster.test.ts` (clicks = keys byte for byte for a short battle and a cast; tweens on / off give the same commands and bytes).
+
 ## Playing it
 
 `npm run dev`, then `/tools/walker/index.html?game=mm2&play=1` (dev server only: the retail files come through the `/data/` middleware). W/S move, Q/E turn, R rest, U unlock, B bash, T train, M meets monsters (debug); at an encounter A attack, H hide, R run, B bribe 100 gold; in battle Space plays a round, 1-6 select a member, C queues that member's first combat spell, F run, X wait, V shoot. The walker view draws the static map, so an opened door is not drawn open (the HUD says what is ahead). Headless frames were looked at in a real browser (the engine pose drives the 3D view and the minimap); they are not committed (retail art). A town service (two steps north of the start is the temple) or an event script waiting takes every letter, digit, Space and Esc as the game's own key read (the HUD lists the keys the service accepts); F1-F5 open the inn, training, temple, guild and blacksmith without their cells (debug). In the shell (`/tools/remake/index.html?launch=mm2`) the in-picture view hands those keys to the waiting service before the static key map. Screenshots of this round: `build/mm2-services/` (gitignored).

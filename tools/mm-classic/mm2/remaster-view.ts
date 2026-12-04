@@ -12,6 +12,13 @@ import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { createMm2OriginalSurface } from './view';
 import { fetchRetail, type FetchData } from './presenter';
 import { Mm2Remaster } from './remaster';
+
+/** the step / turn animations' setting: `?tweens=0|1` (kept), else the title store's `mmtween` ('off' = off); on by default */
+export function wantsTweens(ctx: Pick<ViewContext, 'store'>, search = typeof location !== 'undefined' ? location.search : ''): boolean {
+  const q = new URLSearchParams(search).get('tweens');
+  if (q === '0' || q === '1') { ctx.store?.set('mmtween', q === '1' ? 'on' : 'off'); return q === '1'; }
+  return ctx.store?.get('mmtween') !== 'off';
+}
 import { drawScene } from '../remaster/canvas';
 import { SW, SH } from '../remaster/scene';
 import { W, H } from './painter';
@@ -21,6 +28,10 @@ export async function createMm2RemasterView(ctx: ViewContext, fetchData: FetchDa
   const off = doc.createElement('canvas'); off.width = W; off.height = H;
   const { surface: orig, pres } = await createMm2OriginalSurface({ ...ctx, canvas: off }, fetchData);
   const rem = new Mm2Remaster(pres);
+  rem.tweens = wantsTweens(ctx);
+  // the last frame drawn and, while a tween runs, the frame before the pose changed (view only)
+  const mk = () => { const c = doc.createElement('canvas'); c.width = W; c.height = H; return c; };
+  const last = mk(), prev = mk(), lastG = last.getContext('2d')!, prevG = prev.getContext('2d')!;
   const g = ctx.canvas.getContext('2d')!;
   const styleWas = ctx.canvas.style.imageRendering;
   let remaster = true;
@@ -38,17 +49,22 @@ export async function createMm2RemasterView(ctx: ViewContext, fetchData: FetchDa
     render(view, frame) {
       orig.render(view, frame);
       size();
-      if (!remaster) { g.drawImage(off, 0, 0); return; }
-      drawScene(g, rem.compose(ctx.state() as Mm2State), src => (src === 'original' ? off : null));
+      if (!remaster) { g.drawImage(off, 0, 0); lastG.drawImage(off, 0, 0); return; }
+      const st = ctx.state() as Mm2State, now = performance.now();
+      if (rem.observe(st, now)) prevG.drawImage(last, 0, 0);
+      lastG.drawImage(off, 0, 0);
+      drawScene(g, rem.compose(st, now), src => (src === 'original' ? off : src === 'prev' ? prev : null));
     },
     key(e) {
       if (e.code === 'F9') { if (e.type === 'down' && !e.repeat) toggle(); return true; }
+      if (e.type === 'down') rem.cancelTween();   // a key during an animation ends it; the key itself goes on unchanged
       return orig.key?.(e) ?? false;
     },
     pointer(e) {
       if (!remaster) { orig.pointer?.(e); return; }
       const out = rem.pointer(ctx.state() as Mm2State, e);
       if (out.toggle) toggle();
+      if (out.tweens !== undefined) ctx.store?.set('mmtween', out.tweens ? 'on' : 'off');
       if (out.forward) orig.pointer?.({ ...e, x: out.forward.x, y: out.forward.y });
       // a sequence (a drag in the sheet) goes out in order; every id was checked against the list legal now, and the routine waiting takes every key (24.3)
       for (const id of out.send) send(id);

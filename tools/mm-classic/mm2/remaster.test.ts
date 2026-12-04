@@ -12,7 +12,8 @@ import { writeFileSync } from 'node:fs';
 import { Mm2Engine, type Mm2World, type Mm2State, type Mm2Cmd } from '../../mm2/remake/engine';
 import { retailFiles, haveRetail, RETAIL_DIR } from '../../mm2/remake/node-files';
 import { loadAssets, Mm2Presenter, type FetchData } from './presenter';
-import { Mm2Remaster, itemCategory, usableBy, keyName } from './remaster';
+import { Mm2Remaster, itemCategory, usableBy, keyName, TWEEN_MS } from './remaster';
+import { g } from '../../mm2/rules-mem';
 import { originalFrame } from './remaster-frame';
 import { wantsRemaster } from './view';
 import { actionById } from '../dispatch';
@@ -246,5 +247,239 @@ describe.skipIf(!have)('MM2 remaster: regions -> actions, clicks = keys, the she
       expect(rem.scene.regions.some(r => /^action:service\.key\.[A-F]$/.test(r.id))).toBe(true);
     }
     shot('shop', rem.compose(st), pres, await frame(pres, st));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------- round 2
+
+/** click a region (its centre) and run what it sends; returns the ids sent and the key codes that send the same (each resolved at its own turn) */
+function clickRun(rem: Mm2Remaster, st: Mm2State, id: string, log: Mm2Cmd[], codes: string[]) {
+  rem.compose(st);
+  const out = click(rem, st, id);
+  expect(out, `${id} on the screen`).not.toBeNull();
+  for (const a of out!.send) {
+    const act = actionById(rem.actions(st), a);
+    expect(act, `${a} listed when it is sent`).not.toBeNull();
+    codes.push(act!.keys[0]);
+    const c = rem.pres.apply(st, a);
+    if (c) { log.push(c); Mm2Engine.step(st, [c]); }
+  }
+  return out!.send;
+}
+/** the same play by the game's keys */
+function keysRun(pres: Mm2Presenter, st: Mm2State, codes: string[]) {
+  const log: Mm2Cmd[] = [];
+  for (const k of codes) {
+    const act = pres.keyAction(st, k);
+    expect(act, `key ${k}`).not.toBeNull();
+    const c = pres.apply(st, act!.id);
+    if (c) { log.push(c); Mm2Engine.step(st, [c]); }
+  }
+  return log;
+}
+const ctx = (st: Mm2State) => Mm2Engine.view(st).battle?.menu?.ctx ?? null;
+const bigFrame = (s: Scene) => s.ops.some(o => o.op === 'image' && o.src === 'original' && o.dw === 640 && o.dh === 400);
+
+describe('remaster round 2 (no retail data)', () => {
+  it('tweens: a pose change maps to its animation (north is y + 1); other changes have none', async () => {
+    const { poseTween } = await import('./remaster');
+    const p = (x: number, y: number, facing: number, screen = 0) => ({ screen, x, y, facing });
+    expect(poseTween(p(7, 5, 0), p(7, 6, 0))).toBe('forward');
+    expect(poseTween(p(7, 5, 0), p(7, 4, 0))).toBe('back');
+    expect(poseTween(p(7, 5, 1), p(8, 5, 1))).toBe('forward');
+    expect(poseTween(p(7, 5, 0), p(7, 5, 1))).toBe('turnRight');
+    expect(poseTween(p(7, 5, 0), p(7, 5, 3))).toBe('turnLeft');
+    expect(poseTween(p(7, 5, 0), p(7, 5, 2))).toBeNull();
+    expect(poseTween(p(7, 5, 0), p(9, 5, 0))).toBeNull();
+    expect(poseTween(p(7, 5, 0), p(7, 6, 0, 1))).toBeNull();
+  });
+});
+
+describe.skipIf(!have)('MM2 remaster round 2: battle layout, automap, spell list, tweens (retail files)', () => {
+  it('battle: the picture box, monster rows and party cards replace the frame; every region is listed; targets are the monster rows', async () => {
+    const { st, pres, rem } = await setup(5);
+    Mm2Engine.step(st, [{ kind: 'encounter' }]);
+    if (st.mode === 'prompt') {
+      expect(checkRegions(rem, st)).toBeGreaterThanOrEqual(4);
+      expect(bigFrame(rem.scene)).toBe(false);
+      expect(rem.scene.regions.some(r => r.id === 'ui:picture')).toBe(true);
+      shot('encounter-r2', rem.compose(st), pres, await frame(pres, st));
+      run(rem, st, ['prompt.attack']);
+    }
+    expect(st.mode).toBe('battle');
+    expect(checkRegions(rem, st)).toBeGreaterThan(5);
+    expect(bigFrame(rem.scene)).toBe(false);
+    const v = Mm2Engine.view(st);
+    // the monster rows (one per listed monster, up to ten) and the acting member's card
+    expect(rem.scene.regions.filter(r => r.id === 'ui:monster').length).toBe(Math.min(10, v.battle!.monsters.length));
+    expect(rem.scene.ops.some(o => o.op === 'text' && o.text === 'acting')).toBe(v.battle!.menu !== null);
+    // every menu action is a button
+    for (const a of rem.actions(st)) if (!a.id.startsWith('menu.letter.')) expect(rem.scene.regions.some(r => r.id === `action:${a.id}`), a.id).toBe(true);
+    shot('battle-r2', rem.compose(st), pres, await frame(pres, st));
+    // an order that asks a target: the rows become the letters; a click on row B sends B
+    const ord = ['order.attack', 'order.shoot'].find(id => actionById(rem.actions(st), id));
+    if (ord) {
+      run(rem, st, [ord]);
+      if (ctx(st) === 'target') {
+        expect(checkRegions(rem, st)).toBeGreaterThan(0);
+        const rows = rem.scene.regions.filter(r => r.id.startsWith('action:menu.letter.'));
+        expect(rows.length).toBeGreaterThan(0);
+        shot('battle-target', rem.compose(st), pres, await frame(pres, st));
+        // null control: a row composed now is stale once the target is given (the menu moves on)
+        const old = rows[0];
+        expect(click(rem, st, old.id)!.send).toEqual([old.id.slice(7)]);
+        run(rem, st, [old.id.slice(7)]);
+        if (ctx(st) !== 'target') {
+          rem.pointer(st, { type: 'down', x: old.x + 3, y: old.y + 3, button: 'left' });
+          expect(rem.pointer(st, { type: 'up', x: old.x + 3, y: old.y + 3, button: 'left' }).send).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it('a short battle by clicks and by keys sends the same commands and leaves the same bytes', async () => {
+    const a = await setup(5), b = await setup(5);
+    for (const x of [a, b]) Mm2Engine.step(x.st, [{ kind: 'encounter' }]);
+    const log: Mm2Cmd[] = [], codes: string[] = [];
+    if (a.st.mode === 'prompt') clickRun(a.rem, a.st, 'action:prompt.attack', log, codes);
+    for (let i = 0; i < 14 && a.st.mode === 'battle'; i++) {
+      const c = ctx(a.st);
+      const acts = a.rem.actions(a.st);
+      if (c === 'target') clickRun(a.rem, a.st, `action:menu.letter.0`, log, codes);
+      else if (c === 'menu') clickRun(a.rem, a.st, `action:${['order.attack', 'order.shoot', 'order.block'].find(id => actionById(acts, id))}`, log, codes);
+      else if (c === null) clickRun(a.rem, a.st, 'action:battle.round', log, codes);
+      else clickRun(a.rem, a.st, 'action:menu.esc', log, codes);
+    }
+    expect(codes.length).toBeGreaterThan(4);
+    const logB = keysRun(b.pres, b.st, codes);
+    expect(log).toEqual(logB);
+    expect(Buffer.from(Mm2Engine.save(a.st)).equals(Buffer.from(Mm2Engine.save(b.st)))).toBe(true);
+  });
+
+  it('a cast: the caster\'s book is the spell list, one click plays the level and the spell digits; clicks = keys byte for byte', async () => {
+    const a = await setup(5), b = await setup(5);
+    for (const x of [a, b]) Mm2Engine.step(x.st, [{ kind: 'encounter' }]);
+    const log: Mm2Cmd[] = [], codes: string[] = [];
+    if (a.st.mode === 'prompt') clickRun(a.rem, a.st, 'action:prompt.attack', log, codes);
+    // block until the menu asks someone who may cast
+    let cast = false;
+    for (let i = 0; i < 12 && a.st.mode === 'battle' && !cast; i++) {
+      const c = ctx(a.st), acts = a.rem.actions(a.st);
+      if (c === 'menu' && actionById(acts, 'order.cast')) { clickRun(a.rem, a.st, 'action:order.cast', log, codes); cast = true; }
+      else if (c === 'menu') clickRun(a.rem, a.st, 'action:order.block', log, codes);
+      else if (c === null) clickRun(a.rem, a.st, 'action:battle.round', log, codes);
+      else clickRun(a.rem, a.st, 'action:menu.esc', log, codes);
+    }
+    expect(cast, 'a caster was asked').toBe(true);
+    expect(ctx(a.st)).toBe('level');
+    expect(checkRegions(a.rem, a.st)).toBeGreaterThan(0);
+    const spells = a.rem.scene.regions.filter(r => r.id.startsWith('seq:menu.digit.'));
+    const v = Mm2Engine.view(a.st), me = v.party[v.battle!.menu!.member];
+    // one button per spell the book holds at the levels the picker takes
+    expect(spells.length).toBe(me.spells.length);
+    expect(spells.length).toBeGreaterThan(0);
+    shot('spells', a.rem.compose(a.st), a.pres, await frame(a.pres, a.st));
+    clickRun(a.rem, a.st, spells[0].id, log, codes);
+    // the picker took both digits: the cast goes on (a target, a member, or the next member's turn)
+    expect(ctx(a.st)).not.toBe('level');
+    expect(ctx(a.st)).not.toBe('spell');
+    if (ctx(a.st) === 'target' || ctx(a.st) === 'cast') {
+      a.rem.compose(a.st);
+      const t = a.rem.scene.regions.find(r => r.id.startsWith('action:menu.letter.') || r.id.startsWith('action:menu.digit.'))!;
+      clickRun(a.rem, a.st, t.id, log, codes);
+    }
+    const logB = keysRun(b.pres, b.st, codes);
+    expect(codes).toContain('KeyC');
+    expect(log).toEqual(logB);
+    expect(Buffer.from(Mm2Engine.save(a.st)).equals(Buffer.from(Mm2Engine.save(b.st)))).toBe(true);
+  });
+
+  it('the spell prompt after a level key: only that level\'s known spells are buttons (the level read from the round\'s keys)', async () => {
+    const { st, rem } = await setup(5);
+    Mm2Engine.step(st, [{ kind: 'encounter' }]);
+    if (st.mode === 'prompt') run(rem, st, ['prompt.attack']);
+    for (let i = 0; i < 12 && st.mode === 'battle'; i++) {
+      const c = ctx(st), acts = rem.actions(st);
+      if (c === 'menu' && actionById(acts, 'order.cast')) break;
+      run(rem, st, [c === 'menu' ? 'order.block' : c === null ? 'battle.round' : 'menu.esc']);
+    }
+    run(rem, st, ['order.cast', 'menu.digit.1']);
+    expect(ctx(st)).toBe('spell');
+    expect(checkRegions(rem, st)).toBeGreaterThan(0);
+    const v = Mm2Engine.view(st), me = v.party[v.battle!.menu!.member], lv1 = v.spellTable![0];
+    const school = me.clsId === 2 || me.clsId === 4 ? 0 : 48;
+    const known1 = me.spells.filter(f => f - school >= lv1.base && f - school < lv1.base + lv1.count).length;
+    const btn = rem.scene.regions.filter(r => /^action:menu\.digit\.\d$/.test(r.id) && r.tip?.startsWith('level 1 spell'));
+    expect(btn.length).toBe(known1);
+    expect(rem.scene.regions.some(r => r.id.startsWith('seq:'))).toBe(false);
+  });
+
+  it('automap: only marked squares are drawn and are regions; a click on an unmarked square does nothing; M shows the same panel', async () => {
+    const { st, pres, rem } = await setup(3);
+    const v0 = Mm2Engine.view(st);
+    expect(v0.automap!.seen.every(r => r === 0)).toBe(true);
+    // mark rows y and y + 1 of the current screen in the game's own bits (as the view redraw would with a mapper)
+    const base = g(-20300) + v0.automap!.screen * 32;
+    for (const y of [v0.pose.y, v0.pose.y + 1]) st.mem.w16(base + 2 * y, 0xffff);
+    st.mem.w16(base + 2 * 2, st.mem.r16(g(-30190) + 2 * 3));   // one square: (3, 2)
+    const v = Mm2Engine.view(st);
+    expect(v.automap!.seen[2]).toBe(1 << 3);
+    rem.compose(st);
+    click(rem, st, 'ui:automap');
+    expect(rem.showMap).toBe(true);
+    expect(checkRegions(rem, st)).toBeGreaterThan(10);
+    const sq = rem.scene.regions.filter(r => r.id.startsWith('ui:map.'));
+    expect(sq.length).toBe(33);
+    expect(sq.some(r => r.id === 'ui:map.3.2')).toBe(true);
+    // null control: an unmarked square has no region; a click there sends nothing and changes nothing
+    const one = sq.find(r => r.id === 'ui:map.3.2')!, cw = one.w;
+    const ux = one.x + cw + cw / 2, uy = one.y + cw / 2;   // (4, 2): not marked
+    expect(rem.pick(ux, uy)).toBeNull();
+    const before = Buffer.from(Mm2Engine.save(st));
+    rem.pointer(st, { type: 'down', x: ux, y: uy, button: 'left' });
+    expect(rem.pointer(st, { type: 'up', x: ux, y: uy, button: 'left' }).send).toEqual([]);
+    expect(Buffer.from(Mm2Engine.save(st)).equals(before)).toBe(true);
+    // the view's thirds still step and turn beside the map
+    expect(rem.scene.regions.some(r => r.id === 'action:move.forward')).toBe(true);
+    shot('automap', rem.compose(st), pres, await frame(pres, st));
+    // M: the game's own routine waits; the remaster draws its map from the same marks, the routine's keys stay buttons
+    rem.showMap = false;
+    run(rem, st, ['cmd.automap']);
+    expect(Mm2Engine.view(st).command?.name).toBe('mkey');
+    expect(checkRegions(rem, st)).toBeGreaterThan(0);
+    expect(rem.scene.regions.filter(r => r.id.startsWith('ui:map.')).length).toBe(33);
+    expect(bigFrame(rem.scene)).toBe(false);
+    shot('automap-m', rem.compose(st), pres, await frame(pres, st));
+    run(rem, st, ['cmd.key.Escape']);
+    expect(st.mode).toBe('explore');
+  });
+
+  it('tweens never change the action stream or the state bytes: the same clicks with animations on and off', async () => {
+    const a = await setup(3), b = await setup(3);
+    a.rem.tweens = true; b.rem.tweens = false;
+    const script = ['action:move.forward', 'action:turn.right', 'action:move.forward', 'action:turn.left', 'action:move.back', 'action:turn.left', 'action:move.forward'];
+    const logs: Mm2Cmd[][] = [[], []], codes: string[][] = [[], []];
+    let t = 1000, tweened = 0;
+    for (const id of script) {
+      const scenes = [a, b].map((x, k) => {
+        x.rem.observe(x.st, t);
+        const s = x.rem.compose(x.st, t + TWEEN_MS / 2);
+        if (k === 0 && s.ops.some(o => o.op === 'image' && o.src === 'prev')) tweened++;
+        return s;
+      });
+      // the same regions with and without the animation
+      expect(scenes[0].regions.map(r => `${r.id}@${r.x},${r.y},${r.w},${r.h}`)).toEqual(scenes[1].regions.map(r => `${r.id}@${r.x},${r.y},${r.w},${r.h}`));
+      [a, b].forEach((x, k) => { if (x.rem.scene.regions.some(r => r.id === id)) clickRun(x.rem, x.st, id, logs[k], codes[k]); });
+      t += 50;   // the next click arrives during the animation
+    }
+    expect(tweened).toBeGreaterThan(0);
+    expect(logs[0].length).toBeGreaterThan(3);
+    expect(logs[0]).toEqual(logs[1]);
+    expect(codes[0]).toEqual(codes[1]);
+    expect(Buffer.from(Mm2Engine.save(a.st)).equals(Buffer.from(Mm2Engine.save(b.st)))).toBe(true);
+    // the setting is a ui: region that sends nothing
+    a.rem.compose(a.st);
+    expect(click(a.rem, a.st, 'ui:tweens')).toEqual({ send: [], tweens: false });
+    expect(a.rem.tweens).toBe(false);
   });
 });
