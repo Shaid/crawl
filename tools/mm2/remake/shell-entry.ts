@@ -13,7 +13,7 @@ export const MM2_KEYMAP: Record<string, { cmd: Mm2Cmd; repeat: boolean }> = {
   KeyW: k({ kind: 'move', dir: 'forward' }, true), ArrowUp: k({ kind: 'move', dir: 'forward' }, true),
   KeyS: k({ kind: 'move', dir: 'back' }, true), ArrowDown: k({ kind: 'move', dir: 'back' }, true),
   KeyQ: k({ kind: 'turn', by: -1 }, true), ArrowLeft: k({ kind: 'turn', by: -1 }, true), KeyE: k({ kind: 'turn', by: 1 }, true), ArrowRight: k({ kind: 'turn', by: 1 }, true),
-  KeyR: k({ kind: 'rest' }), KeyU: k({ kind: 'unlock', char: 5 }), KeyB: k({ kind: 'bash' }), KeyM: k({ kind: 'encounter' }), KeyT: k({ kind: 'train', char: 0 }), KeyL: k({ kind: 'takeLoot', char: 0 }),
+  KeyR: k({ kind: 'rest' }), KeyU: k({ kind: 'unlock', char: 5 }), KeyB: k({ kind: 'bash' }), KeyM: k({ kind: 'encounter' }), KeyT: k({ kind: 'train', char: 0 }), KeyL: k({ kind: 'takeLoot', char: 0 }), KeyG: k({ kind: 'search' }),
   KeyA: k({ kind: 'prompt', choice: 'attack' }), KeyH: k({ kind: 'prompt', choice: 'hide' }), KeyF: k({ kind: 'prompt', choice: 'run' }),
   Space: k({ kind: 'round' }), Enter: k({ kind: 'round' }),   // in the event mode Space answers the script's key wait
   // an event script's key read (Y / N questions, a member digit, Esc); refused (harmless) when no script waits
@@ -38,7 +38,7 @@ export const mm2Entry: EngineEntry = {
     describeEvent: (e: Mm2Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
     hud: (v: Mm2View) => (flag('hud') || flag('mm2view', 'walker') ? hudLines(v, new Mm2Keys(), []).filter(l => !l.startsWith('W/S move')).slice(0, 18) : []),
     // a new game starts at the front end (title, menu, roster screen: game-rules 19) in the original-mode view; ?front=0 starts in town with the roster's first six
-    newGameOptions: { wanderPct: 5, front: !flag('front', '0') && !flag('mm2view', 'walker') },
+    newGameOptions: { front: !flag('front', '0') && !flag('mm2view', 'walker') },
     viewUrl: '/tools/walker/index.html?game=mm2&play=1',
     viewFactory: async ctx => (flag('mm2view', 'walker') ? (await import('./view-factory')).createMm2View(ctx) : (await import('../../mm-classic/mm2/view')).createMm2ClassicView(ctx)),
   },

@@ -108,9 +108,16 @@ class Emu:
         self.stub(0x23E5C, 'alloc_', fn=al, quiet=True)
 
     # memory helpers (big endian)
-    def r8(self, a): return self.uc.mem_read(a, 1)[0]
-    def r16(self, a): return struct.unpack('>H', self.uc.mem_read(a, 2))[0]
-    def r32(self, a): return struct.unpack('>I', self.uc.mem_read(a, 4))[0]
+    on_read = None    # set by harness.Rec when the Emu has `track_reads`: reads a stub makes are then part of the read footprint
+    def r8(self, a):
+        if self.on_read: self.on_read(a, 1)
+        return self.uc.mem_read(a, 1)[0]
+    def r16(self, a):
+        if self.on_read: self.on_read(a, 2)
+        return struct.unpack('>H', self.uc.mem_read(a, 2))[0]
+    def r32(self, a):
+        if self.on_read: self.on_read(a, 4)
+        return struct.unpack('>I', self.uc.mem_read(a, 4))[0]
     on_write = None   # set by harness.Rec during a recorded call: stub side effects are then part of the write footprint
     def w8(self, a, v):
         if self.on_write: self.on_write(a, 1)

@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { Mm2Engine, describeEvent, type Mm2World, type Mm2State, type Mm2Cmd, type Mm2Event, type Order } from './engine';
 import { retailFiles, haveRetail } from './node-files';
 import { fileSetFromMap } from '../../remake/engine';
-import { charPtr, rest as restDirect, spellSpCost, spellGemGate, spellSpGate } from '../rules';
+import { restCommand } from '../rules10';
+import { charPtr, spellSpCost, spellGemGate, spellSpGate } from '../rules';
 import { xpNeeded, damageMonster, monsterDies } from '../rules3';
 import { castSpell, castCombat } from '../rules4';
 import { chargeCast, unlockDoor, shopPrice } from '../rules5';
@@ -65,7 +66,7 @@ describe.skipIf(!have)('Mm2Engine scenarios (retail files)', () => {
     expect(Buffer.from(Mm2Engine.save(st)).equals(before)).toBe(true);
   });
 
-  it('walks, turns, is stopped by a wall, and the world clock ticks once per step', () => {
+  it('walks, turns, is stopped by a wall, and the world clock ticks once per step key (blocked or not, CODE+0x1482)', () => {
     const st = Mm2Engine.newGame(world(), 4);
     const sub0 = V(st).clock.sub;
     const ev: Mm2Event[] = [];
@@ -75,7 +76,7 @@ describe.skipIf(!have)('Mm2Engine scenarios (retail files)', () => {
     }
     expect(at(ev, 'step').length).toBeGreaterThan(0);
     expect(at(ev, 'blocked').length).toBeGreaterThan(0);
-    expect(V(st).clock.sub - sub0).toBe(at(ev, 'step').length);
+    expect(V(st).clock.sub - sub0).toBe(at(ev, 'step').length + at(ev, 'blocked').length);
     const f0 = V(st).pose.facing;
     run(st, { kind: 'turn', by: 1 });
     expect(V(st).pose.facing).toBe((f0 + 1) & 3);
@@ -267,11 +268,40 @@ describe.skipIf(!have)('Mm2Engine scenarios (retail files)', () => {
     expect([...seen].some(s => s.endsWith(':fight'))).toBe(true);
   });
 
-  it('wandering encounters (an option): with 100 percent the first step meets monsters', () => {
-    const st = Mm2Engine.newGame(world(), 17, { wanderPct: 100 });
-    const ev = run(st, { kind: 'move', dir: 'forward' });
+  it('wandering encounters: the loop head rolls rand(1, attrib +0x09) == 1, void after a step (game-rules 20.2)', () => {
+    const st = Mm2Engine.newGame(world(), 17, { screen: 17 });
+    st.mem.w8(A(-22033), 1);   // the screen's chance byte at its smallest: every roll is 1
+    const moved = run(st, { kind: 'move', dir: 'forward' }, { kind: 'move', dir: 'back' });
+    expect(at(moved, 'encounter')).toHaveLength(0);   // a step voids the roll
+    const v = V(st).pose, i = A(-21690) + (v.y << 4) + v.x;
+    st.mem.w8(i, st.mem.r8(i) & 0x7f);   // off an event square (the roll is skipped on one)
+    const ev = run(st, { kind: 'turn', by: 1 });
+    expect(at(ev, 'wandering')).toHaveLength(1);
     expect(at(ev, 'encounter')).toHaveLength(1);
     expect(st.mode === 'prompt' || st.mode === 'battle').toBe(true);
+  });
+
+  it('after a fight the treasure stays on the square; Search opens the chest, a step loses it', () => {
+    const st = Mm2Engine.newGame(world(), 23); buff(st);
+    const ev = fight(st);
+    expect(at(ev, 'victory')).toHaveLength(1);
+    const f = V(st).found;
+    if (!f.gold && !f.gems && !f.items.length) return;
+    const gold0 = V(st).party.reduce((a, p) => a + p.gold, 0);
+    const s = run(st, { kind: 'search' });
+    expect(st.mode).toBe('chest');
+    expect(at(s, 'chest-picture')).toHaveLength(1);
+    const save = Mm2Engine.save(st), st2 = Mm2Engine.restore(world(), save);
+    // leave (4): nothing is taken, the buffer stays; then open (1) through the picker
+    run(st, { kind: 'chestKey', key: 0x34 });
+    expect(st.mode).toBe('explore');
+    expect(V(st).found).toEqual(f);
+    const e2: Mm2Event[] = [];
+    for (const k of [0x31, 0x31, 0x20, 0x20]) { if (st2.mode !== 'chest') break; e2.push(...run(st2, { kind: 'chestKey', key: k })); }
+    if (st2.mode === 'explore' && at(e2, 'search').length) expect(V(st2).party.reduce((a, p) => a + p.gold, 0)).toBeGreaterThanOrEqual(gold0);
+    run(st, { kind: 'turn', by: 1 }, { kind: 'turn', by: 1 });
+    for (let i = 0; i < 4 && !at(run(st, { kind: 'move', dir: 'forward' }), 'step').length; i++) run(st, { kind: 'turn', by: 1 });
+    if (st.mode === 'explore') expect(V(st).found).toEqual({ gold: 0, gems: 0, items: [] });
   });
 
   it('save / restore: a restored game continues byte-identically, mid-battle', () => {
@@ -289,6 +319,17 @@ describe.skipIf(!have)('Mm2Engine scenarios (retail files)', () => {
     expect(Buffer.from(Mm2Engine.save(st2)).equals(Buffer.from(Mm2Engine.save(st)))).toBe(true);
   });
 
+  it('a version-1 save (before the main loop round) still loads and plays on', () => {
+    const st = Mm2Engine.newGame(world(), 19);
+    const o = JSON.parse(new TextDecoder().decode(Mm2Engine.save(st)));
+    o.v = 1; delete o.chest; delete o.cont; o.wanderPct = 5;
+    const st2 = Mm2Engine.restore(world(), new TextEncoder().encode(JSON.stringify(o)));
+    expect(V(st2).pose).toEqual(V(st).pose);
+    expect(at(run(st2, { kind: 'turn', by: 1 }), 'turn')).toHaveLength(1);
+    o.v = 3;
+    expect(() => Mm2Engine.restore(world(), new TextEncoder().encode(JSON.stringify(o)))).toThrow();
+  });
+
   it('determinism: same seed same game; a different seed diverges; one changed byte shows', () => {
     const play = (seed: number, tweak?: (st: Mm2State) => void) => { const st = Mm2Engine.newGame(world(), seed); buff(st); tweak?.(st); return fight(st, undefined, 12); };
     const a = play(21), b = play(21);
@@ -302,10 +343,10 @@ describe.skipIf(!have)('Mm2Engine scenarios (retail files)', () => {
 });
 
 describe.skipIf(!have)('parity: the engine adds nothing to the rules it calls', () => {
-  it('rest = rules.rest on the same memory', () => {
+  it('rest = rules10 restCommand (answered Y) on the same memory', () => {
     const st = Mm2Engine.newGame(world(), 31);
     const ch = charPtr(st.mem, 3); st.mem.w16(ch + 0x5e, 1);
-    const ref = st.mem.clone(); restDirect(ref);
+    const ref = st.mem.clone(); restCommand(ref, { calls: [], key: () => 0x59 });
     run(st, { kind: 'rest' });
     // the engine may start an encounter after an interrupted rest; compare the party records (the rest's own output) only
     for (let k = 0; k < 6; k++) { const o = charPtr(st.mem, k); for (let i = 0; i < 130; i++) expect(st.mem.r8(o + i)).toBe(ref.r8(o + i)); }

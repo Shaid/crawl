@@ -13,7 +13,7 @@ export class Mm2Keys {
 
   key(code: string, v: Mm2View): Mm2Cmd | null {
     if (v.gameOver) return null;
-    if (v.mode === 'event' || v.mode === 'service') return modalKey(code, v);
+    if (v.mode === 'event' || v.mode === 'service' || v.mode === 'chest') return modalKey(code, v);
     const digit = /^Digit([1-6])$/.exec(code);
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }
     if (v.mode === 'prompt') {
@@ -50,6 +50,7 @@ export class Mm2Keys {
       case 'KeyM': return { kind: 'encounter' };
       case 'KeyT': return { kind: 'train', char: this.sel };
       case 'KeyL': return { kind: 'takeLoot', char: this.sel };
+      case 'KeyG': return { kind: 'search' };
     }
     const f = /^F([1-5])$/.exec(code);
     if (f) return { kind: 'visit', service: VISIT_KEYS[+f[1] - 1] };
@@ -70,6 +71,7 @@ export function modalKey(code: string, v: Mm2View): Mm2Cmd | null {
   if (k < 0) return null;
   if (v.mode === 'service') return { kind: 'svcKey', key: k };
   if (v.mode === 'event') return { kind: 'answer', key: k };
+  if (v.mode === 'chest') return { kind: 'chestKey', key: k };
   return null;
 }
 
@@ -81,11 +83,14 @@ export function hudLines(v: Mm2View, k: Mm2Keys, log: string[]): string[] {
   if (v.prompt) out.push(`ENCOUNTER${v.prompt.surprise === 2 ? ' (you surprise them)' : ''}: ${v.prompt.count} - ${v.prompt.monsters.map(m => m.name).join(', ')}   A attack  H hide  R run  B bribe 100 gold`);
   if (v.battle) out.push(`round ${v.battle.round}: ${v.battle.monsters.map(m => `${m.name} ${m.hp}${m.status ? '*' : ''}`).join(', ')}${v.battle.queued ? ` (+${v.battle.queued} queued)` : ''}   Space round, 1-6 select, C cast, F run, X wait, V shoot`);
   if (v.loot.length) out.push(`loot: ${v.loot.map(l => l.name).join(', ')} (L takes it)`);
+  if (v.found.gold || v.found.gems || v.found.items.length) out.push(`found here: ${v.found.gold} gold, ${v.found.gems} gems${v.found.items.length ? `, ${v.found.items.map(i => i.name).join(', ')}` : ''} (G searches)`);
+  if (v.chest) out.push(v.chest.screen === 'chest-pick' ? 'CHEST: which member (1-6, Esc)?' : v.chest.screen === 'chest-open' ? 'CHEST: taken (any key)' :
+    `CHEST${v.chest.magic !== undefined ? ` (${v.chest.trapped ? 'trapped' : 'no trap'}${v.chest.magic ? ', magic inside' : ''})` : ''}: 1 open, 2 disarm, 3 detect, 4 leave`);
   if (v.event?.text.length) out.push(...v.event.text.flatMap(t => t.split('\n')));
   if (v.event?.need) out.push(v.event.need === 'line' ? '(the script asks for a typed answer)' : '(the script waits for a key: Space, Y / N, 1-8, Esc)');
   if (v.service) out.push(...serviceLines(v));
   out.push('', ...log.slice(-12));
-  out.push('', 'W/S move, Q/E turn, R rest, U unlock, B bash, T train, M meet monsters, F1-F5 inn / training / temple / guild / shop (debug)');
+  out.push('', 'W/S move, Q/E turn, R rest, G search, U unlock, B bash, T train, M meet monsters, F1-F5 inn / training / temple / guild / shop (debug)');
   return out;
 }
 

@@ -601,7 +601,7 @@ export function train(m: Mem, slot: number, cost: number, opts: { noRoundUp?: bo
  * Afterwards, unless A4-31158 == 9, a rand(1,60) < 10 roll sets A4-31158 = 9 (an interrupted rest /
  * encounter) and flags A4-31058 / A4-31204. Reported call: `redraw [0,255,255]` for that case.
  */
-export function rest(m: Mem, opts: { noFoodGate?: boolean } = {}): { calls: [string, number[]][] } {
+export function rest(m: Mem, opts: { noFoodGate?: boolean; afterParty?: () => void; onReturn?: () => void } = {}): { calls: [string, number[]][] } {
   for (const d of [-31142, -31143, -31144, -31145, -31146, -31147, -31135, -31136, -31141, -31137, -31138, -31139, -31140]) m.w8(g(d), 0);
   const calls: [string, number[]][] = [];
   const size = s16(m.r16(g(PARTY.size)));
@@ -627,9 +627,11 @@ export function rest(m: Mem, opts: { noFoodGate?: boolean } = {}): { calls: [str
     m.w8(ch + 112, m.r8(ch + 21));
     m.w16(ch + 88, m.r16(ch + 90));
   }
+  opts.afterParty?.();   // the full rest (rules10 `restParty`, harness `mlrest`): the AC recalculation CODE+0x67E6 and advance_time(0x55) run here
   if (s16(m.r16(g(-31158))) !== 9 && s16(randRange(m, 1, 60)) < 10) {
     m.w16(g(-31158), 9);
-    calls.push(['redraw', [0, 255, 255]]);
+    calls.push(['redraw', [0, 255, 255]]);   // CODE+0x1B2A(0, 255, 255): the map loader, screen 0 at its entry square (game-rules 20.4: the return to the present era)
+    opts.onReturn?.();
     m.w8(g(-31058), 1);
     m.w8(g(-31204), 1);
   }

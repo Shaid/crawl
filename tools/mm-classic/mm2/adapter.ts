@@ -67,7 +67,8 @@ export class Mm2Classic {
         add(this.ui.panel === 'options' ? 'panel.protect' : 'panel.options', null, [this.ui.panel === 'options' ? 'KeyP' : 'KeyO'], this.ui.panel === 'options' ? 'protection' : 'options');
         v.party.forEach((_, i) => add(`view.${i + 1}`, null, NUMPAD(i + 1), `view member ${i + 1}`, { member: i }));
         // the game's commands the remake does not run yet: the key is taken (so it does nothing else) and the status row says so
-        for (const [k, id] of [['KeyC', 'controls'], ['KeyD', 'dismiss'], ['KeyE', 'exchange'], ['KeyQ', 'quickref'], ['KeyS', 'search']] as const) add(`todo.${id}`, null, [k], id);
+        add('search', { kind: 'search' }, ['KeyS'], 'search');
+        for (const [k, id] of [['KeyC', 'controls'], ['KeyD', 'dismiss'], ['KeyE', 'exchange'], ['KeyQ', 'quickref']] as const) add(`todo.${id}`, null, [k], id);
         if (v.loot.length) add('loot.take', { kind: 'takeLoot', char: this.ui.selected }, ['KeyL'], 'take the loot');
         break;
       }
@@ -106,6 +107,16 @@ export class Mm2Classic {
         }
         // remake convenience: play the round now (members not asked yet attack)
         add('battle.round', { kind: 'round', orders: [...this.ui.orders] }, ['Space', 'Enter'], 'fight the round');
+        break;
+      }
+      case 'chest': {
+        // the chest screen CODE+0x1B19C (game-rules 20.5): 1 open, 2 disarm, 3 detect, 4 leave; the member picker takes a digit or Esc; after the hand-over any key
+        const scr = v.chest?.screen;
+        if (scr === 'chest-pick') {
+          v.party.forEach((_, i) => add(`chest.member.${i + 1}`, { kind: 'chestKey', key: 0x31 + i }, NUMPAD(i + 1), `member ${i + 1}`, { member: i }));
+          add('chest.cancel', { kind: 'chestKey', key: 0x1b }, ['Escape'], 'cancel');
+        } else if (scr === 'chest-open') add('chest.done', { kind: 'chestKey', key: 0x20 }, ['Space', 'Enter', 'Escape'], 'continue');
+        else (['open', 'disarm', 'detect', 'leave'] as const).forEach((w, i) => add(`chest.${w}`, { kind: 'chestKey', key: 0x31 + i }, NUMPAD(i + 1), w));
         break;
       }
       case 'event': {

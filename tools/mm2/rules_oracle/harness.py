@@ -36,6 +36,11 @@ class Rec:
                 if x not in written:
                     written.add(x); wpre[x] = uc.mem_read(x, 1)[0]
         e.on_write = note
+        def note_read(a, n):
+            for x in range(a, a + n):
+                if (DATA_BASE <= x < DATA_BASE + WIN or HEAP <= x < HEAP + 0x100000) and x not in written and x not in init:
+                    init[x] = uc.mem_read(x, 1)[0]
+        if getattr(e, 'track_reads', False): e.on_read = note_read
         h1 = uc.hook_add(UC_HOOK_MEM_READ, rd, begin=DATA_BASE, end=DATA_BASE + WIN - 1)
         h2 = uc.hook_add(UC_HOOK_MEM_WRITE, wr, begin=DATA_BASE, end=DATA_BASE + WIN - 1)
         h3 = uc.hook_add(UC_HOOK_MEM_READ, rd, begin=HEAP, end=HEAP + 0x100000)
@@ -44,6 +49,7 @@ class Rec:
             d0 = call_fn() if call_fn else e.call(off, args, max_insn=max_insn)   # call_fn: e.g. a mid-function entry through Emu.call_range
         finally:
             e.on_write = None
+            e.on_read = None
             for h in (h1, h2, h3, h4): uc.hook_del(h)
         fin = {a: uc.mem_read(a, 1)[0] for a in written}
         mask = (1 << ret_bits) - 1

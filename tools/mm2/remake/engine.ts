@@ -13,15 +13,17 @@ import { randRange, charPtr, partyAttack, spellSpCost, spellGemGate, spellSpGate
 import { pickTargetMelee, pickTargetRanged, monsterTurn, monsterSpecial, resolvePartyHit, damageMonster, monsterDies, treasure } from '../rules3';
 import { monsterMelee, damageChar } from '../rules';
 import { characterFlee, encounter, type PromptScript } from '../rules2';
-import { castSpell, castCombat, castNonCombat, monsterSpellVerb, partyEffect, advanceTime, callForHelp, equipCommand, NC_SPELLS, CB_SPELLS, type CastIo } from '../rules4';
+import { castSpell, castCombat, castNonCombat, monsterSpellVerb, partyEffect, callForHelp, equipCommand, NC_SPELLS, CB_SPELLS, type CastIo } from '../rules4';
 import { loadTable, loadAttribRecord, rosterToggle, unlockDoor, bashDoor, shopPrice, buyItem, chargeCast, castNonCombat2, NC_SPELLS2 } from '../rules5';
-import { monsterAdvance, monsterHitOne, monsterSpray, monsterCondAll, monsterCondOne, payPool, shareGold, shareGems, sellItem, hallLoop } from '../rules6';
-import { rest as restParty } from '../rules';
+import { monsterAdvance, monsterHitOne, monsterSpray, monsterCondAll, monsterCondOne, payPool, sellItem, hallLoop } from '../rules6';
+import { areaType, terrainSet, faceMasks, viewCells, dispatch, stepForward, stepBack, tick, commandEnd, loopHead, cleanup, restCommand, restTail, searchCommand,
+  MlStop, type MlIo, type MlCalls } from '../rules10';
+import { partyAble } from '../rules7';
 import { startBattle, battleRound } from './round';
 import { decodeAttrib, type AttribRecord } from '../attrib';
 import { decodeMonsters } from '../monsters';
 import { decodeItems } from '../items';
-import { stepParty, setFacing, type ScreenLike } from '../../walker-mm/maze3d';
+import { setFacing } from '../../walker-mm/maze3d';
 import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, type BattleTag, type EventIo } from '../rules7';
 import { runService, spellLevelOf, type ServiceName, type SvcIo } from '../rules8';
 import { unpackGlobe, GLOBE_LEN, type MenuItem } from '../rules9';
@@ -70,7 +72,12 @@ export type Mm2Cmd =
   | { kind: 'encounter' }
   | { kind: 'prompt'; choice: 'attack' | 'hide' | 'run' | 'bribe'; bribe?: { what: 'food' | 'gold' | 'gems'; amount: number } }
   | { kind: 'round'; orders?: (Order | null)[] }
+  /** legacy saves only: items a version-1 game rolled into its own loot list (the game leaves them in the found buffer, taken by Search) */
   | { kind: 'takeLoot'; char: number }
+  /** S: search the square (the found gold, gems and items: the chest screen, game-rules 20.5) */
+  | { kind: 'search' }
+  /** a key for the chest screen waiting (1 open, 2 disarm, 3 detect, 4 leave; a member digit or Esc at the picker; any key after the hand-over) */
+  | { kind: 'chestKey'; key: number }
   | { kind: 'shopBuy'; char: number; item: number; plus?: number }
   | { kind: 'shopSell'; char: number; slot: number }
   | { kind: 'train'; char: number }
@@ -90,7 +97,7 @@ export type Mm2Cmd =
   | { kind: 'feKey'; key: number | string };
 
 export type Mm2Event = { tick: number; what: string; [k: string]: unknown };
-export type Mode = 'explore' | 'prompt' | 'battle' | 'over' | 'event' | 'service' | 'front';
+export type Mode = 'explore' | 'prompt' | 'battle' | 'over' | 'event' | 'service' | 'front' | 'chest';
 
 export interface Prompt { surprise: number; monsters: { id: number; name: string }[]; count: number }
 
@@ -105,10 +112,12 @@ export interface Mm2State {
   mode: Mode;
   prompt: Prompt | null;
   round: number;
-  /** rolled treasure not yet taken: item id, charges, flags */
+  /** version-1 saves only: treasure the old engine rolled out of the found buffer (now it stays there until Search) */
   loot: { id: number; uses: number; flags: number }[];
-  /** per step probability (percent) of a wandering encounter [hyp: the step handler's own roll is not harnessed] */
-  wanderPct: number;
+  /** the chest screen waiting for a key ('chest' mode): the memory before the search, the keys so far, what it shows */
+  chest?: ChestWait | null;
+  /** what the main loop does once the fight it started is over (the rest's tail and the loop head after an ambush; the events after a wandering fight) */
+  cont?: { step: 'rest' | 'tail'; key: number } | null;
   /** the screen whose pages are loaded (the position bytes are the truth; a rule that moves the party is followed by `followScreen`) */
   screen: number;
   /** where the party stepped from on its last step (the `retreat` destination [hyp]) */
@@ -127,6 +136,7 @@ export interface Mm2State {
   fe?: FeWait | null;
 }
 export interface EvWait { snap: FlatMem; answers: (number | number[])[]; need: 'key' | 'line'; which: number; shown: number; visit?: ServiceName }
+export interface ChestWait { snap: FlatMem; keys: number[]; shown: number; screen: string; data: Record<string, unknown>; head: number | null }
 export interface SvcWait { name: ServiceName; screen: string; data: Record<string, unknown>; msg: number | null; lastKey: number; visit: boolean }
 
 const A = g;
@@ -168,13 +178,6 @@ function loadRoster(m: FlatMem, raw: Uint8Array) {
 
 const alive = (m: FlatMem, slot: number) => m.r8(charPtr(m, slot) + 38) < 0x80;
 
-function screensOf(st: Mm2State): ScreenLike[] {
-  return st.world.attrib.map((a, i) => ({
-    index: i, visual: st.maps.subarray(i * 512, i * 512 + 256), collision: st.maps.subarray(i * 512 + 256, i * 512 + 512),
-    neighbors: [...a.neighbours], outdoor: a.surfaceFlag !== 0, mapWalls: false, surface: a.surfaceFlag,
-  }));
-}
-
 /** write the live pages (A4-21946 / A4-21690) back into `maps` (a door the rules opened persists for this game) */
 function flushPages(st: Mm2State) {
   const m = st.mem, sc = m.r8(A(SCREEN)), o = sc * 512;
@@ -188,22 +191,36 @@ function enterScreen(st: Mm2State, screen: number, x: number, y: number, facing:
   for (let i = 0; i < 256; i++) { m.w8(A(-21946) + i, st.maps[screen * 512 + i]); m.w8(A(-21690) + i, st.maps[screen * 512 + 256 + i]); }
   m.w32(A(-31222), 0);
   loadAttribRecord(m, Array.from(st.world.attribRaw.subarray(screen * 64, screen * 64 + 64)));
-  m.w8(A(OUTDOOR), st.world.attrib[screen].surfaceFlag !== 0 ? 1 : 0);   // hyp: A4-31202 = 1 is the overland (spell location gate, door unlock, group sizes)
+  screenBytes(st);
   if (st.world.evf.length) { loadRecord(m); m.w16(A(-31060), 0xffff); m.w8(A(-31058), 1); }   // the screen loader: the location's event record, parsed on first use; events re-armed (CODE+0x1CE0, code)
   m.w8(A(PX), x); m.w8(A(PY), y);
   st.facing = facing & 3;
   syncCell(st);
 }
-/** facing mask / shift (`A4-21976` / `A4-21975`) and the collision byte of the party's cell (`A4-21974`) */
+const FACE = -31153, LETTERS = [0x4e, 0x45, 0x53, 0x57];   // st.facing 0..3 = N E S W (N is +y)
+/** what the map loader CODE+0x1B2A sets besides the pages and the attrib record (code; its parts are rules10 `areaType` / `terrainSet` and the page cache
+ * CODE+0x2546 `loadPages`, harness): the area type A4-31203, the overland flag A4-31202 (types 3, 4, 6), the overland graphics set A4-30304, the cached
+ * screen A4-31206 and the four neighbours' visual pages (read from `maps` instead of the resident map pointer) */
+function screenBytes(st: Mm2State) {
+  const m = st.mem, sc = st.screen, t = areaType(m, sc);
+  m.w8(A(-31203), t); m.w8(A(OUTDOOR), t === 3 || t === 4 || t === 6 ? 1 : 0);
+  m.w8(A(-30304), terrainSet(m, sc));
+  for (const [nb, dst] of [[-22037, -21434], [-22035, -21178], [-22036, -20922], [-22034, -20666]]) {
+    const n = m.r8(A(nb));
+    for (let i = 0; i < 256; i++) m.w8(A(dst) + i, n < 60 ? st.maps[n * 512 + i] : 0);
+  }
+  m.w8(A(-31206), sc);
+}
+/** the facing letter A4-31153, its masks (CODE+0x5636) and the view cells with the party's collision byte (CODE+0x19D6), all harness-ported (rules10) */
 function syncCell(st: Mm2State) {
-  const m = st.mem, f = setFacing(st.facing);
-  m.w8(A(-21976), f.mask); m.w8(A(-21975), f.shift);
-  m.w8(A(-21974), m.r8(A(-21690) + (m.r8(A(PY)) << 4) + m.r8(A(PX))));
+  const m = st.mem;
+  m.w8(A(FACE), LETTERS[st.facing & 3]);
+  faceMasks(m); viewCells(m);
 }
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 export function newGameState(world: Mm2World, seed: number, o: Mm2NewGame = {}): Mm2State {
   const mem = loadMem(world);
-  const st: Mm2State = { world, seed, tick: 0, mem, maps: Uint8Array.from(world.map), facing: 0, mode: 'explore', prompt: null, round: 0, loot: [], wanderPct: o.wanderPct ?? 0, screen: 0, from: null, ev: null, evBattle: null, evText: [], svc: null, msgLog: [] };
+  const st: Mm2State = { world, seed, tick: 0, mem, maps: Uint8Array.from(world.map), facing: 0, mode: 'explore', prompt: null, round: 0, loot: [], chest: null, cont: null, screen: 0, from: null, ev: null, evBattle: null, evText: [], svc: null, msgLog: [] };
   const m = mem;
   m.w32(A(-24802), seedToRng(seed));
   loadRoster(m, world.rosterRaw);
@@ -222,7 +239,7 @@ export function newGameState(world: Mm2World, seed: number, o: Mm2NewGame = {}):
 }
 /** `front`: start at the title (the front end: menu, roster viewer, creation, then the roster screen picks the party and the town); otherwise the party `party` (default the
  * roster's first six) starts on `screen` */
-export interface Mm2NewGame { party?: number[]; screen?: number; x?: number; y?: number; facing?: number; wanderPct?: number; difficulty?: number; equipAll?: boolean; front?: boolean }
+export interface Mm2NewGame { party?: number[]; screen?: number; x?: number; y?: number; facing?: number; difficulty?: number; equipAll?: boolean; front?: boolean }
 
 // ---- the front end (game-rules 19, front.ts) ------------------------------------------------------------------------------------------------------------------------------------
 function openFront(st: Mm2State, screen: FeScreen, emit: Emit) {
@@ -437,24 +454,11 @@ function endBattle(st: Mm2State, emit: Emit) {
     const pool = m.r32(A(-28614));
     const r = xpAward(m);
     emit('xp', { share: m.r32(A(-28614)), pool });
-    // gold and gems the monsters dropped (killReward, harness 4.6): to the first living real member, then shared out (rules6 pool routines) [hyp: the UI hand-over is not harnessed]
-    const gold = m.r32(A(-16144)), gems = m.r16(A(-16146));
-    const first = Array.from({ length: partyN(m) }, (_, i) => i).find(i => alive(m, i) && s16(m.r16(A(PSLOTS) + 2 * i)) < 24) ?? 0;
-    if (gold || gems) {
-      const c = charPtr(m, first);
-      m.w32(c + 0x66, (m.r32(c + 0x66) + gold) >>> 0); m.w16(c + 0x5c, m.r16(c + 0x5c) + gems);
-      shareGold(m, first); shareGems(m, first);
-      m.w32(A(-16144), 0); m.w16(A(-16146), 0);
-      emit('spoils', { gold, gems });
-    }
-    if (r.treasure) {
-      treasure(m);
-      st.loot = [];
-      for (let i = 0; i < 3; i++) { const id = m.r8(A(-16156) + i); if (id) st.loot.push({ id, uses: m.r8(A(-16150) + i), flags: m.r8(A(-16153) + i) }); }
-      for (let i = 0; i < 3; i++) { m.w8(A(-16156) + i, 0); m.w8(A(-16153) + i, 0); m.w8(A(-16150) + i, 0); }
-      m.w8(A(-24105), 0); m.w8(A(-24104), 0);
-      emit('loot', { items: st.loot.map(l => ({ id: l.id, name: st.world.itemNames[l.id] })) });
-    }
+    // the gold and gems the monsters dropped (killReward, harness 4.6) and the rolled items (treasure, harness) stay in the found buffer: the battle's end
+    // marks it a chest (A4-31052 = 0, in xpAward) and the party takes it with Search (the chest screen and hand-over, rules10, harness 20.5); a step empties it
+    if (r.treasure) treasure(m);
+    const gold = m.r32(A(-16144)), gems = m.r16(A(-16146)), items = [0, 1, 2].map(i => m.r8(A(-16156) + i)).filter(Boolean);
+    if (gold || gems || items.length) emit('treasure', { gold, gems, items: items.map(id => st.world.itemNames[id]) });
     st.mode = 'explore';
     emit('victory', {});
   } else if (!anyLive && !victory) {
@@ -625,18 +629,18 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
 function answerEvent(st: Mm2State, a: number | number[], emit: Emit) {
   const ev = st.ev!;
   st.mem.setFrom(ev.snap);
-  if (vmRun(st, ev.snap, [...ev.answers, a], ev.shown, emit, ev.visit) && !ev.visit) eventLoop(st, emit);
+  if (vmRun(st, ev.snap, [...ev.answers, a], ev.shown, emit, ev.visit) && !ev.visit) mainTail(st, emit);
 }
 
 /** a fight an event script started has ended (won, fled, avoided, lost): the rest of the cell-events routine, then the main loop's re-run */
 function afterEventBattle(st: Mm2State, emit: Emit) {
   const tag = st.evBattle;
-  if (!tag) return;
+  if (!tag) { runCont(st, emit); return; }
   st.evBattle = null;
   const m = st.mem;
   resumeAfterBattle(m, tag, { victory: m.r8(A(-30653)), w20302: m.r16(A(-20302)) });   // the real encounter rule wrote both
   syncCell(st);
-  if (st.mode === 'explore') eventLoop(st, emit);
+  if (st.mode === 'explore') mainTail(st, emit);
 }
 
 // ---- encounters -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -681,30 +685,146 @@ function answerPrompt(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'prompt' }>, em
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-function movement(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'move' | 'turn' }>, emit: Emit) {
+// ---- the main loop and the world round (rules10, game-rules 20) ------------------------------------------------------------------------------------------------------------------
+/** the host side of the main loop's calls: the map loader, the fight the loop starts, a hazard's message */
+function mlIo(st: Mm2State, emit: Emit, keys: number[] = []): MlIo & { battle: boolean } {
+  const io: MlIo & { battle: boolean } = {
+    calls: [] as MlCalls, battle: false,
+    key: () => { if (keys.length) return keys.shift()!; throw new MlStop(); },
+    onCall: (name, args) => {
+      if (name === 'goto') gotoScreen(st, args[0], args[1], args[2]);
+      else if (name === 'battle') io.battle = true;
+      else if (name === 'gameover') { st.mode = 'over'; emit('party-wiped', {}); }
+    },
+    ui: what => { if (what === 'hazard') emit('swept', {}); },
+  };
+  return io;
+}
+/** the map loader CODE+0x1B2A as the main loop calls it (code): screen, position (0xFF = the attrib entry square) */
+function gotoScreen(st: Mm2State, sc: number, x: number, y: number) {
+  if (sc >= 60) return;
+  const e = st.world.attrib[sc].entryCoord;
+  st.mem.w8(A(SCREEN), st.screen); flushPages(st);
+  enterScreen(st, sc, x === 0xff ? e & 15 : x, y === 0xff ? e >> 4 : y, st.facing);
+}
+/** LAB_010F's start of a command: the flags cleared, the script's redraw cleanup; false when nobody can act (the loop reads no key) */
+function mlBegin(st: Mm2State): boolean {
   const m = st.mem;
-  if (cmd.kind === 'turn') { st.facing = (st.facing + cmd.by + 4) & 3; syncCell(st); emit('turn', { facing: st.facing }); return; }
-  const x = m.r8(A(PX)), y = m.r8(A(PY)), sc = m.r8(A(SCREEN));
-  const face = cmd.dir === 'back' ? (st.facing + 2) & 3 : st.facing;
-  flushPages(st);
-  const p = stepParty(face, x, y, sc, screensOf(st));
-  if (p.screen === sc && p.x === x && p.y === y) { emit('blocked', { x, y, facing: st.facing }); return; }
-  st.from = { screen: sc, x, y };
-  st.evText = [];
-  if (p.screen !== sc) enterScreen(st, p.screen, p.x, p.y, st.facing); else { m.w8(A(PX), p.x); m.w8(A(PY), p.y); syncCell(st); }
-  advanceTime(m, 1);   // the step handler's tick (game-rules 15.5, code; advance_time itself is harnessed)
-  m.w8(A(-31058), 1);   // a step re-arms the cell's events (CODE+0x1372, code)
-  emit('step', { screen: p.screen, x: p.x, y: p.y });
-  if (m.r8(A(-21690) + (p.y << 4) + p.x) & 0x80 && !st.world.evf.length) emit('event-cell', { screen: p.screen, x: p.x, y: p.y });   // no event.dat: reported only
+  m.w8(A(-31210), 0); m.w16(A(-20302), 0);
+  if (!partyAble(m)) return false;
+  m.w8(A(-31204), 0);
+  if (m.r8(A(-31056))) cleanup(m);
+  return true;
+}
+/** the loop head after a command `k` (rules10 `loopHead`, harness): the wandering roll (attrib +0x09; void after a move or a won fight), the water
+ * monsters, the overland water hazard; a fight runs in the engine's prompt / battle modes and the events come after it */
+function worldRound(st: Mm2State, emit: Emit, k: number) {
+  if (st.mode !== 'explore') return;
+  const m = st.mem, io = mlIo(st, emit, [0x20]);   // the hazard's message waits for a key: the remake shows it in the log and goes on
+  const r = loopHead(m, io, { key: k, quit: false }, { hostTail: true });
+  if (st.mode !== 'explore') return;
+  if (r === 'battle') { st.cont = { step: 'tail', key: k }; emit('wandering', { water: m.r8(A(SLOTTYPE)) >= 0xe1 }); startEncounter(st, emit, true); return; }
+  if (r === 'tail') mainTail(st, emit);
+}
+/** LAB_010D..LAB_010F (code; rules10 `loopTail`, harness): the square's events while re-armed, then a found item marked 0xFE (the temple's gift) is handed over */
+function mainTail(st: Mm2State, emit: Emit) {
+  const m = st.mem;
   eventLoop(st, emit);
-  if (st.mode === 'explore' && st.wanderPct > 0 && (randRange(m, 1, 100) & 0xff) <= st.wanderPct) startEncounter(st, emit);
+  if (st.mode === 'explore' && m.r8(A(-31052)) === 0xfe) { m.w8(A(-31052), 0xff); runChest(st, emit, m.clone(), [], 0, null); }
+}
+/** the main loop's continuation once a fight it started is over */
+function runCont(st: Mm2State, emit: Emit) {
+  const c = st.cont; st.cont = null;
+  if (!c || st.mode !== 'explore') return;
+  if (c.step === 'rest') { restTail(st.mem); commandEnd(st.mem); worldRound(st, emit, c.key); }
+  else mainTail(st, emit);
 }
 
+function movement(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'move' | 'turn' }>, emit: Emit) {
+  const m = st.mem;
+  syncCell(st);
+  if (!mlBegin(st)) { emit('cannot-act', {}); return; }
+  const k = cmd.kind === 'turn' ? (cmd.by > 0 ? 0xf1 : 0xf0) : cmd.dir === 'forward' ? 0xf2 : 0xf3;
+  const io = mlIo(st, emit);
+  const from = { screen: st.screen, x: m.r8(A(PX)), y: m.r8(A(PY)) };
+  if (cmd.kind === 'turn') {
+    dispatch(m, io, { key: k, quit: false }, k);   // the turn (CODE+0x5838) re-arms the square's events
+    st.facing = Math.max(0, LETTERS.indexOf(m.r8(A(FACE))));
+    emit('turn', { facing: st.facing });
+  } else {
+    const r = k === 0xf2 ? stepForward(m, io) : stepBack(m, io);
+    tick(m, 1);   // the step handler's tick, blocked or not (advance_time, harness 13.7)
+    if (r === 0xffff) {
+      st.from = from; st.evText = [];
+      emit('step', { screen: st.screen, x: m.r8(A(PX)), y: m.r8(A(PY)) });
+      if (m.r8(A(-21974)) & 0x80 && !st.world.evf.length) emit('event-cell', { screen: st.screen, x: m.r8(A(PX)), y: m.r8(A(PY)) });   // no event.dat: reported only
+    } else emit('blocked', { x: from.x, y: from.y, facing: st.facing, why: r });
+  }
+  commandEnd(m);
+  worldRound(st, emit, k);
+}
+
+/** R: the rest command CODE+0x19E20 (rules10 `restCommand`, harness), answered Y: the hirelings' pay, the ambush, the rest, advance_time(0x55), the era return */
 function restCmd(st: Mm2State, emit: Emit) {
   const m = st.mem;
-  const r = restParty(m);
-  emit('rest', { interrupted: r.calls.length > 0, food: Array.from({ length: partyN(m) }, (_, i) => m.r8(charPtr(m, i) + 37)) });
-  if (r.calls.length) { m.w16(A(-31158), 0); startEncounter(st, emit); }   // the rest roll "interrupted by an encounter" (rules.ts doc); the mode word is put back [hyp]
+  syncCell(st);
+  if (!mlBegin(st)) { emit('cannot-act', {}); return; }
+  const io = mlIo(st, emit, [0x59]);
+  const r = restCommand(m, io);
+  emit('rest', { result: r, interrupted: r === 'ambush', food: Array.from({ length: partyN(m) }, (_, i) => m.r8(charPtr(m, i) + 37)) });
+  if (r === 'ambush') { st.cont = { step: 'rest', key: 0x52 }; startEncounter(st, emit, true); return; }
+  restTail(m); commandEnd(m);
+  worldRound(st, emit, 0x52);
+}
+
+/** S: search CODE+0x4800 and the chest screen CODE+0x1B19C (rules10, harness). The keys are replayed from the snapshot, as the event scripts are */
+function searchCmd(st: Mm2State, emit: Emit) {
+  syncCell(st);
+  if (!mlBegin(st)) { emit('cannot-act', {}); return; }
+  runChest(st, emit, st.mem.clone(), [], 0, 0x53);
+}
+function runChest(st: Mm2State, emit: Emit, snap: FlatMem, keys: number[], shown: number, head: number | null) {
+  const m = st.mem, out: [string, Record<string, unknown>][] = [];
+  let ki = 0, screen = 'none', data: Record<string, unknown> = {};
+  const io: MlIo = {
+    calls: [],
+    key: () => { if (ki < keys.length) return keys[ki++]; throw new MlStop(); },
+    onCall: (name, args) => out.push([name === 'pic' ? 'chest-picture' : name === 'sound' ? 'sound' : `chest-${name}`, { id: args[0] }]),
+    ui: (what, d) => { screen = what; data = { ...data, ...d }; if (what === 'chest-detect') out.push(['chest-detect', d]); },
+  };
+  const gold0 = m.r32(A(-16144)), gems0 = m.r16(A(-16146)), items0 = [0, 1, 2].map(i => m.r8(A(-16156) + i));
+  const flush = () => { for (const [w, d] of out.slice(shown)) emit(w, d); };
+  let found: boolean;
+  try { found = searchCommand(m, io); } catch (e) {
+    if (!(e instanceof MlStop)) throw e;
+    flush();
+    st.chest = { snap, keys, shown: Math.max(shown, out.length), screen, data, head };
+    st.mode = 'chest';
+    emit('chest-input', { screen });
+    return;
+  }
+  flush();
+  st.chest = null; st.mode = 'explore';
+  if (!found) emit('search-nothing', {});
+  else {
+    const left = [0, 1, 2].map(i => m.r8(A(-16156) + i));
+    emit('search', { gold: gold0 - m.r32(A(-16144)), gems: gems0 - m.r16(A(-16146)), items: items0.filter((id, i) => id && !left[i]).map(id => st.world.itemNames[id]) });
+  }
+  if (!Array.from({ length: partyN(m) }, (_, i) => alive(m, i)).some(Boolean)) { st.mode = 'over'; emit('party-wiped', {}); return; }
+  if (head !== null) { commandEnd(m); worldRound(st, emit, head); }
+}
+/** what the chest screen shows: the picture, the trap level, the detect result, and the game's own text pointers (into the code hunk: the original-mode
+ * screen reads them from the user's executable) */
+function chestInfo(c: ChestWait): { picture?: number; trapLevel?: number; magic?: boolean; trapped?: boolean; textPtr?: number; optionPtrs?: number[] } {
+  const d = c.data;
+  return { ...(typeof d.pic === 'number' ? { picture: d.pic } : {}), ...(typeof d.level === 'number' ? { trapLevel: d.level } : {}),
+    ...(typeof d.text === 'number' ? { textPtr: d.text } : {}), ...(Array.isArray(d.options) ? { optionPtrs: [...d.options as number[]] } : {}),
+    ...(typeof d.magic === 'boolean' ? { magic: d.magic, trapped: d.trapped as boolean } : {}) };
+}
+function chestKey(st: Mm2State, k: number, emit: Emit) {
+  const c = st.chest!;
+  st.mem.setFrom(c.snap);
+  runChest(st, emit, c.snap, [...c.keys, k & 0xffff], c.shown, c.head);
 }
 
 function doorCmd(st: Mm2State, kind: 'unlock' | 'bash', char: number | undefined, emit: Emit) {
@@ -755,7 +875,7 @@ export function stepState(st: Mm2State, cmds: Mm2Cmd[]): Mm2Event[] {
       const e = { tick: st.tick, what, ...d };
       events.push(e);
       const t = describeEvent(e);
-      if (t && what !== 'event-input' && what !== 'service-input') { st.msgLog.push({ tick: st.tick, text: t }); if (st.msgLog.length > 16) st.msgLog.shift(); }
+      if (t && what !== 'event-input' && what !== 'service-input' && what !== 'chest-input' && what !== 'sound') { st.msgLog.push({ tick: st.tick, text: t }); if (st.msgLog.length > 16) st.msgLog.shift(); }
     };
     const m = st.mem;
     if (st.mode === 'over') { emit('refused', { cmd: cmd.kind, why: 'game over' }); continue; }
@@ -769,7 +889,9 @@ export function stepState(st: Mm2State, cmds: Mm2Cmd[]): Mm2Event[] {
       case 'encounter': if (needs(['explore'])) startEncounter(st, emit); break;
       case 'prompt': if (needs(['prompt'])) answerPrompt(st, cmd, emit); break;
       case 'round': if (st.mode === 'event') answerEvent(st, 0x20, emit); else if (needs(['battle'])) runRound(st, cmd.orders ?? [], emit); break;
-      case 'answer': if (needs(['event', 'service'])) answerEvent(st, cmd.key, emit); break;
+      case 'answer': if (st.mode === 'chest') chestKey(st, cmd.key, emit); else if (needs(['event', 'service'])) answerEvent(st, cmd.key, emit); break;
+      case 'search': if (needs(['explore'])) searchCmd(st, emit); break;
+      case 'chestKey': if (needs(['chest'])) chestKey(st, cmd.key, emit); break;
       case 'svcKey': if (needs(['service'])) answerEvent(st, typeof cmd.key === 'string' ? cmd.key.charCodeAt(0) & 0xff : cmd.key & 0xffff, emit); break;
       case 'visit': if (needs(['explore'])) vmRun(st, m.clone(), [], 0, emit, cmd.service); break;
       case 'trigger': if (needs(['explore'])) { syncCell(st); m.w8(A(-31058), 1); eventLoop(st, emit); } break;
@@ -843,6 +965,11 @@ export interface Mm2View {
   prompt: Prompt | null;
   battle: { round: number; melee: number; queued: number; monsters: { slot: number; id: number; name: string; hp: number; status: number }[] } | null;
   loot: { id: number; name: string }[];
+  /** the found buffer (A4-16144 gold, -16146 gems, -16156 items): what Search would hand over here; a step empties it */
+  found: { gold: number; gems: number; items: { id: number; name: string }[] };
+  /** the chest screen waiting: 'chest' (1 open, 2 disarm, 3 detect, 4 leave), 'chest-pick' (a member digit, Esc), 'chest-open' (any key after the hand-over);
+   * the trap level and the detect result when known */
+  chest: { screen: string; picture?: number; trapLevel?: number; magic?: boolean; trapped?: boolean; textPtr?: number; optionPtrs?: number[] } | null;
   gameOver: boolean;
   /** the event message area (the user's own event.dat text) and what a waiting script needs */
   event?: { text: string[]; need: 'key' | 'line' | null };
@@ -968,6 +1095,8 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       prompt: st.prompt,
       battle: st.mode === 'battle' ? { round: st.round, melee: m.r8(A(-1316)), queued: Math.max(0, m.r8(A(MCOUNT)) - 10), monsters: monsters(m).map(q => ({ ...q, name: st.world.monsterNames[q.id] ?? `#${q.id}` })) } : null,
       loot: st.loot.map(l => ({ id: l.id, name: st.world.itemNames[l.id] })),
+      found: { gold: m.r32(A(-16144)), gems: m.r16(A(-16146)), items: [0, 1, 2].map(i => m.r8(A(-16156) + i)).filter(Boolean).map(id => ({ id, name: st.world.itemNames[id] })) },
+      chest: st.mode === 'chest' && st.chest ? { screen: st.chest.screen, ...chestInfo(st.chest) } : null,
       gameOver: st.mode === 'over',
       event: { text: [...st.evText], need: st.ev && !st.svc ? st.ev.need : null },
       service: st.svc ? serviceView(st, st.svc) : null,
@@ -977,20 +1106,26 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
   },
   save(st): Uint8Array {
     const ev = st.ev ? { snap: b64(st.ev.snap.win), answers: st.ev.answers, need: st.ev.need, which: st.ev.which, shown: st.ev.shown, visit: st.ev.visit } : null;
-    const o = { v: 1, seed: st.seed, tick: st.tick, facing: st.facing, mode: st.mode, prompt: st.prompt, round: st.round, loot: st.loot, wanderPct: st.wanderPct, screen: st.screen, from: st.from, mem: b64(st.mem.win), maps: b64(st.maps), ev, evBattle: st.evBattle, evText: st.evText, svc: st.svc, msgLog: st.msgLog,
+    const chest = st.chest ? { ...st.chest, snap: b64(st.chest.snap.win) } : null;
+    const o = { v: 2, seed: st.seed, tick: st.tick, facing: st.facing, mode: st.mode, prompt: st.prompt, round: st.round, loot: st.loot, chest, cont: st.cont ?? null, screen: st.screen, from: st.from, mem: b64(st.mem.win), maps: b64(st.maps), ev, evBattle: st.evBattle, evText: st.evText, svc: st.svc, msgLog: st.msgLog,
       fe: st.fe ? { screen: st.fe.screen, snap: b64(st.fe.snap.win), keys: st.fe.keys, shown: st.fe.shown } : null };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world, bytes): Mm2State {
     const o = JSON.parse(new TextDecoder().decode(bytes));
-    if (o.v !== 1) throw new Error('mm2: unknown save version');
+    if (o.v !== 1 && o.v !== 2) throw new Error('mm2: unknown save version');
     const mem = loadMem(world);
     mem.win.set(unb64(o.mem));
     let ev: EvWait | null = null;
     if (o.ev) { const snap = loadMem(world); snap.win.set(unb64(o.ev.snap)); ev = { snap, answers: o.ev.answers, need: o.ev.need, which: o.ev.which, shown: o.ev.shown, ...(o.ev.visit ? { visit: o.ev.visit } : {}) }; }
     let fe: FeWait | null = null;
     if (o.fe) { const snap = loadMem(world); snap.win.set(unb64(o.fe.snap)); fe = { screen: o.fe.screen, snap, keys: o.fe.keys, shown: o.fe.shown }; }
-    return { world, seed: o.seed, tick: o.tick, mem, maps: unb64(o.maps), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot, wanderPct: o.wanderPct, screen: o.screen, from: o.from, ev, evBattle: o.evBattle ?? null, evText: o.evText ?? [], svc: o.svc ?? null, msgLog: o.msgLog ?? [], fe };
+    let chest: ChestWait | null = null;
+    if (o.chest) { const snap = loadMem(world); snap.win.set(unb64(o.chest.snap)); chest = { ...o.chest, snap }; }
+    const st: Mm2State = { world, seed: o.seed, tick: o.tick, mem, maps: unb64(o.maps), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot ?? [], chest, cont: o.cont ?? null, screen: o.screen, from: o.from, ev, evBattle: o.evBattle ?? null, evText: o.evText ?? [], svc: o.svc ?? null, msgLog: o.msgLog ?? [], fe };
+    // version 1 (before game-rules 20): the map loader's area bytes, the neighbour pages and the view cells were not kept; fill them in (the wandering-roll option is dropped)
+    if (o.v === 1 && o.mode !== 'front') { screenBytes(st); syncCell(st); }
+    return st;
   },
   coverage(): CoverageRow[] { return COVERAGE; },
 };
@@ -1002,7 +1137,7 @@ export function describeEvent(e: Mm2Event): string {
   const n = (c: unknown) => `member ${(c as number) + 1}`;
   switch (e.what) {
     case 'step': return `steps to (${e.x},${e.y})`;
-    case 'blocked': return 'the way is blocked';
+    case 'blocked': return e.why === 5 ? 'the party lacks the skill to go there' : e.why === 6 ? 'the water is too deep to cross' : 'the way is blocked';
     case 'turn': return `turns ${'NESW'[e.facing as number]}`;
     case 'encounter': return `${e.count} monster(s): ${(e.monsters as string[]).slice(0, 4).join(', ')}${e.surprise === 2 ? ' - you surprise them' : e.surprise === 3 ? ' - they surprise you' : ''}`;
     case 'fight': return 'battle is joined';
@@ -1020,7 +1155,16 @@ export function describeEvent(e: Mm2Event): string {
     case 'loot': return `treasure: ${(e.items as { name: string }[]).map(i => i.name).join(', ')}`;
     case 'victory': return 'victory';
     case 'party-wiped': return 'the party is dead';
-    case 'rest': return 'the party rests';
+    case 'rest': return e.result === 'refused' ? 'no resting here' : e.result === 'no' ? 'the party does not rest' : e.result === 'unpaid' ? 'the hirelings are not paid: no rest'
+      : e.result === 'ambush' ? 'the party is ambushed in its sleep' : 'the party rests';
+    case 'wandering': return e.water ? 'something rises out of the water' : 'wandering monsters';
+    case 'swept': return 'the party is swept away';
+    case 'treasure': return `left on the square: ${e.gold} gold, ${e.gems} gems${(e.items as string[]).length ? `, ${(e.items as string[]).join(', ')}` : ''}`;
+    case 'search': return `the party takes ${e.gold} gold, ${e.gems} gems${(e.items as string[]).length ? `, ${(e.items as string[]).join(', ')}` : ''}`;
+    case 'search-nothing': return 'nothing here';
+    case 'chest-picture': return 'a chest';
+    case 'chest-detect': return `${e.trapped ? 'trapped' : 'no trap'}${e.magic ? ', magic inside' : ''}`;
+    case 'cannot-act': return 'nobody can act';
     case 'door-open': return 'the door opens';
     case 'door-holds': return 'the door holds';
     case 'bought': return `${n(e.char)} buys ${e.name} for ${e.price}`;
@@ -1061,9 +1205,10 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Monster melee damage to a character, saves, 30 special effects', grade: 'harness', note: '4.1, 4.3, 11.3; the save flags of a melee hit are hyp (none)' },
   { area: 'Monster spell verbs and the four leaves', grade: 'harness', note: '13.5, 15.1; verbs 9, 11-14, 29 (v140E..v141F) are not derived (event only)' },
   { area: 'Party spells: cast command, gates, 51 combat + 25 non-combat handlers, charge', grade: 'harness', note: '13, 14.5, 14.6, 15.1; the book bits and school per class are 5.3 (harness); casting outside the cast command\'s own gates, e.g. which squares forbid it, is the map flag only' },
-  { area: 'End of battle: XP split, kill reward, treasure roll', grade: 'harness', note: '4.6, 4.7, 12.3; the hand-over of gold / gems / loot to the party is the engine\'s policy (hyp, UI)' },
-  { area: 'Rest, world clock and ageing', grade: 'harness', note: '5.5, 13.7; how much time a rest advances is open (the clock is not advanced by rest)' },
-  { area: 'Doors: unlock, bash', grade: 'harness', note: '14.4; the trap effect picker is UI (the damage half is harnessed, 15.7, not wired)' },
+  { area: 'End of battle: XP split, kill reward, treasure roll', grade: 'harness', note: '4.6, 4.7, 12.3; the gold, gems and items stay in the found buffer for Search (20.5)' },
+  { area: 'Rest command: no-rest square, hirelings\' pay, ambush, rest, AC, advance_time(0x55), return to the present era', grade: 'harness', note: '5.5, 13.7, 20.4 (rules10 restCommand run whole); the Y / N question is answered Y' },
+  { area: 'Search, the chest screen (open / disarm / detect / leave, the member picker), traps, the hand-over', grade: 'harness', note: '20.5 (rules10, chest mode replays keys from a snapshot); where the screen puts its text and picture is open (mm-ui-layout-capture)' },
+  { area: 'Doors: unlock, bash', grade: 'harness', note: '14.4; the door trap\'s effect picker is UI (the damage half is harnessed, 15.7, not wired; the chest trap\'s picker is harnessed, 20.5)' },
   { area: 'Equipment: equip command, compatibility, AC', grade: 'harness', note: '12.1, 13.6' },
   { area: 'Town services (opcode 0x0E): inn, Hall of Training, temple, mage guild, blacksmith', grade: 'harness', note: 'game-rules 17: each routine run whole with key scripts (rules8.ts); the service mode replays keys; the inn hands over to the roster save / screen, which are the front end (stub: the party stays)' },
   { area: 'Blacksmith stock, prices, buy, sell, examine', grade: 'harness', note: '14.5, 15.3, 17.5: the four town lists from the executable, list 2 by the calendar day; the debug shopBuy / shopSell commands remain' },
@@ -1073,13 +1218,14 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Front end: title menu, text pages, roster viewer (rename / delete), creation screen, roster screen (party, town), inn hand-over', grade: 'harness', note: 'game-rules 19 (rules9.ts): each screen run whole with key scripts, the picture checked at every key wait; the menu strip itself is Intuition (the remake draws it); a new game in the shell starts here (?front=0 skips it)' },
   { area: 'Copy-protection screen of the start-up', grade: 'stub', note: 'game-rules 19.6: described, not run (the remake goes from the menu straight to the roster screen)' },
   { area: 'Title tune and clip animation', grade: 'harness', note: '19.5: the routine (notes, clip scripts) is harnessed; the view plays the clips on a private copy of the memory; the tune is not played (open)' },
-  { area: 'Movement on the real maps (map.dat, attrib.dat neighbours)', grade: 'code', note: 'the walker\'s stepParty (Vairn-derived collision rule); passability skills and overland terrain classes are open (mm2-overland-passability-0x9424)' },
-  { area: 'Wandering encounters', grade: 'stub', note: 'the step handler\'s encounter roll is not harnessed; a percentage per step is an engine option (default off)' },
+  { area: 'Movement: step forward / back, turn, passability with mountaineering / pathfinding / walk on water, screen borders, view cells, step counters, the step tick', grade: 'harness', note: '20.1-20.3 (rules10 run whole: mlpass, mlcells, mlpages, mainloop); the map loader\'s area bytes and neighbour pages are code (20.6)' },
+  { area: 'Wandering encounters, water monsters, the overland water hazard', grade: 'harness', note: '20.2: the loop head\'s roll rand(1, attrib +0x09) == 1, void after a step or a won fight; the hazard\'s message wait is collapsed (event `swept`)' },
   { area: 'Retreat after a successful Run', grade: 'hyp', note: 'CODE+0x11646 is not harnessed; the party is put back where it came from' },
   { area: 'event.dat interpreter: cell trigger, all 51 opcodes, deferred 60..70 records, fixed / random / cell fights', grade: 'harness', note: 'game-rules 16 (rules7.ts, every retail triplet and synthetic scripts); keys and the typed answer wait in the event mode' },
   { area: 'Event host calls: map transition, signs, sound', grade: 'stub', note: 'the transition loads the screen (code: the loader CODE+0x1B2A is not harnessed); sign pictures and sound are events only' },
   { area: 'Food outside rest', grade: 'harness', note: 'none exists (closed census, 14.7)' },
-  { area: 'Party command menu, main command loop', grade: 'open', note: 'UI; the engine\'s commands stand in for it (key map recorded in 14.7)' },
+  { area: 'Main command loop (key dispatch, loop head and tail)', grade: 'harness', note: '20.1 (rules10 mainLoop, unit mainloop); C / D / E / M / Q / bash / unlock are host calls, the engine\'s own commands for bash / unlock' },
+  { area: 'Party command menu (battle)', grade: 'open', note: 'CODE+0x119C2 not harnessed; the engine\'s orders stand in for it (key map recorded in 14.7)' },
   { area: 'Traps on squares, chest disarm', grade: 'stub', note: 'the rules are harnessed (15.6, 15.7); the event services that apply them (126-129) are reported, not modelled' },
   { area: 'Spells moving the party between screens, other entity kinds, quests', grade: 'open', note: 'handlers run; their screen loading is the engine\'s' },
 ];

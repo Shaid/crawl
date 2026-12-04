@@ -22,8 +22,7 @@ export async function attachMm2Play(host: PlayHost, level: number) {
   const files = fileSetFromMap(new Map(names.flatMap((n, i) => (bytes[i] ? [[n, bytes[i]!] as [string, Uint8Array]] : []))));
   const det = Mm2Engine.detect(files); if (!det) throw new Error('Might and Magic II files not recognised');
   const world = Mm2Engine.load(files, det.variant) as Mm2World;
-  const wander = Number(q.get('wander') ?? 5);
-  const st: Mm2State = Mm2Engine.newGame(world, q.has('seed') ? Number(q.get('seed')) : Date.now() >>> 0, { screen: level, wanderPct: wander }) as Mm2State;
+  const st: Mm2State = Mm2Engine.newGame(world, q.has('seed') ? Number(q.get('seed')) : Date.now() >>> 0, { screen: level }) as Mm2State;
   const keys = new Mm2Keys();
   const log: string[] = [];
   const hud = document.createElement('pre');

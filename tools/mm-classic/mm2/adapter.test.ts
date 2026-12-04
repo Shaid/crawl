@@ -85,4 +85,17 @@ describe.skipIf(!have)('MM2 adapter: keys and the action list send the same comm
     for (const k of ['KeyW', 'KeyM']) expect(actionForKey(acts, k)).toBeNull();
     for (const k of ['ArrowUp', 'Numpad4', 'KeyB', 'KeyR', 'KeyU', 'KeyP', 'Digit1', 'KeyS']) expect(actionForKey(acts, k)).not.toBeNull();
   });
+
+  it('S searches (the game\'s own command, game-rules 20.5); the chest screen takes 1-4 and its picker a digit or Esc', () => {
+    const st = Mm2Engine.newGame(world(), 24, {}) as Mm2State, ad = new Mm2Classic();
+    expect(ad.keyAction(Mm2Engine.view(st), 'KeyS')?.cmd).toEqual({ kind: 'search' });
+    st.mem.w32(0x167ffe - 16144, 100);   // gold in the found buffer: the chest screen opens
+    Mm2Engine.step(st, [ad.apply(Mm2Engine.view(st), 'search')!]);
+    expect(st.mode).toBe('chest');
+    const v = Mm2Engine.view(st);
+    expect(ad.actions(v).map(x => x.id)).toEqual(['chest.open', 'chest.disarm', 'chest.detect', 'chest.leave']);
+    expect(ad.view(v).mode).toBe('chest');
+    Mm2Engine.step(st, [ad.apply(v, 'chest.leave')!]);
+    expect(st.mode).toBe('explore');
+  });
 });

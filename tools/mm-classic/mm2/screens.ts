@@ -77,6 +77,20 @@ export function composeScreen(i: ComposeIn): TextScreen {
     // the event script's text (opcodes 1-6 print into the game's text window: which window and where is open, mm-ui-layout-capture)
     const lines = v.event.text.flatMap(t => wrap(t, 24));
     if (lines.length) popupText(lines);
+  } else if (v.mode === 'chest' && v.chest) {
+    // the chest screen CODE+0x1B19C (game-rules 20.5): its text and the four options are the game's own strings (pointers A4-27220 / A4-26878 into the code
+    // hunk, read from the user's executable); where the game puts them and the chest picture (picture number by area type) are open (mm-ui-layout-capture)
+    const c = v.chest, lines: string[] = [];
+    const str = (p: number) => { const off = p - 0x100000; return off >= 0 && off < exe.code.length ? Array.from(exe.cstr(off), b => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : ' ')).join('') : ''; };
+    if (c.screen === 'chest-pick') lines.push('which member? (1-6, Esc)');
+    else if (c.screen === 'chest-open') lines.push(...wrap(`taken: ${v.found.gold} gold, ${v.found.gems} gems left`, 24), '', 'any key');
+    else {
+      if (c.textPtr) lines.push(...wrap(str(c.textPtr), 24));
+      if (c.magic !== undefined) lines.push(c.trapped ? 'trapped' : 'no trap', c.magic ? 'magic inside' : 'nothing magic');
+      const opts = (c.optionPtrs ?? []).map(p => str(p).trim()).filter(Boolean);
+      lines.push('', ...(opts.length ? opts.map(o => o.slice(0, 24)) : ['1 open', '2 disarm', '3 detect', '4 leave']));
+    }
+    popupText(lines);
   } else if (v.mode === 'service' && v.service) {
     const s = v.service, lines: string[] = [];
     if (s.message) lines.push(...wrap(s.message.text, 24));

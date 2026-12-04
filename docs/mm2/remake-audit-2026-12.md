@@ -42,11 +42,11 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
 | Party command menu | per-member keys (attack, cast, quick action, order exchange, view, use, ...) | stub: engine commands stand in; the walker hook queues per-member orders | key map code-read (14.7); every branch ends in a harnessed rule | M |
 | Combat screen | the monster's animated picture in the view window, battle text, the command menu per member | partial: the battle rules are harnessed and run (round driver proven equal); no monster picture, text in the HUD | `.anm` decode verified; which sequence block is idle / attack is open (TODO ledger) | M |
 | Event scripts: signs, quests, teleports, fixed fights, traps | the `event.dat` interpreter on every event cell | **done this round** (game-rules 16): all 51 opcodes, the deferred 60..70 records, the cell fight, key waits and typed answers; host calls (sign pictures, sound, services) are events | `evcell` 2,987 + `evretail` 2,730 vectors (every retail triplet), null controls | done |
-| Overland and dungeons | 60 screens; neighbours by attrib; passability by terrain and skills | partial: movement on the real maps (code: Vairn-derived collision), screen borders; skills (mountaineering, pathfinding, walk on water) missing | `mm2-overland-passability-0x9424`, `mm2-env-from-attrib` | M |
-| Wandering encounters | a roll in the step handler | stub (engine option, 5% on the pages) | the main loop CODE+0xF1C is located, not harnessed (`mm2-remake-wander`) | S-M |
-| Time, calendar, eras | per-step clock, ageing, the era (time travel) and calendar gates | partial: `advance_time` harnessed and called per step; rest does not advance time; the era byte gates event scripts (16) | 13.7, 16 | S |
-| Rest, food | rest heals, eats, may be interrupted | done (5.5), except the time a rest takes | 5.5, 14.7 census | S |
-| Treasure, chests, traps | the found-item screen, chest disarm, trap effects | partial: treasure roll, disarm and trap damage harnessed; the hand-over UI, the trap picker and services 126-129 are not | 12.3, 15.6, 15.7 | M |
+| Overland and dungeons | 60 screens; neighbours by attrib; passability by terrain and skills | **done round 6** (game-rules 20.3): the game's step / turn / passability (mountaineering, pathfinding, walk on water) / border / view-cell routines run in the engine; the map loader's area bytes are code (20.6) | `mm2-maploader`, `mm2-env-from-attrib` (walker tileset) | done |
+| Wandering encounters | a roll in the main loop | **done round 6** (20.2): `rand(1, attrib +0x09) == 1`, void after a step or a won fight; water monsters; the water hazard (its key wait collapsed) | `mm2-remake-hazard-wait` | done |
+| Time, calendar, eras | per-step clock, ageing, the era (time travel) and calendar gates | partial: `advance_time` harnessed, called per step key (blocked or not) and by rest (0x55); a rest returns the party to the present era 9 times in 60 (20.4); the era byte gates event scripts (16) | 13.7, 16, 20 | S |
+| Rest, food | rest heals, eats, takes time, may be ambushed | **done round 6** (5.5, 20.4): the rest command whole (no-rest square, hirelings' pay, ambush, 0x55 ticks, the era return) | 5.5, 14.7 census, 20.4 | done |
+| Treasure, chests, traps | the found-item screen, chest disarm, trap effects | partly done round 6 (20.5): search, the chest screen (open / disarm / detect / leave, the picker, the chest trap's kind and damage) and the hand-over run in a 'chest' mode; a fight's treasure waits for Search. Open: door traps' effect, services 126-131 | `mm2-remake-services-2`, `mm2-remake-trap-pick` | S |
 | Sound, music | sound ids 0..9 from scripts (CODE+0x6FB8), combat sounds; music not surveyed | missing (the shell has an audio service) | not surveyed: sample banks and the player are not located | M |
 | Saving | the inn saves the roster and the game | done in the shell (JSON slots, mid-battle and mid-event saves restore exactly) | `engine.test.ts`, `events.test.ts` | done |
 | Endgame | the final quests, the control room (service 253), time travel, the win | missing beyond what the interpreter runs; selector 254 on screen 23 is undefined in the game | 16 | L |
@@ -72,8 +72,11 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
    (`rules11.py`, 11,860 vectors; game-rules 19), ported (`rules9.ts`) and wired as the engine's 'front' mode (keys replay from the screen's snapshot,
    saves mid-screen). A new game in the shell starts at the title (`?front=0` skips it); the inn's sign-in now runs the roster screen and sets out from the
    chosen town. The copy-protection step is described (19.6) and skipped (`mm2-remake-protection`); the tune is not played.
-6. **Main loop and world** (`mm2-remake-mainloop`): the step handler's wandering roll and per-step work (CODE+0xF1C), rest time, overland passability and
-   skills (0x9424), the found-item screen (`A4-31052`).
+6. **Main loop and world** (`mm2-remake-mainloop`; **done 2026-12-04**): the main loop CODE+0xF1C run whole with key scripts (`rules12.py`, 14,300 vectors:
+   `mainloop`, `mlpass`, `mlcells`, `mlpages`, `mlrest`, `mlchest`; game-rules 20), ported (`rules10.ts`) and wired: movement and passability with the
+   skills, the wandering roll (void after a step), the water hazard, rest with its time and the era return, search and the chest screen ('chest' mode).
+   Corrections: the rest's roll is the era return, not an encounter; a fight's treasure is handed over by Search (CODE+0x1AC94 is not UI). Screenshots
+   `build/mm2-mainloop/`. Not done: the battle command menu CODE+0x119C2 (`mm2-remake-command-menu`), the map loader whole (`mm2-maploader`).
 7. **Town services II and specials** (`mm2-remake-services-2`): tavern, the special halls, vendors, rest choices, traps and found items (126-131), the control room, chests' hand-over and the trap picker.
 8. **Sound** (`mm2-remake-sound`): locate the sample bank and the player CODE+0x6FB8; play through the shell's audio service.
 9. **Endgame** (`mm2-remake-endgame`): the control room service, the eras and the win; then a full play audit as Black Crypt's.

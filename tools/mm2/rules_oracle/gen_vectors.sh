@@ -55,3 +55,10 @@ for spec in feroster:3000:150 feinn:1000:60 fecreate:3000:150 feview:3000:150 fe
   $PY rules11.py $unit generated/$unit.json --n $n
   $PY rules11.py subset generated/$unit.json vectors/$unit.json.gz --n $sub --synthetic
 done
+# pass 11 (the main loop and the world round: passability, view cells, page cache, rest, search / chest screen, the main loop whole from its key read with
+# key scripts): rules12.py  unit:count:subset-size
+for spec in mlpass:3000:200 mlcells:2000:100 mlpages:300:8 mlrest:3000:200 mlchest:3000:250 mainloop:3000:250; do
+  IFS=: read unit n sub <<<"$spec"
+  $PY rules12.py $unit generated/$unit.json --n $n
+  $PY rules12.py subset generated/$unit.json vectors/$unit.json.gz --n $sub --synthetic
+done
