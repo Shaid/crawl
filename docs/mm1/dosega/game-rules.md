@@ -42,6 +42,7 @@ cited by offset; ScummVM's (GPL) MM1 engine was **not** used as a source.
 | Terminal screens' own code: `getinfo` 0x46CB, `statue` 0x276C, `loadnext` chain 0x509D | `x86.ts` replay, section 6.3 | harness (600 / 600 / 800 vectors; input null controls) |
 | Maze layer bits 0x02 anti-magic / 0x08 no-rest / 0x20 dark | existing ports + `maze-bits.test.ts`, section 6.4 | harness (null controls) |
 | Thief skill census, `gatgold` 0x7636 | census + `x86.ts` replay, section 6.5 | harness (400) / code |
+| Combat loop (`mm1-combat-loop`): battle set-up `combat` 0x9736 (`movemond` 0xC310, `setplusp` 0xBC03, `setinit`) and the round driver from `topround` 0x9799 (party actor pick, `poption` 0xBE00, command dispatch `getcharg` 0x9809, attack / fight / shoot / block / run / delay / exchange / cast, monster pick, `ability`, `chkmisl` 0xAE83, melee target pick 0x9BB1, `frommiss` 0x9C9E, `rolldmg` report 0xC061, `doneatm` 0x9E94, end of round) | `tools/mm1/round.ts` (`combatInit`, `CombatLoop`), section 7 | harness (set-up 400 vectors, loop 1000 whole battles; 3 + 7 null controls) |
 | Still open: thievery/skills beyond lock/bash/search, class-specific rules beyond the inventory in section 5, internals of the terminal screens (`statue` 0x276C, `loadnext` chain, `encounter` 0x2F87 wrapper, `getinfo` 0x46CB, `gatgold` 0x7636), handlers' unreached 14 % | **open** | `mm1-rules-world`, `mm1-ovr-code` |
 
 ### Build guide (what a remake takes from this)
@@ -236,3 +237,63 @@ What the gates really are, from the handlers' own code: story and quest state li
 Result (250 runs per handler, 300 on refined overlays, deterministic seeds): **16,915 / 17,872 instructions of reachable handler code executed (94.6 %), 29 of 628 handlers still with unreached code** (largest remaining, instructions unreached: AREAE1 `f53d` 193 of 229, AREAE2 `f5F4` 132 of 155, AREAC4 `f586` 106 of 199, CAVE8 `f4E3` 103 of 118, AREAE4 `f607` 68 of 127, WHITEW `f767` 55 of 217, AREAB2 `f4E0` 44 of 98, AREAD4 `f698` 43 of 152; the miss paths are counted separately: 1,207 of 2,082). The 100 %-unreached list of section 5.2 is gone (ALAMAR and ASTRAL are fully covered, BLACKRN 208 of 227, BLACKRS 208 of 244, WHITEW 162 of 217). Those remaining gaps need a conjunction of several gate values (class + item + flag combinations) that the random mutation has not hit; they are **not** claimed to be typed-word gates. DEMON's typed-word gate (section 5.1) stays deliberately unexplored: the committed event table now stores **no key script of any outcome** (the per-outcome `onKeys` first-key lists are dropped as well, `compact_to_gz`), so nothing about a typed word can be recovered from it; the vectors of this pass contain no overlay-gate runs.
 
 Smallest next step for the remaining 29: per-handler constraint solving (take the unreached branch's compare, find which byte it reads - the exploration already records character offsets read - and set exactly that byte); the handler code stays runnable with `x86.ts` for anyone who needs a specific outcome. Grade: harness exploration (not a replayed vector set) for the table; the replay of the recorded runs is section 5.1.
+
+## 7. The combat loop (`mm1-combat-loop`, 2026-12-04)
+
+Grades as in section 3. Unit generators `rules_oracle/units_loop.py` (`combatinit`, `combatloop`), port `tools/mm1/round.ts`, test
+`__tests__/round.test.ts`. The loop is run **whole**: every piece verified earlier (`attackp`, `rolldmg`, `apdmmon`, `monhit`, `apdmch`, `monbon`,
+`setinit`, `monpick`, `roundend`, `flee`, `comcast`, `ability`) executes for real inside it, and the port **calls** the earlier ports instead of
+copying them; the new code is the glue between them. Stubbed: screen / sound / timing leaves (logged), `wait_` (a key script). The run stops at
+0x9FC1 battle won (the `victory` unit, section 3, continues from there), 0xA242 `runcomb` (the party ran), 0x6555 `alldead`, or 0x4582 when the key
+script is exhausted at a `wait_`: that is the remake's player-input boundary (replaying the same memory with a longer script continues the
+battle exactly, because all state, the RNG included, is in memory). The attack-verb list DS:0x30FB..0x3188 walked by the target code is replaced by
+synthetic letters in the vectors (NUL positions kept), so no retail text is committed. 1000 battles: 526 stop for input, 273 party wiped, 157 won,
+44 ran; every command key is exercised (A F S B R D E C, targets, digits, ESC, junk keys). Null controls (each must change some vector): set-up
+`hpNoRoll`, `sideAlways`, `lineNoMinus`; loop `speedGt` (>= vs > on the party threshold), `targetNoSkip`, `noWake`, `shootAnyRank`,
+`monsterLineCap`, `actedNotMarked`, `missileNoMinus8`.
+
+### 7.1 Set-up `combat` CODE+0x9736..0x9799
+
+Clears DS:0x3840..0x38A6 (word stores), DS:3897 = monster count, the party table is saved to DS:3848 (`oldor`), ranks DS:3C08..3C0D = 0, round
+counter DS:3BDB = 1, the monster order table DS:3C58 = slots 0..14 in order, then `resetsc`:
+- `movemond` 0xC310: per monster, HP = d8 + record +0x11, **stored back into the record's +0x11** and into DS:3888+i; AC DS:386A+i = record +0x12.
+- `setplusp` 0xBC03 (melee ranks): members 1 and 2 always; member 3 / 4 unless the cell's wall byte DS:3C3C shares a bit with the side mask
+  DS:3C3E / 3C3F **and** d100 >= 26; member 5 / 6 only behind a melee member 3 / 4 and on d100 < 6. Outdoors (`getod(0)` bit 7): members 1-5 and the
+  6th on d100 < 11. DS:3C19 bit 7: everyone. Then the **monster melee line** DS:3C11 = ranks + d(ranks + 1) - 1.
+- `setinit` (section 0 table).
+
+### 7.2 Party turn: `topround` 0x9799, `poption` 0xBE00, `getcharg` 0x9809
+
+- No monsters left -> battle won. Else the first member in party order whose current speed (+0x1E) is non-zero and **>=** the party threshold
+  DS:3BF2, who has not acted (DS:3855+i) and has no condition bit 0xE1, gets the option line; nobody -> the monsters' turn (0x9A76).
+- `poption`: A and F (DS:38B7 / 38B4) only for a member on a melee rank; S (DS:38B5) needs a missile weapon (+0x6A non-zero) and the member
+  **off** the melee ranks, or an Archer (class 3); C (DS:38B6) needs spell points (+0x2B or +0x2C).
+- Keys: A attack the first monster (`atset`: weapon +0x68/+0x69); F fight: with one monster as A, else a letter up to min(DS:3C11, count)
+  (`figatt` 0xA299); S shoot: any monster (`shootatt` 0xA31A, missile +0x6A/+0x6B, DS:389A = 1); then `attackp` 0xA399, `rolldmg` (swings + the
+  text report 0xC061..0xC15D), `apdmmon` when the total is non-zero, the member counts as acted. B block = acted. R run (`flee`, section 3). D
+  delay: a digit sets the delay DS:3C81 (no turn used). E exchange: a member digit swaps the two in the party table and the acted flags; the
+  current member counts as acted. C cast: `comcast`, or without spell points the message and the option line again. U `useitem` (wired in the
+  remake, not in the loop vectors). Digits 1-6 (view), P, Q and the key value 1 open screens with their own loops (not modelled: the port throws
+  `Unmodelled`). Any other key is ignored. ESC in a prompt goes back to `topround` without using the turn.
+
+### 7.3 Monster turn: 0x9A76 .. `doneatm`
+
+- Monster pick and nerve check (`monpick`, section 3). The picked monster tries its `ability` (section 3); if that took the turn -> `doneatm`.
+- A monster at or beyond the melee line (index >= DS:3C11) shoots only with a missile ability (+0x1C bit 7) and shots left (+0x1E low nibble, one is
+  used): a random member, or the first one standing; otherwise it does nothing this turn (`chkmisl` 0xAE83).
+- Melee target (0x9BB1): the next member on a melee rank after DS:3847 (rotating); a member with +0x3F & 0xC0 is skipped (DS:30E3 counts); when
+  every one is down, all six ranks open (DS:3C08..3C0D = 1, DS:3C11 = 2 x party size). With no rank flag at all the scan never ends (the game hangs;
+  the port throws). Verb: from column 13 on d11, else d15, strings skipped in the verb list.
+- `frommiss` 0x9C9E: `monhit` setup, `rolldmg`, party effect DS:3CA5 halves the damage, DS:3CA4 takes 8 off a missile hit (floor 0); a hit wakes
+  the target (clears +0x3F bit 0) unless it is dead; `monbon`, `apdmch`.
+- `doneatm` 0x9E94: every member +0x3F & 0xC0 -> `alldead`. Else members dead or at 0 HP count as acted, next monster.
+- End of round 0x9F1A (`roundend`, section 3): the thresholds count down to 1; then a new round.
+
+> **Correction (2026-12-04):** `clragone` CODE+0xBFE9, called by the new-round code (0x9F52), is **game state**: it clears the acted flags
+> DS:3855..385A (party) and DS:385B..3869 (monsters). The `roundend` / `regenmon` / `monadv` units stubbed it as a screen call; their vectors stay
+> valid (they never read the flags afterwards), but a round loop without it never lets anyone act twice. The loop oracle stubs it with its writes,
+> and `round.ts` applies them when a sub-port logs it. `clropt` 0xBFD1 likewise resets the option letters DS:38B4..38B7 to 0x20 (same treatment).
+
+> **Correction (2026-12-04):** section 6.2 said `poption` offers S "when class is 3 (Archer) **or** the character's +0x6A is non-zero". The code
+> (0xBEA5..0xBEDF) offers S only when +0x6A is non-zero **and** the member is off the melee ranks or is an Archer; an Archer without a missile weapon
+> gets no S, and A / F are offered only on a melee rank.

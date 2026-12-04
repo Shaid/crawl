@@ -1,0 +1,58 @@
+/**
+ * Might & Magic I's registration for the generic shell (tools/remake): data directory, a static key map, HUD and event text. Turn based: the shell
+ * calls `step` only when a key produced a command. Arrows walk; every letter / digit / Esc / Enter is sent as the game's own key, which the engine
+ * reads in the greeting and the battle (A attack, F fight, S shoot, B block, R run, C cast, U use, D delay, E exchange; target letters; digits) and,
+ * while exploring, as R = rest. F1 starts a wandering encounter (debug). No in-shell picture yet: the text HUD (`mm1-remake-view`).
+ * Registering is ONE line in tools/remake/engines.ts.
+ */
+import { Mm1Engine, type Mm1Cmd, type Mm1View, type Mm1Event } from './engine';
+import type { EngineEntry } from '../../remake/registry';
+
+const k = (cmd: Mm1Cmd, repeat = false) => ({ cmd, repeat });
+const key = (c: number) => k({ kind: 'key', key: c });
+export const MM1_KEYMAP: Record<string, { cmd: Mm1Cmd; repeat: boolean }> = {
+  ArrowUp: k({ kind: 'move', dir: 'forward' }, true), ArrowDown: k({ kind: 'move', dir: 'back' }, true),
+  ArrowLeft: k({ kind: 'turn', dir: 'left' }, true), ArrowRight: k({ kind: 'turn', dir: 'right' }, true),
+  ...Object.fromEntries([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(ch => [`Key${ch}`, key(ch.charCodeAt(0))])),
+  ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => [`Digit${d}`, key(0x30 + d)])),
+  Escape: key(0x1b), Enter: key(0x0d), Space: key(0x20),
+  F1: k({ kind: 'encounter' }),
+};
+
+const COND = (c: number) => (c === 0 ? 'ok' : c >= 0x80 ? 'dead' : c & 0x40 ? 'down' : `0x${c.toString(16)}`);
+const FACE = 'NESW';
+
+export function describeEvent(e: Mm1Event): string | null {
+  switch (e.what) {
+    case 'screen': return `enter screen ${e.screen} (${e.slug})`;
+    case 'blocked': return 'blocked';
+    case 'special': return `special cell ${e.cell}: ${typeof e.handler === 'number' ? 'handler 0x' + e.handler.toString(16) : e.handler} (not run yet)`;
+    case 'encounter': return `encounter: ${e.monsters} monsters`;
+    case 'prompt': return e.mode === 'battle' ? `battle: waiting (${e.site})` : 'greeting: A attack, R retreat, B bribe, S surrender';
+    case 'battle': return `battle ${e.result}`;
+    case 'refused': return `refused: ${e.why}`;
+    case 'over': return `game over: ${e.why}`;
+    default: return null;
+  }
+}
+
+export function hudLines(v: Mm1View): string[] {
+  const out = [`${v.pose.slug} (${v.pose.screen}) x${v.pose.x} y${v.pose.y} ${FACE[v.pose.facing]}  mode ${v.mode}${v.site ? ' / ' + v.site : ''}`];
+  v.party.forEach((p, i) => out.push(`${i + 1} ${p.name.padEnd(15)} L${p.level} HP ${p.hp}/${p.maxHp} SP ${p.sp} SPD ${p.speed} ${COND(p.cond)}`));
+  if (v.monsters.length) out.push('monsters: ' + v.monsters.map((m, i) => `${String.fromCharCode(65 + i)} L${m.level} HP ${m.hp}${m.cond ? ' c' + m.cond.toString(16) : ''}`).join('  '));
+  if (v.over) out.push(`over: ${v.over}`);
+  return out;
+}
+
+export const mm1Entry: EngineEntry = {
+  id: 'mm1',
+  title: 'Might and Magic I (DOS)',
+  dataDirs: ['mm1/dosega'],
+  engine: Mm1Engine,
+  hints: {
+    keymap: MM1_KEYMAP,
+    help: 'Arrows walk and turn; R rests. At an encounter: A attack, R retreat, B bribe, S surrender. In battle the game\'s keys per member: A attack, F fight (then a letter), S shoot, B block, R run, C cast (level, number), U use, D delay, E exchange; Esc backs out. F1 meets monsters (debug).',
+    describeEvent: (e: Mm1Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
+    hud: (v: Mm1View) => hudLines(v),
+  },
+};

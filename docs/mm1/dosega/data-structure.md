@@ -554,6 +554,44 @@ lower-value exercise now that behavior is independently known).
   that behavior instruction-by-instruction.
 
 
+## Party and roster memory in play (`mm1-party-memory`, 2026-12-04)
+
+Where the remake engine (`tools/mm1/remake/image.ts`) keeps the party, roster and screen. Addresses are DS offsets (DS = image 0x107B0,
+`game-rules.md` "Addressing"). Grades: **harness** = read / written by a harness-verified routine; **code** = read from the disassembly, not run;
+**hyp** = a guess.
+
+| What | Where | How the game fills it | Grade |
+|------|-------|-----------------------|-------|
+| Roster buffer | DS:0x3CFA, 0x900 bytes (18 x 127-byte records, then the 18 town bytes at DS:0x45E8 `endroster`) | `readrost_` CODE+0x188 reads all of `ROSTER.DTA`; `writrost_` 0x1BA (`saveros` 0x64AC) writes it back | code |
+| Party slots | DS:0x2395 `inparty`, 6 bytes: roster index per member, 0xFF = empty (cleared by CODE+0x51F1) | the inn's party menu | code |
+| **Party records in play** | **DS:0x45FC + 0x80 * i** (i = 0..5; 127 bytes copied, one spare byte each) | the inn exit CODE+0x637D..0x63F3: the party table gets 0x45FC, 0x467C, ...; each non-empty `inparty` slot's roster record is copied in order and DS:0x3BC0 counts the members | code |
+| Party table | DS:0x3CA8, 6 words -> the copies above; DS:0x3BC0 = party size | as above; the battle's exchange command swaps entries | harness (every combat unit) |
+| Current member | DS:0x3BD6 `CHARP` (word), DS:0x3BF4 its index | set per action | harness |
+| Maze buffer | DS:0x3CFA page 0 (walls), DS:0x3DFA page 1 (layer), 512 bytes | `loadmaze` 0xD35 -> `readmaze_` 0x142 reads the screen's MAZEDATA record **over roster slots 0..4**: this is why the party lives in its own copies during play | code (cell loader: harness) |
+| Back to the inn | - | `retfmaze` CODE+0x5123: each copy's +0x7E (its roster index, see the ROSTER.DTA correction above) selects the roster record its first 0x7E bytes are copied back to; `inparty` is rebuilt from the same bytes; `endroster[slot]` = the town; `saveros` writes the file | code |
+| Battle order backup | DS:0x3848 `oldor`, 12 bytes | `combat` 0x9736 copies the party table there; `resorlp2` 0xA255 copies it back after the battle (exchange is battle-only) | harness (set-up) / code (restore) |
+| Combat block | DS:0x3840..0x38A6 cleared, DS:3897 = monster count, ranks DS:3C08..3C0D, round counter DS:3BDB = 1, monster order DS:3C58 | `combat` 0x9736 | harness |
+
+**What a screen change resets** (`loadnext` 0x509D -> `loadmaze`): the maze buffer, the overlay (code CS:0xF48F, data DS:0xC940 + bss), the overlay's
+own start-up writes (DS:0x132 = 0xC940 for `getod`, DS:0x134 = 0xF4A1 the dispatcher), DS:0x138 (record offset), DS:0x4F14 (colour set) and
+DS:0x136 (area) from `screenKey`, and a 0x20-word clear of DS:0x3CB8..0x3CD8. Everything else - the party copies, the position DS:3C38/3C39,
+the facing masks DS:3C3D..3C44, the light counter, the party effects DS:3C95..3CA6 - persists. (code; the chain itself is replayed in
+`game-rules.md` 6.3.)
+
+**Facing masks** DS:3C3D..3C44 (front, left, right, back, then four more bytes) as the town-start helpers write them: N CODE+0x64B1
+`C0 03 30 0C 10 FF 01 F0`, E 0x64DA `30 C0 0C 03 01 10 F0 FF`, S 0x6503 `0C 30 03 C0 F0 01 FF 10`, W 0x652C `03 0C C0 30 FF F0 10 01`. (code)
+
+**Town starts** (the inn exit CODE+0x63F5..0x649A, by the town byte DS:3BBC): `loadnext` keys (AL, BL) with area class 1, square, facing:
+Sorpigal (4, 6) x 8 y 3 N; Portsmith (3, 0x0C) x 3 y 12 W; Algary (3, 2) x 14 y 13 W; Dusk (2, 8) x 11 y 8 E; Erliquin (0x1A, 0x0B) x 4 y 4 N. (code)
+
+> **Correction (2026-12-04):** the start-positions note below (from ScummVM `Maps::loadTown`) gives Algary (14,8); the game's own code puts the party at
+> **(14,13)** facing W (`mov bp,0xD` -> DS:3C39). The other four towns agree. `MM1_TOWN_START` in `tools/walker/games-mm.ts` still has (14,8).
+
+**Not modelled by the engine's display stubs** (the battle oracle stubs them as screen calls): `pmonst` 0xB958 calls `setmony2` (DS:3CB4 / 38B2,
+the current-monster pointer) and writes DS:3BB8 / 3BBA; `pmonname` writes DS:38BA / 38C9..; `pcharco` DS:38BC; `clearkey` DS:0x61. Every reader of
+DS:3CB4 / 38B2 seen in the loop sets them first (hyp; `mm1-loop-display-scratch`). `clropt` 0xBFD1 and `clragone` 0xBFE9 are **state**, not screen
+calls (option letters DS:38B4..38B7; acted flags DS:3855..3869), see `game-rules.md` 7.
+
 ## Start positions (2026-11-13 audit)
 
 `maps.json` `entry` and the walker's old "entry cell (4,2)" for Sorpigal come

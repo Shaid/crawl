@@ -1,5 +1,7 @@
 # Might and Magic I on the Might and Magic II engine? (port study, 2026-12-04)
 
+> **2026-12-04:** the first round of section 4.4 is done (`mm1-combat-loop`, `mm1-party-memory`, `tools/mm1/remake/`); see `docs/mm1/remake-plan.md`.
+
 The question: could the MM1 remake be built on the MM2 remake engine (`tools/mm2/remake/`), or share code with it, and what would that take?
 This is an investigation only. Nothing under `tools/mm2/`, `tools/remake/` or `docs/mm2/` was changed (another agent is working there).
 MM1 in crawl is the **DOS/EGA** release (`MM.EXE`, 8086, little endian, rules in `docs/mm1/dosega/game-rules.md`, ports in `tools/mm1/`).

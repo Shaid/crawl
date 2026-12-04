@@ -67,8 +67,10 @@ def main(U):
         data = json.load(open(a[1])); n = int(a[a.index('--n') + 1]) if '--n' in a else 40
         r = random.Random(7)
         keep, seen = [], set()
-        if '--exact' in a:
-            sub = r.sample(data, min(n, len(data)))
+        if '--exact' in a:      # a random sample; vectors a generator marked `keep` (rare paths a null control needs) go in first
+            kept = [d for d in data if d.get('keep')]
+            rest = [d for d in data if not d.get('keep')]
+            sub = kept + r.sample(rest, max(0, min(n - len(kept), len(rest))))
             raw = json.dumps(sub, separators=(',', ':')).encode()
             if a[2].endswith('.gz'): gzip.GzipFile(a[2], 'wb', mtime=0).write(raw)
             else: open(a[2], 'wb').write(raw)
