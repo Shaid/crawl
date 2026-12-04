@@ -14,7 +14,9 @@
  * Nothing here is committed retail data: every byte comes from the user's files at run time.
  */
 import type { Mem } from '../rules-mem.ts';
-import { parseOvr, OVR_CODE, OVR_DATA, DISPATCH, screenKey, type Ovr } from '../ovr.ts';
+import { parseOvr, OVR_CODE, OVR_DATA, DISPATCH, screenKey, imageFetch, type Ovr } from '../ovr.ts';
+import { X86 } from '../x86.ts';
+import { BACK_SEG, SHP_SEGS } from './video.ts';
 
 export const IMG_HDR = 0x200, DS_IMG = 0x107b0;
 export const ROSTER = 0x3cfa, ROSTER_SIZE = 0x900, INPARTY = 0x2395, PARTYTAB = 0x3ca8, NPARTY = 0x3bc0, PARTY_COPY = 0x45fc, PARTY_STRIDE = 0x80, REC = 0x7f;
@@ -46,6 +48,30 @@ export interface Mm1Files {
   roster: Uint8Array;       // ROSTER.DTA
   slugs: string[];          // MAZEDATA order (= overlay names), parsed from MM.EXE
   ovr(name: string): Uint8Array | undefined;   // `SORPIGAL.OVR` ...
+  /** round 3: the picture containers `readpix_` reads (optional: without them the view and the monster pictures stay blank) */
+  wallpix?: Uint8Array;     // WALLPIX.DTA
+  monpix?: Uint8Array;      // MONPIX.DTA
+}
+
+/** the EGA configuration the game's start-up sets (round 3, `mm1-runtime-puts`): adapter byte 3 and `adapter6` = 6 x adapter as `scrnset_`
+ *  CODE+0x451 leaves them, then the EGA branch CODE+0x4D0 run from the image (`egainit` halves the EGA position tables, scr_seg = A000,
+ *  `setegabl` builds the line tables `baseline` DS:0x4F16 / `bufbasel` DS:0x50A6, grmovax / grmovsw; its `int 10h` mode set has no effect
+ *  here), and the four segments `getseg_` would allocate (the engine's values, video.ts). Harness: units_screen.py `ega_setup` is the same
+ *  sequence, and every `rtscreen` vector runs on its result. */
+export function egaSetup(m: Mm1Mem): void {
+  m.w8(0xb7, 3); m.w16(0xb8, 18);
+  const x = new X86({ mem: m, fetch: imageFetch(a => m.cs[a]), stubs: new Map(), int: () => {} });
+  x.run(0x4d0, 100_000);
+  m.w16(0x9c, BACK_SEG); m.w16(0x9e, SHP_SEGS[0]); m.w16(0xa0, SHP_SEGS[1]); m.w16(0xa2, SHP_SEGS[2]);
+}
+
+/** the game's own start-up state after the title (`start_` CODE+0x19C2..0x1A66, run from the image up to `getdisk2`, code): zero page DS:0x3BB8..0x3BD8
+ *  and 0x3C0E..0x3CB7 cleared, DS:0x3BBF = 0x40, the RNG state 0xAAAA... with DS:0x3BD2 = 0xFF and the retry count DS:0x3BD3 = 4 (`random` CODE+0x451B
+ *  re-runs its shift loop that many times on a retry: with the image's 0 it would shift 65,536 times), the facing masks for north, the start-up party
+ *  table and DS:0x3C81 = 5. Rounds 1-2 ran on the bare image (DS:0x3BD3 = 0); a new game sets the RNG state from its seed after this. */
+export function startUp(m: Mm1Mem): void {
+  const x = new X86({ mem: m, fetch: imageFetch(a => m.cs[a]), stubs: new Map(), stops: [0x1a66] });
+  x.run(0x19c2, 100_000);
 }
 
 export const image = (exe: Uint8Array): Uint8Array => exe.subarray(IMG_HDR);

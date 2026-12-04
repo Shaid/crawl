@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { Mm1Engine, type Mm1State, type Mm1Event, type Mm1World } from './engine';
 import { applyRuns, member, loadScreen } from './image';
 import { rtRun, RT } from './runtime';
+import { Mm1Video } from './video';
 import { tableLayout, dispatch, cellLoad, OVR_CODE, type Ovr } from '../ovr';
 import { haveRetail, retailFiles } from './node-files';
 
@@ -147,13 +148,17 @@ d('MM1 engine round 2: events, towns, inn, chest (retail data)', () => {
     const st = fresh(9);
     const g = cellFor(sorp(), 0x2544)!;
     Mm1Engine.step(st, [{ kind: 'goto', ...g }]);
-    const snap = st.event!.snap, entry = st.event!.entry, roster0 = st.event!.roster0;
+    const ev = st.event!, snap = ev.snap, entry = ev.entry, roster0 = ev.roster0, vsnap = ev.vsnap, enter = ev.enter;
     const ks = [Y, 0x41, 0x31, 0x42, 0x31];
     keys(st, ks);
     if (Mm1Engine.view(st).mode !== 'event') return;
     const m = applyRuns(world.base, snap);
-    rtRun(m, entry, { keys: ks, roster: Uint8Array.from(atob(roster0), ch => ch.charCodeAt(0)) });
+    const video = Mm1Video.restore(vsnap);
+    rtRun(m, entry, { keys: ks, roster: Uint8Array.from(atob(roster0), ch => ch.charCodeAt(0)), video, enter, pix: { wallpix: world.files.wallpix, monpix: world.files.monpix } });
     expect(Buffer.from(m.ds).equals(Buffer.from(st.mem.ds))).toBe(true);
+    // round 3: the picture the replayed run drew is the one the engine holds
+    for (let p = 0; p < 4; p++) expect(Buffer.from(video.planes[p]).equals(Buffer.from(st.video.planes[p]))).toBe(true);
+    expect(Buffer.from(video.back).equals(Buffer.from(st.video.back))).toBe(true);
   });
 
   it('save / restore round-trips mid-event and plays on identically', () => {

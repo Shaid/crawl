@@ -1,0 +1,95 @@
+/**
+ * MM1 original mode, the DOM-free part (the shell surface `view.ts` and tests): the game's own 320 x 200 EGA screen as the engine's run-time drew it
+ * (`Mm1State.video`: the game's `draw` -> `plot` -> `setgraph` for the view from WALLPIX.DTA, `pcomand` for the command list, `pnames` / `pnames2` for the
+ * party lines, `puts` for every message; tools/mm1/remake/video.ts, harness `rtscreen`), plus, while the engine's verified ports run the greeting and the battle
+ * (which do not draw), a panel in the view window with what they wait for (remake UI, **hyp**: the game's own encounter and battle screens are drawn by
+ * display routines the combat harness stubs, `mm1-remake-battle-screen`). The panel's letters use the game's own 8 x 8 EGA font (DS:0x4D0C, 65 glyphs) read
+ * from the running image; no retail text or art is in this file.
+ *
+ * Input: keys go through the adapter's action list (`Mm1Classic`); a click on a row of the command list (cells 30-39 x rows 2-15) resolves to that row's action.
+ */
+import type { Mm1State, Mm1View } from '../../mm1/remake/engine';
+import { Mm1Engine } from '../../mm1/remake/engine';
+import { EGA_RGB, W, H } from '../../mm1/remake/video';
+import { Mm1Classic, commandRows } from './adapter';
+import type { MmAction } from '../model';
+
+/** the 3D view window: the back buffer region `scrn` CODE+0x120D clears (30 bytes x 128 lines = 240 x 128 pixels at (0, 0)) */
+export const VIEW = { x: 0, y: 0, w: 240, h: 128 };
+/** the command list (`pcomand`: column 30, rows 0-15) */
+export const COMMANDS = { col: 30, cols: 10 };
+
+export class Mm1Presenter {
+  readonly adapter = new Mm1Classic();
+  private sig = '';
+  readonly rgba = new Uint8ClampedArray(W * H * 4);
+
+  /** sync the adapter with the state (the command list rows from the image) */
+  private sync(st: Mm1State) {
+    if (!this.adapter.commands.length) this.adapter.commands = commandRows(a => st.mem.r8(a), a => st.mem.r16(a), this.adapter.ui.selected);
+  }
+  view(st: Mm1State): Mm1View { this.sync(st); return Mm1Engine.view(st); }
+  actions(st: Mm1State): MmAction[] { return this.adapter.actions(this.view(st)); }
+  keyAction(st: Mm1State, code: string): MmAction | null { return this.adapter.keyAction(this.view(st), code); }
+  apply(st: Mm1State, id: string) { return this.adapter.apply(this.view(st), id); }
+
+  /** the action under a point of the picture: a command-list row while exploring */
+  clickAction(st: Mm1State, x: number, y: number): MmAction | null {
+    const id = this.pick(st, x, y);
+    return id ? this.actions(st).find(a => a.id === id) ?? null : null;
+  }
+  pick(st: Mm1State, x: number, y: number): string | null {
+    const v = this.view(st);
+    if (v.mode !== 'explore' || x < COMMANDS.col * 8 || x >= 320 || y < 0 || y >= 128) return null;
+    const row = y >> 3;
+    return this.adapter.commands.some(c => c.row === row) ? `cmd.${row}` : null;
+  }
+
+  /** compose the frame; returns true when it changed */
+  update(st: Mm1State): boolean {
+    const v = this.view(st);
+    const sig = `${st.tick}|${v.mode}|${v.site ?? ''}|${v.monsters.map(m => m.hp).join(',')}|${st.video.dirty}`;
+    if (sig === this.sig) return false;
+    this.sig = sig;
+    st.video.dirty = false;
+    this.rgba.set(st.video.rgba());
+    if (v.mode === 'greeting' || v.mode === 'battle' || v.mode === 'over') this.panel(st, v);
+    return true;
+  }
+
+  /** the remake's panel in the view window (hyp layout): what the verified greeting / battle ports are waiting for */
+  private panel(st: Mm1State, v: Mm1View) {
+    const lines: string[] = [];
+    if (v.mode === 'over') lines.push('GAME OVER', '', ...wrap(v.over ?? '', 28));
+    else {
+      lines.push(v.mode === 'greeting' ? 'ENCOUNTER' : `BATTLE  ${siteText(v.site)}`, '');
+      v.monsters.forEach((q, i) => lines.push(`${String.fromCharCode(65 + i)}) LEVEL ${q.level}  HP ${q.hp}${q.cond ? '  C' + q.cond.toString(16).toUpperCase() : ''}`));
+      if (!v.monsters.length && v.mode === 'greeting') lines.push('MONSTERS AHEAD');
+      lines.push('');
+      if (v.mode === 'greeting') lines.push('A ATTACK  R RETREAT', 'B BRIBE   S SURRENDER');
+      else lines.push('A F S B R C U D E', 'ESC BACKS OUT');
+    }
+    const x0 = 8, y0 = 8, w = VIEW.w - 16, h = Math.min(VIEW.h - 16, lines.length * 9 + 8);
+    fill(this.rgba, x0, y0, w, h, 0); frame(this.rgba, x0, y0, w, h, 15);
+    lines.slice(0, 12).forEach((l, i) => text(this.rgba, st, x0 + 6, y0 + 5 + i * 9, l.slice(0, 26), 15));
+  }
+}
+
+const siteText = (s?: string) => (s ? s.toUpperCase() : '');
+function wrap(s: string, n: number): string[] { const out: string[] = []; let l = ''; for (const w of s.toUpperCase().split(' ')) { if ((l + ' ' + w).trim().length > n) { out.push(l.trim()); l = ''; } l += ' ' + w; } if (l.trim()) out.push(l.trim()); return out; }
+function put(buf: Uint8ClampedArray, x: number, y: number, c: number) {
+  if (x < 0 || y < 0 || x >= W || y >= H) return;
+  const i = 4 * (y * W + x), rgb = EGA_RGB[c & 15]; buf[i] = rgb[0]; buf[i + 1] = rgb[1]; buf[i + 2] = rgb[2]; buf[i + 3] = 255;
+}
+function fill(buf: Uint8ClampedArray, x: number, y: number, w: number, h: number, c: number) { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) put(buf, x + i, y + j, c); }
+function frame(buf: Uint8ClampedArray, x: number, y: number, w: number, h: number, c: number) {
+  for (let i = 0; i < w; i++) { put(buf, x + i, y, c); put(buf, x + i, y + h - 1, c); }
+  for (let j = 0; j < h; j++) { put(buf, x, y + j, c); put(buf, x + w - 1, y + j, c); }
+}
+/** the game's EGA text font (`puts`'s narrow font DS:0x4D0C: 8 bytes per glyph, codes 0x20..0x60; lower case is drawn upper case) */
+function text(buf: Uint8ClampedArray, st: Mm1State, x: number, y: number, s: string, c: number) {
+  for (let k = 0; k < s.length; k++) {
+    let ch = s.toUpperCase().charCodeAt(k); if (ch < 0x20 || ch > 0x60) ch = 0x3f;
+    for (let r = 0; r < 8; r++) { const b = st.mem.r8(0x4d0c + (ch - 0x20) * 8 + r); for (let i = 0; i < 8; i++) if (b & (0x80 >> i)) put(buf, x + 8 * k + i, y + r, c); }
+  }
+}

@@ -4,7 +4,9 @@
  * reads in the greeting and the battle (A attack, F fight, S shoot, B block, R run, C cast, U use, D delay, E exchange; target letters; digits) and,
  * while exploring, as R = rest, S = search (a chest after a battle), B = bash. Special cells, shops, the inn and the chest run the game's own code
  * (round 2) and read the same keys; arrows inside them are the game's arrow codes. F1 starts a wandering encounter, F2 goes to the town's inn
- * (debug). No in-shell picture yet: the text HUD (`mm1-remake-view`).
+ * (debug). Round 3: the picture is the game's own EGA screen (tools/mm-classic/mm1: the engine's run-time draws it with the game's code), keys and clicks go
+ * through the MM1 adapter's action list; every explore key other than the arrows and R / S / B runs the game's own command dispatch. The text HUD stays
+ * behind `?hud=1`.
  * Registering is ONE line in tools/remake/engines.ts.
  */
 import { Mm1Engine, type Mm1Cmd, type Mm1View, type Mm1Event } from './engine';
@@ -49,6 +51,9 @@ export function hudLines(v: Mm1View): string[] {
   return out;
 }
 
+/** the debug text HUD stays behind a page flag (`?hud=1`); the default picture is the original-mode screen */
+const flag = (name: string) => typeof location !== 'undefined' && new URLSearchParams(location.search).has(name);
+
 export const mm1Entry: EngineEntry = {
   id: 'mm1',
   title: 'Might and Magic I (DOS)',
@@ -56,8 +61,9 @@ export const mm1Entry: EngineEntry = {
   engine: Mm1Engine,
   hints: {
     keymap: MM1_KEYMAP,
-    help: 'Arrows walk and turn; R rests, S searches (a chest after a battle), B bashes. Signs, shops, temple, tavern, training, the inn and chests use the game\'s own keys (Y / N, letters, digits, Esc; at the inn a letter shows a character, a digit adds or drops that roster line (the game\'s Ctrl+letter), X leaves, Esc goes to the main menu). F2 goes to the inn. At an encounter: A attack, R retreat, B bribe, S surrender. In battle the game\'s keys per member: A attack, F fight (then a letter), S shoot, B block, R run, C cast (level, number), U use, D delay, E exchange; Esc backs out. F1 meets monsters (debug).',
+    help: 'The game\'s own screen and keys. Arrows walk and turn; R rests, S searches (a chest after a battle), B bashes; the other commands on the right (O order, P protect, U unlock, Q quick reference, 1-6 view a character) run the game\'s own code, and a click on a command row does the same. Signs, shops, temple, tavern, training, the inn and chests use the game\'s own keys (Y / N, letters, digits, Esc; at the inn a letter shows a character, a digit adds or drops that roster line (the game\'s Ctrl+letter), X leaves, Esc goes to the main menu). F2 goes to the inn. At an encounter: A attack, R retreat, B bribe, S surrender. In battle the game\'s keys per member: A attack, F fight (then a letter), S shoot, B block, R run, C cast (level, number), U use, D delay, E exchange; Esc backs out. F1 meets monsters (debug).',
     describeEvent: (e: Mm1Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
-    hud: (v: Mm1View) => hudLines(v),
+    hud: (v: Mm1View) => (flag('hud') ? hudLines(v) : []),
+    viewFactory: async ctx => (await import('../../mm-classic/mm1/view')).createMm1ClassicView(ctx),
   },
 };

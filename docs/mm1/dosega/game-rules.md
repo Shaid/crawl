@@ -44,6 +44,7 @@ cited by offset; ScummVM's (GPL) MM1 engine was **not** used as a source.
 | Thief skill census, `gatgold` 0x7636 | census + `x86.ts` replay, section 6.5 | harness (400) / code |
 | Combat loop (`mm1-combat-loop`): battle set-up `combat` 0x9736 (`movemond` 0xC310, `setplusp` 0xBC03, `setinit`) and the round driver from `topround` 0x9799 (party actor pick, `poption` 0xBE00, command dispatch `getcharg` 0x9809, attack / fight / shoot / block / run / delay / exchange / cast, monster pick, `ability`, `chkmisl` 0xAE83, melee target pick 0x9BB1, `frommiss` 0x9C9E, `rolldmg` report 0xC061, `doneatm` 0x9E94, end of round) | `tools/mm1/round.ts` (`combatInit`, `CombatLoop`), section 7 | harness (set-up 400 vectors, loop 1000 whole battles; 3 + 7 null controls) |
 | Remake runtime (`mm1-x86-runtime`): `x86.ts` image-fetch mode over the user's MM.EXE / `.OVR`; the engine stub set (text at `puts`, file layer, terminals); the inn `town` 0x6036, main menu 0x5202, `retfmaze` 0x5123, inn exit; where the chest is entered (Search) | `tools/mm1/remake/runtime.ts`, section 8 | harness (every recorded code vector replayed by image fetch; `rtcell` 400 + `rtinn` 400 runs with the engine stub set; null controls); `puts` cursor rule and `outline` code; `mykbhit` policy hyp |
+| The screen in the remake (`mm1-runtime-puts`): `puts` CODE+0xBCC and the printers over it, the clears, `outline`, the party lines, the command list `pcomand`, the character sheet `notparty` / `btmview`, `setgraph` -> `to_ega`, and `draw` 0xF45 whole (cell loader, `scrn`, wall `plot`s, `setgraph`), run by `x86.ts` (segments, string ops, ports) over the EGA model | `tools/mm1/remake/video.ts`, section 9 | harness (`rtscreen` 800 vectors, 100 committed: strict DS footprint, ports, ints, plane / back-buffer hashes; 2 null controls); EGA plane store code |
 | Still open: thievery/skills beyond lock/bash/search, class-specific rules beyond the inventory in section 5, internals of the terminal screens (`statue` 0x276C, `loadnext` chain, `encounter` 0x2F87 wrapper, `getinfo` 0x46CB, `gatgold` 0x7636), handlers' unreached 14 % | **open** | `mm1-rules-world`, `mm1-ovr-code` |
 
 ### Build guide (what a remake takes from this)
@@ -368,3 +369,72 @@ trap effect, section 5.3).
 (`call [DS:0x134]`); else the wandering-encounter flag DS:3C18 -> cleared, DS:3C19 incremented, `encountr`; else `wait1` (`chkall`, key wait, `inwait`).
 A shop / temple / tavern / training / food / statue exit goes through `outbl2` (turn 180 degrees) -> `resgrph` -> `draw`, so the same cell's handler is
 dispatched again with the turned facing and its mask normally refuses it.
+
+## 9. The screen at run time (`mm1-runtime-puts`, `mm1-remake-view`, remake round 3, 2026-12-04)
+
+Grades as in section 3. Round 3 gives the remake's interpreter the rest of what the game's own drawing code needs, so the engine draws the screen with
+the game's code instead of stubbing it, and the shell shows that picture (`tools/mm-classic/mm1/`). Nothing drawn is committed: every pixel comes from the
+user's `MM.EXE`, `WALLPIX.DTA` and `MONPIX.DTA` at run time.
+
+### 9.1 The EGA path (code: census of every `out` and the adapter branches)
+
+- **Adapter.** `scrnset_` CODE+0x451 reads the adapter byte (DS:0xB7: 0 CGA, 1 Hercules, 2 Tandy, 3 EGA), sets `adapter6` DS:0xB8 = 6 x adapter and jumps
+  through DS:0xBA. The EGA branch CODE+0x4D0: `scr_width` DS:0xAA = 0x14 words, `egainit` (halves the byte table DS:0x3EB..0x412 and the word table
+  0x413..0x42A), `scr_seg` DS:0x9A = A000, `setegabl` 0xDBBD (`baseline` DS:0x4F16 = 40 y, `bufbasel` DS:0x50A6 = 40 y, 200 lines), the movers
+  DS:0xA4 / 0xA6, `int 10h` mode 0Dh. `getseg_` 0x5BA allocates three 0x578-paragraph shape buffers (DS:0x9E / 0xA0 / 0xA2) and a 0x7D0-paragraph back
+  buffer (DS:0x9C).
+- **Video memory.** Mode 0Dh, 40 bytes x 200 lines per plane. The EGA paths program only the sequencer map mask (port 0x3C4 index 2, data 0x3C5): in
+  `to_ega` 0x98A / `to_ega_s` 0x9D9 and their neighbours up to 0xBC6. Text is written with whatever mask is current (0xF after `to_ega`): white.
+  The other `out` sites are the Hercules CRTC (0x3B4 / 0x3B8 / 0x3BF) and the speaker (`Noteoff_` 0x197B, port 0x61); the `out dx, ax` bytes the
+  listing shows at 0x15D8..0x1864 are data inside `uncomp`'s region disassembled as code.
+- **The text cursor and `puts`.** `puts` CODE+0xBCC: column DS:0x10F, row DS:0x111 (words); a column past 39 is pulled back to 39 on the row above; the
+  per-character routine comes from the table DS:0x118 + `adapter6` + `screenflag` DS:0x10E (EGA: 0 = the screen, 2 = the back buffer, 4 = both); the EGA
+  routine 0xD00 writes one byte per glyph row from the narrow font DS:0x4D0C (8 bytes a glyph) at `baseline[8 row + r]` + column, inverted for a byte with
+  bit 7, stepping 0x1F40 per plane (1 plane on the screen, 4 in the back buffer). Both fonts hold **65 glyphs** (codes 0x20..0x60: the CGA font
+  DS:0x48FC 16 bytes a glyph ends where the narrow font begins, and the narrow font ends at DS:0x4F14): a code above 0x60 draws bytes of the tables that
+  follow. `puts` also reads the CGA font word for every row before it dispatches (a read the footprint shows). The printers: `ptext` 0x4009 (cursor
+  DS:0x3BDC / 0x3BDD, screen), `cout` 0x3FFF (one character through `ptext`), `ph1` 0x40CE (cursor DS:0x3BC4 / 0x3BC3, back buffer), `ph2` 0x40E1
+  (same cursor, screen), 0x40F4 (both), `ph1one` / `ph2one` / 0x40E9 (one character).
+- **Clears.** 0x42D7 clears text rows BX..AX of the buffer chosen by 0x4327 (the screen) or 0x4344 (the back buffer, 4 planes): `home` 0x43E6 = the whole
+  screen + cursor 0, 0; `clrp2` 0x42CA the whole back buffer; `clrall7` / `clr1719b` / `clr40` / `clr13to19` / `clrbtm2` / `clrtext4` / `clr2024` the
+  row bands their names say. `scrn` 0x120D clears the view, 30 bytes x 128 lines of the back buffer (240 x 128 pixels at (0, 0)).
+- **The play screen.** `resfrinn` 0x45EB (the inn exit's tail): `clrp2`, `pcomand` 0x4200 (the 16 command strings of the table DS:0x1DD2 at column 30,
+  rows 0-15 of the back buffer, each after a 0x60 rule glyph; a green line, plane 1, on lines 128-129), `pnames2` (party lines from row 17), then `draw`.
+  `draw` 0xF45: `scrn`, the cell loader (section 3), the wall `plot`s 0xDA7 (EGA 0xE99: shape rows from the shape buffers into the back buffer), then
+  `setgraph` 0x43FD -> `to_ega` 0x98A: lines 0-129 copied plane by plane (masks 1, 2, 4, 8), lines 130-199 of plane 0 into all four planes (the text area
+  is monochrome), map mask left at 0xF.
+- **Pictures.** `getshape` 0x128C loads a wall set: `readwall_` 0x213 -> `readpix_` 0x231 (WALLPIX.DTA; `readmon_` 0x222 for MONPIX.DTA): the u16 index size,
+  the index, `lseek(index[pix_ DS:0x90B8], SEEK_CUR)` from the end of the index, the u16 entry length into DS:0xD06 and the entry into `compbuf_` DS:0x5238;
+  `uncomp` 0x14FB decodes it into a shape buffer (code). `loadtype` 0x4639 runs `getshape` for the screen's three wall sets.
+- **Start-up state.** `start_` 0x19C2..0x1A66 (after the title): zero page DS:0x3BB8..0x3BD8 and 0x3C0E..0x3CB7 cleared, the RNG state 0xAAAA.., DS:0x3BD2 =
+  0xFF and the retry count **DS:0x3BD3 = 4**, facing masks for north, the start-up party table, DS:0x3C81 = 5. `random` re-runs its shift loop DS:0x3BD3
+  times on a retry, so on the bare image (0) a retry shifts 65,536 times: the remake engine of rounds 1-2 ran on that image (slow, not wrong for the
+  recorded vectors, which set the byte); round 3 runs this block at load.
+
+### 9.2 Harness (`rtscreen`, units_screen.py; `__tests__/screen.test.ts`)
+
+Each vector runs one routine from MM.EXE in Unicorn after the game's own EGA branch (`ega_setup`), with A000, the back buffer and the shape buffers mapped
+and filled from a recorded seed: `puts` (random cursor, screen flag 0 / 2 / 4, synthetic strings with CRs and inverse bytes), the printers, every clear,
+`outline`, `pnames` / `pnames2` / `namestxt`, `pcomand`, `escbtm`, `settext` / `colorset`, `setgraph`, the character sheet `notparty` 0x6A6C / `btmview`
+0x6CFD, and `draw` 0xF45 up to `stclr` 0x11D3 / the dark branch 0x11F8 on a random overlay screen and square (synthetic shapes). Recorded: the DS
+footprint, the call log, every `out` (port, byte) and `int`, and SHA-1 of the four planes and of the back buffer afterwards. Unicorn does not model the
+EGA: the oracle stores each A000 write in the planes the current map mask enables (the documented hardware behaviour, the only grade-code part) and
+returns plane 0 on a read (none happens). No retail text or art is in a vector: the fonts, the command strings, the fixed message strings and the party
+and item names are synthetic, and a first pass finds any other text a routine reads (runs of three or more letters in its footprint) and the recorded
+pass runs with it replaced. 800 vectors (100 committed, every routine at least twice, a dozen whole `draw`s) replay strictly through `x86.ts` with the
+engine's own stub set; null controls: a model without the map mask; the adapter byte read as CGA.
+
+### 9.3 What the engine runs (code: the composition; the routines are harness)
+
+The interpreter gained segment registers (ES / DS loads, `push` / `pop` of real values, `les` / `lds`, overrides `es:` / `ds:` / `ss:`; bp-based operands
+default to SS, which is DSEG), string ops (`movs` / `stos` / `lods`, `rep`), `out` / `int` hooks, `xchg`, `cbw` / `cwd`, `pushf` / `popf`, `sar`,
+`ret n`; every earlier vector still replays. With video the engine's stub set runs `puts`, `home`, `outline` and the screen routines above for real; with
+WALLPIX / MONPIX present `getshape`, `monstpix`, `treaspix`, `loadcas` too (`readpix_` is the engine's file layer). The engine's arrival is the game's
+`draw` from the image (the verified cell loader still names the square for the event log), a screen change runs `loadtype`, the inn exit runs
+`loadtype` + `resfrinn`, a new game runs `resfrinn`. Every explore key other than the arrows and R / S / B enters `inwait` 0x4CDC with AL = the key
+(Q quick reference, O order, P protect, V volume, U unlock, C cast, digits the character sheet and its equip / remove / trade / discard / cast / use
+commands); the main menu's create 0x530C and view-all 0x5CC6 run from the image (no longer engine terminals). Census (all 3089 special cells of the 54
+table overlays through the engine with video, one facing each, Y then Esc): 0 unmodelled opcodes; CAVE2's slide chains 25 arrivals in one command, so
+the arrival bound is 128 (was 24). The greeting and the battle are still the verified ports, which draw nothing: the shell shows a remake panel there
+(**hyp**, `mm1-remake-battle-screen`).
+

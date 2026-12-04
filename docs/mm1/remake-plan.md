@@ -1,4 +1,4 @@
-# Might & Magic I remake: engine plan, rounds 1-2 (2026-12-04)
+# Might & Magic I remake: engine plan, rounds 1-3 (2026-12-04)
 
 MM1 (DOS/EGA) gets its own engine plugin, `tools/mm1/remake/`, the fourth implementation of the shell contract (`tools/remake/engine.ts`,
 `docs/remake-architecture.md`). It shares **no rule code** with the MM2 engine: the two games' verified rules are different algorithms and their
@@ -77,17 +77,50 @@ While exploring: `S` search (a chest), `B` bash. In an event every key goes to t
 | `mykbhit` policy | hyp |
 | DEMON gate, character creation, view-all, unlock (U), spells outside combat (`qcast` from explore), quick reference / order / protect screens | stub |
 
-## Round 3 (next)
+## Round 3 (done, 2026-12-04)
 
-1. `mm1-remake-view`: the walker's `MM1View` driven from `view().pose` (`createWalkerSurface`), later the `tools/mm-classic` adapter; show `lines`.
-2. `mm1-remake-explore-keys`: run the rest of `inwait`'s explore commands from the image (`U` unlock through the `Door` port with a member prompt,
-   `Q` quick reference, `O` order, `P` protect, `V` volume, digits = view character -> `viewmo` with equip / remove / trade / discard / cast / use, all
-   harnessed alone) and `qcast` outside combat.
-3. `mm1-remake-create`: character creation from the main menu (`create` 0x530C; the rolls and commit are harness-verified in `rules.ts`).
-4. Shared helpers (study 4.3: `turn.ts` mode guard, `image-diff.ts`, `parity.ts`) once the MM2 work has landed; MM1 is their fourth user.
+The engine now draws the game's own screen with the game's own code, and the shell shows it. Details and evidence: `dosega/game-rules.md` section 9.
+
+| Item | Result | Where |
+|---|---|---|
+| `mm1-runtime-puts` | `puts` and every screen routine the engine runs for real are harness-verified with video memory mapped: Unicorn unit `rtscreen` (800 vectors, 100 committed; every routine at least twice, a dozen whole `draw`s) records the DS footprint, ports, ints and hashes of the four EGA planes and the back buffer; `x86.ts` + the EGA model replay them strictly; 2 null controls (no map mask; adapter read as CGA). The EGA plane store behind the map mask is the documented hardware behaviour (code). Found: both fonts hold 65 glyphs (codes 0x20..0x60); the start-up sets the RNG retry count DS:0x3BD3 = 4 (the bare image's 0 made a retry shift 65,536 times). | `remake/video.ts`, `rules_oracle/units_screen.py`, `__tests__/screen.test.ts` |
+| Interpreter | Segment registers and overrides, string ops with `rep`, `out` / `int` hooks, `les` / `lds`, `xchg`, `cbw` / `cwd`, `pushf` / `popf`, `sar`, `ret n`; per-instruction closures replaced by methods (about 9x faster: a step with its `draw` about 25 ms in Node). Every earlier vector still replays. | `x86.ts` |
+| `mm1-remake-view` | The engine's arrival is the game's `draw` from the image (view from WALLPIX.DTA via `getshape` / `plot`, `setgraph`); a screen change runs `loadtype`; a new game and the inn exit run `resfrinn` (command list, party lines). `readpix_` (WALLPIX / MONPIX file layer) is the engine's (code). The shell picture is the engine's video memory (`tools/mm-classic/mm1/`: adapter, presenter, `viewFactory`); the text HUD is behind `?hud=1`. The greeting and the battle are still the verified ports, which draw nothing: the presenter shows a panel in the view window (hyp). | `remake/engine.ts`, `runtime.ts`, `image.ts`, `tools/mm-classic/mm1/` |
+| `mm1-remake-explore-keys` | Every explore key other than the arrows and R / S / B goes to the game's `inwait` 0x4CDC from the image: Q quick reference, O order, P protect, V volume, U unlock, C cast (`qcast` from explore), digits = the character sheet (`notparty` / `btmview`, harness) with its equip / remove / trade / discard / cast / use commands. The command list the game draws is clickable (a row's key is read from the running image). | `engine.ts` `explore`, `mm-classic/mm1/adapter.ts` |
+| `mm1-remake-create` | The main menu's create 0x530C and view-all 0x5CC6 run from the image (no longer terminals); the rolls and the commit are the harness-verified routines, now run in place. | `runtime.ts` `TERMINALS_V` |
+| Census | All 3089 special cells of the 54 table overlays through the engine with video (one facing each, then Y, Esc): 0 unmodelled. CAVE2's slide chains 25 arrivals (the bound is now 128); spinning floors and an avalanche redraw until a key is down: an arrival chained inside one command answers `mykbhit` with a key at once (hyp, as the round-2 policy). | `remake/screen.test.ts`, `events.test.ts` |
+
+### Commands and keys (round 3)
+
+The shell sends the game's keys through the adapter's action list (`Mm1Classic`): arrows walk and turn (inside an event they are the game's arrow codes),
+letters / digits / Esc / Enter / Space / Backspace are the game's keys, a click on a command row sends that row's command, F1 / F2 are the debug encounter
+and inn. `window.__mm1Shell` exposes the state and the presenter for audits. Screenshots of the screen: `build/mm1-r3/` (gitignored).
+
+### Coverage after round 3 (also `Mm1Engine.coverage()`)
+
+| Area | Grade |
+|---|---|
+| Movement, walls, doors, edge exits; cell loader; screen keys; encounter, greeting, battle, battle won, rest | harness |
+| Special cells, shops, temple, tavern, training, statues, inn and main menu from the image | harness (runtime vectors; composition code) |
+| The screen: `puts` and printers, clears, frame, party lines, command list, character sheet, `setgraph`, `draw` with its view | harness (`rtscreen`); EGA plane store code |
+| Pictures (`getshape`, `monstpix`, `uncomp`), `readpix_` file layer, start-up state, EGA configuration | code |
+| Explore keys through `inwait`; creation and view-all from the main menu | code (the screens and rolls are harness alone) |
+| Greeting / battle screens | hyp (remake panel) |
+| `mykbhit` policy | hyp |
+| DEMON gate | stub |
+
+## Round 4 (next)
+
+1. `mm1-remake-battle-screen`: the game's own encounter and battle screens. The combat units stub the display routines (`pmonst`, `pmonname`, `pcharco`,
+   the round's text); harness them with video as `rtscreen` does, then let the engine run them around the verified round driver (or run the round driver
+   from the image, now that the interpreter covers the screen).
+2. The monster picture in the view (`monstpix` from the image at the encounter: MONPIX.DTA through the same `readpix_`).
+3. `rtview`: record whole engine-composed runs (a step with its `draw`, an explore key through `inwait`) under Unicorn with video, as `rtcell` does for
+   the round-2 stub set, so the composition is harness too.
+4. Shared helpers (study 4.3) once the MM2 work has landed.
 
 ## Open items (`docs/mm1/TODO.md`)
 
-`mm1-remake-view`, `mm1-remake-explore-keys`, `mm1-remake-create`, `mm1-runtime-puts` (the `puts` cursor rule and `outline` are code-read; harness
-them with video memory mapped), `mm1-loop-display-scratch` (the display routines' own scratch writes are not modelled), `mm1-start-nontown`,
-`mm1-rules-world`. Closed in round 2: `mm1-x86-runtime`, `mm1-remake-events`, `mm1-remake-chest`.
+`mm1-remake-battle-screen`, `mm1-remake-rtview`, `mm1-loop-display-scratch`, `mm1-start-nontown`, `mm1-rules-world`. Closed in round 3:
+`mm1-runtime-puts`, `mm1-remake-view`, `mm1-remake-explore-keys`, `mm1-remake-create`. Closed in round 2: `mm1-x86-runtime`, `mm1-remake-events`,
+`mm1-remake-chest`.

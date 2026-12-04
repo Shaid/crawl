@@ -592,6 +592,21 @@ the current-monster pointer) and writes DS:3BB8 / 3BBA; `pmonname` writes DS:38B
 DS:3CB4 / 38B2 seen in the loop sets them first (hyp; `mm1-loop-display-scratch`). `clropt` 0xBFD1 and `clragone` 0xBFE9 are **state**, not screen
 calls (option letters DS:38B4..38B7; acted flags DS:3855..3869), see `game-rules.md` 7.
 
+## Screen memory and fonts in play (EGA, remake round 3, 2026-12-04)
+
+Code-read from `MM.EXE` and harness-verified through the routines that use them (`game-rules.md` section 9, `rtscreen` vectors). Values are offsets; the
+bytes are the user's.
+
+| What | Where | Notes |
+|---|---|---|
+| Adapter | DS:0xB7 (0 CGA, 1 Hercules, 2 Tandy, 3 EGA), `adapter6` DS:0xB8 = 6 x adapter, `screenflag` DS:0x10E | `scrnset_` CODE+0x451; the EGA branch CODE+0x4D0 |
+| Screen / back buffer / shapes | `scr_seg` DS:0x9A (A000 on EGA), `scrb_seg` DS:0x9C (0x7D0 paragraphs: 4 planes of 8000 B), `shpseg` DS:0x9E / 0xA0 / 0xA2 (0x578 paragraphs each) | `getseg_` CODE+0x5BA (DOS allocations; the remake picks fixed segments) |
+| Line tables | `baseline` DS:0x4F16, `bufbasel` DS:0x50A6 (200 words, 40 y on EGA) | `setegabl` CODE+0xDBBD |
+| Text cursor | column DS:0x10F, row DS:0x111 (`puts`); DS:0x3BDC / 0x3BDD (`ptext`, `cout`); DS:0x3BC4 / 0x3BC3 (`ph1`, `ph2`) | 40 x 25 cells of 8 x 8 |
+| Fonts | CGA font DS:0x48FC (16 B a glyph, 2 bpp), EGA narrow font DS:0x4D0C (8 B a glyph, 1 bpp), **65 glyphs each** (codes 0x20..0x60); 0x60 is the command list's rule glyph, 0x5B..0x5E the four arrows | the narrow font ends at DS:0x4F14 (`clrset`) |
+| Command list | 16 string pointers DS:0x1DD2, printed at column 30, rows 0-15 of the back buffer by `pcomand` CODE+0x4200 | each string: rule glyph, key character, label |
+| View window | 240 x 128 pixels at (0, 0) of the back buffer (`scrn` CODE+0x120D clears 30 bytes x 128 lines) | `to_ega` copies lines 0-129 in colour, 130-199 from plane 0 |
+
 ## Start positions (2026-11-13 audit)
 
 `maps.json` `entry` and the walker's old "entry cell (4,2)" for Sorpigal come

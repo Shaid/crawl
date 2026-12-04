@@ -14,6 +14,7 @@
  * with its own verified ports (movement, the encounter, a screen change) or where the run leaves code the engine models (the inn exit).
  */
 import { X86, X86Unsupported, type StubDef } from '../x86.ts';
+import type { Mm1Video } from './video.ts';
 import { imageFetch } from '../ovr.ts';
 import type { Mm1Mem } from './image.ts';
 import { ROSTER, ROSTER_SIZE } from './image.ts';
@@ -48,6 +49,8 @@ export const RT = {
   SEARCH: 0x3740, TRAP: 0x3749,
 } as const;
 const TERMINALS = [RT.IDLE, RT.INWAIT, RT.DRAW, RT.LOADNEXT, RT.ENCOUNTER, RT.ALLDEAD, RT.INNEXIT, RT.CREATE, RT.VIEWALL];
+/** round 3: with video memory the main menu's create and view-all screens run from the image too (they are screens, not engine terminals) */
+const TERMINALS_V = TERMINALS.filter(t => t !== RT.CREATE && t !== RT.VIEWALL);
 
 export class NeedKey extends Error { constructor() { super('needs a key'); } }
 
@@ -97,6 +100,11 @@ export const LEAVES: Record<number, string> = {
   0x6a6c: 'notparty', 0xdbe8: 'settext', 0x74b6: 'backview', 0x120d: 'scrn',
 };
 
+/** round 3 (`mm1-runtime-puts`): the screen routines the engine runs for real when it has video memory (`RtOpts.video`); `puts`, `home` and
+ *  `outline` too. Each is harness-verified against Unicorn with video memory mapped (`rtscreen`, units_screen.py `DRAWN`). */
+export const DRAWN = new Set(['clrbtm2', 'clrall7', 'setgraph', 'pnames', 'clrtext4', 'clr13to19', 'clr40', 'namestxt', 'clr2024', 'clrp2', 'pcomand', 'pnames2',
+  'escbtm', 'settext', 'scrn', 'notparty', 'btmview']);
+
 export interface RtOpts {
   keys: number[];
   regs?: Partial<Record<'ax' | 'bx' | 'cx' | 'dx' | 'si' | 'di' | 'bp', number>>;
@@ -104,17 +112,57 @@ export interface RtOpts {
   /** `mykbhit` polls answered "no key" before it reports one (the harness default: 1) */
   kbk?: number;
   maxSteps?: number;
+  /** round 3: run the screen routines for real on this video memory (else the round-2 stub set, which `rtcell` / `rtinn` recorded) */
+  video?: Mm1Video;
+  /** start at `entry` even when it is a terminal (the engine enters `inwait` with a key) */
+  enter?: boolean;
+  /** WALLPIX.DTA / MONPIX.DTA for `readpix_` (round 3) */
+  pix?: { wallpix?: Uint8Array; monpix?: Uint8Array };
+}
+
+/** code ranges whose printing is screen furniture, not a message: pnames / pnames2 / pcomand 0x4118..0x42C3, namestxt 0x83F0..0x8470, the character
+ *  sheet notparty / btmview 0x67EF..0x6DEB */
+const FURNITURE: [number, number][] = [[0x4118, 0x42c3], [0x83f0, 0x8470], [0x67ef, 0x6deb]];
+
+/** the picture leaves the engine runs for real when it has video memory and the picture files: `getshape` (a wall set -> the shape buffers),
+ *  `monstpix` / `treaspix` / `loadcas` (a picture -> the back buffer). Their only file access is `readpix_`, replaced by `readPix`. */
+export const PICTURES = new Set(['getshape', 'monstpix', 'treaspix', 'loadcas']);
+
+/** `readpix_` CODE+0x231 (code-read; the C file layer): open the container (argument 0x49 -> WALLPIX.DTA via `readwall_`, 0x55 -> MONPIX.DTA via
+ *  `readmon_`), read the u16 index size and the index, `lseek(fd, index[pix_], SEEK_CUR)` from the end of the index, read the entry's u16 length
+ *  into DS:0xD06 (`lengthh_`) and that many bytes into DS:0x5238 (`compbuf_`); the game's `uncomp` CODE+0x14FB then runs from the image. */
+export function readPix(x: X86, file: Uint8Array): void {
+  const pix = x.mem.r16(0x90b8);
+  const isz = file[0] | (file[1] << 8);
+  const at = 2 + isz + ((file[2 + 4 * pix] | (file[3 + 4 * pix] << 8) | (file[4 + 4 * pix] << 16) | (file[5 + 4 * pix] << 24)) >>> 0);
+  const len = file[at] | (file[at + 1] << 8);
+  x.mem.w16(0xd06, len);
+  for (let i = 0; i < len; i++) x.mem.w8(0x5238 + i, file[at + 2 + i] ?? 0);
+}
+
+/** an interpreter over the engine image with the video segments, the sequencer ports and `int` (logged, no effect: the EGA path's only `int` is
+ *  the mode set at start-up) */
+export function x86Video(m: X86['mem'], fetch: (ip: number) => number[], stubs: Map<number, StubDef>, stops: number[], video: Mm1Video,
+  log?: { ports: [number, number][]; ints: [number, number][] }, watch?: Map<number, (x: X86) => void>, wrong?: 'noCarryIn'): X86 {
+  return new X86({ mem: m, fetch, stubs, stops, wrong, watch, segs: video.seg,
+    port: (p, v) => { log?.ports.push([p, v]); video.out(p, v); }, int: (x, n) => { log?.ints.push([n, (x.ax >> 8) & 255]); } });
 }
 
 /** the engine's stub set over `m` (exported for the replay test, which runs the same set on strict memory) */
 export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { n: number; at?: number }): Map<number, StubDef> {
   const s = new Map<number, StubDef>();
-  for (const [a, n] of Object.entries(LEAVES)) s.set(Number(a), { name: n, args: n === 'noises' || n === 'treaspix' || n === 'monstpix' || n === 'delay' || n === 'dl1'
+  // round 3: the speaker-off routine `Noteoff_` 0x197B (`in al, 61h` / `out 61h, al`; reached from V, the volume toggle) is a sound leaf with video
+  if (o.video) s.set(0x197b, { name: 'noteoff' });
+  const pics = !!(o.video && o.pix?.wallpix && o.pix?.monpix);
+  if (pics) s.set(0x231, { name: 'readpix', args: x => [x.r16(x.sp + 2), x.mem.r16(0x90b8)], fn: x => readPix(x, x.r16(x.sp + 2) === 0x55 ? o.pix!.monpix! : o.pix!.wallpix!) });
+  for (const [a, n] of Object.entries(LEAVES)) if (!(o.video && DRAWN.has(n)) && !(pics && PICTURES.has(n))) s.set(Number(a), { name: n, args: n === 'noises' || n === 'treaspix' || n === 'monstpix' || n === 'delay' || n === 'dl1'
     ? (x: X86) => [n === 'noises' ? x.ax & 255 : x.bx] : undefined });
-  s.set(0x43e6, { name: 'home', fn: x => { x.mem.w8(0x3bdc, 0); x.mem.w8(0x3bdd, 0); } });
-  // outline 0x445E: home, the frame, and `push [3BB9] ... pop [3BDD]` (the word at 3BB9 ends in 3BDD/3BDE)
-  s.set(0x445e, { name: 'outline', fn: x => { x.mem.w8(0x3bdc, 0); x.mem.w8(0x3bdd, 0); x.mem.w16(0x3bdd, x.mem.r16(0x3bb9)); } });
-  s.set(0xbcc, { name: 'puts', args: x => [x.mem.r16(0x3bd4), x.mem.r16(0x10f), x.mem.r16(0x111)], fn: x => putsModel(x.mem, texts) });
+  if (!o.video) {
+    s.set(0x43e6, { name: 'home', fn: x => { x.mem.w8(0x3bdc, 0); x.mem.w8(0x3bdd, 0); } });
+    // outline 0x445E: home, the frame, and `push [3BB9] ... pop [3BDD]` (the word at 3BB9 ends in 3BDD/3BDE)
+    s.set(0x445e, { name: 'outline', fn: x => { x.mem.w8(0x3bdc, 0); x.mem.w8(0x3bdd, 0); x.mem.w16(0x3bdd, x.mem.r16(0x3bb9)); } });
+    s.set(0xbcc, { name: 'puts', args: x => [x.mem.r16(0x3bd4), x.mem.r16(0x10f), x.mem.r16(0x111)], fn: x => putsModel(x.mem, texts) });
+  }
   s.set(0x4582, {
     name: 'wait_',
     args: x => { used.at = x.r16(x.sp); if (used.n >= o.keys.length) throw new NeedKey(); return [o.keys[used.n++]]; },
@@ -137,11 +185,21 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
   const texts: RtText[] = [];
   const roster = o.roster.slice();
   const used: { n: number; at?: number } = { n: 0 };
-  const x = new X86({ mem: m, fetch: imageFetch(a => m.cs[a]), stubs: rtStubs(o, texts, roster, used), stops: TERMINALS });
+  // the image's code bytes as a view (no copy per instruction; an instruction that would run past CS:FFFF falls back to the wrapping fetch)
+  const wrapFetch = imageFetch(a => m.cs[a]);
+  const fetch = (ip: number) => (ip <= 0xfff8 ? m.cs.subarray(ip, ip + 8) as unknown as number[] : wrapFetch(ip));
+  const stubs = rtStubs(o, texts, roster, used);
+  // with video, `puts` runs for real; its text is logged (putsModel on a scratch cursor) for the message lines and the text HUD
+  // (not the screen furniture: text printed from inside the party lines, the command list or the character sheet stays out of the message log)
+  const watch = o.video ? new Map([[0xbcc, (x: X86) => {
+    for (let a = x.sp; a < 0xfe00; a += 2) { const r = x.r16(a); if (FURNITURE.some(([lo, hi]) => r >= lo && r < hi)) return; }
+    const c = { w: new Map<number, number>() }; putsModel({ r8: a => x.mem.r8(a), r16: a => c.w.get(a) ?? x.mem.r16(a), w16: (a, v) => c.w.set(a, v) }, texts);
+  }]]) : undefined;
+  const x = o.video ? x86Video(m, fetch, stubs, TERMINALS_V, o.video, undefined, watch) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
   if (o.regs) for (const [k, v] of Object.entries(o.regs)) (x as unknown as Record<string, number>)[k] = (v ?? 0) & 0xffff;
   const res = (stop: RtOut['stop'], why?: string): RtOut => ({ stop, why, ax: x.ax, bx: x.bx, bp: x.bp, texts, calls: x.calls, roster, keysUsed: used.n, waitAt: used.at ?? -1 });
   try {
-    x.run(entry, o.maxSteps ?? 5_000_000);
+    x.run(entry, o.maxSteps ?? 5_000_000, o.enter);
   } catch (e) {
     if (e instanceof NeedKey) return res('key');
     if (e instanceof X86Unsupported) return res('unmodelled', e.message);
