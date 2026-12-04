@@ -476,6 +476,8 @@ A presentation choice in `ViewContext.store` selects original or remaster; chang
 
 ## 8. Phased plan
 
+**Status (2026-12-04):** phase A's MM2 slice is in `tools/mm-classic/` (model, dispatch, MM2 adapter, original-mode screen as the shell default). The explore screen is harness-verified (MM2 game-rules 18); the sheet, battle, event and service layouts are provisional, listed in `mm-ui-layout-capture` (docs/mm2/TODO.md). The adapter dispatches the game's own keys (code-read key map, game-rules 18.3) rather than the `Mm2Keys` policy; the policy keys stay as aliases.
+
 | Phase | Work | Size (agent rounds; LOC) | Depends on | Risks |
 |---|---|---|---|---|
 | **A** MM2 original screens on the layer | `model.ts`, `dispatch.ts`, MM2 adapter, original-mode explore / sheet / prompt / battle screens with the provisional layout, `mm-ui-layout-capture` from the user's screenshots, keys = `Mm2Keys` policy through `actions`; tests: adapter on retail fixtures (skip without data), keys-vs-clicks command-log parity, `pick` regions | ~1 round; ~1,500-2,000 LOC + ~25 tests | the current MM2 round landed; some `view()` additions from 2.3 (stats, item ids, race / alignment) made by whoever owns `tools/mm2/remake/` | layout unknown until captured; the party command menu is not harnessed (14.7), so the original screen's command area is `hyp` |

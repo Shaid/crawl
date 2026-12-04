@@ -59,10 +59,13 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
 2. **Town services I: training, blacksmith, temple, inn** (`mm2-remake-services`; **done 2026-12-04**, with the mage guild). Each routine run whole
    with key scripts (better than mid-function entries: the door, the messages and every key the service consumes are in the vector); ported
    (`rules8.ts`) and wired as the engine's 'service' mode inside the interpreter's 0x0E call. Open from it: the inn's roster screen (front end).
-3. **Screen and text window** (`mm2-remake-ui-screen`): the Amiga screen layout (view window, party lines, text window) drawn on the shell canvas from the
-   user's own art; event text in the game's window; sign pictures; the view filling its stage.
-4. **Party command menu and combat screen** (`mm2-remake-command-menu`, `mm2-remake-combat-screen`): harness CODE+0x119C2 per key (14.7's smallest next
-   step), the monster picture from `.anm` in the view window (trace which sequence block plays when).
+3. **Screen and text window** (`mm2-remake-ui-screen`; **mostly done 2026-12-04**, design phase A): the original-mode screen (`tools/mm-classic/`) is the
+   shell's default MM2 view and the walker hook's; the explore screen (frame, status line, party lines, options / protection panel, message line) is
+   harness-verified (game-rules 18, `uiscreen` 2,000 / 2,000 cell for cell), the 3D view sits in the frame's interior, text in the user's own font, keys and
+   clicks through one action list. Open: event text in the game's own window (provisional popup now), sign pictures, the protection picture.
+4. **Party command menu and combat screen** (`mm2-remake-command-menu`, `mm2-remake-combat-screen`; **partly done**): the encounter screen (code-read monster
+   list window, options row, bribe menu) and the `.anm` monster picture in the view window (hyp centre, first block looped) are drawn; battle orders are
+   asked per member by key. Not done: the CODE+0x119C2 harness, the battle screen's own layout (`mm-ui-layout-capture`).
 5. **Front end** (`mm2-remake-frontend`): title / intro, main menu, the roster and creation screens over the harnessed creation rules, the protection
    check described and run against the user's data only.
 6. **Main loop and world** (`mm2-remake-mainloop`): the step handler's wandering roll and per-step work (CODE+0xF1C), rest time, overland passability and
@@ -70,6 +73,15 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
 7. **Town services II and specials** (`mm2-remake-services-2`): tavern, the special halls, vendors, rest choices, traps and found items (126-131), the control room, chests' hand-over and the trap picker.
 8. **Sound** (`mm2-remake-sound`): locate the sample bank and the player CODE+0x6FB8; play through the shell's audio service.
 9. **Endgame** (`mm2-remake-endgame`): the control room service, the eras and the win; then a full play audit as Black Crypt's.
+
+## Round 3 (play screen) in numbers
+
+- Harness `rules10.py` `uiscreen`: 2,000 vectors (120 committed), the play screen's draw routines run whole with graphics.library recorded as a cell
+  picture; the port (`tools/mm-classic/mm2/screen.ts`) matches 2,000 / 2,000; two null controls.
+- `tools/mm-classic`: 3 test files, 11 tests (screen vectors, presenter / font / hotspots, keys-vs-action-ids parity with equal command logs and bytes).
+- Screenshots `build/mm2-screens/` (headless browser on the dev server): town walk, sign text, temple door and service, protection panel, party sheet,
+  encounter prompt with the monster picture, battle orders and a round, the walker hook.
+- Graded hyp, waiting for the user's screenshots (`mm-ui-layout-capture`): event / service / sheet popups, the battle line, picture placement.
 
 ## Round 2 (services) in numbers
 

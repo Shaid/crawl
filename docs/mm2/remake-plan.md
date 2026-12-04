@@ -70,6 +70,13 @@ Flow: `detect(files)` (file names and sizes of `mm2` 181,524, `map.dat`, `attrib
 - `events.test.ts` (8): event.dat scripts in play (game-rules 16).
 - `services.test.ts` (11): the temple door two steps north of the start (Y / N, costs and keys in the view, Esc leaves), healing through the event equal to the verified interpreter with the service at its call (null control: no heal), a `visit` per service equal to a direct `runService` with the same keys (null control: another script), training through the hall (null control: one XP short), buying and selling at the blacksmith for the shown prices, save / restore mid-service, the service keys and the member view (stats, conditions, item ids).
 
+## Original-mode screen (design phase A, `tools/mm-classic/`)
+
+The shell's MM2 view and the walker hook draw the game's own screen (game-rules 18): `mm2/screen.ts` (the harnessed explore screen), `mm2/screens.ts` (per-mode
+overlays: code-read encounter window, hyp popups), `mm2/adapter.ts` (`Mm2Classic`: engine view -> `MmClassicView` and the legal action list, one per key / click),
+`mm2/presenter.ts` (font, palette, `.anm` pictures, hotspots), `mm2/view.ts` (the shell surface). Retail files are read at run time. `?hud=1` brings back the debug
+HUD, `?mm2view=walker` the old walker-only view (shell) and `&hud=1` the old HUD in the walker hook. The shell-policy keys (W/S/Q/E, M, F1-F5) stay as aliases.
+
 ## Playing it
 
 `npm run dev`, then `/tools/walker/index.html?game=mm2&play=1` (dev server only: the retail files come through the `/data/` middleware). W/S move, Q/E turn, R rest, U unlock, B bash, T train, M meets monsters (debug); at an encounter A attack, H hide, R run, B bribe 100 gold; in battle Space plays a round, 1-6 select a member, C queues that member's first combat spell, F run, X wait, V shoot. The walker view draws the static map, so an opened door is not drawn open (the HUD says what is ahead). Headless frames were looked at in a real browser (the engine pose drives the 3D view and the minimap); they are not committed (retail art). A town service (two steps north of the start is the temple) or an event script waiting takes every letter, digit, Space and Esc as the game's own key read (the HUD lists the keys the service accepts); F1-F5 open the inn, training, temple, guild and blacksmith without their cells (debug). In the shell (`/tools/remake/index.html?launch=mm2`) the in-picture view hands those keys to the waiting service before the static key map. Screenshots of this round: `build/mm2-services/` (gitignored).
