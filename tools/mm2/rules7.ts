@@ -632,8 +632,13 @@ function afterNoMatch(m: Mem, pos: number) {
  */
 export function resumeAfterBattle(m: Mem, tag: BattleTag, outcome: { victory: number; w20302: number }): void {
   if (tag.site === 'service') {
-    // the selector returns to the script loop with the abort byte set (the service may have written it: 253's own answer is the plain abort here, 1)
-    if (tag.svc === 'svc253') m.w8(A(EV.abort), 1);
+    // the selector returns to the script loop with the abort byte set; 253 (CODE+0x161B6, the same code as the in-routine path above): the control room's answer
+    // 2 (won) sends the party to the home town (A4-31218 = A4-31148, A4-31046 = 1, then the inn's hand-over), 3 (time out) runs the game-over routine, else 1
+    if (tag.svc === 'svc253') {
+      const ab = m.r8(A(EV.abort));
+      if (ab === 2) { m.w8(A(EV.screen), m.r8(A(-31148))); m.w16(A(-31046), 1); }
+      else if (ab !== 3) m.w8(A(EV.abort), 1);
+    }
     if (tag.deferred) { loadRecord(m); parseRecord(m); }
     return;
   }

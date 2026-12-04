@@ -29,7 +29,7 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
   const g = ctx.canvas.getContext('2d')!;
   ctx.canvas.width = W; if (ctx.canvas.height < H) ctx.canvas.height = H;
   const tg = textCanvas.getContext('2d')!, pg = picCanvas.getContext('2d')!;
-  let t = 0;
+  let t = 0, ctlMs = 0;
   const anim = new TitleAnim();
   const send = (a: MmAction | null) => {
     if (!a) return false;
@@ -52,6 +52,25 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
         if (buf) { pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0); }
         return;
       }
+      if (st.mode === 'control') {
+        // the control room (game-rules 22.1): the endgame.32 picture (clip 0) under the text screen, the closing animation's clips (1..11, drawn into the closing
+        // window) over it; the last clip of each place; hyp: the picture's own palette and these layers (mm-ui-layout-capture).
+        // The timed prompt's clock: one poll of the input port per 75 ms of real time (hyp pace), sent every half second
+        const eg = pres.image('endgame.32');
+        const clips = (top: boolean) => {
+          if (!eg || !pres.blits.length) return;
+          const buf = new Uint8ClampedArray(W * H * 4), pal = paletteWordsToRGB(eg.paletteWords);
+          const last = new Map<string, [number, number, number]>();
+          for (const b of pres.blits) last.set(`${b[1]},${b[2]}`, b);
+          for (const [c, x, y] of last.values()) { const f = eg.frames[c]; if (f && (c > 0) === top) blitIndexed(buf, f, pal, x, y + 8); }
+          pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0);
+        };
+        clips(false); g.drawImage(textCanvas, 0, 0); clips(true);
+        const cv = Mm2Engine.view(st).control;
+        if (cv && cv.phase !== 'word') { ctlMs += frame.dtMs; if (ctlMs >= 500) { const polls = Math.floor(ctlMs / 75); ctlMs -= polls * 75; ctx.command({ kind: 'ctlWait', polls }); } }
+        return;
+      }
+      ctlMs = 0;
       const pic = pres.picture(st);
       if (pic === 'view') { walker.render(view, frame); g.drawImage(viewCanvas, VIEW.srcX, VIEW.srcY, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h); }
       else if (typeof pic === 'object') {

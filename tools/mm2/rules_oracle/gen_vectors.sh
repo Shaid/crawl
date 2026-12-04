@@ -71,3 +71,10 @@ for spec in svctavern:3000:250 svctele:1000:150 svcfight:1000:150 svcportal:1500
   $PY rules14.py $unit generated/$unit.json --n $n
   $PY rules14.py subset generated/$unit.json vectors/$unit.json.gz --n $sub --synthetic
 done
+# pass 13 (game-rules 22): the control room CODE+0x14EA4 and the map loader CODE+0x1B2A run whole (rules15.py; the room's two constant words are synthetic in
+# every vector; `mlgotoretail` uses the user's attrib.dat and stays in generated/)
+$PY rules15.py ctlroom generated/ctlroom.json --n 300   # ~3 s a vector (the time-out runs poll 12,000 times)
+$PY rules15.py subset generated/ctlroom.json vectors/ctlroom.json.gz --n 30
+$PY rules15.py mlgoto generated/mlgoto.json --n 3000
+$PY rules15.py subset generated/mlgoto.json vectors/mlgoto.json.gz --n 8
+$PY rules15.py mlgotoretail generated/mlgotoretail.json --n 1000

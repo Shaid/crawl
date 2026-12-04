@@ -7,14 +7,14 @@
  *
  * Evidence grades used in the notes: harness = the routine is diffed against the retail 68k code; code = read from the code, not run; hyp = a guess marked as such.
  */
-import { FlatMem, dataImage, MON_BASE, EVF_BASE, GLOBE_BASE } from './image';
+import { FlatMem, dataImage, MON_BASE, EVF_BASE, GLOBE_BASE, RES_BASE, RES_LEN, ATT_BASE, OS_BASE, OS_LEN } from './image';
 import { g } from '../rules-mem';
 import { randRange, charPtr, spellSpCost, spellGemGate, spellSpGate, xpAward, SPELL_COST_SLOT, SPELL_GEMS_SLOT } from '../rules';
 import { pickTargetMelee, pickTargetRanged, monsterTurn, monsterSpecial, resolvePartyHit, damageMonster, monsterDies, treasure } from '../rules3';
 import { monsterMelee, damageChar } from '../rules';
 import { encounter, type PromptScript } from '../rules2';
 import { castSpell, castCombat, castNonCombat, monsterSpellVerb, partyEffect, callForHelp, equipCommand, NC_SPELLS, CB_SPELLS, type CastIo } from '../rules4';
-import { loadTable, loadAttribRecord, rosterToggle, unlockDoor, bashDoor, shopPrice, buyItem, chargeCast, castNonCombat2, NC_SPELLS2 } from '../rules5';
+import { loadTable, rosterToggle, unlockDoor, bashDoor, shopPrice, buyItem, chargeCast, castNonCombat2, NC_SPELLS2 } from '../rules5';
 import { monsterAdvance, monsterHitOne, monsterSpray, monsterCondAll, monsterCondOne, payPool, sellItem, hallLoop } from '../rules6';
 import { areaType, terrainSet, faceMasks, viewCells, dispatch, stepForward, stepBack, tick, commandEnd, loopHead, cleanup, restCommand, restTail, searchCommand,
   MlStop, type MlIo, type MlCalls } from '../rules10';
@@ -30,12 +30,14 @@ import { runService, spellLevelOf, SERVICE_ENTRY, type ServiceName, type SvcIo }
 import { unpackGlobe, GLOBE_LEN, noText, type MenuItem, type FeText } from '../rules9';
 import { commandMenu, nullBcTty, monsterList, partyLines, type Bc, type BcTty, type BcAllowed } from '../rules11';
 import { playFront, menuPick, type FeScreen, type FeWait } from './front';
+import { mapLoader, controlRoom, type CtlSecret, type CtlEnd, type GotoIo } from '../rules13';
+import { codeHunk } from '../../mm-classic/mm2/exe';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 export const REQUIRED: Record<string, number> = { 'mm2': 181524, 'map.dat': 30720, 'attrib.dat': 3840, 'monsters.dat': 6656, 'items.dat': 5120, 'spells.dat': 256, 'roster.dat': 8320 };
 /** read when present, not part of detection (an older save's fingerprint stays valid): event.dat drives the event scripts */
-export const OPTIONAL = ['event.dat', 'globe.32'];
+export const OPTIONAL = ['event.dat', 'globe.32', 'str.dat'];
 const ROSTER = -10814, CH = 130;
 const CLASS_NAMES = ['Knight', 'Paladin', 'Archer', 'Cleric', 'Sorcerer', 'Robber', 'Ninja', 'Barbarian'];
 
@@ -54,6 +56,10 @@ export interface Mm2World {
   evf: Uint8Array;
   /** the user's globe.32 (the title menu's text pages and the viewer's prompts; empty when absent) */
   globe?: Uint8Array;
+  /** the control room's two constant words, read from the user's executable at load (never stored, never shown) */
+  secret?: CtlSecret;
+  /** the user's str.dat (the text blocks CODE+0x9666 loads: the control room's lines); empty when absent */
+  strdat?: Uint8Array;
 }
 
 export type Order =
@@ -98,10 +104,15 @@ export type Mm2Cmd =
   /** the title's menu (front end): one of the six items of the menu strip */
   | { kind: 'menu'; item: MenuItem }
   /** a key for the front-end screen waiting (roster screen, creation, viewer, a text page) */
-  | { kind: 'feKey'; key: number | string };
+  | { kind: 'feKey'; key: number | string }
+  /** the control room (game-rules 22): a key, or `polls` polls of the input port with no key (the timed prompt's clock runs 75 units a poll) */
+  | { kind: 'ctlKey'; key: number | string }
+  | { kind: 'ctlWait'; polls?: number }
+  /** debug: open the control room directly, as after a won fight of service 253 (the game reaches it only through event opcode 0x0E selector 253) */
+  | { kind: 'controlRoom' };
 
 export type Mm2Event = { tick: number; what: string; [k: string]: unknown };
-export type Mode = 'explore' | 'prompt' | 'battle' | 'over' | 'event' | 'service' | 'front' | 'chest';
+export type Mode = 'explore' | 'prompt' | 'battle' | 'over' | 'event' | 'service' | 'front' | 'chest' | 'control';
 
 export interface Prompt { surprise: number; monsters: { id: number; name: string }[]; count: number }
 
@@ -142,7 +153,12 @@ export interface Mm2State {
   bk?: BattleWait | null;
   /** battle: who the menu asks next and what it allows (from the round replayed to its first key wait; null = the round needs no key) */
   bwait?: BattleAsk | null;
+  /** the control room CODE+0x14EA4 waiting for a key ('control' mode, game-rules 22): the memory before it, the keys and idle polls so far, the interpreter's tag to resume */
+  ctl?: CtlWait | null;
+  /** the water hazard's message waiting for a key (game-rules 20.2): the memory before the loop head and the command key it ran after */
+  hz?: { snap: FlatMem; k: number } | null;
 }
+export interface CtlWait { snap: FlatMem; keys: number[]; shown: number; tag: BattleTag; phase: string }
 export interface BattleWait { snap: FlatMem; keys: number[]; shown: number }
 export interface BattleAsk { member: number; ctx: string; allowed: BcAllowed }
 export interface EvWait { snap: FlatMem; answers: (number | number[])[]; need: 'key' | 'line'; which: number; shown: number; visit?: ServiceName | Service2Name; visitArg?: number }
@@ -161,8 +177,9 @@ const b64 = (u: Uint8Array): string => { let s = ''; for (let i = 0; i < u.lengt
 const unb64 = (s: string): Uint8Array => { const t = atob(s); const u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-function loadMem(world: Mm2World): FlatMem {
+function loadMem(world: Mm2World, res?: Uint8Array): FlatMem {
   const m = FlatMem.fresh(world.img, world.evf);
+  wireResident(m, world, res);
   // the overlay's table loaders (rules5 `loadTable`, harness 14.1): items (byte-swapping the gold word), spells, monsters into their allocation
   loadTable(m, 'items', Array.from(world.itemsRaw));
   loadTable(m, 'spells', Array.from(world.spellsRaw));
@@ -174,6 +191,17 @@ function loadMem(world: Mm2World): FlatMem {
   }
   return m;
 }
+
+let OS_STUB = new Uint8Array(0);
+/** the resident map and attrib.dat the map loader reads (A4-4364, A4-31222; game-rules 22.2) */
+function wireResident(m: FlatMem, world: Mm2World, res?: Uint8Array) {
+  m.att = world.attribRaw; m.w32(A(-31222), ATT_BASE);
+  if (!OS_STUB.length) { OS_STUB = new Uint8Array(OS_LEN); const v = new DataView(OS_STUB.buffer); v.setUint32(48, OS_BASE + 0x100); v.setUint32(0x104, OS_BASE + 0x200); }
+  m.os = OS_STUB; m.w32(A(-1268), OS_BASE);
+  if (res) { m.res = res; m.w32(A(-4364), RES_BASE); }
+}
+/** the live map buffer: the 60 screens (doors opened stay open) padded to the page cache's reach (a neighbour byte 0xFF reads page 0xFE00) */
+function mapBuffer(maps: Uint8Array): Uint8Array { const b = new Uint8Array(RES_LEN); b.set(maps.subarray(0, Math.min(maps.length, RES_LEN))); return b; }
 
 /** the roster file into the 48 resident records: word and long fields are little endian on disk and byte-swapped on load (roster.ts, asm 0x3290) */
 function loadRoster(m: FlatMem, raw: Uint8Array) {
@@ -193,24 +221,28 @@ function flushPages(st: Mm2State) {
   const m = st.mem, sc = m.r8(A(SCREEN)), o = sc * 512;
   for (let i = 0; i < 256; i++) { st.maps[o + i] = m.r8(A(-21946) + i); st.maps[o + 256 + i] = m.r8(A(-21690) + i); }
 }
-/** make `screen` the current one: pages, the attrib record (rules5 `loadAttribRecord`, harness 14.3), the area-type flag, position and facing bytes */
+/** make `screen` the current one: the game's map loader CODE+0x1B2A (rules13 `mapLoader`, harness `mlgoto`, game-rules 22.2) on the live memory: area type,
+ * overland flag, the area's images (handles only: the view draws from the user's files), the attrib record, the graphics set, the event record, the page cache from
+ * the live map, the position (x = 0xFF: the attrib entry square), the view cells and dark view; the facing is the engine's (the loader keeps it) */
 function enterScreen(st: Mm2State, screen: number, x: number, y: number, facing: number) {
   const m = st.mem;
-  st.screen = screen;
-  m.w8(A(SCREEN), screen);
-  for (let i = 0; i < 256; i++) { m.w8(A(-21946) + i, st.maps[screen * 512 + i]); m.w8(A(-21690) + i, st.maps[screen * 512 + 256 + i]); }
-  m.w32(A(-31222), 0);
-  loadAttribRecord(m, Array.from(st.world.attribRaw.subarray(screen * 64, screen * 64 + 64)));
-  screenBytes(st);
-  if (st.world.evf.length) { loadRecord(m); m.w16(A(-31060), 0xffff); m.w8(A(-31058), 1); }   // the screen loader: the location's event record, parsed on first use; events re-armed (CODE+0x1CE0, code)
-  m.w8(A(PX), x); m.w8(A(PY), y);
   st.facing = facing & 3;
+  m.w8(A(FACE), LETTERS[st.facing]); faceMasks(m);
+  mapLoader(m, gotoIo(st), screen, x, y);
+  st.screen = m.r8(A(SCREEN));
   syncCell(st);
 }
+/** the map loader's host calls: a file load answers a handle that names the file (its CODE offset), the event record is rules7 `loadRecord` (harness); the screen
+ * drawing is the view's */
+function gotoIo(st: Mm2State): GotoIo {
+  return { call: (name, args) => {
+    if (name === 'load') return 0x3c0000 + args[0];
+    if (name === 'evrec' && st.world.evf.length) loadRecord(st.mem);
+    return 0;
+  } };
+}
 const FACE = -31153, LETTERS = [0x4e, 0x45, 0x53, 0x57];   // st.facing 0..3 = N E S W (N is +y)
-/** what the map loader CODE+0x1B2A sets besides the pages and the attrib record (code; its parts are rules10 `areaType` / `terrainSet` and the page cache
- * CODE+0x2546 `loadPages`, harness): the area type A4-31203, the overland flag A4-31202 (types 3, 4, 6), the overland graphics set A4-30304, the cached
- * screen A4-31206 and the four neighbours' visual pages (read from `maps` instead of the resident map pointer) */
+/** version-1 saves: what the map loader sets besides the pages and the attrib record (the old engine's stand-in, kept for loading those saves) */
 function screenBytes(st: Mm2State) {
   const m = st.mem, sc = st.screen, t = areaType(m, sc);
   m.w8(A(-31203), t); m.w8(A(OUTDOOR), t === 3 || t === 4 || t === 6 ? 1 : 0);
@@ -229,8 +261,9 @@ function syncCell(st: Mm2State) {
 }
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 export function newGameState(world: Mm2World, seed: number, o: Mm2NewGame = {}): Mm2State {
-  const mem = loadMem(world);
-  const st: Mm2State = { world, seed, tick: 0, mem, maps: Uint8Array.from(world.map), facing: 0, mode: 'explore', prompt: null, round: 0, loot: [], chest: null, cont: null, screen: 0, from: null, ev: null, evBattle: null, evText: [], svc: null, msgLog: [] };
+  const res = mapBuffer(world.map);
+  const mem = loadMem(world, res);
+  const st: Mm2State = { world, seed, tick: 0, mem, maps: res.subarray(0, world.map.length), facing: 0, mode: 'explore', prompt: null, round: 0, loot: [], chest: null, cont: null, screen: 0, from: null, ev: null, evBattle: null, evText: [], svc: null, msgLog: [] };
   const m = mem;
   m.w32(A(-24802), seedToRng(seed));
   loadRoster(m, world.rosterRaw);
@@ -241,6 +274,7 @@ export function newGameState(world: Mm2World, seed: number, o: Mm2NewGame = {}):
   party.forEach((idx, n) => { m.w8(A(-24162), n); m.w8(A(-24161), 0); rosterToggle(m, idx); });
   const at = world.attrib[o.screen ?? 0];
   const ent = at.entryCoord;
+  m.w8(A(SCREEN), 0xff); m.w8(A(-31206), 0xff);   // hyp: nothing loaded yet (the start-up's own first load is not traced), so the first map load reads everything
   enterScreen(st, o.screen ?? 0, o.x ?? (ent & 15), o.y ?? (ent >> 4), o.facing ?? 0);
   // each character wields the first thing in the pack (the starters carry their weapon there): the real equip command (harness 13.6)
   if (o.equipAll !== false && !o.front) for (let s = 0; s < s16(m.r16(A(PSIZE))); s++) equipCommand(m, charPtr(m, s), { keys: [], picks: [0x41], kills: [] });
@@ -811,12 +845,107 @@ function afterEventBattle(st: Mm2State, emit: Emit) {
   if (tag.site === 'service') {
     // the service's own rest after its fight (rules12, harness), then what the interpreter does after the call; its 'press a key' waits are answered (remake)
     const s2 = service2Of(tag.svc ?? '', []);
+    let room = false;
     if (s2) serviceAfterBattle(m, s2.name, { calls: [], key: () => 0x20, ui: (what, d) => emit('service-ui', { service: s2.name, ui: what, ...d }),
-      onCall: n2 => { if (n2 === 'control') emit('service-control', { service: s2.name }); } });
+      onCall: n2 => { if (n2 === 'control') { emit('service-control', { service: s2.name }); room = true; } } });
+    if (room && st.world.secret) { openControl(st, tag, emit); return; }   // the control room (rules13, harness): the interpreter's tail runs when it ends
   }
   if (!(tag.site === 'service' && tag.pos < 0)) resumeAfterBattle(m, tag, { victory: m.r8(A(-30653)), w20302: m.r16(A(-20302)) });   // the real encounter rule wrote both
   syncCell(st);
   if (st.mode === 'explore') mainTail(st, emit);
+}
+
+// ---- the control room (rules13 `controlRoom`, harness `ctlroom`, game-rules 22.1) ---------------------------------------------------------------------------------------------------
+/** the two constant words the room compares with, from the user's executable (CODE+0x15512, 10 bytes and its NUL; CODE+0x14932, 8 bytes): kept in memory only */
+function ctlSecret(exe: Uint8Array): CtlSecret | undefined {
+  try { const c = codeHunk(exe); return { word: c.slice(0x15512, 0x1551d), answer: c.slice(0x14932, 0x1493a) }; } catch { return undefined; }
+}
+/** CODE+0x9666(n) / 0x976E (code): str.dat block n into the buffer A4-3794 (the file's bytes from the offset table A4-29160, then 0x924 bytes decoded: + 0x1C, 0x1D -> 0)
+ * and the next strings of it; service 253 fills the guardians' and the control room's text tables with block 3 before its fight (CODE+0x1493C) */
+function textBlock(m: FlatMem, strdat: Uint8Array | undefined, n: number) {
+  const buf = A(-3794), off = m.r16(A(-29160) + 2 * n), len = (m.r16(A(-29160) + 2 * n + 2) - off) & 0xffff;
+  if (strdat) for (let i = 0; i < Math.min(len, 0x924); i++) m.w8(buf + i, strdat[off + i] ?? 0);
+  for (let i = 0; i < 0x924; i++) { let b = (m.r8(buf + i) + 0x1c) & 0xff; if (b === 0x1d) b = 0; m.w8(buf + i, b); }
+  m.w16(A(-29162), 0);
+}
+function nextText(m: FlatMem): number {
+  const p = A(-3794) + s16(m.r16(A(-29162)));
+  for (;;) { const i = s16(m.r16(A(-29162))); m.w16(A(-29162), i + 1); if (i >= 0x923 || m.r8(A(-3794) + i) === 0) break; }
+  return p;
+}
+const CTL_TABLES: [number, number][] = [[-24102, 4], [-24086, 4], [-24070, 14], [-24014, 4], [-23998, 11], [-23954, 10]];
+class NeedCtl extends Error { constructor() { super('control room input'); } }
+function openControl(st: Mm2State, tag: BattleTag, emit: Emit) {
+  const m = st.mem;
+  if (st.world.strdat?.length) { textBlock(m, st.world.strdat, 3); for (const [d, n] of CTL_TABLES) for (let i = 0; i < n; i++) m.w32(A(d) + 4 * i, nextText(m)); }
+  st.ctl = { snap: m.clone(), keys: [], shown: 0, tag, phase: 'word' };
+  st.mode = 'control';
+  emit('control-open', {});
+  runControl(st, emit);
+}
+interface CtlRun { end: CtlEnd | null; phase: string; calls: [string, number[]][] }
+/** the room replayed from its snapshot with the keys so far (`t` / `s`: a text screen and the executable's strings for the view's picture) */
+function playControl(st: Mm2State, m: FlatMem, t: BcTty = nullBcTty(), s: FeText = noText): CtlRun {
+  const w = st.ctl!;
+  m.setFrom(w.snap);
+  const keys = [...w.keys], calls: [string, number[]][] = [];
+  let blits = 0;
+  const run: CtlRun = { end: null, phase: 'word', calls };
+  const io = {
+    key: () => { while (keys.length && keys[0] < 0) keys.shift(); if (!keys.length) { run.phase = 'word'; throw new NeedCtl(); } return keys.shift()!; },
+    poll: () => {
+      if (keys.length && keys[0] < 0) { keys[0]++; if (keys[0] === 0) keys.shift(); return 0; }
+      if (!keys.length) { run.phase = blits > 1 ? 'closing' : 'timed'; throw new NeedCtl(); }
+      return keys.shift()!;
+    },
+    call: (name: string, args: number[]) => {
+      calls.push([name, args]);
+      if (name === 'blit') blits++;
+      if (name === 'cleanup') cleanup(m);   // the end-of-script cleanup CODE+0x171AC (rules10, harness)
+      return name === 'load' ? 0x3c0000 + args[0] : 0;
+    },
+  };
+  try { run.end = controlRoom({ m, t, s, io, secret: st.world.secret! }); } catch (e) { if (!(e instanceof NeedCtl)) throw e; }
+  return run;
+}
+function runControl(st: Mm2State, emit: Emit) {
+  const w = st.ctl!, m = st.mem;
+  const r = playControl(st, m);
+  for (const [name, args] of r.calls.slice(w.shown)) if (name === 'save') emit('roster-saved', {}); else if (name === 'blit' && args[0] > 0) emit('control-frame', { clip: args[0] });
+  w.shown = Math.max(w.shown, r.calls.length);
+  if (!r.end) { w.phase = r.phase; emit('control-input', { phase: r.phase, time: m.r32(A(-31050)) }); return; }
+  const tag = w.tag;
+  st.ctl = null;
+  emit(r.end === 'won' ? 'game-won' : r.end === 'timeout' ? 'control-timeout' : 'control-wrong', {});
+  // the interpreter after the service (CODE+0x161B6, rules7 `resumeAfterBattle`): 2 -> the home town and the inn's hand-over; 3 -> the game-over routine
+  resumeAfterBattle(m, tag, { victory: m.r8(A(-30653)), w20302: m.r16(A(-20302)) });
+  const ab = m.r8(A(-31210));
+  if (ab === 2) { st.mode = 'explore'; openFront(st, 'inn', emit); return; }
+  if (ab === 3) {
+    // CODE+0x14106 (code): the death counter A4-31090 + 1, a message, sound 7, Enter, the home town, the roster read back from disk (not modelled: the remake keeps it), the inn
+    m.w16(A(-31090), m.r16(A(-31090)) + 1); m.w8(A(SCREEN), m.r8(A(-31148)));
+    st.mode = 'explore'; openFront(st, 'inn', emit); return;
+  }
+  st.mode = 'explore';
+  syncCell(st);
+  mainTail(st, emit);
+}
+function controlCmd(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'ctlKey' | 'ctlWait' }>, emit: Emit) {
+  const w = st.ctl!;
+  if (cmd.kind === 'ctlKey') w.keys.push(typeof cmd.key === 'string' ? cmd.key.charCodeAt(0) & 0xff : cmd.key & 0xffff);
+  else {
+    if (w.phase === 'word') { emit('refused', { cmd: 'ctlWait', why: 'the room waits for a typed word' }); return; }
+    const n = Math.max(1, Math.min(20000, cmd.polls ?? 13));
+    if (w.keys.length && w.keys[w.keys.length - 1] < 0) w.keys[w.keys.length - 1] -= n; else w.keys.push(-n);
+  }
+  runControl(st, emit);
+}
+/** the control room's picture for the view: the room replayed onto `t` with the executable's strings (game-rules 22.1) */
+export function controlPicture(st: Mm2State, t: BcTty, s: FeText): { phase: string; time: number; blits: [number, number, number][] } | null {
+  if (!st.ctl) return null;
+  const c = st.mem.clone();
+  const r = playControl(st, c, t, s);
+  return { phase: r.phase, time: c.r32(A(-31050)), blits: r.calls.filter(x => x[0] === 'blit').map(x => [x[1][0], x[1][1], x[1][2]] as [number, number, number]) };
 }
 
 // ---- encounters -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -872,7 +1001,7 @@ function mlIo(st: Mm2State, emit: Emit, keys: number[] = []): MlIo & { battle: b
       else if (name === 'battle') io.battle = true;
       else if (name === 'gameover') { st.mode = 'over'; emit('party-wiped', {}); }
     },
-    ui: what => { if (what === 'hazard') emit('swept', {}); },
+    ui: what => { if (what === 'hazard') emit('swept', {}); },   // the message, then the key wait (worldRound)
   };
   return io;
 }
@@ -894,15 +1023,26 @@ function mlBegin(st: Mm2State): boolean {
 }
 /** the loop head after a command `k` (rules10 `loopHead`, harness): the wandering roll (attrib +0x09; void after a move or a won fight), the water
  * monsters, the overland water hazard; a fight runs in the engine's prompt / battle modes and the events come after it */
-function worldRound(st: Mm2State, emit: Emit, k: number) {
+function worldRound(st: Mm2State, emit: Emit, k: number, keys: number[] = []) {
   if (st.mode !== 'explore') return;
-  const m = st.mem, io = mlIo(st, emit, [0x20]);   // the hazard's message waits for a key: the remake shows it in the log and goes on
-  const r = loopHead(m, io, { key: k, quit: false }, { hostTail: true });
+  // the water hazard's message (CODE+0x54F2 with the string at CODE+0x121C) waits for a key (CODE+0x22586, game-rules 20.2): without one the loop head stops there,
+  // the engine waits in the 'event' mode (`hz`) and the key replays the loop head from the memory before it (same draws)
+  const m = st.mem, io = mlIo(st, emit, keys), snap = m.clone();
+  let r: ReturnType<typeof loopHead>;
+  try { r = loopHead(m, io, { key: k, quit: false }, { hostTail: true }); }
+  catch (e) { if (!(e instanceof MlStop)) throw e; st.hz = { snap, k }; st.mode = 'event'; emit('event-input', { need: 'key', hazard: true }); return; }
   if (st.mode !== 'explore') return;
   if (r === 'battle') { st.cont = { step: 'tail', key: k }; emit('wandering', { water: m.r8(A(SLOTTYPE)) >= 0xe1 }); startEncounter(st, emit, true); return; }
   if (r === 'tail') mainTail(st, emit);
 }
 /** LAB_010D..LAB_010F (code; rules10 `loopTail`, harness): the square's events while re-armed, then a found item marked 0xFE (the temple's gift) is handed over */
+/** the key the hazard's message waited for: the loop head again from its memory with the key (the party is put on the attrib entry square, game-rules 20.2) */
+function hazardKey(st: Mm2State, key: number, emit: Emit) {
+  const h = st.hz!; st.hz = null;
+  if ((key & 0xffff) === 0) key = 0x20;   // CODE+0x1230 waits for a non-zero key
+  st.mem.setFrom(h.snap); st.mode = 'explore';
+  worldRound(st, emit, h.k, [key & 0xffff]);
+}
 function mainTail(st: Mm2State, emit: Emit) {
   const m = st.mem;
   eventLoop(st, emit);
@@ -1069,21 +1209,23 @@ export function stepState(st: Mm2State, cmds: Mm2Cmd[]): Mm2Event[] {
       } break;
       case 'encounter': if (needs(['explore'])) startEncounter(st, emit); break;
       case 'prompt': if (needs(['prompt'])) answerPrompt(st, cmd, emit); break;
-      case 'round': if (st.mode === 'event') answerEvent(st, 0x20, emit); else if (needs(['battle'])) runRound(st, cmd.orders ?? [], emit); break;
+      case 'round': if (st.mode === 'event' && st.hz) hazardKey(st, 0x20, emit); else if (st.mode === 'event') answerEvent(st, 0x20, emit); else if (needs(['battle'])) runRound(st, cmd.orders ?? [], emit); break;
       case 'battleKey': if (needs(['battle'])) battleKey(st, typeof cmd.key === 'string' ? cmd.key.charCodeAt(0) & 0xff : cmd.key & 0xffff, emit); break;
-      case 'answer': if (st.mode === 'chest') chestKey(st, cmd.key, emit); else if (needs(['event', 'service'])) answerEvent(st, cmd.key, emit); break;
+      case 'answer': if (st.mode === 'chest') chestKey(st, cmd.key, emit); else if (st.mode === 'event' && st.hz) hazardKey(st, cmd.key, emit); else if (needs(['event', 'service'])) answerEvent(st, cmd.key, emit); break;
       case 'search': if (needs(['explore'])) searchCmd(st, emit); break;
       case 'chestKey': if (needs(['chest'])) chestKey(st, cmd.key, emit); break;
       case 'svcKey': if (needs(['service'])) answerEvent(st, typeof cmd.key === 'string' ? cmd.key.charCodeAt(0) & 0xff : cmd.key & 0xffff, emit); break;
       case 'visit': if (needs(['explore'])) vmRun(st, m.clone(), [], 0, emit, cmd.service); break;
       case 'trigger': if (needs(['explore'])) { syncCell(st); m.w8(A(-31058), 1); eventLoop(st, emit); } break;
-      case 'answerLine': if (needs(['event', 'service'])) answerEvent(st, Array.from(cmd.text.slice(0, 10), c => c.charCodeAt(0) & 0xff), emit); break;
+      case 'answerLine': if (st.mode === 'event' && st.hz) hazardKey(st, 0x20, emit); else if (needs(['event', 'service'])) answerEvent(st, Array.from(cmd.text.slice(0, 10), c => c.charCodeAt(0) & 0xff), emit); break;
       case 'takeLoot': if (needs(['explore'])) takeLoot(st, cmd.char, emit); break;
       // debug: one-item shop and a direct training call (the real flows are the 'svcKey' commands of the services above)
       case 'shopBuy': if (needs(['explore'])) shopBuyCmd(st, cmd, emit); break;
       case 'shopSell': if (needs(['explore'])) shopSellCmd(st, cmd, emit); break;
       case 'train': if (needs(['explore'])) trainCmd(st, cmd.char, emit); break;
       case 'menu': case 'feKey': if (needs(['front'])) frontCmd(st, cmd, emit); break;
+      case 'ctlKey': case 'ctlWait': if (needs(['control'])) controlCmd(st, cmd, emit); break;
+      case 'controlRoom': if (needs(['explore'])) { if (st.world.secret) openControl(st, { site: 'service', deferred: false, pos: -1, svc: 'svc253' }, emit); else emit('refused', { cmd: 'controlRoom', why: 'no executable' }); } break;
       case 'warp': if (needs(['explore'])) { flushPages(st); enterScreen(st, cmd.screen, cmd.x ?? (st.world.attrib[cmd.screen].entryCoord & 15), cmd.y ?? (st.world.attrib[cmd.screen].entryCoord >> 4), cmd.facing ?? 0); emit('warp', { screen: cmd.screen }); } break;
     }
   }
@@ -1160,13 +1302,15 @@ export interface Mm2View {
   chest: { screen: string; picture?: number; trapLevel?: number; magic?: boolean; trapped?: boolean; textPtr?: number; optionPtrs?: number[] } | null;
   gameOver: boolean;
   /** the event message area (the user's own event.dat text) and what a waiting script needs */
-  event?: { text: string[]; need: 'key' | 'line' | null };
+  event?: { text: string[]; need: 'key' | 'line' | null; /** the water hazard's message waits (the string at CODE+0x121C on the message line) */ hazard?: boolean };
   /** the town service open now ('service' mode) */
   service: Mm2ServiceView | null;
   /** the message stream: the last lines the engine described (events, service messages), oldest first */
   messages: { tick: number; text: string }[];
   /** the front-end screen open ('front' mode) and the keys it has taken */
   front?: { screen: FeScreen; keys: number } | null;
+  /** the control room waiting ('control' mode): 'word' (the typed word), 'timed' (the timed prompt; `time` the units left, 60,000 a minute), 'closing' (the closing pictures) */
+  control?: { phase: string; time: number; keys: number } | null;
 }
 
 const idList = (m: FlatMem, ch: number, off: number) => Array.from({ length: 6 }, (_, i) => m.r8(ch + off + i));
@@ -1274,6 +1418,8 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       monsterNames: decodeMonsters(monstersRaw).map(r => r.name), itemNames: decodeItems(itemsRaw).map(r => r.name),
       evf: files.has('event.dat') ? (files.read('event.dat') ?? new Uint8Array(0)) : new Uint8Array(0),
       globe: files.has('globe.32') ? (files.read('globe.32') ?? undefined) : undefined,
+      secret: ctlSecret(get('mm2')),
+      strdat: files.has('str.dat') ? (files.read('str.dat') ?? undefined) : undefined,
     };
   },
   newGame(world, seed, opts?: unknown) { return newGameState(world, seed, opts as Mm2NewGame | undefined); },
@@ -1296,10 +1442,11 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       found: { gold: m.r32(A(-16144)), gems: m.r16(A(-16146)), items: [0, 1, 2].map(i => m.r8(A(-16156) + i)).filter(Boolean).map(id => ({ id, name: st.world.itemNames[id] })) },
       chest: st.mode === 'chest' && st.chest ? { screen: st.chest.screen, ...chestInfo(st.chest) } : null,
       gameOver: st.mode === 'over',
-      event: { text: [...st.evText], need: st.ev && !st.svc ? st.ev.need : null },
+      event: { text: [...st.evText], need: st.hz ? 'key' : st.ev && !st.svc ? st.ev.need : null, ...(st.hz ? { hazard: true } : {}) },
       service: st.svc ? serviceView(st, st.svc) : null,
       messages: [...st.msgLog],
       front: st.mode === 'front' && st.fe ? { screen: st.fe.screen, keys: st.fe.keys.length } : null,
+      control: st.mode === 'control' && st.ctl ? { phase: st.ctl.phase, time: m.r32(A(-31050)), keys: st.ctl.keys.length } : null,
     };
   },
   save(st): Uint8Array {
@@ -1307,23 +1454,30 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
     const chest = st.chest ? { ...st.chest, snap: b64(st.chest.snap.win) } : null;
     const o = { v: 2, seed: st.seed, tick: st.tick, facing: st.facing, mode: st.mode, prompt: st.prompt, round: st.round, loot: st.loot, chest, cont: st.cont ?? null, screen: st.screen, from: st.from, mem: b64(st.mem.win), maps: b64(st.maps), ev, evBattle: st.evBattle, evText: st.evText, svc: st.svc, msgLog: st.msgLog,
       fe: st.fe ? { screen: st.fe.screen, snap: b64(st.fe.snap.win), keys: st.fe.keys, shown: st.fe.shown } : null,
-      bk: st.bk ? { snap: b64(st.bk.snap.win), keys: st.bk.keys, shown: st.bk.shown } : null, bwait: st.bwait ?? null };
+      bk: st.bk ? { snap: b64(st.bk.snap.win), keys: st.bk.keys, shown: st.bk.shown } : null, bwait: st.bwait ?? null,
+      ctl: st.ctl ? { snap: b64(st.ctl.snap.win), keys: st.ctl.keys, shown: st.ctl.shown, tag: st.ctl.tag, phase: st.ctl.phase } : null,
+      hz: st.hz ? { snap: b64(st.hz.snap.win), k: st.hz.k } : null };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world, bytes): Mm2State {
     const o = JSON.parse(new TextDecoder().decode(bytes));
     if (o.v !== 1 && o.v !== 2) throw new Error('mm2: unknown save version');
-    const mem = loadMem(world);
-    mem.win.set(unb64(o.mem));
+    const maps = unb64(o.maps), res = mapBuffer(maps);
+    const mem = loadMem(world, res);
+    mem.win.set(unb64(o.mem)); wireResident(mem, world, res);
     let ev: EvWait | null = null;
-    if (o.ev) { const snap = loadMem(world); snap.win.set(unb64(o.ev.snap)); ev = { snap, answers: o.ev.answers, need: o.ev.need, which: o.ev.which, shown: o.ev.shown, ...(o.ev.visit ? { visit: o.ev.visit, visitArg: o.ev.visitArg ?? 0 } : {}) }; }
+    if (o.ev) { const snap = loadMem(world, res); snap.win.set(unb64(o.ev.snap)); wireResident(snap, world, res); ev = { snap, answers: o.ev.answers, need: o.ev.need, which: o.ev.which, shown: o.ev.shown, ...(o.ev.visit ? { visit: o.ev.visit, visitArg: o.ev.visitArg ?? 0 } : {}) }; }
     let fe: FeWait | null = null;
-    if (o.fe) { const snap = loadMem(world); snap.win.set(unb64(o.fe.snap)); fe = { screen: o.fe.screen, snap, keys: o.fe.keys, shown: o.fe.shown }; }
+    if (o.fe) { const snap = loadMem(world, res); snap.win.set(unb64(o.fe.snap)); wireResident(snap, world, res); fe = { screen: o.fe.screen, snap, keys: o.fe.keys, shown: o.fe.shown }; }
     let chest: ChestWait | null = null;
-    if (o.chest) { const snap = loadMem(world); snap.win.set(unb64(o.chest.snap)); chest = { ...o.chest, snap }; }
+    if (o.chest) { const snap = loadMem(world, res); snap.win.set(unb64(o.chest.snap)); wireResident(snap, world, res); chest = { ...o.chest, snap }; }
     let bk: BattleWait | null = null;
-    if (o.bk) { const snap = loadMem(world); snap.win.set(unb64(o.bk.snap)); bk = { snap, keys: o.bk.keys, shown: o.bk.shown }; }
-    const st: Mm2State = { world, seed: o.seed, tick: o.tick, mem, maps: unb64(o.maps), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot ?? [], chest, cont: o.cont ?? null, screen: o.screen, from: o.from, ev, evBattle: o.evBattle ?? null, evText: o.evText ?? [], svc: o.svc ?? null, msgLog: o.msgLog ?? [], fe, bk, bwait: o.bwait ?? null };
+    if (o.bk) { const snap = loadMem(world, res); snap.win.set(unb64(o.bk.snap)); wireResident(snap, world, res); bk = { snap, keys: o.bk.keys, shown: o.bk.shown }; }
+    let ctl: CtlWait | null = null;
+    if (o.ctl) { const snap = loadMem(world, res); snap.win.set(unb64(o.ctl.snap)); wireResident(snap, world, res); ctl = { snap, keys: o.ctl.keys, shown: o.ctl.shown, tag: o.ctl.tag, phase: o.ctl.phase }; }
+    let hz: { snap: FlatMem; k: number } | null = null;
+    if (o.hz) { const snap = loadMem(world, res); snap.win.set(unb64(o.hz.snap)); wireResident(snap, world, res); hz = { snap, k: o.hz.k }; }
+    const st: Mm2State = { world, seed: o.seed, tick: o.tick, mem, maps: res.subarray(0, maps.length), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot ?? [], chest, cont: o.cont ?? null, screen: o.screen, from: o.from, ev, evBattle: o.evBattle ?? null, evText: o.evText ?? [], svc: o.svc ?? null, msgLog: o.msgLog ?? [], fe, bk, bwait: o.bwait ?? null, ctl, hz };
     // a battle saved before game-rules 21 (no menu wait recorded): who the menu asks first
     if (st.mode === 'battle' && !o.bk && o.bwait === undefined) st.bwait = peekRound(st);
     // version 1 (before game-rules 20): the map loader's area bytes, the neighbour pages and the view cells were not kept; fill them in (the wandering-roll option is dropped)
@@ -1388,7 +1542,14 @@ export function describeEvent(e: Mm2Event): string {
     case 'service-msg': return String(e.text);
     case 'service-blessed': return '';
     case 'service-ui': return '';
-    case 'service-control': return 'the control room (not modelled yet)';
+    case 'service-control': return 'the guardians are beaten: the control room';
+    case 'control-open': return '';
+    case 'control-input': return '';
+    case 'control-frame': return '';
+    case 'roster-saved': return 'the roster is saved';
+    case 'game-won': return 'the party has won the game';
+    case 'control-wrong': return 'the control room sends the party away';
+    case 'control-timeout': return 'time ran out in the control room';
     case 'service-save': return 'the inn keeps the party (roster saved)';
     case 'service-roster': return 'the roster screen';
     case 'front-open': return e.screen === 'title' ? 'the title' : '';
@@ -1426,16 +1587,17 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Town services (opcode 0x0E): inn, Hall of Training, temple, mage guild, blacksmith', grade: 'harness', note: 'game-rules 17: each routine run whole with key scripts (rules8.ts); the service mode replays keys; the inn hands over to the roster save / screen, which are the front end (stub: the party stays)' },
   { area: 'Blacksmith stock, prices, buy, sell, examine', grade: 'harness', note: '14.5, 15.3, 17.5: the four town lists from the executable, list 2 by the calendar day; the debug shopBuy / shopSell commands remain' },
   { area: 'Hall of Training: eligibility, cost, level gain', grade: 'harness', note: '5.4, 12.2, 15.4, 17.2: the hall opens from its event cell; the debug train command remains' },
-  { area: 'Tavern, the special halls, vendors, rest spots, traps and found items of opcode 0x0E', grade: 'harness', note: 'game-rules 21.7 (rules12: selectors 3, 7, 8, 100, 126-131, 201-207, 226, 253 run whole with key scripts); the service mode replays keys and typed numbers; a service\'s fight is the engine\'s battle, then the service\'s rest; the press-a-key wait after it is answered (remake); their text is the routine\'s report (`service-ui`), drawn by the remake; the control room after 253 is open' },
+  { area: 'Tavern, the special halls, vendors, rest spots, traps and found items of opcode 0x0E', grade: 'harness', note: 'game-rules 21.7 (rules12: selectors 3, 7, 8, 100, 126-131, 201-207, 226, 253 run whole with key scripts); the service mode replays keys and typed numbers; a service\'s fight is the engine\'s battle, then the service\'s rest; the press-a-key wait after it is answered (remake); their text is the routine\'s report (`service-ui`), drawn by the remake' },
+  { area: 'The control room after service 253 and the win', grade: 'harness', note: 'game-rules 22.1 (rules13 controlRoom, unit ctlroom: the word, the substitution, the timed prompt, the experience, the closing pictures, every key and picture); the control mode replays keys and idle polls (ctlWait: the clock runs only with them, hyp); the time-out\'s game-over routine CODE+0x14106 is code (the roster is not read back)' },
   { area: 'Character creation, roster party toggle', grade: 'harness', note: '14.2, 15.6, 19.3: the creation screen runs whole in the front end (feKey); starting gold is 0 (census)' },
   { area: 'Front end: title menu, text pages, roster viewer (rename / delete), creation screen, roster screen (party, town), inn hand-over', grade: 'harness', note: 'game-rules 19 (rules9.ts): each screen run whole with key scripts, the picture checked at every key wait; the menu strip itself is Intuition (the remake draws it); a new game in the shell starts here (?front=0 skips it)' },
   { area: 'Copy-protection screen of the start-up', grade: 'stub', note: 'game-rules 19.6: described, not run (the remake goes from the menu straight to the roster screen)' },
   { area: 'Title tune and clip animation', grade: 'harness', note: '19.5: the routine (notes, clip scripts) is harnessed; the view plays the clips on a private copy of the memory; the tune is not played (open)' },
-  { area: 'Movement: step forward / back, turn, passability with mountaineering / pathfinding / walk on water, screen borders, view cells, step counters, the step tick', grade: 'harness', note: '20.1-20.3 (rules10 run whole: mlpass, mlcells, mlpages, mainloop); the map loader\'s area bytes and neighbour pages are code (20.6)' },
-  { area: 'Wandering encounters, water monsters, the overland water hazard', grade: 'harness', note: '20.2: the loop head\'s roll rand(1, attrib +0x09) == 1, void after a step or a won fight; the hazard\'s message wait is collapsed (event `swept`)' },
+  { area: 'Movement: step forward / back, turn, passability with mountaineering / pathfinding / walk on water, screen borders, view cells, step counters, the step tick', grade: 'harness', note: '20.1-20.3 (rules10 run whole: mlpass, mlcells, mlpages, mainloop); every screen change runs the map loader CODE+0x1B2A (rules13 mapLoader, harness mlgoto, 22.2)' },
+  { area: 'Wandering encounters, water monsters, the overland water hazard', grade: 'harness', note: '20.2: the loop head\'s roll rand(1, attrib +0x09) == 1, void after a step or a won fight; the hazard\'s message waits for a key in the event mode (`hz`, replayed from the loop head)' },
   { area: 'Retreat after a successful Run', grade: 'hyp', note: 'CODE+0x11646 is not harnessed; the party is put back where it came from' },
   { area: 'event.dat interpreter: cell trigger, all 51 opcodes, deferred 60..70 records, fixed / random / cell fights', grade: 'harness', note: 'game-rules 16 (rules7.ts, every retail triplet and synthetic scripts); keys and the typed answer wait in the event mode' },
-  { area: 'Event host calls: map transition, signs, sound', grade: 'stub', note: 'the transition loads the screen (code: the loader CODE+0x1B2A is not harnessed); sign pictures and sound are events only' },
+  { area: 'Event host calls: map transition, signs, sound', grade: 'harness', note: 'the transition runs the map loader CODE+0x1B2A (rules13 mapLoader, unit mlgoto, game-rules 22.2); sign pictures and sound are events only' },
   { area: 'Food outside rest', grade: 'harness', note: 'none exists (closed census, 14.7)' },
   { area: 'Main command loop (key dispatch, loop head and tail)', grade: 'harness', note: '20.1 (rules10 mainLoop, unit mainloop); C / D / E / M / Q / bash / unlock are host calls, the engine\'s own commands for bash / unlock' },
   { area: 'Party command menu (battle)', grade: 'harness', note: 'game-rules 21 (rules11 commandMenu, unit bcmenu: footprint, keys, host calls, the picture at every key wait); battleKey replays the round from its start; the round command feeds it the orders\' keys (remake shortcut); the character sheet and options screens in battle are events only; the cast confirm Y / N is answered Y (hyp)' },

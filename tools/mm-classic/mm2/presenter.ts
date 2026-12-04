@@ -9,7 +9,7 @@
  * resolves to the same action. The debug text HUD stays available behind the `hud` flag (`?hud=1`).
  */
 import type { Mm2State, Mm2View } from '../../mm2/remake/engine';
-import { Mm2Engine, battlePicture } from '../../mm2/remake/engine';
+import { Mm2Engine, battlePicture, controlPicture } from '../../mm2/remake/engine';
 import type { BcTty } from '../../mm2/rules11';
 import { parseAnm, type AnmParsed } from '../../mm2/anm';
 import { paletteWordsToRGB } from '../../mm2/image32';
@@ -20,7 +20,7 @@ import { composeScreen } from './screens';
 import { frontScreen, menuStrip, exeText, type FeMenu } from './front-screen';
 import { decodeImage32, type Image32File } from '../../mm2/image32';
 import { paintText, W, H, type Rgb } from './painter';
-import type { TextScreen } from './textscreen';
+import { TextScreen } from './textscreen';
 import { actionForKey, actionForRegion } from '../dispatch';
 import type { MmAction } from '../model';
 
@@ -94,6 +94,16 @@ export class Mm2Presenter {
       return true;
     }
     if (this.openMenu !== null) this.openMenu = null;
+    if (v.mode === 'control') {
+      // the control room (game-rules 22.1): the routine replayed onto a text screen; its endgame.32 clips are the picture layer (view.ts)
+      const scr = new TextScreen();
+      const c = controlPicture(st, scr as unknown as BcTty, exeText(this.assets.exe));
+      this.scr = scr; this.blits = c?.blits ?? [];
+      this.text.fill(0);
+      paintText(this.text, this.scr, this.assets.font, this.assets.pal);
+      this.hotspots = [];
+      return true;
+    }
     this.scr = composeScreen({ m: st.mem, exe: this.assets.exe, v, ui: this.adapter.ui, monsterName: id => st.world.monsterNames[id] ?? '',
       battle: scr => { battlePicture(st, scr as unknown as BcTty, exeText(this.assets.exe)); } });
     this.text.fill(0);
@@ -105,6 +115,7 @@ export class Mm2Presenter {
   picture(st: Mm2State): 'view' | { picture: number } | 'none' | 'title' | 'create' {
     const v = Mm2Engine.view(st);
     if (v.mode === 'front') return v.front?.screen === 'title' ? 'title' : v.front?.screen === 'create' ? 'create' : 'none';
+    if (v.mode === 'control') return 'none';
     const id = v.mode === 'prompt' ? v.prompt?.monsters[0]?.id : v.mode === 'battle' ? v.battle?.monsters[0]?.id : undefined;
     if (id !== undefined) return { picture: st.world.monstersRaw[id * 26 + 0x15] & 0x7f };   // monsters.dat byte 0x15 & 0x7F = the NN.anm picture (data-structure 4)
     return v.gameOver ? 'none' : 'view';

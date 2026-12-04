@@ -109,7 +109,7 @@ export function message(B: Bc, n: number) {
 }
 
 // ---- the window layer (CODE+0x21624 open, 0x21B9A select, 0x21C1E close) ---------------------------------------------------------------------------------------
-interface Win { w: BcWindow; type: number; level: number; saved: unknown }
+export interface Win { w: BcWindow; type: number; level: number; saved: unknown }
 const layers = new WeakMap<Bc, Win[]>();
 /** the pool of three text windows; slot 0 is the start-up window (OVL+0x618: (0, 0)-(39, 23), selected once, so its level is 2) */
 function pool(B: Bc): Win[] {
@@ -118,7 +118,7 @@ function pool(B: Bc): Win[] {
   return p;
 }
 const clampC = (v: number) => Math.min(v & 0xff, 39), clampR = (v: number) => Math.min(v & 0xff, 23);
-function winOpen(B: Bc, x0: number, y0: number, x1: number, y1: number): Win {
+export function winOpen(B: Bc, x0: number, y0: number, x1: number, y1: number): Win {
   let a = clampC(x0), b = clampR(y0), c = clampC(x1), d = clampR(y1);
   if (a > c) [a, c] = [c, a];
   if (b > d) [b, d] = [d, b];
@@ -127,7 +127,7 @@ function winOpen(B: Bc, x0: number, y0: number, x1: number, y1: number): Win {
   p.push(w);
   return w;
 }
-function winSelect(B: Bc, w: Win) {
+export function winSelect(B: Bc, w: Win) {
   B.t.select(w.w);
   if ((w.type & 0x7f) === 1) {
     const r = [w.w.x0 * 8, w.w.y0 * 8, w.w.x1 * 8 + 7, w.w.y1 * 8 + 7];
@@ -137,7 +137,7 @@ function winSelect(B: Bc, w: Win) {
   w.level = 1 + pool(B).filter(x => x.level !== 0).length;
   if (w.type < 0x80) B.t.putc(0x100);
 }
-function winClose(B: Bc, w: Win) {
+export function winClose(B: Bc, w: Win) {
   if ((w.type & 0x7f) === 1) { if (w.saved) B.t.restoreCells(w.saved); w.saved = null; B.io.call('restore', []); }
   w.level = 0;
   const p = pool(B);

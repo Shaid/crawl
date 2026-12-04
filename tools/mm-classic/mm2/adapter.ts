@@ -140,6 +140,13 @@ export class Mm2Classic {
         } else for (const [code, k] of [['Escape', 0x1b], ['Space', 0x20], ['Enter', 0x0d], ['Backspace', 0x08]] as [string, number][]) add(`front.key.${code}`, { kind: 'feKey', key: k }, [code], code);
         break;
       }
+      case 'control': {
+        // the control room CODE+0x14EA4 (game-rules 22.1): its line editors read raw keys; letters go as capitals, the clock is the view's (ctlWait)
+        const keys: [string, number][] = [['Enter', 0x0d], ['NumpadEnter', 0x0d], ['Escape', 0x1b], ['Backspace', 0x08], ['Space', 0x20],
+          ...Array.from({ length: 10 }, (_, d) => [`Digit${d}`, 0x30 + d] as [string, number]), ...Array.from({ length: 26 }, (_, i) => [`Key${String.fromCharCode(65 + i)}`, 65 + i] as [string, number])];
+        for (const [code, k] of keys) add(`ctl.key.${code}`, { kind: 'ctlKey', key: k }, [code], code);
+        break;
+      }
       case 'service': {
         if (v.service?.need === 'line') {
           // a typed number (service 126): the remake's own entry line (digits, Enter), sent as the typed answer
@@ -188,7 +195,7 @@ export class Mm2Classic {
   /** the layer's view model */
   view(v: Mm2View): MmClassicView {
     const actions = this.actions(v);
-    const mode: Mode = v.gameOver ? 'over' : v.mode === 'event' ? 'message' : v.mode;
+    const mode: Mode = v.gameOver ? 'over' : v.mode === 'event' || v.mode === 'control' ? 'message' : v.mode;
     const member = (p: Mm2View['party'][number]): MmMember => ({
       slot: p.slot, name: p.name, cls: p.clsId, race: p.race, sex: p.sex, align: p.align, level: p.level, xp: p.xp, age: p.age,
       stats: { cur: p.stats.cur, base: p.stats.base }, hp: p.hp, maxHp: p.maxHp, sp: p.sp, maxSp: p.maxSp, spellLevel: p.spellLevel,

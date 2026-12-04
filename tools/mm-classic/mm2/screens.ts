@@ -83,6 +83,9 @@ export function composeScreen(i: ComposeIn): TextScreen {
     const st = ['MGT', 'INT', 'PER', 'END', 'SPD', 'ACY', 'LCK'];
     popupText([`${ui.sheet + 1} ${p.name.trim()}`, `${p.cls} L${p.level} age ${p.age}`, `HP ${p.hp}/${p.maxHp} SP ${p.sp}/${p.maxSp}`, `AC ${p.ac} XP ${p.xp}`,
       `gold ${p.gold} gems ${p.gems}`, `food ${p.food} ${p.conds.join(' ') || 'good'}`, ...[0, 2, 4, 6].map(k => `${st[k]} ${p.stats.cur[k]}${k < 6 ? `  ${st[k + 1]} ${p.stats.cur[k + 1]}` : ''}`)]);
+  } else if (v.mode === 'event' && v.event?.hazard) {
+    // the water hazard (game-rules 20.2): CODE+0x54F2 with the string at CODE+0x121C on the status row, then the key wait
+    messageLine({ scr, m, exe, mode: 0 }, exe.peaString(0x121c));
   } else if ((v.mode === 'event' || v.mode === 'explore') && v.event?.text.length) {
     // the event script's text (opcodes 1-6 print into the game's text window: which window and where is open, mm-ui-layout-capture)
     const lines = v.event.text.flatMap(t => wrap(t, 24));
