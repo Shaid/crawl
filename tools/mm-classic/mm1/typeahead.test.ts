@@ -46,4 +46,19 @@ describe('mm1 typeahead during the delay playback (game-rules 12.2)', () => {
     expect(p.takePending()).toBe('KeyF');
     expect(p.takePending()).toBeNull();
   });
+
+  it('mm1-remake-sound: the wait before the victory tune ignores keys and flushes a typed-ahead one; dosound\'s wait keeps a key as a hold does', () => {
+    const p = start([fr('soundwait'), fr('machdelay'), fr('delay')]);
+    expect(p.keyDuring('KeyA')).toBe(true);
+    expect(p.play!.i).toBe(0);            // the wait runs on (no poll there)
+    expect(p.pending).toBeNull();
+    const q = start([fr('slide'), fr('soundwait'), fr('machdelay')]);
+    q.keyDuring('KeyB'); expect(q.pending).toBe('KeyB');
+    q.keyDuring(null);                    // the hold ends; the deaf wait flushes the key (clearkey 0xA1D2) and plays whole
+    expect(q.play!.i).toBe(1); expect(q.pending).toBeNull();
+    const r = start([fr('sound'), fr('machdelay')]);
+    r.keyDuring('KeyC'); expect(r.play!.i).toBe(0); expect(r.pending).toBe('KeyC');
+    // null control: a 'soundwait' frame treated as a delay would end at the key
+    const n = start([fr('machdelay'), fr('soundwait')]); n.keyDuring('KeyD'); expect(n.play!.i).toBe(1);
+  });
 });

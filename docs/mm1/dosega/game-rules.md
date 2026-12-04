@@ -48,6 +48,7 @@ cited by offset; ScummVM's (GPL) MM1 engine was **not** used as a source.
 | The encounter and the battle drawn by the game (`mm1-remake-battle-screen`): `encounter` 0x2F87 -> greeting with `monstpix` -> `combat` -> round driver with every display routine (`pmonst`, `pmonname`, `pcharn`, `pcharco`, `pnums`, `pround`, `pinit`, `pdatal`, `puttoscr`, option lines, round texts) -> `victory` / `runcomb` -> `resorlp2` -> `draw`, from the image; the engine's composition after a command (`draw`, `inwait`) with video (`mm1-remake-rtview`); the display routines' scratch (`mm1-loop-display-scratch`) | `tools/mm1/remake/runtime.ts`, `battle.ts`, section 10 | harness (image replay of every `combatloop` / `combatinit` / `encgen` / `victory` / `surprise` vector; `rtbattle` 160 + `rtview` 200 whole runs with video and the engine's stub set; 250-battle display-scratch census; null controls); continuing a run at its key wait code; the victory pause hyp |
 | Pass 6 (`mm1-remake-image-explore`, 2026-12-05): explore commands from the main loop's key wait 0x4CD9 -> `wait_` -> `inwait` from the image (steps, refused steps, edge loaders, `loadnext`, rest with its question, search / bash / unlock), `loadmaze` 0xD35 from the image with only `readmaze_` / `ovloader_` stubbed, `wait_` 0x4582 from the image (poll counters, RNG reseed 0x45B9, upper-casing), creation's name line 0x5717 | section 13; `rtexplore` 60 / `rtname` 60 vectors (24 + 20 committed), `world-image.test.ts` | harness (file layer: code; poll counts of a key: hyp) |
 | Food outside rest (census of every write to member byte +0x3E) | section 13.7 | code (census); the writers are harness units or run from the image |
+| Sound (`mm1-remake-sound`, 2026-12-05): `dosound` 0x1AD6, `noises` 0x1AB3, `Sound_` 0x187A, the timer interrupt 0x18ED (INT 8), `Noteoff_` 0x197B; the ten sound tables; the sound-flag waits | section 14; `sound` 400 / `sndretail` 80 vectors (90 synthetic whole + 80 hashes committed) | harness (the player, tick by tick); tick length code + hardware; where ticks fall against the code and the speaker's sound hyp |
 | Still open: thievery/skills beyond lock/bash/search, class-specific rules beyond the inventory in section 5, handlers' unreached code (section 6.6); the `encounter` 0x2F87 wrapper is now run whole (section 10) | **open** | `mm1-rules-world`, `mm1-ovr-code` |
 
 ### Build guide (what a remake takes from this)
@@ -669,8 +670,9 @@ set: 21 runs loaded a screen (14 steps off an edge, 7 inn exits), 7 ended at the
 
 ### 13.6 The slide hold and the victory pause (code; hyp for the times)
 
-- **Victory pause** 0xA1C1..0xA1D5: after `dosound(3)` the game waits until the sound-playing flag CS:0x1878 clears (the victory tune; the remake plays no
-  sound, so this wait is not timed: open `mm1-remake-sound`), then 0xA1D5 calls `machdelay(1)` 0x700 times with CX as the counter; a returned key above 1
+- **Victory pause** 0xA1C1..0xA1D5: the game first waits until the sound-playing flag CS:0x1878 clears (whatever was playing, e.g. a monster's death;
+  *correction, section 14.3: the wait comes before `dosound(3)`, not after the victory tune*), then plays the victory tune (`dosound(3)`, 0xA1CC) and
+  flushes the keyboard, then 0xA1D5 calls `machdelay(1)` 0x700 times with CX as the counter; a returned key above 1
   ends it (`cmp ax, 1; ja`) and the key is dropped; then `resorlp2` 0xA255. Each call rounds on its own: 0x700 x (t + t/2 + 1) with t = machine / 8, i.e.
   8,960 polls on the reference machine, not the 8,401 of one 0x700-unit call. Frames now carry the run's poll count (`RtFrame.polls`), and the playback
   turns polls into time (`frameUnits`); checked on the interpreter (`delay-clock.test.ts`: key 0x20 at call 37 ends it, key 1 does not).
@@ -690,7 +692,95 @@ surrender / bribe wipe in `Surprise` and the gather / share loops; in the overla
 ### 13.8 What the engine still does itself
 
 The C file layer (`readmaze_`, `ovloader_`, `readpix_`, `readrost_`, `writrost_`: code-read); the keyboard (`mykbhit` policy for callers other than
-`wait_`, and the poll count of a key: hyp); the time of a delay unit, the slide hold and the disk hold (hyp); every sound leaf (`noises`, `dosound`,
-`Noteoff_`: not played, so the waits on the sound flag are untimed); the title and start-up screens before the main menu; the debug commands (inn, goto,
+`wait_`, and the poll count of a key: hyp); the time of a delay unit, the slide hold and the disk hold (hyp); *(sound: no longer a leaf since section 14)*; the title and start-up screens before the main menu; the debug commands (inn, goto,
 encounter). Everything else the engine shows runs from MM.EXE / the `.OVR` files.
+
+## 14. Sound: the PC-speaker player from the image (`mm1-remake-sound`, 2026-12-05)
+
+Tests: `tools/mm1/__tests__/sound.test.ts` (units `sound`, `sndretail` in `rules_oracle/units_sound.py`), `tools/mm1/remake/sound.test.ts` (the engine and
+the speaker model), `tools/mm-classic/mm1/typeahead.test.ts` (keys during the sound-flag waits). The interpreter gained a timer interrupt (`x86.ts`
+`X86Timer`), `cli` / `sti`, `in al, imm8`, `retf`, `iret`.
+
+### 14.1 The player (code; harness 14.4)
+
+- **`Sound_` 0x187A** (argument on the stack): `cli`; a sound number above 9 (signed compare) does nothing; else the word pointer CS:0x1876 = table[n]
+  (ten words at CS:0x154E), the playing flag CS:0x1878 = 1, the counter CS:0x1874 = 1; `sti`.
+- **`dosound` 0x1AD6** (AX = n): nothing while the mute byte CS:0x1879 is set (V, `volume` 0x49F2, toggles it and calls `Noteoff_`). With a sound playing
+  (flag set): sound 9 is dropped; any other waits, polling `mykbhit` 0x306, until the flag clears (then `int 1Ch` with AX = 0, then `Sound_`) or a key comes
+  (the new sound is dropped; `mykbhit` keeps the key in the game's one-key buffer). Otherwise `Sound_` at once. So sounds never cut each other: a new one
+  waits for the old one to end, and the code waits with it.
+- **`noises` 0x1AB3** (AL): mute -> nothing; AL = 3 -> sound 6 three times (each waits for the one before); else sound (AL xor 3) + 5 (AH cleared): AL 0 -> 8,
+  1 -> 7, 2 -> 6, 7 -> 9, anything else above 9 -> nothing.
+- **The timer interrupt 0x18ED**, installed on INT 8 by `setint_` 0x18A0 (int 21h 35h / 25h; the old vector kept at CS:0x154A / 0x154C, put back by
+  `Restoreinterrupt_` 0x18C6, which also writes 0x36, 0, 0 to ports 0x43 / 0x40: channel 0 at the BIOS divisor 65,536; the game never changes the tick
+  rate, so a tick is 54.925 ms). Each tick: `sti`; if the **word** at CS:0x1878 is 1 (flag set *and* mute clear: a sound started before V was pressed
+  stops advancing, and its flag stays set) the counter is decremented; at 0 the pair at the pointer is read: duration 0 ends the sound (port 0x61 &= 0xFC,
+  flag 0) except at CS:0x16AE, the end of table 0, where it restarts at CS:0x1572 (the title tune loops, its first four pairs played once); else the
+  counter = duration, port 0x43 <- 0xB6 (channel 2, lo/hi, mode 3), and divisor 0 = a rest (0x61 &= 0xFC), any other divisor -> port 0x42 lo, hi and
+  0x61 |= 3. It always ends by jumping (`retf`) to the old INT 8 vector (the BIOS handler: tick count, EOI).
+- A sound's first pair is read at the first tick after `Sound_` (0 to 55 ms later); a pair of duration d holds for d ticks; the sound ends at the tick after
+  its last pair's time. **`Noteoff_` 0x197B**: 0x61 &= 0xFC. **`wait_` 0x4582** calls `Noteoff_` and clears the flag at every key (13.2): a key silences
+  whatever is playing; so do the title loop's exit (0x19BF) and the death screen's Enter (0x6629). The battle's Ctrl+A at the command prompt (0x988B, key 1)
+  silences the speaker, clears the flag, saves the flag word to DS:0x2E7C and sets the mute byte, and 0xA22C restores the word at the next other key or the battle's end.
+
+### 14.2 What each sound is (code: every caller in MM.EXE and the 55 overlays)
+
+| n | Caller | Length (ticks / s) | Notes |
+|---|--------|--------------------|-------|
+| 0 | `start_` 0x1994: the title, until Esc | 292 / 16.0, loops | not run by the remake (the title is not run) |
+| 1 | `encountr` 0x45FD: monsters appear | 16 / 0.9 | |
+| 2 | overlays (`dosound(2)` in ALAMAR, BLACKRN/S, DEMON, DOOM, DRAGAD, WHITEW) | 24 / 1.3 | special places |
+| 3 | 0xA1CC: the battle won | 134 / 7.4 | the victory tune, longer than the pause after it |
+| 4 | `alldead` 0x6566: the party is dead | 86 / 4.7 | |
+| 5 | `trap` 0x3A2D, 0x3B3A: a trap goes off | 24 / 1.3 | |
+| 6 | `noises(2)` (most refusals: no gold, can't, a handler's `stanp`), `noises(3)` = three of them | 6 / 0.3 | one tone |
+| 7 | `noises(1)`: a wall, a closed door, the map edge (`stopf1` 0x4734, 0x4C2E, 0x4DDD, 0x4E8C, 0x4E9F, 0x4FB9) | 8 / 0.4 | one low tone |
+| 8 | `apdmch` 0x9E52 / 0x9E8D: a member goes down or dies | 50 / 2.7 | |
+| 9 | 0xC27F, `zerospls` 0xCFAB: a monster dies | 24 / 1.3 | dropped when a sound plays |
+
+(Lengths from the user's tables at run time; the tables themselves are retail data and are not reproduced. Frequencies span about 33 Hz to 1.3 kHz.)
+
+### 14.3 The waits on the flag (code)
+
+- `dosound`'s own wait (above): every sound but 9 waits for the one playing. In a battle round a hit's sound, a member's fall (8, 2.7 s) and the next
+  messages follow one another at the speed of the sounds.
+- **The battle won** 0xA1C1: `cmp byte cs:[1878], 0 / jne $` - the game waits for the sound still playing (no poll: a key typed then is flushed by
+  `clearkey` 0xA1D2), then `a22c` (Ctrl+A's mute restored), `dosound(3)`, `clearkey`, and the pause 0xA1D5 (0x700 x `machdelay(1)`, ~3.4 s on the
+  reference machine) runs **while the victory tune plays**; the tune (7.4 s) outlasts the pause and plays on into `draw` and the main loop's key wait, where
+  the next key silences it. (13.6 had the order backwards.)
+
+### 14.4 Harness (`sound` 400 vectors, 90 committed whole; `sndretail` 80, committed as hashes)
+
+- The interpreter's timer (x86.ts `X86Timer`): a clock advancing a cost per instruction executed and whatever the stubs add (a keyboard poll); tick k is
+  due at phase + k x period; it is delivered at the first instruction boundary where it is due, IF is set and no tick is in service (the 8259 holds IRQ 0
+  until the BIOS handler's EOI): push flags, CS, IP, IF cleared, IP = 0x18ED. The handler's far return to the old vector stands for the BIOS handler
+  (EOI + `iret`). Port 0x61 reads return a latch of the last write.
+- Unicorn runs the same model (units_sound.py: delivery from the code hook; the handler's `retf` done in the hook, because Unicorn 2.1 mis-executes a far
+  return that changes CS while a memory hook is installed). A vector: `dosound` or `noises` with AX, then the wait loop 0xA1C1 until the flag clears or a
+  tick limit; recorded: the strict footprint over both phases, registers, stops, stub calls, every port write (port, value, tick or -1, instructions so far),
+  port reads, `int`s, ticks.
+- `sound`: synthetic tables written over CS:0x154E..0x1873 (some ending at the loop point CS:0x16AE), random idle / playing / muted states, keys during
+  `dosound`'s wait, random periods, phases and costs. `sndretail`: the game's own tables, each sound 0-11 and noise 0-9 from idle, then random states; the
+  committed subset holds only the arguments and a SHA-1 of the run (no retail byte), replayed on the user's MM.EXE. All replay exactly. Null controls: no
+  in-service hold, a period one longer, port 0x61 reading 0 (all differ).
+
+### 14.5 At run time (harness for the player; hyp for where ticks fall)
+
+- Event runs of stub set 6 now run `noises`, `dosound`, `Sound_`, `Noteoff_` and the handler from the image (`RtOpts.sound`, `tools/mm1/remake/sound.ts`).
+  The clock is in CPU clocks of the reference PC/XT, where a tick is exactly 4 x 65,536 = 262,144 clocks (the 8088 runs at four PIT clocks: **code +
+  hardware**). It advances 25 clocks an instruction (**hyp**: the pass-6 arrival estimate, 216 ms for 42,000 instructions), 1,795 a keyboard poll (12.1,
+  **hyp**), a delay's polls, a disk load's hold. `mykbhit` from `dosound`'s wait answers "no key" (the remake has no key between two waits). At 0xA1C1 the
+  clock goes straight to the next tick (the loop's iterations change nothing). The timer state (clock, next tick, port 0x61 latch) is saved with the game;
+  the player's own state is in the code segment, which the save's memory diff holds. Events of older saves (no `snd` mark) keep the sound leaves.
+- The stream of a command: every speaker port write from the key the command began with (`wait_`'s key read; the first write is the key's `Noteoff_`),
+  writes in the handler at their tick's due time, then the **tail**: the handler run on, on a copy, through the game's own 0xA1C1 loop until the flag clears
+  (at most 600 ticks). The waits on the flag are frames: 'sound' (`dosound`'s wait) and 'soundwait' (0xA1C1; keys do nothing there, a typed-ahead key is
+  flushed). The tick times within the stream are the game's (code); where they fall against the frames follows the clock (hyp); a key that ends a delay
+  early in the playback moves the frames, not the sound.
+- The shell (`tools/mm-classic/mm1/view.ts`, both presentations): a PC-speaker model (`tools/mm1/remake/speaker.ts`, original code) on `ShellAudio.stream`:
+  PIT channel 2 (0x43 / 0x42 lo, hi) and the 0x61 gate; sound when both gate bits are set, a box-filtered square wave of 1,193,182 / divisor Hz (**hyp**:
+  no model of the cone, the half-cycle reload or the speaker's own filtering). Each command's stream replaces the rest of the last one from the moment its
+  playback starts; the shell's volume and mute apply.
+- Open (`mm1-remake-sound-edges`): a key during `dosound`'s wait in the game drops the new sound (the remake plays it); the title tune (not run); V's mute
+  and Ctrl+A run from the image but are not exercised by a test.
 

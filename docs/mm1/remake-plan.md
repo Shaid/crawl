@@ -189,10 +189,19 @@ Pass 6 moved what the engine still did in its own code to the image:
 - The slide hold from the draw's bus cost (123 units, hyp bounded); the victory pause and every delay frame carry the run's poll count.
 - The ageing hang 0x7100 is game over; the HUD log restarts on a screen change.
 
-## Round 7 (next)
+## Round 7: sound (done, 2026-12-05)
 
-1. `mm1-remake-sound`: the PC-speaker player and the waits on its flag.
-2. Shared helpers (study 4.3) with the MM2 work.
+- The game's PC-speaker player from the image (`dosound` 0x1AD6, `noises` 0x1AB3, `Sound_` 0x187A, `Noteoff_` 0x197B, the INT 8 handler 0x18ED): the
+  interpreter delivers the timer interrupt from a clock in CPU clocks of the reference PC/XT (`x86.ts` `X86Timer`, `remake/sound.ts`); harness `sound`
+  (synthetic tables, strict) and `sndretail` (the game's tables, hashes) replay tick for tick (game-rules 14).
+- Each command's speaker writes (from its key on) and the tail of a sound still playing go to `Mm1State.sound`; the shell plays them on a PC-speaker model
+  (`remake/speaker.ts`) on `ShellAudio.stream` in both presentations. The waits on the flag are frames ('sound', 'soundwait'); the victory tune plays during
+  the pause (correction to 13.6). Timer state saved (`Mm1State.snd`); older saves' runs keep the sound leaves.
+
+## Round 8 (next)
+
+1. Shared helpers (study 4.3) with the MM2 work.
+2. `mm1-remake-sound-edges` (low).
 
 ## Remaster mode, round 1 (done, 2026-12-05; design phase C2)
 
@@ -220,7 +229,7 @@ are not shown: MM.EXE has no spell-name table (data-structure "Spells"), the cas
 
 ## Open items (`docs/mm1/TODO.md`)
 
-`mm1-remake-sound`, `mm1-rules-world`, `mm1-live-capture`, `mm1-remaster-mm2-art`, `mm1-remaster-polish`. Closed in pass 6: `mm1-remake-image-explore`, `mm1-remake-name`, `mm1-remake-slide-hold` (hyp, bounded), `mm1-wait-reseed`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,
+`mm1-remake-sound-edges`, `mm1-rules-world`, `mm1-live-capture`, `mm1-remaster-mm2-art`, `mm1-remaster-polish`. Closed in round 7: `mm1-remake-sound`. Closed in pass 6: `mm1-remake-image-explore`, `mm1-remake-name`, `mm1-remake-slide-hold` (hyp, bounded), `mm1-wait-reseed`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,
 `mm1-start-nontown`. Closed in round 4: `mm1-remake-battle-screen`,
 `mm1-remake-rtview`, `mm1-loop-display-scratch`. Closed in round 3:
 `mm1-runtime-puts`, `mm1-remake-view`, `mm1-remake-explore-keys`, `mm1-remake-create`. Closed in round 2: `mm1-x86-runtime`, `mm1-remake-events`,

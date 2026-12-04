@@ -43,6 +43,26 @@ export interface X86Opts {
   int?: (x: X86, n: number) => void;
   /** observers called before the instruction at an address executes (the routine itself still runs; used to read `puts`'s string for a text log) */
   watch?: Map<number, (x: X86) => void>;
+  /** `mm1-remake-sound`: the timer interrupt (IRQ 0 -> INT 8, the game's sound player); without it there are no interrupts, as before */
+  timer?: X86Timer;
+}
+
+/**
+ * The PC's timer interrupt as the interpreter delivers it (`mm1-remake-sound`, game-rules 14; harness `sound`, units_sound.py). A clock in arbitrary units
+ * advances `insn` per instruction executed (and whatever the caller's stubs add: a keyboard poll, a delay); tick k is due at the first instruction boundary
+ * where `clock >= next` (next = phase + k * period), IF is set and no tick is in service (the 8259 holds IRQ 0 until the BIOS handler's EOI). Delivery:
+ * push flags, CS, IP; IF cleared; IP = `vector` (the game's handler CODE+0x18ED). The handler ends with a far return to the old INT 8 vector it keeps at
+ * CS:0x154A / 0x154C; a far return to `bios` stands for the BIOS handler: EOI (no longer in service), then `iret`. Port writes made inside the handler
+ * carry the tick (`cur`); `steps` counts the instructions executed while the timer is attached.
+ */
+export interface X86Timer {
+  clock: number; next: number; period: number; insn: number;
+  /** ticks delivered so far; with `limit`, the run stops (stop = -2) instead of delivering tick `limit` */
+  k: number; limit?: number;
+  insvc: boolean; cur: number; steps: number;
+  vector: number;
+  /** segment, offset of the old INT 8 vector that stands for the BIOS handler */
+  bios: [number, number];
 }
 
 type Seg = 'd' | 'c' | 'e' | 's';
@@ -72,9 +92,20 @@ export class X86 {
   private port?: (port: number, v: number) => void;
   private portIn?: (port: number) => number;
   private intr?: (x: X86, n: number) => void;
+  /** the interrupt flag (modelled only with a timer: pushf / popf carry it then) */
+  ifl = 1;
+  timer?: X86Timer;
   constructor(o: X86Opts) {
     this.mem = o.mem; this.code = o.code; this.fetch = o.fetch; this.stubs = o.stubs; this.stops = new Set(o.stops ?? []); this.wrong = o.wrong;
-    this.segs = o.segs; this.port = o.port; this.portIn = o.portIn; this.intr = o.int; this.watch = o.watch;
+    this.segs = o.segs; this.port = o.port; this.portIn = o.portIn; this.intr = o.int; this.watch = o.watch; this.timer = o.timer;
+  }
+  /** the flags word as pushf builds it (modelled flags; IF only with a timer) */
+  private flagsWord(): number {
+    return this.cf | (this.zf << 6) | (this.sf << 7) | (this.of << 11) | (this.df << 10) | 2 | (this.timer ? this.ifl << 9 : 0);
+  }
+  private setFlags(f: number) {
+    this.cf = f & 1; this.zf = (f >> 6) & 1; this.sf = (f >> 7) & 1; this.of = (f >> 11) & 1; this.df = (f >> 10) & 1;
+    if (this.timer) this.ifl = (f >> 9) & 1;
   }
   private watch?: Map<number, (x: X86) => void>;
   private seg(seg: number): SegMem {
@@ -215,7 +246,7 @@ export class X86 {
 
   /** run from `ip` with regs preset; two sentinel return addresses are pushed like the oracle's Emu.call */
   run(ip: number, maxSteps = 40_000_000, enterStop = false): void {
-    this.sp = SP0 - 4; this.w16(this.sp, SENT); this.w16(this.sp + 2, SENT); this.cf = 0; this.zf = 0; this.sf = 0; this.of = 0;
+    this.sp = SP0 - 4; this.w16(this.sp, SENT); this.w16(this.sp + 2, SENT); this.cf = 0; this.zf = 0; this.sf = 0; this.of = 0; this.ifl = 1;
     this.loop(ip, maxSteps, enterStop);
   }
   private loop(ip: number, maxSteps: number, enterStop: boolean): void {
@@ -232,7 +263,16 @@ export class X86 {
         this.ip = this.pop();
         continue;
       }
+      const t = this.timer;
+      if (t && t.clock >= t.next && this.ifl && !t.insvc) {
+        if (t.limit !== undefined && t.k >= t.limit) { this.stop = -2; return; }
+        this.push(this.flagsWord()); this.push(0x1000); this.push(this.ip); this.ifl = 0;
+        t.insvc = true; t.cur = t.k; t.k++; t.next += t.period;
+        this.ip = t.vector;
+        continue;
+      }
       if (++this.steps > maxSteps) throw new Error('step limit');
+      if (t) { t.steps++; t.clock += t.insn; }
       this.watch?.get(this.ip)?.(this);
       this.step();
       this.ibytes += this.cp.i;
@@ -315,8 +355,18 @@ export class X86 {
       case 0x98: this.ax = (this.ax & 0x80) ? (this.ax | 0xff00) : (this.ax & 0xff); break;            // cbw
       case 0x99: this.dx = (this.ax & 0x8000) ? 0xffff : 0; break;                                     // cwd
       case 0x86: case 0x87: { const w = op === 0x87, e = this.ea(b, p, seg); const t = this.rd(e, w); this.wr(e, w, this.getR(e.reg, w)); this.setR(e.reg, w, t); break; }
-      case 0x9c: this.push(this.cf | (this.zf << 6) | (this.sf << 7) | (this.of << 11) | (this.df << 10) | 2); break;   // pushf (modelled flags only)
-      case 0x9d: { const f = this.pop(); this.cf = f & 1; this.zf = (f >> 6) & 1; this.sf = (f >> 7) & 1; this.of = (f >> 11) & 1; this.df = (f >> 10) & 1; break; }
+      case 0x9c: this.push(this.flagsWord()); break;                                    // pushf (modelled flags only)
+      case 0x9d: this.setFlags(this.pop()); break;
+      case 0xfa: this.ifl = 0; break;                                                  // cli / sti
+      case 0xfb: this.ifl = 1; break;
+      case 0xe4: { const pt = this.i8(); if (!this.portIn) throw new X86Unsupported('in'); this.ax = (this.ax & 0xff00) | (this.portIn(pt) & 255); break; }   // in al, imm8
+      case 0xcb: {                                                                     // retf: within CS, or to the old INT 8 vector (the BIOS handler)
+        const off = this.pop(), sg = this.pop(), t = this.timer;
+        if (t && sg === t.bios[0] && off === t.bios[1]) { this.ip = this.pop(); this.pop(); this.setFlags(this.pop()); t.insvc = false; t.cur = -1; return; }
+        if (sg !== 0x1000) throw new X86Unsupported(`far return to ${sg.toString(16)}:${off.toString(16)}`);
+        this.ip = off; return;
+      }
+      case 0xcf: { this.ip = this.pop(); this.pop(); this.setFlags(this.pop()); return; }   // iret
       case 0xa0: { const a = this.i16(); this.setR(0, false, this.sr8(seg ?? 'd', a)); break; }
       case 0xa1: { const a = this.i16(); this.ax = this.sr16(seg ?? 'd', a); break; }
       case 0xa2: { const a = this.i16(); this.sw8(seg ?? 'd', a, this.ax & 255); break; }

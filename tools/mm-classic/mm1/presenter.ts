@@ -34,8 +34,13 @@ export const MS_PER_UNIT = calibrate(PC_XT).unitMs;
 /** a frame's length in units: its polls on the reference machine when the engine counted them (each `machdelay` call rounds on its own, game-rules 13.4) */
 export const frameUnits = (f: RtFrame): number => (f.polls !== undefined ? f.polls / REF.pollsPerUnit : f.units);
 
-/** frames the engine holds itself (a chained arrival's squares, the loading message): the game does not poll the keyboard there */
-const HOLDS = new Set(['slide', 'load']);
+/** frames the engine holds itself (a chained arrival's squares, the loading message): the game does not poll the keyboard there. `mm1-remake-sound`:
+ *  'sound' = `dosound` waiting for the playing sound to end (it polls: in the game a key ends the wait and the new sound is dropped, the key kept for the
+ *  next key wait; the remake keeps the key and plays the sound: hyp) */
+const HOLDS = new Set(['slide', 'load', 'sound']);
+/** frames where a key does nothing (`mm1-remake-sound`): the battle won's wait for the sound before the victory tune 0xA1C1 does not poll, and `clearkey`
+ *  0xA1D2 flushes what was typed (code) */
+const DEAF = new Set(['soundwait']);
 
 export class Mm1Presenter {
   readonly adapter = new Mm1Classic();
@@ -60,7 +65,8 @@ export class Mm1Presenter {
     let moved = false;
     while (p.i < p.frames.length && p.t >= frameUnits(p.frames[p.i]) * this.msPerUnit) {
       p.t -= frameUnits(p.frames[p.i]) * this.msPerUnit; p.i++; moved = true;
-      // a typed-ahead key ends the next delay frame at its first poll
+      // a typed-ahead key ends the next delay frame at its first poll (a deaf wait flushes it)
+      if (this.pending !== null && p.i < p.frames.length && DEAF.has(p.frames[p.i].via)) this.pending = null;
       while (this.pending !== null && p.i < p.frames.length && !HOLDS.has(p.frames[p.i].via)) { this.pending = null; p.i++; p.t = 0; }
     }
     if (p.i >= p.frames.length) { this.play = null; this.sig = ''; return this.update(st) || moved; }
@@ -82,6 +88,7 @@ export class Mm1Presenter {
     const p = this.play;
     if (!p) return false;
     const f = p.frames[p.i];
+    if (DEAF.has(f.via)) return true;
     if (HOLDS.has(f.via)) { if (code !== null && this.pending === null) this.pending = code; if (code === null) this.endFrame(); return true; }
     this.endFrame();
     return true;
@@ -97,6 +104,7 @@ export class Mm1Presenter {
   /** a delay frame reached while a typed-ahead key waits: its first poll takes the key and the delay ends at once */
   private enterFrame() {
     const p = this.play!;
+    if (this.pending !== null && p.i < p.frames.length && DEAF.has(p.frames[p.i].via)) this.pending = null;
     while (this.pending !== null && p.i < p.frames.length && !HOLDS.has(p.frames[p.i].via)) { this.pending = null; p.i++; p.t = 0; }
     if (p.i >= p.frames.length) { this.play = null; this.sig = ''; return; }
     this.showPlanes(p.frames[p.i].planes);

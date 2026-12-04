@@ -21,7 +21,8 @@ import { imageFetch, parseOvr, OVR_CODE, OVR_DATA } from '../ovr.ts';
 import type { Mm1Mem } from './image.ts';
 import { ROSTER, ROSTER_SIZE } from './image.ts';
 import type { Call } from '../rules.ts';
-import { framePolls } from './delay-clock.ts';
+import { framePolls, REF } from './delay-clock.ts';
+import { SOUND, POLL_CLOCKS, clocksToPolls, type SoundSink } from './sound.ts';
 
 /** run-time entry points and terminals (CODE offsets) */
 export const RT = {
@@ -205,6 +206,10 @@ export interface RtOpts {
   /** pass 6: the screen files for `loadmaze`'s file layer (`readmaze_` CODE+0x142, `ovloader_` CODE+0x1C): with them the run loads screens itself
    *  and stops only at `TERMINALS_V6` */
   files?: ScreenFiles;
+  /** `mm1-remake-sound` (set 6 with video): the game's sound player runs from the image (`noises`, `dosound`, `Noteoff_` are no longer leaves) with the
+   *  timer interrupt delivered from this sink's clock; the speaker's port writes go to it. Time spent outside instructions (keyboard polls, delays, a
+   *  disk load) advances the clock; the sound-flag waits are frames ('sound' in `dosound`, 'soundwait' before the victory tune). */
+  sound?: SoundSink;
 }
 /** MAZEDATA.DTA and the overlays by name (`SORPIGAL.OVR` ...) */
 export interface ScreenFiles { maze: Uint8Array; ovr(name: string): Uint8Array | undefined }
@@ -258,20 +263,23 @@ export function readPix(x: X86, file: Uint8Array): void {
 /** an interpreter over the engine image with the video segments, the sequencer ports and `int` (logged, no effect: the EGA path's only `int` is
  *  the mode set at start-up) */
 export function x86Video(m: X86['mem'], fetch: (ip: number) => number[], stubs: Map<number, StubDef>, stops: number[], video: Mm1Video,
-  log?: { ports: [number, number][]; ints: [number, number][] }, watch?: Map<number, (x: X86) => void>, wrong?: 'noCarryIn'): X86 {
-  return new X86({ mem: m, fetch, stubs, stops, wrong, watch, segs: video.seg,
-    port: (p, v) => { log?.ports.push([p, v]); video.out(p, v); }, int: (x, n) => { log?.ints.push([n, (x.ax >> 8) & 255]); } });
+  log?: { ports: [number, number][]; ints: [number, number][] }, watch?: Map<number, (x: X86) => void>, wrong?: 'noCarryIn', sound?: SoundSink): X86 {
+  return new X86({ mem: m, fetch, stubs, stops, wrong, watch, segs: video.seg, timer: sound?.t,
+    port: (p, v) => { log?.ports.push([p, v]); video.out(p, v); sound?.out(p, v); }, int: (x, n) => { log?.ints.push([n, (x.ax >> 8) & 255]); },
+    portIn: sound ? p => sound.in(p) : undefined });
 }
 
 /** the engine's stub set over `m` (exported for the replay test, which runs the same set on strict memory) */
 export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { n: number; at?: number; kn?: number; loads?: number[] }): Map<number, StubDef> {
   const s = new Map<number, StubDef>();
   // round 3: the speaker-off routine `Noteoff_` 0x197B (`in al, 61h` / `out 61h, al`; reached from V, the volume toggle) is a sound leaf with video
-  if (o.video) s.set(0x197b, { name: 'noteoff' });
+  // (`mm1-remake-sound`: with a sound sink the player runs from the image, `Noteoff_` included)
+  const snd = o.video ? o.sound : undefined;
+  if (o.video && !snd) s.set(0x197b, { name: 'noteoff' });
   const pics = !!(o.video && o.pix?.wallpix && o.pix?.monpix);
   if (pics) s.set(0x231, { name: 'readpix', args: x => [x.r16(x.sp + 2), x.mem.r16(0x90b8)], fn: x => readPix(x, x.r16(x.sp + 2) === 0x55 ? o.pix!.monpix! : o.pix!.wallpix!) });
   const drawn = o.set === 4 ? DRAWN : DRAWN5;
-  for (const [a, n] of Object.entries(LEAVES)) if (!(o.video && drawn.has(n)) && !(pics && PICTURES.has(n))) s.set(Number(a), { name: n, args: n === 'noises' || n === 'treaspix' || n === 'monstpix' || n === 'delay' || n === 'dl1'
+  for (const [a, n] of Object.entries(LEAVES)) if (!(o.video && drawn.has(n)) && !(pics && PICTURES.has(n)) && !(snd && (n === 'noises' || n === 'dosound'))) s.set(Number(a), { name: n, args: n === 'noises' || n === 'treaspix' || n === 'monstpix' || n === 'delay' || n === 'dl1'
     ? (x: X86) => [n === 'noises' ? x.ax & 255 : x.bx] : undefined });
   if (!o.video) {
     s.set(0x43e6, { name: 'home', fn: x => { x.mem.w8(0x3bdc, 0); x.mem.w8(0x3bdd, 0); } });
@@ -309,6 +317,17 @@ export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { 
     leaf(0x837a, 'dl1', x => ((x.bx & 0xff) * x.r16(0x2a8a)) & 0xffff);
     leaf(0x8377, 'delayt', x => (3 * x.r16(0x2a8a)) & 0xffff);
   }
+  if (snd) {
+    // the delays take their time on the sound clock (their polls on the reference machine, as the frames count them)
+    const tleaf = (a: number, units: (x: X86) => number) => {
+      const old = s.get(a);
+      if (old) s.set(a, { ...old, fn: x => { const u = units(x); old.fn?.(x); snd.units(u); } });
+    };
+    tleaf(0x661, x => x.ax & 0xffff);
+    tleaf(0x2461, x => (x.bx * x.r16(0xda4)) & 0xffff);
+    tleaf(0x837a, x => ((x.bx & 0xff) * x.r16(0x2a8a)) & 0xffff);
+    tleaf(0x8377, x => (3 * x.r16(0x2a8a)) & 0xffff);
+  }
   used.kn = o.resume?.kn ?? 0;
   if (o.set === 6) {
     // pass 6 (`mm1-remake-image-explore`, game-rules 13.2): `wait_` CODE+0x4582 runs from the image. It counts its polls of `mykbhit` in DS:0x3C06 (+1 a poll)
@@ -320,14 +339,19 @@ export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { 
     s.set(0x306, {
       name: 'mykbhit',
       args: x => {
+        // `dosound`'s wait for a playing sound polls the keyboard until the flag clears: no key there (a key would drop the new sound; the remake's runs
+        // have no key between two waits: hyp). Every poll is one poll's time on the sound clock (after a stop for a key: the resumed call counts it once)
+        if (snd && x.r16(x.sp) === SOUND.DOS_POLL_RET) { snd.polls(1); return [0]; }
         if (x.r16(x.sp) === 0x4589) {
           if (pk.left < 0) {
             if (used.n >= o.keys.length) { used.at = x.r16(x.sp + 2); throw new NeedKey(); }
             pk.left = o.polls?.[used.n] ?? 0;
           }
+          snd?.polls(1);
           if (pk.left > 0) { pk.left--; return [0]; }
           return [0xff];
         }
+        snd?.polls(1);
         return [(used.kn = (used.kn ?? 0) + 1) <= (o.kbk ?? 1) ? 0 : 0xff];
       },
       fn: x => { x.ax = (x.ax & 0xff00) | x.calls[x.calls.length - 1][1][0]; },
@@ -336,13 +360,13 @@ export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { 
       name: 'mygetch',
       args: x => {
         const ret = x.r16(x.sp);
-        if (ret === 0x45a3) { pk.left = -1; used.at = x.r16(x.sp + 2); }
+        if (ret === 0x45a3) { pk.left = -1; used.at = x.r16(x.sp + 2); if (snd && snd.origin === undefined) snd.origin = snd.t.clock; }
         else { used.at = ret; if (used.n >= o.keys.length) throw new NeedKey(); }
         return [o.keys[used.n++]];
       },
       fn: x => { x.ax = x.calls[x.calls.length - 1][1][0] & 0xff; },
     });
-    s.set(0x197b, { name: 'noteoff' });
+    if (!snd) s.set(0x197b, { name: 'noteoff' });
   } else {
   s.set(0x4582, {
     name: 'wait_',
@@ -359,6 +383,7 @@ export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { 
     s.set(0x142, { name: 'readmaze', args: x => [x.mem.r16(0x138), x.mem.r16(0x13a)], fn: x => { used.loads?.push(readMaze(x, f.maze)); } });
     s.set(0x1c, { name: 'ovloader', args: x => [x.r16(x.sp + 2)], fn: x => {
       ovLoad(x, f);
+      snd?.units(LOAD_UNITS);
       // the disk load takes time the game does not count (the loading message stays up): one held frame, as rounds 2-5 did after `loadnext`'s message
       if (o.frames && o.video) o.frames.push({ units: LOAD_UNITS, via: 'load', planes: grabPlanes(o.video) });
     } });
@@ -392,11 +417,33 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
     for (let a = x.sp; a < 0xfe00; a += 2) { const r = x.r16(a); if (FURNITURE.some(([lo, hi]) => r >= lo && r < hi)) return; }
     const c = { w: new Map<number, number>() }; putsModel({ r8: a => x.mem.r8(a), r16: a => c.w.get(a) ?? x.mem.r16(a), w16: (a, v) => c.w.set(a, v) }, texts);
   }]]) : undefined;
+  if (watch && o.sound) {
+    // the sound-flag waits as frames (the screen does not change during them): `dosound` waiting for the playing sound to end ('sound'; its polls end it on a
+    // key in the game, which then drops the new sound), the battle won's wait before the victory tune ('soundwait': no poll, a key is flushed after it by
+    // `clearkey`). At 0xA1C1 the clock goes straight to the next tick: the loop's iterations change nothing (the stream is the same, tick for tick)
+    const sk = o.sound, v = o.video!;
+    let w0: number | undefined;
+    const end = (via: string) => {
+      if (w0 === undefined) return;
+      const d = sk.t.clock - w0; w0 = undefined;
+      if (d >= POLL_CLOCKS && o.frames) { const polls = clocksToPolls(d); o.frames.push({ units: polls / REF.pollsPerUnit, via, planes: grabPlanes(v), polls }); }
+    };
+    const chain = (a: number, f: (x: X86) => void) => { const old = watch.get(a); watch.set(a, x => { old?.(x); f(x); }); };
+    chain(SOUND.DOS_WAIT, () => { w0 = sk.t.clock; });
+    chain(SOUND.DOS_DONE, () => end('sound'));
+    chain(SOUND.DOS_DROP, () => end('sound'));
+    chain(SOUND.VIC_WAIT, x => {
+      if (!x.mem.r8(0x10000 + SOUND.FLAG)) return;
+      if (w0 === undefined) w0 = sk.t.clock;
+      if (sk.t.clock < sk.t.next) sk.t.clock = sk.t.next;
+    });
+    chain(SOUND.VIC_DONE, () => end('soundwait'));
+  }
   if (watch) {
     for (const [a, p] of Object.entries(PHASES)) watch.set(Number(a), () => { phase = p; });
     for (const [a, k] of Object.entries(MARKS)) { const ph = watch.get(Number(a)); watch.set(Number(a), x => { ph?.(x); marks.push(k); }); }
   }
-  const x = o.video ? x86Video(m, fetch, stubs, o.holdPause ? TERMINALS_V4 : o.files ? TERMINALS_V6 : TERMINALS_V, o.video, undefined, watch) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
+  const x = o.video ? x86Video(m, fetch, stubs, o.holdPause ? TERMINALS_V4 : o.files ? TERMINALS_V6 : TERMINALS_V, o.video, undefined, watch, undefined, o.sound) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
   if (o.regs) for (const [k, v] of Object.entries(o.regs)) (x as unknown as Record<string, number>)[k] = (v ?? 0) & 0xffff;
   const res = (stop: RtOut['stop'], why?: string): RtOut => ({ stop, why, ax: x.ax, bx: x.bx, bp: x.bp, texts, calls: x.calls, roster, keysUsed: used.n, waitAt: used.at ?? -1, phase, marks, kn: used.kn ?? 0, loads: used.loads, cost: { steps: x.steps, ibytes: x.ibytes, repIters: x.repIters } });
   try {

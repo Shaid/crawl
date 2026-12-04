@@ -67,6 +67,10 @@ def main(U):
         data = json.load(open(a[1])); n = int(a[a.index('--n') + 1]) if '--n' in a else 40
         r = random.Random(7)
         keep, seen = [], set()
+        if '--hash' in a:       # runs over retail bytes: only the arguments and the hash of the run go in (units_sound.py `canon`)
+            sub = [{'args': d['args'], 'hash': d['hash']} for d in data[:n]]
+            gzip.GzipFile(a[2], 'wb', mtime=0).write(json.dumps(sub, separators=(',', ':')).encode())
+            return
         if '--exact' in a:      # a random sample; vectors a generator marked `keep` (rare paths a null control needs) go in first
             kept = [d for d in data if d.get('keep')]
             rest = [d for d in data if not d.get('keep')]

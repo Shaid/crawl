@@ -29,6 +29,7 @@ import { rtRun, RT, INN_WAIT, grabPlanes, type RtOut, type RtPhase, type RtFrame
 import type { CpuState } from '../x86.ts';
 import { siteOf } from './battle.ts';
 import { SLIDE_UNITS } from './delay-clock.ts';
+import { SoundSink, newSoundState, tail, streamOf, type SoundState, type SoundStream, type PortWrite } from './sound.ts';
 import { encGen, victory, resOut } from '../after.ts';
 import { CombatLoop, combatInit, Unmodelled, WON, RAN, ALLDEAD, NEEDKEY, type Site } from '../round.ts';
 import { RNG_STATE, type Call } from '../rules.ts';
@@ -94,6 +95,8 @@ export interface EventRun extends Replay {
   set?: 6;
   /** pass 6: the `wait_` polls before each key of `keys` */
   polls?: number[];
+  /** `mm1-remake-sound`: the run plays the game's sound (the player from the image, the timer interrupt); older saves' runs (no mark) keep the sound leaves */
+  snd?: true;
 }
 export interface Mm1State {
   world: Mm1World;
@@ -123,6 +126,14 @@ export interface Mm1State {
   /** pass 6: the stand-in for the player's timing when a key comes without `polls` (tests, the fuzz, a shell without a clock): an LCG state, saved. The
    *  game's RNG is reseeded at every key from `wait_`'s poll counters, so a constant count would make the stream far poorer than the game's (game-rules 13.2) */
   pollRng?: number;
+  /** `mm1-remake-sound`: the timer of the game's sound player (its clock, the next tick, the port 0x61 latch), saved; the player's own state is in the
+   *  code segment (CS:0x1874..0x1879), which the memory diff saves */
+  snd?: SoundState;
+  /** `mm1-remake-sound`: the speaker's port writes of the last `step` call from its first key on, and the sound playing on after it (transient, as
+   *  `frames`; the shell plays it from the start of the frames' playback) */
+  sound?: SoundStream;
+  /** transient: the writes and the origin gathered during a `step` call */
+  sndStep?: { writes: PortWrite[]; origin?: number; start: number };
 }
 
 /** a party member as the record holds it (data-structure.md "ROSTER.DTA"): the presentation layer's adapter maps it, labels come from the game's tables */
@@ -236,7 +247,7 @@ function arrive(st: Mm1State, out: Mm1Event[]) {
 
 /** start an event run from the image at `entry` (snapshot now, keys from the player as the run asks for them) */
 function script(st: Mm1State, out: Mm1Event[], entry: number, regs: Record<string, number>, kind: Mm1EventKind, enter = false, kbk?: number, first?: { key: number; polls?: number }) {
-  st.event = { snap: diffRuns(st.mem, st.world.base), keys: first ? [first.key] : [], polls: first ? [first.polls ?? 0] : [], entry, regs, roster0: st.roster, kind, shown: 0, vsnap: st.video.save(), enter, kbk, set: 6 };
+  st.event = { snap: diffRuns(st.mem, st.world.base), keys: first ? [first.key] : [], polls: first ? [first.polls ?? 0] : [], entry, regs, roster0: st.roster, kind, shown: 0, vsnap: st.video.save(), enter, kbk, set: 6, snd: true };
   st.mode = 'event';
   scriptRun(st, out);
 }
@@ -254,7 +265,8 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   const ev = st.event!;
   const m = applyRuns(st.world.base, ev.snap);
   const video = Mm1Video.restore(ev.vsnap);
-  const r = rtRun(m, ev.entry, { keys: ev.keys, regs: ev.regs, roster: unb64(ev.roster0), video, enter: ev.enter, pix: pixOf(st), kbk: ev.kbk, frames: st.frames, files: ev.set === 6 ? filesOf(st) : undefined, set: ev.set === 6 ? 6 : 5, polls: ev.polls,
+  const sink = ev.snd ? new SoundSink(st.snd ?? newSoundState()) : undefined;
+  const r = rtRun(m, ev.entry, { sound: sink, keys: ev.keys, regs: ev.regs, roster: unb64(ev.roster0), video, enter: ev.enter, pix: pixOf(st), kbk: ev.kbk, frames: st.frames, files: ev.set === 6 ? filesOf(st) : undefined, set: ev.set === 6 ? 6 : 5, polls: ev.polls,
     resume: ev.cpu ? { cpu: ev.cpu, kn: ev.kn ?? 0, phase: ev.phase, at: ev.paused ? 'stop' : undefined } : undefined });
   const refusedKey = r.stop === 'unmodelled' || r.stop === RT.CREATE || r.stop === RT.VIEWALL;
   if (refusedKey) {
@@ -283,6 +295,10 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   }
   ev.marksShown = r.marks.length;
   st.mem = m;
+  if (sink) {
+    st.snd = sink.state();
+    if (st.sndStep) { st.sndStep.writes.push(...sink.writes); if (st.sndStep.origin === undefined) st.sndStep.origin = sink.origin; }
+  }
   st.video = video;
   st.roster = b64(r.roster);
   st.site = undefined;
@@ -534,7 +550,7 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     const t = TOWN_STARTS[town - 1];
     setFacing(m, t.facing);
     m.w8(X, t.x); m.w8(Y, t.y);
-    const st: Mm1State = { world, mem: m, mode: 'explore', screen: 0, tick: 0, roster: b64(world.files.roster.subarray(0, 0x900)), lines: [], video: new Mm1Video(), pollRng: (seed ^ 0x5eed) >>> 0 };
+    const st: Mm1State = { world, mem: m, mode: 'explore', screen: 0, tick: 0, roster: b64(world.files.roster.subarray(0, 0x900)), lines: [], video: new Mm1Video(), pollRng: (seed ^ 0x5eed) >>> 0, snd: newSoundState() };
     const out: Mm1Event[] = [];
     if (o.screen !== undefined && !o.inn && o.screen >= 0 && o.screen < world.files.slugs.length) {
       const scr = o.screen, town0 = TOWN_STARTS.findIndex(q => screenFor(m, q.al, q.bl, 1) === scr);
@@ -561,6 +577,7 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     const out: Mm1Event[] = [];
     // round 5: the frames of this call's commands (the shell plays them, then the picture as it stands)
     st.frames = []; st.frameTick = st.tick + cmds.length;
+    st.sndStep = { writes: [], start: (st.snd ?? newSoundState()).clock };
     for (const c of cmds) {
       st.tick++;
       st.chain = 0;
@@ -586,6 +603,11 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
       if (st.mode !== 'explore') { refuse(`${c.kind} in ${st.mode}`); continue; }
       explore(st, out, c);
     }
+    // the sound of this call: from its first key (a key read by `wait_` silences the speaker) on, then the tail the sound plays on after the run stops
+    const ss = st.sndStep!;
+    if (st.snd) { const ts = new SoundSink(st.snd); tail(st.mem, st.snd, ts); ss.writes.push(...ts.writes); }
+    st.sound = streamOf(ss.writes, ss.origin ?? ss.start);
+    st.sndStep = undefined;
     return out;
   },
   view(st: Mm1State): Mm1View {
@@ -613,14 +635,14 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     };
   },
   save(st: Mm1State): Uint8Array {
-    const o = { v: 4, mode: st.mode, site: st.site, screen: st.screen, tick: st.tick, mem: diffRuns(st.mem, st.world.base), greet: st.greet, battle: st.battle, event: st.event, roster: st.roster, lines: st.lines, over: st.over, video: st.video.save(), pollRng: st.pollRng };
+    const o = { v: 4, mode: st.mode, site: st.site, screen: st.screen, tick: st.tick, mem: diffRuns(st.mem, st.world.base), greet: st.greet, battle: st.battle, event: st.event, roster: st.roster, lines: st.lines, over: st.over, video: st.video.save(), pollRng: st.pollRng, snd: st.snd };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world: Mm1World, bytes: Uint8Array): Mm1State {
     const o = JSON.parse(new TextDecoder().decode(bytes));
     if (![1, 2, 3, 4].includes(o.v)) throw new Error('MM1 save: unknown version');
     return { world, mem: applyRuns(world.base, o.mem), mode: o.mode, site: o.site, screen: o.screen, tick: o.tick, greet: o.greet, battle: o.battle, event: o.event,
-      roster: o.roster ?? b64(world.files.roster.subarray(0, 0x900)), lines: o.lines ?? [], over: o.over, video: Mm1Video.restore(o.video), pollRng: o.pollRng };
+      roster: o.roster ?? b64(world.files.roster.subarray(0, 0x900)), lines: o.lines ?? [], over: o.over, video: Mm1Video.restore(o.video), pollRng: o.pollRng, snd: o.snd };
   },
   coverage(): CoverageRow[] { return COVERAGE; },
 };
@@ -635,6 +657,7 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'continuing an event / battle at its key wait (CPU state) instead of replaying it', grade: 'code', note: 'key by key equals one run with the whole script (engine / events tests)' },
   { area: 'the game\'s death screen alldead 0x6555 from the image: its texts, the Enter wait (mykbhit / mygetch), gostart -> the main menu -> a town\'s inn', grade: 'harness', note: 'rtdead vectors (Unicorn, video, the engine stub set with mygetch from the key script); round 5' },
   { area: 'timed delays (machdelay and its callers: battle messages, the victory pause, statues ...) recorded as frames with their poll counts, played back by the shell; chained arrivals held for the time the game\'s draw takes', grade: 'hyp', note: 'what is shown and the counts are the run\'s own (code; per-call rounding kept, pass 6); unit length from mach_set_ on the interpreter (harness) on a reference PC/XT (hyp); slide hold 123 units = the draw\'s bus-cost estimate (hyp, bounded 181-252 ms); the victory pause 0xA1D5 = 0x700 x machdelay(1), any key > 1 ends it (code)' },
+  { area: 'sound (mm1-remake-sound): dosound / noises / Sound_ / Noteoff_ and the timer interrupt 0x18ED from the image; the speaker\'s port writes played by a PC-speaker model on the shell stream; the sound-flag waits (dosound\'s, the battle won\'s 0xA1C1) as frames', grade: 'harness', note: 'sound (synthetic tables, strict) / sndretail (the game\'s tables, hashes) replay on the interpreter with its timer; a tick = 262,144 CPU clocks (code + PC hardware); where ticks fall against the code (25 clocks an instruction, a poll 1,795) and the speaker\'s sound (square wave, no cone model) are hyp' },
   { area: 'start on a non-town screen (newGame screen, walker): a teleport / stairs arrival from the harness event table', grade: 'code', note: 'the arrivals are harness (ovr-events); picking one per screen is a convention (tools/mm1/starts.ts)' },
   { area: 'search, bash, unlock from inwait (pass 6) -> searchit 0x4A28 / the chest flow 0x3740 / the door trap 0x3749 from the image', grade: 'harness', note: 'door vectors replay from the image (world-image.test); rtexplore records S / B / U whole with the engine stub set' },
   { area: 'rest 0x6EE5 from inwait (pass 6): the Y / N question is the player\'s, the ambush, recovery, ageing; an aged stat at 0 -> the game\'s hang 0x7100 = game over', grade: 'harness', note: 'rest / okrest vectors replay from the image (world-image.test); rtexplore records R with its answer' },
