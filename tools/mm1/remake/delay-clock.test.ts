@@ -8,7 +8,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { imageFetch } from '../ovr';
 import { X86, type StubDef } from '../x86';
 import { Mm1Mem } from './image';
-import { machineByte, pollsFor, calibrate, PC_XT } from './delay-clock';
+import { machineByte, pollsFor, calibrate, PC_XT, ARRIVAL, ARRIVAL_MS, SLIDE_UNITS, REF, busClocks, framePolls } from './delay-clock';
+import { haveRetail, retailFiles } from './node-files';
+import { Mm1Engine, type Mm1World } from './engine';
+import { rtRun, RT } from './runtime';
+import { X, Y, setFacing } from './image';
 import { MS_PER_UNIT } from '../../mm-classic/mm1/presenter';
 
 const DATA = 'data/mm1/dosega';
@@ -77,4 +81,49 @@ describe.skipIf(!have)('mm1 delay clock: mach_set_ and machdelay on the interpre
     expect(MS_PER_UNIT).toBeCloseTo(c.unitMs, 6);
     expect(calibrate({ ...PC_XT, pollDosClocks: 1000 }).unitMs).toBeLessThan(c.unitMs);
   });
+
+  it('pass 6: the victory pause 0xA1D5 is 0x700 calls of machdelay(1); a key (code above 1) ends it at once; on the PC/XT 8,960 polls', () => {
+    const run = (keyAt: number, key: number) => {
+      const m = Mm1Mem.fromImage(img);
+      let n = 0;
+      const stubs = new Map<number, StubDef>([[0x661, { name: 'machdelay', args: x => [x.ax], fn: x => { n++; x.ax = n === keyAt ? key : 0; } }]]);
+      const x = new X86({ mem: m, fetch, stubs, stops: [0xa255] });
+      x.run(0xa1d5, 1_000_000);
+      return { n, stop: x.stop, units: x.calls.reduce((a, c) => a + c[1][0], 0) };
+    };
+    expect(run(0, 0)).toEqual({ n: 0x700, stop: 0xa255, units: 0x700 });
+    expect(run(37, 0x20).n).toBe(37);
+    // the compare is `ja 1`: a key read as 1 (Ctrl+A) does not end the pause
+    expect(run(37, 1).n).toBe(0x700);
+    // each call rounds its own polls: 0x700 x 5 on the reference machine, not polls(0x700)
+    expect(0x700 * framePolls(1)).toBe(8960);
+    expect(pollsFor(0x700, REF.machine!)).toBe(8401);
+  });
+
+  it.skipIf(!haveRetail())('pass 6: a chained arrival is held for the next draw\'s run time on the PC/XT (bus model), measured again on the user\'s files', () => {
+    const w = Mm1Engine.load(retailFiles(), 'dosega') as Mm1World;
+    const costs: { steps: number; ibytes: number; memBytes: number }[] = [];
+    for (const scr of [0, 5, 20, 30, 40]) {
+      const st = Mm1Engine.newGame(w, 1, { screen: scr });
+      for (let i = 0; i < 4; i++) {
+        const m = st.mem.clone(), v = st.video.clone();
+        m.w8(X, (i * 5 + 3) & 15); m.w8(Y, (i * 7 + 2) & 15); setFacing(m, i & 3); m.w8(0x3c18, 0);
+        m.w8(0x3dfa + 16 * m.r8(Y) + m.r8(X), m.r8(0x3dfa + 16 * m.r8(Y) + m.r8(X)) & 0x7f);    // no special cell: the bare arrival
+        let mb = 0;
+        const r8 = m.r8.bind(m), w8 = m.w8.bind(m);
+        m.r8 = (a: number) => { mb++; return r8(a); }; m.w8 = (a: number, q: number) => { mb++; w8(a, q); };
+        const seg = v.seg;
+        (v as { seg: typeof seg }).seg = (s: number) => { const o = seg(s); return o && { r8: (q: number) => { mb++; return o.r8(q); }, w8: (q: number, b: number) => { mb++; o.w8(q, b); } }; };
+        const r = rtRun(m, RT.DRAW, { keys: [], roster: new Uint8Array(0x900), video: v, enter: true, kbk: 0, pix: { wallpix: w.files.wallpix, monpix: w.files.monpix }, files: w.files });
+        if (r.stop !== RT.IDLE) continue;
+        costs.push({ steps: r.cost.steps, ibytes: r.cost.ibytes, memBytes: mb });
+      }
+    }
+    expect(costs.length).toBeGreaterThanOrEqual(12);
+    const mean = (f: (c: typeof costs[0]) => number) => costs.reduce((a, c) => a + f(c), 0) / costs.length;
+    for (const k of ['steps', 'ibytes', 'memBytes'] as const) expect(Math.abs(mean(c => c[k]) / ARRIVAL[k] - 1), k).toBeLessThan(0.25);
+    const lo = Math.min(...costs.map(c => busClocks(c))) / (PC_XT.mhz * 1000), hi = Math.max(...costs.map(c => busClocks(c, 8))) / (PC_XT.mhz * 1000);
+    expect(SLIDE_UNITS * REF.unitMs).toBeGreaterThan(lo); expect(SLIDE_UNITS * REF.unitMs).toBeLessThan(hi);
+    expect(ARRIVAL_MS.low).toBeLessThan(ARRIVAL_MS.high);
+  }, 300_000);
 });

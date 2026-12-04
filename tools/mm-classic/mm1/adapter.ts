@@ -18,6 +18,15 @@ export function gameKey(code: string): number | null {
   if (/^(Digit|Numpad)[0-9]$/.test(code)) return 0x30 + Number(code.slice(-1));
   return ({ Escape: 0x1b, Enter: 0x0d, NumpadEnter: 0x0d, Space: 0x20, Backspace: 0x08 } as Record<string, number>)[code] ?? null;
 }
+/** pass 6: the punctuation the game's text lines store (creation's name line keeps 0x20..0x7A, game-rules 13.5), by DOM code on a US layout:
+ *  [code, byte unshifted, byte with Shift] (0 = the line would ignore it: not offered). Shifted codes are matched as `Shift+<code>`. */
+export const PUNCT: [string, number, number][] = [
+  ['Minus', 0x2d, 0x5f], ['Equal', 0x3d, 0x2b], ['BracketLeft', 0x5b, 0], ['BracketRight', 0x5d, 0], ['Backslash', 0x5c, 0], ['Semicolon', 0x3b, 0x3a],
+  ['Quote', 0x27, 0x22], ['Comma', 0x2c, 0x3c], ['Period', 0x2e, 0x3e], ['Slash', 0x2f, 0x3f], ['Backquote', 0x60, 0],
+  ...([[1, 0x21], [2, 0x40], [3, 0x23], [4, 0x24], [5, 0x25], [6, 0x5e], [7, 0x26], [8, 0x2a], [9, 0x28], [0, 0x29]] as const).map(([d, b]) => [`Digit${d}`, 0, b] as [string, number, number]),
+];
+/** a DOM key code with the Shift state as the adapter's action keys spell it */
+export const shiftCode = (code: string, shift: boolean) => (shift ? `Shift+${code}` : code);
 const keyCode = (k: number): string[] => k >= 0x41 && k <= 0x5a ? [`Key${String.fromCharCode(k)}`] : k >= 0x30 && k <= 0x39 ? [`Digit${k - 0x30}`, `Numpad${k - 0x30}`]
   : k === 0x1b ? ['Escape'] : k === 0x0d ? ['Enter', 'NumpadEnter'] : k === 0x20 ? ['Space'] : k === 0x08 ? ['Backspace'] : [];
 
@@ -54,6 +63,11 @@ export class Mm1Classic {
     const keys: [string, number][] = [...LETTERS.map(l => [l, l.charCodeAt(0)] as [string, number]), ...Array.from({ length: 10 }, (_, d) => [String(d), 0x30 + d] as [string, number]),
       ['Esc', 0x1b], ['Enter', 0x0d], ['Space', 0x20], ['Backspace', 0x08]];
     for (const [name, k] of keys) add(`key.${name}`, { kind: 'key', key: k }, keyCode(k), name, /^[1-6]$/.test(name) ? { member: Number(name) - 1 } : {});
+    // pass 6: punctuation for the game's text lines (a name); the engine's run gives any key to the game, which ignores what its prompt does not read
+    for (const [code, lo, hi] of PUNCT) {
+      if (lo) add(`key.${code}`, { kind: 'key', key: lo }, [code], String.fromCharCode(lo));
+      if (hi) add(`key.Shift+${code}`, { kind: 'key', key: hi }, [`Shift+${code}`], String.fromCharCode(hi));
+    }
     return out;
   }
 

@@ -138,6 +138,7 @@ def record(Rc, e, vid, entry, setup_fn, regs, seed, stops):
         for a in sorted(box['syn']): em.wb(a, (em.rb(a) & 0x80) | (0x41 + a % 26))
         em.stubs.clear(); em.scratch.clear()
         video_stubs(em, box['keys'], seed, box.get('kbk', 1), getattr(setup_fn, 'drawn', DRAWN_V))
+        if getattr(setup_fn, 'extra', None): setup_fn.extra(em)     # pass 6: more stubs (units_explore.py: `loadmaze`'s file layer)
         vid.reset(seed); vid.on = True
         em.enter_ip = getattr(setup_fn, 'enter', None)
     box['keys'] = setup_fn.keys; box['kbk'] = getattr(setup_fn, 'kbk', 1)

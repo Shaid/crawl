@@ -170,14 +170,29 @@ and evidence: `dosega/game-rules.md` section 11.
 | `mykbhit` policy | hyp |
 | DEMON gate | code (run, not recorded) |
 
-## Round 6 (next)
+## Pass 6 (done, 2026-12-05; game-rules 13)
 
 Done in the polish round (2026-12-05, game-rules 12): `mm1-remake-delay-clock` (the unit from `mach_set_` / `machdelay` run on the interpreter and a
 reference PC/XT: ~1.8 ms, hyp for the DOS share) and `mm1-remake-typeahead` (the game consumes the key and flushes the rest: a key ends only the delay it
 falls in; a key during an engine hold goes to the next poll).
 
-1. Shared helpers (study 4.3) with the MM2 work.
-2. `mm1-remake-slide-hold`: the 60-unit hold of a chained arrival is the engine's (the game draws on without waiting); look for what a player saw there.
+Pass 6 moved what the engine still did in its own code to the image:
+
+- Explore keys start at the main loop's key wait 0x4CD9 (`wait_` -> `inwait` from the image): steps, refused steps (`pblanks` -> `stclr`), edge
+  loaders, rest with the player's Y / N, search / bash / unlock; the ports remain as references (`world-image.test.ts`: every step / rest / okrest /
+  door / pool vector replays from the image).
+- `loadmaze` 0xD35 from the image with only `readmaze_` / `ovloader_` stubbed; the overlay's start-up code runs too. `loadScreen` is left for `newGame`.
+- Stub set 6: `wait_` 0x4582 from the image (poll counters, RNG reseed 0x45B9, upper-casing); `Mm1Cmd` keys carry `polls` (the shell's real time, or a
+  seeded stand-in). Events of older saves keep set 5; saves stay loadable.
+- Harness: `rtexplore` (60 / 24 committed) and `rtname` (60 / 20) whole runs with video and stub set 6.
+- Creation's name line checked (Backspace clears the name, empty Enter ignored, 0x20..0x7A, 15 characters); the adapter gained punctuation.
+- The slide hold from the draw's bus cost (123 units, hyp bounded); the victory pause and every delay frame carry the run's poll count.
+- The ageing hang 0x7100 is game over; the HUD log restarts on a screen change.
+
+## Round 7 (next)
+
+1. `mm1-remake-sound`: the PC-speaker player and the waits on its flag.
+2. Shared helpers (study 4.3) with the MM2 work.
 
 ## Remaster mode, round 1 (done, 2026-12-05; design phase C2)
 
@@ -205,7 +220,7 @@ are not shown: MM.EXE has no spell-name table (data-structure "Spells"), the cas
 
 ## Open items (`docs/mm1/TODO.md`)
 
-`mm1-remake-slide-hold`, `mm1-rules-world`, `mm1-live-capture`, `mm1-remaster-mm2-art`, `mm1-remaster-polish`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,
+`mm1-remake-sound`, `mm1-rules-world`, `mm1-live-capture`, `mm1-remaster-mm2-art`, `mm1-remaster-polish`. Closed in pass 6: `mm1-remake-image-explore`, `mm1-remake-name`, `mm1-remake-slide-hold` (hyp, bounded), `mm1-wait-reseed`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,
 `mm1-start-nontown`. Closed in round 4: `mm1-remake-battle-screen`,
 `mm1-remake-rtview`, `mm1-loop-display-scratch`. Closed in round 3:
 `mm1-runtime-puts`, `mm1-remake-view`, `mm1-remake-explore-keys`, `mm1-remake-create`. Closed in round 2: `mm1-x86-runtime`, `mm1-remake-events`,

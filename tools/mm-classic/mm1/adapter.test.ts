@@ -3,7 +3,7 @@
  * command-list parser on a synthetic table laid out as the game's (rule glyph 0x60, then the key character).
  */
 import { describe, expect, it } from 'vitest';
-import { Mm1Classic, gameKey, commandRows } from './adapter';
+import { Mm1Classic, gameKey, commandRows, PUNCT, shiftCode } from './adapter';
 import { actionForKey } from '../dispatch';
 import type { Mm1View, Mm1Member } from '../../mm1/remake/engine';
 
@@ -25,6 +25,17 @@ describe('MM1 adapter (mm-classic)', () => {
   it('game keys: letters upper case, digits from both rows, Esc / Enter / Space', () => {
     expect(gameKey('KeyQ')).toBe(0x51); expect(gameKey('Digit3')).toBe(0x33); expect(gameKey('Numpad3')).toBe(0x33);
     expect(gameKey('Escape')).toBe(0x1b); expect(gameKey('Enter')).toBe(0x0d); expect(gameKey('Space')).toBe(0x20); expect(gameKey('F5')).toBeNull();
+  });
+
+  it('pass 6: punctuation the game\'s name line stores (0x20..0x7A) reaches the game, shifted codes as Shift+<code>; nothing it ignores is offered', () => {
+    const a = new Mm1Classic(), acts = a.actions(view('event', { kind: 'create' } as Partial<Mm1View>));
+    expect(actionForKey(acts, 'Minus')?.cmd).toEqual({ kind: 'key', key: 0x2d });
+    expect(actionForKey(acts, shiftCode('Digit1', true))?.cmd).toEqual({ kind: 'key', key: 0x21 });
+    expect(actionForKey(acts, shiftCode('Quote', true))?.cmd).toEqual({ kind: 'key', key: 0x22 });
+    expect(actionForKey(acts, 'Digit1')?.cmd).toEqual({ kind: 'key', key: 0x31 });
+    for (const [, lo, hi] of PUNCT) for (const b of [lo, hi]) if (b) expect(b >= 0x20 && b <= 0x7a).toBe(true);
+    // the ids are unique
+    const ids = acts.map(x => x.id); expect(new Set(ids).size).toBe(ids.length);
   });
 
   it('explore: arrows walk and turn, every letter is the game\'s key, F1 / F2 are the debug commands', () => {

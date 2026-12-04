@@ -59,6 +59,8 @@ export class X86 {
   calls: [string, number[]][] = [];
   stop = -1;
   steps = 0;
+  /** pass 6 (cost model, delay-clock.ts `busClocks`): instruction bytes decoded and string-op iterations run */
+  ibytes = 0; repIters = 0;
   private stack = new Uint8Array(0x10000 - TRACK_END);
   readonly mem: Mem;
   private code?: Map<number, number[]>;
@@ -233,6 +235,7 @@ export class X86 {
       if (++this.steps > maxSteps) throw new Error('step limit');
       this.watch?.get(this.ip)?.(this);
       this.step();
+      this.ibytes += this.cp.i;
     }
   }
 
@@ -325,7 +328,7 @@ export class X86 {
           else if (op <= 0xab) { if (w) this.sw16('e', this.di, this.ax); else this.sw8('e', this.di, this.ax & 255); this.di = (this.di + d) & 0xffff; }
           else { const v = w ? this.sr16(src, this.si) : this.sr8(src, this.si); this.setR(0, w, v); this.si = (this.si + d) & 0xffff; }
         };
-        if (rep) { while (this.cx !== 0) { once(); this.cx = (this.cx - 1) & 0xffff; } } else once();
+        if (rep) { while (this.cx !== 0) { once(); this.repIters++; this.cx = (this.cx - 1) & 0xffff; } } else once();
         break;
       }
       case 0xe6: case 0xee: case 0xe7: case 0xef: {                                    // out imm8 / dx, al / ax

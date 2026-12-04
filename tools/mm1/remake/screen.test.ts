@@ -76,6 +76,27 @@ describe.skipIf(!have)('MM1 engine round 3: the game\'s own screen (retail data)
     expect(bad(key(st, 0x0d, 0x1b))).toEqual([]);
   });
 
+  it('pass 6: a typed name at creation is the game\'s line: a..z upper-cased, punctuation kept, Backspace clears the name, an empty Enter is ignored', () => {
+    const st = Mm1Engine.newGame(W(), 5, { inn: true });
+    key(st, 0x1b); key(st, 'C');
+    // the class / race / alignment / sex choices: digits until the run waits in the name line (`wait_` called from 0x5734)
+    for (let i = 0; i < 40 && st.event?.waitAt !== 0x5737; i++) expect(bad(key(st, [0x31, 0x32, 0x33, 0x34, 0x35][i % 5]))).toEqual([]);
+    expect(st.event?.waitAt).toBe(0x5737);
+    const name = () => Array.from({ length: 15 }, (_, i) => st.mem.r8(0x23ad + i)).filter(b => b).map(b => String.fromCharCode(b)).join('');
+    for (const c of 'ab-c') key(st, c);
+    expect(name()).toBe('AB-C');
+    key(st, 0x08);                                   // Backspace: the whole name goes, the line asks again
+    expect(name()).toBe('');
+    key(st, 0x0d);                                   // Enter on an empty line: ignored
+    expect(st.event?.waitAt).toBe(0x5737);
+    for (const c of 'q.r!') key(st, c);
+    key(st, 0x7e); key(st, 0x01);                    // ignored by the line
+    expect(name()).toBe('Q.R!');
+    for (const c of 'zzzzzzzzzzzzzz') key(st, c);   // 4 + 14 > 15: the 15th character ends the line
+    expect(name()).toBe('Q.R!ZZZZZZZZZZZ');
+    expect(st.event?.waitAt).not.toBe(0x5737);
+  });
+
   it('the presenter shows the screen, the command rows are clickable and send the row\'s command', () => {
     const st = Mm1Engine.newGame(W(), 3, {});
     const p = new Mm1Presenter();

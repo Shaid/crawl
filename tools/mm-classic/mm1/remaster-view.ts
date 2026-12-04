@@ -7,6 +7,7 @@
  * As for MM2, the 960 x 600 backing store has the 16:10 shape the shell lays out for 320 x 200, so no shell change is needed; the canvas is drawn smoothed
  * while the remaster is up and pixelated again for the original.
  */
+import { pollsForWait } from '../../mm1/remake/delay-clock';
 import type { Mm1State } from '../../mm1/remake/engine';
 import { W, H } from '../../mm1/remake/video';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
@@ -37,7 +38,14 @@ export function createMm1RemasterView(ctx: ViewContext): ViewSurface {
   const toggle = () => { remaster = !remaster; ctx.store?.set('mmui', remaster ? 'remaster' : 'original'); rem.ptr.reset(); size(); ctx.setStatus(remaster ? 'remaster screen (F9: original)' : 'original screen (F9: remaster)'); };
   size();
   const st = () => ctx.state() as Mm1State;
-  const send = (id: string) => { const cmd = pres.apply(st(), id); if (cmd) ctx.command(cmd); };
+  // pass 6: the player's wait before a key as `wait_`'s poll count (view.ts)
+  let lastKey = performance.now();
+  const send = (id: string) => {
+    const cmd = pres.apply(st(), id);
+    if (!cmd) return;
+    const now = performance.now(), polls = pollsForWait(now - lastKey); lastKey = now;
+    ctx.command(cmd.kind === 'key' || cmd.kind === 'move' || cmd.kind === 'turn' || cmd.kind === 'rest' ? { ...cmd, polls } : cmd);
+  };
   (globalThis as unknown as { __mm1Remaster?: unknown }).__mm1Remaster = rem;
   return {
     render(view, frame) {

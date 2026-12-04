@@ -3,6 +3,8 @@
  * `presenter.ts`); nothing is fetched: everything was drawn by the game's code from the user's files the engine loaded. The original is the default; the
  * optional remaster (phase C2, `remaster-view.ts`) is chosen with `?mmui=remaster`, the title store's `mmui` or F9 there (shared prefs with MM2).
  */
+import { shiftCode } from './adapter';
+import { pollsForWait } from '../../mm1/remake/delay-clock';
 import type { Mm1State } from '../../mm1/remake/engine';
 import { W, H } from '../../mm1/remake/video';
 import { Mm1Presenter } from './presenter';
@@ -26,10 +28,15 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
   const g = ctx.canvas.getContext('2d')!;
   ctx.canvas.width = W; if (ctx.canvas.height < H) ctx.canvas.height = H;
   const st = () => ctx.state() as Mm1State;
+  // pass 6: the player's wait before a key, as `wait_`'s poll count (it reseeds the game's RNG at every key; game-rules 13.2)
+  let lastKey = performance.now();
   const send = (a: MmAction | null) => {
     if (!a) return false;
     const cmd = pres.apply(st(), a.id);
-    if (cmd) ctx.command(cmd);
+    if (cmd) {
+      const now = performance.now(), polls = pollsForWait(now - lastKey); lastKey = now;
+      ctx.command(cmd.kind === 'key' || cmd.kind === 'move' || cmd.kind === 'turn' || cmd.kind === 'rest' ? { ...cmd, polls } : cmd);
+    }
     return true;
   };
   let first = true;
@@ -47,7 +54,8 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
       if (e.type !== 'down' || e.ctrl || e.meta || e.alt) return false;
       // a key during the playback: it ends the game's delay it falls in (read and dropped), or waits for the next poll during an engine hold (game-rules 12.2)
       if (pres.playing) { if (!e.repeat) pres.keyDuring(e.code); return true; }
-      const a = pres.keyAction(st(), e.code);
+      // pass 6: a shifted key first (punctuation for the game's text lines: `Shift+Digit1` = '!'), then the plain code (Shift+A = A: the game upper-cases)
+      const a = (e.shift ? pres.keyAction(st(), shiftCode(e.code, true)) : null) ?? pres.keyAction(st(), e.code);
       if (!a) return false;
       if (!e.repeat || a.id.startsWith('move.') || a.id.startsWith('turn.')) send(a);
       return true;

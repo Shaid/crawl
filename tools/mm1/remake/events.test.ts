@@ -152,12 +152,13 @@ d('MM1 engine round 2: events, towns, inn, chest (retail data)', () => {
     Mm1Engine.step(st, [{ kind: 'goto', ...g }]);
     pre.w8(0x3c38, g.x & 15); pre.w8(0x3c39, g.y & 15); setFacing(pre, g.facing);
     const ev = st.event!, snap = diffRuns(pre, world.base), entry = ev.entry, roster0 = ev.roster0, vsnap = vpre, enter = ev.enter;
-    const ks = [Y, 0x41, 0x31, 0x42, 0x31];
-    keys(st, ks);
+    const ks = [Y, 0x41, 0x31, 0x42, 0x31], polls = [3, 250, 17, 0, 1000];
+    ks.forEach((k, i) => Mm1Engine.step(st, [{ kind: 'key', key: k, polls: polls[i] }]));
     if (Mm1Engine.view(st).mode !== 'event') return;
     const m = applyRuns(world.base, snap);
     const video = Mm1Video.restore(vsnap);
-    rtRun(m, entry, { keys: ks, roster: Uint8Array.from(atob(roster0), ch => ch.charCodeAt(0)), video, enter, pix: { wallpix: world.files.wallpix, monpix: world.files.monpix } });
+    // pass 6: the run of the arrival (`draw`) was continued with the keys: one run with the whole script and the same polls (set 6) must equal it
+    rtRun(m, entry, { keys: ks, polls, set: 6, files: world.files, roster: Uint8Array.from(atob(roster0), ch => ch.charCodeAt(0)), video, enter, pix: { wallpix: world.files.wallpix, monpix: world.files.monpix } });
     expect(Buffer.from(m.ds).equals(Buffer.from(st.mem.ds))).toBe(true);
     // round 3: the picture the replayed run drew is the one the engine holds
     for (let p = 0; p < 4; p++) expect(Buffer.from(video.planes[p]).equals(Buffer.from(st.video.planes[p]))).toBe(true);

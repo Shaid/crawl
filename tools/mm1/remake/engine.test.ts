@@ -55,10 +55,10 @@ d('MM1 engine (retail data)', () => {
     Mm1Engine.step(st, [{ kind: 'encounter' }]);
     expect(Mm1Engine.view(st).mode).toBe('greeting');
     expect(st.event?.kind).toBe('greeting');
-    const given: number[] = [];
-    for (const k of keys) { if (!['greeting', 'battle'].includes(Mm1Engine.view(st).mode)) break; Mm1Engine.step(st, [{ kind: 'key', key: k }]); given.push(k); }
+    const given: number[] = [], polls: number[] = [];
+    for (const k of keys) { if (!['greeting', 'battle'].includes(Mm1Engine.view(st).mode)) break; const p = (k * 37 + given.length * 101) & 0x3ff; Mm1Engine.step(st, [{ kind: 'key', key: k, polls: p }]); given.push(k); polls.push(p); }
     if (!['greeting', 'battle'].includes(Mm1Engine.view(st).mode)) return;
-    rtRun(m, RT.ENCOUNTER, { keys: given, roster: new Uint8Array(0x900), video, pix: { wallpix: files!.read('WALLPIX.DTA')!, monpix: files!.read('MONPIX.DTA')! } });
+    rtRun(m, RT.ENCOUNTER, { keys: given, polls, set: 6, files: { maze: files!.read('MAZEDATA.DTA')!, ovr: n => files!.read(n) ?? undefined }, roster: new Uint8Array(0x900), video, pix: { wallpix: files!.read('WALLPIX.DTA')!, monpix: files!.read('MONPIX.DTA')! } });
     expect(Buffer.from(m.ds).equals(Buffer.from(st.mem.ds))).toBe(true);
     for (let p = 0; p < 4; p++) expect(Buffer.from(video.planes[p]).equals(Buffer.from(st.video.planes[p]))).toBe(true);
   });

@@ -50,9 +50,9 @@ describe.skipIf(!have)('MM1 engine round 4: the encounter and the battle drawn b
       let rs = seed;
       const rnd = (n: number) => { rs = (Math.imul(rs, 1103515245) + 12345) & 0x7fffffff; return (rs >>> 8) % n; };
       expect(bad(Mm1Engine.step(st, [{ kind: 'encounter' }]))).toEqual([]);
-      for (let i = 0; i < 400 && ['greeting', 'battle'].includes(Mm1Engine.view(st).mode); i++) {
+      for (let i = 0; i < 1200 && ['greeting', 'battle'].includes(Mm1Engine.view(st).mode); i++) {
         const v = Mm1Engine.view(st);
-        // mostly the game's own commands; after 120 keys only A / B / ESC / 1 so that every battle ends
+        // mostly the game's own commands; after 120 keys only A / B / ESC / 1 so that every battle ends (pass 6: the RNG is reseeded from `wait_`'s poll count at every key, game-rules 13.2, so a battle can take a few hundred keys)
         const k = i > 120 ? [0x41, 0x42, 0x1b, 0x31][rnd(4)] : v.mode === 'greeting' ? [0x41, 0x41, 0x52, 0x42, 0x53, 0x59, 0x4e][rnd(7)] : pool[rnd(pool.length)];
         const ev = key(st, k); tally.keys++;
         if (tally.keys % 20 === 0) await new Promise<void>(r => setImmediate(r));   // let the test runner's worker channel breathe

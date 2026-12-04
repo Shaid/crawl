@@ -46,6 +46,8 @@ cited by offset; ScummVM's (GPL) MM1 engine was **not** used as a source.
 | Remake runtime (`mm1-x86-runtime`): `x86.ts` image-fetch mode over the user's MM.EXE / `.OVR`; the engine stub set (text at `puts`, file layer, terminals); the inn `town` 0x6036, main menu 0x5202, `retfmaze` 0x5123, inn exit; where the chest is entered (Search) | `tools/mm1/remake/runtime.ts`, section 8 | harness (every recorded code vector replayed by image fetch; `rtcell` 400 + `rtinn` 400 runs with the engine stub set; null controls); `puts` cursor rule and `outline` code; `mykbhit` policy hyp |
 | The screen in the remake (`mm1-runtime-puts`): `puts` CODE+0xBCC and the printers over it, the clears, `outline`, the party lines, the command list `pcomand`, the character sheet `notparty` / `btmview`, `setgraph` -> `to_ega`, and `draw` 0xF45 whole (cell loader, `scrn`, wall `plot`s, `setgraph`), run by `x86.ts` (segments, string ops, ports) over the EGA model | `tools/mm1/remake/video.ts`, section 9 | harness (`rtscreen` 800 vectors, 100 committed: strict DS footprint, ports, ints, plane / back-buffer hashes; 2 null controls); EGA plane store code |
 | The encounter and the battle drawn by the game (`mm1-remake-battle-screen`): `encounter` 0x2F87 -> greeting with `monstpix` -> `combat` -> round driver with every display routine (`pmonst`, `pmonname`, `pcharn`, `pcharco`, `pnums`, `pround`, `pinit`, `pdatal`, `puttoscr`, option lines, round texts) -> `victory` / `runcomb` -> `resorlp2` -> `draw`, from the image; the engine's composition after a command (`draw`, `inwait`) with video (`mm1-remake-rtview`); the display routines' scratch (`mm1-loop-display-scratch`) | `tools/mm1/remake/runtime.ts`, `battle.ts`, section 10 | harness (image replay of every `combatloop` / `combatinit` / `encgen` / `victory` / `surprise` vector; `rtbattle` 160 + `rtview` 200 whole runs with video and the engine's stub set; 250-battle display-scratch census; null controls); continuing a run at its key wait code; the victory pause hyp |
+| Pass 6 (`mm1-remake-image-explore`, 2026-12-05): explore commands from the main loop's key wait 0x4CD9 -> `wait_` -> `inwait` from the image (steps, refused steps, edge loaders, `loadnext`, rest with its question, search / bash / unlock), `loadmaze` 0xD35 from the image with only `readmaze_` / `ovloader_` stubbed, `wait_` 0x4582 from the image (poll counters, RNG reseed 0x45B9, upper-casing), creation's name line 0x5717 | section 13; `rtexplore` 60 / `rtname` 60 vectors (24 + 20 committed), `world-image.test.ts` | harness (file layer: code; poll counts of a key: hyp) |
+| Food outside rest (census of every write to member byte +0x3E) | section 13.7 | code (census); the writers are harness units or run from the image |
 | Still open: thievery/skills beyond lock/bash/search, class-specific rules beyond the inventory in section 5, handlers' unreached code (section 6.6); the `encounter` 0x2F87 wrapper is now run whole (section 10) | **open** | `mm1-rules-world`, `mm1-ovr-code` |
 
 ### Build guide (what a remake takes from this)
@@ -583,7 +585,7 @@ Tests: `tools/mm1/remake/delay-clock.test.ts` (the routines on the interpreter f
   message delay at the default setting (320 units) is then about 0.56 s, the victory pause (0x700 units) about 3.2 s. On a fast machine the unit shrinks
   (a poll's DOS cost falls faster than the I/O-bound calibration loop): the game was tuned on slow machines.
 - The playback now uses that unit (`MS_PER_UNIT = calibrate(PC_XT).unitMs`, replacing the 2 ms picked by eye; `?delays=` still overrides). Grade: **hyp**,
-  bounded as above. The 60-unit hold of a chained arrival (`SLIDE_UNITS`) is the engine's own and stays **hyp** (the game draws on without waiting there).
+  bounded as above. The 60-unit hold of a chained arrival (`SLIDE_UNITS`) is the engine's own and stays **hyp** (the game draws on without waiting there). *Superseded by 13.6: 123 units from the draw's bus cost.*
 
 ### 12.2 A key during a delay (code)
 
@@ -599,3 +601,96 @@ Tests: `tools/mm1/remake/delay-clock.test.ts` (the routines on the interpreter f
   playback) and is dropped. A key in a frame the engine holds itself (`slide`, `load`: no poll in the game there) is kept, first key only; the next delay
   frame ends at once and takes it, or, with none left, the key goes to the game's next key wait (`takePending`). A click ends the current frame.
   `mm1-remake-typeahead` closes as "the game drops it", with that one exception.
+
+## 13. Explore commands, screen loads, the key reader and creation's name from the image (`mm1-remake-image-explore`, `mm1-remake-slide-hold`, remake pass 6, 2026-12-05)
+
+Tests: `tools/mm1/__tests__/world-image.test.ts`, `__tests__/rtexplore.test.ts` (units `rtexplore`, `rtname` in `rules_oracle/units_explore.py`),
+`tools/mm1/remake/explore.test.ts`, `screen.test.ts` (the name line), `delay-clock.test.ts` (victory pause, arrival cost). All skip without the user's files.
+
+### 13.1 Explore commands go through the game's own dispatch (harness)
+
+- Rounds 1-5 ran movement, turns, rest, search and bash through the verified ports (`Step`, `Rest`, `Door`), which print nothing. The engine now starts
+  every explore key at the main loop's key wait `wait1` 0x4CD9 (`call wait_`), so `wait_` reads the key and `inwait` 0x4CDC dispatches it, all from the
+  image (0x0D / 0xC8 forward `mforward` 0x4D7E, 0xD0 back 0x4E81, 0xCB / 0xCD the turns, R `rest` 0x6EE5, S / 0xD3 `searchit` 0x4A28, B `bash` 0x4BE4,
+  U `unlock` 0x4A6C, the rest as in section 9.3). The ports stay in the code (`stepPort`, `doorCmd`, `restCmd`) and as the harness reference.
+- The image run equals the verified units: every `step`, `rest`, `okrest`, `door` and `pool` vector replays strictly from MM.EXE with the oracle's own stub
+  set (`world-image.test.ts`; null controls: ADC / SBB without carry-in, a shifted door key script).
+- Differences found against rounds 1-5 (all now the game's): a refused step prints its lines (`stopf1` 0x4734 / 0x4FB1 / 0x4DE0 -> `pblanks` 0x4FBF) and
+  then jumps to `stclr` 0x11D3, so a special cell's handler runs **again** (the port did neither); rest's Y / N question is the player's (the engine
+  answered Y); keys a handler passes on into `inwait` reach the game's dispatch (the engine dropped those other than movement); an aged stat at 0 ends in
+  the game's own hang `jmp $` at 0x7100, which the engine now reports as game over (`RT.HANG`, terminal set `TERMINALS_V6`).
+
+### 13.2 The key reader `wait_` CODE+0x4582 (code-read; harness with the vectors of 13.4-13.5)
+
+- `wait_` increments DS:0x3C06 and calls `mykbhit`; without a key it adds 3 (with the carry of the previous add) to DS:0x3C07 and polls again; with a key
+  it increments DS:0x3C07 and calls 0x45B9, which reseeds the RNG state: DS:0x3BD1 = DS:0x3C07, DS:0x3BCF and DS:0x3BD0 swap, DS:0x3BCF raised to 1 if 0.
+  (0x45B9 copies DS:0x3C06 to DS:0x3BCA too, but its copy loop runs bp = 4..1 and never moves index 0: DS:0x3BCE, the RNG's low byte, is not reseeded.)
+  Then `mygetch`, a..z upper-cased (`sub al, 0x20`), `Noteoff_` 0x197B and the sound flag CS:0x1878 cleared.
+- Every harness unit and rounds 1-5 stubbed `wait_` whole (the key into AL): no poll counting, **no reseed**, no upper-casing. Stub set 6 (runtime.ts)
+  runs `wait_` from the image and stubs only the keyboard: `mykbhit` called from `wait_` answers "no key" `polls[i]` times, then "key"; `mygetch` gives
+  the key. Runs of older saves (no `set` mark on the event) keep set 5.
+- The poll count of a key is the player's wait: the shell passes the time since the last key times the reference machine's poll rate (`pollsForWait`,
+  **hyp**: `wait_`'s loop taken to poll as fast as `machdelay`'s; folded above 4095); without one (tests, the fuzz) the engine draws a seeded stand-in of
+  0..1023 polls (`standInPolls`, saved). With a constant count the reseed makes the stream poorer than the game's; with the game's reseed a battle under
+  random keys can take a few hundred keys (the battle census limit is now 1,200 keys).
+
+### 13.3 `loadmaze` from the image, the file layer as the engine's (code-read; harness for the rest)
+
+- `loadnext` 0x509D (message, `loadmaze` 0xD35, `loadtype`, `resfrinn`), the edge loaders and the inn exit 0x64A0 now run whole from the image.
+  `loadmaze` after its key search: the name pointer DS:[0x1E9 + 2 screen] pushed, DS:0x138 = screen << 9, `readmaze_` CODE+0x142 (open MAZEDATA.DTA,
+  `lseek` to the long at DS:0x138, read 0x200 bytes to DS:0x3CFA), `ovloader_` CODE+0x1C (load `<name>.OVR`: code to CS:0xF48F, data and bss to
+  DS:0xC940, jump to the header's entry with the return address on the stack; the overlay's own start-up code runs from the image), then 0x20 words
+  cleared from DS:0x3CB8. Only `readmaze_` and `ovloader_` are the engine's (`runtime.ts` `readMaze`, `ovLoad`); any other open of the C file layer
+  (`chkopen_` 0x1ED, whose failure is `dskerror_` 0x46A6's insert-disk wait) is refused as unmodelled.
+- On all 55 screens the image's `loadmaze` leaves the same code segment as rounds 1-5's `loadScreen` and the same data segment except at most 10 bytes of
+  the overlay entry's own register saves above DS:0xC940 (`explore.test.ts`).
+
+### 13.4 Whole runs (harness: `rtexplore` 60 vectors, 24 committed, 48 KB)
+
+Recorded under Unicorn with video and stub set 6 (`wait_` from the image with scripted poll counts, `readmaze_` / `ovloader_` as above): the main loop's
+key wait with an explore key (edge squares placed so that 70 % of steps leave the screen; chests for S), `draw` on a special cell, and the inn exit, each
+with a key script. Replayed strictly by `x86.ts` + the EGA model (DS reads, writes, write set, registers, stop, call log, ports, ints, plane and
+back-buffer hashes). The bytes the file layer writes are taken out of the footprint and compared as one SHA-1 (no retail byte in a vector). In the full
+set: 21 runs loaded a screen (14 steps off an edge, 7 inn exits), 7 ended at the next key wait 0x4CD9, 11 at a key wait inside a screen, the rest at
+`draw`. Null controls: the key script shifted by one, the poll counts off by 7 (the reseed), the maze record of the next screen.
+
+### 13.5 Creation's name line 0x5717..0x576E (harness: `rtname` 60 vectors, 20 committed, 45 KB)
+
+- The line prints `_`, waits (`wait_`), and: Backspace (8) clears the **whole** 15-byte name buffer DS:0x23AD and asks again (0x56D9); Esc restarts
+  creation (0x52F4); Enter ends the name only if at least one character was typed (index DS:0x3BBB); keys below 0x20 or above 0x7A are ignored; anything
+  else is stored and echoed, and the 15th character ends the line. Then Y / N (0x57A9): Y commits (section 1; `writrost_` with the engine's file
+  layer), N starts again. Since `wait_` upper-cases, a typed lower-case letter is stored upper case; punctuation 0x20..0x40 and 0x5B..0x60 is stored.
+- `rtname` records `create` 0x530C whole with stub set 6 and video: digit keys through the choices, then random name scripts (upper and lower case,
+  punctuation, ignored keys, Backspace, empty Enter, over-long runs), the Y / N answer and what follows (random letters only). Replayed strictly as 13.4.
+  Null control: rounds 1-5's `wait_` stub (no upper-casing) gives other name bytes or another run.
+- The remake: the engine's creation runs this code (stub set 6); `screen.test.ts` types a name with lower case, punctuation, Backspace, an empty Enter,
+  ignored keys and an over-long run. The shell adapter offered only letters, digits, Esc, Enter, Space and Backspace, so punctuation could not be typed:
+  it now offers the stored punctuation by DOM code on a US layout, shifted keys as `Shift+<code>` (`tools/mm-classic/mm1/adapter.ts` `PUNCT`).
+
+### 13.6 The slide hold and the victory pause (code; hyp for the times)
+
+- **Victory pause** 0xA1C1..0xA1D5: after `dosound(3)` the game waits until the sound-playing flag CS:0x1878 clears (the victory tune; the remake plays no
+  sound, so this wait is not timed: open `mm1-remake-sound`), then 0xA1D5 calls `machdelay(1)` 0x700 times with CX as the counter; a returned key above 1
+  ends it (`cmp ax, 1; ja`) and the key is dropped; then `resorlp2` 0xA255. Each call rounds on its own: 0x700 x (t + t/2 + 1) with t = machine / 8, i.e.
+  8,960 polls on the reference machine, not the 8,401 of one 0x700-unit call. Frames now carry the run's poll count (`RtFrame.polls`), and the playback
+  turns polls into time (`frameUnits`); checked on the interpreter (`delay-clock.test.ts`: key 0x20 at call 37 ends it, key 1 does not).
+- **Slide hold**: the game does not wait between the squares of a chained arrival; the time a square stays up is the time `draw` takes. Measured on the
+  interpreter over the user's screens: an ordinary arrival is about 42,000 instructions, 128,000 instruction bytes and 88,000 memory bytes. On a 4.77 MHz
+  8088 with 4 bus clocks a byte (prefetch and EU overlap not modelled) that is 181 ms, 252 ms with 8 execution clocks an instruction added: `SLIDE_UNITS`
+  = 123 units (216 ms, was 60 picked by eye). The re-measurement is a test (12 or more arrivals; means within 25 %). Grade **hyp**, bounded;
+  `mm1-remake-slide-hold` closes as such. A disk load stays a 60-unit held frame (hyp).
+
+### 13.7 Food outside rest (code: census)
+
+Every write to a member's food byte (+0x3E, written through the 6502-style `mov bp, 0x3e` / `[bp + di]` idiom) in MM.EXE: food shop 0x1F2A (= 40),
+creation's commit 0x595F, `okrest` 0x715F (-1 a rest; no recovery at 0), the create-food spell 0x8BF2 (+6 below 40), a monster touch 0xA837 (= 0), plus the
+surrender / bribe wipe in `Surprise` and the gather / share loops; in the overlays, five handlers in AREAD1-3 and AREAE1-2 (four -1, one +5 capped at 40).
+**No step or time eats food.** All of these are harness units or run from the image in the remake. `mm1-rules-world`'s food item closes.
+
+### 13.8 What the engine still does itself
+
+The C file layer (`readmaze_`, `ovloader_`, `readpix_`, `readrost_`, `writrost_`: code-read); the keyboard (`mykbhit` policy for callers other than
+`wait_`, and the poll count of a key: hyp); the time of a delay unit, the slide hold and the disk hold (hyp); every sound leaf (`noises`, `dosound`,
+`Noteoff_`: not played, so the waits on the sound flag are untimed); the title and start-up screens before the main menu; the debug commands (inn, goto,
+encounter). Everything else the engine shows runs from MM.EXE / the `.OVR` files.
+

@@ -53,7 +53,7 @@ death, the party's hit points set to 1 through `__mm1Shell.state().mem`. Screens
    one to command.
 3. **Screen corners and the frame not checked against the real game** (part of `mm1-live-capture`). Full-screen pages (main menu, creation, death screen) show
    solid blocks at the frame corners; this is what the game's code draws with the game's font, but no live capture exists to compare.
-4. **The debug text HUD keeps the last printed lines** after a screen change (`?hud=1` only, low).
+4. ~~**The debug text HUD keeps the last printed lines** after a screen change (`?hud=1` only, low).~~ Fixed 2026-12-05 (pass 6): a `screen` event starts the log afresh.
 
 ## Tests
 

@@ -17,10 +17,11 @@
  */
 import { X86, X86Unsupported, type StubDef, type CpuState } from '../x86.ts';
 import { PLANE, type Mm1Video } from './video.ts';
-import { imageFetch } from '../ovr.ts';
+import { imageFetch, parseOvr, OVR_CODE, OVR_DATA } from '../ovr.ts';
 import type { Mm1Mem } from './image.ts';
 import { ROSTER, ROSTER_SIZE } from './image.ts';
 import type { Call } from '../rules.ts';
+import { framePolls } from './delay-clock.ts';
 
 /** run-time entry points and terminals (CODE offsets) */
 export const RT = {
@@ -52,6 +53,8 @@ export const RT = {
   /** round 4 (video runs): the battle won's timed pause 0xA1D5 (after the experience message: up to 0x700 `machdelay`s, then `resorlp2`). The
    *  engine stops there so the message stays on the screen until the player presses a key (a turn-based remake has no clock: **hyp**) */
   PAUSE: 0xa1d5,
+  /** pass 6: the deliberate hang of `okrest`'s ageing (0x7100 `jmp $`: an aged stat reached 0); the game never leaves it */
+  HANG: 0x7100,
 } as const;
 const TERMINALS = [RT.IDLE, RT.INWAIT, RT.DRAW, RT.LOADNEXT, RT.ENCOUNTER, RT.ALLDEAD, RT.INNEXIT, RT.CREATE, RT.VIEWALL];
 /** round 3: with video memory the main menu's create and view-all screens run from the image too (they are screens, not engine terminals);
@@ -60,6 +63,10 @@ const TERMINALS = [RT.IDLE, RT.INWAIT, RT.DRAW, RT.LOADNEXT, RT.ENCOUNTER, RT.AL
  *  Round 5: `alldead` 0x6555 runs too (`mm1-remake-alldead`: its screen, the Enter wait through `mykbhit` / `mygetch`, then `gostart` -> the main menu),
  *  and the battle won's pause 0xA1D5 is no longer a stop: its 0x700 `machdelay`s are one timed frame of the shell's playback (`mm1-remake-delays`) */
 export const TERMINALS_V = TERMINALS.filter(t => t !== RT.CREATE && t !== RT.VIEWALL && t !== RT.ENCOUNTER && t !== RT.ALLDEAD);
+/** pass 6 (`mm1-remake-image-explore`, game-rules 13): with the screen files (`RtOpts.files`) the main loop's command dispatch `inwait`, the screen
+ *  loads (`loadnext` 0x509D, the inn exit 0x64A0, through `loadmaze` 0xD35 with only its file layer `readmaze_` / `ovloader_` stubbed) run from the
+ *  image too; what is left is the main loop's key wait, `draw` (the engine's arrival: it names the square) and the ageing hang */
+export const TERMINALS_V6 = [RT.IDLE, RT.DRAW, RT.HANG];
 /** round 4's video terminals (the victory pause held until a key): kept for saves made at that pause */
 export const TERMINALS_V4 = [...TERMINALS.filter(t => t !== RT.CREATE && t !== RT.VIEWALL && t !== RT.ENCOUNTER), RT.PAUSE];
 
@@ -71,10 +78,14 @@ export const PHASES: Record<number, RtPhase> = {
   0x6555: 'dead',          // round 5: `alldead`, the party's death screen (waits for Enter)
   0x5202: 'menu',          // round 5: `gostart`'s body, the main menu (after the death screen, or Esc at the inn)
   0x6036: 'inn',           // round 5: `town`, the inn (from the main menu's town digit)
+  0x3740: 'chest',         // pass 6: the chest flow (`searchit` found a chest; S now runs from the image)
 };
-export type RtPhase = 'greeting' | 'battle' | 'cell' | 'dead' | 'menu' | 'inn';
+export type RtPhase = 'greeting' | 'battle' | 'cell' | 'dead' | 'menu' | 'inn' | 'chest';
 /** round 4: how a battle ended (addresses the run passed): `victory` 0x9FC1, `runcomb` 0xA242; round 5: `alldead` 0x6555 (in or out of a battle) */
-export const MARKS: Record<number, string> = { 0x9fc1: 'won', 0xa242: 'ran', 0x6555: 'dead' };
+export const MARKS: Record<number, string> = { 0x9fc1: 'won', 0xa242: 'ran', 0x6555: 'dead',
+  // pass 6: `pblanks` 0x4FBF, reached only from a refused step (a wall `stopf1` 0x4734, a closed door, the map-edge refusal 0x4FB1): the game prints its
+  // message lines there and runs `stclr` again
+  0x4fbf: 'blocked' };
 
 export class NeedKey extends Error { constructor() { super('needs a key'); } }
 
@@ -87,6 +98,9 @@ export interface RtFrame {
   via: string;
   /** the four EGA planes (8000 bytes each, plane-major) as they were */
   planes: Uint8Array;
+  /** pass 6: the keyboard polls of the frame's `machdelay` calls on the reference machine, each call rounded on its own (delay-clock.ts `framePolls`); the
+   *  playback's length is polls / polls-per-unit when present */
+  polls?: number;
 }
 /** the four planes of A000 as one copy (what the shell shows for a frame) */
 export function grabPlanes(v: Mm1Video): Uint8Array {
@@ -114,6 +128,10 @@ export interface RtOut {
   /** stop = 'key': the CPU state at the key wait and the `mykbhit` poll count, to continue the run with the next key (`RtOpts.resume`) */
   cpu?: CpuState;
   kn: number;
+  /** pass 6 (`files`): the MAZEDATA screens the run loaded, in order */
+  loads: number[];
+  /** pass 6: what the run executed (instructions, instruction bytes, string-op iterations): the input of the arrival cost (delay-clock.ts `busClocks`) */
+  cost: { steps: number; ibytes: number; repIters: number };
 }
 
 /** the text-cursor rule of `puts` CODE+0xBCC (code-read): column DS:0x10F / row DS:0x111 (words); a column past 39 is pulled back to 39 on
@@ -178,8 +196,43 @@ export interface RtOpts {
   frames?: RtFrame[];
   /** round 5: stop at the victory pause as round 4 did (a save made there) */
   holdPause?: boolean;
-  /** the stub set with video: 5 (default, the engine's: `DRAWN5`) or 4 (rounds 3-4: `DRAWN`, what `rtscreen` / `rtbattle` / `rtview` recorded) */
-  set?: 4 | 5;
+  /** the stub set with video: 5 (default, the engine's: `DRAWN5`) or 4 (rounds 3-4: `DRAWN`, what `rtscreen` / `rtbattle` / `rtview` recorded); 6 = 5's
+   *  drawn set (the pass-6 runs pass `files` as well) */
+  set?: 4 | 5 | 6;
+  /** pass 6 (set 6): the keyboard polls the game's `wait_` makes before each key of `keys` arrives (`mykbhit` answers "no key" that many times, then
+   *  "key"); missing = 0. `wait_` runs from the image in set 6, and every poll moves its counters DS:0x3C06 / 0x3C07, which reseed the RNG at the key */
+  polls?: number[];
+  /** pass 6: the screen files for `loadmaze`'s file layer (`readmaze_` CODE+0x142, `ovloader_` CODE+0x1C): with them the run loads screens itself
+   *  and stops only at `TERMINALS_V6` */
+  files?: ScreenFiles;
+}
+/** MAZEDATA.DTA and the overlays by name (`SORPIGAL.OVR` ...) */
+export interface ScreenFiles { maze: Uint8Array; ovr(name: string): Uint8Array | undefined }
+
+/** `readmaze_` CODE+0x142 (code-read; the C file layer): open MAZEDATA.DTA, `lseek` to the long at DS:0x138 (`loadmaze` writes 512 x screen into its low
+ *  word), read 0x200 bytes into DS:0x3CFA. Returns the screen index. */
+export function readMaze(x: { mem: { r16(a: number): number; w8(a: number, v: number): void } }, maze: Uint8Array): number {
+  const off = ((x.mem.r16(0x13a) << 16) | x.mem.r16(0x138)) >>> 0;
+  for (let i = 0; i < 0x200; i++) x.mem.w8(0x3cfa + i, maze[off + i] ?? 0);
+  return off >>> 9;
+}
+/** `ovloader_` CODE+0x1C (code-read; the C file layer): the name at the word above the return address (`loadmaze` pushed DS:[0x1E9 + 2 screen]),
+ *  `<name>.OVR` opened and checked (magic 0xF2), code to CS:0xF48F, data to DS:0xC940, the bss zeroed, then `jmp` to the header's entry with the
+ *  return address still on the stack: the overlay's own start-up code (`call` its code start, which installs DS:0x132 / 0x134) runs from the image
+ *  and returns to `loadmaze`. Here the stub pushes the entry, so the interpreter's return from the stub lands there. */
+export function ovLoad(x: X86, files: ScreenFiles): string {
+  let p = x.r16(x.sp + 2), name = '';
+  for (let i = 0; i < 16; i++) { const c = x.mem.r8(p++); if (!c) break; name += String.fromCharCode(c); }
+  const fn = name.toUpperCase() + '.OVR', raw = files.ovr(fn);
+  if (!raw) throw new X86Unsupported(`missing overlay ${fn}`);
+  const o = parseOvr(fn, raw);
+  const cs = (x.mem as unknown as { cs?: Uint8Array }).cs;
+  if (!cs) throw new X86Unsupported('overlay load needs the code segment');
+  cs.set(o.code, OVR_CODE);
+  for (let i = 0; i < o.data.length; i++) x.mem.w8(OVR_DATA + i, o.data[i]);
+  for (let i = 0; i < o.bss; i++) x.mem.w8(OVR_DATA + o.data.length + i, 0);
+  x.push(o.entry);
+  return fn;
 }
 
 /** code ranges whose printing is screen furniture, not a message: pnames / pnames2 / pcomand 0x4118..0x42C3, namestxt 0x83F0..0x8470, the character
@@ -211,7 +264,7 @@ export function x86Video(m: X86['mem'], fetch: (ip: number) => number[], stubs: 
 }
 
 /** the engine's stub set over `m` (exported for the replay test, which runs the same set on strict memory) */
-export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { n: number; at?: number; kn?: number }): Map<number, StubDef> {
+export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { n: number; at?: number; kn?: number; loads?: number[] }): Map<number, StubDef> {
   const s = new Map<number, StubDef>();
   // round 3: the speaker-off routine `Noteoff_` 0x197B (`in al, 61h` / `out 61h, al`; reached from V, the volume toggle) is a sound leaf with video
   if (o.video) s.set(0x197b, { name: 'noteoff' });
@@ -243,9 +296,9 @@ export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { 
       if (units <= 0) return;
       const last = fr[fr.length - 1];
       // nothing drawn since the last frame (the victory pause calls `machdelay` 0x700 times): one longer frame
-      if (last && lastWrites === v.vramWrites && last.via === via) { last.units += units; return; }
+      if (last && lastWrites === v.vramWrites && last.via === via) { last.units += units; last.polls = (last.polls ?? 0) + framePolls(units); return; }
       lastWrites = v.vramWrites;
-      fr.push({ units, via, planes: grabPlanes(v) });
+      fr.push({ units, via, planes: grabPlanes(v), polls: framePolls(units) });
     };
     const leaf = (a: number, name: string, units: (x: X86) => number) => {
       const old = s.get(a);
@@ -256,19 +309,68 @@ export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { 
     leaf(0x837a, 'dl1', x => ((x.bx & 0xff) * x.r16(0x2a8a)) & 0xffff);
     leaf(0x8377, 'delayt', x => (3 * x.r16(0x2a8a)) & 0xffff);
   }
+  used.kn = o.resume?.kn ?? 0;
+  if (o.set === 6) {
+    // pass 6 (`mm1-remake-image-explore`, game-rules 13.2): `wait_` CODE+0x4582 runs from the image. It counts its polls of `mykbhit` in DS:0x3C06 (+1 a poll)
+    // and DS:0x3C07 (+3 a poll without a key, +1 at the key), reads the key with `mygetch`, upper-cases a..z, and at the key reseeds the RNG state from them
+    // (0x45B9: DS:0x3BCF..0x3BD1 from 0x3BD0 / 0x3BCF / 0x3C07). Only the keyboard is stubbed: `mykbhit` called from `wait_` (return address 0x4589) answers
+    // "no key" `polls[i]` times, then "key" (a wait with no key queued stops the run there, before any poll of it is answered: the player has not pressed
+    // yet); `mygetch` CODE+0x349 returns the next key of the script; other callers of `mykbhit` keep the `kbk` policy.
+    const pk = { left: -1 };
+    s.set(0x306, {
+      name: 'mykbhit',
+      args: x => {
+        if (x.r16(x.sp) === 0x4589) {
+          if (pk.left < 0) {
+            if (used.n >= o.keys.length) { used.at = x.r16(x.sp + 2); throw new NeedKey(); }
+            pk.left = o.polls?.[used.n] ?? 0;
+          }
+          if (pk.left > 0) { pk.left--; return [0]; }
+          return [0xff];
+        }
+        return [(used.kn = (used.kn ?? 0) + 1) <= (o.kbk ?? 1) ? 0 : 0xff];
+      },
+      fn: x => { x.ax = (x.ax & 0xff00) | x.calls[x.calls.length - 1][1][0]; },
+    });
+    s.set(0x349, {
+      name: 'mygetch',
+      args: x => {
+        const ret = x.r16(x.sp);
+        if (ret === 0x45a3) { pk.left = -1; used.at = x.r16(x.sp + 2); }
+        else { used.at = ret; if (used.n >= o.keys.length) throw new NeedKey(); }
+        return [o.keys[used.n++]];
+      },
+      fn: x => { x.ax = x.calls[x.calls.length - 1][1][0] & 0xff; },
+    });
+    s.set(0x197b, { name: 'noteoff' });
+  } else {
   s.set(0x4582, {
     name: 'wait_',
     args: x => { used.at = x.r16(x.sp); if (used.n >= o.keys.length) throw new NeedKey(); return [o.keys[used.n++]]; },
     fn: x => { x.ax = (x.ax & 0xff00) | (x.calls[x.calls.length - 1][1][0] & 0xff); },
   });
-  used.kn = o.resume?.kn ?? 0;
   const kbk = o.kbk ?? 1;
   s.set(0x306, { name: 'mykbhit', args: () => [(used.kn = (used.kn ?? 0) + 1) <= kbk ? 0 : 0xff], fn: x => { x.ax = (x.ax & 0xff00) | x.calls[x.calls.length - 1][1][0]; } });
+  }
+  if (o.files) {
+    const f = o.files;
+    // any other open of the C file layer (`chkopen_` CODE+0x1ED: a file the engine does not serve) would reach `dskerror_`'s "insert disk" prompt: report it
+    s.set(0x1ed, { name: 'chkopen', args: () => { throw new X86Unsupported('file layer: chkopen_ (a file the engine does not serve)'); } });
+    s.set(0x142, { name: 'readmaze', args: x => [x.mem.r16(0x138), x.mem.r16(0x13a)], fn: x => { used.loads?.push(readMaze(x, f.maze)); } });
+    s.set(0x1c, { name: 'ovloader', args: x => [x.r16(x.sp + 2)], fn: x => {
+      ovLoad(x, f);
+      // the disk load takes time the game does not count (the loading message stays up): one held frame, as rounds 2-5 did after `loadnext`'s message
+      if (o.frames && o.video) o.frames.push({ units: LOAD_UNITS, via: 'load', planes: grabPlanes(o.video) });
+    } });
+  }
   // file layer: ROSTER.DTA in and out of the roster buffer DS:0x3CFA (the same bytes the maze record overlays)
   s.set(0x188, { name: 'readrost', fn: x => { for (let i = 0; i < ROSTER_SIZE; i++) x.mem.w8(ROSTER + i, roster[i]); } });
   s.set(0x1ba, { name: 'writrost', fn: x => { for (let i = 0; i < ROSTER_SIZE; i++) roster[i] = x.mem.r8(ROSTER + i); } });
   return s;
 }
+
+/** the hold given to a screen load's message (the disk time; `machdelay` units, **hyp**) */
+export const LOAD_UNITS = 60;
 
 /** the inn's roster key wait (return address of `call wait_` at 0x6273): the game takes Ctrl+letter (1..n) there to add / drop a member */
 export const INN_WAIT = 0x6276;
@@ -277,7 +379,7 @@ export const INN_WAIT = 0x6276;
 export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
   const texts: RtText[] = [];
   const roster = o.roster.slice();
-  const used: { n: number; at?: number; kn?: number } = { n: 0 };
+  const used: { n: number; at?: number; kn?: number; loads: number[] } = { n: 0, loads: [] };
   // the image's code bytes as a view (no copy per instruction; an instruction that would run past CS:FFFF falls back to the wrapping fetch)
   const wrapFetch = imageFetch(a => m.cs[a]);
   const fetch = (ip: number) => (ip <= 0xfff8 ? m.cs.subarray(ip, ip + 8) as unknown as number[] : wrapFetch(ip));
@@ -294,9 +396,9 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
     for (const [a, p] of Object.entries(PHASES)) watch.set(Number(a), () => { phase = p; });
     for (const [a, k] of Object.entries(MARKS)) { const ph = watch.get(Number(a)); watch.set(Number(a), x => { ph?.(x); marks.push(k); }); }
   }
-  const x = o.video ? x86Video(m, fetch, stubs, o.holdPause ? TERMINALS_V4 : TERMINALS_V, o.video, undefined, watch) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
+  const x = o.video ? x86Video(m, fetch, stubs, o.holdPause ? TERMINALS_V4 : o.files ? TERMINALS_V6 : TERMINALS_V, o.video, undefined, watch) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
   if (o.regs) for (const [k, v] of Object.entries(o.regs)) (x as unknown as Record<string, number>)[k] = (v ?? 0) & 0xffff;
-  const res = (stop: RtOut['stop'], why?: string): RtOut => ({ stop, why, ax: x.ax, bx: x.bx, bp: x.bp, texts, calls: x.calls, roster, keysUsed: used.n, waitAt: used.at ?? -1, phase, marks, kn: used.kn ?? 0 });
+  const res = (stop: RtOut['stop'], why?: string): RtOut => ({ stop, why, ax: x.ax, bx: x.bx, bp: x.bp, texts, calls: x.calls, roster, keysUsed: used.n, waitAt: used.at ?? -1, phase, marks, kn: used.kn ?? 0, loads: used.loads, cost: { steps: x.steps, ibytes: x.ibytes, repIters: x.repIters } });
   try {
     if (o.resume) x.resume(o.resume.cpu, o.maxSteps ?? 5_000_000, o.resume.at === 'stop');
     else x.run(entry, o.maxSteps ?? 5_000_000, o.enter);

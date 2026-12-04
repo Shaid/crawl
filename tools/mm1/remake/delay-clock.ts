@@ -53,3 +53,41 @@ export function calibrate(p: DelayProfile): { di: number; machine: number | null
   const pollMs = (p.pollGameClocks + p.pollDosClocks) / (p.mhz * 1000);
   return { di, machine, pollsPerUnit: polls / units, unitMs: (polls / units) * pollMs };
 }
+
+/** the reference machine's calibration (`machine` 25 on the PC/XT) */
+export const REF = calibrate(PC_XT);
+
+/**
+ * Pass 6 (`mm1-remake-slide-hold`, game-rules 13.4): what a chained arrival's picture is held for. A slide, a spinning floor or a teleport that redraws runs
+ * `draw` again from the handler with no delay between (no `machdelay` on that path: every delay the game makes is a recorded frame already), so each square's
+ * picture stays up exactly as long as the next square's `draw` takes to run, up to its `to_ega` copy. That is CPU time, not a game unit. The cost model is the
+ * 8088's bus (code + book timings): every instruction byte fetched and every memory byte read or written is a 4-clock bus cycle (the 8088's 8-bit BIU); the
+ * execution unit overlaps with the fetches, and up to `euClocks` more per instruction when it does not (a bound, **hyp**); EGA wait states are not counted.
+ */
+export interface RunCost { steps: number; ibytes: number; memBytes: number }
+export function busClocks(c: RunCost, euClocks = 0): number { return 4 * (c.ibytes + c.memBytes) + euClocks * c.steps; }
+/** an ordinary arrival (`draw` 0xF45 -> `stclr` -> the main loop's key wait, no special cell) measured on the interpreter over 42 squares of 7 screens of the
+ *  user's files (`delay-clock.test.ts` measures it again): about 42,000 instructions, 128,000 instruction bytes, 88,000 memory bytes (8,000 in DS, 80,000 in the
+ *  back buffer, the shape buffers and video memory) */
+export const ARRIVAL: RunCost = { steps: 42000, ibytes: 128000, memBytes: 88000 };
+/** the arrival on the reference machine, ms: bus only (lower), bus + 8 EU clocks an instruction (upper), and the middle the playback uses */
+export const ARRIVAL_MS = {
+  low: busClocks(ARRIVAL) / (PC_XT.mhz * 1000),
+  high: busClocks(ARRIVAL, 8) / (PC_XT.mhz * 1000),
+  get mid() { return (this.low + this.high) / 2; },
+};
+/** a chained arrival's hold in `machdelay` units of the reference machine (replaces the 60 picked by eye in round 5) */
+export const SLIDE_UNITS = Math.round(ARRIVAL_MS.mid / REF.unitMs);
+
+/** pass 6 (game-rules 13.4): the game delays by many short `machdelay` calls in places (the victory pause: 0x700 calls of 1 unit), and each call rounds its poll
+ *  count on its own (`t + t / 2 + 1` with t = units x machine >> 3): a frame carries the polls of its calls on the reference machine, and its length is
+ *  polls / polls-per-unit units (on the PC/XT the victory pause is 0x700 x 5 = 8,960 polls = 1,911 units, not 1,792) */
+export const framePolls = (units: number): number => pollsFor(units, REF.machine ?? 25);
+
+/** pass 6 (game-rules 13.2): the `wait_` polls for a key the player typed `ms` after the previous one, at the reference machine's poll rate (**hyp**:
+ *  `wait_`'s loop is taken to poll as fast as `machdelay`'s). Folded above 4095 (the counters are bytes; only the low bits and the carries matter) so
+ *  that a replayed event stays cheap. */
+export function pollsForWait(ms: number): number {
+  const n = Math.max(0, Math.round(ms * (REF.pollsPerUnit / REF.unitMs)));
+  return n > 4095 ? 2048 + (n % 2048) : n;
+}

@@ -18,7 +18,7 @@ import type { Mm1State, Mm1View } from '../../mm1/remake/engine';
 import { Mm1Engine } from '../../mm1/remake/engine';
 import { EGA_RGB, W, H, PLANE } from '../../mm1/remake/video';
 import type { RtFrame } from '../../mm1/remake/runtime';
-import { calibrate, PC_XT } from '../../mm1/remake/delay-clock';
+import { calibrate, PC_XT, REF } from '../../mm1/remake/delay-clock';
 import { Mm1Classic, commandRows } from './adapter';
 import type { MmAction } from '../model';
 
@@ -30,6 +30,9 @@ export const COMMANDS = { col: 30, cols: 10 };
 /** milliseconds per `machdelay` unit in the playback: the unit `mach_set_` calibrates, on the reference PC/XT (`delay-clock.ts`, game-rules 12.1: the arithmetic
  *  is the game's, the DOS poll's cost is **hyp**; about 1.8 ms). The battle's message delay at the default setting 5 is 5 x 64 = 320 units, the victory pause 0x700 */
 export const MS_PER_UNIT = calibrate(PC_XT).unitMs;
+
+/** a frame's length in units: its polls on the reference machine when the engine counted them (each `machdelay` call rounds on its own, game-rules 13.4) */
+export const frameUnits = (f: RtFrame): number => (f.polls !== undefined ? f.polls / REF.pollsPerUnit : f.units);
 
 /** frames the engine holds itself (a chained arrival's squares, the loading message): the game does not poll the keyboard there */
 const HOLDS = new Set(['slide', 'load']);
@@ -55,8 +58,8 @@ export class Mm1Presenter {
     if (!p) return this.update(st);
     p.t += dtMs;
     let moved = false;
-    while (p.i < p.frames.length && p.t >= p.frames[p.i].units * this.msPerUnit) {
-      p.t -= p.frames[p.i].units * this.msPerUnit; p.i++; moved = true;
+    while (p.i < p.frames.length && p.t >= frameUnits(p.frames[p.i]) * this.msPerUnit) {
+      p.t -= frameUnits(p.frames[p.i]) * this.msPerUnit; p.i++; moved = true;
       // a typed-ahead key ends the next delay frame at its first poll
       while (this.pending !== null && p.i < p.frames.length && !HOLDS.has(p.frames[p.i].via)) { this.pending = null; p.i++; p.t = 0; }
     }
