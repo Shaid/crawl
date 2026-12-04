@@ -62,6 +62,7 @@ Flow: `detect(files)` (file names and sizes of `mm2` 181,524, `map.dat`, `attrib
 | Services' and explore commands' screens, message line | **harness** (2026-12-05) | The routines run at run time on the remake's own 68000 interpreter (`m68k.ts`, `cpu.ts`, `remake/screenrun.ts`) from the user's executable: each service wait's screen (`SvcWait.gfx`), the explore commands C D E Q / digit in a `command` mode (`cmdKey`), the blocked step's and the water hazard's message line (game-rules 24). The explore commands' map-loader calls are applied inside the run, search and rest draw their message line, M is the auto-map with its tiles (game-rules 25.1, 25.2, 25.5). |
 | 3D view | **harness** (2026-12-05) | The view redraw CODE+0x53A0 on the interpreter (`viewPicture`, unit `view3d`), each clip painted from the user's `.32` file its handle names (`tools/mm-classic/mm2/view3d.ts`); the walker is the fallback only. Hyp: per-clip palettes. Open: monsters in the scene (game-rules 25.4). |
 | Polish round (2026-12-05) | code / harness | Game-rules 26: the party line's number is the current HP (the game prints no maximum); M is the auto-map in the original mode (debug encounter on F6); the redraw draws no monster, the encounter picture is the key reader's 96 x 96 box at (64, 40) / battle (16, 20), placed so by `view.ts`; one screen palette (the map loader's last picture, colours 0-17 from an encounter's `.anm`) for the view, the picture and the text (`Mm2State.scrPal`). Open: `mm2-battle-view-box`, `mm2-panel-palette`. |
+| Typed amounts in the command mode (2026-12-05) | **harness** | Game-rules 27: the sheet's trade of gold / gems / food runs the game's typed-number reader CODE+0x3EE0 on the interpreter (`runPicture` option `numReal`); its keys are `cmdKey`s like the routine's other keys (replayed, saved); `view().command.amount` holds the digits. `view().command.party` after a restore is rebuilt by a view-only replay (`cmdWaitOf`). Tests: `remake/cmdline.test.ts` (5). |
 | Inn sign-in | **harness** (2026-12-04) | The roster save is a host call (`service-save`); the roster screen is the front end's (CODE+0x1A1F8, game-rules 19.2): the engine enters the 'front' mode on it and, when Z leaves it, loads the chosen town at its position (`front-play`). |
 | Front end | **harness** (2026-12-04) | `front.ts` over `rules9.ts` (game-rules 19): `newGame(..., { front: true })` starts at the title; `menu` picks a menu item (about, town, backups, ram, roster, create), `feKey` answers the screen waiting (roster screen, creation, viewer, a text page); keys replay from the screen's snapshot; saved mid-screen (`fe` in the save). 'town' runs the start-up's roster screen; Z with a party sets out from the town it shows (position and facing from the town tables). The copy-protection step is skipped (19.6). |
 | Door trap effect | stub | The damage half is harnessed (15.7); a door trap is reported (`trap: true`), no damage. Chest traps are wired (below). |
@@ -97,7 +98,7 @@ into the sheet routine (game-rules 24.3). Encounter, battle (monster rows are th
 show the original frame at 2 x with buttons for the adapter's listed actions; the front end and the control room are the original frame at 3 x. Keys are the
 original mode's; F9 or the screen's switch flips presentations. Every clickable region is an action the adapter lists at that moment (tests:
 `tools/mm-classic/mm2/remaster.test.ts`, 8; renders in the gitignored `build/mm2-remaster/`). Engine additions (view only): `Mm2Item.slot`, `view().command.party`
-(the party in the waiting routine's memory; absent after a restore until the next key).
+(the party in the waiting routine's memory; after a restore rebuilt by a view-only replay since 2026-12-05, game-rules 27.3).
 
 Round 2 (2026-12-05): the encounter and the battle are a remaster layout (`remaster-battle.ts`: the game's encounter box at 3 x, monster rows that are the target
 letters when the menu asks for one, party cards that are the member digits in the cast / position prompts, the actor's items at the use prompt, the listed actions as
@@ -115,6 +116,11 @@ plan), Enter casts; share / gather / equip / remove / drop answered by buttons o
 quick reference and the options screen are remaster screens (protection stays the frame: the view has nothing to describe it). The pointer runs on the shared
 `PointerCore`, the tweens on the shared `remaster/tween.ts` (no output change: the round-2 scenes hash the same). No engine change. Spell names: none; the game
 itself labels spells by level and number (its guild screen prints the same notation), so the remake's labels stay. Tests: 21 in `remaster.test.ts`.
+
+Typed amounts (2026-12-05, game-rules 27): the sheet's trade asks gold / gems / food again; at the amount (site `amount`: the routine waits in the game's
+typed-number reader CODE+0x3EE0, read off the return address) the command pane is a pad of digits, Delete, Hand over and Cancel, each a one-step guarded plan
+`plan:<key>@amount` that goes out only while the routine waits there; the digits held are `view().command.amount`. Tests: 23 in `remaster.test.ts` (the click plan
+= the typed keys byte for byte; null controls: the pad sends nothing at another wait, Cancel hands over nothing).
 
 ## Playing it
 

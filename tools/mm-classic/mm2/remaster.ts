@@ -33,8 +33,8 @@ import { TextScreen } from './textscreen';
 import { VIEW, type Mm2Presenter } from './presenter';
 import { battleLayout, battlePicture, battleCommands, battleScreen, optionsPanel, quickRefPanel, bookPanel } from './remaster-battle';
 import { automapPanel } from './remaster-map';
-import { sheetSite } from './sheet-wait';
-import { SheetPlan, parsePlan, tradePlan, pickRows, sheetQuestion, sheetLevel, sheetBook } from './remaster-sheet';
+import { sheetSite, amountKind } from './sheet-wait';
+import { SheetPlan, parsePlan, tradePlan, pickRows, sheetQuestion, sheetLevel, sheetBook, amountPad } from './remaster-sheet';
 
 export const PANES = {
   pic: { x: 8, y: 8, w: 640, h: 400 },
@@ -359,7 +359,9 @@ export class Mm2Remaster {
     if (battleLayout(v)) { battleCommands(this, s, v, acts); return; }
     if (sheet !== null) {
       // a question the sheet routine asks (read off its key wait): the remake's words, the answers as buttons, Back
-      const q = sheetQuestion(sheetSite(st), sheetLevel(st));
+      const site = sheetSite(st);
+      if (site === 'amount') { amountPad(s, acts, amountKind(st), v.command?.amount ?? null, inner); return; }
+      const q = sheetQuestion(site, sheetLevel(st));
       if (q) {
         s.text(inner.x, inner.y + 2, q.ask, 14, THEME.accent, { bold: true, w: inner.w });
         q.buttons.forEach(([code, icon, label], i) => this.button(s, A(`cmd.key.${code}`), inner.x + i * 156, inner.y + 30, 148, 44, icon, label, { hint: keyName(code) }));

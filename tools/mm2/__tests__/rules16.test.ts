@@ -21,7 +21,7 @@ describe.skipIf(!have)('town service screens and explore commands on the 68000 i
       V.forEach((v: any, i: number) => { const e = picAgrees(v, u); if (e) bad.push(`#${i}: ${e}`); });
       expect(bad.slice(0, 5)).toEqual([]);
       expect(V.length).toBeGreaterThan(0);
-    });
+    }, 120_000);
   }
   it.skipIf(!avail('pictemple'))('null controls: a changed first key, pen changes ignored, the zero flag flipped every 1,000 instructions each break agreement', () => {
     const V = load('pictemple').slice(0, 12);

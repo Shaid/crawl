@@ -161,9 +161,10 @@ export class Mm2Classic {
         break;
       }
       case 'command': {
-        // an explore command's routine reads raw keys: letters as capitals, digits, Space, Enter, Esc, Backspace
+        // an explore command's routine reads raw keys: letters as capitals, digits, Space, Enter, Esc, Backspace; the sheet's typed amount (trade of gold, gems,
+        // food) is the game's own reader CODE+0x3EE0 taking the same raw keys (digits, Backspace 0x08, Enter, Esc; game-rules 27), so it needs no entry line here
         const keys: [string, number][] = [['Enter', 0x0d], ['NumpadEnter', 0x0d], ['Escape', 0x1b], ['Backspace', 0x08], ['Space', 0x20],
-          ...Array.from({ length: 10 }, (_, d) => [`Digit${d}`, 0x30 + d] as [string, number]), ...Array.from({ length: 9 }, (_, d) => [`Numpad${d + 1}`, 0x31 + d] as [string, number]),
+          ...Array.from({ length: 10 }, (_, d) => [`Digit${d}`, 0x30 + d] as [string, number]), ...Array.from({ length: 10 }, (_, d) => [`Numpad${d}`, 0x30 + d] as [string, number]),
           ...Array.from({ length: 26 }, (_, i) => [`Key${String.fromCharCode(65 + i)}`, 65 + i] as [string, number])];
         for (const [code, k] of keys) add(`cmd.key.${code}`, { kind: 'cmdKey', key: k }, [code], code);
         break;

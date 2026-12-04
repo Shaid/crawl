@@ -153,3 +153,8 @@ $PY rules17.py pack generated/expsheet.json vectors/expsheet.json.gz --n 16
 # interpreter against the existing battle units, __tests__/rules18.test.ts)
 $PY rules18.py view3d generated/view3d.json --n 3000
 $PY rules18.py pack generated/view3d.json vectors/view3d.json.gz --n 45
+# pass 17 (rules19.py, game-rules 27): the typed-number reader CODE+0x3EE0 run as the game's code, alone and inside the sheet's trade of gold / gems / food
+$PY rules19.py numline generated/numline.json --n 2000
+$PY rules19.py pack generated/numline.json vectors/numline.json.gz --n 24
+$PY rules19.py exptrade generated/exptrade.json --n 400
+$PY rules19.py pack generated/exptrade.json vectors/exptrade.json.gz --n 12

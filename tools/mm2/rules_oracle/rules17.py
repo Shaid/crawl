@@ -95,7 +95,8 @@ def hard_reset(e):
     e.uc.mem_write(0x3FFF00, b'\x4e\x75')
     e.reset()
 
-def pic_emu(trace=False):
+def pic_emu(trace=False, real_num=False):
+    """real_num: the typed-number reader CODE+0x3EE0 runs as the game's code (rules19.py), its key reader CODE+0x3D8C answering from the key script"""
     e = Emu(); e.stub_libc()
     e.track_reads = True
     st = {'hn': 0, 'saved': {}, 'pg': None, 'keys': [], 'used': [], 'pics': [], 'calls': [], 'fb': 0, 'nums': [], 'nused': [], 'vict': [], 'vused': []}
@@ -125,7 +126,7 @@ def pic_emu(trace=False):
     def num(e, sp):
         v = st['nums'].pop(0) if st['nums'] else 0
         st['nused'].append(v); return v
-    e.stub(0x03EE0, 'num', fn=num, quiet=True)
+    if not real_num: e.stub(0x03EE0, 'num', fn=num, quiet=True)
     def log(name, n=0):
         def h(e, sp): st['calls'].append([name, [e.r16(sp + 2 * i) for i in range(n)]])
         return h
@@ -252,11 +253,12 @@ def explore_keys(unit, rnd, size):
         else: ks.append(rnd.choice([ESC, 0x20, 0x0D, 0x59, 0x4E]))
     return ks + [ESC, ESC]
 
-def gen_explore(unit, trace=False):
+def gen_explore(unit, trace=False, real_num=False, keys_fn=None, entry=None):
+    """keys_fn(rnd, size): another key script (rules19.py); entry: another routine (default EXPLORE[unit])"""
     import rules13, rules16
-    entry = EXPLORE[unit]
+    entry = EXPLORE[unit] if entry is None else entry
     def gen(n, rnd):
-        e, st = pic_emu(trace); out = []
+        e, st = pic_emu(trace, real_num); out = []
         for i in range(n):
             seed = rnd.getrandbits(32); info = {}
             def setup(e):
@@ -284,8 +286,8 @@ def gen_explore(unit, trace=False):
                     while e.r8(fname + len(nm)): nm += bytes([e.r8(fname + len(nm))])
                     e.files[nm.decode('latin1')] = synth_strdat(seed)
                 size = len(idxs)
-                info['arg'] = (rnd.choice([0x51, 0x31 + me, 0x31 + rnd.randrange(size)]),) if unit == 'expsheet' else ()
-                st['keys'] = explore_keys(unit, rnd, size); st['used'] = []; st['pics'] = []; st['calls'] = []; st['fb'] = 0
+                info['arg'] = (rnd.choice([0x51, 0x31 + me, 0x31 + rnd.randrange(size)]),) if entry == 0x0907A else ()
+                st['keys'] = keys_fn(rnd, size) if keys_fn else explore_keys(unit, rnd, size); st['used'] = []; st['pics'] = []; st['calls'] = []; st['fb'] = 0
                 st['nums'] = [rnd.choice([0, 1, 5, 100, rnd.randint(0, 999)]) for _ in range(3)]; st['nused'] = []
                 st['vict'] = []; st['vused'] = []
                 st['pg'] = SPages(e); st['hn'] = 0; st['saved'] = {}

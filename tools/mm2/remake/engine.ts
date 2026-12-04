@@ -27,6 +27,7 @@ import { setFacing } from '../../walker-mm/maze3d';
 import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, ServiceBattle, type BattleTag, type EventIo } from '../rules7';
 import { runService2, serviceAfterBattle, SERVICE2_OF_SELECTOR, SERVICE2_ENTRY, type Service2Name, type SvcIo2 } from '../rules12';
 import { runPicture, imageOf, type Blit } from './screenrun';
+import { typedNumber, type TypedNumber } from '../numline';
 import { withSounds } from '../sound-calls';
 import { CODE_BASE, type GfxOp } from '../cpu';
 import { runService, spellLevelOf, SERVICE_ENTRY, type ServiceName, type SvcIo } from '../rules8';
@@ -183,8 +184,10 @@ export interface Mm2State {
 export interface CmdWait { name: string; entry: number; args: number[]; key: number; snap: FlatMem; keys: number[]; shown: number; gfx: GfxOp[] | null;
   /** the routine's clip blits (M's auto-map tiles, game-rules 25.5) */
   blits?: ViewBlit[] }
-/** the routine's working memory at its key wait (not saved: a restored wait has none until its next key); the remaster's sheet reads the party from it (`view().command.party`) */
-const cmdWork = new WeakMap<CmdWait, FlatMem>();
+/** the routine's working memory at its key wait, with where it waits (not saved: a restored wait rebuilds it by a view-only replay, `cmdWaitOf`); the remaster's
+ * sheet reads the party from it (`view().command.party`), the typed-number reader's line from `line` (`view().command.amount`, game-rules 27) */
+interface CmdAt { n: number; work: FlatMem; at?: number; line?: { keys: number[]; max: number } }
+const cmdWork = new WeakMap<CmdWait, CmdAt>();
 /** the routines the main loop's dispatch CODE+0x1482 calls for C, D, E, M and Q / a member digit (rules10 `dispatch`'s host calls; harness rules17 exp*) */
 const EXPLORE_CMD: Record<string, number> = { controls: 0x13cce, dismiss: 0x141f4, exchange: 0x20f58, mkey: 0x0223a, view: 0x0907a };
 export interface CtlWait { snap: FlatMem; keys: number[]; shown: number; tag: BattleTag; phase: string }
@@ -1234,8 +1237,11 @@ function exploreCmd(st: Mm2State, k: number, emit: Emit) {
   runCmd(st, emit);
 }
 /** the command's routine from the memory after the dispatch with the keys so far: a key wait keeps the 'command' mode (its picture for the view), the end commits the memory */
-function runCmd(st: Mm2State, emit: Emit) {
-  const c = st.xc!, work = c.snap.clone();
+/** the command's routine run from its snapshot with the keys so far, on a copy of the memory (the map loader applied inside the run, game-rules 25.1; `st` may be a
+ * view-only copy). The typed-number reader CODE+0x3EE0 runs as the game's code (game-rules 27): its keys are the routine's keys (digits, Backspace, Esc, Enter) */
+function replayCmd(st: Mm2State, c: CmdWait, res?: Uint8Array) {
+  const work = c.snap.clone();
+  if (res) work.res = res;
   // the routines' host calls applied inside the run (game-rules 25.1): the map loader CODE+0x1B2A (the sheet's cast, CODE+0x907A / 0x6E08, after a spell changed the
   // screen) is the engine's own port on the routine's memory; the roster save CODE+0x339C keeps the roster as it is at the call (the remake's disk)
   let loaded = st.screen, moved = false, saved: Uint8Array | null = null;
@@ -1243,10 +1249,31 @@ function runCmd(st: Mm2State, emit: Emit) {
     if (n === 'goto') { if (cmdGoto(st, work, loaded, a[0], a[1], a[2])) { loaded = work.r8(A(SCREEN)); moved = true; } }
     else if (n === 'rsave') saved = rosterBytes(work);
   };
-  const r = runPicture(st.world.exe!, work, c.entry, c.args, c.keys, st.world.strdat, undefined, { onCall, blits: true });
+  const r = runPicture(st.world.exe!, work, c.entry, c.args, c.keys, st.world.strdat, undefined, { onCall, blits: true, numReal: true });
+  return { r, work, loaded, moved, saved: saved as Uint8Array | null };
+}
+/** the routine's memory and wait now (view only): kept from the last run, or after a restore rebuilt by a replay on a copy of the state (its maps and palette record
+ * are copies: nothing of the engine's state changes) */
+function cmdWaitOf(st: Mm2State, c: CmdWait): CmdAt | null {
+  const hit = cmdWork.get(c);
+  if (hit && hit.n === c.keys.length) return hit;
+  if (!st.world.exe) return null;
+  const res = c.snap.res.slice();   // the resident maps the loader may write: a copy (FlatMem.clone shares them)
+  const { r, work } = replayCmd({ ...st, maps: res.subarray(0, st.maps.length), scrPal: st.scrPal ? { ...st.scrPal } : st.scrPal } as Mm2State, c, res);
+  if (r.stop !== 'key') return null;
+  const at: CmdAt = { n: c.keys.length, work, at: r.waitAt, line: r.line };
+  cmdWork.set(c, at);
+  return at;
+}
+function runCmd(st: Mm2State, emit: Emit) {
+  const c = st.xc!;
+  const { r, work, loaded, moved, saved } = replayCmd(st, c);
   for (const [n, a] of r.calls.slice(c.shown)) if (n === 'sound') emit('sound', { id: a[0] });
   c.shown = Math.max(c.shown, r.calls.length);
-  if (r.stop === 'key' || r.stop === 'line') { c.gfx = r.ops; c.blits = blitFiles(st, r.blits ?? []); cmdWork.set(c, work); st.mode = 'command'; emit('command-input', { command: c.name }); return; }
+  if (r.stop === 'key' || r.stop === 'line') {
+    c.gfx = r.ops; c.blits = blitFiles(st, r.blits ?? []); cmdWork.set(c, { n: c.keys.length, work, at: r.waitAt, line: r.line }); st.mode = 'command';
+    emit('command-input', { command: c.name, ...(r.line ? { amount: true } : {}) }); return;
+  }
   st.xc = null; st.mode = 'explore';
   // an interpreter error, or a fight (no explore routine reaches CODE+0x51C2: closed call-graph census, game-rules 25.1), leaves the memory as before the command
   if (r.stop !== 'done') { emit('command-error', { command: c.name, why: r.error ?? r.stop }); commandEnd(st.mem); return; }
@@ -1524,6 +1551,8 @@ export interface Mm2View {
   loot: { id: number; name: string }[];
   /** an explore command waiting for a key (game-rules 24.3): its routine's picture (replay over the explore screen) */
   command?: { name: string; keys: number; gfx: GfxOp[] | null; /** its clip blits (M: the auto-map tiles of the area's picture, 25.5) */ blits: ViewBlit[];
+    /** the routine waits in the typed-number reader CODE+0x3EE0 (game-rules 27): the digits it holds, its maxlen (the game echoes them itself in `gfx`) */
+    amount?: TypedNumber & { max: number };
     /** the party in the routine's working memory at the wait (what its screen shows; committed when the routine ends) */ party?: Mm2Member[] } | null;
   /** the main loop's message line as the game draws it (a blocked step, the water hazard; game-rules 24.4), while the status line waits to be redrawn */
   line?: GfxOp[] | null;
@@ -1557,12 +1586,13 @@ function automapView(m: FlatMem): Mm2View['automap'] {
   for (let i = 0; i < 256; i++) cells.push(m.r8(A(-21946) + i));
   return { screen: sc, seen, cells };
 }
-/** the party as the waiting routine's memory holds it (its equips, removes and trades are committed only when it ends); absent after a restore until the next key */
-function cmdParty(st: Mm2State, c: CmdWait): { party?: Mm2Member[] } {
-  const work = cmdWork.get(c);
-  if (!work) return {};
-  const ws = { ...st, mem: work } as Mm2State;
-  return { party: Array.from({ length: partyN(work) }, (_, i) => memberView(ws, i)) };
+/** the party as the waiting routine's memory holds it (its equips, removes and trades are committed only when it ends; after a restore rebuilt by a view-only replay,
+ * game-rules 27.3), and the typed-number reader's line when the routine waits in it (27) */
+function cmdParty(st: Mm2State, c: CmdWait): { party?: Mm2Member[]; amount?: TypedNumber & { max: number } } {
+  const w = cmdWaitOf(st, c);
+  if (!w) return {};
+  const ws = { ...st, mem: w.work } as Mm2State;
+  return { party: Array.from({ length: partyN(w.work) }, (_, i) => memberView(ws, i)), ...(w.line ? { amount: { ...typedNumber(w.line.keys, w.line.max), max: w.line.max } } : {}) };
 }
 const idList = (m: FlatMem, ch: number, off: number) => Array.from({ length: 6 }, (_, i) => m.r8(ch + off + i));
 

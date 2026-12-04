@@ -43,9 +43,8 @@ export function pickRows(site: SheetSite | null): { pack: boolean; equipped: boo
 /** the question in the remake's words and the buttons that answer it (the game's keys), for the waits the remaster lays out; null = the plain sheet buttons */
 export function sheetQuestion(site: SheetSite | null, level: number | null): { ask: string; buttons: [string, IconId | undefined, string][] } | null {
   switch (site) {
-    // gold, gems and food (1-3) go on to a typed amount, which the engine's 'command' mode cannot answer yet (`mm2-remake-cmd-line`: the routine would wait
-    // there for good), so the remaster offers only the item trade; the digits still work on the keyboard
-    case 'tradeWhat': return { ask: 'Trade: what to hand over? (gold, gems and food need a typed amount the remake cannot take yet)', buttons: [['Digit4', 'pouch', 'An item']] };
+    // gold, gems and food (1-3) go on to a member and then a typed amount (the game's reader CODE+0x3EE0, game-rules 27: the amount pad, `amountPad`)
+    case 'tradeWhat': return { ask: 'Trade: what to hand over?', buttons: [['Digit1', 'coins', 'Gold'], ['Digit2', 'gem', 'Gems'], ['Digit3', 'food', 'Food'], ['Digit4', 'pouch', 'An item']] };
     case 'tradeWith': return { ask: 'Trade: with whom? Click a member card', buttons: [] };
     case 'tradeItem': return { ask: 'Trade: which item? Click a backpack row', buttons: [] };
     case 'use': return { ask: 'Use: which item? Click an item row', buttons: [] };
@@ -59,6 +58,31 @@ export function sheetQuestion(site: SheetSite | null, level: number | null): { a
     case 'castConfirm': return { ask: 'Cast: confirm', buttons: [['Enter', 'check', 'Cast it']] };
     default: return null;
   }
+}
+
+/**
+ * The trade's amount (the sheet waits in the game's typed-number reader CODE+0x3EE0, game-rules 27): a pad of the keys the reader takes (digits, Backspace,
+ * Enter, Esc), each a one-step guarded plan `plan:<key>@amount`, so a click sends its key only while the routine waits at the amount (a pad left on the screen
+ * a frame too long sends nothing). The digits held so far are the engine's `view().command.amount` (the game echoes them itself in its strip).
+ */
+export function amountPad(s: Scene, acts: MmAction[], kind: 'gold' | 'gems' | 'food' | null, typed: { text: string; max: number } | null, R: Rect) {
+  const what = kind ?? 'amount';
+  s.text(R.x, R.y + 2, `Trade: how much ${what}? Type the amount, then Enter`, 14, THEME.accent, { bold: true, w: R.w });
+  const t = typed?.text ?? '';
+  s.rect(R.x, R.y + 26, 180, 30, THEME.panel2, THEME.border);
+  s.text(R.x + 10, R.y + 34, t.length ? t : '0', 16, t.length ? THEME.text : THEME.faint, { bold: true });
+  if (typed) s.text(R.x + 190, R.y + 36, `up to ${typed.max} digit${typed.max === 1 ? '' : 's'}`, 11, THEME.faint);
+  const key = (code: string, x: number, y: number, w: number, h: number, label: string, icon?: IconId, tip?: string) => {
+    const id = planId([{ id: `cmd.key.${code}`, site: 'amount' }]), on = !!actionById(acts, `cmd.key.${code}`);
+    s.rect(x, y, w, h, on ? THEME.button : THEME.panel, on ? THEME.border : '#2a2e38');
+    if (icon) s.icon(icon, x + 6, y + (h - 18) / 2, 18, on ? THEME.accent : THEME.disabled);
+    s.text(icon ? x + 30 : x + w / 2, y + (h - 12) / 2, label, 13, on ? THEME.text : THEME.disabled, icon ? { bold: true } : { align: 'center', bold: true });
+    if (on) s.region(id, x, y, w, h, tip ?? `the key ${label}`);
+  };
+  for (let d = 0; d <= 9; d++) key(`Digit${d}`, R.x + d * 50, R.y + 64, 44, 34, String(d));
+  key('Backspace', R.x, R.y + 106, 120, 32, 'Delete', 'x', 'Backspace: drop the last digit');
+  key('Enter', R.x + 128, R.y + 106, 120, 32, 'Hand over', 'check', 'Enter: hand over the amount');
+  key('Escape', R.x + 256, R.y + 106, 120, 32, 'Cancel', 'x', 'Esc: the game drops the digits and hands over nothing');
 }
 
 /** the level the caster picked at the sheet's picker: the key after the last C of the routine's keys (the picker's own keys are digits and Esc) */

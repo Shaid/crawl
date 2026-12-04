@@ -726,3 +726,63 @@ describe.skipIf(!have)('MM2 remaster r3: the battle menu\'s own screens (retail 
     expect(Buffer.from(Mm2Engine.save(a.st)).equals(Buffer.from(Mm2Engine.save(b.st)))).toBe(true);
   });
 });
+
+describe.skipIf(!have)('MM2 remaster: the sheet\'s typed amount (game-rules 27, mm2-remake-cmd-line)', () => {
+  it('trade gold by clicks (Gold, a member card, the amount pad 1 5 Delete 2, Hand over) = the same keys typed, command for command and save byte for byte', async () => {
+    const a = await setup(1), b = await setup(1);
+    a.st.mem.w32(g(-10712) + 130 * a.st.mem.r16(g(-31082)), 900);   // member 1's gold (roster slot of party slot 1)
+    b.st.mem.w32(g(-10712) + 130 * b.st.mem.r16(g(-31082)), 900);
+    const log: Mm2Cmd[] = [], codes: string[] = [];
+    clickRun(a.rem, a.st, 'action:view.1', log, codes);
+    clickRun(a.rem, a.st, 'action:cmd.key.KeyT', log, codes);
+    expect(sheetSite(a.st)).toBe('tradeWhat');
+    a.rem.compose(a.st);
+    for (const k of ['Digit1', 'Digit2', 'Digit3', 'Digit4']) expect(a.rem.scene.regions.some(r => r.id === `action:cmd.key.${k}` && r.y > 400), k).toBe(true);
+    clickRun(a.rem, a.st, 'action:cmd.key.Digit1', log, codes);
+    expect(sheetSite(a.st)).toBe('tradeWith');
+    a.rem.compose(a.st);
+    const card = a.rem.scene.regions.find(r => r.id === 'action:cmd.key.Digit2' && r.x >= 656)!;
+    expect(card).toBeTruthy();
+    a.rem.pointer(a.st, { type: 'down', x: card.x + 5, y: card.y + 5, button: 'left' });
+    const up = a.rem.pointer(a.st, { type: 'up', x: card.x + 5, y: card.y + 5, button: 'left' });
+    drive(a.rem, a.st, up.send, log, codes);
+    expect(sheetSite(a.st)).toBe('amount');
+    expect(checkRegions(a.rem, a.st)).toBeGreaterThanOrEqual(0);
+    const pad = a.rem.scene.regions.filter(r => r.id.startsWith('plan:') && r.id.endsWith('@amount'));
+    expect(pad.length).toBe(13);   // ten digits, Delete, Hand over, Cancel
+    for (const k of ['Digit1', 'Digit5', 'Backspace', 'Digit2']) clickPlan(a.rem, a.st, `plan:cmd.key.${k}@amount`, log, codes);
+    expect(Mm2Engine.view(a.st).command?.amount?.text).toBe('12');
+    shot('sheet-trade-amount', a.rem.compose(a.st), a.pres, await frame(a.pres, a.st));
+    clickPlan(a.rem, a.st, 'plan:cmd.key.Enter@amount', log, codes);
+    expect(sheetSite(a.st)).toBe('command');
+    const p = Mm2Engine.view(a.st).command!.party!;
+    expect(p[0].gold).toBe(888);
+    clickRun(a.rem, a.st, 'action:cmd.key.Escape', log, codes);
+    expect(a.st.mode).toBe('explore');
+    expect(codes).toEqual(['Digit1', 'KeyT', 'Digit1', 'Digit2', 'Digit1', 'Digit5', 'Backspace', 'Digit2', 'Enter', 'Escape']);
+    const logB = keysRun(b.pres, b.st, codes);
+    expect(log).toEqual(logB);
+    expect(Buffer.from(Mm2Engine.save(a.st)).equals(Buffer.from(Mm2Engine.save(b.st)))).toBe(true);
+    expect(Mm2Engine.view(a.st).party[0].gold).toBe(888);
+  });
+  it('null controls: the pad\'s keys send nothing away from the amount wait; Cancel (Esc) hands over nothing', async () => {
+    const c = await setup(1);
+    run(c.rem, c.st, ['view.1', 'cmd.key.KeyT']);
+    expect(sheetSite(c.st)).toBe('tradeWhat');
+    const acts = c.rem.actions(c.st);
+    for (const k of ['Digit1', 'Enter', 'Escape']) expect(c.rem.plan.start(c.st, [{ id: `cmd.key.${k}`, site: 'amount' }], acts), k).toEqual([]);
+    expect(c.rem.compose(c.st).regions.some(r => r.id.endsWith('@amount'))).toBe(false);
+    const before = Buffer.from(Mm2Engine.save(c.st));
+    c.rem.pointer(c.st, { type: 'down', x: 20, y: 500, button: 'left' });
+    expect(Buffer.from(Mm2Engine.save(c.st)).equals(before)).toBe(true);
+    // at the amount: a digit, then Cancel: the gold stays
+    run(c.rem, c.st, ['cmd.key.Digit1', 'cmd.key.Digit2']);
+    expect(sheetSite(c.st)).toBe('amount');
+    const g0 = Mm2Engine.view(c.st).command!.party!.map(m => m.gold);
+    const log: Mm2Cmd[] = [], codes: string[] = [];
+    clickPlan(c.rem, c.st, 'plan:cmd.key.Digit7@amount', log, codes);
+    clickPlan(c.rem, c.st, 'plan:cmd.key.Escape@amount', log, codes);
+    expect(sheetSite(c.st)).toBe('command');
+    expect(Mm2Engine.view(c.st).command!.party!.map(m => m.gold)).toEqual(g0);
+  });
+});

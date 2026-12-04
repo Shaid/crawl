@@ -26,7 +26,11 @@ export const PIC_ENTRY: Record<string, number> = {
   expopts: 0x13cce, expdismiss: 0x141f4, expexchange: 0x20f58, expmkey: 0x0223a, expsheet: 0x0907a,
   // the view redraw (game-rules 25.4, rules18.py): its clip blits with their handles (`blits`)
   view3d: 0x053a0,
+  // the typed-number reader CODE+0x3EE0 run as the game's code (game-rules 27, rules19.py): alone, and inside the sheet's trade of gold / gems / food
+  numline: 0x03ee0, exptrade: 0x0907a,
 };
+/** the units whose run keeps CODE+0x3EE0 as the game's code (its key reader answers from the key script) */
+export const NUM_REAL = new Set(['numline', 'exptrade']);
 function* lcg(seed: number) { let x = seed >>> 0; for (;;) { x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff; yield x >>> 8; } }
 const nx = (it: Generator<number>) => it.next().value as number;
 /** rules17.py `synth_strdat` */
@@ -73,7 +77,7 @@ export function playPic(v: any, unit: string, o: PicOpts = {}) {
     num: () => (nums.length ? nums.shift()! : 0),
     battle: () => (vict.length ? vict.shift()! : 0),
     file: n => (/str\.dat$/i.test(n) ? str : null),
-    calls, pages,
+    calls, pages, numReal: NUM_REAL.has(unit),
     onKeyWait: () => pics.push(pages.digest()),
     onBlit: (h, c, x, y) => { blits.push([h, c, x, y]); },
   });

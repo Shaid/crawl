@@ -3,8 +3,9 @@
  * of the engine's memory with the answers the engine has (keys, typed numbers) and its drawing is recorded as an operation list (`GfxOp[]`) the view replays over
  * its own text screen. The state the engine keeps is the ported rules' (harness-equal to these routines); the copy is only for the picture.
  */
-import { Machine, GfxPages, setupScreen, loadImage, type GfxOp, type Image } from '../cpu';
+import { Machine, GfxPages, setupScreen, loadImage, CODE_BASE, type GfxOp, type Image } from '../cpu';
 import { g } from '../rules-mem';
+import { NUM_KEY_RET } from '../numline';
 import { DATA_BASE, WIN, MON_BASE, MON_LEN, EVF_BASE, GLOBE_BASE, RES_BASE, RES_LEN, ATT_BASE, OS_BASE, OS_LEN, type FlatMem } from './image';
 
 /** the addresses the engine's memory holds (FlatMem's regions); the interpreter keeps anything else as zero scratch */
@@ -27,6 +28,8 @@ export interface PicOpts {
   onCall?(name: string, args: number[]): void;
   /** collect the clip blits (`PicRun.blits`) */
   blits?: boolean;
+  /** the typed-number reader CODE+0x3EE0 runs as the game's code (game-rules 27): its key reader takes the answers (digits, Backspace, Esc, Enter) */
+  numReal?: boolean;
 }
 export interface PicRun {
   ops: GfxOp[];
@@ -37,6 +40,10 @@ export interface PicRun {
   used: number;
   error?: string;
   blits?: Blit[];
+  /** at a key stop: the CODE offset the key reader returns to (CODE+0x3F02 = inside the typed-number reader) */
+  waitAt?: number;
+  /** at a key stop inside the typed-number reader: the keys it took so far and its maxlen (the routine's own, at 8(A5)) */
+  line?: { keys: number[]; max: number };
 }
 
 /** a typed line as the engine's ported routines read it (a decimal number) */
@@ -48,14 +55,28 @@ const lineNumber = (l: number[]) => { const v = parseInt(String.fromCharCode(...
  */
 export function runPicture(exe: Uint8Array, mem: FlatMem, entry: number, args: (number | [number, number])[], answers: (number | number[])[], strdat?: Uint8Array, max = 40_000_000, o: PicOpts = {}): PicRun {
   const pages = new GfxPages(); pages.log = [];
-  let i = 0;
+  let i = 0, lineFrom = -1, waitAt: number | undefined, line: PicRun['line'];
   const calls: [string, number[]][] = [], blits: Blit[] = [];
-  const mc = new Machine(imageOf(exe), mem, {
-    key: () => { const a = answers[i]; if (typeof a !== 'number') throw new StopRun('key'); i++; return a & 0xffff; },
+  const mc: Machine = new Machine(imageOf(exe), mem, {
+    key: () => {
+      // where the key reader returns to: inside CODE+0x3EE0 the keys since the reader's first read are its line so far (an Enter or Esc it took ends the line)
+      const c = mc.cpu, at = c.bus.r32(c.a[7]) - CODE_BASE;
+      if (at !== NUM_KEY_RET) lineFrom = -1; else if (lineFrom < 0) lineFrom = i;
+      const a = answers[i];
+      if (typeof a !== 'number') {
+        waitAt = at;
+        if (lineFrom >= 0) line = { keys: answers.slice(lineFrom, i) as number[], max: c.bus.r16(c.a[5] + 8) };
+        throw new StopRun('key');
+      }
+      i++;
+      if (at === NUM_KEY_RET && ((a & 0xffff) === 0x0d || (a & 0xffff) === 0x1b)) lineFrom = -1;
+      return a & 0xffff;
+    },
     num: () => { const a = answers[i]; if (!Array.isArray(a)) throw new StopRun('line'); i++; return lineNumber(a); },
     battle: () => { throw new StopRun('battle'); },
     file: n => (/str\.dat$/i.test(n) ? strdat ?? null : null),
     calls, pages: null,
+    ...(o.numReal ? { numReal: true } : {}),
     ...(o.onCall ? { onCall: o.onCall } : {}),
     ...(o.blits ? { onBlit: (h: number, c: number, x: number, y: number) => { blits.push([h, c, x, y]); } } : {}),
   }, engineInMem(mem));
@@ -67,5 +88,5 @@ export function runPicture(exe: Uint8Array, mem: FlatMem, entry: number, args: (
     if (e instanceof StopRun) stop = e.why as PicRun['stop'];
     else { stop = 'error'; error = String(e); }
   }
-  return { ops: pages.log!, stop, calls, used: i, ...(error ? { error } : {}), ...(o.blits ? { blits } : {}) };
+  return { ops: pages.log!, stop, calls, used: i, ...(error ? { error } : {}), ...(o.blits ? { blits } : {}), ...(stop === 'key' && waitAt !== undefined ? { waitAt } : {}), ...(line ? { line } : {}) };
 }

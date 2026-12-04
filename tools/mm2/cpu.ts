@@ -165,8 +165,10 @@ export class GfxPages {
 export interface CpuHost {
   /** the next key of the game's key readers (throw to stop the routine at a key wait) */
   key(): number;
-  /** the typed number CODE+0x3EE0 */
+  /** the typed number CODE+0x3EE0 (a host answer; unused with `numReal`) */
   num?(): number;
+  /** run the game's own typed-number reader CODE+0x3EE0 (game-rules 27): its key reader CODE+0x3D8C is answered by `key` (digits, Backspace 0x08 / 0xF0, Esc, Enter) */
+  numReal?: boolean;
   /** the battle CODE+0x51C2 (after its log entry): the outcome byte written to A4-30653, or throw to stop */
   battle?(): number;
   /** a file the game reads (CODE+0x2117E): its bytes or null */
@@ -251,7 +253,7 @@ export class Machine {
     this.stub(0x25728, (_, sp) => { const a = Array.from({ length: 8 }, (__, i) => r32(sp + 4 * i)); me.h.pages?.blit(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]); });
     this.stub(0x257cc, (_, sp) => { const a = Array.from({ length: 7 }, (__, i) => r32(sp + 4 * i)); me.h.pages?.scroll(me.mem, a[0], a[1], a[2], a[3], a[4], a[5], a[6]); });
     for (const off of KEY_READERS) this.stub(off, () => { me.h.onKeyWait?.(); return me.h.key(); });
-    this.stub(0x03ee0, () => (me.h.num ? me.h.num() : 0));
+    if (!me.h.numReal) this.stub(0x03ee0, () => (me.h.num ? me.h.num() : 0));
     const log = (name: string, n: number): Stub => (_, sp) => { const a = Array.from({ length: n }, (__, i) => r16(sp + 2 * i)); me.h.calls.push([name, a]); me.h.onCall?.(name, a); };
     this.stub(0x01b2a, log('goto', 3));
     this.stub(0x06fb8, log('sound', 1));
