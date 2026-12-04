@@ -111,10 +111,22 @@ export function composeScreen(i: ComposeIn): TextScreen {
     if (s.temple && 'heal' in s.temple) lines.push(`A heal ${s.temple.heal}`, `B align ${s.temple.align}`, `C donate ${s.temple.donate}`);
     if (s.shop?.list) s.shop.stock.forEach((q, j) => { if (q.id) lines.push(`${'ABCDEF'[j]} ${q.name.trim().slice(0, 16)} ${q.price}`); });
     if (s.guild?.isMember) s.guild.spells.forEach((x, j) => lines.push(`${'ABCD'[j]} spell ${x.spell} ${x.cost}`));
-    lines.push('', s.keys.map(k => k.key).join(' '));
+    // a typed number (service 126 asks two in turn): the remake's entry line shows the digits typed so far (the routine's own prompt text is not drawn yet, hyp)
+    if (s.need === 'line') lines.push('number, Enter:', `${ui.bribe?.amount ?? ''}_`);
+    else lines.push('', s.keys.map(k => k.key).join(' '));
     popupText(lines);
   }
-  if (v.gameOver) msg('the party is lost');
+  if (v.gameOver) {
+    // the game-over routine CODE+0x14106 (code): a window (7, 6)-(33, 17), the ten lines of the pointer table A4-28000 (strings in the user's executable) at
+    // (2, 1 + i), then the wait for Enter; the window's pens and the line cursor's origin are as the other popups draw them (hyp)
+    openWindow(scr, 7, 6, 0x21, 0x11, boxPen, textPen);
+    for (let k = 0; k < 10; k++) {
+      const off = m.r32(A4V - 28000 + 4 * k) - 0x100000;
+      if (off < 0 || off >= exe.code.length) continue;
+      scr.gotoxy(2, k + 1); scr.puts(ascii(Array.from(exe.cstr(off), b => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : ' ')).join('').slice(0, 0x21 - 7 - 2)));
+    }
+    scr.select(main);
+  }
   else if (ui.note && v.mode === 'explore') msg(`${ui.note}: not in the remake yet`);
   else if (v.mode === 'explore' && v.loot.length) msg(`L takes ${v.loot.length} item${v.loot.length > 1 ? 's' : ''}`);
   return scr;

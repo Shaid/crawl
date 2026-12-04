@@ -121,6 +121,48 @@ describe.skipIf(!have)('Mm2Engine scenarios (retail files)', () => {
     expect(at(run(st, { kind: 'move', dir: 'forward' }), 'refused')).toHaveLength(1);
   });
 
+  it('the game-over routine (CODE+0x5376 -> 0x14106, play audit): death counter, sound 7, Enter, the roster read back, the inn', () => {
+    const st = Mm2Engine.newGame(world(), 11);
+    const deaths = st.mem.r16(A(-31090)), hp0 = V(st).party.map(p => p.hp);
+    run(st, { kind: 'warp', screen: 53 }, { kind: 'encounter' });
+    const ev: Mm2Event[] = [];
+    if (st.mode === 'prompt') ev.push(...run(st, { kind: 'prompt', choice: 'attack' }));
+    for (let r = 0; r < 100 && st.mode === 'battle'; r++) ev.push(...run(st, { kind: 'round' }));
+    expect(st.mode).toBe('over');
+    expect(st.mem.r16(A(-31090))).toBe(deaths + 1);
+    expect(ev.some(e => e.what === 'sound' && e.id === 7)).toBe(true);
+    // null control: any other key is not read
+    expect(at(run(st, { kind: 'answer', key: 0x20 }), 'refused')).toHaveLength(1);
+    expect(st.mode).toBe('over');
+    const end = run(st, { kind: 'answer', key: 0x0d });
+    expect(at(end, 'roster-read')).toHaveLength(1);
+    expect(st.mode).toBe('front');
+    expect(V(st).front?.screen).toBe('inn');
+    // no roster save in this game yet: the records are the user's roster.dat again (the dead party alive)
+    expect(V(st).party.map(p => p.hp)).toEqual(hp0);
+    // saved and restored in the window, the same
+    const st2 = Mm2Engine.newGame(world(), 11);
+    run(st2, { kind: 'warp', screen: 53 }, { kind: 'encounter' });
+    if (st2.mode === 'prompt') run(st2, { kind: 'prompt', choice: 'attack' });
+    for (let r = 0; r < 100 && st2.mode === 'battle'; r++) run(st2, { kind: 'round' });
+    const st3 = Mm2Engine.restore(world(), Mm2Engine.save(st2)) as Mm2State;
+    run(st2, { kind: 'answer', key: 0x0d }); run(st3, { kind: 'answer', key: 0x0d });
+    expect(Buffer.from(st3.mem.win).equals(Buffer.from(st2.mem.win))).toBe(true);
+  });
+
+  it('the roster read back is the last roster save (the disk copy), not the party as it fell', () => {
+    const st = Mm2Engine.newGame(world(), 11);
+    const ch = charPtr(st.mem, 0);
+    st.mem.w16(ch + 0x5e, 3);   // member 1 hurt, then a roster save (the inn's) keeps it
+    Mm2Engine.step(st, []);
+    (st as Mm2State).disk = null;
+    run(st, { kind: 'visit', service: 'inn' });
+    const saved = run(st, { kind: 'svcKey', key: 'Y' });
+    if (!saved.some(e => e.what === 'service-save' || e.what === 'front-save')) return;   // the inn's save is a host call of its routine
+    expect(st.disk).toBeTruthy();
+    expect((st.disk![0x5e] << 8) | st.disk![0x5f]).toBe(3);   // memory form (big endian words)
+  });
+
   it('null control: a party that never attacks leaves the monsters alive', () => {
     const st = Mm2Engine.newGame(world(), 7); buff(st);
     run(st, { kind: 'warp', screen: 17 }, { kind: 'encounter' });
@@ -169,7 +211,7 @@ describe.skipIf(!have)('Mm2Engine scenarios (retail files)', () => {
     const st = Mm2Engine.newGame(world(), 9);
     run(st, { kind: 'warp', screen: 17 }, { kind: 'encounter' });
     if (st.mode === 'prompt') run(st, { kind: 'prompt', choice: 'attack' });
-    st.mem.w16(charPtr(st.mem, 4) + 0x58, 0);
+    for (const mm of [st.mem, st.bk?.snap]) mm?.w16(charPtr(mm, 4) + 0x58, 0);   // the open round's start too (the debug cast takes the round back)
     expect(at(run(st, { kind: 'cast', char: 4, spell: 3 }), 'cast-refused')[0]).toMatchObject({ why: 'sp' });
     expect(at(run(st, { kind: 'cast', char: 4, spell: 20 }), 'cast-refused')[0]).toMatchObject({ why: 'unknown' });
   });
@@ -356,7 +398,8 @@ describe.skipIf(!have)('parity: the engine adds nothing to the rules it calls', 
     const st = Mm2Engine.newGame(world(), 32); buff(st);
     run(st, { kind: 'warp', screen: 17 }, { kind: 'encounter' });
     if (st.mode === 'prompt') run(st, { kind: 'prompt', choice: 'attack' });
-    const ref = st.mem.clone();
+    // the round is open up to its first question (the monsters before it have acted); the debug cast takes it back and comes before it
+    const ref = (st.bk?.snap ?? st.mem).clone();
     const ch = charPtr(ref, 4), rec = A(-11006) + 2 * 3;
     spellSpCost(ref, ch, rec); spellGemGate(ref, ch, rec); spellSpGate(ref, ch);
     ref.w8(A(-31064), 0);
@@ -368,7 +411,8 @@ describe.skipIf(!have)('parity: the engine adds nothing to the rules it calls', 
     ref.w8(A(-16140), ref.r8(A(-31064))); ref.w8(A(-31209), 0); ref.killHook = null;
     chargeCast(ref);
     run(st, { kind: 'cast', char: 4, spell: 3, target: 0 });
-    expect(Buffer.from(st.mem.win).equals(Buffer.from(ref.win))).toBe(true);
+    // after the cast the next round opens up to its first question; its snapshot is the memory the cast left
+    expect(Buffer.from((st.bk?.snap ?? st.mem).win).equals(Buffer.from(ref.win))).toBe(true);
     expect(st.mem.r16(ch + 0x58)).toBeLessThan(7);
   });
 

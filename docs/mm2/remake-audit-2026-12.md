@@ -27,6 +27,90 @@ Screenshots: `build/mm2-audit/` (before this round) and `build/mm2-events/` (aft
 | **After this round:** event cells | the first steps north show a sign, then reach the temple's door (reported as a service); key waits, fixed fights and map transitions run (tests) |
 | **After round 2 (services):** temple door | Y opens the temple: heal / alignment / donation prices and the town's clerical spells in the HUD with the keys it accepts; Esc leaves. F1-F5 (debug) open the inn, training, temple, guild and blacksmith; buying in a list pays the shown price (walker hook and shell; screenshots `build/mm2-services/`, no console errors) |
 
+## Play audit (2026-12-04, after round 9)
+
+An end-to-end pass through the shell as a player would go, after rounds 1-9, to check that the separately built and tested pieces work together. Modelled on
+`docs/blackcrypt/remake-audit-2026-12.md` and `docs/mm1/remake-audit-2026-12.md`.
+
+Driven with headless Chromium (Playwright 1.63 from the npx cache, `~/.cache/ms-playwright`) against the dev server shell
+(`/tools/remake/index.html?launch=mm2&debug=1`; `&front=0` for the phases that loaded a save), one browser at a time with one persistent profile so the shell's
+save slots survive reloads. State was read through `window.__mm2Shell` (`state()`, `view()`, `presenter`, `command`; new this audit, as MM1's `__mm1Shell`).
+The creation phase was played from the title and saved in a slot (`audit-start`); later phases loaded it. Debug help, named in the table: F1-F5 / `visit` to
+open a service without walking to its door (the temple and the town gate were reached by walking), and, for the won fight, the party's hit points raised
+through `__mm2Shell.state().mem`. Walking routes (the town gate, a skill-gated square, the next overland screen) were found with a breadth-first search over
+the engine in Node and then walked with the keys in the browser. Screenshots: `build/mm2-audit/play/` (gitignored). No riddle, password or protection
+answer was typed or recorded; the typed-number prompt got arbitrary small numbers.
+
+| Step | Result | Shots |
+|---|---|---|
+| Launch: the title (animated art, menu strip), the strip's three menus, About and back with Space | works | 01-04 |
+| The title menu's character-creation item: roll, Enter rerolls, A/B exchanges two stats, a class the stats do not allow is refused, class, race, alignment, sex, name, Return saves, Esc back | works; the screen offers the next roll after a save (the routine's own loop) | 07, 10-13 |
+| The roster viewer (the new character in slot G), then the menu item that enters the town: the roster screen, Ctrl-letters add six, a letter views a member, Z sets out | works | 14-16, 21 |
+| Middlegate: walk, a sign (only Space or Enter continues it: the script loops on 0x20, game-rules 16; arrows are not read, the game's rule), the temple's door by walking, Y, the temple screen, Esc | works; but see open item 1 (the door question shows only "Y N", the temple lists numbers) | 17, 19, 20-23 |
+| Training, mage guild, blacksmith (F2 / F4 / F5, debug): door Y, the screens, a buy at the smith (list 1, a dagger: the price paid, the item in the pack) | works; the guild shows an empty window to a non-member (open item 1) | 30-34 |
+| Tavern (`visit`, debug) | runs (keys reach the routine) but shows nothing readable: generic key list, "message N" (open item 1) | 35-37 |
+| Inn (F1, debug): door Y -> the inn's roster screen | works | 38 |
+| The town gate (5, 15), Y -> the overland (screen 11) | works; before fix 3 the gate's question stayed in the window on the new screen | 40-42, 87 |
+| A skill-gated square (turn west on screen 11's first square) | refused; the event log says the party lacks the skill, the picture shows nothing (the game prints the passability message: open item 4) | 42 |
+| Wandering encounter: 500 turns on screen 11 gave none; on screen 10 (one screen west, a walk) after 69 turns, six monsters; the prompt with the `.anm` picture and the list | works. Screen 11 never rolls a land fight: its graphics set is 10, and on a set-10 screen the harnessed loop head only counts the roll on water (game-rules 20.2); see open item 5 | 43-45 |
+| Battle through the command menu: C (level, number, target), V (sheet, a member, Esc), D (options, 1 toggles sounds, Esc), A / B for the rest | works after fix 1 (before: the first menu of a round was shown before the monsters faster than the member had hit, and their blows appeared only after the first key) | 46-55 |
+| Party death (the six monsters, then a longer fight) | before fix 2: a remake panel and no way on but New game; now the game's own window, Enter, the inn's roster screen with the party as last saved, then Middlegate | 56, 60-62 |
+| A won fight (debug: hit points raised), Search: the chest screen, 3 detect, 1 open, the picker, a member; the gold shared, the items handed over | works | 63-67 |
+| Rest (R) | works (hit points, the clock) | 68 |
+| An event teleport: the portal question at Middlegate (0, 5), Y -> the gold pooled and paid, the party in another town | works | 70-71 |
+| A typed-number prompt (`visit` the teleport square 126, debug): two numbers in turn | before fix 4 the line showed nothing while typing; now the digits, Backspace and Enter; the routine's own prompt text is not drawn (open item 1) | 75-76 |
+| Save in a shell slot, page reload, Load | identical: SHA-1 of the A4 window and the 60 screens, the mode, tick and facing equal before the save and after the load (saved mid-service); walking on works | 80-81 |
+| Sound: the audio context starts on the first key, the step's sound opens the `mm2 sound` stream; the shell's mute sets the master gain 0 and back | works; the game's own sound switch (A4-31152) is reachable only through the battle's options screen (the explore Controls key C is not run, open item 3) | - |
+| Explore keys C, D, E, Q | the status line says the remake does not run them yet (open item 3); 1-6 open the remake's sheet popup; P / O the panels | 85-86 |
+| Console | no errors or warnings in any phase | - |
+
+### Fixed
+
+1. **A round's first question came before the monsters' blows.** Entering a battle (and after each round) the engine only peeked at who the menu would ask
+   first (`peekRound` on a copy); the round itself was played from its start at the first key. So the menu waited over a screen where the monsters faster
+   than that member had not yet hit, and their blows, the hurt party lines and the log arrived with the first key. The engine now plays a new round up to
+   its first question at once (`openRound` in `remake/engine.ts`; the round's start stays the snapshot the keys replay from, so nothing else changes). The
+   debug `cast` takes the opened round back and casts before it, as before. Tests: `battle.test.ts` (blows in memory before any key, the round start
+   unhurt as the null control, the first key shows only what is new); the cast parity test now compares the new round's start snapshot.
+2. **Party death was a dead end.** The loop head's party-dead call is CODE+0x5376 -> CODE+0x14106 (read from the jump table A4-32466: the same game-over
+   routine as the control room's time out): death counter A4-31090 + 1, a window with the ten lines of the pointer table A4-28000, sound 7, a wait for Enter
+   (CODE+0x428A with 0x0D), the home town A4-31148 into the screen byte, the roster read back from disk (CODE+0x3290), the inn's hand-over (CODE+0x1A1F8). The
+   engine now does that (grade code): `partyLost` at every wipe, the 'over' mode reads only Enter (`answer` 0x0D), `gameOverEnd`. The remake's "disk" is a
+   copy of the 48 roster records taken at every roster save the game makes (the inn, the front end, the win; `Mm2State.disk`, saved; absent = the user's
+   roster.dat). The time out now goes the same way (closes "the roster is not read back" of `mm2-control-room`). The original-mode view draws the window
+   (7, 6)-(33, 17) with the ten lines from the user's executable (layout pens hyp). Tests: `engine.test.ts` (counter, sound 7, a non-Enter key refused, Enter
+   -> the inn with the records read back, save / restore in the window), `endgame.test.ts` (the time out waits for Enter), `presenter.test.ts` (the window).
+3. **Old event text on a new screen.** The text window's lines (`evText`) were cleared only by a step, so the town gate's question stayed on the overland. A
+   screen change (the map loader's full redraw) now clears them (`enterScreen`); text printed after the change stays. Test: `events.test.ts`.
+4. **The typed-number line was invisible.** The original-mode service popup showed an empty window while a number was typed; it now shows the digits so far
+   with a cursor, and Backspace deletes one (`screens.ts`, `adapter.ts`; `presenter.test.ts`).
+5. Small: the shell's event log printed `chest-input` and a bare `refused`; it now hides the former and says what was refused and why.
+
+### Open, ranked by how much it hurts play
+
+1. **Service text is not the game's** (`mm2-remake-service-text`, new). The services run whole and take the right keys, but the original-mode view shows the
+   remake's provisional popups: a door shows only "Y N" (no question), the temple / guild / training show prices and spell numbers without names, a guild
+   non-member sees an empty window, the services of game-rules 21.7 (tavern, specials, vendors, the teleport square) show a generic key list and
+   "message N", the typed-number prompt has no question. The tavern is unplayable without its text. Needs the routines' text calls drawn (their strings are in
+   the user's executable and str.dat; read at run time, never committed).
+2. **Battle screen layout** (`mm-ui-layout-capture`, existing). The battle's cell picture is laid over the explore screen: the options header and one options
+   row (the unlock command) stay visible beside the monster list. Which rows the game clears is open until the user's screenshots.
+3. **Explore commands C, D, E, Q** (`mm2-remake-explore-commands`, new; with `mm2-remake-sheet-explore`). Controls (the game's own sound switches outside
+   battle), dismiss, exchange and the quick reference are taken by the key and reported "not in the remake yet"; the explore sheet (1-6) is a remake popup.
+4. **Messages of the main loop are not drawn** (`mm2-remake-mainloop-messages`, new). A blocked step (skill, deep water, a wall) and similar main-loop
+   messages go to the event log only; the game prints them (the message pointers A4-29750, game-rules 20.3) on the status row.
+5. **No land wandering fights around Middlegate** (`mm2-wander-set10-check`, new, hyp-check). The harnessed rule says a set-10 screen rolls only on water,
+   and the map loader (harness, `mlgotoretail`) gives screen 11 set 10 (its attrib byte +4 is 0xAA, as for screens 7, 8, 11-16). Both pieces are verified, so
+   this is the game's behaviour unless the two vector sets never met on a real screen; a player's memory of fights near Middlegate is the cheap check.
+6. **The 3D view** (`mm2-remake-view`, existing): the overland has no sky or ground (black above and below the trees and water), Middlegate's start square shows a
+   checker ceiling where the attrib entry square shows sky; opened doors and monsters are not in the scene.
+7. **Saves from before this audit** have no roster disk copy: a party death there reads back the user's roster.dat, so characters created in that game are
+   empty records at the inn (new games are fine). Not worth a migration.
+
+### Tests
+
+`npx tsc --noEmit -p .` clean; `npx vitest run --maxWorkers=2 tools/mm2 tools/mm-classic/mm2`: 42 files, 479 tests passing (6 new this audit).
+
 ## The game, part by part
 
 Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine stands in), **hyp**, **missing**. Size: S (a day), M (a round), L (several rounds).
@@ -79,7 +163,7 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
    `build/mm2-mainloop/`. Not done: the map loader whole (`mm2-maploader`); the battle command menu is done in pass 12.
 7. **Town services II and specials** (`mm2-remake-services-2`; **done** 2026-12-04, game-rules 21.7): tavern, the special halls, vendors, quests (201 / 202), traps and found items (126-131), the guardians of 253, harnessed and run in the service mode. The control room after 253 is done in round 9.
 8. **Sound** (`mm2-remake-sound`; **done** 2026-12-04, game-rules 23): there is no sample bank; the player CODE+0x6FB8, the note routines, the audio start-up and the title tune run whole as audio.device request streams (`rules16.py`: `sndinit` 50, `sndplay` 3,000, `sndretail` 400 hashed, `sndtune` 300, `sndtuneretail` 25 hashed; `rules14.ts`) and play on the shell's audio stream (`remake/sound.ts`). The in-battle character sheet and options screens run too (`bcsheet` / `bcopts` 600 each, `rules15.ts`, `mm2-remake-battle-screens`). Screenshots `build/mm2-sound/`. Open: the battle's own sounds (`mm2-remake-sound-battle`), the sheet outside battle (`mm2-remake-sheet-explore`).
-9. **Endgame** (`mm2-remake-endgame`; **done in part** 2026-12-04, game-rules 22): the control room CODE+0x14EA4 and the map loader CODE+0x1B2A run whole (`rules15.py`: `ctlroom` 300, `mlgoto` 3,000, `mlgotoretail` 1,000; `rules13.ts`), the engine's 'control' mode (the word, the timed prompt with its clock, the win, the time out), every screen change through the map loader, the water hazard's key wait. Eras are the time door and the rest (21.7, 20.4). Screenshots `build/mm2-endgame/`. Open: the full play audit, the roster read back on a time out.
+9. **Endgame** (`mm2-remake-endgame`; **done in part** 2026-12-04, game-rules 22): the control room CODE+0x14EA4 and the map loader CODE+0x1B2A run whole (`rules15.py`: `ctlroom` 300, `mlgoto` 3,000, `mlgotoretail` 1,000; `rules13.ts`), the engine's 'control' mode (the word, the timed prompt with its clock, the win, the time out), every screen change through the map loader, the water hazard's key wait. Eras are the time door and the rest (21.7, 20.4). Screenshots `build/mm2-endgame/`. The full play audit and the roster read back on a time out: done 2026-12-04 ("Play audit" above).
 
 ## Round 3 (play screen) in numbers
 

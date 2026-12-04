@@ -63,7 +63,7 @@ function agreesCtl(v: any, o: CtlOpts = {}, screen = false): boolean {
 
 describe('MM2 control room CODE+0x14EA4 against the game', () => {
   const V = load('ctlroom');
-  it(`the word, the substitution, the timed prompt, the win: footprint, keys, host calls${have ? ', the picture at every key and at the end' : ''}`, () => {
+  it(`the word, the substitution, the timed prompt, the win: footprint, keys, host calls${have ? ', the picture at every key and at the end' : ''}`, { timeout: 120_000 }, () => {
     expect(V.length).toBeGreaterThan(20);
     for (const v of V) {
       const r = playCtl(v);
@@ -101,7 +101,7 @@ function playGoto(v: any, o: GotoOpts = {}) {
 }
 describe('MM2 map loader CODE+0x1B2A against the game', () => {
   const V = load('mlgoto');
-  it('area type, overland flag, images, attrib record, graphics set, pages, position, redraw: footprint and host calls', () => {
+  it('area type, overland flag, images, attrib record, graphics set, pages, position, redraw: footprint and host calls', { timeout: 120_000 }, () => {
     expect(V.length).toBeGreaterThan(5);
     for (const v of V) {
       const r = playGoto(v);
@@ -110,7 +110,7 @@ describe('MM2 map loader CODE+0x1B2A against the game', () => {
       expect(r.calls).toEqual(v.calls);
     }
   }, 300_000);
-  it('the vectors cover a screen change with image loads, the graphics set file and a same-screen move', () => {
+  it('the vectors cover a screen change with image loads, the graphics set file and a same-screen move', { timeout: 120_000 }, () => {
     const has = (f: (v: any) => boolean) => V.some(f);
     expect(has(v => v.calls.some((c: any) => c[0] === 'load'))).toBe(true);
     expect(has(v => v.calls.some((c: any) => c[0] === 'free'))).toBe(true);
@@ -125,7 +125,7 @@ describe('MM2 map loader CODE+0x1B2A against the game', () => {
 // the loader with the user's own attrib.dat (generated/ only: `rules15.py mlgotoretail`; skipped without it)
 const RETAIL = resolve('tools/mm2/rules_oracle/generated/mlgotoretail.json');
 describe.skipIf(!existsSync(RETAIL))('MM2 map loader CODE+0x1B2A with the retail attrib.dat', () => {
-  it('footprint and host calls', () => {
+  it('footprint and host calls', { timeout: 120_000 }, () => {
     const V = JSON.parse(readFileSync(RETAIL, 'utf8'));
     for (const v of V) { const r = playGoto(v); if (r.err) throw r.err; expect(r.m.changes()).toEqual(v.fin); expect(r.calls).toEqual(v.calls); }
   }, 300_000);

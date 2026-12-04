@@ -80,7 +80,7 @@ describe.skipIf(!have)('MM2 control room in the engine', () => {
     const s2 = ready(); run(s2, { kind: 'controlRoom' }); type(s2, [0x51, 0x58, 0x5a, 0x0d]);
     if (wanted(s2).join() !== Array.from(SYN.answer).join()) { type(s2, [...SYN.answer, 0x0d]); expect(V(s2).control!.phase).toBe('timed'); }
   });
-  it('the time runs out: the game-over routine (death counter + 1), the home town, the inn', () => {
+  it('the time runs out: the game-over routine (death counter + 1, Enter), the home town, the inn', () => {
     const st = ready();
     const d0 = st.mem.r16(A(-31090));
     run(st, { kind: 'controlRoom' });
@@ -88,6 +88,9 @@ describe.skipIf(!have)('MM2 control room in the engine', () => {
     const ev = run(st, { kind: 'ctlWait', polls: 12001 });   // 900,000 / 75 = 12,000 polls bring the clock to 0; the next poll reads it as Enter
     expect(at(ev, 'control-timeout')).toHaveLength(1);
     expect(st.mem.r16(A(-31090))).toBe(d0 + 1);
+    // the routine's window waits for Enter (play audit 2026-12-04: the same routine as the party's death), then the roster read back and the inn
+    expect(st.mode).toBe('over');
+    expect(at(run(st, { kind: 'answer', key: 0x0d }), 'roster-read')).toHaveLength(1);
     expect(st.mode).toBe('front');
   });
   it('save / restore inside the room continues identically', () => {

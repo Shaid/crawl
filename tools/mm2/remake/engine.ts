@@ -158,6 +158,8 @@ export interface Mm2State {
   ctl?: CtlWait | null;
   /** the water hazard's message waiting for a key (game-rules 20.2): the memory before the loop head and the command key it ran after */
   hz?: { snap: FlatMem; k: number } | null;
+  /** the 48 roster records as the last roster save wrote them (memory form; null = the user's roster.dat as loaded): what the game-over routine reads back */
+  disk?: Uint8Array | null;
 }
 export interface CtlWait { snap: FlatMem; keys: number[]; shown: number; tag: BattleTag; phase: string }
 export interface BattleWait { snap: FlatMem; keys: number[]; shown: number }
@@ -215,6 +217,36 @@ function loadRoster(m: FlatMem, raw: Uint8Array) {
   }
 }
 
+/** the 48 resident roster records (memory form) */
+function rosterBytes(m: FlatMem): Uint8Array { const b = new Uint8Array(48 * CH), base = A(ROSTER); for (let i = 0; i < b.length; i++) b[i] = m.r8(base + i); return b; }
+/** CODE+0x3290 (code): the roster read back from disk; the remake's disk is the copy its last roster save kept (`Mm2State.disk`), else the user's roster.dat */
+function readBackRoster(st: Mm2State) {
+  if (!st.disk) { loadRoster(st.mem, st.world.rosterRaw); return; }
+  const base = A(ROSTER); for (let i = 0; i < st.disk.length; i++) st.mem.w8(base + i, st.disk[i]);
+}
+/** the events that are the game writing roster.dat (the inn, the front end, the win) */
+const ROSTER_SAVES = new Set(['roster-saved', 'service-save', 'front-save']);
+
+/**
+ * The party cannot act: the loop head's party-dead call CODE+0x5376 -> the game-over routine CODE+0x14106 (code, game-rules 22.1 and the play audit): the death
+ * counter A4-31090 + 1, a window with the ten lines of A4-28000, sound 7, then a wait for Enter (the engine's 'over' mode; `answer` 0x0D ends it in `gameOverEnd`)
+ */
+function partyLost(st: Mm2State, emit: Emit) {
+  if (st.mode === 'over') return;
+  const m = st.mem;
+  m.w16(A(-31090), (m.r16(A(-31090)) + 1) & 0xffff);
+  st.mode = 'over'; emit('party-wiped', {}); emit('sound', { id: 7 });
+}
+/** CODE+0x14106's end after Enter (code): the home town A4-31148 into the screen byte, the roster read back CODE+0x3290, the inn's hand-over CODE+0x1A1F8 */
+function gameOverEnd(st: Mm2State, emit: Emit) {
+  const m = st.mem;
+  m.w8(A(SCREEN), m.r8(A(-31148)));
+  readBackRoster(st);
+  st.bk = null; st.bwait = null; st.prompt = null; st.cont = null; st.chest = null; st.hz = null; st.ev = null; st.evBattle = null; st.svc = null;
+  emit('roster-read', {});
+  st.mode = 'explore'; openFront(st, 'inn', emit);
+}
+
 const alive = (m: FlatMem, slot: number) => m.r8(charPtr(m, slot) + 38) < 0x80;
 
 /** write the live pages (A4-21946 / A4-21690) back into `maps` (a door the rules opened persists for this game) */
@@ -227,6 +259,8 @@ function flushPages(st: Mm2State) {
  * the live map, the position (x = 0xFF: the attrib entry square), the view cells and dark view; the facing is the engine's (the loader keeps it) */
 function enterScreen(st: Mm2State, screen: number, x: number, y: number, facing: number) {
   const m = st.mem;
+  // a screen change redraws the whole screen (the map loader's caller, play audit 2026-12-04): the text window's old lines go; text printed after the change stays
+  if (screen !== st.screen) st.evText = [];
   st.facing = facing & 3;
   m.w8(A(FACE), LETTERS[st.facing]); faceMasks(m);
   mapLoader(m, gotoIo(st), screen, x, y);
@@ -480,7 +514,17 @@ function battleStep(st: Mm2State, emit: Emit, auto: (Order | null)[] | null) {
   if (!r.done) { st.bk = { ...w, shown: buf.length }; st.bwait = r.ask; return; }
   st.bk = null; st.round++;
   if (r.over) { st.bwait = null; endBattle(st, emit); return; }
-  st.bwait = peekRound(st);
+  openRound(st, emit);
+}
+/**
+ * A new round: when the menu will ask someone, the round is played up to that first question now (the monsters faster than the member act, their blows are
+ * shown and the party lines change before the menu waits, as in the game, whose round loop reads no key before it); its keys then replay from the same start.
+ * A round in which nobody is asked waits for `round` (Space) as before.
+ */
+function openRound(st: Mm2State, emit: Emit) {
+  st.bk = null;
+  if (st.mode !== 'battle' || !peekRound(st)) { st.bwait = null; return; }
+  battleStep(st, emit, null);
 }
 /** who the menu asks first in the next round (the round played on a copy, nothing emitted) */
 function peekRound(st: Mm2State): BattleAsk | null {
@@ -606,7 +650,7 @@ function enterBattle(st: Mm2State, emit: Emit) {
   startBattle(m);
   st.mode = 'battle'; st.round = 0; st.prompt = null; st.bk = null;
   emit('battle-start', { monsters: monsters(m).map(x => ({ id: x.id, name: st.world.monsterNames[x.id], hp: x.hp })), queued: Math.max(0, m.r8(A(MCOUNT)) - 10), melee: m.r8(A(-1316)), surprise: m.r8(A(-31083)) });
-  st.bwait = peekRound(st);
+  openRound(st, emit);
 }
 
 function endBattle(st: Mm2State, emit: Emit) {
@@ -627,10 +671,10 @@ function endBattle(st: Mm2State, emit: Emit) {
     st.mode = 'explore';
     emit('victory', {});
   } else if (!anyLive && !victory) {
-    st.mode = 'over'; emit('party-wiped', {});
+    partyLost(st, emit);
   } else if (fled && !victory) {
     clearMonsters(m); st.mode = 'explore'; emit('battle-fled', {});
-  } else { st.mode = 'over'; emit('party-wiped', {}); }
+  } else partyLost(st, emit);
   if (victory) clearMonsters(m);
   afterEventBattle(st, emit);
 }
@@ -929,9 +973,8 @@ function runControl(st: Mm2State, emit: Emit) {
   const ab = m.r8(A(-31210));
   if (ab === 2) { st.mode = 'explore'; openFront(st, 'inn', emit); return; }
   if (ab === 3) {
-    // CODE+0x14106 (code): the death counter A4-31090 + 1, a message, sound 7, Enter, the home town, the roster read back from disk (not modelled: the remake keeps it), the inn
-    m.w16(A(-31090), m.r16(A(-31090)) + 1); m.w8(A(SCREEN), m.r8(A(-31148)));
-    st.mode = 'explore'; openFront(st, 'inn', emit); return;
+    // CODE+0x5376 -> CODE+0x14106 (code): the death counter, the message, sound 7 and the wait for Enter ('over' mode), then the home town, the roster read back, the inn
+    st.mode = 'explore'; partyLost(st, emit); return;
   }
   st.mode = 'explore';
   syncCell(st);
@@ -1007,7 +1050,7 @@ function mlIo(st: Mm2State, emit: Emit, keys: number[] = [], replay = false): Ml
     onCall: (name, args) => {
       if (name === 'goto') gotoScreen(st, args[0], args[1], args[2]);
       else if (name === 'battle') io.battle = true;
-      else if (name === 'gameover') { st.mode = 'over'; emit('party-wiped', {}); }
+      else if (name === 'gameover') partyLost(st, emit);
       else if (name === 'sound' && !(replay && !keyed)) emit('sound', { id: args[0] });   // CODE+0x6FB8 (rules14, harness 23.2): the view plays it
     },
     ui: what => { if (what === 'hazard') emit('swept', {}); },   // the message, then the key wait (worldRound)
@@ -1135,7 +1178,7 @@ function runChest(st: Mm2State, emit: Emit, snap: FlatMem, keys: number[], shown
     const left = [0, 1, 2].map(i => m.r8(A(-16156) + i));
     emit('search', { gold: gold0 - m.r32(A(-16144)), gems: gems0 - m.r16(A(-16146)), items: items0.filter((id, i) => id && !left[i]).map(id => st.world.itemNames[id]) });
   }
-  if (!Array.from({ length: partyN(m) }, (_, i) => alive(m, i)).some(Boolean)) { st.mode = 'over'; emit('party-wiped', {}); return; }
+  if (!Array.from({ length: partyN(m) }, (_, i) => alive(m, i)).some(Boolean)) { partyLost(st, emit); return; }
   if (head !== null) { commandEnd(m); worldRound(st, emit, head); }
 }
 /** what the chest screen shows: the picture, the trap level, the detect result, and the game's own text pointers (into the code hunk: the original-mode
@@ -1199,11 +1242,16 @@ export function stepState(st: Mm2State, cmds: Mm2Cmd[]): Mm2Event[] {
     const emit: Emit = (what, d = {}) => {
       const e = { tick: st.tick, what, ...d };
       events.push(e);
+      if (ROSTER_SAVES.has(what)) st.disk = rosterBytes(st.mem);   // the game writes roster.dat here: the copy the game-over routine reads back
       const t = describeEvent(e);
       if (t && what !== 'event-input' && what !== 'service-input' && what !== 'chest-input' && what !== 'sound') { st.msgLog.push({ tick: st.tick, text: t }); if (st.msgLog.length > 16) st.msgLog.shift(); }
     };
     const m = st.mem;
-    if (st.mode === 'over') { emit('refused', { cmd: cmd.kind, why: 'game over' }); continue; }
+    if (st.mode === 'over') {
+      // the game-over window waits for Enter (CODE+0x428A with 0x0D); nothing else is read
+      if (cmd.kind === 'answer' && (cmd.key & 0xff) === 0x0d) gameOverEnd(st, emit); else emit('refused', { cmd: cmd.kind, why: 'game over' });
+      continue;
+    }
     const needs = (modes: Mode[]) => { if (modes.includes(st.mode)) return true; emit('refused', { cmd: cmd.kind, why: st.mode }); return false; };
     switch (cmd.kind) {
       case 'move': case 'turn': if (needs(['explore'])) movement(st, cmd, emit); break;
@@ -1212,9 +1260,10 @@ export function stepState(st: Mm2State, cmds: Mm2Cmd[]): Mm2Event[] {
       case 'equip': if (needs(['explore'])) { const calls = equipCommand(m, charPtr(m, cmd.char), { keys: [], picks: [0x41 + cmd.slot], kills: [] }); emit('equip', { char: cmd.char, msg: calls.filter(c => c[0] === 'msg').map(c => c[1][0]) }); } break;
       case 'cast': if (needs(['explore', 'battle'])) {
         // debug in battle (the game casts through the menu's C, `battleKey`): only between rounds, outside the turn order
-        if (st.bk) { emit('refused', { cmd: 'cast', why: 'a round is under way' }); break; }
+        if (st.bk?.keys.length) { emit('refused', { cmd: 'cast', why: 'a round is under way' }); break; }
+        if (st.bk) { m.win.set(st.bk.snap.win); st.bk = null; }   // the round opened up to its first question (openRound) is taken back: the cast comes before it
         m.w8(A(MODE), st.mode === 'battle' ? 2 : 0); castParty(st, cmd.char, cmd.spell, cmd.target ?? 0, emit);
-        if (st.mode === 'explore') followScreen(st); else st.bwait = peekRound(st);
+        if (st.mode === 'explore') followScreen(st); else openRound(st, emit);
       } break;
       case 'encounter': if (needs(['explore'])) startEncounter(st, emit); break;
       case 'prompt': if (needs(['prompt'])) answerPrompt(st, cmd, emit); break;
@@ -1465,7 +1514,7 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       fe: st.fe ? { screen: st.fe.screen, snap: b64(st.fe.snap.win), keys: st.fe.keys, shown: st.fe.shown } : null,
       bk: st.bk ? { snap: b64(st.bk.snap.win), keys: st.bk.keys, shown: st.bk.shown } : null, bwait: st.bwait ?? null,
       ctl: st.ctl ? { snap: b64(st.ctl.snap.win), keys: st.ctl.keys, shown: st.ctl.shown, tag: st.ctl.tag, phase: st.ctl.phase } : null,
-      hz: st.hz ? { snap: b64(st.hz.snap.win), k: st.hz.k } : null };
+      hz: st.hz ? { snap: b64(st.hz.snap.win), k: st.hz.k } : null, disk: st.disk ? b64(st.disk) : null };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world, bytes): Mm2State {
@@ -1486,7 +1535,7 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
     if (o.ctl) { const snap = loadMem(world, res); snap.win.set(unb64(o.ctl.snap)); wireResident(snap, world, res); ctl = { snap, keys: o.ctl.keys, shown: o.ctl.shown, tag: o.ctl.tag, phase: o.ctl.phase }; }
     let hz: { snap: FlatMem; k: number } | null = null;
     if (o.hz) { const snap = loadMem(world, res); snap.win.set(unb64(o.hz.snap)); wireResident(snap, world, res); hz = { snap, k: o.hz.k }; }
-    const st: Mm2State = { world, seed: o.seed, tick: o.tick, mem, maps: res.subarray(0, maps.length), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot ?? [], chest, cont: o.cont ?? null, screen: o.screen, from: o.from, ev, evBattle: o.evBattle ?? null, evText: o.evText ?? [], svc: o.svc ?? null, msgLog: o.msgLog ?? [], fe, bk, bwait: o.bwait ?? null, ctl, hz };
+    const st: Mm2State = { world, seed: o.seed, tick: o.tick, mem, maps: res.subarray(0, maps.length), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot ?? [], chest, cont: o.cont ?? null, screen: o.screen, from: o.from, ev, evBattle: o.evBattle ?? null, evText: o.evText ?? [], svc: o.svc ?? null, msgLog: o.msgLog ?? [], fe, bk, bwait: o.bwait ?? null, ctl, hz, disk: o.disk ? unb64(o.disk) : null };
     // a battle saved before game-rules 21 (no menu wait recorded): who the menu asks first
     if (st.mode === 'battle' && !o.bk && o.bwait === undefined) st.bwait = peekRound(st);
     // version 1 (before game-rules 20): the map loader's area bytes, the neighbour pages and the view cells were not kept; fill them in (the wandering-roll option is dropped)
@@ -1520,7 +1569,8 @@ export function describeEvent(e: Mm2Event): string {
     case 'xp': return `each survivor gains ${e.share} experience`;
     case 'loot': return `treasure: ${(e.items as { name: string }[]).map(i => i.name).join(', ')}`;
     case 'victory': return 'victory';
-    case 'party-wiped': return 'the party is dead';
+    case 'party-wiped': return 'the party is dead (Enter)';
+    case 'roster-read': return 'the roster is read back from disk';
     case 'rest': return e.result === 'refused' ? 'no resting here' : e.result === 'no' ? 'the party does not rest' : e.result === 'unpaid' ? 'the hirelings are not paid: no rest'
       : e.result === 'ambush' ? 'the party is ambushed in its sleep' : 'the party rests';
     case 'wandering': return e.water ? 'something rises out of the water' : 'wandering monsters';
@@ -1571,6 +1621,8 @@ export function describeEvent(e: Mm2Event): string {
     case 'front-play': return `the party (${e.party}) sets out from town ${(e.screen as number) + 1}`;
     case 'service-close': return `leaves the ${e.service}`;
     case 'service-input': return '';
+    case 'chest-input': return '';
+    case 'refused': return `refused: ${e.cmd}${e.why ? ` (${e.why})` : ''}`;
     case 'event-sign': return 'a sign';
     case 'event-sound': return '';
     case 'event-wait': return '';
@@ -1600,7 +1652,8 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Blacksmith stock, prices, buy, sell, examine', grade: 'harness', note: '14.5, 15.3, 17.5: the four town lists from the executable, list 2 by the calendar day; the debug shopBuy / shopSell commands remain' },
   { area: 'Hall of Training: eligibility, cost, level gain', grade: 'harness', note: '5.4, 12.2, 15.4, 17.2: the hall opens from its event cell; the debug train command remains' },
   { area: 'Tavern, the special halls, vendors, rest spots, traps and found items of opcode 0x0E', grade: 'harness', note: 'game-rules 21.7 (rules12: selectors 3, 7, 8, 100, 126-131, 201-207, 226, 253 run whole with key scripts); the service mode replays keys and typed numbers; a service\'s fight is the engine\'s battle, then the service\'s rest; the press-a-key wait after it is answered (remake); their text is the routine\'s report (`service-ui`), drawn by the remake' },
-  { area: 'The control room after service 253 and the win', grade: 'harness', note: 'game-rules 22.1 (rules13 controlRoom, unit ctlroom: the word, the substitution, the timed prompt, the experience, the closing pictures, every key and picture); the control mode replays keys and idle polls (ctlWait: the clock runs only with them, hyp); the time-out\'s game-over routine CODE+0x14106 is code (the roster is not read back)' },
+  { area: 'The control room after service 253 and the win', grade: 'harness', note: 'game-rules 22.1 (rules13 controlRoom, unit ctlroom: the word, the substitution, the timed prompt, the experience, the closing pictures, every key and picture); the control mode replays keys and idle polls (ctlWait: the clock runs only with them, hyp); the time-out\'s game-over routine CODE+0x14106 is code (as the party\'s death below)' },
+  { area: 'Party death: the game-over routine', grade: 'code', note: 'the loop head\'s party-dead call CODE+0x5376 -> CODE+0x14106: death counter, the ten-line window, sound 7, Enter, the home town, the roster read back (the remake\'s disk = its last roster save), the inn (play audit 2026-12-04)' },
   { area: 'Character creation, roster party toggle', grade: 'harness', note: '14.2, 15.6, 19.3: the creation screen runs whole in the front end (feKey); starting gold is 0 (census)' },
   { area: 'Front end: title menu, text pages, roster viewer (rename / delete), creation screen, roster screen (party, town), inn hand-over', grade: 'harness', note: 'game-rules 19 (rules9.ts): each screen run whole with key scripts, the picture checked at every key wait; the menu strip itself is Intuition (the remake draws it); a new game in the shell starts here (?front=0 skips it)' },
   { area: 'Copy-protection screen of the start-up', grade: 'stub', note: 'game-rules 19.6: described, not run (the remake goes from the menu straight to the roster screen)' },

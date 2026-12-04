@@ -50,7 +50,8 @@ export class Mm2Classic {
     this.sync(v);
     const out: MmAction[] = [];
     const add = (id: string, cmd: Mm2Cmd | null, keys: string[], label: string, extra: Partial<MmAction> = {}) => out.push({ id, cmd, keys, label, ...extra });
-    if (v.gameOver) return out;
+    // the game-over routine CODE+0x14106 waits for Enter (code), then the home town's inn
+    if (v.gameOver) { add('over.enter', { kind: 'answer', key: 0x0d }, ['Enter', 'NumpadEnter'], 'continue'); return out; }
     switch (v.mode) {
       case 'explore': {
         if (this.ui.sheet !== null) { add('sheet.close', null, ['Escape', 'Space', 'Enter'], 'close'); break; }
@@ -162,6 +163,7 @@ export class Mm2Classic {
           // a typed number (service 126): the remake's own entry line (digits, Enter), sent as the typed answer
           const t = this.ui.bribe?.amount ?? '';
           for (let d = 0; d <= 9; d++) add(`line.digit.${d}`, null, NUMPAD(d), String(d));
+          add('line.back', null, ['Backspace'], 'delete');
           add('line.enter', { kind: 'answerLine', text: t || '0' }, ['Enter', 'NumpadEnter'], 'enter');
           break;
         }
@@ -193,6 +195,7 @@ export class Mm2Classic {
     else if (id === 'prompt.bribe') this.ui.bribe = { what: null, amount: '' };
     else if (id === 'bribe.back') this.ui.bribe = null;
     else if (id.startsWith('line.digit.')) { this.ui.bribe = { what: null, amount: ((this.ui.bribe?.amount ?? '') + id.slice(11)).slice(0, 3) }; }
+    else if (id === 'line.back') { this.ui.bribe = { what: null, amount: (this.ui.bribe?.amount ?? '').slice(0, -1) }; }
     else if (id === 'line.enter') this.ui.bribe = null;
     else if (id.startsWith('bribe.digit.') && this.ui.bribe) { if (this.ui.bribe.amount.length < 6) this.ui.bribe.amount += id.slice(12); }
     else if (/^bribe\.(food|gold|gems)$/.test(id) && this.ui.bribe) this.ui.bribe.what = id.slice(6) as 'food' | 'gold' | 'gems';

@@ -76,6 +76,36 @@ describe.skipIf(!have)('MM2 original mode: font, painter, overlays, hotspots (re
     expect(p.adapter.ui.panel).toBe('protect');
   });
 
+  it('play audit: a typed number shows its digits as typed; Enter sends them as the typed answer', async () => {
+    const a = await loadAssets(fetchDisk);
+    const st = Mm2Engine.newGame(world(), 1, {}) as Mm2State, p = new Mm2Presenter(a);
+    Mm2Engine.step(st, [{ kind: 'visit', service: 'tele' }]);
+    expect(Mm2Engine.view(st).service?.need).toBe('line');
+    const row = () => { p.update(st); const s = composeScreen({ m: st.mem, exe: a.exe, v: Mm2Engine.view(st), ui: p.adapter.ui, monsterName: () => '' });
+      const rows = s.cells.map(r => r.map(c => (c ? String.fromCharCode(c.ch) : ' ')).join(''));
+      return rows[rows.findIndex(l => l.includes('number, Enter:')) + 1] ?? ''; };
+    expect(row().slice(2, 4)).toBe('_ ');
+    p.apply(st, p.keyAction(st, 'Digit1')!.id); p.apply(st, p.keyAction(st, 'Digit2')!.id);
+    expect(row()).toContain('12_');
+    p.apply(st, p.keyAction(st, 'Backspace')!.id); expect(row()).toContain('1_');
+    p.apply(st, p.keyAction(st, 'Digit2')!.id);
+    expect(p.keyAction(st, 'Enter')!.cmd).toEqual({ kind: 'answerLine', text: '12' });
+  });
+
+  it('play audit: the game-over window (CODE+0x14106) draws the executable\'s ten lines at (7, 6); Enter is its only key', async () => {
+    const a = await loadAssets(fetchDisk);
+    const st = Mm2Engine.newGame(world(), 11, {}) as Mm2State, p = new Mm2Presenter(a);
+    Mm2Engine.step(st, [{ kind: 'warp', screen: 53 }, { kind: 'encounter' }]);
+    if (st.mode === 'prompt') Mm2Engine.step(st, [{ kind: 'prompt', choice: 'attack' }]);
+    for (let r = 0; r < 100 && st.mode === 'battle'; r++) Mm2Engine.step(st, [{ kind: 'round' }]);
+    expect(st.mode).toBe('over');
+    p.update(st);
+    const s = composeScreen({ m: st.mem, exe: a.exe, v: Mm2Engine.view(st), ui: p.adapter.ui, monsterName: () => '' });
+    expect(s.cells[6][7]!.ch).toBe(0x10); expect(s.cells[0x11][0x21]!.ch).toBe(0x13);   // the popup corners
+    expect(s.cells.slice(7, 17).filter(r => r.slice(8, 33).some(c => c && c.ch > 0x20)).length).toBeGreaterThan(4);
+    expect(p.adapter.actions(Mm2Engine.view(st)).map(x => x.keys)).toEqual([['Enter', 'NumpadEnter']]);
+  });
+
   it('a monster picture animates through its first sequence block', () => {
     const anm = parseAnm(new Uint8Array(readFileSync(resolve(RETAIL_DIR, '01.anm'))));
     const frames = new Set(Array.from({ length: 200 }, (_, i) => animFrame(anm, i * 50)));

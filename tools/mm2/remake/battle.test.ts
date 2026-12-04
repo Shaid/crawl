@@ -61,6 +61,26 @@ describe.skipIf(!have)('MM2 battle through the party command menu', () => {
     expect(n).toBeGreaterThan(0);
   });
 
+  it('a round opens up to its first question: the monsters before it have acted, shown once (play audit 2026-12-04)', () => {
+    let n = 0;
+    for (let seed = 1; seed <= 40 && n < 2; seed++) {
+      const st = Mm2Engine.newGame(world(), seed); buff(st);
+      run(st, { kind: 'warp', screen: 17 }, { kind: 'encounter' });
+      if (st.mode !== 'prompt') continue;
+      const hp0 = V(st).party.reduce((a, p) => a + p.hp, 0);
+      const ev = run(st, { kind: 'prompt', choice: 'attack' });
+      if ((st.mode as string) !== 'battle' || !V(st).battle!.menu || !at(ev, 'monster-attack').some(e => (e.damage as number) > 0)) continue;
+      // the blows are in the memory the view reads before any key (null control: the round's start snapshot still has the party unhurt)
+      expect(V(st).party.reduce((a, p) => a + p.hp, 0)).toBeLessThan(hp0);
+      expect(st.bk!.snap.r16(charPtr(st.bk!.snap, 0) + 0x5e)).toBe(250);
+      // the first key replays the round from its start and shows only what is new
+      const ev2 = run(st, { kind: 'battleKey', key: 'B' });
+      expect(at(ev2, 'round')).toHaveLength(0);
+      n++;
+    }
+    expect(n).toBeGreaterThan(0);
+  });
+
   it('cast: C asks the level, Esc goes back to the orders', () => {
     let n = 0;
     for (let seed = 1; seed <= 30 && n < 2; seed++) {

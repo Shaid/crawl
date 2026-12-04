@@ -147,4 +147,16 @@ describe.skipIf(!have)('MM2 engine: event.dat scripts in play (retail files)', (
     if (st.mode === 'prompt') expect(st.evBattle?.site).toBe('encounter');
     expect(BattleSuspend).toBeTruthy();
   });
+  it('play audit: leaving town through the gate question, the new screen starts without the old text (a screen change redraws the window)', () => {
+    const st = Mm2Engine.newGame(world(), 7);
+    const path: Mm2Cmd[] = [...'FLFFRFFFFFFFFF'].map(c => (c === 'F' ? { kind: 'move', dir: 'forward' } : { kind: 'turn', by: c === 'L' ? -1 : 1 }) as Mm2Cmd);
+    run(st, ...path);
+    if (st.mode !== 'event') return;   // the cells are the user's event.dat: no gate here, nothing to check
+    expect(Mm2Engine.view(st).event!.text.length).toBeGreaterThan(0);   // the question (null control: the text is there before the change)
+    run(st, { kind: 'answer', key: 0x59 });
+    const v = Mm2Engine.view(st);
+    if (v.pose.screen === 0) return;
+    expect(v.mode).toBe('explore');
+    expect(v.event!.text).toEqual([]);
+  });
 });

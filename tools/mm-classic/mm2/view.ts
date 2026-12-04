@@ -68,6 +68,8 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
     if (a.id.startsWith('todo.')) ctx.setStatus(`${a.label}: the remake does not run this command yet`);
     return true;
   };
+  // debug / audit access (as MM1's `__mm1Shell`, Black Crypt's `__bcShell`): the live engine state, its view, the presenter and the shell's command queue
+  (globalThis as unknown as { __mm2Shell?: unknown }).__mm2Shell = { state: () => ctx.state() as Mm2State, view: () => Mm2Engine.view(ctx.state() as Mm2State), presenter: pres, command: ctx.command };
   return {
     render(view, frame) {
       const st = ctx.state() as Mm2State;
