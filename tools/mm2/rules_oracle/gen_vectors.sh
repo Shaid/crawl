@@ -62,3 +62,12 @@ for spec in mlpass:3000:200 mlcells:2000:100 mlpages:300:8 mlrest:3000:200 mlche
   $PY rules12.py $unit generated/$unit.json --n $n
   $PY rules12.py subset generated/$unit.json vectors/$unit.json.gz --n $sub --synthetic
 done
+# pass 12 (game-rules 21): the party command menu CODE+0x119C2 whole for one member's turn with key scripts and the picture at every key wait (rules13.py;
+# `cover` keeps one vector per host call, key, poll and cast outcome in the subset), and the town services II of opcode 0x0E (rules14.py)
+$PY rules13.py bcmenu generated/bcmenu.json --n 3000
+$PY rules13.py cover generated/bcmenu.json vectors/bcmenu.json.gz --n 40
+for spec in svctavern:3000:250 svctele:1000:150 svcfight:1000:150 svcportal:1500:150 svcitem:1500:150 svcxp1:1000:150 svcxp2:1000:150 svcgems:1000:150 svchp:1500:200 svcera:1500:200 svcskill:2000:200 svcarena:2000:200 svcjoke:1000:150 svcctl:1000:150 svcwell:2000:200 svcquest:3000:300; do
+  IFS=: read unit n sub <<<"$spec"
+  $PY rules14.py $unit generated/$unit.json --n $n
+  $PY rules14.py subset generated/$unit.json vectors/$unit.json.gz --n $sub --synthetic
+done

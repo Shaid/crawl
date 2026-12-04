@@ -66,7 +66,7 @@ export function maxTargets(m: Mem): number {
  * selects the non-combat dispatcher (0xCD90) over the combat one (0xCFD0). Sets A4-18380 = caster, A4-16140 = 1, A4-31209 = 1,
  * A4-1342 = 0, A4-1339 = 0 for the handler and afterwards A4-16140 = A4-31064, A4-31209 = 0.
  */
-export function castSpell(m: Mem, ch: number, spellByte: number, o: { noGates?: boolean; swap?: boolean } = {}): Calls {
+export function castSpell(m: Mem, ch: number, spellByte: number, o: { noGates?: boolean; swap?: boolean; dispatch?: (which: 'dispNC' | 'dispCB', spell: number) => void } = {}): Calls {
   const calls: Calls = [];
   const spell = ((spellByte & 0x7f) - 1) & 0xff;
   const rec = g(-11006) + 2 * spell;
@@ -83,7 +83,9 @@ export function castSpell(m: Mem, ch: number, spellByte: number, o: { noGates?: 
   m.w8(g(-31209), 1);
   m.w16(g(-1342), 0);
   m.w8(g(-1339), 0);
-  calls.push([(anywhereSpell(m, spell) !== 0) !== !!o.swap ? 'dispNC' : 'dispCB', [spell]]);
+  const which = (anywhereSpell(m, spell) !== 0) !== !!o.swap ? 'dispNC' : 'dispCB';
+  calls.push([which, [spell]]);
+  o.dispatch?.(which, spell);   // the dispatcher and its handler run here (the caller's: the harness of this unit stubbed them)
   m.w8(g(-16140), m.r8(g(-31064)));
   m.w8(g(-31209), 0);
   return calls;

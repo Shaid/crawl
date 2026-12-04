@@ -25,7 +25,7 @@ describe('Mm2 key policy (pure)', () => {
     expect(k.key('KeyW', view({ gameOver: true }))).toBeNull();
   });
   it('the HUD names the mode and the monsters', () => {
-    const t = hudLines(view({ mode: 'battle', battle: { round: 2, melee: 3, queued: 0, monsters: [{ slot: 0, id: 1, name: 'Goblin', hp: 4, status: 0 }] } }), new Mm2Keys(), ['1 x']).join('\n');
+    const t = hudLines(view({ mode: 'battle', battle: { round: 2, melee: 3, queued: 0, monsters: [{ slot: 0, id: 1, name: 'Goblin', hp: 4, status: 0 }], menu: null, keys: 0 } }), new Mm2Keys(), ['1 x']).join('\n');
     expect(t).toMatch(/BATTLE/); expect(t).toMatch(/Goblin 4/);
   });
   it('registers with the shell: engine id matches, every mapped key is a command', () => {

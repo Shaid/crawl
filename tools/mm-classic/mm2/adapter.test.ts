@@ -52,24 +52,22 @@ describe.skipIf(!have)('MM2 adapter: keys and the action list send the same comm
     expect(k.log.some(c => c.kind === 'prompt' && c.choice === 'bribe' && c.bribe?.amount === 10 && c.bribe.what === 'gold')).toBe(true);
   });
 
-  it('battle: one key per able member, the last one sends the round with every order', () => {
-    // find a seed whose forced encounter ends in a fight the party must order (the prompt answered A)
+  it('battle: every key goes to the game\'s party command menu (battleKey); the menu\'s member and prompt come from the engine', () => {
     for (let seed = 1; seed < 40; seed++) {
       const pre: Step[] = [{ engine: { kind: 'encounter' } }, 'KeyA'];
       const k0 = byKeys(pre, seed);
       if (k0.st.mode !== 'battle') continue;
-      const v = Mm2Engine.view(k0.st), able = v.party.filter(p => p.able).length;
-      const orderKeys = ['KeyA', 'KeyF', 'KeyS', 'KeyB', 'KeyR', 'KeyA'].slice(0, able);
-      const orderIds = ['order.attack', 'order.fight', 'order.shoot', 'order.block', 'order.run', 'order.attack'].slice(0, able);
-      const k = byKeys([...pre, ...orderKeys], seed), i = byIds([{ engine: { kind: 'encounter' } }, 'prompt.attack', ...orderIds], seed);
+      const mn = Mm2Engine.view(k0.st).battle!.menu;
+      if (!mn || !mn.allowed.melee) continue;
+      const k = byKeys([...pre, 'KeyB', 'KeyA', 'KeyR'], seed), i = byIds([{ engine: { kind: 'encounter' } }, 'prompt.attack', 'order.block', 'order.attack', 'order.run'], seed);
       expect(k.log).toEqual(i.log);
-      const round = k.log.at(-1)!;
-      expect(round.kind).toBe('round');
-      expect((round as Extract<Mm2Cmd, { kind: 'round' }>).orders!.filter(Boolean).length).toBe(able);
+      expect(k.log.slice(-3)).toEqual([0x42, 0x41, 0x52].map(key => ({ kind: 'battleKey', key })));
       expect(bytes(k.st).equals(bytes(i.st))).toBe(true);
-      // null control: one order key fewer sends no round
-      const short = byKeys([...pre, ...orderKeys.slice(0, -1)], seed);
-      expect(short.log.at(-1)!.kind).not.toBe('round');
+      // the view model's actor is the member the menu asks
+      const ad = new Mm2Classic(); ad.sync(Mm2Engine.view(k0.st));
+      expect(ad.ui.actor).toBe(mn.member);
+      // null control: a key the member may not give (S with no missile weapon) is not an action
+      if (!mn.allowed.shoot) expect(actionForKey(ad.actions(Mm2Engine.view(k0.st)), 'KeyS')).toBeNull();
       return;
     }
     throw new Error('no seed gave a battle');

@@ -4,7 +4,9 @@
  * - encounter: the status row message (CODE+0x51C2 -> 0x54F2 with the string at its call site; the prompt's options row and bribe menu, CODE+0x12F74 / 0x12FBC) and the monster list window (CODE+0x12C6E: a window at cells
  *   (22, 1)-(38, n + 2), n = min(count, 10), boxed with the popup glyphs 0x10-0x15 by CODE+0x0425A, one name per row, and "+N" with the string at CODE+0x12E5E and
  *   the eleventh group's name when more than ten groups come): **code**, not harnessed (the names are the engine's decoded `monsters.dat` names).
- * - battle, event text, town services, the character sheet, game over: **hyp** layouts (a popup window over the view with the game's popup glyphs, text from the
+ * - battle: the engine's round replayed onto the screen with the game's own routines (the party command menu CODE+0x119C2, its prompts and pop-ups, the monster
+ *   list CODE+0x129CC and party lines CODE+0x12848: harness, game-rules 21); the screen under it and the picture's place are hyp.
+ * - event text, town services, the character sheet, game over: **hyp** layouts (a popup window over the view with the game's popup glyphs, text from the
  *   engine's view; the labels the remake adds are its own, not the game's), listed in `mm-ui-layout-capture` for the user's screenshots.
  */
 import { mainScreen, messageLine, type MemR } from './screen';
@@ -39,7 +41,9 @@ export function wrap(text: string, width: number): string[] {
   return out;
 }
 
-export interface ComposeIn { m: MemR; exe: Mm2Exe; v: Mm2View; ui: Mm2Ui; monsterName(id: number): string }
+export interface ComposeIn { m: MemR; exe: Mm2Exe; v: Mm2View; ui: Mm2Ui; monsterName(id: number): string;
+  /** battle: draw the game's battle text (the engine's round replayed onto the screen: monster list, party lines, the command menu's prompts, game-rules 21) */
+  battle?(scr: TextScreen): void }
 
 /** the whole text screen for the current engine mode */
 export function composeScreen(i: ComposeIn): TextScreen {
@@ -64,10 +68,16 @@ export function composeScreen(i: ComposeIn): TextScreen {
     encounterList(scr, exe, v.prompt.monsters.map(q => q.name), v.prompt.count, boxPen, textPen);
     scr.select(main);
   } else if (v.mode === 'battle' && v.battle) {
-    encounterList(scr, exe, v.battle.monsters.map(q => q.name), v.battle.monsters.length + v.battle.queued, boxPen, textPen);
-    scr.select(main);
-    const a = ui.actor;
-    msg(a !== null && v.party[a] ? `${a + 1} ${v.party[a].name.trim()}: A F S B R${v.party[a].spells.length ? ' C' : ''}` : `round ${v.battle.round}: space`);
+    if (i.battle) {
+      // the game's own drawing (harness, rules11) on the whole-screen window the routines address; where the battle screen sits over the picture is hyp (mm-ui-layout-capture)
+      scr.select({ x0: 0, y0: 0, x1: 39, y1: 23, cx: 0, cy: 0, pen: textPen, bpen: 0, flags: 0 });
+      i.battle(scr);
+      scr.select(main);
+    } else {
+      encounterList(scr, exe, v.battle.monsters.map(q => q.name), v.battle.monsters.length + v.battle.queued, boxPen, textPen);
+      scr.select(main);
+      if (!v.battle.menu) msg(`round ${v.battle.round}: space`);
+    }
   } else if (ui.sheet !== null && v.party[ui.sheet] && v.mode === 'explore') {
     const p = v.party[ui.sheet];
     const st = ['MGT', 'INT', 'PER', 'END', 'SPD', 'ACY', 'LCK'];

@@ -282,7 +282,7 @@ describe.skipIf(!have)('Mm2Engine scenarios (retail files)', () => {
   });
 
   it('after a fight the treasure stays on the square; Search opens the chest, a step loses it', () => {
-    const st = Mm2Engine.newGame(world(), 23); buff(st);
+    const st = Mm2Engine.newGame(world(), 24); buff(st);
     const ev = fight(st);
     expect(at(ev, 'victory')).toHaveLength(1);
     const f = V(st).found;

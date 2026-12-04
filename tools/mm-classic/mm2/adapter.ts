@@ -6,11 +6,10 @@
  * The keys are the game's own (code-read, game-rules 18.3): the main command loop CODE+0xF1C dispatches the upper-cased key by the subtract chain at CODE+0x1482
  * (B bash, C controls, D dismiss, E exchange, M, O / P right panel, Q quick reference, R rest, S search, U unlock, 1-8 view a member, Ctrl-Q quit) and the key
  * reader CODE+0x22586 turns the cursor keys and keypad 8 / 2 / 4 / 6 into 0xF2 / 0xF3 / 0xF0 / 0xF1 (forward, back: the step handler; left, right: the turn). The
- * encounter prompt takes A / B / H / R, the party command menu CODE+0x119C2 one key per member (game-rules 14.7: A attack, B block, C cast, F fight, R run,
- * S shoot, U use, Q / V view); its per-key dispatch is code-read, not harnessed, so the battle keys map onto the engine's orders (graded in coverage).
+ * encounter prompt takes A / B / H / R, and in battle every key goes to the party command menu CODE+0x119C2 (game-rules 21, harness) through the engine's
+ * `battleKey`.
  */
 import type { Mm2Cmd, Mm2View, Order } from '../../mm2/remake/engine';
-import { CB_SPELLS } from '../../mm2/rules4';
 import type { MmAction, MmClassicView, MmMember, Mode } from '../model';
 
 export type Panel = 'options' | 'protect';
@@ -22,7 +21,7 @@ export interface Mm2Ui {
   sheet: number | null;
   /** the right panel: the options list, or the protection panel (A4-31154 = 0 / 1 in the game) */
   panel: Panel;
-  /** battle: orders taken so far this round, by party slot, and the member being asked */
+  /** battle: kept for the view model (always empty now: the game's menu takes the orders, game-rules 21) and the member the menu asks */
   orders: (Order | null)[];
   actor: number | null;
   /** a line for the status row the game would show for a command the remake does not have yet */
@@ -37,15 +36,13 @@ const NUMPAD = (d: number) => [`Digit${d}`, `Numpad${d}`];
 export class Mm2Classic {
   ui: Mm2Ui = { selected: 0, sheet: null, panel: 'options', orders: [], actor: null, note: null, bribe: null };
 
-  /** the members a battle order is asked of, in party order: alive and able (the menu skips condition >= 0x10, game-rules 14.7) */
-  private askable(v: Mm2View): number[] { return v.party.map((p, i) => (p.able ? i : -1)).filter(i => i >= 0); }
-
   /** keep the UI state consistent with a new engine view (a mode change resets the battle orders, a member index past the party is reset) */
   sync(v: Mm2View) {
     if (this.ui.selected >= v.party.length) this.ui.selected = 0;
-    if (v.mode !== 'prompt') this.ui.bribe = null;
-    if (v.mode !== 'battle') { this.ui.orders = []; this.ui.actor = null; }
-    else if (this.ui.actor === null || !this.askable(v).includes(this.ui.actor)) this.ui.actor = this.askable(v).find(i => !this.ui.orders[i]) ?? null;
+    if (v.mode !== 'prompt' && !(v.mode === 'service' && v.service?.need === 'line')) this.ui.bribe = null;
+    // battle: the member the game's menu asks (the engine's replay of the round); the remake takes no orders of its own any more
+    this.ui.orders = [];
+    this.ui.actor = v.mode === 'battle' ? v.battle?.menu?.member ?? null : null;
     if (this.ui.sheet !== null && (v.mode !== 'explore' || this.ui.sheet >= v.party.length)) this.ui.sheet = null;
   }
 
@@ -90,23 +87,33 @@ export class Mm2Classic {
         break;
       }
       case 'battle': {
-        const a = this.ui.actor;
-        if (a !== null) {
-          const ask = this.askable(v), last = ask.filter(i => i !== a && !this.ui.orders[i]).length === 0;
-          const order = (id: string, o: Order, keys: string[], label: string) => {
-            const orders = [...this.ui.orders]; orders[a] = o;
-            add(id, last ? { kind: 'round', orders } : null, keys, label, { member: a });
-          };
-          order('order.attack', { kind: 'attack', target: 0 }, ['KeyA'], 'attack');
-          order('order.fight', { kind: 'attack', target: 0 }, ['KeyF'], 'fight');
-          order('order.shoot', { kind: 'shoot', target: 0 }, ['KeyS'], 'shoot');
-          order('order.block', { kind: 'wait' }, ['KeyB'], 'block');
-          order('order.run', { kind: 'run' }, ['KeyR'], 'run');
-          const spell = v.party[a]?.spells.find(s => CB_SPELLS.includes(s));
-          if (spell !== undefined) order('order.cast', { kind: 'cast', spell, target: 0 }, ['KeyC'], `cast ${spell}`);
+        // the party command menu CODE+0x119C2 (game-rules 21, harness): every key goes to the engine (`battleKey`), which replays the round with the keys so far;
+        // the menu asks member `menu.member` at prompt `menu.ctx` and its key filter CODE+0x1175C takes B D E P Q R U V (and Ctrl-A) always, A / F in the front
+        // rank, S with a missile weapon (Archer or back rank), C with spell levels, spell points and no silence
+        const mn = v.battle?.menu;
+        const key = (id: string, k: number, codes: string[], label: string) => add(id, { kind: 'battleKey', key: k }, codes, label, mn ? { member: mn.member } : {});
+        if (mn) {
+          if (mn.ctx === 'menu') {
+            if (mn.allowed.melee) { key('order.attack', 0x41, ['KeyA'], 'attack'); key('order.fight', 0x46, ['KeyF'], 'fight'); }
+            if (mn.allowed.shoot) key('order.shoot', 0x53, ['KeyS'], 'shoot');
+            if (mn.allowed.cast) key('order.cast', 0x43, ['KeyC'], 'cast');
+            key('order.block', 0x42, ['KeyB'], 'block');
+            key('order.run', 0x52, ['KeyR'], 'run');
+            key('order.use', 0x55, ['KeyU'], 'use');
+            key('order.exchange', 0x45, ['KeyE'], 'exchange');
+            key('order.protection', 0x50, ['KeyP'], 'protection');
+            key('order.view', 0x56, ['KeyV'], 'view');
+            key('order.quick', 0x01, [], 'quick attack');
+          } else {
+            const letters = mn.ctx === 'target' ? Math.max(1, Math.min(v.battle!.monsters.length, 10)) : mn.ctx === 'item' ? 6 : mn.ctx === 'cast' ? 10 : 0;
+            for (let i = 0; i < letters; i++) key(`menu.letter.${i}`, 0x41 + i, [`Key${String.fromCharCode(65 + i)}`], String.fromCharCode(65 + i));
+            const digits = mn.ctx === 'level' ? 9 : mn.ctx === 'spell' ? 7 : mn.ctx === 'item' ? 6 : mn.ctx === 'place' || mn.ctx === 'cast' ? 8 : 0;
+            for (let d = 1; d <= digits; d++) key(`menu.digit.${d}`, 0x30 + d, NUMPAD(d), String(d));
+          }
+          key('menu.esc', 0x1b, ['Escape'], 'back');
         }
-        // remake convenience: play the round now (members not asked yet attack)
-        add('battle.round', { kind: 'round', orders: [...this.ui.orders] }, ['Space', 'Enter'], 'fight the round');
+        // remake convenience: play the rest of the round now (each member not asked yet attacks, or blocks where it may not)
+        add('battle.round', { kind: 'round' }, ['Space', 'Enter'], 'fight the round');
         break;
       }
       case 'chest': {
@@ -134,6 +141,13 @@ export class Mm2Classic {
         break;
       }
       case 'service': {
+        if (v.service?.need === 'line') {
+          // a typed number (service 126): the remake's own entry line (digits, Enter), sent as the typed answer
+          const t = this.ui.bribe?.amount ?? '';
+          for (let d = 0; d <= 9; d++) add(`line.digit.${d}`, null, NUMPAD(d), String(d));
+          add('line.enter', { kind: 'answerLine', text: t || '0' }, ['Enter', 'NumpadEnter'], 'enter');
+          break;
+        }
         for (const k of v.service?.keys ?? []) {
           const code = k.key === 'Esc' ? 'Escape' : k.key === 'Space' ? 'Space' : /^[0-9]$/.test(k.key) ? `Digit${k.key}` : `Key${k.key}`;
           const key = k.key === 'Esc' ? 0x1b : k.key === 'Space' ? 0x20 : k.key.charCodeAt(0);
@@ -161,19 +175,13 @@ export class Mm2Classic {
     else if (id === 'sheet.close') this.ui.sheet = null;
     else if (id === 'prompt.bribe') this.ui.bribe = { what: null, amount: '' };
     else if (id === 'bribe.back') this.ui.bribe = null;
+    else if (id.startsWith('line.digit.')) { this.ui.bribe = { what: null, amount: ((this.ui.bribe?.amount ?? '') + id.slice(11)).slice(0, 3) }; }
+    else if (id === 'line.enter') this.ui.bribe = null;
     else if (id.startsWith('bribe.digit.') && this.ui.bribe) { if (this.ui.bribe.amount.length < 6) this.ui.bribe.amount += id.slice(12); }
     else if (/^bribe\.(food|gold|gems)$/.test(id) && this.ui.bribe) this.ui.bribe.what = id.slice(6) as 'food' | 'gold' | 'gems';
     else if (id === 'bribe.pay') this.ui.bribe = null;
     else if (id.startsWith('todo.')) this.ui.note = id.slice(5);
-    else if (id.startsWith('order.') && a.member !== undefined) {
-      const cmd = a.cmd as Mm2Cmd | null;
-      if (cmd) { this.ui.orders = []; this.ui.actor = null; return cmd; }
-      const o = id === 'order.cast' ? { kind: 'cast', spell: v.party[a.member].spells.find(s => CB_SPELLS.includes(s))!, target: 0 } as Order
-        : id === 'order.shoot' ? { kind: 'shoot', target: 0 } as Order : id === 'order.block' ? { kind: 'wait' } as Order : id === 'order.run' ? { kind: 'run' } as Order : { kind: 'attack', target: 0 } as Order;
-      this.ui.orders[a.member] = o;
-      this.ui.actor = this.askable(v).find(i => !this.ui.orders[i]) ?? null;
-      return null;
-    } else if (id === 'battle.round') { this.ui.orders = []; this.ui.actor = null; }
+
     return (a.cmd as Mm2Cmd | null) ?? null;
   }
 
@@ -199,7 +207,7 @@ export class Mm2Classic {
         : v.event?.need ? { kind: v.event.need === 'line' ? 'text' : 'key', text: v.event.text } : null,
       battle: v.battle ? { round: v.battle.round, queued: v.battle.queued, actor: this.ui.actor, orders: this.ui.orders,
         monsters: v.battle.monsters.map(q => ({ id: q.id, name: q.name, slot: q.slot, hp: q.hp, status: q.status, art: { title: 'mm2', picture: -1 } })) } : null,
-      service: s ? { kind: s.name === 'shop' ? 'smith' : s.name === 'training' ? 'training' : s.name, screen: s.screen, member: s.member, message: s.message?.text ?? null,
+      service: s ? { kind: s.name === 'shop' ? 'smith' : (['inn', 'training', 'temple', 'guild', 'tavern'] as string[]).includes(s.name) ? s.name as 'inn' : 'other', screen: s.screen, member: s.member, message: s.message?.text ?? null,
         stock: s.shop?.stock.filter(q => q.id).map(q => ({ id: q.id, name: q.name, price: q.price })),
         offers: s.keys.map(k => ({ id: k.key, label: k.label })) } : null,
       loot: v.loot.map(l => ({ id: l.id, name: l.name })),

@@ -9,14 +9,15 @@
  * resolves to the same action. The debug text HUD stays available behind the `hud` flag (`?hud=1`).
  */
 import type { Mm2State, Mm2View } from '../../mm2/remake/engine';
-import { Mm2Engine } from '../../mm2/remake/engine';
+import { Mm2Engine, battlePicture } from '../../mm2/remake/engine';
+import type { BcTty } from '../../mm2/rules11';
 import { parseAnm, type AnmParsed } from '../../mm2/anm';
 import { paletteWordsToRGB } from '../../mm2/image32';
 import { Mm2Exe } from './exe';
 import { parseAmigaFont, type AmigaFont } from './font';
 import { Mm2Classic } from './adapter';
 import { composeScreen } from './screens';
-import { frontScreen, menuStrip, type FeMenu } from './front-screen';
+import { frontScreen, menuStrip, exeText, type FeMenu } from './front-screen';
 import { decodeImage32, type Image32File } from '../../mm2/image32';
 import { paintText, W, H, type Rgb } from './painter';
 import type { TextScreen } from './textscreen';
@@ -93,7 +94,8 @@ export class Mm2Presenter {
       return true;
     }
     if (this.openMenu !== null) this.openMenu = null;
-    this.scr = composeScreen({ m: st.mem, exe: this.assets.exe, v, ui: this.adapter.ui, monsterName: id => st.world.monsterNames[id] ?? '' });
+    this.scr = composeScreen({ m: st.mem, exe: this.assets.exe, v, ui: this.adapter.ui, monsterName: id => st.world.monsterNames[id] ?? '',
+      battle: scr => { battlePicture(st, scr as unknown as BcTty, exeText(this.assets.exe)); } });
     this.text.fill(0);
     paintText(this.text, this.scr, this.assets.font, this.assets.pal);
     this.hotspots = hotspotsFor(v, this.adapter.actions(v), this.assets.exe, st);

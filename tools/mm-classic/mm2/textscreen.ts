@@ -86,6 +86,19 @@ export class TextScreen {
     }
   }
 
+  /** the pop-up windows' save-under (graphics driver commands 0x0B / 0x0C, CODE+0x2303A / 0x231F6): the cells of the drawing page whose top-left pixel
+   * (pixel-window coordinates: a cell row's top is 8 * row) lies in (x0, y0)-(x1, y1), and putting them back on the same page */
+  saveCells(x0: number, y0: number, x1: number, y1: number): { page: number; cells: [number, number, Cell | null][] } {
+    const P = this.pages[this.page], cells: [number, number, Cell | null][] = [];
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) if (8 * c >= x0 && 8 * c <= x1 && 8 * r >= y0 && 8 * r <= y1) cells.push([r, c, P[r][c]]);
+    return { page: this.page, cells };
+  }
+  restoreCells(s: unknown) {
+    const v = s as { page: number; cells: [number, number, Cell | null][] } | null;
+    if (!v) return;
+    for (const [r, c, cell] of v.cells) this.pages[v.page][r][c] = cell;
+  }
+
   /** CODE+0x22108 (with CODE+0x21524's clamp to the 40 x 24 screen): cursor to (col, row) of the current window */
   gotoxy(col: number, row: number) { this.win.cx = Math.min(col & 0xff, COLS - 1); this.win.cy = Math.min(row & 0xff, ROWS - 1); }
   /** CODE+0x22076 */

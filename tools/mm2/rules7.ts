@@ -40,7 +40,10 @@ export interface EventIo {
   onCall?(name: string, args: number[]): void;
 }
 /** where the interpreter stopped for a battle; everything the game does after CODE+0x51C2 returns is fixed by this (see `resumeAfterBattle`) */
-export interface BattleTag { site: 'encounter' | 'nomatch'; deferred: boolean; pos: number }
+export interface BattleTag { site: 'encounter' | 'nomatch' | 'service'; deferred: boolean; pos: number; svc?: string }
+/** thrown by a host's service call (opcode 0x0E) that reached its fight and plays it outside the routine: the interpreter stops with a `BattleSuspend` tagged
+ * 'service'; after the fight and the service's own rest, `resumeAfterBattle` does what the interpreter does after the call (the script ends: abort set) */
+export class ServiceBattle extends Error { constructor() { super('service battle'); } }
 export class BattleSuspend extends Error {
   tag: BattleTag;
   constructor(tag: BattleTag) { super('event battle'); this.tag = tag; }
@@ -81,7 +84,13 @@ class Vm {
   constructor(m: Mem, io: EventIo, o: EventOpts) { this.m = m; this.io = io; this.o = o; }
   private size8() { return this.m.r8(A(EV.size) + 1); }
   private sizeW() { return s16(this.m.r16(A(EV.size))); }
-  private call(name: string, args: number[] = []) { this.io.calls.push([name, args]); this.io.onCall?.(name, args); }
+  private call(name: string, args: number[] = []) {
+    this.io.calls.push([name, args]);
+    try { this.io.onCall?.(name, args); } catch (e) {
+      if (e instanceof ServiceBattle) throw new BattleSuspend({ site: 'service', deferred: this.inDefer, pos: this.pos, svc: name });
+      throw e;
+    }
+  }
   private key(which: number) { const v = this.io.key(which) & 0xffff; this.io.calls.push(['key', [which, v]]); return v; }
   private toupper(c: number) { c &= 0xff; return c >= 0x61 && c <= 0x7a ? c - 32 : c; }
   private orFlags(b: number) { this.m.w8(A(EV.flags), this.m.r8(A(EV.flags)) | b); }
@@ -622,6 +631,12 @@ function afterNoMatch(m: Mem, pos: number) {
  * record, and the no-match path clears or re-arms the cell. `rules7.test.ts` checks it against the uninterrupted vectors.
  */
 export function resumeAfterBattle(m: Mem, tag: BattleTag, outcome: { victory: number; w20302: number }): void {
+  if (tag.site === 'service') {
+    // the selector returns to the script loop with the abort byte set (the service may have written it: 253's own answer is the plain abort here, 1)
+    if (tag.svc === 'svc253') m.w8(A(EV.abort), 1);
+    if (tag.deferred) { loadRecord(m); parseRecord(m); }
+    return;
+  }
   m.w8(A(-30653), outcome.victory); m.w16(A(-20302), outcome.w20302);
   if (tag.site === 'nomatch') { afterNoMatch(m, tag.pos); return; }
   afterEncounter(m);

@@ -65,7 +65,7 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
    clicks through one action list. Open: event text in the game's own window (provisional popup now), sign pictures, the protection picture.
 4. **Party command menu and combat screen** (`mm2-remake-command-menu`, `mm2-remake-combat-screen`; **partly done**): the encounter screen (code-read monster
    list window, options row, bribe menu) and the `.anm` monster picture in the view window (hyp centre, first block looped) are drawn; battle orders are
-   asked per member by key. Not done: the CODE+0x119C2 harness, the battle screen's own layout (`mm-ui-layout-capture`).
+   asked per member by key. Done 2026-12-04 (pass 12, game-rules 21): the CODE+0x119C2 harness (`bcmenu`) and the engine's battle through it (`battleKey`); not done: the battle screen's own layout (`mm-ui-layout-capture`).
 5. **Front end** (`mm2-remake-frontend`; **done 2026-12-04**): the roster screen CODE+0x826 (with the character page and the inn's hand-over CODE+0x1A1F8),
    character creation OVL+0x277E, the title menu loop OVL+0x2DDA, its text pages, the roster viewer OVL+0x37FE (delete, rename), the title animation
    OVL+0x2AC0 and the globe.32 unpack run whole with key scripts, the two drawing pages recorded as cell pictures and hashed at every key wait
@@ -76,8 +76,8 @@ Grades: **done** (harness-verified and wired), **partial**, **stub** (the engine
    `mainloop`, `mlpass`, `mlcells`, `mlpages`, `mlrest`, `mlchest`; game-rules 20), ported (`rules10.ts`) and wired: movement and passability with the
    skills, the wandering roll (void after a step), the water hazard, rest with its time and the era return, search and the chest screen ('chest' mode).
    Corrections: the rest's roll is the era return, not an encounter; a fight's treasure is handed over by Search (CODE+0x1AC94 is not UI). Screenshots
-   `build/mm2-mainloop/`. Not done: the battle command menu CODE+0x119C2 (`mm2-remake-command-menu`), the map loader whole (`mm2-maploader`).
-7. **Town services II and specials** (`mm2-remake-services-2`): tavern, the special halls, vendors, rest choices, traps and found items (126-131), the control room, chests' hand-over and the trap picker.
+   `build/mm2-mainloop/`. Not done: the map loader whole (`mm2-maploader`); the battle command menu is done in pass 12.
+7. **Town services II and specials** (`mm2-remake-services-2`; **done** 2026-12-04, game-rules 21.7): tavern, the special halls, vendors, quests (201 / 202), traps and found items (126-131), the guardians of 253, harnessed and run in the service mode. Open: the control room after 253 (`mm2-control-room`).
 8. **Sound** (`mm2-remake-sound`): locate the sample bank and the player CODE+0x6FB8; play through the shell's audio service.
 9. **Endgame** (`mm2-remake-endgame`): the control room service, the eras and the win; then a full play audit as Black Crypt's.
 
