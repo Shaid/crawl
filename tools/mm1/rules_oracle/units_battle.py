@@ -146,7 +146,7 @@ def record(Rc, e, vid, entry, setup_fn, regs, seed, stops):
     for _ in range(3):
         e.uc.ctl_flush_tb()
         v = Rc.run(entry, None, setup, regs_fn=lambda: regs, max_insn=60_000_000, stops=stops)
-        new = set(a for a in letter_runs({int(k): x for k, x in v['init'].items()}) if a < 0xe000) - box['syn']
+        new = set(a for a in letter_runs({int(k): x for k, x in v['init'].items()}) if a < 0xe000) - box['syn'] - getattr(setup_fn, 'nosyn', set())
         if not new: break
         box['syn'] |= new
     else:

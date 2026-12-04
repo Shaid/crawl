@@ -170,6 +170,8 @@ export const LEAVES: Record<number, string> = {
   0x246b: 'clear7', 0x128c: 'getshape', 0x42ca: 'clrp2', 0x4200: 'pcomand', 0x418f: 'pnames2', 0x380: 'clearkey', 0x5c98: 'escbtm',
   0x6a6c: 'notparty', 0xdbe8: 'settext', 0x74b6: 'backview', 0x120d: 'scrn',
 };
+// Pass 7 note (game-rules 15.5): 0x835F is not an instruction start (inside `mov word [0x3BD4], 0x2B1E` at 0x835B); `pall`'s entry is 0x833F, so
+// this leaf never fires and `pall` runs from the image (its three `ptext` lines). Kept as recorded: every harness and vector used the same set.
 
 /** round 3 (`mm1-runtime-puts`): the screen routines the engine runs for real when it has video memory (`RtOpts.video`); `puts`, `home` and
  *  `outline` too. Each is harness-verified against Unicorn with video memory mapped (`rtscreen`, units_screen.py `DRAWN`). */

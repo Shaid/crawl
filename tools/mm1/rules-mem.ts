@@ -51,6 +51,10 @@ export class StrictMem implements Mem {
     this.w8(a, v);
     this.w8(a + 1, v >> 8);
   }
+  /** the current value of a footprint byte without the read check (a byte written later shows its pre-run value); for checkpoints, not for ports */
+  peek(a: number): number | undefined {
+    return this.cur.get(a);
+  }
   /** bytes whose final value differs from the pre-run value */
   changes(): Record<string, number> {
     const o: Record<string, number> = {};

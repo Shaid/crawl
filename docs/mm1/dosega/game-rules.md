@@ -49,7 +49,8 @@ cited by offset; ScummVM's (GPL) MM1 engine was **not** used as a source.
 | Pass 6 (`mm1-remake-image-explore`, 2026-12-05): explore commands from the main loop's key wait 0x4CD9 -> `wait_` -> `inwait` from the image (steps, refused steps, edge loaders, `loadnext`, rest with its question, search / bash / unlock), `loadmaze` 0xD35 from the image with only `readmaze_` / `ovloader_` stubbed, `wait_` 0x4582 from the image (poll counters, RNG reseed 0x45B9, upper-casing), creation's name line 0x5717 | section 13; `rtexplore` 60 / `rtname` 60 vectors (24 + 20 committed), `world-image.test.ts` | harness (file layer: code; poll counts of a key: hyp) |
 | Food outside rest (census of every write to member byte +0x3E) | section 13.7 | code (census); the writers are harness units or run from the image |
 | Sound (`mm1-remake-sound`, 2026-12-05): `dosound` 0x1AD6, `noises` 0x1AB3, `Sound_` 0x187A, the timer interrupt 0x18ED (INT 8), `Noteoff_` 0x197B; the ten sound tables; the sound-flag waits | section 14; `sound` 400 / `sndretail` 80 vectors (90 synthetic whole + 80 hashes committed) | harness (the player, tick by tick); tick length code + hardware; where ticks fall against the code and the speaker's sound hyp |
-| Still open: thievery/skills beyond lock/bash/search, class-specific rules beyond the inventory in section 5, handlers' unreached code (section 6.6); the `encounter` 0x2F87 wrapper is now run whole (section 10) | **open** | `mm1-rules-world`, `mm1-ovr-code` |
+| Pass 7 (`mm1-ovr-code`, `mm1-rules-world`, 2026-12-05): the 29 handlers' gates (table 15.1), the gated code from the image with the gates opened (steered RNG states), door traps (bash / pick lock -> `trap` 0x3749 -> trap effect 0x3D65) | section 15; `rtgate` 74 / `rttrap` 43 runs (38 + 40 committed: 93 KB, 26 KB), `rtgate.test.ts` | harness (strict, checkpoints at every key wait, retail bytes by hash; 3 null controls); typed words and the combination: wrong path harness, right path code |
+| Still open: none of `mm1-rules-world` / `mm1-ovr-code` (closed by pass 7); DEMON's gate stays unrun by rule | - | - |
 
 ### Build guide (what a remake takes from this)
 
@@ -123,6 +124,8 @@ Harness note: stub argument lambdas that read memory (e.g. the `ptext` log readi
 
 ## Open (all listed in `docs/mm1/TODO.md`)
 
+> 2026-12-05: `mm1-rules-world` and `mm1-ovr-code` are closed (section 15); the list below is historical.
+
 - `mm1-rules-world`: thievery/skills beyond lock/bash/search, the chest-open flow CODE+0x3752 (disarm / open / force; needs a richer harness state), class-dependent sites listed in 5.5, the terminal screens' internals (`statue` 0x276C, `getinfo` 0x46CB, `gatgold` 0x7636).
 - `mm1-ovr-code`: 14 % of reachable handler instructions never executed by the fuzz (gated paths, 5.2); the event table is a behaviour census, not a scripted-event language: a remake that wants the gated outcomes can run the handler code with `x86.ts`.
 
@@ -170,7 +173,7 @@ Common: `deduct` CODE+0x2ED7 subtracts a 16-bit cost (`DS:175A/175B`) from the m
 - **Temple** (0x1F2D, `right7` 0x2CC6 prices): heal cost by the member's condition byte +0x3F: eradicated (0xFF) `DS:0x1731[town]` = 2000, 5000, 5000, 2000, 8000; any other value with bit 7 set `DS:0x1727` = 200, 500, 500, 200, 1000; any other non-zero condition or HP below max `DS:0x171D` = 25, 50, 50, 25, 100; healthy members cannot buy a heal (cost 0 = menu ignores the key). Paying clears +0x3F, restores HP (+0x33/34 = max +0x35/36); resurrecting an eradicated member also adds 10 to +0x25 (age) and drops +0x1B/+0x1C (endurance) by one. Uncurse `DS:0x173B` = 500, 1000, 1000, 1012, 1500: clears every equipped slot (+0x40..+0x45, and its +0x0C twin) whose item info byte `DS:3CEA` is 0xFF. Third service `DS:0x1745` = 250, 200, 200, 200, 250 (8-bit cost; copies +0x11 to +0x12). (code-read, replay 200)
 - **Tavern** (0x2544): A drink and B tip cost 1 gold each; a member with a condition (+0x3F != 0) is refused; per-member drink counter `DS:0xDA8[m]`: from the third drink on, `random(count+10) >= member +0x1C` sets condition bit 0x10 in +0x3F (unless bit 7 is already set); a tip needs a prior drink and yields the town's rumour (pointer table `DS:0xE45`, entry `count>>2`) only on `random(3) == 3`; C and G (gather) as in the other services. (code-read, replay 200)
 - **Training hall** (0x1B08): A trains the selected member through the level-up commit already ported (`levelup` 0x1B68, `xpthr`/`xpcmp`/`traingold`), 1-6 select, G gathers, ESC leaves. (replay 200 incl. the commit)
-- **Trap effect** (CODE+0x3D65, called by `trap` 0x3749 and the chest flow): type = `random(11)` picks one of 11 messages; base damage b = 4 << (L-1) for trap level L = `DS:3C79` (b = 4 for L <= 1), damage = random(b) + b with one discarded draw first; types 1..6 use resist byte tables `DS:0x1ACE..` by level band (L < 2: none; 2-5, 6-9, 10+); a party-wide resistance percentage `DS:3C95+k` halves the damage on `random(100) < pct`; every member then takes it through the shared damage path (`0x3EA0`, as `apdmch`), followed by the screen delay. (code-read, replay 300)
+- **Trap effect** (CODE+0x3D65, called by `trap` 0x3749 and the chest flow): type = `random(11)` picks one of 11 messages; base damage b = 4 << (L-1) for trap level L = `DS:3C79` (b = 4 for L <= 1), damage = random(b) + b with one discarded draw first; types 1..6 use resist byte tables `DS:0x1ACE..` by level band (L < 2: none; 2-5, 6-9, 10+); a party-wide resistance percentage `DS:3C95+k` halves the damage on `random(100) < pct`; every member then takes it through the shared damage path (`0x3EA0`, as `apdmch`), followed by the screen delay. (code-read, replay 300) **Correction (pass 7, section 15.3):** only the member at DS:0x3BD6 takes the full damage, the others half; each member has its own resistance-byte and luck saves and can get the type's condition; the per-type tables are the resist offset 0x1ACE and the conditions 0x1AD9 / 0x1AE4 / 0x1AEF.
 
 ### 5.4 The bit-7 touch-effect question (`mm1-rules-world`, closed)
 
@@ -235,6 +238,8 @@ Grade: harness. The behaviour was already inside the harness-verified ports (`wo
 - **gatgold** (CODE+0x7636, the gold-gather command): sums each member's 24-bit gold (+0x39..+0x3B) into three byte accumulators (DS:3C86..3C88, the high byte saturating at 0xFF) and stores it into the current member's record, clearing the others. Run whole (400 vectors, x86 replay; null control: a perturbed gold byte read). Part of the older pooled `gather` 0x74BC family of section 3.
 
 ### 6.6 The gated handler code (`mm1-ovr-code`, narrowed)
+
+> **Closed by pass 7 (2026-12-05, section 15):** the 29 gates are listed and opened there; "not claimed to be typed-word gates" below was too cautious: eight of the 29 are (seven words / letter pairs and one combination), recorded on their wrong path only.
 
 > **Correction (2026-11-26):** section 5.2 attributed the 100 %-unreached handlers (ALAMAR `f56c`, ASTRAL `f5EA`, BLACKRN `f710`, BLACKRS `f718`, WHITEW `f767`, AREAB1/B3/A1 ...) to "multi-step story-flag chains and typed-word gates". That was wrong for almost all of them: **every run errored in the harness** (unstubbed graphics routines `treaspix` 0xDC19 / `loadcas` 0xDC16 / `monstpix` 0xDC1C and `ptext` 0x4009 write to video memory, busy-wait delay loops exceeded the instruction limit, `wait_` key loops waiting for space / a digit never saw one), so no run completed and no coverage was recorded. Fixed in `ovr.py` (leaf stubs added; `Ovr.FAST` exploration mode shortens the pure busy-wait idiom `mov bp,0xFF / dec bp / and bp,0xFF / jne`, advances the print cursor by the string length in the `ph2` / `ptext` stubs so print-until-column loops end, and offers space and the digits in the key tail). The recorded `ovcell` / `ovdisp` vectors are unaffected (those runs never reached the new stubs; the TS `stubTable` got the same leaves).
 
@@ -732,7 +737,7 @@ the speaker model), `tools/mm-classic/mm1/typeahead.test.ts` (keys during the so
 | 2 | overlays (`dosound(2)` in ALAMAR, BLACKRN/S, DEMON, DOOM, DRAGAD, WHITEW) | 24 / 1.3 | special places |
 | 3 | 0xA1CC: the battle won | 134 / 7.4 | the victory tune, longer than the pause after it |
 | 4 | `alldead` 0x6566: the party is dead | 86 / 4.7 | |
-| 5 | `trap` 0x3A2D, 0x3B3A: a trap goes off | 24 / 1.3 | |
+| 5 | `trap` 0x3A2D, 0x3B3A: the chest's payout (gems found / an item found), inside the `trap` symbol's span (correction 15.4: not a trap going off; the trap effect 0x3D65 plays no sound) | 24 / 1.3 | |
 | 6 | `noises(2)` (most refusals: no gold, can't, a handler's `stanp`), `noises(3)` = three of them | 6 / 0.3 | one tone |
 | 7 | `noises(1)`: a wall, a closed door, the map edge (`stopf1` 0x4734, 0x4C2E, 0x4DDD, 0x4E8C, 0x4E9F, 0x4FB9) | 8 / 0.4 | one low tone |
 | 8 | `apdmch` 0x9E52 / 0x9E8D: a member goes down or dies | 50 / 2.7 | |
@@ -807,3 +812,86 @@ the speaker model), `tools/mm-classic/mm1/typeahead.test.ts` (keys during the so
   DS:0x2E7E. Tests drive both through the engine (`remake/sound.test.ts`: the bump silent while muted and back after a second V; null control: the bump
   sounds; Ctrl+A's bytes and the restore at the next key).
 
+
+## 15. Pass 7: the gated handler code and the door traps (`mm1-ovr-code`, `mm1-rules-world`, 2026-12-05)
+
+Pass 5 (section 6.6) left 29 of 628 handlers with code no exploration run executed. This pass lists the gate in front of each, opens every gate that
+a synthetic state can open, and records the handler **whole from the image** as the remake runs it (stub set 6: video on, `wait_` from the image with
+the poll counts, the file layer), entered at `draw` 0xF45 on the gated square. Grades as in section 3.
+
+### 15.1 The 29 handlers and their gates (code; no text of the game is quoted)
+
+| Overlay / handler | Gate (what keeps the code unreached) | How the harness opens it | Result |
+|---|---|---|---|
+| CAVE3 `f626`, `f684`, `f6ca`, `f71a`, `f71f` | none: the one unreached instruction of each is the `ret` at `f7c4`, dead code (the Y / N helper `f75a` pops its own return address) | - | closed by reading (code) |
+| AREAE1 `f53d`, AREAE2 `f5f4`, AREAC4 `f586`, AREAE4 `f607`, AREAA2 `f660`, AREAD4 `f61c`, AREAA3 `f7a5`, AREAA4 `f627` (the overlays' own miss handlers) | the square's page-0 maze byte (DS:0x3CFA + cell) must be 0xFF (the dispatcher's miss path goes to the handler only then; the real flagged squares without a table entry mostly have it, pass 5's random maze bytes did not); then RNG rolls: `random(100) == 100`, `random(200) >= 199 / == 198 / == 20 / == 30`, `random(50) == 50`; the lead member's level byte +0x24 >= 12 selects `random(16)` and `>= 15`; desert state: food +0x3E, endurance +0x1C, condition +0x3F, HP, item 0xF2 (keeps the party from getting lost); AREAE4 adds position windows (x, y), AREAC4 a 0x55 branch | the real MAZEDATA record of the screen; states varied over those bytes; the rolls **steered**: a traced run's `random` calls and reseeds are replayed on a model of `random` 0x451B / reseed 0x45B9 (exact against all 80 `random` vectors) and a synthetic RNG state (DS:0x3BCE..0x3BD1, 0x3BD3) is searched that gives one draw a value the code compares it with, keeping the draws steered before (chains of rolls open step by step) | harness, all reachable code reached |
+| WHITEW `f767`, BLACKRN `f710`, BLACKRS `f718` | member 1's +0x6D range, Y, then a quest byte (+0x7A, +0x78, +0x79) with all seven bits set (bit counter from 8 to 0xF / 0xF to 0x16) -> the completion path (flags +0x75 / +0x78 set to 0x80 for the whole party) | quest bytes and +0x6D varied | harness |
+| AREAB3 `f61f` | item 0xE8 held, then the key `2`, then Y (sets +0x70 bits 0x60 and teleports) | item given / not, key scripts over 0-3, Y, N | harness |
+| SORPIGAL `f5e1` | no member has gems (+0x31 / +0x32 zero) | gems cleared | harness |
+| AREAD1 `f5a1` | the member at DS:0x3BD6 has an empty pack (+0x46..+0x4B) | packs emptied | harness |
+| AREAE1 `f7a3` | member 1's +0x71 & 0x7F == 0x7F, +0x6E bit 7, a stat below 43 (+3 to it) | bytes set | harness |
+| AREAD2 `f60a` | a cursed item (item record byte 15 = 0xFF, `getinfo` DS:0x3CEA) in any slot +0x40..+0x4B is cleared | cursed ids (11 of them) placed | harness |
+| AREAE3 `f56f`, AREAB4 `f6a3`, RWL1 `f4ed`, CAVE7 `f4dd`, AREAB2 `f4e0`, AREAD4 `f698` | a typed word compared with a word stored in the overlay | **wrong path only**: made-up letters + Enter; a run that reaches a match address (`forbid`) is never kept; the match path is described from the code and **not run** | wrong path harness; right path code |
+| CAVE7 `f6f4` | two letters typed at other squares (stored at DS:0xCBC2 / 0xCBC3) compared with stored ones | wrong letters only, as above | wrong path harness; right path code |
+| CAVE8 `f4e3` | a nine-digit combination (typed into DS:0xCB19..0xCB21) compared digit by digit with a stored one (DS:0xCB10..) | made-up digits; the mismatch path `f531` and the all-entered path `f50e` recorded; **even one matching digit** (`f527`) is a forbidden address, so the vectors say nothing about the stored digits | wrong path harness; right path code |
+
+The DEMON gate stays outside (section 5.1): never typed, never recorded.
+
+### 15.2 Harness: `rtgate` (units_gates.py)
+
+- Entry `draw` 0xF45 with `enter` (the square's loader, the dispatcher, the handler, the game's text and pictures through set 6), ending at the main
+  loop's key wait 0x4CD9, the next `draw` or the ageing hang (TERMS_V6). Key scripts per gate walk the handler's prompts (Y / N, digits, letters, Enter, Esc).
+- Goals: the instructions pass 5's exploration never executed (`pass5_unreached`: the same exploration, seed and run count, on a separate emulator), less
+  the forbidden match paths. A run is kept when it reaches a goal not reached before (typed-word gates: three wrong-path runs each).
+- **Checkpoints** (new): at every key `mygetch` hands over, the SHA-1 of the four planes and of the run's state footprint (every DS byte of the vector,
+  init and written, without the file layer) at that moment (`cp`).
+- **Retail bytes out of the vector** (new): init bytes that equal the user's files (MM.EXE data and code, the overlay's data and bss, the screen's
+  MAZEDATA record) are dropped and listed as address runs (`ri`) with the SHA-1 of their values (`rih`); the replay refills them from the user's
+  files and checks the hash. So no stored word, table or text of the game is in a committed vector.
+- Correction to the letter-run synthesis of `record` (units_battle.py): it rewrote any run of three bytes that read as letters (bit 7 ignored) in the
+  init set; in AREAD2 and BLACKRN that hit the dispatcher's cell table (e.g. 0xEA 0xCC 0xC8) and moved the gated square out of the table. `record`
+  now leaves a unit's `nosyn` addresses (here the dispatcher's count, cell, mask and handler tables) alone. Earlier units are unchanged (no `nosyn`).
+
+Replay (`__tests__/rtgate.test.ts`, shared `__tests__/rt-replay.ts`): `x86.ts` + the EGA model + `rtStubs` set 6 (the engine's own stub set),
+strict DS reads / writes / write set, registers, stop, call log, ports, `int`s, plane and back-buffer hashes, the file layer's hash, the refilled
+retail bytes' hash and every checkpoint. A test watches the forbidden match addresses in every typed-word / combination run (none reached).
+Null controls: the key script shifted by one key; the retail bytes taken from another screen's overlay and record; the poll counts shifted (the
+RNG reseed at each key, 13.4) — each must fail.
+
+### 15.3 Door traps outside the chest (`mm1-rules-world`, harness `rttrap`)
+
+Census (code): no overlay calls the trap code; outside the chest the only trap is the **door trap**. A failed `unlock` (pick lock, U, 0x4A6C,
+failure at 0x4B7A) or a failed `bash` (B, 0x4BE4, failure at 0x4C9E) goes to 0x4CA7: DS:0x3C79 (trap level) = `getod(0x31)`, DS:0x3BD6 = the
+first party member, then `trap` 0x3749 -> 0x3A86: the trap effect 0x3D65, `clrtext4`, `chkall`, `resgrph`.
+
+The trap effect 0x3D65 (code; harnessed whole here and as `trapfx` / `chesttrap` in 5.3 / 6.1). Corrections and additions to 5.3:
+
+- Type t = `random(11)` (1..11) picks the t-th message (strings separated by 0xFF).
+- Base b = 4 << (L - 1) for trap level L >= 2 (4 for L <= 1); one `random(b)` is drawn and dropped, then damage d = `random(b) + b` (8-bit).
+- Per-type tables: the character offset of the resistance byte `DS:0x1ACE[t-1]` (0 = none) and the condition `DS:0x1AD9 / 0x1AE4 / 0x1AEF[t-1]` for
+  L in 2-5 / 6-9 / 10+ (L < 2: no condition).
+- Party resistance: for t >= 7 the index `DS:0x1AFA[t-5]`, for t < 7 index 0 when the condition is 0x10 and 1 when it is 0x20 (else none); the party
+  effect byte DS:0x3C95 + index, when non-zero, halves d for everyone on `random(100) <` it and marks all as saved.
+- Each member in party order (0x3EA0): **the member at DS:0x3BD6 takes d, every other member d / 2**; the member's resistance byte, when non-zero,
+  halves again on `random(100) <` it (saved); then a luck save: one `random(s)` dropped and `random(s) < luck + level` (s = +0x22 + +0x24 + 20, 8-bit
+  with carry) halves again (saved).
+- Condition bit 7 already set -> HP = 0; bit 6 -> condition 0xC0, HP = 0; HP borrow -> condition |= 0x40, HP = 0.
+- A member not saved, with HP left, gets the type's condition when `random(s) >= luck + level`; a condition >= 0x40 also sets HP to 0; the condition is
+  OR-ed in unless bit 7 is set.
+- Then `bx = 8` into the delay helper 0x3FEA (`machdelay`). The effect plays no sound (correction to 14.2: the sound-5 calls at 0x3A2D / 0x3B3A are the
+  chest's payout).
+
+Harness: entry the main loop's key wait 0x4CD9 with B or U (+ a member digit) facing a door (page-0 wall bits under the facing mask, the page-1 lock
+bit, `getod(0x1E + kind)` = 1), trap level `getod(0x31)`, lock / might thresholds `getod(0x30)` / `getod(0x2D)`, the members' might, thievery +0x6C,
+luck, level, condition, HP and the party resistances varied; DEMON excluded. Kept runs reach instructions of the trap code not reached before.
+43 runs (3,200 tries) reach 477 of the 480 instruction starts of `unlock` / `bash`, `trap`'s tail and the trap effect; 40 committed (11 spring a trap,
+from both B and U; the others are opened, refused or failed doors without a trap). `rtgate`: 74 runs reach every goal of the 24 recorded gates except
+CAVE8's (all of them behind a matching digit); 38 committed, chosen as a cover under a size budget (764 of 793 goal instructions). Null controls for
+both: keys shifted, another screen's files, every refilled byte flipped, poll counts shifted (rtgate).
+
+### 15.4 Engine
+
+The replay runs the engine's own stub set (`rtStubs` set 6), so a gated handler or a door trap played in the remake does what the vectors do; no
+difference was found. Notes: `LEAVES` names 0x835F `pall`, which is not an instruction start (`pall` is 0x833F): the leaf never fires and `pall` runs from
+the image; kept, every vector was recorded the same way. The overlays' own `mykbhit` callers (AREAC2 `f744`, BLACKRS `f958`, ENF2 `f68a`, QVL1
+`f6da`, none among the 29) keep the `kbk` policy (hyp: in the game a peeked key stays for the next `wait_`).

@@ -198,6 +198,15 @@ Pass 6 moved what the engine still did in its own code to the image:
   (`remake/speaker.ts`) on `ShellAudio.stream` in both presentations. The waits on the flag are frames ('sound', 'soundwait'); the victory tune plays during
   the pause (correction to 13.6). Timer state saved (`Mm1State.snd`); older saves' runs keep the sound leaves.
 
+## Pass 7: gated handler code and door traps (done, 2026-12-05; game-rules 15)
+
+- The 29 handlers pass 5 left with unreached code: gates listed (game-rules 15.1), opened by synthetic states and steered RNG states, and recorded
+  whole from the image as the engine runs them (`rtgate`, stub set 6, video, a checkpoint per key wait, retail bytes refilled from the user's files).
+  Typed words and CAVE8's combination: wrong path only.
+- Door traps (the only traps outside the chest): bash / pick lock failing into `trap` 0x3749 and the trap effect 0x3D65, harness `rttrap`.
+- Engine: no difference from the vectors (the replay is the engine's stub set); no engine or save change. `__tests__/rt-replay.ts` is the shared
+  set-6 replay (rtexplore, rtgate, rttrap).
+
 ## Round 8 (next)
 
 1. Shared helpers (study 4.3) with the MM2 work.
@@ -238,7 +247,7 @@ are not shown: MM.EXE has no spell-name table (data-structure "Spells"), the cas
 
 ## Open items (`docs/mm1/TODO.md`)
 
-`mm1-remake-sound-edges`, `mm1-rules-world`, `mm1-live-capture`, `mm1-remaster-mm2-art`, `mm1-remaster-polish`. Closed in round 7: `mm1-remake-sound`. Closed in pass 6: `mm1-remake-image-explore`, `mm1-remake-name`, `mm1-remake-slide-hold` (hyp, bounded), `mm1-wait-reseed`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,
+`mm1-remake-sound-edges`, `mm1-vector-word-byte`, `mm1-live-capture`, `mm1-remaster-mm2-art`, `mm1-remaster-polish`. Closed in pass 7: `mm1-ovr-code`, `mm1-rules-world`. Closed in round 7: `mm1-remake-sound`. Closed in pass 6: `mm1-remake-image-explore`, `mm1-remake-name`, `mm1-remake-slide-hold` (hyp, bounded), `mm1-wait-reseed`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,
 `mm1-start-nontown`. Closed in round 4: `mm1-remake-battle-screen`,
 `mm1-remake-rtview`, `mm1-loop-display-scratch`. Closed in round 3:
 `mm1-runtime-puts`, `mm1-remake-view`, `mm1-remake-explore-keys`, `mm1-remake-create`. Closed in round 2: `mm1-x86-runtime`, `mm1-remake-events`,
