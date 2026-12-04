@@ -45,3 +45,6 @@ for spec in svcinn:600:40 svctrain:3000:150 svctemple:3000:200 svcguild:3000:150
   $PY rules9.py $unit generated/$unit.json --n ${n:-2000}
   $PY rules9.py subset generated/$unit.json vectors/$unit.json.gz --n $sub $flags
 done
+# pass 9 (the play screen as the game draws it: frame, status line, party lines, right panel, message line; graphics calls recorded as a cell picture): rules10.py
+$PY rules10.py uiscreen generated/uiscreen.json --n 2000
+$PY rules10.py subset generated/uiscreen.json vectors/uiscreen.json.gz --n 120 --synthetic
