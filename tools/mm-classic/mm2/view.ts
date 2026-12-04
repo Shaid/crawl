@@ -1,0 +1,72 @@
+/**
+ * MM2 original mode in the shell: the surface the entry's `viewFactory` returns (see `presenter.ts` for what is drawn and from which files). The walker's `MM2View`
+ * draws the 3D view on an offscreen canvas; its view window is copied into the frame's interior; the text screen is painted over it.
+ */
+import type { Mm2State, Mm2View } from '../../mm2/remake/engine';
+import { Mm2Engine } from '../../mm2/remake/engine';
+import { composeAnmFrame } from '../../mm2/anm';
+import { paletteWordsToRGB } from '../../mm2/image32';
+import { blitIndexed, W, H } from './painter';
+import { Mm2Presenter, loadAssets, fetchRetail, animFrame, VIEW, type FetchData } from './presenter';
+import type { MmAction } from '../model';
+import type { ViewContext, ViewSurface } from '../../remake/registry';
+import { createWalkerSurface } from '../../remake/walker-surface';
+import { loadMM2View } from '../../walker/games-mm';
+
+
+/** the shell surface: the original-mode screen on the shell's 320 x 200 canvas */
+export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchData = fetchRetail): Promise<ViewSurface> {
+  const assets = await loadAssets(fetchData);
+  const pres = new Mm2Presenter(assets);
+  const doc = ctx.canvas.ownerDocument;
+  const mk = () => { const c = doc.createElement('canvas'); c.width = W; c.height = H; return c; };
+  const viewCanvas = mk(), textCanvas = mk(), picCanvas = mk();
+  const poseOf = (v: Mm2View) => ({ level: v.pose.screen, x: v.pose.x, y: v.pose.y, facing: (v.pose.facing & 3) as 0 | 1 | 2 | 3 });
+  const st0 = ctx.state() as Mm2State;
+  const walker = await createWalkerSurface({ ...ctx, canvas: viewCanvas }, poseOf(Mm2Engine.view(st0)), { poseOf, load: (level, pose) => loadMM2View(ctx.assetBase, level, pose) });
+  const g = ctx.canvas.getContext('2d')!;
+  ctx.canvas.width = W; if (ctx.canvas.height < H) ctx.canvas.height = H;
+  const tg = textCanvas.getContext('2d')!, pg = picCanvas.getContext('2d')!;
+  let t = 0;
+  const send = (a: MmAction | null) => {
+    if (!a) return false;
+    const st = ctx.state() as Mm2State;
+    const cmd = pres.apply(st, a.id);
+    if (cmd) ctx.command(cmd);
+    if (a.id.startsWith('todo.')) ctx.setStatus(`${a.label}: the remake does not run this command yet`);
+    return true;
+  };
+  return {
+    render(view, frame) {
+      const st = ctx.state() as Mm2State;
+      t += frame.dtMs;
+      if (pres.update(st)) tg.putImageData(new ImageData(pres.text, W, H), 0, 0);
+      g.fillStyle = '#000'; g.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      const pic = pres.picture(st);
+      if (pic === 'view') { walker.render(view, frame); g.drawImage(viewCanvas, VIEW.srcX, VIEW.srcY, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h); }
+      else if (pic !== 'none') {
+        const a = pres.anm(pic.picture);
+        if (a) {
+          const f = animFrame(a, t);
+          const img = composeAnmFrame(a, f, a.image.frames[0].width, a.image.frames[0].height);
+          const buf = new Uint8ClampedArray(W * H * 4);
+          // hyp placement: centred in the view window (mm-ui-layout-capture)
+          blitIndexed(buf, img, paletteWordsToRGB(a.image.paletteWords), VIEW.x + ((VIEW.w - img.width) >> 1), VIEW.y + ((VIEW.h - img.height) >> 1), { x0: VIEW.x, y0: VIEW.y, x1: VIEW.x + VIEW.w - 1, y1: VIEW.y + VIEW.h - 1 });
+          pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0);
+        }
+      }
+      g.drawImage(textCanvas, 0, 0);
+    },
+    key(e) {
+      if (e.type !== 'down' || e.ctrl || e.meta || e.alt) return false;
+      const a = pres.keyAction(ctx.state() as Mm2State, e.code);
+      if (!a) return false;
+      if (!e.repeat || a.id.startsWith('move.') || a.id.startsWith('turn.')) send(a);
+      return true;
+    },
+    pointer(e) { if (e.type === 'down' && e.button === 'left') send(pres.clickAction(ctx.state() as Mm2State, e.x, e.y)); },
+    pick(x, y) { return pres.pick(x, y); },
+    dispose() { walker.dispose(); },
+  };
+}
+

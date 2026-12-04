@@ -1,0 +1,84 @@
+/**
+ * The original-mode screen around the harness-verified explore screen: the user's font, the painter's cell geometry, the per-mode overlays (code-read encounter
+ * list, provisional popups), the hotspots, and a click resolving to the same action and command as the key. Retail-gated; no retail text is asserted.
+ */
+import { describe, it, expect } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { Mm2Engine, type Mm2World, type Mm2State } from '../../mm2/remake/engine';
+import { retailFiles, haveRetail, RETAIL_DIR } from '../../mm2/remake/node-files';
+import { parseAmigaFont } from './font';
+import { loadAssets, Mm2Presenter, animFrame, type FetchData } from './presenter';
+import { mainScreen } from './screen';
+import { composeScreen } from './screens';
+import { paintText, W } from './painter';
+import { rowsOf } from './grid-hash';
+import { parseAnm } from '../../mm2/anm';
+
+const have = haveRetail() && existsSync(resolve(RETAIL_DIR, 'fonts/mm2/8'));
+const fetchDisk: FetchData = async n => { const p = resolve(RETAIL_DIR, n); return existsSync(p) ? new Uint8Array(readFileSync(p)) : null; };
+let Wd: Mm2World | null = null;
+const world = (): Mm2World => (Wd ??= Mm2Engine.load(retailFiles(), 'amiga') as Mm2World);
+
+describe.skipIf(!have)('MM2 original mode: font, painter, overlays, hotspots (retail files)', () => {
+  it('the user\'s fonts/mm2/8 parses as the game uses it: 8 x 8, baseline 6, codes 0-127, frame glyphs drawn', () => {
+    const f = parseAmigaFont(new Uint8Array(readFileSync(resolve(RETAIL_DIR, 'fonts/mm2/8'))));
+    expect([f.ySize, f.xSize, f.baseline, f.loChar, f.hiChar]).toEqual([8, 8, 6, 0, 127]);
+    for (const c of [0x01, 0x05, 0x0b, 0x10, 0x41]) expect(f.glyph(c)!.some(b => b !== 0)).toBe(true);
+    expect(f.glyph(0x20)!.every(b => b === 0)).toBe(true);
+  });
+
+  it('explore: the composed screen is the harnessed main screen; the painter puts cell (0, 0) at pixel (0, 8) and leaves the view window transparent', async () => {
+    const a = await loadAssets(fetchDisk);
+    const st = Mm2Engine.newGame(world(), 1, {}) as Mm2State, p = new Mm2Presenter(a);
+    p.update(st);
+    const ui = p.adapter.ui;
+    const s = composeScreen({ m: st.mem, exe: a.exe, v: Mm2Engine.view(st), ui, monsterName: () => '' });
+    expect(rowsOf(s)).toEqual(rowsOf(mainScreen(st.mem, a.exe, { mode: 0 }).scr));
+    const alpha = (x: number, y: number) => p.text[(y * W + x) * 4 + 3];
+    expect(alpha(0, 7)).toBe(0); expect(alpha(3, 8)).toBe(255);      // above the 192-row window: nothing; the frame's first cell: drawn
+    expect(alpha(100, 60)).toBe(0);                                  // inside the view window
+    const t2 = new Uint8ClampedArray(W * 200 * 4); paintText(t2, s, a.font, a.pal);
+    expect(Buffer.from(t2).equals(Buffer.from(p.text))).toBe(true);
+  });
+
+  it('encounter: the code-read monster list window at (22, 1) with the popup glyphs, one row per group; the options row on the status line', async () => {
+    const a = await loadAssets(fetchDisk);
+    const st = Mm2Engine.newGame(world(), 5, {}) as Mm2State, p = new Mm2Presenter(a);
+    Mm2Engine.step(st, [{ kind: 'encounter' }]);
+    const v = Mm2Engine.view(st);
+    if (v.mode !== 'prompt') return;   // surprised: straight into battle
+    p.update(st);
+    const s = composeScreen({ m: st.mem, exe: a.exe, v, ui: p.adapter.ui, monsterName: () => '' });
+    expect(s.cells[1][22]!.ch).toBe(0x10); expect(s.cells[1][38]!.ch).toBe(0x11);
+    const n = Math.min(v.prompt!.monsters.length, 10), more = v.prompt!.count > 10 ? 3 : 0;
+    expect(s.cells[n + 2 + more][22]!.ch).toBe(0x12);
+    expect(s.cells[17].filter(c => c && c.ch !== 0x20).length).toBeGreaterThan(10);
+    expect(p.picture(st)).toEqual({ picture: world().monstersRaw[v.prompt!.monsters[0].id * 26 + 0x15] & 0x7f });
+  });
+
+  it('a click on an options label sends what its key sends (B: bash), the party line selects the member, the status key toggles the panel', async () => {
+    const a = await loadAssets(fetchDisk);
+    const st = Mm2Engine.newGame(world(), 1, {}) as Mm2State, p = new Mm2Presenter(a);
+    p.update(st);
+    const ids = p.hotspots.map(h => h.id);
+    for (const id of ['action:bash', 'action:rest', 'action:unlock', 'action:move.forward', 'action:turn.right', 'action:panel.protect', 'action:view.1', 'action:view.6']) expect(ids).toContain(id);
+    const h = p.hotspots.find(x => x.id === 'action:bash')!;
+    const byClick = p.clickAction(st, h.c0 * 8 + 4, h.r0 * 8 + 12)!;
+    expect(byClick.id).toBe('bash');
+    expect(byClick.cmd).toEqual(p.keyAction(st, 'KeyB')!.cmd);
+    const party = p.hotspots.find(x => x.id === 'action:view.4')!;
+    p.apply(st, p.clickAction(st, party.c0 * 8, party.r0 * 8 + 8)!.id);
+    expect(p.adapter.ui.sheet).toBe(3);
+    p.apply(st, 'sheet.close'); p.update(st);
+    const key = p.hotspots.find(x => x.id === 'action:panel.protect')!;
+    p.apply(st, p.clickAction(st, key.c0 * 8, key.r0 * 8 + 8)!.id);
+    expect(p.adapter.ui.panel).toBe('protect');
+  });
+
+  it('a monster picture animates through its first sequence block', () => {
+    const anm = parseAnm(new Uint8Array(readFileSync(resolve(RETAIL_DIR, '01.anm'))));
+    const frames = new Set(Array.from({ length: 200 }, (_, i) => animFrame(anm, i * 50)));
+    expect(frames.size).toBeGreaterThan(1);
+  });
+});

@@ -23,6 +23,9 @@ export const MM2_KEYMAP: Record<string, { cmd: Mm2Cmd; repeat: boolean }> = {
   ...Object.fromEntries(VISIT_KEYS.map((s, i) => [`F${i + 1}`, k({ kind: 'visit', service: s })])),
 };
 
+/** the debug text HUD (`?hud=1`) and the old walker-only picture (`?mm2view=walker`) stay behind page flags; the default picture is the original-mode screen */
+const flag = (name: string, value?: string) => typeof location !== 'undefined' && (value === undefined ? new URLSearchParams(location.search).has(name) : new URLSearchParams(location.search).get(name) === value);
+
 export const mm2Entry: EngineEntry = {
   id: 'mm2',
   title: 'Might and Magic II (Amiga)',
@@ -31,11 +34,11 @@ export const mm2Entry: EngineEntry = {
   engine: Mm2Engine,
   hints: {
     keymap: MM2_KEYMAP,
-    help: 'W/S move, Q/E turn, R rest, U unlock, B bash, M meet monsters (debug); at an encounter A attack / H hide / F run; in battle Space plays a round (everyone attacks); when an event waits: Space, Y / N, 1-8, Esc; in a town service its own letters, digits, Esc (the HUD lists them); F1-F5 open the inn, training, temple, guild, shop (debug).',
+    help: 'The game\'s keys: cursor keys / keypad 8 2 4 6 move and turn, B bash, R rest, U unlock, P / O protection / options panel, 1-8 view a member; at an encounter A attack, B bribe (1-3, amount, Enter), H hide, R run; in battle one key per member: A attack, F fight, S shoot, B block, R run, C cast (Space fights the round now); events and services take their own keys. W/S/Q/E also move; M meets monsters, F1-F5 open the inn, training, temple, guild, shop (debug). ?hud=1 shows the debug HUD, ?mm2view=walker the old view.',
     describeEvent: (e: Mm2Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
-    hud: (v: Mm2View) => hudLines(v, new Mm2Keys(), []).filter(l => !l.startsWith('W/S move')).slice(0, 18),
+    hud: (v: Mm2View) => (flag('hud') || flag('mm2view', 'walker') ? hudLines(v, new Mm2Keys(), []).filter(l => !l.startsWith('W/S move')).slice(0, 18) : []),
     newGameOptions: { wanderPct: 5 },
     viewUrl: '/tools/walker/index.html?game=mm2&play=1',
-    viewFactory: async ctx => (await import('./view-factory')).createMm2View(ctx),
+    viewFactory: async ctx => (flag('mm2view', 'walker') ? (await import('./view-factory')).createMm2View(ctx) : (await import('../../mm-classic/mm2/view')).createMm2ClassicView(ctx)),
   },
 };
