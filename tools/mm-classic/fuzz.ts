@@ -1,17 +1,19 @@
 /**
  * Stuck-state fuzz audit of the MM1 and MM2 remakes (docs/mm2/remake-audit-2026-12.md and docs/mm1/remake-audit-2026-12.md, "Fuzz audit"): each engine is driven
  * through its classic adapter's listed actions at random (seeded, deterministic), weighted towards explore moves, with the shell's debug openings (MM2: F6 an
- * encounter, F1-F5 a town service, service 126, a warp; MM1: F1 an encounter, F2 the inn, the starts of `newGame`). At every wait it looks for
+ * encounter, F1-F5 a town service, service 126, a warp, the control room; MM1: F1 an encounter, F2 the inn, the starts of `newGame`). At every wait it looks for
  *   (a) stuck: the last moves changed nothing, and then no listed action changes the engine's state or the wait (a one-step probe of every action on a copy);
  *   (b) exceptions out of an action or a step;
  *   (c) save / load: `restore(save(s))` saves the same bytes, shows the same view and plays the next action to the same bytes;
- *   (d) the remaster's regions: every clickable region is an action listed now (the region contract of the remaster tests).
+ *   (d) the remaster's regions: every clickable region is an action listed now (the region contract of the remaster tests);
+ *   (e) with `mouseEvery` (CLI `--mouse`): mouse-only reachability: at the wait, at least one clickable region of the remaster screen leads out (its actions,
+ *       played on a copy, change the engine's state or picture; presentation-only regions do not count).
  * A finding carries a repro: the seed, the start and the action ids from the start (shrunk when `minimize` is set).
  *
  * Never types words: the fuzzer sends no letters at MM2's control room or an event's typed line (Enter alone answers it) and no letters on MM1's DEMON screen (its
  * gate is left with Esc / Enter / movement); MM2's copy protection is not run by the engine.
  *
- * Run by hand (one process; data/ needed):  npx tsx tools/mm-classic/fuzz.ts [mm1|mm2|both] [--seed N] [--steps N] [--episode N] [--minimize]
+ * Run by hand (one process; data/ needed):  npx tsx tools/mm-classic/fuzz.ts [mm1|mm2|both] [--seed N] [--steps N] [--episode N] [--minimize] [--mouse [--mouse-every N]]
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -27,13 +29,16 @@ import type { MmAction } from './model';
 import { loadAssets, Mm2Presenter, type FetchData } from './mm2/presenter';
 import { Mm2Remaster } from './mm2/remaster';
 import { Mm2Exe } from './mm2/exe';
-import { frontScreen } from './mm2/front-screen';
+import { frontScreen, exeText } from './mm2/front-screen';
+import { TextScreen } from './mm2/textscreen';
+import { controlPicture } from '../mm2/remake/engine';
+import type { BcTty } from '../mm2/rules11';
 import { parsePlan } from './mm2/remaster-sheet';
 import { sheetSite } from './mm2/sheet-wait';
 import { Mm1Presenter } from './mm1/presenter';
 import { Mm1Remaster } from './mm1/remaster';
 
-export type FindingKind = 'stuck' | 'exception' | 'saveload' | 'region';
+export type FindingKind = 'stuck' | 'exception' | 'saveload' | 'region' | 'mouse';
 export interface Finding { title: 'mm1' | 'mm2'; kind: FindingKind; seed: number; start: string; actions: string[]; mode: string; detail: string }
 export interface FuzzOpts {
   seed: number;
@@ -54,8 +59,12 @@ export interface FuzzOpts {
   trace?: (seed: number, start: string, trail: string[]) => void;
   /** an action slower than this (ms) is logged with its repro */
   slowMs?: number;
+  /** a mouse-only reachability check every N actions (0 = never; needs the remaster) */
+  mouseEvery?: number;
 }
-export interface FuzzResult { steps: number; episodes: number; findings: Finding[]; modes: Record<string, number> }
+/** the mouse-only check's tally: waits checked, and per mode the waits checked / the waits with no region leading out */
+export interface MouseTally { checked: number; dead: number; byMode: Record<string, [number, number]> }
+export interface FuzzResult { steps: number; episodes: number; findings: Finding[]; modes: Record<string, number>; mouse?: MouseTally }
 
 // ---- seeded RNG (mulberry32) ----------------------------------------------------------------------------------------------------------------------------------
 export function rng(seed: number) {
@@ -87,6 +96,10 @@ export interface Driver<S> {
   weight(c: Ctx<S>, a: MmAction): number;
   /** region-contract violations of the remaster's screen now ([] when no remaster) */
   regions?(c: Ctx<S>): string[];
+  /** the action-id sequences the remaster screen's clickable regions send now (null when no remaster drives this context) */
+  clicks?(c: Ctx<S>): string[][] | null;
+  /** the engine's part of `sig` (state and picture, without the adapter's UI state); default `sig` */
+  engineSig?(c: Ctx<S>): string;
 }
 export interface Ctx<S> { st: S; ui: unknown; seed: number; label: string }
 
@@ -97,6 +110,7 @@ const DBG2: Record<string, Mm2Cmd> = {
   'dbg.visit.tele': { kind: 'visit', service: 'tele' },
   'dbg.warp.17': { kind: 'warp', screen: 17 },
   'dbg.warp.1': { kind: 'warp', screen: 1 },
+  'dbg.control': { kind: 'controlRoom' },
 };
 /** letters typed at these waits would be words: never sent */
 function mm2Forbidden(v: Mm2View, a: MmAction): boolean {
@@ -142,6 +156,28 @@ export class Mm2Driver implements Driver<Mm2State> {
     const fe = c.st.mode === 'front' ? fnv(JSON.stringify(frontScreen(c.st, this.exe).scr.cells.map(r => r.map(q => (q ? q.ch : 0))))) : '';
     return fnv(JSON.stringify(o)) + fnv(JSON.stringify(c.ui)) + fe;
   }
+  engineSig(c: Ctx<Mm2State>): string {
+    const v = Mm2Engine.view(c.st) as unknown as Record<string, unknown>;
+    const o: Record<string, unknown> = { ...v, tick: 0, messages: null };
+    const strip = (k: string, f: string[]) => { if (o[k]) { const x = { ...(o[k] as Record<string, unknown>) }; for (const q of f) delete x[q]; o[k] = x; } };
+    strip('battle', ['keys', 'keyLog']); strip('command', ['keys']); strip('front', ['keys']); strip('control', ['keys', 'time']);
+    const fe = c.st.mode === 'front' ? fnv(JSON.stringify(frontScreen(c.st, this.exe).scr.cells.map(r => r.map(q => (q ? q.ch : 0))))) : '';
+    // the control room's picture (its routine replayed: a typed character shows on its line)
+    let cr = '';
+    if (c.st.mode === 'control') { const scr = new TextScreen(); controlPicture(c.st, scr as unknown as BcTty, exeText(this.exe)); cr = fnv(JSON.stringify(scr.cells.map(r => r.map(q => (q ? q.ch : 0))))); }
+    return fnv(JSON.stringify(o)) + fe + cr;
+  }
+  clicks(c: Ctx<Mm2State>): string[][] | null {
+    const rem = this.rem;
+    if (!rem || c.ui !== rem.pres.adapter.ui) return null;
+    const out: string[][] = [];
+    for (const r of rem.compose(c.st).regions) {
+      if (r.id.startsWith('action:')) out.push([r.id.slice(7)]);
+      else if (r.id.startsWith('seq:')) out.push(r.id.slice(4).split('|'));
+      else if (r.id.startsWith('plan:')) { const p = parsePlan(r.id); if (p?.length) out.push([p[0].id]); }
+    }
+    return out;
+  }
   copy(c: Ctx<Mm2State>): Ctx<Mm2State> { return { st: Mm2Engine.restore(this.world, Mm2Engine.save(c.st)), ui: structuredClone(c.ui), seed: c.seed, label: c.label }; }
   save(c: Ctx<Mm2State>) { return Mm2Engine.save(c.st); }
   restore(c: Ctx<Mm2State>, b: Uint8Array): Ctx<Mm2State> { return { st: Mm2Engine.restore(this.world, b), ui: structuredClone(c.ui), seed: c.seed, label: c.label }; }
@@ -149,12 +185,14 @@ export class Mm2Driver implements Driver<Mm2State> {
     const v = Mm2Engine.view(c.st);
     return v.gameOver ? 'over' : v.mode === 'service' ? `service:${v.service?.name}:${v.service?.need ?? ''}` : v.mode === 'event' ? `event:${v.event?.need ?? ''}` : v.mode === 'command' ? `command:${v.command?.name}` : v.mode;
   }
-  terminal() { return false; }
+  /** the control room's typed word (game-rules 22.1): only letters lead on, which the fuzzer never types: the episode ends there (after its mouse check) */
+  terminal(c: Ctx<Mm2State>) { return c.st.mode === 'control' && c.st.ctl?.phase === 'word'; }
   weight(c: Ctx<Mm2State>, a: MmAction): number {
     if (/^(move|turn)\./.test(a.id)) return 6;
     if (a.id === 'dbg.encounter') return 0.7;
     if (a.id.startsWith('dbg.visit.')) return 0.25;
     if (a.id.startsWith('dbg.warp.')) return 0.1;
+    if (a.id === 'dbg.control') return 0.05;
     if (a.id === 'dbg.ctlwait') return 3;
     if (/Escape$|\.esc$|back$/.test(a.id)) return c.st.mode === 'command' ? 10 : 2;
     if (c.st.mode === 'explore' && a.id.startsWith('cmd.')) return 0.5;
@@ -219,9 +257,22 @@ export class Mm1Driver implements Driver<Mm1State> {
   apply(c: Ctx<Mm1State>, id: string) { return this.adapter(c).apply(Mm1Engine.view(c.st), id); }
   step(c: Ctx<Mm1State>, cmd: unknown) { Mm1Engine.step(c.st, [cmd as Mm1Cmd]); if (this.rem) this.rem.pres.skip(); }
   sig(c: Ctx<Mm1State>): string {
+    return this.engineSig(c) + fnv(JSON.stringify((c.ui as Mm1Ui).ui));
+  }
+  engineSig(c: Ctx<Mm1State>): string {
     const v = Mm1Engine.view(c.st);
     const p = c.st.video.planes;
-    return fnv(JSON.stringify({ ...v, lines: null, waitAt: c.st.event?.waitAt ?? null, paused: c.st.event?.paused ?? null })) + fnv(p[0]) + fnv(p[1]) + fnv(p[2]) + fnv(p[3]) + fnv(JSON.stringify((c.ui as Mm1Ui).ui));
+    return fnv(JSON.stringify({ ...v, lines: null, waitAt: c.st.event?.waitAt ?? null, paused: c.st.event?.paused ?? null })) + fnv(p[0]) + fnv(p[1]) + fnv(p[2]) + fnv(p[3]);
+  }
+  clicks(c: Ctx<Mm1State>): string[][] | null {
+    const rem = this.rem;
+    if (!rem || (c.ui as Mm1Ui).ui !== rem.pres.adapter.ui) return null;
+    const out: string[][] = [];
+    for (const r of rem.compose(c.st).regions) {
+      if (r.id.startsWith('action:')) out.push([r.id.slice(7)]);
+      else if (r.id.startsWith('seq:')) out.push(r.id.slice(4).split('|'));
+    }
+    return out;
   }
   copy(c: Ctx<Mm1State>): Ctx<Mm1State> { const u = c.ui as Mm1Ui; return { st: Mm1Engine.restore(this.world, Mm1Engine.save(c.st)), ui: { ui: { ...u.ui }, commands: u.commands }, seed: c.seed, label: c.label }; }
   save(c: Ctx<Mm1State>) { return Mm1Engine.save(c.st); }
@@ -282,6 +333,25 @@ export function stuckProbe<S>(d: Driver<S>, c: Ctx<S>, cap = 90): { stuck: boole
   }
   return { stuck: true, tried: acts.length };
 }
+/** mouse-only reachability: does a clickable region of the remaster screen lead out of the wait (its actions on a copy change the engine's state or picture)?
+ * null = no remaster drives this context. `regions` = the clickable regions with actions; `out` = the first one that leads out */
+export function mouseCheck<S>(d: Driver<S>, c: Ctx<S>): { regions: number; out: string | null } | null {
+  const list = d.clicks?.(c);
+  if (!list) return null;
+  const es = (x: Ctx<S>) => (d.engineSig ? d.engineSig(x) : d.sig(x));
+  const s0 = es(c), tried = new Set<string>();
+  for (const ids of list) {
+    const key = ids.join('|');
+    if (tried.has(key)) continue;
+    tried.add(key);
+    const k = d.copy(c);
+    // straight through the adapter (a region is a listed action; the fuzzer's own no-letters rule is for its random walk: one key on a copy types no word)
+    try { for (const id of ids) { const cmd = d.apply(k, id); if (cmd) d.step(k, cmd); } } catch { return { regions: list.length, out: key }; }   // an exception is a way out too (reported by the main loop)
+    if (es(k) !== s0) return { regions: list.length, out: key };
+  }
+  return { regions: list.length, out: null };
+}
+
 /** save / load: the same bytes, the same view, the same bytes after the next action */
 export function saveLoadCheck<S>(d: Driver<S>, c: Ctx<S>, next: string | null): string | null {
   const b1 = d.save(c), k = d.restore(c, b1), b2 = d.save(k);
@@ -308,6 +378,7 @@ function holds<S>(d: Driver<S>, f: Finding, ids: string[]): boolean {
   if (!r.c) return false;
   if (f.kind === 'stuck') return d.mode(r.c) === f.mode && stuckProbe(d, r.c).stuck;
   if (f.kind === 'saveload') return saveLoadCheck(d, r.c, null) !== null;
+  if (f.kind === 'mouse') return false;   // needs the remaster's shared context: not shrunk
   return (d.regions?.(r.c) ?? []).join(';') === f.detail;
 }
 /** delta-debugging over the action list, bounded */
@@ -327,7 +398,8 @@ export function minimize<S>(d: Driver<S>, f: Finding, budget = 40): string[] {
 }
 
 export function fuzz<S>(d: Driver<S>, o: FuzzOpts): FuzzResult {
-  const r = rng(o.seed), episode = o.episode ?? 300, saveEvery = o.saveEvery ?? 23, regionEvery = o.regionEvery ?? 17, idle = o.idle ?? 10;
+  const r = rng(o.seed), episode = o.episode ?? 300, saveEvery = o.saveEvery ?? 23, regionEvery = o.regionEvery ?? 17, idle = o.idle ?? 10, mouseEvery = o.mouseEvery ?? 0;
+  const mouse: MouseTally = { checked: 0, dead: 0, byMode: {} };
   const findings: Finding[] = [], keys = new Set<string>(), modes: Record<string, number> = {};
   let steps = 0, episodes = 0;
   const report = (c: Ctx<S>, kind: FindingKind, trail: string[], detail: string) => {
@@ -335,7 +407,7 @@ export function fuzz<S>(d: Driver<S>, o: FuzzOpts): FuzzResult {
     const key = `${kind}|${f.mode}|${detail.replace(/\d+/g, '#').slice(0, 80)}`;
     if (keys.has(key)) return;
     keys.add(key);
-    if (o.minimize) f.actions = minimize(d, f);
+    if (o.minimize && kind !== 'mouse') f.actions = minimize(d, f);
     findings.push(f);
     o.log?.(`[${d.title}] ${kind} at ${f.mode}: ${detail} (seed ${f.seed}, ${f.start}, ${f.actions.length} actions)`);
   };
@@ -347,8 +419,20 @@ export function fuzz<S>(d: Driver<S>, o: FuzzOpts): FuzzResult {
     const trail: string[] = [];
     let quiet = 0, last = d.sig(c);
     for (let i = 0; i < episode && steps < o.steps; i++, steps++) {
+      const m = d.mode(c);
+      const mouseNow = mouseEvery > 0 && (steps % mouseEvery === 0 || d.terminal(c));
+      if (mouseNow) {
+        try {
+          const q = mouseCheck(d, c);
+          if (q) {
+            const t = (mouse.byMode[m] ??= [0, 0]);
+            mouse.checked++; t[0]++;
+            if (!q.out) { mouse.dead++; t[1]++; report(c, 'mouse', trail, `no clickable region of ${q.regions} leads out`); }
+          }
+        } catch (e) { report(c, 'exception', trail, `mouse check: ${String(e).slice(0, 160)}`); }
+      }
       if (d.terminal(c)) break;
-      const m = d.mode(c); modes[m] = (modes[m] ?? 0) + 1;
+      modes[m] = (modes[m] ?? 0) + 1;
       const acts = d.actions(c);
       if (!acts.length) { report(c, 'stuck', trail, 'no listed action'); break; }
       const a = pick(r, acts, x => d.weight(c, x));
@@ -375,7 +459,7 @@ export function fuzz<S>(d: Driver<S>, o: FuzzOpts): FuzzResult {
       }
     }
   }
-  return { steps, episodes, findings, modes };
+  return { steps, episodes, findings, modes, ...(mouseEvery ? { mouse } : {}) };
 }
 
 // ---- set-up --------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -399,10 +483,12 @@ async function main() {
   const which = a.find(x => /^(mm1|mm2|both)$/.test(x)) ?? 'both';
   const ti = a.indexOf('--trace'), tf = ti >= 0 ? a[ti + 1] : null;
   const o: FuzzOpts = { seed: arg('--seed', 1), steps: arg('--steps', 2000), episode: arg('--episode', 300), minimize: a.includes('--minimize'), log: s => console.log(s), slowMs: 3000,
+    mouseEvery: a.includes('--mouse') ? arg('--mouse-every', 3) : 0,
     ...(tf ? { trace: (seed: number, start: string, trail: string[]) => writeFileSync(tf, JSON.stringify({ seed, start, trail })) } : {}) };
   const out: FuzzResult[] = [];
   if ((which === 'mm2' || which === 'both') && haveData.mm2()) { const t = Date.now(); const r = fuzz(await mm2Driver(), o); out.push(r); console.log(`mm2: ${r.steps} steps, ${r.episodes} episodes, ${r.findings.length} findings, ${((Date.now() - t) / 1000).toFixed(1)} s`, r.modes); }
   if ((which === 'mm1' || which === 'both') && haveData.mm1()) { const t = Date.now(); const r = fuzz(mm1Driver(), o); out.push(r); console.log(`mm1: ${r.steps} steps, ${r.episodes} episodes, ${r.findings.length} findings, ${((Date.now() - t) / 1000).toFixed(1)} s`, r.modes); }
+  for (const r of out) if (r.mouse) console.log(`mouse-only: ${r.mouse.checked} waits checked, ${r.mouse.dead} with no way out`, JSON.stringify(r.mouse.byMode));
   for (const r of out) for (const f of r.findings) console.log(JSON.stringify(f));
 }
 if (process.argv[1] && /fuzz\.ts$/.test(process.argv[1])) void main();

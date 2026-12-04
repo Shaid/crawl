@@ -227,6 +227,15 @@ member sheet (`doview`, wait 0xC1F1: a member digit at the option line, the part
 battle 0xC19E) as remaster screens; the sheet's item questions (use, equip, remove, discard, trade) carry the items' names on their slot buttons. Spell names
 are not shown: MM.EXE has no spell-name table (data-structure "Spells"), the cast prompt stays digits. Tests: 15.
 
+## Audit follow-ups (done, 2026-12-05)
+
+- `mm1-remake-log-noise`: the shell's event log joins a row's pieces into its screen line, drops frame-only lines and logs a key wait once
+  (`shell-entry.ts` `Mm1LogLines`, one per state).
+- `mm1-remake-sound-edges` (game-rules 14.6): a key in `dosound`'s wait drops the sound it would start (frame `soundMs`, stream `starts`, `PcSpeaker.drop`);
+  V and Ctrl+A driven by tests; a key ending a delay keeps the sound playing, as the game (code). Open: the title tune.
+- Remaster: a battle wait the engine labels 'command' that is not the option line (0x980C) is shown as the frame with its offered keys (found by the
+  mouse-only fuzz check).
+
 ## Open items (`docs/mm1/TODO.md`)
 
 `mm1-remake-sound-edges`, `mm1-rules-world`, `mm1-live-capture`, `mm1-remaster-mm2-art`, `mm1-remaster-polish`. Closed in round 7: `mm1-remake-sound`. Closed in pass 6: `mm1-remake-image-explore`, `mm1-remake-name`, `mm1-remake-slide-hold` (hyp, bounded), `mm1-wait-reseed`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,

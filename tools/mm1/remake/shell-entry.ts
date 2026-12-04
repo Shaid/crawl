@@ -44,6 +44,63 @@ export function describeEvent(e: Mm1Event): string | null {
   }
 }
 
+/**
+ * The event log as the game's screen shows it (`mm1-remake-log-noise`, browser audit 2026-12-05): the engine emits each printed piece (`text`, with its row and
+ * column) and a `prompt` at every key wait. The log groups pieces into the line the screen shows: a piece on the same row at or right of the line so far joins
+ * it (a label, then its number; the echo of each typed character), a piece on another row starts a new line; a line is logged once it is done (another row,
+ * another kind of event, or a key wait unless the last key printed only an echo of one or two characters). A line with no letter or digit (the frame's borders and rules) is not logged. A key wait is logged only when it differs from the last one logged since the last
+ * other event (a screen, a battle, an encounter...): the same wait after every key is noise. The text of each entry is `describeEvent`'s.
+ */
+export class Mm1LogLines {
+  private pend: { text: string; row: number; end: number } | null = null;
+  private lastWait: string | null = null;
+  /** pieces since the last key wait, and whether the one piece was an echo (one or two characters) */
+  private since = 0;
+  private short = false;
+  private take(): string | null {
+    const p = this.pend;
+    this.pend = null;
+    const t = p ? p.text.replace(/ {3,}/g, '  ').trim() : '';
+    // a line with no letter or digit is the screen's frame (borders, rules drawn a piece per row), not a message
+    return /[A-Za-z0-9]/.test(t) ? t : null;
+  }
+  /** the log entry for `e` ('\n' between lines when a finished line and the event's own line come together), or null */
+  describe(e: Mm1Event): string | null {
+    const out: (string | null)[] = [];
+    if (e.what === 'text') {
+      if (!e.text.trim()) return null;
+      if (e.text.includes('\n')) out.push(this.take(), describeEvent(e));
+      else {
+        const p = this.pend;
+        this.since++; this.short = e.text.trim().length <= 2;
+        if (p && p.row === e.row && e.col >= p.end) { p.text += ' '.repeat(e.col - p.end) + e.text; p.end = e.col + e.text.length; return null; }
+        out.push(this.take());
+        this.pend = { text: e.text, row: e.row, end: e.col + e.text.length };
+      }
+    } else if (e.what === 'prompt') {
+      // a line ends at a key wait unless the key printed one short piece (an echo the next key may continue)
+      if (this.pend && !(this.since === 1 && this.short)) out.push(this.take());
+      this.since = 0;
+      const w = describeEvent(e);
+      if (w !== this.lastWait) { out.push(w); this.lastWait = w; }
+    } else {
+      out.push(this.take(), describeEvent(e));
+      this.lastWait = null;
+    }
+    const lines = out.filter((x): x is string => !!x);
+    return lines.length ? lines.join('\n') : null;
+  }
+}
+/** one log per game state object (a new game or a loaded slot is a new state: a fresh log) */
+const logs = new WeakMap<object, Mm1LogLines>();
+const anyLog = new Mm1LogLines();
+export function logFor(state: unknown): Mm1LogLines {
+  if (!state || typeof state !== 'object') return anyLog;
+  let l = logs.get(state);
+  if (!l) { l = new Mm1LogLines(); logs.set(state, l); }
+  return l;
+}
+
 export function hudLines(v: Mm1View): string[] {
   const out = [`${v.pose.slug} (${v.pose.screen}) x${v.pose.x} y${v.pose.y} ${FACE[v.pose.facing]}  mode ${v.mode}${v.site ? ' / ' + v.site : ''}${v.kind ? ' / ' + v.kind : ''}`];
   v.party.forEach((p, i) => out.push(`${i + 1} ${p.name.padEnd(15)} L${p.level} HP ${p.hp}/${p.maxHp} SP ${p.sp} SPD ${p.speed} ${COND(p.cond)}`));
@@ -68,7 +125,7 @@ export const mm1Entry: EngineEntry = {
     // `?mm1start=town` starts in Sorpigal with the first six Sorpigal characters (rounds 1-4)
     newGameOptions: flagValue('mm1start') === 'town' ? {} : { menu: true },
     help: 'The game\'s own screen and keys. Arrows walk and turn; R rests, S searches (a chest after a battle), B bashes; the other commands on the right (O order, P protect, U unlock, Q quick reference, 1-6 view a character) run the game\'s own code, and a click on a command row does the same. Signs, shops, temple, tavern, training, the inn and chests use the game\'s own keys (Y / N, letters, digits, Esc; at the inn a letter shows a character, a digit adds or drops that roster line (the game\'s Ctrl+letter), X leaves, Esc goes to the main menu). F2 goes to the inn. At an encounter: A attack, R retreat, B bribe, S surrender. In battle the game\'s keys per member: A attack, F fight (then a letter), S shoot, B block, R run, C cast (level, number), U use, D delay, E exchange; Esc backs out. F1 meets monsters (debug). When the whole party dies the game\'s own death screen waits for Enter, then its main menu (C create, V view all, 1-5 a town\'s inn). Battle messages and pauses play out on real time; any key skips (`?delays=0` turns that off).',
-    describeEvent: (e: Mm1Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
+    describeEvent: (e: Mm1Event, state?: unknown) => { const t = logFor(state).describe(e); return t ? `${e.tick} ${t}` : null; },
     hud: (v: Mm1View) => (flag('hud') ? hudLines(v) : []),
     viewFactory: async ctx => (await import('../../mm-classic/mm1/view')).createMm1ClassicView(ctx),
   },

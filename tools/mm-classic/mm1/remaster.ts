@@ -32,7 +32,7 @@ import { INN_WAIT } from '../../mm1/remake/runtime';
 import { screenText, keyTokens, type KeyToken } from './screen-text';
 import {
   itemInfo, itemCategory, usableBy, CLASS_ICON, CLASS_NAME, RACE_NAME, SEX_NAME, ALIGN_NAME, STAT_NAMES, monsterNames, currentMember, battleOptions,
-  sheetWait, GREETING_WAIT, quickRefWait, battleViewWait, type SheetWait,
+  sheetWait, GREETING_WAIT, quickRefWait, battleViewWait, BATTLE_COMMAND_WAIT, type SheetWait,
 } from './remaster-data';
 
 export const PANES = {
@@ -128,7 +128,7 @@ export class Mm1Remaster {
     else if (bview) this.sheet(s, st, v, acts, 'command', false);
     else if (v.mode === 'greeting' && st.event?.waitAt === GREETING_WAIT) this.greeting(s, st, v, acts);
     else if (quickRefWait(st)) this.quickRef(s, st, v, acts, rows);
-    else if (v.mode === 'battle' && st.site && st.site !== 'view') this.battle(s, st, v, acts);
+    else if (v.mode === 'battle' && st.site && st.site !== 'view' && !(st.site === 'command' && st.event?.waitAt !== BATTLE_COMMAND_WAIT)) this.battle(s, st, v, acts);
     else this.fallback(s, st, v, acts, rows);
     this.partyPane(s, st, v, acts, sheet ?? (bview ? 'command' : null));
     this.logPane(s, st);

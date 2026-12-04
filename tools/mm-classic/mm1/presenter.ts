@@ -34,10 +34,12 @@ export const MS_PER_UNIT = calibrate(PC_XT).unitMs;
 /** a frame's length in units: its polls on the reference machine when the engine counted them (each `machdelay` call rounds on its own, game-rules 13.4) */
 export const frameUnits = (f: RtFrame): number => (f.polls !== undefined ? f.polls / REF.pollsPerUnit : f.units);
 
-/** frames the engine holds itself (a chained arrival's squares, the loading message): the game does not poll the keyboard there. `mm1-remake-sound`:
- *  'sound' = `dosound` waiting for the playing sound to end (it polls: in the game a key ends the wait and the new sound is dropped, the key kept for the
- *  next key wait; the remake keeps the key and plays the sound: hyp) */
-const HOLDS = new Set(['slide', 'load', 'sound']);
+/** frames the engine holds itself (a chained arrival's squares, the loading message): the game does not poll the keyboard there */
+const HOLDS = new Set(['slide', 'load']);
+/** `mm1-remake-sound-edges` (game-rules 14.6, code): 'sound' = `dosound` waiting for the playing sound to end. Its poll (`mykbhit` 0x1AEB) finds a key: the
+ *  wait ends, the new sound is not started (0x1B06) and the key stays in the game's one-key buffer (DS:0x60 / 0x61), so it also ends every later `dosound`
+ *  wait of the command (dropping those sounds) until a delay's poll reads it or the next key wait does */
+const KEEPS = new Set(['sound']);
 /** frames where a key does nothing (`mm1-remake-sound`): the battle won's wait for the sound before the victory tune 0xA1C1 does not poll, and `clearkey`
  *  0xA1D2 flushes what was typed (code) */
 const DEAF = new Set(['soundwait']);
@@ -65,9 +67,8 @@ export class Mm1Presenter {
     let moved = false;
     while (p.i < p.frames.length && p.t >= frameUnits(p.frames[p.i]) * this.msPerUnit) {
       p.t -= frameUnits(p.frames[p.i]) * this.msPerUnit; p.i++; moved = true;
-      // a typed-ahead key ends the next delay frame at its first poll (a deaf wait flushes it)
-      if (this.pending !== null && p.i < p.frames.length && DEAF.has(p.frames[p.i].via)) this.pending = null;
-      while (this.pending !== null && p.i < p.frames.length && !HOLDS.has(p.frames[p.i].via)) { this.pending = null; p.i++; p.t = 0; }
+      // a typed-ahead key ends the next delay frame at its first poll (a deaf wait flushes it; a dosound wait ends and keeps it)
+      this.pendingAt(p);
     }
     if (p.i >= p.frames.length) { this.play = null; this.sig = ''; return this.update(st) || moved; }
     if (moved) this.showPlanes(p.frames[p.i].planes);
@@ -77,6 +78,11 @@ export class Mm1Presenter {
   skip(): boolean { if (!this.play) return false; this.play = null; this.sig = ''; this.pending = null; return true; }
   /** a key typed during the playback whose frame does not read the keyboard (an engine hold), kept for the game's next poll (game-rules 12.2) */
   pending: string | null = null;
+  /** `mm1-remake-sound-edges`: the stream ms of sounds a key kept `dosound` from starting (the surface takes them for its speaker, `takeDrops`) */
+  private drops: number[] = [];
+  takeDrops(): number[] { const d = this.drops; this.drops = []; return d; }
+  /** leave a 'sound' frame because a key ended its wait: the new sound is not started */
+  private dropFrame(f: RtFrame) { if (f.soundMs !== undefined) this.drops.push(f.soundMs); }
   /**
    * A key (DOM code) or a click (null) during the playback (game-rules 12.2, code). In a frame of the game's own delay (`machdelay` and its callers) the loop polls
    * the keyboard: the key ends that delay (that frame only; the next delay runs whole) and is read and dropped (`mygetch` + `clearkey`). In a frame the engine
@@ -90,6 +96,12 @@ export class Mm1Presenter {
     const f = p.frames[p.i];
     if (DEAF.has(f.via)) return true;
     if (HOLDS.has(f.via)) { if (code !== null && this.pending === null) this.pending = code; if (code === null) this.endFrame(); return true; }
+    if (KEEPS.has(f.via)) {
+      // dosound's poll sees the key: the wait ends, the new sound is not started, the key stays for the next poll (a click is no key: the frame just ends)
+      if (code !== null) { if (this.pending === null) this.pending = code; this.dropFrame(f); }
+      this.endFrame();
+      return true;
+    }
     this.endFrame();
     return true;
   }
@@ -104,10 +116,20 @@ export class Mm1Presenter {
   /** a delay frame reached while a typed-ahead key waits: its first poll takes the key and the delay ends at once */
   private enterFrame() {
     const p = this.play!;
-    if (this.pending !== null && p.i < p.frames.length && DEAF.has(p.frames[p.i].via)) this.pending = null;
-    while (this.pending !== null && p.i < p.frames.length && !HOLDS.has(p.frames[p.i].via)) { this.pending = null; p.i++; p.t = 0; }
+    this.pendingAt(p);
     if (p.i >= p.frames.length) { this.play = null; this.sig = ''; return; }
     this.showPlanes(p.frames[p.i].planes);
+  }
+  /** a typed-ahead key at the frame reached: a deaf wait flushes it; a dosound wait ends at its first poll and keeps it (its sound dropped); a delay ends at
+   *  its first poll and takes it; an engine hold leaves it waiting */
+  private pendingAt(p: { frames: RtFrame[]; i: number; t: number }) {
+    while (this.pending !== null && p.i < p.frames.length) {
+      const f = p.frames[p.i];
+      if (DEAF.has(f.via)) { this.pending = null; break; }
+      if (HOLDS.has(f.via)) break;
+      if (KEEPS.has(f.via)) { this.dropFrame(f); p.i++; p.t = 0; continue; }
+      this.pending = null; p.i++; p.t = 0;
+    }
   }
   get playing(): boolean { return !!this.play; }
 

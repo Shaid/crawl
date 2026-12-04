@@ -12,7 +12,8 @@
  * - command pane (8, 416): explore = movement pad + command buttons; encounter / battle / services / chest / events = buttons for the listed actions, with the
  *   monster list (targets in battle) or the shop's stock beside them;
  * - message pane (656, 408): the engine's message stream, and the presentation switch.
- * The front end and the control room are the original frame at 3 x with its own pointer (forwarded).
+ * The front end and the control room (r4, `remaster-front.ts`): the original frame at 2 x with the keys the screen offers as buttons (read off its cells), the
+ * roster lists as rows, an on-screen keyboard where the screen reads typed lines; the title's menu strip still takes the pointer (forwarded).
  * Polish round (r3): the sheet's follow-up questions (trade, use, cast, share, gather, equip, remove, drop) are laid out from the routine's key wait
  * (`sheet-wait.ts`, `remaster-sheet.ts`; `plan:` regions = guarded key plans), the battle menu's sheet / book page / quick reference / options are remaster
  * screens (`remaster-battle.ts`), the pointer runs on the shared `PointerCore` and the tweens on the shared `remaster/tween.ts`.
@@ -34,6 +35,7 @@ import { TextScreen } from './textscreen';
 import { VIEW, type Mm2Presenter } from './presenter';
 import { battleLayout, battlePicture, battleCommands, battleScreen, optionsPanel, quickRefPanel, bookPanel } from './remaster-battle';
 import { automapPanel } from './remaster-map';
+import { composeFront, keyboardOpen, frontTokens } from './remaster-front';
 import { sheetSite, amountKind } from './sheet-wait';
 import { SheetPlan, parsePlan, tradePlan, pickRows, sheetQuestion, sheetLevel, sheetBook, amountPad } from './remaster-sheet';
 
@@ -148,8 +150,13 @@ export class Mm2Remaster {
     this.ptr.scene = s;
     s.rect(0, 0, SW, SH, THEME.bg);
     if (v.mode === 'front' || v.mode === 'control') {
-      s.image('original', 0, 0, 320, 200, 0, 0, SW, SH);
-      s.region('ui:frame', 0, 0, SW, SH);
+      // the front end and the control room: the frame at 2 x with the keys the screen offers as buttons (remaster-front.ts)
+      const where = `${v.mode}:${v.front?.screen ?? ''}`;
+      if (where !== this.keyboardAt) { this.keyboardAt = where; this.keyboard = null; }
+      this.pres.update(st);
+      composeFront(this, s, v, acts, this.pres.textRows());
+      this.logPane(s, v);
+      this.overlay(s, v);
       return s;
     }
     const sheet = this.sheetMember(v);
@@ -164,6 +171,11 @@ export class Mm2Remaster {
   // ---------------------------------------------------------------- panes
 
   private now: number | undefined;
+  /** the front end's on-screen keyboard (presentation only): null = as the screen asks (open where it asks for typing and in the control room) */
+  keyboard: boolean | null = null;
+  private keyboardAt = '';
+  /** a title menu item's label (the overlay's own strings, read from the user's executable) */
+  menuLabel(item: string): string { for (const m of this.pres.menus) for (const it of m.items) if (it.item === item) return it.label; return ''; }
 
   panel(s: Scene, p: { x: number; y: number; w: number; h: number }, title?: string) { drawPanel(s, p, title); }
 
@@ -469,7 +481,7 @@ export class Mm2Remaster {
   regionOut(id: string | null, acts: MmAction[], e?: PointerIn): PointerOut {
     if (!id) return { send: [] };
     if (id === 'ui:toggle') return { send: [], toggle: true };
-    if (id === 'ui:frame' && e) return { send: [], forward: { x: e.x / 3, y: e.y / 3 } };
+    if (id === 'ui:frame' && e) return { send: [], forward: { x: (e.x - PANES.pic.x) / 2, y: (e.y - PANES.pic.y) / 2 } };
     const ids = id.startsWith('action:') ? [id.slice(7)] : id.startsWith('seq:') ? id.slice(4).split('|') : [];
     return { send: ids.every(i => actionById(acts, i)) ? ids : [] };
   }
@@ -491,7 +503,8 @@ export class Mm2Remaster {
   /** a pointer event on the remaster screen (in its 960 x 600 space) */
   pointer(st: Mm2State, e: PointerIn): PointerOut {
     const acts = this.actions(st);
-    if (this.scene.regions.some(r => r.id === 'ui:frame')) return this.regionOut('ui:frame', acts, e);
+    // the title's menu strip in the frame: the original surface's own menu takes the pointer there (forwarded, in its 320 x 200 space)
+    if (this.ptr.topRegion(e.x, e.y)?.id === 'ui:frame' && !this.ptr.drag) return this.regionOut('ui:frame', acts, e);
     if (e.type === 'down' && e.button === 'left') this.tw.cancel();   // a click during an animation ends it; the command goes out unchanged
     const r = this.ptr.feed(e);
     if (r.kind === 'none') return { send: [] };
@@ -506,6 +519,7 @@ export class Mm2Remaster {
     const steps = parsePlan(up.id);
     if (steps) return { send: this.plan.start(st, steps, acts) };
     if (up.id === 'ui:automap') { this.showMap = !this.showMap; return { send: [] }; }
+    if (up.id === 'ui:keyboard') { const v = Mm2Engine.view(st); this.keyboard = !keyboardOpen(this, v, v.mode === 'front' ? frontTokens(this.pres.textRows()) : []); return { send: [] }; }
     if (up.id === 'ui:tweens') return { send: [], tweens: this.tw.toggle() };
     return this.regionOut(up.id, acts, e);
   }

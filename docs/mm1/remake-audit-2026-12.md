@@ -66,6 +66,8 @@ The same fuzzer as MM2 (`tools/mm-classic/fuzz.ts`, `mm1` target; docs/mm2/remak
 
 Runs: 300 steps (seed 1) and 3,000 steps (seed 3, 10 episodes, 104 s): explore, cell / explore / inn / menu events, greeting, battle (command, view, delay, cast, exchange, use, shoot target). **No finding**: no stuck wait, no exception, save / restore round trips equal, remaster regions only name listed actions. One harness change: Esc is weighted up at event waits so episodes leave long menus. Committed test: `tools/mm-classic/fuzz.test.ts` (80 steps with the remaster's regions, with the user's files).
 
+Mouse-only reachability (`--mouse`, 2026-12-05): seed 7 (1,000 steps) 334 waits, 0 dead; seed 9 (2,000 steps) **23 of 667 waits in `battle:command` with no way out**: a battle sub-screen the engine names 'command' (any `wait_` not in `battle.ts` `WAITS`, here the screen after `P`) got the remaster's option buttons, none of which that screen takes; only Esc led out. Fix: the option buttons only at the option line (wait 0x980C, `remaster-data.ts` `BATTLE_COMMAND_WAIT`); other battle waits are the frame with the keys they offer. Rerun, seed 9, 2,000 steps: 667 waits checked, 0 dead, 0 findings (125 s). Test: `mm1/remaster.test.ts` (the screen after P; null control at the option line).
+
 Open: these runs did not reach character creation's typed name; the DEMON gate's success path is never run (by rule).
 
 ## Browser audit 2026-12-05 (after pass 6, the sound round and the remaster)

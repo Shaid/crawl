@@ -17,6 +17,7 @@ export const AMP = 0.18;
 
 export class PcSpeaker {
   private ev: SoundStream['events'] = [];
+  private starts: number[] = [];
   private i = 0;
   /** ms played of the current stream */
   private t = 0;
@@ -26,7 +27,18 @@ export class PcSpeaker {
   private gate = 0;
   private phase = 0;
   /** a new stream from now on (the speaker keeps its state: the stream begins where the game is) */
-  load(s: SoundStream) { this.ev = s.events; this.i = 0; this.t = 0; }
+  load(s: SoundStream) { this.ev = s.events; this.starts = s.starts ?? []; this.i = 0; this.t = 0; }
+  /**
+   * `mm1-remake-sound-edges` (game-rules 14.6, code): the sound `dosound` started at `fromMs` of the current stream was not started in the game (a key ended
+   * its wait, 0x1B06): its writes, from that start to the next `Sound_` call (or the stream's end), are not played. The writes before it (the sound that
+   * was playing ends on its own) and after it stay. If it is sounding already, the speaker falls silent now.
+   */
+  drop(fromMs: number) {
+    const to = this.starts.find(s => s > fromMs + 1e-6) ?? Infinity;
+    const out = (e: { ms: number }) => e.ms >= fromMs - 1e-6 && e.ms < to;
+    this.ev = [...this.ev.slice(0, this.i), ...this.ev.slice(this.i).filter(e => !out(e))];
+    if (this.t >= fromMs && this.t < to) this.gate = 0;
+  }
   /** silence at once (the shell's own stop, e.g. leaving the view) */
   cut() { this.ev = []; this.i = 0; this.gate = 0; }
   /** the speaker is sounding or has writes still to play */

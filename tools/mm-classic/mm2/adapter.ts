@@ -174,7 +174,8 @@ export class Mm2Classic {
           // the screen reads (the view already sent them); Ctrl has no DOM code of its own here (the view sends Ctrl+letter itself)
           for (let i = 0; i < 26; i++) add(`front.key.Key${String.fromCharCode(65 + i)}`, { kind: 'feKey', key: 65 + i }, [`Key${String.fromCharCode(65 + i)}`], String.fromCharCode(65 + i));
           for (let d = 0; d <= 9; d++) add(`front.key.Digit${d}`, { kind: 'feKey', key: 0x30 + d }, [`Digit${d}`, `Numpad${d}`], String(d));
-          if (v.front?.screen === 'roster') for (let i = 0; i < 24; i++) add(`front.ctrl.${String.fromCharCode(65 + i)}`, { kind: 'feKey', key: 1 + i }, [], `Ctrl-${String.fromCharCode(65 + i)}`);
+          // Ctrl-letters: the roster screen's add / remove, and the viewer's character page (Ctrl-N rename, Ctrl-D delete, game-rules 19.4; remaster r4 audit)
+          if (v.front?.screen === 'roster' || v.front?.screen === 'view') for (let i = 0; i < 24; i++) add(`front.ctrl.${String.fromCharCode(65 + i)}`, { kind: 'feKey', key: 1 + i }, [], `Ctrl-${String.fromCharCode(65 + i)}`);
         }
         break;
       }

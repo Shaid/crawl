@@ -5,7 +5,7 @@
  * `npx tsx tools/mm-classic/fuzz.ts both --steps 3000`), and the findings of the audit stay fixed.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { fuzz, replay, minimize, stuckProbe, rng, haveData, mm2Driver, mm1Driver, type Driver, type Ctx, type Finding } from './fuzz';
+import { fuzz, replay, minimize, stuckProbe, mouseCheck, rng, haveData, mm2Driver, mm1Driver, type Driver, type Ctx, type Finding } from './fuzz';
 import type { MmAction } from './model';
 import { Mm2Classic } from './mm2/adapter';
 import { Mm2Engine, type Mm2View } from '../mm2/remake/engine';
@@ -66,6 +66,19 @@ describe('the fuzz harness (no data)', () => {
     const s = fuzz(toy({ lose: true }), { seed: 3, steps: 300, episode: 100, saveEvery: 5 });
     expect(s.findings.some(f => f.kind === 'saveload')).toBe(true);
   });
+  it('mouse-only reachability: a wait whose clickable regions all do nothing is found; a region that moves the state clears it', () => {
+    // the toy's 'screen': at the sink only 'noop' is clickable (it does nothing); elsewhere 'inc' is
+    const d: Driver<Toy> = { ...toy({ sink: true }), clicks: c => (c.st.dead ? [['noop'], ['noop2']] : [['noop'], ['inc']]) };
+    const r = fuzz(d, { seed: 2, steps: 2000, episode: 200, idle: 4, mouseEvery: 1 });
+    expect(r.mouse!.checked).toBeGreaterThan(0);
+    expect(r.findings.some(f => f.kind === 'mouse' && f.mode === 'dead')).toBe(true);
+    expect(r.mouse!.byMode.live[1]).toBe(0);
+    const live = d.start(1, 'a');
+    expect(mouseCheck(d, live)).toEqual({ regions: 2, out: 'inc' });
+    // null control: no remaster -> no check, no finding
+    const n = fuzz(toy({ sink: true }), { seed: 2, steps: 300, episode: 100, mouseEvery: 1 });
+    expect(n.mouse!.checked).toBe(0); expect(n.findings.some(f => f.kind === 'mouse')).toBe(false);
+  });
   it('minimize keeps a finding that needs its whole list', () => {
     const d = toy({ sink: true });
     const f: Finding = { title: 'mm2', kind: 'stuck', seed: 1, start: 'a', actions: ['inc', 'inc', 'inc', 'sink'], mode: 'dead', detail: '' };
@@ -101,9 +114,20 @@ describe('MM2 adapter: the waits the audit found unanswerable (no data)', () => 
 describe.skipIf(!haveData.mm2())('MM2 fuzz (retail files, small budget)', () => {
   it('a seeded run through the adapter (and the remaster\'s regions) reports no stuck state, exception, save / load or region finding', async () => {
     const d = await mm2Driver(true);
-    const r = fuzz(d, { seed: 11, steps: 160, episode: 80, saveEvery: 13, regionEvery: 11 });
+    const r = fuzz(d, { seed: 11, steps: 160, episode: 80, saveEvery: 13, regionEvery: 11, mouseEvery: 5 });
     expect(r.findings).toEqual([]);
     expect(r.steps).toBe(160);
+    expect(r.mouse!.checked).toBeGreaterThan(0); expect(r.mouse!.dead).toBe(0);
+  });
+  it('mouse-only: the front end (roster, creation, viewer) and the control room each have a clickable way out', async () => {
+    const d = await mm2Driver(true);
+    for (const [label, ids] of [['front', ['menu.town']], ['front', ['menu.create']], ['front', ['menu.roster', 'front.key.KeyA']], ['middlegate', ['dbg.control']]] as [string, string[]][]) {
+      const c = d.start(3, label);
+      for (const id of ids) { const cmd = d.apply(c, id); expect(cmd, id).not.toBeNull(); d.step(c, cmd); }
+      const q = mouseCheck(d, c)!;
+      expect(q.out, `${label} ${ids.join(',')}`).not.toBeNull();
+      expect(d.regions(c)).toEqual([]);
+    }
   });
   it('the fuzz\'s debug openings and a bribe typed on the reader: the prompt never waits with nothing listed', async () => {
     const d = await mm2Driver(false);
@@ -127,8 +151,9 @@ describe.skipIf(!haveData.mm2())('MM2 fuzz (retail files, small budget)', () => 
 describe.skipIf(!haveData.mm1())('MM1 fuzz (retail files, small budget)', () => {
   it('a seeded run through the adapter (and the remaster\'s regions) reports no stuck state, exception, save / load or region finding', () => {
     const d = mm1Driver(true);
-    const r = fuzz(d, { seed: 11, steps: 80, episode: 40, saveEvery: 13, regionEvery: 11 });
+    const r = fuzz(d, { seed: 11, steps: 80, episode: 40, saveEvery: 13, regionEvery: 11, mouseEvery: 7 });
     expect(r.findings).toEqual([]);
     expect(r.steps).toBe(80);
+    expect(r.mouse!.checked).toBeGreaterThan(0); expect(r.mouse!.dead).toBe(0);
   });
 });

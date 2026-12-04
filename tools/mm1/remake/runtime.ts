@@ -102,6 +102,11 @@ export interface RtFrame {
   /** pass 6: the keyboard polls of the frame's `machdelay` calls on the reference machine, each call rounded on its own (delay-clock.ts `framePolls`); the
    *  playback's length is polls / polls-per-unit when present */
   polls?: number;
+  /** `mm1-remake-sound-edges`: a 'sound' frame (`dosound`'s wait) that ended because the sound playing ended: the clock at which `dosound` then started its
+   *  new sound (`Sound_` 0x187A entered from 0x1AFF). In the game a key during the wait ends it and the new sound is not started (0x1B06): the shell drops that sound */
+  soundAt?: number;
+  /** the same in ms of the step's sound stream (the engine fills it when the step's stream is made) */
+  soundMs?: number;
 }
 /** the four planes of A000 as one copy (what the shell shows for a frame) */
 export function grabPlanes(v: Mm1Video): Uint8Array {
@@ -423,14 +428,21 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
     // `clearkey`). At 0xA1C1 the clock goes straight to the next tick: the loop's iterations change nothing (the stream is the same, tick for tick)
     const sk = o.sound, v = o.video!;
     let w0: number | undefined;
-    const end = (via: string) => {
+    // a 'sound' frame that ended with the old sound: the `Sound_` call that follows (0x1AFF) is the start a key would have kept from happening
+    let starting: RtFrame | null = null;
+    const end = (via: string, starts = false) => {
       if (w0 === undefined) return;
       const d = sk.t.clock - w0; w0 = undefined;
-      if (d >= POLL_CLOCKS && o.frames) { const polls = clocksToPolls(d); o.frames.push({ units: polls / REF.pollsPerUnit, via, planes: grabPlanes(v), polls }); }
+      if (d >= POLL_CLOCKS && o.frames) {
+        const polls = clocksToPolls(d), f: RtFrame = { units: polls / REF.pollsPerUnit, via, planes: grabPlanes(v), polls };
+        o.frames.push(f);
+        if (starts) starting = f;
+      }
     };
     const chain = (a: number, f: (x: X86) => void) => { const old = watch.get(a); watch.set(a, x => { old?.(x); f(x); }); };
     chain(SOUND.DOS_WAIT, () => { w0 = sk.t.clock; });
-    chain(SOUND.DOS_DONE, () => end('sound'));
+    chain(SOUND.DOS_DONE, () => end('sound', true));
+    chain(SOUND.SOUND_, () => { sk.starts.push(sk.t.clock); if (starting) { starting.soundAt = sk.t.clock; starting = null; } });
     chain(SOUND.DOS_DROP, () => end('sound'));
     chain(SOUND.VIC_WAIT, x => {
       if (!x.mem.r8(0x10000 + SOUND.FLAG)) return;

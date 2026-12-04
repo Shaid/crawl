@@ -10,7 +10,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { PcSpeaker, renderStream, PIT_HZ, highShare } from './speaker';
-import { SOUND, TICK_CLOCKS, CLOCKS_PER_MS, POLL_CLOCKS, SoundSink, newSoundState, type SoundStream } from './sound';
+import { SOUND, TICK_CLOCKS, CLOCKS_PER_MS, POLL_CLOCKS, SoundSink, newSoundState, tail, streamOf, type SoundStream } from './sound';
 import { Mm1Engine, type Mm1State, type Mm1World } from './engine';
 import { haveRetail, retailFiles } from './node-files';
 import { rtRun, type RtFrame } from './runtime';
@@ -52,6 +52,18 @@ describe('the PC speaker model', () => {
   });
   it('box filter: the high share of a cycle interval', () => {
     expect(highShare(0, 0.5)).toBe(1); expect(highShare(0.5, 0.5)).toBe(0); expect(highShare(0.25, 0.5)).toBeCloseTo(0.5); expect(highShare(0, 2)).toBeCloseTo(0.5);
+  });
+  it('drop: a sound kept from starting loses its writes up to the next start; the writes before it and after the next start stay', () => {
+    const st: SoundStream = { ...SYN, starts: [5, 115, 290] };
+    const play = (drop?: number) => { const sp = new PcSpeaker(); sp.load(st); if (drop !== undefined) sp.drop(drop); const L = new Float32Array(3600), R = new Float32Array(3600); sp.render(L, R, 8000); return L; };
+    const whole = play(), cut = play(115), at = (ms: number) => Math.floor((ms / 1000) * 8000);
+    expect(Array.from(cut.slice(0, at(115)))).toEqual(Array.from(whole.slice(0, at(115))));   // the first note (before the dropped start) plays as it was
+    expect(cut.slice(at(125), at(225)).some(x => x !== 0)).toBe(true);                         // the first note's gate stays on: the drop only removes writes
+    // the third sound (its own start at 290) still plays; the dropped second's divisor never reaches the speaker (crossings of note 1, not note 2)
+    expect(cut.slice(at(310), at(390)).some(x => x !== 0)).toBe(true);
+    expect(crossings(cut, at(130), at(220))).toBe(crossings(whole, at(20), at(110)));
+    // null control: no drop = the stream as it was
+    expect(Array.from(play())).toEqual(Array.from(whole));
   });
   it('a new stream replaces the rest of the old one; cut silences', () => {
     const sp = new PcSpeaker(), l = new Float32Array(2205), r = new Float32Array(2205);
@@ -129,6 +141,76 @@ describe.skipIf(!haveRetail())('the game\'s sound in the engine (retail data)', 
     // the tune is longer than the pause: it is still playing when the run stops (the engine plays the rest as the tail)
     expect(t3ticks * TICK_MS).toBeGreaterThan(3000);
     expect(m.cs[SOUND.FLAG]).toBe(1);
+  });
+
+  it('sound-edges: dosound\'s wait is a \'sound\' frame carrying the new sound\'s start; dropping it removes that sound\'s notes only', () => {
+    const st = fresh(3), m = st.mem;
+    const w16 = (a: number, v: number) => { m.cs[a] = v & 255; m.cs[a + 1] = v >> 8; };
+    // sound 5 playing, then dosound(6): the wait lasts until sound 5 ends, then Sound_(6)
+    w16(SOUND.PTR, m.cs[SOUND.TABLE + 10] | (m.cs[SOUND.TABLE + 11] << 8)); w16(SOUND.COUNTER, 1); m.cs[SOUND.FLAG] = 1; m.cs[SOUND.MUTE] = 0;
+    const sink = new SoundSink({ ...newSoundState(), clock: 1000, next: 5000 }), frames: RtFrame[] = [];
+    const f = W().files;
+    rtRun(m, SOUND.DOSOUND, { keys: [], regs: { ax: 6 }, roster: new Uint8Array(0x900), video: st.video, set: 6, files: { maze: f.maze, ovr: f.ovr }, pix: { wallpix: f.wallpix, monpix: f.monpix }, frames, sound: sink, maxSteps: 20_000_000 });
+    const fr = frames.find(x => x.via === 'sound')!;
+    expect(fr).toBeTruthy();
+    expect(fr.soundAt).toBeDefined();
+    expect(sink.starts).toContain(fr.soundAt);
+    // the rest of sound 6 after the run (the tail), then the stream as the shell gets it (origin: the run's start)
+    tail(m, sink.state(), sink);
+    const s = streamOf(sink.writes, 1000, sink.starts), at = (fr.soundAt! - 1000) / CLOCKS_PER_MS;
+    expect(s.starts).toContain(at);
+    const divOf = (ev: SoundStream['events']) => { const d = ev.filter(e => e.port === 0x42); const out: number[] = []; for (let i = 0; i + 1 < d.length; i += 2) out.push(d[i].v | (d[i + 1].v << 8)); return out; };
+    const t5 = table(st, 5).filter(([, d]) => d).map(([, d]) => d), t6 = table(st, 6).filter(([, d]) => d).map(([, d]) => d);
+    expect(divOf(s.events.filter(e => e.ms < at))).toEqual(t5);
+    expect(divOf(s.events.filter(e => e.ms >= at))).toEqual(t6);
+    // the speaker: played whole (null control) both sounds sound; with the drop only sound 5 does
+    const render = (drop: boolean) => { const sp = new PcSpeaker(); sp.load(s); if (drop) sp.drop(at); const n = Math.ceil(((s.events[s.events.length - 1].ms + 100) / 1000) * 8000); const L = new Float32Array(n), R = new Float32Array(n); sp.render(L, R, 8000); return L; };
+    const whole = render(false), cut = render(true), k = Math.floor((at / 1000) * 8000);
+    expect(whole.slice(k).some(x => x !== 0)).toBe(true);
+    expect(cut.slice(k + 8).every(x => x === 0)).toBe(true);
+    expect(Array.from(cut.slice(0, k - 8))).toEqual(Array.from(whole.slice(0, k - 8)));
+  });
+
+  it('V (volume 0x49F2, from the image) mutes and unmutes: a bump makes no sound while muted', () => {
+    const st = fresh(7);
+    const bump = () => {
+      for (let i = 0; i < 8; i++) {
+        const ev = Mm1Engine.step(st, [{ kind: 'move', dir: 'forward', polls: 100 }]);
+        if (ev.some(e => e.what === 'blocked')) return st.sound!.events.filter(e => e.port === 0x61 && (e.v & 3) === 3).length;
+        Mm1Engine.step(st, [{ kind: 'turn', dir: 'right', polls: 100 }]);
+      }
+      throw new Error('no wall');
+    };
+    expect(bump()).toBeGreaterThan(0);                       // null control: the bump sounds
+    Mm1Engine.step(st, [{ kind: 'key', key: 0x56, polls: 10 }]);
+    expect(st.mem.cs[SOUND.MUTE]).toBe(1);
+    expect(bump()).toBe(0);
+    Mm1Engine.step(st, [{ kind: 'key', key: 0x56, polls: 10 }]);
+    expect(st.mem.cs[SOUND.MUTE]).toBe(0);
+    expect(bump()).toBeGreaterThan(0);
+  });
+
+  it('the battle\'s Ctrl+A at the command prompt (0x988B) mutes and keeps the flag word; the next other key restores it (0xA22C)', () => {
+    let st: Mm1State | null = null;
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const s = fresh(seed);
+      Mm1Engine.step(s, [{ kind: 'encounter' }]);
+      for (let i = 0; i < 6 && !(s.mode === 'battle' && s.site === 'command'); i++) Mm1Engine.step(s, [{ kind: 'key', key: 0x41, polls: 5 }]);
+      if (s.mode === 'battle' && s.site === 'command') { st = s; break; }
+    }
+    expect(st).not.toBeNull();
+    const word = st!.mem.cs[SOUND.FLAG] & 0;   // the flag is cleared before the word is kept (0x989B), the mute byte as it was
+    const mute0 = st!.mem.cs[SOUND.MUTE];
+    Mm1Engine.step(st!, [{ kind: 'key', key: 1, polls: 5 }]);
+    expect(st!.mem.cs[SOUND.MUTE]).toBe(1);
+    expect(st!.mem.cs[SOUND.FLAG]).toBe(0);
+    expect(st!.mem.r8(0x2e7e)).toBe(1);
+    expect(st!.mem.r16(0x2e7c)).toBe(word | (mute0 << 8));
+    expect(st!.sound!.events.filter(e => e.port === 0x61 && (e.v & 3) === 3).length).toBe(0);
+    expect(st!.site).toBe('command');
+    Mm1Engine.step(st!, [{ kind: 'key', key: 0x42, polls: 5 }]);
+    expect(st!.mem.cs[SOUND.MUTE]).toBe(mute0);
+    expect(st!.mem.r8(0x2e7e)).toBe(0);
   });
 
   it('an old save (no sound state, an event run without the mark) loads and plays on', () => {

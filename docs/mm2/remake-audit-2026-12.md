@@ -228,6 +228,8 @@ Findings and fixes:
 
 After the fixes: seed 2, 3,000 steps, 16 episodes, no finding (58 s). Committed test: `tools/mm-classic/fuzz.test.ts` (toy-driver tests without data; 160 MM2 steps with the remaster's regions with the user's files).
 
+Mouse-only reachability (`--mouse`, 2026-12-05, after `mm2-remaster-front-clicks`): every few waits the fuzzer composes the remaster and applies each clickable region's actions on a copy; a wait where none changes the engine's state or picture is a `mouse` finding. Seeds 3 (600 steps), 11 (2,000), 21 (3,000) and 4 (2,000): 3,668 waits checked across front, explore, events, every command sub-screen, the services, prompt, battle, game over and the control room (reached by a debug opening `dbg.control`; an episode ends at its typed word, which the fuzzer never types): **0 without a way out**. One harness fix: the control room's word phase is terminal for the fuzzer (it was reported 'stuck': only letters lead on).
+
 Open: the copy-protection screen and the control room's words are never typed by the fuzzer (by rule), so their wrong-answer paths are covered only by their own tests; the debug encounter can still open a fight the game would not (a fight in the town square), which the fuzzer uses deliberately.
 
 ## Browser audit 2026-12-05 (after remaster r3, typed amounts, the fuzz audit and pass 18)

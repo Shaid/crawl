@@ -54,13 +54,20 @@ export const newSoundState = (): SoundState => ({ clock: 0, next: TICK_CLOCKS, k
 /** one port write of the stream: CPU clock (absolute), port, value */
 export interface PortWrite { clk: number; port: number; v: number }
 /** a step's sound as the shell plays it: port writes, ms from the step's origin */
-export interface SoundStream { events: { ms: number; port: number; v: number }[] }
+export interface SoundStream {
+  events: { ms: number; port: number; v: number }[];
+  /** `mm1-remake-sound-edges`: the ms of every `Sound_` call of the step (a sound's writes run from its start to the next start or its end; the shell drops a
+   *  sound `dosound` would not have started, game-rules 14.6) */
+  starts?: number[];
+}
 
 /** what a run's sound side carries: the timer (x86.ts), the latch, the writes, the origin (clock at the step's first key read) */
 export class SoundSink {
   readonly t: X86Timer;
   p61: number;
   readonly writes: PortWrite[] = [];
+  /** the clocks of the run's `Sound_` calls (0x187A entered) */
+  readonly starts: number[] = [];
   origin?: number;
   constructor(s: SoundState) {
     this.t = { clock: s.clock, next: s.next, period: TICK_CLOCKS, insn: INSN_CLOCKS, k: s.k, insvc: false, cur: -1, steps: 0, vector: SOUND.HANDLER, bios: [0, 0] };
@@ -104,8 +111,9 @@ export function tail(m: Mm1Mem, s: SoundState, sink: SoundSink): void {
 }
 
 /** the step's stream: the writes from `origin` on, in ms of the reference machine */
-export function streamOf(writes: PortWrite[], origin: number): SoundStream {
-  return { events: writes.filter(w => w.clk >= origin).map(w => ({ ms: (w.clk - origin) / CLOCKS_PER_MS, port: w.port, v: w.v })) };
+export function streamOf(writes: PortWrite[], origin: number, starts: number[] = []): SoundStream {
+  return { events: writes.filter(w => w.clk >= origin).map(w => ({ ms: (w.clk - origin) / CLOCKS_PER_MS, port: w.port, v: w.v })),
+    starts: starts.filter(c => c >= origin).map(c => (c - origin) / CLOCKS_PER_MS) };
 }
 
 /** what each sound number is (game-rules 14.2, code: the callers; durations from the tables are ticks of 54.9 ms) */

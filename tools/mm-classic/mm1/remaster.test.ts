@@ -13,7 +13,7 @@ import { Mm1Engine, type Mm1World, type Mm1State, type Mm1Cmd } from '../../mm1/
 import { haveRetail, retailFiles } from '../../mm1/remake/node-files';
 import { Mm1Presenter } from './presenter';
 import { Mm1Remaster, PANES, VIEWR } from './remaster';
-import { cellFont, sheetWait, battleOptions, itemCategory, usableBy } from './remaster-data';
+import { cellFont, sheetWait, battleOptions, itemCategory, usableBy, BATTLE_COMMAND_WAIT } from './remaster-data';
 import { screenText, keyTokens } from './screen-text';
 import { createMm1ClassicView } from './view';
 import { actionById } from '../dispatch';
@@ -253,6 +253,28 @@ describe.skipIf(!have)('MM1 remaster (retail data)', () => {
     expect(la.length).toBeGreaterThan(2);
     expect(la).toEqual(lb);
     expect(Buffer.from(Mm1Engine.save(a.st)).equals(Buffer.from(Mm1Engine.save(b.st)))).toBe(true);
+  });
+
+  it('a battle sub-screen the engine also calls \'command\' (after P) is the game\'s frame with its offered keys, not the option buttons; a click leads out (mouse-only fuzz 2026-12-05)', () => {
+    const a = setup(7);
+    step(a.st, { kind: 'encounter' });
+    key(a.st, 'P');
+    expect(a.st.site).toBe('command');
+    expect(a.st.event?.waitAt).not.toBe(BATTLE_COMMAND_WAIT);
+    checkRegions(a.rem, a.st);
+    const s = a.rem.compose(a.st), sig = Buffer.from(Mm1Engine.save(a.st)).toString('base64');
+    const ids = new Set(s.regions.map(r => r.id));
+    for (const k of 'AFSCBRUDEPQ') expect(ids.has(`action:key.${k}`), k).toBe(false);   // no option buttons: the screen does not take them
+    const outs = s.regions.filter(r => r.id.startsWith('action:')).map(r => r.id.slice(7)).filter(id => {
+      const b = setup(7); step(b.st, { kind: 'encounter' }); key(b.st, 'P');
+      run(b.rem, b.st, [id]);
+      return Buffer.from(Mm1Engine.save(b.st)).toString('base64') !== sig || b.st.event?.waitAt !== a.st.event?.waitAt;
+    });
+    expect(outs.length).toBeGreaterThan(0);
+    // null control: at the option line itself the option buttons are there
+    const c = setup(7); step(c.st, { kind: 'encounter' });
+    expect(c.st.event?.waitAt).toBe(BATTLE_COMMAND_WAIT);
+    expect(c.rem.compose(c.st).regions.some(r => r.id === 'action:key.B')).toBe(true);
   });
 
   it('the sheet: open by a party card, drags = the game\'s keys (remove, equip), close by Back; = by keys: commands and save bytes', () => {

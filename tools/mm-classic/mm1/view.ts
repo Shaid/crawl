@@ -62,6 +62,8 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
       sound();
       // round 5: the game's timed delays played back on real time (`Mm1Presenter.advance`), then the picture as it stands
       if (pres.advance(st(), frame?.dtMs ?? 0) || first) { g.putImageData(new ImageData(pres.rgba, W, H), 0, 0); first = false; }
+      // a key that ended a dosound wait: the sound it would have started is not played (game-rules 14.6)
+      for (const ms of pres.takeDrops()) speaker?.drop(ms);
       // a key typed during an engine hold reaches the game's next key wait once the playback is over (game-rules 12.2)
       const k = pres.takePending();
       if (k) send(pres.keyAction(st(), k));

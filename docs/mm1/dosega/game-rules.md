@@ -781,6 +781,29 @@ the speaker model), `tools/mm-classic/mm1/typeahead.test.ts` (keys during the so
   PIT channel 2 (0x43 / 0x42 lo, hi) and the 0x61 gate; sound when both gate bits are set, a box-filtered square wave of 1,193,182 / divisor Hz (**hyp**:
   no model of the cone, the half-cycle reload or the speaker's own filtering). Each command's stream replaces the rest of the last one from the moment its
   playback starts; the shell's volume and mute apply.
-- Open (`mm1-remake-sound-edges`): a key during `dosound`'s wait in the game drops the new sound (the remake plays it); the title tune (not run); V's mute
-  and Ctrl+A run from the image but are not exercised by a test.
+- Open (`mm1-remake-sound-edges`): the title tune (not run). The rest: 14.6.
+
+### 14.6 Keys during the sound waits and delays (`mm1-remake-sound-edges`, 2026-12-05; code, the player harness of 14.4)
+
+- **A key in `dosound`'s wait** (code, 0x1AE7..0x1B07): the poll `mykbhit` 0x1AEB finds the key (int 21h function 6 takes it from DOS into the game's
+  one-key buffer DS:0x60, flag DS:0x61), `js 0x1B06` pops AX and returns: the wait ends, the new sound is **not started**, the sound playing goes on to its
+  own end, and the key stays in the buffer. Every later poll sees it until something reads it: a later `dosound` wait in the same command ends at once
+  (its sound dropped too), a `machdelay` ends at its first poll and reads it (`mygetch` -> `clearkey`, 12.2), or the next `wait_` reads it.
+- Remake: the run records each 'sound' frame that ended with the old sound together with the clock of the `Sound_` call that follows (0x1AFF; `RtFrame.soundAt`,
+  in the stream's ms `soundMs`) and the stream carries every `Sound_` start of the command (`SoundStream.starts`). A key in a 'sound' frame of the
+  playback ends the frame, is kept (first key) and drops that frame's sound: the speaker leaves out the writes from its start to the next start
+  (`PcSpeaker.drop`); a kept key ends later 'sound' frames the same way until a delay frame reads it (`Mm1Presenter`; a click only ends the frame).
+  Tests: `typeahead.test.ts` (synthetic frames), `remake/sound.test.ts` (a `dosound(6)` run over sound 5 on the user's tables: the frame's start is
+  `Sound_`'s; dropped, only sound 5's notes play; null control: played whole).
+- **The engine's state** keeps the dropped sound as started (the run had no key there): the player's words in CS (flag, pointer, counter) differ from the
+  game's until the next key read, where `wait_` silences the speaker and clears the flag (14.1); the pointer and counter are then dead until the next
+  `Sound_`. Later sounds of the same command are not moved earlier (hyp: their timing against the frames).
+- **A key that ends a delay early does not cut the sound** (code: `machdelay` 0x661 -> `mygetch` 0x349 -> `clearkey` 0x380; neither calls `Noteoff_`
+  0x197B nor touches CS:0x1878; only `wait_` 0x45AE does, and the title loop's and death screen's exits). The sound playing goes on through the
+  timer interrupt in real time: the remake's stream plays on unchanged when the playback moves the frames (as before; now code, not hyp).
+- **V** (`volume` 0x49F2, from the image): `xor byte cs:[1879], 1`, and on mute `Noteoff_`; a sound's flag stays but the handler stops (14.1). **Ctrl+A** at the
+  battle's command prompt (`wait_` returns 1 at 0x980C -> 0x988B): DS:0x2E7E = 1, `Noteoff_`, flag 0, the word CS:0x1878 (flag and mute byte) kept at
+  DS:0x2E7C, the mute byte set; any other key at that prompt (0x9810) and the battle won (0xA1C9) run 0xA22C, which puts the word back and clears
+  DS:0x2E7E. Tests drive both through the engine (`remake/sound.test.ts`: the bump silent while muted and back after a second V; null control: the bump
+  sounds; Ctrl+A's bytes and the restore at the next key).
 

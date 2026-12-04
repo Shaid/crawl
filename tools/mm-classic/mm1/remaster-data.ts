@@ -89,6 +89,10 @@ export function sheetWait(st: Mm1State): SheetWait | null {
  *  (`doview`, a member digit at the option line); return addresses of their `wait_` calls, read off the engine's runs */
 export const QUICKREF_WAITS = [0x4d10, 0x6eb2, 0xc19e];
 export const BATTLE_VIEW_WAIT = 0xc1f1;
+/** the battle's option line (`getcharg`, the return address of its `wait_` call; battle.ts `WAITS`): only there are the remaster's option buttons the
+ *  game's options. The engine calls every other battle wait it has no name for 'command' too (a sub-screen such as the protection list: fuzz audit
+ *  2026-12-05, the mouse-only check), which the remaster shows as the game's frame with the keys it offers */
+export const BATTLE_COMMAND_WAIT = 0x980c;
 export const quickRefWait = (st: Mm1State): boolean => !!st.event && QUICKREF_WAITS.includes(st.event.waitAt ?? -1);
 export const battleViewWait = (st: Mm1State): boolean => st.mode === 'battle' && st.event?.waitAt === BATTLE_VIEW_WAIT;
 

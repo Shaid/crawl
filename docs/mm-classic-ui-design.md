@@ -535,6 +535,17 @@ A presentation choice in `ViewContext.store` selects original or remaster; chang
 - Tests: `tools/mm-classic/mm2/remaster.test.ts` 21 (+6: plan ids, the sheet's sites and their regions, a trade by drag = T 4 digit letter by keys with commands and save bytes plus null controls for a broken plan and a drop away from the command wait, use by clicks = keys, cast by the book = keys, the battle sub-screens by clicks = keys); `tools/mm-classic/mm1/remaster.test.ts` 15 (+4: the tween state, tweens on / off parity with clicks mid-animation, the battle's member sheet and quick reference by clicks = keys, the use prompt's named buttons = keys). Renders (gitignored, suffix `-r3`): `build/mm2-remaster/` `sheet-trade-with`, `sheet-trade-drag`, `sheet-use`, `sheet-cast`, `battle-sheet`, `battle-book`, `battle-quickref`, `battle-options`; `build/mm1-remaster/` `explore-tween`, `battle-view`, `battle-quickref`, `sheet-use`. No browser run this round (Node renders only).
 - Open: `mm2-remake-cmd-line` (typed amounts in the sheet), the battle protection screen, `mm2-remaster-sheet-restore`, monster HP bars (no maximum in either view), MM1's automap (`mm1-automap`), `mm1-remaster-mm2-art`, a browser check of this round's screens.
 
+**Status (2026-12-05): r4, the MM2 front end and control room by mouse; a mouse-only fuzz check for both titles.** No engine or rule change.
+
+- **MM2 front end** (`tools/mm-classic/mm2/remaster-front.ts`): the title, text pages, roster screen, viewer, creation, the inn's roster after a game over
+  and the control room show the original frame at 2 x with the keys each screen offers as buttons and click regions, read off the cells in the game's own
+  notation (no key table per screen); the title's six items as buttons; roster entries as party-pane rows; an on-screen keyboard (auto where a typed line is
+  asked, a switch elsewhere). Battle protection stays the frame inside the battle layout (its keys are the battle's buttons).
+- **Mouse-only reachability** (`tools/mm-classic/fuzz.ts --mouse`, `mouseCheck`): at a wait, apply each clickable region's actions on a copy; at least one
+  must change the engine's state or picture. Runs: MM2 3,668 waits, 0 dead; MM1 (seeds 7, 9; 1,001 waits) found one class (a battle sub-screen the engine calls 'command' got the
+  option buttons, none of which it takes), fixed by showing the option buttons only at the option line 0x980C; rerun 0 dead.
+- Tests: `remaster.test.ts` (MM2) +5, MM1 +1, `fuzz.test.ts` +2.
+
 | Phase | Work | Size (agent rounds; LOC) | Depends on | Risks |
 |---|---|---|---|---|
 | **A** MM2 original screens on the layer | `model.ts`, `dispatch.ts`, MM2 adapter, original-mode explore / sheet / prompt / battle screens with the provisional layout, `mm-ui-layout-capture` from the user's screenshots, keys = `Mm2Keys` policy through `actions`; tests: adapter on retail fixtures (skip without data), keys-vs-clicks command-log parity, `pick` regions | ~1 round; ~1,500-2,000 LOC + ~25 tests | the current MM2 round landed; some `view()` additions from 2.3 (stats, item ids, race / alignment) made by whoever owns `tools/mm2/remake/` | layout unknown until captured; the party command menu is not harnessed (14.7), so the original screen's command area is `hyp` |

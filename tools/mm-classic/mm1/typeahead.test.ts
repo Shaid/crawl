@@ -56,9 +56,32 @@ describe('mm1 typeahead during the delay playback (game-rules 12.2)', () => {
     q.keyDuring('KeyB'); expect(q.pending).toBe('KeyB');
     q.keyDuring(null);                    // the hold ends; the deaf wait flushes the key (clearkey 0xA1D2) and plays whole
     expect(q.play!.i).toBe(1); expect(q.pending).toBeNull();
+    // sound-edges (game-rules 14.6): dosound's poll ends its wait at the key and keeps the key; the machdelay after it then takes the key at its first poll
     const r = start([fr('sound'), fr('machdelay')]);
-    r.keyDuring('KeyC'); expect(r.play!.i).toBe(0); expect(r.pending).toBe('KeyC');
+    r.keyDuring('KeyC'); expect(r.playing).toBe(false); expect(r.pending).toBeNull();
     // null control: a 'soundwait' frame treated as a delay would end at the key
     const n = start([fr('machdelay'), fr('soundwait')]); n.keyDuring('KeyD'); expect(n.play!.i).toBe(1);
+  });
+
+  it('mm1-remake-sound-edges: a key in dosound\'s wait ends it and drops the sound it would start; the kept key ends later dosound waits too, until a delay reads it', () => {
+    const snd = (ms: number): RtFrame => ({ ...fr('sound'), soundMs: ms });
+    const p = start([fr('machdelay'), snd(500), snd(900), fr('slide'), fr('delay'), snd(2000)]);
+    p.keyDuring(null);                                   // a click ends the first delay
+    expect(p.play!.i).toBe(1);
+    p.keyDuring('KeyA');                                  // the wait ends at the key: its sound (500) is not started; the key ends the next wait too (900)
+    expect(p.takeDrops()).toEqual([500, 900]);
+    expect(p.play!.i).toBe(3); expect(p.pending).toBe('KeyA');   // the engine hold leaves the key waiting
+    p.keyDuring(null);                                    // the hold ends; the delay after it takes the key at its first poll
+    expect(p.play!.i).toBe(5); expect(p.pending).toBeNull();
+    expect(p.takeDrops()).toEqual([]);                    // the last wait has no key: its sound plays
+    // null controls: a click in a dosound wait ends the frame and drops nothing; a wait that ended without starting a sound (no soundMs) drops nothing
+    const q = start([snd(100), fr('machdelay')]); q.keyDuring(null); expect(q.takeDrops()).toEqual([]); expect(q.play!.i).toBe(1);
+    const n = start([fr('sound'), fr('machdelay')]); n.keyDuring('KeyB'); expect(n.takeDrops()).toEqual([]);
+  });
+  it('a key typed in an engine hold before a dosound wait ends that wait when the playback reaches it', () => {
+    const p = start([fr('slide'), { ...fr('sound'), soundMs: 300 }, fr('machdelay')]);
+    p.keyDuring('KeyZ'); p.keyDuring(null);
+    expect(p.takeDrops()).toEqual([300]);
+    expect(p.playing).toBe(false); expect(p.pending).toBeNull();
   });
 });

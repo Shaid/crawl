@@ -22,6 +22,8 @@ import { Scene, SW, SH, fitText, wrapText } from '../remaster/scene';
 import { ICONS } from '../remaster/icons';
 import { parsePlan, tradePlan } from './remaster-sheet';
 import { sheetSite } from './sheet-wait';
+import { frontTokens, keyboardOpen, type FeToken } from './remaster-front';
+import type { Mm2View } from '../../mm2/remake/engine';
 
 const have = haveRetail() && existsSync(resolve(RETAIL_DIR, 'fonts/mm2/8'));
 const fetchDisk: FetchData = async n => { const p = resolve(RETAIL_DIR, n); return existsSync(p) ? new Uint8Array(readFileSync(p)) : null; };
@@ -784,5 +786,115 @@ describe.skipIf(!have)('MM2 remaster: the sheet\'s typed amount (game-rules 27, 
     clickPlan(c.rem, c.st, 'plan:cmd.key.Escape@amount', log, codes);
     expect(sheetSite(c.st)).toBe('command');
     expect(Mm2Engine.view(c.st).command!.party!.map(m => m.gold)).toEqual(g0);
+  });
+});
+
+describe('MM2 remaster r4: the front end\'s keys read off its cells (no retail data)', () => {
+  // a made-up screen in the game's notation (no retail text)
+  const rows = [
+    '   A- ZORP QUUX     D-',
+    '   B-               E-',
+    '   C- BLIP',
+    "      'A' - 'E' to Look",
+    "   (Ctrl) 'A' - 'E' to Toggle",
+    "  'Space' for Plenty   'Z' to leave",
+    '  Pick One (1-3)   (ENT) to Again',
+    '  1) RED   2) BLUE',
+    '  [ Really (Y/N)?  ]',
+    '   F) NOT OFFERED   H-ORC',
+  ];
+  it('ranges take the listed rows\' words, empty rows and unoffered markers are no keys, (Ctrl) keys are Ctrl tokens', () => {
+    const t = frontTokens(rows);
+    const id = (x: FeToken) => `${x.ctrl ? '^' : ''}${x.code}:${x.label}${x.entry ? '*' : ''}`;
+    expect(t.map(id)).toEqual(['KeyA:ZORP QUUX', 'KeyC:BLIP', '^KeyA:Toggle: ZORP QUUX', '^KeyC:Toggle: BLIP', 'Space:Plenty', 'KeyZ:leave',
+      'Digit1:RED', 'Digit2:BLUE', 'Enter:Again', 'KeyY:Yes', 'KeyN:No']);
+    // a marker sits where the game drew it (cells), a key of a range is not a picture region
+    expect(t[0]).toMatchObject({ row: 0, col: 3, pic: true });
+    expect(t[2].pic).toBe(false);
+  });
+  it('a long list is an entry list (the party pane\'s rows); the keyboard opens where the screen asks for \'Return\'', () => {
+    const long = ['  A- ONE', '  B- TWO', "  'A' - 'X' to Look", "  (Ctrl) 'A' - 'X' to Mark"];
+    const t = frontTokens(long);
+    expect(t.filter(x => x.entry).map(x => `${x.ctrl ? '^' : ''}${x.key}`)).toEqual(['A', 'B', '^A', '^B']);
+    const v = { mode: 'front', front: { screen: 'create', keys: 0 } } as unknown as Mm2View;
+    expect(keyboardOpen({ keyboard: null, menuLabel: () => '' }, v, frontTokens(["  Type it and Press 'Return' to Keep"]))).toBe(true);
+    expect(keyboardOpen({ keyboard: null, menuLabel: () => '' }, v, t)).toBe(false);
+    expect(keyboardOpen({ keyboard: false, menuLabel: () => '' }, v, frontTokens(["  Press 'Return'"]))).toBe(false);
+    expect(keyboardOpen({ keyboard: null, menuLabel: () => '' }, { mode: 'control' } as unknown as Mm2View, [])).toBe(true);
+  });
+});
+
+describe.skipIf(!have)('MM2 remaster r4: front end and control room by mouse (retail files)', () => {
+  const fe = async (seed: number, item?: string) => {
+    const c = await setup(seed, { front: true });
+    if (item) run(c.rem, c.st, [`menu.${item}`]);
+    return c;
+  };
+  const clickRun = (c: Awaited<ReturnType<typeof setup>>, id: string, log: Mm2Cmd[]) => {
+    c.rem.compose(c.st);
+    const out = click(c.rem, c.st, id);
+    expect(out, `${id} is a region`).not.toBeNull();
+    run(c.rem, c.st, out!.send, log);
+    return out!;
+  };
+  it('every front screen and the control room: regions are listed actions, and there are buttons beyond the frame', async () => {
+    const shots: [string, Awaited<ReturnType<typeof setup>>][] = [];
+    for (const item of ['about', 'town', 'roster', 'create']) shots.push([item, await fe(5, item)]);
+    const t = await fe(5); shots.push(['title', t]);
+    const v = await fe(5, 'roster'); run(v.rem, v.st, ['front.key.KeyA']); shots.push(['viewer-page', v]);
+    const cr = await setup(5); run(cr.rem, cr.st, []); Mm2Engine.step(cr.st, [{ kind: 'controlRoom' }]); expect(cr.st.mode).toBe('control'); shots.push(['control', cr]);
+    for (const [name, c] of shots) {
+      const n = checkRegions(c.rem, c.st);
+      expect(n, `${name}: action regions`).toBeGreaterThan(0);
+      expect(c.rem.scene.regions.some(r => r.id === 'ui:frame' && name !== 'title'), name).toBe(false);
+      if (process.env.MM2_REMASTER_SHOTS) shot(`front-${name}`, c.rem.scene, c.pres, await frame(c.pres, c.st));
+    }
+    // the viewer's character page offers its Ctrl keys (rename / delete) as buttons; the adapter lists them there now
+    expect(v.rem.scene.regions.some(r => /^action:front\.ctrl\.[A-Z]$/.test(r.id))).toBe(true);
+    // the control room: the keyboard is up, its keys are the room's own (ctl.key.*)
+    expect(cr.rem.scene.regions.some(r => r.id === 'action:ctl.key.Enter')).toBe(true);
+  });
+  it('the roster by clicks (add a member, leave with Z) = by keys: the same commands and bytes; the game is then exploring', async () => {
+    const a = await fe(7), b = await fe(7);
+    const logA: Mm2Cmd[] = [];
+    clickRun(a, 'action:menu.town', logA);
+    clickRun(a, 'action:front.ctrl.A', logA);
+    clickRun(a, 'action:front.key.KeyZ', logA);
+    const logB: Mm2Cmd[] = [];
+    for (const k of ['Enter']) { const act = b.pres.keyAction(b.st, k)!; const c = b.pres.apply(b.st, act.id)!; logB.push(c); Mm2Engine.step(b.st, [c]); }
+    run(b.rem, b.st, ['front.ctrl.A'], logB);   // Ctrl-letters have no DOM code of their own in the list: the view sends them as feKey 1..24
+    for (const k of ['KeyZ']) { const act = b.pres.keyAction(b.st, k)!; const c = b.pres.apply(b.st, act.id)!; logB.push(c); Mm2Engine.step(b.st, [c]); }
+    expect(logA).toEqual(logB);
+    expect(Buffer.from(Mm2Engine.save(a.st)).equals(Buffer.from(Mm2Engine.save(b.st)))).toBe(true);
+    expect(a.st.mode).not.toBe('front');
+  });
+  it('creation\'s name by the on-screen keyboard; the keyboard switch is presentation only (null controls)', async () => {
+    const c = await fe(9, 'create');
+    const log: Mm2Cmd[] = [];
+    // answer each question with the first offered digit button until the name is asked (the keyboard opens by itself)
+    for (let i = 0; i < 8 && !c.rem.scene.regions.some(r => r.id === 'action:front.key.KeyQ'); i++) {
+      c.rem.compose(c.st);
+      if (c.rem.scene.regions.some(r => r.id === 'action:front.key.KeyQ')) break;
+      const d = c.rem.scene.regions.find(r => /^action:front\.key\.Digit\d$/.test(r.id));
+      expect(d, 'a digit button').toBeTruthy();
+      clickRun(c, d!.id, log);
+    }
+    expect(c.rem.scene.regions.some(r => r.id === 'action:front.key.KeyQ')).toBe(true);
+    const before = Mm2Engine.save(c.st);
+    // the switch hides the keyboard: no command, no state change, no letter regions
+    const out = clickRun(c, 'ui:keyboard', log);
+    expect(out.send).toEqual([]);
+    expect(Buffer.from(Mm2Engine.save(c.st)).equals(Buffer.from(before))).toBe(true);
+    c.rem.compose(c.st);
+    expect(c.rem.scene.regions.some(r => r.id === 'action:front.key.KeyQ')).toBe(false);
+    clickRun(c, 'ui:keyboard', log);
+    // two letters and Delete typed by clicks change the name line as the keys do
+    const k = await fe(9, 'create');
+    const keyLog: Mm2Cmd[] = [];
+    for (const cmd of log) { keyLog.push(cmd); Mm2Engine.step(k.st, [cmd]); }
+    for (const id of ['action:front.key.KeyQ', 'action:front.key.KeyX', 'action:front.key.Backspace']) clickRun(c, id, log);
+    run(k.rem, k.st, ['front.key.KeyQ', 'front.key.KeyX', 'front.key.Backspace'], keyLog);
+    expect(log).toEqual(keyLog);
+    expect(Buffer.from(Mm2Engine.save(c.st)).equals(Buffer.from(Mm2Engine.save(k.st)))).toBe(true);
   });
 });
