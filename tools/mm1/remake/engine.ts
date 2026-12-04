@@ -1,5 +1,5 @@
 /**
- * Might & Magic I (DOS/EGA) remake engine, rounds 1-4 (docs/mm1/remake-plan.md): the fourth implementation of tools/remake/engine.ts and the
+ * Might & Magic I (DOS/EGA) remake engine, rounds 1-5 (docs/mm1/remake-plan.md): the fourth implementation of tools/remake/engine.ts and the
  * first for MM1. A thin, UI-free layer over the harness-verified rules in tools/mm1/*.ts (no rule code shared with MM2: see
  * docs/mm1/mm2-engine-port-study.md). Everything lives in one memory image laid out as the game lays it out (`image.ts`), so the verified ports run
  * on it exactly as they ran in the Unicorn oracle.
@@ -8,7 +8,9 @@
  * run from the image with video, so the game draws them; rounds 1-3 ran the ports `Surprise` / `combatInit` + `CombatLoop`, kept for old saves), event
  * (round 2: the game's own bytes run by the interpreter in
  * `runtime.ts` - special cells, shops / temple / tavern / training / food / statues reached from them, the inn and the main menu, the chest flow),
- * over (party dead / the deliberate age hang).
+ * over (the deliberate age hang; rounds 1-4 also the party's death, which round 5 runs from the image: `alldead`'s screen, then the main menu).
+ * Round 5: the game's timed delays still pass at once inside a command (turn based), but the screen at each is kept (`Mm1State.frames`) for the shell
+ * to play back on real time; `newGame({ screen })` starts on any screen (`starts.ts`).
  * Prompts: an event run (round 4: the greeting and the battle too) stops at a key wait with its CPU state; the engine keeps a memory and video snapshot
  * there and the next key continues the run from it (rounds 1-3 replayed the routine from its start with the longer script; all state, RNG included, is
  * in memory, so both are exact).
@@ -17,12 +19,13 @@
  *
  * Evidence grades: harness = the routine is diffed against MM.EXE under Unicorn; code = read from the code, not run; stub = reported, not executed.
  */
-import { Mm1Mem, image, loadRoster, formParty, loadScreen, screenFor, setFacing, facingOf, member, diffRuns, applyRuns, egaSetup, startUp, TOWN_STARTS, X, Y, NPARTY, type Mm1Files, type Runs } from './image.ts';
+import { Mm1Mem, image, loadRoster, formParty, loadScreen, screenFor, setFacing, facingOf, member, diffRuns, applyRuns, egaSetup, startUp, TOWN_STARTS, X, Y, NPARTY, MAZE1, type Mm1Files, type Runs } from './image.ts';
 import { Mm1Video, type VideoSave } from './video.ts';
 import { cellLoad, parseOvr, tableLayout, dispatch, type Ovr } from '../ovr.ts';
-import { parseMapSlugsFromExe, MM1_MAP_FILE_SIZE } from '../map.ts';
+import { parseMapSlugsFromExe, MM1_MAP_FILE_SIZE, findEntry } from '../map.ts';
+import { MM1_STARTS } from '../starts.ts';
 import { Step, Surprise, Rest, Door } from '../world.ts';
-import { rtRun, RT, INN_WAIT, type RtOut, type RtPhase } from './runtime.ts';
+import { rtRun, RT, INN_WAIT, grabPlanes, type RtOut, type RtPhase, type RtFrame } from './runtime.ts';
 import type { CpuState } from '../x86.ts';
 import { siteOf } from './battle.ts';
 import { encGen, victory, resOut } from '../after.ts';
@@ -36,7 +39,7 @@ export interface Mm1World { files: Mm1Files; base: Mm1Mem; ovr: Map<number, Ovr>
 
 export type Mm1Mode = 'explore' | 'greeting' | 'battle' | 'event' | 'over';
 /** what an event run is: a special cell (and the screens its handler leads to), the inn / main menu, the chest */
-export type Mm1EventKind = 'cell' | 'inn' | 'chest' | 'explore' | 'create' | 'greeting' | 'battle' | 'pause';
+export type Mm1EventKind = 'cell' | 'inn' | 'chest' | 'explore' | 'create' | 'greeting' | 'battle' | 'pause' | 'dead' | 'menu';
 export type Mm1Cmd =
   | { kind: 'move'; dir: 'forward' | 'back' }
   | { kind: 'turn'; dir: 'left' | 'right' }
@@ -62,6 +65,8 @@ export type Mm1Event = { tick: number } & (
   | { what: 'encounter'; monsters: number }
   | { what: 'prompt'; mode: Mm1Mode; site?: Site; kind?: Mm1EventKind }
   | { what: 'battle'; result: 'won' | 'ran' | 'dead' }
+  /** round 5: the party is dead (`alldead` 0x6555 from the image: the death screen, then the main menu) */
+  | { what: 'alldead' }
   | { what: 'calls'; calls: Call[] }
   | { what: 'refused'; why: string }
   | { what: 'over'; why: string });
@@ -105,6 +110,10 @@ export interface Mm1State {
   chain?: number;
   /** round 3: EGA video memory, the back buffer and the shape buffers, drawn by the game's own routines (`mm1-runtime-puts`) */
   video: Mm1Video;
+  /** round 5 (`mm1-remake-delays`): the screens the game held at its timed delays during the last `step` call, in order (the shell plays them on
+   *  real time before the final picture); transient, not saved. `frameTick` = the tick they belong to. */
+  frames?: RtFrame[];
+  frameTick?: number;
 }
 
 /** a party member as the record holds it (data-structure.md "ROSTER.DTA"): the presentation layer's adapter maps it, labels come from the game's tables */
@@ -161,7 +170,20 @@ function enter(st: Mm1State, screen: number, out: Mm1Event[]) {
   const r = rtRun(st.mem, LOADTYPE, { keys: [], roster: unb64(st.roster), video: st.video, pix: pixOf(st) });
   if (r.stop === 'unmodelled') emit(st, out, { what: 'unmodelled', why: `loadtype: ${r.why}` });
 }
-const LOADTYPE = 0x4639, RESFRINN = 0x45eb, INNOUT = 0x64a6;
+const LOADTYPE = 0x4639, RESFRINN = 0x45eb, INNOUT = 0x64a6, LOADMSG = 0x50af;
+
+/** round 5 (play audit): `loadnext` CODE+0x509D whole, as the game runs it: its message (0x50AF, three `ph2` lines, from the image), `loadmaze` (the
+ *  engine's), `loadtype` (from the image) and then **`resfrinn`** 0x45EB (clear, command list, party lines; it ends in `draw`). Rounds 2-4 went from
+ *  `loadtype` straight to `draw`, so after an exit the bottom rows and the command column showed `loadtype`'s scratch in the back buffer. */
+function loadNext(st: Mm1State, out: Mm1Event[], scr: number) {
+  const r = rtRun(st.mem, LOADMSG, { keys: [], roster: unb64(st.roster), video: st.video, pix: pixOf(st), frames: st.frames });
+  if (r.stop === 'unmodelled') emit(st, out, { what: 'unmodelled', why: `loadnext message: ${r.why}` });
+  if (st.frames && st.video) st.frames.push({ units: SLIDE_UNITS, via: 'load', planes: grabPlanes(st.video) });
+  enter(st, scr, out);
+  script(st, out, RESFRINN, {}, 'cell');
+}
+/** round 5: how long a chained arrival's picture is held, in `machdelay` units (hyp: the game redraws at once and loops on the keyboard) */
+export const SLIDE_UNITS = 60;
 const pixOf = (st: Mm1State) => ({ wallpix: st.world.files.wallpix, monpix: st.world.files.monpix });
 
 /** `draw` (the engine's arrival on a square, after a step, a screen change, a battle, a shop exit, a handler's `jmp draw`): the verified cell
@@ -170,6 +192,8 @@ const pixOf = (st: Mm1State) => ({ wallpix: st.world.files.wallpix, monpix: st.w
 function arrive(st: Mm1State, out: Mm1Event[]) {
   const m = st.mem;
   st.chain = (st.chain ?? 0) + 1;
+  // round 5: an arrival chained inside one command (a slide, a spinning floor, a teleport that redraws) shows the picture it left for a moment (hyp)
+  if (st.chain > 1 && st.frames) st.frames.push({ units: SLIDE_UNITS, via: 'slide', planes: grabPlanes(st.video) });
   if (st.chain > 128) { emit(st, out, { what: 'unmodelled', why: 'arrival loop (128 chained redraws in one command)' }); return; }   // CAVE2's slide runs 25 squares
   // the verified cell loader on a copy names the square for the event log; the game's own `draw` (cell loader + view + `setgraph`) then runs
   // from the image on the real memory (round 3) and goes on into `stclr`
@@ -207,7 +231,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   const ev = st.event!;
   const m = applyRuns(st.world.base, ev.snap);
   const video = Mm1Video.restore(ev.vsnap);
-  const r = rtRun(m, ev.entry, { keys: ev.keys, regs: ev.regs, roster: unb64(ev.roster0), video, enter: ev.enter, pix: pixOf(st), kbk: ev.kbk,
+  const r = rtRun(m, ev.entry, { keys: ev.keys, regs: ev.regs, roster: unb64(ev.roster0), video, enter: ev.enter, pix: pixOf(st), kbk: ev.kbk, frames: st.frames,
     resume: ev.cpu ? { cpu: ev.cpu, kn: ev.kn ?? 0, phase: ev.phase, at: ev.paused ? 'stop' : undefined } : undefined });
   const refusedKey = r.stop === 'unmodelled' || r.stop === RT.CREATE || r.stop === RT.VIEWALL;
   if (refusedKey) {
@@ -225,7 +249,12 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   }
   for (const t of merged) say(st, out, t.text, t.row, t.col);
   ev.shown = r.texts.length;
-  for (let i = ev.marksShown ?? 0; i < r.marks.length; i++) emit(st, out, { what: 'battle', result: r.marks[i] });
+  for (let i = ev.marksShown ?? 0; i < r.marks.length; i++) {
+    if (r.marks[i] !== 'dead') { emit(st, out, { what: 'battle', result: r.marks[i] }); continue; }
+    // round 5: `alldead` from the image (in a battle, or a trap / a handler outside one)
+    if (ev.kind === 'battle' || ev.kind === 'greeting') emit(st, out, { what: 'battle', result: 'dead' });
+    emit(st, out, { what: 'alldead' });
+  }
   ev.marksShown = r.marks.length;
   st.mem = m;
   st.video = video;
@@ -244,6 +273,11 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
     ev.snap = diffRuns(m, st.world.base); ev.vsnap = video.save(); ev.roster0 = st.roster;
     ev.cpu = r.cpu; ev.kn = r.kn; ev.phase = r.phase; ev.keys = []; ev.shown = 0; ev.marksShown = 0; ev.paused = false;
     // round 4: the encounter and the battle are image runs too; the mode follows the phase the run is in
+    if (r.phase === 'dead' || r.phase === 'menu' || r.phase === 'inn') {
+      // round 5: the death screen (Enter), then the main menu (C create, V view all, 1..5 a town's inn) and the inn; all the game's screens
+      ev.kind = r.phase; st.mode = 'event';
+      emit(st, out, { what: 'prompt', mode: 'event', kind: ev.kind }); return;
+    }
     if (r.phase === 'greeting' || r.phase === 'battle') {
       if (ev.kind !== r.phase) { if (r.phase === 'battle') emit(st, out, { what: 'encounter', monsters: m.r8(0x3c1d) }); ev.kind = r.phase; }
       st.mode = r.phase;
@@ -251,7 +285,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
       emit(st, out, { what: 'prompt', mode: st.mode, site: st.site, kind: ev.kind });
       return;
     }
-    if (ev.kind === 'greeting' || ev.kind === 'battle' || ev.kind === 'pause') ev.kind = 'cell';
+    if (ev.kind === 'greeting' || ev.kind === 'battle' || ev.kind === 'pause' || ev.kind === 'dead' || ev.kind === 'menu') ev.kind = ev.kind === 'menu' ? 'inn' : 'cell';
     st.mode = 'event';
     emit(st, out, { what: 'prompt', mode: 'event', kind: ev.kind }); return;
   }
@@ -265,7 +299,7 @@ function terminal(st: Mm1State, out: Mm1Event[], r: RtOut) {
   const m = st.mem;
   switch (r.stop) {
     case RT.DRAW: arrive(st, out); return;
-    case RT.LOADNEXT: enter(st, screenFor(m, r.ax & 0xff, r.bx & 0xff, r.bp), out); arrive(st, out); return;
+    case RT.LOADNEXT: loadNext(st, out, screenFor(m, r.ax & 0xff, r.bx & 0xff, r.bp)); return;
     // the inn exit: loadmaze (the engine's), then the game's own `loadtype` + `resfrinn` (clear, command list, party names, `draw`)
     case RT.INNEXIT: {
       const scr = screenFor(m, r.ax & 0xff, r.bx & 0xff, 1);
@@ -403,9 +437,7 @@ function explore(st: Mm1State, out: Mm1Event[], c: Mm1Cmd) {
   const edge = EDGES[r.stop];
   if (edge) {
     m.w8(edge.set[0], edge.set[1]);
-    const scr = screenFor(m, getod(m, edge.al), getod(m, edge.bl), getod(m, edge.bp));
-    enter(st, scr, out);
-    arrive(st, out);
+    loadNext(st, out, screenFor(m, getod(m, edge.al), getod(m, edge.bl), getod(m, edge.bp)));
     return;
   }
   emit(st, out, { what: 'blocked', stop: r.stop });
@@ -430,7 +462,14 @@ function restCmd(st: Mm1State, out: Mm1Event[]) {
 }
 
 /** `inn`: start at the inn of `town` (the game's own inn screen: pick the party with the game's keys, X leaves) instead of a formed party */
-export interface Mm1NewGame { town?: number; party?: number[]; inn?: boolean }
+export interface Mm1NewGame {
+  town?: number; party?: number[]; inn?: boolean;
+  /** round 5: start at the game's main menu (as after the title), with nobody in the party */
+  menu?: boolean;
+  /** round 5 (`mm1-start-nontown`, debug / walker): start on this MAZEDATA screen instead of the town (a town screen keeps the inn exit's square; another
+   *  screen its teleport / stairs arrival from `MM1_STARTS`, else its first open square), facing `facing` (default north) */
+  screen?: number; facing?: number;
+}
 
 export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = {
   id: 'mm1',
@@ -467,8 +506,13 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     m.w8(X, t.x); m.w8(Y, t.y);
     const st: Mm1State = { world, mem: m, mode: 'explore', screen: 0, tick: 0, roster: b64(world.files.roster.subarray(0, 0x900)), lines: [], video: new Mm1Video() };
     const out: Mm1Event[] = [];
-    enter(st, screenFor(m, t.al, t.bl, 1), out);
-    if (!o.inn) {
+    if (o.screen !== undefined && !o.inn && o.screen >= 0 && o.screen < world.files.slugs.length) {
+      const scr = o.screen, town0 = TOWN_STARTS.findIndex(q => screenFor(m, q.al, q.bl, 1) === scr);
+      enter(st, scr, out);
+      const at = town0 >= 0 ? TOWN_STARTS[town0] : MM1_STARTS[scr] ?? (() => { const [x, y] = findEntry(m.ds.subarray(MAZE1, MAZE1 + 256)); return { x, y }; })();
+      m.w8(X, at.x); m.w8(Y, at.y); setFacing(m, o.facing ?? (town0 >= 0 ? TOWN_STARTS[town0].facing : 0));
+    } else enter(st, screenFor(m, t.al, t.bl, 1), out);
+    if (!o.inn && !o.menu) {
       // the inn exit's tail: `resfrinn` (clrp2, pcomand, pnames2) then `draw` (the engine's arrival)
       script(st, out, RESFRINN, {}, 'cell');
     } else {
@@ -476,13 +520,17 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
       loadRoster(m, world.files.roster);
       for (let i = 0; i < 6; i++) m.w8(0x2395 + i, 0xff);
       m.w8(NPARTY, 0);
-      script(st, out, RT.TOWN, { ax: 0x30 + town }, 'inn');
+      // round 5: `menu` = the game's main menu (`gostart` 0x5202, where the title hands over): C create, V view all, 1..5 a town's inn
+      if (o.menu) script(st, out, RT.GOSTART, {}, 'menu');
+      else script(st, out, RT.TOWN, { ax: 0x30 + town }, 'inn');
     }
     st.tick = 0;
     return st;
   },
   step(st: Mm1State, cmds: Mm1Cmd[]): Mm1Event[] {
     const out: Mm1Event[] = [];
+    // round 5: the frames of this call's commands (the shell plays them, then the picture as it stands)
+    st.frames = []; st.frameTick = st.tick + cmds.length;
     for (const c of cmds) {
       st.tick++;
       st.chain = 0;
@@ -555,7 +603,9 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'battle set-up and round driver (attack, fight, shoot, block, run, delay, exchange, cast, use, view; monster turns) from the image, drawn by the game\'s display routines', grade: 'harness', note: 'every combatinit / combatloop vector replays from the image; display scratch census (250 battles); rtbattle with video' },
   { area: 'battle won (victory), resorlp2, runcomb from the image', grade: 'harness', note: 'victory vectors from the image; rtbattle / rtview runs through to draw' },
   { area: 'continuing an event / battle at its key wait (CPU state) instead of replaying it', grade: 'code', note: 'key by key equals one run with the whole script (engine / events tests)' },
-  { area: 'the battle won\'s timed pause (0xA1D5) held until a key; other timed delays pass at once', grade: 'hyp' },
+  { area: 'the game\'s death screen alldead 0x6555 from the image: its texts, the Enter wait (mykbhit / mygetch), gostart -> the main menu -> a town\'s inn', grade: 'harness', note: 'rtdead vectors (Unicorn, video, the engine stub set with mygetch from the key script); round 5' },
+  { area: 'timed delays (machdelay and its callers: battle messages, the victory pause, statues ...) recorded as frames with their unit counts, played back by the shell; chained arrivals shown for a moment', grade: 'hyp', note: 'what is shown and the unit counts are the run\'s own (code); the milliseconds per unit (2) and the slide hold are a choice: the game calibrates its unit at start-up (mach_set_)' },
+  { area: 'start on a non-town screen (newGame screen, walker): a teleport / stairs arrival from the harness event table', grade: 'code', note: 'the arrivals are harness (ovr-events); picking one per screen is a convention (tools/mm1/starts.ts)' },
   { area: 'search (Door) -> chest flow 0x3740 run from the image; bash -> door trap 0x3749', grade: 'harness', note: 'Door and the chest / trap flows are harness-replayed alone; the engine stub set is replayed by rtcell' },
   { area: 'rest (Rest)', grade: 'harness' },
   { area: 'party formation at the inn exit, roster load, town starts', grade: 'code', note: 'the inn screen itself now runs from the image (rtinn vectors)' },

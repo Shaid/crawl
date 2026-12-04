@@ -59,7 +59,7 @@ describe.skipIf(!have)('MM1 engine round 4: the encounter and the battle drawn b
         expect(bad(ev), `seed ${seed} key ${k}`).toEqual([]);
         for (const e of ev) if (e.what === 'battle') { if (e.result === 'won') tally.won++; else if (e.result === 'ran') tally.ran++; else tally.dead++; }
       }
-      // leave whatever followed (the victory pause, a screen: Esc); then the engine is exploring, in an event, or the game is over
+      // leave whatever followed (a screen, the death screen and the main menu: Esc / Enter); then the engine is exploring, in an event, or the game is over
       for (let i = 0; i < 4 && Mm1Engine.view(st).mode === 'event'; i++) key(st, 0x1b);
       expect(['explore', 'over', 'event']).toContain(Mm1Engine.view(st).mode);
     }
@@ -84,11 +84,13 @@ describe.skipIf(!have)('MM1 engine round 4: the encounter and the battle drawn b
     let won = false;
     for (let i = 0; i < 300 && Mm1Engine.view(st).mode === 'battle'; i++) won = key(st, st.mem.r8(0x38b7) !== 0x20 ? 'A' : 'B').some(e => e.what === 'battle' && e.result === 'won') || won;
     if (won) {
-      // the battle won's timed pause: the experience message stays on the screen until a key, which the game does not see
-      expect(Mm1Engine.view(st).mode).toBe('event');
-      expect(Mm1Engine.view(st).kind).toBe('pause');
-      expect(lit(st, 0, 0, 240, 128)).toBeGreaterThan(100);
-      expect(bad(key(st, 'Z'))).toEqual([]);
+      // round 5: the battle won's timed pause is no longer held until a key: it is a frame of the shell's delay playback (the experience message,
+      // 0x700 units), and the run goes on to `draw`
+      expect(Mm1Engine.view(st).kind).not.toBe('pause');
+      const f = st.frames!.find(q => q.units === 0x700);
+      expect(f).toBeTruthy();
+      let n = 0; for (let o = 0; o < 40 * 128; o++) if (f!.planes[o] | f!.planes[8000 + o] | f!.planes[16000 + o] | f!.planes[24000 + o]) n++;
+      expect(n).toBeGreaterThan(100);
     }
     expect(['explore', 'over', 'event']).toContain(Mm1Engine.view(st).mode);
     if (Mm1Engine.view(st).mode === 'explore') expect(lit(st, 240, 0, 320, 128)).toBeGreaterThan(100);   // the command list is back

@@ -33,7 +33,7 @@ function replay(v: any, o: { wrongMask?: boolean; cga?: boolean } = {}) {
   video.shp.forEach((b, k) => lcgFill(b, v.args.seed + 11 + k, 0x5780));
   video.wrongMask = !!o.wrongMask;
   const texts: RtText[] = [], roster = new Uint8Array(0x900), used = { n: 0 };
-  const stubs = rtStubs({ keys: [], roster, video }, texts, roster, used);
+  const stubs = rtStubs({ keys: [], roster, video, set: 4 }, texts, roster, used);
   const log = { ports: [] as [number, number][], ints: [] as [number, number][] };
   const x = x86Video(m, imageFetch(a => cs[a]), stubs, v.args.stops ?? [], video, log);
   Object.assign(x, v.regs);

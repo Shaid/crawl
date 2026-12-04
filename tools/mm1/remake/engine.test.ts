@@ -44,8 +44,7 @@ d('MM1 engine (retail data)', () => {
       ev = Mm1Engine.step(st, [{ kind: 'key', key }]);
       if (ev.some(e => e.what === 'refused')) Mm1Engine.step(st, [{ kind: 'key', key: 0x42 }]);
     }
-    // round 4: a battle won holds its experience message until a key (the victory pause)
-    if (Mm1Engine.view(st).kind === 'pause') Mm1Engine.step(st, [{ kind: 'key', key: 0x20 }]);
+    // round 5: the victory pause is a frame of the shell's playback (round 4 held it until a key); a lost battle is the game's death screen
     expect(['explore', 'over', 'event']).toContain(Mm1Engine.view(st).mode);
   });
   it('round 4: the battle runs from the image; feeding it key by key equals one run with the whole script (picture included)', () => {

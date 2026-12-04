@@ -16,7 +16,7 @@
  * where the run is); `units_battle.py` records whole runs with this stub set (`rtbattle`, `rtview`).
  */
 import { X86, X86Unsupported, type StubDef, type CpuState } from '../x86.ts';
-import type { Mm1Video } from './video.ts';
+import { PLANE, type Mm1Video } from './video.ts';
 import { imageFetch } from '../ovr.ts';
 import type { Mm1Mem } from './image.ts';
 import { ROSTER, ROSTER_SIZE } from './image.ts';
@@ -56,20 +56,44 @@ export const RT = {
 const TERMINALS = [RT.IDLE, RT.INWAIT, RT.DRAW, RT.LOADNEXT, RT.ENCOUNTER, RT.ALLDEAD, RT.INNEXIT, RT.CREATE, RT.VIEWALL];
 /** round 3: with video memory the main menu's create and view-all screens run from the image too (they are screens, not engine terminals);
  *  round 4: so do the encounter, the greeting and the battle (`encounter` 0x2F87 -> `loadcom` -> `combat` 0x9736 -> the round driver -> `victory` /
- *  `runcomb` -> `resorlp2` -> `draw`), whose display routines draw the game's own encounter and battle screens */
-export const TERMINALS_V = [...TERMINALS.filter(t => t !== RT.CREATE && t !== RT.VIEWALL && t !== RT.ENCOUNTER), RT.PAUSE];
+ *  `runcomb` -> `resorlp2` -> `draw`), whose display routines draw the game's own encounter and battle screens.
+ *  Round 5: `alldead` 0x6555 runs too (`mm1-remake-alldead`: its screen, the Enter wait through `mykbhit` / `mygetch`, then `gostart` -> the main menu),
+ *  and the battle won's pause 0xA1D5 is no longer a stop: its 0x700 `machdelay`s are one timed frame of the shell's playback (`mm1-remake-delays`) */
+export const TERMINALS_V = TERMINALS.filter(t => t !== RT.CREATE && t !== RT.VIEWALL && t !== RT.ENCOUNTER && t !== RT.ALLDEAD);
+/** round 4's video terminals (the victory pause held until a key): kept for saves made at that pause */
+export const TERMINALS_V4 = [...TERMINALS.filter(t => t !== RT.CREATE && t !== RT.VIEWALL && t !== RT.ENCOUNTER), RT.PAUSE];
 
 /** round 4: where a run is, from the last of these addresses it executed (the engine's modes while a key wait is open) */
 export const PHASES: Record<number, RtPhase> = {
   0x2f87: 'greeting',      // `encounter`: the group, the greeting menu
   0x9736: 'battle',        // `combat`: set-up, the round driver
   0xa255: 'cell',          // `resorlp2`: the battle is over, `draw` follows
+  0x6555: 'dead',          // round 5: `alldead`, the party's death screen (waits for Enter)
+  0x5202: 'menu',          // round 5: `gostart`'s body, the main menu (after the death screen, or Esc at the inn)
+  0x6036: 'inn',           // round 5: `town`, the inn (from the main menu's town digit)
 };
-export type RtPhase = 'greeting' | 'battle' | 'cell';
-/** round 4: how a battle ended (addresses the run passed): `victory` 0x9FC1, `runcomb` 0xA242 */
-export const MARKS: Record<number, string> = { 0x9fc1: 'won', 0xa242: 'ran' };
+export type RtPhase = 'greeting' | 'battle' | 'cell' | 'dead' | 'menu' | 'inn';
+/** round 4: how a battle ended (addresses the run passed): `victory` 0x9FC1, `runcomb` 0xA242; round 5: `alldead` 0x6555 (in or out of a battle) */
+export const MARKS: Record<number, string> = { 0x9fc1: 'won', 0xa242: 'ran', 0x6555: 'dead' };
 
 export class NeedKey extends Error { constructor() { super('needs a key'); } }
+
+/** round 5 (`mm1-remake-delays`): the screen as it stood at one of the game's timed delays, and how long the game holds it there */
+export interface RtFrame {
+  /** `machdelay` units (CODE+0x661's AX: the loop polls the keyboard AX * machine * 3/16 + 1 times; a key ends it early) */
+  units: number;
+  /** what called it: `delay` 0x2461 (BX * DS:0xDA4), `dl1` 0x837A / `delayt` 0x8377 (BX * DS:0x2A8A), a bare `machdelay` (the battle's 0xC219,
+   *  0x3FEA, the victory pause 0xA1D5); 'slide' = a chained arrival (the engine's, see engine.ts) */
+  via: string;
+  /** the four EGA planes (8000 bytes each, plane-major) as they were */
+  planes: Uint8Array;
+}
+/** the four planes of A000 as one copy (what the shell shows for a frame) */
+export function grabPlanes(v: Mm1Video): Uint8Array {
+  const out = new Uint8Array(4 * PLANE);
+  for (let p = 0; p < 4; p++) out.set(v.planes[p].subarray(0, PLANE), p * PLANE);
+  return out;
+}
 
 export interface RtText { text: string; row: number; col: number; inverse: boolean }
 export interface RtOut {
@@ -129,6 +153,10 @@ export const DRAWN = new Set(['clrbtm2', 'clrall7', 'setgraph', 'pnames', 'clrte
   'escbtm', 'settext', 'scrn', 'notparty', 'btmview',
   // round 4: `puttoscr` CODE+0xC5AD (one character at a cursor through `puts`: the battle screen's rules), harness `rtbattle`
   'puttoscr']);
+/** round 5 (play audit): `clear7` CODE+0x246B (clears the bottom text rows; called from the tavern 0x2560, a statue 0x27AA and 0x29F4: without it the tavern menu was printed over
+ *  the party lines) and `backview` CODE+0x74B6 (the character sheet's return after a command: `viewmo`, the sheet again) run for real too; harness
+ *  `rtview5` / `rtdead`. The recorded round-4 vectors replay with `set: 4`. */
+export const DRAWN5 = new Set([...DRAWN, 'clear7', 'backview']);
 
 export interface RtOpts {
   keys: number[];
@@ -146,6 +174,12 @@ export interface RtOpts {
   /** round 4: continue a run that stopped at a key wait (its memory and video are the caller's `m` / `video`): the CPU state, the `mykbhit` poll
    *  count and the phase it had; `keys` are the keys from there on. Exactly the run that a replay from the start with the whole script would make. */
   resume?: { cpu: CpuState; kn: number; phase?: RtPhase; at?: 'stop' };
+  /** round 5: collect a frame at each timed delay (video runs; the delay leaves still return at once, their calls are logged as before) */
+  frames?: RtFrame[];
+  /** round 5: stop at the victory pause as round 4 did (a save made there) */
+  holdPause?: boolean;
+  /** the stub set with video: 5 (default, the engine's: `DRAWN5`) or 4 (rounds 3-4: `DRAWN`, what `rtscreen` / `rtbattle` / `rtview` recorded) */
+  set?: 4 | 5;
 }
 
 /** code ranges whose printing is screen furniture, not a message: pnames / pnames2 / pcomand 0x4118..0x42C3, namestxt 0x83F0..0x8470, the character
@@ -183,13 +217,44 @@ export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { 
   if (o.video) s.set(0x197b, { name: 'noteoff' });
   const pics = !!(o.video && o.pix?.wallpix && o.pix?.monpix);
   if (pics) s.set(0x231, { name: 'readpix', args: x => [x.r16(x.sp + 2), x.mem.r16(0x90b8)], fn: x => readPix(x, x.r16(x.sp + 2) === 0x55 ? o.pix!.monpix! : o.pix!.wallpix!) });
-  for (const [a, n] of Object.entries(LEAVES)) if (!(o.video && DRAWN.has(n)) && !(pics && PICTURES.has(n))) s.set(Number(a), { name: n, args: n === 'noises' || n === 'treaspix' || n === 'monstpix' || n === 'delay' || n === 'dl1'
+  const drawn = o.set === 4 ? DRAWN : DRAWN5;
+  for (const [a, n] of Object.entries(LEAVES)) if (!(o.video && drawn.has(n)) && !(pics && PICTURES.has(n))) s.set(Number(a), { name: n, args: n === 'noises' || n === 'treaspix' || n === 'monstpix' || n === 'delay' || n === 'dl1'
     ? (x: X86) => [n === 'noises' ? x.ax & 255 : x.bx] : undefined });
   if (!o.video) {
     s.set(0x43e6, { name: 'home', fn: x => { x.mem.w8(0x3bdc, 0); x.mem.w8(0x3bdd, 0); } });
     // outline 0x445E: home, the frame, and `push [3BB9] ... pop [3BDD]` (the word at 3BB9 ends in 3BDD/3BDE)
     s.set(0x445e, { name: 'outline', fn: x => { x.mem.w8(0x3bdc, 0); x.mem.w8(0x3bdd, 0); x.mem.w16(0x3bdd, x.mem.r16(0x3bb9)); } });
     s.set(0xbcc, { name: 'puts', args: x => [x.mem.r16(0x3bd4), x.mem.r16(0x10f), x.mem.r16(0x111)], fn: x => putsModel(x.mem, texts) });
+  }
+  if (o.video) {
+    // round 5: `mygetch` CODE+0x349, the keyboard read behind `mykbhit` that `alldead`'s Enter wait (0x6619..0x6627) calls directly (every other
+    // caller is `wait_`, a stub, or a stubbed leaf): the next key of the script, as `wait_`; the run stops for a key when the script is out
+    s.set(0x349, {
+      name: 'mygetch',
+      args: x => { used.at = x.r16(x.sp); if (used.n >= o.keys.length) throw new NeedKey(); return [o.keys[used.n++]]; },
+      fn: x => { x.ax = x.calls[x.calls.length - 1][1][0] & 0xff; },
+    });
+  }
+  if (o.video && o.frames) {
+    // round 5: the timing leaves record the screen and their length; what they return is unchanged (the call log equals the recorded vectors')
+    const fr = o.frames, v = o.video;
+    let lastWrites = -1;
+    const grab = (units: number, via: string) => {
+      if (units <= 0) return;
+      const last = fr[fr.length - 1];
+      // nothing drawn since the last frame (the victory pause calls `machdelay` 0x700 times): one longer frame
+      if (last && lastWrites === v.vramWrites && last.via === via) { last.units += units; return; }
+      lastWrites = v.vramWrites;
+      fr.push({ units, via, planes: grabPlanes(v) });
+    };
+    const leaf = (a: number, name: string, units: (x: X86) => number) => {
+      const old = s.get(a);
+      if (old) s.set(a, { ...old, fn: x => { old.fn?.(x); grab(units(x), name); } });
+    };
+    leaf(0x661, 'machdelay', x => x.ax & 0xffff);
+    leaf(0x2461, 'delay', x => (x.bx * x.r16(0xda4)) & 0xffff);
+    leaf(0x837a, 'dl1', x => ((x.bx & 0xff) * x.r16(0x2a8a)) & 0xffff);
+    leaf(0x8377, 'delayt', x => (3 * x.r16(0x2a8a)) & 0xffff);
   }
   s.set(0x4582, {
     name: 'wait_',
@@ -227,9 +292,9 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
   }]]) : undefined;
   if (watch) {
     for (const [a, p] of Object.entries(PHASES)) watch.set(Number(a), () => { phase = p; });
-    for (const [a, k] of Object.entries(MARKS)) watch.set(Number(a), () => { marks.push(k); });
+    for (const [a, k] of Object.entries(MARKS)) { const ph = watch.get(Number(a)); watch.set(Number(a), x => { ph?.(x); marks.push(k); }); }
   }
-  const x = o.video ? x86Video(m, fetch, stubs, TERMINALS_V, o.video, undefined, watch) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
+  const x = o.video ? x86Video(m, fetch, stubs, o.holdPause ? TERMINALS_V4 : TERMINALS_V, o.video, undefined, watch) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
   if (o.regs) for (const [k, v] of Object.entries(o.regs)) (x as unknown as Record<string, number>)[k] = (v ?? 0) & 0xffff;
   const res = (stop: RtOut['stop'], why?: string): RtOut => ({ stop, why, ax: x.ax, bx: x.bx, bp: x.bp, texts, calls: x.calls, roster, keysUsed: used.n, waitAt: used.at ?? -1, phase, marks, kn: used.kn ?? 0 });
   try {

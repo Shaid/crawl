@@ -624,6 +624,16 @@ from `tools/mm1/map.ts` `findEntry` (first fully open cell) — a heuristic; no
 (14,8) W, Dusk (11,8) E, Erliquin (4,4) N — `MM1_TOWN_START` in
 `tools/walker/games-mm.ts`. Other screens have no fixed start.
 
+**2026-12-04 (`mm1-start-nontown`, closed):** the game places the party on a
+non-town screen only by an arrival (a teleport, stairs or an exit handler
+writing screen, x and y). `tools/mm1/starts.ts` reads those arrivals from the
+harness event table (`ovr-events.json.gz`) and picks, per screen, the square
+reached from the most distinct sources (then lowest y, x); handlers with more
+than two destination screens or squares off the grid are left out. 46 screens
+get a start (`MM1_STARTS`, used by the walker and `newGame({ screen })`); 9
+(15, 16, 17, 21, 22, 24, 26, 27, 31) are reached only across an edge and keep
+`findEntry`. Grade: code (the arrivals are harness, the choice a convention).
+
 ## Movement rule (2026-11-13 audit)
 
 Only the **current** cell's collision wall bit for the facing blocks a step

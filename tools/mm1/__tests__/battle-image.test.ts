@@ -110,7 +110,7 @@ function displayDiff(base: Mm1Mem, v: any): { a: Mm1Mem; b: Mm1Mem; stopA: numbe
   const a = prep(), b = prep();
   const ra = new CombatLoop(a, v.args).run();
   const video = new Mm1Video(), roster = new Uint8Array(0x900), texts: RtText[] = [], used = { n: 0 };
-  const stubs = rtStubs({ keys: v.args, roster, video, kbk: 1 }, texts, roster, used);
+  const stubs = rtStubs({ keys: v.args, roster, video, kbk: 1, set: 4 }, texts, roster, used);
   const x = x86Video(b, imageFetch(q => b.cs[q]), stubs, LOOP_STOPS, video);
   Object.assign(x, v.regs);
   let stopB: number;

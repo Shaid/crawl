@@ -34,6 +34,7 @@ import {
   StitchedVisual,
 } from '../walker-mm/maze3d.ts';
 import { StitchedOutdoor, buildOutdoorScene } from '../walker-mm/outdoor3d.ts';
+import { MM1_STARTS } from '../mm1/starts.ts';
 
 // ──────────────────────────────────────────────────────────────────────────
 // Asset loading
@@ -149,7 +150,7 @@ function pagesFromCells(cells: CellJson[][]): { visual: Uint8Array; collision: U
 
 /** MM1 town start cells + facings (screen index -> start), from the game's inn exit
  * (CODE+0x63F5..0x649A, docs/mm1/dosega/data-structure.md "Town starts"). Other
- * screens have no fixed start (entered via exits/stairs). */
+ * screens use a teleport / stairs arrival (`MM1_STARTS`, tools/mm1/starts.ts); edge-only screens have none. */
 export const MM1_TOWN_START: Record<number, { x: number; y: number; facing: number }> = {
   0: { x: 8, y: 3, facing: 0 }, // Sorpigal, N
   1: { x: 3, y: 12, facing: 3 }, // Portsmith, W
@@ -188,7 +189,8 @@ function loadMm1(): Promise<Mm1Data> {
           neighbors,
           wallEntries: ovr && ovr.wallEntries ? (ovr.wallEntries as number[]) : [0, 0, 0],
           surface: 0,
-          start: MM1_TOWN_START[s.index],
+          // towns: the inn exit's start; other screens: a teleport / stairs arrival from the harness event table (tools/mm1/starts.ts)
+          start: MM1_TOWN_START[s.index] ?? (MM1_STARTS[s.index] ? { x: MM1_STARTS[s.index].x, y: MM1_STARTS[s.index].y, facing: 0 } : undefined),
         };
       },
     );

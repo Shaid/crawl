@@ -7,10 +7,17 @@
  * from the running image; no retail text or art is in this file.
  *
  * Input: keys go through the adapter's action list (`Mm1Classic`); a click on a row of the command list (cells 30-39 x rows 2-15) resolves to that row's action.
+ *
+ * Round 5 (`mm1-remake-delays`): the engine is turn based and the game's timed delays pass at once inside a command, but the engine keeps the screen as it
+ * stood at each delay (`Mm1State.frames`: the battle's messages one by one, the victory pause, a slide's squares). `advance(st, dtMs)` plays them on real time
+ * before the picture as it stands: each frame for its `machdelay` units x `msPerUnit` (**hyp**: the game's unit is calibrated to the machine at start-up,
+ * `mach_set_` CODE+0x61A, so the real length is not in the code; 2 ms is a choice); a key or a click during the playback ends it, as a key ends the game's
+ * delay (that key is not passed on). Round 5 also drops the end-of-game panel for the party's death: `alldead` runs from the image (`mm1-remake-alldead`).
  */
 import type { Mm1State, Mm1View } from '../../mm1/remake/engine';
 import { Mm1Engine } from '../../mm1/remake/engine';
-import { EGA_RGB, W, H } from '../../mm1/remake/video';
+import { EGA_RGB, W, H, PLANE } from '../../mm1/remake/video';
+import type { RtFrame } from '../../mm1/remake/runtime';
 import { Mm1Classic, commandRows } from './adapter';
 import type { MmAction } from '../model';
 
@@ -19,10 +26,49 @@ export const VIEW = { x: 0, y: 0, w: 240, h: 128 };
 /** the command list (`pcomand`: column 30, rows 0-15) */
 export const COMMANDS = { col: 30, cols: 10 };
 
+/** round 5: milliseconds per `machdelay` unit in the playback (**hyp**; the battle's message delay at the default setting 5 is 5 x 64 = 320 units, the victory
+ *  pause 0x700) */
+export const MS_PER_UNIT = 2;
+
 export class Mm1Presenter {
   readonly adapter = new Mm1Classic();
   private sig = '';
   readonly rgba = new Uint8ClampedArray(W * H * 4);
+  /** round 5: the delay playback (null = showing the state's picture) */
+  play: { frames: RtFrame[]; i: number; t: number } | null = null;
+  private seenTick = -1;
+  /** milliseconds per `machdelay` unit; 0 = no playback (every delay passes at once, as rounds 1-4) */
+  msPerUnit = MS_PER_UNIT;
+
+  /** round 5: start a playback when the engine made frames since the last call, advance it by `dtMs`; true when the picture changed */
+  advance(st: Mm1State, dtMs: number): boolean {
+    if (st.frameTick !== undefined && st.frameTick !== this.seenTick) {
+      this.seenTick = st.frameTick;
+      this.play = this.msPerUnit > 0 && st.frames?.length ? { frames: st.frames, i: 0, t: 0 } : null;
+      if (this.play) { this.showPlanes(this.play.frames[0].planes); return true; }
+    }
+    const p = this.play;
+    if (!p) return this.update(st);
+    p.t += dtMs;
+    let moved = false;
+    while (p.i < p.frames.length && p.t >= p.frames[p.i].units * this.msPerUnit) { p.t -= p.frames[p.i].units * this.msPerUnit; p.i++; moved = true; }
+    if (p.i >= p.frames.length) { this.play = null; this.sig = ''; return this.update(st); }
+    if (moved) this.showPlanes(p.frames[p.i].planes);
+    return moved;
+  }
+  /** end a running playback (a key or a click): true when there was one */
+  skip(): boolean { if (!this.play) return false; this.play = null; this.sig = ''; return true; }
+  get playing(): boolean { return !!this.play; }
+
+  private showPlanes(pl: Uint8Array) {
+    for (let y = 0; y < H; y++) for (let xb = 0; xb < 40; xb++) {
+      const o = y * 40 + xb, b0 = pl[o], b1 = pl[PLANE + o], b2 = pl[2 * PLANE + o], b3 = pl[3 * PLANE + o];
+      for (let k = 0; k < 8; k++) {
+        const s = 7 - k, c = EGA_RGB[((b0 >> s) & 1) | (((b1 >> s) & 1) << 1) | (((b2 >> s) & 1) << 2) | (((b3 >> s) & 1) << 3)];
+        const i = 4 * (y * W + xb * 8 + k); this.rgba[i] = c[0]; this.rgba[i + 1] = c[1]; this.rgba[i + 2] = c[2]; this.rgba[i + 3] = 255;
+      }
+    }
+  }
 
   /** sync the adapter with the state (the command list rows from the image) */
   private sync(st: Mm1State) {

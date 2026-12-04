@@ -509,3 +509,51 @@ an EGA model without the map mask; the key script shifted by one; other picture 
   tests type no word.
 - The ports (`Surprise`, `combatInit`, `CombatLoop`) stay the verified reference and restore saves made inside a ported greeting / battle (save version 3).
 
+
+## 11. The party's death, the timed delays, the start squares; play-audit corrections (`mm1-remake-alldead`, `mm1-remake-delays`, `mm1-start-nontown`, remake round 5, 2026-12-04)
+
+Grades as in section 3. Play audit: `docs/mm1/remake-audit-2026-12.md`.
+
+### 11.1 The death screen and the way back (harness: `rtdead` 60 vectors, 20 committed)
+
+`alldead` CODE+0x6555 is reached from the round driver when no member can act (`doneatm`) and from field handlers that wipe the party. It prints the death
+screen (`ptext` lines inside a frame), reloads the roster (`loadgo`) and waits for Enter at 0x6619..0x6627: it calls `mykbhit` CODE+0x306 and then
+`mygetch` CODE+0x349 **directly** (the only direct caller of `mygetch` among the routines the engine runs; every other key read goes through `wait_` 0x4582),
+loops on any key other than 0x0D, and then jumps to `gostart`'s body 0x5202: the main menu, whose `#` / digit keys lead to a town's inn (`town` 0x6036).
+
+- `units_battle.py` `rtdead`: `alldead` entered from a field state on a random overlay, or `topround` 0x9799 from a mid-battle state with every member at 1 HP
+  and only Block / Run keys (the monsters finish the party), with the round-5 stub set (11.3) and a key script: junk keys, Enter (85 % of runs), menu keys.
+  `mygetch` is a stub reading the same key script as `wait_`; out of keys, the run stops at the `wait_` sentinel. Recorded and replayed strictly as `rtbattle`
+  (section 10.3): DS footprint, call log, ports, plane and back-buffer hashes. Null control: the same scripts without their Enter keys must change the result
+  (stop, call log or picture) of the runs that passed the Enter wait.
+- The engine: 0x6555 is no longer a terminal. Phase watches 0x6555 `dead` and 0x5202 `menu` set the event kind (the battle mark `dead` is still reported,
+  then an `alldead` event); `menu` after the inn's Esc as well. A new game now starts there too: `newGame({ menu: true })` runs `gostart` from the image.
+
+### 11.2 Timed delays as frames (code; the clock hyp)
+
+The game's waits are busy loops counted in units that `mach_set_` calibrates at start-up: `machdelay` CODE+0x661 (AX units), `delay` 0x2461
+(BX x the word at DS:0xDA4), `dl1` 0x837A (BL x DS:0x2A8A) and `delayt` 0x8377 (3 x DS:0x2A8A). They stay
+logged leaves (the recorded call logs are unchanged); with video, each one now also records a frame: the four planes and its unit count, merged with the
+previous frame when nothing was drawn in between (the battle won's pause 0xA1D5 draws nothing between its `machdelay` calls: one frame of 0x700 units). The shell's presenter plays the frames of a command on real time before the final picture. What is shown and how many units each frame
+holds are the run's own (**code**); the length of a unit (2 ms) and the 60-unit hold given to each square of a chained arrival are a choice (**hyp**,
+`mm1-remake-delay-clock`).
+
+**Correction to 10.4:** the victory pause is no longer held until a key; it is a timed frame like every other delay, and the run passes through 0xA1D5.
+
+### 11.3 Stub set 5: `clear7` and `backview` (harness: `rtview5` 80 vectors, 24 committed)
+
+Found by the play audit: `clear7` CODE+0x246B (clears the bottom text rows; called from the tavern 0x2560, a statue 0x27AA and 0x29F4) and `backview`
+0x74B6 (the character sheet's way back after a command) were logged no-op leaves in the engine's stub set, so the tavern's menu was printed over the party
+lines. They run for real in set 5 (`runtime.ts` `DRAWN5`, `units_battle.py` `DRAWN_V5`). `rtview5` is `rtview` (10.3) with set 5, town overlays, the tavern
+0x2544 and the character sheet's commands favoured; a coverage test checks that both routines execute in the committed vectors. The round 3-4 vectors
+(`rtscreen`, `rtbattle`, `rtview`) carry no set and replay with set 4, the set they were recorded with.
+
+### 11.4 `loadnext` ends in `resfrinn` (code; correction to section 8)
+
+The exit / edge loader `loadnext` 0x509D prints the loading message (0x50AF), loads the next screen and **jumps to `resfrinn`**, which redraws the frame,
+the command list and the party lines before `draw`. The engine took over at 0x509D and called only `draw`, so leaving a town left old bytes in rows
+130-199 and the command column. It now runs 0x50AF from the image, loads the screen itself, then runs `resfrinn` from the image (`Mm1Engine` `loadNext`).
+
+### 11.5 Start squares on non-town screens (code)
+
+See data-structure.md "Start positions": one square per screen from the harness event table's arrivals (`tools/mm1/starts.ts`, 46 screens).

@@ -32,10 +32,11 @@ export function describeEvent(e: Mm1Event): string | null {
     case 'blocked': return 'blocked';
     case 'special': return `special cell ${e.cell}: ${typeof e.handler === 'number' ? 'handler 0x' + e.handler.toString(16) : e.handler}`;
     case 'encounter': return `encounter: ${e.monsters} monsters`;
-    case 'prompt': return e.mode === 'battle' ? `battle: waiting (${e.site})` : e.mode === 'event' ? `${e.kind}: waiting for a key` : 'greeting: A attack, R retreat, B bribe, S surrender';
+    case 'prompt': return e.mode === 'battle' ? `battle: waiting (${e.site})` : e.mode === 'event' ? (e.kind === 'dead' ? 'death screen: Enter' : e.kind === 'menu' ? 'main menu: C, V, 1-5' : `${e.kind}: waiting for a key`) : 'greeting: A attack, R retreat, B bribe, S surrender';
     case 'text': return e.text.replace(/\n/g, ' / ');
     case 'unmodelled': return `not modelled: ${e.why}`;
     case 'battle': return `battle ${e.result}`;
+    case 'alldead': return 'the party is dead (Enter: main menu)';
     case 'refused': return `refused: ${e.why}`;
     case 'over': return `game over: ${e.why}`;
     default: return null;
@@ -53,6 +54,7 @@ export function hudLines(v: Mm1View): string[] {
 
 /** the debug text HUD stays behind a page flag (`?hud=1`); the default picture is the original-mode screen */
 const flag = (name: string) => typeof location !== 'undefined' && new URLSearchParams(location.search).has(name);
+const flagValue = (name: string) => (typeof location !== 'undefined' ? new URLSearchParams(location.search).get(name) : null);
 
 export const mm1Entry: EngineEntry = {
   id: 'mm1',
@@ -61,7 +63,10 @@ export const mm1Entry: EngineEntry = {
   engine: Mm1Engine,
   hints: {
     keymap: MM1_KEYMAP,
-    help: 'The game\'s own screen and keys. Arrows walk and turn; R rests, S searches (a chest after a battle), B bashes; the other commands on the right (O order, P protect, U unlock, Q quick reference, 1-6 view a character) run the game\'s own code, and a click on a command row does the same. Signs, shops, temple, tavern, training, the inn and chests use the game\'s own keys (Y / N, letters, digits, Esc; at the inn a letter shows a character, a digit adds or drops that roster line (the game\'s Ctrl+letter), X leaves, Esc goes to the main menu). F2 goes to the inn. At an encounter: A attack, R retreat, B bribe, S surrender. In battle the game\'s keys per member: A attack, F fight (then a letter), S shoot, B block, R run, C cast (level, number), U use, D delay, E exchange; Esc backs out. F1 meets monsters (debug).',
+    // round 5 (play audit): a new game starts where the game does after its title, at the main menu (1-5 a town's inn, where the party is formed);
+    // `?mm1start=town` starts in Sorpigal with the first six Sorpigal characters (rounds 1-4)
+    newGameOptions: flagValue('mm1start') === 'town' ? {} : { menu: true },
+    help: 'The game\'s own screen and keys. Arrows walk and turn; R rests, S searches (a chest after a battle), B bashes; the other commands on the right (O order, P protect, U unlock, Q quick reference, 1-6 view a character) run the game\'s own code, and a click on a command row does the same. Signs, shops, temple, tavern, training, the inn and chests use the game\'s own keys (Y / N, letters, digits, Esc; at the inn a letter shows a character, a digit adds or drops that roster line (the game\'s Ctrl+letter), X leaves, Esc goes to the main menu). F2 goes to the inn. At an encounter: A attack, R retreat, B bribe, S surrender. In battle the game\'s keys per member: A attack, F fight (then a letter), S shoot, B block, R run, C cast (level, number), U use, D delay, E exchange; Esc backs out. F1 meets monsters (debug). When the whole party dies the game\'s own death screen waits for Enter, then its main menu (C create, V view all, 1-5 a town\'s inn). Battle messages and pauses play out on real time; any key skips (`?delays=0` turns that off).',
     describeEvent: (e: Mm1Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
     hud: (v: Mm1View) => (flag('hud') ? hudLines(v) : []),
     viewFactory: async ctx => (await import('../../mm-classic/mm1/view')).createMm1ClassicView(ctx),

@@ -69,7 +69,7 @@ export class Mm1Classic {
 
   view(v: Mm1View, itemName: (id: number) => string = id => `#${id}`, tick = 0): MmClassicView {
     const actions = this.actions(v);
-    const mode: Mode = v.mode === 'over' ? 'over' : v.mode === 'greeting' ? 'prompt' : v.mode === 'event' ? (v.kind === 'inn' ? 'service' : v.kind === 'chest' ? 'chest' : 'message') : v.mode;
+    const mode: Mode = v.mode === 'over' ? 'over' : v.mode === 'greeting' ? 'prompt' : v.mode === 'event' ? (v.kind === 'inn' || v.kind === 'menu' ? 'service' : v.kind === 'chest' ? 'chest' : 'message') : v.mode;
     const ref = (ids: number[], ch: number[]) => ids.map((id, i) => ({ id, name: itemName(id), charges: ch[i] })).filter(x => x.id);
     // the layer's stat order is might, intellect, personality, endurance, speed, accuracy, luck; the record's is intellect, might, ...
     const reorder = (s: number[]) => [s[1], s[0], s[2], s[3], s[4], s[5], s[6]];

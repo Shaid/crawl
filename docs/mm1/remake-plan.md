@@ -1,4 +1,4 @@
-# Might & Magic I remake: engine plan, rounds 1-4 (2026-12-04)
+# Might & Magic I remake: engine plan, rounds 1-5 (2026-12-04)
 
 MM1 (DOS/EGA) gets its own engine plugin, `tools/mm1/remake/`, the fourth implementation of the shell contract (`tools/remake/engine.ts`,
 `docs/remake-architecture.md`). It shares **no rule code** with the MM2 engine: the two games' verified rules are different algorithms and their
@@ -140,17 +140,45 @@ evidence: `dosega/game-rules.md` section 10.
 
 Screenshots of the encounter, the battle, the in-battle screens and the victory pause: `build/mm1-r4/` (gitignored).
 
-## Round 5 (next)
+## Round 5 (done, 2026-12-04)
 
-1. `mm1-remake-delays`: the game's timed delays (`delay` 0xC219 between battle messages, the `machdelay` leaves, the spinning / sliding squares) pass at
-   once; a shell-side playback (video snapshots at each delay, shown at the shell's tick) would show the battle as it unfolds.
-2. `mm1-remake-alldead`: the party's death still ends in the engine's panel; run `alldead` 0x6555 from the image (its screen, then the main menu).
-3. `mm1-start-nontown`: walker start squares for non-town screens.
-4. Shared helpers (study 4.3) once the MM2 work has landed.
+The party's death, the game's timed delays and the start squares, then an end-to-end play audit in the browser shell (`remake-audit-2026-12.md`). Details
+and evidence: `dosega/game-rules.md` section 11.
+
+| Item | Result | Where |
+|---|---|---|
+| `mm1-remake-alldead` | `alldead` 0x6555 is no longer an engine terminal: the death screen runs from the image (its texts, `loadgo`, the Enter wait through `mykbhit` / `mygetch` CODE+0x349, now a stub that reads the key script), then `gostart` 0x5202 -> the main menu -> a town's inn. Modes `event` with kinds `dead` / `menu` (phases from the watch addresses); the battle still reports `dead`, then `alldead`. The remake panel is gone. Harness: new Unicorn unit `rtdead` (60 runs, 20 committed; `alldead` from a field state or the round driver mid-battle with the party at 1 HP) with a null control (the script without its Enter never leaves the screen). | `remake/runtime.ts`, `remake/engine.ts`, `rules_oracle/units_battle.py`, `__tests__/rtbattle.test.ts`, `remake/round5.test.ts` |
+| `mm1-remake-delays` | The run records a frame (the four planes and the unit count) at every timed delay: `machdelay` (AX units), `delay` (BX x the word at DS:0xDA4), `dl1` (BL x DS:0x2A8A), `delayt` (3 x DS:0x2A8A); equal neighbours merge. The shell's presenter plays them on real time (`Mm1Presenter.advance`, 2 ms a unit, `?delays=` to change, `0` off), then the final picture; a key or click skips. The battle won's pause 0xA1D5 is no longer held until a key: it is one more frame (0x700 units). Chained arrivals show each square for 60 units. What is shown and the counts are the run's own (code); the milliseconds per unit are a choice (hyp). | `remake/runtime.ts` (`RtFrame`, `grabPlanes`), `tools/mm-classic/mm1/presenter.ts`, `view.ts` |
+| `mm1-start-nontown` | `tools/mm1/starts.ts` derives one start square per screen from the harness event table (`ovr-events.json.gz`): the arrivals the game's teleports / stairs / exits make, ranked by the number of distinct sources; wild handlers (more than two destination screens, squares off the grid) are left out. 46 screens have one; 9 screens are reached only across an edge and keep the map's entry. Used by `newGame({ screen })` and the walker. Test: derivation equal to the committed table, Sorpigal from five sources, a null control. | `starts.ts`, `__tests__/starts.test.ts`, `tools/walker/games-mm.ts` |
+| A new game | starts at the game's main menu (`newGame({ menu: true })`, `gostart` from the image); `?mm1start=town` keeps the old Sorpigal start. | `shell-entry.ts` |
+| Audit fix: tavern | `clear7` 0x246B and `backview` 0x74B6 run for real (stub set 5, `DRAWN5`); the tavern menu was printed over the party lines. Harness: `rtview5` (80 runs, 24 committed, tavern runs included). Older vectors replay with set 4. | `remake/runtime.ts`, `units_battle.py` |
+| Audit fix: leaving a town | The exit / edge loader `loadnext` 0x509D jumps to `resfrinn` (frame, command list, party lines); the engine now runs the loading message 0x50AF and `resfrinn` from the image around its own screen load (`loadNext`). Before, rows 130-199 and the command column kept old bytes. | `remake/engine.ts` |
+
+### Coverage after round 5 (also `Mm1Engine.coverage()`)
+
+| Area | Grade |
+|---|---|
+| Movement, walls, doors, edge exits; cell loader; screen keys; rest | harness |
+| Encounter, greeting, battle, battle won / ran, drawn by the game | harness |
+| The party's death screen, the main menu after it, the inn | harness (`rtdead`) |
+| Special cells, shops, temple, tavern, training, statues, inn and main menu from the image | harness (runtime vectors, `rtview5`; composition code) |
+| The screen and the composition after a command | harness (`rtscreen`, `rtview`, `rtview5`) |
+| Timed delays as frames | code (frames and counts); hyp (2 ms a unit, the 60-unit hold) |
+| Start squares on non-town screens | code (picked from the harness event table) |
+| Continuing a run at its key wait; `readpix_` file layer, start-up state, EGA configuration, edge loaders, `loadmaze` | code |
+| `mykbhit` policy | hyp |
+| DEMON gate | code (run, not recorded) |
+
+## Round 6 (next)
+
+1. `mm1-remake-delay-clock`: calibrate the delay unit (the game's `mach_set_` loop against a known machine) instead of 2 ms.
+2. `mm1-remake-typeahead`: give a key pressed during a playback to the game's next wait instead of dropping it.
+3. Shared helpers (study 4.3) with the MM2 work.
 
 ## Open items (`docs/mm1/TODO.md`)
 
-`mm1-remake-delays`, `mm1-remake-alldead`, `mm1-start-nontown`, `mm1-rules-world`. Closed in round 4: `mm1-remake-battle-screen`,
+`mm1-remake-delay-clock`, `mm1-remake-typeahead`, `mm1-rules-world`, `mm1-live-capture`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,
+`mm1-start-nontown`. Closed in round 4: `mm1-remake-battle-screen`,
 `mm1-remake-rtview`, `mm1-loop-display-scratch`. Closed in round 3:
 `mm1-runtime-puts`, `mm1-remake-view`, `mm1-remake-explore-keys`, `mm1-remake-create`. Closed in round 2: `mm1-x86-runtime`, `mm1-remake-events`,
 `mm1-remake-chest`.

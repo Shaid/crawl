@@ -22,10 +22,14 @@ import random, hashlib, json
 from units_screen import *
 from units_loop import battle_state, command
 from units_runtime import RT_LEAVES, syn_items
+from units_shops import KEYSETS
 from unicorn.x86_const import UC_X86_REG_AX, UC_X86_REG_SP
 
 # the remake's video stub set (runtime.ts): DRAWN + puttoscr run for real, pictures for real with `readpix_` replaced
 DRAWN_V = DRAWN | {'puttoscr'}
+# round 5's set (runtime.ts `rtStubs`, `set` 5): `clear7` CODE+0x246B (the bottom text clear; callers: the tavern 0x2560, a statue 0x27AA, 0x29F4) and `backview`
+# CODE+0x74B6 (the character sheet's way back after a command) run for real too
+DRAWN_V5 = DRAWN_V | {'clear7', 'backview'}
 PICTURES = {'getshape', 'monstpix', 'treaspix', 'loadcas'}
 TERMS_V = (0x4cd9, 0x4cdc, 0xf45, 0x509d, 0x6555, 0x64a0)
 WAIT = 0x4582
@@ -58,9 +62,9 @@ def synth_pix(seed, esc):
             out += [esc, c, d]
     return out
 
-def video_stubs(e, keys, seed, kbk=1):
+def video_stubs(e, keys, seed, kbk=1, drawn=DRAWN_V):
     for off, n in RT_LEAVES.items():
-        if n in DRAWN_V or n in PICTURES: continue
+        if n in drawn or n in PICTURES: continue
         a = (lambda e: [e.regs()['ax'] & 255]) if n == 'noises' else (lambda e: [e.regs()['bx']]) if n in ('delay', 'dl1') else None
         e.stub(off, n, None, a)
     e.stub(0x197b, 'noteoff', None, None)
@@ -77,12 +81,27 @@ def video_stubs(e, keys, seed, kbk=1):
             em.log.pop(); em.stopped_at = WAIT; em.uc.emu_stop(); return
         em.uc.reg_write(UC_X86_REG_AX, (em.uc.reg_read(UC_X86_REG_AX) & 0xff00) | em.scratch['key'])
     e.stub(WAIT, 'wait_', wfn, wargs)
+    # round 5: `mygetch` CODE+0x349, read directly only by `alldead`'s Enter wait (0x6622; every other caller is `wait_` or a stubbed leaf): the
+    # next key of the same script; out of keys -> the run stops at the WAIT sentinel like `wait_` (runtime.ts `rtStubs` with video)
+    def gargs(em):
+        if not q:
+            em.scratch['out'] = True
+            return []
+        k = q.pop(0); em.scratch['key'] = k
+        return [k]
+    def gfn(em):
+        if em.scratch.get('out'):
+            em.log.pop(); em.stopped_at = WAIT; em.uc.emu_stop(); return
+        em.uc.reg_write(UC_X86_REG_AX, em.scratch['key'] & 0xff)
+    e.stub(0x349, 'mygetch', gfn, gargs)
     kb = KbHit(e, kbk); e.stub(0x306, 'mykbhit', kb.fn, kb.args)
     e.stub(0x188, 'readrost', None, None); e.stub(0x1ba, 'writrost', None, None)
 
-def field(e, r):
+TOWNS = ['SORPIGAL', 'PORTSMIT', 'ALGARY', 'DUSK', 'ERLIQUIN']
+
+def field(e, r, names=None):
     """a party in the field (synthetic names, copies at DS:0x45FC + 0x80 i) on a random overlay screen"""
-    ov = Ovr(r.choice(OVR_NAMES)); ov_state(e, r, ov)
+    ov = Ovr(r.choice(names or OVR_NAMES)); ov_state(e, r, ov)
     party(e, r)
     if e.rb(0x3bc0) == 0: e.wb(0x3bc0, r.randint(1, 6))
     n = e.rb(0x3bc0)
@@ -118,7 +137,7 @@ def record(Rc, e, vid, entry, setup_fn, regs, seed, stops):
         setup_fn(em)
         for a in sorted(box['syn']): em.wb(a, (em.rb(a) & 0x80) | (0x41 + a % 26))
         em.stubs.clear(); em.scratch.clear()
-        video_stubs(em, box['keys'], seed, box.get('kbk', 1))
+        video_stubs(em, box['keys'], seed, box.get('kbk', 1), getattr(setup_fn, 'drawn', DRAWN_V))
         vid.reset(seed); vid.on = True
         em.enter_ip = getattr(setup_fn, 'enter', None)
     box['keys'] = setup_fn.keys; box['kbk'] = getattr(setup_fn, 'kbk', 1)
@@ -169,10 +188,61 @@ def _(n, rnd):
     keep(out, lambda v: (v['args']['entry'], v['out']['stop']))
     return out
 
+# round 5 (`mm1-remake-alldead`): the engine's video terminals without `alldead` (runtime.ts TERMINALS_V)
+TERMS_V5 = (0x4cd9, 0x4cdc, 0xf45, 0x509d, 0x64a0)
+MENU_KEYS = [0x31, 0x32, 0x33, 0x34, 0x35, 0x43, 0x56, 0x1b, 0x20, 0x4e, 0x58, 0x41]
+
+@unit('rtdead')
+def _(n, rnd):
+    """the party's death: `alldead` CODE+0x6555 entered directly from a field state (a trap or a handler's wipe), or the round driver from a
+    mid-battle state with the party at 1 HP and only Block / Run keys (the monsters finish it: `doneatm` -> `alldead`); then the death screen
+    (`ptext` lines, `loadgo`, the Enter wait through `mykbhit` / `mygetch`), `gostart` -> the main menu, and whatever the menu keys lead to (a town's
+    inn, creation, view all) until the script runs out or a terminal"""
+    e = Emu(); Rc = Rec(e); vid = Video(e); out = []
+    while len(out) < n:
+        s1 = rnd.getrandbits(32); seed = rnd.getrandbits(31)
+        mid = rnd.random() < 0.4
+        r0 = random.Random(s1)
+        pre = [r0.choice([0x42, 0x42, 0x52]) for _ in range(r0.choice([4, 8, 16, 30]))] if mid else []
+        keys = pre + [r0.choice([0x20, 0x41, 0x1b, 0x31]) for _ in range(r0.choice([0, 0, 1, 2]))] + ([0x0d] if r0.random() < 0.85 else [])
+        keys += [r0.choice(MENU_KEYS) for _ in range(r0.choice([0, 1, 2, 4]))]
+        def setup_fn(em, s1=s1, mid=mid):
+            r = random.Random(s1)
+            if mid:
+                battle_state(em, r)
+                for i in range(em.rb(0x3bc0)):
+                    a = em.rw(0x3ca8 + 2 * i)
+                    em.wbytes(a, [0x41 + r.randint(0, 25) for _ in range(r.randint(1, 15))] + [0])
+                    em.ww(a + 0x33, 1); em.wb(a + 0x3f, r.choice([0, 0, 0x40]))
+                    em.wb(a + 0x6a, 0); em.wb(a + 0x6b, 0)
+            else:
+                setup_fn.ov = field(em, r).name
+            common_setup(em, r)
+        setup_fn.keys = keys; setup_fn.ov = None; setup_fn.drawn = DRAWN_V5
+        entry = 0x9799 if mid else 0x6555
+        try:
+            v = record(Rc, e, vid, entry, setup_fn, {}, seed, TERMS_V5)
+        except Exception:
+            vid.on = False; continue
+        if v is None: continue
+        if mid and not any(c[0] == 'mygetch' for c in v['calls']) and v['out']['stop'] != WAIT: continue
+        v['args'] = {'entry': entry, 'ov': setup_fn.ov, 'keys': keys, 'seed': seed, 'kbk': 1, 'stops': list(TERMS_V5), 'set': 5}
+        out.append(v)
+    keep(out, lambda v: (v['args']['entry'], v['out']['stop'], sum(1 for c in v['calls'] if c[0] == 'mygetch') > 0))
+    return out
+
 EXPLORE_KEYS = [0x51, 0x4f, 0x50, 0x56, 0x55, 0x43, 0x31, 0x32, 0x33, 0x4e, 0x0d, 0x20]
 
 @unit('rtview')
+def _(n, rnd): return rtview(n, rnd, 4)
+
+@unit('rtview5')
 def _(n, rnd):
+    """rtview with round 5's stub set (`clear7` and `backview` drawn) and terminals (no `alldead`): the town handlers' menus and the character
+    sheet's commands as the engine now composes them"""
+    return rtview(n, rnd, 5)
+
+def rtview(n, rnd, sset):
     e = Emu(); Rc = Rec(e); vid = Video(e); out = []
     while len(out) < n:
         s1 = rnd.getrandbits(32); seed = rnd.getrandbits(31)
@@ -181,11 +251,15 @@ def _(n, rnd):
         enc = kind == 'draw' and r0.random() < 0.3
         special = kind == 'draw' and not enc and r0.random() < 0.5
         k0 = r0.choice(EXPLORE_KEYS)
-        keys = (battle_keys(r0, r0.choice([0, 1, 3])) if enc else keyset(r0)) + [0x1b, 0x1b]
+        town = sset == 5 and r0.random() < 0.6
+        if sset == 5 and kind == 'inwait' and r0.random() < 0.6: k0 = r0.choice([0x31, 0x32, 0x33])   # a character sheet and its commands
+        # round 5: the tavern 0x2544 on a town screen, one of `clear7`'s three callers (0x2560 tavern, 0x27AA statue, 0x29F4)
+        if sset == 5 and town and kind == 'draw' and not enc and r0.random() < 0.35: kind = 'tavern'
+        keys = (battle_keys(r0, r0.choice([0, 1, 3])) if enc else KEYSETS['tavern'](r0) if kind == 'tavern' else keyset(r0)) + [0x1b, 0x1b]
         kbk = r0.choice([0, 1, 1])
-        def setup_fn(em, s1=s1, enc=enc, special=special):
+        def setup_fn(em, s1=s1, enc=enc, special=special, town=town):
             r = random.Random(s1)
-            ov = field(em, r); setup_fn.ov = ov.name
+            ov = field(em, r, TOWNS if town else None); setup_fn.ov = ov.name
             if special:
                 cell, mask = pick_cell(r, ov, tab_for(em, ov))
                 # stand on that cell: DS:3C38 / 3C39 from the cell number (cell = 16 y + x)
@@ -193,15 +267,18 @@ def _(n, rnd):
                 em.wb(0x3dfa + cell, em.rb(0x3dfa + cell) | 0x80)
             em.wb(0x3c18, 1 if enc else 0)
             common_setup(em, r)
-        entry, regs = (0xf45, {}) if kind == 'draw' else (0x4cdc, {'ax': k0})
+        entry, regs = (0xf45, {}) if kind == 'draw' else (0x2544, {}) if kind == 'tavern' else (0x4cdc, {'ax': k0})
         setup_fn.keys = keys; setup_fn.kbk = kbk; setup_fn.enter = entry
+        if sset == 5: setup_fn.drawn = DRAWN_V5
+        stops = TERMS_V5 if sset == 5 else TERMS_V
         try:
-            v = record(Rc, e, vid, entry, setup_fn, regs, seed, TERMS_V)
+            v = record(Rc, e, vid, entry, setup_fn, regs, seed, stops)
         except Exception:
             vid.on = False; continue
         if v is None: continue
         v['args'] = {'entry': entry, 'ov': setup_fn.ov, 'kind': kind, 'keys': keys, 'seed': seed, 'kbk': kbk,
-                     'stops': list(TERMS_V), 'enter': True}
+                     'stops': list(stops), 'enter': True}
+        if sset == 5: v['args']['set'] = 5
         out.append(v)
     keep(out, lambda v: (v['args']['kind'], v['out']['stop'], any(c[0] == 'readpix' for c in v['calls'])))
     return out

@@ -9,6 +9,11 @@
  *             the main loop's key wait), or `inwait` 0x4CDC with an explore key
  * Strict: DS reads / writes / write set, registers, stop, the call log, the port writes (hash and count), `int`s, plane and back-buffer hashes.
  * `readpix_` gives synthetic picture bytes (`synthPix`, the generator's `synth_pix`); the code is the user's MM.EXE + the overlay the vector names.
+ *   rtview5   round 5: rtview with the engine's round-5 stub set (`clear7` and `backview` drawn, no `alldead` terminal), town overlays, the tavern 0x2544 and character
+ *             sheets favoured
+ *   rtdead    round 5 (`mm1-remake-alldead`): `alldead` 0x6555 from a field state, or the round driver mid-battle with the party at 1 HP until the
+ *             monsters finish it; the death screen, its Enter wait (`mykbhit` / `mygetch`, a stub of the same key script), `gostart` -> the main menu
+ *             and what its keys lead to
  * Null controls: an EGA model without the map mask; the key script shifted by one; other picture bytes from `readpix_` (the picture is drawn).
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -55,7 +60,7 @@ const unpack = (runs: [number, string][]) => {
 };
 function vec(v: any) { return v.packed ? { ...v, init: unpack(v.init), wpre: unpack(v.wpre), fin: unpack(v.fin) } : v; }
 
-function replay(v0: any, o: { wrongMask?: boolean; keys?: number[]; kbk?: number; pixShift?: number } = {}) {
+function replay(v0: any, o: { wrongMask?: boolean; keys?: number[]; kbk?: number; pixShift?: number; hits?: Map<number, number> } = {}) {
   const v = vec(v0);
   const m = new StrictMem(v.init, v.wpre);
   const seed = v.args.seed;
@@ -66,7 +71,7 @@ function replay(v0: any, o: { wrongMask?: boolean; keys?: number[]; kbk?: number
   video.wrongMask = !!o.wrongMask;
   const texts: RtText[] = [], roster = new Uint8Array(0x900), used = { n: 0 };
   const dummy = new Uint8Array(4);
-  const stubs = rtStubs({ keys: o.keys ?? v.args.keys, roster, video, kbk: o.kbk ?? v.args.kbk, pix: { wallpix: dummy, monpix: dummy } }, texts, roster, used);
+  const stubs = rtStubs({ keys: o.keys ?? v.args.keys, roster, video, kbk: o.kbk ?? v.args.kbk, pix: { wallpix: dummy, monpix: dummy }, set: v.args.set === 5 ? 5 : 4 }, texts, roster, used);
   let pn = 0;
   stubs.set(0x231, { name: 'readpix', args: x => [x.r16(x.sp + 2), x.mem.r16(0x90b8)], fn: x => {
     const b = synthPix(seed + 101 * pn++ + (o.pixShift ?? 0), x.mem.r8(0xd08));
@@ -75,7 +80,8 @@ function replay(v0: any, o: { wrongMask?: boolean; keys?: number[]; kbk?: number
   stubs.set(0x188, { name: 'readrost' }); stubs.set(0x1ba, { name: 'writrost' });
   const log = { ports: [] as [number, number][], ints: [] as [number, number][] };
   const ov: string | undefined = v.args.ov ?? undefined;
-  const x = x86Video(m, imageFetch(a => cs(ov)[a]), stubs, v.args.stops, video, log);
+  const watch = o.hits ? new Map([...o.hits.keys()].map(a => [a, () => { o.hits!.set(a, o.hits!.get(a)! + 1); }])) : undefined;
+  const x = x86Video(m, imageFetch(a => cs(ov)[a]), stubs, v.args.stops, video, log, watch);
   Object.assign(x, v.regs);
   let stop: number;
   try { x.run(v.args.entry, 60_000_000, !!v.args.enter); stop = x.stop; } catch (e) { if (!(e instanceof NeedKey)) throw e; stop = 0x4582; }
@@ -107,6 +113,8 @@ const chunks = (name: string) => { const V = have ? load(name) : []; return Arra
 
 describe.skipIf(!have)('the encounter, the battle and the engine composition with video (rtbattle / rtview)', () => {
   const B = chunks('rtbattle'), R = chunks('rtview');
+  const D = existsSync('tools/mm1/rules_oracle/vectors/rtdead.json.gz') ? chunks('rtdead') : [];
+  const V5 = existsSync('tools/mm1/rules_oracle/vectors/rtview5.json.gz') ? chunks('rtview5') : [];
   it('enough vectors of each kind: greeting / battle waits, battles over, monster pictures; several rtview stops', () => {
     const vb = B.flat(), vr = R.flat();
     expect(vb.length).toBeGreaterThanOrEqual(15); expect(vr.length).toBeGreaterThanOrEqual(30);
@@ -116,6 +124,27 @@ describe.skipIf(!have)('the encounter, the battle and the engine composition wit
     expect(new Set(vr.map((v: any) => v.out.stop)).size).toBeGreaterThan(2);
   });
   B.forEach((c, i) => it(`rtbattle ${i * CHUNK}..: encounter -> greeting (monster picture) -> battle -> draw, or the round driver mid-battle, drawn by the game`, async () => { for (const v of c) { checkOne('rtbattle', v); await tick(); } }));
+  D.forEach((c, i) => it(`rtdead ${i * CHUNK}..: alldead (from the field or a lost battle) -> the death screen -> Enter -> the main menu, drawn by the game`, async () => { for (const v of c) { checkOne('rtdead', v); await tick(); } }));
+  V5.forEach((c, i) => it(`rtview5 ${i * CHUNK}..: draw / inwait with the round-5 stub set (clear7, backview drawn)`, async () => { for (const v of c) { checkOne('rtview5', v); await tick(); } }));
+  it('round 5 vectors reach what they are for: the death screen\'s Enter wait and the main menu (rtdead); clear7 and backview run for real (rtview5)', async () => {
+    if (!D.length || !V5.length) return;
+    expect(D.flat().some((v: any) => v.calls.some((c: any) => c[0] === 'mygetch'))).toBe(true);
+    expect(D.flat().some((v: any) => v.calls.some((c: any) => c[0] === 'wait_'))).toBe(true);
+    const hits = new Map([[0x246b, 0], [0x74b6, 0]]);
+    for (const v of V5.flat()) { replay(v, { hits }); await tick(); }
+    expect(hits.get(0x246b)).toBeGreaterThan(0);
+    expect(hits.get(0x74b6)).toBeGreaterThan(0);
+  });
+  it('null control (rtdead): the key script without its Enter never leaves the death screen', async () => {
+    let n = 0;
+    for (const v of D.flat()) {
+      if (!v.args.keys.includes(0x0d) || !v.calls.some((c: any) => c[0] === 'wait_')) continue;
+      const r = replay(v, { keys: v.args.keys.filter((k: number) => k !== 0x0d) });
+      if (r.vh !== v.video.vh || JSON.stringify(r.x.calls) !== JSON.stringify(v.calls)) n++;
+      await tick();
+    }
+    expect(n).toBeGreaterThan(0);
+  });
   R.forEach((c, i) => it(`rtview ${i * CHUNK}..: draw (special cells, wandering encounters) or inwait with an explore key, as the engine composes them`, async () => { for (const v of c) { checkOne('rtview', v); await tick(); } }));
   // null controls (each must change some vector), one test each on the first 8 vectors of both units
   const sample = () => [...B.flat().slice(0, 8), ...R.flat().slice(0, 8)];
