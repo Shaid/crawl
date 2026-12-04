@@ -37,6 +37,8 @@ export interface X86Opts {
   segs?: (seg: number) => SegMem | undefined;
   /** `out` port writes (byte; `out dx, ax` is two byte writes, dx then dx + 1); without it an `out` throws `X86Unsupported` */
   port?: (port: number, v: number) => void;
+  /** `in al, dx` (byte port reads; `mach_set_`'s calibration loop, game-rules 12.1); without it an `in` throws `X86Unsupported` */
+  portIn?: (port: number) => number;
   /** `int n`; without it an `int` throws `X86Unsupported` */
   int?: (x: X86, n: number) => void;
   /** observers called before the instruction at an address executes (the routine itself still runs; used to read `puts`'s string for a text log) */
@@ -66,10 +68,11 @@ export class X86 {
   private wrong?: 'noCarryIn';
   private segs?: (seg: number) => SegMem | undefined;
   private port?: (port: number, v: number) => void;
+  private portIn?: (port: number) => number;
   private intr?: (x: X86, n: number) => void;
   constructor(o: X86Opts) {
     this.mem = o.mem; this.code = o.code; this.fetch = o.fetch; this.stubs = o.stubs; this.stops = new Set(o.stops ?? []); this.wrong = o.wrong;
-    this.segs = o.segs; this.port = o.port; this.intr = o.int; this.watch = o.watch;
+    this.segs = o.segs; this.port = o.port; this.portIn = o.portIn; this.intr = o.int; this.watch = o.watch;
   }
   private watch?: Map<number, (x: X86) => void>;
   private seg(seg: number): SegMem {
@@ -342,6 +345,12 @@ export class X86 {
         this.wr(e, w, this.shift(e.reg, this.rd(e, w), n, w)); break;
       }
       case 0xe2: { const d = this.s8(); this.cx = (this.cx - 1) & 0xffff; this.ip = this.cx !== 0 ? (this.nx() + d) & 0xffff : this.nx(); return; }   // loop
+      case 0xe0: case 0xe1: {                                                          // loopne / loope (mach_set_; flags unchanged)
+        const d = this.s8(); this.cx = (this.cx - 1) & 0xffff;
+        const go = this.cx !== 0 && (op === 0xe0 ? !this.zf : !!this.zf);
+        this.ip = go ? (this.nx() + d) & 0xffff : this.nx(); return;
+      }
+      case 0xec: { if (!this.portIn) throw new X86Unsupported('in'); this.ax = (this.ax & 0xff00) | (this.portIn(this.dx & 0xffff) & 255); break; }   // in al, dx
       case 0xe8: { const d = this.s16(); this.push(this.nx()); this.ip = (this.nx() + d) & 0xffff; return; }
       case 0xe9: { const d = this.s16(); this.ip = (this.nx() + d) & 0xffff; return; }
       case 0xeb: { const d = this.s8(); this.ip = (this.nx() + d) & 0xffff; return; }

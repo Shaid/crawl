@@ -11,13 +11,14 @@
  * Round 5 (`mm1-remake-delays`): the engine is turn based and the game's timed delays pass at once inside a command, but the engine keeps the screen as it
  * stood at each delay (`Mm1State.frames`: the battle's messages one by one, the victory pause, a slide's squares). `advance(st, dtMs)` plays them on real time
  * before the picture as it stands: each frame for its `machdelay` units x `msPerUnit` (**hyp**: the game's unit is calibrated to the machine at start-up,
- * `mach_set_` CODE+0x61A, so the real length is not in the code; 2 ms is a choice); a key or a click during the playback ends it, as a key ends the game's
- * delay (that key is not passed on). Round 5 also drops the end-of-game panel for the party's death: `alldead` runs from the image (`mm1-remake-alldead`).
+ * `mach_set_` CODE+0x61A, so the real length is not in the code; the reference PC/XT's unit, `delay-clock.ts`); a key during a delay frame ends that delay only
+ * and is dropped, as the game's delay loop reads it; a key during an engine hold waits for the game's next poll (`keyDuring`, game-rules 12.2). Round 5 also drops the end-of-game panel for the party's death: `alldead` runs from the image (`mm1-remake-alldead`).
  */
 import type { Mm1State, Mm1View } from '../../mm1/remake/engine';
 import { Mm1Engine } from '../../mm1/remake/engine';
 import { EGA_RGB, W, H, PLANE } from '../../mm1/remake/video';
 import type { RtFrame } from '../../mm1/remake/runtime';
+import { calibrate, PC_XT } from '../../mm1/remake/delay-clock';
 import { Mm1Classic, commandRows } from './adapter';
 import type { MmAction } from '../model';
 
@@ -26,9 +27,12 @@ export const VIEW = { x: 0, y: 0, w: 240, h: 128 };
 /** the command list (`pcomand`: column 30, rows 0-15) */
 export const COMMANDS = { col: 30, cols: 10 };
 
-/** round 5: milliseconds per `machdelay` unit in the playback (**hyp**; the battle's message delay at the default setting 5 is 5 x 64 = 320 units, the victory
- *  pause 0x700) */
-export const MS_PER_UNIT = 2;
+/** milliseconds per `machdelay` unit in the playback: the unit `mach_set_` calibrates, on the reference PC/XT (`delay-clock.ts`, game-rules 12.1: the arithmetic
+ *  is the game's, the DOS poll's cost is **hyp**; about 1.8 ms). The battle's message delay at the default setting 5 is 5 x 64 = 320 units, the victory pause 0x700 */
+export const MS_PER_UNIT = calibrate(PC_XT).unitMs;
+
+/** frames the engine holds itself (a chained arrival's squares, the loading message): the game does not poll the keyboard there */
+const HOLDS = new Set(['slide', 'load']);
 
 export class Mm1Presenter {
   readonly adapter = new Mm1Classic();
@@ -51,13 +55,49 @@ export class Mm1Presenter {
     if (!p) return this.update(st);
     p.t += dtMs;
     let moved = false;
-    while (p.i < p.frames.length && p.t >= p.frames[p.i].units * this.msPerUnit) { p.t -= p.frames[p.i].units * this.msPerUnit; p.i++; moved = true; }
-    if (p.i >= p.frames.length) { this.play = null; this.sig = ''; return this.update(st); }
+    while (p.i < p.frames.length && p.t >= p.frames[p.i].units * this.msPerUnit) {
+      p.t -= p.frames[p.i].units * this.msPerUnit; p.i++; moved = true;
+      // a typed-ahead key ends the next delay frame at its first poll
+      while (this.pending !== null && p.i < p.frames.length && !HOLDS.has(p.frames[p.i].via)) { this.pending = null; p.i++; p.t = 0; }
+    }
+    if (p.i >= p.frames.length) { this.play = null; this.sig = ''; return this.update(st) || moved; }
     if (moved) this.showPlanes(p.frames[p.i].planes);
     return moved;
   }
-  /** end a running playback (a key or a click): true when there was one */
-  skip(): boolean { if (!this.play) return false; this.play = null; this.sig = ''; return true; }
+  /** end a running playback whole (no key semantics: tests, a replaced state): true when there was one */
+  skip(): boolean { if (!this.play) return false; this.play = null; this.sig = ''; this.pending = null; return true; }
+  /** a key typed during the playback whose frame does not read the keyboard (an engine hold), kept for the game's next poll (game-rules 12.2) */
+  pending: string | null = null;
+  /**
+   * A key (DOM code) or a click (null) during the playback (game-rules 12.2, code). In a frame of the game's own delay (`machdelay` and its callers) the loop polls
+   * the keyboard: the key ends that delay (that frame only; the next delay runs whole) and is read and dropped (`mygetch` + `clearkey`). In a frame the engine
+   * holds itself ('slide' / 'load': the game draws on without waiting there) nothing reads the keyboard: the key waits in DOS's buffer for the next poll, which
+   * is the next delay frame (it ends at once and takes the key) or, when none follows, the game's next key wait (`wait_` CODE+0x4582 polls before it reads: the
+   * key reaches it, `takePending`). Only the first such key survives: the read that takes it flushes the rest (`clearkey`). True when a playback was running.
+   */
+  keyDuring(code: string | null): boolean {
+    const p = this.play;
+    if (!p) return false;
+    const f = p.frames[p.i];
+    if (HOLDS.has(f.via)) { if (code !== null && this.pending === null) this.pending = code; if (code === null) this.endFrame(); return true; }
+    this.endFrame();
+    return true;
+  }
+  /** the typed-ahead key for the game's next key wait, once the playback is over (null: none, or still playing) */
+  takePending(): string | null { if (this.play) return null; const k = this.pending; this.pending = null; return k; }
+  private endFrame() {
+    const p = this.play!;
+    p.i++; p.t = 0;
+    if (p.i >= p.frames.length) { this.play = null; this.sig = ''; return; }
+    this.enterFrame();
+  }
+  /** a delay frame reached while a typed-ahead key waits: its first poll takes the key and the delay ends at once */
+  private enterFrame() {
+    const p = this.play!;
+    while (this.pending !== null && p.i < p.frames.length && !HOLDS.has(p.frames[p.i].via)) { this.pending = null; p.i++; p.t = 0; }
+    if (p.i >= p.frames.length) { this.play = null; this.sig = ''; return; }
+    this.showPlanes(p.frames[p.i].planes);
+  }
   get playing(): boolean { return !!this.play; }
 
   private showPlanes(pl: Uint8Array) {

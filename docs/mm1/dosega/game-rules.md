@@ -536,7 +536,7 @@ The game's waits are busy loops counted in units that `mach_set_` calibrates at 
 logged leaves (the recorded call logs are unchanged); with video, each one now also records a frame: the four planes and its unit count, merged with the
 previous frame when nothing was drawn in between (the battle won's pause 0xA1D5 draws nothing between its `machdelay` calls: one frame of 0x700 units). The shell's presenter plays the frames of a command on real time before the final picture. What is shown and how many units each frame
 holds are the run's own (**code**); the length of a unit (2 ms) and the 60-unit hold given to each square of a chained arrival are a choice (**hyp**,
-`mm1-remake-delay-clock`).
+`mm1-remake-delay-clock`). **Update (12.1):** the unit is now the reference PC/XT's, about 1.8 ms (hyp, bounded); a key ends only the delay it falls in (12.2).
 
 **Correction to 10.4:** the victory pause is no longer held until a key; it is a timed frame like every other delay, and the run passes through 0xA1D5.
 
@@ -557,3 +557,45 @@ the command list and the party lines before `draw`. The engine took over at 0x50
 ### 11.5 Start squares on non-town screens (code)
 
 See data-structure.md "Start positions": one square per screen from the harness event table's arrivals (`tools/mm1/starts.ts`, 46 screens).
+
+## 12. The delay clock and keys typed during a delay (`mm1-remake-delay-clock`, `mm1-remake-typeahead`, polish round 2026-12-05)
+
+Tests: `tools/mm1/remake/delay-clock.test.ts` (the routines on the interpreter from the user's MM.EXE; skips without it), `tools/mm-classic/mm1/typeahead.test.ts`
+(synthetic frames). The interpreter gained `in al, dx` (an optional `portIn` hook) and `loopne` / `loope` for `mach_set_`.
+
+### 12.1 The unit (code for the arithmetic; hyp for the length)
+
+- `mach_set_` CODE+0x61A waits for the BIOS tick word 0:046C to change, then counts the iterations `di` of a ten-instruction loop (CODE+0x634..0x641: two
+  `in al, dx`, two `inc cx` / `loopne`, a read of the tick word, `inc di`) until three more ticks have passed (3 x 54.925 ms). `di` goes to DS:0xDC. A `di`
+  not greater than 0xCBC (a **signed** compare: 0x8000 and above count as small) is raised to 0xCBC; `machine` (byte DS:0xDA) = (di + 0xA3) / 0x146
+  (`cwd` / `div`: an `ax` of 0x8000 or more would overflow the division). So `machine` >= 10.
+- `machdelay` CODE+0x661 (AX units): t = low word of (AX x word DS:0xDA) >> 3, then t + t/2 + 1 polls of `mykbhit` (int 21h function 6). Without a key it
+  returns AX = 0.
+- Run on the interpreter with a model BIOS clock (a tick every N instructions) over counts below the clamp, in range and above 0x7FFF: the stored `di` is
+  3N/10 iterations and `machine` equals the port's function of it; `machdelay` makes exactly the port's number of polls (`tools/mm1/remake/delay-clock.ts`
+  `machineByte`, `pollsFor`). Null controls: no clamp, no rounding, one eighth instead of three sixteenths all disagree.
+- One unit is therefore (3/16) x machine polls, and machine ~ (3 ticks / one calibration iteration) / 326, so a unit lasts about 0.0948 ms x
+  T_poll / T_cal. The CPU's speed cancels (the routine's purpose); the ratio of one keyboard poll to one calibration iteration does not, and the poll is
+  mostly DOS. The length of a unit is not in the game.
+- Reference machine (`PC_XT`): a 4.77 MHz 8088. The calibration iteration is 96 clocks from the 8088's book timings (prefetch and refresh not modelled),
+  giving di ~ 8187 and machine 25 (4.69 polls a unit). The poll's own instructions are about 195 clocks; DOS function 6 itself (dispatcher, CON status,
+  int 16h) is taken as 1,600 clocks (**hyp**). That gives **about 1.8 ms a unit** (1.0 to 2.6 ms for DOS costs of 800 to 2,500 clocks). The battle's
+  message delay at the default setting (320 units) is then about 0.56 s, the victory pause (0x700 units) about 3.2 s. On a fast machine the unit shrinks
+  (a poll's DOS cost falls faster than the I/O-bound calibration loop): the game was tuned on slow machines.
+- The playback now uses that unit (`MS_PER_UNIT = calibrate(PC_XT).unitMs`, replacing the 2 ms picked by eye; `?delays=` still overrides). Grade: **hyp**,
+  bounded as above. The 60-unit hold of a chained arrival (`SLIDE_UNITS`) is the engine's own and stays **hyp** (the game draws on without waiting there).
+
+### 12.2 A key during a delay (code)
+
+- `mykbhit` CODE+0x306 calls int 21h function 6 (DL = 0xFF), which **takes** the character out of DOS's buffer; the game keeps it in its own one-key
+  buffer DS:0x60 with the flag DS:0x61 (arrows as key + 0x80, other extended keys dropped). `machdelay` ends at the first poll that finds a key: it calls
+  `mygetch` CODE+0x349 (returns the buffered key, then `clearkey` CODE+0x380, int 21h function 0Ch, **flushes** the rest of the type-ahead and clears
+  DS:0x61) and returns the key in AX.
+- Of the seven `machdelay` sites, five ignore AX (`delay` 0x2467, 0x3FF0, `loadcom` 0x4FF2, `dl1` / `delayt` 0x8382, the battle message delay 0xC233 which
+  also calls `clearkey` after it); the victory pause 0xA1DD ends on a key; 0xDEBB tests for Esc. So a key typed during a game delay **ends that delay and is
+  dropped**; it never reaches the next key wait, and a second key typed in the same delay is flushed.
+- The game's key wait `wait_` CODE+0x4582 polls `mykbhit` before it reads, so a key waiting in DOS's buffer when no delay polls does reach it.
+- Remake (`Mm1Presenter.keyDuring`): a key in a frame of a game delay ends that frame only (the next delay plays whole; the old behaviour ended the whole
+  playback) and is dropped. A key in a frame the engine holds itself (`slide`, `load`: no poll in the game there) is kept, first key only; the next delay
+  frame ends at once and takes it, or, with none left, the key goes to the game's next key wait (`takePending`). A click ends the current frame.
+  `mm1-remake-typeahead` closes as "the game drops it", with that one exception.

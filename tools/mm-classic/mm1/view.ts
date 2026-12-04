@@ -29,17 +29,20 @@ export function createMm1ClassicView(ctx: ViewContext): ViewSurface {
     render(_v, frame) {
       // round 5: the game's timed delays played back on real time (`Mm1Presenter.advance`), then the picture as it stands
       if (pres.advance(st(), frame?.dtMs ?? 0) || first) { g.putImageData(new ImageData(pres.rgba, W, H), 0, 0); first = false; }
+      // a key typed during an engine hold reaches the game's next key wait once the playback is over (game-rules 12.2)
+      const k = pres.takePending();
+      if (k) send(pres.keyAction(st(), k));
     },
     key(e) {
       if (e.type !== 'down' || e.ctrl || e.meta || e.alt) return false;
-      // a key during the playback ends it (the game's delay ends on a key, which it then reads and drops)
-      if (pres.playing) { if (!e.repeat) pres.skip(); return true; }
+      // a key during the playback: it ends the game's delay it falls in (read and dropped), or waits for the next poll during an engine hold (game-rules 12.2)
+      if (pres.playing) { if (!e.repeat) pres.keyDuring(e.code); return true; }
       const a = pres.keyAction(st(), e.code);
       if (!a) return false;
       if (!e.repeat || a.id.startsWith('move.') || a.id.startsWith('turn.')) send(a);
       return true;
     },
-    pointer(e) { if (e.type === 'down' && e.button === 'left') { if (pres.skip()) return; send(pres.clickAction(st(), e.x, e.y)); } },
+    pointer(e) { if (e.type === 'down' && e.button === 'left') { if (pres.keyDuring(null)) return; send(pres.clickAction(st(), e.x, e.y)); } },
     pick(x, y) { return pres.pick(st(), x, y); },
     dispose() { /* nothing to remove: the canvas is the shell's */ },
   };

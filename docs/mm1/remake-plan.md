@@ -163,7 +163,8 @@ and evidence: `dosega/game-rules.md` section 11.
 | The party's death screen, the main menu after it, the inn | harness (`rtdead`) |
 | Special cells, shops, temple, tavern, training, statues, inn and main menu from the image | harness (runtime vectors, `rtview5`; composition code) |
 | The screen and the composition after a command | harness (`rtscreen`, `rtview`, `rtview5`) |
-| Timed delays as frames | code (frames and counts); hyp (2 ms a unit, the 60-unit hold) |
+| Timed delays as frames | code (frames and counts); hyp (the unit, ~1.8 ms on the reference PC/XT, game-rules 12.1; the 60-unit hold) |
+| A key during a delay: ends that delay, dropped; kept through an engine hold | code (game-rules 12.2) |
 | Start squares on non-town screens | code (picked from the harness event table) |
 | Continuing a run at its key wait; `readpix_` file layer, start-up state, EGA configuration, edge loaders, `loadmaze` | code |
 | `mykbhit` policy | hyp |
@@ -171,13 +172,16 @@ and evidence: `dosega/game-rules.md` section 11.
 
 ## Round 6 (next)
 
-1. `mm1-remake-delay-clock`: calibrate the delay unit (the game's `mach_set_` loop against a known machine) instead of 2 ms.
-2. `mm1-remake-typeahead`: give a key pressed during a playback to the game's next wait instead of dropping it.
-3. Shared helpers (study 4.3) with the MM2 work.
+Done in the polish round (2026-12-05, game-rules 12): `mm1-remake-delay-clock` (the unit from `mach_set_` / `machdelay` run on the interpreter and a
+reference PC/XT: ~1.8 ms, hyp for the DOS share) and `mm1-remake-typeahead` (the game consumes the key and flushes the rest: a key ends only the delay it
+falls in; a key during an engine hold goes to the next poll).
+
+1. Shared helpers (study 4.3) with the MM2 work.
+2. `mm1-remake-slide-hold`: the 60-unit hold of a chained arrival is the engine's (the game draws on without waiting); look for what a player saw there.
 
 ## Open items (`docs/mm1/TODO.md`)
 
-`mm1-remake-delay-clock`, `mm1-remake-typeahead`, `mm1-rules-world`, `mm1-live-capture`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,
+`mm1-remake-slide-hold`, `mm1-rules-world`, `mm1-live-capture`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,
 `mm1-start-nontown`. Closed in round 4: `mm1-remake-battle-screen`,
 `mm1-remake-rtview`, `mm1-loop-display-scratch`. Closed in round 3:
 `mm1-runtime-puts`, `mm1-remake-view`, `mm1-remake-explore-keys`, `mm1-remake-create`. Closed in round 2: `mm1-x86-runtime`, `mm1-remake-events`,
