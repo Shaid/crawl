@@ -15,7 +15,10 @@ export const MM2_KEYMAP: Record<string, { cmd: Mm2Cmd; repeat: boolean }> = {
   KeyQ: k({ kind: 'turn', by: -1 }, true), ArrowLeft: k({ kind: 'turn', by: -1 }, true), KeyE: k({ kind: 'turn', by: 1 }, true), ArrowRight: k({ kind: 'turn', by: 1 }, true),
   KeyR: k({ kind: 'rest' }), KeyU: k({ kind: 'unlock', char: 5 }), KeyB: k({ kind: 'bash' }), KeyM: k({ kind: 'encounter' }), KeyT: k({ kind: 'train', char: 0 }), KeyL: k({ kind: 'takeLoot', char: 0 }),
   KeyA: k({ kind: 'prompt', choice: 'attack' }), KeyH: k({ kind: 'prompt', choice: 'hide' }), KeyF: k({ kind: 'prompt', choice: 'run' }),
-  Space: k({ kind: 'round' }), Enter: k({ kind: 'round' }),
+  Space: k({ kind: 'round' }), Enter: k({ kind: 'round' }),   // in the event mode Space answers the script's key wait
+  // an event script's key read (Y / N questions, a member digit, Esc); refused (harmless) when no script waits
+  KeyY: k({ kind: 'answer', key: 0x59 }), KeyN: k({ kind: 'answer', key: 0x4e }), Escape: k({ kind: 'answer', key: 0x1b }),
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map(d => [`Digit${d}`, k({ kind: 'answer', key: 0x30 + d })])),
 };
 
 export const mm2Entry: EngineEntry = {
@@ -26,9 +29,9 @@ export const mm2Entry: EngineEntry = {
   engine: Mm2Engine,
   hints: {
     keymap: MM2_KEYMAP,
-    help: 'W/S move, Q/E turn, R rest, U unlock, B bash, M meet monsters (debug); at an encounter A attack / H hide / F run; in battle Space plays a round (everyone attacks).',
-    describeEvent: (e: Mm2Event) => (e.what === 'event-cell' ? null : `${e.tick} ${describeEvent(e)}`),
-    hud: (v: Mm2View) => hudLines(v, new Mm2Keys(), []).slice(0, 8),
+    help: 'W/S move, Q/E turn, R rest, U unlock, B bash, M meet monsters (debug); at an encounter A attack / H hide / F run; in battle Space plays a round (everyone attacks); when an event waits: Space, Y / N, 1-8, Esc.',
+    describeEvent: (e: Mm2Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
+    hud: (v: Mm2View) => hudLines(v, new Mm2Keys(), []).filter(l => !l.startsWith('W/S move')).slice(0, 14),
     newGameOptions: { wanderPct: 5 },
     viewUrl: '/tools/walker/index.html?game=mm2&play=1',
     viewFactory: async ctx => (await import('./view-factory')).createMm2View(ctx),

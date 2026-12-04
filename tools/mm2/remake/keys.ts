@@ -13,6 +13,14 @@ export class Mm2Keys {
 
   key(code: string, v: Mm2View): Mm2Cmd | null {
     if (v.gameOver) return null;
+    if (v.mode === 'event') {   // an event script waits: the key goes to it (Space, Y / N, a member digit, Esc), as the game's own key read
+      const d = /^Digit([0-9])$/.exec(code), l = /^Key([A-Z])$/.exec(code);
+      if (code === 'Space' || code === 'Enter') return { kind: 'answer', key: 0x20 };
+      if (code === 'Escape') return { kind: 'answer', key: 0x1b };
+      if (d) return { kind: 'answer', key: 0x30 + +d[1] };
+      if (l) return { kind: 'answer', key: l[1].charCodeAt(0) };
+      return null;
+    }
     const digit = /^Digit([1-6])$/.exec(code);
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }
     if (v.mode === 'prompt') {
@@ -62,6 +70,8 @@ export function hudLines(v: Mm2View, k: Mm2Keys, log: string[]): string[] {
   if (v.prompt) out.push(`ENCOUNTER${v.prompt.surprise === 2 ? ' (you surprise them)' : ''}: ${v.prompt.count} - ${v.prompt.monsters.map(m => m.name).join(', ')}   A attack  H hide  R run  B bribe 100 gold`);
   if (v.battle) out.push(`round ${v.battle.round}: ${v.battle.monsters.map(m => `${m.name} ${m.hp}${m.status ? '*' : ''}`).join(', ')}${v.battle.queued ? ` (+${v.battle.queued} queued)` : ''}   Space round, 1-6 select, C cast, F run, X wait, V shoot`);
   if (v.loot.length) out.push(`loot: ${v.loot.map(l => l.name).join(', ')} (L takes it)`);
+  if (v.event?.text.length) out.push(...v.event.text.flatMap(t => t.split('\n')));
+  if (v.event?.need) out.push(v.event.need === 'line' ? '(the script asks for a typed answer)' : '(the script waits for a key: Space, Y / N, 1-8, Esc)');
   out.push('', ...log.slice(-12));
   out.push('', 'W/S move, Q/E turn, R rest, U unlock, B bash, T train, M meet monsters (debug)');
   return out;

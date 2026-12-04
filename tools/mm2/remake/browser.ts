@@ -3,7 +3,7 @@
  * pose are refreshed. Enabled by `?game=mm2&play=1` in the walker page. Dev server only: the retail files are fetched from the Vite `/data/` middleware, never shipped.
  * The walker view draws the static map, so a door opened in play is not drawn open (the engine's map is the truth; the HUD says "ahead: door").
  */
-import { Mm2Engine, describeEvent, REQUIRED, type Mm2State, type Mm2World } from './engine';
+import { Mm2Engine, describeEvent, REQUIRED, OPTIONAL, type Mm2State, type Mm2World } from './engine';
 import { Mm2Keys, hudLines } from './keys';
 import { fileSetFromMap } from '../../remake/engine';
 
@@ -13,9 +13,9 @@ export interface PlayHost { getView(): ViewLike; loadMap(level: number, pose: Po
 
 export async function attachMm2Play(host: PlayHost, level: number) {
   const q = new URLSearchParams(window.location.search);
-  const names = Object.keys(REQUIRED);
-  const bytes = await Promise.all(names.map(async n => { const r = await fetch(`/data/mm2/amiga/data/${n}`); if (!r.ok) throw new Error(`${n}: ${r.status}`); return new Uint8Array(await r.arrayBuffer()); }));
-  const files = fileSetFromMap(new Map(names.map((n, i) => [n, bytes[i]])));
+  const names = [...Object.keys(REQUIRED), ...OPTIONAL];
+  const bytes = await Promise.all(names.map(async n => { const r = await fetch(`/data/mm2/amiga/data/${n}`); if (!r.ok) { if (OPTIONAL.includes(n)) return null; throw new Error(`${n}: ${r.status}`); } return new Uint8Array(await r.arrayBuffer()); }));
+  const files = fileSetFromMap(new Map(names.flatMap((n, i) => (bytes[i] ? [[n, bytes[i]!] as [string, Uint8Array]] : []))));
   const det = Mm2Engine.detect(files); if (!det) throw new Error('Might and Magic II files not recognised');
   const world = Mm2Engine.load(files, det.variant) as Mm2World;
   const wander = Number(q.get('wander') ?? 5);
@@ -30,7 +30,7 @@ export async function attachMm2Play(host: PlayHost, level: number) {
   const draw = () => { hud.textContent = hudLines(Mm2Engine.view(st), keys, log).join('\n'); };
   window.addEventListener('keydown', ev => {
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    if (/^Key|^Arrow|^Space|^Enter|^Digit/.test(ev.code)) { queue.push(ev.code); ev.preventDefault(); }
+    if (/^Key|^Arrow|^Space|^Enter|^Digit|^Escape/.test(ev.code)) { queue.push(ev.code); ev.preventDefault(); }
   });
   for (const code of (q.get('keys') ?? '').split(',')) if (code) queue.push(code);
   draw();
@@ -44,7 +44,7 @@ export async function attachMm2Play(host: PlayHost, level: number) {
         const c = keys.key(code, Mm2Engine.view(st));
         if (!c) { drawLater = true; continue; }
         const ev = Mm2Engine.step(st, [c]);
-        for (const e of ev) { if (e.what !== 'event-cell') log.push(`${e.tick} ${describeEvent(e)}`); }
+        for (const e of ev) { const t = describeEvent(e); if (t) log.push(`${e.tick} ${t}`); }
         if (keys.sel >= Mm2Engine.view(st).party.length) keys.sel = 0;
       }
       const v = Mm2Engine.view(st), p: PoseLike = { level: v.pose.screen, x: v.pose.x, y: v.pose.y, facing: v.pose.facing as 0 | 1 | 2 | 3 };

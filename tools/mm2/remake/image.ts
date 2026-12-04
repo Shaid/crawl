@@ -8,6 +8,8 @@ import type { Mem } from '../rules-mem';
 
 /** the oracle's fixed map: CODE 0x100000, DATA 0x160000, BSS contiguous after it; A4 = DATA + 0x7FFE (rules-mem `A4V`) */
 export const CODE_BASE = 0x100000, DATA_BASE = 0x160000, WIN = 0x8000, MON_BASE = 0x170000, MON_LEN = 0x1a00;
+/** the resident event.dat (read only): the game keeps the whole file in memory at the pointer A4-4360 when there is room (CODE+0x92F2) */
+export const EVF_BASE = 0x180000;
 const DATA_LEN = 8604;
 
 /** Parse the root hunks of an AmigaDOS load file and return the relocated DATA hunk (the three root hunks CODE / DATA / BSS; the overlay hunk is not needed). */
@@ -51,19 +53,26 @@ export class FlatMem implements Mem {
   mon: Uint8Array;
   /** set by the engine while a spell is resolving: called when the effect engine marks a monster for outright death (`A4-1310 := 1`, rules4 `partyEffect`) */
   killHook: (() => void) | null = null;
-  constructor(win: Uint8Array, mon: Uint8Array = new Uint8Array(MON_LEN)) { this.win = win; this.mon = mon; }
-  static fresh(img: Uint8Array): FlatMem { return new FlatMem(Uint8Array.from(img)); }
-  clone(): FlatMem { const m = new FlatMem(Uint8Array.from(this.win), Uint8Array.from(this.mon)); return m; }
+  /** the user's event.dat, mapped read only at EVF_BASE (shared, never copied or saved) */
+  evf: Uint8Array;
+  constructor(win: Uint8Array, mon: Uint8Array = new Uint8Array(MON_LEN), evf: Uint8Array = new Uint8Array(0)) { this.win = win; this.mon = mon; this.evf = evf; }
+  static fresh(img: Uint8Array, evf?: Uint8Array): FlatMem { return new FlatMem(Uint8Array.from(img), undefined, evf); }
+  clone(): FlatMem { const m = new FlatMem(Uint8Array.from(this.win), Uint8Array.from(this.mon), this.evf); return m; }
+  /** copy another image's mutable parts into this one (a snapshot taken with `clone`) */
+  setFrom(o: FlatMem): void { this.win.set(o.win); this.mon.set(o.mon); }
   private at(a: number): [Uint8Array, number] {
     if (a >= DATA_BASE && a < DATA_BASE + WIN) return [this.win, a - DATA_BASE];
     if (a >= MON_BASE && a < MON_BASE + MON_LEN) return [this.mon, a - MON_BASE];
+    if (a >= EVF_BASE && a < EVF_BASE + this.evf.length) return [this.evf, a - EVF_BASE];
     throw new Error(`mm2 memory: address ${a.toString(16)} outside the A4 window`);
   }
   r8(a: number): number { const [b, i] = this.at(a); return b[i]; }
   r16(a: number): number { const [b, i] = this.at(a); return (b[i] << 8) | b[i + 1]; }
   r32(a: number): number { const [b, i] = this.at(a); return ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0; }
   w8(a: number, v: number): void {
-    const [b, i] = this.at(a); b[i] = v & 0xff;
+    const [b, i] = this.at(a);
+    if (b === this.evf) throw new Error('mm2 memory: the event file is read only');
+    b[i] = v & 0xff;
     if (v === 1 && this.killHook && a === DATA_BASE + 0x7ffe - 1310) this.killHook();
   }
   w16(a: number, v: number): void { const [b, i] = this.at(a); b[i] = (v >> 8) & 0xff; b[i + 1] = v & 0xff; }

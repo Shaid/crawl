@@ -7,7 +7,7 @@
  *
  * Evidence grades used in the notes: harness = the routine is diffed against the retail 68k code; code = read from the code, not run; hyp = a guess marked as such.
  */
-import { FlatMem, dataImage, MON_BASE } from './image';
+import { FlatMem, dataImage, MON_BASE, EVF_BASE } from './image';
 import { g } from '../rules-mem';
 import { randRange, charPtr, partyAttack, spellSpCost, spellGemGate, spellSpGate, xpAward, SPELL_COST_SLOT, SPELL_GEMS_SLOT } from '../rules';
 import { pickTargetMelee, pickTargetRanged, monsterTurn, monsterSpecial, resolvePartyHit, damageMonster, monsterDies, treasure } from '../rules3';
@@ -22,10 +22,13 @@ import { decodeAttrib, type AttribRecord } from '../attrib';
 import { decodeMonsters } from '../monsters';
 import { decodeItems } from '../items';
 import { stepParty, setFacing, type ScreenLike } from '../../walker-mm/maze3d';
+import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, type BattleTag, type EventIo } from '../rules7';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 export const REQUIRED: Record<string, number> = { 'mm2': 181524, 'map.dat': 30720, 'attrib.dat': 3840, 'monsters.dat': 6656, 'items.dat': 5120, 'spells.dat': 256, 'roster.dat': 8320 };
+/** read when present, not part of detection (an older save's fingerprint stays valid): event.dat drives the event scripts */
+export const OPTIONAL = ['event.dat'];
 const ROSTER = -10814, CH = 130;
 const CLASS_NAMES = ['Knight', 'Paladin', 'Archer', 'Cleric', 'Sorcerer', 'Robber', 'Ninja', 'Barbarian'];
 
@@ -40,6 +43,8 @@ export interface Mm2World {
   rosterRaw: Uint8Array;
   monsterNames: string[];
   itemNames: string[];
+  /** the user's event.dat (empty when absent: event cells are then only reported) */
+  evf: Uint8Array;
 }
 
 export type Order =
@@ -64,10 +69,15 @@ export type Mm2Cmd =
   | { kind: 'shopBuy'; char: number; item: number; plus?: number }
   | { kind: 'shopSell'; char: number; slot: number }
   | { kind: 'train'; char: number }
-  | { kind: 'warp'; screen: number; x?: number; y?: number; facing?: number };
+  | { kind: 'warp'; screen: number; x?: number; y?: number; facing?: number }
+  /** an answer to the event script waiting for a key (Y / N, Space 0x20, a member digit, ESC 0x1B) or a typed line */
+  | { kind: 'answer'; key: number }
+  | { kind: 'answerLine'; text: string }
+  /** debug: run the events of the party's cell now (as after a step) */
+  | { kind: 'trigger' };
 
 export type Mm2Event = { tick: number; what: string; [k: string]: unknown };
-export type Mode = 'explore' | 'prompt' | 'battle' | 'over';
+export type Mode = 'explore' | 'prompt' | 'battle' | 'over' | 'event';
 
 export interface Prompt { surprise: number; monsters: { id: number; name: string }[]; count: number }
 
@@ -90,7 +100,14 @@ export interface Mm2State {
   screen: number;
   /** where the party stepped from on its last step (the `retreat` destination [hyp]) */
   from: { screen: number; x: number; y: number } | null;
+  /** an event script waiting for input: the memory before the cell's events ran, the answers given so far, what it needs, how many display items were emitted */
+  ev: EvWait | null;
+  /** an event script stopped at its battle (`rules7 BattleSuspend`): resumed when the fight ends */
+  evBattle: BattleTag | null;
+  /** the last lines of event text (the message area) */
+  evText: string[];
 }
+export interface EvWait { snap: FlatMem; answers: (number | number[])[]; need: 'key' | 'line'; which: number; shown: number }
 
 const A = g;
 const SCREEN = -31218, PX = -31217, PY = -31216, OUTDOOR = -31202, MODE = -31154, MCOUNT = -30654, SLOTTYPE = -4574, HP = -1338, STATUS = -1305;
@@ -105,11 +122,12 @@ const unb64 = (s: string): Uint8Array => { const t = atob(s); const u = new Uint
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 function loadMem(world: Mm2World): FlatMem {
-  const m = FlatMem.fresh(world.img);
+  const m = FlatMem.fresh(world.img, world.evf);
   // the overlay's table loaders (rules5 `loadTable`, harness 14.1): items (byte-swapping the gold word), spells, monsters into their allocation
   loadTable(m, 'items', Array.from(world.itemsRaw));
   loadTable(m, 'spells', Array.from(world.spellsRaw));
   loadTable(m, 'monsters', Array.from(world.monstersRaw), MON_BASE);
+  if (world.evf.length) m.w32(A(-4360), EVF_BASE);   // the event file is resident (CODE+0x92F2 copies records from it)
   return m;
 }
 
@@ -147,6 +165,7 @@ function enterScreen(st: Mm2State, screen: number, x: number, y: number, facing:
   m.w32(A(-31222), 0);
   loadAttribRecord(m, Array.from(st.world.attribRaw.subarray(screen * 64, screen * 64 + 64)));
   m.w8(A(OUTDOOR), st.world.attrib[screen].surfaceFlag !== 0 ? 1 : 0);   // hyp: A4-31202 = 1 is the overland (spell location gate, door unlock, group sizes)
+  if (st.world.evf.length) { loadRecord(m); m.w16(A(-31060), 0xffff); m.w8(A(-31058), 1); }   // the screen loader: the location's event record, parsed on first use; events re-armed (CODE+0x1CE0, code)
   m.w8(A(PX), x); m.w8(A(PY), y);
   st.facing = facing & 3;
   syncCell(st);
@@ -160,7 +179,7 @@ function syncCell(st: Mm2State) {
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 export function newGameState(world: Mm2World, seed: number, o: Mm2NewGame = {}): Mm2State {
   const mem = loadMem(world);
-  const st: Mm2State = { world, seed, tick: 0, mem, maps: Uint8Array.from(world.map), facing: 0, mode: 'explore', prompt: null, round: 0, loot: [], wanderPct: o.wanderPct ?? 0, screen: 0, from: null };
+  const st: Mm2State = { world, seed, tick: 0, mem, maps: Uint8Array.from(world.map), facing: 0, mode: 'explore', prompt: null, round: 0, loot: [], wanderPct: o.wanderPct ?? 0, screen: 0, from: null, ev: null, evBattle: null, evText: [] };
   const m = mem;
   m.w32(A(-24802), seedToRng(seed));
   loadRoster(m, world.rosterRaw);
@@ -373,6 +392,7 @@ function endBattle(st: Mm2State, emit: Emit) {
     clearMonsters(m); st.mode = 'explore'; emit('battle-fled', {});
   } else { st.mode = 'over'; emit('party-wiped', {}); }
   if (victory) clearMonsters(m);
+  afterEventBattle(st, emit);
 }
 function clearMonsters(m: FlatMem) { m.w8(A(MCOUNT), 0); for (let i = 0; i < 11; i++) m.w8(A(SLOTTYPE) + i, 0); }
 
@@ -383,11 +403,121 @@ function runRound(st: Mm2State, orders: (Order | null)[], emit: Emit) {
   if (over) endBattle(st, emit);
 }
 
+// ---- event.dat scripts (the interpreter is rules7.ts, harness-verified; this is the main loop around it and the host calls) ---------------------------------------------------
+class NeedInput extends Error {
+  need: 'key' | 'line'; which: number;
+  constructor(need: 'key' | 'line', which: number) { super('event input'); this.need = need; this.which = which; }
+}
+/** the services opcode 0x0E reaches (their screens are not harnessed): role by the routine's own screen text, read not quoted [hyp] */
+export const SERVICE_ROLE: Record<string, string> = {
+  svc1: 'inn', svc2: 'training', svc3: 'tavern', svc4: 'temple', svc5: 'guild', svc6: 'shop', svc7: 'skills', svc8: 'arena', svc100: 'special',
+  svc126: 'trap', svc127: 'trap', svc128: 'trap', svc129: 'trap', svc201: 'rest', svc202: 'rest', svc203: 'vendor', svc204: 'vendor', svc205: 'vendor',
+  svc206: 'vendor', svc207: 'vendor', svc226: 'joke', svc253: 'control', svc253a: 'control', svc253b: 'control',
+};
+const evString = (b: number[]) => b.map(c => (c === 0x0a ? '\n' : c >= 0x20 && c < 0x7f ? String.fromCharCode(c) : ' ')).join('');
+
+/** the main loop's `while (cell byte A4-21974 has bit 7 and A4-31058) { A4-31058 = 0; CODE+0x175E2 }` (CODE+0x1258, code) */
+function eventLoop(st: Mm2State, emit: Emit) {
+  const m = st.mem;
+  if (!st.world.evf.length) return;
+  for (let guard = 0; guard < 32 && st.mode === 'explore'; guard++) {
+    if (!(m.r8(A(-21974)) & 0x80) || m.r8(A(-31058)) === 0) return;
+    m.w8(A(-31058), 0);
+    if (!vmRun(st, m.clone(), [], 0, emit)) return;
+  }
+}
+
+/**
+ * Run the cell's events on the live memory. Keys and the typed line are answered from `answers`; when they run out the memory is put back to `snap`
+ * (the state before this call) and the engine waits ('event' mode): the next answer replays the call from `snap` with one more answer, which reproduces
+ * every draw and write (the interpreter is deterministic in memory + answers). A battle stops the routine (`BattleSuspend`) on the live memory; the
+ * engine's fight runs, then `afterEventBattle` applies what the routine does after its battle call. Returns true when the routine finished.
+ */
+function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], shown: number, emit: Emit): boolean {
+  const m = st.mem;
+  let ai = 0;
+  const out: [string, Record<string, unknown>][] = [];
+  let go: { screen: number; x: number; y: number } | null = null;
+  const io: EventIo = {
+    calls: [],
+    key: which => { if (ai < answers.length && typeof answers[ai] === 'number') return answers[ai++] as number; throw new NeedInput('key', which); },
+    line: () => { if (ai < answers.length && Array.isArray(answers[ai])) { const l = answers[ai++] as number[]; return l.length ? l : [0x20]; } throw new NeedInput('line', 0); },
+    battle: () => null,
+    abort253: () => 1,   // service 253 (a control room) is not modelled: the plain abort
+    ui: (_w, op, bytes) => out.push(['event-text', { op, text: evString(bytes) }]),
+    onCall: (name, args) => {
+      if (name === 'goto') {
+        go = { screen: args[0], x: args[1], y: args[2] };
+        if (args[0] < 60) { m.w8(A(SCREEN), args[0]); m.w16(A(-31060), 0xffff); }   // what the map loader CODE+0x1B2A does to the event state before the routine goes on
+        out.push(['event-goto', { screen: args[0], x: args[1], y: args[2] }]);
+      } else if (name === 'sound' || name === 'tune') out.push(['event-sound', { kind: name, id: args[0] }]);
+      else if (name === 'signpic') out.push(['event-sign', { pic: args[0] }]);
+      else if (name.startsWith('svc')) out.push(['event-service', { svc: name, role: SERVICE_ROLE[name] ?? 'service', arg: args[0] }]);
+    },
+  };
+  const flush = () => {
+    for (const [what, d] of out.slice(shown)) {
+      if (what === 'event-text') { st.evText.push(d.text as string); if (st.evText.length > 8) st.evText.shift(); }
+      emit(what, d);
+    }
+  };
+  const finishGoto = () => {
+    if (!go) return;
+    const g2 = go as { screen: number; x: number; y: number };
+    m.w8(A(SCREEN), st.screen);
+    if (g2.screen < 60) { flushPages(st); enterScreen(st, g2.screen, g2.x, g2.y, st.facing); }
+    m.w8(A(-31058), 1);
+  };
+  try {
+    cellEvents(m, io);
+  } catch (e) {
+    if (e instanceof NeedInput) {
+      m.setFrom(snap);
+      flush();
+      st.ev = { snap, answers, need: e.need, which: e.which, shown: Math.max(shown, out.length) };
+      st.mode = 'event';
+      emit('event-input', { need: e.need });
+      return false;
+    }
+    if (e instanceof BattleSuspend) {
+      flush();
+      st.ev = null; st.mode = 'explore';
+      finishGoto();
+      st.evBattle = e.tag;
+      startEncounter(st, emit, true);
+      return false;
+    }
+    throw e;
+  }
+  flush();
+  st.ev = null; st.mode = 'explore';
+  finishGoto();
+  syncCell(st);
+  return true;
+}
+
+function answerEvent(st: Mm2State, a: number | number[], emit: Emit) {
+  const ev = st.ev!;
+  st.mem.setFrom(ev.snap);
+  if (vmRun(st, ev.snap, [...ev.answers, a], ev.shown, emit)) eventLoop(st, emit);
+}
+
+/** a fight an event script started has ended (won, fled, avoided, lost): the rest of the cell-events routine, then the main loop's re-run */
+function afterEventBattle(st: Mm2State, emit: Emit) {
+  const tag = st.evBattle;
+  if (!tag) return;
+  st.evBattle = null;
+  const m = st.mem;
+  resumeAfterBattle(m, tag, { victory: m.r8(A(-30653)), w20302: m.r16(A(-20302)) });   // the real encounter rule wrote both
+  syncCell(st);
+  if (st.mode === 'explore') eventLoop(st, emit);
+}
+
 // ---- encounters -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 function prepEncounter(m: FlatMem) { clearMonsters(m); m.w8(A(-31083), 0); m.w8(A(-4564), 0); }
 
-function startEncounter(st: Mm2State, emit: Emit) {
-  const m = st.mem; prepEncounter(m);
+function startEncounter(st: Mm2State, emit: Emit, keep = false) {
+  const m = st.mem; if (!keep) prepEncounter(m);   // keep: an event script set the monsters (fixed: A4-31083 = 0x80) or left them empty (random)
   // preview on a copy: monster list and the surprise roll do not depend on the answer, so the prompt can show them before the choice is made and the real run replays the same draws
   const c = m.clone();
   encounter(c, { keys: [0x41, 0x41], nums: [], pays: [] });
@@ -416,11 +546,12 @@ function answerPrompt(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'prompt' }>, em
   if (r.calls.some(c => c[0] === 'battle')) { emit('fight', { choice: cmd.choice }); enterBattle(st, emit); return; }
   if (r.calls.some(c => c[0] === 'retreat')) {
     clearMonsters(m);
-    if (st.from) enterScreen(st, st.from.screen, st.from.x, st.from.y, st.facing);   // hyp: CODE+0x11646 moves the party back to where it came from
-    st.mode = 'explore'; emit('retreated', {}); return;
+    if (st.from) { flushPages(st); enterScreen(st, st.from.screen, st.from.x, st.from.y, st.facing); }   // hyp: CODE+0x11646 moves the party back to where it came from
+    st.mode = 'explore'; emit('retreated', {}); afterEventBattle(st, emit); return;
   }
   clearMonsters(m); st.mode = 'explore';
   emit(m.r8(A(-30653)) ? 'avoided' : 'encounter-ended', { choice: cmd.choice });
+  afterEventBattle(st, emit);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -433,11 +564,14 @@ function movement(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'move' | 'turn' }>,
   const p = stepParty(face, x, y, sc, screensOf(st));
   if (p.screen === sc && p.x === x && p.y === y) { emit('blocked', { x, y, facing: st.facing }); return; }
   st.from = { screen: sc, x, y };
+  st.evText = [];
   if (p.screen !== sc) enterScreen(st, p.screen, p.x, p.y, st.facing); else { m.w8(A(PX), p.x); m.w8(A(PY), p.y); syncCell(st); }
   advanceTime(m, 1);   // the step handler's tick (game-rules 15.5, code; advance_time itself is harnessed)
+  m.w8(A(-31058), 1);   // a step re-arms the cell's events (CODE+0x1372, code)
   emit('step', { screen: p.screen, x: p.x, y: p.y });
-  if (m.r8(A(-21690) + (p.y << 4) + p.x) & 0x80) emit('event-cell', { screen: p.screen, x: p.x, y: p.y });   // event.dat triggers are not executed (stub)
-  if (st.wanderPct > 0 && (randRange(m, 1, 100) & 0xff) <= st.wanderPct) startEncounter(st, emit);
+  if (m.r8(A(-21690) + (p.y << 4) + p.x) & 0x80 && !st.world.evf.length) emit('event-cell', { screen: p.screen, x: p.x, y: p.y });   // no event.dat: reported only
+  eventLoop(st, emit);
+  if (st.mode === 'explore' && st.wanderPct > 0 && (randRange(m, 1, 100) & 0xff) <= st.wanderPct) startEncounter(st, emit);
 }
 
 function restCmd(st: Mm2State, emit: Emit) {
@@ -503,7 +637,10 @@ export function stepState(st: Mm2State, cmds: Mm2Cmd[]): Mm2Event[] {
       case 'cast': if (needs(['explore', 'battle'])) { m.w8(A(MODE), st.mode === 'battle' ? 2 : 0); castParty(st, cmd.char, cmd.spell, cmd.target ?? 0, emit); if (st.mode === 'explore') followScreen(st); } break;
       case 'encounter': if (needs(['explore'])) startEncounter(st, emit); break;
       case 'prompt': if (needs(['prompt'])) answerPrompt(st, cmd, emit); break;
-      case 'round': if (needs(['battle'])) runRound(st, cmd.orders ?? [], emit); break;
+      case 'round': if (st.mode === 'event') answerEvent(st, 0x20, emit); else if (needs(['battle'])) runRound(st, cmd.orders ?? [], emit); break;
+      case 'answer': if (needs(['event'])) answerEvent(st, cmd.key, emit); break;
+      case 'trigger': if (needs(['explore'])) { syncCell(st); m.w8(A(-31058), 1); eventLoop(st, emit); } break;
+      case 'answerLine': if (needs(['event'])) answerEvent(st, Array.from(cmd.text.slice(0, 10), c => c.charCodeAt(0) & 0xff), emit); break;
       case 'takeLoot': if (needs(['explore'])) takeLoot(st, cmd.char, emit); break;
       case 'shopBuy': if (needs(['explore'])) shopBuyCmd(st, cmd, emit); break;
       case 'shopSell': if (needs(['explore'])) shopSellCmd(st, cmd, emit); break;
@@ -545,6 +682,8 @@ export interface Mm2View {
   battle: { round: number; melee: number; queued: number; monsters: { slot: number; id: number; name: string; hp: number; status: number }[] } | null;
   loot: { id: number; name: string }[];
   gameOver: boolean;
+  /** the event message area (the user's own event.dat text) and what a waiting script needs */
+  event?: { text: string[]; need: 'key' | 'line' | null };
 }
 
 const idList = (m: FlatMem, ch: number, off: number) => Array.from({ length: 6 }, (_, i) => m.r8(ch + off + i));
@@ -566,6 +705,7 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
     return {
       img: dataImage(get('mm2')), map: get('map.dat'), attribRaw, attrib: decodeAttrib(attribRaw), monstersRaw, itemsRaw, spellsRaw: get('spells.dat'), rosterRaw: get('roster.dat'),
       monsterNames: decodeMonsters(monstersRaw).map(r => r.name), itemNames: decodeItems(itemsRaw).map(r => r.name),
+      evf: files.has('event.dat') ? (files.read('event.dat') ?? new Uint8Array(0)) : new Uint8Array(0),
     };
   },
   newGame(world, seed, opts?: unknown) { return newGameState(world, seed, opts as Mm2NewGame | undefined); },
@@ -591,10 +731,12 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       battle: st.mode === 'battle' ? { round: st.round, melee: m.r8(A(-1316)), queued: Math.max(0, m.r8(A(MCOUNT)) - 10), monsters: monsters(m).map(q => ({ ...q, name: st.world.monsterNames[q.id] ?? `#${q.id}` })) } : null,
       loot: st.loot.map(l => ({ id: l.id, name: st.world.itemNames[l.id] })),
       gameOver: st.mode === 'over',
+      event: { text: [...st.evText], need: st.ev ? st.ev.need : null },
     };
   },
   save(st): Uint8Array {
-    const o = { v: 1, seed: st.seed, tick: st.tick, facing: st.facing, mode: st.mode, prompt: st.prompt, round: st.round, loot: st.loot, wanderPct: st.wanderPct, screen: st.screen, from: st.from, mem: b64(st.mem.win), maps: b64(st.maps) };
+    const ev = st.ev ? { snap: b64(st.ev.snap.win), answers: st.ev.answers, need: st.ev.need, which: st.ev.which, shown: st.ev.shown } : null;
+    const o = { v: 1, seed: st.seed, tick: st.tick, facing: st.facing, mode: st.mode, prompt: st.prompt, round: st.round, loot: st.loot, wanderPct: st.wanderPct, screen: st.screen, from: st.from, mem: b64(st.mem.win), maps: b64(st.maps), ev, evBattle: st.evBattle, evText: st.evText };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world, bytes): Mm2State {
@@ -602,7 +744,9 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
     if (o.v !== 1) throw new Error('mm2: unknown save version');
     const mem = loadMem(world);
     mem.win.set(unb64(o.mem));
-    return { world, seed: o.seed, tick: o.tick, mem, maps: unb64(o.maps), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot, wanderPct: o.wanderPct, screen: o.screen, from: o.from };
+    let ev: EvWait | null = null;
+    if (o.ev) { const snap = loadMem(world); snap.win.set(unb64(o.ev.snap)); ev = { snap, answers: o.ev.answers, need: o.ev.need, which: o.ev.which, shown: o.ev.shown }; }
+    return { world, seed: o.seed, tick: o.tick, mem, maps: unb64(o.maps), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot, wanderPct: o.wanderPct, screen: o.screen, from: o.from, ev, evBattle: o.evBattle ?? null, evText: o.evText ?? [] };
   },
   coverage(): CoverageRow[] { return COVERAGE; },
 };
@@ -637,6 +781,12 @@ export function describeEvent(e: Mm2Event): string {
     case 'door-holds': return 'the door holds';
     case 'bought': return `${n(e.char)} buys ${e.name} for ${e.price}`;
     case 'trained': return `${n(e.char)} is now level ${e.level}`;
+    case 'event-text': return String(e.text).replace(/\n/g, ' ');
+    case 'event-input': return e.need === 'line' ? '(type an answer)' : '(a key: Space, Y / N, 1-8 or Esc)';
+    case 'event-goto': return `the party is moved to screen ${e.screen} (${e.x},${e.y})`;
+    case 'event-service': return `${e.role} (${e.svc}: its screen is not modelled yet)`;
+    case 'event-sign': return 'a sign';
+    case 'event-sound': return '';
     default: return e.what;
   }
 }
@@ -662,9 +812,10 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Movement on the real maps (map.dat, attrib.dat neighbours)', grade: 'code', note: 'the walker\'s stepParty (Vairn-derived collision rule); passability skills and overland terrain classes are open (mm2-overland-passability-0x9424)' },
   { area: 'Wandering encounters', grade: 'stub', note: 'the step handler\'s encounter roll is not harnessed; a percentage per step is an engine option (default off)' },
   { area: 'Retreat after a successful Run', grade: 'hyp', note: 'CODE+0x11646 is not harnessed; the party is put back where it came from' },
-  { area: 'event.dat scripts (signs, shops, inns, quests, teleports, fixed monsters)', grade: 'stub', note: 'event cells are reported, not executed (opcode disassembler exists: event-vm.ts)' },
+  { area: 'event.dat interpreter: cell trigger, all 51 opcodes, deferred 60..70 records, fixed / random / cell fights', grade: 'harness', note: 'game-rules 16 (rules7.ts, every retail triplet and synthetic scripts); keys and the typed answer wait in the event mode' },
+  { area: 'Event host calls: map transition, signs, sound, town services', grade: 'stub', note: 'the transition loads the screen (code: the loader CODE+0x1B2A is not harnessed); sign pictures and sound are events only; the service screens (inn, tavern, guild, shop stock, temple ...) are reported, not modelled' },
   { area: 'Food outside rest', grade: 'harness', note: 'none exists (closed census, 14.7)' },
   { area: 'Party command menu, main command loop', grade: 'open', note: 'UI; the engine\'s commands stand in for it (key map recorded in 14.7)' },
-  { area: 'Traps on squares, chest disarm', grade: 'stub', note: 'the rules are harnessed (15.6, 15.7), the squares that trigger them live in event.dat' },
+  { area: 'Traps on squares, chest disarm', grade: 'stub', note: 'the rules are harnessed (15.6, 15.7); the event services that apply them (126-129) are reported, not modelled' },
   { area: 'Spells moving the party between screens, other entity kinds, quests', grade: 'open', note: 'handlers run; their screen loading is the engine\'s' },
 ];
