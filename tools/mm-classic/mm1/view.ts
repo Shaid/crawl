@@ -1,14 +1,24 @@
 /**
  * MM1 original mode in the shell: the surface the entry's `viewFactory` returns. The picture is the game's own EGA screen from the engine state (see
- * `presenter.ts`); nothing is fetched: everything was drawn by the game's code from the user's files the engine loaded.
+ * `presenter.ts`); nothing is fetched: everything was drawn by the game's code from the user's files the engine loaded. The original is the default; the
+ * optional remaster (phase C2, `remaster-view.ts`) is chosen with `?mmui=remaster`, the title store's `mmui` or F9 there (shared prefs with MM2).
  */
 import type { Mm1State } from '../../mm1/remake/engine';
 import { W, H } from '../../mm1/remake/video';
 import { Mm1Presenter } from './presenter';
 import type { MmAction } from '../model';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
+import { wantsRemaster } from '../remaster/prefs';
+import { createMm1RemasterView } from './remaster-view';
 
+/** the shell surface: the original-mode screen on the shell's 320 x 200 canvas, or the remaster when chosen */
 export function createMm1ClassicView(ctx: ViewContext): ViewSurface {
+  if (wantsRemaster(ctx)) return createMm1RemasterView(ctx);
+  return createMm1OriginalSurface(ctx).surface;
+}
+
+/** the original-mode surface and its presenter (the remaster draws this surface's canvas and shares its adapter and delay playback) */
+export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurface; pres: Mm1Presenter } {
   const pres = new Mm1Presenter();
   // `?delays=0` turns the playback off (rounds 1-4: every delay passes at once); `?delays=<ms per unit>` sets its speed
   const dq = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('delays') : null;
@@ -25,7 +35,7 @@ export function createMm1ClassicView(ctx: ViewContext): ViewSurface {
   let first = true;
   // debug / audit access (as Black Crypt's `__bcShell`): the live engine state and the presenter
   (globalThis as unknown as { __mm1Shell?: unknown }).__mm1Shell = { state: st, presenter: pres, command: ctx.command };
-  return {
+  const surface: ViewSurface = {
     render(_v, frame) {
       // round 5: the game's timed delays played back on real time (`Mm1Presenter.advance`), then the picture as it stands
       if (pres.advance(st(), frame?.dtMs ?? 0) || first) { g.putImageData(new ImageData(pres.rgba, W, H), 0, 0); first = false; }
@@ -46,4 +56,5 @@ export function createMm1ClassicView(ctx: ViewContext): ViewSurface {
     pick(x, y) { return pres.pick(st(), x, y); },
     dispose() { /* nothing to remove: the canvas is the shell's */ },
   };
+  return { surface, pres };
 }

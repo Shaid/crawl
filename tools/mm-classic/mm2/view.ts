@@ -21,15 +21,9 @@ import type { StreamHandle } from '../../remake/audio';
 import { g as A } from '../../mm2/rules-mem';
 
 
-/**
- * The presentation the player chose (docs/mm-classic-ui-design.md principle 1: original is the default): `?mmui=remaster` / `?mmui=original` on the page, kept in
- * the title's store (`mmui`); the remaster's own switch (F9 or its button) writes the store too.
- */
-export function wantsRemaster(ctx: Pick<ViewContext, 'store'>, search = typeof location !== 'undefined' ? location.search : ''): boolean {
-  const q = new URLSearchParams(search).get('mmui');
-  if (q === 'remaster' || q === 'original') { ctx.store?.set('mmui', q); return q === 'remaster'; }
-  return ctx.store?.get('mmui') === 'remaster';
-}
+/** the presentation the player chose (shared with MM1: remaster/prefs.ts) */
+export { wantsRemaster } from '../remaster/prefs';
+import { wantsRemaster } from '../remaster/prefs';
 
 /** the shell surface: the original-mode screen on the shell's 320 x 200 canvas, or the remaster (remaster-view.ts) when chosen */
 export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchData = fetchRetail): Promise<ViewSurface> {

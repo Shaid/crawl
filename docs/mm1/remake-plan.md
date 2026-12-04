@@ -179,9 +179,27 @@ falls in; a key during an engine hold goes to the next poll).
 1. Shared helpers (study 4.3) with the MM2 work.
 2. `mm1-remake-slide-hold`: the 60-unit hold of a chained arrival is the engine's (the game draws on without waiting); look for what a player saw there.
 
+## Remaster mode, round 1 (done, 2026-12-05; design phase C2)
+
+An optional mouse-first presentation on the shared remaster layer, in MM2's remaster style (`docs/mm-classic-ui-design.md` section 8, "phase C2, first
+round"). Off by default: `?mmui=remaster`, the title store's `mmui`, F9 or the on-screen switch. EGA art only (MM2 art for MM1 is open). No engine, rule
+or save change: the composer reads `Mm1View`, the presenter's command list and, at run time, the running image (item records, monster records, the current
+character, the battle's option letters, the sheet's key waits, the screen's text through the game's own font).
+
+| Screen | Remaster | Where |
+|---|---|---|
+| Explore | the game's view window at 2.6 x with clickable thirds, movement pad, the game's command list as buttons (+ Cast), party cards, status line, message log | `tools/mm-classic/mm1/remaster.ts` |
+| Encounter menu | the game's view window with its MONPIX picture at 2 x, monsters by name, Attack / Bribe / Retreat / Surrender | same |
+| Battle | monster rows (letters at the target prompts), acting member tagged, the game's battle screen at 1 x, the options the game offers as buttons (blank options greyed), digits / items at the other prompts | same |
+| Character sheet | stats, bars, items with icons by `equip`'s groups and a class tint; drags = E + letter / R + digit / D + letter; item rows are keys at the game's item questions; the game's bottom rows read off its screen | same, `remaster-data.ts` |
+| Everything else | the game's frame at 2 x, its offered keys clickable where drawn and as buttons; the delay playback with a skip region | same, `screen-text.ts` |
+
+Tests: `tools/mm-classic/mm1/remaster.test.ts` (11): the region -> listed action contract, null controls, clicks = keys for explore moves, a battle
+round and a sheet open / equip / remove / close (commands and save bytes). Renders and browser shots in `build/mm1-remaster/` (gitignored).
+
 ## Open items (`docs/mm1/TODO.md`)
 
-`mm1-remake-slide-hold`, `mm1-rules-world`, `mm1-live-capture`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,
+`mm1-remake-slide-hold`, `mm1-rules-world`, `mm1-live-capture`, `mm1-remaster-mm2-art`, `mm1-remaster-polish`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,
 `mm1-start-nontown`. Closed in round 4: `mm1-remake-battle-screen`,
 `mm1-remake-rtview`, `mm1-loop-display-scratch`. Closed in round 3:
 `mm1-runtime-puts`, `mm1-remake-view`, `mm1-remake-explore-keys`, `mm1-remake-create`. Closed in round 2: `mm1-x86-runtime`, `mm1-remake-events`,

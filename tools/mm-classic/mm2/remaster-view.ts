@@ -13,12 +13,9 @@ import { createMm2OriginalSurface } from './view';
 import { fetchRetail, type FetchData } from './presenter';
 import { Mm2Remaster } from './remaster';
 
-/** the step / turn animations' setting: `?tweens=0|1` (kept), else the title store's `mmtween` ('off' = off); on by default */
-export function wantsTweens(ctx: Pick<ViewContext, 'store'>, search = typeof location !== 'undefined' ? location.search : ''): boolean {
-  const q = new URLSearchParams(search).get('tweens');
-  if (q === '0' || q === '1') { ctx.store?.set('mmtween', q === '1' ? 'on' : 'off'); return q === '1'; }
-  return ctx.store?.get('mmtween') !== 'off';
-}
+/** the step / turn animations' setting (shared with MM1: remaster/prefs.ts) */
+export { wantsTweens } from '../remaster/prefs';
+import { wantsTweens } from '../remaster/prefs';
 import { drawScene } from '../remaster/canvas';
 import { SW, SH } from '../remaster/scene';
 import { W, H } from './painter';
