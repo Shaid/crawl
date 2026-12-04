@@ -58,7 +58,8 @@ const codeOf = (k: string): string | null => NAMED[k] ?? (/^[A-Z]$/.test(k) ? `K
 function after(line: string, from: number): string {
   const rest = line.slice(from);
   const stop = rest.search(/'| {2,}/);
-  return (stop < 0 ? rest : rest.slice(0, stop)).replace(/^[.\-: ]+/, '').trim();
+  // a lone non-letter after the words is a frame glyph read back (the creation screen's right border reads as '!'; browser audit 2026-12-05: 'Start over !')
+  return (stop < 0 ? rest : rest.slice(0, stop)).replace(/^[.\-: ]+/, '').trim().replace(/\s+[^A-Za-z0-9\s]$/, '');
 }
 
 /** the keys a screen offers in the game's notation, in screen order, each code once (the first occurrence wins) */

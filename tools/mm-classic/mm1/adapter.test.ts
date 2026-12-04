@@ -3,7 +3,8 @@
  * command-list parser on a synthetic table laid out as the game's (rule glyph 0x60, then the key character).
  */
 import { describe, expect, it } from 'vitest';
-import { Mm1Classic, gameKey, commandRows, PUNCT, shiftCode } from './adapter';
+import { Mm1Classic, gameKey, commandRows, PUNCT, shiftCode, punctCode } from './adapter';
+import { frontKey } from '../mm2/front-keys';
 import { actionForKey } from '../dispatch';
 import type { Mm1View, Mm1Member } from '../../mm1/remake/engine';
 
@@ -87,5 +88,39 @@ describe('MM1 adapter (mm-classic)', () => {
     expect(a.view(view('greeting')).mode).toBe('prompt');
     expect(a.view(view('event', { kind: 'inn' })).mode).toBe('service');
     expect(a.view(view('battle', { monsters: [{ slot: 2, hp: 5, cond: 0, level: 1 }] })).battle?.monsters[0].hp).toBe(5);
+  });
+});
+
+describe('typed characters by the layout\'s key (browser audit 2026-12-05)', () => {
+  it('MM1: a punctuation character reaches the name line as typed, with or without the Shift flag; letters, digits and Space stay positional', () => {
+    const a = new Mm1Classic(), acts = a.actions(view('event', { kind: 'create' } as Partial<Mm1View>));
+    const byChar = (key: string, code: string, shift: boolean) => { const pc = punctCode(key); return actionForKey(acts, pc ?? (shift ? shiftCode(code, true) : code))?.cmd; };
+    // a '!' and a '?' as an automation tool (and some layouts) send them: the character, no Shift flag; before the fix these were '1' and '/'
+    expect(byChar('!', 'Digit1', false)).toEqual({ kind: 'key', key: 0x21 });
+    expect(byChar('?', 'Slash', false)).toEqual({ kind: 'key', key: 0x3f });
+    expect(byChar('?', 'Minus', true)).toEqual({ kind: 'key', key: 0x3f });   // a German layout's '?' is Shift + the key right of 0
+    expect(byChar("'", 'Quote', false)).toEqual({ kind: 'key', key: 0x27 });
+    // an AZERTY digit key's unshifted '&' is '&', as typed
+    expect(byChar('&', 'Digit1', false)).toEqual({ kind: 'key', key: 0x26 });
+    // null controls: the plain digit, a letter, Space keep their positional meaning; names of keys and bytes the name line does not store map to nothing
+    expect(byChar('1', 'Digit1', false)).toEqual({ kind: 'key', key: 0x31 });
+    expect(punctCode('a')).toBeNull();
+    expect(punctCode(' ')).toBeNull();
+    expect(punctCode('Enter')).toBeNull();
+    expect(punctCode('~')).toBeNull();   // not a byte the name line stores (PUNCT has no '~')
+  });
+  it('MM2 front end: the reader gets the byte as typed; Ctrl-letters stay control codes; keys without a character use the code', () => {
+    const m = { ctrl: false, shift: false };
+    expect(frontKey('Digit1', m, '!')).toBe(0x21);
+    expect(frontKey('Slash', m, '?')).toBe(0x3f);
+    expect(frontKey('Quote', m, "'")).toBe(0x27);
+    expect(frontKey('KeyA', { ctrl: true, shift: false }, 'a')).toBe(1);
+    expect(frontKey('Digit1', m, '&')).toBe(0x26);
+    expect(frontKey('Digit3', m, '3')).toBe(0x33);
+    expect(frontKey('Escape', m, 'Escape')).toBe(0x1b);
+    expect(frontKey('Backspace', m, 'Backspace')).toBe(0x08);
+    // null controls: without a key the old code path
+    expect(frontKey('KeyA', { ctrl: false, shift: true })).toBe(0x41);
+    expect(frontKey('Quote', m)).toBeNull();
   });
 });

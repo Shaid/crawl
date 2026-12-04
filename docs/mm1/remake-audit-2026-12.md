@@ -67,3 +67,47 @@ The same fuzzer as MM2 (`tools/mm-classic/fuzz.ts`, `mm1` target; docs/mm2/remak
 Runs: 300 steps (seed 1) and 3,000 steps (seed 3, 10 episodes, 104 s): explore, cell / explore / inn / menu events, greeting, battle (command, view, delay, cast, exchange, use, shoot target). **No finding**: no stuck wait, no exception, save / restore round trips equal, remaster regions only name listed actions. One harness change: Esc is weighted up at event waits so episodes leave long menus. Committed test: `tools/mm-classic/fuzz.test.ts` (80 steps with the remaster's regions, with the user's files).
 
 Open: these runs did not reach character creation's typed name; the DEMON gate's success path is never run (by rule).
+
+## Browser audit 2026-12-05 (after pass 6, the sound round and the remaster)
+
+Pass 6 (explore from the image, key polls from real time, the name line, punctuation), the PC-speaker sound on `ShellAudio.stream` and the remaster had been
+checked in Node only. Same method as the MM2 section of this date (`docs/mm2/remake-audit-2026-12.md`): one temporary vite dev server, one headless Chromium
+(Playwright 1.63), one persistent profile, both closed after every run; `/tools/remake/index.html?launch=mm1&mm1start=town&delays=0&mmui=original` and
+`&mmui=remaster`, plus runs with the delay playback on (no `delays`) and a new game at the main menu (no `mm1start`) for creation. State through
+`window.__mm1Shell`, remaster regions through `window.__mm1Remaster.scene.regions`. Sound: the init script counted the stream's buffers and their non-zero
+samples. Debug help: F1 (meet monsters), F2 (the inn). Screenshots `build/audit-2026-12-05/mm1*` (gitignored). The DEMON gate was not visited.
+
+| Step | Original | Remaster | Shots |
+|---|---|---|---|
+| Walk Sorpigal: the food shop's sign (Space), the door, the shop's Y / N (Y, then N leaves; Esc is not read there: the game's wait) | works | works (pad and view thirds by click too) | mm1oa-*, mm1oc-01..05, mm1rc-01 |
+| Sheet 1: R 1 (remove), E A (equip), T 2 then the trade list, Esc | works | works by keys; by drag (equipped item 1 onto the backpack = R 1) | mm1ob-01..09, mm1rb-*, mm1rc-02..03 |
+| F1, A, the battle to the end (A, B where the game re-asks) | won | won by clicks on the remaster's buttons (A / B) | mm1ob-10..13, mm1rc-04..05 |
+| The same with the delay playback on | a key during a playback ends that delay and is dropped (game-rules 12.2), so every other key of a fast script is eaten; no stall | - | mm1obd-* |
+| F2 inn: A views, Esc, X leaves | works | works | mm1oc-06..08 |
+| Save, reload (tick 0), Load: a hash of DS 0..0xFFFF, mode and tick equal; walking on works | works (also with delays on) | works | mm1oc-09..11 |
+| New game -> main menu -> C: digits through class / race / alignment / sex to the name line, then `ab-c.d!'`, Backspace, `x,y?`, and real Shift presses for `!?"` | before fix 1: `AB-C.D1'` and `X,Y/` (the '!' and '?' lost); after: `AB-C.D!'`, `X,Y?`, `!?"-Q` | same | mm1on-*, mm1rn-* |
+| Sound (PC speaker from the game's own player) | steps, the shop door, the battle and the victory tune reach the stream: 13,882 non-zero samples over six steps, 22,824 over a battle | 23,241 over a battle | - |
+| Keys (time until the engine's tick moves, `polls` from real time) | 20-200 ms; the slowest is the inn's X (the screen load + `resfrinn`, 194 ms, one 117 ms frame) | same | - |
+| Console | no errors or warnings | same | - |
+
+### Fixed
+
+1. **Typed punctuation reached the name line as the wrong byte.** The view chose a punctuation action from the key's `code` plus the Shift flag on a US layout;
+   a '!' or '?' arriving without the Shift flag (automation; and any other layout, e.g. a German '?' is Shift + the key right of 0) became '1' / '/'. The
+   shell now forwards the DOM `KeyboardEvent.key` (`SurfaceKey.key`, optional; `tools/remake/registry.ts`, `shell.ts`) and the MM1 view picks the PUNCT
+   action of the character typed first (`adapter.ts` `punctCode`, `view.ts`); letters, digits and Space stay positional. Test: `adapter.test.ts` "typed
+   characters" ('!', '?', a German '?', AZERTY '&'; null controls: '1', letters, Space, key names, '~' not stored).
+2. **Blank lines in the event log.** The game clears rows by printing spaces; each became an empty numbered line. `describeEvent` drops blank text and trims.
+   **The name line was described as "main menu: C, V, 1-5"** (creation runs inside the main menu's run, kind `menu`); the text now says the main menu or a
+   screen it opened. Test: `remake/shell-entry.test.ts` (new).
+3. **A remaster button label carried a frame glyph** ("Start over !": the creation screen's right border reads back as '!'). `keyTokens` drops a lone non-letter
+   after the words (`screen-text.ts`). Test: `remaster.test.ts` pure parts (null control: punctuation inside the words stays).
+
+### Open
+
+1. **The event log is noisy** (`mm1-remake-log-noise`, new, low): every printed fragment ('+4', each echoed name character) and a key-wait line per key.
+2. `mm1-remake-typeahead` (existing): with the playback on, a fast typist loses keys by design of 12.2; a player at human pace does not.
+
+### Tests
+
+`npx tsc --noEmit -p .` clean; `npx vitest run --maxWorkers=2 tools/mm-classic tools/mm1 tools/mm2 tools/remake`: 86 files, 1,009 tests passing, 4 skipped (both titles, the shell; 8 tests new or extended this audit).

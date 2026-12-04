@@ -122,6 +122,10 @@ describe('MM1 remaster: pure parts (no retail data)', () => {
     expect(t.map(q => q.code)).toEqual(['KeyX', 'KeyY', 'KeyZ', 'Digit1', 'Digit2', 'Escape', 'KeyQ']);
     expect(t.find(q => q.code === 'Digit2')?.label).toBe('BETA');
     expect(t.find(q => q.code === 'KeyX')).toMatchObject({ row: 0, col: 0, label: 'ONE' });
+    // a frame glyph one blank after the words is not part of the label (browser audit 2026-12-05); null control: punctuation inside the words stays
+    expect(keyTokens(["  'ESC' QWERT ZXCV !"])[0].label).toBe('QWERT ZXCV');
+    expect(keyTokens(["  'ESC' FOO BAR BAZ"])[0].label).toBe('FOO BAR BAZ');
+    expect(keyTokens([" 1) A.B-C"])[0].label).toBe('A.B-C');
   });
 
   it('the pointer core: click = press and release on one region, drag needs 6 px, drops only on drop targets', () => {

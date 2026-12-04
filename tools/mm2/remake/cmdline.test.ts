@@ -5,7 +5,8 @@
  * Needs the user's files; without them the file skips.
  */
 import { describe, it, expect } from 'vitest';
-import { Mm2Engine, type Mm2World, type Mm2State, type Mm2Cmd } from './engine';
+import { readFileSync } from 'node:fs';
+import { Mm2Engine, describeEvent, type Mm2World, type Mm2State, type Mm2Cmd } from './engine';
 import { retailFiles, haveRetail } from './node-files';
 import { charPtr } from '../rules';
 import { runPicture } from './screenrun';
@@ -52,6 +53,22 @@ describe.skipIf(!have)('game-rules 27: the sheet\'s typed amount in the command 
     expect([gold(st, 0), gold(st, 1)]).toEqual([g0[0] - 125, g0[1] + 125]);
     expect(stub.stop).toBe('done');
     expect([0, 1].map(i => sm.r32(charPtr(sm, i) + 0x66))).toEqual([gold(st, 0), gold(st, 1)]);
+  });
+  it('browser audit 2026-12-05: the routine\'s key waits (command-input) stay out of the event log and the message stream; null control: the command itself is logged', () => {
+    const st = game();
+    const ev = run(st, { kind: 'command', key: 0x31 });
+    const ev2 = [T, 0x31, 0x32, ...d('5'), ENTER, ESC].flatMap(k => run(st, { kind: 'cmdKey', key: k }));
+    const waits = [...ev, ...ev2].filter(e => e.what === 'command-input');
+    expect(waits.length).toBeGreaterThan(3);
+    for (const e of waits) expect(describeEvent(e)).toBe('');
+    expect(st.msgLog.some(m => /command-input/.test(m.text))).toBe(false);
+    expect(describeEvent({ tick: 1, what: 'refused', cmd: 'move' })).toMatch(/refused/);
+    // and no event the engine emits is logged under its raw name (the default case): every name in engine.ts has its own text
+    const src = readFileSync(new URL('./engine.ts', import.meta.url), 'utf8');
+    const names = [...new Set([...src.matchAll(/emit\('([a-z-]+)'/g)].map(m => m[1]))];
+    expect(names.length).toBeGreaterThan(40);
+    for (const what of names) expect(src.includes(`case '${what}'`), what).toBe(true);
+    expect(describeEvent({ tick: 1, what: 'monster-advance', mon: 2 })).toBe('monster 3 advances');
   });
   it('gems (2) and food (3) the same way; food takes two digits at most', () => {
     const st = game(), e0 = [gems(st, 0), gems(st, 2)], f0 = [food(st, 0), food(st, 1)];

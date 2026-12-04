@@ -27,6 +27,17 @@ export const PUNCT: [string, number, number][] = [
 ];
 /** a DOM key code with the Shift state as the adapter's action keys spell it */
 export const shiftCode = (code: string, shift: boolean) => (shift ? `Shift+${code}` : code);
+/**
+ * The action key for a punctuation character the user's layout typed (the DOM `key`), spelt as the PUNCT actions are (`Minus`, `Shift+Digit1`), or null. Browser audit
+ * 2026-12-05: the view mapped `code` + Shift on a US layout only, so a '!' sent without the Shift flag (automation, some layouts) or a '?' on another layout reached the
+ * name line as '1' / '/'. Letters, digits and Space stay positional (`code`); any other character is the one typed (as a DOS keyboard driver would deliver it: AZERTY's '&' key is '&').
+ */
+export function punctCode(key: string | undefined): string | null {
+  if (!key || key.length !== 1 || /[A-Za-z0-9 ]/.test(key)) return null;
+  const c = key.charCodeAt(0);
+  for (const [k, lo, hi] of PUNCT) { if (lo === c) return k; if (hi === c) return `Shift+${k}`; }
+  return null;
+}
 const keyCode = (k: number): string[] => k >= 0x41 && k <= 0x5a ? [`Key${String.fromCharCode(k)}`] : k >= 0x30 && k <= 0x39 ? [`Digit${k - 0x30}`, `Numpad${k - 0x30}`]
   : k === 0x1b ? ['Escape'] : k === 0x0d ? ['Enter', 'NumpadEnter'] : k === 0x20 ? ['Space'] : k === 0x08 ? ['Backspace'] : [];
 

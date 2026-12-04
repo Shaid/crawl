@@ -155,10 +155,10 @@ function playView(s: GameSession, f: Found) {
   const typing = (ev: Event) => ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement || ev.target instanceof HTMLTextAreaElement;
   const down = (ev: KeyboardEvent) => {
     if (typing(ev)) return;
-    if (host.key({ type: 'down', code: ev.code, repeat: ev.repeat, ...mods(ev) })) { ev.preventDefault(); return; }
+    if (host.key({ type: 'down', code: ev.code, key: ev.key, repeat: ev.repeat, ...mods(ev) })) { ev.preventDefault(); return; }
     if (s.loop.has(ev.code)) { s.loop.keyDown(ev.code); ev.preventDefault(); }
   };
-  const up = (ev: KeyboardEvent) => { if (host.key({ type: 'up', code: ev.code, repeat: false, ...mods(ev) })) return; if (s.loop.has(ev.code)) s.loop.keyUp(ev.code); };
+  const up = (ev: KeyboardEvent) => { if (host.key({ type: 'up', code: ev.code, key: ev.key, repeat: false, ...mods(ev) })) return; if (s.loop.has(ev.code)) s.loop.keyUp(ev.code); };
   const ptr = (type: 'down' | 'up' | 'move') => (ev: PointerEvent) => {
     const p = toSurface(canvas.getBoundingClientRect(), ev.clientX, ev.clientY, canvas.width, canvas.height);
     host.pointer({ type, x: p.x, y: p.y, button: buttonName(ev.button), ...mods(ev) });

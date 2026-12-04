@@ -744,11 +744,10 @@ function endBattle(st: Mm2State, emit: Emit) {
     if (gold || gems || items.length) emit('treasure', { gold, gems, items: items.map(id => st.world.itemNames[id]) });
     st.mode = 'explore';
     emit('victory', {});
-  } else if (!anyLive && !victory) {
-    partyLost(st, emit);
   } else if (fled && !victory) {
-    // the round driver's end with a runner or A4-1315 (rules2 `battleRound`, harness 10.3): `retreat` CODE+0x11646 (code); with nobody able left the loop head's
-    // party-dead test ends the game (below, harness 20)
+    // the round driver's end with a runner or A4-1315 (rules2 `battleRound`, harness 10.3): `retreat` CODE+0x11646 (harness 29.1); with nobody able left the loop
+    // head's party-dead test ends the game (below, harness 20). Browser audit 2026-12-05: this ran only while someone in the party lived, so a fight that ended
+    // with every member run or the rest dead skipped the retreat's writes (A4-31086 + 1, A4-20302, the found buffer, the entry square) before the game over
     clearMonsters(m); retreatParty(st); st.mode = 'explore'; emit('battle-fled', {});
     if (!partyAble(m)) partyLost(st, emit);
   } else partyLost(st, emit);
@@ -1530,7 +1529,7 @@ export function stepState(st: Mm2State, cmds: Mm2Cmd[]): Mm2Event[] {
       events.push(e);
       if (ROSTER_SAVES.has(what)) st.disk = rosterBytes(st.mem);   // the game writes roster.dat here: the copy the game-over routine reads back
       const t = describeEvent(e);
-      if (t && what !== 'event-input' && what !== 'service-input' && what !== 'chest-input' && what !== 'sound') { st.msgLog.push({ tick: st.tick, text: t }); if (st.msgLog.length > 16) st.msgLog.shift(); }
+      if (t && what !== 'event-input' && what !== 'service-input' && what !== 'chest-input' && what !== 'command-input' && what !== 'sound') { st.msgLog.push({ tick: st.tick, text: t }); if (st.msgLog.length > 16) st.msgLog.shift(); }
     };
     const m = st.mem;
     if (st.mode === 'over') {
@@ -1914,6 +1913,19 @@ export function describeEvent(e: Mm2Event): string {
     case 'cast-refused': return `${n(e.char)} cannot cast ${e.spell} (${e.why})`;
     case 'monster-attack': return `monster ${(e.mon as number) + 1} hits ${n(e.target)} ${e.hits}x for ${e.damage}`;
     case 'monster-dead': return 'a monster dies';
+    case 'monster-advance': return `monster ${(e.mon as number) + 1} advances`;
+    // browser audit 2026-12-05: these fell through to the raw event name in the event log
+    case 'reinforcements': return `monsters call for help: ${e.count} now`;
+    case 'monster-spell': return `monster ${(e.mon as number) + 1} casts a spell`;
+    case 'monster-effect-unmodelled': return `a monster's spell (verb ${e.verb}) has no effect in the remake yet`;
+    case 'cast-unmodelled': return `${n(e.char)}'s spell ${e.spell} is not in the remake yet`;
+    case 'battle-fled': return 'the party has fled the battle';
+    case 'event-cell': return 'an event square (no event.dat: not run)';
+    case 'command-error': return `the ${e.command} command stopped (${e.why})`;
+    case 'command-goto': return `the party is moved to screen ${e.screen} (${e.x},${e.y})`;
+    case 'command-rsave': return 'the roster is saved';
+    case 'train-refused': return `no training (${e.why})`;
+    case 'loot-taken': return `${n(e.char)} takes ${(e.items as string[]).join(', ') || 'nothing'}`;
     case 'monster-special': return 'a monster\'s power fails';
     case 'xp': return `each survivor gains ${e.share} experience`;
     case 'loot': return `treasure: ${(e.items as { name: string }[]).map(i => i.name).join(', ')}`;
@@ -1971,6 +1983,7 @@ export function describeEvent(e: Mm2Event): string {
     case 'service-close': return `leaves the ${e.service}`;
     case 'service-input': return '';
     case 'chest-input': return '';
+    case 'command-input': return '';   // a key wait of an explore command's routine (browser audit 2026-12-05: the event log filled with one line per key)
     case 'refused': return `refused: ${e.cmd}${e.why ? ` (${e.why})` : ''}`;
     case 'event-sign': return 'a sign';
     case 'event-sound': return '';

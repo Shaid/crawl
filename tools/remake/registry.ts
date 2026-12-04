@@ -70,7 +70,8 @@ export interface InputMods { shift: boolean; ctrl: boolean; alt: boolean; meta: 
  */
 export interface SurfacePointer extends InputMods { type: 'down' | 'up' | 'move'; x: number; y: number; button: 'left' | 'middle' | 'right' }
 /** A raw key event (DOM `KeyboardEvent.code`); `repeat` = an OS auto-repeat of a key already down. */
-export interface SurfaceKey extends InputMods { type: 'down' | 'up'; code: string; repeat: boolean }
+/** `key`: the DOM `KeyboardEvent.key` (the character the user's layout typed, e.g. '!' or '?'), for titles with typed text lines; `code` stays the physical key */
+export interface SurfaceKey extends InputMods { type: 'down' | 'up'; code: string; repeat: boolean; key?: string }
 
 /** What a view factory returns. */
 export interface ViewSurface {

@@ -198,6 +198,31 @@ describe.skipIf(!have)('fuzz audit: a fight a member ran from ends in `retreat` 
     }
     expect(tried).toBeGreaterThan(0);
   });
+  it('browser audit 2026-12-05: the last member able runs and the rest are dead: the retreat still runs (A4-31086 + 1, A4-20302 = 1) before the game over', () => {
+    let tried = 0;
+    for (let seed = 1; seed < 60; seed++) {
+      const st = Mm2Engine.newGame(world(), seed) as Mm2State;
+      run(st, { kind: 'warp', screen: 17 });
+      const n = V(st).party.length;
+      for (let i = 0; i < n; i++) { const p = charPtr(st.mem, i); st.mem.w16(p + 0x5e, 300); if (i > 0) st.mem.w8(p + 38, 0x81); }
+      st.mem.w8(A(-22029), 100);
+      run(st, { kind: 'encounter' });
+      if (st.mode === 'prompt') run(st, { kind: 'prompt', choice: 'attack' });
+      const mn = V(st).battle?.menu;
+      if (st.mode !== 'battle' || !mn || mn.member !== 0) continue;
+      const c0 = st.mem.r16(A(-31086));
+      st.mem.w16(A(-20302), 0);
+      const ev = run(st, { kind: 'battleKey', key: 0x52 });
+      if (!ev.some(e => e.what === 'char-fled')) continue;
+      tried++;
+      expect(ev.some(e => e.what === 'battle-fled'), 'the retreat ran').toBe(true);
+      expect(st.mem.r16(A(-31086))).toBe((c0 + 1) & 0xffff);
+      expect(st.mem.r16(A(-20302))).toBe(1);
+      expect(st.mode).toBe('over');
+      return;
+    }
+    expect(tried).toBeGreaterThan(0);
+  });
   it('the engine runs the routine itself on the interpreter over its memory; the port (used without the executable) writes the same bytes (game-rules 29.1)', () => {
     for (let seed = 1; seed < 9; seed++) {
       const st = Mm2Engine.newGame(world(), seed) as Mm2State;

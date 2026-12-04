@@ -32,8 +32,9 @@ export function describeEvent(e: Mm1Event): string | null {
     case 'blocked': return 'blocked';
     case 'special': return `special cell ${e.cell}: ${typeof e.handler === 'number' ? 'handler 0x' + e.handler.toString(16) : e.handler}`;
     case 'encounter': return `encounter: ${e.monsters} monsters`;
-    case 'prompt': return e.mode === 'battle' ? `battle: waiting (${e.site})` : e.mode === 'event' ? (e.kind === 'dead' ? 'death screen: Enter' : e.kind === 'menu' ? 'main menu: C, V, 1-5' : `${e.kind}: waiting for a key`) : 'greeting: A attack, R retreat, B bribe, S surrender';
-    case 'text': return e.text.replace(/\n/g, ' / ');
+    case 'prompt': return e.mode === 'battle' ? `battle: waiting (${e.site})` : e.mode === 'event' ? (e.kind === 'dead' ? 'death screen: Enter' : e.kind === 'menu' ? 'main menu or a screen it opened (creation, view all): waiting for a key' : `${e.kind}: waiting for a key`) : 'greeting: A attack, R retreat, B bribe, S surrender';
+    // a blank printed line (the game clears rows by printing spaces) is not logged (browser audit 2026-12-05: empty numbered lines in the event log)
+    case 'text': { const t = e.text.replace(/\n/g, ' / ').trim(); return t || null; }
     case 'unmodelled': return `not modelled: ${e.why}`;
     case 'battle': return `battle ${e.result}`;
     case 'alldead': return 'the party is dead (Enter: main menu)';

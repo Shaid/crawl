@@ -3,7 +3,7 @@
  * `presenter.ts`); nothing is fetched: everything was drawn by the game's code from the user's files the engine loaded. The original is the default; the
  * optional remaster (phase C2, `remaster-view.ts`) is chosen with `?mmui=remaster`, the title store's `mmui` or F9 there (shared prefs with MM2).
  */
-import { shiftCode } from './adapter';
+import { shiftCode, punctCode } from './adapter';
 import { pollsForWait } from '../../mm1/remake/delay-clock';
 import type { Mm1State } from '../../mm1/remake/engine';
 import { W, H } from '../../mm1/remake/video';
@@ -71,7 +71,9 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
       // a key during the playback: it ends the game's delay it falls in (read and dropped), or waits for the next poll during an engine hold (game-rules 12.2)
       if (pres.playing) { if (!e.repeat) pres.keyDuring(e.code); return true; }
       // pass 6: a shifted key first (punctuation for the game's text lines: `Shift+Digit1` = '!'), then the plain code (Shift+A = A: the game upper-cases)
-      const a = (e.shift ? pres.keyAction(st(), shiftCode(e.code, true)) : null) ?? pres.keyAction(st(), e.code);
+      // browser audit 2026-12-05: a punctuation character as the user's layout typed it (`e.key`) first
+      const pc = punctCode(e.key);
+      const a = (pc ? pres.keyAction(st(), pc) : null) ?? (e.shift ? pres.keyAction(st(), shiftCode(e.code, true)) : null) ?? pres.keyAction(st(), e.code);
       if (!a) return false;
       if (!e.repeat || a.id.startsWith('move.') || a.id.startsWith('turn.')) send(a);
       return true;

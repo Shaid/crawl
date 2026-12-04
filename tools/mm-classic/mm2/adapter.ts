@@ -272,6 +272,9 @@ export class Mm2Classic {
 export function bribeOffer(v: Mm2View): { what: 'food' | 'gold' | 'gems'; text: string } | null {
   const p = v.prompt;
   if (v.mode !== 'prompt' || !p || p.ask !== 'amount') return null;
-  const k = [...(p.keys ?? [])].reverse().find(x => x >= 0x31 && x <= 0x33) ?? 0x32;
+  // the sub-key is the key right after the last B (0x42): searching back for any 1-3 found the typed amount's own digits (browser audit 2026-12-05: gold 150
+  // showed as "offer 150 food" once a 1 was typed)
+  const ks = p.keys ?? [], b = ks.lastIndexOf(0x42), sub = b >= 0 ? ks[b + 1] : undefined;
+  const k = sub !== undefined && sub >= 0x31 && sub <= 0x33 ? sub : 0x32;
   return { what: (['food', 'gold', 'gems'] as const)[k - 0x31], text: p.amount?.text ?? '' };
 }

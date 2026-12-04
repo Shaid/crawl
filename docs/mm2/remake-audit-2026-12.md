@@ -229,3 +229,63 @@ Findings and fixes:
 After the fixes: seed 2, 3,000 steps, 16 episodes, no finding (58 s). Committed test: `tools/mm-classic/fuzz.test.ts` (toy-driver tests without data; 160 MM2 steps with the remaster's regions with the user's files).
 
 Open: the copy-protection screen and the control room's words are never typed by the fuzzer (by rule), so their wrong-answer paths are covered only by their own tests; the debug encounter can still open a fight the game would not (a fight in the town square), which the fuzzer uses deliberately.
+
+## Browser audit 2026-12-05 (after remaster r3, typed amounts, the fuzz audit and pass 18)
+
+Several rounds of 2026-12-05 had been checked only in Node: the remaster's sheet trade / use / cast plans, its battle sub-screens and amount pad (r3), the typed
+amounts and the bribe / service-126 lines on the game's reader, pass 18's retreat on the interpreter and the game-over picture. This pass drives them in the
+browser. One temporary vite dev server and one headless Chromium (Playwright 1.63 from the npx cache), one persistent profile so slots survive reloads, both
+closed at the end of every run; shell URLs `/tools/remake/index.html?launch=mm2&front=0&mmui=original` and `...&mmui=remaster` (the presentation is kept in the
+title store, so each run names it). State through `window.__mm2Shell`, the remaster's regions through `window.__mm2Remaster.scene.regions` (clicks at the
+region centres, scaled to the canvas). Sound: an init script counted the `AudioBuffer`s the shell's stream scheduled and their non-zero samples (headless has no
+speaker). Frame time: a `requestAnimationFrame` gap recorder (gaps over 100 ms). Screenshots: `build/audit-2026-12-05/mm2*` (gitignored). Debug help, named:
+F6 (meet monsters), F1-F5 (services), `__mm2Shell.command({ kind: 'visit', service: 'tele' })` for service 126. Typed numbers were arbitrary small ones; no
+riddle, password, protection or control-room word was typed.
+
+| Step | Original | Remaster | Shots |
+|---|---|---|---|
+| Walk (keys; remaster also the pad and the view's thirds by click), the temple's door question answered N | works | works | mm2o-01..02, mm2rc-01 |
+| Sheet 1, T, 1 gold, member 2, typed 50, Enter, Esc: 150 / 50 after the sheet closes (the sheet works on the routine's copy until then) | works | works by keys; by clicks: Trade, Gold, the member, the amount pad 1 5 Delete 2, Hand over: 188 / 12 | mm2o-03..08, mm2rd-* |
+| Sheet cast (the sorcerer: the book's level-1 spell as one click -> the game's confirm) and use (the item rows) | - | works | mm2rh-* |
+| F6, A, battle to the end by keys (A in the front rank, B where the menu refuses A) | won, the treasure on the square | won / lost by the dice; clicks on the remaster's order buttons work | mm2ob-*, mm2rb-*, mm2re-* |
+| Battle sub-screens from the remaster's buttons: view (member 2), options, quick reference, each Esc back to the menu | - | works | mm2rg-* |
+| Every member runs (R): `retreat` on the interpreter, then the party-dead test: the game-over window (pass 18's picture) | - | works; see fix 3 and open item 2 | mm2rg-05 |
+| Game over: Continue (Enter) -> the roster read back -> the inn's roster screen -> Z | works | works by keys; no buttons on the roster screen (open item 1) | mm2re-04..06 |
+| Bribe: B, 2 (gold), 1 5 Backspace 0, Enter (the game's reader, the line echoes the question and 10) | works | the offer label said "food" (fix 2) | mm2of-02..06 |
+| Service 126 (debug visit): its two questions, typed 3 / 4 -> the party at (3, 4) | works | - | mm2of-01 |
+| F1-F5: inn (Y -> the roster screen, Z), training, temple, guild, shop (A list, a digit) | works | works | mm2oc-01..12 |
+| Save mid-event (the screen 0 (7, 4) message), reload (tick 0), Load: mode, tick, pose equal; Space goes on | works | works | mm2oc-13..15 |
+| Sound | the step sounds and battle sounds reach the stream (e.g. 7,629 non-zero samples over the first walk) | same | - |
+| Keys | the engine answers a key in 25-110 ms (time until the view's tick moves); no frame gap over 100 ms after the page's start (1.3 s once, at load) | same | - |
+| Console | no errors or warnings in any run | same | - |
+
+### Fixed
+
+1. **The event log filled with one `command-input` line per key** in an explore command's routine (the sheet, the trade's amount). The event is the routine's key
+   wait; it is now silent like `chest-input` / `service-input` (`engine.ts` `describeEvent` and the message stream's filter). Eleven more events fell through to
+   their raw names (`monster-advance`, `reinforcements`, `monster-spell`, `battle-fled`, `cast-unmodelled`, `loot-taken`, ...); each has a line now. Test:
+   `cmdline.test.ts` (no `command-input` in the log; every event name `engine.ts` emits has its own case; null control: `refused` still logged).
+2. **The remaster's bribe line named the wrong goods.** `bribeOffer` (`tools/mm-classic/mm2/adapter.ts`) took the last key 1-3 the prompt had read, which after
+   a typed amount with a 1 in it was a digit of the amount: gold offered as "offer 150 food". It now takes the key right after the last B. Test:
+   `adapter.test.ts` "bribeOffer" (gold / gems with digits typed, a second bribe after Esc; null control: food).
+3. **A fight that ended with the last able member run skipped the retreat.** The engine tested "nobody alive" before "someone ran"; the round driver (10.3)
+   runs `retreat` CODE+0x11646 whenever someone ran and only then reaches the loop head's party-dead test. With every member run, or the last able one run
+   and the rest dead, A4-31086 + 1, A4-20302 = 1, the found-buffer clear and the move to the entry square were lost before the game over. Order swapped
+   (`endBattle`). Test: `typed.test.ts` (A4-31086 + 1 and A4-20302 = 1 with the rest dead; fails without the change).
+4. **Typed punctuation (shared with MM1, see its audit): the front end took '-' and '.' only.** The shell now forwards the DOM `KeyboardEvent.key` beside the
+   code (`tools/remake/registry.ts` `SurfaceKey.key`, `shell.ts`; optional, other titles unchanged) and the front end's reader gets the byte as typed
+   (`front-keys.ts` `frontKey`), so a name can hold what the user's layout types; Ctrl-letters stay control codes. Test: `mm1/adapter.test.ts`
+   "typed characters" (MM2 part; null control: no `key` = the old code path).
+
+### Open
+
+1. **Front-end screens in the remaster have no buttons** (`mm2-remaster-front-clicks`, new): after a game over a mouse-only player is stuck on the inn's roster
+   screen (Z leaves). The adapter lists the keys; the remaster's offered-keys pane is missing for `front`.
+2. **Everyone ran -> the game-over window** (`mm2-all-fled-check`, new, hyp-check): the order is the game's code (fix 3) and both pieces are harnessed; a look at
+   the real game would confirm the message to a party that ran.
+3. The battle's cell picture over the explore screen (the options header and the unlock row beside the monster list) is still `mm-ui-layout-capture`.
+
+### Tests
+
+`npx tsc --noEmit -p .` clean; `npx vitest run --maxWorkers=2 tools/mm-classic tools/mm1 tools/mm2 tools/remake`: 86 files, 1,009 tests passing, 4 skipped
+(one run for both titles and the shell).

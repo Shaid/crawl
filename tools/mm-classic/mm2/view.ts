@@ -151,7 +151,7 @@ export async function createMm2OriginalSurface(ctx: ViewContext, fetchData: Fetc
       if (e.type === 'down' && !e.repeat) hush();
       if (e.type === 'down' && (ctx.state() as Mm2State).mode === 'front' && Mm2Engine.view(ctx.state() as Mm2State).front?.screen !== 'title') {
         // a front-end screen reads raw keys (CODE+0x22586): every key goes to it as typed, Ctrl-letters included (the roster's add / remove, the viewer's delete / rename)
-        const k = frontKey(e.code, { ctrl: !!e.ctrl, shift: !!e.shift });
+        const k = frontKey(e.code, { ctrl: !!e.ctrl, shift: !!e.shift }, e.key);
         if (k === null || e.meta || e.alt) return false;
         if (!e.repeat) ctx.command({ kind: 'feKey', key: k });
         return true;

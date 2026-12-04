@@ -6,7 +6,8 @@
 import { describe, it, expect } from 'vitest';
 import { Mm2Engine, type Mm2World, type Mm2State, type Mm2Cmd } from '../../mm2/remake/engine';
 import { retailFiles, haveRetail } from '../../mm2/remake/node-files';
-import { Mm2Classic } from './adapter';
+import { Mm2Classic, bribeOffer } from './adapter';
+import type { Mm2View } from '../../mm2/remake/engine';
 import { actionForKey } from '../dispatch';
 import { MM2_KEYMAP } from '../../mm2/remake/shell-entry';
 
@@ -114,5 +115,18 @@ describe.skipIf(!have)('MM2 adapter: keys and the action list send the same comm
     expect(ad.view(v).mode).toBe('chest');
     Mm2Engine.step(st, [ad.apply(v, 'chest.leave')!]);
     expect(st.mode).toBe('explore');
+  });
+});
+
+describe('bribeOffer (browser audit 2026-12-05)', () => {
+  const view = (keys: number[], text: string) => ({ mode: 'prompt', prompt: { surprise: 0, monsters: [], count: 1, keys, ask: 'amount', amount: { text, max: 5 } } }) as unknown as Mm2View;
+  it('what is offered is the sub-key after B, not a digit of the typed amount', () => {
+    // B, 2 (gold), then 1 5 Backspace 0: the typed 1 is not the food sub-key
+    expect(bribeOffer(view([0x42, 0x32, 0x31, 0x35, 0x08, 0x30], '10'))).toEqual({ what: 'gold', text: '10' });
+    expect(bribeOffer(view([0x42, 0x33, 0x31], '1'))).toEqual({ what: 'gems', text: '1' });
+    // null control: the food sub-key is food
+    expect(bribeOffer(view([0x42, 0x31, 0x32], '2'))).toEqual({ what: 'food', text: '2' });
+    // a second bribe after Esc back to the menu: the last B counts
+    expect(bribeOffer(view([0x42, 0x31, 0x1b, 0x42, 0x33, 0x31], '1'))?.what).toBe('gems');
   });
 });
