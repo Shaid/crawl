@@ -33,16 +33,19 @@ export const SERVICE_TEXT = {
 
 export interface ServiceCell { screen: number; cell: number; kind: 'guild' | 'mountain' | 'path' }
 
-/** the three invented squares of each town (screens 0..4) */
+/** the invented squares: a guild beside each inn (screens 0..4), the two skill teachers in Sorpigal only */
 export function serviceCells(d: Mm1Data): ServiceCell[] {
   const out: ServiceCell[] = [];
   for (const t of TOWN_STARTS) {
     const s = resolveExit(d.mem, t.al, t.bl, 1);
     if (s === null || s > 4) continue;
     const sc = d.screens[s], taken = new Set(entriesOf(d, s).map(e => e[1]));
-    const start = (t.y << 4) | t.x, seen = new Set([start]), q = [start], kinds = ['guild', 'mountain', 'path'] as const;
+    // the skill teachers only in Sorpigal (screen 0, the new game's town), as MM2 has them in its starting town only (the user's choice);
+    // a guild door beside every inn, as MM2 has a guild per town
+    const kinds = s === 0 ? (['guild', 'mountain', 'path'] as const) : (['guild'] as const);
+    const start = (t.y << 4) | t.x, seen = new Set([start]), q = [start];
     let n = 0;
-    while (q.length && n < 3) {
+    while (q.length && n < kinds.length) {
       const c = q.shift()!;
       if (c !== start && !taken.has(c) && !(sc.page1[c] & 0x80)) out.push({ screen: s, cell: c, kind: kinds[n++] });
       for (let f = 0; f < 4; f++) {

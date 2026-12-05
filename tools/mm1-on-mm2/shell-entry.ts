@@ -83,7 +83,7 @@ export const m1m2Entry: EngineEntry = {
   engine: M1m2Engine,
   hints: {
     keymap: MM2_KEYMAP,
-    help: 'Dev build (round R4, content): MM1\'s 55 screens, monsters, items and town services on the MM2 engine with MM2 rules. A new game starts at MM2\'s front end: make characters (MM2\'s 8 classes) from the title menu, pick them on the roster screen (Ctrl-letters) and Z sets out from Sorpigal. Beside each inn: a guild and two skill teachers (invented). MM1 special cells run translated scripts. Cursor keys / W S Q E move and turn. The picture is MM1\'s own EGA walker view. ?hud=1 shows the MM2 debug HUD; ?front=0 starts in Sorpigal with six blank roster records (debug).',
+    help: 'Dev build (round R4, content): MM1\'s 55 screens, monsters, items and town services on the MM2 engine with MM2 rules. A new game starts at MM2\'s front end: make characters (MM2\'s 8 classes) from the title menu, pick them on the roster screen (Ctrl-letters) and Z sets out from Sorpigal. Beside each inn: a guild (invented); Sorpigal also has the two skill teachers. MM1 special cells run translated scripts. Cursor keys / W S Q E move and turn. The picture is MM1\'s own EGA walker view. ?hud=1 shows the MM2 debug HUD; ?front=0 starts in Sorpigal with six blank roster records (debug).',
     describeEvent: (e: Mm2Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
     hud: (v: Mm2View) => (flag('hud') ? hudLines(v, new Mm2Keys(), []).filter(l => !l.startsWith('W/S move')).slice(0, 18) : []),
     newGameOptions: typeof location !== 'undefined' && new URLSearchParams(location.search).get('front') === '0' ? { front: false, screen: 0 } : { front: true },

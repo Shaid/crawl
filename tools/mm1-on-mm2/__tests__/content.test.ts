@@ -140,6 +140,9 @@ describe.skipIf(!have)('MM1 on MM2, R4: content on the user\'s files', () => {
   });
   it('the guild square: Y, the pool pays 500, every member gets the town\'s guild bit and MM2\'s guild opens; the skill square teaches one member', () => {
     const w = builtWorld({ roster: 'mm2' }), ev = w.ext.events!;
+    // a guild beside each of the five inns; the two skill teachers in Sorpigal (screen 0) only (the user's choice)
+    expect(ev.services.filter(x => x.kind === 'guild').map(x => x.screen).sort()).toEqual([0, 1, 2, 3, 4]);
+    expect(ev.services.filter(x => x.kind !== 'guild').map(x => `${x.kind}@${x.screen}`).sort()).toEqual(['mountain@0', 'path@0']);
     for (const kind of ['guild', 'mountain'] as const) {
       const sv = ev.services.find(x => x.screen === 0 && x.kind === kind)!;
       // a neighbour square MM1 can step from onto the service square

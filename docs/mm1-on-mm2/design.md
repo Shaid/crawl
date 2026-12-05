@@ -808,7 +808,7 @@ price ratio; food = MM1 per-member price x 6; halls kept (no level limits, see t
 Gate = MM1 overland arrivals; Town Portal unchanged. `translate/services.ts`: beside each inn (breadth first from the inn exit over MM1's refusals, first
 squares with no dispatcher entry) a guild (500 gold from the pool, the town's bit on every member, then MM2's guild) and two teachers (mountaineering,
 pathfinding: MM2's own skill-sale shape, 2000 gold), MM2 opcodes only, texts in the project's own words. MM1's translations keep priority in the record
-budget: Dusk has no pathfinding teacher (14 of 15 squares). Scripts must hold no 0xFF byte (segments are 0xFF-terminated). MM2's tavern rumours stay.
+budget. **Change (user, 2026-12-05):** the two teachers are in Sorpigal only, as MM2 sells these skills in its starting town only; the other towns keep a guild door (5 guilds + 2 teachers). Scripts must hold no 0xFF byte (segments are 0xFF-terminated). MM2's tavern rumours stay.
 
 **New game (`m1m2-newgame`).** The roster is empty (no hirelings); the shell starts at MM2's front end (title, creation with the 8 classes, roster screen)
 and Z sets out from Sorpigal's inn exit (A4-31148 = 0 on a fresh start = MM1 screen 0). The view hands front mode to MM2's original-mode surface (the
@@ -816,7 +816,7 @@ front end's own art: the user's choice of MM2's front end overrides decision 4 t
 the builder version; another build refuses the save. No engine change this round.
 
 Accepted divergences (R4): folded items share a name and price; MM2's loot rolls MM2-style enchantments (a pair no MM1 item has reads back as the id's
-MM1 item); clamped bonuses; dropped spells / boosts / 3 abilities; monster pictures are MM2's of the slot; no fight top-up; Dusk without a pathfinder.
+MM1 item); clamped bonuses; dropped spells / boosts / 3 abilities; monster pictures are MM2's of the slot; no fight top-up.
 
 ### R5 note (2026-12-05)
 
@@ -947,7 +947,7 @@ No engine or rule file changed.
 **The user's answers (2026-12-05)** (replacing the open questions)
 
 1. Overland: **hybrid**. MM2 terrain and its movement skills on mountain / forest / water squares (from the biomes of MM1's blocking faces), plus a remake-only solid edge for the map borders and for the walls that gate MM1's progression, chosen from the reachability report (1.2). Built in R1.
-2. Invented placements (guild door, skill sales next to each inn, own words): the design's defaults, in R4.
+2. Invented placements (guild door next to each inn, own words; skill teachers in Sorpigal only, the user's choice 2026-12-05): R4.
 3. Items that do not fit MM2's id classes: **extend the item table** (R4; R1 keeps MM2's items and does not preclude it).
 4. MM2 hirelings: none.
 5. The ending's XP: **scaled to MM2's XP curve** at the same progress (`m1m2-ending`).
