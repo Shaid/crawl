@@ -5,6 +5,7 @@
  */
 import { MM1_ITEM_TO_MM2, ITEM_FOLD_LOSS, MM1_SPELL_TO_MM2, MM1_BONUS_TO_MM2, MM1_USE_TO_MM2, mm2ClassMask, MM1_CLASS, type ItemClass } from './tables/items.ts';
 import { MONSTER_SLOTS, TOUCH_TO_EFFECT, TOUCH_SAVES, ABILITY_TO_VERB, mm2Code, mm2Small, chanceTier } from './tables/monsters.ts';
+import { BALANCE, IDENTITY_BAND, type BalanceTable, type BandFactors } from './tables/balance.ts';
 
 // ---- MM1 records ---------------------------------------------------------------------------------------------------------------------------------------------------------
 export const MM1_ITEMS_AT = 0x19b2a, MM1_ITEM_SIZE = 24, MM1_MONSTERS_AT = 0x1b312, MM1_MONSTER_SIZE = 32, MM1_MONSTER_COUNT = 195;
@@ -45,12 +46,14 @@ export function mm1MonsterRec(exe: Uint8Array, index: number): Mm1MonsterRec {
  * - ability -> pabil group verb (ABILITY_TO_VERB) at MM1's chance (nearest tier); none = 0.
  * - treasure: MM1's gems bit -> MM2 gems (bit 2); MM1 gold mode (bits 1-2) -> MM2 gold mode (bits 3-4); loot tier = min(2, band / 4).
  * - magic resistance: tier nearest MM1's percentage (bits 5-7); flee chance tier from MM1's flee byte; advance / multiplies as oabil bit 7 off.
+ * R5: `f` = the band's calibration factors (tables/balance.ts, percent) on HP, XP, AC, damage and initiative before the nearest code is chosen.
  */
-export function mm2MonsterRecord(m: Mm1MonsterRec, band: number, tpl: Uint8Array): Uint8Array {
+export function mm2MonsterRecord(m: Mm1MonsterRec, band: number, tpl: Uint8Array, f: BandFactors = IDENTITY_BAND): Uint8Array {
+  const sc = (v: number, pct: number) => (v * pct) / 100;
   const out = Uint8Array.from(tpl.subarray(0, 26));
   for (let i = 0; i < 14; i++) out[i] = ((m.name[i] ?? 0x20) || 0x20) | 0x80;
-  out[0x0e] = mm2Code(Math.max(1, Math.round(m.hp * 4.5)), [1, 10, 100, 1000], 0x3f, 6);
-  out[0x0f] = xpCode(m.xp);
+  out[0x0e] = mm2Code(Math.max(1, Math.round(sc(m.hp * 4.5, f.hp))), [1, 10, 100, 1000], 0x3f, 6);
+  out[0x0f] = xpCode(sc(m.xp, f.xp));
   const gold = (m.loot >> 1) & 3;
   out[0x10] = (m.loot & 1 ? 0x04 : 0) | (gold << 3) | Math.min(2, band >> 2);
   const ab = m.ability & 0x7f, verb = ab ? ABILITY_TO_VERB[ab] ?? -1 : -1;
@@ -60,9 +63,9 @@ export function mm2MonsterRecord(m: Mm1MonsterRec, band: number, tpl: Uint8Array
   out[0x13] = (Math.max(0, Math.min(15, m.count - 1))) | (chanceTier(Math.min(100, m.flee)) & 3) << 5;
   const uses = Math.max(1, m.flags & 15);
   out[0x14] = (Math.max(0, Math.min(15, m.attacks - 1))) | (Math.min(15, uses - 1) << 4);
-  out[0x16] = mm2Small(Math.max(1, m.ac));
-  out[0x17] = mm2Small(Math.max(1, m.damage));
-  out[0x18] = mm2Small(Math.max(1, m.speed));
+  out[0x16] = mm2Small(Math.max(1, sc(m.ac, f.ac)));
+  out[0x17] = mm2Small(Math.min(250, Math.max(1, sc(m.damage, f.dmg))));
+  out[0x18] = mm2Small(Math.max(1, sc(m.speed, f.spd)));
   out[0x19] = (out[0x19] & 0x18) | (chanceTier(m.magicRes) << 5) | (m.resist & 7);
   return out;
 }
@@ -76,13 +79,14 @@ export function xpCode(xp: number): number {
   }
   return best;
 }
-/** the world's `monsters.dat` (256 x 26 bytes) from the user's MM1 records, placed by MONSTER_SLOTS onto copies of MM2's buffer */
-export function buildMonstersRaw(exe: Uint8Array, mm2Raw: Uint8Array): Uint8Array {
+/** the world's `monsters.dat` (256 x 26 bytes) from the user's MM1 records, placed by MONSTER_SLOTS onto copies of MM2's buffer; R5: with the band
+ *  factors of `bal` (default the committed calibration; tables/balance.ts IDENTITY = R4's factor 1) */
+export function buildMonstersRaw(exe: Uint8Array, mm2Raw: Uint8Array, bal: BalanceTable = BALANCE): Uint8Array {
   const out = mm2Raw.slice();
   for (let slot = 0; slot < MONSTER_SLOTS.length; slot++) {
     const idx = MONSTER_SLOTS[slot];
     if (idx < 0) continue;
-    const band = idx >> 4, rec = mm2MonsterRecord(mm1MonsterRec(exe, idx), band, mm2Raw.subarray(slot * 26, slot * 26 + 26));
+    const band = idx >> 4, rec = mm2MonsterRecord(mm1MonsterRec(exe, idx), band, mm2Raw.subarray(slot * 26, slot * 26 + 26), bal.bands[band] ?? IDENTITY_BAND);
     out.set(rec, slot * 26);
   }
   return out;

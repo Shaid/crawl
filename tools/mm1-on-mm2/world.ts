@@ -32,6 +32,7 @@ import { decodeAttrib } from '../mm2/attrib.ts';
 import { decodeMonsters } from '../mm2/monsters.ts';
 import { decodeItems } from '../mm2/items.ts';
 import { buildMonstersRaw, buildItemsRaw } from './content.ts';
+import { BALANCE, type BalanceTable } from './tables/balance.ts';
 import { patchContent, type ContentInfo } from './town.ts';
 import { EVENT_LOCATION_COUNT } from '../mm2/event.ts';
 import type { Mm2World, Mm2WorldExt } from '../mm2/remake/engine.ts';
@@ -188,6 +189,8 @@ export interface ScreenInfo {
   doorsMade: number; doorsUnmade: number;
   /** special cells: kept (bit 0x80, standard miss path, no handler), cleared (a handler, or the overlay's own miss path) */
   specialKept: number; specialCleared: number;
+  /** R5: the squares flagged as extra wandering cells (tables/balance.ts `extra`) */
+  extraCells?: number[];
 }
 export interface OverlandInfo {
   /** per overland face counts: refused by MM1, of them terrain (a skill opens it) and solid by reason */
@@ -221,6 +224,9 @@ export interface BuildOptions {
   content?: 'mm1' | 'mm2';
   /** R4: the roster a new game loads: empty (default: creation through MM2's front end, no hirelings) or MM2's roster.dat (tests that need a party) */
   roster?: 'empty' | 'mm2';
+  /** R5: the calibration (tables/balance.ts): band factors on the monsters, attrib knobs, extra wandering squares. Default the committed `BALANCE`;
+   *  `IDENTITY` = R4's factor 1 and MM1's attrib bytes (the fit's 'before') */
+  balance?: BalanceTable;
 }
 
 export interface M1m2Ext extends Mm2WorldExt {
@@ -389,6 +395,15 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
   }
   // R4: the invented guild / skill squares beside the inns (translate/services.ts) are special cells
   for (const x of events?.services ?? []) map[x.screen * 512 + 256 + x.cell] |= 0x80;
+  // R5: extra wandering squares (tables/balance.ts `extra`): no-triplet event cells, each one MM2 random fight, once
+  const bal = o.balance ?? BALANCE;
+  for (let s = 0; s < MM1_MAP_SCREENS; s++) {
+    const k = bal.areas[s]?.extra ?? 0;
+    if (!k) continue;
+    const cells = wanderCells(d, map, s, classOf, new Set((events?.services ?? []).filter(x => x.screen === s).map(x => x.cell)), events?.cells);
+    screens[s].extraCells = pickSpread(cells, k);
+    for (const c of screens[s].extraCells!) map[s * 512 + 256 + c] |= 0x80;
+  }
   for (let s = MM1_MAP_SCREENS; s < SCREENS; s++) screens.push({ kind: 'unused', exits: [s, s, s, s], entry: [8, 8], set: 0, doorsMade: 0, doorsUnmade: 0, specialKept: 0, specialCleared: 0 });
 
   // ---- attrib ----
@@ -411,6 +426,9 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
       if (sur !== null && sx < 16 && sy < 16 && od[0x27] | od[0x28]) { r[0x16] = (sy << 4) | sx; r[0x18] = sur; } else { r[0x16] = 0; r[0x18] = 0; }
       let travel = TRAVEL_BITS; for (const [es, clr] of TRAVEL_EXCEPTIONS) if (es === s) travel &= ~clr;
       r[0x1a] = (od[0x2e] & 1 ? 0x80 : 0) | travel;
+      // R5: the calibration's attrib knobs (0 = MM1's byte kept)
+      const kn = bal.areas[s];
+      if (kn) { if (kn.wander) r[0x09] = kn.wander; if (kn.limit) r[0x0a] = kn.limit; if (kn.ceil) r[0x0b] = kn.ceil; if (kn.floor) r[0x0c] = kn.floor; }
     } else { r[0x0e] = 0x88; r[0x16] = 0; r[0x18] = 0; r[0x1a] = TRAVEL_BITS; }
     // r[0x20..0x3f] (roof bits) stay 0
   }
@@ -460,13 +478,37 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
   };
   // ---- R4 content: monsters, items, loot rows, town services, travel tables, the roster ----
   const content = o.content === 'mm2' ? null : patchContent(img, mm1, mm2);
-  const monstersRaw = content ? buildMonstersRaw(mm1.exe, mm2.monstersRaw) : mm2.monstersRaw;
+  const monstersRaw = content ? buildMonstersRaw(mm1.exe, mm2.monstersRaw, bal) : mm2.monstersRaw;
   const itemsRaw = content ? buildItemsRaw(mm1.exe, mm2.itemsRaw) : mm2.itemsRaw;
   const rosterRaw = o.roster === 'mm2' ? mm2.rosterRaw : new Uint8Array(mm2.rosterRaw.length);
   return {
     ...mm2, img, map, attribRaw, attrib: decodeAttrib(attribRaw), evf, ext, mm1: d, content, monstersRaw, itemsRaw, rosterRaw,
     monsterNames: decodeMonsters(monstersRaw).map(r => r.name), itemNames: decodeItems(itemsRaw).map(r => r.name),
   };
+}
+
+/**
+ * R5: the squares of screen `s` that may become extra wandering cells: MM1 walks onto them (some face open), no flag bit yet, no dispatcher entry, not a
+ * service square, and off water (MM2 terrain class 4: set 10's own water wandering covers those). Sorted by cell.
+ */
+export function wanderCells(d: Mm1Data, map: Uint8Array, s: number, classOf: Uint8Array, services: Set<number>, evCells?: Set<number>): number[] {
+  const sc = d.screens[s], out: number[] = [];
+  for (let c = 0; c < 256; c++) {
+    if (map[s * 512 + 256 + c] & 0x80 || sc.page1[c] & 0x80 || services.has(c) || evCells?.has(s * 256 + c)) continue;
+    if (sc.layout && dispatch(sc.ovr, sc.layout, c, 0xff) !== 'miss') continue;
+    if (isOverland(s) && classOf[s * 256 + c] === CLASS_WATER) continue;
+    let open = false;
+    for (let f = 0; f < 4 && !open; f++) if (!mm1Blocked(sc, c, f)) open = true;
+    if (open) out.push(c);
+  }
+  return out;
+}
+/** `k` items of `xs` spread evenly (every len / k-th, starting half a stride in) */
+export function pickSpread<T>(xs: T[], k: number): T[] {
+  if (k >= xs.length) return xs.slice();
+  const out: T[] = [];
+  for (let i = 0; i < k; i++) out.push(xs[Math.floor(((i + 0.5) * xs.length) / k)]);
+  return out;
 }
 
 /** the entry square (attrib +0x0E): a town's inn exit, else the start the harness event table gives (tools/mm1/starts.ts), else the first square with no

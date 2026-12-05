@@ -12,6 +12,7 @@ import { MM1_ITEM_TO_MM2, MM1_CLASS, MM2_CLASS, ITEM_FOLD_LOSS, MM1_SPELL_TO_MM2
 import { MONSTER_SLOTS, MIRROR_0, mm2MonsterId, mm1IndexOfId, TOUCH_TO_EFFECT, ABILITY_TO_VERB, chanceTier, mm2Small } from '../tables/monsters';
 import { condToMm1, condToMm2, readField, writeField, FIELD_ROWS, MM2_REC } from '../tables/fields';
 import { mm1ItemRec, mm1MonsterRec, MM1_MONSTER_COUNT, mm2ItemRecord } from '../content';
+import { BALANCE } from '../tables/balance';
 import { filled, LOOT_CLASSES } from '../town';
 import { serviceScript, SKILL_MOUNTAINEER, SKILL_PATHFINDER, GUILD_PRICE, SKILL_PRICE } from '../translate/services';
 import { tokens } from '../translate/events';
@@ -99,8 +100,8 @@ describe.skipIf(!have)('MM1 on MM2, R4: content on the user\'s files', () => {
       if (idx < 0) { expect([...r]).toEqual([...mm2.monstersRaw.subarray(s * 26, s * 26 + 26)]); continue; }
       const m = mm1MonsterRec(w.mm1.exe, idx);
       expect(idx).toBeLessThan(MM1_MONSTER_COUNT);
-      const hp = decodeMonsterHp(r[0x0e]);
-      expect(Math.abs(hp - m.hp * 4.5)).toBeLessThanOrEqual(Math.max(1, m.hp * 4.5 * 0.1));
+      const hp = decodeMonsterHp(r[0x0e]), want = Math.max(1, (m.hp * 4.5 * (BALANCE.bands[idx >> 4]?.hp ?? 100)) / 100);   // R5: the band's calibration factor (band 12 has none: identity)
+      expect(Math.abs(hp - want)).toBeLessThanOrEqual(Math.max(1, want * 0.1));
       expect((r[0x14] & 15) + 1).toBe(Math.max(1, Math.min(16, m.attacks)));
       expect(r[0x12] & 0x1f).toBe(m.touch & 0x80 ? 0 : TOUCH_TO_EFFECT[m.touch]);
       expect(!!(r[0x12] & 0x80)).toBe(m.undead);

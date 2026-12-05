@@ -587,7 +587,7 @@ Each round ends with tests green (`npx vitest run tools/mm1-on-mm2 --maxWorkers=
 | **R2 Translator core** (done 2026-12-05; note below) | `x86-decode.ts` (checked against `x86.ts`), lifter for the top idioms (text, key, Y / N, teleport, same-screen move, random fight, erase, services, statue), emitter, event-file builder, text conversion, the bridge, the diff harness | decoder vs `x86.ts` on every census instruction; diff check on the 298 text / flag / sound + 101 teleport + 195 encounter + 30 service handlers; null controls (2.4) |
 | **R3 Translator full** (done 2026-12-05 except the open list; note below) | fields and quest shadow, screen scratch, party loops, register-computed teleports, fixed fights, chest contents, item give / take, custom miss paths, extension host (H1, H2, H4 behind a local wrapper until the hooks land), `X86_GATE`, `X86_RUN` fallback, overrides for the rest; the ending and the Gates cell | diff check on all 611 handlers, a grade table; the gate guard (no stored integer in the word ranges; no test reaches a match address); record budget check per screen |
 | **R4 Content** | monsters (4.1, factors 1), items (permutation + merge), spell / sound / effect tables, service rows, hall rows, invented guild / skill scripts (own text), new game in Sorpigal through MM2's front end | table round-trips (every MM1 record lands in an MM2 record of the right class / tier); a new game walks Sorpigal and fights; saves round-trip with `ext` |
-| **R5 Balance** | policy drivers for both titles' battle loops, the sampler, the fit, `balance.json`, a report page section | the committed table is a local fit on a small resample; per-area metrics within the tolerance listed in 4.5 or reported |
+| **R5 Balance** (done 2026-12-05, tolerance reported not met; note below) | policy drivers for both titles' battle loops, the sampler, the fit, `balance.json` (**corrected:** `tables/balance.ts`), a report page section | the committed table is a local fit on a small resample; per-area metrics within the tolerance listed in 4.5 or reported |
 | **R6 Art** | candidates generator, review sheet into `build/`, the reviewed-row gate in the art pack (shared with `mm1-remaster-mm2-art`) | table shape and no-names guard; unreviewed rows draw EGA; generator drift test |
 | **R7 Play audit** | end-to-end in the shell (both file sets): start, towns, a cave, the overland, a gate (wrong path only), the ending; coverage rows | audit notes, fixes |
 
@@ -817,6 +817,121 @@ the builder version; another build refuses the save. No engine change this round
 
 Accepted divergences (R4): folded items share a name and price; MM2's loot rolls MM2-style enchantments (a pair no MM1 item has reads back as the id's
 MM1 item); clamped bonuses; dropped spells / boosts / 3 abilities; monster pictures are MM2's of the slot; no fight top-up; Dusk without a pathfinder.
+
+### R5 note (2026-12-05)
+
+Round R5 "balance": a sampler for both titles' fights and a fit of the converted monsters and area bytes against MM1. **Correction to 4.5:** the output
+is `tools/mm1-on-mm2/tables/balance.ts` (integers only, typed), not `balance.json`; `content.ts` and `world.ts` read it (`BuildOption.balance`,
+default `BALANCE`; `IDENTITY` = factor 1, no knobs = R4's world).
+
+**Sampler (`m1m2-balance-sim`).** `balance/party.ts`, `balance/sim.ts`.
+- Parties: MM1 = the engine's new game (K, P, A, R, C, S), raised with MM1's own `levelUp` to level L and equipped through MM1's own equip keys; MM2 =
+  K, P, A, C, S, R trained with MM2's `train` to the same L and equipped with `equipCommand`. Gear (both sides the same items, MM2's through `itemId`):
+  per class, the best weapon / missile / armour / shield of the town shops open by L (towns 0 at L <= 2, 0/1/4 at L <= 5, 0/1/2/4 at L <= 8, all
+  five above), no alignment-locked items. Same level number on both sides (the XP curves agree to 8, 4.5); the N / B variant and gold pace are not run.
+- Fights: MM1 = `encGen` on the area's getod bytes, the greeting `Surprise` (keys Y, A), `combatInit`, `CombatLoop` with a policy key queue,
+  `victory`; MM2 = the engine's `encounter` -> `prompt` attack -> `round` (every member `attack` the first target), the monster table and attrib bytes
+  of the built world. **Policy: attack only, no casting, no running** (4.5 asked for casting and heals: not driven; open). MM2 fights stop at 100 rounds.
+- Metrics: win, wipe, rounds, HP lost as a fraction of max (a member down counts all of their HP), members down, XP as a fraction of XP-to-next, the
+  band of each monster met. Common random numbers: fight k of area a uses `fightSeed(a, k, salt)` on both sides and every candidate.
+- `L_a` (**correction to 4.5**, which wanted the band median): the lowest level 1..20 at which MM1's policy party wins >= 80% of 60 fights. MM1's
+  generator adapts to the party's level (`random(min(mod + highest / 2, getod 0x21))`), so towns and several early areas reach 80% at L = 1, and the
+  hardest areas (doom, udrag3, demon, alamar, pp4, astral) never do and sit at L = 20 with MM1 winning 0.29..0.56.
+
+**Fit (`m1m2-balance-fit`).** `balance/fit.ts`, run by hand (`npx tsx tools/mm1-on-mm2/balance/fit.ts --n 400 --nfit 80 --nlev 60 --sweeps 2
+--write`, 13 min on this machine); report in `build/m1m2-balance/report.{txt,json}` (gitignored).
+- Area loss = 4 dWin^2 + 2 dHpLost^2 + (dRounds / (MM1 rounds + 5))^2; tolerance |dWin| <= 0.05 and |dHpLost| <= 0.10 (absolute fractions).
+- Band factors (percent; HP, damage, AC on the grid 20..400) by coordinate descent, 2 sweeps, each band scored on the areas where it is >= 3% of the
+  monsters met, with a regulariser 0.01 n sum log2(f / 100)^2. A first run without it went to the grid's edges (HP 20%, damage 400%) for 10 / 55 areas
+  in tolerance; the committed run keeps factors near 1 at a small cost (below).
+- XP factor in closed form per band (MM1 XP pace / MM2 XP pace, 10..1000%, rounded to 5); speed factor kept at 100 (not fitted).
+- Per-area knobs, each kept only if the area's loss drops by more than 0.002: monster limit +0x0A (40 areas), tier ceiling +0x0B (36), floor +0x0C (17).
+- Committed band factors (HP / AC / damage / XP, MM1 level 1..12): 1: 100/100/115/105, 2: 40/100/100/175, 3: 70/100/100/350, 4: 60/100/250/935,
+  5: 100/90/115/765, 6: 60/90/150/1000, 7: 115/100/130/1000, 8: 100/100/175/1000, 9: 115/90/150/1000, 10: 100/90/115/1000, 11-12: 100/100/100/1000.
+  MM1 level 13 (records 0xC0..0xC2) has no row: factor 1.
+
+**Wandering (`m1m2-set10-wandering`).** `balance/wander.ts`: a seeded random walk per screen (forward 0.75 when open, else a turn) from the entry
+square, or from the square of largest reach when the entry's reach is under 16, until 95% of the reachable squares (or 600 idle actions). MM1 rolls 1 / n
+per step, MM2 `rand(1, +0x09)` after a non-moving command off an event square, so +0x09 = round(n x turns off events / steps), clamped 1..255 (MM1's
+byte kept when the walk has under 20 steps). Set-10 sectors roll only on water: the walk's land steps / n extra no-triplet event squares (each fights
+once; `world.ts` `wanderCells` + `pickSpread`, `ScreenInfo.extraCells`) on 5 sectors (2..8 squares). The walk is a model (hyp), not a recorded play.
+
+**Result** (400 fights a side per area, a fresh salt; win / HP lost / rounds):
+
+| aggregate | before (factor 1, R4) | after |
+|---|---|---|
+| areas within tolerance | 7 / 55 | 6 / 55 |
+| mean abs win difference | 0.22 | 0.09 |
+| mean abs HP-lost difference | 0.17 | 0.14 |
+| mean abs rounds difference | 3.8 | 1.9 |
+
+| area | L | MM1 | before | after | in tol. |
+|---|---|---|---|---|---|
+| 0 sorpigal | 1 | 0.93 / 0.24 / 4.0 | 0.62 / 0.47 / 10.3 | 0.71 / 0.35 / 8.7 | n |
+| 1 portsmit | 1 | 0.73 / 0.44 / 4.6 | 0.20 / 0.85 / 7.9 | 0.73 / 0.33 / 8.5 | n |
+| 2 algary | 1 | 0.77 / 0.41 / 4.7 | 0.17 / 0.86 / 7.6 | 0.34 / 0.72 / 5.8 | n |
+| 3 dusk | 18 | 0.85 / 0.45 / 4.0 | 0.80 / 0.35 / 6.8 | 0.86 / 0.39 / 6.6 | y |
+| 4 erliquin | 1 | 0.75 / 0.42 / 4.6 | 0.22 / 0.85 / 8.3 | 0.71 / 0.34 / 8.9 | y |
+| 5 cave1 | 4 | 0.71 / 0.50 / 5.4 | 0.14 / 0.86 / 12.2 | 0.66 / 0.39 / 11.4 | n |
+| 6 cave2 | 1 | 0.76 / 0.43 / 4.6 | 0.22 / 0.85 / 8.4 | 0.63 / 0.47 / 6.2 | n |
+| 7 cave3 | 9 | 0.85 / 0.42 / 4.7 | 0.62 / 0.46 / 12.7 | 0.90 / 0.22 / 4.4 | n |
+| 8 cave4 | 9 | 0.86 / 0.41 / 4.5 | 0.65 / 0.44 / 10.5 | 0.85 / 0.27 / 5.0 | n |
+| 9 cave5 | 9 | 0.75 / 0.54 / 4.7 | 0.69 / 0.49 / 8.2 | 0.87 / 0.26 / 5.0 | n |
+| 10 cave6 | 8 | 0.72 / 0.56 / 6.0 | 0.68 / 0.49 / 8.2 | 0.81 / 0.40 / 6.0 | n |
+| 11 cave7 | 15 | 0.78 / 0.58 / 5.1 | 0.62 / 0.52 / 8.8 | 0.73 / 0.42 / 8.1 | n |
+| 12 cave8 | 9 | 0.76 / 0.50 / 5.1 | 0.84 / 0.32 / 8.1 | 0.89 / 0.26 / 5.3 | n |
+| 13 cave9 | 17 | 0.83 / 0.51 / 4.4 | 0.73 / 0.45 / 8.1 | 0.79 / 0.46 / 7.5 | y |
+| 14 areaa1 | 14 | 0.67 / 0.69 / 4.6 | 0.57 / 0.54 / 10.8 | 0.81 / 0.35 / 5.8 | n |
+| 15 areaa2 | 15 | 0.71 / 0.63 / 4.7 | 0.73 / 0.47 / 8.1 | 0.72 / 0.49 / 6.7 | n |
+| 16 areaa3 | 20 | 0.86 / 0.43 / 4.0 | 0.84 / 0.35 / 5.9 | 0.85 / 0.43 / 5.6 | y |
+| 17 areaa4 | 18 | 0.83 / 0.47 / 3.7 | 0.78 / 0.37 / 7.1 | 0.74 / 0.45 / 7.0 | n |
+| 18 areab1 | 9 | 0.86 / 0.45 / 4.6 | 0.63 / 0.46 / 12.7 | 0.80 / 0.30 / 6.7 | n |
+| 19 areab2 | 1 | 0.73 / 0.44 / 4.3 | 0.20 / 0.84 / 7.2 | 0.60 / 0.48 / 6.7 | n |
+| 20 areab3 | 9 | 0.98 / 0.25 / 3.8 | 0.73 / 0.44 / 7.8 | 0.92 / 0.16 / 4.7 | n |
+| 21 areab4 | 19 | 0.92 / 0.41 / 4.0 | 0.72 / 0.48 / 8.6 | 0.85 / 0.26 / 6.5 | n |
+| 22 areac1 | 1 | 0.76 / 0.41 / 4.2 | 0.22 / 0.84 / 7.2 | 0.75 / 0.31 / 7.6 | n |
+| 23 areac2 | 9 | 0.99 / 0.25 / 3.8 | 0.70 / 0.44 / 8.5 | 0.87 / 0.18 / 4.2 | n |
+| 24 areac3 | 1 | 0.81 / 0.39 / 4.3 | 0.23 / 0.86 / 7.7 | 0.69 / 0.35 / 9.4 | n |
+| 25 areac4 | 14 | 0.92 / 0.54 / 4.7 | 0.56 / 0.61 / 10.0 | 0.78 / 0.36 / 6.9 | n |
+| 26 aread1 | 14 | 0.91 / 0.50 / 4.6 | 0.69 / 0.50 / 9.1 | 0.83 / 0.35 / 5.1 | n |
+| 27 aread2 | 15 | 0.79 / 0.59 / 5.0 | 0.71 / 0.48 / 9.2 | 0.78 / 0.40 / 6.8 | n |
+| 28 aread3 | 12 | 0.81 / 0.47 / 5.0 | 0.85 / 0.30 / 7.7 | 0.61 / 0.54 / 6.8 | n |
+| 29 aread4 | 9 | 0.88 / 0.44 / 4.5 | 0.61 / 0.50 / 11.4 | 0.81 / 0.31 / 5.0 | n |
+| 30 areae1 | 14 | 0.74 / 0.63 / 4.6 | 0.76 / 0.43 / 8.5 | 0.72 / 0.48 / 6.6 | n |
+| 31 areae2 | 14 | 0.90 / 0.47 / 4.5 | 0.69 / 0.53 / 8.8 | 0.78 / 0.42 / 6.7 | n |
+| 32 areae3 | 11 | 0.70 / 0.59 / 5.0 | 0.62 / 0.57 / 9.2 | 0.80 / 0.36 / 5.9 | n |
+| 33 areae4 | 14 | 0.89 / 0.47 / 4.2 | 0.68 / 0.51 / 9.0 | 0.80 / 0.34 / 6.6 | n |
+| 34 doom | 20 | 0.52 / 0.72 / 4.8 | 0.78 / 0.43 / 5.3 | 0.64 / 0.48 / 6.2 | n |
+| 35 blackrn | 9 | 0.98 / 0.24 / 4.0 | 0.74 / 0.43 / 7.5 | 0.88 / 0.20 / 5.3 | n |
+| 36 blackrs | 9 | 0.98 / 0.24 / 3.9 | 0.71 / 0.44 / 8.6 | 0.91 / 0.17 / 4.7 | n |
+| 37 qvl1 | 17 | 0.87 / 0.45 / 4.6 | 0.77 / 0.42 / 8.0 | 0.78 / 0.39 / 6.3 | n |
+| 38 qvl2 | 19 | 0.76 / 0.53 / 4.4 | 0.77 / 0.47 / 9.0 | 0.62 / 0.49 / 7.6 | n |
+| 39 rwl1 | 14 | 0.96 / 0.35 / 4.7 | 0.92 / 0.26 / 6.9 | 0.91 / 0.28 / 6.4 | y |
+| 40 rwl2 | 9 | 0.68 / 0.59 / 4.9 | 0.64 / 0.51 / 8.8 | 0.72 / 0.44 / 7.2 | n |
+| 41 enf1 | 14 | 0.91 / 0.45 / 4.5 | 0.72 / 0.46 / 9.0 | 0.88 / 0.25 / 4.3 | n |
+| 42 enf2 | 19 | 0.72 / 0.54 / 4.3 | 0.78 / 0.45 / 7.9 | 0.86 / 0.32 / 5.8 | n |
+| 43 whitew | 1 | 0.72 / 0.45 / 4.5 | 0.15 / 0.87 / 7.9 | 0.42 / 0.64 / 7.1 | n |
+| 44 dragad | 14 | 0.91 / 0.46 / 4.6 | 0.70 / 0.53 / 9.8 | 0.90 / 0.21 / 4.6 | n |
+| 45 udrag1 | 14 | 0.79 / 0.57 / 4.5 | 0.77 / 0.42 / 7.0 | 0.83 / 0.32 / 6.3 | n |
+| 46 udrag2 | 18 | 0.81 / 0.49 / 4.1 | 0.77 / 0.41 / 7.9 | 0.73 / 0.45 / 7.0 | n |
+| 47 udrag3 | 20 | 0.54 / 0.71 / 4.6 | 0.70 / 0.47 / 7.3 | 0.59 / 0.57 / 6.7 | n |
+| 48 demon | 20 | 0.29 / 0.86 / 4.7 | 0.70 / 0.54 / 5.0 | 0.56 / 0.63 / 4.7 | n |
+| 49 alamar | 20 | 0.55 / 0.66 / 4.6 | 0.79 / 0.41 / 6.4 | 0.79 / 0.45 / 5.6 | n |
+| 50 pp1 | 17 | 0.81 / 0.49 / 4.6 | 0.76 / 0.42 / 7.3 | 0.76 / 0.47 / 6.7 | n |
+| 51 pp2 | 18 | 0.80 / 0.51 / 4.0 | 0.71 / 0.44 / 8.5 | 0.89 / 0.24 / 5.5 | n |
+| 52 pp3 | 20 | 0.73 / 0.58 / 4.6 | 0.84 / 0.40 / 7.0 | 0.69 / 0.50 / 6.3 | y |
+| 53 pp4 | 20 | 0.49 / 0.74 / 5.0 | 0.83 / 0.42 / 5.3 | 0.58 / 0.57 / 6.5 | n |
+| 54 astral | 20 | 0.56 / 0.72 / 4.4 | 0.75 / 0.53 / 5.0 | 0.65 / 0.55 / 4.6 | n |
+
+Reading: before the fit MM2's rules lost most early fights MM1 wins (towns, caves 1..2, the L = 1 areas: win 0.15..0.23 vs 0.7..0.8) and won most
+late fights MM1 loses (L = 20: 0.70..0.84 vs 0.29..0.56). After it, win rates are mostly within 0.1 and fights still last 1..4 rounds longer; the HP
+difference is the main tolerance miss (MM2's parties lose less HP in the mid areas, more in Algary / whitew).
+
+Accepted divergences (R5): attack-only policy (no spells, no heals, no running) on both sides; equal level numbers; 49 of 55 areas outside the
+5 / 10-point tolerance (reported, as 4.5 allows); fixed fights not calibrated and no top-up (`m1m2-fight-topup` not attempted); speed not fitted; XP
+factors large (MM2 monsters give far less XP per party level: bands 6..12 sit at the 1000% cap); the water monster ids stay placeholders; the walk
+model is hyp; a test re-runs 40 fights on two areas and checks the table beats factor 1 and is a local fit on band 1's HP factor (x 0.5 / x 2).
+No engine or rule file changed.
 
 ## 9. Risks and open questions
 

@@ -307,6 +307,7 @@ describe.skipIf(!have)('MM1 on MM2, R1: the world', () => {
       for (let c = 0; c < 256; c++) {
         const col = w.map[s * 512 + 256 + c];
         if (invented.has(s * 256 + c)) { expect(col & 0x80).toBe(0x80); expect(sc.page1[c] & 0x80).toBe(0); continue; }
+        if (inf.extraCells?.includes(c)) { expect(col & 0x80).toBe(0x80); expect(sc.page1[c] & 0x80).toBe(0); continue; }   // R5: extra wandering squares
         expect(col & 0x2a).toBe(sc.page1[c] & 0x2a);
         if (col & 0x80) { set++; expect(sc.page1[c] & 0x80).toBe(0x80); expect(sc.standardMiss || ev.cells.has(s * 256 + c)).toBe(true); }
         if (ev.cells.has(s * 256 + c) && sc.page1[c] & 0x80) expect(col & 0x80).toBe(0x80);
