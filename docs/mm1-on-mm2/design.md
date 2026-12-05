@@ -2,7 +2,7 @@
 
 This page designs an **optional, non-canonical** mode. In it, MM1's world (DOS/EGA, `MM.EXE` + 55 `.OVR` + `MAZEDATA.DTA`) runs on the MM2 (Amiga) remake engine (`tools/mm2/remake/`). It uses MM2's verified rules, MM2's character system and MM2's art.
 
-Round R0 was design plus small probes. Round R1 (the world, 2026-12-05) built `tools/mm1-on-mm2/world.ts`, the reachability report, a dev shell entry and the two approved hooks; see the R1 note in section 8. Probe scripts: `tools/mm1-on-mm2/probes/`. Open items: `docs/mm1-on-mm2/TODO.md` (`m1m2-*`).
+Round R0 was design plus small probes. Round R1 (the world, 2026-12-05) built `tools/mm1-on-mm2/world.ts`, the reachability report, a dev shell entry and the two approved hooks; see the R1 note in section 8. Round R2 (the event translator core, 2026-12-05) built `tools/mm1-on-mm2/translate/` and `ext.ts` and hooks H1 / H2; see the R2 note in section 8. Probe scripts: `tools/mm1-on-mm2/probes/`. Open items: `docs/mm1-on-mm2/TODO.md` (`m1m2-*`).
 
 The user's decisions are fixed. They are restated here so that the rest of the page can build on them:
 
@@ -42,7 +42,7 @@ Relation to the earlier study (`docs/mm1/mm2-engine-port-study.md`): its finding
 | MM1 content | Count / where | Goes to (MM2 world model) | Lost / invented |
 |---|---|---|---|
 | Screens: `MAZEDATA.DTA` 55 x 512 B (page 0 walls, page 1 collision) | 55 | `map.dat`-shaped buffer, 60 x 512 B; screen *n* = MM1 *n*; slots 55..59 are empty, unreachable screens. The formats are the same (MM1's `map.ts` already uses MM2's cell decoder) | Indoor: nothing lost. Overland: see 1.2 |
-| Cell bits: page-1 0x80 special, 0x20 dark, 0x08 no rest, 0x02 anti-magic, wall bits 0x55 | per cell | 0x20, 0x08 and 0x02 are copied and mean the same in MM2: dark, no rest (MM2 §20.4, rest refuses on collision bit 3), **antimagic** (MM2's cast pickers in rules4 / rules5 refuse on collision bit 0x02 with sound 9). 0x80 is kept only where the cell has no handler and the overlay's miss path is the standard `erase` + `encountr` (24 overlays): MM2's no-triplet path is then the same random fight (R1: 353 cells kept, 2,737 cleared until the translator, R2) | **Correction (R1):** 0x02 is *not* lost; hook H3 is not needed |
+| Cell bits: page-1 0x80 special, 0x20 dark, 0x08 no rest, 0x02 anti-magic, wall bits 0x55 | per cell | 0x20, 0x08 and 0x02 are copied and mean the same in MM2: dark, no rest (MM2 §20.4, rest refuses on collision bit 3), **antimagic** (MM2's cast pickers in rules4 / rules5 refuse on collision bit 0x02 with sound 9). 0x80 is kept where the cell has no handler and the overlay's miss path is the standard `erase` + `encountr` (24 overlays): MM2's no-triplet path is then the same random fight (R1: 353 cells kept, 2,737 cleared until the translator). R2 also keeps it on every cell with a dispatcher entry (its triplets run the translated or logging script); cells of overlays with their own miss path and no entry stay cleared (R3) | **Correction (R1):** 0x02 is *not* lost; hook H3 is not needed |
 | Edge exits (overlay data +0x08..+0x13: N / E / S / W id + section) | 55 x 4 | attrib neighbours +0x05..+0x08. Interiors point to themselves, as in both games. The 5 x 4 overland grid is copied | `pp1`'s unresolved exit id (data-structure.md) becomes "self" |
 | `loadnext` key tables (`DS:0x173` / `0x17B`, `screenKey`) | 55 keys | Resolved **at translation time** to screen numbers (opcode 0x0C operand). No table at run time | - |
 | Area class (overlay +0x00 map id, +0x01 wall-area table, +0x25 map type) | per screen | The builder writes the seven area-type ranges in its image copy (`A4-30292` low, `-30285` high, `-30299` type; rules10 `areaType`): towns -> 0, caves -> 1, overland -> 3, castles and dungeons -> 5 (or 2). The overland flag follows (types 3 / 4 / 6) | - |
@@ -540,13 +540,13 @@ All are optional and additive, with no behaviour change when absent. To be made 
 
 | Hook | What | Why |
 |---|---|---|
-| H1 `world.ext?.call(id, ctx)` | in the event `io.onCall`: `name === 'sound' && args[0] >= 0x80` -> the extension host (instead of an `event-sound`) | extension opcodes (2.6) |
-| H2 `ext` state in `Mm2State` (opaque, saved and restored with the game) | quest shadow, screen scratch, translator version | saves (7.3) |
+| H1 `world.ext?.call(id, ctx)` | in the event `io.onCall`: `name === 'sound' && args[0] >= 0x80` -> the extension host (instead of an `event-sound`) | extension opcodes (2.6). **Done (R2)**: `Mm2WorldExt.call(id, Mm2ExtCtx)`; ctx = memory, state, screen, key (the engine's replayed wait), goto, log (`event-ext` event). MM2's own event.dat uses sound ids 0, 1 and 9 only (census) |
+| H2 `ext` state in `Mm2State` (opaque, saved and restored with the game) | quest shadow, screen scratch, translator version | saves (7.3). **Done (R2)**: `Mm2WorldExt.initState()` at a new game, `Mm2State.ext`, snapshot with the event wait (`EvWait.extSnap`, restored before each replay), save / restore (b64; a save without it gets a fresh state); H4 now passes the state |
 | H3 `world.ext?.castAllowed(ctx)` before a cast | anti-magic cells (MM1 page-1 bit 0x02) | **not needed** (R1 correction: MM2's collision bit 0x02 is already an antimagic flag, 1.1) |
 | H4 `world.ext?.onScreen(screen)` after every map load | refill the screen scratch from the overlay | per-visit overlay data. **Done (R1)**: `Mm2World.ext.onScreen`, called at the end of `enterScreen` and after the map loader in a goto |
 | H5 `world.ext?.blocked({ screen, x, y, dir, back })` (R1) | the solid edge: overland borders / gates and MM1's step-back rule | **Done (R1)**: in `movement`, before the harnessed step; forward it refuses only when the harnessed passability CODE+0x9424 would pass, back it refuses always; the refusal is MM2's own wall bump (sound 1 on a forward step) |
 
-Approved by the user (2026-12-05): H1-H4, made only when a round needs them. R1 added H4 and H5; H1 / H2 wait for the translator.
+Approved by the user (2026-12-05): H1-H4, made only when a round needs them. R1 added H4 and H5; R2 added H1 and H2.
 
 MM2's rule files are untouched. MM2's existing tests, unchanged, are the proof that the hooks change nothing when absent.
 
@@ -584,7 +584,7 @@ Each round ends with tests green (`npx vitest run tools/mm1-on-mm2 --maxWorkers=
 |---|---|---|
 | **R0** (this) | design, probes (`helper_census.py`, `world-probe.ts`), TODO | - |
 | **R1 World** (done 2026-12-05; note below) | `world.ts`: map buffer, attrib from `getod` bytes, area-type range patch, neighbours / edges, entry squares, door locks, overland conversion (option per question 1), empty event file; `shell-entry.ts` dev-only; MM2 monsters / items untouched | every screen loads through `mapLoader` (rules13) on the built world; **walk parity**: for all indoor screens x 256 cells x 4 facings, MM2's passability (rules10 0x9424) on the built world equals MM1's harnessed `Step` blocked / open, with the door-lock difference listed; edges: every MM1 edge crossing (yplus / xplus / ymin / xmin) lands where MM2's border test lands; null controls: a swapped neighbour, a wrong area range; the screen-number census (`m1m2-mm2-screen-census`) |
-| **R2 Translator core** | `x86-decode.ts` (checked against `x86.ts`), lifter for the top idioms (text, key, Y / N, teleport, same-screen move, random fight, erase, services, statue), emitter, event-file builder, text conversion, the bridge, the diff harness | decoder vs `x86.ts` on every census instruction; diff check on the 298 text / flag / sound + 101 teleport + 195 encounter + 30 service handlers; null controls (2.4) |
+| **R2 Translator core** (done 2026-12-05; note below) | `x86-decode.ts` (checked against `x86.ts`), lifter for the top idioms (text, key, Y / N, teleport, same-screen move, random fight, erase, services, statue), emitter, event-file builder, text conversion, the bridge, the diff harness | decoder vs `x86.ts` on every census instruction; diff check on the 298 text / flag / sound + 101 teleport + 195 encounter + 30 service handlers; null controls (2.4) |
 | **R3 Translator full** | fields and quest shadow, screen scratch, party loops, register-computed teleports, fixed fights, chest contents, item give / take, custom miss paths, extension host (H1, H2, H4 behind a local wrapper until the hooks land), `X86_GATE`, `X86_RUN` fallback, overrides for the rest; the ending and the Gates cell | diff check on all 611 handlers, a grade table; the gate guard (no stored integer in the word ranges; no test reaches a match address); record budget check per screen |
 | **R4 Content** | monsters (4.1, factors 1), items (permutation + merge), spell / sound / effect tables, service rows, hall rows, invented guild / skill scripts (own text), new game in Sorpigal through MM2's front end | table round-trips (every MM1 record lands in an MM2 record of the right class / tier); a new game walks Sorpigal and fights; saves round-trip with `ext` |
 | **R5 Balance** | policy drivers for both titles' battle loops, the sampler, the fit, `balance.json`, a report page section | the committed table is a local fit on a small resample; per-area metrics within the tolerance listed in 4.5 or reported |
@@ -603,7 +603,106 @@ Built: `tools/mm1-on-mm2/world.ts` (`buildWorld`: map, attrib, area ranges, town
 
 MM2 screen census (`m1m2-mm2-screen-census`): screens 41..44's set table (MM1 41..44 are indoor: never read); the era (+0x0F = the present on every screen); Town Portal to 0..4 and the Fly table (MM2 screens; refused by bit 0x40 in R1); the home town A4-31148 and the town start tables (patched with MM1's inn exits); training / hall tables by screen < 10 and services per town (R4); selector 254 on screen 23 and service 7 on screen 0 (event-only: inert until R2 places events); set-10 water monsters 0xE1+ (on the 7 water sectors: MM2's wandering there only on water cells, to calibrate in R5); era-travel service 207 (never placed).
 
-Open after R1: the wandering-on-water behaviour of set 10 vs MM1 (R5), `pp1`'s unresolved exit (self), the castle / dungeon area-type split (an art choice), the user's review of the 8 gated regions.
+Open after R1 (kept): the wandering-on-water behaviour of set 10 vs MM1 (R5), `pp1`'s unresolved exit (self), the castle / dungeon area-type split (an art choice), the user's review of the 8 gated regions.
+
+### R2 note (2026-12-05)
+
+Built (`tools/mm1-on-mm2/translate/`, `ext.ts`, hooks H1 / H2; evidence grade `code`, every translated handler checked by the differential harness):
+
+- `x86-decode.ts`: a static decoder for the opcode forms `tools/mm1/x86.ts` runs. It is checked against the interpreter in two ways:
+  - one step of `x86.ts` on every instruction the static walk reaches from every non-gate handler gives the same length;
+  - every differential run executes with the overlay code handed to `x86.ts` as instructions cut at our lengths, and `x86.ts` throws if its own length differs.
+- `lift.ts`: a path-forking symbolic executor that starts at the handler entry with the dispatcher's state (BX = 2 x index, DI = handler, two return addresses).
+  - Values are bytes: a constant, a 256-entry function of one input, half of a party-member pointer, half of a return address, or unknown.
+  - Inputs:
+    - a key (`wait_`);
+    - a draw (`random`, 1..n);
+    - the party size;
+    - a screen-scratch byte: an overlay data byte that some handler of the overlay writes (other overlay bytes are constants of the user's file);
+    - a member's quest byte, +0x6D..+0x7D.
+  - A branch on an input splits that input's domain. A value that must be constant (a text pointer, a `loadnext` key, a square) forks once per value.
+  - A key wait reached again with only text or sound since is a retry; MM2's key loops do the same.
+  - A read of the facing or the square re-lifts the handler once per (cell, facing) of its dispatcher entries.
+  - Helpers are atoms:
+    - text: `stanp`, `stanp2`, `ph2`, `ptext`, and `ph2one` with a constant character;
+    - sound, `wait_`, `random`, `erase`;
+    - `encountr`, `loadnext`, `draw`, `wait1`, `inwait`;
+    - the services.
+  - The dispatcher passes the handler's AL to `inwait` as a pending command. A handler that leaves a constant command (a back step and the like) is refused (13 handlers, R3).
+- IR: a tree of nodes `{effects, end}`.
+  - Effects: text, load, sound, erase, scratch write, quest write.
+  - Ends: end, goto (screen and square), move, fight, service, retry, or a test of one input against a set of values.
+- `emit.ts`: native opcodes plus extension calls.
+  - Native opcodes:
+    - 01, 07, and 09 when a key's accepted set is exactly Y / N;
+    - 0C, and 0E for the services (training 2, tavern / food 3, temple 4, blacksmith 6, inn 1);
+    - 0F, and 10 / 11 (the skips count **tokens**, not bytes);
+    - 13: a random fight with ten zero bytes, which is MM2's no-triplet fight;
+    - 14: end and clear the cell bit, used when the path ends with `erase`;
+    - 1B, 1C.
+  - Extension calls `0D x`:
+    - KEY: an accepted set with codes;
+    - STORE / TEST: a value kept across opcodes that change the condition byte;
+    - LOAD: the party size;
+    - ODGET / ODSET, QGET / QSET;
+    - ERASE before a terminal;
+    - GOTO for a square byte of 0xFF;
+    - RAND for n = 255;
+    - LOG.
+  - Dry passes choose the registers, and nothing a failed emit added stays in the record.
+  - Every build checks the user's MM2 skip table (A4-27848, words) against the emitter's token lengths.
+- `events.ts`: one record per screen.
+  - Each record holds the first dispatcher entry per cell. MM1 facing masks become MM2 facing bits: N 0x80, E 0x40, S 0x20, W 0x10. A specialised handler gets one triplet per (cell, facing).
+  - Identical scripts are shared.
+  - Strings are copied from the user's overlays at load and never committed: CR -> `@`, bit 7 cleared, `@` and non-printables -> `?`, NUL -> 0xFF.
+  - Records are at most 0x8AC bytes. The largest is 1,373; the over-budget demotion never fired.
+  - Cells with a dispatcher entry keep page-1 bit 0x80 (814 cells).
+  - An untranslated handler's script is `LOG; 0F`: no effect and a log line, and no random fight.
+- `ext.ts`: the extension host and its state:
+  - 16 registers;
+  - a quest shadow of 48 roster records x 17 bytes;
+  - the screen scratch, refilled from the user's overlay by H4 on a screen change.
+- `diff.ts`: the differential harness.
+  - MM1 side: the game's dispatcher CS:0xF4A1 runs on `x86.ts` with the user's MM.EXE and overlay.
+    - Helpers are stubbed: text is logged as MM2 would show it, keys and draws come from the script, and `erase` is logged.
+    - The run stops at the terminal helpers.
+  - MM2 side: rules7 `cellEvents` runs on a state from the MM2 engine (`newGameState` on the built world) with the world's extension table. The LCG seed A4-24802 is set before each draw, so MM2's own `randRange` returns the stream's value.
+  - Bridge: party size; quest bytes <-> quest shadow, by roster index; overlay data <-> scratch; square; facing.
+  - Compared: texts in order; the end (nothing / pending command / goto with square / fight / service); the cell bit; the scratch; the quest bytes; keys and draws consumed.
+  - Scenarios: one per tree path, with a representative input per domain, at every dispatcher entry of the handler.
+
+Results on the user's files (609 handlers in 54 overlays; DEMON has no table):
+
+| | handlers |
+|---|---|
+| translated, differential `same` | 304 (645 runs, 0 `diff`) |
+| untranslated (no effect + log) | 294 |
+| gate: never lifted. The 8 listed handlers, plus 3 that touch the word ranges and are refused at the guard (the letter squares) | 11 |
+
+By overlay: 2 overlays are fully `same` (AREAD3, UDRAG2), 51 are partial, and 1 has no translated handler (AREAE2).
+
+Refusal reasons (294 handlers):
+
+| Reason | Handlers | Notes |
+|---|---|---|
+| fixed fights | 157 | R3: the monster tables |
+| member fields other than the quest bytes | 48 | gold +0x39, gems +0x31, HP, condition +0x3F, ... |
+| branches on a symbolic flag / condition | 26 | |
+| pending `inwait` command | 13 | |
+| path budget | 15 | |
+| helpers | 14 | `statue` 8, `mykbhit` 4, `pdec` 1, `getinfo` 1 |
+| globals | 12 | |
+| others | 9 | |
+
+Gold, gems and food: no handler reaches them except through a party loop with 16- or 24-bit borrow chains, which the one-input value model does not carry. All of them are R3 (`m1m2-lift-full`).
+
+Null controls: a skip off by one is caught in 17 handlers; two strings swapped per screen are caught in 91. Tests are in `tools/mm1-on-mm2/__tests__/translate.test.ts`: the synthetic goldens always run, and the retail parts skip without both titles' files.
+
+Known divergences, accepted:
+
+- A key that ends a handler and is an `inwait` movement command moves the party in MM1 but not in the translation. The harness feeds non-command keys.
+- MM1 sounds are not mapped yet: the sound table is empty, so no `0D` sound is emitted.
+- MM2's "any key" wait (07) waits for Space.
 
 ## 9. Risks and open questions
 

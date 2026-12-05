@@ -31,6 +31,9 @@ import { DATA_BASE } from '../mm2/remake/image.ts';
 import { decodeAttrib } from '../mm2/attrib.ts';
 import { EVENT_LOCATION_COUNT } from '../mm2/event.ts';
 import type { Mm2World, Mm2WorldExt } from '../mm2/remake/engine.ts';
+import { buildEvents, type EventBuild, type EventOpts } from './translate/events.ts';
+import { runExt, newExtState, fillScratch } from './ext.ts';
+import { TOKEN_LEN } from './translate/emit.ts';
 import type { FileSet } from '../remake/engine.ts';
 import {
   OVERLAND_LANES, OVERLAND_FIRST_ENTRY, BIOME_OF_ENTRY, CLASS_OF_BIOME, CLASS_MOUNTAIN, CLASS_FOREST, CLASS_WATER, WATER_SET, OPEN_GATES, TRAVEL_BITS,
@@ -203,10 +206,18 @@ export interface BuildOptions {
   home?: 'pass' | 'walk';
   /** null controls for the tests */
   wrong?: 'swapNeighbour' | 'areaRange' | 'noDoorFix';
+  /** R2: special-cell events translated at load ('translate', default) or R1's empty event file ('empty') */
+  events?: 'translate' | 'empty';
+  /** options of the event translator (null controls, the MM2 token-length check) */
+  eventOpts?: EventOpts;
 }
 
 export interface M1m2Ext extends Mm2WorldExt {
   solid: Set<number>; backSolid: Set<number>; info: WorldInfo; loads: number[];
+  /** R2: the translated events (per handler grade, per screen record and extension table), null with `events: 'empty'` */
+  events: EventBuild | null;
+  /** log lines of extension calls that only log (untranslated handlers, gates) */
+  log: { what: string; screen: number; handler: number }[];
 }
 export type M1m2World = Mm2World & { ext: M1m2Ext; mm1: Mm1Data };
 
@@ -217,6 +228,17 @@ const wr = (img: Uint8Array, off: number, v: number) => { img[g(off) - DATA_BASE
 function idOfClass(img: Uint8Array, c: number): number {
   for (let i = 0; i < 32; i++) if (rd(img, -29194 + i) === c) return i;
   throw new Error(`mm1-on-mm2: MM2 has no terrain id of class ${c}`);
+}
+
+/** the translated events depend only on the MM1 files (not on the world options): built once per MM1 data and translator options */
+const EVENTS = new WeakMap<Mm1Data, Map<string, EventBuild>>();
+function eventsOf(mm1: Mm1Data, eo: EventOpts = {}): EventBuild {
+  let per = EVENTS.get(mm1);
+  if (!per) EVENTS.set(mm1, (per = new Map()));
+  const key = JSON.stringify({ wrong: eo.wrong ?? null, tok: !!eo.tokenLen, snd: !!eo.sound });
+  let b = per.get(key);
+  if (!b || eo.tokenLen || eo.sound) { b = buildEvents(mm1, eo); per.set(key, b); }
+  return b;
 }
 
 export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M1m2World {
@@ -237,6 +259,12 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
   if (o.wrong === 'swapNeighbour') { const e = exits[OVERLAND_LO + 9]; [e[0], e[2]] = [e[2], e[0]]; }
   const d: Mm1Data = { ...mm1, exits };
   const regions = mm1Regions(d);
+  const events = o.events === 'empty' ? null : eventsOf(mm1, o.eventOpts);
+  // the emitter's token lengths must be the user's MM2 skip table (A4-27848, words; rules7 `skip`): a translated skip counts tokens
+  if (events) for (const [op, len] of Object.entries(TOKEN_LEN)) {
+    const a = g(-27848) - DATA_BASE + 2 * Number(op), got = (mm2.img[a] << 8) | mm2.img[a + 1];
+    if (got !== len) throw new Error(`mm1-on-mm2: MM2's token length of opcode ${op} is ${got}, the emitter assumes ${len}`);
+  }
 
   const map = new Uint8Array(SCREENS * 512);
   const solid = new Set<number>(), backSolid = new Set<number>();
@@ -339,7 +367,7 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
       }
       if (L & 0x80) {
         const handler = sc.layout ? dispatch(sc.ovr, sc.layout, c, 0xff) : 'custom';
-        if (sc.standardMiss && handler === 'miss') info.specialKept++;
+        if ((sc.standardMiss && handler === 'miss') || events?.cells.has(s * 256 + c)) info.specialKept++;
         else { L &= 0x7f; info.specialCleared++; }
       }
       p0[c] = kind === 'overland' ? terrainId[classOf[s * 256 + c]] : v;
@@ -373,10 +401,11 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
     // r[0x20..0x3f] (roof bits) stay 0
   }
 
-  // ---- event file: 71 empty standard records (00 00 00, string word 3, script FF, string table FF) ----
+  // ---- event file: the translated records (R2), or 71 empty standard records (00 00 00, string word 3, script FF, string table FF) ----
   const REC = [0, 0, 0, 3, 0, 0xff, 0xff];
-  const evf = new Uint8Array(EVENT_LOCATION_COUNT * 6 + EVENT_LOCATION_COUNT * REC.length);
-  for (let i = 0; i < EVENT_LOCATION_COUNT; i++) {
+  let evf: Uint8Array = new Uint8Array(EVENT_LOCATION_COUNT * 6 + EVENT_LOCATION_COUNT * REC.length);
+  if (events) evf = events.evf;
+  else for (let i = 0; i < EVENT_LOCATION_COUNT; i++) {
     const off = EVENT_LOCATION_COUNT * 6 + i * REC.length;
     evf[i * 6] = off >>> 24; evf[i * 6 + 1] = (off >>> 16) & 0xff; evf[i * 6 + 2] = (off >>> 8) & 0xff; evf[i * 6 + 3] = off & 0xff;
     evf[i * 6 + 4] = 0; evf[i * 6 + 5] = REC.length;
@@ -385,8 +414,19 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
 
   const info: WorldInfo = { screens, overland: ov, regions, classOf, terrainId, backSolid: backSolid.size, solidFaces: solid.size, pocketReach: new Map([...reach].map(([k, v]) => [k, [...v].sort((a, b) => a - b)])) };
   const ext: M1m2Ext = {
-    solid, backSolid, info, loads: [],
-    onScreen(screen) { this.loads.push(screen); },
+    solid, backSolid, info, loads: [], events, log: [],
+    onScreen(screen, state) {
+      this.loads.push(screen);
+      if (state && screen < MM1_MAP_SCREENS) fillScratch(state, screen, d.screens[screen].od, d.screens[screen].ovr.bss);
+    },
+    ...(events ? {
+      initState: newExtState,
+      call(id, ctx) {
+        const e = events.ext[ctx.screen]?.[id];
+        if (!e) { this.log.push({ what: 'no-entry', screen: ctx.screen, handler: id }); return; }
+        runExt(e, { ...ctx, log: (what, dd) => { this.log.push({ what, screen: dd.screen, handler: dd.handler }); ctx.log(what, dd); } });
+      },
+    } : {}),
     blocked({ screen, x, y, dir, back }) {
       const k = faceKey(screen, (y << 4) | x, dir);
       return solid.has(k) || (back && backSolid.has(k));

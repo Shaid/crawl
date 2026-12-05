@@ -79,9 +79,23 @@ export interface Mm2World {
  *   step MM2's passability CODE+0x9424 (rules10, harness) refuses stays refused with MM2's own message, and the rules are not changed.
  */
 export interface Mm2WorldExt {
-  onScreen?(screen: number): void;
+  /** H4; `state` = the game's extension state (H2) when the world has one */
+  onScreen?(screen: number, state?: Uint8Array): void;
+  /** H1: an event script's `0D x` with x >= 0x80 (MM2's own scripts use sound ids 0, 1 and 9) runs extension entry x - 0x80 here instead of a sound */
+  call?(id: number, ctx: Mm2ExtCtx): void;
+  /** H2: the extension state of a new game (opaque bytes, saved and restored with the game, rolled back with the event snapshot) */
+  initState?(): Uint8Array;
   /** `dir` = the direction of motion (0 N, 1 E, 2 S, 3 W), the face of square (x, y) on `screen` the step crosses; `back` = a step back */
   blocked?(q: { screen: number; x: number; y: number; dir: number; back: boolean }): boolean;
+}
+
+/** what an extension call (H1) may use: the interpreter's memory, the extension state, the screen, a key (throws the engine's wait: the script is replayed
+ * from its snapshot with the answers so far, the state rolled back with it), the interpreter's map transition, a log line */
+export interface Mm2ExtCtx {
+  mem: FlatMem; state: Uint8Array; screen: number;
+  key(which: number): number;
+  goto(screen: number, x: number, y: number): void;
+  log(what: string, d: Record<string, number>): void;
 }
 
 export type Order =
@@ -202,6 +216,8 @@ export interface Mm2State {
   line?: GfxOp[] | null;
   /** the 48 roster records as the last roster save wrote them (memory form; null = the user's roster.dat as loaded): what the game-over routine reads back */
   disk?: Uint8Array | null;
+  /** H2 (remake-only, docs/mm1-on-mm2/design.md 7.2): the world's extension state, when the world has one (`Mm2WorldExt.initState`) */
+  ext?: Uint8Array | null;
 }
 export interface CmdWait { name: string; entry: number; args: number[]; key: number; snap: FlatMem; keys: number[]; shown: number; gfx: GfxOp[] | null;
   /** the routine's clip blits (M's auto-map tiles, game-rules 25.5) */
@@ -226,7 +242,9 @@ const EXPLORE_CMD: Record<string, number> = { controls: 0x13cce, dismiss: 0x141f
 export interface CtlWait { snap: FlatMem; keys: number[]; shown: number; tag: BattleTag; phase: string }
 export interface BattleWait { snap: FlatMem; keys: number[]; shown: number }
 export interface BattleAsk { member: number; ctx: string; allowed: BcAllowed }
-export interface EvWait { snap: FlatMem; answers: (number | number[])[]; need: 'key' | 'line'; which: number; shown: number; visit?: ServiceName | Service2Name; visitArg?: number }
+export interface EvWait { snap: FlatMem; answers: (number | number[])[]; need: 'key' | 'line'; which: number; shown: number; visit?: ServiceName | Service2Name; visitArg?: number;
+  /** H2: the extension state when the event started (restored before each replay) */
+  extSnap?: Uint8Array }
 export interface ChestWait { snap: FlatMem; keys: number[]; shown: number; screen: string; data: Record<string, unknown>; head: number | null }
 export interface SvcWait { name: ServiceName | Service2Name; screen: string; data: Record<string, unknown>; msg: number | null; lastKey: number; visit: boolean;
   /** the service's own screen (game-rules 24): the routine run on the 68000 interpreter from its entry with the same answers, its drawing as an operation list the view
@@ -342,7 +360,7 @@ function enterScreen(st: Mm2State, screen: number, x: number, y: number, facing:
   mapLoader(m, gotoIo(st), screen, x, y);
   st.screen = m.r8(A(SCREEN));
   syncCell(st);
-  st.world.ext?.onScreen?.(st.screen);   // hook H4 (optional, remake-only)
+  st.world.ext?.onScreen?.(st.screen, st.ext ?? undefined);   // hook H4 (optional, remake-only)
 }
 /** the map loader's host calls: a file load answers a handle that names the file (its CODE offset), the event record is rules7 `loadRecord` (harness); the screen
  * drawing is the view's */
@@ -383,6 +401,7 @@ export function newGameState(world: Mm2World, seed: number, o: Mm2NewGame = {}):
   const mem = loadMem(world, res);
   const st: Mm2State = { world, seed, tick: 0, mem, maps: res.subarray(0, world.map.length), facing: 0, mode: 'explore', prompt: null, round: 0, loot: [], chest: null, cont: null, screen: 0, from: null, ev: null, evBattle: null, evText: [], svc: null, msgLog: [] };
   const m = mem;
+  if (world.ext?.initState) st.ext = world.ext.initState();   // hook H2 (optional, remake-only)
   m.w32(A(-24802), seedToRng(seed));
   loadRoster(m, world.rosterRaw);
   for (let k = 0; k < 8; k++) m.w16(A(PSLOTS) + 2 * k, 0xffff);
@@ -870,6 +889,7 @@ function eventLoop(st: Mm2State, emit: Emit) {
 function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], shown: number, emit: Emit, visit?: ServiceName | Service2Name, visitArg = 0): boolean {
   const m = st.mem;
   let ai = 0;
+  const extSnap = st.ext ? st.ext.slice() : undefined;   // H2: the extension state at the event's start
   const out: [string, Record<string, unknown>][] = [];
   let go: { screen: number; x: number; y: number } | null = null;
   let svc: SvcWait | null = null;
@@ -943,6 +963,10 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
         go = { screen: args[0], x: args[1], y: args[2] };
         if (args[0] < 60) { m.w8(A(SCREEN), args[0]); m.w16(A(-31060), 0xffff); }   // what the map loader CODE+0x1B2A does to the event state before the routine goes on
         out.push(['event-goto', { screen: args[0], x: args[1], y: args[2] }]);
+      } else if (name === 'sound' && args[0] >= 0x80 && st.world.ext?.call && st.ext) {
+        // hook H1 (remake-only): an extension call of a translated script
+        st.world.ext.call(args[0] - 0x80, { mem: m, state: st.ext, screen: m.r8(A(SCREEN)), key: which => nextKey(which),
+          goto: (s2, x, y) => io.onCall!('goto', [s2, x, y]), log: (what, d) => out.push(['event-ext', { what, ...d }]) });
       } else if (name === 'sound') out.push(['event-sound', { kind: name, id: args[0] }]);
       // opcode 0x1D's host call is CODE+0x6798, a timed wait (correction, game-rules 23.1; the harness stub keeps its old name 'tune'): max(1, n / 2) + 1
       // Delay(1) ticks, cut short by a key (code)
@@ -980,7 +1004,7 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
         const pa = pictureAnswers(answers.slice(en.ai0)), r = runPicture(st.world.exe, en.snap, en.entry, en.args, pa.answers, st.world.strdat, undefined, pa.real ? { numReal: true } : {});
         w.gfx = r.ops; w.gfxOk = r.stop === (pa.real && e.need === 'line' ? 'key' : e.need) && r.used === pa.answers.length;
       }
-      st.ev = { snap, answers, need: e.need, which: e.which, shown: Math.max(shown, out.length), ...(visit ? { visit, visitArg } : {}) };
+      st.ev = { snap, answers, need: e.need, which: e.which, shown: Math.max(shown, out.length), ...(visit ? { visit, visitArg } : {}), ...(extSnap ? { extSnap } : {}) };
       st.svc = w ? { ...w, data: { ...w.data } } : null;
       st.mode = w ? 'service' : 'event';
       emit(w ? 'service-input' : 'event-input', { need: e.need, ...(w ? { service: w.name, screen: w.screen, msg: w.msg } : {}) });
@@ -1021,6 +1045,7 @@ function answerEvent(st: Mm2State, a: number | number[], emit: Emit) {
     answers = openLine(last) ? [...ev.answers.slice(0, -1), [...(last as number[]), a & 0xffff]] : [...ev.answers, [RAW_LINE, a & 0xffff]];
   }
   st.mem.setFrom(ev.snap);
+  if (ev.extSnap && st.ext) st.ext.set(ev.extSnap);   // H2: the extension state rolls back with the memory
   if (vmRun(st, ev.snap, answers, ev.shown, emit, ev.visit, ev.visitArg ?? 0) && !ev.visit) mainTail(st, emit);
 }
 
@@ -1423,7 +1448,7 @@ function cmdGoto(st: Mm2State, m: FlatMem, from: number, sc: number, x: number, 
   if (sc >= 60) return false;
   if (from < 60) { const o = from * 512; for (let i = 0; i < 256; i++) { st.maps[o + i] = m.r8(A(-21946) + i); st.maps[o + 256 + i] = m.r8(A(-21690) + i); } }
   mapLoader(m, gotoIoOn(st, m), sc, x, y);
-  st.world.ext?.onScreen?.(m.r8(A(SCREEN)));   // hook H4 (optional, remake-only)
+  st.world.ext?.onScreen?.(m.r8(A(SCREEN)), st.ext ?? undefined);   // hook H4 (optional, remake-only)
   return true;
 }
 /** a picture handle as the engine's loader makes it (0x3C0000 + the file name's CODE offset, `gotoIo`) to the file name in the user's executable */
@@ -1882,13 +1907,13 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
     };
   },
   save(st): Uint8Array {
-    const ev = st.ev ? { snap: b64(st.ev.snap.win), answers: st.ev.answers, need: st.ev.need, which: st.ev.which, shown: st.ev.shown, visit: st.ev.visit, visitArg: st.ev.visitArg } : null;
+    const ev = st.ev ? { snap: b64(st.ev.snap.win), answers: st.ev.answers, need: st.ev.need, which: st.ev.which, shown: st.ev.shown, visit: st.ev.visit, visitArg: st.ev.visitArg, ...(st.ev.extSnap ? { extSnap: b64(st.ev.extSnap) } : {}) } : null;
     const chest = st.chest ? { ...st.chest, snap: b64(st.chest.snap.win) } : null;
     const o = { v: 2, seed: st.seed, tick: st.tick, facing: st.facing, mode: st.mode, prompt: st.prompt, round: st.round, loot: st.loot, chest, cont: st.cont ?? null, screen: st.screen, from: st.from, mem: b64(st.mem.win), maps: b64(st.maps), ev, evBattle: st.evBattle, evText: st.evText, svc: st.svc, msgLog: st.msgLog,
       fe: st.fe ? { screen: st.fe.screen, snap: b64(st.fe.snap.win), keys: st.fe.keys, shown: st.fe.shown } : null,
       bk: st.bk ? { snap: b64(st.bk.snap.win), keys: st.bk.keys, shown: st.bk.shown } : null, bwait: st.bwait ?? null,
       ctl: st.ctl ? { snap: b64(st.ctl.snap.win), keys: st.ctl.keys, shown: st.ctl.shown, tag: st.ctl.tag, phase: st.ctl.phase } : null,
-      hz: st.hz ? { snap: b64(st.hz.snap.win), k: st.hz.k } : null, xc: st.xc ? { ...st.xc, snap: b64(st.xc.snap.win) } : null, line: st.line ?? null, disk: st.disk ? b64(st.disk) : null, scrPal: st.scrPal ?? null };
+      hz: st.hz ? { snap: b64(st.hz.snap.win), k: st.hz.k } : null, xc: st.xc ? { ...st.xc, snap: b64(st.xc.snap.win) } : null, line: st.line ?? null, disk: st.disk ? b64(st.disk) : null, scrPal: st.scrPal ?? null, ...(st.ext ? { ext: b64(st.ext) } : {}) };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world, bytes): Mm2State {
@@ -1898,7 +1923,7 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
     const mem = loadMem(world, res);
     mem.win.set(unb64(o.mem)); wireResident(mem, world, res);
     let ev: EvWait | null = null;
-    if (o.ev) { const snap = loadMem(world, res); snap.win.set(unb64(o.ev.snap)); wireResident(snap, world, res); ev = { snap, answers: o.ev.answers, need: o.ev.need, which: o.ev.which, shown: o.ev.shown, ...(o.ev.visit ? { visit: o.ev.visit, visitArg: o.ev.visitArg ?? 0 } : {}) }; }
+    if (o.ev) { const snap = loadMem(world, res); snap.win.set(unb64(o.ev.snap)); wireResident(snap, world, res); ev = { snap, answers: o.ev.answers, need: o.ev.need, which: o.ev.which, shown: o.ev.shown, ...(o.ev.visit ? { visit: o.ev.visit, visitArg: o.ev.visitArg ?? 0 } : {}), ...(o.ev.extSnap ? { extSnap: unb64(o.ev.extSnap) } : {}) }; }
     let fe: FeWait | null = null;
     if (o.fe) { const snap = loadMem(world, res); snap.win.set(unb64(o.fe.snap)); wireResident(snap, world, res); fe = { screen: o.fe.screen, snap, keys: o.fe.keys, shown: o.fe.shown }; }
     let chest: ChestWait | null = null;
@@ -1912,6 +1937,7 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
     let xc: CmdWait | null = null;
     if (o.xc) { const snap = loadMem(world, res); snap.win.set(unb64(o.xc.snap)); wireResident(snap, world, res); xc = { ...o.xc, snap }; }
     const st: Mm2State = { world, seed: o.seed, tick: o.tick, mem, maps: res.subarray(0, maps.length), facing: o.facing, mode: o.mode, prompt: o.prompt, round: o.round, loot: o.loot ?? [], chest, cont: o.cont ?? null, screen: o.screen, from: o.from, ev, evBattle: o.evBattle ?? null, evText: o.evText ?? [], svc: o.svc ?? null, msgLog: o.msgLog ?? [], fe, bk, bwait: o.bwait ?? null, ctl, hz, xc, line: o.line ?? null, disk: o.disk ? unb64(o.disk) : null, scrPal: o.scrPal ?? null };
+    if (o.ext) st.ext = unb64(o.ext); else if (world.ext?.initState) st.ext = world.ext.initState();   // H2
     // a battle saved before game-rules 21 (no menu wait recorded): who the menu asks first
     if (st.mode === 'battle' && !o.bk && o.bwait === undefined) st.bwait = peekRound(st);
     // version 1 (before game-rules 20): the map loader's area bytes, the neighbour pages and the view cells were not kept; fill them in (the wandering-roll option is dropped)
@@ -2016,6 +2042,7 @@ export function describeEvent(e: Mm2Event): string {
     case 'refused': return `refused: ${e.cmd}${e.why ? ` (${e.why})` : ''}`;
     case 'event-sign': return 'a sign';
     case 'event-sound': return '';
+    case 'event-ext': return `extension call: ${String(e.what)} (screen ${String(e.screen)}, handler ${Number(e.handler ?? 0).toString(16)})`;   // H1 (remake-only)
     case 'event-wait': return '';
     case 'sound': return '';
     case 'options': return '';

@@ -293,20 +293,22 @@ describe.skipIf(!have)('MM1 on MM2, R1: the world', () => {
     expect(count(builtWorld({ wrong: 'noDoorFix' })).diff).toBeGreaterThan(0);
   });
 
-  it('special cells: bit 0x80 kept only on standard-miss cells with no handler; flag bits 0x20 / 0x08 / 0x02 copied', () => {
+  it('special cells: bit 0x80 kept on standard-miss cells and (R2) on cells with a dispatcher entry; flag bits 0x20 / 0x08 / 0x02 copied', () => {
     const w = world();
+    const ev = w.ext.events!;
     for (let s = 0; s < 55; s++) {
       const sc = w.mm1.screens[s], inf = w.ext.info.screens[s];
       let set = 0;
       for (let c = 0; c < 256; c++) {
         const col = w.map[s * 512 + 256 + c];
         expect(col & 0x2a).toBe(sc.page1[c] & 0x2a);
-        if (col & 0x80) { set++; expect(sc.page1[c] & 0x80).toBe(0x80); expect(sc.standardMiss).toBe(true); }
+        if (col & 0x80) { set++; expect(sc.page1[c] & 0x80).toBe(0x80); expect(sc.standardMiss || ev.cells.has(s * 256 + c)).toBe(true); }
+        if (ev.cells.has(s * 256 + c) && sc.page1[c] & 0x80) expect(col & 0x80).toBe(0x80);
       }
       expect(set).toBe(inf.specialKept);
     }
-    // the event file: 71 empty records the interpreter parses (a no-triplet cell is MM2's random fight, then the bit clears)
-    expect(w.evf.length).toBe(71 * 6 + 71 * 7);
+    // R1's event file (events: 'empty'): 71 empty records the interpreter parses (a no-triplet cell is MM2's random fight, then the bit clears)
+    expect(builtWorld({ events: 'empty' }).evf.length).toBe(71 * 6 + 71 * 7);
   });
 
   it('reachability report: no skill = MM1; with the gates solid no skill set reaches a land region MM1 cannot walk to', () => {
