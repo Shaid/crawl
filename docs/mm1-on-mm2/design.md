@@ -1,0 +1,581 @@
+# Might and Magic I on the Might and Magic II engine, rebalanced (design, 2026-12-05)
+
+This page designs an **optional, non-canonical** mode. In it, MM1's world (DOS/EGA, `MM.EXE` + 55 `.OVR` + `MAZEDATA.DTA`) runs on the MM2 (Amiga) remake engine (`tools/mm2/remake/`). It uses MM2's verified rules, MM2's character system and MM2's art.
+
+The work here is design plus small probes. Nothing in `tools/mm1`, `tools/mm2`, `tools/mm-classic` or `tools/remake` was changed. Probe scripts: `tools/mm1-on-mm2/probes/`. Open items: `docs/mm1-on-mm2/TODO.md` (`m1m2-*`).
+
+The user's decisions are fixed. They are restated here so that the rest of the page can build on them:
+
+1. MM1's map events are **rewritten as MM2 event scripts** by an **automatic translator** that runs at load time on the user's `MM.EXE` / `.OVR`.
+   - Committed: translator code, integer tables and per-handler integer overrides.
+   - Never committed: text or copied code bytes.
+   - The scripts run on MM2's harness-verified interpreter (`tools/mm2/rules7.ts`, MM2 game-rules §16). What MM2's 51 opcodes cannot say becomes **remake-only extension opcodes**, clearly marked.
+2. **Rebalance target:** each MM1 area should feel as hard under MM2's rules as it did under MM1's. This is calibrated by simulating fights with both titles' verified rules.
+3. Characters: **MM2's system, all 8 classes** (creation, skills, spells, training).
+4. Art: **MM2's Amiga art**, chosen through an MM1 -> MM2 picture table that **the user reviews before use**. MM1's EGA art is the fallback.
+5. The faithful MM1 remake (`tools/mm1/remake/`) and the two-worlds design (`docs/mm-classic-two-worlds.md`) are unchanged.
+
+Relation to the earlier study (`docs/mm1/mm2-engine-port-study.md`): its finding still holds. No rule code is shared, and neither title's vectors can pass the other's port. This mode is not a rules port. It is a **content port onto MM2's rules**. Only MM1 *content* moves: maps, events, monsters, items, text by reference, and the shape of each area's difficulty. Every rule that runs is MM2's verified code.
+
+## 0. Answer in short
+
+- **The engine stays MM2's.** A **world builder** (`tools/mm1-on-mm2/world.ts`, planned) turns the user's MM1 files into the byte buffers MM2's engine already loads: map, attrib, monsters, items and an event file in `event.dat` layout. It also patches its *copy* of MM2's data image (area-type ranges, town service tables, hall tables). Everything is built in memory at load time.
+  - MM2's rule files (`tools/mm2/rules*.ts`) stay byte-for-byte unchanged.
+  - `tools/mm2/remake/engine.ts` needs **four small optional hooks**, with no effect when they are absent (section 7.2). That change waits for the user's approval and for the MM2 agent.
+- **Screen numbers stay MM1's.** MM1 has 55 screens and MM2 has 60 slots. The area type comes from seven screen ranges in MM2's data image, which the builder rewrites in its copy, so MM1 screen *n* is engine screen *n*. Probe (a) shows MM2's own layout. MM1's 20 overland sectors happen to equal MM2's 20 overland slots, but the range rewrite makes slot matching unnecessary.
+- **The event translator lifts the 8086 handlers.** The handlers are small and hand-written. Probe 2.2 shows they call **34 distinct MM.EXE helpers from 1,962 static call / jump sites**. Seven helpers cover 76% of the sites: text, key wait, clear, print, erase, random, encounter.
+  - Nearly everything maps to MM2 opcodes.
+  - The rest becomes extension calls encoded as `0D <id >= 0x80>`. Opcode 0x0D (sound) is a two-byte token the interpreter already skips correctly. Its host call is the hook. MM2's retail scripts use only sound ids 0, 1 and 9.
+- **A differential check grades each translation.** The original handler runs on MM1's x86 interpreter and the translation runs on MM2's interpreter. Both start from one bridged state with one shared, scripted random stream. Their observable effects are compared.
+- **Typed-word, letter and combination gates are never translated.** At run time an extension op hands the typed keys to the *original* handler bytes in the user's overlay (`x86.ts`, image fetch) and reads back only the outcome. No translator code decodes, stores or knows an answer.
+- **Text is shown from the user's files.** At load, MM1 strings are copied into the in-memory event records. The probe estimates every screen's record fits MM2's 2,220-byte buffer: largest 1,890 B, median 940 B. An extension text op is the overflow path.
+- **Balance is calibrated by simulation.** For each area, sample encounters with MM1's verified generator and fight them with MM1's verified battle rules, for an MM1 reference party. Then fight the converted encounters with MM2's rules for an MM2 reference party. Fit per-band monster scale factors and per-area attrib knobs. Probe 4.6 sizes the gap: MM2's tiers run about 1.2x to 3x MM1's bands in HP, AC and damage. MM2's packed codes hold 180/189 non-zero MM1 HP values exactly.
+- **The art table is reviewed first.** Shape: integers and grades only. A generated side-by-side review sheet goes into gitignored `build/`. Nothing is drawn with MM2 art until a row is reviewed.
+- **First build round:** the world only. MM1's 55 screens, their links and edges walkable on the MM2 engine, with no events.
+
+## 1. Content inventory and mapping
+
+"Builder" = the world builder at load time. "Lost" = MM1 behaviour the mode drops. "Invented" = something the mode adds that neither game has.
+
+### 1.1 Screens, links and per-screen bytes
+
+| MM1 content | Count / where | Goes to (MM2 world model) | Lost / invented |
+|---|---|---|---|
+| Screens: `MAZEDATA.DTA` 55 x 512 B (page 0 walls, page 1 collision) | 55 | `map.dat`-shaped buffer, 60 x 512 B; screen *n* = MM1 *n*; slots 55..59 are empty, unreachable screens. The formats are the same (MM1's `map.ts` already uses MM2's cell decoder) | Indoor: nothing lost. Overland: see 1.2 |
+| Cell bits: page-1 0x80 special, 0x20 dark, 0x08 no rest, 0x02 anti-magic, wall bits 0x55 | per cell | Copied. 0x80, 0x20 and 0x08 mean the same in MM2: event, dark, no rest (MM2 §20.4, rest refuses on collision bit 3) | **0x02 anti-magic is lost.** MM2 has no per-cell spell gate. Optional engine hook H3 refuses a cast there, as a remake-only rule (section 7.2) |
+| Edge exits (overlay data +0x08..+0x13: N / E / S / W id + section) | 55 x 4 | attrib neighbours +0x05..+0x08. Interiors point to themselves, as in both games. The 5 x 4 overland grid is copied | `pp1`'s unresolved exit id (data-structure.md) becomes "self" |
+| `loadnext` key tables (`DS:0x173` / `0x17B`, `screenKey`) | 55 keys | Resolved **at translation time** to screen numbers (opcode 0x0C operand). No table at run time | - |
+| Area class (overlay +0x00 map id, +0x01 wall-area table, +0x25 map type) | per screen | The builder writes the seven area-type ranges in its image copy (`A4-30292` low, `-30285` high, `-30299` type; rules10 `areaType`): towns -> 0, caves -> 1, overland -> 3, castles and dungeons -> 5 (or 2). The overland flag follows (types 3 / 4 / 6) | - |
+| `getod(0x1D)` wandering 1-in-n | per screen | attrib +0x09 (MM2: `rand(1, +0x09) == 1`, §20.2): same shape, value copied | **Timing differs (MM2 rule):** MM2 voids the roll after a move, MM1 rolls per step. Most of MM1's fights come from flagged cells (1.3), which carry over exactly; calibration (4.5) covers the rest |
+| `getod(0x21)` / `getod(0x2F)` monster level ceiling / floor | per screen | attrib +0x0B tier ceiling / +0x0C tier floor (MM2 §14.3). Bands are remapped by calibration (4.4) | MM1's level formula (top/2 + modifier) becomes MM2's (half level + difficulty + roll) |
+| `getod(0x22)` max monsters | per screen | attrib +0x0A monster limit | - |
+| `getod(0x16..0x1B)` flee / surrender thresholds and squares | per screen | attrib +0x0D run chance (MM2's run rule); retreat goes to attrib +0x0E, the entry square | **Surrender is lost.** MM2's prompt has Attack / Bribe / Hide / Run |
+| `getod(0x1C)` bribe threshold | per screen | attrib +0x11 bribe threshold | MM2's bribe (food / gold / gems) replaces MM1's |
+| `getod(0x2D)` bash might, `getod(0x31)` trap level, `getod(0x1E + code)` doors that open | per screen | attrib +0x12 door strength, +0x13 door trap. A door that MM1 keeps shut (`getod(0x1E + code) != 1`) gets its collision bit set on the door face, which MM2 treats as a locked door (unlock / bash, §14.4) | MM1's lock-pick roll and door-trap table become MM2's |
+| `getod(0x30)` chest trap sense | per screen | none (MM2's chest trap comes from the treasure's richness, §20.5) | lost |
+| `getod(0x2E)` bit 0 screen dark | per screen | attrib +0x1A bit 7 (the map dark flag MM2's loop reads, §20.1) | - |
+| Era (MM2 only) | - | every screen's era byte (+0x0F) = the present era, so the interpreter's era gate always passes | MM2's time travel is never offered (service 207 is not placed) |
+| Start squares (towns: `retfmaze` / town starts; others: `starts.ts`) | 55 | attrib +0x0E entry square | - |
+
+### 1.2 Overland (the one structural mismatch)
+
+MM1's overland pages use **wall codes**. A blocked face is drawn with a biome picked per wall code by overlay +0x02..+0x07; cells whose four faces are all code 3 are border cells. MM2's overland visual byte is a **terrain id** (low five bits, class table `A4-29194`).
+
+On MM2's overland a set wall bit does *not* block by itself (§20.3). It triggers a class check on the forward cell, then the current cell:
+
+| Class | Terrain | What the party needs |
+|---|---|---|
+| 1 | mountain | Mountaineering x2 |
+| 3 | forest | Pathfinding x2 |
+| 4 | water | Walk on Water, and only on graphics set 10 |
+| other | - | nothing: any other class lets the party through |
+
+Two options. **This is a decision for the user** (question 1).
+
+- **(A) MM2 overland (recommended, because it matches decisions 3 and 4).**
+  - Each MM1 cell gets an MM2 terrain id. The id comes from the biome of the faces that block entry to the cell: mountains -> class 1, trees and thick forest -> class 3, water -> class 4, swamp and lava -> nearest by the art review. Open cells get class 0 ground.
+  - Collision bits are copied, so a blocked face still triggers the class check.
+  - Effect: MM2's movement skills cross what MM1 walled off. This can open MM1's overland routes early. The calibration and the area gates (questions 2 and 6) must account for it.
+  - The conversion table is `biomeClass[wallpixEntry] -> terrain id`, integers only (the `mm-classic-overland-class` table of the UI design).
+- **(B) Interior rules on the overland.** Area type 1 for the 20 sectors: walls block exactly as in MM1, drawn with indoor sheets mapped to outdoor-looking art. Faithful movement, wrong look.
+
+### 1.3 Events
+
+| MM1 content | Count | Goes to | Lost / invented |
+|---|---|---|---|
+| Dispatcher tables: cell, facing mask, handler | 54 overlays, 821 entries, 816 distinct cells | `event.dat` triplets `(y<<4)|x, handler, cond`. MM1's facing mask maps one-to-one onto MM2's facing bits 0x10..0x80 (N 0xC0, E 0x30, S 0x0C, W 0x03 -> the interpreter's `A4-27622` bits). PP4's junk entries and AREAE2's two dead entries are dropped, as the real dispatcher would never reach them | - |
+| Handlers | 611 distinct entry addresses in the tables (probe 2.2; game-rules 5.2 explores 628) | MM2 scripts, one segment per handler (section 2) | see section 2 |
+| Miss path: flagged cell with no entry -> `erase` + `encountr` (the standard shape, 24 overlays) | 2,277 flagged cells have no entry across the 54 overlays; the standard-shape share is not split out by the probe | **Nothing to emit.** MM2's interpreter does exactly this for an event cell with no triplet: random fight, then the cell's event bit is cleared (§16) | identical semantics |
+| Custom miss paths (18 jump, 10 inline; e.g. desert "lost" rules on the cell's page-0 byte 0xFF) | 28 overlays | Translated like a handler. One triplet per flagged, untabled cell the custom path applies to (in the 0xFF-test shape: 3 overlays, 256 cells, at most 136 on one screen) | Record space: 3 B per triplet. The overflow path is section 3 |
+| Per-visit overlay data (`getod` / `putod`: 152 static reads, 279 writes; reloaded on every `loadnext`) | 54 | **Screen scratch:** an extension block per screen, refilled from the user's overlay data at each screen load (hook H4), read and written by extension ops | Same semantics as MM1 |
+| Story state in the character record (+0x6D..+0x7D: quests, pit counters, Black Knight flags, the ending's +0x7D) | per character | **Quest shadow:** 18 bytes per character in the extension state (saved with the game; hook H2), mirrored from MM1 offsets | Invented storage for faithful data. MM2's own quest bytes stay MM2's |
+| Statues (`statue`, 8 handlers) | 8 | text + key + turn back (opcodes 01 / 07 + extension `TURN_BACK`) | - |
+| Teleports (`loadnext` 91 static sites; 206 executed destinations, 175 register-computed) | 101 handlers | opcode 0x0C. Table-driven destinations are expanded at translation time into one 0x0C per table entry behind a selector (section 2.3) | - |
+| Within-screen moves (write x / y then `jmp draw`, 50 sites) | - | 0x0C to the same screen (MM2's loader does only the position and redraw for the same screen, §22.2) | - |
+| Fixed fights (monster table written, then `encounter`) | part of 195 encounter handlers | 0x12 with up to ten converted monster ids | MM1 groups of more than ten monsters are capped at ten plus slot 10's queued count, as MM2 does |
+| Random fights (`encountr`) | 102 static sites | 0x13 | - |
+| Town services: food, `blacks`, temple, tavern, training (5 each), inn (`retfmaze`, 5) | 30 | opcode 0x0E selectors: tavern 3 (food included), blacksmith 6, temple 4, training 2, inn 1. MM2's per-town tables are indexed by screen 0..4, so MM1 towns 0..4 get table rows the builder fills (section 5) | MM1's food shop folds into MM2's tavern |
+| The Gates cell (AREAB1 handler 0xF534) | 1 | Translated (text; the "gates open" path tests the quest shadow +0x7D bit 7) | Narrative only, as in MM1 |
+| The ending (ASTRAL: five projectors, the key-card door, the worthy test, the rating) | 7 handlers | Translated. Projectors: quest-shadow OR plus 0x0C to Sorpigal (8,5). Door: item test 0x16 plus the shadow test. Worthy: shadow tests, XP add (op 1F on MM2 +0x62), the rating via the extension `RATING` | The +500,000 XP is MM1's number on MM2's XP scale (question 5) |
+| DEMON (table-less typed-word gate) | 1 | The entry cell runs the extension `X86_GATE` on DEMON's handler by reference (2.5). The success effects are a per-handler override: the documented integers (+0x7D bit 6 for the party, `loadnext` to Sorpigal 8,5) | Nothing about the word, ever |
+| Typed-word / letter / combination gates (game-rules 15.1: 6 words, CAVE7's letter pair, CAVE8's nine digits) | 8 | `X86_GATE` by reference; the after-match effects are translated normally | - |
+| `GACARD.DTA` (copy-protection state) | 1 B | not used | - |
+
+### 1.4 Monsters, items, spells, treasure, economy
+
+| MM1 content | Goes to | Notes |
+|---|---|---|
+| Monsters `MM.EXE`+0x1B312, 195 x 32 B, index `(level-1)*16 + type` | The `monsters.dat` buffer, 256 x 26 B, built at load. MM1 band *b*, type *t* sits at MM2 index `16*tier(b) + t`; `tier()` is the calibrated band -> tier map. Names are copied from the user's `MM.EXE` at load (bit 7 set, 14 bytes, never committed) | Section 4.1. MM2's encounter generator picks a tier, then `rand(1,16)` inside it, so every slot of a used tier must hold a monster (band 12 has 3 records; the rest of tier 12 repeats them) |
+| Items `MM.EXE`+0x19B2A, 255 x 24 B | The `items.dat` buffer, 256 x 20 B. MM2's equip rules classify by **id range** (A melee 1..0x41, B two-handed 0x42..0x5B, R ranged 0x5C..0x72, C shield 0x73..0x7E, D armour 0x7F..0x9A, E 0x9B..0x9F, misc 0xA0..; §12.1, §13.6), so MM1 ids are **permuted** into MM2 class ranges by an integer table (`itemId[mm1] -> mm2`) | MM1 has more items in some classes than MM2 has ids: two-handed 35 vs 26, missile 25 vs 23, armour 35 vs 28, shields 15 vs 12. The surplus merges into the nearest same-class record (damage / AC, then price), a stated loss (question 3) |
+| Item fields | name (copied at load), MM2 forbidden-class mask from MM1's disablement byte (6 classes; Ninja = Robber's bit, Barbarian = Knight's bit: invented), alignment, bonus nibble (MM1 stat id -> MM2 type), use power (MM1 spell -> MM2 flat spell index, 4.2), damage / AC, price | - |
+| Spells | **MM2's 96, unchanged** (MM2 character system). MM1 spell ids appear only in item use powers and in a few handler checks; those go through a 94 -> 96 integer table (55 names match; the rest by effect, reviewed) | - |
+| Treasure after fights (`victory` / `treas`) | MM2's treasure and kill reward (§4.6, §12.3), keyed on the record index and its tier, hence on the calibrated placement | Gold and XP per fight are calibration targets (4.5) |
+| Chest contents written by handlers (DS:0x3C7A..0x3C7F; 58 static writes) | opcode 0x2A (found-item buffer: gold, gems, three items) | MM1's chest trap / level becomes MM2's richness-based chest |
+| Item gifts / takes in handlers | 0x19 give, 0x28 remove, 0x16 scan | - |
+| Encounter tables | MM2's generator (§10.1) with the per-screen attrib bytes of 1.1 | - |
+| Shops' stock (`DS:0x1538..0x154C`: 3 lists x 6 ids x 5 towns) | MM2 blacksmith rows for screens 0..4 (4 lists x 6), filled from MM1 lists through `itemId`; list 4 takes MM2's charged-items rule | The 4th list is invented (question 2) |
+| Food, temple, tavern, training prices | MM2's tables (MM2 rules) for rows 0..4; values are calibration outputs (5.3) | - |
+
+## 2. The event translator
+
+### 2.1 Pipeline
+
+```
+user's MM.EXE + 54 .OVR ──► decode (static, per overlay) ──► lift to IR (symbolic, helper vocabulary)
+                                                     │                          │ fails / unsafe
+                                                     │                          ▼
+                                                     │                per-handler override (integers)
+                                                     ▼
+                                     emit MM2 opcodes + extension calls ──► event-file buffer (load time)
+                                                     │
+                                     differential check (tests, with the user's files) ──► grade per handler
+```
+
+All of it runs at load time from the user's files. Code: `tools/mm1-on-mm2/translate/` (planned). Committed: the translator, `overrides.ts` (integer records keyed by overlay index and handler address) and the integer tables (screen, item, monster, spell, sound maps).
+
+- **Decode.** Recursive descent from each table handler and the miss path. The instruction decoder must agree with `tools/mm1/x86.ts`. That decoder lives inside the interpreter's `step()`, so the translator gets a small **static length / operand decoder** (`x86-decode.ts`). A test checks it against `x86.ts` in image-fetch mode on every instruction start the census reaches: same lengths, same operands. The probe used capstone as a stand-in; the committed code must not depend on Python.
+- **Lift.** Hand-written 8086 in a small idiom set. Probe 2.2 lists them:
+  - text pointer + `stanp` / `ph2`;
+  - `wait_` + compare loops (Y / N, digits, Space);
+  - `mov bp, field / mov di, [3BD6] / op [bp+di]` (member field);
+  - party loops over `DS:3CA8` with the counter against `DS:3BC0`;
+  - `random(n)` + compare;
+  - x / y stores + `jmp draw` / `loadnext`;
+  - `pop ax` return-discard (259 sites: the "leave the handler" idiom).
+
+  The lifter is a symbolic executor over the decoded code. Registers and flags hold symbolic values: constants, `rand_k`, `key_k`, `field(member, off)`, `od(off)`. Helpers are atoms with known effects (2.2). The IR is a structured tree: `seq`, `if (cond) A else B`, `party-each`, `goto-exit`, effects. The lifter refuses (the handler goes to the override list) on: a backward branch it cannot bound, self-modifying writes into the overlay code, a call to an unknown helper, or an indirect transfer. Probe 2.2 found **0 indirect transfers** in handler code. The dispatcher's own `call di` is not part of the scan.
+- **Emit.** IR -> MM2 opcodes:
+  - **Conditions** become MM2's condition byte with the forward token skips 0x10 / 0x11 (`skip n if cond / !cond`).
+  - **Loops.** MM2 scripts have **no backward jumps**. Bounded loops (party scans) become member spec 0 = everyone (ops 0x15 / 0x18 / 0x1F / 0x20 / 0x31). Key-wait loops become 07 / 09. Anything else is unrolled up to 6 members, or becomes an extension op.
+  - **Comparisons.** MM2's vocabulary is thin: 0x15 field-and-mask test, 0x1B `cond < n -> 0`, 0x22 range, 0x2D class / race / sex. Equality to a constant k compiles to two thresholds; a variable against a variable compiles to the extension `TEST`.
+
+### 2.2 Helper vocabulary (probe, numbers only)
+
+`tools/mm1-on-mm2/probes/helper_census.py` (capstone, MM.RSM names). Scope: 54 table overlays (DEMON skipped on purpose), recursive descent from 611 handler entries + the miss path. Result: 13,170 distinct instruction starts, 82 overlay-local subroutines, **1,962 static helper sites, 34 distinct helpers**, 0 indirect transfers.
+
+| Helper (MM.EXE) | Sites | Overlays | MM2 translation |
+|---|---|---|---|
+| `stanp` (sound + text at `DS:3BD4`) | 377 | 54 | 0D (sound) + 01-03 text |
+| `wait_` (key) | 368 | 54 | 07 (Space), 09 (Y / N), 26 (member digit), extension `KEY` for other keys |
+| `clrbtm2` | 231 | 53 | none (UI; the text window is MM2's) |
+| `ph2` (positioned print) | 152 | 43 | 01-06 (MM2 has no row / column: concatenated with `@` breaks) |
+| `erase` (clear the special bit) | 151 | 53 | 0x14 at the end; mid-script, extension `ERASE` |
+| `random` | 121 | 33 | 0x1C `cond = rand(1, n)` + thresholds |
+| `encountr` (jmp) | 102 | 53 | 0x13 |
+| `loadnext` (jmp) | 91 | 45 | 0x0C |
+| `noises` / `dosound` | 54 / 12 | 33 / 6 | 0x0D through an MM1 -> MM2 sound map (integers) |
+| `draw` (jmp, after x / y writes) | 50 | 35 | 0x0C same screen |
+| `setgraph`, `pnames`, `clrall7`, `resgrph`, `home` | 41, 40, 28, 10, 1 | - | none (UI) |
+| `inwait` (jmp; AL = a movement key) | 31 | 23 | extension `MOVE` (forward / back / turn) |
+| `ph2one` / `ptext` / `pdec` / `stanp2` | 26 / 4 / 7 / 2 | - | text ops; `pdec` (a number) -> extension `NUMBER` |
+| `wait1` (jmp) | 11 | 9 | 0x0F end |
+| `treaspix`, `loadcas` | 5, 5 | - | 0x0B sign picture through the art table (section 6), else none |
+| `training`, `food`, `temple`, `blacks`, `tavern` (jmp) | 5 each | 5 | 0x0E selectors 2, 3, 4, 6, 3 |
+| `retfmaze` (jmp) + `loadgo` | 5 + 5 | 5 | 0x0E selector 1 (inn) |
+| `mykbhit` | 4 | 4 | extension `PEEK` (a key ends a wait, as `kbk` does today) |
+| `getinfo` | 2 | 2 | none at run time (item facts come from the converted table) |
+| `statue` (jmp) | 1 | 1 | 01 + 07 + extension `TURN_BACK` |
+
+Seven helpers (`stanp`, `wait_`, `clrbtm2`, `ph2`, `erase`, `random`, `encountr`) make 1,502 of the 1,962 sites (76.6%).
+
+Character-record fields used through the `[bp+di]` idiom (594 sites; offset: reads / writes):
+
+| MM1 offset(s) | Reads / writes | Meaning | Goes to |
+|---|---|---|---|
+| 0x27 | 44 / 46 | XP, 32-bit | MM2 +0x62 |
+| 0x34 | 34 / 35 | HP word, high byte | MM2 +0x5E |
+| 0x40 | 31 / 2 | first equip slot (item tests) | MM2 +0x28.. (through `itemId`) |
+| 0x39 / 0x3B | 19 / 21, 6 / 2 | gold, 24-bit | MM2 +0x66 |
+| 0x3F | 15 / 18 | condition | MM2 +0x26 (condition map) |
+| 0x31 | 10 / 8 | gems | MM2 gems field |
+| 0x3E | 5 / 5 | food | MM2 +0x25 |
+| 0x46 | 6 / 6 | pack | MM2 +0x3A.. |
+| 0x12 | 6 / 0 | alignment | MM2 +0x6A |
+| 0x24 | 4 / 0 | level | MM2 level byte +0x71 |
+| 0x10..0x25 | small | sex, race, class, stats | 0x2D / fields |
+| 0x6D..0x7D | 110 together | quest / story bytes | quest shadow (extension) |
+
+The DS globals the handlers touch are, by count:
+
+- the current-member pointer `DS:3BD6` (223 reads, 153 writes);
+- the party size `DS:3BC0` (150);
+- the text pointer `DS:3BD4` (558 writes);
+- the party position `DS:3C38` / `3C39` (about 120 writes each);
+- the print row / column `DS:3BC3` / `3BC4`;
+- the monster count and table `DS:3C1C..3C21` (fixed fights);
+- the chest bytes `DS:3C7A..3C7F`;
+- the facing `DS:3C3D`.
+
+All of them have MM2 counterparts or extension state.
+
+### 2.3 Hard cases and how each is handled
+
+| Case | Handling |
+|---|---|
+| Register-computed teleports (175 of the 206 executed destinations) | The lifter finds the table load (`table[k]` in the overlay data, with `k` = a cell index, a key or a random value), reads the table **from the user's overlay at load**, and emits a selector chain: `cond = k` via the matching op (0x1C, 0x26, or extension `LOAD`), then for each entry `skip-if-not-equal; 0x0C dest`. The table bytes are not committed; the translator stores only *where* the table is (an address, an integer), and only when the lifter cannot find it itself |
+| Facing-dependent text (`DS:3C3D` tests) | split into separate triplets per facing bit when the handler starts by branching on facing; otherwise extension `FACING` loads it into cond |
+| Bounce back one square (door refusals: `y--` relative to facing) | extension `STEP_BACK` |
+| Party loops with per-member random rolls | `party-each` with ops on member spec 0 when the body is one op; otherwise unrolled six times with member spec 1..6 and a party-size guard |
+| `pop ax` / return-address tricks (CAVE3's Y / N helper pops its own return address) | idiom matcher: "helper returns to the handler's caller" = end of script |
+| Code no lift covers (the 29 gated handlers, odd shapes) | per-handler override: either a hand-written IR (integers: opcodes and operands, no text) or extension `X86_RUN` (below) |
+| `X86_RUN` (fallback, last resort) | runs the original handler on `x86.ts` (image fetch, runtime stub set 6) over a bridged MM1 memory, then bridges the result back (2.4). Graded `fallback`; used only where translation is not worth it |
+
+### 2.4 The differential check
+
+Goal: a translated handler does on MM2 state what the original does on MM1 state, for every behaviour the old exploration found (game-rules 5.2), as far as the bridge can see.
+
+**State bridge** `bridge.ts`. Both directions, for the observable state O:
+
+- Party per member, mapped field by field (2.2 table): HP, condition (mapped classes: MM1 `0x3F` bits <-> MM2 `+0x26` bits; the unmapped bits are masked and listed), gold, gems, food, XP, level, items (through `itemId`), the quest shadow.
+- Position: screen, x, y, facing.
+- Screen scratch: the per-visit overlay data.
+- Cell event bits.
+- The found-item buffer, which is MM1's chest bytes.
+
+**Trace.** The ordered events:
+
+- text ids (MM1: the string's overlay-data offset; MM2: which record string was shown);
+- key requests;
+- sounds through the sound map;
+- fights: fixed with converted ids, or random;
+- services by selector;
+- teleports: screen, x, y;
+- the end kind.
+
+**Procedure** (`tools/mm1-on-mm2/__tests__/diff.test.ts`, skips without data):
+
+1. For each handler, take test states and key scripts. Reuse the exploration of `ovr_events.py`:
+   - random party and map state;
+   - the bytes the handler reads, mutated toward its compare immediates;
+   - its key menus.
+
+   Generated in TypeScript with a fixed seed. The committed test holds seeds and integer state recipes, never retail bytes.
+2. **MM1 side.** `x86.ts` on the image (runtime stub set 6) from the dispatcher with the cell and facing. The `random` routine 0x451B is stubbed as a leaf that returns values from a scripted stream (`r_1, r_2, ...`). Run to a terminal: the main-loop key wait, `draw`, `loadnext`, `encounter`, a service entry, `alldead`. Collect O1 and trace E1.
+3. **MM2 side.** Bridge the initial state into an MM2 FlatMem with the translated event file resident. Run `cellEvents` (rules7) with an `EventIo` that feeds the same key script, and with MM2's `randRange` fed the same stream: an `rng` hook in the test, not in rules7, done by setting the LCG state per draw. That works because rules7 draws through `randRange` on memory state, so the test can preload the seed that yields `r_k` for `rand(1, n)`; the MM1 rtgate's RNG steering already does the same trick. The extension host runs the extension calls. Collect O2 and E2.
+4. **Compare** `bridge(O2)` with O1 on the mapped fields, and E2 with E1 on order and payload. Differences in masked fields are reported, not failed. Every handler gets a grade:
+   - `translated-equal`: all explored behaviours equal;
+   - `translated-masked`: equal up to the listed lossy fields;
+   - `override`: hand IR, also checked;
+   - `fallback`: `X86_RUN`;
+   - `untested`.
+5. **Null controls:** a translation with one skip count off by one, and one text id swapped, must fail.
+
+**Grade wording.** None of this is harness grade. The translated content is labelled **non-canonical, translation-checked**. The engine's coverage rows say so (7.4).
+
+### 2.5 Typed-word, letter, combination and DEMON gates
+
+- They are identified by handler address: the game-rules 15.1 list plus DEMON's table-less handler. The addresses are code constants that `__tests__/vector-scrub.test.ts` already holds.
+- The translator emits, at the point where the original asks for the input:
+  1. `2F` (MM2's own line reader, up to 10 characters). DEMON's 15 keys and CAVE8's 9 digits use the extension `LINE n` instead.
+  2. Extension `X86_GATE(overlay, handler, matchAddrs)`.
+- At run time `X86_GATE` builds a minimal MM1 memory:
+  - the user's `MM.EXE` image;
+  - the user's overlay at CS:0xF48F and DS:0xC940;
+  - the bridged party.
+
+  It then runs the original handler on `x86.ts` with the typed keys as the `wait_` script, until the handler reaches either a match address or the wrong path. It sets MM2's condition byte to 1 or 0, and nothing else. The translated script continues with the effects after the match, from the override or the lift.
+- **What is stored:** handler addresses and the match / mismatch addresses (integers, already in the repo's guard). Never the word, its length beyond what the line reader needs, its encoding, or a transform.
+- **Tests run only wrong paths.** As in `rtgate`, a run that reaches a match address fails the test. The guard test is extended to the translator's tables and overrides: no stored integer may fall in the gate word ranges.
+- MM2's own 0x30 compare is **not** used for MM1 gates. It would need the answer in the record.
+
+### 2.6 Extension opcodes (remake-only, clearly marked)
+
+Encoding: `0D x` with `x >= 0x80` = extension call number `x - 0x80` into the **screen's extension table** (built at load next to the event record, not inside it). A table entry is `{ op, a, b, c }` (integers). Up to 128 per screen.
+
+The token-skip length table counts `0D x` as one two-byte token, so skips over extension calls are correct with no interpreter change. The host runs the call synchronously inside `io.onCall('sound', [x])` (hook H1). There it can:
+
+- read and write the condition byte `A4-31057`, member fields, the extension state and the position;
+- throw `NeedInput` to wait for a key (the engine already replays the interpreter from its snapshot with the answers so far);
+- throw `ServiceBattle` to fight.
+
+| Ext op | Meaning |
+|---|---|
+| `TEXT ref` | show an MM1 string by (overlay, offset), when it is not in the record (overflow) |
+| `QGET m off mask` / `QSET m off val mask` / `QOR` | quest shadow test / write for member spec m |
+| `ODGET off` / `ODSET off val` | screen scratch (per-visit overlay data) |
+| `LOAD src` / `TEST src op imm` | cond from a source (field, scratch, facing, party size), or a comparison into cond |
+| `KEY set` / `PEEK` / `LINE n` | wait for a key from a set (cond = its index) / a non-blocking key / an n-key line |
+| `MOVE k` / `STEP_BACK` / `TURN_BACK` / `FACING` | the movement key a handler returns (`inwait`), bounce, turn 180 degrees, facing into cond |
+| `ERASE` | clear this cell's event bit without ending the script |
+| `NUMBER src` | print a number |
+| `RATING` | the ending's rating number (sum of bytes as ASTRAL does, over the bridged records) |
+| `X86_GATE ref` / `X86_RUN ref` | by-reference gate / fallback run (2.3, 2.5) |
+
+Extension calls show in the event log as `ext-*` events. The view marks them in debug only.
+
+## 3. Text
+
+- **Never committed.** At load the builder reads each referenced string from the user's overlay data (or `MM.EXE`'s string pool for shared strings) by **offset**. The translator emits only text ids: the index in the record's string table, plus, in `overrides.ts`, an offset where the lifter could not see the pointer.
+- **Conversion at load:**
+  - `\r\n` -> `@` (MM2's line break);
+  - NUL -> 0xFF (terminator);
+  - bit 7 cleared;
+  - characters outside MM2's font -> `?`;
+  - MM1's positioned prints (`ph2` row / column) -> concatenation with `@`;
+  - optional re-flow to MM2's text window width, dropping MM1's hard breaks inside a paragraph. **The width is open:** measure MM2's event text window from its routines (TODO `m1m2-text-window`).
+- **Record budget.** MM2's buffer is 2,220 bytes (`A4-18376`; the found-item slots follow at `A4-16156`, so it cannot grow). Probe (c), 54 overlays:
+  - text bytes min / median / max: **132 / 463 / 1,225**;
+  - estimated record (triplets + string word + 27 B a handler, twice MM2's retail mean of 13.3, + text): median **940**, max **1,890**;
+  - **0 screens over 2,220.**
+
+  MM2's own retail records are 619 / 1,395 / 1,502 (min / median / max). Overflow (custom miss paths with many triplets, a longer script than estimated) moves the longest strings to `TEXT ref` extension calls. The builder fails loudly if a record still does not fit.
+- **Display.** MM2's text window shows the strings through MM2's own text path (rules7 ops 01-06 -> `A4-23868`, the engine's `event-text`). In remaster mode the same text goes to the log panel. Upper case is kept as MM1 has it.
+
+## 4. Monsters, items, spells, treasure, XP, economy
+
+### 4.1 Monster record conversion (MM1 32 B -> MM2 26 B)
+
+| MM2 byte | From MM1 | Rule |
+|---|---|---|
+| 0x00 name | +0x00 (15 B) | first 14 bytes, each `| 0x80` (copied at load) |
+| 0x0E HP code | +0x11 default HP (MM1 rolls d8 + it, `movemond`) | nearest code to `s_hp(band) * (hp + 4.5)`, where `s_hp` is the calibrated factor |
+| 0x0F XP code | +0x16 XP | nearest code to `s_xp(band) * xp` |
+| 0x10 treasure | +0x18 loot | MM2 reward pack bits from MM1's loot flags (gold / gems / items), integer table |
+| 0x11 group attack | +0x1C special ability | MM1's 32 abilities -> MM2's 32 group verbs, integer table (nearest effect); none -> 0 |
+| 0x12 single attack | +0x1B touch effect (bit 7 = a no-op that costs one draw in MM1) | MM1's 25 touch handlers -> MM2's 30 effects; bit 7 -> 0 |
+| 0x13 reinforcements / flee | +0x0F count, +0x10 flee threshold | count -> low nibble; flee tier from the threshold |
+| 0x14 | +0x1D special threshold | uses-left nibble (MM2 high nibble + 1 = ability uses) |
+| 0x15 picture | +0x1F imgNum | **the reviewed art table** (section 6); unreviewed -> MM2 picture with fallback flag (EGA portrait drawn) |
+| 0x16 AC | +0x12 | `s_ac(band) * ac` -> code |
+| 0x17 damage | +0x13 max damage x +0x14 attacks | MM2 has one attack a turn: `s_dmg(band) * maxDamage * attacks` -> code (capped 250) |
+| 0x18 initiative | +0x15 speed | `s_spd(band) * speed` -> code |
+| 0x19 resistances | +0x19 / +0x1A | bit map (integer table) |
+
+The `s_*` factors come from calibration (4.5). Before calibration they are 1.
+
+### 4.2 Items, spells
+
+See 1.4. One more rule: an MM1 item with a spell use power maps through the 94 -> 96 table. When MM2 has no equivalent spell, the item gets a stat-boost power, or none (graded in the table).
+
+### 4.3 Treasure, XP and economy
+
+These are MM2's rules throughout. They are calibrated through what the content controls:
+
+- monster XP codes and tier placement (kill reward and treasure are keyed on the record index);
+- `0x2A` chest contents from handlers (amounts scaled by the per-area gold factor);
+- the town price rows the builder writes.
+
+### 4.4 Probe: where the two scales stand (numbers only)
+
+`tools/mm1-on-mm2/probes/world-probe.ts` (d). Medians per MM1 band / MM2 tier (index >> 4). Bands 10 and 12 are small special groups, so their medians are noisy.
+
+| Band / tier | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| MM1 HP field (+ d8 at spawn) | 1 | 8 | 16 | 28 | 40 | 40 | 50 | 70 | 70 | 130 | 30 | 200 | 80 |
+| MM2 HP | 6 | 12 | 25 | 40 | 50 | 60 | 70 | 90 | 120 | 200 | 200 | 300 | 500 |
+| MM1 AC | 3 | 4 | 5 | 6 | 7 | 7 | 8 | 10 | 12 | 13 | 6 | 12 | 11 |
+| MM2 AC | 5 | 6 | 7 | 8 | 10 | 13 | 16 | 17 | 20 | 22 | 24 | 24 | 40 |
+| MM1 max damage | 4 | 6 | 8 | 10 | 10 | 8 | 12 | 12 | 15 | 40 | 10 | 50 | 12 |
+| MM1 attacks | 1 | 2 | 2 | 2 | 3 | 3 | 2 | 2 | 3 | 3 | 2 | 2 | 3 |
+| MM2 damage | 6 | 8 | 8 | 15 | 15 | 30 | 30 | 30 | 30 | 40 | 50 | 70 | 50 |
+| MM1 speed | 12 | 11 | 14 | 14 | 15 | 14 | 14 | 14 | 18 | 20 | 15 | 20 | 15 |
+| MM2 initiative | 15 | 16 | 17 | 18 | 20 | 19 | 20 | 23 | 23 | 23 | 40 | 40 | 50 |
+| MM1 XP | 75 | 100 | 200 | 400 | 700 | 900 | 3000 | 5000 | 10000 | 20000 | 500 | 12000 | 5000 |
+| MM2 XP | 200 | 300 | 600 | 800 | 1100 | 2100 | 3200 | 6000 | 9000 | 20000 | 30000 | 70000 | 230000 |
+
+Encodability of MM1 values in MM2's packed codes:
+
+| Field | Exact | Max relative error | Zero values (MM2 minimum is 1) |
+|---|---|---|---|
+| HP | 180 / 189 non-zero | 6.7% | 6 |
+| XP | 182 / 195 | 8.6% | - |
+| AC | 191 / 191 non-zero | 0% | 4 |
+| damage | 194 / 195 | 8.6% | - |
+| speed | 193 / 195 | 8.6% | - |
+
+The packing is not the problem. The scale is: MM2's tiers sit about 1.2x to 3x above MM1's bands in HP, AC and damage. This matches the UI design's finding that same-named monsters sit higher in MM2. MM1's multiple attacks fold into one MM2 damage roll. These are static numbers only. Whether MM2's own melee and saves cancel part of the gap is exactly what 4.5 measures.
+
+### 4.5 The balance calibration method
+
+The target, per MM1 area *a* (a screen, or a group of screens with one encounter band): fights in *a* under MM2 rules should feel as they did under MM1 rules.
+
+- **Reference parties.**
+  - MM1: six characters, one of each MM1 class, at the area's intended level `L_a`. `L_a` comes from the area's band range: `getod(0x21)`, `getod(0x2F)` and MM1's own formula, giving the party level at which the area's typical draw is the band median. Gear: the best items of MM1's town stock and the area's treasure tables at that point (integer recipe).
+  - MM2: six MM2 characters (K, P, A, C, S, R by default; a variant with N and B) at the MM2 level of equal **progress**. That level is the one whose XP-to-next ratio matches MM1's: both curves agree to level 8 (study probe 1.2b), then MM2's table. Gear: the converted items of the same recipe (`itemId`).
+- **Sampling.** N = 400 encounters per area per side (fixed seeds).
+  - MM1: `encGen` + `combatInit` + `CombatLoop` (`tools/mm1/round.ts`; harness-verified).
+  - MM2: §10.1 generation on the built attrib bytes and the converted monsters, then `battleRound` / `roundLoop` (`tools/mm2/remake/round.ts`).
+  - Both are driven by one scripted **policy**: fighters attack the front monster; casters cast the strongest affordable damage spell, then heal when a member's HP is under 40%; no running. The policy is the same in kind, written per title against each title's command set.
+- **Metrics** per fight: win (party alive, monsters gone), rounds, party HP lost as a fraction of max, members down, spell points spent, XP and gold gained as a fraction of XP-to-next / of the area's typical shop prices.
+- **Fit.**
+  - Unknowns: per-band factors `s_hp, s_ac, s_dmg, s_spd, s_xp` (5 x 13), plus per-area attrib knobs (tier floor / ceiling, monster limit, wander rate +0x09).
+  - Objective: the weighted squared difference of the metric means (win rate x 4, HP lost x 2, rounds x 1, XP / gold pace x 1) summed over areas.
+  - Method: coordinate descent over the encodable code values (the codes are discrete), bands from low to high. Per-area knobs are fitted after the band factors, so one monster record serves every area it appears in.
+  - Stop when every area's win rate is within 5 points and HP lost within 10% of MM1's, or after a fixed budget.
+- **Output.** `tools/mm1-on-mm2/tables/balance.json`, committed, integers only:
+  - factors in percent per band;
+  - knob values per area;
+  - the fit report's metrics (aggregates, no retail values).
+
+  A test re-runs a small sample and checks the committed table is still a local fit.
+- **Wandering timing.** MM2 rolls only after non-moving commands (§20.2), so MM1's per-step wandering fights mostly vanish. The fit measures *fights per explored square* on both sides with a scripted walk over each area's open cells, and compensates through +0x09 and, if needed, by flagging extra no-triplet event cells (each fights once). Which compensation is used is a fit output, reported per area.
+
+## 5. Characters
+
+- **MM2's system, unchanged:** MM2's creation (front end OVL+0x277E, harness), 8 classes, skills (the +0x50 nibbles), spells (guild and temple purchase), training (§5.4, halls).
+- **Start.** A new game opens MM2's front end. After creation the party starts in MM1's Sorpigal (screen 0) at the town start square, through MM2's `newGameState(world, seed, { screen: 0, x, y })`. The MM2 roster file is not used. The mode starts with an empty roster, and MM2's hirelings (roster 24..47) are not loaded (question 4).
+- **Services by town** (MM1 towns 0..4 = MM2 table rows 0..4; builder-written rows):
+  - **Inn** (selector 1): MM1's inn cells. MM2 inn rules: home town, roster save.
+  - **Training** (selector 2): MM1's training cells. MM2 halls have per-row level limits and costs (§12.2, §15.4). The builder writes rows 0..4 so that each town trains up to the level range of its surrounding areas (`L_a` from 4.5), in MM1's town order.
+  - **Temple** (selector 4): MM1's temple cells; MM2 prices by row rate (calibrated); the three clerical spells per town come from MM2's table, reassigned per row in MM1's town order.
+  - **Tavern** (selector 3): MM1's tavern and food cells (two triplets, one selector).
+  - **Blacksmith** (selector 6): MM1's general store cells; stock from MM1's lists (1.4).
+  - **Mage guild** (selector 5): **invented placement.** MM1 has no guild, but MM2's Sorcerers and Archers buy spells there. Proposed: a guild door on one unused square next to each MM1 inn. The script and its text are written by this project, in its own words, committed, and marked as invented. Membership follows MM2's rule (+0x79 town bit), sold by the guild itself (question 2).
+  - **Secondary skills** (Mountaineering, Pathfinding, swimming and the others MM2 teaches through event scripts): **invented placement** of MM2's own skill sales (op 0x18 masked writes to +0x50, MM2 prices). Needed if overland option A is chosen, since without them class 1 and 3 terrain never opens (question 2).
+- **Level ranges per area** come from 4.5's `L_a`. They are shown to the player only through the training-hall limits, as in MM2.
+
+## 6. Art table
+
+Per decision 4: nothing draws with MM2 art until the user has reviewed the row.
+
+**Table shape.** `tools/mm1-on-mm2/tables/art-map.json`, committed. It **extends** the UI design's `tools/mm-classic/maps/mm1-to-mm2-art.json` (section 5.4 there), and both modes share one reviewed table:
+
+```json
+{
+  "v": 1,
+  "fingerprint": { "mm1": { "MONPIX.DTA": 0, "WALLPIX.DTA": 0 }, "mm2": { "anm": 72, "sheets": 0 } },
+  "monsters": { "<mm1ImgNum 0..75>": { "picture": 0, "grade": "strong|weak|none|reviewed", "fallback": false } },
+  "walls":    { "<wallpixEntry 0..17>": { "sheet": 0, "family": 0, "grade": "...", "fallback": false } },
+  "biomes":   { "<wallpixEntry 6..13>": { "terrain": 0, "grade": "...", "fallback": false } },
+  "signs":    { "<mm1 picture ref: treaspix/loadcas arg>": { "sign": 0, "grade": "...", "fallback": true } },
+  "sounds":   { "<mm1 noise/dosound id>": { "sound": 0, "grade": "..." } }
+}
+```
+
+- Every value is an integer index or a grade. The fingerprint holds file sizes and counts only. No names, no pixels, no palettes, no hashes of retail content.
+- `fallback: true` = draw MM1's EGA picture.
+- `reviewed` = a human chose the row by eye. The generator keeps reviewed rows and reports drift.
+- Sounds are not art, but they need the same review and use the same table.
+
+**Candidates.** `tools/mm1-on-mm2/art-candidates.ts` re-derives the candidates from the user's files with the UI design's 5.2 method:
+
+- name match for monsters (counts only printed: 38 strong, 22 weak and 9 none of the 69 portraits in use, per that study);
+- the role mapping of 5.3 for walls;
+- biome to terrain class for the overland.
+
+**Review sheet.** `npm run m1m2:art-review` writes `build/m1m2-art-review/index.html` (gitignored) from the user's files. Per row:
+
+- MM1's EGA picture (decoded at generation time);
+- the candidate MM2 picture: first `.anm` frame or sheet clip;
+- two alternatives;
+- the grade;
+- a select box.
+
+"Save" writes a small integer JSON the user copies into `art-map.json`, or a `--accept build/...json` flag merges it. The sheet is never committed.
+
+**Use.** `ArtPack` lookups go through the table. A row that is not `reviewed` draws the EGA fallback (decision 4), with a status line ("MM2 art: n of m rows reviewed").
+
+## 7. Engine wiring
+
+### 7.1 World builder, not a new engine
+
+```
+tools/mm1-on-mm2/
+  world.ts            buildWorld(mm1Files, mm2Files) -> Mm2World (+ ext): map, attrib, monsters, items, evf buffers; image patches
+  translate/          decode, lift, emit, overrides.ts, bridge.ts
+  ext.ts              the extension-call host (state: quest shadow, screen scratch; ops of 2.6)
+  tables/             screen/item/monster/spell/sound maps, balance.json, art-map.json (integers)
+  shell-entry.ts      the `mm1-on-mm2` registry entry (detect both file sets; load = buildWorld)
+  probes/             this round's probes
+  __tests__/          world, walk parity, translator, diff, guard
+```
+
+`Mm2World` is a bag of byte buffers (`engine.ts:50`). `buildWorld` fills it:
+
+| Field | Built from |
+|---|---|
+| `img` | MM2's data image, copied and patched: area-type ranges, service rows 0..4, hall rows, the screen-41..44 terrain table |
+| `map` | MAZEDATA (+ overland terrain conversion) |
+| `attribRaw` | 1.1 |
+| `monstersRaw` | 4.1 |
+| `itemsRaw` | 1.4 |
+| `evf` | the translated event file in `event.dat` layout |
+| `spellsRaw`, `exe`, `strdat`, `globe` | MM2's own |
+| `rosterRaw` | an empty roster |
+
+MM2's engine then runs unchanged: map loader, main loop, interpreter, battles, services, front end.
+
+**MM2 behaviour tied to screen numbers** must be checked against MM1's content (TODO `m1m2-mm2-screen-census`):
+
+- the rest's era return to screen 0;
+- graphics set 10's water monsters `0xE1+`;
+- screens 41..44's terrain table;
+- service 7's skill take-back on screen 0;
+- selector 254 on screen 23.
+
+The builder neutralises each one by data where it can: era always present, no set 10, the 41..44 table patched.
+
+### 7.2 Hooks needed in `tools/mm2/remake/engine.ts`
+
+All are optional and additive, with no behaviour change when absent. To be made only with the user's approval and after the MM2 agent is done.
+
+| Hook | What | Why |
+|---|---|---|
+| H1 `world.ext?.call(id, ctx)` | in the event `io.onCall`: `name === 'sound' && args[0] >= 0x80` -> the extension host (instead of an `event-sound`) | extension opcodes (2.6) |
+| H2 `ext` state in `Mm2State` (opaque, saved and restored with the game) | quest shadow, screen scratch, translator version | saves (7.3) |
+| H3 `world.ext?.castAllowed(ctx)` before a cast | anti-magic cells (MM1 page-1 bit 0x02) | optional; without it the bit is lost (1.1) |
+| H4 `world.ext?.onScreen(screen)` after every map load | refill the screen scratch from the overlay | per-visit overlay data |
+
+MM2's rule files are untouched. MM2's existing tests, unchanged, are the proof that the hooks change nothing when absent.
+
+### 7.3 Shell entry and saves
+
+- **Entry `mm1-on-mm2`** (`tools/remake/engines.ts`, one line, after the MM2 agent). It needs **both** file sets: MM1 DOS (the MM1 entry's detection) and MM2 Amiga (`REQUIRED` of `engine.ts`).
+  - Through the shell's planned second-directory access (UI design 7.2b `joinDirs`).
+  - Until then, a dev-only combined directory: `data/mm1-on-mm2/` with `mm1/` and `mm2/` symlinks, gitignored.
+- The launcher labels it **"Might and Magic I on the MM2 engine (non-canonical, rebalanced)"**.
+- **Saves** are MM2's save plus `ext` (H2) plus a world fingerprint:
+  - both file sets' sizes;
+  - the translator version;
+  - the hashes of the committed tables (not of retail data).
+
+  A save from another translator version loads only when the event file's handler layout is unchanged. Otherwise the save is refused with a clear message, because event records are rebuilt at load.
+
+### 7.4 Coverage grades
+
+The entry's `coverage()` rows separate four things:
+
+| What | Grade |
+|---|---|
+| MM2's rules | their own grades (harness) |
+| The world builder's conversions | `code` |
+| Translated events | per handler: `translated-equal` / `translated-masked` / `override` / `fallback` / `untested`, from the diff check |
+| Calibration | `fit`, with the report |
+
+The view's debug HUD shows "non-canonical" on every screen of the mode.
+
+## 8. Phased plan
+
+Each round ends with tests green (`npx vitest run tools/mm1-on-mm2 --maxWorkers=2`), `npx tsc --noEmit -p .` clean, and a short note in this page.
+
+| Round | Deliverable | Tests |
+|---|---|---|
+| **R0** (this) | design, probes (`helper_census.py`, `world-probe.ts`), TODO | - |
+| **R1 World** | `world.ts`: map buffer, attrib from `getod` bytes, area-type range patch, neighbours / edges, entry squares, door locks, overland conversion (option per question 1), empty event file; `shell-entry.ts` dev-only; MM2 monsters / items untouched | every screen loads through `mapLoader` (rules13) on the built world; **walk parity**: for all indoor screens x 256 cells x 4 facings, MM2's passability (rules10 0x9424) on the built world equals MM1's harnessed `Step` blocked / open, with the door-lock difference listed; edges: every MM1 edge crossing (yplus / xplus / ymin / xmin) lands where MM2's border test lands; null controls: a swapped neighbour, a wrong area range; the screen-number census (`m1m2-mm2-screen-census`) |
+| **R2 Translator core** | `x86-decode.ts` (checked against `x86.ts`), lifter for the top idioms (text, key, Y / N, teleport, same-screen move, random fight, erase, services, statue), emitter, event-file builder, text conversion, the bridge, the diff harness | decoder vs `x86.ts` on every census instruction; diff check on the 298 text / flag / sound + 101 teleport + 195 encounter + 30 service handlers; null controls (2.4) |
+| **R3 Translator full** | fields and quest shadow, screen scratch, party loops, register-computed teleports, fixed fights, chest contents, item give / take, custom miss paths, extension host (H1, H2, H4 behind a local wrapper until the hooks land), `X86_GATE`, `X86_RUN` fallback, overrides for the rest; the ending and the Gates cell | diff check on all 611 handlers, a grade table; the gate guard (no stored integer in the word ranges; no test reaches a match address); record budget check per screen |
+| **R4 Content** | monsters (4.1, factors 1), items (permutation + merge), spell / sound / effect tables, service rows, hall rows, invented guild / skill scripts (own text), new game in Sorpigal through MM2's front end | table round-trips (every MM1 record lands in an MM2 record of the right class / tier); a new game walks Sorpigal and fights; saves round-trip with `ext` |
+| **R5 Balance** | policy drivers for both titles' battle loops, the sampler, the fit, `balance.json`, a report page section | the committed table is a local fit on a small resample; per-area metrics within the tolerance listed in 4.5 or reported |
+| **R6 Art** | candidates generator, review sheet into `build/`, the reviewed-row gate in the art pack (shared with `mm1-remaster-mm2-art`) | table shape and no-names guard; unreviewed rows draw EGA; generator drift test |
+| **R7 Play audit** | end-to-end in the shell (both file sets): start, towns, a cave, the overland, a gate (wrong path only), the ending; coverage rows | audit notes, fixes |
+
+## 9. Risks and open questions
+
+**Risks**
+
+- MM2 code with hard-wired screen numbers or area assumptions beyond the list in 7.1. Mitigation: the census in R1.
+- Overland (1.2): either MM1's routes open early through MM2's skills (option A), or the look is wrong (option B).
+- Item class overflow in two-handed, missile, armour and shields (1.4) loses some distinct items.
+- Calibration may not converge for bands where MM2's mechanics differ in kind: MM2's statuses, MM1's 32 monster abilities. The fallback is per-band hand factors, reported as such.
+- The lifter's coverage. The fallback `X86_RUN` keeps every handler playable, at the cost of the bridge's round trip.
+- MM2's text window width, if MM1's strings need heavy re-flow.
+
+**Questions for the user**
+
+1. Overland: MM2 terrain rules with skills (A, recommended) or MM1 blocking with interior rules (B)?
+2. Invented placements: a mage guild door and MM2's secondary-skill sales in MM1's towns. Agree to the squares the builder proposes (next to each inn), written in the project's own words?
+3. Items that do not fit MM2's id classes: merge into the nearest same-class record (proposed), or drop?
+4. MM2 hirelings: none in this mode (proposed)?
+5. The ending's +500,000 XP: keep MM1's number, or scale it to MM2's XP curve at the same progress?
+6. MM2 travel spells that can skip MM1's gates (teleport, etherealize, jump, Lloyd's-beacon-style recall): block them per screen with attrib +0x1A bits where MM1 had a gate (proposed), or allow them?
+7. The engine hooks H1-H4 in `tools/mm2/remake/engine.ts` (optional, additive): approve, after the MM2 agent's work lands?
