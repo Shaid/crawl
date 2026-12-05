@@ -21,11 +21,16 @@ import { faceMasks } from '../../mm2/rules10.ts';
 import { newGameState, type Mm2State } from '../../mm2/remake/engine.ts';
 import { H, UI_HELPERS, SERVICE_OF, INWAIT_KEYS, QUEST_LO, QUEST_HI, type Lifted, type Node } from './lift.ts';
 import { convertText, type HandlerInfo } from './events.ts';
-import { runExt, OD, QUEST, QUEST_N, REGS } from '../ext.ts';
+import { runExt, extEntryOf, OD, QUEST, QUEST_N, REGS, REGS_N, FIGHT, CHEST, CHEST_LEN } from '../ext.ts';
+import { EXT_PAGE_OP, EXT } from './emit.ts';
+import { FF, CHEST_LO } from './lift.ts';
+import { xeval, xconsts, xsyms, type X } from './expr.ts';
+import { FIELD_ROWS, toMm1, toMm2, MM2_REC, MM2_ROSTER } from '../tables/fields.ts';
+import { mm1MonsterIndex, mm1IndexOfId } from '../tables/monsters.ts';
 import { resolveExit, type M1m2World, type Mm1Data } from '../world.ts';
 
-export interface Scenario { screen: number; cell: number; facing: number; nparty: number; keys: number[]; rands: number[]; od: [number, number][]; quest: [number, number, number][] }
-export interface Obs { texts: string[]; end: string; erased: boolean; od: number[]; quest: number[]; keys: number; rands: number }
+export interface Scenario { screen: number; cell: number; facing: number; nparty: number; keys: number[]; rands: number[]; od: [number, number][]; quest: [number, number, number][]; fields: [number, number, number][] }
+export interface Obs { texts: string[]; end: string; erased: boolean; od: number[]; quest: number[]; fields: number[]; chest: number[]; keys: number; rands: number }
 export type DiffGrade = 'same' | `diff:${string}`;
 
 const FACE_MASK = [0xc0, 0x30, 0x0c, 0x03];
@@ -44,17 +49,44 @@ function pick(d: Uint8Array, key: boolean): number {
   for (let v = 0; v < 256; v++) if (d[v]) return v;
   return -1;
 }
+/** inputs for a path with tests of several inputs (`ifx`): a seeded search over each input's domain, preferring the constants the trees compare with and
+ *  their neighbours; null when no assignment is found (the path is reported as not reached) */
+function solve(l: Lifted, ls: number[], dom: Map<number, Uint8Array>, cons: [X, boolean][]): Map<number, number> | null {
+  const val = new Map<number, number>();
+  for (const s of ls) { const d = dom.get(s); if (!d) return null; const v = pick(d, l.syms[s].kind === 'key'); if (v < 0) return null; val.set(s, v); }
+  const ok = () => cons.every(([x, want]) => (xeval(x, s => val.get(s) ?? 0) !== 0) === want);
+  if (ok()) return val;
+  const hot = new Set<number>([0, 1, 2, 0x7f, 0x80, 0xfe, 0xff]);
+  for (const [x] of cons) for (const c of xconsts(x)) for (const d of [-1, 0, 1]) for (const sh of [0, 8, 16, 24]) hot.add(((c >> sh) + d) & 0xff);
+  const inX = new Set<number>(); for (const [x] of cons) xsyms(x, inX);
+  const cand = new Map<number, number[]>();
+  for (const s of inX) { const d = dom.get(s); if (!d) return null; const all = [...d.keys()].filter(v => d[v]); const h = all.filter(v => hot.has(v)); cand.set(s, h.length ? h : all); }
+  let seed = 0x1234567 ^ (ls.length * 7919);
+  const rnd = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+  for (let tries = 0; tries < 4000; tries++) {
+    for (const s of inX) {
+      const d = dom.get(s)!, c = cand.get(s)!;
+      if (rnd(5)) val.set(s, c[rnd(c.length)]);
+      else { let v = rnd(256); for (let q = 0; q < 256 && !d[v]; q++) v = (v + 1) & 0xff; val.set(s, v); }
+    }
+    if (ok()) return val;
+  }
+  return null;
+}
+/** paths of tests of several inputs for which `solve` found no inputs (by handler variant; reported by the coverage table) */
+export const unsolved = { n: 0 };
 /** one scenario per path of the tree (inputs in load order); `null` for a path with an empty domain */
 export function scenarios(l: Lifted, screen: number, cell: number, facing: number, max = 64): Scenario[] {
   const out: Scenario[] = [];
-  const walk = (n: Node, loads: number[]) => {
+  const walk = (n: Node, loads: number[], cons: [X, boolean][]) => {
     if (out.length >= max) return;
     const ls = [...loads, ...n.effs.filter(e => e.e === 'load').map(e => (e as { s: number }).s)];
-    if (n.end.t === 'if') { walk(n.end.yes, ls); walk(n.end.no, ls); return; }
+    if (n.end.t === 'if') { walk(n.end.yes, ls, cons); walk(n.end.no, ls, cons); return; }
+    if (n.end.t === 'ifx') { walk(n.end.yes, ls, [...cons, [n.end.x, true]]); walk(n.end.no, ls, [...cons, [n.end.x, false]]); return; }
     if (n.end.t === 'retry' || !n.dom) return;
-    const val = new Map<number, number>();
-    for (const s of ls) { const d = n.dom.get(s); if (!d) return; const v = pick(d, l.syms[s].kind === 'key'); if (v < 0) return; val.set(s, v); }
-    const sc: Scenario = { screen, cell, facing, nparty: 6, keys: [], rands: [], od: [], quest: [] };
+    const val = solve(l, ls, n.dom, cons);
+    if (!val) { unsolved.n++; return; }
+    const sc: Scenario = { screen, cell, facing, nparty: 6, keys: [], rands: [], od: [], quest: [], fields: [] };
     for (const s of ls) {
       const sym = l.syms[s], v = val.get(s)!;
       if (sym.kind === 'key') sc.keys.push(v);
@@ -62,12 +94,13 @@ export function scenarios(l: Lifted, screen: number, cell: number, facing: numbe
       else if (sym.kind === 'nparty') sc.nparty = v;
       else if (sym.kind === 'od') sc.od.push([sym.addr!, v]);
       else if (sym.kind === 'quest') sc.quest.push([sym.k!, sym.off!, v]);
+      else if (sym.kind === 'field') sc.fields.push([sym.k!, sym.off!, v]);
     }
-    // a quest byte of a member beyond the party is never read by the game: keep the party large enough
-    for (const [k] of sc.quest) if (k >= sc.nparty) return;
+    // a quest byte or field of a member beyond the party is never read by the game: keep the party large enough
+    for (const [k] of [...sc.quest, ...sc.fields]) if (k >= sc.nparty) return;
     out.push(sc);
   };
-  walk(l.tree, []);
+  walk(l.tree, [], []);
   return out;
 }
 
@@ -88,8 +121,11 @@ export function runMm1(d: Mm1Data, sc: Scenario, code?: Map<number, number[]>): 
   m.w16(0x132, OVR_DATA); m.w16(0x134, DISPATCH);
   for (let a = 0x3cb8; a < 0x3cb8 + 0x40; a++) m.w8(a, 0);
   m.w8(0x3bc0, sc.nparty);
+  for (const a of [FF.flags, FF.total, FF.count, FF.given]) m.w8(a, 0);
+  for (let i = 0; i < 8; i++) m.w8(CHEST_LO + i, 0);
   for (let k = 0; k < 6; k++) { m.w16(0x3ca8 + 2 * k, 0x45fc + 0x80 * k); m.ds.fill(0, 0x45fc + 0x80 * k, 0x45fc + 0x80 * k + 0x80); }
   for (const [k, off, v] of sc.quest) m.w8(0x45fc + 0x80 * k + off, v);
+  for (const [k, off, v] of sc.fields) m.w8(0x45fc + 0x80 * k + off, v);
   for (const [a, v] of sc.od) m.w8(a, v);
   const x0 = sc.cell & 15, y0 = sc.cell >> 4;
   m.w8(0x3c38, x0); m.w8(0x3c39, y0); m.w8(0x3c3a, sc.cell);
@@ -100,10 +136,15 @@ export function runMm1(d: Mm1Data, sc: Scenario, code?: Map<number, number[]>): 
   const stubs = new Map<number, { name: string; fn?: (x: X86) => void }>();
   for (const a of UI_HELPERS) stubs.set(a, { name: 'ui' });
   for (const a of [H.noises, H.dosound]) stubs.set(a, { name: 'sound' });
-  for (const a of [H.stanp, H.stanp2, H.ph2, H.ptext]) stubs.set(a, { name: 'text', fn: x => { texts.push(showText(convertText(read, x.r16(0x3bd4)))); } });
+  for (const a of [H.stanp, H.stanp2, H.ph2, H.ptext]) stubs.set(a, { name: 'text', fn: x => {
+    texts.push(showText(convertText(read, x.r16(0x3bd4))));
+    // `ph2`'s column after the string (the lifter's rule, hyp): + length for a string with no line break, else left
+    if (a === H.ph2) { let n = 0; const p = x.r16(0x3bd4); while (n < 80 && read(p + n) !== 0 && read(p + n) !== 0x40 && read(p + n) !== 0x0d) n++; if (read(p + n) === 0) m.w8(0x3bc4, (m.r8(0x3bc4) + n) & 0xff); }
+  } });
   stubs.set(H.wait_, { name: 'key', fn: x => { if (ki >= sc.keys.length) throw new OutOfInput('keys'); x.ax = (x.ax & 0xff00) | sc.keys[ki++]; } });
   stubs.set(H.random, { name: 'random', fn: x => { if (ri >= sc.rands.length) throw new OutOfInput('draws'); x.ax = (x.ax & 0xff00) | sc.rands[ri++]; } });
-  stubs.set(H.erase, { name: 'erase', fn: () => { erased = true; } });
+  // `erase` clears the square's special bit: an observable change only when the square had it (MM1's page-1 bit 7, which the world keeps)
+  stubs.set(H.erase, { name: 'erase', fn: () => { if (scr.page1[sc.cell] & 0x80) erased = true; } });
   const stops = [...Object.keys(OV_STOP).map(Number), ...Object.keys(SERVICE_OF).map(Number)];
   const x = new X86({ mem: m, fetch: imageFetch(a => m.cs[a & 0xffff]), stubs, stops, ...(code ? { code } : {}) });
   let end = 'end';
@@ -113,7 +154,7 @@ export function runMm1(d: Mm1Data, sc: Scenario, code?: Map<number, number[]>): 
     if (at === -1 || x.ip === SENT) end = 'end';
     else if (SERVICE_OF[at] !== undefined) end = `service ${SERVICE_OF[at]}`;
     else switch (OV_STOP[at]) {
-      case 'fight': end = 'fight'; break;
+      case 'fight': end = fightMm1(m); break;
       case 'wait1': end = 'end'; break;
       case 'inwait': { const al = x.ax & 0xff; end = INWAIT_KEYS.has(al) ? `cmd ${al}` : 'end'; break; }
       case 'loadnext': {
@@ -129,7 +170,32 @@ export function runMm1(d: Mm1Data, sc: Scenario, code?: Map<number, number[]>): 
   const od = Array.from(m.ds.subarray(OVR_DATA, OVR_DATA + o.data.length + o.bss));
   const quest: number[] = [];
   for (let k = 0; k < sc.nparty; k++) for (let off = QUEST_LO; off <= QUEST_HI; off++) quest.push(m.r8(0x45fc + 0x80 * k + off));
-  return { texts, end, erased, od, quest, keys: ki, rands: ri };
+  const fields: number[] = [];
+  for (let k = 0; k < sc.nparty; k++) for (const [off] of FIELD_ROWS) fields.push(m.r8(0x45fc + 0x80 * k + off));
+  const chest = Array.from({ length: 8 }, (_, i) => m.r8(CHEST_LO + i));
+  return { texts, end, erased, od, quest, fields, chest, keys: ki, rands: ri };
+}
+/** a fight as the differential compares it (MM1 side): the given group (DS:3C21) with its flags and level total, the monster records MM2's ten slots
+ *  plus slot 10's count can hold (MM2 repeats slot 10 for monsters 11..15: the stated cap), and the whole group as MM1 gave it */
+function fightMm1(m: Mm1Mem): string {
+  const flags = m.r8(FF.flags);
+  if (!m.r8(FF.given)) return flags ? `fight flags=${flags}` : 'fight';
+  const n = m.r8(FF.count), raw: number[] = [], idx: number[] = [];
+  for (let i = 0; i < n; i++) { raw.push(m.r8(FF.levels + i), m.r8(FF.types + i)); idx.push(mm1MonsterIndex(m.r8(FF.levels + i), m.r8(FF.types + i))); }
+  const capped = n <= 10 ? idx : [...idx.slice(0, 10), ...new Array(n - 10).fill(idx[10])];
+  return `fight fixed flags=${flags} total=${m.r8(FF.total)} mons=${capped.join(',')} group=${raw.join(',')}`;
+}
+/** the same from the MM2 side: the slots opcode 0x12 left (A4-4574.., A4-30654) read back through the provisional ids, the rest from the extension FIGHT block */
+function fightMm2(m: Mem, ext: Uint8Array): string {
+  const flags = ext[FIGHT];
+  if (m.r8(g(-31083)) !== 0x80) return flags ? `fight flags=${flags}` : 'fight';
+  const ids: number[] = [];
+  for (let k = 0; k < 10; k++) { const id = m.r8(g(-4574) + k); if (id) ids.push(id); }
+  const s10 = m.r8(g(-4564));
+  if (s10) for (let k = 0; k < m.r8(g(-30654)); k++) ids.push(s10);
+  const n = ext[FIGHT + 2], raw: number[] = [];
+  for (let i = 0; i < n; i++) raw.push(ext[FIGHT + 3 + i], ext[FIGHT + 18 + i]);
+  return `fight fixed flags=${flags} total=${ext[FIGHT + 1]} mons=${ids.map(mm1IndexOfId).join(',')} group=${raw.join(',')}`;
 }
 const showText = (b: number[] | null) => (b ? b.map(c => (c === 0x40 ? 0x0a : c)) : []).map(c => String.fromCharCode(c)).join('');
 
@@ -146,15 +212,14 @@ export function seedFor(n: number, v: number): number {
 /** a memory view that sets the seed before each draw (the draw's n is the operand of opcode 0x1C, or the extension call's) */
 class SteerMem implements Mem {
   private m: Mem; private rands: number[]; private buf: number; private pc: number;
-  ri = 0; extN = 0; over = false;
+  ri = 0; extN: number[] = []; over = false;
   constructor(m: Mem, rands: number[]) { this.m = m; this.rands = rands; this.buf = g(EV.buf); this.pc = g(EV.pc); }
   r8(a: number) { return this.m.r8(a); }
   r16(a: number) { return this.m.r16(a); }
   r32(a: number) {
     if (a === g(SEED)) {
       const pc = this.m.r16(this.pc);
-      const n = this.extN || (this.m.r8(this.buf + pc - 2) === 0x1c ? this.m.r8(this.buf + pc - 1) : 0);
-      this.extN = 0;
+      const n = this.extN.length ? this.extN.shift()! : (this.m.r8(this.buf + pc - 2) === 0x1c ? this.m.r8(this.buf + pc - 1) : 0);
       if (this.ri >= this.rands.length || !n) this.over = true;
       else this.m.w32(a, seedFor(n, this.rands[this.ri++]));
     }
@@ -181,11 +246,18 @@ export function runMm2(w: M1m2World, sc: Scenario): Obs {
   m.w8(g(EV.px), sc.cell & 15); m.w8(g(EV.py), sc.cell >> 4);
   m.w8(g(FACE), LETTERS[sc.facing]); faceMasks(fm);
   m.w16(g(PSIZE), sc.nparty);
-  ext.fill(0, REGS, REGS + 16);
+  ext.fill(0, REGS, REGS + REGS_N);
+  ext.fill(0, CHEST, CHEST + CHEST_LEN); ext.fill(0, FIGHT, FIGHT + 3);
   for (const [a, v] of sc.od) ext[OD + a - OVR_DATA] = v;
   const roster = (k: number) => m.r16(g(-31082) + 2 * k);
   for (let k = 0; k < 6; k++) ext.fill(0, QUEST + roster(k) * QUEST_N, QUEST + (roster(k) + 1) * QUEST_N);
   for (const [k, off, v] of sc.quest) ext[QUEST + roster(k) * QUEST_N + off - QUEST_LO] = v;
+  // the bridged member fields: every mapped byte of the six records from the MM1 record the MM1 side starts with (zeros + the scenario's fields)
+  const rec = (k: number) => g(MM2_ROSTER) + roster(k) * MM2_REC;
+  for (let k = 0; k < 6; k++) for (const [off, o2, tr] of FIELD_ROWS) {
+    const f = sc.fields.find(q => q[0] === k && q[1] === off);
+    m.w8(rec(k) + o2, toMm2(tr, f ? f[2] : 0));
+  }
   const cellAt = g(CELLS) + sc.cell;
   const bit0 = m.r8(cellAt) & 0x80;
   const texts: string[] = [];
@@ -208,16 +280,20 @@ export function runMm2(w: M1m2World, sc: Scenario): Obs {
       if (name === 'goto') end = `goto ${args[0]} ${args[1]} ${args[2]}`;
       else if (name.startsWith('svc')) end = `service ${name.slice(3)}`;
       else if (name === 'sound' && args[0] >= 0x80) {
-        const e = table[args[0] - 0x80];
+        if (args[0] >= EXT_PAGE_OP) { extEntryOf(table, args[0] - 0x80, ext); return; }
+        const e = extEntryOf(table, args[0] - 0x80, ext);
         if (!e) { end = 'error no-entry'; return; }
-        if (e[0] === 12) m.extN = e[1];
+        // the draws an extension call makes (RAND, also inside a MULTI), in order
+        const rands = (q: number[]): number[] => (q[0] === EXT.RAND ? [q[1]] : q[0] === EXT.MULTI ? (() => { const r: number[] = []; for (let i = 1; i < q.length; i += 1 + q[i]) r.push(...rands(q.slice(i + 1, i + 1 + q[i]))); return r; })() : []);
+        m.extN = rands(e);
         runExt(e, { mem: m, state: ext, screen: sc.screen, key: () => key(), goto: (s2, x, y) => io.onCall!('goto', [s2, x, y]), log: () => { end = 'log'; } });
       }
     },
   };
-  try { cellEvents(m, io); }
+  m.w8(g(-31052), 0);
+  try { cellEvents(m, io); if (end === 'end' && m.r8(g(-31052)) === 0xfe) end = 'cmd 211'; }
   catch (e) {
-    if (e instanceof BattleSuspend) end = 'fight';
+    if (e instanceof BattleSuspend) end = fightMm2(m, ext);
     else if (e instanceof OutOfInput) end = e.message;
     else end = 'error ' + (e as Error).message;
   }
@@ -226,7 +302,10 @@ export function runMm2(w: M1m2World, sc: Scenario): Obs {
   const od = Array.from(ext.subarray(OD, OD + o.data.length + o.bss));
   const quest: number[] = [];
   for (let k = 0; k < sc.nparty; k++) for (let off = QUEST_LO; off <= QUEST_HI; off++) quest.push(ext[QUEST + roster(k) * QUEST_N + off - QUEST_LO]);
-  return { texts, end, erased, od, quest, keys: ki, rands: m.ri };
+  const fields: number[] = [];
+  for (let k = 0; k < sc.nparty; k++) for (const [, o2, tr] of FIELD_ROWS) fields.push(toMm1(tr, m.r8(rec(k) + o2)));
+  const chest = Array.from(ext.subarray(CHEST, CHEST + CHEST_LEN));
+  return { texts, end, erased, od, quest, fields, chest, keys: ki, rands: m.ri };
 }
 
 // ---- grading ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -236,6 +315,8 @@ export function compare(a: Obs, b: Obs): DiffGrade {
   if (a.erased !== b.erased) return 'diff:erase';
   if (a.od.some((v, i) => v !== b.od[i])) return 'diff:scratch';
   if (a.quest.some((v, i) => v !== b.quest[i])) return 'diff:quest';
+  if (a.fields.some((v, i) => v !== b.fields[i])) return 'diff:fields';
+  if (a.chest.some((v, i) => v !== b.chest[i])) return 'diff:chest';
   if (a.keys !== b.keys) return 'diff:keys';
   if (a.rands !== b.rands) return 'diff:draws';
   return 'same';

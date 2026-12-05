@@ -1,5 +1,6 @@
 /**
- * MM1 on the MM2 engine, round R2 (docs/mm1-on-mm2/design.md 2, 8): the event translator.
+ * MM1 on the MM2 engine, rounds R2 and R3 (docs/mm1-on-mm2/design.md 2, 8): the event translator. R3 adds fixed fights, member fields,
+ * expressions, if-conversion, chest bytes and the search command, the sound map, the ending override and the gates by reference (wrong paths only).
  *
  * Synthetic (always run, made-up code bytes, no retail): lifter and emitter goldens on small handlers (text + any key, a yes / no retry loop, a draw with a
  * map transition, a quest byte read-modify-write, a fixed fight refused, gates refused before any byte is read), the gate table against the scrub test's.
@@ -16,7 +17,13 @@ import { decode, DecodeError } from '../translate/x86-decode';
 import { lift, writableOd, H, type LiftCtx } from '../translate/lift';
 import { emit, EXT, type EmitScope, type ExtEntry } from '../translate/emit';
 import { GATE_HANDLERS, WORD_DS, WORD_CS, guardCs } from '../translate/gates';
-import { mm2FacingBits, convertText } from '../translate/events';
+import { mm2FacingBits, convertText, tokens } from '../translate/events';
+import { xrun } from '../translate/expr';
+import { mm2FightSlots, mm1MonsterIndex } from '../tables/monsters';
+import { mm2Sound } from '../tables/sounds';
+import { endingXp, MM1_NEED_L11 } from '../ext';
+import { runGate, GATE_FORBID, GATE_MATCH } from '../gate-run';
+import { entriesOf } from '../translate/events';
 import { OVR_CODE, OVR_DATA, type Ovr } from '../../mm1/ovr';
 import { X86 } from '../../mm1/x86';
 import { haveBoth, builtWorld } from '../node-files';
@@ -44,6 +51,8 @@ function asm(items: Item[]): { code: Uint8Array; at: Record<string, number> } {
   return { code: Uint8Array.from(out), at };
 }
 const w16 = (v: number) => [v & 0xff, v >> 8];
+/** the entries of a MULTI extension call (or the entry itself) */
+const unmulti = (e: ExtEntry): ExtEntry[] => { if (e[0] !== EXT.MULTI) return [e]; const r: ExtEntry[] = []; for (let i = 1; i < e.length; i += 1 + e[i]) r.push(e.slice(i + 1, i + 1 + e[i])); return r; };
 const MOV_TEXT = (a: number) => [0xc7, 0x06, ...w16(0x3bd4), ...w16(a)];
 const CALL = (t: number): Item[] => [0xe8, { abs: t, rel16: true }];
 const RET = 0xc3;
@@ -59,7 +68,7 @@ function scope(): EmitScope & { texts: number[]; exts: ExtEntry[] } {
   return {
     texts, exts, screen: 3, sound: () => -1,
     text(a, chars) { const v = chars ? -1 - chars[0] : a; let k = texts.indexOf(v); if (k < 0) { k = texts.length; texts.push(v); } return k; },
-    ext(e) { let k = exts.findIndex(x => x.join() === e.join()); if (k < 0) { k = exts.length; exts.push(e); } return 0x80 + k; },
+    ext(e) { let k = exts.findIndex(x => x.join() === e.join()); if (k < 0) { k = exts.length; exts.push(e); } return k; },
   };
 }
 function liftEmit(ovr: Ovr, extra: Partial<LiftCtx> = {}) {
@@ -94,9 +103,10 @@ describe('mm1-on-mm2 R2: lifter and emitter (synthetic handlers)', () => {
       { label: 'no' }, RET,
     ]);
     const { bytes, s } = liftEmit(o);
-    // the jump taken (draw != 2) is the tree's `yes`: TEST draws 1 / 3, skip the end when not
-    expect(bytes).toEqual([0x1c, 3, 0x0d, 0x80, 0x0d, 0x81, 0x11, 1, 0x0f, 0x0c, 7, 0x65]);
-    expect(s.exts).toEqual([[EXT.STORE, 0], [EXT.TEST, 0, 1, 3]]);
+    // the jump taken (draw != 2) is the tree's `yes`: the draw is still in the condition byte, INSET draws 1 / 3 (R3: no register), skip the end when not;
+    // the extension call selects its page first (0D F0)
+    expect(bytes).toEqual([0x1c, 3, 0x0d, 0xf0, 0x0d, 0x80, 0x11, 1, 0x0f, 0x0c, 7, 0x65]);
+    expect(s.exts).toEqual([[EXT.INSET, 1, 3]]);
   });
   it('a quest byte read-modify-write through the [bp+di] idiom: QGET, STORE, QSET by table', () => {
     const o = synth('SYNTHD', [
@@ -104,29 +114,86 @@ describe('mm1-on-mm2 R2: lifter and emitter (synthetic handlers)', () => {
       0xbd, ...w16(0x70), 0x8b, 0x3e, ...w16(0x3bd6), 0x8a, 0x03, 0x0c, 0x01, 0x88, 0x03, RET,
     ]);
     const { bytes, s } = liftEmit(o);
-    expect(s.exts.map(e => e[0])).toEqual([EXT.QGET, EXT.STORE, EXT.QSET]);
-    const q = s.exts[2];
+    // R3: entries in a row are one MULTI call ([MULTI, n, entry..., n, entry...])
+    expect(s.exts.length).toBe(1);
+    const parts = unmulti(s.exts[0]);
+    expect(parts.map(e => e[0])).toEqual([EXT.QGET, EXT.STORE, EXT.QSET]);
+    const q = parts[2];
     expect(q.slice(0, 5)).toEqual([EXT.QSET, 0, 0x70, 1, 0]);
     expect(q[5 + 4]).toBe(5);   // value 4 -> 4 | 1
     expect(bytes[bytes.length - 1]).toBe(0x0f);
   });
-  it('a fixed fight (monster table written before encountr) is refused for R3', () => {
+  it('R3: fight flags with no group keep the flags (FIGHT) and start the random fight', () => {
     const o = synth('SYNTHE', [0xc6, 0x06, ...w16(0x3c19), 1, ...CALL(H.encountr)]);
-    const r = lift(ctx(o));
-    expect(r.ok).toBe(false);
-    expect(!r.ok && r.why).toBe('fixed-fight');
+    const { bytes, s } = liftEmit(o);
+    expect(bytes).toEqual([0x0d, 0xf0, 0x0d, 0x80, 0x13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(s.exts).toEqual([[EXT.FIGHT, 1, 0, 0]]);
+  });
+  it('R3: a fixed fight (the group written before encountr) becomes opcode 12 with the provisional monster ids', () => {
+    // given = 1, count 2, levels (2, 3), types (5, 1): MM1 records (2-1)*16+5-1 = 20 and (3-1)*16+1-1 = 32 -> placeholder ids 21, 33
+    const mov = (a: number, v: number) => [0xc6, 0x06, ...w16(a), v];
+    const o = synth('SYNTHH', [...mov(0x3c21, 1), ...mov(0x3c1d, 2), ...mov(0x3c29, 2), ...mov(0x3c2a, 3), ...mov(0x3c58, 5), ...mov(0x3c59, 1), ...CALL(H.encountr)]);
+    const { bytes, s } = liftEmit(o);
+    expect(bytes).toEqual([0x0d, 0xf0, 0x0d, 0x80, 0x12, 21, 33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(s.exts).toEqual([[EXT.FIGHT, 0, 0, 2, 2, 3, 5, 1]]);
+    expect(mm2FightSlots([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11, 11])).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 3]);
+    expect([mm1MonsterIndex(0, 1), mm1MonsterIndex(13, 1), mm1MonsterIndex(1, 0), mm1MonsterIndex(12, 16)]).toEqual([-1, -1, -1, 191]);
   });
   it('a random fight with a cell erase emits ERASE then opcode 13', () => {
     const o = synth('SYNTHF', [...CALL(H.erase), ...CALL(H.encountr)]);
     const { bytes, s } = liftEmit(o);
-    expect(bytes).toEqual([0x0d, 0x80, 0x13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(bytes).toEqual([0x0d, 0xf0, 0x0d, 0x80, 0x13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(s.exts).toEqual([[EXT.ERASE]]);
   });
-  it('a handler that leaves a movement command for inwait is refused (pending command)', () => {
-    const o = synth('SYNTHG', [0xb0, 0xd0, RET]);
-    const r = lift(ctx(o));
+  it('a movement command left for inwait is refused; R3: the search key becomes SEARCH (MM2 searches after the event), chest bytes CSET', () => {
+    const r = lift(ctx(synth('SYNTHG', [0xb0, 0xd0, RET])));
+    expect(r.ok && emit(r.l, scope())).toEqual({ ok: false, why: 'pending-command:d0' });
+    // gold word 0x0102 into the chest, then the search key
+    const { bytes, s } = liftEmit(synth('SYNTHI', [0xc6, 0x06, ...w16(0x3c7d), 2, 0xc6, 0x06, ...w16(0x3c7e), 1, 0xb0, 0xd3, RET]));
+    expect(bytes).toEqual([0x0d, 0xf0, 0x0d, 0x80, 0x0d, 0x81, 0x0f]);
+    expect(unmulti(s.exts[0])).toEqual([[EXT.CSET, 5, 0, 2], [EXT.CSET, 6, 0, 1]]);
+    expect(s.exts[1]).toEqual([EXT.SEARCH]);
+  });
+  it('R3: member fields through the bridge; two inputs in one test become an expression (EVAL), a written sum a kind-2 value (FSET)', () => {
+    // member 0 (the [bp+di] idiom): AL = food (+0x3E) + gems low (+0x31); gems low = AL; AL < 10 -> text
+    const o = synth('SYNTHJ', [
+      0x8b, 0x3e, ...w16(0x3ca8), 0x89, 0x3e, ...w16(0x3bd6),
+      0xbd, ...w16(0x3e), 0x8b, 0x3e, ...w16(0x3bd6), 0x8a, 0x03, 0xbd, ...w16(0x31), 0x02, 0x03, 0x88, 0x03,
+      0x3c, 10, 0x72, { rel8: 'lo' }, RET, { label: 'lo' }, ...MOV_TEXT(0xc950), ...CALL(H.ph2), RET,
+    ]);
+    const { bytes, s, l } = liftEmit(o);
+    expect(l.syms.filter(x => x.kind === 'field').map(x => x.off)).toEqual([0x3e, 0x31]);
+    const all = s.exts.flatMap(unmulti);
+    expect(all.map(e => e[0])).toEqual([EXT.FGET, EXT.STORE, EXT.FGET, EXT.STORE, EXT.FSET, EXT.EVAL]);
+    const fset = all[4];
+    expect(fset.slice(0, 4)).toEqual([EXT.FSET, 0, 0x31, 2]);
+    // the written value is (r0 + r1) & 0xff in postfix
+    expect(xrun(fset.slice(4), r => [200, 100][r])).toBe(44);
+    expect(xrun(all[5].slice(1), r => [3, 4][r])).toBe(1);
+    expect(xrun(all[5].slice(1), r => [30, 4][r])).toBe(0);
+    expect(bytes[bytes.length - 1]).toBe(0x0f);
+  });
+  it('R3: if-conversion: two arms that write the scratch and meet again become one state with a selected value (no fork)', () => {
+    // r = random(4); if r == 2 then [c950] = 7 else [c950] = 9; end
+    const o = synth('SYNTHK', [
+      0xb0, 4, ...CALL(H.random), 0x3c, 2, 0x75, { rel8: 'nine' }, 0xc6, 0x06, ...w16(0xc950), 7, 0xeb, { rel8: 'join' },
+      { label: 'nine' }, 0xc6, 0x06, ...w16(0xc950), 9, { label: 'join' }, RET,
+    ], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const r = lift(ctx(o, { writable: new Set([0xc950]) }));
     expect(r.ok).toBe(true);
-    expect(r.ok && emit(r.l, scope())).toEqual({ ok: false, why: 'pending-command' });
+    const t = (r as { l: { tree: { end: { t: string }; effs: { e: string; addr?: number; v?: unknown }[] } } }).l.tree;
+    expect(t.end.t).toBe('end');
+    const w = t.effs.filter(e => e.e === 'od');
+    expect(w.length).toBe(1);
+    expect(w[0].addr).toBe(0xc950);
+  });
+  it('R3: skips count tokens; the sound map and the ending XP rule (integers)', () => {
+    expect(tokens([0x01, 0, 0x0d, 0xf0, 0x0d, 0x80, 0x12, ...new Array(12).fill(0), 0x0f])).toBe(5);
+    expect([0, 1, 2, 3, 0x101, 0x102, 0x103, 0x104].map(mm2Sound)).toEqual([8, 1, 0, 0, 2, 9, -1, 7]);
+    // made-up MM2 table entry 100,000 for level 10: need(11) = 100,000 + 0x2EE00 = 292,000; award = floor(500,000 * 292,000 / 656,000)
+    const mem = { r32: () => 100000 } as never;
+    expect(MM1_NEED_L11).toBe(656000);
+    expect(endingXp(mem)).toBe(Math.floor((500000 * 292000) / 656000));
   });
   it('gates are refused by address before any decode, and gate data is never read (wrong paths only)', () => {
     for (const [ovr, entries] of Object.entries(GATE_HANDLERS)) for (const e of entries) {
@@ -215,7 +282,7 @@ describe.skipIf(!have)('mm1-on-mm2 R2: the translator on the user\'s files', () 
     const w = world(), cov = coverage(w);
     const bad = cov.diffs.filter(d => d.grade !== 'same').map(d => `${d.h.ovr} ${d.h.entry.toString(16)} ${d.grade}`);
     expect(bad).toEqual([]);
-    expect(cov.runs).toBeGreaterThan(550);
+    expect(cov.runs).toBeGreaterThan(3000);
     // the same runs with the overlay code as instructions decoded by translate/x86-decode.ts: x86.ts throws on any length that differs from its own
     const code = new Map<number, number[]>();
     for (const h of w.ext.events!.handlers) if (h.grade === 'translated') {
@@ -249,12 +316,61 @@ describe.skipIf(!have)('mm1-on-mm2 R2: the translator on the user\'s files', () 
     const w = world(), cov = coverage(w), hs = w.ext.events!.handlers;
     const same = cov.overlays.reduce((a, o) => a + o.same, 0), total = hs.length;
     expect(total).toBeGreaterThanOrEqual(600);
-    expect(same).toBeGreaterThanOrEqual(300);
+    expect(same).toBeGreaterThanOrEqual(515);   // R3: 522 of 598 non-gate handlers (R2: 304)
     // every listed gate handler is graded `gate`; handlers that touch the word data (the letter squares) are refused as gates at the guard too
     for (const h of hs) if ((GATE_HANDLERS[h.ovr] ?? []).includes(h.entry)) expect(h.grade, `${h.ovr} ${h.entry.toString(16)}`).toBe('gate');
     expect(cov.overlays.reduce((a, o) => a + o.gate, 0)).toBeGreaterThanOrEqual(8);
     expect(cov.overlays.filter(o => o.full).length).toBeGreaterThanOrEqual(2);
     for (const s of w.ext.events!.screens) expect(s.size).toBeLessThanOrEqual(0x8ac);
+  }, 300_000);
+
+  it('R3 gates by reference: wrong paths only (made-up keys), no run reaches a match-path address; every gate cell runs XGATE', () => {
+    const w = world();
+    // keys that are not letters or digits (Enter, Esc, '#', Space): no stored word, letter or digit can match them
+    const keys = [0x0d, 0x1b, 0x23, 0x20];
+    let runs = 0;
+    for (const [ov, hs] of Object.entries(GATE_HANDLERS)) {
+      const s = w.mm1.screens.findIndex(x => x.ovr.name === ov + '.OVR');
+      for (const [, cell, mask, h] of entriesOf(w.mm1, s)) {
+        if (!hs.includes(h)) continue;
+        const o = w.mm1.screens[s].ovr, od = new Uint8Array(o.data.length + o.bss);
+        od.set(o.data);
+        for (const shift of [0, 1, 2, 3]) {
+          let n = 0;
+          let r;
+          try {
+            r = runGate(w.mm1, { screen: s, cell, facing: MASK.findIndex(m => m & mask), nparty: 1, od, record: () => new Uint8Array(0x80),
+              key: () => { if (n >= 24) throw new Error('out of keys'); return keys[(n++ + shift) % keys.length]; }, rand: () => 1, forbid: GATE_FORBID[ov] });
+          } catch (e) { expect((e as Error).message).toBe('out of keys'); runs++; continue; }
+          expect(r.end, `${ov} ${h.toString(16)}`).not.toBe('forbid');
+          expect(r.match).toBe(false);
+          runs++;
+        }
+      }
+    }
+    expect(runs).toBeGreaterThanOrEqual(8 * 4);
+    // every gate handler's cells run XGATE (an extension entry with no operand)
+    for (const h of w.ext.events!.handlers) if (h.grade === 'gate') {
+      const sc = w.ext.events!.screens[h.screen];
+      for (const [cell] of h.cells) {
+        const seg = sc.segs[sc.triplets.find(t => t[0] === cell)![1]];
+        expect(sc.ext[(seg[1] - 0xf0) * 0x70 + seg[3] - 0x80], `${h.ovr} ${h.entry.toString(16)}`).toEqual([EXT.XGATE]);
+      }
+    }
+  }, 300_000);
+
+  it('R3 gate guard: no gate word address or match-path address is in any emitted record or extension table', () => {
+    const w = world(), hits: string[] = [];
+    for (const sc of w.ext.events!.screens) {
+      const ov = w.mm1.screens[sc.screen]?.ovr.name.replace('.OVR', '');
+      if (!ov) continue;
+      const bad = (a: number) => WORD_DS.some(([o, s0, n]) => o === ov && a >= s0 && a < s0 + n) || WORD_CS.some(([o, s0, n]) => o === ov && a >= s0 && a < s0 + n)
+        || (GATE_FORBID[ov] ?? []).includes(a) || (GATE_MATCH[ov] ?? []).includes(a);
+      // integers of the extension entries (addresses are whole integers there) and little-endian pairs of the script bytes
+      for (const e of sc.ext) for (const v of e) if (bad(v)) hits.push(`${ov} ext ${e.slice(0, 4)}`);
+      for (const seg of sc.segs) for (let i = 0; i + 1 < seg.length; i++) if (bad(seg[i] | (seg[i + 1] << 8))) hits.push(`${ov} script`);
+    }
+    expect(hits).toEqual([]);
   }, 300_000);
 
   it('the engine runs a translated cell after a step; the extension state is saved and restored', () => {

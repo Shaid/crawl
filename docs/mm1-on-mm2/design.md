@@ -585,7 +585,7 @@ Each round ends with tests green (`npx vitest run tools/mm1-on-mm2 --maxWorkers=
 | **R0** (this) | design, probes (`helper_census.py`, `world-probe.ts`), TODO | - |
 | **R1 World** (done 2026-12-05; note below) | `world.ts`: map buffer, attrib from `getod` bytes, area-type range patch, neighbours / edges, entry squares, door locks, overland conversion (option per question 1), empty event file; `shell-entry.ts` dev-only; MM2 monsters / items untouched | every screen loads through `mapLoader` (rules13) on the built world; **walk parity**: for all indoor screens x 256 cells x 4 facings, MM2's passability (rules10 0x9424) on the built world equals MM1's harnessed `Step` blocked / open, with the door-lock difference listed; edges: every MM1 edge crossing (yplus / xplus / ymin / xmin) lands where MM2's border test lands; null controls: a swapped neighbour, a wrong area range; the screen-number census (`m1m2-mm2-screen-census`) |
 | **R2 Translator core** (done 2026-12-05; note below) | `x86-decode.ts` (checked against `x86.ts`), lifter for the top idioms (text, key, Y / N, teleport, same-screen move, random fight, erase, services, statue), emitter, event-file builder, text conversion, the bridge, the diff harness | decoder vs `x86.ts` on every census instruction; diff check on the 298 text / flag / sound + 101 teleport + 195 encounter + 30 service handlers; null controls (2.4) |
-| **R3 Translator full** | fields and quest shadow, screen scratch, party loops, register-computed teleports, fixed fights, chest contents, item give / take, custom miss paths, extension host (H1, H2, H4 behind a local wrapper until the hooks land), `X86_GATE`, `X86_RUN` fallback, overrides for the rest; the ending and the Gates cell | diff check on all 611 handlers, a grade table; the gate guard (no stored integer in the word ranges; no test reaches a match address); record budget check per screen |
+| **R3 Translator full** (done 2026-12-05 except the open list; note below) | fields and quest shadow, screen scratch, party loops, register-computed teleports, fixed fights, chest contents, item give / take, custom miss paths, extension host (H1, H2, H4 behind a local wrapper until the hooks land), `X86_GATE`, `X86_RUN` fallback, overrides for the rest; the ending and the Gates cell | diff check on all 611 handlers, a grade table; the gate guard (no stored integer in the word ranges; no test reaches a match address); record budget check per screen |
 | **R4 Content** | monsters (4.1, factors 1), items (permutation + merge), spell / sound / effect tables, service rows, hall rows, invented guild / skill scripts (own text), new game in Sorpigal through MM2's front end | table round-trips (every MM1 record lands in an MM2 record of the right class / tier); a new game walks Sorpigal and fights; saves round-trip with `ext` |
 | **R5 Balance** | policy drivers for both titles' battle loops, the sampler, the fit, `balance.json`, a report page section | the committed table is a local fit on a small resample; per-area metrics within the tolerance listed in 4.5 or reported |
 | **R6 Art** | candidates generator, review sheet into `build/`, the reviewed-row gate in the art pack (shared with `mm1-remaster-mm2-art`) | table shape and no-names guard; unreviewed rows draw EGA; generator drift test |
@@ -703,6 +703,77 @@ Known divergences, accepted:
 - A key that ends a handler and is an `inwait` movement command moves the party in MM1 but not in the translation. The harness feeds non-command keys.
 - MM1 sounds are not mapped yet: the sound table is empty, so no `0D` sound is emitted.
 - MM2's "any key" wait (07) waits for Space.
+
+### R3 note (2026-12-05)
+
+Coverage (the differential, 609 handlers): **R2 304 same / 294 untranslated / 11 gate -> R3 522 translated / 76 untranslated / 11 gate**, 0 `diff`. Of the
+522, 521 are graded `same` by the differential over 3,352 scenario runs, and 1 (ASTRAL `f5EA`, the ending) is a code-read override (below) that the
+differential cannot run. The 11 gate handlers run by reference (2.5) and are never lifted or diffed. Floor in the test: 515.
+
+| R2 refusal class | R2 | R3 left | what closed it |
+|---|---|---|---|
+| fixed fights (`m1m2-fixed-fights`) | 157 | 0 | opcode 0x12 with provisional ids (`tables/monsters.ts`), the MM1 parameters in the FIGHT block |
+| member fields, gold / gems / food (`m1m2-lift-fields`) | 48 | 1 | the field bridge (`tables/fields.ts`), expression values (`translate/expr.ts`), EVAL / FGET / FSET |
+| flag branches | 26 | 13 | expression flags (CF / ZF / SF / OF as trees) and `ifx` nodes; dispatcher BX read per overlay |
+| path budget, long branches, registers | 15 + 17 | 7 | if-conversion (state merging at the immediate post-dominator), swapped arms for a long skip, 256 registers, MULTI calls |
+| pending command | 13 (21 counted with the new model) | 0 | all were the search key 0xD3: extension SEARCH sets A4-31052 = 0xFE, so MM2's own main-loop tail searches after the event |
+| globals | 12 | 8 | DS:3BBA (the display loop byte) quiet; the chest bytes 3C78..3C7F mapped (CSET: the found buffer) |
+| helpers | 14 | 14 | `pdec` no longer reached; `statue` 8, `mykbhit` 4, `getinfo` 2 stay |
+| others (address forks 12, char prints 9, unknown written values 6, record budget 3, ...) | 9 | 33 | the `ph2` column model ended the Gates cell's print loop; most of the 33 were hidden behind earlier refusals in R2 |
+
+Built:
+
+- **Fixed fights.** `encountr` with the fight globals written (DS:3C19 flags, 3C1C level total, 3C1D count, 3C21 given, 3C29.. levels, 3C58.. types) emits
+  FIGHT (MM1's parameters into the extension state) then MM2's 0x12 with ten slot ids, slot 10's id and its queued count. Ids are provisional:
+  MM1 record index + 1 (index = (level - 1) * 16 + type - 1), injective so the differential reads the group back. The differential compares MM1's
+  parameters (ids, count, flags, level total, the raw group), not the battle.
+- **Value model.** A byte is a constant, a table over one input, or (new) an expression tree over several inputs (`expr.ts`, postfix integers run by
+  `ext.ts` over the registers). A branch on a tree is an `ifx` node: the emitter writes EVAL + a skip; the differential solves each path's constraints by
+  a seeded search over the inputs (hot constants first).
+- **Field bridge.** MM1 member bytes map to the MM2 record of the same party slot (`tables/fields.ts`: integers `[MM1 offset, MM2 offset, transform]`,
+  multi-byte numbers by value). Unmapped fields refuse (`field:<offset>`). Items and the condition byte are provisional (R4 permutes item ids).
+- **If-conversion.** At a branch the lifter runs both arms speculatively to the branch's immediate post-dominator (computed over the handler's code);
+  arms with only memory / field writes merge into one state with selected values `(a & -c) | (b & (c - 1))`. A merge whose value later reaches a
+  constant operand is retried as a fork (`noMerge`).
+- **Emitter.** Extension tables are paged (`0D F0+p` selects page p of 0x70 entries; the page is tracked per path); MULTI batches a run of entries into
+  one call; INSET tests the condition byte in place; a too-long `yes` arm is swapped under the opposite skip.
+- **Search and chest.** The chest bytes a handler writes go to the found buffer (opcode 0x2A's layout) and to a CHEST block; a pending 0xD3 becomes
+  SEARCH (A4-31052 = 0xFE: MM2's main-loop tail, rules10 `loopTail`, runs the search).
+- **Sound map** (`tables/sounds.ts`, integers, by role): `noises(0/1/2/3)` -> MM2 8 / 1 / 0 / 0, `dosound(1/2/4/5)` -> 2 / 9 / 7 / 9, title and victory
+  tunes none.
+- **Gates by reference** (`gate-run.ts`, `world.ts`): a gate cell's script is `XGATE; 11 n; <effects after a match>; 0F`. At run time XGATE runs the
+  overlay's own dispatcher and handler on the MM1 interpreter over the user's files, with the bridged party and the screen scratch, feeding the player's
+  keys (upper-cased, as `wait_`) one by one through the engine's key wait, and sets the condition byte to 1 only when the run reaches the handler's match
+  (completion) address. The match addresses are the second of each `forbid` pair of `units_gates.py` (the first, one character matched, is forbidden to
+  tests). The effects after a match are lifted from the match address where the overlay has one match path and the lift succeeds (AREAE3, AREAB4,
+  RWL1, CAVE8: code, never run); otherwise a LOG entry (CAVE7's two paths, AREAB2's too-long arm, AREAD4's refused lift). Nothing about the answer is
+  stored, printed or tested: tests run made-up non-letter keys and fail on any `forbid` address; a guard test checks that no word-range, match or
+  forbid address appears as an integer in any extension table or as a byte pair in any script. DEMON stays outside (its overlay has no dispatcher; not run).
+- **The ending.** ASTRAL `f5EA` is a code-read override: the stanp sound and texts in the game's order, extension ENDING, then the count-dependent text and
+  MM1's `loadnext` to Sorpigal (8, 5). ENDING: per member, +0x7D bit 7 set -> counted; else bit 6 set -> XP award, +0x7D = 0xFF, counted; the rating
+  (MM1's 24-bit sum of each member's bytes +0x10..+0x7D, +1 to the high byte per member with +0x7D != 0) is kept in the extension state.
+  **XP scale rule:** MM1 awards 500,000 XP. MM1's training (CODE+0x2A92) asks 656,000 XP for level 11 of its slower class row (2000 * 2^7 + 2 * 200,000);
+  the MM2 award keeps the same proportion of what MM2 asks for level 11 (`xpNeeded` CODE+0x20796, first row: table entry for level 10 + 0x2EE00), read
+  from the user's MM2 image at run time: `award = floor(500,000 * need2(11) / 656,000)` (`ext.ts endingXp`).
+- **The Gates cell** (AREAB1 `f534`): translated as MM1 has it, narrative only (text, the marked-party picture, a row of characters, a sound, a key).
+- **Dispatcher BX** (correction to R2): some overlays reload BX (`mov bx, 0`) between the table read and `call di`; the lifter now reads the value from the
+  overlay's own dispatcher instead of assuming 2 * index.
+
+Accepted divergences (R3):
+
+- A fixed fight: MM1's `encGen` tops the group up with random monsters while the level total is below the party's budget; MM2's 0x12 does not. The
+  parameters stay in the FIGHT block for R4's conversion. Groups over 10 are MM2's slot 10 repeated (MM1's monsters 11..15 become copies of the 11th).
+- Monster ids, item ids and the condition byte are provisional (R4).
+- `noises(3)` (three tones) is one MM2 sound; MM2 has no victory or title tune for MM1's.
+- The `ph2` column rule (column + string length, no line break) is a model shared by the lifter and the differential's stub (hyp, as ovr.py's FAST
+  stub), not the real `ph2`.
+- A gate's prompt and wrong-path texts are not shown (the by-reference run draws nothing; `m1m2-gate-text`); the effects after a match are code-read.
+- The ending's rating number is computed but not shown (MM2 scripts print no numbers; R4 UI).
+- The MM2 "any key" wait (07) waits for Space (R2).
+- Unmapped member fields refuse.
+
+Open (`TODO.md`): `statue` (8 handlers: MM1's statue screen), `mykbhit` (4), `getinfo` (2), CAVE8's digit echo (`many-values:char`, 9), address forks
+over a computed table (9), flag branches on unmodelled flags (8), DEMON, gate texts, the ending's other cells (ASTRAL `f4DF` over the record budget).
 
 ## 9. Risks and open questions
 

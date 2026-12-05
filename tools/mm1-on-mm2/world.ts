@@ -32,7 +32,10 @@ import { decodeAttrib } from '../mm2/attrib.ts';
 import { EVENT_LOCATION_COUNT } from '../mm2/event.ts';
 import type { Mm2World, Mm2WorldExt } from '../mm2/remake/engine.ts';
 import { buildEvents, type EventBuild, type EventOpts } from './translate/events.ts';
-import { runExt, newExtState, fillScratch } from './ext.ts';
+import { runExt, newExtState, fillScratch, extEntryOf, mm1Record, partyAt, setCondByte, OD } from './ext.ts';
+import { runGate } from './gate-run.ts';
+import { randRange } from '../mm2/rules.ts';
+import { EXT_PAGE_OP, EXT } from './translate/emit.ts';
 import { TOKEN_LEN } from './translate/emit.ts';
 import type { FileSet } from '../remake/engine.ts';
 import {
@@ -422,8 +425,20 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
     ...(events ? {
       initState: newExtState,
       call(id, ctx) {
-        const e = events.ext[ctx.screen]?.[id];
+        if (id >= EXT_PAGE_OP - 0x80) { extEntryOf([], id, ctx.state); return; }
+        const e = extEntryOf(events.ext[ctx.screen] ?? [], id, ctx.state);
         if (!e) { this.log.push({ what: 'no-entry', screen: ctx.screen, handler: id }); return; }
+        if (e[0] === EXT.XGATE) {
+          // a gate by reference (gate-run.ts): the player's keys go to the original handler on the user's overlay; only the match bit comes back (and
+          // the overlay scratch the run wrote, the game's own state)
+          const at = partyAt(ctx.mem), sc = ctx.screen, odLen = d.screens[sc].ovr.data.length + d.screens[sc].ovr.bss;
+          const r = runGate(d, { screen: sc, cell: at.cell, facing: at.facing, nparty: at.nparty, od: ctx.state.subarray(OD, OD + odLen),
+            record: k => mm1Record(ctx.mem, ctx.state, k), key: () => { const c = ctx.key(1) & 0xff; return c >= 0x61 && c <= 0x7a ? c - 32 : c; },   // `wait_` upper-cases (MM1 game-rules 13)
+            rand: n => randRange(ctx.mem, 1, n) });
+          ctx.state.set(r.od, OD);
+          setCondByte(ctx.mem, r.match ? 1 : 0);
+          return;
+        }
         runExt(e, { ...ctx, log: (what, dd) => { this.log.push({ what, screen: dd.screen, handler: dd.handler }); ctx.log(what, dd); } });
       },
     } : {}),

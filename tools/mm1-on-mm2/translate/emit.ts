@@ -3,30 +3,39 @@
  * MM2 game-rules 16) plus remake-only extension calls `0D x` (x >= 0x80 = entry x - 0x80 of the screen's extension table, run by the engine's hook H1).
  *
  * Native opcodes used: 01 text, 07 wait for Space, 09 yes / no, 0C map transition, 0E town service, 0F end, 10 / 11 skip n tokens if cond != 0 / == 0,
- * 13 random fight, 14 end and clear the cell's event bit, 1B cond < n -> 0, 1C cond = rand(1, n). Everything else is an extension call (EXT below).
+ * 12 set fight (R3: fixed fights), 13 random fight, 14 end and clear the cell's event bit, 1B cond < n -> 0, 1C cond = rand(1, n). Everything else is an extension call (EXT below).
  * MM2 scripts have no backward jump: a test is `<cond>; 11 |yes|; yes...; no...`, and every branch ends in a terminal opcode (the tree's leaves), so no
- * jump over `no` is needed. A value the script needs after another opcode changed the condition byte is kept in an extension register (STORE / TEST).
+ * jump over `no` is needed (R3: a `yes` too long for a skip swaps with `no` under the opposite skip). R3: extension tables are paged (`0D F0+p`),
+ * entries in a row are batched into one MULTI call. A value the script needs after another opcode changed the condition byte is kept in an extension register (STORE / TEST).
  * No operand byte may be 0xFF (rules7 skips a handler's preceding segments by counting 0xFF bytes): such operands go through an extension call.
  */
+import { mm1MonsterIndex, mm2FightSlots } from '../tables/monsters.ts';
+/** extension registers (ext.ts REGS_N; kept here so the emitter does not import the host) */
+export const REGS_N = 0x100;
+import { xencode, xsyms } from './expr.ts';
 import { INWAIT_KEYS, type Lifted, type Node, type Sym, type Byte, type Leaf } from './lift.ts';
 
 /** extension op numbers (the host is tools/mm1-on-mm2/ext.ts) */
 export const EXT = {
   STORE: 1, TEST: 2, KEY: 3, LOAD: 4, ODGET: 5, ODSET: 6, QGET: 7, QSET: 8, ERASE: 9, GOTO: 10, LOG: 11, RAND: 12,
+  FIGHT: 13, EVAL: 14, FGET: 15, FSET: 16, INSET: 17, MULTI: 18, CSET: 19, SEARCH: 20, XGATE: 21, ENDING: 22,
 } as const;
 /** LOAD sources */
 export const SRC_NPARTY = 0;
 /** an extension table entry: op and integer arguments */
 export type ExtEntry = number[];
+/** extension call numbers (`0D x`, x >= 0x80): x = 0x80 + i calls entry page * EXT_PAGE + i of the screen's table; x = EXT_PAGE_OP + p selects page p
+ *  (kept in the extension state; the emitter selects the page before the first call of a script and whenever it changes) */
+export const EXT_PAGE = 0x70, EXT_PAGE_OP = 0xf0, EXT_PAGES = 0xff - EXT_PAGE_OP;
 
 /** MM2 token lengths of the native opcodes this emitter uses (the user's table A4-27848 must agree: checked by the builder at load) */
-export const TOKEN_LEN: Record<number, number> = { 0x01: 2, 0x07: 1, 0x09: 1, 0x0c: 3, 0x0d: 2, 0x0e: 2, 0x0f: 1, 0x10: 2, 0x11: 2, 0x13: 11, 0x14: 1, 0x1b: 2, 0x1c: 2 };
+export const TOKEN_LEN: Record<number, number> = { 0x01: 2, 0x07: 1, 0x09: 1, 0x0c: 3, 0x0d: 2, 0x0e: 2, 0x0f: 1, 0x10: 2, 0x11: 2, 0x12: 13, 0x13: 11, 0x14: 1, 0x1b: 2, 0x1c: 2 };
 
 /** what the emitter needs from the screen's record being built */
 export interface EmitScope {
   /** string id of an MM1 text address (the builder copies the bytes from the user's files), or of literal MM1 characters (`ph2one`); null = no room */
   text(addr: number, chars?: number[]): number | null;
-  /** extension entry -> its call number 0x80.. (deduplicated per screen); null = the table is full */
+  /** extension entry -> its index in the screen's table (deduplicated per screen); null = the table is full */
   ext(e: ExtEntry): number | null;
   /** the screen the handler is on (same-screen moves) */
   screen: number;
@@ -73,15 +82,17 @@ class Emitter {
     for (const s of this.l.syms) if (s.kind === 'key' && !this.keys.has(s.id)) this.keys.set(s.id, { kind: 'any', code: new Int16Array(256) });
     // emit until the set of values that need a register is stable (dry passes: nothing is added to the record's string / extension tables), then for real
     const real = this.sc;
-    this.sc = { screen: real.screen, sound: real.sound, text: () => 0, ext: () => 0x80 };
+    this.sc = { screen: real.screen, sound: real.sound, text: () => 0, ext: () => 0 };
     let stable = false;
     for (let pass = 0; pass < 4 && !stable; pass++) {
       const before = this.store.size;
+      this.page = -1;
       this.node(tree, -1, new Map());
       stable = this.store.size === before;
     }
     this.sc = real;
     if (!stable) throw new EmitFail('store');
+    this.page = -1;
     return this.node(tree, -1, new Map());
   }
 
@@ -101,7 +112,7 @@ class Emitter {
     a = new Uint8Array(256);
     const bad = new Uint8Array(256);
     const walk = (n: Node) => {
-      if (n.end.t === 'if') { walk(n.end.yes); walk(n.end.no); return; }
+      if (n.end.t === 'if' || n.end.t === 'ifx') { walk(n.end.yes); walk(n.end.no); return; }
       const d = n.dom?.get(s);
       if (!d) return;
       const into = n.end.t === 'retry' ? bad : a!;
@@ -114,6 +125,7 @@ class Emitter {
   }
   /** drop branches no value can take (a key's retry values are not accepted) */
   private prune(n: Node, cur: Map<number, Uint8Array>): Node {
+    if (n.end.t === 'ifx') return { effs: n.effs, end: { t: 'ifx', x: n.end.x, yes: this.prune(n.end.yes, cur), no: this.prune(n.end.no, cur) } };
     if (n.end.t !== 'if') {
       if (n.end.t === 'retry') throw new EmitFail('retry-reachable');
       return n;
@@ -131,15 +143,19 @@ class Emitter {
     return { effs: [...n.effs, ...only.effs], end: only.end, dom: only.dom };
   }
   private collect(n: Node) {
-    for (const e of n.effs) if ((e.e === 'od' || e.e === 'quest') && 's' in e.v) this.used.add(e.v.s);
+    for (const e of n.effs) if (e.e === 'od' || e.e === 'quest' || e.e === 'field' || e.e === 'chest') {
+      if ('s' in e.v) this.used.add(e.v.s);
+      if ('x' in e.v) for (const q of xsyms(e.v.x)) this.used.add(q);
+    }
     if (n.end.t === 'if') { this.used.add(n.end.s); this.collect(n.end.yes); this.collect(n.end.no); }
+    if (n.end.t === 'ifx') { for (const q of xsyms(n.end.x)) this.used.add(q); this.collect(n.end.yes); this.collect(n.end.no); }
   }
 
   // ---- keys ----
   private keyMap(tree: Node, s: Sym): KeyMap {
     const A = this.acc(s.id);
     const preds: Uint8Array[] = [];
-    const walk = (n: Node) => { if (n.end.t === 'if') { if (n.end.s === s.id) preds.push(n.end.set); walk(n.end.yes); walk(n.end.no); } };
+    const walk = (n: Node) => { if (n.end.t === 'if') { if (n.end.s === s.id) preds.push(n.end.set); walk(n.end.yes); walk(n.end.no); } else if (n.end.t === 'ifx') { walk(n.end.yes); walk(n.end.no); } };
     walk(tree);
     const cls = new Map<string, number[]>();
     for (let v = 0; v < 256; v++) if (A[v]) { const sig = preds.map(p => p[v]).join(''); const c = cls.get(sig); if (c) c.push(v); else cls.set(sig, [v]); }
@@ -173,41 +189,72 @@ class Emitter {
   private reg(s: number): number {
     if (!this.store.has(s)) this.store.add(s);
     let r = this.regs.get(s);
-    if (r === undefined) { r = this.regs.size; if (r >= 16) throw new EmitFail('registers'); this.regs.set(s, r); }
+    if (r === undefined) { r = this.regs.size; if (r >= REGS_N) throw new EmitFail('registers'); this.regs.set(s, r); }
     return r;
   }
-  private x(e: number[]): Tok {
+  /** the page selected at this point of the script (-1 = unknown: the start of a script) */
+  private page = -1;
+  /** while emitting a node's effects: extension entries in a row become one MULTI call (fewer record bytes) */
+  private batch: number[][] | null = null;
+  private flush(): Tok[] {
+    const b = this.batch;
+    if (!b || !b.length) return [];
+    this.batch = null;
+    const t = this.x(b.length === 1 ? b[0] : [EXT.MULTI, ...b.flatMap(e => [e.length, ...e])]);
+    this.batch = [];
+    return t;
+  }
+  private x(e: number[]): Tok[] {
+    if (this.batch) { this.batch.push(e); return []; }
     const id = this.sc.ext(e);
-    if (id === null) throw new EmitFail('ext-table');
-    return [0x0d, id];
+    if (id === null || id >= EXT_PAGE * EXT_PAGES) throw new EmitFail('ext-table');
+    const p = Math.floor(id / EXT_PAGE), out: Tok[] = [];
+    if (p !== this.page) { out.push([0x0d, EXT_PAGE_OP + p]); this.page = p; }
+    out.push([0x0d, 0x80 + (id % EXT_PAGE)]);
+    return out;
   }
   private node(n: Node, holds: number, cur: Map<number, Uint8Array>): Tok[] {
     const out: Tok[] = [];
     const effs = n.effs.slice();
     let erased = false;
     if (n.end.t === 'end' && effs.length && effs[effs.length - 1].e === 'erase') { effs.pop(); erased = true; }
+    this.batch = [];
     for (const e of effs) {
       switch (e.e) {
         case 'text': {
           const k = this.sc.text(e.addr, e.chars);
           if (k === null || k >= 0xff) throw new EmitFail('text-room');
-          out.push([0x01, k]);
+          out.push(...this.flush(), [0x01, k]);
           break;
         }
-        case 'sound': { const id = this.sc.sound(e.id); if (id >= 0 && id < 0x80) out.push([0x0d, id]); break; }
-        case 'erase': out.push(this.x([EXT.ERASE])); break;
+        case 'sound': { const id = this.sc.sound(e.id); if (id >= 0 && id < 0x80) out.push(...this.flush(), [0x0d, id]); break; }
+        case 'erase': out.push(...this.x([EXT.ERASE])); break;
         case 'load': {
           const sym = this.l.syms[e.s];
           const t = this.load(sym);
           if (t === null) break;
-          out.push(...t);
+          if (t.length) out.push(...this.flush(), ...t);
           holds = e.s;
-          if (this.store.has(e.s)) out.push(this.x([EXT.STORE, this.reg(e.s)]));
+          if (this.store.has(e.s)) out.push(...this.x([EXT.STORE, this.reg(e.s)]));
           break;
         }
-        case 'od': out.push(this.x([EXT.ODSET, e.addr, ...this.val(e.v)])); break;
-        case 'quest': out.push(this.x([EXT.QSET, e.k, e.off, ...this.val(e.v)])); break;
+        case 'od': out.push(...this.x([EXT.ODSET, e.addr, ...this.val(e.v)])); break;
+        case 'quest': out.push(...this.x([EXT.QSET, e.k, e.off, ...this.val(e.v)])); break;
+        case 'field': out.push(...this.x([EXT.FSET, e.k, e.off, ...this.val(e.v)])); break;
+        case 'chest': out.push(...this.x([EXT.CSET, e.i, ...this.val(e.v)])); break;
       }
+    }
+    out.push(...this.flush());
+    this.batch = null;
+    if (n.end.t === 'ifx') {
+      // a test of several inputs: the host evaluates the tree into the condition byte
+      const test = this.x([EXT.EVAL, ...this.xcode(n.end.x)]);
+      const p1 = this.page;
+      const yes = this.node(n.end.yes, -1, cur);
+      this.page = p1;
+      const no = this.node(n.end.no, -1, cur);
+      out.push(...test, ...this.arms(0x11, yes, no));
+      return out;
     }
     if (n.end.t !== 'if') { out.push(...this.leaf(n.end, erased)); return out; }
     const s = n.end.s, sym = this.l.syms[s];
@@ -227,14 +274,21 @@ class Emitter {
     if (holds === s && nonzero) { yesHolds = s; noHolds = s; }
     else if (holds === s && zero) { skipOp = 0x10; yesHolds = s; noHolds = s; }
     else if (holds === s && ge > 0) { test = [[0x1b, ge]]; yesHolds = s; }
-    else test = [this.x([EXT.TEST, this.reg(s), ...yesC])];
+    else if (holds === s) test = this.x([EXT.INSET, ...yesC]);   // the value is in the condition byte: test it there (no register)
+    else test = this.x([EXT.TEST, this.reg(s), ...yesC]);
+    const p1 = this.page;
     const yes = this.node(n.end.yes, yesHolds, sub(yd));
+    this.page = p1;
     const no = this.node(n.end.no, noHolds, sub(nd));
-    let skip = yes.length;
-    if (this.wrong === 'skipOffByOne') skip++;
-    if (skip > 0xfe) throw new EmitFail('long-branch');
-    out.push(...test, [skipOp, skip], ...yes, ...no);
+    out.push(...test, ...this.arms(skipOp, yes, no));
     return out;
+  }
+  /** `skipOp |yes|; yes; no` (both arms end in a terminal); when `yes` is too long for a skip, the arms swap under the opposite skip */
+  private arms(skipOp: number, yes: Tok[], no: Tok[]): Tok[] {
+    const extra = this.wrong === 'skipOffByOne' ? 1 : 0;
+    if (yes.length + extra <= 0xfe) return [[skipOp, yes.length + extra], ...yes, ...no];
+    if (no.length + extra <= 0xfe) return [[skipOp ^ 1, no.length + extra], ...no, ...yes];
+    throw new EmitFail('long-branch');
   }
   /** the opcodes that put input `s`'s code in the condition byte (null: nothing to emit, the value is never used) */
   private load(sym: Sym): Tok[] | null {
@@ -242,23 +296,30 @@ class Emitter {
       const k = this.keys.get(sym.id)!;
       if (k.kind === 'any') return [[0x07]];
       if (k.kind === 'yn') return [[0x09]];
-      return [this.x(k.entry!)];
+      return this.x(k.entry!);
     }
     if (!this.used.has(sym.id)) {
-      if (sym.kind === 'rand') return sym.n! < 0xff ? [[0x1c, sym.n!]] : [this.x([EXT.RAND, sym.n!])];   // the draw still happens (the random stream)
+      if (sym.kind === 'rand') return sym.n! < 0xff ? [[0x1c, sym.n!]] : this.x([EXT.RAND, sym.n!]);   // the draw still happens (the random stream)
       return null;
     }
     switch (sym.kind) {
-      case 'rand': return sym.n! < 0xff ? [[0x1c, sym.n!]] : [this.x([EXT.RAND, sym.n!])];
-      case 'od': return [this.x([EXT.ODGET, sym.addr!])];
-      case 'quest': return [this.x([EXT.QGET, sym.k!, sym.off!])];
-      case 'nparty': return [this.x([EXT.LOAD, SRC_NPARTY])];
+      case 'rand': return sym.n! < 0xff ? [[0x1c, sym.n!]] : this.x([EXT.RAND, sym.n!]);
+      case 'od': return this.x([EXT.ODGET, sym.addr!]);
+      case 'quest': return this.x([EXT.QGET, sym.k!, sym.off!]);
+      case 'nparty': return this.x([EXT.LOAD, SRC_NPARTY]);
+      case 'field': return this.x([EXT.FGET, sym.k!, sym.off!]);
       default: throw new EmitFail(`field-read:${(sym.off ?? 0).toString(16)}`);
     }
   }
-  /** a written byte: [0, constant] or [1, register, value by code 0..255] */
+  /** an expression's postfix code (its inputs are kept in registers; a key's register holds its code, not the key: refused) */
+  private xcode(x: import('./expr.ts').X): number[] {
+    for (const q of xsyms(x)) if (this.l.syms[q].kind === 'key') throw new EmitFail('expr-key');
+    return xencode(x, q => this.reg(q));
+  }
+  /** a written byte: [0, constant], [1, register, value by code 0..255] or [2, expression...] */
   private val(v: Byte): number[] {
     if ('c' in v) return [0, v.c];
+    if ('x' in v) return [2, ...this.xcode(v.x)];
     if ('s' in v) {
       if (this.l.syms[v.s].kind === 'key') throw new EmitFail('write-from-key');
       return [1, this.reg(v.s), ...v.t];
@@ -266,17 +327,29 @@ class Emitter {
     throw new EmitFail('write-unknown');
   }
   private leaf(f: Leaf, erased: boolean): Tok[] {
-    const pre: Tok[] = erased && f.t !== 'end' ? [this.x([EXT.ERASE])] : [];
+    const pre: Tok[] = erased && f.t !== 'end' ? this.x([EXT.ERASE]) : [];
     switch (f.t) {
       case 'end':
-        if (f.al && 'c' in f.al && INWAIT_KEYS.has(f.al.c)) throw new EmitFail('pending-command');
+        // a handler that leaves MM1's search key (0xD3) for `inwait` searches after the event: MM2's main loop does the same when an event leaves
+        // A4-31052 = 0xFE (LAB_00FB tail, rules10 `loopTail`), extension SEARCH; other pending commands are refused (none in the retail set)
+        if (f.al && 'c' in f.al && f.al.c === 0xd3) return [...this.x([EXT.SEARCH]), erased ? [0x14] : [0x0f]];
+        if (f.al && 'c' in f.al && INWAIT_KEYS.has(f.al.c)) throw new EmitFail('pending-command:' + f.al.c.toString(16));
         return [erased ? [0x14] : [0x0f]];
       case 'goto': case 'move': {
         const screen = f.t === 'goto' ? f.screen : this.sc.screen, b = (f.y << 4) | f.x;
         if (screen < 0x40 && b !== 0xff) return [...pre, [0x0c, screen, b]];
-        return [...pre, this.x([EXT.GOTO, screen, f.x, f.y]), [0x0f]];
+        return [...pre, ...this.x([EXT.GOTO, screen, f.x, f.y]), [0x0f]];
       }
-      case 'fight': return [...pre, [0x13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]];
+      case 'fight': {
+        if (!f.fixed) return [...pre, [0x13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]];
+        // a fixed fight: MM1's parameters into the extension state (FIGHT: flags, level total, the whole group), then MM2's set fight (0x12) with the
+        // provisional monster ids (tables/monsters.ts), or the random fight when the handler gave no group (only flags)
+        const fx = f.fixed, idx = fx.mons.map(([l, t]) => mm1MonsterIndex(l, t));
+        if (idx.some(i => i < 0)) throw new EmitFail('fight-invalid');
+        const info = this.x([EXT.FIGHT, fx.flags, fx.total, fx.mons.length, ...fx.mons.map(m => m[0]), ...fx.mons.map(m => m[1])]);
+        if (!fx.mons.length) return [...pre, ...info, [0x13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]];
+        return [...pre, ...info, [0x12, ...mm2FightSlots(idx)]];
+      }
       case 'service': return [...pre, [0x0e, f.sel]];
       default: throw new EmitFail('leaf:' + f.t);
     }

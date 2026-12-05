@@ -119,7 +119,7 @@ describe.skipIf(!have)('MM1 on MM2, R1: the world', () => {
     for (let s = 0; s < 60; s++) expect(w.attribRaw[s * 64 + 0x0f]).toBe(mm2World().attribRaw[0x0f]);
     for (let s = 41; s <= 44; s++) expect(isOverland(s)).toBe(false);
     for (let s = 0; s < 60; s++) expect(w.attribRaw[s * 64 + 0x1a] & TRAVEL_BITS).toBe(TRAVEL_BITS);
-  });
+  }, 120_000);   // the first build of the world translates every handler (R3: ~7 s)
 
   it('null control: a wrong area range makes some screen load with the wrong overland flag', () => {
     const w = builtWorld({ wrong: 'areaRange' });
@@ -336,7 +336,7 @@ describe.skipIf(!have)('MM1 on MM2, R1: the world', () => {
     const w = M1m2Engine.load(fs, det.variant) as M1m2World;
     expect(w.map.length).toBe(60 * 512);
     expect(M1m2Engine.detect(fileSetFromMap(new Map([...files].filter(([k]) => !k.startsWith('mm1/')))))).toBeNull();
-  });
+  }, 120_000);
 });
 
 describe('MM1 on MM2 tables (no data needed)', () => {
