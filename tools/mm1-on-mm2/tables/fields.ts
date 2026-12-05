@@ -6,13 +6,14 @@
  * their byte order by value: MM1 little-endian byte i is byte i of MM2's big-endian number (gold 24 of MM2's 32 bits, gems and HP words, XP 32 bits).
  * The quest / story bytes +0x6D..+0x7D are not here: they live in the extension quest shadow (ext.ts).
  *
- * PROVISIONAL parts (R4 replaces them): item ids (+0x40..+0x4B) and charges are copied as they are (R4's `itemId` permutation, design 1.4); the
- * condition byte is copied bit for bit (MM1 bits 0x80 dead / eradicated 0xFF, 0x40 unconscious, 0x20, 0x10 ... onto MM2's 0x80 dead, 0x40 unconscious,
- * 0x20 paralysed, 0x10 asleep, 0x08 poisoned, 0x04 diseased, 0x02 silenced, 0x01 cursed: the same order, not reviewed bit by bit).
+ * R4: transform 2 = an item id: MM1's id becomes the MM2 (id, instance flags) pair of tables/items.ts, the flags byte 12 bytes after the id (+0x34 / +0x46);
+ * transform 3 = the condition byte through a bijection: bit 7 kept, MM1 0x40 unconscious, 0x20 paralysed, 0x10 poisoned, 0x08 diseased, 0x04 silenced,
+ * 0x02 blinded, 0x01 asleep onto MM2 0x40, 0x20, 0x08, 0x04, 0x02, 0x01 (cursed: MM2 has no blindness), 0x10 asleep; then MM1's dead 0xC0 and stone 0xA0
+ * swap with MM2's 0x81 / 0x82 (eradicated 0xFF is 0xFF in both). Charges are copied (the same counts).
  * MM1 bytes with no MM2 home (the name, the age-day counter, the AC base, the second byte of each resistance pair, fear) are absent: a handler that
  * touches one is refused (`field:<offset>`).
  */
-export const FIELD_TABLE_PROVISIONAL = { items: true, condition: true } as const;
+import { mm2Item, mm1Item } from './items.ts';
 export const MM2_REC = 0x82, MM2_ROSTER = -10814, MM2_SLOTS = -31082;
 
 /** [MM1 offset, MM2 offset, transform] */
@@ -29,10 +30,10 @@ export const FIELD_ROWS: readonly (readonly [number, number, number])[] = [
   [0x33, 0x5f, 0], [0x34, 0x5e, 0], [0x35, 0x61, 0], [0x36, 0x60, 0], [0x37, 0x75, 0], [0x38, 0x74, 0],
   [0x39, 0x69, 0], [0x3a, 0x68, 0], [0x3b, 0x67, 0],
   // AC (current), food, condition
-  [0x3d, 0x24, 0], [0x3e, 0x25, 0], [0x3f, 0x26, 0],
+  [0x3d, 0x24, 0], [0x3e, 0x25, 0], [0x3f, 0x26, 3],
   // items: equipped ids, pack ids, equipped charges, pack charges (MM2's structure of arrays: +0x28 / +0x3A ids, +0x2E / +0x40 charges)
-  ...Array.from({ length: 6 }, (_, i) => [0x40 + i, 0x28 + i, 0] as const),
-  ...Array.from({ length: 6 }, (_, i) => [0x46 + i, 0x3a + i, 0] as const),
+  ...Array.from({ length: 6 }, (_, i) => [0x40 + i, 0x28 + i, 2] as const),
+  ...Array.from({ length: 6 }, (_, i) => [0x46 + i, 0x3a + i, 2] as const),
   ...Array.from({ length: 6 }, (_, i) => [0x4c + i, 0x2e + i, 0] as const),
   ...Array.from({ length: 6 }, (_, i) => [0x52 + i, 0x40 + i, 0] as const),
   // resistances (base): magic, fire, cold, electricity, acid, poison, psychic (MM1 fear has no MM2 byte); the thief byte
@@ -42,5 +43,32 @@ export const FIELD_ROWS: readonly (readonly [number, number, number])[] = [
 const BY_MM1 = new Map(FIELD_ROWS.map(r => [r[0], r]));
 /** where MM1 field `off` lives in the MM2 record, or null */
 export const fieldRow = (off: number) => BY_MM1.get(off) ?? null;
-export const toMm2 = (tr: number, v: number) => (tr === 1 ? v - 1 : v) & 0xff;
-export const toMm1 = (tr: number, v: number) => (tr === 1 ? v + 1 : v) & 0xff;
+/** the condition bijection (transform 3) */
+const P = [0x10, 0x01, 0x02, 0x04, 0x08, 0x20, 0x40];   // MM1 bit i (0..6) -> MM2 bit
+const swap = (w: number) => (w === 0xc0 ? 0x81 : w === 0x81 ? 0xc0 : w === 0xa0 ? 0x82 : w === 0x82 ? 0xa0 : w);
+export function condToMm2(v: number): number {
+  let w = v & 0x80; for (let i = 0; i < 7; i++) if (v & (1 << i)) w |= P[i];
+  return swap(w);
+}
+export function condToMm1(w: number): number {
+  const u = swap(w & 0xff); let v = u & 0x80;
+  for (let i = 0; i < 7; i++) if (u & P[i]) v |= 1 << i;
+  return v;
+}
+/** one byte's transform (0, 1, 3; transform 2 needs the flags byte too: `readField` / `writeField`) */
+export const toMm2 = (tr: number, v: number) => (tr === 1 ? v - 1 : tr === 3 ? condToMm2(v & 0xff) : tr === 2 ? mm2Item(v).id : v) & 0xff;
+export const toMm1 = (tr: number, v: number) => (tr === 1 ? v + 1 : tr === 3 ? condToMm1(v) : tr === 2 ? mm1Item(v, 0) : v) & 0xff;
+/** the item flags byte of an id byte (transform 2): 12 bytes on (+0x28 -> +0x34, +0x3A -> +0x46) */
+export const ITEM_FLAGS_AT = 12;
+interface ByteMem { r8(a: number): number; w8(a: number, v: number): void }
+/** MM1 field `row` read from the MM2 record at `rec` */
+export function readField(m: ByteMem, rec: number, row: readonly [number, number, number]): number {
+  const [, o2, tr] = row;
+  return tr === 2 ? mm1Item(m.r8(rec + o2), m.r8(rec + o2 + ITEM_FLAGS_AT)) : toMm1(tr, m.r8(rec + o2));
+}
+/** MM1 value `v` of field `row` written into the MM2 record at `rec` (an item writes its id and flags) */
+export function writeField(m: ByteMem, rec: number, row: readonly [number, number, number], v: number): void {
+  const [, o2, tr] = row;
+  if (tr === 2) { const it = mm2Item(v & 0xff); m.w8(rec + o2, it.id); m.w8(rec + o2 + ITEM_FLAGS_AT, it.flags); }
+  else m.w8(rec + o2, toMm2(tr, v));
+}

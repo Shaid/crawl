@@ -29,7 +29,7 @@ export type ExtEntry = number[];
 export const EXT_PAGE = 0x70, EXT_PAGE_OP = 0xf0, EXT_PAGES = 0xff - EXT_PAGE_OP;
 
 /** MM2 token lengths of the native opcodes this emitter uses (the user's table A4-27848 must agree: checked by the builder at load) */
-export const TOKEN_LEN: Record<number, number> = { 0x01: 2, 0x07: 1, 0x09: 1, 0x0c: 3, 0x0d: 2, 0x0e: 2, 0x0f: 1, 0x10: 2, 0x11: 2, 0x12: 13, 0x13: 11, 0x14: 1, 0x1b: 2, 0x1c: 2 };
+export const TOKEN_LEN: Record<number, number> = { 0x01: 2, 0x02: 2, 0x07: 1, 0x09: 1, 0x0c: 3, 0x0d: 2, 0x0e: 2, 0x0f: 1, 0x10: 2, 0x11: 2, 0x12: 13, 0x13: 11, 0x14: 1, 0x15: 4, 0x18: 5, 0x1b: 2, 0x1c: 2, 0x24: 3, 0x26: 1, 0x29: 1 };
 
 /** what the emitter needs from the screen's record being built */
 export interface EmitScope {
@@ -343,7 +343,7 @@ class Emitter {
       case 'fight': {
         if (!f.fixed) return [...pre, [0x13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]];
         // a fixed fight: MM1's parameters into the extension state (FIGHT: flags, level total, the whole group), then MM2's set fight (0x12) with the
-        // provisional monster ids (tables/monsters.ts), or the random fight when the handler gave no group (only flags)
+        // the R4 monster ids (tables/monsters.ts: record = MM1 index, 0 -> the mirror 0xE0), or the random fight when the handler gave no group (only flags)
         const fx = f.fixed, idx = fx.mons.map(([l, t]) => mm1MonsterIndex(l, t));
         if (idx.some(i => i < 0)) throw new EmitFail('fight-invalid');
         const info = this.x([EXT.FIGHT, fx.flags, fx.total, fx.mons.length, ...fx.mons.map(m => m[0]), ...fx.mons.map(m => m[1])]);

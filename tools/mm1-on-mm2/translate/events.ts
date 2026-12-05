@@ -21,6 +21,7 @@ import { OVR_CODE, OVR_DATA } from '../../mm1/ovr.ts';
 import { EVENT_LOCATION_COUNT } from '../../mm2/event.ts';
 import { EVENT_BUF_LEN } from '../../mm2/rules7.ts';
 import { MM1_MAP_SCREENS } from '../../mm1/map.ts';
+import { serviceCells, serviceScript, type ServiceCell } from './services.ts';
 
 /** MM1 facing mask bits -> MM2 facing bit (by shift): mask & 0xC0 -> 0x80, 0x30 -> 0x40, 0x0C -> 0x20, 0x03 -> 0x10 */
 export function mm2FacingBits(mask: number): number {
@@ -40,7 +41,11 @@ export interface HandlerInfo {
   variants: { cell?: number; facing?: number; lifted: Lifted; seg: number }[];
 }
 export interface ScreenEvents { screen: number; triplets: [number, number, number][]; segs: number[][]; strings: number[]; ext: ExtEntry[]; size: number; demoted: number }
-export interface EventBuild { evf: Uint8Array; screens: ScreenEvents[]; handlers: HandlerInfo[]; ext: ExtEntry[][]; cells: Set<number> }
+export interface EventBuild {
+  evf: Uint8Array; screens: ScreenEvents[]; handlers: HandlerInfo[]; ext: ExtEntry[][]; cells: Set<number>;
+  /** R4: the invented guild / skill squares that got a script (their page-1 bit is set by the world builder) */
+  services: ServiceCell[];
+}
 export interface EventOpts {
   /** null controls for the tests */
   wrong?: 'skipOffByOne' | 'swapText';
@@ -48,6 +53,8 @@ export interface EventOpts {
   tokenLen?: (op: number) => number;
   /** MM1 noises / dosound id -> MM2 sound id (-1 = none). Default: tables/sounds.ts (R3) */
   sound?: (id: number) => number;
+  /** R4: the five towns' guild bits (MM2 A4-26281[town], from the user's executable); absent = no invented guild / skill squares */
+  guildBits?: readonly number[];
 }
 
 /** MM1 text at a DS address -> MM2 record bytes (without the 0xFF terminator), from the user's files; null when no NUL within 600 bytes */
@@ -103,6 +110,7 @@ export function buildEvents(d: Mm1Data, o: EventOpts = {}): EventBuild {
   const cells = new Set<number>();
   for (const [op, len] of Object.entries(TOKEN_LEN)) if (o.tokenLen && o.tokenLen(Number(op)) !== len) throw new Error(`mm1-on-mm2: MM2 token length of opcode ${op} is ${o.tokenLen(Number(op))}, the emitter assumes ${len}`);
   const sound = o.sound ?? mm2Sound;
+  const extras = o.guildBits ? serviceCells(d) : [], services: ServiceCell[] = [];
   for (let s = 0; s < MM1_MAP_SCREENS; s++) {
     const sc = d.screens[s], name = sc.ovr.name.replace('.OVR', '');
     const ents = entriesOf(d, s);
@@ -120,9 +128,9 @@ export function buildEvents(d: Mm1Data, o: EventOpts = {}): EventBuild {
     const matches = GATE_MATCH[name] ?? [];
     for (const hi of byH.values()) if (matches.length === 1 && (lifted.get(hi.entry)!.r as { gate?: boolean }).gate)
       success.set(s * 0x10000 + hi.entry, liftHandler(d, s, matches[0], hi.index, hi.cells, writable));
-    // build the record, demoting the largest translations while it does not fit
     const demoted = new Set<number>();
-    let rec: ScreenEvents & { bytes: Uint8Array } | null = null;
+    let rec: ScreenEvents & { bytes: Uint8Array; services: ServiceCell[] } | null = null;
+    // MM1's own translations first (the largest demoted until the record fits), then the R4 invented squares in the room left (last kind dropped first)
     for (;;) {
       rec = buildRecord(d, s, byH, lifted, demoted, o, sound, success);
       if (rec.size <= EVENT_BUF_LEN) break;
@@ -131,7 +139,12 @@ export function buildEvents(d: Mm1Data, o: EventOpts = {}): EventBuild {
       if (!big) throw new Error(`mm1-on-mm2: screen ${s}'s event record does not fit (${rec.size} bytes)`);
       demoted.add(big.entry);
     }
+    for (const mine = extras.filter(x => x.screen === s); mine.length; mine.pop()) {
+      const r = buildRecord(d, s, byH, lifted, demoted, o, sound, success, mine);
+      if (r.size <= EVENT_BUF_LEN) { rec = r; break; }
+    }
     for (const hi of byH.values()) { handlers.push(hi); for (const [cell] of hi.cells) cells.add(s * 256 + cell); }
+    for (const x of rec.services) { services.push(x); cells.add(s * 256 + x.cell); }
     screens.push({ ...rec, demoted: demoted.size });
   }
   // the event file: 71 records (screens 0..54 built, the rest empty), 6-byte big-endian headers
@@ -146,7 +159,7 @@ export function buildEvents(d: Mm1Data, o: EventOpts = {}): EventBuild {
     evf[i * 6 + 4] = r.length >> 8; evf[i * 6 + 5] = r.length & 0xff;
     evf.set(r, off); off += r.length;
   });
-  return { evf, screens: screens.map(({ ...x }) => { delete (x as { bytes?: unknown }).bytes; return x; }), handlers, ext: screens.map(x => x.ext), cells };
+  return { evf, screens: screens.map(({ ...x }) => { delete (x as { bytes?: unknown }).bytes; delete (x as { services?: unknown }).services; return x; }), handlers, ext: screens.map(x => x.ext), cells, services };
 }
 
 /** handlers translated by a code-read override (R3) */
@@ -159,7 +172,8 @@ export function tokens(b: number[]): number {
 }
 
 function buildRecord(d: Mm1Data, s: number, byH: Map<number, HandlerInfo>, lifted: Map<number, ReturnType<typeof liftHandler>>, demoted: Set<number>,
-  o: EventOpts, sound: (id: number) => number, success: Map<number, ReturnType<typeof liftHandler>> = new Map()): ScreenEvents & { bytes: Uint8Array } {
+  o: EventOpts, sound: (id: number) => number, success: Map<number, ReturnType<typeof liftHandler>> = new Map(), extras: ServiceCell[] = []):
+  ScreenEvents & { bytes: Uint8Array; services: ServiceCell[] } {
   const sc = d.screens[s];
   const strings: number[] = [], strKeys: string[] = [], strIdx = new Map<string, number>(), strBytes: number[][] = [];
   const ext: ExtEntry[] = [], extIdx = new Map<string, number>();
@@ -262,6 +276,12 @@ function buildRecord(d: Mm1Data, s: number, byH: Map<number, HandlerInfo>, lifte
       for (const v of hi.variants) if (v.cell === cell) trip.push([cell, v.seg, FACING_OF_BIT[v.facing!]]);
     }
   }
+  // R4: the invented squares beside the inn (services.ts), all facings
+  const services: ServiceCell[] = [];
+  for (const x of extras) {
+    const b = serviceScript(x.kind, c => scope.text(0, c), o.guildBits?.[s] ?? 0);
+    if (b) { trip.push([x.cell, seg(b), 0xf0]); services.push(x); }
+  }
   if (o.wrong === 'swapText' && strBytes.length >= 2) [strBytes[0], strBytes[1]] = [strBytes[1], strBytes[0]];
   room = false;
   // record: triplets, 00 00 00, LE word = 2 + script bytes, segments (each ends 0xFF), strings (each ends 0xFF)
@@ -273,5 +293,5 @@ function buildRecord(d: Mm1Data, s: number, byH: Map<number, HandlerInfo>, lifte
   out.push(w & 0xff, w >> 8, ...scripts);
   for (const b of strBytes) out.push(...b, 0xff);
   if (segs.length > 0xfe) throw new Error(`mm1-on-mm2: screen ${s} has ${segs.length} script segments`);
-  return { screen: s, triplets: trip, segs, strings, ext, size: out.length, demoted: 0, bytes: Uint8Array.from(out) };
+  return { screen: s, triplets: trip, segs, strings, ext, size: out.length, demoted: 0, bytes: Uint8Array.from(out), services };
 }

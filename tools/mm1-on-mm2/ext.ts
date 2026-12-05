@@ -22,7 +22,8 @@ import { EXT, SRC_NPARTY, REGS_N as EMIT_REGS, EXT_PAGE, EXT_PAGE_OP, type ExtEn
 import { QUEST_LO, QUEST_HI } from './translate/lift.ts';
 import { OVR_DATA } from '../mm1/ovr.ts';
 import { xrun } from './translate/expr.ts';
-import { fieldRow, toMm1, toMm2, MM2_REC, MM2_ROSTER, FIELD_ROWS } from './tables/fields.ts';
+import { fieldRow, readField, writeField, MM2_REC, MM2_ROSTER, FIELD_ROWS } from './tables/fields.ts';
+import { mm2Item } from './tables/items.ts';
 
 export const REGS = 0, REGS_N = 0x100, QUEST = REGS + REGS_N, QUEST_N = QUEST_HI - QUEST_LO + 1, ROSTER_N = 48, OD_TAG = QUEST + ROSTER_N * QUEST_N, OD = OD_TAG + 1, OD_LEN = 0x600;
 export const FIGHT = OD + OD_LEN, FIGHT_LEN = 3 + 2 * 15;
@@ -62,7 +63,7 @@ const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 export function mm1Record(m: Mem, state: Uint8Array, k: number): Uint8Array {
   const out = new Uint8Array(0x80), r = rosterOf(m, k);
   if (r < 0) return out;
-  for (const [o1, o2, tr] of FIELD_ROWS) out[o1] = toMm1(tr, m.r8(g(MM2_ROSTER) + r * MM2_REC + o2));
+  for (const row of FIELD_ROWS) out[row[0]] = readField(m, g(MM2_ROSTER) + r * MM2_REC, row);
   for (let off = QUEST_LO; off <= QUEST_HI; off++) out[off] = state[QUEST + r * QUEST_N + off - QUEST_LO];
   return out;
 }
@@ -95,9 +96,9 @@ export function runExt(e: ExtEntry, c: ExtCtx): void {
   const setCond = (v: number) => m.w8(cond, v & 0xff);
   const value = (a: number[], st: Uint8Array) => (a[0] === 0 ? a[1] : a[0] === 1 ? a[2 + st[REGS + a[1]]] : xrun(a.slice(1), r => st[REGS + r]) & 0xff);
   // a member's MM1 field through the bridge (tables/fields.ts): the MM2 record of the party slot's roster index
-  const fieldAt = (k: number, off: number): [number, number] | null => {
+  const fieldAt = (k: number, off: number) => {
     const r = rosterOf(m, k), row = fieldRow(off);
-    return r < 0 || !row ? null : [g(MM2_ROSTER) + r * MM2_REC + row[1], row[2]];
+    return r < 0 || !row ? null : { rec: g(MM2_ROSTER) + r * MM2_REC, row };
   };
   switch (e[0]) {
     case EXT.STORE: c.state[REGS + e[1]] = m.r8(cond); return;
@@ -126,14 +127,14 @@ export function runExt(e: ExtEntry, c: ExtCtx): void {
     case EXT.LOG: c.log(e[1] === 1 ? 'gate' : 'untranslated', { screen: e[2], handler: e[3] }); return;
     case EXT.RAND: setCond(randRange(m, 1, e[1])); return;
     case EXT.EVAL: setCond(xrun(e.slice(1), r => c.state[REGS + r]) ? 1 : 0); return;
-    case EXT.FGET: { const f = fieldAt(e[1], e[2]); setCond(f ? toMm1(f[1], m.r8(f[0])) : 0); return; }
-    case EXT.FSET: { const f = fieldAt(e[1], e[2]); if (f) m.w8(f[0], toMm2(f[1], value(e.slice(3), c.state))); return; }
+    case EXT.FGET: { const f = fieldAt(e[1], e[2]); setCond(f ? readField(m, f.rec, f.row) : 0); return; }
+    case EXT.FSET: { const f = fieldAt(e[1], e[2]); if (f) writeField(m, f.rec, f.row, value(e.slice(3), c.state)); return; }
     case EXT.CSET: {
-      // MM1's chest byte i into the block, and the loot bytes into MM2's found buffer (opcode 0x2A's layout, rules7): items 2..4 -> A4-16156.. (ids
-      // provisional, tables/fields.ts), gold word 5/6 -> the u32 at A4-16144, gems 7 -> the u16 at A4-16146; state / level (0, 1) stay in the block
+      // MM1's chest byte i into the block, and the loot bytes into MM2's found buffer (opcode 0x2A's layout, rules7): items 2..4 -> A4-16156.. (the
+      // MM2 id, its instance flags at A4-16153.., no charges: MM1's chest item has none either; tables/items.ts), gold word 5/6 -> the u32 at A4-16144, gems 7 -> the u16 at A4-16146; state / level (0, 1) stay in the block
       const i = e[1], v = value(e.slice(2), c.state) & 0xff;
       c.state[CHEST + i] = v;
-      if (i >= 2 && i <= 4) { m.w8(g(-16156) + i - 2, v); m.w8(g(-16150) + i - 2, 0); m.w8(g(-16153) + i - 2, 0); }
+      if (i >= 2 && i <= 4) { const it = mm2Item(v); m.w8(g(-16156) + i - 2, it.id); m.w8(g(-16150) + i - 2, 0); m.w8(g(-16153) + i - 2, it.flags); }
       else if (i === 5 || i === 6) m.w32(g(-16144), c.state[CHEST + 5] | (c.state[CHEST + 6] << 8));
       else if (i === 7) m.w16(g(-16146), v);
       return;

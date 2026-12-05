@@ -2,8 +2,9 @@
  * MM1 on the MM2 engine (non-canonical, rebalanced): the dev-only shell entry of round R1 (docs/mm1-on-mm2/design.md 7.3). It needs **both** titles' files: it
  * looks in the data root for MM1 DOS under `mm1/dosega/` (or `mm1/`) and MM2 Amiga under `mm2/amiga/data/` (or `mm2/`), and in a combined `mm1-on-mm2/`
  * directory with `mm1/` and `mm2/` links. Load = the MM2 engine's own load, then `buildWorld` (world.ts). The engine is MM2's, unchanged, with the world's
- * optional hooks. Round R2 adds MM1's special-cell events translated at load into MM2 scripts (translate/, ext.ts); MM2's monsters / items / roster, and
- * MM1's EGA walker picture (no MM2 art before the art review).
+ * optional hooks. Round R2 adds MM1's special-cell events translated at load into MM2 scripts (translate/, ext.ts); R4 MM1's monsters and items as MM2
+ * records, MM1's town services, an empty roster and a new game through MM2's front end (creation with MM2's 8 classes) into Sorpigal; saves carry a world
+ * fingerprint. The picture is MM1's EGA walker view in play (no MM2 art before the art review) and MM2's front end in front mode.
  */
 import { Mm2Engine, REQUIRED as MM2_REQUIRED, describeEvent, type Mm2View, type Mm2Event, type Mm2World } from '../mm2/remake/engine';
 import { MM2_KEYMAP } from '../mm2/remake/shell-entry';
@@ -23,8 +24,10 @@ const COVERAGE: CoverageRow[] = [
   { area: 'MM2 rules (movement, map loader, battles, services, front end)', grade: 'harness', note: 'the MM2 engine unchanged (tools/mm2/remake/engine.ts); see its own coverage' },
   { area: 'World builder: MM1 map, attrib from getod bytes, area ranges, exits, entry squares, door locks, hybrid overland, solid edges, empty event file', grade: 'code', note: 'tools/mm1-on-mm2/world.ts; walk parity with MM1 Step (harness) in __tests__/world.test.ts' },
   { area: 'MM1 events: translator core (R2)', grade: 'code', note: 'tools/mm1-on-mm2/translate/: handlers lifted and emitted as MM2 scripts + extension calls at load; each translated handler graded against the MM1 interpreter (__tests__/translate.test.ts, differential); untranslated handlers log and do nothing' },
-  { area: 'MM1 events: fixed fights, party loops, member fields, statues, gates (R3)', grade: 'open', note: 'untranslated this round (inert with a log line); gates are never lifted' },
-  { area: 'MM1 monsters, items, services, balance, art', grade: 'open', note: 'rounds R4-R6: MM2 content for now' },
+  { area: 'MM1 events: fixed fights, party loops, member fields, statues, gates by reference (R3)', grade: 'code', note: 'graded same in the differential; gates run on the user\'s overlay (gate-run.ts), never decoded' },
+  { area: 'MM1 monsters and items as MM2 records; item bridge, condition bijection (R4)', grade: 'code', note: 'content.ts, tables/monsters.ts, tables/items.ts (overflow folded onto instance flags; the extended table is open); round trips in __tests__/content.test.ts' },
+  { area: 'Town services: blacksmith, temple, tavern food, loot rows, Fly / Nature\'s Gate; invented guild and skill squares (R4)', grade: 'code', note: 'town.ts, translate/services.ts (MM2 opcodes, own texts); MM2 halls have no level limit' },
+  { area: 'New game: MM2 front end into Sorpigal, empty roster; save fingerprint (R4)', grade: 'code', note: 'shell-entry.ts; balance (R5) and art review (R6) open' },
 ];
 
 export const M1m2Engine: Engine<M1m2World, unknown, unknown, Mm2Event, Mm2View> = {
@@ -46,7 +49,30 @@ export const M1m2Engine: Engine<M1m2World, unknown, unknown, Mm2Event, Mm2View> 
     return buildWorld(readMm1(mm1InputOf(subSet(files, p.mm1))), mm2);
   },
   coverage(): CoverageRow[] { return COVERAGE; },
+  save(st: unknown): Uint8Array {
+    const o = JSON.parse(new TextDecoder().decode(Mm2Engine.save(st as Parameters<typeof Mm2Engine.save>[0])));
+    o.m1m2 = worldFingerprint((st as { world: M1m2World }).world);
+    return new TextEncoder().encode(JSON.stringify(o));
+  },
+  restore(world: M1m2World, bytes: Uint8Array) {
+    const o = JSON.parse(new TextDecoder().decode(bytes));
+    if (o.m1m2 !== worldFingerprint(world)) throw new Error('mm1-on-mm2: the save was made with another world build (other files, tables or translator)');
+    return Mm2Engine.restore(world, bytes);
+  },
 };
+
+/** R4: the world a save belongs to: FNV-1a over every buffer the builder made (map, attrib, event file, monsters, items, data image) and the builder version */
+export const WORLD_BUILD = 4;
+const FP = new WeakMap<object, string>();
+export function worldFingerprint(w: M1m2World): string {
+  let f = FP.get(w);
+  if (f) return f;
+  let h = 0x811c9dc5 ^ WORLD_BUILD;
+  for (const b of [w.map, w.attribRaw, w.evf, w.monstersRaw, w.itemsRaw, w.img]) { for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 0x01000193) >>> 0; h = Math.imul(h ^ b.length, 0x01000193) >>> 0; }
+  f = `w${WORLD_BUILD}-${h.toString(16).padStart(8, '0')}`;
+  FP.set(w, f);
+  return f;
+}
 
 const flag = (name: string) => typeof location !== 'undefined' && new URLSearchParams(location.search).has(name);
 
@@ -57,10 +83,10 @@ export const m1m2Entry: EngineEntry = {
   engine: M1m2Engine,
   hints: {
     keymap: MM2_KEYMAP,
-    help: 'Dev build (round R2, events core): MM1\'s 55 screens on the MM2 engine; MM2 rules, monsters and party; MM1 special cells run translated scripts (about half of them; the rest do nothing and log). Cursor keys / W S Q E move and turn. The picture is MM1\'s own EGA walker view. ?hud=1 shows the MM2 debug HUD.',
+    help: 'Dev build (round R4, content): MM1\'s 55 screens, monsters, items and town services on the MM2 engine with MM2 rules. A new game starts at MM2\'s front end: make characters (MM2\'s 8 classes) from the title menu, pick them on the roster screen (Ctrl-letters) and Z sets out from Sorpigal. Beside each inn: a guild and two skill teachers (invented). MM1 special cells run translated scripts. Cursor keys / W S Q E move and turn. The picture is MM1\'s own EGA walker view. ?hud=1 shows the MM2 debug HUD; ?front=0 starts in Sorpigal with six blank roster records (debug).',
     describeEvent: (e: Mm2Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
     hud: (v: Mm2View) => (flag('hud') ? hudLines(v, new Mm2Keys(), []).filter(l => !l.startsWith('W/S move')).slice(0, 18) : []),
-    newGameOptions: { front: false, screen: 0 },
+    newGameOptions: typeof location !== 'undefined' && new URLSearchParams(location.search).get('front') === '0' ? { front: false, screen: 0 } : { front: true },
     viewFactory: async ctx => (await import('./view')).createM1m2View(ctx),
   },
 };

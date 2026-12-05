@@ -129,14 +129,14 @@ describe('mm1-on-mm2 R2: lifter and emitter (synthetic handlers)', () => {
     expect(bytes).toEqual([0x0d, 0xf0, 0x0d, 0x80, 0x13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(s.exts).toEqual([[EXT.FIGHT, 1, 0, 0]]);
   });
-  it('R3: a fixed fight (the group written before encountr) becomes opcode 12 with the provisional monster ids', () => {
-    // given = 1, count 2, levels (2, 3), types (5, 1): MM1 records (2-1)*16+5-1 = 20 and (3-1)*16+1-1 = 32 -> placeholder ids 21, 33
+  it('R3: a fixed fight (the group written before encountr) becomes opcode 12 with the R4 monster ids', () => {
+    // given = 1, count 2, levels (2, 3), types (5, 1): MM1 records (2-1)*16+5-1 = 20 and (3-1)*16+1-1 = 32 -> MM2 records 20, 32 (tier = level, record = MM1 index; record 0 -> the mirror 0xE0)
     const mov = (a: number, v: number) => [0xc6, 0x06, ...w16(a), v];
     const o = synth('SYNTHH', [...mov(0x3c21, 1), ...mov(0x3c1d, 2), ...mov(0x3c29, 2), ...mov(0x3c2a, 3), ...mov(0x3c58, 5), ...mov(0x3c59, 1), ...CALL(H.encountr)]);
     const { bytes, s } = liftEmit(o);
-    expect(bytes).toEqual([0x0d, 0xf0, 0x0d, 0x80, 0x12, 21, 33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(bytes).toEqual([0x0d, 0xf0, 0x0d, 0x80, 0x12, 20, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(s.exts).toEqual([[EXT.FIGHT, 0, 0, 2, 2, 3, 5, 1]]);
-    expect(mm2FightSlots([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11, 11])).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 3]);
+    expect(mm2FightSlots([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11, 11])).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 3]); expect(mm2FightSlots([0])[0]).toBe(0xe0);
     expect([mm1MonsterIndex(0, 1), mm1MonsterIndex(13, 1), mm1MonsterIndex(1, 0), mm1MonsterIndex(12, 16)]).toEqual([-1, -1, -1, 191]);
   });
   it('a random fight with a cell erase emits ERASE then opcode 13', () => {

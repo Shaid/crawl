@@ -296,11 +296,17 @@ describe.skipIf(!have)('MM1 on MM2, R1: the world', () => {
   it('special cells: bit 0x80 kept on standard-miss cells and (R2) on cells with a dispatcher entry; flag bits 0x20 / 0x08 / 0x02 copied', () => {
     const w = world();
     const ev = w.ext.events!;
+    // R4: the invented guild / skill squares beside the inns are special cells MM1 does not have (translate/services.ts)
+    const invented = new Set(ev.services.map(x => x.screen * 256 + x.cell));
+    // every town has its guild; a screen whose record is full drops the last kinds (Dusk: no pathfinding teacher; MM1's translations come first)
+    expect(new Set(ev.services.filter(x => x.kind === 'guild').map(x => x.screen))).toEqual(new Set([0, 1, 2, 3, 4]));
+    expect(ev.services.length).toBeGreaterThanOrEqual(14);
     for (let s = 0; s < 55; s++) {
       const sc = w.mm1.screens[s], inf = w.ext.info.screens[s];
       let set = 0;
       for (let c = 0; c < 256; c++) {
         const col = w.map[s * 512 + 256 + c];
+        if (invented.has(s * 256 + c)) { expect(col & 0x80).toBe(0x80); expect(sc.page1[c] & 0x80).toBe(0); continue; }
         expect(col & 0x2a).toBe(sc.page1[c] & 0x2a);
         if (col & 0x80) { set++; expect(sc.page1[c] & 0x80).toBe(0x80); expect(sc.standardMiss || ev.cells.has(s * 256 + c)).toBe(true); }
         if (ev.cells.has(s * 256 + c) && sc.page1[c] & 0x80) expect(col & 0x80).toBe(0x80);

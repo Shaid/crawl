@@ -3,7 +3,7 @@
  * memory, the byte buffers the MM2 remake engine (tools/mm2/remake/engine.ts) loads, from the user's MM1 DOS files (MM.EXE, MAZEDATA.DTA, the 55 overlays)
  * and the user's MM2 Amiga world. Nothing built here is written anywhere; no retail byte is committed (the tables in `tables/` are integers).
  *
- * What it builds (MM2 monsters, items, spells, roster and executable stay MM2's own this round):
+ * What it builds (R4 adds monsters, items, town rows, travel tables and an empty roster: content.ts, town.ts; MM2's spells and code stay MM2's own):
  * - `map`: 60 screens x 512 bytes; screen n = MM1 screen n, slots 55..59 empty. Indoors page 0 (walls) is MM1's, page 1 is MM1's flag bits (0x80 special,
  *   0x20 dark, 0x08 no rest, 0x02 anti-magic: all four mean the same to MM2) with the 0x55 wall bits set exactly on the faces MM1's step forward refuses
  *   (CODE+0x4D7E, `Step` in tools/mm1/world.ts, harness: the page-1 layer bit, or a wall code whose `getod(0x1E + kind)` is 4). Doors: a face MM1 can open
@@ -29,6 +29,10 @@ import { Mm1Mem, image, TOWN_STARTS } from '../mm1/remake/image.ts';
 import { g } from '../mm2/rules-mem.ts';
 import { DATA_BASE } from '../mm2/remake/image.ts';
 import { decodeAttrib } from '../mm2/attrib.ts';
+import { decodeMonsters } from '../mm2/monsters.ts';
+import { decodeItems } from '../mm2/items.ts';
+import { buildMonstersRaw, buildItemsRaw } from './content.ts';
+import { patchContent, type ContentInfo } from './town.ts';
 import { EVENT_LOCATION_COUNT } from '../mm2/event.ts';
 import type { Mm2World, Mm2WorldExt } from '../mm2/remake/engine.ts';
 import { buildEvents, type EventBuild, type EventOpts } from './translate/events.ts';
@@ -56,7 +60,7 @@ export const faceKey = (s: number, cell: number, dir: number) => (s << 10) | (ce
 
 export interface Mm1Input { exe: Uint8Array; maze: Uint8Array; ovr(name: string): Uint8Array | undefined }
 export interface Mm1Screen { index: number; slug: string; page0: Uint8Array; page1: Uint8Array; ovr: Ovr; od: Uint8Array; layout: Layout | null; standardMiss: boolean }
-export interface Mm1Data { slugs: string[]; screens: Mm1Screen[]; mem: Mm1Mem; exits: number[][] }
+export interface Mm1Data { slugs: string[]; screens: Mm1Screen[]; mem: Mm1Mem; exits: number[][]; /** R4: the user's MM.EXE (monster / item / town tables, read at load) */ exe: Uint8Array }
 
 /** MM1's miss path CS:0xF4B5 is the standard one when it is `call erase` (CODE+0x4449) then `jmp encountr` (CODE+0x45FD) (game-rules 5.1: 24 overlays; 28 have
  *  their own path, which the translator handles in R3). Decoded from the 8086 encodings (E8 / E9 rel16), no code bytes stored. */
@@ -79,7 +83,7 @@ export function readMm1(f: Mm1Input): Mm1Data {
   }
   const mem = Mm1Mem.fromImage(image(f.exe));
   const exits = screens.map(sc => [0x08, 0x0b, 0x0e, 0x11].map(o => resolveExit(mem, sc.od[o], sc.od[o + 1], sc.od[o + 2]) ?? sc.index));
-  return { slugs, screens, mem, exits };
+  return { slugs, screens, mem, exits, exe: f.exe };
 }
 
 /** `loadmaze`'s screen key search (harness `screenKey`, tools/mm1/ovr.ts) for an exit (id low, id high, section); null when the key is not in the 55-entry
@@ -213,6 +217,10 @@ export interface BuildOptions {
   events?: 'translate' | 'empty';
   /** options of the event translator (null controls, the MM2 token-length check) */
   eventOpts?: EventOpts;
+  /** R4: MM1's monsters / items as the world's records ('mm1', default) or MM2's own ('mm2': a null control) */
+  content?: 'mm1' | 'mm2';
+  /** R4: the roster a new game loads: empty (default: creation through MM2's front end, no hirelings) or MM2's roster.dat (tests that need a party) */
+  roster?: 'empty' | 'mm2';
 }
 
 export interface M1m2Ext extends Mm2WorldExt {
@@ -222,7 +230,7 @@ export interface M1m2Ext extends Mm2WorldExt {
   /** log lines of extension calls that only log (untranslated handlers, gates) */
   log: { what: string; screen: number; handler: number }[];
 }
-export type M1m2World = Mm2World & { ext: M1m2Ext; mm1: Mm1Data };
+export type M1m2World = Mm2World & { ext: M1m2Ext; mm1: Mm1Data; /** R4: the rewritten service / loot / travel rows (null with `content: 'mm2'`) */ content: ContentInfo | null };
 
 const rd = (img: Uint8Array, off: number) => img[g(off) - DATA_BASE];
 const wr = (img: Uint8Array, off: number, v: number) => { img[g(off) - DATA_BASE] = v & 0xff; };
@@ -238,7 +246,7 @@ const EVENTS = new WeakMap<Mm1Data, Map<string, EventBuild>>();
 function eventsOf(mm1: Mm1Data, eo: EventOpts = {}): EventBuild {
   let per = EVENTS.get(mm1);
   if (!per) EVENTS.set(mm1, (per = new Map()));
-  const key = JSON.stringify({ wrong: eo.wrong ?? null, tok: !!eo.tokenLen, snd: !!eo.sound });
+  const key = JSON.stringify({ wrong: eo.wrong ?? null, tok: !!eo.tokenLen, snd: !!eo.sound, gb: eo.guildBits ?? null });
   let b = per.get(key);
   if (!b || eo.tokenLen || eo.sound) { b = buildEvents(mm1, eo); per.set(key, b); }
   return b;
@@ -262,7 +270,8 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
   if (o.wrong === 'swapNeighbour') { const e = exits[OVERLAND_LO + 9]; [e[0], e[2]] = [e[2], e[0]]; }
   const d: Mm1Data = { ...mm1, exits };
   const regions = mm1Regions(d);
-  const events = o.events === 'empty' ? null : eventsOf(mm1, o.eventOpts);
+  const guildBits = [0, 1, 2, 3, 4].map(t => rd(mm2.img, -26281 + t));
+  const events = o.events === 'empty' ? null : eventsOf(mm1, { guildBits, ...o.eventOpts });
   // the emitter's token lengths must be the user's MM2 skip table (A4-27848, words; rules7 `skip`): a translated skip counts tokens
   if (events) for (const [op, len] of Object.entries(TOKEN_LEN)) {
     const a = g(-27848) - DATA_BASE + 2 * Number(op), got = (mm2.img[a] << 8) | mm2.img[a + 1];
@@ -378,6 +387,8 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
     }
     screens.push(info);
   }
+  // R4: the invented guild / skill squares beside the inns (translate/services.ts) are special cells
+  for (const x of events?.services ?? []) map[x.screen * 512 + 256 + x.cell] |= 0x80;
   for (let s = MM1_MAP_SCREENS; s < SCREENS; s++) screens.push({ kind: 'unused', exits: [s, s, s, s], entry: [8, 8], set: 0, doorsMade: 0, doorsUnmade: 0, specialKept: 0, specialCleared: 0 });
 
   // ---- attrib ----
@@ -447,7 +458,15 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
       return solid.has(k) || (back && backSolid.has(k));
     },
   };
-  return { ...mm2, img, map, attribRaw, attrib: decodeAttrib(attribRaw), evf, ext, mm1: d };
+  // ---- R4 content: monsters, items, loot rows, town services, travel tables, the roster ----
+  const content = o.content === 'mm2' ? null : patchContent(img, mm1, mm2);
+  const monstersRaw = content ? buildMonstersRaw(mm1.exe, mm2.monstersRaw) : mm2.monstersRaw;
+  const itemsRaw = content ? buildItemsRaw(mm1.exe, mm2.itemsRaw) : mm2.itemsRaw;
+  const rosterRaw = o.roster === 'mm2' ? mm2.rosterRaw : new Uint8Array(mm2.rosterRaw.length);
+  return {
+    ...mm2, img, map, attribRaw, attrib: decodeAttrib(attribRaw), evf, ext, mm1: d, content, monstersRaw, itemsRaw, rosterRaw,
+    monsterNames: decodeMonsters(monstersRaw).map(r => r.name), itemNames: decodeItems(itemsRaw).map(r => r.name),
+  };
 }
 
 /** the entry square (attrib +0x0E): a town's inn exit, else the start the harness event table gives (tools/mm1/starts.ts), else the first square with no

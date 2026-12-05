@@ -25,7 +25,7 @@ import { runExt, extEntryOf, OD, QUEST, QUEST_N, REGS, REGS_N, FIGHT, CHEST, CHE
 import { EXT_PAGE_OP, EXT } from './emit.ts';
 import { FF, CHEST_LO } from './lift.ts';
 import { xeval, xconsts, xsyms, type X } from './expr.ts';
-import { FIELD_ROWS, toMm1, toMm2, MM2_REC, MM2_ROSTER } from '../tables/fields.ts';
+import { FIELD_ROWS, readField, writeField, MM2_REC, MM2_ROSTER } from '../tables/fields.ts';
 import { mm1MonsterIndex, mm1IndexOfId } from '../tables/monsters.ts';
 import { resolveExit, type M1m2World, type Mm1Data } from '../world.ts';
 
@@ -185,7 +185,7 @@ function fightMm1(m: Mm1Mem): string {
   const capped = n <= 10 ? idx : [...idx.slice(0, 10), ...new Array(n - 10).fill(idx[10])];
   return `fight fixed flags=${flags} total=${m.r8(FF.total)} mons=${capped.join(',')} group=${raw.join(',')}`;
 }
-/** the same from the MM2 side: the slots opcode 0x12 left (A4-4574.., A4-30654) read back through the provisional ids, the rest from the extension FIGHT block */
+/** the same from the MM2 side: the slots opcode 0x12 left (A4-4574.., A4-30654) read back through the R4 ids, the rest from the extension FIGHT block */
 function fightMm2(m: Mem, ext: Uint8Array): string {
   const flags = ext[FIGHT];
   if (m.r8(g(-31083)) !== 0x80) return flags ? `fight flags=${flags}` : 'fight';
@@ -254,9 +254,9 @@ export function runMm2(w: M1m2World, sc: Scenario): Obs {
   for (const [k, off, v] of sc.quest) ext[QUEST + roster(k) * QUEST_N + off - QUEST_LO] = v;
   // the bridged member fields: every mapped byte of the six records from the MM1 record the MM1 side starts with (zeros + the scenario's fields)
   const rec = (k: number) => g(MM2_ROSTER) + roster(k) * MM2_REC;
-  for (let k = 0; k < 6; k++) for (const [off, o2, tr] of FIELD_ROWS) {
-    const f = sc.fields.find(q => q[0] === k && q[1] === off);
-    m.w8(rec(k) + o2, toMm2(tr, f ? f[2] : 0));
+  for (let k = 0; k < 6; k++) for (const row of FIELD_ROWS) {
+    const f = sc.fields.find(q => q[0] === k && q[1] === row[0]);
+    writeField(m, rec(k), row, f ? f[2] : 0);
   }
   const cellAt = g(CELLS) + sc.cell;
   const bit0 = m.r8(cellAt) & 0x80;
@@ -303,7 +303,7 @@ export function runMm2(w: M1m2World, sc: Scenario): Obs {
   const quest: number[] = [];
   for (let k = 0; k < sc.nparty; k++) for (let off = QUEST_LO; off <= QUEST_HI; off++) quest.push(ext[QUEST + roster(k) * QUEST_N + off - QUEST_LO]);
   const fields: number[] = [];
-  for (let k = 0; k < sc.nparty; k++) for (const [, o2, tr] of FIELD_ROWS) fields.push(toMm1(tr, m.r8(rec(k) + o2)));
+  for (let k = 0; k < sc.nparty; k++) for (const row of FIELD_ROWS) fields.push(readField(m, rec(k), row));
   const chest = Array.from(ext.subarray(CHEST, CHEST + CHEST_LEN));
   return { texts, end, erased, od, quest, fields, chest, keys: ki, rands: m.ri };
 }
