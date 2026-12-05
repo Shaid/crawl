@@ -20,6 +20,27 @@ export interface Mem {
   w8(a: number, v: number): void;
   w16(a: number, v: number): void;
   w32(a: number, v: number): void;
+  /** remake-only, optional (MM1 on MM2, docs/mm1-on-mm2/design.md 8 "items past 256"): absent = MM2 as harnessed */
+  xitem?: ItemPage | null;
+}
+
+/**
+ * Remake-only item page (MM1 on the MM2 engine): item records past MM2's 256, each selected by an item's (id, instance flags) pair. The game stores an item as
+ * three parallel bytes (id, charges, flags) and its own code moves all three together everywhere (pack, equipped slots, found buffer, shop slots), so the flags
+ * byte carries the page; the id stays a byte of MM2's class ranges (every id-range rule unchanged). `rec` = the address of the extra record for the pair, or
+ * undefined for MM2's own record A4-16126 + 20 * id.
+ */
+export interface ItemPage { rec(id: number, flags: number): number | undefined }
+/** the items.dat record of `id` (A4-16126 + 20 * id); with the remake-only item page, the page's record of (id, the flags byte at `flagsAt`). The flags byte is
+ *  read only when a page is installed, so a harnessed port's read footprint is unchanged without it */
+export function itemRecAt(m: Mem, id: number, flagsAt?: number): number {
+  if (m.xitem && flagsAt !== undefined) { const r = m.xitem.rec(id & 0xff, m.r8(flagsAt)); if (r !== undefined) return r; }
+  return A4V - 16126 + id * 20;
+}
+/** as `itemRecAt` with the flags value already known */
+export function itemRecOf(m: Mem, id: number, flags?: number): number {
+  if (m.xitem && flags !== undefined) { const r = m.xitem.rec(id & 0xff, flags & 0xff); if (r !== undefined) return r; }
+  return A4V - 16126 + id * 20;
 }
 
 export class StrictMem implements Mem {

@@ -16,6 +16,13 @@ Code: `tools/mm2/remake/`. It contains no rule logic and no UI: every rule is a 
 | `keys.ts`, `browser.ts`, `shell-entry.ts` | Key policy (pure, tested), walker-page hook (`?game=mm2&play=1`, optional `&seed=N&map=SCREEN`), and the registry entry for the generic shell (one line to add in `tools/remake/engines.ts`). |
 | `node-files.ts` | Node-side `FileSet` over `data/mm2/amiga/data/` for tests and headless runs. |
 
+**Optional item page (H6, 2026-12-05, MM1 on MM2 only).** `Mm2World.xitems = { raw, keys, names }` adds item records 256 + k selected by an item's
+(id, instance flags) pair. Without it nothing changes (no region, no page, no hook; every MM2 vector unchanged). With it the engine maps the records
+read only at `XIT_BASE` (`image.ts`) and sets `FlatMem.xitem` (rules-mem `ItemPage`); the rule ports read a record through rules-mem `itemRecAt(m, id,
+flagsAt)` (rules3 equip / unequip / stat bonus, rules4 equip command, rules8 restock, rules9 item list, rules11 use; the flags byte is read only when a
+page is installed, so strict footprints are unchanged), and routines on the 68000 interpreter get a pre-instruction hook (`M68k.hooks`, null by default)
+at the 11 record-read sites that know the item's flags (cpu.ts `ITEM_SITES`). Census, gaps and tests: `docs/mm1-on-mm2/design.md` §8 R4b note.
+
 Flow: `detect(files)` (file names and sizes of `mm2` 181,524, `map.dat`, `attrib.dat`, `monsters.dat`, `items.dat`, `spells.dat`, `roster.dat`, plus the hunk magic) -> `load(files, 'amiga')` (immutable: DATA image, the data files, decoded names) -> `newGame(world, seed)` -> `step(state, cmds)` -> `view(state)`.
 
 **Turn based.** `timing = { tickMs: 100, mode: 'turn' }`: nothing happens without a command; `step(st, [])` returns `[]` and changes no byte (tested). One command is one step of play and one engine `tick`.

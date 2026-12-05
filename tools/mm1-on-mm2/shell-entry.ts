@@ -25,7 +25,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'World builder: MM1 map, attrib from getod bytes, area ranges, exits, entry squares, door locks, hybrid overland, solid edges, empty event file', grade: 'code', note: 'tools/mm1-on-mm2/world.ts; walk parity with MM1 Step (harness) in __tests__/world.test.ts' },
   { area: 'MM1 events: translator core (R2)', grade: 'code', note: 'tools/mm1-on-mm2/translate/: handlers lifted and emitted as MM2 scripts + extension calls at load; each translated handler graded against the MM1 interpreter (__tests__/translate.test.ts, differential); untranslated handlers log and do nothing' },
   { area: 'MM1 events: fixed fights, party loops, member fields, statues, gates by reference (R3)', grade: 'code', note: 'graded same in the differential; gates run on the user\'s overlay (gate-run.ts), never decoded' },
-  { area: 'MM1 monsters and items as MM2 records; item bridge, condition bijection (R4)', grade: 'code', note: 'content.ts, tables/monsters.ts, tables/items.ts (overflow folded onto instance flags; the extended table is open); round trips in __tests__/content.test.ts' },
+  { area: 'MM1 monsters and items as MM2 records; item bridge, condition bijection (R4)', grade: 'code', note: 'content.ts, tables/monsters.ts, tables/items.ts (R4b: the 21 overflow items own records 256..276 through the engine\'s optional item page H6); round trips in __tests__/content.test.ts' },
   { area: 'Town services: blacksmith, temple, tavern food, loot rows, Fly / Nature\'s Gate; invented guild and skill squares (R4)', grade: 'code', note: 'town.ts, translate/services.ts (MM2 opcodes, own texts); MM2 halls have no level limit' },
   { area: 'New game: MM2 front end into Sorpigal, empty roster; save fingerprint (R4)', grade: 'code', note: 'shell-entry.ts; balance (R5) and art review (R6) open' },
 ];
@@ -61,14 +61,15 @@ export const M1m2Engine: Engine<M1m2World, unknown, unknown, Mm2Event, Mm2View> 
   },
 };
 
-/** R4: the world a save belongs to: FNV-1a over every buffer the builder made (map, attrib, event file, monsters, items, data image) and the builder version */
-export const WORLD_BUILD = 4;
+/** R4: the world a save belongs to: FNV-1a over every buffer the builder made (map, attrib, event file, monsters, items, the item page, data image) and the
+ *  builder version (5 = R4b: the item page) */
+export const WORLD_BUILD = 5;
 const FP = new WeakMap<object, string>();
 export function worldFingerprint(w: M1m2World): string {
   let f = FP.get(w);
   if (f) return f;
   let h = 0x811c9dc5 ^ WORLD_BUILD;
-  for (const b of [w.map, w.attribRaw, w.evf, w.monstersRaw, w.itemsRaw, w.img]) { for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 0x01000193) >>> 0; h = Math.imul(h ^ b.length, 0x01000193) >>> 0; }
+  for (const b of [w.map, w.attribRaw, w.evf, w.monstersRaw, w.itemsRaw, w.xitems?.raw ?? new Uint8Array(0), Uint8Array.from((w.xitems?.keys ?? []).flatMap(k => [k >> 8, k & 0xff])), w.img]) { for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 0x01000193) >>> 0; h = Math.imul(h ^ b.length, 0x01000193) >>> 0; }
   f = `w${WORLD_BUILD}-${h.toString(16).padStart(8, '0')}`;
   FP.set(w, f);
   return f;

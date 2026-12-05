@@ -13,7 +13,7 @@
  * Keys are the host's (`SvcIo.key`: the game's one key reader CODE+0x97A2 serves the whole service, its prompts and messages). Text, windows and
  * the character sheet are UI (the optional `ui` hook reports what a screen would show). Retail text and tables are never in this file.
  */
-import { type Mem, g } from './rules-mem.ts';
+import { type Mem, g, itemRecAt } from './rules-mem.ts';
 import { charPtr, randRange, train } from './rules.ts';
 import { xpNeeded, trainingCost } from './rules3.ts';
 import { shopPrice, buyItem } from './rules5.ts';
@@ -331,7 +331,7 @@ export function restock(m: Mem, o: SvcOpts = {}) {
     const who = m.r32(A(-23102));
     for (let i = 0; i < 6; i++) {
       m.w8(A(-23052) + i, m.r8(who + 58 + i)); m.w8(A(-23064) + i, m.r8(who + 64 + i)); m.w8(A(-23070) + i, m.r8(who + 70 + i));
-      m.w32(A(-23046) + 4 * i, (A(-16126) + 20 * m.r8(who + 58 + i)) >>> 0);
+      m.w32(A(-23046) + 4 * i, itemRecAt(m, m.r8(who + 58 + i), who + 70 + i) >>> 0);   // MM2: A4-16126 + 20 * id (item page: rules-mem)
     }
   } else {
     const t = STOCK[mode];
@@ -340,7 +340,8 @@ export function restock(m: Mem, o: SvcOpts = {}) {
     for (let i = 0; i < 6; i++) {
       const id = m.r8(A(t[0]) + off + i);
       m.w8(A(-23052) + i, id);
-      m.w32(A(-23046) + 4 * i, (A(-16126) + 20 * id) >>> 0);
+      // MM2: A4-16126 + 20 * id; the item page keys lists 1 and 3 by their plus bytes (list 2's are the day's plus, list 4's are counts: MM2's own record)
+      m.w32(A(-23046) + 4 * i, itemRecAt(m, id, mode === 1 || mode === 3 ? A(t[1]) + off + i : undefined) >>> 0);
       m.w8(A(-23070) + i, m.r8(A(t[1]) + off + i));
     }
     if (mode === 2 && !o.flatStock) {

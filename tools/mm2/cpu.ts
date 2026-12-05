@@ -6,7 +6,7 @@
  * calls are logged, the operating system's own calls are quiet. Nothing retail is stored: the code and the strings it prints come from the user's file.
  */
 import { M68k, type Bus, type Stub } from './m68k.ts';
-import { A4V, g, type Mem } from './rules-mem.ts';
+import { A4V, g, type Mem, type ItemPage } from './rules-mem.ts';
 import type { Cell } from '../mm-classic/mm2/textscreen.ts';
 import { fnv } from '../mm-classic/mm2/grid-hash.ts';
 
@@ -185,6 +185,42 @@ export interface CpuHost {
   onBlit?(handle: number, clip: number, x: number, y: number): void;
 }
 
+/**
+ * Remake-only (MM1 on MM2, docs/mm1-on-mm2/design.md 8 "items past 256"): the game's every read of an items.dat record (census of the user's CODE: 17 sites, all
+ * `MULU id, 20` then `LEA A4-16126 (+field), An`) with where that item's flags byte is at the LEA (from the routine's frame). With a page installed on the memory
+ * (rules-mem `ItemPage`), the hook turns D0 = 20 * id into the page record's offset from the table, so the LEA and every pointer made from it reach the page record.
+ * Sites without an entry read a record before the item has flags or with no flags at all (loot roll 0x122A6, service item 0xD974, quests 0x18E9A / 0x190DA /
+ * 0x19358 / 0x196F0) and keep MM2's record; the overlay's loader OVL+0x6CA / 0x6E6 is not run (the engine loads the tables).
+ */
+const s16v = (v: number) => (v << 16) >> 16;
+type FlagsAt = (c: M68k) => number;
+const slotKey = (ch: number, k: number) => (k >= 0x41 ? ch + 0x46 + k - 0x41 : ch + 0x34 + k - 0x31);
+export const ITEM_SITES: Record<number, FlagsAt> = {
+  0x037a8: c => c.bus.r32(c.a[5] - 8) + 12,                                                          // CODE+0x3730 the item list: the id's address + 12
+  0x0ea52: c => slotKey(c.bus.r32(c.a[5] + 8), s16v(c.bus.r16(c.a[5] - 4))),                        // CODE+0xE94A use (explore): A-F pack, 1-6 equipped
+  0x0ee6a: c => c.bus.r32(c.a[5] + 8) + 0x46 + s16v(c.bus.r16(c.a[5] - 4)),                         // CODE+0xED9C equip command: the pack letter - 'A'
+  0x0f132: c => c.bus.r32(c.a[5] + 8) + 0x34 + s16v(c.bus.r16(c.a[5] + 12)),                        // CODE+0xF110 remove the stat bonus (ch, slot)
+  0x0f1e2: c => c.bus.r32(c.a[5] + 8) + 0x34 + s16v(c.bus.r16(c.a[5] + 12)),                        // CODE+0xF1C0 apply the stat bonus
+  0x0f2aa: c => c.bus.r32(c.a[5] + 8) + 0x34 + s16v(c.bus.r16(c.a[5] + 12)),                        // CODE+0xF270 unequip_item
+  0x0f3a6: c => c.bus.r32(c.a[5] + 8) + 0x34 + s16v(c.bus.r16(c.a[5] + 12)),                        // CODE+0xF36C equip_item
+  0x13a68: c => slotKey(c.bus.r32(c.a[5] - 4), s16v(c.bus.r16(c.a[5] - 8))),                        // CODE+0x1394A use (battle)
+  0x1ac3e: c => c.a[5] - 3,                                                                         // CODE+0x1AB0C found item to a pack: its flags local
+  0x1b6c4: c => c.bus.r32(A4V - 0x5a3e) + 0x46 + s16v(c.bus.r16(c.a[5] - 2)),                       // CODE+0x1B646 the shop mirrors the buyer's pack
+  0x1c114: c => { const md = s16v(c.bus.r16(A4V - 0x5ad0)); return md === 1 || md === 3 ? c.bus.r32(c.a[5] - 14) : -1; },   // CODE+0x1C00E stock lists 1 and 3
+};
+function installItemPage(cpu: M68k, page: ItemPage) {
+  const base = A4V - 16126;
+  cpu.hooks ??= new Map();
+  for (const [off, at] of Object.entries(ITEM_SITES)) cpu.hooks.set(CODE_BASE + Number(off), c => {
+    const d0 = c.d[0] >>> 0;
+    if (d0 % 20) return;
+    const fa = at(c);
+    if (fa < 0) return;
+    const rec = page.rec(d0 / 20, c.bus.r8(fa >>> 0));
+    if (rec !== undefined) c.d[0] = (rec - base) >>> 0;
+  });
+}
+
 const GFX: Record<number, string> = { 0x257ba: 'Move', 0x25778: 'Draw', 0x25828: 'Text', 0x257e8: 'APen', 0x257f8: 'BPen', 0x25808: 'DrMd' };
 const KEY_READERS = [0x097a2, 0x1e9ce, 0x22586, 0x03d8c];
 const OS_QUIET = [0x132e6, 0x06798, 0x22958, 0x22b4a, 0x22b7a, 0x22e3a, 0x23ed2, 0x25470, 0x23eaa, 0x257a8, 0x25842];
@@ -239,6 +275,7 @@ export class Machine {
     };
     this.cpu = new M68k(bus);
     this.install();
+    if (mem.xitem) installItemPage(this.cpu, mem.xitem);
   }
   stub(off: number, f: Stub) { this.cpu.stubs.set(CODE_BASE + off, f); }
   private install() {

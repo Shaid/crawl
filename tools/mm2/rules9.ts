@@ -15,7 +15,7 @@
  * (the executable's own strings, read from the user's `mm2`). Retail text and tables are never in this file. The copy-protection screen OVL+0x1288 the
  * start-up runs before the roster screen is described in game-rules 19.6 and is not ported.
  */
-import { type Mem, g } from './rules-mem.ts';
+import { type Mem, g, itemRecAt } from './rules-mem.ts';
 import { randRange } from './rules.ts';
 import { chargenSlot, chargenFlags, buildCharacter, rosterToggle } from './rules5.ts';
 
@@ -188,7 +188,7 @@ function items(F: Fe, rec: number, col: number) {
     t.gotoxy(col, k + 13);
     const id = m.r8(ids + k);
     if (!id) continue;
-    t.puts(bytesAt(F, A(-16126) + id * 20));
+    t.puts(bytesAt(F, itemRecAt(m, id, fl + k)));   // MM2: A4-16126 + 20 * id (item page: rules-mem)
     const plus = m.r8(fl + k) & 0x3f;
     if (plus) { t.putc(0x2b); t.number(plus, 1, 0x20); }
   }

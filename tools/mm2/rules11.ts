@@ -19,7 +19,7 @@
  * spell happened), `view` [key] (CODE+0x907A, the character sheet), `options` (CODE+0x13CCE, the options screen), `imsg` [n] (CODE+0x1374A, the item-use
  * message), `save` [x0, y0, x1, y1] / `restore` (the window layer's save-under, graphics driver commands 0x0B / 0x0C). Retail text and tables are never in this file.
  */
-import { type Mem, g } from './rules-mem.ts';
+import { type Mem, g, itemRecAt } from './rules-mem.ts';
 import { charPtr, unpackMonster, partyAttack, spellSpCost, spellGemGate, spellSpGate } from './rules.ts';
 import { spellCombatGate, spellLocationGate } from './rules3.ts';
 import { characterFlee } from './rules2.ts';
@@ -365,7 +365,7 @@ export function useCommand(B: Bc) {
   rule44E0(B);
   if (k === ESC) return;
   const id = k >= 0x41 ? m.r8(ch + 58 + k - 0x41) : m.r8(ch + 40 + k - 0x31);
-  const rec = A(-16126) + id * 20;
+  const rec = itemRecAt(m, id, k >= 0x41 ? ch + 0x46 + k - 0x41 : ch + 0x34 + k - 0x31);   // MM2: A4-16126 + 20 * id (item page: rules-mem)
   if (m.r8(rec + 15) === 0) { B.io.call('imsg', [0x0f]); return; }
   const calls = useItem(m, k >= 0x41 ? 'pack' : 'equip', ch, rec, k >= 0x41 ? k - 0x41 : k - 0x31);
   for (const [nm, a] of calls) {

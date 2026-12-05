@@ -6,13 +6,13 @@
 import { Machine, GfxPages, setupScreen, loadImage, CODE_BASE, type GfxOp, type Image } from '../cpu';
 import { g } from '../rules-mem';
 import { NUM_KEY_RET, typedNumber } from '../numline';
-import { DATA_BASE, WIN, MON_BASE, MON_LEN, EVF_BASE, GLOBE_BASE, RES_BASE, RES_LEN, ATT_BASE, OS_BASE, OS_LEN, type FlatMem } from './image';
+import { DATA_BASE, WIN, MON_BASE, MON_LEN, EVF_BASE, GLOBE_BASE, RES_BASE, RES_LEN, ATT_BASE, OS_BASE, OS_LEN, XIT_BASE, type FlatMem } from './image';
 
 /** the addresses the engine's memory holds (FlatMem's regions); the interpreter keeps anything else as zero scratch */
 export function engineInMem(m: FlatMem): (a: number) => boolean {
   return a => (a >= DATA_BASE && a < DATA_BASE + WIN) || (a >= MON_BASE && a < MON_BASE + MON_LEN) || (a >= EVF_BASE && a < EVF_BASE + m.evf.length)
     || (a >= GLOBE_BASE && a < GLOBE_BASE + m.glb.length) || (a >= RES_BASE && a < RES_BASE + Math.min(RES_LEN, m.res.length)) || (a >= ATT_BASE && a < ATT_BASE + m.att.length)
-    || (a >= OS_BASE && a < OS_BASE + Math.min(OS_LEN, m.os.length));
+    || (a >= OS_BASE && a < OS_BASE + Math.min(OS_LEN, m.os.length)) || (a >= XIT_BASE && a < XIT_BASE + m.xit.length);
 }
 
 class StopRun extends Error { why: string; constructor(why: string) { super(why); this.why = why; } }

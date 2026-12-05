@@ -298,9 +298,9 @@ describe.skipIf(!have)('MM1 on MM2, R1: the world', () => {
     const ev = w.ext.events!;
     // R4: the invented guild / skill squares beside the inns are special cells MM1 does not have (translate/services.ts)
     const invented = new Set(ev.services.map(x => x.screen * 256 + x.cell));
-    // every town has its guild; a screen whose record is full drops the last kinds (Dusk: no pathfinding teacher; MM1's translations come first)
+    // every town has its guild; the two skill teachers are in Sorpigal only (661ad81; content.test.ts pins the placement)
     expect(new Set(ev.services.filter(x => x.kind === 'guild').map(x => x.screen))).toEqual(new Set([0, 1, 2, 3, 4]));
-    expect(ev.services.length).toBeGreaterThanOrEqual(14);
+    expect(ev.services.length).toBeGreaterThanOrEqual(7);
     for (let s = 0; s < 55; s++) {
       const sc = w.mm1.screens[s], inf = w.ext.info.screens[s];
       let set = 0;

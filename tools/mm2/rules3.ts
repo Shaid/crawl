@@ -4,7 +4,7 @@
  * (tools/mm2/rules_oracle/); see docs/mm2/amiga/game-rules.md section 11. Conventions as in rules.ts.
  */
 import { soundCall } from './sound-calls.ts';
-import { type Mem, g } from './rules-mem.ts';
+import { type Mem, g, itemRecAt } from './rules-mem.ts';
 import { charPtr, killReward, luckSave, monsterUsesAbility, randRange, statBonus, unpackMonster } from './rules.ts';
 
 type Calls = [string, number[]][];
@@ -480,7 +480,8 @@ export function spellLocationGate(m: Mem, rec: number, o: { ignoreMap?: boolean 
 /* ------------------------------------------------------------ equipment */
 
 export const ITEM_TABLE = -16126; // 256 x 20-byte items.dat records (A4-16126), loaded by the overlay
-const itemByte = (m: Mem, id: number, off: number) => m.r8(g(ITEM_TABLE) + id * 20 + off);
+/** byte `off` of the record of the item `id` whose flags byte is at `flagsAt` (MM2's record A4-16126 + 20 * id; the remake-only item page, rules-mem `itemRecAt`) */
+const itemByte = (m: Mem, id: number, off: number, flagsAt?: number) => m.r8(itemRecAt(m, id, flagsAt) + off);
 /** CODE+0x4552 saturating byte add / CODE+0x452C floor-at-zero byte subtract */
 const satAdd = (m: Mem, p: number, n: number) => m.w8(p, m.r8(p) > 255 - (n & 0xff) ? 0xff : m.r8(p) + (n & 0xff));
 const floorSub = (m: Mem, p: number, n: number) => m.w8(p, m.r8(p) >= (n & 0xff) ? m.r8(p) - (n & 0xff) : 0);
@@ -509,7 +510,7 @@ export function recalcAc(m: Mem, o: { noClamp?: boolean } = {}): void {
 /** CODE+0xF110 / 0xF1C0: remove / apply the equipped item's stat bonus (item byte +0x0E: hi nibble stat index, lo nibble amount; enchant = ch[0x34+slot] & 0x3F is added to it). */
 function itemStatBonus(m: Mem, ch: number, slot: number, apply: boolean): void {
   const id = m.r8(ch + 40 + slot);
-  let b = itemByte(m, id, 14);
+  let b = itemByte(m, id, 14, ch + 52 + slot);
   let ench = m.r8(ch + 52 + slot) & 0x3f;
   const type = b >> 4;
   b &= 0x0f;
@@ -532,7 +533,7 @@ function itemStatBonus(m: Mem, ch: number, slot: number, apply: boolean): void {
 export function equipItem(m: Mem, ch: number, slot: number, o: { noArmour?: boolean } = {}): void {
   const id = m.r8(ch + 40 + slot);
   const ench = m.r8(ch + 52 + slot) & 0x3f;
-  const base = itemByte(m, id, 16);
+  const base = itemByte(m, id, 16, ch + 52 + slot);
   if (isMelee(id)) {
     m.w8(ch + 76, base);
     m.w8(ch + 77, ench);
@@ -550,7 +551,7 @@ export function equipItem(m: Mem, ch: number, slot: number, o: { noArmour?: bool
 export function unequipItem(m: Mem, ch: number, slot: number, o: { keepBase?: boolean } = {}): void {
   const id = m.r8(ch + 40 + slot);
   const ench = m.r8(ch + 52 + slot) & 0x3f;
-  const base = itemByte(m, id, 16);
+  const base = itemByte(m, id, 16, ch + 52 + slot);
   if (isMelee(id)) {
     m.w8(ch + 76, 0);
     m.w8(ch + 77, 0);

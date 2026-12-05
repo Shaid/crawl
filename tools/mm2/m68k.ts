@@ -36,6 +36,8 @@ export class M68k {
   stubs = new Map<number, Stub>();
   /** debugging: called before every instruction and stub */
   trace: ((cpu: M68k) => void) | null = null;
+  /** remake-only patches: called before the instruction at an address, which then runs as usual (null = none; the MM1-on-MM2 item page, cpu.ts `ITEM_SITES`) */
+  hooks: Map<number, (cpu: M68k) => void> | null = null;
   /** instructions executed */
   count = 0;
   /** the address of the instruction being executed (for errors) */
@@ -146,6 +148,7 @@ export class M68k {
     while (this.pc !== stop) {
       if (this.count++ >= lim) throw new CpuError(`instruction limit at ${this.pc.toString(16)}`);
       if (this.trace) this.trace(this);
+      if (this.hooks) { const h = this.hooks.get(this.pc); if (h) h(this); }
       const s = this.stubs.get(this.pc);
       if (s) {
         const sp = this.a[7];

@@ -7,8 +7,8 @@
  *
  * Evidence grades used in the notes: harness = the routine is diffed against the retail 68k code; code = read from the code, not run; hyp = a guess marked as such.
  */
-import { FlatMem, dataImage, MON_BASE, EVF_BASE, GLOBE_BASE, RES_BASE, RES_LEN, ATT_BASE, OS_BASE, OS_LEN } from './image';
-import { g } from '../rules-mem';
+import { FlatMem, dataImage, MON_BASE, EVF_BASE, GLOBE_BASE, RES_BASE, RES_LEN, ATT_BASE, OS_BASE, OS_LEN, XIT_BASE } from './image';
+import { g, itemRecAt, itemRecOf, type ItemPage } from '../rules-mem';
 import { charPtr, spellSpCost, spellGemGate, spellSpGate, xpAward, SPELL_COST_SLOT, SPELL_GEMS_SLOT } from '../rules';
 import { pickTargetMelee, pickTargetRanged, monsterTurn, resolvePartyHit, damageMonster, monsterDies, treasure } from '../rules3';
 import { monsterMelee } from '../rules';
@@ -70,6 +70,29 @@ export interface Mm2World {
   exe?: Uint8Array;
   /** optional remake-only hooks of a world built from another title's content (docs/mm1-on-mm2/design.md 7.2); absent = MM2 exactly as harnessed */
   ext?: Mm2WorldExt;
+  /** H6, optional remake-only item page (docs/mm1-on-mm2/design.md 8 "items past 256"): records 256 + k (items.dat layout, 20 bytes each, gold word little
+   *  endian as on disk) selected by the (id, instance flags) pair `keys[k]` = id | flags << 8 wherever the game reads an item's record (rules-mem `ItemPage`,
+   *  cpu.ts `ITEM_SITES`); absent = MM2 exactly as harnessed */
+  xitems?: Mm2ItemPage;
+}
+export interface Mm2ItemPage { raw: Uint8Array; keys: readonly number[]; names?: string[] }
+/** the record bytes of item (id, flags) in `world` (the page's record when the pair is paged, else items.dat's; disk layout) */
+export function itemRecord(world: Mm2World, id: number, flags = 0): Uint8Array {
+  const k = world.xitems ? world.xitems.keys.indexOf((id & 0xff) | ((flags & 0xff) << 8)) : -1;
+  return k >= 0 && id ? world.xitems!.raw.subarray(k * 20, k * 20 + 20) : world.itemsRaw.subarray(id * 20, id * 20 + 20);
+}
+/** the name of item (id, flags) (the page's name when the pair is paged) */
+export function itemName(world: Mm2World, id: number, flags = 0): string {
+  const k = world.xitems && id ? world.xitems.keys.indexOf((id & 0xff) | ((flags & 0xff) << 8)) : -1;
+  return k >= 0 ? world.xitems!.names?.[k] ?? world.itemNames[id] : world.itemNames[id];
+}
+/** the item page on the interpreter's memory: the records at XIT_BASE (gold word swapped as the overlay's loader swaps items.dat's, rules5 `loadTable`) */
+function wireItemPage(m: FlatMem, p: Mm2ItemPage) {
+  const x = Uint8Array.from(p.raw);
+  for (let o = 0; o + 20 <= x.length; o += 20) { const t = x[o + 18]; x[o + 18] = x[o + 19]; x[o + 19] = t; }
+  const at = new Map<number, number>(p.keys.map((key, k) => [key, XIT_BASE + 20 * k]));
+  const page: ItemPage = { rec: (id, flags) => (id ? at.get(id | (flags << 8)) : undefined) };
+  m.xit = x; m.xitem = page;
 }
 
 /**
@@ -270,6 +293,7 @@ function loadMem(world: Mm2World, res?: Uint8Array): FlatMem {
   loadTable(m, 'items', Array.from(world.itemsRaw));
   loadTable(m, 'spells', Array.from(world.spellsRaw));
   loadTable(m, 'monsters', Array.from(world.monstersRaw), MON_BASE);
+  if (world.xitems) wireItemPage(m, world.xitems);   // H6 (optional, remake-only)
   if (world.evf.length) m.w32(A(-4360), EVF_BASE);   // the event file is resident (CODE+0x92F2 copies records from it)
   if (world.globe?.length) {   // the start-up's globe.32 load and unpack (OVL+0x7C2..0x9A2, harness `feglobe`): the strings stay at GLOBE_BASE
     m.glb = new Uint8Array(GLOBE_LEN); m.glb.set(world.globe.subarray(0, GLOBE_LEN));
@@ -1557,7 +1581,7 @@ function shopBuyCmd(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'shopBuy' }>, emi
   // a one-line shop: the stock arrays the price and buy routines read (harness 14.5); mode 0 = a plain shop [hyp for the numeric mode: only 5 (selling) and 6 (flat list) are special]
   m.w32(A(-23102), ch); m.w16(A(-23248), 0);
   m.w8(A(-23052), cmd.item); m.w8(A(-23064), 0); m.w8(A(-23070), (cmd.plus ?? 0) & 0x3f);
-  m.w32(A(-23046), A(-16126) + 20 * cmd.item);
+  m.w32(A(-23046), itemRecOf(m, cmd.item, (cmd.plus ?? 0) & 0x3f));   // MM2: A4-16126 + 20 * id (the remake-only item page: rules-mem)
   const price = shopPrice(m, 0);
   m.w32(A(-23094), price);
   const gold = m.r32(ch + 0x66);
@@ -1567,7 +1591,7 @@ function shopBuyCmd(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'shopBuy' }>, emi
 function shopSellCmd(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'shopSell' }>, emit: Emit) {
   const m = st.mem, ch = charPtr(m, cmd.char);
   m.w32(A(-23102), ch); m.w16(A(-23248), 5);
-  for (let s = 0; s < 6; s++) { m.w8(A(-23052) + s, m.r8(ch + 0x3a + s)); m.w8(A(-23070) + s, m.r8(ch + 0x46 + s) & 0x3f); m.w32(A(-23046) + 4 * s, A(-16126) + 20 * m.r8(ch + 0x3a + s)); m.w32(A(-23094) + 4 * s, shopPrice(m, s)); }
+  for (let s = 0; s < 6; s++) { m.w8(A(-23052) + s, m.r8(ch + 0x3a + s)); m.w8(A(-23070) + s, m.r8(ch + 0x46 + s) & 0x3f); m.w32(A(-23046) + 4 * s, itemRecAt(m, m.r8(ch + 0x3a + s), ch + 0x46 + s)); m.w32(A(-23094) + 4 * s, shopPrice(m, s)); }
   const gold = m.r32(ch + 0x66), msgs = sellItem(m, cmd.slot);
   emit(msgs[0] === 0 ? 'sold' : 'sell-refused', { char: cmd.char, slot: cmd.slot, msg: msgs[0], gained: m.r32(ch + 0x66) - gold });
 }
@@ -1760,7 +1784,6 @@ function cmdParty(st: Mm2State, c: CmdWait): { party?: Mm2Member[]; amount?: Typ
   const ws = { ...st, mem: w.work } as Mm2State;
   return { party: Array.from({ length: partyN(w.work) }, (_, i) => memberView(ws, i)), ...(w.line ? { amount: { ...typedNumber(w.line.keys, w.line.max), max: w.line.max } } : {}) };
 }
-const idList = (m: FlatMem, ch: number, off: number) => Array.from({ length: 6 }, (_, i) => m.r8(ch + off + i));
 
 /** condition byte +0x26 -> names (bits from the game's own messages paired with the harnessed masks, game-rules 11.3; 0x80 and above: 0x81 dead, 0xFF eradicated, others dead or stone [hyp]) */
 export function conditionNames(c: number): string[] {
@@ -1777,7 +1800,7 @@ function itemsAt(st: Mm2State, ch: number, base: number): Mm2Item[] {
     const id = m.r8(ch + base + i);
     if (id === 0) continue;
     const flags = m.r8(ch + base + 12 + i);
-    out.push({ id, name: st.world.itemNames[id] ?? `#${id}`, charges: m.r8(ch + base + 6 + i), flags, plus: flags & 0x3f, cursed: flags === 0xff, slot: i });
+    out.push({ id, name: itemName(st.world, id, flags) ?? `#${id}`, charges: m.r8(ch + base + 6 + i), flags, plus: flags & 0x3f, cursed: flags === 0xff, slot: i });
   }
   return out;
 }
@@ -1785,8 +1808,8 @@ function memberView(st: Mm2State, i: number): Mm2Member {
   const m = st.mem, ch = charPtr(m, i), roster = s16(m.r16(A(PSLOTS) + 2 * i));
   const nm = Array.from({ length: 11 }, (_, k) => m.r8(ch + k)).filter(c => c >= 0x20 && c < 0x7f).map(c => String.fromCharCode(c)).join('').trim();
   const cond = m.r8(ch + 38);
-  const name = (ids: number[]) => ids.filter(q => q !== 0 && q !== 0xff).map(q => st.world.itemNames[q] ?? `#${q}`);
   const equippedItems = itemsAt(st, ch, 0x28), packItems = itemsAt(st, ch, 0x3a);
+  const name = (its: Mm2Item[]) => its.filter(q => q.id !== 0xff).map(q => q.name);
   return {
     slot: i, roster, hireling: roster >= 24,
     name: nm, cls: CLASS_NAMES[m.r8(ch + 15)] ?? '?', clsId: m.r8(ch + 15), race: m.r8(ch + 0x0e), sex: m.r8(ch + 0x0c), align: m.r8(ch + 0x6a), alignBase: m.r8(ch + 0x0d),
@@ -1797,7 +1820,7 @@ function memberView(st: Mm2State, i: number): Mm2Member {
     gems: m.r16(ch + 0x5c), gold: m.r32(ch + 0x66), food: m.r8(ch + 0x25), ac: m.r8(ch + 0x24),
     cond, conds: conditionNames(cond), alive: cond < 0x80, able: cond < 0x10,
     spells: knownSpells(m, i), spellCap: m.r8(ch + 0x72),
-    equipped: name(idList(m, ch, 0x28)), pack: name(idList(m, ch, 0x3a)), equippedItems, packItems,
+    equipped: name(equippedItems), pack: name(packItems), equippedItems, packItems,
   };
 }
 const SHOP_LISTS = ['', 'list 1', 'list 2', 'list 3', 'list 4', 'sell', 'examine'];
@@ -1893,7 +1916,7 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
       spellTable: Array.from({ length: 9 }, (_, lv) => ({ base: m.r8(A(-29662) + lv), count: m.r8(A(-29653) + lv) })),
       automap: automapView(m),
       loot: st.loot.map(l => ({ id: l.id, name: st.world.itemNames[l.id] })),
-      found: { gold: m.r32(A(-16144)), gems: m.r16(A(-16146)), items: [0, 1, 2].map(i => m.r8(A(-16156) + i)).filter(Boolean).map(id => ({ id, name: st.world.itemNames[id] })) },
+      found: { gold: m.r32(A(-16144)), gems: m.r16(A(-16146)), items: [0, 1, 2].map(i => [m.r8(A(-16156) + i), m.r8(A(-16153) + i)]).filter(([id]) => id).map(([id, fl]) => ({ id, name: itemName(st.world, id, fl) })) },
       chest: st.mode === 'chest' && st.chest ? { screen: st.chest.screen, ...chestInfo(st.chest) } : null,
       gameOver: st.mode === 'over',
       gameOverGfx: st.mode === 'over' ? gameOverPicture(st) : null,

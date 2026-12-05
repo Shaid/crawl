@@ -20,7 +20,7 @@
  *
  * Text shown is the engine's view (names read from the user's files at run time) or the remake's own wording; no retail string is written here.
  */
-import { Mm2Engine, type Mm2Member, type Mm2State, type Mm2View } from '../../mm2/remake/engine';
+import { Mm2Engine, itemRecord, type Mm2Member, type Mm2State, type Mm2View } from '../../mm2/remake/engine';
 import { equipClass } from '../../mm2/rules4';
 import { ROSTER_RACES } from '../../mm2/roster';
 import { GfxPages } from '../../mm2/cpu';
@@ -60,6 +60,8 @@ export function itemCategory(id: number): { icon: IconId; label: string } {
 }
 /** items.dat +0x0D: a set bit = the class cannot use it (K P A C S R N B = 0x80..0x01; data-structure 3); data, shown as a tint, never a refusal */
 export function usableBy(itemsRaw: Uint8Array, id: number, cls: number): boolean { return cls > 7 || !(itemsRaw[id * 20 + 0x0d] & (0x80 >> cls)); }
+/** as `usableBy` for one record's bytes (engine `itemRecord`: the remake-only item page's record of a paged (id, flags) pair) */
+export const usableRec = (rec: Uint8Array, cls: number): boolean => usableBy(rec, 0, cls);
 
 const STAT_LABELS = ['Might', 'Intellect', 'Personality', 'Endurance', 'Speed', 'Accuracy', 'Luck'];
 const SEX = ['male', 'female'];
@@ -279,7 +281,7 @@ export class Mm2Remaster {
         s.rect(c.x, y0, w, rh - 4, asked ? THEME.button : THEME.panel2, asked ? THEME.accent : THEME.border, asked ? 2 : 1);
         s.text(c.x + 6, y0 + 9, c.mark(i), 12, THEME.faint, { bold: true });
         if (it) {
-          const cat = itemCategory(it.id), ok = usableBy(st.world.itemsRaw, it.id, m.clsId);
+          const cat = itemCategory(it.id), ok = usableRec(itemRecord(st.world, it.id, it.flags), m.clsId);
           s.icon(cat.icon, c.x + 22, y0 + 3, 26, ok ? THEME.accent : THEME.bad);
           s.text(c.x + 54, y0 + 9, it.name.trim(), 13, ok ? THEME.text : THEME.dim, { w: w - 58 });
           const what = `${it.name.trim()}: ${cat.label}${ok ? '' : ` (a ${m.cls} cannot use it)`}`;

@@ -4,7 +4,7 @@
  * (tools/mm2/rules_oracle/rules4.py); see docs/mm2/amiga/game-rules.md section 13. Conventions as in rules.ts.
  */
 import { soundCall } from './sound-calls.ts';
-import { type Mem, g } from './rules-mem.ts';
+import { type Mem, g, itemRecAt } from './rules-mem.ts';
 import { charPtr, monsterSpellDamage, randRange, unpackMonster } from './rules.ts';
 
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
@@ -744,7 +744,7 @@ export function equipCommand(m: Mem, ch: number, io: CastIo, o: { noClassMask?: 
     return calls;
   }
   const id = m.r8(ch + 0x3a + k);
-  const rec = g(-16126) + 20 * id;
+  const rec = itemRecAt(m, id, ch + 0x46 + k);   // MM2: A4-16126 + 20 * id (the remake-only item page: rules-mem)
   const flag = m.r8(ch + 0x46 + k);
   const tag = flag >> 6;
   if (flag === 0xff) {

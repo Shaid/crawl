@@ -8,7 +8,7 @@ import { haveBoth, builtWorld } from '../node-files';
 import { Mm2Engine, newGameState, type Mm2State, type Mm2Cmd, type Mm2Event } from '../../mm2/remake/engine';
 import { decodeMonsterHp } from '../../mm2/monsters';
 import { g } from '../../mm2/rules-mem';
-import { MM1_ITEM_TO_MM2, MM1_CLASS, MM2_CLASS, ITEM_FOLD_LOSS, MM1_SPELL_TO_MM2, mm2Item, mm1Item, mm2ClassMask, alignTag, type ItemClass } from '../tables/items';
+import { MM1_ITEM_TO_MM2, MM1_CLASS, MM2_CLASS, ITEM_PAGE, MM1_SPELL_TO_MM2, mm2Item, mm1Item, mm2ClassMask, alignTag, type ItemClass } from '../tables/items';
 import { MONSTER_SLOTS, MIRROR_0, mm2MonsterId, mm1IndexOfId, TOUCH_TO_EFFECT, ABILITY_TO_VERB, chanceTier, mm2Small } from '../tables/monsters';
 import { condToMm1, condToMm2, readField, writeField, FIELD_ROWS, MM2_REC } from '../tables/fields';
 import { mm1ItemRec, mm1MonsterRec, MM1_MONSTER_COUNT, mm2ItemRecord } from '../content';
@@ -35,11 +35,11 @@ describe('MM1 on MM2, R4: the integer tables', () => {
     for (let i = 0; i < 256; i++) { const it = mm2Item(i); expect(mm1Item(it.id, it.flags)).toBe(i); }
     // the overflow per class is exactly what does not fit (R 25 / 23, B 35 / 26, D 35 / 28, C 15 / 12)
     const over = (c: keyof typeof MM1_CLASS) => Math.max(0, MM1_CLASS[c][1] - MM1_CLASS[c][0] + 1 - (MM2_CLASS[c][1] - MM2_CLASS[c][0] + 1));
-    expect(ITEM_FOLD_LOSS).toHaveLength((['A', 'R', 'B', 'D', 'C', 'M'] as const).reduce((a, c) => a + over(c), 0));
-    // every fold target is an unfolded item of the same class, sharing its MM2 id
-    const folded = new Set(ITEM_FOLD_LOSS.map(f => f[0]));
-    for (const [o, b] of ITEM_FOLD_LOSS) { expect(folded.has(b)).toBe(false); expect(mm2Item(o).id).toBe(mm2Item(b).id); }
-    expect(new Set(MM1_ITEM_TO_MM2.map(v => v & 0xff)).size).toBe(256 - ITEM_FOLD_LOSS.length);
+    expect(ITEM_PAGE).toHaveLength((['A', 'R', 'B', 'D', 'C', 'M'] as const).reduce((a, c) => a + over(c), 0));
+    // R4b: every paged item shares the MM2 id of an unpaged item of the same class (its own record is 256 + k: items-page.test.ts)
+    const pagedSet = new Set(ITEM_PAGE.map(f => f[0]));
+    for (const [o, b] of ITEM_PAGE) { expect(pagedSet.has(b)).toBe(false); expect(mm2Item(o).id).toBe(mm2Item(b).id); }
+    expect(new Set(MM1_ITEM_TO_MM2.map(v => v & 0xff)).size).toBe(256 - ITEM_PAGE.length);
     // null control: an id map that drops the flags is not one to one
     expect(new Set(MM1_ITEM_TO_MM2.map(v => v & 0xff)).size).toBeLessThan(256);
   });
@@ -116,9 +116,9 @@ describe.skipIf(!have)('MM1 on MM2, R4: content on the user\'s files', () => {
     const w = world(), mm2 = builtWorld({ content: 'mm2' });
     const owned = new Set(MM1_ITEM_TO_MM2.map(v => v & 0xff));
     for (let id = 0; id < 256; id++) if (!owned.has(id)) expect([...w.itemsRaw.subarray(id * 20, id * 20 + 20)]).toEqual([...mm2.itemsRaw.subarray(id * 20, id * 20 + 20)]);
-    const folded = new Set(ITEM_FOLD_LOSS.map(f => f[0]));
+    const pagedSet = new Set(ITEM_PAGE.map(f => f[0]));
     for (let i = 1; i < 256; i++) {
-      if (folded.has(i)) continue;
+      if (pagedSet.has(i)) continue;   // paged items own records 256+ (items-page.test.ts)
       const r = mm1ItemRec(w.mm1.exe, i), { id, flags } = mm2Item(i), rec = w.itemsRaw.subarray(id * 20, id * 20 + 20);
       expect(rec[0x0d]).toBe(mm2ClassMask(r.disable));
       expect(rec[0x12] | (rec[0x13] << 8)).toBe(r.cost);

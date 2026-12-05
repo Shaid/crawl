@@ -31,7 +31,7 @@ import { DATA_BASE } from '../mm2/remake/image.ts';
 import { decodeAttrib } from '../mm2/attrib.ts';
 import { decodeMonsters } from '../mm2/monsters.ts';
 import { decodeItems } from '../mm2/items.ts';
-import { buildMonstersRaw, buildItemsRaw } from './content.ts';
+import { buildMonstersRaw, buildItemsRaw, buildItemPage } from './content.ts';
 import { BALANCE, type BalanceTable } from './tables/balance.ts';
 import { patchContent, type ContentInfo } from './town.ts';
 import { EVENT_LOCATION_COUNT } from '../mm2/event.ts';
@@ -227,6 +227,9 @@ export interface BuildOptions {
   /** R5: the calibration (tables/balance.ts): band factors on the monsters, attrib knobs, extra wandering squares. Default the committed `BALANCE`;
    *  `IDENTITY` = R4's factor 1 and MM1's attrib bytes (the fit's 'before') */
   balance?: BalanceTable;
+  /** R4b: the overflow items' records 256+ through the engine's item page (default true); false = R4's world with no page (a null control: the paged items
+   *  then read their sibling's record, R4's fold) */
+  itemPage?: boolean;
 }
 
 export interface M1m2Ext extends Mm2WorldExt {
@@ -480,9 +483,12 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
   const content = o.content === 'mm2' ? null : patchContent(img, mm1, mm2);
   const monstersRaw = content ? buildMonstersRaw(mm1.exe, mm2.monstersRaw, bal) : mm2.monstersRaw;
   const itemsRaw = content ? buildItemsRaw(mm1.exe, mm2.itemsRaw) : mm2.itemsRaw;
+  // R4b: the overflow items' own records 256+ through the engine's item page (H6; absent with MM2's content)
+  const page = content && o.itemPage !== false ? buildItemPage(mm1.exe, mm2.itemsRaw) : null;
+  const xitems = page ? { ...page, names: decodeItems(page.raw).map(r => r.name) } : undefined;
   const rosterRaw = o.roster === 'mm2' ? mm2.rosterRaw : new Uint8Array(mm2.rosterRaw.length);
   return {
-    ...mm2, img, map, attribRaw, attrib: decodeAttrib(attribRaw), evf, ext, mm1: d, content, monstersRaw, itemsRaw, rosterRaw,
+    ...mm2, img, map, attribRaw, attrib: decodeAttrib(attribRaw), evf, ext, mm1: d, content, monstersRaw, itemsRaw, rosterRaw, ...(xitems ? { xitems } : {}),
     monsterNames: decodeMonsters(monstersRaw).map(r => r.name), itemNames: decodeItems(itemsRaw).map(r => r.name),
   };
 }

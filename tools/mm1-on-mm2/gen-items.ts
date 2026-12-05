@@ -1,9 +1,11 @@
 /**
- * Dev script (R4, `m1m2-items`): computes tables/items.ts's MM1 -> MM2 item map from the user's MM.EXE and rewrites its generated block (integers only).
+ * Dev script (R4 / R4b `m1m2-items`): computes tables/items.ts's MM1 -> MM2 item map from the user's MM.EXE and rewrites its generated blocks (integers only).
  * `npx tsx tools/mm1-on-mm2/gen-items.ts [--write]`. Placement: each MM1 class goes in MM1 order into the MM2 class range (MM2_CLASS); a class with more
- * items than ids folds its overflow (the items whose best sibling costs least) onto a sibling of the same damage die (weapons) / any armour of the class:
- * the overflow item is the sibling's record with its own instance flags. Weapons: enchant = MM1's extra damage (+0x17); armour: enchant = its AC minus
- * the record's AC. Alignment tags and the cursed flag come from MM1's record (tables/items.ts `alignTag`; constant bonus 0xFF = cursed).
+ * items than ids pages its overflow: an overflow item shares a sibling's byte id (same class range, so MM2's id-range rules apply unchanged) with flags no
+ * other item of that id has, and owns the extra record 256 + k the item page selects by that (id, flags) pair (tables/items.ts `ITEM_PAGE`). The pairing
+ * rule is R4's fold rule, kept so that no id or flags byte moved: a sibling of the same damage die (weapons) / any armour of the class, cheapest R4 loss
+ * first. Weapons: enchant = MM1's extra damage (+0x17); armour: enchant = its AC minus the sibling's AC (its own record's AC base is its AC minus that).
+ * Alignment tags and the cursed flag come from MM1's record (tables/items.ts `alignTag`; constant bonus 0xFF = cursed; cursed items are never paged).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -12,7 +14,7 @@ import { MM1_CLASS, MM2_CLASS, alignTag, mm2ClassMask, type ItemClass } from './
 import { RETAIL_DIR } from '../mm1/remake/node-files.ts';
 
 const exe = readFileSync(resolve(RETAIL_DIR, 'MM.EXE'));
-const map = new Array<number>(256).fill(0), loss: [number, number, number][] = [];
+const map = new Array<number>(256).fill(0), loss: [number, number, number][] = [];   // loss: [overflow, sibling, R4's lost-field bits] (the pairing rule only)
 const armour = (c: ItemClass) => c === 'D' || c === 'C';
 const cursed = (r: Mm1ItemRec) => r.cbId === 0xff;
 /** the fields the overflow item `o` loses when it becomes `b`'s record: bit 0 constant bonus, 1 use power, 2 charges, 3 class mask, 4 price */
@@ -62,12 +64,14 @@ for (const cls of Object.keys(MM1_CLASS) as ItemClass[]) {
 }
 const ok = new Set(map).size === 256;
 if (!ok) throw new Error('item map is not injective');
+// the item page: overflow items in MM1 id order own records 256, 257, ...
+const page = loss.map(l => [l[0], l[1]] as const).sort((a, b) => a[0] - b[0]).map(([o, b], k) => [o, b, 256 + k]);
 const body = (xs: number[]) => xs.reduce((a, v, i) => a + (i % 24 === 0 ? '\n  ' : ' ') + v + ',', '').trimEnd();
-console.log(`folds ${loss.length}: ${loss.map(l => l.join(':')).join(' ')}`);
+console.log(`paged ${page.length}: ${page.map(l => l.join(':')).join(' ')}`);
 if (process.argv.includes('--write')) {
   const p = resolve(import.meta.dirname, 'tables/items.ts');
   let s = readFileSync(p, 'utf8');
   s = s.replace(/\/\/ @generated-begin[\s\S]*?\/\/ @generated-end/, `// @generated-begin${body(map)}\n  // @generated-end`);
-  s = s.replace(/\/\/ @generated-loss-begin[\s\S]*?\/\/ @generated-loss-end/, `// @generated-loss-begin\n  ${loss.map(l => `[${l.join(', ')}],`).join(' ')}\n  // @generated-loss-end`);
+  s = s.replace(/\/\/ @generated-page-begin[\s\S]*?\/\/ @generated-page-end/, `// @generated-page-begin\n  ${page.map(l => `[${l.join(', ')}],`).join(' ')}\n  // @generated-page-end`);
   writeFileSync(p, s);
 }

@@ -3,7 +3,7 @@
  * from the user's MM.EXE into the world's `monstersRaw` / `itemsRaw` (names are the user's own bytes, copied in memory, never written anywhere). The
  * placement and conversion rules are integers in tables/monsters.ts and tables/items.ts; the record layouts are the MM2 harness ones (game-rules 7, 10.1).
  */
-import { MM1_ITEM_TO_MM2, ITEM_FOLD_LOSS, MM1_SPELL_TO_MM2, MM1_BONUS_TO_MM2, MM1_USE_TO_MM2, mm2ClassMask, MM1_CLASS, type ItemClass } from './tables/items.ts';
+import { MM1_ITEM_TO_MM2, ITEM_PAGE, MM1_SPELL_TO_MM2, MM1_BONUS_TO_MM2, MM1_USE_TO_MM2, mm2ClassMask, MM1_CLASS, type ItemClass } from './tables/items.ts';
 import { MONSTER_SLOTS, TOUCH_TO_EFFECT, TOUCH_SAVES, ABILITY_TO_VERB, mm2Code, mm2Small, chanceTier } from './tables/monsters.ts';
 import { BALANCE, IDENTITY_BAND, type BalanceTable, type BandFactors } from './tables/balance.ts';
 
@@ -93,9 +93,9 @@ export function buildMonstersRaw(exe: Uint8Array, mm2Raw: Uint8Array, bal: Balan
 }
 
 // ---- items ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
-/** the base value of an MM2 record: weapons carry MM1's damage die, armour / shields the AC of the lowest member of a fold group */
+/** the base value of an MM2 record: weapons carry MM1's damage die, armour / shields their AC minus the enchantment their flags carry (0 except paged armour) */
 const isArmour = (c: ItemClass | null) => c === 'D' || c === 'C';
-/** the MM2 item record (20 bytes) for MM1 item `r`; `enchant` = the instance enchantment its fold group gives the record's own item (0 unfolded) */
+/** the MM2 item record (20 bytes) for MM1 item `r`; `enchant` = the armour enchantment its flags carry (MM2 adds it back: AC = record + enchant) */
 export function mm2ItemRecord(r: Mm1ItemRec, tpl: Uint8Array, enchant: number): Uint8Array {
   const out = Uint8Array.from(tpl.subarray(0, 20));
   for (let i = 0; i < 12; i++) out[i] = r.name[i] || 0x20;
@@ -115,12 +115,26 @@ export function mm2ItemRecord(r: Mm1ItemRec, tpl: Uint8Array, enchant: number): 
 export const mm2Flags = (mm1: number) => (MM1_ITEM_TO_MM2[mm1] ?? 0) >> 8;
 /** the world's `items.dat` (256 x 20 bytes): every MM1 item that owns an MM2 id writes its record over MM2's (unused MM2 ids keep MM2's records: they are never stocked or rolled) */
 export function buildItemsRaw(exe: Uint8Array, mm2Raw: Uint8Array): Uint8Array {
-  const out = mm2Raw.slice(), owner = new Map<number, number>(), folded = new Set(ITEM_FOLD_LOSS.map(f => f[0]));
-  // the owner of an id is the fold group's base (the MM1 item that was not folded)
-  for (let i = 1; i < 256; i++) { const id = (MM1_ITEM_TO_MM2[i] ?? 0) & 0xff; if (id && !folded.has(i)) owner.set(id, i); }
+  const out = mm2Raw.slice(), owner = new Map<number, number>(), paged = new Set(ITEM_PAGE.map(f => f[0]));
+  // the owner of an id is the MM1 item stored with it that is not paged
+  for (let i = 1; i < 256; i++) { const id = (MM1_ITEM_TO_MM2[i] ?? 0) & 0xff; if (id && !paged.has(i)) owner.set(id, i); }
   for (const [id, i] of owner) {
     const r = mm1ItemRec(exe, i), fl = (MM1_ITEM_TO_MM2[i] >> 8);
     out.set(mm2ItemRecord(r, mm2Raw.subarray(id * 20, id * 20 + 20), fl === 0xff ? 0 : fl & 0x3f), id * 20);
   }
   return out;
+}
+/**
+ * R4b: the item page (engine hook H6, `Mm2World.xitems`): records 256 + k for the paged MM1 items of `ITEM_PAGE`, each keyed by its (MM2 id, flags) pair.
+ * A record is built like an owned one, on the sibling's MM2 record as the template (bytes MM1 has no counterpart for). Names are the user's own bytes, in memory.
+ */
+export function buildItemPage(exe: Uint8Array, mm2Raw: Uint8Array): { raw: Uint8Array; keys: number[] } {
+  const raw = new Uint8Array(ITEM_PAGE.length * 20), keys: number[] = [];
+  ITEM_PAGE.forEach(([mm1, , wide], k) => {
+    if (wide !== 256 + k) throw new Error('item page: records out of order');
+    const v = MM1_ITEM_TO_MM2[mm1], id = v & 0xff, fl = v >> 8;
+    raw.set(mm2ItemRecord(mm1ItemRec(exe, mm1), mm2Raw.subarray(id * 20, id * 20 + 20), fl === 0xff ? 0 : fl & 0x3f), k * 20);
+    keys.push(v);
+  });
+  return { raw, keys };
 }

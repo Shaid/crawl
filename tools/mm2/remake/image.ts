@@ -4,7 +4,7 @@
  * (relocated exactly as the Unicorn oracle maps it, constants such as the class/tier tables included) plus the zero BSS that follows it, and the allocation the overlay
  * loader makes for `monsters.dat`. No retail bytes are stored anywhere in the repository: the image is built at load from the user's files.
  */
-import type { Mem } from '../rules-mem';
+import type { Mem, ItemPage } from '../rules-mem';
 
 /** the oracle's fixed map: CODE 0x100000, DATA 0x160000, BSS contiguous after it; A4 = DATA + 0x7FFE (rules-mem `A4V`) */
 export const CODE_BASE = 0x100000, DATA_BASE = 0x160000, WIN = 0x8000, MON_BASE = 0x170000, MON_LEN = 0x1a00;
@@ -18,6 +18,9 @@ export const RES_BASE = 0x200000, RES_LEN = 0x10200, ATT_BASE = 0x220000;
 /** a stand-in for the screen's graphics structures the game reaches through A4-1268 (its ViewPort: +48 the ColorMap, +4 its colour table; the control room copies
  * colours 18..31 from it, CODE+0x14EF2): zero colours, read only (hyp: the remake's palettes are the view's) */
 export const OS_BASE = 0x230000, OS_LEN = 0x300;
+/** remake-only (MM1 on MM2): the item records past 256 (record 256 + k at XIT_BASE + 20 * k, memory layout: gold word big endian), read only and shared by every
+ *  snapshot; empty in MM2 (rules-mem `ItemPage`) */
+export const XIT_BASE = 0x240000;
 const DATA_LEN = 8604;
 
 /** Parse the root hunks of an AmigaDOS load file and return the relocated DATA hunk (the three root hunks CODE / DATA / BSS; the overlay hunk is not needed). */
@@ -69,9 +72,12 @@ export class FlatMem implements Mem {
   res: Uint8Array = new Uint8Array(0);
   att: Uint8Array = new Uint8Array(0);
   os: Uint8Array = new Uint8Array(0);
+  /** remake-only: the extra item records at XIT_BASE and their page (both absent in MM2) */
+  xit: Uint8Array = new Uint8Array(0);
+  xitem: ItemPage | null = null;
   constructor(win: Uint8Array, mon: Uint8Array = new Uint8Array(MON_LEN), evf: Uint8Array = new Uint8Array(0)) { this.win = win; this.mon = mon; this.evf = evf; }
   static fresh(img: Uint8Array, evf?: Uint8Array): FlatMem { return new FlatMem(Uint8Array.from(img), undefined, evf); }
-  clone(): FlatMem { const m = new FlatMem(Uint8Array.from(this.win), Uint8Array.from(this.mon), this.evf); m.glb = this.glb; m.res = this.res; m.att = this.att; m.os = this.os; return m; }
+  clone(): FlatMem { const m = new FlatMem(Uint8Array.from(this.win), Uint8Array.from(this.mon), this.evf); m.glb = this.glb; m.res = this.res; m.att = this.att; m.os = this.os; m.xit = this.xit; m.xitem = this.xitem; return m; }
   /** copy another image's mutable parts into this one (a snapshot taken with `clone`) */
   setFrom(o: FlatMem): void { this.win.set(o.win); this.mon.set(o.mon); }
   private at(a: number): [Uint8Array, number] {
@@ -82,6 +88,7 @@ export class FlatMem implements Mem {
     if (a >= RES_BASE && a < RES_BASE + this.res.length) return [this.res, a - RES_BASE];
     if (a >= ATT_BASE && a < ATT_BASE + this.att.length) return [this.att, a - ATT_BASE];
     if (a >= OS_BASE && a < OS_BASE + this.os.length) return [this.os, a - OS_BASE];
+    if (a >= XIT_BASE && a < XIT_BASE + this.xit.length) return [this.xit, a - XIT_BASE];
     throw new Error(`mm2 memory: address ${a.toString(16)} outside the A4 window`);
   }
   r8(a: number): number { const [b, i] = this.at(a); return b[i]; }
@@ -89,7 +96,7 @@ export class FlatMem implements Mem {
   r32(a: number): number { const [b, i] = this.at(a); return ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0; }
   w8(a: number, v: number): void {
     const [b, i] = this.at(a);
-    if (b === this.evf || b === this.att || b === this.os) throw new Error('mm2 memory: the event file and attrib.dat are read only');
+    if (b === this.evf || b === this.att || b === this.os || b === this.xit) throw new Error('mm2 memory: the event file and attrib.dat are read only');
     b[i] = v & 0xff;
     if (v === 1 && this.killHook && a === DATA_BASE + 0x7ffe - 1310) this.killHook();
   }
