@@ -2,7 +2,7 @@
 
 This page designs an **optional, non-canonical** mode. In it, MM1's world (DOS/EGA, `MM.EXE` + 55 `.OVR` + `MAZEDATA.DTA`) runs on the MM2 (Amiga) remake engine (`tools/mm2/remake/`). It uses MM2's verified rules, MM2's character system and MM2's art.
 
-The work here is design plus small probes. Nothing in `tools/mm1`, `tools/mm2`, `tools/mm-classic` or `tools/remake` was changed. Probe scripts: `tools/mm1-on-mm2/probes/`. Open items: `docs/mm1-on-mm2/TODO.md` (`m1m2-*`).
+Round R0 was design plus small probes. Round R1 (the world, 2026-12-05) built `tools/mm1-on-mm2/world.ts`, the reachability report, a dev shell entry and the two approved hooks; see the R1 note in section 8. Probe scripts: `tools/mm1-on-mm2/probes/`. Open items: `docs/mm1-on-mm2/TODO.md` (`m1m2-*`).
 
 The user's decisions are fixed. They are restated here so that the rest of the page can build on them:
 
@@ -19,9 +19,9 @@ Relation to the earlier study (`docs/mm1/mm2-engine-port-study.md`): its finding
 
 ## 0. Answer in short
 
-- **The engine stays MM2's.** A **world builder** (`tools/mm1-on-mm2/world.ts`, planned) turns the user's MM1 files into the byte buffers MM2's engine already loads: map, attrib, monsters, items and an event file in `event.dat` layout. It also patches its *copy* of MM2's data image (area-type ranges, town service tables, hall tables). Everything is built in memory at load time.
+- **The engine stays MM2's.** A **world builder** (`tools/mm1-on-mm2/world.ts`, R1) turns the user's MM1 files into the byte buffers MM2's engine already loads: map, attrib, monsters, items and an event file in `event.dat` layout. It also patches its *copy* of MM2's data image (area-type ranges, town service tables, hall tables). Everything is built in memory at load time.
   - MM2's rule files (`tools/mm2/rules*.ts`) stay byte-for-byte unchanged.
-  - `tools/mm2/remake/engine.ts` needs **four small optional hooks**, with no effect when they are absent (section 7.2). That change waits for the user's approval and for the MM2 agent.
+  - `tools/mm2/remake/engine.ts` takes small optional hooks, with no effect when they are absent (section 7.2; approved; R1 added the map-load callback and the solid-edge passability hook).
 - **Screen numbers stay MM1's.** MM1 has 55 screens and MM2 has 60 slots. The area type comes from seven screen ranges in MM2's data image, which the builder rewrites in its copy, so MM1 screen *n* is engine screen *n*. Probe (a) shows MM2's own layout. MM1's 20 overland sectors happen to equal MM2's 20 overland slots, but the range rewrite makes slot matching unnecessary.
 - **The event translator lifts the 8086 handlers.** The handlers are small and hand-written. Probe 2.2 shows they call **34 distinct MM.EXE helpers from 1,962 static call / jump sites**. Seven helpers cover 76% of the sites: text, key wait, clear, print, erase, random, encounter.
   - Nearly everything maps to MM2 opcodes.
@@ -42,7 +42,7 @@ Relation to the earlier study (`docs/mm1/mm2-engine-port-study.md`): its finding
 | MM1 content | Count / where | Goes to (MM2 world model) | Lost / invented |
 |---|---|---|---|
 | Screens: `MAZEDATA.DTA` 55 x 512 B (page 0 walls, page 1 collision) | 55 | `map.dat`-shaped buffer, 60 x 512 B; screen *n* = MM1 *n*; slots 55..59 are empty, unreachable screens. The formats are the same (MM1's `map.ts` already uses MM2's cell decoder) | Indoor: nothing lost. Overland: see 1.2 |
-| Cell bits: page-1 0x80 special, 0x20 dark, 0x08 no rest, 0x02 anti-magic, wall bits 0x55 | per cell | Copied. 0x80, 0x20 and 0x08 mean the same in MM2: event, dark, no rest (MM2 §20.4, rest refuses on collision bit 3) | **0x02 anti-magic is lost.** MM2 has no per-cell spell gate. Optional engine hook H3 refuses a cast there, as a remake-only rule (section 7.2) |
+| Cell bits: page-1 0x80 special, 0x20 dark, 0x08 no rest, 0x02 anti-magic, wall bits 0x55 | per cell | 0x20, 0x08 and 0x02 are copied and mean the same in MM2: dark, no rest (MM2 §20.4, rest refuses on collision bit 3), **antimagic** (MM2's cast pickers in rules4 / rules5 refuse on collision bit 0x02 with sound 9). 0x80 is kept only where the cell has no handler and the overlay's miss path is the standard `erase` + `encountr` (24 overlays): MM2's no-triplet path is then the same random fight (R1: 353 cells kept, 2,737 cleared until the translator, R2) | **Correction (R1):** 0x02 is *not* lost; hook H3 is not needed |
 | Edge exits (overlay data +0x08..+0x13: N / E / S / W id + section) | 55 x 4 | attrib neighbours +0x05..+0x08. Interiors point to themselves, as in both games. The 5 x 4 overland grid is copied | `pp1`'s unresolved exit id (data-structure.md) becomes "self" |
 | `loadnext` key tables (`DS:0x173` / `0x17B`, `screenKey`) | 55 keys | Resolved **at translation time** to screen numbers (opcode 0x0C operand). No table at run time | - |
 | Area class (overlay +0x00 map id, +0x01 wall-area table, +0x25 map type) | per screen | The builder writes the seven area-type ranges in its image copy (`A4-30292` low, `-30285` high, `-30299` type; rules10 `areaType`): towns -> 0, caves -> 1, overland -> 3, castles and dungeons -> 5 (or 2). The overland flag follows (types 3 / 4 / 6) | - |
@@ -51,9 +51,10 @@ Relation to the earlier study (`docs/mm1/mm2-engine-port-study.md`): its finding
 | `getod(0x22)` max monsters | per screen | attrib +0x0A monster limit | - |
 | `getod(0x16..0x1B)` flee / surrender thresholds and squares | per screen | attrib +0x0D run chance (MM2's run rule); retreat goes to attrib +0x0E, the entry square | **Surrender is lost.** MM2's prompt has Attack / Bribe / Hide / Run |
 | `getod(0x1C)` bribe threshold | per screen | attrib +0x11 bribe threshold | MM2's bribe (food / gold / gems) replaces MM1's |
-| `getod(0x2D)` bash might, `getod(0x31)` trap level, `getod(0x1E + code)` doors that open | per screen | attrib +0x12 door strength, +0x13 door trap. A door that MM1 keeps shut (`getod(0x1E + code) != 1`) gets its collision bit set on the door face, which MM2 treats as a locked door (unlock / bash, §14.4) | MM1's lock-pick roll and door-trap table become MM2's |
-| `getod(0x30)` chest trap sense | per screen | none (MM2's chest trap comes from the treasure's richness, §20.5) | lost |
+| `getod(0x2D)` bash might, `getod(0x30)` door trap level, `getod(0x1E + code)` doors that open | per screen | attrib +0x12 door strength, +0x13 door trap (min(100, getod(0x30)); **correction (R1):** the door trap is 0x30, not 0x31). MM1 can unlock / bash a face iff its wall bit is set, its wall code is non-zero and `getod(0x1E + kind) == 1`; MM2 only for wall code 2 with the wall bit. The builder rewrites the face's wall code: MM1-openable faces become code 2 (475 faces), code-2 faces MM1 cannot open become code 1 (154). Test: MM2's lock set equals MM1's openable set on all 899 indoor door faces | MM1's lock-pick roll and door-trap table become MM2's |
 | `getod(0x2E)` bit 0 screen dark | per screen | attrib +0x1A bit 7 (the map dark flag MM2's loop reads, §20.1) | - |
+| MM2 travel spells (none in MM1) | per screen | attrib +0x1A bits 0x40 (Lloyd's Beacon, Fly, Town Portal, Surface, Nature's Gate), 0x20 (Etherealize), 0x10 (Teleport) set on **every** screen in R1 (`TRAVEL_BITS`, per-screen exceptions `TRAVEL_EXCEPTIONS`, empty). Every MM1 screen has a door, wall or region gate a hop could skip, and Fly / Town Portal / Nature's Gate still name MM2 destinations until R4 patches their tables | invented refusals (the user's decision 6) |
+| MM1's step back (none in MM2) | per face | MM1 refuses a step back through **any** face with a wall code, wall bit or not; MM2 only through a wall bit. The builder lists such faces as back-solid (6,907) for the solid-edge hook | - |
 | Era (MM2 only) | - | every screen's era byte (+0x0F) = the present era, so the interpreter's era gate always passes | MM2's time travel is never offered (service 207 is not placed) |
 | Start squares (towns: `retfmaze` / town starts; others: `starts.ts`) | 55 | attrib +0x0E entry square | - |
 
@@ -72,12 +73,40 @@ On MM2's overland a set wall bit does *not* block by itself (§20.3). It trigger
 
 Two options. **This is a decision for the user** (question 1).
 
+**The user chose a hybrid (2026-12-05); it is built in R1 (below, "Hybrid overland as built"). Options A and B are kept for the record.**
+
 - **(A) MM2 overland (recommended, because it matches decisions 3 and 4).**
   - Each MM1 cell gets an MM2 terrain id. The id comes from the biome of the faces that block entry to the cell: mountains -> class 1, trees and thick forest -> class 3, water -> class 4, swamp and lava -> nearest by the art review. Open cells get class 0 ground.
   - Collision bits are copied, so a blocked face still triggers the class check.
   - Effect: MM2's movement skills cross what MM1 walled off. This can open MM1's overland routes early. The calibration and the area gates (questions 2 and 6) must account for it.
   - The conversion table is `biomeClass[wallpixEntry] -> terrain id`, integers only (the `mm-classic-overland-class` table of the UI design).
 - **(B) Interior rules on the overland.** Area type 1 for the 20 sectors: walls block exactly as in MM1, drawn with indoor sheets mapped to outdoor-looking art. Faithful movement, wrong look.
+
+#### Hybrid overland as built (R1)
+
+MM2 terrain plus its movement skills on the overland, **plus a remake-only solid edge** that always blocks. The solid edge is the world's `blocked` hook (7.2): it wraps the harnessed passability CODE+0x9424 and can only add a refusal.
+
+- **Cell classes.** Every MM1 face that refuses entry to a cell votes the biome of its lane (overlay `od[2 * code]`, WALLPIX entries 6..13, `tables/overland.ts`): mountains -> class 1, trees / thick forest -> class 3, water -> class 4, lava / swamp -> none. The majority sets the cell's terrain id (the first id of that class in the user's MM2 class table A4-29194). A sector with a water cell gets graphics set 10 (7 sectors: 15, 16, 17, 20, 21, 25, 29), so Walk on Water applies there; the other 13 keep set 12.
+- **MM1's own wall pass.** MM1 lets a step through a wall whose `getod(0x1E + kind)` is 4 when DS:3C9F is set (by the non-combat spell handler CODE+0x8C77). On the overland such walls are exactly the water lanes, so MM1 water maps onto MM2 Walk on Water faithfully.
+- **Face classification** (8,081 refused overland faces). A refused face stays **terrain** (a skill opens it) when its biome has a class, MM2's check (the square ahead, then this one) is decided by that same class, it does not cross the overland's outer edge, and it is not a gate. Otherwise it is **solid**: 90 no-skill biome (lava / swamp), 435 class mismatch (MM2 would decide by the other cell's class), 137 border (steps off the overland that MM1 wraps back to the same sector), 103 gates. MM2-would-pass: 0. Terrain: 7,316 (2,710 mountain, 1,387 forest, 3,219 water).
+- **Gates.** MM1's walking regions (union-find over MM1's open steps) on the overland: 41 "land" regions (two or more squares, or an MM1 arrival) and 785 one-square pockets (closed terrain squares MM1 never enters). A terrain face that ends on land of a region other than the one it comes from (directly or through pockets) is a gate, **unless** MM1 itself walks into that region from Sorpigal's exit using its own wall pass (`home`), or the user opened it (`OPEN_GATES`, a list of region ids, empty). Gates are solid by default; the report shows what opening each would do.
+
+#### Reachability report (R1)
+
+`npx tsx tools/mm1-on-mm2/reach-report.ts` writes `build/m1m2-reach/report.{txt,json}` (gitignored): a breadth-first walk from screen 23 (10, 10) for MM1, MM1 with its wall pass, and the hybrid with each skill set (none, M, P, W, M+P, M+P+W), gates solid and gates open. Regions are named by their lowest square (screen x 256 + 16 y + x). Summary (2026-12-05, 5,120 overland squares):
+
+| Mode | Skills | Squares reached | Sectors | Land regions | New land vs MM1 |
+|---|---|---:|---:|---:|---|
+| MM1 | - | 3,733 | 18 | 1 | - |
+| MM1 + its wall pass | - | 4,817 | 20 | 33 | 32 (first at step 37) |
+| hybrid, gates solid | none | 3,733 | 18 | 1 | 0 (= MM1) |
+| hybrid, gates solid | M | 3,966 | 19 | 4 | 3 (6616, 3889, 3888) |
+| hybrid, gates solid | P | 3,949 | 19 | 1 | 0 |
+| hybrid, gates solid | W | 4,814 | 20 | 29 | 28 |
+| hybrid, gates solid | M+P+W | 5,011 | 20 | 33 | 32 |
+| hybrid, gates open | M+P+W | 5,120 | 20 | 41 | 40 |
+
+With the gates solid, every land region a skill set reaches is one MM1 reaches with its own wall pass (tested). The 8 gated regions, by the step at which all skills with the gates open reach them: 4621 (54 squares, sectors 18/22, step 17), 5092 (2, sector 19, step 26), 6272 (3, 20/24, 26), 3983 (2, 15/19, 29), 7697 (25, sector 30, 30), 3887 (2, 15/19, 34), 8270 (17, sector 32, 52), 4374 (4, sector 17, 76). The largest three (4621, 7697, 8270) are walled-off land MM1 reaches only by events (R2); opening any of them is the user's call (`OPEN_GATES`).
 
 ### 1.3 Events
 
@@ -503,7 +532,7 @@ MM2's engine then runs unchanged: map loader, main loop, interpreter, battles, s
 - service 7's skill take-back on screen 0;
 - selector 254 on screen 23.
 
-The builder neutralises each one by data where it can: era always present, no set 10, the 41..44 table patched.
+The builder neutralises each one by data where it can: era always present, the 41..44 table never read (indoor screens). Set 10 is used on the 7 water sectors (R1, for Walk on Water); see the census in the R1 note (section 8).
 
 ### 7.2 Hooks needed in `tools/mm2/remake/engine.ts`
 
@@ -513,16 +542,19 @@ All are optional and additive, with no behaviour change when absent. To be made 
 |---|---|---|
 | H1 `world.ext?.call(id, ctx)` | in the event `io.onCall`: `name === 'sound' && args[0] >= 0x80` -> the extension host (instead of an `event-sound`) | extension opcodes (2.6) |
 | H2 `ext` state in `Mm2State` (opaque, saved and restored with the game) | quest shadow, screen scratch, translator version | saves (7.3) |
-| H3 `world.ext?.castAllowed(ctx)` before a cast | anti-magic cells (MM1 page-1 bit 0x02) | optional; without it the bit is lost (1.1) |
-| H4 `world.ext?.onScreen(screen)` after every map load | refill the screen scratch from the overlay | per-visit overlay data |
+| H3 `world.ext?.castAllowed(ctx)` before a cast | anti-magic cells (MM1 page-1 bit 0x02) | **not needed** (R1 correction: MM2's collision bit 0x02 is already an antimagic flag, 1.1) |
+| H4 `world.ext?.onScreen(screen)` after every map load | refill the screen scratch from the overlay | per-visit overlay data. **Done (R1)**: `Mm2World.ext.onScreen`, called at the end of `enterScreen` and after the map loader in a goto |
+| H5 `world.ext?.blocked({ screen, x, y, dir, back })` (R1) | the solid edge: overland borders / gates and MM1's step-back rule | **Done (R1)**: in `movement`, before the harnessed step; forward it refuses only when the harnessed passability CODE+0x9424 would pass, back it refuses always; the refusal is MM2's own wall bump (sound 1 on a forward step) |
+
+Approved by the user (2026-12-05): H1-H4, made only when a round needs them. R1 added H4 and H5; H1 / H2 wait for the translator.
 
 MM2's rule files are untouched. MM2's existing tests, unchanged, are the proof that the hooks change nothing when absent.
 
 ### 7.3 Shell entry and saves
 
-- **Entry `mm1-on-mm2`** (`tools/remake/engines.ts`, one line, after the MM2 agent). It needs **both** file sets: MM1 DOS (the MM1 entry's detection) and MM2 Amiga (`REQUIRED` of `engine.ts`).
-  - Through the shell's planned second-directory access (UI design 7.2b `joinDirs`).
-  - Until then, a dev-only combined directory: `data/mm1-on-mm2/` with `mm1/` and `mm2/` symlinks, gitignored.
+- **Entry `mm1-on-mm2`** (`tools/mm1-on-mm2/shell-entry.ts`, one line in `tools/remake/engines.ts`, R1, dev). It needs **both** file sets: MM1 DOS (`MM1_REQUIRED` sizes plus the overlays) and MM2 Amiga (`REQUIRED` of `engine.ts`).
+  - R1 uses `dataDirs: ['', 'mm1-on-mm2']`: the data root itself (MM1 under `mm1/dosega/` or `mm1/`, MM2 under `mm2/amiga/data/` or `mm2/`), or a combined `data/mm1-on-mm2/` with `mm1/` and `mm2/` links. The shell's second-directory access (UI design 7.2b `joinDirs`) can replace this later.
+  - The R1 view is MM1's own EGA walker picture driven by the MM2 engine's pose (`view.ts`); no MM2 art before the art review (R6).
 - The launcher labels it **"Might and Magic I on the MM2 engine (non-canonical, rebalanced)"**.
 - **Saves** are MM2's save plus `ext` (H2) plus a world fingerprint:
   - both file sets' sizes;
@@ -551,13 +583,27 @@ Each round ends with tests green (`npx vitest run tools/mm1-on-mm2 --maxWorkers=
 | Round | Deliverable | Tests |
 |---|---|---|
 | **R0** (this) | design, probes (`helper_census.py`, `world-probe.ts`), TODO | - |
-| **R1 World** | `world.ts`: map buffer, attrib from `getod` bytes, area-type range patch, neighbours / edges, entry squares, door locks, overland conversion (option per question 1), empty event file; `shell-entry.ts` dev-only; MM2 monsters / items untouched | every screen loads through `mapLoader` (rules13) on the built world; **walk parity**: for all indoor screens x 256 cells x 4 facings, MM2's passability (rules10 0x9424) on the built world equals MM1's harnessed `Step` blocked / open, with the door-lock difference listed; edges: every MM1 edge crossing (yplus / xplus / ymin / xmin) lands where MM2's border test lands; null controls: a swapped neighbour, a wrong area range; the screen-number census (`m1m2-mm2-screen-census`) |
+| **R1 World** (done 2026-12-05; note below) | `world.ts`: map buffer, attrib from `getod` bytes, area-type range patch, neighbours / edges, entry squares, door locks, overland conversion (option per question 1), empty event file; `shell-entry.ts` dev-only; MM2 monsters / items untouched | every screen loads through `mapLoader` (rules13) on the built world; **walk parity**: for all indoor screens x 256 cells x 4 facings, MM2's passability (rules10 0x9424) on the built world equals MM1's harnessed `Step` blocked / open, with the door-lock difference listed; edges: every MM1 edge crossing (yplus / xplus / ymin / xmin) lands where MM2's border test lands; null controls: a swapped neighbour, a wrong area range; the screen-number census (`m1m2-mm2-screen-census`) |
 | **R2 Translator core** | `x86-decode.ts` (checked against `x86.ts`), lifter for the top idioms (text, key, Y / N, teleport, same-screen move, random fight, erase, services, statue), emitter, event-file builder, text conversion, the bridge, the diff harness | decoder vs `x86.ts` on every census instruction; diff check on the 298 text / flag / sound + 101 teleport + 195 encounter + 30 service handlers; null controls (2.4) |
 | **R3 Translator full** | fields and quest shadow, screen scratch, party loops, register-computed teleports, fixed fights, chest contents, item give / take, custom miss paths, extension host (H1, H2, H4 behind a local wrapper until the hooks land), `X86_GATE`, `X86_RUN` fallback, overrides for the rest; the ending and the Gates cell | diff check on all 611 handlers, a grade table; the gate guard (no stored integer in the word ranges; no test reaches a match address); record budget check per screen |
 | **R4 Content** | monsters (4.1, factors 1), items (permutation + merge), spell / sound / effect tables, service rows, hall rows, invented guild / skill scripts (own text), new game in Sorpigal through MM2's front end | table round-trips (every MM1 record lands in an MM2 record of the right class / tier); a new game walks Sorpigal and fights; saves round-trip with `ext` |
 | **R5 Balance** | policy drivers for both titles' battle loops, the sampler, the fit, `balance.json`, a report page section | the committed table is a local fit on a small resample; per-area metrics within the tolerance listed in 4.5 or reported |
 | **R6 Art** | candidates generator, review sheet into `build/`, the reviewed-row gate in the art pack (shared with `mm1-remaster-mm2-art`) | table shape and no-names guard; unreviewed rows draw EGA; generator drift test |
 | **R7 Play audit** | end-to-end in the shell (both file sets): start, towns, a cave, the overland, a gate (wrong path only), the ending; coverage rows | audit notes, fixes |
+
+### R1 note (2026-12-05)
+
+Built: `tools/mm1-on-mm2/world.ts` (`buildWorld`: map, attrib, area ranges, town starts, exits, entry squares, door locks, special cells, hybrid overland, solid / back-solid faces, empty event file), `tables/overland.ts` (integers), `reach.ts` + `reach-report.ts`, `shell-entry.ts` + `view.ts`, `node-files.ts`, hooks H4 / H5 in the MM2 engine. Tests `tools/mm1-on-mm2/__tests__/world.test.ts` (skip without both titles' files), all against the user's files:
+
+- all 60 screens load through MM2's map loader (rules13) with the built attrib, area type, overland flag and entry square;
+- indoor walk parity: 35 screens x 256 squares x 4 facings x forward / back = 71,680 steps, MM2's passability (rules10) plus the hook vs MM1's `Step` (harness): 0 differences; null control (MM1's step with the door layer ignored) differs;
+- overland, no skill: 40,960 steps, 0 differences; with each skill set the report's step model equals MM2's rule plus hook on every face, no solid face ever opens, all 7,316 terrain faces open with all three skills;
+- edges: 459 MM1 edge crossings land where MM2's border test (stepForward's goto) lands; one per overland sector also through the engine; null control (a swapped neighbour) differs;
+- doors (899 faces equal; null control: no door fix), special cells, the back-solid hook through the engine (and the same step taken without the hook), the reachability invariant, the shell entry's detection under one root.
+
+MM2 screen census (`m1m2-mm2-screen-census`): screens 41..44's set table (MM1 41..44 are indoor: never read); the era (+0x0F = the present on every screen); Town Portal to 0..4 and the Fly table (MM2 screens; refused by bit 0x40 in R1); the home town A4-31148 and the town start tables (patched with MM1's inn exits); training / hall tables by screen < 10 and services per town (R4); selector 254 on screen 23 and service 7 on screen 0 (event-only: inert until R2 places events); set-10 water monsters 0xE1+ (on the 7 water sectors: MM2's wandering there only on water cells, to calibrate in R5); era-travel service 207 (never placed).
+
+Open after R1: the wandering-on-water behaviour of set 10 vs MM1 (R5), `pp1`'s unresolved exit (self), the castle / dungeon area-type split (an art choice), the user's review of the 8 gated regions.
 
 ## 9. Risks and open questions
 
@@ -570,12 +616,12 @@ Each round ends with tests green (`npx vitest run tools/mm1-on-mm2 --maxWorkers=
 - The lifter's coverage. The fallback `X86_RUN` keeps every handler playable, at the cost of the bridge's round trip.
 - MM2's text window width, if MM1's strings need heavy re-flow.
 
-**Questions for the user**
+**The user's answers (2026-12-05)** (replacing the open questions)
 
-1. Overland: MM2 terrain rules with skills (A, recommended) or MM1 blocking with interior rules (B)?
-2. Invented placements: a mage guild door and MM2's secondary-skill sales in MM1's towns. Agree to the squares the builder proposes (next to each inn), written in the project's own words?
-3. Items that do not fit MM2's id classes: merge into the nearest same-class record (proposed), or drop?
-4. MM2 hirelings: none in this mode (proposed)?
-5. The ending's +500,000 XP: keep MM1's number, or scale it to MM2's XP curve at the same progress?
-6. MM2 travel spells that can skip MM1's gates (teleport, etherealize, jump, Lloyd's-beacon-style recall): block them per screen with attrib +0x1A bits where MM1 had a gate (proposed), or allow them?
-7. The engine hooks H1-H4 in `tools/mm2/remake/engine.ts` (optional, additive): approve, after the MM2 agent's work lands?
+1. Overland: **hybrid**. MM2 terrain and its movement skills on mountain / forest / water squares (from the biomes of MM1's blocking faces), plus a remake-only solid edge for the map borders and for the walls that gate MM1's progression, chosen from the reachability report (1.2). Built in R1.
+2. Invented placements (guild door, skill sales next to each inn, own words): the design's defaults, in R4.
+3. Items that do not fit MM2's id classes: **extend the item table** (R4; R1 keeps MM2's items and does not preclude it).
+4. MM2 hirelings: none.
+5. The ending's XP: **scaled to MM2's XP curve** at the same progress (`m1m2-ending`).
+6. Travel spells: blocked per screen with attrib +0x1A where they would skip MM1's gates. R1 sets the three bits on every screen (1.1); exceptions are a table.
+7. Hooks H1-H4: approved, optional and additive, added only when a round needs them (7.2).

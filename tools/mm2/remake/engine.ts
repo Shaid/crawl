@@ -17,7 +17,7 @@ import { encounter, type PromptScript } from '../rules2';
 import { castSpell, castCombat, castNonCombat, monsterSpellVerb, partyEffect, callForHelp, equipCommand, NC_SPELLS, CB_SPELLS, type CastIo } from '../rules4';
 import { loadTable, rosterToggle, unlockDoor, bashDoor, shopPrice, buyItem, chargeCast, castNonCombat2, NC_SPELLS2 } from '../rules5';
 import { monsterAdvance, monsterHitOne, monsterSpray, monsterCondAll, monsterCondOne, payPool, sellItem, hallLoop } from '../rules6';
-import { areaType, terrainSet, faceMasks, viewCells, dispatch, stepForward, stepBack, tick, commandEnd, loopHead, cleanup, restCommand, restTail, searchCommand,
+import { areaType, terrainSet, faceMasks, viewCells, dispatch, stepForward, stepBack, passability, tick, commandEnd, loopHead, cleanup, restCommand, restTail, searchCommand,
   MlStop, type MlIo, type MlCalls } from '../rules10';
 import { partyAble } from '../rules7';
 import { startBattle, battleRound } from './round';
@@ -68,6 +68,20 @@ export interface Mm2World {
   strdat?: Uint8Array;
   /** the user's executable (its routines run on the 68000 interpreter for the services' screens, game-rules 24) */
   exe?: Uint8Array;
+  /** optional remake-only hooks of a world built from another title's content (docs/mm1-on-mm2/design.md 7.2); absent = MM2 exactly as harnessed */
+  ext?: Mm2WorldExt;
+}
+
+/**
+ * Remake-only world hooks (docs/mm1-on-mm2/design.md 7.2, approved 2026-12-05). Every hook is optional and additive: without `ext` the engine runs as before.
+ * - H4 `onScreen`: called after every run of the map loader CODE+0x1B2A (rules13 `mapLoader`) with the screen it loaded.
+ * - `blocked` (the solid edge): asked before a step with the face the party would cross; true = the step is refused as well. It can only add a refusal: a
+ *   step MM2's passability CODE+0x9424 (rules10, harness) refuses stays refused with MM2's own message, and the rules are not changed.
+ */
+export interface Mm2WorldExt {
+  onScreen?(screen: number): void;
+  /** `dir` = the direction of motion (0 N, 1 E, 2 S, 3 W), the face of square (x, y) on `screen` the step crosses; `back` = a step back */
+  blocked?(q: { screen: number; x: number; y: number; dir: number; back: boolean }): boolean;
 }
 
 export type Order =
@@ -328,6 +342,7 @@ function enterScreen(st: Mm2State, screen: number, x: number, y: number, facing:
   mapLoader(m, gotoIo(st), screen, x, y);
   st.screen = m.r8(A(SCREEN));
   syncCell(st);
+  st.world.ext?.onScreen?.(st.screen);   // hook H4 (optional, remake-only)
 }
 /** the map loader's host calls: a file load answers a handle that names the file (its CODE offset), the event record is rules7 `loadRecord` (harness); the screen
  * drawing is the view's */
@@ -1270,6 +1285,19 @@ function runCont(st: Mm2State, emit: Emit) {
   else mainTail(st, emit);
 }
 
+/** the world's optional solid-edge hook (`Mm2WorldExt.blocked`, remake-only): a forward step MM2's own passability CODE+0x9424 already refuses keeps MM2's refusal */
+function solidEdge(st: Mm2State, k: number, x: number, y: number): boolean {
+  const hook = st.world.ext?.blocked;
+  if (!hook) return false;
+  const back = k === 0xf3;
+  if (!hook({ screen: st.screen, x, y, dir: back ? (st.facing + 2) & 3 : st.facing & 3, back })) return false;
+  return back || passability(st.mem) === 0xffff;
+}
+/** a step the solid edge refuses: forward as LAB_0380 CODE+0x5918 with message 1 (the wall's: A4-31205 = 1, sound 1), back with no message, as a refused step back */
+function solidRefusal(m: FlatMem, io: MlIo, k: number): number {
+  if (k === 0xf2) { m.w8(A(-31205), 1); io.calls.push(['sound', [1]]); io.onCall?.('sound', [1]); }
+  return 1;
+}
 function movement(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'move' | 'turn' }>, emit: Emit) {
   const m = st.mem;
   syncCell(st);
@@ -1282,7 +1310,7 @@ function movement(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'move' | 'turn' }>,
     st.facing = Math.max(0, LETTERS.indexOf(m.r8(A(FACE))));
     emit('turn', { facing: st.facing });
   } else {
-    const r = k === 0xf2 ? stepForward(m, io) : stepBack(m, io);
+    const r = solidEdge(st, k, from.x, from.y) ? solidRefusal(m, io, k) : k === 0xf2 ? stepForward(m, io) : stepBack(m, io);
     tick(m, 1);   // the step handler's tick, blocked or not (advance_time, harness 13.7)
     if (r === 0xffff) {
       st.from = { screen: from.screen, x: from.x, y: from.y }; st.evText = [];
@@ -1395,6 +1423,7 @@ function cmdGoto(st: Mm2State, m: FlatMem, from: number, sc: number, x: number, 
   if (sc >= 60) return false;
   if (from < 60) { const o = from * 512; for (let i = 0; i < 256; i++) { st.maps[o + i] = m.r8(A(-21946) + i); st.maps[o + 256 + i] = m.r8(A(-21690) + i); } }
   mapLoader(m, gotoIoOn(st, m), sc, x, y);
+  st.world.ext?.onScreen?.(m.r8(A(SCREEN)));   // hook H4 (optional, remake-only)
   return true;
 }
 /** a picture handle as the engine's loader makes it (0x3C0000 + the file name's CODE offset, `gotoIo`) to the file name in the user's executable */

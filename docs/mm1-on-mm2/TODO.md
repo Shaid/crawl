@@ -7,15 +7,15 @@ Guards that apply to every item:
 - No retail text, art, audio or data is committed. Tables hold integers only.
 - No copy-protection, typed-word, combination or DEMON answer is written anywhere, and nothing is designed to extract one.
 - MM2's rule files are never edited.
-- The engine hooks in `tools/mm2/remake/engine.ts` are made only with the user's approval.
+- The engine hooks in `tools/mm2/remake/engine.ts` are optional and additive (approved 2026-12-05), added only when a round needs them.
 
 | ID | Status | Question / deliverable (one line) | Evidence | Updated |
 |----|--------|-----------------------------------|----------|---------|
 | `m1m2-design` | done | Design round: inventory, translator, text, balance method, characters, art table, wiring, plan | design.md; probes `tools/mm1-on-mm2/probes/` | 2026-12-05 |
-| `m1m2-user-decisions` | open | Answers to design §9 questions 1-7 (overland A/B, invented guild / skill placements, item merge, hirelings, ending XP, travel spells, hooks H1-H4) | design.md §9 | 2026-12-05 |
-| `m1m2-mm2-screen-census` | open | List every place MM2's verified code or engine assumes a screen number or area (era return to 0, set 10 water monsters, 41..44 terrain table, service 7 on screen 0, selector 254 on 23, others) and the builder's data neutralisation for each | design.md §7.1 | 2026-12-05 |
-| `m1m2-world` | open | R1: `world.ts` builds map / attrib / area-range patch / neighbours / entry squares / door locks / empty event file; dev shell entry; walk-parity and edge tests vs MM1's harnessed `Step` | design.md §1.1, §8 R1 | 2026-12-05 |
-| `m1m2-overland` | open | Overland conversion per the user's option (A: biome -> MM2 terrain class table; B: interior rules); integer table shared with `mm-classic-overland-class` | design.md §1.2 | 2026-12-05 |
+| `m1m2-user-decisions` | done | Answers to design §9 questions 1-7 | design.md §9 (answers), §1.2 hybrid | 2026-12-05 |
+| `m1m2-mm2-screen-census` | done | Every place MM2's code or engine assumes a screen number or area, and the builder's handling | design.md §8 R1 note | 2026-12-05 |
+| `m1m2-world` | done | R1: `world.ts` map / attrib / area ranges / town starts / exits / entry squares / door locks / special cells / empty event file; parity tests vs MM1 `Step` (71,680 indoor + 40,960 overland steps, 0 differences; 459 edge crossings) | design.md §8 R1 note; `tools/mm1-on-mm2/__tests__/world.test.ts` | 2026-12-05 |
+| `m1m2-overland` | done | Hybrid overland (terrain + skills + solid edge), reachability report `reach-report.ts` -> build/m1m2-reach/ | design.md §1.2 | 2026-12-05 |
 | `m1m2-x86-decode` | open | Static 8086 length / operand decoder for the translator, checked against `tools/mm1/x86.ts` image-fetch on every census instruction | design.md §2.1 | 2026-12-05 |
 | `m1m2-lift-core` | open | R2: lifter + emitter for the top idioms (text, key, Y/N, teleport, same-screen move, random fight, erase, services, statue) | design.md §2.1-2.3; census §2.2 | 2026-12-05 |
 | `m1m2-text` | open | Load-time string conversion (CRLF -> `@`, NUL -> 0xFF, font fallback), record budget check, `TEXT ref` overflow | design.md §3 | 2026-12-05 |
@@ -33,7 +33,9 @@ Guards that apply to every item:
 | `m1m2-balance-sim` | open | R5: policy drivers for MM1 `CombatLoop` and MM2 `battleRound`; per-area samplers; metrics | design.md §4.5 | 2026-12-05 |
 | `m1m2-balance-fit` | open | R5: coordinate-descent fit of band factors and per-area attrib knobs; `balance.json` (integers); wandering compensation | design.md §4.5 | 2026-12-05 |
 | `m1m2-art-table` | open | R6: candidates generator, `build/` review sheet, reviewed-row gate (shared with `mm1-remaster-mm2-art` / `mm-classic-art-map`) | design.md §6 | 2026-12-05 |
-| `m1m2-hooks` | open | Hooks H1-H4 in `tools/mm2/remake/engine.ts` (optional, additive; MM2 tests unchanged); only after the user's approval and the MM2 agent | design.md §7.2 | 2026-12-05 |
-| `m1m2-shell-entry` | open | Registry entry needing both file sets (shell 7.2b `joinDirs`, or a dev-only combined directory); non-canonical label; coverage rows | design.md §7.3-7.4 | 2026-12-05 |
-| `m1m2-anti-magic` | open | MM1 page-1 bit 0x02: lost, or remake-only refusal through hook H3 | design.md §1.1 | 2026-12-05 |
+| `m1m2-hooks` | open | H4 (`ext.onScreen`) and H5 (`ext.blocked`, solid edge) done in R1; H1 / H2 with the translator (R2-R3); H3 not needed | design.md §7.2 | 2026-12-05 |
+| `m1m2-shell-entry` | done | Dev registry entry needing both file sets (`dataDirs ['', 'mm1-on-mm2']`), MM1 EGA walker view, coverage rows | `tools/mm1-on-mm2/shell-entry.ts`, `view.ts` | 2026-12-05 |
+| `m1m2-anti-magic` | done | Correction: MM2's collision bit 0x02 is already antimagic (rules4 / rules5 pickers); MM1's bit is copied, no hook | design.md §1.1 | 2026-12-05 |
 | `m1m2-play-audit` | open | R7: end-to-end shell audit of the mode | design.md §8 | 2026-12-05 |
+| `m1m2-gate-review` | open | The user reviews the 8 gated overland regions in the reachability report; opened ones go into `OPEN_GATES` | design.md §1.2; `build/m1m2-reach/report.txt` | 2026-12-05 |
+| `m1m2-set10-wandering` | open | Set 10 (7 water sectors) limits MM2's wandering fights to water cells; compare with MM1's per-step roll in calibration | design.md §8 R1 note | 2026-12-05 |
