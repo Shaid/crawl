@@ -1,0 +1,256 @@
+/**
+ * MM1 on the MM2 engine, round R6 "art" (docs/mm1-on-mm2/design.md 6, 8 R6): the MM1 -> MM2 picture table, its candidates generator and the
+ * reviewed-row gate. User decision 4: nothing draws with MM2 art until the user has reviewed the row by eye; an unreviewed row draws MM1's own EGA art.
+ *
+ * Rows (tables/art.ts, integers only):
+ * - kind 0 `ART_MONSTER`, index = MM1's monster picture (MONPIX entry = record byte +0x1F), one row per picture some MM1 monster uses. Candidates are MM2
+ *   picture ids (monsters.dat byte 0x15 & 0x7F = `NN.anm`), ranked by **structure only**: each MM1 monster that uses the picture is converted to MM2's
+ *   record codes by R4's own rule (content.ts `mm2MonsterRecord`, factor 1) and compared with every MM2 record of the candidate picture (undead, ranged,
+ *   special-attack effect, spell verb, tier, hit points, attacks). Names are never read.
+ * - kind 1 `ART_AREA`, index = the world's area kind (world.ts `Kind`: 0 town, 1 cave, 2 castle, 3 dungeon, 4 overland). Candidates are MM2 area art codes:
+ *   1..3 = the town / cave / castle picture families (MM2's indoor composer draws them with the same clip layout, checked on the user's files), 4 = MM2's own
+ *   overland drawing of the world's terrain. The first candidate is the family the world's area type already loads (AREA_RANGES, rules13 `loadAreaImages`).
+ *
+ * Art is presentation only (UI design 5.1): no row changes a byte of the built world, so a review never invalidates a save. The engine still loads the
+ * picture of a monster record's byte 0x15 (R4 kept MM2's slot byte) for its screen palette record; this mode's view never draws it.
+ *
+ * Grades: the candidate ranking is a heuristic (hyp) whose only purpose is to order the review sheet; a reviewed row is the user's choice by eye.
+ */
+import { mm1MonsterRec, mm2MonsterRecord, MM1_MONSTERS_AT, MM1_MONSTER_SIZE, MM1_MONSTER_COUNT } from './content.ts';
+import { MONSTER_SLOTS } from './tables/monsters.ts';
+import { IDENTITY_BAND } from './tables/balance.ts';
+import { AREA_RANGES, type Kind } from './world.ts';
+import { decodeMonsterHp } from '../mm2/monsters.ts';
+
+/** row kinds */
+export const ART_MONSTER = 0, ART_AREA = 1;
+/** a row's pick when the user keeps MM1's EGA art */
+export const ART_EGA = -1;
+/** MM2 monster records (26 bytes) */
+const MM2_REC = 26;
+
+export interface ArtRow {
+  kind: number;
+  index: number;
+  /** MM2 candidates, best first (kind 0: picture ids; kind 1: area art codes) */
+  cand: readonly number[];
+  /** per candidate, the reason bits (`WHY_*`) */
+  why: readonly number[];
+  /** the user's choice: a candidate value, or `ART_EGA` */
+  pick: number;
+  /** a human chose the row by eye (only then is `pick` used) */
+  reviewed: boolean;
+}
+
+// ---- reason bits -----------------------------------------------------------------------------------------------------------------------------------------------------------
+/** monster rows: what the best (MM1 monster, MM2 record) pair of the candidate shares */
+export const WHY_UNDEAD = 1, WHY_RANGED = 2, WHY_EFFECT = 4, WHY_VERB = 8, WHY_TIER = 16, WHY_HP = 32, WHY_SLOT = 64, WHY_ATTACKS = 128;
+/** area rows */
+export const WHY_WORLD = 1, WHY_LAYOUT = 2, WHY_TERRAIN = 4;
+/** reason bits as words for the review sheet (presentation only, never stored) */
+export function whyWords(kind: number, why: number): string[] {
+  const t: [number, string][] = kind === ART_MONSTER
+    ? [[WHY_SLOT, 'R4 default (same slot)'], [WHY_UNDEAD, 'undead flag'], [WHY_RANGED, 'ranged flag'], [WHY_EFFECT, 'same special attack'], [WHY_VERB, 'same spell'], [WHY_TIER, 'tier within 1'], [WHY_HP, 'hit points within x2'], [WHY_ATTACKS, 'same attacks']]
+    : [[WHY_WORLD, 'what the world loads now'], [WHY_LAYOUT, 'same layout, other family'], [WHY_TERRAIN, 'MM2 terrain from the MM1 biomes']];
+  return t.filter(([b]) => why & b).map(([, w]) => w);
+}
+
+// ---- area art codes --------------------------------------------------------------------------------------------------------------------------------------------------------
+/** area art codes: the indoor families and MM2's overland drawing */
+export const AREA_TOWN = 1, AREA_CAVE = 2, AREA_CASTLE = 3, AREA_OVERLAND = 4;
+/** the world's kinds in row order (world.ts `Kind`) */
+export const AREA_KINDS: readonly Kind[] = ['town', 'cave', 'castle', 'dungeon', 'overland'];
+/** an indoor family's files (MM2 `.32` names: file names, not game text): base, front, top; the composer picks clips by number from each */
+export const FAMILY_FILES: Readonly<Record<number, readonly string[]>> = {
+  [AREA_TOWN]: ['town.32', 'townf.32', 'townt.32'],
+  [AREA_CAVE]: ['cave.32', 'cavef.32', 'cavet.32'],
+  [AREA_CASTLE]: ['castle.32', 'castlef.32', 'castlet.32'],
+};
+/** MM2 area type (rules10 `areaType`) -> art code (rules13 `AREA_CASE`: 0 town, 1 cave, 2 / 5 castle files, 3 / 4 / 6 overland) */
+const ART_OF_TYPE: Readonly<Record<number, number>> = { 0: AREA_TOWN, 1: AREA_CAVE, 2: AREA_CASTLE, 5: AREA_CASTLE, 3: AREA_OVERLAND, 4: AREA_OVERLAND, 6: AREA_OVERLAND };
+/** the MM2 area type the world gives screen `s` (AREA_RANGES) */
+export const areaTypeOf = (s: number): number => AREA_RANGES.find(([lo, hi]) => s >= lo && s <= hi)?.[2] ?? 1;
+/** the world kind index (row index) of an MM2 area type as world.ts names it */
+const KIND_OF_TYPE: Readonly<Record<number, number>> = { 0: 0, 1: 1, 2: 2, 5: 3, 3: 4 };
+/** the art row index of screen `s` (MM1 screens 0..54) */
+export const areaRowOf = (s: number): number => KIND_OF_TYPE[areaTypeOf(s)] ?? 1;
+/** the screens of an area row (MM1 screens 0..54), for the review sheet's previews */
+export function screensOfRow(row: number, screens = 55): number[] { return Array.from({ length: screens }, (_, s) => s).filter(s => areaRowOf(s) === row); }
+
+// ---- the generator ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+export interface ArtInputs {
+  /** MM1's MM.EXE */
+  mm1Exe: Uint8Array;
+  /** MM2's own monsters.dat (256 x 26), not the built world's */
+  mm2Monsters: Uint8Array;
+  /** the MM2 picture ids whose `NN.anm` exists among the user's files */
+  anm: ReadonlySet<number>;
+  /** a `.32` file's clip layout as a comparable key (frame count and sizes), null when the file is missing */
+  layout(file: string): string | null;
+}
+
+interface Feat { tier: number; hp: number; undead: boolean; ranged: boolean; effect: number; spell: boolean; verb: number; attacks: number }
+function feat(b: Uint8Array, tier: number): Feat {
+  return { tier, hp: decodeMonsterHp(b[0x0e]), undead: (b[0x12] & 0x80) !== 0, ranged: (b[0x12] & 0x40) !== 0, effect: b[0x12] & 0x1f, spell: b[0x11] !== 0, verb: b[0x11] & 0x1f, attacks: b[0x14] & 15 };
+}
+/** a pair's distance (lower = closer) and the reason bits it earns */
+function pair(a: Feat, b: Feat): { d: number; why: number } {
+  let d = 0, why = 0;
+  if (a.undead === b.undead) why |= a.undead ? WHY_UNDEAD : 0; else d += 8;
+  if (a.ranged === b.ranged) why |= a.ranged ? WHY_RANGED : 0; else d += 4;
+  if (a.spell !== b.spell) d += 3; else if (a.spell && a.verb === b.verb) { d -= 3; why |= WHY_VERB; }
+  if (a.effect && a.effect === b.effect) { d -= 3; why |= WHY_EFFECT; } else if (a.effect !== b.effect) d += 2;
+  const dt = Math.abs(a.tier - b.tier); d += 2 * dt; if (dt <= 1) why |= WHY_TIER;
+  const r = Math.abs(Math.log2(Math.max(1, a.hp) / Math.max(1, b.hp))); d += Math.round(3 * r); if (r <= 1) why |= WHY_HP;
+  d += Math.abs(a.attacks - b.attacks); if (a.attacks === b.attacks) why |= WHY_ATTACKS;
+  return { d, why };
+}
+/** the MM1 picture of MM1 record `idx` */
+export const mm1PictureOf = (exe: Uint8Array, idx: number): number => exe[MM1_MONSTERS_AT + idx * MM1_MONSTER_SIZE + 0x1f];
+/** candidates per row */
+export const ART_CANDIDATES = 5;
+
+/** the monster rows: one per MM1 picture in use, candidates = MM2 pictures ranked by structure */
+export function monsterRows(inp: ArtInputs): ArtRow[] {
+  const zero = new Uint8Array(MM2_REC);
+  const users = new Map<number, number[]>();
+  for (let i = 0; i < MM1_MONSTER_COUNT; i++) { const p = mm1PictureOf(inp.mm1Exe, i); users.set(p, [...(users.get(p) ?? []), i]); }
+  const mm1F = new Map<number, Feat>();
+  for (let i = 0; i < MM1_MONSTER_COUNT; i++) mm1F.set(i, feat(mm2MonsterRecord(mm1MonsterRec(inp.mm1Exe, i), i >> 4, zero, IDENTITY_BAND), i >> 4));
+  // MM2 records by picture (the tiers 0..14 MM2's random roll reaches and the rest alike: a picture is a picture)
+  const byPic = new Map<number, Feat[]>(), slotPic: number[] = [];
+  for (let s = 0; s < 256; s++) {
+    const b = inp.mm2Monsters.subarray(s * MM2_REC, s * MM2_REC + MM2_REC), p = b[0x15] & 0x7f;
+    slotPic.push(p);
+    if (!inp.anm.has(p)) continue;
+    byPic.set(p, [...(byPic.get(p) ?? []), feat(b, s >> 4)]);
+  }
+  const rows: ArtRow[] = [];
+  for (const pic of [...users.keys()].sort((a, b) => a - b)) {
+    const members = users.get(pic)!;
+    // R4's default: the MM2 picture of the slots these records sit in (MONSTER_SLOTS: slot = MM1 index)
+    const r4 = new Set(MONSTER_SLOTS.map((idx, s) => (members.includes(idx) ? slotPic[s] : -1)).filter(p => p >= 0));
+    const scored = [...byPic.entries()].map(([p, fs]) => {
+      let sum = 0, why = ~0;
+      for (const i of members) { let best = { d: Infinity, why: 0 }; for (const f of fs) { const q = pair(mm1F.get(i)!, f); if (q.d < best.d) best = q; } sum += best.d; why &= best.why; }
+      return { p, d: Math.round((4 * sum) / members.length), why: (why & 0xff) | (r4.has(p) ? WHY_SLOT : 0) };
+    }).sort((a, b) => a.d - b.d || a.p - b.p).slice(0, ART_CANDIDATES);
+    rows.push({ kind: ART_MONSTER, index: pic, cand: scored.map(s => s.p), why: scored.map(s => s.why), pick: ART_EGA, reviewed: false });
+  }
+  return rows;
+}
+
+/** the area rows: the family the world loads first, then the other indoor families of the same clip layout; the overland: MM2's own drawing */
+export function areaRows(inp: ArtInputs): ArtRow[] {
+  const sig = (code: number) => FAMILY_FILES[code].map(f => inp.layout(f));
+  const ok = (code: number) => sig(code).every(s => s !== null);
+  const rows: ArtRow[] = [];
+  AREA_KINDS.forEach((_, row) => {
+    const types = new Set(screensOfRow(row).map(areaTypeOf)), world = ART_OF_TYPE[[...types][0]];
+    if (world === AREA_OVERLAND) { rows.push({ kind: ART_AREA, index: row, cand: [AREA_OVERLAND], why: [WHY_WORLD | WHY_TERRAIN], pick: ART_EGA, reviewed: false }); return; }
+    const cand: number[] = [], why: number[] = [];
+    if (ok(world)) { cand.push(world); why.push(WHY_WORLD); }
+    for (const c of [AREA_TOWN, AREA_CAVE, AREA_CASTLE]) if (c !== world && ok(c) && ok(world) && sig(c).join('|') === sig(world).join('|')) { cand.push(c); why.push(WHY_LAYOUT); }
+    rows.push({ kind: ART_AREA, index: row, cand, why, pick: ART_EGA, reviewed: false });
+  });
+  return rows;
+}
+
+export function generateArt(inp: ArtInputs): ArtRow[] { return [...monsterRows(inp), ...areaRows(inp)]; }
+
+/** the generated rows with the committed rows' reviews kept (a review is kept only when its pick is still a candidate, or EGA); `drift` lists rows whose
+ *  candidates changed */
+export function mergeReviews(gen: readonly ArtRow[], old: readonly ArtRow[]): { rows: ArtRow[]; drift: string[] } {
+  const drift: string[] = [];
+  const rows = gen.map(r => {
+    const o = old.find(q => q.kind === r.kind && q.index === r.index);
+    if (!o) { drift.push(`${r.kind}:${r.index} new`); return r; }
+    if (o.cand.join() !== r.cand.join() || o.why.join() !== r.why.join()) drift.push(`${r.kind}:${r.index} candidates`);
+    const keep = o.reviewed && (o.pick === ART_EGA || r.cand.includes(o.pick));
+    if (o.reviewed && !keep) drift.push(`${r.kind}:${r.index} review dropped (pick no longer a candidate)`);
+    return keep ? { ...r, pick: o.pick, reviewed: true } : r;
+  });
+  for (const o of old) if (!gen.some(r => r.kind === o.kind && r.index === o.index)) drift.push(`${o.kind}:${o.index} gone`);
+  return { rows, drift };
+}
+
+// ---- the table file ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+/** tables/art.ts as text: integers and booleans only, no string literal anywhere (the no-names guard reads the file) */
+export function formatArtTable(rows: readonly ArtRow[], fp: ArtFingerprint): string {
+  const L = [
+    '/**',
+    ' * MM1 on the MM2 engine, round R6 (docs/mm1-on-mm2/design.md 6): the MM1 -> MM2 picture table. Generated by tools/mm1-on-mm2/art-review.ts from the',
+    ' * user files (candidates ranked by structure, never by name); picks recorded by art-apply.ts from the review sheet. Integers and booleans only.',
+    ' * kind 0 = MM1 monster picture (MONPIX entry), kind 1 = world area kind (0 town, 1 cave, 2 castle, 3 dungeon, 4 overland); cand = MM2 picture ids',
+    ' * (kind 0) or area art codes (kind 1: 1 town, 2 cave, 3 castle files, 4 MM2 overland drawing); why = reason bits (art.ts WHY_*); pick -1 = MM1 EGA.',
+    ' * A row draws MM2 art only when reviewed is true (user decision 4). Do not edit by hand: run the review sheet, then art-apply.ts.',
+    ' */',
+    '',
+    `export const ART_FINGERPRINT = { mm1Monsters: ${fp.mm1Monsters}, mm1Pictures: ${fp.mm1Pictures}, mm2Pictures: ${fp.mm2Pictures}, areaRows: ${fp.areaRows} };`,
+    '',
+    'export const ART_ROWS = [',
+    ...rows.map(r => `  { kind: ${r.kind}, index: ${r.index}, cand: [${r.cand.join(', ')}], why: [${r.why.join(', ')}], pick: ${r.pick}, reviewed: ${r.reviewed} },`),
+    '];',
+    '',
+  ];
+  return L.join('\n');
+}
+/** counts only: no hashes or sizes of retail content */
+export interface ArtFingerprint { mm1Monsters: number; mm1Pictures: number; mm2Pictures: number; areaRows: number }
+export function artFingerprint(inp: ArtInputs, rows: readonly ArtRow[]): ArtFingerprint {
+  return { mm1Monsters: MM1_MONSTER_COUNT, mm1Pictures: rows.filter(r => r.kind === ART_MONSTER).length, mm2Pictures: inp.anm.size, areaRows: rows.filter(r => r.kind === ART_AREA).length };
+}
+
+// ---- the user's picks --------------------------------------------------------------------------------------------------------------------------------------------------------
+/**
+ * The review sheet's picks: one line per reviewed row, `m<picture>=<choice>` or `a<area row>=<choice>`, choice = an MM2 candidate value or `ega`; `#`
+ * starts a comment. A line for a value that is not one of the row's candidates is refused (listed in `errors`). Rows without a line keep their state.
+ */
+export function applyPicks(rows: readonly ArtRow[], text: string): { rows: ArtRow[]; applied: number; errors: string[] } {
+  const out = rows.map(r => ({ ...r })), errors: string[] = [];
+  let applied = 0;
+  for (const [n, raw] of text.split(/\r?\n/).entries()) {
+    const line = raw.replace(/#.*/, '').trim();
+    if (!line) continue;
+    const m = /^([ma])\s*(\d+)\s*=\s*(ega|-1|\d+)$/i.exec(line);
+    if (!m) { errors.push(`line ${n + 1}: not row=choice`); continue; }
+    const kind = m[1].toLowerCase() === 'm' ? ART_MONSTER : ART_AREA, index = Number(m[2]);
+    const pick = /^ega$/i.test(m[3]) ? ART_EGA : Number(m[3]);
+    const r = out.find(q => q.kind === kind && q.index === index);
+    if (!r) { errors.push(`line ${n + 1}: no such row`); continue; }
+    if (pick !== ART_EGA && !r.cand.includes(pick)) { errors.push(`line ${n + 1}: ${pick} is not a candidate of this row`); continue; }
+    r.pick = pick; r.reviewed = true; applied++;
+  }
+  return { rows: out, applied, errors };
+}
+/** the row id the review sheet and the picks file use */
+export const rowId = (r: Pick<ArtRow, 'kind' | 'index'>): string => `${r.kind === ART_MONSTER ? 'm' : 'a'}${r.index}`;
+
+// ---- the gate ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+/** what to draw for a row: MM2 art only for a reviewed row with an MM2 pick (user decision 4); else MM1's EGA art */
+export type ArtChoice = { src: 'mm2'; value: number } | { src: 'ega' };
+export function gate(rows: readonly ArtRow[], kind: number, index: number): ArtChoice {
+  const r = rows.find(q => q.kind === kind && q.index === index);
+  return r && r.reviewed && r.pick !== ART_EGA && r.cand.includes(r.pick) ? { src: 'mm2', value: r.pick } : { src: 'ega' };
+}
+/** the encounter picture of world monster `id` (opcode 0x12 / the group's slot id): MM1 picture `img` for the EGA path, the MM2 picture when the row is reviewed;
+ *  null for MM2's own records past MM1's slots (no MM1 rule reaches them) */
+export function monsterArt(rows: readonly ArtRow[], mm1Exe: Uint8Array, id: number): { img: number; choice: ArtChoice } | null {
+  const idx = MONSTER_SLOTS[id] ?? -1;
+  if (idx < 0) return null;
+  const img = mm1PictureOf(mm1Exe, idx);
+  return { img, choice: gate(rows, ART_MONSTER, img) };
+}
+/** the view of MM1 screen `s`: the MM2 family / overland drawing when its area row is reviewed, else MM1's EGA walls */
+export const areaArt = (rows: readonly ArtRow[], s: number): ArtChoice => gate(rows, ART_AREA, areaRowOf(s));
+/** a `.32` name the view redraw asked for, with an indoor family substituted (presentation only: the families share the clip layout) */
+export function familyFile(file: string, family: number): string {
+  const to = FAMILY_FILES[family];
+  if (!to) return file;
+  for (const fs of Object.values(FAMILY_FILES)) { const i = fs.indexOf(file); if (i >= 0) return to[i]; }
+  return file;
+}
+/** counts for the status line */
+export function reviewedCount(rows: readonly ArtRow[]): { reviewed: number; mm2: number; total: number } {
+  return { reviewed: rows.filter(r => r.reviewed).length, mm2: rows.filter(r => r.reviewed && r.pick !== ART_EGA).length, total: rows.length };
+}

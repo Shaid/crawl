@@ -457,6 +457,11 @@ The target, per MM1 area *a* (a screen, or a group of screens with one encounter
 
 Per decision 4: nothing draws with MM2 art until the user has reviewed the row.
 
+> **As built (R6, 2026-12-05; see the R6 note in section 8):** the table is `tools/mm1-on-mm2/tables/art.ts` (integers and booleans, no string
+> literal), not `art-map.json`; rows are MM1 monster pictures and the world's five area kinds (walls and land), not WALLPIX entries; candidates are ranked by
+> structure (monster numbers and abilities converted with R4's own rule; area families by the world's area type and the user files' clip layouts), not by
+> name; the sheet is `build/m1m2-art/index.html`; picks go back with `art-apply.ts`. Signs and sounds have no rows yet (open). The text below is the design.
+
 **Table shape.** `tools/mm1-on-mm2/tables/art-map.json`, committed. It **extends** the UI design's `tools/mm-classic/maps/mm1-to-mm2-art.json` (section 5.4 there), and both modes share one reviewed table:
 
 ```json
@@ -591,7 +596,7 @@ Each round ends with tests green (`npx vitest run tools/mm1-on-mm2 --maxWorkers=
 | **R3 Translator full** (done 2026-12-05 except the open list; note below) | fields and quest shadow, screen scratch, party loops, register-computed teleports, fixed fights, chest contents, item give / take, custom miss paths, extension host (H1, H2, H4 behind a local wrapper until the hooks land), `X86_GATE`, `X86_RUN` fallback, overrides for the rest; the ending and the Gates cell | diff check on all 611 handlers, a grade table; the gate guard (no stored integer in the word ranges; no test reaches a match address); record budget check per screen |
 | **R4 Content** | monsters (4.1, factors 1), items (permutation + merge), spell / sound / effect tables, service rows, hall rows, invented guild / skill scripts (own text), new game in Sorpigal through MM2's front end | table round-trips (every MM1 record lands in an MM2 record of the right class / tier); a new game walks Sorpigal and fights; saves round-trip with `ext` |
 | **R5 Balance** (done 2026-12-05, tolerance reported not met; note below) | policy drivers for both titles' battle loops, the sampler, the fit, `balance.json` (**corrected:** `tables/balance.ts`), a report page section | the committed table is a local fit on a small resample; per-area metrics within the tolerance listed in 4.5 or reported |
-| **R6 Art** | candidates generator, review sheet into `build/`, the reviewed-row gate in the art pack (shared with `mm1-remaster-mm2-art`) | table shape and no-names guard; unreviewed rows draw EGA; generator drift test |
+| **R6 Art** (done 2026-12-05; note below) | candidates generator, review sheet into `build/`, the reviewed-row gate in the art pack (shared with `mm1-remaster-mm2-art`) | table shape and no-names guard; unreviewed rows draw EGA; generator drift test |
 | **R7 Play audit** | end-to-end in the shell (both file sets): start, towns, a cave, the overland, a gate (wrong path only), the ending; coverage rows | audit notes, fixes |
 
 ### R1 note (2026-12-05)
@@ -993,6 +998,61 @@ cannot tell an overflow item from its sibling (unchanged from R4; MM1 handlers' 
 sibling has no power (null control: none spent); shop mirror and stock lists (port = interpreter, pointers into the page, list 2 not), prices and the
 sale equal the reference and differ from the fold; the found-buffer hand-over and the item list print the item's own name; a save round-trips. The world
 fingerprint's builder version is 5 and covers the page.
+
+### R6 note (2026-12-05): art
+
+Round R6 "art": a candidates generator, a review sheet for the user and the reviewed-row gate in the mode's view. Decision 4 holds: **nothing draws with
+MM2 art until the user has reviewed the row**; the committed table has every row unreviewed, so the mode still shows MM1's EGA art everywhere.
+
+**Table (`m1m2-art-table`).** `tools/mm1-on-mm2/tables/art.ts`: `ART_ROWS` = `{ kind, index, cand[], why[], pick, reviewed }` and `ART_FINGERPRINT` (counts
+only: 195 MM1 monsters, 69 MM1 pictures, 72 `NN.anm`, 5 area rows). Integers and booleans only; the file has no string literal (test). 74 rows:
+
+| Kind | Rows | Index | Candidates (up to 5, best first) |
+|---|---|---|---|
+| 0 monster picture | 69 (the MONPIX entries some MM1 record uses; 7 of 76 are unused) | MM1 picture (record byte +0x1F) | MM2 picture ids (monsters.dat byte 0x15 & 0x7F = `NN.anm`) |
+| 1 area | 5: town, cave, castle, dungeon, overland (world.ts `Kind`) | world kind | 1 town / 2 cave / 3 castle files, 4 MM2's overland drawing |
+
+`pick` = a candidate or -1 (keep MM1 EGA); `why` = reason bits per candidate (art.ts `WHY_*`: undead, ranged, same special attack, same spell, tier within 1,
+HP within x2, same attacks, R4's slot default; areas: what the world loads, same layout other family, MM2 terrain from MM1 biomes).
+
+**Generator** (`art.ts` `generateArt`, inputs `art-node.ts`). Structure only, never names:
+- Monsters: every MM1 record of a picture is converted to MM2's codes by R4's own rule (`content.ts` `mm2MonsterRecord`, factor 1) and compared with each MM2
+  record of a candidate picture (MM2's own monsters.dat): undead / ranged mismatches cost most, then spell presence, effect, tier distance, log HP ratio,
+  attacks; a picture's score is the members' mean best-pair distance. A ranking for the sheet's order only (hyp). 29 distinct MM2 pictures lead a row, at most
+  8 rows share a leader; R4's default (the MM2 picture of the record's own slot) is among the 5 candidates of 29 rows and first in 6.
+- Areas: the first candidate is the family the world's area type loads now (`AREA_RANGES`, rules13 `loadAreaImages`); another indoor family is offered only
+  when its three files' clip layouts (frame counts and sizes) equal the first's in the user's files. Result: town and cave offer each other; castle's
+  files differ in layout, so castle and dungeon offer castle only; the overland offers MM2's own drawing (the world's terrain from MM1's biomes, R1).
+
+**Review sheet.** `npm run m1m2:art-review` writes `build/m1m2-art/index.html` and `png/` (gitignored), ~12 s. Per monster row: MM1's picture as the game's own
+`monstpix` CODE+0xDC1C draws it (run from the user's MM.EXE on the MM1 interpreter with video, `readpix_` over MONPIX.DTA; the box (64, 16) 104 x 96 is
+measured by a two-fill test) beside the top 3 MM2 `.anm` frame 0 pictures with the reasons in words. Per area row: two screens of the kind, MM1's arrival as the
+game's `draw` paints it (`Mm1Engine.newGame({ screen })`, light counter set) beside MM2's view redraw CODE+0x53A0 of the same square on the built world with
+each candidate family substituted. Radio buttons per row ("keep the MM1 picture" preselected), choices kept in the browser's local storage, a text box with
+`row=choice` lines and "Download picks". `art-apply.ts <picks.txt>` marks the listed rows reviewed (a choice that is not a candidate is refused) and rewrites
+the table; `--write-table` on the review script regenerates candidates and keeps reviews whose pick is still a candidate (drift is printed).
+
+**Gate** (`art.ts` `gate`, `monsterArt`, `areaArt`; `view.ts`). A row draws MM2 art only when `reviewed` and `pick` is one of its candidates.
+- Encounter / battle picture (new in this mode's view): the group's first monster id -> `MONSTER_SLOTS` -> the MM1 record -> its picture row -> the MM2
+  `NN.anm` (animated) or MM1's EGA picture from the game's `monstpix`. MM2's own records past MM1's slots (0xE7..) have no row and draw nothing.
+- View: a screen whose area row is reviewed with an MM2 pick draws MM2's view redraw of the square (`viewPicture`) with the picked family's files
+  (`familyFile`); otherwise MM1's EGA walker. The status line counts the rows reviewed for MM2.
+- **Correction to R4** ("monster pictures are MM2's of the slot"): the monster record's byte 0x15 is still MM2's slot byte (it feeds only the engine's
+  encounter load, the screen palette record), but the view never draws it; the picture goes through the gate. Art is presentation only: no row changes a
+  byte of the built world (`worldFingerprint` unchanged, builder version 5), so a review never invalidates a save.
+- Water slots 0xE1..0xE6: their picture goes through the gate like any slot (the "placeholder until art review" note in `tables/monsters.ts` is replaced).
+  The slots' content stays R4's (MM1 level 1..5, type 1): MM1's own aquatic records (the 7 that share MM1's last picture) are all level 11..12, too strong for
+  MM2's set-10 rolls (open `m1m2-water-slots`, a content choice for the user).
+
+**Tests** (`__tests__/art.test.ts`): table shape; the no-names guard (no quote character, only the table's own identifiers, the formatter's output too); the
+gate (unreviewed rows draw EGA whatever their pick, a reviewed non-candidate draws EGA, null control: a pick without a review); file substitution; the picks
+file (refusals, input unchanged, merge keeps reviews and reports drift); with the user's files: the generator drift test (regenerating gives the committed
+candidates and reasons), every MM1 slot maps to a row and draws EGA while unreviewed, the `monstpix` box. The EGA pictures agree 97.4% by pixel with the
+walker's MONPIX atlas (the same pictures; colour remaps differ on some, the game's own run is the reference). No engine or rule file changed.
+
+Open: signs (MM1 `treaspix` / `loadcas` pictures; this mode's events draw none) and sounds (design 6 wanted them in the same table); per-screen area rows
+(a kind is one row now; screen 13's mixed sets follow its kind); an overland pick other than MM2's own drawing; MM2 monster placement by the size flag
+(bit 7 of byte 0x15; the view centres the picture); the user's review itself (`m1m2-art-review`).
 
 ## 9. Risks and open questions
 

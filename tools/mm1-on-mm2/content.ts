@@ -39,7 +39,9 @@ export function mm1MonsterRec(exe: Uint8Array, index: number): Mm1MonsterRec {
 // ---- monsters ------------------------------------------------------------------------------------------------------------------------------------------------------------------
 /**
  * One MM2 monster record (26 bytes, unpack CODE+0x4C8E, game-rules 10.1) from an MM1 record; `tpl` is the MM2 record whose picture and the bytes MM1 has
- * no counterpart for (sex immunity) are kept. Rules (design 4.1 factor 1, R4):
+ * no counterpart for (sex immunity) are kept. R6: the kept picture byte 0x15 only feeds the engine's own encounter load (its screen palette record); this
+ * mode's view never draws it: the encounter picture goes through the art table's reviewed-row gate by the MM1 record's picture (art.ts `monsterArt`), so
+ * art stays presentation only and a review never changes the built world. Rules (design 4.1 factor 1, R4):
  * - HP: MM1 rolls d8 per hit die (`+0x11`), mean 4.5 per die; MM2's code nearest to that mean. XP, AC, damage die, initiative (speed): nearest MM2 code.
  * - attacks per round: byte +0x14 low nibble = MM1 attacks - 1; high nibble = MM1's use count - 1 (corrects design 4.1: +0x14 is attacks / uses).
  * - touch -> sabil effect (TOUCH_TO_EFFECT), luck save where MM1 rolls one; undead bit; MM1's missile ability -> ranged (sabil bit 6).

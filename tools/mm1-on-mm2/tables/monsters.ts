@@ -6,8 +6,11 @@
  * type - 1 (MM1 game-rules 10), so **tier = MM1 level and record = MM1 index** (0..0xC2). The slots MM1 has no record for are filled the way MM1 fills
  * them: tier 13's slots 3..15 and tier 14 (MM1 level > 12 or index >= 0xC3) hold copies of a level-10 monster of the same type (MM1 picks a random type;
  * the copy keeps the slot's type, so the roll is MM2's). Opcode 0x12 reads id 0 as an empty slot: MM1 record 0 in a fixed fight uses the mirror slot 0xE0.
- * MM2's water encounters (graphics set 10) use 0xE1 + rand(1, 5): MM1 has no water list, those slots hold MM1 level 1..5 monsters of type 1 (hyp
- * placeholder until art review). Slots 0xE7..0xFF keep MM2's records (no MM1 rule reaches them).
+ * MM2's water encounters (graphics set 10) use 0xE1 + rand(1, 5): MM1 has no water list, those slots hold MM1 level 1..5 monsters of type 1 (a content
+ * choice, hyp). R6: their picture is no longer a placeholder question: like every slot, the view draws the picture of the MM1 record a slot holds through
+ * the art table's reviewed-row gate (art.ts `monsterArt`: MM1's EGA picture until the user reviews that picture's row). MM1's own aquatic records (the
+ * seven that share MM1's last monster picture) are all level 11..12, too strong for MM2's set-10 water rolls, so they do not replace these slots (open:
+ * `m1m2-water-slots`). Slots 0xE7..0xFF keep MM2's records (no MM1 rule reaches them).
  *
  * Fixed-fight top-up: MM1's `encountr` tops a fixed group up from its random generator when the screen's budget allows (CODE+0x45FD); MM2's opcode 0x12
  * has no such step. Not translated in R4 (open, design 8 R4): a fixed fight is exactly the group the handler wrote.

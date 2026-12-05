@@ -4,7 +4,8 @@
  * directory with `mm1/` and `mm2/` links. Load = the MM2 engine's own load, then `buildWorld` (world.ts). The engine is MM2's, unchanged, with the world's
  * optional hooks. Round R2 adds MM1's special-cell events translated at load into MM2 scripts (translate/, ext.ts); R4 MM1's monsters and items as MM2
  * records, MM1's town services, an empty roster and a new game through MM2's front end (creation with MM2's 8 classes) into Sorpigal; saves carry a world
- * fingerprint. The picture is MM1's EGA walker view in play (no MM2 art before the art review) and MM2's front end in front mode.
+ * fingerprint. The picture is MM1's EGA walker view in play and MM2's front end in front mode; R6: the view and the encounter picture go through the art
+ * table's reviewed-row gate (art.ts, tables/art.ts): MM2 art only for rows the user reviewed, MM1 EGA art otherwise.
  */
 import { Mm2Engine, REQUIRED as MM2_REQUIRED, describeEvent, type Mm2View, type Mm2Event, type Mm2World } from '../mm2/remake/engine';
 import { MM2_KEYMAP } from '../mm2/remake/shell-entry';
@@ -27,7 +28,8 @@ const COVERAGE: CoverageRow[] = [
   { area: 'MM1 events: fixed fights, party loops, member fields, statues, gates by reference (R3)', grade: 'code', note: 'graded same in the differential; gates run on the user\'s overlay (gate-run.ts), never decoded' },
   { area: 'MM1 monsters and items as MM2 records; item bridge, condition bijection (R4)', grade: 'code', note: 'content.ts, tables/monsters.ts, tables/items.ts (R4b: the 21 overflow items own records 256..276 through the engine\'s optional item page H6); round trips in __tests__/content.test.ts' },
   { area: 'Town services: blacksmith, temple, tavern food, loot rows, Fly / Nature\'s Gate; invented guild and skill squares (R4)', grade: 'code', note: 'town.ts, translate/services.ts (MM2 opcodes, own texts); MM2 halls have no level limit' },
-  { area: 'New game: MM2 front end into Sorpigal, empty roster; save fingerprint (R4)', grade: 'code', note: 'shell-entry.ts; balance (R5) and art review (R6) open' },
+  { area: 'New game: MM2 front end into Sorpigal, empty roster; save fingerprint (R4)', grade: 'code', note: 'shell-entry.ts' },
+  { area: 'Art: MM1 -> MM2 picture table with a reviewed-row gate (R6)', grade: 'code', note: 'art.ts, tables/art.ts (integers); candidates by structure (hyp ranking); MM1 EGA until the user reviews a row (npm run m1m2:art-review, art-apply.ts); MM1 monster pictures by the game\'s own monstpix, MM2 views by the game\'s view redraw' },
 ];
 
 export const M1m2Engine: Engine<M1m2World, unknown, unknown, Mm2Event, Mm2View> = {
@@ -84,7 +86,7 @@ export const m1m2Entry: EngineEntry = {
   engine: M1m2Engine,
   hints: {
     keymap: MM2_KEYMAP,
-    help: 'Dev build (round R4, content): MM1\'s 55 screens, monsters, items and town services on the MM2 engine with MM2 rules. A new game starts at MM2\'s front end: make characters (MM2\'s 8 classes) from the title menu, pick them on the roster screen (Ctrl-letters) and Z sets out from Sorpigal. Beside each inn: a guild (invented); Sorpigal also has the two skill teachers. MM1 special cells run translated scripts. Cursor keys / W S Q E move and turn. The picture is MM1\'s own EGA walker view. ?hud=1 shows the MM2 debug HUD; ?front=0 starts in Sorpigal with six blank roster records (debug).',
+    help: 'Dev build (round R4, content): MM1\'s 55 screens, monsters, items and town services on the MM2 engine with MM2 rules. A new game starts at MM2\'s front end: make characters (MM2\'s 8 classes) from the title menu, pick them on the roster screen (Ctrl-letters) and Z sets out from Sorpigal. Beside each inn: a guild (invented); Sorpigal also has the two skill teachers. MM1 special cells run translated scripts. Cursor keys / W S Q E move and turn. The picture is MM1\'s own EGA walker view with MM1\'s monster pictures; a picture row the user reviewed (npm run m1m2:art-review) draws MM2\'s art instead. ?hud=1 shows the MM2 debug HUD; ?front=0 starts in Sorpigal with six blank roster records (debug).',
     describeEvent: (e: Mm2Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
     hud: (v: Mm2View) => (flag('hud') ? hudLines(v, new Mm2Keys(), []).filter(l => !l.startsWith('W/S move')).slice(0, 18) : []),
     newGameOptions: typeof location !== 'undefined' && new URLSearchParams(location.search).get('front') === '0' ? { front: false, screen: 0 } : { front: true },
