@@ -966,7 +966,7 @@ gems, so gem-cost spells never come up on either side.
 Left out on both sides: spells that must be aimed past the melee line (MM1 0xD87C, and 0xD11B / 0xD6D4 which hurt the party when aimed at the melee
 group; MM2's `chk` spells: 18, 22, 26, 33, 62, 68) and condition-only spells.
 
-**Two hangs found in MM2's order path (not fixed: engine and rules unchanged; open `m1m2-order-target`).**
+**Two hangs found in MM2's order path (fixed 2026-12-06 in the engine's order feed, rules unchanged, `m1m2-order-target`: orders by character, an out-of-range group letter answered with the prompt's last letter, any prompt answered at most 4 times then Esc; the balance sim's workarounds below stay until a refit).**
 1. A `cast` order's target letter is answered again and again until the spell's prompt accepts it (engine.ts `playRound` `pull`, rules4 `pickGroup` loops
    on a letter past the monster count). Orders are fixed at the round's start, so a target past the melee line turns invalid once enough monsters die
    earlier in the round: the fight loops forever. Hence every damage spell is aimed at A.

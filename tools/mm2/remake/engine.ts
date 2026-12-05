@@ -539,6 +539,45 @@ function orderKeys(m: FlatMem, idx: number, o: Order | null): number[] {
 }
 
 interface RoundRun { m: FlatMem; done: boolean; over: boolean; ask: BattleAsk | null; used: number }
+
+/**
+ * How the `round` shortcut feeds orders (m1m2-order-target, fixed 2026-12-06). Orders are given per party place at the round's start; the menu asks by
+ * place as the round goes, and a monster verb (rules16 `v141B`, harness 29.4) or a runner's compaction (rules2 `characterFlee`) can move characters between
+ * places mid-round. So an order goes to the character (roster index in the party table A4-31082) that held its place when the order was given (the party as
+ * the player sees it at the `round` command: the round replayed up to its key wait), and a member
+ * target digit names that character too (only at a member pick, `memberPickProbe`; a character no longer in the party is answered Esc). A target letter past
+ * the group prompt's range (rules4 `pickGroup` CODE+0xD43C: A..min(A4-30654, 10); the list closes up toward A as monsters die, so a letter fixed at the
+ * round's start can fall off its end) is answered with the prompt's last letter. Any prompt of a spell is answered at most ORDER_ASKS times from the order;
+ * after that the answer is Esc, which the game's own prompts take as a cancel (A4-31064 stays 0: rules11 `castPicked` charges nothing and the menu asks the
+ * member again, where the shortcut's Esc / B ends the turn). The player's own keys (`battleKey`, and keys given before a `round`) are never touched: all of
+ * this applies only to the answers the shortcut makes up.
+ */
+const ORDER_ASKS = 4;
+/** test only: `legacy` feeds orders as before the fix (by place, the target re-sent forever) with a bounded loop that throws `OrderLoop` instead of hanging;
+ * `fired` counts the times the fixed feed answered differently from the old one (a remap, a retarget or an Esc) */
+export const orderFeedTest = { legacy: false, cap: 10000, fired: 0 };
+export class OrderLoop extends Error { constructor() { super('order target re-sent past the cap (the pre-fix hang)'); } }
+const partyIds = (m: FlatMem): number[] => Array.from({ length: Math.max(0, partyN(m)) }, (_, i) => m.r16(A(-31082) + 2 * i));
+/**
+ * Does the spell about to run ask for a party member (rules4 `pickMember` CODE+0xD2EA / `pickMemberNc` CODE+0xCC18)? Run on a copy with the party size word
+ * A4-31066 set to 7 and every prompt answered Esc: a member pick shows itself as a pick of 1..7, a range no other prompt of a spell has (rules4 / rules5:
+ * 1-2, 1-4, 1-5, 1-9, 13, A-f). Sounds and kills of the copy go nowhere.
+ */
+function memberPickProbe(m: FlatMem, name: string, sp: number): boolean {
+  const c = m.clone();
+  c.w16(A(-31066), 7); c.w8(A(-16140), 1);
+  const esc = { get length() { return 1; }, shift: () => 0x1b } as unknown as number[];
+  const io: CastIo & { ikeys: number[] } = { keys: esc, picks: esc, kills: killOracle(c), ikeys: [] };
+  let calls: [string, number[]][] = [];
+  try {
+    withSounds(() => {}, () => {
+      if (name === 'castCB' && CB_SPELLS.includes(sp)) calls = castCombat(c, sp, io) as [string, number[]][];
+      else if (name === 'castNC' && NC_SPELLS.includes(sp)) calls = castNonCombat(c, sp, io) as [string, number[]][];
+      else if (name === 'castNC' && NC_SPELLS2.includes(sp)) calls = castNonCombat2(c, sp, io) as [string, number[]][];
+    });
+  } catch { return false; }
+  return calls.some(([n, a]) => n === 'pick' && a[0] === 0x31 && a[1] === 0x37);
+}
 /**
  * One battle round from `snap` (round.ts `battleRound`: the round's bookkeeping, then actors in initiative order), the party's turns through the game's own
  * command menu (rules11 `commandMenu`) fed with `keys`; with `auto` the members' keys run out into their orders (`orderKeys`). Stops at the first key the
@@ -546,19 +585,30 @@ interface RoundRun { m: FlatMem; done: boolean; over: boolean; ask: BattleAsk | 
  * (rules4 / rules5, their target prompts reading the same keys; with `auto` the order's target), the character sheet, the options screen and the item message
  * (events; the remake has no such screen in battle), the pop-up's save-under (the text layer's).
  */
-function playRound(st: Mm2State, snap: FlatMem, keys: number[], emit: Emit, t: BcTty = nullBcTty(), s: FeText = noText, auto: (Order | null)[] | null = null): RoundRun {
+function playRound(st: Mm2State, snap: FlatMem, keys: number[], emit: Emit, t: BcTty = nullBcTty(), s: FeText = noText, auto: (Order | null)[] | null = null,
+  ids0: number[] = []): RoundRun {
   const m = snap.clone();
   const r: RoundRun = { m, done: false, over: false, ask: null, used: 0 };
   const sub: Mm2State = { ...st, mem: m };
-  let queue: number[] = [], fb = 0, turn = -1;
+  let queue: number[] = [], fb = 0, turn = -1, turnNo = 0, fed = -1;
+  const legacy = orderFeedTest.legacy;
+  // `ids0`: the party table when the orders were given (`battleStep`): orders and member target digits belong to these characters, whatever place they hold when asked
+  const placeOf = (id: number) => { for (let i = 0; i < partyN(m); i++) if (m.r16(A(-31082) + 2 * i) === id) return i; return -1; };
+  const orderAt = (me: number): Order | null => {
+    if (!auto) return null;
+    if (legacy) return auto[me] ?? null;
+    const p = ids0.indexOf(m.r16(A(-31082) + 2 * me));
+    if (p !== me) orderFeedTest.fired++;
+    return auto[p >= 0 ? p : me] ?? null;
+  };
   const next = (ctx: string): number => {
     if (r.used < keys.length) return keys[r.used++];
     if (!auto) throw new NeedBattleKey(ctx);
     const me = m.r8(A(-1269));
-    if (turn !== me) { turn = me; queue = orderKeys(m, me, auto[me] ?? null); fb = 0; }
+    // a new order queue at each member's turn (before the fix: at each change of place, so a place asked twice in a row got no order the second time)
+    if (legacy ? turn !== me : fed !== turnNo) { turn = me; fed = turnNo; queue = orderKeys(m, me, orderAt(me)); fb = 0; }
     return queue.length ? queue.shift()! : [0x1b, 0x42][fb++ % 2];
   };
-  const order = (auto: (Order | null)[] | null, me: number) => auto?.[me] ?? null;
   const B: Bc = {
     m, t, s,
     io: {
@@ -577,8 +627,26 @@ function playRound(st: Mm2State, snap: FlatMem, keys: number[], emit: Emit, t: B
           }
           case 'castCB': case 'castNC': {
             const sp = args[0], hpBefore = monsters(m);
-            const o = order(auto, me), tg = o && 'target' in o ? o.target ?? 0 : 0;
-            const pull = (k: 'k' | 'p') => auto && r.used >= keys.length ? (k === 'k' ? 0x41 + tg : 0x31 + tg) : next('cast');
+            const o = orderAt(me), tg = o && 'target' in o ? o.target ?? 0 : 0;
+            let asked = 0, pick: number | null = null;
+            const pull = (k: 'k' | 'p'): number => {
+              if (!auto || r.used < keys.length) return next('cast');
+              if (legacy) { if (++asked > orderFeedTest.cap) throw new OrderLoop(); return k === 'k' ? 0x41 + tg : 0x31 + tg; }
+              if (++asked > ORDER_ASKS) { orderFeedTest.fired++; return 0x1b; }
+              if (k === 'k') {
+                // the group prompt's range A..min(A4-30654, 10) (rules4 pickGroup); a letter past it goes to the last letter
+                const lim = Math.min(m.r8(A(MCOUNT)), 10);
+                if (lim > 0 && tg >= lim) { orderFeedTest.fired++; return 0x40 + lim; }
+                return 0x41 + tg;
+              }
+              // a member digit: the character at place `tg` at the round's start, if the spell asks for a member (else the digit as given)
+              if (pick === null) {
+                const id = ids0[tg], at = id === undefined ? -1 : placeOf(id);
+                pick = at === tg || id === undefined || !memberPickProbe(m, name, sp) ? 0x31 + tg : at >= 0 ? 0x31 + at : 0x1b;
+                if (pick !== 0x31 + tg) orderFeedTest.fired++;
+              }
+              return pick;
+            };
             const io: CastIo & { ikeys: number[] } = { keys: { get length() { return 1; }, shift: () => pull('k') } as unknown as number[],
               picks: { get length() { return 1; }, shift: () => pull('p') } as unknown as number[], kills: killOracle(m), ikeys: [] };
             // the 'cast on everything' confirm CODE+0xD390 asks Y / N when A4-16140 is 0 (not modelled, rules4 `confirmAll`): the remake confirms (hyp), as the cast command does
@@ -615,6 +683,7 @@ function playRound(st: Mm2State, snap: FlatMem, keys: number[], emit: Emit, t: B
     // the ported rules' calls of the sound player CODE+0x6FB8 (sound-calls.ts; checked against the game's code on the interpreter, rules18.test.ts, game-rules 25.3)
     r.over = withSounds(id => emit('sound', { id }), () => battleRound(m, {
       party: i => {
+        turnNo++;
         const was = partyN(m), cond = m.r8(charPtr(m, i) + 38);
         const end = commandMenu(B);
         if (end === 'skip') emit('skip', { char: i, cond });
@@ -635,7 +704,8 @@ function playRound(st: Mm2State, snap: FlatMem, keys: number[], emit: Emit, t: B
 function battleStep(st: Mm2State, emit: Emit, auto: (Order | null)[] | null) {
   const w: BattleWait = st.bk ?? { snap: st.mem.clone(), keys: [], shown: 0 };
   const buf: [string, Record<string, unknown> | undefined][] = [];
-  const r = playRound(st, w.snap, w.keys, (what, d) => buf.push([what, d]), nullBcTty(), noText, auto);
+  // the orders name places as the party stands now (the memory the player sees: the round replayed up to its key wait); they go to these characters
+  const r = playRound(st, w.snap, w.keys, (what, d) => buf.push([what, d]), nullBcTty(), noText, auto, auto ? partyIds(st.mem) : []);
   for (const [what, d] of buf.slice(w.shown)) emit(what, d);
   st.mem.win.set(r.m.win);
   if (!r.done) { st.bk = { ...w, shown: buf.length }; st.bwait = r.ask; return; }
@@ -2108,7 +2178,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Event host calls: map transition, signs, sound', grade: 'harness', note: 'the transition runs the map loader CODE+0x1B2A (rules13 mapLoader, unit mlgoto, game-rules 22.2); sign pictures are events; sounds play in the view (game-rules 23); opcode 0x1D is the timed wait CODE+0x6798 (event-wait, code), not a tune' },
   { area: 'Food outside rest', grade: 'harness', note: 'none exists (closed census, 14.7)' },
   { area: 'Main command loop (key dispatch, loop head and tail)', grade: 'harness', note: '20.1 (rules10 mainLoop, unit mainloop); C / D / E / M / Q / bash / unlock are host calls, the engine\'s own commands for bash / unlock' },
-  { area: 'Party command menu (battle)', grade: 'harness', note: 'game-rules 21 (rules11 commandMenu, unit bcmenu: footprint, keys, host calls, the picture at every key wait); battleKey replays the round from its start; the round command feeds it the orders\' keys (remake shortcut); the character sheet CODE+0x907A and the options screen CODE+0x13CCE run whole on the round\'s keys (rules15, units bcsheet / bcopts, game-rules 23.4); the cast confirm Y / N is answered Y (hyp)' },
+  { area: 'Party command menu (battle)', grade: 'harness', note: 'game-rules 21 (rules11 commandMenu, unit bcmenu: footprint, keys, host calls, the picture at every key wait); battleKey replays the round from its start; the round command feeds it the orders\' keys (remake shortcut: by character, a group letter past the prompt\'s range answered with its last letter, any prompt answered at most 4 times then Esc; m1m2-order-target); the character sheet CODE+0x907A and the options screen CODE+0x13CCE run whole on the round\'s keys (rules15, units bcsheet / bcopts, game-rules 23.4); the cast confirm Y / N is answered Y (hyp)' },
   { area: 'Traps on squares, chest disarm', grade: 'harness', note: 'the rules are harnessed (15.6, 15.7); the event services 126-131 run (game-rules 21.7)' },
   { area: 'Spells moving the party between screens, other entity kinds, quests', grade: 'open', note: 'handlers run; their screen loading is the engine\'s' },
 ];
