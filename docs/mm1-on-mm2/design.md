@@ -424,7 +424,7 @@ The target, per MM1 area *a* (a screen, or a group of screens with one encounter
 - **Sampling.** N = 400 encounters per area per side (fixed seeds).
   - MM1: `encGen` + `combatInit` + `CombatLoop` (`tools/mm1/round.ts`; harness-verified).
   - MM2: §10.1 generation on the built attrib bytes and the converted monsters, then `battleRound` / `roundLoop` (`tools/mm2/remake/round.ts`).
-  - Both are driven by one scripted **policy**: fighters attack the front monster; casters cast the strongest affordable damage spell, then heal when a member's HP is under 40%; no running. The policy is the same in kind, written per title against each title's command set.
+  - Both are driven by one scripted **policy**: fighters attack the front monster; casters cast the strongest affordable damage spell, then heal when a member's HP is under 40%; no running. The policy is the same in kind, written per title against each title's command set. **As built (R5b, `balance/policy.ts`):** one title-blind decision per round from its opening state: run when the standing members' HP is under 25% of the party's maximum; heal members under 40% (lowest first, strongest affordable heal); cast the affordable damage spell with the largest expected damage when the fight is hard (monsters >= standing members, or the party under 60% HP); else attack. Spells that must be aimed past the melee line are left out on both sides (R5b note).
 - **Metrics** per fight: win (party alive, monsters gone), rounds, party HP lost as a fraction of max, members down, spell points spent, XP and gold gained as a fraction of XP-to-next / of the area's typical shop prices.
 - **Fit.**
   - Unknowns: per-band factors `s_hp, s_ac, s_dmg, s_spd, s_xp` (5 x 13), plus per-area attrib knobs (tier floor / ceiling, monster limit, wander rate +0x09).
@@ -941,6 +941,172 @@ factors large (MM2 monsters give far less XP per party level: bands 6..12 sit at
 model is hyp; a test re-runs 40 fights on two areas and checks the table beats factor 1 and is a local fit on band 1's HP factor (x 0.5 / x 2).
 No engine or rule file changed.
 
+### R5b note (2026-12-05): casting policy, refit, and why per-band factors stop at about 7 of 55
+
+Round R5b (`m1m2-balance-cast`): a cast / heal / run policy on both sides, the speed factor in the fit, a refit, and an analysis of what the fit cannot
+reach. Files: `balance/policy.ts` (new), `balance/sim.ts`, `balance/party.ts`, `balance/fit.ts`, `tables/balance.ts` (version 2).
+
+**Policy (`balance/policy.ts` `decide`).** One title-blind decision per round, made at the round's first question (MM1: the round driver's first command
+wait; MM2: the engine plays a new round up to its first menu question before the orders are given), then written in each title's commands:
+- run when the standing members' HP is under 25% of the party's maximum (MM1 `R`: the first success takes the party out, `after.ts` `flee`; MM2 `R`:
+  each member that gets away leaves, rules2 `characterFlee`);
+- heal each member under 40% of their maximum, lowest first, with the strongest affordable heal of a caster not yet given an order;
+- when the fight is hard (monsters >= standing members, or the party under 60% HP), each remaining caster casts the affordable damage spell with the
+  largest expected damage on the group (per-target mean x monsters reached), aimed at monster A;
+- everyone else attacks the first monster (R5's policy). `--policy attack` reproduces R5.
+
+Spell catalogues are code-derived numbers, no names: MM1 by the combat handler the spell's DS:0x39E2 entry points to (read from the user's executable at
+run time; gates and costs from DS:0xC5DC / 0xC63A as `ComCast` reads them: not-in-combat, outdoors-only, member / group pick, SP = level or caster level,
+gems); MM2 by spell number (rules4 `castCombat` / `castNonCombat` handlers), level from the book table A4-29662, cost and gems through the game's own
+`spellSpCost` / `spellGemGate`. MM1 casts are the cast menu's keys (`C`, level, slot, then the member digit or monster letter; a confirmation is `A`),
+told apart inside the menu by the text pointer each prompt sets (the round driver's `site` stays `command` there). MM2 casts are `cast` orders; a round
+with a heal is played through the menu's own key waits instead (`mm2KeyRound`), keyed by character, not place (below). Both reference parties have no
+gems, so gem-cost spells never come up on either side.
+
+Left out on both sides: spells that must be aimed past the melee line (MM1 0xD87C, and 0xD11B / 0xD6D4 which hurt the party when aimed at the melee
+group; MM2's `chk` spells: 18, 22, 26, 33, 62, 68) and condition-only spells.
+
+**Two hangs found in MM2's order path (not fixed: engine and rules unchanged; open `m1m2-order-target`).**
+1. A `cast` order's target letter is answered again and again until the spell's prompt accepts it (engine.ts `playRound` `pull`, rules4 `pickGroup` loops
+   on a letter past the monster count). Orders are fixed at the round's start, so a target past the melee line turns invalid once enough monsters die
+   earlier in the round: the fight loops forever. Hence every damage spell is aimed at A.
+2. A monster spell verb shuffles the party's places mid-round (rules16 `v141B`), and orders are by place: a heal order (member digit 3) reached a
+   Sorcerer, whose spell of the same number is a monster pick, and the digit as a letter was past the count: a hang (seen on Algary at L = 1, fight 263 of
+   the resample). Rounds with a heal therefore go through `battleKey` keyed by character; other rounds keep the orders (target A or none is valid for
+   whoever receives them). A player's real party menu does not have either problem (the player answers the prompt); only the remake's `round` shortcut does.
+
+**Party corrections.** MM1: R5's casters kept their creation spell points (5; Paladin and Archer 0) because the training commit does not raise +0x2D;
+the game does at the next rest. The party builder now runs the rest's own `maxSp` (CODE+0x71CD, world.ts `Rest`, harness) per member and fills current SP
+(L9: Cleric / Sorcerer 45, Paladin / Archer 12). MM2: the spell book holds every spell of the caster's levels (the guild beside each inn sells them;
+`book: 'trained'` keeps only hall training's). The N / B variant (`variant: 'NB'`: roster slot 0 trained as a Barbarian with the Knight's recipe, slot 5 as
+a Ninja with the Robber's; the user's roster has no N / B character) is measured at the fitted table only.
+
+**Reference levels.** R5's search (lowest level winning >= 80%) collapses under casting: 23 areas, alamar and enf1 among them, pass at L = 1, because
+MM1's generator scales the group to the party (below). The fit keeps R5's levels (`--levels prior`, default) so the areas compare with R5 one to one.
+
+**Fit.** `npx tsx tools/mm1-on-mm2/balance/fit.ts --n 400 --nfit 80 --nlev 60 --sweeps 2 --write` (by hand, 31 min on this machine; R5's 13 min plus
+casting, the speed factor in the descent and two more resamples). The speed factor joins HP / damage / AC in the band descent (same grid and
+regulariser). The report adds, per area, the committed table at start (R5's) under the cast policy ("prior") and the N / B variant. A second run with the
+factor grid bounded to 50..200% (`--fmin 50 --fmax 200`) did worse on every aggregate (4 / 55 in tolerance, win gap 0.10, HP gap 0.15) and was not kept;
+the committed run uses R5's grid 20..400, where band 3's HP went to 20% (the grid's edge; R5 had 70%).
+
+| aggregate (400 fights a side, fresh salt) | factor 1 | R5 table | R5b table | R5b, N / B party |
+|---|---|---|---|---|
+| areas within tolerance | 1 / 55 | 6 / 55 | 7 / 55 | 7 / 55 |
+| mean abs win difference | 0.24 | 0.10 | 0.09 | 0.09 |
+| mean abs HP-lost difference | 0.16 | 0.12 | 0.13 | 0.13 |
+| mean abs rounds difference | 3.8 | 2.0 | 1.7 | 1.8 |
+| mean signed MM2 - MM1 (R5b): win -0.01, HP lost -0.11, rounds +1.7 | | | | |
+
+(R5's own attack-only result was 6 / 55, win 0.09, HP 0.14, rounds 1.9.) Committed band factors (HP / AC / damage / speed / XP, MM1 level 1..12):
+1: 70/100/150/100/95, 2: 40/100/100/90/165, 3: 20/100/100/115/195, 4: 70/100/250/100/580, 5: 100/115/115/100/555, 6: 50/90/130/100/1000,
+7: 115/100/100/115/1000, 8: 130/100/100/100/1000, 9: 130/80/150/100/1000, 10: 100/90/115/100/1000, 11-12: 100/100/100/100/1000. The wandering walk
+re-ran: 3 areas' +0x09 bytes differ from R5 (the world build changed in R4b after R5, hyp).
+
+Per area (win / HP lost / rounds; L = R5's reference level; tolerance as in 4.5):
+
+| area | L | MM1 (cast) | R5 table, cast | R5b after | in tol. R5 (attack) / R5b |
+|---|---|---|---|---|---|
+| 0 sorpigal | 1 | 0.95 / 0.19 / 3.8 | 0.92 / 0.20 / 10.8 | 0.93 / 0.19 / 8.4 | n / y |
+| 1 portsmit | 1 | 0.81 / 0.34 / 4.5 | 0.91 / 0.20 / 9.7 | 0.92 / 0.19 / 8.0 | n / n |
+| 2 algary | 1 | 0.83 / 0.32 / 4.4 | 0.37 / 0.66 / 6.5 | 0.53 / 0.53 / 6.5 | n / n |
+| 3 dusk | 18 | 0.80 / 0.44 / 4.3 | 0.83 / 0.34 / 6.2 | 0.78 / 0.31 / 5.4 | y / n |
+| 4 erliquin | 1 | 0.80 / 0.35 / 4.4 | 0.91 / 0.20 / 10.9 | 0.91 / 0.20 / 8.6 | y / n |
+| 5 cave1 | 4 | 0.90 / 0.31 / 4.9 | 0.85 / 0.26 / 12.0 | 0.84 / 0.26 / 11.9 | n / n |
+| 6 cave2 | 1 | 0.83 / 0.33 / 4.4 | 0.71 / 0.38 / 7.2 | 0.72 / 0.37 / 6.5 | n / n |
+| 7 cave3 | 9 | 0.91 / 0.33 / 4.7 | 0.90 / 0.20 / 4.1 | 0.91 / 0.19 / 4.3 | n / n |
+| 8 cave4 | 9 | 0.87 / 0.35 / 4.5 | 0.86 / 0.23 / 4.8 | 0.88 / 0.21 / 4.6 | n / n |
+| 9 cave5 | 9 | 0.77 / 0.46 / 4.7 | 0.89 / 0.23 / 5.0 | 0.92 / 0.17 / 4.3 | n / n |
+| 10 cave6 | 8 | 0.87 / 0.38 / 5.3 | 0.81 / 0.32 / 5.7 | 0.86 / 0.25 / 4.9 | n / n |
+| 11 cave7 | 15 | 0.79 / 0.50 / 5.3 | 0.71 / 0.39 / 7.4 | 0.65 / 0.44 / 7.3 | n / n |
+| 12 cave8 | 9 | 0.82 / 0.41 / 5.0 | 0.89 / 0.22 / 5.1 | 0.92 / 0.16 / 4.4 | n / n |
+| 13 cave9 | 17 | 0.79 / 0.48 / 4.7 | 0.76 / 0.43 / 7.8 | 0.75 / 0.41 / 7.0 | y / y |
+| 14 areaa1 | 14 | 0.62 / 0.63 / 4.4 | 0.81 / 0.34 / 6.3 | 0.72 / 0.42 / 7.3 | n / n |
+| 15 areaa2 | 15 | 0.73 / 0.54 / 4.2 | 0.67 / 0.44 / 6.3 | 0.74 / 0.38 / 6.2 | n / n |
+| 16 areaa3 | 20 | 0.84 / 0.39 / 3.8 | 0.81 / 0.37 / 5.2 | 0.82 / 0.33 / 4.8 | y / y |
+| 17 areaa4 | 18 | 0.82 / 0.43 / 3.8 | 0.74 / 0.44 / 6.5 | 0.76 / 0.40 / 6.3 | n / n |
+| 18 areab1 | 9 | 0.93 / 0.30 / 3.6 | 0.82 / 0.25 / 5.7 | 0.88 / 0.18 / 5.1 | n / n |
+| 19 areab2 | 1 | 0.81 / 0.34 / 4.1 | 0.69 / 0.39 / 7.9 | 0.60 / 0.45 / 7.2 | n / n |
+| 20 areab3 | 9 | 0.99 / 0.16 / 2.7 | 0.89 / 0.16 / 4.2 | 0.90 / 0.14 / 3.9 | n / n |
+| 21 areab4 | 19 | 0.90 / 0.36 / 3.8 | 0.88 / 0.24 / 5.5 | 0.74 / 0.40 / 6.1 | n / n |
+| 22 areac1 | 1 | 0.80 / 0.34 / 4.2 | 0.90 / 0.19 / 9.0 | 0.88 / 0.20 / 7.7 | n / n |
+| 23 areac2 | 9 | 0.99 / 0.15 / 2.6 | 0.86 / 0.16 / 4.2 | 0.96 / 0.08 / 3.1 | n / y |
+| 24 areac3 | 1 | 0.84 / 0.33 / 4.3 | 0.87 / 0.22 / 11.4 | 0.84 / 0.23 / 9.4 | n / y |
+| 25 areac4 | 14 | 0.93 / 0.40 / 4.0 | 0.72 / 0.34 / 6.3 | 0.75 / 0.32 / 6.5 | n / n |
+| 26 aread1 | 14 | 0.90 / 0.39 / 3.7 | 0.81 / 0.31 / 5.3 | 0.88 / 0.26 / 6.5 | n / n |
+| 27 aread2 | 15 | 0.80 / 0.49 / 4.4 | 0.78 / 0.37 / 6.8 | 0.69 / 0.49 / 7.5 | n / n |
+| 28 aread3 | 12 | 0.92 / 0.33 / 4.1 | 0.65 / 0.48 / 6.6 | 0.76 / 0.35 / 5.5 | n / n |
+| 29 aread4 | 9 | 0.93 / 0.31 / 3.5 | 0.81 / 0.28 / 4.9 | 0.86 / 0.17 / 3.9 | n / n |
+| 30 areae1 | 14 | 0.73 / 0.53 / 3.9 | 0.68 / 0.42 / 5.5 | 0.83 / 0.24 / 4.9 | n / n |
+| 31 areae2 | 14 | 0.90 / 0.37 / 3.7 | 0.76 / 0.37 / 6.3 | 0.75 / 0.36 / 5.9 | n / n |
+| 32 areae3 | 11 | 0.79 / 0.46 / 4.2 | 0.79 / 0.31 / 5.7 | 0.84 / 0.25 / 5.3 | n / n |
+| 33 areae4 | 14 | 0.90 / 0.37 / 3.6 | 0.82 / 0.31 / 6.1 | 0.88 / 0.24 / 5.4 | n / n |
+| 34 doom | 20 | 0.47 / 0.70 / 5.0 | 0.62 / 0.46 / 5.8 | 0.57 / 0.51 / 5.8 | n / n |
+| 35 blackrn | 9 | 0.98 / 0.20 / 3.9 | 0.91 / 0.16 / 5.3 | 0.96 / 0.11 / 3.7 | n / y |
+| 36 blackrs | 9 | 0.98 / 0.21 / 3.9 | 0.91 / 0.15 / 4.4 | 0.90 / 0.19 / 4.8 | n / n |
+| 37 qvl1 | 17 | 0.81 / 0.45 / 4.7 | 0.70 / 0.39 / 5.8 | 0.69 / 0.37 / 6.3 | n / n |
+| 38 qvl2 | 19 | 0.71 / 0.52 / 4.6 | 0.61 / 0.46 / 7.2 | 0.65 / 0.48 / 8.1 | n / n |
+| 39 rwl1 | 14 | 0.98 / 0.29 / 4.5 | 0.89 / 0.24 / 5.9 | 0.90 / 0.23 / 5.8 | y / n |
+| 40 rwl2 | 9 | 0.78 / 0.48 / 5.0 | 0.69 / 0.41 / 6.6 | 0.77 / 0.33 / 6.0 | n / n |
+| 41 enf1 | 14 | 0.91 / 0.39 / 4.4 | 0.84 / 0.23 / 4.4 | 0.89 / 0.19 / 4.3 | n / n |
+| 42 enf2 | 19 | 0.69 / 0.53 / 4.6 | 0.87 / 0.28 / 5.6 | 0.75 / 0.40 / 6.2 | n / n |
+| 43 whitew | 1 | 0.80 / 0.35 / 4.4 | 0.49 / 0.54 / 8.1 | 0.54 / 0.50 / 6.8 | n / n |
+| 44 dragad | 14 | 0.92 / 0.38 / 4.6 | 0.90 / 0.20 / 4.7 | 0.90 / 0.22 / 6.2 | n / n |
+| 45 udrag1 | 14 | 0.77 / 0.51 / 4.8 | 0.82 / 0.28 / 5.7 | 0.89 / 0.26 / 5.3 | n / n |
+| 46 udrag2 | 18 | 0.79 / 0.48 / 4.4 | 0.70 / 0.41 / 7.0 | 0.75 / 0.44 / 7.1 | n / y |
+| 47 udrag3 | 20 | 0.49 / 0.70 / 5.1 | 0.60 / 0.53 / 6.4 | 0.61 / 0.51 / 6.0 | n / n |
+| 48 demon | 20 | 0.25 / 0.85 / 4.7 | 0.49 / 0.59 / 4.3 | 0.57 / 0.51 / 4.6 | n / n |
+| 49 alamar | 20 | 0.52 / 0.64 / 4.9 | 0.73 / 0.41 / 5.1 | 0.66 / 0.45 / 5.1 | n / n |
+| 50 pp1 | 17 | 0.77 / 0.48 / 4.8 | 0.71 / 0.43 / 5.9 | 0.79 / 0.32 / 5.9 | n / n |
+| 51 pp2 | 18 | 0.78 / 0.49 / 4.4 | 0.86 / 0.22 / 5.0 | 0.81 / 0.27 / 5.1 | n / n |
+| 52 pp3 | 20 | 0.68 / 0.55 / 4.9 | 0.67 / 0.48 / 6.1 | 0.76 / 0.41 / 5.9 | y / n |
+| 53 pp4 | 20 | 0.46 / 0.72 / 5.0 | 0.56 / 0.53 / 5.9 | 0.56 / 0.53 / 5.8 | n / n |
+| 54 astral | 20 | 0.50 / 0.70 / 4.6 | 0.59 / 0.54 / 4.5 | 0.60 / 0.53 / 4.5 | n / n |
+
+**Why per-band factors stop here (structural).** The policy change moved the MM1 reference as much as the MM2 side (MM1 now wins 0.77..0.99 in most
+areas with HP lost 0.15..0.5), and the refit lands where R5 did: about 7 of 55 inside a 5-point / 10-point box, with the HP gap the main miss and a
+signed bias (MM2 parties lose 11 points less HP on average while winning as often). A sweep of the party level on four areas (80 fights a side, the
+committed table) shows why:
+
+| area | L | MM1 win / HP / monsters met / mean MM1 band | MM2 win / HP / monsters / band |
+|---|---|---|---|
+| 9 cave5 | 1 / 5 / 9 / 14 / 20 | win 0.60 / 0.69 / 0.79 / 0.89 / 1.00; HP 0.58 / 0.50 / 0.43 / 0.44 / 0.20; monsters 5.0 / 8.7 / 11.1 / 12.9 / 14.8; band 2.1 -> 3.6 | win 0.41 / 0.57 / 0.99 / 0.93 / 1.00; HP 0.66 / 0.52 / 0.14 / 0.16 / 0.05; monsters 5.4 / 5.1 / 5.1 / 4.8 / 4.8 |
+| 2 algary | 1 / 5 / 9 / 14 / 20 | win 0.84 / 0.75 / 0.88 / 0.75 / 0.95; monsters 5.6 -> 10.0 | win 0.49 / 0.56 / 0.96 / 0.94 / 0.99; HP 0.55 -> 0.05; monsters 4.5 -> 3.6 |
+| 28 aread3 | 1 / 5 / 9 / 14 / 20 | win 0.76 / 0.70 / 0.91 / 0.96 / 1.00; HP 0.36 -> 0.13; monsters 5.6 -> 15.0 | win 0.33 / 0.24 / 0.80 / 0.76 / 0.82; HP 0.68 -> 0.29; monsters 5.4 -> 11.9 |
+| 48 demon | 1 / 5 / 9 / 14 / 20 | win 0.04 / 0.03 / 0.09 / 0.24 / 0.25; HP 0.97 -> 0.85 | win 0.01 / 0.00 / 0.75 / 0.51 / 0.57; HP 0.79 -> 0.49 |
+
+1. **MM1's difficulty is level-flat by design; MM2's is not.** MM1's generator sizes and levels the group from the party (`encGen`: `random(min(mod +
+   highest / 2, getod 0x21))`, more monsters as the party rises: 5 -> 15 in cave5), so an area stays about as hard at every level. MM2's generator draws
+   from fixed attrib bytes (tier floor / ceiling / limit), so a party that out-levels an area wins everything (cave5 L9: MM2 0.99 vs MM1 0.79). A per-area
+   knob or a per-band factor fits one party level; the table is tuned at L_a and is wrong above and below it, and the player will not be at L_a.
+2. **MM2 parties have about twice MM1's hit points at the same level** (L9 Knight 88 vs 41, L15 142 vs 60) and more casting per fight, while MM2's
+   monster damage scales the same for both. HP lost is a fraction of the party's maximum, so MM2's fraction is structurally lower (the signed -0.11). A
+   damage factor large enough to close it breaks the win rate (the descent and its regulariser trade one for the other; band 4's damage 250% is that trade).
+3. **Fight length:** MM2 fights still last 1.7 rounds more; neither speed (now fitted: 90..115%) nor AC moves it much. MM2's monster groups act through
+   MM2's turn order and melee-group size (A4-1316), which no record byte changes.
+4. **Low levels (L = 1 areas: Algary, whitew, cave2, areab2):** MM2's lowest tiers plus its L1 party lose half their fights where MM1 wins 0.8; band 1-3
+   factors are shared with every other area that meets those monsters, so fixing Algary breaks Sorpigal / Portsmith (both already at 0.92).
+5. **Top areas (L = 20: doom, demon, alamar, udrag3, pp4, astral):** MM1 wins 0.25..0.52 even at L20 by design (the group grows with the party); MM2's
+   fixed bands can only match that at one level and the tier ceiling 12 is already in use.
+6. XP: bands 6..12 sit at the 1000% cap again (MM2 monsters give far less XP per party level), so XP pace is not matched above MM1 level 5.
+
+**Options for the user** (none taken; each is a design decision):
+- (a) **Scale MM2's encounter to the party, as MM1 does:** a remake-only hook at MM2's generator (CODE+0x11F0A, after the group is drawn: an extension
+  of the H4 kind) that applies MM1's own formula to the group size and tier window from the party's highest level. This is the one change that removes
+  cause 1; the band factors would then be refitted against a level sweep (several L per area) instead of one L_a. Needs an engine hook (approved kind,
+  additive), no rule change.
+- (b) **Fit across levels without a hook:** score each area at several party levels (e.g. L_a - 4, L_a, L_a + 4) and accept a compromise; cheap, but the
+  sweep above says the compromise is loose (MM2 swings 0.4 -> 1.0 where MM1 swings 0.6 -> 1.0).
+- (c) **Party-side scaling:** reduce MM2's HP gain per level for the converted world (a remake-only factor on the hall's training result) to close cause
+  2; touches characters, not monsters; changes the feel of MM2's classes.
+- (d) **Accept and report:** keep the committed table (closest on win and rounds), treat the 5 / 10-point box as a target only for the reference level,
+  and tune by play (`m1m2-play-audit`).
+- (e) **Wider tolerance on HP lost** (e.g. 15 points, or relative to the party's HP per level): 4.5's 10 points assumes equal HP pools.
+
+Accepted divergences (R5b): policy decisions once a round on both sides; past-the-line spells and condition spells not used; no gems; MM2 spell book =
+all spells of the caster's levels; R5's reference levels kept; 48 of 55 areas outside the tolerance; band 3 HP at the grid's 20% edge; fixed fights
+still not calibrated (`m1m2-fight-topup`). No engine or rule file changed.
+
 ### R4b note (2026-12-05): items past 256
 
 The user's decision: extend MM2's item table beyond 256 records for this mode only, so MM1's 21 overflow items stop folding onto a sibling record (R4).
@@ -1061,7 +1227,7 @@ Open: signs (MM1 `treaspix` / `loadcas` pictures; this mode's events draw none) 
 - MM2 code with hard-wired screen numbers or area assumptions beyond the list in 7.1. Mitigation: the census in R1.
 - Overland (1.2): either MM1's routes open early through MM2's skills (option A), or the look is wrong (option B).
 - Item class overflow in two-handed, missile, armour and shields (1.4) loses some distinct items. **Resolved (R4b):** the overflow items own records 256..276 through the item page (H6); gaps in the R4b note.
-- Calibration may not converge for bands where MM2's mechanics differ in kind: MM2's statuses, MM1's 32 monster abilities. The fallback is per-band hand factors, reported as such.
+- Calibration may not converge for bands where MM2's mechanics differ in kind: MM2's statuses, MM1's 32 monster abilities. The fallback is per-band hand factors, reported as such. **R5b:** confirmed for a deeper reason: MM1's generator scales the group to the party's level and MM2's does not, so per-band factors fit one level per area (8 R5b note, options a-e).
 - The lifter's coverage. The fallback `X86_RUN` keeps every handler playable, at the cost of the bridge's round trip.
 - MM2's text window width, if MM1's strings need heavy re-flow.
 

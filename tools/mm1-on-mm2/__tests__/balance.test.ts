@@ -15,6 +15,7 @@ import { wanderKnobs } from '../balance/wander';
 import { WATER_SET } from '../tables/overland';
 import { mm1Party, mm2Party, gearTowns, mm1ClassBit } from '../balance/party';
 import { mm1Area, mm1Fight, mm2Area, mm2Fight, aggregate, areaLoss, fightSeed, type Metrics } from '../balance/sim';
+import { decide, mm1Spells, mm1CastKeys, MM1_FX, MM2_FX, RUN_FRAC, type PSpell, type PMember } from '../balance/policy';
 
 const have = haveBoth();
 const isInt = (v: unknown) => typeof v === 'number' && Number.isInteger(v);
@@ -59,6 +60,55 @@ describe('MM1 on MM2, R5: the calibration table (integers only)', () => {
   });
 });
 
+describe('MM1 on MM2, R5b: the shared fight policy (made-up states)', () => {
+  const mem = (hp: number, max = 100, up = true): PMember => ({ hp, max, up });
+  const dmg = (id: number, mean: number, targets = 1, level = 1): PSpell => ({ kind: 'damage', id, level, mean, targets, first: 0, party: false });
+  const heal = (id: number, mean: number, level = 1): PSpell => ({ kind: 'heal', id, level, mean, targets: 1, first: 0, party: true });
+  it('attacks when the fight is easy, casts the best damage on a hard one, heals the lowest member first, runs when losing', () => {
+    const party = [mem(100), mem(100), mem(100), mem(100)];
+    const spells = [[], [dmg(1, 5), dmg(2, 4, 3), heal(3, 8)], [], [heal(4, 15)]];
+    expect(decide({ members: party, monsters: 2, spells }).map(d => d.kind)).toEqual(['attack', 'attack', 'attack', 'attack']);
+    // hard (monsters >= standing members): the group spell's 4 x 3 beats 5 x 1
+    const hard = decide({ members: party, monsters: 5, spells });
+    expect(hard[1]).toMatchObject({ kind: 'cast', spell: { id: 2 }, target: 0 });
+    expect(hard[3].kind).toBe('attack');   // a caster with no damage spell attacks
+    // one target left: 5 x 1 beats 4 x 1
+    expect(decide({ members: [mem(50), mem(50), mem(50), mem(50)], monsters: 1, spells })[1]).toMatchObject({ spell: { id: 1 } });
+    // heals: the lowest member gets the strongest heal, the next one the other caster's
+    const hurt = decide({ members: [mem(10), mem(30), mem(100), mem(100)], monsters: 1, spells });
+    expect(hurt[3]).toMatchObject({ kind: 'cast', spell: { id: 4 }, target: 0 });
+    expect(hurt[1]).toMatchObject({ kind: 'cast', spell: { id: 3 }, target: 1 });
+    // losing: standing HP under RUN_FRAC of the party's maximum
+    const lo = Math.floor(RUN_FRAC * 400) - 1;
+    expect(decide({ members: [mem(lo), mem(0, 100, false), mem(0, 100, false), mem(0, 100, false)], monsters: 3, spells }).map(d => d.kind)).toEqual(['run', 'attack', 'attack', 'attack']);
+    // nothing to fight or nobody standing: attack orders only (never consumed)
+    expect(decide({ members: party, monsters: 0, spells }).every(d => d.kind === 'attack')).toBe(true);
+  });
+  it('MM1 catalogue: gates and costs read from made-up tables; keys of a cast', () => {
+    const b = new Map<number, number>();
+    const m = { r8: (a: number) => b.get(a) ?? 0, r16: (a: number) => (b.get(a) ?? 0) | ((b.get(a + 1) ?? 0) << 8) };
+    const w16 = (a: number, v: number) => { b.set(a, v & 0xff); b.set(a + 1, v >> 8); };
+    const c = 0x1000;
+    b.set(c + 0x14, 5); b.set(c + 0x30, 2); b.set(c + 0x24, 6); b.set(c + 0x2b, 2);   // sorcerer, spell level 2, caster level 6, 2 SP, no gems
+    const sorc = (lv: number, slot: number) => 0x2f + slot + 8 * lv;
+    const handlers = Object.keys(MM1_FX).map(Number);
+    const dmgH = handlers.filter(h => MM1_FX[h].kind === 'damage');
+    w16(0x39e2 + 2 * sorc(0, 3), dmgH[0]);                                  // L1 slot 4: damage, 1 SP
+    w16(0x39e2 + 2 * sorc(1, 0), dmgH[1]);                                  // L2 slot 1: damage, 2 SP
+    w16(0x39e2 + 2 * sorc(1, 1), dmgH[2]); b.set(0xc63a + sorc(1, 1), 1);   // L2 slot 2: needs a gem
+    w16(0x39e2 + 2 * sorc(1, 2), dmgH[3]); b.set(0xc5dc + sorc(1, 2), 0x10); // outdoors only
+    w16(0x39e2 + 2 * sorc(1, 3), dmgH[4]); b.set(0xc5dc + sorc(1, 3), 2);   // not in combat
+    w16(0x39e2 + 2 * sorc(0, 0), dmgH[5]); b.set(0xc63a + sorc(0, 0), 0x80); // SP = caster level (6 > 2)
+    expect(mm1Spells(m, c, 3, false).map(x => x.id)).toEqual([3, 8]);
+    expect(mm1Spells(m, c, 3, true).map(x => x.id)).toEqual([3, 8, 10]);
+    expect(mm1Spells(m, c, 0, true)).toEqual([]);
+    expect(mm1CastKeys({ kind: 'cast', spell: dmg(8, 1), target: 2 })).toEqual([0x43, 0x32, 0x31, 0x43]);
+    expect(mm1CastKeys({ kind: 'cast', spell: heal(3, 8), target: 2 })).toEqual([0x43, 0x31, 0x34, 0x33]);
+    // the MM2 catalogue's heals and damage spells are in the dispatchers the engine runs
+    expect(Object.keys(MM2_FX).length).toBeGreaterThan(10);
+  });
+});
+
 describe.skipIf(!have)('MM1 on MM2, R5: calibration on the user\'s files', () => {
   it('the built world applies the knobs and the extra wandering squares; IDENTITY keeps MM1\'s bytes', () => {
     const w = builtWorld(), id = builtWorld({ balance: IDENTITY }), d = mm1Data();
@@ -71,6 +121,16 @@ describe.skipIf(!have)('MM1 on MM2, R5: calibration on the user\'s files', () =>
       expect(id.ext.info.screens[s].extraCells).toBeUndefined();
       for (const c of w.ext.info.screens[s].extraCells ?? []) { expect(w.map[s * 512 + 256 + c] & 0x80).toBe(0x80); expect(id.map[s * 512 + 256 + c] & 0x80).toBe(0); }
     }
+  }, 120000);
+
+  it('the cast policy runs on both titles\' own spell rules: casters cast, nothing errs; attack-only casts nothing (null control)', () => {
+    const w1 = Mm1Engine.load(retailFiles(), 'dosega') as Mm1World, W = builtWorld({ roster: 'mm2' });
+    const s = 9, L = 9, n = 8, p = mm1Party(w1, L);
+    const a1 = mm1Area(p.mem, w1.files, s), a2 = mm2Area(mm2Party(W, p.gear, L, s).st);
+    const run = (pol: 'cast' | 'attack') => [aggregate(Array.from({ length: n }, (_, k) => mm1Fight(a1, fightSeed(s, k), pol))),
+      aggregate(Array.from({ length: n }, (_, k) => mm2Fight(a2, fightSeed(s, k), 100, pol)))];
+    for (const m of run('cast')) { expect(m.casts).toBeGreaterThan(0); expect(m.errors).toBe(0); }
+    for (const m of run('attack')) { expect(m.casts).toBe(0); expect(m.runs).toBe(0); }
   }, 120000);
 
   it('a small resample: the committed table is closer to MM1 than factor 1 (null control) and a local fit on its dominant band', () => {
@@ -99,5 +159,5 @@ describe.skipIf(!have)('MM1 on MM2, R5: calibration on the user\'s files', () =>
 });
 
 /** the resample's areas and the band most of their monsters come from (chosen from the fit report: areas the fit moved most) */
-const RESAMPLE_AREAS = [1, 4]; // Portsmith, Erliquin: the largest moves of fit run 2 (win 0.20 -> 0.73, 0.22 -> 0.71)
+const RESAMPLE_AREAS = [1, 4]; // Portsmith, Erliquin: among the largest moves (R5b cast policy: win 0.27 -> 0.92, 0.27 -> 0.91)
 const RESAMPLE_BAND = 0; // MM1 level 1, the dominant band at L = 1

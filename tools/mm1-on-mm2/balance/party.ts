@@ -18,6 +18,7 @@ import { Mm1Engine, type Mm1World, type Mm1State, type Mm1Cmd } from '../../mm1/
 import { Mm1Mem, member, NPARTY } from '../../mm1/remake/image.ts';
 import { CHARP, levelUp, xpThreshold } from '../../mm1/rules.ts';
 import { townTables } from '../../mm1/export-events.ts';
+import { Rest } from '../../mm1/world.ts';
 import { newGameState, type Mm2State } from '../../mm2/remake/engine.ts';
 import { charPtr, train } from '../../mm2/rules.ts';
 import { equipCommand } from '../../mm2/rules4.ts';
@@ -91,30 +92,47 @@ export function mm1Party(w: Mm1World, L: number, seed = 1): Mm1Party {
     for (let k = 0; k < 4; k++) { key(0x45); key(0x41); }
     for (let k = 0; k < 3 && st.mode !== 'explore'; k++) key(0x1b);
   }
-  // HP at the maximum (the sheet changes nothing there)
-  for (let i = 0; i < n; i++) { const c = member(st.mem, i); st.mem.w8(c + 0x33, st.mem.r8(c + 0x37)); st.mem.w8(c + 0x34, st.mem.r8(c + 0x38)); }
+  // HP at the maximum (the sheet changes nothing there); spell points: the maximum by the rest's own routine `maxSp` CODE+0x71CD (world.ts `Rest`,
+  // harness; level-up leaves +0x2D at the creation value, the game raises it at the next rest), current = maximum (R5b: R5's casters had creation SP)
+  for (let i = 0; i < n; i++) {
+    const c = member(st.mem, i);
+    st.mem.w8(c + 0x33, st.mem.r8(c + 0x37)); st.mem.w8(c + 0x34, st.mem.r8(c + 0x38));
+    st.mem.w16(CHARP, c);
+    (new Rest(st.mem, []) as unknown as { maxSp(): void }).maxSp();
+    st.mem.w8(c + 0x2b, st.mem.r8(c + 0x2d)); st.mem.w8(c + 0x2c, st.mem.r8(c + 0x2e));
+  }
   return { mem: st.mem, level: L, gear };
 }
 
 // ---- MM2 ------------------------------------------------------------------------------------------------------------------------------------------------------
 export interface Mm2Party { st: Mm2State; level: number }
+/** MM2 party options (R5b): `book` 'all' = every spell of the levels the caster has (the guild beside each inn sells them; 'trained' = only what hall
+ *  training's `learn_spell_level` gives); `variant` 'NB' = the design's N / B variant: roster slot 0 trained as a Barbarian (class 7) with the Knight's
+ *  recipe, slot 5 as a Ninja (class 6) with the Robber's (the user's roster holds no N / B character: the class byte is set before training) */
+export interface Mm2PartyOpts { book?: 'all' | 'trained'; variant?: 'KR' | 'NB' }
+/** the book's first spell of each level (A4-29662) and the count (A4-29653) */
+const bookLevel = (m: Mm2State['mem'], n: number) => { for (let lv = 8; lv >= 0; lv--) if (n >= m.r8(g(-29662) + lv)) return lv; return 0; };
 /**
  * The MM2 reference party at level `L` on `screen` (the world must be built with `roster: 'mm2'`): roster 0..5, hall training (row 0, cost 0 = the
  * recipe pays) to L, the converted recipe items of the same class (MM2 class c = MM1 class c + 1) equipped by MM2's equip command, HP and SP at their maxima.
  */
-export function mm2Party(w: M1m2World, gear: number[][], L: number, screen: number, seed = 1): Mm2Party {
+export function mm2Party(w: M1m2World, gear: number[][], L: number, screen: number, seed = 1, o: Mm2PartyOpts = {}): Mm2Party {
   const st = newGameState(w, seed, { party: [0, 1, 2, 3, 4, 5], screen, equipAll: false });
   const m = st.mem, n = (m.r16(g(-31066)) << 16) >> 16;
   m.w8(g(-31218), 0);
   for (let i = 0; i < n; i++) {
     const ch = charPtr(m, i);
     m.w8(ch + 38, 0);
+    const gearCls = m.r8(ch + 15) + 1;
+    if (o.variant === 'NB' && (gearCls === 1 || gearCls === 6)) m.w8(ch + 15, gearCls === 1 ? 7 : 6);
     for (let k = 1; k < L; k++) train(m, i, 0);
     for (let s = 0; s < 6; s++) { m.w8(ch + 0x28 + s, 0); m.w8(ch + 0x34 + s, 0); m.w8(ch + 0x3a + s, 0); m.w8(ch + 0x46 + s, 0); m.w8(ch + 0x2e + s, 0); m.w8(ch + 0x40 + s, 0); }
-    (gear[m.r8(ch + 15) + 1] ?? []).filter(Boolean).forEach((id1, s) => { const it = mm2Item(id1); m.w8(ch + 0x3a + s, it.id); m.w8(ch + 0x46 + s, it.flags); });
+    (gear[gearCls] ?? []).filter(Boolean).forEach((id1, s) => { const it = mm2Item(id1); m.w8(ch + 0x3a + s, it.id); m.w8(ch + 0x46 + s, it.flags); });
     for (let k = 0; k < 4; k++) equipCommand(m, ch, { keys: [], picks: [0x41], kills: [] });
     m.w16(ch + 94, m.r16(ch + 116));
     m.w16(ch + 90, m.r16(ch + 88));
+    // the spell book (+0x51..+0x56, bit n & 7 of byte n >> 3 for spell n of the school's 48): every spell of the levels below the cap +0x72
+    if ((o.book ?? 'all') === 'all' && m.r8(ch + 0x72) > 0) for (let k = 0; k < 48; k++) if (bookLevel(m, k) < m.r8(ch + 0x72)) m.w8(ch + 0x51 + (k >> 3), m.r8(ch + 0x51 + (k >> 3)) | (1 << (k & 7)));
   }
   return { st, level: L };
 }
