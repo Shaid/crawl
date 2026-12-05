@@ -20,6 +20,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { load } from './vectors.ts';
+import { haveData } from './retail.ts';
 import { StrictMem } from '../rules-mem.ts';
 import { imageFetch, parseOvr, OVR_CODE } from '../ovr.ts';
 import { rtStubs, x86Video, NeedKey, type RtText } from '../remake/runtime.ts';
@@ -28,7 +29,7 @@ import { Mm1Video, lcgFill } from '../remake/video.ts';
 vi.setConfig({ testTimeout: 600000 });
 
 const DATA = 'data/mm1/dosega';
-const have = existsSync(`${DATA}/MM.EXE`) && existsSync('tools/mm1/rules_oracle/vectors/rtbattle.json.gz');
+const have = haveData && existsSync('tools/mm1/rules_oracle/vectors/rtbattle.json.gz');
 const img = have ? new Uint8Array(readFileSync(`${DATA}/MM.EXE`)).subarray(0x200) : new Uint8Array(0);
 const sha1 = (b: Uint8Array | string) => createHash('sha1').update(b).digest('hex');
 const csFor = new Map<string, Uint8Array>();

@@ -50,6 +50,7 @@ cited by offset; ScummVM's (GPL) MM1 engine was **not** used as a source.
 | Food outside rest (census of every write to member byte +0x3E) | section 13.7 | code (census); the writers are harness units or run from the image |
 | Sound (`mm1-remake-sound`, 2026-12-05): `dosound` 0x1AD6, `noises` 0x1AB3, `Sound_` 0x187A, the timer interrupt 0x18ED (INT 8), `Noteoff_` 0x197B; the ten sound tables; the sound-flag waits | section 14; `sound` 400 / `sndretail` 80 vectors (90 synthetic whole + 80 hashes committed) | harness (the player, tick by tick); tick length code + hardware; where ticks fall against the code and the speaker's sound hyp |
 | Pass 7 (`mm1-ovr-code`, `mm1-rules-world`, 2026-12-05): the 29 handlers' gates (table 15.1), the gated code from the image with the gates opened (steered RNG states), door traps (bash / pick lock -> `trap` 0x3749 -> trap effect 0x3D65) | section 15; `rtgate` 74 / `rttrap` 43 runs (38 + 40 committed: 93 KB, 26 KB), `rtgate.test.ts` | harness (strict, checkpoints at every key wait, retail bytes by hash; 3 null controls); typed words and the combination: wrong path harness, right path code |
+| Vector scrub (`mm1-vector-word-byte`, 2026-12-05): no byte of the user's files (init, executed code) in any committed vector; refilled at test time; a guard over the gates' word data | section 15.5; `scrub_vectors.py`, `__tests__/vector-scrub.test.ts` | harness (hash-checked refill, null controls); the guard needs no data |
 | Still open: none of `mm1-rules-world` / `mm1-ovr-code` (closed by pass 7); DEMON's gate stays unrun by rule | - | - |
 
 ### Build guide (what a remake takes from this)
@@ -895,3 +896,25 @@ The replay runs the engine's own stub set (`rtStubs` set 6), so a gated handler 
 difference was found. Notes: `LEAVES` names 0x835F `pall`, which is not an instruction start (`pall` is 0x833F): the leaf never fires and `pall` runs from
 the image; kept, every vector was recorded the same way. The overlays' own `mykbhit` callers (AREAC2 `f744`, BLACKRS `f958`, ENF2 `f68a`, QVL1
 `f6da`, none among the 29) keep the `kbk` policy (hyp: in the game a peeked key stays for the next `wait_`).
+
+### 15.5 Committed vectors carry no byte of the user's files (`mm1-vector-word-byte`, 2026-12-05)
+
+Pass 7 found three older vectors (`ovcell` on RWL1, `rtview` / `rtview5` on CAVE7) holding one byte of a gate's stored word data in their init set.
+Every committed vector file of passes 1-6 is now scrubbed in place (`rules_oracle/scrub_vectors.py`, no generator re-run; `gen_vectors.sh` runs it
+after each subset):
+
+- **init**: every byte equal to the user's file byte at that address leaves the vector, as in 15.2: address runs `ri`, the SHA-1 `rih` of the values,
+  and the source `rs` = [overlay, MAZEDATA screen] (MM.EXE data-segment image and code segment; with an overlay, its data and code and the screen's
+  record at DS:0x3CFA). Addresses with no file byte behind them (an overlay's bss, DS beyond MM.EXE's image) stay.
+- **code**: the executed code snippets of the overlay / town units (`code`, keyed by instruction start) leave as `rc` [start, length] + `rch`.
+- **wpre** of the file layer's addresses (`fl`, set-6 runs): always 0 by construction and read by no check; dropped, the replay supplies the 0.
+- The four `ovcell` runs that went through DEMON's table-less handler (typed keys, the compare's first byte; against 5.1's rule) are dropped.
+
+The tests refill from the user's files (`__tests__/retail.ts` `refill`, called by `vectors.ts` `load`; hash checked) and skip a scrubbed set without
+data/ (`MM1_NO_DATA=1` simulates that, `MM1_COMMITTED=1` ignores `generated/`). 77 of the 82 files carry refill runs (`hpbonus`, `pclass`, `raceadj`, `setspell` read no retail byte; `sndretail` holds hashes only).
+`__tests__/vector-scrub.test.ts`: (a) a guard with no data needed: no stored value (init, wpre, fin, code) of any committed vector lies in the word
+data of the typed-word, letter and combination gates of table 15.1 or DEMON's (address ranges as code constants, taken from the handlers' compare
+loops and checked against their displacements on the user's files; the words are never read); a vector is checked against the overlays it has in
+memory, one without an overlay against all; on the old files it reports the three known runs, the four DEMON runs and one rtexplore run whose
+zeroed file-layer `wpre` overlapped AREAB4's words; now none. (b) With data: every refill hashes right; one flipped refill byte fails the hash;
+`ovcell` with every refilled byte flipped disagrees with the game. Git history still holds the earlier files.

@@ -15,4 +15,6 @@ for spec in random:2000:80 rollstat:800:30 raceadj:600:40 pclass:600:30 setspell
   $PY rules.py $unit generated/$unit.json --n $n 2>&1 | grep -v Warning
   case $unit in ovdisp|ovcell|scrkey|cellload|food|blacks|temple|tavern|training|trapfx|chest|chesttrap|equip|remove|trade|discard|poption|getinfo|statue|loadnext|gatgold|combatinit|combatloop|rtcell|rtinn|rtscreen|rtbattle|rtview|rtdead|rtview5|rtexplore|rtname|sound|rtgate|rttrap) EX=--exact;; sndretail) EX=--hash;; *) EX=;; esac
   $PY rules.py subset generated/$unit.json vectors/$unit.json.gz --n $sub $EX
+  # no byte of the user's files in a committed vector: retail init bytes -> `ri` runs + hash (scrub_vectors.py, game-rules 15.5)
+  $PY scrub_vectors.py vectors/$unit.json.gz
 done

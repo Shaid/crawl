@@ -3,30 +3,19 @@
  * Replay of a set-6 whole run (pass 6 `rtexplore` / `rtname`, pass 7 `rtgate` / `rttrap`) strictly through `x86.ts` + the EGA model with the engine's
  * stub set (`rtStubs` set 6, the file layer of `loadmaze` from the user's MAZEDATA.DTA / overlays). Shared by rtexplore.test.ts and rtgate.test.ts.
  *
- * Pass 7 additions (units_gates.py): `ri` / `rih` - init bytes that equal the user's files are not in the vector; they are refilled here from MM.EXE (data
+ * Pass 7 additions (units_gates.py; every earlier file since `mm1-vector-word-byte`, retail.ts): `ri` / `rih` - init bytes that equal the user's files are not in the vector; they are refilled here from MM.EXE (data
  * segment, code segment), the screen's overlay (data, bss) and its MAZEDATA record, and their SHA-1 must equal `rih`. `cp` - a checkpoint at every key
  * handed over by `mygetch`: [key index, SHA-1 of the four planes, SHA-1 of the state footprint (every DS byte of the vector, init + written, without
  * the file layer's) at that moment].
  */
-import { existsSync, readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { expect } from 'vitest';
 import { StrictMem } from '../rules-mem.ts';
-import { imageFetch, parseOvr, OVR_CODE, OVR_DATA } from '../ovr.ts';
+import { imageFetch, OVR_CODE, OVR_DATA } from '../ovr.ts';
 import { rtStubs, x86Video, NeedKey, type RtText } from '../remake/runtime.ts';
 import { Mm1Video, lcgFill } from '../remake/video.ts';
+import { img, maze, sha1, ovr, refillSource, expand } from './retail.ts';
 
-export const DATA = 'data/mm1/dosega';
-export const haveData = existsSync(`${DATA}/MM.EXE`) && existsSync(`${DATA}/MAZEDATA.DTA`);
-export const img = haveData ? new Uint8Array(readFileSync(`${DATA}/MM.EXE`)).subarray(0x200) : new Uint8Array(0);
-export const maze = haveData ? new Uint8Array(readFileSync(`${DATA}/MAZEDATA.DTA`)) : new Uint8Array(0);
-export const sha1 = (b: Uint8Array | string) => createHash('sha1').update(b).digest('hex');
-const ovrCache = new Map<string, ReturnType<typeof parseOvr>>();
-export const ovr = (n: string) => {
-  let o = ovrCache.get(n);
-  if (!o) { o = parseOvr(n, new Uint8Array(readFileSync(`${DATA}/${n}.OVR`))); ovrCache.set(n, o); }
-  return o;
-};
+export { DATA, haveData, img, maze, sha1, ovr, retailByte } from './retail.ts';
 
 export function synthPix(seed: number, esc: number): number[] {
   const raw = new Uint8Array(4 * 96); lcgFill(raw, seed);
@@ -42,40 +31,23 @@ export const unpack = (runs: [number, string][]) => {
   for (const [a, h] of runs) for (let i = 0; i < h.length / 2; i++) o[String(a + i)] = parseInt(h.slice(2 * i, 2 * i + 2), 16);
   return o;
 };
-const expand = (runs: [number, number][] | undefined) => {
-  const s: number[] = [];
-  for (const [a, n] of runs ?? []) for (let i = 0; i < n; i++) s.push(a + i);
-  return s;
-};
-
-/** the user's byte at a footprint key for a run on `screen` with overlay `ovName` in memory (units_gates.py `retail_src`) */
-export function retailByte(ovName: string, screen: number, a: number): number {
-  const o = ovr(ovName);
-  if (a >= 0x10000) {
-    const n = a - 0x10000;
-    if (n >= OVR_CODE && n < OVR_CODE + o.code.length) return o.code[n - OVR_CODE];
-    return img[n] ?? 0;
-  }
-  if (a >= OVR_DATA && a < OVR_DATA + o.data.length) return o.data[a - OVR_DATA];
-  if (a >= OVR_DATA + o.data.length && a < OVR_DATA + o.data.length + o.bss) return 0;
-  if (a >= 0x3cfa && a < 0x3efa) return maze[screen * 512 + a - 0x3cfa];
-  return img[0x107b0 + a] ?? 0;
-}
-
 export interface ReplayOpts { keys?: number[]; mazeShift?: number; polls?: number[]; rawWait?: boolean; retail?: (a: number) => number; watch?: number[] }
 
 export function replay(v0: any, o: ReplayOpts = {}) {
   const v = { ...v0, init: unpack(v0.init), wpre: unpack(v0.wpre), fin: unpack(v0.fin) };
   const fl = new Set<number>(expand(v.fl));
-  // pass 7: the init bytes taken from the user's files
+  // pass 7: the init bytes taken from the user's files (`rs` or args.ov / args.screen)
   const ri = expand(v.ri);
   let rih: string | undefined;
   if (v.ri) {
-    const src = o.retail ?? ((a: number) => retailByte(v.args.ov, v.args.screen, a));
+    const src = o.retail ?? refillSource(v);
     const vals = ri.map(a => src(a));
     ri.forEach((a, i) => { v.init[String(a)] = vals[i]; });
     rih = sha1(Uint8Array.from(vals));
   }
+  // the file layer's pre-load values are 0 (units_explore.py `scrub`); scrubbed vectors leave them out (scrub_vectors.py);
+  // after the refill: a file-layer byte the run read first is an init byte (possibly a refilled one)
+  for (const a of fl) if (!(String(a) in v.init) && !(String(a) in v.wpre)) v.wpre[String(a)] = 0;
   const m = new StrictMem(v.init, v.wpre);
   const seed = v.args.seed;
   const video = new Mm1Video();
