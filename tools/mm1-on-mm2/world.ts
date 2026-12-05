@@ -239,7 +239,8 @@ export interface M1m2Ext extends Mm2WorldExt {
   /** log lines of extension calls that only log (untranslated handlers, gates) */
   log: { what: string; screen: number; handler: number }[];
 }
-export type M1m2World = Mm2World & { ext: M1m2Ext; mm1: Mm1Data; /** R4: the rewritten service / loot / travel rows (null with `content: 'mm2'`) */ content: ContentInfo | null };
+export type M1m2World = Mm2World & { ext: M1m2Ext; mm1: Mm1Data; /** R4: the rewritten service / loot / travel rows (null with `content: 'mm2'`) */ content: ContentInfo | null;
+  /** R5c: a new game's encounter difficulty A4-31150 (tables/balance.ts `difficulty`; MM2's start value 2 when the table has none) */ difficulty: number };
 
 const rd = (img: Uint8Array, off: number) => img[g(off) - DATA_BASE];
 const wr = (img: Uint8Array, off: number, v: number) => { img[g(off) - DATA_BASE] = v & 0xff; };
@@ -488,7 +489,7 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
   const xitems = page ? { ...page, names: decodeItems(page.raw).map(r => r.name) } : undefined;
   const rosterRaw = o.roster === 'mm2' ? mm2.rosterRaw : new Uint8Array(mm2.rosterRaw.length);
   return {
-    ...mm2, img, map, attribRaw, attrib: decodeAttrib(attribRaw), evf, ext, mm1: d, content, monstersRaw, itemsRaw, rosterRaw, ...(xitems ? { xitems } : {}),
+    ...mm2, img, map, attribRaw, attrib: decodeAttrib(attribRaw), evf, ext, mm1: d, content, difficulty: bal.difficulty ?? 2, monstersRaw, itemsRaw, rosterRaw, ...(xitems ? { xitems } : {}),
     monsterNames: decodeMonsters(monstersRaw).map(r => r.name), itemNames: decodeItems(itemsRaw).map(r => r.name),
   };
 }

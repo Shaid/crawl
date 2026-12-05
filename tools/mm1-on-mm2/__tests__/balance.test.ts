@@ -11,6 +11,9 @@ import { decodeMonsterHp, decodeMonsterStat } from '../../mm2/monsters';
 import { BALANCE, IDENTITY, IDENTITY_BAND, type BalanceTable } from '../tables/balance';
 import { mm2MonsterRecord, type Mm1MonsterRec } from '../content';
 import { pickSpread } from '../world';
+import { M1m2Engine } from '../shell-entry';
+import { g } from '../../mm2/rules-mem';
+import { Mm2Engine } from '../../mm2/remake/engine';
 import { wanderKnobs } from '../balance/wander';
 import { WATER_SET } from '../tables/overland';
 import { mm1Party, mm2Party, gearTowns, mm1ClassBit } from '../balance/party';
@@ -30,7 +33,11 @@ describe('MM1 on MM2, R5: the calibration table (integers only)', () => {
       expect(a.level).toBeLessThanOrEqual(20);
       if (a.ceil && a.floor) expect(a.floor).toBeLessThanOrEqual(a.ceil);
     }
-    for (const r of BALANCE.metrics) { expect([0, 9]).toContain(r.length); for (const v of r) expect(isInt(v)).toBe(true); }
+    for (const r of BALANCE.metrics) { expect([0, 9, 11]).toContain(r.length); for (const v of r) expect(isInt(v)).toBe(true); }
+    // R5c: MM2's own scaling is kept: the monster limit is MM1's getod 0x22 or a loose bound >= 8 (R5 / R5b's 2..6 clamped the scaling); the
+    // difficulty byte is one of MM2's four values
+    expect(BALANCE.areas.every(a => a.limit === 0 || a.limit >= 8)).toBe(true);
+    expect(isInt(BALANCE.difficulty ?? 2) && (BALANCE.difficulty ?? 2) >= 0 && (BALANCE.difficulty ?? 2) <= 3).toBe(true);
     // the fit's starting point is R4's factor 1 and MM1's bytes
     expect(IDENTITY.bands.every(b => Object.values(b).every(v => v === 100))).toBe(true);
     expect(IDENTITY.areas.every(a => Object.values(a).every(v => v === 0))).toBe(true);
@@ -121,6 +128,13 @@ describe.skipIf(!have)('MM1 on MM2, R5: calibration on the user\'s files', () =>
       expect(id.ext.info.screens[s].extraCells).toBeUndefined();
       for (const c of w.ext.info.screens[s].extraCells ?? []) { expect(w.map[s * 512 + 256 + c] & 0x80).toBe(0x80); expect(id.map[s * 512 + 256 + c] & 0x80).toBe(0); }
     }
+    // R5c: the difficulty byte reaches a new game (A4-31150) through the shell entry; IDENTITY keeps MM2's 2; an explicit option wins
+    expect(w.difficulty).toBe(BALANCE.difficulty ?? 2);
+    expect(id.difficulty).toBe(2);
+    const a4 = (st: { mem: { r8(a: number): number } }) => st.mem.r8(g(-31150));
+    expect(a4(M1m2Engine.newGame(w, 1, { front: false, screen: 0 }) as never)).toBe(w.difficulty);
+    expect(a4(M1m2Engine.newGame(id, 1, { front: false, screen: 0 }) as never)).toBe(2);
+    expect(a4(M1m2Engine.newGame(w, 1, { front: false, screen: 0, difficulty: 3 }) as never)).toBe(3);
   }, 120000);
 
   it('the cast policy runs on both titles\' own spell rules: casters cast, nothing errs; attack-only casts nothing (null control)', () => {
@@ -155,6 +169,29 @@ describe.skipIf(!have)('MM1 on MM2, R5: calibration on the user\'s files', () =>
       const t: BalanceTable = { ...BALANCE, bands: BALANCE.bands.map((x, b) => (b === RESAMPLE_BAND ? { ...x, hp: Math.round(x.hp * f) } : x)) };
       expect(lossOf(builtWorld({ roster: 'mm2', balance: t }))).toBeGreaterThan(fit - 0.05);
     }
+  }, 180000);
+});
+
+describe.skipIf(!have)('MM1 on MM2, R5c: MM2\'s own encounter scaling is kept', () => {
+  it('the group grows with the party on the committed table; an R5b-style monster limit of 2 clamps it (null control)', () => {
+    const w1 = Mm1Engine.load(retailFiles(), 'dosega') as Mm1World;
+    const s = 2, n = 30;   // Algary: R5b's table had limit 2 there
+    const count = (w: ReturnType<typeof builtWorld>, L: number) => {
+      const a = mm2Area(mm2Party(w, mm1Party(w1, L).gear, L, s).st);
+      let c = 0;
+      for (let k = 0; k < n; k++) {
+        const st = { ...a.st, mem: a.st.mem.clone(), msgLog: [], evText: [], loot: [] };
+        st.mem.w32(g(-24802), fightSeed(s, k, 0x5c) >>> 0);
+        Mm2Engine.step(st, [{ kind: 'encounter' }]);
+        c += st.prompt?.count ?? 0;
+      }
+      return c / n;
+    };
+    const W = builtWorld({ roster: 'mm2' });
+    expect(count(W, 15)).toBeGreaterThan(count(W, 1) + 1.5);
+    const clamp: BalanceTable = { ...BALANCE, areas: BALANCE.areas.map((x, i) => (i === s ? { ...x, limit: 2 } : x)) };
+    const Wc = builtWorld({ roster: 'mm2', balance: clamp });
+    expect(count(Wc, 15)).toBeLessThan(count(Wc, 1) + 1);
   }, 180000);
 });
 

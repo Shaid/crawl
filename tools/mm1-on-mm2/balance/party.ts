@@ -117,7 +117,7 @@ const bookLevel = (m: Mm2State['mem'], n: number) => { for (let lv = 8; lv >= 0;
  * recipe pays) to L, the converted recipe items of the same class (MM2 class c = MM1 class c + 1) equipped by MM2's equip command, HP and SP at their maxima.
  */
 export function mm2Party(w: M1m2World, gear: number[][], L: number, screen: number, seed = 1, o: Mm2PartyOpts = {}): Mm2Party {
-  const st = newGameState(w, seed, { party: [0, 1, 2, 3, 4, 5], screen, equipAll: false });
+  const st = newGameState(w, seed, { party: [0, 1, 2, 3, 4, 5], screen, equipAll: false, difficulty: w.difficulty });
   const m = st.mem, n = (m.r16(g(-31066)) << 16) >> 16;
   m.w8(g(-31218), 0);
   for (let i = 0; i < n; i++) {

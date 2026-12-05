@@ -51,6 +51,8 @@ export const M1m2Engine: Engine<M1m2World, unknown, unknown, Mm2Event, Mm2View> 
     return buildWorld(readMm1(mm1InputOf(subSet(files, p.mm1))), mm2);
   },
   coverage(): CoverageRow[] { return COVERAGE; },
+  /** R5c: a new game starts at the calibration's encounter difficulty (tables/balance.ts `difficulty`, the world's `difficulty`); an explicit option wins */
+  newGame(world: M1m2World, seed: number, opts?: unknown) { return Mm2Engine.newGame(world, seed, { difficulty: world.difficulty, ...((opts as object) ?? {}) }); },
   save(st: unknown): Uint8Array {
     const o = JSON.parse(new TextDecoder().decode(Mm2Engine.save(st as Parameters<typeof Mm2Engine.save>[0])));
     o.m1m2 = worldFingerprint((st as { world: M1m2World }).world);
