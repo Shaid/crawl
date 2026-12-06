@@ -110,6 +110,29 @@ export interface Mm2WorldExt {
   initState?(): Uint8Array;
   /** `dir` = the direction of motion (0 N, 1 E, 2 S, 3 W), the face of square (x, y) on `screen` the step crosses; `back` = a step back */
   blocked?(q: { screen: number; x: number; y: number; dir: number; back: boolean }): boolean;
+  /** H7 (R5e, docs/mm1-on-mm2/design.md 8 R5e note): after a Hall of Training's `train` (CODE+0x20232, rules.ts, harness) raised a member a level, `gain`
+   *  = the HP it added (the same delta on +0x5E, +0x60, +0x74); returns the HP to keep, and the engine moves the three fields by the difference.
+   *  Absent = MM2's gain unchanged */
+  trainHp?(gain: number, state?: Uint8Array): number;
+}
+
+/** H7: the party's level byte (+0x20) and HP base (+0x60) per member, before a training key */
+type TrainSeen = [number, number][];
+function trainSeen(m: FlatMem): TrainSeen {
+  const out: TrainSeen = [];
+  for (let k = 0; k < s16(m.r16(A(PSIZE))); k++) { const ch = charPtr(m, k); out.push([m.r8(ch + 0x20), m.r16(ch + 0x60)]); }
+  return out;
+}
+/** H7: a member whose level byte moved since `seen` was trained: hand its HP gain to the world's hook and apply the difference to +0x5E / +0x60 / +0x74 */
+function trainAdjust(st: Mm2State, seen: TrainSeen): void {
+  const hook = st.world.ext?.trainHp, m = st.mem;
+  if (!hook) return;
+  seen.forEach(([lv, hp], k) => {
+    const ch = charPtr(m, k);
+    if (m.r8(ch + 0x20) === lv) return;
+    const gain = (m.r16(ch + 0x60) - hp) & 0xffff, d = hook.call(st.world.ext, gain, st.ext ?? undefined) - gain;
+    if (d) for (const f of [0x5e, 0x60, 0x74]) m.w16(ch + f, (m.r16(ch + f) + d) & 0xffff);
+  });
 }
 
 /** what an extension call (H1) may use: the interpreter's memory, the extension state, the screen, a key (throws the engine's wait: the script is replayed
@@ -995,9 +1018,10 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
     svc = w;
     ent = { snap: m.clone(), ai0: ai, entry: SERVICE_ENTRY[name], args: [] };
     out.push(['service-open', { service: name }]);
+    let seen = name === 'training' && st.world.ext?.trainHp ? trainSeen(m) : null;   // H7 (optional, remake-only)
     const sio: SvcIo = {
       calls: [],
-      key: () => { const k = nextKey(9); w.msg = null; w.lastKey = k >= 0x61 && k <= 0x7a ? k - 32 : k; return k; },
+      key: () => { if (seen) { trainAdjust(st, seen); seen = trainSeen(m); } const k = nextKey(9); w.msg = null; w.lastKey = k >= 0x61 && k <= 0x7a ? k - 32 : k; return k; },
       ui: (what, d) => {
         if (what === 'msg') { w.msg = d.n as number; out.push(['service-msg', { service: name, n: d.n, text: serviceMessage(name, d.n as number, w.lastKey, w.data.mode as number | undefined) }]); }
         else if (what === 'blessed') out.push(['service-blessed', { service: name }]);
@@ -1641,7 +1665,9 @@ function doorCmd(st: Mm2State, kind: 'unlock' | 'bash', char: number | undefined
 function trainCmd(st: Mm2State, char: number, emit: Emit) {
   const m = st.mem, ch = charPtr(m, char), lv = m.r8(ch + 0x20), gold = m.r32(ch + 0x66), hp = m.r16(ch + 0x60);
   if (m.r8(A(SCREEN)) >= 10) { emit('train-refused', { why: 'no hall here' }); return; }   // hyp: the halls are the town screens (hall tables are indexed by the screen, 14.x)
+  const seen = st.world.ext?.trainHp ? trainSeen(m) : null;
   hallLoop(m, char, [0x54]);
+  if (seen) trainAdjust(st, seen);   // H7 (optional, remake-only)
   const lv2 = m.r8(ch + 0x20);
   emit(lv2 > lv ? 'trained' : 'train-refused', { char, level: lv2, gold: gold - m.r32(ch + 0x66), hp: m.r16(ch + 0x60) - hp });
 }

@@ -11,6 +11,7 @@
  * - the encounter / battle picture (new in R6): the group's first monster's MM1 picture row; reviewed with an MM2 pick = that `NN.anm`, animated; otherwise
  *   MM1's EGA picture as the game's own `monstpix` draws it (art-pictures.ts). The monster record's byte 0x15 (MM2's slot picture, R4) is never drawn.
  * Pictures are read from the user's files over the dev server (`/data/...`) and kept in memory only; while one loads, the EGA path shows.
+ * R5e: F7 at the front end cycles the HP-per-level setting (hp-option.ts; the entry's `m1m2hp` command), kept in the title store and applied to each new game.
  */
 import { Mm2Engine, viewPicture, type Mm2State, type Mm2View } from '../mm2/remake/engine';
 import { modalKey } from '../mm2/remake/keys';
@@ -25,6 +26,7 @@ import { ART_ROWS } from './tables/art';
 import { areaArt, monsterArt, reviewedCount, AREA_OVERLAND, type ArtRow } from './art';
 import { egaMonsterPicture, anmPicture, anmFromBytes, mm2ViewPicture, type Rgba } from './art-pictures';
 import { MM1_PREFIXES, MM2_PREFIXES, type M1m2World } from './world';
+import { HP_SETTINGS, parseHpSetting, hpSettingOf, type HpSetting } from './hp-option';
 
 const ROWS = ART_ROWS as readonly ArtRow[];
 
@@ -81,6 +83,23 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
     return front;
   };
   const walker = { render: surface.render.bind(surface), key: surface.key, pointer: surface.pointer?.bind(surface), dispose: surface.dispose.bind(surface) };
+
+  // ---- R5e: the HP-per-level setting (hp-option.ts), chosen at the front end: `?m1m2hp=` or F7 there, kept in the title store for later new games ----
+  const q = parseHpSetting(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('m1m2hp') : null);
+  if (q !== null) ctx.store?.set('m1m2hp', HP_SETTINGS[q].id);
+  const stored = (): HpSetting => parseHpSetting(ctx.store?.get('m1m2hp')) ?? 0;
+  const hpNow = () => hpSettingOf((ctx.state() as Mm2State).ext);
+  const hpStatus = (v: HpSetting) => ctx.setStatus(`HP per level: ${HP_SETTINGS[v].label}${inFront() ? ' (F7 at the title changes it for this new game)' : ''}`);
+  if (inFront() && hpNow() !== stored()) ctx.command({ kind: 'm1m2hp', setting: stored() });
+  const hpKey = (e: Parameters<NonNullable<ViewSurface['key']>>[0]): boolean => {
+    if (e.code !== 'F7' || e.type !== 'down' || e.repeat) return false;
+    if (!inFront()) { hpStatus(hpNow()); return true; }
+    const v = ((hpNow() + 1) % HP_SETTINGS.length) as HpSetting;
+    ctx.store?.set('m1m2hp', HP_SETTINGS[v].id);
+    ctx.command({ kind: 'm1m2hp', setting: v });
+    hpStatus(v);
+    return true;
+  };
 
   // ---- R6: the pictures behind the gate ----
   const mm1 = fetcher(MM1_PREFIXES), mm2 = fetcher(MM2_PREFIXES);
@@ -145,7 +164,7 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
       if (!(area.src === 'mm2' && mm2View(st, area.value))) walker.render(v, frame);
       encounterPicture(st, mv);
     },
-    key(e) { return inFront() ? (frontSurface()?.key?.(e) ?? false) : walker.key!(e); },
+    key(e) { if (hpKey(e)) return true; return inFront() ? (frontSurface()?.key?.(e) ?? false) : walker.key!(e); },
     pointer(e) { if (inFront()) frontSurface()?.pointer?.(e); else walker.pointer?.(e); },
     dispose() { walker.dispose(); front?.dispose(); },
   };

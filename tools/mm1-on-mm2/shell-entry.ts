@@ -13,6 +13,16 @@ import { Mm2Keys, hudLines } from '../mm2/remake/keys';
 import type { Engine, FileSet, Detection, CoverageRow } from '../remake/engine';
 import type { EngineEntry } from '../remake/registry';
 import { readMm1, buildWorld, mm1InputOf, subSet, MM1_PREFIXES, MM2_PREFIXES, MM1_REQUIRED, type M1m2World } from './world';
+import { HP_SETTINGS, parseHpSetting, hpSettingOf, type HpSetting } from './hp-option';
+import { HPOPT, STATE_LEN } from './ext';
+import type { Mm2State, Mm2Cmd } from '../mm2/remake/engine';
+
+/** R5e: the HP setting command (the view's F7 at the front end, or a new game's `hp` option): taken only while the game is still at MM2's front end (before
+ *  the party sets out), so a running game's setting stays the one it was started with */
+export type M1m2Cmd = Mm2Cmd | { kind: 'm1m2hp'; setting: HpSetting };
+/** R5e: new-game options = the MM2 engine's plus `hp` (the HP setting, default Normal) */
+export type M1m2NewGame = Parameters<typeof Mm2Engine.newGame>[2] & { hp?: HpSetting };
+
 
 /** the first pair of prefixes under which both file sets are complete (sizes only), or null */
 export function findPair(fs: FileSet): { mm1: string; mm2: string } | null {
@@ -29,6 +39,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'MM1 monsters and items as MM2 records; item bridge, condition bijection (R4)', grade: 'code', note: 'content.ts, tables/monsters.ts, tables/items.ts (R4b: the 21 overflow items own records 256..276 through the engine\'s optional item page H6); round trips in __tests__/content.test.ts' },
   { area: 'Town services: blacksmith, temple, tavern food, loot rows, Fly / Nature\'s Gate; invented guild and skill squares (R4)', grade: 'code', note: 'town.ts, translate/services.ts (MM2 opcodes, own texts); MM2 halls have no level limit' },
   { area: 'New game: MM2 front end into Sorpigal, empty roster; save fingerprint (R4)', grade: 'code', note: 'shell-entry.ts' },
+  { area: 'Training halls by MM1 progression; HP-per-level setting (R5e)', grade: 'code', note: 'hp-option.ts: hall rows permuted in the world\'s data image (rules untouched); the setting through the engine\'s optional hook H7 (trainHp), saved in the extension state' },
   { area: 'Art: MM1 -> MM2 picture table with a reviewed-row gate (R6)', grade: 'code', note: 'art.ts, tables/art.ts (integers); candidates by structure (hyp ranking); MM1 EGA until the user reviews a row (npm run m1m2:art-review, art-apply.ts); MM1 monster pictures by the game\'s own monstpix, MM2 views by the game\'s view redraw' },
 ];
 
@@ -52,7 +63,25 @@ export const M1m2Engine: Engine<M1m2World, unknown, unknown, Mm2Event, Mm2View> 
   },
   coverage(): CoverageRow[] { return COVERAGE; },
   /** R5c: a new game starts at the calibration's encounter difficulty (tables/balance.ts `difficulty`, the world's `difficulty`); an explicit option wins */
-  newGame(world: M1m2World, seed: number, opts?: unknown) { return Mm2Engine.newGame(world, seed, { difficulty: world.difficulty, ...((opts as object) ?? {}) }); },
+  newGame(world: M1m2World, seed: number, opts?: unknown) {
+    const o = (opts ?? {}) as M1m2NewGame;
+    const st = Mm2Engine.newGame(world, seed, { difficulty: world.difficulty, ...o }) as Mm2State;
+    if (o.hp && st.ext) st.ext[HPOPT] = o.hp;   // R5e
+    return st;
+  },
+  step(st: unknown, cmds: unknown) {
+    const s = st as Mm2State, rest: Mm2Cmd[] = [], ev: Mm2Event[] = [];
+    const flush = () => { if (rest.length) ev.push(...Mm2Engine.step(s, rest.splice(0))); };
+    for (const c of cmds as M1m2Cmd[]) {
+      if (c.kind !== 'm1m2hp') { rest.push(c); continue; }
+      flush();
+      const ok = s.mode === 'front' && !!s.ext && s.ext.length > HPOPT && c.setting >= 0 && c.setting < HP_SETTINGS.length;
+      if (ok) s.ext![HPOPT] = c.setting;
+      ev.push({ tick: s.tick, what: ok ? 'm1m2-hp' : 'refused', ...(ok ? { setting: c.setting } : { cmd: 'm1m2hp', why: s.mode }) } as Mm2Event);
+    }
+    flush();
+    return ev;
+  },
   save(st: unknown): Uint8Array {
     const o = JSON.parse(new TextDecoder().decode(Mm2Engine.save(st as Parameters<typeof Mm2Engine.save>[0])));
     o.m1m2 = worldFingerprint((st as { world: M1m2World }).world);
@@ -61,13 +90,16 @@ export const M1m2Engine: Engine<M1m2World, unknown, unknown, Mm2Event, Mm2View> 
   restore(world: M1m2World, bytes: Uint8Array) {
     const o = JSON.parse(new TextDecoder().decode(bytes));
     if (o.m1m2 !== worldFingerprint(world)) throw new Error('mm1-on-mm2: the save was made with another world build (other files, tables or translator)');
-    return Mm2Engine.restore(world, bytes);
+    const st = Mm2Engine.restore(world, bytes) as Mm2State;
+    // R5e: a state saved before the HP setting is one byte short: it loads as Normal
+    if (st.ext && st.ext.length < STATE_LEN) { const x = new Uint8Array(STATE_LEN); x.set(st.ext); st.ext = x; }
+    return st;
   },
 };
 
 /** R4: the world a save belongs to: FNV-1a over every buffer the builder made (map, attrib, event file, monsters, items, the item page, data image) and the
- *  builder version (5 = R4b: the item page) */
-export const WORLD_BUILD = 5;
+ *  builder version (5 = R4b: the item page; 6 = R5e: the hall rows) */
+export const WORLD_BUILD = 6;
 const FP = new WeakMap<object, string>();
 export function worldFingerprint(w: M1m2World): string {
   let f = FP.get(w);
@@ -80,6 +112,10 @@ export function worldFingerprint(w: M1m2World): string {
 }
 
 const flag = (name: string) => typeof location !== 'undefined' && new URLSearchParams(location.search).has(name);
+const query = (name: string) => (typeof location !== 'undefined' ? new URLSearchParams(location.search).get(name) : null);
+/** R5e: the HP setting a page asks for (`?m1m2hp=100|75|50`), else Normal; the view's F7 at the front end changes it and keeps it in the title store */
+export const queryHp = (): HpSetting => parseHpSetting(query('m1m2hp')) ?? 0;
+export { hpSettingOf };
 
 export const m1m2Entry: EngineEntry = {
   id: 'mm1-on-mm2',
@@ -88,10 +124,10 @@ export const m1m2Entry: EngineEntry = {
   engine: M1m2Engine,
   hints: {
     keymap: MM2_KEYMAP,
-    help: 'Dev build (round R4, content): MM1\'s 55 screens, monsters, items and town services on the MM2 engine with MM2 rules. A new game starts at MM2\'s front end: make characters (MM2\'s 8 classes) from the title menu, pick them on the roster screen (Ctrl-letters) and Z sets out from Sorpigal. Beside each inn: a guild (invented); Sorpigal also has the two skill teachers. MM1 special cells run translated scripts. Cursor keys / W S Q E move and turn. The picture is MM1\'s own EGA walker view with MM1\'s monster pictures; a picture row the user reviewed (npm run m1m2:art-review) draws MM2\'s art instead. ?hud=1 shows the MM2 debug HUD; ?front=0 starts in Sorpigal with six blank roster records (debug).',
-    describeEvent: (e: Mm2Event) => { const t = describeEvent(e); return t ? `${e.tick} ${t}` : null; },
+    help: 'Dev build (rounds R4-R5e): MM1\'s 55 screens, monsters, items and town services on the MM2 engine with MM2 rules. A new game starts at MM2\'s front end: make characters (MM2\'s 8 classes) from the title menu, pick them on the roster screen (Ctrl-letters) and Z sets out from Sorpigal. Beside each inn: a guild (invented); Sorpigal also has the two skill teachers. MM1 special cells run translated scripts. Training halls follow MM1\'s progression (Sorpigal half HP rate and 1x price, Portsmith and Algary two thirds and 2x, Erliquin three quarters and 3x, Dusk full and 5x). HP per level: F7 at the title (before setting out) cycles Normal / Hardy foes (75%) / MM1 attrition (50%), kept for later new games; ?m1m2hp=100|75|50 sets it from the page. Cursor keys / W S Q E move and turn. The picture is MM1\'s own EGA walker view with MM1\'s monster pictures; a picture row the user reviewed (npm run m1m2:art-review) draws MM2\'s art instead. ?hud=1 shows the MM2 debug HUD; ?front=0 starts in Sorpigal with six blank roster records (debug).',
+    describeEvent: (e: Mm2Event) => { const t = e.what === 'm1m2-hp' ? `HP per level: ${HP_SETTINGS[e.setting as number].label}` : describeEvent(e); return t ? `${e.tick} ${t}` : null; },
     hud: (v: Mm2View) => (flag('hud') ? hudLines(v, new Mm2Keys(), []).filter(l => !l.startsWith('W/S move')).slice(0, 18) : []),
-    newGameOptions: typeof location !== 'undefined' && new URLSearchParams(location.search).get('front') === '0' ? { front: false, screen: 0 } : { front: true },
+    newGameOptions: { ...(query('front') === '0' ? { front: false, screen: 0 } : { front: true }), hp: queryHp() },
     viewFactory: async ctx => (await import('./view')).createM1m2View(ctx),
   },
 };

@@ -32,7 +32,10 @@ export const CHEST = FIGHT + FIGHT_LEN, CHEST_LEN = 8;
 /** R3: the ending's rating (3 bytes, MM1's 24-bit sum) and the worthy count, kept for R4's display */
 export const ENDING = CHEST + CHEST_LEN, ENDING_LEN = 4;
 export const PAGE = ENDING + ENDING_LEN;
-export const STATE_LEN = PAGE + 1;
+/** R5e (`m1m2-hp-option`): the player's HP-per-level setting chosen at new game (hp-option.ts: 0 Normal, 1 Hardy foes, 2 MM1 attrition). A save made
+ *  before R5e has a state one byte shorter: the byte reads as undefined = Normal */
+export const HPOPT = PAGE + 1;
+export const STATE_LEN = HPOPT + 1;
 if (EMIT_REGS !== REGS_N) throw new Error('mm1-on-mm2: emitter and host disagree on the register count');
 const PSLOTS = -31082, PSIZE = -31066, PX = -31217, PY = -31216, CELLS = -21690;
 

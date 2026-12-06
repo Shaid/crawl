@@ -16,7 +16,8 @@
  *   (+0x08..+0x13 through `loadmaze`'s key search, harness `screenKey`), entry square, wandering 1-in-n getod(0x1D), monster limit getod(0x22), tier
  *   ceiling / floor getod(0x21) / getod(0x2F), run chance getod(0x16), bribe getod(0x1C), door strength getod(0x2D), door trap getod(0x30), surface
  *   recall, era = present, flags +0x1A: dark getod(0x2E) bit 0 -> 0x80, the travel-spell bits.
- * - `img`: a copy of MM2's data image with the seven area-type ranges (A4-30292 / -30285 / -30299) and the five town starts (A4-0x7670 / -0x766B / -0x7666) rewritten.
+ * - `img`: a copy of MM2's data image with the seven area-type ranges (A4-30292 / -30285 / -30299) and the five town starts (A4-0x7670 / -0x766B / -0x7666) rewritten;
+ *   R5e: the training rows hallMul / hallDiv 0..4 (A4-25838 / -25828) permuted so each MM1 town trains at the MM2 row of its progression (hp-option.ts).
  * - `evf`: an `event.dat`-shaped file of 71 empty records. Special cells of MM1's standard miss path keep bit 0x80 (MM2's no-triplet path is the same:
  *   a random fight, then the bit is cleared); cells with a handler and cells of overlays with their own miss path lose it until the translator (R2/R3).
  *
@@ -37,6 +38,7 @@ import { patchContent, type ContentInfo } from './town.ts';
 import { EVENT_LOCATION_COUNT } from '../mm2/event.ts';
 import type { Mm2World, Mm2WorldExt } from '../mm2/remake/engine.ts';
 import { buildEvents, type EventBuild, type EventOpts } from './translate/events.ts';
+import { HALL_OF_TOWN, HALL_MUL, HALL_DIV, HALL_ROWS, HP_SETTINGS, hpSettingOf, scaleHpGain } from './hp-option.ts';
 import { runExt, newExtState, fillScratch, extEntryOf, mm1Record, partyAt, setCondByte, OD } from './ext.ts';
 import { runGate } from './gate-run.ts';
 import { randRange } from '../mm2/rules.ts';
@@ -230,6 +232,9 @@ export interface BuildOptions {
   /** R4b: the overflow items' records 256+ through the engine's item page (default true); false = R4's world with no page (a null control: the paged items
    *  then read their sibling's record, R4's fold) */
   itemPage?: boolean;
+  /** R5e (`m1m2-halls`): the towns' training rows by MM1's progression (hp-option.ts `HALL_OF_TOWN`, default 'mm1') or MM2's rows by map number ('mm2': R5d's
+   *  world, a null control) */
+  halls?: 'mm1' | 'mm2';
 }
 
 export interface M1m2Ext extends Mm2WorldExt {
@@ -275,6 +280,15 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
   const townAt = new Map<number, (typeof TOWN_STARTS)[number]>();
   for (const t of TOWN_STARTS) { const s = resolveExit(mm1.mem, t.al, t.bl, 1); if (s !== null) townAt.set(s, t); }
   for (let s = 0; s < 5; s++) { const t = townAt.get(s); if (!t) continue; wr(img, -0x7670 + s, t.x); wr(img, -0x766b + s, t.y); wr(img, -0x7666 + s, 'NESW'.charCodeAt(t.facing)); }
+  // R5e: each MM1 town trains at the MM2 hall row of its progression (hp-option.ts): hallMul / hallDiv rows 0..4 permuted from the user's own words
+  if ((o.halls ?? 'mm1') === 'mm1') {
+    const word = (b: Uint8Array, off: number, i: number) => { const a = g(off) - DATA_BASE + 2 * i; return (b[a] << 8) | b[a + 1]; };
+    for (const [slug, row] of Object.entries(HALL_OF_TOWN)) {
+      const s = mm1.slugs.indexOf(slug);
+      if (s < 0 || s >= HALL_ROWS) throw new Error(`mm1-on-mm2: MM1 town ${slug} is not on screens 0..${HALL_ROWS - 1}`);
+      for (const tab of [HALL_MUL, HALL_DIV]) { const v = word(mm2.img, tab, row), a = g(tab) - DATA_BASE + 2 * s; img[a] = v >> 8; img[a + 1] = v & 0xff; }
+    }
+  }
 
   const exits = mm1.exits.map(e => [...e]);
   if (o.wrong === 'swapNeighbour') { const e = exits[OVERLAND_LO + 9]; [e[0], e[2]] = [e[2], e[0]]; }
@@ -475,6 +489,7 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
         runExt(e, { ...ctx, log: (what, dd) => { this.log.push({ what, screen: dd.screen, handler: dd.handler }); ctx.log(what, dd); } });
       },
     } : {}),
+    trainHp: (gain, state) => scaleHpGain(gain, HP_SETTINGS[hpSettingOf(state)].pct),   // H7, R5e: the player's HP setting (hp-option.ts)
     blocked({ screen, x, y, dir, back }) {
       const k = faceKey(screen, (y << 4) | x, dir);
       return solid.has(k) || (back && backSolid.has(k));

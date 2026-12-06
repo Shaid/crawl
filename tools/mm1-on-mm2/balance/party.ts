@@ -6,7 +6,7 @@
  *   harness: hit die + endurance bonus, spell level), then equipped from the pack by the game's own equip command run from the image (the character
  *   sheet's E key through the MM1 engine: `equip` 0x7A67, harness-replayed; it writes +0x68 / +0x6A and the AC through `doneequ`).
  * - MM2: the six characters of the user's MM2 roster.dat slots 0..5 (K, P, A, C, S, R), raised to level L by MM2's hall training `train` (CODE+0x20232,
- *   harness; Sorpigal's hall row 0, spell levels through `learn_spell_level`), then equipped by MM2's equip command (rules4 `equipCommand`, harness 13.6).
+ *   harness; Sorpigal's hall row 0 by default, R5e `hall` / `hpPct` options, spell levels through `learn_spell_level`), then equipped by MM2's equip command (rules4 `equipCommand`, harness 13.6).
  * - Gear (the design's integer recipe): for party level L the towns whose shops the party has reached (`GEAR_TOWNS`), the best item each member may use of
  *   each class in their MM1 stock lists (`townTables`, DS:0x1538..): one-handed weapon (damage, then price), missile weapon, armour, shield (AC, then
  *   price). The MM2 party carries the same items converted by `tables/items.ts`. Items with an alignment restriction are skipped (both sides).
@@ -26,6 +26,7 @@ import { g } from '../../mm2/rules-mem.ts';
 import { mm1ItemRec } from '../content.ts';
 import { mm2Item } from '../tables/items.ts';
 import type { M1m2World } from '../world.ts';
+import { scaleHpGain } from '../hp-option.ts';
 
 /** MM1 class byte (+0x14: 1 K, 2 P, 3 A, 4 C, 5 S, 6 R) -> the item's class-restriction bit (MM1 game-rules 6.2) */
 export const mm1ClassBit = (cls: number) => (cls >= 1 && cls <= 6 ? 0x20 >> (cls - 1) : 0xff);
@@ -109,7 +110,11 @@ export interface Mm2Party { st: Mm2State; level: number }
 /** MM2 party options (R5b): `book` 'all' = every spell of the levels the caster has (the guild beside each inn sells them; 'trained' = only what hall
  *  training's `learn_spell_level` gives); `variant` 'NB' = the design's N / B variant: roster slot 0 trained as a Barbarian (class 7) with the Knight's
  *  recipe, slot 5 as a Ninja (class 6) with the Robber's (the user's roster holds no N / B character: the class byte is set before training) */
-export interface Mm2PartyOpts { book?: 'all' | 'trained'; variant?: 'KR' | 'NB' }
+export interface Mm2PartyOpts { book?: 'all' | 'trained'; variant?: 'KR' | 'NB';
+  /** R5e: the town screen (0..4) whose hall row trains the party (the world's rows: R5e's permutation unless built with `halls: 'mm2'`); default 0 = Sorpigal */
+  hall?: number;
+  /** R5e: the HP setting's percent applied to each training's HP gain (hp-option.ts `scaleHpGain`); default 100 */
+  hpPct?: number }
 /** the book's first spell of each level (A4-29662) and the count (A4-29653) */
 const bookLevel = (m: Mm2State['mem'], n: number) => { for (let lv = 8; lv >= 0; lv--) if (n >= m.r8(g(-29662) + lv)) return lv; return 0; };
 /**
@@ -119,13 +124,19 @@ const bookLevel = (m: Mm2State['mem'], n: number) => { for (let lv = 8; lv >= 0;
 export function mm2Party(w: M1m2World, gear: number[][], L: number, screen: number, seed = 1, o: Mm2PartyOpts = {}): Mm2Party {
   const st = newGameState(w, seed, { party: [0, 1, 2, 3, 4, 5], screen, equipAll: false, difficulty: w.difficulty });
   const m = st.mem, n = (m.r16(g(-31066)) << 16) >> 16;
-  m.w8(g(-31218), 0);
+  m.w8(g(-31218), o.hall ?? 0);   // the hall row the training reads (R5e: any town; default Sorpigal's)
   for (let i = 0; i < n; i++) {
     const ch = charPtr(m, i);
     m.w8(ch + 38, 0);
     const gearCls = m.r8(ch + 15) + 1;
     if (o.variant === 'NB' && (gearCls === 1 || gearCls === 6)) m.w8(ch + 15, gearCls === 1 ? 7 : 6);
-    for (let k = 1; k < L; k++) train(m, i, 0);
+    for (let k = 1; k < L; k++) {
+      const hp = m.r16(ch + 0x60);
+      train(m, i, 0);
+      // R5e: the HP setting, as the engine's hook H7 applies it after a hall's training (the three HP fields by the same difference)
+      const gain = (m.r16(ch + 0x60) - hp) & 0xffff, d = scaleHpGain(gain, o.hpPct ?? 100) - gain;
+      if (d) for (const f of [0x5e, 0x60, 0x74]) m.w16(ch + f, (m.r16(ch + f) + d) & 0xffff);
+    }
     for (let s = 0; s < 6; s++) { m.w8(ch + 0x28 + s, 0); m.w8(ch + 0x34 + s, 0); m.w8(ch + 0x3a + s, 0); m.w8(ch + 0x46 + s, 0); m.w8(ch + 0x2e + s, 0); m.w8(ch + 0x40 + s, 0); }
     (gear[gearCls] ?? []).filter(Boolean).forEach((id1, s) => { const it = mm2Item(id1); m.w8(ch + 0x3a + s, it.id); m.w8(ch + 0x46 + s, it.flags); });
     for (let k = 0; k < 4; k++) equipCommand(m, ch, { keys: [], picks: [0x41], kills: [] });
@@ -134,5 +145,6 @@ export function mm2Party(w: M1m2World, gear: number[][], L: number, screen: numb
     // the spell book (+0x51..+0x56, bit n & 7 of byte n >> 3 for spell n of the school's 48): every spell of the levels below the cap +0x72
     if ((o.book ?? 'all') === 'all' && m.r8(ch + 0x72) > 0) for (let k = 0; k < 48; k++) if (bookLevel(m, k) < m.r8(ch + 0x72)) m.w8(ch + 0x51 + (k >> 3), m.r8(ch + 0x51 + (k >> 3)) | (1 << (k & 7)));
   }
+  m.w8(g(-31218), 0);
   return { st, level: L };
 }

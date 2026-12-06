@@ -551,10 +551,11 @@ All are optional and additive, with no behaviour change when absent. To be made 
 | H4 `world.ext?.onScreen(screen)` after every map load | refill the screen scratch from the overlay | per-visit overlay data. **Done (R1)**: `Mm2World.ext.onScreen`, called at the end of `enterScreen` and after the map loader in a goto |
 | H5 `world.ext?.blocked({ screen, x, y, dir, back })` (R1) | the solid edge: overland borders / gates and MM1's step-back rule | **Done (R1)**: in `movement`, before the harnessed step; forward it refuses only when the harnessed passability CODE+0x9424 would pass, back it refuses always; the refusal is MM2's own wall bump (sound 1 on a forward step) |
 
+| H7 `world.ext?.trainHp(gain, state)` (R5e) | the player's HP-per-level setting (`m1m2-hp-option`) | **Done (R5e)**: after a Hall of Training's `train` (rules.ts, harness) raised a member a level (the service's next key, and the debug `train` command), the HP it added goes to the hook and the engine moves +0x5E / +0x60 / +0x74 by the difference; see the R5e note |
 | H6 `world.xitems` (R4b) | item records past 256 (the item page) | **Done (R4b)**: `Mm2World.xitems = { raw, keys, names }`; records 256 + k selected by an item's (id, flags) pair at every items.dat record read (TS ports through rules-mem `itemRecAt`, the interpreter through cpu.ts `ITEM_SITES`); see the R4b note |
 
 Approved by the user (2026-12-05): H1-H4, made only when a round needs them. R1 added H4 and H5; R2 added H1 and H2. H6 (R4b) on the user's decision
-to extend the item table, accepting an optional wider-id path in MM2's rule files and interpreter used only by this mode.
+to extend the item table, accepting an optional wider-id path in MM2's rule files and interpreter used only by this mode. H7 (R5e) on the user's decision to offer reduced HP growth as a player setting; the hall rates need no hook (the world's data image).
 
 MM2's rule files are untouched. MM2's existing tests, unchanged, are the proof that the hooks change nothing when absent.
 
@@ -1191,6 +1192,51 @@ the fit shrinks band 2-6 monster HP to 20..60% to compensate and still leaves MM
 Training halls: MM2's hall factor is indexed by screen (A4-31218), so MM1's towns inherited Middlegate..Sandsobar's HP rate and price by map number;
 the user chose a deliberate assignment by progression (Sorpigal = Middlegate's 1/2 and 1x, Portsmith and Algary 2/3 and 2x, Erliquin 3/4 and 3x, Dusk
 = Atlantium's full and 5x; open, `m1m2-halls`). The reference party trains at Sorpigal's row, the lowest rate.
+
+**R5e note (2026-12-06): training halls by MM1's progression, the HP-per-level setting, and their drift (the user's decisions).**
+- **Halls** (`m1m2-halls`). MM2's training reads hallMul A4-25838 (HP multiplier and price factor) and hallDiv A4-25828 by the screen byte A4-31218
+  (game-rules 5.4, 12.2), so MM1's towns had inherited Middlegate..Sandsobar's rows by map number. The world builder now writes, into its own copy of the
+  data image, the user's own row words permuted by MM1 town slug (`hp-option.ts` `HALL_OF_TOWN`, indices only): Sorpigal (screen 0) = Middlegate's 1/2
+  and x1, Portsmith (1) = Tundara's 2/3 and x2, Algary (2) = Sandsobar's 2/3 and x2, Dusk (3) = Atlantium's 5/5 and x5, Erliquin (4) = Vulcania's 3/4
+  and x3. Only rows 0..4 of each table are written (hallMul 5..9 alias hallDiv 0..4). No hook and no rule change: `train` and `trainingCost` read the
+  permuted words. `BuildOptions.halls: 'mm2'` keeps R5d's rows (null control). The world fingerprint changes (build 6), so pre-R5e saves are refused by
+  the existing fingerprint check, as for any world change.
+- **HP setting** (`m1m2-hp-option`). Normal (100%) / Hardy foes (75%) / MM1 attrition (50%) of a training's HP gain (the hall's die share plus the
+  endurance bonus), kept = `floor((gain x pct + 50) / 100)`, never below 1; +0x5E, +0x60 and +0x74 move by the same difference. The engine gains one
+  optional hook, H7 `Mm2WorldExt.trainHp(gain, state)` (7.2): in a training service, at the key after `train` raised a member's level byte, and after
+  the debug `train` command; absent = MM2 unchanged. The setting is byte `HPOPT` of the extension state (H2), saved with the game; a state one byte
+  shorter (made before R5e) loads as Normal. The player picks it at the front end: F7 at MM2's title cycles it (title store `m1m2hp`, so later new
+  games keep it); `?m1m2hp=100|75|50` sets it from the page; the `m1m2hp` command is refused once the party has set out. The balance party
+  (`balance/party.ts`) takes `hall` (town screen) and `hpPct` options (defaults Sorpigal, 100: the committed fit reproduces).
+- **Measurement** (report only, the R5d table unchanged): all 55 areas x levels 1, 3, 6, 9, 12, 15, 20 = 385 cells, 80 fights a side per cell
+  (cast policy, salt 0x3c3c3c3c, 1,047 s); MM2 party trained at each hall rate x HP setting; signed differences are MM2 - MM1; "within" = the 4.5
+  tolerance; "aborted" = fights the sim drops (round or key cap) out of 30,800.
+
+| hall rate (town) | HP | signed win | abs win | signed HP lost | abs HP lost | cells within | by level 1 / 3 / 6 / 9 / 12 / 15 / 20 (win / HP) | aborted |
+|---|---|---|---|---|---|---|---|---|
+| 1/2 (Sorpigal) | 100 | -0.116 | 0.175 | -0.002 | 0.133 | 61 | -.25/+.15 -.31/+.15 -.23/+.06 -.00/-.11 +.07/-.16 -.05/-.08 -.04/-.02 | 31 |
+| 1/2 (Sorpigal) | 75 | -0.118 | 0.177 | +0.005 | 0.132 | **65** | -.25/+.15 -.31/+.15 -.22/+.06 +.00/-.11 +.06/-.15 -.05/-.07 -.06/+.00 | 19 |
+| 1/2 (Sorpigal) | 50 | -0.109 | 0.178 | +0.005 | 0.133 | 63 | -.25/+.15 -.29/+.14 -.20/+.06 +.01/-.11 +.07/-.15 -.04/-.07 -.06/+.01 | 10 |
+| 2/3 (Portsmith) | 100 | -0.117 | 0.176 | -0.007 | 0.139 | 59 | -.25/+.15 -.34/+.16 -.23/+.05 -.00/-.11 +.07/-.17 -.04/-.10 -.04/-.03 | 54 |
+| 2/3 (Portsmith) | 75 | -0.118 | 0.178 | +0.001 | 0.132 | 60 | -.25/+.15 -.31/+.15 -.23/+.06 +.00/-.11 +.07/-.16 -.06/-.08 -.05/-.01 | 32 |
+| 2/3 (Portsmith) | 50 | -0.114 | 0.176 | +0.005 | **0.130** | 63 | -.25/+.15 -.30/+.14 -.22/+.06 +.01/-.11 +.06/-.15 -.05/-.07 -.07/+.01 | 17 |
+| 3/4 (Erliquin) | 100 | -0.116 | 0.176 | -0.013 | 0.141 | 56 | -.25/+.15 -.34/+.16 -.22/+.05 -.00/-.12 +.07/-.18 -.04/-.11 -.03/-.04 | 73 |
+| 3/4 (Erliquin) | 75 | -0.118 | 0.176 | -0.002 | 0.136 | 62 | -.25/+.15 -.33/+.16 -.23/+.06 -.00/-.11 +.06/-.17 -.04/-.09 -.04/-.02 | 43 |
+| 3/4 (Erliquin) | 50 | -0.113 | 0.175 | +0.004 | 0.130 | 58 | -.25/+.15 -.29/+.14 -.22/+.06 +.01/-.11 +.07/-.15 -.05/-.07 -.06/+.01 | 19 |
+| full (Dusk) | 100 | -0.110 | 0.176 | -0.023 | 0.147 | 51 | -.25/+.15 -.35/+.16 -.22/+.03 +.00/-.13 +.08/-.19 -.02/-.12 -.02/-.06 | 119 |
+| full (Dusk) | 75 | -0.117 | 0.177 | -0.008 | 0.139 | 58 | -.25/+.15 -.34/+.16 -.23/+.05 -.00/-.11 +.07/-.17 -.04/-.10 -.04/-.03 | 60 |
+| full (Dusk) | 50 | -0.117 | 0.177 | +0.002 | 0.131 | 61 | -.25/+.15 -.31/+.15 -.22/+.06 -.00/-.11 +.06/-.16 -.06/-.07 -.05/-.01 | 25 |
+
+  Reading: the hall rate and the HP setting move the **HP-lost** gap (more HP per level = a smaller share lost: full x 100% is 2.5 points under
+  MM1, any 50% setting about level with it) and barely move the **win** gap: every combination stays 11..12 points under MM1 on wins (mean |win
+  diff| 0.175..0.178), so better halls do not offset R5d's win deficit. The win gap is a low-level one (L1..L6: MM2 25..35 points under; level 1 is
+  identical in every row because nobody has trained), which halls cannot reach; at L9..L20 MM2 is within a few points or ahead. HP gain changes the
+  members' HP but not the monsters met (spot check, L12 on algary / cave5 / aread3: same group sizes at half and full rate), and fights are decided
+  by damage output. Closest to MM1: on cells within tolerance 1/2 x 75% (65 of 385; R5d's reference 1/2 x 100%: 61), on the HP gap 2/3 or 3/4 x 50%
+  (0.130), on the win gap 1/2 x 100% (0.175); the spread between combinations is within one cell in six and under the sampling noise of 80 fights.
+  A player training at better halls (MM1's own route: Portsmith / Algary / Erliquin / Dusk as they progress) at Normal ends with 1..2 points less HP
+  lost than the fit assumed; the 75% setting brings it back to the fit's reference. The low-level win gap stays the open item (a refit or the
+  band 1-3 factors), not the halls.
 
 ### R4b note (2026-12-05): items past 256
 
