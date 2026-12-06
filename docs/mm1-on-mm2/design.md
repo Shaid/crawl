@@ -1180,6 +1180,18 @@ levels kept; HP gap (cause 2) and the top areas (cause 5) open; fixed fights not
 (`m1m2-order-target`). Tests: `__tests__/balance.test.ts` adds the difficulty byte's path to a new game (A4-31150; IDENTITY 2; an explicit option wins)
 and "the group grows with the party" on Algary (L1 -> L15 count + 1.5 or more; null control: an R5b-style limit 2 keeps it flat).
 
+**R5d note (2026-12-06): start at difficulty 2 (the user's decision).** The user chose MM2's normal start value 2 over the fit's 0, and accepted a wider
+HP-lost tolerance (option e) with reduced HP growth offered as a player setting (open, `m1m2-hp-option`). Refit with the difficulty fixed:
+`npx tsx tools/mm1-on-mm2/balance/fit.ts --n 120 --nfit 30 --sweeps 2 --grid 1,3,6,9,12,15,20 --diff 2 --write` (5,837 s). Fit report against the R5c
+(difficulty 0) table on the same fights: weighted in tolerance 6.0 / 55 (R5c 7.4), at L_a 3 (6); mean |win diff| over the sets 0.16 (0.12), HP 0.13
+(0.16), rounds 2.0 (1.4); signed MM2 - MM1 win -0.10, HP -0.02. Reading: at difficulty 2 MM2's budget brings more groups (party power / 2 against / 4),
+the fit shrinks band 2-6 monster HP to 20..60% to compensate and still leaves MM2 about 10 points harder on wins, while the HP-lost gap nearly closes
+(more monsters wear the larger MM2 party down). Band factors (HP / AC / damage / speed / XP): 1: 90/100/130/100/100, 2: 40/100/100/115/140,
+3: 20/100/115/100/140, 4: 45/100/175/100/205, 5: 60/100/90/100/300, 6: 45/100/115/100/95, 7: 115/100/150/90/1000, 8: 130/115/115/... (table).
+Training halls: MM2's hall factor is indexed by screen (A4-31218), so MM1's towns inherited Middlegate..Sandsobar's HP rate and price by map number;
+the user chose a deliberate assignment by progression (Sorpigal = Middlegate's 1/2 and 1x, Portsmith and Algary 2/3 and 2x, Erliquin 3/4 and 3x, Dusk
+= Atlantium's full and 5x; open, `m1m2-halls`). The reference party trains at Sorpigal's row, the lowest rate.
+
 ### R4b note (2026-12-05): items past 256
 
 The user's decision: extend MM2's item table beyond 256 records for this mode only, so MM1's 21 overflow items stop folding onto a sibling record (R4).
