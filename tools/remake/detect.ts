@@ -35,15 +35,18 @@ export class LazyFileSet implements FileSet {
   names() { return [...this.sizes.keys()]; }
 }
 
+/** the most files one detect / load may fetch (a retry each). 256: an entry built from two titles' files reads more than 64 (MM1 on the MM2 engine: 67,
+ *  MM1's 55 overlays plus MM2's files; R7 play audit). Engines read their files before any heavy work, so each retry is cheap. */
+export const MAX_FETCHES = 256;
 /** run `fn` (synchronous, reads the FileSet), fetching any file it asks for and retrying; bounded so a bad engine cannot loop */
 export async function withFiles<T>(src: DataSource, fs: LazyFileSet, fn: (f: LazyFileSet) => T | Promise<T>): Promise<T> {
-  for (let i = 0; i < 64; i++) {
+  for (let i = 0; i < MAX_FETCHES; i++) {
     try { return await fn(fs); } catch (e) {
       if (!(e instanceof NeedBytes)) throw e;
       fs.cache.set(e.file, await src.read((fs.dir ? fs.dir + '/' : '') + e.file));
     }
   }
-  throw new Error('engine asked for more than 64 files while detecting/loading');
+  throw new Error(`engine asked for more than ${MAX_FETCHES} files while detecting/loading`);
 }
 
 export interface Found { entry: EngineEntry; dir: string; detection: Detection; files: LazyFileSet; evidenceKey: string }

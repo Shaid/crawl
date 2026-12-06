@@ -1,7 +1,7 @@
 /**
  * MM1 on the MM2 engine, round R4 `m1m2-services` / `m1m2-items` (docs/mm1-on-mm2/design.md 4.2, 5, 8 R4): the rows of MM2's data image the builder
  * rewrites so MM2's own service and treasure routines (rules3 / rules8, harness) serve MM1's content. All values come from the user's MM.EXE at load
- * (tools/mm1/export-events.ts `townTables`) through the integer tables of tables/items.ts; the rows are MM2's own (addresses cited, game-rules 17).
+ * (`townTables`, town-tables.ts: the reader of tools/mm1/export-events.ts) through the integer tables of tables/items.ts; the rows are MM2's own (addresses cited, game-rules 17).
  *
  * - Blacksmith (opcode 0x0E selector 6): list 1 = MM1 weapons list A, list 2 = the same list (MM1 has one weapons list; MM2's calendar plus applies),
  *   list 3 = MM1 armour list B, list 4 = MM1 misc list C. Plus bytes = the item's MM2 instance flags; list 4's counts (charges) = MM1's maximum charges.
@@ -15,7 +15,7 @@
 import { g } from '../mm2/rules-mem.ts';
 import { DATA_BASE } from '../mm2/remake/image.ts';
 import type { Mm2World } from '../mm2/remake/engine.ts';
-import { townTables } from '../mm1/export-events.ts';
+import { townTables } from './town-tables.ts';
 import { MM1_STARTS } from '../mm1/starts.ts';
 import { MM2_CLASS, MM1_ITEM_TO_MM2 } from './tables/items.ts';
 import { mm1ItemRec } from './content.ts';

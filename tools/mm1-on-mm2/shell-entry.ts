@@ -98,8 +98,8 @@ export const M1m2Engine: Engine<M1m2World, unknown, unknown, Mm2Event, Mm2View> 
 };
 
 /** R4: the world a save belongs to: FNV-1a over every buffer the builder made (map, attrib, event file, monsters, items, the item page, data image) and the
- *  builder version (5 = R4b: the item page; 6 = R5e: the hall rows; 7 = R5f: the tier-base row) */
-export const WORLD_BUILD = 7;
+ *  builder version (5 = R4b: the item page; 6 = R5e: the hall rows; 7 = R5f: the tier-base row; 8 = R7: no weapon-immune monster records) */
+export const WORLD_BUILD = 8;
 const FP = new WeakMap<object, string>();
 export function worldFingerprint(w: M1m2World): string {
   let f = FP.get(w);

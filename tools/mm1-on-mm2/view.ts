@@ -14,7 +14,7 @@
  * R5e: F7 at the front end cycles the HP-per-level setting (hp-option.ts; the entry's `m1m2hp` command), kept in the title store and applied to each new game.
  */
 import { Mm2Engine, viewPicture, type Mm2State, type Mm2View } from '../mm2/remake/engine';
-import { modalKey } from '../mm2/remake/keys';
+import { m1m2ModalKey } from './keys';
 import { loadMM1View } from '../walker/games-mm';
 import { createWalkerSurface } from '../remake/walker-surface';
 import type { ViewContext, ViewSurface } from '../remake/registry';
@@ -69,11 +69,13 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
   const surface = await createWalkerSurface(ctx, poseOf(Mm2Engine.view(ctx.state() as Mm2State)), { poseOf, load: (level, pose) => loadMM1View(ctx.assetBase, level, pose) });
   surface.key = e => {
     if (e.type !== 'down' || e.ctrl || e.meta || e.alt) return false;
-    const c = modalKey(e.code, Mm2Engine.view(ctx.state() as Mm2State));
+    const c = m1m2ModalKey(e.code, Mm2Engine.view(ctx.state() as Mm2State));
     if (!c) return false;
     if (!e.repeat) ctx.command(c);
     return true;
   };
+  // R7 (play audit): state hooks for headless checks, as MM2's `__mm2Shell` / MM1's `__mm1Shell` (view only; the command goes through the shell)
+  (globalThis as unknown as { __m1m2Shell?: unknown }).__m1m2Shell = { state: () => ctx.state() as Mm2State, view: () => Mm2Engine.view(ctx.state() as Mm2State), command: ctx.command };
   const rc = reviewedCount(ROWS);
   ctx.setStatus(`MM1 on the MM2 engine (non-canonical, dev): MM2 rules; MM2 art: ${rc.mm2} of ${rc.total} picture rows reviewed for MM2 (the rest MM1 EGA)`);
   let front: ViewSurface | null = null, pending: Promise<unknown> | null = null;

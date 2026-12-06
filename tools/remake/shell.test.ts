@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { Engine, FileSet, Detection } from './engine';
 import { Registry, type EngineEntry } from './registry';
-import { detectAll, memorySource, type DataSource } from './detect';
+import { detectAll, memorySource, withFiles, LazyFileSet, MAX_FETCHES, type DataSource } from './detect';
 import { GameSession } from './session';
 import { SlotStore, SlotError, memoryKV, importSlot, slotListKey, AUTOSAVE } from './slots';
 import { loadSettings, saveSettings, titleStore } from './settings';
@@ -185,4 +185,21 @@ describe.skipIf(!existsSync(join(BC, 'bcdfs')))('Black Crypt through the shell (
     const bytes = session.exportSlot(); await session.importFile(bytes);
     expect(session.hudLines()[0]).toMatch(/^map 1 /);
   }, 60000);
+});
+
+describe('withFiles: an engine that reads many files (R7 MM1-on-MM2 play audit: 67 files)', () => {
+  const files: Record<string, Uint8Array> = {};
+  for (let i = 0; i < 100; i++) files[`d/f${i}`] = Uint8Array.of(i);
+  const src = memorySource(files);
+  it('a load reading 100 files gets all of them', async () => {
+    const fs = new LazyFileSet('d', Object.entries(files).map(([path, b]) => ({ path, size: b.length })));
+    const sum = await withFiles(src, fs, f => { let s = 0; for (let i = 0; i < 100; i++) s += f.read(`f${i}`)![0]; return s; });
+    expect(sum).toBe(4950);
+  });
+  it('null control: a load reading more than the bound still fails cleanly', async () => {
+    const many: Record<string, Uint8Array> = {};
+    for (let i = 0; i <= MAX_FETCHES; i++) many[`d/g${i}`] = Uint8Array.of(1);
+    const fs = new LazyFileSet('d', Object.keys(many).map(path => ({ path, size: 1 })));
+    await expect(withFiles(memorySource(many), fs, f => { for (let i = 0; i <= MAX_FETCHES; i++) f.read(`g${i}`); return 0; })).rejects.toThrow(/more than/);
+  });
 });

@@ -17,7 +17,7 @@
 import { Mm1Engine, type Mm1World, type Mm1State, type Mm1Cmd } from '../../mm1/remake/engine.ts';
 import { Mm1Mem, member, NPARTY } from '../../mm1/remake/image.ts';
 import { CHARP, levelUp, xpThreshold } from '../../mm1/rules.ts';
-import { townTables } from '../../mm1/export-events.ts';
+import { townTables } from '../town-tables.ts';
 import { Rest } from '../../mm1/world.ts';
 import { newGameState, type Mm2State } from '../../mm2/remake/engine.ts';
 import { charPtr, train } from '../../mm2/rules.ts';

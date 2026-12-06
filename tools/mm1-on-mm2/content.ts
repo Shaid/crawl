@@ -47,7 +47,7 @@ export function mm1MonsterRec(exe: Uint8Array, index: number): Mm1MonsterRec {
  * - touch -> sabil effect (TOUCH_TO_EFFECT), luck save where MM1 rolls one; undead bit; MM1's missile ability -> ranged (sabil bit 6).
  * - ability -> pabil group verb (ABILITY_TO_VERB) at MM1's chance (nearest tier); none = 0.
  * - treasure: MM1's gems bit -> MM2 gems (bit 2); MM1 gold mode (bits 1-2) -> MM2 gold mode (bits 3-4); loot tier = min(2, band / 4).
- * - magic resistance: tier nearest MM1's percentage (bits 5-7); flee chance tier from MM1's flee byte; advance / multiplies as oabil bit 7 off.
+ * - magic resistance: tier nearest MM1's percentage (bits 5-7); MM1's resist bits 0-1 -> mres bits 0-1 (never bit 2: weapon immunity, R7); flee chance tier from MM1's flee byte; advance / multiplies as oabil bit 7 off.
  * R5: `f` = the band's calibration factors (tables/balance.ts, percent) on HP, XP, AC, damage and initiative before the nearest code is chosen.
  */
 export function mm2MonsterRecord(m: Mm1MonsterRec, band: number, tpl: Uint8Array, f: BandFactors = IDENTITY_BAND): Uint8Array {
@@ -68,7 +68,11 @@ export function mm2MonsterRecord(m: Mm1MonsterRec, band: number, tpl: Uint8Array
   out[0x16] = mm2Small(Math.max(1, sc(m.ac, f.ac)));
   out[0x17] = mm2Small(Math.min(250, Math.max(1, sc(m.damage, f.dmg))));
   out[0x18] = mm2Small(Math.max(1, sc(m.speed, f.spd)));
-  out[0x19] = (out[0x19] & 0x18) | (chanceTier(m.magicRes) << 5) | (m.resist & 7);
+  // R7 play audit (finding: weapon-immune monsters): MM2's mres bit 2 (A4-4516) makes a monster immune to every weapon blow (CODE+0x11040,
+  // game-rules 13.x 'party hit applied') as well as to element 7; MM1's +0x1A is a spell-kind resist mask only (a kind-resist quarters that spell's
+  // damage, MM1 game-rules 'engines'), so MM1's bit 2 must not land there: 139 of 256 records had become unhittable by weapons. Bits 0-1 (MM2's
+  // elements 6 / 5) keep MM1's bits 0-1 as in R4.
+  out[0x19] = (out[0x19] & 0x18) | (chanceTier(m.magicRes) << 5) | (m.resist & 3);
   return out;
 }
 /** MM2's XP code nearest `xp`: ((c & 0x1F) + 1) * {1, 10, 100, 1000}[(c & 0x60) >> 5], x1000 with bit 7 (game-rules 10.1) */
