@@ -427,7 +427,7 @@ The target, per MM1 area *a* (a screen, or a group of screens with one encounter
   - Both are driven by one scripted **policy**: fighters attack the front monster; casters cast the strongest affordable damage spell, then heal when a member's HP is under 40%; no running. The policy is the same in kind, written per title against each title's command set. **As built (R5b, `balance/policy.ts`):** one title-blind decision per round from its opening state: run when the standing members' HP is under 25% of the party's maximum; heal members under 40% (lowest first, strongest affordable heal); cast the affordable damage spell with the largest expected damage when the fight is hard (monsters >= standing members, or the party under 60% HP); else attack. Spells that must be aimed past the melee line are left out on both sides (R5b note).
 - **Metrics** per fight: win (party alive, monsters gone), rounds, party HP lost as a fraction of max, members down, spell points spent, XP and gold gained as a fraction of XP-to-next / of the area's typical shop prices.
 - **Fit.**
-  - Unknowns: per-band factors `s_hp, s_ac, s_dmg, s_spd, s_xp` (5 x 13), plus per-area attrib knobs (tier floor / ceiling, monster limit, wander rate +0x09). **R5c:** scored over a level grid, knobs only as loose bounds around MM1's own bytes (limit never below 8) so MM2's own scaling to the party (game-rules 10.1) is kept, and the difficulty byte A4-31150 as a fit output (R5c note).
+  - Unknowns: per-band factors `s_hp, s_ac, s_dmg, s_spd, s_xp` (5 x 13), plus per-area attrib knobs (tier floor / ceiling, monster limit, wander rate +0x09). **R5f:** plus the tier-base shift and a level cap on the monster limit (hook H8), R5f note. **R5c:** scored over a level grid, knobs only as loose bounds around MM1's own bytes (limit never below 8) so MM2's own scaling to the party (game-rules 10.1) is kept, and the difficulty byte A4-31150 as a fit output (R5c note).
   - Objective: the weighted squared difference of the metric means (win rate x 4, HP lost x 2, rounds x 1, XP / gold pace x 1) summed over areas.
   - Method: coordinate descent over the encodable code values (the codes are discrete), bands from low to high. Per-area knobs are fitted after the band factors, so one monster record serves every area it appears in.
   - Stop when every area's win rate is within 5 points and HP lost within 10% of MM1's, or after a fixed budget.
@@ -553,9 +553,12 @@ All are optional and additive, with no behaviour change when absent. To be made 
 
 | H7 `world.ext?.trainHp(gain, state)` (R5e) | the player's HP-per-level setting (`m1m2-hp-option`) | **Done (R5e)**: after a Hall of Training's `train` (rules.ts, harness) raised a member a level (the service's next key, and the debug `train` command), the HP it added goes to the hook and the engine moves +0x5E / +0x60 / +0x74 by the difference; see the R5e note |
 | H6 `world.xitems` (R4b) | item records past 256 (the item page) | **Done (R4b)**: `Mm2World.xitems = { raw, keys, names }`; records 256 + k selected by an item's (id, flags) pair at every items.dat record read (TS ports through rules-mem `itemRecAt`, the interpreter through cpu.ts `ITEM_SITES`); see the R4b note |
+| H8 `world.ext?.encounterLimit(limit, level, state)` (R5f) | the encounter's monster limit by party level (`m1m2-balance-low`) | **Done (R5f)**: around each run of MM2's generator (rules2 `encounter`: the prompt's preview, its replays and the real run), the map's limit A4-22032 is lowered to the hook's value (never raised, at least 1; `level` = the highest member's +0x71) and restored after; only the budget CODE+0x12072 reads the byte. See the R5f note |
 
 Approved by the user (2026-12-05): H1-H4, made only when a round needs them. R1 added H4 and H5; R2 added H1 and H2. H6 (R4b) on the user's decision
-to extend the item table, accepting an optional wider-id path in MM2's rule files and interpreter used only by this mode. H7 (R5e) on the user's decision to offer reduced HP growth as a player setting; the hall rates need no hook (the world's data image).
+to extend the item table, accepting an optional wider-id path in MM2's rule files and interpreter used only by this mode. H7 (R5e) on the user's decision to offer reduced HP growth as a player setting; the hall rates need no hook (the world's data image). H8 (R5f) under the
+R5f brief (a new optional hook allowed when clearly needed and additive): no world byte can vary the monster limit with the party's level; the tier-base
+shift of the same round needs no hook (the world's data image). Approved by the user 2026-12-06, with the tier-base shift (difficulty 2 kept on the menu; difficulty levels then differ by party power only).
 
 MM2's rule files are untouched. MM2's existing tests, unchanged, are the proof that the hooks change nothing when absent.
 
@@ -596,7 +599,7 @@ Each round ends with tests green (`npx vitest run tools/mm1-on-mm2 --maxWorkers=
 | **R2 Translator core** (done 2026-12-05; note below) | `x86-decode.ts` (checked against `x86.ts`), lifter for the top idioms (text, key, Y / N, teleport, same-screen move, random fight, erase, services, statue), emitter, event-file builder, text conversion, the bridge, the diff harness | decoder vs `x86.ts` on every census instruction; diff check on the 298 text / flag / sound + 101 teleport + 195 encounter + 30 service handlers; null controls (2.4) |
 | **R3 Translator full** (done 2026-12-05 except the open list; note below) | fields and quest shadow, screen scratch, party loops, register-computed teleports, fixed fights, chest contents, item give / take, custom miss paths, extension host (H1, H2, H4 behind a local wrapper until the hooks land), `X86_GATE`, `X86_RUN` fallback, overrides for the rest; the ending and the Gates cell | diff check on all 611 handlers, a grade table; the gate guard (no stored integer in the word ranges; no test reaches a match address); record budget check per screen |
 | **R4 Content** | monsters (4.1, factors 1), items (permutation + merge), spell / sound / effect tables, service rows, hall rows, invented guild / skill scripts (own text), new game in Sorpigal through MM2's front end | table round-trips (every MM1 record lands in an MM2 record of the right class / tier); a new game walks Sorpigal and fights; saves round-trip with `ext` |
-| **R5 Balance** (done 2026-12-05, tolerance reported not met; notes below: R5, R5b, R5c) | policy drivers for both titles' battle loops, the sampler, the fit, `balance.json` (**corrected:** `tables/balance.ts`), a report page section | the committed table is a local fit on a small resample; per-area metrics within the tolerance listed in 4.5 or reported |
+| **R5 Balance** (done 2026-12-05, tolerance reported not met; notes below: R5, R5b, R5c, R5d, R5e, R5f) | policy drivers for both titles' battle loops, the sampler, the fit, `balance.json` (**corrected:** `tables/balance.ts`), a report page section | the committed table is a local fit on a small resample; per-area metrics within the tolerance listed in 4.5 or reported |
 | **R6 Art** (done 2026-12-05; note below) | candidates generator, review sheet into `build/`, the reviewed-row gate in the art pack (shared with `mm1-remaster-mm2-art`) | table shape and no-names guard; unreviewed rows draw EGA; generator drift test |
 | **R7 Play audit** | end-to-end in the shell (both file sets): start, towns, a cave, the overland, a gate (wrong path only), the ending; coverage rows | audit notes, fixes |
 
@@ -1237,6 +1240,80 @@ the user chose a deliberate assignment by progression (Sorpigal = Middlegate's 1
   A player training at better halls (MM1's own route: Portsmith / Algary / Erliquin / Dusk as they progress) at Normal ends with 1..2 points less HP
   lost than the fit assumed; the 75% setting brings it back to the fit's reference. The low-level win gap stays the open item (a refit or the
   band 1-3 factors), not the halls.
+
+### R5f note (2026-12-06): why MM2 was harder at levels 1..6, the tier base and a level cap on the monster limit
+
+**Diagnosis** (`m1m2-balance-low`). Over the 385-cell grid the R5d table (difficulty 2) left MM2 25..31 points under MM1 on wins at L1 / L3 / L6 and
+even at L9..L20 (R5e). A targeted sweep (60 fights a side, cast policy, R5d table; Sorpigal 0, Portsmith 1, Algary 2, cave2 6, whitew 43, aread1 26)
+showed the two titles' level-1 parties are alike (party HP 63 vs 71, same AC, casters 5 vs 7 SP) and the fights are not:
+
+| L1 (MM1 / MM2) | win | monsters met | mean monster band | monster HP at the start | rounds |
+|---|---|---|---|---|---|
+| 1 portsmit | 0.75 / 0.40 | 5.5 / 5.7 | 1.24 / 2.36 | 40 / 74 | 4.1 / 5.6 |
+| 2 algary | 0.88 / 0.40 | 5.4 / 6.0 | 1.10 / 2.47 | 34 / 107 | 4.5 / 6.3 |
+| 6 cave2 | 0.90 / 0.52 | 5.2 / 6.3 | 1.11 / 2.20 | 33 / 71 | 4.7 / 5.5 |
+| 43 whitew | 0.80 / 0.42 | 5.5 / 6.0 | 1.14 / 2.31 | 35 / 124 | 4.8 / 7.5 |
+| 0 sorpigal (tier 1 only) | 0.98 / 0.83 | 4.3 / 7.8 | 1.00 / 1.00 | 23 / 29 | 3.4 / 11.3 |
+
+Two code-level causes, both in the generators, neither in the band factors:
+1. **The tier window.** MM1 (`encGen`): tier = 1 when mod + half the highest level < 2, else random(min(mod + half, getod 0x21)), mod 0..4
+   (0 with 51%). MM2 (game-rules 10.1): rand(1, min(14, base[A4-31150] + half + 1 + roll)), roll 0..3; the base row u8[4] at A4-28608 is (0, 1, 2, 5),
+   so difficulty 2 adds 2 and MM2 draws about 1.4 tiers above MM1 in the mean at every level. At L9+ both are clamped by the area's ceiling (most
+   areas' getod 0x21 is far below the window), so the shift vanishes there; at L1..L6 it is the whole difference (band 2.2..2.5 against 1.1..1.2).
+   The fit's band factors are shared by every level, so they could not absorb it. (Algary and Portsmith also had the floor raised to 2 by the R5c
+   knob search, which removed band 1 at L1.)
+2. **The budget.** MM2 adds groups until the tier sum reaches the party's max HP / 8 at difficulty 2 (4.8), MM1 until the level sum reaches the party's
+   levels / 2. With equal HP at level 1 MM2 fills about three times MM1's budget (9 against 3 tier points; L6 34 against 18), and lower tiers make it
+   more monsters, not fewer: with the shifted row MM2 met 3.5..10.6 monsters at L1 where MM1 met 2.4..5.9 (same area, same seeds), and the area limits (8..15) only take over from about L9.
+   Emulations on the grid (the R5f band factors of a targeted refit, MM2 side only): the tier shift alone moved L1 / L3 / L6 from -0.25 / -0.31 / -0.23
+   to -0.13 / -0.18 / -0.17 with L9..L20 unchanged; a level-dependent monster limit then to -0.07 / -0.06 / -0.01.
+Not causes: the cast policy at L1 (MM2 casters have more SP and cast slightly more: 2.5..3.7 casts a fight against 1.8..2.6), surprise / turn order (monster initiative 11..13 on both sides' terms, the
+party's fastest 15..20), hall rate and HP setting (level 1 is untrained; R5e).
+
+**Changes.**
+- `tables/balance.ts`: `tierShift` (integer; the world writes max(0, entry + shift) of the user's own row into its copy of the data image, `world.ts`
+  `TIER_BASE`; no hook, no rule change; only the shift is stored) and `limitCap` = [base, from, step] (integers; cap = base + step x max(0, level - from));
+  version 4. Difficulty stays 2 (the user's decision): the party power keeps difficulty 2's divisor, only the base row moves (now 0, 0, 0, 3: the
+  options screen still steps 0..3, three of them now differ by power only).
+- Engine hook **H8** `Mm2WorldExt.encounterLimit(limit, level, state)` (7.2; `tools/mm2/remake/engine.ts` `withEncounterLimit`): around each run of
+  the generator (the prompt's preview, its replays, the real run) the map's limit A4-22032 is lowered to the hook's value and restored; absent = MM2
+  unchanged (a test compares no hook with a hook that returns the map's limit). The world's hook applies `limitCap`.
+- `balance/fit.ts`: `--tiershift`, `--cap b,f,s|none|fit` (fit = chosen at factor 1 among six candidates after the difficulty), `--bands`, `--start
+  prior`, `--lowweight` (cells at L <= 6), `--floorup` (default no: a knob may lower the floor, not raise it above MM1's getod 0x2F).
+- World build 7 (the data image changed): older saves are refused by the fingerprint check.
+
+**Fit.** `npx tsx tools/mm1-on-mm2/balance/fit.ts --n 120 --nfit 30 --sweeps 2 --grid 1,3,6,9,12,15,20 --diff 2 --tiershift -2 --cap fit --write`
+(5,991 s). Cap losses at factor 1: none 37.8, [5,4,1] 32.2, [5,5,2] 32.4, [6,6,3] 33.1, [5,3,1] 33.3, [6,4,2] 34.9: **[5, 4, 1]** (5 at L1..L4, then
++1 a level: 10 at L9, 16 at L15). Fit report against the R5d table on the same fights: weighted in tolerance 9.7 / 55 (R5d 6.0), at L_a 7 (3); mean
+|win diff| over the sets 0.11 (0.16), HP 0.11 (0.13), rounds 1.6 (2.0); signed win -0.03, HP -0.07. Band factors (HP / AC / damage / speed / XP):
+1: 60/100/250/130/95, 2: 40/100/115/115/160, 3: 35/100/200/90/225, 4: 50/100/250/100/365, 5: 130/100/100/100/1000, 6: 50/100/150/80/125,
+7: 100/100/150/100/1000, 8: 115/115/115/100/1000, 9: 115/100/130/100/1000, 10: 100/115/100/115/1000, 11-12: 100 (XP 1000 / 100).
+
+**Result** (independent check: 55 areas x levels 1, 3, 6, 9, 12, 15, 20, 80 fights a side, salt 0x3c3c3c3c, Sorpigal's hall rate, Normal HP; signed =
+MM2 - MM1; win / HP lost):
+
+| | R5d table | R5f table |
+|---|---|---|
+| signed win / abs win | -0.116 / 0.175 | -0.044 / 0.105 |
+| signed HP / abs HP | -0.002 / 0.133 | -0.052 / 0.105 |
+| cells within tolerance | 61 | 83 |
+| fights dropped (round / key cap) | 31 | 13 |
+| L1 signed win, HP / abs win / within | -0.246 +0.149 / 0.253 / 7 | -0.101 +0.057 / 0.124 / 11 |
+| L3 | -0.307 +0.148 / 0.315 / 4 | -0.100 +0.004 / 0.122 / 9 |
+| L6 | -0.231 +0.061 / 0.236 / 5 | -0.117 -0.017 / 0.141 / 10 |
+| L9 | -0.003 -0.109 / 0.083 / 11 | +0.008 -0.118 / 0.080 / 13 |
+| L12 | +0.067 -0.163 / 0.129 / 9 | +0.067 -0.163 / 0.105 / 8 |
+| L15 | -0.049 -0.084 / 0.096 / 10 | -0.039 -0.090 / 0.078 / 15 |
+| L20 | -0.044 -0.015 / 0.111 / 15 | -0.030 -0.038 / 0.086 / 17 |
+
+Reading: the low-level win gap is more than halved (25..31 points to 10..12) and the low-level HP gap nearly closes; L9..L20 hold or improve on wins
+(abs win 0.080..0.105 against 0.083..0.129) with the HP-lost gap at L9..L12 unchanged (cause 2 of R5b: MM2 parties carry about twice the HP). The full
+fit gives back part of what the emulations reached at L1..L6 (-0.05 / -0.03 / -0.06 with the targeted refit's factors and the same cap): with the
+grid weights the low-level cells of the 40 areas whose L_a >= 9 weigh little, and band 1's damage went to 250% (band 1 is also drawn by high-level
+parties, rand(1, a) being uniform). A refit with `--lowweight 2` or a band-1 split by level is the next step (open, `m1m2-balance-low`).
+
+Accepted divergences (R5f): the tier-base row shifted (non-canonical; difficulties 0..2 differ by power only); the monster limit capped by the party's
+level through H8 (non-canonical, remake-only); low-level win gap about 10 points; HP gap at L9..L12 (cause 2) open; fixed fights not calibrated.
 
 ### R4b note (2026-12-05): items past 256
 

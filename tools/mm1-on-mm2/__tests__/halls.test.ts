@@ -153,6 +153,6 @@ describe.skipIf(!have)('R5e: training halls by MM1 progression', () => {
     const ev2 = run(st, { kind: 'm1m2hp', setting: 0 });
     expect(ev2.some(e => e.what === 'refused')).toBe(true);
     expect(hpSettingOf(st.ext)).toBe(2);
-    expect(worldFingerprint(world()).startsWith('w6-')).toBe(true);
+    expect(worldFingerprint(world()).startsWith('w7-')).toBe(true);
   });
 });

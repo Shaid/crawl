@@ -240,7 +240,7 @@ describe.skipIf(!have)('MM1 on MM2, R4b: the item page in the engine', () => {
     const back = M1m2Engine.restore(w, M1m2Engine.save(st)) as Mm2State;
     expect(Mm2Engine.view(back).party[0].packItems[0]).toEqual(before);
     expect((back.mem as FlatMem).xit.length).toBe(ITEM_PAGE.length * 20);
-    expect(worldFingerprint(w)).toMatch(/^w6-/);
+    expect(worldFingerprint(w)).toMatch(/^w7-/);
     expect(worldFingerprint(w)).not.toBe(worldFingerprint(noPage()));
   }, 300000);
 });

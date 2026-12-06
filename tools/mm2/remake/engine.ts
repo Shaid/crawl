@@ -114,6 +114,21 @@ export interface Mm2WorldExt {
    *  = the HP it added (the same delta on +0x5E, +0x60, +0x74); returns the HP to keep, and the engine moves the three fields by the difference.
    *  Absent = MM2's gain unchanged */
   trainHp?(gain: number, state?: Uint8Array): number;
+  /** H8 (R5f, docs/mm1-on-mm2/design.md 8 R5f note): while MM2's generator (rules2 `encounter` -> CODE+0x1213E, harness) fills a random encounter, the
+   *  map's monster limit A4-22032 (`limit`, read only by the budget CODE+0x12072) is lowered to the value returned (never raised, at least 1) and restored
+   *  after; `level` = the highest member's working level +0x71 (the byte the party power CODE+0x11E58 halves). Absent = MM2's limit unchanged */
+  encounterLimit?(limit: number, level: number, state?: Uint8Array): number;
+}
+
+/** H8: run `fn` (a generator run on `m` or a clone taken inside it) with the world's encounter limit in place of the map's, then put the map's back */
+function withEncounterLimit<T>(st: Mm2State, m: FlatMem, fn: () => T): T {
+  const ext = st.world.ext;
+  if (!ext?.encounterLimit) return fn();
+  const lim = m.r8(A(-22032));
+  let top = 0;
+  for (let i = 0; i < s16(m.r16(A(PSIZE))); i++) top = Math.max(top, m.r8(charPtr(m, i) + 0x71));
+  m.w8(A(-22032), Math.max(1, Math.min(lim, ext.encounterLimit(lim, top, st.ext ?? undefined) | 0)));
+  try { return fn(); } finally { m.w8(A(-22032), lim); }
 }
 
 /** H7: the party's level byte (+0x20) and HP base (+0x60) per member, before a training key */
@@ -1285,8 +1300,7 @@ function startEncounter(st: Mm2State, emit: Emit, keep = false) {
   emit('sound', { id: 2 });   // CODE+0x51C2, the fight's entry: its message, then sound 2 (code, game-rules 25.3)
   const m = st.mem; if (!keep) prepEncounter(m);   // keep: an event script set the monsters (fixed: A4-31083 = 0x80) or left them empty (random)
   // preview on a copy: monster list and the surprise roll do not depend on the answer, so the prompt can show them before the choice is made and the real run replays the same draws
-  const c = m.clone();
-  encounter(c, { keys: [0x41, 0x41], nums: [], pays: [] });
+  const c = withEncounterLimit(st, m, () => { const c = m.clone(); encounter(c, { keys: [0x41, 0x41], nums: [], pays: [] }); return c; });   // H8
   const ids = Array.from({ length: Math.min(c.r8(A(MCOUNT)), 10) }, (_, i) => c.r8(A(SLOTTYPE) + i));
   st.prompt = { surprise: c.r8(A(-31083)), monsters: ids.map(id => ({ id, name: st.world.monsterNames[id] })), count: c.r8(A(MCOUNT)) };
   st.mode = 'prompt';
@@ -1329,7 +1343,7 @@ function promptKeys(st: Mm2State, add: number[], emit: Emit, choice = 'key') {
   pr.keys = [...(pr.keys ?? []), ...add.map(k => k & 0xffff)];
   const keys = [...(pr.surprise !== 0 && pr.surprise !== 3 ? [0x20] : []), ...pr.keys];
   let probe: ReturnType<typeof encounter>;
-  try { const c = m.clone(); probe = encounter(c, { keys: [], nums: [], pays: [1], read: promptRead(st, keys, c) }); }
+  try { probe = withEncounterLimit(st, m, () => { const c = m.clone(); return encounter(c, { keys: [], nums: [], pays: [1], read: promptRead(st, keys, c) }); }); }   // H8
   catch (e) {
     if (!(e instanceof PromptWait)) throw e;
     pr.ask = e.ask; pr.amount = e.amount;
@@ -1338,7 +1352,7 @@ function promptKeys(st: Mm2State, add: number[], emit: Emit, choice = 'key') {
   }
   const pay = probe.calls.find(c => c[0] === 'payFood' || c[0] === 'payGold' || c[0] === 'payGems');
   const sc: PromptScript = { keys: [], nums: [], pays: pay ? [payPool(m, ({ payFood: 'food', payGold: 'gold', payGems: 'gems' } as const)[pay[0] as 'payFood'], pay[1][0])] : [], read: promptRead(st, keys, m) };
-  const r = encounter(m, sc);
+  const r = withEncounterLimit(st, m, () => encounter(m, sc));   // H8
   const last = r.calls.filter(c => c[0] === 'key').pop()?.[1][0] ?? 0;
   if (choice === 'key') choice = ({ 0x41: 'attack', 0x48: 'hide', 0x52: 'run' } as Record<number, string>)[last & 0xdf] ?? (pay ? 'bribe' : 'key');
   st.prompt = null;

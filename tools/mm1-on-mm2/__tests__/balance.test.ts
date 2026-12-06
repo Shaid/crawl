@@ -4,11 +4,14 @@
  * never names or text. The full fit is `npx tsx tools/mm1-on-mm2/balance/fit.ts` (by hand, minutes; report in build/m1m2-balance/).
  */
 import { describe, it, expect } from 'vitest';
-import { haveBoth, builtWorld, mm1Data } from '../node-files';
+import { haveBoth, builtWorld, mm1Data, mm2World } from '../node-files';
+import { TIER_BASE } from '../world';
+import { MONSTER_SLOTS } from '../tables/monsters';
+import { DATA_BASE } from '../../mm2/remake/image';
 import { retailFiles } from '../../mm1/remake/node-files';
 import { Mm1Engine, type Mm1World } from '../../mm1/remake/engine';
 import { decodeMonsterHp, decodeMonsterStat } from '../../mm2/monsters';
-import { BALANCE, IDENTITY, IDENTITY_BAND, type BalanceTable } from '../tables/balance';
+import { BALANCE, IDENTITY, IDENTITY_BAND, limitCapAt, type BalanceTable } from '../tables/balance';
 import { mm2MonsterRecord, type Mm1MonsterRec } from '../content';
 import { pickSpread } from '../world';
 import { M1m2Engine } from '../shell-entry';
@@ -38,6 +41,11 @@ describe('MM1 on MM2, R5: the calibration table (integers only)', () => {
     // difficulty byte is one of MM2's four values
     expect(BALANCE.areas.every(a => a.limit === 0 || a.limit >= 8)).toBe(true);
     expect(isInt(BALANCE.difficulty ?? 2) && (BALANCE.difficulty ?? 2) >= 0 && (BALANCE.difficulty ?? 2) <= 3).toBe(true);
+    // R5f: the tier-base shift is a small integer (only the shift is held, never MM2's entries); difficulty stays the user's 2
+    expect(isInt(BALANCE.tierShift ?? 0) && (BALANCE.tierShift ?? 0) >= -5 && (BALANCE.tierShift ?? 0) <= 5).toBe(true);
+    expect(BALANCE.difficulty).toBe(2);
+    if (BALANCE.limitCap) { expect(BALANCE.limitCap).toHaveLength(3); for (const v of BALANCE.limitCap) { expect(isInt(v)).toBe(true); expect(v >= 0 && v <= 20).toBe(true); } }
+    expect(limitCapAt([5, 4, 1], 1)).toBe(5); expect(limitCapAt([5, 4, 1], 9)).toBe(10); expect(limitCapAt([6, 6, 3], 8)).toBe(12);
     // the fit's starting point is R4's factor 1 and MM1's bytes
     expect(IDENTITY.bands.every(b => Object.values(b).every(v => v === 100))).toBe(true);
     expect(IDENTITY.areas.every(a => Object.values(a).every(v => v === 0))).toBe(true);
@@ -170,6 +178,60 @@ describe.skipIf(!have)('MM1 on MM2, R5: calibration on the user\'s files', () =>
       expect(lossOf(builtWorld({ roster: 'mm2', balance: t }))).toBeGreaterThan(fit - 0.05);
     }
   }, 180000);
+});
+
+describe.skipIf(!have)('MM1 on MM2, R5f: the tier-base row', () => {
+  it('the world writes the user\'s row plus the shift (floored at 0); IDENTITY and plain MM2 keep the row (null controls); the draw follows it', () => {
+    const W = builtWorld({ roster: 'mm2' }), W0 = builtWorld({ roster: 'mm2', balance: IDENTITY }), mm2 = mm2World();
+    const row = (img: Uint8Array) => Array.from({ length: 4 }, (_, i) => img[g(TIER_BASE + i) - DATA_BASE]);
+    const own = row(mm2.img), shift = BALANCE.tierShift ?? 0;
+    expect(row(W0.img)).toEqual(own);
+    expect(row(W.img)).toEqual(own.map(v => Math.max(0, Math.min(13, v + shift))));
+    if (shift) expect(row(W.img)).not.toEqual(own);
+    // the shifted row lowers the tiers a level-1 party meets (cave2, no knob on its floor); MM2's row draws higher (null control)
+    const w1 = Mm1Engine.load(retailFiles(), 'dosega') as Mm1World, gear = mm1Party(w1, 1).gear, s = 6, n = 40;
+    const tier = (w: ReturnType<typeof builtWorld>) => {
+      const a = mm2Area(mm2Party(w, gear, 1, s).st);
+      let t = 0, c = 0;
+      for (let k = 0; k < n; k++) {
+        const st = { ...a.st, mem: a.st.mem.clone(), msgLog: [], evText: [], loot: [] };
+        st.mem.w32(g(-24802), fightSeed(s, k, 0x5f) >>> 0);
+        Mm2Engine.step(st, [{ kind: 'encounter' }]);
+        for (const q of st.prompt?.monsters ?? []) { const i = MONSTER_SLOTS[q.id]; if (i >= 0) { t += (i >> 4) + 1; c++; } }
+      }
+      return t / c;
+    };
+    const same: BalanceTable = { ...BALANCE, tierShift: 0 };
+    if (shift < 0) expect(tier(W)).toBeLessThan(tier(builtWorld({ roster: 'mm2', balance: same })) - 0.3);
+  }, 180000);
+});
+
+describe.skipIf(!have)('MM1 on MM2, R5f: hook H8, the encounter limit by party level', () => {
+  it('absent or no cap = the map\'s limit (null controls); a cap lowers the count at level 1 and not at level 15; the map\'s byte is restored', () => {
+    const w1 = Mm1Engine.load(retailFiles(), 'dosega') as Mm1World, s = 2, n = 30;   // Algary: map limit above the cap
+    const counts = (w: ReturnType<typeof builtWorld>, L: number) => {
+      const a = mm2Area(mm2Party(w, mm1Party(w1, L).gear, L, s).st), out: number[] = [];
+      for (let k = 0; k < n; k++) {
+        const st = { ...a.st, mem: a.st.mem.clone(), msgLog: [], evText: [], loot: [] };
+        st.mem.w32(g(-24802), fightSeed(s, k, 0x58) >>> 0);
+        const lim = st.mem.r8(g(-22032));
+        Mm2Engine.step(st, [{ kind: 'encounter' }]);
+        out.push(st.prompt?.count ?? 0);
+        if (st.mode === 'prompt') Mm2Engine.step(st, [{ kind: 'prompt', choice: 'attack' }]);
+        expect(st.mem.r8(g(-22032))).toBe(lim);
+        out.push(st.mem.r8(g(-30654)));
+      }
+      return out;
+    };
+    const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    const none: BalanceTable = { ...BALANCE, limitCap: undefined }, cap: BalanceTable = { ...BALANCE, limitCap: [3, 6, 4] };
+    const Wn = builtWorld({ roster: 'mm2', balance: none }), Wc = builtWorld({ roster: 'mm2', balance: cap });
+    // no ext hook at all (plain MM2 path) and a hook with no cap draw the same groups
+    const bare = builtWorld({ roster: 'mm2', balance: none }); delete (bare.ext as { encounterLimit?: unknown }).encounterLimit;
+    expect(counts(Wn, 1)).toEqual(counts(bare, 1));
+    expect(mean(counts(Wc, 1))).toBeLessThan(mean(counts(Wn, 1)) - 1);
+    expect(counts(Wc, 15)).toEqual(counts(Wn, 15));   // cap 3 + 4 x 9 = 39: above the map's limit
+  }, 240000);
 });
 
 describe.skipIf(!have)('MM1 on MM2, R5c: MM2\'s own encounter scaling is kept', () => {

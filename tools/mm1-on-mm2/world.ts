@@ -33,7 +33,7 @@ import { decodeAttrib } from '../mm2/attrib.ts';
 import { decodeMonsters } from '../mm2/monsters.ts';
 import { decodeItems } from '../mm2/items.ts';
 import { buildMonstersRaw, buildItemsRaw, buildItemPage } from './content.ts';
-import { BALANCE, type BalanceTable } from './tables/balance.ts';
+import { BALANCE, limitCapAt, type BalanceTable } from './tables/balance.ts';
 import { patchContent, type ContentInfo } from './town.ts';
 import { EVENT_LOCATION_COUNT } from '../mm2/event.ts';
 import type { Mm2World, Mm2WorldExt } from '../mm2/remake/engine.ts';
@@ -241,12 +241,16 @@ export interface M1m2Ext extends Mm2WorldExt {
   solid: Set<number>; backSolid: Set<number>; info: WorldInfo; loads: number[];
   /** R2: the translated events (per handler grade, per screen record and extension table), null with `events: 'empty'` */
   events: EventBuild | null;
+  /** R5f: the calibration's level cap on the encounter limit (tables/balance.ts `limitCap`), read by hook H8 `encounterLimit`; null = none */
+  limitCap: readonly [number, number, number] | null;
   /** log lines of extension calls that only log (untranslated handlers, gates) */
   log: { what: string; screen: number; handler: number }[];
 }
 export type M1m2World = Mm2World & { ext: M1m2Ext; mm1: Mm1Data; /** R4: the rewritten service / loot / travel rows (null with `content: 'mm2'`) */ content: ContentInfo | null;
   /** R5c: a new game's encounter difficulty A4-31150 (tables/balance.ts `difficulty`; MM2's start value 2 when the table has none) */ difficulty: number };
 
+/** R5f: MM2's tier-base row u8[4] (indexed by the difficulty byte A4-31150; game-rules 10.1, rules2 `encounterAddGroup`) */
+export const TIER_BASE = -28608;
 const rd = (img: Uint8Array, off: number) => img[g(off) - DATA_BASE];
 const wr = (img: Uint8Array, off: number, v: number) => { img[g(off) - DATA_BASE] = v & 0xff; };
 
@@ -289,6 +293,11 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
       for (const tab of [HALL_MUL, HALL_DIV]) { const v = word(mm2.img, tab, row), a = g(tab) - DATA_BASE + 2 * s; img[a] = v >> 8; img[a + 1] = v & 0xff; }
     }
   }
+
+  // R5f: the tier-base row u8[4] at A4-28608 (game-rules 10.1) shifted by the calibration's `tierShift` (tables/balance.ts), floored at 0, from the
+  // user's own entries: difficulty 2 keeps its party power (4.8) but draws from MM1's tier window (no base) instead of two tiers above it
+  const shift = (o.balance ?? BALANCE).tierShift ?? 0;
+  if (shift) for (let i = 0; i < 4; i++) wr(img, TIER_BASE + i, Math.max(0, Math.min(13, rd(mm2.img, TIER_BASE + i) + shift)));
 
   const exits = mm1.exits.map(e => [...e]);
   if (o.wrong === 'swapNeighbour') { const e = exits[OVERLAND_LO + 9]; [e[0], e[2]] = [e[2], e[0]]; }
@@ -490,6 +499,9 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
       },
     } : {}),
     trainHp: (gain, state) => scaleHpGain(gain, HP_SETTINGS[hpSettingOf(state)].pct),   // H7, R5e: the player's HP setting (hp-option.ts)
+    limitCap: bal.limitCap ?? null,
+    // H8, R5f: the encounter's monster limit capped by the party's level (tables/balance.ts `limitCap`); no cap = the map's limit
+    encounterLimit(limit, level) { return this.limitCap ? Math.min(limit, limitCapAt(this.limitCap, level)) : limit; },
     blocked({ screen, x, y, dir, back }) {
       const k = faceKey(screen, (y << 4) | x, dir);
       return solid.has(k) || (back && backSolid.has(k));
