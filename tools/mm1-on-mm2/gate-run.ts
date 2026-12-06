@@ -40,8 +40,15 @@ export interface GateRun {
   rand(n: number): number;
   /** test mode: these addresses stop the run too (reported in `hit`) */
   forbid?: number[];
+  /** R8 (`m1m2-gate-exit`), remake only: when the original asks for another key after it was given Esc, the run ends there as "no match" (the
+   *  player walks away). A gate that ends on Esc by itself is unchanged (it never asks again). Off = the original's own behaviour (tests, R3). */
+  escExit?: boolean;
 }
-export interface GateResult { match: boolean; od: Uint8Array; end: 'match' | 'end' | 'stop' | 'forbid' | 'steps'; hit?: number }
+export interface GateResult { match: boolean; od: Uint8Array; end: 'match' | 'end' | 'stop' | 'forbid' | 'steps' | 'esc'; hit?: number }
+
+/** the key that, given once, lets the next key request end the run (R8) */
+export const GATE_ESC = 0x1b;
+const ESC_EXIT = 'gate esc exit';
 
 /** run the gate cell's handler from the overlay's dispatcher with the player's keys; the result is the match bit (and the scratch) */
 export function runGate(d: Mm1Data, g: GateRun): GateResult {
@@ -60,13 +67,24 @@ export function runGate(d: Mm1Data, g: GateRun): GateResult {
   // screen, text and sound layers: nothing is drawn or read back (the run's texts are not shown: open item `m1m2-gate-text`)
   for (const a of UI_HELPERS) stubs.set(a, { name: 'ui' });
   for (const a of [H.noises, H.dosound, H.stanp, H.stanp2, H.ph2, H.ptext, H.ph2one, H.erase]) stubs.set(a, { name: 'quiet' });
-  stubs.set(H.wait_, { name: 'key', fn: x => { x.ax = (x.ax & 0xff00) | (g.key() & 0xff); } });
+  let escGiven = false;
+  stubs.set(H.wait_, { name: 'key', fn: x => {
+    if (g.escExit && escGiven) throw new Error(ESC_EXIT);
+    const k = g.key() & 0xff;
+    escGiven = k === GATE_ESC;
+    x.ax = (x.ax & 0xff00) | k;
+  } });
   stubs.set(H.random, { name: 'random', fn: x => { x.ax = (x.ax & 0xff00) | (g.rand(Math.max(1, x.ax & 0xff)) & 0xff); } });
   const match = new Set(GATE_MATCH[name] ?? []), forbid = new Set(g.forbid ?? []);
   const terms = [H.encountr, H.encounter, H.loadnext, H.draw, H.wait1, H.inwait, H.statue, H.getinfo, ...Object.keys(SERVICE_OF).map(Number)];
   const x = new X86({ mem: m, fetch: imageFetch(a => m.cs[a & 0xffff]), stubs, stops: [...match, ...forbid, ...terms] });
   try { x.run(DISPATCH, 2_000_000); }
-  catch (e) { if ((e as Error).message === 'step limit') return { match: false, od: g.od.slice(), end: 'steps' }; throw e; }
+  catch (e) {
+    if ((e as Error).message === 'step limit') return { match: false, od: g.od.slice(), end: 'steps' };
+    // R8: Esc then another key request = the player left; the scratch the run wrote so far is kept (the game's own state, as at any key wait)
+    if ((e as Error).message === ESC_EXIT) return { match: false, od: m.ds.slice(OVR_DATA, OVR_DATA + o.data.length + o.bss), end: 'esc' };
+    throw e;
+  }
   const od = m.ds.slice(OVR_DATA, OVR_DATA + o.data.length + o.bss);
   const at = x.stop;
   if (forbid.has(at)) return { match: false, od, end: 'forbid', hit: at };

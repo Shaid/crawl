@@ -4,6 +4,8 @@
  * R4: a new game goes through MM2's own front end (title, creation, roster screen: the user's choice for this mode); while the engine is in its 'front'
  * mode the view hands the picture and the input to MM2's original-mode surface (tools/mm-classic/mm2/view.ts), which draws the front end from the user's
  * MM2 files. Back in play the MM1 walker picture returns.
+ * R8 (`m1m2-play-screen`): play is on that same MM2 screen too (options, event text, services, encounter prompt, battle, game over, M = the auto-map);
+ * only its 3D window and monster box take this mode's pictures, through the screen's optional hooks (`Mm2OriginalHooks`). The walker key map is gone.
  *
  * R6 (art, design 6): every picture goes through the reviewed-row gate of tables/art.ts (art.ts `gate`; user decision 4):
  * - the view: an area row reviewed with an MM2 pick draws MM2's own view redraw of the square (`viewPicture` on the built world, the `.32` clips with the
@@ -13,10 +15,9 @@
  * Pictures are read from the user's files over the dev server (`/data/...`) and kept in memory only; while one loads, the EGA path shows.
  * R5e: F7 at the front end cycles the HP-per-level setting (hp-option.ts; the entry's `m1m2hp` command), kept in the title store and applied to each new game.
  */
-import { Mm2Engine, viewPicture, type Mm2State, type Mm2View } from '../mm2/remake/engine';
-import { m1m2ModalKey } from './keys';
+import { Mm2Engine, viewPicture, type Mm2State } from '../mm2/remake/engine';
 import { loadMM1View } from '../walker/games-mm';
-import { createWalkerSurface } from '../remake/walker-surface';
+import type { Mm2OriginalHooks } from '../mm-classic/mm2/view';
 import type { ViewContext, ViewSurface } from '../remake/registry';
 import { decodeImage32, type Image32File } from '../mm2/image32';
 import type { AnmParsed } from '../mm2/anm';
@@ -65,26 +66,21 @@ function toCanvas(p: Rgba): HTMLCanvasElement {
 }
 
 export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
-  const poseOf = (v: Mm2View) => ({ level: v.pose.screen, x: v.pose.x, y: v.pose.y, facing: v.pose.facing as 0 | 1 | 2 | 3 });
-  const surface = await createWalkerSurface(ctx, poseOf(Mm2Engine.view(ctx.state() as Mm2State)), { poseOf, load: (level, pose) => loadMM1View(ctx.assetBase, level, pose) });
-  surface.key = e => {
-    if (e.type !== 'down' || e.ctrl || e.meta || e.alt) return false;
-    const c = m1m2ModalKey(e.code, Mm2Engine.view(ctx.state() as Mm2State));
-    if (!c) return false;
-    if (!e.repeat) ctx.command(c);
-    return true;
+  // R8 (`m1m2-play-screen`): the whole game runs on MM2's original-mode screen (tools/mm-classic/mm2/view.ts: front end, explore options, event text,
+  // services, encounter prompt, battle, game over, the auto-map on M), with this mode's pictures in its 3D window and monster box through the screen's
+  // optional hooks (`Mm2OriginalHooks`): MM1's EGA walker view (or a reviewed MM2 pick) and MM1's monster picture (or a reviewed MM2 `.anm`)
+  let pictureHooks: Mm2OriginalHooks = {};
+  const hooks: Mm2OriginalHooks = {
+    loadWalker: (level, pose) => loadMM1View(ctx.assetBase, level, pose),
+    viewPicture: st => pictureHooks.viewPicture?.(st) ?? 'walker',
+    encounterPicture: (st, ms) => pictureHooks.encounterPicture?.(st, ms) ?? null,
   };
+  const { surface: screen } = await (await import('../mm-classic/mm2/view')).createMm2OriginalSurface(ctx, undefined, hooks);
+  const inFront = () => (ctx.state() as Mm2State).mode === 'front';
   // R7 (play audit): state hooks for headless checks, as MM2's `__mm2Shell` / MM1's `__mm1Shell` (view only; the command goes through the shell)
   (globalThis as unknown as { __m1m2Shell?: unknown }).__m1m2Shell = { state: () => ctx.state() as Mm2State, view: () => Mm2Engine.view(ctx.state() as Mm2State), command: ctx.command };
   const rc = reviewedCount(ROWS);
-  ctx.setStatus(`MM1 on the MM2 engine (non-canonical, dev): MM2 rules; MM2 art: ${rc.mm2} of ${rc.total} picture rows reviewed for MM2 (the rest MM1 EGA)`);
-  let front: ViewSurface | null = null, pending: Promise<unknown> | null = null;
-  const inFront = () => (ctx.state() as Mm2State).mode === 'front';
-  const frontSurface = () => {
-    if (!front && !pending) pending = import('../mm-classic/mm2/view').then(async m => { front = (await m.createMm2OriginalSurface(ctx)).surface; });
-    return front;
-  };
-  const walker = { render: surface.render.bind(surface), key: surface.key, pointer: surface.pointer?.bind(surface), dispose: surface.dispose.bind(surface) };
+  ctx.setStatus(`MM1 on the MM2 engine (non-canonical, dev): MM2 rules on MM2's screen; MM2 art: ${rc.mm2} of ${rc.total} picture rows reviewed for MM2 (the rest MM1 EGA)`);
 
   // ---- R5e: the HP-per-level setting (hp-option.ts), chosen at the front end: `?m1m2hp=` or F7 there, kept in the title store for later new games ----
   const q = parseHpSetting(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('m1m2hp') : null);
@@ -92,7 +88,6 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
   const stored = (): HpSetting => parseHpSetting(ctx.store?.get('m1m2hp')) ?? 0;
   const hpNow = () => hpSettingOf((ctx.state() as Mm2State).ext);
   const hpStatus = (v: HpSetting) => ctx.setStatus(`HP per level: ${HP_SETTINGS[v].label}${inFront() ? ' (F7 at the title changes it for this new game)' : ''}`);
-  if (inFront() && hpNow() !== stored()) ctx.command({ kind: 'm1m2hp', setting: stored() });
   const hpKey = (e: Parameters<NonNullable<ViewSurface['key']>>[0]): boolean => {
     if (e.code !== 'F7' || e.type !== 'down' || e.repeat) return false;
     if (!inFront()) { hpStatus(hpNow()); return true; }
@@ -105,7 +100,6 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
 
   // ---- R6: the pictures behind the gate ----
   const mm1 = fetcher(MM1_PREFIXES), mm2 = fetcher(MM2_PREFIXES);
-  const g = ctx.canvas.getContext('2d')!;
   const pics = lazy<string, Image32File>(async f => { const b = await mm2(f); return b ? decodeImage32(b) : null; });
   const anms = lazy<number, AnmParsed>(async p => { const b = await mm2(`${String(p).padStart(2, '0')}.anm`); return b ? anmFromBytes(b) : null; });
   const dta = lazy<string, Uint8Array>(n => mm1(n));
@@ -129,45 +123,42 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
   };
   /** the MM2 view of the square with the picked family, or false when it cannot be drawn yet (the walker draws instead) */
   const views = new WeakMap<object, Map<number, HTMLCanvasElement>>();
-  const mm2View = (st: Mm2State, family: number): boolean => {
+  const mm2View = (st: Mm2State, family: number): HTMLCanvasElement | null => {
     const v3 = viewPicture(st);
-    if (!v3) return false;
+    if (!v3) return null;
     let byFam = views.get(v3);
     if (!byFam) { byFam = new Map(); views.set(v3, byFam); }
     let c = byFam.get(family);
     if (!c) {
       let missing = false;
       const p = mm2ViewPicture(v3.blits, family === AREA_OVERLAND ? 0 : family, f => { const im = pics(f); if (!im) missing = true; return im; }, (buf, b, im) => { paintBlits(buf, b, im); });
-      if (missing) return false;
+      if (missing) return null;
       c = toCanvas(p); byFam.set(family, c);
     }
-    const p = { w: c.width, h: c.height }, s = Math.min(ctx.canvas.width / p.w, ctx.canvas.height / p.h);
-    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.imageSmoothingEnabled = false; g.fillStyle = '#000'; g.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    g.drawImage(c, (ctx.canvas.width - p.w * s) / 2, (ctx.canvas.height - p.h * s) / 2, p.w * s, p.h * s); g.restore();
-    return true;
+    return c;
   };
-  const encounterPicture = (st: Mm2State, v: Mm2View) => {
+  const blank = document.createElement('canvas'); blank.width = blank.height = 1;   // while MM1's picture loads: an empty box, never MM2's slot picture
+  const encounterPicture = (st: Mm2State, ms: number): HTMLCanvasElement | null => {
+    const v = Mm2Engine.view(st);
     const id = v.mode === 'prompt' ? v.prompt?.monsters[0]?.id : v.mode === 'battle' ? v.battle?.monsters[0]?.id : undefined;
-    if (id === undefined) return;
+    if (id === undefined) return null;
     const w = st.world as M1m2World, ma = w.mm1 ? monsterArt(ROWS, w.mm1.exe, id) : null;
-    if (!ma) return;
-    const c = (ma.choice.src === 'mm2' ? mm2Picture(ma.choice.value, performance.now()) : null) ?? egaPicture(w.mm1.exe, ma.img);
-    if (!c) return;
-    const x = Math.round((ctx.canvas.width - c.width) / 2), y = Math.max(4, Math.round((ctx.canvas.height - c.height) / 2) - 20);
-    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#000'; g.fillRect(x - 2, y - 2, c.width + 4, c.height + 4);
-    g.strokeStyle = '#aaa'; g.strokeRect(x - 2.5, y - 2.5, c.width + 5, c.height + 5); g.drawImage(c, x, y); g.restore();
+    if (!ma) return null;
+    return (ma.choice.src === 'mm2' ? mm2Picture(ma.choice.value, ms) : null) ?? egaPicture(w.mm1.exe, ma.img) ?? blank;
+  };
+  pictureHooks = {
+    // the 3D window: a reviewed area row with an MM2 pick = MM2's view redraw with that family; otherwise (and while its files load) MM1's EGA walker
+    viewPicture: st => { const area = areaArt(ROWS, Mm2Engine.view(st).pose.screen); return (area.src === 'mm2' ? mm2View(st, area.value) : null) ?? 'walker'; },
+    // the monster box: MM1's picture row (reviewed MM2 `.anm`, else MM1's EGA picture); while it loads, nothing (never MM2's slot picture byte 0x15)
+    encounterPicture,
   };
 
+  if (inFront() && hpNow() !== stored()) ctx.command({ kind: 'm1m2hp', setting: stored() });
   return {
-    render(v, frame) {
-      if (inFront()) { frontSurface()?.render(v, frame); return; }
-      const st = ctx.state() as Mm2State, mv = v as Mm2View;
-      const area = areaArt(ROWS, mv.pose.screen);
-      if (!(area.src === 'mm2' && mm2View(st, area.value))) walker.render(v, frame);
-      encounterPicture(st, mv);
-    },
-    key(e) { if (hpKey(e)) return true; return inFront() ? (frontSurface()?.key?.(e) ?? false) : walker.key!(e); },
-    pointer(e) { if (inFront()) frontSurface()?.pointer?.(e); else walker.pointer?.(e); },
-    dispose() { walker.dispose(); front?.dispose(); },
+    render(v, frame) { screen.render(v, frame); },
+    key(e) { if (hpKey(e)) return true; return screen.key?.(e) ?? false; },
+    pointer(e) { screen.pointer?.(e); },
+    pick(x, y) { return screen.pick?.(x, y) ?? null; },
+    dispose() { screen.dispose(); },
   };
 }

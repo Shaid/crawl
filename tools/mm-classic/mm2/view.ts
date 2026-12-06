@@ -16,6 +16,8 @@ import type { MmAction } from '../model';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { createWalkerSurface } from '../../remake/walker-surface';
 import { loadMM2View } from '../../walker/games-mm';
+import type { GameView } from '../../walker/games';
+import type { Pose } from '@seer-project/dungeon';
 import { Mm2Sound, Mm2Mixer } from '../../mm2/remake/sound';
 import type { StreamHandle } from '../../remake/audio';
 import { g as A } from '../../mm2/rules-mem';
@@ -31,8 +33,21 @@ export async function createMm2ClassicView(ctx: ViewContext, fetchData: FetchDat
   return (await createMm2OriginalSurface(ctx, fetchData)).surface;
 }
 
+/**
+ * Optional, additive hooks for a mode that plays on MM2's screen with its own pictures (MM1 on the MM2 engine, docs/mm1-on-mm2/design.md 8 R8 note). Absent =
+ * plain MM2, unchanged: the game's view redraw, the MM2 walker as its fallback, the encounter's `.anm`.
+ */
+export interface Mm2OriginalHooks {
+  /** the walker GameView the 3D window falls back to (default: MM2's walker) */
+  loadWalker?(level: number, pose: Pose): Promise<GameView>;
+  /** the 3D window's picture: 'walker' = the fallback walker, a canvas = drawn scaled into the window (VIEW), null = MM2's own view redraw */
+  viewPicture?(st: Mm2State): 'walker' | CanvasImageSource & { width: number; height: number } | null;
+  /** the encounter / battle picture: a canvas drawn centred (scaled down to fit) in the game's 96 x 96 box, null = the group's `.anm` */
+  encounterPicture?(st: Mm2State, ms: number): CanvasImageSource & { width: number; height: number } | null;
+}
+
 /** the original-mode surface and its presenter (the remaster draws this surface's canvas and shares its adapter) */
-export async function createMm2OriginalSurface(ctx: ViewContext, fetchData: FetchData = fetchRetail): Promise<{ surface: ViewSurface; pres: Mm2Presenter }> {
+export async function createMm2OriginalSurface(ctx: ViewContext, fetchData: FetchData = fetchRetail, hooks: Mm2OriginalHooks = {}): Promise<{ surface: ViewSurface; pres: Mm2Presenter }> {
   const assets = await loadAssets(fetchData);
   const pres = new Mm2Presenter(assets);
   const doc = ctx.canvas.ownerDocument;
@@ -41,7 +56,7 @@ export async function createMm2OriginalSurface(ctx: ViewContext, fetchData: Fetc
   const bg = boxCanvas.getContext('2d')!;
   const poseOf = (v: Mm2View) => ({ level: v.pose.screen, x: v.pose.x, y: v.pose.y, facing: (v.pose.facing & 3) as 0 | 1 | 2 | 3 });
   const st0 = ctx.state() as Mm2State;
-  const walker = await createWalkerSurface({ ...ctx, canvas: viewCanvas }, poseOf(Mm2Engine.view(st0)), { poseOf, load: (level, pose) => loadMM2View(ctx.assetBase, level, pose) });
+  const walker = await createWalkerSurface({ ...ctx, canvas: viewCanvas }, poseOf(Mm2Engine.view(st0)), { poseOf, load: hooks.loadWalker ?? ((level, pose) => loadMM2View(ctx.assetBase, level, pose)) });
   const g = ctx.canvas.getContext('2d')!;
   ctx.canvas.width = W; if (ctx.canvas.height < H) ctx.canvas.height = H;
   const tg = textCanvas.getContext('2d')!, pg = picCanvas.getContext('2d')!;
@@ -120,7 +135,14 @@ export async function createMm2OriginalSurface(ctx: ViewContext, fetchData: Fetc
       const spal = pres.screenPalette(st);
       // the game's own view redraw (CODE+0x53A0 on the interpreter, game-rules 25.4) from the user's .32 pictures; the walker only when it cannot run
       const drawView = () => {
-        const v3 = viewPicture(st);
+        const own = hooks.viewPicture?.(st) ?? null;
+        if (own && own !== 'walker') {
+          g.save(); g.imageSmoothingEnabled = false; g.fillStyle = '#000'; g.fillRect(VIEW.x, VIEW.y, VIEW.w, VIEW.h);
+          const s = Math.min(VIEW.w / own.width, VIEW.h / own.height), w = own.width * s, h = own.height * s;
+          g.drawImage(own, VIEW.x + (VIEW.w - w) / 2, VIEW.y + (VIEW.h - h) / 2, w, h); g.restore();
+          return;
+        }
+        const v3 = own === 'walker' ? null : viewPicture(st);
         if (v3) { const buf = new Uint8ClampedArray(W * H * 4); paintBlits(buf, v3.blits, n => pres.image(n), undefined, spal); pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0); }
         else { walker.render(view, frame); g.drawImage(viewCanvas, VIEW.srcX, VIEW.srcY, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h); }
       };
@@ -129,8 +151,13 @@ export async function createMm2OriginalSurface(ctx: ViewContext, fetchData: Fetc
         // an encounter's picture (game-rules 26.3, code): over the view, in a 96 x 96 box the game composes at (64, 40) of the view's page and copies to (64, 40)
         // at the prompt or to (16, 20) in battle; the rest of the view window in battle keeps the view (hyp)
         drawView();
-        const a = pres.anm(pic.picture);
-        if (a) {
+        const own = hooks.encounterPicture?.(st, t) ?? null;
+        const a = own ? null : pres.anm(pic.picture);
+        if (own) {
+          const S = MONSTER_BOX.size, box = monsterBox(st.mode === 'battle'), s = Math.min(1, S / own.width, S / own.height), w = Math.round(own.width * s), h = Math.round(own.height * s);
+          g.save(); g.imageSmoothingEnabled = false; g.fillStyle = '#000'; g.fillRect(box.x, box.y, S, S);
+          g.drawImage(own, box.x + Math.floor((S - w) / 2), box.y + Math.floor((S - h) / 2), w, h); g.restore();
+        } else if (a) {
           const f = animFrame(a, t);
           const img = composeAnmFrame(a, f, a.image.frames[0].width, a.image.frames[0].height);
           const S = MONSTER_BOX.size, src = MONSTER_BOX.src, box = monsterBox(st.mode === 'battle');

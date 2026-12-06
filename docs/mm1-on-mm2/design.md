@@ -554,6 +554,7 @@ All are optional and additive, with no behaviour change when absent. To be made 
 | H7 `world.ext?.trainHp(gain, state)` (R5e) | the player's HP-per-level setting (`m1m2-hp-option`) | **Done (R5e)**: after a Hall of Training's `train` (rules.ts, harness) raised a member a level (the service's next key, and the debug `train` command), the HP it added goes to the hook and the engine moves +0x5E / +0x60 / +0x74 by the difference; see the R5e note |
 | H6 `world.xitems` (R4b) | item records past 256 (the item page) | **Done (R4b)**: `Mm2World.xitems = { raw, keys, names }`; records 256 + k selected by an item's (id, flags) pair at every items.dat record read (TS ports through rules-mem `itemRecAt`, the interpreter through cpu.ts `ITEM_SITES`); see the R4b note |
 | H8 `world.ext?.encounterLimit(limit, level, state)` (R5f) | the encounter's monster limit by party level (`m1m2-balance-low`) | **Done (R5f)**: around each run of MM2's generator (rules2 `encounter`: the prompt's preview, its replays and the real run), the map's limit A4-22032 is lowered to the hook's value (never raised, at least 1; `level` = the highest member's +0x71) and restored after; only the budget CODE+0x12072 reads the byte. See the R5f note |
+| H9 `world.ext?.afterFront(mem, snap)` (R8) | the start kit (`m1m2-start-kit`) | **Done (R8)**: after every replay of a front-end screen (front.ts `playFront`, from the screen's start `snap`) and before its host calls are acted on (the roster save among them); this mode gives a record that was empty at the screen's start and holds a character now the kit's gold. See the R8 note |
 
 Approved by the user (2026-12-05): H1-H4, made only when a round needs them. R1 added H4 and H5; R2 added H1 and H2. H6 (R4b) on the user's decision
 to extend the item table, accepting an optional wider-id path in MM2's rule files and interpreter used only by this mode. H7 (R5e) on the user's decision to offer reduced HP growth as a player setting; the hall rates need no hook (the world's data image). H8 (R5f) under the
@@ -1427,6 +1428,38 @@ walker's MONPIX atlas (the same pictures; colour remaps differ on some, the game
 Open: signs (MM1 `treaspix` / `loadcas` pictures; this mode's events draw none) and sounds (design 6 wanted them in the same table); per-screen area rows
 (a kind is one row now; screen 13's mixed sets follow its kind); an overland pick other than MM2's own drawing; MM2 monster placement by the size flag
 (bit 7 of byte 0x15; the view centres the picture); the user's review itself (`m1m2-art-review`).
+
+### R8 note (2026-12-07): gate exit, start kit, MM2's screen in play
+
+Three user decisions after the R7 play audit (`docs/mm1-on-mm2/play-audit-2026-12.md`, findings 5-7, 11), smallest first.
+
+- **Gate exit (`m1m2-gate-exit`).** `gate-run.ts` `runGate` takes `escExit` (world.ts passes it for every XGATE run): once the original was given Esc,
+  its next key request ends the run as "no match" (`end: 'esc'`), keeping the overlay scratch written so far; a gate that ends on Esc by itself never asks
+  again and is unchanged. Remake-only; CAVE7's typed-word square `f4dd` (7, 11) can now be left: Esc, then the party moves (a turn on the square runs the
+  cell again, MM2's rule; Esc again). Tests `__tests__/gate-exit.test.ts`: every gate square with made-up keys ('#', Enter, Space, Esc) ends with no match
+  and never reaches a match-path address; runs the original ends by itself are byte-equal with and without `escExit`; null control: without it CAVE7
+  keeps asking; in play, Esc and a step. No answer was typed, searched for or recorded.
+- **Start kit (`m1m2-start-kit`).** A character made in this mode starts with the gold of MM2's pre-made roster record 0 (`start-kit.ts`
+  `START_KIT_SLOT`; slot checked against the user's file: the only pre-made record with gold). The amount is read from the user's roster.dat at load
+  (u32 LE +0x66, `M1m2World.startGold`) and never written in code or docs. **Per character**, as MM2's gold field +0x66 is per record (the party pool
+  routines share it), so six new characters carry six times the amount. Applied through the new optional hook **H9** `afterFront` (7.2) in
+  `tools/mm2/remake/engine.ts` `runFront`: the front end replays from its snapshot at every key, so the change must be part of each replay, before the
+  screen's roster save (the copy game over reads back) and the next screen's snapshot. MM2's creation (game-rules 14.2: starting gold 0) and plain MM2 are
+  unchanged (null control in `__tests__/start-kit.test.ts`). Balance: the R5-R5f fits used parties equipped from MM1's shops at their level, so the
+  kit does not change the fitted tables; it narrows the gap between a fresh party and the fit's level-1 reference (it pays for some shop gear or a
+  temple visit, about one guild fee per character), and the town fights a fresh party meets remain harder than the fit assumes. No refit.
+- **MM2's screen in play (`m1m2-play-screen`).** The mode's view (`view.ts`) is now MM2's original-mode surface for every mode (front end, explore
+  options, event text, services, the encounter prompt, battle, game over; M = MM2's auto-map, CODE+0x223A), not only the front end. The surface
+  (`tools/mm-classic/mm2/view.ts` `createMm2OriginalSurface`) takes optional hooks `Mm2OriginalHooks`: `loadWalker` (the fallback walker: MM1's EGA
+  view here), `viewPicture` (the 3D window: 'walker', a canvas scaled into the window, or null = MM2's view redraw) and `encounterPicture` (a canvas in the
+  game's 96 x 96 box instead of the `.anm`). Absent = plain MM2 unchanged. This mode: the 3D window is MM1's EGA walker (the same 208 x 120 window at
+  (8, 8) of the walker canvas as MM2's) or, for a reviewed area row, MM2's view redraw with the picked family (R6 gate); the box holds MM1's monster
+  picture (or a reviewed `.anm`; while loading an empty box, never MM2's slot picture byte 0x15). The entry's walker key map loses M (the debug fight);
+  F7 (HP setting), `window.__m1m2Shell`, save / load are kept. Tests `__tests__/play-screen.test.ts` (M = the auto-map command in Sorpigal, no fight;
+  the screen's Esc leaves the CAVE7 gate; null control: the old key map's M). Browser check: `docs/mm1-on-mm2/play-audit-2026-12.md` "Follow-up R8".
+
+Open: `m1m2-roster-towns` (not done: the inn's roster screen still names MM2's towns), `m1m2-gate-text` (the gate's own prompt is still not shown), the
+battle screen's leftover option row over the view (MM2's own composition, hyp), the auto-map is empty without the mapping skill (MM2's rule).
 
 ## 9. Risks and open questions
 

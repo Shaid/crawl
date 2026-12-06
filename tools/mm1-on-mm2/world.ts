@@ -41,6 +41,7 @@ import { buildEvents, type EventBuild, type EventOpts } from './translate/events
 import { HALL_OF_TOWN, HALL_MUL, HALL_DIV, HALL_ROWS, HP_SETTINGS, hpSettingOf, scaleHpGain } from './hp-option.ts';
 import { runExt, newExtState, fillScratch, extEntryOf, mm1Record, partyAt, setCondByte, OD } from './ext.ts';
 import { runGate } from './gate-run.ts';
+import { startGoldOf, giveStartKit } from './start-kit.ts';
 import { randRange } from '../mm2/rules.ts';
 import { EXT_PAGE_OP, EXT } from './translate/emit.ts';
 import { TOKEN_LEN } from './translate/emit.ts';
@@ -247,7 +248,8 @@ export interface M1m2Ext extends Mm2WorldExt {
   log: { what: string; screen: number; handler: number }[];
 }
 export type M1m2World = Mm2World & { ext: M1m2Ext; mm1: Mm1Data; /** R4: the rewritten service / loot / travel rows (null with `content: 'mm2'`) */ content: ContentInfo | null;
-  /** R5c: a new game's encounter difficulty A4-31150 (tables/balance.ts `difficulty`; MM2's start value 2 when the table has none) */ difficulty: number };
+  /** R5c: a new game's encounter difficulty A4-31150 (tables/balance.ts `difficulty`; MM2's start value 2 when the table has none) */ difficulty: number;
+  /** R8: the gold a character made in this mode starts with (start-kit.ts: read from the user's roster.dat at load) */ startGold: number };
 
 /** R5f: MM2's tier-base row u8[4] (indexed by the difficulty byte A4-31150; game-rules 10.1, rules2 `encounterAddGroup`) */
 export const TIER_BASE = -28608;
@@ -472,6 +474,7 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
   }
 
   const info: WorldInfo = { screens, overland: ov, regions, classOf, terrainId, backSolid: backSolid.size, solidFaces: solid.size, pocketReach: new Map([...reach].map(([k, v]) => [k, [...v].sort((a, b) => a - b)])) };
+  const startGold = startGoldOf(mm2.rosterRaw);   // R8 start kit: read from the user's roster.dat at load
   const ext: M1m2Ext = {
     solid, backSolid, info, loads: [], events, log: [],
     onScreen(screen, state) {
@@ -490,7 +493,7 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
           const at = partyAt(ctx.mem), sc = ctx.screen, odLen = d.screens[sc].ovr.data.length + d.screens[sc].ovr.bss;
           const r = runGate(d, { screen: sc, cell: at.cell, facing: at.facing, nparty: at.nparty, od: ctx.state.subarray(OD, OD + odLen),
             record: k => mm1Record(ctx.mem, ctx.state, k), key: () => { const c = ctx.key(1) & 0xff; return c >= 0x61 && c <= 0x7a ? c - 32 : c; },   // `wait_` upper-cases (MM1 game-rules 13)
-            rand: n => randRange(ctx.mem, 1, n) });
+            rand: n => randRange(ctx.mem, 1, n), escExit: true });   // R8: Esc lets the party walk away (no match)
           ctx.state.set(r.od, OD);
           setCondByte(ctx.mem, r.match ? 1 : 0);
           return;
@@ -502,6 +505,7 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
     limitCap: bal.limitCap ?? null,
     // H8, R5f: the encounter's monster limit capped by the party's level (tables/balance.ts `limitCap`); no cap = the map's limit
     encounterLimit(limit, level) { return this.limitCap ? Math.min(limit, limitCapAt(this.limitCap, level)) : limit; },
+    afterFront: (mem, snap) => { giveStartKit(mem, snap, startGold); },   // H9, R8: the start kit (start-kit.ts)
     blocked({ screen, x, y, dir, back }) {
       const k = faceKey(screen, (y << 4) | x, dir);
       return solid.has(k) || (back && backSolid.has(k));
@@ -516,7 +520,7 @@ export function buildWorld(mm1: Mm1Data, mm2: Mm2World, o: BuildOptions = {}): M
   const xitems = page ? { ...page, names: decodeItems(page.raw).map(r => r.name) } : undefined;
   const rosterRaw = o.roster === 'mm2' ? mm2.rosterRaw : new Uint8Array(mm2.rosterRaw.length);
   return {
-    ...mm2, img, map, attribRaw, attrib: decodeAttrib(attribRaw), evf, ext, mm1: d, content, difficulty: bal.difficulty ?? 2, monstersRaw, itemsRaw, rosterRaw, ...(xitems ? { xitems } : {}),
+    ...mm2, img, map, attribRaw, attrib: decodeAttrib(attribRaw), evf, ext, mm1: d, content, difficulty: bal.difficulty ?? 2, startGold, monstersRaw, itemsRaw, rosterRaw, ...(xitems ? { xitems } : {}),
     monsterNames: decodeMonsters(monstersRaw).map(r => r.name), itemNames: decodeItems(itemsRaw).map(r => r.name),
   };
 }

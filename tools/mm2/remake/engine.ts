@@ -118,6 +118,10 @@ export interface Mm2WorldExt {
    *  map's monster limit A4-22032 (`limit`, read only by the budget CODE+0x12072) is lowered to the value returned (never raised, at least 1) and restored
    *  after; `level` = the highest member's working level +0x71 (the byte the party power CODE+0x11E58 halves). Absent = MM2's limit unchanged */
   encounterLimit?(limit: number, level: number, state?: Uint8Array): number;
+  /** H9 (R8, docs/mm1-on-mm2/design.md 8 R8 note): after every replay of a front-end screen (front.ts `playFront` on `mem`, from the screen's start
+   *  `snap`) and before its host calls are acted on (the roster save among them), so a change made here is part of the replay's result, of the roster save
+   *  and of the next screen's start. Absent = MM2's front end unchanged */
+  afterFront?(mem: FlatMem, snap: FlatMem): void;
 }
 
 /** H8: run `fn` (a generator run on `m` or a clone taken inside it) with the world's encounter limit in place of the map's, then put the map's back */
@@ -495,6 +499,7 @@ function runFront(st: Mm2State, emit: Emit) {
   const w = st.fe!;
   st.mem.setFrom(w.snap);
   const r = playFront(w, st.mem);
+  st.world.ext?.afterFront?.(st.mem, w.snap);   // H9 (optional, remake-only)
   for (const [name, args] of r.calls.slice(w.shown)) emit(`front-${name}`, { screen: w.screen, args });   // host calls so far (the replay repeats the earlier ones)
   w.shown = Math.max(w.shown, r.calls.length);
   if (r.kind === 'need') { emit('front-input', { screen: w.screen }); return; }

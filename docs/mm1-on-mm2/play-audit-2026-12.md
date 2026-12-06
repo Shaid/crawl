@@ -150,3 +150,14 @@ The fuzzer reaches game over 3-8 times a run and always leaves it (its adapter's
 the log); 24 the overland view with a passage question in the log; 26 / 27 an encounter and a battle round (MM1's EGA monster picture over the walker);
 28 game over (the picture shows the corridor, the state only in the log: finding 5); 29 the inn's roster after Enter (MM2's town names: finding 8);
 15 an older world build's save refused with the shell's message.
+
+## Follow-up R8 (2026-12-07)
+
+Findings 5, 6, 7 and 11 are done (design.md §8 R8 note): the mode plays on MM2's original-mode screen with MM1's pictures in its 3D window and monster box
+(M = auto-map), Esc leaves a gate that keeps asking, and new characters start with the gold of MM2's first pre-made roster record. Browser check, same
+method (one vite dev server on a spare port, one headless Chromium from the npx cache, both closed after; the party made in Node from MM2's roster and
+restored into the page's state; debug `warp` / `trigger` / `visit` / `encounter`, party hit points held at 1 for the wipe): title, Sorpigal, an event's
+text in the window, the temple's question on the message lines, an encounter prompt, a battle round (MM1's EGA picture in the game's battle box), game
+over (MM2's window, Enter), the CAVE7 typed-word square left with Esc after made-up keys and a step off the square, M = the (empty, no skill) auto-map.
+No console errors. Shots in `build/m1m2-audit/r8/` (gitignored). Still open: finding 8 (`m1m2-roster-towns`), 9, 10; the gate's own prompt
+(`m1m2-gate-text`).
