@@ -1,0 +1,147 @@
+# Original code at run time: inventory and replacement plan (2026-12-08)
+
+Rule: `docs/remake-architecture.md`, "Original code at run time". The target is a reimplementation: every
+piece of original game code that a remake executes on one of our interpreters during play is replaced by a
+verified TypeScript port (equal to the original on the recorded vectors, with null controls). The interpreters
+(`tools/mm2/m68k.ts` + `cpu.ts`, `tools/mm1/x86.ts`, the 6502 `tools/mm1/nes/cpu.ts`, the 65816
+`tools/wizardry6/snes/oracle/cpu65816.ts`) stay as test oracles and harness tools. Until a use is replaced it is
+a listed exception below, with its TODO id.
+
+Method of the inventory: imports followed from `tools/remake/engines.ts` (bc, mm2, w6, mm1, m1m2 entries) and
+their view factories, then a grep for the interpreter entry points (`runPicture`, `runRoutine`, `typedRead`,
+`new Machine`, `new M68k`, `rtRun`, `new X86`, `runGate`, `Cpu6502`, 65816 `CPU`) outside tests, oracles and
+balance/probe tools. Line numbers are as of commit 1545a74.
+
+Sizes: S = one routine with existing vectors, a day or less; M = a screen family or a few routines, vectors
+exist but the port needs the drawing layer; L = a whole subsystem, new vectors needed. Risk = how likely the port
+diverges in play where vectors are thin.
+
+## Summary
+
+| Title | Run-time uses | State-bearing (writes game state) | Draw-only | Notes |
+|---|---|---|---|---|
+| Black Crypt | 0 | - | - | `remake/music.ts` and the ending are ports write for write; musashi is oracle only |
+| Wizardry 6 | 0 | - | - | the engine runs ports over the user's data; Unicorn is oracle only |
+| MM2 | 10 sites (8 routine families) | 3 (explore commands, typed reader, retreat) | 7 | closest to done; most have ports of the state half already |
+| MM1-on-MM2 | 6 | 1 (XGATE) | 5 (inherits MM2's view/item page; NES and SNES art) | the NES/SNES boots are art only |
+| MM1 | 6 entry families, covering most of MM.EXE | nearly all | - | the big one: events, screens, battle, loads, sound, start-up |
+
+Biggest items: MM1's `rtRun` event / battle / screen runs (L, the whole game outside movement), MM2's explore
+commands (state-bearing, M), MM2's 3D view redraw (draw-only but every frame, M), MM1's sound player (M).
+
+## Inventory
+
+### MM2 (`tools/mm2/remake/engine.ts`, interpreter via `remake/screenrun.ts`)
+
+| id | Site | Routine | For the player | How often | Pinned by | Size / risk |
+|---|---|---|---|---|---|---|
+| R1 | engine.ts:1543 `runCmd` (via `replayCmd`), state written back at ~1571 (`st.mem.win.set(work.win)`) | explore commands C D E M Q / digit, the character sheet CODE+0x907A, trade/use/cast follow-ups (`exp*`, game-rules §24) | the sheet, trade, use, cast, quick ref, map, options from explore | every explore command key | `rules17.py` `exp*`, `__tests__/rules16.test.ts` (interpreter = Unicorn), `rules19.py` `exptrade` | M / medium: the state half is a port job over several handlers; the map-loader calls already go to the verified loader |
+| R2 | engine.ts:1070, 1327; screenrun.ts:101 `typedRead` | typed-number reader CODE+0x3EE0 | typed amounts: trade gold/gems/food, bribe (CODE+0x13004), service 126 x/y (CODE+0xD576), teleport | each typed amount | `rules19.py` `numline`; `numline.ts` model exists | S / low: `numline.ts` already models it; make it the run-time path |
+| R3 | engine.ts:397 `retreatParty` -> `runRoutine(0x11646)` | `retreat` | a fled / all-run fight's end | each retreat | `rules20.py` `retreat`, `__tests__/rules20.test.ts`; port `rules16.ts` `retreat` already equal on every vector | S / low: drop the interpreter branch, keep the port |
+| R4 | engine.ts:1142 (service waits, `SvcWait.gfx`) | the opcode 0x0E service screens (`pic*`, rules9/rules14 entries) | the pictures of inn, temple, guild, smith, tavern and the other services | each service key | `rules17.py` `pic*` (both pages hashed per key wait), rules16.test.ts | M / medium: state is already the port (`rules8`/`rules12`); needs a port of the screens' drawing (window/text layer) |
+| R5 | engine.ts:1617 `viewPicture` (callers `tools/mm-classic/mm2/view.ts:145`, `remaster-frame.ts:20`, `tools/mm1-on-mm2/view.ts`, `art-pictures.ts`) | view redraw CODE+0x53A0 (dark view, indoor composer 0x2ECE, overland 0x18870) | the 3D view | every redraw (cached per state) | `rules18.py` `view3d`, game-rules §25.4 | M / medium: blit list only; the composers are table driven |
+| R6 | engine.ts:300 `gameOverPicture` | game-over window CODE+0x14106 (picture half) | the game-over box | per party loss | `rules20.py` game-over vectors (picture at the key wait); state half is the port `partyLost` | S / low |
+| R7 | engine.ts:1422 | message line CODE+0x54F2 (string CODE+0x121C) | water hazard message | per hazard | rules10 `loopHead` harness | S / low (shares the text layer with R8) |
+| R8 | engine.ts:1494 `cmdLine`, 1498 `lineMessage` | the command's routine for its line; blocked-step LAB_0380 CODE+0x5918 | search / rest / blocked-step message line | per refused step, search, rest | rules10 `blocked`, rules17 | S / low |
+| R9 | `tools/mm-classic/mm2/sheet-wait.ts:38` (`new Machine`), engine.ts:1548 `cmdWaitOf` | replays of R1's routine to read the key-wait return address (view only) | remaster sheet layout (which question is open) | per remaster compose in 'command' mode | `SHEET_SITES` table, remaster tests | S once R1 is a port (the port names its wait directly) |
+| R10 | `tools/mm2/cpu.ts:198` `ITEM_SITES` / `installItemPage` (hooks on the interpreter) | 11 paged items.dat record reads | MM1-on-MM2 overflow items inside R1/R4/R5 runs | inside every interpreter run with `xitems` | m1m2 R4b tests | goes away with R1/R4 (the TS ports already read through rules-mem `itemRecAt`) |
+
+The control room (`playControl`, CODE+0x14EA4), front end, main loop, battle menu, services' state, event
+interpreter, sound and the battle sheet (`rules15.ts`) are ports already, not run-time uses. The encounter box
+CODE+0x3266 -> 0x23C8C is pinned in `remake/polish.test.ts` on the interpreter; check during phase M2 that no
+run-time path calls it.
+
+### MM1-on-MM2 (`tools/mm1-on-mm2/`)
+
+| id | Site | Routine | For the player | How often | Pinned by | Size / risk |
+|---|---|---|---|---|---|---|
+| G1 | `world.ts:494` -> `gate-run.ts:80` (`new X86`, `runGate`) | the 11 gate handlers (XGATE), by reference on the user's MM1 overlay | typed-word / combination gates | per gate attempt | wrong-path tests + guard only (the right path is never run in tests; no plain answers anywhere) | M / high: a port must compare against the answer without committing it (store a hash of the expected input, game-rules 15.5 rule on protection answers) |
+| G2 | MM2's R5 `viewPicture` on the built world (`view.ts:87`, `art-pictures.ts` `mm2ViewPicture`) | MM2 CODE+0x53A0 | MM2 wall art for reviewed areas | each redraw | as R5 | follows R5 |
+| G3 | MM2's R1/R4 runs with `ITEM_SITES` hooks (R10) | MM2 sheet/service code with the item page | overflow items in sheets and shops | inside R1/R4 | R4b tests | follows R1/R4 |
+| G4 | `view.ts:166` -> `art-pictures.ts:136` `nesViewPicture` -> `tools/mm1/nes/firstperson.ts:28` (`Cpu6502`) | the NES first-person renderer | NES view art pick | each redraw with a NES row | `tools/mm1/nes/__tests__` | S (cache) |
+| G5 | `view.ts:196` `EurViewer` / `JpViewer` (`tools/mm2/snes/eurview.ts:50`, `jpview.ts`, 65816) | SNES first-person views (EUR, JP) | SNES view art pick | each redraw with a SNES row | `tools/mm2/snes/__tests__` | S (cache) |
+| G6 | `art-pictures.ts` `jpMonsterPicture` -> `tools/mm2/snes/jppictures.ts:58` (65816 `CPU`) | JP picture decoder | JP monster pictures | per encounter with a JP row | `jpcodec.ts` / tests | S (cache, or use `jpcodec.ts` if equal) |
+
+### MM1 (`tools/mm1/remake/`)
+
+| id | Site | Routine | For the player | How often | Pinned by | Size / risk |
+|---|---|---|---|---|---|---|
+| X1 | `engine.ts:269` `rtRun` (runtime.ts:411, terminals `TERMINALS_V6`) | from `stclr` 0x11D3 / `inwait` 0x4CDC: overlay special-cell handlers (598 + 11 gated), shops, temple, tavern, training, food, statues, inn + main menu, chest `search` 0x3740 / trap 0x3749, encounter 0x2F87, greeting, `combat` 0x9736 + round driver, `victory` / `runcomb`, `alldead` 0x6555, creation 0x530C, view all 0x5CC6, `loadnext` 0x509D + `loadmaze` 0xD35, the screens they draw (`draw` 0xF45, `plot`, `getshape`, `ph2`...) and `wait_` 0x4582 (RNG reseed per key) | nearly the whole game outside movement | every non-move key and every arrival | `rtcell`, `rtinn`, `rtbattle`, `rtview`, `rtscreen`, `rtdead`, `rtexplore`, `rtname`, `rtgate`, `rttrap` units; `battle-image.test.ts`, `world-image.test.ts`, `rt-replay.ts`; ports exist for rounds/combat (`round.ts`), spells, world, events model in the m1m2 translator | L / high: the drawing layer (EGA planes, fonts, shapes) and 600 overlay handlers |
+| X2 | `engine.ts:201` (`LOADTYPE` 0x4639) | `loadtype`: wall sets into shape buffers | the view's wall art per screen | per screen entry | `rtscreen` | S-M / low |
+| X3 | `engine.ts:210` (`LOADMSG` 0x50AF) | `loadnext` message + `resfrinn` 0x45EB | the exit message and bottom rows | per screen exit | `rtview5`, game-rules §11.4 | S / low |
+| X4 | `sound.ts:107` (`new X86` with `X86Timer`) | `dosound` 0x1AD6, `noises` 0x1AB3, `Sound_` 0x187A, `Noteoff_` 0x197B, INT 8 0x18ED | PC-speaker sound | per sound | `units_sound.py` `sound` (synthetic, whole), `sndretail` (hashes) | M / medium: timer model hyp parts must be kept as they are |
+| X5 | `image.ts:63` `egaSetup` (0x4D0), `image.ts:73` `startUp` (0x19C2..0x1A66) | EGA tables, start-up zero page and RNG state | set-up | once per load / new game | `units_screen.py` `ega_setup`; start-up is code grade | S / low: write the resulting tables (computed, not copied) |
+| X6 | `delay-clock.ts` (`mach_set_` 0x61A arithmetic) | delay calibration | delays | once | `delay-clock.test.ts` runs the interpreter as oracle | already a port; confirm no run-time interpreter call (close as not a use) |
+
+## Replacement plan
+
+Exit criteria for every phase: (a) the port reproduces every committed and generated vector of the routine
+(read/write footprint, and pictures where the vectors hold them), (b) null controls (a perturbed port fails),
+(c) the run-time path no longer imports the interpreter (`grep` of the shell's import graph, extend
+`tools/mm1-on-mm2/__tests__/play-audit.test.ts`'s graph guard with an interpreter list), (d) a browser pass of the
+affected screens (the browser audit routine), (e) saves from before load.
+
+### MM2 (first)
+
+- **M1 drop the ported fallbacks (S).** R3 `retreat`: use `rules16` always. R2: make `numline.ts` the run-time
+  reader (`numline` vectors). R6 state half is already `partyLost`; R6 picture joins M2. Exit: R2/R3 gone.
+- **M2 text/window layer port (M).** One TS port of the game's window and text routines as the screens use them
+  (the layer `rules17.py` keeps real: text at the str.dat level, window boxes, the fill-pen rule of §23),
+  producing the same `GfxOp` cell pictures. Vectors: the both-page hashes `rules17` records at every key wait
+  plus `rules20` game-over. Then R6, R7, R8 draw through it. Exit: R6-R8 gone.
+- **M3 explore commands (M, the state-bearing one).** Port each `exp*` routine (sheet 0x907A and its
+  trade/use/cast/equip follow-ups, C D E M Q, digit) as a resumable TS state machine with named waits, its
+  drawing through M2. Item reads go through rules-mem `itemRecAt` (retires R10 for these sites). R9 disappears
+  because the port reports its wait site. Vectors: `rules17` `exp*`, `rules19` `exptrade`, sheet waits.
+  Exit: R1, R9 gone; the remaster's `plan:` steps still byte-equal (remaster tests).
+- **M4 service screens (M).** Port the `pic*` drawing over the existing service state ports. Exit: R4 gone;
+  `ITEM_SITES` unused at run time (R10 gone; the hooks stay for oracle runs).
+- **M5 3D view (M).** Port CODE+0x53A0 and its composers 0x2ECE / 0x18870 to a blit list. Vectors: `view3d`;
+  add a generated sweep over every square/facing of the retail maps (generated/ only) and compare blit lists.
+  Exit: R5 gone; the mm-classic view and remaster frame unchanged pixel for pixel on a sample.
+- Stays oracle-only: `m68k.ts`, `cpu.ts`, `screenrun.ts`, `sheet-wait.ts` move to test use; the encounter box
+  test in `polish.test.ts`.
+
+### MM1-on-MM2
+
+- Depends on MM2 M3-M5 (G2, G3 follow them; the item page needs the M3/M4 ports to read `itemRecAt`).
+- **A1 art extras to cached assets (S).** At load (or in an explicit "prepare art" step) run the NES renderer
+  and the SNES viewers / JP decoder once over the reviewed rows and every needed square/facing, keep the RGBA
+  results in the shell's per-title cache (user data, never committed), and have `view.ts` read only the cache.
+  The console boot stays in the art-review tool. Exit: G4-G6 not reachable from the play path. Alternative: the
+  `nes/view.ts` / `pictures.ts` decoders are already ports; use them where equal.
+- **A2 gates (M, high risk).** Port the 11 gate handlers into the translator (`m1m2-lift-rest` gate part):
+  comparison against a hash of the expected input held at load from the user's overlay, never a plain answer;
+  vectors: `rtgate` wrong paths plus a synthetic right path built from a made-up word in a synthetic overlay.
+  Exit: G1 gone; DEMON (`m1m2-demon`) included or listed.
+- Stays oracle-only: the x86 differential (`translate/diff.ts`), the balance sims.
+
+### MM1 (the big one)
+
+Order by frequency and by what is already ported:
+
+- **P1 set-up and leaves (S).** X5 (`egaSetup`, `startUp`) as computed tables; confirm X6. X3 `loadnext`
+  message and `resfrinn`, X2 `loadtype` (needs a `getshape` port). Exit: these entries gone.
+- **P2 EGA drawing layer (M-L).** Port `draw` 0xF45 (view from WALLPIX via `getshape`/`plot`), `ph2`/`ptext`/
+  `cout`/`pdec`, `clear7`, `backview`, `monstpix`, `treaspix` over `video.ts`. Vectors: `rtscreen`, `rtview`,
+  `rtview5`. Everything later draws through this.
+- **P3 battle (M).** `encounter` -> greeting -> `combat` -> round driver -> `victory`/`runcomb`/`alldead`: the
+  rules are ported already (`round.ts`, `combatInit`, `CombatLoop`, spells, after); what remains is the
+  screens and the key waits. Vectors: `rtbattle`, `battle-image.test.ts`, `rtdead`.
+- **P4 main loop and town (M).** `inwait` commands, `wait_` with its reseed, inn, main menu, creation,
+  view-all, shops/temple/tavern/training/food (ports in `world.ts` and pass-5 modules cover the rules).
+  Vectors: `rtexplore`, `rtname`, `rtinn`, `rtcell`.
+- **P5 overlay handlers (L).** The 598 + 11 special-cell handlers. Reuse the MM1-on-MM2 lifter's output: the
+  lifted handlers are already graded `same` against x86 (522); add an MM1-native emitter (TS closures over MM1
+  state) instead of MM2 opcodes, then the 76 untranslated by hand. Gates as in A2. Vectors: `rtcell`, `rtgate`,
+  `rttrap`, the translator differential.
+- **P6 sound (M).** Port the speaker player and INT 8 against `units_sound.py` vectors (synthetic tables whole,
+  retail as hashes), keeping the hyp clock model as named constants.
+- Stays oracle-only: `x86.ts`, `runtime.ts` (as the replay used by tests), Unicorn units.
+
+## Exceptions currently in force
+
+All rows above (MM2 R1-R10, MM1-on-MM2 G1-G6, MM1 X1-X5) are temporary exceptions under the rule, with the TODO
+ids `rt-port-mm2-*` (`docs/mm2/TODO.md`), `rt-port-m1m2-*` (`docs/mm1-on-mm2/TODO.md`) and `rt-port-mm1-*`
+(`docs/mm1/TODO.md`). Justification common to all: each was added before the rule (2026-12-08) to show the game's
+own screens with the verified behaviour while the ports were missing; each is pinned by vectors.

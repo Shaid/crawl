@@ -46,6 +46,19 @@ Changes from the first draft, and why:
 - No rules DSL until 3-4 engines exist and real overlap is visible.
 - Every engine reports its coverage (harness / code / hyp / open) from its game-rules status block, so the shell can show it.
 
+## Original code at run time (rule, 2026-12-08)
+
+- Reimplementation is the target. A remake's play path runs TypeScript ports of the game's routines, each equal
+  to the original on recorded vectors (read/write footprint, pictures where recorded) with null controls.
+- Interpreters and harnesses (`tools/mm2/m68k.ts` / `cpu.ts`, `tools/mm1/x86.ts`, the 6502 / 65816 cores,
+  Unicorn, musashi) are test oracles: they produce and replay vectors and grade ports. They are not the
+  shipped engine.
+- Run-time execution of original code in the browser path is allowed only as a listed, justified, temporary
+  exception with a TODO id, in `docs/remake-runtime-interpreter-inventory.md` (inventory and replacement plan).
+- New work must not add run-time interpreter use without first adding an exception entry there (site, routine,
+  reason, vectors that pin it, TODO id). Art from other platforms' ROMs is prepared once into a cached asset,
+  not produced by booting the console during play.
+
 ## Shell (built 2026-11-27, `tools/remake/`)
 
 One browser app: `tools/remake/index.html` (dev server: `npm run dev`, open `/tools/remake/index.html`; `?launch=<engine id>` starts a detected game directly). Logic is in DOM-free modules, tested by `tools/remake/shell.test.ts` with a fake engine; `shell.ts` is the thin DOM layer.
