@@ -72,6 +72,10 @@ this file only tracks what's verified vs open, never restates format facts.
 | mm2-rules-pass3 | **harness** | Pass 3: 14 units (spell dispatch, cast command, partyEffect, 76 spell handlers, monster spell verbs, call for help, item use, equip command and compatibility, world clock), 31,206 vectors, null controls; `spells.ts` gem/SP decode and item boost table corrected | `amiga/game-rules.md` section 13, `tools/mm2/rules4.ts` | 2026-11-25 |
 | mm2-rules-pass2 | **harness** | Pass 2: 20+ new units (encounters, round loop, monster side, equipment, treasure, training, gates), ~40 vector sets, HP/SP label fix in `roster.ts` and data-structure.md | `amiga/game-rules.md` sections 10-12, status block at the top | 2026-11-25 |
 | mm2-rules-pass1 | **harness** | RNG, monster unpack, monster/party melee rolls, damage_char, luck save, stat bonus/sync, spell level + SP, training, rest, XP award, kill reward, party power, monster spell dice, SP/gem gates: 36,726 vectors, null controls | `amiga/game-rules.md`, `tools/mm2/rules.ts`, `tools/mm2/rules_oracle/` | 2026-11-25 rules pass 1 |
+| mm2-snes-anim-compose | open | EUR SNES monster pictures: combine eye+mouth patch frames per the D-sequence (some faces stay black) | docs/mm2/snes/data-structure.md §4.1 | 2026-12-07 game-re |
+| mm2-snes-view-palettes | open | EUR SNES view pieces: which bank-start palette each piece uses; 4 invalid rectangles; unreferenced attrib bytes 1-3 | docs/mm2/snes/data-structure.md §4.2, §4.4 | 2026-12-07 game-re |
+| mm2-snes-font | open | EUR SNES font/UI tiles in bank $0D: cut glyphs, find item stats + event.dat layout | docs/mm2/snes/data-structure.md §3, §4.3 | 2026-12-07 game-re |
+| mm2-snes-jp-engine | open | JP SFC: crack the compression (banks $0C-$0F/$14/$16, header `0F 10 10`), picture/monster format, text encoding | docs/mm2/snes/data-structure.md §5 | 2026-12-07 game-re |
 
 ## Verification ledger (not open work)
 
