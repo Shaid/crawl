@@ -21,6 +21,10 @@
  *   sheet index plus a palette block), as `jp` values `asset * 16 + palette nibble`; area rows have none (the JP first-person view is not decoded). A JP pick is
  *   `ART_JP + value`. Table format 3; version 1 / 2 rows load as rows without JP candidates.
  *
+ * R6d (area rows, both SNES editions): an area row may also pick the EUR SNES view (`snes`, EUR area types, pick `ART_SNES + type`: the game's own view routine,
+ *   tools/mm2/snes/eurview.ts) or the JP SNES view (`jp` = `JP_VIEW + group`, tools/mm2/snes/jpview.ts), both drawn from the user's ROMs at run time on the 65816
+ *   harness with the built world's walls swapped in; no ROM = MM1 EGA. Table format 4; older rows load as rows without those candidates.
+ *
  * Art is presentation only (UI design 5.1): no row changes a byte of the built world, so a review never invalidates a save. The engine still loads the
  * picture of a monster record's byte 0x15 (R4 kept MM2's slot byte) for its screen palette record; this mode's view never draws it.
  *
@@ -45,7 +49,18 @@ export const JP_FROM = 3;
 /** at most this many JP candidates per row */
 export const JP_MAX = 8;
 /** the table file's format: 1 = R6 (no `nes`), 2 = R6b, 3 = R6c (`jp`) */
-export const ART_FORMAT_VERSION = 3;
+export const ART_FORMAT_VERSION = 4;
+/** R6d: an EUR SNES view pick (area rows): `ART_SNES + EUR area type` (the game's own tile set, tools/mm2/snes/eurview.ts) */
+export const ART_SNES = 4000;
+/** R6d: a JP SNES view `jp` value of an area row = `JP_VIEW + group` (below it the monster values `asset * 16 + nibble`); the pick is `ART_JP + value` */
+export const JP_VIEW = 1600;
+/** the JP view's tile-set groups and a screen number that loads each (the game's `$1A:8110` picks by ranges 0-4 / 5-32 / 33-54 / 55+) */
+export const JP_VIEW_SCREENS: readonly number[] = [0, 5, 33, 55];
+/** the EUR area types an area row offers: its world kind's type first, then the others of the same indoor / outdoor class (EUR indoor 0 1 2 5, outdoor 3 4 6) */
+export function snesAreaTypes(row: number): number[] {
+  const world = [0, 1, 2, 5, 3][row] ?? 1;
+  return (world === 3 ? [3, 4, 6] : [world, ...[0, 1, 2, 5].filter(t => t !== world)]);
+}
 /** MM2 monster records (26 bytes) */
 const MM2_REC = 26;
 
@@ -60,6 +75,8 @@ export interface ArtRow {
   nes?: readonly number[];
   /** JP SNES candidates (R6c): monster rows = `asset * 16 + palette nibble`; absent / empty = none (format < 3 or no ROM) */
   jp?: readonly number[];
+  /** EUR SNES candidates (R6d): area rows = EUR area types (`snesAreaTypes`); monster rows none; absent = none (format < 4 or no ROM). Area rows' `jp` = `JP_VIEW + group` (R6d) */
+  snes?: readonly number[];
   /** the user's choice: a candidate value, `ART_NES + nes value`, `ART_JP + jp value`, or `ART_EGA` */
   pick: number;
   /** a human chose the row by eye (only then is `pick` used) */
@@ -115,6 +132,9 @@ export interface ArtInputs {
   nesMonsterPictures?: readonly number[];
   /** R6c: the JP edition's monsters as (Amiga picture id, jp value); absent = no ROM (JP candidates kept from the table) */
   jpMonsters?: readonly { picture: number; value: number }[];
+  /** R6d: the EUR / JP ROMs are present: area rows get the EUR (`snes`) / JP (`jp`) view candidates; absent = kept from the table */
+  snesViews?: boolean;
+  jpViews?: boolean;
 }
 
 interface Feat { tier: number; hp: number; undead: boolean; ranged: boolean; effect: number; spell: boolean; verb: number; attacks: number }
@@ -197,13 +217,17 @@ export function areaRows(inp: ArtInputs): ArtRow[] {
 export function generateArt(inp: ArtInputs): ArtRow[] {
   const area = areaRows(inp);
   if (inp.nesMonsterPictures) for (const r of area) r.nes = [0];
+  if (inp.snesViews) for (const r of area) r.snes = snesAreaTypes(r.index);
+  if (inp.jpViews) for (const r of area) r.jp = JP_VIEW_SCREENS.map((_, g) => JP_VIEW + g);
   return [...monsterRows(inp), ...area];
 }
 /** a row's NES candidates (none for a format-1 row) */
 export const nesOf = (r: Pick<ArtRow, 'nes'>): readonly number[] => r.nes ?? [];
 /** is `pick` one of the row's choices (EGA, an MM2 candidate or a NES candidate) */
-export const isChoice = (r: Pick<ArtRow, 'cand' | 'nes' | 'jp'>, pick: number): boolean =>
-  pick === ART_EGA || (pick >= ART_JP ? jpOf(r).includes(pick - ART_JP) : pick >= ART_NES ? nesOf(r).includes(pick - ART_NES) : r.cand.includes(pick));
+export const isChoice = (r: Pick<ArtRow, 'cand' | 'nes' | 'jp' | 'snes'>, pick: number): boolean =>
+  pick === ART_EGA || (pick >= ART_SNES ? snesOf(r).includes(pick - ART_SNES) : pick >= ART_JP ? jpOf(r).includes(pick - ART_JP) : pick >= ART_NES ? nesOf(r).includes(pick - ART_NES) : r.cand.includes(pick));
+/** a row's EUR SNES candidates (none for a format < 4 row) */
+export const snesOf = (r: Pick<ArtRow, 'snes'>): readonly number[] => r.snes ?? [];
 /** a row's JP candidates (none for a format < 3 row) */
 export const jpOf = (r: Pick<ArtRow, 'jp'>): readonly number[] => r.jp ?? [];
 
@@ -217,9 +241,11 @@ export function mergeReviews(gen: readonly ArtRow[], old: readonly ArtRow[]): { 
     // a generation without the NES ROM keeps the table's NES candidates
     let r: ArtRow = g.nes === undefined && o.nes !== undefined ? { ...g, nes: o.nes } : g;
     if (r.jp === undefined && o.jp !== undefined) r = { ...r, jp: o.jp };   // likewise without the JP ROM
+    if (r.snes === undefined && o.snes !== undefined) r = { ...r, snes: o.snes };   // and the EUR ROM
     if (o.cand.join() !== r.cand.join() || o.why.join() !== r.why.join()) drift.push(`${r.kind}:${r.index} candidates`);
     if (nesOf(o).join() !== nesOf(r).join()) drift.push(`${r.kind}:${r.index} nes candidates`);
     if (jpOf(o).join() !== jpOf(r).join() && !(o.jp === undefined)) drift.push(`${r.kind}:${r.index} jp candidates`);
+    if (snesOf(o).join() !== snesOf(r).join() && !(o.snes === undefined)) drift.push(`${r.kind}:${r.index} snes candidates`);
     const keep = o.reviewed && isChoice(r, o.pick);
     if (o.reviewed && !keep) drift.push(`${r.kind}:${r.index} review dropped (pick no longer a candidate)`);
     return keep ? { ...r, pick: o.pick, reviewed: true } : r;
@@ -239,6 +265,7 @@ export function formatArtTable(rows: readonly ArtRow[], fp: ArtFingerprint): str
     ' * (kind 0) or area art codes (kind 1: 1 town, 2 cave, 3 castle files, 4 MM2 overland drawing); why = reason bits (art.ts WHY_*); pick -1 = MM1 EGA.',
     ' * nes (format 2, R6b) = NES candidates: kind 0 NES picture ids, kind 1 [0] = the NES view; pick 1000 + value = that NES choice.',
     ' * jp (format 3, R6c) = JP SNES candidates: kind 0 asset * 16 + palette nibble, kind 1 none; pick 2000 + value = that JP choice.',
+    ' * snes (format 4, R6d) = EUR SNES view candidates: kind 1 EUR area types; pick 4000 + type. Kind 1 jp = 1600 + JP tile-set group (the JP view); pick 2000 + value.',
     ' * A row draws MM2 art only when reviewed is true (user decision 4). Do not edit by hand: run the review sheet, then art-apply.ts.',
     ' */',
     '',
@@ -247,7 +274,7 @@ export function formatArtTable(rows: readonly ArtRow[], fp: ArtFingerprint): str
     `export const ART_VERSION = ${ART_FORMAT_VERSION};`,
     '',
     'export const ART_ROWS = [',
-    ...rows.map(r => `  { kind: ${r.kind}, index: ${r.index}, cand: [${r.cand.join(', ')}], why: [${r.why.join(', ')}], nes: [${nesOf(r).join(', ')}], jp: [${jpOf(r).join(', ')}], pick: ${r.pick}, reviewed: ${r.reviewed} },`),
+    ...rows.map(r => `  { kind: ${r.kind}, index: ${r.index}, cand: [${r.cand.join(', ')}], why: [${r.why.join(', ')}], nes: [${nesOf(r).join(', ')}], jp: [${jpOf(r).join(', ')}], snes: [${snesOf(r).join(', ')}], pick: ${r.pick}, reviewed: ${r.reviewed} },`),
     '];',
     '',
   ];
@@ -271,38 +298,39 @@ export function applyPicks(rows: readonly ArtRow[], text: string): { rows: ArtRo
   for (const [n, raw] of text.split(/\r?\n/).entries()) {
     const line = raw.replace(/#.*/, '').trim();
     if (!line) continue;
-    const m = /^([ma])\s*(\d+)\s*=\s*(ega|-1|nes\d*|jp\d+|\d+)$/i.exec(line);
+    const m = /^([ma])\s*(\d+)\s*=\s*(ega|-1|nes\d*|jpv\d+|jp\d+|eu\d+|\d+)$/i.exec(line);
     if (!m) { errors.push(`line ${n + 1}: not row=choice`); continue; }
     const kind = m[1].toLowerCase() === 'm' ? ART_MONSTER : ART_AREA, index = Number(m[2]);
-    const nes = /^nes(\d*)$/i.exec(m[3]), jp = /^jp(\d+)$/i.exec(m[3]);
-    const pick = /^(ega|-1)$/i.test(m[3]) ? ART_EGA : jp ? ART_JP + Number(jp[1]) : nes ? ART_NES + (nes[1] === '' ? 0 : Number(nes[1])) : Number(m[3]);
+    const nes = /^nes(\d*)$/i.exec(m[3]), jpv = /^jpv(\d+)$/i.exec(m[3]), eu = /^eu(\d+)$/i.exec(m[3]), jp = /^jp(\d+)$/i.exec(m[3]) ?? (jpv ? [m[3], String(JP_VIEW + Number(jpv[1]))] : null);
+    const pick = /^(ega|-1)$/i.test(m[3]) ? ART_EGA : eu ? ART_SNES + Number(eu[1]) : jp ? ART_JP + Number(jp[1]) : nes ? ART_NES + (nes[1] === '' ? 0 : Number(nes[1])) : Number(m[3]);
     const r = out.find(q => q.kind === kind && q.index === index);
     if (!r) { errors.push(`line ${n + 1}: no such row`); continue; }
     if (nes && (nes[1] === '') !== (kind === ART_AREA)) { errors.push(`line ${n + 1}: monster rows take nes<id>, area rows nes`); continue; }
-    if (jp && kind === ART_AREA) { errors.push(`line ${n + 1}: area rows have no JP view`); continue; }
-    if (!nes && !jp && pick >= ART_NES) { errors.push(`line ${n + 1}: not a choice`); continue; }
+    if (jp && (kind === ART_AREA) !== (Number(jp[1]) >= JP_VIEW)) { errors.push(`line ${n + 1}: monster rows take jp<value>, area rows jpv<group>`); continue; }
+    if (eu && kind !== ART_AREA) { errors.push(`line ${n + 1}: only area rows have an EUR view`); continue; }
+    if (!nes && !jp && !eu && pick >= ART_NES) { errors.push(`line ${n + 1}: not a choice`); continue; }
     if (!isChoice(r, pick)) { errors.push(`line ${n + 1}: ${m[3]} is not a candidate of this row`); continue; }
     r.pick = pick; r.reviewed = true; applied++;
   }
   return { rows: out, applied, errors };
 }
 /** a pick as the picks file writes it */
-export const pickWord = (kind: number, pick: number): string => pick === ART_EGA ? 'ega' : pick >= ART_JP ? `jp${pick - ART_JP}` : pick >= ART_NES ? (kind === ART_AREA ? 'nes' : `nes${pick - ART_NES}`) : String(pick);
+export const pickWord = (kind: number, pick: number): string => pick === ART_EGA ? 'ega' : pick >= ART_SNES ? `eu${pick - ART_SNES}` : pick >= ART_JP + JP_VIEW && kind === ART_AREA ? `jpv${pick - ART_JP - JP_VIEW}` : pick >= ART_JP ? `jp${pick - ART_JP}` : pick >= ART_NES ? (kind === ART_AREA ? 'nes' : `nes${pick - ART_NES}`) : String(pick);
 /** the row id the review sheet and the picks file use */
 export const rowId = (r: Pick<ArtRow, 'kind' | 'index'>): string => `${r.kind === ART_MONSTER ? 'm' : 'a'}${r.index}`;
 
 // ---- the gate ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 /** what to draw for a row: MM2 / NES art only for a reviewed row with such a pick (user decision 4); else MM1's EGA art. `nes` value: the NES picture
  *  id (monster rows) or 0 (area rows: the NES view) */
-export type ArtChoice = { src: 'mm2'; value: number } | { src: 'nes'; value: number } | { src: 'jp'; value: number } | { src: 'ega' };
+export type ArtChoice = { src: 'mm2'; value: number } | { src: 'nes'; value: number } | { src: 'jp'; value: number } | { src: 'snes'; value: number } | { src: 'ega' };
 export function gate(rows: readonly ArtRow[], kind: number, index: number): ArtChoice {
   const r = rows.find(q => q.kind === kind && q.index === index);
   if (!r || !r.reviewed || r.pick === ART_EGA || !isChoice(r, r.pick)) return { src: 'ega' };
-  return r.pick >= ART_JP ? { src: 'jp', value: r.pick - ART_JP } : r.pick >= ART_NES ? { src: 'nes', value: r.pick - ART_NES } : { src: 'mm2', value: r.pick };
+  return r.pick >= ART_SNES ? { src: 'snes', value: r.pick - ART_SNES } : r.pick >= ART_JP ? { src: 'jp', value: r.pick - ART_JP } : r.pick >= ART_NES ? { src: 'nes', value: r.pick - ART_NES } : { src: 'mm2', value: r.pick };
 }
 /** a choice as drawn when the NES ROM is (not) available: a NES choice without the ROM falls back to MM1's EGA art (R6b) */
-export const withRom = (c: ArtChoice, haveNesRom: boolean, haveJpRom = false): ArtChoice =>
-  (c.src === 'nes' && !haveNesRom) || (c.src === 'jp' && !haveJpRom) ? { src: 'ega' } : c;
+export const withRom = (c: ArtChoice, haveNesRom: boolean, haveJpRom = false, haveEurRom = false): ArtChoice =>
+  (c.src === 'nes' && !haveNesRom) || (c.src === 'jp' && !haveJpRom) || (c.src === 'snes' && !haveEurRom) ? { src: 'ega' } : c;
 /** the encounter picture of world monster `id` (opcode 0x12 / the group's slot id): MM1 picture `img` for the EGA path, the MM2 picture when the row is reviewed;
  *  null for MM2's own records past MM1's slots (no MM1 rule reaches them) */
 export function monsterArt(rows: readonly ArtRow[], mm1Exe: Uint8Array, id: number): { img: number; choice: ArtChoice } | null {
@@ -321,7 +349,7 @@ export function familyFile(file: string, family: number): string {
   return file;
 }
 /** counts for the status line */
-export function reviewedCount(rows: readonly ArtRow[]): { reviewed: number; mm2: number; nes: number; jp: number; total: number } {
+export function reviewedCount(rows: readonly ArtRow[]): { reviewed: number; mm2: number; nes: number; jp: number; snes: number; total: number } {
   return { reviewed: rows.filter(r => r.reviewed).length, mm2: rows.filter(r => r.reviewed && r.pick !== ART_EGA && r.pick < ART_NES).length,
-    nes: rows.filter(r => r.reviewed && r.pick >= ART_NES && r.pick < ART_JP).length, jp: rows.filter(r => r.reviewed && r.pick >= ART_JP).length, total: rows.length };
+    nes: rows.filter(r => r.reviewed && r.pick >= ART_NES && r.pick < ART_JP).length, jp: rows.filter(r => r.reviewed && r.pick >= ART_JP && r.pick < ART_SNES).length, snes: rows.filter(r => r.reviewed && r.pick >= ART_SNES).length, total: rows.length };
 }

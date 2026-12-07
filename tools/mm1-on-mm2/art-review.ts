@@ -19,11 +19,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PNG } from 'pngjs';
-import { generateArt, mergeReviews, formatArtTable, artFingerprint, whyWords, rowId, nesOf, jpOf, pickWord, ART_MONSTER, ART_AREA, ART_EGA, ART_NES, ART_JP, AREA_KINDS,
+import { generateArt, mergeReviews, formatArtTable, artFingerprint, whyWords, rowId, nesOf, jpOf, snesOf, pickWord, ART_SNES, JP_VIEW, JP_VIEW_SCREENS, ART_MONSTER, ART_AREA, ART_EGA, ART_NES, ART_JP, AREA_KINDS,
   AREA_OVERLAND, screensOfRow, type ArtRow } from './art.ts';
 import { ART_ROWS } from './tables/art.ts';
-import { artInputs, haveArtFiles, mm1File, mm2File, nesRom, jpRom, jpUsers } from './art-node.ts';
-import { egaMonsterPicture, egaViewPicture, anmPicture, anmFromBytes, firstShownFrame, mm2ViewPicture, nesMonsterPicture, nesViewPicture, jpMonsterPicture, EGA_VIEW_BOX,
+import { artInputs, haveArtFiles, mm1File, mm2File, nesRom, jpRom, jpUsers, eurRom } from './art-node.ts';
+import { EurViewer } from '../mm2/snes/eurview.ts';
+import { JpViewer } from '../mm2/snes/jpview.ts';
+import { egaMonsterPicture, egaViewPicture, anmPicture, anmFromBytes, firstShownFrame, mm2ViewPicture, nesMonsterPicture, nesViewPicture, jpMonsterPicture, eurViewPicture, jpViewPicture, EGA_VIEW_BOX,
   type Rgba } from './art-pictures.ts';
 import { builtWorld } from './node-files.ts';
 import { Mm1Engine, type Mm1World } from '../mm1/remake/engine.ts';
@@ -116,6 +118,9 @@ function main(): void {
     }
     if (rom) for (const n of nesOf(r)) if (!nesDone.has(n)) { nesDone.add(n); const q = nesMonsterPicture(rom, n); if (q) png(resolve(OUT, 'png', `nes-${n}.png`), q, 3); }
   }
+  const eur = eurRom();
+  console.log(eur ? 'MM2 EUR SNES ROM found: EUR views shown (booting the harness)' : 'no MM2 EUR ROM under data/mm2/snes/: EUR views not shown');
+  const eurV = eur ? new EurViewer(eur) : null, jpV = jp ? new JpViewer(jp) : null;
   // areas: two screens per kind, MM1 as the game draws the arrival, MM2 as the view redraw draws the same square on the built world
   const mw = Mm1Engine.load(mm1Files(), 'dosega') as Mm1World;
   const lit = { ...mw, base: mw.base.clone() }; lit.base.w8(MM1_LIGHT, 200);
@@ -139,6 +144,9 @@ function main(): void {
         const pic = v3 ? mm2ViewPicture(v3.blits, c === AREA_OVERLAND ? 0 : c, imageOf, (buf, b, im) => { paintBlits(buf, b, im); }) : { w: 1, h: 1, data: new Uint8ClampedArray(4) };
         png(resolve(OUT, 'png', `a${r.index}-s${s}-c${c}.png`), pic);
       }
+      const wmap = world.map.subarray(512 * s, 512 * s + 512), px = m1.mem.r8(X), py = m1.mem.r8(Y), pf = facingOf(m1.mem);
+      if (eurV) for (const t of snesOf(r)) png(resolve(OUT, 'png', `a${r.index}-s${s}-eu${t}.png`), eurViewPicture(eurV, t, wmap, px, py, pf), 2);
+      if (jpV) for (const v of jpOf(r)) png(resolve(OUT, 'png', `a${r.index}-s${s}-jv${v - JP_VIEW}.png`), jpViewPicture(jpV, JP_VIEW_SCREENS[v - JP_VIEW], wmap, px, py, pf), 2);
       if (rom && nesOf(r).length) { const q = nesViewPicture(rom, s, m1.mem.r8(X), m1.mem.r8(Y), facingOf(m1.mem)); if (q) png(resolve(OUT, 'png', `a${r.index}-s${s}-nes.png`), q); }
     }
   }
@@ -152,7 +160,7 @@ function sheet(rows: readonly ArtRow[], areaShots: Map<number, number[]>, src: (
   const choice = (r: ArtRow, value: number, label: string, img: string) => {
     const id = rowId(r), checked = r.reviewed ? r.pick === value : value === ART_EGA;
     const who = r.kind !== ART_MONSTER ? '' : value === ART_EGA ? list(ctx.mm1.get(r.index), 99) : value >= ART_JP ? list(ctx.jp.get(value - ART_JP)) : value >= ART_NES ? list(ctx.nes.get(value - ART_NES)) : list(ctx.mm2.get(value));
-    return `<label class="opt${value >= ART_JP ? ' jp' : value >= ART_NES ? ' nes' : ''}"><input type="radio" name="${id}" value="${pickWord(r.kind, value)}"${checked ? ' checked' : ''}>${img}<span>${esc(label)}</span>${who}</label>`;
+    return `<label class="opt${value >= ART_SNES ? ' eu' : value >= ART_JP ? ' jp' : value >= ART_NES ? ' nes' : ''}"><input type="radio" name="${id}" value="${pickWord(r.kind, value)}"${checked ? ' checked' : ''}>${img}<span>${esc(label)}</span>${who}</label>`;
   };
   const im = (n: string, cls = '') => `<img${cls ? ` class="${cls}"` : ''} src="${src(n)}" alt="">`;
   const monster = rows.filter(r => r.kind === ART_MONSTER).map(r => {
@@ -170,7 +178,9 @@ function sheet(rows: readonly ArtRow[], areaShots: Map<number, number[]>, src: (
     const strip = (c: number | string | null) => shots.map(s => im(`a${r.index}-s${s}${c === null ? '' : `-${typeof c === 'number' ? `c${c}` : c}`}.png`, 'wide')).join('');
     const hasNes = nesOf(r).length > 0 && shots.every(s => written.has(`a${r.index}-s${s}-nes.png`));
     const opts = [choice(r, ART_EGA, 'keep the MM1 walls', strip(null)), ...r.cand.slice(0, SHOWN).map((c, i) => choice(r, c, `${AREA_LABEL[c] ?? c}: ${whyWords(r.kind, r.why[i]).join(', ')}`, strip(c))),
-      ...(hasNes ? [choice(r, ART_NES, 'NES view (the NES game\'s own view of the same squares)', strip('nes'))] : [])];
+      ...(hasNes ? [choice(r, ART_NES, 'NES view (the NES game\'s own view of the same squares)', strip('nes'))] : []),
+      ...snesOf(r).filter(t => shots.every(s => written.has(`a${r.index}-s${s}-eu${t}.png`))).map(t => choice(r, ART_SNES + t, `EUR SNES view, area type ${t} (the European SNES game's own view routine on these squares)`, strip(`eu${t}`))),
+      ...jpOf(r).filter(v => shots.every(s => written.has(`a${r.index}-s${s}-jv${v - JP_VIEW}.png`))).map(v => choice(r, ART_JP + v, `JP SNES view, tile set ${v - JP_VIEW} (the Japanese SNES game's own view routine on these squares)`, strip(`jv${v - JP_VIEW}`)))];
     return `<section class="row" id="${id}" data-row="${id}"><h3>Row ${id} <small>${esc(AREA_KINDS[r.index])} screens (${screensOfRow(r.index).length}); pictures: screens ${shots.join(' and ')}${r.reviewed ? ' (already reviewed)' : ''}</small></h3><p class="areas">MM1 areas: ${esc(screensOfRow(r.index).map(s => `${s} ${mm1MapTitle(MM1_MAP_SLUGS[s] ?? '')}`).join(', '))}</p><div class="opts">${opts.join('')}</div></section>`;
   }).join('\n');
   return `<!DOCTYPE html>
@@ -183,6 +193,7 @@ h1{font-size:20px;margin:4px 0} h2{margin-top:32px} h3{margin:0 0 8px;font-size:
 .opts{display:flex;flex-wrap:wrap;gap:12px}
 .opt{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px;border:2px solid transparent;border-radius:6px;cursor:pointer;max-width:520px;text-align:center}
 .opt.nes{border-color:#2f5d9a}
+.opt.eu{border-color:#9a6a2f}
 .opt.jp{border-color:#3f8a4f}
 .opt:has(input:checked){border-color:#e0b040;background:#33363d}
 .opt img{image-rendering:pixelated;background:#000;border:1px solid #555}
@@ -203,7 +214,7 @@ When you are done, press <b>Download picks</b> and save <code>picks.txt</code> (
 Then, with a green frame, the Japanese SNES edition's pictures of the MM2 monsters above (its pose, then the whole sprite sheet); with a blue frame, the NES version's pictures for the same monsters (the NES groups its pictures differently, so a row can offer several). NES colours are approximate.</p>
 ${monster}
 <h2>Walls and land (${rows.filter(r => r.kind === ART_AREA).length} rows)</h2>
-<p>Each option shows the same squares: MM1's walls, then MM2's view of the same square with each wall family, then the NES view (blue frame).</p>
+<p>Each option shows the same squares: MM1's walls, then MM2's view of the same square with each wall family, then the NES view (blue frame), then the European SNES game's own views (orange frame, one per area type) and the Japanese SNES game's own views (green frame, one per tile set), all drawn on the same squares with MM1's walls.</p>
 ${area}
 <div id="out"><textarea id="picks" readonly></textarea><div><button id="dl">Download picks</button><br><br><button id="copy">Copy</button> <button id="reset">Clear my choices</button></div></div>
 <script>

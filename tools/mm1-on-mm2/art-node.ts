@@ -11,7 +11,7 @@ import { haveBoth } from './node-files.ts';
 import type { ArtInputs } from './art.ts';
 import { parseInes, type NesRom } from '../mm1/nes/rom.ts';
 import { readMonsters } from '../mm1/nes/tables.ts';
-import { NES_ROM_DIR, NES_ROM_FILE, JP_ROM_DIR, JP_ROM_FILE } from './art-pictures.ts';
+import { NES_ROM_DIR, NES_ROM_FILE, JP_ROM_DIR, JP_ROM_FILE, EUR_ROM_DIR, EUR_ROM_FILE } from './art-pictures.ts';
 import { readJpMonsters, matchAmiga } from '../mm2/snes/jppictures.ts';
 import { MM1_MONSTER_COUNT } from './content.ts';
 
@@ -28,6 +28,11 @@ export function nesMonsterPictures(rom: NesRom | null): number[] | undefined {
 /** R6c: the user's MM2 JP SNES ROM (data/mm2/snes-jp/), or null */
 export function jpRom(): Uint8Array | null {
   const f = resolve('data', JP_ROM_DIR, JP_ROM_FILE);
+  return existsSync(f) ? new Uint8Array(readFileSync(f)) : null;
+}
+/** R6d: the user's MM2 EUR SNES ROM (data/mm2/snes/), or null */
+export function eurRom(): Uint8Array | null {
+  const f = resolve('data', EUR_ROM_DIR, EUR_ROM_FILE);
   return existsSync(f) ? new Uint8Array(readFileSync(f)) : null;
 }
 /** the JP monsters as (Amiga picture id, jp value = asset * 16 + palette nibble), or undefined without the ROM */
@@ -57,6 +62,8 @@ export function artInputs(): ArtInputs {
     mm2Monsters: mm2File('monsters.dat')!,
     nesMonsterPictures: nesMonsterPictures(nesRom()),
     jpMonsters: jpMonsterRefs(jpRom()),
+    snesViews: eurRom() !== null,
+    jpViews: jpRom() !== null,
     anm,
     layout(file) {
       if (!layouts.has(file)) {

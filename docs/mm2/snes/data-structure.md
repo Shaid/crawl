@@ -79,8 +79,28 @@ Table of 276 three-byte pointers at **0x8FCB8** (`$11:FCB8`, 168 distinct, banks
 `view-sheet.png`: stone walls with torches, doors, side returns, trees, mountains, floor/ceiling strips.
 Palettes are **not stored with the pieces**; the game loads them per scene from bank-start palettes
 (`$11:8000`, `$13:8000`, `$13:8034`, `$14:8020`, `$1B:8000` match live CGRAM rows in the town) — mapping from piece
-to palette open (TODO `mm2-snes-view-palettes`). The town screen's pieces are DMA'd from `$1C:8000` (32 KB, VRAM 0),
+to palette: **closed by §4.5** (the game stages one palette per area type; the renderer runs the game's own load). The town screen's pieces are DMA'd from `$1C:8000` (32 KB, VRAM 0),
 `$08:CB00` etc. (boot DMA list): column-strip tiles in bank `$1C` look like vertical stripes in a plain sheet.
+
+### 4.5 EUR first-person view: the game's own routine, in colour (confirmed by harness; code-derived)
+
+`tools/mm2/snes/eurview.ts` (`EurViewer`) runs the game's view routines on the 65816 harness and crops the 160 x 120 view window at (8, 8) of the screen.
+Nothing is reimplemented.
+
+| Step | Routine (CPU address, `$bank:addr`) | Notes |
+|---|---|---|
+| Load a screen | `$00:9F23` (A = screen, X = x, Y = y, P = 0x30) | map's 256-byte wall half -> WRAM `$0C8C`; area type `$0C4B` from `$00:95DF` (screen ranges: type 0 = screens 0.., 3 = 5.., 1 = 17.., 6 = 33.., 4 = 41.., 5 = 45.., 2 = 55..); the type's tile graphics and **palette** are staged here (one palette per area type) |
+| Cells | `$00:9BFE`, `$9CF1`, `$928F` | party `$A4` x, `$A6` y, facing letter `$0C12` (`N E S W`) -> 20 view cells at `$0C23` (4 rows of 5) -> piece-set numbers at `$0C37` |
+| Draw | `$00:E650` (twice) -> `$00:EDF3` | set number n of cell c selects piece n-1 of the 20-slot set; set table = 3-byte pointers at file 0x8FCB8 (`$11:FD6C` types 0 and 1, `$11:FCB8` types 2 and 5, `$11:FE20` others, chosen at `$00:9659`); the piece (`x y w h` + 4bpp tiles, §4.2) is painted far to near with colour 0 transparent into the WRAM tile buffer `$7E:4000`, then DMA'd to VRAM |
+| Show | BG1 over BG2 over the backdrop | `harness.ts` `screenshot` |
+
+Area types: indoor {0, 1, 2, 5} (2 bits a wall), outdoor {3, 4, 6} (terrain codes). **Substituting a map** (how the art review draws MM1's squares in a tile set):
+after `$9F23` load the type's representative screen, overwrite `$0C8C..$0D8B` with another screen's wall half, set `$A4/$A6/$0C12`, run the three cell routines
+and `$E650`. Verification (quantified): the 60 retail screens rendered in colour with their own maps (contact sheet inspected by eye); 240 substitution cases
+(4 facings x 60 screens) compared against the native render of the same screen: 231 equal. Of the 240, 212 use screens whose SNES wall half equals the Amiga's (the half the art review
+substitutes); 4 of those differ because `$A2` (the screen number) feeds the cell derivation, a known limit of the substitution. Null controls (`snes-views.test.ts`): a different tile
+set or facing gives a different picture, the same request twice is byte-equal. Per-piece palette mapping is thereby answered (one palette per area type, loaded
+by `$9F23`); the 4 invalid rectangles and the attrib bytes 1-3 stay open.
 
 ### 4.3 Fonts / UI
 
@@ -143,9 +163,29 @@ primary pose (hypothesis: idle; frame 1 looks like its animation partner, 2 and 
 Matching to Amiga records: exact bytes 1-7 plus 11 identifies one Amiga record for 121 of 138 JP records (the rest are retuned).
 Assets 82-89 (incl. the large pictures 85-89) are not referenced by monster records. Extractor `npx tsx tools/mm2/snes/extract-jp.ts` -> `build/mm2-snes-jp/` (sheets, monsters, `monsters-sheet.png`).
 
+### 5.5 JP first-person view (confirmed by harness; code-derived)
+
+**Boot (the old stall).** The sound driver at `$1D:8000` handshakes with the APU through ports `$2140-$2143`. Stubbing the driver's entries leaves the intro VM
+(`$02:CABC`, mode-7 title logo) waiting; running it unstubbed stalls at `$1D:841E` in the IPL handshake. A cooperative APU model gets through: ports 0-1 read
+`$AA/$BB` until written, a read performed by `CMP abs` returns A (the driver's echo check), any other read returns the last value written. Then hold Start (joypad word
+`0x1000`, toggling each 500k steps) for ~10M steps, then A (`0x0080`) for ~12M: the menu is passed and the game is in first-person play in BG mode 1
+(party list HUD at right, view pane at the left, message box under it). NMI every 20,000 steps (3,000 also progresses).
+
+**State and routines** (WRAM): area/screen `$0128`, x `$0134`, y `$0135`, facing `$0133` (0 N, 1 E, 2 S, 3 W), the screen's 512-byte map copy at `$7E:2000` (= file
+0x18000 + 576 * screen, 512 bytes, equal to the Amiga's map.dat record on 48 of 60 screens). `$1A:8110` loads the area's art: `$128` selects a group by ranges 0-4 / 5-32 / 33-54 / 55+ and
+three LZSS streams (routine `$00:AF0B`; table of 5-byte entries at `$1A:8000`, bank byte then address then size) go to VRAM via `$1A:8EAC`, plus the group's palette;
+`$01:B1CF` (the per-step redraw, called from `$01:C7FC`) builds the cell lists at `$7E:4AC8` / `$4D50` from the map around the party (`$1A:837F`, tables at `$02:D24C`), then draws the 18-wide tile rows
+(`$02:D0F3` / `$D19C`) into the BG tile map; `$1A:9062` copies the rows to the staging area `$7E:295F..` that the NMI DMA sends to VRAM (`$0400/$0C00`). Pad Up/Down/Left/Right change `$0134/$0135/$0133` and re-run this.
+`tools/mm2/snes/jpview.ts` (`JpViewer`) snapshots the booted state, then for a request sets `$128/$134/$135/$133`, copies the map, calls `$1A:8110` and `$01:B1CF` (the call harness pushes a sentinel
+return and delivers NMIs), and composites BG3/BG2/BG1 of the 144 x 142 pane in correct colours (4 tile-set groups seen: green stone, brown rock, grey stone, and the outdoors set). Another screen's map may be
+swapped in after `$8110` (the art review does this). **LZSS** (`tools/mm2/snes/jplz.ts`, port of `$00:AF0B`): word = output length, then flag byte (MSB first), flag 1 = copy
+word `v` (distance `(v & 0xFFF) + 1`, length `(v >> 12) + 3`), flag 0 = literal; equal to the game's output on 10 of 10 streams of a real boot, and `snes-views.test.ts` pins the `$05:D228` stream's length (`0x5CA0`).
+Verification: the picture is the game's own VRAM + CGRAM after its own routines (no reimplemented art path); null controls: area or facing change gives a different picture, the same request twice is byte-equal.
+Open: the 4 groups' exact meaning per JP screen (the review offers all four on every row), doors / pieces not walked individually.
+
 ### 5.4 Open (JP)
 
-First-person view pieces and the JP text/kana encoding are not decoded (TODO `mm2-snes-jp-view`, `mm2-snes-jp-text`); the primary-pose rule (frame 0) and the on-screen placement of a frame are not checked against the game's own OAM / tilemap code.
+The JP text/kana encoding is not decoded (TODO `mm2-snes-jp-text`); the JP first-person view is solved in §5.5. The primary-pose rule (frame 0) and the on-screen placement of a frame are not checked against the game's own OAM / tilemap code.
 
 ## 6. Paths tried
 
@@ -157,7 +197,11 @@ First-person view pieces and the JP text/kana encoding are not decoded (TODO `mm
 | Monster pictures | "Oracle by finding the frame-0 tile stream in WRAM after `D803`" | Found only for id 1 (coincidence of staging); the tile copy happens in a later routine. Replaced by the pointer + palette oracle |
 | Items | Search `items.dat` 7-byte stat tails | No match: layout open |
 | JP monsters | Search Amiga stat tails / names | No match |
-| JP pictures | LZSS (12-bit window, `$00:AF0B`) on bank-start streams | Garbage: that is the font/tile codec; pictures use `$00:AA0C` (found via the asset table loader at `$02:8171`) |
+| JP pictures | LZSS (12-bit window, `$00:AF0B`) on bank-start streams | Garbage for pictures: pictures use `$00:AA0C` (asset table loader `$02:8171`). **Correction (R6d):** the LZSS is the right codec for the first-person view's tile sets (§5.5), and the font/tile data; the earlier attempt used the wrong streams |
+| JP view | Stub the sound driver entries / run unstubbed | Stalls in the intro VM wait / the `$1D:841E` IPL handshake; a cooperative APU model (§5.5) gets to play |
+| JP view | Look for the wall art in the monster asset table and the raw framed scene banks `$08-$0B/$10` | Not there; the view's tile sets are LZSS streams loaded by `$1A:8110` (found by logging `$00:AF0B` callers during play and following the `$1A:8195` / `$81BA` call sites) |
+| EUR view | Per-piece palette lookup | No such table: `$9F23` stages one palette per area type; rendering by running the routine removes the question |
+| EUR view | disassemble with r2 | No m/x flag tracking, unusable; used a trace-driven listing of executed instructions with real P flags |
 | JP pictures | Static xref scan of `JSL $AF0A` callers | Mostly table-driven calls, no picture loader; a runtime watch on the routine plus a far-pointer table scan found the asset table |
 | JP pictures | Hand port of AA0C | Done after tracing AC3D/ACD8/AD74; verified against the interpreter run of the game's routine, 88 of 88 equal, null controls differ |
 | JP monster pictures | Read the decoded buffer as a 16-wide tile image, crop 64 x 32 cells, pick the busiest-ish cell | Looked like pictures but 138 of 138 wrong: frames cut into strips, class 0 sheets rolled | The sheet is 4 sequential square frames (4x4 or 8x8 tiles by size class); found by the `4 << class` code and a seam-continuity oracle with the grid reading as null control |

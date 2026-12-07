@@ -73,9 +73,9 @@ this file only tracks what's verified vs open, never restates format facts.
 | mm2-rules-pass2 | **harness** | Pass 2: 20+ new units (encounters, round loop, monster side, equipment, treasure, training, gates), ~40 vector sets, HP/SP label fix in `roster.ts` and data-structure.md | `amiga/game-rules.md` sections 10-12, status block at the top | 2026-11-25 |
 | mm2-rules-pass1 | **harness** | RNG, monster unpack, monster/party melee rolls, damage_char, luck save, stat bonus/sync, spell level + SP, training, rest, XP award, kill reward, party power, monster spell dice, SP/gem gates: 36,726 vectors, null controls | `amiga/game-rules.md`, `tools/mm2/rules.ts`, `tools/mm2/rules_oracle/` | 2026-11-25 rules pass 1 |
 | mm2-snes-anim-compose | open | EUR SNES monster pictures: combine eye+mouth patch frames per the D-sequence (some faces stay black) | docs/mm2/snes/data-structure.md §4.1 | 2026-12-07 game-re |
-| mm2-snes-view-palettes | open | EUR SNES view pieces: which bank-start palette each piece uses; 4 invalid rectangles; unreferenced attrib bytes 1-3 | docs/mm2/snes/data-structure.md §4.2, §4.4 | 2026-12-07 game-re |
+| mm2-snes-view-pieces | open | EUR SNES view: 4 invalid piece rectangles, unreferenced attrib bytes 1-3, `$A2` dependence of the map substitution (4 of 240 cases) | docs/mm2/snes/data-structure.md §4.2, §4.4, §4.5 | 2026-12-07 game-re |
 | mm2-snes-font | open | EUR SNES font/UI tiles in bank $0D: cut glyphs, find item stats + event.dat layout | docs/mm2/snes/data-structure.md §3, §4.3 | 2026-12-07 game-re |
-| mm2-snes-jp-view | open | JP SFC: first-person view art (wall pieces, doors) not found; BG mode 7 / bank `$09-$0B` scenes unexplained | docs/mm2/snes/data-structure.md §5.4 | 2026-12-07 game-re |
+| mm2-snes-jp-view | open | JP SFC view: solved by running the game (§5.5); open: meaning of the 4 tile-set groups per JP screen, per-piece doors/decorations, JP area rows' squares beyond the map substitution | docs/mm2/snes/data-structure.md §5.5 | 2026-12-07 game-re |
 | mm2-snes-jp-text | open | JP SFC: text encoding (kana/kanji), JP item and spell tables, primary-pose (frame 0) check against the OAM code | docs/mm2/snes/data-structure.md §5.3-5.4 | 2026-12-07 game-re |
 
 ## Verification ledger (not open work)

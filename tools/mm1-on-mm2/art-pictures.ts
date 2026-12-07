@@ -27,6 +27,8 @@ import { readPictures, renderPicture, MONSTER_TABLE, MONSTER_FULL_WIDTH_FROM_ID,
 import { readAreaRecords, NES_AREA_TO_DOS, type NesAreaRecord } from '../mm1/nes/tables.ts';
 import { readAreas, type Area } from '../mm1/nes/view.ts';
 import { runView, renderFrame } from '../mm1/nes/firstperson.ts';
+import type { EurViewer } from '../mm2/snes/eurview.ts';
+import type { JpViewer } from '../mm2/snes/jpview.ts';
 import { decodeJpPicture, jpPalette, jpPoseRgba, jpSheetRgba, type JpPicture } from '../mm2/snes/jppictures.ts';
 
 /** where the user's NES ROM sits under data/ (a file name, not game text) */
@@ -34,6 +36,8 @@ export const NES_ROM_DIR = 'mm1/nes', NES_ROM_FILE = 'Might & Magic - Secret of 
 
 /** where the user's MM2 JP SNES ROM sits under data/ (a file name, not game text) */
 export const JP_ROM_DIR = 'mm2/snes-jp', JP_ROM_FILE = 'Might and Magic - Book II (Japan).sfc';
+/** R6d: the user's MM2 EUR SNES ROM */
+export const EUR_ROM_DIR = 'mm2/snes', EUR_ROM_FILE = 'Might and Magic II (Europe).sfc';
 
 export interface Rgba { w: number; h: number; data: Uint8ClampedArray<ArrayBuffer> }
 
@@ -150,4 +154,13 @@ export function jpMonsterPicture(rom: Uint8Array, value: number, bg: readonly [n
   if (!p) return null;
   const pal = jpPalette(rom, 0x10 + (value & 15));
   return whole ? jpSheetRgba(p, pal, bg) : jpPoseRgba(p, pal, bg);
+}
+
+/** R6d: the EUR SNES game's own first-person view (area type `type`) of a built-world screen `map` (512 bytes) at (x, y) facing `facing` (0 N .. 3 W); 160 x 120 */
+export function eurViewPicture(v: EurViewer, type: number, map: Uint8Array, x: number, y: number, facing: number): Rgba {
+  return v.render({ type, map, x, y, facing });
+}
+/** R6d: the JP SNES game's own view (tile-set group `group` = `JP_VIEW_SCREENS` index, loaded by a screen of the group) of the built-world map; 144 x 142 */
+export function jpViewPicture(v: JpViewer, screen: number, map: Uint8Array, x: number, y: number, facing: number): Rgba {
+  return v.render({ screen, map, x, y, facing });
 }

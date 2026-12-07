@@ -1509,3 +1509,13 @@ id is one of the row's first three MM2 candidates (`art.ts` `jpCandidates`); are
 `jp<value>`. Old tables and picks load unchanged (a row without `jp` has no JP choice); a generation without the ROM keeps the table's JP candidates. The gate returns `{ src: 'jp' }`; `view.ts` fetches the ROM only
 for a JP pick and draws the primary pose in the monster box (the game's own decoder, `art-pictures.ts` `jpMonsterPicture`), falling back to MM1 EGA without the ROM (`withRom`). Review sheet: green-frame JP choices,
 pose plus whole sheet, labelled with the MM2 monsters whose JP record uses it (exact byte match; generated sheet only). Open: `m1m2-art-jp-more` (browser check, pose rule, area rows).
+
+### R6d note (2026-12-07): the two SNES editions' first-person views as area choices
+
+Area rows gain two choices from the user's SNES ROMs (`ART_VERSION = 4`, new `snes` field): the **EUR** view (`snes` = EUR area types, world kind's type first, indoor {0,1,2,5} / outdoor {3,4,6};
+pick `4000 + type`, picks file `eu<type>`; `tools/mm2/snes/eurview.ts`) and the **JP** view (`jp` = `1600 + group`, the four tile-set groups of the JP area ranges 0-4 / 5-32 / 33-54 / 55+; pick `2000 + value`,
+picks file `jpv<group>`; `tools/mm2/snes/jpview.ts`). Both run the game's own view routine on the 65816 harness (spec: `docs/mm2/snes/data-structure.md` 4.5 and 5.5) with the built world's
+map for the square swapped in (EUR: 256-byte wall half; JP: 512 bytes), same squares and facings as the other previews. The gate returns `{ src: 'snes' }` / `{ src: 'jp', value >= 1600 }`; `view.ts` fetches
+the ROM at run time (`data/mm2/snes/`, `data/mm2/snes-jp/`), boots the viewer lazily (EUR about 8M, JP about 22M interpreted steps, a few seconds; the EGA walker shows meanwhile) and falls back to MM1 EGA
+without the ROM (`withRom(..., haveJp, haveEur)`). Old tables and picks load unchanged; a generation without a ROM keeps the table's candidates. Review sheet: orange frame = EUR views, green = JP views, one option per
+type / group. The 4 JP groups' meaning per screen is not known, so every row offers all four. Open: `m1m2-art-jp-more`.
