@@ -11,6 +11,9 @@
  * - R6b, NES (from the user's MM1 NES ROM): a monster picture = the NES picture module's record (tools/mm1/nes/pictures.ts, 64 x 64 sprite or a
  *   background map); an area = the game's own first-person view routine run on the 6502 interpreter for the same square and facing
  *   (tools/mm1/nes/firstperson.ts), 256 x 96, NES area = `NES_AREA_TO_DOS` inverted. Colours: the NES spec's master palette table (rom.ts, hyp).
+ * - R6c, MM2 JP SNES (from the user's ROM): a monster picture = the game's own picture decoder on the 65816 interpreter (tools/mm2/snes/jppictures.ts) for the
+ *   asset index of a jp value (`asset * 16 + palette nibble`), in the palette block 0x10 + nibble; the primary 64 x 32 pose trimmed to its content (hyp),
+ *   or the whole sheet for the review sheet.
  */
 import { Mm1Mem, image, egaSetup, startUp } from '../mm1/remake/image.ts';
 import { rtRun } from '../mm1/remake/runtime.ts';
@@ -24,9 +27,13 @@ import { readPictures, renderPicture, MONSTER_TABLE, MONSTER_FULL_WIDTH_FROM_ID,
 import { readAreaRecords, NES_AREA_TO_DOS, type NesAreaRecord } from '../mm1/nes/tables.ts';
 import { readAreas, type Area } from '../mm1/nes/view.ts';
 import { runView, renderFrame } from '../mm1/nes/firstperson.ts';
+import { decodeJpPicture, jpPalette, jpPrimaryCell, jpRegionRgba, type JpPicture } from '../mm2/snes/jppictures.ts';
 
 /** where the user's NES ROM sits under data/ (a file name, not game text) */
 export const NES_ROM_DIR = 'mm1/nes', NES_ROM_FILE = 'Might & Magic - Secret of the Inner Sanctum (USA).nes';
+
+/** where the user's MM2 JP SNES ROM sits under data/ (a file name, not game text) */
+export const JP_ROM_DIR = 'mm2/snes-jp', JP_ROM_FILE = 'Might and Magic - Book II (Japan).sfc';
 
 export interface Rgba { w: number; h: number; data: Uint8ClampedArray<ArrayBuffer> }
 
@@ -127,4 +134,20 @@ export function nesViewPicture(rom: NesRom, s: number, x: number, y: number, fac
   if (a < 0) return null;
   const d = nesData(rom);
   return fromNes(renderFrame(rom, d.areas[a], runView(rom, d.recs[a], x & 15, y & 15, facing & 3)), [0, 0, 0]);
+}
+
+// ---- R6c: MM2 JP SNES pictures ----------------------------------------------------------------------------------------------------------------------------------------------
+const jpCache = new WeakMap<Uint8Array, Map<number, JpPicture | null>>();
+function jpSheet(rom: Uint8Array, asset: number): JpPicture | null {
+  let m = jpCache.get(rom);
+  if (!m) { m = new Map(); jpCache.set(rom, m); }
+  if (!m.has(asset)) m.set(asset, decodeJpPicture(rom, asset));
+  return m.get(asset)!;
+}
+/** the picture of a jp value (`asset * 16 + palette nibble`): the primary pose (default) or the whole sheet; null for an unused asset slot */
+export function jpMonsterPicture(rom: Uint8Array, value: number, bg: readonly [number, number, number] = [0, 0, 0], whole = false): Rgba | null {
+  const p = jpSheet(rom, value >> 4);
+  if (!p) return null;
+  const pal = jpPalette(rom, 0x10 + (value & 15));
+  return jpRegionRgba(p, pal, whole ? { x: 0, y: 0, w: p.asset.wt * 8, h: p.asset.ht * 8 } : jpPrimaryCell(p), bg, !whole);
 }

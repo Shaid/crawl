@@ -104,7 +104,38 @@ the boot: `$0D:90C0`, `$0D:B0C0`, `$0D:8000`, `$0D:BFE0`. Not yet cut into glyph
 - Embedded tables: `map.dat`+`attrib.dat` interleaved, **576 bytes per screen** from file 0x18000
   (512 map + 64 attrib): **48 of 60 maps byte-equal**, **36 of 60 attrib blocks equal** (test). Monster records do
   not appear as Amiga records (no 10-byte stat tail match): open.
-- Open: the picture/monster format, the compression, text encoding (kana/kanji), where monsters.dat went.
+- Superseded below: the compression, picture and monster format are decoded (5.1-5.4). Still open: text encoding (kana/kanji), JP first-person view art.
+
+### 5.1 Asset table (confirmed)
+
+90 three-byte far pointers (`bank:addr`, LoROM) at file 0x10000 (`$02:8000`), index = asset id; slots 76 and 81 are empty (88 streams). Loader at
+`$02:8171..817B` hands the pointer to the picture decoder. Each stream starts `type w h` (w, h in 8x8 tiles); the old "header `0F 10 10`" is type 0x0F, 16x16
+tiles. 7 assets are 16x4 tiles, the rest 16x16 (128x128 px sheets).
+
+### 5.2 Picture codec `$00:AA0C` (confirmed: TypeScript port equal to the game's routine on all 88 streams)
+
+A context-modelled bit coder (not LZ): header, then an MSB-first bit stream of (colour, run) pairs painting the image as one linear pixel sequence
+(a run may wrap rows). Colour = move-to-front rank under the context of the previous colour (the first context is `type`): bits `1x` -> rank x, `00x` ->
+2+x, `010xx` -> 4+xx, `011xxx` -> 8+xxx; each of the 16 contexts owns a 16-entry list initialised from file 0x290B (`$00:A90B`, 256 bytes); the picked colour moves to
+the front. Run = Elias-gamma with unary prefix: c ones, a zero, c bits; length = (1<<c)+value. Colour 0 leaves the pixel clear. Routines: AC3D (symbol + MTF),
+ACD8 (run number), AD50 (bit), AD74 (paints a run into four 1bpp planes at `$7F:4000/5000/6000/7000`), AAD5 (assembles planes into row-major 4bpp tiles at `$7F:0000`).
+Port: `tools/mm2/snes/jpcodec.ts`; oracle: the game's routine run on `tools/wizardry6/snes/oracle/cpu65816.ts` (`jppictures.ts` `decodeJpPicture`).
+Test (`__tests__/snes-jp-pictures.test.ts`, skips without the ROM): 88 of 88 byte-equal; null controls (one flipped stream bit, a wrong initial context) differ.
+A second, unrelated codec is a 12-bit-window LZSS at `$00:AF0B` (font / tile / item streams, e.g. `$07:D2D3`); not used for pictures, not ported.
+
+### 5.3 Monster table and pictures (confirmed layout; primary-pose rule hypothesis)
+
+14-byte records at file 0x3715D (`$06:F15D`), 138 valid (the table runs to 144). Bytes 0-11 are Amiga monsters.dat bytes 0x0E-0x19 (HP, AC, damage, speed
+retuned); byte 7 = the Amiga picture id; **byte 12 = asset index** into 5.1; byte 13 = size class (high nibble) and palette (low nibble: block `0x10 + low`).
+Palettes: 16 BGR555 words at file 0x2127D + 32*n (`$04:927D`, read via `$02:893A` / `$00:9004`). Runtime monster slots: WRAM `$0414`, 0x27 bytes each (field 0x25 asset,
+0x26 size/palette). A sheet holds about 8 poses in 64x32 cells; the picture drawn in the review is the first cell with at least half the busiest cell's lit pixels
+(hypothesis; some are small). Matching to Amiga records: exact bytes 1-7 plus 11 identifies one Amiga record for 121 of 138 JP records (the rest are retuned).
+Assets 82-89 (incl. the large pictures 85-89) are not referenced by monster records. Extractor `npx tsx tools/mm2/snes/extract-jp.ts` -> `build/mm2-snes-jp/` (sheets, monsters, `monsters-sheet.png`).
+
+### 5.4 Open (JP)
+
+First-person view pieces and the JP text/kana encoding are not decoded (TODO `mm2-snes-jp-view`, `mm2-snes-jp-text`); a native check of the primary-pose rule against the game's own sprite
+placement is not done.
 
 ## 6. Paths tried
 
@@ -116,3 +147,6 @@ the boot: `$0D:90C0`, `$0D:B0C0`, `$0D:8000`, `$0D:BFE0`. Not yet cut into glyph
 | Monster pictures | "Oracle by finding the frame-0 tile stream in WRAM after `D803`" | Found only for id 1 (coincidence of staging); the tile copy happens in a later routine. Replaced by the pointer + palette oracle |
 | Items | Search `items.dat` 7-byte stat tails | No match: layout open |
 | JP monsters | Search Amiga stat tails / names | No match |
+| JP pictures | LZSS (12-bit window, `$00:AF0B`) on bank-start streams | Garbage: that is the font/tile codec; pictures use `$00:AA0C` (found via the asset table loader at `$02:8171`) |
+| JP pictures | Static xref scan of `JSL $AF0A` callers | Mostly table-driven calls, no picture loader; a runtime watch on the routine plus a far-pointer table scan found the asset table |
+| JP pictures | Hand port of AA0C | Done after tracing AC3D/ACD8/AD74; verified against the interpreter run of the game's routine, 88 of 88 equal, null controls differ |

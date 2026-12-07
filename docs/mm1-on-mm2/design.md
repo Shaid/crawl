@@ -1500,3 +1500,12 @@ battle screen's leftover option row over the view (MM2's own composition, hyp), 
 5. The ending's XP: **scaled to MM2's XP curve** at the same progress (`m1m2-ending`).
 6. Travel spells: blocked per screen with attrib +0x1A where they would skip MM1's gates. R1 sets the three bits on every screen (1.1); exceptions are a table.
 7. Hooks H1-H4: approved, optional and additive, added only when a round needs them (7.2).
+
+### R6c note (2026-12-07): the MM2 Japanese SNES edition's art as a fourth choice
+
+A monster row can pick the Japanese Super Famicom MM2's picture (ROM under `data/mm2/snes-jp/`; format and codec in docs/mm2/snes/data-structure.md §5). Table format 3
+(`ART_VERSION = 3`): every row gains `jp`. A monster row lists, in candidate order and at most 8, the JP values `asset * 16 + palette nibble` of the JP monsters whose Amiga picture
+id is one of the row's first three MM2 candidates (`art.ts` `jpCandidates`); area rows have none (the JP view is not decoded). A JP pick is stored as `2000 + value` (`ART_JP`); the picks file writes
+`jp<value>`. Old tables and picks load unchanged (a row without `jp` has no JP choice); a generation without the ROM keeps the table's JP candidates. The gate returns `{ src: 'jp' }`; `view.ts` fetches the ROM only
+for a JP pick and draws the primary pose in the monster box (the game's own decoder, `art-pictures.ts` `jpMonsterPicture`), falling back to MM1 EGA without the ROM (`withRom`). Review sheet: green-frame JP choices,
+pose plus whole sheet, labelled with the MM2 monsters whose JP record uses it (exact byte match; generated sheet only). Open: `m1m2-art-jp-more` (browser check, pose rule, area rows).

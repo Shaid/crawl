@@ -15,6 +15,9 @@
  * R6b: a reviewed row may pick the NES version's art (art.ts `ART_NES`): the monster box draws that NES picture, the 3D window the NES game's own view of
  *   the square (art-pictures.ts `nesMonsterPicture` / `nesViewPicture`), both from the user's ROM under data/mm1/nes/ at run time; without the ROM (or
  *   while it loads) the row falls back to MM1's EGA art. NES colours: the NES spec's master palette (hyp).
+ * R6c: a reviewed monster row may pick the MM2 Japanese SNES edition's art (art.ts `ART_JP`): the monster box draws that edition's picture (the game's own
+ *   decoder on the 65816 interpreter, art-pictures.ts `jpMonsterPicture`) from the user's ROM under data/mm2/snes-jp/ at run time; without the ROM (or while it
+ *   loads) the row falls back to MM1's EGA art. Area rows have no JP view.
  * Pictures are read from the user's files over the dev server (`/data/...`) and kept in memory only; while one loads, the EGA path shows.
  * R5e: F7 at the front end cycles the HP-per-level setting (hp-option.ts; the entry's `m1m2hp` command), kept in the title store and applied to each new game.
  */
@@ -28,7 +31,7 @@ import { paintBlits } from '../mm-classic/mm2/view3d';
 import { animFrame } from '../mm-classic/mm2/presenter';
 import { ART_ROWS } from './tables/art';
 import { areaArt, monsterArt, reviewedCount, withRom, AREA_OVERLAND, type ArtRow } from './art';
-import { egaMonsterPicture, anmPicture, anmFromBytes, mm2ViewPicture, nesMonsterPicture, nesViewPicture, NES_ROM_DIR, NES_ROM_FILE, type Rgba } from './art-pictures';
+import { egaMonsterPicture, anmPicture, anmFromBytes, mm2ViewPicture, nesMonsterPicture, nesViewPicture, jpMonsterPicture, NES_ROM_DIR, NES_ROM_FILE, JP_ROM_DIR, JP_ROM_FILE, type Rgba } from './art-pictures';
 import { parseInes, type NesRom } from '../mm1/nes/rom';
 import { MM1_PREFIXES, MM2_PREFIXES, type M1m2World } from './world';
 import { HP_SETTINGS, parseHpSetting, hpSettingOf, type HpSetting } from './hp-option';
@@ -84,7 +87,7 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
   // R7 (play audit): state hooks for headless checks, as MM2's `__mm2Shell` / MM1's `__mm1Shell` (view only; the command goes through the shell)
   (globalThis as unknown as { __m1m2Shell?: unknown }).__m1m2Shell = { state: () => ctx.state() as Mm2State, view: () => Mm2Engine.view(ctx.state() as Mm2State), command: ctx.command };
   const rc = reviewedCount(ROWS);
-  ctx.setStatus(`MM1 on the MM2 engine (non-canonical, dev): MM2 rules on MM2's screen; art: ${rc.mm2} of ${rc.total} picture rows MM2, ${rc.nes} NES (the rest MM1 EGA)`);
+  ctx.setStatus(`MM1 on the MM2 engine (non-canonical, dev): MM2 rules on MM2's screen; art: ${rc.mm2} of ${rc.total} picture rows MM2, ${rc.nes} NES, ${rc.jp} JP SNES (the rest MM1 EGA)`);
 
   // ---- R5e: the HP-per-level setting (hp-option.ts), chosen at the front end: `?m1m2hp=` or F7 there, kept in the title store for later new games ----
   const q = parseHpSetting(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('m1m2hp') : null);
@@ -161,6 +164,19 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
     }
     return nesViews.get(key)!;
   };
+  // R6c: the MM2 JP SNES ROM (loaded once, only when a reviewed row picks JP); null while loading or missing = the EGA fallback
+  const jpFetch = fetcher([JP_ROM_DIR + '/']);
+  const jpRoms = lazy<number, Uint8Array>(async () => jpFetch(encodeURIComponent(JP_ROM_FILE)));
+  const jpPics = new Map<number, HTMLCanvasElement | null>();
+  const jpPicture = (value: number): HTMLCanvasElement | null => {
+    const rom = jpRoms(0); if (!rom) return null;
+    if (!jpPics.has(value)) {
+      let c: HTMLCanvasElement | null = null;
+      try { const p = jpMonsterPicture(rom, value); c = p ? toCanvas(p) : null; } catch (e) { ctx.setStatus(`art: JP picture ${value}: ${(e as Error).message}`); }
+      jpPics.set(value, c);
+    }
+    return jpPics.get(value)!;
+  };
   const blank = document.createElement('canvas'); blank.width = blank.height = 1;   // while MM1's picture loads: an empty box, never MM2's slot picture
   const encounterPicture = (st: Mm2State, ms: number): HTMLCanvasElement | null => {
     const v = Mm2Engine.view(st);
@@ -168,8 +184,9 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
     if (id === undefined) return null;
     const w = st.world as M1m2World, ma = w.mm1 ? monsterArt(ROWS, w.mm1.exe, id) : null;
     if (!ma) return null;
-    const ch = withRom(ma.choice, ma.choice.src !== 'nes' || roms(0) !== null);   // NES pick, no ROM (or loading): EGA; the ROM is fetched only for a NES pick
-    const own = ch.src === 'mm2' ? mm2Picture(ch.value, ms) : ch.src === 'nes' ? nesPicture(ch.value) : null;
+    // NES / JP pick, no ROM (or loading): EGA; each ROM is fetched only for a pick of its own
+    const ch = withRom(ma.choice, ma.choice.src !== 'nes' || roms(0) !== null, ma.choice.src === 'jp' && jpRoms(0) !== null);
+    const own = ch.src === 'mm2' ? mm2Picture(ch.value, ms) : ch.src === 'nes' ? nesPicture(ch.value) : ch.src === 'jp' ? jpPicture(ch.value) : null;
     return own ?? egaPicture(w.mm1.exe, ma.img) ?? blank;
   };
   pictureHooks = {

@@ -75,7 +75,8 @@ this file only tracks what's verified vs open, never restates format facts.
 | mm2-snes-anim-compose | open | EUR SNES monster pictures: combine eye+mouth patch frames per the D-sequence (some faces stay black) | docs/mm2/snes/data-structure.md §4.1 | 2026-12-07 game-re |
 | mm2-snes-view-palettes | open | EUR SNES view pieces: which bank-start palette each piece uses; 4 invalid rectangles; unreferenced attrib bytes 1-3 | docs/mm2/snes/data-structure.md §4.2, §4.4 | 2026-12-07 game-re |
 | mm2-snes-font | open | EUR SNES font/UI tiles in bank $0D: cut glyphs, find item stats + event.dat layout | docs/mm2/snes/data-structure.md §3, §4.3 | 2026-12-07 game-re |
-| mm2-snes-jp-engine | open | JP SFC: crack the compression (banks $0C-$0F/$14/$16, header `0F 10 10`), picture/monster format, text encoding | docs/mm2/snes/data-structure.md §5 | 2026-12-07 game-re |
+| mm2-snes-jp-view | open | JP SFC: first-person view art (wall pieces, doors) not found; BG mode 7 / bank `$09-$0B` scenes unexplained | docs/mm2/snes/data-structure.md §5.4 | 2026-12-07 game-re |
+| mm2-snes-jp-text | open | JP SFC: text encoding (kana/kanji), JP item and spell tables, primary-pose rule check | docs/mm2/snes/data-structure.md §5.3-5.4 | 2026-12-07 game-re |
 
 ## Verification ledger (not open work)
 

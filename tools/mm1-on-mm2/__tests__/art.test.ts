@@ -7,10 +7,10 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ART_ROWS, ART_FINGERPRINT, ART_VERSION } from '../tables/art';
-import { gate, monsterArt, areaArt, areaRowOf, applyPicks, mergeReviews, generateArt, familyFile, formatArtTable, rowId, isChoice, nesOf, pickWord, withRom,
-  ART_MONSTER, ART_AREA, ART_EGA, ART_NES, ART_FORMAT_VERSION, ART_CANDIDATES, AREA_KINDS, AREA_TOWN, AREA_CAVE, AREA_CASTLE, type ArtRow } from '../art';
-import { haveArtFiles, artInputs, mm1File, nesRom, nesMonsterPictures } from '../art-node';
-import { egaMonsterScreen, mm2ViewPicture, nesMonsterPicture, nesViewPicture, nesAreaOf, EGA_MONSTER_BOX, MM2_VIEW_BOX } from '../art-pictures';
+import { gate, monsterArt, areaArt, areaRowOf, applyPicks, mergeReviews, generateArt, familyFile, formatArtTable, rowId, isChoice, nesOf, jpOf, pickWord, withRom, jpCandidates, reviewedCount,
+  ART_MONSTER, ART_AREA, ART_EGA, ART_NES, ART_JP, JP_FROM, JP_MAX, ART_FORMAT_VERSION, ART_CANDIDATES, AREA_KINDS, AREA_TOWN, AREA_CAVE, AREA_CASTLE, type ArtRow } from '../art';
+import { haveArtFiles, artInputs, mm1File, nesRom, nesMonsterPictures, jpRom, jpMonsterRefs } from '../art-node';
+import { egaMonsterScreen, mm2ViewPicture, nesMonsterPicture, nesViewPicture, nesAreaOf, jpMonsterPicture, EGA_MONSTER_BOX, MM2_VIEW_BOX } from '../art-pictures';
 import { lcgFill } from '../../mm1/remake/video';
 import { MONSTER_SLOTS } from '../tables/monsters';
 import { MM1_MONSTERS_AT, MM1_MONSTER_SIZE } from '../content';
@@ -32,7 +32,7 @@ describe('MM1 on MM2, R6: the art table (no data needed)', () => {
       expect(r.cand.length).toBe(r.why.length);
       expect(r.cand.length).toBeLessThanOrEqual(ART_CANDIDATES);
       expect(new Set(r.cand).size).toBe(r.cand.length);
-      for (const v of [...r.cand, ...r.why, ...nesOf(r), r.pick]) expect(Number.isInteger(v)).toBe(true);
+      for (const v of [...r.cand, ...r.why, ...nesOf(r), ...jpOf(r), r.pick]) expect(Number.isInteger(v)).toBe(true);
       expect(typeof r.reviewed).toBe('boolean');
       expect(isChoice(r, r.pick)).toBe(true);
       if (r.kind === ART_AREA) expect(nesOf(r).every(v => v === 0)).toBe(true);
@@ -44,7 +44,7 @@ describe('MM1 on MM2, R6: the art table (no data needed)', () => {
     const src = readFileSync(resolve('tools/mm1-on-mm2/tables/art.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     expect(/['"`]/.test(src)).toBe(false);
     const words = new Set(src.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []);
-    const allowed = new Set(['export', 'const', 'ART_FINGERPRINT', 'ART_VERSION', 'ART_ROWS', 'kind', 'index', 'cand', 'why', 'nes', 'pick', 'reviewed', 'true', 'false',
+    const allowed = new Set(['export', 'const', 'ART_FINGERPRINT', 'ART_VERSION', 'ART_ROWS', 'kind', 'index', 'cand', 'why', 'nes', 'jp', 'pick', 'reviewed', 'true', 'false',
       'mm1Monsters', 'mm1Pictures', 'mm2Pictures', 'areaRows']);
     expect([...words].filter(w => !allowed.has(w))).toEqual([]);
     // the formatter writes the same shape
@@ -125,14 +125,14 @@ describe('MM1 on MM2, R6b: NES choices in the art table (no data needed)', () =>
     const picked = applyPicks(rows, 'm4=nes40\na0=nes\n').rows;
     const back = loadTable(formatArtTable(picked, ART_FINGERPRINT));
     expect(back.version).toBe(ART_FORMAT_VERSION);
-    expect(back.rows).toEqual(picked.map(r => ({ ...r, nes: nesOf(r) })));
+    expect(back.rows).toEqual(picked.map(r => ({ ...r, nes: nesOf(r), jp: jpOf(r) })));
     // the committed table too
     const committed = loadTable(readFileSync(resolve('tools/mm1-on-mm2/tables/art.ts'), 'utf8'));
-    expect(committed.rows).toEqual(ROWS.map(r => ({ ...r, nes: [...nesOf(r)] })));
+    expect(committed.rows).toEqual(ROWS.map(r => ({ ...r, nes: [...nesOf(r)], jp: [...jpOf(r)] })));
   });
 
   it('old format and old picks: a version-1 table (no nes) loads, gates and takes its old picks; a later generation keeps those reviews', () => {
-    const v1 = formatArtTable(ROWS, ART_FINGERPRINT).replace(/export const ART_VERSION = \d+;\n/, '').replace(/ nes: \[[\d, ]*\],/g, '');
+    const v1 = formatArtTable(ROWS, ART_FINGERPRINT).replace(/export const ART_VERSION = \d+;\n/, '').replace(/ nes: \[[\d, ]*\],/g, '').replace(/ jp: \[[\d, ]*\],/g, '');
     const old = loadTable(v1);
     expect(old.version).toBeUndefined();
     expect(old.rows.length).toBe(ROWS.length);
@@ -168,6 +168,52 @@ describe('MM1 on MM2, R6b: NES choices in the art table (no data needed)', () =>
     expect(withRom({ src: 'nes', value: 40 }, true)).toEqual({ src: 'nes', value: 40 });
     expect(withRom({ src: 'mm2', value: 3 }, false)).toEqual({ src: 'mm2', value: 3 });
     expect(withRom({ src: 'ega' }, false)).toEqual({ src: 'ega' });
+  });
+});
+
+describe('MM1 on MM2, R6c: JP SNES choices in the art table (no data needed, made-up rows)', () => {
+  const rows: ArtRow[] = [{ kind: ART_MONSTER, index: 4, cand: [26, 1, 7, 9], why: [0, 0, 0, 0], nes: [12], jp: [455, 456, 1320], pick: ART_EGA, reviewed: false },
+    { kind: ART_AREA, index: 0, cand: [1], why: [1], nes: [0], pick: ART_EGA, reviewed: false },
+    { kind: ART_MONSTER, index: 5, cand: [8], why: [0], pick: ART_EGA, reviewed: false }];   // a format 1 / 2 row: no `jp`
+
+  it('candidates: the JP values of the monsters using the first JP_FROM MM2 candidates, in candidate order, no repeats, at most JP_MAX', () => {
+    const jp = [{ picture: 1, value: 20 }, { picture: 26, value: 10 }, { picture: 26, value: 11 }, { picture: 1, value: 10 }, { picture: 9, value: 99 }, { picture: 7, value: 30 }];
+    expect(JP_FROM).toBe(3);
+    expect(jpCandidates(jp, [26, 1, 7, 9])).toEqual([10, 11, 20, 30]);      // 9 is the fourth candidate: not used
+    expect(jpCandidates(jp, [5])).toEqual([]);
+    const many = Array.from({ length: 20 }, (_, i) => ({ picture: 2, value: i }));
+    expect(jpCandidates(many, [2])).toHaveLength(JP_MAX);
+  });
+
+  it('picks: jp<value> for monster rows among their jp candidates; area rows refuse it; the gate draws JP only reviewed', () => {
+    const r = applyPicks(rows, 'm4=jp456\nm4=jp9\na0=jp1\nm5=jp1\nm4=jp\nm4=3456\n');
+    expect(r.applied).toBe(1);
+    expect(r.errors).toHaveLength(5);
+    expect(r.rows[0]).toMatchObject({ pick: ART_JP + 456, reviewed: true });
+    expect(gate(r.rows, ART_MONSTER, 4)).toEqual({ src: 'jp', value: 456 });
+    expect(gate([{ ...r.rows[0], reviewed: false }], ART_MONSTER, 4)).toEqual({ src: 'ega' });   // null control
+    expect(gate([{ ...r.rows[0], jp: [455] }], ART_MONSTER, 4)).toEqual({ src: 'ega' });           // no longer a candidate
+    expect(pickWord(ART_MONSTER, ART_JP + 456)).toBe('jp456');
+    expect(isChoice(rows[0], ART_JP + 1320)).toBe(true);
+    expect(isChoice(rows[0], ART_JP + 12)).toBe(false);
+    expect(isChoice(rows[0], ART_NES + 12)).toBe(true);                                             // the NES range is untouched
+    // a regeneration without the JP ROM (jp undefined) keeps the table's candidates and the review; one that drops the candidate drops the review
+    expect(mergeReviews([{ ...rows[0], jp: undefined }], r.rows).rows[0]).toMatchObject({ pick: ART_JP + 456, reviewed: true, jp: [455, 456, 1320] });
+    expect(mergeReviews([{ ...rows[0], jp: [455] }], r.rows).rows[0].reviewed).toBe(false);
+    expect(reviewedCount(r.rows)).toMatchObject({ reviewed: 1, jp: 1, nes: 0, mm2: 0 });
+  });
+
+  it('old tables: a row without jp has no JP choice; NES picks and MM2 picks are unchanged', () => {
+    expect(jpOf(rows[2])).toEqual([]);
+    expect(applyPicks(rows, 'm5=jp1\n').applied).toBe(0);
+    expect(applyPicks(rows, 'm4=nes12\nm5=8\n')).toMatchObject({ applied: 2 });
+  });
+
+  it('fallback without the ROM: a JP choice draws MM1 EGA (default and explicit); other choices are unchanged', () => {
+    expect(withRom({ src: 'jp', value: 456 }, true)).toEqual({ src: 'ega' });
+    expect(withRom({ src: 'jp', value: 456 }, true, false)).toEqual({ src: 'ega' });
+    expect(withRom({ src: 'jp', value: 456 }, false, true)).toEqual({ src: 'jp', value: 456 });
+    expect(withRom({ src: 'nes', value: 4 }, true)).toEqual({ src: 'nes', value: 4 });
   });
 });
 
@@ -234,3 +280,29 @@ describe.skipIf(!have)('MM1 on MM2, R6: the art table against the user files', (
 
 /** the MM1 picture of MM1 record `i` (art.ts mm1PictureOf, via the monster table) */
 function monsterArtIdx(exe: Uint8Array, i: number): number { return exe[MM1_MONSTERS_AT + i * MM1_MONSTER_SIZE + 0x1f]; }
+
+const jp = have ? jpRom() : null;
+describe.skipIf(!have || !jp)('MM1 on MM2, R6c: JP candidates against the user\'s MM2 JP ROM', () => {
+  it('every monster row has JP candidates drawn from its first MM2 candidates; area rows have none; the table equals a regeneration', () => {
+    const refs = jpMonsterRefs(jp)!;
+    for (const r of ROWS) {
+      if (r.kind === ART_AREA) { expect(jpOf(r)).toEqual([]); continue; }
+      expect([...jpOf(r)]).toEqual(jpCandidates(refs, r.cand));
+    }
+    expect(ROWS.some(r => jpOf(r).length > 1)).toBe(true);
+  });
+
+  it('every JP candidate draws: a primary pose in its own colours, not a blank box', () => {
+    for (const id of new Set(ROWS.flatMap(r => [...jpOf(r)]))) {
+      const p = jpMonsterPicture(jp!, id)!;
+      expect(p).not.toBeNull();
+      expect(p.w).toBeGreaterThan(8);
+      expect(p.h).toBeGreaterThan(8);
+      expect(p.w).toBeLessThanOrEqual(64);
+      expect(p.h).toBeLessThanOrEqual(32);
+      const colours = new Set<number>();
+      for (let i = 0; i < p.w * p.h; i++) colours.add((p.data[4 * i] << 16) | (p.data[4 * i + 1] << 8) | p.data[4 * i + 2]);
+      expect(colours.size).toBeGreaterThan(2);
+    }
+  });
+});
