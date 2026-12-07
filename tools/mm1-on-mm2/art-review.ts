@@ -29,6 +29,10 @@ import { newGameState, viewPicture, Mm2Engine } from '../mm2/remake/engine.ts';
 import { g } from '../mm2/rules-mem.ts';
 import { decodeImage32, type Image32File } from '../mm2/image32.ts';
 import { paintBlits } from '../mm-classic/mm2/view3d.ts';
+import { mm1MonsterRec, MM1_MONSTER_COUNT } from './content.ts';
+import { decodeMonsters } from '../mm2/monsters.ts';
+import { readMonsters } from '../mm1/nes/tables.ts';
+import { MM1_MAP_SLUGS, mm1MapTitle } from '../mm1/map.ts';
 
 const OUT = resolve('build/m1m2-art');
 const TABLE = resolve('tools/mm1-on-mm2/tables/art.ts');
@@ -39,6 +43,19 @@ const MM1_LIGHT = 0x3c9c, MM2_LIGHT = -31147;
 
 /** every PNG written this run, by its name under png/ (for the standalone page) */
 const written = new Map<string, Buffer>();
+
+/** context captions read from the user's files at run time (names are retail text: they go only into the gitignored sheet) */
+const ctx = { mm1: new Map<number, string[]>(), mm2: new Map<number, string[]>(), nes: new Map<number, string[]>() };
+const push = (m: Map<number, string[]>, k: number, v: string) => { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); };
+function readContext(exe: Uint8Array, mm2Raw: Uint8Array, rom: ReturnType<typeof nesRom>): void {
+  for (let i = 0; i < MM1_MONSTER_COUNT; i++) {
+    const r = mm1MonsterRec(exe, i), name = String.fromCharCode(...r.name.map(b => b & 0x7f)).replace(/[\0 ]+$/, '');
+    push(ctx.mm1, r.image, `${name} (Lv ${(i >> 4) + 1}, HP ${r.hp}, dmg ${r.damage}, ${r.attacks} att)`);
+  }
+  for (const m of decodeMonsters(mm2Raw)) if (m.name) push(ctx.mm2, m.picture & 0x7f, `${m.name} (Lv ${(m.index >> 4) + 1}, HP ${m.hp})`);
+  if (rom) for (const m of readMonsters(rom)) if (m.name) push(ctx.nes, m.picture, `${m.name} (HP ${m.hp})`);
+}
+const list = (xs: readonly string[] | undefined, max = 8) => !xs?.length ? '' : `<ul class="who">${xs.slice(0, max).map(x => `<li>${esc(x)}</li>`).join('')}${xs.length > max ? `<li>+${xs.length - max} more</li>` : ''}</ul>`;
 function png(file: string, p: Rgba, scale = 2): void {
   const out = new PNG({ width: p.w * scale, height: p.h * scale });
   for (let y = 0; y < p.h * scale; y++) for (let x = 0; x < p.w * scale; x++) {
@@ -70,6 +87,7 @@ function main(): void {
   mkdirSync(resolve(OUT, 'png'), { recursive: true });
   const exe = mm1File('MM.EXE'), monpix = mm1File('MONPIX.DTA'), wallpix = mm1File('WALLPIX.DTA');
   const rom = nesRom();
+  readContext(exe, mm2File('monsters.dat')!, rom);
   console.log(rom ? 'NES ROM found: NES candidates shown' : 'no NES ROM under data/mm1/nes/: NES candidates not shown');
   // monster pictures
   const anmDone = new Set<number>(), nesDone = new Set<number>();
@@ -117,7 +135,8 @@ function main(): void {
 function sheet(rows: readonly ArtRow[], areaShots: Map<number, number[]>, src: (png: string) => string): string {
   const choice = (r: ArtRow, value: number, label: string, img: string) => {
     const id = rowId(r), checked = r.reviewed ? r.pick === value : value === ART_EGA;
-    return `<label class="opt${value >= ART_NES ? ' nes' : ''}"><input type="radio" name="${id}" value="${pickWord(r.kind, value)}"${checked ? ' checked' : ''}>${img}<span>${esc(label)}</span></label>`;
+    const who = r.kind !== ART_MONSTER ? '' : value === ART_EGA ? list(ctx.mm1.get(r.index), 99) : value >= ART_NES ? list(ctx.nes.get(value - ART_NES)) : list(ctx.mm2.get(value));
+    return `<label class="opt${value >= ART_NES ? ' nes' : ''}"><input type="radio" name="${id}" value="${pickWord(r.kind, value)}"${checked ? ' checked' : ''}>${img}<span>${esc(label)}</span>${who}</label>`;
   };
   const im = (n: string, cls = '') => `<img${cls ? ` class="${cls}"` : ''} src="${src(n)}" alt="">`;
   const monster = rows.filter(r => r.kind === ART_MONSTER).map(r => {
@@ -134,7 +153,7 @@ function sheet(rows: readonly ArtRow[], areaShots: Map<number, number[]>, src: (
     const hasNes = nesOf(r).length > 0 && shots.every(s => written.has(`a${r.index}-s${s}-nes.png`));
     const opts = [choice(r, ART_EGA, 'keep the MM1 walls', strip(null)), ...r.cand.slice(0, SHOWN).map((c, i) => choice(r, c, `${AREA_LABEL[c] ?? c}: ${whyWords(r.kind, r.why[i]).join(', ')}`, strip(c))),
       ...(hasNes ? [choice(r, ART_NES, 'NES view (the NES game\'s own view of the same squares)', strip('nes'))] : [])];
-    return `<section class="row" id="${id}" data-row="${id}"><h3>Row ${id} <small>${esc(AREA_KINDS[r.index])} screens (${screensOfRow(r.index).length}); pictures: screens ${shots.join(' and ')}${r.reviewed ? ' (already reviewed)' : ''}</small></h3><div class="opts">${opts.join('')}</div></section>`;
+    return `<section class="row" id="${id}" data-row="${id}"><h3>Row ${id} <small>${esc(AREA_KINDS[r.index])} screens (${screensOfRow(r.index).length}); pictures: screens ${shots.join(' and ')}${r.reviewed ? ' (already reviewed)' : ''}</small></h3><p class="areas">MM1 areas: ${esc(screensOfRow(r.index).map(s => `${s} ${mm1MapTitle(MM1_MAP_SLUGS[s] ?? '')}`).join(', '))}</p><div class="opts">${opts.join('')}</div></section>`;
   }).join('\n');
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>MM1 on MM2: art review</title>
@@ -149,6 +168,7 @@ h1{font-size:20px;margin:4px 0} h2{margin-top:32px} h3{margin:0 0 8px;font-size:
 .opt:has(input:checked){border-color:#e0b040;background:#33363d}
 .opt img{image-rendering:pixelated;background:#000;border:1px solid #555}
 .opt img.wide{margin:2px}
+.who{margin:0;padding:0 0 0 16px;text-align:left;font-size:12px;color:#bfe3b0}.areas{font-size:13px;color:#bfe3b0;margin:0 0 8px}
 .opt span{font-size:13px;color:#ccc} input[type=radio]{transform:scale(1.3)}
 #out{position:fixed;left:0;right:0;bottom:0;background:#111;border-top:1px solid #444;padding:10px 24px;display:flex;gap:12px;align-items:center}
 #out textarea{flex:1;height:70px;background:#000;color:#9f9;font:12px monospace}
