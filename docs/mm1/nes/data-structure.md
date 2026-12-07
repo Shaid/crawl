@@ -81,17 +81,70 @@ Distinct counts: 94 ids = **89 distinct monster pictures** (72 sprite + 17 BG); 
 The id -> monster-stat mapping (the 195-monster table of the DOS build) is **not located** (`mm1-nes-monster-table`); NES has 89 distinct
 pictures against 76 in DOS MONPIX, so the NES set is not a subset-by-order of the DOS one.
 
+### 4.3 Monster table - confirmed
+
+> **Correction:** earlier notes said the text was compressed and the monster -> picture mapping not located. Text is **not** compressed (section 7.1)
+> and the mapping is the last byte of each stat record.
+
+Bank 12 (`0x18000`): name pointer table `$80D5` (196 entries x 2), names (16-byte fields, `0xFF`-terminated) from about `$825D`, stat records
+of **17 bytes** from `$8A66` (file `0x18A66`): the DOS 32-byte record minus its 15-byte name, same field order (count, flee, hp, ac, maxdmg,
+attacks, speed, exp LE16, loot, resist-undead, resist, touch, special, threshold, counter) **plus a final picture id** (into the monster picture
+module, section 4). 195 monsters (ids 0..194, same order as DOS) and one all-zero sentinel record.
+Evidence: the game's own loaders `$8066` (name -> `$03B4`) and `$809C` (record -> `$03C4..$03D4`, byte 16 = `$03D4` = the picture id the
+battle code then loads) were run on the 6502 harness (`cpu.ts`) for all 196 ids with `$03B3` = id: 196/196 records and names equal the table parse
+(`__tests__/nes-tables.test.ts`).
+
+NES vs DOS (`dos-compare.ts`): same 195 monsters in the same order; stat edits: max damage differs in 13 monsters (the early ones are lower),
+HP in 6 (ids 0, 2, 9, 59, 176, 190), speed in 1 (id 0). Picture ids differ for 183 of 195 (the NES module has 84 distinct ids, max 93; DOS 69, max 75):
+the pictures are a different, port-specific set (Japanese-style redraws), so the DOS picture index cannot be reused. About 22 names changed or
+are truncated to 16 chars (renames: vine, devils -> incubus family, barbarians, a mare, a volcano god and a few more; truncation of long names);
+two names are swapped against their stat rows (ids 57/58, hypothesis: ROM quirk). `build/mm1-nes/monster-table.png` shows picture + id +
+picture id + name for all 195.
+
+### 4.4 Item table - confirmed (data), loader not run
+
+Bank 14 (`0x1C000`): 255 records of **11 bytes** from `$80E4`: the DOS 6 attribute bytes (disablements, const bonus id / value, temp bonus id /
+value, max charges), cost **little-endian** 16 bits (DOS: big-endian), damage, acDamage, one extra byte (starting charges, hypothesis). Names:
+256 pointers at `$8BD9` (the 256th is a blank filler), 16-byte fields. Loader at bank 14 `$8049` (record `= $80E4 + 11 * (id - 1)`) read from the
+disassembly. Against DOS: the same 255 items in the same order; names equal apart from the charset (`+1` written without a space, a few shortened
+names); 16 items differ in a stat field (cost 8, disablements 6, damage 1, temp bonus 1: ids 6, 36-38, 42, 54, 55, 72, 73, 116, ...), see
+`build/mm1-nes/data/compare-dos.json`.
+
 ## 5. Area records (confirmed fields, rest raw)
 
 Bank 28 (`0x38000`), pointer table `$8E00`, **55 records** (= MM1's 55 maps), 0x4E bytes each (`$8E6E ...`).
 
 | Offset | Size | Field | Notes |
 |--------|------|-------|-------|
-| 0 | 14 | name | text codes `0-9`, `0x0A-0x23` = A-Z, `0xFE` space, `0xFF` end; some punctuation codes unmapped (`?`) |
-| 14 | 27 | unknown | raw (monster/event/exit parameters? not decoded) |
+| 0 | 14 | name | text codes (section 7.1), `0xFF` end, padded with `0xFE`; loader fixed bank `$D708` -> `$0350` |
+| 0x0E | 1 | unknown | |
+| 0x0F..0x17 | 9 | = DOS getod +0x14..+0x1C | confirmed, 55/55 areas (numeric match against the DOS records) |
+| 0x18 / 0x19 | 2 | = DOS getod +0x2C / +0x2D | confirmed 55/55 |
+| 0x1A / 0x1B | 2 | = DOS getod +0x30 / +0x31 | confirmed 55/55 |
+| 0x1C..0x1E | 3 | = DOS getod +0x1E..+0x20 | confirmed |
+| 0x1F | 1 | = DOS getod +0x1D | confirmed |
+| 0x20 / 0x21 / 0x22 | 3 | = DOS getod +0x21 / +0x2F / +0x22 | +0x22 equal in 51 of 55 areas |
+| 0x25 | 1 | = DOS getod +0x25 | equal in 54 of 55 |
+| 0x26 / 0x27 | 2 | = DOS getod +0x2A / +0x2B | confirmed |
+| 0x28 | 1 | view background index (`$619A`) | loader `$D77D` copies 0x28..0x3D to `$619A..` |
 | 0x29 | 4 | R2..R5 CHR banks of the view | five tilesets: banks 4-7 (6 areas), 8-11 (13), 12-15 (8), 16-19 (8), 20-23 (20) |
 | 0x2D | 1 | 0 | |
-| 0x2E | 16 | 4 BG palettes | area 0 matches the live Sorpigal palette `0F172738 0F071726 0F271838 0F003010` exactly |
+| 0x2E | 16 | 4 BG palettes | area 0 matches the live palette `0F172738 0F071726 0F271838 0F003010` exactly |
+| 0x3E | 12 | unknown (sprite palettes?) | |
+| 0x45..0x48 | 4 | wall code 0..3 -> wall type (`$61B7`..), `0x0F` = no piece | the view reads `$61B7[cell wall field]` (codes: 1 wall, 2 door, 3 torch/special) |
+| 0x4A / 0x4B | 2 | **maze**: bank `25 + k/16`, slot `k%16` | confirmed: code `$D7A8` takes `$61BD*2+$80` as the high byte of the source address |
+| 0x4C / 0x4D | 2 | event code: bank `k/5` (banks 0..10), slot `k%5` | structure confirmed (section 7.3), scripts not decoded |
+
+DOS exits (getod +0x08..+0x13) are **not** in the record (hypothesis: carried by the event code).
+
+### 5.1 Mazes - confirmed
+
+55 mazes of 512 bytes in the **DOS `MAZEDATA` layout** (visual page, then collision page; see docs/mm1/dosega/data-structure.md), 16 per 8 KiB
+bank from bank 25 (bank 28 holds 7 before the area table at `$8E00`). Area indexes 0..34 are the same maze as DOS screen *n*; areas 35..54 are the
+same mazes in another order (NES -> DOS index: 35>43, 36>49, 37>35, 38>36, 39>44, 40>45, 41>46, 42>47, 43>41, 44>42, 45>37, 46>38, 47>39,
+48>40, 49>50, 50>51, 51>52, 52>53, 53>54, 54>48). Differences to DOS (byte count over both pages): area 0: 43, area 9: 16, area 27: 11,
+area 11: 5, areas 1, 2, 53: 2-4, areas 7, 13, 24, 46, 54: 1; every other maze is byte-identical. `__tests__/nes-tables.test.ts` checks the
+permutation (<50 bytes each). Renders: `build/mm1-nes/maps/NN-<dos slug>.png`.
 
 ## 6. First-person view (confirmed composition, partial art)
 
@@ -103,7 +156,7 @@ position `$9F/$A0`, facing `$A2`), `$8508` (background), `$85D4` / `$86C3` (wall
    bytes, both coded as plain bytes with `7F value count` runs. Distinct streams `$BC6C,$BCCA,$BD39,$BD42,$BE09,$BEE1`.
 2. **Wall pieces**: type = `$61B7[cell content]` (0..14), type table `$89AA` -> 20 slot entries (4 bytes: src pointer, dst RAM pointer) ->
    `[w][h][w*h tile ids]` blitted at `(dst-$6500)`: col = off&31, row = off>>5. 15 types x 20 slots = 300 entries (many shared).
-3. Attributes of wall pieces: AND/OR mask tables at `$8834` / `$8884` (bank 23, 4-byte entries -> attribute bytes `$6848+`): **not ported**.
+3. Attributes of wall pieces: AND/OR mask tables at `$8834` / `$8884` (bank 23): not ported by hand - `firstperson.ts` runs the **game's own** routine.
 
 Verification: the game's view routine was run for 25 frames (moves in Sorpigal; wall types 0, 1, 2 seen) with the (type, slot) draw calls
 logged at `$8670`; the static background decode + the logged pieces reproduce the game's tile buffer **384/384 tiles in 25/25 frames**
@@ -111,17 +164,46 @@ logged at `$8670`; the static background decode + the logged pieces reproduce th
 `view.ts` only overlays in a fixed order, so `type-NN-all.png` is a coarse preview. Types 3..14 and tilesets 8-23 are decoded structurally
 but not matched to views (the harness only reached Sorpigal's type 0-2 cave walls); renders with other area themes are **rendered** only.
 
-## 7. Other findings / leads
+### 6.1 Views from the game's code - confirmed
 
-- Game text is 1-off ASCII-like (`char-1`) in places (`INNKEEPER`, `FORCE`); most strings are compressed or table-driven - not decoded.
+`firstperson.ts` `runView` sets the RAM the routine reads (maze page `$6200`, `$9F/$A0/$A1`, facing `$A2` and `$A3..$A5` = facing-1..-3, area bytes at `$6172+`) and runs bank 23 `$8000` on `cpu.ts`; tiles `$6500` and attributes `$6848` are rendered by `view.ts`. This replaces the hand composition for all 55 areas and all 15 wall types (renders: `build/mm1-nes/view/areas.png`, `wall-types.png`: types 0-14 each shown once; the wall-code -> type table is area record 0x45..0x48; types are walls, doors and torch walls per tileset, tileset 4 adds the overland tree / cliff / water pieces). Not yet pixel-compared with a reference screenshot (rendered).
+
+## 7. Text, lists and event code
+
+### 7.1 Text codes - confirmed (font render)
+
+Text is stored plain, one byte per character, and the code **is the tile number** of the text font (CHR 1 KiB banks 0 and 1 = 128 tiles):
+`0-9` digits, `0x0A-0x23` A-Z, `0x24-0x2F` `. , + - / = [ ] : ' ! ?`, `0x30-0x3F` HP / MP / gem / food labels and arrows, `0x40-0x59` a-z,
+`0x5A-0x73` italic capitals, `0x79` `&`, `0x7A/0x7B` quotes, `0xFE` space, `0xFF` line break (`FF FF` ends a message). Implemented in `text.ts`;
+tiles `0x80+` of bank 0 hold kana (unused leftovers). Glyph sheet: `build/mm1-nes/chr/font.png`.
+
+### 7.2 Lists
+
+Bank 19: six class names (6-letter forms with a hyphen) at `0x19B0`, five race names at `0x177B`; alignment, sex and the command menus are in banks 19 and
+29. Bank 20: spell menu labels as two pointer tables (`0x12CF` sorcerer, `0x1432` cleric), 7 pages each of 8,8,8,8,5,5,5 = **47 cells**, equal to DOS's
+47 + 47 spells; cells are short abbreviations, the cell -> DOS spell mapping is a **hypothesis** (page / index order).
+
+### 7.3 Event code - structure confirmed, scripts open
+
+Banks 0..10 hold five areas each (6502 code + text): area `k` = bank `k/5`, slot `k%5` (record 0x4C/0x4D). The code compares party position `$A1`
+(y*16+x) and facing `$A2` against constants and prints messages by `ldx hi / lda lo / jsr $F8BE`. Messages are uncompressed (section 7.1).
+A cross-check of the compared constants against the collision-page special flag (bit 7) of every maze gives a clear match only for some areas
+(shared helper code and tables in the same banks dilute it); the per-square scripts are **not decoded** (`mm1-nes-events`).
+`export-data.ts` scans the banks for message text into `build/mm1-nes/text/` (gitignored).
+
+### 7.4 Other
+
 - PRG `$C000` area: reset code `$FF70`, main loop `$C04F`, NMI task flags `$6151` (bit 7 menu/map update, bit 5 palette `$C29F`),
-  sprite-0-less split via MMC3 IRQ.
-- Title: frames `ids 0..` of the portrait module (owl, flames, swirl) are animation frames of the title/intro; logo letters are BG tiles in CHR sheet 4/5.
+  sprite-0-less split via MMC3 IRQ. Bank-switch helpers `$C2C4` (R6) / `$C2F2` (R7) shadow the registers at `$0511/$0512`.
+- RLE tilemap streams (`7F value count`) in bank 14 near `0x1B20` are UI screen layouts (not decoded).
 
 ## 8. Paths tried
 
 | Approach | Result | Why |
 |----------|--------|-----|
+| Treat text as compressed / search for a decompressor | none exists | plain text with a custom charset (code = font tile); found by matching char-offset patterns of known words |
+| Monster -> picture mapping via battle code | solved | last byte of the 17-byte record; checked with the game's loaders on the harness (196/196) |
+| Hand-composition of walls with an AND/OR attribute port | superseded | running the game's view routine reproduces tiles and attributes directly |
 | Look for a tile compressor (PRG 256 KiB, CHR 256 KiB) | not needed | CHR-ROM, raw 2bpp |
 | Read CHR sheets as 16-wide images | monsters look "split" | 1 KiB bank = one 8-wide row-major picture; sheets interleave its rows |
 | Portrait module with the monster tile order | garbled scenes/faces | portraits use the 16-wide half layout (`$8C54`) |

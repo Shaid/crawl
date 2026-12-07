@@ -9,6 +9,7 @@ import { resolve } from 'node:path';
 import { writePNG } from '@seer-project/pipeline';
 import { parseInes, decodeTile, CHR_BANK, type NesRom } from './rom.ts';
 import { readAreas, readViewBackgrounds, readWallPieces, renderViewBuffer, composeTiles, WALL_TYPES } from './view.ts';
+import { exportData } from './export-data.ts';
 import { readPictures, renderPicture, MONSTER_TABLE, PORTRAIT_TABLE, MONSTER_FULL_WIDTH_FROM_ID, type Picture } from './pictures.ts';
 
 /** One representative area per CHR tileset (area 0, 10, 5, 11, 14 -> bg banks 4, 8, 12, 16, 20). */
@@ -106,6 +107,7 @@ img{image-rendering:pixelated;background:#000;width:128px}img.sheet{width:384px}
 <h1>Areas (${areas.length})</h1><pre>${areas.map((a) => `${a.index} ${a.name} banks ${a.bgBanks.join(',')}`).join('\n')}</pre>
 <h1>Raw CHR sheets (16 tiles wide, 16 KiB each)</h1>${Array.from({ length: 16 }, (_, s) => `<figure><img class="sheet" src="chr/sheet-${String(s).padStart(2, '0')}.png"><figcaption>sheet ${s}</figcaption></figure>`).join('')}`;
   writeFileSync(resolve(out, 'index.html'), html);
+  exportData(rom, out, existsSync(resolve('data/mm1/dosega')) ? resolve('data/mm1/dosega') : null);
   console.log(`monsters ${monsters.length}, portraits ${portraits.length}, CHR sheets 16 -> ${out}`);
 }
 
