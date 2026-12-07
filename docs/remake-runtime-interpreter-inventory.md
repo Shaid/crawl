@@ -22,7 +22,7 @@ diverges in play where vectors are thin.
 |---|---|---|---|---|
 | Black Crypt | 0 | - | - | `remake/music.ts` and the ending are ports write for write; musashi is oracle only |
 | Wizardry 6 | 0 | - | - | the engine runs ports over the user's data; Unicorn is oracle only |
-| MM2 | 5 sites left (R1, R4, R5, R9, R10; R2, R3, R6-R8 retired 2026-12-08) | 1 (explore commands) | 4 | closest to done; most have ports of the state half already |
+| MM2 | 4 sites left (R1 narrowed, R4, R5, R10; R2, R3, R6-R9 retired 2026-12-08) | 1 (explore commands D, M, the sheet) | 4 | closest to done; most have ports of the state half already |
 | MM1-on-MM2 | 6 | 1 (XGATE) | 5 (inherits MM2's view/item page; NES and SNES art) | the NES/SNES boots are art only |
 | MM1 | 6 entry families, covering most of MM.EXE | nearly all | - | the big one: events, screens, battle, loads, sound, start-up |
 
@@ -35,7 +35,7 @@ commands (state-bearing, M), MM2's 3D view redraw (draw-only but every frame, M)
 
 | id | Site | Routine | For the player | How often | Pinned by | Size / risk |
 |---|---|---|---|---|---|---|
-| R1 | engine.ts:1543 `runCmd` (via `replayCmd`), state written back at ~1571 (`st.mem.win.set(work.win)`) | explore commands C D E M Q / digit, the character sheet CODE+0x907A, trade/use/cast follow-ups (`exp*`, game-rules §24) | the sheet, trade, use, cast, quick ref, map, options from explore | every explore command key | `rules17.py` `exp*`, `__tests__/rules16.test.ts` (interpreter = Unicorn), `rules19.py` `exptrade` | M / medium: the state half is a port job over several handlers; the map-loader calls already go to the verified loader |
+| R1 | engine.ts `runCmd` (via `replayCmd`), state written back by `st.mem.win.set(work.win)`; **narrowed 2026-12-08 (M3 part 1)**: C (options CODE+0x13CCE) and E (exchange CODE+0x20F58) run as ports (`tools/mm2/explore.ts` over the memory-faithful text layer `tools/mm2/textlayer.ts`, run by `remake/explore-run.ts`) | still on the interpreter: D dismiss CODE+0x141F4, M auto-map CODE+0x223A, the character sheet CODE+0x907A (Q / digit) with trade/use/cast follow-ups | the sheet, trade, use, cast, quick ref, map, dismiss from explore | D, M, Q and digit keys | `rules17.py` `exp*`, `rules19.py` `exptrade`; ports: `__tests__/explore.test.ts` (every `expopts` / `expexchange` vector: strict reads, writes incl. the text layer's own bytes, keys, calls, both pages at every key wait; null control), `remake/explore-port.test.ts` (engine states, port = interpreter key by key) | M / medium: the sheet needs the right-panel redraw CODE+0x5E28 (mini map 0x1E74, status 0x560A) at its end in 97% of runs, then 0x8C8A with its handlers; D needs 0x171AC (picture reload 0x5080); M needs M5's view redraw |
 | R2 | **retired 2026-12-08** (was engine.ts typed amounts via screenrun `typedRead`) | typed-number reader CODE+0x3EE0 | bribe (CODE+0x13004), service 126 x/y (CODE+0xD576) | each typed amount | port `numline.ts` `typedRead`: every one of 2,000 `numline` vectors at every key prefix (8,996) equals the routine on the interpreter (`__tests__/numline-runtime.test.ts`), plus 40 random scripts in `remake/typed.test.ts`; null controls | done. The sheet's trade amount still runs the reader as part of R1 until M3 |
 | R3 | **retired 2026-12-08** (was engine.ts `retreatParty` -> `runRoutine(0x11646)`) | `retreat` | a fled / all-run fight's end | each retreat | port `rules16.ts` `retreat`: 3,000 `retreat` vectors (footprint), null controls; engine-level bytes equal to the routine (`remake/typed.test.ts`) | done |
 | R4 | engine.ts:1142 (service waits, `SvcWait.gfx`) | the opcode 0x0E service screens (`pic*`, rules9/rules14 entries) | the pictures of inn, temple, guild, smith, tavern and the other services | each service key | `rules17.py` `pic*` (both pages hashed per key wait), rules16.test.ts | M / medium: state is already the port (`rules8`/`rules12`); needs a port of the screens' drawing (window/text layer) |
@@ -43,7 +43,7 @@ commands (state-bearing, M), MM2's 3D view redraw (draw-only but every frame, M)
 | R6 | **retired 2026-12-08** (engine.ts `gameOverPicture` -> `lines.ts` `gameOverLine`) | game-over window CODE+0x14106 (picture half) | the game-over box | per party loss | the 300 `gameover` vectors' page-0 hash at the key wait; every cell of both pages equal to the routine over 24 engine states (`remake/lines.test.ts`); null control | done |
 | R7 | **retired 2026-12-08** (engine.ts hazard -> `lines.ts` `hazardLine`) | message line CODE+0x54F2 (string CODE+0x121C) | water hazard message | per hazard | every cell of both pages equal to the routine over 24 engine states, 8 with the text windows in memory (`remake/lines.test.ts`); null control | done |
 | R8 | **retired 2026-12-08** (`lines.ts` `blockedLine`, `searchLine`, `restLine`) | blocked-step LAB_0380 CODE+0x5918, search CODE+0x4800 (nothing found), rest CODE+0x19E20 (answered Y) | search / rest / blocked-step message line | per refused step, search, rest | blocked (4 message numbers) and search: every cell of both pages; rest: every cell but the party rows 19-22 (its party redraw is the views' own, from state), 48 rests (refused, rested) over 24 states (`remake/lines.test.ts`) | done; the rest's 'unpaid' line is code grade (same CODE+0x54F2 call, not reached by the test states) |
-| R9 | `tools/mm-classic/mm2/sheet-wait.ts:38` (`new Machine`), engine.ts:1548 `cmdWaitOf` | replays of R1's routine to read the key-wait return address (view only) | remaster sheet layout (which question is open) | per remaster compose in 'command' mode | `SHEET_SITES` table, remaster tests | S once R1 is a port (the port names its wait directly) |
+| R9 | **retired 2026-12-08** (was `sheet-wait.ts` `new Machine` replays) | the key wait's site | remaster sheet layout | - | the engine records the site when the routine stops (`commandWait`: a ported routine's named wait `ctx`, or on the interpreter the calls above the key reader, `screenrun.ts` `waitUp`); `sheet-wait.ts` only maps it (`SHEET_SITES`); remaster / fuzz tests unchanged | done; the sheet's site table goes when the sheet is a port (its waits are named) |
 | R10 | `tools/mm2/cpu.ts:198` `ITEM_SITES` / `installItemPage` (hooks on the interpreter) | 11 paged items.dat record reads | MM1-on-MM2 overflow items inside R1/R4/R5 runs | inside every interpreter run with `xitems` | m1m2 R4b tests | goes away with R1/R4 (the TS ports already read through rules-mem `itemRecAt`) |
 
 The control room (`playControl`, CODE+0x14EA4), front end, main loop, battle menu, services' state, event
@@ -53,8 +53,8 @@ run-time path calls it (the views place the picture from the constants `MONSTER_
 `tools/mm-classic/mm2/presenter.ts`), so it is not a use.
 
 Guard (2026-12-08): `tools/mm2/remake/runtime-guard.test.ts` walks the shell's import graph (static and dynamic
-imports from `tools/remake/engines.ts`) and allows only `tools/mm2/remake/engine.ts` (R1, R4, R5, R10) and
-`tools/mm-classic/mm2/sheet-wait.ts` (R9) to import `m68k.ts` / `cpu.ts` / `screenrun.ts`; a new importer fails, and
+imports from `tools/remake/engines.ts`) and allows only `tools/mm2/remake/engine.ts` (R1, R4, R5, R10; `sheet-wait.ts`
+dropped with R9 on 2026-12-08) to import `m68k.ts` / `cpu.ts` / `screenrun.ts`; a new importer fails, and
 an entry that stops importing must be removed, so the list only shrinks. The cell-picture replayer moved out of
 `cpu.ts` into `tools/mm2/gfx-pages.ts` (re-exported by `cpu.ts`) so views can replay drawings without the
 interpreter.
@@ -102,12 +102,18 @@ affected screens (the browser audit routine), (e) saves from before load.
   drawing through M2. Item reads go through rules-mem `itemRecAt` (retires R10 for these sites). R9 disappears
   because the port reports its wait site. Vectors: `rules17` `exp*`, `rules19` `exptrade`, sheet waits.
   Exit: R1, R9 gone; the remaster's `plan:` steps still byte-equal (remaster tests).
+  **Part 1 done 2026-12-08:** the text layer as a port over the game's memory (`tools/mm2/textlayer.ts`: window /
+  pixel-window records, pens, page word, rastport pointer written as the game writes them, so the `exp*` footprints
+  match), C and E as ports (`explore.ts`, 600 vectors equal incl. pictures; engine parity `remake/explore-port.test.ts`),
+  R9 retired (sites recorded by the engine). The explore vectors stub CODE+0x3D8C whole (a key reader), so the port's
+  cursor key draws nothing either. Left: the sheet (first the right panel CODE+0x5E28 / 0x1E74 / 0x560A, then 0x8C8A and
+  E/R/D/T/S/G/C/U, the trade's reader over the memory layer), D (0x171AC, 0x5080), M (with M5).
 - **M4 service screens (M).** Port the `pic*` drawing over the existing service state ports. Exit: R4 gone;
   `ITEM_SITES` unused at run time (R10 gone; the hooks stay for oracle runs).
 - **M5 3D view (M).** Port CODE+0x53A0 and its composers 0x2ECE / 0x18870 to a blit list. Vectors: `view3d`;
   add a generated sweep over every square/facing of the retail maps (generated/ only) and compare blit lists.
   Exit: R5 gone; the mm-classic view and remaster frame unchanged pixel for pixel on a sample.
-- Stays oracle-only: `m68k.ts`, `cpu.ts`, `screenrun.ts`, `sheet-wait.ts` move to test use; the encounter box
+- Stays oracle-only: `m68k.ts`, `cpu.ts`, `screenrun.ts` move to test use (`sheet-wait.ts` no longer runs anything); the encounter box
   test in `polish.test.ts`.
 
 ### MM1-on-MM2

@@ -1,69 +1,21 @@
 /**
- * Which key wait an explore command's routine is at (view only, read-only): the routine waiting in the engine's 'command' mode (`Mm2State.xc`, game-rules 24.3)
- * is run again on the remake's 68000 interpreter, on a copy of the memory the engine started it from, with the keys so far and no picture; at the key reader
- * that has no answer yet the return address of the reader's call (and of the two calls above it, through the frame links A6) is read off the stack. Nothing
- * is written to the engine's state: the copy is thrown away. The same thing MM1's remaster does with its `wait_` return addresses (`mm1/remaster-data.ts`).
+ * Which key wait an explore command's routine is at (view only, read-only), as the engine recorded it when the routine stopped (`engine.ts` `commandWait`):
+ * a ported routine (`tools/mm2/explore.ts`, inventory M3) names its wait itself (`ctx`); a routine still on the interpreter (inventory R1) leaves the return
+ * address of the key reader's call and of the calls above it. A restored wait is rebuilt by the engine's own replay of the command. This module no longer runs
+ * anything (inventory R9, retired 2026-12-08: it used to replay the routine on its own 68000 interpreter).
  *
  * The sites are code, read off engine runs of the character sheet CODE+0x907A (the `SHEET_SITES` table): the command wait, and the follow-up questions of
- * trade (a member, then an item), use (an item), cast (a level, a spell) and the others. A routine that loads a map inside the run (the sheet's cast of a
- * teleport) is replayed without the loader (the site after it is then `null`: the remaster keeps its plain buttons).
+ * trade (a member, then an item), use (an item), cast (a level, a spell) and the others.
  */
-import { Machine, setupScreen, STACK_TOP } from '../../mm2/cpu';
-import { g } from '../../mm2/rules-mem';
-import { imageOf, engineInMem } from '../../mm2/remake/screenrun';
-import type { Mm2State } from '../../mm2/remake/engine';
+import { commandWait, type Mm2State } from '../../mm2/remake/engine';
 import { NUM_KEY_RET } from '../../mm2/numline';
-
 /** the return addresses (CODE offsets) of the key reader's call and of the calls above it, innermost first */
 export interface WaitSite { at: number; up: number[] }
-
-class Stop extends Error {}
-
-/** a JSR / BSR ends just before `ret` (JSR abs.l 0x4EB9 + 4, JSR d16(PC) 0x4EBA / d16(An) 0x4EA8-F + 2, JSR (An) 0x4E90-7, BSR.W 0x6100 + 2, BSR.S 0x61xx) */
-function isCallReturn(b: { r16(a: number): number }, ret: number): boolean {
-  const w6 = b.r16(ret - 6), w4 = b.r16(ret - 4), w2 = b.r16(ret - 2);
-  return w6 === 0x4eb9 || w4 === 0x4eba || (w4 & 0xfff8) === 0x4ea8 || w4 === 0x6100 || (w2 & 0xfff8) === 0x4e90 || ((w2 & 0xff00) === 0x6100 && (w2 & 0xff) !== 0);
-}
-
-const cache = new WeakMap<object, { n: number; site: WaitSite | null }>();
-
-/** the key wait the routine waiting in 'command' mode is at (null: no routine waits, or the replay did not reach a key wait) */
+/** the key wait the routine waiting in 'command' mode is at (null: no routine waits, or it is a ported routine: see `sheetSite`) */
 export function commandWaitSite(st: Mm2State): WaitSite | null {
-  const c = st.mode === 'command' ? st.xc : null;
-  if (!c || !st.world.exe) return null;
-  const hit = cache.get(c);
-  if (hit && hit.n === c.keys.length) return hit.site;
-  const work = c.snap.clone(), codeLen = imageOf(st.world.exe).code.length;
-  let i = 0, site: WaitSite | null = null;
-  const mc: Machine = new Machine(imageOf(st.world.exe), work, {
-    key: () => {
-      if (i < c.keys.length) return c.keys[i++] & 0xffff;
-      const b = mc.cpu.bus, CB = 0x100000;
-      const at = b.r32(mc.cpu.a[7]) - CB, up: number[] = [];
-      // the calls above: the stack's longwords that point into the code just after a JSR / BSR (return addresses), innermost first
-      for (let a = mc.cpu.a[7] + 4; a < STACK_TOP - 4 && up.length < 6; a += 2) {
-        const r = b.r32(a) - CB;
-        if (r > 2 && r < codeLen && isCallReturn(b, CB + r)) { up.push(r); a += 2; }
-      }
-      site = { at, up };
-      throw new Stop();
-    },
-    num: () => { throw new Stop(); },
-    numReal: true,   // the typed-number reader CODE+0x3EE0 runs as the game's code, as in the engine (game-rules 27)
-    battle: () => { throw new Stop(); },
-    file: n => (/str\.dat$/i.test(n) ? st.world.strdat ?? null : null),
-    calls: [], pages: null,
-    // a map load inside the routine is not replayed (the engine applies it on the routine's own memory); stop there
-    onCall: n => { if (n === 'goto') throw new Stop(); },
-  }, engineInMem(work));
-  try {
-    if (work.r32(g(-31302)) === 0) setupScreen(mc);
-    mc.call(c.entry, c.args, 40_000_000);
-  } catch (e) { if (!(e instanceof Stop)) site = null; }
-  cache.set(c, { n: c.keys.length, site });
-  return site;
+  const w = commandWait(st);
+  return w && w.at !== undefined && w.up ? { at: w.at, up: w.up } : null;
 }
-
 /**
  * The character sheet's key waits (CODE+0x907A, explore; game-rules 24.3), by the return address of the innermost call above the shared key reader (code,
  * read off engine runs of the sheet with the start party; every one under the sheet's own call 0x90E2):
@@ -84,11 +36,15 @@ const SHEET_CALL = 0x90e2;
 /** what the trade's amount wait asks for (gold, gems, food), or null when the sheet does not wait for an amount */
 export function amountKind(st: Mm2State): 'gold' | 'gems' | 'food' | null {
   if (sheetSite(st) !== 'amount') return null;
+  const ctx = commandWait(st)?.ctx;
+  if (ctx !== undefined) return (ctx.slice(7) as 'gold' | 'gems' | 'food') || null;   // 'amount.gold' / '.gems' / '.food'
   return AMOUNT_OF[commandWaitSite(st)?.up[0] ?? -1] ?? null;
 }
 /** the sheet routine's key wait now: a `SHEET_SITES` name, 'amount' (the trade's typed amount), 'other' (the sheet waits elsewhere), or null (no sheet routine waiting) */
 export function sheetSite(st: Mm2State): SheetSite | null {
   if (st.mode !== 'command' || st.xc?.name !== 'view') return null;
+  const ctx = commandWait(st)?.ctx;
+  if (ctx !== undefined) return (ctx in SHEET_SITES ? ctx : ctx.startsWith('amount.') ? 'amount' : 'other') as SheetSite;   // a ported sheet names its wait
   const w = commandWaitSite(st);
   if (!w || !w.up.includes(SHEET_CALL)) return 'other';
   if (w.at === NUM_KEY_RET) return 'amount';

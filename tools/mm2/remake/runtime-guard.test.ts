@@ -3,7 +3,9 @@
  * from the registry tools/remake/engines.ts down through every title's entry and its dynamically imported views, may reach the MM2 68000 interpreter
  * (`m68k.ts`, `cpu.ts`, `remake/screenrun.ts`) only through the modules listed in `ALLOWED`, each with the inventory's exception ids that still need it.
  * The list may only shrink: a new importer fails, and an entry whose module no longer imports the interpreter fails too (remove it, update the inventory).
- * Retired 2026-12-08: R2 (typed-number reader, `numline.ts`), R3 (`retreat`, rules16), R6-R8 (game-over window and message lines, `lines.ts`).
+ * Retired 2026-12-08: R2 (typed-number reader, `numline.ts`), R3 (`retreat`, rules16), R6-R8 (game-over window and message lines, `lines.ts`), R9 (the
+ * sheet's wait sites: `sheet-wait.ts` reads them from the engine, which records them; ported commands name their waits, `remake/explore-run.ts`).
+ * R1 narrowed (M3, first part): C and E run as ports (`tools/mm2/explore.ts` over `textlayer.ts`).
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
@@ -14,7 +16,6 @@ const INTERPRETER = ['tools/mm2/m68k.ts', 'tools/mm2/cpu.ts', 'tools/mm2/remake/
 /** module -> the exceptions it still runs original code for (R10, the item page hooks, rides inside R1 / R4 / R5's runs in cpu.ts) */
 const ALLOWED: Record<string, string[]> = {
   'tools/mm2/remake/engine.ts': ['R1', 'R4', 'R5', 'R10'],
-  'tools/mm-classic/mm2/sheet-wait.ts': ['R9'],
 };
 
 /** value imports, re-exports and dynamic `import('...')` of a module (`import type` left out), relative ones resolved */
@@ -45,23 +46,23 @@ function importers(from: string): { seen: Set<string>; hits: Set<string> } {
 }
 
 describe('run-time rule: who may still reach the MM2 interpreter', () => {
-  it('exactly the listed exceptions (R1, R4, R5, R9, R10), no new importer', () => {
+  it('exactly the listed exceptions (R1, R4, R5, R10), no new importer', () => {
     const { seen, hits } = importers('tools/remake/engines.ts');
     expect(seen.has(resolve(ROOT, 'tools/mm-classic/mm2/view.ts'))).toBe(true);   // the walk follows the dynamic view imports
     expect(seen.has(resolve(ROOT, 'tools/mm2/remake/lines.ts'))).toBe(true);
     expect([...hits].sort()).toEqual(Object.keys(ALLOWED).sort());
-    expect([...new Set(Object.values(ALLOWED).flat())].sort()).toEqual(['R1', 'R10', 'R4', 'R5', 'R9']);
+    expect([...new Set(Object.values(ALLOWED).flat())].sort()).toEqual(['R1', 'R10', 'R4', 'R5']);
   });
   it('the retired sites\' ports reach no interpreter module at all; the views that replay their drawing import none directly', () => {
-    for (const f of ['tools/mm2/numline.ts', 'tools/mm2/rules16.ts', 'tools/mm2/remake/lines.ts', 'tools/mm2/gfx-pages.ts']) {
+    for (const f of ['tools/mm2/numline.ts', 'tools/mm2/rules16.ts', 'tools/mm2/remake/lines.ts', 'tools/mm2/gfx-pages.ts', 'tools/mm2/textlayer.ts', 'tools/mm2/explore.ts', 'tools/mm2/remake/explore-run.ts']) {
       const { seen } = importers(f);
       expect(INTERPRETER.filter(i => seen.has(resolve(ROOT, i))), f).toEqual([]);
     }
-    for (const f of ['tools/mm-classic/mm2/screens.ts', 'tools/mm-classic/mm2/remaster.ts'])
+    for (const f of ['tools/mm-classic/mm2/screens.ts', 'tools/mm-classic/mm2/remaster.ts', 'tools/mm-classic/mm2/sheet-wait.ts'])
       expect(imports(resolve(ROOT, f)).filter(t => INTERPRETER.some(i => resolve(ROOT, i) === t)), f).toEqual([]);
   });
   it('null control: a module that runs the interpreter is seen (the oracle helper screenrun.ts imports cpu.ts)', () => {
     expect(imports(resolve(ROOT, 'tools/mm2/remake/screenrun.ts'))).toContain(resolve(ROOT, 'tools/mm2/cpu.ts'));
-    expect(importers('tools/mm-classic/mm2/sheet-wait.ts').hits.has('tools/mm-classic/mm2/sheet-wait.ts')).toBe(true);
+    expect(importers('tools/mm-classic/mm2/sheet-wait.ts').hits.has('tools/mm2/remake/engine.ts')).toBe(true);
   });
 });

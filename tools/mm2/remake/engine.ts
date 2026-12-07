@@ -27,7 +27,8 @@ import { decodeItems } from '../items';
 import { setFacing } from '../../walker-mm/maze3d';
 import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, ServiceBattle, type BattleTag, type EventIo } from '../rules7';
 import { runService2, serviceAfterBattle, SERVICE2_OF_SELECTOR, SERVICE2_ENTRY, type Service2Name, type SvcIo2 } from '../rules12';
-import { runPicture, imageOf, type Blit } from './screenrun';
+import { runPicture, imageOf, type Blit, type PicRun } from './screenrun';
+import { runPort, PORTED } from './explore-run';
 import { typedNumber, typedRead, type TypedNumber } from '../numline';
 import { gameOverLine, hazardLine, blockedLine, restLine, searchLine } from './lines';
 import { withSounds } from '../sound-calls';
@@ -291,7 +292,16 @@ export interface CmdWait { name: string; entry: number; args: number[]; key: num
   blits?: ViewBlit[] }
 /** the routine's working memory at its key wait, with where it waits (not saved: a restored wait rebuilds it by a view-only replay, `cmdWaitOf`); the remaster's
  * sheet reads the party from it (`view().command.party`), the typed-number reader's line from `line` (`view().command.amount`, game-rules 27) */
-interface CmdAt { n: number; work: FlatMem; at?: number; line?: { keys: number[]; max: number } }
+interface CmdAt { n: number; work: FlatMem; at?: number; line?: { keys: number[]; max: number };
+  /** where the routine waits: a ported routine's named wait (`ctx`), or on the interpreter the calls above the key reader's (`up`, innermost first) */
+  ctx?: string; up?: number[] }
+/** the key wait of the routine waiting in 'command' mode (view only; null when none): the remaster's sheet reads it (`sheet-wait.ts`) */
+export function commandWait(st: Mm2State): { at?: number; up?: number[]; ctx?: string } | null {
+  const c = st.mode === 'command' ? st.xc : null;
+  if (!c) return null;
+  const w = cmdWaitOf(st, c);
+  return w ? { at: w.at, up: w.up, ctx: w.ctx } : null;
+}
 const cmdWork = new WeakMap<CmdWait, CmdAt>();
 /** the game-over window as the routine draws it, per memory (the 'over' mode changes nothing until Enter) */
 const overPics = new WeakMap<FlatMem, GfxOp[] | null>();
@@ -1534,7 +1544,9 @@ function replayCmd(st: Mm2State, c: CmdWait, res?: Uint8Array) {
     if (n === 'goto') { if (cmdGoto(st, work, loaded, a[0], a[1], a[2])) { loaded = work.r8(A(SCREEN)); moved = true; } }
     else if (n === 'rsave') saved = rosterBytes(work);
   };
-  const r = runPicture(st.world.exe!, work, c.entry, c.args, c.keys, st.world.strdat, undefined, { onCall, blits: true, numReal: true });
+  // the ported routines (explore.ts, inventory M3) run as TypeScript; the others still on the interpreter (R1)
+  const r: PicRun & { ctx?: string } = c.name in PORTED ? runPort(st.world.exe!, work, c.name, c.args, c.keys, onCall)
+    : runPicture(st.world.exe!, work, c.entry, c.args, c.keys, st.world.strdat, undefined, { onCall, blits: true, numReal: true });
   return { r, work, loaded, moved, saved: saved as Uint8Array | null };
 }
 /** the routine's memory and wait now (view only): kept from the last run, or after a restore rebuilt by a replay on a copy of the state (its maps and palette record
@@ -1546,7 +1558,7 @@ function cmdWaitOf(st: Mm2State, c: CmdWait): CmdAt | null {
   const res = c.snap.res.slice();   // the resident maps the loader may write: a copy (FlatMem.clone shares them)
   const { r, work } = replayCmd({ ...st, maps: res.subarray(0, st.maps.length), scrPal: st.scrPal ? { ...st.scrPal } : st.scrPal } as Mm2State, c, res);
   if (r.stop !== 'key') return null;
-  const at: CmdAt = { n: c.keys.length, work, at: r.waitAt, line: r.line };
+  const at: CmdAt = { n: c.keys.length, work, at: r.waitAt, line: r.line, up: r.waitUp, ctx: r.ctx };
   cmdWork.set(c, at);
   return at;
 }
@@ -1556,7 +1568,7 @@ function runCmd(st: Mm2State, emit: Emit) {
   for (const [n, a] of r.calls.slice(c.shown)) if (n === 'sound') emit('sound', { id: a[0] });
   c.shown = Math.max(c.shown, r.calls.length);
   if (r.stop === 'key' || r.stop === 'line') {
-    c.gfx = r.ops; c.blits = blitFiles(st, r.blits ?? []); cmdWork.set(c, { n: c.keys.length, work, at: r.waitAt, line: r.line }); st.mode = 'command';
+    c.gfx = r.ops; c.blits = blitFiles(st, r.blits ?? []); cmdWork.set(c, { n: c.keys.length, work, at: r.waitAt, line: r.line, up: r.waitUp, ctx: r.ctx }); st.mode = 'command';
     emit('command-input', { command: c.name, ...(r.line ? { amount: true } : {}) }); return;
   }
   st.xc = null; st.mode = 'explore';
