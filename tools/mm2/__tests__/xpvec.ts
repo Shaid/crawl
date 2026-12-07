@@ -13,7 +13,7 @@ import { type FeText, noText } from '../rules9.ts';
 import { Mm2Exe } from '../../mm-classic/mm2/exe.ts';
 import { RETAIL_DIR } from '../remake/node-files.ts';
 import { startPages, unruns, same } from './picvec.ts';
-import { type Xp, optionsScreen, exchangeCmd } from '../explore.ts';
+import { type Xp, optionsScreen, exchangeCmd, dismissCmd, protectionPanel } from '../explore.ts';
 
 const EXE = resolve(RETAIL_DIR, 'mm2');
 export const haveExe = existsSync(EXE);
@@ -21,10 +21,13 @@ const exe = haveExe ? new Mm2Exe(new Uint8Array(readFileSync(EXE))) : null;
 export const text: FeText = exe ? { pea: s => exe.peaString(s), ovl: s => exe.ovlPea(s), code: a => exe.cstr(a - 0x100000) } : noText;
 
 export type XpOpts = Record<string, boolean>;
-/** the ported units (the others, `expdismiss`, `expmkey`, `expsheet`, `exptrade`, still run on the interpreter: inventory R1) */
+/** the ported units (the others, `expmkey`, `expsheet`, `exptrade`, still run on the interpreter: inventory R1) */
 export const PORT: Record<string, (P: Xp, v: any, o: XpOpts) => number | void> = {
   expopts: P => optionsScreen(P),
   expexchange: P => exchangeCmd(P),
+  expdismiss: P => dismissCmd(P),
+  // rules21 `exppanel`: the right panel's redraw CODE+0x5E28 alone (the sheet's last redraw; no key wait)
+  exppanel: P => protectionPanel(P),
 };
 
 export function playPort(v: any, unit: string, o: XpOpts = {}, keyDelta = false) {

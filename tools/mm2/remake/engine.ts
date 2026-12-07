@@ -38,7 +38,7 @@ import { runService, spellLevelOf, SERVICE_ENTRY, type ServiceName, type SvcIo }
 import { unpackGlobe, GLOBE_LEN, noText, type MenuItem, type FeText } from '../rules9';
 import { characterSheet, optionsScreen } from '../rules15';
 import { commandMenu, nullBcTty, monsterList, partyLines, type Bc, type BcTty, type BcAllowed } from '../rules11';
-import { playFront, menuPick, type FeScreen, type FeWait } from './front';
+import { playFront, menuPick, playPens, fixPlayPens, type FeScreen, type FeWait } from './front';
 import { mapLoader, controlRoom, type CtlSecret, type CtlEnd, type GotoIo } from '../rules13';
 import { codeHunk } from '../../mm-classic/mm2/exe';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
@@ -492,6 +492,7 @@ export function newGameState(world: Mm2World, seed: number, o: Mm2NewGame = {}):
   // each character wields the first thing in the pack (the starters carry their weapon there): the real equip command (harness 13.6)
   if (o.equipAll !== false && !o.front) for (let s = 0; s < s16(m.r16(A(PSIZE))); s++) equipCommand(m, charPtr(m, s), { keys: [], picks: [0x41], kills: [] });
   if (o.front) openFront(st, 'title', () => {});
+  else playPens(m);   // the pen bytes the front end leaves for play (OVL+0xF02): without them the pop-ups draw in the DATA hunk's front-end pens, black in play
   return st;
 }
 /** `front`: start at the title (the front end: menu, roster viewer, creation, then the roster screen picks the party and the town); otherwise the party `party` (default the
@@ -2086,6 +2087,8 @@ export const Mm2Engine: Engine<Mm2World, Mm2State, Mm2Cmd, Mm2Event, Mm2View> = 
     if (st.mode === 'battle' && !o.bk && o.bwait === undefined) st.bwait = peekRound(st);
     // version 1 (before game-rules 20): the map loader's area bytes, the neighbour pages and the view cells were not kept; fill them in (the wandering-roll option is dropped)
     if (o.v === 1 && o.mode !== 'front') { screenBytes(st); syncCell(st); }
+    // a game started without the front end before the fix of 2026-12-08 (the pop-ups' pens were the DATA hunk's): the pair the front end leaves (front.ts `playPens`)
+    if (o.mode !== 'front') for (const x of [mem, ev?.snap, chest?.snap, bk?.snap, ctl?.snap, hz?.snap, xc?.snap]) if (x) fixPlayPens(x);
     return st;
   },
   coverage(): CoverageRow[] { return COVERAGE; },

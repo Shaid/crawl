@@ -131,9 +131,9 @@ export function clearArea(F: Fe, n: number) {
 /** CODE+0x412: the bottom-row prompt of the roster screen */
 const prompt412 = (F: Fe) => { F.t.gotoxy(0x0a, 0x17); putsPea(F, 0x424); };
 /** CODE+0x6DA6: the bottom-row 'Esc to go back' line (the string pointer A4-0x7874) */
-const back6DA6 = (F: Fe) => { F.t.gotoxy(0x0b, 0x17); F.t.puts(ptrStr(F, -0x7874)); };
+export const back6DA6 = (F: Fe) => { F.t.gotoxy(0x0b, 0x17); F.t.puts(ptrStr(F, -0x7874)); };
 /** CODE+0x44E0: a rule over the bottom row */
-function rule44E0(F: Fe) { framePen(F); F.t.gotoxy(2, 0x17); for (let i = 0; i < 0x24; i++) F.t.putc(5); textPen(F); }
+export function rule44E0(F: Fe) { framePen(F); F.t.gotoxy(2, 0x17); for (let i = 0; i < 0x24; i++) F.t.putc(5); textPen(F); }
 /** CODE+0x35AA: is roster index `idx` one of the eight party words */
 export function inParty(m: Mem, idx: number): boolean { for (let k = 0; k < 8; k++) if (s16(m.r16(A(PARTY) + 2 * k)) === s16(idx)) return true; return false; }
 
@@ -330,7 +330,7 @@ function frame60F4(F: Fe) {
   for (const c of [0x0c, 0x15, 0x1f]) t.vline(0x10, 0x12, c);
   textPen(F);
 }
-function message54F2(F: Fe, msg: ArrayLike<number>) {
+export function message54F2(F: Fe, msg: ArrayLike<number>) {
   const t = F.t;
   framePen(F); t.hline(0, 0x27, 0x12);
   if (!F.m.r8(A(-31205))) { framePen(F); for (const [c, r] of [[0x0c, 0x10], [0x15, 0x10], [0x1f, 0x10], [0x0c, 0x12], [0x15, 0x12], [0x1f, 0x12]]) { t.gotoxy(c, r); t.putc(5); } }

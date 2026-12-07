@@ -14,13 +14,19 @@ const have = haveRetail();
 let W: Mm2World | null = null;
 const world = (): Mm2World => (W ??= Mm2Engine.load(retailFiles(), 'amiga') as Mm2World);
 const run = (st: Mm2State, ...c: Mm2Cmd[]) => Mm2Engine.step(st, c);
-const ENTRY: Record<string, number> = { controls: 0x13cce, exchange: 0x20f58 };
-const KEY: Record<string, number> = { controls: 0x43, exchange: 0x45 };
+const ENTRY: Record<string, number> = { controls: 0x13cce, exchange: 0x20f58, dismiss: 0x141f4 };
+const KEY: Record<string, number> = { controls: 0x43, exchange: 0x45, dismiss: 0x44 };
 const pic = (ops: import('../gfx-pages').GfxOp[]) => { const p = new GfxPages(); p.replay(ops); return [p.rows(0), p.rows(1)]; };
 
+/** two hirelings (roster records 24 and 25) after the six characters: party places 7 and 8 */
+const hirelings = (st: Mm2State) => {
+  const P = 0x167ffe - 31082;
+  st.mem.w16(P + 12, 24); st.mem.w16(P + 14, 25); st.mem.w16(0x167ffe - 31066, 8);
+};
 /** both ways from the command's snapshot, after every prefix of `keys` */
-function agree(name: string, keys: number[]) {
+function agree(name: string, keys: number[], prep?: (st: Mm2State) => void) {
   const st = Mm2Engine.newGame(world(), 3, { screen: 0 }) as Mm2State;
+  prep?.(st);
   run(st, { kind: 'command', key: KEY[name] });
   expect(st.mode).toBe('command');
   const c = st.xc!;
@@ -51,6 +57,12 @@ describe.skipIf(!have)('inventory M3: ported explore commands equal the routine 
     agree('exchange', [0x32, 0x20, 0x32]);
     agree('exchange', [0x31, 0x1b]);
   });
+  it('D, dismiss: a character\'s digit (refused), a digit past the party, a hireling\'s digit; Esc; with no hireling', () => {
+    agree('dismiss', [0x31, 0x39, 0x37, 0x1b], hirelings);
+    agree('dismiss', [0x38, 0x1b], hirelings);
+    agree('dismiss', [0x20, 0x1b], hirelings);
+    agree('dismiss', [0x32, 0x1b]);
+  });
   it('null control: a different key script changes the memory or the picture', () => {
     const st = Mm2Engine.newGame(world(), 3, { screen: 0 }) as Mm2State;
     run(st, { kind: 'command', key: 0x45 });
@@ -69,6 +81,19 @@ describe.skipIf(!have)('inventory M3: ported explore commands equal the routine 
       run(s, { kind: 'cmdKey', key: 0x33 });
       expect(s.mode).toBe('explore');
       expect([s.mem.r16(0x167ffe - 31082), s.mem.r16(0x167ffe - 31082 + 4)]).toEqual([p2, p0]);
+    }
+  });
+  it('the engine runs D: a hireling dismissed (save in the middle restores), the party size and places as the routine leaves them', () => {
+    const st = Mm2Engine.newGame(world(), 3, { screen: 0 }) as Mm2State;
+    hirelings(st);
+    run(st, { kind: 'command', key: 0x44 }, { kind: 'cmdKey', key: 0x31 });
+    expect(st.mode).toBe('command');
+    const saved = Mm2Engine.restore(world(), Mm2Engine.save(st)) as Mm2State;
+    for (const s of [st, saved]) {
+      run(s, { kind: 'cmdKey', key: 0x37 });
+      expect(s.mode).toBe('explore');
+      expect(s.mem.r16(0x167ffe - 31066)).toBe(7);
+      expect([s.mem.r16(0x167ffe - 31082 + 12), s.mem.r16(0x167ffe - 31082 + 14)]).toEqual([25, 0xffff]);
     }
   });
 });

@@ -214,12 +214,13 @@ export class TextLayer {
     this.cmdCopyPage(src, dst);
   }
   /** CODE+0x21ED8: a pixel rectangle of one page onto the other (made absolute and clamped by the pixel window) */
-  copyRect(src: number, dst: number, x0: number, y0: number, x1: number, y1: number) {
+  copyRect(src: number, dst: number, x0: number, y0: number, x1: number, y1: number): number {
     src = s16(src); dst = s16(dst);
-    if (src < 0 || src > 1 || dst < 0 || dst > 1 || src === dst) return;
+    if (src < 0 || src > 1 || dst < 0 || dst > 1 || src === dst) return -1;
     const a: [number, number] = [s16(x0), s16(y0)], b: [number, number] = [s16(x1), s16(y1)];
     this.clip(a); this.clip(b); this.orderPx(a, b);
     this.cmdCopy(src, dst, a[0], a[1], b[0], b[1]);
+    return 1;   // D0: driver command 8's
   }
 
   // ---- drawing -------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -230,6 +231,20 @@ export class TextLayer {
     const a: [number, number] = [s16(x0), s16(y0)], b: [number, number] = [s16(x1), s16(y1)];
     this.clip(a); this.clip(b); this.orderPx(a, b);
     for (let y = a[1]; s16(y) <= b[1]; y = s16(y + 1)) this.cmdLine(a[0], y, b[0]);
+  }
+  /** command 5 (CODE+0x22DAE): a vertical line x on pixel rows y0..y1 */
+  cmdVLine(x: number, y0: number, y1: number) {
+    this.gfx('Move', this.rp(), s16(x), s16(s16(y0) + 8));
+    this.gfx('Draw', this.rp(), s16(x), s16(s16(y1) + 8));
+  }
+  /** CODE+0x21D80(x, y0, y1): a vertical line in the pixel window: the window's pen position (+8 / +10, CODE+0x21CCC) = (x, y1), both ends made absolute and
+   * clamped (CODE+0x21728), ordered (CODE+0x213EE), then command 5 */
+  vlinePx(x: number, y0: number, y1: number) {
+    const m = this.m;
+    m.w16(this.pw() + 8, x); m.w16(this.pw() + 10, y1);
+    const a: [number, number] = [s16(x), s16(y0)], b: [number, number] = [s16(x), s16(y1)];
+    this.clip(a); this.clip(b); this.orderPx(a, b);
+    this.cmdVLine(a[0], a[1], b[1]);
   }
   /** CODE+0x2203C: a clip of a loaded picture at (x, y) of the pixel window */
   blit(handle: number, clip: number, x: number, y: number) {
@@ -279,8 +294,8 @@ export class TextLayer {
     for (let i = 0; i < 8; i++) this.cmdLine(x0, y1 - i, x1);
     if (m.r32(A(PW))) this.cmdPen(m.r8(this.pw() + 18));
   }
-  /** CODE+0x218EA: a character (0x100 clears the window, 0x0D / 0x0A new line) */
-  putc(ch: number) {
+  /** CODE+0x218EA: a character (0x100 clears the window, 0x0D / 0x0A new line); D0 */
+  putc(ch: number): number {
     const m = this.m;
     ch &= 0xffff;
     if (ch === 0x100) {
@@ -301,14 +316,15 @@ export class TextLayer {
         if (m.r8(w + 4) > ((m.r8(w + 2) - m.r8(w)) & 0xffff)) { m.w8(this.w() + 4, 0); m.w8(this.w() + 5, m.r8(this.w() + 5) + 1); }
       }
     }
-    const w = this.w();
-    if (m.r8(w + 5) > ((m.r8(w + 3) - m.r8(w + 1)) & 0xffff)) { this.scroll(); m.w8(this.w() + 5, m.r8(this.w() + 5) - 1); }
+    const w = this.w(), row = m.r8(w + 5);
+    if (row > ((m.r8(w + 3) - m.r8(w + 1)) & 0xffff)) { this.scroll(); m.w8(this.w() + 5, m.r8(this.w() + 5) - 1); return -1; }
+    return row;   // D0: the cursor row the routine compared (when the window did not scroll; -1 = not modelled)
   }
   /** CODE+0x22376: a NUL-terminated string; '\n' to the next row; line mode 2 centres each line */
-  puts(s: ArrayLike<number>) {
+  puts(s: ArrayLike<number>): number {
     const m = this.m;
     const mode = m.r8(this.w() + 10) & 3;
-    let p = 0;
+    let p = 0, d0 = -1;
     while (p < s.length && s[p] !== 0) {
       let q = p, n = 0;
       while (q < s.length && s[q] !== 0 && s[q] !== 0x0a) { q++; n++; }
@@ -320,15 +336,17 @@ export class TextLayer {
       const codes: number[] = []; for (let i = 0; i < n; i++) codes.push(s[p + i] & 0xff);
       this.text(codes);
       if (q < s.length && s[q] === 0x0a) {
-        this.putc(0x0a); q++;
-        while (q < s.length && s[q] === 0x0a) { this.putc(0x0a); q++; }
+        d0 = this.putc(0x0a); q++;
+        while (q < s.length && s[q] === 0x0a) { d0 = this.putc(0x0a); q++; }
       } else {
         const w = this.w();
         m.w8(w + 4, m.r8(w + 4) + (n & 0xff));
+        d0 = m.r8(w + 4);
         if (m.r8(w + 4) > ((m.r8(w + 2) - m.r8(w)) & 0xffff)) { m.w8(this.w() + 4, 0); m.w8(this.w() + 5, m.r8(this.w() + 5) + 1); }
       }
       p = q;
     }
+    return d0;   // D0: the cursor column the last line compared (or the last new line's putc); -1 for an empty string (not modelled)
   }
   /** CODE+0x2249C (CODE+0x22480 for a word): an unsigned long right-aligned in `width` cells (at most 24) padded with `pad`, by the digit table A4-24938 */
   number(v: number, width: number, pad: number) {

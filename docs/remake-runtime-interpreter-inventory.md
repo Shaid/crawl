@@ -22,7 +22,7 @@ diverges in play where vectors are thin.
 |---|---|---|---|---|
 | Black Crypt | 0 | - | - | `remake/music.ts` and the ending are ports write for write; musashi is oracle only |
 | Wizardry 6 | 0 | - | - | the engine runs ports over the user's data; Unicorn is oracle only |
-| MM2 | 4 sites left (R1 narrowed, R4, R5, R10; R2, R3, R6-R9 retired 2026-12-08) | 1 (explore commands D, M, the sheet) | 4 | closest to done; most have ports of the state half already |
+| MM2 | 4 sites left (R1 narrowed, R4, R5, R10; R2, R3, R6-R9 retired 2026-12-08) | 1 (explore commands M and the sheet) | 4 | closest to done; most have ports of the state half already |
 | MM1-on-MM2 | 6 | 1 (XGATE) | 5 (inherits MM2's view/item page; NES and SNES art) | the NES/SNES boots are art only |
 | MM1 | 6 entry families, covering most of MM.EXE | nearly all | - | the big one: events, screens, battle, loads, sound, start-up |
 
@@ -35,7 +35,7 @@ commands (state-bearing, M), MM2's 3D view redraw (draw-only but every frame, M)
 
 | id | Site | Routine | For the player | How often | Pinned by | Size / risk |
 |---|---|---|---|---|---|---|
-| R1 | engine.ts `runCmd` (via `replayCmd`), state written back by `st.mem.win.set(work.win)`; **narrowed 2026-12-08 (M3 part 1)**: C (options CODE+0x13CCE) and E (exchange CODE+0x20F58) run as ports (`tools/mm2/explore.ts` over the memory-faithful text layer `tools/mm2/textlayer.ts`, run by `remake/explore-run.ts`) | still on the interpreter: D dismiss CODE+0x141F4, M auto-map CODE+0x223A, the character sheet CODE+0x907A (Q / digit) with trade/use/cast follow-ups | the sheet, trade, use, cast, quick ref, map, dismiss from explore | D, M, Q and digit keys | `rules17.py` `exp*`, `rules19.py` `exptrade`; ports: `__tests__/explore.test.ts` (every `expopts` / `expexchange` vector: strict reads, writes incl. the text layer's own bytes, keys, calls, both pages at every key wait; null control), `remake/explore-port.test.ts` (engine states, port = interpreter key by key) | M / medium: the sheet needs the right-panel redraw CODE+0x5E28 (mini map 0x1E74, status 0x560A) at its end in 97% of runs, then 0x8C8A with its handlers; D needs 0x171AC (picture reload 0x5080); M needs M5's view redraw |
+| R1 | engine.ts `runCmd` (via `replayCmd`), state written back by `st.mem.win.set(work.win)`; **narrowed 2026-12-08 (M3 part 1)**: C (options CODE+0x13CCE) and E (exchange CODE+0x20F58) run as ports (`tools/mm2/explore.ts` over the memory-faithful text layer `tools/mm2/textlayer.ts`, run by `remake/explore-run.ts`); D (dismiss CODE+0x141F4) too since part 2 | still on the interpreter: M auto-map CODE+0x223A, the character sheet CODE+0x907A (Q / digit) with trade/use/cast follow-ups | the sheet, trade, use, cast, quick ref, map, dismiss from explore | D, M, Q and digit keys | `rules17.py` `exp*`, `rules19.py` `exptrade`; ports: `__tests__/explore.test.ts` (every `expopts` / `expexchange` vector: strict reads, writes incl. the text layer's own bytes, keys, calls, both pages at every key wait; null control), `remake/explore-port.test.ts` (engine states, port = interpreter key by key) | M / medium: the sheet's right-panel redraw CODE+0x5E28 (mini map 0x1E74) and status line 0x560A are ported (part 2, `exppanel` / `expdismiss`); left 0x8C8A with its handlers; M needs M5's view redraw |
 | R2 | **retired 2026-12-08** (was engine.ts typed amounts via screenrun `typedRead`) | typed-number reader CODE+0x3EE0 | bribe (CODE+0x13004), service 126 x/y (CODE+0xD576) | each typed amount | port `numline.ts` `typedRead`: every one of 2,000 `numline` vectors at every key prefix (8,996) equals the routine on the interpreter (`__tests__/numline-runtime.test.ts`), plus 40 random scripts in `remake/typed.test.ts`; null controls | done. The sheet's trade amount still runs the reader as part of R1 until M3 |
 | R3 | **retired 2026-12-08** (was engine.ts `retreatParty` -> `runRoutine(0x11646)`) | `retreat` | a fled / all-run fight's end | each retreat | port `rules16.ts` `retreat`: 3,000 `retreat` vectors (footprint), null controls; engine-level bytes equal to the routine (`remake/typed.test.ts`) | done |
 | R4 | engine.ts:1142 (service waits, `SvcWait.gfx`) | the opcode 0x0E service screens (`pic*`, rules9/rules14 entries) | the pictures of inn, temple, guild, smith, tavern and the other services | each service key | `rules17.py` `pic*` (both pages hashed per key wait), rules16.test.ts | M / medium: state is already the port (`rules8`/`rules12`); needs a port of the screens' drawing (window/text layer) |
@@ -106,8 +106,17 @@ affected screens (the browser audit routine), (e) saves from before load.
   pixel-window records, pens, page word, rastport pointer written as the game writes them, so the `exp*` footprints
   match), C and E as ports (`explore.ts`, 600 vectors equal incl. pictures; engine parity `remake/explore-port.test.ts`),
   R9 retired (sites recorded by the engine). The explore vectors stub CODE+0x3D8C whole (a key reader), so the port's
-  cursor key draws nothing either. Left: the sheet (first the right panel CODE+0x5E28 / 0x1E74 / 0x560A, then 0x8C8A and
-  E/R/D/T/S/G/C/U, the trade's reader over the memory layer), D (0x171AC, 0x5080), M (with M5).
+  cursor key draws nothing either.
+  **Part 2 done 2026-12-08:** D (dismiss CODE+0x141F4) runs as a port with the cleanup CODE+0x171AC (encounter off 0x3266 -> 0x23C8C and the picture
+  reload 0x5080 in the cases the engine's memory reaches: nothing to free, nothing freed; other cases throw, never guessed), the status line 0x560A
+  and the party lines: 300 `expdismiss` vectors equal (footprint, D0, pictures), engine parity with hirelings and a mid-command save
+  (`remake/explore-port.test.ts`). The sheet's last redraw, the protection panel CODE+0x5E28 with the mini map 0x1E74 / 0x1D9A / 0x21D80, is ported and
+  equal on 400 new whole-routine vectors (`rules_oracle/rules21.py` `exppanel`: the mini map real, synthetic map pages, tile table, handle and calendar;
+  null control), not yet called at run time. Left: the sheet 0x8C8A with E/R/D/T/S/G/C/U, the spell picker and casts, the trade's reader over the memory
+  layer (then `expsheet` / `exptrade` parity), M (with M5).
+  Found on the way (2026-12-08): the engine's start without the front end (`?front=0`) left the pop-up pens A4-31308 / -31312 at the DATA hunk's
+  front-end pair (0x0E / 0x08, black in the areas' palettes), so every pop-up of play showed as a black box; the front end sets 0x16 / 0x12 (OVL+0xF02).
+  `front.ts` `playPens` now runs on that start too, and restore repairs such saves (`remake/play-pens.test.ts`).
 - **M4 service screens (M).** Port the `pic*` drawing over the existing service state ports. Exit: R4 gone;
   `ITEM_SITES` unused at run time (R10 gone; the hooks stay for oracle runs).
 - **M5 3D view (M).** Port CODE+0x53A0 and its composers 0x2ECE / 0x18870 to a blit list. Vectors: `view3d`;

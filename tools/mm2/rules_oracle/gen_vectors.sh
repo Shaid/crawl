@@ -169,3 +169,6 @@ $PY rules20.py mverb generated/mverb.json --n 3000
 $PY rules20.py pack generated/mverb.json vectors/mverb.json.gz --n 40
 $PY rules20.py mspecial generated/mspecial.json --n 300
 $PY rules20.py pack generated/mspecial.json vectors/mspecial.json.gz --n 12
+# pass 19 (rules21.py, inventory M3): the right panel's protection redraw CODE+0x5E28 with the mini map CODE+0x1E74 run whole (the character sheet's last redraw)
+$PY rules21.py exppanel generated/exppanel.json --n 400
+$PY rules21.py pack generated/exppanel.json vectors/exppanel.json.gz --n 24

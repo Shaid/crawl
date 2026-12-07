@@ -5,7 +5,7 @@
  * The list may only shrink: a new importer fails, and an entry whose module no longer imports the interpreter fails too (remove it, update the inventory).
  * Retired 2026-12-08: R2 (typed-number reader, `numline.ts`), R3 (`retreat`, rules16), R6-R8 (game-over window and message lines, `lines.ts`), R9 (the
  * sheet's wait sites: `sheet-wait.ts` reads them from the engine, which records them; ported commands name their waits, `remake/explore-run.ts`).
- * R1 narrowed (M3, first part): C and E run as ports (`tools/mm2/explore.ts` over `textlayer.ts`).
+ * R1 narrowed (M3, parts 1 and 2): C, E and D run as ports (`tools/mm2/explore.ts` over `textlayer.ts`); M and the sheet are what R1 still covers.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';

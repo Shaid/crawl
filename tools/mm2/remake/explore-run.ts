@@ -9,12 +9,13 @@ import { TextLayer } from '../textlayer.ts';
 import type { FeText } from '../rules9.ts';
 import { Mm2Exe } from '../../mm-classic/mm2/exe.ts';
 import { g, type Mem } from '../rules-mem.ts';
-import { type Xp, optionsScreen, exchangeCmd } from '../explore.ts';
+import { type Xp, optionsScreen, exchangeCmd, dismissCmd } from '../explore.ts';
 
 /** the explore routines that run as ports (by the dispatch's call names, engine.ts `EXPLORE_CMD`) */
 export const PORTED: Record<string, (X: Xp, args: number[]) => number> = {
   controls: X => optionsScreen(X),
   exchange: X => exchangeCmd(X),
+  dismiss: X => dismissCmd(X),
 };
 export interface PortRun {
   ops: GfxOp[];

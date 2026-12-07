@@ -33,6 +33,13 @@ const PSIZE = -31066, PARTY = -31082;
 /** the screens a menu item opens (OVL+0x2DDA's handlers) */
 export const MENU_SCREEN: Record<Exclude<MenuItem, 'town'>, FeScreen> = { about: 'about', backups: 'backups', ram: 'ram', roster: 'view', create: 'create' };
 
+/** the end of OVL+0xE9E..0xF02, after the roster screen hands over a party: the two pen bytes of play, A4-31308 (the pop-up windows' fill pen) = 0x16 and A4-31312 (their
+ * box and text pen) = 0x12. Until then they hold the DATA hunk's values (0x0E / 0x08), which are the front end's pens in its own palette (nwcp.32) and black in
+ * the areas' palettes. Every way into play runs this; the engine's new game without the front end (`front: false`, the shell's `?front=0`) does it too. */
+export function playPens(m: { w8(a: number, v: number): void }) { m.w8(A(-31308), 0x16); m.w8(A(-31312), 0x12); }
+/** a game saved in play before `playPens` ran on the no-front-end start (the DATA hunk's pair still there): the pair the front end would have left */
+export function fixPlayPens(m: { r8(a: number): number; w8(a: number, v: number): void }) { if (m.r8(A(-31308)) === 0x0e && m.r8(A(-31312)) === 0x08) playPens(m); }
+
 /** run `w`'s routine on `m` (already set to the snapshot) with its keys; `t` / `s` draw it (the view) or not (the engine) */
 export function playFront(w: FeWait, m: FlatMem, t: FeTty = nullTty(), s: FeText = noText, onCall?: (name: string, args: number[]) => void): FeResult {
   const keys = [...w.keys], calls: [string, number[]][] = [];
@@ -54,7 +61,7 @@ export function playFront(w: FeWait, m: FlatMem, t: FeTty = nullTty(), s: FeText
         selectPage(F, 1); clearArea(F, 4); copyPage(F, 1, 0);
         m.w8(A(-31202), 0);
         while (rosterScreen(F) === 0) { /* again */ }
-        m.w8(A(-31308), 0x16); m.w8(A(-31312), 0x12);
+        playPens(m);
         let n = 0; while (n < 8 && m.r16(A(PARTY) + 2 * n) !== 0xffff) n++;
         m.w16(A(PSIZE), n);
         break;

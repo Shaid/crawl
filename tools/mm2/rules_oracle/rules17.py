@@ -253,8 +253,9 @@ def explore_keys(unit, rnd, size):
         else: ks.append(rnd.choice([ESC, 0x20, 0x0D, 0x59, 0x4E]))
     return ks + [ESC, ESC]
 
-def gen_explore(unit, trace=False, real_num=False, keys_fn=None, entry=None):
-    """keys_fn(rnd, size): another key script (rules19.py); entry: another routine (default EXPLORE[unit])"""
+def gen_explore(unit, trace=False, real_num=False, keys_fn=None, entry=None, extra=None):
+    """keys_fn(rnd, size): another key script (rules19.py); entry: another routine (default EXPLORE[unit]); extra(e, rnd): more synthetic set-up after the
+    common one (rules21.py)"""
     import rules13, rules16
     entry = EXPLORE[unit] if entry is None else entry
     def gen(n, rnd):
@@ -290,6 +291,7 @@ def gen_explore(unit, trace=False, real_num=False, keys_fn=None, entry=None):
                 st['keys'] = keys_fn(rnd, size) if keys_fn else explore_keys(unit, rnd, size); st['used'] = []; st['pics'] = []; st['calls'] = []; st['fb'] = 0
                 st['nums'] = [rnd.choice([0, 1, 5, 100, rnd.randint(0, 999)]) for _ in range(3)]; st['nused'] = []
                 st['vict'] = []; st['vused'] = []
+                if extra: extra(e, rnd)
                 st['pg'] = SPages(e); st['hn'] = 0; st['saved'] = {}
                 for (pg, r, c), cell in start_cells(seed).items(): st['pg'].cells[pg][r][c] = cell
                 e.uc.mem_write(0x3E0000, bytes(0x10000))
