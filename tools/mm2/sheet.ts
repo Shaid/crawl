@@ -9,8 +9,8 @@
  * `spellSpCost` and its gem / SP gates, rules6 `removePackItem`, rules10 `mapCross`; item records through rules-mem `itemRecAt` with the flags byte the game's code
  * has at the read (cpu.ts `ITEM_SITES`: the remake-only item page of MM1 on MM2).
  *
- * Not ported here: the non-combat spell dispatcher CODE+0xCD90 and its 41 handlers with their own prompts and messages (spell 5 runs the M screen CODE+0x223A,
- * inventory M5). The sheet's cast (C) and an item's spell (U) hand the dispatcher call to the host (`Xp.sub`); without one they stop with an error.
+ * The sheet's cast (C) and an item's spell (U) call the non-combat spell dispatcher CODE+0xCD90, ported with its 41 handlers in `ncspells.ts`; only its spell 5
+ * (Location) hands the M screen CODE+0x223A to the host (`Xp.sub`, inventory R1 / M5).
  *
  * Key waits are named (`XIo.key`'s ctx): command, tradeWhat, tradeWith, tradeItem, use, castLevel, castSpell, share, gather, equip, remove, drop, amount.gold /
  * .gems / .food (the typed reader, its line in `Xp.line`), sheet (CODE+0x907A's own wait), book (the battle sheet's spell book). Retail text and tables are never
@@ -26,6 +26,7 @@ import { equipItem, unequipItem, recalcAc, spellCombatGate, spellLocationGate } 
 import { spellSpCost, spellGemGate, spellSpGate } from './rules.ts';
 import { removePackItem } from './rules6.ts';
 import { mapCross, type MlIo } from './rules10.ts';
+import { ncDispatch, closeCast } from './ncspells.ts';
 
 const A = g;
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
@@ -34,12 +35,6 @@ const GOLD = -10712, GEMS = -10722, FOOD = -10777, ROSTER = -10814;
 
 /** the rules15 routines draw through a Bc; over this text layer only its FeTty half is used */
 const bcOf = (X: Xp, ctx: string): Bc => ({ m: X.m, t: X.t as unknown as Bc['t'], s: X.s, io: { key: () => X.io.key(ctx), poll: () => 0, call: (n, a) => { X.io.call(n, a); return 0; } } });
-/** the host call of a routine not ported (the spell dispatcher CODE+0xCD90): run by the host on the routine's memory and text layer */
-function sub(X: Xp, off: number, args: number[]): number {
-  if (!X.sub) throw new Error(`mm2 sheet: CODE+0x${off.toString(16)} is not ported (no host routine)`);
-  return X.sub(off, args);
-}
-
 // ---- small routines -------------------------------------------------------------------------------------------------------------------------------------------------
 /** CODE+0x0E238(n): the sheet's message n on the message line (row 20; the table A4-28714: below 19 framed by its strings 0 and 1), centred; then a timed wait
  * (CODE+0x6798, an OS-level wait: quiet) */
@@ -361,7 +356,7 @@ export function equipCmd(X: Xp, ch: number) {
 
 // ---- U: use CODE+0xE94A ------------------------------------------------------------------------------------------------------------------------------------------------
 /** CODE+0xF470(ch, power): an item's spell (power & 0x7F) - 1 through the combat and location gates (with their messages), then the non-combat dispatcher
- * CODE+0xCD90 with A4-16140 = A4-31209 = 1 (the host's: not ported) */
+ * CODE+0xCD90 (`ncspells.ts`) with A4-16140 = A4-31209 = 1 */
 function itemSpell(X: Xp, ch: number, power: number) {
   const { m } = X;
   const sp = ((power & 0x7f) - 1) & 0xff;
@@ -369,7 +364,7 @@ function itemSpell(X: Xp, ch: number, power: number) {
   if (!gate(X, spellCombatGate(m, rec))) return;
   if (!gate(X, spellLocationGate(m, rec))) return;
   m.w32(A(-18380), ch); m.w8(A(-16140), 1); m.w8(A(-31209), 1);
-  sub(X, 0xcd90, [sp]);
+  ncDispatch(X, sp);
   m.w8(A(-16140), 0); m.w8(A(-31209), 0);
 }
 /** CODE+0xE94A(ch): U, use an item (A-F the pack, 1-6 the equipped ones, holding one): no use power (record +0x0F): message 15. A pack item spends a charge (none:
@@ -464,17 +459,6 @@ export function spellPickerX(X: Xp, ch: number): number {
   if (!gate(X, spellCombatGate(m, rec)) || !gate(X, spellLocationGate(m, rec)) || !gate(X, spellGemGate(m, ch, rec)) || !gate(X, spellSpGate(m, ch))) return 0xffff;
   return sp;
 }
-/** CODE+0xCBD2: the cast window closed (made current first; A4-31298 = 0), the main windows current again, the message area cleared (CODE+0x5312(0)) */
-function closeCast(X: Xp) {
-  const { m, t } = X;
-  if (!m.r32(A(-31298))) return;
-  m.w32(A(-24984), m.r32(A(-31298)));
-  t.close(m.r32(A(-31298)));
-  m.w32(A(-31298), 0);
-  m.w32(A(-24984), m.r32(A(-31302)));
-  m.w32(A(-24988), m.r32(A(-31294)));
-  clearArea(feOf(X, 'cast'), 0);
-}
 /** after a routine that may have moved the party (CODE+0x6EBA.. / 0x9116..): a new screen goes through the map loader (host call `goto`, the page saved round
  * it), a new position through the screen-border test CODE+0x1D0A (rules10 `mapCross`) */
 function afterMove(X: Xp, sc0: number, x0: number, y0: number, pages: boolean) {
@@ -492,7 +476,7 @@ function afterMove(X: Xp, sc0: number, x0: number, y0: number, pages: boolean) {
     m.w8(A(-31204), 1); m.w16(A(-20302), 1); m.w8(A(-30653), 0);
   }
 }
-/** CODE+0x6E08(ch): C, cast: the book in its window, the picker, the dispatcher CODE+0xCD90 (the host's) and the charge CODE+0x6DC6 when the spell was cast,
+/** CODE+0x6E08(ch): C, cast: the book in its window, the picker, the dispatcher CODE+0xCD90 (`ncspells.ts`) and the charge CODE+0x6DC6 when the spell was cast,
  * the window closed; then a moved party goes through the map loader / border test */
 export function castCmd(X: Xp, ch: number) {
   const { m } = X;
@@ -504,7 +488,7 @@ export function castCmd(X: Xp, ch: number) {
   if (sp !== 0xffff) {
     m.w8(A(-31209), 1);
     m.w32(A(-18380), ch);
-    sub(X, 0xcd90, [sp]);
+    ncDispatch(X, sp);
     if (m.r8(A(-31064))) {   // CODE+0x6DC6: the gems and SP the picker priced
       const c = m.r32(A(-18380));
       m.w16(c + 92, m.r16(c + 92) - m.r16(A(-16136)));

@@ -1545,10 +1545,13 @@ function replayCmd(st: Mm2State, c: CmdWait, res?: Uint8Array) {
     if (n === 'goto') { if (cmdGoto(st, work, loaded, a[0], a[1], a[2])) { loaded = work.r8(A(SCREEN)); moved = true; } }
     else if (n === 'rsave') saved = rosterBytes(work);
   };
-  // the ported routines (explore.ts, inventory M3) run as TypeScript; the others still on the interpreter (R1)
-  // the sheet's spell dispatcher CODE+0xCD90 and its 41 handlers (with the M screen for spell 5) are not ported: the port hands them to the interpreter on its own memory
-  // and pages (screenrun.ts `runSub`, inventory R1 narrowed 2026-12-08)
-  const sub = (off: number, a: number[], h: PortSub) => runSub(st.world.exe!, off, a, { ...h, mem: work, strdat: st.world.strdat, get handles() { return h.handles; }, set handles(n) { h.handles = n; } });
+  // the ported routines (explore.ts, sheet.ts, ncspells.ts: inventory M3) run as TypeScript; M still on the interpreter (R1)
+  // the sheet's spell dispatcher CODE+0xCD90 and its 41 handlers are ports (ncspells.ts); only spell 5's M screen CODE+0x223A is handed to the interpreter on the
+  // port's own memory and pages (screenrun.ts `runSub`, inventory R1 narrowed 2026-12-08 to M; goes with M5)
+  const sub = (off: number, a: number[], h: PortSub) => {
+    if (off !== 0x223a) throw new Error(`port handed CODE+0x${off.toString(16)} to the interpreter: only the M screen CODE+0x223A may be (inventory R1)`);
+    return runSub(st.world.exe!, off, a, { ...h, mem: work, strdat: st.world.strdat, get handles() { return h.handles; }, set handles(n) { h.handles = n; } });
+  };
   const r: PicRun & { ctx?: string } = c.name in PORTED ? runPort(st.world.exe!, work, c.name, c.args, c.keys, onCall, sub)
     : runPicture(st.world.exe!, work, c.entry, c.args, c.keys, st.world.strdat, undefined, { onCall, blits: true, numReal: true });
   return { r, work, loaded, moved, saved: saved as Uint8Array | null };

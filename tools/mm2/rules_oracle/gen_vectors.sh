@@ -172,3 +172,9 @@ $PY rules20.py pack generated/mspecial.json vectors/mspecial.json.gz --n 12
 # pass 19 (rules21.py, inventory M3): the right panel's protection redraw CODE+0x5E28 with the mini map CODE+0x1E74 run whole (the character sheet's last redraw)
 $PY rules21.py exppanel generated/exppanel.json --n 400
 $PY rules21.py pack generated/exppanel.json vectors/exppanel.json.gz --n 24
+# pass 20 (rules22.py, inventory M3 / R1): the non-combat spell dispatcher CODE+0xCD90 with its 41 handlers run whole (prompts and messages real), alone and inside
+# the sheet's cast CODE+0x6E08; the M screen CODE+0x223A of spell 5 is a logged host call
+$PY rules22.py expspell generated/expspell.json --n 3000
+$PY rules22.py pack generated/expspell.json vectors/expspell.json.gz --n 72
+$PY rules22.py expcast generated/expcast.json --n 1500
+$PY rules22.py pack generated/expcast.json vectors/expcast.json.gz --n 30

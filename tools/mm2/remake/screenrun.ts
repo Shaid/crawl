@@ -149,20 +149,15 @@ export interface SubHost {
   handles: number;
   strdat?: Uint8Array;
 }
-/** the sheet's cast confirm (CODE+0xCCE8: Enter casts), by its key reader's return address above the shared reader (code) */
-const CAST_CONFIRM = 0xcd32;
 /**
  * One routine of the game a TypeScript port calls but does not port, run on the 68000 interpreter inside the port's run (inventory R1, narrowed 2026-12-08 to the
- * non-combat spell dispatcher CODE+0xCD90 called by the sheet `sheet.ts` and the M screen): on the port's memory (its writes are the port's), drawing into the port's
- * pages, its host calls logged with the port's, its key waits named 'castConfirm' (the confirm CODE+0xCCE8) or 'cast.handler' (a spell's own question). The
- * typed-number reader runs as the game's code. Returns D0.
+ * M screen CODE+0x223A that the ported spell dispatcher `ncspells.ts` calls for spell 5, Location; it goes with M5): on the port's memory (its writes are the
+ * port's), drawing into the port's pages, its host calls logged with the port's, its key waits named 'cast.location'. The typed-number reader runs as the game's
+ * code. Returns D0.
  */
 export function runSub(exe: Uint8Array, entry: number, args: number[], h: SubHost, max = 40_000_000): number {
   const mc: Machine = new Machine(imageOf(exe), h.mem, {
-    key: () => {
-      const c = mc.cpu, up = callsAbove(c.bus, c.a[7], imageOf(exe).code.length);
-      return h.key(up.includes(CAST_CONFIRM) ? 'castConfirm' : 'cast.handler') & 0xffff;
-    },
+    key: () => h.key('cast.location') & 0xffff,
     battle: () => { throw new Error('mm2 sheet: a battle inside a spell (no explore routine reaches CODE+0x51C2, game-rules 25.1)'); },
     file: n => (/str\.dat$/i.test(n) ? h.strdat ?? null : null),
     calls: h.calls, pages: h.pages, numReal: true,

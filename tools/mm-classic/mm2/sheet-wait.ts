@@ -5,9 +5,9 @@
  *
  * The waits: the command wait; trade: what (1 gold, 2 gems, 3 food, 4 item), with whom (a member digit), which item (A-F), the typed amount (the reader
  * CODE+0x3EE0, game-rules 27: 'amount.gold' / '.gems' / '.food'); use: which item (A-F / 1-6); cast: the spell picker CODE+0x79C6's level and number, then the
- * dispatcher's confirm (Enter casts; the dispatcher CODE+0xCD90 runs on the interpreter inside the port, inventory R1, and its waits are named 'castConfirm' or
- * 'cast.handler'); share; gather; equip (A-F); remove (1-6); drop (A-F). Any other wait (a spell's own question, the quick reference, the sheet's own key) is
- * `other`.
+ * dispatcher's confirm (Enter casts; the dispatcher CODE+0xCD90 is the port `tools/mm2/ncspells.ts`, whose waits are 'castConfirm' and 'cast.*': member,
+ * item, detect, beacon, flyRegion, flySpot, teleport, town; Location's M screen 'cast.location'); share; gather; equip (A-F); remove (1-6); drop (A-F). Any
+ * other wait (a spell's own question, the quick reference, the sheet's own key) is `other`.
  */
 import { commandWait, type Mm2State } from '../../mm2/remake/engine';
 

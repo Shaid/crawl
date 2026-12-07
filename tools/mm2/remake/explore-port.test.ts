@@ -34,8 +34,8 @@ function agree(name: string, keys: number[], prep?: (st: Mm2State) => void) {
   for (let n = 0; n <= keys.length; n++) {
     const a = c.snap.clone(), b = c.snap.clone();
     const ks = keys.slice(0, n);
-    // the sheet's spell dispatcher CODE+0xCD90 runs on the interpreter inside the port, as the engine runs it (inventory R1)
-    const sub = (off: number, x: number[], h: PortSub) => runSub(world().exe!, off, x, { ...h, mem: a, strdat: world().strdat, get handles() { return h.handles; }, set handles(v) { h.handles = v; } });
+    // the sheet's spell dispatcher CODE+0xCD90 is a port (ncspells.ts); only spell 5's M screen CODE+0x223A runs on the interpreter inside it, as the engine runs it (R1)
+    const sub = (off: number, x: number[], h: PortSub) => { if (off !== 0x223a) throw new Error('sub ' + off.toString(16)); return runSub(world().exe!, off, x, { ...h, mem: a, strdat: world().strdat, get handles() { return h.handles; }, set handles(v) { h.handles = v; } }); };
     const p = runPort(world().exe!, a, name, c.args, ks, undefined, sub);
     const q = runPicture(world().exe!, b, ENTRY[name], c.args, ks, world().strdat, undefined, { numReal: true, blits: true });
     expect(p.stop, `${name} ${n}`).toBe(q.stop);
@@ -90,10 +90,25 @@ describe.skipIf(!have)('inventory M3: ported explore commands equal the routine 
     agree('view', [0x55, 0x42, 0x55, 0x42, 0x55, 0x41, 0x0d, 0x1b, 0x1b, 0x1b], kit);
     agree('view', [0x55, 0x32, 0x0d, 0x1b, 0x1b, 0x1b], kit);
   });
-  it('the sheet\'s cast: every first-level spell of both casters (the dispatcher on the interpreter inside the port), and the book in battle mode is not reached', () => {
+  it('the sheet\'s cast: every first-level spell of both casters (the dispatcher a port, ncspells.ts), and the book in battle mode is not reached', () => {
     for (const who of [0x34, 0x35]) for (let n = 0x31; n <= 0x37; n++) agree('view', [who, 0x43, 0x31, n, 0x0d, 0x31, 0x0d, 0x1b, 0x1b, 0x1b, 0x1b]);
     agree('view', [0x35, 0x43, 0x32, 0x1b, 0x43, 0x1b, 0x1b]);
   });
+  it('the sheet\'s cast over every non-combat spell (the dispatcher CODE+0xCD90 a port): casters at level 9 with SP, gems and a full book; members, items, Fly, Beacon, Teleport, Town Portal, Location', () => {
+    // the two casters (places 4 and 5) know every spell, have the SP and gems; member 2 is dead, member 3 stoned; member 1 has pack items with charges
+    const prep = (st: Mm2State) => {
+      kit(st);
+      const m = st.mem;
+      for (const p of [3, 4]) { const c = ROSTER + 130 * m.r16(A4 - 31082 + 2 * p); m.w8(c + 0x72, 9); m.w8(c + 113, 12); m.w16(c + 88, 900); m.w16(c + 92, 900); for (let f = 0x51; f < 0x57; f++) m.w8(c + f, 0xff); for (let k = 0; k < 6; k++) { m.w8(c + 58 + k, 1 + k); m.w8(c + 64 + k, 3); } }
+      m.w8(ROSTER + 130 * m.r16(A4 - 31082 + 2) + 38, 0x81); m.w8(ROSTER + 130 * m.r16(A4 - 31082 + 4) + 38, 0x82);
+    };
+    const follow = [[0x0d, 0x32, 0x41, 0x0d], [0x0d, 0x33, 0x42, 0x31], [0x0d, 0x31, 0x43, 0x32], [0x0d, 0x0d, 0x41, 0x33]];
+    let n = 0;
+    for (const who of [0x34, 0x35]) for (let lv = 0x31; lv <= 0x39; lv++) for (let k = 0x31; k <= 0x37; k++) {
+      const f = follow[n++ % follow.length];
+      agree('view', [who, 0x43, lv, k, ...f, 0x1b, 0x1b, 0x1b, 0x1b, 0x1b], prep);
+    }
+  }, 600_000);
   it('null control: a different key script changes the memory or the picture', () => {
     const st = Mm2Engine.newGame(world(), 3, { screen: 0 }) as Mm2State;
     run(st, { kind: 'command', key: 0x45 });
@@ -126,6 +141,24 @@ describe.skipIf(!have)('inventory M3: ported explore commands equal the routine 
       expect(s.mem.r16(0x167ffe - 31066)).toBe(7);
       expect([s.mem.r16(0x167ffe - 31082 + 12), s.mem.r16(0x167ffe - 31082 + 14)]).toEqual([25, 0xffff]);
     }
+  });
+  it('the engine runs the sheet\'s cast: saved at the confirm and inside a spell\'s own question (member, item, Fly, digits), restored, finished the same', () => {
+    let asked = 0;
+    const rest = [0x0d, 0x31, 0x41, 0x0d, 0x1b, 0x1b, 0x1b, 0x1b, 0x1b];
+    for (const [lv, k] of [[1, 1], [1, 3], [2, 2], [3, 1], [4, 3], [5, 2], [6, 1], [7, 2], [8, 1], [9, 1]]) for (let cut = 0; cut < 3; cut++) {
+      const st = Mm2Engine.newGame(world(), 3, { screen: 0 }) as Mm2State;
+      const m = st.mem, c = ROSTER + 130 * m.r16(A4 - 31082 + 8);
+      kit(st);
+      m.w8(c + 0x72, 9); m.w8(c + 113, 12); m.w16(c + 88, 900); m.w16(c + 92, 900); for (let f = 0x51; f < 0x57; f++) m.w8(c + f, 0xff);
+      run(st, { kind: 'command', key: 0x35 }, ...[0x43, 0x30 + lv, 0x30 + k, ...rest.slice(0, cut)].map(key => ({ kind: 'cmdKey', key }) as Mm2Cmd));
+      if (st.mode !== 'command') continue;
+      const saved = Mm2Engine.restore(world(), Mm2Engine.save(st)) as Mm2State;
+      for (const s of [st, saved]) for (const key of rest.slice(cut)) if (s.mode === 'command') run(s, { kind: 'cmdKey', key });
+      expect(Buffer.from(Mm2Engine.save(saved)).equals(Buffer.from(Mm2Engine.save(st))), `level ${lv} spell ${k} cut ${cut}`).toBe(true);
+      expect(st.mode).toBe('explore');
+      asked++;
+    }
+    expect(asked).toBeGreaterThan(15);
   });
   it('the engine runs the sheet: a trade of gold with a typed amount saved mid-amount (and mid-sheet), restored, finished the same', () => {
     const st = Mm2Engine.newGame(world(), 3, { screen: 0 }) as Mm2State;

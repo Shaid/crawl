@@ -39,7 +39,7 @@ export interface Xp { m: Mem; t: TextLayer; s: FeText; io: XIo;
   /** the typed-number reader's keys so far while it waits (`sheet.ts` `typedNumberX`) */
   line?: { keys: number[]; max: number } }
 /** a byte write that may land in the executable's strings (kept in `X.patch`, never in the image) */
-function wCode(X: Xp, a: number, v: number) {
+export function wCode(X: Xp, a: number, v: number) {
   if (a >= CODE_BASE && a < CODE_BASE + CODE_LEN) (X.patch ??= new Map()).set(a, v & 0xff); else X.m.w8(a, v);
 }
 

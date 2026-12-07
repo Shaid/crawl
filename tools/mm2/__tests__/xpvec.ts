@@ -14,7 +14,8 @@ import { Mm2Exe } from '../../mm-classic/mm2/exe.ts';
 import { RETAIL_DIR } from '../remake/node-files.ts';
 import { startPages, unruns, same } from './picvec.ts';
 import { type Xp, optionsScreen, exchangeCmd, dismissCmd, protectionPanel } from '../explore.ts';
-import { viewCmd } from '../sheet.ts';
+import { viewCmd, castCmd } from '../sheet.ts';
+import { ncDispatch } from '../ncspells.ts';
 
 const EXE = resolve(RETAIL_DIR, 'mm2');
 export const haveExe = existsSync(EXE);
@@ -32,7 +33,12 @@ export const PORT: Record<string, (P: Xp, v: any, o: XpOpts) => number | void> =
   // the character sheet CODE+0x907A (Q / a member digit): rules17 `expsheet` with the typed number answered from `nums`, rules19 `exptrade` with the reader run
   expsheet: (P, v) => { const nums = [...v.nums]; P.num = () => (nums.length ? nums.shift()! : 0); return viewCmd(P, v.arg); },
   exptrade: (P, v) => viewCmd(P, v.arg),
+  // rules22: the non-combat spell dispatcher CODE+0xCD90 alone (`expspell`) and inside the sheet's cast CODE+0x6E08 (`expcast`); the M screen CODE+0x223A of
+  // spell 5 is the oracle's logged host call `mscreen` (not ported: inventory R1 / M5)
+  expspell: (P, v) => { P.sub = mscreen(P); ncDispatch(P, v.arg); },
+  expcast: (P, v) => { P.sub = mscreen(P); castCmd(P, v.arg >>> 0); },
 };
+const mscreen = (P: Xp) => (off: number) => { if (off !== 0x223a) throw new Error('sub ' + off.toString(16)); P.io.call('mscreen', []); return 0; };
 
 export function playPort(v: any, unit: string, o: XpOpts = {}, keyDelta = false) {
   const m = new StrictMem(unruns(v.init), unruns(v.wpre));

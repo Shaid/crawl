@@ -253,13 +253,15 @@ def explore_keys(unit, rnd, size):
         else: ks.append(rnd.choice([ESC, 0x20, 0x0D, 0x59, 0x4E]))
     return ks + [ESC, ESC]
 
-def gen_explore(unit, trace=False, real_num=False, keys_fn=None, entry=None, extra=None):
+def gen_explore(unit, trace=False, real_num=False, keys_fn=None, entry=None, extra=None, arg_fn=None, emu_fn=None, drop_ret=False):
     """keys_fn(rnd, size): another key script (rules19.py); entry: another routine (default EXPLORE[unit]); extra(e, rnd): more synthetic set-up after the
-    common one (rules21.py)"""
+    common one (rules21.py); arg_fn(e, rnd): the routine's arguments after `extra` (rules22.py; a (value, 4) tuple is a long); emu_fn(e, st): more host stubs;
+    drop_ret: D0 is not recorded (a routine whose callers ignore it)"""
     import rules13, rules16
     entry = EXPLORE[unit] if entry is None else entry
     def gen(n, rnd):
         e, st = pic_emu(trace, real_num); out = []
+        if emu_fn: emu_fn(e, st)
         for i in range(n):
             seed = rnd.getrandbits(32); info = {}
             def setup(e):
@@ -292,6 +294,7 @@ def gen_explore(unit, trace=False, real_num=False, keys_fn=None, entry=None, ext
                 st['nums'] = [rnd.choice([0, 1, 5, 100, rnd.randint(0, 999)]) for _ in range(3)]; st['nused'] = []
                 st['vict'] = []; st['vused'] = []
                 if extra: extra(e, rnd)
+                if arg_fn: info['arg'] = arg_fn(e, rnd)
                 st['pg'] = SPages(e); st['hn'] = 0; st['saved'] = {}
                 for (pg, r, c), cell in start_cells(seed).items(): st['pg'].cells[pg][r][c] = cell
                 e.uc.mem_write(0x3E0000, bytes(0x10000))
@@ -307,7 +310,8 @@ def gen_explore(unit, trace=False, real_num=False, keys_fn=None, entry=None, ext
             if ext.get('stop') in ('runaway', 'unmapped'): st['pg'] = None; continue
             rec = {'seed': seed, 'keys': list(st['used']), 'nums': list(st['nused']), 'vict': [], 'pics': list(st['pics']),
                    'rows': st['pg'].rows(), 'rows1': st['pg'].rows(1), **v, 'calls': list(st['calls']), 'synthetic': True}
-            if info['arg']: rec['arg'] = info['arg'][0]
+            if info['arg']: rec['arg'] = info['arg'][0][0] if isinstance(info['arg'][0], tuple) else info['arg'][0]
+            if drop_ret: rec.pop('ret', None)
             out.append(rec)
             st['pg'] = None
         if trace: print(sorted('%05x' % a for a in st['seen']))
