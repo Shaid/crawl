@@ -56,8 +56,10 @@ Changes from the first draft, and why:
 - Run-time execution of original code in the browser path is allowed only as a listed, justified, temporary
   exception with a TODO id, in `docs/remake-runtime-interpreter-inventory.md` (inventory and replacement plan).
 - New work must not add run-time interpreter use without first adding an exception entry there (site, routine,
-  reason, vectors that pin it, TODO id). Art from other platforms' ROMs is prepared once into a cached asset,
-  not produced by booting the console during play.
+  reason, vectors that pin it, TODO id). Art from other platforms' ROMs is extracted by
+  offline tooling (an `npm run` extractor the user runs over their own files, output to gitignored
+  `public/assets/<title>/<platform>/`), like every other asset; the remake neither boots a console nor
+  extracts art at load or during play. Extractors may use the interpreters (they are tooling, not the engine).
 
 ## Shell (built 2026-11-27, `tools/remake/`)
 

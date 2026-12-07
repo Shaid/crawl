@@ -105,10 +105,11 @@ affected screens (the browser audit routine), (e) saves from before load.
 ### MM1-on-MM2
 
 - Depends on MM2 M3-M5 (G2, G3 follow them; the item page needs the M3/M4 ports to read `itemRecAt`).
-- **A1 art extras to cached assets (S).** At load (or in an explicit "prepare art" step) run the NES renderer
-  and the SNES viewers / JP decoder once over the reviewed rows and every needed square/facing, keep the RGBA
-  results in the shell's per-title cache (user data, never committed), and have `view.ts` read only the cache.
-  The console boot stays in the art-review tool. Exit: G4-G6 not reachable from the play path. Alternative: the
+- **A1 art extras as extracted assets (S).** User decision 2026-12-08: art is extracted by tooling, not at
+  load. An extractor (`npm run m1m2:art-extract`, run by the user over their own ROMs) renders the reviewed
+  rows' NES / SNES / JP pictures and views for every needed square/facing with the existing renderers and
+  writes PNGs + an index to gitignored `public/assets/mm1-on-mm2/art/`; `view.ts` only loads those files
+  (absent = MM1 EGA fallback). The console boot stays in tooling (extractor, art-review tool). Exit: G4-G6 not reachable from the play path. Alternative: the
   `nes/view.ts` / `pictures.ts` decoders are already ports; use them where equal.
 - **A2 gates (M, high risk).** Port the 11 gate handlers into the translator (`m1m2-lift-rest` gate part):
   comparison against a hash of the expected input held at load from the user's overlay, never a plain answer;
