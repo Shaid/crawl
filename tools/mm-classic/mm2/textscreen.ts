@@ -39,6 +39,11 @@ export class TextScreen {
     // the overlay's start-up window (OVL+0x618: CODE+0x21624(0, 0, 39, 23)): pen 1, fill pen 0
     this.win = { x0: 0, y0: 0, x1: 39, y1: 23, cx: 0, cy: 0, pen: 1, bpen: 0, flags: 0, ...win };
   }
+  /** the text layer's pen caches as the game's memory and rastports hold them (a routine drawn from the middle of play: `tools/mm2/remake/lines.ts`):
+   * A4-854 (`bcache`), the rastports' BPen (`rpB`) and APen per page, the pixel window's fill pen byte (+0x12) */
+  setPens(p: { bcache: number; rpB: number; apen: [number, number]; fillField: number }) {
+    this.bcache = p.bcache & 0xff; this.rpB = p.rpB & 0xff; this.apen = [p.apen[0] & 0xff, p.apen[1] & 0xff]; this.fillField = p.fillField & 0xff;
+  }
   /** a new current window (CODE+0x21B9A); the cursor starts at its top-left */
   select(w: TextWindow) { this.win = w; }
 

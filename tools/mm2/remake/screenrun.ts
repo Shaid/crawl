@@ -96,7 +96,7 @@ export function runPicture(exe: Uint8Array, mem: FlatMem, entry: number, args: (
 /**
  * The typed-number reader CODE+0x3EE0(maxlen) run alone as the game's code (game-rules 27, harness `numline`) on a copy of `mem` with the raw keys typed so far
  * (digits, Backspace 0x08, Esc, Enter): done = Enter or Esc ended it (`value` its return value, `used` the keys it took); otherwise it waits for a key with
- * `text` held. The engine answers a ported routine's typed-number call with it (the bribe in CODE+0x12C6E, service 126's x / y: game-rules 28).
+ * `text` held. Test oracle only since 2026-12-08: the engine reads typed numbers with the port `numline.ts` `typedRead` (inventory R2).
  */
 export function typedRead(exe: Uint8Array, mem: FlatMem, maxlen: number, keys: number[]): { done: boolean; value: number; used: number; text: string; max: number } {
   const r = runPicture(exe, mem.clone(), 0x3ee0, [maxlen], keys, undefined, 4_000_000, { numReal: true });
@@ -108,7 +108,7 @@ export function typedRead(exe: Uint8Array, mem: FlatMem, maxlen: number, keys: n
 /**
  * A rules routine of the user's executable run at run time on the interpreter over the engine's own memory (not a copy: its writes are the engine's), with no
  * picture: the text layer has nothing to draw on, and any key, typed number, battle or host call it would need is an error (only routines without them are run
- * this way: `retreat` CODE+0x11646, game-rules 29.1). Returns D0.
+ * this way). Test oracle only since 2026-12-08 (`retreat` runs as the port rules16, inventory R3). Returns D0.
  */
 export function runRoutine(exe: Uint8Array, mem: FlatMem, entry: number, args: (number | [number, number])[] = [], max = 2_000_000): number {
   const calls: [string, number[]][] = [];

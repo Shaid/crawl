@@ -9,7 +9,8 @@ import { Mm2Engine, type Mm2World, type Mm2State, type Mm2Cmd } from './engine';
 import { retailFiles, haveRetail } from './node-files';
 import { charPtr } from '../rules';
 import { g as A } from '../rules-mem';
-import { typedRead, runRoutine } from './screenrun';
+import { typedRead, runRoutine } from './screenrun';   // the oracle (the interpreter): the engine runs the ports
+import { typedRead as portRead } from '../numline';
 import { retreat } from '../rules16';
 import { typedNumber } from '../numline';
 
@@ -85,7 +86,7 @@ describe.skipIf(!have)('game-rules 28: the bribe amount on the game\'s reader', 
     expect(d.mode).toBe(c.mode); expect(mem(c).equals(mem(d))).toBe(true);
   });
 
-  it('the reader on the interpreter gives the description model\'s value on random key scripts (null control: another maxlen disagrees)', () => {
+  it('the run-time port (numline typedRead) gives the reader on the interpreter\'s value on random key scripts (null control: another maxlen disagrees)', () => {
     const st = atPrompt();
     let seed = 7;
     const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x80000000; };
@@ -94,7 +95,8 @@ describe.skipIf(!have)('game-rules 28: the bribe amount on the game\'s reader', 
       const max = [1, 2, 4, 5, 6][n % 5], keys: number[] = [];
       for (let i = 0; i < 1 + Math.floor(rnd() * 8); i++) { const r = rnd(); keys.push(r < 0.7 ? 0x30 + Math.floor(rnd() * 10) : r < 0.85 ? 0x08 : r < 0.9 ? 0x1b : 0x41); }
       keys.push(0x0d);
-      const r = typedRead(world().exe!, st.mem, max, keys), m = typedNumber(keys, max);
+      const r = typedRead(world().exe!, st.mem, max, keys), m = typedNumber(keys, max), p = portRead(max, keys);
+      expect(p).toEqual({ ...r, text: p.text });
       expect(r.done).toBe(true); expect(r.value).toBe(m.value); expect(r.used).toBe(m.used);
       if (typedNumber(keys, max >= 5 ? 4 : max + 1).value !== r.value) differ++;   // null control: the reader with another maxlen
     }
@@ -223,7 +225,7 @@ describe.skipIf(!have)('fuzz audit: a fight a member ran from ends in `retreat` 
     }
     expect(tried).toBeGreaterThan(0);
   });
-  it('the engine runs the routine itself on the interpreter over its memory; the port (used without the executable) writes the same bytes (game-rules 29.1)', () => {
+  it('the engine\'s port `retreat` writes the same bytes as the routine on the interpreter (game-rules 29.1; R3 retired)', () => {
     for (let seed = 1; seed < 9; seed++) {
       const st = Mm2Engine.newGame(world(), seed) as Mm2State;
       run(st, { kind: 'warp', screen: 17 + seed });

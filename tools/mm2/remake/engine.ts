@@ -27,10 +27,12 @@ import { decodeItems } from '../items';
 import { setFacing } from '../../walker-mm/maze3d';
 import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, ServiceBattle, type BattleTag, type EventIo } from '../rules7';
 import { runService2, serviceAfterBattle, SERVICE2_OF_SELECTOR, SERVICE2_ENTRY, type Service2Name, type SvcIo2 } from '../rules12';
-import { runPicture, runRoutine, imageOf, typedRead, type Blit } from './screenrun';
-import { typedNumber, type TypedNumber } from '../numline';
+import { runPicture, imageOf, type Blit } from './screenrun';
+import { typedNumber, typedRead, type TypedNumber } from '../numline';
+import { gameOverLine, hazardLine, blockedLine, restLine, searchLine } from './lines';
 import { withSounds } from '../sound-calls';
-import { CODE_BASE, type GfxOp } from '../cpu';
+import { type GfxOp } from '../gfx-pages';
+import { CODE_BASE } from '../cpu';
 import { runService, spellLevelOf, SERVICE_ENTRY, type ServiceName, type SvcIo } from '../rules8';
 import { unpackGlobe, GLOBE_LEN, noText, type MenuItem, type FeText } from '../rules9';
 import { characterSheet, optionsScreen } from '../rules15';
@@ -276,7 +278,7 @@ export interface Mm2State {
   hz?: { snap: FlatMem; k: number } | null;
   /** an explore command's routine waiting for a key ('command' mode, game-rules 24.3): replayed on the 68000 interpreter from the memory after the dispatch with the keys so far */
   xc?: CmdWait | null;
-  /** the main loop's message on the message line (a blocked step CODE+0x5918, the water hazard CODE+0x54F2): the game's own routine's drawing, shown while A4-31205
+  /** the main loop's message on the message line (a blocked step CODE+0x5918, the water hazard CODE+0x54F2, search, rest): the routine's drawing (port `lines.ts`, R7 / R8), shown while A4-31205
    * (the status line's redraw flag those routines set) is set (game-rules 24.4) */
   line?: GfxOp[] | null;
   /** the 48 roster records as the last roster save wrote them (memory form; null = the user's roster.dat as loaded): what the game-over routine reads back */
@@ -293,12 +295,11 @@ interface CmdAt { n: number; work: FlatMem; at?: number; line?: { keys: number[]
 const cmdWork = new WeakMap<CmdWait, CmdAt>();
 /** the game-over window as the routine draws it, per memory (the 'over' mode changes nothing until Enter) */
 const overPics = new WeakMap<FlatMem, GfxOp[] | null>();
-/** CODE+0x14106 run on a copy of the memory up to its key wait (the picture only: the state half is `partyLost`, the port of the same routine, game-rules 29.3) */
+/** CODE+0x14106 up to its key wait, the picture half (port `lines.ts` `gameOverLine`, R6; the state half is `partyLost`, game-rules 29.3) */
 function gameOverPicture(st: Mm2State): GfxOp[] | null {
   if (!st.world.exe) return null;
   if (overPics.has(st.mem)) return overPics.get(st.mem)!;
-  const r = runPicture(st.world.exe, st.mem.clone(), 0x14106, [], [], undefined, 4_000_000);
-  const ops = r.stop === 'key' ? r.ops : null;
+  const ops = gameOverLine(st.mem, st.world.exe);
   overPics.set(st.mem, ops);
   return ops;
 }
@@ -390,12 +391,11 @@ function partyLost(st: Mm2State, emit: Emit) {
 /**
  * `retreat` CODE+0x11646 (harness `retreat`, game-rules 29.1; the fuzz audit's `mm2-fuzz-fled-party`): the party on the attrib entry square A4-22028, the found buffer
  * cleared, A4-31086 + 1, A4-20302 = 1, and unless A4-1315 every member with a condition of 0x10 or more dead (0x81). The prompt's Run and a fight a member ran from
- * (A4-24140, the round driver's end, 10.3) both end here. With the user's executable the routine itself runs on the 68000 interpreter over the engine's memory
- * (`runRoutine`); without it the port `rules16` `retreat` (equal on every vector, `__tests__/rules20.test.ts`).
+ * (A4-24140, the round driver's end, 10.3) both end here. Always the port `rules16` `retreat` (equal to the routine on every vector, `__tests__/rules20.test.ts`; the
+ * interpreter is a test oracle only: docs/remake-runtime-interpreter-inventory.md R3, retired 2026-12-08).
  */
 function retreatParty(st: Mm2State) {
-  if (st.world.exe) runRoutine(st.world.exe, st.mem, 0x11646);
-  else retreat(st.mem);
+  retreat(st.mem);
   syncCell(st);
 }
 /** CODE+0x14106's end after Enter (harness `gameover`): the home town A4-31148 into the screen byte, the roster read back CODE+0x3290, the inn's hand-over CODE+0x1A1F8 */
@@ -1065,9 +1065,9 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
       key: () => { const k = nextKey(9); w.msg = null; w.lastKey = k >= 0x61 && k <= 0x7a ? k - 32 : k; return k; },
       num: () => {
         const a = answers[ai];
-        if (rawLine(a) && st.world.exe) {
-          // the game's own reader on the interpreter over the keys typed (game-rules 28); not ended yet: the service waits at the line with them
-          const r = typedRead(st.world.exe, m, TELE_MAXLEN, a.slice(1));
+        if (rawLine(a)) {
+          // the reader CODE+0x3EE0 (port `numline.ts`, equal on every `numline` vector; game-rules 28) over the keys typed; not ended yet: the service waits at the line with them
+          const r = typedRead(TELE_MAXLEN, a.slice(1));
           if (!r.done) throw new NeedInput('line', 0);
           ai++; return r.value;
         }
@@ -1318,13 +1318,13 @@ function startEncounter(st: Mm2State, emit: Emit, keep = false) {
 
 /** the encounter prompt CODE+0x12C6E (rules2 `encounter`, harness) waits for a key or the bribe's typed amount: what it asks */
 class PromptWait extends Error { ask: 'menu' | 'bribe' | 'amount'; amount: { text: string; max: number } | null; constructor(ask: PromptWait['ask'], amount: PromptWait['amount'] = null) { super(ask); this.ask = ask; this.amount = amount; } }
-/** the prompt's answers: the keys so far, and the typed amount read by the game's own reader CODE+0x3EE0 (game-rules 28: maxlen 4 at CODE+0x13000) from the same keys */
-function promptRead(st: Mm2State, keys: number[], m: FlatMem): NonNullable<PromptScript['read']> {
+/** the prompt's answers: the keys so far, and the typed amount read by the reader CODE+0x3EE0 (port `numline.ts`, R2) (game-rules 28: maxlen 4 at CODE+0x13000) from the same keys */
+function promptRead(keys: number[]): NonNullable<PromptScript['read']> {
   let i = 0;
   return {
     key: sub => { if (i < keys.length) return keys[i++]; throw new PromptWait(sub ? 'bribe' : 'menu'); },
     num: maxlen => {
-      const r = typedRead(st.world.exe!, m, maxlen, keys.slice(i));
+      const r = typedRead(maxlen, keys.slice(i));
       if (!r.done) throw new PromptWait('amount', { text: r.text, max: r.max });
       i += r.used; return r.value;
     },
@@ -1340,7 +1340,7 @@ function answerPrompt(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'prompt' }>, em
 /**
  * The prompt replayed from its start with every key given so far (game-rules 28, code; the routine is harness): a run that asks for more waits in the 'prompt' mode
  * (`Prompt.ask`: the A / B / H / R menu, the bribe's 1-3 / Esc, or the amount with the digits held); a run that ends is played on the live memory. The bribe's
- * amount is the game's own typed-number reader on the interpreter over the same keys, so Esc or an amount of 0 goes back to the menu as in the game (the loop
+ * amount is the typed-number reader CODE+0x3EE0 (port `numline.ts`, equal to the routine at every key) over the same keys, so Esc or an amount of 0 goes back to the menu as in the game (the loop
  * at CODE+0x1301C), and only a bribe the routine reaches pays (the payment found on a copy first, as before).
  */
 function promptKeys(st: Mm2State, add: number[], emit: Emit, choice = 'key') {
@@ -1348,7 +1348,7 @@ function promptKeys(st: Mm2State, add: number[], emit: Emit, choice = 'key') {
   pr.keys = [...(pr.keys ?? []), ...add.map(k => k & 0xffff)];
   const keys = [...(pr.surprise !== 0 && pr.surprise !== 3 ? [0x20] : []), ...pr.keys];
   let probe: ReturnType<typeof encounter>;
-  try { probe = withEncounterLimit(st, m, () => { const c = m.clone(); return encounter(c, { keys: [], nums: [], pays: [1], read: promptRead(st, keys, c) }); }); }   // H8
+  try { probe = withEncounterLimit(st, m, () => { const c = m.clone(); return encounter(c, { keys: [], nums: [], pays: [1], read: promptRead(keys) }); }); }   // H8
   catch (e) {
     if (!(e instanceof PromptWait)) throw e;
     pr.ask = e.ask; pr.amount = e.amount;
@@ -1356,7 +1356,7 @@ function promptKeys(st: Mm2State, add: number[], emit: Emit, choice = 'key') {
     return;
   }
   const pay = probe.calls.find(c => c[0] === 'payFood' || c[0] === 'payGold' || c[0] === 'payGems');
-  const sc: PromptScript = { keys: [], nums: [], pays: pay ? [payPool(m, ({ payFood: 'food', payGold: 'gold', payGems: 'gems' } as const)[pay[0] as 'payFood'], pay[1][0])] : [], read: promptRead(st, keys, m) };
+  const sc: PromptScript = { keys: [], nums: [], pays: pay ? [payPool(m, ({ payFood: 'food', payGold: 'gold', payGems: 'gems' } as const)[pay[0] as 'payFood'], pay[1][0])] : [], read: promptRead(keys) };
   const r = withEncounterLimit(st, m, () => encounter(m, sc));   // H8
   const last = r.calls.filter(c => c[0] === 'key').pop()?.[1][0] ?? 0;
   if (choice === 'key') choice = ({ 0x41: 'attack', 0x48: 'hide', 0x52: 'run' } as Record<number, string>)[last & 0xdf] ?? (pay ? 'bribe' : 'key');
@@ -1418,8 +1418,8 @@ function worldRound(st: Mm2State, emit: Emit, k: number, keys: number[] = [], re
   catch (e) {
     if (!(e instanceof MlStop)) throw e;
     st.hz = { snap, k }; st.mode = 'event'; emit('event-input', { need: 'key', hazard: true });
-    // the hazard's message: CODE+0x54F2 with the string at CODE+0x121C (rules10 `loopHead`, harness) drawn by the game's routine
-    if (st.world.exe) st.line = runPicture(st.world.exe, m.clone(), 0x54f2, [[0x10121c, 4]], []).ops;
+    // the hazard's message: CODE+0x54F2 with the string at CODE+0x121C (rules10 `loopHead`, harness), port `lines.ts` (R7)
+    if (st.world.exe) st.line = hazardLine(m, st.world.exe);
     return;
   }
   if (st.mode !== 'explore') return;
@@ -1487,15 +1487,9 @@ function movement(st: Mm2State, cmd: Extract<Mm2Cmd, { kind: 'move' | 'turn' }>,
   worldRound(st, emit, k);
 }
 
-/** the blocked step's message: LAB_0380 CODE+0x5918(r) (rules10 `blocked`, harness) run on the 68000 interpreter from the memory before the step for its drawing */
-/** a command's routine run whole on a copy of `before` with `keys` for its message line's drawing (null when it does not end) */
-function cmdLine(st: Mm2State, before: FlatMem, entry: number, keys: number[]): GfxOp[] | null {
-  if (!st.world.exe) return null;
-  const r = runPicture(st.world.exe, before.clone(), entry, [], keys, st.world.strdat);
-  return r.stop === 'done' ? r.ops : null;
-}
+/** the blocked step's message: LAB_0380 CODE+0x5918(r) (rules10 `blocked`, harness) drawn from the memory before the step (port `lines.ts` `blockedLine`, R8) */
 function lineMessage(st: Mm2State, r: number, before: FlatMem) {
-  st.line = st.world.exe ? runPicture(st.world.exe, before, 0x5918, [r & 0xffff], []).ops : null;
+  st.line = st.world.exe ? blockedLine(before, st.world.exe, r) : null;
 }
 
 /** R: the rest command CODE+0x19E20 (rules10 `restCommand`, harness), answered Y: the hirelings' pay, the ambush, the rest, advance_time(0x55), the era return */
@@ -1507,7 +1501,7 @@ function restCmd(st: Mm2State, emit: Emit) {
   const r = restCommand(m, io);
   // its message line (refused on a no-rest square, unpaid hirelings, rested: CODE+0x54F2 and the text CODE+0x19D3C prints) drawn by the game's routine run whole on a copy
   // of the memory before it with the same answer (game-rules 25.2); an ambush goes on to the fight
-  if (r !== 'ambush') st.line = cmdLine(st, before, 0x19e20, [0x59]);
+  if (r !== 'ambush' && r !== 'no' && st.world.exe) st.line = restLine(before, st.world.exe, r);   // port `lines.ts` (R8)
   emit('rest', { result: r, interrupted: r === 'ambush', food: Array.from({ length: partyN(m) }, (_, i) => m.r8(charPtr(m, i) + 37)) });
   if (r === 'ambush') { st.cont = { step: 'rest', key: 0x52 }; startEncounter(st, emit, true); return; }
   restTail(m); commandEnd(m);
@@ -1648,7 +1642,7 @@ function runChest(st: Mm2State, emit: Emit, snap: FlatMem, keys: number[], shown
   }
   flush();
   st.chest = null; st.mode = 'explore';
-  if (!found) { emit('search-nothing', {}); st.line = cmdLine(st, snap, 0x4800, []); }   // CODE+0x4800 draws its own text, A4-31205 = 1 (game-rules 25.2)
+  if (!found) { emit('search-nothing', {}); st.line = st.world.exe ? searchLine(snap, st.world.exe) : null; }   // CODE+0x4800 draws its own text (port `lines.ts`, R8), A4-31205 = 1 (game-rules 25.2)
   else {
     const left = [0, 1, 2].map(i => m.r8(A(-16156) + i));
     emit('search', { gold: gold0 - m.r32(A(-16144)), gems: gems0 - m.r16(A(-16146)), items: items0.filter((id, i) => id && !left[i]).map(id => st.world.itemNames[id]) });
@@ -1864,7 +1858,7 @@ export interface Mm2View {
    * the trap level and the detect result when known */
   chest: { screen: string; picture?: number; trapLevel?: number; magic?: boolean; trapped?: boolean; textPtr?: number; optionPtrs?: number[] } | null;
   gameOver: boolean;
-  /** the game-over routine's own picture (CODE+0x14106 on the 68000 interpreter up to its wait for Enter, harness `gameover`, game-rules 29.3); null without the
+  /** the game-over routine's own picture (CODE+0x14106 up to its wait for Enter, port `lines.ts` (R6), harness `gameover`, game-rules 29.3); null without the
    * user's executable */
   gameOverGfx?: GfxOp[] | null;
   /** the event message area (the user's own event.dat text) and what a waiting script needs */
@@ -2210,7 +2204,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Hall of Training: eligibility, cost, level gain', grade: 'harness', note: '5.4, 12.2, 15.4, 17.2: the hall opens from its event cell; the debug train command remains' },
   { area: 'Tavern, the special halls, vendors, rest spots, traps and found items of opcode 0x0E', grade: 'harness', note: 'game-rules 21.7 (rules12: selectors 3, 7, 8, 100, 126-131, 201-207, 226, 253 run whole with key scripts); the service mode replays keys and typed numbers; a service\'s fight is the engine\'s battle, then the service\'s rest; the press-a-key wait after it is answered (remake); their text is the routine\'s report (`service-ui`), drawn by the remake' },
   { area: 'The control room after service 253 and the win', grade: 'harness', note: 'game-rules 22.1 (rules13 controlRoom, unit ctlroom: the word, the substitution, the timed prompt, the experience, the closing pictures, every key and picture); the control mode replays keys and idle polls (ctlWait: the clock runs only with them, hyp); the time-out\'s game-over routine CODE+0x14106 is harness (as the party\'s death below)' },
-  { area: 'Party death: the game-over routine', grade: 'harness', note: 'the loop head\'s party-dead call CODE+0x5376 -> CODE+0x14106 (rules16, harness gameover, 29.3): death counter, the window (the routine\'s own picture on the interpreter), sound 7, Enter (other keys dropped), the home town, the roster read back (the remake\'s disk = its last roster save), the inn' },
+  { area: 'Party death: the game-over routine', grade: 'harness', note: 'the loop head\'s party-dead call CODE+0x5376 -> CODE+0x14106 (rules16, harness gameover, 29.3): death counter, the window (port `lines.ts`, equal to the routine\'s picture), sound 7, Enter (other keys dropped), the home town, the roster read back (the remake\'s disk = its last roster save), the inn' },
   { area: 'Character creation, roster party toggle', grade: 'harness', note: '14.2, 15.6, 19.3: the creation screen runs whole in the front end (feKey); starting gold is 0 (census)' },
   { area: 'Front end: title menu, text pages, roster viewer (rename / delete), creation screen, roster screen (party, town), inn hand-over', grade: 'harness', note: 'game-rules 19 (rules9.ts): each screen run whole with key scripts, the picture checked at every key wait; the menu strip itself is Intuition (the remake draws it); a new game in the shell starts here (?front=0 skips it)' },
   { area: 'Copy-protection screen of the start-up', grade: 'stub', note: 'game-rules 19.6: described, not run (the remake goes from the menu straight to the roster screen)' },
@@ -2218,7 +2212,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Title tune and clip animation', grade: 'harness', note: '19.5: the routine (notes, clip scripts) is harnessed; the view plays the clips on a private copy of the memory; the tune\'s notes run through CODE+0x77AA (rules14 tuneNotes, unit sndtune, game-rules 23.3) and the view plays them on the shell audio stream' },
   { area: 'Movement: step forward / back, turn, passability with mountaineering / pathfinding / walk on water, screen borders, view cells, step counters, the step tick', grade: 'harness', note: '20.1-20.3 (rules10 run whole: mlpass, mlcells, mlpages, mainloop); every screen change runs the map loader CODE+0x1B2A (rules13 mapLoader, harness mlgoto, 22.2)' },
   { area: 'Wandering encounters, water monsters, the overland water hazard', grade: 'harness', note: '20.2: the loop head\'s roll rand(1, attrib +0x09) == 1, void after a step or a won fight; the hazard\'s message waits for a key in the event mode (`hz`, replayed from the loop head)' },
-  { area: 'Retreat after a successful Run or a fight a member ran from', grade: 'harness', note: 'CODE+0x11646 (harness retreat, 29.1) runs on the interpreter (the port without the executable): the attrib entry square, the found buffer cleared, members at condition 0x10 and above dead unless A4-1315' },
+  { area: 'Retreat after a successful Run or a fight a member ran from', grade: 'harness', note: 'CODE+0x11646 (harness retreat, 29.1), the port rules16 `retreat` (equal on every vector): the attrib entry square, the found buffer cleared, members at condition 0x10 and above dead unless A4-1315' },
   { area: 'event.dat interpreter: cell trigger, all 51 opcodes, deferred 60..70 records, fixed / random / cell fights', grade: 'harness', note: 'game-rules 16 (rules7.ts, every retail triplet and synthetic scripts); keys and the typed answer wait in the event mode' },
   { area: 'Event host calls: map transition, signs, sound', grade: 'harness', note: 'the transition runs the map loader CODE+0x1B2A (rules13 mapLoader, unit mlgoto, game-rules 22.2); sign pictures are events; sounds play in the view (game-rules 23); opcode 0x1D is the timed wait CODE+0x6798 (event-wait, code), not a tune' },
   { area: 'Food outside rest', grade: 'harness', note: 'none exists (closed census, 14.7)' },

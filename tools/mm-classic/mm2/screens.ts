@@ -14,7 +14,7 @@ import { TextScreen, type TextWindow } from './textscreen';
 import type { Mm2Exe } from './exe';
 import type { Mm2View } from '../../mm2/remake/engine';
 import type { Mm2Ui } from './adapter';
-import { GfxPages } from '../../mm2/cpu';
+import { GfxPages } from '../../mm2/gfx-pages';
 
 const A4V = 0x167ffe;
 const ascii = (s: string) => [...s].map(c => { const v = c.charCodeAt(0); return v < 0x80 ? v : 0x3f; });

@@ -23,7 +23,7 @@
 import { Mm2Engine, itemRecord, type Mm2Member, type Mm2State, type Mm2View } from '../../mm2/remake/engine';
 import { equipClass } from '../../mm2/rules4';
 import { ROSTER_RACES } from '../../mm2/roster';
-import { GfxPages } from '../../mm2/cpu';
+import { GfxPages } from '../../mm2/gfx-pages';
 import { Scene, THEME, SW, SH, fitText, wrapText } from '../remaster/scene';
 import { CLASS_ICON, type IconId } from '../remaster/icons';
 import { actionById } from '../dispatch';

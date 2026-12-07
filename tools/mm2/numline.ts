@@ -1,7 +1,7 @@
 /**
- * The game's typed-number reader CODE+0x3EE0(maxlen) as a description (game-rules 27; harness `rules_oracle/rules19.py` unit `numline`, checked in
- * `__tests__/rules19.test.ts`). The remake runs the routine itself on the 68000 interpreter (`cpu.ts` `numReal`); this model only tells a view what the reader
- * holds so far (the remaster's amount field) and documents the rule:
+ * The game's typed-number reader CODE+0x3EE0(maxlen), ported (game-rules 27; harness `rules_oracle/rules19.py` unit `numline`, checked in
+ * `__tests__/rules19.test.ts` against every vector and against the routine on the 68000 interpreter key by key). Since 2026-12-08 this port is the remake's
+ * run-time reader (`typedRead`: the bribe, service 126's x / y); the interpreter stays a test oracle (docs/remake-runtime-interpreter-inventory.md R2). The rule:
  * - maxlen above 5 is 5; with maxlen 5 the FIRST digit must be 1-5 (a second and later digit may be 0-9);
  * - a digit is kept (and echoed) while fewer than maxlen are held; Backspace 0x08 or cursor-left 0xF0 drops the last one; Esc drops them all and ends;
  *   Enter 0x0D ends; every other key is ignored;
@@ -37,4 +37,13 @@ export function typedNumber(keys: number[], maxlen: number): TypedNumber {
   let v = 0;
   for (let j = 0; j < buf.length; j++) v = (v + (buf[buf.length - 1 - j] - 0x30) * POW[j]) & 0xffff;
   return { text: String.fromCharCode(...buf), done, used, value: v };
+}
+
+/**
+ * The reader at run time over the raw keys typed so far: done = Enter or Esc ended it (`value` its return value, `used` the keys it took); otherwise it waits for
+ * a key with `text` held. Same result as the routine (`__tests__/numline-runtime.test.ts`).
+ */
+export function typedRead(maxlen: number, keys: number[]): { done: boolean; value: number; used: number; text: string; max: number } {
+  const t = typedNumber(keys, maxlen), max = maxlen > 5 ? 5 : maxlen;
+  return t.done ? { done: true, value: t.value, used: t.used, text: '', max } : { done: false, value: 0, used: t.used, text: t.text, max };
 }
