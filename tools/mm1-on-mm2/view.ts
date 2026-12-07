@@ -12,6 +12,9 @@
  *   picked indoor family substituted, art.ts `familyFile`); otherwise MM1's EGA walker view;
  * - the encounter / battle picture (new in R6): the group's first monster's MM1 picture row; reviewed with an MM2 pick = that `NN.anm`, animated; otherwise
  *   MM1's EGA picture as the game's own `monstpix` draws it (art-pictures.ts). The monster record's byte 0x15 (MM2's slot picture, R4) is never drawn.
+ * R6b: a reviewed row may pick the NES version's art (art.ts `ART_NES`): the monster box draws that NES picture, the 3D window the NES game's own view of
+ *   the square (art-pictures.ts `nesMonsterPicture` / `nesViewPicture`), both from the user's ROM under data/mm1/nes/ at run time; without the ROM (or
+ *   while it loads) the row falls back to MM1's EGA art. NES colours: the NES spec's master palette (hyp).
  * Pictures are read from the user's files over the dev server (`/data/...`) and kept in memory only; while one loads, the EGA path shows.
  * R5e: F7 at the front end cycles the HP-per-level setting (hp-option.ts; the entry's `m1m2hp` command), kept in the title store and applied to each new game.
  */
@@ -24,8 +27,9 @@ import type { AnmParsed } from '../mm2/anm';
 import { paintBlits } from '../mm-classic/mm2/view3d';
 import { animFrame } from '../mm-classic/mm2/presenter';
 import { ART_ROWS } from './tables/art';
-import { areaArt, monsterArt, reviewedCount, AREA_OVERLAND, type ArtRow } from './art';
-import { egaMonsterPicture, anmPicture, anmFromBytes, mm2ViewPicture, type Rgba } from './art-pictures';
+import { areaArt, monsterArt, reviewedCount, withRom, AREA_OVERLAND, type ArtRow } from './art';
+import { egaMonsterPicture, anmPicture, anmFromBytes, mm2ViewPicture, nesMonsterPicture, nesViewPicture, NES_ROM_DIR, NES_ROM_FILE, type Rgba } from './art-pictures';
+import { parseInes, type NesRom } from '../mm1/nes/rom';
 import { MM1_PREFIXES, MM2_PREFIXES, type M1m2World } from './world';
 import { HP_SETTINGS, parseHpSetting, hpSettingOf, type HpSetting } from './hp-option';
 
@@ -80,7 +84,7 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
   // R7 (play audit): state hooks for headless checks, as MM2's `__mm2Shell` / MM1's `__mm1Shell` (view only; the command goes through the shell)
   (globalThis as unknown as { __m1m2Shell?: unknown }).__m1m2Shell = { state: () => ctx.state() as Mm2State, view: () => Mm2Engine.view(ctx.state() as Mm2State), command: ctx.command };
   const rc = reviewedCount(ROWS);
-  ctx.setStatus(`MM1 on the MM2 engine (non-canonical, dev): MM2 rules on MM2's screen; MM2 art: ${rc.mm2} of ${rc.total} picture rows reviewed for MM2 (the rest MM1 EGA)`);
+  ctx.setStatus(`MM1 on the MM2 engine (non-canonical, dev): MM2 rules on MM2's screen; art: ${rc.mm2} of ${rc.total} picture rows MM2, ${rc.nes} NES (the rest MM1 EGA)`);
 
   // ---- R5e: the HP-per-level setting (hp-option.ts), chosen at the front end: `?m1m2hp=` or F7 there, kept in the title store for later new games ----
   const q = parseHpSetting(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('m1m2hp') : null);
@@ -137,6 +141,26 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
     }
     return c;
   };
+  // R6b: the NES ROM (loaded once, only when a reviewed row picks NES); null while loading or missing = the EGA fallback
+  const nesFetch = fetcher([NES_ROM_DIR + '/']);
+  const roms = lazy<number, NesRom>(async () => { const b = await nesFetch(encodeURIComponent(NES_ROM_FILE)); try { return b ? parseInes(b) : null; } catch { return null; } });
+  const nesPics = new Map<number, HTMLCanvasElement | null>(), nesViews = new Map<string, HTMLCanvasElement | null>();
+  const nesPicture = (id: number): HTMLCanvasElement | null => {
+    const rom = roms(0); if (!rom) return null;
+    if (!nesPics.has(id)) { const p = nesMonsterPicture(rom, id); nesPics.set(id, p ? toCanvas(p) : null); }
+    return nesPics.get(id)!;
+  };
+  const nesView = (st: Mm2State): HTMLCanvasElement | null => {
+    const rom = roms(0); if (!rom) return null;
+    const { screen, x, y, facing } = Mm2Engine.view(st).pose, key = `${screen}/${x}/${y}/${facing}`;
+    if (!nesViews.has(key)) {
+      let c: HTMLCanvasElement | null = null;
+      try { const p = nesViewPicture(rom, screen, x, y, facing); c = p ? toCanvas(p) : null; } catch (e) { ctx.setStatus(`art: NES view: ${(e as Error).message}`); }
+      if (nesViews.size > 256) nesViews.clear();
+      nesViews.set(key, c);
+    }
+    return nesViews.get(key)!;
+  };
   const blank = document.createElement('canvas'); blank.width = blank.height = 1;   // while MM1's picture loads: an empty box, never MM2's slot picture
   const encounterPicture = (st: Mm2State, ms: number): HTMLCanvasElement | null => {
     const v = Mm2Engine.view(st);
@@ -144,11 +168,16 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
     if (id === undefined) return null;
     const w = st.world as M1m2World, ma = w.mm1 ? monsterArt(ROWS, w.mm1.exe, id) : null;
     if (!ma) return null;
-    return (ma.choice.src === 'mm2' ? mm2Picture(ma.choice.value, ms) : null) ?? egaPicture(w.mm1.exe, ma.img) ?? blank;
+    const ch = withRom(ma.choice, ma.choice.src !== 'nes' || roms(0) !== null);   // NES pick, no ROM (or loading): EGA; the ROM is fetched only for a NES pick
+    const own = ch.src === 'mm2' ? mm2Picture(ch.value, ms) : ch.src === 'nes' ? nesPicture(ch.value) : null;
+    return own ?? egaPicture(w.mm1.exe, ma.img) ?? blank;
   };
   pictureHooks = {
     // the 3D window: a reviewed area row with an MM2 pick = MM2's view redraw with that family; otherwise (and while its files load) MM1's EGA walker
-    viewPicture: st => { const area = areaArt(ROWS, Mm2Engine.view(st).pose.screen); return (area.src === 'mm2' ? mm2View(st, area.value) : null) ?? 'walker'; },
+    viewPicture: st => {
+      const a0 = areaArt(ROWS, Mm2Engine.view(st).pose.screen), area = withRom(a0, a0.src !== 'nes' || roms(0) !== null);
+      return (area.src === 'mm2' ? mm2View(st, area.value) : area.src === 'nes' ? nesView(st) : null) ?? 'walker';
+    },
     // the monster box: MM1's picture row (reviewed MM2 `.anm`, else MM1's EGA picture); while it loads, nothing (never MM2's slot picture byte 0x15)
     encounterPicture,
   };

@@ -9,6 +9,20 @@ import { RETAIL_DIR as MM2_DIR } from '../mm2/remake/node-files.ts';
 import { decodeImage32 } from '../mm2/image32.ts';
 import { haveBoth } from './node-files.ts';
 import type { ArtInputs } from './art.ts';
+import { parseInes, type NesRom } from '../mm1/nes/rom.ts';
+import { readMonsters } from '../mm1/nes/tables.ts';
+import { NES_ROM_DIR, NES_ROM_FILE } from './art-pictures.ts';
+import { MM1_MONSTER_COUNT } from './content.ts';
+
+/** R6b: the user's MM1 NES ROM (data/mm1/nes/), or null */
+export function nesRom(): NesRom | null {
+  const f = resolve('data', NES_ROM_DIR, NES_ROM_FILE);
+  return existsSync(f) ? parseInes(new Uint8Array(readFileSync(f))) : null;
+}
+/** per MM1 monster index, the NES monster's picture id (the NES table is in DOS order), or undefined without the ROM */
+export function nesMonsterPictures(rom: NesRom | null): number[] | undefined {
+  return rom ? readMonsters(rom).slice(0, MM1_MONSTER_COUNT).map(m => m.picture) : undefined;
+}
 
 export const haveArtFiles = (): boolean => haveBoth() && ['MONPIX.DTA', 'WALLPIX.DTA'].every(n => existsSync(resolve(MM1_DIR, n))) && existsSync(resolve(MM2_DIR, 'monsters.dat'));
 export const mm1File = (n: string): Uint8Array => new Uint8Array(readFileSync(resolve(MM1_DIR, n)));
@@ -21,6 +35,7 @@ export function artInputs(): ArtInputs {
   return {
     mm1Exe: mm1File('MM.EXE'),
     mm2Monsters: mm2File('monsters.dat')!,
+    nesMonsterPictures: nesMonsterPictures(nesRom()),
     anm,
     layout(file) {
       if (!layouts.has(file)) {

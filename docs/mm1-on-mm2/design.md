@@ -1429,6 +1429,25 @@ Open: signs (MM1 `treaspix` / `loadcas` pictures; this mode's events draw none) 
 (a kind is one row now; screen 13's mixed sets follow its kind); an overland pick other than MM2's own drawing; MM2 monster placement by the size flag
 (bit 7 of byte 0x15; the view centres the picture); the user's review itself (`m1m2-art-review`).
 
+### R6b note (2026-12-07): the NES version's art as a third choice
+
+Each art row can now pick the NES version's art (MM1 NES ROM under `data/mm1/nes/`, tools/mm1/nes/) beside MM1 EGA and MM2. Table format 2
+(`tables/art.ts` `ART_VERSION = 2`, still integers and booleans only): every row gains `nes`, its NES candidates. A monster row lists the NES picture ids
+of the DOS monsters that use its DOS picture (the NES monster table is in DOS order, 195 of 195; the two versions group pictures differently, so 49 of the
+69 rows list two or more, all shown); an area row lists `[0]` = the NES view. A NES pick is stored as `1000 + id` (`ART_NES`; area rows `1000`); the picks
+file writes `nes<id>` / `nes`. Format-1 tables (no `nes`) and old picks files load unchanged; a generation without the ROM keeps the table's NES
+candidates. The gate (`art.ts` `gate`) returns `{ src: 'nes' }` for a reviewed NES pick; `view.ts` fetches the ROM only then and draws the NES picture
+in the monster box (pictures.ts, transparent pixels black) or the NES game's own view of the square (firstperson.ts `runView`, NES area =
+`NES_AREA_TO_DOS` inverted, same x / y / facing) in the 3D window; without the ROM, or while it loads, the row draws MM1 EGA (`withRom`). NES colours are
+the NES spec's master palette (hyp).
+
+Review sheet: NES candidates per row (blue frame), plus `review-standalone.html` with every image inline. The three images reported blank: `mm2-52`
+really was blank, its `.anm` frame 0 is empty (the picture's animation brings the monster in); stills now use the first frame that draws anything
+(`firstShownFrame`). `a3-s37` / `a3-s44` were not blank: MM1's EGA dungeon wall set is two colours (white bricks on black, the game makes no palette call)
+and the arrival squares faced a wall at arm's length, so the picture was one white brick face. Previews now stand on the arrival square facing its most
+open direction (most floor / ceiling in the EGA view's middle band), the same pose for the MM2 and NES pictures. Presentation only; no engine or rule file
+changed.
+
 ### R8 note (2026-12-07): gate exit, start kit, MM2's screen in play
 
 Three user decisions after the R7 play audit (`docs/mm1-on-mm2/play-audit-2026-12.md`, findings 5-7, 11), smallest first.

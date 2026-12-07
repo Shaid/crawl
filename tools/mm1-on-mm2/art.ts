@@ -11,6 +11,11 @@
  *   1..3 = the town / cave / castle picture families (MM2's indoor composer draws them with the same clip layout, checked on the user's files), 4 = MM2's own
  *   overland drawing of the world's terrain. The first candidate is the family the world's area type already loads (AREA_RANGES, rules13 `loadAreaImages`).
  *
+ * R6b (NES): every row may also choose the NES version's art (MM1 NES ROM, tools/mm1/nes/). Monster rows list as `nes` the NES picture ids of the
+ *   DOS monsters that use the row's DOS picture (NES monster table, same order as DOS; the groupings differ, so one row may list several). Area rows list
+ *   `nes: [0]` = the NES first-person view (the game's own view routine, tools/mm1/nes/firstperson.ts) when the ROM was present at generation. A NES pick is
+ *   stored as `ART_NES + id` (area rows: `ART_NES`). Table format version 2 (`ART_VERSION`); version 1 rows (no `nes`) load as rows without NES candidates.
+ *
  * Art is presentation only (UI design 5.1): no row changes a byte of the built world, so a review never invalidates a save. The engine still loads the
  * picture of a monster record's byte 0x15 (R4 kept MM2's slot byte) for its screen palette record; this mode's view never draws it.
  *
@@ -26,6 +31,10 @@ import { decodeMonsterHp } from '../mm2/monsters.ts';
 export const ART_MONSTER = 0, ART_AREA = 1;
 /** a row's pick when the user keeps MM1's EGA art */
 export const ART_EGA = -1;
+/** a NES pick: `ART_NES + NES picture id` (monster rows) or `ART_NES` (area rows: the NES view) */
+export const ART_NES = 1000;
+/** the table file's format: 1 = R6 (no `nes`), 2 = R6b */
+export const ART_FORMAT_VERSION = 2;
 /** MM2 monster records (26 bytes) */
 const MM2_REC = 26;
 
@@ -36,7 +45,9 @@ export interface ArtRow {
   cand: readonly number[];
   /** per candidate, the reason bits (`WHY_*`) */
   why: readonly number[];
-  /** the user's choice: a candidate value, or `ART_EGA` */
+  /** NES candidates (R6b): monster rows = NES picture ids, area rows = [0] (the NES view); absent / empty = none (format 1 or no ROM) */
+  nes?: readonly number[];
+  /** the user's choice: a candidate value, `ART_NES + nes value`, or `ART_EGA` */
   pick: number;
   /** a human chose the row by eye (only then is `pick` used) */
   reviewed: boolean;
@@ -87,6 +98,8 @@ export interface ArtInputs {
   anm: ReadonlySet<number>;
   /** a `.32` file's clip layout as a comparable key (frame count and sizes), null when the file is missing */
   layout(file: string): string | null;
+  /** R6b: per MM1 monster index, the NES monster's picture id (NES table, same order); absent = no ROM (NES candidates kept from the table) */
+  nesMonsterPictures?: readonly number[];
 }
 
 interface Feat { tier: number; hp: number; undead: boolean; ranged: boolean; effect: number; spell: boolean; verb: number; attacks: number }
@@ -135,7 +148,9 @@ export function monsterRows(inp: ArtInputs): ArtRow[] {
       for (const i of members) { let best = { d: Infinity, why: 0 }; for (const f of fs) { const q = pair(mm1F.get(i)!, f); if (q.d < best.d) best = q; } sum += best.d; why &= best.why; }
       return { p, d: Math.round((4 * sum) / members.length), why: (why & 0xff) | (r4.has(p) ? WHY_SLOT : 0) };
     }).sort((a, b) => a.d - b.d || a.p - b.p).slice(0, ART_CANDIDATES);
-    rows.push({ kind: ART_MONSTER, index: pic, cand: scored.map(s => s.p), why: scored.map(s => s.why), pick: ART_EGA, reviewed: false });
+    const row: ArtRow = { kind: ART_MONSTER, index: pic, cand: scored.map(s => s.p), why: scored.map(s => s.why), pick: ART_EGA, reviewed: false };
+    if (inp.nesMonsterPictures) row.nes = [...new Set(members.map(i => inp.nesMonsterPictures![i]))].sort((a, b) => a - b);
+    rows.push(row);
   }
   return rows;
 }
@@ -156,17 +171,29 @@ export function areaRows(inp: ArtInputs): ArtRow[] {
   return rows;
 }
 
-export function generateArt(inp: ArtInputs): ArtRow[] { return [...monsterRows(inp), ...areaRows(inp)]; }
+export function generateArt(inp: ArtInputs): ArtRow[] {
+  const area = areaRows(inp);
+  if (inp.nesMonsterPictures) for (const r of area) r.nes = [0];
+  return [...monsterRows(inp), ...area];
+}
+/** a row's NES candidates (none for a format-1 row) */
+export const nesOf = (r: Pick<ArtRow, 'nes'>): readonly number[] => r.nes ?? [];
+/** is `pick` one of the row's choices (EGA, an MM2 candidate or a NES candidate) */
+export const isChoice = (r: Pick<ArtRow, 'cand' | 'nes'>, pick: number): boolean =>
+  pick === ART_EGA || (pick >= ART_NES ? nesOf(r).includes(pick - ART_NES) : r.cand.includes(pick));
 
 /** the generated rows with the committed rows' reviews kept (a review is kept only when its pick is still a candidate, or EGA); `drift` lists rows whose
  *  candidates changed */
 export function mergeReviews(gen: readonly ArtRow[], old: readonly ArtRow[]): { rows: ArtRow[]; drift: string[] } {
   const drift: string[] = [];
-  const rows = gen.map(r => {
-    const o = old.find(q => q.kind === r.kind && q.index === r.index);
-    if (!o) { drift.push(`${r.kind}:${r.index} new`); return r; }
+  const rows = gen.map(g => {
+    const o = old.find(q => q.kind === g.kind && q.index === g.index);
+    if (!o) { drift.push(`${g.kind}:${g.index} new`); return g; }
+    // a generation without the NES ROM keeps the table's NES candidates
+    const r: ArtRow = g.nes === undefined && o.nes !== undefined ? { ...g, nes: o.nes } : g;
     if (o.cand.join() !== r.cand.join() || o.why.join() !== r.why.join()) drift.push(`${r.kind}:${r.index} candidates`);
-    const keep = o.reviewed && (o.pick === ART_EGA || r.cand.includes(o.pick));
+    if (nesOf(o).join() !== nesOf(r).join()) drift.push(`${r.kind}:${r.index} nes candidates`);
+    const keep = o.reviewed && isChoice(r, o.pick);
     if (o.reviewed && !keep) drift.push(`${r.kind}:${r.index} review dropped (pick no longer a candidate)`);
     return keep ? { ...r, pick: o.pick, reviewed: true } : r;
   });
@@ -183,13 +210,16 @@ export function formatArtTable(rows: readonly ArtRow[], fp: ArtFingerprint): str
     ' * user files (candidates ranked by structure, never by name); picks recorded by art-apply.ts from the review sheet. Integers and booleans only.',
     ' * kind 0 = MM1 monster picture (MONPIX entry), kind 1 = world area kind (0 town, 1 cave, 2 castle, 3 dungeon, 4 overland); cand = MM2 picture ids',
     ' * (kind 0) or area art codes (kind 1: 1 town, 2 cave, 3 castle files, 4 MM2 overland drawing); why = reason bits (art.ts WHY_*); pick -1 = MM1 EGA.',
+    ' * nes (format 2, R6b) = NES candidates: kind 0 NES picture ids, kind 1 [0] = the NES view; pick 1000 + value = that NES choice.',
     ' * A row draws MM2 art only when reviewed is true (user decision 4). Do not edit by hand: run the review sheet, then art-apply.ts.',
     ' */',
     '',
     `export const ART_FINGERPRINT = { mm1Monsters: ${fp.mm1Monsters}, mm1Pictures: ${fp.mm1Pictures}, mm2Pictures: ${fp.mm2Pictures}, areaRows: ${fp.areaRows} };`,
     '',
+    `export const ART_VERSION = ${ART_FORMAT_VERSION};`,
+    '',
     'export const ART_ROWS = [',
-    ...rows.map(r => `  { kind: ${r.kind}, index: ${r.index}, cand: [${r.cand.join(', ')}], why: [${r.why.join(', ')}], pick: ${r.pick}, reviewed: ${r.reviewed} },`),
+    ...rows.map(r => `  { kind: ${r.kind}, index: ${r.index}, cand: [${r.cand.join(', ')}], why: [${r.why.join(', ')}], nes: [${nesOf(r).join(', ')}], pick: ${r.pick}, reviewed: ${r.reviewed} },`),
     '];',
     '',
   ];
@@ -203,7 +233,8 @@ export function artFingerprint(inp: ArtInputs, rows: readonly ArtRow[]): ArtFing
 
 // ---- the user's picks --------------------------------------------------------------------------------------------------------------------------------------------------------
 /**
- * The review sheet's picks: one line per reviewed row, `m<picture>=<choice>` or `a<area row>=<choice>`, choice = an MM2 candidate value or `ega`; `#`
+ * The review sheet's picks: one line per reviewed row, `m<picture>=<choice>` or `a<area row>=<choice>`, choice = an MM2 candidate value, `ega`, or (R6b)
+ * `nes<id>` (monster rows: a NES picture id among the row's `nes`) / `nes` (area rows: the NES view); `#`
  * starts a comment. A line for a value that is not one of the row's candidates is refused (listed in `errors`). Rows without a line keep their state.
  */
 export function applyPicks(rows: readonly ArtRow[], text: string): { rows: ArtRow[]; applied: number; errors: string[] } {
@@ -212,27 +243,36 @@ export function applyPicks(rows: readonly ArtRow[], text: string): { rows: ArtRo
   for (const [n, raw] of text.split(/\r?\n/).entries()) {
     const line = raw.replace(/#.*/, '').trim();
     if (!line) continue;
-    const m = /^([ma])\s*(\d+)\s*=\s*(ega|-1|\d+)$/i.exec(line);
+    const m = /^([ma])\s*(\d+)\s*=\s*(ega|-1|nes\d*|\d+)$/i.exec(line);
     if (!m) { errors.push(`line ${n + 1}: not row=choice`); continue; }
     const kind = m[1].toLowerCase() === 'm' ? ART_MONSTER : ART_AREA, index = Number(m[2]);
-    const pick = /^ega$/i.test(m[3]) ? ART_EGA : Number(m[3]);
+    const nes = /^nes(\d*)$/i.exec(m[3]);
+    const pick = /^(ega|-1)$/i.test(m[3]) ? ART_EGA : nes ? ART_NES + (nes[1] === '' ? 0 : Number(nes[1])) : Number(m[3]);
     const r = out.find(q => q.kind === kind && q.index === index);
     if (!r) { errors.push(`line ${n + 1}: no such row`); continue; }
-    if (pick !== ART_EGA && !r.cand.includes(pick)) { errors.push(`line ${n + 1}: ${pick} is not a candidate of this row`); continue; }
+    if (nes && (nes[1] === '') !== (kind === ART_AREA)) { errors.push(`line ${n + 1}: monster rows take nes<id>, area rows nes`); continue; }
+    if (!nes && pick >= ART_NES) { errors.push(`line ${n + 1}: not a choice`); continue; }
+    if (!isChoice(r, pick)) { errors.push(`line ${n + 1}: ${m[3]} is not a candidate of this row`); continue; }
     r.pick = pick; r.reviewed = true; applied++;
   }
   return { rows: out, applied, errors };
 }
+/** a pick as the picks file writes it */
+export const pickWord = (kind: number, pick: number): string => pick === ART_EGA ? 'ega' : pick >= ART_NES ? (kind === ART_AREA ? 'nes' : `nes${pick - ART_NES}`) : String(pick);
 /** the row id the review sheet and the picks file use */
 export const rowId = (r: Pick<ArtRow, 'kind' | 'index'>): string => `${r.kind === ART_MONSTER ? 'm' : 'a'}${r.index}`;
 
 // ---- the gate ---------------------------------------------------------------------------------------------------------------------------------------------------------------
-/** what to draw for a row: MM2 art only for a reviewed row with an MM2 pick (user decision 4); else MM1's EGA art */
-export type ArtChoice = { src: 'mm2'; value: number } | { src: 'ega' };
+/** what to draw for a row: MM2 / NES art only for a reviewed row with such a pick (user decision 4); else MM1's EGA art. `nes` value: the NES picture
+ *  id (monster rows) or 0 (area rows: the NES view) */
+export type ArtChoice = { src: 'mm2'; value: number } | { src: 'nes'; value: number } | { src: 'ega' };
 export function gate(rows: readonly ArtRow[], kind: number, index: number): ArtChoice {
   const r = rows.find(q => q.kind === kind && q.index === index);
-  return r && r.reviewed && r.pick !== ART_EGA && r.cand.includes(r.pick) ? { src: 'mm2', value: r.pick } : { src: 'ega' };
+  if (!r || !r.reviewed || r.pick === ART_EGA || !isChoice(r, r.pick)) return { src: 'ega' };
+  return r.pick >= ART_NES ? { src: 'nes', value: r.pick - ART_NES } : { src: 'mm2', value: r.pick };
 }
+/** a choice as drawn when the NES ROM is (not) available: a NES choice without the ROM falls back to MM1's EGA art (R6b) */
+export const withRom = (c: ArtChoice, haveNesRom: boolean): ArtChoice => (c.src === 'nes' && !haveNesRom ? { src: 'ega' } : c);
 /** the encounter picture of world monster `id` (opcode 0x12 / the group's slot id): MM1 picture `img` for the EGA path, the MM2 picture when the row is reviewed;
  *  null for MM2's own records past MM1's slots (no MM1 rule reaches them) */
 export function monsterArt(rows: readonly ArtRow[], mm1Exe: Uint8Array, id: number): { img: number; choice: ArtChoice } | null {
@@ -241,7 +281,7 @@ export function monsterArt(rows: readonly ArtRow[], mm1Exe: Uint8Array, id: numb
   const img = mm1PictureOf(mm1Exe, idx);
   return { img, choice: gate(rows, ART_MONSTER, img) };
 }
-/** the view of MM1 screen `s`: the MM2 family / overland drawing when its area row is reviewed, else MM1's EGA walls */
+/** the view of MM1 screen `s`: the MM2 family / overland drawing or the NES view when its area row is reviewed, else MM1's EGA walls */
 export const areaArt = (rows: readonly ArtRow[], s: number): ArtChoice => gate(rows, ART_AREA, areaRowOf(s));
 /** a `.32` name the view redraw asked for, with an indoor family substituted (presentation only: the families share the clip layout) */
 export function familyFile(file: string, family: number): string {
@@ -251,6 +291,7 @@ export function familyFile(file: string, family: number): string {
   return file;
 }
 /** counts for the status line */
-export function reviewedCount(rows: readonly ArtRow[]): { reviewed: number; mm2: number; total: number } {
-  return { reviewed: rows.filter(r => r.reviewed).length, mm2: rows.filter(r => r.reviewed && r.pick !== ART_EGA).length, total: rows.length };
+export function reviewedCount(rows: readonly ArtRow[]): { reviewed: number; mm2: number; nes: number; total: number } {
+  return { reviewed: rows.filter(r => r.reviewed).length, mm2: rows.filter(r => r.reviewed && r.pick !== ART_EGA && r.pick < ART_NES).length,
+    nes: rows.filter(r => r.reviewed && r.pick >= ART_NES).length, total: rows.length };
 }

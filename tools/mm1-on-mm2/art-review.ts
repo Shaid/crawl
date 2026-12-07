@@ -1,7 +1,11 @@
 /**
  * MM1 on the MM2 engine, round R6: the art review sheet and the candidates generator's command line (docs/mm1-on-mm2/design.md 6).
  *
- *   npm run m1m2:art-review                 # writes build/m1m2-art/index.html (+ png/), prints drift against tables/art.ts
+ *   npm run m1m2:art-review                 # writes build/m1m2-art/index.html (+ png/) and review-standalone.html (images inline), prints drift
+ *
+ * R6b: each row also shows the NES version's art when the user's MM1 NES ROM is under data/mm1/nes/ (monster rows: every NES picture the row's DOS
+ * monsters use; area rows: the NES game's view of the same squares). Area previews stand on the arrival square facing the most open direction (the one
+ * whose EGA view shows the most floor and ceiling), so no preview is a wall at arm's length; `.anm` previews use the first frame that draws anything.
  *   npm run m1m2:art-review -- --write-table   # also rewrites tables/art.ts from the generator (reviews kept)
  *
  * Everything is rendered from the user's files under data/ (MM1 DOS and MM2 Amiga); the sheet is written to the gitignored build/ only. The table keeps
@@ -11,11 +15,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PNG } from 'pngjs';
-import { generateArt, mergeReviews, formatArtTable, artFingerprint, whyWords, rowId, ART_MONSTER, ART_AREA, ART_EGA, AREA_KINDS, AREA_OVERLAND,
-  screensOfRow, type ArtRow } from './art.ts';
+import { generateArt, mergeReviews, formatArtTable, artFingerprint, whyWords, rowId, nesOf, pickWord, ART_MONSTER, ART_AREA, ART_EGA, ART_NES, AREA_KINDS,
+  AREA_OVERLAND, screensOfRow, type ArtRow } from './art.ts';
 import { ART_ROWS } from './tables/art.ts';
-import { artInputs, haveArtFiles, mm1File, mm2File } from './art-node.ts';
-import { egaMonsterPicture, egaViewPicture, anmPicture, anmFromBytes, mm2ViewPicture, type Rgba } from './art-pictures.ts';
+import { artInputs, haveArtFiles, mm1File, mm2File, nesRom } from './art-node.ts';
+import { egaMonsterPicture, egaViewPicture, anmPicture, anmFromBytes, firstShownFrame, mm2ViewPicture, nesMonsterPicture, nesViewPicture, EGA_VIEW_BOX,
+  type Rgba } from './art-pictures.ts';
 import { builtWorld } from './node-files.ts';
 import { Mm1Engine, type Mm1World } from '../mm1/remake/engine.ts';
 import { retailFiles as mm1Files } from '../mm1/remake/node-files.ts';
@@ -32,13 +37,23 @@ const SHOWN = 3;
 /** light counters set before a preview so dark squares show their walls (MM1 DS:0x3C9C, MM2 A4-31147) */
 const MM1_LIGHT = 0x3c9c, MM2_LIGHT = -31147;
 
+/** every PNG written this run, by its name under png/ (for the standalone page) */
+const written = new Map<string, Buffer>();
 function png(file: string, p: Rgba, scale = 2): void {
   const out = new PNG({ width: p.w * scale, height: p.h * scale });
   for (let y = 0; y < p.h * scale; y++) for (let x = 0; x < p.w * scale; x++) {
     const s = 4 * (Math.floor(y / scale) * p.w + Math.floor(x / scale)), d = 4 * (y * p.w * scale + x);
     out.data[d] = p.data[s]; out.data[d + 1] = p.data[s + 1]; out.data[d + 2] = p.data[s + 2]; out.data[d + 3] = 255;
   }
-  writeFileSync(file, PNG.sync.write(out));
+  const buf = PNG.sync.write(out);
+  writeFileSync(file, buf);
+  written.set(file.slice(file.lastIndexOf('/') + 1), buf);
+}
+/** how open an EGA view is: dark (floor / ceiling) pixels in the middle column band; a wall at arm's length fills it */
+function openness(idx: Uint8Array): number {
+  let n = 0;
+  for (let y = EGA_VIEW_BOX.y; y < EGA_VIEW_BOX.y + EGA_VIEW_BOX.h; y++) for (let x = 100; x < 140; x++) if ((idx[y * 320 + x] & 15) === 0) n++;
+  return n;
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -54,11 +69,18 @@ function main(): void {
 
   mkdirSync(resolve(OUT, 'png'), { recursive: true });
   const exe = mm1File('MM.EXE'), monpix = mm1File('MONPIX.DTA'), wallpix = mm1File('WALLPIX.DTA');
+  const rom = nesRom();
+  console.log(rom ? 'NES ROM found: NES candidates shown' : 'no NES ROM under data/mm1/nes/: NES candidates not shown');
   // monster pictures
-  const anmDone = new Set<number>();
+  const anmDone = new Set<number>(), nesDone = new Set<number>();
   for (const r of rows.filter(q => q.kind === ART_MONSTER)) {
     png(resolve(OUT, 'png', `m${r.index}.png`), egaMonsterPicture(exe, monpix, wallpix, r.index));
-    for (const p of r.cand.slice(0, SHOWN)) if (!anmDone.has(p)) { anmDone.add(p); png(resolve(OUT, 'png', `mm2-${p}.png`), anmPicture(anmFromBytes(mm2File(`${String(p).padStart(2, '0')}.anm`)!))); }
+    for (const p of r.cand.slice(0, SHOWN)) if (!anmDone.has(p)) {
+      anmDone.add(p);
+      const a = anmFromBytes(mm2File(`${String(p).padStart(2, '0')}.anm`)!);
+      png(resolve(OUT, 'png', `mm2-${p}.png`), anmPicture(a, firstShownFrame(a)));
+    }
+    if (rom) for (const n of nesOf(r)) if (!nesDone.has(n)) { nesDone.add(n); const q = nesMonsterPicture(rom, n); if (q) png(resolve(OUT, 'png', `nes-${n}.png`), q, 3); }
   }
   // areas: two screens per kind, MM1 as the game draws the arrival, MM2 as the view redraw draws the same square on the built world
   const mw = Mm1Engine.load(mm1Files(), 'dosega') as Mm1World;
@@ -71,7 +93,9 @@ function main(): void {
     const ss = screensOfRow(r.index), shots = [...new Set([ss[0], ss[Math.floor(ss.length / 2)]])];
     areaShots.set(r.index, shots);
     for (const s of shots) {
-      const m1 = Mm1Engine.newGame(lit, 1, { screen: s });
+      // the arrival square, facing its most open direction
+      let m1 = Mm1Engine.newGame(lit, 1, { screen: s }), best = openness(m1.video.indices());
+      for (let f = 0; f < 4; f++) { const t = Mm1Engine.newGame(lit, 1, { screen: s, facing: f }), o = openness(t.video.indices()); if (o > best) { m1 = t; best = o; } }
       png(resolve(OUT, 'png', `a${r.index}-s${s}.png`), egaViewPicture(m1.video.indices()));
       const st = newGameState(world, 1, { front: false, screen: s, x: m1.mem.r8(X), y: m1.mem.r8(Y), facing: facingOf(m1.mem) });
       st.mem.w8(g(MM2_LIGHT), 200);
@@ -81,27 +105,35 @@ function main(): void {
         const pic = v3 ? mm2ViewPicture(v3.blits, c === AREA_OVERLAND ? 0 : c, imageOf, (buf, b, im) => { paintBlits(buf, b, im); }) : { w: 1, h: 1, data: new Uint8ClampedArray(4) };
         png(resolve(OUT, 'png', `a${r.index}-s${s}-c${c}.png`), pic);
       }
+      if (rom && nesOf(r).length) { const q = nesViewPicture(rom, s, m1.mem.r8(X), m1.mem.r8(Y), facingOf(m1.mem)); if (q) png(resolve(OUT, 'png', `a${r.index}-s${s}-nes.png`), q); }
     }
   }
-  writeFileSync(resolve(OUT, 'index.html'), sheet(rows, areaShots));
-  console.log(`wrote ${resolve(OUT, 'index.html')} (open it in a browser)`);
+  writeFileSync(resolve(OUT, 'index.html'), sheet(rows, areaShots, n => `png/${n}`));
+  // the same page with every image inline (one file to move or send)
+  writeFileSync(resolve(OUT, 'review-standalone.html'), sheet(rows, areaShots, n => { const b = written.get(n); return b ? `data:image/png;base64,${b.toString('base64')}` : `png/${n}`; }));
+  console.log(`wrote ${resolve(OUT, 'index.html')} and review-standalone.html (open either in a browser)`);
 }
 
-function sheet(rows: readonly ArtRow[], areaShots: Map<number, number[]>): string {
+function sheet(rows: readonly ArtRow[], areaShots: Map<number, number[]>, src: (png: string) => string): string {
   const choice = (r: ArtRow, value: number, label: string, img: string) => {
     const id = rowId(r), checked = r.reviewed ? r.pick === value : value === ART_EGA;
-    return `<label class="opt"><input type="radio" name="${id}" value="${value === ART_EGA ? 'ega' : value}"${checked ? ' checked' : ''}>${img}<span>${esc(label)}</span></label>`;
+    return `<label class="opt${value >= ART_NES ? ' nes' : ''}"><input type="radio" name="${id}" value="${pickWord(r.kind, value)}"${checked ? ' checked' : ''}>${img}<span>${esc(label)}</span></label>`;
   };
+  const im = (n: string, cls = '') => `<img${cls ? ` class="${cls}"` : ''} src="${src(n)}" alt="">`;
   const monster = rows.filter(r => r.kind === ART_MONSTER).map(r => {
     const id = rowId(r);
-    const opts = [choice(r, ART_EGA, 'keep the MM1 picture', `<img src="png/m${r.index}.png" alt="">`),
-      ...r.cand.slice(0, SHOWN).map((p, i) => choice(r, p, `MM2 picture ${p}: ${whyWords(r.kind, r.why[i]).join(', ') || 'closest by numbers'}`, `<img src="png/mm2-${p}.png" alt="">`))];
+    const nes = written.size ? nesOf(r).filter(n => written.has(`nes-${n}.png`)) : [];
+    const opts = [choice(r, ART_EGA, 'keep the MM1 picture', im(`m${r.index}.png`)),
+      ...r.cand.slice(0, SHOWN).map((p, i) => choice(r, p, `MM2 picture ${p}: ${whyWords(r.kind, r.why[i]).join(', ') || 'closest by numbers'}`, im(`mm2-${p}.png`))),
+      ...nes.map(n => choice(r, ART_NES + n, `NES picture ${n}${nes.length > 1 ? ' (one of the NES pictures these monsters use)' : ' (what the NES version shows for these monsters)'}`, im(`nes-${n}.png`)))];
     return `<section class="row" id="${id}" data-row="${id}"><h3>Row ${id} <small>MM1 monster picture ${r.index}${r.reviewed ? ' (already reviewed)' : ''}</small></h3><div class="opts">${opts.join('')}</div></section>`;
   }).join('\n');
   const area = rows.filter(r => r.kind === ART_AREA).map(r => {
     const id = rowId(r), shots = areaShots.get(r.index) ?? [];
-    const strip = (c: number | null) => shots.map(s => `<img class="wide" src="png/a${r.index}-s${s}${c === null ? '' : `-c${c}`}.png" alt="">`).join('');
-    const opts = [choice(r, ART_EGA, 'keep the MM1 walls', strip(null)), ...r.cand.slice(0, SHOWN).map((c, i) => choice(r, c, `${AREA_LABEL[c] ?? c}: ${whyWords(r.kind, r.why[i]).join(', ')}`, strip(c)))];
+    const strip = (c: number | string | null) => shots.map(s => im(`a${r.index}-s${s}${c === null ? '' : `-${typeof c === 'number' ? `c${c}` : c}`}.png`, 'wide')).join('');
+    const hasNes = nesOf(r).length > 0 && shots.every(s => written.has(`a${r.index}-s${s}-nes.png`));
+    const opts = [choice(r, ART_EGA, 'keep the MM1 walls', strip(null)), ...r.cand.slice(0, SHOWN).map((c, i) => choice(r, c, `${AREA_LABEL[c] ?? c}: ${whyWords(r.kind, r.why[i]).join(', ')}`, strip(c))),
+      ...(hasNes ? [choice(r, ART_NES, 'NES view (the NES game\'s own view of the same squares)', strip('nes'))] : [])];
     return `<section class="row" id="${id}" data-row="${id}"><h3>Row ${id} <small>${esc(AREA_KINDS[r.index])} screens (${screensOfRow(r.index).length}); pictures: screens ${shots.join(' and ')}${r.reviewed ? ' (already reviewed)' : ''}</small></h3><div class="opts">${opts.join('')}</div></section>`;
   }).join('\n');
   return `<!DOCTYPE html>
@@ -113,6 +145,7 @@ h1{font-size:20px;margin:4px 0} h2{margin-top:32px} h3{margin:0 0 8px;font-size:
 .row{border:1px solid #3a3d44;border-radius:8px;padding:12px;margin:14px 0;background:#25282e}
 .opts{display:flex;flex-wrap:wrap;gap:12px}
 .opt{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px;border:2px solid transparent;border-radius:6px;cursor:pointer;max-width:520px;text-align:center}
+.opt.nes{border-color:#2f5d9a}
 .opt:has(input:checked){border-color:#e0b040;background:#33363d}
 .opt img{image-rendering:pixelated;background:#000;border:1px solid #555}
 .opt img.wide{margin:2px}
@@ -127,10 +160,11 @@ When you are done, press <b>Download picks</b> and save <code>picks.txt</code> (
 <code>npx tsx tools/mm1-on-mm2/art-apply.ts build/m1m2-art/picks.txt</code>. Your choices are also remembered by this browser while you work.
 <br><label><input type="checkbox" id="onlyTouched" checked> only list the rows I clicked (unclicked rows stay unreviewed)</label></p></header>
 <h2>Monster pictures (${rows.filter(r => r.kind === ART_MONSTER).length} rows)</h2>
-<p>Left: MM1's picture as the game draws it. Then up to ${SHOWN} MM2 pictures, closest first (matched by monster numbers and abilities, never by name).</p>
+<p>Left: MM1's picture as the game draws it. Then up to ${SHOWN} MM2 pictures, closest first (matched by monster numbers and abilities, never by name).
+Then, with a blue frame, the NES version's pictures for the same monsters (the NES groups its pictures differently, so a row can offer several). NES colours are approximate.</p>
 ${monster}
 <h2>Walls and land (${rows.filter(r => r.kind === ART_AREA).length} rows)</h2>
-<p>Each option shows the same squares: MM1's walls, then MM2's view of the same square with each wall family.</p>
+<p>Each option shows the same squares: MM1's walls, then MM2's view of the same square with each wall family, then the NES view (blue frame).</p>
 ${area}
 <div id="out"><textarea id="picks" readonly></textarea><div><button id="dl">Download picks</button><br><br><button id="copy">Copy</button> <button id="reset">Clear my choices</button></div></div>
 <script>

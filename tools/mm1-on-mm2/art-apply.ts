@@ -4,7 +4,7 @@
  *   npx tsx tools/mm1-on-mm2/art-apply.ts build/m1m2-art/picks.txt
  *
  * The picks file is what the review sheet (build/m1m2-art/index.html) downloads: lines `m<picture>=<choice>` / `a<area row>=<choice>`, choice = an MM2
- * candidate or `ega`. Each listed row becomes reviewed with that choice; other rows are unchanged. Needs no game files (the table holds the candidates).
+ * candidate, `ega`, or (R6b) `nes<id>` / `nes` for a NES picture / the NES view. Each listed row becomes reviewed with that choice; other rows are unchanged. Needs no game files (the table holds the candidates).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -18,4 +18,4 @@ for (const e of errors) console.log(`skipped ${e}`);
 const table = resolve('tools/mm1-on-mm2/tables/art.ts');
 writeFileSync(table, formatArtTable(rows, ART_FINGERPRINT));
 const c = reviewedCount(rows);
-console.log(`applied ${applied} picks; ${c.reviewed} of ${c.total} rows reviewed, ${c.mm2} draw MM2 art; wrote ${table}`);
+console.log(`applied ${applied} picks; ${c.reviewed} of ${c.total} rows reviewed, ${c.mm2} draw MM2 art, ${c.nes} NES art; wrote ${table}`);

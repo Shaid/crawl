@@ -8,6 +8,9 @@
  * - MM1 area: the MM1 engine's arrival on a screen (`newGame({ screen })`: the game's `draw` with video), the view window.
  * - MM2 area: the MM2 engine's view redraw CODE+0x53A0 on the built world (`viewPicture`), its clip blits painted from the user's `.32` files with an indoor
  *   family substituted (art.ts `familyFile`).
+ * - R6b, NES (from the user's MM1 NES ROM): a monster picture = the NES picture module's record (tools/mm1/nes/pictures.ts, 64 x 64 sprite or a
+ *   background map); an area = the game's own first-person view routine run on the 6502 interpreter for the same square and facing
+ *   (tools/mm1/nes/firstperson.ts), 256 x 96, NES area = `NES_AREA_TO_DOS` inverted. Colours: the NES spec's master palette table (rom.ts, hyp).
  */
 import { Mm1Mem, image, egaSetup, startUp } from '../mm1/remake/image.ts';
 import { rtRun } from '../mm1/remake/runtime.ts';
@@ -16,6 +19,14 @@ import { parseAnm, composeAnmFrame, type AnmParsed } from '../mm2/anm.ts';
 import { paletteWordsToRGB, type Image32File } from '../mm2/image32.ts';
 import type { ViewBlit } from '../mm2/remake/engine.ts';
 import { familyFile } from './art.ts';
+import type { NesRom } from '../mm1/nes/rom.ts';
+import { readPictures, renderPicture, MONSTER_TABLE, MONSTER_FULL_WIDTH_FROM_ID, type Picture, type RgbaImage } from '../mm1/nes/pictures.ts';
+import { readAreaRecords, NES_AREA_TO_DOS, type NesAreaRecord } from '../mm1/nes/tables.ts';
+import { readAreas, type Area } from '../mm1/nes/view.ts';
+import { runView, renderFrame } from '../mm1/nes/firstperson.ts';
+
+/** where the user's NES ROM sits under data/ (a file name, not game text) */
+export const NES_ROM_DIR = 'mm1/nes', NES_ROM_FILE = 'Might & Magic - Secret of the Inner Sanctum (USA).nes';
 
 export interface Rgba { w: number; h: number; data: Uint8ClampedArray<ArrayBuffer> }
 
@@ -69,6 +80,12 @@ export function anmPicture(a: AnmParsed, k = 0, bg: [number, number, number] = [
   }
   return { w: img.width, h: img.height, data };
 }
+/** the first frame of an `.anm` that draws anything (some pictures start empty: their animation brings the monster in), for still previews */
+export function firstShownFrame(a: AnmParsed): number {
+  const f0 = a.image.frames[0];
+  for (let k = 0; k < a.image.frames.length; k++) if (composeAnmFrame(a, k, f0.width, f0.height).indices.some(v => v !== 0)) return k;
+  return 0;
+}
 export const anmFromBytes = (b: Uint8Array): AnmParsed => parseAnm(b);
 
 /** the MM2 view's clip blits painted with indoor family `family` substituted (0 / overland = as the world loads them), cropped to the view window */
@@ -80,4 +97,34 @@ export function mm2ViewPicture(blits: readonly ViewBlit[], family: number, image
   const b = MM2_VIEW_BOX, data = new Uint8ClampedArray(b.w * b.h * 4);
   for (let y = 0; y < b.h; y++) data.set(full.subarray(4 * ((b.y + y) * 320 + b.x), 4 * ((b.y + y) * 320 + b.x + b.w)), 4 * y * b.w);
   return { w: b.w, h: b.h, data };
+}
+
+// ---- R6b: NES pictures ----------------------------------------------------------------------------------------------------------------------------------------------------
+const nesCache = new WeakMap<NesRom, { pics: Picture[]; recs: NesAreaRecord[]; areas: Area[] }>();
+function nesData(rom: NesRom) {
+  let d = nesCache.get(rom);
+  if (!d) { d = { pics: readPictures(rom, MONSTER_TABLE, { fullWidthFromId: MONSTER_FULL_WIDTH_FROM_ID }), recs: readAreaRecords(rom), areas: readAreas(rom) }; nesCache.set(rom, d); }
+  return d;
+}
+function fromNes(img: RgbaImage, bg: readonly [number, number, number]): Rgba {
+  const data = new Uint8ClampedArray(img.width * img.height * 4);
+  for (let i = 0; i < img.width * img.height; i++) {
+    const o = 4 * i, a = img.data[o + 3];
+    data[o] = a ? img.data[o] : bg[0]; data[o + 1] = a ? img.data[o + 1] : bg[1]; data[o + 2] = a ? img.data[o + 2] : bg[2]; data[o + 3] = 255;
+  }
+  return { w: img.width, h: img.height, data };
+}
+/** NES monster picture `id` (transparent sprite pixels = `bg`), or null for an id outside the module */
+export function nesMonsterPicture(rom: NesRom, id: number, bg: readonly [number, number, number] = [0, 0, 0]): Rgba | null {
+  const p = nesData(rom).pics[id];
+  return p ? fromNes(renderPicture(rom, p), bg) : null;
+}
+/** the NES area of MM1 screen `s` (NES_AREA_TO_DOS inverted), -1 if none */
+export const nesAreaOf = (s: number): number => NES_AREA_TO_DOS.indexOf(s);
+/** the NES first-person view of MM1 screen `s` at (x, y) facing `facing` (0 N .. 3 W), as the NES game's view routine draws it; null without an area */
+export function nesViewPicture(rom: NesRom, s: number, x: number, y: number, facing: number): Rgba | null {
+  const a = nesAreaOf(s);
+  if (a < 0) return null;
+  const d = nesData(rom);
+  return fromNes(renderFrame(rom, d.areas[a], runView(rom, d.recs[a], x & 15, y & 15, facing & 3)), [0, 0, 0]);
 }
