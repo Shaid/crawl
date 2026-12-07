@@ -5,7 +5,8 @@
  * The list may only shrink: a new importer fails, and an entry whose module no longer imports the interpreter fails too (remove it, update the inventory).
  * Retired 2026-12-08: R2 (typed-number reader, `numline.ts`), R3 (`retreat`, rules16), R6-R8 (game-over window and message lines, `lines.ts`), R9 (the
  * sheet's wait sites: `sheet-wait.ts` reads them from the engine, which records them; ported commands name their waits, `remake/explore-run.ts`).
- * R1 narrowed (M3, parts 1 and 2): C, E and D run as ports (`tools/mm2/explore.ts` over `textlayer.ts`); M and the sheet are what R1 still covers.
+ * R1 narrowed (M3, parts 1-3): C, E, D and the character sheet run as ports (`tools/mm2/explore.ts`, `sheet.ts` over `textlayer.ts`); R1 now covers M
+ * (CODE+0x223A) and the non-combat spell dispatcher CODE+0xCD90 the sheet's cast hands to the interpreter (`screenrun.ts` `runSub`, from engine.ts).
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
@@ -54,7 +55,7 @@ describe('run-time rule: who may still reach the MM2 interpreter', () => {
     expect([...new Set(Object.values(ALLOWED).flat())].sort()).toEqual(['R1', 'R10', 'R4', 'R5']);
   });
   it('the retired sites\' ports reach no interpreter module at all; the views that replay their drawing import none directly', () => {
-    for (const f of ['tools/mm2/numline.ts', 'tools/mm2/rules16.ts', 'tools/mm2/remake/lines.ts', 'tools/mm2/gfx-pages.ts', 'tools/mm2/textlayer.ts', 'tools/mm2/explore.ts', 'tools/mm2/remake/explore-run.ts']) {
+    for (const f of ['tools/mm2/numline.ts', 'tools/mm2/rules16.ts', 'tools/mm2/remake/lines.ts', 'tools/mm2/gfx-pages.ts', 'tools/mm2/textlayer.ts', 'tools/mm2/explore.ts', 'tools/mm2/sheet.ts', 'tools/mm2/remake/explore-run.ts']) {
       const { seen } = importers(f);
       expect(INTERPRETER.filter(i => seen.has(resolve(ROOT, i))), f).toEqual([]);
     }

@@ -27,8 +27,8 @@ import { decodeItems } from '../items';
 import { setFacing } from '../../walker-mm/maze3d';
 import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, ServiceBattle, type BattleTag, type EventIo } from '../rules7';
 import { runService2, serviceAfterBattle, SERVICE2_OF_SELECTOR, SERVICE2_ENTRY, type Service2Name, type SvcIo2 } from '../rules12';
-import { runPicture, imageOf, type Blit, type PicRun } from './screenrun';
-import { runPort, PORTED } from './explore-run';
+import { runPicture, runSub, imageOf, type Blit, type PicRun } from './screenrun';
+import { runPort, PORTED, type PortSub } from './explore-run';
 import { typedNumber, typedRead, type TypedNumber } from '../numline';
 import { gameOverLine, hazardLine, blockedLine, restLine, searchLine } from './lines';
 import { withSounds } from '../sound-calls';
@@ -1546,7 +1546,10 @@ function replayCmd(st: Mm2State, c: CmdWait, res?: Uint8Array) {
     else if (n === 'rsave') saved = rosterBytes(work);
   };
   // the ported routines (explore.ts, inventory M3) run as TypeScript; the others still on the interpreter (R1)
-  const r: PicRun & { ctx?: string } = c.name in PORTED ? runPort(st.world.exe!, work, c.name, c.args, c.keys, onCall)
+  // the sheet's spell dispatcher CODE+0xCD90 and its 41 handlers (with the M screen for spell 5) are not ported: the port hands them to the interpreter on its own memory
+  // and pages (screenrun.ts `runSub`, inventory R1 narrowed 2026-12-08)
+  const sub = (off: number, a: number[], h: PortSub) => runSub(st.world.exe!, off, a, { ...h, mem: work, strdat: st.world.strdat, get handles() { return h.handles; }, set handles(n) { h.handles = n; } });
+  const r: PicRun & { ctx?: string } = c.name in PORTED ? runPort(st.world.exe!, work, c.name, c.args, c.keys, onCall, sub)
     : runPicture(st.world.exe!, work, c.entry, c.args, c.keys, st.world.strdat, undefined, { onCall, blits: true, numReal: true });
   return { r, work, loaded, moved, saved: saved as Uint8Array | null };
 }

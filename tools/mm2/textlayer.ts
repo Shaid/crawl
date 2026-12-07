@@ -39,6 +39,9 @@ export class TextLayer {
   /** the save-under handles the oracle hands out (0x3E0000 + 0x40 n) */
   private hn = 0;
   constructor(m: Mem, h: TlHost) { this.m = m; this.h = h; }
+  /** the save-under handle counter (a routine the host runs elsewhere on this memory continues it: `sheet.ts`'s spell dispatcher) */
+  get handles() { return this.hn; }
+  set handles(n: number) { this.hn = n; }
 
   // ---- memory helpers -----------------------------------------------------------------------------------------------------------------------------------------------------
   private w() { return this.m.r32(A(W)); }

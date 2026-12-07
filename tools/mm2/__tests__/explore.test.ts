@@ -8,7 +8,7 @@ import { load } from './vectors';
 import { portAgrees, haveExe } from './xpvec';
 import { unruns } from './picvec';
 
-const UNITS = ['expopts', 'expexchange', 'expdismiss'];
+const UNITS = ['expopts', 'expexchange', 'expdismiss', 'expsheet', 'exptrade'];
 const A4 = 0x167ffe;
 
 describe('inventory M3: explore command ports equal the routines (rules17 vectors)', () => {

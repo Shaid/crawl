@@ -10,13 +10,20 @@ import type { FeText } from '../rules9.ts';
 import { Mm2Exe } from '../../mm-classic/mm2/exe.ts';
 import { g, type Mem } from '../rules-mem.ts';
 import { type Xp, optionsScreen, exchangeCmd, dismissCmd } from '../explore.ts';
+import { viewCmd } from '../sheet.ts';
 
 /** the explore routines that run as ports (by the dispatch's call names, engine.ts `EXPLORE_CMD`) */
 export const PORTED: Record<string, (X: Xp, args: number[]) => number> = {
   controls: X => optionsScreen(X),
   exchange: X => exchangeCmd(X),
   dismiss: X => dismissCmd(X),
+  view: (X, a) => viewCmd(X, a[0] ?? 0x51),
 };
+/** what a port hands to the host's routine for a call it does not port (`Xp.sub`: the sheet's spell dispatcher CODE+0xCD90) */
+export interface PortSub {
+  mem: Mem; pages: GfxPages; calls: [string, number[]][]; blits: [number, number, number, number][];
+  key(ctx: string): number; onCall?(n: string, a: number[]): void; handles: number;
+}
 export interface PortRun {
   ops: GfxOp[];
   stop: 'key' | 'done' | 'error';
@@ -28,6 +35,8 @@ export interface PortRun {
   error?: string;
   ret?: number;
   blits: [number, number, number, number][];
+  /** at a wait inside the typed-number reader CODE+0x3EE0 (`sheet.ts` `typedNumberX`): its keys so far and its maxlen */
+  line?: { keys: number[]; max: number };
 }
 class Wait extends Error { ctx: string; constructor(ctx: string) { super(ctx); this.ctx = ctx; } }
 
@@ -40,7 +49,8 @@ export function exeText(exe: Uint8Array): FeText {
 }
 
 /** the port `name` on `mem` (its writes are the routine's: run it on a copy to replay) with `keys`; `onCall` sees the host calls as they are made */
-export function runPort(exe: Uint8Array, mem: Mem, name: string, args: number[], keys: number[], onCall?: (n: string, a: number[]) => void): PortRun {
+export function runPort(exe: Uint8Array, mem: Mem, name: string, args: number[], keys: number[], onCall?: (n: string, a: number[]) => void,
+  sub?: (off: number, args: number[], h: PortSub) => number): PortRun {
   const pages = new GfxPages(); pages.log = [];
   const calls: [string, number[]][] = [], blits: [number, number, number, number][] = [];
   const t = new TextLayer(mem, { pages: null, calls, onBlit: (h, c, x, y) => { blits.push([h, c, x, y]); } });
@@ -54,11 +64,15 @@ export function runPort(exe: Uint8Array, mem: Mem, name: string, args: number[],
       call: (n, a) => { calls.push([n, a]); onCall?.(n, a); },
     },
   };
+  if (sub) X.sub = (off, a) => {
+    const h: PortSub = { mem, pages, calls, blits, key: ctx => X.io.key(ctx), ...(onCall ? { onCall } : {}), handles: t.handles };
+    try { return sub(off, a, h); } finally { t.handles = h.handles; }
+  };
   try {
     const ret = PORTED[name](X, args);
     return { ops: pages.log, stop: 'done', calls, used: i, ret, blits };
   } catch (e) {
-    if (e instanceof Wait) return { ops: pages.log, stop: 'key', calls, used: i, ctx: e.ctx, blits };
+    if (e instanceof Wait) return { ops: pages.log, stop: 'key', calls, used: i, ctx: e.ctx, blits, ...(X.line ? { line: { keys: [...X.line.keys], max: X.line.max } } : {}) };
     return { ops: pages.log, stop: 'error', calls, used: i, error: String(e), blits };
   }
 }

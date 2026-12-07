@@ -166,6 +166,9 @@ export class Machine {
     this.install();
     if (mem.xitem) installItemPage(this.cpu, mem.xitem);
   }
+  /** the save-under handle counter (continued from a text layer's when a routine runs inside a port: screenrun.ts `runSub`) */
+  get handles() { return this.hn; }
+  set handles(n: number) { this.hn = n; }
   stub(off: number, f: Stub) { this.cpu.stubs.set(CODE_BASE + off, f); }
   private install() {
     const c = this.cpu, b = c.bus, me = this;

@@ -31,7 +31,13 @@ export interface XIo {
 }
 export interface Xp { m: Mem; t: TextLayer; s: FeText; io: XIo;
   /** the bytes the routines patch inside the executable's strings (a digit, a letter: CODE+0x20DE0's prompts), by CODE address; made on first use */
-  patch?: Map<number, number> }
+  patch?: Map<number, number>;
+  /** a routine of the game not ported, run by the host on this memory and text layer (the spell dispatcher CODE+0xCD90 from the sheet: `sheet.ts`); D0 */
+  sub?: (off: number, args: number[]) => number;
+  /** the typed-number reader CODE+0x3EE0 answered by the host (the oracle's `nums` stub, rules17 `expsheet`) instead of run (`sheet.ts` `typedNumberX`) */
+  num?: () => number;
+  /** the typed-number reader's keys so far while it waits (`sheet.ts` `typedNumberX`) */
+  line?: { keys: number[]; max: number } }
 /** a byte write that may land in the executable's strings (kept in `X.patch`, never in the image) */
 function wCode(X: Xp, a: number, v: number) {
   if (a >= CODE_BASE && a < CODE_BASE + CODE_LEN) (X.patch ??= new Map()).set(a, v & 0xff); else X.m.w8(a, v);
