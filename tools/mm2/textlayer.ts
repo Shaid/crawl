@@ -352,7 +352,7 @@ export class TextLayer {
     return d0;   // D0: the cursor column the last line compared (or the last new line's putc); -1 for an empty string (not modelled)
   }
   /** CODE+0x2249C (CODE+0x22480 for a word): an unsigned long right-aligned in `width` cells (at most 24) padded with `pad`, by the digit table A4-24938 */
-  number(v: number, width: number, pad: number) {
+  number(v: number, width: number, pad: number): number {
     const m = this.m;
     v >>>= 0;
     let wd = s16(width); if (wd > 24) wd = 24;
@@ -368,7 +368,7 @@ export class TextLayer {
       v = (v - Math.imul(q, p)) >>> 0;
       n--;
     } while (n);
-    this.puts(out);
+    return this.puts(out);   // D0: the puts' (CODE+0x22480 / 0x2249C pass it on)
   }
   /** CODE+0x2215E: n times a blank at the cursor without advancing, then the cursor back (from column 0 to the previous row at column y1 - y0, as the game does) */
   backspace(n: number) {

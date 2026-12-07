@@ -26,8 +26,9 @@ import { decodeMonsters } from '../monsters';
 import { decodeItems } from '../items';
 import { setFacing } from '../../walker-mm/maze3d';
 import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, ServiceBattle, type BattleTag, type EventIo } from '../rules7';
-import { runService2, serviceAfterBattle, SERVICE2_OF_SELECTOR, SERVICE2_ENTRY, type Service2Name, type SvcIo2 } from '../rules12';
+import { runService2, serviceAfterBattle, SERVICE2_OF_SELECTOR, type Service2Name, type SvcIo2 } from '../rules12';
 import { runPicture, runSub, imageOf, type Blit, type PicRun } from './screenrun';
+import { runServicePort } from './service-run.ts';
 import { runPort, PORTED, type PortSub } from './explore-run';
 import { typedNumber, typedRead, type TypedNumber } from '../numline';
 import { gameOverLine, hazardLine, blockedLine, restLine, searchLine } from './lines';
@@ -325,7 +326,9 @@ export interface ChestWait { snap: FlatMem; keys: number[]; shown: number; scree
 export interface SvcWait { name: ServiceName | Service2Name; screen: string; data: Record<string, unknown>; msg: number | null; lastKey: number; visit: boolean;
   /** the service's own screen (game-rules 24): the routine run on the 68000 interpreter from its entry with the same answers, its drawing as an operation list the view
    * replays over the explore screen; `gfxOk` = the interpreter stopped at the same wait as the ported routine (keys consumed and the kind of wait) */
-  gfx?: GfxOp[] | null; gfxOk?: boolean }
+  gfx?: GfxOp[] | null; gfxOk?: boolean;
+  /** the named wait of the service's port (services.ts) the picture stopped at */
+  wait?: string }
 
 const A = g;
 const SCREEN = -31218, PX = -31217, PY = -31216, OUTDOOR = -31202, MODE = -31154, MCOUNT = -30654, SLOTTYPE = -4574, HP = -1338, STATUS = -1305;
@@ -1042,12 +1045,12 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
   let go: { screen: number; x: number; y: number } | null = null;
   let svc: SvcWait | null = null;
   /** where the open service started: the memory at its entry and the first answer it reads (its picture is replayed from there, game-rules 24) */
-  let ent: { snap: FlatMem; ai0: number; entry: number; args: number[] } | null = null;
+  let ent: { snap: FlatMem; ai0: number; name: string; arg: number } | null = null;
   const nextKey = (which: number): number => { if (ai < answers.length && typeof answers[ai] === 'number') return answers[ai++] as number; throw new NeedInput('key', which); };
   const openService = (name: ServiceName, alone: boolean) => {
     const w: SvcWait = { name, screen: 'door', data: {}, msg: null, lastKey: 0, visit: alone };
     svc = w;
-    ent = { snap: m.clone(), ai0: ai, entry: SERVICE_ENTRY[name], args: [] };
+    ent = { snap: m.clone(), ai0: ai, name, arg: 0 };
     out.push(['service-open', { service: name }]);
     let seen = name === 'training' && st.world.ext?.trainHp ? trainSeen(m) : null;   // H7 (optional, remake-only)
     const sio: SvcIo = {
@@ -1069,7 +1072,7 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
   const openService2 = (name: Service2Name, arg: number, call: string) => {
     const w: SvcWait = { name, screen: name, data: {}, msg: null, lastKey: 0, visit: false };
     svc = w;
-    ent = { snap: m.clone(), ai0: ai, entry: SERVICE2_ENTRY[name], args: name === 'item' || name === 'quest' ? [arg] : [] };
+    ent = { snap: m.clone(), ai0: ai, name, arg: name === 'item' || name === 'quest' ? arg : 0 };
     out.push(['service-open', { service: name }]);
     const sio: SvcIo2 = {
       calls: [],
@@ -1148,10 +1151,11 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
     if (e instanceof NeedInput) {
       flush();
       const w = svc as SvcWait | null;
-      const en = ent as { snap: FlatMem; ai0: number; entry: number; args: number[] } | null;
+      const en = ent as { snap: FlatMem; ai0: number; name: string; arg: number } | null;
       if (w && en && st.world.exe) {
-        const pa = pictureAnswers(answers.slice(en.ai0)), r = runPicture(st.world.exe, en.snap, en.entry, en.args, pa.answers, st.world.strdat, undefined, pa.real ? { numReal: true } : {});
-        w.gfx = r.ops; w.gfxOk = r.stop === (pa.real && e.need === 'line' ? 'key' : e.need) && r.used === pa.answers.length;
+        // the service's screen: its TypeScript port (services.ts, inventory M4) from the service's entry with the answers so far, on a copy of the memory
+        const pa = pictureAnswers(answers.slice(en.ai0)), r = runServicePort(st.world.exe, en.snap.clone(), en.name, en.arg, pa.answers, st.world.strdat, pa.real, viewSub(st));
+        w.gfx = r.ops; w.wait = r.ctx; w.gfxOk = r.stop === (pa.real && e.need === 'line' ? 'key' : e.need) && r.used === pa.answers.length;
       }
       st.ev = { snap, answers, need: e.need, which: e.which, shown: Math.max(shown, out.length), ...(visit ? { visit, visitArg } : {}), ...(extSnap ? { extSnap } : {}) };
       st.svc = w ? { ...w, data: { ...w.data } } : null;
@@ -1531,6 +1535,12 @@ function exploreCmd(st: Mm2State, k: number, emit: Emit) {
   if (!st.world.exe) { emit('refused', { cmd: name, why: 'the executable is not loaded' }); commandEnd(st.mem); return; }
   st.xc = { name, entry: EXPLORE_CMD[name], args, key: k, snap: st.mem.clone(), keys: [], shown: 0, gfx: null };
   runCmd(st, emit);
+}
+/** the view redraw CODE+0x53A0 a ported service's cleanup CODE+0x171AC calls (inventory R5, not ported yet: M5): run on the 68000 interpreter on the port's own memory
+ * and pages (screenrun.ts `runSub`). No key, battle or item read inside it */
+function viewSub(st: Mm2State): ((h: PortSub) => number) | undefined {
+  if (!st.world.exe) return undefined;
+  return h => runSub(st.world.exe!, 0x53a0, [], { ...h, mem: h.mem as FlatMem, strdat: st.world.strdat, get handles() { return h.handles; }, set handles(n) { h.handles = n; } });
 }
 /** the command's routine from the memory after the dispatch with the keys so far: a key wait keeps the 'command' mode (its picture for the view), the end commits the memory */
 /** the command's routine run from its snapshot with the keys so far, on a copy of the memory (the map loader applied inside the run, game-rules 25.1; `st` may be a

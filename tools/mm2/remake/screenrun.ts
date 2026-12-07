@@ -151,7 +151,8 @@ export interface SubHost {
 }
 /**
  * One routine of the game a TypeScript port calls but does not port, run on the 68000 interpreter inside the port's run (inventory R1, narrowed 2026-12-08 to the
- * M screen CODE+0x223A that the ported spell dispatcher `ncspells.ts` calls for spell 5, Location; it goes with M5): on the port's memory (its writes are the
+ * M screen CODE+0x223A that the ported spell dispatcher `ncspells.ts` calls for spell 5, Location, and to R5's view redraw CODE+0x53A0 a ported service's cleanup
+ * calls, engine.ts `viewSub`; both go with M5): on the port's memory (its writes are the
  * port's), drawing into the port's pages, its host calls logged with the port's, its key waits named 'cast.location'. The typed-number reader runs as the game's
  * code. Returns D0.
  */

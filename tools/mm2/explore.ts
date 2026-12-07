@@ -37,7 +37,13 @@ export interface Xp { m: Mem; t: TextLayer; s: FeText; io: XIo;
   /** the typed-number reader CODE+0x3EE0 answered by the host (the oracle's `nums` stub, rules17 `expsheet`) instead of run (`sheet.ts` `typedNumberX`) */
   num?: () => number;
   /** the typed-number reader's keys so far while it waits (`sheet.ts` `typedNumberX`) */
-  line?: { keys: number[]; max: number } }
+  line?: { keys: number[]; max: number };
+  /** the view redraw CODE+0x53A0 (inventory R5, not ported: the host runs it on this memory and text layer; the services' cleanup CODE+0x171AC calls it); D0 */
+  view?: () => number;
+  /** the battle CODE+0x51C2 (a host call, as in the oracle): the outcome byte the host writes to A4-30653 (`services.ts`) */
+  battle?: () => number;
+  /** a file the libc read CODE+0x2117E opens (str.dat for the services' text blocks), null when absent */
+  file?: (name: string) => Uint8Array | null }
 /** a byte write that may land in the executable's strings (kept in `X.patch`, never in the image) */
 export function wCode(X: Xp, a: number, v: number) {
   if (a >= CODE_BASE && a < CODE_BASE + CODE_LEN) (X.patch ??= new Map()).set(a, v & 0xff); else X.m.w8(a, v);
@@ -138,12 +144,12 @@ export function partyLines(X: Xp): number {
       t.gotoxy(col, row); t.putc(0x20); t.putc(i + 0x31); t.putc(0x29);
       t.inverse(m.r8(ch + 38) !== 0); t.putc(0x20); t.puts(codeStr(X, ch)); t.putc(0x20); t.inverse(0); t.putc(0x2f);
       const hp = m.r16(ch + 94);
-      if (hp > 999) putsPea(X, 0x625a);
-      else { t.number(hp, 1, 0x20); if (hp < 100) t.putc(0x20); if (hp < 10) t.putc(0x20); }
+      if (hp > 999) d0 = putsPea(X, 0x625a);
+      else { d0 = t.number(hp, 1, 0x20); if (hp < 100) d0 = t.putc(0x20); if (hp < 10) d0 = t.putc(0x20); }
     }
     col = col === 1 ? 0x14 : 1;
   }
-  return d0;   // D0: 1 after an empty last slot (-1: a drawn last slot, not modelled)
+  return d0;   // D0: 1 after an empty last slot, else the last call's of the drawn slot
 }
 
 // ---- E: exchange CODE+0x20F58 -------------------------------------------------------------------------------------------------------------------------------------------
@@ -224,7 +230,7 @@ function reloadPictures(X: Xp, redraw: number) {
   throw new Error('mm2 explore: CODE+0x05080 (reload the area pictures) is not ported');
 }
 /** CODE+0x171AC: the end-of-command cleanup: the encounter picture off, A4-21960 = 0xFF, the pictures reloaded, then the redraws by A4-31056 (bits 0+1: the
- * status rule in the frame pen; bit 0 the status line, bit 1 the party lines, bit 2 the view, CODE+0x53A0: not ported here, inventory M5), A4-31056 = 0. D0 */
+ * status rule in the frame pen; bit 0 the status line, bit 1 the party lines, bit 2 the view, CODE+0x53A0: the host's `X.view`, inventory R5), A4-31056 = 0. D0 */
 export function cleanup(X: Xp): number {
   const { m, t } = X;
   encounterOff(X);
@@ -234,7 +240,13 @@ export function cleanup(X: Xp): number {
   if (d0 === 3) { t.pen(m.r8(A(-31313))); t.hline(0, 0x27, 0x12); t.pen(m.r8(A(-31314))); d0 = -1; }
   if (m.r8(A(-31056)) & 1) d0 = statusLine(X);
   if (m.r8(A(-31056)) & 2) d0 = partyLines(X);
-  if (m.r8(A(-31056)) & 4) throw new Error('mm2 explore: CODE+0x171AC with the view redraw (CODE+0x53A0) is not ported');
+  if (m.r8(A(-31056)) & 4) {
+    // the view redraw CODE+0x53A0 (inventory R5: the host's), an OS-level wait (CODE+0x22E3A, quiet), the view copied to page 0, its pending flag cleared
+    if (!X.view) throw new Error('mm2 explore: CODE+0x171AC with the view redraw (CODE+0x53A0) and no host for it');
+    X.view();
+    d0 = t.copyRect(1, 0, 8, 8, 0xd7, 0x7f);
+    m.w8(A(-30046), 0);
+  }
   m.w8(A(-31056), 0);
   return d0;
 }

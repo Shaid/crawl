@@ -1,7 +1,7 @@
 /**
- * The services' own screens in the engine (game-rules 24): at every wait of a town service the engine runs the service's routine of the user's executable on the
- * 68000 interpreter from the service's entry with the same answers, on a copy of the memory, and keeps its drawing for the view. The interpreter must stop at the same
- * wait as the ported routine that keeps the state (`gfxOk`), its memory must end equal to the port's where the two cover the same bytes, and the screen must hold
+ * The services' own screens in the engine (game-rules 24): at every wait of a town service the engine runs the service's screen port (`services.ts`, inventory M4;
+ * the routine on the 68000 interpreter before 2026-12-08) from the service's entry with the same answers, on a copy of the memory, and keeps its drawing for the
+ * view. The picture port must stop at the same wait as the ported routine that keeps the state (`gfxOk`); the interpreter run below is the oracle, its memory must end equal to the port's where the two cover the same bytes, and the screen must hold
  * text. Needs the user's files.
  */
 import { describe, it, expect } from 'vitest';
