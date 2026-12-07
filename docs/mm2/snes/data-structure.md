@@ -123,19 +123,29 @@ Port: `tools/mm2/snes/jpcodec.ts`; oracle: the game's routine run on `tools/wiza
 Test (`__tests__/snes-jp-pictures.test.ts`, skips without the ROM): 88 of 88 byte-equal; null controls (one flipped stream bit, a wrong initial context) differ.
 A second, unrelated codec is a 12-bit-window LZSS at `$00:AF0B` (font / tile / item streams, e.g. `$07:D2D3`); not used for pictures, not ported.
 
-### 5.3 Monster table and pictures (confirmed layout; primary-pose rule hypothesis)
+### 5.3 Monster table and pictures (confirmed layout and frame structure; primary-pose rule hypothesis)
 
 14-byte records at file 0x3715D (`$06:F15D`), 138 valid (the table runs to 144). Bytes 0-11 are Amiga monsters.dat bytes 0x0E-0x19 (HP, AC, damage, speed
 retuned); byte 7 = the Amiga picture id; **byte 12 = asset index** into 5.1; byte 13 = size class (high nibble) and palette (low nibble: block `0x10 + low`).
 Palettes: 16 BGR555 words at file 0x2127D + 32*n (`$04:927D`, read via `$02:893A` / `$00:9004`). Runtime monster slots: WRAM `$0414`, 0x27 bytes each (field 0x25 asset,
-0x26 size/palette). A sheet holds about 8 poses in 64x32 cells; the picture drawn in the review is the first cell with at least half the busiest cell's lit pixels
-(hypothesis; some are small). Matching to Amiga records: exact bytes 1-7 plus 11 identifies one Amiga record for 121 of 138 JP records (the rest are retuned).
+0x26 size/palette). **Sheet layout (confirmed 2026-12-07):** a sheet is 4 animation frames stored back to back, each a square block of tiles in plain row-major order (tile `k*side*side + y*side + x`
+of the decoded tile buffer; the buffer is uploaded to VRAM contiguously by `$1A:8EAC`, no reordering). `side = 4 << class` tiles, `class` = high nibble of record byte 13: class 0 = 4x4 tiles
+(32 x 32 px frames, 16x4-tile sheet), class 1 = 8x8 tiles (64 x 64 px frames, 16x16-tile sheet); the game computes `4 << (field 0x26 >> 4)` at `$1B:8341..835F`. Frame 0 is shown as the
+primary pose (hypothesis: idle; frame 1 looks like its animation partner, 2 and 3 like attack and hurt).
+
+> **Correction (2026-12-07):** the earlier port read the buffer as a 16-tile-wide image and took 64 x 32 cells, which cut every frame into row strips scattered over the sheet
+> ("offset rows"; the 16x4 sheets looked rolled). Wrong for all 138 monsters (none of the old crops has the size of its true frame 0). The codec was right; the tile order was not.
+> Oracle (`__tests__/snes-jp-pictures.test.ts`): share of lit/clear mismatches across tile seams inside frames, sequential frames vs the 16-wide grid cut to the same frame size, on all 76 monster
+> sheets: sequential is lower on 76 of 76 (mean ratio about 3x); within a 64 x 64 frame row-major 0.050 vs column-major 0.304, four 4x4 quadrants 0.35, so the in-frame order is row-major.
+> Not traced: the OAM / tilemap code that places a frame on screen (the contiguous DMA and the `4 << class` side are code; the frame-to-screen step is by the seam oracle). Assets 82-89 (not
+> monsters) are plain 16-wide tile grids (seam score best at the whole sheet) and stay that way; 77-80 are unreferenced monster-shaped sheets (class 1 layout).
+
+Matching to Amiga records: exact bytes 1-7 plus 11 identifies one Amiga record for 121 of 138 JP records (the rest are retuned).
 Assets 82-89 (incl. the large pictures 85-89) are not referenced by monster records. Extractor `npx tsx tools/mm2/snes/extract-jp.ts` -> `build/mm2-snes-jp/` (sheets, monsters, `monsters-sheet.png`).
 
 ### 5.4 Open (JP)
 
-First-person view pieces and the JP text/kana encoding are not decoded (TODO `mm2-snes-jp-view`, `mm2-snes-jp-text`); a native check of the primary-pose rule against the game's own sprite
-placement is not done.
+First-person view pieces and the JP text/kana encoding are not decoded (TODO `mm2-snes-jp-view`, `mm2-snes-jp-text`); the primary-pose rule (frame 0) and the on-screen placement of a frame are not checked against the game's own OAM / tilemap code.
 
 ## 6. Paths tried
 
@@ -150,3 +160,4 @@ placement is not done.
 | JP pictures | LZSS (12-bit window, `$00:AF0B`) on bank-start streams | Garbage: that is the font/tile codec; pictures use `$00:AA0C` (found via the asset table loader at `$02:8171`) |
 | JP pictures | Static xref scan of `JSL $AF0A` callers | Mostly table-driven calls, no picture loader; a runtime watch on the routine plus a far-pointer table scan found the asset table |
 | JP pictures | Hand port of AA0C | Done after tracing AC3D/ACD8/AD74; verified against the interpreter run of the game's routine, 88 of 88 equal, null controls differ |
+| JP monster pictures | Read the decoded buffer as a 16-wide tile image, crop 64 x 32 cells, pick the busiest-ish cell | Looked like pictures but 138 of 138 wrong: frames cut into strips, class 0 sheets rolled | The sheet is 4 sequential square frames (4x4 or 8x8 tiles by size class); found by the `4 << class` code and a seam-continuity oracle with the grid reading as null control |

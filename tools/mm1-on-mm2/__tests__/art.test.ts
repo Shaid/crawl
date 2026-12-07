@@ -299,7 +299,7 @@ describe.skipIf(!have || !jp)('MM1 on MM2, R6c: JP candidates against the user\'
       expect(p.w).toBeGreaterThan(8);
       expect(p.h).toBeGreaterThan(8);
       expect(p.w).toBeLessThanOrEqual(64);
-      expect(p.h).toBeLessThanOrEqual(32);
+      expect(p.h).toBeLessThanOrEqual(64);
       const colours = new Set<number>();
       for (let i = 0; i < p.w * p.h; i++) colours.add((p.data[4 * i] << 16) | (p.data[4 * i + 1] << 8) | p.data[4 * i + 2]);
       expect(colours.size).toBeGreaterThan(2);

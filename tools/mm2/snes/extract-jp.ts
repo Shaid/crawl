@@ -1,6 +1,6 @@
 /**
  * MM2 SFC (Japan) extractor -> build/mm2-snes-jp/ (gitignored): the 88 decoded picture sheets (greyscale), every monster's picture in its own palette
- * (`monsters/NNN.png`, the primary 64 x 32 pose; `sheets/NNN.png` the whole sheet), a contact sheet `monsters-sheet.png`, the raw 4bpp bank sheets of the
+ * (`monsters/NNN.png`, the primary pose = frame 0 of 4; `sheets/NNN.png` the whole sheet with its 4 frames, greyscale), a contact sheet `monsters-sheet.png`, the raw 4bpp bank sheets of the
  * earlier recon and `summary.json` (counts only). npx tsx tools/mm2/snes/extract-jp.ts [rom.sfc] [outDir]
  */
 import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { writePNG } from '@seer-project/pipeline';
 import { parseHeader, decodeTile4, GREY16 } from './rom.ts';
 import { JP_RAW_TILE_BANKS } from './jp.ts';
-import { JP_ASSET_COUNT, JP_MONSTER_COUNT, decodeJpPicture, readJpMonsters, jpPalette, jpRegionRgba, jpPixels, jpPrimaryCell, matchAmiga, type JpPicture } from './jppictures.ts';
+import { JP_ASSET_COUNT, JP_MONSTER_COUNT, decodeJpPicture, readJpMonsters, jpPalette, jpPoseRgba, jpSheetRgba, jpImageRgba, jpPixels, matchAmiga, type JpPicture } from './jppictures.ts';
 
 const DEFAULT_ROM = 'data/mm2/snes-jp/Might and Magic - Book II (Japan).sfc';
 const AMIGA = 'data/mm2/amiga/data/monsters.dat';
@@ -45,20 +45,22 @@ function main(): void {
     const p = decodeJpPicture(rom, a);
     if (!p) continue;
     pics.set(a, p);
-    const r = jpRegionRgba(p, GREY16, { x: 0, y: 0, w: p.asset.wt * 8, h: p.asset.ht * 8 }, [0, 0, 0], false);
+    // monster sheets are 4 frames of square tile blocks (side 4 or 8 tiles); the 82-89 pictures are plain 16-wide tile grids
+    const frames = a < 82;
+    const r = frames ? jpSheetRgba(p, GREY16, [0, 0, 0]) : jpImageRgba({ ...jpPixels(p) }, GREY16, [0, 0, 0], false);
     writePNG(resolve(out, 'sheets', `${String(a).padStart(2, '0')}.png`), new Uint8Array(r.data.buffer), r.w, r.h);
   }
   // every monster with its own palette; contact sheet of the primary poses
   const mons = readJpMonsters(rom);
   const amiga = existsSync(AMIGA) ? new Uint8Array(readFileSync(AMIGA)) : null;
-  const cols = 12, cw = 72, ch = 40, rows = Math.ceil(JP_MONSTER_COUNT / cols);
+  const cols = 12, cw = 72, ch = 72, rows = Math.ceil(JP_MONSTER_COUNT / cols);
   const sheet = new Uint8Array(cols * cw * rows * ch * 4);
   let matched = 0;
   for (const m of mons) {
     const p = pics.get(m.asset);
     if (!p) continue;
     const pal = jpPalette(rom, m.palette);
-    const r = jpRegionRgba(p, pal, jpPrimaryCell(p), [40, 40, 56], true);
+    const r = jpPoseRgba(p, pal, [40, 40, 56], true);
     writePNG(resolve(out, 'monsters', `${String(m.index).padStart(3, '0')}.png`), new Uint8Array(r.data.buffer), r.w, r.h);
     const gx = (m.index % cols) * cw, gy = Math.floor(m.index / cols) * ch;
     for (let y = 0; y < Math.min(r.h, ch); y++) for (let x = 0; x < Math.min(r.w, cw); x++) {

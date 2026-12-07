@@ -105,30 +105,51 @@ export function jpPixels(p: JpPicture): { w: number; h: number; px: Uint8Array }
   return { w, h, px };
 }
 
-/** the primary frame's cell in a sheet (hypothesis: the sheet is a grid of 64 x 32 poses, the first is the idle one) */
-export const JP_CELL = { w: 64, h: 32 } as const;
-
 /**
- * The sheet's primary pose (hypothesis): the first cell, in reading order, of the 64 x 32 grid whose lit pixel count is at least half the busiest cell's
- * (some sheets start with a smaller pose; the rule only picks a still for previews and the encounter box).
+ * A monster sheet is NOT a picture: it is `wt*ht` tiles holding 4 animation frames stored back to back, each frame a square block of tiles in plain
+ * row-major order (tile `k*side*side + y*side + x`). The side comes from the monster record's size class (high nibble of byte 13): the game computes
+ * `4 << class` tiles (`$1B:8341..835F`: field 0x26 >> 4, then `ASL` that many times from 4), i.e. class 0 = 4x4 tiles (32 x 32 px, sheet 16x4 tiles),
+ * class 1 = 8x8 tiles (64 x 64 px, sheet 16x16 tiles). The earlier port read the 16-wide linear tile grid as the image (and cut 64 x 32 cells), which
+ * shows each frame cut into row strips scattered over the sheet: the "offset rows" bug.
  */
-export function jpPrimaryCell(p: JpPicture): { x: number; y: number; w: number; h: number } {
-  const img = jpPixels(p), cw = JP_CELL.w, ch = JP_CELL.h, cols = Math.floor(img.w / cw), rows = Math.floor(img.h / ch), lit: number[] = [];
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    let n = 0;
-    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) if (img.px[(r * ch + y) * img.w + c * cw + x]) n++;
-    lit.push(n);
+export const JP_FRAMES = 4;
+
+/** frame side in tiles: 4 for the 16x4-tile (class 0) sheets, 8 for the 16x16-tile (class 1) sheets */
+export const jpFrameSide = (p: JpPicture): number => (p.asset.wt * p.asset.ht <= 64 ? 4 : 8);
+/** size class (record byte 13 >> 4) of a sheet from its size, as the game's `4 << class` implies */
+export const jpSizeClass = (p: JpPicture): number => (jpFrameSide(p) === 4 ? 0 : 1);
+
+/** Indexed pixels of frame `k` (0..3) of a monster sheet, `side*8` square. */
+export function jpFramePixels(p: JpPicture, k: number, side = jpFrameSide(p)): { w: number; h: number; px: Uint8Array } {
+  const w = side * 8, px = new Uint8Array(w * w), per = side * side;
+  for (let q = 0; q < per; q++) {
+    const tile = decodeTile4(p.tiles, (k * per + q) * 32);
+    const tx = (q % side) * 8, ty = Math.floor(q / side) * 8;
+    for (let i = 0; i < 64; i++) px[(ty + (i >> 3)) * w + tx + (i & 7)] = tile[i];
   }
-  const max = Math.max(...lit), k = Math.max(0, lit.findIndex(n => max > 0 && n * 2 >= max));
-  return { x: (k % cols) * cw, y: Math.floor(k / cols) * ch, w: cw, h: ch };
+  return { w, h: w, px };
 }
 
-/** RGBA of a region of a sheet (pen 0 = `bg`), trimmed to the bounding box of its non-zero pixels when `trim` */
-export function jpRegionRgba(p: JpPicture, pal: readonly Rgb[], region: { x: number; y: number; w: number; h: number }, bg: readonly [number, number, number], trim = true):
+/** All 4 frames of a sheet side by side (class 0: 4 across; class 1: 2 x 2), indexed pixels. */
+export function jpFrameSheetPixels(p: JpPicture): { w: number; h: number; px: Uint8Array } {
+  const side = jpFrameSide(p), f = side * 8, across = side === 4 ? 4 : 2, rows = JP_FRAMES / across, w = f * across, h = f * rows, px = new Uint8Array(w * h);
+  for (let k = 0; k < JP_FRAMES; k++) {
+    const fr = jpFramePixels(p, k, side), ox = (k % across) * f, oy = Math.floor(k / across) * f;
+    for (let y = 0; y < f; y++) px.set(fr.px.subarray(y * f, y * f + f), (oy + y) * w + ox);
+  }
+  return { w, h, px };
+}
+
+/**
+ * The still used for previews and the encounter box: frame 0 (hypothesis: the idle pose; frame 1 is its animation partner, 2 and 3 are the attack and
+ * hurt poses). The pose choice is a presentation rule; the frame layout above is what the data requires.
+ */
+export const JP_PRIMARY_FRAME = 0;
+
+/** RGBA of an indexed image (pen 0 = `bg`), trimmed to the bounding box of its non-zero pixels when `trim` */
+export function jpImageRgba(img: { w: number; h: number; px: Uint8Array }, pal: readonly Rgb[], bg: readonly [number, number, number], trim = true):
   { w: number; h: number; data: Uint8ClampedArray<ArrayBuffer> } {
-  const img = jpPixels(p);
-  let x0 = region.x, y0 = region.y, x1 = region.x + region.w, y1 = region.y + region.h;
-  x1 = Math.min(x1, img.w); y1 = Math.min(y1, img.h);
+  let x0 = 0, y0 = 0, x1 = img.w, y1 = img.h;
   if (trim) {
     let ax = x1, ay = y1, bx = x0, by = y0;
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (img.px[y * img.w + x]) { ax = Math.min(ax, x); bx = Math.max(bx, x + 1); ay = Math.min(ay, y); by = Math.max(by, y + 1); }
@@ -141,6 +162,12 @@ export function jpRegionRgba(p: JpPicture, pal: readonly Rgb[], region: { x: num
   }
   return { w, h, data };
 }
+
+/** the primary pose of a monster sheet (frame 0), trimmed */
+export const jpPoseRgba = (p: JpPicture, pal: readonly Rgb[], bg: readonly [number, number, number], trim = true, frame = JP_PRIMARY_FRAME) =>
+  jpImageRgba(jpFramePixels(p, frame), pal, bg, trim);
+/** the whole monster sheet as its 4 frames side by side */
+export const jpSheetRgba = (p: JpPicture, pal: readonly Rgb[], bg: readonly [number, number, number]) => jpImageRgba(jpFrameSheetPixels(p), pal, bg, false);
 
 /**
  * JP record -> Amiga `monsters.dat` record index: the bytes both carry unchanged (record bytes 1-7 = xp, treasure, group attack, single attack, other

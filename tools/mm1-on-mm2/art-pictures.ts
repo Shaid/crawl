@@ -12,7 +12,7 @@
  *   background map); an area = the game's own first-person view routine run on the 6502 interpreter for the same square and facing
  *   (tools/mm1/nes/firstperson.ts), 256 x 96, NES area = `NES_AREA_TO_DOS` inverted. Colours: the NES spec's master palette table (rom.ts, hyp).
  * - R6c, MM2 JP SNES (from the user's ROM): a monster picture = the game's own picture decoder on the 65816 interpreter (tools/mm2/snes/jppictures.ts) for the
- *   asset index of a jp value (`asset * 16 + palette nibble`), in the palette block 0x10 + nibble; the primary 64 x 32 pose trimmed to its content (hyp),
+ *   asset index of a jp value (`asset * 16 + palette nibble`), in the palette block 0x10 + nibble; the primary pose (frame 0 of the sheet's 4 square frames) trimmed to its content (hyp),
  *   or the whole sheet for the review sheet.
  */
 import { Mm1Mem, image, egaSetup, startUp } from '../mm1/remake/image.ts';
@@ -27,7 +27,7 @@ import { readPictures, renderPicture, MONSTER_TABLE, MONSTER_FULL_WIDTH_FROM_ID,
 import { readAreaRecords, NES_AREA_TO_DOS, type NesAreaRecord } from '../mm1/nes/tables.ts';
 import { readAreas, type Area } from '../mm1/nes/view.ts';
 import { runView, renderFrame } from '../mm1/nes/firstperson.ts';
-import { decodeJpPicture, jpPalette, jpPrimaryCell, jpRegionRgba, type JpPicture } from '../mm2/snes/jppictures.ts';
+import { decodeJpPicture, jpPalette, jpPoseRgba, jpSheetRgba, type JpPicture } from '../mm2/snes/jppictures.ts';
 
 /** where the user's NES ROM sits under data/ (a file name, not game text) */
 export const NES_ROM_DIR = 'mm1/nes', NES_ROM_FILE = 'Might & Magic - Secret of the Inner Sanctum (USA).nes';
@@ -144,10 +144,10 @@ function jpSheet(rom: Uint8Array, asset: number): JpPicture | null {
   if (!m.has(asset)) m.set(asset, decodeJpPicture(rom, asset));
   return m.get(asset)!;
 }
-/** the picture of a jp value (`asset * 16 + palette nibble`): the primary pose (default) or the whole sheet; null for an unused asset slot */
+/** the picture of a jp value (`asset * 16 + palette nibble`): the primary pose (frame 0; default) or the whole sheet (its 4 frames); null for an unused asset slot */
 export function jpMonsterPicture(rom: Uint8Array, value: number, bg: readonly [number, number, number] = [0, 0, 0], whole = false): Rgba | null {
   const p = jpSheet(rom, value >> 4);
   if (!p) return null;
   const pal = jpPalette(rom, 0x10 + (value & 15));
-  return jpRegionRgba(p, pal, whole ? { x: 0, y: 0, w: p.asset.wt * 8, h: p.asset.ht * 8 } : jpPrimaryCell(p), bg, !whole);
+  return whole ? jpSheetRgba(p, pal, bg) : jpPoseRgba(p, pal, bg);
 }

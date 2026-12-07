@@ -6,7 +6,8 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { jpDecodeStream, jpPictureTiles, JP_MTF_TABLE } from '../jpcodec';
-import { decodeJpPicture, readJpAsset, readJpMonsters, jpPrimaryCell, JP_ASSET_COUNT } from '../jppictures';
+import { decodeJpPicture, readJpAsset, readJpMonsters, jpFrameSide, jpSizeClass, jpFramePixels, jpPoseRgba, jpSheetRgba, jpPalette, JP_ASSET_COUNT, type JpPicture } from '../jppictures';
+import { decodeTile4 } from '../rom';
 
 const file = resolve('data/mm2/snes-jp/Might and Magic - Book II (Japan).sfc');
 const have = existsSync(file);
@@ -56,14 +57,58 @@ describe.skipIf(!have)('MM2 JP pictures against the user ROM', () => {
     expect(Buffer.compare(Buffer.from(jpPictureTiles(jpDecodeStream(ctx, f))), Buffer.from(g.tiles))).not.toBe(0);
   });
 
-  it('monster table: 138 records, each asset index names a decodable sheet, and a primary pose exists', () => {
+  it('monster table: 138 records, each asset index names a decodable sheet whose size class matches its tile count', () => {
     const ms = readJpMonsters(rom);
     expect(ms.length).toBe(138);
-    for (const m of ms.slice(0, 20)) {
-      const p = decodeJpPicture(rom, m.asset)!;
+    const seen = new Map<number, JpPicture>();
+    for (const m of ms) {
+      if (!seen.has(m.asset)) seen.set(m.asset, decodeJpPicture(rom, m.asset)!);
+      const p = seen.get(m.asset)!;
       expect(p).not.toBeNull();
-      const c = jpPrimaryCell(p);
-      expect(c.w).toBeGreaterThan(0);
+      // the game's frame width is 4 << class tiles ($1B:8341); the sheet holds 4 such square frames
+      expect(jpFrameSide(p)).toBe(4 << m.sizeClass);
+      expect(jpSizeClass(p)).toBe(m.sizeClass);
+      expect(p.asset.wt * p.asset.ht).toBe(4 * (4 << m.sizeClass) ** 2);
+      const r = jpPoseRgba(p, jpPalette(rom, m.palette), [0, 0, 0]);
+      expect(r.w).toBeGreaterThan(0);
+      expect(r.w).toBeLessThanOrEqual(8 * jpFrameSide(p));
     }
-  }, 60_000);
+    expect(seen.size).toBe(76);
+    expect(jpSheetRgba(seen.get(ms[0].asset)!, jpPalette(rom, ms[0].palette), [0, 0, 0]).w).toBe(128);
+  }, 120_000);
+
+  /** pixel-level continuity across the tile seams inside a frame: the share of seam pixel pairs where lit/clear differ */
+  const seamMismatch = (frames: { w: number; px: Uint8Array }[]): number => {
+    let bad = 0, n = 0;
+    for (const f of frames) {
+      for (let y = 0; y < f.w; y++) for (let x = 7; x < f.w - 1; x += 8) { n++; if ((f.px[y * f.w + x] > 0) !== (f.px[y * f.w + x + 1] > 0)) bad++; }
+      for (let y = 7; y < f.w - 1; y += 8) for (let x = 0; x < f.w; x++) { n++; if ((f.px[y * f.w + x] > 0) !== (f.px[(y + 1) * f.w + x] > 0)) bad++; }
+    }
+    return bad / n;
+  };
+
+  it('frame layout oracle: sequential row-major square frames have far fewer seam breaks than the 16-wide grid reading, on every monster sheet (null control)', () => {
+    const ms = readJpMonsters(rom), done = new Set<number>();
+    let seqSum = 0, gridSum = 0, count = 0;
+    for (const m of ms) {
+      if (done.has(m.asset)) continue;
+      done.add(m.asset);
+      const p = decodeJpPicture(rom, m.asset)!, side = jpFrameSide(p), f = side * 8, W = p.asset.wt;
+      const seq = [0, 1, 2, 3].map(k => jpFramePixels(p, k, side));
+      // null control: the same frame size cut from the linear 16-wide tile grid (the superseded reading)
+      const grid = [0, 1, 2, 3].map(k => {
+        const px = new Uint8Array(f * f), gx = (k % (W / side)) * side, gy = Math.floor(k / (W / side)) * side;
+        for (let ty = 0; ty < side; ty++) for (let tx = 0; tx < side; tx++) {
+          const t = decodeTile4(p.tiles, ((gy + ty) * W + gx + tx) * 32);
+          for (let i = 0; i < 64; i++) px[(ty * 8 + (i >> 3)) * f + tx * 8 + (i & 7)] = t[i];
+        }
+        return { w: f, px };
+      });
+      const s = seamMismatch(seq), g = seamMismatch(grid);
+      expect(s).toBeLessThan(g);
+      seqSum += s; gridSum += g; count++;
+    }
+    expect(count).toBe(76);
+    expect(gridSum / seqSum).toBeGreaterThan(2);
+  }, 120_000);
 });
