@@ -9,7 +9,9 @@
  * `ovr.ts` moved to `ovr-run.ts` (tests only).
  * X1 narrowed again 2026-12-08 (P2 rest, P3 battle screen): its runs install the screen ports (`screen-ports.ts`); MM1-on-MM2's `art-pictures.ts` calls the
  * `monstpix` port and no longer imports runtime.ts.
- * Left: X1 (`runtime.ts`: from `stclr` / `inwait`, the overlays, battle, town, menus), X4 (`sound.ts`: the PC-speaker player), and MM1-on-MM2's G1 (`gate-run.ts`).
+ * X4 retired 2026-12-08 (`rt-port-mm1-sound`): the PC-speaker player no longer runs in play; `sound.ts` models it from the clip index (tools/mm1/sound-extract.ts records the
+ * clips offline with `sound-image.ts`, which only tests and the extractor import).
+ * Left: X1 (`runtime.ts`: from `stclr` / `inwait`, the overlays, battle, town, menus) and MM1-on-MM2's G1 (`gate-run.ts`).
  * Type-only imports (`import type`, used by engine.ts and video.ts) are not run-time uses and are left out.
  */
 import { describe, it, expect } from 'vitest';
@@ -21,7 +23,6 @@ const INTERPRETER = ['tools/mm1/x86.ts'];
 /** module -> the exceptions it still runs original code for */
 const ALLOWED: Record<string, string[]> = {
   'tools/mm1/remake/runtime.ts': ['X1'],
-  'tools/mm1/remake/sound.ts': ['X4'],
   'tools/mm1-on-mm2/gate-run.ts': ['G1'],
 };
 
@@ -57,14 +58,20 @@ describe('run-time rule: who may still reach the MM1 interpreter', () => {
     expect(seen.has(resolve(ROOT, 'tools/mm1/remake/engine.ts'))).toBe(true);
     expect(seen.has(resolve(ROOT, 'tools/mm-classic/mm1/view.ts')) || seen.has(resolve(ROOT, 'tools/mm-classic/mm1/presenter.ts'))).toBe(true);
     expect([...hits].sort()).toEqual(Object.keys(ALLOWED).sort());
-    expect([...new Set(Object.values(ALLOWED).flat())].sort()).toEqual(['G1', 'X1', 'X4']);
+    expect([...new Set(Object.values(ALLOWED).flat())].sort()).toEqual(['G1', 'X1']);
   });
   it('the retired sites\' modules reach no interpreter module at all', () => {
-    for (const f of ['tools/mm1/screen.ts', 'tools/mm1/remake/image.ts', 'tools/mm1/remake/delay-clock.ts', 'tools/mm1/remake/video.ts', 'tools/mm1/ovr.ts']) {
+    for (const f of ['tools/mm1/screen.ts', 'tools/mm1/remake/image.ts', 'tools/mm1/remake/delay-clock.ts', 'tools/mm1/remake/video.ts', 'tools/mm1/ovr.ts', 'tools/mm1/remake/sound.ts', 'tools/mm1/remake/clip-player.ts']) {
       const { seen } = importers(f);
       expect(INTERPRETER.filter(i => seen.has(resolve(ROOT, i))), f).toEqual([]);
     }
     expect(imports(resolve(ROOT, 'tools/mm1/remake/engine.ts')).filter(t => t === resolve(ROOT, 'tools/mm1/x86.ts'))).toEqual([]);
+  });
+  it('the oracle-only sound player is never in the shell graph', () => {
+    const { seen } = importers('tools/remake/engines.ts');
+    expect(seen.has(resolve(ROOT, 'tools/mm1/remake/sound-image.ts'))).toBe(false);
+    expect(seen.has(resolve(ROOT, 'tools/mm1/remake/sound.ts'))).toBe(true);
+    expect(importers('tools/mm1/remake/sound-image.ts').hits.has('tools/mm1/remake/sound-image.ts')).toBe(true);   // null control
   });
   it('null controls: a value import is seen, a type import is not', () => {
     expect(imports(resolve(ROOT, 'tools/mm1/ovr-run.ts'))).toContain(resolve(ROOT, 'tools/mm1/x86.ts'));

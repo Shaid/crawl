@@ -127,6 +127,7 @@ export const mm1Entry: EngineEntry = {
     help: 'The game\'s own screen and keys. Arrows walk and turn; R rests, S searches (a chest after a battle), B bashes; the other commands on the right (O order, P protect, U unlock, Q quick reference, 1-6 view a character) run the game\'s own code, and a click on a command row does the same. Signs, shops, temple, tavern, training, the inn and chests use the game\'s own keys (Y / N, letters, digits, Esc; at the inn a letter shows a character, a digit adds or drops that roster line (the game\'s Ctrl+letter), X leaves, Esc goes to the main menu). F2 goes to the inn. At an encounter: A attack, R retreat, B bribe, S surrender. In battle the game\'s keys per member: A attack, F fight (then a letter), S shoot, B block, R run, C cast (level, number), U use, D delay, E exchange; Esc backs out. F1 meets monsters (debug). When the whole party dies the game\'s own death screen waits for Enter, then its main menu (C create, V view all, 1-5 a town\'s inn). Battle messages and pauses play out on real time; any key skips (`?delays=0` turns that off).',
     describeEvent: (e: Mm1Event, state?: unknown) => { const t = logFor(state).describe(e); return t ? `${e.tick} ${t}` : null; },
     hud: (v: Mm1View) => (flag('hud') ? hudLines(v) : []),
-    viewFactory: async ctx => (await import('../../mm-classic/mm1/view')).createMm1ClassicView(ctx),
+    // the clips the extractor wrote (`npm run mm1:sound`) are fetched first: the engine's sound timing and the view's playback both read them; absent = silent
+    viewFactory: async ctx => { await (await import('./clip-player')).loadClipBank(ctx.assetBase || '/assets/mm1/dosega'); return (await import('../../mm-classic/mm1/view')).createMm1ClassicView(ctx); },
   },
 };

@@ -285,3 +285,9 @@ game's memory and `video.ts`:
 `mm1-remake-rtview`, `mm1-loop-display-scratch`. Closed in round 3:
 `mm1-runtime-puts`, `mm1-remake-view`, `mm1-remake-explore-keys`, `mm1-remake-create`. Closed in round 2: `mm1-x86-runtime`, `mm1-remake-events`,
 `mm1-remake-chest`.
+
+## Sound as clips (2026-12-08, `rt-port-mm1-sound`)
+
+- The player no longer runs in play. `npm run mm1:sound` (`tools/mm1/sound-extract.ts`) runs each of the ten sounds through the game's player on the interpreter (`remake/sound-image.ts`, oracle only) and writes `public/assets/mm1/dosega/sound/NNN.wav` (mono 16-bit 44.1 kHz square wave, `speaker.ts` rendering) and `index.json` (ticks, ms, pair durations, notes, what depends on the length). Gitignored; without them the game is silent and nothing waits.
+- Engine: `remake/sound.ts` `ClipSink` replaces `noises` / `dosound` / `Noteoff_` in the runs, keeps the 'sound' / 'soundwait' frames, drop-on-key, tail and victory wait from the index durations; state `Mm1State.clip` = {clock, sound id, first-note clock}; old saves (`snd` + the player's words) map onto it. `Mm1State.clips` is the step's sound list for the shell (`remake/clip-player.ts` issues each clip to `ShellAudio.play`).
+- Tests: `remake/sound-clips.test.ts` (WAV vs speaker render, clip path vs image path in the engine), `sound-image.test.ts` (the oracle path).

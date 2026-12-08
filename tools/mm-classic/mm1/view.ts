@@ -8,8 +8,7 @@ import { pollsForWait } from '../../mm1/remake/delay-clock';
 import type { Mm1State } from '../../mm1/remake/engine';
 import { W, H } from '../../mm1/remake/video';
 import { Mm1Presenter } from './presenter';
-import { PcSpeaker } from '../../mm1/remake/speaker';
-import type { StreamHandle } from '../../remake/audio';
+import { ClipPlayer, loadedBank } from '../../mm1/remake/clip-player';
 import type { MmAction } from '../model';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { wantsRemaster } from '../remaster/prefs';
@@ -30,18 +29,20 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
   const g = ctx.canvas.getContext('2d')!;
   ctx.canvas.width = W; if (ctx.canvas.height < H) ctx.canvas.height = H;
   const st = () => ctx.state() as Mm1State;
-  // `mm1-remake-sound` (game-rules 14): the speaker's port writes the game's own player made during the last command (and the sound playing on after it)
-  // drive a PC-speaker model on the shell's audio stream, from the moment the command's delay playback starts; the shell's volume and mute apply. Without
-  // the audio service (headless hosts, tests) the view is silent.
-  const speaker = ctx.audio ? new PcSpeaker() : null;
-  let stream: StreamHandle | null = null, sndTick = st().frameTick ?? -1;
-  const sound = () => {
+  // `rt-port-mm1-sound` (game-rules 14): the sounds the game started during the last command (the engine's `clips`: which clip, at which ms) play from the clips the
+  // extractor recorded, on the shell's audio service, from the moment the command's delay playback starts; the shell's volume and mute apply. Without the audio
+  // service (headless hosts, tests) or the extracted clips (`npm run mm1:sound`) the view is silent.
+  const bank = loadedBank();
+  const player = ctx.audio && bank ? new ClipPlayer(ctx.audio, bank) : null;
+  let sndTick = st().frameTick ?? -1;
+  const sound = (dtMs: number) => {
     const s = st();
-    if (!speaker || s.frameTick === undefined || s.frameTick === sndTick) return;
-    sndTick = s.frameTick;
-    if (!s.sound?.events.length) return;      // nothing written: whatever plays goes on
-    if (!stream?.active) stream = ctx.audio!.stream(speaker, { tag: 'mm1 speaker' });
-    speaker.load(s.sound);
+    if (!player) return;
+    if (s.frameTick !== undefined && s.frameTick !== sndTick) {
+      sndTick = s.frameTick;
+      // nothing silenced and nothing started: whatever plays goes on (a command that read no key)
+      if (s.clips && (s.clips.silenced || s.clips.plays.length)) player.load(s.clips);
+    } else player.advance(dtMs);
   };
   // pass 6: the player's wait before a key, as `wait_`'s poll count (it reseeds the game's RNG at every key; game-rules 13.2)
   let lastKey = performance.now();
@@ -59,11 +60,11 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
   (globalThis as unknown as { __mm1Shell?: unknown }).__mm1Shell = { state: st, presenter: pres, command: ctx.command };
   const surface: ViewSurface = {
     render(_v, frame) {
-      sound();
+      sound(frame?.dtMs ?? 0);
       // round 5: the game's timed delays played back on real time (`Mm1Presenter.advance`), then the picture as it stands
       if (pres.advance(st(), frame?.dtMs ?? 0) || first) { g.putImageData(new ImageData(pres.rgba, W, H), 0, 0); first = false; }
       // a key that ended a dosound wait: the sound it would have started is not played (game-rules 14.6)
-      for (const ms of pres.takeDrops()) speaker?.drop(ms);
+      for (const ms of pres.takeDrops()) player?.drop(ms);
       // a key typed during an engine hold reaches the game's next key wait once the playback is over (game-rules 12.2)
       const k = pres.takePending();
       if (k) send(pres.keyAction(st(), k));
@@ -82,7 +83,7 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
     },
     pointer(e) { if (e.type === 'down' && e.button === 'left') { if (pres.keyDuring(null)) return; send(pres.clickAction(st(), e.x, e.y)); } },
     pick(x, y) { return pres.pick(st(), x, y); },
-    dispose() { speaker?.cut(); stream?.stop(); },
+    dispose() { player?.cut(); },
   };
   return { surface, pres };
 }

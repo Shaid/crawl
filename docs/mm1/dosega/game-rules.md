@@ -789,6 +789,8 @@ the speaker model), `tools/mm-classic/mm1/typeahead.test.ts` (keys during the so
   playback starts; the shell's volume and mute apply.
 - Open (`mm1-remake-sound-edges`): the title tune (not run). The rest: 14.6.
 
+> **14.7 supersedes the run-time statements of 14.5** (the player no longer runs in play; 14.1-14.4 and 14.6 describe the game and its harness and stay as the oracle).
+
 ### 14.6 Keys during the sound waits and delays (`mm1-remake-sound-edges`, 2026-12-05; code, the player harness of 14.4)
 
 - **A key in `dosound`'s wait** (code, 0x1AE7..0x1B07): the poll `mykbhit` 0x1AEB finds the key (int 21h function 6 takes it from DOS into the game's
@@ -813,6 +815,14 @@ the speaker model), `tools/mm-classic/mm1/typeahead.test.ts` (keys during the so
   DS:0x2E7E. Tests drive both through the engine (`remake/sound.test.ts`: the bump silent while muted and back after a second V; null control: the bump
   sounds; Ctrl+A's bytes and the restore at the next key).
 
+
+### 14.7 Sound as clips (`rt-port-mm1-sound`, 2026-12-08; user decision)
+
+- **Census (code + the user's tables):** ten sounds (0-9), each a fixed table of (duration in ticks, PIT divisor) pairs in CS:0x154E.., terminated by duration 0; nothing writes the tables (the only stores in CS:0x1874..0x1879 are the player's own words), every caller passes a constant id. So no sound depends on game state: nothing needs per-value clips or a kept synth. Only sound 0 (the title tune) loops (restart at pair 4); the remake never plays it.
+- **Clips:** `tools/mm1/sound-extract.ts` (`npm run mm1:sound`) runs each sound through the original player on the interpreter (`remake/sound-image.ts`) and renders the speaker writes with `remake/speaker.ts` to `public/assets/mm1/dosega/sound/NNN.wav` plus `index.json` (gitignored). The run's end tick equals the table's duration sum for all ten; each WAV is sample-equal to the speaker model's render (test), with null controls.
+- **What the play path keeps:** a sound called at clock c starts at the first tick strictly after c and lasts `ticks` ticks; `dosound` waits for the playing sound (frame 'sound', the new one starting at the next tick after the wait, dropped on a key as 14.6), the battle won waits for it (frame 'soundwait'), a sound playing at the end of a run plays on until the next key (`wait_` silences it and clears the flag). The length is the only thing those behaviours need; they come from the index (`ClipSink`). Timing is the old model (hyp constants unchanged: 262,144 clocks a tick, 25 an instruction, 1,795 a poll) plus the clock time the timer handler took out of each tick, which the clip path no longer has: 428 clocks a tick idle and 553 while a sound plays (fitted on the image clock, hyp).
+- **Parity vs the image player (engine level, `sound-clips.test.ts`):** same notes, same order, same frame kinds; notes start within 8.3 ms and frame lengths within 23 polls of the image run (clock drift up to 0.15 tick), by construction not equal to the clock.
+- Old saves: the image player's words in CS map to (sound id, end tick) at the first run; without clips they are dropped.
 
 ## 15. Pass 7: the gated handler code and the door traps (`mm1-ovr-code`, `mm1-rules-world`, 2026-12-05)
 

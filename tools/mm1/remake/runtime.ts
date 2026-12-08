@@ -22,7 +22,7 @@ import type { Mm1Mem } from './image.ts';
 import { ROSTER, ROSTER_SIZE } from './image.ts';
 import type { Call } from '../rules.ts';
 import { framePolls, REF } from './delay-clock.ts';
-import { SOUND, POLL_CLOCKS, clocksToPolls, type SoundSink } from './sound.ts';
+import { SOUND, POLL_CLOCKS, clocksToPolls, type SoundHost, type ClipSink } from './sound.ts';
 import { installScreenPorts } from '../screen-ports.ts';
 
 /** run-time entry points and terminals (CODE offsets) */
@@ -199,7 +199,7 @@ export interface RtOpts {
   /** `mm1-remake-sound` (set 6 with video): the game's sound player runs from the image (`noises`, `dosound`, `Noteoff_` are no longer leaves) with the
    *  timer interrupt delivered from this sink's clock; the speaker's port writes go to it. Time spent outside instructions (keyboard polls, delays, a
    *  disk load) advances the clock; the sound-flag waits are frames ('sound' in `dosound`, 'soundwait' before the victory tune). */
-  sound?: SoundSink;
+  sound?: SoundHost;
   /** `rt-port-mm1-ega-draw` / `rt-port-mm1-battle` (video runs): the screen layer's TypeScript ports stand in for their routines inside the run (screen-ports.ts:
    *  memory, video, registers and flags as the routines leave them, their instruction counts on the run's clock), so the image runs only what is not ported */
   ports?: boolean;
@@ -262,7 +262,7 @@ export function readPix(x: X86, file: Uint8Array): void {
 /** an interpreter over the engine image with the video segments, the sequencer ports and `int` (logged, no effect: the EGA path's only `int` is
  *  the mode set at start-up) */
 export function x86Video(m: X86['mem'], fetch: (ip: number) => number[], stubs: Map<number, StubDef>, stops: number[], video: Mm1Video,
-  log?: { ports: [number, number][]; ints: [number, number][] }, watch?: Map<number, (x: X86) => void>, wrong?: 'noCarryIn', sound?: SoundSink): X86 {
+  log?: { ports: [number, number][]; ints: [number, number][] }, watch?: Map<number, (x: X86) => void>, wrong?: 'noCarryIn', sound?: SoundHost): X86 {
   return new X86({ mem: m, fetch, stubs, stops, wrong, watch, segs: video.seg, timer: sound?.t,
     port: (p, v) => { log?.ports.push([p, v]); video.out(p, v); sound?.out(p, v); }, int: (x, n) => { log?.ints.push([n, (x.ax >> 8) & 255]); },
     portIn: sound ? p => sound.in(p) : undefined });
@@ -274,6 +274,9 @@ export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { 
   // round 3: the speaker-off routine `Noteoff_` 0x197B (`in al, 61h` / `out 61h, al`; reached from V, the volume toggle) is a sound leaf with video
   // (`mm1-remake-sound`: with a sound sink the player runs from the image, `Noteoff_` included)
   const snd = o.video ? o.sound : undefined;
+  // `rt-port-mm1-sound` (2026-12-08): with a clip sink the player's four routines are not run: the sink models what they do (sound.ts `ClipSink`); their stubs
+  // are named 'snd:*' and left out of the run's call log (the image path has no such calls either)
+  const clip = snd?.kind === 'clips' ? snd as ClipSink : undefined;
   if (o.video && !snd) s.set(0x197b, { name: 'noteoff' });
   const pics = !!(o.video && o.pix?.wallpix && o.pix?.monpix);
   if (pics) s.set(0x231, { name: 'readpix', args: x => [x.r16(x.sp + 2), x.mem.r16(0x90b8)], fn: x => readPix(x, x.r16(x.sp + 2) === 0x55 ? o.pix!.monpix! : o.pix!.wallpix!) });
@@ -285,6 +288,11 @@ export function rtStubs(o: RtOpts, texts: RtText[], roster: Uint8Array, used: { 
     // outline 0x445E: home, the frame, and `push [3BB9] ... pop [3BDD]` (the word at 3BB9 ends in 3BDD/3BDE)
     s.set(0x445e, { name: 'outline', fn: x => { x.mem.w8(0x3bdc, 0); x.mem.w8(0x3bdd, 0); x.mem.w16(0x3bdd, x.mem.r16(0x3bb9)); } });
     s.set(0xbcc, { name: 'puts', args: x => [x.mem.r16(0x3bd4), x.mem.r16(0x10f), x.mem.r16(0x111)], fn: x => putsModel(x.mem, texts) });
+  }
+  if (clip) {
+    s.set(SOUND.NOISES, { name: 'snd:noises', fn: x => clip.noises(x.mem, x.ax) });
+    s.set(SOUND.DOSOUND, { name: 'snd:dosound', fn: x => clip.dosound(x.mem, x.ax) });
+    s.set(SOUND.NOTEOFF, { name: 'snd:noteoff', fn: () => clip.noteoff() });
   }
   if (o.video) {
     // round 5: `mygetch` CODE+0x349, the keyboard read behind `mykbhit` that `alldead`'s Enter wait (0x6619..0x6627) calls directly (every other
@@ -400,6 +408,9 @@ export const LOAD_UNITS = 60;
 export const INN_WAIT = 0x6276;
 
 /** run the game's code from `entry` on the engine image `m` (mutated in place) until a terminal, a return, or the key script runs out */
+/** the image sink's fields the oracle path's wait frames read (sound-image.ts `SoundSink`; no import: the oracle stays out of the run-time graph) */
+interface SoundSinkLike extends SoundHost { t: SoundHost['t'] & { next: number }; origin?: number }
+
 export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
   const texts: RtText[] = [];
   const roster = o.roster.slice();
@@ -416,11 +427,27 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
     if (furniture(x)) return;
     const c = { w: new Map<number, number>() }; putsModel({ r8: a => x.mem.r8(a), r16: a => c.w.get(a) ?? x.mem.r16(a), w16: (a, v) => c.w.set(a, v) }, texts);
   }]]) : undefined;
-  if (watch && o.sound) {
+  if (watch && o.sound?.kind === 'clips') {
+    // `rt-port-mm1-sound`: the sound-flag waits as frames, from the clip sink (it knows how long the sound playing lasts): `dosound`'s wait ('sound'; in the game
+    // its polls end it on a key, which then drops the new sound: the frame carries the start's clock in `soundAt`) and the battle won's wait before the victory
+    // tune ('soundwait': no poll, a key is flushed after it by `clearkey`). The code that clears the playing flag (a key read, the death screen's Enter, Ctrl+A)
+    // stops the sink's sound there.
+    const sk = o.sound as ClipSink, v = o.video!;
+    sk.onWait = (via, d) => {
+      if (d < POLL_CLOCKS || !o.frames) return undefined;
+      const polls = clocksToPolls(d), f: RtFrame = { units: polls / REF.pollsPerUnit, via, planes: grabPlanes(v), polls };
+      o.frames.push(f);
+      return f;
+    };
+    const chain = (a: number, f: (x: X86) => void) => { const old = watch.get(a); watch.set(a, x => { old?.(x); f(x); }); };
+    for (const a of SOUND.FLAG_CLEARS) chain(a, () => sk.stop());
+    chain(SOUND.FLAG_RESTORE, x => { if (!(x.cx & 255)) sk.stop(); });
+    chain(SOUND.VIC_WAIT, x => { sk.vicWait(x.mem); });
+  } else if (watch && o.sound) {
     // the sound-flag waits as frames (the screen does not change during them): `dosound` waiting for the playing sound to end ('sound'; its polls end it on a
     // key in the game, which then drops the new sound), the battle won's wait before the victory tune ('soundwait': no poll, a key is flushed after it by
     // `clearkey`). At 0xA1C1 the clock goes straight to the next tick: the loop's iterations change nothing (the stream is the same, tick for tick)
-    const sk = o.sound, v = o.video!;
+    const sk = o.sound as unknown as SoundSinkLike, v = o.video!;
     let w0: number | undefined;
     // a 'sound' frame that ended with the old sound: the `Sound_` call that follows (0x1AFF) is the start a key would have kept from happening
     let starting: RtFrame | null = null;
@@ -453,7 +480,7 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
   }
   const x = o.video ? x86Video(m, fetch, stubs, o.holdPause ? TERMINALS_V4 : o.files ? TERMINALS_V6 : TERMINALS_V, o.video, undefined, watch, undefined, o.sound) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
   if (o.regs) for (const [k, v] of Object.entries(o.regs)) (x as unknown as Record<string, number>)[k] = (v ?? 0) & 0xffff;
-  const res = (stop: RtOut['stop'], why?: string): RtOut => ({ stop, why, ax: x.ax, bx: x.bx, bp: x.bp, texts, calls: x.calls, roster, keysUsed: used.n, waitAt: used.at ?? -1, phase, marks, kn: used.kn ?? 0, loads: used.loads, cost: { steps: x.steps, ibytes: x.ibytes, repIters: x.repIters } });
+  const res = (stop: RtOut['stop'], why?: string): RtOut => ({ stop, why, ax: x.ax, bx: x.bx, bp: x.bp, texts, calls: o.sound?.kind === 'clips' ? x.calls.filter(c => !c[0].startsWith('snd:')) : x.calls, roster, keysUsed: used.n, waitAt: used.at ?? -1, phase, marks, kn: used.kn ?? 0, loads: used.loads, cost: { steps: x.steps, ibytes: x.ibytes, repIters: x.repIters } });
   try {
     if (o.resume) x.resume(o.resume.cpu, o.maxSteps ?? 5_000_000, o.resume.at === 'stop');
     else x.run(entry, o.maxSteps ?? 5_000_000, o.enter);

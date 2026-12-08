@@ -29,7 +29,7 @@ import { rtRun, RT, INN_WAIT, grabPlanes, type RtOut, type RtPhase, type RtFrame
 import type { CpuState } from '../x86.ts';
 import { siteOf } from './battle.ts';
 import { SLIDE_UNITS } from './delay-clock.ts';
-import { SoundSink, newSoundState, tail, streamOf, CLOCKS_PER_MS, INSN_CLOCKS, type SoundState, type SoundStream, type PortWrite } from './sound.ts';
+import { ClipSink, clipStreamOf, clipStateFromImage, newClipState, mm1Clips, CLOCKS_PER_MS, INSN_CLOCKS, TIMER_OVERHEAD, SOUND, type ClipState, type ClipStream, type ClipPlayRec, type SoundState, type SoundStream, type PortWrite, type SoundHost, type FlatMem } from './sound.ts';
 import { Scr, type Regs } from '../screen.ts';
 import { encGen, victory, resOut } from '../after.ts';
 import { CombatLoop, combatInit, Unmodelled, WON, RAN, ALLDEAD, NEEDKEY, type Site } from '../round.ts';
@@ -135,11 +135,16 @@ export interface Mm1State {
   /** `mm1-remake-sound`: the timer of the game's sound player (its clock, the next tick, the port 0x61 latch), saved; the player's own state is in the
    *  code segment (CS:0x1874..0x1879), which the memory diff saves */
   snd?: SoundState;
+  /** `rt-port-mm1-sound`: the clip model's state (clock, the sound playing and its first note's clock), saved; older saves have `snd` instead (mapped at the first run) */
+  clip?: ClipState;
   /** `mm1-remake-sound`: the speaker's port writes of the last `step` call from its first key on, and the sound playing on after it (transient, as
-   *  `frames`; the shell plays it from the start of the frames' playback) */
+   *  `frames`; oracle path only) */
   sound?: SoundStream;
-  /** transient: the writes and the origin gathered during a `step` call */
-  sndStep?: { writes: PortWrite[]; origin?: number; start: number; starts: number[] };
+  /** `rt-port-mm1-sound`: the sounds the last `step` call started, each clip with its first note's ms from the step's first key (a sound playing on at the end plays
+   *  in full; transient, as `frames`: the shell plays it from the start of the frames' playback) */
+  clips?: ClipStream;
+  /** transient: the writes (oracle), the sounds started and the origin gathered during a `step` call */
+  sndStep?: { writes: PortWrite[]; plays: ClipPlayRec[]; origin?: number; start: number; starts: number[] };
 }
 
 /** a party member as the record holds it (data-structure.md "ROSTER.DTA"): the presentation layer's adapter maps it, labels come from the game's tables */
@@ -200,7 +205,35 @@ function emit(st: Mm1State, out: Mm1Event[], e: Record<string, unknown>) {
 
 /** the oracle switch (tests only): `image` = run the ported routines from the image as rounds 3-6 did (`loadtype`, the `loadnext` message, `resfrinn`, `draw`),
  *  so engine-level parity tests compare the two paths on the same commands (docs/remake-runtime-interpreter-inventory.md X2, X3, P2). Play never sets it. */
-export const mm1Oracle = { image: false };
+export const mm1Oracle: { image: boolean; sound?: SoundOracle } = { image: false };
+
+/** `rt-port-mm1-sound` (2026-12-08): the oracle for the sound side (tests only, `sound-image.ts`): the game's own PC-speaker player run on the interpreter in place of the
+ *  clip model, so the engine-level parity tests compare which sound starts when and how long the waits last on the same commands. Play never sets it. */
+export interface SoundOracle {
+  newState(): SoundState;
+  sink(s: SoundState): SoundHost & { state(): SoundState; writes: PortWrite[] };
+  /** the sound playing on after the last run: its writes, on a copy of the memory */
+  tail(m: Mm1Mem, s: SoundState): PortWrite[];
+  streamOf(writes: PortWrite[], origin: number, starts: number[]): SoundStream;
+}
+/** the clip model's state of a game state: the saved one, else an old save's player words (image path) mapped through the clip index, else a fresh one */
+function clipOf(st: Mm1State): ClipState {
+  if (st.clip) return st.clip;
+  const m = st.mem, snd = st.snd;
+  const c = snd ? clipStateFromImage(snd, { flag: m.cs[SOUND.FLAG], mute: m.cs[SOUND.MUTE], ptr: m.cs[SOUND.PTR] | (m.cs[SOUND.PTR + 1] << 8), counter: m.cs[SOUND.COUNTER] | (m.cs[SOUND.COUNTER + 1] << 8) }, mm1Clips.index) : newClipState();
+  return (st.clip = c);
+}
+/** the sound side of one run: the clip sink, or (oracle) the image player's sink */
+type RunSink = SoundHost & { finish?(m: FlatMem): void; state(): SoundState | ClipState; writes?: PortWrite[]; plays?: ClipPlayRec[] };
+function sinkOf(st: Mm1State): RunSink {
+  const o = mm1Oracle.sound;
+  return o ? o.sink(st.snd ?? o.newState()) as RunSink : new ClipSink(clipOf(st), mm1Clips.index);
+}
+/** `n` clocks of the game's own time on the sound clock (what a port ran before the run's entry) */
+function soundAdvance(st: Mm1State, n: number) {
+  if (mm1Oracle.sound) { if (st.snd) st.snd = { ...st.snd, clock: st.snd.clock + n }; }
+  else { const c = clipOf(st); st.clip = { ...c, clock: c.clock + n * TIMER_OVERHEAD }; }
+}
 
 /** the screen layer's ports (tools/mm1/screen.ts) over the engine's memory and video */
 function scr(st: Mm1State, texts?: RtText[]): Scr {
@@ -261,7 +294,7 @@ function arrive(st: Mm1State, out: Mm1Event[], pre = 0, preTexts: RtText[] = [])
   if (st.chain > 1 && st.frames) st.frames.push({ units: SLIDE_UNITS, via: 'slide', planes: grabPlanes(st.video) });
   if (st.chain > 128) {
     // the ported `resfrinn` before this arrival ran on the game's CPU all the same (from the image it ran inside its own run)
-    if (pre && st.snd) st.snd = { ...st.snd, clock: st.snd.clock + pre * INSN_CLOCKS };
+    if (pre) soundAdvance(st, pre * INSN_CLOCKS);
     emit(st, out, { what: 'unmodelled', why: 'arrival loop (128 chained redraws in one command)' }); return;
   }   // CAVE2's slide runs 25 squares
   // the verified cell loader on a copy names the square for the event log; the game's own `draw` (cell loader + view + `setgraph`) then runs
@@ -306,8 +339,8 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   const ev = st.event!;
   const m = applyRuns(st.world.base, ev.snap);
   const video = Mm1Video.restore(ev.vsnap);
-  const sink = ev.snd ? new SoundSink(st.snd ?? newSoundState()) : undefined;
-  if (sink && ev.pre && !ev.cpu) sink.t.clock += ev.pre * INSN_CLOCKS;
+  const sink = ev.snd ? sinkOf(st) : undefined;
+  if (sink && ev.pre && !ev.cpu) sink.t.clock += ev.pre * INSN_CLOCKS * (sink.kind === 'clips' ? TIMER_OVERHEAD : 1);
   const r = rtRun(m, ev.entry, { sound: sink, keys: ev.keys, regs: ev.regs, roster: unb64(ev.roster0), video, enter: ev.enter, pix: pixOf(st), kbk: ev.kbk, frames: st.frames, files: ev.set === 6 ? filesOf(st) : undefined, set: ev.set === 6 ? 6 : 5, polls: ev.polls,
     // the screen layer's ports stand in for their routines inside the run (P2 / P3 battle screen); the oracle path runs them from the image
     ports: !mm1Oracle.image,
@@ -341,8 +374,9 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   ev.marksShown = r.marks.length;
   st.mem = m;
   if (sink) {
-    st.snd = sink.state();
-    if (st.sndStep) { st.sndStep.writes.push(...sink.writes); st.sndStep.starts.push(...sink.starts); if (st.sndStep.origin === undefined) st.sndStep.origin = sink.origin; }
+    sink.finish?.(m);
+    if (mm1Oracle.sound) st.snd = sink.state() as SoundState; else st.clip = sink.state() as ClipState;
+    if (st.sndStep) { st.sndStep.writes.push(...(sink.writes ?? [])); st.sndStep.plays.push(...(sink.plays ?? [])); st.sndStep.starts.push(...sink.starts); if (st.sndStep.origin === undefined) st.sndStep.origin = sink.origin; }
   }
   st.video = video;
   st.roster = b64(r.roster);
@@ -595,7 +629,7 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     const t = TOWN_STARTS[town - 1];
     setFacing(m, t.facing);
     m.w8(X, t.x); m.w8(Y, t.y);
-    const st: Mm1State = { world, mem: m, mode: 'explore', screen: 0, tick: 0, roster: b64(world.files.roster.subarray(0, 0x900)), lines: [], video: new Mm1Video(), pollRng: (seed ^ 0x5eed) >>> 0, snd: newSoundState() };
+    const st: Mm1State = { world, mem: m, mode: 'explore', screen: 0, tick: 0, roster: b64(world.files.roster.subarray(0, 0x900)), lines: [], video: new Mm1Video(), pollRng: (seed ^ 0x5eed) >>> 0, ...(mm1Oracle.sound ? { snd: mm1Oracle.sound.newState() } : { clip: newClipState() }) };
     const out: Mm1Event[] = [];
     if (o.screen !== undefined && !o.inn && o.screen >= 0 && o.screen < world.files.slugs.length) {
       const scr = o.screen, town0 = TOWN_STARTS.findIndex(q => screenFor(m, q.al, q.bl, 1) === scr);
@@ -622,7 +656,7 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     const out: Mm1Event[] = [];
     // round 5: the frames of this call's commands (the shell plays them, then the picture as it stands)
     st.frames = []; st.frameTick = st.tick + cmds.length;
-    st.sndStep = { writes: [], start: (st.snd ?? newSoundState()).clock, starts: [] };
+    st.sndStep = { writes: [], plays: [], start: mm1Oracle.sound ? (st.snd ?? mm1Oracle.sound.newState()).clock : clipOf(st).clock, starts: [] };
     for (const c of cmds) {
       st.tick++;
       st.chain = 0;
@@ -650,9 +684,12 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     }
     // the sound of this call: from its first key (a key read by `wait_` silences the speaker) on, then the tail the sound plays on after the run stops
     const ss = st.sndStep!;
-    if (st.snd) { const ts = new SoundSink(st.snd); tail(st.mem, st.snd, ts); ss.writes.push(...ts.writes); }
     const origin = ss.origin ?? ss.start;
-    st.sound = streamOf(ss.writes, origin, ss.starts);
+    const so = mm1Oracle.sound;
+    if (so) {
+      if (st.snd) ss.writes.push(...so.tail(st.mem, st.snd));
+      st.sound = so.streamOf(ss.writes, origin, ss.starts);
+    } else st.clips = clipStreamOf(ss.plays, origin, ss.origin !== undefined);       // a sound still playing plays on in full (a key silences it: the shell's next load)
     // the 'sound' frames' new sounds in the stream's ms (the shell drops one when a key ends its wait)
     for (const f of st.frames ?? []) if (f.soundAt !== undefined) f.soundMs = (f.soundAt - origin) / CLOCKS_PER_MS;
     st.sndStep = undefined;
@@ -683,14 +720,14 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     };
   },
   save(st: Mm1State): Uint8Array {
-    const o = { v: 4, mode: st.mode, site: st.site, screen: st.screen, tick: st.tick, mem: diffRuns(st.mem, st.world.base), greet: st.greet, battle: st.battle, event: st.event, roster: st.roster, lines: st.lines, over: st.over, video: st.video.save(), pollRng: st.pollRng, snd: st.snd };
+    const o = { v: 4, mode: st.mode, site: st.site, screen: st.screen, tick: st.tick, mem: diffRuns(st.mem, st.world.base), greet: st.greet, battle: st.battle, event: st.event, roster: st.roster, lines: st.lines, over: st.over, video: st.video.save(), pollRng: st.pollRng, snd: st.snd, clip: st.clip };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world: Mm1World, bytes: Uint8Array): Mm1State {
     const o = JSON.parse(new TextDecoder().decode(bytes));
     if (![1, 2, 3, 4].includes(o.v)) throw new Error('MM1 save: unknown version');
     return { world, mem: applyRuns(world.base, o.mem), mode: o.mode, site: o.site, screen: o.screen, tick: o.tick, greet: o.greet, battle: o.battle, event: o.event,
-      roster: o.roster ?? b64(world.files.roster.subarray(0, 0x900)), lines: o.lines ?? [], over: o.over, video: Mm1Video.restore(o.video), pollRng: o.pollRng, snd: o.snd };
+      roster: o.roster ?? b64(world.files.roster.subarray(0, 0x900)), lines: o.lines ?? [], over: o.over, video: Mm1Video.restore(o.video), pollRng: o.pollRng, snd: o.snd, clip: o.clip };
   },
   coverage(): CoverageRow[] { return COVERAGE; },
 };
