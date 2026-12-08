@@ -33,7 +33,8 @@ import { ClipSink, clipStreamOf, clipStateFromImage, newClipState, mm1Clips, CLO
 import { Scr, type Regs } from '../screen.ts';
 import { encGen, victory, resOut } from '../after.ts';
 import { CombatLoop, combatInit, Unmodelled, WON, RAN, ALLDEAD, NEEDKEY, type Site } from '../round.ts';
-import { runDrv, type DrvState, type DrvOut } from './battle-driver.ts';
+import { runDrv, Host, type DrvState, type DrvOut } from './battle-driver.ts';
+import { deadScreen, deadKey, DEAD_WAIT } from './dead.ts';
 import { RNG_STATE, type Call } from '../rules.ts';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
@@ -99,6 +100,8 @@ export interface EventRun extends Replay {
   polls?: number[];
   /** `mm1-remake-sound`: the run plays the game's sound (the player from the image, the timer interrupt); older saves' runs (no mark) keep the sound leaves */
   snd?: true;
+  /** P4: the death screen as TypeScript (dead.ts): the key wait is the state, no CPU to resume */
+  dead?: true;
   /** P2 (2026-12-08): the instructions a ported routine ran just before the entry (`draw` up to `stclr`), counted on the sound clock whenever the run starts
    *  from its entry, as the interpreter's timer counted them when `draw` ran from the image inside the run */
   pre?: number;
@@ -353,7 +356,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   if (sink && ev.pre && !ev.cpu) sink.t.clock += ev.pre * INSN_CLOCKS * (sink.kind === 'clips' ? TIMER_OVERHEAD : 1);
   const r = rtRun(m, ev.entry, { sound: sink, keys: ev.keys, regs: ev.regs, roster: unb64(ev.roster0), video, enter: ev.enter, pix: pixOf(st), kbk: ev.kbk, frames: st.frames, files: ev.set === 6 ? filesOf(st) : undefined, set: ev.set === 6 ? 6 : 5, polls: ev.polls,
     // the screen layer's ports stand in for their routines inside the run (P2 / P3 battle screen); the oracle path runs them from the image
-    ports: !mm1Oracle.image || !!mm1Oracle.portsOnly, trace: mm1Oracle.trace, encounterStop: useDriver(), stops: ev.back ? BACK_STOPS : undefined, phase0: ev.back ? 'battle' : undefined,
+    deadStop: useDriver(), ports: !mm1Oracle.image || !!mm1Oracle.portsOnly, trace: mm1Oracle.trace, encounterStop: useDriver(), stops: ev.back ? BACK_STOPS : undefined, phase0: ev.back ? 'battle' : undefined,
     resume: ev.cpu ? { cpu: ev.cpu, kn: ev.kn ?? 0, phase: ev.phase, at: ev.paused ? 'stop' : undefined } : undefined });
   const refusedKey = r.stop === 'unmodelled' || r.stop === RT.CREATE || r.stop === RT.VIEWALL;
   if (refusedKey) {
@@ -420,6 +423,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
     st.mode = 'event';
     emit(st, out, { what: 'prompt', mode: 'event', kind: ev.kind }); return;
   }
+  if (r.stop === RT.ALLDEAD && useDriver()) { const inBattle = ev.kind === 'battle' || ev.kind === 'greeting'; st.event = undefined; deadStart(st, out, inBattle); return; }
   if (ev.back && typeof r.stop === 'number' && BACK_STOPS.includes(r.stop)) { st.event = undefined; st.mode = 'battle'; drvResume(st, out, r.stop); return; }
   st.event = undefined;
   st.mode = 'explore';
@@ -453,6 +457,48 @@ function terminal(st: Mm1State, out: Mm1Event[], r: RtOut) {
     }
     default: return;    // IDLE / 'return': the main loop waits for the next command
   }
+}
+
+/** the log's text pieces printed one after another on a row are one line */
+function sayMerged(st: Mm1State, out: Mm1Event[], texts: RtText[]) {
+  const merged: { text: string; row: number; col: number }[] = [];
+  for (const t of texts) {
+    const last = merged[merged.length - 1];
+    if (last && !last.text.includes('\n') && !t.text.includes('\n') && last.row === t.row && last.col + last.text.length === t.col) last.text += t.text;
+    else merged.push({ text: t.text, row: t.row, col: t.col });
+  }
+  for (const t of merged) say(st, out, t.text, t.row, t.col);
+}
+/** the sound, frames and clock of a TypeScript run (dead.ts) go to the state as a run's would */
+function adoptHost(st: Mm1State, h: Host, sink: ClipSink, playsFrom = 0) {
+  sink.finish(st.mem);
+  st.clip = sink.state();
+  if (st.frames) st.frames.push(...h.frames);
+  if (st.sndStep) { st.sndStep.plays.push(...sink.plays.slice(playsFrom)); st.sndStep.starts.push(...sink.starts); }
+}
+/** `alldead` CODE+0x6555 (P4, dead.ts): the death screen, then the Enter wait as the engine's own state (`event.dead`); the main menu that follows is still the image's run */
+function deadStart(st: Mm1State, out: Mm1Event[], inBattle: boolean) {
+  const sink = sinkOf(st) as ClipSink;
+  const h = new Host(st.mem, st.video, sink, pixOf(st), []);
+  deadScreen(h, unb64(st.roster));
+  adoptHost(st, h, sink);
+  sayMerged(st, out, h.texts);
+  if (inBattle) emit(st, out, { what: 'battle', result: 'dead' });
+  emit(st, out, { what: 'alldead' });
+  st.site = undefined; st.waitAt = undefined;
+  st.event = { snap: diffRuns(st.mem, st.world.base), keys: [], polls: [], entry: 0x6619, regs: {}, roster0: st.roster, kind: 'dead', shown: 0, vsnap: st.video.save(), set: 6, snd: true, dead: true, waitAt: DEAD_WAIT };
+  st.mode = 'event';
+  emit(st, out, { what: 'prompt', mode: 'event', kind: 'dead' });
+}
+/** a key at the death screen's wait: Enter leaves it for the main menu, any other key goes round the game's loop */
+function deadKeyStep(st: Mm1State, out: Mm1Event[], key: number) {
+  const sink = sinkOf(st) as ClipSink;
+  const h = new Host(st.mem, st.video, sink, pixOf(st), []);
+  const left = deadKey(h, key);
+  adoptHost(st, h, sink);
+  if (!left) { emit(st, out, { what: 'prompt', mode: 'event', kind: 'dead' }); return; }
+  st.event = undefined;
+  script(st, out, RT.GOSTART, {}, 'menu');
 }
 
 /** `encounter` CODE+0x2F87 from the image (round 4): the group, the monster picture (`monstpix`), the greeting menu, `combat` and the round
@@ -557,7 +603,7 @@ function drvRun(st: Mm1State, out: Mm1Event[]) {
   }
   st.drv = undefined;
   if (s.t === 'draw') { st.mode = 'explore'; arrive(st, out); return; }
-  if (s.t === 'dead') { script(st, out, RT.ALLDEAD, {}, 'battle'); return; }
+  if (s.t === 'dead') { if (useDriver()) deadStart(st, out, true); else script(st, out, RT.ALLDEAD, {}, 'battle'); return; }
   if (s.t === 'handover') {
     // the game's own code takes the key at getcharg's dispatch 0x980C (character sheets, protect, quick reference, Ctrl+A); it hands the round back at BACK_STOPS
     st.event = { snap: diffRuns(st.mem, st.world.base), keys: [], polls: [], entry: 0x980c, regs: { ax: s.key }, roster0: st.roster, kind: 'battle', shown: 0, vsnap: st.video.save(), enter: true, set: 6, snd: true, back: true };
@@ -742,6 +788,7 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
       st.chain = 0;
       const refuse = (why: string) => emit(st, out, { what: 'refused', why });
       if (st.mode === 'over') { refuse('game over'); continue; }
+      if (st.event?.dead && st.mode === 'event' && (c.kind === 'key' || c.kind === 'move' || c.kind === 'turn')) { if (c.polls === undefined) standInPolls(st); deadKeyStep(st, out, c.kind === 'key' ? c.key & 0xff : ARROW[c.dir]); continue; }
       if (c.kind === 'key') {
         if (st.drv && (st.mode === 'greeting' || st.mode === 'battle')) { st.drv.keys.push(c.key & 0xff); st.drv.polls.push(c.polls ?? standInPolls(st)); drvRun(st, out); continue; }
         if (st.mode === 'greeting' && st.greet) { st.greet.keys.push(c.key & 0xff); greetRun(st, out); continue; }

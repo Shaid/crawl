@@ -29,7 +29,7 @@ function digest(st: Mm1State): Record<string, unknown> {
   return {
     mode: st.mode, screen: st.screen, ds: sha1(dsMasked(st)), cs: sha1(st.mem.cs), planes: v.planes.map(p => sha1(p)), back: sha1(v.back),
     shp: v.shp.map(b => sha1(b)), mask: v.mapMask, snd: st.snd, sound: st.sound ? sha1(JSON.stringify(st.sound)) : undefined,
-    frames: (st.frames ?? []).map(f => [f.units, f.via, sha1(f.planes)]), view: JSON.stringify(Mm1Engine.view(st)), event: st.event && st.mode !== 'battle' && st.mode !== 'greeting' ? JSON.stringify({ ...st.event, cpu: afterBattle ? undefined : st.event.cpu, pre: undefined, entry: undefined, regs: undefined, snap: undefined, vsnap: undefined, enter: undefined, roster0: sha1(st.event.roster0) }) : undefined,
+    frames: (st.frames ?? []).map(f => [f.units, f.via, sha1(f.planes)]), view: JSON.stringify(Mm1Engine.view(st)), event: st.event && st.mode !== 'battle' && st.mode !== 'greeting' ? JSON.stringify({ ...st.event, cpu: afterBattle ? undefined : st.event.cpu, ...(afterBattle ? { kn: undefined, phase: undefined, marksShown: undefined, paused: undefined, dead: undefined } : {}), pre: undefined, entry: undefined, regs: undefined, snap: undefined, vsnap: undefined, enter: undefined, roster0: sha1(st.event.roster0) }) : undefined,
   };
 }
 function withImage<T>(f: () => T): T { mm1Oracle.image = true; try { return f(); } finally { mm1Oracle.image = false; } }

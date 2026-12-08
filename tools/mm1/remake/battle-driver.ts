@@ -87,10 +87,12 @@ export class Host implements LiveSink {
   }
   /** instructions executed on the game's CPU since the last accounted point */
   charge(n: number) { if (n > 0) { this.sink.t.steps += n; this.sink.t.clock += n * this.sink.t.insn; } }
-  private scr(): Scr {
+  scr(): Scr {
     return new Scr({ m: this.m, seg: this.video.seg, out: this.video.out, pix: this.pix, calls: [], texts: this.texts,
       leaf: (addr, _name, regs) => { if (addr === 0x661) this.machdelay(regs.ax ?? 0); } });
   }
+  /** a screen port run now, its instruction count charged (callers that count the gaps themselves: dead.ts) */
+  port(f: (x: Scr) => void) { const x = this.scr(); f(x); this.charge(x.n); }
   /** `machdelay` CODE+0x661 with AX units: a frame of the screen as it stands (consecutive calls with nothing drawn between are one longer frame), then the polls on the sound clock */
   machdelay(units: number) {
     units &= 0xffff;
@@ -139,7 +141,7 @@ export class Host implements LiveSink {
       case 'monstpix': run(x => x.monstpix(args[0])); return;
       case 'delay': run(x => x.delay(0, 0, 0)); return;
       case 'pdec': case 'clropt': case 'clragone': case 'escl': case 'escleft': case 'pdatal': case 'pround': case 'pnums': case 'pinit': case 'pmonst': case 'pcharn':
-      case 'pcharco': case 'home': case 'clrtext4': case 'clr13to19': case 'clrbtm2': case 'clr2024': case 'pnames': case 'pnames2':
+      case 'pcharco': case 'settext': case 'home': case 'clrtext4': case 'clr13to19': case 'clrbtm2': case 'clr2024': case 'pnames': case 'pnames2':
         run(x => (x as unknown as Record<string, () => void>)[name]()); return;
       default: throw new Error(`battle driver: no port for the call ${name}`);
     }

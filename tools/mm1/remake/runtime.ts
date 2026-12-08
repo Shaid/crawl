@@ -187,6 +187,8 @@ export interface RtOpts {
   frames?: RtFrame[];
   /** round 5: stop at the victory pause as round 4 did (a save made there) */
   holdPause?: boolean;
+  /** P4: stop at `alldead` 0x6555 (the engine runs the death screen as TypeScript, remake/dead.ts) */
+  deadStop?: boolean;
   /** the stub set with video: 5 (default, the engine's: `DRAWN5`) or 4 (rounds 3-4: `DRAWN`, what `rtscreen` / `rtbattle` / `rtview` recorded); 6 = 5's
    *  drawn set (the pass-6 runs pass `files` as well) */
   set?: 4 | 5 | 6;
@@ -487,7 +489,9 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
     for (const [a, k] of Object.entries(MARKS)) { const ph = watch.get(Number(a)); watch.set(Number(a), x => { ph?.(x); marks.push(k); }); }
   }
   if (o.trace) { const tr = o.trace; for (const [a, d] of [...stubs]) stubs.set(a, { ...d, fn: x => { const s0 = x.steps, ret = x.r16(x.sp); d.fn?.(x); tr.push([d.name, s0, x.steps, ret]); } }); }
-  const stops0 = o.stops ?? (o.holdPause ? TERMINALS_V4 : o.files ? TERMINALS_V6 : TERMINALS_V);
+  const stops00 = o.stops ?? (o.holdPause ? TERMINALS_V4 : o.files ? TERMINALS_V6 : TERMINALS_V);
+  /** P4: the engine plays `alldead` itself (remake/dead.ts): the run stops where it would begin */
+  const stops0 = o.deadStop && !stops00.includes(RT.ALLDEAD) ? [...stops00, RT.ALLDEAD] : stops00;
   const stops = o.encounterStop && !stops0.includes(RT.ENCOUNTER) ? [...stops0, RT.ENCOUNTER] : stops0;
   const x = o.video ? x86Video(m, fetch, stubs, stops, o.video, undefined, watch, undefined, o.sound) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
   if (o.regs) for (const [k, v] of Object.entries(o.regs)) (x as unknown as Record<string, number>)[k] = (v ?? 0) & 0xffff;
