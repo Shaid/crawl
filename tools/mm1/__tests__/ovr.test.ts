@@ -7,7 +7,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { mustMatch, nullBad } from './check.ts';
 import { existsSync, readFileSync } from 'node:fs';
-import { runOverlay, runTown, TOWN_ENTRY, screenKey, cellLoad, DISPATCH, parseOvr, tableLayout, dispatch } from '../ovr.ts';
+import { TOWN_ENTRY, screenKey, cellLoad, DISPATCH, parseOvr, tableLayout, dispatch } from '../ovr.ts';
+import { runOverlay, runTown } from '../ovr-run.ts';
 import { load } from './vectors.ts';
 
 vi.setConfig({ testTimeout: 600000 });

@@ -115,7 +115,6 @@ export function grabPlanes(v: Mm1Video): Uint8Array {
   return out;
 }
 
-export interface RtText { text: string; row: number; col: number; inverse: boolean }
 export interface RtOut {
   /** terminal reached, 'return' (the entry routine returned: back to the main loop), 'key' (the key script ran out), 'unmodelled' */
   stop: number | 'return' | 'key' | 'unmodelled';
@@ -140,26 +139,9 @@ export interface RtOut {
   cost: { steps: number; ibytes: number; repIters: number };
 }
 
-/** the text-cursor rule of `puts` CODE+0xBCC (code-read): column DS:0x10F / row DS:0x111 (words); a column past 39 is pulled back to 39 on
- *  the row above; each character advances the column, wrapping at 40; 0x0D starts a new row; bit 7 of a character is inverse video */
-export function putsModel(m: { r8(a: number): number; r16(a: number): number; w16(a: number, v: number): void }, out?: RtText[]): void {
-  let x = m.r16(0x10f), y = m.r16(0x111);
-  if (x >= 0x28) { x = 0x27; y = (y - 1) & 0xffff; }
-  let p = m.r16(0x3bd4), s = '', inv = false;
-  const row = y, col = x;
-  for (let n = 0; n < 4096; n++) {
-    const c = m.r8(p & 0xffff); p++;
-    if (c === 0) break;
-    if (c === 0x0d) { s += '\n'; x = 0; y = (y + 1) & 0xffff; continue; }
-    if (c & 0x80) inv = true;
-    const ch = c & 0x7f;
-    s += ch >= 0x20 && ch < 0x7f ? String.fromCharCode(ch) : '?';
-    x++;
-    if (x >= 0x28) { x = 0; y = (y + 1) & 0xffff; }
-  }
-  m.w16(0x10f, x); m.w16(0x111, y);
-  out?.push({ text: s, row, col, inverse: inv });
-}
+// `putsModel` and `RtText` live in ../screen.ts (the screen layer's ports log their text the same way)
+export { putsModel, type RtText } from '../screen.ts';
+import { putsModel, type RtText } from '../screen.ts';
 
 /** UI / sound / timing leaves (CODE offsets): drawn screens, the party line, pictures, delays. They return at once; the ones with a data-side
  *  effect the following code reads are modelled (home, outline). Union of the overlay and town harness leaves plus the inn's screen helpers. */

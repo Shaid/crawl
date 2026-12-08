@@ -12,6 +12,7 @@ import { expect } from 'vitest';
 import { StrictMem } from '../rules-mem.ts';
 import { imageFetch, OVR_CODE, OVR_DATA } from '../ovr.ts';
 import { rtStubs, x86Video, NeedKey, type RtText } from '../remake/runtime.ts';
+import type { StubDef } from '../x86.ts';
 import { Mm1Video, lcgFill } from '../remake/video.ts';
 import { img, maze, sha1, ovr, refillSource, expand } from './retail.ts';
 
@@ -31,7 +32,9 @@ export const unpack = (runs: [number, string][]) => {
   for (const [a, h] of runs) for (let i = 0; i < h.length / 2; i++) o[String(a + i)] = parseInt(h.slice(2 * i, 2 * i + 2), 16);
   return o;
 };
-export interface ReplayOpts { keys?: number[]; mazeShift?: number; polls?: number[]; rawWait?: boolean; retail?: (a: number) => number; watch?: number[] }
+export interface ReplayOpts { keys?: number[]; mazeShift?: number; polls?: number[]; rawWait?: boolean; retail?: (a: number) => number; watch?: number[];
+  /** called with the finished stub map and the video before the run (screen-port.test.ts substitutes the ports here) */
+  extra?: (stubs: Map<number, StubDef>, video: Mm1Video) => void }
 
 export function replay(v0: any, o: ReplayOpts = {}) {
   const v = { ...v0, init: unpack(v0.init), wpre: unpack(v0.wpre), fin: unpack(v0.fin) };
@@ -95,6 +98,7 @@ export function replay(v0: any, o: ReplayOpts = {}) {
       return r;
     } });
   }
+  o.extra?.(stubs, video);
   const log = { ports: [] as [number, number][], ints: [] as [number, number][] };
   const hits: number[] = [];
   const watch = o.watch ? new Map(o.watch.map(a => [a, () => { hits.push(a); }] as [number, () => void])) : undefined;
@@ -106,7 +110,7 @@ export function replay(v0: any, o: ReplayOpts = {}) {
   for (const [k, b] of Object.entries(ch)) if (!fl.has(Number(k))) fin[k] = b;
   const ws = m.writeSet().filter(a => !fl.has(a));
   const flh = fl.size ? sha1(Uint8Array.from([...fl].sort((a, b) => a - b).map(a => m.r8(a)))) : undefined;
-  return { v, x, stop, log, fin, ws, flh, rih, cp, hits, vh: planesHash(), bh: sha1(video.back.subarray(0, 0x8000)), ph: sha1(JSON.stringify(log.ports)) };
+  return { v, m, fl, x, stop, log, fin, ws, flh, rih, cp, hits, vh: planesHash(), bh: sha1(video.back.subarray(0, 0x8000)), ph: sha1(JSON.stringify(log.ports)) };
 }
 
 export function checkOne(v0: any, unit: string) {

@@ -24,7 +24,7 @@ diverges in play where vectors are thin.
 | Wizardry 6 | 0 | - | - | the engine runs ports over the user's data; Unicorn is oracle only |
 | MM2 | **0** (R1-R10 retired by 2026-12-08; M5 closed R1 and R5) | - | - | the engine imports no interpreter module; `m68k.ts` / `cpu.ts` / `screenrun.ts` are test oracles |
 | MM1-on-MM2 | 6 | 1 (XGATE) | 5 (inherits MM2's view/item page; NES and SNES art) | the NES/SNES boots are art only |
-| MM1 | 6 entry families, covering most of MM.EXE | nearly all | - | the big one: events, screens, battle, loads, sound, start-up |
+| MM1 | 6 entry families, covering most of MM.EXE; 2 left (X1, X4) after P1 and the first P2 subset (2026-12-08) | nearly all | - | the big one: events, screens, battle, sound; start-up, the engine's screen loads and an arrival's `draw` are ports |
 
 Biggest items: MM1's `rtRun` event / battle / screen runs (L, the whole game outside movement), MM1's sound player (M).
 MM2 is done (2026-12-08).
@@ -92,12 +92,12 @@ Clean-up after M4 (2026-12-08): the service runner keeps no blit collector (`rem
 
 | id | Site | Routine | For the player | How often | Pinned by | Size / risk |
 |---|---|---|---|---|---|---|
-| X1 | `engine.ts:269` `rtRun` (runtime.ts:411, terminals `TERMINALS_V6`) | from `stclr` 0x11D3 / `inwait` 0x4CDC: overlay special-cell handlers (598 + 11 gated), shops, temple, tavern, training, food, statues, inn + main menu, chest `search` 0x3740 / trap 0x3749, encounter 0x2F87, greeting, `combat` 0x9736 + round driver, `victory` / `runcomb`, `alldead` 0x6555, creation 0x530C, view all 0x5CC6, `loadnext` 0x509D + `loadmaze` 0xD35, the screens they draw (`draw` 0xF45, `plot`, `getshape`, `ph2`...) and `wait_` 0x4582 (RNG reseed per key) | nearly the whole game outside movement | every non-move key and every arrival | `rtcell`, `rtinn`, `rtbattle`, `rtview`, `rtscreen`, `rtdead`, `rtexplore`, `rtname`, `rtgate`, `rttrap` units; `battle-image.test.ts`, `world-image.test.ts`, `rt-replay.ts`; ports exist for rounds/combat (`round.ts`), spells, world, events model in the m1m2 translator | L / high: the drawing layer (EGA planes, fonts, shapes) and 600 overlay handlers |
-| X2 | `engine.ts:201` (`LOADTYPE` 0x4639) | `loadtype`: wall sets into shape buffers | the view's wall art per screen | per screen entry | `rtscreen` | S-M / low |
-| X3 | `engine.ts:210` (`LOADMSG` 0x50AF) | `loadnext` message + `resfrinn` 0x45EB | the exit message and bottom rows | per screen exit | `rtview5`, game-rules §11.4 | S / low |
+| X1 | `engine.ts` `script` / `scriptRun` -> `rtRun` (runtime.ts:411, terminals `TERMINALS_V6`) | from `stclr` 0x11D3 / `inwait` 0x4CDC: overlay special-cell handlers (598 + 11 gated), shops, temple, tavern, training, food, statues, inn + main menu, chest `search` 0x3740 / trap 0x3749, encounter 0x2F87, greeting, `combat` 0x9736 + round driver, `victory` / `runcomb`, `alldead` 0x6555, creation 0x530C, view all 0x5CC6, `loadnext` 0x509D + `loadmaze` 0xD35, the screens they draw (`plot`, `getshape`, `ph2`... inside those runs) and `wait_` 0x4582 (RNG reseed per key) | nearly the whole game outside movement; **narrowed 2026-12-08 (P2 first subset):** an arrival runs `draw` 0xF45 up to `stclr` as a port (`Scr.draw`, with `plot`, `getod`, `setgraph` / `to_ega`, `scrn`) and hands the image run the registers at `stclr`; the screen loads the engine itself makes run `loadtype` / the message / `resfrinn` as ports (X2, X3) | every non-move key and every arrival | `rtcell`, `rtinn`, `rtbattle`, `rtview`, `rtscreen`, `rtdead`, `rtexplore`, `rtname`, `rtgate`, `rttrap` units; `battle-image.test.ts`, `world-image.test.ts`, `rt-replay.ts`; ports exist for rounds/combat (`round.ts`), spells, world, events model in the m1m2 translator | L / high: the drawing layer (EGA planes, fonts, shapes) and 600 overlay handlers |
+| X2 | **retired 2026-12-08** (P1) | `loadtype` 0x4639 with `getshape` 0x128C (`uncomp`, `nextwall`, the colour table 0x1423, the plane split) | the view's wall art per screen | per screen entry | `rtscreen`; `__tests__/screen-port.test.ts` (every MAZEDATA screen with the real WALLPIX.DTA, whole DS / CS / video and instruction count equal; whole runs) | done: `tools/mm1/screen.ts` `Scr.loadtype`, called by `engine.ts` `enter` |
+| X3 | **retired 2026-12-08** (P1) | `loadnext` message 0x50AF + `resfrinn` 0x45EB (`clrp2`, `pcomand` with `buildega`, `pnames2`) | the exit message and bottom rows | per screen exit / new game / inn exit | `rtview5`, `rtexplore` whole runs with the ports in place; port vs image on every screen | done: `Scr.loadMsg`, `Scr.resfrinn` (`engine.ts` `loadNext`, `resfrinn`) |
 | X4 | `sound.ts:107` (`new X86` with `X86Timer`) | `dosound` 0x1AD6, `noises` 0x1AB3, `Sound_` 0x187A, `Noteoff_` 0x197B, INT 8 0x18ED | PC-speaker sound | per sound | `units_sound.py` `sound` (synthetic, whole), `sndretail` (hashes) | M / medium: timer model hyp parts must be kept as they are |
-| X5 | `image.ts:63` `egaSetup` (0x4D0), `image.ts:73` `startUp` (0x19C2..0x1A66) | EGA tables, start-up zero page and RNG state | set-up | once per load / new game | `units_screen.py` `ega_setup`; start-up is code grade | S / low: write the resulting tables (computed, not copied) |
-| X6 | `delay-clock.ts` (`mach_set_` 0x61A arithmetic) | delay calibration | delays | once | `delay-clock.test.ts` runs the interpreter as oracle | already a port; confirm no run-time interpreter call (close as not a use) |
+| X5 | **retired 2026-12-08** (P1) | `egaSetup` 0x4D0 (`egainit`, `buildega`, the line tables) and `startUp` 0x19C2..0x1A66 | set-up | once per load / new game | `screen-port.test.ts`: whole DS and CS equal to the image runs on the user's MM.EXE | done: `tools/mm1/screen.ts` `egaSetup` / `startUp` compute the tables from the image's own data with the routines' arithmetic; `image.ts` no longer imports `x86.ts` |
+| X6 | **closed 2026-12-08: not a run-time use** | `delay-clock.ts` (`mach_set_` 0x61A arithmetic) | delays | once | `delay-clock.test.ts` runs the interpreter as oracle only | `delay-clock.ts` imports nothing; the guard `tools/mm1/remake/runtime-guard.test.ts` checks it reaches no interpreter module |
 
 ## Replacement plan
 
@@ -180,11 +180,19 @@ affected screens (the browser audit routine), (e) saves from before load.
 
 Order by frequency and by what is already ported:
 
-- **P1 set-up and leaves (S).** X5 (`egaSetup`, `startUp`) as computed tables; confirm X6. X3 `loadnext`
-  message and `resfrinn`, X2 `loadtype` (needs a `getshape` port). Exit: these entries gone.
-- **P2 EGA drawing layer (M-L).** Port `draw` 0xF45 (view from WALLPIX via `getshape`/`plot`), `ph2`/`ptext`/
-  `cout`/`pdec`, `clear7`, `backview`, `monstpix`, `treaspix` over `video.ts`. Vectors: `rtscreen`, `rtview`,
-  `rtview5`. Everything later draws through this.
+- **P1 set-up and leaves (S). Done 2026-12-08.** X5 (`egaSetup`, `startUp`) as computed tables; X6 closed (not a use). X3 `loadnext`
+  message and `resfrinn`, X2 `loadtype` with a `getshape` port. Guard: `tools/mm1/remake/runtime-guard.test.ts` (allowed: `runtime.ts` X1,
+  `sound.ts` X4, `tools/mm1-on-mm2/gate-run.ts` G1; the list may only shrink).
+- **P2 EGA drawing layer (M-L). First subset done 2026-12-08.** `tools/mm1/screen.ts` ports `draw` 0xF45 (view from WALLPIX via
+  `getshape`/`plot`), the text layer (`puts` with its nine writers, `ph1`/`ph2`/`ph3` and their one-character forms, `ptext`, `cout`; `pdec` is written but unpinned: no vector calls it),
+  the clears (`clrp1`/`clrp2`/`clrp12`, `clrall7`/`clrall72`, `clrbtm2`, `clr1719b`, `clr40`, `clr13to19`, `clrtext4`/`clr2024`), `home`,
+  `outline`, `settext`/`colorset`, `setgraph`/`to_ega`, `scrn`, `pnames`/`pnames2`, `pcomand`/`buildega` over `video.ts`. Each equals its routine
+  alone on `rtscreen` (memory footprint, call log, ports, ints, planes, back buffer, instruction count). Registers and flags at return are
+  modelled for the text layer, `loadtype`/`getshape`, the message, `resfrinn` and `draw`; those are substituted into every `rtview`, `rtview5`,
+  `rtbattle`, `rtdead`, `rtexplore`, `rtname`, `rtgate`, `rttrap` run and stay strictly equal. The engine runs the subset it calls outside X1
+  (an arrival's `draw`, the engine's own screen loads), with an engine-level parity test against the image path
+  (`tools/mm1/remake/port-parity.test.ts`). Still open in P2: register outputs for the clears / party lines / command list (callers read
+  them), and `clear7`, `backview`, `monstpix`, `treaspix`, `loadcas`, which only X1 runs call.
 - **P3 battle (M).** `encounter` -> greeting -> `combat` -> round driver -> `victory`/`runcomb`/`alldead`: the
   rules are ported already (`round.ts`, `combatInit`, `CombatLoop`, spells, after); what remains is the
   screens and the key waits. Vectors: `rtbattle`, `battle-image.test.ts`, `rtdead`.
@@ -201,7 +209,7 @@ Order by frequency and by what is already ported:
 
 ## Exceptions currently in force
 
-All rows above not marked retired (MM1-on-MM2 G1, G4-G6, MM1 X1-X5; MM2 has none left) are temporary exceptions under the rule, with the TODO
+All rows above not marked retired or closed (MM1-on-MM2 G1, G4-G6, MM1 X1 and X4; MM2 has none left) are temporary exceptions under the rule, with the TODO
 ids `rt-port-mm2-*` (`docs/mm2/TODO.md`), `rt-port-m1m2-*` (`docs/mm1-on-mm2/TODO.md`) and `rt-port-mm1-*`
 (`docs/mm1/TODO.md`). Justification common to all: each was added before the rule (2026-12-08) to show the game's
 own screens with the verified behaviour while the ports were missing; each is pinned by vectors.

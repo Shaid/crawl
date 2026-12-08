@@ -14,8 +14,8 @@
  * Nothing here is committed retail data: every byte comes from the user's files at run time.
  */
 import type { Mem } from '../rules-mem.ts';
-import { parseOvr, OVR_CODE, OVR_DATA, DISPATCH, screenKey, imageFetch, type Ovr } from '../ovr.ts';
-import { X86 } from '../x86.ts';
+import { parseOvr, OVR_CODE, OVR_DATA, DISPATCH, screenKey, type Ovr } from '../ovr.ts';
+import { egaSetup as egaSetupPort, startUp as startUpPort } from '../screen.ts';
 import { BACK_SEG, SHP_SEGS } from './video.ts';
 
 export const IMG_HDR = 0x200, DS_IMG = 0x107b0;
@@ -53,26 +53,18 @@ export interface Mm1Files {
   monpix?: Uint8Array;      // MONPIX.DTA
 }
 
-/** the EGA configuration the game's start-up sets (round 3, `mm1-runtime-puts`): adapter byte 3 and `adapter6` = 6 x adapter as `scrnset_`
- *  CODE+0x451 leaves them, then the EGA branch CODE+0x4D0 run from the image (`egainit` halves the EGA position tables, scr_seg = A000,
- *  `setegabl` builds the line tables `baseline` DS:0x4F16 / `bufbasel` DS:0x50A6, grmovax / grmovsw; its `int 10h` mode set has no effect
- *  here), and the four segments `getseg_` would allocate (the engine's values, video.ts). Harness: units_screen.py `ega_setup` is the same
- *  sequence, and every `rtscreen` vector runs on its result. */
-export function egaSetup(m: Mm1Mem): void {
-  m.w8(0xb7, 3); m.w16(0xb8, 18);
-  const x = new X86({ mem: m, fetch: imageFetch(a => m.cs[a]), stubs: new Map(), int: () => {} });
-  x.run(0x4d0, 100_000);
-  m.w16(0x9c, BACK_SEG); m.w16(0x9e, SHP_SEGS[0]); m.w16(0xa0, SHP_SEGS[1]); m.w16(0xa2, SHP_SEGS[2]);
-}
+/** the EGA configuration the game's start-up sets (X5, retired 2026-12-08 for the port tools/mm1/screen.ts `egaSetup`): adapter byte 3 and `adapter6` = 6 x
+ *  adapter as `scrnset_` CODE+0x451 leaves them, the EGA branch CODE+0x4D0 (`egainit` halves the EGA position tables, scr_seg = A000, `setegabl` builds the
+ *  line tables `baseline` DS:0x4F16 / `bufbasel` DS:0x50A6, grmovax / grmovsw; its `int 10h` mode set has no effect here), and the four segments
+ *  `getseg_` would allocate (the engine's values, video.ts). Rounds 3-6 ran the branch from the image; the port equals that run byte for byte on the
+ *  user's MM.EXE (tools/mm1/__tests__/screen-port.test.ts), and units_screen.py `ega_setup` is the same sequence under every `rtscreen` vector. */
+export function egaSetup(m: Mm1Mem): void { egaSetupPort(m, { back: BACK_SEG, shp: SHP_SEGS }); }
 
-/** the game's own start-up state after the title (`start_` CODE+0x19C2..0x1A66, run from the image up to `getdisk2`, code): zero page DS:0x3BB8..0x3BD8
- *  and 0x3C0E..0x3CB7 cleared, DS:0x3BBF = 0x40, the RNG state 0xAAAA... with DS:0x3BD2 = 0xFF and the retry count DS:0x3BD3 = 4 (`random` CODE+0x451B
- *  re-runs its shift loop that many times on a retry: with the image's 0 it would shift 65,536 times), the facing masks for north, the start-up party
- *  table and DS:0x3C81 = 5. Rounds 1-2 ran on the bare image (DS:0x3BD3 = 0); a new game sets the RNG state from its seed after this. */
-export function startUp(m: Mm1Mem): void {
-  const x = new X86({ mem: m, fetch: imageFetch(a => m.cs[a]), stubs: new Map(), stops: [0x1a66] });
-  x.run(0x19c2, 100_000);
-}
+/** the game's own start-up state after the title (X5, retired 2026-12-08 for the port tools/mm1/screen.ts `startUp`; `start_` CODE+0x19C2..0x1A66 up to
+ *  `getdisk2`): zero page DS:0x3BB8..0x3BD7 and 0x3C0E..0x3CB6 cleared, the RNG state 0xAAAA... with DS:0x3BD2 = 0xFF and the retry count DS:0x3BD3 = 4
+ *  (`random` CODE+0x451B re-runs its shift loop that many times on a retry: with the image's 0 it would shift 65,536 times), the facing masks for north,
+ *  the start-up party table and DS:0x3C81 = 5. Rounds 1-2 ran on the bare image (DS:0x3BD3 = 0); a new game sets the RNG state from its seed after this. */
+export function startUp(m: Mm1Mem): void { startUpPort(m); }
 
 export const image = (exe: Uint8Array): Uint8Array => exe.subarray(IMG_HDR);
 

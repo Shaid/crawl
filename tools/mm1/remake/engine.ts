@@ -25,11 +25,12 @@ import { cellLoad, parseOvr, tableLayout, dispatch, type Ovr } from '../ovr.ts';
 import { parseMapSlugsFromExe, MM1_MAP_FILE_SIZE, findEntry } from '../map.ts';
 import { MM1_STARTS } from '../starts.ts';
 import { Step, Surprise, Rest, Door } from '../world.ts';
-import { rtRun, RT, INN_WAIT, grabPlanes, type RtOut, type RtPhase, type RtFrame } from './runtime.ts';
+import { rtRun, RT, INN_WAIT, grabPlanes, type RtOut, type RtPhase, type RtFrame, type RtText } from './runtime.ts';
 import type { CpuState } from '../x86.ts';
 import { siteOf } from './battle.ts';
 import { SLIDE_UNITS } from './delay-clock.ts';
-import { SoundSink, newSoundState, tail, streamOf, CLOCKS_PER_MS, type SoundState, type SoundStream, type PortWrite } from './sound.ts';
+import { SoundSink, newSoundState, tail, streamOf, CLOCKS_PER_MS, INSN_CLOCKS, type SoundState, type SoundStream, type PortWrite } from './sound.ts';
+import { Scr, type Regs } from '../screen.ts';
 import { encGen, victory, resOut } from '../after.ts';
 import { CombatLoop, combatInit, Unmodelled, WON, RAN, ALLDEAD, NEEDKEY, type Site } from '../round.ts';
 import { RNG_STATE, type Call } from '../rules.ts';
@@ -97,6 +98,11 @@ export interface EventRun extends Replay {
   polls?: number[];
   /** `mm1-remake-sound`: the run plays the game's sound (the player from the image, the timer interrupt); older saves' runs (no mark) keep the sound leaves */
   snd?: true;
+  /** P2 (2026-12-08): the instructions a ported routine ran just before the entry (`draw` up to `stclr`), counted on the sound clock whenever the run starts
+   *  from its entry, as the interpreter's timer counted them when `draw` ran from the image inside the run */
+  pre?: number;
+  /** P2: what the ported routines before the entry printed (`resfrinn`'s and `draw`'s `puts`), logged ahead of the run's own text when it starts from its entry */
+  preTexts?: RtText[];
 }
 export interface Mm1State {
   world: Mm1World;
@@ -192,26 +198,50 @@ function emit(st: Mm1State, out: Mm1Event[], e: Record<string, unknown>) {
   out.push({ tick: st.tick, ...e } as Mm1Event);
 }
 
-/** enter a MAZEDATA screen (loadmaze + the overlay), then `loadtype` CODE+0x4639 from the image (round 3): the screen's three wall sets
- *  through `getshape` into the shape buffers, which `draw`'s `plot` copies into the back buffer */
+/** the oracle switch (tests only): `image` = run the ported routines from the image as rounds 3-6 did (`loadtype`, the `loadnext` message, `resfrinn`, `draw`),
+ *  so engine-level parity tests compare the two paths on the same commands (docs/remake-runtime-interpreter-inventory.md X2, X3, P2). Play never sets it. */
+export const mm1Oracle = { image: false };
+
+/** the screen layer's ports (tools/mm1/screen.ts) over the engine's memory and video */
+function scr(st: Mm1State, texts?: RtText[]): Scr {
+  return new Scr({ m: st.mem, seg: st.video.seg, out: st.video.out, pix: pixOf(st), calls: [], texts });
+}
+
+/** enter a MAZEDATA screen (loadmaze + the overlay), then `loadtype` CODE+0x4639 (X2, a port since 2026-12-08; round 3 ran it from the image): the
+ *  screen's three wall sets through `getshape` into the shape buffers, which `draw`'s `plot` copies into the back buffer */
 function enter(st: Mm1State, screen: number, out: Mm1Event[]) {
   loadScreen(st.mem, st.world.files, screen);
   st.screen = screen;
   emit(st, out, { what: 'screen', screen, slug: st.world.files.slugs[screen] });
-  const r = rtRun(st.mem, LOADTYPE, { keys: [], roster: unb64(st.roster), video: st.video, pix: pixOf(st) });
-  if (r.stop === 'unmodelled') emit(st, out, { what: 'unmodelled', why: `loadtype: ${r.why}` });
+  if (mm1Oracle.image) {
+    const r = rtRun(st.mem, LOADTYPE, { keys: [], roster: unb64(st.roster), video: st.video, pix: pixOf(st) });
+    if (r.stop === 'unmodelled') emit(st, out, { what: 'unmodelled', why: `loadtype: ${r.why}` });
+    return;
+  }
+  scr(st).loadtype();
 }
 const LOADTYPE = 0x4639, RESFRINN = 0x45eb, INNOUT = 0x64a6, LOADMSG = 0x50af;
 
-/** round 5 (play audit): `loadnext` CODE+0x509D whole, as the game runs it: its message (0x50AF, three `ph2` lines, from the image), `loadmaze` (the
- *  engine's), `loadtype` (from the image) and then **`resfrinn`** 0x45EB (clear, command list, party lines; it ends in `draw`). Rounds 2-4 went from
- *  `loadtype` straight to `draw`, so after an exit the bottom rows and the command column showed `loadtype`'s scratch in the back buffer. */
-function loadNext(st: Mm1State, out: Mm1Event[], scr: number) {
-  const r = rtRun(st.mem, LOADMSG, { keys: [], roster: unb64(st.roster), video: st.video, pix: pixOf(st), frames: st.frames });
-  if (r.stop === 'unmodelled') emit(st, out, { what: 'unmodelled', why: `loadnext message: ${r.why}` });
+/** `resfrinn` CODE+0x45EB: clear, command list, party lines (X3, a port since 2026-12-08), then its `jmp draw` (the engine's arrival, a port too) */
+function resfrinn(st: Mm1State, out: Mm1Event[]) {
+  if (mm1Oracle.image) { script(st, out, RESFRINN, {}, 'cell'); return; }
+  const texts: RtText[] = [];
+  const s = scr(st, texts);
+  s.resfrinn();
+  arrive(st, out, s.n, texts);
+}
+
+/** round 5 (play audit): `loadnext` CODE+0x509D whole, as the game runs it: its message (0x50AF, three `ph2` lines), `loadmaze` (the engine's), `loadtype`
+ *  and then **`resfrinn`** 0x45EB (clear, command list, party lines; it ends in `draw`). Rounds 2-4 went from `loadtype` straight to `draw`, so after an
+ *  exit the bottom rows and the command column showed `loadtype`'s scratch in the back buffer. The message, `loadtype` and `resfrinn` are ports (X2, X3). */
+function loadNext(st: Mm1State, out: Mm1Event[], scr0: number) {
+  if (mm1Oracle.image) {
+    const r = rtRun(st.mem, LOADMSG, { keys: [], roster: unb64(st.roster), video: st.video, pix: pixOf(st), frames: st.frames });
+    if (r.stop === 'unmodelled') emit(st, out, { what: 'unmodelled', why: `loadnext message: ${r.why}` });
+  } else scr(st).loadMsg();
   if (st.frames && st.video) st.frames.push({ units: SLIDE_UNITS, via: 'load', planes: grabPlanes(st.video) });
-  enter(st, scr, out);
-  script(st, out, RESFRINN, {}, 'cell');
+  enter(st, scr0, out);
+  resfrinn(st, out);
 }
 /** how long a chained arrival's picture is held, in `machdelay` units of the reference machine: the run time of the next square's `draw` on a PC/XT (pass 6,
  *  delay-clock.ts `SLIDE_UNITS`, bounded hyp; round 5 used 60 picked by eye) */
@@ -223,12 +253,17 @@ const filesOf = (st: Mm1State) => ({ maze: st.world.files.maze, ovr: st.world.fi
 /** `draw` (the engine's arrival on a square, after a step, a screen change, a battle, a shop exit, a handler's `jmp draw`): the verified cell
  *  loader (harness), the dispatcher decision as an event (harness), then the game's own `stclr` run from the image: a special cell runs the
  *  overlay dispatcher and its handler, else the wandering-encounter flag DS:3C18 goes to `encountr`, else the main loop. */
-function arrive(st: Mm1State, out: Mm1Event[]) {
+/** `pre`: instructions a port ran just before (`resfrinn`'s, which jumps to `draw`), counted with draw's on the sound clock of the run from `stclr` */
+function arrive(st: Mm1State, out: Mm1Event[], pre = 0, preTexts: RtText[] = []) {
   const m = st.mem;
   st.chain = (st.chain ?? 0) + 1;
   // round 5: an arrival chained inside one command (a slide, a spinning floor, a teleport that redraws) shows the picture it left for a moment (hyp)
   if (st.chain > 1 && st.frames) st.frames.push({ units: SLIDE_UNITS, via: 'slide', planes: grabPlanes(st.video) });
-  if (st.chain > 128) { emit(st, out, { what: 'unmodelled', why: 'arrival loop (128 chained redraws in one command)' }); return; }   // CAVE2's slide runs 25 squares
+  if (st.chain > 128) {
+    // the ported `resfrinn` before this arrival ran on the game's CPU all the same (from the image it ran inside its own run)
+    if (pre && st.snd) st.snd = { ...st.snd, clock: st.snd.clock + pre * INSN_CLOCKS };
+    emit(st, out, { what: 'unmodelled', why: 'arrival loop (128 chained redraws in one command)' }); return;
+  }   // CAVE2's slide runs 25 squares
   // the verified cell loader on a copy names the square for the event log; the game's own `draw` (cell loader + view + `setgraph`) then runs
   // from the image on the real memory (round 3) and goes on into `stclr`
   const c = m.clone();
@@ -242,12 +277,18 @@ function arrive(st: Mm1State, out: Mm1Event[]) {
     // DEMON's table-less handler (a typed-word gate, game-rules 5.1) runs from the image like every other handler (round 4): the player types, the
     // game's own code compares, against the user's own overlay; nothing about the word is recorded anywhere (no vector, no test answer, no doc)
   }
-  script(st, out, RT.DRAW, {}, 'cell', true, st.chain > 1 ? 0 : undefined);
+  if (mm1Oracle.image) { script(st, out, RT.DRAW, {}, 'cell', true, st.chain > 1 ? 0 : undefined); return; }
+  // `draw` up to `stclr` as a port (P2, 2026-12-08), then `stclr` 0x11D3 from the image (X1) with draw's registers
+  const texts = [...preTexts];
+  const s = scr(st, texts);
+  const regs = s.draw() as Regs;
+  script(st, out, RT.STCLR, { ...regs }, 'cell', false, st.chain > 1 ? 0 : undefined, undefined, { pre: pre + s.n, texts });
 }
 
 /** start an event run from the image at `entry` (snapshot now, keys from the player as the run asks for them) */
-function script(st: Mm1State, out: Mm1Event[], entry: number, regs: Record<string, number>, kind: Mm1EventKind, enter = false, kbk?: number, first?: { key: number; polls?: number }) {
-  st.event = { snap: diffRuns(st.mem, st.world.base), keys: first ? [first.key] : [], polls: first ? [first.polls ?? 0] : [], entry, regs, roster0: st.roster, kind, shown: 0, vsnap: st.video.save(), enter, kbk, set: 6, snd: true };
+function script(st: Mm1State, out: Mm1Event[], entry: number, regs: Record<string, number>, kind: Mm1EventKind, enter = false, kbk?: number, first?: { key: number; polls?: number }, port?: { pre: number; texts: RtText[] }) {
+  const pre = port?.pre, preTexts = port?.texts.length ? port.texts : undefined;
+  st.event = { snap: diffRuns(st.mem, st.world.base), keys: first ? [first.key] : [], polls: first ? [first.polls ?? 0] : [], entry, regs, roster0: st.roster, kind, shown: 0, vsnap: st.video.save(), enter, kbk, set: 6, snd: true, ...(pre ? { pre } : {}), ...(preTexts ? { preTexts } : {}) };
   st.mode = 'event';
   scriptRun(st, out);
 }
@@ -266,6 +307,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   const m = applyRuns(st.world.base, ev.snap);
   const video = Mm1Video.restore(ev.vsnap);
   const sink = ev.snd ? new SoundSink(st.snd ?? newSoundState()) : undefined;
+  if (sink && ev.pre && !ev.cpu) sink.t.clock += ev.pre * INSN_CLOCKS;
   const r = rtRun(m, ev.entry, { sound: sink, keys: ev.keys, regs: ev.regs, roster: unb64(ev.roster0), video, enter: ev.enter, pix: pixOf(st), kbk: ev.kbk, frames: st.frames, files: ev.set === 6 ? filesOf(st) : undefined, set: ev.set === 6 ? 6 : 5, polls: ev.polls,
     resume: ev.cpu ? { cpu: ev.cpu, kn: ev.kn ?? 0, phase: ev.phase, at: ev.paused ? 'stop' : undefined } : undefined });
   const refusedKey = r.stop === 'unmodelled' || r.stop === RT.CREATE || r.stop === RT.VIEWALL;
@@ -277,15 +319,16 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   }
   // pieces printed one after another on the same row (a label, then a number) are one line of the log
   const merged: { text: string; row: number; col: number }[] = [];
-  for (let i = ev.shown; i < r.texts.length; i++) {
-    const t = r.texts[i], last = merged[merged.length - 1];
+  const texts = ev.preTexts && !ev.cpu ? [...ev.preTexts, ...r.texts] : r.texts;
+  for (let i = ev.shown; i < texts.length; i++) {
+    const t = texts[i], last = merged[merged.length - 1];
     if (last && !last.text.includes('\n') && !t.text.includes('\n') && last.row === t.row && last.col + last.text.length === t.col) last.text += t.text;
     else merged.push({ text: t.text, row: t.row, col: t.col });
   }
   // pass 6: the screens the run loaded itself (`loadnext`, the inn exit, through `loadmaze` from the image)
   for (const scr of r.loads) { st.screen = scr; emit(st, out, { what: 'screen', screen: scr, slug: st.world.files.slugs[scr] }); }
   for (const t of merged) say(st, out, t.text, t.row, t.col);
-  ev.shown = r.texts.length;
+  ev.shown = texts.length;
   for (let i = ev.marksShown ?? 0; i < r.marks.length; i++) {
     if (r.marks[i] === 'blocked') { emit(st, out, { what: 'blocked', stop: 0x4fbf }); continue; }
     if (r.marks[i] !== 'dead') { emit(st, out, { what: 'battle', result: r.marks[i] as 'won' | 'ran' }); continue; }
@@ -560,7 +603,7 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     } else enter(st, screenFor(m, t.al, t.bl, 1), out);
     if (!o.inn && !o.menu) {
       // the inn exit's tail: `resfrinn` (clrp2, pcomand, pnames2) then `draw` (the engine's arrival)
-      script(st, out, RESFRINN, {}, 'cell');
+      resfrinn(st, out);
     } else {
       // the inn as the game enters it from the main menu: roster in DS:0x3CFA, nobody in the party
       loadRoster(m, world.files.roster);

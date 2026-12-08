@@ -14,7 +14,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { mustMatch, nullBad } from './check.ts';
 import { load } from './vectors.ts';
-import { runOverlay, runTown, TOWN_ENTRY, DISPATCH, parseOvr, OVR_CODE, imageFetch } from '../ovr.ts';
+import { TOWN_ENTRY, DISPATCH, parseOvr, OVR_CODE, imageFetch } from '../ovr.ts';
+import { runOverlay, runTown } from '../ovr-run.ts';
 import { X86 } from '../x86.ts';
 import { rtStubs, type RtText } from '../remake/runtime.ts';
 

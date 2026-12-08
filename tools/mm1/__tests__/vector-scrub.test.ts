@@ -16,7 +16,8 @@ import { resolve } from 'node:path';
 import { loadCommitted } from './vectors.ts';
 import { haveData, refill, refillSource, expand, ovr, RefillMismatch } from './retail.ts';
 import { StrictMem } from '../rules-mem.ts';
-import { runOverlay, DISPATCH } from '../ovr.ts';
+import { DISPATCH } from '../ovr.ts';
+import { runOverlay } from '../ovr-run.ts';
 
 vi.setConfig({ testTimeout: 600000 });
 

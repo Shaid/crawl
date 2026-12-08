@@ -245,6 +245,24 @@ are not shown: MM.EXE has no spell-name table (data-structure "Spells"), the cas
 - Remaster: a battle wait the engine labels 'command' that is not the option line (0x980C) is shown as the frame with its offered keys (found by the
   mouse-only fuzz check).
 
+## Run-time ports, P1 and the first P2 subset (done, 2026-12-08)
+
+The rule that interpreters are test oracles only (docs/remake-architecture.md "Original code at run time"; inventory
+docs/remake-runtime-interpreter-inventory.md, MM1 X1-X6, phases P1-P6). `tools/mm1/screen.ts` holds the screen layer as TypeScript over the
+game's memory and `video.ts`:
+- set-up: `egaSetup` 0x4D0 and `startUp` 0x19C2..0x1A66 (X5); `image.ts` no longer imports the interpreter. The delay clock was never a run-time use (X6).
+- the engine's own screen loads: `loadtype` 0x4639 with `getshape` 0x128C (X2), the `loadnext` message 0x50AF and `resfrinn` 0x45EB (X3).
+- an arrival: `draw` 0xF45 up to `stclr` (with `plot`, `getod`, `setgraph` / `to_ega`, `scrn`) as a port; the image run starts at `stclr` 0x11D3 with
+  draw's registers (X1 narrowed). The ported routines' instruction counts go on the sound clock of that run (`EventRun.pre`), and what they print is
+  logged ahead of the run's text (`EventRun.preTexts`), so the sound stream and the log are the same as when `draw` ran from the image.
+- also ported and equal alone on `rtscreen`: the text layer, the clears, `home`, `outline`, `settext` / `colorset`, `pnames` / `pnames2`,
+  `pcomand` / `buildega` (`pdec` is written but no vector calls it: not counted as ported). Registers and flags at return are modelled for the text layer and the routines the engine calls; the others are
+  not yet substituted in whole runs (their callers read registers they leave).
+- `mm1Oracle.image` (tests only) runs the old image path; `remake/port-parity.test.ts` compares the two command by command. Saves made either way
+  load on both (an event that began at `draw` without a CPU state still replays from the image).
+- Guard: `remake/runtime-guard.test.ts` lists the modules that may still reach `x86.ts` from the shell (`runtime.ts` X1, `sound.ts` X4,
+  `tools/mm1-on-mm2/gate-run.ts` G1); the oracle-only overlay runs moved from `ovr.ts` to `ovr-run.ts`.
+
 ## Open items (`docs/mm1/TODO.md`)
 
 `mm1-remake-sound-edges`, `mm1-live-capture`, `mm1-remaster-mm2-art`, `mm1-remaster-polish`. Closed by the vector scrub: `mm1-vector-word-byte`. Closed in pass 7: `mm1-ovr-code`, `mm1-rules-world`. Closed in round 7: `mm1-remake-sound`. Closed in pass 6: `mm1-remake-image-explore`, `mm1-remake-name`, `mm1-remake-slide-hold` (hyp, bounded), `mm1-wait-reseed`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,

@@ -151,7 +151,8 @@ d('MM1 engine round 2: events, towns, inn, chest (retail data)', () => {
     const pre = st.mem.clone(), vpre = st.video.save();
     Mm1Engine.step(st, [{ kind: 'goto', ...g }]);
     pre.w8(0x3c38, g.x & 15); pre.w8(0x3c39, g.y & 15); setFacing(pre, g.facing);
-    const ev = st.event!, snap = diffRuns(pre, world.base), entry = ev.entry, roster0 = ev.roster0, vsnap = vpre, enter = ev.enter;
+    // P2 (2026-12-08): the engine runs `draw` as a port and `stclr` from the image; the check is still one image run from `draw` with the whole script
+    const ev = st.event!, snap = diffRuns(pre, world.base), entry = RT.DRAW, roster0 = ev.roster0, vsnap = vpre, enter = true;
     const ks = [Y, 0x41, 0x31, 0x42, 0x31], polls = [3, 250, 17, 0, 1000];
     ks.forEach((k, i) => Mm1Engine.step(st, [{ kind: 'key', key: k, polls: polls[i] }]));
     if (Mm1Engine.view(st).mode !== 'event') return;
