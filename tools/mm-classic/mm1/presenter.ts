@@ -173,7 +173,7 @@ export class Mm1Presenter {
     st.video.dirty = false;
     this.rgba.set(st.video.rgba());
     // round 4: the encounter and the battle are drawn by the game's own display routines (run from the image); only the end of the game keeps a panel
-    if (v.mode === 'over' || st.greet || st.battle) this.panel(st, v);
+    if (v.mode === 'over' || st.greet || st.battle || st.drv) this.panel(st, v);
     return true;
   }
 

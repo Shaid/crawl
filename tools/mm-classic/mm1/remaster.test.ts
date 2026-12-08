@@ -9,7 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PNG } from 'pngjs';
-import { Mm1Engine, type Mm1World, type Mm1State, type Mm1Cmd } from '../../mm1/remake/engine';
+import { Mm1Engine, waitOf, type Mm1World, type Mm1State, type Mm1Cmd } from '../../mm1/remake/engine';
 import { haveRetail, retailFiles } from '../../mm1/remake/node-files';
 import { Mm1Presenter } from './presenter';
 import { Mm1Remaster, PANES, VIEWR } from './remaster';
@@ -260,7 +260,7 @@ describe.skipIf(!have)('MM1 remaster (retail data)', () => {
     step(a.st, { kind: 'encounter' });
     key(a.st, 'P');
     expect(a.st.site).toBe('command');
-    expect(a.st.event?.waitAt).not.toBe(BATTLE_COMMAND_WAIT);
+    expect(waitOf(a.st)).not.toBe(BATTLE_COMMAND_WAIT);
     checkRegions(a.rem, a.st);
     const s = a.rem.compose(a.st), sig = Buffer.from(Mm1Engine.save(a.st)).toString('base64');
     const ids = new Set(s.regions.map(r => r.id));
@@ -268,12 +268,12 @@ describe.skipIf(!have)('MM1 remaster (retail data)', () => {
     const outs = s.regions.filter(r => r.id.startsWith('action:')).map(r => r.id.slice(7)).filter(id => {
       const b = setup(7); step(b.st, { kind: 'encounter' }); key(b.st, 'P');
       run(b.rem, b.st, [id]);
-      return Buffer.from(Mm1Engine.save(b.st)).toString('base64') !== sig || b.st.event?.waitAt !== a.st.event?.waitAt;
+      return Buffer.from(Mm1Engine.save(b.st)).toString('base64') !== sig || waitOf(b.st) !== waitOf(a.st);
     });
     expect(outs.length).toBeGreaterThan(0);
     // null control: at the option line itself the option buttons are there
     const c = setup(7); step(c.st, { kind: 'encounter' });
-    expect(c.st.event?.waitAt).toBe(BATTLE_COMMAND_WAIT);
+    expect(waitOf(c.st)).toBe(BATTLE_COMMAND_WAIT);
     expect(c.rem.compose(c.st).regions.some(r => r.id === 'action:key.B')).toBe(true);
   });
 

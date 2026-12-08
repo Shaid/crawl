@@ -11,6 +11,7 @@
  * pcharn, pnums, puttoscr, wait_ = scripted key) are recorded as calls in order.
  */
 import { type Mem } from './rules-mem.ts';
+import { newCalls, hint } from './live.ts';
 import { random, monsterResist, saveMonster, saveChar, resistRoll, applyDamageMonster, applyDamageChar, resetAc, setMony, resMon2, BDW_TEXT, CHARP, DMGTOT, MONTAB, NMON, type Call } from './rules.ts';
 
 const u8 = (v: number) => v & 0xff;
@@ -34,14 +35,14 @@ export function spellIndex(cls: number, level: number, slot: number): number {
 /** deliberately wrong variants, used only by the null-control tests (each must disagree with the game on some vector) */
 export type Wrong = 'sorcListBase' | 'abilityNoChance' | 'abilityCarry' | 'spCostIgnoresLevel' | 'noMonsterResist' | 'noSaveHalving' | 'noKindQuarter' | 'healNoCap' | 'gemNoBorrow' | 'skipPartyHit' | 'itemNoCharge' | 'itemKeepSpent';
 export class Caster {
-  calls: Call[] = [];
+  calls: Call[];
   /** handler address last dispatched (coverage bookkeeping for the tests) */
   reached = 0;
   private ki = 0;
   protected m: Mem;
   protected keys: number[];
   protected wrong: Wrong | undefined;
-  constructor(m: Mem, keys: number[], wrong?: Wrong) { this.m = m; this.keys = keys; this.wrong = wrong; }
+  constructor(m: Mem, keys: number[], wrong?: Wrong) { this.m = m; this.calls = newCalls(m); this.keys = keys; this.wrong = wrong; }
   // ---- stubbed UI callees ----
   ui(name: string, args: number[] = []) { this.calls.push([name, args]); }
   ptext() { this.calls.push(['ptext', [this.m.r16(BDW_TEXT), this.m.r8(0x3bdc), this.m.r8(0x3bdd)]]); }
@@ -51,6 +52,8 @@ export class Caster {
   delay() { this.ui('delay'); }
   pmonst() { this.ui('pmonst'); }
   pmonname(bp: number) { this.ui('pmonname', [bp]); }
+  /** the return address of the `wait_` call the port is at (the game's key wait), for the callers that report it; 0 = not tracked */
+  waitPc = 0;
   wait(): number { const k = this.ki < this.keys.length ? this.keys[this.ki++] : 0x1b; this.ui('wait_', [k]); return k; }
   text(p: number) { this.m.w16(BDW_TEXT, p); }
   at(col: number, row: number) { this.m.w8(0x3bdc, col); this.m.w8(0x3bdd, row); }
@@ -67,7 +70,7 @@ export class Caster {
     m.w16(BDW_TEXT, 0x39de); this.ptext();
     m.w8(0x3bdc, m.r8(0x3bb8));
     m.w16(BDW_TEXT, 0x39de); this.ptext();
-    this.ui('noises');
+    hint(this.m, [2]); this.ui('noises');
   }
   /** CODE+0xCA87 `retfspl` */
   retfspl(): never {
@@ -110,6 +113,7 @@ export class ComCast extends Caster {
     let al: number;
     const chr = () => m.r16(CHARP);
     for (;;) {
+      this.waitPc = 0xc7ec;
       al = this.wait();
       if (al === 0x1b) throw new Exit(0xc7c4);
       if (al < 0x31 || al >= 0x38) continue;
@@ -123,6 +127,7 @@ export class ComCast extends Caster {
     m.w8(0x3bdc, 0x13); this.text(0x39a1); this.ptext();
     m.w8(0x3bdc, m.r8(0x3bdc) - 1);
     for (;;) {
+      this.waitPc = 0xc82a;
       al = this.wait();
       if (al === 0x1b) throw new Exit(0xc7c4);
       if (al < 0x31 || al >= 0x39) continue;
@@ -228,6 +233,7 @@ export class ComCast extends Caster {
     const m = this.m;
     m.w8(0x3bdc, 0x18); m.w8(0x3bdd, 0x17); this.text(0x39bf); this.ptext();
     for (;;) {
+      this.waitPc = 0xca0b;
       const k = this.wait();
       if (k === 0x1b) throw new Exit(0xc5e1);
       if (k === 0x41 || k === 0x0d) return;
@@ -240,6 +246,7 @@ export class ComCast extends Caster {
     this.cout(m.r8(NPARTY) + 0x30); this.cout(0x27); this.cout(0x3f);
     this.escl();
     for (;;) {
+      this.waitPc = 0xcaca;
       const k = this.wait();
       if (k === 0x1b) return true;
       if (k < 0x31) continue;
@@ -262,6 +269,7 @@ export class ComCast extends Caster {
     this.ptext();
     this.cout(m.r8(NMON) + 0x40); this.cout(0x27); this.cout(0x3f);
     for (;;) {
+      this.waitPc = 0xcb3d;
       const k = this.wait();
       if (k === 0x1b) return true;
       if (k < 0x41) continue;
@@ -287,7 +295,7 @@ export class ComCast extends Caster {
   /** CODE+0xCD8D: blank the two message rows and print the current target's name */
   protected cd8d() {
     const m = this.m;
-    for (let bl = 0; bl < 0x28; bl++) { this.ui('puttoscr'); this.ui('puttoscr'); }
+    for (let bl = 0; bl < 0x28; bl++) { hint(m, [0x20, bl, 0x16]); this.ui('puttoscr'); hint(m, [0x20, bl, 0x17]); this.ui('puttoscr'); }
     m.w8(0x3bdd, 0x16); m.w8(0x3bdc, 0);
     let al = u8(m.r8(STARTNUM) + m.r8(NMON));
     const borrow = al < m.r8(MON0);
@@ -476,7 +484,7 @@ export class ComCast extends Caster {
   }
   protected b5ac() {
     const m = this.m;
-    for (let bl = 0; bl < 0x28; bl++) { this.ui('puttoscr'); this.ui('puttoscr'); }
+    for (let bl = 0; bl < 0x28; bl++) { hint(m, [0x20, bl, 0x16]); this.ui('puttoscr'); hint(m, [0x20, bl, 0x17]); this.ui('puttoscr'); }
     m.w8(0x3bdd, 0x16); m.w8(0x3bdc, 0);
     m.w16(BDW_TEXT, m.r16(CHARP)); this.ptext();
     this.inc(0x3bdc);

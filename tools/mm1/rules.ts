@@ -5,6 +5,7 @@
  * values); `CODE+x` quotes a CS offset (= MM.RSM type-2 symbol value = load-image offset).
  */
 import { type Mem } from './rules-mem.ts';
+import { newCalls } from './live.ts';
 
 // ---- globals (DS offsets) ----
 export const RNG_N = 0x3bc8;      // random(): requested range n (0 is promoted to 2)
@@ -110,7 +111,7 @@ const ptextCall = (m: Mem, calls: Call[]) => calls.push(['ptext', [m.r16(BDW_TEX
 /** CODE+0x5AE4 `pclass`: class eligibility from the rolled attributes (>= 12): Knight MIG; Paladin MIG+PER+END; Archer INT+ACC;
  *  Cleric PER; Sorcerer INT; Robber always. One ptext call per class row (cursor row 5 + class index). */
 export function classEligibility(m: Mem): { calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   const ge = (i: number) => m.r8(STAT + i) >= 12;
   m.w8(0x3bdc, 0x17);
   m.w8(0x3bdd, 5);
@@ -295,7 +296,7 @@ export function trainGold(m: Mem): void {
  *  never below 1); HP and HP max := HP + gain; spell level from the new level (Paladin/Archer 7,9,11,13 -> 1..4; Cleric/Sorcerer
  *  3,5,7,9,11,13 -> 2..7; Knight/Robber none), set (not added) to +0x2F/+0x30 when the level matches. */
 export function levelUp(m: Mem): { stop: number; calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   if (m.r8(0x15e5) === 0) return { stop: 0x1b28, calls };
   const c = m.r16(CHARP);
   if (m.r8(c + 0x3f) !== 0) { calls.push(['msg247d', []]); return { stop: 0x1b1a, calls }; }
@@ -381,7 +382,7 @@ const MIG_T: [number, number][] = [[0x28, 13], [0x23, 12], [0x1d, 11], [0x1b, 10
  *  party effect 3CA6 raises TEMPAC (cap 200). Stop 0xA5D7 = proceed to rolldmg, 0xA5E5 = target immune (weapon bonus 0 and
  *  monster flag +0x1A bit 7). */
 export function partyAttackSetup(m: Mem, bl: number): { stop: number; calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   const ui = (name: string, args: number[] = []) => calls.push([name, args]);
   const ptext = () => ui('ptext', [m.r16(BDW_TEXT), m.r8(0x3bdc), m.r8(0x3bdd)]);
   m.w8(0x3bf5, bl);
@@ -469,7 +470,7 @@ export function monsterAttackSetup(m: Mem): void {
  *  already down (+0x3F & 0xC0), 0xC0 (dead, unless bit 7 set). Quirk: when the LOW byte becomes exactly 0 but the high byte is
  *  non-zero the low byte is NOT stored (the damage is lost). */
 export function applyDamageChar(m: Mem): { calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   const c = m.r16(CHARP);
   const dmg = m.r8(DMGTOT);
   const lo = m.r8(c + 0x33);
@@ -535,7 +536,7 @@ export function resMon2(m: Mem): void {
 /** CODE+0xC15E `apdmmon`: damage DMGTOT to the monster slot DS:38B2: HP - dmg; a borrow or exactly 0 kills it (HP 0, condition 0xFF,
  *  list compaction, "dies" UI unless DS:2E7F), otherwise HP stored and condition &= 0xCF (clears sleep/paralysis nibble bits 4-5). */
 export function applyDamageMonster(m: Mem): { calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   const bp = m.r16(0x38b2);
   const al = m.r8(MONHP + bp) - m.r8(DMGTOT);
   if (al > 0) {
@@ -569,7 +570,8 @@ export function setInitiative(m: Mem): { calls: Call[] } {
   if (b === a) { m.w8(0x3be0, 0); m.w8(0x3be1, 0); }
   else if (b > a) { m.w8(0x3be1, b - a); m.w8(0x3be0, 1); m.w8(0x3bf3, u8(m.r8(0x3be1) + m.r8(0x3bf3))); }
   else { m.w8(0x3854, b); m.w8(0x3be1, a - b); m.w8(0x3be0, 2); m.w8(0x3bf2, u8(m.r8(0x3be1) + m.r8(0x3bf2))); }
-  return { calls: [['pinit', []]] };
+  const calls = newCalls(m); calls.push(['pinit', []]);
+  return { calls };
 }
 
 // ---- status, saving throws, monster touch effects ----
@@ -639,7 +641,7 @@ function gate(m: Mem, n: number): void {
 /** Monster touch effects: the 25 handlers of the DS:3229 table (index = bonusOnTouch - 1). Each message is a text pointer plus
  *  the shared tail CODE+0xAC07 (ptext at col 4, cout '!', ptext 0x31B3). */
 export function monsterTouch(m: Mem): { calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   const ptext = () => calls.push(['ptext', [m.r16(BDW_TEXT), m.r8(0x3bdc), m.r8(0x3bdd)]]);
   const tail = () => {
     m.w8(0x3bdd, u8(m.r8(0x3bdd) + 1)); m.w8(0x3bdc, 4); ptext();

@@ -33,6 +33,7 @@ import { ClipSink, clipStreamOf, clipStateFromImage, newClipState, mm1Clips, CLO
 import { Scr, type Regs } from '../screen.ts';
 import { encGen, victory, resOut } from '../after.ts';
 import { CombatLoop, combatInit, Unmodelled, WON, RAN, ALLDEAD, NEEDKEY, type Site } from '../round.ts';
+import { runDrv, type DrvState, type DrvOut } from './battle-driver.ts';
 import { RNG_STATE, type Call } from '../rules.ts';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
@@ -101,6 +102,8 @@ export interface EventRun extends Replay {
   /** P2 (2026-12-08): the instructions a ported routine ran just before the entry (`draw` up to `stclr`), counted on the sound clock whenever the run starts
    *  from its entry, as the interpreter's timer counted them when `draw` ran from the image inside the run */
   pre?: number;
+  /** `rt-port-mm1-battle`: a run the engine started inside a battle (a command key the game's own code takes): it hands the battle back to the driver at the round's entries */
+  back?: true;
   /** P2: what the ported routines before the entry printed (`resfrinn`'s and `draw`'s `puts`), logged ahead of the run's own text when it starts from its entry */
   preTexts?: RtText[];
 }
@@ -113,8 +116,13 @@ export interface Mm1State {
   /** rounds 1-3 (the ports; kept so older saves restore): the greeting / battle replays. Round 4 runs both from the image as an event run. */
   greet?: Replay;
   battle?: Replay & { site?: Site };
+  /** `rt-port-mm1-battle` (P3 control flow): the battle driver's state (remake/battle-driver.ts): the encounter, the greeting and the battle as one resumable TypeScript run;
+   *  absent in older saves, which play on as the image run they were made in (`event`) */
+  drv?: DrvState;
   /** round 4: where the battle waits (from the `wait_` return address of the image run) */
   site?: Site;
+  /** the battle driver's key wait as the image's `wait_` return address (UI layers read `waitOf`; the image run keeps it in `event.waitAt`) */
+  waitAt?: number;
   event?: EventRun;
   /** ROSTER.DTA as the game keeps it on disk (base64): read by `loadgo`, written by `saveros` at the inn */
   roster: string;
@@ -205,7 +213,9 @@ function emit(st: Mm1State, out: Mm1Event[], e: Record<string, unknown>) {
 
 /** the oracle switch (tests only): `image` = run the ported routines from the image as rounds 3-6 did (`loadtype`, the `loadnext` message, `resfrinn`, `draw`),
  *  so engine-level parity tests compare the two paths on the same commands (docs/remake-runtime-interpreter-inventory.md X2, X3, P2). Play never sets it. */
-export const mm1Oracle: { image: boolean; sound?: SoundOracle } = { image: false };
+/** the battle runs as the TypeScript driver unless a test asks for the image path (`image`) or for the player's own sound (`sound`: the driver plays clips) */
+const useDriver = () => !mm1Oracle.image && !mm1Oracle.sound;
+export const mm1Oracle: { image: boolean; sound?: SoundOracle; trace?: [string, number, number, number][]; /** with `image`: the screen ports stay on inside the image run (their stubs mark the gaps; battle-costs-tool.ts) */ portsOnly?: boolean } = { image: false };
 
 /** `rt-port-mm1-sound` (2026-12-08): the oracle for the sound side (tests only, `sound-image.ts`): the game's own PC-speaker player run on the interpreter in place of the
  *  clip model, so the engine-level parity tests compare which sound starts when and how long the waits last on the same commands. Play never sets it. */
@@ -343,7 +353,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   if (sink && ev.pre && !ev.cpu) sink.t.clock += ev.pre * INSN_CLOCKS * (sink.kind === 'clips' ? TIMER_OVERHEAD : 1);
   const r = rtRun(m, ev.entry, { sound: sink, keys: ev.keys, regs: ev.regs, roster: unb64(ev.roster0), video, enter: ev.enter, pix: pixOf(st), kbk: ev.kbk, frames: st.frames, files: ev.set === 6 ? filesOf(st) : undefined, set: ev.set === 6 ? 6 : 5, polls: ev.polls,
     // the screen layer's ports stand in for their routines inside the run (P2 / P3 battle screen); the oracle path runs them from the image
-    ports: !mm1Oracle.image,
+    ports: !mm1Oracle.image || !!mm1Oracle.portsOnly, trace: mm1Oracle.trace, encounterStop: useDriver(), stops: ev.back ? BACK_STOPS : undefined, phase0: ev.back ? 'battle' : undefined,
     resume: ev.cpu ? { cpu: ev.cpu, kn: ev.kn ?? 0, phase: ev.phase, at: ev.paused ? 'stop' : undefined } : undefined });
   const refusedKey = r.stop === 'unmodelled' || r.stop === RT.CREATE || r.stop === RT.VIEWALL;
   if (refusedKey) {
@@ -410,6 +420,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
     st.mode = 'event';
     emit(st, out, { what: 'prompt', mode: 'event', kind: ev.kind }); return;
   }
+  if (ev.back && typeof r.stop === 'number' && BACK_STOPS.includes(r.stop)) { st.event = undefined; st.mode = 'battle'; drvResume(st, out, r.stop); return; }
   st.event = undefined;
   st.mode = 'explore';
   terminal(st, out, r);
@@ -447,6 +458,7 @@ function terminal(st: Mm1State, out: Mm1Event[], r: RtOut) {
 /** `encounter` CODE+0x2F87 from the image (round 4): the group, the monster picture (`monstpix`), the greeting menu, `combat` and the round
  *  driver, `victory` / `runcomb`, `resorlp2` and `draw`, with the game's own display routines; the keys are the player's (an event run) */
 function startEncounter(st: Mm1State, out: Mm1Event[], entry: number = RT.ENCOUNTER) {
+  if (useDriver() && entry === RT.ENCOUNTER) { drvStart(st, out); return; }
   script(st, out, entry, {}, 'greeting');
 }
 
@@ -486,6 +498,74 @@ function startBattle(st: Mm1State, out: Mm1Event[]) {
   st.battle = { snap: diffRuns(m, st.world.base), keys: [] };
   st.mode = 'battle';
   battleRun(st, out);
+}
+
+
+/** a battle site as the image's `wait_` return address */
+const SITE_WAIT: Record<Site, number> = { command: 0x980c, exchange: 0x9974, fightTarget: 0xa2e2, shootTarget: 0xa35a, delay: 0xb6b7, view: 0xc1f1, use: 0xc651, cast: 0xc7c7 };
+/** the key wait the game is at, as the return address of its `wait_` call (the image run's, or the driver's) */
+export const waitOf = (st: Mm1State): number | undefined => st.event?.waitAt ?? st.waitAt;
+/** the round's entries a game-code run started inside a battle hands back at: topround 0x9799, the next command's wait 0x9809, `retfvqr` 0xC5E1 (the screens' return) */
+const BACK_STOPS = [0x9799, 0x9809, 0xc5e1, 0xc7c4];
+const clipCopy = (c: ClipState): ClipState => ({ clock: c.clock, id: c.id, t1: c.t1 });
+
+/** `encounter` CODE+0x2F87 as the battle driver (P3 control flow): the unit's snapshot is here, the group and the greeting run live */
+function drvStart(st: Mm1State, out: Mm1Event[]) {
+  st.drv = { phase: 'greet', snap: diffRuns(st.mem, st.world.base), vsnap: st.video.save(), clip: clipCopy(clipOf(st)), keys: [], polls: [], label: 'topround' };
+  st.mode = 'greeting';
+  drvRun(st, out);
+}
+/** the game's own code returned to the round (the screens of a command key): the driver goes on from the entry it reached */
+function drvResume(st: Mm1State, out: Mm1Event[], at: number) {
+  st.drv = { phase: 'battle', snap: diffRuns(st.mem, st.world.base), vsnap: st.video.save(), clip: clipCopy(clipOf(st)), keys: [], polls: [], label: at === 0x9809 ? 'getcharg' : at === 0x9799 || at === 0xc7c4 ? 'topround' : 'retfvqr' };
+  drvRun(st, out);
+}
+/** run the unit with the keys so far; adopt its memory, video and sound; its texts, frames and sounds since the last key are the step's */
+function drvRun(st: Mm1State, out: Mm1Event[]) {
+  const d = st.drv!;
+  let r: DrvOut;
+  try { r = runDrv({ base: st.world.base, pix: pixOf(st) }, d); } catch (e) {
+    if (e instanceof Unmodelled) { d.keys.pop(); d.polls.pop(); emit(st, out, { what: 'refused', why: e.message }); return; }
+    throw e;
+  }
+  const merged: { text: string; row: number; col: number }[] = [];
+  for (const t of r.texts) {
+    const last = merged[merged.length - 1];
+    if (last && !last.text.includes('\n') && !t.text.includes('\n') && last.row === t.row && last.col + last.text.length === t.col) last.text += t.text;
+    else merged.push({ text: t.text, row: t.row, col: t.col });
+  }
+  const wasGreeting = st.mode === 'greeting';
+  st.mem = r.mem; st.video = r.video;
+  st.clip = r.sink.state();
+  if (st.frames) st.frames.push(...r.frames);
+  if (st.sndStep) { st.sndStep.plays.push(...r.sink.plays.slice(r.playsFrom)); st.sndStep.starts.push(...r.sink.starts); if (st.sndStep.origin === undefined) st.sndStep.origin = r.origin; }
+  for (const t of merged) say(st, out, t.text, t.row, t.col);
+  for (const k of r.marks) emit(st, out, { what: 'battle', result: k as 'won' | 'ran' });
+  st.site = undefined; st.waitAt = undefined;
+  const s = r.stop;
+  if (s.t === 'key') {
+    if (s.phase === 'battle') {
+      if (wasGreeting) emit(st, out, { what: 'encounter', monsters: st.mem.r8(0x3c1d) });
+      st.mode = 'battle'; st.site = s.site; st.waitAt = s.at ?? SITE_WAIT[s.site];
+      // a new member's command: the next replay begins here
+      if (s.unit) st.drv = { phase: 'battle', snap: diffRuns(st.mem, st.world.base), vsnap: st.video.save(), clip: clipCopy(st.clip), keys: [], polls: [], label: 'getcharg' };
+    } else { st.mode = 'greeting'; st.waitAt = 0x32e9; }
+    // the key wait's first `inc [3C06]` has run when the game stops to ask (the next key's polls go on from there): on the live memory only, never in a snapshot
+    st.mem.w8(0x3c06, st.mem.r8(0x3c06) + 1);
+    emit(st, out, { what: 'prompt', mode: st.mode, site: st.site, kind: st.mode === 'battle' ? 'battle' : 'greeting' });
+    return;
+  }
+  st.drv = undefined;
+  if (s.t === 'draw') { st.mode = 'explore'; arrive(st, out); return; }
+  if (s.t === 'dead') { script(st, out, RT.ALLDEAD, {}, 'battle'); return; }
+  if (s.t === 'handover') {
+    // the game's own code takes the key at getcharg's dispatch 0x980C (character sheets, protect, quick reference, Ctrl+A); it hands the round back at BACK_STOPS
+    st.event = { snap: diffRuns(st.mem, st.world.base), keys: [], polls: [], entry: 0x980c, regs: { ax: s.key }, roster0: st.roster, kind: 'battle', shown: 0, vsnap: st.video.save(), enter: true, set: 6, snd: true, back: true };
+    st.mode = 'event';
+    scriptRun(st, out);
+    return;
+  }
+  st.mode = 'over'; st.over = `battle driver: ${s.why}`; emit(st, out, { what: 'over', why: st.over });
 }
 
 function battleRun(st: Mm1State, out: Mm1Event[]): boolean {
@@ -663,6 +743,7 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
       const refuse = (why: string) => emit(st, out, { what: 'refused', why });
       if (st.mode === 'over') { refuse('game over'); continue; }
       if (c.kind === 'key') {
+        if (st.drv && (st.mode === 'greeting' || st.mode === 'battle')) { st.drv.keys.push(c.key & 0xff); st.drv.polls.push(c.polls ?? standInPolls(st)); drvRun(st, out); continue; }
         if (st.mode === 'greeting' && st.greet) { st.greet.keys.push(c.key & 0xff); greetRun(st, out); continue; }
         if (st.mode === 'battle' && st.battle) { st.battle.keys.push(c.key & 0xff); battleRun(st, out); continue; }
         if (st.mode === 'event' || st.mode === 'greeting' || st.mode === 'battle') {
@@ -716,17 +797,17 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     return {
       mode: st.mode,
       pose: { screen: st.screen, slug: st.world.files.slugs[st.screen], x: m.r8(X), y: m.r8(Y), facing: facingOf(m) },
-      party, monsters, site: st.site ?? st.battle?.site, over: st.over, kind: st.event?.kind, lines: st.lines.slice(-8),
+      party, monsters, site: st.site ?? st.battle?.site, over: st.over, kind: st.event?.kind ?? (st.drv ? (st.mode === 'greeting' ? 'greeting' : 'battle') : undefined), lines: st.lines.slice(-8),
     };
   },
   save(st: Mm1State): Uint8Array {
-    const o = { v: 4, mode: st.mode, site: st.site, screen: st.screen, tick: st.tick, mem: diffRuns(st.mem, st.world.base), greet: st.greet, battle: st.battle, event: st.event, roster: st.roster, lines: st.lines, over: st.over, video: st.video.save(), pollRng: st.pollRng, snd: st.snd, clip: st.clip };
+    const o = { v: 4, mode: st.mode, site: st.site, waitAt: st.waitAt, screen: st.screen, tick: st.tick, mem: diffRuns(st.mem, st.world.base), greet: st.greet, battle: st.battle, drv: st.drv, event: st.event, roster: st.roster, lines: st.lines, over: st.over, video: st.video.save(), pollRng: st.pollRng, snd: st.snd, clip: st.clip };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world: Mm1World, bytes: Uint8Array): Mm1State {
     const o = JSON.parse(new TextDecoder().decode(bytes));
     if (![1, 2, 3, 4].includes(o.v)) throw new Error('MM1 save: unknown version');
-    return { world, mem: applyRuns(world.base, o.mem), mode: o.mode, site: o.site, screen: o.screen, tick: o.tick, greet: o.greet, battle: o.battle, event: o.event,
+    return { world, mem: applyRuns(world.base, o.mem), mode: o.mode, site: o.site, waitAt: o.waitAt, screen: o.screen, tick: o.tick, greet: o.greet, battle: o.battle, drv: o.drv, event: o.event,
       roster: o.roster ?? b64(world.files.roster.subarray(0, 0x900)), lines: o.lines ?? [], over: o.over, video: Mm1Video.restore(o.video), pollRng: o.pollRng, snd: o.snd, clip: o.clip };
   },
   coverage(): CoverageRow[] { return COVERAGE; },

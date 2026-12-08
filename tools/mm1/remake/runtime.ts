@@ -203,6 +203,14 @@ export interface RtOpts {
   /** `rt-port-mm1-ega-draw` / `rt-port-mm1-battle` (video runs): the screen layer's TypeScript ports stand in for their routines inside the run (screen-ports.ts:
    *  memory, video, registers and flags as the routines leave them, their instruction counts on the run's clock), so the image runs only what is not ported */
   ports?: boolean;
+  /** `rt-port-mm1-battle`: also stop where `encounter` 0x2F87 begins (the engine's battle driver takes over; the image runs it when this is off) */
+  encounterStop?: boolean;
+  /** stop at these addresses instead of the run's usual terminals (a sub-run the engine hands back to its own driver) */
+  stops?: number[];
+  /** the phase the run is in at its start (a sub-run inside a battle) */
+  phase0?: RtPhase;
+  /** test / tooling: every stub call as [name, steps at entry, steps at exit, return address] (battle-costs-tool.ts measures the instructions between calls with it) */
+  trace?: [string, number, number, number][];
 }
 /** MAZEDATA.DTA and the overlays by name (`SORPIGAL.OVR` ...) */
 export interface ScreenFiles { maze: Uint8Array; ovr(name: string): Uint8Array | undefined }
@@ -421,7 +429,7 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
   const stubs = rtStubs(o, texts, roster, used);
   // with video, `puts` runs for real; its text is logged (putsModel on a scratch cursor) for the message lines and the text HUD
   // (not the screen furniture: text printed from inside the party lines, the command list or the character sheet stays out of the message log)
-  let phase: RtPhase | undefined = o.resume?.phase;
+  let phase: RtPhase | undefined = o.resume?.phase ?? o.phase0;
   const marks: string[] = [];
   const watch = o.video ? new Map<number, (x: X86) => void>([[0xbcc, (x: X86) => {
     if (furniture(x)) return;
@@ -478,7 +486,10 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
     for (const [a, p] of Object.entries(PHASES)) watch.set(Number(a), () => { phase = p; });
     for (const [a, k] of Object.entries(MARKS)) { const ph = watch.get(Number(a)); watch.set(Number(a), x => { ph?.(x); marks.push(k); }); }
   }
-  const x = o.video ? x86Video(m, fetch, stubs, o.holdPause ? TERMINALS_V4 : o.files ? TERMINALS_V6 : TERMINALS_V, o.video, undefined, watch, undefined, o.sound) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
+  if (o.trace) { const tr = o.trace; for (const [a, d] of [...stubs]) stubs.set(a, { ...d, fn: x => { const s0 = x.steps, ret = x.r16(x.sp); d.fn?.(x); tr.push([d.name, s0, x.steps, ret]); } }); }
+  const stops0 = o.stops ?? (o.holdPause ? TERMINALS_V4 : o.files ? TERMINALS_V6 : TERMINALS_V);
+  const stops = o.encounterStop && !stops0.includes(RT.ENCOUNTER) ? [...stops0, RT.ENCOUNTER] : stops0;
+  const x = o.video ? x86Video(m, fetch, stubs, stops, o.video, undefined, watch, undefined, o.sound) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
   if (o.regs) for (const [k, v] of Object.entries(o.regs)) (x as unknown as Record<string, number>)[k] = (v ?? 0) & 0xffff;
   const res = (stop: RtOut['stop'], why?: string): RtOut => ({ stop, why, ax: x.ax, bx: x.bx, bp: x.bp, texts, calls: o.sound?.kind === 'clips' ? x.calls.filter(c => !c[0].startsWith('snd:')) : x.calls, roster, keysUsed: used.n, waitAt: used.at ?? -1, phase, marks, kn: used.kn ?? 0, loads: used.loads, cost: { steps: x.steps, ibytes: x.ibytes, repIters: x.repIters } });
   try {

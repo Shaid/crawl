@@ -4,7 +4,7 @@
  * (feeding keys one at a time equals one run of the verified round driver with the whole script).
  */
 import { describe, expect, it } from 'vitest';
-import { Mm1Engine, type Mm1State, type Mm1Event } from './engine';
+import { Mm1Engine, mm1Oracle, type Mm1State, type Mm1Event } from './engine';
 import { Mm1Mem, image, member, PARTY_COPY, PARTY_STRIDE } from './image';
 import { rtRun, RT } from './runtime';
 import { haveRetail, retailFiles } from './node-files';
@@ -48,6 +48,10 @@ d('MM1 engine (retail data)', () => {
     expect(['explore', 'over', 'event']).toContain(Mm1Engine.view(st).mode);
   });
   it('round 4: the battle runs from the image; feeding it key by key equals one run with the whole script (picture included)', () => {
+    mm1Oracle.image = true;       // the image path (the driver's own parity is battle-driver.test.ts)
+    try { roundFour(); } finally { mm1Oracle.image = false; }
+  });
+  const roundFour = () => {
     const keys = [0x41, 0x41, 0x42, 0x41, 0x41, 0x42, 0x41];
     const st = fresh(23);
     // the state before the command (the engine continues its run at each key wait; one run from here with every key must give the same)
@@ -61,7 +65,7 @@ d('MM1 engine (retail data)', () => {
     rtRun(m, RT.ENCOUNTER, { keys: given, polls, set: 6, files: { maze: files!.read('MAZEDATA.DTA')!, ovr: n => files!.read(n) ?? undefined }, roster: new Uint8Array(0x900), video, pix: { wallpix: files!.read('WALLPIX.DTA')!, monpix: files!.read('MONPIX.DTA')! } });
     expect(Buffer.from(m.ds).equals(Buffer.from(st.mem.ds))).toBe(true);
     for (let p = 0; p < 4; p++) expect(Buffer.from(video.planes[p]).equals(Buffer.from(st.video.planes[p]))).toBe(true);
-  });
+  };
   it('save / restore round-trips mid-battle and plays on identically', () => {
     const st = fresh(5);
     Mm1Engine.step(st, [{ kind: 'encounter' }, { kind: 'key', key: 0x41 }]);

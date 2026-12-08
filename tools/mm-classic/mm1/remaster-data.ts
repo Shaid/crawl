@@ -5,7 +5,7 @@
  * the battle or the sheet is about (the current-character word DS:0x3BD6), the battle's option letters (`poption`, DS:0x38B4..0x38B7) and which of the
  * character sheet's key waits the game is at (return addresses of its `wait_` calls, read off the engine's run). Labels are the remake's own words.
  */
-import type { Mm1State } from '../../mm1/remake/engine';
+import { waitOf, type Mm1State } from '../../mm1/remake/engine';
 import { PARTYTAB, NPARTY } from '../../mm1/remake/image';
 import type { CellFont } from '../remaster/raster';
 import type { IconId } from '../remaster/icons';
@@ -94,7 +94,7 @@ export const BATTLE_VIEW_WAIT = 0xc1f1;
  *  2026-12-05, the mouse-only check), which the remaster shows as the game's frame with the keys it offers */
 export const BATTLE_COMMAND_WAIT = 0x980c;
 export const quickRefWait = (st: Mm1State): boolean => !!st.event && QUICKREF_WAITS.includes(st.event.waitAt ?? -1);
-export const battleViewWait = (st: Mm1State): boolean => st.mode === 'battle' && st.event?.waitAt === BATTLE_VIEW_WAIT;
+export const battleViewWait = (st: Mm1State): boolean => st.mode === 'battle' && waitOf(st) === BATTLE_VIEW_WAIT;
 
 /** the encounter menu's wait (`encounter` 0x2F87's option line: A attack, B bribe, R retreat, S surrender) */
 export const GREETING_WAIT = 0x32e9;

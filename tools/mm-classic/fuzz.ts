@@ -262,7 +262,7 @@ export class Mm1Driver implements Driver<Mm1State> {
   engineSig(c: Ctx<Mm1State>): string {
     const v = Mm1Engine.view(c.st);
     const p = c.st.video.planes;
-    return fnv(JSON.stringify({ ...v, lines: null, waitAt: c.st.event?.waitAt ?? null, paused: c.st.event?.paused ?? null })) + fnv(p[0]) + fnv(p[1]) + fnv(p[2]) + fnv(p[3]);
+    return fnv(JSON.stringify({ ...v, lines: null, waitAt: c.st.event?.waitAt ?? c.st.waitAt ?? null, paused: c.st.event?.paused ?? null })) + fnv(p[0]) + fnv(p[1]) + fnv(p[2]) + fnv(p[3]);
   }
   clicks(c: Ctx<Mm1State>): string[][] | null {
     const rem = this.rem;

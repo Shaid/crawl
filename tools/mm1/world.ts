@@ -4,6 +4,7 @@
  * Strict memory + stub-call log like spells.ts; every `jmp` out of the routine is a recorded stop address.
  */
 import { type Mem } from './rules-mem.ts';
+import { isLive } from './live.ts';
 import { random, resetAc, BDW_TEXT, CHARP, type Call } from './rules.ts';
 import { Caster, Exit, SPD_FLAGS, SPD_COST } from './spells.ts';
 import { divide } from './after.ts';
@@ -754,6 +755,7 @@ export class QCast extends Caster {
 /** `ph2` (CODE+0x40E1) as a UI model: logs the call and moves the text cursor (row DS:3BC3, column DS:3BC4) past the string at DS:3BD4 */
 export function ph2Model(m: Mem, calls: Call[]) {
   calls.push(['ph2', [m.r16(BDW_TEXT), m.r8(0x3bc3), m.r8(0x3bc4)]]);
+  if (isLive(m)) return;     // the real `ph2` moved the cursor (live runs: remake/battle-driver.ts)
   let p = m.r16(BDW_TEXT), x = m.r8(0x3bc4), y = m.r8(0x3bc3);
   if (x >= 0x28) { x = 0x27; y = u8(y - 1); }
   for (;;) {
@@ -775,8 +777,11 @@ export type SurpriseWrong = 'surprNoGoldWipe' | 'surprRunNoParty' | 'surprAlignN
 export class TailCaster extends Caster {
   protected tail: number[] = [0x1b];
   private tailI = 0;
-  private qi = 0;
+  qi = 0;     // keys taken from the script (the live driver continues the battle with the rest)
+  /** the live driver's mode: an exhausted key script is a key wait (`NeedKeyError`), not the tail */
+  strict: (() => Error) | undefined;
   wait(): number {
+    if (this.strict && this.qi >= this.keys.length) throw this.strict();
     const k = this.qi < this.keys.length ? this.keys[this.qi++] : this.tail[this.tailI++ % this.tail.length];
     this.ui('wait_', [k]);
     return k;

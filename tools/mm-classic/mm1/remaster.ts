@@ -19,7 +19,7 @@
  *
  * Text shown is the user's game's (read from the running image at run time) or the remake's own wording; no retail string is written here.
  */
-import type { Mm1State, Mm1View, Mm1Member } from '../../mm1/remake/engine';
+import { waitOf, type Mm1State, type Mm1View, type Mm1Member } from '../../mm1/remake/engine';
 import { Scene, THEME, SW, SH, fitText, wrapText } from '../remaster/scene';
 import type { IconId } from '../remaster/icons';
 import { keyName, cap, drawPanel, drawButton, drawGrid, drawTooltip, drawPills, PointerCore, regionActions, type PointerIn } from '../remaster/widgets';
@@ -94,7 +94,7 @@ export class Mm1Remaster {
   private textCache: { sig: string; rows: string[] } | null = null;
   /** the screen's text now (read once per engine step: the screen changes only inside a command) */
   text(st: Mm1State): string[] {
-    const sig = `${st.tick}|${st.mode}|${st.event?.waitAt ?? ''}|${st.site ?? ''}`;
+    const sig = `${st.tick}|${st.mode}|${waitOf(st) ?? ''}|${st.site ?? ''}`;
     if (this.textCache?.sig !== sig) this.textCache = { sig, rows: screenText(st.video.planes, a => st.mem.r8(a)) };
     return this.textCache.rows;
   }
@@ -126,9 +126,9 @@ export class Mm1Remaster {
     if (v.mode === 'explore') this.explore(s, st, v, acts);
     else if (sheet) this.sheet(s, st, v, acts, sheet);
     else if (bview) this.sheet(s, st, v, acts, 'command', false);
-    else if (v.mode === 'greeting' && st.event?.waitAt === GREETING_WAIT) this.greeting(s, st, v, acts);
+    else if (v.mode === 'greeting' && waitOf(st) === GREETING_WAIT) this.greeting(s, st, v, acts);
     else if (quickRefWait(st)) this.quickRef(s, st, v, acts, rows);
-    else if (v.mode === 'battle' && st.site && st.site !== 'view' && !(st.site === 'command' && st.event?.waitAt !== BATTLE_COMMAND_WAIT)) this.battle(s, st, v, acts);
+    else if (v.mode === 'battle' && st.site && st.site !== 'view' && !(st.site === 'command' && waitOf(st) !== BATTLE_COMMAND_WAIT)) this.battle(s, st, v, acts);
     else this.fallback(s, st, v, acts, rows);
     this.partyPane(s, st, v, acts, sheet ?? (bview ? 'command' : null));
     this.logPane(s, st);

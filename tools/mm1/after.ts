@@ -4,6 +4,7 @@
  * battle-won block CODE+0x9FC1..0xA1BE (experience pool, treasure, split among the living). Strict memory + UI call log, as in rules.ts.
  */
 import { type Mem } from './rules-mem.ts';
+import { newCalls, hint } from './live.ts';
 import { random, resetAc, setMony, resMon2, saveMonster, setInitiative, BDW_TEXT, CHARP, type Call } from './rules.ts';
 
 const u8 = (v: number) => v & 0xff;
@@ -126,7 +127,7 @@ export function resOut(m: Mem, wrong?: Wrong): void {
  *  accumulator DS:3C86), treasure per monster, pool divided by the number of members whose condition byte is below 0x80, each of
  *  those gets the share added to the 32-bit XP at +0x27 (overflow only sets the top byte to 0xFF). */
 export function victory(m: Mem, wrong?: Wrong): { calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   const ptext = () => calls.push(['ptext', [m.r16(BDW_TEXT), m.r8(0x3bdc), m.r8(0x3bdd)]]);
   m.w16(0x3cb4, 0x2e80);
   setMony(m);
@@ -162,7 +163,7 @@ export function victory(m: Mem, wrong?: Wrong): { calls: Call[] } {
   treItem(m);
   calls.push(['clropt', []]);
   m.w8(0x3bdd, 0); m.w8(0x3bdc, 0xa); m.w16(BDW_TEXT, 0x30b1); ptext();
-  for (let i = 0; i < 10; i++) calls.push(['puttoscr', []]);
+  for (let i = 0; i < 10; i++) { hint(m, [0x21, i & 1 ? 0x27 : 0xa, [1, 3, 5, 6, 7][i >> 1]]); calls.push(['puttoscr', []]); }   // al, cl, dl (live runs only)
   m.w8(0x3bdd, 2); m.w8(0x3bdc, 0xa); m.w16(BDW_TEXT, 0x3060); ptext();
   m.w8(0x3bdc, 0xa); m.w8(0x3bdd, 4); m.w16(BDW_TEXT, 0x307f); ptext();
   m.w8(0x3bdd, 6); m.w8(0x3bdc, 0xe);
@@ -201,7 +202,7 @@ export function victory(m: Mem, wrong?: Wrong): { calls: Call[] } {
  *  and d16 for the type; a group of d(record+0x0F) copies follows (until 15 monsters or getod[0x22]). The 32-byte monster records
  *  (DS:0xA962 + (level-1)*512 + (type-1)*32) are copied to DS:2E80... and the toughest one sets DS:3C8E (level) / 3C8F / 3C26. */
 export function encGen(m: Mem, wrong?: Wrong): { calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   const getod = (o: number) => m.r8(m.r16(0x132) + o);
   for (const o of [0x17e0, 0x17e1, 0x17e2]) m.w8(o, 0);
   if (m.r8(0x3c21) === 0) { m.w8(0x3c1c, 0); m.w8(0x3c1d, 0); }
@@ -323,7 +324,7 @@ const logPtext = (m: Mem, calls: Call[]) => calls.push(['ptext', [m.r16(BDW_TEXT
 /** CODE+0xAD44 `regenmon`: per monster - flag +0x1E bit 6 regenerates 5 HP (to the maximum at +0x11); a monster with a status gets
  *  a saving throw (d100 <= 8*level+20) and on success loses its highest set status bit.  Then one report line. */
 export function regenMon(m: Mem, wrong?: Wrong): { calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   m.w8(0x31cc, 0); m.w8(0x31cb, 0);
   let bl = 0;
   for (;;) {
@@ -372,7 +373,7 @@ export function regenMon(m: Mem, wrong?: Wrong): { calls: Call[] } {
 /** CODE+0xAC41 `monadv` / 0xAC82: every monster behind the melee line (index >= DS:3C11) that has no status except bit 2 and flag
  *  +0x1E bit 7 steps to the front of the order table (the others shift back one place); one line of text per mover. */
 export function monAdvance(m: Mem, wrong?: Wrong): { calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   calls.push(['clropt', []]);
   if (!(m.r8(0x3c11) < m.r8(0x3c1d))) return { calls };
   let bl = m.r8(0x3c11);
@@ -418,7 +419,7 @@ export function flee(m: Mem, wrong?: Wrong): { stop: number; calls: Call[] } {
  *  begins: counter, initiative (setinit), AC, the "last attacked" slot, DS:3C1B = base level of the last conscious member,
  *  upkeep (monadv, regenmon). */
 export function roundEnd(m: Mem, wrong?: Wrong): { stop: number; calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   if (m.r8(0x3bf2) !== 1 || m.r8(0x3bf3) !== 1) {
     if (m.r8(0x3bf2) !== 1) m.w8(0x3bf2, m.r8(0x3bf2) - 1);
     if (m.r8(0x3bf3) !== 1) m.w8(0x3bf3, m.r8(0x3bf3) - 1);
@@ -439,11 +440,11 @@ export function roundEnd(m: Mem, wrong?: Wrong): { stop: number; calls: Call[] }
   } while (bl < m.r8(NPARTY));
   calls.push(['clropt', []]);
   // invron CODE+0xACF3
-  for (let b = 0; b < 7; b++) { m.r8(0x31c4 + b); calls.push(['puttoscr', []]); }
+  for (let b = 0; b < 7; b++) { hint(m, [m.r8(0x31c4 + b), b, 1]); calls.push(['puttoscr', []]); }
   for (let b = 7; b < 0xa; b++) {
     const v = m.r8(0x33b3 + b);
     if (v === 0x20 || v === 0) break;
-    calls.push(['puttoscr', []]);
+    hint(m, [v | 0x80, b, 1]); calls.push(['puttoscr', []]);
   }
   calls.push(...monAdvance(m, wrong).calls);
   calls.push(...regenMon(m, wrong).calls);
@@ -459,7 +460,7 @@ export function roundEnd(m: Mem, wrong?: Wrong): { stop: number; calls: Call[] }
  *  against DS:3C1B: below the first bound never, in between 50 % or 75 % flee chance, above it always. A runner is removed
  *  without reward.  Stops: 0x9B9D acts (ability), 0x9F1A nobody left to act, 0x9EC9 / 0x9FC1 after a flight (monsters remain / none). */
 export function monPick(m: Mem, wrong?: Wrong): { stop: number; calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   let bl = 0;
   for (;;) {
     m.w16(0x3cb4, m.r16(0x3c58 + bl));

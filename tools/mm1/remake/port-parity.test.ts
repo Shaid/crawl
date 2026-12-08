@@ -19,12 +19,17 @@ let world: Mm1World;
 const W = () => (world ??= Mm1Engine.load(retailFiles(), 'dosega') as Mm1World);
 const sha1 = (b: Uint8Array | string) => createHash('sha1').update(b).digest('hex');
 
+/** DS without the display scratch the screen ports do not keep (DS:3BB8..3BBA, the battle delay's register scratch) and the wait's poll counter (DS:3C06) */
+function dsMasked(st: Mm1State): Uint8Array { const d = st.mem.ds.slice(0, 0xf000); d.fill(0, 0x3bb8, 0x3bbb); d[0x3c06] = 0; return d; }
+
+/** battle scenarios: an event run that follows a battle (death screen, menu, inn) begins at a different stack depth on the driver's side; its memory is compared, not its CPU registers */
+let afterBattle = false;
 function digest(st: Mm1State): Record<string, unknown> {
   const v = st.video;
   return {
-    mode: st.mode, screen: st.screen, ds: sha1(st.mem.ds.subarray(0, 0xf000)), cs: sha1(st.mem.cs), planes: v.planes.map(p => sha1(p)), back: sha1(v.back),
+    mode: st.mode, screen: st.screen, ds: sha1(dsMasked(st)), cs: sha1(st.mem.cs), planes: v.planes.map(p => sha1(p)), back: sha1(v.back),
     shp: v.shp.map(b => sha1(b)), mask: v.mapMask, snd: st.snd, sound: st.sound ? sha1(JSON.stringify(st.sound)) : undefined,
-    frames: (st.frames ?? []).map(f => [f.units, f.via, sha1(f.planes)]), view: JSON.stringify(Mm1Engine.view(st)), event: st.event ? JSON.stringify({ ...st.event, pre: undefined, entry: undefined, regs: undefined, snap: undefined, vsnap: undefined, enter: undefined, roster0: sha1(st.event.roster0) }) : undefined,
+    frames: (st.frames ?? []).map(f => [f.units, f.via, sha1(f.planes)]), view: JSON.stringify(Mm1Engine.view(st)), event: st.event && st.mode !== 'battle' && st.mode !== 'greeting' ? JSON.stringify({ ...st.event, cpu: afterBattle ? undefined : st.event.cpu, pre: undefined, entry: undefined, regs: undefined, snap: undefined, vsnap: undefined, enter: undefined, roster0: sha1(st.event.roster0) }) : undefined,
   };
 }
 function withImage<T>(f: () => T): T { mm1Oracle.image = true; try { return f(); } finally { mm1Oracle.image = false; } }
@@ -110,6 +115,7 @@ describe.skipIf(!have)('engine: the screen-layer ports equal the image path comm
   const results: Record<string, number> = {};
   for (const [seed, town, keys] of [[11, 1, [0x31, 0x41, 0x41, 0x41]], [12, 2, [0x31, 0x52]], [13, 3, [0x32, 0x41, 0x0d]], [14, 4, [0x31, 0x41, 0x46, 0x41]], [15, 5, [0x31, 0x41]], [16, 1, [0x33, 0x41, 0x1b, 0x0d]]] as const) {
     it(`battles from town ${town} (seed ${seed}): debug encounters played by keys, 200 commands`, () => {
+      afterBattle = true;
       const a = Mm1Engine.newGame(W(), seed, { town });
       const b = withImage(() => Mm1Engine.newGame(W(), seed, { town }));
       const r = lcg(seed * 104729);
@@ -140,6 +146,7 @@ describe.skipIf(!have)('engine: the screen-layer ports equal the image path comm
     });
   }
   it('fights fled: R at the greeting and at the battle options (both paths equal; a flight that fails plays the round)', () => {
+    afterBattle = true;
     let ran = 0;
     for (const seed of [31, 32, 33, 34]) {
       const a = Mm1Engine.newGame(W(), seed, { town: 2 });
@@ -158,6 +165,7 @@ describe.skipIf(!have)('engine: the screen-layer ports equal the image path comm
     expect(ran).toBeGreaterThan(0);
   });
   it('a fight lost: the party at 1 HP, a debug encounter fought by keys to the death screen and on (alldead, main menu, inn)', () => {
+    afterBattle = true;
     let deaths = 0;
     for (const seed of [21, 22, 23]) {
       const a = Mm1Engine.newGame(W(), seed, { town: 1 });
@@ -182,6 +190,7 @@ describe.skipIf(!have)('engine: the screen-layer ports equal the image path comm
     expect(deaths).toBeGreaterThan(0);
   });
   it('the battle walks reached encounters', () => {
+    afterBattle = false;
     console.log('battles', battles, 'game overs', overs, 'results', JSON.stringify(results));
     expect(battles).toBeGreaterThanOrEqual(6);
     expect(results.won ?? 0).toBeGreaterThan(0);

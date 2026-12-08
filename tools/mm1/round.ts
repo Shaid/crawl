@@ -17,7 +17,8 @@
  * Stub semantics are the oracle's (tools/mm1/rules_oracle/units_loop.py): screen / sound / timing leaves are logged calls, `clropt`
  * also resets the option letters (DS:38B4..38B7 = 0x20), `clragone` clears the acted flags, `delay` changes nothing.
  */
-import { type Mem } from './rules-mem.ts';
+import { type Mem, CS } from './rules-mem.ts';
+import { newCalls, hint } from './live.ts';
 import {
   random, rollDamage, partyAttackSetup, applyDamageMonster, monsterAttackSetup, applyDamageChar, monsterTouch, setInitiative, setMony,
   BDW_TEXT, CHARP, DMGTOT, NUMATT, NUMHIT, type Call,
@@ -36,9 +37,12 @@ export const WON = 0x9fc1, RAN = 0xa242, ALLDEAD = 0x6555, NEEDKEY = 0x4582;
 /** deliberately wrong variants for the null controls (each must disagree with the game on some vector) */
 export type LoopWrong = 'speedGt' | 'targetNoSkip' | 'noWake' | 'shootAnyRank' | 'missileNoMinus8' | 'monsterLineCap' | 'actedNotMarked';
 
-class NeedKey extends Error { constructor() { super('need key'); } }
-/** a path the round driver does not model (screens with their own key loops: view 1-6, protect, quick reference, key 1) */
+export class NeedKey extends Error { constructor() { super('need key'); } }
+/** a path the round driver does not model */
 export class Unmodelled extends Error { constructor(what: string) { super(`unmodelled combat path: ${what}`); } }
+/** a command key whose screens the driver does not port (view 1-6, protect, quick reference, key 1): the live battle driver (remake/battle-driver.ts) hands the key to the
+ *  game's own code at `getcharg`'s dispatch 0x980C; every other user of this class sees an `Unmodelled` path as before */
+export class Handover extends Unmodelled { key: number; constructor(what: string, key: number) { super(what); this.key = key; } }
 
 class KeyQueue {
   i = 0;
@@ -65,17 +69,22 @@ class LoopUse extends UseItem {
   override clropt() { super.clropt(); clroptWrites(this.m); }
 }
 
-type Label = 'topround' | 'monpick' | 'topmon' | 'doneatm' | 'doneatm2' | 'roundend' | 'getcharg' | 'act';
+type Label = 'topround' | 'monpick' | 'topmon' | 'doneatm' | 'doneatm2' | 'roundend' | 'getcharg' | 'act' | 'retfvqr';
 
-export interface LoopOut { stop: number; calls: Call[]; site?: Site; used: number }
+export interface LoopOut { stop: number; calls: Call[]; site?: Site; /** the key wait's return address when the port tracks it (the cast prompts) */ waitAt?: number; used: number; /** the key wait is the first of a member's command (a driver's snapshot point) */ fresh?: boolean }
 
 export class CombatLoop {
-  calls: Call[] = [];
+  calls: Call[];
   private q: KeyQueue;
   private site: Site = 'command';
+  private waitAt?: number;
+  private atCommand = false;
+  /** the live battle driver hands the U command to the game's own code (its `viewch` sheet is not ported); the offline users keep the port */
+  handUse = false;
+  private fresh = false;
   private m: Mem;
   private wrong?: LoopWrong;
-  constructor(m: Mem, keys: number[], wrong?: LoopWrong) { this.m = m; this.wrong = wrong; this.q = new KeyQueue(keys); }
+  constructor(m: Mem, keys: number[], wrong?: LoopWrong) { this.m = m; this.calls = newCalls(m); this.wrong = wrong; this.q = new KeyQueue(keys); }
 
   private ui(name: string, args: number[] = []) { this.calls.push([name, args]); }
   private ptext() { this.ui('ptext', [this.m.r16(BDW_TEXT), this.m.r8(0x3bdc), this.m.r8(0x3bdd)]); }
@@ -109,7 +118,7 @@ export class CombatLoop {
         pc = this.step(pc);
       }
     } catch (e) {
-      if (e instanceof NeedKey) return { stop: NEEDKEY, calls: this.calls, site: this.site, used: this.q.i };
+      if (e instanceof NeedKey) return { stop: NEEDKEY, calls: this.calls, site: this.site, waitAt: this.site === 'cast' ? this.waitAt : undefined, used: this.q.i, fresh: this.fresh };
       if (e instanceof Exit) return { stop: e.stop, calls: this.calls, used: this.q.i };
       throw e;
     }
@@ -118,6 +127,7 @@ export class CombatLoop {
   private step(pc: Label): Label {
     switch (pc) {
       case 'topround': return this.topround();
+      case 'retfvqr': return this.castExit(0xc5e1);
       case 'getcharg': return this.getcharg();
       case 'topmon': this.ui('pmonst'); return 'monpick';
       case 'monpick': {
@@ -172,7 +182,7 @@ export class CombatLoop {
     this.at(0, 0x14); this.text(0x3682); this.ptext();
     this.at(0, 0x16); m.w16(BDW_TEXT, m.r16(CHARP)); this.ptext();
     const bl = m.r8(CURIDX);
-    if (bl <= 5) this.ui('puttoscr');
+    if (bl <= 5) { hint(m, [0xb1 + bl, bl & 1 ? 7 : 3, 3 + (bl >> 1)]); this.ui('puttoscr'); }
     const rank = m.r8(RANK + m.r8(CURIDX)) !== 0;
     let shootCheck = true;
     if (rank) {
@@ -194,21 +204,32 @@ export class CombatLoop {
   }
 
   /** CODE+0x9809 `getcharg`: one key of the member's command */
+  /** CODE+0xA22C: a music flag left by key 1 (DS:0x2E7E) puts the saved word DS:0x2E7C back into the player's flag and mute bytes (CS:0x1878) and clears itself */
+  private musicRestore() {
+    const m = this.m;
+    if (m.r8(0x2e7e) === 0) return;
+    const cx = m.r16(0x2e7c);
+    this.ui('musicflag', [cx]);
+    m.w8(CS + 0x1878, cx & 0xff); m.w8(CS + 0x1879, cx >> 8); m.w8(0x2e7e, 0);
+  }
   private getcharg(): Label {
     const m = this.m;
+    this.atCommand = true;
     for (;;) {
+      this.fresh = this.atCommand; this.atCommand = false;
       const k = this.wait('command');
-      if (k === 1) throw new Unmodelled('key 1 (auto-repeat)');
-      if (m.r8(0x2e7e) !== 0) throw new Unmodelled('music flag DS:2E7E');     // CODE+0xA22C
+      this.fresh = false;
+      if (k === 1) throw new Handover('key 1 (music / volume)', k);
+      this.musicRestore();
       if (k === 0x41) { if (m.r8(OPT_A) === 0x20) continue; return this.attack(0x68, false, 0); }
       if (k === 0x46) { if (m.r8(OPT_F) === 0x20) continue; return this.fight(); }
       if (k === 0x53) { if (m.r8(OPT_S) === 0x20) continue; return this.shoot(); }
       if (k === 0x43) { if (m.r8(OPT_C) === 0x20) return this.noSpellPoints(); return this.cast(); }
       if (k === 0x44) return this.delay1();
-      if (k === 0x50) throw new Unmodelled('protect');
-      if (k === 0x51) throw new Unmodelled('quick reference');
-      if (k === 0x55) return this.useItem();
-      if (k >= 0x31 && k < 0x37 && u8(k - 0x31) < m.r8(NPARTY)) throw new Unmodelled('view character');
+      if (k === 0x50) throw new Handover('protect', k);
+      if (k === 0x51) throw new Handover('quick reference', k);
+      if (k === 0x55) { if (this.handUse) throw new Handover('use item (the character sheet screen)', k); return this.useItem(); }
+      if (k >= 0x31 && k < 0x37 && u8(k - 0x31) < m.r8(NPARTY)) throw new Handover('view character', k);
       if (k === 0x45 && m.r8(NPARTY) !== 1) return this.exchange();
       if (k === 0x52) {
         const r = flee(m);
@@ -305,7 +326,7 @@ export class CombatLoop {
     m.w8(0x3bdc, m.r8(0x3bdc) + 4); this.ptext();
     this.inc(0x3bdc); this.text(0x39de); this.ptext();
     m.w8(0x3bdc, m.r8(0x3bb8)); this.text(0x39de); this.ptext();
-    this.ui('noises');
+    hint(m, [2]); this.ui('noises');
     this.ui('delay');
     this.poption();
     return 'getcharg';
@@ -324,7 +345,7 @@ export class CombatLoop {
   private cast(): Label {
     const c = new LoopCast(this.m, this.q);
     let r: { stop: number };
-    try { r = c.run(); } catch (e) { this.calls.push(...c.calls); if (e instanceof NeedKey) this.site = 'cast'; throw e; }
+    try { r = c.run(); } catch (e) { this.calls.push(...c.calls); if (e instanceof NeedKey) { this.site = 'cast'; this.waitAt = c.waitPc || undefined; } throw e; }
     this.calls.push(...c.calls);
     return this.castExit(r.stop);
   }
@@ -411,10 +432,10 @@ export class CombatLoop {
       if (m.r8(0x30e3) < m.r8(NPARTY)) continue;
       // 0x9C14: every melee-rank member is down: everyone moves up to melee range
       this.inc(0x3bdc); this.text(0x30e4); this.ptext();
-      this.ui('noises');
+      hint(m, [2]); this.ui('noises');
       for (let i = 0; i < 6; i++) m.w8(RANK + i, 1);
       m.w8(0x3c11, u8(m.r8(NPARTY) << 1));
-      this.ui('pmonst'); this.ui('pnums'); this.ui('noises');
+      this.ui('pmonst'); this.ui('pnums'); hint(m, [2]); this.ui('noises');
       return 'doneatm';
     }
     // 0x9C50: the attack verb: skip random(15) - 1 strings (random(11) from column 13 on) in the list at DS:0x30FB
@@ -494,7 +515,7 @@ export class CombatLoop {
       m.w16(0x30d0, m.r16(0x30d0) + 1);
       if (!(bl < m.r8(NPARTY))) break;
     }
-    if (m.r8(0x2e7e) !== 0) throw new Unmodelled('music flag DS:2E7E');
+    this.musicRestore();
     throw new Exit(ALLDEAD);
   }
   /** CODE+0x9EC9: members that are dead (bit 7) or at 0 HP count as having acted */
@@ -515,7 +536,7 @@ export class CombatLoop {
 /** CODE+0x9736 `combat` .. 0x9799: the battle set-up (no keys). */
 export type InitWrong = 'hpNoRoll' | 'sideAlways' | 'lineNoMinus';
 export function combatInit(m: Mem, wrong?: InitWrong): { calls: Call[] } {
-  const calls: Call[] = [];
+  const calls: Call[] = newCalls(m);
   m.w8(0x2e7f, 0);
   m.w8(0x3aeb, 0); m.w8(0x3aec, 0); m.w8(0x3b19, 0);         // zerospls CODE+0xCB9E
   for (let si = 0x3840; si !== 0x38a6; si++) m.w16(si, 0);
