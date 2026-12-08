@@ -5,7 +5,7 @@
  */
 import type { Mm2State, Mm2View } from '../../mm2/remake/engine';
 import { Mm2Engine, viewPicture } from '../../mm2/remake/engine';
-import { paintBlits } from './view3d';
+import { paintBlits, paintStars } from './view3d';
 import { composeAnmFrame } from '../../mm2/anm';
 import { paletteWordsToRGB } from '../../mm2/image32';
 import { blitIndexed, W, H } from './painter';
@@ -143,7 +143,7 @@ export async function createMm2OriginalSurface(ctx: ViewContext, fetchData: Fetc
           return;
         }
         const v3 = own === 'walker' ? null : viewPicture(st);
-        if (v3) { const buf = new Uint8ClampedArray(W * H * 4); paintBlits(buf, v3.blits, n => pres.image(n), undefined, spal); pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0); }
+        if (v3) { const buf = new Uint8ClampedArray(W * H * 4); if (v3.stars && spal) paintStars(buf, v3.stars, spal); paintBlits(buf, v3.blits, n => pres.image(n), undefined, spal); pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0); }
         else { walker.render(view, frame); g.drawImage(viewCanvas, VIEW.srcX, VIEW.srcY, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h); }
       };
       if (pic === 'view') drawView();

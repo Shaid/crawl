@@ -249,6 +249,8 @@ export class TextLayer {
     this.clip(a); this.clip(b); this.orderPx(a, b);
     this.cmdVLine(a[0], a[1], b[1]);
   }
+  /** CODE+0x21728 on a copy: the point made absolute in the current pixel window and clamped to it (the view redraw's star CODE+0x21CE8) */
+  clipPoint(x: number, y: number): [number, number] { const p: [number, number] = [s16(x), s16(y)]; this.clip(p); return p; }
   /** CODE+0x2203C: a clip of a loaded picture at (x, y) of the pixel window */
   blit(handle: number, clip: number, x: number, y: number) {
     const p: [number, number] = [s16(x), s16(y)];

@@ -11,6 +11,8 @@ import { Mm2Exe } from '../../mm-classic/mm2/exe.ts';
 import { g, type Mem } from '../rules-mem.ts';
 import { type Xp, optionsScreen, exchangeCmd, dismissCmd } from '../explore.ts';
 import { viewCmd } from '../sheet.ts';
+import { automapCmd } from '../automap.ts';
+import { viewRedraw } from '../viewdraw.ts';
 
 /** the explore routines that run as ports (by the dispatch's call names, engine.ts `EXPLORE_CMD`) */
 export const PORTED: Record<string, (X: Xp, args: number[]) => number> = {
@@ -18,12 +20,8 @@ export const PORTED: Record<string, (X: Xp, args: number[]) => number> = {
   exchange: X => exchangeCmd(X),
   dismiss: X => dismissCmd(X),
   view: (X, a) => viewCmd(X, a[0] ?? 0x51),
+  mkey: X => automapCmd(X),
 };
-/** what a port hands to the host's routine for a call it does not port (`Xp.sub`: the sheet's spell dispatcher CODE+0xCD90) */
-export interface PortSub {
-  mem: Mem; pages: GfxPages; calls: [string, number[]][]; blits: [number, number, number, number][];
-  key(ctx: string): number; onCall?(n: string, a: number[]): void; handles: number;
-}
 export interface PortRun {
   ops: GfxOp[];
   stop: 'key' | 'done' | 'error';
@@ -49,8 +47,7 @@ export function exeText(exe: Uint8Array): FeText {
 }
 
 /** the port `name` on `mem` (its writes are the routine's: run it on a copy to replay) with `keys`; `onCall` sees the host calls as they are made */
-export function runPort(exe: Uint8Array, mem: Mem, name: string, args: number[], keys: number[], onCall?: (n: string, a: number[]) => void,
-  sub?: (off: number, args: number[], h: PortSub) => number): PortRun {
+export function runPort(exe: Uint8Array, mem: Mem, name: string, args: number[], keys: number[], onCall?: (n: string, a: number[]) => void): PortRun {
   const pages = new GfxPages(); pages.log = [];
   const calls: [string, number[]][] = [], blits: [number, number, number, number][] = [];
   const t = new TextLayer(mem, { pages: null, calls, onBlit: (h, c, x, y) => { blits.push([h, c, x, y]); } });
@@ -64,10 +61,6 @@ export function runPort(exe: Uint8Array, mem: Mem, name: string, args: number[],
       call: (n, a) => { calls.push([n, a]); onCall?.(n, a); },
     },
   };
-  if (sub) X.sub = (off, a) => {
-    const h: PortSub = { mem, pages, calls, blits, key: ctx => X.io.key(ctx), ...(onCall ? { onCall } : {}), handles: t.handles };
-    try { return sub(off, a, h); } finally { t.handles = h.handles; }
-  };
   try {
     const ret = PORTED[name](X, args);
     return { ops: pages.log, stop: 'done', calls, used: i, ret, blits };
@@ -75,4 +68,18 @@ export function runPort(exe: Uint8Array, mem: Mem, name: string, args: number[],
     if (e instanceof Wait) return { ops: pages.log, stop: 'key', calls, used: i, ctx: e.ctx, blits, ...(X.line ? { line: { keys: [...X.line.keys], max: X.line.max } } : {}) };
     return { ops: pages.log, stop: 'error', calls, used: i, error: String(e), blits };
   }
+}
+
+/** the view redraw CODE+0x53A0 as the port `viewdraw.ts` (inventory M5, R5 retired) on `mem` (run it on a copy: its writes are the routine's): the clip blits
+ * (handle, clip, x, y), the cell model's log (the dark view's text, page 1) and D0 */
+export function runView(exe: Uint8Array, mem: Mem): { ops: GfxOp[]; blits: [number, number, number, number][]; calls: [string, number[]][]; ret: number;
+  stars: { x: number; y: number; pen: number }[] } {
+  const pages = new GfxPages(); pages.log = [];
+  const calls: [string, number[]][] = [], blits: [number, number, number, number][] = [];
+  const t = new TextLayer(mem, { pages: null, calls, onBlit: (h, c, x, y) => { blits.push([h, c, x, y]); } });
+  if (mem.r32(g(-31302)) === 0) t.setupScreen(RP0, RP1);
+  t.h.pages = pages;
+  const stars: { x: number; y: number; pen: number }[] = [];
+  const ret = viewRedraw({ m: mem, t, s: exeText(exe), onPixel: (x, y, pen) => { stars.push({ x, y, pen }); } });
+  return { ops: pages.log, blits, calls, ret, stars };
 }

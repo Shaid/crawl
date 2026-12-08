@@ -6,16 +6,16 @@
 import { describe, it, expect } from 'vitest';
 import { Mm2Engine, type Mm2World, type Mm2State, type Mm2Cmd } from './engine';
 import { retailFiles, haveRetail } from './node-files';
-import { runPicture, runSub } from './screenrun';
-import { runPort, PORTED, type PortSub } from './explore-run';
+import { runPicture } from './screenrun';
+import { runPort, PORTED } from './explore-run';
 import { GfxPages } from '../gfx-pages';
 
 const have = haveRetail();
 let W: Mm2World | null = null;
 const world = (): Mm2World => (W ??= Mm2Engine.load(retailFiles(), 'amiga') as Mm2World);
 const run = (st: Mm2State, ...c: Mm2Cmd[]) => Mm2Engine.step(st, c);
-const ENTRY: Record<string, number> = { controls: 0x13cce, exchange: 0x20f58, dismiss: 0x141f4, view: 0x0907a };
-const KEY: Record<string, number> = { controls: 0x43, exchange: 0x45, dismiss: 0x44, view: 0x31 };
+const ENTRY: Record<string, number> = { controls: 0x13cce, exchange: 0x20f58, dismiss: 0x141f4, view: 0x0907a, mkey: 0x0223a };
+const KEY: Record<string, number> = { controls: 0x43, exchange: 0x45, dismiss: 0x44, view: 0x31, mkey: 0x4d };
 const pic = (ops: import('../gfx-pages').GfxOp[]) => { const p = new GfxPages(); p.replay(ops); return [p.rows(0), p.rows(1)]; };
 
 /** two hirelings (roster records 24 and 25) after the six characters: party places 7 and 8 */
@@ -34,9 +34,8 @@ function agree(name: string, keys: number[], prep?: (st: Mm2State) => void) {
   for (let n = 0; n <= keys.length; n++) {
     const a = c.snap.clone(), b = c.snap.clone();
     const ks = keys.slice(0, n);
-    // the sheet's spell dispatcher CODE+0xCD90 is a port (ncspells.ts); only spell 5's M screen CODE+0x223A runs on the interpreter inside it, as the engine runs it (R1)
-    const sub = (off: number, x: number[], h: PortSub) => { if (off !== 0x223a) throw new Error('sub ' + off.toString(16)); return runSub(world().exe!, off, x, { ...h, mem: a, strdat: world().strdat, get handles() { return h.handles; }, set handles(v) { h.handles = v; } }); };
-    const p = runPort(world().exe!, a, name, c.args, ks, undefined, sub);
+    // the sheet's spell dispatcher CODE+0xCD90 (ncspells.ts) and spell 5's M screen CODE+0x223A (automap.ts) are ports: the routine whole on the interpreter is the oracle
+    const p = runPort(world().exe!, a, name, c.args, ks);
     const q = runPicture(world().exe!, b, ENTRY[name], c.args, ks, world().strdat, undefined, { numReal: true, blits: true });
     expect(p.stop, `${name} ${n}`).toBe(q.stop);
     expect(p.used).toBe(q.used);
@@ -62,6 +61,10 @@ const kit = (st: Mm2State) => {
 describe.skipIf(!have)('inventory M3: ported explore commands equal the routine on the interpreter over engine states', () => {
   it('the port table names only routines the dispatch calls', () => {
     for (const k of Object.keys(PORTED)) expect(ENTRY[k]).toBeDefined();
+  });
+  it('M, the auto-map (M5): unmarked, then half the screen marked; blinking keys, Esc, the full redraw', () => {
+    agree('mkey', [0x20, 0x41, 0x1b]);
+    agree('mkey', [0x31, 0x0d, 0x20, 0x1b], st => { for (let y = 0; y < 16; y += 2) st.mem.w16(0x167ffe - 20300 + st.screen * 32 + y * 2, 0xffff); });
   });
   it('C, the options screen: every toggle, a wrap of the difficulty and delay, Esc', () => {
     agree('controls', [0x31, 0x32, 0x33, 0x33, 0x33, 0x33, 0x34, 0x20, 0x41, 0x35, 0x1b]);

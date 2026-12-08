@@ -323,7 +323,7 @@ export function facingMask(m: Mem) {
 }
 
 /** CODE+0x60F4 (explore frame) and CODE+0x54F2 (a message on the status row): as tools/mm-classic/mm2/screen.ts, on the front end's text layer */
-function frame60F4(F: Fe) {
+export function frame60F4(F: Fe) {
   const t = F.t;
   framePen(F); box422A(F);
   t.hline(0, 0x27, 0x10); t.hline(0, 0x27, 0x12); t.vline(0, 0x10, 0x1b);

@@ -34,7 +34,7 @@ export const PORT: Record<string, (P: Xp, v: any, o: XpOpts) => number | void> =
   expsheet: (P, v) => { const nums = [...v.nums]; P.num = () => (nums.length ? nums.shift()! : 0); return viewCmd(P, v.arg); },
   exptrade: (P, v) => viewCmd(P, v.arg),
   // rules22: the non-combat spell dispatcher CODE+0xCD90 alone (`expspell`) and inside the sheet's cast CODE+0x6E08 (`expcast`); the M screen CODE+0x223A of
-  // spell 5 is the oracle's logged host call `mscreen` (not ported: inventory R1 / M5)
+  // spell 5 is the oracle's logged host call `mscreen` there (its port `automap.ts` has its own vectors, rules17 `expmkey` / rules23 `expmap`)
   expspell: (P, v) => { P.sub = mscreen(P); ncDispatch(P, v.arg); },
   expcast: (P, v) => { P.sub = mscreen(P); castCmd(P, v.arg >>> 0); },
 };

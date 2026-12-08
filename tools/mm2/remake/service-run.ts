@@ -3,14 +3,14 @@
  * the 68000 interpreter (inventory R4, retired): the port runs from the service's entry on a copy of the memory with the answers so far (keys, and typed numbers
  * either as whole answers or as the reader's raw keys), draws into the oracle's cell model (`GfxPages`, the views replay its `log`) and stops at the first answer it
  * has no value for, naming the wait (`ctx`). The service's state is the engine's own (rules8 / rules12); this run is for the picture. No interpreter module is
- * reachable from here (`runtime-guard.test.ts`): the view redraw CODE+0x53A0 the services' cleanup calls is the host's `view` (engine.ts, inventory R5).
+ * reachable from here (`runtime-guard.test.ts`): the view redraw CODE+0x53A0 the services' cleanup calls is the port `viewdraw.ts` (inventory M5).
  */
 import { GfxPages, RP0, RP1, type GfxOp } from '../gfx-pages.ts';
 import { TextLayer } from '../textlayer.ts';
 import { g, type Mem } from '../rules-mem.ts';
 import type { Xp } from '../explore.ts';
 import { SERVICE_PORT } from '../services.ts';
-import { exeText, type PortSub } from './explore-run.ts';
+import { exeText } from './explore-run.ts';
 
 /** the oracle unit of a service (engine names of rules8 / rules12) */
 export const serviceUnit = (name: string) => (name === 'training' ? 'pictrain' : `pic${name}`);
@@ -30,10 +30,9 @@ const lineNumber = (l: number[]) => { const v = parseInt(String.fromCharCode(...
 
 /**
  * Run the port of service `name` (argument `arg`) on `mem` (a copy: it is changed) with `answers` (numbers = keys; number arrays = whole typed numbers, unless
- * `real`: then the typed-number reader runs as a port and takes the raw keys). `strdat` = the user's str.dat. `view(h)` runs the view redraw for the cleanup.
+ * `real`: then the typed-number reader runs as a port and takes the raw keys). `strdat` = the user's str.dat.
  */
-export function runServicePort(exe: Uint8Array, mem: Mem, name: string, arg: number, answers: (number | number[])[], strdat: Uint8Array | undefined, real: boolean,
-  view?: (h: PortSub) => number): SvcRun {
+export function runServicePort(exe: Uint8Array, mem: Mem, name: string, arg: number, answers: (number | number[])[], strdat: Uint8Array | undefined, real: boolean): SvcRun {
   const port = SERVICE_PORT[serviceUnit(name)];
   if (!port) return { ops: [], stop: 'error', calls: [], used: 0, error: `no port for service ${name}` };
   const pages = new GfxPages(); pages.log = [];
@@ -52,10 +51,6 @@ export function runServicePort(exe: Uint8Array, mem: Mem, name: string, arg: num
     file: n => (/str\.dat$/i.test(n) ? strdat ?? null : null),
   };
   if (!real) X.num = () => { const a = answers[i]; if (!Array.isArray(a)) throw new Stop('line'); i++; return lineNumber(a); };
-  if (view) X.view = () => {
-    const h: PortSub = { mem, pages, calls, blits, key: () => { throw new Error('a key inside the view redraw'); }, handles: t.handles };
-    try { return view(h); } finally { t.handles = h.handles; }
-  };
   try {
     port(X, arg);
     return { ops: pages.log, stop: 'done', calls, used: i };

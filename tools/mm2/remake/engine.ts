@@ -27,14 +27,12 @@ import { decodeItems } from '../items';
 import { setFacing } from '../../walker-mm/maze3d';
 import { cellEvents, loadRecord, resumeAfterBattle, BattleSuspend, ServiceBattle, type BattleTag, type EventIo } from '../rules7';
 import { runService2, serviceAfterBattle, SERVICE2_OF_SELECTOR, type Service2Name, type SvcIo2 } from '../rules12';
-import { runPicture, runSub, imageOf, type Blit, type PicRun } from './screenrun';
 import { runServicePort } from './service-run.ts';
-import { runPort, PORTED, type PortSub } from './explore-run';
+import { runPort, runView, exeText, PORTED, type PortRun } from './explore-run';
 import { typedNumber, typedRead, type TypedNumber } from '../numline';
 import { gameOverLine, hazardLine, blockedLine, restLine, searchLine } from './lines';
 import { withSounds } from '../sound-calls';
 import { type GfxOp } from '../gfx-pages';
-import { CODE_BASE } from '../cpu';
 import { runService, spellLevelOf, SERVICE_ENTRY, type ServiceName, type SvcIo } from '../rules8';
 import { unpackGlobe, GLOBE_LEN, noText, type MenuItem, type FeText } from '../rules9';
 import { characterSheet, optionsScreen } from '../rules15';
@@ -1154,7 +1152,7 @@ function vmRun(st: Mm2State, snap: FlatMem, answers: (number | number[])[], show
       const en = ent as { snap: FlatMem; ai0: number; name: string; arg: number } | null;
       if (w && en && st.world.exe) {
         // the service's screen: its TypeScript port (services.ts, inventory M4) from the service's entry with the answers so far, on a copy of the memory
-        const pa = pictureAnswers(answers.slice(en.ai0)), r = runServicePort(st.world.exe, en.snap.clone(), en.name, en.arg, pa.answers, st.world.strdat, pa.real, viewSub(st));
+        const pa = pictureAnswers(answers.slice(en.ai0)), r = runServicePort(st.world.exe, en.snap.clone(), en.name, en.arg, pa.answers, st.world.strdat, pa.real);
         w.gfx = r.ops; w.wait = r.ctx; w.gfxOk = r.stop === (pa.real && e.need === 'line' ? 'key' : e.need) && r.used === pa.answers.length;
       }
       st.ev = { snap, answers, need: e.need, which: e.which, shown: Math.max(shown, out.length), ...(visit ? { visit, visitArg } : {}), ...(extSnap ? { extSnap } : {}) };
@@ -1536,12 +1534,6 @@ function exploreCmd(st: Mm2State, k: number, emit: Emit) {
   st.xc = { name, entry: EXPLORE_CMD[name], args, key: k, snap: st.mem.clone(), keys: [], shown: 0, gfx: null };
   runCmd(st, emit);
 }
-/** the view redraw CODE+0x53A0 a ported service's cleanup CODE+0x171AC calls (inventory R5, not ported yet: M5): run on the 68000 interpreter on the port's own memory
- * and pages (screenrun.ts `runSub`). No key, battle or item read inside it */
-function viewSub(st: Mm2State): ((h: PortSub) => number) | undefined {
-  if (!st.world.exe) return undefined;
-  return h => runSub(st.world.exe!, 0x53a0, [], { ...h, mem: h.mem as FlatMem, strdat: st.world.strdat, get handles() { return h.handles; }, set handles(n) { h.handles = n; } });
-}
 /** the command's routine from the memory after the dispatch with the keys so far: a key wait keeps the 'command' mode (its picture for the view), the end commits the memory */
 /** the command's routine run from its snapshot with the keys so far, on a copy of the memory (the map loader applied inside the run, game-rules 25.1; `st` may be a
  * view-only copy). The typed-number reader CODE+0x3EE0 runs as the game's code (game-rules 27): its keys are the routine's keys (digits, Backspace, Esc, Enter) */
@@ -1555,15 +1547,9 @@ function replayCmd(st: Mm2State, c: CmdWait, res?: Uint8Array) {
     if (n === 'goto') { if (cmdGoto(st, work, loaded, a[0], a[1], a[2])) { loaded = work.r8(A(SCREEN)); moved = true; } }
     else if (n === 'rsave') saved = rosterBytes(work);
   };
-  // the ported routines (explore.ts, sheet.ts, ncspells.ts: inventory M3) run as TypeScript; M still on the interpreter (R1)
-  // the sheet's spell dispatcher CODE+0xCD90 and its 41 handlers are ports (ncspells.ts); only spell 5's M screen CODE+0x223A is handed to the interpreter on the
-  // port's own memory and pages (screenrun.ts `runSub`, inventory R1 narrowed 2026-12-08 to M; goes with M5)
-  const sub = (off: number, a: number[], h: PortSub) => {
-    if (off !== 0x223a) throw new Error(`port handed CODE+0x${off.toString(16)} to the interpreter: only the M screen CODE+0x223A may be (inventory R1)`);
-    return runSub(st.world.exe!, off, a, { ...h, mem: work, strdat: st.world.strdat, get handles() { return h.handles; }, set handles(n) { h.handles = n; } });
-  };
-  const r: PicRun & { ctx?: string } = c.name in PORTED ? runPort(st.world.exe!, work, c.name, c.args, c.keys, onCall, sub)
-    : runPicture(st.world.exe!, work, c.entry, c.args, c.keys, st.world.strdat, undefined, { onCall, blits: true, numReal: true });
+  // every explore routine is a port (explore.ts, sheet.ts, ncspells.ts, automap.ts: inventory M3 / M5; R1 retired): no interpreter at run time
+  if (!(c.name in PORTED)) throw new Error(`mm2: explore routine ${c.name} has no port`);
+  const r: PortRun & { waitAt?: number; waitUp?: number[] } = runPort(st.world.exe!, work, c.name, c.args, c.keys, onCall);
   return { r, work, loaded, moved, saved: saved as Uint8Array | null };
 }
 /** the routine's memory and wait now (view only): kept from the last run, or after a restore rebuilt by a replay on a copy of the state (its maps and palette record
@@ -1584,7 +1570,7 @@ function runCmd(st: Mm2State, emit: Emit) {
   const { r, work, loaded, moved, saved } = replayCmd(st, c);
   for (const [n, a] of r.calls.slice(c.shown)) if (n === 'sound') emit('sound', { id: a[0] });
   c.shown = Math.max(c.shown, r.calls.length);
-  if (r.stop === 'key' || r.stop === 'line') {
+  if (r.stop === 'key') {
     c.gfx = r.ops; c.blits = blitFiles(st, r.blits ?? []); cmdWork.set(c, { n: c.keys.length, work, at: r.waitAt, line: r.line, up: r.waitUp, ctx: r.ctx }); st.mode = 'command';
     emit('command-input', { command: c.name, ...(r.line ? { amount: true } : {}) }); return;
   }
@@ -1614,11 +1600,12 @@ function cmdGoto(st: Mm2State, m: FlatMem, from: number, sc: number, x: number, 
 /** a picture handle as the engine's loader makes it (0x3C0000 + the file name's CODE offset, `gotoIo`) to the file name in the user's executable */
 function handleName(st: Mm2State, h: number): string | null {
   if (!st.world.exe || h < 0x3c0000 || h >= 0x3c0000 + 0x40000) return null;
-  const code = imageOf(st.world.exe).code; let s = '';
-  for (let i = h - 0x3c0000; i < code.length && code[i] && s.length < 16; i++) s += String.fromCharCode(code[i]);
+  const b = exeText(st.world.exe).code(0x100000 + h - 0x3c0000); let s = '';
+  if (!b) return null;
+  for (let i = 0; i < b.length && s.length < 16; i++) s += String.fromCharCode(b[i]);
   return /^[a-z0-9]+\.32$/i.test(s) ? s.toLowerCase() : null;
 }
-function blitFiles(st: Mm2State, b: Blit[]): ViewBlit[] {
+function blitFiles(st: Mm2State, b: [number, number, number, number][]): ViewBlit[] {
   const out: ViewBlit[] = [];
   for (const [h, clip, x, y] of b) { const file = handleName(st, h); if (file) out.push({ file, clip, x, y }); }
   return out;
@@ -1627,8 +1614,11 @@ function blitFiles(st: Mm2State, b: Blit[]): ViewBlit[] {
 /** a clip of one of the user's `.32` pictures as the game blits it (CODE+0x2367C): pixel-window coordinates (the routine adds 8 to y for the screen) */
 export interface ViewBlit { file: string; clip: number; x: number; y: number }
 /** the 3D view as the game draws it now (game-rules 25.4): the view redraw CODE+0x53A0 (the dark view, the indoor composer CODE+0x2ECE, the overland one
- * CODE+0x18870) run on the 68000 interpreter over a copy of the memory; its clip blits, and the dark view's drawing (cell picture, page 1) */
-export interface View3d { blits: ViewBlit[]; ops: GfxOp[]; dark: boolean }
+ * CODE+0x18870, the night sky CODE+0x687C) as the port `viewdraw.ts` (inventory M5, R5 retired; equal to the routine on every square of the user's maps,
+ * rules23 `viewsweep`) over a copy of the memory; its clip blits, and the dark view's drawing (cell picture, page 1) */
+export interface View3d { blits: ViewBlit[]; ops: GfxOp[]; dark: boolean;
+  /** the night sky's stars (WritePixel at screen (x, y) in the screen palette's `pen`; the sky rectangle is filled in pen 0 before them) */
+  stars?: { x: number; y: number; pen: number }[] }
 const view3dCache = new WeakMap<Mm2State, { key: string; v: View3d | null }>();
 export function viewPicture(st: Mm2State): View3d | null {
   if (!st.world.exe) return null;
@@ -1636,9 +1626,9 @@ export function viewPicture(st: Mm2State): View3d | null {
   const c = view3dCache.get(st); if (c && c.key === key) return c.v;
   const work = m.clone();
   // the start-up loads sky.32 (the name pointer A4-30774) into A4-31234 (OVL+0x660..0x66A, code); the engine's handles name the file
-  if (work.r32(A(-31234)) === 0) work.w32(A(-31234), (0x3c0000 + work.r32(A(-30774)) - CODE_BASE) >>> 0);
-  const r = runPicture(st.world.exe, work, 0x53a0, [], [], undefined, 2_000_000, { blits: true });
-  const v = r.stop === 'done' ? { blits: blitFiles(st, r.blits ?? []), ops: r.ops, dark: work.r8(A(-31201)) !== 0 } : null;
+  if (work.r32(A(-31234)) === 0) work.w32(A(-31234), (0x3c0000 + work.r32(A(-30774)) - 0x100000) >>> 0);
+  const r = runView(st.world.exe, work);
+  const v: View3d = { blits: blitFiles(st, r.blits), ops: r.ops, dark: work.r8(A(-31201)) !== 0, ...(r.stars.length ? { stars: r.stars } : {}) };
   view3dCache.set(st, { key, v });
   return v;
 }

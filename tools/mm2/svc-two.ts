@@ -10,6 +10,7 @@ import { randRange } from './rules.ts';
 import { mapCross } from './rules10.ts';
 import { typedNumberX } from './sheet.ts';
 import { back6DA6, battle, encOff } from './svc-common.ts';
+import { viewRedraw } from './viewdraw.ts';
 
 const A = g;
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
@@ -65,8 +66,7 @@ function cleanup(X: Xp): number {
   if (m.r8(A(-31056)) & 1) d0 = statusLine(X);
   if (m.r8(A(-31056)) & 2) d0 = partyLinesD0(X);
   if (m.r8(A(-31056)) & 4) {
-    if (!X.view) throw new Error('mm2 services: CODE+0x171AC with the view redraw (CODE+0x53A0) and no host for it');
-    X.view();
+    if (X.view) X.view(); else viewRedraw(X);
     d0 = t.copyRect(1, 0, 8, 8, 0xd7, 0x7f);
     m.w8(A(-30046), 0);
   }

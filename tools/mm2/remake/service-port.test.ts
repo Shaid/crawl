@@ -7,12 +7,11 @@
 import { describe, it, expect } from 'vitest';
 import { Mm2Engine, type Mm2World, type Mm2State } from './engine';
 import { retailFiles, haveRetail } from './node-files';
-import { runPicture, runSub } from './screenrun';
+import { runPicture } from './screenrun';
 import { runServicePort } from './service-run';
 import { GfxPages, type GfxOp } from '../gfx-pages';
 import { SERVICE_ENTRY } from '../rules8';
 import { SERVICE2_ENTRY } from '../rules12';
-import type { PortSub } from './explore-run';
 
 const have = haveRetail();
 let W: Mm2World | null = null;
@@ -25,11 +24,10 @@ const KEYS = [0x59, 0x59, 0x4e, 0x31, 0x32, 0x33, 0x41, 0x42, 0x43, 0x44, 0x45, 
 function* rnd(seed: number) { let x = seed >>> 0 || 1; for (;;) { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; yield x; } }
 
 function agree(name: string, arg: number, st: Mm2State, keys: number[]): number {
-  const view = (mem: unknown) => (h: PortSub) => runSub(world().exe!, 0x53a0, [], { ...h, mem: mem as never, strdat: world().strdat, get handles() { return h.handles; }, set handles(v) { h.handles = v; } });
   let n = 0;
   for (; n <= keys.length; n++) {
     const a = st.mem.clone(), b = st.mem.clone(), ks = keys.slice(0, n);
-    const p = runServicePort(world().exe!, a, name, arg, ks, world().strdat, true, view(a));
+    const p = runServicePort(world().exe!, a, name, arg, ks, world().strdat, true);
     const q = runPicture(world().exe!, b, ENTRY[name], name in ARG ? [arg] : [], ks, world().strdat, undefined, { numReal: true });
     const tag = `${name}(${arg}) after ${n} keys [${ks.map(k => k.toString(16)).join(' ')}]`;
     expect(p.error, tag).toBeUndefined();

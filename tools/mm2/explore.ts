@@ -16,6 +16,7 @@ import { g, type Mem } from './rules-mem.ts';
 import { type FeText, type FeTty, type Fe, back6DA6, rule44E0, message54F2 } from './rules9.ts';
 import { partyRemove } from './rules5.ts';
 import { TextLayer } from './textlayer.ts';
+import { viewRedraw } from './viewdraw.ts';
 
 const A = g;
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
@@ -32,13 +33,14 @@ export interface XIo {
 export interface Xp { m: Mem; t: TextLayer; s: FeText; io: XIo;
   /** the bytes the routines patch inside the executable's strings (a digit, a letter: CODE+0x20DE0's prompts), by CODE address; made on first use */
   patch?: Map<number, number>;
-  /** a routine of the game not ported, run by the host on this memory and text layer (the spell dispatcher CODE+0xCD90 from the sheet: `sheet.ts`); D0 */
-  sub?: (off: number, args: number[]) => number;
   /** the typed-number reader CODE+0x3EE0 answered by the host (the oracle's `nums` stub, rules17 `expsheet`) instead of run (`sheet.ts` `typedNumberX`) */
   num?: () => number;
   /** the typed-number reader's keys so far while it waits (`sheet.ts` `typedNumberX`) */
   line?: { keys: number[]; max: number };
-  /** the view redraw CODE+0x53A0 (inventory R5, not ported: the host runs it on this memory and text layer; the services' cleanup CODE+0x171AC calls it); D0 */
+  /** M's screen CODE+0x223A as the Location spell calls it, when a test hands it elsewhere (rules22's vectors stub it as the host call `mscreen`); absent = the
+   * port `automap.ts`; D0 */
+  sub?: (off: number, args: number[]) => number;
+  /** the view redraw CODE+0x53A0 the services' cleanup CODE+0x171AC calls, when a test hands it elsewhere; absent = the port `viewdraw.ts` (inventory M5); D0 */
   view?: () => number;
   /** the battle CODE+0x51C2 (a host call, as in the oracle): the outcome byte the host writes to A4-30653 (`services.ts`) */
   battle?: () => number;
@@ -230,7 +232,7 @@ function reloadPictures(X: Xp, redraw: number) {
   throw new Error('mm2 explore: CODE+0x05080 (reload the area pictures) is not ported');
 }
 /** CODE+0x171AC: the end-of-command cleanup: the encounter picture off, A4-21960 = 0xFF, the pictures reloaded, then the redraws by A4-31056 (bits 0+1: the
- * status rule in the frame pen; bit 0 the status line, bit 1 the party lines, bit 2 the view, CODE+0x53A0: the host's `X.view`, inventory R5), A4-31056 = 0. D0 */
+ * status rule in the frame pen; bit 0 the status line, bit 1 the party lines, bit 2 the view, CODE+0x53A0: `viewdraw.ts`), A4-31056 = 0. D0 */
 export function cleanup(X: Xp): number {
   const { m, t } = X;
   encounterOff(X);
@@ -241,9 +243,8 @@ export function cleanup(X: Xp): number {
   if (m.r8(A(-31056)) & 1) d0 = statusLine(X);
   if (m.r8(A(-31056)) & 2) d0 = partyLines(X);
   if (m.r8(A(-31056)) & 4) {
-    // the view redraw CODE+0x53A0 (inventory R5: the host's), an OS-level wait (CODE+0x22E3A, quiet), the view copied to page 0, its pending flag cleared
-    if (!X.view) throw new Error('mm2 explore: CODE+0x171AC with the view redraw (CODE+0x53A0) and no host for it');
-    X.view();
+    // the view redraw CODE+0x53A0 (the port `viewdraw.ts`), an OS-level wait (CODE+0x22E3A, quiet), the view copied to page 0, its pending flag cleared
+    if (X.view) X.view(); else viewRedraw(X);
     d0 = t.copyRect(1, 0, 8, 8, 0xd7, 0x7f);
     m.w8(A(-30046), 0);
   }

@@ -20,16 +20,12 @@ import { type Xp, ESC, keyRange, toupper, charOf, putsPea, codeStr, ptrStr, feOf
 import { clearArea, rule44E0 } from './rules9.ts';
 import { randRange } from './rules.ts';
 import { SPELL_HANDLER_NC } from './rules4.ts';
+import { automapCmd } from './automap.ts';
 
 const A = g;
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 const MODE = -31154, PSIZE = -31066, CASTER = -18380, OK = -31064;
 
-/** the host's routine for a call this port does not port (only CODE+0x223A, the M screen of Location) */
-function sub(X: Xp, off: number, args: number[]): number {
-  if (!X.sub) throw new Error(`mm2 spells: CODE+0x${off.toString(16)} is not ported (no host routine)`);
-  return X.sub(off, args);
-}
 const rowOf = (X: Xp) => (X.m.r8(A(MODE)) === 2 ? 0x0f : 0x14);
 const caster = (X: Xp) => X.m.r32(A(CASTER));
 /** a raw key (CODE+0x22586): the word */
@@ -216,11 +212,11 @@ const HANDLERS: Record<number, H> = {
     spellDone(X);
   },
   0xa8ca: bump(-31147, 0xfe, 1),          // Light (4, 52)
-  // Location (5): the cast window closed, the M screen (not ported: the host's), the view redrawn later; no 'done'
+  // Location (5): the cast window closed, the M screen CODE+0x223A (`automap.ts`), the view redrawn later; no 'done'
   0xa8fa: X => {
     if (!confirmCast(X)) return;
     closeCast(X);
-    sub(X, 0x223a, []);
+    if (X.sub) X.sub(0x223a, []); else automapCmd(X);
     X.m.w8(A(-31210), 1); X.m.w8(A(-31204), 0);
   },
   0xa91c: eye(-31136),                    // Eagle Eye (7)

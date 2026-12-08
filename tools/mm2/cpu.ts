@@ -191,6 +191,8 @@ export class Machine {
     this.stub(0x1a1f8, log('roster', 0));
     this.stub(0x03290, log('rload', 0));   // the roster read back from disk (only the game-over routine CODE+0x14106 calls it; game-rules 29.3)
     this.stub(0x2367c, (_, sp) => { me.h.calls.push(['blit', [r16(sp + 4), r16(sp + 6), r16(sp + 8)]]); me.h.onBlit?.(r32(sp + 2), r16(sp + 6), r16(sp + 8), r16(sp + 10)); });
+    // graphics.library WritePixel glue (driver command 3: the night sky's stars CODE+0x687C), logged as rules23 logs it; before 2026-12-08 unstubbed (a night view stopped)
+    this.stub(0x2584a, (_, sp) => { me.h.calls.push(['pixel', [r32(sp + 4) & 0xffff, r32(sp + 8) & 0xffff]]); });
     this.stub(0x051c2, () => {
       const m = me.mem;
       me.h.calls.push(['battle', [...Array.from({ length: 11 }, (_, k) => m.r8(g(-4574) + k)), m.r8(g(-30654)), m.r8(g(-31083))]]);

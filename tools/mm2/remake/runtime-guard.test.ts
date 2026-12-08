@@ -9,8 +9,9 @@
  * `sheet.ts`, `ncspells.ts` over `textlayer.ts`); R1 now covers M alone (CODE+0x223A: the M command, and Location's M screen the ported dispatcher hands to the
  * interpreter through `screenrun.ts` `runSub`, from engine.ts).
  * Retired 2026-12-08 (M4): R4, the opcode 0x0E service screens (`tools/mm2/services.ts` + `svc-*.ts`, run by `remake/service-run.ts`), and with it R10 (the item
- * page hooks of `cpu.ts` `ITEM_SITES`: no interpreter run left at run time reads an items.dat record; the hooks stay for oracle runs). The view redraw CODE+0x53A0
- * a service's cleanup calls is R5's.
+ * page hooks of `cpu.ts` `ITEM_SITES`: no interpreter run left at run time reads an items.dat record; the hooks stay for oracle runs).
+ * Retired 2026-12-08 (M5): R5, the view redraw CODE+0x53A0 (`tools/mm2/viewdraw.ts`, also inside a service's cleanup), and R1, M CODE+0x223A with Location's M
+ * screen (`tools/mm2/automap.ts`). MM2's list is empty: engine.ts imports no interpreter module; `m68k.ts`, `cpu.ts` and `screenrun.ts` are test / oracle modules.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
@@ -18,10 +19,8 @@ import { resolve, dirname } from 'node:path';
 
 const ROOT = resolve(__dirname, '../../..');
 const INTERPRETER = ['tools/mm2/m68k.ts', 'tools/mm2/cpu.ts', 'tools/mm2/remake/screenrun.ts'];
-/** module -> the exceptions it still runs original code for (R1: M CODE+0x223A; R5: the view redraw CODE+0x53A0, also inside a ported service's cleanup) */
-const ALLOWED: Record<string, string[]> = {
-  'tools/mm2/remake/engine.ts': ['R1', 'R5'],
-};
+/** module -> the exceptions it still runs original code for (none left for MM2 since M5) */
+const ALLOWED: Record<string, string[]> = {};
 
 /** value imports, re-exports and dynamic `import('...')` of a module (`import type` left out), relative ones resolved */
 function imports(file: string): string[] {
@@ -51,23 +50,23 @@ function importers(from: string): { seen: Set<string>; hits: Set<string> } {
 }
 
 describe('run-time rule: who may still reach the MM2 interpreter', () => {
-  it('exactly the listed exceptions (R1, R5), no new importer', () => {
+  it('exactly the listed exceptions (none), no new importer', () => {
     const { seen, hits } = importers('tools/remake/engines.ts');
     expect(seen.has(resolve(ROOT, 'tools/mm-classic/mm2/view.ts'))).toBe(true);   // the walk follows the dynamic view imports
     expect(seen.has(resolve(ROOT, 'tools/mm2/remake/lines.ts'))).toBe(true);
     expect([...hits].sort()).toEqual(Object.keys(ALLOWED).sort());
-    expect([...new Set(Object.values(ALLOWED).flat())].sort()).toEqual(['R1', 'R5']);
+    expect([...new Set(Object.values(ALLOWED).flat())].sort()).toEqual([]);
   });
   it('the retired sites\' ports reach no interpreter module at all; the views that replay their drawing import none directly', () => {
-    for (const f of ['tools/mm2/numline.ts', 'tools/mm2/rules16.ts', 'tools/mm2/remake/lines.ts', 'tools/mm2/gfx-pages.ts', 'tools/mm2/textlayer.ts', 'tools/mm2/explore.ts', 'tools/mm2/sheet.ts', 'tools/mm2/ncspells.ts', 'tools/mm2/remake/explore-run.ts', 'tools/mm2/services.ts', 'tools/mm2/svc-common.ts', 'tools/mm2/remake/service-run.ts']) {
+    for (const f of ['tools/mm2/numline.ts', 'tools/mm2/rules16.ts', 'tools/mm2/remake/lines.ts', 'tools/mm2/gfx-pages.ts', 'tools/mm2/textlayer.ts', 'tools/mm2/explore.ts', 'tools/mm2/sheet.ts', 'tools/mm2/ncspells.ts', 'tools/mm2/remake/explore-run.ts', 'tools/mm2/services.ts', 'tools/mm2/svc-common.ts', 'tools/mm2/remake/service-run.ts', 'tools/mm2/viewdraw.ts', 'tools/mm2/automap.ts', 'tools/mm2/remake/engine.ts', 'tools/mm-classic/mm2/view.ts', 'tools/mm1-on-mm2/view.ts']) {
       const { seen } = importers(f);
       expect(INTERPRETER.filter(i => seen.has(resolve(ROOT, i))), f).toEqual([]);
     }
     for (const f of ['tools/mm-classic/mm2/screens.ts', 'tools/mm-classic/mm2/remaster.ts', 'tools/mm-classic/mm2/sheet-wait.ts'])
       expect(imports(resolve(ROOT, f)).filter(t => INTERPRETER.some(i => resolve(ROOT, i) === t)), f).toEqual([]);
   });
-  it('null control: a module that runs the interpreter is seen (the oracle helper screenrun.ts imports cpu.ts)', () => {
+  it('null control: a module that runs the interpreter is seen (the oracle helpers: screenrun.ts imports cpu.ts; a test that imports it is a hit)', () => {
     expect(imports(resolve(ROOT, 'tools/mm2/remake/screenrun.ts'))).toContain(resolve(ROOT, 'tools/mm2/cpu.ts'));
-    expect(importers('tools/mm-classic/mm2/sheet-wait.ts').hits.has('tools/mm2/remake/engine.ts')).toBe(true);
+    expect(importers('tools/mm2/remake/explore-port.test.ts').hits.has('tools/mm2/remake/explore-port.test.ts')).toBe(true);
   });
 });

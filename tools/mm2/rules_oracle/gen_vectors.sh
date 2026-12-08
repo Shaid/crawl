@@ -178,3 +178,10 @@ $PY rules22.py expspell generated/expspell.json --n 3000
 $PY rules22.py pack generated/expspell.json vectors/expspell.json.gz --n 72
 $PY rules22.py expcast generated/expcast.json --n 1500
 $PY rules22.py pack generated/expcast.json vectors/expcast.json.gz --n 30
+# pass 21 (rules23.py, inventory M5, game-rules 25.4 / 25.5): the view redraw on the game's own view cells over synthetic maps, every square of the user's maps
+# (generated/ only: one file per screen), M with marked squares
+$PY rules23.py viewmap generated/viewmap.json --n 3000
+$PY rules23.py pack generated/viewmap.json vectors/viewmap.json.gz --n 60
+$PY rules23.py viewsweep generated/viewsweep
+$PY rules23.py expmap generated/expmap.json --n 1000
+$PY rules23.py pack generated/expmap.json vectors/expmap.json.gz --n 40
