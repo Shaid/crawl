@@ -28,3 +28,13 @@ Was previously redeclared locally in both `src/data/GameData.ts` and
 `tools/viewer/shared.ts`. Both files now import the canonical
 `AtlasMeta`/`AtlasFrame` from `@seer/core` instead. See `@seer/core`'s
 `packages/core/src/atlas.ts`.
+
+## `@seer-project/retro-display`: gaps found by the remake shell (2026-12-08)
+
+The remake shell (`tools/remake/display.ts`, `crt-view.ts`) uses the package unchanged and works around these; an upstream option would let it drop the workarounds:
+
+- **Scanline count independent of the input height.** The fragment shader's scanline term is `sin(uv.y * uResolution.y * PI)` with `uResolution` = the input size, i.e. `height / 2` periods. To get one scanline per game line the shell upscales the source to exactly `2 x lines` rows before the pass. A `scanlineCount` (or `sourceLines`) option would let the input be any height.
+- **Output size independent of the input size.** The output canvas always takes the input's size, and the mask triads are laid out in output pixels (`gl_FragCoord`). Rendering at the displayed device resolution needs an upscale canvas in front of the pass (the shell picks a whole column factor) and then CSS scaling of the output. An `outputSize` / `render(source, width, height)` would render straight at the display size.
+- **Export the curvature map.** Hit-testing a curved picture needs the shader's barrel remap (`applyCurvature`: `cc = uv*2-1; cc *= 1 + amount*0.3*dot(cc,cc)`). The shell keeps a copy (`curveUv`) that must track the shader; an exported `curveUv(u, v, amount)` (and maybe its inverse) would keep the two in one place.
+- **Brightness.** With the presets, white comes out at about mid grey (mask x scanline darkening outweighs `brightness: 1.1`); the presets may want a higher default brightness, or a mask normalised to keep the average level.
+

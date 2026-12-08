@@ -157,7 +157,8 @@ describe('settings', () => {
   it('round trip and clamping; junk falls back to defaults', () => {
     const kv = memoryKV(); expect(loadSettings(kv)).toMatchObject({ region: 'PAL', volume: 0.8 });
     expect(loadSettings(kv).scale).toBe('fit');
-    saveSettings(kv, { region: 'NTSC', volume: 2, muted: false, autosaveSec: 30, scale: 'integer' }); expect(loadSettings(kv)).toEqual({ region: 'NTSC', volume: 1, muted: false, autosaveSec: 30, scale: 'integer' });
+    const display = { global: { profile: 'none' as const, knobs: {} }, byTitle: {} };
+    saveSettings(kv, { region: 'NTSC', volume: 2, muted: false, autosaveSec: 30, scale: 'integer', display }); expect(loadSettings(kv)).toEqual({ region: 'NTSC', volume: 1, muted: false, autosaveSec: 30, scale: 'integer', display });
     kv.set('crawl.shell.settings', JSON.stringify({ scale: 'huge' })); expect(loadSettings(kv).scale).toBe('fit');
     kv.set('crawl.shell.settings', '{{'); expect(loadSettings(kv).region).toBe('PAL');
   });

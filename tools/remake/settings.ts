@@ -2,9 +2,10 @@
 import type { KV } from './slots';
 import type { Region } from './registry';
 import type { PictureScale } from './layout';
+import { DEFAULT_DISPLAY, parseDisplay, type DisplaySettings } from './display';
 
-export interface Settings { region: Region; /** master volume 0..1 (audio.ts) */ volume: number; /** audio muted */ muted: boolean; /** seconds between autosaves, 0 = off */ autosaveSec: number; /** how the picture fills the page (layout.ts) */ scale: PictureScale }
-export const DEFAULT_SETTINGS: Settings = { region: 'PAL', volume: 0.8, muted: false, autosaveSec: 60, scale: 'fit' };
+export interface Settings { region: Region; /** master volume 0..1 (audio.ts) */ volume: number; /** audio muted */ muted: boolean; /** seconds between autosaves, 0 = off */ autosaveSec: number; /** how the picture fills the page (layout.ts) */ scale: PictureScale; /** CRT / LCD simulation on the picture (display.ts; view only) */ display: DisplaySettings }
+export const DEFAULT_SETTINGS: Settings = { region: 'PAL', volume: 0.8, muted: false, autosaveSec: 60, scale: 'fit', display: DEFAULT_DISPLAY };
 const KEY = 'crawl.shell.settings';
 
 export function loadSettings(kv: KV): Settings {
@@ -16,8 +17,9 @@ export function loadSettings(kv: KV): Settings {
       muted: j.muted === true,
       autosaveSec: typeof j.autosaveSec === 'number' && j.autosaveSec >= 0 ? j.autosaveSec : DEFAULT_SETTINGS.autosaveSec,
       scale: j.scale === 'integer' ? 'integer' : 'fit',
+      display: parseDisplay(j.display),
     };
-  } catch { return { ...DEFAULT_SETTINGS }; }
+  } catch { return { ...DEFAULT_SETTINGS, display: parseDisplay(null) }; }
 }
 export const saveSettings = (kv: KV, s: Settings) => kv.set(KEY, JSON.stringify(s));
 

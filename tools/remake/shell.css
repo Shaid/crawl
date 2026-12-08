@@ -31,3 +31,7 @@ pre { margin: 0; padding: 8px; background: #0e0c09; border: 1px solid #2d261c; b
 .hud { min-height: 8em; } .log { height: 16em; } .err { color: var(--bad); } .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
 .slot { display: flex; gap: 6px; align-items: center; padding: 3px 0; border-bottom: 1px solid #2d261c; font-size: 12px; } .slot .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 h3 { margin: 12px 0 4px; font-size: 13px; color: var(--accent); } details summary { cursor: pointer; color: var(--dim); font-size: 12px; }
+/* the display simulation (display.ts): the screen box holds the title's canvas or the shader's canvas in its place; its sliders fold under the picture */
+.screen { display: block; line-height: 0; } .display-box { align-self: stretch; }
+.display-box .knobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 14px; margin-top: 6px; }
+.display-box .knob { min-width: 7em; } .display-box input[type=range] { flex: 1; }

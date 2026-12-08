@@ -11,6 +11,9 @@ import { SlotStore, SlotError, localKV, memoryKV, slotListKey, type KV } from '.
 import { loadSettings, saveSettings, titleStore, type Settings } from './settings';
 import { ShellAudio, type AudioContextLike } from './audio';
 import { pictureScale, pictureSize } from './layout';
+import { CrtPresenter } from './crt-view';
+import { PROFILES, PROFILE_LABELS, KNOBS, effectiveChoice, withChoice, urlProfile, toSurfaceCurved, isProfile, type DisplayChoice } from './display';
+import { resolveRetroDisplayOptions } from '@seer-project/retro-display';
 import type { CoverageRow } from './engine';
 import type { AssetAccess, EngineEntry } from './registry';
 
@@ -130,11 +133,20 @@ function playView(s: GameSession, f: Found) {
   const scaleSel = el('select', { title: 'picture scaling' }, el('option', { value: 'fit', textContent: 'fit' }), el('option', { value: 'integer', textContent: 'whole pixels' }));
   scaleSel.value = settings.scale;
   const sideBox = el('details', { class: 'viewside-box' }, el('summary', { textContent: 'walker debug views (mini map, strip)' }), side);
-  const stage = host.wanted ? el('div', { class: 'stage' }, canvas, viewNote, sideBox) : null;
+  // the display simulation (display.ts / crt-view.ts, view only): the title keeps drawing into `canvas`; while a CRT / LCD profile is on, the shader's canvas is shown in
+  // its place inside `screen`, which takes the pointer events for both
+  const engineId = f.detection.engine, crt = new CrtPresenter(canvas);
+  let urlCrt = urlProfile(location.search);
+  const screen = el('div', { class: 'screen' }, canvas);
+  const crtSel = el('select', { title: 'display simulation (view only)' }, ...PROFILES.map(p => el('option', { value: p, textContent: PROFILE_LABELS[p] })));
+  const crtTitle = el('input', { type: 'checkbox', title: 'keep this display choice for this game only' });
+  const crtKnobs = el('div', { class: 'knobs' }), crtNote = el('span', { class: 'tag' });
+  const crtPanel = el('details', { class: 'display-box' }, el('summary', { textContent: 'display settings' }), el('div', { class: 'row' }, el('label', {}, crtTitle, 'this game only'), crtNote), crtKnobs);
+  const stage = host.wanted ? el('div', { class: 'stage' }, screen, viewNote, crtPanel, sideBox) : null;
   const coverage = el('details', { class: 'coverage' }, el('summary', { textContent: `Coverage: ${coverageSummary(rows)}` }), coverageBar(rows), coverageTable(rows));
   const slotsPanel = el('div', {}, el('h3', { textContent: 'Save slots' }), el('div', { class: 'row' }, name, save), slotBox, el('div', { class: 'row' }, el('span', { class: 'tag', textContent: 'Import:' }), imp));
   const info = el('div', { class: 'info' }, hud, el('h3', { textContent: 'Event log' }), log, el('p', { class: 'tag', textContent: hints.help ?? '' }), msg);
-  root.replaceChildren(el('div', { class: 'row' }, back, el('strong', { textContent: f.detection.title }), pause, fresh, link, ...(stage ? [el('span', { class: 'grow' }), el('label', {}, 'Picture', scaleSel)] : [])),
+  root.replaceChildren(el('div', { class: 'row' }, back, el('strong', { textContent: f.detection.title }), pause, fresh, link, ...(stage ? [el('span', { class: 'grow' }), el('label', {}, 'Picture', scaleSel), el('label', {}, 'Display', crtSel)] : [])),
     stage ? el('div', { class: 'play withview' }, stage, el('div', { class: 'sidebar' }, info, slotsPanel, coverage))
       : el('div', { class: 'play' }, info, el('div', {}, slotsPanel, coverage)));
   renderSlots();
@@ -145,10 +157,43 @@ function playView(s: GameSession, f: Found) {
     const availH = narrow ? Infinity : window.innerHeight - Math.max(0, r.top) - 56;
     const sz = pictureSize(320, vh, pictureScale(stage.clientWidth, availH, 320, vh, settings.scale));
     canvas.style.width = `${sz.width}px`; canvas.style.height = `${sz.height}px`;
+    cssSize = sz; crt.render(sz.width, sz.height, window.devicePixelRatio || 1);
+  };
+  let cssSize = { width: 320, height: vh };
+  // the choice in force and the DOM that shows it: which canvas is on the page, the sliders' values (preset or moved), the per-title box
+  const choice = (): DisplayChoice => effectiveChoice(settings.display, engineId, urlCrt);
+  const applyDisplay = () => {
+    const c = choice();
+    crt.set(c);
+    const shown = crt.shown;
+    canvas.style.display = shown === canvas ? '' : 'none';
+    if (shown !== canvas && shown.parentElement !== screen) screen.append(shown);
+    for (const k of screen.querySelectorAll('canvas')) if (k !== canvas && k !== shown) k.remove();
+    crtSel.value = c.profile; crtTitle.checked = !!settings.display.byTitle[engineId];
+    crtNote.textContent = crt.error ? `unavailable here (plain picture): ${crt.error}` : urlCrt ? `?crt=${urlCrt} in the address (not saved)` : '';
+    const resolved = c.profile === 'none' ? null : resolveRetroDisplayOptions({ profile: c.profile, ...c.knobs });
+    crtKnobs.replaceChildren(...KNOBS.map(k => {
+      const v = resolved ? resolved[k.key] : 0, out = el('span', { class: 'tag', textContent: resolved ? v.toFixed(2) : '-' });
+      const r = el('input', { type: 'range', min: String(k.min), max: String(k.max), step: String(k.step), value: String(v), disabled: !resolved });
+      r.oninput = () => { const n = Number(r.value); out.textContent = n.toFixed(2); storeChoice({ ...choice(), knobs: { ...choice().knobs, [k.key]: n } }, false); };
+      return el('label', {}, el('span', { class: 'knob', textContent: k.label }), r, out);
+    }), (() => { const b = el('button', { textContent: 'reset to preset', disabled: !resolved }); b.onclick = () => storeChoice({ ...choice(), knobs: {} }); return b; })());
+    fitPicture();
+  };
+  // a change by the player: saved globally or for this title (the box), the address override dropped; `redraw` false keeps the slider being dragged
+  const storeChoice = (c: DisplayChoice, redraw = true) => {
+    urlCrt = null; settings = { ...settings, display: withChoice(settings.display, engineId, c, crtTitle.checked) }; persist();
+    if (redraw) applyDisplay(); else { crt.set(c); fitPicture(); }
+  };
+  crtSel.onchange = () => { if (isProfile(crtSel.value)) storeChoice({ profile: crtSel.value, knobs: {} }); };
+  crtTitle.onchange = () => {
+    const c = choice();
+    settings = { ...settings, display: crtTitle.checked ? withChoice(settings.display, engineId, c, true) : { ...settings.display, byTitle: Object.fromEntries(Object.entries(settings.display.byTitle).filter(([k]) => k !== engineId)) } };
+    persist(); applyDisplay();
   };
   scaleSel.onchange = () => { settings = { ...settings, scale: scaleSel.value === 'integer' ? 'integer' : 'fit' }; persist(); fitPicture(); };
   const ro = typeof ResizeObserver !== 'undefined' && stage ? new ResizeObserver(fitPicture) : null;
-  ro?.observe(stage!); window.addEventListener('resize', fitPicture); fitPicture();
+  ro?.observe(stage!); window.addEventListener('resize', fitPicture); fitPicture(); if (stage) applyDisplay();
 
   // input: the surface (the title's own input mapping) sees every key and pointer event first; a key it does not consume falls to the entry's key map
   const mods = (ev: KeyboardEvent | MouseEvent) => ({ shift: ev.shiftKey, ctrl: ev.ctrlKey, alt: ev.altKey, meta: ev.metaKey });
@@ -160,20 +205,24 @@ function playView(s: GameSession, f: Found) {
   };
   const up = (ev: KeyboardEvent) => { if (host.key({ type: 'up', code: ev.code, key: ev.key, repeat: false, ...mods(ev) })) return; if (s.loop.has(ev.code)) s.loop.keyUp(ev.code); };
   const ptr = (type: 'down' | 'up' | 'move') => (ev: PointerEvent) => {
-    const p = toSurface(canvas.getBoundingClientRect(), ev.clientX, ev.clientY, canvas.width, canvas.height);
-    host.pointer({ type, x: p.x, y: p.y, button: buttonName(ev.button), ...mods(ev) });
+    // through the display's curvature when one is on (display.ts): a press on the black border outside the curved picture is no game click; a move or release there
+    // goes to the nearest edge pixel so a drag still ends
+    const c = crt.curvature, rect = crt.shown.getBoundingClientRect();
+    const p = c > 0 ? toSurfaceCurved(rect, ev.clientX, ev.clientY, canvas.width, canvas.height, c, type !== 'down') : toSurface(rect, ev.clientX, ev.clientY, canvas.width, canvas.height);
+    if (p) host.pointer({ type, x: p.x, y: p.y, button: buttonName(ev.button), ...mods(ev) });
     // preventDefault keeps the focus where it was: a volume slider, the slot name or a button would go on taking the game's keys, so drop it here
     if (type === 'down') { ev.preventDefault(); const a = document.activeElement; if (a instanceof HTMLElement && holdsKeys(a.tagName)) a.blur(); }
   };
-  canvas.addEventListener('pointerdown', ptr('down')); canvas.addEventListener('pointerup', ptr('up')); canvas.addEventListener('pointermove', ptr('move'));   // views that draw a pointer (Black Crypt's cursor item) follow it; the rest ignore 'move'
-  canvas.addEventListener('contextmenu', ev => ev.preventDefault());   // right button is a game button (Black Crypt: inventory / back)
+  screen.addEventListener('pointerdown', ptr('down')); screen.addEventListener('pointerup', ptr('up')); screen.addEventListener('pointermove', ptr('move'));   // views that draw a pointer (Black Crypt's cursor item) follow it; the rest ignore 'move'
+  screen.addEventListener('contextmenu', ev => ev.preventDefault());   // right button is a game button (Black Crypt: inventory / back)
   const blur = () => s.loop.releaseAll();
   window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
   let last = performance.now();
   const frame = (now: number) => {
-    if (session !== s) { host.dispose(); audio.stop(); ro?.disconnect(); window.removeEventListener('resize', fitPicture); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); return; }
+    if (session !== s) { host.dispose(); crt.dispose(); audio.stop(); ro?.disconnect(); window.removeEventListener('resize', fitPicture); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); return; }
     const dt = now - last; const n = s.update(dt); last = now;
     host.frame(dt, n);
+    crt.render(cssSize.width, cssSize.height, window.devicePixelRatio || 1);   // every frame the view may have drawn (no-op while the display is off)
     if (host.error) viewNote.textContent = `3D view unavailable (text HUD only): ${host.error}`;
     if (n) { hud.textContent = s.hudLines().join('\n'); log.textContent = s.logLines.slice(-60).join('\n'); log.scrollTop = log.scrollHeight; renderSlots(); }
     else if (!hud.textContent) hud.textContent = s.hudLines().join('\n');
