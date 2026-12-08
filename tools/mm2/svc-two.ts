@@ -4,94 +4,27 @@
  * see `services.ts`). The state halves were ported earlier without the text (rules12). Retail text and tables are never in this file.
  */
 import { g } from './rules-mem.ts';
-import { type Xp, feOf, charOf, keyRange, putsPea, codeStr, statusLine } from './explore.ts';
+import { type Xp, feOf, charOf, keyRange, putsPea, codeStr, cleanup } from './explore.ts';
 import { clearArea, message54F2, rule44E0 } from './rules9.ts';
-import { randRange } from './rules.ts';
+import { randRange, statBonus } from './rules.ts';
 import { mapCross } from './rules10.ts';
 import { typedNumberX } from './sheet.ts';
-import { back6DA6, battle, encOff } from './svc-common.ts';
-import { viewRedraw } from './viewdraw.ts';
+import { back6DA6, battle, anyKey } from './svc-common.ts';
 
 const A = g;
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 const PX = -31217, PY = -31216;
 
-// ---- the cleanup with its D0 (explore.ts `cleanup` models D0 only after an empty last party slot or the view copy) ------------------------------------------
-/** CODE+0x2249C through its puts: an unsigned long right-aligned in `width` cells padded with `pad`; D0 = the puts' (textlayer.ts `number`, with its D0) */
-function numberD0(X: Xp, v: number, width: number, pad: number): number {
-  const { m } = X;
-  v >>>= 0;
-  let wd = s16(width); if (wd > 24) wd = 24;
-  let n = 1;
-  for (let i = 1; i < 11; i++) if (v >= m.r32(A(-24938) + 4 * i)) n++;
-  let k = s16(wd - n);
-  const out: number[] = [];
-  if (k > 0) for (let i = 0; i < k; i++) out.push(pad & 0xff); else k = 0;
-  do {
-    const p = m.r32(A(-24938) + 4 * (n - 1));
-    const q = p ? Math.floor(v / p) >>> 0 : 0;
-    out.push((q + 0x30) & 0xff);
-    v = (v - Math.imul(q, p)) >>> 0;
-    n--;
-  } while (n);
-  return X.t.puts(out);
-}
-/** CODE+0x06150: the party lines (explore.ts `partyLines`) with the D0 a drawn last slot leaves (its last putc / puts) */
-function partyLinesD0(X: Xp): number {
-  const { m, t } = X;
-  let col = 1, d0 = -1;
-  for (let i = 0; i < 8; i++) {
-    const row = (i >> 1) + 0x13;
-    if (m.r16(A(-31082) + 2 * i) === 0xffff) { t.clear(col, row, col + 0x12, row); d0 = 1; }
-    else {
-      const ch = charOf(m, i);
-      t.gotoxy(col, row); t.putc(0x20); t.putc(i + 0x31); t.putc(0x29);
-      t.inverse(m.r8(ch + 38) !== 0); t.putc(0x20); t.puts(codeStr(X, ch)); t.putc(0x20); t.inverse(0); d0 = t.putc(0x2f);
-      const hp = m.r16(ch + 94);
-      if (hp > 999) d0 = putsPea(X, 0x625a);
-      else { d0 = numberD0(X, hp, 1, 0x20); if (hp < 100) d0 = t.putc(0x20); if (hp < 10) d0 = t.putc(0x20); }
-    }
-    col = col === 1 ? 0x14 : 1;
-  }
-  return d0;
-}
-/** CODE+0x171AC (explore.ts `cleanup`) with D0 from `partyLinesD0` */
-function cleanup(X: Xp): number {
-  const { m, t } = X;
-  encOff(X);
-  m.w8(A(-21960), 0xff);
-  if (m.r8(A(-31207)) && !m.r32(A(-31230))) throw new Error('mm2 services: CODE+0x05080 (reload the area pictures) is not ported');
-  let d0 = m.r8(A(-31056)) & 3;
-  if (d0 === 3) { t.pen(m.r8(A(-31313))); t.hline(0, 0x27, 0x12); t.pen(m.r8(A(-31314))); d0 = -1; }
-  if (m.r8(A(-31056)) & 1) d0 = statusLine(X);
-  if (m.r8(A(-31056)) & 2) d0 = partyLinesD0(X);
-  if (m.r8(A(-31056)) & 4) {
-    if (X.view) X.view(); else viewRedraw(X);
-    d0 = t.copyRect(1, 0, 8, 8, 0xd7, 0x7f);
-    m.w8(A(-30046), 0);
-  }
-  m.w8(A(-31056), 0);
-  return d0;
-}
-
 /** CODE+0x1D0A through rules10 `mapCross` (the map loader is a logged host call) */
 function cross(X: Xp) {
   mapCross(X.m, { calls: [], key: () => { throw new Error('mm2 services: a key inside CODE+0x1D0A'); }, onCall: (n, a) => X.io.call(n, a) });
 }
-/** CODE+0x22586 until a key that is not 0 */
-function anyKey(X: Xp, ctx: string) { while (!(X.io.key(ctx) & 0xffff)) { /* again */ } }
 /** clear the event bit (7) of the party's collision byte and of A4-21974 */
 function clearEventBit(X: Xp) {
   const { m } = X;
   const a = A(-21690) + ((m.r8(A(PY)) << 4) + m.r8(A(PX)));
   m.w8(a, m.r8(a) & 0x7f);
   m.w8(A(-21974), m.r8(A(-21974)) & 0x7f);
-}
-/** CODE+0x04442(v): the stat bonus: 0xFD plus the count of thresholds A4-29830[i] below v (unsigned bytes) */
-function statBonus(X: Xp, v: number): number {
-  let d = 0xfd, i = 0;
-  while ((v & 0xff) > X.m.r8(A(-29830) + i)) { d = (d + 1) & 0xff; i++; }
-  return d;
 }
 /** a party member (1..size) picked by CODE+0x042AA, Esc asked again; its index */
 function pickMember(X: Xp, ctx: string): number {
@@ -261,7 +194,7 @@ export function hpSvc(X: Xp): number {
   const i = k - 0x31;
   if (s16(m.r16(A(-31082) + 2 * i)) >= 0x18) return (i * 2) & 0xffff;
   const ch = charOf(m, i);
-  const b = (statBonus(X, m.r8(ch + 39)) + m.r8(A(-27884) + m.r8(ch + 15))) & 0xff;
+  const b = (statBonus(m, m.r8(ch + 39)) + m.r8(A(-27884) + m.r8(ch + 15))) & 0xff;
   const v = (b * m.r8(ch + 32)) & 0xffff;
   if (v <= m.r16(ch + 96)) return v;
   if (m.r32(ch + 102) < 0xf0000) return v;

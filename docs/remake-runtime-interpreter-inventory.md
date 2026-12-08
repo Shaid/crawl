@@ -42,7 +42,7 @@ MM2 is done (2026-12-08).
 | R5 | **retired 2026-12-08 (M5)** (was engine.ts `viewPicture` -> `runPicture(0x53a0)`, and `viewSub` for the services' cleanup; callers `tools/mm-classic/mm2/view.ts`, `remaster-frame.ts`, `tools/mm1-on-mm2/view.ts`, `art-pictures.ts`) | view redraw CODE+0x53A0 (dark view, indoor composer 0x2ECE, overland 0x18870, night sky 0x687C) | the 3D view | every redraw (cached per state) | port `tools/mm2/viewdraw.ts` (`runView`): equal on all 3,000 `view3d`, 3,000 `viewmap` and the 122,880-redraw `viewsweep` (rules23: every square, facing, light 0/5, night of the user's 60 screens; generated/ only), incl. blits with the whole frame, stars, pages, D0; null controls (`__tests__/viewdraw.test.ts`); engine parity after every step of walks on 14 screens (`remake/view-port.test.ts`). Node, 210 walk states: 1.006 ms per redraw on the interpreter, 0.039 ms as the port (0.018 of it the memory copy) | done |
 | R6 | **retired 2026-12-08** (engine.ts `gameOverPicture` -> `lines.ts` `gameOverLine`) | game-over window CODE+0x14106 (picture half) | the game-over box | per party loss | the 300 `gameover` vectors' page-0 hash at the key wait; every cell of both pages equal to the routine over 24 engine states (`remake/lines.test.ts`); null control | done |
 | R7 | **retired 2026-12-08** (engine.ts hazard -> `lines.ts` `hazardLine`) | message line CODE+0x54F2 (string CODE+0x121C) | water hazard message | per hazard | every cell of both pages equal to the routine over 24 engine states, 8 with the text windows in memory (`remake/lines.test.ts`); null control | done |
-| R8 | **retired 2026-12-08** (`lines.ts` `blockedLine`, `searchLine`, `restLine`) | blocked-step LAB_0380 CODE+0x5918, search CODE+0x4800 (nothing found), rest CODE+0x19E20 (answered Y) | search / rest / blocked-step message line | per refused step, search, rest | blocked (4 message numbers) and search: every cell of both pages; rest: every cell but the party rows 19-22 (its party redraw is the views' own, from state), 48 rests (refused, rested) over 24 states (`remake/lines.test.ts`) | done; the rest's 'unpaid' line is code grade (same CODE+0x54F2 call, not reached by the test states) |
+| R8 | **retired 2026-12-08** (`lines.ts` `blockedLine`, `searchLine`, `restLine`) | blocked-step LAB_0380 CODE+0x5918, search CODE+0x4800 (nothing found), rest CODE+0x19E20 (answered Y) | search / rest / blocked-step message line | per refused step, search, rest | blocked (4 message numbers) and search: every cell of both pages; rest: every cell but the party rows 19-22 (its party redraw is the views' own, from state), 48 rests (refused, rested) over 24 states (`remake/lines.test.ts`) | done; the rest's 'unpaid' line too (2026-12-08: two hirelings the party cannot pay, 24 states and the engine's R, every cell but the party rows; null control) |
 | R9 | **retired 2026-12-08** (was `sheet-wait.ts` `new Machine` replays) | the key wait's site | remaster sheet layout | - | the engine records the site when the routine stops (`commandWait`: a ported routine's named wait `ctx`, or on the interpreter the calls above the key reader, `screenrun.ts` `waitUp`); `sheet-wait.ts` only maps it; remaster / fuzz tests unchanged | done; the sheet's return-address table `SHEET_SITES` is gone too (2026-12-08, M3 part 3: the sheet port names its waits; the dispatcher's waits inside it are named by `runSub`) |
 | R10 | **retired 2026-12-08 (M4)** (`tools/mm2/cpu.ts` `ITEM_SITES` / `installItemPage`, hooks on the interpreter) | 11 paged items.dat record reads | MM1-on-MM2 overflow items | - | m1m2 R4b tests | done: the sheet's and the services' sites run in TS ports through rules-mem `itemRecAt` (shop CODE+0x1B6C4 / 0x1C114 in `svc-shop.ts` with the flags bytes of `ITEM_SITES`); no interpreter run is left at run time (M5). The hooks stay for oracle runs |
 
@@ -58,6 +58,24 @@ dropped with R9 on 2026-12-08) to import `m68k.ts` / `cpu.ts` / `screenrun.ts`; 
 an entry that stops importing must be removed, so the list only shrinks. The cell-picture replayer moved out of
 `cpu.ts` into `tools/mm2/gfx-pages.ts` (re-exported by `cpu.ts`) so views can replay drawings without the
 interpreter.
+
+Branches the MM2 ports keep as throws (checked 2026-12-08, `tools/mm2/remake/unreachable.test.ts`): each is unreachable in the remake's play, so the throw
+stays as a guard rather than a guessed port.
+
+| Branch | Port | Why it is not reached |
+|---|---|---|
+| area pictures freed for a pop-up, CODE+0x1542 | `textlayer.ts` `saveUnder` | the layer's AvailMem answer (512 KB) is above the largest window the 40 x 24 screen holds (47 KB); tested over every size |
+| area pictures reloaded, CODE+0x5080 (text layer close, D's cleanup, the services' cleanup) | `textlayer.ts` `close`, `explore.ts` `reloadPictures` / `cleanup` | gated by A4-31207, which only CODE+0x1542 sets (CODE census: one `MOVE.B #1`, at CODE+0x1580); no remake module writes it other than 0 (source census) |
+| encounter picture / box freed, CODE+0x3266(-1) -> 0x23C8C with A4-31230 / A4-852 set | `explore.ts` `encounterOff` (= `svc-common.ts` `encOff`) | only the picture's load writes them (CODE+0x3208, 0x23AE0); the remake never runs it (the views draw the encounter picture from the state), and no module writes them other than 0 |
+| blacksmith stock list outside 1..4 | `svc-shop.ts` `stock` | the menu passes A..F - 0x40 = 1..6, and 5 / 6 mirror the pack |
+| tavern drink past the 7-entry jump table | `svc-tavern.ts` `drinkBoost` | the drinks menu passes A..F - 0x41 = 0..5 |
+| spell-known check CODE+0x458A with an id of 96 or more | `svc-temple.ts` `knows` | the ids come from the guild / temple DATA tables (5 towns x 4), which no code writes (MM1-on-MM2 keeps them); all below 96 in the user's file (tested) |
+| quest item search with an empty party | `svc-three.ts` `findItem` | both callers run inside loops over the party (size >= 1) |
+| quest reward shown with the amount unset | `svc-three.ts` `questsDone` | `any` becomes non-zero only in an iteration whose count is non-zero, which sets the amount |
+
+Clean-up after M4 (2026-12-08): the service runner keeps no blit collector (`remake/service-run.ts`); the copies the service ports had made are one each in
+`tools/mm2/svc-common.ts` (`gatherGold` CODE+0x7F68, also used by `sheet.ts`; `anyKey`; `otherMember`; `pword` / `psize`; `encOff` = explore.ts
+`encounterOff`), `svc-two.ts` uses explore.ts `cleanup` / `partyLines` and rules.ts `statBonus`; every `pic*`, `exp*` vector and the engine parity tests unchanged.
 
 ### MM1-on-MM2 (`tools/mm1-on-mm2/`)
 

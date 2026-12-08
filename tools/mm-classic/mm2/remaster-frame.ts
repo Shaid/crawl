@@ -4,20 +4,21 @@
  * remaster draws the original surface's own canvas instead. Not drawn here: the front end, the control room and the walker fallback (no 3D view state).
  */
 import type { Mm2State } from '../../mm2/remake/engine';
-import { Mm2Engine, viewPicture } from '../../mm2/remake/engine';
+import { Mm2Engine, viewPicture, viewPictureLit } from '../../mm2/remake/engine';
 import { composeAnmFrame } from '../../mm2/anm';
 import { paletteWordsToRGB } from '../../mm2/image32';
-import { paintBlits } from './view3d';
+import { paintBlits, paintView3d } from './view3d';
 import { blitIndexed, W, H } from './painter';
 import { animFrame, monsterBox, MONSTER_BOX, type Mm2Presenter } from './presenter';
 
-export function originalFrame(pres: Mm2Presenter, st: Mm2State, tMs = 0): Uint8ClampedArray {
+/** `dimDark`: the remaster's non-canonical dim darkness (view only; view.ts `Mm2SurfaceOptions`) */
+export function originalFrame(pres: Mm2Presenter, st: Mm2State, tMs = 0, dimDark = false): Uint8ClampedArray {
   pres.update(st);
   const out = new Uint8ClampedArray(W * H * 4);
   for (let i = 3; i < out.length; i += 4) out[i] = 255;
   const spal = pres.screenPalette(st);
   const pic = pres.picture(st);
-  const view = () => { const v3 = viewPicture(st); if (v3) paintBlits(out, v3.blits, n => pres.image(n), undefined, spal); };
+  const view = () => { const v3 = viewPicture(st); if (v3) paintView3d(out, v3, n => pres.image(n), pres.assets.font, spal, pres.assets.pal, v3.dark && dimDark ? viewPictureLit(st) : null); };
   if (pic === 'view') view();
   else if (typeof pic === 'object') {
     view();

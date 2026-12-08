@@ -7,14 +7,12 @@ import { g } from './rules-mem.ts';
 import { type Xp, codeStr, cleanup, charOf, putsPea, wCode, feOf, protectionPanel } from './explore.ts';
 import { clearArea, rule44E0 } from './rules9.ts';
 import { randRange } from './rules.ts';
-import { svcText, money, back6DA6, joints43A8, door, toupper, ESC } from './svc-common.ts';
+import { svcText, money, back6DA6, joints43A8, door, toupper, ESC, gatherGold, pword as party, psize as size } from './svc-common.ts';
 
 const A = g;
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 const mul = (a: number, b: number) => Math.imul(a, b) >>> 0;
-const PARTY = -31082, PSIZE = -31066, TOWN = -31218, SHOWN = -22386, COST = -22206;
-const party = (X: Xp, i: number) => s16(X.m.r16(A(PARTY) + 2 * s16(i)));
-const size = (X: Xp) => s16(X.m.r16(A(PSIZE)));
+const TOWN = -31218, SHOWN = -22386, COST = -22206;
 const town = (X: Xp) => X.m.r8(A(TOWN));
 const ptrAt = (X: Xp, d: number, i: number) => codeStr(X, X.m.r32(A(d) + 4 * i));
 
@@ -52,6 +50,7 @@ function knows(X: Xp, ch: number, sp: number): boolean {
   for (let i = 0; i < 6; i++) { const b = m.r8(ch + 81 + i); for (let j = 0; j < 8; j++) bits.push(b & m.r8(A(-29644) + j) ? 1 : 0); }
   let s = sp & 0xff;
   if (s >= 0x30) s -= 0x30;
+  // unreachable: the guild / temple tables offer ids below 96 and no code writes them (remake/unreachable.test.ts); kept as a guard
   if (s >= 48) throw new Error('mm2 services: CODE+0x458A reads past its spell buffer (a spell id of 96 or more)');
   return bits[s] !== 0;
 }
@@ -99,17 +98,6 @@ function buySpell(X: Xp, ch: number, sp: number, idx: number, ctx: string) {
   const b = ch + 81 + ((sp & 0xff) >> 3);
   m.w8(b, m.r8(b) | m.r8(A(-26289) + (sp & 7)));
   svcMsg(X, 4, ctx);
-}
-/** CODE+0x7F68(member): gather the gold of the party's characters to the member (a hireling: nothing) */
-function gatherGold(X: Xp, me: number) {
-  const { m } = X;
-  if (party(X, me) >= 0x18) return;
-  let sum = 0;
-  for (let i = 0; i < size(X); i++) {
-    if (party(X, i) >= 0x18) continue;
-    sum = (sum + m.r32(charOf(m, i) + 102)) >>> 0; m.w32(charOf(m, i) + 102, 0);
-  }
-  m.w32(charOf(m, me) + 102, sum);
 }
 /** the first party place whose roster index is below 24 (a character, not a hireling), else the party size */
 function firstChar(X: Xp): number { let i = 0; while (i < size(X) && party(X, i) >= 0x18) i++; return i; }

@@ -7,11 +7,10 @@ import { type Xp, codeStr, putsPea, cleanup, charOf, feOf } from './explore.ts';
 import { clearArea, rule44E0 } from './rules9.ts';
 import { xpNeeded, trainingCost } from './rules3.ts';
 import { statBonus, learnSpellLevel, satAdd8 } from './rules.ts';
-import { ESC, toupper, door, joints43A8, back6DA6 } from './svc-common.ts';
+import { ESC, toupper, door, joints43A8, back6DA6, gatherGold, pword as word } from './svc-common.ts';
 
 const A = g;
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
-const word = (X: Xp, i: number) => s16(X.m.r16(A(-31082) + 2 * s16(i)));
 /** the bytes a sign pointer points at: the executable's strings or the game's memory (the A4 window, the heap); elsewhere the zero memory the oracle and the
  * interpreter both read (a pointer from a town byte past the table): an empty string */
 export function signStr(X: Xp, p: number): ArrayLike<number> {
@@ -20,18 +19,6 @@ export function signStr(X: Xp, p: number): ArrayLike<number> {
 }
 const rec = (w: number) => (A(-10814) + Math.imul(w, 130)) >>> 0;
 
-/** CODE+0x07F68(member): gather the gold of the party's characters to the member (a hireling: nothing done) */
-function gatherGold(X: Xp, me: number): number {
-  const { m } = X;
-  if (word(X, me) >= 0x18) return 0;
-  let sum = 0;
-  for (let i = 0; i < s16(m.r16(A(-31066))); i++) {
-    if (word(X, i) >= 0x18) continue;
-    sum = (sum + m.r32(charOf(m, i) + 102)) >>> 0; m.w32(charOf(m, i) + 102, 0);
-  }
-  m.w32(charOf(m, me) + 102, sum);
-  return 1;
-}
 /** CODE+0x205C8(member): G, the party's gold gathered to the member, its new amount at (7, 19) */
 function hallGather(X: Xp, idx: number) {
   gatherGold(X, idx);

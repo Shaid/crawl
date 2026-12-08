@@ -27,6 +27,7 @@ import { spellSpCost, spellGemGate, spellSpGate } from './rules.ts';
 import { removePackItem } from './rules6.ts';
 import { mapCross, type MlIo } from './rules10.ts';
 import { ncDispatch, closeCast } from './ncspells.ts';
+import { gatherGold } from './svc-common.ts';
 
 const A = g;
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
@@ -146,19 +147,6 @@ export function shareCmd(X: Xp, me: number) {
   if (k === 0x31) { t.clear(0x1d, 6, 0x26, 6); t.gotoxy(0x1d, 6); t.number(m.r32(ch + 102), 1, 0x20); }
   if (k === 0x32) { t.clear(0x1d, 7, 0x26, 7); t.gotoxy(0x1d, 7); t.number(m.r16(ch + 92), 1, 0x20); }
   if (k === 0x33) { t.clear(0x1d, 8, 0x26, 8); t.gotoxy(0x1d, 8); t.number(m.r8(ch + 37), 1, 0x20); }
-}
-/** CODE+0x7F68(member): gather the gold of the party's characters to the member (a hireling: 0, nothing done) */
-function gatherGold(X: Xp, me: number): number {
-  const { m } = X;
-  const ok = s16(m.r16(A(PARTY) + 2 * me)) < 0x18 ? 1 : 0;
-  if (!ok) return 0;
-  let sum = 0;
-  for (let i = 0; i < s16(m.r16(A(PSIZE))); i++) {
-    if (s16(m.r16(A(PARTY) + 2 * i)) >= 0x18) continue;
-    sum = (sum + m.r32(charOf(m, i) + 102)) >>> 0; m.w32(charOf(m, i) + 102, 0);
-  }
-  m.w32(charOf(m, me) + 102, sum);
-  return ok;
 }
 /** CODE+0x7FF8(member): gather the whole party's gems to the member (a word) */
 function gatherGems(X: Xp, me: number): number {

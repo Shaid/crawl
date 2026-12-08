@@ -1632,6 +1632,23 @@ export function viewPicture(st: Mm2State): View3d | null {
   view3dCache.set(st, { key, v });
   return v;
 }
+/** view only, for the remaster's non-canonical 'dim darkness' option (docs/mm-classic-ui-design.md): the view the redraw would draw on this square with light
+ * (the light counter A4-31147 set to 1 on a copy of the memory; the redraw reads it only for the dark test), or null when the square is not dark. The state is
+ * never touched */
+const litCache = new WeakMap<Mm2State, { key: string; v: View3d | null }>();
+export function viewPictureLit(st: Mm2State): View3d | null {
+  const d = viewPicture(st);
+  if (!d?.dark) return null;
+  const m = st.mem, key = `${st.tick}|${st.mode}|${st.screen}|${m.r8(A(PX))}|${m.r8(A(PY))}|${m.r8(A(FACE))}`;
+  const c = litCache.get(st); if (c && c.key === key) return c.v;
+  const work = m.clone();
+  if (work.r32(A(-31234)) === 0) work.w32(A(-31234), (0x3c0000 + work.r32(A(-30774)) - 0x100000) >>> 0);
+  work.w8(A(-31147), 1);
+  const r = runView(st.world.exe!, work);
+  const v: View3d = { blits: blitFiles(st, r.blits), ops: r.ops, dark: work.r8(A(-31201)) !== 0, ...(r.stars.length ? { stars: r.stars } : {}) };
+  litCache.set(st, { key, v });
+  return v;
+}
 
 /** S: search CODE+0x4800 and the chest screen CODE+0x1B19C (rules10, harness). The keys are replayed from the snapshot, as the event scripts are */
 function searchCmd(st: Mm2State, emit: Emit) {

@@ -10,7 +10,7 @@ import { clearArea, rule44E0, message54F2 } from './rules9.ts';
 import { randRange, unpackMonster } from './rules.ts';
 import { removePackItem } from './rules6.ts';
 import { mapCross } from './rules10.ts';
-import { ESC, toupper, back6DA6, bottom6D86, joints43A8, encOff, battle } from './svc-common.ts';
+import { ESC, toupper, back6DA6, bottom6D86, joints43A8, encOff, battle, anyKey } from './svc-common.ts';
 
 const A = g;
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
@@ -20,8 +20,6 @@ const size = (X: Xp) => s16(X.m.r16(A(-31066)));
 const ptr = (X: Xp, d: number) => X.m.r32(A(d));
 const putsP = (X: Xp, p: number) => X.t.puts(codeStr(X, p));
 const bset = (X: Xp, d: number, bit: number) => X.m.w8(A(d), X.m.r8(A(d)) | (1 << bit));
-/** a key until a non-zero one (the routines' 'any key' loops) */
-function anyKey(X: Xp, ctx: string) { while (!(X.io.key(ctx) & 0xffff)) { /* again */ } }
 /** a byte of a string the routines patch (the executable's, through `X.patch`, or memory) */
 function rdStr(X: Xp, a: number): number {
   if (a >= CODE_BASE && a < CODE_BASE + CODE_LEN) {
@@ -268,6 +266,7 @@ function findItem(X: Xp, item: number): [number, number] {
     for (j = 0; j < 6; j++) if (m.r8(ch + j + 58) === (item & 0xff)) break;
     if (j !== 6) break;
   }
+  // unreachable: both callers run inside loops over the party (size >= 1); kept as a guard
   if (ch < 0) throw new Error('mm2 services: the quest item search with an empty party (uninitialised locals)');
   return [ch, j === 6 ? -1 : j];
 }
@@ -413,6 +412,7 @@ function questsDone(X: Xp): number {
     }
   }
   if (any) {
+    // unreachable: `any` turns non-zero only in an iteration whose count is non-zero, which sets xp; kept as a guard
     if (xp === undefined) throw new Error('mm2 services: the quest reward shown with an unset amount (uninitialised local)');
     t.gotoxy(1, 0x12); putsPea(X, 0x194c2);
     t.gotoxy(2, 0x13); putsPea(X, 0x194da);

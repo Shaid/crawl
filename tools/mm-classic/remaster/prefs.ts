@@ -2,6 +2,7 @@
  * The presentation choices both MM titles share (docs/mm-classic-ui-design.md principle 1: original is the default): the remaster is chosen with
  * `?mmui=remaster` / `?mmui=original` on the page and kept in the title's own store (`mmui`); the remaster's switch (F9 or its button) writes the store too.
  * The step / turn animations: `?tweens=0|1` (kept), else the store's `mmtween` ('off' = off); on by default.
+ * Dim darkness (remaster only, a deliberate non-canonical, view-only option): `?mmdark=0|1` (kept), else the store's `mmdark` ('on' = on); off by default.
  */
 import type { ViewContext } from '../../remake/registry';
 
@@ -15,4 +16,12 @@ export function wantsTweens(ctx: Pick<ViewContext, 'store'>, search = typeof loc
   const q = new URLSearchParams(search).get('tweens');
   if (q === '0' || q === '1') { ctx.store?.set('mmtween', q === '1' ? 'on' : 'off'); return q === '1'; }
   return ctx.store?.get('mmtween') !== 'off';
+}
+
+/** the remaster's 'dim darkness' (non-canonical, view only; docs/mm-classic-ui-design.md): a dark square shows the lit view at about 5% under the darkness word
+ * instead of the game's black window. Off by default; never applies to the original screen */
+export function wantsDimDark(ctx: Pick<ViewContext, 'store'>, search = typeof location !== 'undefined' ? location.search : ''): boolean {
+  const q = new URLSearchParams(search).get('mmdark');
+  if (q === '0' || q === '1') { ctx.store?.set('mmdark', q === '1' ? 'on' : 'off'); return q === '1'; }
+  return ctx.store?.get('mmdark') === 'on';
 }

@@ -179,6 +179,7 @@ export class TextLayer {
     let size = s16(Math.imul(Math.imul(s16(ht << 3), wd), 5));
     size = s16((size >> 10) + 10);
     m.w16(A(FREE), (0x80000 >> 10) & 0xffff);   // CODE+0x054CA: AvailMem (the oracle's 0x80000) in KB
+    // CODE+0x1542 is unreachable: 512 KB is above every window's need, so A4-31207 (set only there) stays 0 (remake/unreachable.test.ts); kept as a guard
     if (s16(m.r16(A(FREE))) < size && !m.r8(A(-31207))) { throw new Error('mm2 text layer: CODE+0x01542 (free the area pictures) is not ported'); }
     else if (m.r8(A(-31207))) m.w8(A(-24894), m.r8(A(-24894)) + 1);
     return this.cmdSave(m.r8(w) << 3, m.r8(w + 1) << 3, (m.r8(w + 2) << 3) + 7, (m.r8(w + 3) << 3) + 7);

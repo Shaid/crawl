@@ -98,7 +98,8 @@ const SHEET_CMDS: [string, IconId, string][] = [
 
 export interface PointerIn { type: 'down' | 'up' | 'move'; x: number; y: number; button: 'left' | 'middle' | 'right' }
 /** what a pointer event asks of the surface: action ids to run in order, a forwarded pointer for the original frame, the presentation switch */
-export interface PointerOut { send: string[]; forward?: { x: number; y: number }; toggle?: boolean; /** the tween setting changed (the surface keeps it in the title store) */ tweens?: boolean }
+export interface PointerOut { send: string[]; forward?: { x: number; y: number }; toggle?: boolean; /** the tween setting changed (the surface keeps it in the title store) */ tweens?: boolean;
+  /** the dim-darkness setting changed (non-canonical, view only; kept in the title store as `mmdark`) */ dimDark?: boolean }
 
 /** the view-only step / turn animations (shared: remaster/tween.ts; facing 0-3 = N E S W, row 0 is the south edge, so north is y + 1) */
 export { poseTween, TWEEN_MS, type Tween } from '../remaster/tween';
@@ -123,6 +124,8 @@ export class Mm2Remaster {
   readonly tw = new Tweens();
   get tweens() { return this.tw.on; }
   set tweens(on: boolean) { this.tw.on = on; }
+  /** the non-canonical 'dim darkness' (view only, off by default; remaster/prefs.ts `wantsDimDark`): the surface draws a dark square's lit view at about 5% */
+  dimDark = false;
   get tween(): Tween | null { return this.tw.tween; }
   set tween(t: Tween | null) { this.tw.tween = t; }
   constructor(pres: Mm2Presenter) { this.pres = pres; }
@@ -200,7 +203,7 @@ export class Mm2Remaster {
       // the status line: position, facing, clock, what is ahead (view values), and the main loop's message as the game draws it (row 17 of its routine's drawing)
       const y = VIEW3.y + VIEW3.h + 6;
       const ahead = v.ahead.code === 0 ? 'open ahead' : v.ahead.code === 2 ? (v.ahead.locked ? 'locked door ahead' : 'door ahead') : 'wall ahead';
-      s.text(VIEW3.x, y, `Screen ${v.pose.screen}  (${v.pose.x}, ${v.pose.y})  facing ${FACING[v.pose.facing & 3]}   day ${v.clock.day}  year ${v.clock.year}   ${v.outdoor ? 'outdoors' : ahead}`, 13, THEME.dim, { w: VIEW3.w - 84 });
+      s.text(VIEW3.x, y, `Screen ${v.pose.screen}  (${v.pose.x}, ${v.pose.y})  facing ${FACING[v.pose.facing & 3]}   day ${v.clock.day}  year ${v.clock.year}   ${v.outdoor ? 'outdoors' : ahead}`, 13, THEME.dim, { w: VIEW3.w - 172 });
       const line = v.line ? drawnRows(v.line, [17])[0] : '';
       if (line) s.text(VIEW3.x, y + 16, line, 13, THEME.accent, { w: VIEW3.w });
       // the automap panel's switch (presentation only; M runs the game's own map screen)
@@ -209,6 +212,13 @@ export class Mm2Remaster {
       s.icon('map', bx + 4, y - 1, 16, this.showMap ? THEME.accent : THEME.dim);
       s.text(bx + 24, y + 1, this.showMap ? 'hide map' : 'map', 11, THEME.text);
       s.region('ui:automap', bx, y - 3, 76, 20, this.showMap ? 'hide the automap panel' : 'show the automap panel (the squares the game has marked)');
+      // the non-canonical dim darkness (view only, off by default): marked with an asterisk and said so in its tooltip
+      const dx = bx - 88;
+      s.rect(dx, y - 3, 84, 20, this.dimDark ? THEME.buttonHi : THEME.button, this.dimDark ? THEME.accent : THEME.border);
+      s.text(dx + 42, y + 1, this.dimDark ? 'dark: dim*' : 'dark: game', 11, this.dimDark ? THEME.text : THEME.dim, { align: 'center' });
+      s.region('ui:dimdark', dx, y - 3, 84, 20, this.dimDark
+        ? '* non-canonical: a dark square shows the view dimmed to 5% under the word (view only); click for the game\'s black window'
+        : 'a dark square shows the game\'s black window; click for the non-canonical dimmed view (view only)');
       return;
     }
     if (sheet !== null) { this.sheetPane(s, st, v, sheet); return; }
@@ -523,6 +533,7 @@ export class Mm2Remaster {
     if (up.id === 'ui:automap') { this.showMap = !this.showMap; return { send: [] }; }
     if (up.id === 'ui:keyboard') { const v = Mm2Engine.view(st); this.keyboard = !keyboardOpen(this, v, v.mode === 'front' ? frontTokens(this.pres.textRows()) : []); return { send: [] }; }
     if (up.id === 'ui:tweens') return { send: [], tweens: this.tw.toggle() };
+    if (up.id === 'ui:dimdark') { this.dimDark = !this.dimDark; return { send: [], dimDark: this.dimDark }; }
     return this.regionOut(up.id, acts, e);
   }
 }

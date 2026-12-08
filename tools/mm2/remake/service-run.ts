@@ -36,8 +36,9 @@ export function runServicePort(exe: Uint8Array, mem: Mem, name: string, arg: num
   const port = SERVICE_PORT[serviceUnit(name)];
   if (!port) return { ops: [], stop: 'error', calls: [], used: 0, error: `no port for service ${name}` };
   const pages = new GfxPages(); pages.log = [];
-  const calls: [string, number[]][] = [], blits: [number, number, number, number][] = [];
-  const t = new TextLayer(mem, { pages: null, calls, onBlit: (h, c, x, y) => { blits.push([h, c, x, y]); } });
+  // the cleanup's view redraw blits go nowhere: the view is drawn from the state (`viewPicture`), not from a service's run
+  const calls: [string, number[]][] = [];
+  const t = new TextLayer(mem, { pages: null, calls });
   if (mem.r32(g(-31302)) === 0) t.setupScreen(RP0, RP1);
   t.h.pages = pages;
   let i = 0;

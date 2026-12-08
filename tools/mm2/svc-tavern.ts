@@ -7,7 +7,7 @@ import { g } from './rules-mem.ts';
 import { type Xp, codeStr, cleanup, feOf, charOf, putsPea } from './explore.ts';
 import { randRange, statBonus, syncStats } from './rules.ts';
 import { clearArea, rule44E0 } from './rules9.ts';
-import { nextStr, strBlock, bottom6D86, back6DA6, joints43A8, door, encOff, battle, toupper } from './svc-common.ts';
+import { nextStr, strBlock, bottom6D86, back6DA6, joints43A8, door, encOff, battle, toupper, gatherGold, otherMember, pword } from './svc-common.ts';
 
 const A = g;
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
@@ -57,25 +57,14 @@ export function jokeSvc(X: Xp): number {
 
 
 // ---- the tavern CODE+0x1D208 -------------------------------------------------------------------------------------------------------------------------------------
-const PARTY = -31082, PSIZE = -31066, TOWN = -31218, ESC = 0x1b;
+const PSIZE = -31066, TOWN = -31218, ESC = 0x1b;
 const town = (X: Xp) => X.m.r8(A(TOWN));
-const pword = (X: Xp, i: number) => s16(X.m.r16(A(PARTY) + 2 * s16(i)));
-/** CODE+0x7F68(member): gather the gold of the party's characters to the member (a hireling: nothing; as sheet.ts's, which is not exported) */
-function gatherGold(X: Xp, me: number) {
-  const { m } = X;
-  if (pword(X, me) >= 0x18) return;
-  let sum = 0;
-  for (let i = 0; i < s16(m.r16(A(PSIZE))); i++) {
-    if (pword(X, i) >= 0x18) continue;
-    sum = (sum + m.r32(charOf(m, i) + 102)) >>> 0; m.w32(charOf(m, i) + 102, 0);
-  }
-  m.w32(charOf(m, me) + 102, sum);
-}
 /** CODE+0x1C7EC(stat, ch): a drink's stat boost: the working stat (+0x6B, +0x6F, +0x6D, +0x6C, +0x71, +0x72, +0x6E by `stat`) plus A4-26400[stat], kept when
  * below A4-26394[stat] and not wrapped */
 function drinkBoost(X: Xp, stat: number, ch: number) {
   const { m } = X;
   const off = [0x6b, 0x6f, 0x6d, 0x6c, 0x71, 0x72, 0x6e][stat];
+  // unreachable: the drinks menu passes A..F - 0x41 = 0..5 (remake/unreachable.test.ts header); kept as a guard
   if (off === undefined) throw new Error('mm2 tavern: CODE+0x1C7EC with a stat past the jump table');
   const p = ch + off;
   const v = (m.r8(p) + m.r8(A(-26400) + s16(stat))) & 0xff;
@@ -135,12 +124,6 @@ function memberLine(X: Xp, idx: number): number {
 }
 /** CODE+0x1D1E0: the drinks' counters A4-22398[0..5] cleared */
 function clearDrinks(X: Xp) { for (let i = 0; i < 6; i++) X.m.w16(A(-22398) + 2 * i, 0); }
-/** the member pick both menus share: a digit of another real member (party word below 24) */
-function pickOther(X: Xp, k: number, idx: number): number {
-  const n = s16(k - 0x31);
-  if (n < 0 || n >= s16(X.m.r16(A(PSIZE))) || n === idx || pword(X, n) >= 0x18) return -1;
-  return n;
-}
 /** CODE+0x1CAC4(&ch, &member): B, the drinks: A-F (price A4-26424[i]); a member with a condition: message 4; unpaid: 2; past the drink's count A4-26412 the
  * stat boost (and speed -2), else the count + 1; then rand(1, bonus(+0x73) + 10) == 2 makes the member drunk (stats synced, condition bit 3, message 8), else 6.
  * G gathers the gold, a digit picks another member, Esc leaves */
@@ -172,7 +155,7 @@ function drinks(X: Xp, st: { ch: number; idx: number }) {
     } else {
       redraw = 0;
       if (k === 0x47) { gatherGold(X, idx); tavPay(X, ch, 0); }
-      else if (k !== ESC) { const n = pickOther(X, k, idx); if (n >= 0) { idx = n; clearDrinks(X); ch = memberLine(X, n); } }
+      else if (k !== ESC) { const n = otherMember(X, k, idx); if (n >= 0) { idx = n; clearDrinks(X); ch = memberLine(X, n); } }
     }
   } while (k !== ESC);
   st.idx = idx; st.ch = ch;
@@ -206,7 +189,7 @@ function food(X: Xp, st: { ch: number; idx: number }) {
     } else {
       redraw = 0;
       if (k === 0x47) { gatherGold(X, idx); tavPay(X, ch, 0); }
-      else if (k !== ESC) { const n = pickOther(X, k, idx); if (n >= 0) { idx = n; ch = memberLine(X, n); } }
+      else if (k !== ESC) { const n = otherMember(X, k, idx); if (n >= 0) { idx = n; ch = memberLine(X, n); } }
     }
   } while (k !== ESC);
   st.idx = idx; st.ch = ch;
@@ -286,7 +269,7 @@ export function tavernSvc(X: Xp): number {
       else if (c === 6) { gatherGold(X, st.idx); tavPay(X, st.ch, 0); info = 0; }
       else {
         info = 0;
-        if (k !== ESC) { const n = pickOther(X, k, st.idx); if (n >= 0) { clearDrinks(X); st.idx = n; first = 1; } }
+        if (k !== ESC) { const n = otherMember(X, k, st.idx); if (n >= 0) { clearDrinks(X); st.idx = n; first = 1; } }
       }
     } while (k !== ESC);
     rule44E0(feOf(X, 'tavern'));

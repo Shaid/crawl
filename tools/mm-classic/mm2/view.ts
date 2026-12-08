@@ -1,11 +1,11 @@
 /**
  * MM2 original mode in the shell: the surface the entry's `viewFactory` returns (see `presenter.ts` for what is drawn and from which files). The 3D view is the
- * game's own view redraw run on the interpreter (`viewPicture`, `view3d.ts`) from the user's .32 pictures; the walker's `MM2View` only when that cannot run; the
+ * game's own view redraw (the port `viewdraw.ts` via `viewPicture`, `view3d.ts`) from the user's .32 pictures; the walker's `MM2View` only when that cannot run; the
  * text screen is painted over it.
  */
 import type { Mm2State, Mm2View } from '../../mm2/remake/engine';
-import { Mm2Engine, viewPicture } from '../../mm2/remake/engine';
-import { paintBlits, paintStars } from './view3d';
+import { Mm2Engine, viewPicture, viewPictureLit } from '../../mm2/remake/engine';
+import { paintBlits, paintView3d } from './view3d';
 import { composeAnmFrame } from '../../mm2/anm';
 import { paletteWordsToRGB } from '../../mm2/image32';
 import { blitIndexed, W, H } from './painter';
@@ -46,8 +46,12 @@ export interface Mm2OriginalHooks {
   encounterPicture?(st: Mm2State, ms: number): CanvasImageSource & { width: number; height: number } | null;
 }
 
+/** presentation options a host surface sets (view only). `dimDark`: the remaster's non-canonical 'dim darkness' (remaster/prefs.ts `wantsDimDark`), asked each frame;
+ * the original screen never sets it */
+export interface Mm2SurfaceOptions { dimDark?: () => boolean }
+
 /** the original-mode surface and its presenter (the remaster draws this surface's canvas and shares its adapter) */
-export async function createMm2OriginalSurface(ctx: ViewContext, fetchData: FetchData = fetchRetail, hooks: Mm2OriginalHooks = {}): Promise<{ surface: ViewSurface; pres: Mm2Presenter }> {
+export async function createMm2OriginalSurface(ctx: ViewContext, fetchData: FetchData = fetchRetail, hooks: Mm2OriginalHooks = {}, opts: Mm2SurfaceOptions = {}): Promise<{ surface: ViewSurface; pres: Mm2Presenter }> {
   const assets = await loadAssets(fetchData);
   const pres = new Mm2Presenter(assets);
   const doc = ctx.canvas.ownerDocument;
@@ -133,7 +137,7 @@ export async function createMm2OriginalSurface(ctx: ViewContext, fetchData: Fetc
       const pic = pres.picture(st);
       // the screen palette (game-rules 26.4): the last image the map loader loaded, with an encounter picture's colours 0-17
       const spal = pres.screenPalette(st);
-      // the game's own view redraw (CODE+0x53A0 on the interpreter, game-rules 25.4) from the user's .32 pictures; the walker only when it cannot run
+      // the game's own view redraw (CODE+0x53A0 as the port, game-rules 25.4) from the user's .32 pictures; the walker only when it cannot run
       const drawView = () => {
         const own = hooks.viewPicture?.(st) ?? null;
         if (own && own !== 'walker') {
@@ -143,7 +147,12 @@ export async function createMm2OriginalSurface(ctx: ViewContext, fetchData: Fetc
           return;
         }
         const v3 = own === 'walker' ? null : viewPicture(st);
-        if (v3) { const buf = new Uint8ClampedArray(W * H * 4); if (v3.stars && spal) paintStars(buf, v3.stars, spal); paintBlits(buf, v3.blits, n => pres.image(n), undefined, spal); pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0); }
+        if (v3) {
+          // the clips, and on a dark square the routine's own cells (pen 0 and the word); the remaster's dim darkness draws the lit view at 5% under the word
+          const buf = new Uint8ClampedArray(W * H * 4);
+          paintView3d(buf, v3, n => pres.image(n), assets.font, spal, assets.pal, v3.dark && opts.dimDark?.() ? viewPictureLit(st) : null);
+          pg.putImageData(new ImageData(buf, W, H), 0, 0); g.drawImage(picCanvas, 0, 0);
+        }
         else { walker.render(view, frame); g.drawImage(viewCanvas, VIEW.srcX, VIEW.srcY, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h); }
       };
       if (pic === 'view') drawView();

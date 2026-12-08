@@ -4,10 +4,10 @@
  * Retail text and tables are never in this file.
  */
 import { g } from './rules-mem.ts';
-import { type Xp, codeStr } from './explore.ts';
+import { type Xp, codeStr, charOf, encounterOff } from './explore.ts';
 
 const A = g;
-const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
+export const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 export const ESC = 0x1b;
 export const toupper = (c: number) => { c &= 0xffff; return c >= 0x61 && c <= 0x7a ? c - 0x20 : c; };
 
@@ -97,15 +97,8 @@ export function yesNo(X: Xp, ctx: string): number {
 }
 /** CODE+0x15D9A: the door prompt (A4-29148 = 0xFD, then CODE+0x15D3C(1)) */
 export function door(X: Xp, ctx: string): number { X.m.w8(A(-29148), 0xfd); return yesNo(X, ctx); }
-/** CODE+0x03266(-1, 0, 0): the encounter picture off (the empty case explore.ts ports; another throws, never guessed) */
-export function encOff(X: Xp) {
-  const { m } = X;
-  if (m.r32(A(-31230))) throw new Error('mm2 services: CODE+0x23C8C freeing an encounter picture is not ported');
-  m.w32(A(-31230), 0);
-  if (m.r32(A(-852))) throw new Error('mm2 services: CODE+0x23C8C freeing the encounter box is not ported');
-  m.w32(A(-852), 0);
-  m.w32(A(-31230), 0);
-}
+/** CODE+0x03266(-1, 0, 0): the encounter picture off (explore.ts `encounterOff`: the empty case is ported; another throws, never guessed) */
+export const encOff = encounterOff;
 /** CODE+0x051C2: the battle (a host call, as in the oracle's stub): logged with the eleven bytes from A4-4574 and A4-30654 / A4-31083, then the outcome the host
  * gives written to A4-30653 */
 export function battle(X: Xp) {
@@ -113,4 +106,30 @@ export function battle(X: Xp) {
   X.io.call('battle', [...Array.from({ length: 11 }, (_, k) => m.r8(A(-4574) + k)), m.r8(A(-30654)), m.r8(A(-31083))]);
   if (!X.battle) throw new Error('mm2 services: a battle and no host for it');
   m.w8(A(-30653), X.battle());
+}
+
+// ---- helpers the service routines share (one copy each; 2026-12-08) ----------------------------------------------------------------------------------------------------------
+/** party place `i`'s roster index (A4-31082[i], signed word); 0x18 and up = a hireling */
+export const pword = (X: Xp, i: number) => s16(X.m.r16(A(-31082) + 2 * s16(i)));
+/** the party size A4-31066 (signed word) */
+export const psize = (X: Xp) => s16(X.m.r16(A(-31066)));
+/** CODE+0x07F68(me): G, gather the real members' gold (+102 of each record, hirelings skipped) into member `me`'s; nothing when `me` is a hireling. 1 = gathered */
+export function gatherGold(X: Xp, me: number): number {
+  const { m } = X;
+  if (pword(X, me) >= 0x18) return 0;
+  let sum = 0;
+  for (let i = 0; i < psize(X); i++) {
+    if (pword(X, i) >= 0x18) continue;
+    sum = (sum + m.r32(charOf(m, i) + 102)) >>> 0; m.w32(charOf(m, i) + 102, 0);
+  }
+  m.w32(charOf(m, me) + 102, sum);
+  return 1;
+}
+/** CODE+0x22586 until a key that is not 0 */
+export function anyKey(X: Xp, ctx: string) { while (!(X.io.key(ctx) & 0xffff)) { /* again */ } }
+/** a member digit `k` naming another real member than `me` (in the party, not a hireling): its index, else -1 */
+export function otherMember(X: Xp, k: number, me: number): number {
+  const n = s16(k - 0x31);
+  if (n < 0 || n >= psize(X) || n === me || pword(X, n) >= 0x18) return -1;
+  return n;
 }

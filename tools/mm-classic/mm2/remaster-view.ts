@@ -15,7 +15,7 @@ import { Mm2Remaster } from './remaster';
 
 /** the step / turn animations' setting (shared with MM1: remaster/prefs.ts) */
 export { wantsTweens } from '../remaster/prefs';
-import { wantsTweens } from '../remaster/prefs';
+import { wantsTweens, wantsDimDark } from '../remaster/prefs';
 import { drawScene } from '../remaster/canvas';
 import { SW, SH } from '../remaster/scene';
 import { W, H } from './painter';
@@ -23,15 +23,17 @@ import { W, H } from './painter';
 export async function createMm2RemasterView(ctx: ViewContext, fetchData: FetchData = fetchRetail): Promise<ViewSurface> {
   const doc = ctx.canvas.ownerDocument;
   const off = doc.createElement('canvas'); off.width = W; off.height = H;
-  const { surface: orig, pres } = await createMm2OriginalSurface({ ...ctx, canvas: off }, fetchData);
+  let remaster = true;
+  // the non-canonical dim darkness applies only while the remaster is up (the original screen behind F9 is never affected)
+  const { surface: orig, pres } = await createMm2OriginalSurface({ ...ctx, canvas: off }, fetchData, {}, { dimDark: () => remaster && rem.dimDark });
   const rem = new Mm2Remaster(pres);
   rem.tweens = wantsTweens(ctx);
+  rem.dimDark = wantsDimDark(ctx);
   // the last frame drawn and, while a tween runs, the frame before the pose changed (view only)
   const mk = () => { const c = doc.createElement('canvas'); c.width = W; c.height = H; return c; };
   const last = mk(), prev = mk(), lastG = last.getContext('2d')!, prevG = prev.getContext('2d')!;
   const g = ctx.canvas.getContext('2d')!;
   const styleWas = ctx.canvas.style.imageRendering;
-  let remaster = true;
   const size = () => {
     const [w, h] = remaster ? [SW, SH] : [W, H];
     if (ctx.canvas.width !== w) ctx.canvas.width = w;
@@ -64,6 +66,7 @@ export async function createMm2RemasterView(ctx: ViewContext, fetchData: FetchDa
       const out = rem.pointer(ctx.state() as Mm2State, e);
       if (out.toggle) toggle();
       if (out.tweens !== undefined) ctx.store?.set('mmtween', out.tweens ? 'on' : 'off');
+      if (out.dimDark !== undefined) ctx.store?.set('mmdark', out.dimDark ? 'on' : 'off');
       if (out.forward) orig.pointer?.({ ...e, x: out.forward.x, y: out.forward.y });
       // a sequence (a drag in the sheet) goes out in order; every id was checked against the list legal now, and the routine waiting takes every key (24.3)
       for (const id of out.send) send(id);

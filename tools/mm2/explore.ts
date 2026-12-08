@@ -214,9 +214,10 @@ export function statusLine(X: Xp): number {
 }
 /** CODE+0x03266(a, b, c) -> graphics driver command 0x17 (CODE+0x23C8C): a = -1 stops the encounter picture: the picture's handle A4-31230 and the composed box
  * A4-852 are freed and cleared. Only the empty case is ported (both 0: nothing to free; the explore commands reach it with no encounter on screen) */
-function encounterOff(X: Xp) {
+export function encounterOff(X: Xp) {
   const { m } = X;
   m.r32(A(-31230));
+  // unreachable in the remake: only the picture's load (never run; the views draw it) sets A4-31230 / -852 (remake/unreachable.test.ts); kept as a guard
   if (m.r32(A(-31230))) throw new Error('mm2 explore: CODE+0x23C8C freeing an encounter picture is not ported');
   m.w32(A(-31230), 0);
   if (m.r32(A(-852))) throw new Error('mm2 explore: CODE+0x23C8C freeing the encounter box is not ported');
@@ -229,6 +230,7 @@ function reloadPictures(X: Xp, redraw: number) {
   void redraw;
   if (!X.m.r8(A(-31207))) return;
   if (X.m.r32(A(-31230))) return;
+  // unreachable: A4-31207 is set only by CODE+0x1542, which the remake never reaches (remake/unreachable.test.ts); kept as a guard
   throw new Error('mm2 explore: CODE+0x05080 (reload the area pictures) is not ported');
 }
 /** CODE+0x171AC: the end-of-command cleanup: the encounter picture off, A4-21960 = 0xFF, the pictures reloaded, then the redraws by A4-31056 (bits 0+1: the

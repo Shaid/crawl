@@ -3,18 +3,27 @@
  * (draw mode JAM2; JAM1 leaves it) and sets the glyph's pixels in the foreground pen; INVERSVID swaps the two (the Amiga's JAM2 | INVERSVID). Cells never drawn are
  * left transparent, so the 3D view or a monster picture shows through. Pure: no DOM, testable.
  */
-import { COLS, ROWS, cellX, cellY, type TextScreen } from './textscreen';
+import { COLS, ROWS, cellX, cellY, type TextScreen, type Cell } from './textscreen';
 import type { AmigaFont } from './font';
 
 export type Rgb = { r: number; g: number; b: number };
 export const W = 320, H = 200;
 
 export function paintText(rgba: Uint8ClampedArray | Uint8Array, scr: TextScreen, font: AmigaFont, pal: readonly Rgb[]) {
+  paintCells(rgba, scr.cells, font, pal);
+}
+
+/** paint a cell grid (a page of `TextScreen` or of the cell recorder `GfxPages`) as `paintText` does, limited to rows r0..r1 and columns c0..c1;
+ * `glyphsOnly` paints only the glyph pixels of cells other than blanks (JAM1; the remaster's non-canonical dim darkness, view only) */
+export function paintCells(rgba: Uint8ClampedArray | Uint8Array, cells: readonly (readonly (Cell | null)[])[], font: AmigaFont, pal: readonly Rgb[],
+  area = { r0: 0, r1: ROWS - 1, c0: 0, c1: COLS - 1 }, glyphsOnly = false) {
   const put = (x: number, y: number, c: Rgb) => { if (x < 0 || y < 0 || x >= W || y >= H) return; const o = (y * W + x) * 4; rgba[o] = c.r; rgba[o + 1] = c.g; rgba[o + 2] = c.b; rgba[o + 3] = 255; };
   const black: Rgb = { r: 0, g: 0, b: 0 };
   const bpr = (font.xSize + 7) >> 3;
-  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-    const cell = scr.cells[r][c]; if (!cell) continue;
+  for (let r = area.r0; r <= area.r1; r++) for (let c = area.c0; c <= area.c1; c++) {
+    const c0 = cells[r]?.[c]; if (!c0) continue;
+    if (glyphsOnly && c0.ch === 0x20) continue;
+    const cell = glyphsOnly ? { ...c0, mode: 0 } : c0;
     const inv = (cell.mode & 4) !== 0;
     const fg = pal[(inv ? cell.bg : cell.fg) & 31] ?? black, bg = pal[(inv ? cell.fg : cell.bg) & 31] ?? black;
     const g = font.glyph(cell.ch & 0xff);

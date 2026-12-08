@@ -7,28 +7,18 @@
 import { g, itemRecAt } from './rules-mem.ts';
 import { type Xp, codeStr, putsPea, cleanup, charOf, feOf } from './explore.ts';
 import { clearArea, rule44E0 } from './rules9.ts';
-import { ESC, toupper, door, joints43A8, back6DA6, money, strBlock, nextStr } from './svc-common.ts';
+import { ESC, toupper, door, joints43A8, back6DA6, money, strBlock, nextStr, gatherGold, otherMember, pword as word } from './svc-common.ts';
 
 const A = g;
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 const s8 = (v: number) => ((v & 0xff) << 24) >> 24;
-const word = (X: Xp, i: number) => s16(X.m.r16(A(-31082) + 2 * s16(i)));
+/** a member digit naming another real member than the buyer A4-23098: 1, else 0 */
+const isOther = (X: Xp, k: number) => (otherMember(X, k, s16(X.m.r16(A(-23098)))) >= 0 ? 1 : 0);
 const buyer = (X: Xp) => X.m.r32(A(-23102));
 const mode = (X: Xp) => s16(X.m.r16(A(-23248)));
 const ptrS = (X: Xp, a: number) => codeStr(X, X.m.r32(a));
 const ID = -23052, CHG = -23064, PLUS = -23070, REC = -23046, PRICE = -23094, CLS = -23058, MSG = -23246;
 
-/** CODE+0x07F68(member): gather the gold of the party's characters to the member (a hireling: nothing done) */
-function gatherGold(X: Xp, me: number) {
-  const { m } = X;
-  if (word(X, me) >= 0x18) return;
-  let sum = 0;
-  for (let i = 0; i < s16(m.r16(A(-31066))); i++) {
-    if (word(X, i) >= 0x18) continue;
-    sum = (sum + m.r32(charOf(m, i) + 102)) >>> 0; m.w32(charOf(m, i) + 102, 0);
-  }
-  m.w32(charOf(m, me) + 102, sum);
-}
 /** CODE+0x1BDD6(cost): the buyer pays when its gold (+0x66) is enough: the gold line (7, 19) redrawn; 1 when paid */
 function pay(X: Xp, cost: number): number {
   const { m, t } = X;
@@ -56,11 +46,6 @@ function msg(X: Xp, n: number) {
   t.gotoxy(0x12, 0x14); t.puts(ptrS(X, A(MSG) + 4 * (n + 1)));
   X.io.key('shop.message');
   void m;
-}
-/** CODE+0x1C39C(key): a member digit other than the buyer's, in the party and a character (roster index below 24) */
-function otherMember(X: Xp, k: number): number {
-  const n = s16(k - 0x31);
-  return n !== s16(X.m.r16(A(-23098))) && n >= 0 && n < s16(X.m.r16(A(-31066))) && word(X, n) < 0x18 ? 1 : 0;
 }
 /** CODE+0x1C3DE: the buyer (A4-23098) to A4-23102, its digit and name at (2, 18), its gold; A4-23096 = 0 */
 function buyerLine(X: Xp) {
@@ -119,6 +104,7 @@ function stock(X: Xp) {
   if (md === 5 || md === 6) mirror(X);
   else {
     const T: Record<number, [number, number]> = { 1: [-26862, -26832], 2: [-26682, -26682], 3: [-26802, -26772], 4: [-26742, -26712] };
+    // unreachable: the menu passes A..F - 0x40 = 1..6 and 5 / 6 mirror the pack (remake/unreachable.test.ts header); kept as a guard
     if (!T[md]) throw new Error(`mm2 services: blacksmith stock list ${md} (the game's frame pointers are not set)`);
     const off = Math.imul(m.r8(A(-31218)), 6) & 0xffff;
     let p1 = A(T[md][0]) + off, p2 = A(T[md][1]) + off;
@@ -298,7 +284,7 @@ function listLoop(X: Xp, md: number) {
       const i = k - 0x41;
       if (mode(X) === 5) sell(X, i); else if (mode(X) === 6) examine(X, i); else buy(X, i);
     } else if (k === 0x47) { gatherGold(X, m.r16(A(-23098))); pay(X, 0); redraw = 0; }
-    else if (otherMember(X, k)) { m.w16(A(-23098), k - 0x31); buyerLine(X); }
+    else if (isOther(X, k)) { m.w16(A(-23098), k - 0x31); buyerLine(X); }
     else redraw = 0;
   } while (k !== ESC);
 }
@@ -344,7 +330,7 @@ export function shopSvc(X: Xp): number {
       if (k >= 0x41 && k <= 0x46) listLoop(X, k - 0x40);
       else if (k === 0x47) { gatherGold(X, m.r16(A(-23098))); pay(X, 0); menu = 0; }
       else {
-        const v = otherMember(X, k);
+        const v = isOther(X, k);
         m.w16(A(-23096), v);
         if (v) m.w16(A(-23098), k - 0x31); else menu = 0;
       }
