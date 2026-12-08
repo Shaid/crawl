@@ -26,7 +26,7 @@ import { Mm1Mem, image, loadScreen, loadRoster, formParty, setFacing, X, Y, type
 import { BACK_SEG, SHP_SEGS } from '../remake/video.ts';
 import { Scr, egaSetup, startUp, type Regs } from '../screen.ts';
 import { replay as replay6 } from './rt-replay.ts';
-import { installPorts } from './port-stubs.ts';
+import { installPorts, PORTS } from './port-stubs.ts';
 import { parseMapSlugsFromExe } from '../map.ts';
 
 vi.setConfig({ testTimeout: 900000 });
@@ -205,11 +205,9 @@ function check(unit: string, v: any, r: { x: X86; stop: number; fin: Record<stri
   expect(r.bh, `back buffer ${at}`).toBe(v.video.bh);
 }
 
-/** the ports substituted in whole runs: the ones whose outgoing registers and flags are modelled (`Scr.out`): the text layer, the screen-load chain the engine
- *  runs (`loadnext`'s message, `loadtype` / `getshape`, `resfrinn`) and `draw` up to `stclr`. The other ports (clears, `pnames`, `pcomand`, `outline`, `home`,
- *  `setgraph`, `scrn`, ...) equal their routines on memory and video (section 2) but not on the registers they leave, which some callers read; the engine
- *  calls none of them outside the chain above. PORT_ONLY=a,b (debugging) substitutes only those. */
-const WHOLE = new Set(['puts', 'ph1', 'ph2', 'ph3', 'ph1one', 'ph2one', 'ph3one', 'ptext', 'cout', 'loadmsg', 'loadtype', 'getshape', 'resfrinn', 'draw']);
+/** the ports substituted in whole runs: every port (screen-ports.ts PORTS). Their outgoing registers and flags are modelled (`Scr.out`), and checked at every call
+ *  these runs make by port-regs.ts (below) as well as by the strict end state. PORT_ONLY=a,b (debugging) substitutes only those. */
+const WHOLE = new Set(Object.values(PORTS).map(([n]) => n));
 const ONLY = process.env.PORT_ONLY ? new Set(process.env.PORT_ONLY.split(',')) : WHOLE;
 const UNITS45 = ['rtview', 'rtview5', 'rtbattle', 'rtdead'];
 const UNITS6 = ['rtexplore', 'rtname', 'rtgate', 'rttrap'];
@@ -238,8 +236,10 @@ describe.skipIf(!have)('whole recorded runs with every ported routine substitute
       }
     });
   }
-  it('the runs reach the ports the engine calls outside X1 (draw, resfrinn, loadtype with getshape inside, the loadnext message) and the text layer, with registers and flags', () => {
-    for (const k of ['draw', 'resfrinn', 'loadtype', 'loadmsg', 'puts', 'ph2', 'ph1', 'ph3', 'ph1one', 'ph2one', 'ptext', 'cout']) expect(total.get(k) ?? 0, k).toBeGreaterThan(0);
+  it('the runs reach the ports (outermost calls; the others run inside them): the screen loads, the view, the text layer, the clears, the battle screen', () => {
+    console.log('outermost port calls', JSON.stringify([...total].sort()));
+    for (const k of ['draw', 'resfrinn', 'loadtype', 'loadmsg', 'ph2', 'ph2one', 'ptext', 'cout', 'pdec', 'home', 'outline', 'clear7', 'monstpix', 'clrtext4',
+      'pdatal', 'pround', 'pnums', 'pinit', 'pmonst', 'pcharn', 'clropt', 'clragone', 'delay', 'escl', 'escleft', 'puttoscr']) expect(total.get(k) ?? 0, k).toBeGreaterThan(0);
   });
   it('null control: the ports over an EGA model that ignores the map mask break some run', async () => {
     let n = 0;

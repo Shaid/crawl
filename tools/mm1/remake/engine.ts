@@ -309,6 +309,8 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   const sink = ev.snd ? new SoundSink(st.snd ?? newSoundState()) : undefined;
   if (sink && ev.pre && !ev.cpu) sink.t.clock += ev.pre * INSN_CLOCKS;
   const r = rtRun(m, ev.entry, { sound: sink, keys: ev.keys, regs: ev.regs, roster: unb64(ev.roster0), video, enter: ev.enter, pix: pixOf(st), kbk: ev.kbk, frames: st.frames, files: ev.set === 6 ? filesOf(st) : undefined, set: ev.set === 6 ? 6 : 5, polls: ev.polls,
+    // the screen layer's ports stand in for their routines inside the run (P2 / P3 battle screen); the oracle path runs them from the image
+    ports: !mm1Oracle.image,
     resume: ev.cpu ? { cpu: ev.cpu, kn: ev.kn ?? 0, phase: ev.phase, at: ev.paused ? 'stop' : undefined } : undefined });
   const refusedKey = r.stop === 'unmodelled' || r.stop === RT.CREATE || r.stop === RT.VIEWALL;
   if (refusedKey) {

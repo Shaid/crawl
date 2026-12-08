@@ -7,6 +7,8 @@
  * X3 (the `loadnext` message and `resfrinn`), and `draw` 0xF45 up to `stclr` with `plot` / `getod` and the text layer it uses (X1 narrowed: the engine runs `draw`
  * as a port and hands over at `stclr`). X6 (delay clock) was never a run-time use: `delay-clock.ts` imports nothing. The oracle-only interpreter runs of
  * `ovr.ts` moved to `ovr-run.ts` (tests only).
+ * X1 narrowed again 2026-12-08 (P2 rest, P3 battle screen): its runs install the screen ports (`screen-ports.ts`); MM1-on-MM2's `art-pictures.ts` calls the
+ * `monstpix` port and no longer imports runtime.ts.
  * Left: X1 (`runtime.ts`: from `stclr` / `inwait`, the overlays, battle, town, menus), X4 (`sound.ts`: the PC-speaker player), and MM1-on-MM2's G1 (`gate-run.ts`).
  * Type-only imports (`import type`, used by engine.ts and video.ts) are not run-time uses and are left out.
  */

@@ -40,6 +40,8 @@ export interface ScrIO {
   readpix?(arg: number): void;
   /** every string `puts` draws, as the runtime logs it (`putsModel` on a scratch cursor) for the message lines and the text HUD */
   texts?: RtText[];
+  /** a stubbed leaf with an effect in the run (`machdelay`: the engine's frames and sound clock), called with these registers; without it the call is only logged */
+  leaf?(addr: number, name: string, regs: { ax?: number; dx?: number }): void;
 }
 /** one piece of text `puts` drew (row / column where it began; '\n' for 0x0D; inverse = bit 7 set in any character) */
 export interface RtText { text: string; row: number; col: number; inverse: boolean }
@@ -83,7 +85,7 @@ export class Scr {
   /** instructions executed (x86.ts steps) */
   n = 0;
   /** registers the last text routine leaves that its callers read: SI (the string's terminator, from `puts`) and AL (the cursor row, from `ph*` / `ptext`) */
-  out: { ax?: number; bx?: number; cx?: number; dx?: number; si?: number; di?: number; bp?: number; f?: [number, number, number, number] } = {};
+  out: { ax?: number; bx?: number; cx?: number; dx?: number; si?: number; di?: number; bp?: number; f?: [number, number, number, number]; al?: number } = {};
   /** the writer's DI and AL as it leaves them (`puts`'s outgoing registers) */
   /** inside the party lines or the command list (0x4118..0x42C3): screen furniture, not logged as text (as the runtime's FURNITURE ranges) */
   private furn = 0;
@@ -92,6 +94,8 @@ export class Scr {
   constructor(io: ScrIO) { this.io = io; }
   private get m(): Mem { return this.io.m; }
   private k(n: number) { this.n += n; }
+  /** the tracked registers as they stand (a routine that sets AX drops a pending AL-only value) */
+  private keep(): Scr['out'] { const o = { ...this.out }; delete o.al; return o; }
   private sg(s: number): ScrSeg {
     s &= 0xffff;
     if (s === DSEG) return { r8: o => this.m.r8(o & 0xffff), w8: (o, v) => this.m.w8(o & 0xffff, v) };
@@ -129,13 +133,14 @@ export class Scr {
     const es = m.r16(0x9a);
     this.k(11);
     // outgoing registers (BX, DX, BP, ES are saved and restored): AX, CX, DI as the last instruction to set them left them, SI at the terminator
-    let oax = es, ocx = 4, odi: number | undefined;
+    // DI is not touched when the string is empty: it stays as the caller had it (the last routine's, if this one was called from a port)
+    let oax = es, ocx = 4, odi: number | undefined = this.out.di;
     for (let guard = 0; ; guard++) {
       if (guard > 0x10000) throw new ScrUnsupported('puts: unterminated string');
       let bp = m.r16(0x113);
       this.k(3);
       const c = m.r8(si);
-      if (c === 0) { this.k(1 + 5); this.out = { ax: oax, cx: ocx, si, di: odi, f: [0, 1, 0, 0] }; return; }   // flags of `cmp byte [si], 0` (equal)
+      if (c === 0) { this.k(1 + 5); this.out = { ...this.keep(), ax: oax, cx: ocx, si, di: odi, f: [0, 1, 0, 0] }; return; }   // flags of `cmp byte [si], 0` (equal)
       this.k(2);
       if (c === 0x0d) { si = w16(si + 1); this.k(2); this.newLine(); oax = this.r16(0x113); continue; }
       m.w8(0x115, c);
@@ -230,9 +235,12 @@ export class Scr {
   ph3one(al: number) { this.one(al); this.ph3(); }
   /** `ptext` 0x4009: cursor DS:0x3BDC / 0x3BDD */
   ptext() {
+    const cx0 = this.out.cx;
     this.w8(0x10f, this.r8(0x3bdc)); this.w8(0x111, this.r8(0x3bdd)); this.w8(0x10e, 0);
     this.k(9); this.puts();
-    this.w8(0x3bdc, this.r8(0x10f)); this.w8(0x3bdd, this.r8(0x111)); this.out.ax = ((this.out.ax ?? 0) & 0xff00) | this.r8(0x111); delete this.out.cx;
+    this.w8(0x3bdc, this.r8(0x10f)); this.w8(0x3bdd, this.r8(0x111)); this.out.ax = ((this.out.ax ?? 0) & 0xff00) | this.r8(0x111);
+    // BX, CX, BP pushed around `puts`
+    if (cx0 === undefined) delete this.out.cx; else this.out.cx = cx0;
     this.k(8);
   }
   /** `cout` 0x3FFF */
@@ -269,7 +277,7 @@ export class Scr {
     }
     this.k(5);
     // AX, BX, BP, ES saved and restored; CX 0 after the last row, DX the row width, DI past the last plane of the last row, SI the line table
-    this.out = { ax, bx: bx0, cx: 0, dx: words, si, di: last, f: [0, 1, 0, 0] };
+    this.out = { ...this.keep(), ax, bx: bx0, cx: 0, dx: words, si, di: last, f: [0, 1, 0, 0] };
   }
   /** `clrp2` 0x42CA: the whole back buffer (rows 0..24) */
   clrp2() { this.k(3); const si = this.clrB(); this.k(2); this.clrRows(0x18, 0, si); }
@@ -279,7 +287,11 @@ export class Scr {
   /** `clrall72` 0x4364: rows 17..19 of A000 and of the back buffer */
   clrall72() { this.k(7); let si = this.clrA(); this.clrRows(0x13, 0x11, si); si = this.clrB(); this.clrRows(0x13, 0x11, si); }
   /** `clrbtm2` 0x43A8: rows 20..24 of the back buffer, then of A000 */
-  clrbtm2() { this.k(4 + 4); const si = this.clrB(); this.clrRows(0x18, 0x14, si); this.clrtext4(); delete this.out.di; /* DI saved and restored */ }
+  clrbtm2() {
+    const di0 = this.out.di;
+    this.k(4 + 4); const si = this.clrB(); this.clrRows(0x18, 0x14, si); this.clrtext4();
+    if (di0 === undefined) delete this.out.di; else this.out.di = di0;    // DI saved and restored
+  }
   clrall7() { this.k(1); this.clrbtm2(); this.clrall72(); }
   /** `clr1719b` 0x4377: rows 17..19 of the back buffer */
   clr1719b() { this.k(5); const si = this.clrB(); this.clrRows(0x13, 0x11, si); }
@@ -290,13 +302,26 @@ export class Scr {
   /** `clrtext4` 0x43BA / `clr2024` 0x43C7: rows 20..24 of A000 */
   clrtext4() { this.k(5); const si = this.clrA(); this.clrRows(0x18, 0x14, si); }
   clr2024() { this.clrtext4(); }
+  /** `clear7` 0x246B: rows 17..19 of A000 (`clr40` three times from row 17), then rows 20..24 (`clrtext4`) */
+  clear7() { this.w8(0x3bc3, 0x11); this.k(2); for (let i = 0; i < 3; i++) { this.k(1); this.clr40(); } this.k(1); this.clrtext4(); this.k(1); }
   /** `settext` 0xDBE8 / `colorset` 0xDBFE (the BIOS palette call only below adapter 2) */
-  settext() { this.w8(0x4f15, 0); this.k(3); if (this.adapter() < 2) { this.io.int?.(0x10, 0x0b); this.k(4); } this.k(1); }
-  colorset() { this.w8(0x4f15, 1); this.k(3); if (this.adapter() < 2) { this.io.int?.(0x10, 0x0b); this.k(4); } this.k(1); }
+  settext() { this.w8(0x4f15, 0); this.k(3); this.biosPal(); this.k(1); }
+  colorset() { this.w8(0x4f15, 1); this.k(3); this.biosPal(); this.k(1); }
+  /** the BIOS palette call below adapter 2 (BX = 0x101, AX = 0xB00; flags after `int` not modelled); else the flags of `cmp byte [0xB7], 2` */
+  private biosPal() {
+    if (this.adapter() < 2) { this.io.int?.(0x10, 0x0b); this.k(4); this.out = { ...this.keep(), ax: 0xb00, bx: 0x101 }; return; }
+    this.out = { ...this.out, f: cmpFlags8(this.adapter(), 2) };
+  }
   /** `home` 0x43E6 */
-  home() { this.k(1); this.settext(); this.k(4); this.clrp1(); this.w8(0x3bdc, 0); this.w8(0x3bdd, 0); this.k(6); }
+  home() {
+    const e = { ...this.out };
+    this.k(1); this.settext(); this.k(4); this.clrp1(); this.w8(0x3bdc, 0); this.w8(0x3bdd, 0); this.k(6);
+    // AX, BX, BP pushed around `clrp1` (the BIOS call's AX / BX are popped away too): CX, DX, SI, DI and the flags are clrp1's
+    for (const r of ['ax', 'bx', 'bp', 'al'] as const) { if (e[r] === undefined) delete this.out[r]; else this.out[r] = e[r]; }
+  }
   /** `outline` 0x445E: `home`, the frame's bars (0x44A3 x 4) and its dash / bang lines (`cout`), the word DS:0x3BB9 popped into DS:0x3BDD */
   outline() {
+    const e = { ...this.out };
     this.k(1); this.home();
     const saved = this.r16(0x3bb9);
     const dl = this.r8(this.adapter() + 0x1ed5);
@@ -304,6 +329,9 @@ export class Scr {
     for (let bp = 0; bp < 8; bp += 2) { this.k(2); this.bar(bp, dl); this.k(5); }
     for (const [bx, f] of [[1, 0], [0x17, 0], [1, 1], [0x26, 1]] as const) { this.k(2); if (f === 0) this.dashes(bx); else this.bangs(bx); }
     this.k(3); this.wr16(0x3bdd, saved); this.k(2);
+    // BX, CX, BP pushed after `home` (so CX is home's 0); DX the bar length; AX, SI, DI the last `cout`'s; flags of the last `inc byte [0x3BDD]` (CF from `puts`)
+    this.out = { ...e, ax: this.out.ax, cx: 0, dx: dl, si: this.out.si, di: this.out.di, f: [this.out.f?.[0] ?? 0, 0, 0, 0] };
+    delete this.out.al;
   }
   private bar(bp: number, cx0: number) {
     let bx = this.r16(bp + 0x1ecd);
@@ -341,8 +369,9 @@ export class Scr {
    *  DS:0x1E90 / 0x1E9A / 0x1EA4 / 0x1EAE + BX), leading zeros skipped, each digit through `prhex` 0x3FF4 -> `cout` and kept at DS:0x1EBA + BX; then
    *  `clrbuff` clears the number */
   pdec() {
+    const e = { ...this.out };
     for (let i = 0; i < 5; i++) this.wr16(0x1eba + 2 * i, 0);
-    let bx = 9;
+    let bx = 9, lastSi = 0;
     this.w8(0x3c12, 0);
     this.k(5 + 3 * 5 + 3);
     for (;;) {
@@ -378,7 +407,8 @@ export class Scr {
         this.k(1 + 2);
         if (al < 10) { al = al + 0x30; this.k(1); } else { al = 0; this.k(2); }
         this.cout(al);
-        this.w8(bx + 0x1eba, this.r8(this.r16(0x3bd4)));
+        lastSi = this.r16(0x3bd4);
+        this.w8(bx + 0x1eba, this.r8(lastSi));
         bx &= 0xff;
         this.k(5);
       }
@@ -388,6 +418,9 @@ export class Scr {
     }
     this.wr16(0x3c14, 0); this.wr16(0x3c16, 0);
     this.k(7);
+    // BX, CX, BP saved; AX 0 (`clrbuff`), SI the digit pointer read back, DI the last `puts`'s; flags of the last `dec bx` (0 -> -1; CF 0 from `puts`)
+    this.out = { ...e, ax: 0, si: lastSi, di: this.out.di, f: [0, 0, 1, 0] };
+    delete this.out.al;
   }
 
   // ---------------------------------------------------------------- furniture
@@ -452,6 +485,9 @@ export class Scr {
       if (!(this.r8(0x3bba) < this.r8(0x3bc0))) break;
     }
     this.k(1);
+    // AL the member count (AH, CX, SI, DI from the last `puts`), BX 0x11 and DX the row width from `clrall72`, BP 63; flags of `cmp al, [0x3BC0]`
+    const al = this.r8(0x3bba);
+    this.out = { ...this.out, ax: ((this.out.ax ?? 0) & 0xff00) | al, bx: 0x11, dx: this.r16(0xaa), bp: 0x3f, f: cmpFlags8(al, this.r8(0x3bc0)) };
   }
   /** `buildega` 0x8E8: the word table CS:0x68D (256 entries) from the colour words DS:0xE4 / 0xE6 and the masks DS:0xFE / 0xE2 */
   buildega() {
@@ -469,15 +505,18 @@ export class Scr {
     this.k(3);
     for (let bx = 0; bx < 8; bx += 2) this.wr16(bx + 0x106, 0);
     this.k(12);
+    let lastAnd = 0, lastDx = 0;
     for (;;) {
       let dx = 0;
       this.k(3);
       for (let bp = 0; bp < 8; bp += 2) {
         const ax = this.r16(bp + 0xfe), bx = this.r16(bp + 0x106);
-        dx |= ax & this.r16(bx + 0xe2);
+        lastAnd = ax & this.r16(bx + 0xe2);
+        dx |= lastAnd;
         this.k(6);
       }
       dx = ((dx & 0xff) << 8) | (dx >> 8);
+      lastDx = dx;
       this.cw16(di, dx); di = w16(di + 2);
       this.k(4);
       let bx = 0, done = false;
@@ -494,6 +533,8 @@ export class Scr {
     this.k(2);
     if (a === 3) { this.wr16(0xe4, this.r16(0xea)); this.wr16(0xe6, this.r16(0xec)); this.k(4); }
     this.k(1);
+    // AX the last word moved (EGA: DS:0xEC) or `and`ed, BX 8 and BP 8 (the counters' ends), CX 0, DX the last table word, DI past the table; flags of `cmp [0xB7], 3`
+    this.out = { ...this.keep(), ax: a === 3 ? this.r16(0xec) : lastAnd, bx: 8, cx: 0, dx: lastDx, di, bp: 8, f: cmpFlags8(a, 3) };
   }
   /** `pcomand` 0x4200: the command list (16 lines of the table DS:0x1DD2, `ph1`) and its frame lines in the back buffer */
   pcomand() { this.furn++; try { this.pcomandBody(); } finally { this.furn--; } }
@@ -502,6 +543,7 @@ export class Scr {
     this.k(4);
     if (this.adapter() === 3) { this.wr16(0xe4, 0x4444); this.wr16(0xe6, 0x4444); this.k(2); }
     this.k(1); this.buildega();
+    const be = this.out;
     let bl = 0;
     this.k(1);
     do {
@@ -527,6 +569,8 @@ export class Scr {
     this.k(6 * 0x28 + 2);
     for (let i = 0; i < 0x80; i++) { g.w8(di, 0); g.w8(di + 0x1f40, 0x80); g.w8(di + 0x3e80, 0); g.w8(di + 0x5dc0, 0); di = w16(di + 0x28); }
     this.k(6 * 0x80 + 2);
+    // AX the back buffer's segment, BX 0x100, CX 0, DI past the frame line, flags of its last `add di, 40`; DX and BP `buildega`'s, SI the last `puts`'s
+    this.out = { ax: this.r16(0x9c), bx: 0x100, cx: 0, dx: be.dx, si: this.out.si, di, bp: be.bp, f: [0, 0, 0, 0] };
   }
   /** `resfrinn` 0x45EB up to its `jmp draw`: `clrp2`, `pcomand`, `pnames2` */
   resfrinn() { this.k(1); this.clrp2(); this.k(1); this.pcomand(); this.k(1); this.pnames2(); this.k(1); }
@@ -536,6 +580,302 @@ export class Scr {
     this.wr16(0x3bd4, 0x2114); this.w8(0x3bc4, 8); this.w8(0x3bc3, 6); this.k(4); this.ph2();
     this.w8(0x3bc4, 8); this.w8(0x3bc3, 8); this.k(3); this.ph2();
     this.k(1);
+  }
+
+  // ---------------------------------------------------------------- battle screen (P3, `rt-port-mm1-battle`)
+
+  /** `puttoscr` 0xC5AD: one character AL at column CL, row DL through `puts` (DS:0x38D9; DS:0x3BD4 kept); AX, BX, CX, DX saved */
+  puttoscr(al: number, cl: number, dl: number) {
+    const e = { ...this.out };
+    this.k(4); this.w8(0x10f, cl); this.w8(0x111, dl);
+    const bx = this.r16(0x3bd4);
+    this.w8(0x38d9, al); this.wr16(0x3bd4, 0x38d9);
+    this.k(7); this.puts();
+    this.wr16(0x3bd4, bx);
+    this.k(7);
+    this.out = { ...e, si: this.out.si, di: this.out.di, f: this.out.f };
+  }
+  /** `escl` 0xBF94 / `escleft` 0xBF8E: the 'Esc' prompt string DS:0x3758 at row 23, column 0 / 12 */
+  escl() { this.k(1); this.escAt(0); }
+  escleft() { this.k(2); this.escAt(0x0c); }
+  private escAt(bx: number) {
+    this.w8(0x3bdc, bx); this.w8(0x3bdd, 0x17); this.wr16(0x3bd4, 0x3758);
+    this.k(5); this.ptext(); this.k(1);
+    this.out = { ...this.out, bx: 0x17 };
+  }
+  /** `clropt` 0xBFD1: rows 20..24 cleared, the four option letters DS:0x38B4..0x38B7 set to blanks */
+  clropt() { this.k(1); this.clr2024(); for (let a = 0x38b4; a < 0x38b8; a++) this.w8(a, 0x20); this.k(5); }
+  /** `clragone` 0xBFE9: the acted flags of the party (DS:0x3855, 6) and the monsters (DS:0x385B, 15) cleared */
+  clragone() {
+    this.k(2);
+    for (let b = 0; b < 6; b++) { this.w8(0x3855 + b, 0); this.k(4); }
+    this.k(1);
+    for (let b = 0; b < 0xf; b++) { this.w8(0x385b + b, 0); this.k(4); }
+    this.k(1);
+    this.out = { al: 0, bx: 0xf, f: [0, 1, 0, 0] };
+  }
+  /** the battle's `delay` 0xC219: AL, BL, BP kept in DS:0x3BB8..0x3BBA, `machdelay` (DS:0x3C81 x DS:0x38B8 units) unless the delay setting is 0, `clearkey` */
+  delay(ax: number, bx: number, bp: number) {
+    this.w8(0x3bba, bx); this.w8(0x3bb9, bp); this.w8(0x3bb8, ax);
+    const set = this.r8(0x3c81);
+    this.k(7);
+    let ah = (ax >> 8) & 0xff, dx: number | undefined;
+    if (set !== 0) {
+      const prod = set * this.r16(0x38b8);
+      ah = (prod >> 8) & 0xff; dx = (prod >>> 16) & 0xffff;
+      this.k(3);
+      this.leafCall(0x661, 'machdelay', { ax: prod & 0xffff, dx });
+    }
+    this.k(1); this.call('clearkey');
+    const bp2 = this.r8(0x3bb9);
+    this.k(6);
+    this.out = { ax: (ah << 8) | this.r8(0x3bb8), bx: this.r8(0x3bba), cx: bp & 0xffff, bp: bp2, f: [0, bp2 === 0 ? 1 : 0, 0, 0], ...(dx !== undefined ? { dx } : {}) };
+  }
+  private leafCall(addr: number, name: string, regs: { ax?: number; dx?: number }) {
+    if (this.io.leaf) this.io.leaf(addr, name, regs); else this.call(name);
+  }
+  private ptextAt(col: number, row: number, str: number) { this.w8(0x3bdc, col); this.w8(0x3bdd, row); this.wr16(0x3bd4, str); }
+  /** `pdatal` 0xB6CE: the battle screen's fixed labels (seven strings from DS:0x362B, rows 0, 1, 7..10, 12) and the dash line of row 15 (`puttoscr`) */
+  pdatal() {
+    this.ptextAt(0, 0, 0x362b); this.k(5); this.ptext();
+    this.w8(0x3bdd, this.r8(0x3bdd) + 1); this.ptextAt(0, this.r8(0x3bdd), 0x3632); this.k(5); this.ptext();
+    this.ptextAt(0, 7, 0x363b); this.k(6); this.ptext();
+    for (const str of [0x3643, 0x364d, 0x3658]) { this.w8(0x3bdd, this.r8(0x3bdd) + 1); this.w8(0x3bdc, 0); this.wr16(0x3bd4, str); this.k(5); this.ptext(); }
+    this.w8(0x3bdd, this.r8(0x3bdd) + 2); this.w8(0x3bdc, 0); this.wr16(0x3bd4, 0x3662); this.k(6); this.ptext();
+    const ah = (this.out.ax ?? 0) & 0xff00;
+    this.k(2);
+    for (let bl = 0; bl < 0x28; bl++) { this.k(3); this.puttoscr(0x2d, bl, 0xf); this.k(3); }
+    this.k(1);
+    // AH: `ptext`'s (puttoscr saves AX); BP saved by every callee
+    this.out = { ...this.keep(), ax: ah | 0x2d, bx: 0x28, cx: 0x27, dx: 0xf, si: this.out.si, di: this.out.di, f: [0, 1, 0, 0] };
+  }
+  /** `pround` 0xB776: the round number DS:0x3BDB at row 1, column 7 (`pdec`), its first two digits kept at DS:0x33BA (swapped when two) */
+  pround() {
+    this.w8(0x3bdd, 1); this.w8(0x3bdc, 7); this.w8(0x3c14, this.r8(0x3bdb));
+    this.k(7); this.pdec();
+    let ax = this.r16(0x1eba);
+    const ah = ax >> 8;
+    this.k(5);
+    if (ah !== 0) { ax = ((ax & 0xff) << 8) | ah; this.k(1); }
+    this.wr16(0x33ba, ax);
+    this.k(2);
+    this.out = { ...this.out, ax, bx: 7, si: 0x1eba, di: 0x33ba, f: [0, ah === 0 ? 1 : 0, ah >> 7, 0] };
+  }
+  /** `pnums` 0xB79F: the party's slot numbers at rows 3..5 (two a row, columns 2 / 6), each after '+' when its rank flag DS:0x3C08 + i is set */
+  pnums() {
+    this.w8(0x3bdc, 2); this.w8(0x3bdd, 3);
+    this.k(4);
+    const n = this.r8(0x3bc0);
+    let bx = 3;
+    for (let i = 0; i < 6; i++) {
+      if (i > 0) {
+        if (i & 1) { bx = 6; this.w8(0x3bdc, 6); this.k(2); }
+        else { this.w8(0x3bdd, this.r8(0x3bdd) + 1); bx = 2; this.w8(0x3bdc, 2); this.k(3); }
+      }
+      const f = this.r8(0x3c08 + i);
+      this.k(3);
+      if (f !== 0) { this.k(2); this.cout(0x2b); this.k(1); } else { this.k(2); this.cout(0x20); }
+      this.k(2); this.cout(0x31 + i);
+      if (i === 5) break;
+      this.k(3);
+      if (n === i + 1) {
+        this.k(1);
+        this.out = { ...this.out, ax: ((this.out.ax ?? 0) & 0xff00) | n, bx, f: [0, 1, 0, 0] };
+        return;
+      }
+    }
+    this.k(1);
+    this.out = { ...this.out, bx };
+  }
+  /** 0xB892 (`pinit`): row 13 cleared (DS:0x38BE), then the initiative line: DS:0x3BE0 = 0 one string, else one of two followed by the number DS:0x3BE1 */
+  pinit() {
+    this.w8(0x3bdd, 0xd); this.w8(0x3bdc, 0);
+    this.k(5); this.blankLine();
+    this.w8(0x3bdc, 0);
+    const al = this.r8(0x3be0);
+    this.k(5);
+    if (al === 0) { this.wr16(0x3bd4, 0x367d); this.k(3); this.ptext(); this.k(1); this.out = { ...this.out, bx: 0 }; return; }
+    this.k(2);
+    this.wr16(0x3bd4, al === 1 ? 0x3675 : 0x366b); this.k(3); this.ptext();
+    this.w8(0x3c14, this.r8(0x3be1)); this.k(3); this.pdec(); this.k(1);
+    this.out = { ...this.out, bx: 0 };
+  }
+  /** 0xBAF5: the blank string DS:0x38BE through `ptext` */
+  private blankLine() { this.wr16(0x3bd4, 0x38be); this.k(2); this.ptext(); this.k(1); }
+  /** 0xBAEB: three blank lines */
+  private blank3() { for (let i = 0; i < 3; i++) { this.k(1); this.blankLine(); } this.k(1); }
+  /** `pmonname` 0xBA6B: monster BP's name (the record DS:[0x3C58 + 2 BP], 15 bytes copied to DS:0x38C9, cut at the first double blank) through `ptext` */
+  pmonname(bp: number) {
+    this.k(1); this.call('clearkey');
+    this.wr16(0x38ba, 0x3c58);
+    bp = (bp + 1) & 0xff;
+    this.k(4);
+    for (;;) { bp = (bp - 1) & 0xff; this.k(3); if (bp === 0) break; this.wr16(0x38ba, this.r16(0x38ba) + 2); this.k(3); }
+    this.k(1);
+    const src = this.r16(this.r16(0x38ba));
+    for (bp = 0; bp < 0xf;) { this.w8(bp + 0x38c9, this.r8(w16(bp + src))); bp++; this.k(9); }
+    bp = 0;
+    this.k(1);
+    let cx = 0;
+    for (;;) {
+      this.k(3);
+      if (this.r8(bp + 0x38c9) !== 0x20) {
+        bp++; cx = bp; this.k(5);
+        if (bp < 0xf) continue;
+        this.k(1); break;
+      }
+      bp++; cx = bp; this.k(5);
+      if (bp !== 0xf) { this.k(3); if (this.r8(bp + 0x38c9) !== 0x20) continue; }
+      bp = (bp - 1) & 0xff; this.w8(bp + 0x38c9, 0); this.k(4);
+      break;
+    }
+    this.out = { ...this.out, si: src, di: this.r16(0x38ba), cx, bp };
+    this.wr16(0x3bd4, 0x38c9); this.k(2); this.ptext(); this.k(1);
+    this.out = { ...this.out, cx, bp };
+  }
+  /** 0xC256 `setmony2` (the monster pointer DS:0x3C58 + 2 BL to DS:0x3CB4) and `setmony` 0xC263 (its index BP among the 15 records from DS:0x2E80) */
+  private setmony2(bx: number): { ax: number; bp: number; cx: number; dx: number } {
+    const ax = this.r16(((bx & 0xff) << 1) + 0x3c58);
+    this.wr16(0x3cb4, ax);
+    this.k(6 + 4);
+    let bp = 0, dx = 0x2e80, cx = 0xf;
+    for (;;) { this.k(2); if (ax === dx) break; bp++; dx = w16(dx + 0x20); cx--; this.k(3); if (cx === 0) break; }
+    this.wr16(0x38b2, bp);
+    this.k(3);
+    return { ax, bp, cx, dx };
+  }
+  /** 0xBA54: dots up to column 30 (`cout`) */
+  private dots(fill = 0x2e, ret = true) {
+    for (;;) {
+      const bp = this.r8(0x3bdc);
+      this.out.cx = bp; this.out.bp = bp;
+      this.k(6);
+      if (bp >= 0x1e) break;
+      this.k(1); this.cout(fill); this.k(1);
+    }
+    this.out = { ...this.keep(), ax: ((this.out.ax ?? 0) & 0xff00) | fill };
+    if (ret) this.k(1);
+  }
+  /** 0xB9E2: monster BX's condition (DS:0x3879 + its index: a word of the table DS:0x37B4 by its highest bit, 0xFF the last) after dots, or its hit
+   *  points against the record (DS:0x3888, record byte 0x11): unhurt = blanks and a blank line, hurt = dots and the string DS:0x37A9 */
+  private moncon(bx: number) {
+    this.k(1);
+    const sm = this.setmony2(bx);
+    let bp = sm.bp;
+    this.out = { ...this.keep(), ax: sm.ax, bp: sm.bp, cx: sm.cx, dx: sm.dx };
+    const al = this.r8(bp + 0x3879);
+    this.k(3);
+    if (al !== 0) {
+      this.w8(0x3bb8, al); this.k(2); this.dots();
+      let a = this.r8(0x3bb8), b: number;
+      this.k(3);
+      if (a === 0xff) { b = 8; this.k(2); }
+      else {
+        b = 0; this.k(2);
+        for (;;) { const c = a & 0x80; a = (a << 1) & 0xff; this.k(2); if (c) break; b++; this.k(3); if (b >= 7) break; this.k(1); }
+      }
+      this.wr16(0x3bd4, this.r16((b << 1) + 0x37b4)); this.k(4); this.ptext(); this.k(1);
+      this.out = { ...this.out, bx: b << 1 };
+      return;
+    }
+    const hp = this.r8(bp + 0x3888);
+    const di = this.r16(0x3cb4);
+    this.k(5);
+    this.out = { ...this.out, di };
+    if (hp !== this.r8(w16(0x11 + di))) { this.k(1); this.dots(); this.wr16(0x3bd4, 0x37a9); this.k(2); this.ptext(); this.k(1); this.out = { ...this.out, bx }; return; }
+    this.dots(0x20, false);
+    this.k(1); this.blankLine(); this.k(1);
+    this.out = { ...this.out, bx };
+    bp = 0;
+  }
+  /** `pmonst` 0xB958: the monster list (rows 0..14 at column 11: '+' for the ones in melee range DS:0x3C11, the letter, the name, the condition), blank
+   *  rows to row 15 */
+  pmonst() {
+    this.w8(0x3bdc, 0xb); this.w8(0x3bdd, 0);
+    const n = this.r8(0x3c1d);
+    this.k(7);
+    let bx = 0, cx: number | undefined, bp = n;
+    if (n === 0) { this.w8(0x3bdc, this.r8(0x3bdc) - 1); this.k(2); this.blank3(); this.k(1); }
+    else {
+      for (let bl = 0; ;) {
+        this.k(2);
+        if (bl < this.r8(0x3c11)) { this.k(2); this.k(1); this.cout(0x2b); } else { this.k(1); this.k(1); this.cout(0x20); }
+        this.k(6); this.cout(0x41 + bl);
+        this.k(2); this.cout(0x29);
+        this.w8(0x3bdc, this.r8(0x3bdc) + 1); this.w8(0x3bba, bl);
+        this.k(3); this.pmonname(bl);
+        this.k(3); this.moncon(this.r8(0x3bba));
+        bl = this.r8(0x3bba);
+        bp = 0xb; cx = 0xb; this.w8(0x3bdc, 0xb);
+        bl++; this.w8(0x3bdd, bl);
+        this.k(9);
+        bx = bl;
+        if (!(bl < this.r8(0x3c1d))) break;
+      }
+    }
+    for (;;) {
+      this.k(3);
+      if (this.r8(0x3bdd) === 0xf) break;
+      bp = 0xa; cx = 0xa; this.w8(0x3bdc, 0xa);
+      this.k(4); this.blank3(); this.k(1);
+    }
+    this.k(1);
+    this.out = { ...this.out, ax: ((this.out.ax ?? 0) & 0xff00) | 0xf, bx, bp, f: [0, 1, 0, 0], ...(cx !== undefined ? { cx } : {}) };
+  }
+  /** 0xBFAC: rows 16..18 blanked (`puttoscr` of a blank at every column) */
+  private blankParty() {
+    this.k(2);
+    for (let bl = 0; bl < 0x28; bl++) { for (const dl of [0x12, 0x10, 0x11]) { this.k(3); this.puttoscr(0x20, bl, dl); } this.k(3); }
+    this.k(1);
+    // AL the blank (AH as it was), BX past the last column, CX / DX the last `puttoscr`'s column and row; flags of `cmp bl, 40`
+    const o = this.keep();
+    if (o.ax !== undefined) o.ax = (o.ax & 0xff00) | 0x20; else o.al = 0x20;
+    this.out = { ...o, bx: 0x28, cx: 0x27, dx: 0x11, f: [0, 1, 0, 0] };
+  }
+  /** `pcharn` 0xBB02: rows 16..18 blanked, the members' numbers and names (two a row, columns 1 / 22), then `pcharco` */
+  pcharn() {
+    this.k(1); this.blankParty();
+    const n = this.r8(0x3bc0);
+    const pos: [number, number, number][] = [[1, 0x10, 7], [0x16, 0x10, 4], [1, 0x11, 6], [0x16, 0x11, 4], [1, 0x12, 4], [0x16, 0x12, 4]];
+    for (let i = 0; i < 6; i++) {
+      const [col, row] = pos[i];
+      if (i === 0) { this.w8(0x3bdd, 0x10); this.w8(0x3bdc, 0); this.w8(0x3bdc, 1); this.k(7); }
+      else if (i === 2) { this.w8(0x3bdd, 0x11); this.w8(0x3bdc, 1); this.k(6); }
+      else if (i === 4) { this.w8(0x3bdc, 1); this.k(4); }
+      else { this.w8(0x3bdc, col); this.k(4); }
+      this.cout(0x31 + i);
+      this.k(2); this.cout(0x29);
+      this.w8(0x3bdc, this.r8(0x3bdc) + 1); this.wr16(0x3bd4, this.r16(0x3ca8 + 2 * i));
+      this.k(4); this.ptext();
+      void row;
+      if (i === 5) break;
+      if (i === 3) { this.w8(0x3bdd, 0x12); this.k(5); } else this.k(3);
+      if (n === i + 1) { if (i < 2) this.k(1); break; }
+    }
+    this.k(1); this.pcharco(); this.k(1);
+  }
+  /** `pcharco` 0xBD9A: rows 16..18, a '*' before each member whose byte 0x3F is set (else a blank), two a row (columns 0 / 21) */
+  pcharco() {
+    this.w8(0x3bdc, 0); this.w8(0x3bdd, 0x10); this.wr16(0x38bc, 0x3ca8);
+    this.k(7);
+    let bl = 0, cx: number | undefined;
+    const n = this.r8(0x3bc0);
+    for (;;) {
+      const si = this.r16(this.r16(0x38bc));
+      this.out = { ...this.out, si, di: this.r16(0x38bc) };
+      const al = this.r8(w16(0x3f + si));
+      this.k(6);
+      if (al !== 0) { this.k(2); this.cout(0x2a); this.k(1); } else { this.k(2); this.cout(0x20); }
+      bl = (bl + 1) & 0xff;
+      this.k(3);
+      if (bl === n) break;
+      this.wr16(0x38bc, this.r16(0x38bc) + 2);
+      this.k(6);
+      if (bl & 1) { cx = 0x15; this.w8(0x3bdc, 0x15); this.k(4); }
+      else { cx = 0; this.w8(0x3bdc, 0); this.w8(0x3bdd, this.r8(0x3bdd) + 1); this.k(5); }
+    }
+    this.k(1);
+    this.out = { ...this.out, bx: bl, bp: 0x3f, f: [0, 1, 0, 0], ...(cx !== undefined ? { cx } : {}) };
   }
 
   // ---------------------------------------------------------------- view
@@ -575,6 +915,8 @@ export class Scr {
     this.io.out(0x3c5, 0xf);
     for (let i = 0; i < 0x578 * 2; i++) { vram.w8(di, back.r8(si)); si = w16(si + 1); di = w16(di + 1); }
     this.k(7);
+    // AX 0xA000 with AL = the last map mask, BX 4, CX 0, DX the sequencer data port; flags of the last `add di, 40` (0x1428 -> 0x1450)
+    this.out = { ...this.keep(), ax: 0xa00f, bx: 4, cx: 0, dx: 0x3c5, si, di, f: [0, 0, 0, 0] };
   }
   /** `scrn` 0x120D: the view's 128 lines x 30 bytes of the back buffer cleared (four planes on EGA) */
   scrn() {
@@ -595,9 +937,20 @@ export class Scr {
       this.k(5);
     }
     this.k(2);
+    // AX / DX / BP the row sizes and plane count, BX 0x80, CX 0, SI past the last row, DI past its last plane; flags of `cmp bx, 0x80`
+    this.out = { ax, bx: 0x80, cx: 0, dx, si, di: w16(si - dx + bp * 0x1f40), bp, f: [0, 1, 0, 0] };
   }
   /** `getod` 0xD5B: the overlay data byte BX */
-  getod(bx: number): number { this.k(6); return this.r8(this.r16(0x132) + bx); }
+  /** `getod` 0xD5B: byte BX of the screen's data (DS:[0x132] + BX) in AL; SI saved; flags of `add si, bx` */
+  getod(bx: number): number {
+    this.k(6);
+    const base = this.r16(0x132), sum = base + (bx & 0xffff), r = sum & 0xffff;
+    const al = this.r8(r);
+    const of = (~(base ^ bx) & (base ^ r) & 0x8000) ? 1 : 0;
+    this.out = { ...this.keep(), al, f: [sum > 0xffff ? 1 : 0, r === 0 ? 1 : 0, r >> 15, of] };
+    if (this.out.ax !== undefined) { this.out.ax = (this.out.ax & 0xff00) | al; delete this.out.al; }
+    return al;
+  }
   /** `plot` 0xDA7 (EGA path 0xE99): the shape `DS:0x3C50` selects (buffer 0 / 1 / 2 by its 0x55 / 0xAA bits) copied into the back buffer: 4 planes, CS:0xDA1
    *  bytes a line, (DS:0x3C45 << 4) lines, from DS:0x3C48 + yoff to toy + (8 - DS:0x3C45) * 8 * DS:0x3C0, source stride DS:0x3D1 */
   plot() {
@@ -610,11 +963,12 @@ export class Scr {
     this.k(1);
     this.wr16(0x3ba, this.r16(bx + 0x9e));
     const a8 = b8(b8(8 - this.r8(0x3c45)) << 3);
-    const ax = w16(((a8 & 0x80 ? a8 | 0xff00 : a8) * this.r16(0x3c0)) & 0xffff);
+    const prod = (a8 & 0x80 ? a8 | 0xff00 : a8) * this.r16(0x3c0), ax = w16(prod & 0xffff), dh = (prod >>> 24) & 0xff;
     let di = w16(this.r16(0x3cd) + ax);
     let si = w16(this.r16(0x3c48) + this.r16(0x3cf));
     let dl = b8(this.r8(0x3c45) << 4);
     const back = this.sg(this.r16(0x9c));
+    let cf = 0;
     this.k(18);
     do {
       const shp = this.sg(this.r16(0x3ba));
@@ -625,11 +979,14 @@ export class Scr {
         for (let i = 0; i < n; i++) { back.w8(d, shp.r8(s)); s = w16(s + 1); d = w16(d + 1); }
       }
       di = w16(this.cr16(0xda5) + 0x28);
-      si = w16(this.cr16(0xda3) + this.r16(0x3d1));
+      const sum = this.cr16(0xda3) + this.r16(0x3d1);
+      si = w16(sum); cf = sum > 0xffff ? 1 : 0;
       dl = b8(dl - 1);
       this.k(32);
     } while (dl !== 0);
     this.k(2);
+    // `mul` left DX's high byte, the loop DL = 0; flags: CF of `add si, [0x3D1]`, the rest of `dec dl`
+    this.out = { ...this.keep(), ax, bx, cx: 0, dx: dh << 8, si, di, f: [cf, 1, 0, 0] };
   }
   /** one wall piece of `draw`: the plot parameters from the tables at `t` (indices: CS:0xDA1 width, 0x3D1 stride, 0x3CD toy, 0x3C45 depth, 0x3CF yoff) */
   private piece(bx: number, t: [number, number, number, number, number]) {
@@ -824,6 +1181,81 @@ export class Scr {
     // outgoing registers: AH from the last `nextwall` (its column end), AL the last table byte, DX its high word, BX / SI the counts, DI the table,
     // BP the last source byte, CX 0; flags of the last `inc bx`
     this.out = { ax: (lastEnd & 0xff00) | this.r8(lastP + 0x472 + 0x700), bx: 0x15e0, cx: 0, dx: (lastProd >>> 16) & 0xffff, si: 0x2bc0, di: 0x472, bp: lastP, f: [0, 0, 0, 0] };
+  }
+  /** `loadcas` 0xDC16 (BX = 6), `treaspix` 0xDC19 (BX + 0x41), `monstpix` 0xDC1C (BX = the picture): a MONPIX.DTA picture onto the screen. The picture's two
+   *  colours (DS:0x90E1 + 2 BX) through `buildega` (0xDF38, EGA), `readmon_` 0x222 -> `readpix_` (the file layer), `uncomp` into DS:0x86F8 (26 bytes a line,
+   *  96 lines), `grmovsw` (`ega_movsw` 0x892) of each line through the word table CS:0x68D into DS:0x5238, then `to_ega_s` 0x9D9 into A000 at (8, 16) */
+  loadcas() { if (!this.pics()) { this.call('loadcas'); return; } this.k(1); this.treaspix(6); }
+  treaspix(bx: number) { if (!this.pics()) { this.call('treaspix', [bx]); return; } this.k(1); this.monstpix(w16(bx + 0x41)); }
+  /** without both picture files the three are leaves that return at once (the engine's stub set) */
+  private pics() { const pix = this.io.pix; return !!(pix?.wallpix && pix?.monpix); }
+  monstpix(bx: number) {
+    const pix = this.io.pix;
+    if (!this.pics()) { this.call('monstpix', [bx]); return; }
+    this.wr16(0x90b8, bx);
+    this.k(2);
+    // 0xDF38
+    this.k(2);
+    if (this.adapter() >= 2) {
+      const b = w16(bx << 1);
+      const c1 = this.r8(w16(b + 0x90e1)), c2 = this.r8(w16(b + 1 + 0x90e1));
+      this.wr16(0xe4, c1 * 0x101); this.wr16(0xe6, c2 * 0x101);
+      this.k(9); this.buildega();
+    }
+    this.k(1);
+    // readmon_ 0x222 -> readpix_ 0x231 (argument 0x55)
+    this.k(1 + 9);
+    this.call('readpix', [0x55, this.r16(0x90b8)]);
+    if (this.io.readpix) this.io.readpix(0x55); else readPixMem(this.m, pix!.monpix!);
+    this.wr16(0xd04, 0x1a); this.wr16(0xd09, 0x9c0);
+    this.k(5);
+    const ds = this.sg(DSEG);
+    this.uncomp(ds, 0x86f8);
+    const dx = this.r16(0xa6);
+    this.k(4);
+    this.ega('monstpix');
+    if (dx !== 0x892) throw new ScrUnsupported(`monstpix: grmovsw ${dx.toString(16)}`);
+    let si = 0x86f8, di = 0x5238;
+    this.k(3);
+    for (let row = 0; row < 0x60; row++) {
+      // ega_movsw: AX = 0 added twice, CX = 13 doubled; each byte through the word table
+      this.k(2 + 3);
+      for (let i = 0; i < 0x1a; i++) { this.sw16(ds, di, this.cr16(0x68d + 2 * this.r8(si))); si = w16(si + 1); di = w16(di + 2); this.k(8); }
+      this.k(1 + 2);
+    }
+    this.k(6);
+    this.toEgaS(0x5238, 0x60, 0x288, 0xd);
+    this.k(1);
+  }
+  /** `to_ega_s` 0x9D9: CX lines of BX bytes a plane from DS:SI (two 4-bit pixels a byte, plane bits dealt by shifts) into A000 at DI, map mask 1 / 2 / 4 / 8 */
+  private toEgaS(si: number, cx: number, di: number, bx: number) {
+    const vram = this.sg(0xa000);
+    this.io.out(0x3c4, 2);
+    this.k(7);
+    let q = [0, 0, 0, 0];
+    for (let row = 0; row < cx; row++) {
+      let d = di;
+      this.k(4);
+      for (let b = 0; b < bx; b++) {
+        this.k(2);
+        for (let w = 0; w < 2; w++) {
+          const lo = this.r8(si), hi = this.r8(w16(si + 1)); si = w16(si + 2);
+          for (const v of [lo, hi]) for (let i = 0; i < 8; i++) q[i & 3] = ((q[i & 3] << 1) | ((v >> (7 - i)) & 1)) & 0xff;
+          this.k(35);
+        }
+        [1, 2, 4, 8].forEach((mk, p) => { this.io.out(0x3c5, mk); vram.w8(d, q[p]); });
+        d = w16(d + 1);
+        this.k(15);
+      }
+      di = w16(di + 0x28);
+      this.k(5);
+    }
+    this.io.out(0x3c5, 0xf);
+    this.k(4);
+    const r = di, prev = w16(di - 0x28);
+    // AL the last map mask (AH shifted out), BX the line width, CX 0, DX the data port, BP 0; flags of the last `add di, 40`
+    this.out = { ax: 0x0f, bx, cx: 0, dx: 0x3c5, si, di: r, bp: 0, f: [prev + 0x28 > 0xffff ? 1 : 0, r === 0 ? 1 : 0, r >> 15, ((prev ^ r) & (0x28 ^ r) & 0x8000) ? 1 : 0] };
+    q = [];
   }
   /** 0x1423 (EGA): the 2-bit-pair colour table at DI (8 pages of 256: the nibble planes of each source byte) from the two colours in AX */
   private colourTable(ax: number, di: number) {

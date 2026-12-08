@@ -12,7 +12,7 @@ import { expect } from 'vitest';
 import { StrictMem } from '../rules-mem.ts';
 import { imageFetch, OVR_CODE, OVR_DATA } from '../ovr.ts';
 import { rtStubs, x86Video, NeedKey, type RtText } from '../remake/runtime.ts';
-import type { StubDef } from '../x86.ts';
+import type { StubDef, X86 } from '../x86.ts';
 import { Mm1Video, lcgFill } from '../remake/video.ts';
 import { img, maze, sha1, ovr, refillSource, expand } from './retail.ts';
 
@@ -34,7 +34,9 @@ export const unpack = (runs: [number, string][]) => {
 };
 export interface ReplayOpts { keys?: number[]; mazeShift?: number; polls?: number[]; rawWait?: boolean; retail?: (a: number) => number; watch?: number[];
   /** called with the finished stub map and the video before the run (screen-port.test.ts substitutes the ports here) */
-  extra?: (stubs: Map<number, StubDef>, video: Mm1Video) => void }
+  extra?: (stubs: Map<number, StubDef>, video: Mm1Video) => void;
+  /** called with the interpreter before the run (observers: screen-port.test.ts checks the ports' registers at every call) */
+  xhook?: (x: X86, video: Mm1Video) => void }
 
 export function replay(v0: any, o: ReplayOpts = {}) {
   const v = { ...v0, init: unpack(v0.init), wpre: unpack(v0.wpre), fin: unpack(v0.fin) };
@@ -104,6 +106,7 @@ export function replay(v0: any, o: ReplayOpts = {}) {
   const watch = o.watch ? new Map(o.watch.map(a => [a, () => { hits.push(a); }] as [number, () => void])) : undefined;
   const x = x86Video(m, imageFetch(a => cs[a]), stubs, v.args.stops, video, log, watch);
   Object.assign(x, v.regs);
+  o.xhook?.(x, video);
   let stop: number;
   try { x.run(v.args.entry, 60_000_000, !!v.args.enter); stop = x.stop; } catch (e) { if (!(e instanceof NeedKey)) throw e; stop = 0x4582; }
   const ch = m.changes(), fin: Record<string, number> = {};

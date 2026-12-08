@@ -23,6 +23,7 @@ import { ROSTER, ROSTER_SIZE } from './image.ts';
 import type { Call } from '../rules.ts';
 import { framePolls, REF } from './delay-clock.ts';
 import { SOUND, POLL_CLOCKS, clocksToPolls, type SoundSink } from './sound.ts';
+import { installScreenPorts } from '../screen-ports.ts';
 
 /** run-time entry points and terminals (CODE offsets) */
 export const RT = {
@@ -199,6 +200,9 @@ export interface RtOpts {
    *  timer interrupt delivered from this sink's clock; the speaker's port writes go to it. Time spent outside instructions (keyboard polls, delays, a
    *  disk load) advances the clock; the sound-flag waits are frames ('sound' in `dosound`, 'soundwait' before the victory tune). */
   sound?: SoundSink;
+  /** `rt-port-mm1-ega-draw` / `rt-port-mm1-battle` (video runs): the screen layer's TypeScript ports stand in for their routines inside the run (screen-ports.ts:
+   *  memory, video, registers and flags as the routines leave them, their instruction counts on the run's clock), so the image runs only what is not ported */
+  ports?: boolean;
 }
 /** MAZEDATA.DTA and the overlays by name (`SORPIGAL.OVR` ...) */
 export interface ScreenFiles { maze: Uint8Array; ovr(name: string): Uint8Array | undefined }
@@ -232,6 +236,12 @@ export function ovLoad(x: X86, files: ScreenFiles): string {
 /** code ranges whose printing is screen furniture, not a message: pnames / pnames2 / pcomand 0x4118..0x42C3, namestxt 0x83F0..0x8470, the character
  *  sheet notparty / btmview 0x67EF..0x6DEB */
 const FURNITURE: [number, number][] = [[0x4118, 0x42c3], [0x83f0, 0x8470], [0x67ef, 0x6deb]];
+
+/** a call made from inside the screen furniture (a return address on the stack in one of the ranges) */
+const furniture = (x: X86): boolean => {
+  for (let a = x.sp; a < 0xfe00; a += 2) { const r = x.r16(a); if (FURNITURE.some(([lo, hi]) => r >= lo && r < hi)) return true; }
+  return false;
+};
 
 /** the picture leaves the engine runs for real when it has video memory and the picture files: `getshape` (a wall set -> the shape buffers),
  *  `monstpix` / `treaspix` / `loadcas` (a picture -> the back buffer). Their only file access is `readpix_`, replaced by `readPix`. */
@@ -403,7 +413,7 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
   let phase: RtPhase | undefined = o.resume?.phase;
   const marks: string[] = [];
   const watch = o.video ? new Map<number, (x: X86) => void>([[0xbcc, (x: X86) => {
-    for (let a = x.sp; a < 0xfe00; a += 2) { const r = x.r16(a); if (FURNITURE.some(([lo, hi]) => r >= lo && r < hi)) return; }
+    if (furniture(x)) return;
     const c = { w: new Map<number, number>() }; putsModel({ r8: a => x.mem.r8(a), r16: a => c.w.get(a) ?? x.mem.r16(a), w16: (a, v) => c.w.set(a, v) }, texts);
   }]]) : undefined;
   if (watch && o.sound) {
@@ -435,6 +445,8 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
     });
     chain(SOUND.VIC_DONE, () => end('soundwait'));
   }
+  // the ports log their text as the watch on `puts` does (furniture by the stack test; the party lines and the command list inside the ports themselves)
+  if (o.video && o.ports) installScreenPorts(stubs, o.video, { pix: o.pix, texts, quiet: furniture, count: true });
   if (watch) {
     for (const [a, p] of Object.entries(PHASES)) watch.set(Number(a), () => { phase = p; });
     for (const [a, k] of Object.entries(MARKS)) { const ph = watch.get(Number(a)); watch.set(Number(a), x => { ph?.(x); marks.push(k); }); }

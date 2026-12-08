@@ -24,7 +24,7 @@ diverges in play where vectors are thin.
 | Wizardry 6 | 0 | - | - | the engine runs ports over the user's data; Unicorn is oracle only |
 | MM2 | **0** (R1-R10 retired by 2026-12-08; M5 closed R1 and R5) | - | - | the engine imports no interpreter module; `m68k.ts` / `cpu.ts` / `screenrun.ts` are test oracles |
 | MM1-on-MM2 | 6 | 1 (XGATE) | 5 (inherits MM2's view/item page; NES and SNES art) | the NES/SNES boots are art only |
-| MM1 | 6 entry families, covering most of MM.EXE; 2 left (X1, X4) after P1 and the first P2 subset (2026-12-08) | nearly all | - | the big one: events, screens, battle, sound; start-up, the engine's screen loads and an arrival's `draw` are ports |
+| MM1 | 6 entry families, covering most of MM.EXE; 2 left (X1, X4) after P1, P2 and the P3 battle screen (2026-12-08) | nearly all | - | the big one: events, battle logic, sound; start-up, the engine's screen loads, an arrival's `draw` and the screen routines inside the X1 runs (text, clears, pictures, battle screen; `screen-ports.ts`) are ports |
 
 Biggest items: MM1's `rtRun` event / battle / screen runs (L, the whole game outside movement), MM1's sound player (M).
 MM2 is done (2026-12-08).
@@ -92,7 +92,7 @@ Clean-up after M4 (2026-12-08): the service runner keeps no blit collector (`rem
 
 | id | Site | Routine | For the player | How often | Pinned by | Size / risk |
 |---|---|---|---|---|---|---|
-| X1 | `engine.ts` `script` / `scriptRun` -> `rtRun` (runtime.ts:411, terminals `TERMINALS_V6`) | from `stclr` 0x11D3 / `inwait` 0x4CDC: overlay special-cell handlers (598 + 11 gated), shops, temple, tavern, training, food, statues, inn + main menu, chest `search` 0x3740 / trap 0x3749, encounter 0x2F87, greeting, `combat` 0x9736 + round driver, `victory` / `runcomb`, `alldead` 0x6555, creation 0x530C, view all 0x5CC6, `loadnext` 0x509D + `loadmaze` 0xD35, the screens they draw (`plot`, `getshape`, `ph2`... inside those runs) and `wait_` 0x4582 (RNG reseed per key) | nearly the whole game outside movement; **narrowed 2026-12-08 (P2 first subset):** an arrival runs `draw` 0xF45 up to `stclr` as a port (`Scr.draw`, with `plot`, `getod`, `setgraph` / `to_ega`, `scrn`) and hands the image run the registers at `stclr`; the screen loads the engine itself makes run `loadtype` / the message / `resfrinn` as ports (X2, X3) | every non-move key and every arrival | `rtcell`, `rtinn`, `rtbattle`, `rtview`, `rtscreen`, `rtdead`, `rtexplore`, `rtname`, `rtgate`, `rttrap` units; `battle-image.test.ts`, `world-image.test.ts`, `rt-replay.ts`; ports exist for rounds/combat (`round.ts`), spells, world, events model in the m1m2 translator | L / high: the drawing layer (EGA planes, fonts, shapes) and 600 overlay handlers |
+| X1 | `engine.ts` `script` / `scriptRun` -> `rtRun` (runtime.ts:411, terminals `TERMINALS_V6`) | from `stclr` 0x11D3 / `inwait` 0x4CDC: overlay special-cell handlers (598 + 11 gated), shops, temple, tavern, training, food, statues, inn + main menu, chest `search` 0x3740 / trap 0x3749, encounter 0x2F87, greeting, `combat` 0x9736 + round driver, `victory` / `runcomb`, `alldead` 0x6555, creation 0x530C, view all 0x5CC6, `loadnext` 0x509D + `loadmaze` 0xD35, the screens they draw (`plot`, `getshape`, `ph2`... inside those runs) and `wait_` 0x4582 (RNG reseed per key) | nearly the whole game outside movement; **narrowed 2026-12-08 (P2 first subset):** an arrival runs `draw` 0xF45 up to `stclr` as a port (`Scr.draw`, with `plot`, `getod`, `setgraph` / `to_ega`, `scrn`) and hands the image run the registers at `stclr`; the screen loads the engine itself makes run `loadtype` / the message / `resfrinn` as ports (X2, X3); **narrowed again 2026-12-08 (P2 rest, P3 battle screen):** inside every X1 run the screen routines of `screen-ports.ts` `PORTS` are ports (`installScreenPorts`, `RtOpts.ports`: registers, flags and instruction counts as the routines leave them); the image still runs the control flow, the rules and a few screen routines not yet ported (`backview`, `namestxt`, `btmview`, `escbtm`, `notparty`) | every non-move key and every arrival | `rtcell`, `rtinn`, `rtbattle`, `rtview`, `rtscreen`, `rtdead`, `rtexplore`, `rtname`, `rtgate`, `rttrap` units; `battle-image.test.ts`, `world-image.test.ts`, `rt-replay.ts`; ports exist for rounds/combat (`round.ts`), spells, world, events model in the m1m2 translator | L / high: the 600 overlay handlers, the battle / town / menu control flow (the drawing layer is ported) |
 | X2 | **retired 2026-12-08** (P1) | `loadtype` 0x4639 with `getshape` 0x128C (`uncomp`, `nextwall`, the colour table 0x1423, the plane split) | the view's wall art per screen | per screen entry | `rtscreen`; `__tests__/screen-port.test.ts` (every MAZEDATA screen with the real WALLPIX.DTA, whole DS / CS / video and instruction count equal; whole runs) | done: `tools/mm1/screen.ts` `Scr.loadtype`, called by `engine.ts` `enter` |
 | X3 | **retired 2026-12-08** (P1) | `loadnext` message 0x50AF + `resfrinn` 0x45EB (`clrp2`, `pcomand` with `buildega`, `pnames2`) | the exit message and bottom rows | per screen exit / new game / inn exit | `rtview5`, `rtexplore` whole runs with the ports in place; port vs image on every screen | done: `Scr.loadMsg`, `Scr.resfrinn` (`engine.ts` `loadNext`, `resfrinn`) |
 | X4 | `sound.ts:107` (`new X86` with `X86Timer`) | `dosound` 0x1AD6, `noises` 0x1AB3, `Sound_` 0x187A, `Noteoff_` 0x197B, INT 8 0x18ED | PC-speaker sound | per sound | `units_sound.py` `sound` (synthetic, whole), `sndretail` (hashes) | M / medium: timer model hyp parts must be kept as they are |
@@ -183,19 +183,26 @@ Order by frequency and by what is already ported:
 - **P1 set-up and leaves (S). Done 2026-12-08.** X5 (`egaSetup`, `startUp`) as computed tables; X6 closed (not a use). X3 `loadnext`
   message and `resfrinn`, X2 `loadtype` with a `getshape` port. Guard: `tools/mm1/remake/runtime-guard.test.ts` (allowed: `runtime.ts` X1,
   `sound.ts` X4, `tools/mm1-on-mm2/gate-run.ts` G1; the list may only shrink).
-- **P2 EGA drawing layer (M-L). First subset done 2026-12-08.** `tools/mm1/screen.ts` ports `draw` 0xF45 (view from WALLPIX via
-  `getshape`/`plot`), the text layer (`puts` with its nine writers, `ph1`/`ph2`/`ph3` and their one-character forms, `ptext`, `cout`; `pdec` is written but unpinned: no vector calls it),
-  the clears (`clrp1`/`clrp2`/`clrp12`, `clrall7`/`clrall72`, `clrbtm2`, `clr1719b`, `clr40`, `clr13to19`, `clrtext4`/`clr2024`), `home`,
-  `outline`, `settext`/`colorset`, `setgraph`/`to_ega`, `scrn`, `pnames`/`pnames2`, `pcomand`/`buildega` over `video.ts`. Each equals its routine
-  alone on `rtscreen` (memory footprint, call log, ports, ints, planes, back buffer, instruction count). Registers and flags at return are
-  modelled for the text layer, `loadtype`/`getshape`, the message, `resfrinn` and `draw`; those are substituted into every `rtview`, `rtview5`,
-  `rtbattle`, `rtdead`, `rtexplore`, `rtname`, `rtgate`, `rttrap` run and stay strictly equal. The engine runs the subset it calls outside X1
-  (an arrival's `draw`, the engine's own screen loads), with an engine-level parity test against the image path
-  (`tools/mm1/remake/port-parity.test.ts`). Still open in P2: register outputs for the clears / party lines / command list (callers read
-  them), and `clear7`, `backview`, `monstpix`, `treaspix`, `loadcas`, which only X1 runs call.
-- **P3 battle (M).** `encounter` -> greeting -> `combat` -> round driver -> `victory`/`runcomb`/`alldead`: the
-  rules are ported already (`round.ts`, `combatInit`, `CombatLoop`, spells, after); what remains is the
-  screens and the key waits. Vectors: `rtbattle`, `battle-image.test.ts`, `rtdead`.
+- **P2 EGA drawing layer (M-L). Done 2026-12-08 but `backview`.** `tools/mm1/screen.ts` ports `draw` 0xF45 (view from WALLPIX via
+  `getshape`/`plot`), the text layer (`puts` with its nine writers, `ph1`/`ph2`/`ph3` and their one-character forms, `ptext`, `cout`, `pdec`),
+  the clears (`clrp1`/`clrp2`/`clrp12`, `clrall7`/`clrall72`, `clrbtm2`, `clr1719b`, `clr40`, `clr13to19`, `clrtext4`/`clr2024`, `clear7`), `home`,
+  `outline`, `settext`/`colorset`, `setgraph`/`to_ega`, `scrn`, `pnames`/`pnames2`, `pcomand`/`buildega`, the pictures `monstpix` 0xDC1C,
+  `treaspix` 0xDC19, `loadcas` 0xDC16 (`readpix_` + `uncomp` + the row copy + the EGA split) over `video.ts`. Registers and flags at return are
+  modelled for every port. Checks: each alone on `rtscreen`; **every call** of every port in the first 150 vectors of `rtbattle`, `rtview`,
+  `rtview5`, `rtdead`, `rtexplore`, `rtname`, `rtgate`, `rttrap` (registers, flags, instruction count against the routine run from the image:
+  `__tests__/port-regs.test.ts`, null control: a count one off); and all ports substituted at once in every whole recorded run, strictly equal
+  (`__tests__/screen-port.test.ts`). The engine installs the ports in its X1 runs (`RtOpts.ports`, their counts on the run's clock and sound
+  timer, `delay`'s `machdelay` through the run's own stub for frames and sound), with an engine-level parity test against the image path
+  (`tools/mm1/remake/port-parity.test.ts`). `monstpix` also replaces MM1-on-MM2's picture run (`art-pictures.ts` no longer calls `rtRun`).
+  Left: `backview` 0x74B6 (`mov al, [0x2686]; jmp viewmo`: the character sheet and its key loop, which belongs to P4).
+- **P3 battle (M). Battle screen done 2026-12-08; the control flow still runs from the image.** Ported: `puttoscr` 0xC5AD, `escl` / `escleft`,
+  `clropt` 0xBFD1, `clragone` 0xBFE9, the battle `delay` 0xC219, `pdatal` 0xB6CE, `pround` 0xB776, `pnums` 0xB79F, `pinit` 0xB892, `pmonst`
+  0xB958 (with `setmony2` / `setmony`, the dots, the condition line), `pmonname` 0xBA6B, `pcharn` 0xBB02, `pcharco` 0xBD9A; checked as P2
+  above (`rtbattle`, `rtdead`). Open: `encounter` -> greeting -> `combat` -> round driver -> `victory`/`runcomb`/`alldead` as one TypeScript
+  driver over `round.ts` / `spells.ts` / `after.ts`. The obstacle is the sound clock, not the rules: the engine's sound stream is stamped by
+  the PC timer, which counts the game's instructions, and the rule ports carry no instruction counts. A TS driver needs either counts for
+  every rule path (each rule port gains `k()` counting, checked against the same vectors) or a sound clock decoupled from instruction counts
+  (a behaviour change: the timer would move by a model, hyp). Vectors: `rtbattle`, `battle-image.test.ts`, `rtdead`.
 - **P4 main loop and town (M).** `inwait` commands, `wait_` with its reseed, inn, main menu, creation,
   view-all, shops/temple/tavern/training/food (ports in `world.ts` and pass-5 modules cover the rules).
   Vectors: `rtexplore`, `rtname`, `rtinn`, `rtcell`.

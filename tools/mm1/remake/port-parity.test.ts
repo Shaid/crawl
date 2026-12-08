@@ -3,7 +3,9 @@
  * (tools/mm1/screen.ts: `loadtype`, the `loadnext` message, `resfrinn`, `draw` up to `stclr`) against the same engine running those routines from the image
  * (`mm1Oracle.image`, test only), command by command: events, the whole DS / CS, the video (planes, back buffer, shape buffers, map mask), the frames, the
  * sound stream and the sound clock, the mode and the view. Scenarios: a new game in each town, the main menu start, seeded walks with screen loads
- * (edge exits, `loadnext`), handlers answered by keys, a save in mid-walk restored (and old saves made by the image path load and play on the port path).
+ * (edge exits, `loadnext`), handlers answered by keys, a save in mid-walk restored (and old saves made by the image path load and play on the port path);
+ * since P2's rest and the P3 battle screen (the X1 runs with `RtOpts.ports`): battles from debug encounters won, fled and lost (the death screen, the main
+ * menu), a save mid-battle restored on both paths.
  * Needs the user's files (data/mm1/dosega); skips without them.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -102,6 +104,87 @@ describe.skipIf(!have)('engine: the screen-layer ports equal the image path comm
     expect(loads).toBeGreaterThanOrEqual(4);
     expect(arrivals).toBeGreaterThan(250)   // 278 observed (7 walks x 150 commands);
     expect(specials).toBeGreaterThan(5);
+  });
+  // P3 (`rt-port-mm1-battle`): encounters and battles with the battle screen's ports inside the runs; fights won, fled and lost, a save mid-battle
+  let battles = 0, overs = 0;
+  const results: Record<string, number> = {};
+  for (const [seed, town, keys] of [[11, 1, [0x31, 0x41, 0x41, 0x41]], [12, 2, [0x31, 0x52]], [13, 3, [0x32, 0x41, 0x0d]], [14, 4, [0x31, 0x41, 0x46, 0x41]], [15, 5, [0x31, 0x41]], [16, 1, [0x33, 0x41, 0x1b, 0x0d]]] as const) {
+    it(`battles from town ${town} (seed ${seed}): debug encounters played by keys, 200 commands`, () => {
+      const a = Mm1Engine.newGame(W(), seed, { town });
+      const b = withImage(() => Mm1Engine.newGame(W(), seed, { town }));
+      const r = lcg(seed * 104729);
+      let k = 0;
+      for (let i = 0; i < 200 && a.mode !== 'over'; i++) {
+        // battle.test's driver (A while the option line offers it, else B), the walk's own keys now and then (R = run among them)
+        const vm = Mm1Engine.view(a).mode;
+        const key = vm === 'battle' && r() < 0.8 ? (a.mem.r8(0x38b7) !== 0x20 ? 0x41 : 0x42) : vm === 'greeting' && r() < 0.7 ? 0x41 : r() < 0.6 ? keys[k++ % keys.length] : [0x0d, 0x1b, 0x41, 0x52][Math.floor(r() * 4)];
+        const c: Mm1Cmd = a.mode === 'explore' ? (i % 25 === 0 ? { kind: 'encounter' } : cmdFor(a, r)) : { kind: 'key', key, polls: 1000 + i };
+        const ea = Mm1Engine.step(a, [c]);
+        const eb = withImage(() => Mm1Engine.step(b, [c]));
+        expect(stripPre(ea), `events at ${i} ${JSON.stringify(c)}`).toBe(stripPre(eb));
+        expect(digest(a), `state at ${i}`).toEqual(digest(b));
+        battles += ea.filter(e => e.what === 'encounter').length;
+        for (const e of ea) if (e.what === 'battle') results[e.result] = (results[e.result] ?? 0) + 1;
+        if ((a.mode as string) === 'over') overs++;
+        if (i === 120 && a.mode !== 'explore') {
+          // a save mid-battle (or mid-event), restored on both paths
+          const sa = Mm1Engine.save(b);
+          const a2 = Mm1Engine.restore(W(), sa), b2 = Mm1Engine.restore(W(), sa);
+          for (const kk of [0x41, 0x0d, 0x1b]) {
+            const c2: Mm1Cmd = { kind: 'key', key: kk, polls: 77 };
+            expect(stripPre(Mm1Engine.step(a2, [c2]))).toBe(stripPre(withImage(() => Mm1Engine.step(b2, [c2]))));
+            expect(digest(a2)).toEqual(digest(b2));
+          }
+        }
+      }
+    });
+  }
+  it('fights fled: R at the greeting and at the battle options (both paths equal; a flight that fails plays the round)', () => {
+    let ran = 0;
+    for (const seed of [31, 32, 33, 34]) {
+      const a = Mm1Engine.newGame(W(), seed, { town: 2 });
+      const b = withImage(() => Mm1Engine.newGame(W(), seed, { town: 2 }));
+      for (let i = 0; i < 120; i++) {
+        const vm = Mm1Engine.view(a).mode;
+        const c: Mm1Cmd = a.mode === 'explore' ? { kind: 'encounter' } : { kind: 'key', key: vm === 'greeting' || vm === 'battle' ? (a.mem.r8(0x38b7) !== 0x20 && i % 3 === 2 ? 0x41 : 0x52) : 0x0d, polls: 300 + i };
+        const ea = Mm1Engine.step(a, [c]);
+        const eb = withImage(() => Mm1Engine.step(b, [c]));
+        expect(stripPre(ea), `seed ${seed} events at ${i}`).toBe(stripPre(eb));
+        expect(digest(a), `seed ${seed} state at ${i}`).toEqual(digest(b));
+        ran += ea.filter(e => e.what === 'battle' && e.result === 'ran').length;
+      }
+    }
+    console.log('fled', ran);
+    expect(ran).toBeGreaterThan(0);
+  });
+  it('a fight lost: the party at 1 HP, a debug encounter fought by keys to the death screen and on (alldead, main menu, inn)', () => {
+    let deaths = 0;
+    for (const seed of [21, 22, 23]) {
+      const a = Mm1Engine.newGame(W(), seed, { town: 1 });
+      const b = withImage(() => Mm1Engine.newGame(W(), seed, { town: 1 }));
+      for (const st of [a, b]) for (let i = 0; i < st.mem.r8(0x3bc0); i++) st.mem.w16(0x45fc + 0x80 * i + 0x33, 1);
+      const r = lcg(seed);
+      const kinds = new Set<string>();
+      for (let i = 0; i < 160; i++) {
+        // round5.test's death: attack at the greeting, then only block
+        const vm = Mm1Engine.view(a).mode;
+        const c: Mm1Cmd = i === 0 ? { kind: 'encounter' } : a.mode === 'explore' ? cmdFor(a, r) : { kind: 'key', key: vm === 'greeting' ? 0x41 : vm === 'battle' ? 0x42 : 0x0d, polls: 500 + i };
+        const ea = Mm1Engine.step(a, [c]);
+        const eb = withImage(() => Mm1Engine.step(b, [c]));
+        expect(stripPre(ea), `seed ${seed} events at ${i}`).toBe(stripPre(eb));
+        expect(digest(a), `seed ${seed} state at ${i}`).toEqual(digest(b));
+        if (a.event?.kind) kinds.add(a.event.kind);
+        if (ea.some(e => e.what === 'alldead')) deaths++;
+      }
+      console.log('lost fight', seed, [...kinds].join(','));
+    }
+    console.log('deaths', deaths);
+    expect(deaths).toBeGreaterThan(0);
+  });
+  it('the battle walks reached encounters', () => {
+    console.log('battles', battles, 'game overs', overs, 'results', JSON.stringify(results));
+    expect(battles).toBeGreaterThanOrEqual(6);
+    expect(results.won ?? 0).toBeGreaterThan(0);
   });
   it('null control: a perturbed port (one shape-buffer byte flipped after loadtype) is seen', () => {
     const a = Mm1Engine.newGame(W(), 7, { town: 1 });

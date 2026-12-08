@@ -263,6 +263,21 @@ game's memory and `video.ts`:
 - Guard: `remake/runtime-guard.test.ts` lists the modules that may still reach `x86.ts` from the shell (`runtime.ts` X1, `sound.ts` X4,
   `tools/mm1-on-mm2/gate-run.ts` G1); the oracle-only overlay runs moved from `ovr.ts` to `ovr-run.ts`.
 
+## Run-time ports, the rest of P2 and the P3 battle screen (2026-12-08)
+
+- Every screen port now models the registers and flags its routine leaves (`Scr.out`, an AL-only value for routines that set only AL) and counts
+  its instructions; `__tests__/port-regs.test.ts` checks both at every call the recorded units make (`rtbattle`, `rtview`, `rtview5`, `rtdead`,
+  `rtexplore`, `rtname`, `rtgate`, `rttrap`; first 150 vectors each), and `__tests__/screen-port.test.ts` substitutes all of them at once in every
+  whole run (strict).
+- New ports: `pdec` (now reached), `clear7`, the pictures `monstpix` / `treaspix` / `loadcas`, and the battle screen: `puttoscr`, `escl` /
+  `escleft`, `clropt`, `clragone`, `delay` 0xC219 (its `machdelay` goes through the run's own stub, so frames and the sound clock are the image's),
+  `pdatal`, `pround`, `pnums`, `pinit`, `pmonst`, `pmonname`, `pcharn`, `pcharco`.
+- The engine runs its X1 runs with the ports in place (`RtOpts.ports`, `screen-ports.ts` `installScreenPorts`; counts on the run's step count and
+  timer); `mm1Oracle.image` (tests) runs them from the image. `remake/port-parity.test.ts` adds battles from debug encounters (won, fled, lost) and a
+  save mid-battle to the walks.
+- MM1-on-MM2's EGA monster picture (`art-pictures.ts`) calls the `monstpix` port instead of an interpreter run.
+- Open: `backview` (P4), the battle control flow as TypeScript (instruction counts on the rule ports, see the inventory's P3 note).
+
 ## Open items (`docs/mm1/TODO.md`)
 
 `mm1-remake-sound-edges`, `mm1-live-capture`, `mm1-remaster-mm2-art`, `mm1-remaster-polish`. Closed by the vector scrub: `mm1-vector-word-byte`. Closed in pass 7: `mm1-ovr-code`, `mm1-rules-world`. Closed in round 7: `mm1-remake-sound`. Closed in pass 6: `mm1-remake-image-explore`, `mm1-remake-name`, `mm1-remake-slide-hold` (hyp, bounded), `mm1-wait-reseed`. Closed in the polish round: `mm1-remake-delay-clock`, `mm1-remake-typeahead`. Closed in round 5: `mm1-remake-alldead`, `mm1-remake-delays`,

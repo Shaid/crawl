@@ -16,7 +16,7 @@
  *   or the whole sheet for the review sheet.
  */
 import { Mm1Mem, image, egaSetup, startUp } from '../mm1/remake/image.ts';
-import { rtRun } from '../mm1/remake/runtime.ts';
+import { Scr } from '../mm1/screen.ts';
 import { Mm1Video, EGA_RGB } from '../mm1/remake/video.ts';
 import { parseAnm, composeAnmFrame, type AnmParsed } from '../mm2/anm.ts';
 import { paletteWordsToRGB, type Image32File } from '../mm2/image32.ts';
@@ -69,9 +69,8 @@ export function egaMonsterScreen(exe: Uint8Array, monpix: Uint8Array, wallpix: U
   const m = base(exe).clone();
   const video = new Mm1Video();
   fill?.(video);
-  // `monstpix` takes the picture number in BX (the engine's stub records it there, runtime.ts LEAVES) and sets `pix_` DS:0x90B8 itself
-  const r = rtRun(m, 0xdc1c, { keys: [], roster: new Uint8Array(0x900), video, pix: { wallpix, monpix }, regs: { bx: img } });
-  if (r.stop !== 'return') throw new Error(`monstpix ${img}: ${r.stop} ${r.why ?? ''}`);
+  // `monstpix` 0xDC1C (picture number in BX) as the port (tools/mm1/screen.ts, `rt-port-mm1-ega-draw`: equal to the routine at every call of the recorded runs)
+  new Scr({ m, seg: video.seg, out: video.out, pix: { wallpix, monpix } }).monstpix(img);
   return video.indices();
 }
 /** MM1's EGA picture `img` as the game draws it */
