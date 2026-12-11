@@ -18,7 +18,7 @@
  *
  * Timing: the interpreter counted every instruction on the sound clock; the rule ports carry no counts. The screen ports report theirs (`Scr.n`, exact); the rule code between
  * two calls is charged `gapCost(prev, next)` instructions from the committed table battle-costs.ts (medians measured on the image runs, `tools/mm1/remake/battle-costs-tool`
- * notes in the file), and `wait_` is charged by its own arithmetic. So the clock follows the image's to within a few ticks; sounds start on the same tick unless a
+ * notes in the file), and `wait_` is charged by its own arithmetic (mainloop.ts: the key poll's count from the listing, the case test by the key). So the clock follows the image's to within a few ticks; sounds start on the same tick unless a
  * call lands within the table's error of a tick boundary (`battle-driver.test.ts`, `port-parity.test.ts` bound it).
  */
 import { Mm1Mem, applyRuns, type Runs } from './image.ts';
@@ -33,7 +33,8 @@ import { encGen, victory, resOut } from '../after.ts';
 import { CombatLoop, combatInit, NeedKey, Handover, WON, RAN, ALLDEAD, NEEDKEY, type Site } from '../round.ts';
 import { Surprise } from '../world.ts';
 import { CS } from '../rules-mem.ts';
-import { gapCost, WAIT_POLL_INSNS, WAIT_KEY_INSNS } from './battle-costs.ts';
+import { gapCost, WAIT_POLL_INSNS } from './battle-costs.ts';
+import { reseed, waitKeyInsns } from './mainloop.ts';
 
 /** a driver state (saved with the game): where the current unit began and the keys since */
 export interface DrvState {
@@ -76,8 +77,10 @@ export class Host implements LiveSink {
   private lastWrites = -1;
   prev = 'start';
   readonly m: Mm1Mem; readonly video: Mm1Video; readonly sink: ClipSink; readonly pix: DrvEnv['pix']; readonly polls: number[];
-  constructor(m: Mm1Mem, video: Mm1Video, sink: ClipSink, pix: DrvEnv['pix'], polls: number[]) {
-    this.m = m; this.video = video; this.sink = sink; this.pix = pix; this.polls = polls;
+  /** the keys as the player gave them (before upper-casing): `wait_`'s case test costs 2, 4 or 5 instructions by the key */
+  readonly keys?: number[];
+  constructor(m: Mm1Mem, video: Mm1Video, sink: ClipSink, pix: DrvEnv['pix'], polls: number[], keys?: number[]) {
+    this.m = m; this.video = video; this.sink = sink; this.pix = pix; this.polls = polls; this.keys = keys;
     sink.onWait = (via, d) => {
       if (d < POLL_CLOCKS) return undefined;
       const p = clocksToPolls(d), f: RtFrame = { units: p / REF.pollsPerUnit, via, planes: grabPlanes(video), polls: p };
@@ -87,8 +90,9 @@ export class Host implements LiveSink {
   }
   /** instructions executed on the game's CPU since the last accounted point */
   charge(n: number) { if (n > 0) { this.sink.t.steps += n; this.sink.t.clock += n * this.sink.t.insn; } }
-  scr(): Scr {
-    return new Scr({ m: this.m, seg: this.video.seg, out: this.video.out, pix: this.pix, calls: [], texts: this.texts,
+  /** a screen port's context; `quiet` = its text is screen furniture (the runtime's FURNITURE ranges), not logged */
+  scr(quiet = false): Scr {
+    return new Scr({ m: this.m, seg: this.video.seg, out: this.video.out, pix: this.pix, calls: [], texts: quiet ? undefined : this.texts,
       leaf: (addr, _name, regs) => { if (addr === 0x661) this.machdelay(regs.ax ?? 0); } });
   }
   /** a screen port run now, its instruction count charged (callers that count the gaps themselves: dead.ts) */
@@ -113,11 +117,9 @@ export class Host implements LiveSink {
     this.charge(WAIT_POLL_INSNS * p);
     m.w8(0x3c06, m.r8(0x3c06) + 1); s.polls(1);
     m.w8(0x3c07, m.r8(0x3c07) + 1);
-    // 0x45B9: the seed bytes from the poll counters and the old seed
-    m.w8(0x3bca, m.r8(0x3c06)); m.w8(0x3bcd, m.r8(0x3c07)); m.w8(0x3bcb, m.r8(0x3bd0)); m.w8(0x3bcc, m.r8(0x3bcf));
-    for (let bp = 4; bp > 0; bp--) m.w8(0x3bce + bp, m.r8(0x3bca + bp));
-    if (m.r8(0x3bcf) === 0) m.w8(0x3bcf, m.r8(0x3bcf) + 1);
-    this.charge(WAIT_KEY_INSNS);
+    // 0x45B9: the seed bytes from the poll counters and the old seed; the key poll's instructions counted off the listing (mainloop.ts `waitKeyInsns`)
+    const z = reseed(m);
+    this.charge(waitKeyInsns(this.keys?.[n] ?? 0x41, z));
     this.origin = s.t.clock;                       // the last key wait of a replayed unit is the step's own key
     s.noteoff(); m.w8(CS + SOUND.FLAG, 0); s.stop();
   }
@@ -155,7 +157,7 @@ export function runDrv(env: DrvEnv, d: DrvState): DrvOut {
   const m = applyRuns(env.base, d.snap);
   const video = Mm1Video.restore(d.vsnap);
   const sink = new ClipSink(d.clip, mm1Clips.index);
-  const host = new Host(m, video, sink, env.pix, d.polls);
+  const host = new Host(m, video, sink, env.pix, d.polls, d.keys);
   // a unit that begins at a command wait: its pending gap was charged when the engine stopped there (the snapshot's clock has it)
   if (d.phase === 'battle' && d.label === 'getcharg') host.prev = 'pending';
   setLive(m, host);

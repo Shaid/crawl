@@ -298,3 +298,26 @@ game's memory and `video.ts`:
 - `remake/dead.ts` is `alldead` CODE+0x6555 as TypeScript: `home`, `settext`, `putod(1,1)`, `loadgo`, `dosound(4)` and the eight `ptext` lines go through the battle driver's `Host` (screen ports, clip sound model); the Enter wait is the engine's own state (`Mm1State.event.dead`, kind `dead`, `waitOf` = 0x6625), a key other than Enter goes round the game's `mykbhit` / `mygetch` loop (one poll, 7 instructions), Enter runs `Noteoff_`, clears the playing flag, the party count and DS:0x3C95..0x3CA7 and starts the main menu (`gostart` 0x5202, still the image's run). Instruction counts between the calls are the listing's, checked on the image run's trace; the sound clock offset to the image path is constant over junk keys and Enter (`dead.test.ts`), and the start's charge equals the image's from the same save (an image-path save one key before the death plays on both paths with equal clocks).
 - Every X1 run now stops at 0x6555 (`RtOpts.deadStop`, off for `mm1Oracle.image`): a trap or handler that wipes the party, a lost battle and the battle driver's death all reach `deadStart`. Old saves made inside the image's death screen resume as the image run (no `dead` mark).
 - What stays X1 is listed in the inventory's X1 row; the plan for the rest is the TODO row `rt-port-mm1-mainloop`: the pattern is one key wait = one TypeScript state, each gap's instruction count from the listing, proved against the image's trace.
+
+## Run-time ports, P4 second piece: `wait_`, the `inwait` dispatch and the first explore handlers (2026-12-12, `rt-port-mm1-mainloop`)
+
+- `remake/mainloop.ts`: `wait_` 0x4582 with its reseed 0x45B9 (a poll without a key 8 instructions, DS:0x3C06 +1 / DS:0x3C07 +3; the key's poll or / js / inc / call,
+  the reseed 29 (+1 when the seed byte ends at 0), mov / call mygetch, the case test 2 / 4 / 5 by the key, push / call `Noteoff_`, the playing flag cleared, pop / ret;
+  AX = the key upper-cased, BP = 0), `chkall` 0x50E3 before `wait1`'s wait (nobody able -> the death screen, dead.ts), and `inwait` 0x4CDC's dispatch for the keys whose
+  handler is ported: V `volume` 0x49F2 (the mute flag CS:0x1879, `Noteoff_` when muting), S / Del `searchit` 0x4A28 (nothing found; a chest left by a battle -> `noises(2)`
+  and the chest flow `search` 0x3740 from the image), Q `quickr` 0x6649 with its condition words 0x694B (screen furniture, not logged, as the runtime's ranges) and its key
+  loop 0x4D0D (Esc -> `setgraph`, `wait1`; a member digit -> 0x4D67 from the image), and every key the dispatch does not take (back to `wait1`), digits past the party included.
+- The engine (`explore` -> `mlRun`): an explore key runs `wait_` and the dispatch as TypeScript; a ported key wait (0x4A1C shared by volume and an empty search, 0x4D10 the
+  quick reference) is the engine's state (`EventRun.ml` = the registers the code holds there; kind `explore`, `waitOf` = the game's return address); any other key starts the
+  image at `inwait` 0x4CDC (or the handler's entry) with the registers the ported code left, so the image's continuation is the one it would have run. `mm1Oracle.image` keeps
+  the whole image path.
+- The battle driver's `Host.wait` charges the key poll by the same count (mainloop.ts `waitKeyInsns`) instead of the measured flat 39.
+- Evidence: `mainloop.test.ts` (seven tests: ported keys, keys handed to the image, the chest, the quick reference with its loop and every condition word, the mute toggle,
+  saves at a ported wait both ways, null controls): events, DS / CS (poll counters and reseeded RNG included), video planes and buffers, frames, the view, the key wait and the
+  sound clock offset to the image path constant to 1e-2 clocks per command (one instruction more anywhere fails it); `port-parity.test.ts`' seeded walks (eight towns x 150
+  commands) now run through it and stay equal; `battle-driver.test.ts`, `dead.test.ts` unchanged.
+- Known divergence (error path only): a key the image run at `inwait` refuses as unmodelled leaves the reseeded memory and the explore mode on the TypeScript path; the image
+  path leaves an un-run event at `wait1` and the memory before the key.
+- Still X1: movement (`mforward` 0x4D7E, back, the turns, the arrival's `stclr`), rest 0x6EE5, bash 0x4BE4, unlock 0x4A6C, order 0x4774, protect 0x48C0, view character
+  `viewmo` 0x6E40 + `backview` 0x74B6, the battle's sub-run from 0x980C, the main menu, the inn, creation, view all (inventory X1 row).
+

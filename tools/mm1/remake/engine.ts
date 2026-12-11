@@ -35,6 +35,7 @@ import { encGen, victory, resOut } from '../after.ts';
 import { CombatLoop, combatInit, Unmodelled, WON, RAN, ALLDEAD, NEEDKEY, type Site } from '../round.ts';
 import { runDrv, Host, type DrvState, type DrvOut } from './battle-driver.ts';
 import { deadScreen, deadKey, DEAD_WAIT } from './dead.ts';
+import { idleKey, mlKey, type MlStop, type MlRegs } from './mainloop.ts';
 import { RNG_STATE, type Call } from '../rules.ts';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
@@ -102,6 +103,8 @@ export interface EventRun extends Replay {
   snd?: true;
   /** P4: the death screen as TypeScript (dead.ts): the key wait is the state, no CPU to resume */
   dead?: true;
+  /** P4 (mainloop.ts): a key wait of the ported main loop (`volume`'s, an empty search's): the registers the code there holds; the key wait is the state */
+  ml?: MlRegs;
   /** P2 (2026-12-08): the instructions a ported routine ran just before the entry (`draw` up to `stclr`), counted on the sound clock whenever the run starts
    *  from its entry, as the interpreter's timer counted them when `draw` ran from the image inside the run */
   pre?: number;
@@ -476,6 +479,24 @@ function adoptHost(st: Mm1State, h: Host, sink: ClipSink, playsFrom = 0) {
   if (st.frames) st.frames.push(...h.frames);
   if (st.sndStep) { st.sndStep.plays.push(...sink.plays.slice(playsFrom)); st.sndStep.starts.push(...sink.starts); }
 }
+/** the step's sound origin is the first key read (`mygetch` in `wait_`), as the image run's sink takes it */
+function mlOrigin(st: Mm1State, h: Host) { if (st.sndStep && st.sndStep.origin === undefined) st.sndStep.origin = h.sink.t.clock; }
+/** run ported main-loop code (mainloop.ts) on the engine's memory, video and clip clock, then go where it stops: `wait1`'s wait (explore), a ported key wait
+ *  (the engine's state, `event.ml`), the image from an entry (X1 residue, with the registers the ported code left), or the death screen */
+function mlRun(st: Mm1State, out: Mm1Event[], f: (h: Host) => MlStop) {
+  const sink = sinkOf(st) as ClipSink;
+  const h = new Host(st.mem, st.video, sink, pixOf(st), []);
+  const r = f(h);
+  adoptHost(st, h, sink);
+  sayMerged(st, out, h.texts);
+  st.event = undefined; st.site = undefined; st.waitAt = undefined;
+  if (r.t === 'idle') { st.mode = 'explore'; return; }
+  if (r.t === 'dead') { deadStart(st, out, false); return; }
+  if (r.t === 'image') { script(st, out, r.entry, { ...r.regs }, r.kind); return; }
+  st.event = { snap: diffRuns(st.mem, st.world.base), keys: [], polls: [], entry: r.at - 3, regs: {}, roster0: st.roster, kind: 'explore', shown: 0, vsnap: st.video.save(), set: 6, snd: true, ml: { ...r.regs }, waitAt: r.at };
+  st.mode = 'event';
+  emit(st, out, { what: 'prompt', mode: 'event', kind: 'explore' });
+}
 /** `alldead` CODE+0x6555 (P4, dead.ts): the death screen, then the Enter wait as the engine's own state (`event.dead`); the main menu that follows is still the image's run */
 function deadStart(st: Mm1State, out: Mm1Event[], inBattle: boolean) {
   const sink = sinkOf(st) as ClipSink;
@@ -671,7 +692,12 @@ export function doorCmd(st: Mm1State, out: Mm1Event[], which: 'search' | 'bash')
 function explore(st: Mm1State, out: Mm1Event[], c: Mm1Cmd) {
   const m = st.mem;
   // the main loop's own key wait `wait1` 0x4CD9 (`call wait_`) with the key: `wait_` runs from the image (its polls reseed the RNG), then `inwait`
-  const idle = (key: number, polls?: number) => script(st, out, RT.IDLE, {}, 'explore', true, undefined, { key, polls: polls ?? standInPolls(st) });
+  const idle = (key: number, polls?: number) => {
+    const p = polls ?? standInPolls(st);
+    // P4: `wait_` and `inwait`'s ported part as TypeScript (mainloop.ts); the oracle path runs them from the image
+    if (useDriver()) { mlRun(st, out, h => idleKey(h, key, p, () => mlOrigin(st, h))); return; }
+    script(st, out, RT.IDLE, {}, 'explore', true, undefined, { key, polls: p });
+  };
   if (c.kind === 'key') { idle(c.key & 0xff, c.polls); return; }
   if (c.kind === 'move' || c.kind === 'turn') { idle(ARROW[c.dir], c.polls); return; }
   if (c.kind === 'rest') { idle(0x52, c.polls); return; }
@@ -789,6 +815,11 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
       const refuse = (why: string) => emit(st, out, { what: 'refused', why });
       if (st.mode === 'over') { refuse('game over'); continue; }
       if (st.event?.dead && st.mode === 'event' && (c.kind === 'key' || c.kind === 'move' || c.kind === 'turn')) { if (c.polls === undefined) standInPolls(st); deadKeyStep(st, out, c.kind === 'key' ? c.key & 0xff : ARROW[c.dir]); continue; }
+      if (st.event?.ml && st.mode === 'event' && (c.kind === 'key' || c.kind === 'move' || c.kind === 'turn')) {
+        const ev = st.event, regs = { ...ev.ml! }, key = c.kind === 'key' ? c.key & 0xff : ARROW[c.dir], p = c.polls ?? standInPolls(st);
+        mlRun(st, out, h => mlKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h)));
+        continue;
+      }
       if (c.kind === 'key') {
         if (st.drv && (st.mode === 'greeting' || st.mode === 'battle')) { st.drv.keys.push(c.key & 0xff); st.drv.polls.push(c.polls ?? standInPolls(st)); drvRun(st, out); continue; }
         if (st.mode === 'greeting' && st.greet) { st.greet.keys.push(c.key & 0xff); greetRun(st, out); continue; }
@@ -884,5 +915,6 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'explore keys other than movement / R / S / B: the game\'s inwait 0x4CDC from the image (Q, O, P, V, U, C, digits -> the character sheet and its commands)', grade: 'harness', note: 'rtview records inwait with explore keys and draw (with special cells and wandering encounters) whole, with video and the engine stub set' },
   { area: 'character creation and view all from the main menu (create 0x530C, viewall 0x5CC6) from the image', grade: 'harness', note: 'rtname records create whole with typed names (lower case, punctuation, Backspace, Enter, 15-character limit, Y / N commit) and the engine stub set (pass 6); view all: code' },
   { area: 'the key reader wait_ 0x4582 from the image (pass 6): mykbhit polls counted in DS:0x3C06 / 0x3C07, the RNG reseeded at each key (0x45B9), a..z upper-cased', grade: 'harness', note: 'rtexplore / rtname replay it with their poll counts; the poll count of a key is the shell\'s (the player\'s wait) or a seeded stand-in 0..1023 (hyp); runs of older saves keep the old stub (set 5)' },
+  { area: 'the main loop\'s key wait as TypeScript (P4, mainloop.ts): wait_ + reseed, chkall, the inwait dispatch, volume, search (to the chest flow), quick reference and its key loop; other keys start the image at inwait with the ported code\'s registers', grade: 'harness', note: 'mainloop.test: equal to the image path command by command (memory, video, frames, view, events, the sound clock offset); instruction counts from the listing' },
   { area: 'DEMON\'s table-less handler (typed-word gate) from the image', grade: 'code', note: 'runs like every handler; deliberately not harness-recorded (no vector may hold a typed word)' },
 ];
