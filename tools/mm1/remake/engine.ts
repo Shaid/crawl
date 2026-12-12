@@ -25,7 +25,7 @@ import { cellLoad, parseOvr, tableLayout, dispatch, type Ovr } from '../ovr.ts';
 import { parseMapSlugsFromExe, MM1_MAP_FILE_SIZE, findEntry } from '../map.ts';
 import { MM1_STARTS } from '../starts.ts';
 import { Step, Surprise, Rest, Door } from '../world.ts';
-import { rtRun, RT, INN_WAIT, grabPlanes, type RtOut, type RtPhase, type RtFrame, type RtText } from './runtime.ts';
+import { rtRun, RT, SERVICES, INN_WAIT, grabPlanes, type RtOut, type RtPhase, type RtFrame, type RtText } from './runtime.ts';
 import type { CpuState } from '../x86.ts';
 import { siteOf } from './battle.ts';
 import { SLIDE_UNITS } from './delay-clock.ts';
@@ -35,6 +35,7 @@ import { encGen, victory, resOut } from '../after.ts';
 import { CombatLoop, combatInit, Unmodelled, WON, RAN, ALLDEAD, NEEDKEY, type Site } from '../round.ts';
 import { runDrv, Host, type DrvState, type DrvOut } from './battle-driver.ts';
 import { deadScreen, deadKey, DEAD_WAIT } from './dead.ts';
+import { service } from './services.ts';
 import { idleKey, mlKey, zeroRegs, type MlStop, type MlRegs } from './mainloop.ts';
 import { bsubStart, bsubKey, BSUB_BACK, type BStop } from './battle-sub.ts';
 import { stclr } from './arrival.ts';
@@ -463,6 +464,13 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
     emit(st, out, { what: 'prompt', mode: 'event', kind: ev.kind }); return;
   }
   // P4 eighth piece: an image run that reaches the inn (an inn cell's `retfmaze`) or `gostart` hands it to the TypeScript inn / main menu with its registers
+  // P4 eleventh piece: a special cell's handler called a town service: services.ts from its first instruction (it leaves through `draw`)
+  if (typeof r.stop === 'number' && SERVICES.includes(r.stop) && useDriver() && r.regs) {
+    const regs: MlRegs = { ...r.regs }, entry = r.stop, kind = ev.kind === 'explore' ? 'explore' : 'cell';
+    st.event = undefined;
+    mlRun(st, out, h => service(h, entry, regs, kind));
+    return;
+  }
   if ((r.stop === RT.TOWN || r.stop === RT.GOSTART0) && useDriver() && r.regs) {
     const regs: MlRegs = { ...r.regs };
     st.event = undefined;
@@ -896,7 +904,7 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
         let key = c.kind === 'key' ? c.key & 0xff : ARROW[c.dir];
         // the inn's roster wait (inn.ts) reads Ctrl+letter (1..n); a digit 1..9 stands for Ctrl+A..Ctrl+I there, as on the image path below
         if (ev.waitAt === INN_WAIT && key >= 0x31 && key <= 0x39) key -= 0x30;
-        mlRun(st, out, h => isMenuWait(ev.waitAt!) ? menuWaitKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h), ev.kind === 'menu' ? 'menu' : 'inn') : mlKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h), ev.mlRet));
+        mlRun(st, out, h => isMenuWait(ev.waitAt!) ? menuWaitKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h), ev.kind === 'menu' ? 'menu' : 'inn') : mlKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h), ev.mlRet, ev.kind));
         continue;
       }
       if (st.event?.bsub && st.mode === 'battle' && c.kind === 'key') {

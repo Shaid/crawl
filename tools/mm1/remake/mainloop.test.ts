@@ -65,7 +65,7 @@ describe.skipIf(!have)('the main loop as TypeScript equals the image run', () =>
       for (let i = 0; i < Math.min(st.mem.r8(0x3bc0), conds.length); i++) if (i > 0) st.mem.w8(st.mem.r16(0x3ca8 + 2 * i) + 0x3f, conds[i]);
     });
   });
-  it('a chest left by a battle: S hands the image the chest flow (search 0x3740) at the same clock', () => {
+  it('a chest left by a battle: S runs the chest flow (search 0x3740, chest.ts) at the same clock', () => {
     play(33, 1, [K(0x53, 20), K(0x1b), K(0x4e), K(0x59)], st => { st.mem.w8(0x3c7a, 3); st.mem.w8(0x3c7b, 1); });
   });
   it('the volume toggle mutes and unmutes the sound (CS:0x1879) on both paths', () => {
@@ -176,17 +176,17 @@ describe.skipIf(!have)('the main loop as TypeScript equals the image run', () =>
     play(122, 3, [K(0x31, 3), K(0x43), K(0x55), K(0x45, 2), K(0x1b), K(0x1b), K(0x1b)], st => st.mem.w8(st.mem.r16(0x3ca8) + 0x3f, 1));
     for (const c of [0x43, 0x44, 0x47, 0x52, 0x53, 0x54, 0x55]) play(123 + c, 1, [K(0x32, 3), K(c, 2), K(0x1b), K(0x1b), K(0x1b), K(0x1b)]);
   });
-  it('a run the image refuses (unmodelled code at a handed-off entry): both paths go back to the state before the key (explore, or the sheet\'s wait)', () => {
-    // `mov ss, ax` (8E D0) at a cast's handler call 0x8A35 (and `special` 0xD2E below): the interpreter refuses it (test only; the user's image is not touched)
-    const bad = (st: Mm1State) => { for (const a of [0x8a35, 0x3749]) { st.mem.cs[a] = 0x8e; st.mem.cs[a + 1] = 0xd0; } };
-    const cast = (st: Mm1State) => { bad(st); const c = st.mem.r16(0x3ca8 + 2 * 5); st.mem.w8(c + 0x30, 7); st.mem.w8(c + 0x2b, 200); st.mem.w8(c + 0x31, 50); };
-    const { a, events } = play(130, 1, [K(0x36, 3), K(0x43, 5), K(0x31), K(0x35), K(0x0d, 2), K(0x58), K(0x1b), K(0x56, 1)], cast);
-    expect(a.mode).toBe('event');
+  it('a run the image refuses (unmodelled code at a handed-off entry): both paths go back to the state before the key (explore, or a ported wait)', () => {
+    // `mov ss, ax` (8E D0) at `special` 0xD2E, the one image entry the engine still hands off (a special cell's dispatcher and handlers, overlay code): the
+    // interpreter refuses it (test only; the user's image is not touched). The square ahead is marked special.
+    const bad = (st: Mm1State) => { st.mem.cs[0xd2e] = 0x8e; st.mem.cs[0xd2f] = 0xd0; st.mem.w8(0x3dfa + 0xe4, st.mem.r8(0x3dfa + 0xe4) | 0x80); };
+    // from a ported wait: the sheet's cast of the spell that steps ahead (handler 0x9539, cast.ts), its key refused, back at the sheet's wait
+    const cast = (st: Mm1State) => { bad(st); const c = st.mem.r16(0x3ca8); st.mem.w8(c + 0x14, 3); st.mem.w8(c + 0x30, 7); st.mem.w8(c + 0x2b, 200); st.mem.w8(c + 0x31, 50); };
+    const { a, events } = play(130, { screen: 9 }, [{ kind: 'goto', x: 4, y: 13, facing: 0 }, K(0x31, 3), K(0x43, 5), K(0x36), K(0x33, 2), K(0x0d, 2), K(0x1b), K(0x56, 1)], cast);
     expect(events.filter(e => e === 'unmodelled').length).toBe(1);
-    // the door trap runs as TypeScript now (arrival.ts); the image entry an arrival still hands off is a special cell's `special` 0xD2E
-    const t = play(131, { screen: 9 }, [{ kind: 'goto', x: 4, y: 14, facing: 2 }, K(0x56, 2)], st => {
-      st.mem.cs[0xd2e] = 0x8e; st.mem.cs[0xd2f] = 0xd0; st.mem.w8(0x3dfa + 0xe4, st.mem.r8(0x3dfa + 0xe4) | 0x80);
-    });
+    expect(a.mode).not.toBe('over');
+    // from exploring: the arrival's hand-off
+    const t = play(131, { screen: 9 }, [{ kind: 'goto', x: 4, y: 14, facing: 2 }, K(0x56, 2)], bad);
     expect(t.events).toContain('unmodelled');
   });
   it.runIf(have)('every branch of the ported handlers was taken by the tests above (run the file whole)', () => {

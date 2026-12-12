@@ -251,7 +251,7 @@ export function turn(h: Host, r: MlRegs, left: boolean): MlStop {
 export const EK_WAITS = { restAsk: 0x6f2c, restNo: 0x6f0a, rested: 0x700a, unlockPick: 0x4af9, orderPick: 0x47e7, protect: 0x498e } as const;
 export const HANG = 0x7100;
 
-type Mainloop = { wait1(h: Host, r: MlRegs): MlStop; inwait(h: Host, r: MlRegs): MlStop; sharedWait(h: Host, r: MlRegs): MlStop; waitAt(h: Host, r: MlRegs, at: number): MlStop };
+export type Mainloop = { wait1(h: Host, r: MlRegs): MlStop; inwait(h: Host, r: MlRegs): MlStop; sharedWait(h: Host, r: MlRegs): MlStop; waitAt(h: Host, r: MlRegs, at: number): MlStop };
 
 /** `call wait_` (counted) and the stop at `at` */
 function ask(ml: Mainloop, h: Host, r: MlRegs, at: number): MlStop { return ml.waitAt(h, r, at); }
@@ -564,7 +564,7 @@ function restKey(h: Host, r: MlRegs, ml: Mainloop, al: number): MlStop {
   return okrest(h, r, ml);
 }
 /** `okrest` 0x6F98: protections cleared, each member recovers (0x7016), "rested", the party lines, then the key wait 0x700A */
-function okrest(h: Host, r: MlRegs, ml: Mainloop): MlStop {
+export function okrest(h: Host, r: MlRegs, ml: Mainloop): MlStop {
   const m = h.m;
   hit('okrest');
   for (let b = 0; b < 0x12; b++) m.w8(0x3c95 + b, 0);

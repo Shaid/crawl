@@ -433,5 +433,26 @@ game's memory and `video.ts`:
   Ctrl+N / Ctrl+D and the battle's Ctrl+A work from the keyboard (a browser may keep Ctrl+N for itself outside headless use). The battle's option box staying up
   after A / F / S for a back-rank sorcerer is the game's own behaviour: `getcharg` ignores a letter its option line left blank and waits again, the picture
   unchanged on both paths (`battle-driver.test.ts`); the remaster already greys those options, and now also Exchange for a party of one.
-- Still X1: a spell's handler (0x8A35 on), the chest flow `search` 0x3740, `special` 0xD2E with the 598 + 11 handlers (P5) and the town services behind it,
+- Still X1 (at the time): a spell's handler (0x8A35 on), the chest flow `search` 0x3740, `special` 0xD2E with the 598 + 11 handlers (P5) and the town services behind it,
   `wait_` inside those runs.
+
+## Run-time ports, P4 ninth to eleventh pieces: the chest, a spell's handler, the town services (2026-12-12, `rt-port-mm1-mainloop`)
+
+- `remake/chest.ts`: S finding a chest (`searchit` -> `search` 0x3740): the menu 0x3804 (force, disarm, detect, Esc), the member pick inside 0x3CC6 (its wait
+  0x3D09 keeps its caller's return address), detect by class and spell points, disarm by the thief skill, force by might, the trap through `trapEffect` 0x3D65
+  (`arrival.ts`), `divide` 0x3B49, `open` 0x3864 (gold shared, gems, items by `getinfo` into the first free pack slot), `leave` 0x3A75 (`chkall`, `draw`).
+- `remake/cast.ts`: `call di` 0x8A35 from the sheet's cast (`sheet-items.ts` `pay`): every handler a cast outside combat reaches (flag bit 0 of DS:0xC5DC
+  clear), each block with the listing's count; the handlers that ask keep their waits (town portal 0x8F44, detect magic 0x906C, location 0x9272, astral
+  0x934A / 0x9382 / 0x93B0, teleport 0x944A / 0x9483 / 0x94AF, recharge 0x9561, duplicate 0x9641); the exits go to `castDone` 0x8A37, `ddal` (the failure
+  0x971F), `loadnext` (0x9709 and the surface spell), `draw`, `backview`, `okrest`, `mforward`.
+- `remake/services.ts`: training 0x1B08, food 0x1DF3, temple 0x1F2D, blacksmith 0x2196, tavern 0x2544 and a statue 0x276C with their helpers (`twntop`, the
+  member line 0x249F, `deduct`, `nogold`, the price lists, the class mark 0x2EAB, `right6` / `right7`). They are reached from overlay code: the image run of
+  a special cell stops at a service's first instruction (`runtime.ts` `SERVICES`, with `menuStop`) and the engine continues in TypeScript with the run's
+  registers; every service leaves through `outbl2` 0x29F4 to `draw`. The pause 0x2461 is the runs' `delay` leaf (frame named `delay`).
+- Evidence: `chest.test.ts` (8 tests), `cast.test.ts` (6 tests), `services.test.ts` (9 tests) against the image, command by command (events, memory, video,
+  frames, view, key wait, sounds, roster, clock offset constant to under one instruction). Rolls are steered by the polls at the key (found by TS-path
+  searches, then compared on both paths). Saves at the new waits load on both paths. Branch coverage lists: 71 cast keys, 44 service keys. Null controls: a
+  wrong count in the chest's `divide` gives a clock offset of 801; one instruction more in food's member loop is caught.
+- `mainloop.test.ts`'s refusal test now patches `special` 0xD2E, the one image entry left, and reaches it both from exploring and from a ported wait (a cast
+  stepping onto a special square).
+- Still X1: `special` 0xD2E, i.e. the overlay's dispatcher and its 598 + 11 handlers (P5, method in TODO `rt-port-mm1-overlays`).

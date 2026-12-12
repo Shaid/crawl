@@ -60,7 +60,7 @@ export function trap(h: Host, r: MlRegs): MlStop {
   const m = h.m;
   hit('trap');
   r.ax = 0x3ca8; m.w16(0x193e, 0x3ca8); I(h, 0x3749, 3);    // mov ax, 3CA8h; mov [193E], ax; jmp 0x3A86
-  I(h, 0x3a86, 1); trapfx(h, r);                             // call 0x3D65
+  I(h, 0x3a86, 1); trapEffect(h, r);                             // call 0x3D65
   cp(h, r, 0x3a89, x => x.clrtext4());
   const c = chkall(h, r);                                    // call chkall (its `call` and `ret` counted there)
   if (c.t === 'dead') { hit('trapDead'); return c; }
@@ -70,8 +70,8 @@ export function trap(h: Host, r: MlRegs): MlStop {
   return { t: 'draw' };
 }
 
-/** 0x3D65 (its `call` counted by the caller) */
-function trapfx(h: Host, r: MlRegs) {
+/** 0x3D65 (its `call` counted by the caller): the door's and the chest's trap */
+export function trapEffect(h: Host, r: MlRegs) {
   const m = h.m;
   callPort(h, r, x => x.clrtext4());
   m.w8(0x3bc3, 0x15); m.w8(0x3bc4, 0); m.w16(0x3bd4, 0x1b0d); r.bp = 0; AL(r, 0x0b); I(h, 0x3d68, 7);

@@ -17,6 +17,7 @@ import type { Host } from './battle-driver.ts';
 import { waitBegin, type MlRegs, type MlStop } from './mainloop.ts';
 import { viewmo, sheetWait, getinf, btmview } from './sheet.ts';
 import type { Scr } from '../screen.ts';
+import { spellCall } from './cast.ts';
 
 /** tests: a block hook (first instruction, count) for tracing; how often each branch ran */
 export const itemDbg: { on?: (a: number, n: number) => void } = {};
@@ -62,7 +63,7 @@ export function backview(h: Host, r: MlRegs): MlStop {
 /** a `jmp getviewo` (the sheet's key wait 0x6E46 again) at `a` */
 function getviewo(h: Host, r: MlRegs, a: number): MlStop { I(h, a, 1); return sheetWait(h, r); }
 /** `esctext` 0x832B (its `call` at `a`) */
-function esctext(h: Host, r: MlRegs, a: number) {
+export function esctext(h: Host, r: MlRegs, a: number) {
   I(h, a, 1);
   const m = h.m;
   m.w8(0x3bdd, 0x18); m.w8(0x3bdc, 0); m.w16(0x3bd4, 0x2b05); AL(r, 0); I(h, 0x832b, 5);
@@ -88,7 +89,7 @@ function dl1(h: Host, r: MlRegs, a: number) { I(h, a, 1); h.delayLeaf(((r.bx & 0
 /** `mov al, n; call noises` at `a` */
 function noises(h: Host, r: MlRegs, a: number, al: number) { AL(r, al); I(h, a, 2); h.sink.noises(h.m, al); }
 /** `ddal` 0x899C: the message (DS:0x3BD4 at the cursor), sound 2, the delay, `backview` */
-function ddal(h: Host, r: MlRegs): MlStop {
+export function ddal(h: Host, r: MlRegs): MlStop {
   hit('ddal');
   cp(h, r, 0x899c, x => x.ptext());
   noises(h, r, 0x899f, 2);
@@ -276,7 +277,7 @@ function gatherGems(h: Host, r: MlRegs): MlStop {
   return backview(h, r);
 }
 /** `gatgold` 0x7636 (its `call` counted by the caller): the gold (three bytes at +0x39) */
-function gatgold(h: Host, r: MlRegs) {
+export function gatgold(h: Host, r: MlRegs) {
   hit('gatherGold');
   const m = h.m, n = m.r8(0x3bc0);
   m.w8(0x3c86, 0); m.w8(0x3c87, 0); m.w8(0x3c88, 0);
@@ -652,13 +653,13 @@ function doneequ(h: Host, r: MlRegs): MlStop {
   return backview(h, r);
 }
 /** `resetsts` 0x72DD: current = base for the seven statistics and the level */
-function resetsts(h: Host, r: MlRegs) {
+export function resetsts(h: Host, r: MlRegs) {
   const m = h.m, d = D(h);
   for (const o of [0x15, 0x17, 0x19, 0x1b, 0x1d, 0x1f, 0x21, 0x23, 0x2f]) m.w8((o + 1 + d) & 0xffff, m.r8((o + d) & 0xffff));
   r.di = d; r.bp = 0x30; AL(r, m.r8((0x2f + d) & 0xffff)); I(h, 0x72dd, 38);
 }
 /** `resetres` 0x73C2: current = base for the eight resistances */
-function resetres(h: Host, r: MlRegs) {
+export function resetres(h: Host, r: MlRegs) {
   const m = h.m;
   r.bp = 0x58; I(h, 0x73c2, 1);
   for (let bp = 0x58; bp < 0x68; bp += 2) {
@@ -668,7 +669,7 @@ function resetres(h: Host, r: MlRegs) {
   I(h, 0x73de, 1);
 }
 /** `resetac` 0x732A: the armour class = the equipment's (+0x3C) plus the speed's bonus (+0x1E) */
-function resetac(h: Host, r: MlRegs) {
+export function resetac(h: Host, r: MlRegs) {
   const m = h.m, d = D(h);
   let ac = m.r8((0x3c + d) & 0xffff);
   const spd = m.r8((0x1e + d) & 0xffff);
@@ -1141,7 +1142,7 @@ function charge(h: Host, r: MlRegs) {
   I(h, 0x8793, 1);
 }
 /** 0x8A37: "done": the message, sound 2, every member's armour class, the delay `dl1(2)`, `backview` */
-function castDone(h: Host, r: MlRegs): MlStop {
+export function castDone(h: Host, r: MlRegs): MlStop {
   const m = h.m;
   cp(h, r, 0x8a37, x => x.clrtext4());
   m.w8(0x3bdd, 0x16); m.w8(0x3bdc, 0x0e); m.w16(0x3bd4, 0x2bbf); AL(r, 0x0e); I(h, 0x8a3a, 5);
@@ -1315,7 +1316,7 @@ function pay(h: Host, r: MlRegs): MlStop {
     return ddal(h, r);
   }
   hit('castHandler');
-  return { t: 'image', entry: CAST_HANDLER, regs: r, kind: 'explore' };
+  return spellCall(h, r);
 }
 
 /** a key at one of this module's waits (`wait_`'s end has run; AL = the key); undefined = not one of them */

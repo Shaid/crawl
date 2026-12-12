@@ -8,8 +8,7 @@
  *   the upper-casing cmp / jb (2) (+ cmp / ja when AL >= 0x61, + sub for a..z); push / call Noteoff_; mov cs:[1878], 0 (the playing flag); pop / ret.
  *   AX = the key upper-cased (AH = 0, as `mygetch` returns it), BP = 0 (the reseed's loop counter).
  * - `chkall` 0x50E3 (the party's state before the key wait `wait1`): a member whose condition byte & 0xE1 is 0 ends the scan; none -> `alldead`.
- * - `inwait`'s dispatch for the keys whose handler is ported: V `volume` 0x49F2, S / Del `searchit` 0x4A28 (nothing found, or the chest -> `search` 0x3740 from the
- *   image), Q (below), and every key the dispatch does not take (it goes back to `wait1`), digits past the party included. Every other key starts the image at
+ * - `inwait`'s dispatch for the keys whose handler is ported: V `volume` 0x49F2, S / Del `searchit` 0x4A28 (nothing found, or the chest -> `search` 0x3740, chest.ts), Q (below), and every key the dispatch does not take (it goes back to `wait1`), digits past the party included. Every other key starts the image at
  *   `inwait` 0x4CDC with the registers the ported code left (X1 residue: movement, rest, bash, unlock, order, protect, view character).
  * - the key wait 0x4A19 that `volume` and an empty search share, and what its key does (`clrbtm2`, then `inwait` with it).
  * - Q: `quickr` 0x6649 (the party table: names, hit points, spell points, armour class, level, food, condition 0x694B) and its key loop 0x4D0D (Esc -> `setgraph`,
@@ -25,6 +24,9 @@ import type { Scr } from '../screen.ts';
 import { mforward, mback, turn, bash, unlock, order, protect, rest, eKey, EK_WAITS } from './explore-keys.ts';
 import { viewmo, sheetKey, sheetQuickKey, SHEET_WAITS } from './sheet.ts';
 import { itemKey } from './sheet-items.ts';
+import { search, chestKey } from './chest.ts';
+import { castKey } from './cast.ts';
+import { svcKey } from './services.ts';
 
 /** the registers ported code tracks; `sp` = the stack pointer when it is not the main loop's (an image run stopped deeper: load.ts writes it into the overlay's data) */
 export type MlRegs = { ax: number; bx: number; cx: number; dx: number; si: number; di: number; bp: number; sp?: number };
@@ -91,7 +93,7 @@ export type MlStop =
   /** back at `wait1`'s key wait 0x4CD9 (`chkall` has run): the engine is exploring */
   | { t: 'idle' }
   /** a ported key wait (`ML_WAITS`), registers as they stand */
-  | { t: 'wait'; at: number; regs: MlRegs; ret?: number[]; kind?: 'menu' | 'inn' }
+  | { t: 'wait'; at: number; regs: MlRegs; ret?: number[]; kind?: 'menu' | 'inn' | 'chest' | 'cell' | 'explore' }
   /** the image from `entry` with these registers (X1 residue); `marks` = run marks the ported code passed first (`pblanks`' 'blocked') */
   | { t: 'image'; entry: number; regs: MlRegs; kind: 'explore' | 'chest' | 'cell' | 'menu' | 'inn'; marks?: string[] }
   /** `jmp draw` 0xF45: the engine's arrival (the `draw` port, then `stclr` from the image) */
@@ -178,7 +180,7 @@ function volume(h: Host, r: MlRegs): MlStop {
   return sharedWait(h, r);
 }
 
-/** `searchit` 0x4A28: the message, the chest left by a battle (DS:0x3C7A..0x3C7F) -> `search` 0x3740 from the image, else "nothing" and the shared key wait */
+/** `searchit` 0x4A28: the message, the chest left by a battle (DS:0x3C7A..0x3C7F) -> `search` 0x3740 (chest.ts), else "nothing" and the shared key wait */
 function searchit(h: Host, r: MlRegs): MlStop {
   const m = h.m;
   callPort(h, r, x => x.clrbtm2());
@@ -195,7 +197,7 @@ function searchit(h: Host, r: MlRegs): MlStop {
       r.ax = (r.ax & 0xff00) | 2; h.charge(2);               // mov al, 2; call noises
       h.sink.noises(m, 2);
       h.charge(1);                                           // jmp search
-      return { t: 'image', entry: SEARCH, regs: r, kind: 'chest' };
+      return search(h, r);
     }
     bl++; r.bx = (r.bx & 0xff00) | bl; h.charge(3);          // inc bl, cmp, jb
     if (bl >= 6) break;
@@ -216,7 +218,7 @@ export function waitAt(h: Host, r: MlRegs, at: number): MlStop {
   return { t: 'wait', at, regs: r };
 }
 /** what the handlers in explore-keys.ts call back */
-const ML = { wait1: (h: Host, r: MlRegs) => wait1(h, r), inwait: (h: Host, r: MlRegs) => inwait(h, r), sharedWait: (h: Host, r: MlRegs) => sharedWait(h, r), waitAt: (h: Host, r: MlRegs, at: number) => waitAt(h, r, at) };
+export const ML = { wait1: (h: Host, r: MlRegs) => wait1(h, r), inwait: (h: Host, r: MlRegs) => inwait(h, r), sharedWait: (h: Host, r: MlRegs) => sharedWait(h, r), waitAt: (h: Host, r: MlRegs, at: number) => waitAt(h, r, at) };
 
 /** `prhex` 0x3FF4 (`call` included): a digit 0..9 (else '0') through `cout` */
 export function prhex(h: Host, r: MlRegs, al: number, quiet = false) {
@@ -325,7 +327,7 @@ function quickWait(h: Host, r: MlRegs): MlStop {
 }
 
 /** the key at a ported wait: `wait_`'s end, then what the code after it does */
-export function mlKey(h: Host, at: number, r: MlRegs, key: number, polls: number, onKey?: () => void, ret?: number[]): MlStop {
+export function mlKey(h: Host, at: number, r: MlRegs, key: number, polls: number, onKey?: () => void, ret?: number[], kind?: string): MlStop {
   const al = waitEnd(h, key, polls, onKey);
   r.ax = al; r.bp = 0;
   // rest's "can't rest here" and "rested" waits run the same code as the shared one (store the key, `clrbtm2`, `inwait`)
@@ -348,7 +350,7 @@ export function mlKey(h: Host, at: number, r: MlRegs, key: number, polls: number
   }
   if (at === SHEET_WAITS.sheet) return sheetKey(h, r, al, ML);
   if (at === SHEET_WAITS.quickref) return sheetQuickKey(h, r, al, ML);
-  const e = eKey(h, at, r, al, ML) ?? itemKey(h, at, r, al, ret);
+  const e = eKey(h, at, r, al, ML) ?? itemKey(h, at, r, al, ret) ?? chestKey(h, at, r, al, ret) ?? castKey(h, at, r, al) ?? svcKey(h, at, r, al, kind);
   if (e) return e;
   throw new Error(`main loop: no ported wait at ${at.toString(16)}`);
 }

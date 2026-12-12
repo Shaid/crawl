@@ -71,6 +71,9 @@ export const TERMINALS_V = TERMINALS.filter(t => t !== RT.CREATE && t !== RT.VIE
  *  loads (`loadnext` 0x509D, the inn exit 0x64A0, through `loadmaze` 0xD35 with only its file layer `readmaze_` / `ovloader_` stubbed) run from the
  *  image too; what is left is the main loop's key wait, `draw` (the engine's arrival: it names the square) and the ageing hang */
 export const TERMINALS_V6 = [RT.IDLE, RT.DRAW, RT.HANG];
+/** P4 eleventh piece: the town services' entries (training, food, temple, blacksmith, tavern, a statue); with `menuStop` the run stops there and the
+ *  engine continues with services.ts */
+export const SERVICES = [0x1b08, 0x1df3, 0x1f2d, 0x2196, 0x2544, 0x276c];
 /** round 4's video terminals (the victory pause held until a key): kept for saves made at that pause */
 export const TERMINALS_V4 = [...TERMINALS.filter(t => t !== RT.CREATE && t !== RT.VIEWALL && t !== RT.ENCOUNTER), RT.PAUSE];
 
@@ -499,7 +502,7 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
   const stops00 = o.stops ?? (o.holdPause ? TERMINALS_V4 : o.files ? TERMINALS_V6 : TERMINALS_V);
   /** P4: the engine plays `alldead` itself (remake/dead.ts): the run stops where it would begin */
   const stops0a = o.deadStop && !stops00.includes(RT.ALLDEAD) ? [...stops00, RT.ALLDEAD] : stops00;
-  const stops0 = o.menuStop ? [...stops0a, RT.TOWN, RT.GOSTART0] : stops0a;
+  const stops0 = o.menuStop ? [...stops0a, RT.TOWN, RT.GOSTART0, ...SERVICES] : stops0a;
   const stops = o.encounterStop && !stops0.includes(RT.ENCOUNTER) ? [...stops0, RT.ENCOUNTER] : stops0;
   const x = o.video ? x86Video(m, fetch, stubs, stops, o.video, undefined, watch, undefined, o.sound) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
   if (o.regs) for (const [k, v] of Object.entries(o.regs)) (x as unknown as Record<string, number>)[k] = (v ?? 0) & 0xffff;
