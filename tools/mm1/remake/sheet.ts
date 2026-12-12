@@ -39,20 +39,8 @@ function options(h: Host, r: MlRegs) {
 }
 
 /** `viewch` 0x6A2D (its `call` counted by the caller) */
-function viewch(h: Host, r: MlRegs, n: number) {
+export function viewch(h: Host, r: MlRegs, n: number) {
   const m = h.m, q = true;
-  const di = () => m.r16(0x3bd6);
-  const nl = () => { m.w8(0x3bdd, m.r8(0x3bdd) + 1); m.w8(0x3bdc, 0); r.bx = 0; h.charge(1 + 4); };   // call 0x6A21
-  const col = (c: number) => { m.w8(0x3bdc, c); lo(r, c); h.charge(2); };                            // mov al, c; mov [3BDC], al
-  const text = (t: number) => { m.w16(0x3bd4, t); h.charge(1); callPort(h, r, x => x.ptext(), q); };
-  const cout = (c: number) => { lo(r, c); h.charge(1); callPort(h, r, x => x.cout(c), q); };
-  /** `mov bp, o; mov di, [3BD6]; mov al, [bp+di]; mov [3C14], al` (+ `inc bp; mov al, [bp+di]; mov [3C15+k], al` per further byte), `call pdec` */
-  const num = (o: number, bytes = 1) => {
-    const d = di();
-    for (let k = 0; k < bytes; k++) m.w8(0x3c14 + k, m.r8((o + k + d) & 0xffff));
-    r.bp = o + bytes - 1; r.di = d; lo(r, m.r8((o + bytes - 1 + d) & 0xffff)); h.charge(4 + 3 * (bytes - 1));
-    callPort(h, r, x => x.pdec(), q);
-  };
   m.w8(0x3bb8, n); h.charge(1);
   callPort(h, r, x => x.home(), q);
   m.w8(0x3bdc, 0); m.w8(0x3bdd, 0); r.bx = 0; h.charge(3);
@@ -62,7 +50,23 @@ function viewch(h: Host, r: MlRegs, n: number) {
   const k = (n - 1) & 0xff; m.w8(0x3bb8, k);
   const bp = (k << 1) & 0xff; m.w8(0x3bd6, m.r8(bp + 0x3ca8)); m.w8(0x3bd7, m.r8(bp + 0x3ca9));
   r.bp = bp + 1; lo(r, m.r8(bp + 0x3ca9)); h.charge(11);
-  // notparty 0x6A6C
+  notparty(h, r);                                            // fallen into
+}
+
+/** `notparty` 0x6A6C (fallen into from `viewch`; `call`ed by view all, which counts the call): the sheet of the record at DS:[0x3BD6], `btmview`'s `ret` ends it */
+export function notparty(h: Host, r: MlRegs) {
+  const m = h.m, q = true;
+  const di = () => m.r16(0x3bd6);
+  const nl = () => { m.w8(0x3bdd, m.r8(0x3bdd) + 1); m.w8(0x3bdc, 0); r.bx = 0; h.charge(1 + 4); };   // call 0x6A21
+  const col = (c: number) => { m.w8(0x3bdc, c); lo(r, c); h.charge(2); };                            // mov al, c; mov [3BDC], al
+  const text = (t: number) => { m.w16(0x3bd4, t); h.charge(1); callPort(h, r, x => x.ptext(), q); };
+  const cout = (c: number) => { lo(r, c); h.charge(1); callPort(h, r, x => x.cout(c), q); };
+  const num = (o: number, bytes = 1) => {
+    const d = di();
+    for (let k = 0; k < bytes; k++) m.w8(0x3c14 + k, m.r8((o + k + d) & 0xffff));
+    r.bp = o + bytes - 1; r.di = d; lo(r, m.r8((o + bytes - 1 + d) & 0xffff)); h.charge(4 + 3 * (bytes - 1));
+    callPort(h, r, x => x.pdec(), q);
+  };
   h.charge(1); nameLine(h, r);
   nl(); text(0x2749); num(0x16); col(8); text(0x274e); num(0x24); col(0x12); text(0x2755); num(0x25); col(0x1b); text(0x275a); num(0x27, 4);
   col(0); m.w8(0x3bdd, 2); lo(r, 2); h.charge(2); nl(); text(0x275f); num(0x18); col(0); nl();

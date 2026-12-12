@@ -8,6 +8,7 @@
  *   `loadnext` 0x509D from the image (`loadmaze` with the overlay's start-up code, `loadtype`, `resfrinn`, `draw`) with the registers the edge loader leaves.
  */
 import type { Host } from './battle-driver.ts';
+import { stclr, encountr, trap } from './arrival.ts';
 import { RNG_N, RNG_R, RNG_MASK, RNG_STATE, RNG_RETRY, step } from '../rules.ts';
 import { callPort, type MlRegs, type MlStop } from './mainloop.ts';
 
@@ -72,15 +73,16 @@ function doorSide(h: Host, r: MlRegs): number {
   lo(r, w & 0xaa); r.bx = 2; h.charge(2); return 2;                          // mov bx, 2; jmp
 }
 
-/** `pblanks` 0x4FBF: the refusal's three lines, then `jmp stclr` (the image) */
+/** `pblanks` 0x4FBF: the refusal's three lines, then `jmp stclr` (arrival.ts) */
 function pblanks(h: Host, r: MlRegs): MlStop {
   const m = h.m;
   hit('pblanks');
   m.w8(0x3bc4, 9); m.w8(0x3bc3, 7); h.charge(2); callPort(h, r, x => x.ph2());
   m.w16(0x3bd4, 0x2116); m.w8(0x3bc4, 9); m.w8(0x3bc3, 6); h.charge(3); callPort(h, r, x => x.ph2());
   m.w8(0x3bc4, 9); m.w8(0x3bc3, 8); h.charge(2); callPort(h, r, x => x.ph2());
+  h.marks.push('blocked');                                   // the run mark the image path reports at 0x4FBF
   h.charge(1);                                               // jmp stclr
-  return { t: 'image', entry: STCLR, regs: r, kind: 'explore', marks: ['blocked'] };
+  return stclr(h, r, 'explore');
 }
 
 /** `stopf1` 0x4734: the bump, the wall's message by its type (getod(0x1E + side) -> the table at DS:0x1F27), `pblanks` */
@@ -246,7 +248,7 @@ export function turn(h: Host, r: MlRegs, left: boolean): MlStop {
 /** the return addresses of the handlers' `call wait_` (the engine's state while the game asks): rest's Y / N 0x6F2C, its "can't rest here" and "rested" waits
  *  0x6F0A / 0x700A (the same code as the shared wait 0x4A1C: the key goes to `inwait`), unlock's member pick 0x4AF9, order's pick 0x47E7, protect's Esc wait 0x498E */
 export const EK_WAITS = { restAsk: 0x6f2c, restNo: 0x6f0a, rested: 0x700a, unlockPick: 0x4af9, orderPick: 0x47e7, protect: 0x498e } as const;
-export const TRAP = 0x3749, ENCOUNTR = 0x45fd, HANG = 0x7100;
+export const HANG = 0x7100;
 
 type Mainloop = { wait1(h: Host, r: MlRegs): MlStop; inwait(h: Host, r: MlRegs): MlStop; sharedWait(h: Host, r: MlRegs): MlStop; waitAt(h: Host, r: MlRegs, at: number): MlStop };
 
@@ -265,7 +267,7 @@ function flipDoor(h: Host, r: MlRegs) {
   const m = h.m, bx = m.r8(0x3c3a), al = (m.r8(0x3c3d) & 0x55) ^ m.r8(bx + 0x3dfa);
   m.w8(bx + 0x3dfa, al); m.w8(0x3c10, al); r.bx = bx; lo(r, al); h.charge(7);
 }
-/** 0x4CA7: a trap on the door (bash, unlock): the message, DS:0x3C79 = getod(0x31), the first member as the victim, `noises(2)`, `trap` 0x3749 from the image */
+/** 0x4CA7: a trap on the door (bash, unlock): the message, DS:0x3C79 = getod(0x31), the first member as the victim, `noises(2)`, `trap` 0x3749 (arrival.ts) */
 function doorTrap(h: Host, r: MlRegs): MlStop {
   const m = h.m;
   hit('doorTrap');
@@ -275,7 +277,7 @@ function doorTrap(h: Host, r: MlRegs): MlStop {
   m.w8(0x3c79, al); r.ax = m.r16(0x3ca8); m.w16(0x3bd6, r.ax); h.charge(3);   // mov [3C79], al; mov ax, [3CA8]; mov [3BD6], ax
   noises(h, r, 2);
   h.charge(1);                                               // jmp trap
-  return { t: 'image', entry: TRAP, regs: r, kind: 'explore' };
+  return trap(h, r);
 }
 
 /** `bash` 0x4BE4: no door ahead -> `inwait` with 0x0D (a step); else the party's might against random(100) -> the door opens (getod(0x2D) the threshold),
@@ -555,7 +557,7 @@ function restKey(h: Host, r: MlRegs, ml: Mainloop, al: number): MlStop {
         r.bx = bl + 1; h.charge(3);
       }
       h.charge(1);                                           // jmp encountr
-      return { t: 'image', entry: ENCOUNTR, regs: r, kind: 'explore' };
+      return encountr(h, r);
     }
   }
   return okrest(h, r, ml);

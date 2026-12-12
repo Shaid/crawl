@@ -69,7 +69,7 @@ class LoopUse extends UseItem {
   override clropt() { super.clropt(); clroptWrites(this.m); }
 }
 
-type Label = 'topround' | 'monpick' | 'topmon' | 'doneatm' | 'doneatm2' | 'roundend' | 'getcharg' | 'act' | 'retfvqr';
+type Label = 'topround' | 'monpick' | 'topmon' | 'doneatm' | 'doneatm2' | 'roundend' | 'getcharg' | 'act' | 'retfvqr' | 'useTail' | 'useDone';
 
 export interface LoopOut { stop: number; calls: Call[]; site?: Site; /** the key wait's return address when the port tracks it (the cast prompts) */ waitAt?: number; used: number; /** the key wait is the first of a member's command (a driver's snapshot point) */ fresh?: boolean }
 
@@ -128,6 +128,8 @@ export class CombatLoop {
     switch (pc) {
       case 'topround': return this.topround();
       case 'retfvqr': return this.castExit(0xc5e1);
+      case 'useTail': return this.useFrom('tail');
+      case 'useDone': return this.useFrom('done');
       case 'getcharg': return this.getcharg();
       case 'topmon': this.ui('pmonst'); return 'monpick';
       case 'monpick': {
@@ -219,17 +221,19 @@ export class CombatLoop {
       this.fresh = this.atCommand; this.atCommand = false;
       const k = this.wait('command');
       this.fresh = false;
-      if (k === 1) throw new Handover('key 1 (music / volume)', k);
+      if (k === 1) return this.ctrlA();
+      // the keys whose screens the game draws: the music word's restore 0xA22C is theirs too (battle-sub.ts runs it at its own place in the dispatch)
+      if (k === 0x50) throw new Handover('protect', k);
+      if (k === 0x51) throw new Handover('quick reference', k);
+      if (k === 0x55 && this.handUse) throw new Handover('use item (the character sheet screen)', k);
+      if (k >= 0x31 && k < 0x37 && u8(k - 0x31) < m.r8(NPARTY)) throw new Handover('view character', k);
       this.musicRestore();
       if (k === 0x41) { if (m.r8(OPT_A) === 0x20) continue; return this.attack(0x68, false, 0); }
       if (k === 0x46) { if (m.r8(OPT_F) === 0x20) continue; return this.fight(); }
       if (k === 0x53) { if (m.r8(OPT_S) === 0x20) continue; return this.shoot(); }
       if (k === 0x43) { if (m.r8(OPT_C) === 0x20) return this.noSpellPoints(); return this.cast(); }
       if (k === 0x44) return this.delay1();
-      if (k === 0x50) throw new Handover('protect', k);
-      if (k === 0x51) throw new Handover('quick reference', k);
-      if (k === 0x55) { if (this.handUse) throw new Handover('use item (the character sheet screen)', k); return this.useItem(); }
-      if (k >= 0x31 && k < 0x37 && u8(k - 0x31) < m.r8(NPARTY)) throw new Handover('view character', k);
+      if (k === 0x55) return this.useItem();
       if (k === 0x45 && m.r8(NPARTY) !== 1) return this.exchange();
       if (k === 0x52) {
         const r = flee(m);
@@ -346,6 +350,31 @@ export class CombatLoop {
     const c = new LoopCast(this.m, this.q);
     let r: { stop: number };
     try { r = c.run(); } catch (e) { this.calls.push(...c.calls); if (e instanceof NeedKey) { this.site = 'cast'; this.waitAt = c.waitPc || undefined; } throw e; }
+    this.calls.push(...c.calls);
+    return this.castExit(r.stop);
+  }
+  /** Ctrl+A (key 1) at CODE+0x988B (code): the first time in a battle the player's flag and mute bytes (CS:0x1878) are kept in DS:0x2E7C, the sound is stopped
+   *  (`Noteoff_`, the playing flag cleared) and muted (DS:0x2E7E = 1; the next command's key puts them back, 0xA22C); then the member attacks (`atset` 0x9826 when A is
+   *  offered), shoots (`gostca` 0x98D5 when S is) or blocks (0x9A62) */
+  private ctrlA(): Label {
+    const m = this.m;
+    if (m.r8(0x2e7e) === 0) {
+      m.w8(0x2e7e, 1);
+      this.ui('ctrlA');                                   // push ax; call Noteoff_; mov cs:[1878], 0 (the live sink stops the sound)
+      m.w8(CS + 0x1878, 0);
+      m.w16(0x2e7c, m.r8(CS + 0x1878) | (m.r8(CS + 0x1879) << 8));
+      m.w8(CS + 0x1879, 1);
+    }
+    if (m.r8(OPT_A) !== 0x20) return this.attack(0x68, false, 0);
+    if (m.r8(OPT_S) !== 0x20) return this.attack(0x6a, true, 0);
+    this.markActed();
+    return 'topround';
+  }
+  /** the driver resumes a use-item at the cast's tail 0xC95F (an item's spell) or its success tail 0xCA6E (a raised byte): the item screen ran as battle-sub.ts */
+  private useFrom(at: 'tail' | 'done'): Label {
+    const c = new LoopUse(this.m, this.q);
+    let r: { stop: number };
+    try { r = c.runFrom(at); } catch (e) { this.calls.push(...c.calls); if (e instanceof NeedKey) { this.site = 'cast'; this.waitAt = c.waitPc || undefined; } throw e; }
     this.calls.push(...c.calls);
     return this.castExit(r.stop);
   }

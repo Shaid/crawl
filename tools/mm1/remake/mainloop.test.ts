@@ -5,11 +5,15 @@
  * from there every ported instruction must be charged as the interpreter counts it). Keys that leave the port (movement, rest, order, a member's sheet) start the image at
  * `inwait` with the registers the port left, so the image's continuation is checked too. Saves at a ported wait load on both paths. Needs the user's files; skips without them.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Mm1Engine, type Mm1Cmd, type Mm1State } from './engine';
 import { have, W, sha1, withImage, digest, clock, K, play } from './ml-parity';
 import { waitKeyInsns } from './mainloop';
 import { mlCover } from './explore-keys';
+
+// a macrotask before each test: the worker answers vitest's RPC between long synchronous tests (else `Timeout calling "onTaskUpdate"` once a
+// file's consecutive synchronous tests pass 60 s; port-parity.test reproduced it alone)
+beforeEach(() => new Promise<void>(r => setImmediate(r)));
 
 vi.setConfig({ testTimeout: 900000 });
 function lcg(seed: number) { let s = seed >>> 0 || 1; return () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 0x100000000); }
@@ -173,14 +177,15 @@ describe.skipIf(!have)('the main loop as TypeScript equals the image run', () =>
     for (const c of [0x43, 0x44, 0x47, 0x52, 0x53, 0x54, 0x55]) play(123 + c, 1, [K(0x32, 3), K(c, 2), K(0x1b), K(0x1b), K(0x1b), K(0x1b)]);
   });
   it('a run the image refuses (unmodelled code at a handed-off entry): both paths go back to the state before the key (explore, or the sheet\'s wait)', () => {
-    // `mov ss, ax` (8E D0) at a cast's handler call 0x8A35 and at the trap 0x3749: the interpreter refuses it (test only; the user's image is not touched)
+    // `mov ss, ax` (8E D0) at a cast's handler call 0x8A35 (and `special` 0xD2E below): the interpreter refuses it (test only; the user's image is not touched)
     const bad = (st: Mm1State) => { for (const a of [0x8a35, 0x3749]) { st.mem.cs[a] = 0x8e; st.mem.cs[a + 1] = 0xd0; } };
     const cast = (st: Mm1State) => { bad(st); const c = st.mem.r16(0x3ca8 + 2 * 5); st.mem.w8(c + 0x30, 7); st.mem.w8(c + 0x2b, 200); st.mem.w8(c + 0x31, 50); };
     const { a, events } = play(130, 1, [K(0x36, 3), K(0x43, 5), K(0x31), K(0x35), K(0x0d, 2), K(0x58), K(0x1b), K(0x56, 1)], cast);
     expect(a.mode).toBe('event');
     expect(events.filter(e => e === 'unmodelled').length).toBe(1);
-    const t = play(131, { screen: 9 }, [{ kind: 'goto', x: 4, y: 14, facing: 2 }, K(0x42, 3), K(0x56, 2)], st => {
-      bad(st); for (const o of [0x1e, 0x1f, 0x20]) od(st, o, 1); od(st, 0x2d, 0); od(st, 0x30, 0);
+    // the door trap runs as TypeScript now (arrival.ts); the image entry an arrival still hands off is a special cell's `special` 0xD2E
+    const t = play(131, { screen: 9 }, [{ kind: 'goto', x: 4, y: 14, facing: 2 }, K(0x56, 2)], st => {
+      st.mem.cs[0xd2e] = 0x8e; st.mem.cs[0xd2f] = 0xd0; st.mem.w8(0x3dfa + 0xe4, st.mem.r8(0x3dfa + 0xe4) | 0x80);
     });
     expect(t.events).toContain('unmodelled');
   });

@@ -6,11 +6,15 @@
  * and the key-wait poll counter DS:3C06 (the engine's own poll model advances it the same way on both). A null control: one flipped key breaks the equality.
  * No retail byte or text is in this file.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Mm1Engine, mm1Oracle, waitOf, type Mm1State, type Mm1World, type Mm1Cmd } from './engine';
 import { haveRetail, retailFiles } from './node-files';
 import { member, NPARTY } from './image';
 import type { Mm1Event } from './engine';
+
+// a macrotask before each test: the worker answers vitest's RPC between long synchronous tests (else `Timeout calling "onTaskUpdate"` once a
+// file's consecutive synchronous tests pass 60 s; port-parity.test reproduced it alone)
+beforeEach(() => new Promise<void>(r => setImmediate(r)));
 
 vi.setConfig({ testTimeout: 600000 });
 const have = haveRetail();

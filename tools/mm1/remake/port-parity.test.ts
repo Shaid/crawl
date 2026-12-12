@@ -8,7 +8,7 @@
  * menu), a save mid-battle restored on both paths.
  * Needs the user's files (data/mm1/dosega); skips without them.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { createHash } from 'node:crypto';
 import { Mm1Engine, mm1Oracle, stepPort, type Mm1Cmd, type Mm1State, type Mm1World, type Mm1Event } from './engine';
 import { haveRetail, retailFiles } from './node-files';
@@ -17,6 +17,11 @@ vi.setConfig({ testTimeout: 900000 });
 const have = haveRetail();
 let world: Mm1World;
 const W = () => (world ??= Mm1Engine.load(retailFiles(), 'dosega') as Mm1World);
+import { isMenuWait } from './menu';
+
+// a macrotask before each test: the worker answers vitest's RPC between long synchronous tests (else `Timeout calling "onTaskUpdate"` once a
+// file's consecutive synchronous tests pass 60 s; port-parity.test reproduced it alone)
+beforeEach(() => new Promise<void>(r => setImmediate(r)));
 const sha1 = (b: Uint8Array | string) => createHash('sha1').update(b).digest('hex');
 
 /** DS without the display scratch the screen ports do not keep (DS:3BB8..3BBA, the battle delay's register scratch) and the wait's poll counter (DS:3C06) */
@@ -24,12 +29,17 @@ function dsMasked(st: Mm1State): Uint8Array { const d = st.mem.ds.slice(0, 0xf00
 
 /** battle scenarios: an event run that follows a battle (death screen, menu, inn) begins at a different stack depth on the driver's side; its memory is compared, not its CPU registers */
 let afterBattle = false;
+/** P4: a wait the ports hold (`event.ml`: registers) and the same wait inside the image's run (`event.cpu`) compare by kind, address, keys and registers */
+function evCanon(e: NonNullable<Mm1State['event']>): string {
+  const c = e.cpu as { r: number[] } | undefined, regs = e.ml ? [e.ml.ax, e.ml.bx, e.ml.cx, e.ml.dx, e.ml.bp, e.ml.si, e.ml.di] : c ? [c.r[0], c.r[1], c.r[2], c.r[3], c.r[5], c.r[6], c.r[7]] : undefined;
+  return JSON.stringify({ kind: e.kind, waitAt: e.waitAt, keys: e.keys, polls: e.polls, shown: e.shown, set: e.set, snd: e.snd, dead: e.dead, roster0: sha1(e.roster0), regs: afterBattle ? undefined : regs });
+}
 function digest(st: Mm1State): Record<string, unknown> {
   const v = st.video;
   return {
     mode: st.mode, screen: st.screen, ds: sha1(dsMasked(st)), cs: sha1(st.mem.cs), planes: v.planes.map(p => sha1(p)), back: sha1(v.back),
     shp: v.shp.map(b => sha1(b)), mask: v.mapMask, snd: st.snd, sound: st.sound ? sha1(JSON.stringify(st.sound)) : undefined,
-    frames: (st.frames ?? []).map(f => [f.units, f.via, sha1(f.planes)]), view: JSON.stringify(Mm1Engine.view(st)), event: st.event && st.mode !== 'battle' && st.mode !== 'greeting' ? JSON.stringify({ ...st.event, cpu: afterBattle ? undefined : st.event.cpu, ...(afterBattle ? { kn: undefined, phase: undefined, marksShown: undefined, paused: undefined, dead: undefined } : {}), pre: undefined, preTexts: undefined, preMarks: undefined, entry: undefined, regs: undefined, snap: undefined, vsnap: undefined, enter: undefined, roster0: sha1(st.event.roster0) }) : undefined,
+    frames: (st.frames ?? []).map(f => [f.units, f.via, sha1(f.planes)]), view: JSON.stringify(Mm1Engine.view(st)), event: st.event && st.mode !== 'battle' && st.mode !== 'greeting' ? (st.event.ml || (st.event.cpu && isMenuWait(st.event.waitAt ?? 0))) ? evCanon(st.event) : JSON.stringify({ ...st.event, cpu: afterBattle ? undefined : st.event.cpu, ...(afterBattle ? { kn: undefined, phase: undefined, marksShown: undefined, paused: undefined, dead: undefined } : {}), pre: undefined, preTexts: undefined, preMarks: undefined, entry: undefined, regs: undefined, snap: undefined, vsnap: undefined, enter: undefined, roster0: sha1(st.event.roster0) }) : undefined,
   };
 }
 function withImage<T>(f: () => T): T { mm1Oracle.image = true; try { return f(); } finally { mm1Oracle.image = false; } }

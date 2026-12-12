@@ -912,6 +912,12 @@ export class UseItem extends ComCast {
     try { this.useitem(); } catch (e) { if (e instanceof Exit) return { stop: e.stop, calls: this.calls }; throw e; }
     throw new Error('useitem fell through');
   }
+  /** from the cast's tail 0xC95F (an item's spell; DS:0x3987..0x3989 and the item bytes set) or its success tail 0xCA6E (a raised byte): the remake's battle sub-run
+   *  (remake/battle-sub.ts) ran the item screen up to there */
+  runFrom(at: 'tail' | 'done'): { stop: number; calls: Call[] } {
+    try { if (at === 'tail') this.castTail(); else this.castDone(); } catch (e) { if (e instanceof Exit) return { stop: e.stop, calls: this.calls }; throw e; }
+    throw new Error('useitem tail fell through');
+  }
   private retfvqr2() { for (const n of ['home', 'pdatal', 'pround', 'pmonst', 'pinit', 'pcharn', 'pnums']) this.ui(n); }
   private useitem() {
     const m = this.m;

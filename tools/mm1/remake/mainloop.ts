@@ -90,15 +90,17 @@ export type MlStop =
   /** back at `wait1`'s key wait 0x4CD9 (`chkall` has run): the engine is exploring */
   | { t: 'idle' }
   /** a ported key wait (`ML_WAITS`), registers as they stand */
-  | { t: 'wait'; at: number; regs: MlRegs; ret?: number[] }
+  | { t: 'wait'; at: number; regs: MlRegs; ret?: number[]; kind?: 'menu' }
   /** the image from `entry` with these registers (X1 residue); `marks` = run marks the ported code passed first (`pblanks`' 'blocked') */
-  | { t: 'image'; entry: number; regs: MlRegs; kind: 'explore' | 'chest' | 'cell'; marks?: string[] }
+  | { t: 'image'; entry: number; regs: MlRegs; kind: 'explore' | 'chest' | 'cell' | 'menu' | 'inn'; marks?: string[] }
   /** `jmp draw` 0xF45: the engine's arrival (the `draw` port, then `stclr` from the image) */
   | { t: 'draw' }
   /** `chkall` found nobody able: `alldead` (dead.ts) */
   | { t: 'dead' }
   /** rest's ageing brought a stat to 0: the game's deliberate endless loop 0x7100 (game over) */
-  | { t: 'hang' };
+  | { t: 'hang' }
+  /** `encountr`'s `jmp encounter` 0x2F87 (arrival.ts): the battle driver */
+  | { t: 'encounter' };
 
 /** `jmp wait1` (from the dispatch's fall-through 0x4D7B or a handler) then `chkall` */
 export function wait1(h: Host, r: MlRegs): MlStop {

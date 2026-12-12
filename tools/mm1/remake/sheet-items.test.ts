@@ -3,10 +3,14 @@
  * (the member pick, the typed amount), use, cast (up to a spell's handler, which stays the image's), command by command with the clock exact. Item records,
  * members and their kit are set in memory by each case (test data, not the game's). Needs the user's files; skips without them.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Mm1Engine, type Mm1Cmd, type Mm1State } from './engine';
 import { have, W, withImage, digest, K, play } from './ml-parity';
 import { itemCover, ITEM_WAITS } from './sheet-items';
+
+// a macrotask before each test: the worker answers vitest's RPC between long synchronous tests (else `Timeout calling "onTaskUpdate"` once a
+// file's consecutive synchronous tests pass 60 s; port-parity.test reproduced it alone)
+beforeEach(() => new Promise<void>(r => setImmediate(r)));
 
 vi.setConfig({ testTimeout: 900000 });
 /** let the worker's RPC run between long synchronous cases */

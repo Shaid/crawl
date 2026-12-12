@@ -4,11 +4,15 @@
  * time; skips cleanly without it. Checks are structural (which regions the game drew, which modes the keys lead to) and a census of whole battles under
  * random keys (no unmodelled opcode, every battle ends); no pixel or text of the retail game is in this file.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Mm1Engine, type Mm1State, type Mm1World, type Mm1Event } from './engine';
 import { haveRetail, retailFiles } from './node-files';
 import { PLANE } from './video';
 import { loadScreen, MAZE1 } from './image';
+
+// a macrotask before each test: the worker answers vitest's RPC between long synchronous tests (else `Timeout calling "onTaskUpdate"` once a
+// file's consecutive synchronous tests pass 60 s; port-parity.test reproduced it alone)
+beforeEach(() => new Promise<void>(r => setImmediate(r)));
 
 vi.setConfig({ testTimeout: 600000 });
 const have = haveRetail();

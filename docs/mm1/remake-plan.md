@@ -361,3 +361,49 @@ game's memory and `video.ts`:
 - Still X1: a spell's handler (0x8A35 on), `wait_` inside the image's own runs, view all 0x5CC6 (reached only from the main menu: port with it), the battle's sub-run from
   0x980C, the main menu `gostart` 0x5202, the inn 0x6036, creation 0x530C, `stclr` 0x11D3 and the town services, the chest flow and door trap, the encounter entry,
   `loadnext` + `loadmaze`, the special-cell handlers (P5).
+
+## Run-time ports, P4 fifth piece: the battle's sub-run from 0x980C (2026-12-12, `rt-port-mm1-mainloop`)
+
+- `remake/battle-sub.ts`: the round driver's command wait hands the keys it does not take (a member digit, P, Q, U) to this port instead of an image run from 0x980C:
+  the dispatch 0x980C with the music restore 0xA22C (Ctrl+A's mute undone by the next command, at the game's place: the handover keys are tested before it), the sheets
+  1-6 (`viewch`, the wait 0xC1F1; another member, Q, Esc, ignored keys), the quick reference 0xC19E (`quickr`; a digit to a sheet), protect (the explore port, a wait
+  inside `call protect` keeping its return 0x9904) and use 0xC651 (worn 1-6 and pack A-F slots, an empty slot, the three refusals with `stars` and `delay`, a stat item
+  with its last charge, an item's spell into the cast's tail 0xC95F, the success tail 0xCA6E). The tails go back to the driver's verified cast ports
+  (`UseItem.runFrom`, labels `useTail` / `useDone`). Ctrl+A is the round driver's (`ctrlA`: attack, shoot or block, the sound stopped and muted).
+- Evidence: `battle-sub.test.ts` (9 tests): each screen against the image's sub-run from the same hand-over (`mm1Oracle.battleImage`, test only): events, waits,
+  DS / CS, video, sounds, clock offset under one instruction; the use tails and Ctrl+A in the driver's bounds (memory but its scratch, clock under 1.5 ticks); saves at
+  the waits both ways; null controls; every counted branch (27 keys).
+- The battle driver no longer runs any image sub-run.
+
+## Run-time ports, P4 sixth piece: `stclr`, `encountr`, the door trap and `pblanks` (2026-12-12, `rt-port-mm1-mainloop`)
+
+- `remake/arrival.ts`: `stclr` 0x11D3 (after `draw` and `pblanks`): a special cell hands the image `special` 0xD2E (the overlay dispatcher, P5), the wandering flag
+  DS:0x3C18 goes to `encountr` 0x45FD (`dosound(1)`, three `ph2` lines) and straight to the battle driver, else `wait1`. Rest's ambush also enters `encountr`. The door
+  trap `trap` 0x3749 (bash, unlock): the effect 0x3D65 (message by `random(11)`, strength from the door's level, the effect / condition / protection tables, each
+  member's share 0x3EA0 with the protection, resistance and saving rolls, down / dead / condition), the pause 0x3FEA, `clrtext4`, `chkall` (everyone down: the death
+  screen), `resgrph` and `draw`.
+- Finding (code grade): the victim test 0x3EA9 compares the member pointer's low byte with the victim's high byte; no party copy (DS:0x45FC + 0x80 x i) has equal
+  bytes, so every member, the victim too, takes half the share.
+- Evidence: `arrival.test.ts` (5 tests): the wandering hand-over and rest's ambush compared up to and including the battle driver's start (the image path stops at
+  0x2F87 too, `mm1Oracle.encStop`, test only), 19 trap cases x 3 seeds x bash / unlock against the image (every level class, protections, resistances, saving rolls,
+  down, killed, already dead, the condition and its hit point loss, the whole party down), branch coverage, a null control. A refused `special` restores the state
+  before the arrival's `draw` on both paths (`mainloop.test.ts`).
+
+## Run-time ports, P4 seventh piece: the main menu and view all (2026-12-12, `rt-port-mm1-mainloop`)
+
+- `remake/menu.ts`: `gostart` 0x5202 (the menu screen 0x5224, the party slots cleared, the wait 0x520B): C -> creation 0x530C (the image), V -> view all, 1..5 -> the
+  inn 0x6036 (the image), other keys wait again. `viewall` 0x5CC6 (the list, wait 0x5E79), a record's sheet 0x5EB9 (`notparty`, now its own port in `sheet.ts`, wait
+  0x5EFB), rename 0x5F12 (wait 0x5F68: 0x20..0x5A, fifteen characters, Backspace starts again, Enter or the fifteenth character writes the record) and delete 0x5FBF
+  (wait 0x6002, Y clears the record and its town byte); both write the roster file (`saveros` = `writrost_` + 2: `Host.rosterOut` -> `Mm1State.roster`). An empty
+  roster goes to `innoone` 0x60BD (the image). The death screen's Enter and a new game at the menu enter the port; creation and the inn still return to the menu
+  inside their own image run.
+- Evidence: `menu.test.ts` (8 tests) against the image from a new game at the menu: ignored keys, view all and back, every listed record's sheet, a record with no class
+  word, rename (ignored keys, Backspace, Esc, Enter, fifteen letters made up by the test), delete (N, Y, every record deleted), an empty roster, C and a town digit; the
+  roster file in the digest; saves at all five waits both ways; branch coverage (24 keys); a null control. `port-parity.test.ts` compares a held wait (`event.ml`)
+  with the image's (`event.cpu`) by kind, address, keys and registers.
+- Still X1: a spell's handler (0x8A35 on), creation 0x530C, the inn 0x6036 (and `innoone`), the main menu when reached from inside those runs, the town services, the
+  chest flow `search` 0x3740, `special` 0xD2E and the 598 + 11 handlers (P5), `loadnext` + `loadmaze`, `wait_` inside those runs.
+- Test harness note (2026-12-12): vitest's `Timeout calling "onTaskUpdate"` came from a worker running more than 60 s of consecutive synchronous tests (the
+  runner yields only microtasks between tests, so the RPC reply waits behind its own timeout). `port-parity.test.ts` reproduced it alone (its battle block is ~70 s
+  of synchronous tests; the file predates 3212a47). The heavy MM1 remake test files now yield a macrotask before each test (`beforeEach` with `setImmediate`);
+  `port-parity.test.ts` alone then runs clean.

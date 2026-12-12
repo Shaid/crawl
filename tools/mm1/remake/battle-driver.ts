@@ -12,9 +12,9 @@
  * since. A key reruns the unit from its snapshot with all its keys; everything the run produced after the last key's wait began (frames, texts, sounds, marks) is the
  * step's output. The RNG state is in the memory and the poll counts that reseed it at every key (`wait_`, game-rules 13.2) are recorded with the keys, so a rerun is exact.
  *
- * What it does not run: a key whose screen the game owns end to end (character sheets 1-6, protect P, quick reference Q, Ctrl+A) is `handover`: the engine runs the game's own
- * code from `getcharg`'s dispatch 0x980C with the key (the X1 residue) and takes the battle back when that code returns to the round (stops 0x9799 / 0x9809 / 0xC5E1); the
- * party's death goes to the image's `alldead` 0x6555 (the death screen and the main menu: phase P4).
+ * What it does not run: a key whose screen the game owns end to end (character sheets 1-6, protect P, quick reference Q, use item U) is `handover`: the engine runs those
+ * screens from `getcharg`'s dispatch 0x980C as TypeScript (battle-sub.ts, P4 fifth piece; until then the image's code) and takes the battle back at `retfvqr` 0xC5E1, the
+ * cast's tail 0xC95F or its success tail 0xCA6E (the labels 'retfvqr', 'useTail', 'useDone'); Ctrl+A is the round driver's (round.ts); the party's death is dead.ts.
  *
  * Timing: the interpreter counted every instruction on the sound clock; the rule ports carry no counts. The screen ports report theirs (`Scr.n`, exact); the rule code between
  * two calls is charged `gapCost(prev, next)` instructions from the committed table battle-costs.ts (medians measured on the image runs, `tools/mm1/remake/battle-costs-tool`
@@ -42,7 +42,7 @@ export interface DrvState {
   phase: 'greet' | 'battle';
   snap: Runs; vsnap: VideoSave; clip: ClipState;
   keys: number[]; polls: number[];
-  label: 'topround' | 'getcharg' | 'retfvqr';
+  label: 'topround' | 'getcharg' | 'retfvqr' | 'useTail' | 'useDone';
 }
 export interface DrvEnv { base: Mm1Mem; pix?: { wallpix?: Uint8Array; monpix?: Uint8Array } }
 
@@ -71,6 +71,8 @@ const up = (k: number) => (k >= 0x61 && k <= 0x7a ? k - 0x20 : k);
 /** the live sink: each call the ports log runs the game's routine's port over the engine's memory and video */
 export class Host implements LiveSink {
   texts: RtText[] = []; frames: RtFrame[] = []; marks: string[] = [];
+  /** `writrost_` (ported `saveros`): ROSTER.DTA as the ported code wrote it; the engine takes it as its roster */
+  rosterOut?: Uint8Array;
   seg = { texts: 0, frames: 0, plays: 0, marks: 0 };
   origin?: number;
   private waits = 0;
@@ -126,6 +128,13 @@ export class Host implements LiveSink {
     s.noteoff(); m.w8(CS + SOUND.FLAG, 0); s.stop();
   }
   call(name: string, args: number[], hint?: number[]): void {
+    if (name === 'ctrlA') {
+      // Ctrl+A 0x988B (round.ts): cmp al, 1; je; cmp [2E7E], 0; jne; mov [2E7E], 1; push ax; call Noteoff_ (listing), then `mov cs:[1878], 0` (the runtime's FLAG_CLEARS
+      // watch); what follows up to the attack's first call is charged as the A key's gap from `wait_` (a few instructions more: the gap model's bound)
+      this.charge(7); this.sink.noteoff(); this.charge(1); this.m.w8(CS + SOUND.FLAG, 0); this.sink.stop();
+      this.prev = 'wait_';
+      return;
+    }
     this.charge(gapCost(this.prev, name));
     this.prev = name;
     const m = this.m, s = this.sink;
@@ -179,7 +188,7 @@ export function runDrv(env: DrvEnv, d: DrvState): DrvOut {
 }
 
 function exec(m: Mm1Mem, host: Host, sink: ClipSink, d: DrvState, keys: number[]): DrvStop {
-  let rest = keys, label: 'topround' | 'getcharg' | 'retfvqr' = d.label;
+  let rest = keys, label: DrvState['label'] = d.label;
   if (d.phase === 'greet') {
     encGen(m);
     const s = new Surprise(m, keys); s.strict = () => new NeedKey();
