@@ -12,16 +12,12 @@
  *   picked indoor family substituted, art.ts `familyFile`); otherwise MM1's EGA walker view;
  * - the encounter / battle picture (new in R6): the group's first monster's MM1 picture row; reviewed with an MM2 pick = that `NN.anm`, animated; otherwise
  *   MM1's EGA picture as the game's own `monstpix` draws it (art-pictures.ts). The monster record's byte 0x15 (MM2's slot picture, R4) is never drawn.
- * R6b: a reviewed row may pick the NES version's art (art.ts `ART_NES`): the monster box draws that NES picture, the 3D window the NES game's own view of
- *   the square (art-pictures.ts `nesMonsterPicture` / `nesViewPicture`), both from the user's ROM under data/mm1/nes/ at run time; without the ROM (or
- *   while it loads) the row falls back to MM1's EGA art. NES colours: the NES spec's master palette (hyp).
- * R6d: a reviewed area row may pick the EUR or JP SNES edition's own first-person view (art.ts `ART_SNES` / `JP_VIEW`): the game's view routine on the 65816 harness
- *   (tools/mm2/snes/eurview.ts / jpview.ts) with the built world's walls swapped in, from the user's ROM under data/mm2/snes[-jp]/; without the ROM (or while it
- *   boots) the row falls back to MM1's EGA walker.
- * R6c: a reviewed monster row may pick the MM2 Japanese SNES edition's art (art.ts `ART_JP`): the monster box draws that edition's picture (the game's own
- *   decoder on the 65816 interpreter, art-pictures.ts `jpMonsterPicture`) from the user's ROM under data/mm2/snes-jp/ at run time; without the ROM (or while it
- *   loads) the row falls back to MM1's EGA art. Area rows have no JP view.
- * Pictures are read from the user's files over the dev server (`/data/...`) and kept in memory only; while one loads, the EGA path shows.
+ * R6b-R6d: a reviewed row may pick the NES version's art (art.ts `ART_NES`: a monster picture, or the NES game's own view of the square), the MM2 JP SNES
+ *   edition's monster picture (`ART_JP`) or the EUR / JP SNES editions' own first-person views (`ART_SNES` / `JP_VIEW`).
+ * A1 (run-time rule, 2026-12-13): those pictures are **extracted files** (`npm run m1m2:art-extract`, art-extract.ts, over the user's ROMs) under
+ *   /assets/mm1-on-mm2/art/ (art-assets.ts); this view only loads them. No ROM is read and no console interpreter runs in play. A pick whose file is missing
+ *   (not extracted, or a SNES view drawn on another world's map) draws MM1's EGA art, as an unreviewed row does; while a file loads, the EGA path shows.
+ * MM1 / MM2 pictures are read from the user's files over the dev server (`/data/...`) and kept in memory only.
  * R5e: F7 at the front end cycles the HP-per-level setting (hp-option.ts; the entry's `m1m2hp` command), kept in the title store and applied to each new game.
  */
 import { Mm2Engine, viewPicture, type Mm2State } from '../mm2/remake/engine';
@@ -33,11 +29,9 @@ import type { AnmParsed } from '../mm2/anm';
 import { paintBlits } from '../mm-classic/mm2/view3d';
 import { animFrame } from '../mm-classic/mm2/presenter';
 import { ART_ROWS } from './tables/art';
-import { areaArt, monsterArt, reviewedCount, withRom, AREA_OVERLAND, JP_VIEW, JP_VIEW_SCREENS, type ArtRow } from './art';
-import { egaMonsterPicture, anmPicture, anmFromBytes, mm2ViewPicture, nesMonsterPicture, nesViewPicture, jpMonsterPicture, eurViewPicture, jpViewPicture, EUR_ROM_DIR, EUR_ROM_FILE, NES_ROM_DIR, NES_ROM_FILE, JP_ROM_DIR, JP_ROM_FILE, type Rgba } from './art-pictures';
-import { parseInes, type NesRom } from '../mm1/nes/rom';
-import { EurViewer } from '../mm2/snes/eurview';
-import { JpViewer } from '../mm2/snes/jpview';
+import { areaArt, monsterArt, reviewedCount, AREA_OVERLAND, type ArtRow } from './art';
+import { egaMonsterPicture, anmPicture, anmFromBytes, mm2ViewPicture, type Rgba } from './art-pictures';
+import { ART_ASSET_DIR, parseIndex, viewFrame, frameCell, fnv, screenMap, pictureKey, viewKey, type ArtIndex } from './art-assets';
 import { MM1_PREFIXES, MM2_PREFIXES, type M1m2World } from './world';
 import { HP_SETTINGS, parseHpSetting, hpSettingOf, type HpSetting } from './hp-option';
 
@@ -92,7 +86,7 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
   // R7 (play audit): state hooks for headless checks, as MM2's `__mm2Shell` / MM1's `__mm1Shell` (view only; the command goes through the shell)
   (globalThis as unknown as { __m1m2Shell?: unknown }).__m1m2Shell = { state: () => ctx.state() as Mm2State, view: () => Mm2Engine.view(ctx.state() as Mm2State), command: ctx.command };
   const rc = reviewedCount(ROWS);
-  ctx.setStatus(`MM1 on the MM2 engine (non-canonical, dev): MM2 rules on MM2's screen; art: ${rc.mm2} of ${rc.total} picture rows MM2, ${rc.nes} NES, ${rc.jp} JP SNES, ${rc.snes} EUR SNES (the rest MM1 EGA)`);
+  ctx.setStatus(`MM1 on the MM2 engine (non-canonical, dev): MM2 rules on MM2's screen; art: ${rc.mm2} of ${rc.total} picture rows MM2, ${rc.nes} NES, ${rc.jp} JP SNES, ${rc.snes} EUR SNES (the rest MM1 EGA)${rc.nes + rc.jp + rc.snes ? '; NES / SNES art is drawn from the files of npm run m1m2:art-extract, MM1 EGA without them' : ''}`);
 
   // ---- R5e: the HP-per-level setting (hp-option.ts), chosen at the front end: `?m1m2hp=` or F7 there, kept in the title store for later new games ----
   const q = parseHpSetting(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('m1m2hp') : null);
@@ -149,56 +143,42 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
     }
     return c;
   };
-  // R6b: the NES ROM (loaded once, only when a reviewed row picks NES); null while loading or missing = the EGA fallback
-  const nesFetch = fetcher([NES_ROM_DIR + '/']);
-  const roms = lazy<number, NesRom>(async () => { const b = await nesFetch(encodeURIComponent(NES_ROM_FILE)); try { return b ? parseInes(b) : null; } catch { return null; } });
-  const nesPics = new Map<number, HTMLCanvasElement | null>(), nesViews = new Map<string, HTMLCanvasElement | null>();
-  const nesPicture = (id: number): HTMLCanvasElement | null => {
-    const rom = roms(0); if (!rom) return null;
-    if (!nesPics.has(id)) { const p = nesMonsterPicture(rom, id); nesPics.set(id, p ? toCanvas(p) : null); }
-    return nesPics.get(id)!;
-  };
-  const nesView = (st: Mm2State): HTMLCanvasElement | null => {
-    const rom = roms(0); if (!rom) return null;
-    const { screen, x, y, facing } = Mm2Engine.view(st).pose, key = `${screen}/${x}/${y}/${facing}`;
-    if (!nesViews.has(key)) {
-      let c: HTMLCanvasElement | null = null;
-      try { const p = nesViewPicture(rom, screen, x, y, facing); c = p ? toCanvas(p) : null; } catch (e) { ctx.setStatus(`art: NES view: ${(e as Error).message}`); }
-      if (nesViews.size > 256) nesViews.clear();
-      nesViews.set(key, c);
+  // A1: the other platforms' art as extracted files (art-assets.ts): the index once, each picture / view sheet when first needed; null = EGA
+  const artBase = `/${ART_ASSET_DIR}`;
+  const artIndex = lazy<number, ArtIndex>(async () => { try { const r = await fetch(`${artBase}/index.json`); return r.ok ? parseIndex(await r.json()) : null; } catch { return null; } });
+  const artImages = lazy<string, HTMLImageElement>(file => new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = `${artBase}/${file}`; }));
+  const fileCanvas = new Map<string, HTMLCanvasElement>();
+  const assetPicture = (src: 'nes' | 'jp', value: number): HTMLCanvasElement | null => {
+    const file = artIndex(0)?.pictures[pictureKey(src, value)]; if (!file) return null;
+    let c = fileCanvas.get(file);
+    if (!c) {
+      const im = artImages(file); if (!im) return null;
+      c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d')!.drawImage(im, 0, 0);
+      fileCanvas.set(file, c);
     }
-    return nesViews.get(key)!;
+    return c;
   };
-  // R6c: the MM2 JP SNES ROM (loaded once, only when a reviewed row picks JP); null while loading or missing = the EGA fallback
-  const jpFetch = fetcher([JP_ROM_DIR + '/']);
-  const jpRoms = lazy<number, Uint8Array>(async () => jpFetch(encodeURIComponent(JP_ROM_FILE)));
-  const jpPics = new Map<number, HTMLCanvasElement | null>();
-  const jpPicture = (value: number): HTMLCanvasElement | null => {
-    const rom = jpRoms(0); if (!rom) return null;
-    if (!jpPics.has(value)) {
-      let c: HTMLCanvasElement | null = null;
-      try { const p = jpMonsterPicture(rom, value); c = p ? toCanvas(p) : null; } catch (e) { ctx.setStatus(`art: JP picture ${value}: ${(e as Error).message}`); }
-      jpPics.set(value, c);
-    }
-    return jpPics.get(value)!;
+  const mapHashes = new WeakMap<Uint8Array, Map<number, string>>();
+  const mapHash = (map: Uint8Array, s: number): string => {
+    let m = mapHashes.get(map); if (!m) { m = new Map(); mapHashes.set(map, m); }
+    let h = m.get(s); if (h === undefined) { h = fnv(screenMap(map, s)); m.set(s, h); }
+    return h;
   };
-  // R6d: the EUR / JP SNES ROMs and their harness viewers (booted once, only when a reviewed area row picks them; the boot takes a few seconds, the old view stays until then)
-  const eurFetch = fetcher([EUR_ROM_DIR + '/']), eurViewers = lazy<number, EurViewer>(async () => { const b = await eurFetch(encodeURIComponent(EUR_ROM_FILE)); return b ? new EurViewer(b) : null; });
-  const jpViewers = lazy<number, JpViewer>(async () => { const b = await jpFetch(encodeURIComponent(JP_ROM_FILE)); return b ? new JpViewer(b) : null; });
-  const snesViews = new Map<string, HTMLCanvasElement | null>();
-  const snesView = (st: Mm2State, src: 'snes' | 'jp', value: number): HTMLCanvasElement | null => {
-    const viewer = src === 'snes' ? eurViewers(0) : jpViewers(0); if (!viewer) return null;
-    const { screen, x, y, facing } = Mm2Engine.view(st).pose, key = `${src}/${value}/${screen}/${x}/${y}/${facing}`;
-    if (!snesViews.has(key)) {
-      let c: HTMLCanvasElement | null = null;
-      try {
-        const map = st.world.map.subarray(512 * screen, 512 * screen + 512);
-        c = toCanvas(src === 'snes' ? eurViewPicture(viewer as EurViewer, value, map, x, y, facing) : jpViewPicture(viewer as JpViewer, JP_VIEW_SCREENS[value - JP_VIEW] ?? 0, map, x, y, facing));
-      } catch (e) { ctx.setStatus(`art: ${src} view: ${(e as Error).message}`); }
-      if (snesViews.size > 256) snesViews.clear();
-      snesViews.set(key, c);
+  const frames = new Map<string, HTMLCanvasElement>();
+  const assetView = (st: Mm2State, src: 'nes' | 'snes' | 'jp', value: number): HTMLCanvasElement | null => {
+    const key = viewKey(src, value), set = artIndex(0)?.views[key]; if (!set) return null;
+    const { screen, x, y, facing } = Mm2Engine.view(st).pose;
+    const f = viewFrame(set, screen, x, y, facing, () => mapHash(st.world.map, screen)); if (f < 0) return null;
+    const fk = `${key}/${f}`;
+    let c = frames.get(fk);
+    if (!c) {
+      const cell = frameCell(set, f), im = artImages(set.sheets[cell.sheet] ?? ''); if (!im) return null;
+      c = document.createElement('canvas'); c.width = set.w; c.height = set.h;
+      c.getContext('2d')!.drawImage(im, cell.x, cell.y, set.w, set.h, 0, 0, set.w, set.h);
+      if (frames.size > 512) frames.clear();
+      frames.set(fk, c);
     }
-    return snesViews.get(key)!;
+    return c;
   };
   const blank = document.createElement('canvas'); blank.width = blank.height = 1;   // while MM1's picture loads: an empty box, never MM2's slot picture
   const encounterPicture = (st: Mm2State, ms: number): HTMLCanvasElement | null => {
@@ -207,16 +187,16 @@ export async function createM1m2View(ctx: ViewContext): Promise<ViewSurface> {
     if (id === undefined) return null;
     const w = st.world as M1m2World, ma = w.mm1 ? monsterArt(ROWS, w.mm1.exe, id) : null;
     if (!ma) return null;
-    // NES / JP pick, no ROM (or loading): EGA; each ROM is fetched only for a pick of its own
-    const ch = withRom(ma.choice, ma.choice.src !== 'nes' || roms(0) !== null, ma.choice.src === 'jp' && jpRoms(0) !== null);
-    const own = ch.src === 'mm2' ? mm2Picture(ch.value, ms) : ch.src === 'nes' ? nesPicture(ch.value) : ch.src === 'jp' ? jpPicture(ch.value) : null;
+    // NES / JP pick without its extracted file (or while it loads): EGA
+    const ch = ma.choice;
+    const own = ch.src === 'mm2' ? mm2Picture(ch.value, ms) : ch.src === 'nes' || ch.src === 'jp' ? assetPicture(ch.src, ch.value) : null;
     return own ?? egaPicture(w.mm1.exe, ma.img) ?? blank;
   };
   pictureHooks = {
-    // the 3D window: a reviewed area row with an MM2 pick = MM2's view redraw with that family; otherwise (and while its files load) MM1's EGA walker
+    // the 3D window: a reviewed area row with an MM2 pick = MM2's view redraw with that family, with a NES / SNES pick = its extracted frame; otherwise (and while its files load) MM1's EGA walker
     viewPicture: st => {
-      const a0 = areaArt(ROWS, Mm2Engine.view(st).pose.screen), area = withRom(a0, a0.src !== 'nes' || roms(0) !== null, a0.src === 'jp' && jpViewers(0) !== null, a0.src === 'snes' && eurViewers(0) !== null);
-      return (area.src === 'mm2' ? mm2View(st, area.value) : area.src === 'nes' ? nesView(st) : area.src === 'snes' || area.src === 'jp' ? snesView(st, area.src, area.value) : null) ?? 'walker';
+      const area = areaArt(ROWS, Mm2Engine.view(st).pose.screen);
+      return (area.src === 'mm2' ? mm2View(st, area.value) : area.src !== 'ega' ? assetView(st, area.src, area.value) : null) ?? 'walker';
     },
     // the monster box: MM1's picture row (reviewed MM2 `.anm`, else MM1's EGA picture); while it loads, nothing (never MM2's slot picture byte 0x15)
     encounterPicture,

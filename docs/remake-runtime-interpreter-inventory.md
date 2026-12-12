@@ -23,7 +23,7 @@ diverges in play where vectors are thin.
 | Black Crypt | 0 | - | - | `remake/music.ts` and the ending are ports write for write; musashi is oracle only |
 | Wizardry 6 | 0 | - | - | the engine runs ports over the user's data; Unicorn is oracle only |
 | MM2 | **0** (R1-R10 retired by 2026-12-08; M5 closed R1 and R5) | - | - | the engine imports no interpreter module; `m68k.ts` / `cpu.ts` / `screenrun.ts` are test oracles |
-| MM1-on-MM2 | 6 | 1 (XGATE) | 5 (inherits MM2's view/item page; NES and SNES art) | the NES/SNES boots are art only |
+| MM1-on-MM2 | 1 (G1; G2-G6 retired by 2026-12-13) | 1 (XGATE) | - | NES / SNES art is extracted offline (A1, 2026-12-13) |
 | MM1 | 6 entry families, covering most of MM.EXE; 1 left (X1) after P1, P2, P3 (battle screen and control flow) and P6 sound (2026-12-08) | nearly all | - | the big one: events, battle logic; sound is clips (P6); start-up, the engine's screen loads, an arrival's `draw` and the screen routines inside the X1 runs (text, clears, pictures, battle screen; `screen-ports.ts`) are ports |
 
 Biggest items: MM1's `rtRun` event / battle / screen runs (L, the whole game outside movement), MM1's sound player was the other (M): retired 2026-12-08, clips.
@@ -84,9 +84,9 @@ Clean-up after M4 (2026-12-08): the service runner keeps no blit collector (`rem
 | G1 | `world.ts:494` -> `gate-run.ts:80` (`new X86`, `runGate`) | the 11 gate handlers (XGATE), by reference on the user's MM1 overlay | typed-word / combination gates | per gate attempt | wrong-path tests + guard only (the right path is never run in tests; no plain answers anywhere) | M / high: a port must compare against the answer without committing it (store a hash of the expected input, game-rules 15.5 rule on protection answers) |
 | G2 | **retired 2026-12-08** with MM2's R5 (`viewPicture` on the built world, `view.ts`, `art-pictures.ts` `mm2ViewPicture`) | MM2 CODE+0x53A0 | MM2 wall art for reviewed areas | each redraw | MM2's `viewdraw.ts` tests | done: `viewPicture` runs the port (swapped wall sets are memory, the port reads them as the routine did) |
 | G3 | **retired 2026-12-08** with MM2's R10 | MM2 sheet/service code with the item page | overflow items in sheets and shops | - | R4b tests | done: the sheet and service ports read through `itemRecAt` |
-| G4 | `view.ts:166` -> `art-pictures.ts:136` `nesViewPicture` -> `tools/mm1/nes/firstperson.ts:28` (`Cpu6502`) | the NES first-person renderer | NES view art pick | each redraw with a NES row | `tools/mm1/nes/__tests__` | S (cache) |
-| G5 | `view.ts:196` `EurViewer` / `JpViewer` (`tools/mm2/snes/eurview.ts:50`, `jpview.ts`, 65816) | SNES first-person views (EUR, JP) | SNES view art pick | each redraw with a SNES row | `tools/mm2/snes/__tests__` | S (cache) |
-| G6 | `art-pictures.ts` `jpMonsterPicture` -> `tools/mm2/snes/jppictures.ts:58` (65816 `CPU`) | JP picture decoder | JP monster pictures | per encounter with a JP row | `jpcodec.ts` / tests | S (cache, or use `jpcodec.ts` if equal) |
+| G4 | **retired 2026-12-13** (A1) (was `view.ts` -> `art-pictures.ts` `nesViewPicture` -> `tools/mm1/nes/firstperson.ts` `Cpu6502`) | the NES first-person renderer | NES view art pick | - | `__tests__/art-assets.test.ts` (extracted frames equal the renderer, guard) | done: `npm run m1m2:art-extract` renders every square and facing of the picked row's screens offline (`art-console.ts` `nesViewPicture`, now tooling only) into deduplicated sheets under gitignored `public/assets/mm1-on-mm2/art/`; `view.ts` reads them (`art-assets.ts`), MM1 EGA without them |
+| G5 | **retired 2026-12-13** (A1) (was `view.ts` `EurViewer` / `JpViewer`, `tools/mm2/snes/eurview.ts`, `jpview.ts`, 65816) | SNES first-person views (EUR, JP) | SNES view art pick | - | `__tests__/art-assets.test.ts` | done: extracted like G4 (every pose of the row's screens on the built world's map); each screen's frames carry the FNV-1a of the map slice they were drawn on, a world with another map draws MM1 EGA |
+| G6 | **retired 2026-12-13** (A1) (was `art-pictures.ts` `jpMonsterPicture` -> `tools/mm2/snes/jppictures.ts` 65816 `CPU`) | JP picture decoder | JP monster pictures | - | `__tests__/art-assets.test.ts` | done: extracted to one PNG per picked value (the NES monster pictures too, though `nes/pictures.ts` is plain TypeScript: other platforms' art is never decoded at load, user decision 2026-12-08); `jpcodec.ts` not used at run time |
 
 ### MM1 (`tools/mm1/remake/`)
 
@@ -170,6 +170,14 @@ affected screens (the browser audit routine), (e) saves from before load.
   writes PNGs + an index to gitignored `public/assets/mm1-on-mm2/art/`; `view.ts` only loads those files
   (absent = MM1 EGA fallback). The console boot stays in tooling (extractor, art-review tool). Exit: G4-G6 not reachable from the play path. Alternative: the
   `nes/view.ts` / `pictures.ts` decoders are already ports; use them where equal.
+  **Done 2026-12-13.** `npm run m1m2:art-extract` (`tools/mm1-on-mm2/art-extract.ts` + `art-extract-lib.ts`, bundled by esbuild and run with node) renders
+  every reviewed NES / JP / EUR pick: monster pictures one PNG each, views for **every** square and facing of every screen of the picked area row,
+  deduplicated by their pixels into 64-frame sheets, with `index.json` (`art-assets.ts`); `--all` takes every candidate. No geometry key is assumed (see
+  design.md A1 note: a key would need a proof the renderers' output depends only on it, which their address arithmetic on x / y does not give cheaply;
+  exhaustive rendering is affordable: NES ~1 ms, EUR ~23 ms, JP ~75 ms a pose). The console renderers moved to the tooling module `art-console.ts`;
+  `view.ts` loads the files only, MM1 EGA for a missing file. The decoders were not used at run time (user decision: no other platform's art decoded at
+  load). Guard `tools/mm1-on-mm2/__tests__/art-assets.test.ts`: the mode's shell entry reaches no CPU core but through `gate-run.ts` (G1) and no module of
+  `tools/mm1/nes/`, `tools/mm2/snes/` or the art tooling.
 - **A2 gates (M, high risk).** Port the 11 gate handlers into the translator (`m1m2-lift-rest` gate part):
   comparison against a hash of the expected input held at load from the user's overlay, never a plain answer;
   vectors: `rtgate` wrong paths plus a synthetic right path built from a made-up word in a synthetic overlay.
@@ -232,7 +240,7 @@ Order by frequency and by what is already ported:
 
 ## Exceptions currently in force
 
-All rows above not marked retired or closed (MM1-on-MM2 G1, G4-G6, MM1 X1; MM2 has none left) are temporary exceptions under the rule, with the TODO
+All rows above not marked retired or closed (MM1-on-MM2 G1, MM1 X1; MM2 has none left) are temporary exceptions under the rule, with the TODO
 ids `rt-port-mm2-*` (`docs/mm2/TODO.md`), `rt-port-m1m2-*` (`docs/mm1-on-mm2/TODO.md`) and `rt-port-mm1-*`
 (`docs/mm1/TODO.md`). Justification common to all: each was added before the rule (2026-12-08) to show the game's
 own screens with the verified behaviour while the ports were missing; each is pinned by vectors.

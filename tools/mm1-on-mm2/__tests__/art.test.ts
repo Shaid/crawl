@@ -3,14 +3,19 @@
  * (unreviewed rows draw MM1's EGA art) and the generator drift test. The table tests run without data; the rest read the user's files at run time and
  * skip cleanly without them. Assertions hold counts and integers only.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
+
+// Yield a macrotask before each test: long synchronous renders otherwise starve the worker's RPC
+// (vitest 'Timeout calling onTaskUpdate').
+beforeEach(() => new Promise<void>(r => setImmediate(r)));
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ART_ROWS, ART_FINGERPRINT, ART_VERSION } from '../tables/art';
 import { gate, monsterArt, areaArt, areaRowOf, applyPicks, mergeReviews, generateArt, familyFile, formatArtTable, rowId, isChoice, nesOf, jpOf, snesOf, pickWord, ART_SNES, JP_VIEW, JP_VIEW_SCREENS, snesAreaTypes, withRom, jpCandidates, reviewedCount,
   ART_MONSTER, ART_AREA, ART_EGA, ART_NES, ART_JP, JP_FROM, JP_MAX, ART_FORMAT_VERSION, ART_CANDIDATES, AREA_KINDS, AREA_TOWN, AREA_CAVE, AREA_CASTLE, type ArtRow } from '../art';
 import { haveArtFiles, artInputs, mm1File, nesRom, nesMonsterPictures, jpRom, jpMonsterRefs } from '../art-node';
-import { egaMonsterScreen, mm2ViewPicture, nesMonsterPicture, nesViewPicture, nesAreaOf, jpMonsterPicture, EGA_MONSTER_BOX, MM2_VIEW_BOX } from '../art-pictures';
+import { egaMonsterScreen, mm2ViewPicture, EGA_MONSTER_BOX, MM2_VIEW_BOX } from '../art-pictures';
+import { nesMonsterPicture, nesViewPicture, nesAreaOf, jpMonsterPicture } from '../art-console';
 import { lcgFill } from '../../mm1/remake/video';
 import { MONSTER_SLOTS } from '../tables/monsters';
 import { MM1_MONSTERS_AT, MM1_MONSTER_SIZE } from '../content';
@@ -304,7 +309,7 @@ describe.skipIf(!have || !jp)('MM1 on MM2, R6c: JP candidates against the user\'
       for (let i = 0; i < p.w * p.h; i++) colours.add((p.data[4 * i] << 16) | (p.data[4 * i + 1] << 8) | p.data[4 * i + 2]);
       expect(colours.size).toBeGreaterThan(2);
     }
-  });
+  }, 60_000); // every candidate runs the 65816 decoder: ~6 s under load
 });
 
 describe('MM1 on MM2, R6d: EUR / JP SNES view choices for area rows (no data needed)', () => {

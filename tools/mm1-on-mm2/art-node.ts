@@ -11,7 +11,7 @@ import { haveBoth } from './node-files.ts';
 import type { ArtInputs } from './art.ts';
 import { parseInes, type NesRom } from '../mm1/nes/rom.ts';
 import { readMonsters } from '../mm1/nes/tables.ts';
-import { NES_ROM_DIR, NES_ROM_FILE, JP_ROM_DIR, JP_ROM_FILE, EUR_ROM_DIR, EUR_ROM_FILE } from './art-pictures.ts';
+import { NES_ROM_DIR, NES_ROM_FILE, JP_ROM_DIR, JP_ROM_FILE, EUR_ROM_DIR, EUR_ROM_FILE } from './art-console.ts';
 import { readJpMonsters, matchAmiga } from '../mm2/snes/jppictures.ts';
 import { MM1_MONSTER_COUNT } from './content.ts';
 

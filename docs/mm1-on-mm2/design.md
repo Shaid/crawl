@@ -1519,3 +1519,32 @@ map for the square swapped in (EUR: 256-byte wall half; JP: 512 bytes), same squ
 the ROM at run time (`data/mm2/snes/`, `data/mm2/snes-jp/`), boots the viewer lazily (EUR about 8M, JP about 22M interpreted steps, a few seconds; the EGA walker shows meanwhile) and falls back to MM1 EGA
 without the ROM (`withRom(..., haveJp, haveEur)`). Old tables and picks load unchanged; a generation without a ROM keeps the table's candidates. Review sheet: orange frame = EUR views, green = JP views, one option per
 type / group. The 4 JP groups' meaning per screen is not known, so every row offers all four. Open: `m1m2-art-jp-more`.
+
+### A1 note (2026-12-13): other platforms' art as extracted files (`rt-port-m1m2-art-cache`)
+
+Run-time rule phase A1 (docs/remake-runtime-interpreter-inventory.md G4-G6, retired). User decision 2026-12-08: art from other platforms is extracted by offline
+tooling, never at load or in play. The R6b-R6d paths above that read a ROM at run time and ran the NES view routine (6502), the SNES view routines and the JP
+picture decoder (65816) in the browser are gone from the play path.
+
+- **Extractor.** `npm run m1m2:art-extract` (`art-extract.ts`, library `art-extract-lib.ts`; the npm script bundles it with esbuild and runs it with node,
+  because tsx's name-keeping wrappers make the interpreters' per-step closures about 25 times slower). For every reviewed row of `tables/art.ts` whose pick is
+  NES, JP or EUR art (`--all`: every such candidate of every row) it writes to the gitignored `public/assets/mm1-on-mm2/art/`: one PNG per monster picture
+  (`pic-nes<id>.png`, `pic-jp<value>.png`; the NES pictures too, although `nes/pictures.ts` is plain TypeScript: no other platform's art is decoded in
+  play) and, per picked view (`nes`, `eu<type>`, `jpv<group>`), every square (16 x 16) and facing of every screen of the row rendered with the existing
+  renderers (now the tooling module `art-console.ts`), deduplicated by pixels (SHA-1) into 64-frame sheets (`view-<key>-<n>.png`), plus `index.json`
+  (`art-assets.ts`: frame number per pose, and for the SNES views the FNV-1a of each screen's 512 map bytes they were drawn on). Run it after `art-apply.ts`
+  (which now says so). Cost measured on the user's ROMs: NES ~1 ms, EUR ~23 ms, JP ~75 ms a pose (boots 0.5 s / 1.3 s), i.e. 1 s / 24 s / 77 s a screen; the
+  largest row (overland, 20 screens) takes about 26 minutes with a JP view. Example run (temporary picks: town = NES view, castle = EUR type 2, two monster
+  pictures): 5,120 NES town poses -> 1,851 distinct frames in 29 sheets, 3,072 EUR castle poses -> 123 frames, 175 s, 34 MB (RGBA PNG).
+- **Cache key.** The cache is per distinct picture, keyed by pose; no geometry key is assumed. Measured (not proved) for EUR: over 5,120 poses (type 2,
+  five screens) the game's own 20 view-cell piece numbers (`$0C37`, `EurViewer.cells`) never map to two different pictures, but they are much finer than the
+  pictures (1,737 keys for 222 pictures), so keying by them would save render time only if trusted beyond the poses rendered. A proof would need the
+  renderers' read footprint to be independent of x / y; the routines index the map with the party's square, so a read-trace argument does not carry from
+  one square to another. Exhaustive rendering is affordable offline, so the extractor renders every pose and the stored output is exactly the renderer's.
+- **Play path.** `view.ts` reads only `index.json` and the PNGs (`art-assets.ts` `viewFrame` / `frameCell`); a pick whose file is missing, not yet loaded,
+  or a SNES frame drawn on another map draws MM1's EGA art, as an unreviewed row does. No ROM is fetched in play. Guard
+  `__tests__/art-assets.test.ts`: the mode's shell entry reaches a CPU core only through `gate-run.ts` (G1) and no module of `tools/mm1/nes/`,
+  `tools/mm2/snes/` or the art tooling; the same for the whole shell registry; null controls on the tooling modules. Equality test (skipped without data/):
+  NES and JP pictures through `extract()` and `index.json`, one screen per view source (NES every pose, EUR / JP 16 poses) read back through the index equal
+  the renderer byte for byte. Browser check (temporary picks under build/, table restored): the town's NES view drawn from the sheets, no ROM request,
+  no console error (`build/m1m2-art-a1/`, gitignored).

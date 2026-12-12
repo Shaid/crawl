@@ -32,6 +32,7 @@
     "mm1:ovr": "python3 scripts/extract_mm1_ovr.py",
     "zombi:export": "npx tsx tools/zombi/amiga/export-data.ts data/zombi/amiga/data",
     "m1m2:art-review": "npx tsx tools/mm1-on-mm2/art-review.ts",
+    "m1m2:art-extract": "esbuild tools/mm1-on-mm2/art-extract.ts --bundle --platform=node --format=esm --packages=external --outfile=build/m1m2-art-extract.mjs --log-level=warning && node build/m1m2-art-extract.mjs",
     "mm2:data": "npx tsx tools/mm2/export-data.ts data/mm2/amiga/data",
     "mm2:gfx": "npx tsx tools/mm2/decode-graphics.ts data/mm2/amiga/data",
     "mm2:pcgfx": "npx tsx tools/mm2/decode-pc-graphics.ts data/mm2/dosega",

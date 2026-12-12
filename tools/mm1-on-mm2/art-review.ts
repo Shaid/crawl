@@ -15,6 +15,9 @@
  * Everything is rendered from the user's files under data/ (MM1 DOS and MM2 Amiga); the sheet is written to the gitignored build/ only. The table keeps
  * integers only. Open the page in a browser, choose per row, press "Download picks" (or copy the text box), then apply the file with
  *   npx tsx tools/mm1-on-mm2/art-apply.ts build/m1m2-art/picks.txt
+ * and, when a pick is NES / JP / EUR art, extract its files for the game (A1, 2026-12-13: the game never reads a ROM)
+ *   npm run m1m2:art-extract
+ * The console renderers this sheet uses live in art-console.ts (tooling only).
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -25,8 +28,8 @@ import { ART_ROWS } from './tables/art.ts';
 import { artInputs, haveArtFiles, mm1File, mm2File, nesRom, jpRom, jpUsers, eurRom } from './art-node.ts';
 import { EurViewer } from '../mm2/snes/eurview.ts';
 import { JpViewer } from '../mm2/snes/jpview.ts';
-import { egaMonsterPicture, egaViewPicture, anmPicture, anmFromBytes, firstShownFrame, mm2ViewPicture, nesMonsterPicture, nesViewPicture, jpMonsterPicture, eurViewPicture, jpViewPicture, EGA_VIEW_BOX,
-  type Rgba } from './art-pictures.ts';
+import { egaMonsterPicture, egaViewPicture, anmPicture, anmFromBytes, firstShownFrame, mm2ViewPicture, EGA_VIEW_BOX, type Rgba } from './art-pictures.ts';
+import { nesMonsterPicture, nesViewPicture, jpMonsterPicture, eurViewPicture, jpViewPicture } from './art-console.ts';
 import { builtWorld } from './node-files.ts';
 import { Mm1Engine, type Mm1World } from '../mm1/remake/engine.ts';
 import { retailFiles as mm1Files } from '../mm1/remake/node-files.ts';
@@ -207,7 +210,7 @@ button{font-size:14px;padding:8px 14px;border-radius:6px;border:1px solid #777;b
 <header><h1>MM1 on the MM2 engine: picture review</h1>
 <p>For each row, click the picture you want in the game. "Keep the MM1 picture" is the default and is always safe. Rows you never touch stay unreviewed and keep MM1's own art.
 When you are done, press <b>Download picks</b> and save <code>picks.txt</code> (for example into <code>build/m1m2-art/</code>), then run
-<code>npx tsx tools/mm1-on-mm2/art-apply.ts build/m1m2-art/picks.txt</code>. Your choices are also remembered by this browser while you work.
+<code>npx tsx tools/mm1-on-mm2/art-apply.ts build/m1m2-art/picks.txt</code>; for NES or SNES choices then <code>npm run m1m2:art-extract</code>. Your choices are also remembered by this browser while you work.
 <br><label><input type="checkbox" id="onlyTouched" checked> only list the rows I clicked (unclicked rows stay unreviewed)</label></p></header>
 <h2>Monster pictures (${rows.filter(r => r.kind === ART_MONSTER).length} rows)</h2>
 <p>Left: MM1's picture as the game draws it. Then up to ${SHOWN} MM2 pictures, closest first (matched by monster numbers and abilities, never by name).
