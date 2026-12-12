@@ -6,50 +6,12 @@
  * `inwait` with the registers the port left, so the image's continuation is checked too. Saves at a ported wait load on both paths. Needs the user's files; skips without them.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { createHash } from 'node:crypto';
-import { Mm1Engine, mm1Oracle, type Mm1Cmd, type Mm1State, type Mm1World, type Mm1NewGame } from './engine';
-import { haveRetail, retailFiles } from './node-files';
+import { Mm1Engine, type Mm1Cmd, type Mm1State } from './engine';
+import { have, W, sha1, withImage, digest, clock, K, play } from './ml-parity';
 import { waitKeyInsns } from './mainloop';
 import { mlCover } from './explore-keys';
 
 vi.setConfig({ testTimeout: 900000 });
-const have = haveRetail();
-let world: Mm1World;
-const W = () => (world ??= Mm1Engine.load(retailFiles(), 'dosega') as Mm1World);
-const sha1 = (b: Uint8Array | string) => createHash('sha1').update(b).digest('hex');
-const withImage = <T>(f: () => T): T => { mm1Oracle.image = true; try { return f(); } finally { mm1Oracle.image = false; } };
-function digest(st: Mm1State) {
-  const v = st.video;
-  return { mode: st.mode, ds: sha1(st.mem.ds.slice(0, 0xf000)), cs: sha1(st.mem.cs), planes: v.planes.map(p => sha1(p)), back: sha1(v.back), shp: v.shp.map(b => sha1(b)),
-    frames: (st.frames ?? []).map(f => [f.units, f.via, sha1(f.planes)]), view: JSON.stringify(Mm1Engine.view(st)), kind: st.event?.kind, waitAt: st.event?.waitAt, roster: st.roster };
-}
-const clock = (st: Mm1State) => st.clip!.clock;
-const K = (key: number, polls?: number): Mm1Cmd => ({ kind: 'key', key, polls });
-
-/** both paths from the same town start; each command on both, compared after every one */
-function play(seed: number, town: number | Mm1NewGame, cmds: Mm1Cmd[], prep?: (st: Mm1State) => void) {
-  const o = typeof town === 'number' ? { town } : town;
-  const a = Mm1Engine.newGame(W(), seed, o);
-  const b = withImage(() => Mm1Engine.newGame(W(), seed, o));
-  if (prep) { prep(a); prep(b); }
-  expect(digest(a)).toEqual(digest(b));
-  const d0 = clock(a) - clock(b);
-  const events: string[] = [];
-  for (const [i, c] of cmds.entries()) {
-    const ea = Mm1Engine.step(a, [c]);
-    for (const e of ea) events.push(e.what);
-    const eb = withImage(() => Mm1Engine.step(b, [c]));
-    expect(JSON.stringify(ea), `seed ${seed} events at ${i}`).toBe(JSON.stringify(eb));
-    // an encounter (rest's ambush): the battle driver (P3) has its own bounds (battle-driver.test, port-parity.test); compared up to here
-    if (a.mode === 'greeting' || a.mode === 'battle') { expect(b.mode).toBe(a.mode); break; }
-    expect(digest(a), `seed ${seed} state at ${i}`).toEqual(digest(b));
-    // the clocks' offset stays what it was at the start (floating-point drift only: one instruction is 25 clocks)
-    expect(Math.abs(clock(a) - clock(b) - d0), `seed ${seed} clock offset at ${i}`).toBeLessThan(1);
-    expect(JSON.stringify(a.clips?.plays ?? []), `seed ${seed} sounds at ${i}`).toBe(JSON.stringify(b.clips?.plays ?? []));
-  }
-  return { a, b, events };
-}
-
 function lcg(seed: number) { let s = seed >>> 0 || 1; return () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 0x100000000); }
 /** a seeded walk: forward mostly, turns, back; an event's wait gets Esc / Enter / N / Y / a digit (the image run's own keys) */
 function walk(seed: number, opts: { town?: number; screen?: number }, n: number) {
@@ -206,16 +168,17 @@ describe.skipIf(!have)('the main loop as TypeScript equals the image run', () =>
         k++;
       });
     });
-    // the commands the image keeps: cast / use with an unable member wait again; equip, discard, gather, remove, share, trade start the image
+    // cast / use with an unable member wait again; the commands with nothing to act on go back to the sheet's wait
     play(122, 3, [K(0x31, 3), K(0x43), K(0x55), K(0x45, 2), K(0x1b), K(0x1b), K(0x1b)], st => st.mem.w8(st.mem.r16(0x3ca8) + 0x3f, 1));
     for (const c of [0x43, 0x44, 0x47, 0x52, 0x53, 0x54, 0x55]) play(123 + c, 1, [K(0x32, 3), K(c, 2), K(0x1b), K(0x1b), K(0x1b), K(0x1b)]);
   });
   it('a run the image refuses (unmodelled code at a handed-off entry): both paths go back to the state before the key (explore, or the sheet\'s wait)', () => {
-    // `mov ss, ax` (8E D0) at the sheet's discard 0x7428 and at the trap 0x3749: the interpreter refuses it (test only; the user's image is not touched)
-    const bad = (st: Mm1State) => { for (const a of [0x7428, 0x3749]) { st.mem.cs[a] = 0x8e; st.mem.cs[a + 1] = 0xd0; } };
-    const { a, events } = play(130, 1, [K(0x31, 3), K(0x44, 5), K(0x58), K(0x44, 2), K(0x1b), K(0x56, 1)], bad);
+    // `mov ss, ax` (8E D0) at a cast's handler call 0x8A35 and at the trap 0x3749: the interpreter refuses it (test only; the user's image is not touched)
+    const bad = (st: Mm1State) => { for (const a of [0x8a35, 0x3749]) { st.mem.cs[a] = 0x8e; st.mem.cs[a + 1] = 0xd0; } };
+    const cast = (st: Mm1State) => { bad(st); const c = st.mem.r16(0x3ca8 + 2 * 5); st.mem.w8(c + 0x30, 7); st.mem.w8(c + 0x2b, 200); st.mem.w8(c + 0x31, 50); };
+    const { a, events } = play(130, 1, [K(0x36, 3), K(0x43, 5), K(0x31), K(0x35), K(0x0d, 2), K(0x58), K(0x1b), K(0x56, 1)], cast);
     expect(a.mode).toBe('event');
-    expect(events.filter(e => e === 'unmodelled').length).toBe(2);
+    expect(events.filter(e => e === 'unmodelled').length).toBe(1);
     const t = play(131, { screen: 9 }, [{ kind: 'goto', x: 4, y: 14, facing: 2 }, K(0x42, 3), K(0x56, 2)], st => {
       bad(st); for (const o of [0x1e, 0x1f, 0x20]) od(st, o, 1); od(st, 0x2d, 0); od(st, 0x30, 0);
     });

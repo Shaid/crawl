@@ -98,12 +98,14 @@ export class Host implements LiveSink {
   /** a screen port run now, its instruction count charged (callers that count the gaps themselves: dead.ts) */
   port(f: (x: Scr) => void) { const x = this.scr(); f(x); this.charge(x.n); }
   /** `machdelay` CODE+0x661 with AX units: a frame of the screen as it stands (consecutive calls with nothing drawn between are one longer frame), then the polls on the sound clock */
-  machdelay(units: number) {
+  machdelay(units: number) { this.delayLeaf(units, 'machdelay'); }
+  /** a timing leaf the engine's runs stub (`machdelay`, `delayt` 0x8377, `dl1` 0x837A) with its units: the frame (named by the leaf, as the runtime's `grab`), then the time */
+  delayLeaf(units: number, via: string) {
     units &= 0xffff;
     if (units > 0) {
       const last = this.frames[this.frames.length - 1];
-      if (last && this.lastWrites === this.video.vramWrites && last.via === 'machdelay') { last.units += units; last.polls = (last.polls ?? 0) + framePolls(units); }
-      else { this.lastWrites = this.video.vramWrites; this.frames.push({ units, via: 'machdelay', planes: grabPlanes(this.video), polls: framePolls(units) }); }
+      if (last && this.lastWrites === this.video.vramWrites && last.via === via) { last.units += units; last.polls = (last.polls ?? 0) + framePolls(units); }
+      else { this.lastWrites = this.video.vramWrites; this.frames.push({ units, via, planes: grabPlanes(this.video), polls: framePolls(units) }); }
     }
     this.sink.units(units);
   }

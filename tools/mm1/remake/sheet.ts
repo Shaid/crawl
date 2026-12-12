@@ -4,16 +4,17 @@
  * `viewmo` 0x6E40 (AL = the member's number 1..n): `viewch` 0x6A2D (the sheet: 0x67EF the name line, the stats, `prhex`, `pdec`, the condition words 0x694B,
  * `btmview` 0x6CFD with `getinf` 0x46CB for each item), 0x6DEB (the four option lines), then `getviewo`'s key wait 0x6E49. Its keys: Esc (`pnames2`, `setgraph`,
  * `wait1`), Q (`quickr`, the wait 0x6EB2, a member digit back to `viewmo`), a member digit (`viewmo` again), C / D / E / G / R / S / T / U (cast, discard, equip, gather,
- * remove, share, trade, use: the image from the command's entry with the registers left here; they come back through `backview` 0x74B6 inside that run), any other
+ * remove, share, trade, use: sheet-items.ts, back through `backview` 0x74B6), any other
  * key waits again. The sheet's own lines are screen furniture (the runtime's FURNITURE range 0x67EF..0x6DEB): not logged; the option lines are.
  * Every instruction is the listing's (mm.lst), checked against the image run by `mainloop.test.ts`.
  */
 import type { Host } from './battle-driver.ts';
 import { callPort, prhex, condText, quickr, waitBegin, type MlRegs, type MlStop } from './mainloop.ts';
+import { sheetCmd } from './sheet-items.ts';
 
 /** the key waits: the sheet's command wait 0x6E49 and its quick reference 0x6EB2 */
 export const SHEET_WAITS = { sheet: 0x6e49, quickref: 0x6eb2 } as const;
-/** the sheet's commands that stay the image's (X1): their entries */
+/** the sheet's commands' entries (ported in sheet-items.ts) */
 export const SHEET_CMDS: Record<number, number> = { 0x43: 0x8794, 0x44: 0x7428, 0x45: 0x7a67, 0x47: 0x74bc, 0x52: 0x7e7b, 0x53: 0x7763, 0x54: 0x8027, 0x55: 0x8619 };
 const lo = (r: MlRegs, v: number) => { r.ax = (r.ax & 0xff00) | (v & 0xff); };
 type Ml = { wait1(h: Host, r: MlRegs): MlStop };
@@ -24,7 +25,7 @@ export function viewmo(h: Host, r: MlRegs, n: number): MlStop {
   h.charge(1); options(h, r);
   return sheetWait(h, r);
 }
-function sheetWait(h: Host, r: MlRegs): MlStop { h.charge(1); waitBegin(h); return { t: 'wait', at: SHEET_WAITS.sheet, regs: r }; }
+export function sheetWait(h: Host, r: MlRegs): MlStop { h.charge(1); waitBegin(h); return { t: 'wait', at: SHEET_WAITS.sheet, regs: r }; }
 function quickWait(h: Host, r: MlRegs): MlStop { h.charge(1); waitBegin(h); return { t: 'wait', at: SHEET_WAITS.quickref, regs: r }; }
 
 /** 0x6DEB: the option lines (rows 0x15..0x18; logged) */
@@ -72,7 +73,17 @@ function viewch(h: Host, r: MlRegs, n: number) {
   col(0); m.w8(0x3bdd, 6); lo(r, 6); h.charge(2); nl(); text(0x2787); num(0x20); col(0); nl();
   text(0x278c); num(0x22); col(8); text(0x2791); num(0x3d); col(0x1a); text(0x2795); num(0x3e); col(0); nl(); nl();
   h.charge(1); condText(h, r);
-  // btmview 0x6CFD: the slot numbers 1..6 and 7..12 (as ASCII 0x31.. and 0x41..), then the equipped items (0x40..0x45) and the pack (0x46..0x4B) by name
+  btmview(h, r);
+}
+
+/** `btmview` 0x6CFD (fallen into from `viewch`; `call`ed by the trade's member pick, which counts the call): the slot numbers 1..6 and 7..12 (as ASCII 0x31..
+ *  and 0x41..), then the equipped items (0x40..0x45) and the pack (0x46..0x4B) by name; screen furniture */
+export function btmview(h: Host, r: MlRegs) {
+  const m = h.m, q = true;
+  const di = () => m.r16(0x3bd6);
+  const nl = () => { m.w8(0x3bdd, m.r8(0x3bdd) + 1); m.w8(0x3bdc, 0); r.bx = 0; h.charge(1 + 4); };   // call 0x6A21
+  const text = (t: number) => { m.w16(0x3bd4, t); h.charge(1); callPort(h, r, x => x.ptext(), q); };
+  const cout = (c: number) => { lo(r, c); h.charge(1); callPort(h, r, x => x.cout(c), q); };
   m.w8(0x3bdd, 0x0c); m.w8(0x3bdc, 0); lo(r, 0); h.charge(4); text(0x279b);
   m.w8(0x3bdc, 0); m.w8(0x3bdd, 0x0d); h.charge(5);
   for (let b = 0x31; b < 0x37; b++) {
@@ -138,7 +149,7 @@ function nameLine(h: Host, r: MlRegs) {
 }
 
 /** `getinf` 0x46CB (its `call` counted by the caller): item AL's 0x18-byte record (DS:0x917A, from 0x56 on DS:0x9972) into DS:0x3CDA as a name line */
-function getinf(h: Host, r: MlRegs, al: number) {
+export function getinf(h: Host, r: MlRegs, al: number) {
   const m = h.m;
   h.charge(2);                                               // cmp al, 56h; jae
   let n: number, base: number;
@@ -163,7 +174,7 @@ export function sheetKey(h: Host, r: MlRegs, al: number, ml: Ml): MlStop {
     h.charge(2 * (i + 1));
     if ((al === 0x43 || al === 0x55) && !able()) return sheetWait(h, r);
     h.charge(1);                                             // jmp the command
-    return { t: 'image', entry: SHEET_CMDS[al], regs: r, kind: 'explore' };
+    return sheetCmd(h, r, al);
   }
   h.charge(2 * 8 + 2);                                       // past the commands; cmp 1Bh, jne
   if (al === 0x1b) return leave(h, r, ml);

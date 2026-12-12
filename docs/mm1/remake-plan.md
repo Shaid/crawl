@@ -340,3 +340,24 @@ game's memory and `video.ts`:
 - Still X1: `wait_` inside the image's own runs, the sheet's item commands (cast, discard, equip, gather, remove, share, trade, use) and `backview` 0x74B6, view all
   0x5CC6, the battle's sub-run from 0x980C, the main menu `gostart` 0x5202, the inn 0x6036, creation 0x530C, `stclr` 0x11D3 and the town services, the chest flow and
   door trap, the encounter entry, `loadnext` + `loadmaze`, the special-cell handlers (P5).
+
+## Run-time ports, P4 fourth piece: the character sheet's item commands (2026-12-12, `rt-port-mm1-mainloop`)
+
+- `remake/sheet-items.ts`: from the sheet's wait 0x6E49, D discard 0x7428 (wait 0x7460), G gather 0x74BC (0x74DB; gems, gold with its carries, food with `maxf`'s
+  40 limit), S share 0x7763 (0x7782; the division and its remainder), E equip 0x7A67 (0x7A9F; the kind against what is worn, the class and alignment compares, the ten
+  refusal texts, the special, `resetsts` / `resetres` / `resetac`), R remove 0x7E7B (0x7EB3; cursed, full pack), T trade 0x8027 (the member pick `withwho` 0x82E4,
+  the item or amount wait 0x806B / 0x80D0, the typed amount 0x84A9 / 0x84E9 with Backspace, five digits and Esc), U use 0x8619 (0x863A; not worn, no charge, a stat
+  item, an item's spell going into the cast path), C cast 0x8794 (level 0x87E0, number 0x881E, target 0x89E3; spell points, gems, combat / outdoors only, anti-magic)
+  up to the handler's call. `backview` 0x74B6, `btmview`, `namestxt` and the shared ends (`esctext`, `delayt` / `dl1` as frames, `noises` as clips) are ports.
+- Waits inside subroutines: a wait keeps the return addresses below it (`MlStop.ret`, `EventRun.mlRet`, saved), so the member pick returns to trade 0x8034 or to the
+  cast's target 0x89C8 and the number reader to 0x8155 / 0x81C6 / 0x8251.
+- Still the image: a spell's handler. The cast hands the image run the registers at its `call di` 0x8A35; the image runs the handler, the success tail 0x8A37,
+  `backview` and the sheet's wait (a refused run restores the state before the key, tested with an image patched at 0x8A35 in the test only).
+- Evidence: `sheet-items.test.ts` (10 tests): every command against item records, members and kit set in memory by each case (test data), every kind worn against every
+  kind, eight classes, the alignment and special cases, fourteen speeds for the armour class, both spell lists in a town, outdoors and on anti-magic squares, a save at
+  the typed amount (inside a subroutine) loading on both paths, null controls (one gem more shows; a lower-case answer is the same memory, the clock later), and a test
+  that every counted branch (`itemCover`, 50 keys) was taken; per command events, DS / CS, video, frames, view, key wait and sounds equal, the clock offset constant to
+  under one clock. The shared parity helpers moved to `remake/ml-parity.ts` (test only).
+- Still X1: a spell's handler (0x8A35 on), `wait_` inside the image's own runs, view all 0x5CC6 (reached only from the main menu: port with it), the battle's sub-run from
+  0x980C, the main menu `gostart` 0x5202, the inn 0x6036, creation 0x530C, `stclr` 0x11D3 and the town services, the chest flow and door trap, the encounter entry,
+  `loadnext` + `loadmaze`, the special-cell handlers (P5).

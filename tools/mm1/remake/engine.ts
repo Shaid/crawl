@@ -105,6 +105,8 @@ export interface EventRun extends Replay {
   dead?: true;
   /** P4 (mainloop.ts): a key wait of the ported main loop (`volume`'s, an empty search's): the registers the code there holds; the key wait is the state */
   ml?: MlRegs;
+  /** P4: the return addresses of the subroutines a ported key wait sits in (the trade's member pick and typed amount, the cast's target) */
+  mlRet?: number[];
   /** P2 (2026-12-08): the instructions a ported routine ran just before the entry (`draw` up to `stclr`), counted on the sound clock whenever the run starts
    *  from its entry, as the interpreter's timer counted them when `draw` ran from the image inside the run */
   pre?: number;
@@ -516,7 +518,7 @@ function mlRun(st: Mm1State, out: Mm1Event[], f: (h: Host) => MlStop) {
   if (r.t === 'draw') { st.mode = 'explore'; arrive(st, out); return; }
   if (r.t === 'hang') { st.mode = 'over'; st.over = 'an aged stat reached 0 (the game hangs here)'; emit(st, out, { what: 'over', why: st.over }); return; }
   if (r.t === 'image') { st.undo = undo; try { script(st, out, r.entry, { ...r.regs }, r.kind, false, undefined, undefined, { pre: 0, texts: h.texts, marks: r.marks }); } finally { st.undo = undefined; } return; }
-  st.event = { snap: diffRuns(st.mem, st.world.base), keys: [], polls: [], entry: r.at - 3, regs: {}, roster0: st.roster, kind: 'explore', shown: 0, vsnap: st.video.save(), set: 6, snd: true, ml: { ...r.regs }, waitAt: r.at };
+  st.event = { snap: diffRuns(st.mem, st.world.base), keys: [], polls: [], entry: r.at - 3, regs: {}, roster0: st.roster, kind: 'explore', shown: 0, vsnap: st.video.save(), set: 6, snd: true, ml: { ...r.regs }, waitAt: r.at, ...(r.ret ? { mlRet: [...r.ret] } : {}) };
   st.mode = 'event';
   emit(st, out, { what: 'prompt', mode: 'event', kind: 'explore' });
 }
@@ -840,7 +842,7 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
       if (st.event?.dead && st.mode === 'event' && (c.kind === 'key' || c.kind === 'move' || c.kind === 'turn')) { if (c.polls === undefined) standInPolls(st); deadKeyStep(st, out, c.kind === 'key' ? c.key & 0xff : ARROW[c.dir]); continue; }
       if (st.event?.ml && st.mode === 'event' && (c.kind === 'key' || c.kind === 'move' || c.kind === 'turn')) {
         const ev = st.event, regs = { ...ev.ml! }, key = c.kind === 'key' ? c.key & 0xff : ARROW[c.dir], p = c.polls ?? standInPolls(st);
-        mlRun(st, out, h => mlKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h)));
+        mlRun(st, out, h => mlKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h), ev.mlRet));
         continue;
       }
       if (c.kind === 'key') {

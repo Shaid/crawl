@@ -24,6 +24,7 @@ import { SOUND } from './sound.ts';
 import type { Scr } from '../screen.ts';
 import { mforward, mback, turn, bash, unlock, order, protect, rest, eKey, EK_WAITS } from './explore-keys.ts';
 import { viewmo, sheetKey, sheetQuickKey, SHEET_WAITS } from './sheet.ts';
+import { itemKey } from './sheet-items.ts';
 
 export type MlRegs = { ax: number; bx: number; cx: number; dx: number; si: number; di: number; bp: number };
 export const zeroRegs = (): MlRegs => ({ ax: 0, bx: 0, cx: 0, dx: 0, si: 0, di: 0, bp: 0 });
@@ -89,7 +90,7 @@ export type MlStop =
   /** back at `wait1`'s key wait 0x4CD9 (`chkall` has run): the engine is exploring */
   | { t: 'idle' }
   /** a ported key wait (`ML_WAITS`), registers as they stand */
-  | { t: 'wait'; at: number; regs: MlRegs }
+  | { t: 'wait'; at: number; regs: MlRegs; ret?: number[] }
   /** the image from `entry` with these registers (X1 residue); `marks` = run marks the ported code passed first (`pblanks`' 'blocked') */
   | { t: 'image'; entry: number; regs: MlRegs; kind: 'explore' | 'chest' | 'cell'; marks?: string[] }
   /** `jmp draw` 0xF45: the engine's arrival (the `draw` port, then `stclr` from the image) */
@@ -321,7 +322,7 @@ function quickWait(h: Host, r: MlRegs): MlStop {
 }
 
 /** the key at a ported wait: `wait_`'s end, then what the code after it does */
-export function mlKey(h: Host, at: number, r: MlRegs, key: number, polls: number, onKey?: () => void): MlStop {
+export function mlKey(h: Host, at: number, r: MlRegs, key: number, polls: number, onKey?: () => void, ret?: number[]): MlStop {
   const al = waitEnd(h, key, polls, onKey);
   r.ax = al; r.bp = 0;
   // rest's "can't rest here" and "rested" waits run the same code as the shared one (store the key, `clrbtm2`, `inwait`)
@@ -344,7 +345,7 @@ export function mlKey(h: Host, at: number, r: MlRegs, key: number, polls: number
   }
   if (at === SHEET_WAITS.sheet) return sheetKey(h, r, al, ML);
   if (at === SHEET_WAITS.quickref) return sheetQuickKey(h, r, al, ML);
-  const e = eKey(h, at, r, al, ML);
+  const e = eKey(h, at, r, al, ML) ?? itemKey(h, at, r, al, ret);
   if (e) return e;
   throw new Error(`main loop: no ported wait at ${at.toString(16)}`);
 }
