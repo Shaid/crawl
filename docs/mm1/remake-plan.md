@@ -456,3 +456,18 @@ game's memory and `video.ts`:
 - `mainloop.test.ts`'s refusal test now patches `special` 0xD2E, the one image entry left, and reaches it both from exploring and from a ported wait (a cast
   stepping onto a special square).
 - Still X1: `special` 0xD2E, i.e. the overlay's dispatcher and its 598 + 11 handlers (P5, method in TODO `rt-port-mm1-overlays`).
+
+### P5: special-cell handlers as generated TypeScript (2026-12-12)
+
+- User decision: handlers become generated TypeScript, committed, with every game value read at load from the user's overlay by (overlay, offset).
+  `remake/gen-handlers.ts` (by hand) -> `remake/handlers/<NAME>.ts` + `index.ts` (~600 KB, 54 overlays); runtime `remake/ovr-rt.ts` (`special`, `ovrKey`;
+  `arrival.ts` `stclr` and `mainloop.ts` `mlKey` call them; the image keeps what is not listed). No translator or interpreter at load.
+- Regenerate: `gen-handlers.ts --all`, then `OVR_GRADE=1 npx vitest run --maxWorkers=1 tools/mm1/remake/handlers-grade.test.ts` (writes
+  `rules_oracle/generated/handlers-grade.json`), then `gen-handlers.ts` (graded handlers only).
+- Result: 501 of 589 walked handlers graded (every segment reached, every script equal to the image: events, memory, video, frames, view, key wait,
+  roster, sounds, clock offset); dispatcher everywhere; miss path in 35 of 54 overlays. Engine fixes on the way: a cell run's later waits keep the kind
+  'cell' (`mainloop.ts` `cellKind`), `loadnext` from overlay code takes SP as it is, the inn cells' `loadgo` reads the engine's roster (`Host.rosterIn`).
+- Tests: `handlers.test.ts` (literal guard and null controls, gates never generated, parity on PP3 / UDRAG2 / SORPIGAL / CAVE1 by default,
+  `OVR_PARITY=all` for all; one instruction more fails; saves at an overlay wait).
+- Open: 88 ungraded handlers (search bound; flags set by other screens, RNG paths), 19 miss paths, 4 `mykbhit` handlers, a death after a refused step
+  orders the `blocked` mark differently (CAVE2, pre-existing in `mlRun`), gates by reference.

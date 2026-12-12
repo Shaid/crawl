@@ -543,6 +543,7 @@ function mlRun(st: Mm1State, out: Mm1Event[], f: (h: Host) => MlStop, o: { kbk?:
   const sink = sinkOf(st) as ClipSink;
   const h = new Host(st.mem, st.video, sink, pixOf(st), []);
   h.files = filesOf(st);
+  h.rosterIn = unb64(st.roster);
   if (o.texts) h.texts.push(...o.texts);
   const r = f(h);
   adoptHost(st, h, sink);

@@ -11,7 +11,7 @@
  * `monstpix` port and no longer imports runtime.ts.
  * X4 retired 2026-12-08 (`rt-port-mm1-sound`): the PC-speaker player no longer runs in play; `sound.ts` models it from the clip index (tools/mm1/sound-extract.ts records the
  * clips offline with `sound-image.ts`, which only tests and the extractor import).
- * Left: X1 (`runtime.ts`: from `stclr` / `inwait`, the overlays, battle, town, menus) and MM1-on-MM2's G1 (`gate-run.ts`).
+ * Left: X1 (`runtime.ts`: `special` 0xD2E for the gate handlers, DEMON and the handlers / miss paths the generated code does not hold, 2026-12-12) and MM1-on-MM2's G1 (`gate-run.ts`).
  * Type-only imports (`import type`, used by engine.ts and video.ts) are not run-time uses and are left out.
  */
 import { describe, it, expect } from 'vitest';

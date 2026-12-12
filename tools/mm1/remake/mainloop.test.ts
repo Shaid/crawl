@@ -5,11 +5,12 @@
  * from there every ported instruction must be charged as the interpreter counts it). Keys that leave the port (movement, rest, order, a member's sheet) start the image at
  * `inwait` with the registers the port left, so the image's continuation is checked too. Saves at a ported wait load on both paths. Needs the user's files; skips without them.
  */
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, onTestFinished } from 'vitest';
 import { Mm1Engine, type Mm1Cmd, type Mm1State } from './engine';
 import { have, W, sha1, withImage, digest, clock, K, play } from './ml-parity';
 import { waitKeyInsns } from './mainloop';
 import { mlCover } from './explore-keys';
+import { ovrSwitch } from './ovr-rt';
 
 // a macrotask before each test: the worker answers vitest's RPC between long synchronous tests (else `Timeout calling "onTaskUpdate"` once a
 // file's consecutive synchronous tests pass 60 s; port-parity.test reproduced it alone)
@@ -179,6 +180,9 @@ describe.skipIf(!have)('the main loop as TypeScript equals the image run', () =>
   it('a run the image refuses (unmodelled code at a handed-off entry): both paths go back to the state before the key (explore, or a ported wait)', () => {
     // `mov ss, ax` (8E D0) at `special` 0xD2E, the one image entry the engine still hands off (a special cell's dispatcher and handlers, overlay code): the
     // interpreter refuses it (test only; the user's image is not touched). The square ahead is marked special.
+    // the generated special-cell handlers (ovr-rt.ts) are switched off here, so both paths hand the cell to `special` on the image
+    ovrSwitch.off = true;
+    onTestFinished(() => { ovrSwitch.off = false; });
     const bad = (st: Mm1State) => { st.mem.cs[0xd2e] = 0x8e; st.mem.cs[0xd2f] = 0xd0; st.mem.w8(0x3dfa + 0xe4, st.mem.r8(0x3dfa + 0xe4) | 0x80); };
     // from a ported wait: the sheet's cast of the spell that steps ahead (handler 0x9539, cast.ts), its key refused, back at the sheet's wait
     const cast = (st: Mm1State) => { bad(st); const c = st.mem.r16(0x3ca8); st.mem.w8(c + 0x14, 3); st.mem.w8(c + 0x30, 7); st.mem.w8(c + 0x2b, 200); st.mem.w8(c + 0x31, 50); };

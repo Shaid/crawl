@@ -13,6 +13,7 @@
 import type { Host } from './battle-driver.ts';
 import { callPort, chkall, wait1, type MlRegs, type MlStop } from './mainloop.ts';
 import { rnd } from './explore-keys.ts';
+import { special } from './ovr-rt.ts';
 import type { Scr } from '../screen.ts';
 
 /** the image entry of a special cell: `special` 0xD2E (the overlay dispatcher) */
@@ -32,7 +33,8 @@ export function stclr(h: Host, r: MlRegs, kind: 'cell' | 'explore'): MlStop {
   const m = h.m;
   m.w8(0x3c19, 0);
   const c = m.r8(0x3c10), al = (c << 1) & 0xff; AL(r, al); I(h, 0x11d3, 5);   // mov al, 0; mov [3C19], al; mov al, [3C10]; shl al, 1; jae
-  if (c & 0x80) { hit('special'); I(h, 0x11df, 1); return { t: 'image', entry: SPECIAL, regs: r, kind }; }
+  // P5: the overlay's dispatcher and handler as generated TypeScript (ovr-rt.ts); the image only for a gate or a handler not generated
+  if (c & 0x80) { hit('special'); I(h, 0x11df, 1); return special(h, r, kind) ?? { t: 'image', entry: SPECIAL, regs: r, kind }; }
   const f = m.r8(0x3c18); AL(r, f); I(h, 0x11e2, 3);         // mov al, [3C18]; or al, al; je
   if (f) {
     hit('wander');

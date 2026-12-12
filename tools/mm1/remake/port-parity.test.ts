@@ -10,6 +10,7 @@
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { createHash } from 'node:crypto';
+import { isOverlayWait } from './ovr-rt';
 import { Mm1Engine, mm1Oracle, stepPort, type Mm1Cmd, type Mm1State, type Mm1World, type Mm1Event } from './engine';
 import { haveRetail, retailFiles } from './node-files';
 
@@ -23,6 +24,7 @@ import { CAST_WAITS } from './cast';
 import { CHEST_WAITS } from './chest';
 /** P4 ninth to eleventh pieces: waits the port path holds as `ml` state where the image path holds a CPU (compared in the same canonical form) */
 const PORTED_WAITS = new Set<number>([...Object.values(SVC_WAITS), ...Object.values(CAST_WAITS), ...Object.values(CHEST_WAITS)]);
+// P5: a special cell's run (kind 'cell') is generated TypeScript up to its waits (overlay and main-loop waits alike): compared as a ported wait
 
 // a macrotask before each test: the worker answers vitest's RPC between long synchronous tests (else `Timeout calling "onTaskUpdate"` once a
 // file's consecutive synchronous tests pass 60 s; port-parity.test reproduced it alone)
@@ -44,7 +46,7 @@ function digest(st: Mm1State): Record<string, unknown> {
   return {
     mode: st.mode, screen: st.screen, ds: sha1(dsMasked(st)), cs: sha1(st.mem.cs), planes: v.planes.map(p => sha1(p)), back: sha1(v.back),
     shp: v.shp.map(b => sha1(b)), mask: v.mapMask, snd: st.snd, sound: st.sound ? sha1(JSON.stringify(st.sound)) : undefined,
-    frames: (st.frames ?? []).map(f => [f.units, f.via, sha1(f.planes)]), view: JSON.stringify(Mm1Engine.view(st)), event: st.event && st.mode !== 'battle' && st.mode !== 'greeting' ? (st.event.ml || (st.event.cpu && (isMenuWait(st.event.waitAt ?? 0) || PORTED_WAITS.has(st.event.waitAt ?? 0)))) ? evCanon(st.event) : JSON.stringify({ ...st.event, cpu: afterBattle ? undefined : st.event.cpu, ...(afterBattle ? { kn: undefined, phase: undefined, marksShown: undefined, paused: undefined, dead: undefined } : {}), pre: undefined, preTexts: undefined, preMarks: undefined, entry: undefined, regs: undefined, snap: undefined, vsnap: undefined, enter: undefined, roster0: sha1(st.event.roster0) }) : undefined,
+    frames: (st.frames ?? []).map(f => [f.units, f.via, sha1(f.planes)]), view: JSON.stringify(Mm1Engine.view(st)), event: st.event && st.mode !== 'battle' && st.mode !== 'greeting' ? (st.event.ml || (st.event.cpu && (isMenuWait(st.event.waitAt ?? 0) || PORTED_WAITS.has(st.event.waitAt ?? 0) || isOverlayWait(st.event.waitAt ?? 0) || st.event.kind === 'cell'))) ? evCanon(st.event) : JSON.stringify({ ...st.event, cpu: afterBattle ? undefined : st.event.cpu, ...(afterBattle ? { kn: undefined, phase: undefined, marksShown: undefined, paused: undefined, dead: undefined } : {}), pre: undefined, preTexts: undefined, preMarks: undefined, entry: undefined, regs: undefined, snap: undefined, vsnap: undefined, enter: undefined, roster0: sha1(st.event.roster0) }) : undefined,
   };
 }
 function withImage<T>(f: () => T): T { mm1Oracle.image = true; try { return f(); } finally { mm1Oracle.image = false; } }

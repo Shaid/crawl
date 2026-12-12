@@ -73,6 +73,8 @@ export class Host implements LiveSink {
   texts: RtText[] = []; frames: RtFrame[] = []; marks: string[] = [];
   /** `writrost_` (ported `saveros`): ROSTER.DTA as the ported code wrote it; the engine takes it as its roster */
   rosterOut?: Uint8Array;
+  /** ROSTER.DTA as the engine keeps it when the run starts (`readrost_` in a generated handler's `loadgo`) */
+  rosterIn?: Uint8Array;
   /** P4 (load.ts): MAZEDATA.DTA and the overlays for a ported `loadmaze` (the engine's file layer, as the runtime's `readmaze_` / `ovloader_` leaves) */
   files?: ScreenFiles;
   /** P4 (load.ts): the screens a ported `loadmaze` loaded (the engine's 'screen' events), in order */

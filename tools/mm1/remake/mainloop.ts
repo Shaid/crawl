@@ -27,6 +27,7 @@ import { itemKey } from './sheet-items.ts';
 import { search, chestKey } from './chest.ts';
 import { castKey } from './cast.ts';
 import { svcKey } from './services.ts';
+import { ovrKey, isOverlayWait } from './ovr-rt.ts';
 
 /** the registers ported code tracks; `sp` = the stack pointer when it is not the main loop's (an image run stopped deeper: load.ts writes it into the overlay's data) */
 export type MlRegs = { ax: number; bx: number; cx: number; dx: number; si: number; di: number; bp: number; sp?: number };
@@ -328,6 +329,14 @@ function quickWait(h: Host, r: MlRegs): MlStop {
 
 /** the key at a ported wait: `wait_`'s end, then what the code after it does */
 export function mlKey(h: Host, at: number, r: MlRegs, key: number, polls: number, onKey?: () => void, ret?: number[], kind?: string): MlStop {
+  return cellKind(mlKeyAt(h, at, r, key, polls, onKey, ret, kind), kind);
+}
+/** a run from a special cell stays a 'cell' event up to its end (the image run's kind), main-loop waits included */
+export function cellKind(s: MlStop, kind?: string): MlStop {
+  if (kind === 'cell' && s.t === 'wait' && (!s.kind || s.kind === 'explore')) s.kind = 'cell';
+  return s;
+}
+function mlKeyAt(h: Host, at: number, r: MlRegs, key: number, polls: number, onKey?: () => void, ret?: number[], kind?: string): MlStop {
   const al = waitEnd(h, key, polls, onKey);
   r.ax = al; r.bp = 0;
   // rest's "can't rest here" and "rested" waits run the same code as the shared one (store the key, `clrbtm2`, `inwait`)
@@ -348,6 +357,8 @@ export function mlKey(h: Host, at: number, r: MlRegs, key: number, polls: number
     h.charge(1);                                             // jmp 0x4D67: the digit path (`viewmo`)
     return digit(h, r);
   }
+  // P5: a key wait inside a generated special-cell handler (overlay code: ovr-rt.ts)
+  if (isOverlayWait(at)) return ovrKey(h, at, r, ret, kind);
   if (at === SHEET_WAITS.sheet) return sheetKey(h, r, al, ML);
   if (at === SHEET_WAITS.quickref) return sheetQuickKey(h, r, al, ML);
   const e = eKey(h, at, r, al, ML) ?? itemKey(h, at, r, al, ret) ?? chestKey(h, at, r, al, ret) ?? castKey(h, at, r, al) ?? svcKey(h, at, r, al, kind);
