@@ -21,10 +21,10 @@ const play = (seed: number, o: typeof M, cmds: Mm1Cmd[], prep?: (st: Mm1State) =
 const towns = (st: Mm1State) => { const t: number[] = []; for (let i = 0; i < 0x12; i++) t.push(st.mem.r8(0x45e8 + i)); return t; };
 
 describe.runIf(have)('the main menu and view all as TypeScript equal the image run', () => {
-  it('the menu: ignored keys (junk, 0, 6, lower case), view all and back, a town digit hands the inn to the image', () => {
+  it('the menu: ignored keys (junk, 0, 6, lower case), view all and back, a town digit goes to the inn (inn.ts)', () => {
     const { a } = play(501, M, [K(0x41, 2), K(0x30, 3), K(0x36, 1), K(0x7a, 4), K(0x56, 2), K(E, 1), K(0x76, 2), K(E), K(0x32, 3)]);
     expect(a.event?.kind).toBe('inn');
-    expect(a.event?.ml).toBeUndefined();
+    expect(a.event?.ml).toBeDefined();
   });
   it('view all: the list, ignored letters, each record\'s sheet, Esc back, a record with no class word', () => {
     const { a } = play(502, M, [K(0x56, 2), K(0x40), K(0x5a, 2), K(0x41, 3), K(0x51), K(E, 2), K(0x42, 1), K(E), K(0x43), K(E), K(E, 2)], st => {
@@ -39,7 +39,7 @@ describe.runIf(have)('the main menu and view all as TypeScript equal the image r
     const { a } = play(503, M, [K(0x56, 2), K(0x41, 1), K(N, 2), K(0x7b), K(0x10), ...letters, K(BS), K(0x4b), K(E), K(N), ...letters, K(CR, 2), K(N, 1), ...Array.from({ length: 15 }, (_, i) => K(0x41 + i, i % 3)), K(E), K(E)]);
     expect(a.event?.waitAt).toBe(MENU_WAITS.menu);
   });
-  it('delete: N keeps the record, Y clears it and its town byte; deleting every record leaves an empty roster (innoone, the image)', () => {
+  it('delete: N keeps the record, Y clears it and its town byte; deleting every record leaves an empty roster (innoone, inn.ts)', () => {
     const { a } = play(504, M, [K(0x56, 2), K(0x41, 1), K(D, 2), K(0x4e), K(D), K(0x59, 3), K(E)]);
     expect(a.event?.waitAt).toBe(MENU_WAITS.menu);
     // two records only, both deleted: the last view all finds the roster empty
@@ -47,12 +47,12 @@ describe.runIf(have)('the main menu and view all as TypeScript equal the image r
       const t = towns(st); let k = 0; for (let i = 0; i < 0x12; i++) if (t[i] && ++k > 2) st.mem.w8(0x45e8 + i, 0);
     });
     expect(towns(r.a).every(v => v === 0)).toBe(true);
-    expect(r.a.event?.ml).toBeUndefined();
+    expect(r.a.event?.ml).toBeDefined();
   });
-  it('view all with an empty roster goes to innoone (the image); C goes to creation (the image)', () => {
+  it('view all with an empty roster goes to innoone; C goes to creation (both TypeScript: inn.ts, create.ts)', () => {
     play(506, M, [K(0x56, 2)], st => { for (let i = 0; i < 0x12; i++) st.mem.w8(0x45e8 + i, 0); });
     const { a } = play(507, M, [K(0x43, 2)]);
-    expect(a.event?.ml).toBeUndefined();
+    expect(a.event?.ml).toBeDefined();
   });
   it('a save at each menu wait loads on both paths and plays on equally', () => {
     for (const [seed, keys] of [[510, []], [511, [K(0x56)]], [512, [K(0x56), K(0x41)]], [513, [K(0x56), K(0x41), K(N)]], [514, [K(0x56), K(0x41), K(D)]]] as [number, Mm1Cmd[]][]) {

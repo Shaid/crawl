@@ -74,6 +74,9 @@ export class Mm1Classic {
     const keys: [string, number][] = [...LETTERS.map(l => [l, l.charCodeAt(0)] as [string, number]), ...Array.from({ length: 10 }, (_, d) => [String(d), 0x30 + d] as [string, number]),
       ['Esc', 0x1b], ['Enter', 0x0d], ['Space', 0x20], ['Backspace', 0x08]];
     for (const [name, k] of keys) add(`key.${name}`, { kind: 'key', key: k }, keyCode(k), name, /^[1-6]$/.test(name) ? { member: Number(name) - 1 } : {});
+    // browser check 2026-12-12: Ctrl+letter as the game's control code (letter - 0x40): view all's Ctrl+N / Ctrl+D, the battle's Ctrl+A, the inn's Ctrl+letter lines.
+    // Not while exploring (the main loop's dispatch is the game's command list there); the game ignores a code its prompt does not read
+    if (v.mode !== 'explore') for (const l of LETTERS) add(`key.Ctrl+${l}`, { kind: 'key', key: l.charCodeAt(0) - 0x40 }, [`Ctrl+Key${l}`], `Ctrl+${l}`);
     // pass 6: punctuation for the game's text lines (a name); the engine's run gives any key to the game, which ignores what its prompt does not read
     for (const [code, lo, hi] of PUNCT) {
       if (lo) add(`key.${code}`, { kind: 'key', key: lo }, [code], String.fromCharCode(lo));

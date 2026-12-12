@@ -26,7 +26,8 @@ import { mforward, mback, turn, bash, unlock, order, protect, rest, eKey, EK_WAI
 import { viewmo, sheetKey, sheetQuickKey, SHEET_WAITS } from './sheet.ts';
 import { itemKey } from './sheet-items.ts';
 
-export type MlRegs = { ax: number; bx: number; cx: number; dx: number; si: number; di: number; bp: number };
+/** the registers ported code tracks; `sp` = the stack pointer when it is not the main loop's (an image run stopped deeper: load.ts writes it into the overlay's data) */
+export type MlRegs = { ax: number; bx: number; cx: number; dx: number; si: number; di: number; bp: number; sp?: number };
 export const zeroRegs = (): MlRegs => ({ ax: 0, bx: 0, cx: 0, dx: 0, si: 0, di: 0, bp: 0 });
 
 /** the key waits this module holds as engine state: the return address of their `call wait_` (what `waitOf` reports) */
@@ -90,7 +91,7 @@ export type MlStop =
   /** back at `wait1`'s key wait 0x4CD9 (`chkall` has run): the engine is exploring */
   | { t: 'idle' }
   /** a ported key wait (`ML_WAITS`), registers as they stand */
-  | { t: 'wait'; at: number; regs: MlRegs; ret?: number[]; kind?: 'menu' }
+  | { t: 'wait'; at: number; regs: MlRegs; ret?: number[]; kind?: 'menu' | 'inn' }
   /** the image from `entry` with these registers (X1 residue); `marks` = run marks the ported code passed first (`pblanks`' 'blocked') */
   | { t: 'image'; entry: number; regs: MlRegs; kind: 'explore' | 'chest' | 'cell' | 'menu' | 'inn'; marks?: string[] }
   /** `jmp draw` 0xF45: the engine's arrival (the `draw` port, then `stclr` from the image) */

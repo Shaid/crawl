@@ -11,6 +11,7 @@ import type { Host } from './battle-driver.ts';
 import { stclr, encountr, trap } from './arrival.ts';
 import { RNG_N, RNG_R, RNG_MASK, RNG_STATE, RNG_RETRY, step } from '../rules.ts';
 import { callPort, type MlRegs, type MlStop } from './mainloop.ts';
+import { loadnext } from './load.ts';
 
 export const STCLR = 0x11d3, LOADNEXT = 0x509d;
 const lo = (r: MlRegs, v: number) => { r.ax = (r.ax & 0xff00) | (v & 0xff); };
@@ -210,7 +211,7 @@ function go(h: Host, r: MlRegs, dir: 'fwd' | 'back'): MlStop {
   return { t: 'draw' };
 }
 
-/** the edge loaders 0x4FF8 yplus / 0x5022 xplus / 0x504C ymin / 0x5076 xmin: the new coordinate, AL / BL / BP the next screen's key from getod, then `loadnext` (the image) */
+/** the edge loaders 0x4FF8 yplus / 0x5022 xplus / 0x504C ymin / 0x5076 xmin: the new coordinate, AL / BL / BP the next screen's key from getod, then `loadnext` (load.ts) */
 function edge(h: Host, r: MlRegs, which: 'yplus' | 'xplus' | 'ymin' | 'xmin'): MlStop {
   const m = h.m;
   hit(which);
@@ -221,7 +222,7 @@ function edge(h: Host, r: MlRegs, which: 'yplus' | 'xplus' | 'ymin' | 'xmin'): M
   const dl = get(b0); r.dx = (r.dx & 0xff00) | dl; h.charge(1);   // mov dl, al
   const bl = get(b0 + 1); r.bx = (r.bx & 0xff00) | bl; h.charge(1);   // mov bl, al
   lo(r, dl); r.bp &= 0xff; h.charge(which === 'xmin' ? 2 : 3);   // mov al, dl; and bp, 0FFh; jmp loadnext (xmin falls through into it)
-  return { t: 'image', entry: LOADNEXT, regs: r, kind: 'explore' };
+  return loadnext(h, r);
 }
 
 /** the turns: left 0x4F43 (keys 0x08 / 0xCB), right 0x4F7A (0xCD): the four facing bytes DS:0x3C3D..0x3C40 and the four at 0x3C41..0x3C44 rotate, then `draw` */

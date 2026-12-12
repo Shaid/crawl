@@ -1,9 +1,9 @@
 /**
  * The main menu and view all as TypeScript (`rt-port-mm1-mainloop`, inventory phase P4, seventh piece; docs/mm1/remake-plan.md "Run-time ports, P4 seventh piece"):
  * - `gostart` 0x511C (`jmp 0x5202`): the menu screen 0x5224 (`outline`, eight lines), the party slots DS:0x2395..0x239A cleared (0x51F1), `wait_` 0x5208 (wait
- *   0x520B); C -> character creation 0x530C (the image, X1), V -> view all, 1..5 -> the inn `town` 0x6036 (the image, X1), any other key waits again.
+ *   0x520B); C -> character creation 0x530C (create.ts), V -> view all, 1..5 -> the inn `town` 0x6036 (inn.ts), any other key waits again.
  * - `viewall` 0x5CC6: the roster list (the records at DS:0x3CFA + 0x7F x slot whose town byte DS:0x45E8 + slot is set: letter, name, dots, (town), level, class),
- *   an empty roster -> `innoone` 0x60BD (the image, X1); the wait 0x5E79: Esc -> `gostart`, a listed letter -> the record's sheet 0x5EB9 (`home`, `notparty`, two
+ *   an empty roster -> `innoone` 0x60BD (inn.ts); the wait 0x5E79: Esc -> `gostart`, a listed letter -> the record's sheet 0x5EB9 (`home`, `notparty`, two
  *   option lines, `escbtm`, the wait 0x5EFB): Esc -> view all, Ctrl+N -> rename 0x5F12 (the name line DS:0x23C4: 0x20..0x5A, 15 characters, Backspace starts
  *   again, Enter or the 15th character writes it, `saveros`; the wait 0x5F68), Ctrl+D -> delete 0x5FBF (Y clears the record and its town byte, `saveros`;
  *   the wait 0x6002).
@@ -14,14 +14,13 @@ import type { Host } from './battle-driver.ts';
 import { callPort, prhex, waitBegin, waitEnd, type MlRegs, type MlStop } from './mainloop.ts';
 import { notparty } from './sheet.ts';
 import { ROSTER, ROSTER_SIZE } from './image.ts';
+import { town, innoone, innKey, isInnWait } from './inn.ts';
+import { create, createKey, isCreateWait } from './create.ts';
 
 /** the key waits (return addresses of their `call wait_`) */
 export const MENU_WAITS = { menu: 0x520b, view: 0x5e79, sheet: 0x5efb, name: 0x5f68, del: 0x6002 } as const;
 const WAITS = new Set<number>(Object.values(MENU_WAITS));
-export const isMenuWait = (at: number) => WAITS.has(at);
-/** the image entries the menu still hands over to (X1) */
-export const MENU_IMAGE = { create: 0x530c, town: 0x6036, innoone: 0x60bd } as const;
-
+export const isMenuWait = (at: number) => WAITS.has(at) || isInnWait(at) || isCreateWait(at);
 export const menuDbg: { extra?: { at: number; n: number } } = {};
 export const menuCover: Record<string, number> = {};
 const hit = (k: string) => { menuCover[k] = (menuCover[k] ?? 0) + 1; };
@@ -30,9 +29,11 @@ const AL = (r: MlRegs, v: number) => { r.ax = (r.ax & 0xff00) | (v & 0xff); };
 const BL = (r: MlRegs, v: number) => { r.bx = (r.bx & 0xff00) | (v & 0xff); };
 const ptext = (h: Host, r: MlRegs) => callPort(h, r, x => x.ptext());
 const cout = (h: Host, r: MlRegs, c: number) => { AL(r, c); callPort(h, r, x => x.cout(c)); };
-function wait(h: Host, r: MlRegs, at: number): MlStop { I(h, at - 3, 1); waitBegin(h); return { t: 'wait', at, regs: r, kind: 'menu' }; }
+/** `call wait_` (counted here) at the wait whose return address is `at`: the engine holds it (kind 'menu' or, inside the inn, 'inn': the image run's phase) */
+export function waitAt(h: Host, r: MlRegs, at: number, kind: 'menu' | 'inn' = 'menu'): MlStop { I(h, at - 3, 1); waitBegin(h); return { t: 'wait', at, regs: r, kind }; }
+const wait = (h: Host, r: MlRegs, at: number) => waitAt(h, r, at);
 /** `saveros` 0x64AC (its `call` counted here): `call writrost_` (the engine's roster file), `clc`, `ret` */
-function saveros(h: Host) {
+export function saveros(h: Host) {
   I(h, 0x64ac, 1);
   const out = new Uint8Array(ROSTER_SIZE); for (let i = 0; i < ROSTER_SIZE; i++) out[i] = h.m.r8(ROSTER + i);
   h.rosterOut = out;
@@ -67,7 +68,7 @@ export function menuBody(h: Host, r: MlRegs): MlStop {
 
 function menuKey(h: Host, r: MlRegs, al: number): MlStop {
   I(h, 0x520b, 2);
-  if (al === 0x43) { hit('create'); I(h, 0x520f, 1); return { t: 'image', entry: MENU_IMAGE.create, regs: r, kind: 'menu' }; }
+  if (al === 0x43) { hit('create'); I(h, 0x520f, 1); return create(h, r); }
   I(h, 0x5212, 2);
   if (al === 0x56) { hit('viewall'); I(h, 0x5216, 1); return viewall(h, r); }
   I(h, 0x5219, 2);
@@ -75,7 +76,7 @@ function menuKey(h: Host, r: MlRegs, al: number): MlStop {
   I(h, 0x521d, 2);
   if (al >= 0x36) { hit('menuIgnored'); return wait(h, r, MENU_WAITS.menu); }
   hit('town'); I(h, 0x5221, 1);
-  return { t: 'image', entry: MENU_IMAGE.town, regs: r, kind: 'inn' };
+  return town(h, r);
 }
 
 const TOWN = 0x45e8;
@@ -92,7 +93,7 @@ function viewall(h: Host, r: MlRegs): MlStop {
     if (v) { any = true; break; }
     I(h, 0x5cf0, 3);
   }
-  if (!any) { hit('viewEmpty'); r.bx = 0x12; I(h, 0x5cf7, 1); return { t: 'image', entry: MENU_IMAGE.innoone, regs: r, kind: 'menu' }; }
+  if (!any) { hit('viewEmpty'); r.bx = 0x12; I(h, 0x5cf7, 1); return innoone(h, r, 'menu'); }
   I(h, 0x5cfa, 1);
   for (let b = 0; b < 0x12; b++) {
     const v = m.r8(TOWN + b); r.bx = b; AL(r, v); I(h, 0x5cfd, 3);
@@ -149,7 +150,7 @@ function viewall(h: Host, r: MlRegs): MlStop {
 }
 
 /** `call escbtm` 0x5C98 */
-function escbtm(h: Host, r: MlRegs) {
+export function escbtm(h: Host, r: MlRegs) {
   const m = h.m;
   m.w8(0x3bdd, 0x18); m.w8(0x3bdc, 0x0c); m.w16(0x3bd4, 0x220c); r.bx = 0x0c; I(h, 0x5c98, 6); ptext(h, r);
   I(h, 0x5caf, 1);
@@ -263,7 +264,7 @@ function delKey(h: Host, r: MlRegs, al: number): MlStop {
 }
 
 /** a key at one of the menu's waits (`wait_`'s end, then the code after it) */
-export function menuWaitKey(h: Host, at: number, r: MlRegs, key: number, polls: number, onKey?: () => void): MlStop {
+export function menuWaitKey(h: Host, at: number, r: MlRegs, key: number, polls: number, onKey?: () => void, kind?: 'menu' | 'inn'): MlStop {
   const al = waitEnd(h, key, polls, onKey);
   r.ax = al; r.bp = 0;
   switch (at) {
@@ -273,5 +274,7 @@ export function menuWaitKey(h: Host, at: number, r: MlRegs, key: number, polls: 
     case MENU_WAITS.name: return nameKey(h, r, al);
     case MENU_WAITS.del: return delKey(h, r, al);
   }
+  if (isInnWait(at)) return innKey(h, at, r, al, kind ?? 'inn');
+  if (isCreateWait(at)) return createKey(h, at, r, al);
   throw new Error(`menu: no ported wait at ${at.toString(16)}`);
 }

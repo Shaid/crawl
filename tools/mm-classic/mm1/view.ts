@@ -70,7 +70,16 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
       if (k) send(pres.keyAction(st(), k));
     },
     key(e) {
-      if (e.type !== 'down' || e.ctrl || e.meta || e.alt) return false;
+      if (e.type !== 'down' || e.meta || e.alt) return false;
+      // browser check 2026-12-12: Ctrl+letter is the game's control code (view all's Ctrl+N / Ctrl+D, the battle's Ctrl+A); other Ctrl keys stay the browser's
+      if (e.ctrl) {
+        if (!/^Key[A-Z]$/.test(e.code)) return false;
+        if (pres.playing) { if (!e.repeat) pres.keyDuring(`Ctrl+${e.code}`); return true; }
+        const ca = pres.keyAction(st(), `Ctrl+${e.code}`);
+        if (!ca) return false;
+        if (!e.repeat) send(ca);
+        return true;
+      }
       // a key during the playback: it ends the game's delay it falls in (read and dropped), or waits for the next poll during an engine hold (game-rules 12.2)
       if (pres.playing) { if (!e.repeat) pres.keyDuring(e.code); return true; }
       // pass 6: a shifted key first (punctuation for the game's text lines: `Shift+Digit1` = '!'), then the plain code (Shift+A = A: the game upper-cases)

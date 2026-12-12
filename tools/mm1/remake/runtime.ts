@@ -50,6 +50,8 @@ export const RT = {
   CREATE: 0x530c, VIEWALL: 0x5cc6,
   /** the inn `town` 0x6036 (AL = town digit '1'..'5'), the main menu `gostart` body 0x5202 */
   TOWN: 0x6036, GOSTART: 0x5202,
+  /** `gostart` 0x511C itself (`jmp 0x5202`): where Esc at the inn or creation, and the death screen's tail, go */
+  GOSTART0: 0x511c,
   /** the chest flow `search` 0x3740 (after `searchit`), the bare trap 0x3749 (a door trap) */
   SEARCH: 0x3740, TRAP: 0x3749,
   /** round 4 (video runs): the battle won's timed pause 0xA1D5 (after the experience message: up to 0x700 `machdelay`s, then `resorlp2`). The
@@ -121,6 +123,8 @@ export interface RtOut {
   stop: number | 'return' | 'key' | 'unmodelled';
   why?: string;
   ax: number; bx: number; bp: number;
+  /** P4: every register at the stop (a stop the engine continues as TypeScript: `menuStop`) */
+  regs?: { ax: number; bx: number; cx: number; dx: number; si: number; di: number; bp: number; sp: number };
   texts: RtText[];
   calls: Call[];
   /** ROSTER.DTA as the run left it (`writrost_`) */
@@ -189,6 +193,9 @@ export interface RtOpts {
   holdPause?: boolean;
   /** P4: stop at `alldead` 0x6555 (the engine runs the death screen as TypeScript, remake/dead.ts) */
   deadStop?: boolean;
+  /** P4 eighth piece: stop at the inn `town` 0x6036 and `gostart` 0x511C (an overlay's inn cell through `retfmaze`, Esc at an inn run from the image): the
+   *  engine runs the inn and the main menu as TypeScript (inn.ts, menu.ts) with the registers at the stop */
+  menuStop?: boolean;
   /** the stub set with video: 5 (default, the engine's: `DRAWN5`) or 4 (rounds 3-4: `DRAWN`, what `rtscreen` / `rtbattle` / `rtview` recorded); 6 = 5's
    *  drawn set (the pass-6 runs pass `files` as well) */
   set?: 4 | 5 | 6;
@@ -491,11 +498,12 @@ export function rtRun(m: Mm1Mem, entry: number, o: RtOpts): RtOut {
   if (o.trace) { const tr = o.trace; for (const [a, d] of [...stubs]) stubs.set(a, { ...d, fn: x => { const s0 = x.steps, ret = x.r16(x.sp); d.fn?.(x); tr.push([d.name, s0, x.steps, ret]); } }); }
   const stops00 = o.stops ?? (o.holdPause ? TERMINALS_V4 : o.files ? TERMINALS_V6 : TERMINALS_V);
   /** P4: the engine plays `alldead` itself (remake/dead.ts): the run stops where it would begin */
-  const stops0 = o.deadStop && !stops00.includes(RT.ALLDEAD) ? [...stops00, RT.ALLDEAD] : stops00;
+  const stops0a = o.deadStop && !stops00.includes(RT.ALLDEAD) ? [...stops00, RT.ALLDEAD] : stops00;
+  const stops0 = o.menuStop ? [...stops0a, RT.TOWN, RT.GOSTART0] : stops0a;
   const stops = o.encounterStop && !stops0.includes(RT.ENCOUNTER) ? [...stops0, RT.ENCOUNTER] : stops0;
   const x = o.video ? x86Video(m, fetch, stubs, stops, o.video, undefined, watch, undefined, o.sound) : new X86({ mem: m, fetch, stubs, stops: TERMINALS });
   if (o.regs) for (const [k, v] of Object.entries(o.regs)) (x as unknown as Record<string, number>)[k] = (v ?? 0) & 0xffff;
-  const res = (stop: RtOut['stop'], why?: string): RtOut => ({ stop, why, ax: x.ax, bx: x.bx, bp: x.bp, texts, calls: o.sound?.kind === 'clips' ? x.calls.filter(c => !c[0].startsWith('snd:')) : x.calls, roster, keysUsed: used.n, waitAt: used.at ?? -1, phase, marks, kn: used.kn ?? 0, loads: used.loads, cost: { steps: x.steps, ibytes: x.ibytes, repIters: x.repIters } });
+  const res = (stop: RtOut['stop'], why?: string): RtOut => ({ stop, why, ax: x.ax, bx: x.bx, bp: x.bp, regs: { ax: x.ax, bx: x.bx, cx: x.cx, dx: x.dx, si: x.si, di: x.di, bp: x.bp, sp: x.sp }, texts, calls: o.sound?.kind === 'clips' ? x.calls.filter(c => !c[0].startsWith('snd:')) : x.calls, roster, keysUsed: used.n, waitAt: used.at ?? -1, phase, marks, kn: used.kn ?? 0, loads: used.loads, cost: { steps: x.steps, ibytes: x.ibytes, repIters: x.repIters } });
   try {
     if (o.resume) x.resume(o.resume.cpu, o.maxSteps ?? 5_000_000, o.resume.at === 'stop');
     else x.run(entry, o.maxSteps ?? 5_000_000, o.enter);

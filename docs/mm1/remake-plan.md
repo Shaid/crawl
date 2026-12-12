@@ -407,3 +407,31 @@ game's memory and `video.ts`:
   runner yields only microtasks between tests, so the RPC reply waits behind its own timeout). `port-parity.test.ts` reproduced it alone (its battle block is ~70 s
   of synchronous tests; the file predates 3212a47). The heavy MM1 remake test files now yield a macrotask before each test (`beforeEach` with `setImmediate`);
   `port-parity.test.ts` alone then runs clean.
+
+## Run-time ports, P4 eighth piece: the inn, creation and the screen loads (2026-12-12, `rt-port-mm1-mainloop`)
+
+- `remake/inn.ts`: the inn `town` 0x6036 (AL = the town digit; the roster list 0x6104 in one or two columns, the wait 0x6276: Ctrl+letter adds a record to the
+  party or drops it, a full party refuses, a letter shows the record's sheet with the wait 0x62D7, Esc -> `gostart`, X with nobody waits again, X with a party
+  copies the records, sets the start square and facing of the town and loads the screen) and `innoone` 0x60BD (the wait 0x60E8, Esc -> `gostart`). The engine
+  maps a digit 1..9 to Ctrl+A..Ctrl+I at the roster wait on both paths (as before on the image path).
+- `remake/create.ts`: creation 0x530C: the rolls (`rollstat` on the game's RNG, `pstat`, `pclass` with the classes the stats allow), the waits for class 0x531B,
+  race 0x546E, alignment 0x559D, sex 0x5660, the name line 0x5737 (game-rules §13: Backspace clears, 0x20..0x7A, fifteen characters) and the question 0x57AC;
+  Y writes the record (class hit points and spell points, race resistances, the AC by speed, the hit-point bonus by endurance) and the roster file (`saveros`),
+  then starts again; Esc -> `gostart`; a full roster refuses at `cp1`.
+- `remake/load.ts`: `loadnext` 0x509D and `loadmaze` 0xD35 (the class probe, `readmaze_` / `ovloader_` as the file layer, the overlay's 62-byte entry stub as a
+  template-checked effect: saved return and registers, bss cleared, its start's three writes), then `loadtype` / `resfrinn` as before. Movement's edges and the
+  inn's exit call it; the image path is used by neither any more.
+- Image runs that reach the inn (an inn cell's `retfmaze` -> `town`) or `gostart` 0x511C stop there (`RtOpts.menuStop`, `RtOut.regs`) and the engine continues in
+  TypeScript with the run's registers and stack.
+- Evidence: `inn.test.ts` (8 tests) and `create.test.ts` (7 tests) against the image from a new game at the menu, command by command (events, memory, video,
+  frames, view, key wait, roster file, sounds, clock offset constant to under one instruction): every town's exit (screen load and arrival equal), members added
+  and dropped, a full party, the sheet, innoone from a town and from view all, the inn from a new game and from an inn cell; every class, race, alignment and sex
+  saved with the record's fields checked structurally (made-up names), every endurance / speed band, the name line edges, a roster that fills mid-creation; saves
+  at every inn and creation wait loading on both paths; branch coverage (21 inn + 2 load keys, 45 creation keys); null controls (one instruction more in the list
+  loop / `pstat` moves the clock, the memory stays equal).
+- Shell (browser check 2026-12-12): Ctrl+letter now reaches the game as its control code outside exploring (`adapter.ts` `key.Ctrl+X`, `view.ts`), so view all's
+  Ctrl+N / Ctrl+D and the battle's Ctrl+A work from the keyboard (a browser may keep Ctrl+N for itself outside headless use). The battle's option box staying up
+  after A / F / S for a back-rank sorcerer is the game's own behaviour: `getcharg` ignores a letter its option line left blank and waits again, the picture
+  unchanged on both paths (`battle-driver.test.ts`); the remaster already greys those options, and now also Exchange for a party of one.
+- Still X1: a spell's handler (0x8A35 on), the chest flow `search` 0x3740, `special` 0xD2E with the 598 + 11 handlers (P5) and the town services behind it,
+  `wait_` inside those runs.

@@ -23,7 +23,7 @@
  */
 import { Mm1Mem, applyRuns, type Runs } from './image.ts';
 import { Mm1Video, type VideoSave } from './video.ts';
-import type { RtFrame, RtText } from './runtime.ts';
+import type { RtFrame, RtText, ScreenFiles } from './runtime.ts';
 import { grabPlanes } from './runtime.ts';
 import { ClipSink, mm1Clips, POLL_CLOCKS, clocksToPolls, SOUND, type ClipState } from './sound.ts';
 import { REF, framePolls } from './delay-clock.ts';
@@ -73,6 +73,10 @@ export class Host implements LiveSink {
   texts: RtText[] = []; frames: RtFrame[] = []; marks: string[] = [];
   /** `writrost_` (ported `saveros`): ROSTER.DTA as the ported code wrote it; the engine takes it as its roster */
   rosterOut?: Uint8Array;
+  /** P4 (load.ts): MAZEDATA.DTA and the overlays for a ported `loadmaze` (the engine's file layer, as the runtime's `readmaze_` / `ovloader_` leaves) */
+  files?: ScreenFiles;
+  /** P4 (load.ts): the screens a ported `loadmaze` loaded (the engine's 'screen' events), in order */
+  loads: number[] = [];
   seg = { texts: 0, frames: 0, plays: 0, marks: 0 };
   origin?: number;
   private waits = 0;

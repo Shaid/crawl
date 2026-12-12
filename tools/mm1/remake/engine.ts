@@ -38,7 +38,8 @@ import { deadScreen, deadKey, DEAD_WAIT } from './dead.ts';
 import { idleKey, mlKey, zeroRegs, type MlStop, type MlRegs } from './mainloop.ts';
 import { bsubStart, bsubKey, BSUB_BACK, type BStop } from './battle-sub.ts';
 import { stclr } from './arrival.ts';
-import { menuBody, menuWaitKey, isMenuWait } from './menu.ts';
+import { menuBody, menuWaitKey, isMenuWait, gostart } from './menu.ts';
+import { town as innTown } from './inn.ts';
 import { RNG_STATE, type Call } from '../rules.ts';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
@@ -382,7 +383,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   if (sink && ev.pre && !ev.cpu) sink.t.clock += ev.pre * INSN_CLOCKS * (sink.kind === 'clips' ? TIMER_OVERHEAD : 1);
   const r = rtRun(m, ev.entry, { sound: sink, keys: ev.keys, regs: ev.regs, roster: unb64(ev.roster0), video, enter: ev.enter, pix: pixOf(st), kbk: ev.kbk, frames: st.frames, files: ev.set === 6 ? filesOf(st) : undefined, set: ev.set === 6 ? 6 : 5, polls: ev.polls,
     // the screen layer's ports stand in for their routines inside the run (P2 / P3 battle screen); the oracle path runs them from the image
-    deadStop: useDriver(), ports: !mm1Oracle.image || !!mm1Oracle.portsOnly, trace: mm1Oracle.trace, encounterStop: useDriver() || !!mm1Oracle.encStop, stops: ev.back ? BACK_STOPS : undefined, phase0: ev.back ? 'battle' : ev.phase,
+    deadStop: useDriver(), menuStop: useDriver(), ports: !mm1Oracle.image || !!mm1Oracle.portsOnly, trace: mm1Oracle.trace, encounterStop: useDriver() || !!mm1Oracle.encStop, stops: ev.back ? BACK_STOPS : undefined, phase0: ev.back ? 'battle' : ev.phase,
     resume: ev.cpu ? { cpu: ev.cpu, kn: ev.kn ?? 0, phase: ev.phase, at: ev.paused ? 'stop' : undefined } : undefined });
   const refusedKey = r.stop === 'unmodelled' || r.stop === RT.CREATE || r.stop === RT.VIEWALL;
   if (refusedKey) {
@@ -461,6 +462,13 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
     st.mode = 'event';
     emit(st, out, { what: 'prompt', mode: 'event', kind: ev.kind }); return;
   }
+  // P4 eighth piece: an image run that reaches the inn (an inn cell's `retfmaze`) or `gostart` hands it to the TypeScript inn / main menu with its registers
+  if ((r.stop === RT.TOWN || r.stop === RT.GOSTART0) && useDriver() && r.regs) {
+    const regs: MlRegs = { ...r.regs };
+    st.event = undefined;
+    mlRun(st, out, h => (r.stop === RT.TOWN ? innTown(h, regs) : gostart(h, regs)));
+    return;
+  }
   if (r.stop === RT.ALLDEAD && useDriver()) { const inBattle = ev.kind === 'battle' || ev.kind === 'greeting'; st.event = undefined; deadStart(st, out, inBattle); return; }
   if (ev.back && typeof r.stop === 'number' && BACK_STOPS.includes(r.stop)) { st.event = undefined; st.mode = 'battle'; drvResume(st, out, r.stop); return; }
   st.event = undefined;
@@ -526,10 +534,13 @@ function mlRun(st: Mm1State, out: Mm1Event[], f: (h: Host) => MlStop, o: { kbk?:
   const undo: Mm1Undo = o.undo ?? undoOf(st);
   const sink = sinkOf(st) as ClipSink;
   const h = new Host(st.mem, st.video, sink, pixOf(st), []);
+  h.files = filesOf(st);
   if (o.texts) h.texts.push(...o.texts);
   const r = f(h);
   adoptHost(st, h, sink);
   if (h.rosterOut) st.roster = b64(h.rosterOut);
+  // P4 (load.ts): the screens a ported `loadmaze` loaded, ahead of the texts (as `scriptRun` reports a run's loads)
+  for (const scr of h.loads) { st.screen = scr; emit(st, out, { what: 'screen', screen: scr, slug: st.world.files.slugs[scr] }); }
   // a hand-over to the image: what the ported code printed (and its marks) go ahead of the run's own, as one run from the image would log them
   if (r.t !== 'image') { sayMerged(st, out, h.texts); for (const k of h.marks) if (k === 'blocked') emit(st, out, { what: 'blocked', stop: 0x4fbf }); }
   st.event = undefined; st.site = undefined; st.waitAt = undefined;
@@ -862,6 +873,8 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
       m.w8(NPARTY, 0);
       // round 5: `menu` = the game's main menu (`gostart` 0x5202, where the title hands over): C create, V view all, 1..5 a town's inn
       if (o.menu) { if (useDriver()) mlRun(st, out, h => menuBody(h, zeroRegs())); else script(st, out, RT.GOSTART, {}, 'menu'); }
+      // P4 eighth piece (inn.ts): the inn as TypeScript
+      else if (useDriver()) mlRun(st, out, h => innTown(h, { ...zeroRegs(), ax: 0x30 + town }));
       else script(st, out, RT.TOWN, { ax: 0x30 + town }, 'inn');
     }
     st.tick = 0;
@@ -879,8 +892,11 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
       if (st.mode === 'over') { refuse('game over'); continue; }
       if (st.event?.dead && st.mode === 'event' && (c.kind === 'key' || c.kind === 'move' || c.kind === 'turn')) { if (c.polls === undefined) standInPolls(st); deadKeyStep(st, out, c.kind === 'key' ? c.key & 0xff : ARROW[c.dir]); continue; }
       if (st.event?.ml && st.mode === 'event' && (c.kind === 'key' || c.kind === 'move' || c.kind === 'turn')) {
-        const ev = st.event, regs = { ...ev.ml! }, key = c.kind === 'key' ? c.key & 0xff : ARROW[c.dir], p = c.polls ?? standInPolls(st);
-        mlRun(st, out, h => isMenuWait(ev.waitAt!) ? menuWaitKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h)) : mlKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h), ev.mlRet));
+        const ev = st.event, regs = { ...ev.ml! }, p = c.polls ?? standInPolls(st);
+        let key = c.kind === 'key' ? c.key & 0xff : ARROW[c.dir];
+        // the inn's roster wait (inn.ts) reads Ctrl+letter (1..n); a digit 1..9 stands for Ctrl+A..Ctrl+I there, as on the image path below
+        if (ev.waitAt === INN_WAIT && key >= 0x31 && key <= 0x39) key -= 0x30;
+        mlRun(st, out, h => isMenuWait(ev.waitAt!) ? menuWaitKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h), ev.kind === 'menu' ? 'menu' : 'inn') : mlKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h), ev.mlRet));
         continue;
       }
       if (st.event?.bsub && st.mode === 'battle' && c.kind === 'key') {

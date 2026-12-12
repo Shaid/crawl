@@ -28,6 +28,18 @@ describe('MM1 adapter (mm-classic)', () => {
     expect(gameKey('Escape')).toBe(0x1b); expect(gameKey('Enter')).toBe(0x0d); expect(gameKey('Space')).toBe(0x20); expect(gameKey('F5')).toBeNull();
   });
 
+  it('browser check 2026-12-12: Ctrl+letter reaches the game as its control code at every wait (view all\'s Ctrl+N / Ctrl+D, the battle\'s Ctrl+A), not while exploring', () => {
+    const a = new Mm1Classic();
+    for (const mode of ['event', 'battle', 'greeting'] as const) {
+      const acts = a.actions(view(mode, { kind: 'menu' } as Partial<Mm1View>));
+      expect(actionForKey(acts, 'Ctrl+KeyN')?.cmd).toEqual({ kind: 'key', key: 0x0e });
+      expect(actionForKey(acts, 'Ctrl+KeyD')?.cmd).toEqual({ kind: 'key', key: 0x04 });
+      expect(actionForKey(acts, 'Ctrl+KeyA')?.cmd).toEqual({ kind: 'key', key: 0x01 });
+      // null control: the plain letter is still the letter
+      expect(actionForKey(acts, 'KeyN')?.cmd).toEqual({ kind: 'key', key: 0x4e });
+    }
+    expect(actionForKey(a.actions(view('explore')), 'Ctrl+KeyN')).toBeNull();
+  });
   it('pass 6: punctuation the game\'s name line stores (0x20..0x7A) reaches the game, shifted codes as Shift+<code>; nothing it ignores is offered', () => {
     const a = new Mm1Classic(), acts = a.actions(view('event', { kind: 'create' } as Partial<Mm1View>));
     expect(actionForKey(acts, 'Minus')?.cmd).toEqual({ kind: 'key', key: 0x2d });

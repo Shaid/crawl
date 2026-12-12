@@ -153,6 +153,15 @@ describe.skipIf(!have)('MM1 battle driver, the cast prompts (retail data)', () =
     }
     expect(castScenario(5, 1, 'C21').said[2]).not.toEqual('');       // the refusal prints a message
   });
+  it('browser check 2026-12-12: A / F / S for a back-rank sorcerer are not on his option line; the game keeps waiting there with the option box drawn (both paths, the picture unchanged)', () => {
+    const r = castScenario(560, 5, '');
+    expect([0x38b4, 0x38b5, 0x38b7].map(x => r.a.mem.r8(x))).toEqual([0x20, 0x20, 0x20]);
+    const before = r.a.video.planes.map(p => Buffer.from(p).toString('base64'));
+    const r2 = castScenario(560, 5, 'AFSAF');
+    expect(r2.bad).toEqual([]);
+    expect(r2.waits.every(w => w === '980c')).toBe(true);
+    expect(r2.a.video.planes.map(p => Buffer.from(p).toString('base64'))).toEqual(before);
+  });
   it('invalid level / number keys are ignored at the same prompt; Esc backs out of each prompt to the option line', () => {
     const r = castScenario(5, 30, 'C9080\r4x');
     expect(r.bad).toEqual([]);

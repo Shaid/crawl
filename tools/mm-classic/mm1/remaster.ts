@@ -248,7 +248,7 @@ export class Mm1Remaster {
       const o = battleOptions(st);
       const opts: [string, IconId, string, boolean][] = [
         ['A', 'sword', 'Attack', o.A], ['F', 'fight', 'Fight', o.F], ['S', 'bow', 'Shoot', o.S], ['C', 'star', 'Cast', o.C], ['B', 'shield', 'Block', true], ['R', 'run', 'Run', true],
-        ['U', 'flask', 'Use', true], ['D', 'rest', 'Delay', true], ['E', 'exchange', 'Exchange', true], ['P', 'shield', 'Protect', true], ['Q', 'list', 'Quick ref', true],
+        ['U', 'flask', 'Use', true], ['D', 'rest', 'Delay', true], ['E', 'exchange', 'Exchange', st.mem.r8(0x3bc0) !== 1], ['P', 'shield', 'Protect', true], ['Q', 'list', 'Quick ref', true],
       ];
       // an option the game's option line leaves blank is greyed (no region): the game would not take it
       opts.forEach(([k, icon, label, on], i) => drawButton(s, on ? A(`key.${k}`) : null, inner.x + (i % 6) * 104, inner.y + Math.floor(i / 6) * 80, 98, 74, icon, label, { big: true, hint: k }));
