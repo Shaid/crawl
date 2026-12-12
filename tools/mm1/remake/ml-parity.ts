@@ -3,7 +3,7 @@
  * image (`mm1Oracle.image`), command by command from a new game: events, memory, video, frames, the view, the key wait, the sound clock relative to the start.
  * Needs the user's files (`have`); the callers skip without them.
  */
-import { expect } from 'vitest';
+import { deepStrictEqual, strictEqual, ok } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { Mm1Engine, mm1Oracle, type Mm1Cmd, type Mm1State, type Mm1World, type Mm1NewGame } from './engine';
 import { haveRetail, retailFiles } from './node-files';
@@ -27,20 +27,20 @@ export function play(seed: number, town: number | Mm1NewGame, cmds: Mm1Cmd[], pr
   const a = Mm1Engine.newGame(W(), seed, o);
   const b = withImage(() => Mm1Engine.newGame(W(), seed, o));
   if (prep) { prep(a); prep(b); }
-  expect(digest(a)).toEqual(digest(b));
+  deepStrictEqual(digest(a), digest(b));
   const d0 = clock(a) - clock(b);
   const events: string[] = [];
   for (const [i, c] of cmds.entries()) {
     const ea = Mm1Engine.step(a, [c]);
     for (const e of ea) events.push(e.what);
     const eb = withImage(() => Mm1Engine.step(b, [c]));
-    expect(JSON.stringify(ea), `seed ${seed} events at ${i}`).toBe(JSON.stringify(eb));
+    strictEqual(JSON.stringify(ea), JSON.stringify(eb), `seed ${seed} events at ${i}`);
     // an encounter (rest's ambush): the battle driver (P3) has its own bounds (battle-driver.test, port-parity.test); compared up to here
-    if (a.mode === 'greeting' || a.mode === 'battle') { expect(b.mode).toBe(a.mode); break; }
-    expect(digest(a), `seed ${seed} state at ${i}`).toEqual(digest(b));
+    if (a.mode === 'greeting' || a.mode === 'battle') { strictEqual(b.mode, a.mode); break; }
+    deepStrictEqual(digest(a), digest(b), `seed ${seed} state at ${i}`);
     // the clocks' offset stays what it was at the start (floating-point drift only: one instruction is 25 clocks)
-    expect(Math.abs(clock(a) - clock(b) - d0), `seed ${seed} clock offset at ${i}`).toBeLessThan(1);
-    expect(JSON.stringify(a.clips?.plays ?? []), `seed ${seed} sounds at ${i}`).toBe(JSON.stringify(b.clips?.plays ?? []));
+    ok(Math.abs(clock(a) - clock(b) - d0) < 1, `seed ${seed} clock offset at ${i}`);
+    strictEqual(JSON.stringify(a.clips?.plays ?? []), JSON.stringify(b.clips?.plays ?? []), `seed ${seed} sounds at ${i}`);
   }
   return { a, b, events };
 }

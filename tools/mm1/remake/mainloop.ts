@@ -18,6 +18,7 @@
  * have run, as the image run stops inside that `mykbhit`), with the registers the code there holds (handed to the image when a later key leaves the port).
  */
 import type { Host } from './battle-driver.ts';
+import type { CpuState } from '../x86.ts';
 import { CS } from '../rules-mem.ts';
 import { SOUND } from './sound.ts';
 import type { Scr } from '../screen.ts';
@@ -96,7 +97,7 @@ export type MlStop =
   /** a ported key wait (`ML_WAITS`), registers as they stand */
   | { t: 'wait'; at: number; regs: MlRegs; ret?: number[]; kind?: 'menu' | 'inn' | 'chest' | 'cell' | 'explore' }
   /** the image from `entry` with these registers (X1 residue); `marks` = run marks the ported code passed first (`pblanks`' 'blocked') */
-  | { t: 'image'; entry: number; regs: MlRegs; kind: 'explore' | 'chest' | 'cell' | 'menu' | 'inn'; marks?: string[] }
+  | { t: 'image'; entry: number; regs: MlRegs; kind: 'explore' | 'chest' | 'cell' | 'menu' | 'inn'; marks?: string[]; /** a generated handler's gate exit: the run goes on from this CPU state (stack included) */ cpu?: CpuState }
   /** `jmp draw` 0xF45: the engine's arrival (the `draw` port, then `stclr` from the image) */
   | { t: 'draw' }
   /** `chkall` found nobody able: `alldead` (dead.ts) */

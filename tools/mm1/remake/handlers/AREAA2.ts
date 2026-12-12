@@ -9,8 +9,11 @@ import type { MlStop } from '../mainloop.ts';
 
 export const HANDLERS: [number, number[]][] = [
   [0xf4dd, [0xf4dd, 0xf4e6, 0xf4e9]],
+  [0xf4ea, [0xf4ea, 0xf4f1, 0xf50d, 0xf515, 0xf518, 0xf521, 0xf529]],
   [0xf52c, [0xf50d, 0xf52c, 0xf52f, 0xf534, 0xf53a, 0xf542, 0xf554]],
   [0xf55f, [0xf50d, 0xf53a, 0xf542, 0xf554, 0xf55f, 0xf562]],
+  [0xf569, [0xf569, 0xf573, 0xf57c, 0xf57f, 0xf5ac, 0xf5af, 0xf5b3, 0xf5b7, 0xf5b8, 0xf5bb, 0xf5be, 0xf5d9, 0xf5e5, 0xf5f1, 0xf5f9, 0xf5fc, 0xf614]],
+  [0xf617, [0xf573, 0xf57c, 0xf57f, 0xf5ac, 0xf5af, 0xf5b3, 0xf5b7, 0xf5b8, 0xf5bb, 0xf5be, 0xf5d9, 0xf5e5, 0xf5f1, 0xf5f9, 0xf5fc, 0xf614, 0xf617]],
   [0xf624, [0xf624, 0xf627, 0xf630, 0xf633, 0xf637, 0xf63b, 0xf63e, 0xf647, 0xf654, 0xf658]],
   [0xf78d, [0xf78d]],
 ];
@@ -18,6 +21,10 @@ export const DISPATCHER: number[] = [0xf4a1, 0xf4a7, 0xf4ad, 0xf4b8, 0xf4c1, 0xf
 /** the miss path's segments; empty when it is not here (it runs code the generator refused: the image runs a miss) */
 export const MISS: number[] = [];
 export const MISS_OK = false;
+/** gate exits: code offsets inside a gate's span the code above jumps or calls to; the run goes on in the image there (never decoded) */
+export const GATE_EXITS: number[] = [];
+/** dead return sites: after a call to a routine that pops its return address first; never generated, the image goes on there if one is reached */
+export const DEAD_RETURNS: number[] = [];
 
 export function run($: Cpu, pc: number): MlStop {
   for (;;) {
@@ -79,11 +86,49 @@ export function run($: Cpu, pc: number): MlStop {
     case 0xf4e9:
       $.n(0xf4e9, 1);
       pc = $.pop(); continue;
+    case 0xf4ea:
+      $.p8(0, $.m8($.iw(0xf4eb)));
+      $.p8(0, $.a8(1, $.g8(0), $.g8(0)));
+      $.n(0xf4ea, 3);
+      if ($.cc(5)) { pc = 0xf515; continue; }
+      pc = 0xf4f1; continue;
+    case 0xf4f1:
+      $.p8(0, $.ib(0xf4f2));
+      $.p16(5, $.iw(0xf4f4));
+      $.w8($.iw(0xf4f7), $.g8(0));
+      $.p16(1, $.g16(5));
+      $.w8($.iw(0xf4fd), $.g8(1));
+      $.p8(0, $.ib(0xf500));
+      $.w8($.iw(0xf502), $.g8(0));
+      $.p8(0, $.ib(0xf505));
+      $.w8($.iw(0xf507), $.g8(0));
+      { const a = $.iw(0xf50b); $.w8(a, $.inc8($.m8(a))); }
+      $.n(0xf4f1, 10);
+      pc = 0xf50d; continue;
     case 0xf50d:
       $.p16(0, $.pop());
       { const a = $.iw(0xf510); $.w8(a, $.inc8($.m8(a))); }
       $.n(0xf50d, 2);
       return $.s(0x45fd);
+    case 0xf515:
+      $.n(0xf515, 0);
+      $.x(0x4449);
+      pc = 0xf518; continue;
+    case 0xf518:
+      $.p16(0, $.iw(0xf519));
+      $.w16($.iw(0xf51c), $.g16(0));
+      $.n(0xf518, 2);
+      $.x(0x4436);
+      pc = 0xf521; continue;
+    case 0xf521:
+      $.p8(0, $.ib(0xf522));
+      $.w8($.iw(0xf524), $.g8(0));
+      $.n(0xf521, 2);
+      return $.s(0x4582, 0xf529);
+    case 0xf529:
+      $.p8(0, $.ib(0xf52a));
+      $.n(0xf529, 2);
+      pc = $.pop(); continue;
     case 0xf52c:
       $.n(0xf52c, 0);
       $.x(0x4449);
@@ -129,6 +174,125 @@ export function run($: Cpu, pc: number): MlStop {
       $.w8($.iw(0xf565), $.g8(0));
       $.n(0xf562, 3);
       pc = 0xf53a; continue;
+    case 0xf569:
+      $.p8(0, $.ib(0xf56a));
+      $.w8($.iw(0xf56c), $.g8(0));
+      $.p8(0, $.ib(0xf56f));
+      $.w8($.iw(0xf571), $.g8(0));
+      $.n(0xf569, 4);
+      pc = 0xf573; continue;
+    case 0xf573:
+      $.p16(0, $.iw(0xf574));
+      $.w16($.iw(0xf577), $.g16(0));
+      $.n(0xf573, 2);
+      $.x(0x4436);
+      pc = 0xf57c; continue;
+    case 0xf57c:
+      $.p16(3, $.iw(0xf57d));
+      $.n(0xf57c, 1);
+      pc = 0xf57f; continue;
+    case 0xf57f:
+      $.p8(0, $.g8(3));
+      $.p8(0, $.s1_8(4, $.g8(0)));
+      $.p16(5, $.g16(0));
+      $.p16(5, $.a16(4, $.g16(5), $.iw(0xf587)));
+      $.p8(0, $.m8($.ea(6, $.iw(0xf58b))));
+      $.w8($.iw(0xf58e), $.g8(0));
+      $.p8(0, $.m8($.ea(6, $.iw(0xf592))));
+      $.w8($.iw(0xf595), $.g8(0));
+      $.p16(5, $.iw(0xf598));
+      $.p16(7, $.m16($.iw(0xf59c)));
+      $.p8(0, $.m8($.eb(3)));
+      $.p8(0, $.a8(1, $.g8(0), $.ib(0xf5a1)));
+      $.w8($.eb(3), $.g8(0));
+      $.p8(3, $.inc8($.g8(3)));
+      $.a8(7, $.g8(3), $.m8($.iw(0xf5a8)));
+      $.n(0xf57f, 16);
+      if ($.cc(2)) { pc = 0xf57f; continue; }
+      pc = 0xf5ac; continue;
+    case 0xf5ac:
+      $.n(0xf5ac, 0);
+      return $.s(0x4582, 0xf5af);
+    case 0xf5af:
+      $.a8(7, $.g8(0), $.ib(0xf5b0));
+      $.n(0xf5af, 2);
+      if ($.cc(4)) { pc = 0xf5b8; continue; }
+      pc = 0xf5b3; continue;
+    case 0xf5b3:
+      $.a8(7, $.g8(0), $.ib(0xf5b4));
+      $.n(0xf5b3, 2);
+      if ($.cc(5)) { pc = 0xf5ac; continue; }
+      pc = 0xf5b7; continue;
+    case 0xf5b7:
+      $.n(0xf5b7, 1);
+      pc = $.pop(); continue;
+    case 0xf5b8:
+      $.n(0xf5b8, 0);
+      $.x(0x4449);
+      pc = 0xf5bb; continue;
+    case 0xf5bb:
+      $.p16(3, $.iw(0xf5bc));
+      $.n(0xf5bb, 1);
+      pc = 0xf5be; continue;
+    case 0xf5be:
+      $.p8(0, $.g8(3));
+      $.p8(0, $.s1_8(4, $.g8(0)));
+      $.p16(5, $.g16(0));
+      $.p16(5, $.a16(4, $.g16(5), $.iw(0xf5c6)));
+      $.p8(0, $.m8($.ea(6, $.iw(0xf5ca))));
+      $.w8($.iw(0xf5cd), $.g8(0));
+      $.p8(0, $.m8($.ea(6, $.iw(0xf5d1))));
+      $.w8($.iw(0xf5d4), $.g8(0));
+      $.p16(5, $.iw(0xf5d7));
+      $.n(0xf5be, 9);
+      pc = 0xf5d9; continue;
+    case 0xf5d9:
+      $.p16(7, $.m16($.iw(0xf5db)));
+      $.p8(0, $.m8($.eb(3)));
+      $.a8(7, $.g8(0), $.m8($.iw(0xf5e1)));
+      $.n(0xf5d9, 4);
+      if ($.cc(4)) { pc = 0xf5fc; continue; }
+      pc = 0xf5e5; continue;
+    case 0xf5e5:
+      $.p16(5, $.inc16($.g16(5)));
+      $.p16(5, $.a16(4, $.g16(5), $.iw(0xf5e8)));
+      $.p16(1, $.g16(5));
+      $.a8(7, $.g8(1), $.ib(0xf5ee));
+      $.n(0xf5e5, 5);
+      if ($.cc(2)) { pc = 0xf5d9; continue; }
+      pc = 0xf5f1; continue;
+    case 0xf5f1:
+      $.p8(3, $.inc8($.g8(3)));
+      $.a8(7, $.g8(3), $.m8($.iw(0xf5f5)));
+      $.n(0xf5f1, 3);
+      if ($.cc(2)) { pc = 0xf5be; continue; }
+      pc = 0xf5f9; continue;
+    case 0xf5f9:
+      $.n(0xf5f9, 1);
+      pc = 0xf614; continue;
+    case 0xf5fc:
+      $.p8(0, $.ib(0xf5fd));
+      $.p16(7, $.m16($.iw(0xf600)));
+      $.w8($.eb(3), $.g8(0));
+      $.p8(0, $.m8($.iw(0xf605)));
+      $.w8($.iw(0xf608), $.g8(0));
+      $.p8(0, $.ib(0xf60b));
+      $.w8($.iw(0xf60d), $.g8(0));
+      $.p8(0, $.ib(0xf610));
+      $.w8($.iw(0xf612), $.g8(0));
+      $.n(0xf5fc, 9);
+      pc = 0xf614; continue;
+    case 0xf614:
+      $.p8(0, $.ib(0xf615));
+      $.n(0xf614, 2);
+      pc = $.pop(); continue;
+    case 0xf617:
+      $.p8(0, $.ib(0xf618));
+      $.w8($.iw(0xf61a), $.g8(0));
+      $.p8(0, $.ib(0xf61d));
+      $.w8($.iw(0xf61f), $.g8(0));
+      $.n(0xf617, 5);
+      pc = 0xf573; continue;
     case 0xf624:
       $.n(0xf624, 0);
       $.x(0x4449);

@@ -462,12 +462,30 @@ game's memory and `video.ts`:
 - User decision: handlers become generated TypeScript, committed, with every game value read at load from the user's overlay by (overlay, offset).
   `remake/gen-handlers.ts` (by hand) -> `remake/handlers/<NAME>.ts` + `index.ts` (~600 KB, 54 overlays); runtime `remake/ovr-rt.ts` (`special`, `ovrKey`;
   `arrival.ts` `stclr` and `mainloop.ts` `mlKey` call them; the image keeps what is not listed). No translator or interpreter at load.
-- Regenerate: `gen-handlers.ts --all`, then `OVR_GRADE=1 npx vitest run --maxWorkers=1 tools/mm1/remake/handlers-grade.test.ts` (writes
-  `rules_oracle/generated/handlers-grade.json`), then `gen-handlers.ts` (graded handlers only).
+- Regenerate: `gen-handlers.ts --all`, then `npx tsx tools/mm1/remake/grade-handlers.ts [NAME,NAME]` (writes
+  `rules_oracle/generated/handlers-grade.json` and `-detail.json`; names merge into the last run), then `gen-handlers.ts` (graded handlers only).
 - Result: 501 of 589 walked handlers graded (every segment reached, every script equal to the image: events, memory, video, frames, view, key wait,
   roster, sounds, clock offset); dispatcher everywhere; miss path in 35 of 54 overlays. Engine fixes on the way: a cell run's later waits keep the kind
   'cell' (`mainloop.ts` `cellKind`), `loadnext` from overlay code takes SP as it is, the inn cells' `loadgo` reads the engine's roster (`Host.rosterIn`).
-- Tests: `handlers.test.ts` (literal guard and null controls, gates never generated, parity on PP3 / UDRAG2 / SORPIGAL / CAVE1 by default,
+- Tests: `handlers.test.ts` (literal guard and null controls, gates never generated, parity on PP3 / UDRAG2 / ENF1 / CAVE1 by default,
   `OVR_PARITY=all` for all; one instruction more fails; saves at an overlay wait).
-- Open: 88 ungraded handlers (search bound; flags set by other screens, RNG paths), 19 miss paths, 4 `mykbhit` handlers, a death after a refused step
-  orders the `blocked` mark differently (CAVE2, pre-existing in `mlRun`), gates by reference.
+- Second pass (2026-12-13):
+  - Death after a refused step (CAVE2): the image emits the `blocked` mark after the death texts and `alldead`'s key loop counts the `mykbhit` polls of
+    the run's keyboard policy; `mlRun` / `deadStart` carry the policy (`Host.kbk` / `kn`) and the marks, and an image run that stops at `alldead` for
+    the ported death screen passes its marks on too (`scriptRun`). Test in `handlers.test.ts`.
+  - `mykbhit` 0x306 is a helper (`ovr-rt.ts`: one poll, "no key" while the run's count is within its policy, as `wait_`'s model).
+  - Gate exits: a handler whose code jumps, calls or falls into a gate's span is walked up to there; the address is listed (`GATE_EXITS`) and the
+    generated code hands the run to the image with the CPU state (`far` -> `cpuState`), so only the gate routine runs by reference (CAVE8's 7, CAVE7,
+    AREAB4, AREAE3). Bytes of a gate span are never fetched (`gates.ts` `guardCs`); the explorer types only Esc inside one.
+  - Dead return sites: a call to a routine that pops its return address first (returns further up) has no fall-through (`DEAD_RETURNS`; the image goes
+    on there should one be reached). One site (CAVE3), which made 5 handlers ungradable.
+  - Search (`ovr-explore.ts` phase 2): seeds spread over the RNG's 32 bits (small seeds leave the shift register's top bytes 0 and every first roll 1, so
+    the old seeds never took a rare roll), pokes from traced compares (`TraceCpu`, compares whose jump has an unreached successor first, three rounds on
+    new paths), poll counts; a fight on the start square is run from and compared once the start's keys are in.
+  - Grading is a tsx script (`grade-handlers.ts`, ~60 min for all, one process; vitest had timed out its RPC).
+  - Result: 598 of 604 walked handlers graded (0 parity failures over 1,576 scripts), miss path in 44 of 54 overlays; 616 table entries = 598 generated
+    + 6 not graded + 7 gate entries + 5 table junk.
+  - Not reached (counts; per handler in generated/handlers-unreached.json): handlers 6 (key range 1, overlay data flag 1, game-state compare 1, search loop
+    end 1, member stat 1, table entry inside an instruction 1); miss paths 10 (rare rolls 2, party level above the preps 3, value / position dispatch 3,
+    game-state compare 1, overlay data flag 1).
+- Open: those 6 handlers and 10 miss paths (seeding the overlay's own data from other handlers' writes, higher-level party preps), gates by reference.

@@ -3,7 +3,7 @@
  * extractor, when the generated files need to change:
  *
  *   npx tsx tools/mm1/remake/gen-handlers.ts --all [data/mm1/dosega]      every handler the walk accepts (before a grading run)
- *   OVR_GRADE=1 npx vitest run --maxWorkers=1 tools/mm1/remake/handlers-grade.test.ts   writes generated/handlers-grade.json
+ *   npx tsx tools/mm1/remake/grade-handlers.ts                writes generated/handlers-grade.json (+ -detail.json)
  *   npx tsx tools/mm1/remake/gen-handlers.ts [data/mm1/dosega]            only the graded handlers (the committed output)
  *
  * A handler is graded when ovr-explore.ts's coverage-guided scripts reach every segment of it and every script is equal to the image run (ml-parity
@@ -15,8 +15,9 @@
  * at run time from the loaded overlay (`$.ib` / `$.iw` / `$.ix` at its code offset); data, tables and texts are read from memory as the game reads them. No
  * byte, string or value of the user's files is written (the guard: handlers.test.ts).
  *
- * Gates (gates.ts: the 11 gate handlers, DEMON's overlay) are refused by address before any decode: their code is never fetched; a handler whose code
- * reaches a gate handler's entry or the span from it to the next handler entry is refused too. Other refusals (reason in the census, generated/ only): a
+ * Gates (gates.ts: the gate handler entries, DEMON's overlay) are refused by address before any decode: their code is never fetched. A handler whose code
+ * jumps, calls or falls into a gate's span (from a gate entry to the next handler entry) is generated up to there: the address is a gate exit
+ * (`GATE_EXITS`), where the run goes on in the image with the CPU state (ovr-rt.ts `far`), so only the gate's own code runs by reference. Other refusals (reason in the census, generated/ only): a
  * helper ovr-rt.ts does not stand in for, an instruction form outside the set below, a read of flags a helper left undefined, overlapping code.
  * The census (counts per overlay, every handler's status) goes to tools/mm1/rules_oracle/generated/handlers-census.json (gitignored).
  */
@@ -38,7 +39,7 @@ class Refuse extends Error {}
 /** what the generator knows about one instruction */
 interface I { i: Insn; pfx: number; op: number; modrm?: number }
 
-export interface OverlayGen { name: string; code: string; miss: true | string | undefined; handlers: { entry: number; ok: boolean; why?: string; gate?: boolean; insns?: number }[] }
+export interface OverlayGen { name: string; code: string; miss: true | string | undefined; handlers: { entry: number; ok: boolean; why?: string; gate?: boolean; insns?: number; exits?: number }[] }
 
 /** the handler entries the dispatcher's scan can reach (bl = 0 .. count - 1, at least 0), as `ovr.ts` `dispatch` reads them */
 export function handlerEntries(o: Ovr): number[] {
@@ -81,14 +82,22 @@ export function genOverlay(name: string, o: Ovr, grade?: { handlers: number[]; m
     return x;
   };
 
-  /** the instructions of a routine from `entry`; `disp` = the dispatcher (its `call di` allowed) */
-  const walk = (entry: number, disp: boolean, stop?: number): Set<number> => {
+  /** gate exits: addresses in a gate span (a gate handler's entry or the code after it up to the next entry) that accepted code jumps, calls or falls
+   *  into. They are never fetched: the generated code hands the run to the image there with its CPU state (ovr-rt.ts `far`), so only the gate routine
+   *  runs by reference. */
+  const exits = new Set<number>();
+  /** dead return sites: the address after a local call whose routine starts by popping its return address (`pop reg`; it returns further up). No
+   *  code is generated there and the walk does not follow it; were it ever reached, the run would go on in the image (ovr-rt.ts `far`) */
+  const dead = new Set<number>(), deadOf = new Map<number, Set<number>>();
+  const popsReturn = (t: number) => { try { const j = insn(t).i; return j.op === 'pop' && j.dst?.k === 'r'; } catch { return false; } };
+  /** the instructions of a routine from `entry`; `disp` = the dispatcher (its `call di` allowed); `ex` collects its gate exits */
+  const walk = (entry: number, disp: boolean, stop?: number, ex = new Set<number>(), dx = new Set<number>()): Set<number> => {
     if (gates.includes(entry)) throw new Refuse('gate');
-    const seen = new Set<number>(), q = [entry];
+    const seen = new Set<number>(), q0: number[] = [entry];
+    const q = { pop: () => q0.pop(), push: (...xs: number[]) => { for (const x of xs) { if (inGate(x)) { if (disp) throw new Refuse(`the dispatcher reaches gate code at ${hex(x)}`); ex.add(x); } else q0.push(x); } }, get length() { return q0.length; } };
     while (q.length) {
       const a = q.pop()!;
       if (seen.has(a) || a === stop) continue;
-      if (gates.includes(a)) throw new Refuse(`reaches the gate handler ${hex(a)}`);
       const x = insn(a); seen.add(a);
       const i = x.i, nx = (a + i.len) & 0xffff;
       check(x, disp);
@@ -97,7 +106,9 @@ export function genOverlay(name: string, o: Ovr, grade?: { handlers: number[]; m
           if (i.target! < OVR_CODE) {
             if (isReturning(i.target!) || i.target === EXT.wait_) q.push(nx);
             else if (!isStop(i.target!)) throw new Refuse(`helper ${hex(i.target!)}`);
-          } else { q.push(i.target!, nx); }
+          } else if (inGate(i.target!)) q.push(i.target!);              // a call into gate code: the image runs it and what follows its return
+          else if (popsReturn(i.target!)) { q.push(i.target!); dx.add(nx); }
+          else { q.push(i.target!, nx); }
           break;
         case 'jmp':
           if (i.target! < OVR_CODE) { if (!isStop(i.target!) && !isReturning(i.target!)) throw new Refuse(`helper ${hex(i.target!)}`); }
@@ -119,12 +130,14 @@ export function genOverlay(name: string, o: Ovr, grade?: { handlers: number[]; m
   if (missAt === DISPATCH) throw new Error(`${name}: no dispatcher scan`);
   const dispSet = walk(DISPATCH, true, missAt);
   let missSet: Set<number> | null = null, missWhy: string | undefined;
-  try { missSet = walk(missAt, false); } catch (err) { if (!(err instanceof Refuse) && !(err instanceof Error && /gate data/.test(err.message))) throw err; missWhy = (err as Error).message; }
+  const missEx = new Set<number>();
+  const missDead = new Set<number>();
+  try { missSet = walk(missAt, false, undefined, missEx, missDead); } catch (err) { if (!(err instanceof Refuse) && !(err instanceof Error && /gate data/.test(err.message))) throw err; missWhy = (err as Error).message; }
   if (missSet) { const why = flagCheck(missAt, missSet, 0, insn); if (why) { missSet = null; missWhy = why; } }
-  const ok = new Map<number, Set<number>>();
+  const ok = new Map<number, Set<number>>(), exOf = new Map<number, Set<number>>();
   for (const e of entries) {
     if (gates.includes(e)) { handlers.push({ entry: e, ok: false, gate: true, why: 'gate' }); continue; }
-    try { ok.set(e, walk(e, false)); } catch (err) {
+    try { const ex = new Set<number>(), dx = new Set<number>(); ok.set(e, walk(e, false, undefined, ex, dx)); exOf.set(e, ex); deadOf.set(e, dx); } catch (err) {
       if (!(err instanceof Refuse) && !(err instanceof Error && /gate data/.test(err.message))) throw err;
       handlers.push({ entry: e, ok: false, why: (err as Error).message });
     }
@@ -154,7 +167,11 @@ export function genOverlay(name: string, o: Ovr, grade?: { handlers: number[]; m
     for (const [e, s] of [...ok]) if (!grade.handlers.includes(e)) { ok.delete(e); handlers.push({ entry: e, ok: false, why: 'not graded', insns: s.size }); }
     if (missSet && !grade.miss) { missSet = null; missWhy = 'not graded'; }
   }
-  for (const [e, s] of ok) handlers.push({ entry: e, ok: true, insns: s.size });
+  for (const [e, s] of ok) handlers.push({ entry: e, ok: true, insns: s.size, ...(exOf.get(e)?.size ? { exits: exOf.get(e)!.size } : {}) });
+  for (const x of missSet ? missEx : []) exits.add(x);
+  for (const e of ok.keys()) for (const x of exOf.get(e) ?? []) exits.add(x);
+  for (const x of missSet ? missDead : []) dead.add(x);
+  for (const e of ok.keys()) for (const x of deadOf.get(e) ?? []) dead.add(x);
   handlers.sort((a, b) => a.entry - b.entry);
 
   // ---- emit ----
@@ -211,6 +228,10 @@ export function genOverlay(name: string, o: Ovr, grade?: { handlers: number[]; m
     `/** the miss path's segments; empty when it is not here (it runs code the generator refused: the image runs a miss) */`,
     `export const MISS: number[] = [${missSet ? segs(missSet).filter(x => !dispSegs.has(x)).map(hex).join(', ') : ''}];`,
     `export const MISS_OK = ${missSet ? 'true' : 'false'};`,
+    `/** gate exits: code offsets inside a gate's span the code above jumps or calls to; the run goes on in the image there (never decoded) */`,
+    `export const GATE_EXITS: number[] = [${[...exits].sort((a, b) => a - b).map(hex).join(', ')}];`,
+    `/** dead return sites: after a call to a routine that pops its return address first; never generated, the image goes on there if one is reached */`,
+    `export const DEAD_RETURNS: number[] = [${[...dead].filter(x => !code.has(x)).sort((a, b) => a - b).map(hex).join(', ')}];`,
     ``,
     `export function run($: Cpu, pc: number): MlStop {`,
     `  for (;;) {`,
@@ -425,7 +446,7 @@ function main() {
     const g = genOverlay(name, o, grades ? grades[name] ?? { handlers: [], miss: false } : undefined);
     writeFileSync(resolve(outDir, name + '.ts'), g.code);
     index.push(name);
-    census[name] = { miss: g.miss, handlers: g.handlers.map(h => ({ entry: hex(h.entry), ok: h.ok, why: h.why, insns: h.insns })) };
+    census[name] = { miss: g.miss, handlers: g.handlers.map(h => ({ entry: hex(h.entry), ok: h.ok, why: h.why, insns: h.insns, exits: h.exits })) };
     tot += g.handlers.length; okN += g.handlers.filter(h => h.ok).length; gateN += g.handlers.filter(h => h.gate).length;
   }
   const idx = [

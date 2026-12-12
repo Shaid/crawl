@@ -32,6 +32,7 @@ import { ROSTER, ROSTER_SIZE } from './image.ts';
 import { PORTS } from '../screen-ports.ts';
 import { OVR_CODE, OVR_DATA, DISPATCH, tableLayout, dispatch, type Ovr } from '../ovr.ts';
 import { OVR } from './handlers/index.ts';
+import type { CpuState } from '../x86.ts';
 
 /** a generated overlay module (handlers/<NAME>.ts) */
 export interface OvrModule {
@@ -42,25 +43,30 @@ export interface OvrModule {
   DISPATCHER: number[];
   MISS: number[];
   MISS_OK: boolean;
+  /** code offsets inside a gate's span the generated code jumps or calls to: the run goes on in the image there with the CPU state (`far`) */
+  GATE_EXITS?: number[];
+  /** return sites after a call to a routine that pops its return address first (gen-handlers.ts): never generated; `far` hands the run to the image */
+  DEAD_RETURNS?: number[];
 }
 
 /** MM.EXE addresses the generated code may call or jump to (the helpers this file stands in for); everything else is refused by the generator */
 export const EXT = {
-  wait_: 0x4582, stanp: 0x4436, stanp2: 0x4438, erase: 0x4449, random: 0x451b, noises: 0x1ab3, dosound: 0x1ad6, getinfo: 0x46cb,
+  wait_: 0x4582, mykbhit: 0x306, stanp: 0x4436, stanp2: 0x4438, erase: 0x4449, random: 0x451b, noises: 0x1ab3, dosound: 0x1ad6, getinfo: 0x46cb,
   draw: 0xf45, wait1: 0x4cd6, inwait: 0x4cdc, encountr: 0x45fd, loadnext: 0x509d, resgrph: 0x45f7, loadgo: 0x511f, retfmaze: 0x5123,
   training: 0x1b08, food: 0x1df3, temple: 0x1f2d, blacks: 0x2196, tavern: 0x2544, statue: 0x276c,
 } as const;
 /** helpers that return to the handler (the rest are stops: the handler does not come back, or comes back only after a key) */
-const RETURNING = new Set<number>([EXT.stanp, EXT.stanp2, EXT.erase, EXT.random, EXT.noises, EXT.dosound, EXT.getinfo, EXT.loadgo,
+const RETURNING = new Set<number>([EXT.mykbhit, EXT.stanp, EXT.stanp2, EXT.erase, EXT.random, EXT.noises, EXT.dosound, EXT.getinfo, EXT.loadgo,
   ...Object.keys(PORTS).map(Number).filter(a => a !== 0xf45 && a !== 0x45eb && a !== 0xbcc)]);
 const SERVICE_ENTRIES = new Set<number>([EXT.training, EXT.food, EXT.temple, EXT.blacks, EXT.tavern, EXT.statue]);
 /** the stops */
 const STOPS = new Set<number>([EXT.wait_, EXT.draw, EXT.wait1, EXT.inwait, EXT.encountr, EXT.loadnext, EXT.resgrph, EXT.retfmaze, ...SERVICE_ENTRIES]);
 export const isReturning = (a: number) => RETURNING.has(a);
 export const isStop = (a: number) => STOPS.has(a);
-/** helpers whose flags on return the generated code may read: `noises` / `dosound` (clip stubs: no instruction runs, the flags stay), `erase` and `random`
- *  (set here as their last instructions leave them). Every other helper leaves the flags undefined (the generator refuses a handler that reads them). */
-export const FLAGS_KEPT = new Set<number>([EXT.noises, EXT.dosound, EXT.loadgo]);
+/** helpers whose flags on return the generated code may read: `noises` / `dosound` / `mykbhit` (stubs on the image path: no instruction runs, the flags
+ *  stay) and `loadgo` (kept); `erase` and `random` (set here as their last instructions leave them). Every other helper leaves the flags undefined (the
+ *  generator refuses a handler that reads them). */
+export const FLAGS_KEPT = new Set<number>([EXT.noises, EXT.dosound, EXT.loadgo, EXT.mykbhit]);
 export const FLAGS_SET = new Set<number>([EXT.erase, EXT.random]);
 
 /** `special` 0xD2E's `call di` return address (its `ret` goes back to the main loop) */
@@ -68,9 +74,13 @@ const SPECIAL_RET = 0xd34;
 /** the stack at `special`'s first instruction in an image run (x86.ts `run`: SP0 - 4, two sentinel words) */
 const SP_SPECIAL = 0xfdfc, SENT = 0xfff0;
 const STACK_LO = 0xf000;
+/** the interpreter's data segment (x86.ts `DSEG`, its DS = ES = SS; a type-only import keeps x86.ts out of the run-time graph, handlers.test.ts checks they agree) */
+export const RUN_DSEG = 0x207b;
 
 /** tests: segment hits (coverage) and a count added at one segment (null control) */
-export const ovrDbg: { hits?: Map<number, number>; extra?: (at: number) => number } = {};
+export const ovrDbg: { hits?: Map<number, number>; extra?: (at: number) => number;
+  /** the grading search (ovr-explore.ts): a Cpu subclass that logs the compares and where their operands were read from */
+  cpu?: new (h: Host, kind: 'cell' | 'explore', exits?: number[]) => Cpu } = {};
 
 export class Cpu {
   /** ax cx dx bx sp bp si di (the 8086 register numbers) */
@@ -81,7 +91,9 @@ export class Cpu {
   stk = new Uint8Array(0x10000 - STACK_LO);
   readonly h: Host;
   readonly kind: 'cell' | 'explore';
-  constructor(h: Host, kind: 'cell' | 'explore') { this.h = h; this.kind = kind; }
+  /** where the run goes on in the image: the module's gate exits and dead return sites (`OvrModule.GATE_EXITS`, `DEAD_RETURNS`) */
+  readonly exits: number[];
+  constructor(h: Host, kind: 'cell' | 'explore', exits: number[] = []) { this.h = h; this.kind = kind; this.exits = exits; }
 
   // ---- the generated code's accessors: operands from the loaded overlay's code (CS) ----
   /** immediate byte at CS:a */
@@ -260,6 +272,8 @@ export class Cpu {
     switch (a) {
       case EXT.noises: h.sink.noises(m, this.R[0] & 255); return;
       case EXT.dosound: h.sink.dosound(m, this.R[0]); return;
+      // `mykbhit` 0x306 outside `wait_`: the run's keyboard policy (runtime.ts `kbk`, Host.kbhit; one poll on the sound clock), AL = 0 (no key) or 0xFF
+      case EXT.mykbhit: this.p8(0, h.kbhit() ? 0xff : 0); return;
       case EXT.stanp: this.p8(0, 0); h.charge(1); this.stanp2(); return;
       case EXT.stanp2: this.stanp2(); return;
       case EXT.erase: {
@@ -311,14 +325,23 @@ export class Cpu {
     if (SERVICE_ENTRIES.has(a)) return service(h, a, r, this.kind);
     throw new Error(`overlay: no stop at ${a.toString(16)}`);
   }
-  /** a `ret` (or the dispatcher's `call di`) to an address outside the generated file: `special`'s own `ret` back to the main loop */
+  /** a `ret` (or the dispatcher's `call di`) to an address outside the generated file: `special`'s own `ret` back to the main loop, or a gate exit */
   far(pc: number): MlStop {
     if (pc === SPECIAL_RET) {
       this.h.charge(1);                                      // special's ret (to the main loop's run sentinel)
       if (this.pop() !== SENT) throw new Error('overlay: special returned into an unknown frame');
       return { t: 'idle' };
     }
+    // a gate exit (or a dead return site): the gate's code (never decoded) and everything after it run in the image from here, with the registers, flags and stack as they stand
+    // (the jump / call that led here is counted by the generated code; flags a helper left undefined go over as they stand, as a port stub leaves them)
+    if (this.exits.includes(pc)) return { t: 'image', entry: pc, regs: this.regs(), kind: this.kind, cpu: this.cpuState(pc) };
     throw new Error(`overlay: no generated code at ${pc.toString(16)}`);
+  }
+  /** the interpreter's CPU state at `ip` (x86.ts `CpuState`: the stack from SP to the top of the segment) */
+  private cpuState(ip: number): CpuState {
+    const R = this.R; let st = '';
+    for (let a = R[4]; a < 0x10000; a++) st += String.fromCharCode(this.m8(a));
+    return { r: [R[0], R[3], R[1], R[2], R[4], R[5], R[6], R[7]], f: [this.cf, this.zf, this.sf, this.of, this.df], s: [RUN_DSEG, RUN_DSEG], ip, stack: btoa(st) };
   }
 
   /** `retfmaze` 0x5123 (an inn cell, after `loadgo`): the town digit kept, the party slots cleared (0x51F1), each member's record written back to its roster
@@ -413,7 +436,7 @@ export function special(h: Host, r: MlRegs, kind: 'cell' | 'explore'): MlStop | 
   if (ovrSwitch.off) return undefined;
   const { mod, ported } = portedAt(h.m);
   if (!mod || !ported) return undefined;
-  const $ = new Cpu(h, kind);
+  const $ = new (ovrDbg.cpu ?? Cpu)(h, kind, [...(mod.GATE_EXITS ?? []), ...(mod.DEAD_RETURNS ?? [])]);
   $.setRegs(r);
   // x86.ts `run`: SP0 - 4 with two sentinels, the flags clear, DF clear
   $.R[4] = SP_SPECIAL; $.w16(SP_SPECIAL, SENT); $.w16(SP_SPECIAL + 2, SENT);
@@ -425,7 +448,7 @@ export function special(h: Host, r: MlRegs, kind: 'cell' | 'explore'): MlStop | 
 export function ovrKey(h: Host, at: number, r: MlRegs, ret: number[] | undefined, kind?: string): MlStop {
   const mod = moduleOf(h.m);
   if (!mod || !ret) throw new Error('overlay key wait without its module or state');
-  const $ = new Cpu(h, kind === 'explore' ? 'explore' : 'cell');
+  const $ = new (ovrDbg.cpu ?? Cpu)(h, kind === 'explore' ? 'explore' : 'cell', [...(mod.GATE_EXITS ?? []), ...(mod.DEAD_RETURNS ?? [])]);
   $.setRegs(r);
   $.load(ret);
   $.bad = 15;                                                // wait_'s flags

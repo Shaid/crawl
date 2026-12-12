@@ -12,6 +12,7 @@ export const HANDLERS: [number, number[]][] = [
   [0xf4ea, [0xf4ea, 0xf4ed, 0xf4f0, 0xf503, 0xf508, 0xf50b, 0xf538, 0xf53b, 0xf53f, 0xf543, 0xf550, 0xf562, 0xf581, 0xf585, 0xf590, 0xf593, 0xf5ae, 0xf5b8, 0xf5c4, 0xf5cc, 0xf5cf, 0xf612, 0xf61f]],
   [0xf62a, [0xf62a, 0xf62d, 0xf68a, 0xf694, 0xf697, 0xf782, 0xf785, 0xf7b9]],
   [0xf635, [0xf635, 0xf63e, 0xf641, 0xf7ba, 0xf7bd, 0xf7c1, 0xf7c5, 0xf7c8]],
+  [0xf648, [0xf648, 0xf64f, 0xf652, 0xf655, 0xf658, 0xf68a, 0xf694, 0xf697, 0xf782, 0xf785, 0xf7b9]],
   [0xf665, [0xf665, 0xf68a, 0xf694, 0xf697]],
   [0xf66d, [0xf66d, 0xf68a, 0xf694, 0xf697]],
   [0xf675, [0xf675, 0xf68a, 0xf694, 0xf697]],
@@ -33,6 +34,10 @@ export const DISPATCHER: number[] = [0xf4a1, 0xf4a7, 0xf4ad, 0xf4b8, 0xf4c1, 0xf
 /** the miss path's segments; empty when it is not here (it runs code the generator refused: the image runs a miss) */
 export const MISS: number[] = [0xf4b5, 0xf764, 0xf76b, 0xf76e, 0xf777];
 export const MISS_OK = true;
+/** gate exits: code offsets inside a gate's span the code above jumps or calls to; the run goes on in the image there (never decoded) */
+export const GATE_EXITS: number[] = [];
+/** dead return sites: after a call to a routine that pops its return address first; never generated, the image goes on there if one is reached */
+export const DEAD_RETURNS: number[] = [];
 
 export function run($: Cpu, pc: number): MlStop {
   for (;;) {
@@ -300,6 +305,29 @@ export function run($: Cpu, pc: number): MlStop {
       $.p8(0, $.ib(0xf646));
       $.n(0xf641, 3);
       pc = $.pop(); continue;
+    case 0xf648:
+      $.p8(0, $.m8($.iw(0xf649)));
+      $.p8(0, $.a8(1, $.g8(0), $.g8(0)));
+      $.n(0xf648, 3);
+      if ($.cc(5)) { pc = 0xf652; continue; }
+      pc = 0xf64f; continue;
+    case 0xf64f:
+      $.p8(0, $.ib(0xf650));
+      $.n(0xf64f, 2);
+      pc = $.pop(); continue;
+    case 0xf652:
+      $.n(0xf652, 1);
+      $.push(0xf655); pc = 0xf782; continue;
+    case 0xf655:
+      $.n(0xf655, 1);
+      $.push(0xf658); pc = 0xf782; continue;
+    case 0xf658:
+      $.p8(0, $.ib(0xf659));
+      $.w8($.iw(0xf65b), $.g8(0));
+      $.p8(0, $.ib(0xf65e));
+      $.p16(5, $.iw(0xf660));
+      $.n(0xf658, 5);
+      pc = 0xf68a; continue;
     case 0xf665:
       $.p8(0, $.ib(0xf666));
       $.p16(5, $.iw(0xf668));

@@ -98,6 +98,9 @@ export interface EventRun extends Replay {
    *  `mykbhit` poll count and the phase. A key continues the run from there instead of replaying it from its start (the same run, by construction:
    *  all state is in the memory, the video and this CPU state); without it (an older save) the run replays from its entry with all its keys. */
   cpu?: CpuState; kn?: number; phase?: RtPhase;
+  /** P5: `cpu` is where a generated handler handed the run over (a gate exit), not a key wait: the ported part's texts and marks (`preTexts`, `preMarks`) still
+   *  go ahead of the run's own; cleared at the run's first stop */
+  hand?: true;
   /** round 4: the run stopped at a timed pause (`RT.PAUSE`): the next key only continues it */
   paused?: boolean;
   /** pass 6: the run uses stub set 6 (`wait_` from the image, the screen loads from the image, `TERMINALS_V6`); older saves' runs (no mark) keep set 5 */
@@ -360,9 +363,9 @@ function arrive(st: Mm1State, out: Mm1Event[], pre = 0, preTexts: RtText[] = [])
 }
 
 /** start an event run from the image at `entry` (snapshot now, keys from the player as the run asks for them) */
-function script(st: Mm1State, out: Mm1Event[], entry: number, regs: Record<string, number>, kind: Mm1EventKind, enter = false, kbk?: number, first?: { key: number; polls?: number }, port?: { pre: number; texts: RtText[]; marks?: string[]; phase0?: RtPhase }) {
+function script(st: Mm1State, out: Mm1Event[], entry: number, regs: Record<string, number>, kind: Mm1EventKind, enter = false, kbk?: number, first?: { key: number; polls?: number }, port?: { pre: number; texts: RtText[]; marks?: string[]; phase0?: RtPhase; cpu?: CpuState; kn?: number }) {
   const pre = port?.pre, preTexts = port?.texts.length ? port.texts : undefined, preMarks = port?.marks?.length ? port.marks : undefined;
-  st.event = { snap: diffRuns(st.mem, st.world.base), keys: first ? [first.key] : [], polls: first ? [first.polls ?? 0] : [], entry, regs, roster0: st.roster, kind, shown: 0, vsnap: st.video.save(), enter, kbk, set: 6, snd: true, ...(pre ? { pre } : {}), ...(preTexts ? { preTexts } : {}), ...(preMarks ? { preMarks } : {}), ...(port?.phase0 ? { phase: port.phase0 } : {}) };
+  st.event = { snap: diffRuns(st.mem, st.world.base), keys: first ? [first.key] : [], polls: first ? [first.polls ?? 0] : [], entry, regs, roster0: st.roster, kind, shown: 0, vsnap: st.video.save(), enter, kbk, set: 6, snd: true, ...(pre ? { pre } : {}), ...(preTexts ? { preTexts } : {}), ...(preMarks ? { preMarks } : {}), ...(port?.phase0 ? { phase: port.phase0 } : {}), ...(port?.cpu ? { cpu: port.cpu, kn: port.kn ?? 0, hand: true as const } : {}) };
   st.mode = 'event';
   scriptRun(st, out);
 }
@@ -395,7 +398,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
     const first = ev.entry === RT.IDLE && ev.enter && ev.keys.length === 1 && !ev.cpu;
     if (ev.keys.length && !first) { ev.keys.pop(); ev.polls?.pop(); emit(st, out, { what: 'prompt', mode: 'event', kind: ev.kind }); return; }
     const u = st.undo;
-    if (u && !ev.cpu) {
+    if (u && (!ev.cpu || ev.hand)) {
       st.mem = u.mem; st.video = u.video; st.clip = u.clip;
       if (st.frames && u.frames !== undefined) st.frames.length = u.frames;
       if (st.sndStep) { st.sndStep.plays.length = u.plays; st.sndStep.starts.length = u.starts; st.sndStep.origin = u.origin; }
@@ -406,7 +409,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   }
   // pieces printed one after another on the same row (a label, then a number) are one line of the log
   const merged: { text: string; row: number; col: number }[] = [];
-  const texts = ev.preTexts && !ev.cpu ? [...ev.preTexts, ...r.texts] : r.texts;
+  const texts = ev.preTexts && (!ev.cpu || ev.hand) ? [...ev.preTexts, ...r.texts] : r.texts;
   for (let i = ev.shown; i < texts.length; i++) {
     const t = texts[i], last = merged[merged.length - 1];
     if (last && !last.text.includes('\n') && !t.text.includes('\n') && last.row === t.row && last.col + last.text.length === t.col) last.text += t.text;
@@ -416,9 +419,11 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   for (const scr of r.loads) { st.screen = scr; emit(st, out, { what: 'screen', screen: scr, slug: st.world.files.slugs[scr] }); }
   for (const t of merged) say(st, out, t.text, t.row, t.col);
   ev.shown = texts.length;
-  const marks = ev.preMarks && !ev.cpu ? [...ev.preMarks, ...r.marks] : r.marks;
+  const marks = ev.preMarks && (!ev.cpu || ev.hand) ? [...ev.preMarks, ...r.marks] : r.marks;
+  // a run that stopped at `alldead` for the ported death screen: its 'blocked' marks follow that screen's texts (deadStart), as the image's run logs them
+  const toDead = r.stop === RT.ALLDEAD && useDriver(), deadMarks: string[] = [];
   for (let i = ev.marksShown ?? 0; i < marks.length; i++) {
-    if (marks[i] === 'blocked') { emit(st, out, { what: 'blocked', stop: 0x4fbf }); continue; }
+    if (marks[i] === 'blocked') { if (toDead) deadMarks.push('blocked'); else emit(st, out, { what: 'blocked', stop: 0x4fbf }); continue; }
     if (marks[i] !== 'dead') { emit(st, out, { what: 'battle', result: marks[i] as 'won' | 'ran' }); continue; }
     // round 5: `alldead` from the image (in a battle, or a trap / a handler outside one)
     if (ev.kind === 'battle' || ev.kind === 'greeting') emit(st, out, { what: 'battle', result: 'dead' });
@@ -437,7 +442,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   if (r.stop === RT.PAUSE) {
     // the battle won's timed pause: the message stays until a key (the key is not given to the game)
     ev.snap = diffRuns(m, st.world.base); ev.vsnap = video.save(); ev.roster0 = st.roster;
-    ev.cpu = r.cpu; ev.kn = r.kn; ev.phase = r.phase; ev.keys = []; ev.polls = []; ev.shown = 0; ev.marksShown = 0; ev.paused = true;
+    ev.cpu = r.cpu; ev.kn = r.kn; ev.phase = r.phase; ev.keys = []; ev.polls = []; ev.shown = 0; ev.marksShown = 0; ev.paused = true; ev.hand = undefined;
     ev.kind = 'pause'; st.mode = 'event';
     emit(st, out, { what: 'prompt', mode: 'event', kind: 'pause' }); return;
   }
@@ -445,7 +450,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
     ev.waitAt = r.waitAt;
     // continue from here next time (round 4): the snapshot moves to this key wait
     ev.snap = diffRuns(m, st.world.base); ev.vsnap = video.save(); ev.roster0 = st.roster;
-    ev.cpu = r.cpu; ev.kn = r.kn; ev.phase = r.phase; ev.keys = []; ev.polls = []; ev.shown = 0; ev.marksShown = 0; ev.paused = false;
+    ev.cpu = r.cpu; ev.kn = r.kn; ev.phase = r.phase; ev.keys = []; ev.polls = []; ev.shown = 0; ev.marksShown = 0; ev.paused = false; ev.hand = undefined;
     // round 4: the encounter and the battle are image runs too; the mode follows the phase the run is in
     if (r.phase === 'dead' || r.phase === 'menu' || r.phase === 'inn' || r.phase === 'chest') {
       // round 5: the death screen (Enter), then the main menu (C create, V view all, 1..5 a town's inn) and the inn; all the game's screens
@@ -477,7 +482,7 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
     mlRun(st, out, h => (r.stop === RT.TOWN ? innTown(h, regs) : gostart(h, regs)));
     return;
   }
-  if (r.stop === RT.ALLDEAD && useDriver()) { const inBattle = ev.kind === 'battle' || ev.kind === 'greeting'; st.event = undefined; deadStart(st, out, inBattle); return; }
+  if (r.stop === RT.ALLDEAD && useDriver()) { const inBattle = ev.kind === 'battle' || ev.kind === 'greeting'; const kbk = ev.kbk; st.event = undefined; deadStart(st, out, inBattle, { kbk, kn: r.kn, marks: deadMarks }); return; }
   if (ev.back && typeof r.stop === 'number' && BACK_STOPS.includes(r.stop)) { st.event = undefined; st.mode = 'battle'; drvResume(st, out, r.stop); return; }
   st.event = undefined;
   st.mode = 'explore';
@@ -537,13 +542,15 @@ function mlOrigin(st: Mm1State, h: Host) { if (st.sndStep && st.sndStep.origin =
 function undoOf(st: Mm1State): Mm1Undo {
   return { event: st.event, mode: st.mode, mem: st.mem.clone(), video: st.video.clone(), clip: clipCopy(clipOf(st)), frames: st.frames?.length, plays: st.sndStep?.plays.length ?? 0, starts: st.sndStep?.starts.length ?? 0, origin: st.sndStep?.origin };
 }
-function mlRun(st: Mm1State, out: Mm1Event[], f: (h: Host) => MlStop, o: { kbk?: number; texts?: RtText[]; undo?: Mm1Undo } = {}) {
+function mlRun(st: Mm1State, out: Mm1Event[], f: (h: Host) => MlStop, o: { kbk?: number; kn?: number; texts?: RtText[]; undo?: Mm1Undo } = {}) {
   // the state before the key (or the arrival's `draw`), should the image refuse the run the ported code hands it (scriptRun's refusal)
   const undo: Mm1Undo = o.undo ?? undoOf(st);
   const sink = sinkOf(st) as ClipSink;
   const h = new Host(st.mem, st.video, sink, pixOf(st), []);
   h.files = filesOf(st);
   h.rosterIn = unb64(st.roster);
+  // the run's keyboard policy and the `mykbhit` calls it has answered so far (an event's later keys go on from its wait)
+  h.kbk = o.kbk; h.kn = o.kn ?? 0;
   if (o.texts) h.texts.push(...o.texts);
   const r = f(h);
   adoptHost(st, h, sink);
@@ -551,25 +558,31 @@ function mlRun(st: Mm1State, out: Mm1Event[], f: (h: Host) => MlStop, o: { kbk?:
   // P4 (load.ts): the screens a ported `loadmaze` loaded, ahead of the texts (as `scriptRun` reports a run's loads)
   for (const scr of h.loads) { st.screen = scr; emit(st, out, { what: 'screen', screen: scr, slug: st.world.files.slugs[scr] }); }
   // a hand-over to the image: what the ported code printed (and its marks) go ahead of the run's own, as one run from the image would log them
-  if (r.t !== 'image') { sayMerged(st, out, h.texts); for (const k of h.marks) if (k === 'blocked') emit(st, out, { what: 'blocked', stop: 0x4fbf }); }
+  // (a death: the image run reports its marks after all of its texts, the death screen's included: deadStart)
+  if (r.t !== 'image') { sayMerged(st, out, h.texts); if (r.t !== 'dead') for (const k of h.marks) if (k === 'blocked') emit(st, out, { what: 'blocked', stop: 0x4fbf }); }
   st.event = undefined; st.site = undefined; st.waitAt = undefined;
   if (r.t === 'idle') { st.mode = 'explore'; return; }
-  if (r.t === 'dead') { deadStart(st, out, false); return; }
+  if (r.t === 'dead') { deadStart(st, out, false, { kbk: h.kbk, kn: h.kn, marks: h.marks }); return; }
   if (r.t === 'draw') { st.mode = 'explore'; arrive(st, out); return; }
   if (r.t === 'encounter') { st.mode = 'explore'; drvStart(st, out); return; }
   if (r.t === 'hang') { st.mode = 'over'; st.over = 'an aged stat reached 0 (the game hangs here)'; emit(st, out, { what: 'over', why: st.over }); return; }
-  if (r.t === 'image') { st.undo = undo; try { script(st, out, r.entry, { ...r.regs }, r.kind, false, o.kbk, undefined, { pre: 0, texts: h.texts, marks: [...(r.marks ?? []), ...h.marks], phase0: r.kind === 'menu' ? 'menu' : undefined }); } finally { st.undo = undefined; } return; }
-  st.event = { snap: diffRuns(st.mem, st.world.base), keys: [], polls: [], entry: r.at - 3, regs: {}, roster0: st.roster, kind: r.kind ?? 'explore', shown: 0, vsnap: st.video.save(), set: 6, snd: true, ml: { ...r.regs }, waitAt: r.at, ...(r.ret ? { mlRet: [...r.ret] } : {}) };
+  if (r.t === 'image') { st.undo = undo; try { script(st, out, r.entry, { ...r.regs }, r.kind, false, r.cpu ? h.kbk : kbkLeft(h), undefined, { pre: 0, texts: h.texts, marks: [...(r.marks ?? []), ...h.marks], phase0: r.kind === 'menu' ? 'menu' : undefined, ...(r.cpu ? { cpu: r.cpu, kn: h.kn } : {}) }); } finally { st.undo = undefined; } return; }
+  st.event = { snap: diffRuns(st.mem, st.world.base), keys: [], polls: [], entry: r.at - 3, regs: {}, roster0: st.roster, kind: r.kind ?? 'explore', shown: 0, vsnap: st.video.save(), set: 6, snd: true, ml: { ...r.regs }, waitAt: r.at, ...(r.ret ? { mlRet: [...r.ret] } : {}), ...(h.kbk !== undefined ? { kbk: h.kbk } : {}), ...(h.kn ? { kn: h.kn } : {}) };
   st.mode = 'event';
   emit(st, out, { what: 'prompt', mode: 'event', kind: r.kind ?? 'explore' });
 }
+/** an image run handed over by ported code: the "no key" answers its keyboard policy has left (the image's run counts its own calls from 0) */
+const kbkLeft = (h: Host): number | undefined => (h.kbk === undefined && h.kn === 0 ? undefined : Math.max(0, (h.kbk ?? 1) - h.kn));
 /** `alldead` CODE+0x6555 (P4, dead.ts): the death screen, then the Enter wait as the engine's own state (`event.dead`); the main menu that follows is still the image's run */
-function deadStart(st: Mm1State, out: Mm1Event[], inBattle: boolean) {
+function deadStart(st: Mm1State, out: Mm1Event[], inBattle: boolean, run: { kbk?: number; kn?: number; marks?: string[] } = {}) {
   const sink = sinkOf(st) as ClipSink;
   const h = new Host(st.mem, st.video, sink, pixOf(st), []);
+  h.kbk = run.kbk; h.kn = run.kn ?? 0;
   deadScreen(h, unb64(st.roster));
   adoptHost(st, h, sink);
   sayMerged(st, out, h.texts);
+  // the marks of the ported run that died (a refused step's 'blocked'): the image run reports them after its texts, ahead of the death
+  for (const k of run.marks ?? []) if (k === 'blocked') emit(st, out, { what: 'blocked', stop: 0x4fbf });
   if (inBattle) emit(st, out, { what: 'battle', result: 'dead' });
   emit(st, out, { what: 'alldead' });
   st.site = undefined; st.waitAt = undefined;
@@ -905,7 +918,7 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
         let key = c.kind === 'key' ? c.key & 0xff : ARROW[c.dir];
         // the inn's roster wait (inn.ts) reads Ctrl+letter (1..n); a digit 1..9 stands for Ctrl+A..Ctrl+I there, as on the image path below
         if (ev.waitAt === INN_WAIT && key >= 0x31 && key <= 0x39) key -= 0x30;
-        mlRun(st, out, h => isMenuWait(ev.waitAt!) ? menuWaitKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h), ev.kind === 'menu' ? 'menu' : 'inn') : mlKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h), ev.mlRet, ev.kind));
+        mlRun(st, out, h => isMenuWait(ev.waitAt!) ? menuWaitKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h), ev.kind === 'menu' ? 'menu' : 'inn') : mlKey(h, ev.waitAt!, regs, key, p, () => mlOrigin(st, h), ev.mlRet, ev.kind), { kbk: ev.kbk, kn: ev.kn });
         continue;
       }
       if (st.event?.bsub && st.mode === 'battle' && c.kind === 'key') {

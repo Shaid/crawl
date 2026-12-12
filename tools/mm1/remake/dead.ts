@@ -20,7 +20,7 @@ export const DEAD_WAIT = 0x6625;
 const ENTER_INSNS = 3, TAIL_INSNS = 83;
 const TEXTS = [[4, 0, 0x2538], [6, 0x0a, 0x2561], [8, 7, 0x2575], [10, 7, 0x2591], [12, 8, 0x25ac], [14, 8, 0x25c5], [16, 0x0a, 0x25dd], [18, 0, 0x2538]] as const;
 
-/** 0x6555..0x6618: the screen, the roster, the sound; stops at the key wait (the first `mykbhit` answered "no key", the second "key", `mygetch` next) */
+/** 0x6555..0x6618: the screen, the roster, the sound; stops at the key wait (`mykbhit` until the run's keyboard policy answers "key", `mygetch` next) */
 export function deadScreen(h: Host, roster: Uint8Array): void {
   const m = h.m;
   h.charge(1); h.port(x => x.home());                                    // call home
@@ -37,8 +37,9 @@ export function deadScreen(h: Host, roster: Uint8Array): void {
     h.port(x => x.ptext());
   }
   h.charge(1);                                                        // call clearkey
-  h.charge(1); h.sink.polls(1);                                       // call mykbhit: no key
-  h.charge(3); h.sink.polls(1);                                       // or, jns, call mykbhit: a key
+  // the key loop's polls as the run's keyboard policy answers them (`Host.kbhit`: by default the first "no key", the second "key"; none in a chained arrival)
+  h.charge(1);                                                        // call mykbhit
+  while (!h.kbhit()) h.charge(3);                                     // or, jns, call mykbhit
   h.charge(4);                                                        // or, jns, mov al, 0, call mygetch
 }
 

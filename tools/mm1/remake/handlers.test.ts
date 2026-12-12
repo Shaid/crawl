@@ -4,7 +4,7 @@
  *   the TypeScript syntax tree of every generated file, with null controls:
  *   no string, template or regular-expression literal except an import's module name; every numeric literal is one of
  *   (a) a code offset (hex, OVR_CODE..0xFFFF) as a case label, a jump target (`pc = ...`), a segment's offset (`$.n` argument 1), an operand's offset
- *       (`$.ib` / `$.iw` / `$.ix`), a return address (`$.push`, `$.s` argument 2) or an element of the HANDLERS / DISPATCHER / MISS lists;
+ *       (`$.ib` / `$.iw` / `$.ix`), a return address (`$.push`, `$.s` argument 2) or an element of the HANDLERS / DISPATCHER / MISS / GATE_EXITS / DEAD_RETURNS lists;
  *   (b) an MM.EXE helper's entry (ovr-rt.ts `EXT` or a screen port), only as `$.x` / `$.s` argument 1;
  *   (c) an instruction count (decimal, < 4096), only as `$.n` argument 2;
  *   (d) a structural index (decimal): a register 0..7 (`g8` `g16` `p8` `p16`), a ModRM base 0..7 (`ea` `eb`), an ALU operation 0..7 (`a8` `a16`), a shift
@@ -17,13 +17,15 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { OVR_CODE } from '../ovr';
-import { EXT, ovrDbg, type OvrModule } from './ovr-rt';
+import { OVR_CODE, DISPATCH, parseOvr } from '../ovr';
+import { handlerEntries } from './gen-handlers';
+import { DSEG } from '../x86';
+import { EXT, ovrDbg, RUN_DSEG, type OvrModule } from './ovr-rt';
 import { PORTS } from '../screen-ports';
 import { OVR } from './handlers/index';
 import { GATE_HANDLERS, GATE_OVERLAYS } from '../../mm1-on-mm2/translate/gates';
 import { have, W, withImage, digest } from './ml-parity';
-import { explore, parity, modules } from './ovr-explore';
+import { explore, parity, modules, type Scenario } from './ovr-explore';
 import { Mm1Engine } from './engine';
 
 beforeEach(() => new Promise<void>(r => setImmediate(r)));
@@ -34,7 +36,7 @@ const files = readdirSync(DIR).filter(f => f.endsWith('.ts'));
 const HELPERS = new Set<number>([...Object.values(EXT), ...Object.keys(PORTS).map(Number)]);
 const SMALL: Record<string, number> = { g8: 7, g16: 7, p8: 7, p16: 7, ea: 7, eb: 7, a8: 7, a16: 7, s1_8: 7, s1_16: 7, sc8: 7, sc16: 7, cc: 15, loop: 2 };
 const OFFSET_ARG: Record<string, number> = { n: 0, ib: 0, iw: 0, ix: 0, push: 0, s: 1 };
-const LISTS = new Set(['HANDLERS', 'DISPATCHER', 'MISS']);
+const LISTS = new Set(['HANDLERS', 'DISPATCHER', 'MISS', 'GATE_EXITS', 'DEAD_RETURNS']);
 
 /** the literals of `src` that break the rule (empty = the file is clean) */
 export function literals(src: string): string[] {
@@ -104,30 +106,59 @@ describe('generated special-cell handlers', () => {
   });
 });
 
-/** the overlays the default run checks (bounded: the smallest by generated code, a town, a dungeon level); OVR_PARITY=all or NAME,... for more (the full
- *  check is the grading run, handlers-grade.test.ts) */
+describe.skipIf(!have)('gate exits (the user\'s overlays)', () => {
+  it('every gate exit lies in a gate\'s span, and no generated label does', () => {
+    const mods = OVR as unknown as Record<string, OvrModule>;
+    let n = 0;
+    for (const [name, gates] of Object.entries(GATE_HANDLERS)) {
+      const o = parseOvr(name + '.OVR', new Uint8Array(readFileSync(resolve(__dirname, '../../../data/mm1/dosega', name + '.OVR'))));
+      const end = OVR_CODE + o.code.length, starts = [...new Set([DISPATCH, ...handlerEntries(o)])].sort((a, b) => a - b);
+      const spans = gates.map(g => [g, starts.find(x => x > g) ?? end]);
+      const inGate = (a: number) => spans.some(([g, e]) => a >= g && a < e);
+      const src = readFileSync(resolve(DIR, name + '.ts'), 'utf8');
+      const labels = [...src.matchAll(/case (0x[0-9a-f]+):/g)].map(m => Number(m[1]));
+      expect(labels.filter(inGate).map(a => a.toString(16)), name).toEqual([]);
+      for (const x of mods[name].GATE_EXITS ?? []) { expect(inGate(x), `${name} ${x.toString(16)}`).toBe(true); n++; }
+    }
+    expect(n).toBeGreaterThan(0);
+    expect(RUN_DSEG).toBe(DSEG);
+  });
+});
+
+/** the overlays the default run checks (bounded: small ones whose search runs in seconds, a castle, a dungeon level; a town's search runs for a minute or
+ *  more without yielding, which starves vitest's RPC); OVR_PARITY=all or NAME,... for more (the full check is the grading run, grade-handlers.ts) */
 const NAMES = Object.keys(modules).sort();
-const DEFAULT = ['PP3', 'UDRAG2', 'SORPIGAL', 'CAVE1'];
+const DEFAULT = ['PP3', 'UDRAG2', 'ENF1', 'CAVE1'];
 const ONLY = process.env.OVR_PARITY === 'all' ? NAMES : process.env.OVR_PARITY?.split(',') ?? DEFAULT;
 describe.skipIf(!have)('generated handlers equal the image run (coverage-guided scripts per overlay)', () => {
   for (const name of NAMES) {
-    it.skipIf(!ONLY.includes(name))(name, () => {
+    it.skipIf(!ONLY.includes(name))(name, async () => {
       const sc = explore(name);
-      for (const s of sc) parity(s);
+      // (the worker yields between scripts: a long synchronous run starves vitest's RPC)
+      for (const s of sc) { parity(s); await new Promise(r => setImmediate(r)); }
       const hit = new Set(sc.flatMap(s => s.hits)), mod = modules[name];
       for (const [e, ns] of mod.HANDLERS) expect(ns.filter(n => !hit.has(n)).map(n => n.toString(16)), `${name} ${e.toString(16)}: segments not reached`).toEqual([]);
       if (mod.MISS_OK) expect(mod.MISS.filter(n => !hit.has(n)).length, `${name} miss path`).toBe(0);
     });
   }
+  it('a refused step that ends in the party\'s death after an overlay key: the blocked mark after the death screen\'s texts, the chained arrival\'s keyboard policy', () => {
+    // CAVE2: a slide (a chained arrival, so `mykbhit` answers a key at once), then a key at the handler's wait walks into a wall and the party dies
+    expect(modules.CAVE2.HANDLERS.some(([e]) => e === 0xf505)).toBe(true);           // the slide's handler is generated (else both paths run the image)
+    for (const key of [0x0d, 0x1b]) {
+      const s: Scenario = { name: 'CAVE2', seed: 11, cell: 71, facing: 0, prep: 0, pre: 0, cmds: [{ kind: 'goto', x: 7, y: 4, facing: 0 }, { kind: 'key', key, polls: 6 }], hits: [] };
+      const { a } = parity(s);
+      expect(a.event?.kind).toBe('dead');
+    }
+  });
   it('null control: one instruction more in one segment is caught', () => {
-    const sc = explore('SORPIGAL', { seeds: [11] }).find(s => s.cmds.length > 1)!;
+    const sc = explore('SORPIGAL', { seeds: [11], widen: false }).find(s => s.cmds.length > 1)!;
     const at = sc.hits.find(h => !modules.SORPIGAL.DISPATCHER.includes(h))!;
     ovrDbg.extra = a => (a === at ? 1 : 0);
     try { expect(() => parity(sc)).toThrow(); } finally { ovrDbg.extra = undefined; }
   });
   it('saves at an overlay key wait load on both paths and play on equally', () => {
     let n = 0;
-    for (const s of explore('SORPIGAL', { seeds: [11] })) {
+    for (const s of explore('SORPIGAL', { seeds: [11], widen: false })) {
       const { a, b } = parity(s);
       if (!(a.mode === 'event' && (a.event?.waitAt ?? 0) >= OVR_CODE)) continue;
       const x = Mm1Engine.restore(W(), Mm1Engine.save(a)), y = withImage(() => Mm1Engine.restore(W(), Mm1Engine.save(b)));

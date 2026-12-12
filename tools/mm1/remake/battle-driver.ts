@@ -96,6 +96,12 @@ export class Host implements LiveSink {
       return f;
     };
   }
+  /** the keyboard policy of the run (runtime.ts `kbk`): calls of `mykbhit` 0x306 outside `wait_` answered "no key" while the count of such calls in the run
+   *  (`kn`, carried across an event's waits) is at most `kbk` (absent = the runtime's default 1) */
+  kbk?: number;
+  kn = 0;
+  /** one `mykbhit` call outside `wait_` (its poll on the sound clock; the call and the code around it are the caller's): true = a key */
+  kbhit(): boolean { this.sink.polls(1); this.kn++; return this.kn > (this.kbk ?? 1); }
   /** instructions executed on the game's CPU since the last accounted point */
   charge(n: number) { if (n > 0) { this.sink.t.steps += n; this.sink.t.clock += n * this.sink.t.insn; } }
   /** a screen port's context; `quiet` = its text is screen furniture (the runtime's FURNITURE ranges), not logged */
