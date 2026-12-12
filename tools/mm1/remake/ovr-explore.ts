@@ -43,11 +43,36 @@ export const PREPS: ((st: Mm1State) => void)[] = [
   st => { const m = st.mem; for (let i = 0; i < m.r8(0x3bc0); i++) { const p = m.r16(0x3ca8 + 2 * i); for (let o = 0x6d; o <= 0x7d; o++) m.w8(p + o, 0xff); } },
   st => { const m = st.mem; for (let i = 0; i < m.r8(0x3bc0); i++) { const p = m.r16(0x3ca8 + 2 * i); for (const o of [0x39, 0x3a, 0x3b, 0x31, 0x32]) m.w8(p + o, 0); } },
 ];
-const cellPrep = (cell: number, k: number, pokes?: Poke[]) => (st: Mm1State) => {
-  if (k >= PREPS.length) return;
-  st.mem.w8(0x3dfa + cell, st.mem.r8(0x3dfa + cell) | 0x80); PREPS[k](st);
-  for (const [a, v, w] of pokes ?? []) { if (w === 2) st.mem.w16(a, v); else st.mem.w8(a, v); }
+/** the party's member records (the pointer table DS:0x3CA8, the count DS:0x3BC0) */
+const members = (st: Mm1State): number[] => { const m = st.mem; return [...Array(m.r8(0x3bc0)).keys()].map(i => m.r16(0x3ca8 + 2 * i)); };
+/** the item record `getinfo` 0x46CB copies for item `id` (sheet.ts `getinf`: two tables of 0x18-byte records) */
+const itemRec = (id: number) => (id < 0x56 ? 0x917a + 0x18 * ((id - 1) & 0xff) : 0x9972 + 0x18 * ((id - 0x56) & 0xff)) & 0xffff;
+/** phase 3's party states (Scenario.prep = XP + index; phase 1 and 2 never use them): a veteran party (level, hit points: the rolls and stat compares
+ *  a level-1 party cannot reach), and full backpacks of items with distinct values of the record byte `getinfo` leaves at DS:0x3CEA (scans for a free
+ *  slot or an item kind; the items are read off the item table in memory at test time, largest value first, nothing about them kept) */
+export const XP = 10;
+const veteran = (st: Mm1State) => { const m = st.mem; for (const p of members(st)) { m.w8(p + 0x23, 15); m.w8(p + 0x24, 15); for (const o of [0x33, 0x35, 0x37]) m.w16(p + o, 150); } };
+const packs = (st: Mm1State) => {
+  const m = st.mem, by = new Map<number, number>();
+  for (let id = 1; id < 256; id++) { const v = m.r8((itemRec(id) + 0x0f) & 0xffff); if (!by.has(v)) by.set(v, id); }
+  const ids = [...by].sort((x, y) => y[0] - x[0]).map(([, id]) => id);
+  for (const p of members(st)) for (let o = 0; o < 6; o++) m.w8(p + 0x46 + o, ids[o % ids.length]);
 };
+/** (each alone, then each on top of PREPS[1]: the quest and flag bytes set, which many handlers test before anything else) */
+export const XPREPS: ((st: Mm1State) => void)[] = [veteran, packs, st => { PREPS[1](st); veteran(st); }, st => { PREPS[1](st); packs(st); }];
+const prepOf = (k: number) => (k >= XP ? XPREPS[k - XP] : k < PREPS.length ? PREPS[k] : undefined);
+const cellPrep = (cell: number, k: number, pokes?: Poke[]) => (st: Mm1State) => {
+  const f = prepOf(k);
+  if (!f) return;
+  st.mem.w8(0x3dfa + cell, st.mem.r8(0x3dfa + cell) | 0x80); f(st);
+  for (const [a, v, w] of pokes ?? []) {
+    // width 3 / 4: a byte / word at offset `a` of every member's record (a party-wide state)
+    if (w >= 3) { for (const p of members(st)) { if (w === 4) st.mem.w16(p + a, v); else st.mem.w8(p + a, v); } continue; }
+    if (w === 2) st.mem.w16(a, v); else st.mem.w8(a, v);
+  }
+};
+/** search switches (phase 3) */
+export const explorer = { rangeKeys: false };
 
 /** the keys the code after a key wait compares AL with (`cmp al, imm8`; scanned forward along the straight line and taken branches, bounded) */
 export function keysAt(st: Mm1State, at: number): number[] {
@@ -62,7 +87,16 @@ export function keysAt(st: Mm1State, at: number): number[] {
     seen.add(a);
     let i;
     try { i = decode(x => { guardCs(name, x & 0xffff); return cs[x & 0xffff]; }, a); } catch { continue; }
-    if (i.op === 'cmp' && i.dst?.k === 'r' && i.dst.r === 0 && !i.dst.w && i.src?.k === 'i') out.add(i.src.v);
+    if (i.op === 'cmp' && i.dst?.k === 'r' && i.dst.r === 0 && !i.dst.w && i.src?.k === 'i') {
+      out.add(i.src.v);
+      // phase 3: a range compare (jb / jae: the key below; ja / jbe: the key above) also offers the key on the compare's other side
+      if (explorer.rangeKeys) {
+        let j;
+        try { j = decode(x => { guardCs(name, x & 0xffff); return cs[x & 0xffff]; }, (a + i.len) & 0xffff); } catch { j = undefined; }
+        if (j?.op === 'jcc' && (j.cc === 2 || j.cc === 3)) out.add((i.src.v - 1) & 0xff);
+        if (j?.op === 'jcc' && (j.cc === 6 || j.cc === 7)) out.add((i.src.v + 1) & 0xff);
+      }
+    }
     if (i.op === 'call' && i.target! < OVR_CODE) { if (i.target === 0x4582) continue; }
     if (i.op === 'ret' || (i.op === 'jmp' && i.target! < OVR_CODE)) continue;
     if (i.target !== undefined && i.target >= OVR_CODE && i.op !== 'call') q.push(i.target);
@@ -149,8 +183,11 @@ function targetOf(st: Mm1State, cell: number, f: number) {
  *  segments are all reached. Phase 2 (`widen`, for what phase 1 left), per target: (a) more cells and every facing (the miss path), (b) seeds spread over
  *  the RNG's 32 bits (the rolls at the arrival), (c) memory pokes read off the compares the target ran (`TraceCpu`: the operand read from DS set to the
  *  value it was compared with, or one either side; for a bit test, the bits set or clear; compares whose jump has a successor not reached go first; three
- *  rounds, each on the runs the previous one took down a new path), (d) other poll counts at the keys (the RNG reseeded at a key). */
-export function explore(name: string, o: { seeds?: number[]; depth?: number; max?: number; widen?: boolean } = {}): Scenario[] {
+ *  rounds, each on the runs the previous one took down a new path), (d) other poll counts at the keys (the RNG reseeded at a key). Phase 3 (`steer`, for
+ *  what phase 2 left; phases 1 and 2 unchanged by it): (e) every cell and facing of the miss path, (f) XPREPS, (g) party-wide pokes, (g2) sites from the
+ *  compares on the position bytes, (h) the RNG at the arrival steered (`steerRng`, a GF(2) solve), (i) every poll count at a key; keys on the other side
+ *  of a range compare throughout. */
+export function explore(name: string, o: { seeds?: number[]; depth?: number; max?: number; widen?: boolean; steer?: boolean } = {}): Scenario[] {
   const seeds = o.seeds ?? [11, 12, 13], depth = o.depth ?? 6, max = o.max ?? 400;
   const mod = modules[name];
   const nodes = new Map<number | string, number[]>(mod.HANDLERS.map(([e, ns]) => [e, ns]));
@@ -166,7 +203,9 @@ export function explore(name: string, o: { seeds?: number[]; depth?: number; max
   const inTable = new Set(cells.map(c => c.cell));
   const misses = [0x77, 0x88, 0x33, 0x00, 0xff].concat([...Array(256).keys()]).filter(c => !inTable.has(c)).slice(0, 3).map(cell => ({ cell, mask: 0xc0 }));
   /** one search from a start state: the arrival on `cell` facing `f`, then the keys the code compares with, breadth first */
-  const search = (cell: number, f: number, seed: number, pk: number, x: { pokes?: Poke[]; pv?: number; local?: boolean; depth?: number; keep?: (s: Scenario) => void } = {}) => {
+  const search = (cell: number, f: number, seed: number, pk: number, x: { pokes?: Poke[]; pv?: number; local?: boolean; depth?: number; keep?: (s: Scenario) => void;
+    /** phase 3: go on from a step already taken (its commands from the new game, the step, the segments before it) instead of the arrival */
+    from?: { cmds: Mm1Cmd[]; step: { hits: Set<number>; st: Mm1State }; path: Set<number> } } = {}) => {
     const b = base(seed);
     if (!b) return;
     const prep = cellPrep(cell, pk, x.pokes);
@@ -203,7 +242,8 @@ export function explore(name: string, o: { seeds?: number[]; depth?: number; max
       q.push({ bytes: Mm1Engine.save(step.st), cmds, hits: h });
     };
     const goto: Mm1Cmd = { kind: 'goto', x: cell & 15, y: cell >> 4, facing: f };
-    visit([...s0.prefix, goto], stepFrom(s0.bytes, goto), s0.hits);
+    if (x.from) visit(x.from.cmds, x.from.step, x.from.path);
+    else visit([...s0.prefix, goto], stepFrom(s0.bytes, goto), s0.hits);
     while (q.length && out.length < max) {
       const n = q.shift()!;
       if (n.again) { visit([...n.cmds, goto], stepFrom(n.bytes, goto), n.hits); continue; }
@@ -287,19 +327,273 @@ export function explore(name: string, o: { seeds?: number[]; depth?: number; max
     // (d) the RNG after a key: other poll counts at the keys (`wait_` reseeds from them)
     for (let pv = 1; pv <= 6 && !doneT() && budget > 0 && out.length < max; pv++) for (const { cell, f } of at) { if (doneT()) break; for (const seed of seeds) { search(cell, f, seed, 0, { pv, local: true, depth: depth + 2 }); budget--; } }
   }
+  if (o.steer === false) return out;
+
+  // ---- phase 3 (steering, for what phase 2 left): every cell and facing of the miss path, phase 3's party states, party-wide pokes, the RNG at the
+  // arrival steered (a linear solve for the rolls a compare wants), the poll count at each key (the reseed's top byte: every roll after it), and keys on
+  // the other side of a range compare ----
+  const left3 = [...nodes].filter(([, ns]) => ns.some(n => !all.has(n))).map(([t]) => t);
+  if (!left3.length) return out;
+  explorer.rangeKeys = true;
+  let rs = 0x2545f491;
+  const rnd = () => { rs ^= rs << 13; rs ^= rs >>> 17; rs ^= rs << 5; return rs >>> 0; };
+  const step0 = (cell: number, f: number, seed: number, pk: number, pokes?: Poke[]) => {
+    const b = base(seed);
+    if (!b) return new Set<number>();
+    const sp = Mm1Engine.restore(W(), b.bytes); cellPrep(cell, pk, pokes)(sp);
+    return stepFrom(Mm1Engine.save(sp), { kind: 'goto', x: cell & 15, y: cell >> 4, facing: f }).hits;
+  };
+  // the scenarios phase 3 builds on: the kept ones and those its own searches ran (a veteran party's run reaches nothing new by itself, but its rolls
+  // are the ones to steer)
+  const pool: Scenario[] = [];
+  const sc3 = (ns: number[], withPool = false) => [...out, ...(withPool ? pool : [])].filter(s => s.hits.some(h => ns.includes(h)));
+  const key3 = (s: Scenario) => `${s.cell}:${s.facing}:${s.seed}:${s.prep}:${JSON.stringify(s.pokes ?? [])}`;
+  try {
+    for (const t of left3) {
+      const ns = nodes.get(t)!;
+      const doneT = () => ns.every(n => all.has(n)) || out.length >= max;
+      // the miss path: a scenario whose own site misses the table (its path may touch the miss path elsewhere: the start square, a tour); a handler: any
+      // scenario that runs it (a chained arrival enters a handler from another cell)
+      const isT = (sc: Scenario) => t !== 'miss' || targetOf(st0, sc.cell, sc.facing) === t;
+      const sc3t = (withPool = false) => sc3(ns, withPool).filter(isT);
+      const fresh = (h: Set<number>) => ns.some(n => h.has(n) && !all.has(n));
+      // each step its own budget (searches run), so an early step cannot starve the later ones
+      let budget = 0;
+      const keep = (sc: Scenario) => { if (pool.length < 400 && sc.prep >= XP && sc.hits.some(h => ns.includes(h)) && isT(sc)) pool.push(sc); };
+      const run = (cell: number, f: number, seed: number, pk: number, pokes?: Poke[]) => { budget--; search(cell, f, seed, pk, { pokes, local: true, depth: depth + 2, keep }); };
+      // (e) the miss path: every cell the table does not list, every facing (position compares), probed by the arrival alone
+      if (t === 'miss') {
+        for (let cell = 0; cell < 256 && !doneT(); cell++) {
+          if (inTable.has(cell)) continue;
+          for (let f = 0; f < 4 && !doneT(); f++) if (fresh(step0(cell, f, seeds[0], 0))) run(cell, f, seeds[0], 0);
+        }
+      }
+      // (f) phase 3's party states at the target's sites (and the cells the probe found)
+      const sites = new Map<string, [number, number]>();
+      for (const s of sc3t()) sites.set(`${s.cell}:${s.facing}`, [s.cell, s.facing]);
+      for (const [cell, f] of [...sites.values()].slice(0, 6)) for (let k = 0; k < XPREPS.length && !doneT(); k++) run(cell, f, seeds[0], XP + k);
+      // (g) party-wide pokes from the compares the target's scripts ran (a field of every member)
+      budget = 120;
+      {
+        const tried = new Set<string>();
+        for (const s of sc3t().filter(s => !s.pokes).slice(0, 8)) {
+          if (doneT() || budget <= 0) break;
+          const p = pokesOf(s, ns, all, { party: true });
+          for (const pk of [...p.first, ...p.rest].slice(0, 24)) {
+            if (doneT() || budget <= 0) break;
+            const k = `${s.cell}:${s.facing}:${s.prep}:${pk.join(':')}`;
+            if (tried.has(k)) continue;
+            tried.add(k); run(s.cell, s.facing, s.seed, s.prep >= PREPS.length && s.prep < XP ? 0 : s.prep, [pk]);
+          }
+        }
+      }
+      // (g2) sites from the compares on the party's position (a cell, x, y or facing the code tests after a key)
+      budget = 60;
+      {
+        const tried = new Set<string>();
+        for (const s of sc3t().slice(0, 12)) {
+          if (doneT() || budget <= 0) break;
+          for (const [cell, f] of sitesOf(s, ns, all)) {
+            if (doneT() || budget <= 0) break;
+            const k = `${cell}:${f}:${s.prep}`;
+            if (tried.has(k) || (cell === s.cell && f === s.facing)) continue;
+            tried.add(k); run(cell, f, s.seed, s.prep === PREPS.length ? 0 : s.prep, s.pokes);
+          }
+        }
+      }
+      // (h) the RNG at the arrival, steered; rounds (a roll the first steer reached may be followed by another the next one steers)
+      budget = 150;
+      {
+        const tried = new Set<string>();
+        for (let round = 0; round < 4 && !doneT() && budget > 0; round++) {
+          // the newest first, steered ones and phase 3's party states before the others (a roll after a steered roll; a roll a level-1 party cannot make)
+          const score = (s: Scenario) => (s.pokes?.some(([a, , w]) => w === 2 && a === RNG) ? 2 : 0) + (s.prep >= XP ? 1 : 0);
+          // one per site, party state and pokes (the shortest script: the rolls steered are those before the first key)
+          const one = new Map<string, Scenario>();
+          for (const c of sc3t(true).reverse()) { const k = key3(c); if (!tried.has(k) && c.prep !== PREPS.length && (!one.has(k) || one.get(k)!.cmds.length > c.cmds.length)) one.set(k, c); }
+          const cand = [...one.values()].sort((a, b) => score(b) - score(a)).slice(0, 24);
+          if (!cand.length) break;
+          for (const s of cand) {
+            tried.add(key3(s));
+            for (const pokes of steerRng(s, ns, all, rnd)) {
+              if (doneT() || budget <= 0) break;
+              if (fresh(step0(s.cell, s.facing, s.seed, s.prep, pokes))) run(s.cell, s.facing, s.seed, s.prep, pokes);
+            }
+          }
+        }
+      }
+      // (i) the poll count at each key of the target's scripts (the reseed sets the RNG's top byte from it): every value, probed by that key alone
+      budget = 150;
+      {
+        const tried = new Set<string>();
+        for (const s of sc3t(true).slice(0, 12)) {
+          for (let i = s.pre; i < s.cmds.length && !doneT() && budget > 0; i++) {
+            const c = s.cmds[i];
+            if (c.kind !== 'key') continue;
+            const k = `${key3(s)}:${JSON.stringify(s.cmds.slice(0, i + 1).map(x => x.kind === 'key' ? x.key : x.kind))}`;
+            if (tried.has(k)) continue;
+            tried.add(k);
+            const pre = trace(s, i), bytes = Mm1Engine.save(pre.st);
+            for (let pv = 0; pv < 256 && !doneT() && budget > 0; pv++) {
+              const kc: Mm1Cmd = { kind: 'key', key: c.key, polls: pv };
+              const step = stepFrom(bytes, kc);
+              if (!fresh(step.hits)) continue;
+              budget--;
+              search(s.cell, s.facing, s.seed, s.prep, { pokes: s.pokes, local: true, depth: depth + 2, from: { cmds: [...s.cmds.slice(0, i), kc], step, path: pre.hits } });
+            }
+          }
+        }
+      }
+    }
+  } finally { explorer.rangeKeys = false; }
   return out;
 }
 
-/** a memory poke the search applies with the party state: [DS address, value, width 1 / 2] */
+/** a memory poke the search applies with the party state: [DS address, value, width 1 / 2], or [offset in every member's record, value, width 3 (byte)
+ *  / 4 (word)] */
 export type Poke = [number, number, number];
 
+// ---- RNG steering (phase 3) ----
+// `random` 0x451B's state is a 32-bit shift register (rules.ts `step`): each step shifts left by one and puts bit 27 xor bit 30 in bit 0, so every state
+// bit after t steps is a fixed GF(2) combination of the state bits at a start point. A roll of n reads the low k bits (k = n's bit length) after k steps
+// and takes value + 1 when value < n (else more steps and a new read). A start state that gives chosen roll values at chosen times is a linear system.
+const RNG = 0x3bce;
+export const rngOf = (m: Mm1State['mem']) => (m.r16(RNG) | (m.r16(RNG + 2) << 16)) >>> 0;
+const rngStep = (x: number) => ((x << 1) | (((x >>> 27) ^ (x >>> 30)) & 1)) >>> 0;
+const bitLen = (n: number) => 32 - Math.clz32(n & 0xff || 2);
+/** the reads of a roll that starts `t` steps after the start (state `x` there): [time, value read] for each try, the last one accepted */
+function readsOf(x: number, t: number, n: number, retry: number): [number, number][] {
+  const k = bitLen(n), nn = (n & 0xff) || 2, mask = 0xff >> (8 - k), out: [number, number][] = [];
+  for (let i = 0; i < k; i++) x = rngStep(x);
+  t += k;
+  for (let tries = 0; tries < 64; tries++) {
+    const v = x & mask;
+    out.push([t, v]);
+    if (v < nn) return out;
+    const c = retry || 0x10000;
+    for (let i = 0; i < c; i++) x = rngStep(x);
+    t += c;
+  }
+  return out;
+}
+/** a start state (32 bits) meeting `eqs` (state bit `i` after `t` steps = `b`), free bits from `rnd`; null when the system has no solution */
+function solveRng(eqs: { t: number; i: number; b: number }[], rnd: () => number): number | null {
+  const rows: [number, number][] = [];
+  const ts = [...new Set(eqs.map(e => e.t))].sort((a, b) => a - b);
+  // symbolic state: bit p = a mask over the start state's bits
+  const st = [...Array(32).keys()].map(p => (1 << p) >>> 0);
+  let t = 0;
+  const at = new Map<number, number[]>();
+  for (const want of ts) {
+    if (want > 200000) return null;
+    for (; t < want; t++) { const nb = (st[27] ^ st[30]) >>> 0; for (let p = 31; p > 0; p--) st[p] = st[p - 1]; st[0] = nb; }
+    at.set(want, [...st]);
+  }
+  for (const e of eqs) rows.push([at.get(e.t)![e.i], e.b]);
+  // Gaussian elimination over GF(2)
+  const piv: [number, number, number][] = [];
+  for (let [m, b] of rows) {
+    for (const [pb, pm, pr] of piv) if ((m >>> pb) & 1) { m = (m ^ pm) >>> 0; b ^= pr; }
+    if (m === 0) { if (b) return null; continue; }
+    const pb = 31 - Math.clz32(m);
+    for (const q of piv) if ((q[1] >>> pb) & 1) { q[1] = (q[1] ^ m) >>> 0; q[2] ^= b; }
+    piv.push([pb, m, b]);
+  }
+  let x = rnd() >>> 0;
+  // set each pivot bit so its row holds (back substitution over the reduced rows: each row's pivot appears in no other row)
+  for (const [pb, m, b] of piv) {
+    const rest = (m & ~(1 << pb)) >>> 0;
+    let par = 0;
+    for (let v = (x & rest) >>> 0; v; v &= v - 1) par ^= 1;
+    x = (par ^ b) ? (x | (1 << pb)) >>> 0 : (x & ~(1 << pb)) >>> 0;
+  }
+  return x >>> 0;
+}
+/** the sites (cell, facing) the compares of scenario `s` on the party's position suggest (the cell DS:0x3C3A, x 0x3C38, y 0x3C39, the facing mask 0x3C3D:
+ *  the value compared with or one either side), for compares in `segs` whose jump has a successor not in `reached`; the arrival writes these bytes, so a
+ *  poke would not hold: the search goes to the site instead */
+export function sitesOf(s: Scenario, segs: number[], reached: Set<number>): [number, number][] {
+  const { st, recs } = trace(s);
+  const cs = st.mem.cs, out = new Map<string, [number, number]>(), useful = new Map<number, boolean>();
+  for (const c of recs) {
+    if ((c.op !== 7 && c.op !== 5 && c.op !== 4) || !segs.includes(c.seg)) continue;
+    const src = c.sa.k === 'm' ? c.sa : c.sb.k === 'm' ? c.sb : null;
+    if (!src || src.w || ![0x3c3a, 0x3c38, 0x3c39, 0x3c3d].includes(src.a!)) continue;
+    if (!useful.has(c.seg)) useful.set(c.seg, branchSucc(cs, s.name, c.seg).some(y => !reached.has(y)));
+    if (!useful.get(c.seg)) continue;
+    const other = (c.sa === src ? c.b : c.a) & 0xff;
+    const add = (cell: number, f: number) => { if (cell >= 0 && cell < 256 && f >= 0) out.set(`${cell}:${f}`, [cell, f]); };
+    if (src.a === 0x3c3d) { for (let f = 0; f < 4; f++) if (c.op === 4 ? (FACE[f] & other) : FACE[f] === other) add(s.cell, f); continue; }
+    for (const v of [other, other + 1, other - 1]) {
+      if (v < 0 || v > 255) continue;
+      if (src.a === 0x3c3a) add(v, s.facing);
+      else if (src.a === 0x3c38 && v < 16) add((s.cell & 0xf0) | v, s.facing);
+      else if (src.a === 0x3c39 && v < 16) add((v << 4) | (s.cell & 15), s.facing);
+    }
+  }
+  return [...out.values()];
+}
+/** RNG start states for scenario `s` that give its overlay rolls before the first key other values for a compare on the roll (first those whose jump
+ *  has a successor not in `reached`; each earlier roll's reads kept as they were, so the times hold): poke lists ready for `search` (the scenario's pokes with the RNG words
+ *  replaced) */
+export function steerRng(s: Scenario, segs: number[], reached: Set<number>, rnd: () => number, cap = 8): Poke[][] {
+  const { st, recs, rolls, s0 } = trace(s);
+  const cs = st.mem.cs;
+  // each roll's start time (steps after s0), while the state can be followed from s0 (a key's reseed ends it)
+  const times: number[] = [];
+  let x = s0, t = 0;
+  for (const r of rolls) {
+    let k = 0;
+    while (x !== r.s && k < 200000) { x = rngStep(x); t++; k++; }
+    if (x !== r.s) break;
+    times.push(t);
+  }
+  const base = (s.pokes ?? []).filter(([a, , w]) => !(w <= 2 && a >= RNG && a < RNG + 4));
+  const out: Poke[][] = [], seen = new Set<number>();
+  const useful = new Map<number, boolean>();
+  // compares whose jump has a successor not reached first, then the others (a roll already made once, now under another party state or after
+  // another steered roll)
+  const ranked: CmpRec[] = [];
+  for (const pass of [true, false]) for (const c of recs) {
+    if (c.op !== 7 && c.op !== 5) continue;
+    if (!useful.has(c.seg)) useful.set(c.seg, branchSucc(cs, s.name, c.seg).some(y => !reached.has(y)));
+    if (useful.get(c.seg) === pass) ranked.push(c);
+  }
+  for (const c of ranked) {
+    if (out.length >= cap) break;
+    const src = c.sa.k === 'rnd' ? c.sa : c.sb.k === 'rnd' ? c.sb : null;
+    if (!src || src.i === undefined || src.i >= times.length || !segs.includes(c.seg)) continue;
+    const j = src.i, other = (c.sa === src ? c.b : c.a) & 0xff, roll = rolls[j], nn = roll.n || 2;
+    // the reads of the earlier rolls stay as they were (the same tries, so the same times)
+    const eqs: { t: number; i: number; b: number }[] = [];
+    let xx = s0, tt = 0;
+    for (let q = 0; q < j; q++) {
+      for (; tt < times[q]; tt++) xx = rngStep(xx);
+      for (const [rt, v] of readsOf(xx, tt, rolls[q].n, rolls[q].retry)) for (let i = 0; i < bitLen(rolls[q].n); i++) eqs.push({ t: rt, i, b: (v >> i) & 1 });
+    }
+    for (const want of [other, other + 1, other - 1]) {
+      if (want < 1 || want > nn || want === roll.r || out.length >= cap) continue;
+      const e2 = [...eqs];
+      for (let i = 0; i < bitLen(nn); i++) e2.push({ t: times[j] + bitLen(nn), i, b: ((want - 1) >> i) & 1 });
+      const sol = solveRng(e2, rnd);
+      if (sol === null || seen.has(sol)) continue;
+      seen.add(sol);
+      out.push([...base, [RNG, sol & 0xffff, 2], [RNG + 2, sol >>> 16, 2]]);
+    }
+  }
+  return out;
+}
+
 /** the compare log (tests): operands' sources (a DS address read, an immediate, the RNG) and values */
-interface Src { k: 'm' | 'i' | 'x' | 'rnd'; a?: number; w?: boolean; v?: number }
+interface Src { k: 'm' | 'i' | 'x' | 'rnd'; a?: number; w?: boolean; v?: number; /** rnd: the roll's index in TraceCpu.rolls */ i?: number }
+/** an overlay `random` call: AL (n), the RNG state and DS:0x3BD3 (the retry count) at its entry, AL on return */
+interface Roll { n: number; s: number; retry: number; r: number }
 interface CmpRec { op: number; w: boolean; a: number; b: number; sa: Src; sb: Src; /** the segment it ran in (set at the segment's count) */ seg: number }
 const NONE: Src = { k: 'x' };
 /** the generated code's CPU with a log of its compares and tests (the operand sources by the order the generated code evaluates them) */
 class TraceCpu extends Cpu {
   static log: CmpRec[] | null = null;
+  static rolls: Roll[] | null = null;
   private st: Src[] = [];
   private t16: (Src | null)[] = [null, null, null, null, null, null, null, null];
   private t8: (Src | null)[] = [null, null, null, null, null, null, null, null];
@@ -329,7 +623,13 @@ class TraceCpu extends Cpu {
   override a16(op: number, a: number, b: number) { this.rec(op, a, b, true); return super.a16(op, a, b); }
   override n(at: number, k: number) { const l = TraceCpu.log; if (l) for (let i = l.length - 1; i >= 0 && l[i].seg < 0; i--) l[i].seg = at; super.n(at, k); }
   override cc(c: number) { this.st.length = 0; return super.cc(c); }
-  override x(a: number) { this.st.length = 0; super.x(a); if (a === EXT.random) { this.t8[0] = { k: 'rnd' }; this.t16[0] = null; } }
+  override x(a: number) {
+    this.st.length = 0;
+    const m = this.h.m, rl = TraceCpu.rolls, roll = a === EXT.random && rl ? { n: this.R[0] & 255, s: rngOf(m), retry: m.r8(0x3bd3), r: 0 } : null;
+    super.x(a);
+    if (a === EXT.random) { this.t8[0] = { k: 'rnd', ...(roll ? { i: rl!.length } : {}) }; this.t16[0] = null; }
+    if (roll) { roll.r = this.R[0] & 255; rl!.push(roll); }
+  }
 }
 /** the pokes the compares of scenario `s` suggest: each DS operand set to the other operand's value or one either side (a compare), or with the tested
  *  bits set / clear (a test); gate word data is never touched, and nothing about the values is kept beyond the run */
@@ -350,26 +650,43 @@ function branchSucc(cs: Uint8Array, name: string, seg: number): number[] {
 /** the pokes the compares of scenario `s` suggest (only compares in `segs` whose conditional jump has a successor not in `reached`): each DS operand set
  *  to the other operand's value or one either side (a compare), or with the tested bits set / clear (a test); gate word data is never touched, and nothing
  *  about the values is kept beyond the run */
-export function pokesOf(s: Scenario, segs?: number[], reached?: Set<number>): { first: Poke[]; rest: Poke[] } {
-  const recs: CmpRec[] = [];
+/** scenario `s` replayed on the TypeScript path up to command `upto` (all by default), as `parity` runs it, with the compare log and the overlay's rolls;
+ *  `s0` = the RNG state once the party state is in (where the RNG pokes go); `hits` = the segments reached */
+function trace(s: Scenario, upto = s.cmds.length) {
+  const recs: CmpRec[] = [], rolls: Roll[] = [], hits = new Map<number, number>();
   const o = { screen: screenOf(s.name) }, prep = cellPrep(s.cell, s.prep, s.pokes);
   const st = Mm1Engine.newGame(W(), s.seed, o);
-  if (s.pre === 0) prep(st);
-  ovrDbg.cpu = TraceCpu; TraceCpu.log = recs;
+  let s0 = 0;
+  if (s.pre === 0) { prep(st); s0 = rngOf(st.mem); }
+  ovrDbg.cpu = TraceCpu; TraceCpu.log = recs; TraceCpu.rolls = rolls; ovrDbg.hits = hits;
   try {
-    for (const [i, c] of s.cmds.entries()) {
+    for (const [i, c] of s.cmds.slice(0, upto).entries()) {
       if (c.kind === 'goto' && i >= s.pre) { const x = (c.y << 4) | c.x; st.mem.w8(0x3dfa + x, st.mem.r8(0x3dfa + x) | 0x80); }
+      // rolls before the party state is in are not steerable (the state is poked after them)
+      if (i === s.pre) { rolls.length = 0; s0 = rngOf(st.mem); }
       Mm1Engine.step(st, [c]);
       if (i + 1 === s.pre) prep(st);
     }
-  } finally { ovrDbg.cpu = undefined; TraceCpu.log = null; }
+  } finally { ovrDbg.cpu = undefined; TraceCpu.log = null; TraceCpu.rolls = null; ovrDbg.hits = undefined; }
+  return { st, recs, rolls, s0, hits: new Set(hits.keys()) };
+}
+export function pokesOf(s: Scenario, segs?: number[], reached?: Set<number>, o: { party?: boolean } = {}): { first: Poke[]; rest: Poke[] } {
+  const { st, recs } = trace(s);
   const word = WORD_DS.filter(([n]) => n === s.name);
   const ok = (a: number) => a < 0xf000 && !word.some(([, b, n]) => a + 1 >= b && a < b + n);
   const out = new Map<string, Poke>();
   // compares whose jump has a successor not reached yet first, the rest after them
   const first = new Map<string, Poke>();
   let pri = false;
-  const add = (a: number, v: number, w: boolean) => { if (!ok(a)) return; const mask = w ? 0xffff : 0xff; const p: Poke = [a, v & mask, w ? 2 : 1]; (pri ? first : out).set(p.join(':'), p); };
+  // o.party: a compared byte / word inside a member's record becomes the same field of every member (width 3 / 4), the only pokes made
+  const recs0 = o.party ? members(st) : [];
+  const add = (a: number, v: number, w: boolean) => {
+    if (!ok(a)) return;
+    const mask = w ? 0xffff : 0xff;
+    let p: Poke = [a, v & mask, w ? 2 : 1];
+    if (o.party) { const base = recs0.find(b => a >= b && a < b + 0x7f); if (base === undefined) return; p = [a - base, v & mask, w ? 4 : 3]; }
+    (pri ? first : out).set(p.join(':'), p);
+  };
   const cs = st.mem.cs, useful = new Map<number, boolean>();
   // straight-line compares before those a loop repeats (fewer records at a segment first)
   const per = new Map<number, number>();

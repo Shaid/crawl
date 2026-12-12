@@ -488,4 +488,19 @@ game's memory and `video.ts`:
   - Not reached (counts; per handler in generated/handlers-unreached.json): handlers 6 (key range 1, overlay data flag 1, game-state compare 1, search loop
     end 1, member stat 1, table entry inside an instruction 1); miss paths 10 (rare rolls 2, party level above the preps 3, value / position dispatch 3,
     game-state compare 1, overlay data flag 1).
-- Open: those 6 handlers and 10 miss paths (seeding the overlay's own data from other handlers' writes, higher-level party preps), gates by reference.
+- Third pass (2026-12-13), `ovr-explore.ts` phase 3 (runs only for what phases 1-2 leave; their scripts are unchanged):
+  - Every cell the table does not list, at every facing, probed by its arrival alone (position compares on the miss path).
+  - Party states: a veteran party (level and hit points a level-1 party lacks) and full backpacks of items with distinct values of the item-record byte
+    `getinfo` copies to DS:0x3CEA (chosen at test time from the item table in memory), each alone and on top of the flag-byte state.
+  - Party-wide pokes: a compared field of one member's record set in every member's record.
+  - Sites from compares on the position bytes (cell, x, y, facing mask), which the arrival rewrites, so a poke would not hold.
+  - The RNG at the arrival steered: the shift register is linear over GF(2), so a start state giving chosen roll values at the traced roll times is
+    a linear solve, with every earlier roll's reads pinned so the times hold. Rounds steer a roll that only a steered roll reaches.
+  - Every poll count at each key (the reseed sets the RNG's top byte from it), and keys on the other side of a range compare (jb / jae / ja / jbe).
+  - Reclassified from the second pass (the code, read again): the "overlay data flags" were party states (full backpacks; no member of one sex); the
+    "game-state compares" were position (x, y) and an item-record byte; the "member stat" was current hit points; the "rolls" needed a steered roll plus
+    a veteran party.
+  - Result: 603 of 604 walked handlers graded (0 parity failures over 1,610 scripts), miss path in 54 of 54 overlays; 616 table entries = 603 generated + 1 dead + 7 gate entries + 5 table junk.
+  - Dead (1, PP4): its table entry's facing mask is 0, so the dispatcher always takes the facing miss for that cell; no code writes the mask table and
+    no jump reaches the entry's address. The image never runs it either, so it needs no port and nothing runs by address for it.
+- Open: gates by reference (7 entries and DEMON).
