@@ -112,6 +112,8 @@ export interface EventRun extends Replay {
   back?: true;
   /** P2: what the ported routines before the entry printed (`resfrinn`'s and `draw`'s `puts`), logged ahead of the run's own text when it starts from its entry */
   preTexts?: RtText[];
+  /** P4: run marks the ported code before the entry passed (`pblanks`' 'blocked'), reported ahead of the run's own when it starts from its entry */
+  preMarks?: string[];
 }
 export interface Mm1State {
   world: Mm1World;
@@ -157,9 +159,13 @@ export interface Mm1State {
   /** `rt-port-mm1-sound`: the sounds the last `step` call started, each clip with its first note's ms from the step's first key (a sound playing on at the end plays
    *  in full; transient, as `frames`: the shell plays it from the start of the frames' playback) */
   clips?: ClipStream;
+  /** transient (P4): the state before a main-loop key whose ported code hands a run to the image, while that run starts (restored if the image refuses it) */
+  undo?: Mm1Undo;
   /** transient: the writes (oracle), the sounds started and the origin gathered during a `step` call */
   sndStep?: { writes: PortWrite[]; plays: ClipPlayRec[]; origin?: number; start: number; starts: number[] };
 }
+
+export interface Mm1Undo { event?: EventRun; mode: Mm1Mode; mem: Mm1Mem; video: Mm1Video; clip: ClipState; frames?: number; plays: number; starts: number; origin?: number }
 
 /** a party member as the record holds it (data-structure.md "ROSTER.DTA"): the presentation layer's adapter maps it, labels come from the game's tables */
 export interface Mm1Member {
@@ -335,9 +341,9 @@ function arrive(st: Mm1State, out: Mm1Event[], pre = 0, preTexts: RtText[] = [])
 }
 
 /** start an event run from the image at `entry` (snapshot now, keys from the player as the run asks for them) */
-function script(st: Mm1State, out: Mm1Event[], entry: number, regs: Record<string, number>, kind: Mm1EventKind, enter = false, kbk?: number, first?: { key: number; polls?: number }, port?: { pre: number; texts: RtText[] }) {
-  const pre = port?.pre, preTexts = port?.texts.length ? port.texts : undefined;
-  st.event = { snap: diffRuns(st.mem, st.world.base), keys: first ? [first.key] : [], polls: first ? [first.polls ?? 0] : [], entry, regs, roster0: st.roster, kind, shown: 0, vsnap: st.video.save(), enter, kbk, set: 6, snd: true, ...(pre ? { pre } : {}), ...(preTexts ? { preTexts } : {}) };
+function script(st: Mm1State, out: Mm1Event[], entry: number, regs: Record<string, number>, kind: Mm1EventKind, enter = false, kbk?: number, first?: { key: number; polls?: number }, port?: { pre: number; texts: RtText[]; marks?: string[] }) {
+  const pre = port?.pre, preTexts = port?.texts.length ? port.texts : undefined, preMarks = port?.marks?.length ? port.marks : undefined;
+  st.event = { snap: diffRuns(st.mem, st.world.base), keys: first ? [first.key] : [], polls: first ? [first.polls ?? 0] : [], entry, regs, roster0: st.roster, kind, shown: 0, vsnap: st.video.save(), enter, kbk, set: 6, snd: true, ...(pre ? { pre } : {}), ...(preTexts ? { preTexts } : {}), ...(preMarks ? { preMarks } : {}) };
   st.mode = 'event';
   scriptRun(st, out);
 }
@@ -365,7 +371,18 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   if (refusedKey) {
     const why = r.stop === 'unmodelled' ? r.why! : r.stop === RT.CREATE ? 'character creation screen' : 'view-all screen';
     emit(st, out, { what: 'unmodelled', why });
-    if (ev.keys.length) { ev.keys.pop(); emit(st, out, { what: 'prompt', mode: 'event', kind: ev.kind }); return; }
+    // P4: the main loop's key that started this run is refused as a whole: the state goes back to before the key on both paths (the ported part's memory,
+    // video, sound clock, frames and sounds undone; the image path's run from `wait1` with that key is dropped), and the game is exploring again
+    const first = ev.entry === RT.IDLE && ev.enter && ev.keys.length === 1 && !ev.cpu;
+    if (ev.keys.length && !first) { ev.keys.pop(); ev.polls?.pop(); emit(st, out, { what: 'prompt', mode: 'event', kind: ev.kind }); return; }
+    const u = st.undo;
+    if (u && !ev.cpu) {
+      st.mem = u.mem; st.video = u.video; st.clip = u.clip;
+      if (st.frames && u.frames !== undefined) st.frames.length = u.frames;
+      if (st.sndStep) { st.sndStep.plays.length = u.plays; st.sndStep.starts.length = u.starts; st.sndStep.origin = u.origin; }
+      // a key at a ported wait (the image path's run resumed there and dropped the key): the game waits there again
+      if (u.event) { st.event = u.event; st.mode = u.mode; emit(st, out, { what: 'prompt', mode: 'event', kind: u.event.kind }); return; }
+    }
     st.event = undefined; st.mode = 'explore'; return;     // nothing ran: the memory is as it was before the run
   }
   // pieces printed one after another on the same row (a label, then a number) are one line of the log
@@ -380,14 +397,15 @@ function scriptRun(st: Mm1State, out: Mm1Event[]): void {
   for (const scr of r.loads) { st.screen = scr; emit(st, out, { what: 'screen', screen: scr, slug: st.world.files.slugs[scr] }); }
   for (const t of merged) say(st, out, t.text, t.row, t.col);
   ev.shown = texts.length;
-  for (let i = ev.marksShown ?? 0; i < r.marks.length; i++) {
-    if (r.marks[i] === 'blocked') { emit(st, out, { what: 'blocked', stop: 0x4fbf }); continue; }
-    if (r.marks[i] !== 'dead') { emit(st, out, { what: 'battle', result: r.marks[i] as 'won' | 'ran' }); continue; }
+  const marks = ev.preMarks && !ev.cpu ? [...ev.preMarks, ...r.marks] : r.marks;
+  for (let i = ev.marksShown ?? 0; i < marks.length; i++) {
+    if (marks[i] === 'blocked') { emit(st, out, { what: 'blocked', stop: 0x4fbf }); continue; }
+    if (marks[i] !== 'dead') { emit(st, out, { what: 'battle', result: marks[i] as 'won' | 'ran' }); continue; }
     // round 5: `alldead` from the image (in a battle, or a trap / a handler outside one)
     if (ev.kind === 'battle' || ev.kind === 'greeting') emit(st, out, { what: 'battle', result: 'dead' });
     emit(st, out, { what: 'alldead' });
   }
-  ev.marksShown = r.marks.length;
+  ev.marksShown = marks.length;
   st.mem = m;
   if (sink) {
     sink.finish?.(m);
@@ -484,15 +502,20 @@ function mlOrigin(st: Mm1State, h: Host) { if (st.sndStep && st.sndStep.origin =
 /** run ported main-loop code (mainloop.ts) on the engine's memory, video and clip clock, then go where it stops: `wait1`'s wait (explore), a ported key wait
  *  (the engine's state, `event.ml`), the image from an entry (X1 residue, with the registers the ported code left), or the death screen */
 function mlRun(st: Mm1State, out: Mm1Event[], f: (h: Host) => MlStop) {
+  // the state before the key, should the image refuse the run the ported code hands it (scriptRun's refusal)
+  const undo: Mm1Undo = { event: st.event, mode: st.mode, mem: st.mem.clone(), video: st.video.clone(), clip: clipCopy(clipOf(st)), frames: st.frames?.length, plays: st.sndStep?.plays.length ?? 0, starts: st.sndStep?.starts.length ?? 0, origin: st.sndStep?.origin };
   const sink = sinkOf(st) as ClipSink;
   const h = new Host(st.mem, st.video, sink, pixOf(st), []);
   const r = f(h);
   adoptHost(st, h, sink);
-  sayMerged(st, out, h.texts);
+  // a hand-over to the image: what the ported code printed (and its marks) go ahead of the run's own, as one run from the image would log them
+  if (r.t !== 'image') sayMerged(st, out, h.texts);
   st.event = undefined; st.site = undefined; st.waitAt = undefined;
   if (r.t === 'idle') { st.mode = 'explore'; return; }
   if (r.t === 'dead') { deadStart(st, out, false); return; }
-  if (r.t === 'image') { script(st, out, r.entry, { ...r.regs }, r.kind); return; }
+  if (r.t === 'draw') { st.mode = 'explore'; arrive(st, out); return; }
+  if (r.t === 'hang') { st.mode = 'over'; st.over = 'an aged stat reached 0 (the game hangs here)'; emit(st, out, { what: 'over', why: st.over }); return; }
+  if (r.t === 'image') { st.undo = undo; try { script(st, out, r.entry, { ...r.regs }, r.kind, false, undefined, undefined, { pre: 0, texts: h.texts, marks: r.marks }); } finally { st.undo = undefined; } return; }
   st.event = { snap: diffRuns(st.mem, st.world.base), keys: [], polls: [], entry: r.at - 3, regs: {}, roster0: st.roster, kind: 'explore', shown: 0, vsnap: st.video.save(), set: 6, snd: true, ml: { ...r.regs }, waitAt: r.at };
   st.mode = 'event';
   emit(st, out, { what: 'prompt', mode: 'event', kind: 'explore' });
@@ -915,6 +938,6 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'explore keys other than movement / R / S / B: the game\'s inwait 0x4CDC from the image (Q, O, P, V, U, C, digits -> the character sheet and its commands)', grade: 'harness', note: 'rtview records inwait with explore keys and draw (with special cells and wandering encounters) whole, with video and the engine stub set' },
   { area: 'character creation and view all from the main menu (create 0x530C, viewall 0x5CC6) from the image', grade: 'harness', note: 'rtname records create whole with typed names (lower case, punctuation, Backspace, Enter, 15-character limit, Y / N commit) and the engine stub set (pass 6); view all: code' },
   { area: 'the key reader wait_ 0x4582 from the image (pass 6): mykbhit polls counted in DS:0x3C06 / 0x3C07, the RNG reseeded at each key (0x45B9), a..z upper-cased', grade: 'harness', note: 'rtexplore / rtname replay it with their poll counts; the poll count of a key is the shell\'s (the player\'s wait) or a seeded stand-in 0..1023 (hyp); runs of older saves keep the old stub (set 5)' },
-  { area: 'the main loop\'s key wait as TypeScript (P4, mainloop.ts): wait_ + reseed, chkall, the inwait dispatch, volume, search (to the chest flow), quick reference and its key loop; other keys start the image at inwait with the ported code\'s registers', grade: 'harness', note: 'mainloop.test: equal to the image path command by command (memory, video, frames, view, events, the sound clock offset); instruction counts from the listing' },
+  { area: 'the main loop\'s key wait as TypeScript (P4, mainloop.ts, explore-keys.ts, sheet.ts): wait_ + reseed, chkall, the inwait dispatch, volume, search (to the chest flow), quick reference and its key loop, movement (mforward / back / turns, refusals, edges; the arrival\'s stclr and pblanks from the image), rest (question, ambush -> encounter from the image, recovery, ageing, the hang), bash and unlock (door trap from the image), order, protect, the character sheet viewmo / viewch with its key wait (its item commands from the image); other keys start the image with the ported code\'s registers', grade: 'harness', note: 'mainloop.test: equal to the image path command by command (memory, video, frames, view, events, the sound clock offset under one clock); instruction counts from the listing; a run the image refuses puts both paths back to the state before the key' },
   { area: 'DEMON\'s table-less handler (typed-word gate) from the image', grade: 'code', note: 'runs like every handler; deliberately not harness-recorded (no vector may hold a typed word)' },
 ];

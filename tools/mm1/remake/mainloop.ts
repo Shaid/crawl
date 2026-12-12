@@ -22,6 +22,8 @@ import type { Host } from './battle-driver.ts';
 import { CS } from '../rules-mem.ts';
 import { SOUND } from './sound.ts';
 import type { Scr } from '../screen.ts';
+import { mforward, mback, turn, bash, unlock, order, protect, rest, eKey, EK_WAITS } from './explore-keys.ts';
+import { viewmo, sheetKey, sheetQuickKey, SHEET_WAITS } from './sheet.ts';
 
 export type MlRegs = { ax: number; bx: number; cx: number; dx: number; si: number; di: number; bp: number };
 export const zeroRegs = (): MlRegs => ({ ax: 0, bx: 0, cx: 0, dx: 0, si: 0, di: 0, bp: 0 });
@@ -88,13 +90,17 @@ export type MlStop =
   | { t: 'idle' }
   /** a ported key wait (`ML_WAITS`), registers as they stand */
   | { t: 'wait'; at: number; regs: MlRegs }
-  /** the image from `entry` with these registers (X1 residue) */
-  | { t: 'image'; entry: number; regs: MlRegs; kind: 'explore' | 'chest' }
+  /** the image from `entry` with these registers (X1 residue); `marks` = run marks the ported code passed first (`pblanks`' 'blocked') */
+  | { t: 'image'; entry: number; regs: MlRegs; kind: 'explore' | 'chest' | 'cell'; marks?: string[] }
+  /** `jmp draw` 0xF45: the engine's arrival (the `draw` port, then `stclr` from the image) */
+  | { t: 'draw' }
   /** `chkall` found nobody able: `alldead` (dead.ts) */
-  | { t: 'dead' };
+  | { t: 'dead' }
+  /** rest's ageing brought a stat to 0: the game's deliberate endless loop 0x7100 (game over) */
+  | { t: 'hang' };
 
 /** `jmp wait1` (from the dispatch's fall-through 0x4D7B or a handler) then `chkall` */
-function wait1(h: Host, r: MlRegs): MlStop {
+export function wait1(h: Host, r: MlRegs): MlStop {
   h.charge(1);                                               // jmp wait1
   return chkall(h, r);
 }
@@ -122,20 +128,36 @@ const CHAIN = [0x0d, 0xc8, 0xd0, 0x08, 0xcb, 0xcd, 0x51, 0x4f, 0x50, 0x52, 0x53,
 /** `inwait` 0x4CDC with AL: a ported handler, `wait1`, or the image from `inwait` */
 export function inwait(h: Host, r: MlRegs): MlStop {
   const al = r.ax & 0xff;
+  // movement (explore-keys.ts): the chain's compares up to the hit, then its `jmp`
+  if (al === 0x0d || al === 0xc8) { h.charge(al === 0x0d ? 3 : 5); return mforward(h, r); }
+  if (al === 0xd0) { h.charge(7); return mback(h, r, wait1); }
+  if (al === 0x08 || al === 0xcb) { h.charge(al === 0x08 ? 9 : 11); return turn(h, r, true); }
+  if (al === 0xcd) { h.charge(13); return turn(h, r, false); }
+  // the other explore handlers (explore-keys.ts): order and protect are `call`ed, rest, bash and unlock `jmp`ed
+  if (al === 0x4f) { h.charge(2 * 7 + 3); return order(h, r, ML); }
+  if (al === 0x50) { h.charge(2 * 8 + 3); return protect(h, r, ML); }
+  if (al === 0x52) { h.charge(2 * 9 + 3); return rest(h, r, ML); }
+  if (al === 0x42) { h.charge(2 * 12 + 3); return bash(h, r, ML); }
+  if (al === 0x55) { h.charge(2 * 13 + 3); return unlock(h, r, ML); }
   if (al === 0x56) { h.charge(2 * 14 + 2 + 1); return volume(h, r); }          // 14 misses (0x53's `je` counted as one compare), the hit, jmp
   if (al === 0x51) { h.charge(2 * 6 + 2 + 1); quickr(h, r); return quickWait(h, r); }   // 6 misses, the hit, call quickr
   if (al === 0x53) { h.charge(2 * 10 + 2 + 1); return searchit(h, r); }         // cmp 0x53, je taken, then jmp
   if (al === 0xd3) { h.charge(2 * 10 + 4 + 1); return searchit(h, r); }         // cmp 0x53 / je, cmp 0xd3 / jne
   if (CHAIN.includes(al)) return { t: 'image', entry: INWAIT, regs: r, kind: 'explore' };
-  // a party digit: `viewmo` 0x6E40 (the character sheet) is the image's (the image runs the whole dispatch: nothing charged here)
-  const d = (al - 0x31) & 0xff;
-  if (al >= 0x31 && d < h.m.r8(0x3bc0)) return { t: 'image', entry: INWAIT, regs: r, kind: 'explore' };
-  // no command key: past the chain (14 compares and the je pair: 15 x 2) to the digit test 0x4D67: cmp 0x31, jb
-  h.charge(15 * 2 + 2);
-  if (al < 0x31) return wait1(h, r);                                            // 0x4D7B
+  // no command key: past the chain (14 compares and the je pair: 15 x 2) to the digit test 0x4D67
+  h.charge(15 * 2);
+  return digit(h, r);
+}
+/** 0x4D67: a member's digit -> `viewmo` 0x6E40 (the character sheet, sheet.ts), anything else -> `wait1` 0x4D7B */
+function digit(h: Host, r: MlRegs): MlStop {
+  const al = r.ax & 0xff, d = (al - 0x31) & 0xff;
+  h.charge(2);                                                                  // cmp 0x31, jb
+  if (al < 0x31) return wait1(h, r);
   h.charge(5);                                                                  // stc, cmc, sbb, cmp, jae
   r.ax = (r.ax & 0xff00) | d;
-  return wait1(h, r);
+  if (d >= h.m.r8(0x3bc0)) return wait1(h, r);
+  r.ax = (r.ax & 0xff00) | (d + 1); h.charge(3);                                // clc; adc al, 1; jmp viewmo
+  return viewmo(h, r, d + 1);
 }
 
 /** `volume` 0x49F2: the mute flag CS:0x1879 toggled (muting runs `Noteoff_`), its message, then the shared key wait */
@@ -181,18 +203,24 @@ function searchit(h: Host, r: MlRegs): MlStop {
 }
 
 /** 0x4A19 `call wait_` (volume's, and an empty search's): the game stops to ask */
-function sharedWait(h: Host, r: MlRegs): MlStop {
-  h.charge(1); waitBegin(h);
-  return { t: 'wait', at: ML_WAITS.shared, regs: r };
+export function sharedWait(h: Host, r: MlRegs): MlStop {
+  return waitAt(h, r, ML_WAITS.shared);
 }
+/** `call wait_` returning to `at`: the game stops to ask */
+export function waitAt(h: Host, r: MlRegs, at: number): MlStop {
+  h.charge(1); waitBegin(h);
+  return { t: 'wait', at, regs: r };
+}
+/** what the handlers in explore-keys.ts call back */
+const ML = { wait1: (h: Host, r: MlRegs) => wait1(h, r), inwait: (h: Host, r: MlRegs) => inwait(h, r), sharedWait: (h: Host, r: MlRegs) => sharedWait(h, r), waitAt: (h: Host, r: MlRegs, at: number) => waitAt(h, r, at) };
 
 /** `prhex` 0x3FF4 (`call` included): a digit 0..9 (else '0') through `cout` */
-function prhex(h: Host, r: MlRegs, al: number) {
+export function prhex(h: Host, r: MlRegs, al: number, quiet = false) {
   h.charge(1 + 2);                                           // call prhex; cmp al, 0Ah; jb
   const small = (al & 0xff) < 0x0a, c = small ? (al + 0x30) & 0xff : 0;
   h.charge(small ? 1 : 2);                                   // add al, 30h | mov al, 0; jmp cout
   r.ax = (r.ax & 0xff00) | c;
-  const x = h.scr(); x.cout(c); h.charge(x.n);
+  const x = h.scr(quiet); x.cout(c); h.charge(x.n);
   for (const k of ['ax', 'bx', 'cx', 'dx', 'si', 'di', 'bp'] as const) if (x.out[k] !== undefined) r[k] = x.out[k]! & 0xffff;
   if (x.out.al !== undefined) r.ax = (r.ax & 0xff00) | (x.out.al & 0xff);
 }
@@ -260,7 +288,7 @@ export function quickr(h: Host, r: MlRegs): void {
   h.charge(1);                                               // ret
 }
 /** 0x694B (its `call` counted by the caller): the member's condition (DS:[DS:0x3BD6] + 0x3F) as words */
-function condText(h: Host, r: MlRegs): void {
+export function condText(h: Host, r: MlRegs): void {
   // its printing is screen furniture (the runtime's FURNITURE range 0x67EF..0x6DEB): not in the message log
   const m = h.m, text = (at: number) => { m.w16(0x3bd4, at); h.charge(1); callPort(h, r, x => x.ptext(), true); };
   text(0x2743);
@@ -296,7 +324,8 @@ function quickWait(h: Host, r: MlRegs): MlStop {
 export function mlKey(h: Host, at: number, r: MlRegs, key: number, polls: number, onKey?: () => void): MlStop {
   const al = waitEnd(h, key, polls, onKey);
   r.ax = al; r.bp = 0;
-  if (at === ML_WAITS.shared) {
+  // rest's "can't rest here" and "rested" waits run the same code as the shared one (store the key, `clrbtm2`, `inwait`)
+  if (at === ML_WAITS.shared || at === EK_WAITS.restNo || at === EK_WAITS.rested) {
     const m = h.m;
     m.w8(0x3bb8, al); h.charge(1);                           // mov [3BB8], al
     callPort(h, r, x => x.clrbtm2());
@@ -310,9 +339,13 @@ export function mlKey(h: Host, at: number, r: MlRegs, key: number, polls: number
     if (al < 0x31) return quickWait(h, r);
     h.charge(5);                                             // push, sub, cmp, pop, jae
     if (((al - 0x31) & 0xff) >= h.m.r8(0x3bc0)) return quickWait(h, r);
-    h.charge(1);                                             // jmp 0x4D67: the digit path (`viewmo`) from the image
-    return { t: 'image', entry: 0x4d67, regs: r, kind: 'explore' };
+    h.charge(1);                                             // jmp 0x4D67: the digit path (`viewmo`)
+    return digit(h, r);
   }
+  if (at === SHEET_WAITS.sheet) return sheetKey(h, r, al, ML);
+  if (at === SHEET_WAITS.quickref) return sheetQuickKey(h, r, al, ML);
+  const e = eKey(h, at, r, al, ML);
+  if (e) return e;
   throw new Error(`main loop: no ported wait at ${at.toString(16)}`);
 }
 

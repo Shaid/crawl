@@ -48,7 +48,7 @@ export function random(m: Mem, n: number, opt: { retryIsBitCount?: boolean } = {
     count = opt.retryIsBitCount ? bp : m.r8(RNG_RETRY) || 65536;   // `mov bp,[3bd3]; and bp,0xff; ... dec bp; jne`: 0 wraps to 65536 steps
   }
 }
-function step(m: Mem): void {
+export function step(m: Mem): void {
   const s3 = m.r8(RNG_STATE + 3);
   const x = ((s3 << 3) & 0xff) ^ s3;
   let c = (x >> 6) & 1;

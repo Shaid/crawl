@@ -316,8 +316,27 @@ game's memory and `video.ts`:
   saves at a ported wait both ways, null controls): events, DS / CS (poll counters and reseeded RNG included), video planes and buffers, frames, the view, the key wait and the
   sound clock offset to the image path constant to 1e-2 clocks per command (one instruction more anywhere fails it); `port-parity.test.ts`' seeded walks (eight towns x 150
   commands) now run through it and stay equal; `battle-driver.test.ts`, `dead.test.ts` unchanged.
-- Known divergence (error path only): a key the image run at `inwait` refuses as unmodelled leaves the reseeded memory and the explore mode on the TypeScript path; the image
-  path leaves an un-run event at `wait1` and the memory before the key.
+- Known divergence (error path only): closed in the third piece (below).
 - Still X1: movement (`mforward` 0x4D7E, back, the turns, the arrival's `stclr`), rest 0x6EE5, bash 0x4BE4, unlock 0x4A6C, order 0x4774, protect 0x48C0, view character
   `viewmo` 0x6E40 + `backview` 0x74B6, the battle's sub-run from 0x980C, the main menu, the inn, creation, view all (inventory X1 row).
 
+## Run-time ports, P4 third piece: movement, rest, doors, order, protect and the character sheet (2026-12-12, `rt-port-mm1-mainloop`)
+
+- `remake/explore-keys.ts`: movement (`mforward` 0x4D7E, back, the turns at 17 instructions; `stopf1`, the edge refusal 0x4FB1, the wandering roll with the counted
+  `random` 0x451B, `yplus` / `xplus` / `ymin` / `xmin` -> `loadnext` 0x509D from the image; a refused step's `pblanks` and an arrival's `stclr` 0x11D3 hand the image run
+  the registers, the text printed so far and the 'blocked' mark), rest 0x6EE5 (the question 0x6F2C, N 0x6F0A, the ambush -> `encounter` 0x45FD from the image, `okrest`
+  0x6F98 with `recover` 0x7016: spell points 0x71CD, `resetsts`, `resetac`, `resetres`, age, ageing; an aged stat at 0 -> the hang 0x7100 = game over; the wake-up wait
+  0x700A), bash 0x4BE4 and unlock 0x4A6C (door type, threshold, the pick 0x4AF9, thievery; the door trap 0x3749 from the image), order 0x4774 (wait 0x47E7) and protect
+  0x48C0 (wait 0x498E). `remake/sheet.ts`: a member's digit -> `viewmo` 0x6E40 = `viewch` 0x6A2D (0x67EF, the stats, `btmview` 0x6CFD with `getinf` 0x46CB; screen
+  furniture, not logged) + the option lines 0x6DEB + the wait 0x6E49; its Q (`quickr`, wait 0x6EB2), digits, Esc are TypeScript, C / D / E / G / R / S / T / U start
+  the image at the command's entry (cast / use refuse an unable member first, as the game does). `rules.ts` exports `step`.
+- Error path: when the image refuses the run a ported key hands it (unmodelled code), both paths go back to the state before the key (memory, video, clips, frames, sound
+  clock): explore, or the ported wait the key came from. Closes the second piece's known divergence.
+- The engine (`mlRun`): a hand-off passes the ported part's texts and marks (`EventRun.preMarks`) so the log is that of one image run; stop `draw` = the engine's arrival,
+  `hang` = game over.
+- Evidence: `mainloop.test.ts` (15 tests): seeded walks in five places plus nine listed spots (locked door, edge refusal, each edge), O / P / R / B / U / the sheet with
+  every word table value and both item tables, the refusal both ways, and a test that every counted branch (`mlCover`) was taken; per command events, DS / CS, video,
+  frames, view, key wait and sounds equal, the clock offset constant to under one clock (one instruction is 25).
+- Still X1: `wait_` inside the image's own runs, the sheet's item commands (cast, discard, equip, gather, remove, share, trade, use) and `backview` 0x74B6, view all
+  0x5CC6, the battle's sub-run from 0x980C, the main menu `gostart` 0x5202, the inn 0x6036, creation 0x530C, `stclr` 0x11D3 and the town services, the chest flow and
+  door trap, the encounter entry, `loadnext` + `loadmaze`, the special-cell handlers (P5).
