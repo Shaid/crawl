@@ -6,6 +6,9 @@ verified TypeScript port (equal to the original on the recorded vectors, with nu
 (`tools/mm2/m68k.ts` + `cpu.ts`, `tools/mm1/x86.ts`, the 6502 `tools/mm1/nes/cpu.ts`, the 65816
 `tools/wizardry6/snes/oracle/cpu65816.ts`) stay as test oracles and harness tools. Until a use is replaced it is
 a listed exception below, with its TODO id.
+Engine script bytecode run on a verified TypeScript port of the game's own virtual machine (Ishar / Crystals ALIS
+scripts, MM2 `event.dat`) is not original code in this sense and needs no entry, provided the scripts are extracted
+offline from the user's files before play (user decision 2026-12-13; conditions in the rule).
 
 Method of the inventory: imports followed from `tools/remake/engines.ts` (bc, mm2, w6, mm1, m1m2 entries) and
 their view factories, then a grep for the interpreter entry points (`runPicture`, `runRoutine`, `typedRead`,

@@ -60,6 +60,16 @@ Changes from the first draft, and why:
   offline tooling (an `npm run` extractor the user runs over their own files, output to gitignored
   `public/assets/<title>/<platform>/`), like every other asset; the remake neither boots a console nor
   extracts art at load or during play. Extractors may use the interpreters (they are tooling, not the engine).
+- **Engine script bytecode (user decision, 2026-12-13).** The rule above is about machine code (68000, x86, 6502,
+  65816). A game's own *script* bytecode, run by its engine's virtual machine (for example Silmarils' ALIS
+  scripts in the Ishar titles and Crystals of Arborea, or MM2's `event.dat`), may run in play on our own
+  TypeScript port of that virtual machine, with no inventory entry, on two conditions: the VM port is verified
+  against the original (vectors or a reference oracle, with null controls), and every script is taken from the
+  user's files by offline tooling before play (an `npm run` extractor writing gitignored
+  `public/assets/<title>/<platform>/`); the play path only loads those files and never unpacks or decodes the
+  game's containers at load. A script file the game already keeps as plain data needs no unpacking but still
+  comes from the user's files. Per-script TS ports (the MM1 handler generator method) stay an option, not a
+  requirement.
 
 ## Shell (built 2026-11-27, `tools/remake/`)
 
