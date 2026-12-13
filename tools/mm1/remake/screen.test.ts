@@ -132,6 +132,22 @@ describe.skipIf(!have)('MM1 engine round 3: the game\'s own screen (retail data)
     expect(Buffer.from(p.rgba).equals(Buffer.from(st.video.rgba()))).toBe(false);
   });
 
+  it('audit 2026-12-13 (mm1-remaster-log-pieces): the text log holds screen lines: pieces on one row join, rows with no letter are left out', () => {
+    const st = Mm1Engine.newGame(W(), 3, {});
+    const pieces: Mm1Event[] = [];
+    const run = (ev: Mm1Event[]) => { pieces.push(...ev.filter(e => e.what === 'text' && e.text.trim())); return ev; };
+    run(Mm1Engine.step(st, [{ kind: 'encounter' }]));
+    for (let i = 0; i < 6 && (st.mode === 'greeting' || st.mode === 'battle'); i++) run(key(st, 'A'));
+    expect(st.lines.length).toBeGreaterThan(3);
+    for (const l of st.lines) expect(l, l).toMatch(/[A-Za-z]/);
+    // null control: the printed pieces include letterless ones (the order grid), and there are more pieces than log lines
+    expect(pieces.some(e => e.what === 'text' && !/[A-Za-z]/.test(e.text))).toBe(true);
+    expect(st.lines.length).toBeLessThan(pieces.length);
+    // the line being printed survives a save
+    const st2 = Mm1Engine.restore(W(), Mm1Engine.save(st));
+    expect(st2.linePend).toEqual(st.linePend);
+  });
+
   it('a save made inside a game screen restores and plays on identically, picture included', () => {
     const st = Mm1Engine.newGame(W(), 8, {});
     key(st, 'Q');

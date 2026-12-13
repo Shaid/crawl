@@ -163,7 +163,7 @@ out. `tools/mm1-on-mm2/fuzzer.ts` seed 3, 600 steps (front end, explore, command
 
 1. **The remaster's message pane lists the screen's printed pieces** (`mm1-remaster-log-pieces`, new, low): in battle the party order grid's digits and the
    member numbers each take a line. The shell's own log groups pieces into screen lines (`Mm1LogLines`, which needs the row of each piece); the remaster reads
-   `st.lines`, which carries no row.
+   `st.lines`, which carries no row. **Fixed 2026-12-13:** `st.lines` now holds screen lines (engine `logRow`).
 2. Notes, not bugs: the debug `goto` is ignored while a game screen waits for a key (the engine only takes it in explore); a key that ends a message wait in
    explore is the game's next command (Enter = forward), as the image does; the shell's slot list shows the session's command count as "tick", not the
    engine's tick.

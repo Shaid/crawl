@@ -146,8 +146,10 @@ export interface Mm1State {
   event?: EventRun;
   /** ROSTER.DTA as the game keeps it on disk (base64): read by `loadgo`, written by `saveros` at the inn */
   roster: string;
-  /** the last texts printed, for a text HUD */
+  /** the last texts printed, for a text HUD and the remaster's message pane: one entry per screen line (`say`) */
   lines: string[];
+  /** the line being printed (`say`): its text so far, row, end column, and whether it is already the last entry of `lines`; absent in older saves */
+  linePend?: { text: string; row: number; end: number; shown: boolean };
   over?: string;
   /** arrivals chained inside one command (a handler that jumps to `draw` re-runs `stclr`); bounded */
   chain?: number;
@@ -231,7 +233,7 @@ export function standInPolls(st: Mm1State): number {
 
 function emit(st: Mm1State, out: Mm1Event[], e: Record<string, unknown>) {
   // pass 6 (play audit item 4): a screen change starts the text log afresh (the `?hud=1` HUD kept the old screen's lines)
-  if (e.what === 'screen') st.lines = [];
+  if (e.what === 'screen') { st.lines = []; st.linePend = undefined; }
   out.push({ tick: st.tick, ...e } as Mm1Event);
 }
 
@@ -370,11 +372,28 @@ function script(st: Mm1State, out: Mm1Event[], entry: number, regs: Record<strin
   scriptRun(st, out);
 }
 
+/**
+ * `mm1-remaster-log-pieces` (audit 2026-12-13): the log holds screen lines, not printed pieces. The game prints a line in pieces (a label, then a number, a
+ * name; the echo of each typed character). As the shell's `Mm1LogLines` does with the events, a piece on the row of the line being printed, at or right of
+ * its end, joins it (the gap kept as spaces) and rewrites the log's last entry; a piece anywhere else starts a new line. A line with no letter (borders,
+ * rules, the battle's order grid of digits, spaces that clear a row) is not logged.
+ */
+function logRow(st: Mm1State, text: string, row: number, col: number) {
+  let p = st.linePend;
+  if (p && p.row === row && col >= p.end) { p.text += ' '.repeat(col - p.end) + text; p.end = col + text.length; }
+  else st.linePend = p = { text, row, end: col + text.length, shown: false };
+  const line = p.text.replace(/\s{3,}/g, '  ').trim();
+  if (!/[A-Za-z]/.test(line)) return;
+  if (p.shown && st.lines.length) st.lines[st.lines.length - 1] = line;
+  else { st.lines.push(line); p.shown = true; }
+}
+
 const b64 = (u: Uint8Array): string => { let s = ''; for (const x of u) s += String.fromCharCode(x); return btoa(s); };
 const unb64 = (s: string): Uint8Array => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 function say(st: Mm1State, out: Mm1Event[], text: string, row: number, col: number) {
   emit(st, out, { what: 'text', text, row, col });
-  for (const l of text.split('\n')) if (l.trim()) st.lines.push(l.trim());
+  if (text.includes('\n')) { for (const l of text.split('\n')) if (l.trim()) st.lines.push(l.trim()); st.linePend = undefined; }
+  else logRow(st, text, row, col);
   if (st.lines.length > 12) st.lines.splice(0, st.lines.length - 12);
 }
 
@@ -985,14 +1004,14 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     };
   },
   save(st: Mm1State): Uint8Array {
-    const o = { v: 4, mode: st.mode, site: st.site, waitAt: st.waitAt, screen: st.screen, tick: st.tick, mem: diffRuns(st.mem, st.world.base), greet: st.greet, battle: st.battle, drv: st.drv, event: st.event, roster: st.roster, lines: st.lines, over: st.over, video: st.video.save(), pollRng: st.pollRng, snd: st.snd, clip: st.clip };
+    const o = { v: 4, mode: st.mode, site: st.site, waitAt: st.waitAt, screen: st.screen, tick: st.tick, mem: diffRuns(st.mem, st.world.base), greet: st.greet, battle: st.battle, drv: st.drv, event: st.event, roster: st.roster, lines: st.lines, linePend: st.linePend, over: st.over, video: st.video.save(), pollRng: st.pollRng, snd: st.snd, clip: st.clip };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world: Mm1World, bytes: Uint8Array): Mm1State {
     const o = JSON.parse(new TextDecoder().decode(bytes));
     if (![1, 2, 3, 4].includes(o.v)) throw new Error('MM1 save: unknown version');
     return { world, mem: applyRuns(world.base, o.mem), mode: o.mode, site: o.site, waitAt: o.waitAt, screen: o.screen, tick: o.tick, greet: o.greet, battle: o.battle, drv: o.drv, event: o.event,
-      roster: o.roster ?? b64(world.files.roster.subarray(0, 0x900)), lines: o.lines ?? [], over: o.over, video: Mm1Video.restore(o.video), pollRng: o.pollRng, snd: o.snd, clip: o.clip };
+      roster: o.roster ?? b64(world.files.roster.subarray(0, 0x900)), lines: o.lines ?? [], linePend: o.linePend, over: o.over, video: Mm1Video.restore(o.video), pollRng: o.pollRng, snd: o.snd, clip: o.clip };
   },
   coverage(): CoverageRow[] { return COVERAGE; },
 };
