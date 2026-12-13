@@ -2,13 +2,16 @@
  * The inn and the screen loads as TypeScript (inn.ts, load.ts) against the image (`mm1Oracle.image`), command by command from a new game at the main menu: events,
  * memory, video, frames, the view, the key wait, the roster file, the clock (offset constant to under one instruction). Needs the user's files.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Mm1Engine, type Mm1Cmd, type Mm1State } from './engine';
 import { W, have, withImage, digest, clock, K, play as play0 } from './ml-parity';
 import { diffRuns } from './image';
 import { innCover, innDbg, INN_WAITS } from './inn';
 import { loadCover } from './load';
 import { MENU_WAITS } from './menu';
+
+// audit 2026-12-13: each case runs the image and the ports side by side (6-11 s on a shared machine); the 5 s default timed out under the full suite
+vi.setConfig({ testTimeout: 120000 });
 
 beforeEach(() => new Promise<void>(r => setImmediate(r)));
 

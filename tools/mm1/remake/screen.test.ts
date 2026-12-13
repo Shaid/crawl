@@ -111,6 +111,27 @@ describe.skipIf(!have)('MM1 engine round 3: the game\'s own screen (retail data)
     expect(p.clickAction(st, 100, 60)).toBeNull();
   });
 
+  it('audit 2026-12-13: the encounter and the battle show the game\'s own screen as drawn, with no remake panel over it (the battle driver\'s state)', () => {
+    const st = Mm1Engine.newGame(W(), 3, {});
+    Mm1Engine.step(st, [{ kind: 'encounter' }]);
+    const same = (p: Mm1Presenter) => Buffer.from(p.rgba).equals(Buffer.from(st.video.rgba()));
+    let seen = 0;
+    for (let i = 0; i < 6 && (st.mode === 'greeting' || st.mode === 'battle'); i++) {
+      expect(st.drv, `step ${i}`).toBeDefined();
+      const p = new Mm1Presenter();
+      p.update(st);
+      expect(same(p), `${st.mode} ${i}`).toBe(true);
+      seen++;
+      key(st, 'A');
+    }
+    expect(seen).toBeGreaterThan(1);
+    // null control: the end of the game keeps its panel, so the picture differs from the video there
+    const p = new Mm1Presenter();
+    const over = { ...st, mode: 'over' as const, over: 'test', video: st.video } as Mm1State;
+    p.update(over);
+    expect(Buffer.from(p.rgba).equals(Buffer.from(st.video.rgba()))).toBe(false);
+  });
+
   it('a save made inside a game screen restores and plays on identically, picture included', () => {
     const st = Mm1Engine.newGame(W(), 8, {});
     key(st, 'Q');

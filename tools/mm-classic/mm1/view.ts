@@ -57,7 +57,8 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
   };
   let first = true;
   // debug / audit access (as Black Crypt's `__bcShell`): the live engine state and the presenter
-  (globalThis as unknown as { __mm1Shell?: unknown }).__mm1Shell = { state: st, presenter: pres, command: ctx.command };
+  // audit 2026-12-13: the clip player too (what it issued to the audio service)
+  (globalThis as unknown as { __mm1Shell?: unknown }).__mm1Shell = { state: st, presenter: pres, command: ctx.command, player };
   const surface: ViewSurface = {
     render(_v, frame) {
       sound(frame?.dtMs ?? 0);

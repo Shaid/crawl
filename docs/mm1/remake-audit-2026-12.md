@@ -113,3 +113,65 @@ samples. Debug help: F1 (meet monsters), F2 (the inn). Screenshots `build/audit-
 ### Tests
 
 `npx tsc --noEmit -p .` clean; `npx vitest run --maxWorkers=2 tools/mm-classic tools/mm1 tools/mm2 tools/remake`: 86 files, 1,009 tests passing, 4 skipped (both titles, the shell; 8 tests new or extended this audit).
+
+## Audit 2026-12-13 (after the run-time ports)
+
+Almost all of the play path now runs as TypeScript ports (main loop, explore keys, sheet, menus, inn, creation, chest, spells, services, the battle driver,
+the death screen, the generated special-cell handlers; `tools/mm1/remake/`); only the gates and DEMON stay on the interpreter. Each port has its oracle tests;
+this pass is the end-to-end check in a real browser. Method as on 2026-12-05: one temporary vite dev server, one headless Chromium (Playwright 1.63) at a time,
+a persistent profile for the save / reload step, everything closed at the end. `/tools/remake/index.html?launch=mm1` with `delays=0` for scripted runs, one
+run with the delay playback on (keys sent only once the playback was over), and `mmui=remaster`. State through `window.__mm1Shell` (state, presenter, and now
+the clip `player`), the remaster's regions through `window.__mm1Remaster.scene.regions`, sound through the clip player's `issued` list and the shell audio
+service's log (`window.__crawlAudio.log`). Places were reached with the engine's debug `goto` (square and facing) on the cells of the exported event table, F1
+(meet monsters) and F2 (the inn). No gate or DEMON screen was visited. Screenshots: `build/mm1-audit-1213/` (gitignored).
+
+| Step | Result |
+|---|---|
+| New game: main menu, C, a class / race / alignment / sex digit each, a typed name, Y; Esc to the menu; 1 to the town's inn | works; the new record is listed at the inn |
+| Inn: six Ctrl+letter adds (the full-party line appears), X to the town | works |
+| Walk, turn both ways, a step into a wall (the game's refusal message, no move) | works |
+| Sheet: R 1 (to the backpack), E A (back), R 2, T 2 4 A (an item to member 2), member 2's sheet D A (discarded), Esc | every item moved as the game moves it |
+| Blacksmith (Y, weapons, a purchase: gold down, item in the backpack), food market (Y, pay), temple (its price list, Esc), training (not enough experience), tavern (its menu, Esc) | works |
+| A statue square: its Y / N, then its message lines | works |
+| Rest (Y / N, the result line waits for a key), search (nothing; the key wait) | works |
+| Encounters: greeting, A, a cast (C, level, number, Enter) and attacks to victory, four fights; one surprise round starting straight in the battle | won, experience shared, cast charged |
+| Search after a fight: the chest screen, 1 open, a member who is down refused, a healthy member opens it, the gold shared | works |
+| Save in an event screen and in explore, reload the page, load both | a hash of DS + CS + the video planes, the mode and the engine tick equal after load; one key with fixed polls from the loaded battle-time save gives the same hash as from the live state; walking on works |
+| The town's outside passage (Y) to an outdoor screen, walk and turn there | works (outdoor view drawn) |
+| Party death: an outdoor fight with block only to the end, the death screen, Enter, main menu, the town's inn (roster back) | works |
+| Delay playback on: three fights, 10-16 s of playback each, a chest | no stall; 18 clips issued and played |
+| Remaster: main menu, inn and town by clicks on the listed key buttons, the movement pad, a character card to the sheet, a battle won by clicks on the option buttons | works |
+| Keys: time from the key press to the engine's tick moving | 20-140 ms (median about 57 ms over about 600 keys and clicks); no key over 150 ms |
+| Console | no errors, no warnings in any run |
+
+Fuzz (Node, no browser): `tools/mm-classic/fuzz.ts mm1` seeds 11, 12, 13 at 1,500 steps each (37-41 s each; explore, the inn and main menu, cell and explore
+events, greeting, battle command / view / use / exchange / cast / fight target): 0 findings. `--mouse` seed 14, 1,000 steps: 334 waits checked, 0 with no way
+out. `tools/mm1-on-mm2/fuzzer.ts` seed 3, 600 steps (front end, explore, commands, events, battle, one game over): 0 findings.
+
+### Fixed
+
+1. **A remake panel covered the game's own encounter and battle screens.** `Mm1Presenter.update` drew the rounds 1-3 panel (a framed box with the monsters'
+   levels and hit points and the option letters, in the view window) whenever `st.drv` was set, so since the battle driver (rt-port P3) every encounter and
+   battle hid the game's monster picture and the top of its monster list under it. The panel is only for old saves that still replay the rounds 1-3 ports
+   (`greet` / `battle`) and for the end of the game; the battle driver draws the game's screens through the screen ports. Fix: `st.drv` dropped from the
+   condition (`tools/mm-classic/mm1/presenter.ts`). Test: `tools/mm1/remake/screen.test.ts` "audit 2026-12-13": through an encounter and its first battle waits
+   the presenter's picture equals the video's pixel for pixel (fails before the fix at the first battle wait); null control: the end of the game keeps its panel.
+   The remaster's battle layout showed the game's screen without the panel in this run (`23-remaster-battle.png`); the original mode was affected.
+2. Debug hook: `window.__mm1Shell.player` (the clip player; what it issued) for sound checks (`tools/mm-classic/mm1/view.ts`, view only).
+
+### Open
+
+1. **The remaster's message pane lists the screen's printed pieces** (`mm1-remaster-log-pieces`, new, low): in battle the party order grid's digits and the
+   member numbers each take a line. The shell's own log groups pieces into screen lines (`Mm1LogLines`, which needs the row of each piece); the remaster reads
+   `st.lines`, which carries no row.
+2. Notes, not bugs: the debug `goto` is ignored while a game screen waits for a key (the engine only takes it in explore); a key that ends a message wait in
+   explore is the game's next command (Enter = forward), as the image does; the shell's slot list shows the session's command count as "tick", not the
+   engine's tick.
+
+### Tests
+
+`npx tsc --noEmit -p .` clean; `npx vitest run --maxWorkers=2 tools/mm1 tools/mm-classic tools/mm1-on-mm2`: 71 files, 757 passed, 54 skipped, 1 failed: `remake/handlers.test.ts` CAVE1 hit its
+900 s timeout inside the full run (CPU contention); alone it passes in 468 s (it passed in the first full run too). The first full run also timed out six
+image-vs-port cases in `arrival`, `create`, `inn` and `menu` `.test.ts` at vitest's 5 s default (6-11 s each); those files now set a 120 s timeout as the other
+image-parity files do, and pass (28 / 28). New: 1 test (`screen.test.ts` "audit 2026-12-13"; fails without the presenter fix). Open: `mm1-handlers-test-time`
+(the CAVE1 case's run time is close to its timeout on a shared machine).

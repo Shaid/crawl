@@ -3,12 +3,15 @@
  * frames, the view, the key wait, the roster file, the clock (offset constant to under one instruction). Needs the user's files.
  * Names are made up by the test (letters and punctuation), never read from the game; the stats are set in memory by each case (test data).
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Mm1Engine, type Mm1Cmd, type Mm1State } from './engine';
 import { W, have, withImage, digest, clock, K } from './ml-parity';
 import { diffRuns } from './image';
 import { createCover, createDbg, CREATE_WAITS } from './create';
 import { MENU_WAITS } from './menu';
+
+// audit 2026-12-13: each case runs the image and the ports side by side (6-11 s on a shared machine); the 5 s default timed out under the full suite
+vi.setConfig({ testTimeout: 120000 });
 
 beforeEach(() => new Promise<void>(r => setImmediate(r)));
 

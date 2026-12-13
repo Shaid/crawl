@@ -172,8 +172,10 @@ export class Mm1Presenter {
     this.sig = sig;
     st.video.dirty = false;
     this.rgba.set(st.video.rgba());
-    // round 4: the encounter and the battle are drawn by the game's own display routines (run from the image); only the end of the game keeps a panel
-    if (v.mode === 'over' || st.greet || st.battle || st.drv) this.panel(st, v);
+    // round 4: the encounter and the battle are drawn by the game's own display routines (run from the image); only the end of the game keeps a panel.
+    // Audit 2026-12-13: not for the P3 battle driver (`st.drv`): it draws the game's own encounter and battle screens through the screen ports, and the
+    // panel had covered the monster picture and list since P3; the panel is for the rounds 1-3 replays of old saves (`greet` / `battle`) only
+    if (v.mode === 'over' || st.greet || st.battle) this.panel(st, v);
     return true;
   }
 

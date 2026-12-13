@@ -2,10 +2,13 @@
  * `stclr` 0x11D3, `encountr` 0x45FD and the door trap 0x3749 as TypeScript (arrival.ts) against the image (`mm1Oracle.image`), command by command, the
  * hand-over to the battle driver included (both paths stop at `encounter` 0x2F87 and start the driver from the same state). Needs the user's files.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Mm1Engine, mm1Oracle, type Mm1Cmd, type Mm1State } from './engine';
 import { W, have, withImage, digest, clock, K, play } from './ml-parity';
 import { arrCover, arrDbg } from './arrival';
+
+// audit 2026-12-13: each case runs the image and the ports side by side (6-11 s on a shared machine); the 5 s default timed out under the full suite
+vi.setConfig({ testTimeout: 120000 });
 
 // a macrotask before each test: the worker answers vitest's RPC between long synchronous tests (else `Timeout calling "onTaskUpdate"` once a
 // file's consecutive synchronous tests pass 60 s; port-parity.test reproduced it alone)

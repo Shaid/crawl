@@ -3,11 +3,14 @@
  * memory, video, frames, the view, the key wait, the roster file, the clock (offset constant to under one instruction). Needs the user's files.
  * No name is typed from the game: renames use made-up letters and are compared structurally.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Mm1Engine, type Mm1Cmd, type Mm1State } from './engine';
 import { W, have, withImage, digest, clock, K, play as play0 } from './ml-parity';
 import { diffRuns } from './image';
 import { menuCover, menuDbg, MENU_WAITS } from './menu';
+
+// audit 2026-12-13: each case runs the image and the ports side by side (6-11 s on a shared machine); the 5 s default timed out under the full suite
+vi.setConfig({ testTimeout: 120000 });
 
 // a macrotask before each test: the worker answers vitest's RPC between long synchronous tests (else `Timeout calling "onTaskUpdate"` once a
 // file's consecutive synchronous tests pass 60 s; port-parity.test reproduced it alone)

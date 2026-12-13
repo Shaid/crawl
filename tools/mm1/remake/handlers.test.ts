@@ -128,7 +128,8 @@ describe.skipIf(!have)('gate exits (the user\'s overlays)', () => {
 /** the overlays the default run checks (bounded: small ones whose search runs in seconds, a castle, a dungeon level; a town's search runs for a minute or
  *  more without yielding, which starves vitest's RPC); OVR_PARITY=all or NAME,... for more (the full check is the grading run, grade-handlers.ts) */
 const NAMES = Object.keys(modules).sort();
-const DEFAULT = ['PP3', 'UDRAG2', 'ENF1', 'CAVE1'];
+// (CAVE1 left out 2026-12-13: its search reaches phase 3 and runs ~8 min; OVR_PARITY=CAVE1 runs it)
+const DEFAULT = ['PP3', 'UDRAG2', 'ENF1'];
 const ONLY = process.env.OVR_PARITY === 'all' ? NAMES : process.env.OVR_PARITY?.split(',') ?? DEFAULT;
 describe.skipIf(!have)('generated handlers equal the image run (coverage-guided scripts per overlay)', () => {
   for (const name of NAMES) {
