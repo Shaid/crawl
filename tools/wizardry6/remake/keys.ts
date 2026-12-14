@@ -3,15 +3,20 @@
  * command menus are not harnessed); pure, no DOM, so it is testable. One command per player action; there is no clock.
  */
 import type { W6Cmd, W6View } from './engine';
+import { CLASS_NAMES as CLASSES, RACE_NAMES as RACES } from './party';
 
 export class W6Keys {
   /** the party member the digit keys selected */
   sel = 0;
   /** the trap id the disarm key will name (cycled by N; the real game shows a menu of 16) */
   guess = 1;
+  /** roster screen: the roster line the cursor is on, the name being typed (null = not typing), the menu cursor in a creation menu */
+  rsel = 0; name: string | null = null; msel = 0;
 
-  key(code: string, v: W6View): W6Cmd | null {
+  /** `ch` = the typed character (DOM `KeyboardEvent.key`) for the name line */
+  key(code: string, v: W6View, ch?: string): W6Cmd | null {
     if (v.gameOver) return null;
+    if (v.mode === 'create' && v.create) return this.createKey(code, v, ch);
     const digit = /^Digit([1-6])$/.exec(code);
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }
     switch (v.mode) {
@@ -56,10 +61,97 @@ export class W6Keys {
     }
     return null;
   }
+
+  /** the roster screen and creation (shell policy: the game's own screens are mouse menus and its command reader, game-rules 13.1) */
+  private createKey(code: string, v: W6View, ch?: string): W6Cmd | null {
+    const cv = v.create!, cg = cv.cg;
+    if (!cg) {
+      if (this.name !== null) {
+        if (code === 'Enter') { const n = this.name; this.name = null; return n ? { kind: 'cgNew', name: n } : null; }
+        if (code === 'Escape') { this.name = null; return null; }
+        if (code === 'Backspace') { this.name = this.name.slice(0, -1); return null; }
+        const c = (ch ?? (/^Key([A-Z])$/.exec(code)?.[1] ?? '')).toUpperCase();
+        if (/^[A-Z0-9 .'-]$/.test(c) && this.name.length < 7) this.name += c;
+        return null;
+      }
+      const n = cv.roster.length;
+      switch (code) {
+        case 'KeyN': this.name = ''; return null;
+        case 'ArrowUp': this.rsel = n ? (this.rsel + n - 1) % n : 0; return null;
+        case 'ArrowDown': this.rsel = n ? (this.rsel + 1) % n : 0; return null;
+        case 'KeyP': case 'Enter': { const r = cv.roster[this.rsel]; return r && !r.inParty ? { kind: 'partyAdd', slot: r.slot } : null; }
+        case 'KeyX': return v.party.length ? { kind: 'partyRemove', n: v.party.length - 1 } : null;
+        case 'Delete': { const r = cv.roster[this.rsel]; return r && !r.inParty ? { kind: 'rosterDelete', slot: r.slot } : null; }
+        case 'KeyB': return { kind: 'begin' };
+      }
+      return null;
+    }
+    const cg2 = cg;
+    const menu = (): W6Cmd | null => {
+      const on = cg2.offered.map((f, i) => (f ? i : -1)).filter(i => i >= 0);
+      if (!on.length) return null;
+      if (!on.includes(this.msel)) this.msel = on[0];
+      const at = on.indexOf(this.msel);
+      if (code === 'ArrowUp') { this.msel = on[(at + on.length - 1) % on.length]; return null; }
+      if (code === 'ArrowDown') { this.msel = on[(at + 1) % on.length]; return null; }
+      if (code === 'Enter' || code === 'Space') { const i = this.msel; this.msel = 0; return { kind: 'cg', op: 'choose', v: i }; }
+      return null;
+    };
+    switch (cg.stage) {
+      case 'race': case 'gender': case 'class': case 'confirm': return menu();
+      case 'attr': case 'skill': case 'portrait': {
+        const c = ({ ArrowLeft: 1, Minus: 1, ArrowUp: 2, ArrowRight: 3, Equal: 3, ArrowDown: 4, Enter: 5 } as Record<string, number>)[code];
+        return c ? { kind: 'cg', op: 'cmd', v: c } : null;
+      }
+      case 'karma':
+        if (code === 'Space' || code === 'KeyR') return { kind: 'cg', op: 'karma', v: 0 };
+        if (code === 'Enter') return { kind: 'cg', op: 'karma', v: 1 };
+        return null;
+      case 'spell': {
+        const n = cg.spells.candidates.length;
+        if (!n) return null;
+        if (code === 'ArrowUp') { this.msel = (this.msel + n - 1) % n; return null; }
+        if (code === 'ArrowDown') { this.msel = (this.msel + 1) % n; return null; }
+        if (code === 'Enter' || code === 'Space') { const id = cg.spells.candidates[Math.min(this.msel, n - 1)].id; this.msel = 0; return { kind: 'cg', op: 'spell', v: id }; }
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+const ATTR_NAMES = ['STR', 'INT', 'PIE', 'VIT', 'DEX', 'SPD', 'PER', 'KAR'];
+
+/** the roster screen and creation as text lines */
+function createLines(v: W6View, k: W6Keys): string[] {
+  const cv = v.create!, out: string[] = [];
+  out.push(`ROSTER  party ${v.party.length}/6: ${v.party.map(p => p.name).join(', ') || '(none)'}`);
+  cv.roster.forEach((r, i) => out.push(`${!cv.cg && i === k.rsel ? '>' : ' '} ${r.name.padEnd(8)} ${r.race.padEnd(9)} ${r.cls.padEnd(9)} L${r.level}${r.inParty ? '  (in party)' : ''}`));
+  const cg = cv.cg;
+  if (!cg) {
+    out.push(k.name !== null ? `name: ${k.name}_   Enter create, Esc cancel` : 'N new character, Up/Down select, P/Enter add to party, X remove last member, Delete delete, B begin');
+    return out;
+  }
+  out.push(`creating ${cg.name}: ${cg.race || '-'} ${cg.gender ? 'female' : cg.stage === 'race' || cg.stage === 'gender' ? '' : 'male'} ${cg.cls}  stage ${cg.stage.toUpperCase()}`);
+  out.push(`  ${cg.attrs.map((a, i) => `${ATTR_NAMES[i]} ${a}`).join(' ')}   bonus ${cg.pool}${cg.hp ? `  HP ${cg.hp} ST ${cg.stamina}` : ''}`);
+  const menuLine = (names: readonly string[]) => cg.offered.map((f, i) => (f ? `${i === k.msel ? '>' : ' '}${names[i] ?? i}` : '')).filter(Boolean).join(' ');
+  switch (cg.stage) {
+    case 'race': out.push(`  race: ${menuLine(RACES)}   Up/Down, Enter`); break;
+    case 'gender': out.push(`  gender: ${menuLine(['male', 'female'])}   Up/Down, Enter`); break;
+    case 'class': out.push(`  class: ${menuLine(CLASSES)}   Up/Down, Enter`); break;
+    case 'confirm': out.push(`  keep this character? ${menuLine(['save', 'discard'])}   Up/Down, Enter`); break;
+    case 'attr': out.push(`  attribute ${ATTR_NAMES[cg.cursor]}: Up/Down select, Right/= add, Left/- remove, Enter done (bonus must be spent)`); break;
+    case 'karma': out.push(`  karma rolls ${cg.karmaRolls}: Space roll again, Enter keep`); break;
+    case 'portrait': out.push(`  portrait ${cg.portrait}: Left/Right, Enter`); break;
+    case 'skill': out.push(`  skills page ${cg.skills.page}, ${cg.skills.points} points: ${cg.skills.list.map((s, i) => `${i === cg.cursor ? '>' : ''}${s.id}=${s.value}`).join(' ')}   Up/Down, Right add, Left remove, Enter next page`); break;
+    case 'spell': out.push(`  choose a spell (group ${cg.spells.group}): ${cg.spells.candidates.map((s, i) => `${i === k.msel ? '>' : ' '}${s.name}`).join(' ')}   Up/Down, Enter`); break;
+  }
+  return out;
 }
 
 /** the HUD as plain text lines (the shell only prints them) */
 export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
+  if (v.mode === 'create' && v.create) return [...createLines(v, k), '', ...log.slice(-12)];
   const out: string[] = [];
   out.push(`level ${v.levelId} region ${v.region} (${v.local.x},${v.local.y}) ${'NESW'[v.pose.facing]}  clock ${v.clock}  ${v.mode.toUpperCase()}${v.gameOver ? ' - GAME OVER' : ''}  ahead: ${v.ahead.door === 'none' ? ['open', 'doorway', 'wall', 'door'][v.ahead.code] : v.ahead.door + ' door'}`);
   v.party.forEach((p, i) => out.push(`${i === k.sel ? '>' : ' '}${i + 1} ${p.name.padEnd(9)} ${p.cls.padEnd(9)} L${String(p.level).padEnd(2)} ${String(p.hp).padStart(3)}/${String(p.maxHp).padEnd(3)} st${String(p.stamina).padStart(3)} xp${p.xp}${p.cond ? ` cond ${p.cond}` : ''}${p.tired ? ' tired' : ''}`));

@@ -9,6 +9,8 @@ import { W6Keys, hudLines } from './keys';
 import type { EngineEntry, AssetAccess } from '../../remake/registry';
 
 const k = (cmd: W6Cmd, repeat = false) => ({ cmd, repeat });
+/** the mode-aware key policy the in-shell view uses on the roster / creation screens (its cursors are shared with the HUD) */
+export const shellKeys = new W6Keys();
 export const W6_KEYMAP: Record<string, { cmd: W6Cmd; repeat: boolean }> = {
   KeyW: k({ kind: 'move', dir: 'forward' }, true), ArrowUp: k({ kind: 'move', dir: 'forward' }, true),
   KeyS: k({ kind: 'move', dir: 'back' }, true), ArrowDown: k({ kind: 'move', dir: 'back' }, true),
@@ -36,9 +38,9 @@ export const w6Entry: EngineEntry = {
   bind: async assets => makeEngine(await w6Assets(assets)),
   hints: {
     keymap: W6_KEYMAP,
-    help: 'W/S/A/D move, Q/E turn, R camp, U pick the lock ahead, M meet wandering monsters (debug), K chest (debug); in a fight Space plays a round (F run / H hide for everyone first); T takes loot, L leaves.',
+    help: 'New game: the roster screen (N new character, type a name, Enter; menus Up/Down + Enter; attributes and skills arrows + Enter; P adds to the party, B begins). W/S/A/D move, Q/E turn, R camp, U pick the lock ahead, M meet wandering monsters (debug), K chest (debug); in a fight Space plays a round (F run / H hide for everyone first); T takes loot, L leaves.',
     describeEvent: (e: W6Event) => (e.what === 'turn' || e.what === 'bump' ? null : `${e.tick} ${describeEvent(e)}`),
-    hud: (v: W6View) => hudLines(v, new W6Keys(), []).slice(0, 9),
+    hud: (v: W6View) => hudLines(v, shellKeys, []).slice(0, v.mode === 'create' ? 24 : 9),
     newGameOptions: {},
     viewUrl: '/tools/walker/index.html?game=wizardry6&play=1',
     viewFactory: async ctx => (await import('./view-factory')).createW6View(ctx),

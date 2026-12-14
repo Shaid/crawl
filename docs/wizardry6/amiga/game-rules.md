@@ -22,6 +22,10 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 | 3 Spells and skills | 82-row spell table (realm, level, SP cost, caster mask) and who-can-learn mask (code + data); caster groups; spell tier from skill (`skill/18+1`); SP pools per realm; known-spell bitset; skill array offsets and the 30 skill names | per-spell effects (`CODE+0x289a4`, `0x27b26`, `0x2ebb6`, `0x2ef36`), skill use and skill-point award, mapping of class to caster group |
 | 4 World | chest trap names, loot table drives chest contents (code/data) | rest, food, poison, doors/traps beyond movement, the 19 stubbed entity kinds, scripted events (section 6) |
 
+## 2026-12-14 status summary (pass 8)
+
+Character creation (`LAB_123C` whole), the PCFILE roster save and party formation from the roster are harness-verified (section 13); new characters' starting HP / stamina / skills are now known. Correction: `CODE+0x2ebb6` / `0x2ef36` are creation routines, not spell effects. Open: equipment-derived AC, who equips a new character's items, rename / portrait change.
+
 ## 2026-11-25 status summary (pass 5)
 
 Item use, party swap, post-combat outcome, the per-step world tick (hunger, regeneration, poison, forced camp, wipe), camp, the random-encounter pick and the chest-disarm decision are harness-verified (section 10); two earlier claims were corrected (the "call for help" action is a banner; the `+412` "engaged" flag is a name-identification flag).
@@ -584,6 +588,49 @@ Spells 26, 28, 29, 44, 54, 69, 74, 79 moved from `switch` cases in `spells.ts` i
 
 ### 12.7 Rerun
 `tools/wizardry6/oracle/combat6.py <trap|dmg|status|cond|pick> out.json --n N --seed S`, then `W6_TRAP_VECTORS=... W6_DMG_VECTORS=... W6_STATUS_VECTORS=... W6_COND_VECTORS=... W6_PICK_VECTORS=... npx vitest run tools/wizardry6/__tests__/traps.test.ts`; makers `dispatch|k3|k16|k6|mark|trig` -> `W6_DISPATCH_VECTORS`, `W6_K3_VECTORS`, `W6_K16_VECTORS`, `W6_K6_VECTORS`, `W6_MARK_VECTORS`, `W6_TRIG_VECTORS` with `__tests__/entities.test.ts`; makers `inspect|canact|picklock|train` -> `W6_INSPECT_VECTORS`, `W6_CANACT_VECTORS`, `W6_PICKLOCK_VECTORS`, `W6_TRAIN_VECTORS` with `__tests__/thief.test.ts`.
+
+## 13. Pass 8 (2026-12-14): character creation, the roster file and party formation
+
+Method as passes 2-7, but the unit is a **whole flow**: `tools/wizardry6/oracle/chargen.py` runs `LAB_123C` (`CODE+0x2fb10`, the create-a-character routine the roster menu calls after the name is accepted) from start to finish under Unicorn. Only presentation and OS callees are stubbed: the mouse menu `CODE+0x29e64` (answers from a script and logs what it offered), the command reader `CODE+0x29bfe` (logs the screen and the command), the spell picker `CODE+0x2c574` (logs the candidates, answers an id), the portrait screen's input `CODE+0x2f69a`, the record read/write wrapper `CODE+0x29b72` (logs record, slot and mode), the item-record reader `CODE+0x9fc` (serves a 74-byte record and logs the id) and `fwrite` `CODE+0x5564a` (logs the header bytes). Text output (`jt -32556`) advances the window cursor (the attribute screen waits on it); the karma screen's stop poll (`jt -32604`) is scripted. The random generator, arithmetic, string compares and every record write run for real. The creation tables (below) are instruction immediates and strings inside `CODE`; the harness writes **synthetic** tables over them (and flushes Unicorn's translation cache), so committed vectors hold no retail bytes. With `--retail` the game's own tables and item records are used; those runs go to `oracle/generated/` only.
+
+### 13.1 Status
+
+| System | Code | Grade | Vectors (0 mismatches) | Committed subset |
+|---|---|---|---|---|
+| Creation `LAB_123C` whole: race menu and `LAB_1188`/`LAB_1155` (raise to the race's letters), gender `LAB_1198`, bonus pool, class gate `LAB_115F`/`LAB_1158`, class raise `LAB_1175`, attributes `LAB_11A2`, finalise `LAB_123A` (`LAB_1203` vitals, `LAB_11FC` skills, `LAB_121B` realms and picks, `LAB_11D8` resists), karma `LAB_11B8`, `LAB_11C0`, portrait `LAB_122E`, items `LAB_11CD`/`LAB_11C1`, skill screen `LAB_10FE`/`LAB_10A1`, spell picks `LAB_1144`, the save question and the PCFILE write | `chargen.ts` `Creation` | **harness** | 500 + 400 synthetic, 300 on the user's own tables (retail, generated/ only) | `chargen-vectors.json` (60: all 14 classes, 11 races, both genders, spells, skills, the fixed pool, a discard) |
+| Roster file header, save, delete, free slot `LAB_1245`, name check `LAB_124A` | `pcSave`, `pcDelete`, `pcFreeSlot`, `pcNameTaken` | **harness** for the save (header and record bytes in every saving vector); **code** for delete / free slot / name check | - | - |
+| Party add `LAB_0410` (`CODE+0x8410`) and remove `LAB_0413` (`CODE+0x84cc`), position rule `LAB_037C` | `partyAdd`, `partyRemove`, `freePosition` | **harness** (footprint diff, picker / record read / portrait / redraw stubbed) | 200 | `party-vectors.json` (24) |
+| Creation tables read from the user's `Bane` | `readChargenTables` (switch tables at the six sites in `CHARGEN_SWITCHES`) | **harness** (the 300 retail runs replay in TypeScript with the tables read from the file) | - | - |
+
+Correction: `CODE+0x2ebb6` and `CODE+0x2ef36`, listed in the 2026-11-23 summary as "per-spell effects", are creation routines: `LAB_11FC` (starting skills) and `LAB_1203` (age, HP, stamina, carrying capacity). This also closes "new-character starting HP / stamina / skills" in section 1 (**harness**).
+
+### 13.2 The flow (**harness**)
+
+1. The record is cleared and the name copied in (the roster menu's name line `LAB_104D` allows 7 characters; the duplicate check `LAB_124A` compares against every roster slot whose flag is non-zero; the slot is the first free one, `LAB_1245`). `-10456(A4)` (cleared by the menu before the call) forces the bonus pool, see 3.
+2. **Race** (11 entries, all offered). Each of the eight attributes (`+300..+307`) is raised to the race's letter value minus `'A'` when it is below it.
+3. **Gender** (2). Gender 1 moves STR -2, PER +1, KAR +1. Then the **bonus pool** `-10454(A4)` = `Random(6) + 5`, +8 for each of two `Random(20) == 0`; with `-10456 == 1` the pool is a fixed value (the three rolls are still drawn).
+4. **Class**: a class is offered when raising each attribute to the class minimum costs no more than the pool (one point per step); one class is also gated on gender 1. The choice raises the attributes and spends the pool.
+5. **Attributes**: a cursor over seven attributes (KAR is not offered) with the command reader: 1 remove a point added here, 2 up, 3 add (below 18 and pool > 0), 4 down, 5 done (only when the pool is spent).
+6. **Finalise** `LAB_123A`: `+425`, `+426` = 1, `+427` = SPD + 1, `+430` = 100; `LAB_1203`: `+422` = 1, `+423` = 10, age `+8` (long) = `Random(1000) + 6570`, HP from a per-class die / bonus with VIT adjustments, stamina `3*(2*VIT + STR)` and capacity `3*(2*STR + VIT)` with the VIT / STR > 15 / > 17 steps, one race scaling capacity by 2/3, `LAB_11FC` (skill points `+424` = `Random(9) + 10` and per-class starting skill formulas, called between the HP roll and the formulas); `LAB_121B`: the six realm bytes `+284..+289` (a per-class base plus VIT > 15 and race adjustments, at least 1) and the spell-pick counts `+280..+283`; condition, tier and item counts cleared, level `+36` = 1, `+38` = 1, the eight hand slots `+272..+279` = 0xff; `LAB_11D8`: resistances from the class's letter string, race cases and attribute bonuses, and the bytes `+352..+359`.
+7. **Karma** `LAB_11B8`: KAR = `Random(19)` (+1 for gender 1), rolled at least once and again until the player stops; then `LAB_11C0` writes `+360+k` = `40 - 4*(KAR - 9)` for 32 bytes (the routine's absolute value is dead code: the preceding `TST` clears carry).
+8. **Portrait** `+412` (42 pictures; 1 previous, 3 next, 5 done).
+9. **Items** `LAB_11CD`: the class's starting item ids, each placed by `LAB_11C1` in the next slot `+64+8n` (id; count byte from item bytes 22/23/20; bytes 60/61; word 30; flags from item byte 59) and its weight added to `+32`.
+10. **Skills** (only when `+424 > 0`): four pages of 10, 7, 5 and 8 skills; a skill is listed when the class's page string has a '1' there or the skill is already above 0; page 3 (the five special skills) is skipped unless one of them started above 0; commands as the attribute screen (below 100, points left); 5 turns the page and the screen ends when no points remain.
+11. **Spells**: for each caster group with picks left, the picker offers the level-1 spells of the group's caster mask the character does not know; a pick sets the known bit and adds its cost to the realm's SP pool (at least the spell's minimum). A group with no candidates would loop forever in the game (no vector; the port skips it).
+12. **Save?** (message 0x45a): 0 writes the record to its slot (`LAB_1043` mode 1), sets the slot flag to 1 and writes the 24-byte header back; 1 discards.
+
+### 13.3 The roster file PCFILE.DBS (**data** + **harness**)
+
+24-byte header: record size (word, 432), slot count (word, 16), data offset (long, 24), 16 slot flags (0 free, 1 in the roster, 2 in the party). The header is mirrored in memory at `A4-29130` (flags at `A4-29122`). Records follow at `24 + slot*432`. Party formation (`LAB_0410`): the picker returns a roster list index, the slot `-11472(A4)[idx]` is read, its flag set to 2, the slot and the lowest free position 0..5 (`LAB_037C`) recorded at `-15330` / `-15318`, the record copied to party slot n and the count `-15306` raised; removal (`LAB_0413`) sets the flag back to 1 and moves later members, slots and positions down.
+
+### 13.4 In the remake
+
+`tools/wizardry6/remake/engine.ts`: a new game starts in a `create` mode (the roster screen) unless `start: 'stub'` (or a `party` of templates) asks for the old template party. Commands `cgNew` (name, slot, creation), `cg` (one menu choice / reader command / karma decision / spell id), `partyAdd`, `partyRemove`, `rosterDelete`, `begin`. The roster is kept in PCFILE layout in the save (save version 2; version 1 saves load with the world's roster); a creation in progress is saved as its inputs plus the generator state it started at and replayed on restore. The world reads the creation tables from the user's `Bane` at load and the user's own `pcfile.dbs` when present. Keys (`keys.ts`, also the shell surface's key hook): N new, typed name, Enter; Up/Down + Enter in menus; arrows (Left remove, Right add, Up/Down move) + Enter on the attribute / skill / portrait screens; Space roll again / Enter keep for karma; P add, X remove, Delete delete, B begin.
+
+Not modelled: the screens' drawing, the roster menu's other entries (rename `LAB_125F`, portrait change `LAB_1262`), and who equips a new character's items (`+272` stays 0xff; the stub party's equip copy is still hyp). Equipment-derived **AC** stays open: the combat struct's AC byte `+0x26` (section 7) has no harnessed writer (TODO `w6-party-ac`).
+
+### 13.5 Rerun
+`tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/chargen.py vectors tools/wizardry6/oracle/generated/chargen-full.json --n 400 --seed 5`, `... vectors tools/wizardry6/oracle/generated/chargen-retail.json --n 300 --seed 21 --retail`, `... party tools/wizardry6/oracle/generated/party-full.json --n 200 --seed 6`; committed subsets with `chargen.py subset IN OUT --n N`; then `W6_CHARGEN_VECTORS=... W6_PARTY_VECTORS=... npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/chargen.test.ts` (the retail replay runs when `oracle/generated/chargen-retail.json` or `W6_CHARGEN_RETAIL` exists and `data/` is present).
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

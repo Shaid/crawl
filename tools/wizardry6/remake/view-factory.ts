@@ -8,6 +8,7 @@ import { validateDungeonLevelFile, validateSlotTableFile } from '@seer-project/d
 import type { AtlasMeta } from '@seer-project/core';
 import { Wizardry6View, type GameView } from '../../walker/games';
 import { fetchJSON, tryFetchJSON, decodePNGToRGBA, loadBank } from '../../walker/bc-loader';
+import { shellKeys } from './shell-entry';
 import { createWalkerSurface } from '../../remake/walker-surface';
 import { W6TriggerState, type W6LevelLinks } from '../movement';
 import type { CellPlanes } from '../evaluate-cell';
@@ -46,5 +47,15 @@ export async function loadW6WalkerView(assetBase: string, levelId: number, pose:
 
 export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   const poseOf = (v: W6View): Pose => ({ level: v.pose.level, x: v.pose.x, y: v.pose.y, facing: v.pose.facing as 0 | 1 | 2 | 3 });
-  return createWalkerSurface(ctx, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose) });
+  return createWalkerSurface(ctx, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose) }).then(surface => {
+    // the roster screen and creation need a mode-aware policy (typed names, menu cursors) the shell's static key map cannot give
+    const prev = surface.key?.bind(surface);
+    surface.key = e => {
+      const v = W6Engine.view(ctx.state() as W6State);
+      if (v.mode !== 'create') return prev ? prev(e) : false;
+      if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
+      return true;
+    };
+    return surface;
+  });
 }

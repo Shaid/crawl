@@ -21,7 +21,8 @@ import { lootRoll, type LootItem } from '../endcombat';
 import { giveItem, lootBlocksExit, removeListEntry, chestTreasureStep } from '../divvy';
 import { chestTrap, pickTrap } from '../traps';
 import { canAct, inspectChest, pickLock } from '../thief';
-import { applyRuns, baseImage, diffRuns, freshMem, A4, L2_BASE, L2_STRIDE, L3_BASE, L3_STRIDE, LEVELS, SEC1, SEC4, SEC7 } from './image';
+import { Creation, emptyPcFile, partyAdd, partyRemove, pcNameTaken, pcRecord, pcSave, readChargenTables, type ChargenTables, type Stage } from '../chargen';
+import { applyRuns, baseImage, codeHunk, dataHunk, diffRuns, freshMem, A4, L2_BASE, L2_STRIDE, L3_BASE, L3_STRIDE, LEVELS, SEC1, SEC4, SEC7 } from './image';
 import { parseLevel, type W6Level } from './levels';
 import { CLASS_NAMES, RACE_NAMES, STARTER_PARTY, writeCharacter, type CharTemplate } from './party';
 import type { Ctx } from '../planner';
@@ -39,6 +40,10 @@ export interface W6World {
   xp: number[][];
   /** message text by id (4000 + spell id = spell name, 5300 + trap id = trap name); absent = names fall back to ids */
   msg?: (id: number) => string | undefined;
+  /** the creation tables read from the user's Bane at load (chargen.ts) */
+  chargen?: ChargenTables;
+  /** the roster file a new game starts from: the user's own pcfile.dbs when present, else an empty one in the game's layout */
+  pcfile?: Uint8Array;
 }
 
 export type Dir = 'forward' | 'back' | 'left' | 'right';
@@ -62,10 +67,21 @@ export type W6Cmd =
   /** debug / stub entry points for what the entity kinds would do */
   | { kind: 'encounter'; id?: number }
   | { kind: 'chest'; trapMask?: number; treasure?: number }
-  | { kind: 'warp'; level: number; x: number; y: number; facing?: number };
+  | { kind: 'warp'; level: number; x: number; y: number; facing?: number }
+  /** the roster screen ('create' mode): start a character (LAB_1251: name check, free slot, LAB_123C) */
+  | { kind: 'cgNew'; name: string }
+  /** one input to the creation in progress: a menu choice, a command-reader command (1 remove, 2 up, 3 add, 4 down, 5 done;
+   *  portrait 1 previous, 3 next, 5 done), karma (0 roll again, 1 keep) or a spell id */
+  | { kind: 'cg'; op: 'choose' | 'cmd' | 'karma' | 'spell'; v: number }
+  /** party formation from the roster (LAB_0410 add, LAB_0413 remove) and roster delete (LAB_125C) */
+  | { kind: 'partyAdd'; slot: number }
+  | { kind: 'partyRemove'; n: number }
+  | { kind: 'rosterDelete'; slot: number }
+  /** leave the roster screen with the formed party */
+  | { kind: 'begin' };
 
 export type W6Event = { tick: number; what: string; [k: string]: unknown };
-export type Mode = 'explore' | 'combat' | 'loot' | 'chest' | 'over';
+export type Mode = 'create' | 'explore' | 'combat' | 'loot' | 'chest' | 'over';
 export interface Pose { level: number; x: number; y: number; facing: number }
 
 export interface FightInfo {
@@ -92,9 +108,18 @@ export interface W6State {
   chest: ChestInfo | null;
   /** does turning in place also run the world tick? (code reading of LAB_08A7 says yes, not confirmed in play; default off) */
   tickOnTurn: boolean;
+  /** the roster file (PCFILE.DBS layout: 24-byte header, 16 x 432-byte records); its slot flags live in memory at A4-29122 as in the game */
+  roster: Uint8Array;
+  /** the creation in progress: its inputs from the generator state it started at (saved, replayed on restore) */
+  create: CreateInfo | null;
+  /** start options kept for `begin` */
+  start?: { level?: number; x?: number; y?: number; facing?: number };
 }
+export type CgInput = { op: 'choose' | 'cmd' | 'karma' | 'spell'; v: number };
+export interface CreateInfo { name: string; slot: number; rng0: [number, number, number]; inputs: CgInput[]; cg?: Creation }
 
-export interface W6NewGame { party?: CharTemplate[]; tickOnTurn?: boolean; level?: number; x?: number; y?: number; facing?: number }
+/** `start: 'create'` (the default) opens the roster screen with the game's character creation; `'stub'` (or a `party` of templates) starts in the dungeon with the engine's template party (party.ts) */
+export interface W6NewGame { start?: 'create' | 'stub'; party?: CharTemplate[]; tickOnTurn?: boolean; level?: number; x?: number; y?: number; facing?: number }
 
 const G = (d: number): number => A4 + d;
 const CHEST_ADDR = 0x4a0000;
@@ -547,6 +572,7 @@ function doLoot(st: W6State, cmd: W6Cmd, emit: Emit): void {
 function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
   const refuse = (why: string) => emit('refused', { why, cmd: cmd.kind });
   switch (st.mode) {
+    case 'create': return doCreate(st, cmd, emit);
     case 'over': return refuse('game over');
     case 'combat':
       if (cmd.kind === 'plan') { if (cmd.member >= 0 && cmd.member < st.fight!.plans.length) st.fight!.plans[cmd.member] = cmd.plan; else refuse('no such member'); return; }
@@ -605,19 +631,122 @@ function newGameState(world: W6World, seed: number, opts?: W6NewGame): W6State {
   const L12 = world.levels[opts?.level ?? 12];
   const ent = L12.entrance;
   const pose: Pose = { level: L12.id, x: opts?.x ?? ent?.x ?? 0, y: opts?.y ?? ent?.y ?? 0, facing: opts?.facing ?? ent?.facing ?? 0 };
-  const st: W6State = { world, seed, tick: 0, m, rng, mode: 'explore', pose, prev: null, fight: null, chest: null, tickOnTurn: opts?.tickOnTurn ?? false };
+  const roster = (world.pcfile ?? emptyPcFile()).slice();
+  const st: W6State = { world, seed, tick: 0, m, rng, mode: 'explore', pose, prev: null, fight: null, chest: null, tickOnTurn: opts?.tickOnTurn ?? false, roster, create: null };
+  const start = opts?.start ?? (opts?.party ? 'stub' : 'create');
+  if (start === 'create') {
+    // the roster screen: the PCFILE header (record size, slot count, records' offset, slot flags) is in memory at A4-29130 as the game keeps it
+    for (let k = 0; k < 24; k++) m.w8(G(-29130) + k, roster[k]);
+    m.w16(G(-15306), 0);
+    st.mode = 'create';
+    st.tick = 0; m.wrote.clear();
+    return st;
+  }
   const party = opts?.party ?? STARTER_PARTY;
   m.w16(G(-15306), party.length);
   const c = ctx(st);
   party.forEach((t, i) => writeCharacter(c, i, t, id => itemRecord(world, id), lootItem(world)));
+  enterDungeon(st);
+  st.tick = 0; m.wrote.clear();
+  return st;
+}
+
+/** the new-game globals and the first level, once the party is in memory */
+function enterDungeon(st: W6State): void {
+  const m = st.m;
   m.w16(G(-3114), 0);
   m.w16(G(-18610), 5); m.w16(G(-18608), 5);
   m.w32(G(-18302), 0);
   m.w16(G(-18148), 0xffff);
-  enterLevel(st, pose.level);
+  enterLevel(st, st.pose.level);
   toExplore(st, () => undefined, false);
-  st.tick = 0; m.wrote.clear();
-  return st;
+}
+
+// ---- the roster screen and character creation (game-rules 13) -------------------------------------------------------------------------------------------------------------
+const FLAGS = -29122, SLOTS_N = -29128;
+const rosterFlag = (st: W6State, slot: number): number => st.m.u8(G(FLAGS) + slot);
+/** the roster file with the slot flags as memory holds them (the game writes the header back after each roster change) */
+function rosterFile(st: W6State): Uint8Array {
+  for (let s = 0; s < 16; s++) st.roster[8 + s] = rosterFlag(st, s);
+  return st.roster;
+}
+const recName = (r: Uint8Array): string => { let n = ''; for (let k = 0; k < 8 && r[k]; k++) n += String.fromCharCode(r[k]); return n; };
+
+/** the creation in progress, rebuilt after a restore by replaying its inputs from the generator state it started at */
+function creation(st: W6State): Creation {
+  const cr = st.create!;
+  if (cr.cg) return cr.cg;
+  const rng = new W6Rng(cr.rng0);
+  const cg = new Creation(st.world.chargen!, id => itemRecord(st.world, id), rng, cr.name, false);
+  for (const i of cr.inputs) applyCg(cg, i);
+  st.rng = rng;
+  cr.cg = cg;
+  return cg;
+}
+function applyCg(cg: Creation, i: CgInput): void {
+  if (i.op === 'choose') cg.choose(i.v);
+  else if (i.op === 'cmd') cg.command(i.v);
+  else if (i.op === 'karma') cg.karma(i.v === 1);
+  else cg.pickSpell(i.v);
+}
+
+function doCreate(st: W6State, cmd: W6Cmd, emit: Emit): void {
+  const refuse = (why: string) => emit('refused', { why, cmd: cmd.kind });
+  const m = st.m;
+  if (st.create) {
+    if (cmd.kind !== 'cg') return refuse('creating a character');
+    const cg = creation(st);
+    try { applyCg(cg, { op: cmd.op, v: cmd.v }); } catch (e) { return refuse(String((e as Error).message ?? e)); }
+    st.create.inputs.push({ op: cmd.op, v: cmd.v });
+    emit('cg', { stage: cg.stage });
+    if (cg.stage === 'done') {
+      const { name, slot } = st.create;
+      if (cg.saved) { pcSave(rosterFile(st), slot, cg.rec); m.w8(G(FLAGS) + slot, 1); emit('cg-saved', { name, slot }); }
+      else emit('cg-discarded', { name });
+      st.create = null;
+    }
+    return;
+  }
+  const count = s16(m.u16(G(-15306)));
+  switch (cmd.kind) {
+    case 'cgNew': {
+      if (!st.world.chargen) return refuse('creation tables not loaded');
+      const name = cmd.name.slice(0, 7);                                   // LAB_104D is called with a 7-character limit (hyp: its meaning)
+      if (!name) return refuse('no name');
+      if (pcNameTaken(rosterFile(st), name)) { emit('refused', { why: 'name in use', cmd: cmd.kind, message: 0x44e }); return; }   // LAB_124A
+      let slot = -1;                                                       // LAB_1245
+      for (let s2 = 0; s2 < s16(m.u16(G(SLOTS_N))); s2++) if (rosterFlag(st, s2) === 0) { slot = s2; break; }
+      if (slot < 0) return refuse('roster full');
+      st.create = { name, slot, rng0: [...st.rng.s] as [number, number, number], inputs: [] };
+      st.create.cg = new Creation(st.world.chargen, id => itemRecord(st.world, id), st.rng, name, false);   // LAB_1251 clears the fixed-pool flag first
+      emit('cg-start', { name, slot });
+      return;
+    }
+    case 'partyAdd': {
+      if (cmd.slot < 0 || cmd.slot >= 16 || rosterFlag(st, cmd.slot) !== 1) return refuse('not in the roster');
+      if (count >= 6) return refuse('party full');
+      m.w16(G(-11472), cmd.slot);                                          // the picker's list entry (LAB_03F8 is UI)
+      const r = partyAdd(m, A4, 0, pcRecord(st.roster, cmd.slot));
+      rosterFile(st);
+      emit('party-add', { name: recName(pcRecord(st.roster, cmd.slot)), slot: cmd.slot, position: r?.pos });
+      return;
+    }
+    case 'partyRemove':
+      if (cmd.n < 0 || cmd.n >= count) return refuse('no such member');
+      partyRemove(m, A4, cmd.n); rosterFile(st); emit('party-remove', { n: cmd.n });
+      return;
+    case 'rosterDelete':
+      if (cmd.slot < 0 || cmd.slot >= 16 || rosterFlag(st, cmd.slot) !== 1) return refuse('not in the roster');
+      m.w8(G(FLAGS) + cmd.slot, 0); rosterFile(st); emit('roster-delete', { slot: cmd.slot });   // LAB_125C: flag 0, header written back
+      return;
+    case 'begin':
+      if (count < 1) return refuse('no party');
+      st.mode = 'explore';
+      enterDungeon(st);
+      emit('begin', { party: count });
+      return;
+    default: return refuse('at the roster');
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -636,6 +765,23 @@ export interface W6View {
   fight: { round: number; scripted: boolean; groups: GroupView[]; plans: (string | null)[] } | null;
   loot: LootEntry[];
   chest: { disarmed: boolean; sprung: boolean; letters: string } | null;
+  /** the roster screen and the creation in progress ('create' mode only) */
+  create: CreateView | null;
+}
+export interface RosterEntry { slot: number; name: string; cls: string; race: string; level: number; inParty: boolean }
+export interface CreateView {
+  roster: RosterEntry[];
+  /** the creation in progress: its stage, what the current menu offers, the screen's cursor and the record so far */
+  cg: {
+    name: string; slot: number; stage: Stage; offered: number[]; cursor: number; pool: number;
+    /** the eight attributes at record +300 (game-rules 13.2) */
+    attrs: number[]; race: string; cls: string; gender: number;
+    hp: number; stamina: number; karmaRolls: number; portrait: number;
+    /** skill screen: page, the skills listed on it (ids, -1 = none) with their values, points left */
+    skills: { page: number; list: { id: number; value: number }[]; points: number };
+    /** spell pick: the realm group and the spell ids offered */
+    spells: { group: number; candidates: { id: number; name: string }[] };
+  } | null;
 }
 
 const planText = (p: PartyPlan | null): string | null => (p ? (p.act === 'cast' ? `cast ${p.spell}` : p.act) : null);
@@ -675,21 +821,55 @@ function viewOf(st: W6State): W6View {
     fight: st.fight ? { round: st.fight.round, scripted: st.fight.scripted, groups: groupsView(st), plans: st.fight.plans.map(planText) } : null,
     loot: st.mode === 'loot' ? lootList(st) : [],
     chest: st.chest ? { disarmed: st.chest.disarmed, sprung: st.chest.sprung, letters } : null,
+    create: st.mode === 'create' ? createView(st) : null,
   };
 }
 
+function createView(st: W6State): CreateView {
+  const pc = rosterFile(st);
+  const roster: RosterEntry[] = [];
+  for (let s2 = 0; s2 < 16; s2++) {
+    const f = pc[8 + s2];
+    if (!f) continue;
+    const r = pcRecord(pc, s2);
+    roster.push({ slot: s2, name: recName(r), cls: CLASS_NAMES[r[415]] ?? '?', race: RACE_NAMES[r[413]] ?? '?', level: (r[36] << 8) | r[37], inParty: f === 2 });
+  }
+  let cg: CreateView['cg'] = null;
+  if (st.create) {
+    const c = creation(st), r = c.rec;
+    const list = c.list.filter(id => id >= 0).map(id => ({ id, value: r[SKILL_BASE + id] }));
+    cg = {
+      name: st.create.name, slot: st.create.slot, stage: c.stage, offered: c.offered(), cursor: c.cursor, pool: s16(c.pool & 0xffff),
+      attrs: Array.from({ length: 8 }, (_, k) => r[ATTR_BASE + k]), race: RACE_NAMES[r[413]] ?? '?', cls: c.stage === 'race' || c.stage === 'gender' || c.stage === 'class' ? '' : CLASS_NAMES[r[415]] ?? '?', gender: r[414],
+      hp: s16((r[26] << 8) | r[27]), stamina: s16((r[30] << 8) | r[31]), karmaRolls: c.rolls, portrait: r[412],
+      skills: { page: c.page, list, points: c.stage === 'skill' ? c.pts : 0 },
+      spells: { group: c.group, candidates: c.stage === 'spell' ? c.candidates.map(id => ({ id, name: st.world.msg?.(4000 + id) ?? `spell ${id}` })) : [] },
+    };
+  }
+  return { roster, cg };
+}
+const SKILL_BASE = 308, ATTR_BASE = 300;
+const b64 = (t: string): Uint8Array => Uint8Array.from(atob(t), ch => ch.charCodeAt(0));
+const toB64 = (b: Uint8Array): string => { let t = ''; for (const x of b) t += String.fromCharCode(x); return btoa(t); };
+
 // ---- save / restore -------------------------------------------------------------------------------------------------------------------------------------------------------------
 function saveState(st: W6State): Uint8Array {
-  const o = { v: 1, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base) };
+  const create = st.create ? { name: st.create.name, slot: st.create.slot, rng0: st.create.rng0, inputs: st.create.inputs } : null;
+  const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
+    roster: toB64(st.roster), create };
   return new TextEncoder().encode(JSON.stringify(o));
 }
 function restoreState(world: W6World, bytes: Uint8Array): W6State {
   const o = JSON.parse(new TextDecoder().decode(bytes));
-  if (o.v !== 1) throw new Error('wizardry6: unknown save version');
+  if (o.v !== 1 && o.v !== 2) throw new Error('wizardry6: unknown save version');
   const m = freshMem(world.base);
   applyRuns(m, o.mem);
   const rng = new W6Rng(o.rng);
-  return { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, tickOnTurn: o.tickOnTurn };
+  // v1 saves (before creation) carry no roster: they start from the world's roster file
+  const roster = o.roster ? b64(o.roster) : (world.pcfile ?? emptyPcFile()).slice();
+  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, tickOnTurn: o.tickOnTurn, roster, create: o.create ?? null };
+  if (st.create) creation(st);                   // replays the creation's inputs; its generator ends where the save's did
+  return st;
 }
 
 // ---- world loading --------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -700,7 +880,11 @@ function buildWorld(files: FileSet, a: W6Assets | undefined): W6World {
   if (!a || a.levels.length < LEVELS) throw new Error('wizardry6: the dungeon levels are not bound (W6Engine.withAssets; npm run w6:levels generates them)');
   const scenario = get('scenario.dbs');
   const xp = Array.from({ length: 14 }, (_, t) => Array.from({ length: 16 }, (_, l) => { const o = (t * 16 + l) * 4; return ((scenario[o] << 24) | (scenario[o + 1] << 16) | (scenario[o + 2] << 8) | scenario[o + 3]) | 0; }));
-  return { base: baseImage(get('Bane'), scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg };
+  const bane = get('Bane');
+  // the creation tables are read from the user's Bane (strings and instruction immediates, game-rules 13.6); the roster file is the user's pcfile.dbs when it is there
+  const chargen = readChargenTables(codeHunk(bane), dataHunk(bane));
+  const pc = files.read('pcfile.dbs');
+  return { base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
 }
 
 export function makeEngine(assets?: W6Assets): Engine<W6World, W6State, W6Cmd, W6Event, W6View> & { withAssets(a: W6Assets): ReturnType<typeof makeEngine> } {
@@ -767,6 +951,14 @@ export function describeEvent(e: W6Event): string {
     case 'disarmed': return 'the trap is disarmed';
     case 'trap': return `the trap goes off: ${e.name ?? e.trap}`;
     case 'refused': return `(${e.cmd}: ${e.why})`;
+    case 'cg-start': return `creating ${t('name')} (roster slot ${e.slot})`;
+    case 'cg': return `creation: ${t('stage')}`;
+    case 'cg-saved': return `${t('name')} joins the roster`;
+    case 'cg-discarded': return `${t('name')} is discarded`;
+    case 'party-add': return `${t('name')} joins the party`;
+    case 'party-remove': return `member ${(e.n as number) + 1} leaves the party`;
+    case 'roster-delete': return `roster slot ${e.slot} deleted`;
+    case 'begin': return `the party of ${e.party} enters the dungeon`;
     default: return e.what;
   }
 }
@@ -793,7 +985,9 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Pick a locked door', grade: 'harness', note: 'pickLock tumbler game with a scripted poll (the last round counts)' },
   { area: 'Flee: retreat after a successful run', grade: 'hyp', note: 'LAB_08E4 walks the party back along its path; the engine returns it to its previous cell' },
   { area: 'Monster morale, flee, surprise', grade: 'code', note: 'established absent by a code census (11.3)' },
-  { area: 'Character creation, starting HP / stamina / skills, equipment AC and resists', grade: 'stub', note: 'the new-game party is the engine\'s fixed template (party.ts); the party AC byte is a constant; equip copy item+24 -> record+240 is a hypothesis' },
+  { area: 'Character creation (LAB_123C: race, gender, bonus pool, class gate, attributes, HP / stamina / capacity, skills, realms and spells, resists, items, karma), PCFILE roster save / delete', grade: 'harness', note: 'chargen.ts, whole runs under oracle/chargen.py (game-rules 13); the roster and portrait screens\' drawing and the name line are the shell\'s; a spell group with no candidates is skipped (the game would hang)' },
+  { area: 'Party formation from the roster (LAB_0410 add, LAB_0413 remove)', grade: 'harness', note: 'chargen.ts partyAdd / partyRemove; the picker and portrait loads are UI' },
+  { area: 'Equipment-derived AC, equip copy item+24 -> record+240', grade: 'stub', note: 'the stub party (start: \'stub\') still writes a constant AC byte; the AC routine is not harnessed (TODO w6-party-ac)' },
   { area: 'Shops, inns, NPC talk, training, the other entity-driven screens', grade: 'open', note: 'UI and events (state 0x15), not modelled' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },

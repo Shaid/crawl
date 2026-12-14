@@ -48,7 +48,7 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
   const assets = have ? loadAssets() : (undefined as never);
   const E = have ? makeEngine(assets) : (undefined as never);
   const world: W6World = have ? (E.load(files, 'amiga') as W6World) : (undefined as never);
-  const fresh = (seed = 1, opts?: object): W6State => E.newGame(world, seed, opts);
+  const fresh = (seed = 1, opts?: object): W6State => E.newGame(world, seed, { start: 'stub', ...opts });
   const run = (st: W6State, ...cmds: W6Cmd[]): W6Event[] => E.step(st, cmds);
   const whats = (ev: W6Event[]) => ev.map(e => e.what);
   const snapshot = (st: W6State) => Buffer.from(E.save(st)).toString('utf8');
@@ -415,7 +415,7 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
       if (patch) sc[0x154e8 + 8 * 222 + 0x7a] += 3;                    // rogue: hit-point dice count
       return { ...world, scenario: sc };
     };
-    const outcome = (w: W6World) => { const st = E.newGame(w, 4); stepState(st, [{ kind: 'warp', level: 3, x: 5, y: 5 }, { kind: 'encounter', id: 8 }]); return JSON.stringify(E.view(st).fight!.groups.map(g => g.hp)); };
+    const outcome = (w: W6World) => { const st = E.newGame(w, 4, { start: 'stub' }); stepState(st, [{ kind: 'warp', level: 3, x: 5, y: 5 }, { kind: 'encounter', id: 8 }]); return JSON.stringify(E.view(st).fight!.groups.map(g => g.hp)); };
     expect(outcome(mk(false))).toBe(outcome(world));
     expect(outcome(mk(true))).not.toBe(outcome(world));
   });
@@ -509,5 +509,77 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     run(st, { kind: 'warp', level: 3, ...corridor(3) });
     const ev = run(st, { kind: 'move', dir: 'forward' });
     expect(ev.map(describeEvent).join(' ')).toMatch(/steps to/);
+  });
+
+  describe('new game: the roster screen and character creation (game-rules 13)', () => {
+    /** one command from a fixed policy over the view: first offered entry, spend the pools, keep the first karma, first spell, save */
+    const policy = (st: W6State, i: number): W6Cmd => {
+      const cg = E.view(st).create!.cg!;
+      switch (cg.stage) {
+        case 'race': case 'gender': case 'class': return { kind: 'cg', op: 'choose', v: cg.offered.findIndex(f => f === 1) };
+        case 'confirm': return { kind: 'cg', op: 'choose', v: 0 };
+        case 'attr': return { kind: 'cg', op: 'cmd', v: cg.pool <= 0 ? 5 : i % 3 === 2 ? 4 : 3 };
+        case 'skill': return { kind: 'cg', op: 'cmd', v: cg.skills.points <= 0 || !cg.skills.list.length ? 5 : i % 3 === 2 ? 4 : 3 };
+        case 'portrait': return { kind: 'cg', op: 'cmd', v: 5 };
+        case 'karma': return { kind: 'cg', op: 'karma', v: 1 };
+        case 'spell': return { kind: 'cg', op: 'spell', v: cg.spells.candidates[0].id };
+        default: throw new Error(cg.stage);
+      }
+    };
+    const create = (st: W6State, name: string, stopAfter = Infinity): number => {
+      run(st, { kind: 'cgNew', name });
+      let n = 0;
+      while (E.view(st).create!.cg && n < stopAfter) { run(st, policy(st, n)); n++; if (n > 2000) throw new Error('creation did not end'); }
+      return n;
+    };
+    it('starts at the roster; a created character is saved to the roster file, joins the party and the party enters the dungeon', () => {
+      const st = E.newGame(world, 7);
+      expect(st.mode).toBe('create');
+      const before = E.view(st).create!.roster.length;
+      expect(whats(run(st, { kind: 'begin' }))).toEqual(['refused']);
+      create(st, 'TESTA');
+      const r = E.view(st).create!.roster;
+      expect(r.length).toBe(before + 1);
+      const mine = r.find(x => x.name === 'TESTA')!;
+      expect(mine.level).toBe(1);
+      expect(whats(run(st, { kind: 'cgNew', name: 'TESTA' }))).toEqual(['refused']);   // the name check
+      run(st, { kind: 'partyAdd', slot: mine.slot });
+      expect(E.view(st).create!.roster.find(x => x.slot === mine.slot)!.inParty).toBe(true);
+      expect(whats(run(st, { kind: 'begin' }))).toContain('begin');
+      const v = E.view(st);
+      expect(v.mode).toBe('explore');
+      expect(v.party.map(p => p.name)).toEqual(['TESTA']);
+      expect(v.party[0].hp).toBeGreaterThan(0);
+      expect(whats(run(st, { kind: 'move', dir: 'forward' })).length).toBeGreaterThan(0);
+    });
+    it('a save in the middle of creation restores to the same state and plays on byte-equal', () => {
+      const a = E.newGame(world, 11);
+      create(a, 'MID', 6);
+      const b = E.restore(world, E.save(a));
+      expect(snapshot(b)).toBe(snapshot(a));
+      for (let i = 0; E.view(a).create!.cg; i++) { const c = policy(a, i + 6); run(a, c); run(b, c); }
+      expect(snapshot(b)).toBe(snapshot(a));
+      expect(memEq(a.m, b.m)).toBe(true);
+    });
+    it('party remove and roster delete follow the game\'s flags; the stub party stays an explicit option', () => {
+      const st = E.newGame(world, 3);
+      create(st, 'ONE'); create(st, 'TWO');
+      const slots = E.view(st).create!.roster.filter(x => x.name === 'ONE' || x.name === 'TWO').map(x => x.slot);
+      for (const s2 of slots) run(st, { kind: 'partyAdd', slot: s2 });
+      run(st, { kind: 'partyRemove', n: 0 });
+      expect(E.view(st).party.map(p => p.name)).toEqual(['TWO']);
+      expect(whats(run(st, { kind: 'rosterDelete', slot: slots[1] }))).toEqual(['refused']);   // in the party
+      run(st, { kind: 'rosterDelete', slot: slots[0] });
+      expect(E.view(st).create!.roster.some(x => x.name === 'ONE')).toBe(false);
+      expect(E.newGame(world, 3, { start: 'stub' }).mode).toBe('explore');
+    });
+    it('null control: another seed gives another character', () => {
+      const a = E.newGame(world, 21), b = E.newGame(world, 22);
+      create(a, 'SEED'); create(b, 'SEED');
+      const hp = (st: W6State) => JSON.stringify(E.view(st).create!.roster.find(x => x.name === 'SEED'));
+      const rec = (st: W6State) => Buffer.from(st.roster).toString('hex');
+      expect(rec(a)).not.toBe(rec(b));
+      expect(hp(a).length).toBeGreaterThan(0);
+    });
   });
 });

@@ -13,8 +13,9 @@ export const L2_BASE = 0x440000, L2_STRIDE = 0x600, L3_BASE = 0x460000, L3_STRID
 export const SEC2 = { off: 0x9408, size: 1346 }, SEC3 = { off: 0xe828, size: 1740 }, SEC1 = { off: 0x380, size: 74 }, SEC4 = { off: 0x154e8, size: 222 }, SEC7 = { off: 0x27174, size: 40 };
 export const LEVELS = 14;
 
-/** the relocated DATA hunk of the `Bane` executable (CODE / DATA / BSS, the oracle's fixed map) */
-export function dataHunk(exe: Uint8Array): Uint8Array {
+type Hunk = { data: Uint8Array; size: number; relocs: Map<number, number[]> };
+/** the hunks of the `Bane` load file (CODE / DATA / BSS) with their relocations */
+function loadHunks(exe: Uint8Array): Hunk[] {
   const dv = new DataView(exe.buffer, exe.byteOffset, exe.byteLength);
   let p = 0;
   const u32 = () => { const v = dv.getUint32(p); p += 4; return v; };
@@ -22,7 +23,7 @@ export function dataHunk(exe: Uint8Array): Uint8Array {
   for (;;) { const n = u32(); if (n === 0) break; p += n * 4; }
   u32(); const first = u32(); const last = u32();
   const sizes = Array.from({ length: last - first + 1 }, () => u32() & 0x3fffffff);
-  const hunks: { data: Uint8Array; size: number; relocs: Map<number, number[]> }[] = [];
+  const hunks: Hunk[] = [];
   let cur: (typeof hunks)[number] | null = null;
   while (p < exe.length) {
     const t = u32() & 0x3fffffff;
@@ -36,6 +37,19 @@ export function dataHunk(exe: Uint8Array): Uint8Array {
     else throw new Error('wizardry6: unexpected hunk ' + t.toString(16));
   }
   if (hunks.length < 3) throw new Error('wizardry6: Bane has fewer than 3 hunks');
+  return hunks;
+}
+
+/** the CODE hunk of `Bane` as stored (unrelocated: the creation tables read from it are strings and instruction immediates) */
+export function codeHunk(exe: Uint8Array): Uint8Array {
+  const c = loadHunks(exe)[0];
+  const img = new Uint8Array(c.size); img.set(c.data);
+  return img;
+}
+
+/** the relocated DATA hunk of the `Bane` executable (CODE / DATA / BSS, the oracle's fixed map) */
+export function dataHunk(exe: Uint8Array): Uint8Array {
+  const hunks = loadHunks(exe);
   const bases = [CODE_BASE, DATA_BASE, BSS_BASE];
   const d = hunks[1];
   const img = new Uint8Array(d.size); img.set(d.data);
