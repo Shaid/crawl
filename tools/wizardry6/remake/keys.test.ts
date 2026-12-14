@@ -7,7 +7,7 @@ import type { W6View } from './engine';
 const member = (name: string) => ({ name, cls: 'MAGE', race: 'ELF', level: 1, hp: 5, maxHp: 5, stamina: 9, maxStamina: 9, xp: 0, gold: 0, cond: 0, sp: [[1, 1], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0]] as [number, number][], weapon: 'x', items: [], spells: [{ id: 2, name: 'FIREBALL', realm: 0, level: 1, cost: 2 }], tired: false, carried: 0, equipped: [], armour: [10, 0, 0, 10, 10, 10, 10, 10] });
 const view = (mode: W6View['mode'], extra: Partial<W6View> = {}): W6View => ({
   tick: 0, mode, gameOver: false, pose: { level: 1, x: 1, y: 1, facing: 0 }, levelId: 1, region: 0, local: { x: 1, y: 1 }, clock: 0, ahead: { code: 0, door: 'none' },
-  party: [member('A'), member('B')], fight: null, loot: [], chest: null, create: null, ...extra,
+  party: [member('A'), member('B')], fight: null, loot: [], chest: null, create: null, npc: null, ...extra,
 });
 
 describe('keys: one command per key, by mode', () => {

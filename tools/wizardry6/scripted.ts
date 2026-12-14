@@ -109,7 +109,10 @@ export function entityKind4(c: Ctx, fx: Effect[], forceGroup = false): void {
   m.w16(a4 - 18148, idx + 1);
 }
 
-/** Entity kind 5 (inline case of LAB_06B6, CODE+0xea30): the operand byte is the monster id; enters state 0x12. */
+/**
+ * Entity kind 5 (inline case of LAB_06B6, CODE+0xea30): the operand byte goes to the word A4-18306 points at (A4-15102); enters state 0x12, the NPC
+ * module LAB_1811, which reads it as the NPC's index (scenario section 5; game-rules 22). Correction: earlier notes read it as a monster id.
+ */
 export function entityKind5(c: Ctx): void {
   const { m, a4 } = c;
   const idx = s16(m.u16(a4 - 18148));

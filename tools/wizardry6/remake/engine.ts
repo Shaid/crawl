@@ -29,13 +29,15 @@ import { giveItem, lootBlocksExit, removeListEntry, chestTreasureStep } from '..
 import { chestTrap, pickTrap } from '../traps';
 import { canAct, inspectChest, pickLock } from '../thief';
 import { Creation, emptyPcFile, partyAdd, partyRemove, pcNameTaken, pcRecord, pcSave, readChargenTables, type ChargenTables, type Stage } from '../chargen';
-import { applyRuns, baseImage, codeHunk, dataHunk, diffRuns, freshMem, A4, L2_BASE, L2_STRIDE, L3_BASE, L3_STRIDE, LEVELS, SEC1, SEC4, SEC7 } from './image';
+import { applyRuns, baseImage, codeHunk, dataHunk, diffRuns, freshMem, A4, L2_BASE, L2_STRIDE, L3_BASE, L3_STRIDE, LEVELS, SEC1, SEC4, SEC5, SEC7 } from './image';
 import { parseLevel, type W6Level } from './levels';
 import { CLASS_NAMES, RACE_NAMES, STARTER_PARTY, writeCharacter, type CharTemplate } from './party';
 import { EQUIP_CATEGORIES, equipFlow, readEquipTables, type EquipTables } from '../equip';
 import type { Ctx } from '../planner';
 import { commitMenu, runMenu, type MenuInfo, type MenuRun } from './menu';
 import type { MenuWait } from '../combat-menu';
+import { runNpc, UNPORTED, type NpcInfo, type NpcRun } from './npc-run';
+import type { NpcWait } from '../npc';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -88,9 +90,13 @@ export type W6Cmd =
   /** at a fountain (entity kind 25): member `who` drinks; `fountainLeave` ends the pick (the game's pick LAB_0768 returning -1) */
   | { kind: 'drink'; who: number }
   | { kind: 'fountainLeave' }
+  /** in an NPC meeting (state 0x12): the member pick LAB_17D9 is not ported, this answers it (-1 = none); the menu takes menuKey / menuClick */
+  | { kind: 'npcPick'; who: number }
   /** debug / stub entry points for what the entity kinds would do */
   | { kind: 'encounter'; id?: number }
   | { kind: 'chest'; trapMask?: number; treasure?: number }
+  /** debug: what entity kind 5 with operand `npc` does (state 0x12, the NPC meeting) */
+  | { kind: 'meet'; npc: number }
   | { kind: 'warp'; level: number; x: number; y: number; facing?: number }
   /** the roster screen ('create' mode): start a character (LAB_1251: name check, free slot, LAB_123C) */
   | { kind: 'cgNew'; name: string }
@@ -105,7 +111,7 @@ export type W6Cmd =
   | { kind: 'begin' };
 
 export type W6Event = { tick: number; what: string; [k: string]: unknown };
-export type Mode = 'create' | 'explore' | 'combat' | 'loot' | 'chest' | 'fountain' | 'over';
+export type Mode = 'create' | 'explore' | 'combat' | 'loot' | 'chest' | 'fountain' | 'npc' | 'over';
 export interface Pose { level: number; x: number; y: number; facing: number }
 
 export interface FightInfo {
@@ -138,6 +144,8 @@ export interface W6State {
   chest: ChestInfo | null;
   /** a fountain (entity kind 25) waiting for its member pick: the entity slot */
   fountain?: { idx: number } | null;
+  /** an NPC meeting in progress (state 0x12, npc-run.ts): the generator state it began from and the player's inputs so far */
+  npc?: NpcInfo | null;
   /** does turning in place also run the world tick? (code reading of LAB_08A7 says yes, not confirmed in play; default off) */
   tickOnTurn: boolean;
   /** the roster file (PCFILE.DBS layout: 24-byte header, 16 x 432-byte records); its slot flags live in memory at A4-29122 as in the game */
@@ -483,6 +491,51 @@ function doFountain(st: W6State, cmd: W6Cmd, emit: Emit): void {
   if (!Array.from({ length: partySize(m) }, (_, i) => m.u8(P(i) + 417)).some(x => x < 3)) { st.fountain = null; st.mode = 'over'; emit('party-wiped'); }
 }
 
+/** the scan stopped the exploration loop: state 0x12 = an NPC meeting (entity kind 5, game-rules 22), else (10) a fight */
+function scanStop(st: W6State, emit: Emit): void {
+  if (s16(st.m.u16(G(-18610))) === 0x12) beginNpc(st, emit); else beginFight(st, emit);
+}
+
+// ---- the NPC meeting (state 0x12 -> LAB_1811, npc.ts; round 1: menu, pool, leave and fight ported, the rest reported) ----------------------------------------------------
+/** what the meeting reads from the user's files: messages, scenario sections 5 / 7 / 1; the scene entries at the engine's block */
+export const npcDeps = (st: W6State) => ({
+  msg: (id: number) => st.world.msg?.(id),
+  read: (sec: number, idx: number): Uint8Array => {
+    const S = sec === 5 ? SEC5 : sec === 7 ? SEC7 : SEC1;
+    return st.world.scenario.subarray(S.off + idx * S.size, S.off + (idx + 1) * S.size);
+  },
+  scene: (k: number) => SCENE_BASE + 32 * k,
+});
+export function npcRun(st: W6State, info: NpcInfo = st.npc!): NpcRun { return runNpc(st.m, info, npcDeps(st)); }
+function npcWaitOf(st: W6State): NpcWait | null { try { return st.npc ? npcRun(st).wait : null; } catch { return null; } }
+function beginNpc(st: W6State, emit: Emit): void {
+  const n = s16(st.m.u16(G(-15102)));
+  st.npc = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: 1 };
+  st.mode = 'npc';
+  emit('npc', { npc: n, name: npcName(st, n) });
+  doNpc(st, null, emit);
+}
+const npcName = (st: W6State, n: number): string => {
+  const r = npcDeps(st).read(5, n);
+  let t = ''; for (let k = 0; k < 16 && r[k]; k++) t += String.fromCharCode(r[k]); return t;
+};
+/** one input to the meeting (null: run to the first wait); at its end the writes are committed and the state it left runs */
+function doNpc(st: W6State, input: NpcInfo['inputs'][number] | null, emit: Emit): void {
+  const info = st.npc!;
+  let before = 0;
+  if (input) { try { before = npcRun(st).fx.length; } catch { before = 0; } info.inputs.push(input); }
+  let run: NpcRun;
+  try { run = npcRun(st, info); } catch (e) { if (input) info.inputs.pop(); emit('refused', { why: `npc: ${(e as Error).message}`, cmd: 'npc' }); return; }
+  for (const [name, args] of run.fx.slice(before)) if (UNPORTED[name]) emit('npc-unported', { routine: name, action: UNPORTED[name], args });
+  if (!run.done) return;
+  for (const [a, v] of run.mem.over) st.m.w8(a, v);
+  st.rng.s = [...run.rng.s] as [number, number, number];
+  st.npc = null;
+  if (s16(st.m.u16(G(-18610))) === 10) { emit('npc-fight', {}); beginFight(st, emit); return; }
+  emit('npc-left', { end: run.end });
+  toExplore(st, emit, false);
+}
+
 /** a fight starts for the id in -15102 (written by a trigger or a wandering roll) */
 function beginFight(st: W6State, emit: Emit): void {
   const m = st.m, c = ctx(st);
@@ -761,7 +814,7 @@ function doMove(st: W6State, dir: Dir, emit: Emit): void {
 /** everything after a movement command: entity scan, scripted-spot test, the world tick, the zone message */
 function afterStep(st: W6State, emit: Emit): void {
   const m = st.m, c = ctx(st);
-  if (!scanCell(st, emit)) { beginFight(st, emit); return; }
+  if (!scanCell(st, emit)) { scanStop(st, emit); return; }
   if (st.mode === 'over') return;
   syncPose(st);
   if (scriptedTest(c)) { emit('scripted-spot'); beginFight(st, emit); return; }
@@ -886,6 +939,11 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
     case 'loot':
       if (cmd.kind === 'take' || cmd.kind === 'takeAll' || cmd.kind === 'leaveLoot') return doLoot(st, cmd, emit);
       return refuse('loot screen');
+    case 'npc':
+      if (cmd.kind === 'menuKey') return doNpc(st, { key: cmd.key & 0xff }, emit);
+      if (cmd.kind === 'menuClick') return doNpc(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
+      if (cmd.kind === 'npcPick') return doNpc(st, { pick: cmd.who | 0 }, emit);
+      return refuse('meeting someone');
     case 'fountain':
       if (cmd.kind === 'drink' || cmd.kind === 'fountainLeave') return doFountain(st, cmd, emit);
       if (cmd.kind === 'leaveLoot') return doFountain(st, { kind: 'fountainLeave' }, emit);
@@ -905,7 +963,7 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       // main loop scans the cell again (code reading; the scan itself is the harnessed dispatcher)
       if (st.pose.facing === s16(st.m.u16(G(-18312)))) {
         st.m.w16(G(-10896), 1);
-        if (!scanCell(st, emit)) { beginFight(st, emit); return; }
+        if (!scanCell(st, emit)) { scanStop(st, emit); return; }
         st.m.w16(G(-10896), 0);
       }
       return;
@@ -920,6 +978,12 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       return beginFight(st, emit);
     }
     case 'chest': return startChest(st, cmd.trapMask ?? 0xfffe, cmd.treasure ?? 1, emit);
+    case 'meet': {
+      if (cmd.npc < 0 || cmd.npc >= 32) return refuse('no such NPC');
+      syncPose(st);
+      st.m.w16(G(-15102), cmd.npc); st.m.w16(G(-15100), 1); st.m.w16(G(-18610), 0x12);
+      return beginNpc(st, emit);
+    }
     case 'warp': {
       st.pose = { level: cmd.level, x: cmd.x, y: cmd.y, facing: cmd.facing ?? st.pose.facing }; st.prev = null;
       enterLevel(st, cmd.level); toExplore(st, emit, false); emit('warp', { level: cmd.level, x: cmd.x, y: cmd.y });
@@ -1089,6 +1153,8 @@ export interface W6View {
   chest: { disarmed: boolean; sprung: boolean; letters: string } | null;
   /** the roster screen and the creation in progress ('create' mode only) */
   create: CreateView | null;
+  /** an NPC meeting ('npc' mode): the NPC's index and name, what the meeting waits for (the option menu with its regions, or the member pick) */
+  npc: { index: number; name: string; wait: NpcWait | null } | null;
 }
 export interface RosterEntry { slot: number; name: string; cls: string; race: string; level: number; inParty: boolean }
 export interface CreateView {
@@ -1145,6 +1211,7 @@ function viewOf(st: W6State): W6View {
     loot: st.mode === 'loot' ? lootList(st) : [],
     chest: st.chest ? { disarmed: st.chest.disarmed, sprung: st.chest.sprung, letters } : null,
     create: st.mode === 'create' ? createView(st) : null,
+    npc: st.npc ? { index: s16(m.u16(G(-15102))), name: npcName(st, s16(m.u16(G(-15102)))), wait: npcWaitOf(st) } : null,
   };
 }
 
@@ -1178,7 +1245,7 @@ const toB64 = (b: Uint8Array): string => { let t = ''; for (const x of b) t += S
 // ---- save / restore -------------------------------------------------------------------------------------------------------------------------------------------------------------
 function saveState(st: W6State): Uint8Array {
   const create = st.create ? { name: st.create.name, slot: st.create.slot, rng0: st.create.rng0, inputs: st.create.inputs } : null;
-  const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
+  const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
     roster: toB64(st.roster), create };
   return new TextEncoder().encode(JSON.stringify(o));
 }
@@ -1190,7 +1257,7 @@ function restoreState(world: W6World, bytes: Uint8Array): W6State {
   const rng = new W6Rng(o.rng);
   // v1 saves (before creation) carry no roster: they start from the world's roster file
   const roster = o.roster ? b64(o.roster) : (world.pcfile ?? emptyPcFile()).slice();
-  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, tickOnTurn: o.tickOnTurn, roster, create: o.create ?? null };
+  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, tickOnTurn: o.tickOnTurn, roster, create: o.create ?? null };
   if (st.create) creation(st);                   // replays the creation's inputs; its generator ends where the save's did
   return st;
 }
@@ -1286,6 +1353,10 @@ export function describeEvent(e: W6Event): string {
     case 'fountain': return 'a fountain';
     case 'drink': return `${t('name')} drinks${e.text ? `: ${e.text}` : ''}`;
     case 'fountain-left': return 'the party leaves the fountain';
+    case 'npc': return `the party meets ${t('name')}`;
+    case 'npc-unported': return `(${e.action}: not ported yet)`;
+    case 'npc-fight': return 'the meeting turns into a fight';
+    case 'npc-left': return e.end === 'script' ? 'the meeting ends' : 'the party leaves';
     case 'treasure-taken': return 'the treasure is taken';
     case 'inspect': return `inspect: ${e.letters || '(nothing yet)'}`;
     case 'disarmed': return 'the trap is disarmed';
@@ -1309,7 +1380,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'RNG', grade: 'harness', note: 'W6Rng is the game\'s three-word generator; the seed -> state mapping is the engine\'s own (the original\'s seed source is untraced, w6-rng-seed)' },
   { area: 'Movement: TryMove, doors, pits, level-1 warp', grade: 'harness', note: 'movement.ts on the walker\'s planes; runtime unlocks (-18136 water crossing) not wired (w6-move-runtime-state)' },
   { area: 'Entity kinds 1 teleport, 7 door state', grade: 'harness', note: 'parity-verified arms of the walker arrival; here run inside the verified LAB_06B6 scan' },
-  { area: 'Entity kinds 3, 4, 5, 6, 16 (messages, scripted fights, key switch)', grade: 'harness', note: 'entities.ts / scripted.ts; kind 5 state 0x12 is played as a fight, but the game goes to the NPC module LAB_1811 (game-rules 20.4, w6-npc-module)' },
+  { area: 'Entity kinds 3, 4, 5, 6, 16 (messages, scripted fights, key switch)', grade: 'harness', note: 'entities.ts / scripted.ts; kind 5 sets state 0x12, the NPC meeting below (game-rules 22)' },
   { area: 'Entity kinds 2, 8 (scouting), 9, 10, 11, 21-25 (pushers / spinners, pits, wall / feature changers, flag gates, gates, fountains)', grade: 'harness', note: 'entities2.ts, game-rules 20; walls the movement reads are rebuilt from the maze block in memory; the 3D view still draws the static level (w6-remake-view)' },
   { area: 'Kind 3 treasure spot (state 0x15): chest from the section-7 record, roll, the spot\'s after-step LAB_1D52', grade: 'harness', note: 'LAB_1D52 harnessed; the chain LAB_1B3A -> LAB_1DA4 -> LAB_1D76 is code reading around harnessed pieces (20.3)' },
   { area: 'Fountain member pick (LAB_0768) and the turn rescan (CODE+0x140d8)', grade: 'code', note: 'the pick is a command (drink / fountainLeave), its argument 0x7ff is read as any member (hyp); the drink prompt opens after the rest of the cell\'s slots (hyp)' },
@@ -1335,7 +1406,9 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Party formation from the roster (LAB_0410 add, LAB_0413 remove)', grade: 'harness', note: 'chargen.ts partyAdd / partyRemove; the picker and portrait loads are UI' },
   { area: 'EQUIP command (LAB_15F5): derived stats (resists, attacks per round, bare hands, armour), the category lists, the hand blocks, body armour, item powers', grade: 'harness', note: 'equip.ts, whole runs under oracle/equip.py (game-rules 14); combat reads the armour from record +352..+359 (round.ts) and the party struct\'s +0x26 starts at 0 (LAB_0984); which list line the player picks is the engine\'s policy (equip / unequip commands), item powers are never invoked (the question is answered no)' },
   { area: 'Equipping a new character', grade: 'code', note: 'the game does not: creation and party add never call EQUIP (its only callers are the inspect menu and the profession change), so a created character starts unequipped; the stub party is worn through the port' },
-  { area: 'NPC talk, trade, shops (the NPC module LAB_1811, state 0x12)', grade: 'open', note: 'entry found (kind 5 -> state 0x12 -> JT -32202), not harnessed: TODO w6-npc-module' },
+  { area: 'NPC meeting set-up, option menu, pool, leave and fight (LAB_1811 -> LAB_1A1F: LAB_1A13, LAB_1A0D stock roll, LAB_19EB loop, LAB_17BB menu)', grade: 'harness', note: 'npc.ts, game-rules 22; npc mode: menuKey / menuClick replayed from the meeting\'s generator state; the fight goes to the NPC\'s monster (record +134) with no entry line' },
+  { area: 'NPC member pick LAB_17D9, script processor LAB_1848, event triggers LAB_18A5', grade: 'stub', note: 'the pick is the npcPick command; scripts answer 0 (no script ends a meeting or runs its effect); TODO w6-npc-module rounds 2-3' },
+  { area: 'NPC talk (typed keywords), trade / shop, spell, use, steal, greeting box', grade: 'open', note: 'reported as npc-unported events; TODO w6-npc-module rounds 3-5' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
 ];

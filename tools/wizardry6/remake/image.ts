@@ -11,6 +11,8 @@ export const A4 = DATA_BASE + 0x7ffe;
 /** level blocks live on the heap, one pair per level, so a level's mutable state (unlocked doors, spent triggers) persists while the party is elsewhere */
 export const L2_BASE = 0x440000, L2_STRIDE = 0x600, L3_BASE = 0x460000, L3_STRIDE = 0x800;
 export const SEC2 = { off: 0x9408, size: 1346 }, SEC3 = { off: 0xe828, size: 1740 }, SEC1 = { off: 0x380, size: 74 }, SEC4 = { off: 0x154e8, size: 222 }, SEC7 = { off: 0x27174, size: 40 };
+/** scenario section 5: the 32 NPC records (npc.ts) */
+export const SEC5 = { off: 0x22db4, size: 142 };
 export const LEVELS = 14;
 
 type Hunk = { data: Uint8Array; size: number; relocs: Map<number, number[]> };

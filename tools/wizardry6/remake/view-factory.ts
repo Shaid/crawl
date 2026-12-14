@@ -165,6 +165,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       if (layer.busy()) { layer.press(st, live); return; }   // a click ends a message page (LAB_0595); nothing else is taken meanwhile
       // in a fight the game's order menu takes the click (LAB_0B09 -> LAB_0083 -> LAB_029F: the region table it set, in cells); the engine tests the regions
       if (st.mode === 'combat' && scene?.entryDone && W6Engine.view(st).fight?.menu) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
+      // an NPC meeting: the option menu's regions (LAB_178E -> LAB_0083), tested by the engine
+      if (st.mode === 'npc' && W6Engine.view(st).npc?.wait?.kind === 'menu') { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       if (st.mode !== 'explore' || !st.world.screenFiles) return;
       switch (exploreRegionAt(e.x, e.y)) {
         case 0: ctx.command({ kind: 'move', dir: 'forward' }); break;
@@ -176,8 +178,9 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     };
     surface.pick = (x, y) => {
       const st = ctx.state() as W6State;
-      if (st.mode === 'combat') {
-        const regs = W6Engine.view(st).fight?.menu?.regions ?? [], cx = Math.floor(x / 8), cy = Math.floor(y / 8);
+      if (st.mode === 'combat' || st.mode === 'npc') {
+        const v = W6Engine.view(st);
+        const regs = (st.mode === 'npc' ? v.npc?.wait?.regions : v.fight?.menu?.regions) ?? [], cx = Math.floor(x / 8), cy = Math.floor(y / 8);
         const k = regs.findIndex(r => cx >= r[0] && cy >= r[1] && cx <= r[2] && cy <= r[3]);
         return k < 0 ? null : { region: k };
       }
@@ -191,6 +194,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         return true;
       }
       const v = W6Engine.view(ctx.state() as W6State);
+      if (v.mode === 'npc') { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
       if (v.mode !== 'create') return prev ? prev(e) : false;
       if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
       return true;

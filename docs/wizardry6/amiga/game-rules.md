@@ -22,6 +22,10 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 | 3 Spells and skills | 82-row spell table (realm, level, SP cost, caster mask) and who-can-learn mask (code + data); caster groups; spell tier from skill (`skill/18+1`); SP pools per realm; known-spell bitset; skill array offsets and the 30 skill names | per-spell effects (`CODE+0x289a4`, `0x27b26`, `0x2ebb6`, `0x2ef36`), skill use and skill-point award, mapping of class to caster group |
 | 4 World | chest trap names, loot table drives chest contents (code/data) | rest, food, poison, doors/traps beyond movement, the 19 stubbed entity kinds, scripted events (section 6) |
 
+## 2026-12-14 status summary (pass 17)
+
+The NPC module behind state 0x12 is mapped (section 22) and its first round is harness-verified and ported (`npc.ts`): the meeting's set-up (`LAB_1A13`: scene list, the NPC record of scenario section 5, the NPC's saved word; `LAB_1A0D`: the stock roll from section 7 and the item cache from section 1), the meeting loop `LAB_19EB` (always-run scripts, the eight options, pool, the fight and leave exits, the closing event), the option menu `LAB_17BB` with its input wait `LAB_178E` and the screens (name window, row-18 line). Fight versus peace is decided by the player's FIGHT option and by the NPC's scripts, never by a reaction roll: the hostile roll after each action is dead code (`TST.W` then `BCC`, 22.4). Correction: kind 5's operand is the NPC's index, not a monster id. The remake runs the meeting in an `npc` mode (menu keys and clicks replayed and saved; a fight goes to the NPC's monster). Open: the member pick, the script processor `LAB_1848` with its 45 cases and the event triggers `LAB_18A5` (round 2), talk (typed keywords), trade, spell, use, steal (rounds 3-5).
+
 ## 2026-12-14 status summary (pass 16)
 
 The 3D view draws from live memory (section 21). A census of what the view renderer `LAB_0554` reads (harness) finds no input beyond the pose, the level, the maze block in memory, the torch frame `-11736` and the door-opening frame `-11728`: the kind-7 door states `-18146` are movement only, and a door the party passed is never drawn open (wall code 3 stays a closed leaf). The remake's view rebuilds its planes from the maze block in memory (walls, feature, orientation, flagP / flagQ: entity kinds 10, 21, 23 now show), takes both frames, and equals `LAB_0554` under Unicorn on 4,949 cases (2,000 synthetic block edits, 532 door frames, 95 torch frames, 2,322 poses after the 167 map-editing slots' handlers ran in the engine). Correction: the alt floor's mirror parity is (pose parity + torch frame) mod 2, so it shimmers with the torch. The shell plays the door opening (two frames, 200 ms each, code) and flips the torch frame from the exploration loop's tick counter (code; the redraw's length hyp).
@@ -494,7 +498,7 @@ The region clear at `CODE+0x13ca4` does precede the armed-bit test, and that is 
 * The bits are armed at level load (`LAB_073F`, `CODE+0x103e8`): bit-map zeroed, then `LAB_0735(region, x, y, 1)` for each spot with `x + y > 0`, flooding over open edges (the 2-bit edge fields at block `+96` and `+288`: field 0 = open; recursion south / east / north / west, bounded by 8). A scripted fight fires once: after it, the next entry clears the region and its spots.
 * **Why 0x17 matters:** return state 0x17 is a successful flee (`LAB_0A03` sets it; the retreat `LAB_08E4` walks the party back along its path). The entry then skips the clear so the retreating party does not erase the region it fled from, and the per-move test can fire again. In all other states a region's bits survive only until the next entry; the harness shows: entry fires only from 0x17 or never at the entry itself (the bit is cleared first), while the loop test fires from any state.
 * The earlier reading "after a step `LAB_08A7` ..." was imprecise: the clear is an *entry* action.
-**Encounter id sources (code, kinds 4 and 5 harness):** a wandering encounter (0.5 percent per step, camp interruptions) uses the random pick (10.4). A scripted spot uses the same pick with the scripted flag. **Entity kinds 4 and 5** (the arrival dispatcher `LAB_06B6`, jump table `CODE+0xeafc`; kind = byte `+864` of the level block, cursor `-18148` = entity index) carry the id in their **operand byte** (`B + 1584 + index`, `B` = `-18458(A4)`): kind 4 (`LAB_062F`) uses it as a monster id, or as a group for the random pick when bit 3 of the entity word `B + 576 + 2*index` is set; it shows message `(word >> 4) & 3`, sets `-15100 = 1`, `-15128 = 1` (no fleeing), state 10 and advances the cursor. Kind 5 uses the operand as the id, sets `-15100 = 1`, state 0x12 (the maze-launched encounter path of 10.6) and advances the cursor. Others that set `-15102`: the NPC reaction (`CODE+0x422a6`, `0x47594`, `0x476f6`: byte `-8824(A4)`, the NPC's monster id, after a refused or hostile talk; state 10, return state 0x12). The "map-script operand" of the old TODO is this operand byte.
+**Encounter id sources (code, kinds 4 and 5 harness):** a wandering encounter (0.5 percent per step, camp interruptions) uses the random pick (10.4). A scripted spot uses the same pick with the scripted flag. **Entity kinds 4 and 5** (the arrival dispatcher `LAB_06B6`, jump table `CODE+0xeafc`; kind = byte `+864` of the level block, cursor `-18148` = entity index) carry the id in their **operand byte** (`B + 1584 + index`, `B` = `-18458(A4)`): kind 4 (`LAB_062F`) uses it as a monster id, or as a group for the random pick when bit 3 of the entity word `B + 576 + 2*index` is set; it shows message `(word >> 4) & 3`, sets `-15100 = 1`, `-15128 = 1` (no fleeing), state 10 and advances the cursor. Kind 5 writes the operand to the same word, sets `-15100 = 1`, state 0x12 and advances the cursor; state 0x12 is the NPC module, which reads the word as the NPC's index (scenario section 5), not a monster id (**correction, pass 17, section 22**). Others that set `-15102`: the NPC module's fight exits (byte `-8824(A4)` = NPC record `+134`, the NPC's monster; state 10, return state 0x12): the script processor's attack case (`CODE+0x422a6`) and the FIGHT option (`CODE+0x47594`). The third site `0x476f6` is in dead code (22.4) and never runs. The "map-script operand" of the old TODO is this operand byte.
 
 ### 11.3 Monster morale, flee and surprise: established absent (**code**, whole-code census)
 Done as a census of every writer of the relevant bytes in `Bane.asm` (grep of the displacement forms plus the block copies) rather than a search by name. Findings:
@@ -1038,7 +1042,7 @@ Slot fields: W0 = word `+0`, W1 = word `+288`, E = word `+576`, OP = byte `+1584
 
 ### 20.4 NPC talk and shops: the entry (code)
 
-No entity kind leads to a shop or a talk screen directly. Kind 5 (inline in the dispatcher at `CODE+0xea30`) writes its operand to the encounter id (`-18306`) and sets state **0x12**; the top-level dispatcher sends state 18 to JT -32202 = **`LAB_1811`** (`CODE+0x41ac2`), a module of about 10,400 lines (to `LAB_1B3A`) that reads scenario sections 1, 5, 6 and 7 and sets the state to 10 (a fight), 5 (back to exploring) or 6. This is the NPC meeting (talk, trade, fight or leave). The combat entry already treats a fight that comes from state 0x12 differently (no entry line, 17). The remake plays state 0x12 as a fight at once, which is wrong for peaceful meetings (TODO `w6-npc-module`). Other top-level states with their own modules: 12 `LAB_0AC0`, 13 `LAB_0DF2`, 16 `LAB_1042`, 17 / 22 `LAB_1294`, 19 / 20 `LAB_1DA6` (JT -32328, -32322, -32316, -32310, -32154); their writers are the main loop's commands (`LAB_089A`..`LAB_089C`), combat and the camp, not entities.
+No entity kind leads to a shop or a talk screen directly. Kind 5 (inline in the dispatcher at `CODE+0xea30`) writes its operand to the encounter id (`-18306`) and sets state **0x12**; the top-level dispatcher sends state 18 to JT -32202 = **`LAB_1811`** (`CODE+0x41ac2`), a module of about 10,400 lines (to `LAB_1B3A`) that reads scenario sections 1, 5, 6 and 7 and sets the state to 10 (a fight), 5 (back to exploring) or 6. This is the NPC meeting (talk, trade, fight or leave), mapped in section 22 (pass 17). The combat entry already treats a fight that comes from state 0x12 differently (no entry line, 17). Since pass 17 the remake runs the meeting (an `npc` mode) instead of a fight. Other top-level states with their own modules: 12 `LAB_0AC0`, 13 `LAB_0DF2`, 16 `LAB_1042`, 17 / 22 `LAB_1294`, 19 / 20 `LAB_1DA6` (JT -32328, -32322, -32316, -32310, -32154); their writers are the main loop's commands (`LAB_089A`..`LAB_089C`), combat and the camp, not entities.
 
 ### 20.5 Kinds 12 and 13 (open; puzzles)
 
@@ -1107,6 +1111,100 @@ The engine rebuilds every plane from the maze block in memory (`planesOf`, now f
 ### 21.6 Rerun
 
 Re-run `npm run w6:slots` first: the slot table gained the two door-opening cels (an older `slots.json` fails the door vectors). `npx tsx tools/wizardry6/oracle/live-view-gen.ts --synth 2000 --per-level 40 [--commit]` (about 3 minutes; writes `oracle/generated/liveview-full.json`, and with `--commit` the 574-vector subset `oracle/liveview-vectors.json`: 160 synth, 40 door, 40 torch, 2 poses per entity slot; hashes only, entity edits recomputed). Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/live-view.test.ts` (committed hashes, null controls, the engine's planes, and a fresh 30-case oracle sample when the venv is there). The census: a read / write hook on `DATA_BASE..DATA_BASE+0x8010` around `render_walker_pose` (as in 21.1).
+
+## 22. Pass 17 (2026-12-14): the NPC meeting module, round 1
+
+### 22.1 The module (code)
+
+State 0x12 (entity kind 5; its operand is in `-15102`) runs JT -32202 = `LAB_1811` (`CODE+0x41ac2`): `-10596 = -1` (no blink), `-8816 = -15102` (the NPC's index n), then `LAB_1A1F` (`CODE+0x47a4a`), and returns 0; the main loop then dispatches on `-18610`. The module proper is `LAB_1811`..`LAB_1A1F` (`CODE+0x41ac2..0x47ade`); `LAB_1A20`..`LAB_1B35` after it is the talk unit (typed keywords, 22.6); the menus and the scene use a helper module `LAB_1709`..`LAB_1810` shared with other screens.
+
+`LAB_1A1F` in order:
+
+| Step | Routine | What it does |
+|---|---|---|
+| 1 | (inline) | `-7876` (long) = 0, `-8800` = 4 |
+| 2 | `LAB_1A13` | message 0x5dc into `-7886` (the menu's key string: the codes of Esc, the four cursor keys, Return); state `-18610` = 5; 12 scene entries of 0x18 bytes allocated into `-15238 + 4k` (byte +20 = 0xff); `-15190` = 0, `-15132` = -2; the 2 x 5 formation grid `-15160` cleared; `-15092..-15090` = 0xff; the 10 x 5 words `-9060` cleared; `-8960` = 0; ReadSection(5, `-8958`, n) (the NPC record); the NPC's saved word `-30142 + 2n` copied to `-8798`; the gift sum `-8812` (long) = 0 |
+| 3 | `LAB_194A` | the NPC's picture (`LAB_1764`, record `+135`), its sound (`+140`; 14 and up loads a sample), the scene set-up (not ported) |
+| 4 | `LAB_1A0D` | the stock roll (22.3), then `LAB_1982` / `LAB_1985` |
+| 5 | JT -32178 `LAB_1B2C` | the talk unit's init: message tables into its own buffers, a few NPC words copied (not ported; no menu state) |
+| 6 | (inline) | row 18 refilled, the exploration command window `-18474` deferred, the name window (20, 19, 20, 5, priority 10, border -1) into `-15188`, `LAB_1763` draws the name (record `+0`, colour 14, between two corner glyphs) |
+| 7 | `LAB_19EB` | the meeting loop (22.2) |
+| 8 | (inline) | the name window closed, row 18 refilled, the command window back, `LAB_1A1A` frees the scene entries and clears the grid |
+
+Records (field = A4 displacement + 8958):
+
+| Section | Size x count | Layout (what the code reads) |
+|---|---|---|
+| 5 (NPC) | 142 x 32 | `+0` name (16); `+16` 8 event triggers of 6 bytes {word, byte, byte, event, script} (`LAB_18A5`); `+64` 13-word script table (section-6 indices); `+104..+124` words: `+106` greeting message (`LAB_17B4` when > 0), `+114` price percentage, `+116`, `+118`, `+124` (read by trade and the scripts, not decoded); `+126..+133` 8 always-run script numbers; `+134` the monster fought; `+135` picture; `+137`; `+139` the stock record (section 7, 0 = none); `+140` sound; `+141` flags |
+| 6 (script) | 32 per record (count open) | 8 entries of 4 bytes {word operand, byte argument, byte case}: `LAB_1848` reads record `+64`[script] and runs the entries in order through a 45-case jump table (`CODE+0x433c4`); read so far: case 2 the attack (message 0x605, fight, return 1), case 3 the leave (message 0x606, `-8806` = 1, state 5, return 1); the rest round 2 |
+| 7 (stock) | 40 | 6 entries of 6 bytes {word first item id, word count, byte kind, byte chance}; only kind 2 entries stock items (the same section holds treasure records, 20.3) |
+| 1 (item) | 74 | the item record (`+0` name, `+16` price, `+20` word, `+22` / `+23` bytes, `+54..+58`, `+60` kind, `+61`) |
+
+The party's attitude to NPC n is the signed byte `+360 + n` of each character record.
+
+### 22.2 The meeting loop `LAB_19EB` (harness)
+
+`-8806` (the leave flag) and `-8804` cleared; options all offered; the title (message 0x5e6) loaded; the meeting window (0, 19, 19, 5, priority 0x12, border -4) opened; the greeting box when `+106 > 0`. The acting member starts at 0. Each pass:
+
+1. `-8802` = 0; the NPC's sound when `-8814 > 0`.
+2. The always-run scripts: for each of the 8 bytes `+126..+133` that is not 0, `LAB_1848(member, script)`; a result of 1 ends the meeting at once (the scene end `LAB_1776(1)` when `-8806` = 1, the window closed, no closing event).
+3. The window filled with blanks, the row-18 line (`LAB_1762`: the divider, message 0xdaf at column 22, the title centred on column 10), the member set to -1, flush.
+4. The option menu `LAB_17BB(win, 0x5fa, opts, 1, 1, 6, 3, 5, 0, 0)` (22.5): eight options in columns of three.
+5. The option (its member pick is `LAB_17D9(prompt, 1)`; a member must pass `LAB_19E6`: condition `+417` = 0 and the exhaustion bytes `+292` / `+293` = 0, else sound 0):
+
+| Option | Prompt | Action |
+|---|---|---|
+| 0 talk | 0x5e8 | attitude (below) not 0: the talk unit JT -32166; else `LAB_19A0(0x604)` (a timed row-18 message) |
+| 1 trade | 0x5dd | the same gate, then `LAB_19C9` |
+| 2 spell | 0x5ea | `LAB_1975(win, member)` |
+| 3 use | 0x5eb | `LAB_1972(win, member)` |
+| 4 pool | 0x5ef | `LAB_175E`: every member's gold (`+20`, long) summed into the member, the others 0 |
+| 5 steal | 0x5e7 | `LAB_19D5` |
+| 6 fight | none | each member's attitude byte: above 10 divided by 5, then less Random(5) + 5, not below -100; `-15102` = `+134`, `-15100` = 1, `-15128` = 0, `-8806` = 0, state 10, `-18608` = 0x12; the loop ends |
+| 7 leave | none | `-8806` = 1; the loop ends (the loop's condition is the option index 7) |
+| -1, 8 and up | | nothing |
+
+   The attitude is the 16-bit sum of the signed byte `+360 + n`, the byte `+306` and the word `-8808`; the gate passes when it is not 0 (`TST.W` / `BLS`: zero only).
+6. The reaction (`LAB_1A03`): the member is kept when valid and Random(4) is not 0, else Random(party size) picks one; it is the member the next pass's scripts get.
+
+At the end: `LAB_18A5(0, 6, 0, 0, 0)` after a fight (state 10), else `LAB_18A5(0, 7, 0, 0, 0)` (the event triggers of 22.1 with event 6 or 7; their scripts can still act), the scene end when `-8806` = 1, the window closed. `LAB_1811` returns 0; the next state is `-18610`: 10 = the fight (with `-18608` = 0x12, so no entry line, 17), 5 = exploring; whether scripts leave other values (the module's state 6) is round 2.
+
+### 22.3 The stock (harness)
+
+`LAB_1A0D`: when `+139` is not 0, ReadSection(7, +139) into a local; for each of its 6 entries of kind 2 with a first id > 0, while fewer than 29 items are listed and the count is > 0: Random(100) < chance lists the id; the id goes up by one and the count down by one. A 0 ends the list `-8796` (30 words). `LAB_1982` lists the indices of entries > 0 in `-8736` with their count `-8676`. `LAB_1985`, per listed entry i: ReadSection(1, id), the name copied to `-9758 + 16i`, kind to `-8494 + i`, the word `u8(+22) * u8(+23) + word(+20)` to `-8674 + 2i`, the price `+16` (multiplied by that word, signed, when the kind's byte in the table `-31716` is 1: stackable kinds) times the NPC's percentage `+114`, divided by 100 (signed, truncated), to `-8614 + 4i`; bytes `+61`, `+54`/`+55`, `+56`/`+57`, `+58` to `-8464 + i`, `-8434 + 2i`, `-8374 + 2i`, `-8314 + i`.
+
+### 22.4 No reaction roll (code)
+
+After every option the reaction block computes the attitude in D1, then `TST.W D1` / `BCC` (`CODE+0x47646`): `TST` clears carry, so the branch is always taken. The code after it (`CODE+0x4764c..0x4772a`: a Random(100) test against the attitude, then Random(2): an attack with message 0x605 and state 10, or a leave with message 0x606) never runs. Random(4) / Random(party) before it do run. So an NPC turns hostile only through its scripts (`LAB_1848` case 2, from `+126..+133` each pass or from the event triggers) or the player's FIGHT.
+
+### 22.5 The option menu `LAB_17BB` and its wait `LAB_178E` (harness)
+
+`LAB_17BB(win, msgBase, opts, x0, y0, xstep, rows, hi, flag, sel0)`: each offered option k is message msgBase + k in a 15-byte buffer, at (x0 + (j / rows) * xstep, y0 + j % rows) for the j-th offered entry, in font-3 tiles (in keyboard mode, `-18598` = 0, with flag 0, entry sel0 in inverse text, pen -hi); region j covers it (window-relative cells plus the window's position); a 0xff terminator. With flag 1 the cancel entry goes on row 18 at its cursor (message 0x7eb tiles in mouse mode, 0x7ec inverse in keyboard mode), region count, and the selection starts at -1. The wait `LAB_178E`: input flushed, `-18596` = 0; a key (getkey's byte, a..z upper-cased) is looked up in the key string `-7886` (`LAB_028F`); else the pointer test `LAB_0083` on the region table (mouse mode only; a hit sets `-18594` / `-18596` and returns the region); else the scene frame `LAB_1769` (display only). Keys 1-4 move (left: one column back; up: one row up, from the first row to the cancel entry with flag 1; right: one column on; down: from the cancel entry to 0, else one row down inside the column and the list), the old entry redrawn in tiles (`LAB_17BA`); key 5 (Return) chooses; key 0 (Esc) does nothing. A click chooses its region (the cancel region or beyond: -1). Returns -1 or the option's index. The meeting calls it with flag 0 and sel0 0 every pass.
+
+### 22.6 Talk, keywords and the rest (map only)
+
+The talk unit (`LAB_1A20`..`LAB_1B35`; JT -32166, init JT -32178, message routines JT -32184 / -32190 / -32196 / -32172) reads a typed line and compares it with the NPC's keyword messages. Per this project's rule nothing about which word unlocks what is written, decoded or typed: its harness will use made-up words and synthetic records only, and the right path is graded from code reading. Trade `LAB_19C9` uses the stock cache of 22.3 (and section 1 records), steal `LAB_19D5`, spell `LAB_1975` and use `LAB_1972` run in the meeting window. `LAB_1848`'s cases (45) include messages (JT -32184), attack, leave, gifts (event 2 of `LAB_18A5` adds gold to `-8812` and runs a script at its threshold) and state changes.
+
+### 22.7 Grades
+
+| Area | Grade | Where |
+|---|---|---|
+| `LAB_1811` / `LAB_1A1F` writes, `LAB_1A13`, `LAB_1A0D`, `LAB_1982`, `LAB_1985` | **harness** | `npc.ts` `npcSetup`; `oracle/npc.py setup`, `npc-setup-vectors.json` (50, synthetic records and table) |
+| `LAB_19EB` (with `LAB_19E6`, `LAB_175E` real; menu, pick and scripts scripted) | **harness** | `npc.ts` `npcMeeting`; `oracle/npc.py loop`, `npc-loop-vectors.json` (200) |
+| The meeting's screen: `LAB_1A1F`'s windows, `LAB_1763`, `LAB_1762` / `LAB_1761`, `LAB_17BB`, `LAB_178E` (picture and regions at every wait) | **harness** | `npc.ts` `npcOpen` / `npcMenu` / `row18Line`; `oracle/npc.py menu`, `npc-menu-vectors.json` (60 synthetic), `npc-menu-retail.json` (30, hashes only) |
+| The hostile roll is dead code | **code** | 22.4 |
+| Records of sections 5, 6, 7 as the code reads them; the talk unit, trade, steal, spell, use, scripts, event triggers | **code** (map) / **open** (rules) | 22.1, 22.6 |
+| `-18474` is the exploration command window | **harness** (the pictures match) | `npcOpen` |
+
+### 22.8 In the remake
+
+State 0x12 opens an `npc` mode (`remake/npc-run.ts`): the set-up and the meeting run on a copy-on-write layer over the engine's memory from the generator state the meeting began in, with the player's inputs so far (`menuKey` / `menuClick` for the menu, `npcPick` for the member pick); nothing reaches the engine state until the loop returns, then its writes and the generator are committed; a save holds the inputs and a restore replays them. State 10 then starts the fight against record `+134` (`-18608` = 0x12: no entry line); otherwise the party is back exploring. The shell draws the meeting on the exploration screen (`screen-view.ts`), routes clicks to the menu's regions and keys (`keys.ts`: the game's codes at the menu, 1-6 / Return / Esc at the member pick). Stubs (round 1): the member pick is the `npcPick` command (the game's `LAB_17D9` window is not drawn), the script processor answers 0 (no script runs or ends a meeting), the closing event does nothing, the NPC picture and scene frames are not drawn; the unported actions are reported as `npc-unported` events. Debug: the command `meet {npc}` does what kind 5 does.
+
+Sub-round plan (TODO `w6-npc-module`): (2) the member pick `LAB_17D9`, the script processor `LAB_1848` (45 cases, census of the section-6 records' cases) and `LAB_18A5`, harnessed with their messages through the message layer; (3) the talk unit's mechanism (typed line, compare, message choice) with made-up words only; (4) trade (buy, sell, the price rules of 22.3, the stock), steal, spell, use; (5) the picture and scene frames `LAB_194A` / `LAB_1769`, the greeting box, `LAB_19A0`'s timed message, sounds.
+
+### 22.9 Rerun
+
+`tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc.py setup tools/wizardry6/oracle/npc-setup-vectors.json --n 50 --seed 1`, `... loop .../npc-loop-vectors.json --n 200 --seed 2`, `... menu .../npc-menu-vectors.json --n 60 --seed 1`, `... menu .../npc-menu-retail.json --n 30 --seed 7 --retail` (the user's fonts and messages; the file holds hashes and numbers only). Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/npc.test.ts tools/wizardry6/remake/npc.test.ts` (larger sets: `W6_NPC_SETUP`, `W6_NPC_LOOP`, `W6_NPC_MENU`, `W6_NPC_MENU_RETAIL`).
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.
