@@ -504,3 +504,7 @@ game's memory and `video.ts`:
   - Dead (1, PP4): its table entry's facing mask is 0, so the dispatcher always takes the facing miss for that cell; no code writes the mask table and
     no jump reaches the entry's address. The image never runs it either, so it needs no port and nothing runs by address for it.
 - Open: gates by reference (7 entries and DEMON).
+
+## The title sequence (2026-12-14, `mm1-remake-title-intro`)
+
+- A new game starts at the game's title (`gettitle` / `titlescr` / `demo` ported and checked against the image; the tune looped on the shell's stream; Esc -> main menu, any key -> the demo pages); `?intro=0` skips it. Game-rules §16.

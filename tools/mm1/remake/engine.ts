@@ -30,7 +30,8 @@ import type { CpuState } from '../x86.ts';
 import { siteOf } from './battle.ts';
 import { SLIDE_UNITS } from './delay-clock.ts';
 import { ClipSink, clipStreamOf, clipStateFromImage, newClipState, mm1Clips, CLOCKS_PER_MS, INSN_CLOCKS, TIMER_OVERHEAD, SOUND, type ClipState, type ClipStream, type ClipPlayRec, type SoundState, type SoundStream, type PortWrite, type SoundHost, type FlatMem } from './sound.ts';
-import { Scr, type Regs } from '../screen.ts';
+import { Scr, ScrUnsupported, type Regs } from '../screen.ts';
+import { titleBegin, titleStep, hasTitle, titleTimeout, TITLE_FILES, type TitleState, type TitleCtx, type TitlePhase } from './title.ts';
 import { encGen, victory, resOut } from '../after.ts';
 import { CombatLoop, combatInit, Unmodelled, WON, RAN, ALLDEAD, NEEDKEY, type Site } from '../round.ts';
 import { runDrv, Host, type DrvState, type DrvOut } from './battle-driver.ts';
@@ -50,7 +51,7 @@ export interface Mm1World { files: Mm1Files; base: Mm1Mem; ovr: Map<number, Ovr>
 
 export type Mm1Mode = 'explore' | 'greeting' | 'battle' | 'event' | 'over';
 /** what an event run is: a special cell (and the screens its handler leads to), the inn / main menu, the chest */
-export type Mm1EventKind = 'cell' | 'inn' | 'chest' | 'explore' | 'create' | 'greeting' | 'battle' | 'pause' | 'dead' | 'menu';
+export type Mm1EventKind = 'cell' | 'inn' | 'chest' | 'explore' | 'create' | 'greeting' | 'battle' | 'pause' | 'dead' | 'menu' | 'title';
 export type Mm1Cmd =
   | { kind: 'move'; dir: 'forward' | 'back'; polls?: number }
   | { kind: 'turn'; dir: 'left' | 'right'; polls?: number }
@@ -63,7 +64,10 @@ export type Mm1Cmd =
   /** debug: go to the inn of the current town (the inn cells' own sequence: `loadgo` + `retfmaze`) */
   | { kind: 'inn' }
   /** debug: stand on square (x, y) of the current screen facing 0 N / 1 E / 2 S / 3 W and arrive there (`draw`) */
-  | { kind: 'goto'; x: number; y: number; facing: number };
+  | { kind: 'goto'; x: number; y: number; facing: number }
+  /** `mm1-remake-title-intro`: no key where the game polls or waits with a time-out (the title's `mykbhit`, a demo page's `machdelay`): the shell sends it when
+   *  the view's `timed` has passed; ignored anywhere else */
+  | { kind: 'wait' };
 
 export type Mm1Event = { tick: number } & (
   | { what: 'moved'; screen: number; x: number; y: number; facing: number; dark: boolean }
@@ -173,6 +177,8 @@ export interface Mm1State {
   /** `rt-port-mm1-sound`: the sounds the last `step` call started, each clip with its first note's ms from the step's first key (a sound playing on at the end plays
    *  in full; transient, as `frames`: the shell plays it from the start of the frames' playback) */
   clips?: ClipStream;
+  /** `mm1-remake-title-intro`: the title sequence before the main menu (title.ts); saved */
+  title?: TitleState;
   /** transient (P4): the state before a main-loop key whose ported code hands a run to the image, while that run starts (restored if the image refuses it) */
   undo?: Mm1Undo;
   /** transient: the writes (oracle), the sounds started and the origin gathered during a `step` call */
@@ -201,6 +207,8 @@ export interface Mm1View {
   monsters: { slot: number; hp: number; cond: number; level: number }[];
   site?: Site;
   over?: string;
+  /** `mm1-remake-title-intro`: the game goes on without a key after this many `machdelay` units once the screen's playback is over (0 = at once); absent = it waits for a key */
+  timed?: number;
 }
 
 const STEP_ENTRY = { forward: 0x4d7e, back: 0x4e81, left: 0x4f43, right: 0x4f7a } as const;
@@ -221,7 +229,53 @@ function filesFrom(fs: FileSet): Mm1Files {
   const need = (n: string) => { const b = fs.read(n); if (!b) throw new Error(`MM1: missing ${n}`); return b; };
   const exe = need('MM.EXE');
   return { exe, maze: need('MAZEDATA.DTA'), roster: need('ROSTER.DTA'), slugs: parseMapSlugsFromExe(exe), ovr: n => fs.read(n),
-    wallpix: fs.read('WALLPIX.DTA') ?? undefined, monpix: fs.read('MONPIX.DTA') ?? undefined };
+    wallpix: fs.read('WALLPIX.DTA') ?? undefined, monpix: fs.read('MONPIX.DTA') ?? undefined, screens: screensOf(fs) };
+}
+
+/** the title's SCREEN files, read at load (the shell's file set fetches what `load` reads) */
+function screensOf(fs: FileSet): (name: string) => Uint8Array | undefined {
+  const got = new Map<string, Uint8Array>();
+  for (const n of TITLE_FILES) { const b = fs.read(n); if (b) got.set(n, b); }
+  return n => got.get(n);
+}
+
+/** `mm1-remake-title-intro`: a title routine (title.ts) on the engine's memory, video and clip clock; its frames and sounds are the step's */
+function titleRun(st: Mm1State, f: (c: TitleCtx) => TitlePhase | 'exit' | void): TitlePhase | 'exit' | void {
+  const sink = new ClipSink(clipOf(st), mm1Clips.index);
+  const c: TitleCtx = { m: st.mem, video: st.video, sink, frames: st.frames ?? [], screens: n => st.world.files.screens?.(n) };
+  const r = f(c);
+  sink.finish(st.mem);
+  st.clip = sink.state();
+  if (st.sndStep) {
+    st.sndStep.plays.push(...sink.plays); st.sndStep.starts.push(...sink.starts);
+    // the title's exit silences the tune (`Noteoff_`): the step's stream starts there, as a key read by `wait_` does
+    if (r === 'exit' && st.sndStep.origin === undefined) st.sndStep.origin = sink.t.clock;
+  }
+  return r;
+}
+/** a command at the title: the key the game's `mygetch` / `machdelay` reads, or none (`wait`); past the title, the main menu */
+function titleCmd(st: Mm1State, out: Mm1Event[], c: Mm1Cmd) {
+  const t = st.title!;
+  const key = c.kind === 'wait' ? null : c.kind === 'key' ? c.key & 0xff : c.kind === 'move' || c.kind === 'turn' ? ARROW[c.dir] : c.kind === 'rest' ? 0x52 : undefined;
+  if (key === undefined) { emit(st, out, { what: 'refused', why: `${c.kind} at the title` }); return; }
+  let r: TitlePhase | 'exit' | void;
+  try { r = titleRun(st, x => titleStep(x, t.phase, key)); } catch (e) {
+    if (!(e instanceof ScrUnsupported)) throw e;
+    emit(st, out, { what: 'unmodelled', why: e.message }); r = 'exit';
+  }
+  if (r === 'exit') { st.title = undefined; menuStart(st, out, t.town); return; }
+  t.phase = r as TitlePhase;
+  emit(st, out, { what: 'prompt', mode: 'event', kind: 'title' });
+}
+/** the main menu as the game reaches it after the title (`gostart` 0x5202): the town's screen loaded (the engine's), the roster in DS:0x3CFA, nobody in the party */
+function menuStart(st: Mm1State, out: Mm1Event[], town: number) {
+  const m = st.mem, t = TOWN_STARTS[town - 1];
+  st.mode = 'explore';
+  enter(st, screenFor(m, t.al, t.bl, 1), out);
+  loadRoster(m, st.world.files.roster);
+  for (let i = 0; i < 6; i++) m.w8(0x2395 + i, 0xff);
+  m.w8(NPARTY, 0);
+  if (useDriver()) mlRun(st, out, h => menuBody(h, zeroRegs())); else script(st, out, RT.GOSTART, {}, 'menu');
 }
 
 /** the polls for a key without its own count (pass 6): a pseudo-random wait of 0..1023 polls (about 0 to 0.4 s on the reference machine) */
@@ -858,6 +912,8 @@ export interface Mm1NewGame {
   town?: number; party?: number[]; inn?: boolean;
   /** round 5: start at the game's main menu (as after the title), with nobody in the party */
   menu?: boolean;
+  /** `mm1-remake-title-intro`: with `menu`, the game's title sequence first (title.ts; skipped without the SCREEN files) */
+  title?: boolean;
   /** round 5 (`mm1-start-nontown`, debug / walker): start on this MAZEDATA screen instead of the town (a town screen keeps the inn exit's square; another
    *  screen its teleport / stairs arrival from `MM1_STARTS`, else its first open square), facing `facing` (default north) */
   screen?: number; facing?: number;
@@ -898,6 +954,12 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     m.w8(X, t.x); m.w8(Y, t.y);
     const st: Mm1State = { world, mem: m, mode: 'explore', screen: 0, tick: 0, roster: b64(world.files.roster.subarray(0, 0x900)), lines: [], video: new Mm1Video(), pollRng: (seed ^ 0x5eed) >>> 0, ...(mm1Oracle.sound ? { snd: mm1Oracle.sound.newState() } : { clip: newClipState() }) };
     const out: Mm1Event[] = [];
+    if (o.menu && o.title && o.screen === undefined && !o.inn && world.files.screens && hasTitle(world.files.screens)) {
+      // the title before the main menu, as the game starts (`start_` 0x1982): stopped before its tune (title.ts)
+      st.mode = 'event'; st.title = { phase: 'start', town };
+      titleRun(st, c => titleBegin(c));
+      return st;
+    }
     if (o.screen !== undefined && !o.inn && o.screen >= 0 && o.screen < world.files.slugs.length) {
       const scr = o.screen, town0 = TOWN_STARTS.findIndex(q => screenFor(m, q.al, q.bl, 1) === scr);
       enter(st, scr, out);
@@ -931,6 +993,8 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
       st.chain = 0;
       const refuse = (why: string) => emit(st, out, { what: 'refused', why });
       if (st.mode === 'over') { refuse('game over'); continue; }
+      if (st.title) { titleCmd(st, out, c); continue; }
+      if (c.kind === 'wait') continue;
       if (st.event?.dead && st.mode === 'event' && (c.kind === 'key' || c.kind === 'move' || c.kind === 'turn')) { if (c.polls === undefined) standInPolls(st); deadKeyStep(st, out, c.kind === 'key' ? c.key & 0xff : ARROW[c.dir]); continue; }
       if (st.event?.ml && st.mode === 'event' && (c.kind === 'key' || c.kind === 'move' || c.kind === 'turn')) {
         const ev = st.event, regs = { ...ev.ml! }, p = c.polls ?? standInPolls(st);
@@ -1000,18 +1064,19 @@ export const Mm1Engine: Engine<Mm1World, Mm1State, Mm1Cmd, Mm1Event, Mm1View> = 
     return {
       mode: st.mode,
       pose: { screen: st.screen, slug: st.world.files.slugs[st.screen], x: m.r8(X), y: m.r8(Y), facing: facingOf(m) },
-      party, monsters, site: st.site ?? st.battle?.site, over: st.over, kind: st.event?.kind ?? (st.drv ? (st.mode === 'greeting' ? 'greeting' : 'battle') : undefined), lines: st.lines.slice(-8),
+      party, monsters, site: st.site ?? st.battle?.site, over: st.over, kind: st.title ? 'title' : st.event?.kind ?? (st.drv ? (st.mode === 'greeting' ? 'greeting' : 'battle') : undefined), lines: st.lines.slice(-8),
+      ...(st.title ? { timed: titleTimeout(st.title.phase) } : {}),
     };
   },
   save(st: Mm1State): Uint8Array {
-    const o = { v: 4, mode: st.mode, site: st.site, waitAt: st.waitAt, screen: st.screen, tick: st.tick, mem: diffRuns(st.mem, st.world.base), greet: st.greet, battle: st.battle, drv: st.drv, event: st.event, roster: st.roster, lines: st.lines, linePend: st.linePend, over: st.over, video: st.video.save(), pollRng: st.pollRng, snd: st.snd, clip: st.clip };
+    const o = { v: 4, mode: st.mode, site: st.site, waitAt: st.waitAt, screen: st.screen, tick: st.tick, mem: diffRuns(st.mem, st.world.base), greet: st.greet, battle: st.battle, drv: st.drv, event: st.event, roster: st.roster, lines: st.lines, linePend: st.linePend, over: st.over, title: st.title, video: st.video.save(), pollRng: st.pollRng, snd: st.snd, clip: st.clip };
     return new TextEncoder().encode(JSON.stringify(o));
   },
   restore(world: Mm1World, bytes: Uint8Array): Mm1State {
     const o = JSON.parse(new TextDecoder().decode(bytes));
     if (![1, 2, 3, 4].includes(o.v)) throw new Error('MM1 save: unknown version');
     return { world, mem: applyRuns(world.base, o.mem), mode: o.mode, site: o.site, waitAt: o.waitAt, screen: o.screen, tick: o.tick, greet: o.greet, battle: o.battle, drv: o.drv, event: o.event,
-      roster: o.roster ?? b64(world.files.roster.subarray(0, 0x900)), lines: o.lines ?? [], linePend: o.linePend, over: o.over, video: Mm1Video.restore(o.video), pollRng: o.pollRng, snd: o.snd, clip: o.clip };
+      roster: o.roster ?? b64(world.files.roster.subarray(0, 0x900)), lines: o.lines ?? [], linePend: o.linePend, over: o.over, title: o.title, video: Mm1Video.restore(o.video), pollRng: o.pollRng, snd: o.snd, clip: o.clip };
   },
   coverage(): CoverageRow[] { return COVERAGE; },
 };

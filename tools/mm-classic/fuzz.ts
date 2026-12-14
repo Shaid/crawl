@@ -227,7 +227,7 @@ export class Mm2Driver implements Driver<Mm2State> {
 interface Mm1Ui { ui: Mm1Classic['ui']; commands: Mm1Classic['commands'] }
 export class Mm1Driver implements Driver<Mm1State> {
   title = 'mm1' as const;
-  starts = ['town1', 'town2', 'town3', 'town4', 'town5', 'menu', 'inn1', 'screen5', 'screen20', 'screen40'];
+  starts = ['town1', 'town2', 'town3', 'town4', 'town5', 'menu', 'title', 'inn1', 'screen5', 'screen20', 'screen40'];
   world: Mm1World;
   rem: Mm1Remaster | null;
   constructor(world: Mm1World, rem: Mm1Remaster | null = null) { this.world = world; this.rem = rem; }
@@ -241,7 +241,7 @@ export class Mm1Driver implements Driver<Mm1State> {
   }
   private demon(st: Mm1State) { return /^demon/i.test(this.world.files.slugs[st.screen] ?? ''); }
   start(seed: number, label: string, own = false): Ctx<Mm1State> {
-    const o = label.startsWith('town') ? { town: Number(label.slice(4)) } : label === 'menu' ? { menu: true } : label.startsWith('inn') ? { inn: true, town: Number(label.slice(3)) }
+    const o = label.startsWith('town') ? { town: Number(label.slice(4)) } : label === 'menu' ? { menu: true } : label === 'title' ? { menu: true, title: true } : label.startsWith('inn') ? { inn: true, town: Number(label.slice(3)) }
       : { screen: Number(label.slice(6)) };
     const st = Mm1Engine.newGame(this.world, seed, o);
     const shared = this.rem && !own;

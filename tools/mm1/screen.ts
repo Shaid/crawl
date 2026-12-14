@@ -42,6 +42,10 @@ export interface ScrIO {
   texts?: RtText[];
   /** a stubbed leaf with an effect in the run (`machdelay`: the engine's frames and sound clock), called with these registers; without it the call is only logged */
   leaf?(addr: number, name: string, regs: { ax?: number; dx?: number }): void;
+  /** the title's picture files for `readscr_` (SCREEN0..SCREEN9, by upper-case name); without one the title routines throw `ScrUnsupported` */
+  screen?(name: string): Uint8Array | undefined;
+  /** `titlescr`: called where each ring of the reveal is done (its `call 0xDE75`, the pause the EGA path skips): the engine's animation frames */
+  ring?(): void;
 }
 /** one piece of text `puts` drew (row / column where it began; '\n' for 0x0D; inverse = bit 7 set in any character) */
 export interface RtText { text: string; row: number; col: number; inverse: boolean }
@@ -1228,7 +1232,7 @@ export class Scr {
     this.k(1);
   }
   /** `to_ega_s` 0x9D9: CX lines of BX bytes a plane from DS:SI (two 4-bit pixels a byte, plane bits dealt by shifts) into A000 at DI, map mask 1 / 2 / 4 / 8 */
-  private toEgaS(si: number, cx: number, di: number, bx: number) {
+  private toEgaS(si: number, cx: number, di: number, bx: number, src: ScrSeg = this.sg(DSEG)) {
     const vram = this.sg(0xa000);
     this.io.out(0x3c4, 2);
     this.k(7);
@@ -1239,7 +1243,7 @@ export class Scr {
       for (let b = 0; b < bx; b++) {
         this.k(2);
         for (let w = 0; w < 2; w++) {
-          const lo = this.r8(si), hi = this.r8(w16(si + 1)); si = w16(si + 2);
+          const lo = src.r8(si), hi = src.r8(w16(si + 1)); si = w16(si + 2);
           for (const v of [lo, hi]) for (let i = 0; i < 8; i++) q[i & 3] = ((q[i & 3] << 1) | ((v >> (7 - i)) & 1)) & 0xff;
           this.k(35);
         }
@@ -1325,6 +1329,196 @@ export class Scr {
       }
     }
   }
+  // ---------------------------------------------------------------- title (`start_` 0x1982: `gettitle`, `titlescr`, `demo`)
+
+  /** `readscr_` CODE+0x2C3 (the C file layer, code-read): the file `scrfile_` names (DS:0x90BA, its digit at DS:0x90C0) through `readScrMem` */
+  private readscr() {
+    let name = '';
+    for (let a = 0x90ba; a < 0x90ca; a++) { const c = this.r8(a); if (!c) break; name += String.fromCharCode(c); }
+    this.call('readscr', [this.r8(0x90c0)]);
+    const f = this.io.screen?.(name.toUpperCase());
+    if (!f) throw new ScrUnsupported(`readscr: ${name} not available`);
+    readScrMem(this.m, f);
+  }
+  /** `gettitle` 0xDC8C: the two title pictures (SCREEN0, SCREEN1: `readscr_`, 0x280 words cleared, `uncomp` 80 bytes x 200 lines column by column) into the
+   *  first shape buffer at 0 and 0x3E80 (each after its cleared 0x500 bytes), then the colour words 0x2222 / 0x4444 through `buildega` */
+  gettitle() {
+    const shp = this.sg(this.r16(0x9e));
+    this.wr16(0x90c9, 0);
+    this.k(4);
+    do {
+      this.k(2);
+      this.readscr();
+      let di = this.r16(0x90c9);
+      this.k(4);
+      for (let i = 0; i < 0x280; i++) { this.sw16(shp, di, 0); di = w16(di + 2); }
+      this.k(3 * 0x280);
+      this.wr16(0xd04, 0x50); this.wr16(0xd09, 0x3e80);
+      this.k(4);
+      this.uncomp(shp, di);
+      this.wr16(0x90c9, this.r16(0x90c9) + 0x3e80);
+      this.w8(0x90c0, this.r8(0x90c0) + 1);
+      this.k(4);
+    } while (((this.r8(0x90c0) << 24) >> 24) < 0x32);
+    this.wr16(0xe4, 0x2222); this.wr16(0xe6, 0x4444);
+    this.k(4);
+    this.buildega();
+    this.k(1);
+  }
+  /**
+   * `titlescr` 0xDCE3 (EGA path: the line writers `egamovsw` 0xA73 / `egamovax` 0xAFE): the other title picture (DS:0x90C4 flips 0 / 1: the picture at 0 or
+   * 0x3E80 of the shape buffer) drawn over the screen as a closing spiral: each ring a band of 5 lines at the top (left to right), a column down the right,
+   * a band of 5 lines at the bottom (right to left, a byte a call), a column up the left; the ring's edges move in by 5 lines / 2 bytes until the column
+   * height DS:0x90DB is 0. Between rings 0xDE75 is a CPU-speed pause on the other adapters and returns at once on EGA (`io.ring` is called there).
+   */
+  titlescr() {
+    this.ega('titlescr');
+    this.wr16(0x90c5, 0xa73); this.wr16(0x90c7, 0xafe);
+    this.wr16(0x90c9, 0);
+    this.w8(0x90c4, (this.r8(0x90c4) + 1) & 1);
+    this.k(12);
+    if (this.r8(0x90c4)) { this.wr16(0x90c9, this.r16(0x90c9) + 0x3e80); this.k(1); }
+    const shp = this.sg(this.r16(0x9e)), scr = this.sg(this.r16(0x9a));
+    this.wr16(0x90cf, 0); this.wr16(0x90d1, 0x4e); this.wr16(0x90d9, 0x28); this.wr16(0x90db, 0xbe);
+    this.wr16(0x90d3, 0); this.wr16(0x90d5, 0); this.wr16(0x90d7, 0x184);
+    this.k(10);
+    const src = (bx: number, x: number) => w16(w16(w16(bx * this.r16(0x90cb)) + x) + this.r16(0x90c9));
+    const opw = (si: number) => { this.wr16(0xde, shp.r8(si) | (shp.r8(w16(si + 1)) << 8)); };
+    for (;;) {
+      let bx = this.r16(0x90d5);
+      this.k(2);
+      for (let bp = 4; bp >= 0; bp--) {
+        const si = src(bx, this.r16(0x90cf));
+        this.k(13);
+        this.egamovsw(shp, scr, this.r16(0x90cf), si, this.r16(bx + 0x4f16), this.r16(0x90d9));
+        bx = w16(bx + 2);
+        this.k(5);
+      }
+      this.wr16(0xe0, this.r16(0x90d1));
+      this.k(4);
+      if (this.r16(0x90db)) {
+        let si = src(bx, this.r16(0x90d1)), cx = this.r16(0x90db);
+        this.k(7);
+        do {
+          opw(si);
+          this.k(7);
+          this.egamovax(scr, this.r16(bx + 0x4f16));
+          si = w16(si + this.r16(0x90cd)); bx = w16(bx + 2); cx = w16(cx - 1);
+          this.k(3);
+        } while (cx);
+      }
+      this.k(1);
+      for (let bp = 4; bp >= 0; bp--) {
+        this.wr16(0xe0, this.r16(0x90d1));
+        const di = this.r16(bx + 0x4f16);
+        let si = src(bx, this.r16(0x90d1)), cx = w16(this.r16(0x90d9) << 1);
+        this.k(13);
+        do {
+          opw(si);
+          this.k(7);
+          this.egamovax(scr, di);
+          this.wr16(0xe0, this.r16(0xe0) - 2); si = w16(si - 2); cx = w16(cx - 1);
+          this.k(4);
+        } while (cx);
+        bx = w16(bx + 2);
+        this.k(3);
+      }
+      this.k(2);
+      if (!this.r16(0x90db)) { this.k(2); return; }
+      bx = this.r16(0x90d7);
+      let si = src(bx, this.r16(0x90cf)), cx = this.r16(0x90db);
+      this.wr16(0xe0, this.r16(0x90d3));
+      this.k(10);
+      do {
+        opw(si);
+        this.k(7);
+        this.egamovax(scr, this.r16(bx + 0x4f16));
+        si = w16(si - this.r16(0x90cd)); bx = w16(bx - 2); cx = w16(cx - 1);
+        this.k(3);
+      } while (cx);
+      this.wr16(0x90cf, this.r16(0x90cf) + 2); this.wr16(0x90d5, this.r16(0x90d5) + 0xa); this.wr16(0x90d1, this.r16(0x90d1) - 2);
+      this.wr16(0x90d3, this.r16(0x90d3) + 2); this.wr16(0x90d7, this.r16(0x90d7) - 0xa); this.wr16(0x90d9, this.r16(0x90d9) - 2);
+      this.wr16(0x90db, this.r16(0x90db) - 0xa);
+      this.k(7);
+      // call 0xDE75: `cmp [0xB7], 3 / je / ret` on EGA
+      this.k(1); this.io.ring?.(); this.k(3);
+      this.k(1);
+    }
+  }
+  /** the four plane bytes of 8 pixels from two source bytes through the word table CS:0x68D (al's bits then ah's, dealt to planes 0..3 in turn), at A000:DI */
+  private egaByte(scr: ScrSeg, di: number, b0: number, b1: number) {
+    const q = [0, 0, 0, 0];
+    for (const b of [b0, b1]) {
+      const t = this.cr16(0x68d + 2 * b);
+      for (const v of [t & 0xff, t >> 8]) for (let i = 0; i < 8; i++) q[i & 3] = ((q[i & 3] << 1) | ((v >> (7 - i)) & 1)) & 0xff;
+    }
+    [1, 2, 4, 8].forEach((mk, p) => { this.io.out(0x3c5, mk); scr.w8(di, q[p]); });
+  }
+  /** `egamovsw` 0xA73: CX screen bytes at DI + AX / 2 from 2 CX source bytes at DS:SI (DS = the shape buffer) */
+  private egamovsw(src: ScrSeg, scr: ScrSeg, ax: number, si: number, di: number, cx: number) {
+    di = w16(di + (ax >> 1));
+    this.io.out(0x3c4, 2);
+    this.k(9);
+    let n = cx || 0x10000;
+    while (n--) { this.egaByte(scr, di, src.r8(si), src.r8(w16(si + 1))); si = w16(si + 2); di = w16(di + 1); this.k(100); }
+    this.io.out(0x3c5, 0xf);
+    this.k(6);
+  }
+  /** `egamovax` 0xAFE: one screen byte at DI + `xoffset` (DS:0xE0) / 2 from the word `opw` (DS:0xDE) */
+  private egamovax(scr: ScrSeg, di: number) {
+    this.io.out(0x3c4, 2);
+    this.egaByte(scr, w16(di + (this.r16(0xe0) >> 1)), this.r8(0xde), this.r8(0xdf));
+    this.io.out(0x3c5, 0xf);
+    this.k(104);
+  }
+  /** `demo` 0xDE8F up to its first page: the line step DS:0x90C2 (160 on EGA), the colour words 0x3333 / 0x5555 through `buildega`, the digit '2' */
+  demoHead() {
+    this.ega('demo');
+    this.wr16(0x90c2, 0xa0);
+    this.wr16(0xe4, 0x3333); this.wr16(0xe6, 0x5555);
+    this.k(9);
+    this.buildega();
+    this.w8(0x90c0, 0x32);
+    this.k(1);
+  }
+  /** one page of `demo` (0xDEB5 -> 0xDEDB: SCREEN2..9 through `readscr_` and `uncomp` into the shape buffer, `grmovsw` (`ega_movsw` 0x892) of its 200 lines into
+   *  the back buffer, `demo_toega` 0xA5C -> `to_ega_s` onto the screen), then `mov ax, 1000 / call machdelay`: the caller makes the delay */
+  demoPage() {
+    this.k(2);
+    this.readscr();
+    const shp = this.sg(this.r16(0x9e));
+    this.wr16(0xd04, 0x50); this.wr16(0xd09, 0x3e80);
+    this.k(8);
+    this.uncomp(shp, 0);
+    if (this.r16(0xa6) !== 0x892) throw new ScrUnsupported(`demo: grmovsw ${this.r16(0xa6).toString(16)}`);
+    const back = this.sg(this.r16(0x9c));
+    this.k(7);
+    let si = 0, bx = 0;
+    for (let row = 0; row < 0xc8; row++) {
+      this.k(8);
+      let d = bx, s = si;
+      for (let i = 0; i < 0x50; i++) { this.sw16(back, d, this.cr16(0x68d + 2 * shp.r8(s))); s = w16(s + 1); d = w16(d + 2); }
+      this.k(4 + 8 * 0x50);
+      si = w16(si + 0x50); bx = w16(bx + this.r16(0x90c2));
+      this.k(6);
+    }
+    this.k(4 + 8);
+    this.toEgaS(0, 0xc8, 0, 0x28, back);
+    this.k(2 + 1 + 2);
+  }
+  /** after a page's `machdelay` with its AL (0 = no key, else the key it read): Esc ends the demo ('esc'), else the next page ('page', drawn) or the end ('end');
+   *  the demo's tail (0xDED0) sets DS:0x90C4 = 1 and the digit back to '0' */
+  demoNext(al: number): 'page' | 'esc' | 'end' {
+    this.k(2);
+    const tail = () => { this.w8(0x90c4, 1); this.w8(0x90c0, 0x30); this.k(3); };
+    if ((al & 0xff) === 0x1b) { tail(); return 'esc'; }
+    this.w8(0x90c0, this.r8(0x90c0) + 1);
+    this.k(3);
+    if (((this.r8(0x90c0) << 24) >> 24) < 0x3a) { this.demoPage(); return 'page'; }
+    this.k(1);
+    tail();
+    return 'end';
+  }
 }
 
 /** `readpix_` CODE+0x231 (the C file layer, code-read): the container's index entry `pix_` (DS:0x90B8): its u16 length to DS:0xD06 (`lengthh_`) and that many
@@ -1336,6 +1530,13 @@ export function readPixMem(m: Mem, file: Uint8Array): void {
   const len = file[at] | (file[at + 1] << 8);
   m.w16(0xd06, len);
   for (let i = 0; i < len; i++) m.w8(0x5238 + i, file[at + 2 + i] ?? 0);
+}
+
+/** `readscr_` CODE+0x2C3 (the C file layer, code-read): the title file's u16 length to DS:0xD06 (`lengthh_`) and that many bytes to DS:0x5238 (`compbuf_`) */
+export function readScrMem(m: Mem, file: Uint8Array): void {
+  const len = file[0] | (file[1] << 8);
+  m.w16(0xd06, len);
+  for (let i = 0; i < len; i++) m.w8(0x5238 + i, file[2 + i] ?? 0);
 }
 
 /** the EGA set-up the game's start-up makes (X5): adapter byte 3 and `adapter6` = 18 as `scrnset_` CODE+0x451 leaves them, then the EGA branch CODE+0x4D0:

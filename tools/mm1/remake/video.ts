@@ -108,7 +108,7 @@ export class Mm1Video {
   /** save: the four planes, the back buffer and the shape buffers (the parts the game uses), base64 */
   save(): VideoSave {
     const b64 = (u: Uint8Array) => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
-    return { planes: this.planes.map(p => b64(p.subarray(0, PLANE))), back: b64(this.back.subarray(0, 4 * 0x1f40)), shp: this.shp.map(p => b64(p.subarray(0, SHP_SIZE))), mask: this.mapMask };
+    return { planes: this.planes.map(p => b64(p.subarray(0, planeEnd(p)))), back: b64(this.back.subarray(0, 4 * 0x1f40)), shp: this.shp.map((p, i) => b64(p.subarray(0, i === 0 ? SHP0_SAVE : SHP_SIZE))), mask: this.mapMask };
   }
   static restore(o: VideoSave | undefined): Mm1Video {
     const v = new Mm1Video();
@@ -122,4 +122,14 @@ export class Mm1Video {
 
 /** a shape buffer's size: 0x578 paragraphs (`getseg_` EGA) */
 export const SHP_SIZE = 0x5780;
+/** what a save keeps of the first shape buffer: the title's two pictures (`gettitle`: 0x3E80 bytes each after 0x500 cleared, at 0 and 0x3E80) reach 0x8200. In the
+ *  game they run on into the next buffer (the three are adjacent); the remake's buffers are separate, so the first one holds them whole */
+export const SHP0_SAVE = 0x8200;
+/** what a save keeps of a plane: the screen, and past it up to the last byte written there. `titlescr`'s rings write off the screen (0x944F..0x9F17 of each
+ *  plane, `mm1-remake-title-intro`); the game never shows those bytes, but they are state */
+function planeEnd(p: Uint8Array): number {
+  let e = p.length;
+  while (e > PLANE && p[e - 1] === 0) e--;
+  return e;
+}
 export interface VideoSave { planes: string[]; back: string; shp?: string[]; mask: number }

@@ -34,8 +34,9 @@ export const MS_PER_UNIT = calibrate(PC_XT).unitMs;
 /** a frame's length in units: its polls on the reference machine when the engine counted them (each `machdelay` call rounds on its own, game-rules 13.4) */
 export const frameUnits = (f: RtFrame): number => (f.polls !== undefined ? f.polls / REF.pollsPerUnit : f.units);
 
-/** frames the engine holds itself (a chained arrival's squares, the loading message): the game does not poll the keyboard there */
-const HOLDS = new Set(['slide', 'load']);
+/** frames the engine holds itself (a chained arrival's squares, the loading message; the title's rings and page loads, `mm1-remake-title-intro`): the game
+ *  does not poll the keyboard there */
+const HOLDS = new Set(['slide', 'load', 'title']);
 /** `mm1-remake-sound-edges` (game-rules 14.6, code): 'sound' = `dosound` waiting for the playing sound to end. Its poll (`mykbhit` 0x1AEB) finds a key: the
  *  wait ends, the new sound is not started (0x1B06) and the key stays in the game's one-key buffer (DS:0x60 / 0x61), so it also ends every later `dosound`
  *  wait of the command (dropping those sounds) until a delay's poll reads it or the next key wait does */
@@ -132,6 +133,26 @@ export class Mm1Presenter {
     }
   }
   get playing(): boolean { return !!this.play; }
+
+  /** `mm1-remake-title-intro`: the time spent at a timed wait since the playback ended (the tick it belongs to) and whether its `wait` went out */
+  private timed = { tick: -1, ms: 0, sent: false };
+  /**
+   * A wait the game leaves by itself (the view's `timed`: the title's `mykbhit` poll, 0 units; a demo page's `machdelay(1000)`): once the playback is over and
+   * `timed` units have passed with no key, the command `wait` (no key there) for the surface to send; once per engine tick. With the playback off
+   * (`msPerUnit` 0) only the title's first step goes out (the tune and its first picture), so the title does not spin.
+   */
+  due(st: Mm1State, dtMs: number): { kind: 'wait' } | null {
+    if (this.play || this.pending !== null) return null;
+    const v = Mm1Engine.view(st);
+    if (v.timed === undefined) return null;
+    if (this.timed.tick !== st.tick) { this.timed = { tick: st.tick, ms: 0, sent: false }; dtMs = 0; }
+    if (this.timed.sent) return null;
+    if (this.msPerUnit <= 0 && st.title?.phase !== 'start') return null;
+    this.timed.ms += dtMs;
+    if (this.timed.ms < v.timed * this.msPerUnit) return null;
+    this.timed.sent = true;
+    return { kind: 'wait' };
+  }
 
   private showPlanes(pl: Uint8Array) {
     for (let y = 0; y < H; y++) for (let xb = 0; xb < 40; xb++) {

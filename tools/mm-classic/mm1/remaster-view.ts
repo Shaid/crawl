@@ -68,6 +68,7 @@ export function createMm1RemasterView(ctx: ViewContext): ViewSurface {
       if (out.toggle) toggle();
       if (out.tweens !== undefined) ctx.store?.set('mmtween', out.tweens ? 'on' : 'off');
       // a click during the game's delays ends the delay it falls in, as a key does (presenter.keyDuring, game-rules 12.2)
+      if (out.pend) { pres.keyDuring(out.pend); return; }
       if (out.skip) { pres.keyDuring(null); return; }
       // a sequence (a drag at the sheet) goes out in order; every id was checked against the list legal now, and the sheet routine reads each key
       for (const id of out.send) send(id);

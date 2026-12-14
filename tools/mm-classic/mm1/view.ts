@@ -69,6 +69,8 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
       // a key typed during an engine hold reaches the game's next key wait once the playback is over (game-rules 12.2)
       const k = pres.takePending();
       if (k) send(pres.keyAction(st(), k));
+      // `mm1-remake-title-intro`: a wait the game leaves without a key (the title's poll, a demo page's delay) goes on when its time is up
+      else { const w = pres.due(st(), frame?.dtMs ?? 0); if (w) ctx.command(w); }
     },
     key(e) {
       if (e.type !== 'down' || e.meta || e.alt) return false;

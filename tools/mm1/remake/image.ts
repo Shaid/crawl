@@ -51,6 +51,8 @@ export interface Mm1Files {
   /** round 3: the picture containers `readpix_` reads (optional: without them the view and the monster pictures stay blank) */
   wallpix?: Uint8Array;     // WALLPIX.DTA
   monpix?: Uint8Array;      // MONPIX.DTA
+  /** the title's picture files SCREEN0..SCREEN9 by upper-case name (`mm1-remake-title-intro`; optional: without them a new game skips the title) */
+  screens?(name: string): Uint8Array | undefined;
 }
 
 /** the EGA configuration the game's start-up sets (X5, retired 2026-12-08 for the port tools/mm1/screen.ts `egaSetup`): adapter byte 3 and `adapter6` = 6 x

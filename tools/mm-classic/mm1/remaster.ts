@@ -59,6 +59,7 @@ const CMD_ICON: Record<string, IconId> = { O: 'exchange', P: 'shield', R: 'rest'
 
 /** what a pointer event asks of the surface */
 export interface PointerOut { send: string[]; toggle?: boolean; /** a click while the game's delays play: it ends the delay it falls in (as a key) */ skip?: boolean;
+  /** `mm1-remake-title-intro`: a title button clicked while the title draws: this key (a DOM code) waits for the game's next poll, as a typed key does */ pend?: string;
   /** the tween setting changed (the surface keeps it in the title store as `mmtween`, shared with MM2) */ tweens?: boolean }
 
 /** the members' item lists as the sheet shows them: the filled slots in order, lettered 1-6 (equipped) and A-F (backpack) */
@@ -109,6 +110,7 @@ export class Mm1Remaster {
     this.now = now;
     this.ptr.scene = s;
     s.rect(0, 0, SW, SH, THEME.bg);
+    if (st.title) { this.title(s, st, acts); return s; }
     if (this.pres.playing) {
       // the game's timed delays: the frame of the delay, as the original shows it; a click ends that delay (presenter.keyDuring)
       s.rect(PANES.pic.x, PANES.pic.y, PANES.pic.w, PANES.pic.h, '#000000');
@@ -134,6 +136,27 @@ export class Mm1Remaster {
     this.logPane(s, st);
     this.overlay(s, st, v);
     return s;
+  }
+
+  // ---------------------------------------------------------------- the title (`mm1-remake-title-intro`)
+
+  /** the game's title screens at 2 x (its pictures, its demo pages) and two buttons: any key (the demo; on a demo page the next page) and Esc (the main menu).
+   *  They work while the title draws too: the key then waits for the game's next poll, as a typed one does (`pointer`) */
+  private title(s: Scene, st: Mm1State, acts: MmAction[]) {
+    const P = PANES.pic, demo = st.title?.phase === 'demo';
+    s.rect(P.x, P.y, P.w, P.h, '#000000');
+    s.image('original', 0, 0, 320, 200, P.x, P.y, 640, 400);
+    const go = actionById(acts, 'key.Space'), esc = actionById(acts, 'key.Esc');
+    if (go) s.region(`action:${go.id}`, P.x, P.y, P.w, P.h, demo ? 'the next page (any key)' : 'the game\'s pages (any key)');
+    drawPanel(s, PANES.party);
+    s.text(PANES.party.x + 12, PANES.party.y + 14, 'the title: no party yet', 12, THEME.dim, { w: PANES.party.w - 24 });
+    const C = PANES.cmd;
+    drawPanel(s, C);
+    drawButton(s, go, C.x + 10, C.y + 10, 300, 40, undefined, demo ? 'Next page' : 'Show the pages');
+    drawButton(s, esc, C.x + 320, C.y + 10, 300, 40, undefined, 'Main menu');
+    s.text(C.x + 10, C.y + 64, demo ? 'the game shows its pages one by one; Esc goes to the main menu' : 'the game\'s title: any key shows its pages, Esc goes to the main menu', 12, THEME.faint, { w: C.w - 20 });
+    this.logPane(s, st);
+    drawTooltip(s, this.hover);
   }
 
   // ---------------------------------------------------------------- explore
@@ -533,7 +556,11 @@ export class Mm1Remaster {
       return { send: seq.every(i => actionById(acts, i)) ? seq : [] };
     }
     if (r.region.id === 'ui:tweens') return { send: [], tweens: this.tw.toggle() };
-    if (this.pres.playing) return { send: [], skip: true };
+    if (this.pres.playing) {
+      // the title draws for seconds at a time (no poll while it does): a button's key waits for the next poll, as a typed key
+      const a = st.title && r.region.id.startsWith('action:') ? actionById(acts, r.region.id.slice(7)) : null;
+      return a?.keys[0] ? { send: [], pend: a.keys[0] } : { send: [], skip: true };
+    }
     // a click acts on what is on screen now: the screen is composed again for the current state and must still have the pressed region there
     // (the MM1 adapter lists every game key at every wait, so a stale target row would otherwise send its letter to whatever waits next)
     if (r.region.id.startsWith('action:') || r.region.id.startsWith('seq:')) {

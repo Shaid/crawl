@@ -20,6 +20,10 @@ describe('MM1 shell entry: event log text', () => {
     expect(t).toMatch(/main menu/);
     expect(describeEvent({ what: 'prompt', mode: 'event', kind: 'dead' } as unknown as Mm1Event)).toBe('death screen: Enter');
   });
+  it('mm1-remake-title-intro: a new game starts at the title (no page flags here: `?intro=0` turns it off); its wait is described', () => {
+    expect(mm1Entry.hints?.newGameOptions).toEqual({ menu: true, title: true });
+    expect(describeEvent({ what: 'prompt', mode: 'event', kind: 'title' } as unknown as Mm1Event)).toMatch(/^title: .*Esc/);
+  });
   it('the log groups pieces into the screen\'s lines and logs a key wait once (made-up text)', () => {
     const L = new Mm1LogLines();
     const T = (text: string, row: number, col: number) => ({ what: 'text', text, row, col, tick: 0 }) as unknown as Mm1Event;

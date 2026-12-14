@@ -733,7 +733,7 @@ the speaker model), `tools/mm-classic/mm1/typeahead.test.ts` (keys during the so
 
 | n | Caller | Length (ticks / s) | Notes |
 |---|--------|--------------------|-------|
-| 0 | `start_` 0x1994: the title, until Esc | 292 / 16.0, loops | not run by the remake (the title is not run) |
+| 0 | `start_` 0x1994: the title, until Esc | 292 / 16.0, loops | the remake's title (section 16): clip 0, looped from `loopFromTick`, cut at the exit |
 | 1 | `encountr` 0x45FD: monsters appear | 16 / 0.9 | |
 | 2 | overlays (`dosound(2)` in ALAMAR, BLACKRN/S, DEMON, DOOM, DRAGAD, WHITEW) | 24 / 1.3 | special places |
 | 3 | 0xA1CC: the battle won | 134 / 7.4 | the victory tune, longer than the pause after it |
@@ -787,7 +787,7 @@ the speaker model), `tools/mm-classic/mm1/typeahead.test.ts` (keys during the so
   PIT channel 2 (0x43 / 0x42 lo, hi) and the 0x61 gate; sound when both gate bits are set, a box-filtered square wave of 1,193,182 / divisor Hz (**hyp**:
   no model of the cone, the half-cycle reload or the speaker's own filtering). Each command's stream replaces the rest of the last one from the moment its
   playback starts; the shell's volume and mute apply.
-- Open (`mm1-remake-sound-edges`): the title tune (not run). The rest: 14.6.
+- The title tune runs since `mm1-remake-title-intro` (section 16). Open (`mm1-remake-sound-edges`): 14.6.
 
 > **14.7 supersedes the run-time statements of 14.5** (the player no longer runs in play; 14.1-14.4 and 14.6 describe the game and its harness and stay as the oracle).
 
@@ -818,7 +818,7 @@ the speaker model), `tools/mm-classic/mm1/typeahead.test.ts` (keys during the so
 
 ### 14.7 Sound as clips (`rt-port-mm1-sound`, 2026-12-08; user decision)
 
-- **Census (code + the user's tables):** ten sounds (0-9), each a fixed table of (duration in ticks, PIT divisor) pairs in CS:0x154E.., terminated by duration 0; nothing writes the tables (the only stores in CS:0x1874..0x1879 are the player's own words), every caller passes a constant id. So no sound depends on game state: nothing needs per-value clips or a kept synth. Only sound 0 (the title tune) loops (restart at pair 4); the remake never plays it.
+- **Census (code + the user's tables):** ten sounds (0-9), each a fixed table of (duration in ticks, PIT divisor) pairs in CS:0x154E.., terminated by duration 0; nothing writes the tables (the only stores in CS:0x1874..0x1879 are the player's own words), every caller passes a constant id. So no sound depends on game state: nothing needs per-value clips or a kept synth. Only sound 0 (the title tune) loops (restart at pair 4); the remake plays it at the title (section 16), the WAV's pass once and then the part from `loopFromTick` on `ShellAudio.stream`.
 - **Clips:** `tools/mm1/sound-extract.ts` (`npm run mm1:sound`) runs each sound through the original player on the interpreter (`remake/sound-image.ts`) and renders the speaker writes with `remake/speaker.ts` to `public/assets/mm1/dosega/sound/NNN.wav` plus `index.json` (gitignored). The run's end tick equals the table's duration sum for all ten; each WAV is sample-equal to the speaker model's render (test), with null controls.
 - **What the play path keeps:** a sound called at clock c starts at the first tick strictly after c and lasts `ticks` ticks; `dosound` waits for the playing sound (frame 'sound', the new one starting at the next tick after the wait, dropped on a key as 14.6), the battle won waits for it (frame 'soundwait'), a sound playing at the end of a run plays on until the next key (`wait_` silences it and clears the flag). The length is the only thing those behaviours need; they come from the index (`ClipSink`). Timing is the old model (hyp constants unchanged: 262,144 clocks a tick, 25 an instruction, 1,795 a poll) plus the clock time the timer handler took out of each tick, which the clip path no longer has: 428 clocks a tick idle and 553 while a sound plays (fitted on the image clock, hyp).
 - **Parity vs the image player (engine level, `sound-clips.test.ts`):** same notes, same order, same frame kinds; notes start within 8.3 ms and frame lengths within 23 polls of the image run (clock drift up to 0.15 tick), by construction not equal to the clock.
@@ -928,3 +928,34 @@ loops and checked against their displacements on the user's files; the words are
 memory, one without an overlay against all; on the old files it reports the three known runs, the four DEMON runs and one rtexplore run whose
 zeroed file-layer `wpre` overlapped AREAB4's words; now none. (b) With data: every refill hashes right; one flipped refill byte fails the hash;
 `ovcell` with every refilled byte flipped disagrees with the game. Git history still holds the earlier files.
+
+## 16. The title sequence (`mm1-remake-title-intro`, 2026-12-14)
+
+The game starts at its title before the main menu; the remake now does the same on a new game (`newGame({ menu: true, title: true })`, the shell's default;
+`?intro=0` skips it, `?mm1start=town` is unchanged; without the user's SCREEN0..9 the title is skipped).
+
+- **Flow (code, `start_` CODE+0x1982..0x19C2):** machtype DS:0xD10 = 0, DS:0x3BEA = 1, `gettitle` 0xDC8C, `dosound(0)` (the title tune), `titlescr`
+  0xDCE3, then the copy protection (not run by the remake), then the loop 0x19A0: `titlescr` while `mykbhit` finds no key; `mygetch`; Esc -> `Noteoff_`
+  0x19BF and on to the start-up state 0x19C2; any other key -> `demo` 0xDE8F; Esc returned from the demo -> 0x19BF; otherwise `gettitle` again and back
+  to 0x19A0. `dosound(0)` is called once: the tune plays on through the demo until the exit's `Noteoff_` (0x19C2 then clears the playing flag).
+- **`gettitle` (code):** reads SCREEN0 and SCREEN1 (`readscr_` 0x2C3, the name at DS:0x90BA with its digit at 0x90C0) and decodes each with `uncomp`
+  into the first shape buffer at 0x500 and 0x3E80 + 0x500 (0x280 words cleared before each); then the two palette words and `buildega`. The pictures run
+  to 0x8200, past the 0x5780 bytes of one shape buffer: in the game they spill into the next buffer; the remake's buffers are separate, so a save keeps
+  the first one to 0x8200.
+- **`titlescr` (code):** reveals the other picture in a square spiral of 20 steps (a 5-line band on top, a column on the right, a band right to left at the
+  bottom, a column up the left), with a call 0xDE75 at each of 19 rings (it returns at once on EGA). Its band offsets run past the screen: each ring writes
+  bytes 0x944F..0x9F17 of every plane, which the game never shows (a save keeps them). There is no delay: it draws as fast as the CPU goes.
+- **`demo` (code):** two palette words, `buildega`, then SCREEN2..9: each read, decoded into the shape buffer, copied to the back buffer and the screen,
+  then `machdelay(1000)`; a key ends that page's delay; Esc ends the demo (AL = 0x1B), any other key goes to the next page; AL = 0 after the last page.
+  The tail resets the file digit to '0' and DS:0x90C4 to 1.
+- **Harness (`tools/mm1/remake/title.test.ts`):** the ports (`tools/mm1/screen.ts` `gettitle`, `titlescr`, `demoHead` / `demoPage` / `demoNext`) against
+  the routines run from the user's MM.EXE on the interpreter with only `readscr_` and `machdelay` stubbed: DS, CS, the four planes, the back buffer, the
+  shape buffers, the map mask, the stub calls and the instruction count equal; `titlescr`'s screen at each of its 19 rings (four runs: both pictures,
+  twice) and every demo page at its delay equal, with no key, a key and Esc at two pages. Null controls: the map mask ignored; Esc on an early page.
+  The copy protection is never run: the oracle runs the three routines alone.
+- **At run time (`tools/mm1/remake/title.ts`):** the engine stops where the game polls (phase `title`: one `mykbhit` after each `titlescr`) and at each
+  page's `machdelay` (phase `demo`); the view's `timed` (0 / 1000 units) tells the shell when the game goes on without a key (command `wait`). A new game
+  stops before the tune (phase `start`): the first command plays it and draws the first `titlescr`. Each ring is a hold frame for its instruction count
+  x 25 clocks at 4.77 MHz (**hyp**, the same per-instruction cost as 14.5); the tune's clock is charged the same instructions. A key typed while the rings
+  draw waits for the next poll. The remaster shows the screen at 2x with a button for any key and one for Esc.
+
