@@ -25,7 +25,7 @@ import type { W6Bytes } from './combat-screen';
 import { testBit } from './planner';
 import { setBit } from './scripted';
 import { resolveRegion } from './entities2';
-import { canAct, poolGold, type NpcCtx } from './npc';
+import { canAct, poolGold, type NpcCtx, type NpcInput, type NpcWait } from './npc';
 
 const s16 = (v: number) => (v << 16) >> 16;
 const s32 = (v: number) => v | 0;
@@ -35,8 +35,17 @@ const hex32 = (v: number): string => (v >>> 0).toString(16).padStart(8, '0');
 export interface ScriptIO {
   /** ReadSection: section 6 (32-byte scripts) and section 1 (74-byte items) */
   read(sec: number, idx: number): Uint8Array;
-  /** JT -32172(member, operand, arg): the talk unit's reply, a script number (not ported: round 3) */
-  talk(member: number, operand: number, arg: number): number;
+  /** JT -32172(member, operand, arg): the talk unit's reply, a script number (npc-talk.ts `talkReply`) */
+  talk(member: number, operand: number, arg: number): number | Generator<NpcWait, number, NpcInput>;
+  /** the talk unit's message window and printers on the engine's screen (npc-talk.ts); absent: only logged */
+  ui?: {
+    open(): void;
+    close(): void;
+    /** JT -32184 = LAB_1AA0(msg) */
+    print(msg: number): Generator<NpcWait, void, NpcInput>;
+    /** JT -32190 = LAB_1A8E(text at addr, colour), then LAB_173F */
+    printAt(addr: number, colour: number): Generator<NpcWait, void, NpcInput>;
+  };
   /** LoadMessage of `id` into `addr` (null: a buffer on the routine's stack). The harness leaves memory alone; the engine writes the text */
   message?(id: number, addr: number | null): void;
   /** the message reader found `id` (A4-22718 = 0 after LoadMessage) */
@@ -168,7 +177,7 @@ export function closingText(c: NpcCtx, io: ScriptIO, fx: Effect[], msg: number, 
   const { m } = c;
   m.w16(A(c, -10900), 0); m.w16(A(c, -10898), 0);
   let reopen = false;
-  if (m.u32(A(c, -7876)) !== 0) { fx.push(['LAB_1830', '']); reopen = true; }
+  if (m.u32(A(c, -7876)) !== 0) { fx.push(['LAB_1830', '']); io.ui?.close(); reopen = true; }
   fx.push(['jt-32748', [1, 1, 0x26, 0x17, 0x1e, 1, 0, 1].map(hex16).join('')]);
   const h = (io.window?.() ?? 0) >>> 0;
   m.w16(A(c, -7876), h >>> 16); m.w16(A(c, -7874), h);
@@ -198,7 +207,7 @@ export function closingText(c: NpcCtx, io: ScriptIO, fx: Effect[], msg: number, 
     }
   } while (go);
   fx.push(['LAB_1830', '']);
-  if (reopen) fx.push(['LAB_182F', '']);
+  if (reopen) { fx.push(['LAB_182F', '']); io.ui?.open(); }
   m.w16(A(c, -8800), 4);
   const a = s16(arg);
   if (a >= 0 && a <= 2) {
@@ -221,12 +230,12 @@ function placeParty(c: NpcCtx): void {
 const levelFlags = (c: NpcCtx, base: number) => A(c, base) + 10 * W(c, -18340);
 
 /** LAB_1848(member, script) (CODE+0x421ba). Returns the routine's D0 word (1 ends the meeting's pass) */
-export function runScript(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, script: number, depth = 0): number {
+export function* runScriptGen(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, script: number, depth = 0): Generator<NpcWait, number, NpcInput> {
   const { m } = c;
   if (io.depth !== undefined && depth > io.depth) return 0;
   const idx = m.u16(A(c, -8894) + 2 * s16(script));
   const rec = readSec(io, fx, 6, idx);
-  const sub = (s: number) => runScript(c, io, fx, who, s, depth + 1);
+  const sub = (s: number) => runScriptGen(c, io, fx, who, s, depth + 1);
   const np = () => W(c, -15306);
   let d0 = 0;
   for (let k = 0; k < 8; k++) {
@@ -235,8 +244,11 @@ export function runScript(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, sc
       case 0: return 0;
       case 1:                                        // a message: the talk unit's printer, or a message box (arg - 1)
         if (arg === 0) {
-          if (m.u32(A(c, -7876)) === 0) fx.push(['LAB_182F', ''], ['jt-32184', hex16(op)], ['LAB_1830', '']);
-          else fx.push(['jt-32184', hex16(op)]);
+          if (m.u32(A(c, -7876)) === 0) {
+            fx.push(['LAB_182F', ''], ['jt-32184', hex16(op)]);
+            if (io.ui) { io.ui.open(); yield* io.ui.print(op); io.ui.close(); }
+            fx.push(['LAB_1830', '']);
+          } else { fx.push(['jt-32184', hex16(op)]); if (io.ui) yield* io.ui.print(op); }
         } else fx.push(['LAB_17B4', hex16(op) + hex16(arg - 1)]);
         d0 = 0; break;
       case 2:                                        // the NPC attacks: the fight against record +134
@@ -260,13 +272,14 @@ export function runScript(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, sc
       case 5: fx.push(['LAB_1796', hex16(arg)]); d0 = 0; break;
       case 6: {                                      // the talk unit's reply: a script to run, else the next message
         const open = m.u32(A(c, -7876)) === 0;
-        if (open) fx.push(['LAB_182F', '']);
+        if (open) { fx.push(['LAB_182F', '']); io.ui?.open(); }
         fx.push(['jt-32172', hex16(who) + hex16(op) + hex16(arg)]);
-        const v = s16(io.talk(who, op, arg));
-        if (open) fx.push(['LAB_1830', '']);
+        const tv = io.talk(who, op, arg);
+        const v = s16(typeof tv === 'number' ? tv : yield* tv);
+        if (open) { fx.push(['LAB_1830', '']); io.ui?.close(); }
         d0 = 0;
         if (v > 1) {
-          const r = sub(v);
+          const r = yield* sub(v);
           if (s16(r) === 1) return 1;
           d0 = r;
         } else if (m.u32(A(c, -7876)) !== 0) {
@@ -275,6 +288,7 @@ export function runScript(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, sc
           d0 = n;
           if (n > 0) {
             fx.push(['jt-32190', hex32(A(c, -10836)) + hex16(5)], ['LAB_173F', hex32(m.u32(A(c, -7876)))]);
+            if (io.ui) yield* io.ui.printAt(A(c, -10836), 5);
             d0 = 0;
           }
         }
@@ -322,7 +336,7 @@ export function runScript(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, sc
         if (cost === 0) for (let j = 0; j < np(); j++) w32(m, P(c, j) + 20, 0);
         if (cost > s32(m.u32(P(c, who) + 20))) {
           poolGold(c, who);
-          if (cost > s32(m.u32(P(c, who) + 20))) return s16(sub(arg)) === 1 ? 1 : 0;
+          if (cost > s32(m.u32(P(c, who) + 20))) return s16(yield* sub(arg)) === 1 ? 1 : 0;
         }
         w32(m, P(c, who) + 20, (m.u32(P(c, who) + 20) - cost) >>> 0);
         w32(m, A(c, -8836), (m.u32(A(c, -8836)) + cost) >>> 0);
@@ -363,13 +377,13 @@ export function runScript(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, sc
       case 25: case 26: case 27: case 28: {          // a flag decides whether script arg runs
         const f = testBit(m as any, cs < 27 ? levelFlags(c, -18290) : A(c, -8798), op & 0xffff);
         d0 = f;
-        if ((cs & 1) === 1 ? f === 0 : f === 1) { const r = sub(arg); if (s16(r) === 1) return 1; d0 = r; }
+        if ((cs & 1) === 1 ? f === 0 : f === 1) { const r = yield* sub(arg); if (s16(r) === 1) return 1; d0 = r; }
         break;
       }
       case 29: {
         const r = c.random(100);
         d0 = r;
-        if (r < op) { const q = sub(arg); if (s16(q) === 1) return 1; d0 = q; }
+        if (r < op) { const q = yield* sub(arg); if (s16(q) === 1) return 1; d0 = q; }
         break;
       }
       case 30:                                       // every able member: a message, +297 up by one
@@ -395,7 +409,7 @@ export function runScript(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, sc
           if (s16(m.u16(p + 24)) > s16(m.u16(p + 26))) m.w16(p + 24, m.u16(p + 26));
           fx.push(['LAB_1749', hex16(j) + hex16(W(c, -8802))]);
         }
-        const r = runScript(c, io, fx, 0, s, depth + 1);
+        const r = yield* runScriptGen(c, io, fx, 0, s, depth + 1);
         if (s16(r) === 1) return 1;
         d0 = r; break;
       }
@@ -430,7 +444,7 @@ export function runScript(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, sc
         fx.push(['LAB_1749', hex16(who) + hex16(W(c, -8802))]);
         d0 = 0; break;
       }
-      case 34: { const r = sub(arg); if (s16(r) === 1) return 1; d0 = r; break; }
+      case 34: { const r = yield* sub(arg); if (s16(r) === 1) return 1; d0 = r; break; }
       case 35: fx.push(['LAB_17B4', hex16(op + 2 * c.random(arg)) + hex16(1)]); d0 = 0; break;
       case 36:                                       // the party turns to the operand
         m.w16(A(c, -18328), op);
@@ -448,7 +462,7 @@ export function runScript(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, sc
         d0 = 4 * k; break;
       case 38:                                       // the member cannot act: script arg
         if (canAct(c, who, fx)) { d0 = 1; break; }
-        { const r = sub(arg); if (s16(r) === 1) return 1; d0 = r; }
+        { const r = yield* sub(arg); if (s16(r) === 1) return 1; d0 = r; }
         break;
       case 39: return 1;
       case 40:                                       // the party is put at a fixed place (state 6)
@@ -478,8 +492,18 @@ export function runScript(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, sc
   return d0 & 0xffff;
 }
 
+/** LAB_1848 without waits (the harness's vectors and every caller whose talk / printers answer at once) */
+export function runScript(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, script: number, depth = 0): number {
+  return drive(runScriptGen(c, io, fx, who, script, depth));
+}
+function drive<T>(g: Generator<NpcWait, T, NpcInput>): T {
+  const r = g.next();
+  if (!r.done) throw new Error('npc-script: a wait with no input (use runScriptGen)');
+  return r.value;
+}
+
 /** LAB_18A5(member, event, w, b1, b2) (CODE+0x4343c): the NPC record's triggers (+16: word w, byte b1, byte b2, event, script) */
-export function eventTrigger(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, event: number, w: number, b1: number, b2: number): number {
+export function* eventTriggerGen(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, event: number, w: number, b1: number, b2: number): Generator<NpcWait, number, NpcInput> {
   const { m } = c;
   const ev = event & 0xff;
   let ww = s16(w);
@@ -491,13 +515,16 @@ export function eventTrigger(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number,
     if (ev === 2) {
       if (s32(m.u32(A(c, -8812))) >= (tw << 8) + m.u8(t + 2)) {
         w32(m, A(c, -8812), 0);
-        return runScript(c, io, fx, who, m.u8(t + 5)) & 0xffff;
+        return (yield* runScriptGen(c, io, fx, who, m.u8(t + 5))) & 0xffff;
       }
       continue;
     }
     if (ev === 1 && tw === 0) ww = 0;
     if ((tw === ww || ww === 0) && (m.u8(t + 2) === (b1 & 0xff) || (b1 & 0xff) === 0) && (m.u8(t + 3) === (b2 & 0xff) || (b2 & 0xff) === 0))
-      return runScript(c, io, fx, who, m.u8(t + 5)) & 0xffff;
+      return (yield* runScriptGen(c, io, fx, who, m.u8(t + 5))) & 0xffff;
   }
   return 0;
+}
+export function eventTrigger(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number, event: number, w: number, b1: number, b2: number): number {
+  return drive(eventTriggerGen(c, io, fx, who, event, w, b1, b2));
 }

@@ -25,8 +25,9 @@ describe.skipIf(!have)('NPC meeting in the engine', () => {
   const click = (st: W6State, k: number): W6Event[] => { const r = E.view(st).npc!.wait!.regions[k]!; const p = centre(r); return run(st, { kind: 'menuClick', ...p }); };
   /** an NPC whose record offers a monster to fight (byte +134 > 0) */
   const npcWith = (f: (rec: Uint8Array, n: number) => boolean) => { for (let n = 0; n < 32; n++) if (f(world.scenario.subarray(SEC5.off + n * SEC5.size, SEC5.off + (n + 1) * SEC5.size), n)) return n; return -1; };
-  /** the NPC's always-run scripts (record +126..133, section 6) leave the option menu up */
-  const stays = (n: number, seed = 1) => { const st = fresh(seed); run(st, { kind: 'meet', npc: n }); return st.mode === 'npc'; };
+  /** the NPC's always-run scripts (record +126..133, section 6) leave the option menu up (pass 19: some first ask a typed question, script
+   *  case 6 -> the talk unit's reply LAB_1B2D, which made-up words cannot answer) */
+  const stays = (n: number, seed = 1) => { const st = fresh(seed); run(st, { kind: 'meet', npc: n }); return st.mode === 'npc' && E.view(st).npc?.wait?.kind === 'menu'; };
 
   it('scripts (pass 18): some NPCs end the meeting from their always-run scripts, by a fight or by leaving, with their text reported', () => {
     const ends = new Set<string>();
@@ -75,7 +76,7 @@ describe.skipIf(!have)('NPC meeting in the engine', () => {
     const P = (i: number) => G(-17922) + 432 * i + 20;
     const np = st.m.u16(G(-15306));
     for (let i = 0; i < np; i++) st.m.w32(P(i), 100 * (i + 1));
-    run(st, { kind: 'meet', npc: 2 });
+    run(st, { kind: 'meet', npc: npcWith((_, k) => stays(k, 5)) });
     // keyboard: the cursor starts on option 0 (menu sel0 0); right moves one column (3 rows): 0 -> 3 -> 6; up 6 -> ... ; use clicks for pool (option 4)
     click(st, 4);
     expect(E.view(st).npc!.wait!.kind).toBe('pick');
@@ -110,7 +111,7 @@ describe.skipIf(!have)('NPC meeting in the engine', () => {
     const st = E.newGame(W, 1, { start: 'stub' }); E.step(st, [{ kind: 'warp', level: 3, x: 5, y: 5 }]);
     const a = playScreenOf(st);
     if (!a) return;                                            // no fonts in the user's files
-    run(st, { kind: 'meet', npc: 4 });
+    run(st, { kind: 'meet', npc: npcWith((_, k) => stays(k, 1)) });
     const b = playScreenOf(st)!;
     expect(b.npcWait?.kind).toBe('menu');
     expect(b.npcWait?.regions).toEqual(E.view(st).npc!.wait!.regions);
@@ -124,8 +125,51 @@ describe.skipIf(!have)('NPC meeting in the engine', () => {
     run(st, k.key('ArrowDown', E.view(st))!);                  // from the cancel entry to member 0 (LAB_17D9 key 4)
     expect(E.view(st).npc?.wait?.kind).toBe('pick');
     const ev = run(st, k.key('Enter', E.view(st))!);
-    expect(ev.some(e => e.what === 'npc-unported' || e.what === 'refused')).toBe(true);
+    // pass 19: TALK opens the talk unit (its line reader) when the member's attitude byte is not 0, else the NPC refuses (LAB_19A0)
     const c = playScreenOf(st)!;
-    expect(c.npcWait?.kind).toBe('menu');
+    if (c.npcWait?.kind === 'line') expect(E.view(st).npc?.wait?.kind).toBe('line');
+    else { expect(ev.some(e => e.what === 'npc-unported' || e.what === 'refused')).toBe(true); expect(c.npcWait?.kind).toBe('menu'); }
+  });
+
+  // pass 19: the talk unit (npc-talk.ts). Only made-up words are typed, checked (not printed) not to be any word of the user's dictionary
+  // messages; no talk text is asserted, only waits, replay and save.
+  it('script case 6 (pass 19): an NPC\'s always-run script asks a typed question (LAB_1B2D); a made-up line is asked again or goes on', () => {
+    let q = -1, st: W6State | null = null;
+    for (let n = 0; n < 32 && q < 0; n++) { const s2 = fresh(1); run(s2, { kind: 'meet', npc: n }); if (E.view(s2).npc?.wait?.kind === 'line') { q = n; st = s2; } }
+    expect(q).toBeGreaterThanOrEqual(0);
+    const k = new W6Keys();
+    // the same made-up word the next test checks against every message of the user's
+    for (const ch of 'qzxv') run(st!, k.key(`Key${ch.toUpperCase()}`, E.view(st!), ch)!);
+    const ev = run(st!, k.key('Enter', E.view(st!))!);
+    expect(whats(ev)).not.toContain('refused');
+    expect(['line', 'more', 'menu', undefined]).toContain(E.view(st!).npc?.wait?.kind);
+  });
+
+  it('talk: TALK -> member pick -> the line reader; typed keys replay and save; null control', () => {
+    const made = 'QZXV';
+    let hits = 0;   // every message of the user's (dictionary, topics, keyword tables): the made-up word is in none (nothing printed)
+    for (let id = 0; id < 0x8000; id++) if ((world.msg?.(id) ?? '').toUpperCase().includes(made)) hits++;
+    expect(hits).toBe(0);
+    const n = npcWith((_, k) => stays(k, 9));
+    const st = fresh(9);
+    const np = st.m.u16(G(-15306));
+    for (let i = 0; i < np; i++) st.m.w8(G(-17922) + 432 * i + 360 + n, 50);
+    run(st, { kind: 'meet', npc: n });
+    if (st.mode !== 'npc') return;
+    click(st, 0);
+    if (E.view(st).npc?.wait?.kind === 'pick') click(st, 0);
+    expect(E.view(st).npc?.wait?.kind).toBe('line');
+    expect(E.view(st).npc!.talk.length).toBe(5);
+    const k = new W6Keys();
+    for (const ch of made.toLowerCase()) run(st, k.key(`Key${ch.toUpperCase()}`, E.view(st), ch)!);
+    expect(k.key('Digit1', E.view(st), '1')).toEqual({ kind: 'menuKey', key: 0x31 });   // a digit is typed, not a member select
+    run(st, k.key('Backspace', E.view(st))!, k.key('Enter', E.view(st))!);
+    expect(['line', 'more']).toContain(E.view(st).npc?.wait?.kind);
+    const st2 = E.restore(world, E.save(st));
+    expect(E.view(st2).npc).toEqual(E.view(st).npc);
+    expect(st.npc!.inputs.filter((x) => 'key' in x && x.key === 0x71).length).toBe(1);  // keys are saved as typed (the generator upper-cases)
+    const st3 = E.restore(world, E.save(st));
+    st3.npc!.inputs = st3.npc!.inputs.map((x) => ('key' in x && x.key === 0x71 ? { key: 0x77 } : x));
+    expect(E.view(st3).npc!.talk).not.toEqual(E.view(st).npc!.talk);
   });
 });

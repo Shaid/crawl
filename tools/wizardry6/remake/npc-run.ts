@@ -10,23 +10,27 @@
  * Round 2 (game-rules section 23): the member pick LAB_17D9 is the game's (npc.ts `memberPick`: the same keys and clicks as the menu), the
  * script processor LAB_1848 and the closing triggers LAB_18A5 run (npc-script.ts) on section 6 of the user's scenario.dbs.
  *
- * Engine choices (not the game's): mouse mode (A4-18598 = 1); the talk unit's reply JT -32172 (round 3) answers 0 and is reported; the
+ * Round 3 (game-rules section 24): TALK runs the talk unit LAB_1B35 and script case 6 its reply LAB_1B2D (npc-talk.ts): typed lines are
+ * keys (`NpcInput.key`, the game's getkey bytes) and replay with the other inputs; the parser's tables come from the user's messages.
+ *
+ * Engine choices (not the game's): mouse mode (A4-18598 = 1); the
  * closing text LAB_1835 (script case 41) does not wait for a key (its messages are reported, the wait ends at once); a script calling
- * scripts deeper than `SCRIPT_DEPTH` stops (the game has no guard: its stack overflows); the actions not ported yet (talk, trade, spell, use,
- * steal) do nothing and are reported. A save from round 1 holding `{ pick }` inputs replays with the round-1 pick command.
+ * scripts deeper than `SCRIPT_DEPTH` stops (the game has no guard: its stack overflows); the talk unit's key wait LAB_179C has no blinking
+ * marker; the actions not ported yet (trade, spell, use, steal) do nothing and are reported. A save from round 1 holding `{ pick }` inputs replays with the round-1 pick command.
  */
 import { W6Rng } from '../rules';
 import { W6Fonts, W6Screen, setupWindows, exploreScreen, type W6PlayWindows, type W6Win } from '../screen';
 import type { Effect } from '../combat';
 import type { W6Bytes } from '../combat-screen';
 import { npcSetup, npcOpen, npcClose, npcFree, npcMeeting, gameMenu, gamePick, askPick, ND, type NpcInput, type NpcWait, type MeetingEnd, type NpcUi } from '../npc';
-import { runScript, eventTrigger, type ScriptIO } from '../npc-script';
+import { runScriptGen, eventTriggerGen, type ScriptIO } from '../npc-script';
+import { talkInit, talk, talkReply, talkUi, talkPrint, talkPrintAt, openWindow, closeWindow, type TalkIO, type TalkUi } from '../npc-talk';
 import { MenuBytes } from './menu';
 import { A4 } from './image';
 
 export interface NpcInfo { rng0: [number, number, number]; inputs: NpcInput[]; mouse: number }
 export interface NpcTarget { screen: W6Screen; windows: W6PlayWindows }
-export interface NpcRun { mem: MenuBytes; rng: W6Rng; wait: NpcWait | null; done: boolean; end?: MeetingEnd; fx: Effect[]; target: NpcTarget; name: W6Win }
+export interface NpcRun { mem: MenuBytes; rng: W6Rng; wait: NpcWait | null; done: boolean; end?: MeetingEnd; fx: Effect[]; target: NpcTarget; name: W6Win; talk: TalkUi }
 export interface NpcDeps {
   msg: (id: number) => string | undefined;
   /** ReadSection: record `idx` of scenario section `sec` from the user's scenario.dbs */
@@ -45,8 +49,7 @@ export function headlessNpcTarget(msg: (id: number) => string | undefined): NpcT
 
 /** routines left to the game's later passes: reported, not run */
 export const UNPORTED: Readonly<Record<string, string>> = {
-  'jt-32166': 'talk', LAB_19C9: 'trade', LAB_1975: 'spell', LAB_1972: 'use', LAB_19D5: 'steal', LAB_19A0: 'refuses', LAB_1776: 'scene end',
-  'jt-32172': 'talk reply',
+  LAB_19C9: 'trade', LAB_1975: 'spell', LAB_1972: 'use', LAB_19D5: 'steal', LAB_19A0: 'refuses', LAB_1776: 'scene end',
 };
 /** an engine guard on script calls (not the game's) */
 export const SCRIPT_DEPTH = 32;
@@ -65,11 +68,17 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
     message: (id, addr) => { const s = deps.msg(id) ?? ''; for (let j = 0; j <= s.length; j++) m.w8(addr + j, j < s.length ? s.charCodeAt(j) & 0xff : 0); },
   }, fx);
   m.w16(A4 + ND.mouse, info.mouse);
+  talkInit(c, deps.msg);
   const u: NpcUi = { s: t.screen, ws: t.windows, msg: deps.msg };
   const name = npcOpen(u, m, A4);
+  const tio: TalkIO = { ui: talkUi(t.screen, t.windows, deps.msg), script: (who, idx) => runScriptGen(c, sio, fx, who, idx) };
   const sio: ScriptIO = {
     read: deps.read,
-    talk: () => 0,
+    talk: (who, op, arg) => talkReply(c, tio, fx, who, op, arg),
+    ui: {
+      open: () => openWindow(c, tio), close: () => closeWindow(c, tio),
+      print: (id) => talkPrint(c, tio, fx, id), printAt: (addr, colour) => talkPrintAt(c, tio, fx, addr, colour),
+    },
     message: (id, addr) => { if (addr === null) return; const s = deps.msg(id) ?? ''; for (let j = 0; j <= s.length; j++) m.w8(addr + j, j < s.length ? s.charCodeAt(j) & 0xff : 0); },
     found: (id) => deps.msg(id) !== undefined,
     poll: (n) => (n === 'jt-32604' ? 1 : 0),
@@ -78,10 +87,11 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
   const legacy = info.inputs.some((x) => 'pick' in x);
   const gen = npcMeeting(c, {
     menu: gameMenu(c, u), pick: legacy ? askPick : gamePick(c, u), ui: u,
-    script: (who, idx) => runScript(c, sio, fx, who, idx),
-    event: (who, ev, w, b1, b2) => eventTrigger(c, sio, fx, who, ev, w, b1, b2),
+    script: (who, idx) => runScriptGen(c, sio, fx, who, idx),
+    event: (who, ev, w, b1, b2) => eventTriggerGen(c, sio, fx, who, ev, w, b1, b2),
+    talk: (who) => talk(c, tio, fx, who),
   }, fx);
-  const run: NpcRun = { mem: m, rng, wait: null, done: false, fx, target: t, name };
+  const run: NpcRun = { mem: m, rng, wait: null, done: false, fx, target: t, name, talk: tio.ui };
   let r = gen.next(), i = 0;
   for (;;) {
     if (r.done) {
@@ -96,4 +106,17 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
     if ((!legacy || r.value.kind === 'menu') && 'pick' in inp) throw new Error('no member pick command is waited for');
     r = gen.next(inp);
   }
+}
+
+/** the talk unit's window as text rows (character codes of its cells; empty when no talk is open) */
+export function talkLines(run: NpcRun): string[] {
+  const w = run.talk.win;
+  if (!w) return [];
+  const out: string[] = [];
+  for (let r = 0; r < w.h; r++) {
+    let t = '';
+    for (let c = 0; c < w.w; c++) { const ch = w.cells[2 * (r * w.w + c)]!; t += ch >= 0x20 && ch < 0x7f ? String.fromCharCode(ch) : ' '; }
+    out.push(t.trimEnd());
+  }
+  return out;
 }

@@ -36,7 +36,7 @@ import { EQUIP_CATEGORIES, equipFlow, readEquipTables, type EquipTables } from '
 import type { Ctx } from '../planner';
 import { commitMenu, runMenu, type MenuInfo, type MenuRun } from './menu';
 import type { MenuWait } from '../combat-menu';
-import { runNpc, UNPORTED, type NpcInfo, type NpcRun } from './npc-run';
+import { runNpc, talkLines, UNPORTED, type NpcInfo, type NpcRun } from './npc-run';
 import type { NpcWait } from '../npc';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
@@ -495,7 +495,7 @@ function scanStop(st: W6State, emit: Emit): void {
   if (s16(st.m.u16(G(-18610))) === 0x12) beginNpc(st, emit); else beginFight(st, emit);
 }
 
-// ---- the NPC meeting (state 0x12 -> LAB_1811, npc.ts / npc-script.ts; rounds 1-2: menu, pick, pool, leave, fight, scripts; the rest reported) ----------------------------------------------------
+// ---- the NPC meeting (state 0x12 -> LAB_1811, npc.ts / npc-script.ts / npc-talk.ts; rounds 1-3: menu, pick, pool, leave, fight, scripts, talk; the rest reported) ----------------------------------------------------
 /** what the meeting reads from the user's files: messages, scenario sections 5 / 6 / 7 / 1; the scene entries at the engine's block */
 export const npcDeps = (st: W6State) => ({
   msg: (id: number) => st.world.msg?.(id),
@@ -506,7 +506,9 @@ export const npcDeps = (st: W6State) => ({
   scene: (k: number) => SCENE_BASE + 32 * k,
 });
 export function npcRun(st: W6State, info: NpcInfo = st.npc!): NpcRun { return runNpc(st.m, info, npcDeps(st)); }
-function npcWaitOf(st: W6State): NpcWait | null { try { return st.npc ? npcRun(st).wait : null; } catch { return null; } }
+function npcViewOf(st: W6State): { wait: NpcWait | null; talk: string[] } {
+  try { if (!st.npc) return { wait: null, talk: [] }; const r = npcRun(st); return { wait: r.wait, talk: talkLines(r) }; } catch { return { wait: null, talk: [] }; }
+}
 function beginNpc(st: W6State, emit: Emit): void {
   const n = s16(st.m.u16(G(-15102)));
   st.npc = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: 1 };
@@ -1173,8 +1175,9 @@ export interface W6View {
   chest: { disarmed: boolean; sprung: boolean; letters: string } | null;
   /** the roster screen and the creation in progress ('create' mode only) */
   create: CreateView | null;
-  /** an NPC meeting ('npc' mode): the NPC's index and name, what the meeting waits for (the option menu with its regions, or the member pick) */
-  npc: { index: number; name: string; wait: NpcWait | null } | null;
+  /** an NPC meeting ('npc' mode): the NPC's index and name, what the meeting waits for (the option menu with its regions, the member pick, a
+   *  typed line of the talk unit: 'line', or its key wait: 'more'), the talk window's rows (the user's text at run time, never stored) */
+  npc: { index: number; name: string; wait: NpcWait | null; talk: string[] } | null;
 }
 export interface RosterEntry { slot: number; name: string; cls: string; race: string; level: number; inParty: boolean }
 export interface CreateView {
@@ -1231,7 +1234,7 @@ function viewOf(st: W6State): W6View {
     loot: st.mode === 'loot' ? lootList(st) : [],
     chest: st.chest ? { disarmed: st.chest.disarmed, sprung: st.chest.sprung, letters } : null,
     create: st.mode === 'create' ? createView(st) : null,
-    npc: st.npc ? { index: s16(m.u16(G(-15102))), name: npcName(st, s16(m.u16(G(-15102)))), wait: npcWaitOf(st) } : null,
+    npc: st.npc ? { index: s16(m.u16(G(-15102))), name: npcName(st, s16(m.u16(G(-15102)))), ...npcViewOf(st) } : null,
   };
 }
 
@@ -1428,8 +1431,9 @@ const COVERAGE: CoverageRow[] = [
   { area: 'EQUIP command (LAB_15F5): derived stats (resists, attacks per round, bare hands, armour), the category lists, the hand blocks, body armour, item powers', grade: 'harness', note: 'equip.ts, whole runs under oracle/equip.py (game-rules 14); combat reads the armour from record +352..+359 (round.ts) and the party struct\'s +0x26 starts at 0 (LAB_0984); which list line the player picks is the engine\'s policy (equip / unequip commands), item powers are never invoked (the question is answered no)' },
   { area: 'Equipping a new character', grade: 'code', note: 'the game does not: creation and party add never call EQUIP (its only callers are the inspect menu and the profession change), so a created character starts unequipped; the stub party is worn through the port' },
   { area: 'NPC meeting set-up, option menu, pool, leave and fight (LAB_1811 -> LAB_1A1F: LAB_1A13, LAB_1A0D stock roll, LAB_19EB loop, LAB_17BB menu)', grade: 'harness', note: 'npc.ts, game-rules 22; npc mode: menuKey / menuClick replayed from the meeting\'s generator state; the fight goes to the NPC\'s monster (record +134) with no entry line' },
-  { area: 'NPC member pick LAB_17D9, script processor LAB_1848 (45 cases with the item give / take / find helpers and the closing text LAB_1835), event triggers LAB_18A5', grade: 'harness', note: 'npc.ts memberPick, npc-script.ts, game-rules 23; scripts read section 6; the pick takes the game\'s keys and clicks; engine choices: the talk unit\'s reply answers 0, the closing text does not wait for its key, a call depth guard; picture / delay / scene calls are not drawn (their text is reported)' },
-  { area: 'NPC talk (typed keywords), trade / shop, spell, use, steal, greeting box', grade: 'open', note: 'reported as npc-unported events (the talk unit\'s reply to a script, JT -32172, too); TODO w6-npc-module rounds 3-5' },
+  { area: 'NPC member pick LAB_17D9, script processor LAB_1848 (45 cases with the item give / take / find helpers and the closing text LAB_1835), event triggers LAB_18A5', grade: 'harness', note: 'npc.ts memberPick, npc-script.ts, game-rules 23; scripts read section 6; the pick takes the game\'s keys and clicks; engine choices: the closing text does not wait for its key, a call depth guard; picture / delay / scene calls are not drawn (their text is reported)' },
+  { area: 'NPC talk unit: tables LAB_1B2C, TALK LAB_1B35 (line reader LAB_1781, synonyms, word classes, answers, verbs, topic replies, rumours, printers, scroll), the script-case-6 question LAB_1B2D', grade: 'harness', note: 'npc-talk.ts, game-rules 24; npc mode line / more waits take typed characters as menuKey, replayed and saved; made-up words only in the vectors; engine choices: the key wait LAB_179C has no blinking marker' },
+  { area: 'NPC trade / shop, spell, use, steal, greeting box', grade: 'open', note: 'reported as npc-unported events; TODO w6-npc-module rounds 4-5' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
 ];

@@ -22,6 +22,10 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 | 3 Spells and skills | 82-row spell table (realm, level, SP cost, caster mask) and who-can-learn mask (code + data); caster groups; spell tier from skill (`skill/18+1`); SP pools per realm; known-spell bitset; skill array offsets and the 30 skill names | per-spell effects (`CODE+0x289a4`, `0x27b26`, `0x2ebb6`, `0x2ef36`), skill use and skill-point award, mapping of class to caster group |
 | 4 World | chest trap names, loot table drives chest contents (code/data) | rest, food, poison, doors/traps beyond movement, the 19 stubbed entity kinds, scripted events (section 6) |
 
+## 2026-12-14 status summary (pass 19)
+
+The NPC module's third round (section 24): the talk unit is harness-verified and ported (`npc-talk.ts`): its tables (`LAB_1B2C`), the TALK option `LAB_1B35` whole (typed line, punctuation, synonym pass, word classes, the fixed answers, ten verbs, the topic replies with `$` scripts, rumours, the word-wrapping printer and scroll) and the script-case-6 question `LAB_1B2D` (a keyword table of code bytes). Mechanisms only: no word or reply of the user's is written anywhere; vectors are synthetic or hashes with made-up typed words. Found: `LAB_1B35`'s prompt shares its frame with the line's position word (a long prompt prints into the line, modelled); answer 0x647 is dead code. The remake types lines in the meeting (`line` / `more` waits) and runs case-6 questions; trade, spell, use, steal stay open (rounds 4-5).
+
 ## 2026-12-14 status summary (pass 18)
 
 The NPC module's second round (section 23): the script processor `LAB_1848` (all 45 cases, with the item give / take helpers and the closing text `LAB_1835`), the event triggers `LAB_18A5` and the member pick `LAB_17D9` are harness-verified and ported (`npc-script.ts`, `npc.ts` `memberPick`); a census of the user's section 6 (counts only) finds 39 cases in use. A script that runs all 8 entries returns its last case's left-over D0 (23.3). The remake runs the scripts and the pick; talk, trade, spell, use and steal stay open (rounds 3-5).
@@ -1297,11 +1301,69 @@ CODE+0x410cc. With one member it answers 0. Else a window (0, 19, 19, 5) lists t
 
 ### 23.8 In the remake
 
-`remake/npc-run.ts` runs the always-run scripts (+126..133) and the closing triggers through the ports on section 6 of the user's `scenario.dbs` (`image.ts` `SEC6`); the member pick is `memberPick` on the meeting's screen, taking the game's keys and clicks (the `npcPick` command is gone; a round-1 save holding picks replays with the old stand-in). After the meeting the party's pose follows the globals a script wrote (cases 8, 36, 37, 40, 41; `npc-moved`, a level change runs the level load). The scripts' messages are reported as `message` events. Engine choices: the talk unit's reply (JT -32172) answers 0 and is reported (`npc-unported`); `LAB_1835` does not wait for its key; a call depth guard of 32 (the game has none); the scene, picture, delay and box calls are not drawn.
+`remake/npc-run.ts` runs the always-run scripts (+126..133) and the closing triggers through the ports on section 6 of the user's `scenario.dbs` (`image.ts` `SEC6`); the member pick is `memberPick` on the meeting's screen, taking the game's keys and clicks (the `npcPick` command is gone; a round-1 save holding picks replays with the old stand-in). After the meeting the party's pose follows the globals a script wrote (cases 8, 36, 37, 40, 41; `npc-moved`, a level change runs the level load). The scripts' messages are reported as `message` events. Engine choices: the talk unit's reply (JT -32172) answered 0 until pass 19 (24.7); `LAB_1835` does not wait for its key; a call depth guard of 32 (the game has none); the scene, picture, delay and box calls are not drawn.
 
 ### 23.9 Rerun
 
 `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc.py script tools/wizardry6/oracle/npc-script-vectors.json --n 250 --seed 1`, `... menu .../npc-pick-vectors.json --n 60 --seed 7 --pick`, `... menu .../npc-pick-retail.json --n 30 --seed 11 --retail --pick`. Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/npc-script.test.ts tools/wizardry6/__tests__/npc.test.ts tools/wizardry6/remake/npc.test.ts` (larger sets: `W6_NPC_SCRIPT`, `W6_NPC_PICK`).
+
+## 24. Pass 19 (2026-12-14): the NPC module, round 3 (the talk unit)
+
+The talk unit is the code from `LAB_1A20` to `LAB_1B35` (which starts at CODE+0x49918) plus the line reader and the window helpers it calls. Its JT entries: -32178 = `LAB_1B2C` (init, CODE+0x496d6, called by `LAB_1A1F` at every meeting), -32166 = `LAB_1B35(member)` (CODE+0x49918, the meeting's TALK), -32172 = `LAB_1B2D(member, op, arg)` (CODE+0x497a8, script case 6), -32184 = `LAB_1AA0(msg)` and -32190 = `LAB_1A8E(text, colour)` (the printers script cases 1 and 6 use). Ported in `tools/wizardry6/npc-talk.ts`; harness `tools/wizardry6/oracle/npc_talk.py`.
+
+**Content rule.** The word lists, topics and keyword tables are the user's game content (some keywords open quests). Nothing below names a word or a reply; the harness and the tests use made-up words and synthetic tables, and runs on the user's files type only made-up words checked (never printed) to be no word of the dictionary, topic or keyword messages.
+
+### 24.1 Tables (`LAB_1B2C`, harness)
+
+- Record words (the NPC record at A4-8958): +104 the NPC's topic base (A4-7858), +108 the reply of verb 0 (A4-7868), +110 the reply of verb 1 (A4-7866, used when > 0), +112 the rumour message (A4-8846, used when > 0). A4-7860 = 0x1f40, the common topic base.
+- Topics (`LAB_1B1E`): the NPC's base, base + 5, ... until a missing message (count A4-5788), then 0x1f40, 0x1f45, ... (total A4-5790). Entry i (20 bytes at A4-7790 + 20i): a link word = the message's first byte - 0x20 (negative: the entry answers as entry i + link), then the word from byte 1 with a plural marker: `stem%` (plural stem + S), `word@` (plural the same), `stem^dtail` (singular = stem, plural = stem less its last d characters + tail). Topic i's four replies are messages base + 5i + 1..4 (`LAB_1ACC`).
+- Word lists from messages 0x1b58..0x1c1d: ten question words (A4-5786, stride 10, class 1), seven kind words (A4-5686, class 8), two prefix words (A4-3266 class 5, A4-3256 class 6), seven (A4-5616, class 4), five pairs (A4-5546 / -5536, stride 20, class 7; `LAB_1A4D` renames a subject equal to a pair's first word), eleven (A4-5446, class 0 = "it"), ten verbs (A4-5336, class 3), seven (A4-5236, class 2), and 38 synonym lines (A4-5166, stride 50: `canonical/alt/alt/.../`).
+
+### 24.2 `LAB_1B35(member)`: a talk (harness)
+
+Window (0, 19, 40, 5, priority 0x1e, border -1, flush) in A4-7876, rows 18 and 24 deferred; the prompt is message 0x5e9 with `^` = the member's name; the line is at most 37 - prompt length characters. Per turn: the prompt, the line reader, a new line, then:
+
+- `LAB_1A28`: `?` sets A4-7864 (then the question mode A4-7824) and every `? ! . ,` becomes a blank; a blank is appended; `LAB_1A61` rebuilds the line word by word, each word through the synonym lines (a word equal to an alternative becomes the canonical word).
+- Each word is classed by `LAB_1A67` in a fixed order (class 2, verbs, kind words, class 4, prefix 5, question words, prefix 6, "it", topics singular then plural, pairs, else 10). A match is exact (the list word followed by a blank), the prefix classes match the start of a word; a matched word is overwritten with `x` (so a later pass cannot match it again). The class of the previous word changes some effects (a question word after class 6, a topic after class 4 / 1 / 6, ...): see `classify` in the port.
+- `LAB_1AA3` answers at once: two subjects (0x640 / 0x641), no verb and no subject (0x642 with the question word, else 0x643 / 0x644 at random), two question words (0x645 / 0x646); a bare subject becomes "tell me about it". Message 0x647 is dead code (its branch is taken earlier).
+- Else `LAB_1B1A`: a verb without a full question runs `LAB_1AB4` (ten verbs: the two record replies, again (repeats the last question), forget, four fixed replies, an insult that lowers the member's attitude byte by Random(5) + 1 and ends the talk on Random(2) = 1, a compliment that may raise it by Random(3) + 1 below 0x32; verb 1 ends the talk: A4-7810 = 1), then a question about a subject runs `LAB_1ACF`: question word 0..9 times the kind flags F0..F6 pick one of the topic's replies (`LAB_1AC6`: an empty reply prints 0x650 with the fallback's text, a reply starting with `$` runs script byte 1 through `LAB_1848`, 1 ending the talk) or a fixed message (0x651..0x668); question 0 about topic 0 with kind 0 / 1 picks a rumour (`LAB_1A51`: message +112 = two count bytes, then `piece/...`; a piece by Random, which becomes the subject).
+- The loop ends when A4-7810 = 1 (verb 1, the insult's roll, or a `$` script returning 1); window destroyed, rows 18 / 24 back.
+
+**Frame quirk (harness).** `LAB_1B35`'s frame holds the prompt at -99, a word at -82 (the line length, then the word position, -1 at the end) and the line at -80. A prompt of 17 characters or more loses its end to that word and runs on into the processed line, and the game prints it so on every later turn. The port models the frame byte for byte. (The user's prompt is short enough not to.) `LAB_1B2D`'s prompt buffer is 20 bytes followed by a pointer; a prompt of 20 characters or more would print pointer bytes: **not modelled** (code).
+
+### 24.3 The line reader `LAB_1781(win, buf, max, colour, mode)` (harness)
+
+CODE+0x403cc. A cursor glyph 0x61 after the line; Return ends (the cursor blanked); Backspace takes the last character back (sound 0 when empty); a character 0x20..0x7f (mode 0; mode 1 digits only) is added below `max`, else sound 0; other keys are read and ignored; clicks are not read (the frame drops them). Keys are getkey's bytes (a..z upper-cased by getkey, as the menu ports model it).
+
+### 24.4 Printers (harness)
+
+`LAB_1A8E(text, colour)`: prefix controls `!` (new line), `%` (delay `LAB_1796`, A4-18604), `@` (key wait `LAB_179C`, then the marker cell (39, 4) blanked and two new lines); then word by word, a word moving to a new line when cursor + length + 1 passes the window's width. `LAB_173F` new line at column A4-7872, scrolling on the last row (`LAB_173C`: deferred row copy, the last row blanked by `LAB_0020`, redraw). `LAB_1AA0(msg)` prints msg, msg + 1, ... until one is missing. `LAB_1A9F(msg, s)`: the message with its first `^` replaced by s.
+
+### 24.5 `LAB_1B2D(member, op, arg)`: the script-case-6 question (harness)
+
+Message `op` is a keyword table: `{code byte}{keyword}/` repeated. Per turn: messages op + 2, op + 3, ... (`LAB_1AA0`), the prompt, the line reader, the synonym pass (no punctuation pass); a keyword found at any position of the line (compared over the keyword's length) returns its code byte; else with arg = 1 it returns 1, else asks again. Script case 6 then runs the code as a script when > 1, else prints op + 1 (pass 18).
+
+### 24.6 Grades
+
+| Area | Grade | Where |
+|---|---|---|
+| `LAB_1B2C`, `LAB_1B35` whole (line reader, punctuation, synonyms, classes, answers, verbs, rumour, printers, scroll; the pictures at every wait, the talk globals A4-7872..-7792, a hash of the tables A4-7790..-3246, attitude bytes, generator, sounds / delays / scripts / key waits in order) | **harness** | `npc-talk.ts` `talkInit` / `talk`; `npc_talk.py meet`, `npc-talk-vectors.json` (50 kept of 300 runs by the answers they reach: 36 of the 39 reachable answer messages 0x640..0x668; 0x662, 0x667, 0x668 come up in other seeds; synthetic fonts, words, topics, replies), `npc-talk-retail.json` (24, the user's fonts / portraits / messages, made-up words, hashes only) |
+| `LAB_1B2D` (pictures, return, log) | **harness** | `talkReply`; `npc_talk.py reply`, `npc-reply-vectors.json` (30 synthetic), `npc-reply-retail.json` (16: made-up keyword table at unused ids over the user's messages, hashes only) |
+| The `LAB_1B35` frame quirk | **harness** | 24.2 |
+| `LAB_1B2D` prompts of 20+ characters | **code** (not modelled) | 24.2 |
+| getkey's upper-casing at the line reader | **code** (the stub folds a..z as the ports do) | 24.3 |
+| `LAB_179C` (Return or a click ends it; other keys dropped; its blinking marker not drawn) | **stub** / hyp | harness and port both |
+| `LAB_1796` delay | logged only | |
+| Message 0x647 dead, 0x65d never loaded | **code** | 24.2 |
+| Script cases 1 (`LAB_1AA0`) and 6 (`LAB_182F`, `LAB_1B2D`, `LAB_1A8E` + `LAB_173F`, `LAB_1830`) on the engine's screen | composition of harnessed parts | `npc-script.ts` `runScriptGen` with `ScriptIO.ui` (the pass-18 vectors stub the talk and still pass) |
+
+### 24.7 In the remake
+
+`remake/npc-run.ts` runs `talkInit` after the set-up, TALK through `talk` and script case 6 through `talkReply`; scripts and triggers run as generators (`runScriptGen`, `eventTriggerGen`), so a script's question waits inside the meeting. The new waits are `line` (typed characters; the shell sends `SurfaceKey.key` as `menuKey` with the character code, Backspace 8, Return 13; digits are typed, not member selects) and `more` (Return or a click). Inputs replay from the meeting's generator state and are saved as before. `view().npc.talk` holds the talk window's rows at run time (the user's text, never stored). Some NPCs' always-run scripts now open with a typed question (case 6). Engine choices: `LAB_179C` has no blinking marker; the closing text still does not wait.
+
+### 24.8 Rerun
+
+`tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc_talk.py meet tools/wizardry6/oracle/npc-talk-vectors.json --n 50 --cover 300 --seed 7`, `... reply .../npc-reply-vectors.json --n 30 --seed 3`, `... meet .../npc-talk-retail.json --n 24 --seed 11 --retail`, `... reply .../npc-reply-retail.json --n 16 --seed 12 --retail`. Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/npc-talk.test.ts tools/wizardry6/remake/npc.test.ts` (larger sets: `W6_NPC_TALK`, `W6_NPC_REPLY`, `W6_NPC_TALK_RETAIL`, `W6_NPC_REPLY_RETAIL`).
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

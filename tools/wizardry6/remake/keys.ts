@@ -17,8 +17,17 @@ export class W6Keys {
   /** explore: the carried row of the selected member that X wears and V takes off */
   isel = 0;
 
-  /** an NPC meeting: the option menu (LAB_17BB) and the member pick (LAB_17D9) take the game's keys through the same reader (LAB_178E) */
-  npcKey(code: string, v: W6View): W6Cmd | null {
+  /** an NPC meeting: the option menu (LAB_17BB) and the member pick (LAB_17D9) take the game's keys through the same reader (LAB_178E);
+   *  the talk unit's line reader (LAB_1781) takes the typed character `ch` (a..z are upper-cased by the game's getkey), Backspace and Return */
+  npcKey(code: string, v: W6View, ch?: string): W6Cmd | null {
+    const wait = v.npc?.wait?.kind;
+    if (wait === 'line') {
+      if (code === 'Enter' || code === 'NumpadEnter') return { kind: 'menuKey', key: 13 };
+      if (code === 'Backspace') return { kind: 'menuKey', key: 8 };
+      if (ch && ch.length === 1) { const k = ch.charCodeAt(0); if (k >= 0x20 && k < 0x7f) return { kind: 'menuKey', key: k }; }
+      return null;
+    }
+    if (wait === 'more') return code === 'Enter' || code === 'NumpadEnter' || code === 'Space' ? { kind: 'menuKey', key: 13 } : null;
     const digit = /^Digit([1-6])$/.exec(code);
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }
     return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
@@ -28,7 +37,7 @@ export class W6Keys {
   key(code: string, v: W6View, ch?: string): W6Cmd | null {
     if (v.gameOver) return null;
     if (v.mode === 'create' && v.create) return this.createKey(code, v, ch);
-    if (v.mode === 'npc') return this.npcKey(code, v);
+    if (v.mode === 'npc') return this.npcKey(code, v, ch);
     const digit = /^Digit([1-6])$/.exec(code);
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }
     switch (v.mode) {
@@ -184,7 +193,13 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
   if (v.fight) out.push(`round ${v.fight.round}${v.fight.scripted ? ' (scripted)' : ''}: ${v.fight.groups.map(g => `${g.name} x${g.living}`).join(', ')}   ${v.fight.menu ? 'orders: click the menu or use cursor keys + Return; ' : ''}debug: Space round, 1-6 select, Z attack, C cast, F run, H hide`);
   if (v.loot.length) out.push(`loot: ${v.loot.map(l => `${l.name}${l.qty > 1 ? ` x${l.qty}` : ''}${l.mustTake ? '!' : ''}`).join(', ')}   T take all, L leave`);
   if (v.mode === 'fountain') out.push('a fountain: 1-6 pick a member, Return drinks, L leaves');
-  if (v.npc) out.push(`meeting ${v.npc.name}: ${v.npc.wait?.kind === 'pick' ? 'which member? click a name or cursor keys + Return' : 'the menu: click an option or cursor keys + Return'}`);
+  if (v.npc) {
+    const k = v.npc.wait?.kind;
+    const how = k === 'pick' ? 'which member? click a name or cursor keys + Return' : k === 'line' ? 'type a line, Backspace, Return'
+      : k === 'more' ? 'Return or a click goes on' : 'the menu: click an option or cursor keys + Return';
+    out.push(`meeting ${v.npc.name}: ${how}`);
+    for (const row of v.npc.talk) if (row) out.push(`  ${row}`);
+  }
   if (v.chest) out.push(`chest${v.chest.disarmed ? ' (disarmed)' : v.chest.sprung ? ' (sprung)' : ''}: ${v.chest.letters || '?'}   I inspect, D disarm as trap ${k.guess} (N next), O open, L leave`);
   const me = v.party[k.sel];
   if (v.mode === 'explore' && me) {

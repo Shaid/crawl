@@ -199,8 +199,9 @@ export function npcClose(u: NpcUi, name: W6Win): void {
 export type NpcInput = { key: number } | { click: [number, number] } | { tick: true } | { pick: number };
 export interface NpcWait {
   /** 'menu': LAB_17BB's input wait; 'pick': the member pick LAB_17D9's input wait (the same reader LAB_178E; `askPick`, the round-1
-   *  stand-in, answers `{ pick }` instead) */
-  kind: 'menu' | 'pick';
+   *  stand-in, answers `{ pick }` instead); 'line': the talk unit's line reader LAB_1781 (keys only, npc-talk.ts); 'more': its key wait
+   *  LAB_179C (Return or a click) */
+  kind: 'menu' | 'pick' | 'line' | 'more';
   /** the pick's prompt message */
   msg?: number;
   /** the region table A4-18592 up to its terminator: [x0, y0, x1, y1] in cells, inclusive */
@@ -304,10 +305,12 @@ export interface MeetingIO {
   menu(win: W6Win | null, opts: number[]): Generator<NpcWait, number, NpcInput>;
   /** LAB_17D9(msg, 1): a party member, or -1 */
   pick(msg: number): Generator<NpcWait, number, NpcInput>;
-  /** LAB_1848(member, script): 1 ends the meeting at once (npc-script.ts `runScript`) */
-  script(member: number, idx: number): number;
+  /** LAB_1848(member, script): 1 ends the meeting at once (npc-script.ts `runScript` / `runScriptGen`) */
+  script(member: number, idx: number): number | Generator<NpcWait, number, NpcInput>;
   /** LAB_18A5(member, event, w, b1, b2): the NPC's triggers for an event (npc-script.ts `eventTrigger`); absent: only logged */
-  event?(member: number, event: number, w: number, b1: number, b2: number): number;
+  event?(member: number, event: number, w: number, b1: number, b2: number): number | Generator<NpcWait, number, NpcInput>;
+  /** JT -32166 = LAB_1B35(member): the talk unit (npc-talk.ts `talk`); absent: only logged */
+  talk?(member: number): Generator<NpcWait, void, NpcInput>;
   /** the window handle JT -32748 returns (the footprint harness's stub returns 0) */
   window?(): number;
   /** the screen, when the meeting draws */
@@ -357,7 +360,8 @@ export function* npcMeeting(c: NpcCtx, io: MeetingIO, fx: Effect[]): Generator<N
       const b = m.u8(G(c, ND.scripts) + i);
       if (b === 0) continue;
       fx.push(['LAB_1848', hex16(who) + hex16(b)]);
-      if (s16(io.script(who, b)) === 1) {
+      const sv = io.script(who, b);
+      if (s16(typeof sv === 'number' ? sv : yield* sv) === 1) {
         if (w(c, ND.leave) === 1) fx.push(['LAB_1776', hex16(1)]);
         close();
         return 'script';
@@ -378,7 +382,7 @@ export function* npcMeeting(c: NpcCtx, io: MeetingIO, fx: Effect[]): Generator<N
       if (who >= 0 && canAct(c, who, fx)) {
         switch (choice) {
           case NPC_OPT.talk:
-            if (attitude(c, who) !== 0) fx.push(['jt-32166', hex16(who)]); else fx.push(['LAB_19A0', hex16(0x604)]);
+            if (attitude(c, who) !== 0) { fx.push(['jt-32166', hex16(who)]); if (io.talk) yield* io.talk(who); } else fx.push(['LAB_19A0', hex16(0x604)]);
             break;
           case NPC_OPT.trade:
             if (attitude(c, who) !== 0) fx.push(['LAB_19C9', hex16(who)]); else fx.push(['LAB_19A0', hex16(0x604)]);
@@ -411,7 +415,8 @@ export function* npcMeeting(c: NpcCtx, io: MeetingIO, fx: Effect[]): Generator<N
     if (who < 0 || who > np - 1 || c.random(4) === 0) who = s16(c.random(np));
   } while (choice !== 7);
   fx.push(['LAB_18A5', hex16(0) + hex16(w(c, ND.state) === 10 ? 6 : 7) + hex16(0) + hex16(0) + hex16(0)]);
-  io.event?.(0, w(c, ND.state) === 10 ? 6 : 7, 0, 0, 0);
+  const ev = io.event?.(0, w(c, ND.state) === 10 ? 6 : 7, 0, 0, 0);
+  if (ev !== undefined && typeof ev !== 'number') yield* ev;
   if (w(c, ND.leave) === 1) fx.push(['LAB_1776', hex16(1)]);
   close();
   return w(c, ND.state) === 10 ? 'fight' : 'leave';
