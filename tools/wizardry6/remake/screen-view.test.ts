@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { makeEngine, type W6State, type W6World } from './engine';
 import { haveRetail, haveLevels, retailFiles, loadAssets, RETAIL_DIR, SCREEN_FILES } from './node-files';
 import { playScreenOf, screenKey } from './screen-view';
+import { W6MessageLayer, TICK_MS } from './msg-layer';
 import { exploreRegionAt, EXPLORE_REGIONS } from '../screen';
 import { A4 } from './image';
 
@@ -37,6 +38,42 @@ describe.skipIf(!ok)('play screen from the engine state', () => {
   it('pointer regions sit on the command window icons', () => {
     for (const r of EXPLORE_REGIONS) expect(exploreRegionAt(r.x1 * 8, r.y1 * 8)).toBe(r.id);
     expect(exploreRegionAt(0, 0)).toBe(-1);
+  });
+  it('top strip: an active party effect changes only the strip rows (LAB_054D from the user\'s mazedata.ega)', () => {
+    const st = E.newGame(world, 1, { start: 'stub' }) as W6State;
+    const a = playScreenOf(st)!;
+    const k0 = screenKey(st, false);
+    st.m.w16(A4 - 18138 + 4, 3);                                     // effect 1 on
+    expect(screenKey(st, false)).not.toBe(k0);
+    const b = playScreenOf(st)!;
+    let top = 0, other = 0;
+    for (let i = 0; i < 64000; i++) if (a.indices[i] !== b.indices[i]) { if (i < 24 * 320) top++; else other++; }
+    expect(other).toBe(0); expect(top).toBeGreaterThan(0);
+  });
+  it('message layer: a box holds input, blinks, and ends on a press; the screen after it is the screen before', () => {
+    const st = E.newGame(world, 1, { start: 'stub' }) as W6State;
+    const p = playScreenOf(st)!, live = { screen: p.screen, windows: p.windows }, before = Buffer.from(p.indices);
+    // the first id of a message: one with a record whose predecessor has none
+    let id = 0;
+    for (let k = 1000; k < 9000 && !id; k++) if (st.world.msg?.(k) !== undefined && st.world.msg?.(k - 1) === undefined && st.world.msg?.(k + 1) !== undefined) id = k;
+    expect(id).toBeGreaterThan(0);
+    const L = new W6MessageLayer();
+    L.events(st, [{ tick: 0, what: 'message', id, routine: 'box', mode: 0 }], live);
+    expect(L.busy()).toBe(true);
+    const shown = Buffer.from(live.screen.indices());
+    expect(shown.equals(before)).toBe(false);
+    const v0 = L.version;
+    L.tick(st, live, 10 * TICK_MS);                                   // ten ticks: the corner mark blinks once
+    expect(L.version).toBeGreaterThan(v0);
+    for (let n = 0; n < 50 && L.busy(); n++) L.press(st, live);
+    expect(L.busy()).toBe(false);
+    expect(Buffer.from(live.screen.indices()).equals(before)).toBe(true);
+    // a bump: the row-18 line for 2 x 5 ticks, then the divider again
+    L.events(st, [{ tick: 0, what: 'bump', message: 0x7e4 }], live);
+    const rows18 = (b: Uint8Array) => Buffer.from(b.subarray(144 * 320, 152 * 320));
+    expect(rows18(live.screen.indices()).equals(rows18(before))).toBe(false);
+    L.tick(st, live, 10 * TICK_MS);
+    expect(rows18(live.screen.indices()).equals(rows18(before))).toBe(true);
   });
   it('no screen without the fonts and portraits (the view falls back to the walker picture)', () => {
     const w2 = E.load(retailFiles(), 'amiga') as W6World;

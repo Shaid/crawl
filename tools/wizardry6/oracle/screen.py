@@ -151,8 +151,9 @@ def member_bytes(m):
     return bytes(b)
 
 
-def render(v, files):
-    e = ScreenEmu(files, v['msgs'])
+def setup(v, files, emu=None):
+    """the play screen as render() builds it, before the final flush; returns the emulator"""
+    e = (emu or ScreenEmu)(files, v['msgs'])
     if v.get('tables') is not None:
         for k, w in enumerate(v['tables']):
             e.w16(e.a4(TABLES) + 2 * k, w)
@@ -170,6 +171,11 @@ def render(v, files):
         e.call(EXPLORE)
     for i in range(len(party)):
         e.call(MEMBER, [i])
+    return e
+
+
+def render(v, files):
+    e = setup(v, files)
     e.call(FLUSH)
     return e.picture()
 

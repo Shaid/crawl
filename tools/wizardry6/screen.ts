@@ -250,6 +250,36 @@ export class W6Screen {
     }
   }
 
+  /**
+   * LAB_01F8 (CODE+0x3238): take the window out of the list. Owner places after it move up one, its own cells become unowned-and-marked (0x80), and every
+   * later window that is not deferred claims the unowned cells of its outer rectangle (marked, drawn at the next flush).
+   */
+  remove(win: W6Win): void {
+    const idx = this.index(win);
+    if (!idx) return;
+    this.list.splice(idx - 1, 1);
+    for (let k = 0; k < this.owner.length; k++) {
+      const v = this.owner[k]! & 0x7f;
+      if (v > idx) this.owner[k] = (this.owner[k]! - 1) & 0xff;
+      else if (v === idx) this.owner[k] = 0x80;
+    }
+    for (let j = idx - 1; j < this.list.length; j++) {
+      const w = this.list[j]!;
+      if (w.flags & 1) continue;
+      const o = this.outer(w);
+      for (let r = 0; r < o.h; r++) for (let c = 0; c < o.w; c++) {
+        const k = (o.y + r) * COLS + o.x + c;
+        if (!(this.owner[k]! & 0x7f)) this.owner[k] = 0x80 | (j + 1);
+      }
+    }
+  }
+
+  /** LAB_001B (CODE+0x366): remove the window (and free it); flush when asked */
+  destroy(win: W6Win, flush: number): void { this.remove(win); if (flush) this.flush(); }
+
+  /** LAB_001D (CODE+0x38c): fill the window with blanks (LAB_0218: character 0x20, WFONT0 colour 0); redraw it when asked */
+  clear(win: W6Win, redraw: number): void { this.fill(win, 0x20, 0, 0); if (redraw) this.redraw(win); }
+
   /** LAB_0286 (CODE+0x40d0): the window's inner rectangle from the drawing BitMap to the display (the game's custom-blitter copy) */
   present(win: W6Win): void {
     for (let p = 0; p < 4; p++) for (let r = win.y * 8; r < (win.y + win.h) * 8; r++) {

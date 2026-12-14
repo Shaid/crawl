@@ -32,3 +32,7 @@ State hook for checks: `window.__w6Shell` (`state()`, `view()`, `command`; view 
   renders the viewport, `oracle.py frames`): the screen frame and party panel first, then the message window, then monsters in the view and
   the combat picture, then the roster and creation screens; mouse regions from the same routines.
 - Then the stubbed entity kinds (messages, NPC talk, shops: `w6-stubbed-entity-kinds`, `w6-remake-entities`).
+
+## Browser check after pass 11 (2026-12-14)
+
+Headless Chromium over the shell (`?launch=wizardry6&w6start=stub`, one run): the top strip is drawn above the view from the user's `mazedata.ega` and changes when an effect word is set; walking into a wall shows the bump line on the row-18 divider and the divider comes back after the pause; a message shown through the box (`window.__w6Shell.showBox(id)`) covers rows 19-23, goes to its next page on a click and on Return, and after the last page the screen is the one before it. No console errors. Screenshots in gitignored `build/w6-screen2/` only. Not checked in the browser: that movement keys are held under a box (the run pressed W facing a wall; the surface takes every key while a box is up, code), an entity's own box (no such square was walked to), sounds (not played).

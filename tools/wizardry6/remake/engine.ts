@@ -48,7 +48,7 @@ export interface W6World {
   /** the roster file a new game starts from: the user's own pcfile.dbs when present, else an empty one in the game's layout */
   pcfile?: Uint8Array;
   /** the play screen's fonts and portraits (WFONT0..4.EGA, WPORT1..3.EGA) when the user's files hold them; the view draws the game's screen from them (screen.ts) */
-  screenFiles?: { wfont: Uint8Array[]; wport: Uint8Array[] };
+  screenFiles?: { wfont: Uint8Array[]; wport: Uint8Array[]; mazedata?: Uint8Array };
 }
 
 export type Dir = 'forward' | 'back' | 'left' | 'right';
@@ -203,8 +203,9 @@ type Emit = (what: string, extra?: Record<string, unknown>) => void;
 
 function emitFx(st: W6State, fx: Effect[], emit: Emit): void {
   for (const [name, hex] of fx) {
-    if (name === 'LAB_05B1') emit('message', { id: parseInt(hex.slice(0, 4), 16), text: st.world.msg?.(parseInt(hex.slice(0, 4), 16)) });
-    else if (name === 'LAB_078D') emit('message', { id: parseInt(hex.slice(0, 4), 16), text: st.world.msg?.(parseInt(hex.slice(0, 4), 16)) });
+    // `routine`: which of the game's printers shows it (msgwin.ts): 'box' = the message box LAB_05B1(id, mode), 'strip' = the row-18 line LAB_078D
+    if (name === 'LAB_05B1') emit('message', { id: parseInt(hex.slice(0, 4), 16), text: st.world.msg?.(parseInt(hex.slice(0, 4), 16)), routine: 'box', mode: parseInt(hex.slice(4, 8) || '0', 16) });
+    else if (name === 'LAB_078D') emit('message', { id: parseInt(hex.slice(0, 4), 16), text: st.world.msg?.(parseInt(hex.slice(0, 4), 16)), routine: 'strip' });
     else if (name === 'LAB_0A1E') emit('member-died', { member: parseInt(hex.slice(0, 4), 16), name: charName(st.m, parseInt(hex.slice(0, 4), 16)) });
   }
 }
@@ -955,7 +956,9 @@ function buildWorld(files: FileSet, a: W6Assets | undefined): W6World {
   const pc = files.read('pcfile.dbs');
   const opt = (n: string) => files.read(n) ?? files.read(n.toLowerCase());
   const wfont = [0, 1, 2, 3, 4].map(k => opt(`WFONT${k}.EGA`)), wport = [1, 2, 3].map(k => opt(`WPORT${k}.EGA`));
-  const screenFiles = wfont.every(Boolean) && wport.every(Boolean) ? { wfont: wfont as Uint8Array[], wport: wport as Uint8Array[] } : undefined;
+  // mazedata.ega: the top strip's cels (msgwin.ts topStrip); optional within the screen files
+  const mazedata = opt('mazedata.ega');
+  const screenFiles = wfont.every(Boolean) && wport.every(Boolean) ? { wfont: wfont as Uint8Array[], wport: wport as Uint8Array[], ...(mazedata ? { mazedata } : {}) } : undefined;
   return { screenFiles, base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
 }
 

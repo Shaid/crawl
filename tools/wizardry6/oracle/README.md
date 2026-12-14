@@ -82,3 +82,7 @@ against (null controls included). See `docs/wizardry6/amiga/game-rules.md`.
 ## Play screen (`screen.py`)
 
 `screen.py vectors OUT.json [--n N] [--seed S] [--retail] [--full]` runs the startup windows, the exploration bottom `LAB_03C7`, the member boxes `LAB_03D8` and the flush on the game's code and hashes the 320x200 display (whole and per 8-row band; `--full` adds the picture). Synthetic runs carry their WFONT / WPORT files, message text and status tables; `--retail` uses the user's files and stores hashes only. Port and test: `../screen.ts`, `../__tests__/screen.test.ts`; game-rules section 15.
+
+## Message box, row-18 line, top strip (`screen2.py`)
+
+`screen2.py box|strip|top OUT.json [--n N] [--seed S] [--retail]` builds the play screen as `screen.py` does, then runs the message box `LAB_05B1` (pages, control characters, the blinking key wait), the row-18 line `LAB_07A9` or the top strip `LAB_054D` on the game's code; only input, timing, sound and the message fetch are stubbed. The display is hashed at every key wait, blink, pause and at the end. Synthetic runs carry their fonts, portraits, text and cels; `--retail` uses the user's files (and `mazedata.ega` through the game's loader) and stores hashes only. Port and test: `../msgwin.ts`, `../__tests__/screen2.test.ts`; game-rules section 16.

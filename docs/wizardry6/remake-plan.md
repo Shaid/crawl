@@ -61,13 +61,14 @@ Flow: `detect(files)` (names and sizes of `Bane` 354,372, `scenario.dbs` 188,980
 | Water crossing (-18136), runtime door unlocks beyond `pickLock` | open | `w6-move-runtime-state`. |
 | Shops, inns, NPC talk, training | open | UI and events. |
 | SNES variant | open | Not attempted. |
-| Screens other than exploration | open | Message window text, top strip, monsters in the view, combat / roster / creation screens, the options menu (TODO `w6-remake-screen`). |
+| Message window text, row-18 line, top strip | harness | `msgwin.ts` (game-rules 16): the event message box with its pages and key wait, the row-18 line for zone / bump / locked messages, the six party-effect pieces above the view; `remake/msg-layer.ts` plays the engine's events through them (input held under a box). Sounds not played. |
+| Screens other than exploration | open | Monsters in the view, combat / roster / creation screens, the options menu (TODO `w6-remake-screen`; combat leads in game-rules 16.6). |
 
 ## Tests (`tools/wizardry6/remake/`, 36; the 30 retail ones skip without `data/wizardry6/amiga/` or the level files)
 
 - `engine.test.ts` (32): detection, coverage, seed ranges (always run); image tables equal the committed `spell-table.json`; determinism + other-seed null control; no-op step; walk / wall bump / turn; **parity: a random walk equals `tryMove` + `arrive` on 2,000 steps over 8 seeds**; teleporter with a level change; scripted fight on an armed cell; 0.5 percent wandering encounters; forced camp (and its null control); fight to a victory with XP, gold, loot, take; never-attacking null control; party wipe and refusal; cast (SP paid, damage); camp; level-up; chest trap / slay-all / disarm then open / inspect; pick lock; use item, swap, hide, run; save / restore mid-battle; **parity: every engine round equals the combat sim driven directly on a copy of the same memory (bytes and generator)** with a null control; a one-byte change in the user's monster record shows.
 - `keys.test.ts` (4): key policy per mode, HUD, registration.
-- `screen-view.test.ts` (3): the play screen from an engine state (redraw on a record change, side-step icons only inside the command window, pointer regions, no screen without WFONT / WPORT). The screen routines themselves: `tools/wizardry6/__tests__/screen.test.ts` (harness vectors).
+- `screen-view.test.ts` (5): the play screen from an engine state (redraw on a record change, side-step icons only inside the command window, pointer regions, the top strip from an effect word, the message layer: a box held, blinking and ended, a bump line timed out; no screen without WFONT / WPORT). The screen routines themselves: `tools/wizardry6/__tests__/screen.test.ts` (harness vectors).
 
 ## Run
 

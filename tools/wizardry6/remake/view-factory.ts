@@ -14,7 +14,9 @@ import { W6TriggerState, type W6LevelLinks } from '../movement';
 import type { CellPlanes } from '../evaluate-cell';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { W6Engine, type W6State, type W6View } from './engine';
-import { screenKey, playScreenOf } from './screen-view';
+import { screenKey, playScreenOf, drawTop, topInputs } from './screen-view';
+import { W6MessageLayer, type W6Live } from './msg-layer';
+import type { W6Event } from './engine';
 import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
 
 export async function loadW6WalkerView(assetBase: string, levelId: number, pose: Pose): Promise<GameView> {
@@ -57,21 +59,35 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   const doc = ctx.canvas.ownerDocument;
   const off = doc.createElement('canvas');
   const inner: ViewContext = { ...ctx, canvas: off };
-  let sidestep = false, lastKey = '', frame: ImageData | null = null;
+  let sidestep = false, lastKey = '', frame: ImageData | null = null, live: W6Live | null = null, drawn = -1, toggle = 0, lastTick = 0;
+  // the engine's text events through the game's printers (msg-layer.ts / msgwin.ts) on the live screen
+  const layer = new W6MessageLayer();
   return createWalkerSurface(inner, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose) }).then(surface => {
     const g = ctx.canvas.getContext('2d')!;
     const walkerRender = surface.render.bind(surface);
     surface.render = (view, fr) => {
       walkerRender(view, fr);
       const st = ctx.state() as W6State;
-      if (st.mode === 'create' || !st.world.screenFiles) { lastKey = ''; g.drawImage(off, 0, 0); return; }
+      if (st.mode === 'create' || !st.world.screenFiles) { lastKey = ''; live = null; g.drawImage(off, 0, 0); return; }
       const key = screenKey(st, sidestep);
-      if (key !== lastKey || !frame) {
-        const pic = playScreenOf(st, sidestep);
+      // the screen is rebuilt from the engine state on a change, but not under an open message box (the game is inside the box routine then)
+      if (!layer.busy() && (key !== lastKey || !live)) {
+        const pic = playScreenOf(st, sidestep, undefined, toggle);
         if (!pic) { g.drawImage(off, 0, 0); return; }
-        lastKey = key;
+        lastKey = key; live = { screen: pic.screen, windows: pic.windows };
+        layer.rebuilt(st, live);
+      }
+      layer.events(st, fr.events as readonly W6Event[], live);
+      layer.tick(st, live, fr.dtMs);
+      // the top strip's animation frame A4-11736 flips on the tenth tick (as the wait loops do; that the exploration loop does too is hyp)
+      if (layer.ticker.tick === 0 && lastTick !== 0 && live && topInputs(st).eff.some(e => e > 0)) { toggle ^= 1; if (drawTop(st, live, toggle)) layer.version++; }
+      lastTick = layer.ticker.tick;
+      if (!live) { g.drawImage(off, 0, 0); return; }
+      if (layer.version !== drawn || !frame) {
+        drawn = layer.version;
+        const idx = live.screen.indices();
         frame = g.createImageData(320, 200);
-        for (let i = 0; i < 320 * 200; i++) { const c = SCREEN_PALETTE[pic.indices[i]!]!; frame.data[4 * i] = c.r; frame.data[4 * i + 1] = c.g; frame.data[4 * i + 2] = c.b; frame.data[4 * i + 3] = 255; }
+        for (let i = 0; i < 320 * 200; i++) { const c = SCREEN_PALETTE[idx[i]!]!; frame.data[4 * i] = c.r; frame.data[4 * i + 1] = c.g; frame.data[4 * i + 2] = c.b; frame.data[4 * i + 3] = 255; }
       }
       g.putImageData(frame, 0, 0);
       g.drawImage(off, VIEW.x, VIEW.y, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h);
@@ -80,6 +96,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     surface.pointer = e => {
       if (e.type !== 'down' || e.button !== 'left') return;
       const st = ctx.state() as W6State;
+      if (layer.busy()) { layer.press(st, live); return; }   // a click ends a message page (LAB_0595); nothing else is taken meanwhile
       if (st.mode !== 'explore' || !st.world.screenFiles) return;
       switch (exploreRegionAt(e.x, e.y)) {
         case 0: ctx.command({ kind: 'move', dir: 'forward' }); break;
@@ -93,6 +110,10 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     // the roster screen and creation need a mode-aware policy (typed names, menu cursors) the shell's static key map cannot give
     const prev = surface.key?.bind(surface);
     surface.key = e => {
+      if (layer.busy()) {
+        if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space')) layer.press(ctx.state() as W6State, live);
+        return true;
+      }
       const v = W6Engine.view(ctx.state() as W6State);
       if (v.mode !== 'create') return prev ? prev(e) : false;
       if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
@@ -101,7 +122,9 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     const walkerDispose = surface.dispose.bind(surface);
     surface.dispose = () => { walkerDispose(); off.remove(); };
     // debug / audit access (as MM1's `__mm1Shell`): the live engine state and its view (view only; commands go through the shell)
-    (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command, screen: () => ({ sidestep, key: lastKey }) };
+    (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command, screen: () => ({ sidestep, key: lastKey, box: layer.busy(), version: layer.version }),
+      // debug: show message `id` through the box routine (view only; the engine is not told)
+      showBox: (id: number, mode = 0) => layer.events(ctx.state() as W6State, [{ tick: 0, what: 'message', id, routine: 'box', mode }], live) };
     return surface;
   });
 }
