@@ -43,6 +43,11 @@ export class W6Keys {
         if (code === 'KeyT') return { kind: 'takeAll' };
         if (code === 'KeyL') return { kind: 'leaveLoot' };
         return null;
+      case 'fountain':
+        // the member pick (LAB_0768): 1-6 select, Return drinks, L / Esc leaves
+        if (code === 'Enter' || code === 'Space') return { kind: 'drink', who: this.sel };
+        if (code === 'KeyL' || code === 'Escape') return { kind: 'fountainLeave' };
+        return null;
       case 'chest':
         switch (code) {
           case 'KeyI': return { kind: 'chestInspect', who: this.sel };
@@ -170,6 +175,7 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
   v.party.forEach((p, i) => out.push(`${i === k.sel ? '>' : ' '}${i + 1} ${p.name.padEnd(9)} ${p.cls.padEnd(9)} L${String(p.level).padEnd(2)} ${String(p.hp).padStart(3)}/${String(p.maxHp).padEnd(3)} st${String(p.stamina).padStart(3)} xp${p.xp}${p.cond ? ` cond ${p.cond}` : ''}${p.tired ? ' tired' : ''}`));
   if (v.fight) out.push(`round ${v.fight.round}${v.fight.scripted ? ' (scripted)' : ''}: ${v.fight.groups.map(g => `${g.name} x${g.living}`).join(', ')}   ${v.fight.menu ? 'orders: click the menu or use cursor keys + Return; ' : ''}debug: Space round, 1-6 select, Z attack, C cast, F run, H hide`);
   if (v.loot.length) out.push(`loot: ${v.loot.map(l => `${l.name}${l.qty > 1 ? ` x${l.qty}` : ''}${l.mustTake ? '!' : ''}`).join(', ')}   T take all, L leave`);
+  if (v.mode === 'fountain') out.push('a fountain: 1-6 pick a member, Return drinks, L leaves');
   if (v.chest) out.push(`chest${v.chest.disarmed ? ' (disarmed)' : v.chest.sprung ? ' (sprung)' : ''}: ${v.chest.letters || '?'}   I inspect, D disarm as trap ${k.guess} (N next), O open, L leave`);
   const me = v.party[k.sel];
   if (v.mode === 'explore' && me) {

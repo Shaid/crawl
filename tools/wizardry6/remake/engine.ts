@@ -11,8 +11,12 @@
 import { Mem, s16, type Effect } from '../combat';
 import { CombatWorld, LAYOUT, type PartyPlan } from '../combat-sim';
 import { W6Rng, levelsGained, levelUpAttributes, levelUpHpStamina, spellTierAfterLevel } from '../rules';
-import { tryMove, rawWall, type MoveResult } from '../movement';
+import { tryMove, rawWall, type MoveResult, type MovePlanes } from '../movement';
 import { dispatchEntities, entityKind3, entityKind6, entityKind16, findEntity, markFired } from '../entities';
+import {
+  entityKind2, entityKind8, entityKind9, entityKind10, entityKind11, entityKind21, entityKind22, entityKind23, entityKind24,
+  fountainDrink, fountainEnter, treasureSpotTaken,
+} from '../entities2';
 import { entityKind4, exploreEntry, scriptedTest, setRegion, zoneIndicator } from '../scripted';
 import { encounterGroup, encounterMonster, getField } from '../randenc';
 import { restParty, stepTick, disarmChest } from '../itemuse';
@@ -79,6 +83,9 @@ export type W6Cmd =
   | { kind: 'chestDisarm'; who: number; trap: number }
   | { kind: 'chestOpen'; who: number }
   | { kind: 'chestLeave' }
+  /** at a fountain (entity kind 25): member `who` drinks; `fountainLeave` ends the pick (the game's pick LAB_0768 returning -1) */
+  | { kind: 'drink'; who: number }
+  | { kind: 'fountainLeave' }
   /** debug / stub entry points for what the entity kinds would do */
   | { kind: 'encounter'; id?: number }
   | { kind: 'chest'; trapMask?: number; treasure?: number }
@@ -96,7 +103,7 @@ export type W6Cmd =
   | { kind: 'begin' };
 
 export type W6Event = { tick: number; what: string; [k: string]: unknown };
-export type Mode = 'create' | 'explore' | 'combat' | 'loot' | 'chest' | 'over';
+export type Mode = 'create' | 'explore' | 'combat' | 'loot' | 'chest' | 'fountain' | 'over';
 export interface Pose { level: number; x: number; y: number; facing: number }
 
 export interface FightInfo {
@@ -109,7 +116,11 @@ export interface FightInfo {
   /** the order menu of the coming round: the generator state it began from and the player's inputs so far (replayed on demand; absent in older saves = opened on the next input) */
   menu?: MenuInfo | null;
 }
-export interface ChestInfo { trap: number; treasure: number; disarmed: boolean; sprung: boolean }
+export interface ChestInfo {
+  trap: number; treasure: number; disarmed: boolean; sprung: boolean;
+  /** a chest placed by an entity kind 3 treasure spot: the entity cursor of that spot (its after-step LAB_1D52 runs when the chest is opened) */
+  spot?: number;
+}
 
 export interface W6State {
   world: W6World;
@@ -123,6 +134,8 @@ export interface W6State {
   prev: Pose | null;
   fight: FightInfo | null;
   chest: ChestInfo | null;
+  /** a fountain (entity kind 25) waiting for its member pick: the entity slot */
+  fountain?: { idx: number } | null;
   /** does turning in place also run the world tick? (code reading of LAB_08A7 says yes, not confirmed in play; default off) */
   tickOnTurn: boolean;
   /** the roster file (PCFILE.DBS layout: 24-byte header, 16 x 432-byte records); its slot flags live in memory at A4-29122 as in the game */
@@ -199,7 +212,40 @@ function encounterIO(st: W6State): EncounterIO {
   };
 }
 
-const level = (st: W6State): W6Level => st.world.levels[st.pose.level];
+/**
+ * The walls the movement reads, rebuilt from the maze block in memory (L2, scenario section 2): entity kinds 10, 21 and 23 edit it at run time
+ * (wall fields at +96 / +288). The level JSON keeps the off-map fill and the region plane; each real region's cells take the memory's wall
+ * fields at the region's origin. Cached per state and level; an edit drops the cache. Saves carry the memory, so the edits survive a reload.
+ */
+const PLANES = new WeakMap<W6State, Map<number, MovePlanes>>();
+function planesOf(st: W6State, lv: number): MovePlanes {
+  let per = PLANES.get(st);
+  if (!per) { per = new Map(); PLANES.set(st, per); }
+  let p = per.get(lv);
+  if (p) return p;
+  const L = st.world.levels[lv], src = L.planes, c = ctx(st), L2 = L2_BASE + lv * L2_STRIDE;
+  const wallA = src.wallA.slice(), wallB = src.wallB.slice();
+  for (let y = 0; y < src.height; y++) for (let x = 0; x < src.width; x++) {
+    const i = y * src.width + x, r = src.region?.[i] ?? -1;
+    if (r < 0) continue;
+    const lx = L.origin.x + x - st.m.u8(L2 + 480 + r), ly = L.origin.y + y - st.m.u8(L2 + 492 + r);
+    if (lx < 0 || lx > 7 || ly < 0 || ly > 7) continue;
+    const cell = r * 64 + ly * 8 + lx;
+    wallA[i] = getField(c, L2 + 96, cell, 2); wallB[i] = getField(c, L2 + 288, cell, 2);
+  }
+  p = { ...src, wallA, wallB };
+  per.set(lv, p);
+  return p;
+}
+/** run a handler that may edit the maze block; the cached walls are dropped and `map-changed` reported only when its bytes changed */
+function mapEdit(st: W6State, kind: number, emit: Emit, fn: () => void): void {
+  const blk = L2_BASE + st.pose.level * L2_STRIDE, n = 1346, before = new Uint8Array(n);
+  for (let k = 0; k < n; k++) before[k] = st.m.u8(blk + k);
+  fn();
+  for (let k = 0; k < n; k++) if (st.m.u8(blk + k) !== before[k]) { PLANES.get(st)?.delete(st.pose.level); emit('map-changed', { kind }); return; }
+}
+/** the level with its live walls */
+export const level = (st: W6State): W6Level => ({ ...st.world.levels[st.pose.level], planes: planesOf(st, st.pose.level) });
 const regionAt = (L: W6Level, x: number, y: number): number => L.planes.region?.[y * L.width + x] ?? -1;
 
 /** write the party position into the game's globals (level, region, local x/y, facing, absolute maze x/y, the level-block pointers) */
@@ -221,6 +267,7 @@ function enterLevel(st: W6State, lv: number): void {
   const m = st.m;
   st.pose.level = lv;
   syncPose(st);
+  m.w16(G(-18312), 0xffff);   // LAB_0741 CODE+0x1045a (the level load's body, beside the trigger-table copy): no facing-gated entity pending
   for (let k = 0; k < 10; k++) m.w8(G(-18290) + lv * 10 + k, m.u8(G(-30310) + lv * 10 + k));
   for (let k = 0; k < 96; k++) m.w8(G(-18018) + k, 0);
   const c = ctx(st), blk = L2_BASE + lv * L2_STRIDE;
@@ -250,6 +297,11 @@ const partySize = (m: Mem): number => s16(m.u16(G(-15306)));
 
 /** the entity kinds the engine runs. Kinds 3, 4, 5, 6, 16 are harness-verified; 1 and 7 are the position / door arms of the walker's own `arrive`; the others are STUBS (an event is reported, nothing happens). */
 function runEntity(st: W6State, emit: Emit, name: string, fx: Effect[], args?: string): void {
+  const before = condsOf(st);
+  runEntityBody(st, emit, name, fx, args);
+  deaths(st, before, emit);
+}
+function runEntityBody(st: W6State, emit: Emit, name: string, fx: Effect[], args?: string): void {
   const c = ctx(st), m = st.m, B = L3_BASE + st.pose.level * L3_STRIDE;
   const idx = s16(m.u16(G(-18148)));
   switch (name) {
@@ -275,8 +327,49 @@ function runEntity(st: W6State, emit: Emit, name: string, fx: Effect[], args?: s
     case 'LAB_0685': entityKind6(c); return;
     case 'LAB_062F': entityKind4(c, fx); return;
     case 'LAB_05B1': fx.push(['LAB_05B1', args ?? '']); return;
+    // pass 15 (game-rules §20, entities2.ts): harness-verified handlers; their presentation calls become events here
+    case 'LAB_0695': entityKind24(c); return;
+    case 'LAB_0664': { const f: Effect[] = []; entityKind22(c, f); entityEvents(st, f, fx, emit); return; }
+    case 'LAB_05F6': { const f: Effect[] = []; entityKind11(c, f); entityEvents(st, f, fx, emit); return; }
+    case 'LAB_066A': { const f: Effect[] = []; mapEdit(st, 23, emit, () => entityKind23(c, f)); entityEvents(st, f, fx, emit); return; }
+    case 'LAB_05F1': { const f: Effect[] = []; mapEdit(st, 10, emit, () => entityKind10(c, f)); entityEvents(st, f, fx, emit); return; }
+    case 'LAB_0643': {
+      // LAB_0632 hands the region resolver an uninitialised local as its start region (any 0..11 finds the same cell); the party's region stands in
+      const f: Effect[] = []; mapEdit(st, 21, emit, () => entityKind21(c, f, { junk: () => s16(m.u16(G(-18330))) })); entityEvents(st, f, fx, emit); return;
+    }
+    case 'LAB_05E0': { const f: Effect[] = []; entityKind8(c, f); entityEvents(st, f, fx, emit); return; }
+    case 'LAB_061D': { const f: Effect[] = []; entityKind9(c, f); entityEvents(st, f, fx, emit); return; }
+    case 'LAB_05BB': {
+      const f: Effect[] = [];
+      entityKind2(c, f);
+      entityEvents(st, f, fx, emit);
+      if (s16(m.u16(G(-18610))) === 8) return;
+      // the handler moved / turned the party in the game's globals: the engine's pose follows (absolute maze cell -> the level's dense grid)
+      const L = level(st), facing = m.u16(G(-18328)) & 3, x = s16(m.u16(G(-18338))) - L.origin.x, y = s16(m.u16(G(-18336))) - L.origin.y;
+      if (x !== st.pose.x || y !== st.pose.y) emit('pushed', { x, y });
+      if (facing !== st.pose.facing) emit('spun', { facing });
+      st.pose = { level: st.pose.level, x, y, facing };
+      return;
+    }
+    case 'LAB_069B': if (fountainEnter(c, fx)) st.fountain = { idx }; return;
     default: emit('entity-unmodelled', { routine: name, kind: m.u8(B + 864 + idx) });
   }
+}
+
+/** the presentation calls of the pass-15 handlers: the message box / row-18 line go the existing way (`emitFx` after the scan), the message-window lines and the notice become events */
+function entityEvents(st: W6State, f: Effect[], fx: Effect[], emit: Emit): void {
+  const id = (h: string): number => parseInt(h.slice(0, 4), 16);
+  for (const e of f) {
+    const [name, hex] = e;
+    if (name === 'LAB_05B1' || name === 'LAB_078D') fx.push(e);
+    else if (name === 'jt-32676' || name === 'LAB_069A' || name === 'LAB_1B83') emit('message', { id: id(hex), text: st.world.msg?.(id(hex)), routine: 'window' });
+    else if (name === 'LAB_05DF') emit('notice', { member: id(hex), name: charName(st.m, id(hex)) });
+  }
+}
+/** members who died since `before` (their conditions then) */
+const condsOf = (st: W6State): number[] => Array.from({ length: partySize(st.m) }, (_, i) => st.m.u8(P(i) + 417));
+function deaths(st: W6State, before: number[], emit: Emit): void {
+  before.forEach((c0, i) => { if (c0 < 3 && st.m.u8(P(i) + 417) >= 3) emit('member-died', { member: i, name: charName(st.m, i) }); });
 }
 
 /** the per-cell entity scan LAB_06B6 followed by what its handlers asked for (a teleport re-scans at the destination, an encounter ends the scan) */
@@ -301,12 +394,82 @@ function scanCell(st: W6State, emit: Emit): boolean {
     }, fx);
     emitFx(st, fx, emit);
     const state = s16(m.u16(G(-18610)));
+    if (state === 8) { st.fountain = null; st.mode = 'over'; emit('party-wiped'); return true; }   // LAB_078E: a pusher off the map, a deadly pit
+    if (st.fountain) { st.mode = 'fountain'; emit('fountain'); }   // the drink prompt (in the game inside the handler, before later slots of the cell: hyp that nothing else waits there)
     if (state === 5) return true;
     if (state === 10 || state === 0x12) return false;
-    if (state === 0x15) { emit('event-state', { operand: s16(m.u16(G(-15296))), note: 'shop / event screens are not modelled (stub)' }); m.w16(G(-18610), 5); return true; }
+    if (state === 0x15) { treasureSpot(st, emit); return true; }
     m.w16(G(-18610), 5);   // 9: the scan ended
     return true;
   }
+}
+
+/**
+ * State 0x15 (entity kind 3, a treasure spot; game-rules §20.3): the top-level dispatcher's LAB_1B3A runs the treasure step LAB_1DA4 -> LAB_1D76,
+ * which reads scenario section 7 record -15296; its byte 39 > 0 makes it a chest first (the chest screen LAB_1D5C: trap from the record, -3128 =
+ * byte 39 - 1), else the roll runs at once; LAB_1D52 then clears the spot's flag. Leaving the chest skips the roll and LAB_1D52.
+ */
+function treasureSpot(st: W6State, emit: Emit): void {
+  const m = st.m, c = ctx(st), id = s16(m.u16(G(-15296))), spot = s16(m.u16(G(-18148)));
+  m.w16(G(-18610), 5);
+  if (id === -1) return;
+  const rec = st.world.scenario.subarray(SEC7.off + id * SEC7.size, SEC7.off + (id + 1) * SEC7.size);
+  if (rec[39] > 0) {
+    const fx: Effect[] = [];
+    for (let k = 0; k < 40; k++) m.w8(CHEST_ADDR + k, rec[k]);
+    m.w16(G(-3130), 0);
+    if (rec[39] <= 2) m.w16(G(-3128), rec[39] - 1);   // LAB_1D5C (CODE+0x4f83c): byte 39 1 -> 0, 2 -> 1, above 2 left as it was
+    pickTrap(c, CHEST_ADDR, fx);
+    const trap = m.u16(G(-3236));
+    const name = st.world.msg?.(5300 + trap) ?? `TRAP ${trap}`;
+    for (let k = 0; k < 20; k++) m.w8(G(-3214) + k, k < name.length ? name.charCodeAt(k) : 0);
+    for (let k = 0; k < 20; k++) m.w8(G(-3194) + k, 0);
+    m.w16(G(-3134), 0);
+    st.chest = { trap, treasure: id, disarmed: false, sprung: false, spot };
+    st.mode = 'chest';
+    emit('chest', { spot: true });
+    return;
+  }
+  takeTreasure(st, id, spot, emit);
+}
+
+/** the roll of a treasure (the chest's open, or a treasure spot without a chest), then the spot's after-step LAB_1D52 when a spot placed it */
+function takeTreasure(st: W6State, id: number, spot: number | undefined, emit: Emit): void {
+  const c = ctx(st), m = st.m, fx: Effect[] = [];
+  if (spot !== undefined) m.w16(G(-15296), id);
+  chestTreasureStep(c, fx);
+  lootRoll(c, st.world.scenario.subarray(SEC7.off + id * SEC7.size, SEC7.off + (id + 1) * SEC7.size), lootItem(st.world), fx);
+  if (spot !== undefined) {
+    const after = m.u16(G(-18148));
+    m.w16(G(-18148), spot);
+    const f: Effect[] = [];
+    treasureSpotTaken(c, f);
+    m.w16(G(-18148), after);
+    m.w16(G(-15296), 0xffff);
+    entityEvents(st, f, [], emit);
+    emit('treasure-taken', { spot });
+  }
+  m.w16(G(-18610), 5);
+  st.chest = null;
+  levelUps(st, emit);
+  if (s16(m.u16(G(-3114))) > 0) { st.mode = 'loot'; emit('loot', { items: lootList(st).map(l => l.name) }); } else st.mode = 'explore';
+}
+
+/** at a fountain: one member drinks (LAB_069B's loop body) or the pick ends */
+function doFountain(st: W6State, cmd: W6Cmd, emit: Emit): void {
+  const m = st.m, c = ctx(st), f = st.fountain!;
+  if (cmd.kind === 'fountainLeave') { st.fountain = null; st.mode = 'explore'; emit('fountain-left'); return; }
+  if (cmd.kind !== 'drink') return;
+  if (cmd.who < 0 || cmd.who >= partySize(m)) { emit('refused', { why: 'no such member', cmd: cmd.kind }); return; }
+  syncPose(st);
+  m.w16(G(-18148), f.idx);
+  const before = m.u8(P(cmd.who) + 417), fx: Effect[] = [];
+  fountainDrink(c, cmd.who, fx);
+  const res = fx.find(e => e[0] === 'LAB_069A');
+  const id = res ? parseInt(res[1].slice(0, 4), 16) : 0;
+  emit('drink', { who: cmd.who, name: charName(m, cmd.who), result: id, text: st.world.msg?.(id) });
+  if (before < 3 && m.u8(P(cmd.who) + 417) >= 3) emit('member-died', { member: cmd.who, name: charName(m, cmd.who) });
+  if (!Array.from({ length: partySize(m) }, (_, i) => m.u8(P(i) + 417)).some(x => x < 3)) { st.fountain = null; st.mode = 'over'; emit('party-wiped'); }
 }
 
 /** a fight starts for the id in -15102 (written by a trigger or a wandering roll) */
@@ -577,6 +740,7 @@ function doMove(st: W6State, dir: Dir, emit: Emit): void {
   st.prev = { ...st.pose };
   st.pose = { level: st.pose.level, x: r.x, y: r.y, facing: st.pose.facing };
   setDoors(m, [0, 0, 0, 0]);
+  m.w16(G(-10896), 1);   // LAB_07A3: the party moved (the scan runs kind 2 only then; the step tick clears it)
   if (r.doorOpened) emit('door-open');
   if (r.warped) emit('warp', { x: r.x, y: r.y });
   emit('step', { x: r.x, y: r.y });
@@ -587,6 +751,7 @@ function doMove(st: W6State, dir: Dir, emit: Emit): void {
 function afterStep(st: W6State, emit: Emit): void {
   const m = st.m, c = ctx(st);
   if (!scanCell(st, emit)) { beginFight(st, emit); return; }
+  if (st.mode === 'over') return;
   syncPose(st);
   if (scriptedTest(c)) { emit('scripted-spot'); beginFight(st, emit); return; }
   const fx: Effect[] = [];
@@ -660,13 +825,8 @@ function doChest(st: W6State, cmd: W6Cmd, emit: Emit): void {
     case 'chestOpen': {
       if (!ch.disarmed && !ch.sprung) springTrap(st, cmd.who, emit);   // hyp: opening an armed chest springs its trap (the open handler CODE+0x4fb10 is read, not run)
       if (st.mode !== 'chest') return;
-      chestTreasureStep(c, fx);
-      const id = ch.treasure;
-      lootRoll(c, st.world.scenario.subarray(SEC7.off + id * SEC7.size, SEC7.off + (id + 1) * SEC7.size), lootItem(st.world), fx);
       emit('chest-opened');
-      st.chest = null;
-      levelUps(st, emit);
-      if (s16(m.u16(G(-3114))) > 0) { st.mode = 'loot'; emit('loot', { items: lootList(st).map(l => l.name) }); } else st.mode = 'explore';
+      takeTreasure(st, ch.treasure, ch.spot, emit);
       return;
     }
     case 'chestLeave': st.chest = null; st.mode = 'explore'; emit('chest-left'); return;
@@ -715,6 +875,10 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
     case 'loot':
       if (cmd.kind === 'take' || cmd.kind === 'takeAll' || cmd.kind === 'leaveLoot') return doLoot(st, cmd, emit);
       return refuse('loot screen');
+    case 'fountain':
+      if (cmd.kind === 'drink' || cmd.kind === 'fountainLeave') return doFountain(st, cmd, emit);
+      if (cmd.kind === 'leaveLoot') return doFountain(st, { kind: 'fountainLeave' }, emit);
+      return refuse('at a fountain');
     case 'chest':
       if (cmd.kind === 'leaveLoot') return doChest(st, { kind: 'chestLeave' }, emit);
       if (cmd.kind === 'chestInspect' || cmd.kind === 'chestDisarm' || cmd.kind === 'chestOpen' || cmd.kind === 'chestLeave') return doChest(st, cmd, emit);
@@ -725,7 +889,14 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
     case 'move': return doMove(st, cmd.dir, emit);
     case 'turn':
       st.pose.facing = (st.pose.facing + cmd.by) & 3; syncPose(st); emit('turn', { facing: st.pose.facing });
-      if (st.tickOnTurn) afterStep(st, emit);
+      if (st.tickOnTurn) { afterStep(st, emit); return; }
+      // CODE+0x140d8: turning to the side a facing-gated entity asked for (-18312, kinds 3 / 13 / 25) sets the moved flag and rewinds the cursor, so the
+      // main loop scans the cell again (code reading; the scan itself is the harnessed dispatcher)
+      if (st.pose.facing === s16(st.m.u16(G(-18312)))) {
+        st.m.w16(G(-10896), 1);
+        if (!scanCell(st, emit)) { beginFight(st, emit); return; }
+        st.m.w16(G(-10896), 0);
+      }
       return;
     case 'camp': return doCamp(st, emit);
     case 'pickLock': return doPickLock(st, cmd.who, emit);
@@ -996,7 +1167,7 @@ const toB64 = (b: Uint8Array): string => { let t = ''; for (const x of b) t += S
 // ---- save / restore -------------------------------------------------------------------------------------------------------------------------------------------------------------
 function saveState(st: W6State): Uint8Array {
   const create = st.create ? { name: st.create.name, slot: st.create.slot, rng0: st.create.rng0, inputs: st.create.inputs } : null;
-  const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
+  const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
     roster: toB64(st.roster), create };
   return new TextEncoder().encode(JSON.stringify(o));
 }
@@ -1008,7 +1179,7 @@ function restoreState(world: W6World, bytes: Uint8Array): W6State {
   const rng = new W6Rng(o.rng);
   // v1 saves (before creation) carry no roster: they start from the world's roster file
   const roster = o.roster ? b64(o.roster) : (world.pcfile ?? emptyPcFile()).slice();
-  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, tickOnTurn: o.tickOnTurn, roster, create: o.create ?? null };
+  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, tickOnTurn: o.tickOnTurn, roster, create: o.create ?? null };
   if (st.create) creation(st);                   // replays the creation's inputs; its generator ends where the save's did
   return st;
 }
@@ -1097,6 +1268,14 @@ export function describeEvent(e: W6Event): string {
     case 'taken': return `${(e.who as number) + 1} takes ${t('name')}`;
     case 'camp': return e.interrupted ? 'the camp is interrupted' : 'the party camps';
     case 'chest': return 'a chest';
+    case 'notice': return `${t('name')} notices something`;
+    case 'pushed': return `the party is carried to (${e.x},${e.y})`;
+    case 'spun': return `the party is turned ${'NESW'[e.facing as number]}`;
+    case 'map-changed': return 'something changes nearby';
+    case 'fountain': return 'a fountain';
+    case 'drink': return `${t('name')} drinks${e.text ? `: ${e.text}` : ''}`;
+    case 'fountain-left': return 'the party leaves the fountain';
+    case 'treasure-taken': return 'the treasure is taken';
     case 'inspect': return `inspect: ${e.letters || '(nothing yet)'}`;
     case 'disarmed': return 'the trap is disarmed';
     case 'trap': return `the trap goes off: ${e.name ?? e.trap}`;
@@ -1119,8 +1298,11 @@ const COVERAGE: CoverageRow[] = [
   { area: 'RNG', grade: 'harness', note: 'W6Rng is the game\'s three-word generator; the seed -> state mapping is the engine\'s own (the original\'s seed source is untraced, w6-rng-seed)' },
   { area: 'Movement: TryMove, doors, pits, level-1 warp', grade: 'harness', note: 'movement.ts on the walker\'s planes; runtime unlocks (-18136 water crossing) not wired (w6-move-runtime-state)' },
   { area: 'Entity kinds 1 teleport, 7 door state', grade: 'harness', note: 'parity-verified arms of the walker arrival; here run inside the verified LAB_06B6 scan' },
-  { area: 'Entity kinds 3, 4, 5, 6, 16 (messages, scripted fights, key switch)', grade: 'harness', note: 'entities.ts / scripted.ts; kind 3 shop / event states (0x15) are reported, not played' },
-  { area: 'Entity kinds 2, 8-13, 21-25 (second messages, ambush, pits, puzzles, fountains)', grade: 'stub', note: 'reported as entity-unmodelled; TODO w6-stubbed-entity-kinds' },
+  { area: 'Entity kinds 3, 4, 5, 6, 16 (messages, scripted fights, key switch)', grade: 'harness', note: 'entities.ts / scripted.ts; kind 5 state 0x12 is played as a fight, but the game goes to the NPC module LAB_1811 (game-rules 20.4, w6-npc-module)' },
+  { area: 'Entity kinds 2, 8 (scouting), 9, 10, 11, 21-25 (pushers / spinners, pits, wall / feature changers, flag gates, gates, fountains)', grade: 'harness', note: 'entities2.ts, game-rules 20; walls the movement reads are rebuilt from the maze block in memory; the 3D view still draws the static level (w6-remake-view)' },
+  { area: 'Kind 3 treasure spot (state 0x15): chest from the section-7 record, roll, the spot\'s after-step LAB_1D52', grade: 'harness', note: 'LAB_1D52 harnessed; the chain LAB_1B3A -> LAB_1DA4 -> LAB_1D76 is code reading around harnessed pieces (20.3)' },
+  { area: 'Fountain member pick (LAB_0768) and the turn rescan (CODE+0x140d8)', grade: 'code', note: 'the pick is a command (drink / fountainLeave), its argument 0x7ff is read as any member (hyp); the drink prompt opens after the rest of the cell\'s slots (hyp)' },
+  { area: 'Entity kinds 12 (menu code puzzle), 13 (typed-word riddle)', grade: 'stub', note: 'reported as entity-unmodelled; plan in TODO w6-stubbed-entity-kinds' },
   { area: 'Scripted-spot regions and zone indicator', grade: 'harness', note: 'game-rules 11.2; armed at level load (LAB_073F, code)' },
   { area: 'Per-step world tick: hunger, regen, poison, forced camp, wipe', grade: 'harness', note: 'stepTick; whether turning in place also ticks is open (option tickOnTurn, default off)' },
   { area: 'Wandering encounters (0.5 percent per step) and the pick', grade: 'harness', note: '10.4' },
@@ -1134,7 +1316,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Loot hand-out (give item, list), victory renumbering', grade: 'harness', note: '12.5; the divvy screen\'s cursor loop is UI: takeAll is the engine\'s policy (hyp)' },
   { area: 'Level-up on XP', grade: 'hyp', note: 'level count, HP/stamina, attributes, spell tier are the verified pieces (1.5); that they run immediately after the XP award is not confirmed' },
   { area: 'Camp', grade: 'harness', note: 'restParty, 2.5 percent interruption' },
-  { area: 'Chest: pick trap, inspect, disarm, trap effects, treasure', grade: 'harness', note: '12.2, 12.3; chests have no map entity yet (debug \'chest\' command); that opening an armed chest springs the trap is hyp' },
+  { area: 'Chest: pick trap, inspect, disarm, trap effects, treasure', grade: 'harness', note: '12.2, 12.3; placed by kind 3 treasure spots whose section-7 record has byte 39 > 0 (20.3); that opening an armed chest springs the trap is hyp' },
   { area: 'Pick a locked door', grade: 'harness', note: 'pickLock tumbler game with a scripted poll (the last round counts)' },
   { area: 'Flee: retreat after a successful run', grade: 'hyp', note: 'LAB_08E4 walks the party back along its path; the engine returns it to its previous cell' },
   { area: 'Monster morale, flee, surprise', grade: 'code', note: 'established absent by a code census (11.3)' },
@@ -1142,7 +1324,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Party formation from the roster (LAB_0410 add, LAB_0413 remove)', grade: 'harness', note: 'chargen.ts partyAdd / partyRemove; the picker and portrait loads are UI' },
   { area: 'EQUIP command (LAB_15F5): derived stats (resists, attacks per round, bare hands, armour), the category lists, the hand blocks, body armour, item powers', grade: 'harness', note: 'equip.ts, whole runs under oracle/equip.py (game-rules 14); combat reads the armour from record +352..+359 (round.ts) and the party struct\'s +0x26 starts at 0 (LAB_0984); which list line the player picks is the engine\'s policy (equip / unequip commands), item powers are never invoked (the question is answered no)' },
   { area: 'Equipping a new character', grade: 'code', note: 'the game does not: creation and party add never call EQUIP (its only callers are the inspect menu and the profession change), so a created character starts unequipped; the stub party is worn through the port' },
-  { area: 'Shops, inns, NPC talk, training, the other entity-driven screens', grade: 'open', note: 'UI and events (state 0x15), not modelled' },
+  { area: 'NPC talk, trade, shops (the NPC module LAB_1811, state 0x12)', grade: 'open', note: 'entry found (kind 5 -> state 0x12 -> JT -32202), not harnessed: TODO w6-npc-module' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
 ];

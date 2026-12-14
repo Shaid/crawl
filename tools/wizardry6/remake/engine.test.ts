@@ -9,7 +9,7 @@ import { fileSetFromMap } from '../../remake/engine';
 import { CombatWorld } from '../combat-sim';
 import { arrive, tryMove, W6TriggerState } from '../movement';
 import { W6Rng } from '../rules';
-import { makeEngine, seedToRng, stepState, REQUIRED, type W6Cmd, type W6Event, type W6State, type W6World, describeEvent } from './engine';
+import { makeEngine, seedToRng, stepState, REQUIRED, level as engineLevel, type W6Cmd, type W6Event, type W6State, type W6World, describeEvent } from './engine';
 import { diffRuns } from './image';
 import { STARTER_PARTY } from './party';
 import { haveLevels, haveRetail, loadAssets, retailFiles } from './node-files';
@@ -576,6 +576,83 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     run(st, { kind: 'warp', level: 3, ...corridor(3) });
     const ev = run(st, { kind: 'move', dir: 'forward' });
     expect(ev.map(describeEvent).join(' ')).toMatch(/steps to/);
+  });
+
+  describe('entity kinds of pass 15 (game-rules 20) in play', () => {
+    const D = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+    /** every slot of the given kinds, entered from an open neighbour (step in, then four turns for the facing-gated ones) */
+    const visit = (kinds: number[], cb: (kind: number, st: W6State, ev: W6Event[]) => void) => {
+      for (let lv = 0; lv < 14; lv++) {
+        const L = world.levels[lv], base = L3_BASE + lv * L3_STRIDE, m0 = fresh(1).m;
+        for (let i = 0; i < 144; i++) {
+          const kind = m0.u8(base + 864 + i), o = L.links.regionOrigin[m0.u8(base + 1296 + i)];
+          if (!kinds.includes(kind) || !o) continue;
+          const x = o.x + m0.u8(base + 1008 + i), y = o.y + m0.u8(base + 1152 + i);
+          for (let d = 0; d < 4; d++) {
+            const nx = x - D[d][0], ny = y - D[d][1];
+            if (nx < 0 || ny < 0 || nx >= L.width || ny >= L.height || (L.planes.region?.[ny * L.width + nx] ?? -1) < 0) continue;
+            if (tryMove(L.planes, L.links, nx, ny, d, d, [0, 0, 0, 0], false).kind !== 'moved') continue;
+            const st = fresh(7 + i);
+            run(st, { kind: 'warp', level: lv, x: nx, y: ny, facing: d });
+            cb(kind, st, run(st, { kind: 'move', dir: 'forward' }, ...Array.from({ length: 4 }, () => ({ kind: 'turn', by: 1 }) as W6Cmd)));
+            break;
+          }
+        }
+      }
+    };
+    it('the walls the movement reads equal the level files on a new game (live planes rebuilt from the maze block in memory)', () => {
+      for (let lv = 0; lv < 14; lv++) {
+        const st = fresh(1);
+        run(st, { kind: 'warp', level: lv, x: world.levels[lv].entrance?.x ?? 0, y: world.levels[lv].entrance?.y ?? 0 });
+        const live = engineLevel(st).planes, file = world.levels[lv].planes;
+        expect(live.wallA).toEqual(file.wallA);
+        expect(live.wallB).toEqual(file.wallB);
+      }
+    });
+    it('every handled kind runs (no entity-unmodelled but 12 / 13), with its effects, and a save in the middle restores exactly', () => {
+      const seen = new Set<string>(), unmod = new Set<number>();
+      let drift = 0;
+      visit([2, 8, 9, 10, 11, 21, 22, 23, 24, 25], (_kind, st, ev) => {
+        for (const e of ev) { seen.add(e.what); if (e.what === 'entity-unmodelled') unmod.add(e.kind as number); }
+        if (st.mode === 'fountain') { const e2 = run(st, { kind: 'drink', who: 0 }); e2.forEach(e => seen.add(e.what)); }
+        const st2 = E.restore(world, E.save(st)) as W6State;
+        if (JSON.stringify(E.view(st2)) !== JSON.stringify(E.view(st)) || JSON.stringify(engineLevel(st2).planes) !== JSON.stringify(engineLevel(st).planes)) drift++;
+      });
+      expect([...unmod].every(k => k === 12 || k === 13)).toBe(true);
+      for (const w of ['pushed', 'notice', 'map-changed', 'fountain', 'drink', 'party-wiped', 'member-died']) expect(seen.has(w), w).toBe(true);
+      expect(drift).toBe(0);
+    }, 600_000);
+    it('a wall field changed in the maze block in memory is the wall the movement reads (kept across a save)', () => {
+      const lv = 3, L = world.levels[lv];
+      let at: { x: number; y: number; facing: number } | null = null;
+      for (let y = 0; y < L.height && !at; y++) for (let x = 0; x < L.width && !at; x++) for (const d of [0, 1]) {
+        if ((L.planes.region?.[y * L.width + x] ?? -1) < 0 || at) continue;
+        const r0 = tryMove(L.planes, L.links, x, y, d, d);
+        if (r0.kind === 'moved' && !r0.warped && L.planes[d === 0 ? 'wallA' : 'wallB'][y * L.width + x] === 0) at = { x, y, facing: d };
+      }
+      const st = fresh(1);
+      run(st, { kind: 'warp', level: lv, ...at! });
+      const i = st.pose.y * L.width + st.pose.x, r = L.planes.region![i], o = L.links.regionOrigin[r]!;
+      const lx = st.pose.x - o.x, ly = st.pose.y - o.y, f = st.pose.facing;
+      // the 2-bit field of this cell's own edge ahead (north +96 / east +288), packed as LAB_0190 reads it: bits 2n.. of the little-endian word at byte n / 4
+      const cell = r * 64 + ly * 8 + lx, a = L2_BASE + lv * L2_STRIDE + (f === 0 ? 96 : 288) + (cell >> 2), sh = 2 * (cell & 3);
+      st.m.w8(a, (st.m.u8(a) & ~(3 << sh)) | (2 << sh));
+      const st2 = E.restore(world, E.save(st)) as W6State;
+      expect(engineLevel(st2).planes[f === 0 ? 'wallA' : 'wallB'][i]).toBe(2);
+      expect(whats(run(st2, { kind: 'move', dir: 'forward' }))).toContain('bump');
+      expect(whats(run(st, { kind: 'move', dir: 'forward' }))).toContain('step');   // null control: the cached walls of the first state were not told (only handlers edit them)
+    });
+    it('a fountain waits for its member pick and refuses walking; leaving returns to exploring', () => {
+      let checked = false;
+      visit([25], (_k, st) => {
+        if (checked || st.mode !== 'fountain') return;
+        expect(whats(run(st, { kind: 'move', dir: 'forward' }))).toContain('refused');
+        expect(whats(run(st, { kind: 'fountainLeave' }))).toContain('fountain-left');
+        expect(st.mode).toBe('explore');
+        checked = true;
+      });
+      expect(checked).toBe(true);
+    }, 300_000);
   });
 
   describe('new game: the roster screen and character creation (game-rules 13)', () => {
