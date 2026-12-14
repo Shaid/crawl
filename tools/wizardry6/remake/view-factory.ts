@@ -14,6 +14,8 @@ import { W6TriggerState, type W6LevelLinks } from '../movement';
 import type { CellPlanes } from '../evaluate-cell';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { W6Engine, type W6State, type W6View } from './engine';
+import { screenKey, playScreenOf } from './screen-view';
+import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
 
 export async function loadW6WalkerView(assetBase: string, levelId: number, pose: Pose): Promise<GameView> {
   const rawLevel = await fetchJSON<unknown>(`${assetBase}/dungeon/level${String(levelId).padStart(2, '0')}.json`);
@@ -45,9 +47,49 @@ export async function loadW6WalkerView(assetBase: string, levelId: number, pose:
   });
 }
 
+/** the view window of the play screen (window A4-18502: cells (9, 4), 22 x 14): where the game presents the 3D view */
+const VIEW = { x: 72, y: 32, w: 176, h: 112 };
+
 export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   const poseOf = (v: W6View): Pose => ({ level: v.pose.level, x: v.pose.x, y: v.pose.y, facing: v.pose.facing as 0 | 1 | 2 | 3 });
-  return createWalkerSurface(ctx, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose) }).then(surface => {
+  // the walker draws the 3D view on its own canvas; the shell's canvas shows the game's play screen (screen.ts) with the view in its window. Without the user's
+  // WFONT / WPORT files, or on the roster / creation screens (not ported yet: w6-remake-screen), the walker's picture is shown as before.
+  const doc = ctx.canvas.ownerDocument;
+  const off = doc.createElement('canvas');
+  const inner: ViewContext = { ...ctx, canvas: off };
+  let sidestep = false, lastKey = '', frame: ImageData | null = null;
+  return createWalkerSurface(inner, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose) }).then(surface => {
+    const g = ctx.canvas.getContext('2d')!;
+    const walkerRender = surface.render.bind(surface);
+    surface.render = (view, fr) => {
+      walkerRender(view, fr);
+      const st = ctx.state() as W6State;
+      if (st.mode === 'create' || !st.world.screenFiles) { lastKey = ''; g.drawImage(off, 0, 0); return; }
+      const key = screenKey(st, sidestep);
+      if (key !== lastKey || !frame) {
+        const pic = playScreenOf(st, sidestep);
+        if (!pic) { g.drawImage(off, 0, 0); return; }
+        lastKey = key;
+        frame = g.createImageData(320, 200);
+        for (let i = 0; i < 320 * 200; i++) { const c = SCREEN_PALETTE[pic.indices[i]!]!; frame.data[4 * i] = c.r; frame.data[4 * i + 1] = c.g; frame.data[4 * i + 2] = c.b; frame.data[4 * i + 3] = 255; }
+      }
+      g.putImageData(frame, 0, 0);
+      g.drawImage(off, VIEW.x, VIEW.y, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h);
+    };
+    // the exploration loop's pointer regions (screen.ts EXPLORE_REGIONS) as the engine's commands; the options menu (region 4) has no engine command yet
+    surface.pointer = e => {
+      if (e.type !== 'down' || e.button !== 'left') return;
+      const st = ctx.state() as W6State;
+      if (st.mode !== 'explore' || !st.world.screenFiles) return;
+      switch (exploreRegionAt(e.x, e.y)) {
+        case 0: ctx.command({ kind: 'move', dir: 'forward' }); break;
+        case 1: ctx.command(sidestep ? { kind: 'move', dir: 'right' } : { kind: 'turn', by: 1 }); break;
+        case 3: ctx.command(sidestep ? { kind: 'move', dir: 'left' } : { kind: 'turn', by: -1 }); break;
+        case 2: sidestep = !sidestep; break;
+        default: break;
+      }
+    };
+    surface.pick = (x, y) => { const id = exploreRegionAt(x, y); return id < 0 ? null : { region: id }; };
     // the roster screen and creation need a mode-aware policy (typed names, menu cursors) the shell's static key map cannot give
     const prev = surface.key?.bind(surface);
     surface.key = e => {
@@ -56,8 +98,10 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
       return true;
     };
+    const walkerDispose = surface.dispose.bind(surface);
+    surface.dispose = () => { walkerDispose(); off.remove(); };
     // debug / audit access (as MM1's `__mm1Shell`): the live engine state and its view (view only; commands go through the shell)
-    (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command };
+    (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command, screen: () => ({ sidestep, key: lastKey }) };
     return surface;
   });
 }

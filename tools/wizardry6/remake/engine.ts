@@ -47,6 +47,8 @@ export interface W6World {
   equip?: EquipTables;
   /** the roster file a new game starts from: the user's own pcfile.dbs when present, else an empty one in the game's layout */
   pcfile?: Uint8Array;
+  /** the play screen's fonts and portraits (WFONT0..4.EGA, WPORT1..3.EGA) when the user's files hold them; the view draws the game's screen from them (screen.ts) */
+  screenFiles?: { wfont: Uint8Array[]; wport: Uint8Array[] };
 }
 
 export type Dir = 'forward' | 'back' | 'left' | 'right';
@@ -951,7 +953,10 @@ function buildWorld(files: FileSet, a: W6Assets | undefined): W6World {
   const chargen = readChargenTables(codeHunk(bane), dataHunk(bane));
   const equip = readEquipTables(codeHunk(bane));
   const pc = files.read('pcfile.dbs');
-  return { base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
+  const opt = (n: string) => files.read(n) ?? files.read(n.toLowerCase());
+  const wfont = [0, 1, 2, 3, 4].map(k => opt(`WFONT${k}.EGA`)), wport = [1, 2, 3].map(k => opt(`WPORT${k}.EGA`));
+  const screenFiles = wfont.every(Boolean) && wport.every(Boolean) ? { wfont: wfont as Uint8Array[], wport: wport as Uint8Array[] } : undefined;
+  return { screenFiles, base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
 }
 
 export function makeEngine(assets?: W6Assets): Engine<W6World, W6State, W6Cmd, W6Event, W6View> & { withAssets(a: W6Assets): ReturnType<typeof makeEngine> } {

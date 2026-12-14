@@ -41,7 +41,8 @@ export const w6Entry: EngineEntry = {
     help: 'New game: the roster screen (N new character, type a name, Enter; menus Up/Down + Enter; attributes and skills arrows + Enter; P adds to the party, B begins). W/S/A/D move, Q/E turn, R camp, U pick the lock ahead, M meet wandering monsters (debug), K chest (debug); in a fight Space plays a round (F run / H hide for everyone first); T takes loot, L leaves.',
     describeEvent: (e: W6Event) => (e.what === 'turn' || e.what === 'bump' ? null : `${e.tick} ${describeEvent(e)}`),
     hud: (v: W6View) => hudLines(v, shellKeys, []).slice(0, v.mode === 'create' ? 24 : 9),
-    newGameOptions: {},
+    // `?w6start=stub` starts in the dungeon with the engine's template party (debug; the default is the roster screen and creation)
+    newGameOptions: typeof location !== 'undefined' && new URLSearchParams(location.search).get('w6start') === 'stub' ? { start: 'stub' } : {},
     viewUrl: '/tools/walker/index.html?game=wizardry6&play=1',
     viewFactory: async ctx => (await import('./view-factory')).createW6View(ctx),
   },

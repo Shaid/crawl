@@ -8,8 +8,12 @@ export const RETAIL_DIR = resolve(process.env.W6_DATA ?? 'data/wizardry6/amiga')
 export const LEVEL_DIR = resolve('public/assets/wizardry6/amiga/dungeon');
 export const haveRetail = (): boolean => Object.keys(REQUIRED).every(n => existsSync(resolve(RETAIL_DIR, n)));
 export const haveLevels = (): boolean => Array.from({ length: 14 }, (_, l) => existsSync(resolve(LEVEL_DIR, `level${String(l).padStart(2, '0')}.json`))).every(Boolean);
-export function retailFiles(dir = RETAIL_DIR): FileSet {
-  return fileSetFromMap(new Map(Object.keys(REQUIRED).map(n => [n, new Uint8Array(readFileSync(resolve(dir, n)))])));
+/** the play screen's optional files (screen.ts): fonts and portraits */
+export const SCREEN_FILES = ['WFONT0.EGA', 'WFONT1.EGA', 'WFONT2.EGA', 'WFONT3.EGA', 'WFONT4.EGA', 'WPORT1.EGA', 'WPORT2.EGA', 'WPORT3.EGA'];
+/** the required files, plus the screen's files with `screen` when they are there */
+export function retailFiles(dir = RETAIL_DIR, screen = false): FileSet {
+  const names = [...Object.keys(REQUIRED), ...(screen ? SCREEN_FILES.filter(n => existsSync(resolve(dir, n))) : [])];
+  return fileSetFromMap(new Map(names.map(n => [n, new Uint8Array(readFileSync(resolve(dir, n)))])));
 }
 export function loadAssets(withMessages = true): W6Assets {
   const levels = parseLevels(Array.from({ length: 14 }, (_, l) => JSON.parse(readFileSync(resolve(LEVEL_DIR, `level${String(l).padStart(2, '0')}.json`), 'utf8'))));

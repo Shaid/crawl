@@ -3478,6 +3478,12 @@ mechanism `WFONT1-4.EGA` use (`CODE+0x1e9a`, one of 4 static
 buffer-pointer slots selected via a `case` constant — WPORT always uses
 case 2).
 
+**Where it lands (harness, 2026-12-14, game-rules 15):** the 9 tiles go into
+font 2 at tile `72 + 9 * formation position` (`LAB_0371` passes the
+position), so the party screen's member box draws font-2 tiles
+`72 + 9p .. 72 + 9p + 8` as a 3×3 block; the port is
+`tools/wizardry6/screen.ts` `loadPortrait`.
+
 Rendered all 42 portraits (14×3 files) at 3 candidate tile arrangements
 (3×3, 9×1, 1×9) that all satisfy "9 tiles, 32 bytes each" — only 3×3
 produces coherent images: 42/42 portraits are unambiguous 24×24px

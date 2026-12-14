@@ -43,6 +43,7 @@ Flow: `detect(files)` (names and sizes of `Bane` 354,372, `scenario.dbs` 188,980
 | Camp | `restParty` (2.5 percent interruption starts a wandering fight). |
 | Chest | `pickTrap`, `canAct`, `inspectChest`, `disarmChest`, `chestTrap` (all 15 effects), `chestTreasureStep` + `lootRoll`. |
 | Pick lock | `thief.ts pickLock` with a scripted poll (the last tumbler round counts). |
+| Play screen (view) | `screen.ts`: the window system, startup windows, exploration bottom and command window, member boxes and bars (game-rules 15, harness); `remake/screen-view.ts` reads the party from the engine memory; the shell view draws it around the 3D view. Command-window clicks (regions **code**): forward, turn / side-step, TURN toggle. |
 
 ## Stubs and open items (also in `coverage()`)
 
@@ -60,12 +61,14 @@ Flow: `detect(files)` (names and sizes of `Bane` 354,372, `scenario.dbs` 188,980
 | Water crossing (-18136), runtime door unlocks beyond `pickLock` | open | `w6-move-runtime-state`. |
 | Shops, inns, NPC talk, training | open | UI and events. |
 | SNES variant | open | Not attempted. |
+| Screens other than exploration | open | Message window text, top strip, monsters in the view, combat / roster / creation screens, the options menu (TODO `w6-remake-screen`). |
 
 ## Tests (`tools/wizardry6/remake/`, 36; the 30 retail ones skip without `data/wizardry6/amiga/` or the level files)
 
 - `engine.test.ts` (32): detection, coverage, seed ranges (always run); image tables equal the committed `spell-table.json`; determinism + other-seed null control; no-op step; walk / wall bump / turn; **parity: a random walk equals `tryMove` + `arrive` on 2,000 steps over 8 seeds**; teleporter with a level change; scripted fight on an armed cell; 0.5 percent wandering encounters; forced camp (and its null control); fight to a victory with XP, gold, loot, take; never-attacking null control; party wipe and refusal; cast (SP paid, damage); camp; level-up; chest trap / slay-all / disarm then open / inspect; pick lock; use item, swap, hide, run; save / restore mid-battle; **parity: every engine round equals the combat sim driven directly on a copy of the same memory (bytes and generator)** with a null control; a one-byte change in the user's monster record shows.
 - `keys.test.ts` (4): key policy per mode, HUD, registration.
+- `screen-view.test.ts` (3): the play screen from an engine state (redraw on a record change, side-step icons only inside the command window, pointer regions, no screen without WFONT / WPORT). The screen routines themselves: `tools/wizardry6/__tests__/screen.test.ts` (harness vectors).
 
 ## Run
 
-Shell: `npm run dev`, `/tools/remake/index.html?launch=wizardry6` (HUD, event log, key map, slots, 3D view from the walker renderer). Walker page: `/tools/walker/index.html?game=wizardry6&play=1`. Needs the retail files and `npm run w6:levels w6:atlas w6:slots` assets.
+Shell: `npm run dev`, `/tools/remake/index.html?launch=wizardry6` (HUD, event log, key map, slots; the game's play screen with the 3D view from the walker renderer in its window when the user's WFONT / WPORT files are there; `&w6start=stub` starts with the template party). Walker page: `/tools/walker/index.html?game=wizardry6&play=1`. Needs the retail files and `npm run w6:levels w6:atlas w6:slots` assets.

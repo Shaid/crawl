@@ -78,3 +78,7 @@ against (null controls included). See `docs/wizardry6/amiga/game-rules.md`.
 ## Combat oracle (`combat.py`)
 
 `combat.py` runs the attack resolver (`CODE+0x1f33e`), weapon effects, SetStatus, the spell damage engine and the composed chain against synthetic party/monster state, recording the input footprint, every byte written, the stubbed-call log and the generator state per vector. Subcommands: `vectors OUT.json [--n N] [--seed S] [--full]`, `proc`, `setstatus`, `spelldmg`, and `subset IN.json OUT.json [--n N]` (a small committed subset). The TypeScript ports (`../combat.ts`) are tested against the committed subsets in `combat-*-vectors.json`; see `docs/wizardry6/amiga/game-rules.md` section 7.8 for the full-sweep recipe and parity numbers.
+
+## Play screen (`screen.py`)
+
+`screen.py vectors OUT.json [--n N] [--seed S] [--retail] [--full]` runs the startup windows, the exploration bottom `LAB_03C7`, the member boxes `LAB_03D8` and the flush on the game's code and hashes the 320x200 display (whole and per 8-row band; `--full` adds the picture). Synthetic runs carry their WFONT / WPORT files, message text and status tables; `--retail` uses the user's files and stores hashes only. Port and test: `../screen.ts`, `../__tests__/screen.test.ts`; game-rules section 15.
