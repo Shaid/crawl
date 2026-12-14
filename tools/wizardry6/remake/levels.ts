@@ -8,7 +8,8 @@ export interface W6Level {
   id: number; width: number; height: number;
   /** absolute maze coordinate of dense cell (0,0) */
   origin: { x: number; y: number };
-  planes: MovePlanes;
+  /** the level file's planes (feature / orient for the view's off-map fill; the live planes come from the maze block in memory: engine `planesOf`) */
+  planes: MovePlanes & { feature?: number[]; orient?: number[] };
   links: W6LevelLinks;
   entrance: { x: number; y: number; facing: number } | null;
 }
@@ -16,7 +17,7 @@ export interface W6Level {
 interface RawLevel {
   cellSpace: { width: number; height: number };
   origin?: { x: number; y: number };
-  units: { id: number; planes: { wallA: number[]; wallB: number[]; flagP: number[]; flagQ: number[]; region: number[] } }[];
+  units: { id: number; planes: { wallA: number[]; wallB: number[]; feature?: number[]; orient?: number[]; flagP: number[]; flagQ: number[]; region: number[] } }[];
   w6?: { links?: W6LevelLinks; entrance?: { x: number; y: number; facing: number } | null };
 }
 
@@ -26,7 +27,7 @@ export function parseLevel(raw: unknown): W6Level {
   if (!r.w6?.links) throw new Error('wizardry6: level file has no w6.links (re-run npm run w6:levels)');
   return {
     id: u.id, width: r.cellSpace.width, height: r.cellSpace.height, origin: r.origin ?? { x: 0, y: 0 },
-    planes: { width: r.cellSpace.width, height: r.cellSpace.height, wallA: u.planes.wallA, wallB: u.planes.wallB, flagP: u.planes.flagP, flagQ: u.planes.flagQ, region: u.planes.region, level: u.id },
+    planes: { width: r.cellSpace.width, height: r.cellSpace.height, wallA: u.planes.wallA, wallB: u.planes.wallB, feature: u.planes.feature, orient: u.planes.orient, flagP: u.planes.flagP, flagQ: u.planes.flagQ, region: u.planes.region, level: u.id },
     links: r.w6.links, entrance: r.w6.entrance ?? null,
   };
 }

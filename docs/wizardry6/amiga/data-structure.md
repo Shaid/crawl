@@ -3324,6 +3324,10 @@ in; no separate fix was needed.
 
 All of these are tracked in `docs/wizardry6/TODO.md`.
 
+> **2026-12-14 (game-rules section 21):** the torch frame, the door-open frame and edited maze blocks are now covered: `oracle.py live` renders
+> `LAB_0554` on live memory and the walker matches it on 4,949 cases; a read census shows the renderer reads nothing else at run time (the door
+> states `-18146` and levitation `-18136` never reach the picture). The alt floor's mirror phase is (pose parity + torch frame) mod 2.
+
 Regression test: `tools/wizardry6/__tests__/oracle-parity.test.ts`. It
 covers 336 fixed poses, 840 moves at door states 0 and 3, and all 770
 arrival cells. It skips cleanly without `data/` or a Python that has

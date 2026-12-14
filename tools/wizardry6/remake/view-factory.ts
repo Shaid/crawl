@@ -1,7 +1,9 @@
 /**
- * Wizardry 6's in-shell 3D view: the walker's `Wizardry6View` (the pixel-exact Amiga renderer, `tools/walker/games.ts`) driven from `W6Engine.view().pose` each frame. It draws the
- * static level (a door the engine opened is not drawn open, monsters are not in the scene: TODO `w6-remake-view`). Imported lazily by the entry's `viewFactory`. The loader below
- * is the walker page's `loadWizardry6` (tools/walker/walker.ts) for a given level, without the page's DOM; same files, same construction.
+ * Wizardry 6's in-shell 3D view: the walker's `Wizardry6View` (the Amiga renderer ported from LAB_0554, `tools/walker/games.ts`) driven from the engine each frame: the
+ * pose, the planes rebuilt from the maze block in memory (`viewPlanes`: walls, gates and features the entity handlers changed), the torch frame `-11736` (flipped by the
+ * exploration wait loop LAB_0798 every tenth iteration and right after a move or turn) and the door-opening frames `-11728` 1, 2 at the pose before a step through a closed
+ * door (TryMove CODE+0x11740-0x11772: 200 ms each). Game-rules 21. Imported lazily by the entry's `viewFactory`. The loader below is the walker page's `loadWizardry6`
+ * (tools/walker/walker.ts) for a given level, without the page's DOM; same files, same construction.
  */
 import { PieceBank, DEFAULT_BINDINGS, parseRampPalette, FlatGridLevel, type Pose, type RampPaletteFile } from '@seer-project/dungeon';
 import { validateDungeonLevelFile, validateSlotTableFile } from '@seer-project/dungeon/schema';
@@ -13,12 +15,17 @@ import { createWalkerSurface } from '../../remake/walker-surface';
 import { W6TriggerState, type W6LevelLinks } from '../movement';
 import type { CellPlanes } from '../evaluate-cell';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
-import { W6Engine, type W6State, type W6View } from './engine';
+import { W6Engine, viewPlanes, type W6State, type W6View } from './engine';
 import { screenKey, playScreenOf, drawTop, topInputs } from './screen-view';
 import { W6MessageLayer, type W6Live } from './msg-layer';
 import type { W6Event } from './engine';
 import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
 import { W6CombatScene, VIEW_RECT, FRAME_MS } from './combat-view';
+
+/** TryMove's door opening (CODE+0x11740-0x11772): frame 1, `LAB_005E(2)` = 2 x 10 x 10 ms, frame 2, the same delay, then the step (code; the timer requests' latency is hyp) */
+const DOOR_FRAME_MS = 200;
+/** the events after which the exploration loop's tick counter -11722 restarts (cleared at CODE+0x1409a / 0x140b4 before the move and turn arms; other arms hyp) */
+const TICK_RESET: ReadonlySet<string> = new Set(['step', 'turn', 'bump', 'locked', 'bounce', 'door-open']);
 
 /** the spell pick's blink LAB_0AFA: once per two animation cycles of the wait loop (game-rules 19.1; the rate is hyp, as FRAME_MS) */
 const BLINK_MS = 2 * FRAME_MS;
@@ -73,7 +80,11 @@ export async function loadW6WalkerView(assetBase: string, levelId: number, pose:
 const VIEW = { x: 72, y: 32, w: 176, h: 112 };
 
 export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
-  const poseOf = (v: W6View): Pose => ({ level: v.pose.level, x: v.pose.x, y: v.pose.y, facing: v.pose.facing as 0 | 1 | 2 | 3 });
+  // the door opening in progress: the pose before the step and the time into it (view only; the engine has already moved)
+  let doorAnim: { pose: Pose; ms: number } | null = null;
+  const held: W6Event[] = [];
+  const poseOf = (v: W6View): Pose => doorAnim ? doorAnim.pose : ({ level: v.pose.level, x: v.pose.x, y: v.pose.y, facing: v.pose.facing as 0 | 1 | 2 | 3 });
+  const doorFrame = (): number => (doorAnim ? (doorAnim.ms < DOOR_FRAME_MS ? 1 : 2) : 0);
   // the walker draws the 3D view on its own canvas; the shell's canvas shows the game's play screen (screen.ts) with the view in its window. Without the user's
   // WFONT / WPORT files, or on the roster / creation screens (not ported yet: w6-remake-screen), the walker's picture is shown as before.
   const doc = ctx.canvas.ownerDocument;
@@ -86,11 +97,29 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   let scene: W6CombatScene | null = null;
   // the engine's text events through the game's printers (msg-layer.ts / msgwin.ts) on the live screen
   const layer = new W6MessageLayer();
-  return createWalkerSurface(inner, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose) }).then(surface => {
+  // the live inputs of the view renderer (game-rules 21.1): the maze block in memory for the level shown, the torch and door frames
+  const attach = (gv: GameView) => (gv instanceof Wizardry6View ? () => {
+    const st = ctx.state() as W6State;
+    gv.setLive({ planes: st.pose?.level === gv.levelId && st.mode !== 'create' ? viewPlanes(st) : undefined, torchFrame: toggle, doorFrame: doorFrame() });
+  } : undefined);
+  return createWalkerSurface(inner, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose), attach }).then(surface => {
     const g = ctx.canvas.getContext('2d')!;
     const walkerRender = surface.render.bind(surface);
     surface.render = (view, fr) => {
+      const st0 = ctx.state() as W6State;
+      // the door opening: frames 1 and 2 at the pose before the step, then the engine's pose. The game is inside TryMove meanwhile, so the screen and
+      // the command's other events (the step's messages, a fight) wait for its end
+      if (doorAnim) { doorAnim.ms += fr.dtMs; if (doorAnim.ms >= 2 * DOOR_FRAME_MS) doorAnim = null; }
+      for (const e of fr.events as readonly W6Event[]) if (e.what === 'door-open' && e.from) { const f = e.from as Pose; doorAnim = { pose: { level: f.level, x: f.x, y: f.y, facing: f.facing as 0 | 1 | 2 | 3 }, ms: 0 }; }
+      let evs = fr.events as readonly W6Event[];
+      if (doorAnim) { held.push(...evs); evs = []; } else if (held.length) evs = [...held.splice(0), ...evs];
+      // a move or turn clears the loop's tick counter: its first iteration flips the torch at once (CODE+0x1409a / 0x140b4, then LAB_079B)
+      for (const e of evs) if (TICK_RESET.has(e.what) && st0.mode === 'explore') { layer.ticker.tick = 0; toggle ^= 1; lastTick = 0; if (live) { drawTop(st0, live, toggle); layer.version++; } }
       walkerRender(view, fr);
+      if (doorAnim) {
+        if (live && frame) { g.putImageData(frame, 0, 0); if (!scene) g.drawImage(off, VIEW.x, VIEW.y, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h); } else g.drawImage(off, 0, 0);
+        return;
+      }
       const st = ctx.state() as W6State;
       if (st.mode === 'create' || !st.world.screenFiles) { lastKey = ''; live = null; g.drawImage(off, 0, 0); return; }
       if (st.mode === 'combat' && st.world.screenFiles) { if (!scene) scene = new W6CombatScene(st, id => st.world.msg?.(id)); else scene.update(st); } else scene = null;
@@ -109,12 +138,13 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         layer.rebuilt(st, live);
         if (scene) { scene.target = live; scene.viewPixels = () => viewIndices(off); scene.draw(); layer.version++; }
       }
-      layer.events(st, fr.events as readonly W6Event[], live);
+      layer.events(st, evs, live);
       layer.tick(st, live, fr.dtMs);
       // the monsters' frames: the entry animation (LAB_0A89), then whole frames (LAB_0A87); not under a message box
       if (scene && !layer.busy() && scene.tick(fr.dtMs)) layer.version++;
-      // the top strip's animation frame A4-11736 flips on the tenth tick (as the wait loops do; that the exploration loop does too is hyp)
-      if (layer.ticker.tick === 0 && lastTick !== 0 && live && topInputs(st).eff.some(e => e > 0)) { toggle ^= 1; if (drawTop(st, live, toggle)) layer.version++; }
+      // A4-11736 (the torch frame of the 3D view and the top strip's) flips on the tenth tick of the wait loops, the exploration loop LAB_0798 included
+      // (CODE+0x11248, code); the view is redrawn with it (the per-frame `attach` above), the top strip when it shows an effect
+      if (layer.ticker.tick === 0 && lastTick !== 0 && live) { toggle ^= 1; if (topInputs(st).eff.some(e => e > 0) && drawTop(st, live, toggle)) layer.version++; }
       lastTick = layer.ticker.tick;
       if (!live) { g.drawImage(off, 0, 0); return; }
       if (layer.version !== drawn || !frame) {

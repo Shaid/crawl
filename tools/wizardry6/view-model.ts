@@ -254,6 +254,7 @@ function frontKeys(
   depth: number,
   alt: string,
   torchFrame = 0,
+  doorFrame = 0,
 ): { now: string[]; deferred: string[]; cels: Array<{ key: string; tag: number }> } {
   const now: string[] = [];
   const deferred: string[] = [];
@@ -273,7 +274,11 @@ function frontKeys(
       cel(2, depth + 13, depth + 1); // doorway shadow (0x9d84)
       break;
     case 3:
-      deferred.push(`door-leaf:${site}:${depth}`); // always direct (C == 0xFFFF in the push)
+      // the leaf (always direct: C == 0xFFFF in the push). At the front, depth 0, the door-opening frame `-11728(A4)` (TryMove sets 1, then 2,
+      // CODE+0x11740 / 0x1175e) replaces it with MON02 cel 15 + frame, a kind-2 record at the section-8 hotspot (0x9c22-0x9c46); a negative
+      // frame drops it (0x9c56). Game-rules 21.3.
+      if (site === 'front' && depth === 0 && doorFrame > 0) cel(2, doorFrame + 15, depth);
+      else if (!(site === 'front' && depth === 0 && doorFrame < 0)) deferred.push(`door-leaf:${site}:${depth}`);
       deferred.push(`wall-open:${site}:${depth}${alt}`);
       cel(2, depth + 13, depth + 1);
       break;
@@ -401,6 +406,8 @@ export function buildViewItems(
   origin: { x: number; y: number } = { x: 0, y: 0 },
   /** `-11736(A4)`, the torch animation frame (0/1) the game toggles in its idle loop. */
   torchFrame = 0,
+  /** `-11728(A4)`, the door-opening frame (0 = closed leaf; 1, 2 while TryMove opens a front door, game-rules 21.3). */
+  doorFrame = 0,
 ): DrawItem[] {
   const items: DrawItem[] = [];
   const v = freshLanes();
@@ -409,6 +416,7 @@ export function buildViewItems(
   // (partyX + partyY + facing) & 1, computed once per render / plus depth.
   const p0 = ((x + origin.x + y + origin.y + facing) & 1) === 1;
   const altPose = p0 ? ':alt' : '';
+  const altFloorPose = ((p0 ? 1 : 0) + torchFrame) % 2 === 1 ? ':alt' : '';
   const altDepth = (depth: number) => (((x + origin.x + y + origin.y + facing + depth) & 1) === 1 ? ':alt' : '');
 
   const emit = (
@@ -456,7 +464,9 @@ export function buildViewItems(
     if (!gate.skipCeiling) emit(`ceil:${lane}:${depth}${altPose}`, 'side', depth, lateral, side, cell);
     body?.();
     if (!gate.skipFloor) {
-      const floorKey = gate.altFloor ? `floor-alt:${lane}:${depth}${altPose}` : `floor:${lane}:${depth}${altPose}`;
+      // the alt floor forks on (pose parity + torch frame) mod 2 (0x0a11c-0x0a146 in 0x9b58, 0x0a478-0x0a4a2 in LAB_0528): it shimmers with the
+      // torch toggle (game-rules 21.2)
+      const floorKey = gate.altFloor ? `floor-alt:${lane}:${depth}${altFloorPose}` : `floor:${lane}:${depth}${altPose}`;
       emit(floorKey, 'side', depth, lateral, side, cell);
     }
   };
@@ -527,7 +537,7 @@ export function buildViewItems(
     if (v.front[depth]) {
       emitLane('front', depth, 0, undefined, cell, frontGate, () => {
         if (depth >= MAX_WALL_DEPTH) return;
-        const { now, deferred, cels } = frontKeys('front', front, depth, altD, torchFrame);
+        const { now, deferred, cels } = frontKeys('front', front, depth, altD, torchFrame, doorFrame);
         for (const k of now) emit(k, 'front', depth, 0, undefined, cell);
         for (const k of deferred) deferredItems.push({ key: k, kind: 'front', depth, lateral: 0, side: undefined, cell });
         for (const c of cels) deferredItems.push({ key: c.key, kind: 'front', depth: c.tag, lateral: 0, side: undefined, cell, cel: true });

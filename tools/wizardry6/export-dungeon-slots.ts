@@ -108,8 +108,9 @@ const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i)
 const CEL_INDICES: Record<number, (d: number) => number[]> = {
   // code 8 torch: (parity && d < 2 ? 18 : 0) + d*2 + frame + 1
   1: (d) => [d * 2 + 1, d * 2 + 2, ...(d < 2 ? [19 + d * 2, 20 + d * 2] : [])],
-  // code 9 fountain d+1, code 4 portcullis d+10, codes 1/3/4 doorway shadow d+13
-  2: (d) => [d + 1, d + 10, d + 13],
+  // code 9 fountain d+1, code 4 portcullis d+10, codes 1/3/4 doorway shadow d+13; code 3 at the front, depth 0, while TryMove opens the
+  // door: 15 + the frame -11728 (1, 2), 0x9c46 (game-rules 21.3)
+  2: (d) => [d + 1, d + 10, d + 13, ...(d === 0 ? [16, 17] : [])],
 };
 
 function buildSlots(maze: MazeData, frameByName: (name: string) => FrameRect, cels?: Record<number, CelSource>) {

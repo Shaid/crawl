@@ -22,6 +22,10 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 | 3 Spells and skills | 82-row spell table (realm, level, SP cost, caster mask) and who-can-learn mask (code + data); caster groups; spell tier from skill (`skill/18+1`); SP pools per realm; known-spell bitset; skill array offsets and the 30 skill names | per-spell effects (`CODE+0x289a4`, `0x27b26`, `0x2ebb6`, `0x2ef36`), skill use and skill-point award, mapping of class to caster group |
 | 4 World | chest trap names, loot table drives chest contents (code/data) | rest, food, poison, doors/traps beyond movement, the 19 stubbed entity kinds, scripted events (section 6) |
 
+## 2026-12-14 status summary (pass 16)
+
+The 3D view draws from live memory (section 21). A census of what the view renderer `LAB_0554` reads (harness) finds no input beyond the pose, the level, the maze block in memory, the torch frame `-11736` and the door-opening frame `-11728`: the kind-7 door states `-18146` are movement only, and a door the party passed is never drawn open (wall code 3 stays a closed leaf). The remake's view rebuilds its planes from the maze block in memory (walls, feature, orientation, flagP / flagQ: entity kinds 10, 21, 23 now show), takes both frames, and equals `LAB_0554` under Unicorn on 4,949 cases (2,000 synthetic block edits, 532 door frames, 95 torch frames, 2,322 poses after the 167 map-editing slots' handlers ran in the engine). Correction: the alt floor's mirror parity is (pose parity + torch frame) mod 2, so it shimmers with the torch. The shell plays the door opening (two frames, 200 ms each, code) and flips the torch frame from the exploration loop's tick counter (code; the redraw's length hyp).
+
 ## 2026-12-14 status summary (pass 15)
 
 The entity kinds pass 7 left stubbed are harnessed and wired (section 20): pushers / spinners (2), the scouting check (8), pits and hazards (9), wall and feature changers (10, 23), flag gates and switches (11, 22, 24), gates (21), fountains (25), and the treasure spot's after-step `LAB_1D52`. Corrections: kind 3's state 0x15 is the treasure step (a chest from the section-7 record, then the roll), not a shop; kind 2 is a pusher, not a message. NPC talk and trade are the module `LAB_1811` behind kind 5's state 0x12 (entry only). Open: kinds 12 and 13 (puzzles), the NPC module.
@@ -1059,6 +1063,50 @@ Kind 12 `LAB_0674` asks through the menu-choice routine `LAB_07D2` (E bit 13: tw
 ### 20.8 Rerun
 
 `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/entities2.py KIND OUT.json [--n N] [--seed S]` for KIND in `k2 k8 k9 k10 k11 k21 k22 k23 k24 k25 k3post`. Committed: `--n 150 --seed 2` into `oracle/ent-KIND-vectors.json`. Larger sets: write them to a folder as `KIND.json` and run `W6_ENT_DIR=<folder> npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/entities2.test.ts`. Engine checks on the user's files: `npx vitest run --maxWorkers=2 tools/wizardry6/remake/engine.test.ts -t "pass 15"`.
+
+## 21. Pass 16 (2026-12-14): the 3D view on live memory
+
+### 21.1 What the view renderer reads (harness)
+
+`LAB_0554` (`CODE+0xa810`, JT -32364; `LAB_057D` = it plus the present, JT -32358) run under Unicorn on 560 random poses (40 per level) with a read and a write hook on the DATA hunk: every byte read before the routine wrote it is an input. Inputs: the pose words `-18338` / `-18336` (absolute x / y), `-18334` / `-18332` / `-18330` (local x / y, region), `-18328` (facing); the level `-18340`; the window handles `-18502` / `-18466`; the maze block pointer `-18462` and through it the block's wall planes A / B (+96 / +288), region origins (+480 / +492), feature (+504), orientation (+888), flagP (+1082) and flagQ (+1178) (the reads at +1078..+1080 are `GetBitField`'s second byte past the orientation plane, masked off); the torch frame `-11736`; the door-opening frame `-11728`; the resident-picture tables at `-14754..-14684` and `-14438..-14376` (filled when MON01 / MON02 are loaded at start-up) and constant tables in the initialised DATA part. `-18308` and the six effect words `-18138..-18118` are read too, but only by the top strip `LAB_054D` (`CODE+0xa72c`) that `LAB_0554` calls at its end (window `-18466`, outside the viewport). Everything else it reads it wrote itself (the lanes and the deferred queue at `-11440..-11128`, `-10922`). Not read: the kind-7 door states `-18146`, the moved flag `-10896`, levitation `-18136`, the party, the light.
+
+So a door is drawn from its wall code alone: code 3 is a closed leaf before, during and after the party passes it, and the door states `-18146` (set by kind 7, cleared by every step) only decide whether TryMove lets the party through. What the engine changes and the view must show is the maze block (entity kinds 10, 21, 23, section 20.2) and the two frames.
+
+### 21.2 The torch frame (code)
+
+`-11736` is flipped ((f + 1) mod 2) and the view redrawn (`JSR -32358`) on the iteration where the tick counter `-11722` is 0, in every wait loop of the maze: the exploration key wait `LAB_0798` (`CODE+0x1120c`, the main loop's `CODE+0x14086`), `LAB_0784` (`CODE+0x10fb4`), `CODE+0xb3c0`, `CODE+0xb5ce`; the other iterations run `LAB_072B` (20 ms); the counter runs mod 10. The main loop clears `-11722` before the forward move (`CODE+0x1409a`) and before a turn (`CODE+0x140b4`), so the frame flips right after the command. The intro / camp loops at `CODE+0x5b26`, `0x5bbc`, `0x68c8` flip it for `LAB_036C`'s picture, not the maze view. The frame picks the torch cel (`0x9eaa`, `0xa304`: cel + frame) and **phases the alt floor**: its mirror branch is taken when (pose parity `-11434` + `-11736`) mod 2 is 1 (`0x0a11c-0x0a146` in `0x9b58`, `0x0a478-0x0a4a2` in `LAB_0528`). **Correction:** the walker used the pose parity alone (right only at frame 0); `view-model.ts` now adds the frame (harness, below).
+
+### 21.3 The door-opening frame (code; picture harness)
+
+TryMove (`LAB_07C0`, state 0, code 3 straight ahead, `CODE+0x11736`): sound 4, `-11728` = 1, redraw, sound 13, `LAB_005E(2)` (20 x 10 ms timer requests, `LAB_0172`), `-11728` = 2, redraw, `LAB_005E(2)`, `-11728` = 0, the step. In `0x9b58` (code 3, the front column `12(A5) == 1`, depth 0): a frame above 0 pushes MON02 cel 15 + frame (16, 17) as a kind-2 record at the section-8 hotspot instead of the leaf (`0x9c22-0x9c46`); a negative frame pushes nothing (`0x9c56`); in the lateral columns the leaf is pushed only beyond depth 0. `export-dungeon-slots.ts` writes the two cel slots (`cel:2:16:front:0`, `cel:2:17:front:0`) and `buildViewItems(..., torchFrame, doorFrame)` takes the frame.
+
+### 21.4 Parity on live memory (harness)
+
+`oracle.py live` renders `LAB_0554` after reloading the level block and applying bit-field writes (LSB-first, as `GetBitField`), with `-11736` and `-11728` set; `oracle/live-view.ts` renders the same case in the remake (`live-planes.ts` -> `view-model.ts` -> the package) and `oracle/live-view-gen.ts` compares the 176 x 112 viewports. Case classes: **synth** (random poses on all levels, 1-8 random writes to walls, feature, orientation, flagP / flagQ, three quarters on cells in view and the rest anywhere in the block, random torch frame, a quarter with a closed door written straight ahead and a door frame -1..2); **door** (closed doors straight ahead on the static maze, frames 1 and 2); **torch** (poses with a torch lane drawn, frame 1); **entity** (each of the 167 slots of kinds 10, 21, 23 whose handler changes the block, run by the engine with the party on the slot's cell and the cursor on the slot whatever its trigger flags, `runMapEditSlot`; the edited cells in four facings and from one and two cells back). Result:
+
+| Class | Cases | Equal | Null: level-file planes differ | Null: frames 0 differ |
+|---|---|---|---|---|
+| synth | 2,000 | 2,000 | 902 | 497 of 1,201 with a frame |
+| door | 532 | 532 | - | 530 |
+| torch | 95 | 95 | - | 95 |
+| entity | 2,322 | 2,322 | 1,172 | - |
+
+The engine's own view planes after each handler equal the planes the case renders (167 of 167). Before the alt-floor correction (21.2), 5 of the first 40 synthetic cases differed, all with torch frame 1 on levels 8, 10 and 12.
+
+| Area | Grade | Where |
+|---|---|---|
+| The view's inputs (21.1) | **harness** (census) | this section |
+| Planes from the block in memory; feature / orientation / flags of edited cells; the door-opening cels; the torch frame and the alt-floor phase | **harness** | `live-planes.ts`, `view-model.ts`; `oracle/liveview-vectors.json`; `__tests__/live-view.test.ts` |
+| The opening's sequence and its 200 ms holds; the torch flip on the tenth wait-loop iteration and after a move / turn | **code** | 21.2, 21.3 |
+| The length of a redraw iteration (taken as one 20 ms tick) and the timer latency; the flip after commands other than forward and turns | **hyp** | `view-factory.ts` |
+
+### 21.5 In the remake
+
+The engine rebuilds every plane from the maze block in memory (`planesOf`, now feature, orientation and the flag planes as well as the walls; `viewPlanes(st)` for the view). The shell's view (`view-factory.ts`) hands the walker renderer (`Wizardry6View.setLive`) the live planes for the level shown, the torch frame and the door frame each frame, so walls, gates and features changed by entities show at once, in exploration and behind the monsters in a fight (the fight's view window is taken from the same picture). A step through a closed door (`door-open`, now with the pose before the step) shows frames 1 and 2 at that pose for 200 ms each, then the new pose; the screen and the command's other events (the arrival's messages, a fight) are held until then, as the game is inside TryMove. The frames are drawn on the planes after the command (an arrival edit on the far side would show one step early; hyp that none matters). The torch flips on the message layer's tenth tick (the `-11722` model) and right after a move or turn. Sounds 4 and 13 of the opening are not played (no W6 sound yet). The view never draws a door open: there is no such picture in the game. Checked in headless Chromium against the dev server (`?launch=wizardry6&w6start=stub`, `window.__w6Shell`): the opening of the level-1 door at (5, 2) east, and slot 42 of level 4 (kind 23) changing the alcove seen from (16, 5) east; no console errors.
+
+### 21.6 Rerun
+
+Re-run `npm run w6:slots` first: the slot table gained the two door-opening cels (an older `slots.json` fails the door vectors). `npx tsx tools/wizardry6/oracle/live-view-gen.ts --synth 2000 --per-level 40 [--commit]` (about 3 minutes; writes `oracle/generated/liveview-full.json`, and with `--commit` the 574-vector subset `oracle/liveview-vectors.json`: 160 synth, 40 door, 40 torch, 2 poses per entity slot; hashes only, entity edits recomputed). Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/live-view.test.ts` (committed hashes, null controls, the engine's planes, and a fresh 30-case oracle sample when the venv is there). The census: a read / write hook on `DATA_BASE..DATA_BASE+0x8010` around `render_walker_pose` (as in 21.1).
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

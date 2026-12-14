@@ -11,7 +11,9 @@
 import { Mem, s16, type Effect } from '../combat';
 import { CombatWorld, LAYOUT, type PartyPlan } from '../combat-sim';
 import { W6Rng, levelsGained, levelUpAttributes, levelUpHpStamina, spellTierAfterLevel } from '../rules';
-import { tryMove, rawWall, type MoveResult, type MovePlanes } from '../movement';
+import { tryMove, rawWall, type MoveResult } from '../movement';
+import { livePlanes } from '../live-planes';
+import type { CellPlanes } from '../evaluate-cell';
 import { dispatchEntities, entityKind3, entityKind6, entityKind16, findEntity, markFired } from '../entities';
 import {
   entityKind2, entityKind8, entityKind9, entityKind10, entityKind11, entityKind21, entityKind22, entityKind23, entityKind24,
@@ -213,30 +215,24 @@ function encounterIO(st: W6State): EncounterIO {
 }
 
 /**
- * The walls the movement reads, rebuilt from the maze block in memory (L2, scenario section 2): entity kinds 10, 21 and 23 edit it at run time
- * (wall fields at +96 / +288). The level JSON keeps the off-map fill and the region plane; each real region's cells take the memory's wall
- * fields at the region's origin. Cached per state and level; an edit drops the cache. Saves carry the memory, so the edits survive a reload.
+ * The planes the movement and the 3D view read, rebuilt from the maze block in memory (L2, scenario section 2): entity kinds 10, 21 and 23 edit it at
+ * run time (walls +96 / +288, feature +504, orientation +888). The level JSON keeps the off-map fill and the region plane; each real region's cells
+ * take the memory's fields at the region's origin (`live-planes.ts`; game-rules 21). Cached per state and level; an edit drops the cache. Saves carry
+ * the memory, so the edits survive a reload.
  */
-const PLANES = new WeakMap<W6State, Map<number, MovePlanes>>();
-function planesOf(st: W6State, lv: number): MovePlanes {
+const PLANES = new WeakMap<W6State, Map<number, CellPlanes>>();
+function planesOf(st: W6State, lv: number): CellPlanes {
   let per = PLANES.get(st);
   if (!per) { per = new Map(); PLANES.set(st, per); }
   let p = per.get(lv);
   if (p) return p;
-  const L = st.world.levels[lv], src = L.planes, c = ctx(st), L2 = L2_BASE + lv * L2_STRIDE;
-  const wallA = src.wallA.slice(), wallB = src.wallB.slice();
-  for (let y = 0; y < src.height; y++) for (let x = 0; x < src.width; x++) {
-    const i = y * src.width + x, r = src.region?.[i] ?? -1;
-    if (r < 0) continue;
-    const lx = L.origin.x + x - st.m.u8(L2 + 480 + r), ly = L.origin.y + y - st.m.u8(L2 + 492 + r);
-    if (lx < 0 || lx > 7 || ly < 0 || ly > 7) continue;
-    const cell = r * 64 + ly * 8 + lx;
-    wallA[i] = getField(c, L2 + 96, cell, 2); wallB[i] = getField(c, L2 + 288, cell, 2);
-  }
-  p = { ...src, wallA, wallB };
+  const L = st.world.levels[lv], src = L.planes, L2 = L2_BASE + lv * L2_STRIDE;
+  p = livePlanes({ ...src, level: lv, region: src.region ?? [] }, L.origin, off => st.m.u8(L2 + off));
   per.set(lv, p);
   return p;
 }
+/** the 3D view's planes for the party's level, as the view renderer LAB_0554 reads them (the maze block in memory) */
+export const viewPlanes = (st: W6State): CellPlanes => planesOf(st, st.pose.level);
 /** run a handler that may edit the maze block; the cached walls are dropped and `map-changed` reported only when its bytes changed */
 function mapEdit(st: W6State, kind: number, emit: Emit, fn: () => void): void {
   const blk = L2_BASE + st.pose.level * L2_STRIDE, n = 1346, before = new Uint8Array(n);
@@ -290,6 +286,21 @@ function emitFx(st: W6State, fx: Effect[], emit: Emit): void {
     else if (name === 'LAB_078D') emit('message', { id: parseInt(hex.slice(0, 4), 16), text: st.world.msg?.(parseInt(hex.slice(0, 4), 16)), routine: 'strip' });
     else if (name === 'LAB_0A1E') emit('member-died', { member: parseInt(hex.slice(0, 4), 16), name: charName(st.m, parseInt(hex.slice(0, 4), 16)) });
   }
+}
+
+/**
+ * Tests and the view oracle only (no command reaches it): run the handler of map-editing slot `slot` (kinds 10, 21, 23) of the party's level as the
+ * dispatcher would with its cursor on it, whatever its trigger flags say; the wiring is the scan's (`mapEdit`, the events). Game-rules 21.4.
+ */
+export function runMapEditSlot(st: W6State, slot: number): W6Event[] {
+  const ev: W6Event[] = [], emit: Emit = (what, extra) => { ev.push({ tick: 0, what, ...extra }); };
+  const kind = st.m.u8(L3_BASE + st.pose.level * L3_STRIDE + 864 + slot);
+  const name = ({ 10: 'LAB_05F1', 21: 'LAB_0643', 23: 'LAB_066A' } as Record<number, string>)[kind];
+  if (!name) throw new Error(`slot ${slot} is kind ${kind}, not a map edit`);
+  syncPose(st);
+  st.m.w16(G(-18148), slot);
+  runEntity(st, emit, name, []);
+  return ev;
 }
 
 function charName(m: Mem, i: number): string { return cstr(m, P(i), 10); }
@@ -741,7 +752,7 @@ function doMove(st: W6State, dir: Dir, emit: Emit): void {
   st.pose = { level: st.pose.level, x: r.x, y: r.y, facing: st.pose.facing };
   setDoors(m, [0, 0, 0, 0]);
   m.w16(G(-10896), 1);   // LAB_07A3: the party moved (the scan runs kind 2 only then; the step tick clears it)
-  if (r.doorOpened) emit('door-open');
+  if (r.doorOpened) emit('door-open', { from: { ...st.prev } });   // the view plays the opening (-11728 = 1, 2) at the pose before the step (game-rules 21.3)
   if (r.warped) emit('warp', { x: r.x, y: r.y });
   emit('step', { x: r.x, y: r.y });
   afterStep(st, emit);

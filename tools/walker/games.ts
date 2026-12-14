@@ -526,7 +526,10 @@ export class Wizardry6View implements GameView {
   readonly banks: PieceBankLookup;
   readonly slots: SlotTableFile;
   private readonly controller: WalkerController;
-  private readonly planes: CellPlanes;
+  private planes: CellPlanes;
+  /** `-11736(A4)` / `-11728(A4)`: the torch and door-opening frames the view renderer reads (set by a host engine, `setLive`) */
+  private torchFrame = 0;
+  private doorFrame = 0;
   private readonly palette_: RGBAColor[];
   private readonly levelId_: number;
   private readonly levelLabel_: string;
@@ -646,18 +649,29 @@ export class Wizardry6View implements GameView {
       this.pendingRelocation = null;
       this.controller.setPose(newPose);
     }
-    if (newPose) {
-      this.items_ = buildViewItems(this.planes, newPose.x, newPose.y, newPose.facing, this.slots, this.origin);
-    }
+    if (newPose) this.rebuild(newPose);
     return newPose;
   }
   setPose(pose: Pose): void {
     this.controller.setPose(pose);
     this.doorState = [0, 0, 0, 0]; // a harness jump is not a game move: no arrival scan
-    this.items_ = buildViewItems(this.planes, pose.x, pose.y, pose.facing, this.slots, this.origin);
+    this.rebuild(pose);
   }
   setNoclip(on: boolean): void {
     this.noclip = on;
+  }
+  /**
+   * A host engine's live state (the remake shell, `tools/wizardry6/remake/view-factory.ts`): the planes rebuilt from the maze block in memory and
+   * the torch / door-opening frames, as the game's view renderer reads them. The picture is rebuilt only when one of them changed.
+   */
+  setLive(live: { planes?: CellPlanes; torchFrame?: number; doorFrame?: number }): void {
+    const planes = live.planes ?? this.planes, torch = live.torchFrame ?? this.torchFrame, door = live.doorFrame ?? this.doorFrame;
+    if (planes === this.planes && torch === this.torchFrame && door === this.doorFrame) return;
+    this.planes = planes; this.torchFrame = torch; this.doorFrame = door;
+    this.rebuild(this.controller.pose);
+  }
+  private rebuild(p: Pose): void {
+    this.items_ = buildViewItems(this.planes, p.x, p.y, p.facing, this.slots, this.origin, this.torchFrame, this.doorFrame);
   }
   interactCodes(): string[] {
     return this.controller.interactCodes();
