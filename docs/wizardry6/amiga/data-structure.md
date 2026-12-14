@@ -4765,6 +4765,16 @@ Verified extractor: `tools/wizardry6/decode-scenario-monsters.ts` (writes
 **Section 9 (offset `0x2df34`–EOF, 64×12-byte records) — CONFIRMED: the
 `SOUNDnn.SND` length directory.**
 
+> **Correction (2026-12-14, pass 22, game-rules section 27; harness):** the record is the game's
+> **sound record**, read by the player CODE+0xc86 and the loaders, not an offset + length + undecoded
+> tail. Layout: `+0` word (never read); `+2` word = the slot to play when `+4` is 0 (the five
+> "non-chaining" records are aliases: 1 -> 0, 9 -> 8, 18 -> 16, 19 -> 15, 39 -> 5); `+4` long = the file
+> length; `+8` word `w`: playback rate = `0x4000 - (w << 6)` Hz (16-bit; e.g. `w` = 126 -> 8,320 Hz);
+> `+10` byte = volume (above 63 plays as 63); `+11` byte = flags (bit 0: the game waits for the sound
+> to end; bit 1: the sound is skipped while another plays). The `+0` long of the file records is the
+> chain below; only its low word is ever read, and only on alias records. Section 9 records
+> 0..13 are loaded at start-up, 14 and up on demand into slot 14. Port: `tools/wizardry6/sound.ts`.
+
 > **Correction (this session, `amiga-disasm` trace + independent
 > re-verification):** the target blob is now identified. The earlier
 > "277,826 bytes doesn't match any corpus file" claim below had a
@@ -5611,6 +5621,14 @@ Full trace: `docs/wizardry6/amiga/investigations/scenario-messages-monsters.md`.
 ---
 
 ## 8. `.snd` sound effects (35 files)
+
+> **Correction (2026-12-14, pass 22, game-rules section 27; harness):** confirmed from the loader:
+> unsigned 8-bit PCM, headerless, read whole into chip memory and converted to signed by a
+> `SUBI.B #$80` pass (CODE+0x283e). The rate is not 8000 Hz but the sound record's (section 9 `+8`:
+> `0x4000 - (w << 6)` Hz, 3,712..16,384 Hz in the user's records), played once (ioa_Cycles 1) at
+> period `3,579,595 / rate`. There are no built-in sounds in `Bane`: every sound the game plays is one
+> of these files (or an alias record pointing at one). The remake reads them at run time
+> (`tools/wizardry6/remake/sound.ts`); `decode-sound.ts`'s WAV rate is still its 8000 Hz default.
 
 **Rendered — high confidence, not yet confirmed by ear.** No IFF/8SVX
 magic (`FORM`/`8SVX`) at the start of any sampled file. Byte-value

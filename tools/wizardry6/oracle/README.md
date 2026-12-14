@@ -86,3 +86,7 @@ against (null controls included). See `docs/wizardry6/amiga/game-rules.md`.
 ## Message box, row-18 line, top strip (`screen2.py`)
 
 `screen2.py box|strip|top OUT.json [--n N] [--seed S] [--retail]` builds the play screen as `screen.py` does, then runs the message box `LAB_05B1` (pages, control characters, the blinking key wait), the row-18 line `LAB_07A9` or the top strip `LAB_054D` on the game's code; only input, timing, sound and the message fetch are stubbed. The display is hashed at every key wait, blink, pause and at the end. Synthetic runs carry their fonts, portraits, text and cels; `--retail` uses the user's files (and `mazedata.ega` through the game's loader) and stores hashes only. Port and test: `../msgwin.ts`, `../__tests__/screen2.test.ts`; game-rules section 16.
+
+## Sound oracle (`sound.py`, 2026-12-14)
+
+`sound.py play|open|load|retail OUT.json [--n N] [--seed S]` runs the sound player CODE+0xc86 (with `LAB_0186`), the device opening `LAB_0174`, the start-up table `LAB_02B9` and the four sample loaders on fake exec / dos / audio.device vectors, logging every OS call (BeginIO with its IOAudio fields). `play` / `open` / `load` are synthetic (committed `sound-*-vectors.json`); `retail` uses the user's section 9 and `SOUND<NN>.SND` and keeps hashes only (`sound-retail.json`). Port `../sound.ts`, test `../__tests__/sound.test.ts`; game-rules section 27.

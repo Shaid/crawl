@@ -5,12 +5,14 @@
  *  - 'message' with routine 'strip' (the zone indicator, LAB_078D): the row-18 line; it stays until a step with no zone message refills the divider
  *    (the leaving branch at CODE+0x13fc4).
  *  - 'bump' / 'locked' / 'bounce': LAB_07A9's row-18 line for `delay` x 5 ticks (bump and bounce: 2; locked: the delay setting / 2), then the divider.
- * A tick is 20 ms (two 10,000 us timer requests, code; the view-redraw ticks are taken as the same length: hyp). Sounds are not played yet.
+ * A tick is 20 ms (two 10,000 us timer requests, code; the view-redraw ticks are taken as the same length: hyp). The box's `~` sounds and sample loads and
+ * LAB_07A9's sound go to `onSound` (the shell's player, remake/sound.ts).
  * Pure (no DOM): the shell view drives it and draws `live`.
  */
 import { messageBox, PageWait, stripMessage, stripClear, type W6BoxStep, type W6Ticker } from '../msgwin';
 import type { W6Screen, W6PlayWindows } from '../screen';
 import { A4 } from './image';
+import { stripSound } from './sound';
 import type { W6State, W6Event } from './engine';
 
 export const TICK_MS = 20;
@@ -27,6 +29,9 @@ export class W6MessageLayer {
   readonly ticker: W6Ticker = { tick: 0 };
   /** bumped on every change of the live picture */
   version = 0;
+  /** the sound calls of the box (`~` codes: a sample load, then the sound) and of LAB_07A9's lines; `slot` = A4-15098, the sample in slot 14 */
+  onSound: ((s: { kind: 'sound' | 'load'; n: number }) => void) | null = null;
+  sampleSlot: () => number = () => -1;
 
   /** a box is up or waiting: the game is inside LAB_05B1 and takes no commands */
   busy(): boolean { return this.box !== null || this.queue.length > 0; }
@@ -38,6 +43,7 @@ export class W6MessageLayer {
       if (e.what === 'message' && e.routine === 'box') this.queue.push({ id: Number(e.id), mode: Number(e.mode ?? 0) });
       else if (e.what === 'message' && e.routine === 'strip') { this.zone = Number(e.id); zoneSeen = true; if (live) { stripMessage(live.screen, live.windows, this.zone, id => st.world.msg?.(id)); this.version++; } }
       else if ((e.what === 'bump' || e.what === 'locked' || e.what === 'bounce') && Number(e.message) > 0 && live) {
+        this.onSound?.({ kind: 'sound', n: stripSound(e.what, Number(e.message)) });   // LAB_07A9: the line, then its sound
         stripMessage(live.screen, live.windows, Number(e.message), id => st.world.msg?.(id));
         const delay = e.what === 'locked' ? Math.trunc(st.m.s16(A4 - 18604) / 2) : 2;
         this.strip = { ticks: delay * 5 };
@@ -58,7 +64,7 @@ export class W6MessageLayer {
   private start(st: W6State, live: W6Live): void {
     if (this.box || !this.queue.length) return;
     const q = this.queue.shift()!;
-    const sound = { slot: -1 };
+    const sound = { slot: this.sampleSlot() };
     this.box = { gen: messageBox(live.screen, live.windows, q.id, q.mode, id => st.world.msg?.(id), { delaySetting: st.m.s16(A4 - 18604), sound }) };
     this.advance(st, live);
   }
@@ -71,6 +77,7 @@ export class W6MessageLayer {
       const r = b.gen.next();
       this.version++;
       if (r.done) { this.box = null; live.screen.flush(); this.start(st, live); return; }   // the next flush the game does gives the windows back their cells
+      if (r.value.kind === 'sound' || r.value.kind === 'load') { this.onSound?.(r.value); continue; }
       if (r.value.kind === 'wait') { b.wait = new PageWait(live.screen, r.value.box, this.ticker); return; }
       if (r.value.kind === 'delay') { b.delayTicks = r.value.n * 5; if (b.delayTicks > 0) return; }
     }

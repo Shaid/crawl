@@ -37,6 +37,7 @@ import type { Ctx } from '../planner';
 import { commitMenu, runMenu, type MenuInfo, type MenuRun } from './menu';
 import type { MenuWait } from '../combat-menu';
 import { runNpc, talkLines, UNPORTED, type NpcInfo, type NpcRun } from './npc-run';
+import { soundFile } from '../sound';
 import type { NpcWait } from '../npc';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
@@ -60,6 +61,8 @@ export interface W6World {
   pcfile?: Uint8Array;
   /** the play screen's fonts and portraits (WFONT0..4.EGA, WPORT1..3.EGA) when the user's files hold them; the view draws the game's screen from them (screen.ts) */
   screenFiles?: { wfont: Uint8Array[]; wport: Uint8Array[]; mazedata?: Uint8Array; pics?: (Uint8Array | undefined)[] };
+  /** the user's SOUND<NN>.SND files by the game's name (the shell's player, remake/sound.ts, reads them with scenario.dbs section 9); absent = silent */
+  sounds?: Map<string, Uint8Array>;
 }
 
 export type Dir = 'forward' | 'back' | 'left' | 'right';
@@ -286,7 +289,17 @@ const setDoors = (m: Mem, d: number[]): void => d.forEach((v, k) => m.w16(G(-181
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 type Emit = (what: string, extra?: Record<string, unknown>) => void;
 
+/** the sound calls among a routine's effects: JT -32634(n) and the sample loaders (LAB_057F and its copies) become `sound` events in call order
+ *  (remake/sound.ts plays them through the harness-verified player, game-rules 27) */
+function soundFx(fx: readonly Effect[], emit: Emit, routine: string): void {
+  for (const [name, hex] of fx) {
+    if (name === 'jt-32634') emit('sound', { n: parseInt(hex.slice(0, 4), 16), routine });
+    else if (name === 'LAB_057F' || name === 'LAB_0979' || name === 'LAB_1737' || name === 'LAB_1DA9') emit('sound', { sample: parseInt(hex.slice(0, 4), 16), routine: name });
+  }
+}
+
 function emitFx(st: W6State, fx: Effect[], emit: Emit): void {
+  soundFx(fx, emit, 'fx');
   for (const [name, hex] of fx) {
     // `routine`: which of the game's printers shows it (msgwin.ts): 'box' = the message box LAB_05B1(id, mode), 'strip' = the row-18 line LAB_078D
     if (name === 'LAB_05B1') emit('message', { id: parseInt(hex.slice(0, 4), 16), text: st.world.msg?.(parseInt(hex.slice(0, 4), 16)), routine: 'box', mode: parseInt(hex.slice(4, 8) || '0', 16) });
@@ -382,6 +395,7 @@ function entityEvents(st: W6State, f: Effect[], fx: Effect[], emit: Emit): void 
     if (name === 'LAB_05B1' || name === 'LAB_078D') fx.push(e);
     else if (name === 'jt-32676' || name === 'LAB_069A' || name === 'LAB_1B83') emit('message', { id: id(hex), text: st.world.msg?.(id(hex)), routine: 'window' });
     else if (name === 'LAB_05DF') emit('notice', { member: id(hex), name: charName(st.m, id(hex)) });
+    else soundFx([e], emit, 'entity');
   }
 }
 /** members who died since `before` (their conditions then) */
@@ -532,8 +546,7 @@ function doNpc(st: W6State, input: NpcInfo['inputs'][number] | null, emit: Emit)
   try { run = npcRun(st, info); } catch (e) { if (input) info.inputs.pop(); emit('refused', { why: `npc: ${(e as Error).message}`, cmd: 'npc' }); return; }
   for (const [name, args] of run.fx.slice(before)) {
     if (UNPORTED[name]) emit('npc-unported', { routine: name, action: UNPORTED[name], args });
-    else if (name === 'jt-32634') emit('sound', { n: parseInt(args.slice(0, 4), 16), routine: 'npc' });     // no W6 sound player yet: reported
-    else if (name === 'LAB_1737') emit('sound', { sample: parseInt(args.slice(0, 4), 16), routine: 'LAB_1737' });
+    else if (name === 'jt-32634' || name === 'LAB_1737') soundFx([[name, args]], emit, 'npc');   // played by remake/sound.ts
     else if (NPC_TEXT.has(name)) {
       const id = parseInt(args.slice(0, 4), 16);
       if (name !== 'jt-32676' || (id !== 0x5dc && id !== 0x5e6)) emit('message', { id, text: st.world.msg?.(id), routine: name });   // not the key string or the menu title
@@ -866,11 +879,12 @@ function doPickLock(st: W6State, who: number, emit: Emit): void {
   const face = st.pose.facing;
   const doors = doorsFromMem(m);
   if (doors[face] !== 1 && doors[face] !== 2) { emit('no-lock'); return; }
-  if (canAct(c, who, fx) === 0) { emit('cannot-act', { who }); return; }
+  if (canAct(c, who, fx) === 0) { soundFx(fx, emit, 'LAB_1D56'); emit('cannot-act', { who }); return; }
   const blk = L3_BASE + st.pose.level * L3_STRIDE;
   const idx = findEntity(c, m.u16(G(-18334)), m.u16(G(-18332)), m.u16(G(-18330)), m.u8(blk + 1728 + m.u16(G(-18330))));
   if (idx < 0) { emit('no-lock'); return; }
   const res = pickLock(c, who, idx, { keyAvailable: () => 1, key: () => 0x0d, timer: () => 0 }, fx);
+  soundFx(fx, emit, 'pickLock');
   emit(res === 0 ? 'lock-opened' : res === 1 ? 'lock-failed' : 'lock-stuck', { who });
 }
 
@@ -893,6 +907,7 @@ function startChest(st: W6State, mask: number, treasure: number, emit: Emit): vo
 function springTrap(st: W6State, who: number, emit: Emit): void {
   const fx: Effect[] = [];
   chestTrap(ctx(st), st.chest!.trap, who, fx);
+  soundFx(fx, emit, 'chestTrap');
   st.chest!.sprung = true;
   emit('trap', { trap: st.chest!.trap, name: st.world.msg?.(5300 + st.chest!.trap) });
   if (!Array.from({ length: partySize(st.m) }, (_, i) => st.m.u8(P(i) + 417)).some(c => c === 0)) { st.mode = 'over'; st.chest = null; emit('party-wiped'); }
@@ -901,7 +916,7 @@ function doChest(st: W6State, cmd: W6Cmd, emit: Emit): void {
   const c = ctx(st), m = st.m, fx: Effect[] = [], ch = st.chest!;
   switch (cmd.kind) {
     case 'chestInspect': {
-      if (canAct(c, cmd.who, fx) === 0) { emit('cannot-act', { who: cmd.who }); return; }
+      if (canAct(c, cmd.who, fx) === 0) { soundFx(fx, emit, 'LAB_1D56'); emit('cannot-act', { who: cmd.who }); return; }
       inspectChest(c, 0, cmd.who, fx);
       const n = s16(m.u16(G(-3134)));
       emit('inspect', { who: cmd.who, letters: Array.from({ length: n }, (_, k) => String.fromCharCode(m.u8(G(-3194) + k))).join('') });
@@ -909,7 +924,7 @@ function doChest(st: W6State, cmd: W6Cmd, emit: Emit): void {
     }
     case 'chestDisarm': {
       if (ch.disarmed) { emit('already-disarmed'); return; }
-      if (canAct(c, cmd.who, fx) === 0) { emit('cannot-act', { who: cmd.who }); return; }
+      if (canAct(c, cmd.who, fx) === 0) { soundFx(fx, emit, 'LAB_1D56'); emit('cannot-act', { who: cmd.who }); return; }
       const r = disarmChest(c, cmd.who, cmd.trap);
       if (r === 1) { ch.disarmed = true; emit('disarmed', { who: cmd.who }); }
       else if (r === -1) { emit('disarm-failed', { who: cmd.who }); if (!ch.sprung) springTrap(st, cmd.who, emit); }
@@ -1302,6 +1317,9 @@ function buildWorld(files: FileSet, a: W6Assets | undefined): W6World {
   const xp = Array.from({ length: 14 }, (_, t) => Array.from({ length: 16 }, (_, l) => { const o = (t * 16 + l) * 4; return ((scenario[o] << 24) | (scenario[o + 1] << 16) | (scenario[o + 2] << 8) | scenario[o + 3]) | 0; }));
   // the monster pictures MON00..MON63.PIC first (the shell fetches each on demand and reruns the load: before any heavy work); optional (combat-screen.ts draws them)
   const pics = Array.from({ length: SEC8.count }, (_, n) => (files.read(`MON${String(n).padStart(2, '0')}.PIC`) ?? files.read(`mon${String(n).padStart(2, '0')}.pic`)));
+  // the sample files SOUND00..SOUND63.SND (optional: the shell's sound player, remake/sound.ts; nothing is decoded here)
+  const sounds = new Map<string, Uint8Array>();
+  for (let k = 0; k < 64; k++) { const n = soundFile(k), b = files.read(n) ?? files.read(n.toLowerCase()); if (b) sounds.set(n, b); }
   const bane = get('Bane');
   // the creation tables are read from the user's Bane (strings and instruction immediates, game-rules 13.6); the roster file is the user's pcfile.dbs when it is there
   const chargen = readChargenTables(codeHunk(bane), dataHunk(bane));
@@ -1312,7 +1330,7 @@ function buildWorld(files: FileSet, a: W6Assets | undefined): W6World {
   // mazedata.ega: the top strip's cels (msgwin.ts topStrip); optional within the screen files
   const mazedata = opt('mazedata.ega');
   const screenFiles = wfont.every(Boolean) && wport.every(Boolean) ? { wfont: wfont as Uint8Array[], wport: wport as Uint8Array[], ...(mazedata ? { mazedata } : {}), ...(pics.some(Boolean) ? { pics } : {}) } : undefined;
-  return { screenFiles, base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
+  return { screenFiles, ...(sounds.size ? { sounds } : {}), base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
 }
 
 export function makeEngine(assets?: W6Assets): Engine<W6World, W6State, W6Cmd, W6Event, W6View> & { withAssets(a: W6Assets): ReturnType<typeof makeEngine> } {
@@ -1385,7 +1403,7 @@ export function describeEvent(e: W6Event): string {
     case 'fountain-left': return 'the party leaves the fountain';
     case 'npc': return `the party meets ${t('name')}`;
     case 'npc-unported': return `(${e.action}: not ported yet)`;
-    case 'sound': return e.sample !== undefined ? `(sample ${e.sample} loaded: no W6 sound player yet)` : `(sound ${e.n}: no W6 sound player yet)`;
+    case 'sound': return e.sample !== undefined ? `(sample ${e.sample} loaded)` : `(sound ${e.n})`;
     case 'npc-fight': return 'the meeting turns into a fight';
     case 'npc-moved': return 'the party is moved';
     case 'npc-left': return e.end === 'script' ? 'the meeting ends' : 'the party leaves';
@@ -1444,7 +1462,9 @@ const COVERAGE: CoverageRow[] = [
   { area: 'NPC TRADE (buy with the stock picker LAB_198A, sell LAB_19A9, give gold and items LAB_19B9), STEAL LAB_19D5, SPELL LAB_1975 (pick LAB_1908, 18 effects LAB_18BB), USE LAB_1972, the refusal line LAB_19A0, the timed box LAB_17B7', grade: 'harness', note: 'npc-trade.ts, npc-magic.ts, game-rules 25; npc mode: the pickers take menuKey / menuClick, the gift amount typed keys; gold, items, stock, attitude and party effects committed with the meeting; engine choice: the timed pauses end at once in the engine (the shell plays their length, game-rules 26)' },
   { area: 'NPC greeting box LAB_17B4 (line printer LAB_17A7: controls, columns, pages; end LAB_17A4), the sound choice of LAB_194A, the pause LAB_1796 (length, ended by a click or Return)', grade: 'harness', note: 'npc-scene.ts, game-rules 26; the greeting\'s key wait is a \'more\' wait (menuKey Return / a click), replayed and saved; engine choice: pauses end at once in the engine, the shell plays their length' },
   { area: 'NPC picture and scene: LAB_194A, LAB_1764 / LAB_1709 / LAB_170F / LAB_1724 / LAB_1769 / LAB_1774, the slides LAB_1776, LAB_1A1A', grade: 'harness', note: 'npc-scene.ts (oracle/npc_scene.py); drawn by the shell (remake/npc-view.ts) from the user\'s MON<NN>.PIC on its own layer and generator (engine choice, as the combat scene); step times: timer waits code, drawing time hyp' },
-  { area: 'NPC sounds and samples (LAB_1737 SOUND<NN>.SND, the sound player JT -32634)', grade: 'code', note: 'reported as sound events; no W6 sound player yet (TODO w6-sound-player)' },
+  { area: 'Sound player JT -32634 (CODE+0xc86 / LAB_0186: setting arms, slot, rate, volume, flags, abort / skip / wait), the device opening LAB_0174, the slot loader LAB_017E, the start-up table LAB_02B9 and the sample loaders LAB_057F / LAB_0979 / LAB_1737 / LAB_1DA9', grade: 'harness', note: 'sound.ts, game-rules 27; the engine reports every call as a `sound` event (NPC, entities, traps, locks, refusals), the shell plays them and the box / row-18 / door / scene sounds through remake/sound.ts from the user\'s SOUND<NN>.SND' },
+  { area: 'Sound timing in the shell (the request length at the region\'s clock, waits as start delays, channel 0)', grade: 'hyp', note: 'the game blocks during a flag-bit-0 wait; the remake starts the next sound after it but does not stall the engine or view; audio.device\'s channel choice is the first free (channel 0) when no other program holds one' },
+  { area: 'Combat round sounds (the attack / spell / damage presentation calls of the round)', grade: 'stub', note: 'not in the round ports\' effect lists: silent (TODO w6-sound-combat-calls)' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
 ];

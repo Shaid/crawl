@@ -85,8 +85,9 @@ export class W6NpcScene {
   /** the screen the frames draw into and present to, and the 3D view's indices (176 x 112) for the redraw */
   target: { screen: W6Screen; windows: W6PlayWindows } | null = null;
   viewPixels: (() => Uint8Array | null) | null = null;
-  /** sounds the scene asked for (no W6 sound player yet) */
+  /** sounds the scene asked for (in order; the shell plays them through `onSound`) */
   readonly sounds: number[] = [];
+  onSound: ((n: number) => void) | null = null;
   /** the state the screen is built from while the meeting's last command plays (after it ended in the engine) */
   ending: W6State | null = null;
   private st: W6State;
@@ -121,7 +122,7 @@ export class W6NpcScene {
           }
         },
         present: () => { const t = this.target; if (t) t.screen.present(t.windows.view); },
-        sound: n => { this.sounds.push(n); },
+        sound: n => { this.sounds.push(n); this.onSound?.(n); },
         wait: () => {},
         section8: p => this.deps.section8(p),
         picFile: p => this.deps.picFile(p),

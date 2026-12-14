@@ -22,6 +22,10 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 | 3 Spells and skills | 82-row spell table (realm, level, SP cost, caster mask) and who-can-learn mask (code + data); caster groups; spell tier from skill (`skill/18+1`); SP pools per realm; known-spell bitset; skill array offsets and the 30 skill names | per-spell effects (`CODE+0x289a4`, `0x27b26`, `0x2ebb6`, `0x2ef36`), skill use and skill-point award, mapping of class to caster group |
 | 4 World | chest trap names, loot table drives chest contents (code/data) | rest, food, poison, doors/traps beyond movement, the 19 stubbed entity kinds, scripted events (section 6) |
 
+## 2026-12-14 status summary (pass 22)
+
+The sound player is harness-verified and played (section 27). Every sound in the game goes through one audio.device request: the player JT -32634 = CODE+0xc86 takes sound record n (scenario.dbs section 9, 12 bytes: alias slot, file length, rate word, volume, flags), applies the options' sound setting (A4-29902: six values; sounds 10..12 are the setting's second half) and starts the request (CODE+0x286e), aborting the one in flight, or skipping itself while one plays (flag bit 1), and waiting for its end (flag bit 0). `SOUND<NN>.SND` are headerless unsigned 8-bit PCM, loaded whole into chip memory with the bias removed; there are no built-in sounds. Sounds 0..13 are loaded at start-up; 14 and up load into slot 14 on demand through four identical loaders. The TypeScript port (`sound.ts`) reproduces the call stream of every vector; the shell plays the engine's sound events, the message box's `~` codes, the row-18 lines, the door opening and the combat and NPC scenes through it from the user's files (`remake/sound.ts`). Open: the combat round's presentation sounds are not in the round ports (`w6-sound-combat-calls`).
+
 ## 2026-12-14 status summary (pass 20)
 
 The NPC module's fourth round (section 25): TRADE (buy from the NPC's stock with its picker and class check, sell with the offer and refusals, give typed gold and an item), STEAL (chance, roll, gold or an item, caught: attitude and event 10), SPELL (the combat pick with a member pick, points, stamina, the 18 meeting effects including charm and identify) and USE are harness-verified whole and ported (`npc-trade.ts`, `npc-magic.ts`). Found: the actions' small frame buffers and the 22-word spell array sit before window pointers (25.4). The remake runs them in the meeting; open: the picture, scene frames, greeting box, scene end, the pauses' timing (round 5).
@@ -1530,7 +1534,7 @@ How long a scene step takes:
 | The drawing times `STEP_MS`, the shell's frame cost | **hyp** | not measured |
 | `LAB_170F`'s stack read with an empty list | **hyp** (0) | 26.1 |
 | `LAB_179C`'s blinking marker | stub | no marker drawn |
-| `LAB_1737`'s file read, the sound player | stub (logged) | reported as `sound` events; TODO `w6-sound-player` |
+| `LAB_1737`'s file read, the sound player | stub (logged) | reported as `sound` events; harnessed and played in pass 22 (section 27) |
 
 Null controls (in the test): the generator, the picture bytes, the record's sequence bytes, a message byte, the box's mode and the pause's key.
 
@@ -1551,6 +1555,155 @@ Null controls (in the test): the generator, the picture bytes, the record's sequ
 ### 26.7 Rerun
 
 `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc_scene.py scene tools/wizardry6/oracle/npc-scene-scene-vectors.json --n 40 --seed 11`, likewise `box ... npc-scene-box-vectors.json --n 40 --seed 12`, `pause ... npc-scene-pause-vectors.json --n 40 --seed 13`, and with `--retail`: `scene ... npc-scene-scene-retail.json --n 12 --seed 5`, `box ... npc-scene-box-retail.json --n 12 --seed 6`. The bigger sets in generated/ use seeds 101-105 (`--n 300` / `--n 100`). Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/npc-scene.test.ts tools/wizardry6/remake/npc.test.ts` (other sets: `W6_NPC_SCENE_SCENE`, `W6_NPC_SCENE_BOX`, `W6_NPC_SCENE_PAUSE`, `W6_NPC_SCENE_SCENE_RETAIL`, `W6_NPC_SCENE_BOX_RETAIL`).
+
+## 27. Pass 22 (2026-12-14): the sound player
+
+The remake played no sound before this pass: the engine reported sound calls as events. This pass harnesses the player and its loaders, decodes the sound records, and plays them in the shell. Harness `oracle/sound.py` (families `play`, `open`, `load`, `retail`); port `tools/wizardry6/sound.ts`; test `__tests__/sound.test.ts`; shell `remake/sound.ts`.
+
+### 27.1 The device (code, harness)
+
+The game owns one audio.device request, so one sound plays at a time.
+
+* **Opening** (`LAB_0174` CODE+0x25a6, JT -32508, first call): CreatePort(0, 0); AllocMem(68, MEMF_PUBLIC | MEMF_CLEAR) for the IOAudio; io_Data = the channel map `LAB_0184` = {1, 2, 4, 8}, io_Length 4, ln_Pri 1, the reply port; OpenDevice("audio.device", 0, io, 0). On a failure the parts are freed and the pointers `LAB_0182` (port) / `LAB_0183` (request) stay 0, and every later call does nothing.
+* **Channel:** the map lets audio.device give any one channel; with no other user it gives the first free one, channel 0 (**hyp**: the device's choice, not run).
+* **Waiting** (`LAB_0174` on later calls): when the playing byte `LAB_0173` is set, it polls CheckIO with Delay(1) (one 50 Hz tick) between polls, then GetMsg on the port and clears the byte.
+* The first call is the start-up's table load (CODE+0x4be4: `LAB_02B9(14)` calls `LAB_0174` first).
+
+### 27.2 The sound record (harness, data)
+
+`LAB_02B9(count)` (CODE+0x468a) reads records 0..count-1 of scenario.dbs section 9 (ReadSection(9, A4-29106 + 12 i, i)) into the table at A4-29106. This **corrects** data-structure.md section 7.1, which read the record as an offset, a length and an undecoded tail:
+
+| Offset | Size | Meaning |
+|---|---|---|
+| +0 | word | not read |
+| +2 | word | when +4 is 0: the slot to play (sound n plays sound +2's sample) |
+| +4 | long | the length of `SOUND<NN>.SND` (0: no file of its own) |
+| +8 | word w | rate in Hz = 0x4000 - (w << 6) (16-bit) |
+| +10 | byte | volume 0..255; above 63 plays as 63 |
+| +11 | byte | flags: bit 0 = wait for the end; bit 1 = do not cut a sound in flight |
+
+The +0 long of records with a file is the vestigial "offset" chain of section 7.1; only its low word is ever read, and only on the alias records (length 0), where it is the alias. The user's records (counts only): 35 of records 0..39 have files, 5 are aliases (the 5 missing file numbers), 9 carry flag bit 0 (two of them aliases) and 3 (sounds 10, 11, 12) bit 1.
+
+### 27.3 The player JT -32634 = CODE+0xc86 (harness)
+
+`LAB_0073(n)` does the following:
+
+1. Volume = record byte +10.
+2. **The setting** A4-29902 (the options' sound line, messages 0x92e + value; it pairs a level for all sounds with one for sounds 10..12):
+
+   | Value | All sounds | Sounds 10..12 |
+   |---|---|---|
+   | 0 | full | full |
+   | 1 | full | volume halved |
+   | 2 | full | not played |
+   | 3 | volume halved | volume halved |
+   | 4 | volume halved | not played |
+   | 5 | not played | not played |
+   | 6 and up | full | full |
+
+3. The slot is n, or the word +2 when the long +4 is 0.
+4. The volume is clamped to 63 after the halving.
+5. It calls `LAB_0186(slot, 0x4000 - (w << 6), volume, flags)`.
+
+`LAB_0186` (CODE+0x286e) does the following:
+
+1. Nothing when neither the port nor the request exists.
+2. When the playing byte is set:
+   * with flags bit 1, CheckIO decides: still busy, the call returns without playing;
+   * otherwise AbortIO and WaitIO.
+3. The request gets: io_Command 3 (CMD_WRITE), io_Data and io_Length = the slot's buffer and length (slot table `LAB_017D` CODE+0x26b6: 32 x (pointer, length), then a 0xffffffff marker), ioa_Period = 3,579,595 / rate (DIVU, quotient word: the NTSC clock, on PAL machines too), ioa_Volume, ioa_Cycles 1, io_Flags 0x11 (IOF_QUICK | ADIOF_PERVOL).
+4. BeginIO, and the playing byte becomes 0xff.
+5. With flags bit 0, `LAB_0174` waits for the end.
+
+A rate word whose (w << 6) is 0x4000 makes the rate 0, and DIVU then traps (divide by zero). No user record has one; the port throws.
+
+### 27.4 The sample files and loaders (harness)
+
+`LAB_017E(fh, offset, length, slot)` (CODE+0x27c6, JT -32502) loads a file into a slot:
+
+1. Frees the slot and every later one (`LAB_0121`: FreeMem of each pointer with a length, up to the marker).
+2. AllocMem(length, MEMF_CHIP); on a failure it returns 1.
+3. Seek(fh, offset, 0): the callers pass 0, so the record's +0 is never an offset.
+4. Read(fh, buffer, length): a 16-bit length.
+5. Subtracts 0x80 from every byte (DBF on the low word of length - 1).
+
+`SOUND<NN>.SND` is therefore headerless **unsigned 8-bit PCM**. Its rate is the record's (section 27.2), not the 8000 Hz guess of data-structure.md section 8. There are no built-in sounds: every played sample comes from a file.
+
+The callers:
+
+* **Start-up:** `LAB_02B9(14)` loads records 0..13. Each with a length above 0 (signed) opens `SOUND<NN>.SND` (the name built as `MON<NN>.PIC` is) and loads it into its own slot. A missing file or failed allocation takes the fatal exit JT -32760 (codes 10 / 11).
+* **Samples (sounds 14 and up):** `LAB_057F` (CODE+0xb260, entities), `LAB_0979` (CODE+0x15c0a, combat set-up), `LAB_1737` (CODE+0x3f848, NPC meetings) and `LAB_1DA9` (CODE+0x5053a) are four byte-identical copies. Each does the following:
+  1. Writes A4-15098 = n.
+  2. Waits (`LAB_0174`).
+  3. Reads record n into record 14 (A4-28938). When its length is 0, it reads record +2's and copies that record's length into record 14, and the file is +2's.
+  4. Loads the file into slot 14 (fatal exits 15 / 16).
+
+  Sound 14 then plays it with record n's rate, volume and flags. Loading slot 14 frees slots 15..31 (always empty).
+* **The combat set-up** (CODE+0x1607a) loads group 1's section-8 record byte 210 when it is above 0. The combat entry animation plays it as sound 14 (section 17).
+
+### 27.5 Who calls the player (code)
+
+124 call sites. Arguments seen:
+
+| Sound | Where it is played |
+|---|---|
+| 0 | refusals: a member who cannot act (`LAB_1D56` / `LAB_19E6`), the line reader's full / empty line, trade refusals, traps' failures |
+| 2 | LAB_07A9's row-18 lines: a bump with message 0x7e4, the locked door, the other arms; a bump with another message plays 0 (CODE+0x11786-0x11818) |
+| 4 | the door opening, before frame 1; a lock opened (`LAB_06DB`) |
+| 13 | the door opening, after frame 1 (TryMove CODE+0x11736-0x1174e) |
+| 8 + gender byte +414 | a member hurt or killed by traps and pits (sound 9 is an alias of 8) |
+| 10..12 | 10 + Random(3) at CODE+0x5064e |
+| 14 | a loaded sample: the box `~` code with a byte of 14 and up, pits (kind 9), the NPC's sound, the combat entry |
+| any | entity operands (kinds 9, 11, 22, 23) |
+
+The combat round's own sites (CODE+0x205cc-0x235ca: sounds 2, 5, 6, 7, 14 and computed ones) are not in the round ports' effect lists (open, `w6-sound-combat-calls`).
+
+### 27.6 Grades
+
+| Area | Grade | Where |
+|---|---|---|
+| The player CODE+0xc86 / `LAB_0186`: the setting's arms, slot and alias, volume halving and clamp, rate and period, the abort / WaitIO, the flag-bit-1 CheckIO skip, the flag-bit-0 wait loop (CheckIO, Delay(1), GetMsg), the IOAudio fields at BeginIO, the playing byte | **harness** | `sound.ts` `playSound`; `sound-play-vectors.json` (40 synthetic); 3,000 more in generated/ (seed 101) |
+| `LAB_0174`'s device opening and its failure arms | **harness** | `waitSound`; `sound-open-vectors.json` (20); 300 in generated/ |
+| `LAB_02B9`, `LAB_017E` (frees, AllocMem, Seek, Read, bias) and the four sample loaders with aliases | **harness** | `loadTable`, `loadSample`, `loadSlot`; `sound-load-vectors.json` (37, made-up records and files); 381 in generated/ |
+| The same on the user's section 9 and `SOUND<NN>.SND`: start-up load, sounds 0..13 under each setting, every loader on records 14..39 then sound 14 | **harness** | `sound-retail.json` (138 steps, hashes only) |
+| Record layout (+2 alias, +8 rate, +10 volume, +11 flags) | **harness** + data | 27.2 (corrects data-structure.md 7.1) |
+| `.SND` = unsigned 8-bit PCM at the record's rate | **harness** (the bias pass) | 27.4 |
+| Channel 0 | **hyp** | audio.device's allocation is not run |
+| A wait's length = the sample's play time rounded up to a 20 ms poll | **hyp** | the device and Delay are stubs in the harness (the poll count is scripted) |
+| Combat round sounds | open | 27.5 |
+
+Null controls (in the test): the setting byte, the volume byte, the flags byte and the CheckIO script each change the call stream.
+
+### 27.7 In the remake
+
+* **Engine** (`remake/engine.ts`): every `jt-32634` call and sample loader in the ports' effects becomes a `sound` event, in order: `{ n }` or `{ sample }`. This covers NPC meetings, entities (`entityEvents`), traps, the lock pick, the refusals of `LAB_1D56` and every `emitFx` list. `W6World.sounds` holds the user's `SOUND<NN>.SND`, read at run time.
+* **Shell** (`remake/sound.ts` `W6SoundPlayer`): runs the ported routines on an OS model.
+  * The device is open, and the start-up `LAB_02B9(14)` runs from the user's section 9 and files.
+  * BeginIO becomes a shell voice: the slot's bias-removed bytes, at clock / period of the session's region, volume / 64. A request ends `length / rate` after it starts.
+  * A flag-bit-0 wait moves the next start to its end (rounded up to 20 ms). The engine and the view are not stalled (**engine choice**).
+  * CheckIO is the request's time, so flag-bit-1 sounds are dropped while one plays.
+  * Voices alternate between two shell channels, so a voice scheduled after a wait does not cut the one still playing. The one-request rule is the model's.
+  * The pan is the Paula channel 0's (left).
+  * The setting byte is read from the engine's A4-29902 at each call. Volume and mute are the shell's.
+* **What feeds the player** (`view-factory.ts`):
+  * the engine's `sound` events;
+  * the door opening (sounds 4, 13);
+  * the message layer's `~` codes and sample loads (`msg-layer.ts` `onSound`, A4-15098 from the player);
+  * LAB_07A9's sound with the row-18 bump / locked lines;
+  * the combat scene (its sample loaded at the scene's start, sound 14 in the entry) and the NPC scene (A4-8814).
+
+  Without the files the player is absent (silent). `__w6Shell.screen().sound` shows the last requests.
+* **Browser check** (headless Chromium, `?launch=wizardry6&w6start=stub`, one run): the start-up loaded 12 slots from the user's files. Bumps played sound 2 (3,179 samples at about 10.8 kHz, volume 63/64) on `ShellAudio` (`__crawlAudio.log`: `played`). A wandering fight loaded its sample into slot 14 and the entry played it. No console errors.
+
+### 27.8 Rerun
+
+* Committed sets:
+  * `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/sound.py play tools/wizardry6/oracle/sound-play-vectors.json --n 40 --seed 21`;
+  * `... open ... sound-open-vectors.json --n 20 --seed 22`;
+  * `... load ... sound-load-vectors.json --n 40 --seed 23`;
+  * `... retail ... sound-retail.json --seed 7` (the user's files; hashes only).
+* Bigger sets in generated/: seeds 101 / 102 / 103 (`--n 3000 / 300 / 400`), checked with `W6_SOUND_PLAY`, `W6_SOUND_OPEN`, `W6_SOUND_LOAD`.
+* Tests: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/sound.test.ts tools/wizardry6/remake/sound.test.ts`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

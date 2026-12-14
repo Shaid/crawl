@@ -22,6 +22,8 @@ import type { W6Event } from './engine';
 import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
 import { W6CombatScene, VIEW_RECT, FRAME_MS } from './combat-view';
 import { W6NpcScene, npcTimeline, type NpcReplay } from './npc-view';
+import { W6SoundPlayer, sec9Files, DOOR_SOUNDS } from './sound';
+import { A4 } from './image';
 
 /** TryMove's door opening (CODE+0x11740-0x11772): frame 1, `LAB_005E(2)` = 2 x 10 x 10 ms, frame 2, the same delay, then the step (code; the timer requests' latency is hyp) */
 const DOOR_FRAME_MS = 200;
@@ -100,6 +102,13 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   let npc: W6NpcScene | null = null, npcSig = '';
   // the engine's text events through the game's printers (msg-layer.ts / msgwin.ts) on the live screen
   const layer = new W6MessageLayer();
+  // the game's sound player (sound.ts, harness-verified) on the shell's audio service, from the user's SOUND<NN>.SND and scenario.dbs section 9 (remake/sound.ts);
+  // without the files it stays null and the game is silent. Volume and mute are the shell's.
+  const st00 = ctx.state() as W6State;
+  const player = st00.world.sounds ? new W6SoundPlayer(sec9Files(st00.world.scenario, n => st00.world.sounds?.get(n)), ctx.audio ?? null).init() : null;
+  const sound = (n: number) => { if (player) { player.setMode((ctx.state() as W6State).m.u8(A4 - 29902)); player.play(n); } };
+  layer.onSound = x => (x.kind === 'load' ? player?.load(x.n) : sound(x.n));
+  layer.sampleSlot = () => player?.dev.sample ?? -1;
   // the live inputs of the view renderer (game-rules 21.1): the maze block in memory for the level shown, the torch and door frames
   const attach = (gv: GameView) => (gv instanceof Wizardry6View ? () => {
     const st = ctx.state() as W6State;
@@ -113,9 +122,14 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       // the door opening: frames 1 and 2 at the pose before the step, then the engine's pose. The game is inside TryMove meanwhile, so the screen and
       // the command's other events (the step's messages, a fight) wait for its end
       if (doorAnim) { doorAnim.ms += fr.dtMs; if (doorAnim.ms >= 2 * DOOR_FRAME_MS) doorAnim = null; }
-      for (const e of fr.events as readonly W6Event[]) if (e.what === 'door-open' && e.from) { const f = e.from as Pose; doorAnim = { pose: { level: f.level, x: f.x, y: f.y, facing: f.facing as 0 | 1 | 2 | 3 }, ms: 0 }; }
+      for (const e of fr.events as readonly W6Event[]) if (e.what === 'door-open' && e.from) {
+        const f = e.from as Pose; doorAnim = { pose: { level: f.level, x: f.x, y: f.y, facing: f.facing as 0 | 1 | 2 | 3 }, ms: 0 };
+        for (const n of DOOR_SOUNDS) sound(n);   // TryMove: sound 4, frame 1, sound 13 (their waits are the records' flag bit 0)
+      }
       let evs = fr.events as readonly W6Event[];
       if (doorAnim) { held.push(...evs); evs = []; } else if (held.length) evs = [...held.splice(0), ...evs];
+      // the engine's sound calls (NPC, entities, traps, locks, refusals), in order; a sample event is the loader's, the sound comes later as 14
+      for (const e of evs) if (e.what === 'sound') { if (e.sample !== undefined) player?.load(Number(e.sample)); else sound(Number(e.n)); }
       // a move or turn clears the loop's tick counter: its first iteration flips the torch at once (CODE+0x1409a / 0x140b4, then LAB_079B)
       for (const e of evs) if (TICK_RESET.has(e.what) && st0.mode === 'explore') { layer.ticker.tick = 0; toggle ^= 1; lastTick = 0; if (live) { drawTop(st0, live, toggle); layer.version++; } }
       walkerRender(view, fr);
@@ -137,7 +151,15 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       }
       if (npc && st.mode !== 'npc' && !npc.busy()) npc = null;
       const sst = npc?.ending ?? st;
-      if (sst.mode === 'combat' && st.world.screenFiles) { if (!scene) scene = new W6CombatScene(st, id => st.world.msg?.(id)); else scene.update(st); } else scene = null;
+      if (sst.mode === 'combat' && st.world.screenFiles) {
+        if (!scene) {
+          scene = new W6CombatScene(st, id => st.world.msg?.(id));
+          scene.onSound = sound;
+          const smp = scene.sample();
+          if (smp > 0) player?.load(smp);   // CODE+0x1607a: LAB_0979 loads the fight's sample at the set-up, before the entry animation
+        } else scene.update(st);
+      } else scene = null;
+      if (npc && !npc.onSound) npc.onSound = sound;
       const mi = st.mode === 'combat' ? st.fight?.menu : null;
       const sig = mi ? `${mi.rng0.join(',')}:${mi.inputs.length}` : '';
       if (sig !== blinkSig) { blinkSig = sig; blinkN = 0; blinkAcc = 0; }
@@ -225,7 +247,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     surface.dispose = () => { walkerDispose(); off.remove(); };
     // debug / audit access (as MM1's `__mm1Shell`): the live engine state and its view (view only; commands go through the shell)
     (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command, screen: () => ({ sidestep, key: lastKey, box: layer.busy(), version: layer.version, combat: scene ? { entryDone: scene.entryDone, sounds: [...scene.sounds] } : null,
-        npc: npc ? { stage: npc.stage() ?? null, busy: npc.busy(), pausing: npc.pausing(), ending: !!npc.ending, sounds: [...npc.sounds] } : null }),
+        npc: npc ? { stage: npc.stage() ?? null, busy: npc.busy(), pausing: npc.pausing(), ending: !!npc.ending, sounds: [...npc.sounds] } : null,
+        sound: player ? { error: player.error, sample: player.dev.sample, mode: player.dev.mode, slots: player.dev.slots.map(x => x.len), played: player.played.slice(-16) } : null }),
       // debug: show message `id` through the box routine (view only; the engine is not told)
       showBox: (id: number, mode = 0) => layer.events(ctx.state() as W6State, [{ tick: 0, what: 'message', id, routine: 'box', mode }], live) };
     return surface;

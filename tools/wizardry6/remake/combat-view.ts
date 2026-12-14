@@ -57,8 +57,11 @@ export class W6CombatScene {
   /** the screen the frames draw into and present to, and the 3D view's indices (176 x 112) for the redraw */
   target: { screen: W6Screen; windows: W6PlayWindows } | null = null;
   viewPixels: (() => Uint8Array | null) | null = null;
-  /** sounds the frames asked for (the shell has no W6 sound player yet) */
+  /** sounds the frames asked for (in order; the shell plays them through `onSound`) */
   readonly sounds: number[] = [];
+  onSound: ((n: number) => void) | null = null;
+  /** the fight's sample: group 1's section-8 record byte 210 (CODE+0x1607a: LAB_0979 loads it into slot 14 when above 0; the entry plays it as sound 14) */
+  sample(): number { const r = this.mem.u32(A4 + D.records + 4); return r ? this.mem.u8(r + 210) : 0; }
   entryDone = false;
 
   private st: W6State;
@@ -91,7 +94,7 @@ export class W6CombatScene {
           this.mem.w16(A4 + D.rows, frontRows(this.st));
         },
         present: () => { const t = this.target; if (t) t.screen.present(t.windows.view); },
-        sound: n => { this.sounds.push(n); },
+        sound: n => { this.sounds.push(n); this.onSound?.(n); },
         wait: () => {},
         section8: () => undefined,
         picFile: () => undefined,
