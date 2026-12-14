@@ -5013,6 +5013,11 @@ see §6.4's correction above).
 > remains accurate; it's 400 8-slot opcode-sequence records, not 400
 > monster groups.
 >
+> **Correction (2026-12-14, pass 18, game-rules 23, harness):** the full 45-case semantics of section 6 are in `game-rules.md` section 23
+> (`tools/wizardry6/npc-script.ts`). Two rows of the table below are wrong: case 3 is "the NPC leaves" (meeting state 5; byte +2 = 0 adds the
+> fixed message box `0x606`, it is an argument, not an "already shown" flag), and case 9 is "give item `word+0`" (`CODE+0x41adc` is the give
+> routine `LAB_1812`: this member, else the first with room; byte +2 = 1 adds message `0x60b`), not a possession-gated message.
+>
 > **Update (2026-08-03, `amiga-disasm` trace): 7 more case codes
 > characterized, plus a structural finding that section-6 records are
 > callable sub-scripts, not a flat opcode list.** All 45 jump-table

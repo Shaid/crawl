@@ -7,15 +7,20 @@
  * writes and the generator are committed and the top-level state it left (10 = the fight, else back to exploring) runs. A save holds only
  * `NpcInfo`; a restore replays it. The engine runs it on a screen without fonts; the shell replays the same inputs on its live screen.
  *
- * Engine choices (not the game's), round 1: mouse mode (A4-18598 = 1); the member pick LAB_17D9 (not ported) is an engine command
- * (`npcPick`); the script processor LAB_1848 (not ported) answers 0 (no script ends the meeting, no script effect runs); the actions that are
- * not ported (talk, trade, spell, use, steal) and the closing event LAB_18A5 do nothing but are reported as events. Grade: stub.
+ * Round 2 (game-rules section 23): the member pick LAB_17D9 is the game's (npc.ts `memberPick`: the same keys and clicks as the menu), the
+ * script processor LAB_1848 and the closing triggers LAB_18A5 run (npc-script.ts) on section 6 of the user's scenario.dbs.
+ *
+ * Engine choices (not the game's): mouse mode (A4-18598 = 1); the talk unit's reply JT -32172 (round 3) answers 0 and is reported; the
+ * closing text LAB_1835 (script case 41) does not wait for a key (its messages are reported, the wait ends at once); a script calling
+ * scripts deeper than `SCRIPT_DEPTH` stops (the game has no guard: its stack overflows); the actions not ported yet (talk, trade, spell, use,
+ * steal) do nothing and are reported. A save from round 1 holding `{ pick }` inputs replays with the round-1 pick command.
  */
 import { W6Rng } from '../rules';
 import { W6Fonts, W6Screen, setupWindows, exploreScreen, type W6PlayWindows, type W6Win } from '../screen';
 import type { Effect } from '../combat';
 import type { W6Bytes } from '../combat-screen';
-import { npcSetup, npcOpen, npcClose, npcFree, npcMeeting, gameMenu, askPick, ND, type NpcInput, type NpcWait, type MeetingEnd, type NpcUi } from '../npc';
+import { npcSetup, npcOpen, npcClose, npcFree, npcMeeting, gameMenu, gamePick, askPick, ND, type NpcInput, type NpcWait, type MeetingEnd, type NpcUi } from '../npc';
+import { runScript, eventTrigger, type ScriptIO } from '../npc-script';
 import { MenuBytes } from './menu';
 import { A4 } from './image';
 
@@ -38,11 +43,13 @@ export function headlessNpcTarget(msg: (id: number) => string | undefined): NpcT
   return { screen, windows };
 }
 
-/** routines the round leaves to the game's later passes: reported, not run */
+/** routines left to the game's later passes: reported, not run */
 export const UNPORTED: Readonly<Record<string, string>> = {
-  'jt-32166': 'talk', LAB_19C9: 'trade', LAB_1975: 'spell', LAB_1972: 'use', LAB_19D5: 'steal', LAB_19A0: 'refuses', LAB_17B4: 'greeting',
-  LAB_18A5: 'event', LAB_1848: 'script', LAB_1776: 'scene end',
+  'jt-32166': 'talk', LAB_19C9: 'trade', LAB_1975: 'spell', LAB_1972: 'use', LAB_19D5: 'steal', LAB_19A0: 'refuses', LAB_1776: 'scene end',
+  'jt-32172': 'talk reply',
 };
+/** an engine guard on script calls (not the game's) */
+export const SCRIPT_DEPTH = 32;
 
 /** run the meeting over `base` from `info` to its next wait (or its end) */
 export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: NpcTarget): NpcRun {
@@ -60,7 +67,20 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
   m.w16(A4 + ND.mouse, info.mouse);
   const u: NpcUi = { s: t.screen, ws: t.windows, msg: deps.msg };
   const name = npcOpen(u, m, A4);
-  const gen = npcMeeting(c, { menu: gameMenu(c, u), pick: askPick, script: () => 0, ui: u }, fx);
+  const sio: ScriptIO = {
+    read: deps.read,
+    talk: () => 0,
+    message: (id, addr) => { if (addr === null) return; const s = deps.msg(id) ?? ''; for (let j = 0; j <= s.length; j++) m.w8(addr + j, j < s.length ? s.charCodeAt(j) & 0xff : 0); },
+    found: (id) => deps.msg(id) !== undefined,
+    poll: (n) => (n === 'jt-32604' ? 1 : 0),
+    depth: SCRIPT_DEPTH,
+  };
+  const legacy = info.inputs.some((x) => 'pick' in x);
+  const gen = npcMeeting(c, {
+    menu: gameMenu(c, u), pick: legacy ? askPick : gamePick(c, u), ui: u,
+    script: (who, idx) => runScript(c, sio, fx, who, idx),
+    event: (who, ev, w, b1, b2) => eventTrigger(c, sio, fx, who, ev, w, b1, b2),
+  }, fx);
   const run: NpcRun = { mem: m, rng, wait: null, done: false, fx, target: t, name };
   let r = gen.next(), i = 0;
   for (;;) {
@@ -72,8 +92,8 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
     }
     if (i >= info.inputs.length) { run.wait = r.value; return run; }
     const inp = info.inputs[i++]!;
-    if (r.value.kind === 'pick' && !('pick' in inp)) throw new Error('a member pick is waiting');
-    if (r.value.kind === 'menu' && 'pick' in inp) throw new Error('the menu is waiting, not a member pick');
+    if (legacy && r.value.kind === 'pick' && !('pick' in inp)) throw new Error('a member pick is waiting');
+    if ((!legacy || r.value.kind === 'menu') && 'pick' in inp) throw new Error('no member pick command is waited for');
     r = gen.next(inp);
   }
 }

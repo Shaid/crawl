@@ -22,6 +22,10 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 | 3 Spells and skills | 82-row spell table (realm, level, SP cost, caster mask) and who-can-learn mask (code + data); caster groups; spell tier from skill (`skill/18+1`); SP pools per realm; known-spell bitset; skill array offsets and the 30 skill names | per-spell effects (`CODE+0x289a4`, `0x27b26`, `0x2ebb6`, `0x2ef36`), skill use and skill-point award, mapping of class to caster group |
 | 4 World | chest trap names, loot table drives chest contents (code/data) | rest, food, poison, doors/traps beyond movement, the 19 stubbed entity kinds, scripted events (section 6) |
 
+## 2026-12-14 status summary (pass 18)
+
+The NPC module's second round (section 23): the script processor `LAB_1848` (all 45 cases, with the item give / take helpers and the closing text `LAB_1835`), the event triggers `LAB_18A5` and the member pick `LAB_17D9` are harness-verified and ported (`npc-script.ts`, `npc.ts` `memberPick`); a census of the user's section 6 (counts only) finds 39 cases in use. A script that runs all 8 entries returns its last case's left-over D0 (23.3). The remake runs the scripts and the pick; talk, trade, spell, use and steal stay open (rounds 3-5).
+
 ## 2026-12-14 status summary (pass 17)
 
 The NPC module behind state 0x12 is mapped (section 22) and its first round is harness-verified and ported (`npc.ts`): the meeting's set-up (`LAB_1A13`: scene list, the NPC record of scenario section 5, the NPC's saved word; `LAB_1A0D`: the stock roll from section 7 and the item cache from section 1), the meeting loop `LAB_19EB` (always-run scripts, the eight options, pool, the fight and leave exits, the closing event), the option menu `LAB_17BB` with its input wait `LAB_178E` and the screens (name window, row-18 line). Fight versus peace is decided by the player's FIGHT option and by the NPC's scripts, never by a reaction roll: the hostile roll after each action is dead code (`TST.W` then `BCC`, 22.4). Correction: kind 5's operand is the NPC's index, not a monster id. The remake runs the meeting in an `npc` mode (menu keys and clicks replayed and saved; a fight goes to the NPC's monster). Open: the member pick, the script processor `LAB_1848` with its 45 cases and the event triggers `LAB_18A5` (round 2), talk (typed keywords), trade, spell, use, steal (rounds 3-5).
@@ -1205,6 +1209,99 @@ Sub-round plan (TODO `w6-npc-module`): (2) the member pick `LAB_17D9`, the scrip
 ### 22.9 Rerun
 
 `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc.py setup tools/wizardry6/oracle/npc-setup-vectors.json --n 50 --seed 1`, `... loop .../npc-loop-vectors.json --n 200 --seed 2`, `... menu .../npc-menu-vectors.json --n 60 --seed 1`, `... menu .../npc-menu-retail.json --n 30 --seed 7 --retail` (the user's fonts and messages; the file holds hashes and numbers only). Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/npc.test.ts tools/wizardry6/remake/npc.test.ts` (larger sets: `W6_NPC_SETUP`, `W6_NPC_LOOP`, `W6_NPC_MENU`, `W6_NPC_MENU_RETAIL`).
+
+## 23. Pass 18 (2026-12-14): the NPC module, round 2 (scripts, member pick, event triggers)
+
+Harness: `tools/wizardry6/oracle/npc.py script` (the script processor and the triggers, footprint family) and `npc.py menu --pick` (the meeting screen with the member pick run as the game's code). Port: `tools/wizardry6/npc-script.ts`, `npc.ts` `memberPick`. Tests: `__tests__/npc-script.test.ts`, `__tests__/npc.test.ts`, `remake/npc.test.ts`.
+
+### 23.1 Section 6 census (data)
+
+400 records of 32 bytes (`scenario.dbs` 0x23f74, before section 7 at 0x27174), each 8 entries {word operand, byte argument, byte case}. Counting the entries before a record's first case 0: 39 of the 45 cases are used; 7, 13, 14, 26 and 28 never appear and nothing is past the table; 7 records have all 8 entries live. The most used: case 1 (message, 174), 15 (level flag, 50), 6 (talk reply, 46), 3 (leave, 37), 20 (gate, 28), 16 (NPC flag, 27), 34 (call, 26). The NPCs' triggers (record +16) use events 1, 2, 3, 4 and 7; none uses 6. Counts only: no record content is reproduced (test `npc-script.test.ts`, skipped without `data/`).
+
+### 23.2 The script processor `LAB_1848(member, script)` (harness)
+
+CODE+0x421ba. `idx` = word `script` of the NPC record's table (+64, `A4-8894`); ReadSection(6, idx); the 8 entries run in order through the jump table at CODE+0x433c4. "Ends" = returns at once; "call" = runs script `arg` (or the reply) with the same member and passes a 1 up (otherwise goes on). After the eighth entry the routine returns whatever D0 last held (23.3).
+
+| Case | Effect |
+|---|---|
+| 0 | end of script (0) |
+| 1 | a message: arg 0 = the talk unit's printer JT -32184 (opening the message window `LAB_182F` / `LAB_1830` around it if `-7876` is 0); else the message box `LAB_17B4(op, arg - 1)` |
+| 2 | the NPC attacks: box `0x605`, fight against record +134 (`-15102`, `-15100` = 1, `-15128` = 0, `-8806` = 0, state 10 / after 0x12); ends (1) |
+| 3 | the NPC leaves (`-8806` = 1, state 5); arg 0 adds box `0x606`; ends (1) |
+| 4 | the scene: operand = y * 256 + x; arg > 0 sets picture arg at column x (`-15160 + 2x` = y, `LAB_1764` / `LAB_1709`), arg 0 clears it; `LAB_1774` |
+| 5 | a delay `LAB_1796(arg)` |
+| 6 | the talk unit's reply JT -32172(member, op, arg): a script number > 1 is called; else, with the message window open, message op + 1 is loaded to `-10836` and printed (JT -32190) |
+| 7 | `LAB_179C` (a wait; unused) |
+| 8 | one step back against the facing, turned round (facing + 2), the region resolved (JT -32388) and `-18148` set from the level's region table; state 5; ends (1) |
+| 9 | give item op (`LAB_1812`, charges rolled): this member, else the first who has room; none: ends (0); arg 1 adds message `0x60b` with the member's name |
+| 10 | take item op from this member (`LAB_1827` find; a stackable kind loses one, `LAB_180D`, else the row goes, `LAB_17FE`) |
+| 11 | gold op x arg to the member, out of the NPC's purse (record +122, not below 0) |
+| 12 | the member pays op x 10 (0: everyone's gold becomes 0); short, the party's gold is pooled to him (`LAB_175E`); still short: call script arg and end (its 1, else 0) |
+| 13 | nothing (unused) |
+| 14 / 15 | level flag op (1..78) set to arg (`-18290 + 10 * level`); 15 also the persistent copy (`-30310 + 10 * level`). 14 unused |
+| 16 / 17 | the NPC's flag op (1..14) set to arg (`-8798`); 17 also the saved word (`-30142 + 2 * npc`) |
+| 18 / 19 | gate: level flag op set (18) / clear (19) ends the script (0) |
+| 20 / 21 | the same on the NPC's flag |
+| 22 / 23 | gate on item op: arg 0 this member, else anyone; 22 ends without it, 23 ends with it |
+| 24 | gate: Random(100) > op ends |
+| 25 / 26 | call script arg when the level flag op is clear (25) / set (26); 26 unused |
+| 27 / 28 | the same on the NPC's flag; 28 unused |
+| 29 | call script arg when Random(100) < op |
+| 30 | every member in condition 0: message `0x60c`, byte +297 up by one |
+| 31 | members in condition < 3: if one carries item 0xf5 the next script is arg and the loop stops; else message `0x60d`, HP = Random(HP) + 1, max HP down Random(4) + 1 (not below 1), HP capped; then script op (or arg) is called for member 0 |
+| 32 | every member: stats op - 1 and arg - 1 (negative: none; above 7: Random(8)) +1 when below 18, with messages `0x1397` and `0x13ba + stat` |
+| 33 | stamina: the sum of op rolls of Random(8) taken (arg > 0; below 0: 0 and byte +292 = the sum) or given (capped at the maximum) |
+| 34 | call script arg |
+| 35 | box `LAB_17B4(op + 2 * Random(arg), 1)` |
+| 36 | the party faces op |
+| 37 | op steps in direction arg (0 +y, 1 +x, 2 -y, 3 -x), each resolved and shown |
+| 38 | the member cannot act (`LAB_19E6`): call script arg |
+| 39 | ends (1) |
+| 40 | the party is put at a fixed place of level 13 (state 6); ends (1) |
+| 41 | the closing text `LAB_1835(op, arg)` (23.4); its return ends the script |
+| 42 | the first member carrying item arg loses it and gets item op |
+| 43 | word (op % 256) of row (op / 256) of the 10-byte-row table `A4-9060` = arg |
+| 44 | `-8960` = arg |
+| >= 45 | skipped |
+
+No case reads typed words or numbers: the keyword compare is the talk unit's (JT -32172, round 3), reached by case 6.
+
+### 23.3 The left-over return (harness)
+
+A script that runs all 8 entries without ending returns the D0 of its last case: 0 after the presentation calls, the address arithmetic of the case otherwise (4 x entry for most loops, `bit >> 3` after a flag write, the flag after a gate, the random value after 24 / 29, a count after 22 / 23 / 30 / 32 / 42, the cost after 12). The meeting loop and `LAB_18A5`'s callers test the word for 1, so a full script can end a meeting by accident (case 43 with offset 1, a gate flag of 1). The port keeps the register (`d0`); the presentation callees count as 0, as in the harness, where they are stubs (their real D0 is **hyp**).
+
+### 23.4 The item helpers and the closing text (harness)
+
+`LAB_1812` give (CODE+0x41adc): section 1 record; charges `LAB_17F5` = word +20 + count (byte +22) x (Random(sides, byte +23) + 1); a stack of the same stackable kind (table `A4-31716`) with count + qty <= 250 takes it, else a new row in the first list (10 rows, count +428) or the second (12 rows, count +429); full: -1. The row: id, kind (+60), byte +61, weight word (+30), count, flags from byte +59 (bit 3 -> 2, 2 -> 3, 4, 5, 1 -> 6); the weight word +32 is summed again (`LAB_180F`). `LAB_1827` find, `LAB_17FE` remove (equipment slots pointing at the row reset: the hands through `LAB_17F8`, slot 2 clears +354, 3..7 take +352; later rows and pointers move down), `LAB_180D` use one.
+
+`LAB_1835(msg, arg)` (CODE+0x41fdc): a text window (1, 1, 0x26, 0x17) with messages msg, msg + 1, ... until one is missing, then a blinking marker until a key or click (Return); arg 0..2 sets bit arg of every member's +408, puts the party at a fixed place of level 12 and returns 1 (state 6); arg 3 returns 1; else 0.
+
+### 23.5 The event triggers `LAB_18A5(member, event, w, b1, b2)` (harness)
+
+CODE+0x4343c. The NPC record's 8 triggers (+16: word, byte, byte, event, script). Event 2 (a gift) adds (w << 8) + b1 to `-8812` and runs the first event-2 trigger whose threshold (word << 8) + byte it reaches, clearing the sum. Other events run the first trigger whose word, byte and byte equal w, b1, b2 (0 in the call = any; for event 1 a trigger word 0 makes w 0 for the triggers after it). Callers: the meeting's end (6 after FIGHT, 7 otherwise; the return is ignored) and five sites in the action routines not ported yet, passing events 1, 2, 3, 4 and 10 (code; which action passes which is for rounds 3-4). Only the first is reached in this round.
+
+### 23.6 The member pick `LAB_17D9(msg, flag)` (harness)
+
+CODE+0x410cc. With one member it answers 0. Else a window (0, 19, 19, 5) lists the names in two columns as regions 0..n-1, the prompt on row 18 and, with flag 1 (the meeting's call), a cancel entry after it (region n; message `0x7eb` in tiles in mouse mode, `0x7ec` in inverse text in keyboard mode). Input through `LAB_178E` (22.5): keys 1-4 move (left / right within a row, up / down a row; up from the first row goes to the cancel entry, down from it to member 0), 5 chooses, a click chooses its region (beyond the members: -1). Keyboard mode shows the selection in inverse text. Returns the member or -1.
+
+### 23.7 Grades
+
+| Area | Grade | Where |
+|---|---|---|
+| `LAB_1848`, all 45 cases (with `LAB_1812`, `LAB_1827`, `LAB_17FE`, `LAB_180D`, `LAB_180F`, `LAB_17F5`, `LAB_1835`, `LAB_175E`, `LAB_19E6`, the region resolver, Random, the bit routines real) | **harness** | `npc-script.ts` `runScript`; `npc.py script`, `npc-script-vectors.json` (250, synthetic records made as read; presentation calls and the talk reply stubbed) |
+| `LAB_18A5` | **harness** | `eventTrigger`; same file (a quarter of the vectors) |
+| The left-over D0 of a full script | **harness** (presentation callees' D0: **hyp**) | 23.3 |
+| `LAB_17D9` (picture and regions at every wait, the choice) | **harness** | `npc.ts` `memberPick`; `npc.py menu --pick`, `npc-pick-vectors.json` (60 synthetic), `npc-pick-retail.json` (30, hashes only) |
+| Section 6 census | **data** | 23.1 |
+| Corrections to data-structure.md (case 3 = leave, case 9 = give) | **harness** | data-structure.md section 6 note |
+
+### 23.8 In the remake
+
+`remake/npc-run.ts` runs the always-run scripts (+126..133) and the closing triggers through the ports on section 6 of the user's `scenario.dbs` (`image.ts` `SEC6`); the member pick is `memberPick` on the meeting's screen, taking the game's keys and clicks (the `npcPick` command is gone; a round-1 save holding picks replays with the old stand-in). After the meeting the party's pose follows the globals a script wrote (cases 8, 36, 37, 40, 41; `npc-moved`, a level change runs the level load). The scripts' messages are reported as `message` events. Engine choices: the talk unit's reply (JT -32172) answers 0 and is reported (`npc-unported`); `LAB_1835` does not wait for its key; a call depth guard of 32 (the game has none); the scene, picture, delay and box calls are not drawn.
+
+### 23.9 Rerun
+
+`tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc.py script tools/wizardry6/oracle/npc-script-vectors.json --n 250 --seed 1`, `... menu .../npc-pick-vectors.json --n 60 --seed 7 --pick`, `... menu .../npc-pick-retail.json --n 30 --seed 11 --retail --pick`. Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/npc-script.test.ts tools/wizardry6/__tests__/npc.test.ts tools/wizardry6/remake/npc.test.ts` (larger sets: `W6_NPC_SCRIPT`, `W6_NPC_PICK`).
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

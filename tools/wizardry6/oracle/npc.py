@@ -25,7 +25,8 @@ import random as pyrandom
 sys.path.insert(0, os.path.dirname(__file__))
 import combat as C
 from combat import Combat, RNG_ADDR, CODE_BASE   # noqa: E402
-from emu import Emu, install_cfunc, REPO               # noqa: E402
+from emu import Emu, install_cfunc, REPO
+from unicorn import UC_HOOK_CODE               # noqa: E402
 from combat3 import pack                           # noqa: E402
 from combat4 import c_off, argv                    # noqa: E402
 from combat6 import Scripted, rbytes               # noqa: E402
@@ -190,6 +191,7 @@ def make_loop(n, seed):
 # unit) no-ops. Recorded at every input wait: the display's sha and the region table; at the end the display, the state words, the party's
 # attitude bytes and gold, the generator.
 MENU_TEXT = [0x5e6, 0xdaf] + list(range(0x5fa, 0x602))
+PICK_TEXT = [0x5e8, 0x5dd, 0x5ea, 0x5eb, 0x5ef, 0x5e7, 0x7eb, 0x7ec]     # LAB_17D9's prompts and its cancel entry (pass 18)
 
 
 def menu_run(v, files, agent):
@@ -211,7 +213,7 @@ def menu_run(v, files, agent):
         val = agent(e, {'script': e.r16(ap + 2)})
         e.events.append({'s': val})
         return val & 0xffff
-    install_cfunc(e, c_off('LAB_17D9'), pick)
+    if not v.get('pickReal'): install_cfunc(e, c_off('LAB_17D9'), pick)     # pass 18 (--pick): LAB_17D9 runs as the game's code
     install_cfunc(e, c_off('LAB_1848'), script)
     rec = bytes.fromhex(v['record'])
     e.uc.mem_write(e.a4(-8958), rec)
@@ -298,9 +300,9 @@ def menu_vector(r, retail):
     return v
 
 
-def make_menu(n, seed, retail=False):
+def make_menu(n, seed, retail=False, pick_real=False):
     from screen import synth_files, retail_files
-    from screen4 import Abort
+    from screen4 import Abort, synth_text
     import base64
     r = pyrandom.Random(seed)
     files = retail_files() if retail else synth_files(r)
@@ -311,8 +313,12 @@ def make_menu(n, seed, retail=False):
     V = []
     while len(V) < n:
         v = menu_vector(r, retail)
+        extra = PICK_TEXT if pick_real else []
+        if pick_real:
+            v['pickReal'] = True
+            if not retail: v['msgs'].update({str(i): synth_text(r, 9) for i in PICK_TEXT})
         if retail:
-            v['msgs'] = {str(i): msgs_all.get(str(i), '') for i in [0x514, 0x515, 0x516, 0x517, 0x5dc] + MENU_TEXT}
+            v['msgs'] = {str(i): msgs_all.get(str(i), '') for i in [0x514, 0x515, 0x516, 0x517, 0x5dc] + MENU_TEXT + extra}
             keys = [ord(ch) for ch in v['msgs'][str(0x5dc)]]
         else:
             keys = v['keys']
@@ -328,12 +334,209 @@ def make_menu(n, seed, retail=False):
     return dict(head, vectors=V)
 
 
-MAKERS = {'setup': make_setup, 'loop': make_loop}
+# ---------------------------------------------------------------------------------------------------------------------------------
+# script: the script processor LAB_1848 (CODE+0x421ba) and the event triggers LAB_18A5 (CODE+0x4343c), pass 18. The routine runs whole with
+# every logic callee for real (LAB_1812 give, LAB_1827 find, LAB_17FE remove, LAB_180D use one, LAB_180F, LAB_17F5, LAB_175E pool,
+# LAB_19E6 able, LAB_1835 the closing text and its switch, the recursion; JT -32496 / -32490 bits, -32388 the region resolver, -32064 the
+# long multiply, -32142 strlen, Random) and the presentation stubbed and logged (message boxes LAB_17B4 / LAB_17B7 / LAB_17B9, the scene
+# LAB_1764 / LAB_1709 / LAB_1774, delays and waits LAB_1796 / LAB_179C, the message window LAB_182F / LAB_1830 / LAB_173F / LAB_1831,
+# member lines LAB_1749, the hand reset LAB_17F8, the talk unit's JT -32184 / -32190 / -32172, LoadMessage, the window and key JTs of
+# LAB_1835). The talk unit's reply (JT -32172) and LAB_1835's key polls are scripted; a message id at or past the vector's `msgEnd` is
+# "not found" (A4-22718 set by the LoadMessage stub, as the game's message reader does). Sections 6 and 1 are synthetic records made as the
+# run asks for them and stored in the vector; the stackable-kind table A4-31716 is synthetic (stored).
+SCRIPT_LOGGED = {'LAB_17B4': 4, 'LAB_17B7': 6, 'LAB_17B9': 4, 'LAB_1764': 4, 'LAB_1709': 4, 'LAB_1774': 0, 'LAB_1796': 2, 'LAB_179C': 0,
+                 'LAB_182F': 0, 'LAB_1830': 0, 'LAB_173F': 4, 'LAB_1749': 4, 'LAB_17F8': 4, 'LAB_1831': 0}
+SCRIPT_JT = {-32184: 2, -32190: 6, -32172: 6, -32676: 2, -32682: 10, -32634: 2, -32748: 16, -32742: 6, -32526: 0, -32730: 8,
+             -32562: 8, -32556: 8, -32514: 0, -32604: 0, -32538: 2, -32532: 2}
+# the census of the user's section-6 records (counts of live entries per case; tools/wizardry6/npc-script.ts) weights the case draw
+CASE_W = {1: 30, 2: 6, 3: 10, 4: 8, 5: 6, 6: 14, 8: 6, 9: 10, 10: 8, 11: 8, 12: 10, 15: 10, 16: 10, 17: 8, 18: 6, 19: 6, 20: 10, 21: 6,
+          22: 8, 23: 6, 24: 6, 25: 6, 27: 4, 29: 4, 30: 5, 31: 5, 32: 5, 33: 5, 34: 8, 35: 5, 36: 5, 37: 6, 38: 5, 39: 3, 40: 3, 41: 5,
+          42: 5, 43: 6, 44: 4, 7: 3, 13: 2, 14: 6, 26: 4, 28: 4, 0: 4, 45: 1, 200: 1}
+ITEM_POOL = [3, 17, 40, 41, 120, 0xf5, 300, 301]
+
+
+def script_setup():
+    saved = set(C.KEEP_JT)
+    C.KEEP_JT.update({-32388, -32142, -32064})
+    try:
+        c = Combat()
+        c.call = lambda off, args=(), **kw: Emu.call(c, off, args, max_insn=8_000_000)
+    finally:
+        C.KEEP_JT.clear(); C.KEEP_JT.update(saved)
+    for nm, lg in SCRIPT_LOGGED.items(): c._stub(c_off(nm), nm, log=lg)
+    for d, lg in SCRIPT_JT.items(): c._stub(c.jt[d], 'jt%d' % d, log=lg)
+    c.lazy = None
+
+    def read_section(e, ap):
+        cat, buf, idx = c.r16(ap), c.r32(ap + 2), c.r16(ap + 6)
+        if (cat, idx) not in c.sections:
+            if c.lazy is None: raise RuntimeError(f'ReadSection({cat}, {idx}) not in the vector')
+            c.sections[(cat, idx)] = c.lazy(cat, idx)
+        data = c.sections[(cat, idx)]
+        if c.tracking:
+            c.effects.append(['read', struct.pack('>HH', cat, idx).hex()])
+            for a in range(buf, buf + len(data)):
+                if (C.DATA_BASE <= a < 0x1E0000 or C.HEAP_BASE <= a < C.HEAP_END) and a not in c.written: c.written[a] = c.r8(a)
+        c.uc.mem_write(buf, bytes(data))
+        return 0
+    install_cfunc(c, 0x9fc, read_section)
+    c.B = c.alloc(2048); c.L2 = c.alloc(2048)
+    # a script that calls itself without end overflows the game's stack: such runs are dropped (the count of LAB_1848 entries)
+    c.entries = 0
+    def ent(uc, a, size, ud):
+        c.entries += 1
+        if c.entries > 120: uc.emu_stop()
+    c.uc.hook_add(UC_HOOK_CODE, ent, begin=CODE_BASE + c_off('LAB_1848'), end=CODE_BASE + c_off('LAB_1848'))
+    return c
+
+
+def script_rec(rng, nscripts):
+    """one synthetic section-6 record: 8 entries {word operand, byte argument, byte case}"""
+    cases, weights = zip(*CASE_W.items())
+    r = bytearray(32)
+    n = rng.choice([1, 2, 3, 3, 4, 5, 8])
+    R = rng.randrange
+    for k in range(8):
+        cs = rng.choices(cases, weights)[0] if k < n else (0 if rng.random() < .9 else rng.choices(cases, weights)[0])
+        sub = R(nscripts)
+        op, arg = R(1 << 16), R(256)
+        if cs in (1, 6, 35, 41):
+            op = R(0x600, 0x700); arg = rng.choice([0, 0, 1, 2, 3])
+            if cs == 35: arg = rng.choice([1, 2, 3, 4])
+            if cs == 41: arg = rng.choice([0, 1, 2, 3, 4, 7])
+        elif cs == 4: op = R(0, 5) * 256 + R(0, 10); arg = rng.choice([0, 0, 1, 3, 9])
+        elif cs == 5: arg = R(0, 4)
+        elif cs in (9, 10, 22, 23, 42): op = rng.choice(ITEM_POOL); arg = rng.choice([0, 1, 1, 2, sub]); arg = rng.choice(ITEM_POOL[:6]) if cs == 42 else arg
+        elif cs == 11: op = rng.choice([0, 1, 5, 100, -3, R(1 << 16)]) & 0xffff; arg = rng.choice([0, 1, 10, 255])
+        elif cs == 12: op = rng.choice([0, 1, 3, 10, 50, 300]); arg = sub
+        elif cs in (14, 15, 18, 19): op = rng.choice([0, 1, 5, 40, 77, 78, 79, 0xffff]); arg = rng.choice([0, 1, 1, sub])
+        elif cs in (16, 17, 20, 21): op = rng.choice([0, 1, 3, 9, 14, 15, 0xffff]); arg = rng.choice([0, 1, 1, sub])
+        elif cs in (25, 26): op = rng.choice([1, 5, 40, 77]); arg = sub
+        elif cs in (27, 28): op = rng.choice([1, 3, 9, 14]); arg = sub
+        elif cs in (24, 29): op = rng.choice([0, 1, 50, 99, 100]); arg = sub
+        elif cs in (34, 38): arg = sub
+        elif cs == 31: op = R(nscripts); arg = sub
+        elif cs == 32: op = R(0, 10); arg = R(0, 10)
+        elif cs == 33: op = R(0, 6); arg = R(0, 2)
+        elif cs == 36: op = R(0, 4)
+        elif cs == 37: op = R(0, 4); arg = R(0, 5)
+        elif cs == 43: op = R(0, 10) * 256 + R(0, 5); arg = R(256)
+        r[4 * k:4 * k + 4] = struct.pack('>HBB', op & 0xffff, arg, cs & 0xff)
+    return bytes(r)
+
+
+def script_item(rng, ident):
+    r = bytearray(rbytes(rng, 74))
+    r[20:22] = struct.pack('>h', rng.choice([0, 1, 5, -2]))
+    r[22] = rng.choice([0, 0, 1, 2, 3]); r[23] = rng.choice([1, 2, 6, 10])
+    r[30:32] = struct.pack('>h', rng.choice([0, 1, 5, 30, 250]))
+    r[60] = rng.choice([0, 1, 2, 3, 5, 7, 9, 12]); r[59] = rng.randrange(256)
+    return bytes(r)
+
+
+def script_world(c, rng):
+    A4 = c.A4
+    np_ = rng.randrange(1, 7)
+    npc = rng.randrange(32)
+    writes = [(A4 - 15306, struct.pack('>h', np_))]
+    for i in range(6):
+        rec = bytearray(rbytes(rng, 0x1b0, 40))
+        rec[417] = rng.choice([0, 0, 0, 0, 1, 2, 3, 5])
+        rec[292] = rng.choice([0, 0, 0, 0, 2]); rec[293] = rng.choice([0, 0, 0, 0, 1])
+        rec[20:24] = struct.pack('>I', rng.choice([0, 5, 30, 200, 5000, rng.randrange(1 << 20)]))
+        mx = rng.randrange(1, 120); rec[24:26] = struct.pack('>h', rng.randrange(0, mx + 1)); rec[26:28] = struct.pack('>h', mx)
+        sm = rng.randrange(1, 120); rec[28:30] = struct.pack('>h', rng.randrange(-2, sm + 3)); rec[30:32] = struct.pack('>h', sm)
+        for k in range(300, 308): rec[k] = rng.choice([3, 10, 17, 18, 19, rng.randrange(25)])
+        n1, n2 = rng.choice([0, 1, 3, 6, 9, 10, 10]), rng.choice([0, 0, 2, 5, 11, 12])
+        rec[428], rec[429] = n1, n2
+        for s in range(22):
+            row = bytearray(rbytes(rng, 8))
+            used = s < n1 or (10 <= s < 10 + n2)
+            row[0:2] = struct.pack('>H', rng.choice(ITEM_POOL) if used and rng.random() < .6 else rng.randrange(1, 480))
+            row[4] = rng.choice([0, 1, 2, 3, 5, 7, 9, 12]); row[6] = rng.choice([0, 1, 1, 2, 5, 249, 250])
+            rec[64 + 8 * s:72 + 8 * s] = row
+        for k in range(8): rec[272 + k] = rng.choice([0xff, 0xff, rng.randrange(0, max(1, n1))])
+        writes.append((A4 + REC + i * 0x1b0, bytes(rec)))
+    rec5 = bytearray(rbytes(rng, 142))
+    ns = 13
+    rec5[64:90] = b''.join(struct.pack('>H', rng.randrange(400)) for _ in range(13))
+    for t in range(8):
+        rec5[16 + 6 * t:22 + 6 * t] = struct.pack('>HBBBB', rng.choice([0, 0, 1, 3, rng.randrange(1 << 16)]), rng.choice([0, 0, 1, 7]),
+                                                  rng.choice([0, 0, 2, 9]), rng.choice([0, 1, 2, 3, 4, 6, 7]), rng.randrange(ns))
+    rec5[122:126] = struct.pack('>i', rng.choice([0, 10, 500, rng.randrange(1 << 20)]))
+    blk, l2 = bytearray(rbytes(rng, 2048)), bytearray(rbytes(rng, 2048))
+    for r in range(12):
+        l2[480 + r] = (r % 4) * 8 + 2; l2[492 + r] = (r // 4) * 8 + 2
+    region = rng.randrange(12)
+    ax, ay = l2[480 + region] + rng.randrange(8), l2[492 + region] + rng.randrange(8)
+    lv = rng.randrange(0, 14)
+    buf = bytes(rng.randrange(0x41, 0x5b) for _ in range(rng.choice([0, 0, 3, 9]))) + b'\0'
+    table = bytes(rng.choice([0, 0, 0, 1, 1, 2]) for _ in range(256))
+    writes += [(A4 - 8958, bytes(rec5)), (A4 - 8816, struct.pack('>h', npc)), (A4 - 8798, rbytes(rng, 2)), (A4 - 30142, rbytes(rng, 64)),
+               (A4 - 8812, struct.pack('>i', rng.choice([0, 0, 100, 5000, -3]))), (A4 - 8802, struct.pack('>h', rng.choice([0, 0, 1]))),
+               (A4 - 7876, struct.pack('>I', rng.choice([0, 0, 0x1234]))), (A4 - 8800, struct.pack('>h', 4)),
+               (A4 - 18458, struct.pack('>I', c.B)), (A4 - 18462, struct.pack('>I', c.L2)), (c.B, bytes(blk)), (c.L2, bytes(l2)),
+               (A4 - 18340, struct.pack('>h', lv)), (A4 - 18330, struct.pack('>h', region)), (A4 - 18342, struct.pack('>h', rng.randrange(12))),
+               (A4 - 18338, struct.pack('>h', ax)), (A4 - 18336, struct.pack('>h', ay)), (A4 - 18334, struct.pack('>h', ax - l2[480 + region])),
+               (A4 - 18332, struct.pack('>h', ay - l2[492 + region])), (A4 - 18328, struct.pack('>h', rng.randrange(4))),
+               (A4 - 18610, struct.pack('>h', 5)), (A4 - 18608, struct.pack('>h', 5)), (A4 - 8806, struct.pack('>h', 0)),
+               (A4 - 18604, struct.pack('>h', 3)), (A4 - 10836, buf), (A4 + STACK_TABLE, table), (A4 - 22718, struct.pack('>h', 0))]
+    writes += [(A4 - 18290 + k * 10, rbytes(rng, 10)) for k in range(14)] + [(A4 - 30310 + k * 10, rbytes(rng, 10)) for k in range(14)]
+    return writes, np_, npc, ns, table
+
+
+def make_script(n, seed):
+    rng = pyrandom.Random(seed); c = script_setup(); out = []
+    A4 = c.A4
+    tries = 0
+    while len(out) < n and tries < n * 10:
+        tries += 1
+        writes, np_, npc, ns, table = script_world(c, rng)
+        c.apply(writes)
+        c.sections = {}
+        c.lazy = lambda cat, idx: script_rec(rng, ns) if cat == 6 else script_item(rng, idx) if cat == 1 else None
+        msg_end = rng.choice([0x600, 0x640, 0x680, 0x700])
+        hits = {'n': 0}
+
+        def lm(e, sp, msg_end=msg_end):
+            idx = e.r16(sp + 4)
+            e.uc.mem_write(A4 - 22718, struct.pack('>h', 1 if idx >= msg_end else 0))
+        c.side = {'jt-32676': lm}
+        c.retvals = Scripted({'jt-32172': [rng.choice([0, 0, 1, 2, rng.randrange(ns)]) for _ in range(6)],
+                              'jt-32604': [rng.choice([0, 0, 0, 1]) for _ in range(rng.randrange(1, 40))] + [1],
+                              'jt-32538': [rng.choice([0, 0, 1]) for _ in range(30)], 'jt-32532': [rng.choice([0x0d, 0x20, 0x0d]) for _ in range(30)]})
+        entry = 'event' if rng.random() < .25 else 'script'
+        who = rng.randrange(np_)
+        if entry == 'script':
+            args = [who, rng.choice([rng.randrange(ns), rng.randrange(ns), rng.randrange(ns), 13, 20])]
+            fn = 'LAB_1848'
+        else:
+            ev = rng.choice([1, 2, 3, 4, 6, 7, 7])
+            args = [who, ev, rng.choice([0, 0, 1, 3, rng.randrange(1 << 16)]), rng.choice([0, 0, 2, 9]), rng.choice([0, 0, 1, 7])]
+            fn = 'LAB_18A5'
+        seed3 = [rng.randrange(1, 30000) for _ in range(3)]
+        c.apply([(RNG_ADDR, bytes(6))])
+        c.entries = 0
+        try:
+            res = c.run_call(c_off(fn), args, seed3)
+        except RuntimeError as e:
+            print('skip', str(e)[-100:], file=sys.stderr); continue
+        if c.entries > 120:
+            print('skip: endless script recursion', file=sys.stderr); continue
+        rv = c.retvals.seq
+        v = pack(c, res, {'seed': seed3, 'entry': entry, 'args': args, 'ret': res['ret'], 'msgEnd': msg_end, 'npc': npc,
+                          'sections': {f'{k[0]}:{k[1]}': d.hex() for k, d in c.sections.items()}, 'stackTable': table.hex(),
+                          'talk': rv['jt-32172'], 'polls': {k: rv[k] for k in ('jt-32604', 'jt-32538', 'jt-32532')}})
+        out.append(v)
+    return out
+
+
+MAKERS = {'setup': make_setup, 'loop': make_loop, 'script': make_script}
 
 if __name__ == '__main__':
     kind, outp = sys.argv[1], sys.argv[2]
     if kind == 'menu':
-        out = make_menu(argv('--n', 40), argv('--seed', 1), '--retail' in sys.argv)
+        out = make_menu(argv('--n', 40), argv('--seed', 1), '--retail' in sys.argv, '--pick' in sys.argv)
         print(len(out['vectors']), 'vectors')
     else:
         out = MAKERS[kind](argv('--n', 150), argv('--seed', 1))

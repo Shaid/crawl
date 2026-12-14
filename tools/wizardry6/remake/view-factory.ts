@@ -166,7 +166,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       // in a fight the game's order menu takes the click (LAB_0B09 -> LAB_0083 -> LAB_029F: the region table it set, in cells); the engine tests the regions
       if (st.mode === 'combat' && scene?.entryDone && W6Engine.view(st).fight?.menu) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       // an NPC meeting: the option menu's regions (LAB_178E -> LAB_0083), tested by the engine
-      if (st.mode === 'npc' && W6Engine.view(st).npc?.wait?.kind === 'menu') { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
+      if (st.mode === 'npc' && W6Engine.view(st).npc?.wait) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       if (st.mode !== 'explore' || !st.world.screenFiles) return;
       switch (exploreRegionAt(e.x, e.y)) {
         case 0: ctx.command({ kind: 'move', dir: 'forward' }); break;

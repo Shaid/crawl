@@ -13,6 +13,8 @@ export const L2_BASE = 0x440000, L2_STRIDE = 0x600, L3_BASE = 0x460000, L3_STRID
 export const SEC2 = { off: 0x9408, size: 1346 }, SEC3 = { off: 0xe828, size: 1740 }, SEC1 = { off: 0x380, size: 74 }, SEC4 = { off: 0x154e8, size: 222 }, SEC7 = { off: 0x27174, size: 40 };
 /** scenario section 5: the 32 NPC records (npc.ts) */
 export const SEC5 = { off: 0x22db4, size: 142 };
+/** scenario section 6: the NPC scripts, 400 records of 8 entries {word operand, byte argument, byte case} (game-rules 23) */
+export const SEC6 = { off: 0x23f74, size: 32 };
 export const LEVELS = 14;
 
 type Hunk = { data: Uint8Array; size: number; relocs: Map<number, number[]> };

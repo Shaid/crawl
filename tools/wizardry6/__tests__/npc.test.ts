@@ -101,7 +101,7 @@ import { W6Rng } from '../rules.ts';
 import { renderPlayScreen } from '../screen.ts';
 import { RETAIL_DIR } from '../remake/node-files.ts';
 import { dataHunk } from '../remake/image.ts';
-import { npcOpen, npcClose, gameMenu } from '../npc.ts';
+import { npcOpen, npcClose, gameMenu, gamePick } from '../npc.ts';
 import { inputOf } from './screen-vec.ts';
 
 const ORACLE = resolve(__dirname, '../oracle');
@@ -110,6 +110,8 @@ const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex').slic
 type Ev = { k: number } | { c: [number, number] } | { p: number } | { s: number };
 interface Env { files: Record<string, Uint8Array>; tables: (v: any) => number[]; msg: (v: any) => (id: number) => string | undefined }
 
+/** the member pick's waits met by the last runs (coverage only, not compared) */
+const pickSeen: { mouse: number; ev: any }[] = [];
 function screenRun(v: any, env: Env) {
   const msg = env.msg(v);
   const inp = inputOf(v, env.files, env.tables(v), msg);
@@ -133,9 +135,11 @@ function screenRun(v: any, env: Env) {
   const take = (k: string) => { const x = ev[e++] as any; if (!x || !(k in x)) throw new Error(`${k} wanted at event ${e - 1}`); return x[k]; };
   const name = npcOpen(u, m, A4);
   const waits: { pic: string; regions: number[][] }[] = [];
-  const g = npcMeeting(c, { menu: gameMenu(c, u), pick: function* (msgId) { const x: NpcInput = yield { kind: 'pick', msg: msgId, regions: [] }; return 'pick' in x ? x.pick : -1; }, script: () => take('s'), ui: u }, []);
+  const stand = function* (msgId: number): Generator<NpcWait, number, NpcInput> { const x: NpcInput = yield { kind: 'pick', msg: msgId, regions: [] }; return 'pick' in x ? x.pick : -1; };
+  const g = npcMeeting(c, { menu: gameMenu(c, u), pick: v.pickReal ? gamePick(c, u) : stand, script: () => take('s'), ui: u }, []);
   for (let r = g.next(); !r.done;) {
-    if (r.value.kind === 'pick') { r = g.next({ pick: take('p') }); continue; }
+    if (r.value.kind === 'pick' && !v.pickReal) { r = g.next({ pick: take('p') }); continue; }
+    if (r.value.kind === 'pick') pickSeen.push({ mouse: v.mouse, ev: ev[e] });
     waits.push({ pic: sha(s.indices()), regions: r.value.regions });
     const x = ev[e++] as any;
     if (!x || !('k' in x || 'c' in x)) throw new Error(`input wanted at event ${e - 1}`);
@@ -186,6 +190,34 @@ describe.skipIf(!MF)('NPC meeting screen vs the game (synthetic)', () => {
   });
 });
 
+// pass 18: the member pick LAB_17D9 run as the game's code (npc.py menu --pick), the port memberPick answering from the same keys and clicks
+const PF = existsSync(resolve(ORACLE, 'npc-pick-vectors.json')) ? JSON.parse(readFileSync(process.env.W6_NPC_PICK ?? resolve(ORACLE, 'npc-pick-vectors.json'), 'utf8')) : null;
+describe.skipIf(!PF)('NPC member pick LAB_17D9 vs the game (synthetic)', () => {
+  const files = PF ? Object.fromEntries(Object.entries<string>(PF.files).map(([k, x]) => [k, new Uint8Array(Buffer.from(x, 'base64'))])) : {};
+  const env: Env = { files, tables: (v) => v.tables, msg: (v) => (id: number) => v.msgs?.[String(id)] };
+  it('every vector: picture and regions at each wait (the pick\'s included), the end state, generator', () => {
+    pickSeen.length = 0;
+    const bad = PF.vectors.map((v: any, i: number) => (screenSame(v, env) ? -1 : i)).filter((i: number) => i >= 0);
+    expect(bad.map((i: number) => `${i}:${screenDiff(PF.vectors[i], env)}`)).toEqual([]);
+    const keys = new Set(pickSeen.filter((p) => p.ev && 'k' in p.ev).map((p) => p.ev.k));
+    expect(pickSeen.some((p) => p.mouse === 1) && pickSeen.some((p) => p.mouse === 0)).toBe(true);
+    expect(pickSeen.some((p) => p.ev && 'c' in p.ev)).toBe(true);
+    expect(keys.size).toBeGreaterThanOrEqual(3);
+  }, 120_000);
+  it('null control: a key at a pick wait', () => {
+    pickSeen.length = 0;
+    let changed = 0;
+    for (const v of PF.vectors) {
+      const t = structuredClone(v);
+      const ki = t.events.findIndex((x: any) => 'k' in x);
+      if (ki < 0) continue;
+      t.events[ki].k = t.events[ki].k === 13 ? 27 : 13;
+      if (!screenSame(t, env)) changed++;
+    }
+    expect(changed).toBeGreaterThan(0);
+  });
+});
+
 const msgPath = resolve('public/assets/wizardry6/amiga/data/messages-full.json');
 const listing = existsSync(RETAIL_DIR) ? readdirSync(RETAIL_DIR) : [];
 const find = (n: string) => { const f = listing.find((x) => x.toLowerCase() === n.toLowerCase()); return f ? resolve(RETAIL_DIR, f) : undefined; };
@@ -199,8 +231,11 @@ describe.skipIf(!haveRetail)('NPC meeting screen vs the game (the user\'s files)
     const tables = Array.from({ length: 16 }, (_, k) => (data[0x7ffe - 30602 + 2 * k]! << 8) | data[0x7ffe - 30602 + 2 * k + 1]!);
     const msgs = (JSON.parse(readFileSync(msgPath, 'utf8')) as { messages: Record<string, string> }).messages;
     const env: Env = { files: rf, tables: () => tables, msg: () => (id: number) => msgs[String(id)] };
-    const R = JSON.parse(readFileSync(process.env.W6_NPC_MENU_RETAIL ?? resolve(ORACLE, 'npc-menu-retail.json'), 'utf8'));
-    const bad = R.vectors.map((v: any, i: number) => (screenSame(v, env) ? -1 : i)).filter((i: number) => i >= 0);
-    expect(bad.map((i: number) => `${i}:${screenDiff(R.vectors[i], env)}`)).toEqual([]);
+    for (const f of [process.env.W6_NPC_MENU_RETAIL ?? resolve(ORACLE, 'npc-menu-retail.json'), resolve(ORACLE, 'npc-pick-retail.json')]) {
+      if (!existsSync(f)) continue;
+      const R = JSON.parse(readFileSync(f, 'utf8'));
+      const bad = R.vectors.map((v: any, i: number) => (screenSame(v, env) ? -1 : i)).filter((i: number) => i >= 0);
+      expect(bad.map((i: number) => `${f.slice(-24)} ${i}:${screenDiff(R.vectors[i], env)}`)).toEqual([]);
+    }
   });
 });

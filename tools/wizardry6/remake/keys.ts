@@ -17,15 +17,9 @@ export class W6Keys {
   /** explore: the carried row of the selected member that X wears and V takes off */
   isel = 0;
 
-  /** an NPC meeting: the option menu (LAB_17BB) takes the game's keys; the member pick (LAB_17D9, not ported) takes 1-6, Return (the selected member) or Esc (none) */
+  /** an NPC meeting: the option menu (LAB_17BB) and the member pick (LAB_17D9) take the game's keys through the same reader (LAB_178E) */
   npcKey(code: string, v: W6View): W6Cmd | null {
     const digit = /^Digit([1-6])$/.exec(code);
-    if (v.npc?.wait?.kind === 'pick') {
-      if (digit) { const n = +digit[1] - 1; return n < v.party.length ? { kind: 'npcPick', who: n } : null; }
-      if (code === 'Enter' || code === 'NumpadEnter') return { kind: 'npcPick', who: this.sel };
-      if (code === 'Escape') return { kind: 'npcPick', who: -1 };
-      return null;
-    }
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }
     return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
   }
@@ -190,7 +184,7 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
   if (v.fight) out.push(`round ${v.fight.round}${v.fight.scripted ? ' (scripted)' : ''}: ${v.fight.groups.map(g => `${g.name} x${g.living}`).join(', ')}   ${v.fight.menu ? 'orders: click the menu or use cursor keys + Return; ' : ''}debug: Space round, 1-6 select, Z attack, C cast, F run, H hide`);
   if (v.loot.length) out.push(`loot: ${v.loot.map(l => `${l.name}${l.qty > 1 ? ` x${l.qty}` : ''}${l.mustTake ? '!' : ''}`).join(', ')}   T take all, L leave`);
   if (v.mode === 'fountain') out.push('a fountain: 1-6 pick a member, Return drinks, L leaves');
-  if (v.npc) out.push(`meeting ${v.npc.name}: ${v.npc.wait?.kind === 'pick' ? 'which member? 1-6, Return the selected one, Esc none' : 'the menu: click an option or cursor keys + Return'}`);
+  if (v.npc) out.push(`meeting ${v.npc.name}: ${v.npc.wait?.kind === 'pick' ? 'which member? click a name or cursor keys + Return' : 'the menu: click an option or cursor keys + Return'}`);
   if (v.chest) out.push(`chest${v.chest.disarmed ? ' (disarmed)' : v.chest.sprung ? ' (sprung)' : ''}: ${v.chest.letters || '?'}   I inspect, D disarm as trap ${k.guess} (N next), O open, L leave`);
   const me = v.party[k.sel];
   if (v.mode === 'explore' && me) {

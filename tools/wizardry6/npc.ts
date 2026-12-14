@@ -198,7 +198,8 @@ export function npcClose(u: NpcUi, name: W6Win): void {
 /** a key (getkey's byte), a click (screen pixels), an idle frame (LAB_1769's scene step; display only) or a stubbed routine's answer */
 export type NpcInput = { key: number } | { click: [number, number] } | { tick: true } | { pick: number };
 export interface NpcWait {
-  /** 'menu': LAB_17BB's input wait; 'pick': the member pick LAB_17D9 (not ported: the caller answers with `{ pick }`) */
+  /** 'menu': LAB_17BB's input wait; 'pick': the member pick LAB_17D9's input wait (the same reader LAB_178E; `askPick`, the round-1
+   *  stand-in, answers `{ pick }` instead) */
   kind: 'menu' | 'pick';
   /** the pick's prompt message */
   msg?: number;
@@ -207,11 +208,11 @@ export interface NpcWait {
 }
 
 /** LAB_178E (CODE+0x40612): a key from the string at `keys` (its index) or, in mouse mode, a click in a region (its number) */
-function* input(c: NpcCtx, keys: number): Generator<NpcWait, { v: number; click: boolean }, NpcInput> {
+function* input(c: NpcCtx, keys: number, kind: NpcWait['kind'] = 'menu', msg?: number): Generator<NpcWait, { v: number; click: boolean }, NpcInput> {
   const { m } = c;
   m.w16(G(c, ND.clicked), 0);
   for (;;) {
-    const inp = yield { kind: 'menu', regions: regionsOf(m, c.a4) };
+    const inp = yield { kind, regions: regionsOf(m, c.a4), ...(msg !== undefined ? { msg } : {}) };
     if ('key' in inp) {
       let k = inp.key & 0xff;
       if (k >= 0x61 && k < 0x80) k &= 0xdf;          // getkey upper-cases a..z
@@ -303,8 +304,10 @@ export interface MeetingIO {
   menu(win: W6Win | null, opts: number[]): Generator<NpcWait, number, NpcInput>;
   /** LAB_17D9(msg, 1): a party member, or -1 */
   pick(msg: number): Generator<NpcWait, number, NpcInput>;
-  /** LAB_1848(member, script): 1 ends the meeting at once */
+  /** LAB_1848(member, script): 1 ends the meeting at once (npc-script.ts `runScript`) */
   script(member: number, idx: number): number;
+  /** LAB_18A5(member, event, w, b1, b2): the NPC's triggers for an event (npc-script.ts `eventTrigger`); absent: only logged */
+  event?(member: number, event: number, w: number, b1: number, b2: number): number;
   /** the window handle JT -32748 returns (the footprint harness's stub returns 0) */
   window?(): number;
   /** the screen, when the meeting draws */
@@ -408,6 +411,7 @@ export function* npcMeeting(c: NpcCtx, io: MeetingIO, fx: Effect[]): Generator<N
     if (who < 0 || who > np - 1 || c.random(4) === 0) who = s16(c.random(np));
   } while (choice !== 7);
   fx.push(['LAB_18A5', hex16(0) + hex16(w(c, ND.state) === 10 ? 6 : 7) + hex16(0) + hex16(0) + hex16(0)]);
+  io.event?.(0, w(c, ND.state) === 10 ? 6 : 7, 0, 0, 0);
   if (w(c, ND.leave) === 1) fx.push(['LAB_1776', hex16(1)]);
   close();
   return w(c, ND.state) === 10 ? 'fight' : 'leave';
@@ -416,7 +420,73 @@ export function* npcMeeting(c: NpcCtx, io: MeetingIO, fx: Effect[]): Generator<N
 /** the game's call of the option menu (CODE+0x472ee): LAB_17BB(win, 0x5fa, opts, 1, 1, 6, 3, 5, 0, 0) */
 export const gameMenu = (c: NpcCtx, u: NpcUi) => (win: W6Win | null, opts: number[]): Generator<NpcWait, number, NpcInput> =>
   npcMenu(c, u, win!, 0x5fa, opts, 1, 1, 6, 3, 5, 0, 0);
-/** a stand-in for the member pick LAB_17D9 (not ported): yields a 'pick' wait and takes `{ pick }` */
+/**
+ * LAB_17D9(msg, flag) (CODE+0x410cc): the member pick. With fewer than two members it answers 0 at once. Else a window (0, 19, 19, 5,
+ * priority 0x19, border -4) lists the members' names in two columns (x = 2 + 9 (i % 2), y = 1 + i / 2) as regions 0..n-1, the prompt
+ * `msg` on row 18 (LAB_1762, centred less 5 with flag 1), and with flag 1 a cancel entry after it (message 0x7eb in tiles in mouse
+ * mode, 0x7ec in inverse text in keyboard mode; region n). The input is LAB_178E's: keys 1-4 move (left / right within a row, up / down
+ * by a row; up from the first row and flag 1 goes to the cancel entry, down from it to member 0), 5 (Return) chooses, a click chooses its
+ * region (beyond the members: -1). Keyboard mode shows the selection in inverse text (pen -5), the old entry redrawn in tiles (LAB_17D8).
+ * Returns the member or -1.
+ */
+export function* memberPick(c: NpcCtx, u: NpcUi, msgId: number, flag: number): Generator<NpcWait, number, NpcInput> {
+  const { m } = c, { s, ws } = u, r18 = ws.row18;
+  const np = w(c, ND.party);
+  if (np < 2) return 0;
+  const mouse = () => s16(m.u16(G(c, ND.mouse)));
+  const win = s.create(0, 0x13, 0x13, 5, 0x19, -4, 0, 0);
+  s.fill(win, 0x20, 3, 0);
+  s.fillDivider(r18, r18, 0); s.dividerMark(r18, r18, 0);
+  row18Line(u, bytesOf(u.msg(msgId)), flag === 1 ? 5 : 0);
+  s.flush();
+  let cx = 0, cy = 0;
+  const tile = bytesOf(u.msg(0x7eb)), text = bytesOf(u.msg(0x7ec));
+  if (flag === 1) {
+    r18.cx = (r18.cx + 1) & 0xff;
+    cx = r18.cx; cy = r18.cy;
+    if (mouse() === 1) s.putsTile(r18, tile, 3); else s.putsText(r18, text, -5);
+  }
+  const name = (i: number) => cstr(m, P(c, i), 32);
+  const pos = (i: number) => ({ x: (i % 2) * 9 + 2, y: Math.trunc(i / 2) + 1 });
+  const normal = (i: number) => { const { x, y } = pos(i); s.gotoxy(win, x, y); s.putsTile(win, name(i), 3); };
+  for (let i = 0; i < np; i++) {
+    const { x, y } = pos(i);
+    s.gotoxy(win, x, y);
+    s.putsTile(win, name(i), 3);
+    region(c, i, win.x + x, win.y + y, name(i).length + win.x + x - 1, win.y + y);
+  }
+  region(c, np, 0xff, 0, 0, 0);
+  if (flag === 1) {
+    region(c, np, r18.x + cx, r18.y + cy, text.length + r18.x + cx - 1, r18.y + cy);
+    region(c, np + 1, 0xff, 0, 0, 0);
+  }
+  let sel = flag === 1 ? -1 : 0;
+  for (;;) {
+    if (mouse() === 0) {
+      if (sel === -1) { s.gotoxy(r18, cx, cy); s.putsText(r18, text, -5); }
+      else { const { x, y } = pos(sel); s.gotoxy(win, x, y); s.putsText(win, name(sel), -5); }
+    }
+    const r = yield* input(c, G(c, ND.keys), 'pick', msgId);
+    if (r.click) { sel = r.v < np ? r.v : -1; break; }
+    if (r.v === 1) { if (sel !== -1 && sel % 2 > 0) { normal(sel); sel--; } }
+    else if (r.v === 2) {
+      if (sel !== -1) {
+        if (sel - 2 >= 0) { normal(sel); sel -= 2; }
+        else if (flag === 1) { normal(sel); sel = -1; }
+      }
+    } else if (r.v === 3) { if (sel !== -1 && sel % 2 < 1 && sel + 1 < np) { normal(sel); sel++; } }
+    else if (r.v === 4) {
+      if (sel === -1) { s.gotoxy(r18, cx, cy); s.putsTile(r18, tile, 3); sel = 0; }
+      else if (sel + 2 < np) { normal(sel); sel += 2; }
+    } else if (r.v === 5) break;
+  }
+  s.fillDivider(r18, r18, 0);
+  s.destroy(win, 0);
+  return sel;
+}
+/** the game's call of the member pick in the meeting (LAB_19EB): LAB_17D9(prompt, 1) */
+export const gamePick = (c: NpcCtx, u: NpcUi) => (msgId: number): Generator<NpcWait, number, NpcInput> => memberPick(c, u, msgId, 1);
+/** the round-1 stand-in for the member pick: yields a 'pick' wait and takes `{ pick }` (the footprint harness answers it from a script) */
 export function* askPick(msg: number): Generator<NpcWait, number, NpcInput> {
   const inp = yield { kind: 'pick', msg, regions: [] };
   return 'pick' in inp ? s16(inp.pick) : -1;

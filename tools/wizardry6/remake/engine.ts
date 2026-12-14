@@ -29,7 +29,7 @@ import { giveItem, lootBlocksExit, removeListEntry, chestTreasureStep } from '..
 import { chestTrap, pickTrap } from '../traps';
 import { canAct, inspectChest, pickLock } from '../thief';
 import { Creation, emptyPcFile, partyAdd, partyRemove, pcNameTaken, pcRecord, pcSave, readChargenTables, type ChargenTables, type Stage } from '../chargen';
-import { applyRuns, baseImage, codeHunk, dataHunk, diffRuns, freshMem, A4, L2_BASE, L2_STRIDE, L3_BASE, L3_STRIDE, LEVELS, SEC1, SEC4, SEC5, SEC7 } from './image';
+import { applyRuns, baseImage, codeHunk, dataHunk, diffRuns, freshMem, A4, L2_BASE, L2_STRIDE, L3_BASE, L3_STRIDE, LEVELS, SEC1, SEC4, SEC5, SEC6, SEC7 } from './image';
 import { parseLevel, type W6Level } from './levels';
 import { CLASS_NAMES, RACE_NAMES, STARTER_PARTY, writeCharacter, type CharTemplate } from './party';
 import { EQUIP_CATEGORIES, equipFlow, readEquipTables, type EquipTables } from '../equip';
@@ -91,7 +91,6 @@ export type W6Cmd =
   | { kind: 'drink'; who: number }
   | { kind: 'fountainLeave' }
   /** in an NPC meeting (state 0x12): the member pick LAB_17D9 is not ported, this answers it (-1 = none); the menu takes menuKey / menuClick */
-  | { kind: 'npcPick'; who: number }
   /** debug / stub entry points for what the entity kinds would do */
   | { kind: 'encounter'; id?: number }
   | { kind: 'chest'; trapMask?: number; treasure?: number }
@@ -496,12 +495,12 @@ function scanStop(st: W6State, emit: Emit): void {
   if (s16(st.m.u16(G(-18610))) === 0x12) beginNpc(st, emit); else beginFight(st, emit);
 }
 
-// ---- the NPC meeting (state 0x12 -> LAB_1811, npc.ts; round 1: menu, pool, leave and fight ported, the rest reported) ----------------------------------------------------
-/** what the meeting reads from the user's files: messages, scenario sections 5 / 7 / 1; the scene entries at the engine's block */
+// ---- the NPC meeting (state 0x12 -> LAB_1811, npc.ts / npc-script.ts; rounds 1-2: menu, pick, pool, leave, fight, scripts; the rest reported) ----------------------------------------------------
+/** what the meeting reads from the user's files: messages, scenario sections 5 / 6 / 7 / 1; the scene entries at the engine's block */
 export const npcDeps = (st: W6State) => ({
   msg: (id: number) => st.world.msg?.(id),
   read: (sec: number, idx: number): Uint8Array => {
-    const S = sec === 5 ? SEC5 : sec === 7 ? SEC7 : SEC1;
+    const S = sec === 5 ? SEC5 : sec === 6 ? SEC6 : sec === 7 ? SEC7 : SEC1;
     return st.world.scenario.subarray(S.off + idx * S.size, S.off + (idx + 1) * S.size);
   },
   scene: (k: number) => SCENE_BASE + 32 * k,
@@ -526,16 +525,38 @@ function doNpc(st: W6State, input: NpcInfo['inputs'][number] | null, emit: Emit)
   if (input) { try { before = npcRun(st).fx.length; } catch { before = 0; } info.inputs.push(input); }
   let run: NpcRun;
   try { run = npcRun(st, info); } catch (e) { if (input) info.inputs.pop(); emit('refused', { why: `npc: ${(e as Error).message}`, cmd: 'npc' }); return; }
-  for (const [name, args] of run.fx.slice(before)) if (UNPORTED[name]) emit('npc-unported', { routine: name, action: UNPORTED[name], args });
+  for (const [name, args] of run.fx.slice(before)) {
+    if (UNPORTED[name]) emit('npc-unported', { routine: name, action: UNPORTED[name], args });
+    else if (NPC_TEXT.has(name)) {
+      const id = parseInt(args.slice(0, 4), 16);
+      if (name !== 'jt-32676' || (id !== 0x5dc && id !== 0x5e6)) emit('message', { id, text: st.world.msg?.(id), routine: name });   // not the key string or the menu title
+    }
+  }
   if (!run.done) return;
   for (const [a, v] of run.mem.over) st.m.w8(a, v);
   st.rng.s = [...run.rng.s] as [number, number, number];
   st.npc = null;
   if (s16(st.m.u16(G(-18610))) === 10) { emit('npc-fight', {}); beginFight(st, emit); return; }
   emit('npc-left', { end: run.end });
+  npcPlace(st, emit);
   toExplore(st, emit, false);
 }
 
+/** the scripts' text: messages (LoadMessage, the talk unit's printer, the message boxes); their pictures and waits are not drawn */
+const NPC_TEXT = new Set(['jt-32676', 'jt-32184', 'LAB_17B4', 'LAB_17B9']);
+/** scripts may move or turn the party (cases 8, 36, 37) or put it at a fixed place on another level (40, 41): the pose follows the game's globals */
+function npcPlace(st: W6State, emit: Emit): void {
+  const m = st.m, lv = s16(m.u16(G(-18340)));
+  const L = st.world.levels[lv];
+  if (!L) return;
+  const x = s16(m.u16(G(-18338))) - L.origin.x, y = s16(m.u16(G(-18336))) - L.origin.y, facing = m.u16(G(-18328)) & 3;
+  if (x < 0 || y < 0 || x >= L.width || y >= L.height) return;
+  if (lv === st.pose.level && x === st.pose.x && y === st.pose.y && facing === st.pose.facing) return;
+  emit('npc-moved', { level: lv, x, y, facing });
+  const old = st.pose.level;
+  st.pose = { level: lv, x, y, facing };
+  if (lv !== old) enterLevel(st, lv);
+}
 /** a fight starts for the id in -15102 (written by a trigger or a wandering roll) */
 function beginFight(st: W6State, emit: Emit): void {
   const m = st.m, c = ctx(st);
@@ -942,7 +963,6 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
     case 'npc':
       if (cmd.kind === 'menuKey') return doNpc(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doNpc(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
-      if (cmd.kind === 'npcPick') return doNpc(st, { pick: cmd.who | 0 }, emit);
       return refuse('meeting someone');
     case 'fountain':
       if (cmd.kind === 'drink' || cmd.kind === 'fountainLeave') return doFountain(st, cmd, emit);
@@ -1356,6 +1376,7 @@ export function describeEvent(e: W6Event): string {
     case 'npc': return `the party meets ${t('name')}`;
     case 'npc-unported': return `(${e.action}: not ported yet)`;
     case 'npc-fight': return 'the meeting turns into a fight';
+    case 'npc-moved': return 'the party is moved';
     case 'npc-left': return e.end === 'script' ? 'the meeting ends' : 'the party leaves';
     case 'treasure-taken': return 'the treasure is taken';
     case 'inspect': return `inspect: ${e.letters || '(nothing yet)'}`;
@@ -1407,8 +1428,8 @@ const COVERAGE: CoverageRow[] = [
   { area: 'EQUIP command (LAB_15F5): derived stats (resists, attacks per round, bare hands, armour), the category lists, the hand blocks, body armour, item powers', grade: 'harness', note: 'equip.ts, whole runs under oracle/equip.py (game-rules 14); combat reads the armour from record +352..+359 (round.ts) and the party struct\'s +0x26 starts at 0 (LAB_0984); which list line the player picks is the engine\'s policy (equip / unequip commands), item powers are never invoked (the question is answered no)' },
   { area: 'Equipping a new character', grade: 'code', note: 'the game does not: creation and party add never call EQUIP (its only callers are the inspect menu and the profession change), so a created character starts unequipped; the stub party is worn through the port' },
   { area: 'NPC meeting set-up, option menu, pool, leave and fight (LAB_1811 -> LAB_1A1F: LAB_1A13, LAB_1A0D stock roll, LAB_19EB loop, LAB_17BB menu)', grade: 'harness', note: 'npc.ts, game-rules 22; npc mode: menuKey / menuClick replayed from the meeting\'s generator state; the fight goes to the NPC\'s monster (record +134) with no entry line' },
-  { area: 'NPC member pick LAB_17D9, script processor LAB_1848, event triggers LAB_18A5', grade: 'stub', note: 'the pick is the npcPick command; scripts answer 0 (no script ends a meeting or runs its effect); TODO w6-npc-module rounds 2-3' },
-  { area: 'NPC talk (typed keywords), trade / shop, spell, use, steal, greeting box', grade: 'open', note: 'reported as npc-unported events; TODO w6-npc-module rounds 3-5' },
+  { area: 'NPC member pick LAB_17D9, script processor LAB_1848 (45 cases with the item give / take / find helpers and the closing text LAB_1835), event triggers LAB_18A5', grade: 'harness', note: 'npc.ts memberPick, npc-script.ts, game-rules 23; scripts read section 6; the pick takes the game\'s keys and clicks; engine choices: the talk unit\'s reply answers 0, the closing text does not wait for its key, a call depth guard; picture / delay / scene calls are not drawn (their text is reported)' },
+  { area: 'NPC talk (typed keywords), trade / shop, spell, use, steal, greeting box', grade: 'open', note: 'reported as npc-unported events (the talk unit\'s reply to a script, JT -32172, too); TODO w6-npc-module rounds 3-5' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
 ];
