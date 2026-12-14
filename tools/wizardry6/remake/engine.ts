@@ -495,7 +495,7 @@ function scanStop(st: W6State, emit: Emit): void {
   if (s16(st.m.u16(G(-18610))) === 0x12) beginNpc(st, emit); else beginFight(st, emit);
 }
 
-// ---- the NPC meeting (state 0x12 -> LAB_1811, npc.ts / npc-script.ts / npc-talk.ts; rounds 1-3: menu, pick, pool, leave, fight, scripts, talk; the rest reported) ----------------------------------------------------
+// ---- the NPC meeting (state 0x12 -> LAB_1811, npc.ts / npc-script.ts / npc-talk.ts / npc-trade.ts / npc-scene.ts; rounds 1-5; the picture and scene are the shell's) ----------------------------------------------------
 /** what the meeting reads from the user's files: messages, scenario sections 5 / 6 / 7 / 1; the scene entries at the engine's block */
 export const npcDeps = (st: W6State) => ({
   msg: (id: number) => st.world.msg?.(id),
@@ -504,6 +504,9 @@ export const npcDeps = (st: W6State) => ({
     return st.world.scenario.subarray(S.off + idx * S.size, S.off + (idx + 1) * S.size);
   },
   scene: (k: number) => SCENE_BASE + 32 * k,
+  /** LoadRecord(8, pic): the picture's 314-byte section-8 record; MON<NN>.PIC (the shell's view) */
+  section8: (p: number): Uint8Array | undefined => (p >= 0 && p < SEC8.count ? st.world.scenario.subarray(SEC8.off + p * SEC8.size, SEC8.off + (p + 1) * SEC8.size) : undefined),
+  picFile: (p: number): Uint8Array | undefined => st.world.screenFiles?.pics?.[p] ?? undefined,
 });
 export function npcRun(st: W6State, info: NpcInfo = st.npc!): NpcRun { return runNpc(st.m, info, npcDeps(st)); }
 function npcViewOf(st: W6State): { wait: NpcWait | null; talk: string[] } {
@@ -529,17 +532,21 @@ function doNpc(st: W6State, input: NpcInfo['inputs'][number] | null, emit: Emit)
   try { run = npcRun(st, info); } catch (e) { if (input) info.inputs.pop(); emit('refused', { why: `npc: ${(e as Error).message}`, cmd: 'npc' }); return; }
   for (const [name, args] of run.fx.slice(before)) {
     if (UNPORTED[name]) emit('npc-unported', { routine: name, action: UNPORTED[name], args });
+    else if (name === 'jt-32634') emit('sound', { n: parseInt(args.slice(0, 4), 16), routine: 'npc' });     // no W6 sound player yet: reported
+    else if (name === 'LAB_1737') emit('sound', { sample: parseInt(args.slice(0, 4), 16), routine: 'LAB_1737' });
     else if (NPC_TEXT.has(name)) {
       const id = parseInt(args.slice(0, 4), 16);
       if (name !== 'jt-32676' || (id !== 0x5dc && id !== 0x5e6)) emit('message', { id, text: st.world.msg?.(id), routine: name });   // not the key string or the menu title
     }
   }
   if (!run.done) return;
+  // the shell replays the last command's meeting from the memory before the commit (its picture, pauses and the slide-out): `undo` = the old bytes
+  const replay = { info: { ...info, inputs: [...info.inputs] }, undo: [...run.mem.over.keys()].map(a => [a, st.m.u8(a)] as [number, number]) };
   for (const [a, v] of run.mem.over) st.m.w8(a, v);
   st.rng.s = [...run.rng.s] as [number, number, number];
   st.npc = null;
-  if (s16(st.m.u16(G(-18610))) === 10) { emit('npc-fight', {}); beginFight(st, emit); return; }
-  emit('npc-left', { end: run.end });
+  if (s16(st.m.u16(G(-18610))) === 10) { emit('npc-fight', { replay }); beginFight(st, emit); return; }
+  emit('npc-left', { end: run.end, replay });
   npcPlace(st, emit);
   toExplore(st, emit, false);
 }
@@ -1378,6 +1385,7 @@ export function describeEvent(e: W6Event): string {
     case 'fountain-left': return 'the party leaves the fountain';
     case 'npc': return `the party meets ${t('name')}`;
     case 'npc-unported': return `(${e.action}: not ported yet)`;
+    case 'sound': return e.sample !== undefined ? `(sample ${e.sample} loaded: no W6 sound player yet)` : `(sound ${e.n}: no W6 sound player yet)`;
     case 'npc-fight': return 'the meeting turns into a fight';
     case 'npc-moved': return 'the party is moved';
     case 'npc-left': return e.end === 'script' ? 'the meeting ends' : 'the party leaves';
@@ -1431,10 +1439,12 @@ const COVERAGE: CoverageRow[] = [
   { area: 'EQUIP command (LAB_15F5): derived stats (resists, attacks per round, bare hands, armour), the category lists, the hand blocks, body armour, item powers', grade: 'harness', note: 'equip.ts, whole runs under oracle/equip.py (game-rules 14); combat reads the armour from record +352..+359 (round.ts) and the party struct\'s +0x26 starts at 0 (LAB_0984); which list line the player picks is the engine\'s policy (equip / unequip commands), item powers are never invoked (the question is answered no)' },
   { area: 'Equipping a new character', grade: 'code', note: 'the game does not: creation and party add never call EQUIP (its only callers are the inspect menu and the profession change), so a created character starts unequipped; the stub party is worn through the port' },
   { area: 'NPC meeting set-up, option menu, pool, leave and fight (LAB_1811 -> LAB_1A1F: LAB_1A13, LAB_1A0D stock roll, LAB_19EB loop, LAB_17BB menu)', grade: 'harness', note: 'npc.ts, game-rules 22; npc mode: menuKey / menuClick replayed from the meeting\'s generator state; the fight goes to the NPC\'s monster (record +134) with no entry line' },
-  { area: 'NPC member pick LAB_17D9, script processor LAB_1848 (45 cases with the item give / take / find helpers and the closing text LAB_1835), event triggers LAB_18A5', grade: 'harness', note: 'npc.ts memberPick, npc-script.ts, game-rules 23; scripts read section 6; the pick takes the game\'s keys and clicks; engine choices: the closing text does not wait for its key, a call depth guard; picture / delay / scene calls are not drawn (their text is reported)' },
+  { area: 'NPC member pick LAB_17D9, script processor LAB_1848 (45 cases with the item give / take / find helpers and the closing text LAB_1835), event triggers LAB_18A5', grade: 'harness', note: 'npc.ts memberPick, npc-script.ts, game-rules 23; scripts read section 6; the pick takes the game\'s keys and clicks; engine choices: the closing text does not wait for its key, a call depth guard; picture / delay / scene calls go to the shell\'s scene (pass 21)' },
   { area: 'NPC talk unit: tables LAB_1B2C, TALK LAB_1B35 (line reader LAB_1781, synonyms, word classes, answers, verbs, topic replies, rumours, printers, scroll), the script-case-6 question LAB_1B2D', grade: 'harness', note: 'npc-talk.ts, game-rules 24; npc mode line / more waits take typed characters as menuKey, replayed and saved; made-up words only in the vectors; engine choices: the key wait LAB_179C has no blinking marker' },
-  { area: 'NPC TRADE (buy with the stock picker LAB_198A, sell LAB_19A9, give gold and items LAB_19B9), STEAL LAB_19D5, SPELL LAB_1975 (pick LAB_1908, 18 effects LAB_18BB), USE LAB_1972, the refusal line LAB_19A0, the timed box LAB_17B7', grade: 'harness', note: 'npc-trade.ts, npc-magic.ts, game-rules 25; npc mode: the pickers take menuKey / menuClick, the gift amount typed keys; gold, items, stock, attitude and party effects committed with the meeting; engine choice: the timed pauses end at once' },
-  { area: 'NPC greeting box LAB_17B4, picture LAB_194A, scene end LAB_1776', grade: 'open', note: 'the greeting is reported as its message; TODO w6-npc-module round 5' },
+  { area: 'NPC TRADE (buy with the stock picker LAB_198A, sell LAB_19A9, give gold and items LAB_19B9), STEAL LAB_19D5, SPELL LAB_1975 (pick LAB_1908, 18 effects LAB_18BB), USE LAB_1972, the refusal line LAB_19A0, the timed box LAB_17B7', grade: 'harness', note: 'npc-trade.ts, npc-magic.ts, game-rules 25; npc mode: the pickers take menuKey / menuClick, the gift amount typed keys; gold, items, stock, attitude and party effects committed with the meeting; engine choice: the timed pauses end at once in the engine (the shell plays their length, game-rules 26)' },
+  { area: 'NPC greeting box LAB_17B4 (line printer LAB_17A7: controls, columns, pages; end LAB_17A4), the sound choice of LAB_194A, the pause LAB_1796 (length, ended by a click or Return)', grade: 'harness', note: 'npc-scene.ts, game-rules 26; the greeting\'s key wait is a \'more\' wait (menuKey Return / a click), replayed and saved; engine choice: pauses end at once in the engine, the shell plays their length' },
+  { area: 'NPC picture and scene: LAB_194A, LAB_1764 / LAB_1709 / LAB_170F / LAB_1724 / LAB_1769 / LAB_1774, the slides LAB_1776, LAB_1A1A', grade: 'harness', note: 'npc-scene.ts (oracle/npc_scene.py); drawn by the shell (remake/npc-view.ts) from the user\'s MON<NN>.PIC on its own layer and generator (engine choice, as the combat scene); step times: timer waits code, drawing time hyp' },
+  { area: 'NPC sounds and samples (LAB_1737 SOUND<NN>.SND, the sound player JT -32634)', grade: 'code', note: 'reported as sound events; no W6 sound player yet (TODO w6-sound-player)' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
 ];

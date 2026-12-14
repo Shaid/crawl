@@ -11,7 +11,7 @@ import { A4 } from './image';
 import { MenuBytes, runMenu, type MenuInfo } from './menu';
 import type { MenuWait } from '../combat-menu';
 import { menuItem, npcDeps, type W6State } from './engine';
-import { runNpc } from './npc-run';
+import { NPC_STOP, runNpc, stopHooks } from './npc-run';
 import type { NpcWait } from '../npc';
 
 const G = (d: number) => A4 + d;
@@ -85,9 +85,9 @@ export function drawTop(st: W6State, pic: { screen: W6Screen; windows: W6PlayWin
  * windows over it (combat-screen.ts: LAB_0AB5's windows; once `round` the round start of LAB_0C9F with the group list, and the allies' shrunken view,
  * then the party's order menu LAB_0C05 (combat-menu.ts) with its spell / item picks (combat-picks.ts) replayed to its current wait, plus `blinks` blink
  * frames). The group list's able counts and the menu's writes go
- * to a layer over the engine's memory, never to the engine state.
+ * to a layer over the engine's memory, never to the engine state. In a meeting, `npcStop` stops the replay at that timed scene call (npc-view.ts).
  */
-export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, toggle = 0, round = true, blinks = 0): W6ScreenPicture | null {
+export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, toggle = 0, round = true, blinks = 0, npcStop?: number): W6ScreenPicture | null {
   const f = st.world.screenFiles;
   if (!f) return null;
   const m = st.m, n = Math.max(0, Math.min(6, m.s16(G(-15306))));
@@ -119,8 +119,10 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   // an NPC meeting (npc-run.ts): LAB_1A1F's windows and the meeting replayed with the player's inputs so far, on this screen
   let npcWait: NpcWait | null = null;
   if (st.mode === 'npc' && st.npc) {
-    try { npcWait = runNpc(m, st.npc, npcDeps(st), { screen, windows }).wait; } catch { /* the engine refused that input */ }
-    screen.flush();
+    // `npcStop`: the replay stops at that timed scene call (the shell is playing a pause or a slide: the display as it stands, no flush)
+    let stopped = false;
+    try { npcWait = runNpc(m, st.npc, npcDeps(st), { screen, windows }, npcStop === undefined ? undefined : stopHooks(npcStop)).wait; } catch (e) { stopped = e === NPC_STOP; /* else the engine refused that input */ }
+    if (!stopped) screen.flush();
   }
   if (st.mode !== 'create') drawTop(st, { screen, windows }, toggle);
   return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}) };

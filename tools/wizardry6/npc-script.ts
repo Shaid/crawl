@@ -56,6 +56,8 @@ export interface ScriptIO {
   window?(): number;
   /** an engine guard against scripts that call themselves for ever (the game has none: its stack would overflow) */
   depth?: number;
+  /** LAB_17B4(msg, mode): the greeting box (npc-scene.ts `greetingBox`); absent: only logged */
+  box?(msg: number, mode: number): Generator<NpcWait, void, NpcInput>;
 }
 
 const A = (c: NpcCtx, d: number) => c.a4 + d;
@@ -249,7 +251,7 @@ export function* runScriptGen(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number
             if (io.ui) { io.ui.open(); yield* io.ui.print(op); io.ui.close(); }
             fx.push(['LAB_1830', '']);
           } else { fx.push(['jt-32184', hex16(op)]); if (io.ui) yield* io.ui.print(op); }
-        } else fx.push(['LAB_17B4', hex16(op) + hex16(arg - 1)]);
+        } else { fx.push(['LAB_17B4', hex16(op) + hex16(arg - 1)]); if (io.box) yield* io.box(op & 0xffff, (arg - 1) & 0xffff); }
         d0 = 0; break;
       case 2:                                        // the NPC attacks: the fight against record +134
         fx.push(['LAB_17B9', hex16(0x605) + hex16(1)]);
@@ -264,12 +266,14 @@ export function* runScriptGen(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number
         const y = Math.trunc(op / 256), x = op % 256;
         if (arg > 0) {
           fx.push(['LAB_1764', hex16(arg) + hex16(y)]);
+          c.scene?.load?.(arg, y);
           m.w16(A(c, -15160) + 2 * x, y);
           fx.push(['LAB_1709', hex16(y) + hex16(x)], ['LAB_1774', '']);
-        } else { m.w16(A(c, -15160) + 2 * x, 0); fx.push(['LAB_1774', '']); }
+          c.scene?.init?.(y, x); c.scene?.frame?.(m);
+        } else { m.w16(A(c, -15160) + 2 * x, 0); fx.push(['LAB_1774', '']); c.scene?.frame?.(m); }
         d0 = 0; break;
       }
-      case 5: fx.push(['LAB_1796', hex16(arg)]); d0 = 0; break;
+      case 5: fx.push(['LAB_1796', hex16(arg)]); c.scene?.pause?.(arg); d0 = 0; break;
       case 6: {                                      // the talk unit's reply: a script to run, else the next message
         const open = m.u32(A(c, -7876)) === 0;
         if (open) { fx.push(['LAB_182F', '']); io.ui?.open(); }
@@ -445,10 +449,11 @@ export function* runScriptGen(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number
         d0 = 0; break;
       }
       case 34: { const r = yield* sub(arg); if (s16(r) === 1) return 1; d0 = r; break; }
-      case 35: fx.push(['LAB_17B4', hex16(op + 2 * c.random(arg)) + hex16(1)]); d0 = 0; break;
+      case 35: { const id = op + 2 * c.random(arg); fx.push(['LAB_17B4', hex16(id) + hex16(1)]); if (io.box) yield* io.box(id & 0xffff, 1); d0 = 0; break; }
       case 36:                                       // the party turns to the operand
         m.w16(A(c, -18328), op);
         fx.push(['LAB_1774', ''], ['LAB_1796', hex16(4)]);
+        c.scene?.frame?.(m); c.scene?.pause?.(4);
         d0 = 0; break;
       case 37:                                       // operand steps in direction arg (0 +y, 1 +x, 2 -y, 3 -x), each placed and shown
         for (let t = 0; t < op; t++) {
@@ -458,6 +463,7 @@ export function* runScriptGen(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number
           else if (arg === 3) m.w16(A(c, -18338), m.u16(A(c, -18338)) - 1);
           placeParty(c);
           fx.push(['LAB_1774', ''], ['LAB_1796', hex16(4)]);
+          c.scene?.frame?.(m); c.scene?.pause?.(4);
         }
         d0 = 4 * k; break;
       case 38:                                       // the member cannot act: script arg

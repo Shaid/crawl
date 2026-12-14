@@ -15,12 +15,13 @@ import { createWalkerSurface } from '../../remake/walker-surface';
 import { W6TriggerState, type W6LevelLinks } from '../movement';
 import type { CellPlanes } from '../evaluate-cell';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
-import { W6Engine, viewPlanes, type W6State, type W6View } from './engine';
+import { W6Engine, npcDeps, viewPlanes, type W6State, type W6View } from './engine';
 import { screenKey, playScreenOf, drawTop, topInputs } from './screen-view';
 import { W6MessageLayer, type W6Live } from './msg-layer';
 import type { W6Event } from './engine';
 import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
 import { W6CombatScene, VIEW_RECT, FRAME_MS } from './combat-view';
+import { W6NpcScene, npcTimeline, type NpcReplay } from './npc-view';
 
 /** TryMove's door opening (CODE+0x11740-0x11772): frame 1, `LAB_005E(2)` = 2 x 10 x 10 ms, frame 2, the same delay, then the step (code; the timer requests' latency is hyp) */
 const DOOR_FRAME_MS = 200;
@@ -95,6 +96,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   let blinkN = 0, blinkAcc = 0, blinkSig = '', blinkOn = false;
   // in a fight: the monsters in the view window (combat-view.ts), on a layer over the engine state; dropped when the fight ends
   let scene: W6CombatScene | null = null;
+  // in an NPC meeting: its picture, slides and pauses (npc-view.ts), on its own layer; kept after the meeting ends until its last command has played
+  let npc: W6NpcScene | null = null, npcSig = '';
   // the engine's text events through the game's printers (msg-layer.ts / msgwin.ts) on the live screen
   const layer = new W6MessageLayer();
   // the live inputs of the view renderer (game-rules 21.1): the maze block in memory for the level shown, the torch and door frames
@@ -122,26 +125,42 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       }
       const st = ctx.state() as W6State;
       if (st.mode === 'create' || !st.world.screenFiles) { lastKey = ''; live = null; g.drawImage(off, 0, 0); return; }
-      if (st.mode === 'combat' && st.world.screenFiles) { if (!scene) scene = new W6CombatScene(st, id => st.world.msg?.(id)); else scene.update(st); } else scene = null;
+      // the meeting's scene: made at the meeting's start (a view made mid-meeting plays what came before at once); its calls re-read after each command
+      const ended = evs.find(e => (e.what === 'npc-left' || e.what === 'npc-fight') && e.replay) as (W6Event & { replay: NpcReplay }) | undefined;
+      if (st.mode === 'npc' && st.npc) {
+        const sig = `${st.npc.rng0.join(',')}:${st.npc.inputs.length}`;
+        if (!npc) { npc = new W6NpcScene(st); npc.update(st, npcTimeline(st.m, st.npc, npcDeps(st)), !evs.some(e => e.what === 'npc')); npcSig = sig; }
+        else if (sig !== npcSig) { npc.update(st, npcTimeline(st.m, st.npc, npcDeps(st))); npcSig = sig; }
+      } else if (ended && (npc || evs.some(e => e.what === 'npc'))) {
+        if (!npc) npc = new W6NpcScene(st);
+        npc.finish(st, ended.replay); npcSig = '';
+      }
+      if (npc && st.mode !== 'npc' && !npc.busy()) npc = null;
+      const sst = npc?.ending ?? st;
+      if (sst.mode === 'combat' && st.world.screenFiles) { if (!scene) scene = new W6CombatScene(st, id => st.world.msg?.(id)); else scene.update(st); } else scene = null;
       const mi = st.mode === 'combat' ? st.fight?.menu : null;
       const sig = mi ? `${mi.rng0.join(',')}:${mi.inputs.length}` : '';
       if (sig !== blinkSig) { blinkSig = sig; blinkN = 0; blinkAcc = 0; }
       else if (blinkOn) { blinkAcc += fr.dtMs; if (blinkAcc >= BLINK_MS) { blinkAcc -= BLINK_MS; blinkN++; } }
       const blinks = blinkN ? ((blinkN - 1) % 2) + 1 : 0;   // the picture depends only on the parity of the frames
-      const key = screenKey(st, sidestep) + (scene ? (scene.entryDone ? '|R' : '|E') : '') + `|b${blinks}`;
+      const npcStop = npc?.stage();
+      const key = screenKey(sst, sidestep) + (scene ? (scene.entryDone ? '|R' : '|E') : '') + `|b${blinks}` + (npc ? `|n${npcStop ?? '-'}${npc.ending ? 'e' : ''}` : '');
       // the screen is rebuilt from the engine state on a change, but not under an open message box (the game is inside the box routine then)
       if (!layer.busy() && (key !== lastKey || !live)) {
-        const pic = playScreenOf(st, sidestep, undefined, toggle, scene ? scene.entryDone : true, blinks);
+        const pic = playScreenOf(sst, sidestep, undefined, toggle, scene ? scene.entryDone : true, blinks, npcStop);
         if (!pic) { g.drawImage(off, 0, 0); return; }
         blinkOn = BLINKING.has(pic.menuWait?.prompt ?? '');
         lastKey = key; live = { screen: pic.screen, windows: pic.windows };
         layer.rebuilt(st, live);
         if (scene) { scene.target = live; scene.viewPixels = () => viewIndices(off); scene.draw(); layer.version++; }
+        if (npc) { npc.target = live; npc.viewPixels = () => viewIndices(off); npc.draw(); layer.version++; }
       }
       layer.events(st, evs, live);
       layer.tick(st, live, fr.dtMs);
       // the monsters' frames: the entry animation (LAB_0A89), then whole frames (LAB_0A87); not under a message box
       if (scene && !layer.busy() && scene.tick(fr.dtMs)) layer.version++;
+      // the meeting's picture: slides, pauses, then idle scene steps (LAB_1769 from the wait loops)
+      if (npc && !layer.busy() && npc.tick(fr.dtMs)) layer.version++;
       // A4-11736 (the torch frame of the 3D view and the top strip's) flips on the tenth tick of the wait loops, the exploration loop LAB_0798 included
       // (CODE+0x11248, code); the view is redrawn with it (the per-frame `attach` above), the top strip when it shows an effect
       if (layer.ticker.tick === 0 && lastTick !== 0 && live) { toggle ^= 1; if (topInputs(st).eff.some(e => e > 0) && drawTop(st, live, toggle)) layer.version++; }
@@ -155,7 +174,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       }
       g.putImageData(frame, 0, 0);
       // in a fight the view window is the drawing BitMap's (the 3D view with the monsters, presented by the frames); else the walker's picture
-      if (!scene) g.drawImage(off, VIEW.x, VIEW.y, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h);
+      if (!scene && !npc) g.drawImage(off, VIEW.x, VIEW.y, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h);
     };
     // the exploration loop's pointer regions (screen.ts EXPLORE_REGIONS) as the engine's commands; the options menu (region 4) has no engine command yet;
     // in a fight, the order menu's regions
@@ -163,6 +182,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       if (e.type !== 'down' || e.button !== 'left') return;
       const st = ctx.state() as W6State;
       if (layer.busy()) { layer.press(st, live); return; }   // a click ends a message page (LAB_0595); nothing else is taken meanwhile
+      // the meeting's picture is playing: a click ends a pause (LAB_1796's mouse test); a slide takes nothing
+      if (npc?.busy()) { npc.skip(); return; }
       // in a fight the game's order menu takes the click (LAB_0B09 -> LAB_0083 -> LAB_029F: the region table it set, in cells); the engine tests the regions
       if (st.mode === 'combat' && scene?.entryDone && W6Engine.view(st).fight?.menu) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       // an NPC meeting: the option menu's regions (LAB_178E -> LAB_0083), tested by the engine
@@ -193,6 +214,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space')) layer.press(ctx.state() as W6State, live);
         return true;
       }
+      if (npc?.busy()) { if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter')) npc.skip(); return true; }   // LAB_1796: Return ends a pause
       const v = W6Engine.view(ctx.state() as W6State);
       if (v.mode === 'npc') { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
       if (v.mode !== 'create') return prev ? prev(e) : false;
@@ -202,7 +224,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     const walkerDispose = surface.dispose.bind(surface);
     surface.dispose = () => { walkerDispose(); off.remove(); };
     // debug / audit access (as MM1's `__mm1Shell`): the live engine state and its view (view only; commands go through the shell)
-    (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command, screen: () => ({ sidestep, key: lastKey, box: layer.busy(), version: layer.version, combat: scene ? { entryDone: scene.entryDone, sounds: [...scene.sounds] } : null }),
+    (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command, screen: () => ({ sidestep, key: lastKey, box: layer.busy(), version: layer.version, combat: scene ? { entryDone: scene.entryDone, sounds: [...scene.sounds] } : null,
+        npc: npc ? { stage: npc.stage() ?? null, busy: npc.busy(), pausing: npc.pausing(), ending: !!npc.ending, sounds: [...npc.sounds] } : null }),
       // debug: show message `id` through the box routine (view only; the engine is not told)
       showBox: (id: number, mode = 0) => layer.events(ctx.state() as W6State, [{ tick: 0, what: 'message', id, routine: 'box', mode }], live) };
     return surface;

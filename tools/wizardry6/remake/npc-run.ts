@@ -18,11 +18,18 @@
  * (events 1, 2, 3, 4, 10) run its scripts. Gold, items, stock, attitude and the party effects are written to the meeting's layer and
  * committed with it.
  *
- * Engine choices (not the game's): mouse mode (A4-18598 = 1); the game's timed pause LAB_1796 (after a refusal, a box, a rumour) ends at once
- * (a 'delay' wait is answered with a tick and stores no input); the
+ * Round 5 (game-rules section 26): the greeting box LAB_17B4 (at the start when record +106 is set, and for scripts cases 1 / 35) runs
+ * (npc-scene.ts `greetingBox`; its key wait is a 'more' wait, an input like the talk unit's); LAB_194A's sound choice writes A4-8814 / -15098
+ * (`npcSound`). The picture and its scene (LAB_194A, LAB_1764 / LAB_1709 / LAB_1774, the slides LAB_1776) and the pauses' timing are the
+ * shell's: `runNpc` reports them in order through the optional `NpcSceneHooks` and the shell plays them on its own layer and generator
+ * (remake/npc-view.ts); the engine state never holds scene bytes.
+ *
+ * Engine choices (not the game's): mouse mode (A4-18598 = 1); the game's timed pause LAB_1796 ends at once in the engine (a 'delay' wait is
+ * answered with a tick and stores no input; the shell plays its length); the
  * closing text LAB_1835 (script case 41) does not wait for a key (its messages are reported, the wait ends at once); a script calling
  * scripts deeper than `SCRIPT_DEPTH` stops (the game has no guard: its stack overflows); the talk unit's key wait LAB_179C has no blinking
- * marker; the scene end LAB_1776 is reported, not drawn. A save from round 1 holding `{ pick }` inputs replays with the round-1 pick command.
+ * marker; the scene's generator draws (LAB_1709, LAB_1776, the frames) are not made on the meeting's generator (the game makes them, at a
+ * rate set by the player's timing). A save from round 1 holding `{ pick }` inputs replays with the round-1 pick command.
  */
 import { W6Rng } from '../rules';
 import { W6Fonts, W6Screen, setupWindows, exploreScreen, type W6PlayWindows, type W6Win } from '../screen';
@@ -33,6 +40,8 @@ import { runScriptGen, eventTriggerGen, type ScriptIO } from '../npc-script';
 import { talkInit, talk, talkReply, talkUi, talkPrint, talkPrintAt, openWindow, closeWindow, type TalkIO, type TalkUi } from '../npc-talk';
 import { trade, steal, refuse, type T as TradeRun } from '../npc-trade';
 import { castSpell, useItem } from '../npc-magic';
+import { greetingBox, npcSound } from '../npc-scene';
+import type { NpcSceneHooks } from '../npc';
 import { MenuBytes } from './menu';
 import { A4 } from './image';
 
@@ -55,19 +64,27 @@ export function headlessNpcTarget(msg: (id: number) => string | undefined): NpcT
   return { screen, windows };
 }
 
-/** routines left to the game's later passes: reported, not run */
-export const UNPORTED: Readonly<Record<string, string>> = {
-  LAB_1776: 'scene end',
-};
+/** routines left to the game's later passes: reported, not run (none since round 5) */
+export const UNPORTED: Readonly<Record<string, string>> = {};
+/** thrown by `stopHooks` at the timed scene call the shell is playing */
+export const NPC_STOP = Symbol('npc-stop');
+/** the picture calls that take time in the shell (the slide-in of LAB_194A, the slides LAB_1776, the pauses LAB_1796), counted in call order */
+export const TIMED_SCENE_CALLS = ['open', 'slide', 'pause'] as const;
+/** hooks that stop the meeting's replay at its `stopAt`-th timed scene call (the screen as it stands there: the shell's pause / slide picture) */
+export function stopHooks(stopAt: number): NpcSceneHooks {
+  let k = 0;
+  const hit = () => { if (k++ === stopAt) throw NPC_STOP; };
+  return { open: hit, slide: hit, pause: hit };
+}
 /** an engine guard on script calls (not the game's) */
 export const SCRIPT_DEPTH = 32;
 
 /** run the meeting over `base` from `info` to its next wait (or its end) */
-export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: NpcTarget): NpcRun {
+export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: NpcTarget, scene?: NpcSceneHooks): NpcRun {
   const m = new MenuBytes(base);
   const t = target ?? headlessNpcTarget(deps.msg);
   const rng = new W6Rng(info.rng0);
-  const c = { m, a4: A4, random: (n: number) => rng.random(n) };
+  const c = { m, a4: A4, random: (n: number) => rng.random(n), ...(scene ? { scene } : {}) };
   const fx: Effect[] = [];
   let k = 0;
   npcSetup(c, {
@@ -75,6 +92,9 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
     alloc: () => deps.scene(k++),
     message: (id, addr) => { const s = deps.msg(id) ?? ''; for (let j = 0; j <= s.length; j++) m.w8(addr + j, j < s.length ? s.charCodeAt(j) & 0xff : 0); },
   }, fx);
+  // LAB_194A: the sound choice here, the picture and its slide-in in the shell
+  npcSound(c, fx);
+  scene?.open?.(m);
   m.w16(A4 + ND.mouse, info.mouse);
   talkInit(c, deps.msg);
   const u: NpcUi = { s: t.screen, ws: t.windows, msg: deps.msg };
@@ -91,6 +111,7 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
     found: (id) => deps.msg(id) !== undefined,
     poll: (n) => (n === 'jt-32604' ? 1 : 0),
     depth: SCRIPT_DEPTH,
+    box: (msg, mode) => greetingBox(c, u, fx, msg, mode),
   };
   const tr: TradeRun = { c, fx, io: { ui: u, read: deps.read, event: (who, ev, w, b1, b2) => eventTriggerGen(c, sio, fx, who, ev, w, b1, b2) } };
   const legacy = info.inputs.some((x) => 'pick' in x);
@@ -101,6 +122,7 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
     talk: (who) => talk(c, tio, fx, who),
     trade: (who) => trade(tr, who), steal: (who) => steal(tr, who), refuse: (id) => refuse(tr, id),
     spell: (win, who) => castSpell(tr, win!, who), use: (win, who) => useItem(tr, win!, who),
+    greeting: (msg, mode) => greetingBox(c, u, fx, msg, mode),
   }, fx);
   const run: NpcRun = { mem: m, rng, wait: null, done: false, fx, target: t, name, talk: tio.ui };
   let r = gen.next(), i = 0;

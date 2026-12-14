@@ -43,7 +43,25 @@ export const NPC_OPT = { talk: 0, trade: 1, spell: 2, use: 3, pool: 4, steal: 5,
 /** the member-pick prompts (LAB_17D9's message) per option */
 const PICK_MSG = [0x5e8, 0x5dd, 0x5ea, 0x5eb, 0x5ef, 0x5e7] as const;
 
-export interface NpcCtx { m: W6Bytes; a4: number; random(n: number): number }
+export interface NpcCtx { m: W6Bytes; a4: number; random(n: number): number; scene?: NpcSceneHooks }
+/**
+ * The meeting's picture calls (pass 21, npc-scene.ts): the engine runs none of them (the scene is display state, drawn by the shell on its own
+ * layer and generator), the shell's view records them in order to play them. `m` is the meeting's memory at the call (the formation grid A4-15160).
+ */
+export interface NpcSceneHooks {
+  /** LAB_194A: the NPC's picture (record +135) and sound (+140), then the slide-in LAB_1776(0) */
+  open?(m: W6Bytes): void;
+  /** LAB_1764(pic, slot) */
+  load?(pic: number, slot: number): void;
+  /** LAB_1709(slot, col) */
+  init?(slot: number, col: number): void;
+  /** LAB_1774: a whole frame of the scene as the grid stands in `m` */
+  frame?(m: W6Bytes): void;
+  /** LAB_1776(flag): the slide (1 = out, at the end of a meeting the party left) */
+  slide?(flag: number): void;
+  /** LAB_1796(n): the timed pause, n x 10 scene steps */
+  pause?(n: number): void;
+}
 const G = (c: NpcCtx, d: number) => c.a4 + d;
 const w = (c: NpcCtx, d: number) => s16(c.m.u16(G(c, d)));
 const P = (c: NpcCtx, i: number) => G(c, ND.rec) + s16(i) * 0x1b0;
@@ -316,6 +334,8 @@ export interface MeetingIO {
   window?(): number;
   /** the screen, when the meeting draws */
   ui?: NpcUi;
+  /** LAB_17B4(msg, mode): the greeting box (npc-scene.ts `greetingBox`); absent: only logged */
+  greeting?(msg: number, mode: number): Generator<NpcWait, void, NpcInput>;
   /** LAB_19C9(member): TRADE (npc-trade.ts `trade`); absent: only logged */
   trade?(member: number): Generator<NpcWait, void, NpcInput>;
   /** LAB_1975(win, member): SPELL (npc-magic.ts `castSpell`); absent: only logged */
@@ -362,7 +382,10 @@ export function* npcMeeting(c: NpcCtx, io: MeetingIO, fx: Effect[]): Generator<N
   const handle = io.window?.() ?? 0;
   const win = u ? u.s.create(0, 0x13, 0x13, 5, 0x12, -4, 0, 0) : null;
   const close = () => { fx.push(['jt-32742', hex32(handle) + hex16(0)]); if (u && win) u.s.destroy(win, 0); };
-  if (w(c, ND.greeting) > 0) fx.push(['LAB_17B4', hex16(w(c, ND.greeting)) + hex16(0)]);
+  if (w(c, ND.greeting) > 0) {
+    fx.push(['LAB_17B4', hex16(w(c, ND.greeting)) + hex16(0)]);
+    if (io.greeting) yield* io.greeting(w(c, ND.greeting), 0);
+  }
   let who = 0, choice = 0;
   do {
     m.w16(G(c, ND.d8802), 0);
@@ -373,7 +396,7 @@ export function* npcMeeting(c: NpcCtx, io: MeetingIO, fx: Effect[]): Generator<N
       fx.push(['LAB_1848', hex16(who) + hex16(b)]);
       const sv = io.script(who, b);
       if (s16(typeof sv === 'number' ? sv : yield* sv) === 1) {
-        if (w(c, ND.leave) === 1) fx.push(['LAB_1776', hex16(1)]);
+        if (w(c, ND.leave) === 1) { fx.push(['LAB_1776', hex16(1)]); c.scene?.slide?.(1); }
         close();
         return 'script';
       }
@@ -430,7 +453,7 @@ export function* npcMeeting(c: NpcCtx, io: MeetingIO, fx: Effect[]): Generator<N
   fx.push(['LAB_18A5', hex16(0) + hex16(w(c, ND.state) === 10 ? 6 : 7) + hex16(0) + hex16(0) + hex16(0)]);
   const ev = io.event?.(0, w(c, ND.state) === 10 ? 6 : 7, 0, 0, 0);
   if (ev !== undefined && typeof ev !== 'number') yield* ev;
-  if (w(c, ND.leave) === 1) fx.push(['LAB_1776', hex16(1)]);
+  if (w(c, ND.leave) === 1) { fx.push(['LAB_1776', hex16(1)]); c.scene?.slide?.(1); }
   close();
   return w(c, ND.state) === 10 ? 'fight' : 'leave';
 }

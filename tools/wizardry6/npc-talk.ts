@@ -211,7 +211,7 @@ export function* printText(t: T, text: B, colour: number): Gen<void> {
   for (;;) {
     const ch = text[o] ?? 0;
     if (ch === 0x21) { newline(t); o++; }
-    else if (ch === 0x25) { t.fx.push(['LAB_1796', hex16(rw(t, TD.delay))]); o++; }
+    else if (ch === 0x25) { t.fx.push(['LAB_1796', hex16(rw(t, TD.delay))]); t.c.scene?.pause?.(rw(t, TD.delay)); o++; }
     else if (ch === 0x40) {
       const w = win(t), cx = w.cx, cy = w.cy;
       t.fx.push(['LAB_179C', '']);
@@ -587,7 +587,7 @@ function* verb(t: T): Gen<void> {
   switch (rw(t, TD.V)) {
     case 0: yield* say(t, rw(t, TD.verbA), EMPTY); break;
     case 1:
-      if (rw(t, TD.verbB) > 0) { yield* say(t, rw(t, TD.verbB), EMPTY); t.fx.push(['LAB_1796', hex16(rw(t, TD.delay))]); }
+      if (rw(t, TD.verbB) > 0) { yield* say(t, rw(t, TD.verbB), EMPTY); t.fx.push(['LAB_1796', hex16(rw(t, TD.delay))]); t.c.scene?.pause?.(rw(t, TD.delay)); }
       break;
     case 2:
       yield* say(t, 0x648, EMPTY);

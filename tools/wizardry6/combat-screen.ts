@@ -200,7 +200,7 @@ export function animCels(c: W6SceneCtx, g: number, col: number): number[] {
 }
 
 /** LAB_0A41 (CODE+0x18338): insert into the scene list, sorted by key (after equal keys) */
-function insertEntry(c: W6SceneCtx, key: number, slot: number, x: number, y: number, c0: number, c1: number, flags: number, cels: number[]): void {
+export function insertEntry(c: W6SceneCtx, key: number, slot: number, x: number, y: number, c0: number, c1: number, flags: number, cels: number[]): void {
   const { m, a4 } = c;
   const n = w(c, D.count);
   let i = 0;

@@ -1430,7 +1430,7 @@ The actions build texts in small frame buffers next to window pointers: `LAB_19C
 | SPELL / USE: `LAB_1908` with the member pick, points, stamina, the 18 effects, charm, identify (rumour), USE's charge | **harness** | `npc-magic.ts`; same vectors, the party-effect words A4-18138..-18118 compared |
 | The empty item list answering slot -1 | **code** + harness when reached | 25.1 |
 | The frame-buffer overflows | **code** (harness-avoided) | 25.4 |
-| `LAB_1796` pause | stub (logged) | engine: ends at once |
+| `LAB_1796` pause | stub (logged) | engine: ends at once; harnessed and played by the shell in pass 21 (section 26) |
 
 ### 25.6 In the remake
 
@@ -1439,6 +1439,118 @@ The actions build texts in small frame buffers next to window pointers: `LAB_19C
 ### 25.7 Rerun
 
 `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc_trade.py tools/wizardry6/oracle/npc-trade-vectors.json --n 220 --seed 4 --keep 60` and `... tools/wizardry6/oracle/npc-trade-retail.json --n 24 --seed 5 --retail`. Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/npc-trade.test.ts tools/wizardry6/remake/npc.test.ts` (other sets: `W6_NPC_TRADE`, `W6_NPC_TRADE_RETAIL`).
+
+## 26. Pass 21 (2026-12-14): the NPC module, round 5 (picture, scene, greeting box, pauses)
+
+The last round of `w6-npc-module`: the NPC's picture and sound `LAB_194A`, the meeting's scene machinery, the slides `LAB_1776`, the greeting box `LAB_17B4` and the timed pause `LAB_1796`. Harness `oracle/npc_scene.py` (families `scene`, `box`, `pause`); port `tools/wizardry6/npc-scene.ts`; shell `remake/npc-view.ts`.
+
+### 26.1 The meeting's scene is a second copy of the combat scene (harness)
+
+The NPC module does not call the combat scene routines (section 17). It has its own copies on the same A4 tables (scene list -15238, count -15190, phase -15132, grid -15160, jitter -15124 / -15114, animation -11936, slot tables -15096 / -15086, section-8 records -15076, torch -11736, sort keys -31744, slide offsets -31724). The grid word is the picture slot, not a monster group. The differences:
+
+| Routine | Combat counterpart | Difference |
+|---|---|---|
+| `LAB_1764(pic, slot)` CODE+0x400b2 | `LAB_097E` | loads the section-8 record and `MON<NN>.PIC` (record +4 bytes) every time (no "already loaded" test); marks slots `slot..slot + record[308]` |
+| `LAB_1709(slot, col)` CODE+0x3ecf4 | `LAB_0A69` part | only picture 0x36's first part is fixed (sequence 0, frame 0); no 0x24 / 0x2e case |
+| `LAB_170F(slot, col)` CODE+0x3eea4 | `LAB_0A5E` | no member-down test; a new sequence is the word A4-9060[slot * 5 + col] when above 0 (script case 43), else random; with A4-8960 = 1 (script case 44) picture 0x28's fifth part shows the fourth's cel + 5 and picture 0x36's first part is hidden; with A4-8960 not 1 picture 0x28's fifth part is hidden |
+| `LAB_1724(row, col, xoff)` CODE+0x3f270 | `LAB_0A5F` | the slot comes from the grid; back row cel record[306]; sort key without the group term |
+| `LAB_172F` CODE+0x3f4ec | `LAB_0A54` | same code |
+| `LAB_1769` / `LAB_1774` CODE+0x401bc / 0x40282 | `LAB_0A87` / frame | same machine on `LAB_1724` / `LAB_172F` |
+| `LAB_1A1A` CODE+0x479c4 | | frees the 12 entries, slots 4..6, the grid (round 1's `npcFree`) |
+
+`LAB_170F` reads the previous cel from its output list for picture 0x28's fifth part. When that list is empty it reads a stack word the routine never wrote; the port takes 0 (**hyp**: the vectors never reach it, since part 4 of picture 0x28 always has a cel).
+
+### 26.2 `LAB_194A` and `LAB_1776` (harness)
+
+`LAB_1A1F` calls `LAB_194A` (CODE+0x4520c) after the set-up `LAB_1A13` and before the stock roll `LAB_1A0D`. It does the following:
+
+1. Loads record +135's picture into slot 4 (`LAB_1764`), puts slot 4 in grid cell 0 and calls `LAB_1709(4, 0)`.
+2. Chooses the sound from record +140 (signed): 14 and up is a sample. `LAB_1737` (CODE+0x3f848) loads `SOUND<NN>.SND` unless A4-15098 already holds it, and A4-8814 becomes 14. 1..13 is a sound number, and anything else is 0.
+3. Calls `LAB_1776(0)`.
+
+`LAB_1776(flag)` (CODE+0x4029c) works as follows:
+
+* Flag 0 first writes message 0x7e9 on row 18 (as the combat entry line).
+* It then draws a = Random(2) and b = Random(4).
+* For each of four steps:
+  * On step b, or when Random(8) = 0, it plays sound A4-8814 if that is above 0.
+  * It redraws the view, places grid cell 0 with the offset A4-31724[flag * 4 + step] (negated when a = 0), and runs the frame to its end.
+
+Flag 1 is the slide-out at the end of a meeting the NPC leaves.
+
+### 26.3 The greeting box `LAB_17B4(msg, mode)` (harness)
+
+CODE+0x40944. It clears A4-10900 / -10898, defers rows 18 and 24, opens the window (0, 19, 40, 5, colour 0x1e) and sets A4-8800 = 4. It then prints messages msg, msg + 1, ... until one is missing (A4-22718). Each is a line printed by `LAB_17A7`:
+
+* **Leading controls** (in any number):
+
+  | Control | Effect |
+  |---|---|
+  | `!` | a line skipped |
+  | `%` | a pause |
+  | `#` + byte | a picture: `LAB_1764(byte, 4)`, grid cell 0 = 4, `LAB_1709`, a frame |
+  | `&` | no picture: grid cell 0 = 0, a frame |
+  | `]` | the box cleared |
+  | `@` | the end wait |
+
+* **Paging:** a line past A4-8800 runs the end wait first.
+* **Column:** centred (20 - (length + 1) / 2). A leading `$` puts it at column 0, and `^` at the last line's column.
+* **Colour:** the word A4-31918.
+
+The end `LAB_17A4(mode)` (CODE+0x407a6) depends on mode:
+
+* Mode 1 is the pause `LAB_1796(A4-18604)`.
+* Otherwise it is the key wait `LAB_179C` (Return or a click), after which the box is cleared and its line reset.
+
+At the end the window goes, A4-7876 = 0 and the deferral ends.
+
+The meeting opens it at the start when record +106 (A4-8852) is set (mode 0). Script cases 1 (argument not 0) and 35 open it too.
+
+### 26.4 The pause `LAB_1796(n)` (harness, timing code)
+
+CODE+0x406b8. It flushes the input, then runs n x 10 iterations (16-bit; none when not above 0). Each iteration does three things in order:
+
+1. **Mouse test:** a click ends the pause.
+2. **Key test:** a ready key is read. Return ends the pause; another key is dropped.
+3. **Scene step:** one `LAB_1769` step.
+
+How long a scene step takes:
+
+* **An empty entry:** two timer requests. JT -32514 = CODE+0x257e is a timer.device TR_ADDREQUEST of 10,000 µs on UNIT_MICROHZ, so an empty entry is 20 ms (**code**).
+* **The other steps:** their drawing time, which was not measured. `STEP_MS` is **hyp**: redraw 40, build 2, entry 12, present 4 ms.
+
+### 26.5 Grades
+
+| Area | Grade | Where |
+|---|---|---|
+| `LAB_1764`, `LAB_1709`, `LAB_170F` (forced sequences, A4-8960), `LAB_1724`, `LAB_1769` / `LAB_1774`, `LAB_1776` (both flags, sounds, the row-18 line), `LAB_194A` (picture, sound, sample load) and `LAB_1A1A`, measured by the display after the slide-in, every memory state after each operation, and the drawing BitMap, generator and timer-wait count at every present | **harness** | `npc-scene.ts`; `npc-scene-scene-vectors.json` (40 synthetic), `npc-scene-scene-retail.json` (12, the user's pictures, records and tables; hashes only); 300 + 100 more in generated/ |
+| `LAB_17B4` / `LAB_17A7` / `LAB_17A4`: every control, columns, paging, both modes, measured by the display at each wait and pause, the picture calls, the words and the final display | **harness** | `npc-scene-box-vectors.json` (40), `npc-scene-box-retail.json` (12, the user's fonts and colour word, made-up messages); 300 + 100 more in generated/ |
+| `LAB_1796`: length, the click / Return end, other keys dropped, the poll order | **harness** | `npc-scene-pause-vectors.json` (40; 300 more in generated/) |
+| The timer wait of 10 ms | **code** | 26.4 |
+| The drawing times `STEP_MS`, the shell's frame cost | **hyp** | not measured |
+| `LAB_170F`'s stack read with an empty list | **hyp** (0) | 26.1 |
+| `LAB_179C`'s blinking marker | stub | no marker drawn |
+| `LAB_1737`'s file read, the sound player | stub (logged) | reported as `sound` events; TODO `w6-sound-player` |
+
+Null controls (in the test): the generator, the picture bytes, the record's sequence bytes, a message byte, the box's mode and the pause's key.
+
+### 26.6 In the remake
+
+* **Engine** (`remake/npc-run.ts`):
+  * It runs the greeting box (its key wait is a `more` wait, answered by menuKey Return or a click, replayed and saved) and LAB_194A's sound choice (`npcSound`: A4-8814 / -15098 and the `LAB_1737` effect, reported as a `sound` event).
+  * It runs none of the scene routines. The scene is display state, as in combat (section 17).
+  * Its pauses end at once (a 'delay' wait answered with a tick, no input stored).
+  * The scene's generator draws (`LAB_1709`, `LAB_1776`) are not made on the meeting's generator. This is an engine choice: in the game they come before the stock roll, but the game's idle frames make its generator timing-dependent in any case.
+* **Hooks:** `NpcSceneHooks` reports the picture calls in order: open, load, init, frame, slide, pause.
+* **Shell** (`remake/npc-view.ts`):
+  * It records the calls (`npcTimeline`) and plays them on a copy-on-write layer with its own generator: the slide-in, picture changes, pauses as n x 10 timed steps (a click or Return ends one), then idle steps.
+  * The screen is the meeting's replay stopped at the call being played (`playScreenOf(..., npcStop)` / `stopHooks`).
+  * A view made mid-meeting plays the earlier calls at once.
+  * `npc-left` / `npc-fight` carry the last command's inputs and the bytes the commit overwrote (`replay`), so the shell replays the meeting's end (slide-out, closing pauses) from the memory before the commit, then shows the next screen.
+
+### 26.7 Rerun
+
+`tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc_scene.py scene tools/wizardry6/oracle/npc-scene-scene-vectors.json --n 40 --seed 11`, likewise `box ... npc-scene-box-vectors.json --n 40 --seed 12`, `pause ... npc-scene-pause-vectors.json --n 40 --seed 13`, and with `--retail`: `scene ... npc-scene-scene-retail.json --n 12 --seed 5`, `box ... npc-scene-box-retail.json --n 12 --seed 6`. The bigger sets in generated/ use seeds 101-105 (`--n 300` / `--n 100`). Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/npc-scene.test.ts tools/wizardry6/remake/npc.test.ts` (other sets: `W6_NPC_SCENE_SCENE`, `W6_NPC_SCENE_BOX`, `W6_NPC_SCENE_PAUSE`, `W6_NPC_SCENE_SCENE_RETAIL`, `W6_NPC_SCENE_BOX_RETAIL`).
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

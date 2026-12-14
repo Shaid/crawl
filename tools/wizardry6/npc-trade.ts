@@ -75,6 +75,7 @@ export const sound = (t: T, n: number) => t.fx.push(['jt-32634', hex16(n)]);
 /** LAB_1796(n): the pause (n x 10 frames; a key or click ends it) */
 export function* delay(t: T, n: number): Gen<void> {
   t.fx.push(['LAB_1796', hex16(n)]);
+  t.c.scene?.pause?.(s16(n));
   yield { kind: 'delay', regions: [] };
 }
 /** LAB_18A5 through the caller */
