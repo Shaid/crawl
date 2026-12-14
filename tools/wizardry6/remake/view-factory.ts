@@ -18,6 +18,22 @@ import { screenKey, playScreenOf, drawTop, topInputs } from './screen-view';
 import { W6MessageLayer, type W6Live } from './msg-layer';
 import type { W6Event } from './engine';
 import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
+import { W6CombatScene, VIEW_RECT } from './combat-view';
+
+/** the walker's 3D view (RGBA) as screen palette indices, for the drawing BitMap (the walker draws with the same 16 colours, palettes/mazedata.json) */
+function viewIndices(c: HTMLCanvasElement): Uint8Array | null {
+  const g = c.getContext('2d');
+  if (!g) return null;
+  const R = VIEW_RECT, img = g.getImageData(R.x, R.y, R.w, R.h).data, out = new Uint8Array(R.w * R.h);
+  const exact = new Map(SCREEN_PALETTE.map((c, i) => [(c.r << 16) | (c.g << 8) | c.b, i]));
+  for (let i = 0; i < out.length; i++) {
+    const r = img[4 * i]!, gg = img[4 * i + 1]!, b = img[4 * i + 2]!;
+    let k = exact.get((r << 16) | (gg << 8) | b);
+    if (k === undefined) { let best = 1e9; SCREEN_PALETTE.forEach((c, j) => { const d = (c.r - r) ** 2 + (c.g - gg) ** 2 + (c.b - b) ** 2; if (d < best) { best = d; k = j; } }); }
+    out[i] = k!;
+  }
+  return out;
+}
 
 export async function loadW6WalkerView(assetBase: string, levelId: number, pose: Pose): Promise<GameView> {
   const rawLevel = await fetchJSON<unknown>(`${assetBase}/dungeon/level${String(levelId).padStart(2, '0')}.json`);
@@ -60,6 +76,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   const off = doc.createElement('canvas');
   const inner: ViewContext = { ...ctx, canvas: off };
   let sidestep = false, lastKey = '', frame: ImageData | null = null, live: W6Live | null = null, drawn = -1, toggle = 0, lastTick = 0;
+  // in a fight: the monsters in the view window (combat-view.ts), on a layer over the engine state; dropped when the fight ends
+  let scene: W6CombatScene | null = null;
   // the engine's text events through the game's printers (msg-layer.ts / msgwin.ts) on the live screen
   const layer = new W6MessageLayer();
   return createWalkerSurface(inner, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose) }).then(surface => {
@@ -69,16 +87,20 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       walkerRender(view, fr);
       const st = ctx.state() as W6State;
       if (st.mode === 'create' || !st.world.screenFiles) { lastKey = ''; live = null; g.drawImage(off, 0, 0); return; }
-      const key = screenKey(st, sidestep);
+      if (st.mode === 'combat' && st.world.screenFiles) { if (!scene) scene = new W6CombatScene(st, id => st.world.msg?.(id)); else scene.update(st); } else scene = null;
+      const key = screenKey(st, sidestep) + (scene ? (scene.entryDone ? '|R' : '|E') : '');
       // the screen is rebuilt from the engine state on a change, but not under an open message box (the game is inside the box routine then)
       if (!layer.busy() && (key !== lastKey || !live)) {
-        const pic = playScreenOf(st, sidestep, undefined, toggle);
+        const pic = playScreenOf(st, sidestep, undefined, toggle, scene ? scene.entryDone : true);
         if (!pic) { g.drawImage(off, 0, 0); return; }
         lastKey = key; live = { screen: pic.screen, windows: pic.windows };
         layer.rebuilt(st, live);
+        if (scene) { scene.target = live; scene.viewPixels = () => viewIndices(off); scene.draw(); layer.version++; }
       }
       layer.events(st, fr.events as readonly W6Event[], live);
       layer.tick(st, live, fr.dtMs);
+      // the monsters' frames: the entry animation (LAB_0A89), then whole frames (LAB_0A87); not under a message box
+      if (scene && !layer.busy() && scene.tick(fr.dtMs)) layer.version++;
       // the top strip's animation frame A4-11736 flips on the tenth tick (as the wait loops do; that the exploration loop does too is hyp)
       if (layer.ticker.tick === 0 && lastTick !== 0 && live && topInputs(st).eff.some(e => e > 0)) { toggle ^= 1; if (drawTop(st, live, toggle)) layer.version++; }
       lastTick = layer.ticker.tick;
@@ -90,7 +112,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         for (let i = 0; i < 320 * 200; i++) { const c = SCREEN_PALETTE[idx[i]!]!; frame.data[4 * i] = c.r; frame.data[4 * i + 1] = c.g; frame.data[4 * i + 2] = c.b; frame.data[4 * i + 3] = 255; }
       }
       g.putImageData(frame, 0, 0);
-      g.drawImage(off, VIEW.x, VIEW.y, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h);
+      // in a fight the view window is the drawing BitMap's (the 3D view with the monsters, presented by the frames); else the walker's picture
+      if (!scene) g.drawImage(off, VIEW.x, VIEW.y, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h);
     };
     // the exploration loop's pointer regions (screen.ts EXPLORE_REGIONS) as the engine's commands; the options menu (region 4) has no engine command yet
     surface.pointer = e => {
@@ -122,7 +145,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     const walkerDispose = surface.dispose.bind(surface);
     surface.dispose = () => { walkerDispose(); off.remove(); };
     // debug / audit access (as MM1's `__mm1Shell`): the live engine state and its view (view only; commands go through the shell)
-    (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command, screen: () => ({ sidestep, key: lastKey, box: layer.busy(), version: layer.version }),
+    (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command, screen: () => ({ sidestep, key: lastKey, box: layer.busy(), version: layer.version, combat: scene ? { entryDone: scene.entryDone, sounds: [...scene.sounds] } : null }),
       // debug: show message `id` through the box routine (view only; the engine is not told)
       showBox: (id: number, mode = 0) => layer.events(ctx.state() as W6State, [{ tick: 0, what: 'message', id, routine: 'box', mode }], live) };
     return surface;

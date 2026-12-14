@@ -5,7 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { makeEngine, type W6State, type W6World } from './engine';
+import { makeEngine, stepState, type W6State, type W6World } from './engine';
+import { W6CombatScene, VIEW_RECT } from './combat-view';
+import { D as CS } from '../combat-screen';
 import { haveRetail, haveLevels, retailFiles, loadAssets, RETAIL_DIR, SCREEN_FILES } from './node-files';
 import { playScreenOf, screenKey } from './screen-view';
 import { W6MessageLayer, TICK_MS } from './msg-layer';
@@ -74,6 +76,44 @@ describe.skipIf(!ok)('play screen from the engine state', () => {
     expect(rows18(live.screen.indices()).equals(rows18(before))).toBe(false);
     L.tick(st, live, 10 * TICK_MS);
     expect(rows18(live.screen.indices()).equals(rows18(before))).toBe(true);
+  });
+  it('combat: the combat windows and group list over the exploration screen, monsters in the view window, the exploration screen after', () => {
+    const st = E.newGame(world, 3, { start: 'stub' }) as W6State;
+    const ex = playScreenOf(st)!;
+    stepState(st, [{ kind: 'encounter' }]);
+    expect(st.mode).toBe('combat');
+    // the engine ran the formation LAB_0A69: group 1's members have cells, the grid names group 1, a picture slot is in use
+    const G1 = st.m.u32(A4 + CS.members + 4);
+    expect(Array.from({ length: st.m.u8(G1 + 413) }, (_, i) => st.m.u8(G1 + 44 * i + 42)).some(c => c !== 0xff)).toBe(true);
+    expect(Array.from({ length: 10 }, (_, k) => st.m.u16(A4 + CS.grid + 2 * k)).some(g => g === 1)).toBe(true);
+    expect([4, 5, 6].some(s => st.m.u8(A4 + CS.slotUsed + s) === 1)).toBe(true);
+    const p = playScreenOf(st)!;
+    expect(p.combat).toBeDefined();
+    expect(p.screen.list.length).toBe(11);                              // + the group window and the combat command window
+    const diff = (a: Uint8Array, b: Uint8Array, y0: number, y1: number, x0 = 0, x1 = 320) => { let n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (a[y * 320 + x] !== b[y * 320 + x]) n++; return n; };
+    expect(diff(p.indices, ex.indices, 152, 192, 160, 320)).toBeGreaterThan(0);  // the group list
+    // the monsters: drawn into the drawing BitMap over a black 3D view and presented in the view window; the engine state is untouched
+    const before = JSON.stringify([...st.m.b]);
+    const sc = new W6CombatScene(st);
+    sc.target = { screen: p.screen, windows: p.windows }; sc.viewPixels = () => new Uint8Array(VIEW_RECT.w * VIEW_RECT.h);
+    for (let k = 0; k < 6; k++) sc.tick(1000);
+    expect(sc.entryDone).toBe(true);
+    const shown = p.screen.indices();
+    expect(diff(shown, new Uint8Array(64000), VIEW_RECT.y, VIEW_RECT.y + VIEW_RECT.h, VIEW_RECT.x, VIEW_RECT.x + VIEW_RECT.w)).toBeGreaterThan(50);
+    expect(diff(shown, p.indices, 0, 144, 0, VIEW_RECT.x) + diff(shown, p.indices, 0, 144, VIEW_RECT.x + VIEW_RECT.w, 320) + diff(shown, p.indices, 152, 200)).toBe(0);
+    // the entry line (message 0x7e9) on row 18: the previous state was not 0x12 (LAB_0AB5 sets A4-10862)
+    expect(st.m.u16(A4 + CS.entryMsg)).toBe(1);
+    expect(diff(shown, p.indices, 144, 152)).toBeGreaterThan(0);
+    expect(JSON.stringify([...st.m.b])).toBe(before);
+    // fight to the end; back on the map the screen is the exploration screen again
+    for (let n = 0; n < 200 && st.mode === 'combat'; n++) stepState(st, [{ kind: 'round' }]);
+    if (st.mode === 'loot') stepState(st, [{ kind: 'leaveLoot' }]);
+    if (st.mode === 'explore') {
+      const after = playScreenOf(st)!;
+      expect(after.combat).toBeUndefined();
+      expect(after.screen.list.length).toBe(9);
+      expect(diff(after.indices, ex.indices, 144, 200)).toBe(0);        // the bottom as before the fight
+    }
   });
   it('no screen without the fonts and portraits (the view falls back to the walker picture)', () => {
     const w2 = E.load(retailFiles(), 'amiga') as W6World;

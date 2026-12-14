@@ -760,14 +760,106 @@ The key wait `LAB_0595`: phase = 3; each pass polls the keyboard (Return ends it
 
 `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/screen2.py box tools/wizardry6/oracle/generated/screen2-box-full.json --n 400 --seed 21` (and `--retail --n 200 --seed 9` into `screen2-box-retail.json`); `strip` 200 / 100, `top` 300 / 100 likewise; committed sets with `--n 40 --seed 11` / `--n 12 --seed 5 --retail` into `oracle/screen2-<kind>-{vectors,retail}.json`. Then `W6_SCREEN2_BOX=... W6_SCREEN2_BOX_RETAIL=... W6_SCREEN2_STRIP=... W6_SCREEN2_STRIP_RETAIL=... W6_SCREEN2_TOP=... W6_SCREEN2_TOP_RETAIL=... npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/screen2.test.ts`.
 
-### 16.6 Open: the combat screen (traced, not harnessed)
+### 16.6 The combat screen: leads corrected (now section 17)
 
-Leads for the next round (**code** reading only):
-- Combat start (`CODE+0x1944a..0x194c4`, in the routine `LAB_0AB5`, `CODE+0x1934a`): begins the command window, creates the group window (0, 19, 19, 5; priority 11; border -4, right side) into A4-15184 and the combat command window (20, 19, 20, 5; priority 10) into A4-15188, begins both, clears the message window without a redraw, then `LAB_0A31` (`CODE+0x17fe6`: group set-up, `LAB_0984`, `LAB_099B`, `LAB_09D0`, `LAB_09A9`). Teardown `LAB_0A99` (`CODE+0x18fca`): destroys both, ends rows 18 / 24 / the command window, refills row 18, redraws the message window's divider (`CODE+0x19010..0x19068`, as `LAB_03C7`).
-- The view shrinks in combat: `CODE+0x1eaa8` re-creates the view window as (9, 4, 22, 12) and adds a window (9, 16, 22, 2; priority 16) into A4-18470; `CODE+0x1eb2a` restores (9, 4, 22, 14).
-- Monsters in the view: the scene list A4-15238 (24-byte entries, kept sorted by `CODE+0x14ce2`) drawn by the cel drawer `CODE+0x35e6` (jt -32430) at `CODE+0x187c6..0x18a84` (`LAB_0A56..LAB_0A5B`): per entry `(slot, x, y, clip0, clip1, flags, 0, cel list)`, the x / y shifted by the slot's section-8 offsets (tables A4-15068 / A4-15018, 314 bytes per slot); the slot's picture is `MON<NN>.PIC` from monster record byte `+209` (`CODE+0x16042`, game-rules 2.6 of data-structure.md).
-- The group line in the combat command window: `CODE+0x1ab90..0x1ad90` (count digit `+413`, a blank, the name at record `+32 * (+412)` singular / plural by count, padding to column 19, range digit `+414`), with click regions set through jt -32610.
-Next step: a harness family `combat` in `screen2.py` that builds A4-15266 / A4-15294 group records and runs the window set-up, the group line and the scene draw; then `msgwin.ts` / a `combat-screen.ts` port.
+The leads first written here were corrected by pass 12 (section 17):
+- The group list is `LAB_0AC4` (`CODE+0x19684`). It is drawn in the combat command window A4-15188 (right, 20, 19, 20, 5), not in the group window. `CODE+0x1ab90` is a different printer.
+- The group window A4-15184 (left, 0, 19, 19, 5) holds the party's interactive order menu `LAB_0C05`, which is not ported.
+- The view shrinks only when group 6 (allies) has members (`CODE+0x1ea7e`).
+- The cel drawer is `LAB_0229` (`CODE+0x35e6`). The scene list is built by `LAB_0A49` and drawn by `LAB_0A54`, under the frame state machine `LAB_0A7C`.
+
+## 17. Pass 12 (2026-12-14): the combat screen
+
+**Method.** As passes 10 and 11. `tools/wizardry6/oracle/screen3.py` (class `Emu3` over `screen.py`'s `ScreenEmu`) builds the play screen with Bane's own window code, then runs the combat routines for real.
+
+Stubbed:
+- the timer wait `CODE+0x257e`;
+- the sound player `CODE+0xc86` (logged);
+- the 3D view redraw `CODE+0xa810`, which writes a synthetic background into the drawing BitMap and sets the rows word A4-15104 from the vector (logged);
+- LoadRecord `CODE+0x9fc` for section 8 (from the vector);
+- the name fetch `CODE+0xf66`.
+
+Every present of the view window is logged with a hash of the drawing BitMap and the generator's state.
+
+Families:
+- **`win`**: the window set-up, the round start, the allies' shrink and restore, the round end and the teardown. The whole display is hashed after each step, and the able counts are recorded.
+- **`scene`**: group records, picture slots and the formation state are built from the vector. Then for real: the slot pick `LAB_098A` per group, the formation `LAB_0A69`, optionally the entry animation `LAB_0A89`, and N whole frames `LAB_0A87`. The state after each part is checked, together with the generator and every present.
+- **`cel`**: the cel drawer `LAB_0229` on a synthetic or retail picture.
+
+`--retail` loads the user's `MON<NN>.PIC` files, scenario.dbs section 8 and the DATA-hunk tables, and commits hashes only.
+
+Committed:
+- `oracle/screen3-{win,scene,cel}-vectors.json`: 40 each, synthetic records, pictures and tables;
+- `oracle/screen3-{win,scene,cel}-retail.json`: 12 each, hashes only.
+
+Port: `tools/wizardry6/combat-screen.ts`. Test: `tools/wizardry6/__tests__/screen3.test.ts`, with null controls:
+- a name byte;
+- a member's state;
+- the generator;
+- every picture byte;
+- section 8 bytes 8..83;
+- the cel flags and clip.
+
+### 17.1 Status
+
+| System | Code | Grade | Vectors (0 mismatches) |
+|---|---|---|---|
+| Combat window set-up (part of `LAB_0AB5`, `CODE+0x1944a`): group window (0, 19, 19, 5; priority 11; border -4) into A4-15184, combat command window (20, 19, 20, 5; priority 10) into A4-15188, both deferred, message window cleared without a redraw | `combatOpen` | **harness** | 300 synthetic + 100 retail (generated/), 40 + 12 committed |
+| Round start of `LAB_0C9F` (`CODE+0x1ea22..0x1ea74`): the group list `LAB_0AC4` / `LAB_0AC2` in the command window, both windows shown, divider marks | `roundOpen`, `groupList` | **harness** | same |
+| The group line: row-18 header, then per group the count `+413`, the name (record `+32 * (+412)`, singular or plural by count), the able count (state below 2 and no `+16` / `+17` status) at column 19 | `groupList`, `ableCount` | **harness** | same |
+| Allies' shrink (`CODE+0x1ea7e..0x1eae0`): the view window becomes (9, 4, 22, 12), and the allies' window (9, 16, 22, 2; priority 16) goes into A4-18470 with their line `LAB_0ACD`. Restore (`CODE+0x1eaf0..0x1eb36`) | `allyShrink`, `allyLine`, `allyRestore` | **harness** | same |
+| Round end (`CODE+0x1eb48..0x1eb98`) and teardown `LAB_0A99` (`CODE+0x18fca`): combat windows destroyed, rows 18 / 24 / command window ended, divider refilled, monster slots 4..6 freed | `roundClose`, `combatClose` | **harness** | same |
+| Picture slot pick `LAB_098A` (`CODE+0x15ebc`) and load `LAB_097E` (`CODE+0x15cf2`): a slot already holding the picture, else the last free run of slots 4..6. Two-slot pictures are the set `WIDE_PICTURES`. Slot offsets come from `LAB_0222`, the length from record `+4` | `pickSlot`, `loadSlot` | **harness** | same |
+| Formation `LAB_0A69` (`CODE+0x18bcc`) with `LAB_0A64` / `LAB_0A5C`: a 2 x 5 grid A4-15160, filled for rows 0..A4-15104 in a random column order, with random jitter (record `+310` / `+311`). Animation set-up `LAB_09AF` | `placeGroups`, `initAnim` | **harness** | same |
+| Scene build and draw: `LAB_0A34` (animated parts' cels), `LAB_0A41` (sorted insert), `LAB_0A49` (front row: animated parts; back row: cel `+306`), `LAB_0A54` (draw; pictures 0x14 / 0x23 / 0x36 / 0x39 cel by cel), frame state machine `LAB_0A7C` (-2 redraw, -1 build, entries, -3 present), whole frame `LAB_0A87` | `animCels`, `buildCell`, `drawEntry`, `frameStep`, `frame` | **harness** | same |
+| Entry animation `LAB_0A89` (`CODE+0x18e10`): four slide steps (DATA table A4-31724, away from the centre by column), the row-18 entry line (message 0x7e9) when A4-10862 is set, sound | `entrySteps`, `entryAnimation` | **harness** | same |
+| Cel drawer `LAB_0229` (`CODE+0x35e6`): composes a slot's cels into the 0x1400-byte work buffer (colour 15 transparent), clipped and optionally mirrored, and copies the result into the drawing BitMap | `drawCels` | **harness** | same |
+| A4-10862 / A4-10840 set from the previous state (0x12 = no entry line, front flag set) after `LAB_0A31` | `remake/engine.ts` `beginFight` | **code** | - |
+| The rows word A4-15104, as set by the view redraw `LAB_0554` from its depth-0 front-wall test | `frontRows` (raw wall ahead = 0 gives 1) | **hyp** | - |
+| The frames run from the game's input-wait loops, so the count and their generator draws depend on the player's timing | view generator and a fixed frame time (120 ms) | **code** (where they run) / **hyp** (rate) | - |
+
+### 17.2 In the remake
+
+**Engine** (`remake/engine.ts`): `beginFight` does what `LAB_0AB5` does before `LAB_0A31`:
+- sets up the 12 scene entries (key 0xff);
+- frees slots 4..6;
+- clears the front row's jitter.
+
+The encounter's `formation` hook is the slot pick, using section 8 at `0x290b4`. After `LAB_0A31` the engine:
+- sets A4-10862 / A4-10840;
+- sets the rows word;
+- runs the formation `LAB_0A69` on the game's generator.
+
+The entry animation and the frames are not run by the engine (see 17.1).
+
+**Shell, play screen** (`remake/screen-view.ts`). In combat the play screen is the exploration screen with:
+- the combat windows (`combatOpen`);
+- after the entry, the round start (`roundOpen`);
+- the allies' shrink when group 6 has members.
+
+The group window stays blank, because the order menu `LAB_0C05` is not ported. Nothing writes to the engine state: the able counts go to a copy-on-write layer.
+
+**Shell, monsters** (`remake/combat-view.ts` `W6CombatScene`). The monsters are drawn into the drawing BitMap from the user's `MON<NN>.PIC` files (`W6World.screenFiles.pics`, read first in `buildWorld`; optional). The scene:
+- runs on an overlay over the engine memory with its own generator;
+- gets the walker's 3D view as palette indices for the redraw;
+- plays the entry animation with its row-18 line, then whole frames.
+
+After the fight the exploration screen returns unchanged. No click regions were added: the code defines the combat ones only inside `LAB_0C05`.
+
+### 17.3 Open
+
+- The party's order menu `LAB_0C05` in the group window, and its click regions.
+- Mid-fight arrivals: `LAB_0A69` / `LAB_0A89(1)` at `CODE+0x17740` / `0x17598`.
+- Key waits with frames (`LAB_0973`).
+- The frames at the end of a fight. Endcombat's `placeFormation` logs `LAB_09AF` / `LAB_0A87` only.
+- A failed slot pick (0xff, fragmented slots). The game would draw from slot 255; the remake draws nothing for that group.
+- The rows word from the real redraw (hyp above).
+- The frame rate.
+- Sounds.
+
+### 17.4 Rerun
+
+`tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/screen3.py <win|scene|cel> tools/wizardry6/oracle/generated/screen3-<kind>-full.json --n 300 --seed 101` (and `--retail --n 100 --seed 102` into `screen3-<kind>-retail-full.json`); committed sets with `--n 40 --seed 11` / `--n 12 --seed 5 --retail` into `oracle/screen3-<kind>-{vectors,retail}.json`. Then `W6_SCREEN3_WIN=... W6_SCREEN3_WIN_RETAIL=... W6_SCREEN3_SCENE=... W6_SCREEN3_SCENE_RETAIL=... W6_SCREEN3_CEL=... W6_SCREEN3_CEL_RETAIL=... npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/screen3.test.ts`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

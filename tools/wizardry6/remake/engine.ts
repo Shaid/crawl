@@ -17,6 +17,7 @@ import { entityKind4, exploreEntry, scriptedTest, setRegion, zoneIndicator } fro
 import { encounterGroup, encounterMonster, getField } from '../randenc';
 import { restParty, stepTick, disarmChest } from '../itemuse';
 import { startEncounter, type EncounterIO } from '../encounter';
+import { D as CS, SEC8_SIZE, W6PicBank, pickSlot, placeGroups, type W6SceneCtx } from '../combat-screen';
 import { lootRoll, type LootItem } from '../endcombat';
 import { giveItem, lootBlocksExit, removeListEntry, chestTreasureStep } from '../divvy';
 import { chestTrap, pickTrap } from '../traps';
@@ -48,7 +49,7 @@ export interface W6World {
   /** the roster file a new game starts from: the user's own pcfile.dbs when present, else an empty one in the game's layout */
   pcfile?: Uint8Array;
   /** the play screen's fonts and portraits (WFONT0..4.EGA, WPORT1..3.EGA) when the user's files hold them; the view draws the game's screen from them (screen.ts) */
-  screenFiles?: { wfont: Uint8Array[]; wport: Uint8Array[]; mazedata?: Uint8Array };
+  screenFiles?: { wfont: Uint8Array[]; wport: Uint8Array[]; mazedata?: Uint8Array; pics?: (Uint8Array | undefined)[] };
 }
 
 export type Dir = 'forward' | 'back' | 'left' | 'right';
@@ -154,12 +155,39 @@ export const itemRec = (w: W6World) => (id: number) => { const r = itemRecord(w,
 export const lootItem = (w: W6World) => (id: number): LootItem => { const r = itemRecord(w, id); return { w20: be16(r, 20), b22: r[22], b23: r[23], w30: be16(r, 30), b59: r[59], b60: r[60], b61: r[61] }; };
 const itemName = (w: W6World, id: number): string => { const r = itemRecord(w, id); let s = ''; for (let k = 0; k < 20 && r[k]; k++) s += String.fromCharCode(r[k]); return s || `#${id}`; };
 
-/** the loader the game's LoadRecord is: scenario section 4 (250 x 222 bytes) into the group's record slot */
+/** scenario.dbs section 8: one 314-byte record per monster picture (the picture slots' layout, combat-screen.ts) */
+export const SEC8 = { off: 0x290b4, size: SEC8_SIZE, count: 64 };
+/** where the engine keeps the 12 scene-list entries LAB_0AB5 allocates (24 bytes each, 32 apart) */
+export const SCENE_BASE = 0x4a0000;
+
+/**
+ * The monster rows shown, A4-15104: the game's 3D view redraw LAB_0554 sets it (1, or 0 when the depth-0 front-wall test at CODE+0x9244 / 0x9690
+ * finds a wall). The remake reads the raw wall ahead instead (hyp: that every non-zero wall code clears it).
+ */
+export function frontRows(st: W6State): number {
+  const L = level(st);
+  return rawWall(L.planes, st.pose.x, st.pose.y, st.pose.facing) === 0 ? 1 : 0;
+}
+
+/** the combat screen's routines on the engine's memory without drawing (no pictures loaded; the generator is the game's) */
+export function sceneCtxOf(st: W6State): W6SceneCtx {
+  const sc = st.world.scenario;
+  return {
+    m: st.m, a4: A4, bank: new W6PicBank(), draw: new Uint8Array(0),
+    io: {
+      random: n => st.rng.random(n), redraw: () => st.m.w16(G(CS.rows), frontRows(st)), present: () => {}, sound: () => {}, wait: () => {},
+      section8: p => (p >= 0 && p < SEC8.count ? sc.subarray(SEC8.off + p * SEC8.size, SEC8.off + (p + 1) * SEC8.size) : undefined),
+      picFile: () => undefined,
+    },
+  };
+}
+
+/** the loader the game's LoadRecord is: scenario section 4 (250 x 222 bytes) into the group's record slot; the picture slot pick LAB_098A (combat-screen.ts) */
 function encounterIO(st: W6State): EncounterIO {
   const sc = st.world.scenario;
   return {
     loadMonster: (id, dest) => { for (let k = 0; k < SEC4.size; k++) st.m.w8(dest + k, sc[SEC4.off + id * SEC4.size + k]); },
-    formation: () => 0,
+    formation: pic => pickSlot(sceneCtxOf(st), pic) & 0xff,
     picture: () => undefined,
   };
 }
@@ -281,6 +309,10 @@ function beginFight(st: W6State, emit: Emit): void {
     m.w16(G(-15266 + 4 * g), LAYOUT.memBase >> 16); m.w16(G(-15264 + 4 * g), (LAYOUT.memBase + g * LAYOUT.memStride) & 0xffff);
     m.w16(G(-15294 + 4 * g), LAYOUT.recBase >> 16); m.w16(G(-15292 + 4 * g), (LAYOUT.recBase + g * LAYOUT.recStride) & 0xffff);
   }
+  // LAB_0AB5 (CODE+0x1934a): the scene list (key 0xff = empty), picture slots 4..6 freed, the front row's jitter cleared
+  for (let k = 0; k < 12; k++) { m.w32(G(CS.scene + 4 * k), SCENE_BASE + 32 * k); m.w8(SCENE_BASE + 32 * k + 20, 0xff); }
+  for (let k = 0; k < 3; k++) m.w8(G(CS.slotUsed + 4 + k), 0);
+  for (let k = 0; k < 5; k++) { m.w8(G(CS.jx + k), 0); m.w8(G(CS.jy + k), 0); }
   const np = partySize(m);
   m.w8(G(-15305), np);
   const scripted = s16(m.u16(G(-15100))) > 0;
@@ -289,6 +321,12 @@ function beginFight(st: W6State, emit: Emit): void {
   const load = io.loadMonster;
   io.loadMonster = (id, dest) => { ids.push(id); load(id, dest); };
   startEncounter(c, io);
+  // after LAB_0A31: the entry line flag -10862 and the front flag -10840 from the previous state (0x12 = the one without the line), then state 0xb's
+  // formation LAB_0A69 (combat-screen.ts; the rows from the last view redraw). The entry animation LAB_0A89 is the view's (remake/combat-view.ts).
+  const prevState = s16(m.u16(G(-18608)));
+  m.w16(G(CS.entryMsg), prevState === 0x12 ? 0 : 1); m.w16(G(CS.front), prevState === 0x12 ? 1 : 0);
+  m.w16(G(CS.rows), frontRows(st));
+  placeGroups(sceneCtxOf(st));
   m.w16(G(-18610), 0xd);
   st.fight = { round: 0, scripted, ids, plans: Array.from({ length: np }, () => null) };
   st.mode = 'combat';
@@ -949,6 +987,8 @@ function buildWorld(files: FileSet, a: W6Assets | undefined): W6World {
   if (!a || a.levels.length < LEVELS) throw new Error('wizardry6: the dungeon levels are not bound (W6Engine.withAssets; npm run w6:levels generates them)');
   const scenario = get('scenario.dbs');
   const xp = Array.from({ length: 14 }, (_, t) => Array.from({ length: 16 }, (_, l) => { const o = (t * 16 + l) * 4; return ((scenario[o] << 24) | (scenario[o + 1] << 16) | (scenario[o + 2] << 8) | scenario[o + 3]) | 0; }));
+  // the monster pictures MON00..MON63.PIC first (the shell fetches each on demand and reruns the load: before any heavy work); optional (combat-screen.ts draws them)
+  const pics = Array.from({ length: SEC8.count }, (_, n) => (files.read(`MON${String(n).padStart(2, '0')}.PIC`) ?? files.read(`mon${String(n).padStart(2, '0')}.pic`)));
   const bane = get('Bane');
   // the creation tables are read from the user's Bane (strings and instruction immediates, game-rules 13.6); the roster file is the user's pcfile.dbs when it is there
   const chargen = readChargenTables(codeHunk(bane), dataHunk(bane));
@@ -958,7 +998,7 @@ function buildWorld(files: FileSet, a: W6Assets | undefined): W6World {
   const wfont = [0, 1, 2, 3, 4].map(k => opt(`WFONT${k}.EGA`)), wport = [1, 2, 3].map(k => opt(`WPORT${k}.EGA`));
   // mazedata.ega: the top strip's cels (msgwin.ts topStrip); optional within the screen files
   const mazedata = opt('mazedata.ega');
-  const screenFiles = wfont.every(Boolean) && wport.every(Boolean) ? { wfont: wfont as Uint8Array[], wport: wport as Uint8Array[], ...(mazedata ? { mazedata } : {}) } : undefined;
+  const screenFiles = wfont.every(Boolean) && wport.every(Boolean) ? { wfont: wfont as Uint8Array[], wport: wport as Uint8Array[], ...(mazedata ? { mazedata } : {}), ...(pics.some(Boolean) ? { pics } : {}) } : undefined;
   return { screenFiles, base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
 }
 

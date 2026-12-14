@@ -6,7 +6,9 @@
  */
 import { W6Fonts, renderPlayScreen, statusTablesFrom, commandIcons, type W6Screen, type W6PlayWindows } from '../screen';
 import { celsFromMazedata, topStrip, type W6Cels } from '../msgwin';
+import { D as CS, allyShrink, combatOpen, haveAllies, roundOpen, type W6CombatWindows } from '../combat-screen';
 import { A4 } from './image';
+import { OverlayBytes } from './combat-view';
 import type { W6State } from './engine';
 
 const G = (d: number) => A4 + d;
@@ -22,6 +24,7 @@ export function screenKey(st: W6State, sidestep: boolean): string {
   const m = st.m, n = Math.max(0, Math.min(6, m.s16(G(-15306))));
   const t = topInputs(st);
   let h = `${st.mode}|${n}|${sidestep ? 1 : 0}|${t.eff.join(',')}|${t.facing}|${t.k18308}|`;
+  if (st.mode === 'combat') h += combatKey(st);
   for (let i = 0; i < n; i++) {
     h += m.s16(G(-15318) + 2 * i) + ':';
     const b = G(-17922) + i * 0x1b0;
@@ -32,7 +35,19 @@ export function screenKey(st: W6State, sidestep: boolean): string {
   return h;
 }
 
-export interface W6ScreenPicture { screen: W6Screen; windows: W6PlayWindows; indices: Uint8Array }
+/** what the combat windows show: the group count, each group's name flag, count and members' state / status bytes, the allies (group 6) */
+function combatKey(st: W6State): string {
+  const m = st.m, n = Math.max(0, Math.min(4, m.s16(G(CS.groups))));
+  let h = `c${n}|`;
+  for (const g of [...Array.from({ length: n }, (_, k) => k + 1), 6]) {
+    const P = m.u32(G(CS.members + 4 * g)), R = m.u32(G(CS.records + 4 * g)), c = m.u8(P + 413);
+    h += `${c}.${m.u8(P + 412)}.${m.u8(R)}:`;
+    for (let i = 0; i < c; i++) h += `${m.u8(P + 44 * i + 34)}${m.u8(P + 44 * i + 16)}${m.u8(P + 44 * i + 17)},`;
+  }
+  return h;
+}
+
+export interface W6ScreenPicture { screen: W6Screen; windows: W6PlayWindows; indices: Uint8Array; combat?: W6CombatWindows }
 
 const celCache = new WeakMap<Uint8Array, W6Cels>();
 /** the user's mazedata.ega as the compose list and graphics (parsed once per file) */
@@ -53,8 +68,13 @@ export function drawTop(st: W6State, pic: { screen: W6Screen; windows: W6PlayWin
   return true;
 }
 
-/** null when the user's files lack the fonts / portraits */
-export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, toggle = 0): W6ScreenPicture | null {
+/**
+ * null when the user's files lack the fonts / portraits. In combat the screen is the exploration screen the fight started from with the combat
+ * windows over it (combat-screen.ts: LAB_0AB5's windows; once `round` the round start of LAB_0C9F with the group list, and the allies' shrunken view);
+ * the game's party order menu in the group window (LAB_0C05) is not ported, so that window stays blank. The group list's able counts are written
+ * to a layer over the engine's memory, never to the engine state.
+ */
+export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, toggle = 0, round = true): W6ScreenPicture | null {
   const f = st.world.screenFiles;
   if (!f) return null;
   const m = st.m, n = Math.max(0, Math.min(6, m.s16(G(-15306))));
@@ -66,9 +86,20 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   // the engine's template party (no formation written) stands in positions 0..n-1 (engine choice; the game's LAB_037C gives the first free position)
   if (new Set(party.map(p => p.pos)).size !== party.length || party.some(p => p.pos < 0 || p.pos > 5)) party.forEach((p, i) => { p.pos = i; });
   const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(G(-30602) + 2 * k)));
-  const explore = st.mode === 'explore';
-  const { screen, windows } = renderPlayScreen({ fonts: new W6Fonts({ wfont: f.wfont }), wport: f.wport, party, tables, msg: id => st.world.msg?.(id), explore, draw });
+  const explore = st.mode === 'explore', fight = st.mode === 'combat';
+  const msg = (id: number) => st.world.msg?.(id);
+  const { screen, windows } = renderPlayScreen({ fonts: new W6Fonts({ wfont: f.wfont }), wport: f.wport, party, tables, msg, explore: explore || fight, draw });
   if (explore && sidestep && windows.cmd) commandIcons(screen, windows.cmd, true);
+  let combat: W6CombatWindows | undefined;
+  if (fight) {
+    const om = new OverlayBytes(m);
+    combat = combatOpen(screen, windows);
+    if (round) {
+      roundOpen(screen, windows, combat, om, A4, msg);
+      if (haveAllies(om, A4)) allyShrink(screen, windows, combat, om, A4, msg);
+    }
+    screen.flush();
+  }
   if (st.mode !== 'create') drawTop(st, { screen, windows }, toggle);
-  return { screen, windows, indices: screen.indices() };
+  return { screen, windows, indices: screen.indices(), ...(combat ? { combat } : {}) };
 }
