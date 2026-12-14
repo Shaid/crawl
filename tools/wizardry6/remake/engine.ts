@@ -37,6 +37,8 @@ import type { Ctx } from '../planner';
 import { commitMenu, runMenu, type MenuInfo, type MenuRun } from './menu';
 import type { MenuWait } from '../combat-menu';
 import { runNpc, talkLines, UNPORTED, type NpcInfo, type NpcRun } from './npc-run';
+import { runCamp, campGate, canUse, campText, type CampInfo, type CampRun } from './camp-run';
+import type { CampWait } from '../camp-magic';
 import { soundFile } from '../sound';
 import { withPresentation, soundTimes } from '../sound-calls';
 import type { NpcWait } from '../npc';
@@ -71,6 +73,9 @@ export type W6Cmd =
   | { kind: 'move'; dir: Dir }
   | { kind: 'turn'; by: 1 | -1 }
   | { kind: 'camp' }
+  /** the options menu's SPELL / USE (LAB_0898 cases 2 / 3) for member `who`: the cast or use (camp-magic.ts) then takes menuKey / menuClick */
+  | { kind: 'cast'; who: number }
+  | { kind: 'use'; who: number }
   | { kind: 'pickLock'; who: number }
   /** EQUIP (LAB_15F5) for member `who`: inventory row `slot` goes into the first category that offers it (or category `cat`); the rest is kept where the game still allows it */
   | { kind: 'equip'; who: number; slot: number; cat?: number }
@@ -114,7 +119,7 @@ export type W6Cmd =
   | { kind: 'begin' };
 
 export type W6Event = { tick: number; what: string; [k: string]: unknown };
-export type Mode = 'create' | 'explore' | 'combat' | 'loot' | 'chest' | 'fountain' | 'npc' | 'over';
+export type Mode = 'create' | 'explore' | 'combat' | 'loot' | 'chest' | 'fountain' | 'npc' | 'camp' | 'over';
 export interface Pose { level: number; x: number; y: number; facing: number }
 
 export interface FightInfo {
@@ -149,6 +154,8 @@ export interface W6State {
   fountain?: { idx: number } | null;
   /** an NPC meeting in progress (state 0x12, npc-run.ts): the generator state it began from and the player's inputs so far */
   npc?: NpcInfo | null;
+  /** SPELL / USE outside combat in progress (states 0x13 / 0x14, camp-run.ts): the generator state it began from and the player's inputs so far */
+  camp?: CampInfo | null;
   /** does turning in place also run the world tick? (code reading of LAB_08A7 says yes, not confirmed in play; default off) */
   tickOnTurn: boolean;
   /** the roster file (PCFILE.DBS layout: 24-byte header, 16 x 432-byte records); its slot flags live in memory at A4-29122 as in the game */
@@ -823,6 +830,42 @@ function doRound(st: W6State, emit: Emit, ordered = false): void {
   f.menu = newMenu(st);
 }
 
+export const campDeps = (st: W6State) => ({ msg: (id: number) => st.world.msg?.(id), item: (id: number) => itemRecord(st.world, id).slice() });
+export function campRun(st: W6State, info: CampInfo = st.camp!): CampRun { return runCamp(st.m, info, campDeps(st)); }
+function campWaitOf(st: W6State): CampWait | null { try { return st.camp ? campRun(st).wait : null; } catch { return null; } }
+/** LAB_0898's SPELL / USE for member `who` (the member pick LAB_0768 is the command's): LAB_081A's gate (sound 0 when refused), USE's carried rows */
+function beginMagic(st: W6State, kind: 'cast' | 'use', who: number, emit: Emit): void {
+  const m = st.m;
+  if (who < 0 || who >= partySize(m)) { emit('refused', { why: 'no such member', cmd: kind }); return; }
+  if (!campGate(m, who)) { emit('sound', { n: 0, routine: 'LAB_081A' }); emit('refused', { why: 'cannot act', cmd: kind }); return; }
+  if (kind === 'use' && !canUse(m, who)) { emit('refused', { why: 'nothing to use', cmd: kind }); return; }
+  syncPose(st);
+  st.camp = { rng0: [...st.rng.s] as [number, number, number], inputs: [], kind, who, mouse: 1 };
+  st.mode = 'camp';
+  emit(kind === 'cast' ? 'camp-cast' : 'camp-use', { who });
+  doMagic(st, null, emit);
+}
+/** one input to SPELL / USE (null: run to the first wait); at its end the writes and the generator are committed */
+function doMagic(st: W6State, input: CampInfo['inputs'][number] | null, emit: Emit): void {
+  const info = st.camp!;
+  let before = 0;
+  if (input) { try { before = campRun(st).fx.length; } catch { before = 0; } info.inputs.push(input); }
+  let run: CampRun;
+  try { run = campRun(st, info); } catch (e) { if (input) info.inputs.pop(); emit('refused', { why: `camp: ${(e as Error).message}`, cmd: 'camp' }); return; }
+  const fx = run.fx.slice(before);
+  soundFx(fx, emit, 'camp');
+  for (const [name, hex] of fx) if (name === 'LAB_1E58') emit('camp-eye', { power: parseInt(hex.slice(0, 4), 16) });   // WIZARD EYE's map: not drawn yet
+  if (!run.done) return;
+  const replay = { info: { ...info, inputs: [...info.inputs] }, undo: [...run.mem.over.keys()].map(a => [a, st.m.u8(a)] as [number, number]) };
+  for (const [a, v] of run.mem.over) st.m.w8(a, v);
+  st.rng.s = [...run.rng.s] as [number, number, number];
+  st.camp = null;
+  const { line } = campText(run.fx);
+  if (line !== null) emit('message', { id: line, text: st.world.msg?.(line), routine: 'strip' });
+  emit('camp-done', { kind: info.kind, who: info.who, replay });
+  st.mode = 'explore';
+}
+
 function doCamp(st: W6State, emit: Emit): void {
   const c = ctx(st), fx: Effect[] = [];
   const interrupted = restParty(c, fx) === 1;
@@ -991,6 +1034,10 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
     case 'loot':
       if (cmd.kind === 'take' || cmd.kind === 'takeAll' || cmd.kind === 'leaveLoot') return doLoot(st, cmd, emit);
       return refuse('loot screen');
+    case 'camp':
+      if (cmd.kind === 'menuKey') return doMagic(st, { key: cmd.key & 0xff }, emit);
+      if (cmd.kind === 'menuClick') return doMagic(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
+      return refuse(st.camp?.kind === 'use' ? 'using an item' : 'casting a spell');
     case 'npc':
       if (cmd.kind === 'menuKey') return doNpc(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doNpc(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
@@ -1019,6 +1066,7 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       }
       return;
     case 'camp': return doCamp(st, emit);
+    case 'cast': case 'use': return beginMagic(st, cmd.kind, cmd.who, emit);
     case 'pickLock': return doPickLock(st, cmd.who, emit);
     case 'equip': case 'unequip': return doEquip(st, cmd, emit);
     case 'encounter': {
@@ -1207,6 +1255,8 @@ export interface W6View {
   /** an NPC meeting ('npc' mode): the NPC's index and name, what the meeting waits for (the option menu with its regions, the member pick, a
    *  typed line of the talk unit: 'line', or its key wait: 'more'), the talk window's rows (the user's text at run time, never stored) */
   npc: { index: number; name: string; wait: NpcWait | null; talk: string[] } | null;
+  /** SPELL / USE outside combat ('camp' mode): who, which, what it waits for (the realm panel, the spell list, the power, the item list, the member pick, with their regions) */
+  camp?: { kind: 'cast' | 'use'; who: number; wait: CampWait | null } | null;
 }
 export interface RosterEntry { slot: number; name: string; cls: string; race: string; level: number; inParty: boolean }
 export interface CreateView {
@@ -1264,6 +1314,7 @@ function viewOf(st: W6State): W6View {
     chest: st.chest ? { disarmed: st.chest.disarmed, sprung: st.chest.sprung, letters } : null,
     create: st.mode === 'create' ? createView(st) : null,
     npc: st.npc ? { index: s16(m.u16(G(-15102))), name: npcName(st, s16(m.u16(G(-15102)))), ...npcViewOf(st) } : null,
+    camp: st.camp ? { kind: st.camp.kind, who: st.camp.who, wait: campWaitOf(st) } : null,
   };
 }
 
@@ -1297,7 +1348,7 @@ const toB64 = (b: Uint8Array): string => { let t = ''; for (const x of b) t += S
 // ---- save / restore -------------------------------------------------------------------------------------------------------------------------------------------------------------
 function saveState(st: W6State): Uint8Array {
   const create = st.create ? { name: st.create.name, slot: st.create.slot, rng0: st.create.rng0, inputs: st.create.inputs } : null;
-  const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
+  const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, camp: st.camp ?? null, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
     roster: toB64(st.roster), create };
   return new TextEncoder().encode(JSON.stringify(o));
 }
@@ -1309,7 +1360,7 @@ function restoreState(world: W6World, bytes: Uint8Array): W6State {
   const rng = new W6Rng(o.rng);
   // v1 saves (before creation) carry no roster: they start from the world's roster file
   const roster = o.roster ? b64(o.roster) : (world.pcfile ?? emptyPcFile()).slice();
-  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, tickOnTurn: o.tickOnTurn, roster, create: o.create ?? null };
+  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, tickOnTurn: o.tickOnTurn, roster, create: o.create ?? null };
   if (st.create) creation(st);                   // replays the creation's inputs; its generator ends where the save's did
   return st;
 }
@@ -1409,6 +1460,10 @@ export function describeEvent(e: W6Event): string {
     case 'drink': return `${t('name')} drinks${e.text ? `: ${e.text}` : ''}`;
     case 'fountain-left': return 'the party leaves the fountain';
     case 'npc': return `the party meets ${t('name')}`;
+    case 'camp-cast': return `member ${(e.who as number) + 1} casts a spell`;
+    case 'camp-use': return `member ${(e.who as number) + 1} uses an item`;
+    case 'camp-done': return e.kind === 'cast' ? 'the spell is done' : 'the item is put away';
+    case 'camp-eye': return `(the map of WIZARD EYE, power ${e.power}: not drawn yet)`;
     case 'npc-unported': return `(${e.action}: not ported yet)`;
     case 'sound': return e.sample !== undefined ? `(sample ${e.sample} loaded)` : `(sound ${e.n})`;
     case 'npc-fight': return 'the meeting turns into a fight';
@@ -1476,4 +1531,5 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Combat sounds of the spell dispatcher, breath, item / hide / run and the vanish animation', grade: 'open', note: 'TODO w6-sound-combat-calls-2' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
+  { area: 'SPELL / USE outside combat (LAB_1DA6 -> LAB_1F67 / LAB_1F42, KNOCK-KNOCK, key items, level keys, result line)', grade: 'harness', note: 'camp-magic.ts, camp-run.ts, game-rules 29; the options menu LAB_0898 is not ported (cast / use commands stand in, w6-options-menu); WIZARD EYE\'s map not drawn (w6-wizard-eye)' },
 ];

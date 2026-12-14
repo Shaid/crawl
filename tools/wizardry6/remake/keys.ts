@@ -38,6 +38,8 @@ export class W6Keys {
     if (v.gameOver) return null;
     if (v.mode === 'create' && v.create) return this.createKey(code, v, ch);
     if (v.mode === 'npc') return this.npcKey(code, v, ch);
+    // SPELL / USE outside combat (camp-magic.ts): the picks take the game's keys through LAB_1DB4 (key string message 0x7d1, hyp: the same codes as the order menu's)
+    if (v.mode === 'camp') return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
     const digit = /^Digit([1-6])$/.exec(code);
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }
     switch (v.mode) {
@@ -84,6 +86,8 @@ export class W6Keys {
       case 'KeyQ': case 'ArrowLeft': return { kind: 'turn', by: -1 };
       case 'KeyE': case 'ArrowRight': return { kind: 'turn', by: 1 };
       case 'KeyR': return { kind: 'camp' };
+      case 'KeyC': return { kind: 'cast', who: this.sel };
+      case 'KeyT': return { kind: 'use', who: this.sel };
       case 'KeyU': return { kind: 'pickLock', who: this.sel };
       case 'KeyM': return { kind: 'encounter' };
       case 'KeyK': return { kind: 'chest' };
@@ -207,6 +211,6 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
     out.push(`${me.name}: ${me.items.slice(0, me.carried).map((n, r) => `${r === k.isel ? '>' : ''}${n}${worn.has(r) ? ` [${worn.get(r)}]` : ''}`).join(', ') || '(nothing carried)'}   armour ${me.armour.join('/')}`);
   }
   out.push('', ...log.slice(-12));
-  out.push('', 'W/S/A/D move, Q/E turn, R camp, U pick lock, I next item, X wear it, V take it off, M wandering fight, K chest (debug)');
+  out.push('', 'W/S/A/D move, Q/E turn, R camp, C cast, T use, U pick lock, I next item, X wear it, V take it off, M wandering fight, K chest (debug)');
   return out;
 }

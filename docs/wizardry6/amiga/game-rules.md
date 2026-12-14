@@ -22,9 +22,11 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 | 3 Spells and skills | 82-row spell table (realm, level, SP cost, caster mask) and who-can-learn mask (code + data); caster groups; spell tier from skill (`skill/18+1`); SP pools per realm; known-spell bitset; skill array offsets and the 30 skill names | per-spell effects (`CODE+0x289a4`, `0x27b26`, `0x2ebb6`, `0x2ef36`), skill use and skill-point award, mapping of class to caster group |
 | 4 World | chest trap names, loot table drives chest contents (code/data) | rest, food, poison, doors/traps beyond movement, the 19 stubbed entity kinds, scripted events (section 6) |
 
-## 2026-12-14 status summary (pass 23)
+## 2026-12-14 status summary (pass 24)
 
-Fights now have their round sounds, and the NPC meeting's scene draws on the meeting's generator (section 28).
+Spells and items can be used outside combat (section 29): the options menu's SPELL / USE path, `LAB_1DA6` -> `LAB_1F67` (cast) / `LAB_1F42` (use) with the camp member pick, KNOCK-KNOCK, key items, level keys and the result line, is harness-verified (90 synthetic vectors with 58 effect cases + 30 retail-hash vectors, all equal) and runs in the engine's `camp` mode. Correction: `LAB_1D0D` / `LAB_1CCB` are the chest menu's SPELL, not the camp's. Open: the options menu `LAB_0898` itself, WIZARD EYE's map.
+
+Pass 23: Fights now have their round sounds, and the NPC meeting's scene draws on the meeting's generator (section 28).
 
 * **Round sounds:** the attack, weapon effects, status line, spell damage, executor and round driver make their sound and delay calls at the game's points, with the game's arguments. They equal the game's call stream on all 414 combat vectors re-run under Unicorn. The engine sends them as timed sound events (step length hyp); the shell plays them.
 * **Meeting scene:** the engine runs the scene's routines on the meeting's memory and generator. Whole meetings with the scene live under Unicorn give the same generator at every wait (40 vectors).
@@ -1008,7 +1010,7 @@ Vectors (synthetic fonts, text, tables and item records): `oracle/screen5-{spell
 
 ### 19.4 Open
 
-- Out-of-combat casting and item use. The camp's cast command calls `LAB_1D0D` (`CODE+0x4e870`, one caller at `CODE+0x4fd3c`), which takes its spell from `LAB_1CCB` (`CODE+0x4db9c`), a separate picker with the same blink state and realm pens but its own windows and regions (`LAB_1CBC`, `LAB_1CAF`, `LAB_1CC2`, `LAB_1CC5`, `LAB_1CAC`), then casts through `LAB_1C80` / `LAB_1B9A` / `LAB_1BEA` / `LAB_1D10`. Next steps: harness `LAB_1CCB` as screen5.py does `LAB_0B92` (the `realmPanel` / `listFrame` / `putNumber` ports may serve if they compare equal), then `LAB_1D0D`'s casting path, then wire a camp mode in the engine (TODO `w6-remake-camp-cast`).
+- ~~Out-of-combat casting and item use~~: done in pass 24 (section 29). Correction: `LAB_1D0D` / `LAB_1CCB` (one caller, CODE+0x4fd3c) are the chest menu's SPELL option, not the camp's; that picker is still open (`w6-chest-spell`).
 - The frames of `LAB_0AFD` other than the blink, and the blink's true rate.
 - The meaning of pseudo `+15` / `+43`; A4-18598 from the user's settings.
 
@@ -1836,6 +1838,72 @@ Test `__tests__/npc-meeting-scene.test.ts`. At every wait the generator, the pic
 * `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc_scene.py meeting tools/wizardry6/oracle/npc-scene-meeting-vectors.json --n 40 --seed 21`.
 * Tests: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/combat-sound.test.ts tools/wizardry6/__tests__/npc-meeting-scene.test.ts tools/wizardry6/remake/engine.test.ts tools/wizardry6/remake/npc.test.ts`.
 * Other sets: `W6_SOUND_<FAMILY>_VECTORS`, `W6_NPC_SCENE_MEETING`.
+
+## 29. Pass 24 (2026-12-14): SPELL and USE outside combat
+
+**Correction to 19.4.** `LAB_1D0D` / `LAB_1CCB` are not the camp's cast command: their one caller (CODE+0x4fd3c) is the chest loop, so they are the chest menu's SPELL option (**code**). Casting and using outside combat go through the exploration options menu and the main loop's state dispatcher, below.
+
+### 29.1 The path (code)
+
+* The options menu `LAB_0898` (CODE+0x138ce, exploration region 4) offers nine items, messages 0x7d5..0x7dd (search, review, spell, use, open, order, rest, disk, exit).
+* SPELL: the member pick `LAB_0768(0x7ed, 1)` into A4-15304, the gate `LAB_081A` (CODE+0x12676: condition byte +417, timers +292 and +293 all 0; else sound 0), then A4-18610 = 0x13 and the menu's return state 5.
+* USE: the same, plus the member's record +428 above 0; state 0x14.
+* The state dispatcher `LAB_1DA6` (CODE+0x504f8) clears A4-3078 / -3076, sets the blink A4-10596 = -1, calls `LAB_1F67(A4-15304)` (0x13) or `LAB_1F42(A4-15304)` (0x14) and sets the state back to 5.
+
+### 29.2 Cast `LAB_1F67` (CODE+0x54b08), harness
+
+1. Key string message 0x7d1 into A4-3088; A4-11722 = 0; the command window's begin; window (0, 19, 19, 5, priority 10, border -4) filled with 0x20, pen 3.
+2. The spell pick `LAB_1EF7`: the combat pick `LAB_1908` / `spellPick` (19.1) with A4-3088 as its key string; a target-kind-1 spell asks the camp member pick `LAB_1DC8(0x7ee)` into A4-9760.
+3. Points: record +40 + 4 x realm -= spell byte 2 x power. No fizzle roll.
+4. The effect `LAB_1EA4(caster, spell, power, A4-9760)` (CODE+0x524ca): the NPC module's `LAB_18BB` (25.4) without its member lines and spells 50 / 56, plus 39 KNOCK-KNOCK (`LAB_1E0A`), 60 (`LAB_1E58`, the map display) and 62 (nothing).
+5. Stamina: record +28 -= Random(power) + spell level + power; below 0 it is 0 and the faint timer +292 = Random(6) + 6.
+6. Window destroyed, command window ended, `fillDivider(row 18, 0)`, `dividerMark(row 24, 0)`, and with A4-3078 above 0 the result line `LAB_1E02(A4-3078)`.
+
+KNOCK-KNOCK `LAB_1E0A`: `LAB_1E04` finds, from the block byte 1728 + region, a kind-7 entity on the party's cell whose field (facing x 2, width 2) is 1 or 2. diff = operand & 0x1f; roll = (R(2p) + R(2p) + R(2p) + 3) / 2. Result 1 when roll < diff, 2 when the field is 2 and diff is 0, else 0: `LAB_1E01` clears the door word A4-18146[facing] and the entity's bits and plays sound 4. A4-3078 = 0x841 + result, A4-3076 = result (**harness**).
+
+The camp member pick `LAB_1DC8` (window (0, 19, 19, 5, prio 0x19, -4), tile text 0x7eb, text 0x7ec, the prompt on row 18 at column 10 - (len + 6) / 2, the cancel cell on row 18, start selection -1; key 2: sel >= 2 ? sel - 2 : -1) and the input wait `LAB_1DB4` (keys through A4-3088 via JT -32412, an unmapped key loops with no idle step; clicks through JT -32616; a click that misses, or any click in keyboard mode, runs the idle step: with A4-11722 = 0 the torch frame flips, the view is redrawn (JT -32358) and the blink runs if the frame equals the saved one, else `LAB_1DAE` (Random(40) <= 0: sound Random(3) + 10); then A4-11722 = (A4-11722 + 1) mod 10) are **harness**.
+
+The result line `LAB_1E02`: `fillDivider(row 18)`, flush, the message centred on row 18 in pen 0x12, sound 0 when A4-3076 is set, the pause `LAB_1DBE(A4-18604 / 2)`, `fillDivider` again (**harness**).
+
+### 29.3 Use `LAB_1F42` (CODE+0x5430a), harness
+
+* Windows: title (0, 19, 19, 5, prio 10, -4), list (20, 19, 20, 5, prio 20, -5). Title: message 0x7f1 with '$' replaced by the member's name in lower case, on row 18 at column 10 - (len + 1) / 2; `dividerMark(row 24)`; prompt 0x7f2 at (2, 1) in pen 0x12; the list frame; flush.
+* The list: A4-7888 rows, A4-7932 = row -> slot (worn slots, then pack slots + 10); names at A4-9758 + 16 x slot, counts at A4-8674 + 2 x slot from the stackable table A4-31716. Cancel text 0x7f3; regions 0..4; the loop is the combat item pick's (19.2) bounded by A4-7888, rows drawn by `LAB_1F39`.
+* On a choice (in this order):
+  1. The key-item check `LAB_1ECB`: a kind-0x13 entity whose word 0 is the item id sets the level's flag bits from its operand bytes, then plays its sound (operand >= 14: loads that sample through `LAB_1DA9` unless it is A4-15098 already, then sound 14) and sets A4-18148 = index + 1; a kind-7 door whose word 1 is the item id with field 1 or 2 is unlocked (A4-3078 = 0x841, A4-3076 = 0). Either uses one charge.
+  2. An item spell (item word +28 nonzero): a target-kind-1 spell asks the member pick 0x7f0 (cancel ends it); then one charge and the effect `LAB_1EA4`.
+  3. A level key (byte +69 = 4, word +24 = the level): set bits on the level's two flag tables (byte +26 cleared, +27 set); one charge.
+  4. Kind 5 (+69 = 5): level 8 sets A4-18136 = 1 (levitation); elsewhere A4-3078 = 0x807, A4-3076 = 1.
+  5. Else A4-3078 = 0x7fe, A4-3076 = 1.
+* The charge routine `LAB_1DFB` is `useOne` (npc-script.ts) and its empty-hand reset `LAB_1DE6` is the NPC module's (**harness**).
+
+### 29.4 The harness
+
+`oracle/camp.py` runs `LAB_1DA6` with the state 0x13 or 0x14, everything below it for real, and stubs only: the view redraw `LAB_057D` (logged), the pause `LAB_1DBE` (logged), WIZARD EYE's map `LAB_1E58` (logged with its power), the sample loader `LAB_1DA9` (logged, writes A4-15098). The world: an entity block with kind-7 doors and kind-0x13 key spots on the party's cell, the pose, level, door words, flag tables, party effects, torch frame and tick. Agents click or type through the picks (repeat clicks on the realm and power, stray clicks for the idle step). Compared: the picture and regions at every wait, the final picture, the generator, the log, the party records, effects, globals (A4-9760, -3078, -3076, -18136, -18148, -15098, -11736, -11722, -10596, -18610, -7888), flag tables, door words and a hash of the entity block.
+
+* Synthetic: 90 vectors kept from 900 (every feature at least once, rarest first), every one equal; 58 effect cases, the four result lines (0x841, 0x842, 0x7fe, 0x807), knock sound 4, key spots with sample loads and sound 14, level keys, levitation, WIZARD EYE, idle steps with view redraws, both input modes, both commands.
+* Retail: 30 vectors on the user's fonts, portraits, tables and messages (hashes only), every one equal.
+* Null controls: the generator, a spell cost byte, the key string, an item's spell word, the facing (`__tests__/camp.test.ts`).
+* Not hit: KNOCK-KNOCK's hard-door line 0x843 (field 2, diff 0) has no vector (**code** only).
+
+### 29.5 In the remake
+
+* `camp-magic.ts`: `campState` (`LAB_1DA6`), `campCast`, `campUse`, `campEffect`, `knock`, `memberPickCamp`, `spellPickCamp`; the combat pick and the NPC module's effect and charge ports are reused.
+* Engine (`remake/camp-run.ts`, `engine.ts`): commands `{ kind: 'cast', who }` / `{ kind: 'use', who }` stand in for `LAB_0898`'s SPELL / USE (the options menu is not ported). They test the gate `LAB_081A` (sound 0 and a refusal), USE's +428 test, then enter mode `camp`. `menuKey` / `menuClick` feed the picks. As the NPC meeting, the run replays from its start generator with the inputs so far on a copy-on-write layer; at the end the writes and the generator are committed, the result line goes out as a `message` (`routine: 'strip'`), sounds through `soundFx`, and the mode is back to `explore`. `camp` is saved and restored. Engine choices: mouse mode; the pause and WIZARD EYE store no input (`camp-eye` event); an answered wait runs no idle step.
+* Shell: `screen-view.ts` replays the run on the live play screen; `view-factory.ts` sends clicks in `camp` mode as `menuClick`; keys C (cast) and T (use) for the selected member, and the cursor keys / Return / Esc in the picks (`keys.ts`).
+
+### 29.6 Open
+
+* The options menu `LAB_0898` itself (its window, the nine items, the member pick `LAB_0768`, and SEARCH / REVIEW / OPEN / ORDER / DISK): next step is a harness of `LAB_0898` with its waits, as `screen4.py` does `LAB_0C05`, then wire region 4 to it.
+* WIZARD EYE's map `LAB_1E58`: drawing not harnessed.
+* The pause `LAB_1DBE`'s frames and the idle step's timing in the shell (the shell does not run idle steps while a pick waits).
+* KNOCK-KNOCK's hard-door line 0x843 has no dedicated vector in the committed set.
+
+### 29.7 Rerun
+
+* `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/camp.py tools/wizardry6/oracle/camp-vectors.json --n 900 --seed 5 --keep 90` (about 5 minutes).
+* `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/camp.py tools/wizardry6/oracle/camp-retail.json --n 60 --seed 7 --retail --keep 30`.
+* Tests: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/camp.test.ts tools/wizardry6/remake/camp.test.ts`. Other sets: `W6_CAMP`, `W6_CAMP_RETAIL`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

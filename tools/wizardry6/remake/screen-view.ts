@@ -10,8 +10,10 @@ import { D as CS, allyShrink, combatOpen, haveAllies, roundOpen, type W6CombatWi
 import { A4 } from './image';
 import { MenuBytes, runMenu, type MenuInfo } from './menu';
 import type { MenuWait } from '../combat-menu';
-import { menuItem, npcDeps, type W6State } from './engine';
+import { campDeps, menuItem, npcDeps, type W6State } from './engine';
 import { NPC_STOP, runNpc, stopHooks } from './npc-run';
+import { runCamp } from './camp-run';
+import type { CampWait } from '../camp-magic';
 import type { NpcWait } from '../npc';
 
 const G = (d: number) => A4 + d;
@@ -30,6 +32,7 @@ export function screenKey(st: W6State, sidestep: boolean): string {
   const t = topInputs(st);
   let h = `${st.mode}|${n}|${sidestep ? 1 : 0}|${t.eff.join(',')}|${t.facing}|${t.k18308}|`;
   if (st.mode === 'npc' && st.npc) h += `|n${st.npc.rng0.join(',')}:${st.npc.inputs.length}`;
+  if (st.mode === 'camp' && st.camp) h += `|k${st.camp.rng0.join(',')}:${st.camp.inputs.length}`;
   if (st.mode === 'combat') h += combatKey(st) + `|m${st.fight?.menu ? `${st.fight.menu.rng0.join(',')}:${st.fight.menu.inputs.length}` : '-'}`;
   for (let i = 0; i < n; i++) {
     h += m.s16(G(-15318) + 2 * i) + ':';
@@ -59,6 +62,8 @@ export interface W6ScreenPicture {
   menuWait?: MenuWait | null;
   /** in an NPC meeting: what it waits for */
   npcWait?: NpcWait | null;
+  /** SPELL / USE outside combat: what it waits for */
+  campWait?: CampWait | null;
 }
 
 const celCache = new WeakMap<Uint8Array, W6Cels>();
@@ -99,7 +104,7 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   // the engine's template party (no formation written) stands in positions 0..n-1 (engine choice; the game's LAB_037C gives the first free position)
   if (new Set(party.map(p => p.pos)).size !== party.length || party.some(p => p.pos < 0 || p.pos > 5)) party.forEach((p, i) => { p.pos = i; });
   const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(G(-30602) + 2 * k)));
-  const explore = st.mode === 'explore' || st.mode === 'npc', fight = st.mode === 'combat';
+  const explore = st.mode === 'explore' || st.mode === 'npc' || st.mode === 'camp', fight = st.mode === 'combat';
   const msg = (id: number) => st.world.msg?.(id);
   const { screen, windows } = renderPlayScreen({ fonts: new W6Fonts({ wfont: f.wfont }), wport: f.wport, party, tables, msg, explore: explore || fight, draw });
   if (explore && sidestep && windows.cmd) commandIcons(screen, windows.cmd, true);
@@ -124,6 +129,12 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
     try { npcWait = runNpc(m, st.npc, npcDeps(st), { screen, windows }, npcStop === undefined ? undefined : stopHooks(npcStop)).wait; } catch (e) { stopped = e === NPC_STOP; /* else the engine refused that input */ }
     if (!stopped) screen.flush();
   }
+  // SPELL / USE outside combat (camp-run.ts): LAB_1DA6 replayed with the player's inputs so far, on this screen
+  let campWait: CampWait | null = null;
+  if (st.mode === 'camp' && st.camp) {
+    try { campWait = runCamp(m, st.camp, campDeps(st), { screen, windows }).wait; } catch { /* the engine refused that input */ }
+    screen.flush();
+  }
   if (st.mode !== 'create') drawTop(st, { screen, windows }, toggle);
-  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}) };
+  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}), ...(st.mode === 'camp' ? { campWait } : {}) };
 }
