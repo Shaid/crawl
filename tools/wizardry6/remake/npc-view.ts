@@ -3,10 +3,10 @@
  * slide-in (LAB_194A -> LAB_1776(0)), the slide-out (LAB_1776(1)), picture changes from the greeting box and the scripts (LAB_1764 / LAB_1709 /
  * LAB_1774), and the timed pauses (LAB_1796: n x 10 scene steps). Drawn by the ported routines (npc-scene.ts) from the user's MON<NN>.PIC. Pure (no DOM).
  *
- * The engine runs none of these (npc-run.ts): the meeting's replay reports them in order through `NpcSceneHooks`; `npcTimeline` records that list
- * (with the words the scene reads at each call: the grid, A4-8960, the forced sequences A4-9060) and the scene plays it on its own copy-on-write layer
- * over the engine's memory and its own generator (engine choice, as combat-view.ts), so a save and a replay are unaffected by how long the player
- * watched. Each replay of a meeting reports the same calls in the same order, so the list only grows while the meeting lasts; `played` marks where
+ * The engine runs them headless on the meeting's memory and generator (npc-run.ts `liveScene`, game-rules 28.4); the meeting's replay reports them in
+ * order through `NpcSceneHooks`; `npcTimeline` records that list with the meeting's generator and written bytes before each call, and the scene
+ * plays it on its own copy-on-write layer over the engine's memory, restored to those at each call, so its draws are the engine's; its idle steps
+ * between calls (the game's waits) are display only, so a save and a replay are unaffected by how long the player watched. Each replay of a meeting reports the same calls in the same order, so the list only grows while the meeting lasts; `played` marks where
  * the view is. A view made in the middle of a meeting (a load) plays what came before at once.
  *
  * Timing: each scene step costs `stepMs` (npc-scene.ts: an empty entry two 10 ms timer requests, code; drawing time hyp). A pause ends early on a
@@ -16,7 +16,7 @@
  */
 import { W6Rng } from '../rules';
 import { D, W6PicBank, type W6Bytes, type W6SceneCtx } from '../combat-screen';
-import { SD, frame, frameStep, initAnim, loadPicture, pauseSteps, pictureSteps, slideSteps, stepMs } from '../npc-scene';
+import { SD, frame, frameStep, initAnim, loadPicture, pauseSteps, slideSteps, stepMs } from '../npc-scene';
 import type { NpcSceneHooks } from '../npc';
 import { PLANE, type W6Screen, type W6PlayWindows } from '../screen';
 import { centred } from '../msgwin';
@@ -24,6 +24,7 @@ import type { Mem } from '../combat';
 import { A4 } from './image';
 import { npcDeps, seedToRng, SCENE_BASE, type W6State } from './engine';
 import { runNpc, type NpcDeps, type NpcInfo } from './npc-run';
+import type { MenuBytes } from './menu';
 import { OverlayBytes, VIEW_RECT } from './combat-view';
 
 export type NpcOpKind = 'open' | 'load' | 'init' | 'frame' | 'slide' | 'pause';
@@ -31,27 +32,30 @@ export interface NpcOp {
   k: NpcOpKind; a: number; b: number;
   /** the meeting's words at the call: the grid A4-15160 (10 words), A4-8960, A4-9060 (50 words), record +135 / +140, A4-8814 */
   grid: number[]; flag: number; force: number[]; pic: number; snd: number; sound: number;
+  /** the meeting's generator and the bytes it has written, before the call (the engine runs the scene on them: the view plays the call from there) */
+  rng: [number, number, number]; over: [number, number][];
 }
 const TIMED = new Set<NpcOpKind>(['open', 'slide', 'pause']);
 
 /** the meeting's picture calls in order, from a replay of the meeting over `base` (an error ends the list where it stood) */
 export function npcTimeline(base: W6Bytes, info: NpcInfo, deps: NpcDeps): NpcOp[] {
   const ops: NpcOp[] = [];
-  let mm: W6Bytes | null = null;
-  const words = (k: NpcOpKind, a = 0, b = 0): NpcOp => {
-    const m = mm!, u = (d: number) => m.u16(A4 + d);
-    return {
-      k, a, b, grid: Array.from({ length: 10 }, (_, i) => u(D.grid + 2 * i)), flag: u(SD.flag), force: Array.from({ length: 50 }, (_, i) => u(SD.force + 2 * i)),
-      pic: m.u8(A4 + SD.pic), snd: m.u8(A4 + SD.snd), sound: u(SD.sound),
+  const hooks = (m: MenuBytes, rng: W6Rng): NpcSceneHooks => {
+    const words = (k: NpcOpKind, a = 0, b = 0): NpcOp => {
+      const u = (d: number) => m.u16(A4 + d);
+      return {
+        k, a, b, grid: Array.from({ length: 10 }, (_, i) => u(D.grid + 2 * i)), flag: u(SD.flag), force: Array.from({ length: 50 }, (_, i) => u(SD.force + 2 * i)),
+        pic: m.u8(A4 + SD.pic), snd: m.u8(A4 + SD.snd), sound: u(SD.sound), rng: [...rng.s] as [number, number, number], over: [...m.over],
+      };
     };
-  };
-  const hooks: NpcSceneHooks = {
-    open: m => { mm = m; ops.push(words('open')); },
-    load: (pic, slot) => ops.push(words('load', pic, slot)),
-    init: (slot, col) => ops.push(words('init', slot, col)),
-    frame: m => { mm = m; ops.push(words('frame')); },
-    slide: flag => ops.push(words('slide', flag)),
-    pause: n => ops.push(words('pause', n)),
+    return {
+      open: () => ops.push(words('open')),
+      load: (pic, slot) => ops.push(words('load', pic, slot)),
+      init: (slot, col) => ops.push(words('init', slot, col)),
+      frame: () => ops.push(words('frame')),
+      slide: flag => ops.push(words('slide', flag)),
+      pause: n => ops.push(words('pause', n)),
+    };
   };
   try { runNpc(base, info, deps, undefined, hooks); } catch { /* the engine refused that input: the list as it stood */ }
   return ops;
@@ -166,13 +170,19 @@ export class W6NpcScene {
   private next(): boolean {
     const c = this.ctx(), m = this.mem;
     const op = this.ops[this.played++]!;
+    // the meeting's state before the call, as the engine ran it: the view's idle steps since the last call are display only
+    m.over.clear();
+    for (const [a, v] of op.over) m.over.set(a, v);
+    this.rng.s.splice(0, 3, ...op.rng);
     m.w16(A4 + SD.flag, op.flag);
     op.force.forEach((x, i) => m.w16(A4 + SD.force + 2 * i, x));
     switch (op.k) {
       case 'open':
+        // LAB_194A from the picture on (its sound choice was made: `op.sound`)
         m.w8(A4 + SD.rec + 135, op.pic); m.w8(A4 + SD.rec + 140, op.snd); m.w16(A4 + SD.sound, op.sound);
         this.opened = true;
-        this.cur = { kind: 'slide', gen: pictureSteps(c) };
+        loadPicture(c, op.pic, 4); m.w16(A4 + D.grid, 4); initAnim(c, 4, 0);
+        this.cur = { kind: 'slide', gen: slideSteps(c, 0) };
         break;
       case 'load': loadPicture(c, op.a, op.b); break;
       case 'init': initAnim(c, op.a, op.b); break;

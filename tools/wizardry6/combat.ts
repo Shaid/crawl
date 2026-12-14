@@ -21,6 +21,7 @@
  * -15136(A4). This corrects docs/wizardry6/amiga/game-rules.md 2.5, which read them the other way.
  */
 import { W6Rng } from './rules.ts';
+import { presenting, note, soundCall, delayCall, delay27, delayOf } from './sound-calls.ts';
 
 export const s16 = (v: number): number => ((v & 0xffff) ^ 0x8000) - 0x8000;
 const s8 = (v: number): number => ((v & 0xff) ^ 0x80) - 0x80;
@@ -172,6 +173,24 @@ export interface AttackIn {
   exec?: boolean;
 }
 
+/** LAB_0CD0's animation kind A5-120 for a party member's thrown or shot item: item subtype (slot byte +5) -> kind (CODE+0x1f4b2..0x1f53a); others none */
+const PARTY_ANIM: Record<number, number> = { 0: 5, 6: 10, 18: 13, 20: 11, 21: 12, 22: 7, 23: 9, 32: 14, 34: 3, 83: 7, 100: 14, 101: 14 };
+/** the same for a monster's ranged attack: record byte +0x83+hand -> kind (CODE+0x1f604..0x1f66e) */
+const MONSTER_ANIM: Record<number, number> = { 2: 6, 7: 9, 9: 10, 10: 10, 13: 8, 18: 8, 19: 8, 24: 8, 28: 12, 32: 14 };
+
+/**
+ * LAB_0EE1 (CODE+0x24862) with LAB_0D9F (CODE+0x21940), the missile / thrown-item animation, as far as the sound and delays go: nothing when A4-10484 is 1
+ * (a spell took over) or when a party member aims at the party; else the round's scene to the end of its frame (LAB_0E1F), sound A4-10486, the three
+ * steps, and with `flag` 1 (the item casts) LAB_0E21(2). The pictures are the scene's (not ported).
+ */
+export function hitAnim(m: Mem, a4: number, flag: number): void {
+  if (m.u16(a4 - 10484) === 1) return;
+  const ag = m.u16(a4 - 15138), ai = m.s16(a4 - 15136);
+  if (ag === 0 && m.u8(m.u32(a4 - 15266) + ai * 0x2c + 31) === 0) return;
+  soundCall(m.u16(a4 - 10486));
+  if (flag === 1) delayCall(2);
+}
+
 /** LAB_0CD0 (CODE+0x1f33e). Returns the effect log; state changes are made through `m` and `rng`. */
 export function resolveAttack(m: Mem, rng: W6Rng, x: AttackIn): Effect[] {
   const { a4, attacker: A, hand: h, kind: k } = x;
@@ -191,6 +210,9 @@ export function resolveAttack(m: Mem, rng: W6Rng, x: AttackIn): Effect[] {
   let s62: number; // AC + attack-kind modifier
   let blk: number; // weapon block address
   let dmgWord: number; // weapon block first long
+  const pres = presenting();
+  let anim = -1; // A5-120: the animation kind (thrown / shot items, ranged monster attacks)
+  let animPlayed = false; // A5-160
 
   m.w16(a4 - 10488, 4);
 
@@ -204,14 +226,17 @@ export function resolveAttack(m: Mem, rng: W6Rng, x: AttackIn): Effect[] {
         const w = x.itemCastWord(m.u16(a4 - 17858 + slot * 8 + pr));
         if (w !== 0) spell = s16(w);
       }
+      if (pres && (k === 4 || k === 8)) anim = PARTY_ANIM[m.u8(a4 - 17853 + slot * 8 + pr)] ?? -1;
     }
   } else if (m.u8(MR(ag) + 0x80 + h) < 4) {
     if (m.u8(A + 0x2b) !== 0 && k !== 4 && k !== 8) rng.random(2);
     if (k === 4 || k === 8) {
       const kindByte = m.u8(MR(ag) + 0x83 + h);
       if (kindByte === 0x20) spell = s16(m.u16(MR(ag) + h * 16 + 0x44 + 2));
+      if (pres) anim = MONSTER_ANIM[kindByte] ?? -1;
     }
   }
+  if (pres && anim !== -1) { hitAnim(m, a4, spell !== -1 ? 1 : 0); animPlayed = true; }
 
   // ---- common base terms ----
   const sum = (g: number) => m.u8(MR(g) + 0x87) + m.u8(MR(g) + 0x88) + m.u8(MR(g) + 0x89);
@@ -255,13 +280,13 @@ export function resolveAttack(m: Mem, rng: W6Rng, x: AttackIn): Effect[] {
         dmgWord = m.u32(blk);
         s5c = s16(m.s8(a4 - 17652 + pr) + s5c);
         s84 = 0;
-        fx.push(['use_ammo', hex16(s7a)]);
+        fx.push(['use_ammo', hex16(s7a)]); note(fx[fx.length - 1]!);
       }
     } else if (k === 4) {
       const t = m.u8(a4 - 17854 + slot * 8 + pr);
       if (t === 0x0e || (t < 0x0c && t !== 2)) m.w8(a4 - 17852 + slot * 8 + pr, 1);
       s84 = 0;
-      fx.push(['use_ammo', hex16(slot)]);
+      fx.push(['use_ammo', hex16(slot)]); note(fx[fx.length - 1]!);
     }
     let s5e = fatigue(1, m.u16(D + 6), m.u16(D + 8));
     s5e = s16(m.s8(D + 0x26) + s5e);
@@ -352,11 +377,17 @@ export function resolveAttack(m: Mem, rng: W6Rng, x: AttackIn): Effect[] {
   }
 
   // ---- strikes ----
+  // LAB_0D3E (CODE+0x20588): a monster without an animation whose record has the fight's sample (byte 210, as group 1's, not 6) plays it as sound 14
+  if (pres) {
+    if (ag !== 0 && !animPlayed && m.u8(MR(1) + 210) > 0 && m.u8(MR(1) + 210) !== 6 && m.u8(MR(ag) + 210) === m.u8(MR(1) + 210)) soundCall(14);
+    delayCall(delayOf(m.u16(a4 - 18602), 4));
+  }
   for (let n = 0; n < strikes && m.u8(D + 0x22) < 3; n++) {
     let s66 = m.u16(a4 - 18606) === 0 ? rng.random(100) : 0;
     const part = tg === 0 ? bodyPart(m, rng, MR(ag) + 0xb6) : bodyPart(m, rng, MR(tg) + 0xae);
     let s64 = s16(s62 + m.s8(MR(tg) + 0xbe + part));
     if (m.u8(D + 0x22) === 2 && s64 > 0) s64 = 0;
+    if (pres && !animPlayed) soundCall(6);   // CODE+0x206ec, every strike
     if (m.u8(MR(tg) + 0xd0) === 0x16 && spell === -1) {
       if (ag === 0) {
         const slot = m.u8(a4 - 17650 + h + pr);
@@ -366,10 +397,12 @@ export function resolveAttack(m: Mem, rng: W6Rng, x: AttackIn): Effect[] {
       } else s66 = 0;
     }
     if ((k === 4 || k === 8) && rng.random(100) < m.u8(MB(tg) + 0x18e)) {
-      // missile dodged
+      // missile dodged (message 0xc8e, sound 7)
+      soundCall(7);
     } else if (s66 < 5 || (s66 < 0x5f && s66 <= s16(s5c + s60 * -5) && spell === -1)) {
       // miss
     } else if (spell === -1) {
+      soundCall(7);   // CODE+0x20866: message 0xce6, sound 7
       if (m.u8(A + 0x2b) === 1) m.w8(A + 0x2b, 0xff);
       const base = s16(dmgWord >>> 16);
       const dmg = s16(s16(s84 + dice(rng, base, (dmgWord >>> 8) & 0xff, dmgWord & 0xff)) * mult);
@@ -383,18 +416,26 @@ export function resolveAttack(m: Mem, rng: W6Rng, x: AttackIn): Effect[] {
         if (c > 0xff) c = 0xff;
         m.w8(D + 0x11, c);
         if (m.s16(D + 2) < 1) {
+          if (pres) delayCall(delayOf(m.u16(a4 - 18602), 4));
           if (x.exec) setStatus(m, rng, a4, [tg, ti, 0x0d9e, 0, 3, 0, 6, 6, 0x0d50, 0]);
-          else fx.push(['set_status', setStatusArgs(tg, ti, 0x0d9e, 0, 3, 0)]);
+          else { fx.push(['set_status', setStatusArgs(tg, ti, 0x0d9e, 0, 3, 0)]); note(fx[fx.length - 1]!); }
           if (m.u8(A + 0x2b) === 0xff) m.w8(A + 0x2b, 1);
-        } else if (m.u8(MR(tg) + 0xd0) !== 0x16) {
-          if (x.exec) weaponProc(m, rng, a4, A, blk, tg, ti, true);
-          else fx.push(['weapon_proc', hex32(A) + hex32(blk) + hex16(tg) + hex16(ti)]);
+        } else {
+          if (pres) {
+            if (tg === 0) soundCall(2);   // CODE+0x20a84: a party member hurt
+            delayCall(delayOf(m.u16(a4 - 18602), 4));
+          }
+          if (m.u8(MR(tg) + 0xd0) !== 0x16) {
+            if (x.exec) weaponProc(m, rng, a4, A, blk, tg, ti, true);
+            else { fx.push(['weapon_proc', hex32(A) + hex32(blk) + hex16(tg) + hex16(ti)]); note(fx[fx.length - 1]!); }
+          }
         }
       }
     } else {
       m.w16(a4 - 10484, 1);
-      fx.push(['spell_effect', hex32(A) + hex16(spell % 256) + hex16(tdiv(spell, 256))]);
+      fx.push(['spell_effect', hex32(A) + hex16(spell % 256) + hex16(tdiv(spell, 256))]); note(fx[fx.length - 1]!);
     }
+    if (pres) delayCall(delayOf(m.u16(a4 - 18602), 4));   // LAB_0D61: after every strike
   }
   if (m.u8(A + 0x2b) === 0xff) m.w8(A + 0x2b, 0);
   return fx;
@@ -425,21 +466,24 @@ export function resistScale(m: Mem, rng: W6Rng, a4: number, grp: number, mag: nu
  */
 export function applyStatus(
   m: Mem, rng: W6Rng, a4: number, tg: number, ti: number, res: number, slot: number, mod: number,
-  a: number, b: number, c: number,
+  a: number, b: number, c: number, say = 0,
 ): void {
   const D = ti * 0x2c + m.u32(a4 - 15266 + 4 * tg);
   if (m.u8(D + 0x22) >= 2 || m.u8(D + 0x2b) !== 0) return;
+  // LAB_0E31: the status line when the status takes (no sound), the 'resisted' line (0xd8f) when it does not and the caller's word `say` is 1
+  const said = (ok: boolean): void => { if (presenting() && (ok || say === 1)) statusMsg(m, a4, tg, ok ? 1 : 0, 0); };
   const mr = (g: number) => m.u32(a4 - 15294 + 4 * g);
   if (tg === 0) for (let i = 0; i < 14; i++) m.w8(mr(0) + 0x94 + i, m.u8(a4 - 17584 + ti * 0x1b0 + i));
   let mag = dice69(m, rng, a4, a, b, c);
   mag = resistScale(m, rng, a4, tg, mag, res, mod);
-  if (mag <= 0) return;
+  if (mag <= 0) { said(false); return; }
   if (rng.random(100) > s16(m.u8(mr(tg) + 0x94 + res) - mod)) {
     if ((c & 0xffff) === 0xff) m.w8(D + 0x0e + slot, 0xff);
     else if (m.u8(D + 0x0e + slot) + mag > 0xfa) m.w8(D + 0x0e + slot, 0xfa);
     else m.w8(D + 0x0e + slot, m.u8(D + 0x0e + slot) + mag);
     if (slot === 5) m.w8(D + 0x23, c);
-  }
+    said(true);
+  } else said(false);
 }
 
 /**
@@ -452,9 +496,11 @@ export function applyStatus(
  */
 export function weaponProc(m: Mem, rng: W6Rng, a4: number, A: number, blk: number, tg: number, ti: number, exec = false): Effect[] {
   const fx: Effect[] = [];
+  const pres = presenting();
   const ss = (msg: number, res: number, state: number, md: number, w7 = 6): void => {
     fx.push(['set_status', setStatusArgs(tg, ti, msg, res, state, md, w7)]);
     if (exec) setStatus(m, rng, a4, [tg, ti, msg, res, state, md, w7, 6, 0x0d50, 0]);
+    else note(fx[fx.length - 1]!);
   };
   m.w16(a4 - 10488, 4);
   const D = ti * 0x2c + m.u32(a4 - 15266 + 4 * tg);
@@ -490,12 +536,23 @@ export function weaponProc(m: Mem, rng: W6Rng, a4: number, A: number, blk: numbe
             }
           }
         }
-        if (dmg > 0 && m.s16(D + 2) <= 0) ss(0x0d9e, 0, 3, mod);
+        if (dmg > 0) {
+          // CODE+0x1f112..0x1f22a: the drain's line (LAB_0E27(4)), a party member's cry (sound 8 + gender), the delay, then the kill
+          if (pres) {
+            delay27(4);
+            if (tg === 0) soundCall(m.u8(a4 - 17508 + ti * 0x1b0) + 8);
+            delayCall(delayOf(m.u16(a4 - 18602), 2));
+          }
+          if (m.s16(D + 2) <= 0) ss(0x0d9e, 0, 3, mod);
+        }
         break;
       }
       case 6: {
         const res = tg === 0 ? 11 : 13;
-        if (rng.random(100) > s16(m.u8(mr(tg) + 0x94 + res) - mod)) ss(0x0d9e, 0, 3, mod);
+        if (rng.random(100) > s16(m.u8(mr(tg) + 0x94 + res) - mod)) {
+          if (pres) { delay27(4); delayCall(delayOf(m.u16(a4 - 18602), 4)); }   // CODE+0x1f276..0x1f29e: message 0xda7
+          ss(0x0d9e, 0, 3, mod);
+        }
         break;
       }
       case 7: applyStatus(m, rng, a4, tg, ti, 9, 2, mod, s16(pow * 2), 3, pow); break;
@@ -562,11 +619,26 @@ export function setStatus(m: Mem, rng: W6Rng, a4: number, args: number[]): void 
   if (m.u8(D + 0x2b) !== 0) return;
   const mr = (g: number) => m.u32(a4 - 15294 + 4 * g);
   if (tg === 0) for (let i = 0; i < 14; i++) m.w8(mr(0) + 0x94 + i, m.u8(a4 - 17584 + ti * 0x1b0 + i));
-  if (res !== 0 && !(rng.random(100) > s16(m.u8(mr(tg) + 0x94 + res) - mod))) return;
+  if (res !== 0 && !(rng.random(100) > s16(m.u8(mr(tg) + 0x94 + res) - mod))) {
+    if (presenting() && args[9] === 1) statusMsg(m, a4, tg, 0, 0);   // the save's line, message 0xd8f
+    return;
+  }
   m.w8(D + 0x22, state);
   if (s16(state) >= 3) {
     killCleanup(m, a4, tg, ti);
   }
+  // LAB_0E31(tg, ti, msg, 1, sound): a party member killed cries (sound 8 + gender byte +414)
+  if (presenting()) statusMsg(m, a4, tg, 1, s16(state) >= 3 && tg === 0 ? m.u8(a4 - 17508 + ti * 0x1b0) + 8 : 0);
+}
+
+/**
+ * LAB_0E31 (CODE+0x22ea6), the status line, as far as the sound and delays go: its window line (LAB_0E27(2) when A4-10488 is 2, else LAB_0E27(4)), sound
+ * `snd` when `flag` is 1, the member is in the party and `snd` is above 0, then LAB_0E21(A4-18602 / 2).
+ */
+export function statusMsg(m: Mem, a4: number, g: number, flag: number, snd: number): void {
+  delay27(m.s16(a4 - 10488) === 2 ? 2 : 4);
+  if (flag === 1 && g === 0 && s16(snd) > 0) soundCall(snd);
+  delayCall(delayOf(m.u16(a4 - 18602), 2));
 }
 
 
@@ -590,9 +662,19 @@ export function spellDamage(
   if (tg === 0) for (let i = 0; i < 14; i++) m.w8(mr(0) + 0x94 + i, m.u8(a4 - 17584 + ti * 0x1b0 + i));
   if (rng.random(100) <= s16(m.u8(mr(tg) + 0x94 + res) - mod)) tot = 0;
   else tot = resistScale(m, rng, a4, tg, tot, res, mod);
+  const pres = presenting();
+  if (pres) delayCall(1);
   if (tot > 0) {
+    if (pres) delayCall(2);
     m.w16(D + 2, m.u16(D + 2) - tot);
-    if (m.s16(D + 2) <= 0) fx.push(['set_status', setStatusArgs(tg, ti, 0x0d9e, 0, 3, 0)]);
+    if (m.s16(D + 2) <= 0) {
+      if (pres) delayCall(delayOf(m.u16(a4 - 18602), 4));
+      fx.push(['set_status', setStatusArgs(tg, ti, 0x0d9e, 0, 3, 0)]); note(fx[fx.length - 1]!);
+    } else if (pres) {
+      if (tg === 0) soundCall(2);   // CODE+0x235ca: a party member hurt
+      delayCall(delayOf(m.u16(a4 - 18602), 4));
+    }
   }
+  if (pres) delayCall(delayOf(m.u16(a4 - 18602), 4));
   return { dmg: tot, fx };
 }

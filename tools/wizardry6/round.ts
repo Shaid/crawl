@@ -13,6 +13,7 @@
  */
 import { Mem, s16, type Effect } from './combat.ts';
 import { type Ctx, grpBase, recBase, member, groupCount, testBit } from './planner.ts';
+import { note, soundCall, delayCall, delayOf, presenting } from './sound-calls.ts';
 
 const s8 = (v: number): number => ((v & 0xff) ^ 0x80) - 0x80;
 const hex16 = (v: number): string => (v & 0xffff).toString(16).padStart(4, '0');
@@ -25,7 +26,9 @@ export interface RoundRet { cast: number; breath: number }
 /** `on` (optional) runs the moment an action callee is logged, so a caller can execute it inline (the simulator does: the callee may change what later actions see) and set `ret` before the stamina cost reads it. */
 export interface RoundState { fx: Effect[]; ret: RoundRet; stop: boolean; on?: (e: Effect) => void }
 
-const emit = (st: RoundState, e: Effect): void => { st.fx.push(e); st.on?.(e); };
+const emit = (st: RoundState, e: Effect): void => { st.fx.push(e); note(e); st.on?.(e); };
+/** A4-18602 / k (the delay word), read only while the presentation calls are recorded */
+const dly = (c: Ctx, k: number): void => { if (presenting()) delayCall(delayOf(c.m.u16(c.a4 - 18602), k)); };
 
 const pr = (c: Ctx, i: number): number => c.a4 - 17922 + i * 0x1b0;   // party record base
 
@@ -117,6 +120,7 @@ export function executeAction(c: Ctx, st: RoundState): void {
     }
   }
   if (msg > 0) {
+    delayCall(2);   // CODE+0x28bae, then the status line
     if (x > 0) {
       if (m.u8(A + 42) !== 0xff) {
         const row = tdiv(s8(m.u8(A + 42)), 10), col = s8(m.u8(A + 42)) % 10;
@@ -129,8 +133,10 @@ export function executeAction(c: Ctx, st: RoundState): void {
       m.w8(A + 42, 0xff);
       if (x === 1) { m.w8(A + 34, 3); m.w16(A + 2, 0); }
       for (let k = 0; k < 4; k++) m.w8(A + 24 + k, 0);
+      dly(c, 1);   // CODE+0x28d90: LAB_0E21(A4-18602)
       return;
     }
+    dly(c, 2);
     if (self === 0) { m.w8(A + 16, m.u8(A + 16) + 1); return; }
     m.w8(A + 30, 0); m.w8(A + 33, 0); m.w16(A + 12, 0xffff); m.w16(A + 10, 0xff);
     const mask = g === 0 ? pr(c, i) + 255 : recBase(c, g) + 83;
@@ -139,6 +145,7 @@ export function executeAction(c: Ctx, st: RoundState): void {
     m.w8(A + 28, 0);
     m.w8(A + 31, g);
     m.w8(A + 32, rng.random(groupCount(c, g)));
+    delayCall(2); soundCall(0); dly(c, 2);   // CODE+0x28ec2..0x28f28: message 0xc8b, sound 0
   }
   // retarget when the chosen target is dead or blinked out
   {
@@ -163,6 +170,7 @@ export function executeAction(c: Ctx, st: RoundState): void {
         let hand = m.u8(A + 28 + sl);
         if (g === 0 && m.u8(pr(c, i) + 272 + hand) === 0xff) hand = 0;
         const kind = m.u16(A + 10 + 2 * sl);
+        delayCall(2);
         emit(st, ['attack', hex32(A) + hex16(hand) + hex16(kind)]);
         cost(kind === 3 || kind === 6 ? rng.random(4) + 3 : rng.random(3) + 2);
       }
@@ -177,16 +185,16 @@ export function executeAction(c: Ctx, st: RoundState): void {
       }
       break;
     case 2:
-      emit(st, ['equip', '']);
+      delayCall(2); emit(st, ['equip', '']);
       cost(rng.random(4) + 3);
       m.w16(a4 - 18610, 0x11); m.w16(a4 - 18608, 0xd); m.w16(a4 - 15304, i);
       return;
-    case 3: emit(st, ['cast', hex32(A)]); cost(st.ret.cast); break;
-    case 4: emit(st, ['useitem', hex32(A)]); cost(rng.random(3) + 1); break;
-    case 5: emit(st, ['swap', hex16(i) + hex16(m.u16(A + 10))]); cost(rng.random(4) + 3); break;
-    case 6: emit(st, ['hide', hex32(A)]); cost(rng.random(3) + 1); break;
-    case 7: emit(st, ['run', hex32(A)]); cost(rng.random(5) + 5); break;
-    case 8: emit(st, ['breath', hex32(A)]); cost(st.ret.breath); break;
+    case 3: delayCall(2); emit(st, ['cast', hex32(A)]); cost(st.ret.cast); break;
+    case 4: delayCall(2); emit(st, ['useitem', hex32(A)]); cost(rng.random(3) + 1); break;
+    case 5: delayCall(2); emit(st, ['swap', hex16(i) + hex16(m.u16(A + 10))]); cost(rng.random(4) + 3); break;
+    case 6: delayCall(2); emit(st, ['hide', hex32(A)]); cost(rng.random(3) + 1); break;
+    case 7: delayCall(2); emit(st, ['run', hex32(A)]); cost(rng.random(5) + 5); break;
+    case 8: delayCall(2); emit(st, ['breath', hex32(A)]); cost(st.ret.breath); break;
     default: break;
   }
   if (g === 0) emit(st, ['psync', hex16(i) + hex16(0)]);
@@ -226,16 +234,16 @@ export function runRound(c: Ctx, ret: RoundRet, on?: (e: Effect) => void): Effec
         const tick = s16(m.u16(a4 - 15134));
         if (m.u8(A + 36) > 0 && m.u8(A + 37) === tick) {
           if (m.u8(A + 43) === 0) {
-            if (m.u8(A + 24 + m.u8(A + 33)) !== tick) m.w8(A + 43, 3);
+            if (m.u8(A + 24 + m.u8(A + 33)) !== tick) { m.w8(A + 43, 3); stanceLine(c); }   // message 0xdbe
             let d = tick - rng.random(10) - 5;
             if (d < 1) d = 1;
             m.w8(A + 37, d);
           } else if (m.u8(A + 43) === 3) {
-            m.w8(A + 43, 0); m.w8(A + 37, 0);
+            m.w8(A + 43, 0); m.w8(A + 37, 0); stanceLine(c);   // message 0xdbf
           }
         }
         if (m.u8(A + 24 + m.u8(A + 33)) === tick) {
-          if (m.u8(A + 36) > 0 && m.u8(A + 43) === 3) { m.w8(A + 43, 0); m.w8(A + 37, 0); }
+          if (m.u8(A + 36) > 0 && m.u8(A + 43) === 3) { m.w8(A + 43, 0); m.w8(A + 37, 0); stanceLine(c); }
           executeAction(c, st);
           m.w8(A + 33, m.u8(A + 33) + 1);
           if (s16(m.u16(a4 - 18610)) !== 0xd) return st.fx;
@@ -247,7 +255,7 @@ export function runRound(c: Ctx, ret: RoundRet, on?: (e: Effect) => void): Effec
       if (groupCount(c, g) > 0) {
         for (let k = 0; k < 4; k++) {
           const dur = m.u8(grpBase(c, g) + 402 + k);
-          if (m.u8(grpBase(c, g) + 406 + k) === tick0(c) && dur > 0) groupCloud(st, g, k, dur);
+          if (m.u8(grpBase(c, g) + 406 + k) === tick0(c) && dur > 0) { delayCall(2); groupCloud(st, g, k, dur); }
         }
       }
       m.w16(a4 - 15138, g + 1);
@@ -255,8 +263,11 @@ export function runRound(c: Ctx, ret: RoundRet, on?: (e: Effect) => void): Effec
     m.w16(a4 - 15134, tick0(c) - 1);
     if (s16(m.u16(a4 - 15134)) <= 0) break;
   }
+  delayCall(8);
   m.w16(a4 - 18610, 0xe);
   return st.fx;
 }
 
 const tick0 = (c: Ctx): number => s16(c.m.u16(c.a4 - 15134));
+/** the round's stance lines (CODE+0x2979e / 0x29826 / 0x298a4): LAB_0E21(2), the line LAB_0FAA (stubbed: its own calls are not here), LAB_0E21(A4-18602 / 2) */
+function stanceLine(c: Ctx): void { delayCall(2); dly(c, 2); }

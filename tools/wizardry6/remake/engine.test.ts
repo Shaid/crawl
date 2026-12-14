@@ -255,6 +255,18 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     expect(st2.mode).not.toBe('combat');
   });
 
+  it('a round sends the round\'s sounds (strikes, hits) at times after the command; the delays order them (game-rules 28)', () => {
+    let snd: W6Event[] = [];
+    for (let seed = 1; seed < 8 && snd.length === 0; seed++) {
+      const st = fight(seed, 5);
+      if (st.mode === 'combat') snd = run(st, { kind: 'round' }).filter(e => e.what === 'sound' && e.routine === 'round');
+    }
+    expect(snd.length).toBeGreaterThan(0);
+    expect(snd.some(e => e.n === 6 || e.n === 7)).toBe(true);
+    const at = snd.map(e => Number(e.atMs));
+    expect(at.every((t, k) => k === 0 || t >= at[k - 1]!)).toBe(true);
+  });
+
   it('a hopeless fight ends the game and the engine then refuses commands', () => {
     const st = fight(1, 100);
     const ev = play(st);
@@ -392,6 +404,7 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
         Object.assign(w, { mem: twin.m, rng: twin.rng, partySize: twin.m.s16(G(-15306)), groupSizes: sizes(), log: [], evaded: [], groupIds: [], casts: [], breaths: [], flee: [], castFx: [], actions: [], itemRec: () => ({ w28: 0, b60: 0, b69: 0 }) });
         w.partyPolicy = () => ({ act: 'attack' });
         w.io = { loadMonster: () => undefined, formation: () => 0, picture: () => undefined };
+        twin.m.w16(G(-18602), twin.m.u8(G(-29901)));   // the delay word the game holds from its loader (the engine copies it at each round)
         w.gameRound();
         const fled = w.hasFled();
         run(st, { kind: 'round' });

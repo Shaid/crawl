@@ -50,6 +50,23 @@ describe.skipIf(!have)('NPC meeting in the engine', () => {
     expect([...ends].sort()).toEqual(['fight', 'leave']);
   });
 
+  it('pass 23: the scene draws on the meeting\'s generator (slide-in before the stock roll, idle steps for clicks not taken); the view gets each call\'s generator', () => {
+    const n = [...Array(32).keys()].find(k => stays(k));
+    expect(n).toBeDefined();
+    const st = fresh(); meet(st, n!);
+    const ops = npcTimeline(st.m, st.npc!, npcDeps(st));
+    expect(ops[0]!.k).toBe('open');
+    // the slide-in comes before the stock roll (game-rules 26.2): the generator at the call is the meeting's first state
+    expect(ops[0]!.rng).toEqual(st.npc!.rng0);
+    const before = [...npcRun(st).rng.s];
+    // a click on no region: one scene step on the meeting's generator (LAB_178E -> LAB_1769)
+    // clicks on no region: one scene step each on the meeting's generator (LAB_178E -> LAB_1769); a frame's build phase draws
+    const k = st.npc!.inputs.length;
+    for (let j = 0; j < 16; j++) run(st, { kind: 'menuClick', x: 319, y: 0 });
+    expect(st.npc!.inputs.length).toBe(k + 16);
+    expect([...npcRun(st).rng.s]).not.toEqual(before);
+  });
+
   it('meeting: the option menu waits with eight regions; leave returns to exploring', () => {
     const st = fresh();
     const ev = meet(st, 1);

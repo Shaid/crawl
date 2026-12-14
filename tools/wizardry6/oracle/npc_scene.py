@@ -15,6 +15,11 @@ Families:
          calls LAB_1764 / LAB_1709 / LAB_1774 are logged stubs (the display's hash at each wait, as it stands: no flush, the grid word at each frame).
   pause  the pause LAB_1796(n) (CODE+0x406b8): n x 10 scene steps LAB_1769 (a counting stub), ended by the mouse button (JT -32604) or
          Return (JT -32538 / -32532; another key is read and dropped), with the input flush JT -32526.
+  meeting  (pass 23, w6-npc-scene-rng) a whole meeting with the scene live: npc.py's menu family (LAB_1A1F whole on the play screen, LAB_19EB,
+         LAB_17BB, LAB_178E; the member pick and the scripts answered by the agent; LAB_1A13 / LAB_1A0D / LAB_1A1A, the box, the talk unit and the
+         other actions no-ops) with LAB_194A (picture, LAB_1709, sound choice, LAB_1776(0)), the frame machine LAB_1769 in the input waits and
+         LAB_1776(1) at the end run as the game's code. LAB_1A13's scene set-up is written by the run (as the scene family). Logged at every input
+         wait: the display, the regions and the generator; at the end the display, the scene's memory, the state words and the generator.
 
 Replaced (OS / timing / I/O): the timer wait CODE+0x257e (counted), the sound player CODE+0xc86, the 3D view redraw CODE+0xa810 (a synthetic
 background), LoadRecord CODE+0x9fc (section 8 from the vector), the path builder CODE+0xf66, the message fetch CODE+0x872, free CODE+0x555fe,
@@ -22,7 +27,7 @@ the sample loader LAB_1737 (file I/O into the sound buffer; logged with its numb
 
 Committed vectors hold no retail bytes (synthetic fonts, portraits, text, pictures, section-8 records); --retail runs (the user's fonts,
 MON<NN>.PIC and section-8 records; made-up NPC records and messages) keep hashes only.
-Usage: npc_scene.py scene|box|pause OUT.json [--n N] [--seed S] [--retail]
+Usage: npc_scene.py scene|box|pause|meeting OUT.json [--n N] [--seed S] [--retail]
 """
 import base64, json, os, random as pyrandom, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -268,10 +273,106 @@ def make_pause(r):
     return {'n': n, 'events': ev}
 
 
+# ---------------------------------------------------------------------------------------------------------------------------------
+# meeting
+
+def meeting_run(v, files, pics, sec8, agent):
+    from screen4 import Emu4, setup4, Abort
+
+    class EmuM(Emu4):
+        def __init__(self, f, msgs):
+            Emu4.__init__(self, f, msgs, picks=False)
+            install_cfunc(self, 0x555fe, lambda e, ap: 0)
+            install_cfunc(self, c_off('LAB_1737'), self._sample)
+            self.steps = 0
+            self.uc.hook_add(UC_HOOK_CODE, self._step, begin=self.code(c_off('LAB_1769')), end=self.code(c_off('LAB_1769')))
+
+        def _sample(self, e, ap):
+            self.w16(self.a4(-15098), self.r16(ap))
+            self.log.append(['sample', self.r16(ap)])
+            return 0
+
+        def _step(self, uc, a, size, ud):
+            # LAB_1769 entered: a click still pending is one the wait did not take (keyboard mode never reads it): it is gone
+            self.steps += 1
+            if self.pending and 'c' in self.pending[0]:
+                self.events.append(self.pending.pop(0))
+
+        def _need(self):
+            Emu4._need(self)
+            if self.waits: self.waits[-1]['rng'] = list(self.rng()); self.waits[-1]['steps'] = self.steps
+
+    f = dict(files)
+    for p, b in pics.items():
+        f[f'mon{p:02d}.pic'] = b
+    e = setup4(v, f, emu=lambda ff, msgs: EmuM(ff, msgs))
+    e.sec8 = sec8; e.bg = v['bg']; e.rows = 1
+    e.call(FLUSH)
+    for nm in ('LAB_1A13', 'LAB_1A0D', 'LAB_1B2C', 'LAB_1A1A', 'LAB_17B4', 'LAB_18A5', 'LAB_19A0', 'LAB_19C9',
+               'LAB_1975', 'LAB_1972', 'LAB_19D5', 'LAB_1B35'):
+        install_cfunc(e, c_off(nm), lambda e_, ap: 0)
+
+    def pick(e_, ap):
+        val = agent(e, {'pick': e.r16(ap)})
+        e.events.append({'p': val})
+        return val & 0xffff
+
+    def script(e_, ap):
+        val = agent(e, {'script': e.r16(ap + 2)})
+        e.events.append({'s': val})
+        return val & 0xffff
+    install_cfunc(e, c_off('LAB_17D9'), pick)
+    install_cfunc(e, c_off('LAB_1848'), script)
+    rec = bytearray.fromhex(v['record'])
+    rec[135] = v['pic']; rec[140] = v['snd'] & 0xff
+    e.uc.mem_write(e.a4(-8958), bytes(rec))
+    e.w16(e.a4(-8816), v['npc']); e.w16(e.a4(-8808), v['bonus'] & 0xffff); e.w16(e.a4(-8814), 0)
+    e.uc.mem_write(e.a4(-7886), bytes(v['keys']) + b'\0')
+    e.w16(e.a4(-10596), 0xffff)
+    e.w16(e.a4(-18598), v['mouse']); e.mouse = v['mouse']
+    e.w16(e.a4(-18610), 5); e.w16(e.a4(-18608), 5)
+    # LAB_1A13's scene part (as the scene family), the key / slide tables, the slots, the animation table
+    e.uc.mem_write(e.a4(-31744), bytes(v['stables'][:10])); e.uc.mem_write(e.a4(-31724), bytes(v['stables'][10:26]))
+    for k in range(12):
+        a = e.alloc(24); e.w32(e.a4(-15238) + 4 * k, a); e.w8(a + 20, 0xff)
+    e.uc.mem_write(e.a4(-15096), bytes(v['slots'])); e.uc.mem_write(e.a4(-15086), bytes(v['slotFlags']))
+    for k in range(3): e.w8(e.a4(-15096) + 4 + k, 0xff)
+    e.uc.mem_write(e.a4(-15124), bytes(20)); e.uc.mem_write(e.a4(-15160), bytes(20))
+    e.uc.mem_write(e.a4(-11936), bytes(v['anim'])); e.uc.mem_write(e.a4(-9060), bytes(100))
+    e.w16(e.a4(-8960), 0); e.w16(e.a4(-11736), v['toggle0']); e.w16(e.a4(-15132), 0xfffe); e.w16(e.a4(-15190), 0)
+    e.w16(e.a4(-15098), v['sample0'] & 0xffff)
+    e.set_rng(v['rng'])
+    e.agent = agent
+    e.log = []
+    try:
+        e.call(c_off('LAB_1A1F'), [], max_insn=800_000_000)
+    except RuntimeError:
+        if e.abort: raise Abort(e.abort)
+        raise
+    if e.abort: raise Abort(e.abort)
+    st = scene_state(e)
+    return {'events': e.events, 'waits': e.waits, 'final': sha(e.picture()), 'rng_out': e.rng(), 'steps': e.steps,
+            'scene': {k: st[k] for k in ('grid', 'jx', 'jy', 'anim', 'slots', 'slotFlags', 'count', 'phase', 'toggle', 'entries', 'snd', 'sample')},
+            'state': [e.r16(e.a4(d)) for d in (-18610, -18608, -8806, -15102)], 'log': [x for x in e.log if x[0] in ('sound', 'sample')]}
+
+
+def make_meeting(r, pool):
+    from npc import menu_vector
+    v = menu_vector(r, False)
+    pics, _ = pool
+    picks = sorted(pics)
+    v['msgs'][str(0x7e9)] = ''.join(r.choice(SYLL) for _ in range(r.randrange(0, 18)))
+    v.update(stables=[r.randrange(0, 40) for _ in range(10)] + [r.randrange(0, 30) for _ in range(16)], bg=r.randrange(1000),
+             slots=[r.choice([0xff, r.choice(picks)]) for _ in range(10)], slotFlags=[r.randrange(2) for _ in range(10)],
+             anim=[r.randrange(256) for _ in range(200)], toggle0=r.randrange(2), pic=r.choice(picks),
+             snd=r.choice([0, 0, 3, 7, 13, 14, 15, 20]), sample0=r.choice([-1, 14, 20]))
+    return v
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument('kind', choices=['scene', 'box', 'pause']); ap.add_argument('out')
+    ap.add_argument('kind', choices=['scene', 'box', 'pause', 'meeting']); ap.add_argument('out')
     ap.add_argument('--n', type=int, default=40); ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--retail', action='store_true')
     a = ap.parse_args()
@@ -286,6 +387,22 @@ def main():
         return
     files = retail_files() if a.retail else synth_files(r)
     pool = retail_pool() if a.retail else synth_pool(r)
+    if a.kind == 'meeting':
+        from npc import make_menu_agent
+        from screen4 import Abort
+        while len(V) < a.n:
+            v = make_meeting(r, pool)
+            try:
+                res = meeting_run(v, files, *pool, make_menu_agent(pyrandom.Random(r.getrandbits(32)), v['keys']))
+            except Abort as ex:
+                print('abort', ex, file=sys.stderr); continue
+            V.append(dict(v, **res))
+            print(len(V), res['steps'], len(res['waits']), res['state'], file=sys.stderr)
+        head['files'] = {k: base64.b64encode(b).decode() for k, b in sorted(files.items())}
+        head['pics'] = {str(p): base64.b64encode(b).decode() for p, b in pool[0].items()}
+        head['sec8'] = {str(p): b.hex() for p, b in pool[1].items()}
+        json.dump(dict(head, vectors=V), open(a.out, 'w'))
+        return
     while len(V) < a.n:
         if a.kind == 'scene':
             v = make_scene(r, a.retail, pool)

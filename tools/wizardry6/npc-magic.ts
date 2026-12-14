@@ -15,7 +15,7 @@ import type { Effect } from './combat';
 import type { W6Win } from './screen';
 import { Run, MD, regionsOf, hitRegion, substitute, type MenuCtx, type MenuWait, type MenuInput } from './combat-menu';
 import { spellPick, PD } from './combat-picks';
-import { ND, memberPick, type NpcInput, type NpcWait } from './npc';
+import { ND, memberPick, type NpcCtx, type NpcInput, type NpcWait } from './npc';
 import { charges, useOne } from './npc-script';
 import { rumourPiece } from './npc-talk';
 import { itemPick, memberLine, box, boxMsg, load, delay, type T, type Gen } from './npc-trade';
@@ -30,7 +30,8 @@ class NpcPickRun extends Run {
     const m = this.m;
     if (this.w(PD.blink) !== -1) this.blinkStep();
     m.w16(this.g(MD.clicked), 0);
-    const idle = () => { if (this.w(ND.scene) === -2 && this.w(PD.blink) !== -1) this.blinkStep(); };
+    // LAB_1769 (the scene's step, when the meeting runs its scene), then the blink when the frame is back at its start (CODE+0x40666..0x40684)
+    const idle = () => { (this.c as unknown as NpcCtx).scene?.step?.(); if (this.w(ND.scene) === -2 && this.w(PD.blink) !== -1) this.blinkStep(); };
     for (;;) {
       const inp = yield { kind: 'input', prompt, member: -1, regions: regionsOf(m, this.c.a4) };
       if ('key' in inp) {
@@ -69,7 +70,7 @@ function* asNpc<R>(g: Generator<MenuWait | NpcWait, R, NpcInput>): Gen<R> {
 /** LAB_1908(win, member) (CODE+0x44738): (power << 8) + spell, or -1 */
 export function* spellPickNpc(t: T, win: W6Win, who: number): Gen<number> {
   const { s, ws, msg } = t.io.ui;
-  const ctx: MenuCtx = { s, ws, cw: {} as MenuCtx['cw'], m: t.c.m, a4: t.c.a4, msg, random: t.c.random };
+  const ctx = { s, ws, cw: {} as MenuCtx['cw'], m: t.c.m, a4: t.c.a4, msg, random: t.c.random, scene: t.c.scene } as MenuCtx;
   const r = new NpcPickRun(ctx);
   const after = function* (spell: number): Generator<MenuWait, number, MenuInput> {
     if (t.c.m.u8(t.c.a4 + SPELLS + 6 * spell + 4) !== 1) return 0;

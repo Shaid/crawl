@@ -108,6 +108,9 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   const player = st00.world.sounds ? new W6SoundPlayer(sec9Files(st00.world.scenario, n => st00.world.sounds?.get(n)), ctx.audio ?? null).init() : null;
   const sound = (n: number) => { if (player) { player.setMode((ctx.state() as W6State).m.u8(A4 - 29902)); player.play(n); } };
   layer.onSound = x => (x.kind === 'load' ? player?.load(x.n) : sound(x.n));
+  // the round's sounds (game-rules 28): each at its `atMs` after the round's command, the time the game's delays before it take; the shell's clock
+  let clock = 0;
+  const queued: { n: number; at: number }[] = [];
   layer.sampleSlot = () => player?.dev.sample ?? -1;
   // the live inputs of the view renderer (game-rules 21.1): the maze block in memory for the level shown, the torch and door frames
   const attach = (gv: GameView) => (gv instanceof Wizardry6View ? () => {
@@ -129,7 +132,13 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       let evs = fr.events as readonly W6Event[];
       if (doorAnim) { held.push(...evs); evs = []; } else if (held.length) evs = [...held.splice(0), ...evs];
       // the engine's sound calls (NPC, entities, traps, locks, refusals), in order; a sample event is the loader's, the sound comes later as 14
-      for (const e of evs) if (e.what === 'sound') { if (e.sample !== undefined) player?.load(Number(e.sample)); else sound(Number(e.n)); }
+      clock += fr.dtMs;
+      for (const e of evs) if (e.what === 'sound') {
+        if (e.sample !== undefined) player?.load(Number(e.sample));
+        else if (typeof e.atMs === 'number' && e.atMs > 0) queued.push({ n: Number(e.n), at: clock + e.atMs });
+        else sound(Number(e.n));
+      }
+      for (let k = 0; k < queued.length;) if (queued[k]!.at <= clock) sound(queued.splice(k, 1)[0]!.n); else k++;
       // a move or turn clears the loop's tick counter: its first iteration flips the torch at once (CODE+0x1409a / 0x140b4, then LAB_079B)
       for (const e of evs) if (TICK_RESET.has(e.what) && st0.mode === 'explore') { layer.ticker.tick = 0; toggle ^= 1; lastTick = 0; if (live) { drawTop(st0, live, toggle); layer.version++; } }
       walkerRender(view, fr);
@@ -248,7 +257,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     // debug / audit access (as MM1's `__mm1Shell`): the live engine state and its view (view only; commands go through the shell)
     (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command, screen: () => ({ sidestep, key: lastKey, box: layer.busy(), version: layer.version, combat: scene ? { entryDone: scene.entryDone, sounds: [...scene.sounds] } : null,
         npc: npc ? { stage: npc.stage() ?? null, busy: npc.busy(), pausing: npc.pausing(), ending: !!npc.ending, sounds: [...npc.sounds] } : null,
-        sound: player ? { error: player.error, sample: player.dev.sample, mode: player.dev.mode, slots: player.dev.slots.map(x => x.len), played: player.played.slice(-16) } : null }),
+        sound: player ? { queued: queued.length, error: player.error, sample: player.dev.sample, mode: player.dev.mode, slots: player.dev.slots.map(x => x.len), played: player.played.slice(-16) } : null }),
       // debug: show message `id` through the box routine (view only; the engine is not told)
       showBox: (id: number, mode = 0) => layer.events(ctx.state() as W6State, [{ tick: 0, what: 'message', id, routine: 'box', mode }], live) };
     return surface;

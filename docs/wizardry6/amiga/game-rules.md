@@ -22,9 +22,17 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 | 3 Spells and skills | 82-row spell table (realm, level, SP cost, caster mask) and who-can-learn mask (code + data); caster groups; spell tier from skill (`skill/18+1`); SP pools per realm; known-spell bitset; skill array offsets and the 30 skill names | per-spell effects (`CODE+0x289a4`, `0x27b26`, `0x2ebb6`, `0x2ef36`), skill use and skill-point award, mapping of class to caster group |
 | 4 World | chest trap names, loot table drives chest contents (code/data) | rest, food, poison, doors/traps beyond movement, the 19 stubbed entity kinds, scripted events (section 6) |
 
+## 2026-12-14 status summary (pass 23)
+
+Fights now have their round sounds, and the NPC meeting's scene draws on the meeting's generator (section 28).
+
+* **Round sounds:** the attack, weapon effects, status line, spell damage, executor and round driver make their sound and delay calls at the game's points, with the game's arguments. They equal the game's call stream on all 414 combat vectors re-run under Unicorn. The engine sends them as timed sound events (step length hyp); the shell plays them.
+* **Meeting scene:** the engine runs the scene's routines on the meeting's memory and generator. Whole meetings with the scene live under Unicorn give the same generator at every wait (40 vectors).
+* **Open:** the spell, breath and item routines' own calls (`w6-sound-combat-calls-2`).
+
 ## 2026-12-14 status summary (pass 22)
 
-The sound player is harness-verified and played (section 27). Every sound in the game goes through one audio.device request: the player JT -32634 = CODE+0xc86 takes sound record n (scenario.dbs section 9, 12 bytes: alias slot, file length, rate word, volume, flags), applies the options' sound setting (A4-29902: six values; sounds 10..12 are the setting's second half) and starts the request (CODE+0x286e), aborting the one in flight, or skipping itself while one plays (flag bit 1), and waiting for its end (flag bit 0). `SOUND<NN>.SND` are headerless unsigned 8-bit PCM, loaded whole into chip memory with the bias removed; there are no built-in sounds. Sounds 0..13 are loaded at start-up; 14 and up load into slot 14 on demand through four identical loaders. The TypeScript port (`sound.ts`) reproduces the call stream of every vector; the shell plays the engine's sound events, the message box's `~` codes, the row-18 lines, the door opening and the combat and NPC scenes through it from the user's files (`remake/sound.ts`). Open: the combat round's presentation sounds are not in the round ports (`w6-sound-combat-calls`).
+The sound player is harness-verified and played (section 27). Every sound in the game goes through one audio.device request: the player JT -32634 = CODE+0xc86 takes sound record n (scenario.dbs section 9, 12 bytes: alias slot, file length, rate word, volume, flags), applies the options' sound setting (A4-29902: six values; sounds 10..12 are the setting's second half) and starts the request (CODE+0x286e), aborting the one in flight, or skipping itself while one plays (flag bit 1), and waiting for its end (flag bit 0). `SOUND<NN>.SND` are headerless unsigned 8-bit PCM, loaded whole into chip memory with the bias removed; there are no built-in sounds. Sounds 0..13 are loaded at start-up; 14 and up load into slot 14 on demand through four identical loaders. The TypeScript port (`sound.ts`) reproduces the call stream of every vector; the shell plays the engine's sound events, the message box's `~` codes, the row-18 lines, the door opening and the combat and NPC scenes through it from the user's files (`remake/sound.ts`). Open: the combat round's presentation sounds are not in the round ports (`w6-sound-combat-calls`; closed in pass 23, section 28).
 
 ## 2026-12-14 status summary (pass 20)
 
@@ -1545,6 +1553,7 @@ Null controls (in the test): the generator, the picture bytes, the record's sequ
   * It runs none of the scene routines. The scene is display state, as in combat (section 17).
   * Its pauses end at once (a 'delay' wait answered with a tick, no input stored).
   * The scene's generator draws (`LAB_1709`, `LAB_1776`) are not made on the meeting's generator. This is an engine choice: in the game they come before the stock roll, but the game's idle frames make its generator timing-dependent in any case.
+  * **Superseded in pass 23 (section 28.4):** the engine now runs the scene's routines on the meeting's generator, and the pauses at their whole length.
 * **Hooks:** `NpcSceneHooks` reports the picture calls in order: open, load, init, frame, slide, pause.
 * **Shell** (`remake/npc-view.ts`):
   * It records the calls (`npcTimeline`) and plays them on a copy-on-write layer with its own generator: the slide-in, picture changes, pauses as n x 10 timed steps (a click or Return ends one), then idle steps.
@@ -1656,7 +1665,7 @@ The callers:
 | 14 | a loaded sample: the box `~` code with a byte of 14 and up, pits (kind 9), the NPC's sound, the combat entry |
 | any | entity operands (kinds 9, 11, 22, 23) |
 
-The combat round's own sites (CODE+0x205cc-0x235ca: sounds 2, 5, 6, 7, 14 and computed ones) are not in the round ports' effect lists (open, `w6-sound-combat-calls`).
+The combat round's own sites (CODE+0x205cc-0x235ca) are in the round ports since pass 23 (section 28); the spell, breath and item routines' sites are open (`w6-sound-combat-calls-2`).
 
 ### 27.6 Grades
 
@@ -1670,7 +1679,7 @@ The combat round's own sites (CODE+0x205cc-0x235ca: sounds 2, 5, 6, 7, 14 and co
 | `.SND` = unsigned 8-bit PCM at the record's rate | **harness** (the bias pass) | 27.4 |
 | Channel 0 | **hyp** | audio.device's allocation is not run |
 | A wait's length = the sample's play time rounded up to a 20 ms poll | **hyp** | the device and Delay are stubs in the harness (the poll count is scripted) |
-| Combat round sounds | open | 27.5 |
+| Combat round sounds | **harness** since pass 23 (section 28) | 27.5 |
 
 Null controls (in the test): the setting byte, the volume byte, the flags byte and the CheckIO script each change the call stream.
 
@@ -1704,6 +1713,129 @@ Null controls (in the test): the setting byte, the volume byte, the flags byte a
   * `... retail ... sound-retail.json --seed 7` (the user's files; hashes only).
 * Bigger sets in generated/: seeds 101 / 102 / 103 (`--n 3000 / 300 / 400`), checked with `W6_SOUND_PLAY`, `W6_SOUND_OPEN`, `W6_SOUND_LOAD`.
 * Tests: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/sound.test.ts tools/wizardry6/remake/sound.test.ts`.
+
+## 28. Pass 23 (2026-12-14): the combat round's sounds and the meeting scene's generator
+
+Two remake gaps closed: fights were silent after the entry animation (`w6-sound-combat-calls`), and the NPC meeting's scene drew from the shell's own generator instead of the meeting's (`w6-npc-scene-rng`).
+
+### 28.1 The round's presentation calls (harness)
+
+The round ports were harnessed with the sound player, the delays and the scene stubbed and not logged, so they left the calls out. The calls are in the code at these points (A = the attacker's struct, D = the defender's, ag / tg = the attacker's / target's group):
+
+| Routine | Calls |
+|---|---|
+| Attack `LAB_0CD0` (CODE+0x1f33e), preamble | A party member's thrown or shot item (kind 4 or 8) has an animation kind by its item subtype (slot byte +5: 0 -> 5, 6 -> 10, 18 -> 13, 20 -> 11, 21 -> 12, 22 / 83 -> 7, 23 -> 9, 32 / 100 / 101 -> 14, 34 -> 3); a monster's ranged attack by record byte +0x83+hand (2 -> 6, 7 -> 9, 9 / 10 -> 10, 13 / 18 / 19 / 24 -> 8, 28 -> 12, 32 -> 14). With a kind, the missile animation `LAB_0EE1` runs (below) |
+| `LAB_0EE1` (CODE+0x24862) -> `LAB_0D9F` (CODE+0x21940) | nothing when A4-10484 is 1, or when a party member aims at the party; else the scene to its frame end, sound A4-10486, three scene steps, and with the item's spell `LAB_0E21(2)` |
+| Attack, before the strikes (`LAB_0D3E`, CODE+0x20588) | a monster with no animation whose record byte 210 is above 0, not 6 and equal to group 1's: sound 14 (the fight's sample); then `LAB_0E21(A4-18602 / 4)` |
+| Attack, each strike | without an animation sound 6; a dodged missile sound 7; a hit sound 7 before the damage dice; a kill `LAB_0E21(w / 4)` then SetStatus; a wound of a party member sound 2, then `LAB_0E21(w / 4)`, then the weapon's effects; after every strike `LAB_0E21(w / 4)` |
+| Weapon effects `LAB_0CBB` (CODE+0x1ede0) | case 5 (drain) with damage: `LAB_0E27(4)`, a party member's cry (sound 8 + gender byte +414), `LAB_0E21(w / 2)`; case 6 on a failed save: `LAB_0E27(4)`, `LAB_0E21(w / 4)` |
+| SetStatus `LAB_0E3D` (CODE+0x2300c) | the status line `LAB_0E31(tg, ti, msg, 1, snd)` after the state is set (snd = 8 + gender for a party member at state 3 or worse, else 0); on a resisted status with word 9 = 1, `LAB_0E31(.., 0xd8f, 0, 0)` |
+| ApplyStatus `LAB_0E45` (CODE+0x23154) | `LAB_0E31` on success, and on a failure when its last word is 1 |
+| `LAB_0E31` (CODE+0x22ea6) | `LAB_0E27(2)` when A4-10488 is 2, else `LAB_0E27(4)`; with flag 1, a party member and a sound above 0, that sound; `LAB_0E21(w / 2)` |
+| Spell damage `LAB_0E4F` (CODE+0x23366) | `LAB_0E21(1)`; with damage `LAB_0E21(2)`, then a kill `LAB_0E21(w / 4)` + SetStatus, or a party member's wound sound 2 + `LAB_0E21(w / 4)`; `LAB_0E21(w / 4)` at the end |
+| Executor `LAB_0FF9` (CODE+0x289a4) | A4-10486 = 6; a status line (stance, the hostage arm) `LAB_0E21(2)` first, then `LAB_0E21(w)` (the hostage) or `LAB_0E21(w / 2)`; a member aiming at itself (message 0xc8b): `LAB_0E21(2)`, sound 0, `LAB_0E21(w / 2)`; each action case `LAB_0E21(2)` before its routine (equip, attack, cast, item, swap, hide, run, breath) |
+| Round driver `LAB_102D` (CODE+0x29704) | each stance line `LAB_0E21(2)`, `LAB_0FAA`, `LAB_0E21(w / 2)`; each group cloud `LAB_0E21(2)` first; `LAB_0E21(8)` at the end |
+
+w is A4-18602, the options' delay byte A4-29901 as a word (copied at CODE+0x48d4, 0x70e2, 0x12f1a, 0x131ae; **code**). `LAB_0E21(n)` (CODE+0x22afa) runs n x 10 steps of the round's scene, ended early by a click or Return; `LAB_0E27(n)` (CODE+0x22b52) is a window line and `LAB_0E21(1)`.
+
+`LAB_0FAA` (CODE+0x27a40, the round's message line) has its own calls: with its fourth word 1, `LAB_0E21(2)`, message 0xc80, `LAB_0E21(w / 2)`; else, for a monster whose record byte 210 is group 1's, A4-10486 = 14. The round driver pushes only three words, so the fourth is the caller's stack (**code**; not emitted). Only the breath `LAB_0FB1` calls it otherwise.
+
+### 28.2 The harness
+
+`oracle/combat_sound.py` re-runs the committed combat vectors (`combat-vectors.json` attack, `combat-full-vectors.json`, `-proc-`, `-setstatus-`, `-spelldmg-`, `round-vectors.json`) with:
+
+* JT -32634, `LAB_0E21` and `LAB_0E27` stubbed and logged with their arguments;
+* `LAB_0EE1`, `LAB_0D9F` and `LAB_0E31` run as the game's code;
+* the scene's routines (`LAB_0E1F`, `LAB_0E13`, `LAB_0D78`) stubbed and not logged;
+* A4-10484 / -10486 drawn per vector where the old footprint has none (synthetic: the round itself sets 6).
+
+Each replay must give the original vector's generator, its effects (the logged calls aside) and its bytes outside the presentation words. All 414 do. The new vectors are committed as `oracle/sound-combat-<family>-vectors.json`.
+
+### 28.3 In the ports and the remake
+
+* `sound-calls.ts`:
+  * `soundCall`, `delayCall` and `delay27` mark the calls.
+  * `withPresentation(sink, f)` collects them, with the ports' own logged calls (`note`), into one stream in the game's order.
+  * Without a sink nothing is recorded and nothing more is read. The old footprints, effects and tests are unchanged.
+* `combat.ts` and `round.ts` call them at the points of 28.1. The sink's stream equals the harness's on every vector (`__tests__/combat-sound.test.ts`, with null controls: no sink, the delay word, the animation sound word, the seed).
+* **Engine:**
+  * `doRound` runs the round under a sink.
+  * It copies A4-29901 to A4-18602, as the game's loader does.
+  * It emits each sound as a `sound` event with `routine: 'round'` and `atMs`. `atMs` is the time the delays before it take (`soundTimes`): n x 10 steps, 20 ms a step (**hyp**: the scene's drawing time is not measured), `LAB_0E27` as one step of 10.
+  * With the user's delay byte 16, a strike is 800 ms apart and a round 10-20 s.
+* **Shell** (`view-factory.ts`): queues the round's sounds by `atMs` on its clock and plays them through `W6SoundPlayer`. `__w6Shell.screen().sound.queued` shows the queue.
+
+### 28.4 The meeting's scene on the meeting's generator (harness)
+
+How the game's input waits use the scene:
+
+* The waits `LAB_178E`, `LAB_179C` and `LAB_177E` test the key first, then the mouse, and only then call `LAB_1769` (CODE+0x40666, 0x40732, 0x403b2).
+* A key or click that is there at once costs no scene step.
+* A click the wait does not take (outside the regions, or any click in keyboard mode) costs one step.
+* An idle wait costs one step per poll, so the game's generator at a wait depends on how long the player takes.
+
+The remake models a player who answers at once:
+
+* **Engine** (`npc-run.ts` `liveScene`): runs the scene's routines on the meeting's memory and generator at the game's points:
+  * `LAB_194A` (picture, `LAB_1709`, sound choice, slide-in) between `LAB_1A13` and the stock roll `LAB_1A0D` (`NpcSetupIO.picture`);
+  * the box's and the scripts' `LAB_1764` / `LAB_1709` / `LAB_1774`;
+  * the slides `LAB_1776`;
+  * the pauses `LAB_1796` at their whole n x 10 steps (no input is stored in a pause: **engine choice**);
+  * one `LAB_1769` per click a wait does not take (`NpcSceneHooks.step`; `npc.ts` `npcInput` and the spell pick's wait in `npc-magic.ts`).
+
+  Nothing is drawn: there are no picture files and the BitMap is a scratch one. The bytes the routines write do not depend on the pictures.
+* **Shell** (`npc-view.ts`): `npcTimeline` records the meeting's generator and written bytes before each scene call. The view restores them before it plays the call, so a slide or pause draws what the engine drew. The view's idle steps between calls are display only.
+
+Harness `oracle/npc_scene.py meeting`:
+
+* The menu family's whole `LAB_1A1F` on the play screen, with `LAB_194A`, `LAB_1769` and `LAB_1776(1)` run as the game's code.
+* The member pick and scripts are answered by the agent. Set-up, stock roll, box, talk and the other actions are no-ops.
+* 40 synthetic vectors: 440 waits, 3,212 scene steps.
+
+Test `__tests__/npc-meeting-scene.test.ts`. At every wait the generator, the picture and the regions equal the game's; at the end the scene's memory, the state words, the generator and the sound stream do. Null controls: without the scene every vector disagrees, and so does another seed.
+
+### 28.5 Grades
+
+| Area | Grade | Where |
+|---|---|---|
+| The calls of 28.1 in the attack, the weapon effects, SetStatus / ApplyStatus / `LAB_0E31`, spell damage, the executor and the round driver: sounds 0, 2, 6, 7, 8..12, 14 and every delay with its argument, in order | **harness** | `combat-sound.test.ts`; `sound-combat-*-vectors.json` (414) |
+| `LAB_0EE1` / `LAB_0D9F` (the missile animation's sound and delay) | **harness** | the same vectors (the item's subtype tables as code) |
+| A4-18602 = A4-29901 | **code** | 28.1 |
+| A delay unit = 10 scene steps of 20 ms; `LAB_0E27` = one unit | **hyp** | the scene's drawing time is not measured |
+| `LAB_0FAA`'s own calls (fourth word from the caller's stack) | **code**, not emitted | 28.1 |
+| The meeting's scene draws on the meeting's generator: slide-in before the stock roll, idle steps for clicks not taken, the slide-out | **harness** | `npc-meeting-scene.test.ts`; `npc-scene-meeting-vectors.json` (40) |
+| The scene's calls from the box, the scripts, the talk unit and trade inside a whole meeting | **code** (each harnessed alone: 26, 23-25) | not in the whole-meeting runs |
+| A pause at its full length; zero idle steps at an answered wait | **engine choice** | 28.4 |
+| The 3D view redraw's write of A4-15104 during the meeting's scene | **hyp** (not read by the meeting) | stubbed in the harness, not made by the engine |
+
+### 28.6 Open
+
+* `w6-sound-combat-calls-2`:
+  * the spell dispatcher's 46 `LAB_0EE1` calls (`LAB_0F06`);
+  * the breath `LAB_0FB1` with `LAB_0FAA`'s sound 14;
+  * the item, hide and run routines' own calls;
+  * the vanish animation's sound 5 in the scene step `LAB_0E13` (A4-10458);
+  * a click or Return ending a delay early;
+  * the round's scene pictures during the delays.
+* The browser check of a fight's round sounds on `ShellAudio` was not run this pass.
+
+### 28.7 Rerun
+
+* `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/combat_sound.py <family> IN OUT`, run under bash. The families and their sets:
+
+  | Family | IN | OUT |
+  |---|---|---|
+  | attack | `combat-vectors.json` | `sound-combat-attack-vectors.json` |
+  | full | `combat-full-vectors.json` | `sound-combat-full-vectors.json` |
+  | proc | `combat-proc-vectors.json` | `sound-combat-proc-vectors.json` |
+  | setstatus | `combat-setstatus-vectors.json` | `sound-combat-setstatus-vectors.json` |
+  | spelldmg | `combat-spelldmg-vectors.json` | `sound-combat-spelldmg-vectors.json` |
+  | round | `round-vectors.json` | `sound-combat-round-vectors.json` |
+
+  All paths are under `tools/wizardry6/oracle/`. The default seed is 1.
+* `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc_scene.py meeting tools/wizardry6/oracle/npc-scene-meeting-vectors.json --n 40 --seed 21`.
+* Tests: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/combat-sound.test.ts tools/wizardry6/__tests__/npc-meeting-scene.test.ts tools/wizardry6/remake/engine.test.ts tools/wizardry6/remake/npc.test.ts`.
+* Other sets: `W6_SOUND_<FAMILY>_VECTORS`, `W6_NPC_SCENE_MEETING`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

@@ -38,6 +38,7 @@ import { commitMenu, runMenu, type MenuInfo, type MenuRun } from './menu';
 import type { MenuWait } from '../combat-menu';
 import { runNpc, talkLines, UNPORTED, type NpcInfo, type NpcRun } from './npc-run';
 import { soundFile } from '../sound';
+import { withPresentation, soundTimes } from '../sound-calls';
 import type { NpcWait } from '../npc';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
@@ -793,7 +794,13 @@ function doRound(st: W6State, emit: Emit, ordered = false): void {
   const w = adopt(st);
   w.partyPolicy = (_w, i) => f.plans[i] ?? { act: 'attack' };
   const np = partySize(m);
-  w.gameRound({ ordered });
+  // the round's sound and delay calls (game-rules 28): recorded by the ports at the game's call points, then sent as sound events with the time the
+  // delays before each take (`atMs`, sound-calls.ts soundTimes; the step length is hyp). A4-18602 is the options' delay byte A4-29901, copied as the
+  // game's loader and options screen do (CODE+0x70e2, 0x12f1a)
+  m.w16(G(-18602), m.u8(G(-29901)));
+  const calls: Effect[] = [];
+  withPresentation(calls, () => w.gameRound({ ordered }));
+  for (const x of soundTimes(calls)) emit('sound', { n: x.n, routine: 'round', atMs: x.atMs });
   f.round++;
   for (const l of w.log) emit('attack', { actor: memberLabel(st, l.actor), target: memberLabel(st, l.target), kind: l.kind, damage: Math.max(0, l.hpBefore - l.hpAfter), killed: l.killed });
   for (const c of w.casts) emit('cast', { actor: memberLabel(st, c.actor), spell: c.spell, name: st.world.msg?.(4000 + c.spell), power: c.power, target: c.target, fizzled: c.fizzled, backfired: c.backfired });
@@ -1461,10 +1468,12 @@ const COVERAGE: CoverageRow[] = [
   { area: 'NPC talk unit: tables LAB_1B2C, TALK LAB_1B35 (line reader LAB_1781, synonyms, word classes, answers, verbs, topic replies, rumours, printers, scroll), the script-case-6 question LAB_1B2D', grade: 'harness', note: 'npc-talk.ts, game-rules 24; npc mode line / more waits take typed characters as menuKey, replayed and saved; made-up words only in the vectors; engine choices: the key wait LAB_179C has no blinking marker' },
   { area: 'NPC TRADE (buy with the stock picker LAB_198A, sell LAB_19A9, give gold and items LAB_19B9), STEAL LAB_19D5, SPELL LAB_1975 (pick LAB_1908, 18 effects LAB_18BB), USE LAB_1972, the refusal line LAB_19A0, the timed box LAB_17B7', grade: 'harness', note: 'npc-trade.ts, npc-magic.ts, game-rules 25; npc mode: the pickers take menuKey / menuClick, the gift amount typed keys; gold, items, stock, attitude and party effects committed with the meeting; engine choice: the timed pauses end at once in the engine (the shell plays their length, game-rules 26)' },
   { area: 'NPC greeting box LAB_17B4 (line printer LAB_17A7: controls, columns, pages; end LAB_17A4), the sound choice of LAB_194A, the pause LAB_1796 (length, ended by a click or Return)', grade: 'harness', note: 'npc-scene.ts, game-rules 26; the greeting\'s key wait is a \'more\' wait (menuKey Return / a click), replayed and saved; engine choice: pauses end at once in the engine, the shell plays their length' },
-  { area: 'NPC picture and scene: LAB_194A, LAB_1764 / LAB_1709 / LAB_170F / LAB_1724 / LAB_1769 / LAB_1774, the slides LAB_1776, LAB_1A1A', grade: 'harness', note: 'npc-scene.ts (oracle/npc_scene.py); drawn by the shell (remake/npc-view.ts) from the user\'s MON<NN>.PIC on its own layer and generator (engine choice, as the combat scene); step times: timer waits code, drawing time hyp' },
+  { area: 'NPC picture and scene: LAB_194A, LAB_1764 / LAB_1709 / LAB_170F / LAB_1724 / LAB_1769 / LAB_1774, the slides LAB_1776, LAB_1A1A', grade: 'harness', note: 'npc-scene.ts (oracle/npc_scene.py); run by the engine on the meeting\'s memory and generator (npc-run.ts liveScene, game-rules 28.4: whole meetings harness-equal at every wait); drawn by the shell (remake/npc-view.ts) from the user\'s MON<NN>.PIC, restored to the engine\'s generator and bytes at each call; engine choice: a player who answers at once, pauses at full length; step times: timer waits code, drawing time hyp' },
   { area: 'Sound player JT -32634 (CODE+0xc86 / LAB_0186: setting arms, slot, rate, volume, flags, abort / skip / wait), the device opening LAB_0174, the slot loader LAB_017E, the start-up table LAB_02B9 and the sample loaders LAB_057F / LAB_0979 / LAB_1737 / LAB_1DA9', grade: 'harness', note: 'sound.ts, game-rules 27; the engine reports every call as a `sound` event (NPC, entities, traps, locks, refusals), the shell plays them and the box / row-18 / door / scene sounds through remake/sound.ts from the user\'s SOUND<NN>.SND' },
   { area: 'Sound timing in the shell (the request length at the region\'s clock, waits as start delays, channel 0)', grade: 'hyp', note: 'the game blocks during a flag-bit-0 wait; the remake starts the next sound after it but does not stall the engine or view; audio.device\'s channel choice is the first free (channel 0) when no other program holds one' },
-  { area: 'Combat round sounds (the attack / spell / damage presentation calls of the round)', grade: 'stub', note: 'not in the round ports\' effect lists: silent (TODO w6-sound-combat-calls)' },
+  { area: 'Combat round sounds: the attack (missile animation, sounds 14 / 6 / 7 / 2), weapon effects, the status line LAB_0E31, spell damage, the executor (sound 0) and the round driver, with their delays', grade: 'harness', note: 'sound-calls.ts, game-rules 28; equal to the game\'s call stream on 414 combat vectors (oracle/combat_sound.py); sent as sound events with atMs, queued by the shell' },
+  { area: 'Combat round sound timing (a delay unit = 10 scene steps of 20 ms)', grade: 'hyp', note: 'the round scene\'s drawing time is not measured; a click or Return does not end a delay in the remake' },
+  { area: 'Combat sounds of the spell dispatcher, breath, item / hide / run and the vanish animation', grade: 'open', note: 'TODO w6-sound-combat-calls-2' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
 ];

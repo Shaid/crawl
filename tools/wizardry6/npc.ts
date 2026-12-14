@@ -61,6 +61,8 @@ export interface NpcSceneHooks {
   slide?(flag: number): void;
   /** LAB_1796(n): the timed pause, n x 10 scene steps */
   pause?(n: number): void;
+  /** LAB_1769 in an input wait (LAB_178E): one scene step for each click the wait does not take (a key that is there is read before the step) */
+  step?(): void;
 }
 const G = (c: NpcCtx, d: number) => c.a4 + d;
 const w = (c: NpcCtx, d: number) => s16(c.m.u16(G(c, d)));
@@ -74,6 +76,8 @@ export interface NpcSetupIO {
   alloc(n: number): number;
   /** LoadMessage (CODE+0x872) of message `id` into `addr` (the harness logs the call and leaves the buffer; the engine writes the text) */
   message?(id: number, addr: number): void;
+  /** LAB_194A, which LAB_1A1F calls between LAB_1A13 and the stock roll LAB_1A0D (the picture, its sound, the slide-in: npc-scene.ts) */
+  picture?(): void;
 }
 
 function readSec(io: NpcSetupIO, fx: Effect[], sec: number, idx: number): Uint8Array {
@@ -110,6 +114,7 @@ export function npcSetup(c: NpcCtx, io: NpcSetupIO, fx: Effect[]): void {
   const b0 = m.u8(src), b1 = m.u8(src + 1);
   m.w8(G(c, -8798), b0); m.w8(G(c, -8797), b1);
   m.w16(G(c, -8812), 0); m.w16(G(c, -8810), 0);
+  io.picture?.();
   stockRoll(c, io, fx);
 }
 
@@ -245,13 +250,15 @@ export function* npcInput(c: NpcCtx, keys: number, kind: NpcWait['kind'] = 'menu
     }
     if ('click' in inp) {
       m.w16(G(c, ND.click), 0);
-      if (s16(m.u16(G(c, ND.mouse))) !== 1) continue;
+      // a click the wait does not take: LAB_1769, the scene's step (CODE+0x40666), then the poll again
+      if (s16(m.u16(G(c, ND.mouse))) !== 1) { c.scene?.step?.(); continue; }
       const k = hitRegion(m, c.a4, inp.click[0], inp.click[1]);
-      if (k < 0) continue;
+      if (k < 0) { c.scene?.step?.(); continue; }
       m.w16(G(c, ND.click), 1); m.w16(G(c, ND.clicked), 1);
       return { v: k, click: true };
     }
-    // { tick }: LAB_1769, the scene's frame (not drawn in round 1)
+    // { tick }: LAB_1769, the scene's frame
+    c.scene?.step?.();
   }
 }
 

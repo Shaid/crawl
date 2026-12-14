@@ -24,12 +24,12 @@
  * shell's: `runNpc` reports them in order through the optional `NpcSceneHooks` and the shell plays them on its own layer and generator
  * (remake/npc-view.ts); the engine state never holds scene bytes.
  *
- * Engine choices (not the game's): mouse mode (A4-18598 = 1); the game's timed pause LAB_1796 ends at once in the engine (a 'delay' wait is
- * answered with a tick and stores no input; the shell plays its length); the
+ * Engine choices (not the game's): mouse mode (A4-18598 = 1); the game's timed pause LAB_1796 stores no input (a 'delay' wait is answered
+ * with a tick; the scene's steps run in full, the shell plays its length); the
  * closing text LAB_1835 (script case 41) does not wait for a key (its messages are reported, the wait ends at once); a script calling
  * scripts deeper than `SCRIPT_DEPTH` stops (the game has no guard: its stack overflows); the talk unit's key wait LAB_179C has no blinking
- * marker; the scene's generator draws (LAB_1709, LAB_1776, the frames) are not made on the meeting's generator (the game makes them, at a
- * rate set by the player's timing). A save from round 1 holding `{ pick }` inputs replays with the round-1 pick command.
+ * marker. Pass 23 (game-rules 28.4): the scene's routines run here on the meeting's generator (`liveScene`); the pauses run their whole
+ * n x 10 steps and an answered wait no idle step (a player who answers at once: the game's generator at a wait depends on the player's time). A save from round 1 holding `{ pick }` inputs replays with the round-1 pick command.
  */
 import { W6Rng } from '../rules';
 import { W6Fonts, W6Screen, setupWindows, exploreScreen, type W6PlayWindows, type W6Win } from '../screen';
@@ -40,8 +40,10 @@ import { runScriptGen, eventTriggerGen, type ScriptIO } from '../npc-script';
 import { talkInit, talk, talkReply, talkUi, talkPrint, talkPrintAt, openWindow, closeWindow, type TalkIO, type TalkUi } from '../npc-talk';
 import { trade, steal, refuse, type T as TradeRun } from '../npc-trade';
 import { castSpell, useItem } from '../npc-magic';
-import { greetingBox, npcSound } from '../npc-scene';
+import { greetingBox, npcSound, frame, frameStep, initAnim, loadPicture, pauseSteps, slideSteps, SD } from '../npc-scene';
 import type { NpcSceneHooks } from '../npc';
+import { D, W6PicBank, type W6SceneCtx, type W6SceneIO } from '../combat-screen';
+import { PLANE } from '../screen';
 import { MenuBytes } from './menu';
 import { A4 } from './image';
 
@@ -54,7 +56,50 @@ export interface NpcDeps {
   read: (sec: number, idx: number) => Uint8Array;
   /** the 12 scene entries' addresses (the engine's own block) */
   scene: (k: number) => number;
+  /** LoadRecord(8, pic): the section-8 record of a picture (the scene's slots) */
+  section8?: (p: number) => Uint8Array | undefined;
 }
+
+/**
+ * The meeting's scene routines run as the game runs them, on the meeting's memory and generator (game-rules 28.4, w6-npc-scene-rng): LAB_194A's
+ * picture, LAB_1709 and slide-in, the slides LAB_1776, LAB_1764 / LAB_1709 / LAB_1774 of the box and the scripts, the pauses LAB_1796 at their full
+ * n x 10 steps (no input is stored in a pause), and one LAB_1769 for each click an input wait does not take. `io` draws (the shell's tests); the
+ * engine's is headless (no picture files, a scratch BitMap: the bytes the routines write do not depend on the pictures).
+ */
+export function liveScene(c: W6SceneCtx): NpcSceneHooks {
+  const { m } = c;
+  const run = (g: Generator<number, void, void>): void => { for (let r = g.next(); !r.done; r = g.next()) { /* each step's frame */ } };
+  return {
+    open: () => { loadPicture(c, m.u8(A4 + SD.pic), 4); m.w16(A4 + D.grid, 4); initAnim(c, 4, 0); run(slideSteps(c, 0)); },
+    load: (pic, slot) => loadPicture(c, pic, slot),
+    init: (slot, col) => initAnim(c, slot, col),
+    frame: () => frame(c),
+    slide: (flag) => run(slideSteps(c, flag)),
+    pause: (n) => { for (let k = pauseSteps(n); k > 0; k--) frameStep(c); },
+    step: () => frameStep(c),
+  };
+}
+const SCRATCH = new Uint8Array(4 * PLANE);
+/** the engine's scene context: the meeting's memory and generator, nothing drawn */
+export function headlessScene(m: W6Bytes, rng: W6Rng, deps: NpcDeps): W6SceneCtx {
+  const io: W6SceneIO = {
+    random: (n) => rng.random(n), redraw: () => {}, present: () => {}, sound: () => {}, wait: () => {},
+    section8: (p) => deps.section8?.(p), picFile: () => undefined,
+  };
+  return { m, a4: A4, bank: new W6PicBank(), draw: SCRATCH, plane: PLANE, io };
+}
+/** calls the hooks of `a` (the shell's records and stops) before those of `b` (the scene run) */
+function both(a: NpcSceneHooks | undefined, b: NpcSceneHooks): NpcSceneHooks {
+  if (!a) return b;
+  const out: NpcSceneHooks = {};
+  for (const k of ['open', 'load', 'init', 'frame', 'slide', 'pause', 'step'] as const) {
+    const f = a[k] as ((...x: unknown[]) => void) | undefined, g = b[k] as ((...x: unknown[]) => void) | undefined;
+    (out as Record<string, unknown>)[k] = (...x: unknown[]) => { f?.(...x); g?.(...x); };
+  }
+  return out;
+}
+/** the shell's hooks, or a function making them from the meeting's memory and generator (the view's record of each call's state) */
+export type NpcSceneArg = NpcSceneHooks | ((m: MenuBytes, rng: W6Rng) => NpcSceneHooks);
 
 /** a screen without fonts with the exploration windows the meeting draws over */
 export function headlessNpcTarget(msg: (id: number) => string | undefined): NpcTarget {
@@ -80,21 +125,21 @@ export function stopHooks(stopAt: number): NpcSceneHooks {
 export const SCRIPT_DEPTH = 32;
 
 /** run the meeting over `base` from `info` to its next wait (or its end) */
-export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: NpcTarget, scene?: NpcSceneHooks): NpcRun {
+export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: NpcTarget, sceneArg?: NpcSceneArg): NpcRun {
   const m = new MenuBytes(base);
   const t = target ?? headlessNpcTarget(deps.msg);
   const rng = new W6Rng(info.rng0);
-  const c = { m, a4: A4, random: (n: number) => rng.random(n), ...(scene ? { scene } : {}) };
+  const scene = both(typeof sceneArg === 'function' ? sceneArg(m, rng) : sceneArg, liveScene(headlessScene(m, rng, deps)));
+  const c = { m, a4: A4, random: (n: number) => rng.random(n), scene };
   const fx: Effect[] = [];
   let k = 0;
   npcSetup(c, {
     read: deps.read,
     alloc: () => deps.scene(k++),
     message: (id, addr) => { const s = deps.msg(id) ?? ''; for (let j = 0; j <= s.length; j++) m.w8(addr + j, j < s.length ? s.charCodeAt(j) & 0xff : 0); },
+    // LAB_194A, before the stock roll: the sound choice, the picture and its slide-in (on the meeting's generator)
+    picture: () => { npcSound(c, fx); scene.open?.(m); },
   }, fx);
-  // LAB_194A: the sound choice here, the picture and its slide-in in the shell
-  npcSound(c, fx);
-  scene?.open?.(m);
   m.w16(A4 + ND.mouse, info.mouse);
   talkInit(c, deps.msg);
   const u: NpcUi = { s: t.screen, ws: t.windows, msg: deps.msg };
