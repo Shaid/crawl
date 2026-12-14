@@ -4,6 +4,7 @@
  */
 import type { W6Cmd, W6View } from './engine';
 import { CLASS_NAMES as CLASSES, RACE_NAMES as RACES } from './party';
+import { EQUIP_CATEGORIES } from '../equip';
 
 export class W6Keys {
   /** the party member the digit keys selected */
@@ -12,6 +13,8 @@ export class W6Keys {
   guess = 1;
   /** roster screen: the roster line the cursor is on, the name being typed (null = not typing), the menu cursor in a creation menu */
   rsel = 0; name: string | null = null; msel = 0;
+  /** explore: the carried row of the selected member that X wears and V takes off */
+  isel = 0;
 
   /** `ch` = the typed character (DOM `KeyboardEvent.key`) for the name line */
   key(code: string, v: W6View, ch?: string): W6Cmd | null {
@@ -58,6 +61,12 @@ export class W6Keys {
       case 'KeyU': return { kind: 'pickLock', who: this.sel };
       case 'KeyM': return { kind: 'encounter' };
       case 'KeyK': return { kind: 'chest' };
+      case 'KeyI': { const n = v.party[this.sel]?.carried ?? 0; this.isel = n ? (this.isel + 1) % n : 0; return null; }
+      case 'KeyX': { const p = v.party[this.sel]; return p && this.isel < p.carried ? { kind: 'equip', who: this.sel, slot: this.isel } : null; }
+      case 'KeyV': {
+        const e = v.party[this.sel]?.equipped.find(q => q.row === this.isel);
+        return e ? { kind: 'unequip', who: this.sel, slot: EQUIP_CATEGORIES.indexOf(e.cat as typeof EQUIP_CATEGORIES[number]) } : null;
+      }
     }
     return null;
   }
@@ -158,7 +167,12 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
   if (v.fight) out.push(`round ${v.fight.round}${v.fight.scripted ? ' (scripted)' : ''}: ${v.fight.groups.map(g => `${g.name} x${g.living}`).join(', ')}   Space round, 1-6 select, Z attack, C cast, F run, H hide`);
   if (v.loot.length) out.push(`loot: ${v.loot.map(l => `${l.name}${l.qty > 1 ? ` x${l.qty}` : ''}${l.mustTake ? '!' : ''}`).join(', ')}   T take all, L leave`);
   if (v.chest) out.push(`chest${v.chest.disarmed ? ' (disarmed)' : v.chest.sprung ? ' (sprung)' : ''}: ${v.chest.letters || '?'}   I inspect, D disarm as trap ${k.guess} (N next), O open, L leave`);
+  const me = v.party[k.sel];
+  if (v.mode === 'explore' && me) {
+    const worn = new Map(me.equipped.map(e => [e.row, e.cat]));
+    out.push(`${me.name}: ${me.items.slice(0, me.carried).map((n, r) => `${r === k.isel ? '>' : ''}${n}${worn.has(r) ? ` [${worn.get(r)}]` : ''}`).join(', ') || '(nothing carried)'}   armour ${me.armour.join('/')}`);
+  }
   out.push('', ...log.slice(-12));
-  out.push('', 'W/S/A/D move, Q/E turn, R camp, U pick lock, M wandering fight, K chest (debug)');
+  out.push('', 'W/S/A/D move, Q/E turn, R camp, U pick lock, I next item, X wear it, V take it off, M wandering fight, K chest (debug)');
   return out;
 }

@@ -500,14 +500,14 @@ export function emptyPcFile(slots = 16): Uint8Array {
 
 // --- tables from the user's Bane -------------------------------------------------------------------------------------
 /** CMP.L #n,D0 / BCC / ASL.L / MOVE.W tbl(PC,D0) / JMP: case targets */
-function switchTargets(code: Uint8Array, off: number): number[] {
+export function switchTargets(code: Uint8Array, off: number): number[] {
   const dv = new DataView(code.buffer, code.byteOffset, code.byteLength);
   if (dv.getUint16(off) !== 0xb0bc || dv.getUint16(off + 10) !== 0x303b || dv.getUint16(off + 14) !== 0x4efb) throw new Error('wizardry6: chargen switch not found at CODE+0x' + off.toString(16));
   const n = dv.getUint32(off + 2);
   const d8 = s8(code[off + 13]);
   return Array.from({ length: n }, (_, i) => off + 16 + dv.getInt16(off + 12 + d8 + 2 * i));
 }
-function caseOperands(code: Uint8Array, t: number): { peas: number[]; imms: number[] } {
+export function caseOperands(code: Uint8Array, t: number): { peas: number[]; imms: number[] } {
   const dv = new DataView(code.buffer, code.byteOffset, code.byteLength);
   const peas: number[] = [], imms: number[] = [];
   for (let a = t; a < t + 64;) {

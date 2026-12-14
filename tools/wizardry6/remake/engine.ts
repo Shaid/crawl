@@ -25,6 +25,7 @@ import { Creation, emptyPcFile, partyAdd, partyRemove, pcNameTaken, pcRecord, pc
 import { applyRuns, baseImage, codeHunk, dataHunk, diffRuns, freshMem, A4, L2_BASE, L2_STRIDE, L3_BASE, L3_STRIDE, LEVELS, SEC1, SEC4, SEC7 } from './image';
 import { parseLevel, type W6Level } from './levels';
 import { CLASS_NAMES, RACE_NAMES, STARTER_PARTY, writeCharacter, type CharTemplate } from './party';
+import { EQUIP_CATEGORIES, equipFlow, readEquipTables, type EquipTables } from '../equip';
 import type { Ctx } from '../planner';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
@@ -42,6 +43,8 @@ export interface W6World {
   msg?: (id: number) => string | undefined;
   /** the creation tables read from the user's Bane at load (chargen.ts) */
   chargen?: ChargenTables;
+  /** the class tables of the EQUIP command's derived stats, read from the user's Bane at load (equip.ts) */
+  equip?: EquipTables;
   /** the roster file a new game starts from: the user's own pcfile.dbs when present, else an empty one in the game's layout */
   pcfile?: Uint8Array;
 }
@@ -52,6 +55,10 @@ export type W6Cmd =
   | { kind: 'turn'; by: 1 | -1 }
   | { kind: 'camp' }
   | { kind: 'pickLock'; who: number }
+  /** EQUIP (LAB_15F5) for member `who`: inventory row `slot` goes into the first category that offers it (or category `cat`); the rest is kept where the game still allows it */
+  | { kind: 'equip'; who: number; slot: number; cat?: number }
+  /** EQUIP for member `who` with category `slot` (0 main hand .. 7, see EQUIP_CATEGORIES) left empty and the rest kept */
+  | { kind: 'unequip'; who: number; slot: number }
   /** combat orders for one member, used by the next `round` (an unordered member attacks the first living monster) */
   | { kind: 'plan'; member: number; plan: PartyPlan }
   /** the same order for every member (the shell's one-key run / hide) */
@@ -280,13 +287,64 @@ function beginFight(st: W6State, emit: Emit): void {
   io.loadMonster = (id, dest) => { ids.push(id); load(id, dest); };
   startEncounter(c, io);
   m.w16(G(-18610), 0xd);
-  for (let i = 0; i < np; i++) m.w8(LAYOUT.memBase + i * 44 + 0x26, PARTY_AC);   // armour class: stub, see coverage()
   st.fight = { round: 0, scripted, ids, plans: Array.from({ length: np }, () => null) };
   st.mode = 'combat';
   emit('encounter', { scripted, groups: groupsView(st).map(g => ({ name: g.name, count: g.count })) });
 }
-/** the party's armour class byte while the equipment-derived AC is not modelled (lower is better) */
-const PARTY_AC = 5;
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+/**
+ * The EQUIP command. The game's screen (LAB_15F5) unequips everything, rebuilds the derived stats and then walks the eight categories, offering the rows each may
+ * take; the player picks one or none per category. The engine answers the lists for the player: the chosen row in the first category that offers it (or `cat`),
+ * otherwise what the category held before when it is still offered; item powers are not invoked (the question is answered no). Rows only move by the game's
+ * reorder (equipped rows to the front in category order, the rest in their old order), so a row's identity is tracked through it.
+ */
+export function runEquip(st: W6State, who: number, change: { equip?: number; cat?: number; unequip?: number }): void {
+  const m = st.m, p = P(who);
+  const prev = Array.from({ length: 8 }, (_, k) => m.u8(p + 272 + k));
+  const n = m.u8(p + 428);
+  const picked: number[] = Array(8).fill(-1);          // identity (row index at the start) picked per category
+  const order = (): number[] => {
+    const front = picked.filter(x => x >= 0);
+    return [...front, ...Array.from({ length: n }, (_, r) => r).filter(r => !front.includes(r))];
+  };
+  let placed = change.equip === undefined;
+  equipFlow({ m, rng: st.rng, a4: A4 }, who, st.world.equip!, {
+    item: id => itemRecord(st.world, id),
+    read(k, count, _cur, list) {
+      const ids = order(), rows = list.slice(0, count), idOf = (r: number) => ids[r];
+      let pick = -1;
+      if (!placed && (change.cat === undefined || change.cat === k)) pick = rows.findIndex(r => idOf(r) === change.equip);
+      if (pick >= 0) placed = true;
+      else if (change.unequip !== k && prev[k] !== 0xff) pick = rows.findIndex(r => idOf(r) === prev[k] && idOf(r) !== change.equip);
+      if (pick >= 0) picked[k] = idOf(rows[pick]);
+      return { cmd: pick >= 0 ? pick : count, mouse: true };
+    },
+    ask: () => 0,
+  });
+}
+
+function doEquip(st: W6State, cmd: Extract<W6Cmd, { kind: 'equip' | 'unequip' }>, emit: Emit): void {
+  const refuse = (why: string) => emit('refused', { why, cmd: cmd.kind });
+  if (!st.world.equip) return refuse('equipment tables not loaded');
+  if (cmd.who < 0 || cmd.who >= partySize(st.m)) return refuse('no such member');
+  const p = P(cmd.who);
+  if (cmd.kind === 'equip') {
+    if (cmd.slot < 0 || cmd.slot >= st.m.u8(p + 428)) return refuse('no such item');
+    if (cmd.cat !== undefined && (cmd.cat < 0 || cmd.cat > 7)) return refuse('no such category');
+    runEquip(st, cmd.who, { equip: cmd.slot, cat: cmd.cat });
+  } else {
+    if (cmd.slot < 0 || cmd.slot > 7) return refuse('no such category');
+    runEquip(st, cmd.who, { unequip: cmd.slot });
+  }
+  emit(cmd.kind, { who: cmd.who, equipped: equippedView(st, cmd.who).map(e => e.name) });
+}
+
+function equippedView(st: W6State, i: number): { cat: string; row: number; name: string }[] {
+  const m = st.m, p = P(i), out: { cat: string; row: number; name: string }[] = [];
+  for (let k = 0; k < 8; k++) { const r = m.u8(p + 272 + k); if (r !== 0xff) out.push({ cat: EQUIP_CATEGORIES[k], row: r, name: itemName(st.world, m.u16(p + 64 + 8 * r)) }); }
+  return out;
+}
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 const groupCount = (st: W6State): number => s16(st.m.u16(G(-15140)));
@@ -596,6 +654,7 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       return;
     case 'camp': return doCamp(st, emit);
     case 'pickLock': return doPickLock(st, cmd.who, emit);
+    case 'equip': case 'unequip': return doEquip(st, cmd, emit);
     case 'encounter': {
       syncPose(st);
       if (cmd.id === undefined) { startWandering(st, emit); return; }
@@ -645,7 +704,7 @@ function newGameState(world: W6World, seed: number, opts?: W6NewGame): W6State {
   const party = opts?.party ?? STARTER_PARTY;
   m.w16(G(-15306), party.length);
   const c = ctx(st);
-  party.forEach((t, i) => writeCharacter(c, i, t, id => itemRecord(world, id), lootItem(world)));
+  party.forEach((t, i) => writeCharacter(c, i, t, id => itemRecord(world, id), lootItem(world), world.equip));
   enterDungeon(st);
   st.tick = 0; m.wrote.clear();
   return st;
@@ -756,6 +815,12 @@ export interface MemberView {
   cond: number; sp: [number, number][]; weapon: string; items: string[]; spells: { id: number; name: string; realm: number; level: number; cost: number }[];
   /** exhaustion counter (+292/+293): the camp-by-force trigger */
   tired: boolean;
+  /** rows of `items` that are carried (+428; the rest is the second list +429, which cannot be worn) */
+  carried: number;
+  /** the equipped rows by category (record +272..+279) */
+  equipped: { cat: string; row: number; name: string }[];
+  /** armour bytes +352..+359 (base, hands, whole-body bonus, five body parts; lower is better): what combat copies into the party's pseudo record */
+  armour: number[];
 }
 export interface W6View {
   tick: number; mode: Mode; gameOver: boolean;
@@ -803,6 +868,7 @@ function memberView(st: W6State, i: number): MemberView {
     hp: inFight ? m.s16(D + 2) : m.s16(p + 24), maxHp: m.s16(p + 26), stamina: inFight ? m.s16(D + 6) : m.s16(p + 28), maxStamina: m.s16(p + 30), xp: m.u32(p + 12), gold: m.u32(p + 20),
     cond: inFight ? m.u8(D + 0x22) : m.u8(p + 417), sp: Array.from({ length: 6 }, (_, r): [number, number] => [m.s16(p + 40 + 4 * r), m.s16(p + 42 + 4 * r)]),
     weapon: wslot !== 0xff ? itemName(st.world, m.u16(p + 64 + 8 * wslot)) : 'bare hands', items, spells: known, tired: m.u8(p + 292) > 0 || m.u8(p + 293) > 0,
+    carried: m.u8(p + 428), equipped: equippedView(st, i), armour: Array.from({ length: 8 }, (_, k) => m.s8(p + 352 + k)),
   };
 }
 
@@ -883,8 +949,9 @@ function buildWorld(files: FileSet, a: W6Assets | undefined): W6World {
   const bane = get('Bane');
   // the creation tables are read from the user's Bane (strings and instruction immediates, game-rules 13.6); the roster file is the user's pcfile.dbs when it is there
   const chargen = readChargenTables(codeHunk(bane), dataHunk(bane));
+  const equip = readEquipTables(codeHunk(bane));
   const pc = files.read('pcfile.dbs');
-  return { base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
+  return { base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
 }
 
 export function makeEngine(assets?: W6Assets): Engine<W6World, W6State, W6Cmd, W6Event, W6View> & { withAssets(a: W6Assets): ReturnType<typeof makeEngine> } {
@@ -958,6 +1025,7 @@ export function describeEvent(e: W6Event): string {
     case 'party-add': return `${t('name')} joins the party`;
     case 'party-remove': return `member ${(e.n as number) + 1} leaves the party`;
     case 'roster-delete': return `roster slot ${e.slot} deleted`;
+    case 'equip': case 'unequip': return `member ${(e.who as number) + 1} equipped: ${(e.equipped as string[]).join(', ') || 'nothing'}`;
     case 'begin': return `the party of ${e.party} enters the dungeon`;
     default: return e.what;
   }
@@ -987,7 +1055,8 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Monster morale, flee, surprise', grade: 'code', note: 'established absent by a code census (11.3)' },
   { area: 'Character creation (LAB_123C: race, gender, bonus pool, class gate, attributes, HP / stamina / capacity, skills, realms and spells, resists, items, karma), PCFILE roster save / delete', grade: 'harness', note: 'chargen.ts, whole runs under oracle/chargen.py (game-rules 13); the roster and portrait screens\' drawing and the name line are the shell\'s; a spell group with no candidates is skipped (the game would hang)' },
   { area: 'Party formation from the roster (LAB_0410 add, LAB_0413 remove)', grade: 'harness', note: 'chargen.ts partyAdd / partyRemove; the picker and portrait loads are UI' },
-  { area: 'Equipment-derived AC, equip copy item+24 -> record+240', grade: 'stub', note: 'the stub party (start: \'stub\') still writes a constant AC byte; the AC routine is not harnessed (TODO w6-party-ac)' },
+  { area: 'EQUIP command (LAB_15F5): derived stats (resists, attacks per round, bare hands, armour), the category lists, the hand blocks, body armour, item powers', grade: 'harness', note: 'equip.ts, whole runs under oracle/equip.py (game-rules 14); combat reads the armour from record +352..+359 (round.ts) and the party struct\'s +0x26 starts at 0 (LAB_0984); which list line the player picks is the engine\'s policy (equip / unequip commands), item powers are never invoked (the question is answered no)' },
+  { area: 'Equipping a new character', grade: 'code', note: 'the game does not: creation and party add never call EQUIP (its only callers are the inspect menu and the profession change), so a created character starts unequipped; the stub party is worn through the port' },
   { area: 'Shops, inns, NPC talk, training, the other entity-driven screens', grade: 'open', note: 'UI and events (state 0x15), not modelled' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },

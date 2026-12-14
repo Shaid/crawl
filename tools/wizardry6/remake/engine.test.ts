@@ -3,6 +3,7 @@
  * parity of the engine against driving the verified rules directly (`combat-sim.ts`, `movement.ts`), and null controls. Run: `npx vitest run tools/wizardry6/remake`.
  */
 import { describe, expect, it } from 'vitest';
+import { LAYOUT } from '../combat-sim';
 import { A4, L3_BASE, L3_STRIDE, L2_BASE, L2_STRIDE } from './image';
 import { fileSetFromMap } from '../../remake/engine';
 import { CombatWorld } from '../combat-sim';
@@ -320,8 +321,15 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     const st = fresh(8);
     run(st, { kind: 'chest', trapMask: 0x8000, treasure: 35 });
     expect(st.chest!.trap).toBe(15);
+    // the stub party is worn through EQUIP, whose derived stats give it the game's resistances; resist 11 saves against this trap (LAB_1BF8)
+    for (let i = 0; i < E.view(st).party.length; i++) st.m.w8(A4 - 17922 + i * 432 + 338 + 11, 0);
     run(st, { kind: 'chestOpen', who: 0 });
     expect(st.mode).toBe('over');
+    const saved = fresh(8);                                             // null control: resist 11 at 100 saves everyone
+    run(saved, { kind: 'chest', trapMask: 0x8000, treasure: 35 });
+    for (let i = 0; i < E.view(saved).party.length; i++) saved.m.w8(A4 - 17922 + i * 432 + 338 + 11, 100);
+    run(saved, { kind: 'chestOpen', who: 0 });
+    expect(saved.mode).not.toBe('over');
   });
 
   it('chest: naming the trap and disarming it lets the party open it safely and take the treasure', () => {
@@ -502,6 +510,65 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     expect(fled).toBe(true);
     const h = run(fight(2, 1), { kind: 'planAll', plan: { act: 'hide' } }, { kind: 'round' });
     expect(h.some(e => e.what === 'hide')).toBe(true);
+  });
+
+  describe('equipment (game-rules 14)', () => {
+    const rec = (st: W6State, i: number, o: number) => st.m.u8(A4 - 17922 + i * 432 + o);
+    it('the stub party is worn through EQUIP: a weapon in the main hand, its block and the armour bytes from the port', () => {
+      const st = fresh(5), v = E.view(st);
+      expect(v.party.some(p => p.equipped.some(e => e.cat === 'main hand'))).toBe(true);
+      for (const [i, p] of v.party.entries()) {
+        expect(p.armour).toEqual(Array.from({ length: 8 }, (_, k) => st.m.s8(A4 - 17922 + i * 432 + 352 + k)));
+        for (const e of p.equipped) expect(rec(st, i, 64 + 8 * e.row + 7) & 1).toBe(1);   // the row's equipped flag
+      }
+    });
+    it('unequip then equip the same row gives back the same memory; another seed does not matter (no generator use)', () => {
+      const st = fresh(5), who = E.view(st).party.findIndex(p => p.equipped.some(e => e.cat === 'main hand'));
+      const before = new Map(st.m.b), rng0 = [...st.rng.s];
+      const row = E.view(st).party[who].equipped.find(e => e.cat === 'main hand')!.row;
+      const ev = run(st, { kind: 'unequip', who, slot: 0 });
+      expect(whats(ev)).toEqual(['unequip']);
+      expect(E.view(st).party[who].weapon).toBe('bare hands');
+      expect(rec(st, who, 272)).toBe(0xff);
+      const r2 = E.view(st).party[who].items.indexOf(E.view(fresh(5)).party[who].items[row]);
+      run(st, { kind: 'equip', who, slot: r2 });
+      expect(E.view(st).party[who].weapon).not.toBe('bare hands');
+      const back = { b: before } as unknown as Mem;
+      expect(memEq(st.m, back)).toBe(true);
+      expect([...st.rng.s]).toEqual(rng0);
+    });
+    it('null control: taking off body armour raises that part\'s armour byte back to the base', () => {
+      const st = fresh(5);
+      let done = false;
+      for (const [i, p] of E.view(st).party.entries()) {
+        const e = p.equipped.find(q => q.cat.startsWith('part'));
+        if (!e) continue;
+        const k = ['part 3', 'part 4', 'part 5', 'part 6', 'part 7'].indexOf(e.cat) + 3;
+        if (p.armour[k] === p.armour[0]) continue;
+        run(st, { kind: 'unequip', who: i, slot: k });
+        expect(E.view(st).party[i].armour[k]).toBe(E.view(st).party[i].armour[0]);
+        done = true; break;
+      }
+      expect(done).toBe(true);
+    });
+    it('refusals: no such item or member, a bad category, not in a fight; a fight starts with the struct\'s AC byte at 0 (LAB_0984)', () => {
+      const st = fresh(5);
+      expect(whats(run(st, { kind: 'equip', who: 0, slot: 99 }))).toEqual(['refused']);
+      expect(whats(run(st, { kind: 'equip', who: 9, slot: 0 }))).toEqual(['refused']);
+      expect(whats(run(st, { kind: 'unequip', who: 0, slot: 8 }))).toEqual(['refused']);
+      const f = fight(5, 8);
+      expect(whats(run(f, { kind: 'unequip', who: 0, slot: 0 }))).toEqual(['refused']);
+      for (let i = 0; i < E.view(f).party.length; i++) expect(f.m.u8(LAYOUT.memBase + i * 44 + 0x26)).toBe(0);
+    });
+    it('an equip survives save / restore and the restored game plays on byte-equal', () => {
+      const st = fresh(6);
+      run(st, { kind: 'unequip', who: 0, slot: 0 });
+      const r = E.restore(world, E.save(st));
+      expect(memEq(st.m, r.m)).toBe(true);
+      run(st, { kind: 'warp', level: 3, x: 5, y: 5 }, { kind: 'encounter', id: 8 }, { kind: 'round' });
+      run(r, { kind: 'warp', level: 3, x: 5, y: 5 }, { kind: 'encounter', id: 8 }, { kind: 'round' });
+      expect(memEq(st.m, r.m)).toBe(true);
+    });
   });
 
   it('events read as text', () => {
