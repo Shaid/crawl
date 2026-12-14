@@ -69,7 +69,7 @@ function run(v: V4, env: Env) {
   [...km, 0].forEach((x, k) => m.w8(A4 + MD.keymap + k, x));
   m.w16(A4 + MD.blink, 0xffff); m.w16(A4 + MD.mouse, v.mouse);
   const rng = new W6Rng(v.rng), sounds: number[] = [], waits: { pic: string; regions: number[][] }[] = [];
-  const gen = orderMenu({ s, ws, cw, m, a4: A4, msg, random: n => rng.random(n), sound: n => sounds.push(n) });
+  const gen = orderMenu({ s, ws, cw, m, a4: A4, msg, random: n => rng.random(n), sound: n => sounds.push(n), picks: 'stub' });
   let e = 0, r = gen.next();
   const trace: string[] = [];
   while (!r.done) {

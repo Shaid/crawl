@@ -24,7 +24,7 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 
 ## 2026-12-14 status summary (pass 13)
 
-The party's combat order menu `LAB_0C05` is harness-verified whole (section 18): the initiative and attack rolls, the options each member gets, the option / attack-mode / parry menus, the group and member picks, backup / cancel / confirm, the order written to the pseudo-record, the targeted-member table and the click regions. The engine takes the player's keys and clicks through it (`menuKey` / `menuClick`, replayed from a snapshot, saved), and the shell draws it and routes clicks to its regions. Open: the spell and item picks `LAB_0B92` / `LAB_0BE4` (stand-ins).
+The party's combat order menu `LAB_0C05` is harness-verified whole (section 18): the initiative and attack rolls, the options each member gets, the option / attack-mode / parry menus, the group and member picks, backup / cancel / confirm, the order written to the pseudo-record, the targeted-member table and the click regions. The engine takes the player's keys and clicks through it (`menuKey` / `menuClick`, replayed from a snapshot, saved), and the shell draws it and routes clicks to its regions. The spell and item picks `LAB_0B92` / `LAB_0BE4` with the blink `LAB_0AFA` are harness-verified too (section 19, pass 14), so a fight's spells and item uses are given through the game's own windows.
 
 ## 2026-12-14 status summary (pass 11)
 
@@ -899,7 +899,7 @@ Committed: `oracle/screen4-vectors.json` (80 synthetic: 1,527 waits, 948 keys, 5
 | The confirm menu (messages 0xdb2 / 0xdb3 + k): accept, go back to the last member (re-mark as backup), restart; then the last pass: a member with `A+15` set runs (`A+30` = 7) when `Random(100) > rec+306 + 80`; parry and move keep only roll 1; non-fight orders and fights without a kind lose rolls 2..4 (fight: rolls 2 and 4) | `orderMenu` | **harness** | same |
 | The key map's codes from the Amiga keyboard (cursor keys 8..11, Return 13, Esc 27) | `remake/menu.ts` `MENU_KEYS` | **hyp** | - |
 | The input mode A4-18598: set at `CODE+0x4960` / `CODE+0x131b2` from bit 4 of A4-18600 and A4-29898 = 1 (the mouse setting) | engine: mouse mode | **code** (where) / engine choice (value) | - |
-| The spell pick `LAB_0B92` and the item pick `LAB_0BE4` | stand-in | **stub** | - |
+| The spell pick `LAB_0B92` and the item pick `LAB_0BE4` | stubbed in this pass's vectors; ported in pass 14 | **harness** (section 19) | `combat-picks.ts` |
 | Party record write-back during a fight: `LAB_0DFE` -> `LAB_0D6A` after each party action, after a melee hit on a party member, and in the spell engines | `combat-sim.ts` `gameRound` (`writeBack`) | **code** | - |
 
 ### 18.2 In the remake
@@ -926,14 +926,59 @@ The group pick lists the first n groups whether or not anyone in them still stan
 
 ### 18.3 Open
 
-- The spell pick `LAB_0B92` (`CODE+0x1bba8`) and the item pick `LAB_0BE4` (`CODE+0x1cb96`): their own windows, lists and regions. Next step: harness them as this pass did `LAB_0C05`, with the Emu4 agent's picks replaced by their real waits.
-- The blink `LAB_0AFA` (A4-10596, set to -1 after a spell pick) and the frames in the menu's waits (`LAB_0AFD`).
+- ~~The spell pick `LAB_0B92` and the item pick `LAB_0BE4`; the blink `LAB_0AFA`~~: done in pass 14 (section 19). The frames in the menu's waits (`LAB_0AFD`) other than the blink are still not drawn.
 - What the pseudo-record's `+15` (the run test in the last pass) and `+43` (the back-row / option-6 flag) mean.
 - The real values of A4-18598 from the user's settings; the keyboard's codes (18.1, hyp).
 
 ### 18.4 Rerun
 
 `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/screen4.py tools/wizardry6/oracle/generated/screen4-full.json --n 400 --seed 11`; committed sets with `--n 80 --seed 4` into `oracle/screen4-vectors.json` and `--n 40 --seed 5 --retail` into `oracle/screen4-retail.json`. Then `W6_SCREEN4=tools/wizardry6/oracle/generated/screen4-full.json npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/screen4.test.ts`.
+
+## 19. Pass 14 (2026-12-14): the spell pick and the item pick
+
+The order menu `LAB_0C05` calls the spell pick `LAB_0B92` (`CODE+0x1bba8`) for option 3 and the item pick `LAB_0BE4` (`CODE+0x1cb96`) for option 4, both with (the group window A4-15184, the member). Those are their only callers (`CODE+0x1da88`, `CODE+0x1dab2`). Both are harnessed whole under Unicorn (`oracle/screen5.py`: kinds `spell` and `item` call the pick alone, kind `menu` runs `LAB_0C05` with both picks real; screen4.py's `Emu4` now takes `picks=False` to leave them unstubbed) and ported in `tools/wizardry6/combat-picks.ts`. Each vector's script mixes keys, clicks and blink frames; compared at every input wait are the display hash and the region table, and at the end the return value, every member's pseudo-record, the table A4-10534, the blink state A4-10596..-10535 (the window address A4-10594 left out; retail: a hash, the buffers hold message text), the generator and the sounds.
+
+### 19.1 What the game does (harness)
+
+**Spell pick.** Two windows: the realm panel (0, 18, 23 x 7, priority 0x19) and the list (22, 19, 18 x 6). The panel is drawn by `LAB_0B83`: its frame from the 49-entry table A4-31206 (x, y, character, end | direction << 7, written straight into the cells by `LAB_0B7A`), the six realm icons (font 2, characters 0x23..0x28) and the cancel cell (0x22) at (13, 3), each realm's spell points (record `+40 + 4 realm`, 3 wide, in the realm's pen from A4-31916), the power digits 1..6 and the cost label. Then three stages:
+
+1. *Realm.* Regions 0-5 are the icons, 6 the cancel cell. Keys move on a 2 x 3 grid of icons (up / down by 1, left / right by 3, right from the second column goes to the cancel cell). On each new realm the list shows the spells of that realm the member knows (record `+392` bits, in spell-table order, `LAB_0B89`) and the realm's name; a realm with no known spell cannot be taken. Enter (or a click on the current icon) goes on; the cancel cell returns -1.
+2. *Spell.* Five rows around the selection (`LAB_0B8C`), the selected row in the realm's pen padded to column 17; the cost (spell-table byte 2 = SP per power level) at (18, 5), or three asterisks when it is above the realm's points. Regions: the six icons (back to stage 1 on that realm), the cancel cell (returns -1), the list's up / down arrows and its middle row (take).
+3. *Power.* Power 1..max, max = level `+36` - spell level (table byte 1) + 1, clamped to 1..6; power 0 is the cancel cell. The cost is SP per power x power. A choice is accepted only when the cost of the power shown is within the realm's points (the test uses the cost computed at the top of that pass of the loop).
+
+Then the target, by the spell table's byte 4 (new: the target kind): 1 = a party member (the member pick `LAB_0B45` with message 0xe19, writes `+31` = 0 and `+32` = the member), 2 = a monster group (the group pick `LAB_0B22` with 0xe13, writes `+31`), other values no target. A cancelled target returns -1 (the menu then asks again). The result is (power << 8) + spell; `LAB_0C05` writes it to `+10`.
+
+**Item pick.** A title window (0, 19, 19 x 5) with the cancel entry and a list window (20, 19, 20 x 5). The names are copied on the routine's frame from each slot's item record (LoadRecord section 1, the record's leading text), the count beside a name only when the item's kind is stackable (A4-31716[kind] = 1, record `+70`), and the slot's mark tile (`+69` + 1, font 4) at column 18 (`LAB_0BDB`). Keys: up / down move in the list, left goes to the cancel entry, right comes back; regions: the middle row (take), the arrows, the cancel text. A taken item with a spell word (item record `+28` != 0; spell = word mod 256, the remainder sign as DIVS) asks for its target by the same table byte (0xe1a / 0xe14). Returns the slot, or -1.
+
+**Blink `LAB_0AFA`.** A4-10596 is the phase (-1 = off); the blink writes string A4-10582 + 24 phase in pen A4-10586 + 2 phase (pens >= 16 are tile fonts pen - 15) at (A4-10590, A4-10588) of the window at A4-10594, then flips the phase. `LAB_0B09` (every input wait) runs it once on entry when it is on, and in its loop after `LAB_0AFD` when the frame state A4-15132 is -2 and the frame counter A4-11736 is the one saved on entry. The spell pick sets it on in all three stages (the icon or cancel cell against a 'c' in colour 5, the selected row against blanks, the power digit against a blank) and off at every exit; the item pick does not use it.
+
+### 19.2 Grades
+
+| Area | Grade | Where |
+|---|---|---|
+| Spell pick `LAB_0B92` with `LAB_0B83`, `LAB_0B7A`, `LAB_0B73`, `LAB_0B76`, `LAB_0B89`, `LAB_0B8C`, the number printer `LAB_0038` | **harness** | `combat-picks.ts` `spellPick`, `putNumber` |
+| Item pick `LAB_0BE4` with `LAB_0BDB` | **harness** | `combat-picks.ts` `itemPick` |
+| Blink `LAB_0AFA` and its calls in `LAB_0B09` | **harness** (the state and picture after each frame) | `combat-menu.ts` `Run.blinkStep`, input `{ tick }` |
+| Order menu `LAB_0C05` with the real picks | **harness** | `combat-menu.ts` `orderMenu` |
+| Spell-table byte 4 = target kind (1 member, 2 group) | **harness** | `combat-picks.ts` `aim` |
+| The blink's rate in real time (every 2 animation frames, 2 x `FRAME_MS`) | **hyp** | `remake/view-factory.ts` `BLINK_MS` |
+| Out-of-combat casting `LAB_1D0D` does not use these picks (it calls its own picker `LAB_1CCB`) | **code** | 19.4 |
+
+Vectors (synthetic fonts, text, tables and item records): `oracle/screen5-{spell,item,menu}-vectors.json`, 40 seeds each; retail (the user's Bane tables, fonts, messages and scenario.dbs items; hashes and numbers only): `screen5-*-retail.json`, 12 each. Null controls in `__tests__/screen5.test.ts`: the spell points, the spell table's realm bytes, an item record, a click moved off its region, and a script with its blink frames removed all change the result.
+
+### 19.3 In the remake
+
+`orderMenu` runs the real picks; `MenuCtx.picks = 'stub'` keeps the pass-13 behaviour for screen4's vectors, and the engine's debug `round` command keeps its stand-in party plan. The engine passes the user's scenario.dbs item records (`menuItem`), so casting and using an item in a fight go through the same `menuKey` / `menuClick` inputs, replayed from the round's snapshot and saved as before (`MenuInfo.inputs`; the spell stand-in in `remake/menu.ts` is gone). Blink frames are never stored: the shell's view counts them since the menu's last input while the wait's prompt is `realm` / `list` / `power` and replays that many (mod 2) after the inputs, for the display only. The round then executes the orders (`gameRound({ ordered: true })`: cast through `castAction`, item use through `useItem`, both harness-verified in earlier passes).
+
+### 19.4 Open
+
+- Out-of-combat casting and item use. The camp's cast command calls `LAB_1D0D` (`CODE+0x4e870`, one caller at `CODE+0x4fd3c`), which takes its spell from `LAB_1CCB` (`CODE+0x4db9c`), a separate picker with the same blink state and realm pens but its own windows and regions (`LAB_1CBC`, `LAB_1CAF`, `LAB_1CC2`, `LAB_1CC5`, `LAB_1CAC`), then casts through `LAB_1C80` / `LAB_1B9A` / `LAB_1BEA` / `LAB_1D10`. Next steps: harness `LAB_1CCB` as screen5.py does `LAB_0B92` (the `realmPanel` / `listFrame` / `putNumber` ports may serve if they compare equal), then `LAB_1D0D`'s casting path, then wire a camp mode in the engine (TODO `w6-remake-camp-cast`).
+- The frames of `LAB_0AFD` other than the blink, and the blink's true rate.
+- The meaning of pseudo `+15` / `+43`; A4-18598 from the user's settings.
+
+### 19.5 Rerun
+
+`tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/screen5.py KIND OUT.json [--n N] [--seed S] [--retail]` for KIND in `spell`, `item`, `menu`. Committed: `--n 40 --seed 11` into `oracle/screen5-KIND-vectors.json`, `--n 12 --seed 5 --retail` into `oracle/screen5-KIND-retail.json`. Full sets: `--n 300` into `oracle/generated/screen5-KIND-full.json`, checked with `W6_SCREEN5_KIND=<file> npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/screen5.test.ts` (`W6_SCREEN5_KIND_RETAIL` for retail sets).
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

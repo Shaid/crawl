@@ -499,8 +499,10 @@ function lootList(st: W6State): LootEntry[] {
 function newMenu(st: W6State): MenuInfo { return { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: 1 }; }
 /** the order menu replayed to its current wait (headless) */
 export function menuRun(st: W6State, info: MenuInfo = st.fight?.menu ?? newMenu(st)): MenuRun {
-  return runMenu(st.m, info, id => st.world.msg?.(id));
+  return runMenu(st.m, info, id => st.world.msg?.(id), undefined, undefined, { item: menuItem(st) });
 }
+/** LoadRecord section 1 for the item pick (LAB_0BE4): the user's scenario.dbs record */
+export const menuItem = (st: W6State) => (id: number): Uint8Array => itemRecord(st.world, id);
 function menuWaitOf(st: W6State): MenuWait | null { try { return menuRun(st).wait; } catch { return null; } }
 /** one input to the order menu; when the routine ends its orders are committed and the round runs (LAB_0C9F: LAB_0C05, then the planner and the round) */
 function doMenu(st: W6State, input: { key: number } | { click: [number, number] }, emit: Emit): void {
@@ -1125,7 +1127,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Encounter start, groups, companions, identification', grade: 'harness', note: 'LAB_0A31 on the real monster records of scenario.dbs; formation cells and pictures are presentation (not modelled)' },
   { area: 'Combat round: planner, order of play, executor, attack resolver, weapon effects, status', grade: 'harness', note: 'CombatWorld.gameRound adopted over the engine\'s own memory; parity-tested' },
   { area: 'Party order menu LAB_0C05 (options, attack modes, parry, target group, member pick, backup / cancel / confirm, initiative and attack rolls)', grade: 'harness', note: 'combat-menu.ts, game-rules 18; menuKey / menuClick, replayed from the round\'s generator state' },
-  { area: 'Spell and item picks in the order menu (LAB_0B92 / LAB_0BE4)', grade: 'stub', note: 'first castable known spell at power 1 on group 1; no item (the menu comes back); game-rules 18.3' },
+  { area: 'Spell and item picks in the order menu (LAB_0B92 / LAB_0BE4: realm, spell list, power, item list, then the member or group target)', grade: 'harness', note: 'combat-picks.ts, game-rules 19; the same menuKey / menuClick; the blink LAB_0AFA is display only (its frame rate hyp)' },
   { area: 'Spells in combat: cast gate, 82 spell ids, summons, breath, hide, run, use item, party swap', grade: 'harness', note: '7-9, 10.2; use item needs the item to carry a spell word' },
   { area: 'Spells out of combat (LAB_1D0D)', grade: 'code', note: 'read, not harnessed; not exposed as a command' },
   { area: 'End of fight: upkeep, compaction, decay, XP split, treasure roll', grade: 'harness', note: '11.4' },

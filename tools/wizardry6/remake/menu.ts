@@ -8,8 +8,9 @@
  * live screen to draw it (screen-view.ts).
  *
  * Engine choices (not the game's): mouse mode (A4-18598 = 1, the game's mouse setting) unless the save says otherwise; the key map at
- * A4-15180 from message 0xf3c as LAB_0984 loads it; the spell and item picks (LAB_0B92 / LAB_0BE4, not ported, game-rules 18.3) are answered
- * by a stand-in: the member's first known spell its realm's points pay for at power 1, aimed at group 1; no item (the menu comes back).
+ * A4-15180 from message 0xf3c as LAB_0984 loads it. The spell and item picks (LAB_0B92 / LAB_0BE4, combat-picks.ts, game-rules 19) run as the
+ * game's: realm, spell and power, or the item, then the target, by the same keys and clicks; item records come from the user's scenario.dbs.
+ * Blink frames (`{ tick }`) are never stored: the shell adds them at the end of a replay for the display only.
  */
 import { W6Rng } from '../rules';
 import { W6Fonts, W6Screen, setupWindows, exploreScreen, type W6PlayWindows } from '../screen';
@@ -37,20 +38,6 @@ export interface MenuRun { mem: MenuBytes; rng: W6Rng; wait: MenuWait | null; do
 
 type Msg = (id: number) => string | undefined;
 
-/** the spell pick's stand-in (engine choice): first known spell whose realm's points cover its cost; power 1, group 1 */
-function spellStandIn(m: W6Bytes, member: number): number {
-  const p = A4 + MD.rec + member * 0x1b0;
-  for (let s = 0; s < 82; s++) {
-    if (!((m.u8(p + 392 + (s >> 3)) >> (s & 7)) & 1)) continue;
-    const row = A4 - 31698 + s * 6, realm = m.u8(row), cost = m.u8(row + 2);
-    if (realm > 5) continue;
-    if (((m.u16(p + 40 + 4 * realm) << 16) >> 16) < cost) continue;
-    m.w8(m.u32(A4 + MD.members) + 44 * member + 31, 1);
-    return 0x100 + s;
-  }
-  return -1;
-}
-
 /** a screen without fonts with the windows the menu draws in (the play windows, the exploration command window, the combat windows) */
 export function headlessTarget(m: W6Bytes, msg: Msg): MenuTarget {
   const screen = new W6Screen(new W6Fonts());
@@ -66,7 +53,13 @@ export function headlessTarget(m: W6Bytes, msg: Msg): MenuTarget {
  * Run the menu over `base` from `info` to its next wait. `target` = the screen to draw on (the shell's live screen, built from the same
  * memory); else a headless one. `mem` = the layer the target was built with (its group list counts), else a new one.
  */
-export function runMenu(base: Mem, info: MenuInfo, msg: Msg, target?: MenuTarget, mem?: MenuBytes): MenuRun {
+export interface MenuOpts {
+  /** LoadRecord section 1: item record `id` (74 bytes), for the item pick */
+  item?: (id: number) => Uint8Array | undefined;
+  /** blink frames after the stored inputs (display only: the shell's blink, never stored) */
+  ticks?: number;
+}
+export function runMenu(base: Mem, info: MenuInfo, msg: Msg, target?: MenuTarget, mem?: MenuBytes, opts: MenuOpts = {}): MenuRun {
   const m = mem ?? new MenuBytes(base);
   const t = target ?? headlessTarget(m, msg);
   const km = msg(0xf3c);
@@ -74,15 +67,17 @@ export function runMenu(base: Mem, info: MenuInfo, msg: Msg, target?: MenuTarget
   m.w16(A4 + MD.mouse, info.mouse);
   m.w16(A4 + MD.blink, 0xffff);
   const rng = new W6Rng(info.rng0);
-  const gen = orderMenu({ s: t.screen, ws: t.windows, cw: t.combat, m, a4: A4, msg, random: n => rng.random(n) });
+  const gen = orderMenu({ s: t.screen, ws: t.windows, cw: t.combat, m, a4: A4, msg, random: n => rng.random(n), ...(opts.item ? { item: opts.item } : {}) });
   const run: MenuRun = { mem: m, rng, wait: null, done: false, target: t };
-  let k = 0;
+  let k = 0, ticks = opts.ticks ?? 0;
   let r = gen.next();
   for (;;) {
     if (r.done) { run.done = true; run.wait = null; return run; }
     const w = r.value;
-    if (w.kind === 'pick') { r = gen.next({ pick: w.prompt === 'spell' ? spellStandIn(m, w.member) : -1 }); continue; }
-    if (k >= info.inputs.length) { run.wait = w; return run; }
+    if (k >= info.inputs.length) {
+      if (ticks > 0) { ticks--; r = gen.next({ tick: true }); continue; }
+      run.wait = w; return run;
+    }
     r = gen.next(info.inputs[k++]!);
   }
 }

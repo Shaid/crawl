@@ -7,13 +7,15 @@
  * table A4-10534 and the generator.
  *
  * The routine is a generator: it yields at every point where the game polls for input (`MenuWait`, with the region table A4-18592 as the game
- * left it) and takes the player's key (the byte the game's getkey returns), click (pixels) or, at the spell / item picks (LAB_0B92 / LAB_0BE4,
- * not ported: game-rules 18.3), the picked value. State lives where the game keeps it (A4 displacements, the party records A4-17922, the
+ * left it) and takes the player's key (the byte the game's getkey returns), click (pixels) or a blink frame (`tick`). The spell and item picks
+ * LAB_0B92 / LAB_0BE4 are combat-picks.ts (pass 14, game-rules 19); `MenuCtx.picks = 'stub'` answers them with a given value instead (pass 13's
+ * vectors, which stub them). State lives where the game keeps it (A4 displacements, the party records A4-17922, the
  * pseudo-records the combat code shares, see planner.ts), read and written through a byte memory; text comes from the caller (the user's files).
  */
 import type { W6Screen, W6Win, W6PlayWindows } from './screen';
 import { printMessage } from './screen';
 import { groupList, type W6Bytes, type W6CombatWindows } from './combat-screen';
+import { spellPick, itemPick, PD } from './combat-picks';
 
 type Msg = (id: number) => string | undefined;
 const s16 = (v: number) => (v << 16) >> 16;
@@ -28,11 +30,18 @@ export const MD = {
 /** LAB_0C05's options (message 0xbb8 + index) as the menu's jump table runs them */
 export const ORDER = { fight: 0, parry: 1, equip: 2, spell: 3, use: 4, move: 5, hide: 6, run: 7, breath: 8, backup: 9, cancel: 10 } as const;
 
-export type MenuInput = { key: number } | { click: [number, number] } | { pick: number };
+/**
+ * A key (getkey's byte), a click (screen pixels), a blink frame (`tick`: one of the wait loop's frames on which LAB_0B09 runs the blink LAB_0AFA;
+ * display only, the engine never stores one), or a stubbed pick's value.
+ */
+export type MenuInput = { key: number } | { click: [number, number] } | { tick: true } | { pick: number };
 export interface MenuWait {
   kind: 'input' | 'pick';
-  /** which routine waits: the option menus (LAB_0B11), the group pick (LAB_0B22), the member pick (LAB_0B45), or LAB_0B92 / LAB_0BE4 */
-  prompt: 'menu' | 'target' | 'move' | 'spell' | 'use';
+  /**
+   * which routine waits: the option menus (LAB_0B11), the group pick (LAB_0B22), the member pick (LAB_0B45), the spell pick's realm / spell list / power
+   * stages and the item pick (LAB_0B92 / LAB_0BE4); 'spell' / 'use' = a stubbed pick (`picks: 'stub'`)
+   */
+  prompt: 'menu' | 'target' | 'move' | 'realm' | 'list' | 'power' | 'item' | 'spell' | 'use';
   /** the party member whose order is being given (-1 at the confirm menu) */
   member: number;
   /** the region table A4-18592 up to its terminator: [x0, y0, x1, y1] in cells, inclusive */
@@ -44,6 +53,10 @@ export interface MenuCtx {
   random(n: number): number;
   /** the sound player CODE+0xc86 */
   sound?(n: number): void;
+  /** LoadRecord section 1 (CODE+0x9fc): item record `id` (74 bytes), for the item pick */
+  item?(id: number): Uint8Array | undefined;
+  /** 'stub': the spell and item picks yield a 'pick' wait and take the given value (pass 13's harness stubs them) */
+  picks?: 'game' | 'stub';
 }
 
 const bytesOf = (t: string | undefined): Uint8Array => { const s = t ?? ''; const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 0xff; const z = b.indexOf(0); return z < 0 ? b : b.subarray(0, z); };
@@ -83,9 +96,11 @@ export function hitRegion(m: W6Bytes, a4: number, px: number, py: number): numbe
   return -1;
 }
 
-class Run {
+export class Run {
   readonly c: MenuCtx;
   member = -1;
+  /** the window the blink draws in (A4-10594 holds its address in the game) */
+  blinkWin: W6Win | undefined;
   constructor(c: MenuCtx) { this.c = c; }
   get m(): W6Bytes { return this.c.m; }
   g(d: number): number { return this.c.a4 + d; }
@@ -103,9 +118,11 @@ class Run {
   /** LAB_0B09: wait for a mapped key (its index in the key map A4-15180) or, in mouse mode (A4-18598 = 1), a click in a region (its number) */
   *input(prompt: MenuWait['prompt']): Generator<MenuWait, { v: number; click: boolean }, MenuInput> {
     const m = this.m;
+    if (this.w(PD.blink) !== -1) this.blinkStep();
     m.w16(this.g(MD.clicked), 0);
     for (;;) {
       const inp = yield { kind: 'input', prompt, member: this.member, regions: regionsOf(m, this.c.a4) };
+      if ('tick' in inp) { if (this.w(PD.blink) !== -1) this.blinkStep(); continue; }
       if ('key' in inp) {
         let k = inp.key & 0xff;
         if (k >= 0x61 && k < 0x80) k &= 0xdf;   // getkey: a..z (signed byte compare) upper-cased
@@ -125,6 +142,18 @@ class Run {
         return { v: k, click: true };
       }
     }
+  }
+
+  /** LAB_0AFA (CODE+0x1a440): the blink: string A4-10582 + 24 i in pen A4-10586 + 2 i at (A4-10590, A4-10588) of the blink window, i = A4-10596, which then flips */
+  blinkStep(): void {
+    const { s } = this.c, m = this.m, win = this.blinkWin;
+    const i = this.w(PD.blink);
+    if (win) {
+      s.gotoxy(win, this.w(PD.blinkX), this.w(PD.blinkY));
+      const pen = s16(m.u16(this.g(PD.blinkPen) + 2 * i)), str = cstr(m, this.g(PD.blinkStr) + 24 * i);
+      if (pen >= 16) s.putsTile(win, str, pen - 15); else s.putsText(win, str, pen);
+    }
+    m.w16(this.g(PD.blink), (i + 1) % 2);
   }
 
   *pick(prompt: 'spell' | 'use'): Generator<MenuWait, number, MenuInput> {
@@ -406,12 +435,12 @@ export function* orderMenu(c: MenuCtx): Generator<MenuWait, void, MenuInput> {
             break;
           }
           case ORDER.spell:
-            val = yield* r.pick('spell');
+            val = c.picks === 'stub' ? yield* r.pick('spell') : yield* spellPick(r, win, i);
             m.w16(r.g(MD.blink), 0xffff);
             if (val === -1) redo = true;
             break;
           case ORDER.use:
-            val = yield* r.pick('use');
+            val = c.picks === 'stub' ? yield* r.pick('use') : yield* itemPick(r, win, i);
             if (val === -1) redo = true;
             break;
           case ORDER.move:
@@ -489,6 +518,13 @@ export function* orderMenu(c: MenuCtx): Generator<MenuWait, void, MenuInput> {
     if (m.u8(A + 30) === 0) { if (s16(m.u16(A + 12)) === -1) { m.w8(A + 25, 0); m.w8(A + 27, 0); } }
     else for (let k = 1; k < 4; k++) m.w8(A + 24 + k, 0);
   }
+}
+
+/** LAB_0B92 / LAB_0BE4 on their own (as LAB_0C05 calls them, on the group window): the harness's 'spell' / 'item' vectors */
+export function* pickAlone(c: MenuCtx, kind: 'spell' | 'item', member: number): Generator<MenuWait, number, MenuInput> {
+  const r = new Run(c);
+  r.member = member;
+  return kind === 'spell' ? yield* spellPick(r, c.cw.group, member) : yield* itemPick(r, c.cw.group, member);
 }
 
 /** LAB_0C00 (CODE+0x1d142): the (Random(8)+1)-th set bit of a byte, cycling, 100 misses at most (planner.ts pickKindBit on the menu's memory) */

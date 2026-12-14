@@ -18,7 +18,11 @@ import { screenKey, playScreenOf, drawTop, topInputs } from './screen-view';
 import { W6MessageLayer, type W6Live } from './msg-layer';
 import type { W6Event } from './engine';
 import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
-import { W6CombatScene, VIEW_RECT } from './combat-view';
+import { W6CombatScene, VIEW_RECT, FRAME_MS } from './combat-view';
+
+/** the spell pick's blink LAB_0AFA: once per two animation cycles of the wait loop (game-rules 19.1; the rate is hyp, as FRAME_MS) */
+const BLINK_MS = 2 * FRAME_MS;
+const BLINKING: ReadonlySet<string> = new Set(['realm', 'list', 'power']);
 
 /** the walker's 3D view (RGBA) as screen palette indices, for the drawing BitMap (the walker draws with the same 16 colours, palettes/mazedata.json) */
 function viewIndices(c: HTMLCanvasElement): Uint8Array | null {
@@ -76,6 +80,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   const off = doc.createElement('canvas');
   const inner: ViewContext = { ...ctx, canvas: off };
   let sidestep = false, lastKey = '', frame: ImageData | null = null, live: W6Live | null = null, drawn = -1, toggle = 0, lastTick = 0;
+  // the blink in the spell pick's waits: frames counted since the menu's last input (display only, never sent to the engine)
+  let blinkN = 0, blinkAcc = 0, blinkSig = '', blinkOn = false;
   // in a fight: the monsters in the view window (combat-view.ts), on a layer over the engine state; dropped when the fight ends
   let scene: W6CombatScene | null = null;
   // the engine's text events through the game's printers (msg-layer.ts / msgwin.ts) on the live screen
@@ -88,11 +94,17 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       const st = ctx.state() as W6State;
       if (st.mode === 'create' || !st.world.screenFiles) { lastKey = ''; live = null; g.drawImage(off, 0, 0); return; }
       if (st.mode === 'combat' && st.world.screenFiles) { if (!scene) scene = new W6CombatScene(st, id => st.world.msg?.(id)); else scene.update(st); } else scene = null;
-      const key = screenKey(st, sidestep) + (scene ? (scene.entryDone ? '|R' : '|E') : '');
+      const mi = st.mode === 'combat' ? st.fight?.menu : null;
+      const sig = mi ? `${mi.rng0.join(',')}:${mi.inputs.length}` : '';
+      if (sig !== blinkSig) { blinkSig = sig; blinkN = 0; blinkAcc = 0; }
+      else if (blinkOn) { blinkAcc += fr.dtMs; if (blinkAcc >= BLINK_MS) { blinkAcc -= BLINK_MS; blinkN++; } }
+      const blinks = blinkN ? ((blinkN - 1) % 2) + 1 : 0;   // the picture depends only on the parity of the frames
+      const key = screenKey(st, sidestep) + (scene ? (scene.entryDone ? '|R' : '|E') : '') + `|b${blinks}`;
       // the screen is rebuilt from the engine state on a change, but not under an open message box (the game is inside the box routine then)
       if (!layer.busy() && (key !== lastKey || !live)) {
-        const pic = playScreenOf(st, sidestep, undefined, toggle, scene ? scene.entryDone : true);
+        const pic = playScreenOf(st, sidestep, undefined, toggle, scene ? scene.entryDone : true, blinks);
         if (!pic) { g.drawImage(off, 0, 0); return; }
+        blinkOn = BLINKING.has(pic.menuWait?.prompt ?? '');
         lastKey = key; live = { screen: pic.screen, windows: pic.windows };
         layer.rebuilt(st, live);
         if (scene) { scene.target = live; scene.viewPixels = () => viewIndices(off); scene.draw(); layer.version++; }

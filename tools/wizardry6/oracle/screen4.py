@@ -45,7 +45,7 @@ class Abort(Exception):
 
 
 class Emu4(Emu3):
-    def __init__(self, files, msgs):
+    def __init__(self, files, msgs, picks=True):
         super().__init__(files, msgs)
         self.events = []          # the script as consumed (key / click / pick)
         self.pending = []
@@ -58,9 +58,10 @@ class Emu4(Emu3):
         install_cfunc(self, 0x24fc, self._getkey)
         install_cfunc(self, 0x2558, lambda e, ap: 0)
         install_cfunc(self, 0x1a4e0, self._frame)
-        install_cfunc(self, 0x1a440, lambda e, ap: self._stop('LAB_0AFA reached'))
-        install_cfunc(self, 0x1bba8, lambda e, ap: self._pick('spell'))
-        install_cfunc(self, 0x1cb96, lambda e, ap: self._pick('use'))
+        if picks:      # pass 13 stubs the picks; screen5.py (pass 14) runs them and the blink LAB_0AFA for real
+            install_cfunc(self, 0x1a440, lambda e, ap: self._stop('LAB_0AFA reached'))
+            install_cfunc(self, 0x1bba8, lambda e, ap: self._pick('spell'))
+            install_cfunc(self, 0x1cb96, lambda e, ap: self._pick('use'))
         self.uc.hook_add(UC_HOOK_CODE, self._hit, begin=self.code(0x4338), end=self.code(0x4338))
 
     def _stop(self, why):
@@ -142,9 +143,9 @@ def synth_menu_fields(r, i):
     return f
 
 
-def setup4(v, files):
+def setup4(v, files, emu=None):
     """screen.py setup with the menu's record bytes patched in before the screen reads the records"""
-    e = Emu4(files, v['msgs'])
+    e = emu(files, v['msgs']) if emu else Emu4(files, v['msgs'])
     if v.get('tables') is not None:
         for k, w in enumerate(v['tables']):
             e.w16(e.a4(TABLES) + 2 * k, w)

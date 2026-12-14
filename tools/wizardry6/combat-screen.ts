@@ -458,7 +458,7 @@ export function groupList(s: W6Screen, ws: W6PlayWindows, win: W6Win, flag: numb
 }
 
 /** LAB_0020 (CODE+0x3f4): blanks over columns x0..x1 of rows y0..y1 */
-function blankLine(s: W6Screen, win: W6Win, x0: number, y0: number, x1: number, y1: number): void {
+export function blankLine(s: W6Screen, win: W6Win, x0: number, y0: number, x1: number, y1: number): void {
   const n = Math.max(0, Math.min(80, x1 - x0 + 1));
   for (let y = y0; y <= y1; y++) { s.gotoxy(win, x0, y); s.putsText(win, ' '.repeat(n), 0); }
 }

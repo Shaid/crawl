@@ -9,7 +9,8 @@ import { celsFromMazedata, topStrip, type W6Cels } from '../msgwin';
 import { D as CS, allyShrink, combatOpen, haveAllies, roundOpen, type W6CombatWindows } from '../combat-screen';
 import { A4 } from './image';
 import { MenuBytes, runMenu, type MenuInfo } from './menu';
-import type { W6State } from './engine';
+import type { MenuWait } from '../combat-menu';
+import { menuItem, type W6State } from './engine';
 
 const G = (d: number) => A4 + d;
 /** a menu not opened yet (an older save): from the generator as it stands, as the engine opens it */
@@ -49,7 +50,11 @@ function combatKey(st: W6State): string {
   return h;
 }
 
-export interface W6ScreenPicture { screen: W6Screen; windows: W6PlayWindows; indices: Uint8Array; combat?: W6CombatWindows }
+export interface W6ScreenPicture {
+  screen: W6Screen; windows: W6PlayWindows; indices: Uint8Array; combat?: W6CombatWindows;
+  /** in a fight: what the order menu waits for (its prompt tells the shell when the blink runs) */
+  menuWait?: MenuWait | null;
+}
 
 const celCache = new WeakMap<Uint8Array, W6Cels>();
 /** the user's mazedata.ega as the compose list and graphics (parsed once per file) */
@@ -73,10 +78,11 @@ export function drawTop(st: W6State, pic: { screen: W6Screen; windows: W6PlayWin
 /**
  * null when the user's files lack the fonts / portraits. In combat the screen is the exploration screen the fight started from with the combat
  * windows over it (combat-screen.ts: LAB_0AB5's windows; once `round` the round start of LAB_0C9F with the group list, and the allies' shrunken view,
- * then the party's order menu LAB_0C05 (combat-menu.ts) replayed to its current wait). The group list's able counts and the menu's writes go
+ * then the party's order menu LAB_0C05 (combat-menu.ts) with its spell / item picks (combat-picks.ts) replayed to its current wait, plus `blinks` blink
+ * frames). The group list's able counts and the menu's writes go
  * to a layer over the engine's memory, never to the engine state.
  */
-export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, toggle = 0, round = true): W6ScreenPicture | null {
+export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, toggle = 0, round = true, blinks = 0): W6ScreenPicture | null {
   const f = st.world.screenFiles;
   if (!f) return null;
   const m = st.m, n = Math.max(0, Math.min(6, m.s16(G(-15306))));
@@ -92,7 +98,7 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   const msg = (id: number) => st.world.msg?.(id);
   const { screen, windows } = renderPlayScreen({ fonts: new W6Fonts({ wfont: f.wfont }), wport: f.wport, party, tables, msg, explore: explore || fight, draw });
   if (explore && sidestep && windows.cmd) commandIcons(screen, windows.cmd, true);
-  let combat: W6CombatWindows | undefined;
+  let combat: W6CombatWindows | undefined, menuWait: MenuWait | null = null;
   if (fight) {
     const om = new MenuBytes(m);
     combat = combatOpen(screen, windows);
@@ -100,10 +106,11 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
       roundOpen(screen, windows, combat, om, A4, msg);
       if (haveAllies(om, A4)) allyShrink(screen, windows, combat, om, A4, msg);
       // the party's order menu (LAB_0C05) replayed with the player's inputs so far to its current wait, on this screen
-      if (st.fight) { try { runMenu(m, st.fight.menu ?? menuOpenInfo(st), msg, { screen, windows, combat }, om); } catch { /* a hang of the game's (LAB_0B5C): the engine refuses that input */ } }
+      // `blinks`: blink frames after the inputs (LAB_0AFA in the spell pick's waits; display only)
+      if (st.fight) { try { menuWait = runMenu(m, st.fight.menu ?? menuOpenInfo(st), msg, { screen, windows, combat }, om, { item: menuItem(st), ticks: blinks }).wait; } catch { /* a hang of the game's (LAB_0B5C): the engine refuses that input */ } }
     }
     screen.flush();
   }
   if (st.mode !== 'create') drawTop(st, { screen, windows }, toggle);
-  return { screen, windows, indices: screen.indices(), ...(combat ? { combat } : {}) };
+  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}) };
 }
