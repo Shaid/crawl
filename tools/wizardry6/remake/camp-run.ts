@@ -7,10 +7,10 @@
  * the generator are committed. A save holds only `CampInfo`; a restore replays it. The engine runs it on a screen without fonts; the shell
  * replays the same inputs on its live screen (screen-view.ts).
  *
- * The options menu LAB_0898 that sets the state (its SPELL / USE items with the member pick LAB_0768 and the gate LAB_081A) is not ported: the
- * engine's `cast` / `use` commands name the member and apply LAB_081A's gate (`campGate`) and USE's carried-rows test themselves.
+ * The options menu LAB_0898 sets the state (its SPELL / USE items with the member pick LAB_0768 and the gate LAB_081A: options-run.ts, pass 25);
+ * the engine's debug `cast` / `use` commands name the member and apply LAB_081A's gate (`campGate`) and USE's carried-rows test themselves.
  *
- * Engine choices (not the game's): mouse mode (A4-18598 = 1); the pause LAB_1DBE and WIZARD EYE's map LAB_1E58 store no input (their waits
+ * Engine choices (not the game's): mouse mode (A4-18598 = 1, or the options menu's last input mode); the pause LAB_1DBE and WIZARD EYE's map LAB_1E58 store no input (their waits
  * are answered at once, the shell plays them); an answered wait runs no idle step (a player who answers at once: the torch frame and the
  * ambient sound's draws at a wait depend on the player's time in the game).
  */

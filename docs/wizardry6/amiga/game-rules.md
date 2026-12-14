@@ -1889,12 +1889,12 @@ The result line `LAB_1E02`: `fillDivider(row 18)`, flush, the message centred on
 ### 29.5 In the remake
 
 * `camp-magic.ts`: `campState` (`LAB_1DA6`), `campCast`, `campUse`, `campEffect`, `knock`, `memberPickCamp`, `spellPickCamp`; the combat pick and the NPC module's effect and charge ports are reused.
-* Engine (`remake/camp-run.ts`, `engine.ts`): commands `{ kind: 'cast', who }` / `{ kind: 'use', who }` stand in for `LAB_0898`'s SPELL / USE (the options menu is not ported). They test the gate `LAB_081A` (sound 0 and a refusal), USE's +428 test, then enter mode `camp`. `menuKey` / `menuClick` feed the picks. As the NPC meeting, the run replays from its start generator with the inputs so far on a copy-on-write layer; at the end the writes and the generator are committed, the result line goes out as a `message` (`routine: 'strip'`), sounds through `soundFx`, and the mode is back to `explore`. `camp` is saved and restored. Engine choices: mouse mode; the pause and WIZARD EYE store no input (`camp-eye` event); an answered wait runs no idle step.
+* Engine (`remake/camp-run.ts`, `engine.ts`): commands `{ kind: 'cast', who }` / `{ kind: 'use', who }` stood in for `LAB_0898`'s SPELL / USE (since pass 25 the options menu leads here, section 30; the commands stay as debug). They test the gate `LAB_081A` (sound 0 and a refusal), USE's +428 test, then enter mode `camp`. `menuKey` / `menuClick` feed the picks. As the NPC meeting, the run replays from its start generator with the inputs so far on a copy-on-write layer; at the end the writes and the generator are committed, the result line goes out as a `message` (`routine: 'strip'`), sounds through `soundFx`, and the mode is back to `explore`. `camp` is saved and restored. Engine choices: mouse mode; the pause and WIZARD EYE store no input (`camp-eye` event); an answered wait runs no idle step.
 * Shell: `screen-view.ts` replays the run on the live play screen; `view-factory.ts` sends clicks in `camp` mode as `menuClick`; keys C (cast) and T (use) for the selected member, and the cursor keys / Return / Esc in the picks (`keys.ts`).
 
 ### 29.6 Open
 
-* The options menu `LAB_0898` itself (its window, the nine items, the member pick `LAB_0768`, and SEARCH / REVIEW / OPEN / ORDER / DISK): next step is a harness of `LAB_0898` with its waits, as `screen4.py` does `LAB_0C05`, then wire region 4 to it.
+* ~~The options menu `LAB_0898` itself~~: done in pass 25 (section 30); the engine reaches SPELL / USE through it.
 * WIZARD EYE's map `LAB_1E58`: drawing not harnessed.
 * The pause `LAB_1DBE`'s frames and the idle step's timing in the shell (the shell does not run idle steps while a pick waits).
 * KNOCK-KNOCK's hard-door line 0x843 has no dedicated vector in the committed set.
@@ -1904,6 +1904,120 @@ The result line `LAB_1E02`: `fillDivider(row 18)`, flush, the message centred on
 * `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/camp.py tools/wizardry6/oracle/camp-vectors.json --n 900 --seed 5 --keep 90` (about 5 minutes).
 * `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/camp.py tools/wizardry6/oracle/camp-retail.json --n 60 --seed 7 --retail --keep 30`.
 * Tests: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/camp.test.ts tools/wizardry6/remake/camp.test.ts`. Other sets: `W6_CAMP`, `W6_CAMP_RETAIL`.
+
+## 30. Pass 25 (2026-12-14): the exploration options menu
+
+The options menu `LAB_0898` (CODE+0x138ce) is what the exploration command window's region 4 (and its key) opens. It is run whole under Unicorn and ported (`options-menu.ts`); the engine runs it in an `options` mode, and its SPELL / USE now lead into section 29's camp picks.
+
+### 30.1 The menu `LAB_0898`, harness
+
+1. The command window is deferred (begin), a window (0, 19, 19, 5, priority 20, border -4) is filled with 0x20 in pen 3, row 18 is cleared and marked, the screen is flushed.
+2. A4-10890 = 1. The title message 0x7d2 is printed on row 18 at column 3 in pen 0x12.
+3. The nine items 0x7d5..0x7dd go through the list menu `LAB_07D2` with three rows to a column and seven columns apart. Item 5 (ORDER) is hidden when the party has fewer than two members.
+4. The window is destroyed. The item runs (table below), then the command window ends and row 18 is cleared.
+
+| Item | Routine | What it does | Grade |
+|---|---|---|---|
+| 0 search | `LAB_06D1` (CODE+0xee54), then `LAB_07A0(1)` | not ported | code (the call), not ported |
+| 1 review | member pick 0x7ea into A4-15304; not -1: `LAB_07A0(1)`, A4-18610 = 0x11, A4-18608 = 5 | state 0x11 runs `LAB_1294` (CODE+0x30b50) from the main loop: not ported | harness (menu side) |
+| 2 spell | member pick 0x7ed; not -1 and `LAB_081A`: `LAB_07A0(1)`, state 0x13, A4-18608 = 5 | section 29 | harness |
+| 3 use | the same with 0x7ef and record +428 above 0; state 0x14 | section 29 | harness |
+| 4 open | `LAB_071B` (CODE+0xfee4), then `LAB_07A0(1)` | not ported | code (the call), not ported |
+| 5 order | `LAB_07EF` (CODE+0x11eea) | not ported | code (the call), not ported |
+| 6 rest | `LAB_0808` (rest, itemuse.ts `restParty`, harnessed alone); on 1 (interrupted): the encounter pick `LAB_072E(LAB_0732(A4-18330))` into the word at *A4-18306, A4-15100 = A4-15128 = 0, state 10 | a wandering fight | harness (the pick and the state); the composition with `restParty` is code |
+| 7 disk | `LAB_0890` (30.3) | | harness |
+| 8 exit | nothing | | harness |
+
+### 30.2 The list menu `LAB_07D2`, the input wait `LAB_0798` and the member pick `LAB_0768`, harness
+
+* `LAB_07D2(win, base, flags, x0, y0, colStep, rows, colour, cancel)` (CODE+0x1188a): the shown items (flag 1; -1 ends the list) are numbered n. Each is message base + index, at ((n / rows) x colStep + x0, n mod rows + y0), drawn with the tile font (pen 3); region n covers its text. In keyboard mode the selection is redrawn in inverse text (pen -colour). Keys from `LAB_0798`: 1 left (one column back), 2 up, 3 right, 4 down, 5 Return; a click chooses its region at once (a click past the items gives -1). With cancel = 1 the menu has a cancel cell on row 18 (messages 0x7eb / 0x7ec) and starts on it; no caller in this pass uses that.
+* `LAB_0798(keys, regions)` (CODE+0x1120c) is `LAB_1DB4` (29.2) without the blink. Keys go through the string at A4-10874 (message 0x7d1, written by `LAB_0764` when the play screen is set up). A click in mouse mode that hits a region sets A4-18596 = 1. A miss, or any click in keyboard mode, runs the idle step at CODE+0x11248: with A4-11722 = 0 the torch frame flips and the view is redrawn, else `LAB_072B` (Random(40) <= 0: sound Random(3) + 10); then A4-11722 = (A4-11722 + 1) mod 10.
+* `LAB_0768(msg, flag)` (CODE+0x10afc) is the camp pick `LAB_1DC8` (29.2) with these differences: it returns 0 at once for a party of one; its window has priority 0x19; the prompt is centred at 10 - (len + (flag ? 5 : 0) + 1) / 2; the keys are 1 / 3 for the columns and 2 / 4 for the rows (up from the first row goes to the cancel cell).
+* `LAB_081A` (CODE+0x12676) is `campGate`: the member may act when record +417, +292 and +293 are all 0; otherwise it plays sound 0.
+
+### 30.3 DISK `LAB_0890` and the configuration `LAB_082B`, harness
+
+* `LAB_0890` (CODE+0x13782): a window (0, 19, 40, 5, priority 20, border -1), rows 18 and 24 cleared, the row-18 line 0x898 (`LAB_078D`), and six items 0x899..0x89e in two columns 20 apart (item 3 is never shown). The items:
+  * 0: save, `LAB_0870` (CODE+0x13212, not ported).
+  * 1: save, then A4-18610 = 7 (the quit state: `LAB_00AA(1, 0)` and `LAB_0338`) unless the save returned -1.
+  * 2: state 7 without saving.
+  * 4: the configuration, then the DISK menu again.
+  * 5: back.
+* `LAB_082B` (CODE+0x12860): a window (0, 19, 40, 5, priority 22, border -1), the row-18 line 0x903, labels 0x8fc..0x902, and eight values printed by `LAB_0820` (CODE+0x126f8). Each value's field is blanked first. The values:
+
+  | Row | Byte | Range | Shown as |
+  |---|---|---|---|
+  | 0 | A4-29902 (the sound player's setting, section 27) | 0..5, wraps | text 0x92e + v |
+  | 1 | A4-29901 (the delay) | 0..255; past an end plays sound 0; A4-18602 follows it at once | the number |
+  | 2 | A4-29899 | 0..2, wraps | text 0x935 + v |
+  | 3 | A4-29898 (the input mode) | 0..1 | text 0x938 + v |
+  | 4 | A4-29897 (the graphics mode) | fixed: sound 0 | text 0x93b + v |
+  | 5 | the string A4-29922 | edited with the line editor JT -32352 (CODE+0xb41c), 19 columns | the string |
+  | 6, 7 | the strings A4-29982, A4-29962 | fixed: sound 0 | the strings |
+
+  Left and right change the value. Up and down move through the rows and the exit cell on row 18 (0x904 tile / 0x905 text). A click on a value selects it and steps it forward; region 8 (row 1's left half) steps the delay back. The screen ends with Return on the exit cell.
+* On leaving:
+  1. The sound wait JT -32508.
+  2. After any change, the 0x19e bytes at A4-30310 (the scenario header block the game loads at start-up) are written back to the header file (CODE+0x130ce..0x131a8: open, seek 0, write, close; a failed write prints line 0x8d2 through `LAB_081F`). So the settings outlive the session in the game.
+  3. A4-18602 = A4-29901.
+  4. The input mode is applied as at start-up (CODE+0x4972): with bit 12 of A4-18600 (a mouse is present) and A4-29898 = 1, the pointer goes on and A4-18598 = 1; otherwise the pointer goes off and A4-18598 = 0.
+  5. JT -32622 clears the click word A4-18594.
+* Census: A4-29899 is read only by this screen (CODE+0x12790 shows it, 0x12f24 changes it; set at load 0x70ca). Nothing in Bane uses its value (**code**).
+
+### 30.4 The harness
+
+`oracle/options.py` runs `LAB_0898` whole on screen4.py's play screen. Everything in 30.1-30.3 runs for real. The stubs are all logged:
+
+* the item routines `LAB_06D1`, `LAB_071B`, `LAB_07EF`;
+* REST `LAB_0808` and the save `LAB_0870`, each answering with the agent's value;
+* the member box `LAB_0751` and the view redraw `LAB_057D`;
+* the line editor and the pointer calls;
+* the header write (a hash of the block and A4-29830).
+
+The agent clicks regions or types cursor keys and Return, walks to chosen items, steps settings, and sends stray clicks and unmapped keys. Each vector compares:
+
+* the picture and regions at every wait, and the final picture;
+* the generator and the log;
+* the party records and the party effects;
+* thirteen globals (state, sub-state, member, A4-10890, torch, tick, delay word, input mode, A4-15100 / -15128, A4-10886, the click words);
+* the clock longs, the 0x19e-byte block and the encounter word.
+
+* Synthetic: 80 vectors kept from 800 (rarest features first), every one equal. They cover every item; states 5, 7, 10, 0x11, 0x13 and 0x14; every DISK item and the save's three answers; header writes; the line editor; the pointer on and off; idle steps with view redraws and ambient sounds; both input modes; parties of one to six.
+* Retail: 60 vectors kept from 300 on the user's fonts, portraits, tables and messages (hashes only; the party, block and world made up), every one equal.
+* Null controls (`__tests__/options.test.ts`): the generator, the key string, the party size, a configuration byte, the gate byte.
+
+### 30.5 In the remake
+
+* `options-menu.ts`: `optionsMenu`, `listMenu`, `memberPick`, `canAct`, `diskMenu`, `configMenu`. The waits are the input waits (`menu` / `disk` / `pick` / `config`, with their regions), plus `rest` and `save`.
+* Engine (`remake/options-run.ts`, `engine.ts`):
+  * Command `options` opens mode `options`, and `menuKey` / `menuClick` feed it. It is replayed from its start generator on a copy-on-write layer and saved mid-menu, as section 29's camp is. At its end the writes and the generator are committed.
+  * Then:
+    * states 0x13 / 0x14 enter the camp picks for the member;
+    * REST's interruption starts the wandering fight;
+    * state 7 ends the game (`quit`, mode `over`);
+    * REVIEW, SEARCH, OPEN, ORDER, the save and the line editor emit `not-ported` with their routine and TODO id.
+  * REST is answered inside the replay by `restParty` on the layer, the save by -1 (nothing saved).
+  * Engine choices:
+    * A mouse is present (A4-18600 bit 12 set at the menu's start).
+    * The key string A4-10874 is message 0x7d1 (written at the menu's start when empty, as `LAB_0764` would have).
+    * The input mode the menu starts in is the last A4-18598 (mouse by default).
+  * `cast` / `use` stay as debug commands.
+* Configuration: `view().config` gives the six bytes A4-29902..-29897. `options-done` carries them and whether the game would have written its header. The shell keeps them in its per-title store (key `config`) and gives them back at start with command `config`. Sound (A4-29902) and the delay (A4-29901 -> A4-18602) are read by the sound player and the round's delays as before.
+* Shell: region 4 and Return open the menu. Clicks and the cursor keys / Return go to it, and `screen-view.ts` replays it on the live play screen.
+
+### 30.6 Open
+
+* REVIEW `LAB_1294` (state 0x11), SEARCH `LAB_06D1`, OPEN `LAB_071B`, ORDER `LAB_07EF`: TODO `w6-options-review`, `w6-options-search`, `w6-options-open`, `w6-options-order`.
+* The save `LAB_0870` and the quit state 7's `LAB_00AA` / `LAB_0338`: `w6-options-save`. The remake's saves are the shell's slots.
+* The line editor JT -32352 (CODE+0xb41c) for the save-drive string: `w6-options-line-editor`.
+* `LAB_0808`'s own screen (its row-18 line 0x7f4, `LAB_0784` and its key poll) is not harnessed. Only its result is used (`restParty`).
+* The list menu's cancel row (cancel = 1) has no caller in this pass.
+
+### 30.7 Rerun
+
+* `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/options.py tools/wizardry6/oracle/options-vectors.json --n 800 --seed 5 --keep 80` (about 4 minutes).
+* `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/options.py tools/wizardry6/oracle/options-retail.json --n 300 --seed 7 --retail --keep 60`.
+* Tests: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/options.test.ts tools/wizardry6/remake/options.test.ts`. Other sets: `W6_OPTIONS`, `W6_OPTIONS_RETAIL`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

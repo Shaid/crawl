@@ -38,6 +38,8 @@ import { commitMenu, runMenu, type MenuInfo, type MenuRun } from './menu';
 import type { MenuWait } from '../combat-menu';
 import { runNpc, talkLines, UNPORTED, type NpcInfo, type NpcRun } from './npc-run';
 import { runCamp, campGate, canUse, campText, type CampInfo, type CampRun } from './camp-run';
+import { runOptions, CONFIG_AT, CONFIG_LEN, type OptInfo, type OptRun } from './options-run';
+import type { OptWait } from '../options-menu';
 import type { CampWait } from '../camp-magic';
 import { soundFile } from '../sound';
 import { withPresentation, soundTimes } from '../sound-calls';
@@ -72,8 +74,13 @@ export type Dir = 'forward' | 'back' | 'left' | 'right';
 export type W6Cmd =
   | { kind: 'move'; dir: Dir }
   | { kind: 'turn'; by: 1 | -1 }
+  /** debug: REST without the menu (LAB_0808, itemuse.ts restParty) */
   | { kind: 'camp' }
-  /** the options menu's SPELL / USE (LAB_0898 cases 2 / 3) for member `who`: the cast or use (camp-magic.ts) then takes menuKey / menuClick */
+  /** the exploration options menu (LAB_0898, options-menu.ts; the command window's region 4 or Return): then takes menuKey / menuClick */
+  | { kind: 'options' }
+  /** the configuration bytes A4-29902..-29897 (sound, delay, level, input mode, graphics mode) as the shell's title store kept them (the game keeps them in its scenario header) */
+  | { kind: 'config'; bytes: number[] }
+  /** debug: SPELL / USE (LAB_0898 cases 2 / 3) for member `who` without the menu: the cast or use (camp-magic.ts) then takes menuKey / menuClick */
   | { kind: 'cast'; who: number }
   | { kind: 'use'; who: number }
   | { kind: 'pickLock'; who: number }
@@ -119,7 +126,7 @@ export type W6Cmd =
   | { kind: 'begin' };
 
 export type W6Event = { tick: number; what: string; [k: string]: unknown };
-export type Mode = 'create' | 'explore' | 'combat' | 'loot' | 'chest' | 'fountain' | 'npc' | 'camp' | 'over';
+export type Mode = 'create' | 'explore' | 'combat' | 'loot' | 'chest' | 'fountain' | 'npc' | 'camp' | 'options' | 'over';
 export interface Pose { level: number; x: number; y: number; facing: number }
 
 export interface FightInfo {
@@ -156,6 +163,10 @@ export interface W6State {
   npc?: NpcInfo | null;
   /** SPELL / USE outside combat in progress (states 0x13 / 0x14, camp-run.ts): the generator state it began from and the player's inputs so far */
   camp?: CampInfo | null;
+  /** the options menu in progress (LAB_0898, options-run.ts): the generator state it began from and the player's inputs so far */
+  opts?: OptInfo | null;
+  /** the input mode the options menu and the camp picks start in (A4-18598 after the configuration; 1 = mouse, the engine's default) */
+  mouse?: number;
   /** does turning in place also run the world tick? (code reading of LAB_08A7 says yes, not confirmed in play; default off) */
   tickOnTurn: boolean;
   /** the roster file (PCFILE.DBS layout: 24-byte header, 16 x 432-byte records); its slot flags live in memory at A4-29122 as in the game */
@@ -840,7 +851,7 @@ function beginMagic(st: W6State, kind: 'cast' | 'use', who: number, emit: Emit):
   if (!campGate(m, who)) { emit('sound', { n: 0, routine: 'LAB_081A' }); emit('refused', { why: 'cannot act', cmd: kind }); return; }
   if (kind === 'use' && !canUse(m, who)) { emit('refused', { why: 'nothing to use', cmd: kind }); return; }
   syncPose(st);
-  st.camp = { rng0: [...st.rng.s] as [number, number, number], inputs: [], kind, who, mouse: 1 };
+  st.camp = { rng0: [...st.rng.s] as [number, number, number], inputs: [], kind, who, mouse: st.mouse ?? 1 };
   st.mode = 'camp';
   emit(kind === 'cast' ? 'camp-cast' : 'camp-use', { who });
   doMagic(st, null, emit);
@@ -864,6 +875,72 @@ function doMagic(st: W6State, input: CampInfo['inputs'][number] | null, emit: Em
   if (line !== null) emit('message', { id: line, text: st.world.msg?.(line), routine: 'strip' });
   emit('camp-done', { kind: info.kind, who: info.who, replay });
   st.mode = 'explore';
+}
+
+// ---- the options menu (LAB_0898, game-rules 30) -----------------------------------------------------------------------------------------------------------------------------
+export const optDeps = (st: W6State) => ({ msg: (id: number) => st.world.msg?.(id) });
+export function optRun(st: W6State, info: OptInfo = st.opts!): OptRun { return runOptions(st.m, info, optDeps(st)); }
+function optWaitOf(st: W6State): OptWait | null { try { return st.opts ? optRun(st).wait : null; } catch { return null; } }
+/** the items whose routines are not ported: what the menu reports (TODO ids in docs/wizardry6/TODO.md) */
+export const OPT_UNPORTED: Readonly<Record<string, { item: string; todo: string }>> = {
+  LAB_06D1: { item: 'search', todo: 'w6-options-search' },
+  LAB_071B: { item: 'open', todo: 'w6-options-open' },
+  LAB_07EF: { item: 'order', todo: 'w6-options-order' },
+  LAB_0870: { item: 'save', todo: 'w6-options-save' },
+  'jt-32352': { item: 'drive name editor', todo: 'w6-options-line-editor' },
+};
+function beginOptions(st: W6State, emit: Emit): void {
+  syncPose(st);
+  st.opts = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1 };
+  st.mode = 'options';
+  emit('options');
+  doOptions(st, null, emit);
+}
+/** one input to the options menu (null: run to the first wait); at its end the writes and the generator are committed and the item's next step runs */
+function doOptions(st: W6State, input: OptInfo['inputs'][number] | null, emit: Emit): void {
+  const info = st.opts!;
+  let before = 0;
+  if (input) { try { before = optRun(st).fx.length; } catch { before = 0; } info.inputs.push(input); }
+  let run: OptRun;
+  try { run = optRun(st, info); } catch (e) { if (input) info.inputs.pop(); emit('refused', { why: `options: ${(e as Error).message}`, cmd: 'options' }); return; }
+  const fx = run.fx.slice(before);
+  soundFx(fx, emit, 'options');
+  for (const [name] of fx) {
+    const u = OPT_UNPORTED[name];
+    if (u) emit('not-ported', { routine: name, item: u.item, todo: u.todo });
+  }
+  if (!run.done) return;
+  for (const [a, v] of run.mem.over) st.m.w8(a, v);
+  st.rng.s = [...run.rng.s] as [number, number, number];
+  st.opts = null;
+  st.mode = 'explore';
+  const m = st.m;
+  st.mouse = s16(m.u16(G(-18598))) === 1 ? 1 : 0;
+  const config = Array.from({ length: CONFIG_LEN }, (_, k) => m.u8(G(CONFIG_AT) + k));
+  const rested = run.fx.some(([n]) => n === 'LAB_0808');
+  emit('options-done', { item: run.item, config, wrote: run.fx.some(([n]) => n === 'write') });
+  const state = s16(m.u16(G(-18610)));
+  m.w16(G(-18610), 5);
+  const who = s16(m.u16(G(-15304)));
+  if (state === 0x13 || state === 0x14) { m.w16(G(-18608), 5); startCampMagic(st, state === 0x13 ? 'cast' : 'use', who, emit); return; }
+  if (state === 0x11) { emit('not-ported', { routine: 'LAB_1294', item: 'review', todo: 'w6-options-review', who }); return; }
+  if (state === 7) { emit('quit'); st.mode = 'over'; return; }
+  if (rested) {
+    emit('camp', { interrupted: state === 10 });
+    if (state === 10) { m.w16(G(-18610), 10); emit('wandering', { id: s16(m.u16(m.u32(G(-18306)))) }); beginFight(st, emit); }
+  }
+}
+/** states 0x13 / 0x14 after the options menu: the member pick, LAB_081A and USE's carried rows were the menu's */
+function startCampMagic(st: W6State, kind: 'cast' | 'use', who: number, emit: Emit): void {
+  st.camp = { rng0: [...st.rng.s] as [number, number, number], inputs: [], kind, who, mouse: st.mouse ?? 1 };
+  st.mode = 'camp';
+  emit(kind === 'cast' ? 'camp-cast' : 'camp-use', { who });
+  doMagic(st, null, emit);
+}
+function applyConfig(st: W6State, bytes: readonly number[]): void {
+  const m = st.m;
+  for (let k = 0; k < CONFIG_LEN && k < bytes.length; k++) m.w8(G(CONFIG_AT) + k, bytes[k] & 0xff);
+  m.w16(G(-18602), m.u8(G(-29901)));
 }
 
 function doCamp(st: W6State, emit: Emit): void {
@@ -1038,6 +1115,10 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       if (cmd.kind === 'menuKey') return doMagic(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doMagic(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
       return refuse(st.camp?.kind === 'use' ? 'using an item' : 'casting a spell');
+    case 'options':
+      if (cmd.kind === 'menuKey') return doOptions(st, { key: cmd.key & 0xff }, emit);
+      if (cmd.kind === 'menuClick') return doOptions(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
+      return refuse('in the options menu');
     case 'npc':
       if (cmd.kind === 'menuKey') return doNpc(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doNpc(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
@@ -1066,6 +1147,8 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       }
       return;
     case 'camp': return doCamp(st, emit);
+    case 'options': return beginOptions(st, emit);
+    case 'config': applyConfig(st, cmd.bytes); return;
     case 'cast': case 'use': return beginMagic(st, cmd.kind, cmd.who, emit);
     case 'pickLock': return doPickLock(st, cmd.who, emit);
     case 'equip': case 'unequip': return doEquip(st, cmd, emit);
@@ -1257,6 +1340,10 @@ export interface W6View {
   npc: { index: number; name: string; wait: NpcWait | null; talk: string[] } | null;
   /** SPELL / USE outside combat ('camp' mode): who, which, what it waits for (the realm panel, the spell list, the power, the item list, the member pick, with their regions) */
   camp?: { kind: 'cast' | 'use'; who: number; wait: CampWait | null } | null;
+  /** the options menu ('options' mode): what it waits for (the item list, the DISK list, the member pick, the configuration screen, with their regions) */
+  options?: { wait: OptWait | null } | null;
+  /** the configuration bytes A4-29902..-29897 (sound, delay, level, input mode, graphics mode) */
+  config?: number[];
 }
 export interface RosterEntry { slot: number; name: string; cls: string; race: string; level: number; inParty: boolean }
 export interface CreateView {
@@ -1315,6 +1402,8 @@ function viewOf(st: W6State): W6View {
     create: st.mode === 'create' ? createView(st) : null,
     npc: st.npc ? { index: s16(m.u16(G(-15102))), name: npcName(st, s16(m.u16(G(-15102)))), ...npcViewOf(st) } : null,
     camp: st.camp ? { kind: st.camp.kind, who: st.camp.who, wait: campWaitOf(st) } : null,
+    options: st.opts ? { wait: optWaitOf(st) } : null,
+    config: Array.from({ length: CONFIG_LEN }, (_, k) => m.u8(G(CONFIG_AT) + k)),
   };
 }
 
@@ -1348,7 +1437,7 @@ const toB64 = (b: Uint8Array): string => { let t = ''; for (const x of b) t += S
 // ---- save / restore -------------------------------------------------------------------------------------------------------------------------------------------------------------
 function saveState(st: W6State): Uint8Array {
   const create = st.create ? { name: st.create.name, slot: st.create.slot, rng0: st.create.rng0, inputs: st.create.inputs } : null;
-  const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, camp: st.camp ?? null, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
+  const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, camp: st.camp ?? null, opts: st.opts ?? null, mouse: st.mouse ?? 1, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
     roster: toB64(st.roster), create };
   return new TextEncoder().encode(JSON.stringify(o));
 }
@@ -1360,7 +1449,7 @@ function restoreState(world: W6World, bytes: Uint8Array): W6State {
   const rng = new W6Rng(o.rng);
   // v1 saves (before creation) carry no roster: they start from the world's roster file
   const roster = o.roster ? b64(o.roster) : (world.pcfile ?? emptyPcFile()).slice();
-  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, tickOnTurn: o.tickOnTurn, roster, create: o.create ?? null };
+  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, opts: o.opts ?? null, mouse: o.mouse ?? 1, tickOnTurn: o.tickOnTurn, roster, create: o.create ?? null };
   if (st.create) creation(st);                   // replays the creation's inputs; its generator ends where the save's did
   return st;
 }
@@ -1462,6 +1551,10 @@ export function describeEvent(e: W6Event): string {
     case 'npc': return `the party meets ${t('name')}`;
     case 'camp-cast': return `member ${(e.who as number) + 1} casts a spell`;
     case 'camp-use': return `member ${(e.who as number) + 1} uses an item`;
+    case 'options': return 'the options menu';
+    case 'options-done': return `options: item ${e.item}`;
+    case 'not-ported': return `(${t('item')}: ${t('routine')} is not ported yet, ${t('todo')})`;
+    case 'quit': return 'the game is left';
     case 'camp-done': return e.kind === 'cast' ? 'the spell is done' : 'the item is put away';
     case 'camp-eye': return `(the map of WIZARD EYE, power ${e.power}: not drawn yet)`;
     case 'npc-unported': return `(${e.action}: not ported yet)`;
@@ -1531,5 +1624,6 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Combat sounds of the spell dispatcher, breath, item / hide / run and the vanish animation', grade: 'open', note: 'TODO w6-sound-combat-calls-2' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
-  { area: 'SPELL / USE outside combat (LAB_1DA6 -> LAB_1F67 / LAB_1F42, KNOCK-KNOCK, key items, level keys, result line)', grade: 'harness', note: 'camp-magic.ts, camp-run.ts, game-rules 29; the options menu LAB_0898 is not ported (cast / use commands stand in, w6-options-menu); WIZARD EYE\'s map not drawn (w6-wizard-eye)' },
+  { area: 'Exploration options menu (LAB_0898: item list LAB_07D2, member pick LAB_0768, gate LAB_081A, DISK LAB_0890, configuration LAB_082B / LAB_0820, input wait LAB_0798)', grade: 'harness', note: 'options-menu.ts, options-run.ts, game-rules 30; SPELL / USE go to camp, REST runs restParty; SEARCH LAB_06D1, OPEN LAB_071B, ORDER LAB_07EF, REVIEW LAB_1294, save LAB_0870 and the drive-name editor are reported, not run (w6-options-*); the configuration persists in the shell\'s title store (the game writes it to its scenario header)' },
+  { area: 'SPELL / USE outside combat (LAB_1DA6 -> LAB_1F67 / LAB_1F42, KNOCK-KNOCK, key items, level keys, result line)', grade: 'harness', note: 'camp-magic.ts, camp-run.ts, game-rules 29; reached through the options menu (cast / use commands stay as debug); WIZARD EYE\'s map not drawn (w6-wizard-eye)' },
 ];

@@ -40,6 +40,8 @@ export class W6Keys {
     if (v.mode === 'npc') return this.npcKey(code, v, ch);
     // SPELL / USE outside combat (camp-magic.ts): the picks take the game's keys through LAB_1DB4 (key string message 0x7d1, hyp: the same codes as the order menu's)
     if (v.mode === 'camp') return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
+    // the options menu (LAB_0898, options-menu.ts): its lists, member pick and configuration screen read keys through LAB_0798 (key string message 0x7d1)
+    if (v.mode === 'options') return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
     const digit = /^Digit([1-6])$/.exec(code);
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }
     switch (v.mode) {
@@ -85,6 +87,7 @@ export class W6Keys {
       case 'KeyD': return { kind: 'move', dir: 'right' };
       case 'KeyQ': case 'ArrowLeft': return { kind: 'turn', by: -1 };
       case 'KeyE': case 'ArrowRight': return { kind: 'turn', by: 1 };
+      case 'Enter': case 'NumpadEnter': return { kind: 'options' };   // the exploration command window's key for region 4 (LAB_03C7): the options menu
       case 'KeyR': return { kind: 'camp' };
       case 'KeyC': return { kind: 'cast', who: this.sel };
       case 'KeyT': return { kind: 'use', who: this.sel };
@@ -211,6 +214,6 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
     out.push(`${me.name}: ${me.items.slice(0, me.carried).map((n, r) => `${r === k.isel ? '>' : ''}${n}${worn.has(r) ? ` [${worn.get(r)}]` : ''}`).join(', ') || '(nothing carried)'}   armour ${me.armour.join('/')}`);
   }
   out.push('', ...log.slice(-12));
-  out.push('', 'W/S/A/D move, Q/E turn, R camp, C cast, T use, U pick lock, I next item, X wear it, V take it off, M wandering fight, K chest (debug)');
+  out.push('', 'W/S/A/D move, Q/E turn, Return options menu, R camp, C cast, T use (debug), U pick lock, I next item, X wear it, V take it off, M wandering fight, K chest (debug)');
   return out;
 }

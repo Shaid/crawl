@@ -1,0 +1,63 @@
+/**
+ * The W6 remake's exploration options menu (LAB_0898, game-rules section 30, pass 25): the game's menu (options-menu.ts, harness-checked) driven
+ * by the player's keys and clicks.
+ *
+ * As SPELL / USE (camp-run.ts) the run sits on a copy-on-write layer over the engine's memory and on its own copy of the generator, from the state
+ * it began in (`OptInfo.rng0`) with the inputs given so far; nothing reaches the engine state until LAB_0898 returns, then its writes and the
+ * generator are committed. A save holds only `OptInfo`; a restore replays it. The engine runs it on a screen without fonts; the shell replays the
+ * same inputs on its live screen (screen-view.ts).
+ *
+ * The two waits that are routines of their own are answered here, inside the replay: REST (LAB_0808) runs `restParty` (itemuse.ts, harnessed on
+ * its own) on the layer and gives its result; the save LAB_0870 is not ported and answers -1 (nothing saved, no quit).
+ */
+import { W6Rng } from '../rules';
+import type { Effect } from '../combat';
+import type { W6Bytes } from '../combat-screen';
+import { optionsMenu, type OptInput, type OptWait } from '../options-menu';
+import { restParty } from '../itemuse';
+import type { Ctx } from '../planner';
+import { MenuBytes } from './menu';
+import { headlessNpcTarget, type NpcTarget } from './npc-run';
+import { A4 } from './image';
+
+export interface OptInfo { rng0: [number, number, number]; inputs: OptInput[]; mouse: number }
+export interface OptRun { mem: MenuBytes; rng: W6Rng; wait: OptWait | null; done: boolean; fx: Effect[]; item: number; target: NpcTarget }
+export interface OptDeps { msg: (id: number) => string | undefined }
+
+const s16 = (v: number) => (v << 16) >> 16;
+/** restParty's view of the layer (it reads words signed and writes longs) */
+function ctxOver(m: MenuBytes, rng: W6Rng): Ctx {
+  const b = {
+    u8: (a: number) => m.u8(a), w8: (a: number, v: number) => m.w8(a, v), u16: (a: number) => m.u16(a), w16: (a: number, v: number) => m.w16(a, v),
+    u32: (a: number) => m.u32(a), s16: (a: number) => s16(m.u16(a)), s8: (a: number) => (m.u8(a) << 24) >> 24,
+    w32: (a: number, v: number) => { m.w16(a, v >>> 16); m.w16(a + 2, v & 0xffff); },
+  };
+  return { m: b, rng, a4: A4 } as unknown as Ctx;
+}
+
+/** run LAB_0898 over `base` from `info` to its next input wait (or its end) */
+export function runOptions(base: W6Bytes, info: OptInfo, deps: OptDeps, target?: NpcTarget): OptRun {
+  const m = new MenuBytes(base);
+  const t = target ?? headlessNpcTarget(deps.msg);
+  const rng = new W6Rng(info.rng0);
+  const fx: Effect[] = [];
+  m.w16(A4 - 18598, info.mouse);
+  // what the game set up before (engine side): the key string A4-10874 = message 0x7d1 (LAB_0764, written at the play screen's set-up), and the
+  // start-up's hardware word A4-18600 (CODE+0x4972: LAB_00F0) with bit 12 = a mouse is present (engine choice: the shell always has a pointer)
+  const keys = Array.from(deps.msg(0x7d1) ?? '', (ch) => ch.charCodeAt(0) & 0xff);
+  if (m.u8(A4 - 10874) === 0) { keys.forEach((b, k) => m.w8(A4 - 10874 + k, b)); m.w8(A4 - 10874 + keys.length, 0); }
+  if (!(m.u8(A4 - 18600) & 0x10)) m.w8(A4 - 18600, m.u8(A4 - 18600) | 0x10);
+  const g = optionsMenu({ s: t.screen, ws: t.windows, m, a4: A4, msg: deps.msg, random: (n) => rng.random(n), fx });
+  let k = 0;
+  for (let r = g.next(); ;) {
+    if (r.done) return { mem: m, rng, wait: null, done: true, fx, item: r.value, target: t };
+    const w = r.value;
+    if (w.kind === 'rest') { r = g.next({ pick: restParty(ctxOver(m, rng), fx) }); continue; }
+    if (w.kind === 'save') { r = g.next({ pick: 0xffff }); continue; }
+    if (k >= info.inputs.length) return { mem: m, rng, wait: w, done: false, fx, item: -1, target: t };
+    r = g.next(info.inputs[k++]!);
+  }
+}
+
+/** the configuration bytes the game keeps in its scenario header (A4-29902..-29897: sound, delay, level, input mode, graphics mode) */
+export const CONFIG_AT = -29902, CONFIG_LEN = 6;

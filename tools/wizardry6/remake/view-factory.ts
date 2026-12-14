@@ -107,6 +107,12 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   const st00 = ctx.state() as W6State;
   const player = st00.world.sounds ? new W6SoundPlayer(sec9Files(st00.world.scenario, n => st00.world.sounds?.get(n)), ctx.audio ?? null).init() : null;
   const sound = (n: number) => { if (player) { player.setMode((ctx.state() as W6State).m.u8(A4 - 29902)); player.play(n); } };
+  // the configuration (LAB_082B): the game writes A4-29902..-29897 back to its scenario header; the remake keeps them in the shell's title store
+  const stored = ctx.store?.get('config');
+  if (stored && /^[0-9a-f]{12}$/.test(stored)) {
+    const bytes = Array.from({ length: 6 }, (_, k) => parseInt(stored.slice(2 * k, 2 * k + 2), 16));
+    if (bytes.some((b, k) => b !== st00.m.u8(A4 - 29902 + k))) ctx.command({ kind: 'config', bytes });
+  }
   layer.onSound = x => (x.kind === 'load' ? player?.load(x.n) : sound(x.n));
   // the round's sounds (game-rules 28): each at its `atMs` after the round's command, the time the game's delays before it take; the shell's clock
   let clock = 0;
@@ -129,6 +135,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         const f = e.from as Pose; doorAnim = { pose: { level: f.level, x: f.x, y: f.y, facing: f.facing as 0 | 1 | 2 | 3 }, ms: 0 };
         for (const n of DOOR_SOUNDS) sound(n);   // TryMove: sound 4, frame 1, sound 13 (their waits are the records' flag bit 0)
       }
+      for (const e of fr.events as readonly W6Event[]) if (e.what === 'options-done' && e.wrote && Array.isArray(e.config)) ctx.store?.set('config', (e.config as number[]).map(b => b.toString(16).padStart(2, '0')).join(''));
       let evs = fr.events as readonly W6Event[];
       if (doorAnim) { held.push(...evs); evs = []; } else if (held.length) evs = [...held.splice(0), ...evs];
       // the engine's sound calls (NPC, entities, traps, locks, refusals), in order; a sample event is the loader's, the sound comes later as 14
@@ -207,8 +214,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       // in a fight the view window is the drawing BitMap's (the 3D view with the monsters, presented by the frames); else the walker's picture
       if (!scene && !npc) g.drawImage(off, VIEW.x, VIEW.y, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h);
     };
-    // the exploration loop's pointer regions (screen.ts EXPLORE_REGIONS) as the engine's commands; the options menu (region 4) has no engine command yet;
-    // in a fight, the order menu's regions
+    // the exploration loop's pointer regions (screen.ts EXPLORE_REGIONS) as the engine's commands (region 4: the options menu); in a fight, the order menu's regions
     surface.pointer = e => {
       if (e.type !== 'down' || e.button !== 'left') return;
       const st = ctx.state() as W6State;
@@ -220,21 +226,22 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       // an NPC meeting: the option menu's regions (LAB_178E -> LAB_0083), tested by the engine
       if (st.mode === 'npc' && W6Engine.view(st).npc?.wait) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       // SPELL / USE outside combat (camp-magic.ts): the picks' regions (LAB_1DB4 -> LAB_0083), tested by the engine; a miss is the game's idle step
-      if (st.mode === 'camp') { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
+      if (st.mode === 'camp' || st.mode === 'options') { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       if (st.mode !== 'explore' || !st.world.screenFiles) return;
       switch (exploreRegionAt(e.x, e.y)) {
         case 0: ctx.command({ kind: 'move', dir: 'forward' }); break;
         case 1: ctx.command(sidestep ? { kind: 'move', dir: 'right' } : { kind: 'turn', by: 1 }); break;
         case 3: ctx.command(sidestep ? { kind: 'move', dir: 'left' } : { kind: 'turn', by: -1 }); break;
         case 2: sidestep = !sidestep; break;
+        case 4: ctx.command({ kind: 'options' }); break;   // LAB_03C7's region 4: the options menu LAB_0898
         default: break;
       }
     };
     surface.pick = (x, y) => {
       const st = ctx.state() as W6State;
-      if (st.mode === 'combat' || st.mode === 'npc' || st.mode === 'camp') {
+      if (st.mode === 'combat' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options') {
         const v = W6Engine.view(st);
-        const regs = (st.mode === 'npc' ? v.npc?.wait?.regions : st.mode === 'camp' ? v.camp?.wait?.regions : v.fight?.menu?.regions) ?? [], cx = Math.floor(x / 8), cy = Math.floor(y / 8);
+        const regs = (st.mode === 'npc' ? v.npc?.wait?.regions : st.mode === 'camp' ? v.camp?.wait?.regions : st.mode === 'options' ? v.options?.wait?.regions : v.fight?.menu?.regions) ?? [], cx = Math.floor(x / 8), cy = Math.floor(y / 8);
         const k = regs.findIndex(r => cx >= r[0] && cy >= r[1] && cx <= r[2] && cy <= r[3]);
         return k < 0 ? null : { region: k };
       }
@@ -251,7 +258,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       const v = W6Engine.view(ctx.state() as W6State);
       if (v.mode === 'npc') { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
       // SPELL / USE outside combat: the picks take the game's keys; in exploring, 1-6 select the member, C casts, T uses (keys.ts)
-      if (v.mode === 'camp' || (v.mode === 'explore' && /^(Digit[1-6]|KeyC|KeyT)$/.test(e.code))) { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
+      if (v.mode === 'camp' || v.mode === 'options' || (v.mode === 'explore' && /^(Digit[1-6]|KeyC|KeyT|Enter|NumpadEnter)$/.test(e.code))) { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
       if (v.mode !== 'create') return prev ? prev(e) : false;
       if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
       return true;

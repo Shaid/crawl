@@ -1,0 +1,141 @@
+/**
+ * The exploration options menu in the engine (LAB_0898, options-run.ts; game-rules 30): on the user's own files (skipped without them).
+ * The routines are harness-checked in __tests__/options.test.ts; this checks the wiring: the menu opens in its own mode, SPELL reaches the camp
+ * pick and a cast commits, REST camps, the unported items report, the configuration writes the game's bytes and reports them for the shell's
+ * store, a save mid-menu restores, the shell's screen replays the menu, the keyboard policy. No game text is asserted.
+ */
+import { describe, expect, it } from 'vitest';
+import { A4 } from './image';
+import { makeEngine, type W6Cmd, type W6Event, type W6State, type W6World } from './engine';
+import { haveLevels, haveRetail, loadAssets, retailFiles } from './node-files';
+import { playScreenOf } from './screen-view';
+import { W6Keys } from './keys';
+
+const have = haveRetail() && haveLevels();
+const P = (i: number) => A4 - 17922 + i * 0x1b0;
+const SPELLS = A4 - 31698;
+
+describe.skipIf(!have)('the options menu in the engine', () => {
+  const E = have ? makeEngine(loadAssets()) : (undefined as never);
+  const world: W6World = have ? (E.load(retailFiles(), 'amiga') as W6World) : (undefined as never);
+  const run = (st: W6State, ...cmds: W6Cmd[]): W6Event[] => E.step(st, cmds);
+  const whats = (ev: W6Event[]) => ev.map((e) => e.what);
+  const centre = (r: number[]) => ({ x: r[0]! * 8 + 4, y: r[1]! * 8 + 4 });
+  const optClick = (st: W6State, k: number): W6Event[] => { const r = E.view(st).options!.wait!.regions[k]!; return run(st, { kind: 'menuClick', ...centre(r) }); };
+  const campClick = (st: W6State, k: number): W6Event[] => { const r = E.view(st).camp!.wait!.regions[k]!; return run(st, { kind: 'menuClick', ...centre(r) }); };
+  const heal = 64;
+  const fresh = (seed = 1): W6State => {
+    const st = E.newGame(world, seed, { start: 'stub' });
+    const m = st.m, p = P(3), realm = m.u8(SPELLS + 6 * heal);
+    for (let k = 0; k < 11; k++) m.w8(p + 392 + k, 0);
+    m.w8(p + 392 + (heal >> 3), 1 << (heal & 7));
+    m.w16(p + 40 + 4 * realm, 40); m.w16(p + 42 + 4 * realm, 40);
+    m.w16(p + 36, 9);
+    m.w16(P(0) + 24, 1);
+    return st;
+  };
+
+  it('opens in its own mode with the nine items as regions; EXIT returns to exploring with nothing changed', () => {
+    const st = fresh();
+    const ev = run(st, { kind: 'options' });
+    expect(whats(ev)).toContain('options');
+    expect(st.mode).toBe('options');
+    const w = E.view(st).options!.wait!;
+    expect(w.prompt).toBe('menu');
+    expect(w.regions.length).toBe(9);
+    const before = st.m.u16(P(0) + 24);
+    const ev2 = optClick(st, 8);
+    expect(whats(ev2)).toContain('options-done');
+    expect(st.mode).toBe('explore');
+    expect(st.m.u16(P(0) + 24)).toBe(before);
+    expect(run(st, { kind: 'menuKey', key: 13 }).map((e) => e.what)).toContain('refused');
+  });
+
+  it('SPELL: the member pick, the gate, then the camp cast; HP rises', () => {
+    const st = fresh();
+    run(st, { kind: 'options' });
+    optClick(st, 2);
+    expect(E.view(st).options!.wait!.prompt).toBe('pick');
+    const ev = optClick(st, 3);
+    expect(whats(ev)).toContain('camp-cast');
+    expect(st.mode).toBe('camp');
+    expect(E.view(st).camp?.who).toBe(3);
+    const realm = st.m.u8(SPELLS + 6 * heal), hp0 = st.m.s16(P(0) + 24);
+    campClick(st, realm); campClick(st, realm); campClick(st, 9); campClick(st, 0); campClick(st, 0);
+    if (E.view(st).camp?.wait?.prompt === 'pick') campClick(st, 0);
+    expect(st.mode).toBe('explore');
+    expect(st.m.s16(P(0) + 24)).toBeGreaterThan(hp0);
+  });
+
+  it('SPELL refused by LAB_081A for a member who cannot act: sound 0, back to exploring', () => {
+    const st = fresh();
+    st.m.w8(P(3) + 417, 3);
+    run(st, { kind: 'options' });
+    optClick(st, 2);
+    const ev = optClick(st, 3);
+    expect(ev.some((e) => e.what === 'sound' && e.n === 0)).toBe(true);
+    expect(st.mode).toBe('explore');
+  });
+
+  it('unported items report their routine and TODO; REVIEW reports LAB_1294', () => {
+    for (const [k, routine] of [[0, 'LAB_06D1'], [4, 'LAB_071B'], [5, 'LAB_07EF']] as const) {
+      const st = fresh();
+      run(st, { kind: 'options' });
+      const ev = optClick(st, k);
+      expect(ev.find((e) => e.what === 'not-ported')?.routine).toBe(routine);
+      expect(st.mode).toBe('explore');
+    }
+    const st = fresh();
+    run(st, { kind: 'options' }); optClick(st, 1);
+    expect(optClick(st, 0).find((e) => e.what === 'not-ported')?.routine).toBe('LAB_1294');
+  });
+
+  it('REST camps through restParty (an interruption starts a wandering fight)', () => {
+    let fights = 0, camps = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const st = fresh(seed);
+      run(st, { kind: 'options' });
+      const ev = optClick(st, 6);
+      if (whats(ev).includes('camp')) camps++;
+      if (st.mode === 'combat') fights++;
+    }
+    expect(camps).toBe(12);
+    expect(fights).toBeLessThan(12);
+  });
+
+  it('the configuration: a change writes the game\'s bytes and reports them; a save mid-menu restores; the shell screen replays it', () => {
+    const st = fresh();
+    const s0 = st.m.u8(A4 - 29902);
+    run(st, { kind: 'options' });
+    optClick(st, 7);
+    expect(E.view(st).options!.wait!.prompt).toBe('disk');
+    optClick(st, 3);
+    expect(E.view(st).options!.wait!.prompt).toBe('config');
+    optClick(st, 0);
+    const saved = E.save(st);
+    const st2 = E.restore(world, saved);
+    expect(E.view(st2).options?.wait?.prompt).toBe('config');
+    const pic = playScreenOf(st2);
+    if (pic) expect(pic.optWait?.prompt).toBe('config');
+    const regs = E.view(st).options!.wait!.regions;
+    optClick(st, regs.length - 1);   // the exit cell on row 18
+    expect(E.view(st).options!.wait!.prompt).toBe('disk');
+    const ev = optClick(st, 4);
+    const done = ev.find((e) => e.what === 'options-done')!;
+    expect(done.wrote).toBe(true);
+    expect((done.config as number[])[0]).toBe((s0 + 1) % 6);
+    expect(st.m.u8(A4 - 29902)).toBe((s0 + 1) % 6);
+    const st3 = fresh();
+    run(st3, { kind: 'config', bytes: done.config as number[] });
+    expect(E.view(st3).config).toEqual(done.config);
+  });
+
+  it('keys: Return opens the menu, the cursor keys and Return choose (EXIT)', () => {
+    const st = fresh(), k = new W6Keys();
+    const open = k.key('Enter', E.view(st))!;
+    expect(open.kind).toBe('options');
+    run(st, open);
+    for (const code of ['ArrowRight', 'ArrowRight', 'ArrowDown', 'ArrowDown', 'Enter']) { const c = k.key(code, E.view(st)); if (c) run(st, c); }
+    expect(st.mode).toBe('explore');
+  });
+});
