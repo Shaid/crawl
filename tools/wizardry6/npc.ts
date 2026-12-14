@@ -126,7 +126,7 @@ export function stockList(c: NpcCtx): void {
 }
 
 /** LAB_1985 (CODE+0x45ebc): per listed stock entry, the item's name (16-byte slots A4-9758), kind, damage word, price and four more bytes */
-function stockCache(c: NpcCtx, io: NpcSetupIO, fx: Effect[]): void {
+export function stockCache(c: NpcCtx, io: NpcSetupIO, fx: Effect[]): void {
   const { m } = c;
   for (let k = 0; k < w(c, ND.stockN); k++) {
     const i = s16(m.u16(G(c, ND.stockIdx) + 2 * k));
@@ -200,8 +200,9 @@ export type NpcInput = { key: number } | { click: [number, number] } | { tick: t
 export interface NpcWait {
   /** 'menu': LAB_17BB's input wait; 'pick': the member pick LAB_17D9's input wait (the same reader LAB_178E; `askPick`, the round-1
    *  stand-in, answers `{ pick }` instead); 'line': the talk unit's line reader LAB_1781 (keys only, npc-talk.ts); 'more': its key wait
-   *  LAB_179C (Return or a click) */
-  kind: 'menu' | 'pick' | 'line' | 'more';
+   *  LAB_179C (Return or a click); 'delay': the timed pause LAB_1796 (npc-trade.ts; the harness stubs it: a test answers it with
+   *  `{ tick }`, the engine with the player's next key or click, which the game's pause also ends on) */
+  kind: 'menu' | 'pick' | 'line' | 'more' | 'delay';
   /** the pick's prompt message */
   msg?: number;
   /** the region table A4-18592 up to its terminator: [x0, y0, x1, y1] in cells, inclusive */
@@ -209,7 +210,7 @@ export interface NpcWait {
 }
 
 /** LAB_178E (CODE+0x40612): a key from the string at `keys` (its index) or, in mouse mode, a click in a region (its number) */
-function* input(c: NpcCtx, keys: number, kind: NpcWait['kind'] = 'menu', msg?: number): Generator<NpcWait, { v: number; click: boolean }, NpcInput> {
+export function* npcInput(c: NpcCtx, keys: number, kind: NpcWait['kind'] = 'menu', msg?: number): Generator<NpcWait, { v: number; click: boolean }, NpcInput> {
   const { m } = c;
   m.w16(G(c, ND.clicked), 0);
   for (;;) {
@@ -282,7 +283,7 @@ export function* npcMenu(c: NpcCtx, u: NpcUi, win: W6Win, msgBase: number, opts:
       if (sel === -1) { s.gotoxy(r18, cx, cy); s.putsText(r18, cancelText, -hi); }
       else { const { x, y } = pos(sel); s.gotoxy(win, x, y); s.putsText(win, buf[sel] ?? new Uint8Array(0), -hi); }
     }
-    const r = yield* input(c, G(c, ND.keys));
+    const r = yield* npcInput(c, G(c, ND.keys));
     if (r.click) { sel = r.v < count ? r.v : -1; break; }
     if (r.v === 1) { if (sel !== -1 && sel - rows >= 0) { normal(sel); sel -= rows; } }
     else if (r.v === 2) {
@@ -315,6 +316,16 @@ export interface MeetingIO {
   window?(): number;
   /** the screen, when the meeting draws */
   ui?: NpcUi;
+  /** LAB_19C9(member): TRADE (npc-trade.ts `trade`); absent: only logged */
+  trade?(member: number): Generator<NpcWait, void, NpcInput>;
+  /** LAB_1975(win, member): SPELL (npc-magic.ts `castSpell`); absent: only logged */
+  spell?(win: W6Win | null, member: number): Generator<NpcWait, void, NpcInput>;
+  /** LAB_1972(win, member): USE (npc-magic.ts `useItem`); absent: only logged */
+  use?(win: W6Win | null, member: number): Generator<NpcWait, void, NpcInput>;
+  /** LAB_19D5(member): STEAL (npc-trade.ts `steal`); absent: only logged */
+  steal?(member: number): Generator<NpcWait, void, NpcInput>;
+  /** LAB_19A0(msg): the timed row-18 line (npc-trade.ts `refuse`); absent: only logged */
+  refuse?(msg: number): Generator<NpcWait, void, NpcInput>;
 }
 export type MeetingEnd = 'script' | 'leave' | 'fight';
 
@@ -382,15 +393,17 @@ export function* npcMeeting(c: NpcCtx, io: MeetingIO, fx: Effect[]): Generator<N
       if (who >= 0 && canAct(c, who, fx)) {
         switch (choice) {
           case NPC_OPT.talk:
-            if (attitude(c, who) !== 0) { fx.push(['jt-32166', hex16(who)]); if (io.talk) yield* io.talk(who); } else fx.push(['LAB_19A0', hex16(0x604)]);
+            if (attitude(c, who) !== 0) { fx.push(['jt-32166', hex16(who)]); if (io.talk) yield* io.talk(who); }
+            else if (io.refuse) yield* io.refuse(0x604); else fx.push(['LAB_19A0', hex16(0x604)]);
             break;
           case NPC_OPT.trade:
-            if (attitude(c, who) !== 0) fx.push(['LAB_19C9', hex16(who)]); else fx.push(['LAB_19A0', hex16(0x604)]);
+            if (attitude(c, who) !== 0) { fx.push(['LAB_19C9', hex16(who)]); if (io.trade) yield* io.trade(who); }
+            else if (io.refuse) yield* io.refuse(0x604); else fx.push(['LAB_19A0', hex16(0x604)]);
             break;
-          case NPC_OPT.spell: fx.push(['LAB_1975', hex32(handle) + hex16(who)]); break;
-          case NPC_OPT.use: fx.push(['LAB_1972', hex32(handle) + hex16(who)]); break;
+          case NPC_OPT.spell: fx.push(['LAB_1975', hex32(handle) + hex16(who)]); if (io.spell) yield* io.spell(win, who); break;
+          case NPC_OPT.use: fx.push(['LAB_1972', hex32(handle) + hex16(who)]); if (io.use) yield* io.use(win, who); break;
           case NPC_OPT.pool: poolGold(c, who); break;
-          case NPC_OPT.steal: fx.push(['LAB_19D5', hex16(who)]); break;
+          case NPC_OPT.steal: fx.push(['LAB_19D5', hex16(who)]); if (io.steal) yield* io.steal(who); break;
         }
       }
     } else if (choice === NPC_OPT.fight) {
@@ -471,7 +484,7 @@ export function* memberPick(c: NpcCtx, u: NpcUi, msgId: number, flag: number): G
       if (sel === -1) { s.gotoxy(r18, cx, cy); s.putsText(r18, text, -5); }
       else { const { x, y } = pos(sel); s.gotoxy(win, x, y); s.putsText(win, name(sel), -5); }
     }
-    const r = yield* input(c, G(c, ND.keys), 'pick', msgId);
+    const r = yield* npcInput(c, G(c, ND.keys), 'pick', msgId);
     if (r.click) { sel = r.v < np ? r.v : -1; break; }
     if (r.v === 1) { if (sel !== -1 && sel % 2 > 0) { normal(sel); sel--; } }
     else if (r.v === 2) {

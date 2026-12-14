@@ -791,6 +791,10 @@ export function* talkReply(c: NpcCtx, io: TalkIO, fx: Effect[], who: number, op:
 }
 
 /** the TalkIO of a meeting's screen (the window is shared with the script processor's message window) */
+/** LAB_1A51(out, mode) for the spell effects (npc-magic.ts, spell 56): the piece into `out` (the talk tables as they stand) */
+export function rumourPiece(c: NpcCtx, msg: Msg, fx: Effect[], out: Uint8Array, mode: number): void {
+  rumour({ c, io: { ui: { msg } } as unknown as TalkIO, fx }, out, mode);
+}
 export function talkUi(s: W6Screen, ws: W6PlayWindows, msg: Msg): TalkUi { return { s, ws, msg, win: null }; }
 
 /** JT -32184 = LAB_1AA0(msg) for the script processor (case 1) */

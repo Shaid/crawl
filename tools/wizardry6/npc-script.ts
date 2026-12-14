@@ -79,7 +79,7 @@ function strlen(m: W6Bytes, a: number): number { let n = 0; while (m.u8(a + n)) 
 
 // ---- the item helpers ----------------------------------------------------------------------------------------------------------------------
 /** LAB_17F5(base, count, sides): base + count x (Random(sides) + 1) */
-function charges(c: NpcCtx, base: number, count: number, sides: number): number {
+export function charges(c: NpcCtx, base: number, count: number, sides: number): number {
   let v = base & 0xffff;
   for (let n = count & 0xff; n > 0; n--) v = (v + c.random(sides & 0xff) + 1) & 0xffff;
   return s16(v);
@@ -161,7 +161,7 @@ export function removeRow(c: NpcCtx, fx: Effect[], who: number, slot: number): n
   return d & 0xffff;
 }
 /** LAB_180D(member, slot) (CODE+0x419d6): one unit of a stack used; the row goes at 0 */
-function useOne(c: NpcCtx, fx: Effect[], who: number, slot: number): number {
+export function useOne(c: NpcCtx, fx: Effect[], who: number, slot: number): number {
   const off = (Math.imul(s16(who), 0x1b0) + s16(slot) * 8) | 0;
   const a = row(c, who, slot) + 6;
   if (c.m.u8(a) > 0) {

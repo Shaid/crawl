@@ -13,10 +13,16 @@
  * Round 3 (game-rules section 24): TALK runs the talk unit LAB_1B35 and script case 6 its reply LAB_1B2D (npc-talk.ts): typed lines are
  * keys (`NpcInput.key`, the game's getkey bytes) and replay with the other inputs; the parser's tables come from the user's messages.
  *
- * Engine choices (not the game's): mouse mode (A4-18598 = 1); the
+ * Round 4 (game-rules section 25): TRADE (buy, sell, give: npc-trade.ts `trade`), STEAL (`steal`), SPELL and USE (npc-magic.ts) and the
+ * refusal line LAB_19A0 run; their pickers take the same keys and clicks, the gift's amount is typed (a 'line' wait), the NPC's triggers
+ * (events 1, 2, 3, 4, 10) run its scripts. Gold, items, stock, attitude and the party effects are written to the meeting's layer and
+ * committed with it.
+ *
+ * Engine choices (not the game's): mouse mode (A4-18598 = 1); the game's timed pause LAB_1796 (after a refusal, a box, a rumour) ends at once
+ * (a 'delay' wait is answered with a tick and stores no input); the
  * closing text LAB_1835 (script case 41) does not wait for a key (its messages are reported, the wait ends at once); a script calling
  * scripts deeper than `SCRIPT_DEPTH` stops (the game has no guard: its stack overflows); the talk unit's key wait LAB_179C has no blinking
- * marker; the actions not ported yet (trade, spell, use, steal) do nothing and are reported. A save from round 1 holding `{ pick }` inputs replays with the round-1 pick command.
+ * marker; the scene end LAB_1776 is reported, not drawn. A save from round 1 holding `{ pick }` inputs replays with the round-1 pick command.
  */
 import { W6Rng } from '../rules';
 import { W6Fonts, W6Screen, setupWindows, exploreScreen, type W6PlayWindows, type W6Win } from '../screen';
@@ -25,6 +31,8 @@ import type { W6Bytes } from '../combat-screen';
 import { npcSetup, npcOpen, npcClose, npcFree, npcMeeting, gameMenu, gamePick, askPick, ND, type NpcInput, type NpcWait, type MeetingEnd, type NpcUi } from '../npc';
 import { runScriptGen, eventTriggerGen, type ScriptIO } from '../npc-script';
 import { talkInit, talk, talkReply, talkUi, talkPrint, talkPrintAt, openWindow, closeWindow, type TalkIO, type TalkUi } from '../npc-talk';
+import { trade, steal, refuse, type T as TradeRun } from '../npc-trade';
+import { castSpell, useItem } from '../npc-magic';
 import { MenuBytes } from './menu';
 import { A4 } from './image';
 
@@ -49,7 +57,7 @@ export function headlessNpcTarget(msg: (id: number) => string | undefined): NpcT
 
 /** routines left to the game's later passes: reported, not run */
 export const UNPORTED: Readonly<Record<string, string>> = {
-  LAB_19C9: 'trade', LAB_1975: 'spell', LAB_1972: 'use', LAB_19D5: 'steal', LAB_19A0: 'refuses', LAB_1776: 'scene end',
+  LAB_1776: 'scene end',
 };
 /** an engine guard on script calls (not the game's) */
 export const SCRIPT_DEPTH = 32;
@@ -84,12 +92,15 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
     poll: (n) => (n === 'jt-32604' ? 1 : 0),
     depth: SCRIPT_DEPTH,
   };
+  const tr: TradeRun = { c, fx, io: { ui: u, read: deps.read, event: (who, ev, w, b1, b2) => eventTriggerGen(c, sio, fx, who, ev, w, b1, b2) } };
   const legacy = info.inputs.some((x) => 'pick' in x);
   const gen = npcMeeting(c, {
     menu: gameMenu(c, u), pick: legacy ? askPick : gamePick(c, u), ui: u,
     script: (who, idx) => runScriptGen(c, sio, fx, who, idx),
     event: (who, ev, w, b1, b2) => eventTriggerGen(c, sio, fx, who, ev, w, b1, b2),
     talk: (who) => talk(c, tio, fx, who),
+    trade: (who) => trade(tr, who), steal: (who) => steal(tr, who), refuse: (id) => refuse(tr, id),
+    spell: (win, who) => castSpell(tr, win!, who), use: (win, who) => useItem(tr, win!, who),
   }, fx);
   const run: NpcRun = { mem: m, rng, wait: null, done: false, fx, target: t, name, talk: tio.ui };
   let r = gen.next(), i = 0;
@@ -100,6 +111,7 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
       run.done = true; run.end = r.value;
       return run;
     }
+    if (r.value.kind === 'delay') { r = gen.next({ tick: true }); continue; }
     if (i >= info.inputs.length) { run.wait = r.value; return run; }
     const inp = info.inputs[i++]!;
     if (legacy && r.value.kind === 'pick' && !('pick' in inp)) throw new Error('a member pick is waiting');

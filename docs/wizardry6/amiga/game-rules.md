@@ -22,6 +22,10 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 | 3 Spells and skills | 82-row spell table (realm, level, SP cost, caster mask) and who-can-learn mask (code + data); caster groups; spell tier from skill (`skill/18+1`); SP pools per realm; known-spell bitset; skill array offsets and the 30 skill names | per-spell effects (`CODE+0x289a4`, `0x27b26`, `0x2ebb6`, `0x2ef36`), skill use and skill-point award, mapping of class to caster group |
 | 4 World | chest trap names, loot table drives chest contents (code/data) | rest, food, poison, doors/traps beyond movement, the 19 stubbed entity kinds, scripted events (section 6) |
 
+## 2026-12-14 status summary (pass 20)
+
+The NPC module's fourth round (section 25): TRADE (buy from the NPC's stock with its picker and class check, sell with the offer and refusals, give typed gold and an item), STEAL (chance, roll, gold or an item, caught: attitude and event 10), SPELL (the combat pick with a member pick, points, stamina, the 18 meeting effects including charm and identify) and USE are harness-verified whole and ported (`npc-trade.ts`, `npc-magic.ts`). Found: the actions' small frame buffers and the 22-word spell array sit before window pointers (25.4). The remake runs them in the meeting; open: the picture, scene frames, greeting box, scene end, the pauses' timing (round 5).
+
 ## 2026-12-14 status summary (pass 19)
 
 The NPC module's third round (section 24): the talk unit is harness-verified and ported (`npc-talk.ts`): its tables (`LAB_1B2C`), the TALK option `LAB_1B35` whole (typed line, punctuation, synonym pass, word classes, the fixed answers, ten verbs, the topic replies with `$` scripts, rumours, the word-wrapping printer and scroll) and the script-case-6 question `LAB_1B2D` (a keyword table of code bytes). Mechanisms only: no word or reply of the user's is written anywhere; vectors are synthetic or hashes with made-up typed words. Found: `LAB_1B35`'s prompt shares its frame with the line's position word (a long prompt prints into the line, modelled); answer 0x647 is dead code. The remake types lines in the meeting (`line` / `more` waits) and runs case-6 questions; trade, spell, use, steal stay open (rounds 4-5).
@@ -1364,6 +1368,77 @@ Message `op` is a keyword table: `{code byte}{keyword}/` repeated. Per turn: mes
 ### 24.8 Rerun
 
 `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc_talk.py meet tools/wizardry6/oracle/npc-talk-vectors.json --n 50 --cover 300 --seed 7`, `... reply .../npc-reply-vectors.json --n 30 --seed 3`, `... meet .../npc-talk-retail.json --n 24 --seed 11 --retail`, `... reply .../npc-reply-retail.json --n 16 --seed 12 --retail`. Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/npc-talk.test.ts tools/wizardry6/remake/npc.test.ts` (larger sets: `W6_NPC_TALK`, `W6_NPC_REPLY`, `W6_NPC_TALK_RETAIL`, `W6_NPC_REPLY_RETAIL`).
+
+## 25. Pass 20 (2026-12-14): the NPC module, round 4 (TRADE, STEAL, SPELL, USE)
+
+The meeting's four remaining actions (`LAB_19EB`'s options 1, 2, 3, 5), their pickers and messages. Ported in `tools/wizardry6/npc-trade.ts` (TRADE, STEAL, the item pick, the refusal line, the timed box, the member line) and `npc-magic.ts` (SPELL, USE, the effects); harness `tools/wizardry6/oracle/npc_trade.py`: `LAB_1A1F` runs whole on the meeting screen (screen4's play screen, real fonts, windows and text layer) with the four actions for real. Stubs (logged): the scripts `LAB_1848`, the triggers `LAB_18A5` (ported in pass 18; their arguments are compared), the pause `LAB_1796`, the hand reset `LAB_17F8`, the set-up / scene routines, the talk unit.
+
+**Content rule.** No item, NPC, message or price of the user's is written anywhere: the committed vectors use synthetic items, stock, inventories and messages; the retail runs use the user's fonts, portraits, tables and messages with made-up items and stock and store hashes only.
+
+### 25.1 TRADE `LAB_19C9(member)` (harness)
+
+Window (0, 19, 19 x 5, priority 0x14, border -4); row 18 holds message 0x5e4 with `$` = the member's name lowered (`LAB_18B0`); A4-8802 = 1 while it runs, so the member's box (`LAB_1749`) shows the gold (7 cells, colour 5) in place of the name. Its menu is `LAB_17BB(win, 0x5f0, opts, 4, 1, 7, 2, 5, 0, sel0)`: buy, sell, give, leave; buy and sell are not offered when the NPC's flags (+141) have bit 1, buy not when the stock list (`LAB_1982`, rebuilt every turn) is empty; `sel0` is the number of offered entries before the last choice (`LAB_19C3`). An event returning 1 after a sale or a gift ends TRADE.
+
+- **Buy** (`LAB_19A6`): window (0, 19, 40 x 5, priority 0x19); the stock picker `LAB_198A`: row 18 = message 0x5e5 and a cancel entry (0x5e2, chosen 0x5e3); a page (`LAB_1978`) of five rows around the selection: the name (A4-9758), the count for a stacking kind (A4-31716 = 1), the item's mark (font 4, +61 + 1), then the kind's word (0x60e + kind) or 0x61f when the member's class (+415), race (+413) or sex (+414) bit is clear in the item's masks (+54..+58), then the price (A4-8614, 7 cells). Keys: 1 cancel, 2 up, 3 back from cancel, 4 down, 5 take; clicks: the middle row, the two arrows, the cancel. `LAB_19A1`: gold below the price -> 0x5df; the item does not fit (`LAB_1812`) -> 0x5e1; else the gold is paid, the stock word cleared, event 4 (item).
+- **Sell** (`LAB_19B4` / `LAB_19A9`): the item pick (0x5ed); the offer = the item's price (+16) x count for a stacking kind, else price x 100 / charges (+22 x +23 + +20, at least 1) x count / 100; then x the NPC's sell percentage (+116) / 100. Refused, in order: item flag bit 1 (+59) unless it is one of the NPC's two items (+118, +120): 0x5f9; no price unless it is the first of them: 0x5ee; a cursed row (+7 bit 0): 0x5f8. Else message 0x5f5 with `$` = the price centred on row 1 and a yes / no menu (0x5f6, starting on no); yes drops the row (`LAB_17FE`), pays, event 3.
+- **Give** (`LAB_19B9`): messages 0x62d / 0x62e and a typed amount (`LAB_1781`, digits only, 8 at most); the amount is `atoi`'s low word: below 0 or above the member's gold sounds and asks again; else it moves to the NPC's purse (+122) and the attitude byte rises by (amount / 10) / NPC level (+137), at most 100; event 2 (amount / 256, amount % 256). Then an item (pick 0x62c): cursed 0x5f8; flag bit 1 unless one of the NPC's two items 0x5f9; else the attitude rises by (price / 20) / level, the row is dropped, 0x5e0, event 1.
+- **The item pick** `LAB_1957(win, member, msg, slot)`: a list window (20, 19, 20 x 5, border -5) of the member's rows 0.. then 10.. (`LAB_1956` copies each name), the prompt and a cancel entry (0x7f3) in `win`; the same keys and clicks as the stock picker. With no rows it still answers its slot -1 entry (the word before the list, A4-7934): **code** quirk, modelled.
+- **The refusal line** `LAB_19A0(msg)`: row 18's divider, the message centred (`LAB_007E`, colour 0x12), sound 0, the pause `LAB_1796(A4-18604)`, the divider back. Also the TALK / TRADE refusal 0x604 (attitude 0).
+
+### 25.2 STEAL `LAB_19D5(member)` (harness)
+
+chance = (level - NPC level) x 5 (MULU of the word) + record +322 / 2; class 3 adds 2 x +304, classes 4, 6, 13 add +304; then + (attitude byte + A4-8808) / 4 (DIVS) + +306 - 10, clamped 0..95. roll = Random(100) + A4-8804, then A4-8804 += Random(10) + 5 (each try in a meeting is harder). The box (`LAB_17B7`: window 0, 19, 40 x 5, text centred on row 1 in colour 5, the pause) shows 0x622 + sex (+414) with `^` = the member's name. Then:
+
+- roll < chance: when the stock is not empty and Random(100) >= 20, a random stock item (`LAB_1812`; 0x627 when it does not fit, else 0x625 and the stock word cleared); else gold: Random(100) x NPC level, at most the purse (+122; the low word when larger), moved to the member: 0x626;
+- roll > 2 x chance or roll >= 95: caught: 0x628 (with sound), the attitude byte falls by Random(25) + 25 (at least -100), event 10, and nothing more;
+- else 0x624. The last box sounds.
+
+### 25.3 SPELL `LAB_1975(win, member)` and USE `LAB_1972(win, member)` (harness)
+
+`LAB_1908` is the combat spell pick `LAB_0B92` (pass 14, `combat-picks.ts` `spellPick`) instruction for instruction (`LAB_18F9` realm panel, `LAB_18F0` frame, `LAB_18E9` icons, `LAB_18FF` known spells, `LAB_1902` list, the blink `LAB_178B` = `LAB_0AFA`) with the meeting's input `LAB_178E` (key string A4-7886; a click outside the regions runs the scene frame and, with A4-15132 = -2, the blink) and, for a spell of target kind 1 (table byte 4), the member pick `LAB_17D9(0x7ee, 1)` into A4-9760 instead of the combat target. SPELL then charges the points (realm byte 0: SP +40 + 4 realm -= cost byte 2 x power), runs the effect, and takes stamina (+28 -= Random(power) + spell level byte 1 + power; below 0: 0 and the faint timer +292 = Random(6) + 6). USE takes an item with a spell word (section 1 +28: power x 256 + spell; 0 = nothing happens), its target for kind 1 (`LAB_17D9(0x7f0, 1)`), one charge (`LAB_180D`), the effect.
+
+`LAB_18BB(caster, spell, power, target)`: 18 spells do something here, every other spell nothing:
+
+| Spell | On | Effect |
+|---|---|---|
+| 10 | target | stamina +28 += dice(base p, 2p d8), at most +30 |
+| 15, 57 | target | timer +293 / +297 -= 25p, at least 0 |
+| 26 | target | +420 -= p (0: +295 = 0 too), then +295 -= 5p (0: +420 = 0 too) |
+| 30, 38 | party | A4-18118 += 5p / A4-18138 += 100p |
+| 41, 53, 68, 70 | party | a duration word += 50p / 50p / 35p / 50p and its level word raised (`LAB_18B5`) to (p - 1) / 2 + 1, 5p + 70, (p - 1) / 2 + 1, 5p |
+| 46 | target | a stoned member (+417 = 2) with 3p > 21 - +303: +303 - 1, then Random(21) > +303 kills (cond 3, HP and stamina 0), else cured |
+| 50 | NPC | charm: chance = (level - NPC level) x 5 + 10p + 25; flags bit 2 or Random(100) > chance: 0x608, else 0x607 and A4-8808 += dice(2p, 2p d6) |
+| 51 | target | timers +291, +292, +294, +298, +299 -= 2p, at least 0 |
+| 56 | NPC | identify: flags bit 3 or Random(level / 2 + 3p) < NPC level: 0x609; else a rumour piece (`LAB_1A51` mode 1, pass 19) in 0x60a's `^`; box and a second pause |
+| 64 | target | HP +24 += dice(p, p d7), at most +26 |
+| 77 | target | a dead member (+417 = 3) with 3p > 18 - +303: +303 - 1, alive, HP 1, stamina = max / 10, age +38 + 1 |
+| 80 | caster | stamina += dice(p, p d8), HP += dice(0, p d2), both capped |
+| 81 | caster | every realm's SP += dice(0, p d10), capped |
+
+The target / caster cases redraw the member's box (`LAB_1749` with A4-8802).
+
+### 25.4 Frame buffers (harness, found)
+
+The actions build texts in small frame buffers next to window pointers: `LAB_19C9` the title in 20 bytes and the lowered name in 8 (then the window), `LAB_1957` the cancel label in 10 (then the list window), `LAB_198A` its two labels in 10 each, `LAB_17D9` its two in 10 each, and `LAB_1908` lists a realm's known spells in 22 words before its list window. Longer texts or more than 22 known spells of one realm overwrite the pointer and crash the game; the user's texts and tables stay inside (names are 7 letters at most). The harness keeps its synthetic texts, names and realms inside the same limits; the port does not model the overflow.
+
+### 25.5 Grades
+
+| Area | Grade | Where |
+|---|---|---|
+| TRADE whole: menu, buy (picker, page, class check, price, gold, item, stock), sell (offer, refusals, yes / no), give (typed amount, attitude, purse, item), the item pick, `LAB_19A0`, `LAB_1749` gold mode; the pictures and regions at every wait, the party and NPC records, the stock words, A4-8808 / -8804 / -8802 / -9760, the generator, the triggers' arguments, item reads, sounds, pauses | **harness** | `npc-trade.ts`; `npc_trade.py`, `npc-trade-vectors.json` (60 synthetic, kept from 220 runs by the features they reach: events 1, 2, 3, 4, 10, stock and effect changes, charm, pauses, both input modes), `npc-trade-retail.json` (24, hashes only) |
+| STEAL (chance, roll, gold, item, caught, event 10) | **harness** | same |
+| SPELL / USE: `LAB_1908` with the member pick, points, stamina, the 18 effects, charm, identify (rumour), USE's charge | **harness** | `npc-magic.ts`; same vectors, the party-effect words A4-18138..-18118 compared |
+| The empty item list answering slot -1 | **code** + harness when reached | 25.1 |
+| The frame-buffer overflows | **code** (harness-avoided) | 25.4 |
+| `LAB_1796` pause | stub (logged) | engine: ends at once |
+
+### 25.6 In the remake
+
+`remake/npc-run.ts` gives `npcMeeting` the four actions and the refusal line; their pickers and menus are `menu` waits (menuKey / menuClick), the gift's amount a `line` wait (typed digits, Backspace, Return); the inputs replay from the meeting's generator state and are saved as before. The triggers run the NPC's scripts (`eventTriggerGen`). Gold, items, stock, attitude bytes and party effects are written to the meeting's layer and committed when it ends. Refusals (`LAB_19A0`) and boxes (`LAB_17B9`, the steal and spell messages) are `message` events with the user's text at run time. Engine choice: the timed pause `LAB_1796` ends at once (a 'delay' wait answered with a tick, no input stored).
+
+### 25.7 Rerun
+
+`tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc_trade.py tools/wizardry6/oracle/npc-trade-vectors.json --n 220 --seed 4 --keep 60` and `... tools/wizardry6/oracle/npc-trade-retail.json --n 24 --seed 5 --retail`. Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/npc-trade.test.ts tools/wizardry6/remake/npc.test.ts` (other sets: `W6_NPC_TRADE`, `W6_NPC_TRADE_RETAIL`).
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

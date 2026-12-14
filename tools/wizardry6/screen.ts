@@ -450,13 +450,17 @@ export function bar(s: W6Screen, win: W6Win, x: number, y: number, cur: number, 
 }
 
 /** LAB_03D8 (CODE+0x77da): member i's box (7 x 4 cells) in the left (even i) or right (odd i) party window */
-export function memberBox(s: W6Screen, ws: W6PlayWindows, i: number, rec: Uint8Array, pos: number, tables: W6StatusTables): void {
+export function memberBox(s: W6Screen, ws: W6PlayWindows, i: number, rec: Uint8Array, pos: number, tables: W6StatusTables,
+  top?: (win: W6Win) => void): void {
   const win = i % 2 === 0 ? ws.left : ws.right, row = Math.trunc(i / 2) * 4;
   s.gotoxy(win, 0, row);
-  let len = 0;
-  while (rec[len]) len++;
-  s.putsTile(win, rec.subarray(0, len), 3);
-  for (let n = len; n < 7; n++) s.putTile(win, 0x20, 3);
+  if (top) top(win);   // the NPC meeting's copy LAB_1749 prints the member's gold here in its trade mode (npc-trade.ts `memberLine`)
+  else {
+    let len = 0;
+    while (rec[len]) len++;
+    s.putsTile(win, rec.subarray(0, len), 3);
+    for (let n = len; n < 7; n++) s.putTile(win, 0x20, 3);
+  }
   const base = pos * 9 + 0x48;
   for (let r = 0; r < 3; r++) { s.gotoxy(win, 0, row + r + 1); for (let c = 0; c < 3; c++) s.putTile(win, (r * 3 + base + c) & 0xff, 2); }
   let d6 = tables.cond(rec[417]!);

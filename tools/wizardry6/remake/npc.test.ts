@@ -7,13 +7,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import { A4, SEC5 } from './image';
-import { makeEngine, type W6Cmd, type W6Event, type W6State, type W6World } from './engine';
+import { makeEngine, npcRun, type W6Cmd, type W6Event, type W6State, type W6World } from './engine';
 import { haveLevels, haveRetail, loadAssets, retailFiles } from './node-files';
 import { playScreenOf } from './screen-view';
 import { W6Keys } from './keys';
 
 const have = haveRetail() && haveLevels();
 const G = (d: number) => A4 + d;
+const s16w = (v: number) => (v << 16) >> 16;
 
 describe.skipIf(!have)('NPC meeting in the engine', () => {
   const E = have ? makeEngine(loadAssets()) : (undefined as never);
@@ -128,7 +129,7 @@ describe.skipIf(!have)('NPC meeting in the engine', () => {
     // pass 19: TALK opens the talk unit (its line reader) when the member's attitude byte is not 0, else the NPC refuses (LAB_19A0)
     const c = playScreenOf(st)!;
     if (c.npcWait?.kind === 'line') expect(E.view(st).npc?.wait?.kind).toBe('line');
-    else { expect(ev.some(e => e.what === 'npc-unported' || e.what === 'refused')).toBe(true); expect(c.npcWait?.kind).toBe('menu'); }
+    else { expect(ev.some(e => (e.what === 'message' && e.routine === 'LAB_19A0') || e.what === 'refused')).toBe(true); expect(c.npcWait?.kind).toBe('menu'); }   // pass 20: the refusal line runs
   });
 
   // pass 19: the talk unit (npc-talk.ts). Only made-up words are typed, checked (not printed) not to be any word of the user's dictionary
@@ -171,5 +172,45 @@ describe.skipIf(!have)('NPC meeting in the engine', () => {
     const st3 = E.restore(world, E.save(st));
     st3.npc!.inputs = st3.npc!.inputs.map((x) => ('key' in x && x.key === 0x71 ? { key: 0x77 } : x));
     expect(E.view(st3).npc!.talk).not.toEqual(E.view(st).npc!.talk);
+  });
+
+  // pass 20: TRADE -> buy through the game's stock picker, committed with the meeting; save / restore mid-trade; null control. No item is named.
+  it('trade (pass 20): buy one stocked item with clicks; gold and the carried rows change when the meeting ends; replay and save', () => {
+    const P0 = G(-17922);
+    let st: W6State | null = null;
+    for (let n = 0; n < 32 && !st; n++) {
+      const s2 = fresh(3); run(s2, { kind: 'meet', npc: n });
+      if (s2.mode !== 'npc' || E.view(s2).npc?.wait?.kind !== 'menu') continue;
+      if (s16w(npcRun(s2).mem.u16(G(-8676))) <= 0) continue;
+      s2.m.w16(P0 + 20, 0x0001); s2.m.w16(P0 + 22, 0);                // member 0 can afford anything (65,536 gold)
+      st = s2;
+    }
+    expect(st).not.toBeNull();
+    const s = st!;
+    const rows0 = s.m.u8(P0 + 428) + s.m.u8(P0 + 429);
+    click(s, 1);                                                      // TRADE
+    expect(E.view(s).npc?.wait?.kind).toBe('pick');
+    const ev = click(s, 0);                                           // member 0
+    if (ev.some((e) => e.what === 'message' && (e as { routine?: string }).routine === 'LAB_19A0')) return;   // refused (attitude sum 0)
+    expect(npcRun(s).fx.some(([n]) => n === 'LAB_19C9')).toBe(true);
+    expect(E.view(s).npc?.wait?.kind).toBe('menu');
+    click(s, 0);                                                      // buy (the stock is not empty)
+    click(s, 0);                                                      // take the middle row
+    const r = npcRun(s);
+    const paid = 0x10000 - r.mem.u32(P0 + 20);
+    expect(paid).toBeGreaterThan(0);                                   // a stocked item has a price (the user's stock; 0 would be a free item)
+    const saved = E.save(s);
+    const s3 = E.restore(world, saved);
+    expect(E.view(s3).npc?.wait).toEqual(E.view(s).npc?.wait);
+    // leave: the picker's cancel, the trade menu's last entry, the meeting's LEAVE
+    click(s, 3); const regs = E.view(s).npc!.wait!.regions; click(s, regs.length - 1);
+    click(s, 7);
+    expect(s.mode).not.toBe('npc');
+    expect(s.m.u32(P0 + 20)).toBe(0x10000 - paid);
+    if (paid > 0) expect(s.m.u8(P0 + 428) + s.m.u8(P0 + 429)).toBeGreaterThan(rows0);
+    // the restored copy holds the purchase; without its last click (the take) it does not
+    expect(npcRun(s3).mem.u32(P0 + 20)).toBe(0x10000 - paid);
+    s3.npc!.inputs = s3.npc!.inputs.slice(0, -1);
+    if (paid > 0) expect(npcRun(s3).mem.u32(P0 + 20)).toBe(0x10000);
   });
 });

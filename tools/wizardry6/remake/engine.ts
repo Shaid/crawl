@@ -545,7 +545,7 @@ function doNpc(st: W6State, input: NpcInfo['inputs'][number] | null, emit: Emit)
 }
 
 /** the scripts' text: messages (LoadMessage, the talk unit's printer, the message boxes); their pictures and waits are not drawn */
-const NPC_TEXT = new Set(['jt-32676', 'jt-32184', 'LAB_17B4', 'LAB_17B9']);
+const NPC_TEXT = new Set(['jt-32676', 'jt-32184', 'LAB_17B4', 'LAB_17B9', 'LAB_19A0']);
 /** scripts may move or turn the party (cases 8, 36, 37) or put it at a fixed place on another level (40, 41): the pose follows the game's globals */
 function npcPlace(st: W6State, emit: Emit): void {
   const m = st.m, lv = s16(m.u16(G(-18340)));
@@ -1433,7 +1433,8 @@ const COVERAGE: CoverageRow[] = [
   { area: 'NPC meeting set-up, option menu, pool, leave and fight (LAB_1811 -> LAB_1A1F: LAB_1A13, LAB_1A0D stock roll, LAB_19EB loop, LAB_17BB menu)', grade: 'harness', note: 'npc.ts, game-rules 22; npc mode: menuKey / menuClick replayed from the meeting\'s generator state; the fight goes to the NPC\'s monster (record +134) with no entry line' },
   { area: 'NPC member pick LAB_17D9, script processor LAB_1848 (45 cases with the item give / take / find helpers and the closing text LAB_1835), event triggers LAB_18A5', grade: 'harness', note: 'npc.ts memberPick, npc-script.ts, game-rules 23; scripts read section 6; the pick takes the game\'s keys and clicks; engine choices: the closing text does not wait for its key, a call depth guard; picture / delay / scene calls are not drawn (their text is reported)' },
   { area: 'NPC talk unit: tables LAB_1B2C, TALK LAB_1B35 (line reader LAB_1781, synonyms, word classes, answers, verbs, topic replies, rumours, printers, scroll), the script-case-6 question LAB_1B2D', grade: 'harness', note: 'npc-talk.ts, game-rules 24; npc mode line / more waits take typed characters as menuKey, replayed and saved; made-up words only in the vectors; engine choices: the key wait LAB_179C has no blinking marker' },
-  { area: 'NPC trade / shop, spell, use, steal, greeting box', grade: 'open', note: 'reported as npc-unported events; TODO w6-npc-module rounds 4-5' },
+  { area: 'NPC TRADE (buy with the stock picker LAB_198A, sell LAB_19A9, give gold and items LAB_19B9), STEAL LAB_19D5, SPELL LAB_1975 (pick LAB_1908, 18 effects LAB_18BB), USE LAB_1972, the refusal line LAB_19A0, the timed box LAB_17B7', grade: 'harness', note: 'npc-trade.ts, npc-magic.ts, game-rules 25; npc mode: the pickers take menuKey / menuClick, the gift amount typed keys; gold, items, stock, attitude and party effects committed with the meeting; engine choice: the timed pauses end at once' },
+  { area: 'NPC greeting box LAB_17B4, picture LAB_194A, scene end LAB_1776', grade: 'open', note: 'the greeting is reported as its message; TODO w6-npc-module round 5' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
 ];

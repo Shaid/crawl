@@ -135,8 +135,9 @@ function* aim(r: Run, win: W6Win, p: number, spell: number, memberMsg: number, g
  * realm (its icons, or the cancel cell), the spell from the realm's known spells (a click on a realm icon goes back), the power 1..max with
  * max = level - spell level + 1 in 1..6 (power 0 = cancel); a spell is taken only when its cost (SP per power x power) is within the realm's
  * points. Then its target. Returns (power << 8) + spell, or -1.
+ * `after` replaces the target step: the NPC meeting's copy LAB_1908 (npc-magic.ts) is this routine with a member pick LAB_17D9 instead.
  */
-export function* spellPick(r: Run, win: W6Win, p: number): Gen<number> {
+export function* spellPick(r: Run, win: W6Win, p: number, after?: (spell: number) => Gen<number>): Gen<number> {
   const { s } = r.c, m = r.m;
   const w1 = s.create(0, 0x12, 0x17, 7, 0x19, -1, 0, 0);
   const w2 = s.create(0x16, 0x13, 0x12, 6, 0x1a, -5, 0, 0);
@@ -263,7 +264,8 @@ export function* spellPick(r: Run, win: W6Win, p: number): Gen<number> {
   } while (k !== 5 || s16(cost) > sp(r, p, realm));
   W(PD.blink, 0xffff); s.destroy(w1, 0); s.destroy(w2, 0);
   if (power === 0) return -1;
-  if ((yield* aim(r, win, p, spell, PICK_MSG.spellMember, PICK_MSG.spellGroup)) === -1) return -1;
+  if (after) { if ((yield* after(spell)) === -1) return -1; }
+  else if ((yield* aim(r, win, p, spell, PICK_MSG.spellMember, PICK_MSG.spellGroup)) === -1) return -1;
   return s16((power << 8) + spell);
 }
 
