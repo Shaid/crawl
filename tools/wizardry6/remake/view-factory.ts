@@ -115,11 +115,14 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       // in a fight the view window is the drawing BitMap's (the 3D view with the monsters, presented by the frames); else the walker's picture
       if (!scene) g.drawImage(off, VIEW.x, VIEW.y, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h);
     };
-    // the exploration loop's pointer regions (screen.ts EXPLORE_REGIONS) as the engine's commands; the options menu (region 4) has no engine command yet
+    // the exploration loop's pointer regions (screen.ts EXPLORE_REGIONS) as the engine's commands; the options menu (region 4) has no engine command yet;
+    // in a fight, the order menu's regions
     surface.pointer = e => {
       if (e.type !== 'down' || e.button !== 'left') return;
       const st = ctx.state() as W6State;
       if (layer.busy()) { layer.press(st, live); return; }   // a click ends a message page (LAB_0595); nothing else is taken meanwhile
+      // in a fight the game's order menu takes the click (LAB_0B09 -> LAB_0083 -> LAB_029F: the region table it set, in cells); the engine tests the regions
+      if (st.mode === 'combat' && scene?.entryDone && W6Engine.view(st).fight?.menu) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       if (st.mode !== 'explore' || !st.world.screenFiles) return;
       switch (exploreRegionAt(e.x, e.y)) {
         case 0: ctx.command({ kind: 'move', dir: 'forward' }); break;
@@ -129,7 +132,15 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         default: break;
       }
     };
-    surface.pick = (x, y) => { const id = exploreRegionAt(x, y); return id < 0 ? null : { region: id }; };
+    surface.pick = (x, y) => {
+      const st = ctx.state() as W6State;
+      if (st.mode === 'combat') {
+        const regs = W6Engine.view(st).fight?.menu?.regions ?? [], cx = Math.floor(x / 8), cy = Math.floor(y / 8);
+        const k = regs.findIndex(r => cx >= r[0] && cy >= r[1] && cx <= r[2] && cy <= r[3]);
+        return k < 0 ? null : { region: k };
+      }
+      const id = exploreRegionAt(x, y); return id < 0 ? null : { region: id };
+    };
     // the roster screen and creation need a mode-aware policy (typed names, menu cursors) the shell's static key map cannot give
     const prev = surface.key?.bind(surface);
     surface.key = e => {

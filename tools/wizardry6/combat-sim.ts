@@ -21,7 +21,7 @@ import { castAction, loadSpellTable, makeEngines } from './spellrun.ts';
 import { castEffect } from './spells.ts';
 import { removeItem } from './inventory.ts';
 import { postCombat, swapParty, useItem, type ItemRec } from './itemuse.ts';
-import { compactGroup, decayBuffs, lootRoll, postCombatFull, xpSplit, type LootItem } from './endcombat.ts';
+import { compactGroup, decayBuffs, lootRoll, postCombatFull, writeBack, xpSplit, type LootItem } from './endcombat.ts';
 import { hide, run as runAway } from './flee.ts';
 import { breath } from './breath.ts';
 import { startEncounter, type EncounterIO } from './encounter.ts';
@@ -289,13 +289,14 @@ export class CombatWorld {
    * (the game takes it from the UI): each living member swings its first hand at the first living monster.
    * Spell, breath, hide, run and item actions are not wired here (monsters in this sim never pick them).
    */
-  gameRound(): Effect[] {
+  gameRound(opts?: { ordered?: boolean }): Effect[] {
     const { a4 } = LAYOUT; const m = this.mem; const ctx = { m, rng: this.rng, a4 };
     m.w16(a4 - 18610, 0xd);
-    // party plan (policy): the game reads it from the menus; default = swing at the first living monster
+    // party plan (policy): the game reads it from the menus; default = swing at the first living monster.
+    // `ordered`: the party's pseudo-records already hold the orders of the game's menu (combat-menu.ts LAB_0C05); the stand-in is skipped
     const tgt = this.groupSizes.map((_, k) => k + 1).find((g) => this.living(g).length > 0);
     if (tgt === undefined) return [];
-    for (const i of this.living(0)) {
+    if (!opts?.ordered) for (const i of this.living(0)) {
       const A = this.mb(0) + i * 44;
       const plan: PartyPlan = this.partyPolicy ? this.partyPolicy(this, i) : { act: 'attack' };
       const roll = this.rng.random(10) + 1;
@@ -317,6 +318,13 @@ export class CombatWorld {
     planMonsters(ctx);
     const ret = { cast: 0, breath: 0 };
     return runRound(ctx, ret, (e) => {
+      // LAB_0DFE (CODE+0x225f8) after a party member's action: LAB_0D6A (CODE+0x20bfa) copies the member's combat struct back into its record (the same
+      // copy as LAB_0A02, endcombat.ts writeBack: HP, stamina, condition, the ten counters, poison), then redraws its box. The write-back is run here
+      // (code reading: LAB_0D6A equals LAB_0A02 field for field); the order menu of the next round reads the records (game-rules 18.2)
+      if (e[0] === 'psync') { writeBack(ctx, parseInt(e[1].slice(0, 4), 16)); return; }
+      const fx0 = this.castFx.length;
+      // the engines' own LAB_0DFE calls (logged as psync in castFx, e.g. LAB_0E4F CODE+0x235d8): the same write-back
+      const syncs = () => { for (const f of this.castFx.slice(fx0)) if (f[0] === 'psync') writeBack(ctx, parseInt(f[1].slice(0, 4), 16)); };
       if (e[0] === 'cast') {
         const A = parseInt(e[1], 16);
         const g = m.u16(a4 - 15138), i = m.s16(a4 - 15136);
@@ -324,6 +332,7 @@ export class CombatWorld {
         ret.cast = castAction(ctx, A, this.castFx, this.io);
         const t = `${m.u8(A + 31)}.${m.u8(A + 32)}`;
         this.casts.push({ actor: `${g}.${i}`, spell: w & 0xff, power: w >> 8, target: t, fizzled: m.s16(a4 - 10482) === 1, backfired: m.s16(a4 - 10484) === 1, cost: ret.cast });
+        syncs();
         return;
       }
       if (e[0] === 'breath') {
@@ -331,6 +340,7 @@ export class CombatWorld {
         const g = m.u16(a4 - 15138), i = m.s16(a4 - 15136);
         ret.breath = breath(ctx, A, this.castFx);
         this.breaths.push({ actor: `${g}.${i}`, type: m.s16(A + 10), target: `${m.u8(A + 31)}`, cost: ret.breath });
+        syncs();
         return;
       }
       if (e[0] === 'useitem') {
@@ -343,6 +353,7 @@ export class CombatWorld {
           else if (f[0] === 'spell_effect') castEffect(ctx, parseInt(f[1].slice(0, 8), 16), parseInt(f[1].slice(8, 12), 16), parseInt(f[1].slice(12, 16), 16), eng);
         }
         this.actions.push({ actor: `${m.u16(a4 - 15138)}.${m.s16(a4 - 15136)}`, act: 'useitem', fx });
+        syncs();
         return;
       }
       if (e[0] === 'swap') {
@@ -363,6 +374,8 @@ export class CombatWorld {
       const t = { g: m.u8(A + 0x1f), i: m.u8(A + 0x20) };
       const before = this.hp(t.g, t.i);
       resolveAttack(m, this.rng, { a4, attacker: A, hand, kind, exec: true, itemCastWord: () => 0 });
+      // the resolver ends with LAB_0DFE(target, 0) for a party defender (CODE+0x20b94; code reading): its record gets the combat struct's HP / condition
+      if (t.g === 0) writeBack(ctx, t.i);
       this.log.push({ actor: `${g}.${i}`, target: `${t.g}.${t.i}`, kind, hpBefore: before, hpAfter: this.hp(t.g, t.i), killed: !this.alive(t.g, t.i) });
     });
   }

@@ -20,12 +20,19 @@ describe('keys: one command per key, by mode', () => {
     expect(k.key('Space', v)).toBeNull();
   });
   it('combat keys give orders, Space plays the round; the digit selects the caster', () => {
-    const k = new W6Keys(), v = view('combat', { fight: { round: 0, scripted: false, groups: [], plans: [] } });
+    const k = new W6Keys(), v = view('combat', { fight: { round: 0, scripted: false, groups: [], plans: [], menu: null } });
     expect(k.key('Space', v)).toEqual({ kind: 'round' });
     expect(k.key('KeyF', v)).toEqual({ kind: 'planAll', plan: { act: 'run' } });
     k.key('Digit2', v);
     expect(k.key('KeyC', v)).toEqual({ kind: 'plan', member: 1, plan: { act: 'cast', spell: 2, power: 1, tg: 1, ti: -3 } });
     expect(k.key('KeyW', v)).toBeNull();                                   // no walking in a fight
+  });
+  it('with the game\'s order menu waiting, cursor keys, Return and Esc go to it as the game\'s codes', () => {
+    const k = new W6Keys(), v = view('combat', { fight: { round: 0, scripted: false, groups: [], plans: [], menu: { kind: 'input', prompt: 'menu', member: 0, regions: [] } } });
+    expect(k.key('Enter', v)).toEqual({ kind: 'menuKey', key: 13 });
+    expect(k.key('ArrowDown', v)).toEqual({ kind: 'menuKey', key: 11 });
+    expect(k.key('Escape', v)).toEqual({ kind: 'menuKey', key: 27 });
+    expect(k.key('Space', v)).toEqual({ kind: 'round' });               // debug
   });
   it('loot and chest modes, and nothing after the game is over', () => {
     const k = new W6Keys();

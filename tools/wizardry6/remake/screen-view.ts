@@ -8,10 +8,12 @@ import { W6Fonts, renderPlayScreen, statusTablesFrom, commandIcons, type W6Scree
 import { celsFromMazedata, topStrip, type W6Cels } from '../msgwin';
 import { D as CS, allyShrink, combatOpen, haveAllies, roundOpen, type W6CombatWindows } from '../combat-screen';
 import { A4 } from './image';
-import { OverlayBytes } from './combat-view';
+import { MenuBytes, runMenu, type MenuInfo } from './menu';
 import type { W6State } from './engine';
 
 const G = (d: number) => A4 + d;
+/** a menu not opened yet (an older save): from the generator as it stands, as the engine opens it */
+const menuOpenInfo = (st: W6State): MenuInfo => ({ rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: 1 });
 
 /** the top strip's inputs (LAB_054D): the six effect words A4-18138 + 4k, the facing A4-18328, the frame step A4-18308 */
 export function topInputs(st: W6State): { eff: number[]; facing: number; k18308: number } {
@@ -24,7 +26,7 @@ export function screenKey(st: W6State, sidestep: boolean): string {
   const m = st.m, n = Math.max(0, Math.min(6, m.s16(G(-15306))));
   const t = topInputs(st);
   let h = `${st.mode}|${n}|${sidestep ? 1 : 0}|${t.eff.join(',')}|${t.facing}|${t.k18308}|`;
-  if (st.mode === 'combat') h += combatKey(st);
+  if (st.mode === 'combat') h += combatKey(st) + `|m${st.fight?.menu ? `${st.fight.menu.rng0.join(',')}:${st.fight.menu.inputs.length}` : '-'}`;
   for (let i = 0; i < n; i++) {
     h += m.s16(G(-15318) + 2 * i) + ':';
     const b = G(-17922) + i * 0x1b0;
@@ -70,8 +72,8 @@ export function drawTop(st: W6State, pic: { screen: W6Screen; windows: W6PlayWin
 
 /**
  * null when the user's files lack the fonts / portraits. In combat the screen is the exploration screen the fight started from with the combat
- * windows over it (combat-screen.ts: LAB_0AB5's windows; once `round` the round start of LAB_0C9F with the group list, and the allies' shrunken view);
- * the game's party order menu in the group window (LAB_0C05) is not ported, so that window stays blank. The group list's able counts are written
+ * windows over it (combat-screen.ts: LAB_0AB5's windows; once `round` the round start of LAB_0C9F with the group list, and the allies' shrunken view,
+ * then the party's order menu LAB_0C05 (combat-menu.ts) replayed to its current wait). The group list's able counts and the menu's writes go
  * to a layer over the engine's memory, never to the engine state.
  */
 export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, toggle = 0, round = true): W6ScreenPicture | null {
@@ -92,11 +94,13 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   if (explore && sidestep && windows.cmd) commandIcons(screen, windows.cmd, true);
   let combat: W6CombatWindows | undefined;
   if (fight) {
-    const om = new OverlayBytes(m);
+    const om = new MenuBytes(m);
     combat = combatOpen(screen, windows);
     if (round) {
       roundOpen(screen, windows, combat, om, A4, msg);
       if (haveAllies(om, A4)) allyShrink(screen, windows, combat, om, A4, msg);
+      // the party's order menu (LAB_0C05) replayed with the player's inputs so far to its current wait, on this screen
+      if (st.fight) { try { runMenu(m, st.fight.menu ?? menuOpenInfo(st), msg, { screen, windows, combat }, om); } catch { /* a hang of the game's (LAB_0B5C): the engine refuses that input */ } }
     }
     screen.flush();
   }

@@ -62,7 +62,7 @@ Flow: `detect(files)` (names and sizes of `Bane` 354,372, `scenario.dbs` 188,980
 | Shops, inns, NPC talk, training | open | UI and events. |
 | SNES variant | open | Not attempted. |
 | Message window text, row-18 line, top strip | harness | `msgwin.ts` (game-rules 16): the event message box with its pages and key wait, the row-18 line for zone / bump / locked messages, the six party-effect pieces above the view; `remake/msg-layer.ts` plays the engine's events through them (input held under a box). Sounds not played. |
-| Screens other than exploration | partly done | Combat screen done (game-rules 17): the combat windows, group list, the allies' shrunken view, and the monsters in the view from the user's MON<NN>.PIC. The party order menu `LAB_0C05` is still open, and so are the roster / creation screens and the options menu (TODO `w6-remake-screen`). |
+| Screens other than exploration | partly done | Combat screen done (game-rules 17): the combat windows, group list, the allies' shrunken view, and the monsters in the view from the user's MON<NN>.PIC. The party order menu `LAB_0C05` is done too (game-rules 18): the player gives each member's orders with clicks or the game's keys (`menuKey` / `menuClick`); its spell and item picks are stand-ins (TODO `w6-remake-menu-picks`). Still open: the roster / creation screens and the options menu (TODO `w6-remake-screen`). |
 
 ## Tests (`tools/wizardry6/remake/`, 36; the 30 retail ones skip without `data/wizardry6/amiga/` or the level files)
 

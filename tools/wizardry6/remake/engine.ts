@@ -28,6 +28,8 @@ import { parseLevel, type W6Level } from './levels';
 import { CLASS_NAMES, RACE_NAMES, STARTER_PARTY, writeCharacter, type CharTemplate } from './party';
 import { EQUIP_CATEGORIES, equipFlow, readEquipTables, type EquipTables } from '../equip';
 import type { Ctx } from '../planner';
+import { commitMenu, runMenu, type MenuInfo, type MenuRun } from './menu';
+import type { MenuWait } from '../combat-menu';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -67,6 +69,9 @@ export type W6Cmd =
   /** the same order for every member (the shell's one-key run / hide) */
   | { kind: 'planAll'; plan: PartyPlan }
   | { kind: 'round' }
+  /** the game's order menu (LAB_0C05, combat-menu.ts): a key as the game's getkey returns it (MENU_KEYS), or a click in screen pixels (320 x 200) */
+  | { kind: 'menuKey'; key: number }
+  | { kind: 'menuClick'; x: number; y: number }
   | { kind: 'take'; who: number; index: number }
   | { kind: 'takeAll' }
   | { kind: 'leaveLoot' }
@@ -101,6 +106,8 @@ export interface FightInfo {
   ids: number[];
   /** orders given for the next round, by party slot */
   plans: (PartyPlan | null)[];
+  /** the order menu of the coming round: the generator state it began from and the player's inputs so far (replayed on demand; absent in older saves = opened on the next input) */
+  menu?: MenuInfo | null;
 }
 export interface ChestInfo { trap: number; treasure: number; disarmed: boolean; sprung: boolean }
 
@@ -329,6 +336,7 @@ function beginFight(st: W6State, emit: Emit): void {
   placeGroups(sceneCtxOf(st));
   m.w16(G(-18610), 0xd);
   st.fight = { round: 0, scripted, ids, plans: Array.from({ length: np }, () => null) };
+  st.fight.menu = newMenu(st);
   st.mode = 'combat';
   emit('encounter', { scripted, groups: groupsView(st).map(g => ({ name: g.name, count: g.count })) });
 }
@@ -487,12 +495,33 @@ function lootList(st: W6State): LootEntry[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-function doRound(st: W6State, emit: Emit): void {
+/** a new order menu for the coming round, from the generator as it stands (engine choice: mouse mode, A4-18598 = 1) */
+function newMenu(st: W6State): MenuInfo { return { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: 1 }; }
+/** the order menu replayed to its current wait (headless) */
+export function menuRun(st: W6State, info: MenuInfo = st.fight?.menu ?? newMenu(st)): MenuRun {
+  return runMenu(st.m, info, id => st.world.msg?.(id));
+}
+function menuWaitOf(st: W6State): MenuWait | null { try { return menuRun(st).wait; } catch { return null; } }
+/** one input to the order menu; when the routine ends its orders are committed and the round runs (LAB_0C9F: LAB_0C05, then the planner and the round) */
+function doMenu(st: W6State, input: { key: number } | { click: [number, number] }, emit: Emit): void {
+  const f = st.fight!;
+  const info = f.menu ?? (f.menu = newMenu(st));
+  info.inputs.push(input);
+  let run: MenuRun;
+  try { run = menuRun(st, info); } catch (e) { info.inputs.pop(); emit('refused', { why: `order menu: ${(e as Error).message}`, cmd: 'menu' }); return; }
+  if (!run.done) return;
+  commitMenu(run, st.m, st.rng);
+  f.menu = null;
+  emit('orders', { round: f.round + 1 });
+  doRound(st, emit, true);
+}
+
+function doRound(st: W6State, emit: Emit, ordered = false): void {
   const f = st.fight!, m = st.m;
   const w = adopt(st);
   w.partyPolicy = (_w, i) => f.plans[i] ?? { act: 'attack' };
   const np = partySize(m);
-  w.gameRound();
+  w.gameRound({ ordered });
   f.round++;
   for (const l of w.log) emit('attack', { actor: memberLabel(st, l.actor), target: memberLabel(st, l.target), kind: l.kind, damage: Math.max(0, l.hpBefore - l.hpAfter), killed: l.killed });
   for (const c of w.casts) emit('cast', { actor: memberLabel(st, c.actor), spell: c.spell, name: st.world.msg?.(4000 + c.spell), power: c.power, target: c.target, fizzled: c.fizzled, backfired: c.backfired });
@@ -511,7 +540,8 @@ function doRound(st: W6State, emit: Emit): void {
     toExplore(st, emit, true);
     return;
   }
-  if (!monstersLeft || partyLeft === 0) endFight(st, emit, adopt(st));
+  if (!monstersLeft || partyLeft === 0) { endFight(st, emit, adopt(st)); return; }
+  f.menu = newMenu(st);
 }
 
 function doCamp(st: W6State, emit: Emit): void {
@@ -677,6 +707,8 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       if (cmd.kind === 'plan') { if (cmd.member >= 0 && cmd.member < st.fight!.plans.length) st.fight!.plans[cmd.member] = cmd.plan; else refuse('no such member'); return; }
       if (cmd.kind === 'planAll') { st.fight!.plans = st.fight!.plans.map(() => cmd.plan); return; }
       if (cmd.kind === 'round') return doRound(st, emit);
+      if (cmd.kind === 'menuKey') return doMenu(st, { key: cmd.key & 0xff }, emit);
+      if (cmd.kind === 'menuClick') return doMenu(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
       return refuse('in combat');
     case 'loot':
       if (cmd.kind === 'take' || cmd.kind === 'takeAll' || cmd.kind === 'leaveLoot') return doLoot(st, cmd, emit);
@@ -868,7 +900,7 @@ export interface W6View {
   pose: Pose; levelId: number; region: number; local: { x: number; y: number }; clock: number;
   ahead: { code: number; door: 'none' | 'closed' | 'locked' | 'jammed' };
   party: MemberView[];
-  fight: { round: number; scripted: boolean; groups: GroupView[]; plans: (string | null)[] } | null;
+  fight: { round: number; scripted: boolean; groups: GroupView[]; plans: (string | null)[]; menu: MenuWait | null } | null;
   loot: LootEntry[];
   chest: { disarmed: boolean; sprung: boolean; letters: string } | null;
   /** the roster screen and the creation in progress ('create' mode only) */
@@ -925,7 +957,7 @@ function viewOf(st: W6State): W6View {
     pose: { ...st.pose }, levelId: st.pose.level, region, local: { x: o ? st.pose.x - o.x : 0, y: o ? st.pose.y - o.y : 0 }, clock: m.u32(G(-18302)),
     ahead: { code: raw, door: door === 1 ? 'locked' : door === 2 ? 'jammed' : raw === 3 ? 'closed' : 'none' },
     party: Array.from({ length: np }, (_, i) => memberView(st, i)),
-    fight: st.fight ? { round: st.fight.round, scripted: st.fight.scripted, groups: groupsView(st), plans: st.fight.plans.map(planText) } : null,
+    fight: st.fight ? { round: st.fight.round, scripted: st.fight.scripted, groups: groupsView(st), plans: st.fight.plans.map(planText), menu: menuWaitOf(st) } : null,
     loot: st.mode === 'loot' ? lootList(st) : [],
     chest: st.chest ? { disarmed: st.chest.disarmed, sprung: st.chest.sprung, letters } : null,
     create: st.mode === 'create' ? createView(st) : null,
@@ -1046,6 +1078,7 @@ export function describeEvent(e: W6Event): string {
     case 'message': return `message ${e.id}${e.text ? `: ${e.text}` : ''}`;
     case 'wandering': return `wandering monsters (id ${e.id})`;
     case 'scripted-spot': return 'the party triggers a scripted fight';
+    case 'orders': return `orders given for round ${e.round}`;
     case 'encounter': return `encounter: ${(e.groups as { name: string; count: number }[]).map(g => `${g.count} ${g.name}`).join(', ')}`;
     case 'attack': return `${t('actor')} attacks ${t('target')}${(e.damage as number) > 0 ? ` for ${e.damage}` : ' and misses'}${e.killed ? ' - it falls' : ''}`;
     case 'cast': return `${t('actor')} casts ${e.name ?? `spell ${e.spell}`}${e.fizzled ? ' - fizzles' : e.backfired ? ' - backfires' : ''}`;
@@ -1091,6 +1124,8 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Wandering encounters (0.5 percent per step) and the pick', grade: 'harness', note: '10.4' },
   { area: 'Encounter start, groups, companions, identification', grade: 'harness', note: 'LAB_0A31 on the real monster records of scenario.dbs; formation cells and pictures are presentation (not modelled)' },
   { area: 'Combat round: planner, order of play, executor, attack resolver, weapon effects, status', grade: 'harness', note: 'CombatWorld.gameRound adopted over the engine\'s own memory; parity-tested' },
+  { area: 'Party order menu LAB_0C05 (options, attack modes, parry, target group, member pick, backup / cancel / confirm, initiative and attack rolls)', grade: 'harness', note: 'combat-menu.ts, game-rules 18; menuKey / menuClick, replayed from the round\'s generator state' },
+  { area: 'Spell and item picks in the order menu (LAB_0B92 / LAB_0BE4)', grade: 'stub', note: 'first castable known spell at power 1 on group 1; no item (the menu comes back); game-rules 18.3' },
   { area: 'Spells in combat: cast gate, 82 spell ids, summons, breath, hide, run, use item, party swap', grade: 'harness', note: '7-9, 10.2; use item needs the item to carry a spell word' },
   { area: 'Spells out of combat (LAB_1D0D)', grade: 'code', note: 'read, not harnessed; not exposed as a command' },
   { area: 'End of fight: upkeep, compaction, decay, XP split, treasure roll', grade: 'harness', note: '11.4' },

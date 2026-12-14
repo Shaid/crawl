@@ -22,6 +22,10 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 | 3 Spells and skills | 82-row spell table (realm, level, SP cost, caster mask) and who-can-learn mask (code + data); caster groups; spell tier from skill (`skill/18+1`); SP pools per realm; known-spell bitset; skill array offsets and the 30 skill names | per-spell effects (`CODE+0x289a4`, `0x27b26`, `0x2ebb6`, `0x2ef36`), skill use and skill-point award, mapping of class to caster group |
 | 4 World | chest trap names, loot table drives chest contents (code/data) | rest, food, poison, doors/traps beyond movement, the 19 stubbed entity kinds, scripted events (section 6) |
 
+## 2026-12-14 status summary (pass 13)
+
+The party's combat order menu `LAB_0C05` is harness-verified whole (section 18): the initiative and attack rolls, the options each member gets, the option / attack-mode / parry menus, the group and member picks, backup / cancel / confirm, the order written to the pseudo-record, the targeted-member table and the click regions. The engine takes the player's keys and clicks through it (`menuKey` / `menuClick`, replayed from a snapshot, saved), and the shell draws it and routes clicks to its regions. Open: the spell and item picks `LAB_0B92` / `LAB_0BE4` (stand-ins).
+
 ## 2026-12-14 status summary (pass 11)
 
 The message window's text is harness-verified (section 16): the event message box `LAB_05B1` (line loop, control characters, centring, five-line pages, the blinking key wait `LAB_0595`, the box's removal), the row-18 line `LAB_07A9` / `LAB_078D` and the top strip `LAB_054D` (six party-effect cels from `mazedata.ega`). The shell plays the engine's message, zone and bump events through them (`remake/msg-layer.ts`). Open: the combat screen (traced in 16.6), the roster / creation screens, the options menu, sounds.
@@ -837,7 +841,7 @@ The entry animation and the frames are not run by the engine (see 17.1).
 - after the entry, the round start (`roundOpen`);
 - the allies' shrink when group 6 has members.
 
-The group window stays blank, because the order menu `LAB_0C05` is not ported. Nothing writes to the engine state: the able counts go to a copy-on-write layer.
+The group window held the order menu once pass 13 ported it (section 18). Nothing writes to the engine state: the able counts go to a copy-on-write layer.
 
 **Shell, monsters** (`remake/combat-view.ts` `W6CombatScene`). The monsters are drawn into the drawing BitMap from the user's `MON<NN>.PIC` files (`W6World.screenFiles.pics`, read first in `buildWorld`; optional). The scene:
 - runs on an overlay over the engine memory with its own generator;
@@ -848,7 +852,7 @@ After the fight the exploration screen returns unchanged. No click regions were 
 
 ### 17.3 Open
 
-- The party's order menu `LAB_0C05` in the group window, and its click regions.
+- ~~The party's order menu `LAB_0C05` in the group window, and its click regions.~~ Done in pass 13 (section 18).
 - Mid-fight arrivals: `LAB_0A69` / `LAB_0A89(1)` at `CODE+0x17740` / `0x17598`.
 - Key waits with frames (`LAB_0973`).
 - The frames at the end of a fight. Endcombat's `placeFormation` logs `LAB_09AF` / `LAB_0A87` only.
@@ -860,6 +864,76 @@ After the fight the exploration screen returns unchanged. No click regions were 
 ### 17.4 Rerun
 
 `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/screen3.py <win|scene|cel> tools/wizardry6/oracle/generated/screen3-<kind>-full.json --n 300 --seed 101` (and `--retail --n 100 --seed 102` into `screen3-<kind>-retail-full.json`); committed sets with `--n 40 --seed 11` / `--n 12 --seed 5 --retail` into `oracle/screen3-<kind>-{vectors,retail}.json`. Then `W6_SCREEN3_WIN=... W6_SCREEN3_WIN_RETAIL=... W6_SCREEN3_SCENE=... W6_SCREEN3_SCENE_RETAIL=... W6_SCREEN3_CEL=... W6_SCREEN3_CEL_RETAIL=... npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/screen3.test.ts`.
+
+## 18. Pass 13 (2026-12-14): the party's combat order menu
+
+**Method.** As passes 10 to 12. `tools/wizardry6/oracle/screen4.py` (class `Emu4` over `screen3.py`'s `Emu3`) builds the play screen and the combat windows with Bane's own code (`CODE+0x1944a..0x194c6`, `CODE+0x1ea22..0x1ea74`), writes the party records, the monster groups with their cells, the formation grid A4-15160, the pseudo-records, the column-order table A4-31774, the key map A4-15180 and the input mode A4-18598 from the vector, then calls `LAB_0C05` (`CODE+0x1d1a6`) on the group window and runs it to its end.
+
+Stubbed (only OS-facing calls):
+- key ready `CODE+0x23cc`: at every poll with nothing pending, the display hash and the region table A4-18592 are recorded and the scripted agent gives the next key or click;
+- getkey `CODE+0x24fc` (pops the key), the timer request `CODE+0x2558`, the frame wait `LAB_0AFD` (`CODE+0x1a4e0`), the blink `LAB_0AFA` (never reached: A4-10596 = -1);
+- the spell pick `LAB_0B92` (`CODE+0x1bba8`) and the item pick `LAB_0BE4` (`CODE+0x1cb96`): return a scripted value (-1 or a random word), recorded.
+
+The pointer test `LAB_029F` (`CODE+0x4338`) runs for real: a code hook writes the click flag and position (CODE+0x22b4 / +0x22b6 / +0x22b8) before it, so `LAB_0083` / `LAB_0B09` read the click as they do in the game. The agent clicks inside the recorded regions (more often late in a run), clicks outside them, and presses the six mapped keys and unmapped ones.
+
+Recorded per vector: the script, every wait's display hash and region table, every member's 44-byte pseudo-record after the routine, the 45-byte table A4-10534, the generator and the sounds. `--retail` uses the user's fonts, portraits, message text (message 0xf3c as the key map) and the DATA hunk's A4-31774; it commits hashes and numbers only.
+
+Committed: `oracle/screen4-vectors.json` (80 synthetic: 1,527 waits, 948 keys, 579 clicks, 72 picks) and `oracle/screen4-retail.json` (40, hashes only: 1,026 waits). Full set: `generated/screen4-full.json` (400 synthetic, 8,114 waits). Port: `tools/wizardry6/combat-menu.ts`. Test: `tools/wizardry6/__tests__/screen4.test.ts`. Null controls: every member's initiative base (record `+427`), the generator, a click moved off its region, a select key made an unmapped one. The coverage test asks for both input modes, every prompt (option menu, target, member, spell, item), backup and the confirm menu's go-back.
+
+### 18.1 Status
+
+| System | Code | Grade | Vectors (0 mismatches) |
+|---|---|---|---|
+| Initiative and attack rolls: per member `roll = max(1, Random(10) + rec+427 + s8(A+41))`; `A+37 = Random(roll/2) + Random(20) + roll/2` when `A+36` is set; `A+28 = 0`, `A+29 = 1`, `A+33 = 0`; `n = clamp(s8(A+41)/10 + rec+426, 1, 4)` rolls into `A+24..+27`, each `roll` less `roll / rec+426` than the one before; none for a member with condition 2 or more or status `+292` / `+293` | `orderMenu` | **harness** | 80 + 40 committed, 400 full |
+| Which options a member gets (messages 0xbb8 + index 0..10, three or four rows): index 8 only for race 7; 6 only for classes 3, 4, 6, 12, 13 or a member with skill byte `+324`, and not with `A+43` set; 4 only with items (`+428`); 9 and 10 only from the second able member on; 0 not with a missile weapon (type 3) in the primary hand unless the secondary holds the matching ammunition (subtypes 0x0b / 0x16, 0x0d / 0x17, 0x0c / 0x53), nor for positions 3..5 without reach (`+253`) unless `A+43` = 1 | `orderMenu` | **harness** | same |
+| The option menu `LAB_0B11` (`CODE+0x1a662`): offered entries in columns, a region per entry, cursor keys moving by row / column inside the offered count, select; in key mode (A4-18598 = 0) the cursor entry drawn inverse | `Run.menu` | **harness** | same |
+| The input wait `LAB_0B09`: a key is its index in the key map A4-15180 (the text of message 0xf3c, which `LAB_0984` (`CODE+0x15e12`) copies there: Esc, then four cursor codes 8..11, then 13), unmapped keys ignored; a click counts only in mouse mode and only inside a region (`LAB_029F`: cells = pixels / 8, inclusive, first match) | `Run.input`, `hitRegion` | **harness** | same |
+| Fight: the attack-mode menu (messages 0xbea + bit, from record `+255`'s bits, mode 4 only for positions 3..5 holding a type-2 weapon) when more than one is offered; a missile weapon is mode 8 without a menu; then the group pick, or sound 0 and back to the options for a back-row member without reach | `orderMenu` | **harness** | same |
+| Parry: the four parry options (messages 0xc1c + k; option 0 only when the secondary slot holds type 0x0b; the game reads that slot's type even when it is 0xff, i.e. record `+2108`) | `orderMenu` | **harness** | same |
+| The group pick `LAB_0B22` (`CODE+0x1aa62`): one group = group 1 without a prompt; else a header (message 0xe10 with 0xe12 or 0xe15 put in), a cancel entry (0xe16), and the first n group lines of the command window as regions, n = 2, 2, 3, 5 by reach 0..3, at most the group count; key mode highlights the line | `Run.target` | **harness** | same |
+| The member pick `LAB_0B45` / `LAB_0B44` (`CODE+0x1af74`, for move): a window (0, 19, 19, 5; priority 0x19) with the party's names in two columns and the row-18 line's cancel entry (0xe17 in mouse mode, 0xe18 in key mode) | `Run.moveTo` | **harness** | same |
+| Breath: the group pick with reach 1; value 8 | `orderMenu` | **harness** | same |
+| Backup (9): the table A4-10534 cleared and re-marked from the members before the previous one (index `A+31 * 9 + A+32`, not the `(g - 1) * 9` that `LAB_0B5C` uses: a quirk of the game, kept); back to the previous able member. Cancel (10): table cleared, back to the first member | `orderMenu`, `remark` | **harness** | same |
+| The order (`LAB_0C3F`): `A+10` = the value (attack mode, parry option, spell word, item, member), `A+12` = -1, `A+30` = the option, `A+31` / `A+32` = group and member. The member comes from `LAB_0B5C` (`CODE+0x1b3a4`): the member's own column order (A4-31774 + 5 p) over the formation grid, skipping members already marked unless the count reaches p, else the first unmarked; 10 passes, then the game hangs | `orderMenu`, `Run.memberIn` | **harness** | same |
+| The attack kind `A+12` for a fight: bare-handed `LAB_0C00` over `+255`; a secondary of type 2 / 0x0c / 0x10 gives 4; a secondary of type 0 / 1 with `+269` = 1 (or a front member aiming at groups 1..2) draws `LAB_0C00` over `+271` up to 10 times while it gives 4 | `orderMenu`, `pickBit` | **harness** | same |
+| The confirm menu (messages 0xdb2 / 0xdb3 + k): accept, go back to the last member (re-mark as backup), restart; then the last pass: a member with `A+15` set runs (`A+30` = 7) when `Random(100) > rec+306 + 80`; parry and move keep only roll 1; non-fight orders and fights without a kind lose rolls 2..4 (fight: rolls 2 and 4) | `orderMenu` | **harness** | same |
+| The key map's codes from the Amiga keyboard (cursor keys 8..11, Return 13, Esc 27) | `remake/menu.ts` `MENU_KEYS` | **hyp** | - |
+| The input mode A4-18598: set at `CODE+0x4960` / `CODE+0x131b2` from bit 4 of A4-18600 and A4-29898 = 1 (the mouse setting) | engine: mouse mode | **code** (where) / engine choice (value) | - |
+| The spell pick `LAB_0B92` and the item pick `LAB_0BE4` | stand-in | **stub** | - |
+| Party record write-back during a fight: `LAB_0DFE` -> `LAB_0D6A` after each party action, after a melee hit on a party member, and in the spell engines | `combat-sim.ts` `gameRound` (`writeBack`) | **code** | - |
+
+### 18.2 In the remake
+
+**Engine** (`remake/engine.ts`, `remake/menu.ts`). A fight opens with `FightInfo.menu = { rng0, inputs, mouse }`, and every round after it opens a new one. `menuKey` (the game's key code) and `menuClick` (pixels) append an input; the routine is replayed from `rng0` on a copy-on-write layer over the engine memory and a copy of the generator, on a screen without fonts built the way `LAB_0C9F` builds it. While it waits, nothing reaches the engine state, and the view shows the wait (`view().fight.menu`: prompt, member, regions). When it ends, its writes (orders, table, generator) are committed and the round runs through `CombatWorld.gameRound({ ordered: true })`, which skips the stand-in party plan. A save holds only `MenuInfo`, so a restore reaches the same wait. An input on which the game would hang (`LAB_0B5C`) is refused. `plan` / `planAll` / `round` remain for tests and debugging; `round` still uses the stand-in plan and then opens a new menu.
+
+**Record write-back (correction to the engine, code).** The menu reads the party records (condition `+417`, statuses), so they must follow the fight. In the game `LAB_0DFE` (`CODE+0x225f8`) starts with `LAB_0D6A` (`CODE+0x20bfa`), which copies a member's combat struct into its record field for field as `LAB_0A02` does (HP, stamina, condition, the ten counters, poison), then redraws the member's box. It is called after every party action (the round's `psync`), at the end of the melee resolver for a party defender (`CODE+0x20b94`), and by the spell engines (e.g. `LAB_0E4F` at `CODE+0x235d8`). `CombatWorld.gameRound` logged these and did not run them, so a member killed in a round still had condition 0 in its record. The party sort after the round (`LAB_0A03`) left the dead in the front rank, and with the menu's reach rules the fight could stall. `gameRound` now runs the write-back (`endcombat.ts` `writeBack`) at all three points, for both the menu and the stand-in plan. Fights against the debug encounters now end sooner, often with a wipe of the template party.
+
+Stand-ins (engine choice):
+- the spell pick: the member's first known spell its realm's points pay for, at power 1, aimed at group 1;
+- the item pick: none, so the option menu comes back.
+
+**Shell.**
+- `screen-view.ts` replays the menu on the live screen after the round start.
+- `view-factory.ts` sends a click in a fight to the engine as `menuClick`; `surface.pick` names the menu's region.
+- `keys.ts` gives the cursor keys, Return and Esc to the menu as the game's codes; Space and F / H / Z / C stay debug orders.
+
+Browser run (`?w6start=stub`; screenshots in the gitignored `build/w6-screen4/`), with orders given by clicks only:
+- Debug M: a goblin fight that wiped the template party in one round (15 clicks).
+- Encounter 1, started through `__w6Shell.command`: won in three rounds (47 clicks), back to exploring.
+- No console errors.
+
+The group pick lists the first n groups whether or not anyone in them still stands, as the game does. A player who keeps picking an empty group gets rounds with no party attacks.
+
+### 18.3 Open
+
+- The spell pick `LAB_0B92` (`CODE+0x1bba8`) and the item pick `LAB_0BE4` (`CODE+0x1cb96`): their own windows, lists and regions. Next step: harness them as this pass did `LAB_0C05`, with the Emu4 agent's picks replaced by their real waits.
+- The blink `LAB_0AFA` (A4-10596, set to -1 after a spell pick) and the frames in the menu's waits (`LAB_0AFD`).
+- What the pseudo-record's `+15` (the run test in the last pass) and `+43` (the back-row / option-6 flag) mean.
+- The real values of A4-18598 from the user's settings; the keyboard's codes (18.1, hyp).
+
+### 18.4 Rerun
+
+`tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/screen4.py tools/wizardry6/oracle/generated/screen4-full.json --n 400 --seed 11`; committed sets with `--n 80 --seed 4` into `oracle/screen4-vectors.json` and `--n 40 --seed 5 --retail` into `oracle/screen4-retail.json`. Then `W6_SCREEN4=tools/wizardry6/oracle/generated/screen4-full.json npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/screen4.test.ts`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.
