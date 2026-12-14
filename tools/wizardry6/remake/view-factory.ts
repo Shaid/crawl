@@ -56,6 +56,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
       return true;
     };
+    // debug / audit access (as MM1's `__mm1Shell`): the live engine state and its view (view only; commands go through the shell)
+    (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command };
     return surface;
   });
 }
