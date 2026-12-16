@@ -45,6 +45,11 @@ import { MD, regionsOf, hitRegion, type MenuInput } from './combat-menu';
 import { tickTimers } from './itemuse';
 import { encounterGroup, encounterMonster } from './randenc';
 import type { Ctx } from './planner';
+import { findEntity, markFired } from './entities';
+import { gateBars, resolveRegion } from './entities2';
+import { clearPair } from './thief';
+import { setBit, setField } from './scripted';
+import { getField } from './randenc';
 
 const s16 = (v: number) => (v << 16) >> 16;
 const trunc = Math.trunc;
@@ -55,6 +60,8 @@ export const OD = {
   keys: -10874, state: -18610, state2: -18608, member: -15304, flag10890: -10890, torch: -11736, tick: -11722, delay: -18602,
   sound: -29902, delayByte: -29901, level: -29899, input: -29898, gmode: -29897, drive1: -29922, drive2: -29982, drive3: -29962,
   hdr: -30310, mousePresent: -18600, region: -18330, encPtr: -18306, k15100: -15100, k15128: -15128,
+  maze: -18462, ents: -18458, cursor: -18148, px: -18334, py: -18332, facing: -18328, lvl: -18340, delayWord: -18604, moved: -10896,
+  treasure: -15296, party: -15306, orderA: -15330, orderB: -15318, picks: -10916, trans: -18290,
 } as const;
 /** message ids */
 export const OPT_MSG = {
@@ -67,10 +74,12 @@ export const OPT = { search: 0, review: 1, spell: 2, use: 3, open: 4, order: 5, 
 export const HDR_SIZE = 0x19e;
 
 export interface OptWait {
-  kind: 'input' | 'rest' | 'save';
+  kind: 'input' | 'rest' | 'save' | 'lock' | 'force';
   /** which routine waits: the main menu (LAB_0898's LAB_07D2), the DISK menu (LAB_0890's), the member pick LAB_0768, the configuration LAB_082B */
-  prompt: 'menu' | 'disk' | 'pick' | 'config' | 'rest' | 'save';
+  prompt: 'menu' | 'disk' | 'pick' | 'config' | 'rest' | 'save' | 'lock' | 'force';
   regions: [number, number, number, number][];
+  /** `lock` / `force`: the member and the door's entity slot */
+  who?: number; idx?: number;
 }
 /** inputs: keys and clicks; a `rest` / `save` wait takes `{ pick: value }` (LAB_0808's / LAB_0870's return value) */
 export type OptInput = MenuInput;
@@ -81,6 +90,10 @@ export interface OptCtx {
   msg(id: number): string | undefined;
   random(n: number): number;
   fx: Effect[];
+  /** LAB_0632's start region for the resolver: the game hands LAB_045D an uninitialised local (the oracle records it); default the party's region */
+  junk?: () => number;
+  /** items still reported as logged calls (the pass-25 vectors, recorded with these routines stubbed) */
+  stub?: ReadonlySet<'search' | 'open' | 'order'>;
 }
 
 const G = (c: OptCtx, d: number) => c.a4 + d;
@@ -395,6 +408,179 @@ export function* diskMenu(c: OptCtx): OptGen<void> {
   s.dividerMark(ws.row24, r18, 0);
 }
 
+// ---- SEARCH, OPEN and ORDER (pass 26, game-rules section 31) --------------------------------------------------------------------------------------------------
+
+/** JT -32472 (LAB_0191): the `width`-bit field of a word at bit `pos` */
+const fld = (v: number, pos: number, width: number): number => ((v & 0xffff) >> pos) & ((1 << width) - 1);
+const wall = (c: OptCtx, text: number) => stripMessage(c.s, c.ws, text, c.msg);
+const delayFx = (c: OptCtx, n: number) => c.fx.push(['LAB_0784', hex16(n)]);
+const cellOf = (r: number, y: number, x: number) => ((r << 6) + (y << 3) + x) & 0xffff;
+const slotAt = (c: OptCtx, off: number, idx: number): number => c.m.u32(G(c, OD.ents)) + off + 2 * s16(idx);
+
+/** LAB_06CE(idx) (CODE+0xed82): a hidden trigger (entity kind 8) found by the search: its flag (E bits 0-7) set or cleared (bit 10) in this level's transient table, then marked fired. 1 = found. */
+function foundTrigger(c: OptCtx, idx: number): number {
+  const { m } = c, X = ctxOf(c);
+  const E = m.u16(slotAt(c, 576, idx));
+  if (fld(E, 14, 1) === 1 && fld(E, 12, 2) !== m.u16(G(c, OD.facing))) return 0;
+  const bit = fld(E, 0, 8), val = fld(E, 10, 1);
+  setBit(X, G(c, OD.trans) + s16(m.u16(G(c, OD.lvl))) * 10, bit, val);
+  m.w16(G(c, OD.cursor), idx);
+  markFired(X, fld(E, 8, 2));
+  m.w16(G(c, OD.cursor), idx + 1);
+  m.w16(G(c, OD.moved), 1);
+  return 1;
+}
+
+/** LAB_06C7(idx) (CODE+0xebae): a hidden door (entity kind 7 with its search field 2) found: the wall of the party's side becomes a doorway, the secret-door feature is taken away, the field is cleared. */
+function foundDoor(c: OptCtx, idx: number): void {
+  const { m } = c, X = ctxOf(c), a4 = c.a4;
+  const L2 = m.u32(G(c, OD.maze));
+  const x = W(c, OD.px), y = W(c, OD.py), r = W(c, OD.region);
+  const absX = (m.u8(L2 + 480 + r) + x) & 0xffff, absY = (m.u8(L2 + 492 + r) + y) & 0xffff;
+  const cell = cellOf(r, y, x);
+  const face = W(c, OD.facing);
+  const edge = (plane: number, X0: number, Y0: number) => {
+    const f = resolveRegion(X, r, X0 & 0xffff, Y0 & 0xffff);
+    if (f) setField(X, L2 + plane, cellOf(f.r, f.y, f.x), 2, 1);
+  };
+  switch (face) {
+    case 0: setField(X, L2 + 96, cell, 2, 1); break;
+    case 1: setField(X, L2 + 288, cell, 2, 1); break;
+    case 2: edge(96, absX, absY - 1); break;
+    case 3: edge(288, absX - 1, absY); break;
+    default: break;
+  }
+  gateBars(X, absX, absY, 0, 0, 1, { junk: c.junk ?? (() => W(c, OD.region)) });
+  c.fx.push(['jt-32358', '']);
+  sound(c, 4);
+  clearPair(X, slotAt(c, 576, idx), (face * 2 + 8) & 0xffff);
+  void a4;
+}
+
+/** LAB_06D1 (CODE+0xee54): SEARCH. The party's cell and facing are tested for a secret-door feature (5); the entities on the cell are scanned for hidden doors (kind 7) and triggers (kind 8). */
+export function searchItem(c: OptCtx): void {
+  const { m } = c, X = ctxOf(c);
+  const L2 = m.u32(G(c, OD.maze));
+  const x = W(c, OD.px), y = W(c, OD.py), r = W(c, OD.region);
+  const cell = cellOf(r, y, x);
+  let nothing = 1;
+  if (getField(X, L2 + 504, cell, 4) === 5 && getField(X, L2 + 888, cell, 2) === m.u16(G(c, OD.facing))) {
+    wall(c, 0x7fc); sound(c, 4); delayFx(c, 2);
+    nothing = 0;
+  } else {
+    wall(c, 0x7fb); delayFx(c, m.u16(G(c, OD.delayWord)));
+  }
+  let idx = m.u8(m.u32(G(c, OD.ents)) + r + 1728);
+  for (;;) {
+    idx = findEntity(X, x, y, r, idx);
+    if (idx === -1) break;
+    const kind = m.u8(m.u32(G(c, OD.ents)) + 864 + idx);
+    if (kind === 7 && fld(m.u16(slotAt(c, 576, idx)), (W(c, OD.facing) * 2 + 8) & 0xffff, 2) === 2) { foundDoor(c, idx); return; }
+    if (kind === 8 && foundTrigger(c, idx) === 1) return;
+    idx = (idx + 1) & 0xffff;
+    idx = s16(idx);
+  }
+  if (nothing === 1) {
+    wall(c, 0x7fd); sound(c, 0);
+    delayFx(c, trunc(W(c, OD.delayWord) / 2));
+  }
+  c.s.fillDivider(c.ws.row18, c.ws.row18, 1);
+}
+
+/** LAB_0717(idx) (CODE+0xfe56): a kind 3 entity (a treasure spot / chest) taken from the party's side: state 0x15 with the treasure record. 1 = taken. */
+function takeSpot(c: OptCtx, idx: number): number {
+  const { m } = c;
+  const E = m.u16(slotAt(c, 576, idx));
+  if (fld(E, 14, 1) === 1 && fld(E, 12, 2) !== m.u16(G(c, OD.facing))) return 0;
+  if (fld(E, 8, 1) === 0) return 0;
+  m.w16(G(c, OD.cursor), idx);
+  m.w16(G(c, OD.treasure), m.u8(m.u32(G(c, OD.ents)) + 1584 + idx));
+  m.w16(G(c, OD.state), 0x15);
+  return 1;
+}
+
+/**
+ * LAB_070D(idx) (CODE+0xfc32): the locked door's screen. The six tumbler thresholds A4-10916 are rolled (Random(5 x the door's difficulty)), a window
+ * (0, 19, 19, 5; 10; -4) shows three items in a row (FORCE, PICK, LEAVE). FORCE and PICK pick a member (cancel allowed) who can act, then run the
+ * force game LAB_06DD or the tumbler game LAB_06F9 (waits `force` / `lock`: the caller answers with the game's return value, 0 = open); the
+ * screen ends on LEAVE or when the door opened.
+ */
+function* doorScreen(c: OptCtx, idx: number): OptGen<void> {
+  const { m, s, ws } = c, r18 = ws.row18;
+  const diff = fld(m.u8(m.u32(G(c, OD.ents)) + 1584 + s16(idx)), 0, 5);
+  for (let i = 0; i < 6; i++) m.w16(G(c, OD.picks) + 2 * i, c.random((diff * 5) & 0xffff));
+  const flags = [1, 1, 1, -1];
+  if (ws.cmd) s.begin(ws.cmd);
+  const win = s.create(0, 0x13, 0x13, 5, 0x0a, -4, 0, 0);
+  let sel = 0;
+  do {
+    s.fill(win, 0x20, 3, 0);
+    s.fillDivider(r18, r18, 0); s.dividerMark(r18, r18, 0);
+    s.gotoxy(r18, 3, 0);
+    s.begin(r18); printMessage(s, OPT_MSG.title, r18, 0x12, c.msg); s.end(r18);
+    s.flush();
+    sel = yield* listMenu(c, win, 0x834, flags, 1, 1, 7, 1, 5, 0, 'menu');
+    if (sel === 0 || sel === 1) {
+      const who = yield* memberPick(c, 0x83e, 1);
+      if (who !== -1 && canAct(c, who)) {
+        const kind = sel === 0 ? 'force' : 'lock';
+        const r = yield { kind, prompt: kind, regions: [], who, idx };
+        if ((('pick' in r) ? s16(r.pick) : 1) === 0) sel = 2;
+      }
+    }
+  } while (sel !== 2);
+  s.destroy(win, 0);
+  if (ws.cmd) s.end(ws.cmd);
+  s.fillDivider(r18, r18, 0);
+}
+
+/** LAB_071B (CODE+0xfee4): OPEN. The entities on the party's cell in order: a treasure spot facing the party (LAB_0717), or a door whose lock field on the facing side is 1 or 2 (LAB_070D). */
+export function* openItem(c: OptCtx): OptGen<void> {
+  const { m } = c, X = ctxOf(c);
+  const x = W(c, OD.px), y = W(c, OD.py), r = W(c, OD.region);
+  let idx = m.u8(m.u32(G(c, OD.ents)) + r + 1728);
+  for (;;) {
+    idx = findEntity(X, x, y, r, idx);
+    if (idx === -1) return;
+    const kind = m.u8(m.u32(G(c, OD.ents)) + 864 + idx);
+    if (kind === 3 && takeSpot(c, idx) === 1) return;
+    if (kind === 7) {
+      const f = fld(m.u16(slotAt(c, 576, idx)), (W(c, OD.facing) * 2) & 0xffff, 2);
+      if (f === 1 || f === 2) { yield* doorScreen(c, idx); return; }
+    }
+    idx = s16((idx + 1) & 0xffff);
+  }
+}
+
+/** LAB_07EF (CODE+0x11eea): ORDER. Each pick (member pick 0x7f5, no cancel) takes a member out of the line and puts it in the next place; the last one left goes last. */
+export function* orderItem(c: OptCtx): OptGen<void> {
+  const { m } = c;
+  const n = W(c, OD.party);
+  const rec = (i: number) => G(c, -17922) + i * 0x1b0;
+  const tmp: number[][] = [], ta: number[] = [], tb: number[] = [];
+  const grab = (i: number) => Array.from({ length: 0x1b0 }, (_, k) => m.u8(rec(i) + k));
+  const wordA = (i: number) => G(c, OD.orderA) + 2 * i, wordB = (i: number) => G(c, OD.orderB) + 2 * i;
+  for (let i = 0; i < n - 1; i++) {
+    const who = yield* memberPick(c, 0x7f5, 0);
+    m.w16(G(c, OD.member), who);
+    tmp[i] = grab(who); ta[i] = m.u16(wordA(who)); tb[i] = m.u16(wordB(who));
+    m.w16(G(c, OD.party), W(c, OD.party) - 1);
+    for (let j = who; j < W(c, OD.party); j++) {
+      const from = grab(j + 1);
+      from.forEach((b, k) => m.w8(rec(j) + k, b));
+      m.w16(wordA(j), m.u16(wordA(j + 1)));
+      m.w16(wordB(j), m.u16(wordB(j + 1)));
+    }
+  }
+  tmp[n - 1] = grab(0); ta[n - 1] = m.u16(wordA(0)); tb[n - 1] = m.u16(wordB(0));
+  m.w16(G(c, OD.party), n);
+  for (let i = 0; i < n; i++) {
+    tmp[i]!.forEach((b, k) => m.w8(rec(i) + k, b));
+    m.w16(wordA(i), ta[i]!); m.w16(wordB(i), tb[i]!);
+    c.fx.push(['LAB_0751', hex16(i)]);
+  }
+}
+
 /** LAB_0898 (CODE+0x138ce): the options menu; returns the item chosen (OPT) */
 export function* optionsMenu(c: OptCtx): OptGen<number> {
   const { s, m, ws } = c, r18 = ws.row18;
@@ -413,7 +599,7 @@ export function* optionsMenu(c: OptCtx): OptGen<number> {
   const pick = function* (id: number): OptGen<number> { const v = yield* memberPick(c, id, 1); m.w16(G(c, OD.member), v); return v; };
   const enter = (state: number) => { tickTimers(ctxOf(c), 1); m.w16(G(c, OD.state), state); m.w16(G(c, OD.state2), 5); };
   switch (item) {
-    case OPT.search: c.fx.push(['LAB_06D1', '']); tickTimers(ctxOf(c), 1); break;
+    case OPT.search: if (c.stub?.has('search')) c.fx.push(['LAB_06D1', '']); else searchItem(c); tickTimers(ctxOf(c), 1); break;
     case OPT.review: if ((yield* pick(OPT_MSG.review)) !== -1) enter(0x11); break;
     case OPT.spell: { const who = yield* pick(OPT_MSG.spell); if (who !== -1 && canAct(c, who)) enter(0x13); break; }
     case OPT.use: {
@@ -421,8 +607,8 @@ export function* optionsMenu(c: OptCtx): OptGen<number> {
       if (who !== -1 && canAct(c, who) && m.u8(P(c, who) + 428) > 0) enter(0x14);
       break;
     }
-    case OPT.open: c.fx.push(['LAB_071B', '']); tickTimers(ctxOf(c), 1); break;
-    case OPT.order: c.fx.push(['LAB_07EF', '']); break;
+    case OPT.open: if (c.stub?.has('open')) c.fx.push(['LAB_071B', '']); else yield* openItem(c); tickTimers(ctxOf(c), 1); break;
+    case OPT.order: if (c.stub?.has('order')) c.fx.push(['LAB_07EF', '']); else yield* orderItem(c); break;
     case OPT.rest: {
       c.fx.push(['LAB_0808', '']);
       const r = yield { kind: 'rest', prompt: 'rest', regions: [] };

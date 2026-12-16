@@ -77,17 +77,73 @@ describe.skipIf(!have)('the options menu in the engine', () => {
     expect(st.mode).toBe('explore');
   });
 
-  it('unported items report their routine and TODO; REVIEW reports LAB_1294', () => {
-    for (const [k, routine] of [[0, 'LAB_06D1'], [4, 'LAB_071B'], [5, 'LAB_07EF']] as const) {
+  it('SEARCH and OPEN with nothing there finish quietly; REVIEW still reports LAB_1294', () => {
+    for (const [k, nothing] of [[0, true], [4, false]] as const) {
       const st = fresh();
       run(st, { kind: 'options' });
       const ev = optClick(st, k);
-      expect(ev.find((e) => e.what === 'not-ported')?.routine).toBe(routine);
+      expect(whats(ev)).toContain('options-done');
+      expect(whats(ev)).not.toContain('not-ported');
+      if (nothing) expect(ev.some((e) => e.what === 'sound' && e.n === 0)).toBe(true);   // SEARCH finds nothing: the refusal sound
       expect(st.mode).toBe('explore');
     }
     const st = fresh();
     run(st, { kind: 'options' }); optClick(st, 1);
     expect(optClick(st, 0).find((e) => e.what === 'not-ported')?.routine).toBe('LAB_1294');
+  });
+
+  it('ORDER: five member picks (no cancel) rotate the line; the last member left goes last', () => {
+    const st = fresh();
+    const name = (i: number) => Array.from({ length: 16 }, (_, k) => st.m.u8(P(i) + k)).join(',');
+    const before = [0, 1, 2, 3, 4, 5].map(name);
+    run(st, { kind: 'options' });
+    optClick(st, 5);
+    for (let k = 0; k < 5; k++) {
+      expect(E.view(st).options!.wait!.prompt).toBe('pick');
+      optClick(st, 1);
+    }
+    expect(st.mode).toBe('explore');
+    expect([0, 1, 2, 3, 4, 5].map(name)).toEqual([before[1], before[2], before[3], before[4], before[5], before[0]]);
+  });
+
+  it('OPEN on a locked door: the door screen, the member pick, the tumbler and force games answered by thief.ts, LEAVE ends it', () => {
+    const st = fresh(3);
+    run(st, { kind: 'options' });
+    const m = st.m, B = m.u32(A4 - 18458), region = m.u16(A4 - 18330), x = m.u16(A4 - 18334), y = m.u16(A4 - 18332), face = m.u16(A4 - 18328);
+    const i = m.u8(B + 1728 + region);
+    m.w8(B + 864 + i, 7); m.w8(B + 1008 + i, x); m.w8(B + 1152 + i, y); m.w8(B + 1296 + i, region); m.w8(B + 1440 + i, 0); m.w8(B + 1584 + i, 6);
+    m.w16(B + 576 + 2 * i, 1 << (2 * face));
+    const lockOf = () => (m.u16(B + 576 + 2 * i) >> (2 * face)) & 3;
+    optClick(st, 4);
+    const seen = new Set<string>();
+    let done = false;
+    for (let n = 0; n < 60 && !done; n++) {
+      const w = E.view(st).options?.wait;
+      if (!w) break;
+      seen.add(w.prompt);
+      let ev: W6Event[];
+      if (w.prompt === 'menu') ev = optClick(st, lockOf() === 0 || n > 45 ? 2 : n % 2);
+      else ev = optClick(st, n % 6);
+      done = whats(ev).includes('options-done');
+    }
+    expect(done).toBe(true);
+    expect(seen.has('pick')).toBe(true);
+    expect([0, 1, 2]).toContain(lockOf());
+    expect(st.mode).toBe('explore');
+  });
+
+  it('SEARCH finds a hidden door entity on the cell: the wall opens, the search field clears', () => {
+    const st = fresh(4);
+    run(st, { kind: 'options' });
+    const m = st.m, B = m.u32(A4 - 18458), L2 = m.u32(A4 - 18462), region = m.u16(A4 - 18330), x = m.u16(A4 - 18334), y = m.u16(A4 - 18332), face = m.u16(A4 - 18328);
+    const i = m.u8(B + 1728 + region);
+    m.w8(B + 864 + i, 7); m.w8(B + 1008 + i, x); m.w8(B + 1152 + i, y); m.w8(B + 1296 + i, region); m.w8(B + 1440 + i, 0);
+    m.w16(B + 576 + 2 * i, 2 << (2 * face + 8));
+    const ev = optClick(st, 0);
+    expect(whats(ev)).toContain('options-done');
+    expect((m.u16(B + 576 + 2 * i) >> (2 * face + 8)) & 3).toBe(0);
+    expect(ev.some((e) => e.what === 'sound' && e.n === 4)).toBe(true);
+    void L2;
   });
 
   it('REST camps through restParty (an interruption starts a wandering fight)', () => {

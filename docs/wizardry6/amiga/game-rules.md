@@ -1918,12 +1918,12 @@ The options menu `LAB_0898` (CODE+0x138ce) is what the exploration command windo
 
 | Item | Routine | What it does | Grade |
 |---|---|---|---|
-| 0 search | `LAB_06D1` (CODE+0xee54), then `LAB_07A0(1)` | not ported | code (the call), not ported |
+| 0 search | `LAB_06D1` (CODE+0xee54), then `LAB_07A0(1)` | section 31 | harness (pass 26) |
 | 1 review | member pick 0x7ea into A4-15304; not -1: `LAB_07A0(1)`, A4-18610 = 0x11, A4-18608 = 5 | state 0x11 runs `LAB_1294` (CODE+0x30b50) from the main loop: not ported | harness (menu side) |
 | 2 spell | member pick 0x7ed; not -1 and `LAB_081A`: `LAB_07A0(1)`, state 0x13, A4-18608 = 5 | section 29 | harness |
 | 3 use | the same with 0x7ef and record +428 above 0; state 0x14 | section 29 | harness |
-| 4 open | `LAB_071B` (CODE+0xfee4), then `LAB_07A0(1)` | not ported | code (the call), not ported |
-| 5 order | `LAB_07EF` (CODE+0x11eea) | not ported | code (the call), not ported |
+| 4 open | `LAB_071B` (CODE+0xfee4), then `LAB_07A0(1)` | section 31 | harness (pass 26) |
+| 5 order | `LAB_07EF` (CODE+0x11eea) | section 31 | harness (pass 26) |
 | 6 rest | `LAB_0808` (rest, itemuse.ts `restParty`, harnessed alone); on 1 (interrupted): the encounter pick `LAB_072E(LAB_0732(A4-18330))` into the word at *A4-18306, A4-15100 = A4-15128 = 0, state 10 | a wandering fight | harness (the pick and the state); the composition with `restParty` is code |
 | 7 disk | `LAB_0890` (30.3) | | harness |
 | 8 exit | nothing | | harness |
@@ -2007,7 +2007,7 @@ The agent clicks regions or types cursor keys and Return, walks to chosen items,
 
 ### 30.6 Open
 
-* REVIEW `LAB_1294` (state 0x11), SEARCH `LAB_06D1`, OPEN `LAB_071B`, ORDER `LAB_07EF`: TODO `w6-options-review`, `w6-options-search`, `w6-options-open`, `w6-options-order`.
+* REVIEW `LAB_1294` (state 0x11): TODO `w6-options-review`. SEARCH, OPEN and ORDER are done in pass 26 (section 31).
 * The save `LAB_0870` and the quit state 7's `LAB_00AA` / `LAB_0338`: `w6-options-save`. The remake's saves are the shell's slots.
 * The line editor JT -32352 (CODE+0xb41c) for the save-drive string: `w6-options-line-editor`.
 * `LAB_0808`'s own screen (its row-18 line 0x7f4, `LAB_0784` and its key poll) is not harnessed. Only its result is used (`restParty`).
@@ -2018,6 +2018,30 @@ The agent clicks regions or types cursor keys and Return, walks to chosen items,
 * `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/options.py tools/wizardry6/oracle/options-vectors.json --n 800 --seed 5 --keep 80` (about 4 minutes).
 * `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/options.py tools/wizardry6/oracle/options-retail.json --n 300 --seed 7 --retail --keep 60`.
 * Tests: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/options.test.ts tools/wizardry6/remake/options.test.ts`. Other sets: `W6_OPTIONS`, `W6_OPTIONS_RETAIL`.
+
+## 31. Pass 26 (2026-12-16): SEARCH, OPEN and ORDER
+
+Harness: `tools/wizardry6/oracle/options2.py` (the same Unicorn run of the user's Bane as `options.py`, with the menu agent weighted toward the new items and the door screen's items; the key, click and timer answers are scripted at each wait). Vectors: `oracle/options2-vectors.json` (80 synthetic worlds) and `oracle/options2-retail.json` (hashes only, no retail bytes); full sets go to `oracle/generated/`. Port: `options-menu.ts` (`searchItem`, `openItem` with `doorScreen`, `orderItem`) and `entities2.ts` helpers; test `__tests__/options2.test.ts` (pictures and regions at every wait, party records, effects, globals, maze and entity blocks, the order arrays, generator state, log; null controls for each of the three).
+
+### 31.1 SEARCH `LAB_06D1`, harness
+
+The party's cell and facing are tested for the secret-door feature, then the entities on the cell are scanned: a hidden door (kind 7, search field 2: `LAB_06C7`) turns the facing's wall into a doorway, takes the secret-door feature away and clears the field; a hidden trigger (kind 8: `LAB_06CE`) sets or clears its flag in the level's transient table and is marked fired. A find plays its sound and a message; nothing found plays the refusal sound. The menu then runs the timer tick `LAB_07A0(1)`.
+
+### 31.2 OPEN `LAB_071B` and the door screen `LAB_070D`, harness
+
+The entities on the party's cell are taken in order. A treasure spot facing the party (`LAB_0717`) sets state 0x15 (the engine then runs the treasure step of section 20). A door whose lock field on the facing side is 1 (locked) or 2 (stuck) opens the door screen: the six tumbler thresholds A4-10916 are rolled from the door's difficulty, a window shows the door, and the items offer the member pick, the tumbler game, the force game or LEAVE; the screen ends on LEAVE or when the door opened. The locked pick `LAB_06F9` was harnessed in pass 7 (`thief.ts` `pickLock`). The force game `LAB_06DD` is new here and ported as `thief.ts` `forceDoor`: the bar needed from the member's strength byte and the door's difficulty, fatigue and exhaustion on the member's stamina, the round measure and the last round counting, unlock or (1 in 3) jam on a miss, a stuck lock always returning 2. Harness: `oracle/combat6.py forcedoor` (60 committed vectors in `oracle/forcedoor-vectors.json`, 1,500 run, key and timer endings, null controls in `__tests__/thief.test.ts`).
+
+### 31.3 ORDER `LAB_07EF`, harness
+
+Five member picks without cancel; each pick takes a member out of the line and puts it in the next place; the last member left goes last. Only the two order arrays (A4-15330, A4-15318) change.
+
+### 31.4 In the remake
+
+The three items run in the engine's `options` mode through `options-run.ts`; the stubs and their `not-ported` events are gone. The door screen's tumbler and force waits are answered by the ports `pickLock` / `forceDoor`; engine choice: the player's CR arrives on the third round (the game's rounds are real time). A SEARCH that opens a wall drops the cached live planes (`mapEdit`). State 0x15 after OPEN runs the engine's treasure spot.
+
+### 31.5 Open
+
+REVIEW (`LAB_1294`, `w6-options-review`) and the items listed in 30.6.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

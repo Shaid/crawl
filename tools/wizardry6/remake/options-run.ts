@@ -15,6 +15,7 @@ import type { Effect } from '../combat';
 import type { W6Bytes } from '../combat-screen';
 import { optionsMenu, type OptInput, type OptWait } from '../options-menu';
 import { restParty } from '../itemuse';
+import { forceDoor, pickLock, type LockPolls } from '../thief';
 import type { Ctx } from '../planner';
 import { MenuBytes } from './menu';
 import { headlessNpcTarget, type NpcTarget } from './npc-run';
@@ -54,6 +55,16 @@ export function runOptions(base: W6Bytes, info: OptInfo, deps: OptDeps, target?:
     const w = r.value;
     if (w.kind === 'rest') { r = g.next({ pick: restParty(ctxOver(m, rng), fx) }); continue; }
     if (w.kind === 'save') { r = g.next({ pick: 0xffff }); continue; }
+    if (w.kind === 'lock' || w.kind === 'force') {
+      // the tumbler / force game (LAB_06F9 / LAB_06DD, thief.ts, harnessed on their own): the rounds run until the key poll answers CR; engine choice:
+      // the player's CR arrives on the third round (the game's rounds are real time)
+      let a = 0;
+      const polls: LockPolls = { keyAvailable: () => (++a >= 3 ? 1 : 0), key: () => 0x0d, timer: () => 0 };
+      m.w16(A4 - 18594, 0);   // JT -32622 clears the click word
+      const res = (w.kind === 'lock' ? pickLock : forceDoor)(ctxOver(m, rng), w.who!, w.idx!, polls, fx);
+      r = g.next({ pick: res });
+      continue;
+    }
     if (k >= info.inputs.length) return { mem: m, rng, wait: w, done: false, fx, item: -1, target: t };
     r = g.next(info.inputs[k++]!);
   }

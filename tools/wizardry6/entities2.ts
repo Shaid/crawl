@@ -360,7 +360,7 @@ export function entityKind2(c: Ctx, fx: Effect[]): void {
 }
 
 /** LAB_0632(X, Y, dir, closed, force) (CODE+0xcfc2): the gate's bars, feature 7 with orientation `dir` in the cell at (X, Y), put (closed) when the cell has no feature, taken away when it has the bars; `force` 1 skips the test. */
-function gateBars(c: Ctx, X: number, Y: number, dir: number, closed: number, force: number, io: EntityIO): void {
+export function gateBars(c: Ctx, X: number, Y: number, dir: number, closed: number, force: number, io: EntityIO): void {
   const { m, a4 } = c;
   const f = resolveRegion(c, io.junk?.() ?? s16(m.u16(a4 - 18330)), X, Y);
   if (!f) return;

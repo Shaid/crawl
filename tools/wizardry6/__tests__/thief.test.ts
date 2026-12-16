@@ -4,13 +4,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { Effect } from '../combat.ts';
-import { canAct, inspectChest, pickLock, trainSkill } from '../thief.ts';
+import { canAct, forceDoor, inspectChest, pickLock, trainSkill } from '../thief.ts';
 import { loadVectors, mismatches } from './vec-util.ts';
 
 const I = loadVectors('W6_INSPECT_VECTORS', 'inspect-vectors.json');
 const A = loadVectors('W6_CANACT_VECTORS', 'canact-vectors.json');
 const L = loadVectors('W6_PICKLOCK_VECTORS', 'picklock-vectors.json');
 const R = loadVectors('W6_TRAIN_VECTORS', 'train-vectors.json');
+const F = loadVectors('W6_FORCE_VECTORS', 'forcedoor-vectors.json');
 const same = (v: any, r: any) => JSON.stringify(r.fx) === JSON.stringify(v.effects);
 
 describe.skipIf(I.length === 0)('chest inspect LAB_1C4B / LAB_1C36', () => {
@@ -67,6 +68,24 @@ describe.skipIf(L.length === 0)('pick-lock tumbler game LAB_06F9', () => {
   it('null control: one more round (another last round) disagrees; another seed disagrees', () => {
     expect(mismatches(L.filter((v) => v.mode === 'timer'), (v: any, m: any, r: any) => body(v, m, r, true) as any, undefined, ok)).toBeGreaterThan(0);
     expect(mismatches(L, body as any, (_v, _m, r) => { r.s[1] = (r.s[1] + 2) % 30307; }, ok)).toBeGreaterThan(L.length / 8);
+  });
+});
+
+describe.skipIf(F.length === 0)('force game LAB_06DD (pass 26)', () => {
+  const body = (v: any, m: any, rng: any, wrong = false) => { const fx: Effect[] = []; const ret = forceDoor({ m, rng, a4: v.a4 }, v.who, v.idx, polls(v, wrong), fx); return { fx, ret }; };
+  const ok = (v: any, r: any) => r.fx.ret === (v.ret & 0xffff) && JSON.stringify(r.fx.fx) === JSON.stringify(v.effects);
+  it('matches the game: the bar, the strength measure, fatigue and exhaustion, the last round, unlock / jam, RNG state', () => {
+    expect(mismatches(F, body as any, undefined, ok)).toBe(0);
+  }, 120_000);
+  it('covers opened, short, stuck and exhausted results, and both ways to end the game', () => {
+    for (const r of [0, 1, 2]) expect(F.some((v) => v.ret === r)).toBe(true);
+    expect(F.some((v) => v.mode === 'key') && F.some((v) => v.mode === 'timer')).toBe(true);
+    expect(F.some((v) => v.effects.some((e: any) => e[0] === 'LAB_0751') && !v.effects.some((e: any) => e[0] === 'LAB_0784'))).toBe(true);
+    expect(F.some((v) => v.effects.some((e: any) => e[0] === 'jt-32634'))).toBe(true);
+  });
+  it('null control: one more round disagrees; another seed disagrees', () => {
+    expect(mismatches(F.filter((v) => v.mode === 'timer'), (v: any, m: any, r: any) => body(v, m, r, true) as any, undefined, ok)).toBeGreaterThan(0);
+    expect(mismatches(F, body as any, (_v, _m, r) => { r.s[1] = (r.s[1] + 2) % 30307; }, ok)).toBeGreaterThan(F.length / 8);
   });
 });
 

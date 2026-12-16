@@ -883,9 +883,6 @@ export function optRun(st: W6State, info: OptInfo = st.opts!): OptRun { return r
 function optWaitOf(st: W6State): OptWait | null { try { return st.opts ? optRun(st).wait : null; } catch { return null; } }
 /** the items whose routines are not ported: what the menu reports (TODO ids in docs/wizardry6/TODO.md) */
 export const OPT_UNPORTED: Readonly<Record<string, { item: string; todo: string }>> = {
-  LAB_06D1: { item: 'search', todo: 'w6-options-search' },
-  LAB_071B: { item: 'open', todo: 'w6-options-open' },
-  LAB_07EF: { item: 'order', todo: 'w6-options-order' },
   LAB_0870: { item: 'save', todo: 'w6-options-save' },
   'jt-32352': { item: 'drive name editor', todo: 'w6-options-line-editor' },
 };
@@ -910,7 +907,7 @@ function doOptions(st: W6State, input: OptInfo['inputs'][number] | null, emit: E
     if (u) emit('not-ported', { routine: name, item: u.item, todo: u.todo });
   }
   if (!run.done) return;
-  for (const [a, v] of run.mem.over) st.m.w8(a, v);
+  mapEdit(st, 0, emit, () => { for (const [a, v] of run.mem.over) st.m.w8(a, v); });   // SEARCH can open a wall: the cached walls are dropped
   st.rng.s = [...run.rng.s] as [number, number, number];
   st.opts = null;
   st.mode = 'explore';
@@ -922,6 +919,7 @@ function doOptions(st: W6State, input: OptInfo['inputs'][number] | null, emit: E
   const state = s16(m.u16(G(-18610)));
   m.w16(G(-18610), 5);
   const who = s16(m.u16(G(-15304)));
+  if (state === 0x15) { treasureSpot(st, emit); return; }   // OPEN took a treasure spot (LAB_0717): the treasure step of the arrival (section 20.3)
   if (state === 0x13 || state === 0x14) { m.w16(G(-18608), 5); startCampMagic(st, state === 0x13 ? 'cast' : 'use', who, emit); return; }
   if (state === 0x11) { emit('not-ported', { routine: 'LAB_1294', item: 'review', todo: 'w6-options-review', who }); return; }
   if (state === 7) { emit('quit'); st.mode = 'over'; return; }

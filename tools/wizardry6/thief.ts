@@ -107,7 +107,7 @@ export function trainSkill(c: Ctx, who: number, skill: number, amount: number): 
 }
 
 /** LAB_06C4(ptr, pos): clear the two bits at `pos` of the big-endian entity word at ptr. */
-function clearPair(c: Ctx, ptr: number, pos: number): void {
+export function clearPair(c: Ctx, ptr: number, pos: number): void {
   for (let p = pos; p < pos + 2; p++) {
     const a = ptr + 1 - Math.trunc(p / 8);
     c.m.w8(a, c.m.u8(a) & ~(1 << (p % 8)));
@@ -186,5 +186,65 @@ export function pickLock(c: Ctx, who: number, idx: number, polls: LockPolls, fx:
     if (rng.random(3) === 0) jamEntity(c, idx);
   }
   fx.push(['jt-32676', hex16(res + 0x841)]);
+  return res;
+}
+
+/**
+ * LAB_06DD(who, idx) (CODE+0xf0b8): the force game on the locked door `idx` in front of the party (pass 26). The bar needed is
+ * 18 - STR + 2 x difficulty (STR = byte +300, difficulty = the low 5 bits of the door's operand byte), at least 1 and at most 18 (18 on a stuck
+ * lock: the facing's lock field is 2). Each round the member's strength measure is (stamina x 100 / max stamina) x STR / 100; with it at 0 or
+ * below, or Random(50) = 0, the member loses a stamina point: at 0 stamina or a zero measure the attempt ends (counter +292 = Random(6) + 6,
+ * stamina 0, the exhausted return). Else the bar is (4 x Random(measure)) / 4 summed and divided, 1..18; the player stops the rounds with CR (or the
+ * timer poll ends them) and only the last bar counts: it is short -> 1 (Random(3) = 0 jams the lock), else 0 (the lock is opened); a stuck
+ * lock always returns 2. The exhausted return is 1 (2 when stuck). Returns 0, 1 or 2.
+ */
+export function forceDoor(c: Ctx, who: number, idx: number, polls: LockPolls, fx: Effect[]): number {
+  const { m, rng, a4 } = c;
+  const B = m.u32(a4 - 18458);
+  const P = a4 - 17922 + s16(who) * 0x1b0;
+  const i = s16(idx);
+  m.u16(B + 288 + 2 * i);    // the game loads W288 into a local it never uses (a read in the footprint)
+  const diff = m.u8(B + 1584 + i) & 0x1f;
+  let stuck = 0;
+  const face = s16(m.u16(a4 - 18328));
+  if (((m.u16(B + 576 + 2 * i) >> s16(2 * face)) & 3) === 2) stuck = 1;
+  fx.push(['jt-32676', hex16(0x840)]);
+  let target = 18 - (m.u8(P + 300) - diff) + diff;
+  if (target < 1) target = 1;
+  if (target > 18) target = 18;
+  if (stuck) target = 18;
+  let running = 1, cur = 0;
+  for (;;) {
+    const stam = s16(m.u16(P + 28)), max = s16(m.u16(P + 30));
+    if (max === 0) throw new Error('force: division by a zero maximum stamina');
+    let q = Math.trunc((stam * 100) / max);
+    q = (q * m.u8(P + 300)) | 0;
+    const strength = s16(Math.trunc(q / 100));
+    if (!(strength > 0 && rng.random(50) !== 0)) {
+      m.w16(P + 28, m.u16(P + 28) - 1);
+      if (strength > 0 && s16(m.u16(P + 28)) > 0) fx.push(['LAB_0751', hex16(who)]);
+      else {
+        m.w8(P + 292, rng.random(6) + 6);
+        m.w16(P + 28, 0);
+        fx.push(['LAB_0751', hex16(who)]);
+        return stuck + 1;
+      }
+    }
+    let sum = rng.random(strength);
+    sum = s16(sum + rng.random(strength));
+    sum = s16(sum + rng.random(strength));
+    sum = s16(sum + rng.random(strength));
+    cur = Math.trunc(sum / 4);
+    if (cur < 1) cur = 1;
+    if (cur > 18) cur = 18;
+    if (polls.keyAvailable() !== 0 && (polls.key() & 0xff) === 0x0d) running = 0;
+    if (running === 1 && polls.timer() === 0) continue;
+    break;
+  }
+  let res = cur < target ? 1 : 0;
+  if (stuck) res = 2;
+  if (res === 0) unlockEntity(c, idx, fx);
+  else if (rng.random(3) === 0) jamEntity(c, idx);
+  fx.push(['jt-32676', hex16(res + 0x841)], ['LAB_0784', hex16(m.u16(a4 - 18604))]);
   return res;
 }

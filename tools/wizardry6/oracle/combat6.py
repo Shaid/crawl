@@ -251,6 +251,58 @@ def make_picklock_vectors(n, seed):
 MAKERS['picklock'] = make_picklock_vectors
 
 
+def make_forcedoor_vectors(n, seed):
+    """LAB_06DD(who, entity) (CODE+0xf0b8): the force game on a locked door. The key / timer polls end it after a scripted number of rounds."""
+    rng = pyrandom.Random(seed); c = Combat(); out = []
+    stub_ui(c)
+    for nm in ('LAB_06DC',): c._stub(c_off(nm), nm, log=False)
+    c._stub(c_off('LAB_0751'), 'LAB_0751', log=2)
+    c._stub(c_off('LAB_0784'), 'LAB_0784', log=2)
+    for d in (-32538, -32532, -32604, -32622, -32748, -32442, -32688, -32646, -32544):
+        c._stub(c.jt[d], 'jt%d' % d, log=False)
+    A4 = c.A4
+    B = c.alloc(2048)
+    while len(out) < n:
+        writes, np_ = party_world(c, rng)
+        who = rng.randrange(0, 6)
+        rec = bytearray(rbytes(rng, 0x1b0, 40))
+        mx = rng.choice([1, 5, 12, 30, 60, rng.randrange(1, 120)])
+        rec[30:32] = struct.pack('>h', mx)
+        rec[28:30] = struct.pack('>h', rng.choice([mx, mx, rng.randrange(0, mx + 1), 1, 2, 3]))
+        rec[300] = rng.choice([3, 8, 12, 14, 16, 18, 25, rng.randrange(256)])
+        rec[292] = rng.randrange(256)
+        writes.append((A4 + REC + who * 0x1b0, bytes(rec)))
+        idx = rng.randrange(0, 96)
+        blk = bytearray(rbytes(rng, 1800, 255))
+        word = rng.randrange(1 << 16)
+        face = rng.randrange(0, 4)
+        if rng.random() < .7: word = (word & ~(3 << (2 * face))) | (rng.choice([0, 1, 2, 2, 3]) << (2 * face))
+        blk[576 + 2 * idx:578 + 2 * idx] = struct.pack('>H', word)
+        if rng.random() < .6: blk[1584 + idx] = (blk[1584 + idx] & 0xe0) | rng.choice([0, 3, 6, 9, 12, 15, 20, 31])
+        writes += [(B, bytes(blk)), (A4 - 18458, struct.pack('>I', B)), (A4 - 18328, struct.pack('>h', face)),
+                   (A4 - 18340, struct.pack('>h', rng.randrange(1, 14))), (A4 - 18604, struct.pack('>H', rng.choice([1, 3, 8, 18]))),
+                   (A4 - 18146 + 2 * face, struct.pack('>h', rng.randrange(1, 9)))]
+        c.apply(writes)
+        rounds = rng.randrange(1, 6)
+        mode = rng.choice(['key', 'timer'])
+        seq = {'jt-32538': [0] * (rounds - 1) + [1] if mode == 'key' else [0], 'jt-32532': [13],
+               'jt-32604': [0] * (rounds - 1) + [1] if mode == 'timer' else [0] * 1000}
+        c.retvals = Scripted(seq)
+        seed3 = [rng.randrange(1, 30000) for _ in range(3)]
+        c.apply([(RNG_ADDR, bytes(6))])
+        try:
+            res = c.run_call(c_off('LAB_06DD'), [who, idx], seed3)
+        except RuntimeError as e:
+            print('skip', str(e)[-90:], file=sys.stderr); continue
+        finally:
+            c.retvals = {}
+        out.append(pack(c, res, {'seed': seed3, 'who': who, 'idx': idx, 'rounds': rounds, 'mode': mode, 'ret': res['ret']}))
+    return out
+
+
+MAKERS['forcedoor'] = make_forcedoor_vectors
+
+
 def make_train_vectors(n, seed):
     """LAB_0584(who, skill, amount) (CODE+0xb348): thief-skill training."""
     rng = pyrandom.Random(seed); c = Combat(); out = []

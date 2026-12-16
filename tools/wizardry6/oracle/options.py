@@ -36,6 +36,7 @@ HDR = -30310          # the 0x19e-byte block LAB_082B writes back to the scenari
 GLOBALS = (-18610, -18608, -15304, -10890, -11736, -11722, -18602, -18598, -15100, -15128, -10886, -18594, -18596)
 LONGS = (-18302, -18294, -18298)
 WRITE_AT, WRITE_END = 0x130ce, 0x131a8
+ITEM_CHOICES = [7, 7, 7, 2, 3, 6, 1, 0, 4, 5, 8]      # the keyboard agent's weights over the main menu (options2.py overrides)
 
 
 def ranges():
@@ -152,10 +153,10 @@ def make_agent(r, v):
                 sel, n = e.r16(a5 - 6), e.r16(a5 - 4)
                 np_ = e.r16(e.a4(-15306))
                 if menu == 0x7d5:
-                    item = r.choice([7, 7, 7, 2, 3, 6, 1, 0, 4, 5, 8])
+                    item = r.choice(ITEM_CHOICES)
                     t = item - (1 if np_ < 2 and item > 5 else 0)
                 else:
-                    t = r.choice([3, 3, 3, 0, 1, 2, 4])
+                    t = r.choice([0, 1, 0, 1, 2] if menu == 0x834 else [3, 3, 3, 0, 1, 2, 4])
                 t = min(t, n - 1)
                 q = []
                 q += [K(3)] * max(0, t // 3 - sel // 3) + [K(1)] * max(0, sel // 3 - t // 3)
