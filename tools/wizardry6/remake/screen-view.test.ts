@@ -9,7 +9,7 @@ import { makeEngine, stepState, type W6State, type W6World } from './engine';
 import { W6CombatScene, VIEW_RECT } from './combat-view';
 import { D as CS } from '../combat-screen';
 import { haveRetail, haveLevels, retailFiles, loadAssets, RETAIL_DIR, SCREEN_FILES } from './node-files';
-import { playScreenOf, screenKey } from './screen-view';
+import { playScreenOf, screenKey, shownCells } from './screen-view';
 import { W6MessageLayer, TICK_MS } from './msg-layer';
 import { exploreRegionAt, EXPLORE_REGIONS } from '../screen';
 import { A4 } from './image';
@@ -36,6 +36,23 @@ describe.skipIf(!ok)('play screen from the engine state', () => {
     let outside = 0, inside = 0;
     for (let i = 0; i < 64000; i++) if (s.indices[i] !== q.indices[i]) { const x = i % 320, y = (i / 320) | 0; if (x >= 160 && y >= 152) inside++; else outside++; }
     expect(outside).toBe(0); expect(inside).toBeGreaterThan(0);
+  });
+  it('the character sheet covers the 3D view and the top strip: the shell paints neither over it', () => {
+    const st = E.newGame(world, 1, { start: 'stub' }) as W6State;
+    st.m.w16(A4 - 18138 + 4, 3);                                     // a party effect on, so the strip has something to draw
+    const open = playScreenOf(st)!;
+    expect(shownCells(open.screen, open.windows.view).length).toBe(22 * 14);
+    const click = (k: number) => { const r = E.view(st).options!.wait!.regions[k]!; stepState(st, [{ kind: 'menuClick', x: r[0]! * 8 + 4, y: r[1]! * 8 + 4 }]); };
+    stepState(st, [{ kind: 'options' }]);
+    const menu = playScreenOf(st)!;
+    expect(shownCells(menu.screen, menu.windows.view).length).toBe(22 * 14);                            // the menu is below the view
+    click(1); click(0);
+    const sheet = playScreenOf(st)!;
+    expect(shownCells(sheet.screen, sheet.windows.view)).toEqual([]);
+    expect(shownCells(sheet.screen, sheet.windows.top)).toEqual([]);
+    // the strip's rows are the sheet's: the same with the effect off
+    st.m.w16(A4 - 18138 + 4, 0);
+    expect(Buffer.from(playScreenOf(st)!.indices.subarray(0, 24 * 320)).equals(Buffer.from(sheet.indices.subarray(0, 24 * 320)))).toBe(true);
   });
   it('pointer regions sit on the command window icons', () => {
     for (const r of EXPLORE_REGIONS) expect(exploreRegionAt(r.x1 * 8, r.y1 * 8)).toBe(r.id);

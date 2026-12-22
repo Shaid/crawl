@@ -11,7 +11,7 @@ import { inputOf } from './screen-vec.ts';
 
 const A4 = 0x167ffe;
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex').slice(0, 16);
-export const GLOBALS = [-18610, -18608, -15304, -15302, -9066, -15306, -10596, -18598];
+export const GLOBALS = [-18610, -18608, -15304, -15302, -9066, -15306, -10596, -18598, -9760];
 export interface Env {
   files: Record<string, Uint8Array>; tables: (v: any) => number[]; msg: (v: any) => (id: number) => string | undefined; data?: Uint8Array;
   /** the class tables of the user's Bane (retail vectors; the synthetic ones carry their own) */
@@ -38,6 +38,12 @@ export function sheetRun(v: any, env: Env, onWait?: (k: number, pic: Uint8Array)
   m.w16(A4 - 18604, v.dly);
   m.w16(A4 - 18598, v.mouse); m.w16(A4 - 18610, 0x11); m.w16(A4 - 18608, v.state2); m.w16(A4 - 15304, v.member); m.w16(A4 - 15302, 0x7777);
   m.w16(A4 - 10596, 0x1234);
+  const bytes = (at: number, hex: string) => Buffer.from(hex, 'hex').forEach((b, k) => m.w8(A4 + at + k, b));
+  if (v.spells !== undefined) bytes(-31698, v.spells);
+  if (v.pagePen !== undefined) m.w16(A4 - 31918, v.pagePen);
+  (v.effects as number[]).forEach((w, k) => m.w16(A4 - 18138 + 2 * k, w));
+  m.w16(A4 - 18340, v.level); m.w16(A4 - 9760, v.target);
+  bytes(-18290, v.trans); bytes(-30310, v.pers);
   const rng = new W6Rng(v.rng);
   const fx: Effect[] = [];
   const items = new Map<number, Uint8Array>(Object.entries<string>(v.items).map(([k, h]) => [Number(k), Uint8Array.from(Buffer.from(h, 'hex'))]));
@@ -68,7 +74,6 @@ export function sheetRun(v: any, env: Env, onWait?: (k: number, pic: Uint8Array)
     const h = a ? parseInt(a, 16) : 0;
     if (n === 'jt-32634') return ['sound', h];
     if (n === 'LAB_005E') return ['delay', h];
-    if (n === 'LAB_13F0' || n === 'LAB_142C') return [n, h];
     return [n];
   });
   const P = (i: number) => A4 - 17922 + 432 * i;
@@ -76,10 +81,12 @@ export function sheetRun(v: any, env: Env, onWait?: (k: number, pic: Uint8Array)
     events: e, waits, final: sha(s.indices()), rng_out: [...rng.s], log,
     partyOut: Array.from({ length: np }, (_, i) => sha(Uint8Array.from({ length: 0x1b0 }, (_, k) => m.u8(P(i) + k)))),
     globals: GLOBALS.map((d) => m.u16(A4 + d)),
+    effectsOut: Array.from({ length: 12 }, (_, k) => m.u16(A4 - 18138 + 2 * k)),
+    flagsOut: [-18290, -30310].map((at) => sha(Uint8Array.from({ length: 140 }, (_, k) => m.u8(A4 + at + k)))),
   };
 }
 const upper = (k: number) => (k >= 0x61 && k < 0x80 ? k & 0xdf : k);
-const KEYS = ['events', 'waits', 'final', 'rng_out', 'log', 'partyOut', 'globals'] as const;
+const KEYS = ['events', 'waits', 'final', 'rng_out', 'log', 'partyOut', 'globals', 'effectsOut', 'flagsOut'] as const;
 const ref = (v: any): any => ({ ...Object.fromEntries(KEYS.map((k) => [k, v[k]])), events: v.events.length });
 export function sheetDiff(v: any, env: Env): string | null {
   try {

@@ -891,8 +891,6 @@ function optWaitOf(st: W6State): OptWait | SheetWait | null { try { return st.op
 export const OPT_UNPORTED: Readonly<Record<string, { item: string; todo: string }>> = {
   LAB_0870: { item: 'save', todo: 'w6-options-save' },
   'jt-32352': { item: 'drive name editor', todo: 'w6-options-line-editor' },
-  LAB_13F0: { item: 'sheet spell', todo: 'w6-sheet-spell' },
-  LAB_142C: { item: 'sheet use', todo: 'w6-sheet-use' },
   LAB_143E: { item: 'sheet skills', todo: 'w6-sheet-skill' },
   LAB_14F6: { item: 'sheet edit', todo: 'w6-sheet-edit' },
 };
@@ -1634,7 +1632,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Combat sounds of the spell dispatcher, breath, item / hide / run and the vanish animation', grade: 'open', note: 'TODO w6-sound-combat-calls-2' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
-  { area: 'Character sheet (REVIEW, LAB_1294 -> LAB_14FE: drawing, command list, member and row picks, EQUIP LAB_15F5, trade LAB_1453, examine LAB_1538, bag LAB_1331, combine LAB_1479, drop)', grade: 'harness', note: 'sheet.ts, whole runs under oracle/sheet.py (game-rules 32); spell, use, skills and edit are reported, not run (w6-sheet-*)' },
+  { area: 'Character sheet (REVIEW, LAB_1294 -> LAB_14FE: drawing, command list, member and row picks, EQUIP LAB_15F5, trade LAB_1453, examine LAB_1538, bag LAB_1331, combine LAB_1479, drop, SPELL LAB_13F0, USE LAB_142C)', grade: 'harness', note: 'sheet.ts, sheet-magic.ts, whole runs under oracle/sheet.py (game-rules 32, 33); skills and edit are reported, not run (w6-sheet-*)' },
   { area: 'Exploration options menu (LAB_0898: item list LAB_07D2, member pick LAB_0768, gate LAB_081A, DISK LAB_0890, configuration LAB_082B / LAB_0820, input wait LAB_0798)', grade: 'harness', note: 'options-menu.ts, options-run.ts, game-rules 30; SPELL / USE go to camp, REST runs restParty; SEARCH LAB_06D1, OPEN LAB_071B, ORDER LAB_07EF run (game-rules 31), REVIEW runs the character sheet (game-rules 32); save LAB_0870 and the drive-name editor are reported, not run (w6-options-*); the configuration persists in the shell\'s title store (the game writes it to its scenario header)' },
   { area: 'SPELL / USE outside combat (LAB_1DA6 -> LAB_1F67 / LAB_1F42, KNOCK-KNOCK, key items, level keys, result line)', grade: 'harness', note: 'camp-magic.ts, camp-run.ts, game-rules 29; reached through the options menu (cast / use commands stay as debug); WIZARD EYE\'s map not drawn (w6-wizard-eye)' },
 ];

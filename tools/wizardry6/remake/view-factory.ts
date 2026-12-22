@@ -16,7 +16,7 @@ import { W6TriggerState, type W6LevelLinks } from '../movement';
 import type { CellPlanes } from '../evaluate-cell';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { W6Engine, npcDeps, viewPlanes, type W6State, type W6View } from './engine';
-import { screenKey, playScreenOf, drawTop, topInputs } from './screen-view';
+import { screenKey, playScreenOf, drawTop, shownCells, topInputs } from './screen-view';
 import { W6MessageLayer, type W6Live } from './msg-layer';
 import type { W6Event } from './engine';
 import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
@@ -79,9 +79,6 @@ export async function loadW6WalkerView(assetBase: string, levelId: number, pose:
   });
 }
 
-/** the view window of the play screen (window A4-18502: cells (9, 4), 22 x 14): where the game presents the 3D view */
-const VIEW = { x: 72, y: 32, w: 176, h: 112 };
-
 export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   // the door opening in progress: the pose before the step and the time into it (view only; the engine has already moved)
   let doorAnim: { pose: Pose; ms: number } | null = null;
@@ -126,6 +123,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   return createWalkerSurface(inner, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose), attach }).then(surface => {
     const g = ctx.canvas.getContext('2d')!;
     const walkerRender = surface.render.bind(surface);
+    // the walker's picture in the view window's cells: only those no higher window covers (the character sheet lies over the whole view)
+    const pasteView = () => { if (live) for (const c of shownCells(live.screen, live.windows.view)) g.drawImage(off, c.x, c.y, 8, 8, c.x, c.y, 8, 8); };
     surface.render = (view, fr) => {
       const st0 = ctx.state() as W6State;
       // the door opening: frames 1 and 2 at the pose before the step, then the engine's pose. The game is inside TryMove meanwhile, so the screen and
@@ -150,7 +149,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       for (const e of evs) if (TICK_RESET.has(e.what) && st0.mode === 'explore') { layer.ticker.tick = 0; toggle ^= 1; lastTick = 0; if (live) { drawTop(st0, live, toggle); layer.version++; } }
       walkerRender(view, fr);
       if (doorAnim) {
-        if (live && frame) { g.putImageData(frame, 0, 0); if (!scene) g.drawImage(off, VIEW.x, VIEW.y, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h); } else g.drawImage(off, 0, 0);
+        if (live && frame) { g.putImageData(frame, 0, 0); if (!scene) pasteView(); } else g.drawImage(off, 0, 0);
         return;
       }
       const st = ctx.state() as W6State;
@@ -212,7 +211,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       }
       g.putImageData(frame, 0, 0);
       // in a fight the view window is the drawing BitMap's (the 3D view with the monsters, presented by the frames); else the walker's picture
-      if (!scene && !npc) g.drawImage(off, VIEW.x, VIEW.y, VIEW.w, VIEW.h, VIEW.x, VIEW.y, VIEW.w, VIEW.h);
+      if (!scene && !npc) pasteView();
     };
     // the exploration loop's pointer regions (screen.ts EXPLORE_REGIONS) as the engine's commands (region 4: the options menu); in a fight, the order menu's regions
     surface.pointer = e => {

@@ -61,6 +61,12 @@ export class W6Screen {
 
   private index(win: W6Win): number { const i = this.list.indexOf(win); return i < 0 ? 0 : i + 1; }
 
+  /** whether the cell (x, y) of the screen is `win`'s (no higher window covers it): for the shell's layers, which paint outside this system */
+  owns(win: W6Win, x: number, y: number): boolean {
+    const idx = this.index(win);
+    return idx > 0 && (this.owner[y * COLS + x]! & 0x7f) === idx;
+  }
+
   /** LAB_01F3: the outer rectangle (window plus the border sides it has) */
   private outer(win: W6Win): { x: number; y: number; w: number; h: number } {
     let x = win.x, y = win.y, w = win.w, h = win.h;

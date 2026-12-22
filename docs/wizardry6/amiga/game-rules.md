@@ -2075,12 +2075,11 @@ The command list `LAB_1298` shows the items the member can use. Items: EQUIP, SP
 
 ### 32.4 In the remake
 
-The engine's `options` mode continues into the sheet in the same replay (`options-run.ts`): state 0x11 after `LAB_0898` runs `reviewState`, with the same input list, so a save in the sheet restores. Its writes and the generator are committed when the sheet ends. SPELL, USE (after its row pick), SKILL and EDIT emit `not-ported` and return to the command list.
+The engine's `options` mode continues into the sheet in the same replay (`options-run.ts`): state 0x11 after `LAB_0898` runs `reviewState`, with the same input list, so a save in the sheet restores. Its writes and the generator are committed when the sheet ends. SKILL and EDIT emit `not-ported` (SPELL and USE run since pass 28) and return to the command list.
 
 ### 32.5 Open
 
-* `w6-sheet-spell`: `LAB_13F0` (with `LAB_139E` and its effects).
-* `w6-sheet-use`: `LAB_142C`.
+* ~~`w6-sheet-spell`, `w6-sheet-use`~~: done in pass 28 (section 33).
 * `w6-sheet-skill`: `LAB_143E` (with `LAB_165C` / `LAB_162F`).
 * `w6-sheet-edit`: `LAB_14F6` (rename, portrait, profession change).
 * `w6-levelup-screen`: state 0x16, `LAB_1705`.
@@ -2090,6 +2089,58 @@ The engine's `options` mode continues into the sheet in the same replay (`option
 * `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/sheet.py tools/wizardry6/oracle/sheet-vectors.json --n 100 --seed 5 --keep 60`
 * the same with `sheet-retail.json --retail --n 45 --seed 7 --keep 30`
 * Tests: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/sheet.test.ts tools/wizardry6/remake/options.test.ts`. Other sets: `W6_SHEET`, `W6_SHEET_RETAIL`.
+
+## 33. Pass 28: the character sheet's SPELL and USE
+
+Harness: `tools/wizardry6/oracle/sheet.py` (section 32's, with the two stubs removed): `LAB_13F0` and `LAB_142C` run for real inside `LAB_14FE`, everything below them included. Only the skill screen, the edit menu, the delay, the input flush and the key queue stay stubbed. Port: `tools/wizardry6/sheet-magic.ts`; the identification lines are `sheet.ts` `examine` with a level. Sheet `-4(A5)` is the sheet window (the eighth argument of both commands), the panel is A4-9064.
+
+### 33.1 SPELL `LAB_13F0`, harness
+
+A title on the command window, then the pick `LAB_139E`. With `castable` 0 (states 4 and 13) the pick only browses: the chosen spell is returned at once and nothing changes. Else, with a result (power x 256 + spell): the realm points lose cost x power, stamina loses `Random(power) + spell level + power` (below 0: 0 and the faint timer +292 = `Random(6) + 6`), and only then the effect `LAB_1359` runs. There is no fizzle roll. (The camp cast, section 29.2, pays the stamina after the effect.)
+
+### 33.2 The pick `LAB_139E`, harness
+
+It has the combat pick's three stages (section 19.1) with its own windows: a panel (20,4) 20x16 with its frame `LAB_138B` and a list (21,7) 19x8 (`LAB_1388`). The realm is chosen on the sheet's six point pools (the icon blinks) or the panel's cancel cell; the list shows seven rows (`LAB_1398`) of the known spells (`LAB_1395`); the power is 1..(level - spell level + 1, clamped to 6) or 0 = cancel; a cost above the realm's points shows as three stars and is not taken. A target-kind-1 spell asks the member pick `LAB_1402`. Every input wait first draws one blink phase (`LAB_13F4`).
+
+### 33.3 The effects `LAB_1359`, harness
+
+The sheet's copy of the effects. Spells 10, 15, 26, 30, 38, 41, 46, 51, 53, 57, 64, 68, 70, 77, 80, 81 have the camp's arithmetic (section 29.2). After 10, 15, 26, 51, 57, 64, and after 46 / 77 when their condition held, the target's box is drawn in the panel for `LAB_005E(4)` (`LAB_1352`). There is no 39 and no 60 here. Two effects the camp does not have:
+
+* **54**: with anything carried, the input is flushed, the caster picks a carried row and the examine window `LAB_1538` opens with level = power (33.4).
+* **73**: every carried row with flag bit 1 is dropped (`LAB_1305`). The loop index goes on after a drop, so the row that moves into the dropped place is not tested.
+
+### 33.4 Identification: `LAB_1538` with a level, harness
+
+The same window and name as EXAMINE. When `3 x level` is not above the item's byte +62, one failure line. Else, by item kind (+60):
+
+* kinds 0..4: bytes +26, +27 and word +24 as a damage line; the signed byte +71 when not 0.
+* kinds 0..3, 5..11, 14, 15: when bytes +66 and +67 differ, +66 - +67 with a plus sign (the game's test after `TST` can never take its branch, so a negative difference shows both signs).
+* any kind: byte +63 as four glyphs (`LAB_1536`, digits from message 479) when not 0; the spell of word +28 with the row's charges; byte +68 as four glyphs.
+* kinds 0..4: the set bytes among +46..+53 as names. Kinds 5..11 instead: six values `(+33+2k + +34+2k) / 2`, at most 99, one per realm.
+
+### 33.5 USE `LAB_142C`, harness
+
+The row picked on the sheet; its item record's byte +69 selects:
+
+| +69 | what happens |
+|---|---|
+| 0 | the spell word +28 (power x 256 + spell; 0: nothing). Target kind 1 asks `LAB_1402`. The effect, then one charge (`LAB_1313`) |
+| 1, 6 | the row is asked **again** (`LAB_1316`); only particular item ids of that second answer (two for 1, one for 6) show a run of text pages |
+| 2 | the text pages starting at the message of word +18 |
+| 3 | a spell to learn: the member's class bit in +54.., then `2 x spell level <= member level`, else a refusal page; learned: the bit at +392.. is set and the whole row dropped |
+| 4 | on the level of word +24: bits +26 (cleared) and +27 (set) on both flag tables, one charge |
+| 5 | on level 8 sets A4-18136 (levitation); elsewhere nothing, with no line |
+| 7 and up | nothing |
+
+Unlike the camp's USE (section 29.3) there is no key-item check, no "nothing happens" line, and the effect comes before the charge. A charge that reaches 0 drops the row (`LAB_1305`); it does not reset the hand block as the camp's `LAB_1DFB` does.
+
+**Pages `LAB_1424`.** A window (0,4) 40x16; consecutive messages, one per row from row 2, centred, pen A4-31918, until the first missing id. A leading `!` skips a row, `@` starts a new page, `$` puts the line at column 1, `^` at the column of the line before. After row 12 and at the end `LAB_141D` waits for a click or Return.
+
+### 33.6 Vectors
+
+* `oracle/sheet-magic-vectors.json` (synthetic, `--magic`) and `oracle/sheet-magic-retail.json` (hashes only). `sheet-vectors.json` / `sheet-retail.json` were regenerated with the stubs removed.
+* Compared besides section 32's: the party effect words, both flag tables (levels 0..13), the member pick's A4-9760.
+* Rerun: `sheet.py tools/wizardry6/oracle/sheet-magic-vectors.json --magic --n 400 --seed 11 --keep 90`; the retail set with `--magic --retail --n 80 --seed 13 --keep 30`. Test: `__tests__/sheet.test.ts`; other sets `W6_SHEET_MAGIC`, `W6_SHEET_MAGIC_RETAIL`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

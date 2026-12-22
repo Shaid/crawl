@@ -92,6 +92,35 @@ describe.skipIf(!have)('the options menu in the engine', () => {
     expect(st.mode).toBe('explore');
   });
 
+  it('the sheet\'s SPELL casts through the sheet\'s own pick: points and stamina paid, HP raised, committed when the sheet ends; a save in the pick restores it', () => {
+    const st = fresh();
+    run(st, { kind: 'options' });
+    optClick(st, 1);
+    optClick(st, 3);
+    const wait = () => E.view(st).options!.wait!;
+    const realm = st.m.u8(SPELLS + 6 * heal), hp0 = st.m.s16(P(0) + 24), sp0 = st.m.s16(P(3) + 40 + 4 * realm);
+    optClick(st, 1);                                             // SPELL is the second command shown
+    expect(wait().prompt).toBe('realm');
+    optClick(st, realm);
+    if (wait().prompt === 'realm') optClick(st, realm);
+    expect(wait().prompt).toBe('list');
+    const saved = E.restore(world, E.save(st));
+    expect(E.view(saved).options!.wait!.prompt).toBe('list');
+    optClick(st, 9);                                             // the spell in the middle row
+    expect(wait().prompt).toBe('power');
+    optClick(st, 0);                                             // power 1, then again to take it
+    if (wait().prompt === 'power') optClick(st, 0);
+    if (wait().prompt === 'who') optClick(st, 0);
+    expect(wait().prompt).toBe('menu');
+    expect(st.m.s16(P(0) + 24)).toBe(hp0);                      // nothing is committed until the sheet ends
+    const exit = wait().regions[wait().regions.length - 1]!;
+    const ev = run(st, { kind: 'menuClick', ...centre(exit) });
+    expect(whats(ev)).not.toContain('not-ported');
+    expect(st.mode).toBe('explore');
+    expect(st.m.s16(P(0) + 24)).toBeGreaterThan(hp0);
+    expect(st.m.s16(P(3) + 40 + 4 * realm)).toBeLessThan(sp0);
+  });
+
   it('the sheet\'s TRADE moves a typed amount of gold, and a save during the number line restores it', () => {
     const st = fresh();
     st.m.w16(P(0) + 20, 0); st.m.w16(P(0) + 22, 900);

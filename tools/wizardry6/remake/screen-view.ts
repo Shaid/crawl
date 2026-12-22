@@ -4,7 +4,7 @@
  * (`W6World.screenFiles`), the command window's text from the decoded messages. Drawn by the ported routines (screen.ts); the 3D view is put into the drawing BitMap's
  * view window by the caller. Pure (no DOM), so the shell view and tests share it.
  */
-import { W6Fonts, renderPlayScreen, statusTablesFrom, commandIcons, type W6Screen, type W6PlayWindows } from '../screen';
+import { W6Fonts, renderPlayScreen, statusTablesFrom, commandIcons, type W6Screen, type W6PlayWindows, type W6Win } from '../screen';
 import { celsFromMazedata, topStrip, type W6Cels } from '../msgwin';
 import { D as CS, allyShrink, combatOpen, haveAllies, roundOpen, type W6CombatWindows } from '../combat-screen';
 import { A4 } from './image';
@@ -82,12 +82,31 @@ export function celsOf(st: W6State): W6Cels | undefined {
   return c;
 }
 
-/** LAB_054D on a built screen: the six effect pieces into the drawing BitMap, the top window presented. `toggle` = A4-11736 (the animation frame, 0 / 1) */
+/** the cells of `win` no higher window covers, as pixel rectangles (one per 8 x 8 cell) */
+export function shownCells(screen: W6Screen, win: W6Win): { x: number; y: number }[] {
+  const out: { x: number; y: number }[] = [];
+  for (let y = win.y; y < win.y + win.h; y++) for (let x = win.x; x < win.x + win.w; x++) if (screen.owns(win, x, y)) out.push({ x: 8 * x, y: 8 * y });
+  return out;
+}
+
+/** LAB_054D on a built screen: the six effect pieces into the drawing BitMap, the top window presented. `toggle` = A4-11736 (the animation frame, 0 / 1).
+ * The game only runs it from its wait loops, where nothing covers the strip; the shell also rebuilds the screen under the character sheet, so the cells a
+ * higher window owns keep that window's picture (false when the strip is covered entirely) */
 export function drawTop(st: W6State, pic: { screen: W6Screen; windows: W6PlayWindows }, toggle: number): boolean {
   const cels = celsOf(st);
   if (!cels) return false;
-  const t = topInputs(st);
-  topStrip(pic.screen, pic.windows.top, cels, t.eff, toggle, t.facing, t.k18308);
+  const t = topInputs(st), { screen } = pic, win = pic.windows.top;
+  const shown = shownCells(screen, win).length;
+  if (!shown) return false;
+  const before = shown < win.w * win.h ? screen.disp.slice() : null;
+  topStrip(screen, win, cels, t.eff, toggle, t.facing, t.k18308);
+  if (before) {
+    const plane = screen.disp.length / 4;
+    for (let y = win.y; y < win.y + win.h; y++) for (let x = win.x; x < win.x + win.w; x++) {
+      if (screen.owns(win, x, y)) continue;
+      for (let p = 0; p < 4; p++) for (let r = 8 * y; r < 8 * y + 8; r++) { const o = p * plane + r * 40 + x; screen.disp[o] = before[o]!; }
+    }
+  }
   return true;
 }
 
