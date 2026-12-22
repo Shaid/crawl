@@ -9,12 +9,18 @@
  *
  * The two waits that are routines of their own are answered here, inside the replay: REST (LAB_0808) runs `restParty` (itemuse.ts, harnessed on
  * its own) on the layer and gives its result; the save LAB_0870 is not ported and answers -1 (nothing saved, no quit).
+ *
+ * REVIEW leaves the menu with state 0x11, which the game's dispatcher hands to LAB_1294: the character sheet (sheet.ts, game-rules 32) runs in the same
+ * replay, on the same inputs.
  */
 import { W6Rng } from '../rules';
 import type { Effect } from '../combat';
 import type { W6Bytes } from '../combat-screen';
 import { optionsMenu, type OptInput, type OptWait } from '../options-menu';
 import { restParty } from '../itemuse';
+import { reviewState, type SheetWait } from '../sheet';
+import { statusTablesFrom } from '../screen';
+import type { EquipTables } from '../equip';
 import { forceDoor, pickLock, type LockPolls } from '../thief';
 import type { Ctx } from '../planner';
 import { MenuBytes } from './menu';
@@ -22,8 +28,12 @@ import { headlessNpcTarget, type NpcTarget } from './npc-run';
 import { A4 } from './image';
 
 export interface OptInfo { rng0: [number, number, number]; inputs: OptInput[]; mouse: number }
-export interface OptRun { mem: MenuBytes; rng: W6Rng; wait: OptWait | null; done: boolean; fx: Effect[]; item: number; target: NpcTarget }
-export interface OptDeps { msg: (id: number) => string | undefined }
+export interface OptRun { mem: MenuBytes; rng: W6Rng; wait: OptWait | SheetWait | null; done: boolean; fx: Effect[]; item: number; target: NpcTarget }
+export interface OptDeps {
+  msg: (id: number) => string | undefined;
+  /** what the character sheet reads: item records, the class tables, the string the armour class is opened with (absent: REVIEW is not run) */
+  sheet?: { item: (id: number) => ArrayLike<number>; equip: () => EquipTables; acOpen: Uint8Array };
+}
 
 const s16 = (v: number) => (v << 16) >> 16;
 /** restParty's view of the layer (it reads words signed and writes longs) */
@@ -48,7 +58,15 @@ export function runOptions(base: W6Bytes, info: OptInfo, deps: OptDeps, target?:
   const keys = Array.from(deps.msg(0x7d1) ?? '', (ch) => ch.charCodeAt(0) & 0xff);
   if (m.u8(A4 - 10874) === 0) { keys.forEach((b, k) => m.w8(A4 - 10874 + k, b)); m.w8(A4 - 10874 + keys.length, 0); }
   if (!(m.u8(A4 - 18600) & 0x10)) m.w8(A4 - 18600, m.u8(A4 - 18600) | 0x10);
-  const g = optionsMenu({ s: t.screen, ws: t.windows, m, a4: A4, msg: deps.msg, random: (n) => rng.random(n), fx });
+  const g = (function* (): Generator<OptWait | SheetWait, number, OptInput> {
+    const item = yield* optionsMenu({ s: t.screen, ws: t.windows, m, a4: A4, msg: deps.msg, random: (n) => rng.random(n), fx });
+    if (deps.sheet && m.u16(A4 - 18610) === 0x11) {
+      const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(A4 - 30602 + 2 * k)));
+      // the sheet's waits take keys and clicks only (never the member pick's `pick` answer)
+      yield* reviewState({ s: t.screen, ws: t.windows, m, a4: A4, rng, msg: deps.msg, tables, fx, ...deps.sheet }) as unknown as Generator<SheetWait, void, OptInput>;
+    }
+    return item;
+  })();
   let k = 0;
   for (let r = g.next(); ;) {
     if (r.done) return { mem: m, rng, wait: null, done: true, fx, item: r.value, target: t };

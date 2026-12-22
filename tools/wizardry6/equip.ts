@@ -159,7 +159,7 @@ export function deriveStats(c: EquipCtx, ch: number, t: EquipTables): void {
  * LAB_158C: the rows category `k` may take. Writes the list into `F` (the caller's frame: F[0..9] the list, F[10..15]
  * the caller's locals count, cursor, choice, command, scratch and k, which a list longer than 10 overwrites as in the game).
  */
-function candidates(r: Rec, k: number, F: Int16Array, io: EquipIO): number {
+function candidates(r: Rec, k: number, F: Int16Array, item: (id: number) => ArrayLike<number>): number {
   for (let j = 0; j < 10; j++) F[j] = -1;
   let n = 0;
   for (let s = 0; s < r.u8(428); s++) {
@@ -190,7 +190,7 @@ function candidates(r: Rec, k: number, F: Int16Array, io: EquipIO): number {
     }
     for (let q = 0; q < 8; q++) if (r.u8(272 + q) === s) cat = -1;
     if (cat !== k) continue;
-    const it = io.item(r.u16(r.row(s)));
+    const it = item(r.u16(r.row(s)));
     const bit = (o: number, i: number) => (it[o + (i >> 3)] >> (i & 7)) & 1;
     if (bit(54, r.cls) === 1 && bit(56, r.u8(413)) === 1 && bit(58, r.u8(414)) === 1) {
       if (n >= 16) throw new Error('equip: candidate list overruns the frame (the game would crash)');
@@ -273,23 +273,74 @@ function invoke(c: EquipCtx, r: Rec, p: number): void {
   }
 }
 
+/** LAB_15F5's start (CODE+0x3b966..0x3ba2c): every row unequipped, the drain / regeneration bytes and the resistances cleared */
+export function equipClear(c: EquipCtx, ch: number): void {
+  const r = new Rec(c, ch);
+  for (let q = 0; q < 8; q++) r.w8(272 + q, 0xff);
+  for (let s = 0; s < r.u8(428); s++) r.w8(r.row(s) + 7, r.u8(r.row(s) + 7) & 0xfe);
+  r.w8(418, 0); r.w8(419, 0);
+  for (let k = 0; k < 14; k++) r.w8(338 + k, 0);
+}
+
+/**
+ * LAB_158C as the equip screen calls it: the rows category `k` may take. `F` is the command's frame (16 words; F[0..9] the list).
+ */
+export function equipCandidates(c: EquipCtx, ch: number, k: number, F: Int16Array, item: (id: number) => ArrayLike<number>): number {
+  return candidates(new Rec(c, ch), k, F, item);
+}
+
+/**
+ * Put row `s` into category `k` (CODE+0x3bec6..0x3c260): the hand block or armour byte, resistances, regeneration / drain. Returns the item's power byte
+ * (+68) and whether the item takes both hands (the off hand is then not asked). The caller runs LAB_1583 ({@link equipReorder}) next.
+ */
+export function equipRow(c: EquipCtx, ch: number, k: number, s: number, item: (id: number) => ArrayLike<number>): { power: number; twoHanded: boolean } {
+  const r = new Rec(c, ch);
+  r.w8(272 + k, s);
+  r.w8(r.row(s) + 7, r.u8(r.row(s) + 7) | 1);
+  const it = item(r.u16(r.row(s)));
+  if (k === 0 || k === 1) {
+    const o = 240 + 16 * k;
+    r.w8(353, r.u8(353) - it[70]);
+    r.w8(o + 13, it[64]);
+    for (let j = 0; j < 8; j++) r.w8(o + 4 + j, it[46 + j]);
+    const sk = Math.floor(r.u8(337) / 5);
+    if (r.cls === 12 || r.cls === 13) r.w8(o + 10, r.u8(o + 10) + sk + 5);
+    else if (sk > 0) r.w8(o + 10, r.u8(o + 10) + (sk & 0xff));
+    r.w8(o + 12, it[65]);
+    if (it[60] === 4) r.w8(o + 14, -(s8(it[71]) * 5));
+    else r.w8(o + 14, r.u8(o + 14) - s8(it[71]) * 5);
+    for (let j = 0; j < 4; j++) r.w8(o + j, it[24 + j]);
+    r.w8(o + 15, it[72]);
+  } else r.w8(352 + k, r.u8(352 + k) - it[70]);
+  for (let j = 1; j < 14; j++) bump(r, j, it[32 + j]);
+  r.w8(418, Math.max(r.u8(418), it[66]));
+  r.w8(419, Math.max(r.u8(419), it[67]));
+  return { power: it[68], twoHanded: k === 0 && (r.u8(r.row(s) + 7) & 8) !== 0 };
+}
+
+/** LAB_1583 */
+export function equipReorder(c: EquipCtx, ch: number): void { reorder(new Rec(c, ch)); }
+
+/** the power question answered yes: the effect, then one charge of the equipped row of category `k` (LAB_1313) */
+export function equipPower(c: EquipCtx, ch: number, k: number, power: number): void {
+  const r = new Rec(c, ch);
+  invoke(c, r, power);
+  useCharge(c, ch, r.u8(272 + k));
+}
+
 /**
  * LAB_15F5: the EQUIP command for party member `ch`. Unequips everything, rebuilds the derived stats (LAB_15BC), then for
  * each of the eight categories offers the rows it may take (LAB_158C) and applies the one picked; finally offers to invoke
  * the power of each equipped item that has one.
  */
 export function equipFlow(c: EquipCtx, ch: number, t: EquipTables, io: EquipIO): void {
-  const r = new Rec(c, ch);
   const W = new Int16Array(8);
   const F = new Int16Array(16);            // the frame words -32(A5)..-2(A5)
-  const K = 15, CNT = 10, CUR = 11, CHO = 12, CMD = 13, TMP = 14;
-  for (let q = 0; q < 8; q++) { r.w8(272 + q, 0xff); W[q] = 0; }
-  for (let s = 0; s < r.u8(428); s++) r.w8(r.row(s) + 7, r.u8(r.row(s) + 7) & 0xfe);
-  r.w8(418, 0); r.w8(419, 0);
-  for (let k = 0; k < 14; k++) r.w8(338 + k, 0);
+  const K = 15, CNT = 10, CUR = 11, CHO = 12, CMD = 13;
+  equipClear(c, ch);
   deriveStats(c, ch, t);
   for (F[K] = 0; F[K] < 8; F[K]++) {
-    F[CNT] = candidates(r, F[K], F, io);
+    F[CNT] = equipCandidates(c, ch, F[K], F, io.item);
     if (F[CNT] <= 0) continue;
     F[CUR] = -1;
     do {
@@ -304,36 +355,16 @@ export function equipFlow(c: EquipCtx, ch: number, t: EquipTables, io: EquipIO):
     } while (F[CMD] !== 5);
     if (F[CUR] === -1) continue;
     F[CHO] = F[F[CUR]];
-    const k = F[K], s = F[CHO];
-    r.w8(272 + k, s);
-    r.w8(r.row(s) + 7, r.u8(r.row(s) + 7) | 1);
-    const it = io.item(r.u16(r.row(s)));
-    W[k] = it[68];
-    if (k === 0 || k === 1) {
-      const o = 240 + 16 * k;
-      r.w8(353, r.u8(353) - it[70]);
-      r.w8(o + 13, it[64]);
-      for (let j = 0; j < 8; j++) r.w8(o + 4 + j, it[46 + j]);
-      F[TMP] = Math.floor(r.u8(337) / 5);
-      if (r.cls === 12 || r.cls === 13) r.w8(o + 10, r.u8(o + 10) + F[TMP] + 5);
-      else if (F[TMP] > 0) r.w8(o + 10, r.u8(o + 10) + (F[TMP] & 0xff));
-      r.w8(o + 12, it[65]);
-      if (it[60] === 4) r.w8(o + 14, -(s8(it[71]) * 5));
-      else r.w8(o + 14, r.u8(o + 14) - s8(it[71]) * 5);
-      for (let j = 0; j < 4; j++) r.w8(o + j, it[24 + j]);
-      r.w8(o + 15, it[72]);
-    } else r.w8(352 + k, r.u8(352 + k) - it[70]);
-    for (F[TMP] = 1; F[TMP] < 14; F[TMP]++) bump(r, F[TMP], it[32 + F[TMP]]);
-    r.w8(418, Math.max(r.u8(418), it[66]));
-    r.w8(419, Math.max(r.u8(419), it[67]));
-    if (F[K] === 0 && (r.u8(r.row(F[CHO]) + 7) & 8)) F[K]++;
-    reorder(r);
+    const k = F[K];
+    const a = equipRow(c, ch, k, F[CHO], io.item);
+    W[k] = a.power;
+    if (a.twoHanded) F[K]++;
+    equipReorder(c, ch);
   }
   for (let k = 0; k < 8; k++) {
     if (W[k] <= 0) continue;
     if (io.ask(k) !== 1) continue;
-    invoke(c, r, W[k]);
-    useCharge(c, ch, r.u8(272 + k));
+    equipPower(c, ch, k, W[k]);
   }
 }
 

@@ -38,6 +38,7 @@ import { commitMenu, runMenu, type MenuInfo, type MenuRun } from './menu';
 import type { MenuWait } from '../combat-menu';
 import { runNpc, talkLines, UNPORTED, type NpcInfo, type NpcRun } from './npc-run';
 import { runCamp, campGate, canUse, campText, type CampInfo, type CampRun } from './camp-run';
+import type { SheetWait } from '../sheet';
 import { runOptions, CONFIG_AT, CONFIG_LEN, type OptInfo, type OptRun } from './options-run';
 import type { OptWait } from '../options-menu';
 import type { CampWait } from '../camp-magic';
@@ -62,6 +63,8 @@ export interface W6World {
   chargen?: ChargenTables;
   /** the class tables of the EQUIP command's derived stats, read from the user's Bane at load (equip.ts) */
   equip?: EquipTables;
+  /** the string the sheet's armour class is opened with (CODE+0x393f2, read from the user's Bane at load) */
+  acOpen?: Uint8Array;
   /** the roster file a new game starts from: the user's own pcfile.dbs when present, else an empty one in the game's layout */
   pcfile?: Uint8Array;
   /** the play screen's fonts and portraits (WFONT0..4.EGA, WPORT1..3.EGA) when the user's files hold them; the view draws the game's screen from them (screen.ts) */
@@ -878,13 +881,20 @@ function doMagic(st: W6State, input: CampInfo['inputs'][number] | null, emit: Em
 }
 
 // ---- the options menu (LAB_0898, game-rules 30) -----------------------------------------------------------------------------------------------------------------------------
-export const optDeps = (st: W6State) => ({ msg: (id: number) => st.world.msg?.(id) });
+export const optDeps = (st: W6State) => ({
+  msg: (id: number) => st.world.msg?.(id),
+  ...(st.world.equip && st.world.acOpen ? { sheet: { item: (id: number) => itemRecord(st.world, id).slice(), equip: () => st.world.equip!, acOpen: st.world.acOpen } } : {}),
+});
 export function optRun(st: W6State, info: OptInfo = st.opts!): OptRun { return runOptions(st.m, info, optDeps(st)); }
-function optWaitOf(st: W6State): OptWait | null { try { return st.opts ? optRun(st).wait : null; } catch { return null; } }
+function optWaitOf(st: W6State): OptWait | SheetWait | null { try { return st.opts ? optRun(st).wait : null; } catch { return null; } }
 /** the items whose routines are not ported: what the menu reports (TODO ids in docs/wizardry6/TODO.md) */
 export const OPT_UNPORTED: Readonly<Record<string, { item: string; todo: string }>> = {
   LAB_0870: { item: 'save', todo: 'w6-options-save' },
   'jt-32352': { item: 'drive name editor', todo: 'w6-options-line-editor' },
+  LAB_13F0: { item: 'sheet spell', todo: 'w6-sheet-spell' },
+  LAB_142C: { item: 'sheet use', todo: 'w6-sheet-use' },
+  LAB_143E: { item: 'sheet skills', todo: 'w6-sheet-skill' },
+  LAB_14F6: { item: 'sheet edit', todo: 'w6-sheet-edit' },
 };
 function beginOptions(st: W6State, emit: Emit): void {
   syncPose(st);
@@ -921,7 +931,7 @@ function doOptions(st: W6State, input: OptInfo['inputs'][number] | null, emit: E
   const who = s16(m.u16(G(-15304)));
   if (state === 0x15) { treasureSpot(st, emit); return; }   // OPEN took a treasure spot (LAB_0717): the treasure step of the arrival (section 20.3)
   if (state === 0x13 || state === 0x14) { m.w16(G(-18608), 5); startCampMagic(st, state === 0x13 ? 'cast' : 'use', who, emit); return; }
-  if (state === 0x11) { emit('not-ported', { routine: 'LAB_1294', item: 'review', todo: 'w6-options-review', who }); return; }
+  if (state === 0x11) { emit('not-ported', { routine: 'LAB_1294', item: 'review', todo: 'w6-options-review', who }); return; }   // only without the class tables
   if (state === 7) { emit('quit'); st.mode = 'over'; return; }
   if (rested) {
     emit('camp', { interrupted: state === 10 });
@@ -1339,7 +1349,7 @@ export interface W6View {
   /** SPELL / USE outside combat ('camp' mode): who, which, what it waits for (the realm panel, the spell list, the power, the item list, the member pick, with their regions) */
   camp?: { kind: 'cast' | 'use'; who: number; wait: CampWait | null } | null;
   /** the options menu ('options' mode): what it waits for (the item list, the DISK list, the member pick, the configuration screen, with their regions) */
-  options?: { wait: OptWait | null } | null;
+  options?: { wait: OptWait | SheetWait | null } | null;
   /** the configuration bytes A4-29902..-29897 (sound, delay, level, input mode, graphics mode) */
   config?: number[];
 }
@@ -1469,13 +1479,15 @@ function buildWorld(files: FileSet, a: W6Assets | undefined): W6World {
   // the creation tables are read from the user's Bane (strings and instruction immediates, game-rules 13.6); the roster file is the user's pcfile.dbs when it is there
   const chargen = readChargenTables(codeHunk(bane), dataHunk(bane));
   const equip = readEquipTables(codeHunk(bane));
+  const acCode = codeHunk(bane).subarray(0x393f2, 0x393f6), acEnd = acCode.indexOf(0);
+  const acOpen = acCode.slice(0, acEnd < 0 ? acCode.length : acEnd);
   const pc = files.read('pcfile.dbs');
   const opt = (n: string) => files.read(n) ?? files.read(n.toLowerCase());
   const wfont = [0, 1, 2, 3, 4].map(k => opt(`WFONT${k}.EGA`)), wport = [1, 2, 3].map(k => opt(`WPORT${k}.EGA`));
   // mazedata.ega: the top strip's cels (msgwin.ts topStrip); optional within the screen files
   const mazedata = opt('mazedata.ega');
   const screenFiles = wfont.every(Boolean) && wport.every(Boolean) ? { wfont: wfont as Uint8Array[], wport: wport as Uint8Array[], ...(mazedata ? { mazedata } : {}), ...(pics.some(Boolean) ? { pics } : {}) } : undefined;
-  return { screenFiles, ...(sounds.size ? { sounds } : {}), base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
+  return { screenFiles, ...(sounds.size ? { sounds } : {}), base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, acOpen, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
 }
 
 export function makeEngine(assets?: W6Assets): Engine<W6World, W6State, W6Cmd, W6Event, W6View> & { withAssets(a: W6Assets): ReturnType<typeof makeEngine> } {
@@ -1622,6 +1634,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Combat sounds of the spell dispatcher, breath, item / hide / run and the vanish animation', grade: 'open', note: 'TODO w6-sound-combat-calls-2' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
-  { area: 'Exploration options menu (LAB_0898: item list LAB_07D2, member pick LAB_0768, gate LAB_081A, DISK LAB_0890, configuration LAB_082B / LAB_0820, input wait LAB_0798)', grade: 'harness', note: 'options-menu.ts, options-run.ts, game-rules 30; SPELL / USE go to camp, REST runs restParty; SEARCH LAB_06D1, OPEN LAB_071B, ORDER LAB_07EF, REVIEW LAB_1294, save LAB_0870 and the drive-name editor are reported, not run (w6-options-*); the configuration persists in the shell\'s title store (the game writes it to its scenario header)' },
+  { area: 'Character sheet (REVIEW, LAB_1294 -> LAB_14FE: drawing, command list, member and row picks, EQUIP LAB_15F5, trade LAB_1453, examine LAB_1538, bag LAB_1331, combine LAB_1479, drop)', grade: 'harness', note: 'sheet.ts, whole runs under oracle/sheet.py (game-rules 32); spell, use, skills and edit are reported, not run (w6-sheet-*)' },
+  { area: 'Exploration options menu (LAB_0898: item list LAB_07D2, member pick LAB_0768, gate LAB_081A, DISK LAB_0890, configuration LAB_082B / LAB_0820, input wait LAB_0798)', grade: 'harness', note: 'options-menu.ts, options-run.ts, game-rules 30; SPELL / USE go to camp, REST runs restParty; SEARCH LAB_06D1, OPEN LAB_071B, ORDER LAB_07EF run (game-rules 31), REVIEW runs the character sheet (game-rules 32); save LAB_0870 and the drive-name editor are reported, not run (w6-options-*); the configuration persists in the shell\'s title store (the game writes it to its scenario header)' },
   { area: 'SPELL / USE outside combat (LAB_1DA6 -> LAB_1F67 / LAB_1F42, KNOCK-KNOCK, key items, level keys, result line)', grade: 'harness', note: 'camp-magic.ts, camp-run.ts, game-rules 29; reached through the options menu (cast / use commands stay as debug); WIZARD EYE\'s map not drawn (w6-wizard-eye)' },
 ];

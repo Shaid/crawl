@@ -77,7 +77,48 @@ describe.skipIf(!have)('the options menu in the engine', () => {
     expect(st.mode).toBe('explore');
   });
 
-  it('SEARCH and OPEN with nothing there finish quietly; REVIEW still reports LAB_1294', () => {
+  it('REVIEW opens the character sheet of the picked member; its last command (exit) returns to exploring', () => {
+    const st = fresh();
+    run(st, { kind: 'options' });
+    optClick(st, 1);
+    const ev = optClick(st, 0);
+    expect(whats(ev)).not.toContain('not-ported');
+    expect(st.mode).toBe('options');
+    const wait = E.view(st).options!.wait!;
+    expect(wait.prompt).toBe('menu');
+    const [x0, y0] = wait.regions[wait.regions.length - 1]!;
+    const out = run(st, { kind: 'menuClick', x: x0 * 8 + 1, y: y0 * 8 + 1 });
+    expect(whats(out)).toContain('options-done');
+    expect(st.mode).toBe('explore');
+  });
+
+  it('the sheet\'s TRADE moves a typed amount of gold, and a save during the number line restores it', () => {
+    const st = fresh();
+    st.m.w16(P(0) + 20, 0); st.m.w16(P(0) + 22, 900);
+    run(st, { kind: 'options' });
+    optClick(st, 1);
+    optClick(st, 0);
+    const wait = () => E.view(st).options!.wait!;
+    // TRADE is the third command shown (EQUIP, SPELL, TRADE)
+    optClick(st, 2);
+    expect(wait().prompt).toBe('who');
+    optClick(st, 1);
+    expect(wait().kind).toBe('line');
+    const keys = new W6Keys();
+    const type = (code: string) => { const c = keys.key(code, E.view(st)); expect(c, code).not.toBeNull(); run(st, c!); };
+    type('Digit3'); type('Digit7'); type('Backspace'); type('Digit5');
+    const saved = E.restore(world, E.save(st));
+    expect(E.view(saved).options!.wait!.kind).toBe('line');
+    type('Enter');
+    expect(st.m.u16(P(0) + 22)).toBe(900);      // nothing is committed until the sheet ends
+    while (wait().prompt !== 'menu') type('Enter');
+    const exit = wait().regions[wait().regions.length - 1]!;
+    run(st, { kind: 'menuClick', ...centre(exit) });
+    expect(st.mode).toBe('explore');
+    expect(st.m.u16(P(0) + 22)).toBe(865);
+  });
+
+  it('SEARCH and OPEN with nothing there finish quietly', () => {
     for (const [k, nothing] of [[0, true], [4, false]] as const) {
       const st = fresh();
       run(st, { kind: 'options' });
@@ -87,9 +128,6 @@ describe.skipIf(!have)('the options menu in the engine', () => {
       if (nothing) expect(ev.some((e) => e.what === 'sound' && e.n === 0)).toBe(true);   // SEARCH finds nothing: the refusal sound
       expect(st.mode).toBe('explore');
     }
-    const st = fresh();
-    run(st, { kind: 'options' }); optClick(st, 1);
-    expect(optClick(st, 0).find((e) => e.what === 'not-ported')?.routine).toBe('LAB_1294');
   });
 
   it('ORDER: five member picks (no cancel) rotate the line; the last member left goes last', () => {

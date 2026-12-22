@@ -452,8 +452,13 @@ export function bar(s: W6Screen, win: W6Win, x: number, y: number, cur: number, 
 /** LAB_03D8 (CODE+0x77da): member i's box (7 x 4 cells) in the left (even i) or right (odd i) party window */
 export function memberBox(s: W6Screen, ws: W6PlayWindows, i: number, rec: Uint8Array, pos: number, tables: W6StatusTables,
   top?: (win: W6Win) => void): void {
-  const win = i % 2 === 0 ? ws.left : ws.right, row = Math.trunc(i / 2) * 4;
-  s.gotoxy(win, 0, row);
+  memberBoxAt(s, i % 2 === 0 ? ws.left : ws.right, 0, Math.trunc(i / 2) * 4, rec, pos, tables, top);
+}
+
+/** the box itself at (x, row) of `win`: LAB_03D8, and the sheet's member pick LAB_12B0 (CODE+0x31042), which draws the same box */
+export function memberBoxAt(s: W6Screen, win: W6Win, x: number, row: number, rec: Uint8Array, pos: number, tables: W6StatusTables,
+  top?: (win: W6Win) => void): void {
+  s.gotoxy(win, x, row);
   if (top) top(win);   // the NPC meeting's copy LAB_1749 prints the member's gold here in its trade mode (npc-trade.ts `memberLine`)
   else {
     let len = 0;
@@ -462,25 +467,25 @@ export function memberBox(s: W6Screen, ws: W6PlayWindows, i: number, rec: Uint8A
     for (let n = len; n < 7; n++) s.putTile(win, 0x20, 3);
   }
   const base = pos * 9 + 0x48;
-  for (let r = 0; r < 3; r++) { s.gotoxy(win, 0, row + r + 1); for (let c = 0; c < 3; c++) s.putTile(win, (r * 3 + base + c) & 0xff, 2); }
+  for (let r = 0; r < 3; r++) { s.gotoxy(win, x, row + r + 1); for (let c = 0; c < 3; c++) s.putTile(win, (r * 3 + base + c) & 0xff, 2); }
   let d6 = tables.cond(rec[417]!);
   if (d6 === 0 && rec[292]) d6 = 1;
   if (d6 < 2 && rec[293]) d6 = 2;
-  s.gotoxy(win, 3, row + 3);
+  s.gotoxy(win, x + 3, row + 3);
   s.putTile(win, (d6 + 0x25) & 0xff, 1);
   d6 = -1;
   for (let k = 0; k < 10; k++) if (rec[290 + k] && tables.timer(k) > d6) d6 = tables.timer(k);
   if (d6 !== -1) s.putTile(win, (d6 + 0x25) & 0xff, 1); else s.putTile(win, 0x20, 3);
-  s.gotoxy(win, 3, row + 2);
+  s.gotoxy(win, x + 3, row + 2);
   for (let k = 0; k < 2; k++) s.putTile(win, (rec[415]! * 2 + k + 0x3a) & 0xff, 1);
-  s.gotoxy(win, 3, row + 1);
+  s.gotoxy(win, x + 3, row + 1);
   for (let k = 0; k < 2; k++) {
     const slot = rec[272 + k]!;
     if (slot !== 0xff && s16(rec, 64 + slot * 8) > 0) s.putTile(win, (rec[69 + slot * 8]! + 1) & 0xff, 4);
     else s.putTile(win, (k + 0x25) & 0xff, 4);
   }
-  bar(s, win, 5, row + 1, s16(rec, 24), s16(rec, 26), 0x56);
-  bar(s, win, 6, row + 1, s16(rec, 28), s16(rec, 30), 0x63);
+  bar(s, win, x + 5, row + 1, s16(rec, 24), s16(rec, 26), 0x56);
+  bar(s, win, x + 6, row + 1, s16(rec, 28), s16(rec, 30), 0x63);
 }
 
 /** LAB_0371 (CODE+0x6692): portrait `id` (WPORT1..3, 14 x 288 bytes) into font 2 at tile 72 + 9 * position */

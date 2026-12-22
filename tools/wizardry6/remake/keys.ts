@@ -41,6 +41,14 @@ export class W6Keys {
     // SPELL / USE outside combat (camp-magic.ts): the picks take the game's keys through LAB_1DB4 (key string message 0x7d1, hyp: the same codes as the order menu's)
     if (v.mode === 'camp') return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
     // the options menu (LAB_0898, options-menu.ts): its lists, member pick and configuration screen read keys through LAB_0798 (key string message 0x7d1)
+    // the character sheet's number line (LAB_1447, sheet.ts) takes typed digits, Backspace and Return
+    if (v.mode === 'options' && v.options?.wait?.kind === 'line') {
+      if (code === 'Backspace') return { kind: 'menuKey', key: 8 };
+      if (ch && /^[0-9]$/.test(ch)) return { kind: 'menuKey', key: ch.charCodeAt(0) };
+      const typedDigit = /^(?:Digit|Numpad)([0-9])$/.exec(code);
+      if (typedDigit) return { kind: 'menuKey', key: 48 + +typedDigit[1]! };
+      return code === 'Enter' || code === 'NumpadEnter' ? { kind: 'menuKey', key: 13 } : null;
+    }
     if (v.mode === 'options') return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
     const digit = /^Digit([1-6])$/.exec(code);
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }

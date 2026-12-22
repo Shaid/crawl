@@ -13,6 +13,7 @@ import type { MenuWait } from '../combat-menu';
 import { campDeps, menuItem, npcDeps, optDeps, type W6State } from './engine';
 import { runOptions } from './options-run';
 import type { OptWait } from '../options-menu';
+import type { SheetWait } from '../sheet';
 import { NPC_STOP, runNpc, stopHooks } from './npc-run';
 import { runCamp } from './camp-run';
 import type { CampWait } from '../camp-magic';
@@ -68,7 +69,7 @@ export interface W6ScreenPicture {
   /** SPELL / USE outside combat: what it waits for */
   campWait?: CampWait | null;
   /** the options menu: what it waits for */
-  optWait?: OptWait | null;
+  optWait?: OptWait | SheetWait | null;
 }
 
 const celCache = new WeakMap<Uint8Array, W6Cels>();
@@ -141,7 +142,7 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
     screen.flush();
   }
   // the options menu (options-run.ts): LAB_0898 replayed with the player's inputs so far, on this screen
-  let optWait: OptWait | null = null;
+  let optWait: OptWait | SheetWait | null = null;
   if (st.mode === 'options' && st.opts) {
     try { optWait = runOptions(m, st.opts, optDeps(st), { screen, windows }).wait; } catch { /* the engine refused that input */ }
     screen.flush();

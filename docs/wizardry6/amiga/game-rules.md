@@ -1919,7 +1919,7 @@ The options menu `LAB_0898` (CODE+0x138ce) is what the exploration command windo
 | Item | Routine | What it does | Grade |
 |---|---|---|---|
 | 0 search | `LAB_06D1` (CODE+0xee54), then `LAB_07A0(1)` | section 31 | harness (pass 26) |
-| 1 review | member pick 0x7ea into A4-15304; not -1: `LAB_07A0(1)`, A4-18610 = 0x11, A4-18608 = 5 | state 0x11 runs `LAB_1294` (CODE+0x30b50) from the main loop: not ported | harness (menu side) |
+| 1 review | member pick 0x7ea into A4-15304; not -1: `LAB_07A0(1)`, A4-18610 = 0x11, A4-18608 = 5 | state 0x11 runs `LAB_1294` (CODE+0x30b50) from the main loop: the character sheet, section 32 | harness |
 | 2 spell | member pick 0x7ed; not -1 and `LAB_081A`: `LAB_07A0(1)`, state 0x13, A4-18608 = 5 | section 29 | harness |
 | 3 use | the same with 0x7ef and record +428 above 0; state 0x14 | section 29 | harness |
 | 4 open | `LAB_071B` (CODE+0xfee4), then `LAB_07A0(1)` | section 31 | harness (pass 26) |
@@ -1995,7 +1995,7 @@ The agent clicks regions or types cursor keys and Return, walks to chosen items,
     * states 0x13 / 0x14 enter the camp picks for the member;
     * REST's interruption starts the wandering fight;
     * state 7 ends the game (`quit`, mode `over`);
-    * REVIEW, SEARCH, OPEN, ORDER, the save and the line editor emit `not-ported` with their routine and TODO id.
+    * REVIEW runs the character sheet (section 32); the save and the line editor emit `not-ported` with their routine and TODO id.
   * REST is answered inside the replay by `restParty` on the layer, the save by -1 (nothing saved).
   * Engine choices:
     * A mouse is present (A4-18600 bit 12 set at the menu's start).
@@ -2007,7 +2007,7 @@ The agent clicks regions or types cursor keys and Return, walks to chosen items,
 
 ### 30.6 Open
 
-* REVIEW `LAB_1294` (state 0x11): TODO `w6-options-review`. SEARCH, OPEN and ORDER are done in pass 26 (section 31).
+* REVIEW `LAB_1294` (state 0x11) is done in pass 27 (section 32); SEARCH, OPEN and ORDER in pass 26 (section 31).
 * The save `LAB_0870` and the quit state 7's `LAB_00AA` / `LAB_0338`: `w6-options-save`. The remake's saves are the shell's slots.
 * The line editor JT -32352 (CODE+0xb41c) for the save-drive string: `w6-options-line-editor`.
 * `LAB_0808`'s own screen (its row-18 line 0x7f4, `LAB_0784` and its key poll) is not harnessed. Only its result is used (`restParty`).
@@ -2041,7 +2041,55 @@ The three items run in the engine's `options` mode through `options-run.ts`; the
 
 ### 31.5 Open
 
-REVIEW (`LAB_1294`, `w6-options-review`) and the items listed in 30.6.
+The items listed in 30.6. REVIEW is section 32.
+
+## 32. Pass 27 (2026-12-22): REVIEW, the character sheet
+
+Harness: `tools/wizardry6/oracle/sheet.py`. `LAB_1294` runs whole on the play screen of `screen4.py`. Stubs (logged): the four unported routines, the timed delay `LAB_005E`, the input flush `LAB_0170`, and the key queue. Vectors: `oracle/sheet-vectors.json` (synthetic: fonts, portraits, messages, class tables, item records, parties, stack kinds, pens, recipes) and `oracle/sheet-retail.json` (hashes only; the user's fonts, portraits, tables, messages and class tables with made-up items and parties); full sets go to `oracle/generated/`. Port: `tools/wizardry6/sheet.ts`; test `__tests__/sheet.test.ts` (picture and regions at every wait, final picture, generator, log, party records, globals; null controls).
+
+### 32.1 Dispatch
+
+`LAB_1294` (CODE+0x30b50) sets the blink counter A4-10596 to -1. State 0x11 calls `LAB_14FE` for the member in A4-15304. State 0x16 calls JT -32232 = `LAB_1705` (CODE+0x3ec20): the level-up screens after a fight or a meeting. That is not part of REVIEW and is not ported (`w6-levelup-screen`; the engine applies level-ups without the screen).
+
+### 32.2 The sheet `LAB_14FE`, harness
+
+Three windows: a framed panel (20,4) 20x16 for the lists, the sheet (0,0) 40x20 and the command window (0,20) 40x4. The state word takes A4-18608 (5 from the menu). Before every command `LAB_1446` redraws the sheet:
+
+* frame `LAB_12C1`;
+* left side `LAB_12E4`: portrait, identity, the numbers of the record, condition and timer icons, the load line (`LAB_12DB` sums the weights into +32; `LAB_12CF` gives the penalty by load percentage: up to 66 none, to 75, to 90, above; its stamina part is written to +421) and the six spell point pools `LAB_12E0`;
+* right column `LAB_1519`: armour class by part and the carried rows, equipped rows marked.
+
+The command list `LAB_1298` shows the items the member can use. Items: EQUIP, SPELL, TRADE, EXAMINE, BAG, COMBINE, USE, DROP, SKILL, EDIT, REVIEW (another member), EXIT. State 4 (A4-18608) and state 13 show a subset; a party of one has no TRADE or REVIEW; an empty inventory removes EXAMINE, USE and DROP; fewer than two rows removes COMBINE; a member with a condition or either of the bytes +292 / +293 has no SPELL or USE.
+
+### 32.3 The commands, harness
+
+* **EQUIP** `LAB_15F5`: section 14's rules with its screen. Each category's candidates are listed on the sheet with a NONE line; the hand icons in the member box follow the picks; after the categories each equipped item with a power asks yes / no.
+* **TRADE** `LAB_1453`: pick a member, type an amount of gold (8 digits, asked again until it is 0..gold), then pick rows while the receiver has room. Rows with flag bit 0 or 1 are refused. A stack asks a quantity (3 digits). The row joins the lowest matching stack with room, else takes the next carried row, else the next bag row.
+* **Number line** `LAB_1447`: Return ends, Backspace erases, other digits append up to the width; an empty line is 0.
+* **EXAMINE** `LAB_1538` with identification level 0: a window of the item's kind, the class / race letters or the spell it casts, whether this member can use it (kinds 0..3), the professions bits, hands or armour class, and the weight. It closes on Return or a click. The identification branches are only reached from spells and are not ported.
+* **BAG** `LAB_1331`: the bag window (up to 12 rows 10+); put a carried row in (not an equipped one), take one out, throw one away (not one with flag bit 6).
+* **COMBINE** `LAB_1479`: two carried rows, the second not equipped (the pair is swapped if needed). Equal stackables join up to 250; otherwise the nine recipes at A4-30570 (item, item, result) are tried (`LAB_1473`, `LAB_1471`; the result's count is rolled from the item record).
+* **DROP** `LAB_1305`: refused when the row's flags have bit 0, 1 or 6.
+* **REVIEW** `LAB_1402`: the party's member boxes (the same drawing as `LAB_03D8`), a name list and NONE; the sheet then shows that member.
+* **Input** `LAB_13F7`: a key of the string at message 300, or a click on a region.
+
+### 32.4 In the remake
+
+The engine's `options` mode continues into the sheet in the same replay (`options-run.ts`): state 0x11 after `LAB_0898` runs `reviewState`, with the same input list, so a save in the sheet restores. Its writes and the generator are committed when the sheet ends. SPELL, USE (after its row pick), SKILL and EDIT emit `not-ported` and return to the command list.
+
+### 32.5 Open
+
+* `w6-sheet-spell`: `LAB_13F0` (with `LAB_139E` and its effects).
+* `w6-sheet-use`: `LAB_142C`.
+* `w6-sheet-skill`: `LAB_143E` (with `LAB_165C` / `LAB_162F`).
+* `w6-sheet-edit`: `LAB_14F6` (rename, portrait, profession change).
+* `w6-levelup-screen`: state 0x16, `LAB_1705`.
+
+### 32.6 Rerun
+
+* `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/sheet.py tools/wizardry6/oracle/sheet-vectors.json --n 100 --seed 5 --keep 60`
+* the same with `sheet-retail.json --retail --n 45 --seed 7 --keep 30`
+* Tests: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/sheet.test.ts tools/wizardry6/remake/options.test.ts`. Other sets: `W6_SHEET`, `W6_SHEET_RETAIL`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

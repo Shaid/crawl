@@ -96,7 +96,7 @@ export interface OptCtx {
   stub?: ReadonlySet<'search' | 'open' | 'order'>;
 }
 
-const G = (c: OptCtx, d: number) => c.a4 + d;
+const G = (c: Pick<OptCtx, 'a4'>, d: number) => c.a4 + d;
 const W = (c: OptCtx, d: number) => s16(c.m.u16(G(c, d)));
 const P = (c: OptCtx, i: number) => c.a4 - 17922 + s16(i) * 0x1b0;
 const bytes = (s: string | undefined) => { const b = Uint8Array.from(s ?? '', (ch) => ch.charCodeAt(0) & 0xff); const z = b.indexOf(0); return z < 0 ? b : b.subarray(0, z); };
@@ -106,7 +106,7 @@ function cstr(m: W6Bytes, a: number, max = 256): Uint8Array {
   return Uint8Array.from(out);
 }
 /** LoadMessage (CODE+0x872): 79 characters at most; a missing id sets A4-22718 */
-function load(c: OptCtx, id: number): Uint8Array {
+export function load(c: Pick<OptCtx, 'm' | 'a4' | 'msg'>, id: number): Uint8Array {
   const t = c.msg(id & 0xffff);
   if (t === undefined) { c.m.w16(G(c, -22718), 1); return new Uint8Array(0); }
   c.m.w16(G(c, -22718), 0);
