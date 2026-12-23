@@ -1,5 +1,5 @@
 /**
- * The chest screen's time for the shell view (game-rules 40): which point of the replay (chest-run.ts) is on screen. The engine runs the
+ * The treasure module's time (victory lines, chest, hand-out) for the shell view (game-rules 40, 41): which point of the replay (chest-run.ts) is on screen. The engine runs the
  * game's pauses LAB_1B62 at once; here each new one is played, a pass every `PASS_MS` (two 10 ms timer requests, as the other wait loops),
  * with the sounds made before it. At an input wait the idle passes move the chest picture. Display only: nothing here reaches the engine.
  * Pure (no DOM).
@@ -10,8 +10,8 @@ import type { Mem } from '../combat';
 import { UndoMem } from './npc-view';
 
 export const PASS_MS = 20;
-/** the passes between two pictures of an input wait (the game draws on every tenth) and the pictures after which they repeat */
-const FRAME_PASSES = 10, CYCLE = 6;
+/** the passes between two pictures of an input wait (the game draws on every tenth) and the pictures after which they repeat (6 of the chest, 4 of the page mark) */
+const FRAME_PASSES = 10, CYCLE = 12;
 
 export interface ChestReplay { info: ChestScreenInfo; undo: [number, number][] }
 

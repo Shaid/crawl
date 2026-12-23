@@ -30,6 +30,7 @@ export class MenuBytes implements W6Bytes {
   w8(a: number, v: number): void { this.over.set(a, v & 0xff); }
   u16(a: number): number { return (this.u8(a) << 8) | this.u8(a + 1); }
   w16(a: number, v: number): void { this.w8(a, v >> 8); this.w8(a + 1, v); }
+  w32(a: number, v: number): void { this.w16(a, v >>> 16); this.w16(a + 2, v); }
   u32(a: number): number { return ((this.u16(a) << 16) | this.u16(a + 2)) >>> 0; }
   s8(a: number): number { return (this.u8(a) << 24) >> 24; }
   s16(a: number): number { return (this.u16(a) << 16) >> 16; }

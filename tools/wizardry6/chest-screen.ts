@@ -69,30 +69,30 @@ export interface ChestCtx extends CampCtx {
   bank: W6PicBank;
 }
 
-const G = (c: ChestCtx, d: number) => c.a4 + d;
-const W = (c: ChestCtx, d: number) => s16(c.m.u16(G(c, d)));
-const Wr = (c: ChestCtx, d: number, v: number) => c.m.w16(G(c, d), v & 0xffff);
-const P = (c: ChestCtx, i: number) => c.a4 - 17922 + s16(i) * 0x1b0;
-const tctx = (c: ChestCtx): Ctx => ({ m: c.m, a4: c.a4, rng: { random: (n: number) => c.random(n) } }) as unknown as Ctx;
-const sound = (c: ChestCtx, n: number) => c.fx.push(['jt-32634', hex16(n)]);
+export const G = (c: ChestCtx, d: number) => c.a4 + d;
+export const W = (c: ChestCtx, d: number) => s16(c.m.u16(G(c, d)));
+export const Wr = (c: ChestCtx, d: number, v: number) => c.m.w16(G(c, d), v & 0xffff);
+export const P = (c: ChestCtx, i: number) => c.a4 - 17922 + s16(i) * 0x1b0;
+export const tctx = (c: ChestCtx): Ctx => ({ m: c.m, a4: c.a4, rng: { random: (n: number) => c.random(n) } }) as unknown as Ctx;
+export const sound = (c: ChestCtx, n: number) => c.fx.push(['jt-32634', hex16(n)]);
 
-function cstr(c: ChestCtx, a: number, max = 256): Uint8Array {
+export function cstr(c: ChestCtx, a: number, max = 256): Uint8Array {
   const out: number[] = [];
   for (let i = 0; i < max; i++) { const v = c.m.u8(a + i); if (!v) break; out.push(v); }
   return Uint8Array.from(out);
 }
 const bytes = (s: string | undefined) => { const b = Uint8Array.from(s ?? '', (ch) => ch.charCodeAt(0) & 0xff); const z = b.indexOf(0); return z < 0 ? b : b.subarray(0, z); };
-function load(c: ChestCtx, id: number): Uint8Array {
+export function load(c: ChestCtx, id: number): Uint8Array {
   const t = c.msg(id & 0xffff);
   Wr(c, CD.missing, t === undefined ? 1 : 0);
   return bytes(t).subarray(0, 79);
 }
-function poke(c: ChestCtx, d: number, b: Uint8Array): void { for (let k = 0; k < b.length; k++) c.m.w8(G(c, d) + k, b[k]!); c.m.w8(G(c, d) + b.length, 0); }
-const region = (c: ChestCtx, k: number, x0: number, y0: number, x1: number, y1: number) => {
+export function poke(c: ChestCtx, d: number, b: Uint8Array): void { for (let k = 0; k < b.length; k++) c.m.w8(G(c, d) + k, b[k]!); c.m.w8(G(c, d) + b.length, 0); }
+export const region = (c: ChestCtx, k: number, x0: number, y0: number, x1: number, y1: number) => {
   const a = G(c, MD.regions) + 4 * k;
   c.m.w8(a, x0); c.m.w8(a + 1, y0); c.m.w8(a + 2, x1); c.m.w8(a + 3, y1);
 };
-const gotoTile = (c: ChestCtx, win: W6Win, x: number, y: number, ch: number, font: number) => { c.s.gotoxy(win, x, y); c.s.putTile(win, ch & 0xff, font); };
+export const gotoTile = (c: ChestCtx, win: W6Win, x: number, y: number, ch: number, font: number) => { c.s.gotoxy(win, x, y); c.s.putTile(win, ch & 0xff, font); };
 
 // ---- the idle pass ---------------------------------------------------------------------------------------------------------------------
 /** LAB_1B41(step) (CODE+0x49...): one cel of the trap's flash (slot 0); the next step, or -1 */
@@ -135,7 +135,7 @@ export function chestFrame(c: ChestCtx): void {
   if (W(c, CH.trapAnim) === 1) sound(c, 5);
 }
 /** one idle pass of LAB_1B89 / LAB_1B62; `saved` with `run` = the input wait's blink */
-function pass(c: ChestCtx, run: Run | null, saved: number): void {
+export function pass(c: ChestCtx, run: Run | null, saved: number): void {
   if (W(c, CH.tick) === 0) {
     Wr(c, CH.torch, (W(c, CH.torch) + 1) % 2);
     chestFrame(c);
@@ -160,7 +160,7 @@ export function* chestPause(c: ChestCtx, n: number): ChestGen<void> {
   for (let i = 0; i < k; i++) pass(c, null, 0);
 }
 /** LAB_1B89(keys, regions) (CODE+0x4a...): a mapped key (its index in A4-3246) or, in mouse mode, a click in a region */
-function* chestInput(c: ChestCtx, run: Run | null, prompt: CampWait['prompt'], member: number): ChestGen<{ v: number; click: boolean }> {
+export function* chestInput(c: ChestCtx, run: Run | null, prompt: CampWait['prompt'], member: number): ChestGen<{ v: number; click: boolean }> {
   const saved = W(c, CH.torch);
   if (W(c, PD.blink) !== -1) run?.blinkStep();
   Wr(c, MD.clicked, 0);
@@ -191,7 +191,7 @@ function* chestInput(c: ChestCtx, run: Run | null, prompt: CampWait['prompt'], m
 
 // ---- row 18, the message window, the member boxes -------------------------------------------------------------------------------------
 /** LAB_1BAD(id, col) (CODE+0x4a...): row 18 refilled, message `id` in tiles at `col` over twenty blanks */
-function row18Line(c: ChestCtx, id: number, col: number): void {
+export function row18Line(c: ChestCtx, id: number, col: number): void {
   const { s, ws } = c, r18 = ws.row18;
   s.fillDivider(r18, r18, 0); s.dividerMark(r18, r18, 0);
   s.begin(r18);
@@ -202,14 +202,14 @@ function row18Line(c: ChestCtx, id: number, col: number): void {
   s.end(r18);
 }
 /** LAB_0020 (CODE+0x3f4): blanks over the cells x0..x1, y0..y1 */
-function blanks(c: ChestCtx, win: W6Win, x0: number, y0: number, x1: number, y1: number): void {
+export function blanks(c: ChestCtx, win: W6Win, x0: number, y0: number, x1: number, y1: number): void {
   const t = new Uint8Array(Math.max(0, x1 - x0 + 1)).fill(0x20);
   for (let y = y0; y <= y1; y++) { c.s.gotoxy(win, x0, y); c.s.putsText(win, t, 0); }
 }
-const msgWin = (c: ChestCtx) => c.ws.msg;
+export const msgWin = (c: ChestCtx) => c.ws.msg;
 /** LAB_1BE6(window, row, text, sound, pen) (CODE+0x4b...): the row blanked, a short pause, the text centred, the pause A4-18604 */
-function* banner(c: ChestCtx, text: Uint8Array, snd: number, pen: number): ChestGen<void> {
-  const win = msgWin(c), y = W(c, CH.row);
+export function* banner(c: ChestCtx, text: Uint8Array, snd: number, pen: number, y = W(c, CH.row)): ChestGen<void> {
+  const win = msgWin(c);
   blanks(c, win, 0, y, 0x27, y);
   yield* chestPause(c, 1);
   c.s.gotoxy(win, 20 - trunc((text.length + 1) / 2), y);

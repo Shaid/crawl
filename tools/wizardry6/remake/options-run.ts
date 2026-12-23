@@ -119,7 +119,9 @@ export function runOptions(base: W6Bytes, info: OptInfo, deps: OptDeps, target?:
 }
 
 /** the level-up screens in progress (state 0x16, levelup.ts): replayed like the options menu; `then` = what the engine does afterwards */
-export interface LevelInfo { rng0: [number, number, number]; inputs: OptInput[]; mouse: number; then: 'fight' | 'spot' }
+export interface LevelInfo { rng0: [number, number, number]; inputs: OptInput[]; mouse: number; then: 'fight' | 'spot';
+  /** saves from before the treasure module: found items still to hand out */
+  loot?: boolean }
 export interface LevelRun { mem: MenuBytes; rng: W6Rng; wait: SheetWait | null; done: boolean; fx: Effect[] }
 export type LevelDeps = Omit<OptDeps, 'cache'> & { sheet: NonNullable<OptDeps['sheet']>; xp: (cls: number) => readonly number[] };
 

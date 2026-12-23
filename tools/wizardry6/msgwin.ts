@@ -40,6 +40,8 @@ export interface W6BoxOptions {
   delaySetting: number;
   /** A4-15098: the sound loaded in slot 14 (-1 = none); updated by `~` */
   sound: { slot: number };
+  /** the chest module's copy LAB_1B83 / LAB_1B76 (CODE+0x4a256): no `~` control, and the rows 18 / 24 are left as the caller has them */
+  chest?: boolean;
 }
 
 /**
@@ -50,8 +52,7 @@ export interface W6BoxOptions {
 export function* messageBox(s: W6Screen, ws: W6PlayWindows, id: number, mode: number, msg: (id: number) => string | undefined, o: W6BoxOptions): Generator<W6BoxStep, void, void> {
   const colour = o.colour ?? 5;
   let row = 0, lastCol = 0;
-  s.begin(ws.row18);
-  s.begin(ws.row24);
+  if (!o.chest) { s.begin(ws.row18); s.begin(ws.row24); }
   const box = s.create(0, 0x13, 0x28, 5, 0x14, -1, 0, 1);
   function* pageEnd(m: number): Generator<W6BoxStep, void, void> {   // LAB_059E
     if (m === 1) { yield { kind: 'delay', n: o.delaySetting }; return; }
@@ -66,7 +67,7 @@ export function* messageBox(s: W6Screen, ws: W6PlayWindows, id: number, mode: nu
     let p = 0;
     for (;;) {                                        // LAB_05A2: the control characters
       const k = b[p] ? CONTROLS.indexOf(b[p]!) : -1;
-      if (k < 0) break;
+      if (k < 0 || (k === 6 && o.chest)) break;
       p++;
       if (k === 0) row++;
       else if (k === 1) yield { kind: 'delay', n: o.delaySetting };
@@ -93,8 +94,7 @@ export function* messageBox(s: W6Screen, ws: W6PlayWindows, id: number, mode: nu
   }
   yield* pageEnd(mode);
   s.destroy(box, 0);
-  s.end(ws.row18);
-  s.end(ws.row24);
+  if (!o.chest) { s.end(ws.row18); s.end(ws.row24); }
 }
 
 /** the global tick counter A4-11722 (0..9) the wait loops share */

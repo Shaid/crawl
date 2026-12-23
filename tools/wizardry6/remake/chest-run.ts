@@ -1,6 +1,8 @@
 /**
- * The W6 remake's chest screen (mode 'chest', game-rules section 40): LAB_1DA4's preparation and LAB_1D5C (chest-screen.ts, harness-checked)
- * driven by the player's keys and clicks.
+ * The W6 remake's treasure module (mode 'chest', game-rules sections 40 and 41): LAB_1B3A (victory.ts, harness-checked) with the chest screen
+ * LAB_1D5C (chest-screen.ts) driven by the player's keys and clicks. `flow` says where it is entered: a won fight ('won', state 0xf), a treasure
+ * spot ('spot', state 0x15), the treasure step alone ('chest', a debug command) or the hand-out alone ('handout', saves from before the
+ * hand-out screen).
  *
  * As the NPC meeting and SPELL / USE (camp-run.ts) the run sits on a copy-on-write layer over the engine's memory and on its own copy of
  * the generator, from the state it began in (`ChestScreenInfo`) with the inputs given so far; nothing reaches the engine state until the
@@ -14,20 +16,21 @@ import { W6Rng } from '../rules';
 import type { Effect } from '../combat';
 import type { W6Bytes } from '../combat-screen';
 import { W6PicBank, SLOT_OFFSETS, D as SCENE, SEC8_SIZE } from '../combat-screen';
-import { chestSetup, chestScreen, CHEST_SLOTS, type ChestInput, type ChestWait, type ChestCtx } from '../chest-screen';
+import { chestSetup, CHEST_SLOTS, type ChestGen, type ChestInput, type ChestWait } from '../chest-screen';
+import { VD, foundNames, handOut, treasureStep, victoryScreen, type VictoryCtx } from '../victory';
 import type { MenuInput } from '../combat-menu';
 import { MenuBytes } from './menu';
 import { headlessNpcTarget, type NpcTarget } from './npc-run';
 import { A4 } from './image';
 
-/** the pause setting A4-18604 as the game's start-up leaves it (CODE+0x48c8; the engine's image holds 0: TODO w6-delay-word) */
-const DELAY = 16;
 /** where the chest's record is put (the game's local of LAB_1D76) */
 export const CHEST_ADDR = 0x4a0000;
 
-export interface ChestScreenInfo { rng0: [number, number, number]; inputs: MenuInput[]; mouse: number; rec: number[] }
+export type TreasureFlow = 'won' | 'spot' | 'chest' | 'handout';
+/** `rec`: the treasure record (section 7), empty without a treasure */
+export interface ChestScreenInfo { rng0: [number, number, number]; inputs: MenuInput[]; mouse: number; rec: number[]; flow: TreasureFlow }
 export interface ChestRun {
-  mem: MenuBytes; rng: W6Rng; wait: ChestWait | null; done: boolean; ret: number | null; fx: Effect[]; target: NpcTarget;
+  mem: MenuBytes; rng: W6Rng; wait: ChestWait | null; done: boolean; fx: Effect[]; target: NpcTarget;
   /** the pauses reached, in order: their passes and the number of effects made before each */
   pauses: { n: number; at: number }[];
 }
@@ -51,37 +54,38 @@ function chestBank(m: W6Bytes, deps: ChestDeps): W6PicBank {
   return bank;
 }
 
-/** run the chest screen over `base` from `info` to its next input wait (or its end) */
+function* flowOf(c: VictoryCtx, flow: TreasureFlow): ChestGen<void> {
+  const w = (d: number, v: number) => c.m.w16(A4 + d, v);
+  if (flow === 'won' || flow === 'spot') { w(VD.state, flow === 'won' ? 0xf : 0x15); yield* victoryScreen(c); return; }
+  chestSetup(c);
+  if (flow === 'chest') { w(VD.after, 0xf); yield* treasureStep(c); } else { foundNames(c); yield* handOut(c); }
+}
+
+/** run the module over `base` from `info` to its next input wait (or its end) */
 export function runChest(base: W6Bytes, info: ChestScreenInfo, deps: ChestDeps, target?: NpcTarget, preview?: ChestPreview, redraw?: () => void): ChestRun {
   const m = new MenuBytes(base);
   const t = target ?? headlessNpcTarget(deps.msg);
   const rng = new W6Rng(info.rng0);
   const fx: Effect[] = [];
   m.w16(A4 - 18598, info.mouse);
-  m.w16(A4 - 18604, DELAY);
-  info.rec.forEach((b, k) => m.w8(CHEST_ADDR + k, b));
   for (const d of [-3120, -3118, -3130, -3132, -3134]) m.w16(A4 + d, 0);
-  const c: ChestCtx = { s: t.screen, ws: t.windows, m, a4: A4, msg: deps.msg, random: (n) => rng.random(n), item: deps.item, fx, bank: chestBank(m, deps), redraw: redraw ?? (() => {}) };
-  chestSetup(c);
-  const g = chestScreen(c, CHEST_ADDR);
+  const c: VictoryCtx = { recAt: CHEST_ADDR, treasure: () => Uint8Array.from(info.rec), s: t.screen, ws: t.windows, m, a4: A4, msg: deps.msg, random: (n) => rng.random(n), item: deps.item, fx, bank: chestBank(m, deps), redraw: redraw ?? (() => {}) };
+  const g = flowOf(c, info.flow);
   const pauses: { n: number; at: number }[] = [];
   let k = 0;
-  const at = (wait: ChestWait | null, ret: number | null): ChestRun => {
-    if (ret !== null) { m.over.delete(A4 - 18604); m.over.delete(A4 - 18603); }   // the start-up's value is not this screen's to commit
-    return { mem: m, rng, wait, done: ret !== null, ret, fx, target: t, pauses };
-  };
+  const at = (wait: ChestWait | null): ChestRun => ({ mem: m, rng, wait, done: wait === null, fx, target: t, pauses });
   for (let r = g.next(); ;) {
-    if (r.done) return at(null, r.value);
+    if (r.done) return at(null);
     const w = r.value;
     if (w.kind === 'delay') {
       const n = pauses.push({ n: w.n!, at: fx.length }) - 1;
-      if (preview?.pause === n) { g.next({ hold: preview.passes }); return at(w, null); }
+      if (preview?.pause === n) { g.next({ hold: preview.passes }); return at(w); }
       r = g.next({ tick: w.n! } as ChestInput);
       continue;
     }
     if (k >= info.inputs.length) {
       if (preview && preview.pause === undefined && preview.passes > 0) r = g.next({ tick: preview.passes } as ChestInput);
-      return at(r.done ? null : r.value, r.done ? r.value : null);
+      return at(r.done ? null : r.value);
     }
     r = g.next(info.inputs[k++]!);
   }

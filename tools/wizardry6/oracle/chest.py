@@ -130,8 +130,9 @@ def emu_class():
     return EmuChest
 
 
-def run(v, files, agent, pics, sec8):
-    e = setup4(v, files, emu=emu_class())
+def run(v, files, agent, pics, sec8, emu=None, body=None, extra=None):
+    """`emu` / `body(e, rec)` / `extra(e)`: victory.py's class, entry and extra outputs on the same set-up (default: this file's chest screen)"""
+    e = setup4(v, files, emu=emu or emu_class())
     from screen import FLUSH
     e.call(FLUSH)
     e.bg, e.rows = v['bg'], 1
@@ -164,8 +165,11 @@ def run(v, files, agent, pics, sec8):
     rec = e.alloc(128)
     e.uc.mem_write(rec, bytes.fromhex(v['chest']))
     try:
-        e.run_range(c_off('LAB_1DA4'), 0x504de)
-        ret = e.call(c_off('LAB_1D5C'), [(rec, 4)], max_insn=2_000_000_000)
+        if body:
+            ret = body(e, rec)
+        else:
+            e.run_range(c_off('LAB_1DA4'), 0x504de)
+            ret = e.call(c_off('LAB_1D5C'), [(rec, 4)], max_insn=2_000_000_000)
     except RuntimeError:
         if e.abort: raise Abort(e.abort)
         raise
@@ -177,7 +181,7 @@ def run(v, files, agent, pics, sec8):
             'globals': [e.r16(e.a4(d)) for d in GLOBALS],
             # with the user's messages the buffers hold the trap's name: hashes only
             'buffers': [sha(bytes(e.uc.mem_read(e.a4(d), k))) if v['retail'] else bytes(e.uc.mem_read(e.a4(d), k)).hex() for d, k in BUFFERS],
-            'effectsOut': [e.r16(e.a4(-18138) + 2 * k) for k in range(11)]}
+            'effectsOut': [e.r16(e.a4(-18138) + 2 * k) for k in range(11)], **(extra(e) if extra else {})}
 
 
 def make_agent(r, v):

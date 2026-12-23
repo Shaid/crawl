@@ -69,10 +69,6 @@ export class W6Keys {
           }
         }
         return null;
-      case 'loot':
-        if (code === 'KeyT') return { kind: 'takeAll' };
-        if (code === 'KeyL') return { kind: 'leaveLoot' };
-        return null;
       case 'fountain':
         // the member pick (LAB_0768): 1-6 select, Return drinks, L / Esc leaves
         if (code === 'Enter' || code === 'Space') return { kind: 'drink', who: this.sel };
@@ -150,7 +146,7 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
   out.push(`level ${v.levelId} region ${v.region} (${v.local.x},${v.local.y}) ${'NESW'[v.pose.facing]}  clock ${v.clock}  ${v.mode.toUpperCase()}${v.gameOver ? ' - GAME OVER' : ''}  ahead: ${v.ahead.door === 'none' ? ['open', 'doorway', 'wall', 'door'][v.ahead.code] : v.ahead.door + ' door'}`);
   v.party.forEach((p, i) => out.push(`${i === k.sel ? '>' : ' '}${i + 1} ${p.name.padEnd(9)} ${p.cls.padEnd(9)} L${String(p.level).padEnd(2)} ${String(p.hp).padStart(3)}/${String(p.maxHp).padEnd(3)} st${String(p.stamina).padStart(3)} xp${p.xp}${p.cond ? ` cond ${p.cond}` : ''}${p.tired ? ' tired' : ''}`));
   if (v.fight) out.push(`round ${v.fight.round}${v.fight.scripted ? ' (scripted)' : ''}: ${v.fight.groups.map(g => `${g.name} x${g.living}`).join(', ')}   ${v.fight.menu ? 'orders: click the menu or use cursor keys + Return; ' : ''}debug: Space round, 1-6 select, Z attack, C cast, F run, H hide`);
-  if (v.loot.length) out.push(`loot: ${v.loot.map(l => `${l.name}${l.qty > 1 ? ` x${l.qty}` : ''}${l.mustTake ? '!' : ''}`).join(', ')}   T take all, L leave`);
+  if (v.loot.length) out.push(`loot: ${v.loot.map(l => `${l.name}${l.qty > 1 ? ` x${l.qty}` : ''}${l.mustTake ? '!' : ''}`).join(', ')}   cursor keys + Return, or click`);
   if (v.mode === 'fountain') out.push('a fountain: 1-6 pick a member, Return drinks, L leaves');
   if (v.npc) {
     const k = v.npc.wait?.kind;
@@ -159,7 +155,8 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
     out.push(`meeting ${v.npc.name}: ${how}`);
     for (const row of v.npc.talk) if (row) out.push(`  ${row}`);
   }
-  if (v.chest) out.push(`a chest${v.chest.letters ? `, letters ${v.chest.letters}` : ''}: cursor keys + Return, or click`);
+  if (v.chest?.wait?.prompt === 'page') out.push('Return, or click');
+  else if (v.chest && !v.loot.length) out.push(`a chest${v.chest.letters ? `, letters ${v.chest.letters}` : ''}: cursor keys + Return, or click`);
   const me = v.party[k.sel];
   if (v.mode === 'explore' && me) {
     const worn = new Map(me.equipped.map(e => [e.row, e.cat]));

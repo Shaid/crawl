@@ -1,4 +1,4 @@
-/** The run of chest-screen.test.ts (kept apart so a script can replay one vector): see that file. */
+/** The run of chest-screen.test.ts and victory.test.ts (`Body`; kept apart so a script can replay one vector): see that file. */
 import { createHash } from 'node:crypto';
 import type { Effect } from '../combat.ts';
 import { Mem } from '../combat.ts';
@@ -24,7 +24,9 @@ export function background(s: W6Screen, seed: number): void {
   for (let p = 0; p < 4; p++) for (let i = 0; i < PLANE; i++) s.draw[p * PLANE + i] = (i * 7 + p * 13 + seed * 31 + Math.floor(i / 40) * 3) & 0xff;
 }
 
-export function chestRun(v: any, env: Env, onWait?: (k: number, pic: Uint8Array) => void) {
+/** another routine on the same set-up (victory.test.ts): its generator and what it records besides */
+export interface Body { gen(c: any, m: Mem, v: any): Generator<ChestWait, any, ChestInput>; extra(m: Mem, v: any, hex: (a: number, n: number) => string): Record<string, unknown>; keys: string[] }
+export function chestRun(v: any, env: Env, onWait?: (k: number, pic: Uint8Array) => void, body?: Body) {
   const msg = env.msg(v);
   const inp = inputOf({ ...v, explore: true }, env.files, env.tables(v), msg);
   inp.party.forEach((p, i) => { for (const [o, x] of Object.entries<number>(v.party[i].menu)) p.rec[Number(o)] = x; });
@@ -58,10 +60,10 @@ export function chestRun(v: any, env: Env, onWait?: (k: number, pic: Uint8Array)
   const rng = new W6Rng(v.rng);
   const fx: Effect[] = [];
   const c = { s, ws, m, a4: A4, msg, random: (n: number) => rng.random(n), item: () => new Uint8Array(74), fx, bank, redraw: () => background(s, v.bg) };
-  chestSetup(c);
-  const g = chestScreen(c, CHEST);
+  let g: Generator<ChestWait, any, ChestInput>;
+  if (body) g = body.gen(c, m, v); else { chestSetup(c); g = chestScreen(c, CHEST); }
   const ev: any[] = v.events;
-  let e = 0, ret: number | null = null;
+  let e = 0, ret: number | null | undefined = null;
   const waits: { pic: string; regions: number[][]; n?: number }[] = [];
   for (let r = g.next(); ;) {
     if (r.done) { ret = r.value; break; }
@@ -83,14 +85,16 @@ export function chestRun(v: any, env: Env, onWait?: (k: number, pic: Uint8Array)
     // with the user's messages the buffers hold the trap's name: hashes only
     buffers: BUFFERS.map(([d, n]) => (v.retail ? sha(Buffer.from(hex(A4 + d, n), 'hex')) : hex(A4 + d, n))),
     effectsOut: Array.from({ length: 11 }, (_, k) => m.u16(A4 - 18138 + 2 * k)),
+    ...body?.extra(m, v, hex),
   };
 }
 const KEYS = ['waits', 'events', 'ret', 'sounds', 'partyOut', 'globals', 'buffers', 'effectsOut', 'rng_out', 'final'] as const;
 const ref = (v: any): any => ({ ...Object.fromEntries(KEYS.map((k) => [k, v[k]])), events: v.events.length });
-export function chestDiff(v: any, env: Env): string | null {
+export function chestDiff(v: any, env: Env, body?: Body): string | null {
   try {
-    const a: any = chestRun(v, env), b = ref(v);
-    const k = KEYS.find((x) => JSON.stringify(a[x]) !== JSON.stringify(b[x]));
+    const a: any = chestRun(v, env, undefined, body), b = { ...ref(v), ...Object.fromEntries((body?.keys ?? []).map((k) => [k, v[k]])) };
+    if (body) a.ret = b.ret;                                     // LAB_1B3A returns nothing
+    const k = [...KEYS, ...(body?.keys ?? [])].find((x) => JSON.stringify(a[x]) !== JSON.stringify(b[x]));
     if (!k) return null;
     if (k === 'waits') {
       let i = a.waits.findIndex((w: any, j: number) => JSON.stringify(w) !== JSON.stringify(b.waits[j]));

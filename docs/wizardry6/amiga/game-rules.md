@@ -438,7 +438,7 @@ Method as before (`oracle/combat4.py`): the routine runs under Unicorn on synthe
 > **Pass 7 (2026-11-26, section 12):** the chest trap effects, damage / status / condition helpers, the trap picker, chest inspect, can-act, the pick-lock tumbler game and thief-skill training are harness-verified.
 > **Read from code, not executed:** the chest menu, the out-of-combat cast LAB_1D0D, the pre-roll chest step LAB_1D5C, group renumbering and the mist transformation in LAB_09DC, thief skills other than disarm, inspect.
 > **Established absent (code census, 11.3):** monster flee, monster morale, encounter-start surprise rolls, monsters using hide or run.
-> **Open:** the other 19 entity kinds of LAB_06B6 (11.5); map-side cloud decay; the item divvy screen LAB_1D2D input loop (UI); the generator seed. TODO ids: `w6-victory-flow`, `w6-world-rules`, `w6-stubbed-entity-kinds`, `w6-rng-seed`.
+> **Open:** the other 19 entity kinds of LAB_06B6 (11.5); map-side cloud decay; the generator seed (the hand-out screen is done, section 41). TODO ids: `w6-world-rules`, `w6-stubbed-entity-kinds`, `w6-rng-seed`.
 
 ### 10.1 Status
 
@@ -536,6 +536,8 @@ Done as a census of every writer of the relevant bytes in `Bane.asm` (grep of th
 Conclusion: **the game has no monster flee, morale or surprise rule**; a remake must not invent one. The 100 percent evidence for the compaction and upkeep is the harness in 11.4; the census itself is **code** (static, complete for the displacement forms searched; computed addressing through an index register would not show up, which is why the group-count and state writers were cross-checked through the compaction).
 
 ### 11.4 The end of a fight (**harness**)
+> **Correction (pass 35):** `LAB_0AB0` runs after every round, not once per fight, so "once per member per fight" below is once per round (section 42). The screens around the split and the roll, and the hand-out, are section 41.
+
 The victory handler `LAB_0AB0` (`CODE+0x192c2`) runs: `LAB_0A03` (party), `LAB_09DC` (monster groups 1..), `LAB_09C8(6)` (allies), `LAB_0AA2` (decay), the death handlers when the party fled or lost (`-15130 = 1`), else state 0xb; the victory screen then runs `LAB_1DA1` (XP split, treasure).
 * **Member upkeep `LAB_09BA(group, i, a, b)`, once per member per fight** (party in `LAB_0A03` with `a = record +418`, `b = record +419`; monsters in `LAB_09C8` with `a = monster record +215`, `b = 0`): while the exhaustion counter `+16` is set, stamina regenerates `Random(max*5/100) + 1` (capped); stamina at or below 0 becomes 0 and sets `+16 = Random(6) + 6`; HP changes by `a - b - poison(+35)`, capped at the maximum; at or below 0 the member dies (HP 0, stamina 0, state 3, returns 1). A dead monster frees its formation cell (`+42`: three tables at `-15124`, `-15114`, `-15160`) and, if its record's `+220` bit 0 is set, sets the unique-slain bit `record[+218]` in the array at `-30150(A4)`. Then the ten status counters `+14..+23` fall by one (0xff permanent), poison `+35` clears when counter `+19` is 0, initiative `+41` moves one step to 0, blink `+36` falls, hide state 3 clears. **Monster record `+215` is a per-fight hit point regeneration** (open item `+0xd7` of `monster-stat-block` answered); poison and the party's `+418` / `+419` drains are applied here for a whole fight at once.
 * `LAB_0A03` (`postCombatFull`): upkeep for every member below state 3, the death handler `LAB_0A1E` for those that died (UI, recorded), write-back `LAB_0A02` for all, then the sort and the wiped (8) / fled (0x17) decision of 10.2. A poison death after the last blow can therefore wipe the party.
@@ -543,7 +545,7 @@ The victory handler `LAB_0AB0` (`CODE+0x192c2`) runs: `LAB_0A03` (party), `LAB_0
 * `LAB_0AA2` (`decayBuffs`): group trailer `+396..+401` lose `max(1, v / d)` with `d` = 10, 10, 12, 12, 20 and a flat 1; `+402..+405` (clouds) lose 1; `-18120` follows the party's `+400` while `-18122 > 0`.
 * `LAB_0A02`: HP `+2` to record `+24`, stamina `+6` to `+28`, state `+34` to `+417`, counters `+14..+23` to `+290..+299`, poison `+35` to `+420`.
 * **XP split `LAB_1D9A`:** pool `-15300` divided (signed 32-bit) by the number of members with `+417 == 0`; each gets it added at `+12`. No living member divides by zero (not reached in play after the wipe check, except an all-impaired party: unverified).
-* **Treasure roll `LAB_1D76`:** after the chest pre-step `LAB_1D5C` (UI), the record (`ReadSection(7, id)`, 40 bytes: six `{A u16, B u16, type u8, pct u8}`) is rolled per entry with `Random(100) < pct`: type 1 gold `Random(A - B) + B`, type 2 item `A + Random(B)` (kept when > 0), type 4 bonus XP `A * B`, anything else nothing. Nobody living: state 8. Gold is divided among the living (signed); each listed item reads its record (`ReadSection(1)`): kinds the table at `-31716(A4)` marks 1 roll `base + count` dice of `sides` (bytes `+20..+23`) for a quantity, else 1; per item `-8674` quantity, `-3112` quantity times the record word `+30` (value), `-8464` record byte `+61`, `-3100` record bit 1 of `+59`; the living gain the bonus XP at `+12` and the gold share at `+20`. The loot-divvy screen `LAB_1D2D` (giving items to characters) is UI and stays open (`w6-victory-flow`).
+* **Treasure roll `LAB_1D76`:** after the chest pre-step `LAB_1D5C` (UI), the record (`ReadSection(7, id)`, 40 bytes: six `{A u16, B u16, type u8, pct u8}`) is rolled per entry with `Random(100) < pct`: type 1 gold `Random(A - B) + B`, type 2 item `A + Random(B)` (kept when > 0), type 4 bonus XP `A * B`, anything else nothing. Nobody living: state 8. Gold is divided among the living (signed); each listed item reads its record (`ReadSection(1)`): kinds the table at `-31716(A4)` marks 1 roll `base + count` dice of `sides` (bytes `+20..+23`) for a quantity, else 1; per item `-8674` quantity, `-3112` quantity times the record word `+30` (weight in tenths; earlier called value), `-8464` record byte `+61`, `-3100` record bit 1 of `+59`; the living gain the bonus XP at `+12` and the gold share at `+20`. The loot-divvy screen `LAB_1D2D` (giving items to characters) is section 41.2.
 * **Not ported:** `LAB_09DC`'s second half (moving later groups down when a group empties, and the formation-cell values 0x0b / 0x0c that become 3 / 4 and set `-15154` / `-15152`: the mist transformation bookkeeping, **code**), and `LAB_1DA4`, the chest variant of the treasure routine (return state 0x15, raises `-18148`).
 
 ### 11.5 World rules, what is read and what is open
@@ -629,6 +631,8 @@ Method as passes 2-6 (`oracle/combat6.py`, same footprint rule: the TypeScript p
 **Superseded by section 20 (pass 15)**, which ports kinds 2, 8, 9, 10, 11, 21-25 and corrects kind 2 (a pusher) and state 0x15 (the treasure step). Original notes: **Not ported (smallest next steps):** 8's `LAB_05E0` (an ambush / random check using `-18130`, `-18128`: reads, per member, skill bytes and `Random(level*10+110)`), 2's `LAB_05BB` (a second message form), 7's door state beyond what `movement.ts` models (parity-verified), 9 `LAB_061D` (a pit / hazard with per-member saves: calls `LAB_060E`, `LAB_060A`, `LAB_0614` presentation + effect routines), 10 `LAB_05F1` (404 bytes, per-level flag arrays), 11 `LAB_05F6`, 12 `LAB_0674` (a code-entry puzzle driven by the menu choice routine `LAB_07D2`), 13 `LAB_068C` (a text riddle: compares the typed answer with message text, retail data), 21 to 25 (shop / healing fountain / party-wide effects: `LAB_069B` heals, drains and cures every member by a table of effect bits, with a member-pick menu `LAB_0768`). All are interleaved with window and text-entry loops that run until `-22718(A4)` (a text-exhausted flag) and need the message text for their result; the harness approach (stub the window calls, set `-22718`) applies unchanged, one maker per handler like `kind4` / `k3`.
 
 ### 12.5 Victory loot and the group renumbering (**harness**)
+> **Correction (pass 35):** the renumbering runs after every round (section 42). `LAB_1D2D` is now harness-verified whole (section 41.2).
+
 * **`LAB_09DC` renumbering** (`endcombat.ts` `renumberGroups`, with `placeFormation` = `LAB_09B5`; 1,000 vectors, 0 mismatches, subset `oracle/renumber-vectors.json`): each group 1.. is compacted (`LAB_09C8`); a non-empty group moves down into the first free slot (416-byte struct and 222-byte monster record copied, members re-placed by `LAB_09B5`, old count cleared); a group that stays has its mist members (cell 0x0b / 0x0c) turned into cells 3 / 4 once each (`-15154` / `-15152` record the group, `-15148` / `-15146` cleared). `-15140` becomes the groups left; none left sets state 0x0f (unless 8) and `-15130 = 1`. **Quirk:** the occupancy table at `-15160` is words indexed `row*10 + col*2`, the two byte tables `row*5 + col`. `LAB_09B5` frees a member's three grid entries and takes its template cell (`-31734 + row*5 + col`, 0xff = none) when free; the front-left cell (row 1, col 0) draws column `Random(2)+1` of row 1 and falls to the other column if taken. Layout/picture callees (`LAB_09AF`, `LAB_0A87`, `LAB_0973`, `LAB_09D7`) are logged; `LAB_09D0` is `evade` (encounter.ts).
 * **Loot hand-out** (`divvy.ts`, vectors give 1,500 / listdel 1,500 / chest1da4 1,500, 0 mismatches): `giveItem` = `LAB_1D12` (+`LAB_1D10` weight): stack on a same-id stackable slot with count + quantity <= 250 (searched from the end of the first area, then the second), else a new slot (first area while under 10, then second area slots 10..21), 22 full = -1; the slot word `+2` takes record `+30`, flag byte `+7` takes bits 8/4/16/32/2 of record `+59` into bits 2/3/4/5/6; weight `+32` rebuilt. `removeListEntry` = `LAB_1D2A` shifts the five parallel lists. `chestTreasureStep` = `LAB_1DA4`: with `-15296` not -1 the state becomes 0x15 and `LAB_1D76` runs; cursor `-18148` advances.
 * **`LAB_1D2D` itself** is the screen: list drawing, the cursor (`LAB_1B89` input) and a jump table over the five input results; the party cannot leave while an entry has the must-take flag `-3100[i] == 1` (message 0x13f5; `lootBlocksExit`, code). The key-to-cursor mapping is UI and stays **code**; smallest next step: script `LAB_1B89` returns through the `Scripted` retvals class and run the whole screen.
@@ -2181,7 +2185,7 @@ Corrections to the engine: it applied hit points, stamina, attributes and tier o
 
 ### 34.4 In the remake
 
-`sheet.ts` runs SKILL and EDIT. After the experience of a fight or a treasure spot the engine opens mode `levelup` when a member is due (`options-run.ts` `runLevelUp`): `menuKey` / `menuClick`, replayed from the start generator, saved; writes and generator are committed at the end, then the loot screen or the map. Without the user's class tables or message file the old immediate level-up is kept. Opening the screens at that moment is the engine's choice.
+`sheet.ts` runs SKILL and EDIT. After the experience of a fight or a treasure spot the engine opens mode `levelup` when a member is due (`options-run.ts` `runLevelUp`): `menuKey` / `menuClick`, replayed from the start generator, saved; writes and generator are committed at the end, then the loot screen or the map. Without the user's class tables or message file the old immediate level-up is kept. Correction (pass 35): the game opens them last, after the treasure and the hand-out (section 41.1), and the engine now does too.
 
 ### 34.5 Vectors
 
@@ -2382,11 +2386,64 @@ The input wait `LAB_1B89` and the pause `LAB_1B62` (n x 5 passes, ended by a cli
 
 `chest-screen.ts` (the routines as generators; `traps.ts` hands its presentation calls to the screen), `remake/chest-run.ts` (replay on a copy-on-write layer, as camp casting), `remake/chest-view.ts` (the shell plays the pauses at 20 ms a pass and the idle picture). The engine's `chest` mode takes `menuKey` / `menuClick`; a save mid-screen holds the generator words, the inputs and the 40 record bytes. The text HUD chest and its `chestInspect` / `chestDisarm` / `chestOpen` / `chestLeave` commands are gone.
 
-Engine choices: a pause runs all its passes in the engine (a click in the shell only shortens the display); a waiting screen runs no idle pass in the engine, so the picture's frame and ambient draws do not depend on the player's time. The pause setting A4-18604, which the game's start-up sets to 16, is set by the chest run only (the engine image holds 0 elsewhere; TODO `w6-delay-word`). Leaving a chest advances the entity cursor as `LAB_1DA4`'s last step (code). Ambient sounds of an idle wait are not played.
+Engine choices: a pause runs all its passes in the engine (a click in the shell only shortens the display); a waiting screen runs no idle pass in the engine, so the picture's frame and ambient draws do not depend on the player's time. The pause setting A4-18604, which the game's start-up sets to 16, is set from the new game on since pass 35 (41.3). Leaving a chest advances the entity cursor as `LAB_1DA4`'s last step (code). Ambient sounds of an idle wait are not played.
 
 ### 40.4 Vectors
 
 `oracle/chest.py`. Committed: `chest-screen-vectors.json` (100, synthetic), `chest-screen-retail.json` (30, hashes). Full: `generated/chest-full.json` (600), `generated/chest-retail-full.json` (150). Runs where the synthetic world made the game divide by zero (the member -1 case above, redrawn over zeroed memory) are skipped. `__tests__/chest-screen.test.ts`.
+
+## 41. Pass 35: after a fight, the treasure module
+
+### 41.1 Order, harness
+
+State 0xf (a fight won) and state 0x15 (a treasure spot) both run `LAB_1B3A`, which sets state 0x16 and plays, each with a pause:
+
+1. After a fight: the victory line, then the experience split `LAB_1D9A` over the members at condition 0 and its line.
+2. The treasure step `LAB_1D76` (a spot goes through `LAB_1DA4`). If record byte 39 names a chest, the chest screen of section 40 runs first. Leaving the chest ends the step: no items, no gold, no bonus. So a chest can follow a fight; its record decides.
+3. A treasure spot's own after-step `LAB_1D52` (section 20), with its message box.
+4. The roll of section 11.4: one line per found item, then the gold, the bonus experience and the share lines.
+5. With at least one item, the hand-out screen `LAB_1D2D`.
+
+Then the level-up screens `LAB_1705` run in every case, for a fight and for a spot, and the state returns to 5 (exploration; the calls after `LAB_1B3A` are code).
+
+### 41.2 The hand-out screen, harness
+
+The found items stand in the right window, the weight of the chosen one (tenths) and the exit in the left. The first click or Return on an item selects it, the second asks who takes it. Any member can be given an item: the game does not test the condition. A member with 22 items is refused. The exit is refused while an entry with the must-take flag is left. Everything else left on the list is lost. Taking an entry shifts the five parallel lists and the 18-byte names at A4-9758.
+
+Nobody at condition 0: the experience split divides by zero (code); the port gives a share of 0. The vectors hold this case with an empty pool only.
+
+### 41.3 In the remake
+
+`victory.ts` (generators over `chest-screen.ts`), `remake/chest-run.ts` (flows `won`, `spot`, `chest`, `handout`), `remake/chest-view.ts` (the pauses). The engine's `chest` mode covers all of it with `menuKey` / `menuClick`, replayed from the generator state and saved in the middle. The commands `take` / `takeAll` / `leaveLoot` and the `loot` mode are gone. Save version 3; versions 1 and 2 load (an open text loot list becomes the hand-out screen). Level-up now comes after the hand-out: the earlier order (level-up first) was wrong.
+
+The pause word A4-18604 is 16 from a new game on, as the game's start-up sets it (CODE+0x48c8); a loaded game with 0 gets 16.
+
+Engine choices: a party wiped by a chest trap ends the game at once.
+
+### 41.4 Vectors
+
+`oracle/victory.py`. Committed: `victory-vectors.json` (80, synthetic), `victory-retail.json` (30, hashes; party, treasure and items made up). Full: `generated/victory-full.json` (260), `generated/victory-retail-full.json` (60). `__tests__/victory.test.ts`.
+
+## 42. Pass 35: between two combat rounds
+
+### 42.1 `LAB_0AB0` runs after every round, harness
+
+Correction to 11.4 and 12.5: this is not the end of the fight. State 0xe runs it after each round: member upkeep (regeneration, poison, the status counters), group compaction and renumbering `LAB_09DC`, the picture slots `LAB_09D7`, identification `LAB_09D0`, and the decay of buffs and clouds. Poison, regeneration and spell durations therefore count rounds, not fights. Outcomes: state 8 (every member at condition 2 or worse), 0x17 (fled), 0xf (no monsters left), else 0xb, the next round.
+
+### 42.2 `LAB_0A9E` starts the next round, harness
+
+- The groups may change places (`LAB_09E9`), except before the first round of a fight (A4-10838): each group has a score; from the last group up, `Random(score[g]) > Random(score[g-1])` swaps the two, with a line and sound 0.
+- Then the formation, the picture slots and the entry animation, and state 0xc, the order menu.
+
+### 42.3 In the remake
+
+`round-end.ts` (`roundEnd`, `roundStart`), run by the engine after each round. `combat-sim.ts` `endRound` runs the same upkeep without a screen and without the group advance.
+
+Hyp / engine choices: the scene frames' random draws are not taken in play; the advance line and a death between rounds are log entries only, not drawn; a click does not shorten the waits of `LAB_0973`; the shell replays the entry animation at each round.
+
+### 42.4 Vectors
+
+`oracle/roundend.py`: both routines whole on the combat screen. Committed: `roundend-vectors.json` (64, synthetic), `roundend-retail.json` (40, hashes; party and monster bytes made up). Full: `generated/roundend-full.json` (300), `generated/roundend-retail-full.json` (100). `__tests__/roundend.test.ts`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

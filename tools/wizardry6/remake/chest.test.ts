@@ -37,6 +37,34 @@ describe.skipIf(!have)('the chest screen as the shell shows it', () => {
     expect(Buffer.from(E.save(st)).toString()).toBe(before);
   });
 
+  it('a won fight plays its lines one after the other, then waits at the hand-out screen: pictures, sounds, a click takes an item', () => {
+    let st: W6State | null = null, evs: W6Event[] = [];
+    for (let seed = 1; seed < 20 && !st; seed++) {
+      const s = E.newGame(world, seed, { start: 'stub' });
+      run(s, { kind: 'warp', level: 3, x: 5, y: 5 }, { kind: 'encounter', id: 8 });
+      for (let r = 0; r < 40 && s.mode === 'combat'; r++) evs = run(s, { kind: 'round' });
+      if (E.view(s).loot.length) st = s;
+    }
+    expect(evs.map((e) => e.what)).toContain('victory');
+    const s = new W6ChestScene(), heard: number[] = [], pics: string[] = [];
+    s.onSound = (n) => heard.push(n);
+    s.update(st!);
+    expect(s.busy()).toBe(true);                                        // the victory line's pause
+    const shot = () => Buffer.from(playScreenOf(st!, false, undefined, 0, true, 0, undefined, { preview: s.preview(), view })!.indices).toString('base64');
+    for (let n = 0; n < 5000 && s.busy(); n++) { if (n % 40 === 0) pics.push(shot()); s.tick(PASS_MS); }
+    expect(s.busy()).toBe(false);
+    expect(new Set(pics).size).toBeGreaterThan(2);                      // a line more at each pause
+    expect(heard.filter((n) => n === 0).length).toBeGreaterThanOrEqual(2);
+    const w = playScreenOf(st!, false, undefined, 0, true, 0, undefined, { preview: s.preview(), view })!.chestWait!;
+    expect(w.prompt).toBe('loot');
+    const n = E.view(st!).loot.length;
+    expect(w.regions).toHaveLength(n + 1);
+    click(st!, 0);
+    expect(E.view(st!).chest!.wait!.prompt).toBe('pick');
+    click(st!, 0);
+    expect(E.view(st!).loot).toHaveLength(n - 1);
+  }, 120_000);
+
   it('plays the pauses of a sprung trap after the screen returned, with their sounds; a click shortens them', () => {
     const scene = (skip: boolean) => {
       const st = fresh(), s = new W6ChestScene(), heard: number[] = [];

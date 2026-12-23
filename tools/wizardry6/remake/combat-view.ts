@@ -54,6 +54,7 @@ export class W6CombatScene {
   private bankKey: string;
   private entry: Generator<number, void, void> | null;
   private acc = 0;
+  private round = 0;
   /** the screen the frames draw into and present to, and the 3D view's indices (176 x 112) for the redraw */
   target: { screen: W6Screen; windows: W6PlayWindows } | null = null;
   viewPixels: (() => Uint8Array | null) | null = null;
@@ -68,7 +69,7 @@ export class W6CombatScene {
   private readonly msg: (id: number) => string | undefined;
 
   constructor(st: W6State, msg: (id: number) => string | undefined = () => undefined) {
-    this.st = st; this.msg = msg;
+    this.st = st; this.msg = msg; this.round = st.fight?.round ?? 0;
     this.mem = new OverlayBytes(st.m);
     this.rng = new W6Rng(seedToRng((st.seed ^ 0x5f3759df) >>> 0));
     ({ bank: this.bank, key: this.bankKey } = bankFor(st, this.mem));
@@ -108,9 +109,18 @@ export class W6CombatScene {
     };
   }
 
-  /** follow the engine state (a new state object after a command); the pictures reload when the slot table changes */
+  /** follow the engine state (a new state object after a command); the pictures reload when the slot table changes. A new round (LAB_0A9E) starts from
+   * the engine's formation with the entry animation LAB_0A89 again: the monsters that took a new place slide in */
   update(st: W6State): void {
     this.st = st; this.mem.base = st.m;
+    const n = st.fight?.round ?? 0;
+    if (n !== this.round) {
+      this.round = n;
+      this.mem.over.clear();
+      ({ bank: this.bank, key: this.bankKey } = bankFor(st, this.mem));
+      this.entry = entrySteps(this.ctx(), 0); this.entryDone = false;
+      return;
+    }
     const b = bankFor(st, this.mem);
     if (b.key !== this.bankKey) { this.bank = b.bank; this.bankKey = b.key; this.entry = null; this.entryDone = true; }
   }

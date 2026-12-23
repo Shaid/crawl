@@ -49,8 +49,8 @@ export const CAMP_MSG = { keys: 0x7d1, castOn: 0x7ee, useOn: 0x7f0, useTitle: 0x
 /** a wait: an input wait of a pick (by routine), the pause LAB_1DBE ('delay'), or the WIZARD EYE map LAB_1E58 ('eye') */
 export interface CampWait {
   kind: 'input' | 'delay' | 'eye';
-  /** 'menu' and 'disarm' are the chest screen's (chest-screen.ts) */
-  prompt: 'realm' | 'list' | 'power' | 'item' | 'pick' | 'delay' | 'eye' | 'menu' | 'disarm';
+  /** 'menu' and 'disarm' are the chest screen's (chest-screen.ts), 'loot' and 'page' the hand-out screen's and its message box's (victory.ts) */
+  prompt: 'realm' | 'list' | 'power' | 'item' | 'pick' | 'delay' | 'eye' | 'menu' | 'disarm' | 'loot' | 'page';
   member: number;
   regions: [number, number, number, number][];
   /** 'delay': LAB_1DBE's argument (n x 5 frames); 'eye': the power */
@@ -424,7 +424,7 @@ function listFrame(c: CampCtx, win: W6Win, show: number): void {
   if (show) s.redraw(win);
 }
 /** LAB_0038's number printer (signed, right-aligned) */
-function putNumber(c: CampCtx, win: W6Win, n: number, width: number, pen: number): void {
+export function putNumber(c: CampCtx, win: W6Win, n: number, width: number, pen: number): void {
   const s = c.s, v = s16(n), p = s16(pen);
   const str = Uint8Array.from(`${v < 0 ? '-' : ''}${Math.abs(v)}`, (ch) => ch.charCodeAt(0));
   let w = s16(width);

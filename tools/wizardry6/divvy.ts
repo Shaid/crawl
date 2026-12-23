@@ -81,13 +81,20 @@ export function giveItem(c: Ctx, who: number, listIndex: number, item: (id: numb
   return 0;
 }
 
-/** LAB_1D2A(i): drop entry i of the found-item list and shift the later ones up (ids, quantities, values, kinds, flags; the names are text). */
+/** LAB_1D2A(i): drop entry i of the found-item list and shift the later ones up (ids, quantities, weights, kinds, flags); its string copy is `shiftNames`. */
 export function removeListEntry(c: Ctx, i: number): void {
   const { m, a4 } = c;
   m.w16(a4 - 3114, m.u16(a4 - 3114) - 1);
   for (let k = s16(i); k < s16(m.u16(a4 - 3114)); k++) {
     for (const base of [-5446, -8674, -3112, -8464, -3100]) m.w16(a4 + base + 2 * k, m.u16(a4 + base + 2 * (k + 1)));
   }
+}
+
+/** LAB_1D2A's string copy (JT -32148): the 18-byte names A4-9758 after entry i move up; call it after `removeListEntry` (the harness of combat6.py stubs it, victory.py runs it). */
+export function shiftNames(c: Ctx, i: number): void {
+  const { m, a4 } = c;
+  for (let k = s16(i); k < s16(m.u16(a4 - 3114)); k++)
+    for (let j = 0; ; j++) { const b = m.u8(a4 - 9758 + 18 * (k + 1) + j); m.w8(a4 - 9758 + 18 * k + j, b); if (!b) break; }
 }
 
 /** True when the party may not leave the loot screen: some unclaimed list entry carries the must-take flag (-3100(A4)[i] == 1). */

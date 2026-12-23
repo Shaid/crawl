@@ -7,10 +7,11 @@ import { describe, expect, it } from 'vitest';
 import { LAYOUT } from '../combat-sim';
 import { A4, L3_BASE, L3_STRIDE, L2_BASE, L2_STRIDE } from './image';
 import { fileSetFromMap } from '../../remake/engine';
+import { roundEnd, roundStart, type RoundCtx } from '../round-end';
 import { CombatWorld } from '../combat-sim';
 import { arrive, tryMove, W6TriggerState } from '../movement';
 import { W6Rng } from '../rules';
-import { makeEngine, seedToRng, stepState, REQUIRED, level as engineLevel, type W6Cmd, type W6Event, type W6State, type W6World, describeEvent } from './engine';
+import { makeEngine, sceneCtxOf, seedToRng, stepState, REQUIRED, level as engineLevel, type W6Cmd, type W6Event, type W6State, type W6World, describeEvent } from './engine';
 import { diffRuns } from './image';
 import { STARTER_PARTY } from './party';
 import { haveLevels, haveRetail, loadAssets, retailFiles } from './node-files';
@@ -229,28 +230,78 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     void camped;
   });
 
-  it('fights to a victory: XP split, gold, treasure to the loot screen, take, leave', () => {
+  const clickAt = (st: W6State, r: number[]) => run(st, { kind: 'menuClick', x: r[0]! * 8 + 1, y: r[1]! * 8 + 1 });
+  /** the hand-out screen: the first item (a second click on the chosen line takes it) to the members in turn; with `take` 0 the exit */
+  const lootDrive = (st: W6State, take = 99): W6Event[] => {
+    const out: W6Event[] = [];
+    for (let n = 0; n < 80 && st.mode === 'chest'; n++) {
+      const v = E.view(st), w = v.chest!.wait!;
+      if (w.prompt === 'pick') out.push(...clickAt(st, w.regions[n % v.party.length]!));
+      else if (w.prompt !== 'loot') break;
+      else if (take > out.filter(e => e.what === 'taken').length) out.push(...clickAt(st, w.regions[0]!));
+      else out.push(...clickAt(st, w.regions[v.loot.length]!));
+    }
+    return out;
+  };
+
+  it('fights to a victory: XP split, gold, the found items handed out on the game\'s screen, back to the map', () => {
     let st: W6State | null = null, evs: W6Event[] = [];
-    for (let seed = 1; seed < 20 && !st; seed++) { const s = fight(seed, 8); evs = play(s); if (s.mode === 'loot') st = s; }
+    for (let seed = 1; seed < 20 && !st; seed++) { const s = fight(seed, 8); evs = play(s); if (E.view(s).loot.length) st = s; }
     expect(st).not.toBeNull();
     const s = st!;
     expect(whats(evs)).toContain('victory');
+    expect(whats(evs)).toContain('loot');
+    const names = E.view(s).loot.map(l => l.name);
+    // a save in the middle of the hand-out gives the same end; leaving at once takes nothing (null control)
+    const copy = E.restore(world, E.save(s)), left = E.restore(world, E.save(s));
+    const ev = lootDrive(s);
+    expect(whats(ev).filter(w => w === 'taken')).toHaveLength(names.length);
+    lootDrive(copy);
+    expect(snapshot(copy)).toBe(snapshot(s));
+    expect(['explore', 'levelup']).toContain(s.mode as string);
     const v = E.view(s);
     expect(v.party[0].xp).toBeGreaterThan(0);
     expect(v.party[0].gold).toBeGreaterThan(100);
-    expect(v.loot.length).toBeGreaterThan(0);
-    const names = v.loot.map(l => l.name);
-    const ev = run(s, { kind: 'takeAll' });
-    expect(whats(ev)).toContain('taken');
-    expect(s.mode).toBe('explore');
-    expect(E.view(s).party.flatMap(p => p.items)).toContain(names[0]);
+    expect(v.party.flatMap(p => p.items)).toContain(names[0]);
+    lootDrive(left, 0);
+    expect(left.mode).not.toBe('chest');
+    expect(E.view(left).party.flatMap(p => p.items).length).toBeLessThan(v.party.flatMap(p => p.items).length);
+  });
+
+  it('the pause word A4-18604 is 16 from a new game on (CODE+0x48c8), and a save that holds 0 gets it', () => {
+    const st = fresh(3);
+    expect(st.m.u16(G(-18604))).toBe(16);
+    st.m.w16(G(-18604), 0);
+    expect(E.restore(world, E.save(st)).m.u16(G(-18604))).toBe(16);
+    st.m.w16(G(-18604), 5);
+    expect(E.restore(world, E.save(st)).m.u16(G(-18604))).toBe(5);
+  });
+
+  it('saves from before the treasure module (v 2): the text loot screen becomes the hand-out screen, an open chest stays open, a pending hand-out follows the level-up', () => {
+    const old = (st: W6State, f: (o: any) => void) => { const o = JSON.parse(new TextDecoder().decode(E.save(st))); o.v = 2; f(o); return E.restore(world, new TextEncoder().encode(JSON.stringify(o))); };
+    const st = fresh(8);
+    const id = st.m.u16(A4 - 17922 + 64);                               // an item the first member carries
+    st.m.w16(G(-3114), 1); st.m.w16(G(-5446), id); st.m.w16(G(-8674), 1);
+    const back = old(st, o => { o.mode = 'loot'; });
+    expect(back.mode).toBe('chest');
+    expect(E.view(back).loot.map(l => l.id)).toEqual([id]);
+    expect(whats(lootDrive(back))).toContain('taken');
+    expect(back.mode).toBe('explore');
+    expect(old(st, () => undefined).mode).toBe('explore');              // null control: the same bytes outside the loot screen
+    const chest = fresh(8);
+    run(chest, { kind: 'chest', trapMask: 0x0002, treasure: 35 });
+    const c2 = old(chest, o => { delete o.chest.screen.flow; o.chest.screen.rec = [...Array(36).fill(0), 2, 0, 0, 1]; });
+    expect(E.view(c2).chest!.wait!.prompt).toBe('menu');
+    expect(snapshot(c2)).toBe(snapshot(chest));
   });
 
   it('a party that never attacks leaves the monsters alive; one that attacks kills them (null control)', () => {
     const st = fight(4, 1);
-    const before = E.view(st).fight!.groups.map(g => g.hp);
+    // sorted: a group may change places with the one before it between rounds (LAB_09E9)
+    const hps = (x: W6State) => E.view(x).fight!.groups.map(g => g.hp.join()).sort();
+    const before = hps(st);
     for (let r = 0; r < 3 && st.mode === 'combat'; r++) run(st, { kind: 'planAll', plan: { act: 'hide' } }, { kind: 'round' });
-    expect(E.view(st).fight!.groups.map(g => g.hp)).toEqual(before);
+    expect(hps(st)).toEqual(before);
     expect(E.view(st).fight!.groups.every(g => g.living === g.count)).toBe(true);
     const st2 = fight(4, 1);
     play(st2);
@@ -328,6 +379,7 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
       const st = fight(seed, 8);
       st.m.w32(A4 - 17922 + 12, 990);                                  // the fighter: 1000 XP to leave level 1
       play(st);
+      if (st.mode === 'chest') { expect(E.view(st).party[0].level).toBe(1); lootDrive(st); }   // the level-up comes after the hand-out
       if (st.mode !== 'levelup') continue;
       expect(E.view(st).party[0].level).toBe(1);                       // nothing is committed while the screens run
       expect(E.view(st).levelup!.wait!.prompt).toBe('spend');
@@ -341,7 +393,7 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
       if (pic) expect(pic.levelWait?.prompt).toBe('spend');
       levelDrive(st);
       levelDrive(copy);
-      expect(['loot', 'explore']).toContain(st.mode as string);
+      expect(st.mode as string).toBe('explore');
       expect(E.view(st).party[0].level).toBe(2);
       expect(E.view(st).party[0].maxHp).toBeGreaterThan(hp0);
       expect(st.m.u8(A4 - 17922 + 424)).toBe(0);                       // every skill point spent
@@ -475,10 +527,15 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
         w.io = { loadMonster: () => undefined, formation: () => 0, picture: () => undefined };
         twin.m.w16(G(-18602), twin.m.u8(G(-29901)));   // the delay word the game holds from its loader (the engine copies it at each round)
         w.gameRound();
-        const fled = w.hasFled();
+        // the round's end and the next one's start (round-end.ts, harness-checked), as the game runs them after every round
+        twin.m.w16(G(-10862), 0); twin.m.w16(G(-10840), 0);
+        const rc: RoundCtx = { c: { m: twin.m, rng: twin.rng, a4: A4 }, scene: sceneCtxOf(twin), fx: [], loadSample: () => undefined, sound: () => undefined };
+        const over = roundEnd(rc);
+        if (!over) roundStart(rc);
         run(st, { kind: 'round' });
         rounds++;
-        if (st.mode !== 'combat') { expect(fled).toBe(false); break; }
+        expect(st.mode !== 'combat').toBe(over);
+        if (over) break;
         st.m.wrote.clear();
         expect(memEq(st.m, twin.m)).toBe(true);
         expect(st.rng.s).toEqual(twin.rng.s);
@@ -494,7 +551,7 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     const w = Object.create(CombatWorld.prototype) as CombatWorld;
     Object.assign(w, { mem: twin.m, rng: twin.rng, partySize: twin.m.s16(G(-15306)), groupSizes: [twin.m.u8(0x400000 + 0x400 + 413)], log: [], evaded: [], groupIds: [], casts: [], breaths: [], flee: [], castFx: [], actions: [], itemRec: () => ({ w28: 0, b60: 0, b69: 0 }) });
     w.partyPolicy = () => ({ act: 'attack' });
-    w.gameRound(); w.hasFled();
+    w.gameRound(); w.endRound();
     st.m.wrote.clear();
     expect(memEq(st.m, twin.m)).toBe(false);
   });

@@ -20,11 +20,11 @@ import { W6Rng } from './rules.ts';
 import { castAction, loadSpellTable, makeEngines } from './spellrun.ts';
 import { castEffect } from './spells.ts';
 import { removeItem } from './inventory.ts';
-import { postCombat, swapParty, useItem, type ItemRec } from './itemuse.ts';
-import { compactGroup, decayBuffs, lootRoll, postCombatFull, writeBack, xpSplit, type LootItem } from './endcombat.ts';
+import { swapParty, useItem, type ItemRec } from './itemuse.ts';
+import { compactGroup, decayBuffs, lootRoll, postCombatFull, renumberGroups, writeBack, xpSplit, type LootItem } from './endcombat.ts';
 import { hide, run as runAway } from './flee.ts';
 import { breath } from './breath.ts';
-import { startEncounter, type EncounterIO } from './encounter.ts';
+import { evade, startEncounter, type EncounterIO } from './encounter.ts';
 
 export const LAYOUT = { a4: 0x167ffe, memBase: 0x400000, memStride: 0x400, recBase: 0x420000, recStride: 0x400 } as const;
 
@@ -380,27 +380,31 @@ export class CombatWorld {
     });
   }
 
-  /** End-of-fight check LAB_0A03 (CODE+0x17814, harness-verified as postCombat): sorts the party by condition; a flagged-2 member (a successful run) gives game state 0x17, everyone down gives 8. */
-  hasFled(): boolean {
-    const { a4 } = LAYOUT;
-    postCombat({ m: this.mem, rng: this.rng, a4 }, []);
-    return this.mem.u16(a4 - 18608) === 0x17;
+  /**
+   * The end of a round, LAB_0AB0 (CODE+0x192c2), the rules only (round-end.ts has the whole routine with the pictures): the party's upkeep, deaths
+   * and sort, the monsters' upkeep and regrouping, the identification rolls, the allies' upkeep, the fading of buffs and clouds.
+   */
+  endRound(): 'on' | 'fled' | 'lost' | 'won' {
+    const { a4 } = LAYOUT, m = this.mem, c = { m, rng: this.rng, a4 };
+    postCombatFull(c, []);
+    renumberGroups(c, []);
+    evade(c);
+    compactGroup(c, 6);
+    decayBuffs(c);
+    this.groupSizes = Array.from({ length: m.s16(a4 - 15140) }, (_, k) => m.u8(this.mb(k + 1) + 413));
+    if (m.u16(a4 - 15130) !== 1) return 'on';
+    const s = m.u16(a4 - 18608);
+    return s === 8 ? 'lost' : s === 0x17 ? 'fled' : 'won';
   }
 
   /**
-   * The game's end-of-fight sequence (LAB_0AB0, CODE+0x192c2, then the victory handler LAB_1DA1), composed of harness-verified
-   * pieces: the party's upkeep, deaths and sort (postCombatFull), regeneration, poison and the dead dropped from every monster
-   * group (compactGroup 1..5 and the ally group 6), buff and cloud decay, then on a victory the XP pool split among the living
-   * and the treasure roll (gold and bonus XP split, item list). Not ported: LAB_09DC's group renumbering and the mist
-   * transformation bookkeeping (open, w6-victory-flow). The fight is a victory when no monster group has a living member.
+   * What a won fight pays, without its screens (victory.ts has them: LAB_1DA1): the XP pool split among the living and the treasure roll (gold and
+   * bonus XP split, item list). For the headless simulator, after {@link runGame} or {@link endRound} said so.
    */
   finishFight(treasure?: { rec: Uint8Array; item: (id: number) => LootItem }): { victory: boolean; fx: Effect[] } {
     const { a4 } = LAYOUT;
     const c = { m: this.mem, rng: this.rng, a4 };
     const fx: Effect[] = [];
-    postCombatFull(c, fx);
-    for (let g = 1; g <= 6; g++) compactGroup(c, g);
-    decayBuffs(c);
     const victory = this.groupSizes.every((_, k) => this.living(k + 1).length === 0) && this.living(0).length > 0;
     if (victory) {
       if ((this.mem.u32(a4 - 15300) | 0) > 0) xpSplit(c, fx);
@@ -415,7 +419,9 @@ export class CombatWorld {
     for (; r < maxRounds; r++) {
       if (!this.groupSizes.some((_, k) => this.living(k + 1).length > 0) || this.living(0).length === 0) break;
       this.gameRound();
-      if (this.hasFled()) return { winner: 'fled', rounds: r + 1, xpPool: this.xpPool, xpEach: 0 };
+      const end = this.endRound();
+      if (end === 'fled') return { winner: 'fled', rounds: r + 1, xpPool: this.xpPool, xpEach: 0 };
+      if (end !== 'on') { r++; break; }
     }
     const monstersLeft = this.groupSizes.some((_, k) => this.living(k + 1).length > 0);
     const partyLeft = this.living(0).length;

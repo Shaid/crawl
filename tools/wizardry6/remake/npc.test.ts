@@ -276,7 +276,8 @@ describe.skipIf(!have)('NPC meeting in the engine', () => {
     if (pauses.length) {
       const S2 = new W6NpcScene(st); S2.target = S.target; S2.viewPixels = S.viewPixels; S2.update(st, ops);
       for (let k = 0; k < 100000 && !S2.pausing(); k++) S2.tick(1);
-      expect(S2.pausing()).toBe(true); S2.skip(); S2.tick(1);
+      expect(S2.pausing()).toBe(true);
+      let left = 0; for (; S2.pausing() && left < pauses.length + 1; left++) { S2.skip(); S2.tick(200); }   // pauses may follow each other
       expect(S2.pausing()).toBe(false);
     }
     // LEAVE: the engine ends the meeting at once; the shell replays the last command from before the commit (the slide-out when the NPC leaves)

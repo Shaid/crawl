@@ -262,7 +262,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         npc.finish(st, ended.replay); npcSig = '';
       }
       if (npc && st.mode !== 'npc' && !npc.busy()) npc = null;
-      // the chest screen: its pauses and the chest picture's frames (chest-view.ts); after it returns, the last pauses on the state before
+      // the treasure module (victory lines, chest, hand-out): its pauses and the chest picture's frames (chest-view.ts); after it returns, the last pauses on the state before
       const done = evs.find(e => e.what === 'chest-done' && e.replay) as (W6Event & { replay: ChestReplay }) | undefined;
       if (done) {
         if (!chest) chest = new W6ChestScene();
@@ -272,7 +272,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         const fresh = !chest;
         if (!chest) chest = new W6ChestScene();
         chest.onSound = sound;
-        chest.update(st, fresh && !evs.some(e => e.what === 'chest'));
+        chest.update(st, fresh && !evs.some(e => e.what === 'treasure'));
       }
       if (chest?.ending && !chest.busy()) chest = null;
       if (chest && !chest.ending && st.mode !== 'chest') chest = null;

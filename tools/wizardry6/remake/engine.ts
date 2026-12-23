@@ -17,15 +17,16 @@ import type { CellPlanes } from '../evaluate-cell';
 import { dispatchEntities, entityKind3, entityKind6, entityKind16, findEntity, markFired } from '../entities';
 import {
   entityKind2, entityKind8, entityKind9, entityKind10, entityKind11, entityKind21, entityKind22, entityKind23, entityKind24,
-  fountainDrink, fountainEnter, treasureSpotTaken,
+  fountainDrink, fountainEnter,
 } from '../entities2';
 import { entityKind4, exploreEntry, scriptedTest, setRegion, zoneIndicator } from '../scripted';
 import { encounterGroup, encounterMonster, getField } from '../randenc';
 import { restParty, stepTick } from '../itemuse';
 import { startEncounter, type EncounterIO } from '../encounter';
 import { D as CS, SEC8_SIZE, W6PicBank, pickSlot, placeGroups, type W6SceneCtx } from '../combat-screen';
-import { lootRoll, type LootItem } from '../endcombat';
-import { giveItem, lootBlocksExit, removeListEntry, chestTreasureStep } from '../divvy';
+import type { LootItem } from '../endcombat';
+import { RD, roundEnd, roundStart, type RoundCtx } from '../round-end';
+import { VD } from '../victory';
 import { canAct, pickLock } from '../thief';
 import { runPartyMenu, pictureBank, type PartyDeps, type PartyInfo, type PartyRun, type PartyTarget } from './party-run';
 import type { PmPictures } from '../party-menu';
@@ -42,7 +43,7 @@ import { commitMenu, runMenu, type MenuInfo, type MenuRun } from './menu';
 import type { MenuWait } from '../combat-menu';
 import { runNpc, talkLines, UNPORTED, type NpcInfo, type NpcRun } from './npc-run';
 import { runCamp, campGate, canUse, campText, type CampInfo, type CampRun } from './camp-run';
-import { runChest, CHEST_ADDR, type ChestScreenInfo, type ChestRun } from './chest-run';
+import { runChest, CHEST_ADDR, type ChestScreenInfo, type ChestRun, type TreasureFlow } from './chest-run';
 import type { ChestWait } from '../chest-screen';
 import type { SheetWait } from '../sheet';
 import { runOptions, runLevelUp, CONFIG_AT, CONFIG_LEN, type OptInfo, type OptRun, type LevelInfo, type LevelRun, type LevelDeps } from './options-run';
@@ -114,9 +115,6 @@ export type W6Cmd =
   /** the game's order menu (LAB_0C05, combat-menu.ts): a key as the game's getkey returns it (MENU_KEYS), or a click in screen pixels (320 x 200) */
   | { kind: 'menuKey'; key: number; polls?: number }
   | { kind: 'menuClick'; x: number; y: number; polls?: number }
-  | { kind: 'take'; who: number; index: number }
-  | { kind: 'takeAll' }
-  | { kind: 'leaveLoot' }
   /** at a fountain (entity kind 25): member `who` drinks; `fountainLeave` ends the pick (the game's pick LAB_0768 returning -1) */
   | { kind: 'drink'; who: number }
   | { kind: 'fountainLeave' }
@@ -135,7 +133,8 @@ export type W6Cmd =
   | { kind: 'begin' };
 
 export type W6Event = { tick: number; what: string; [k: string]: unknown };
-export type Mode = 'create' | 'explore' | 'combat' | 'loot' | 'chest' | 'fountain' | 'npc' | 'camp' | 'options' | 'levelup' | 'over';
+/** 'chest': the treasure module LAB_1B3A (victory lines, chest, found items, hand-out; chest-run.ts) */
+export type Mode = 'create' | 'explore' | 'combat' | 'chest' | 'fountain' | 'npc' | 'camp' | 'options' | 'levelup' | 'over';
 export interface Pose { level: number; x: number; y: number; facing: number }
 
 export interface FightInfo {
@@ -149,10 +148,10 @@ export interface FightInfo {
   menu?: MenuInfo | null;
 }
 export interface ChestInfo {
-  /** the chest screen (chest-run.ts): the generator state it began from, the player's inputs so far, the chest record */
+  /** the module's replay (chest-run.ts): the generator state it began from, the player's inputs so far, the treasure record, where it was entered */
   screen: ChestScreenInfo;
   treasure: number;
-  /** a chest placed by an entity kind 3 treasure spot: the entity cursor of that spot (its after-step LAB_1D52 runs when the chest is opened) */
+  /** a treasure an entity kind 3 spot placed: the entity cursor of that spot */
   spot?: number;
 }
 
@@ -195,6 +194,8 @@ export interface W6State {
 export interface W6NewGame { start?: 'create' | 'stub'; party?: CharTemplate[]; tickOnTurn?: boolean; level?: number; x?: number; y?: number; facing?: number }
 
 const G = (d: number): number => A4 + d;
+/** the pause word A4-18604 as the game's start-up sets it (CODE+0x48c8); nothing else writes it */
+const PAUSE_WORD = 16;
 const ctx = (st: W6State): Ctx => ({ m: st.m, rng: st.rng, a4: A4 });
 const P = (i: number): number => A4 - 17922 + i * 0x1b0;
 const cstr = (m: Mem, a: number, max: number): string => { let s = ''; for (let k = 0; k < max; k++) { const c = m.u8(a + k); if (c === 0) break; s += String.fromCharCode(c); } return s; };
@@ -475,31 +476,7 @@ function treasureSpot(st: W6State, emit: Emit): void {
   const m = st.m, id = s16(m.u16(G(-15296))), spot = s16(m.u16(G(-18148)));
   m.w16(G(-18610), 5);
   if (id === -1) return;
-  const rec = st.world.scenario.subarray(SEC7.off + id * SEC7.size, SEC7.off + (id + 1) * SEC7.size);
-  if (rec[39] > 0) { beginChest(st, rec.slice(0, 40), id, spot, emit); return; }
-  takeTreasure(st, id, spot, emit);
-}
-
-/** the roll of a treasure (the chest's open, or a treasure spot without a chest), then the spot's after-step LAB_1D52 when a spot placed it */
-function takeTreasure(st: W6State, id: number, spot: number | undefined, emit: Emit): void {
-  const c = ctx(st), m = st.m, fx: Effect[] = [];
-  if (spot !== undefined) m.w16(G(-15296), id);
-  chestTreasureStep(c, fx);
-  lootRoll(c, st.world.scenario.subarray(SEC7.off + id * SEC7.size, SEC7.off + (id + 1) * SEC7.size), lootItem(st.world), fx);
-  if (spot !== undefined) {
-    const after = m.u16(G(-18148));
-    m.w16(G(-18148), spot);
-    const f: Effect[] = [];
-    treasureSpotTaken(c, f);
-    m.w16(G(-18148), after);
-    m.w16(G(-15296), 0xffff);
-    entityEvents(st, f, [], emit);
-    emit('treasure-taken', { spot });
-  }
-  m.w16(G(-18610), 5);
-  st.chest = null;
-  if (beginLevelUp(st, 'spot', emit)) return;
-  afterAward(st, 'spot', emit);
+  beginTreasure(st, 'spot', emit, { spot });
 }
 
 /** at a fountain: one member drinks (LAB_069B's loop body) or the pick ends */
@@ -739,31 +716,21 @@ function levelUps(st: W6State, emit: Emit): void {
   }
 }
 
-function endFight(st: W6State, emit: Emit, w: CombatWorld): void {
-  const m = st.m;
-  const id = s16(m.u16(G(-15296)));
-  let treasure: { rec: Uint8Array; item: (id: number) => LootItem } | undefined;
-  if (id !== -1 && id >= 0 && id < 200) treasure = { rec: st.world.scenario.subarray(SEC7.off + id * SEC7.size, SEC7.off + (id + 1) * SEC7.size), item: lootItem(st.world) };
-  const pool = m.u32(G(-15300)) | 0;
-  const { victory, fx } = w.finishFight(treasure);
-  emitFx(st, fx, emit);
+/** the fight is over (LAB_0AB0 left a state): 8 the party is lost, 0x17 it fled, 0xf it won and the treasure module LAB_1B3A follows */
+function endFight(st: W6State, emit: Emit): void {
+  const state = s16(st.m.u16(G(RD.state)));
   st.fight = null;
-  if (s16(m.u16(G(-18608))) === 8 || !Array.from({ length: partySize(m) }, (_, i) => m.u8(P(i) + 417)).some(c => c === 0)) {
-    st.mode = 'over'; emit('party-wiped'); return;
-  }
-  if (victory) {
-    emit('victory', { xpPool: pool });
-    if (beginLevelUp(st, 'fight', emit)) return;
-    afterAward(st, 'fight', emit);
-    return;
-  }
-  toExplore(st, emit, false);
+  if (state === 8) { st.mode = 'over'; emit('party-wiped'); return; }
+  if (state === 0x17) { emit('fled'); toExplore(st, emit, true); return; }
+  emit('victory', { xpPool: st.m.u32(G(-15300)) | 0 });
+  beginTreasure(st, 'won', emit);
 }
 
-/** after the experience of a fight or a treasure spot: the loot screen if something was found, else back to the map */
-function afterAward(st: W6State, then: LevelInfo['then'], emit: Emit): void {
-  if (s16(st.m.u16(G(-3114))) > 0) { st.mode = 'loot'; emit('loot', { items: lootList(st).map(l => l.name) }); return; }
-  if (then === 'fight') toExplore(st, emit, false); else st.mode = 'explore';
+/** LAB_0AB0 / LAB_0A9E's surroundings: the engine's memory and generator, nothing drawn */
+function roundCtx(st: W6State, emit: Emit): RoundCtx {
+  return {
+    c: ctx(st), scene: sceneCtxOf(st), fx: [], loadSample: n => emit('sound', { sample: n, routine: 'round-end' }), sound: n => emit('sound', { n, routine: 'round-end' }),
+  };
 }
 
 // ---- the level-up screens (state 0x16, LAB_1705, game-rules 34) --------------------------------------------------------------------------------------------------------------
@@ -805,7 +772,8 @@ function doLevelUp(st: W6State, input: LevelInfo['inputs'][number] | null, emit:
     const level = m.s16(P(i) + 36);
     if (level !== w.level) emit('level-up', { member: i, name: charName(m, i), level, hp: m.s16(P(i) + 26) - w.hp, stamina: m.s16(P(i) + 30) - w.stamina });
   });
-  afterAward(st, info.then, emit);
+  if (info.loot) { beginTreasure(st, 'handout', emit); return; }   // a save from when the level-up came before the hand-out
+  if (info.then === 'fight') toExplore(st, emit, false);
 }
 
 /** back on the map after a fight / loot: the entry half of LAB_08A7 (clears the cell's scripted region unless the party fled, state 0x17), which can itself start the scripted fight again */
@@ -823,8 +791,8 @@ function toExplore(st: W6State, emit: Emit, fled: boolean): void {
 }
 
 export interface LootEntry { id: number; name: string; qty: number; mustTake: boolean }
-function lootList(st: W6State): LootEntry[] {
-  const m = st.m, n = s16(m.u16(G(-3114)));
+function lootList(st: W6State, m: { u16(a: number): number }): LootEntry[] {
+  const n = s16(m.u16(G(-3114)));
   return Array.from({ length: Math.max(0, n) }, (_, k) => { const id = m.u16(G(-5446 + 2 * k)); return { id, name: itemName(st.world, id), qty: m.u16(G(-8674 + 2 * k)), mustTake: m.u16(G(-3100 + 2 * k)) === 1 }; });
 }
 
@@ -871,18 +839,14 @@ function doRound(st: W6State, emit: Emit, ordered = false): void {
   for (const x of w.flee) emit(x.act, { actor: memberLabel(st, x.actor), ok: x.ok });
   for (const a of w.actions) emit(a.act, { actor: memberLabel(st, a.actor) });
   f.plans = Array.from({ length: np }, () => null);
-  const fled = w.hasFled();
-  const monstersLeft = groupsView(st).some(g => g.living > 0);
-  const partyLeft = Array.from({ length: np }, (_, i) => m.u8(LAYOUT.memBase + i * 44 + 0x22) < 3 && m.s16(LAYOUT.memBase + i * 44 + 2) > 0).filter(Boolean).length;
-  if (fled) {
-    const wp = adopt(st);
-    wp.finishFight();   // upkeep and sort for the fled party (no treasure)
-    st.fight = null;
-    emit('fled');
-    toExplore(st, emit, true);
-    return;
-  }
-  if (!monstersLeft || partyLeft === 0) { endFight(st, emit, adopt(st)); return; }
+  // what the entry animation LAB_0A89 left before this round (the view plays it on its own layer)
+  m.w16(G(CS.entryMsg), 0); m.w16(G(CS.front), 0);
+  // state 0xe: the round's end LAB_0AB0 (upkeep, regrouping, identification, fading), then state 0xb: the next round's start LAB_0A9E
+  const rc = roundCtx(st, emit), names = Array.from({ length: np }, (_, i) => charName(m, i));
+  const over = roundEnd(rc);
+  for (const [what, hex] of rc.fx) if (what === 'LAB_0A1E') { const i = parseInt(hex, 16); emit('member-died', { member: i, name: names[i] }); }   // the index before the sort
+  if (over) { endFight(st, emit); return; }
+  for (const a of roundStart(rc)) emit('advance', { group: a.group, name: a.name, count: a.count });
   f.menu = newMenu(st);
 }
 
@@ -1072,7 +1036,7 @@ function doPickLock(st: W6State, who: number, emit: Emit): void {
   emit(res === 0 ? 'lock-opened' : res === 1 ? 'lock-failed' : 'lock-stuck', { who });
 }
 
-// ---- the chest screen (LAB_1D5C, game-rules 40) -------------------------------------------------------------------------------------------------------------------------
+// ---- the treasure module (LAB_1B3A: victory, chest, found items, hand-out; game-rules 40, 41) ------------------------------------------------------------------------------
 export const chestDeps = (st: W6State) => ({
   msg: (id: number) => st.world.msg?.(id),
   item: (id: number) => itemRecord(st.world, id).slice(),
@@ -1080,22 +1044,24 @@ export const chestDeps = (st: W6State) => ({
   picFile: npcDeps(st).picFile,
 });
 export function chestRun(st: W6State, info: ChestScreenInfo = st.chest!.screen): ChestRun { return runChest(st.m, info, chestDeps(st)); }
-function beginChest(st: W6State, rec: ArrayLike<number>, treasure: number, spot: number | undefined, emit: Emit): void {
+/** the module from its entry `flow`, on the treasure A4-15296 (or a record given by the debug command) */
+function beginTreasure(st: W6State, flow: TreasureFlow, emit: Emit, o: { spot?: number; rec?: number[] } = {}): void {
   syncPose(st);
-  const screen: ChestScreenInfo = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1, rec: Array.from(rec) };
-  st.chest = { screen, treasure, ...(spot !== undefined ? { spot } : {}) };
+  const id = flow === 'handout' ? -1 : s16(st.m.u16(G(-15296)));
+  const rec = o.rec ?? (id < 0 ? [] : Array.from(st.world.scenario.subarray(SEC7.off + id * SEC7.size, SEC7.off + (id + 1) * SEC7.size)));
+  st.chest = { screen: { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1, rec, flow }, treasure: id, ...(o.spot !== undefined ? { spot: o.spot } : {}) };
   st.mode = 'chest';
-  emit('chest', spot !== undefined ? { spot: true } : {});
+  emit('treasure', { flow, chest: (rec[39] ?? 0) > 0 });
   doChest(st, null, emit);
 }
-/** the debug entry: a made-up record with the traps of `mask` and a treasure record's number */
+/** the debug entry: treasure record `treasure` in a chest with the traps of `mask` */
 function startChest(st: W6State, mask: number, treasure: number, emit: Emit): void {
-  const rec = new Array<number>(40).fill(0);
-  rec[36] = mask & 0xff; rec[37] = (mask >> 8) & 0xff; rec[39] = 1;
+  const rec = Array.from(st.world.scenario.subarray(SEC7.off + treasure * SEC7.size, SEC7.off + (treasure + 1) * SEC7.size));
+  rec[36] = mask & 0xff; rec[37] = (mask >> 8) & 0xff; rec[39] = Math.max(1, rec[39]!);
   st.m.w16(G(-15296), treasure);
-  beginChest(st, rec, treasure, undefined, emit);
+  beginTreasure(st, 'chest', emit, { rec });
 }
-/** one input to the chest screen (null: run to the first wait); at its end the writes and the generator are committed */
+/** one input to the module (null: run to the first wait); at its end the writes and the generator are committed and the level-up screens follow (state 0x16) */
 function doChest(st: W6State, input: ChestScreenInfo['inputs'][number] | null, emit: Emit): void {
   const ch = st.chest!, info = ch.screen;
   let before = 0;
@@ -1104,46 +1070,30 @@ function doChest(st: W6State, input: ChestScreenInfo['inputs'][number] | null, e
   try { run = chestRun(st); } catch (e) { if (input) info.inputs.pop(); emit('refused', { why: `chest: ${(e as Error).message}`, cmd: 'chest' }); return; }
   const fx = run.fx.slice(before);
   soundFx(fx, emit, 'chest');
-  for (const [name, hex] of fx) if (name === 'LAB_1C0D') {
-    const trap = parseInt(hex.slice(0, 4), 16);
-    emit('trap', { trap, name: st.world.msg?.(5300 + trap), who: parseInt(hex.slice(4, 8), 16) });
+  const arg = (hex: string, k: number) => parseInt(hex.slice(4 * k, 4 * k + 4), 16);
+  for (const [name, hex] of fx) {
+    if (name === 'LAB_1C0D') emit('trap', { trap: arg(hex, 0), name: st.world.msg?.(5300 + arg(hex, 0)), who: arg(hex, 1) });
+    else if (name === 'chest-opened') emit('chest-opened');
+    else if (name === 'LAB_1D52') emit('treasure-taken', { spot: ch.spot });
+    else if (name === 'LAB_1D2D') emit('loot', { items: lootList(st, run.done ? st.m : run.mem).map(l => l.name) });
+    else if (name === 'LAB_1D12') emit('taken', { who: arg(hex, 0), name: itemName(st.world, arg(hex, 1)) });
   }
   if (!run.done) return;
-  const replay = { info: { ...info, inputs: [...info.inputs] }, undo: [...run.mem.over.keys()].map(a => [a, st.m.u8(a)] as [number, number]) };
-  for (const [a, v] of run.mem.over) st.m.w8(a, v);
+  const m = st.m;
+  const replay = { info: { ...info, inputs: [...info.inputs] }, undo: [...run.mem.over.keys()].map(a => [a, m.u8(a)] as [number, number]) };
+  for (const [a, v] of run.mem.over) m.w8(a, v);
   st.rng.s = [...run.rng.s] as [number, number, number];
-  const wiped = !Array.from({ length: partySize(st.m) }, (_, i) => st.m.u8(P(i) + 417)).some(c => c === 0);
-  emit('chest-done', { opened: run.ret === 0, replay });
-  if (wiped) { st.mode = 'over'; st.chest = null; emit('party-wiped'); return; }
-  if (run.ret === 0) { emit('chest-opened'); takeTreasure(st, ch.treasure, ch.spot, emit); return; }
-  st.chest = null; st.mode = 'explore';
-  st.m.w16(G(-18148), st.m.u16(G(-18148)) + 1);   // LAB_1DA4's last step (the opened chest's is chestTreasureStep's)
-  emit('chest-left');
-}
-
-function doLoot(st: W6State, cmd: W6Cmd, emit: Emit): void {
-  const c = ctx(st), m = st.m;
-  if (cmd.kind === 'take') {
-    const list = lootList(st);
-    if (cmd.index < 0 || cmd.index >= list.length || m.u8(P(cmd.who) + 417) !== 0) { emit('refused', { why: 'take' }); return; }
-    const r = giveItem(c, cmd.who, cmd.index, lootItem(st.world));
-    if (r === -1) { emit('pack-full', { who: cmd.who }); return; }
-    emit('taken', { who: cmd.who, name: list[cmd.index].name });
-    removeListEntry(c, cmd.index);
-  } else if (cmd.kind === 'takeAll') {
-    // policy (hyp, the divvy screen's input loop is UI): each item to the first healthy member whose pack has room, starting with member 0
-    for (let n = 0; n < 40 && s16(m.u16(G(-3114))) > 0; n++) {
-      const name = lootList(st)[0].name;
-      let ok = false;
-      for (let who = 0; who < partySize(m) && !ok; who++) if (m.u8(P(who) + 417) === 0 && giveItem(c, who, 0, lootItem(st.world)) !== -1) { ok = true; emit('taken', { who, name }); removeListEntry(c, 0); }
-      if (!ok) { emit('pack-full', {}); break; }
-    }
-  }
-  if (cmd.kind === 'leaveLoot' || s16(m.u16(G(-3114))) === 0) {
-    if (lootBlocksExit(c)) { emit('loot-blocked', { message: 0x13f5 }); return; }
-    m.w16(G(-3114), 0);
-    toExplore(st, emit, false);
-  }
+  const has = (name: string) => run.fx.some(([n]) => n === name);
+  emit('chest-done', { opened: has('chest-opened'), replay });
+  st.chest = null;
+  // LAB_1D76 with nobody in good condition: state 8; a trap that leaves nobody so ends the game too (engine reading: the game's own check comes with the next treasure or step)
+  if (s16(m.u16(G(VD.state))) === 8 || (has('LAB_1C0D') && !condsOf(st).some(c => c === 0))) { st.mode = 'over'; emit('party-wiped'); return; }
+  if ((info.rec[39] ?? 0) > 0 && !has('chest-opened')) emit('chest-left');
+  m.w16(G(VD.state), 5);
+  st.mode = 'explore';
+  const then = info.flow === 'won' || info.flow === 'handout' ? 'fight' : 'spot';
+  if (beginLevelUp(st, then, emit)) return;
+  if (then === 'fight') toExplore(st, emit, false);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1162,9 +1112,6 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       if (cmd.kind === 'menuKey') return doMenu(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doMenu(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
       return refuse('in combat');
-    case 'loot':
-      if (cmd.kind === 'take' || cmd.kind === 'takeAll' || cmd.kind === 'leaveLoot') return doLoot(st, cmd, emit);
-      return refuse('loot screen');
     case 'camp':
       if (cmd.kind === 'menuKey') return doMagic(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doMagic(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
@@ -1184,7 +1131,6 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       return refuse('meeting someone');
     case 'fountain':
       if (cmd.kind === 'drink' || cmd.kind === 'fountainLeave') return doFountain(st, cmd, emit);
-      if (cmd.kind === 'leaveLoot') return doFountain(st, { kind: 'fountainLeave' }, emit);
       return refuse('at a fountain');
     case 'chest':
       if (cmd.kind === 'menuKey') return doChest(st, { key: cmd.key & 0xff }, emit);
@@ -1248,6 +1194,7 @@ export function stepState(st: W6State, cmds: W6Cmd[]): W6Event[] {
 function newGameState(world: W6World, seed: number, opts?: W6NewGame): W6State {
   const m = freshMem(world.base);
   const rng = new W6Rng(seedToRng(seed));
+  m.w16(G(-18604), PAUSE_WORD);
   const L12 = world.levels[opts?.level ?? 12];
   const ent = L12.entrance;
   const pose: Pose = { level: L12.id, x: opts?.x ?? ent?.x ?? 0, y: opts?.y ?? ent?.y ?? 0, facing: opts?.facing ?? ent?.facing ?? 0 };
@@ -1511,8 +1458,9 @@ export interface W6View {
   ahead: { code: number; door: 'none' | 'closed' | 'locked' | 'jammed' };
   party: MemberView[];
   fight: { round: number; scripted: boolean; groups: GroupView[]; plans: (string | null)[]; menu: MenuWait | null } | null;
+  /** the found items while the hand-out screen waits */
   loot: LootEntry[];
-  /** the chest screen ('chest' mode): the letters guessed so far and what it waits for (the command menu, the member pick, the trap list, the spell pick; with its regions) */
+  /** the treasure module ('chest' mode): the letters guessed so far and what it waits for (the command menu, the member pick, the trap list, the spell pick; with its regions) */
   chest: { letters: string; wait: ChestWait | null } | null;
   /** the roster and the party menus' wait ('create' mode only) */
   create: CreateView | null;
@@ -1566,10 +1514,11 @@ function viewOf(st: W6State): W6View {
   const dir = st.pose.facing;
   const raw = rawWall(L.planes, st.pose.x, st.pose.y, dir);   // the raw wall value ahead (features ignored), the read TryMove makes
   const door = doorsFromMem(m)[dir];
-  let chest: W6View['chest'] = null;
+  let chest: W6View['chest'] = null, loot: LootEntry[] = [];
   if (st.chest) {
     try {
       const r = chestRun(st), n = Math.max(0, s16(r.mem.u16(G(-3134))));
+      if (r.wait?.prompt === 'loot') loot = lootList(st, r.mem);
       chest = { letters: Array.from({ length: n }, (_, k) => String.fromCharCode(r.mem.u8(G(-3194) + k))).join(''), wait: r.wait };
     } catch { chest = { letters: '', wait: null }; }
   }
@@ -1579,7 +1528,7 @@ function viewOf(st: W6State): W6View {
     ahead: { code: raw, door: door === 1 ? 'locked' : door === 2 ? 'jammed' : raw === 3 ? 'closed' : 'none' },
     party: Array.from({ length: np }, (_, i) => memberView(st, i)),
     fight: st.fight ? { round: st.fight.round, scripted: st.fight.scripted, groups: groupsView(st), plans: st.fight.plans.map(planText), menu: menuWaitOf(st) } : null,
-    loot: st.mode === 'loot' ? lootList(st) : [],
+    loot,
     chest,
     create: st.mode === 'create' ? createView(st) : null,
     npc: st.npc ? { index: s16(m.u16(G(-15102))), name: npcName(st, s16(m.u16(G(-15102)))), ...npcViewOf(st) } : null,
@@ -1604,13 +1553,13 @@ function createView(st: W6State): CreateView {
 
 // ---- save / restore -------------------------------------------------------------------------------------------------------------------------------------------------------------
 function saveState(st: W6State): Uint8Array {
-  const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, camp: st.camp ?? null, opts: st.opts ?? null, lvl: st.lvl ?? null, mouse: st.mouse ?? 1, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
+  const o = { v: 3, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, camp: st.camp ?? null, opts: st.opts ?? null, lvl: st.lvl ?? null, mouse: st.mouse ?? 1, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
     roster: toB64(st.roster), pm: st.pm ?? null, disk: st.disk ?? null, start: st.start };
   return new TextEncoder().encode(JSON.stringify(o));
 }
 function restoreState(world: W6World, bytes: Uint8Array): W6State {
   const o = JSON.parse(new TextDecoder().decode(bytes));
-  if (o.v !== 1 && o.v !== 2) throw new Error('wizardry6: unknown save version');
+  if (![1, 2, 3].includes(o.v)) throw new Error('wizardry6: unknown save version');
   const m = freshMem(world.base);
   applyRuns(m, o.mem);
   const rng = new W6Rng(o.rng);
@@ -1618,7 +1567,22 @@ function restoreState(world: W6World, bytes: Uint8Array): W6State {
   const roster = o.roster ? b64(o.roster) : (world.pcfile ?? emptyPcFile()).slice();
   const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, opts: o.opts ?? null, lvl: o.lvl ?? null, mouse: o.mouse ?? 1, tickOnTurn: o.tickOnTurn, roster, pm: o.pm ?? null, disk: o.disk ?? null, start: o.start };
   // a save from before the chest screen: the screen from its start, on the record the engine had put at CHEST_ADDR
-  if (st.chest && !st.chest.screen) st.chest.screen = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1, rec: Array.from({ length: 40 }, (_, k) => st.m.u8(CHEST_ADDR + k)) };
+  if (st.chest && !st.chest.screen) st.chest.screen = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1, rec: Array.from({ length: 40 }, (_, k) => st.m.u8(CHEST_ADDR + k)), flow: 'chest' };
+  if (m.u16(G(-18604)) === 0) m.w16(G(-18604), PAUSE_WORD);
+  // saves from before the treasure module (v 1, 2): a chest had its own run, the found items their own mode, the level-up came before them
+  if (o.v < 3) {
+    if (st.chest) {
+      const { treasure, spot, screen } = st.chest;
+      screen.flow = spot === undefined ? 'chest' : 'spot';
+      const own = treasure >= 0 ? Array.from(world.scenario.subarray(SEC7.off + treasure * SEC7.size, SEC7.off + (treasure + 1) * SEC7.size)) : new Array<number>(36).fill(0);
+      screen.rec = [...own.slice(0, 36), ...screen.rec.slice(36, 40)];
+      m.w16(G(-15296), treasure);
+      if (spot !== undefined) m.w16(G(-18148), spot);
+    }
+    const found = s16(m.u16(G(-3114))) > 0;
+    if ((o.mode as string) === 'loot') { st.mode = 'explore'; if (found) beginTreasure(st, 'handout', () => undefined); }
+    else if (st.lvl && found) st.lvl.loot = true;
+  }
   // saves from before the party menu (made on a text roster screen) open the menu, their party as it stands
   if (st.mode === 'create' && !st.pm) st.pm = newPartyMenu(st);
   // a save from before the creation screens may hold a creation shown as text (`create`): it is dropped, and the player is back at the roster menu
@@ -1697,6 +1661,11 @@ export function describeEvent(e: W6Event): string {
     case 'warp': return 'the party is carried elsewhere';
     case 'message': return `message ${e.id}${e.text ? `: ${e.text}` : ''}`;
     case 'wandering': return `wandering monsters (id ${e.id})`;
+    case 'advance': return `${t('name')} ${e.count === 1 ? 'moves' : 'move'} up`;
+    case 'treasure': return e.chest ? 'a chest' : e.flow === 'spot' ? 'a treasure' : 'the fight is over';
+    case 'chest-opened': return 'the chest is open';
+    case 'chest-left': return 'the chest is left';
+    case 'chest-done': return e.opened ? 'the chest is done with' : 'back to the map';
     case 'scripted-spot': return 'the party triggers a scripted fight';
     case 'orders': return `orders given for round ${e.round}`;
     case 'encounter': return `encounter: ${(e.groups as { name: string; count: number }[]).map(g => `${g.count} ${g.name}`).join(', ')}`;
@@ -1714,7 +1683,6 @@ export function describeEvent(e: W6Event): string {
     case 'loot': return `treasure: ${(e.items as string[]).join(', ') || 'gold only'}`;
     case 'taken': return `${(e.who as number) + 1} takes ${t('name')}`;
     case 'camp': return e.interrupted ? 'the camp is interrupted' : 'the party camps';
-    case 'chest': return 'a chest';
     case 'notice': return `${t('name')} notices something`;
     case 'pushed': return `the party is carried to (${e.x},${e.y})`;
     case 'spun': return `the party is turned ${'NESW'[e.facing as number]}`;
@@ -1776,9 +1744,9 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Spell and item picks in the order menu (LAB_0B92 / LAB_0BE4: realm, spell list, power, item list, then the member or group target)', grade: 'harness', note: 'combat-picks.ts, game-rules 19; the same menuKey / menuClick; the blink LAB_0AFA is display only (its frame rate hyp)' },
   { area: 'Spells in combat: cast gate, 82 spell ids, summons, breath, hide, run, use item, party swap', grade: 'harness', note: '7-9, 10.2; use item needs the item to carry a spell word' },
   { area: 'Spells out of combat (LAB_1D0D)', grade: 'code', note: 'read, not harnessed; not exposed as a command' },
-  { area: 'End of fight: upkeep, compaction, decay, XP split, treasure roll', grade: 'harness', note: '11.4' },
-  { area: 'Loot hand-out (give item, list), victory renumbering', grade: 'harness', note: '12.5; the divvy screen\'s cursor loop is UI: takeAll is the engine\'s policy (hyp)' },
-  { area: 'Level-up on XP', grade: 'hyp', note: 'level count, HP/stamina, attributes, spell tier are the verified pieces (1.5); that they run immediately after the XP award is not confirmed' },
+  { area: 'Between rounds (LAB_0AB0 after every round: upkeep, deaths, regrouping, picture slots, identification, fading, the outcome; LAB_0A9E: formation, group advance LAB_09E9)', grade: 'harness', note: 'round-end.ts, oracle/roundend.py (game-rules 42); the engine runs it without drawing, so the frames\' random numbers are not taken' },
+  { area: 'After a fight or a treasure spot (LAB_1B3A): victory line, experience split, chest, spot message, item / gold / bonus lines, hand-out screen LAB_1D2D', grade: 'harness', note: 'victory.ts, oracle/victory.py (game-rules 41)' },
+  { area: 'Level-up on XP', grade: 'code', note: 'the state after the treasure module (0x16) runs LAB_1705 every time: after the chest and the hand-out (game-rules 41.1)' },
   { area: 'Camp', grade: 'harness', note: 'restParty, 2.5 percent interruption' },
   { area: 'Chest screen: menu, member pick, inspect, disarm, open, spell, trap effects, treasure', grade: 'harness', note: '12.2, 12.3, 40; the chest screen LAB_1D5C whole (menu, member pick, inspect, disarm, open, trap, spells), chest-screen.ts; placed by kind 3 treasure spots whose section-7 record has byte 39 > 0 (20.3); engine choices: pauses run in full, no idle passes at a wait' },
   { area: 'Pick a locked door', grade: 'harness', note: 'pickLock tumbler game with a scripted poll (the last round counts)' },

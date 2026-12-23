@@ -124,7 +124,7 @@ describe.skipIf(!ok)('play screen from the engine state', () => {
     expect(JSON.stringify([...st.m.b])).toBe(before);
     // fight to the end; back on the map the screen is the exploration screen again
     for (let n = 0; n < 200 && st.mode === 'combat'; n++) stepState(st, [{ kind: 'round' }]);
-    if (st.mode === 'loot') stepState(st, [{ kind: 'leaveLoot' }]);
+    if (st.mode === 'chest') { stepState(st, [{ kind: 'menuKey', key: 8 }, { kind: 'menuKey', key: 13 }]); }
     if (st.mode === 'explore') {
       const after = playScreenOf(st)!;
       expect(after.combat).toBeUndefined();

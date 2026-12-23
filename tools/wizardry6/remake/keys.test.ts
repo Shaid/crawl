@@ -35,9 +35,8 @@ describe('keys: one command per key, by mode', () => {
     expect(k.key('Escape', v)).toEqual({ kind: 'menuKey', key: 27 });
     expect(k.key('Space', v)).toEqual({ kind: 'round' });               // debug
   });
-  it('loot and chest modes, and nothing after the game is over', () => {
+  it('the chest mode, and nothing after the game is over', () => {
     const k = new W6Keys();
-    expect(k.key('KeyT', view('loot'))).toEqual({ kind: 'takeAll' });
     expect(k.key('ArrowDown', view('chest', { chest: { letters: '', wait: null } }))).toEqual({ kind: 'menuKey', key: MENU_KEYS.ArrowDown });
     expect(k.key('KeyI', view('chest'))).toBeNull();
     expect(k.key('KeyW', view('explore', { gameOver: true }))).toBeNull();
