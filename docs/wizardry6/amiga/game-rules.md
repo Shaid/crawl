@@ -2360,5 +2360,33 @@ The row-18 line is message 0x7f4. Up to 8 minutes: each minute marks the members
 
 `oracle/rest.py`. Committed: `restscreen-vectors.json` (16, synthetic), `restscreen-retail.json` (12, hashes). Full: `generated/restscreen-full.json` (300), `generated/restscreen-retail-full.json` (60). `__tests__/rest.test.ts`.
 
+## 40. Pass 34: the chest screen
+
+### 40.1 Flow, harness
+
+`LAB_1D5C(chest record)` (CODE+0x4f83c), reached through `LAB_1DA4` (a treasure spot) -> `LAB_1D76`. Record byte 39 picks the chest picture (1 or 2; above that the previous kind stays), bytes 36-37 are the trap mask (section 12.2). The trap is drawn first, then two windows open over the bottom of the play screen and the menu `LAB_1BAF` offers five commands: inspect, disarm, open, spell, leave. Result 0 = opened (the treasure step follows), -1 = left.
+
+- Every command but leave asks for a member (`LAB_1BCD`). Disarm, open, spell and inspect then pass the gate `LAB_1D56`.
+- Inspect `LAB_1C4B`: once per member per chest (a second try only sounds); the letter game of section 12 draws into the right window.
+- Disarm `LAB_1C5B`: with no trap it goes off as "none" at once; else the player walks the list of the mask's traps (`LAB_1C55`, five shown). Right and rolled: opened. A bad failure: the trap goes off, then opened. Else a line and back to the menu.
+- Open springs the trap (`LAB_1C0D`, section 12.3; trap 0 does nothing), then the chest is opened. There is no "disarmed" state to test: a successful disarm already opens. (This replaces the earlier hypothesis about opening an armed chest.)
+- Spell `LAB_1D0D` (CODE+0x4e870): the pick `LAB_1CCB` (a copy of the combat pick, section 19; a single-target spell then asks the member), points power x base, the effect `LAB_1C80` (the camp effects of section 29, KNOCK-KNOCK `LAB_1C74` on the chest, spell 52 guesses the trap's name), stamina Random(power) + spell level + power.
+- KNOCK-KNOCK: chance power x 10 + 50 - 5 x level, clamped 5..95. Under it the chest is opened without the trap; above 100 - (100 - chance) / 3 the trap goes off; else it holds.
+- Code path worth knowing: cancelling the member pick of a single-target spell still charges it and runs the effect on member -1. The game does not check.
+
+### 40.2 Picture and waits, harness
+
+The input wait `LAB_1B89` and the pause `LAB_1B62` (n x 5 passes, ended by a click or Return) run the same idle pass: one pass in ten flips the torch frame and draws the next chest picture (`LAB_1B5B`: the 3D view, the chest's cel once it is open, the trap flash from MON*.PIC slot 0, the hit over a member from slots 7-9); the others may play an ambient sound (`LAB_1B3E`), which draws from the game's generator. The slots hold MON07 (chest), MON03 (flash) and MON04-06 (hits).
+
+### 40.3 In the remake
+
+`chest-screen.ts` (the routines as generators; `traps.ts` hands its presentation calls to the screen), `remake/chest-run.ts` (replay on a copy-on-write layer, as camp casting), `remake/chest-view.ts` (the shell plays the pauses at 20 ms a pass and the idle picture). The engine's `chest` mode takes `menuKey` / `menuClick`; a save mid-screen holds the generator words, the inputs and the 40 record bytes. The text HUD chest and its `chestInspect` / `chestDisarm` / `chestOpen` / `chestLeave` commands are gone.
+
+Engine choices: a pause runs all its passes in the engine (a click in the shell only shortens the display); a waiting screen runs no idle pass in the engine, so the picture's frame and ambient draws do not depend on the player's time. The pause setting A4-18604, which the game's start-up sets to 16, is set by the chest run only (the engine image holds 0 elsewhere; TODO `w6-delay-word`). Leaving a chest advances the entity cursor as `LAB_1DA4`'s last step (code). Ambient sounds of an idle wait are not played.
+
+### 40.4 Vectors
+
+`oracle/chest.py`. Committed: `chest-screen-vectors.json` (100, synthetic), `chest-screen-retail.json` (30, hashes). Full: `generated/chest-full.json` (600), `generated/chest-retail-full.json` (150). Runs where the synthetic world made the game divide by zero (the member -1 case above, redrawn over zeroed memory) are skipped. `__tests__/chest-screen.test.ts`.
+
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

@@ -10,7 +10,7 @@ import { D as CS, allyShrink, combatOpen, haveAllies, roundOpen, type W6CombatWi
 import { A4 } from './image';
 import { MenuBytes, runMenu, type MenuInfo } from './menu';
 import type { MenuWait } from '../combat-menu';
-import { campDeps, levelDeps, menuItem, npcDeps, optDeps, partyRun, type W6State } from './engine';
+import { campDeps, chestDeps, levelDeps, menuItem, npcDeps, optDeps, partyRun, type W6State } from './engine';
 import type { PmCtx } from '../party-menu';
 import type { PartyWait } from './party-run';
 import { runOptions, runLevelUp, type RestLive } from './options-run';
@@ -18,6 +18,9 @@ import type { OptWait } from '../options-menu';
 import type { SheetWait } from '../sheet';
 import { NPC_STOP, runNpc, stopHooks } from './npc-run';
 import { runCamp } from './camp-run';
+import { runChest, type ChestPreview } from './chest-run';
+import type { ChestWait } from '../chest-screen';
+import { PLANE } from '../screen';
 import type { CampWait } from '../camp-magic';
 import type { NpcWait } from '../npc';
 
@@ -39,6 +42,7 @@ export function screenKey(st: W6State, sidestep: boolean): string {
   if (st.mode === 'create' && st.pm) h += `|p${st.pm.screen},${st.pm.rng0.join(',')}:${st.pm.inputs.length}:${st.pm.cursor}:${st.roster.join('.').length}`;
   if (st.mode === 'npc' && st.npc) h += `|n${st.npc.rng0.join(',')}:${st.npc.inputs.length}`;
   if (st.mode === 'camp' && st.camp) h += `|k${st.camp.rng0.join(',')}:${st.camp.inputs.length}`;
+  if (st.mode === 'chest' && st.chest) h += `|x${st.chest.screen.rng0.join(',')}:${st.chest.screen.inputs.length}`;
   if (st.mode === 'options' && st.opts) h += `|o${st.opts.rng0.join(',')}:${st.opts.inputs.length}`;
   if (st.mode === 'levelup' && st.lvl) h += `|l${st.lvl.rng0.join(',')}:${st.lvl.inputs.length}`;
   if (st.mode === 'combat') h += combatKey(st) + `|m${st.fight?.menu ? `${st.fight.menu.rng0.join(',')}:${st.fight.menu.inputs.length}` : '-'}`;
@@ -72,6 +76,8 @@ export interface W6ScreenPicture {
   npcWait?: NpcWait | null;
   /** SPELL / USE outside combat: what it waits for */
   campWait?: CampWait | null;
+  /** the chest screen: what it waits for */
+  chestWait?: ChestWait | null;
   /** the level-up screens: what they wait for */
   levelWait?: SheetWait | null;
   /** the party menu: what it waits for, and its context (the shell runs the picture's frames on it) */
@@ -94,6 +100,18 @@ export function celsOf(st: W6State): W6Cels | undefined {
   if (!c) { c = celsFromMazedata(d); celCache.set(d, c); }
   return c;
 }
+
+/** the 3D view's colour indices (176 x 112) into the view window of the drawing BitMap */
+export function drawViewPixels(screen: W6Screen, px: Uint8Array): void {
+  for (let p = 0; p < 4; p++) for (let y = 0; y < 112; y++) for (let xb = 0; xb < 22; xb++) {
+    let v = 0;
+    for (let b = 0; b < 8; b++) if ((px[y * 176 + xb * 8 + b]! >> p) & 1) v |= 0x80 >> b;
+    screen.draw[p * PLANE + (32 + y) * 40 + 9 + xb] = v;
+  }
+}
+
+/** how the chest screen is shown: where the replay stops (chest-view.ts) and the 3D view behind the chest */
+export interface ChestShow { preview?: ChestPreview; view?: Uint8Array | null }
 
 /** the cells of `win` no higher window covers, as pixel rectangles (one per 8 x 8 cell) */
 export function shownCells(screen: W6Screen, win: W6Win): { x: number; y: number }[] {
@@ -130,7 +148,7 @@ export function drawTop(st: W6State, pic: { screen: W6Screen; windows: W6PlayWin
  * frames). The group list's able counts and the menu's writes go
  * to a layer over the engine's memory, never to the engine state. In a meeting, `npcStop` stops the replay at that timed scene call (npc-view.ts).
  */
-export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, toggle = 0, round = true, blinks = 0, npcStop?: number): W6ScreenPicture | null {
+export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, toggle = 0, round = true, blinks = 0, npcStop?: number, chestShow?: ChestShow): W6ScreenPicture | null {
   const f = st.world.screenFiles;
   if (!f) return null;
   const m = st.m, n = Math.max(0, Math.min(6, m.s16(G(-15306))));
@@ -142,7 +160,7 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   // the engine's template party (no formation written) stands in positions 0..n-1 (engine choice; the game's LAB_037C gives the first free position)
   if (new Set(party.map(p => p.pos)).size !== party.length || party.some(p => p.pos < 0 || p.pos > 5)) party.forEach((p, i) => { p.pos = i; });
   const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(G(-30602) + 2 * k)));
-  const explore = st.mode === 'explore' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup', fight = st.mode === 'combat';
+  const explore = st.mode === 'explore' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup' || st.mode === 'chest', fight = st.mode === 'combat';
   const msg = (id: number) => st.world.msg?.(id);
   const fonts = new W6Fonts({ wfont: f.wfont });
   const { screen, windows } = renderPlayScreen({ fonts, wport: f.wport, party, tables, msg, explore: explore || fight, draw });
@@ -181,6 +199,12 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
     try { campWait = runCamp(m, st.camp, campDeps(st), { screen, windows }).wait; } catch { /* the engine refused that input */ }
     screen.flush();
   }
+  // the chest screen (chest-run.ts): LAB_1D5C replayed with the player's inputs so far, on this screen (the game presents its own picture: no flush)
+  let chestWait: ChestWait | null = null;
+  if (st.mode === 'chest' && st.chest) {
+    const px = chestShow?.view;
+    try { chestWait = runChest(m, st.chest.screen, chestDeps(st), { screen, windows }, chestShow?.preview, px ? () => drawViewPixels(screen, px) : undefined).wait; } catch { /* the engine refused that input */ }
+  }
   // the options menu (options-run.ts): LAB_0898 replayed with the player's inputs so far, on this screen
   let optWait: OptWait | SheetWait | null = null;
   let rest: RestLive | undefined;
@@ -196,5 +220,5 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
     screen.flush();
   }
   if (st.mode !== 'create') drawTop(st, { screen, windows }, toggle);
-  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}), ...(st.mode === 'camp' ? { campWait } : {}), ...(st.mode === 'options' ? { optWait, rest } : {}), ...(st.mode === 'levelup' ? { levelWait } : {}) };
+  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}), ...(st.mode === 'camp' ? { campWait } : {}), ...(st.mode === 'chest' ? { chestWait } : {}), ...(st.mode === 'options' ? { optWait, rest } : {}), ...(st.mode === 'levelup' ? { levelWait } : {}) };
 }

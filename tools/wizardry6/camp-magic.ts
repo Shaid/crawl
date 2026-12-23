@@ -49,7 +49,8 @@ export const CAMP_MSG = { keys: 0x7d1, castOn: 0x7ee, useOn: 0x7f0, useTitle: 0x
 /** a wait: an input wait of a pick (by routine), the pause LAB_1DBE ('delay'), or the WIZARD EYE map LAB_1E58 ('eye') */
 export interface CampWait {
   kind: 'input' | 'delay' | 'eye';
-  prompt: 'realm' | 'list' | 'power' | 'item' | 'pick' | 'delay' | 'eye';
+  /** 'menu' and 'disarm' are the chest screen's (chest-screen.ts) */
+  prompt: 'realm' | 'list' | 'power' | 'item' | 'pick' | 'delay' | 'eye' | 'menu' | 'disarm';
   member: number;
   regions: [number, number, number, number][];
   /** 'delay': LAB_1DBE's argument (n x 5 frames); 'eye': the power */
@@ -161,19 +162,34 @@ function row18Text(c: CampCtx, text: Uint8Array, col: number): void {
   s.end(r18);
 }
 
+/** what differs between the two copies of the member pick: LAB_1DC8 (here) and the chest's LAB_1BCD (chest-screen.ts) */
+export interface MemberPickCopy<C extends CampCtx> {
+  /** put the prompt (message `msgId`) on row 18 and draw row 18 and `win`; the cursor stays at the cancel cell */
+  prompt(c: C, msgId: number, win: W6Win): void;
+  input(c: C): Generator<CampWait, { v: number; click: boolean }, CampInput>;
+}
+const CAMP_PICK: MemberPickCopy<CampCtx> = {
+  prompt(c, msgId, win) {
+    const { s, ws } = c, r18 = ws.row18;
+    const prompt = load(c, msgId);
+    row18Text(c, prompt, 10 - trunc((prompt.length + 6) / 2));
+    const cx = r18.cx, cy = r18.cy;
+    s.redraw(r18); s.redraw(win);
+    s.gotoxy(r18, cx, cy);
+  },
+  input: (c) => campInput(c, null, 'pick', -1),
+};
+
 /** LAB_1DC8(prompt) (CODE+0x508f6): a party member (cancel cell on row 18 = -1); 0 at once for a party of one */
-export function* memberPickCamp(c: CampCtx, msgId: number): CampGen<number> {
+export function* memberPickCamp<C extends CampCtx = CampCtx>(c: C, msgId: number, copy: MemberPickCopy<C> = CAMP_PICK as MemberPickCopy<C>): CampGen<number> {
   const { m, s, ws } = c, r18 = ws.row18;
   const np = W(c, MD.party);
   if (np < 2) return 0;
   const win = s.create(0, 0x13, 0x13, 5, 0x19, -4, 0, 0);
   s.fill(win, 0x20, 3, 0);
   const tile = load(c, CAMP_MSG.tile), text = load(c, CAMP_MSG.text);
-  const prompt = load(c, msgId);
-  row18Text(c, prompt, 10 - trunc((prompt.length + 6) / 2));
+  copy.prompt(c, msgId, win);
   const cx = r18.cx, cy = r18.cy;
-  s.redraw(r18); s.redraw(win);
-  s.gotoxy(r18, cx, cy);
   if (W(c, MD.mouse) === 1) s.putsTile(r18, tile, 3); else s.putsText(r18, text, -5);
   const name = (i: number) => cstr(m, P(c, i), 432);
   const pos = (i: number) => ({ x: (i % 2) * 9 + 2, y: trunc(i / 2) + 1 });
@@ -191,7 +207,7 @@ export function* memberPickCamp(c: CampCtx, msgId: number): CampGen<number> {
       if (sel === -1) { s.gotoxy(r18, cx, cy); s.putsText(r18, text, -5); }
       else { const { x, y } = pos(sel); s.gotoxy(win, x, y); s.putsText(win, name(sel), -5); }
     }
-    const r = yield* campInput(c, null, 'pick', -1);
+    const r = yield* copy.input(c);
     k = r.v;
     if (W(c, MD.clicked) === 1) { sel = k < np ? k : -1; k = 5; continue; }
     if (k === 1) { if (sel !== -1 && sel % 2 > 0) { normal(sel); sel--; } }

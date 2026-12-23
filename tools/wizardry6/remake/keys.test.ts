@@ -38,8 +38,8 @@ describe('keys: one command per key, by mode', () => {
   it('loot and chest modes, and nothing after the game is over', () => {
     const k = new W6Keys();
     expect(k.key('KeyT', view('loot'))).toEqual({ kind: 'takeAll' });
-    expect(k.key('KeyD', view('chest', { chest: { disarmed: false, sprung: false, letters: '' } }))).toEqual({ kind: 'chestDisarm', who: 0, trap: 1 });
-    k.key('KeyN', view('chest')); expect(k.guess).toBe(2);
+    expect(k.key('ArrowDown', view('chest', { chest: { letters: '', wait: null } }))).toEqual({ kind: 'menuKey', key: MENU_KEYS.ArrowDown });
+    expect(k.key('KeyI', view('chest'))).toBeNull();
     expect(k.key('KeyW', view('explore', { gameOver: true }))).toBeNull();
   });
   it('I picks a carried row, X wears it, V takes off the category it is worn in', () => {

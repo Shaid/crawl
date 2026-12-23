@@ -12,6 +12,9 @@
  * Presentation (messages, portrait redraw, the delay, window calls) is recorded as effects in the order the game makes
  * them, with the same name and argument bytes the oracle logs; it is not rules. Message ids are table ids only.
  * Party record i is at -17922 + i * 0x1b0 (A4-relative); the level is -18340(A4), the party size -15306(A4).
+ *
+ * Each routine exists as a generator (`...Steps`) that hands every presentation call to `ui` at the point the game makes it, so the chest
+ * screen (chest-screen.ts) can draw and wait there (the waits draw on the same generator); the plain functions collect them as effects.
  */
 import { s16, type Effect } from './combat.ts';
 import { type Ctx, testBit } from './planner.ts';
@@ -30,8 +33,21 @@ export function rollDice(c: Ctx, count: number, sides: number, base: number): nu
   return t;
 }
 
+/** what a presentation call shows, beyond the logged arguments */
+export interface TrapShow {
+  /** LAB_1BE6 / LAB_7E: message `msg` (or the trap's name, A4-3234) on row A4-3116 of the message window */
+  text?: { msg: number | 'name'; sound?: number; pen: number };
+  /** LAB_1BEE: the member's name, then these parts (a message id, or a number as the game prints it), with their colours */
+  line?: { part: number | { n: number }; colour: number }[];
+}
+export type TrapUi<W, I> = (e: Effect, show?: TrapShow) => Generator<W, void, I>;
+type Gen<W, I> = Generator<W, void, I>;
+const collect = (fx: Effect[]): TrapUi<never, void> => function* (e) { fx.push(e); };
+const drain = (g: Generator<never, void, void>): void => { g.next(); };
+const bee = (msg: number): TrapShow => ({ line: [{ part: msg, colour: 6 }] });
+
 /** LAB_1BF8(who, msg, resist, kind): raise the condition to `kind` unless the resist roll saves; kind >= 3 kills. */
-export function instantCond(c: Ctx, who: number, msg: number, resist: number, kind: number, fx: Effect[]): void {
+export function* instantCondSteps<W, I>(c: Ctx, who: number, msg: number, resist: number, kind: number, ui: TrapUi<W, I>): Gen<W, I> {
   const { m, rng } = c;
   const p = P(c, who);
   if (s16(resist) !== 0) {
@@ -41,32 +57,46 @@ export function instantCond(c: Ctx, who: number, msg: number, resist: number, ki
   m.w8(p + 417, kind);
   if (s16(kind) >= 3) {
     m.w16(p + 24, 0); m.w16(p + 28, 0);
-    fx.push(['jt-32634', hex16(m.u8(p + 414) + 8)]);
+    yield* ui(['jt-32634', hex16(m.u8(p + 414) + 8)]);
   }
-  fx.push(['jt-32676', hex16(msg)], ['LAB_1BEE', hex16(who)], ['LAB_1B9A', hex16(who)], ['LAB_1B62', hex16(m.u16(c.a4 - 18604))]);
+  yield* ui(['jt-32676', hex16(msg)]);
+  yield* ui(['LAB_1BEE', hex16(who)], bee(msg));
+  yield* ui(['LAB_1B9A', hex16(who)]);
+  yield* ui(['LAB_1B62', hex16(m.u16(c.a4 - 18604))]);
+}
+export function instantCond(c: Ctx, who: number, msg: number, resist: number, kind: number, fx: Effect[]): void {
+  drain(instantCondSteps(c, who, msg, resist, kind, collect(fx)));
 }
 
 /** LAB_1BFC(who, count, sides). */
-export function damageMember(c: Ctx, who: number, count: number, sides: number, fx: Effect[]): void {
+export function* damageSteps<W, I>(c: Ctx, who: number, count: number, sides: number, ui: TrapUi<W, I>): Gen<W, I> {
   const { m } = c;
   const p = P(c, who);
   let dmg = rollDice(c, count, sides, 0);
   if (dmg === 0) return;
   if (m.u8(p + 417) >= 3) return;
-  fx.push(['jt-32676', hex16(0x146f)], ['jt-32676', hex16(0x1470)]);
+  const roll = dmg;
+  yield* ui(['jt-32676', hex16(0x146f)]);
+  yield* ui(['jt-32676', hex16(0x1470)]);
   if (dmg > s16(m.u16(p + 24))) dmg = s16(m.u16(p + 24));
   m.w16(p + 24, m.u16(p + 24) - dmg);
-  fx.push(['LAB_1BEE', hex16(who)], ['LAB_1B9A', hex16(who)]);
+  // the number on the line is the roll, before the cap
+  yield* ui(['LAB_1BEE', hex16(who)], { line: [{ part: 0x146f, colour: 5 }, { part: { n: roll }, colour: 5 }, { part: 0x1470, colour: 5 }] });
+  yield* ui(['LAB_1B9A', hex16(who)]);
   if (s16(m.u16(p + 24)) > 0) {
-    fx.push(['jt-32634', hex16(2)], ['LAB_1B62', hex16(m.u16(c.a4 - 18604))]);
+    yield* ui(['jt-32634', hex16(2)]);
+    yield* ui(['LAB_1B62', hex16(m.u16(c.a4 - 18604))]);
   } else {
-    fx.push(['LAB_1B62', hex16(4)]);
-    instantCond(c, who, 0x1490, 0, 3, fx);
+    yield* ui(['LAB_1B62', hex16(4)]);
+    yield* instantCondSteps(c, who, 0x1490, 0, 3, ui);
   }
+}
+export function damageMember(c: Ctx, who: number, count: number, sides: number, fx: Effect[]): void {
+  drain(damageSteps(c, who, count, sides, collect(fx)));
 }
 
 /** LAB_1C02(who, msg, resist, counter, p16, p18, p20): p16 / p18 are the dice count / sides (low bytes), p20 the base or 0xff (permanent). */
-export function applyStatus(c: Ctx, who: number, msg: number, resist: number, counter: number, p16: number, p18: number, p20: number, fx: Effect[]): void {
+export function* statusSteps<W, I>(c: Ctx, who: number, msg: number, resist: number, counter: number, p16: number, p18: number, p20: number, ui: TrapUi<W, I>): Gen<W, I> {
   const { m, rng } = c;
   const p = P(c, who);
   if (m.u8(p + 417) >= 2) return;
@@ -82,130 +112,159 @@ export function applyStatus(c: Ctx, who: number, msg: number, resist: number, co
     m.w8(p + 290 + ci, m.u8(p + 290 + ci) + (dur & 0xff));
   }
   if (ci === 5) m.w8(p + 420, p16 & 0xff);
-  fx.push(['jt-32676', hex16(msg)], ['LAB_1BEE', hex16(who)], ['LAB_1B9A', hex16(who)], ['LAB_1B62', hex16(m.u16(c.a4 - 18604))]);
+  yield* ui(['jt-32676', hex16(msg)]);
+  yield* ui(['LAB_1BEE', hex16(who)], bee(msg));
+  yield* ui(['LAB_1B9A', hex16(who)]);
+  yield* ui(['LAB_1B62', hex16(m.u16(c.a4 - 18604))]);
+}
+export function applyStatus(c: Ctx, who: number, msg: number, resist: number, counter: number, p16: number, p18: number, p20: number, fx: Effect[]): void {
+  drain(statusSteps(c, who, msg, resist, counter, p16, p18, p20, collect(fx)));
 }
 
 /** LAB_1C0B(a, b): the trap animation request. */
-function anim(c: Ctx, a: number, b: number, fx: Effect[]): void {
+function* anim<W, I>(c: Ctx, a: number, b: number, ui: TrapUi<W, I>): Gen<W, I> {
   const { m, a4 } = c;
   m.w16(a4 - 3124, 0);
   if (s16(b) >= 0) { m.w16(a4 - 3122, 0); m.w16(a4 - 3120, a); m.w16(a4 - 3118, b); }
-  fx.push(['jt-32676', hex16(0x146b)]);
-  fx.push(['LAB_1BE6', hex32(m.u32(a4 - 18490)) + hex16(m.u16(a4 - 3116))]);
-  fx.push(['LAB_1BE6', hex32(m.u32(a4 - 18490)) + hex16(m.u16(a4 - 3116))]);
+  yield* ui(['jt-32676', hex16(0x146b)]);
+  yield* ui(['LAB_1BE6', hex32(m.u32(a4 - 18490)) + hex16(m.u16(a4 - 3116))], { text: { msg: 0x146b, sound: 0, pen: 7 } });
+  yield* ui(['LAB_1BE6', hex32(m.u32(a4 - 18490)) + hex16(m.u16(a4 - 3116))], { text: { msg: 'name', sound: 0, pen: 1 } });
 }
 
 /** LAB_1C0D(trap, who). `who` is the opener (the member who tried the chest). */
-export function chestTrap(c: Ctx, trap: number, who: number, fx: Effect[]): void {
+export function* chestTrapSteps<W, I>(c: Ctx, trap: number, who: number, ui: TrapUi<W, I>): Gen<W, I> {
   const { m, rng, a4 } = c;
   const win = (): string => hex32(m.u32(a4 - 18490));
-  fx.push(['jt-32736', win() + '0000'], ['jt-32466', '']);
+  yield* ui(['jt-32736', win() + '0000']);
+  yield* ui(['jt-32466', '']);
   const t = s16(trap);
   if (t === 0) {
-    fx.push(['jt-32676', hex16(0x146c)], ['LAB_1BE6', win() + hex16(m.u16(a4 - 3116))]);
+    yield* ui(['jt-32676', hex16(0x146c)]);
+    yield* ui(['LAB_1BE6', win() + hex16(m.u16(a4 - 3116))], { text: { msg: 0x146c, sound: 1, pen: 7 } });
     return;
   }
   if (t < 0 || t >= 16) return;
   const np = (): number => s16(m.u16(a4 - 15306));
   const lvl = (): number => s16(m.u16(a4 - 18340));
-  const each = (f: (i: number) => void): void => { for (let i = 0; i < np(); i++) f(i); };
-  const st = (i: number, msg: number, ri: number, ci: number, cnt: number, sd: number, base: number): void =>
-    applyStatus(c, i, msg, ri, ci, cnt, sd, base, fx);
+  const each = function* (f: (i: number) => Gen<W, I>): Gen<W, I> { for (let i = 0; i < np(); i++) yield* f(i); };
+  const st = (i: number, msg: number, ri: number, ci: number, cnt: number, sd: number, base: number): Gen<W, I> =>
+    statusSteps(c, i, msg, ri, ci, cnt, sd, base, ui);
   switch (t) {
     case 1:
-      anim(c, 0, 15, fx);
-      each((i) => damageMember(c, i, lvl() + 1, 8, fx));
+      yield* anim(c, 0, 15, ui);
+      yield* each((i) => damageSteps(c, i, lvl() + 1, 8, ui));
       break;
     case 2:
-      anim(c, 0, 16, fx);
-      each((i) => st(i, 0x1485, 10, 3, 10, 10, 0x32));
+      yield* anim(c, 0, 16, ui);
+      yield* each((i) => st(i, 0x1485, 10, 3, 10, 10, 0x32));
       break;
-    case 3: anim(c, 0, -1, fx); break;
+    case 3: yield* anim(c, 0, -1, ui); break;
     case 4:
-      anim(c, who, 6, fx);
-      damageMember(c, who, 1, 6, fx);
-      st(who, 0x1487, 0, 5, lvl() + 2, 10, 0x32);
+      yield* anim(c, who, 6, ui);
+      yield* damageSteps(c, who, 1, 6, ui);
+      yield* st(who, 0x1487, 0, 5, lvl() + 2, 10, 0x32);
       break;
     case 5:
-      anim(c, 0, 2, fx);
-      each((i) => {
+      yield* anim(c, 0, 2, ui);
+      yield* each(function* (i) {
         if (rng.random(100) <= m.u8(P(c, i) + 340)) return;
         switch (rng.random(6)) {
-          case 0: damageMember(c, i, lvl() + 1, 8, fx); break;
-          case 1: st(i, 0x1486, 2, 4, 10, 10, 0x32); break;
-          case 2: st(i, 0x1484, 9, 2, 10, 10, 0x32); break;
-          case 3: st(i, 0x1485, 4, 3, 10, 10, 0x32); break;
-          case 4: instantCond(c, i, 0x148c, 0x0b, 3, fx); break;
-          case 5: instantCond(c, i, 0x148f, 0x0b, 2, fx); break;
+          case 0: yield* damageSteps(c, i, lvl() + 1, 8, ui); break;
+          case 1: yield* st(i, 0x1486, 2, 4, 10, 10, 0x32); break;
+          case 2: yield* st(i, 0x1484, 9, 2, 10, 10, 0x32); break;
+          case 3: yield* st(i, 0x1485, 4, 3, 10, 10, 0x32); break;
+          case 4: yield* instantCondSteps(c, i, 0x148c, 0x0b, 3, ui); break;
+          case 5: yield* instantCondSteps(c, i, 0x148f, 0x0b, 2, ui); break;
           default: break;
         }
       });
       break;
     case 6:
-      anim(c, 0, 16, fx);
-      each((i) => {
+      yield* anim(c, 0, 16, ui);
+      yield* each(function* (i) {
         const p = P(c, i);
-        st(i, 0x1491, 11, 9, 10, 10, 0x32);
-        const strike = (stat: number, msg2: number): boolean => {
+        yield* st(i, 0x1491, 11, 9, 10, 10, 0x32);
+        const strike = function* (stat: number, msg2: number): Generator<W, boolean, I> {
           if (rng.random(100) <= m.u8(p + 349) + 0x4b) return false;
           if (m.u8(p + stat) <= 3 || m.u8(p + 417) >= 3) return false;
           m.w8(p + stat, m.u8(p + stat) - 1);
-          fx.push(['jt-32676', hex16(0x1492)], ['jt-32676', hex16(msg2)], ['LAB_1BEE', hex16(i)], ['LAB_1B62', hex16(m.u16(a4 - 18604))]);
+          yield* ui(['jt-32676', hex16(0x1492)]);
+          yield* ui(['jt-32676', hex16(msg2)]);
+          yield* ui(['LAB_1BEE', hex16(i)], { line: [{ part: 0x1492, colour: 5 }, { part: msg2, colour: 5 }] });
+          yield* ui(['LAB_1B62', hex16(m.u16(a4 - 18604))]);
           return true;
         };
-        if (!strike(300, 0x1493)) strike(303, 0x1494);
+        if (!(yield* strike(300, 0x1493))) yield* strike(303, 0x1494);
       });
       break;
-    case 7: anim(c, 0, 16, fx); break;
+    case 7: yield* anim(c, 0, 16, ui); break;
     case 8:
-      anim(c, 0, 2, fx);
-      each((i) => {
+      yield* anim(c, 0, 2, ui);
+      yield* each(function* (i) {
         const p = P(c, i);
         if (rng.random(100) <= m.u8(p + 349) + 0x32) return;
         if (m.u8(p + 417) >= 3) return;
         m.w16(p + 26, m.u16(p + 26) - (rng.random(4) + 1));
         if (s16(m.u16(p + 26)) < 1) m.w16(p + 26, 1);
         if (s16(m.u16(p + 24)) > s16(m.u16(p + 26))) m.w16(p + 24, m.u16(p + 26));
-        fx.push(['jt-32676', hex16(0x1492)], ['jt-32676', hex16(0x1495)], ['LAB_1BEE', hex16(i)], ['LAB_1B62', hex16(m.u16(a4 - 18604))]);
+        yield* ui(['jt-32676', hex16(0x1492)]);
+        yield* ui(['jt-32676', hex16(0x1495)]);
+        yield* ui(['LAB_1BEE', hex16(i)], { line: [{ part: 0x1492, colour: 5 }, { part: 0x1495, colour: 5 }] });
+        yield* ui(['LAB_1B62', hex16(m.u16(a4 - 18604))]);
       });
       break;
-    case 9: anim(c, 0, -1, fx); break;
+    case 9: yield* anim(c, 0, -1, ui); break;
     case 10:
-      anim(c, 0, 16, fx);
-      each((i) => instantCond(c, i, 0x148f, 0x0b, 2, fx));
+      yield* anim(c, 0, 16, ui);
+      yield* each((i) => instantCondSteps(c, i, 0x148f, 0x0b, 2, ui));
       break;
-    case 11: anim(c, 0, 4, fx); break;
+    case 11: yield* anim(c, 0, 4, ui); break;
     case 12: {
       let v: number;
       do { v = rng.random(np()); } while (m.u8(P(c, v) + 417) >= 3);
-      anim(c, v, 4, fx);
-      fx.push(['jt-32676', hex16(0x1496)], ['jt-32736', win() + '0001'], ['jt-32628', win()], ['jt-32634', hex16(0)],
-        ['LAB_1B62', hex16(m.u16(a4 - 18604))], ['jt-32676', hex16(0x1497)], ['LAB_1BEE', hex16(v)], ['LAB_1B62', hex16(m.u16(a4 - 18604))]);
-      damageMember(c, v, lvl() + 1, 8, fx);
+      yield* anim(c, v, 4, ui);
+      yield* ui(['jt-32676', hex16(0x1496)]);
+      yield* ui(['jt-32736', win() + '0001']);
+      yield* ui(['jt-32628', win()], { text: { msg: 0x1496, pen: 5 } });
+      yield* ui(['jt-32634', hex16(0)]);
+      yield* ui(['LAB_1B62', hex16(m.u16(a4 - 18604))]);
+      const line = function* (msg: number): Gen<W, I> {
+        yield* ui(['jt-32676', hex16(msg)]);
+        yield* ui(['LAB_1BEE', hex16(v)], bee(msg));
+        yield* ui(['LAB_1B62', hex16(m.u16(a4 - 18604))]);
+      };
+      yield* line(0x1497);
+      yield* damageSteps(c, v, lvl() + 1, 8, ui);
       const p = P(c, v);
       if (m.u8(p + 417) < 3 && rng.random(21) > m.u8(p + 307)) {
-        fx.push(['jt-32676', hex16(0x1498)], ['LAB_1BEE', hex16(v)], ['LAB_1B62', hex16(m.u16(a4 - 18604))]);
-        damageMember(c, v, (lvl() + 1) * 2, 8, fx);
-        if (rng.random(21) > m.u8(p + 307)) instantCond(c, v, 0x1499, 0x0b, 3, fx);
+        yield* line(0x1498);
+        yield* damageSteps(c, v, (lvl() + 1) * 2, 8, ui);
+        if (rng.random(21) > m.u8(p + 307)) yield* instantCondSteps(c, v, 0x1499, 0x0b, 3, ui);
       }
-      fx.push(['jt-32676', hex16(0x149a)], ['jt-32736', win() + '0001'], ['jt-32628', win()], ['jt-32634', hex16(0)],
-        ['LAB_1B62', hex16(m.u16(a4 - 18604))]);
+      yield* ui(['jt-32676', hex16(0x149a)]);
+      yield* ui(['jt-32736', win() + '0001']);
+      yield* ui(['jt-32628', win()], { text: { msg: 0x149a, pen: 5 } });
+      yield* ui(['jt-32634', hex16(0)]);
+      yield* ui(['LAB_1B62', hex16(m.u16(a4 - 18604))]);
       break;
     }
     case 13:
-      anim(c, 0, 3, fx);
-      each((i) => { damageMember(c, i, lvl() + 1, 8, fx); st(i, 0x149b, 5, 8, 10, 10, 0x32); });
+      yield* anim(c, 0, 3, ui);
+      yield* each(function* (i) { yield* damageSteps(c, i, lvl() + 1, 8, ui); yield* st(i, 0x149b, 5, 8, 10, 10, 0x32); });
       break;
     case 14:
-      anim(c, 0, 0, fx);
-      each((i) => damageMember(c, i, lvl() + 1, 10, fx));
+      yield* anim(c, 0, 0, ui);
+      yield* each((i) => damageSteps(c, i, lvl() + 1, 10, ui));
       break;
     case 15:
-      anim(c, 0, 4, fx);
-      each((i) => instantCond(c, i, 0x148c, 0x0b, 3, fx));
+      yield* anim(c, 0, 4, ui);
+      yield* each((i) => instantCondSteps(c, i, 0x148c, 0x0b, 3, ui));
       break;
     default: break;
   }
+}
+export function chestTrap(c: Ctx, trap: number, who: number, fx: Effect[]): void {
+  drain(chestTrapSteps(c, trap, who, collect(fx)));
 }
 
 /** LAB_1C31(chest): the trap id -3236(A4) the chest at `chest` carries. */

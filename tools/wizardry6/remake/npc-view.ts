@@ -62,7 +62,7 @@ export function npcTimeline(base: W6Bytes, info: NpcInfo, deps: NpcDeps): NpcOp[
 }
 
 /** the engine's memory with the meeting's commit taken back (`undo`: the old bytes), for the replay of the meeting's last command */
-class UndoMem extends OverlayBytes {
+export class UndoMem extends OverlayBytes {
   s16(a: number): number { return (this.u16(a) << 16) >> 16; }
   w32(a: number, v: number): void { this.w16(a, v >>> 16); this.w16(a + 2, v); }
 }

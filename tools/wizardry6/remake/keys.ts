@@ -9,8 +9,6 @@ import { MENU_KEYS } from './menu';
 export class W6Keys {
   /** the party member the digit keys selected */
   sel = 0;
-  /** the trap id the disarm key will name (cycled by N; the real game shows a menu of 16) */
-  guess = 1;
   /** explore: the carried row of the selected member that X wears and V takes off */
   isel = 0;
 
@@ -51,7 +49,8 @@ export class W6Keys {
       if (typedDigit) return { kind: 'menuKey', key: 48 + +typedDigit[1]! };
       return null;
     }
-    if (v.mode === 'options' || v.mode === 'levelup') return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
+    // the chest screen (chest-screen.ts): its menu and picks take the game's keys through LAB_1B89 (key string message 0x13ec)
+    if (v.mode === 'options' || v.mode === 'levelup' || v.mode === 'chest') return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
     const digit = /^Digit([1-6])$/.exec(code);
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }
     switch (v.mode) {
@@ -78,15 +77,6 @@ export class W6Keys {
         // the member pick (LAB_0768): 1-6 select, Return drinks, L / Esc leaves
         if (code === 'Enter' || code === 'Space') return { kind: 'drink', who: this.sel };
         if (code === 'KeyL' || code === 'Escape') return { kind: 'fountainLeave' };
-        return null;
-      case 'chest':
-        switch (code) {
-          case 'KeyI': return { kind: 'chestInspect', who: this.sel };
-          case 'KeyD': return { kind: 'chestDisarm', who: this.sel, trap: this.guess };
-          case 'KeyN': this.guess = (this.guess % 15) + 1; return null;
-          case 'KeyO': return { kind: 'chestOpen', who: this.sel };
-          case 'KeyL': return { kind: 'chestLeave' };
-        }
         return null;
       default: break;
     }
@@ -169,7 +159,7 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
     out.push(`meeting ${v.npc.name}: ${how}`);
     for (const row of v.npc.talk) if (row) out.push(`  ${row}`);
   }
-  if (v.chest) out.push(`chest${v.chest.disarmed ? ' (disarmed)' : v.chest.sprung ? ' (sprung)' : ''}: ${v.chest.letters || '?'}   I inspect, D disarm as trap ${k.guess} (N next), O open, L leave`);
+  if (v.chest) out.push(`a chest${v.chest.letters ? `, letters ${v.chest.letters}` : ''}: cursor keys + Return, or click`);
   const me = v.party[k.sel];
   if (v.mode === 'explore' && me) {
     const worn = new Map(me.equipped.map(e => [e.row, e.cat]));

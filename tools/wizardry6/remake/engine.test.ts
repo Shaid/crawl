@@ -351,60 +351,96 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     expect(leveled).toBe(true);
   });
 
-  it('chest: an armed trap springs on opening and hurts the party (trap 1: every member takes damage)', () => {
+  /** a click in region `k` of what the chest screen waits for */
+  const pickChest = (st: W6State, k: number) => {
+    const r = E.view(st).chest!.wait!.regions[k];
+    return run(st, { kind: 'menuClick', x: r[0] * 8 + 1, y: r[1] * 8 + 1 });
+  };
+  /** a menu command (0 inspect, 1 disarm, 2 open, 3 spell, 4 leave) and its member */
+  const chestAct = (st: W6State, cmd: number, who: number) => {
+    const ev = pickChest(st, cmd);
+    return E.view(st).chest?.wait?.prompt === 'pick' ? [...ev, ...pickChest(st, who)] : ev;
+  };
+  /** disarm: walk the list of the chest's traps (one here) and choose */
+  const disarm = (st: W6State, who: number) => [...chestAct(st, 1, who), ...(E.view(st).chest?.wait?.prompt === 'disarm' ? pickChest(st, 0) : [])];
+
+  it('chest: the screen waits at its menu; open springs the trap and hurts the party (trap 1: every member takes damage)', () => {
     const st = fresh(8);
     run(st, { kind: 'chest', trapMask: 0x0002, treasure: 35 });
     expect(st.mode).toBe('chest');
-    expect(st.chest!.trap).toBe(1);
+    expect(E.view(st).chest!.wait!.prompt).toBe('menu');
+    expect(E.view(st).chest!.wait!.regions.length).toBe(5);
+    for (let i = 0; i < E.view(st).party.length; i++) { st.m.w16(A4 - 17922 + i * 432 + 24, 500); st.m.w16(A4 - 17922 + i * 432 + 26, 500); }   // enough to live through it
     const hp0 = E.view(st).party.map(p => p.hp);
-    const ev = run(st, { kind: 'chestOpen', who: 0 });
-    expect(whats(ev)).toContain('trap');
+    const ev = chestAct(st, 2, 0);
+    expect(ev.find(e => e.what === 'trap')!.trap).toBe(1);
+    expect(whats(ev)).toContain('chest-opened');
     expect(E.view(st).party.map(p => p.hp).some((h, i) => h < hp0[i])).toBe(true);
+  });
+
+  it('chest: leaving takes nothing and springs nothing', () => {
+    const st = fresh(8);
+    run(st, { kind: 'chest', trapMask: 0x0002, treasure: 35 });
+    const hp0 = E.view(st).party.map(p => p.hp);
+    const ev = pickChest(st, 4);
+    expect(whats(ev)).toContain('chest-left');
+    expect(whats(ev)).not.toContain('trap');
+    expect(st.mode).toBe('explore');
+    expect(E.view(st).party.map(p => p.hp)).toEqual(hp0);
   });
 
   it('chest: a trap that slays everyone ends the game', () => {
     const st = fresh(8);
     run(st, { kind: 'chest', trapMask: 0x8000, treasure: 35 });
-    expect(st.chest!.trap).toBe(15);
     // the stub party is worn through EQUIP, whose derived stats give it the game's resistances; resist 11 saves against this trap (LAB_1BF8)
     for (let i = 0; i < E.view(st).party.length; i++) st.m.w8(A4 - 17922 + i * 432 + 338 + 11, 0);
-    run(st, { kind: 'chestOpen', who: 0 });
+    chestAct(st, 2, 0);
     expect(st.mode).toBe('over');
     const saved = fresh(8);                                             // null control: resist 11 at 100 saves everyone
     run(saved, { kind: 'chest', trapMask: 0x8000, treasure: 35 });
     for (let i = 0; i < E.view(saved).party.length; i++) saved.m.w8(A4 - 17922 + i * 432 + 338 + 11, 100);
-    run(saved, { kind: 'chestOpen', who: 0 });
+    chestAct(saved, 2, 0);
     expect(saved.mode).not.toBe('over');
   });
 
-  it('chest: naming the trap and disarming it lets the party open it safely and take the treasure', () => {
+  it('chest: naming the trap disarms it and the treasure follows without a trap', () => {
     let done = false;
     for (let seed = 1; seed < 60 && !done; seed++) {
       const st = fresh(seed);
       run(st, { kind: 'chest', trapMask: 0x0002, treasure: 35 });
-      let disarmed = false;
-      for (let t = 0; t < 12 && !disarmed && st.mode === 'chest'; t++) {
-        const ev = run(st, { kind: 'chestDisarm', who: 4, trap: 1 });          // the thief
-        if (whats(ev).includes('disarmed')) disarmed = true;
-        if (whats(ev).includes('disarm-failed') || whats(ev).includes('trap')) break;
-      }
-      if (!disarmed) continue;
       const hp0 = E.view(st).party.map(p => p.hp);
-      const ev = run(st, { kind: 'chestOpen', who: 0 });
-      expect(whats(ev)).not.toContain('trap');
+      const ev: ReturnType<typeof run> = [];
+      for (let t = 0; t < 12 && st.mode === 'chest'; t++) ev.push(...disarm(st, 4));          // the thief
+      if (whats(ev).includes('trap') || !whats(ev).includes('chest-opened')) continue;
       expect(E.view(st).party.map(p => p.hp)).toEqual(hp0);
-      expect(whats(ev)).toContain('chest-opened');
       done = true;
     }
     expect(done).toBe(true);
   });
 
-  it('chest: inspect reveals letters of the trap name over a few tries', () => {
+  it('chest: inspect reveals letters of the trap name', () => {
+    let letters = '';
+    for (let seed = 1; seed < 20 && !letters; seed++) {
+      const st = fresh(seed);
+      run(st, { kind: 'chest', trapMask: 0x0002, treasure: 35 });
+      chestAct(st, 0, 4);
+      letters = E.view(st).chest!.letters;
+    }
+    expect(letters.length).toBeGreaterThan(0);
+  });
+
+  it('chest: save / restore mid-screen (at the member pick) continues the same', () => {
     const st = fresh(8);
     run(st, { kind: 'chest', trapMask: 0x0002, treasure: 35 });
-    let letters = '';
-    for (let i = 0; i < 12; i++) { const ev = run(st, { kind: 'chestInspect', who: 4 }); letters = String(ev.find(e => e.what === 'inspect')?.letters ?? letters); }
-    expect(letters.length).toBeGreaterThan(0);
+    pickChest(st, 2);
+    expect(E.view(st).chest!.wait!.prompt).toBe('pick');
+    const bytes = E.save(st);
+    const r = E.restore(world, bytes);
+    expect(Buffer.from(E.save(r)).toString()).toBe(Buffer.from(bytes).toString());
+    expect(E.view(r)).toEqual(E.view(st));
+    pickChest(st, 0); pickChest(r, 0);
+    expect(Buffer.from(E.save(r)).toString()).toBe(Buffer.from(E.save(st)).toString());
+    expect(st.mode).not.toBe('chest');
   });
 
   it('save / restore round-trips, mid-battle too: the restored game continues exactly like the original', () => {
