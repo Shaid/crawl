@@ -31,8 +31,10 @@ import { canAct, inspectChest, pickLock } from '../thief';
 import { runPartyMenu, pictureBank, type PartyDeps, type PartyInfo, type PartyRun, type PartyTarget } from './party-run';
 import type { PmPictures } from '../party-menu';
 import { celsFromMazedata, type W6Cels } from '../msgwin';
+import { loadGame, saveSize, SAVE, type LoadCtx, type LoadKind } from '../savegame';
+import { W6Fonts, W6Screen, setupWindows, loadPortrait, statusTablesFrom } from '../screen';
 import { emptyPcFile, partyAdd, partyRemove, pcRecord, readChargenTables, type ChargenTables } from '../chargen';
-import { applyRuns, baseImage, codeHunk, dataHunk, diffRuns, freshMem, A4, L2_BASE, L2_STRIDE, L3_BASE, L3_STRIDE, LEVELS, SEC1, SEC4, SEC5, SEC6, SEC7 } from './image';
+import { applyRuns, baseImage, codeHunk, dataHunk, diffRuns, freshMem, A4, L2_BASE, L2_STRIDE, L3_BASE, L3_STRIDE, LEVELS, SEC1, SEC2, SEC3, SEC4, SEC5, SEC6, SEC7 } from './image';
 import { parseLevel, type W6Level } from './levels';
 import { CLASS_NAMES, RACE_NAMES, STARTER_PARTY, writeCharacter, type CharTemplate } from './party';
 import { EQUIP_CATEGORIES, equipFlow, readEquipTables, type EquipTables } from '../equip';
@@ -87,9 +89,14 @@ export type W6Cmd =
   /** debug: REST without the menu (LAB_0808, itemuse.ts restParty) */
   | { kind: 'camp' }
   /** the exploration options menu (LAB_0898, options-menu.ts; the command window's region 4 or Return): then takes menuKey / menuClick */
-  | { kind: 'options' }
+  /** `paced`: the rest screen waits for `restEnd` (the shell plays it); else a rest runs through at once */
+  | { kind: 'options'; paced?: boolean }
+  /** the end of a paced rest (options-run.ts RestInput) */
+  | { kind: 'restEnd'; at: number }
   /** the configuration bytes A4-29902..-29897 (sound, delay, level, input mode, graphics mode) as the shell's title store kept them (the game keeps them in its scenario header) */
   | { kind: 'config'; bytes: number[] }
+  /** the saved game (SAVEGAME.DBS layout, base64) as the shell's title store kept it: what the party menu's resume reads (game-rules 38) */
+  | { kind: 'disk'; data: string }
   /** debug: SPELL / USE (LAB_0898 cases 2 / 3) for member `who` without the menu: the cast or use (camp-magic.ts) then takes menuKey / menuClick */
   | { kind: 'cast'; who: number }
   | { kind: 'use'; who: number }
@@ -180,6 +187,8 @@ export interface W6State {
   roster: Uint8Array;
   /** 'create' mode: the game's party menu in progress (party-run.ts) */
   pm?: PartyInfo | null;
+  /** the saved game the options menu wrote last (SAVEGAME.DBS layout, base64): the game's disk file; null / absent = none */
+  disk?: string | null;
   /** start options kept for `begin` */
   start?: { level?: number; x?: number; y?: number; facing?: number };
 }
@@ -933,6 +942,7 @@ function doMagic(st: W6State, input: CampInfo['inputs'][number] | null, emit: Em
 // ---- the options menu (LAB_0898, game-rules 30) -----------------------------------------------------------------------------------------------------------------------------
 export const optDeps = (st: W6State) => ({
   msg: (id: number) => st.world.msg?.(id),
+  cache: levelCache,
   ...(st.world.equip && st.world.acOpen && st.world.sheetClasses ? { sheet: {
     item: (id: number) => itemRecord(st.world, id).slice(), equip: () => st.world.equip!, acOpen: st.world.acOpen, classes: () => st.world.sheetClasses!,
     wport: st.world.screenFiles?.wport,
@@ -942,12 +952,11 @@ export function optRun(st: W6State, info: OptInfo = st.opts!): OptRun { return r
 function optWaitOf(st: W6State): OptWait | SheetWait | null { try { return st.opts ? optRun(st).wait : null; } catch { return null; } }
 /** the items whose routines are not ported: what the menu reports (TODO ids in docs/wizardry6/TODO.md) */
 export const OPT_UNPORTED: Readonly<Record<string, { item: string; todo: string }>> = {
-  LAB_0870: { item: 'save', todo: 'w6-options-save' },
   'jt-32352': { item: 'drive name editor', todo: 'w6-options-line-editor' },
 };
-function beginOptions(st: W6State, emit: Emit): void {
+function beginOptions(st: W6State, paced: boolean, emit: Emit): void {
   syncPose(st);
-  st.opts = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1 };
+  st.opts = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1, ...(paced ? { paced } : {}) };
   st.mode = 'options';
   emit('options');
   doOptions(st, null, emit);
@@ -975,13 +984,21 @@ function doOptions(st: W6State, input: OptInfo['inputs'][number] | null, emit: E
   const config = Array.from({ length: CONFIG_LEN }, (_, k) => m.u8(G(CONFIG_AT) + k));
   const rested = run.fx.some(([n]) => n === 'LAB_0808');
   emit('options-done', { item: run.item, config, wrote: run.fx.some(([n]) => n === 'write') });
+  if (run.disk) { st.disk = toB64(run.disk); emit('saved', { data: st.disk }); }
   const state = s16(m.u16(G(-18610)));
   m.w16(G(-18610), 5);
   const who = s16(m.u16(G(-15304)));
   if (state === 0x15) { treasureSpot(st, emit); return; }   // OPEN took a treasure spot (LAB_0717): the treasure step of the arrival (section 20.3)
   if (state === 0x13 || state === 0x14) { m.w16(G(-18608), 5); startCampMagic(st, state === 0x13 ? 'cast' : 'use', who, emit); return; }
   if (state === 0x11) { emit('not-ported', { routine: 'LAB_1294', item: 'review', todo: 'w6-options-review', who }); return; }   // only without the class tables
-  if (state === 7) { emit('quit'); st.mode = 'over'; return; }
+  if (state === 7) {
+    // LAB_0338 -> LAB_0457: the party is let go and the game is back at the party menu (state 4)
+    emit('quit');
+    m.w16(G(-15306), 0); m.w16(G(-18610), 4);
+    for (let k = 0; k < 24; k++) m.w8(G(-29130) + k, rosterFile(st)[k]);
+    st.mode = 'create'; st.pm = newPartyMenu(st);
+    return;
+  }
   if (rested) {
     emit('camp', { interrupted: state === 10 });
     if (state === 10) { m.w16(G(-18610), 10); emit('wandering', { id: s16(m.u16(m.u32(G(-18306)))) }); beginFight(st, emit); }
@@ -1155,6 +1172,9 @@ function doLoot(st: W6State, cmd: W6Cmd, emit: Emit): void {
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
   const refuse = (why: string) => emit('refused', { why, cmd: cmd.kind });
+  // what the shell's title store kept, given back at any time (the game reads its own files)
+  if (cmd.kind === 'config') { applyConfig(st, cmd.bytes); return; }
+  if (cmd.kind === 'disk') { if (diskFile(cmd.data)) st.disk = cmd.data; else refuse('not a saved game'); return; }
   switch (st.mode) {
     case 'create': return doCreate(st, cmd, emit);
     case 'over': return refuse('game over');
@@ -1175,6 +1195,7 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
     case 'options':
       if (cmd.kind === 'menuKey') return doOptions(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doOptions(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
+      if (cmd.kind === 'restEnd' && optWaitOf(st)?.kind === 'rest') return doOptions(st, { rest: cmd.at | 0 }, emit);
       return refuse('in the options menu');
     case 'levelup':
       if (cmd.kind === 'menuKey') return doLevelUp(st, { key: cmd.key & 0xff }, emit);
@@ -1208,8 +1229,7 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       }
       return;
     case 'camp': return doCamp(st, emit);
-    case 'options': return beginOptions(st, emit);
-    case 'config': applyConfig(st, cmd.bytes); return;
+    case 'options': return beginOptions(st, !!cmd.paced, emit);
     case 'cast': case 'use': return beginMagic(st, cmd.kind, cmd.who, emit);
     case 'pickLock': return doPickLock(st, cmd.who, emit);
     case 'equip': case 'unequip': return doEquip(st, cmd, emit);
@@ -1255,7 +1275,7 @@ function newGameState(world: W6World, seed: number, opts?: W6NewGame): W6State {
   const ent = L12.entrance;
   const pose: Pose = { level: L12.id, x: opts?.x ?? ent?.x ?? 0, y: opts?.y ?? ent?.y ?? 0, facing: opts?.facing ?? ent?.facing ?? 0 };
   const roster = (world.pcfile ?? emptyPcFile()).slice();
-  const st: W6State = { world, seed, tick: 0, m, rng, mode: 'explore', pose, prev: null, fight: null, chest: null, tickOnTurn: opts?.tickOnTurn ?? false, roster };
+  const st: W6State = { world, seed, tick: 0, m, rng, mode: 'explore', pose, prev: null, fight: null, chest: null, tickOnTurn: opts?.tickOnTurn ?? false, roster, start: { ...pose } };
   const start = opts?.start ?? (opts?.party ? 'stub' : 'create');
   if (start === 'create') {
     // the roster screen: the PCFILE header (record size, slot count, records' offset, slot flags) is in memory at A4-29130 as the game keeps it
@@ -1284,6 +1304,58 @@ function enterDungeon(st: W6State): void {
   m.w16(G(-18148), 0xffff);
   enterLevel(st, st.pose.level);
   toExplore(st, () => undefined, false);
+}
+
+// ---- the saved game (game-rules 38) -----------------------------------------------------------------------------------------------------------------------------------------
+/** the engine keeps one block per level: the game's cache and its live copy (A4-18454 / -18462) are the same bytes here */
+export const levelCache = { sec2: (l: number) => L2_BASE + l * L2_STRIDE, sec3: (l: number) => L3_BASE + l * L3_STRIDE };
+const b64 = (t: string): Uint8Array => Uint8Array.from(atob(t), ch => ch.charCodeAt(0));
+const toB64 = (b: Uint8Array): string => { let t = ''; for (const x of b) t += String.fromCharCode(x); return btoa(t); };
+
+/** NEWGAME.DBS as the user's files give it: the scenario header, its level records, two empty records and an empty party block */
+function newImage(w: W6World): Uint8Array {
+  const out = new Uint8Array(saveSize(0));
+  for (let k = 0; k < SAVE.header; k++) out[k] = w.base.get(A4 - 30310 + k) ?? 0;
+  let p = SAVE.header;
+  for (let l = 0; l < SAVE.records; l++) {
+    if (l < LEVELS) out.set(w.scenario.subarray(SEC2.off + l * SEC2.size, SEC2.off + (l + 1) * SEC2.size), p);
+    p += SEC2.size;
+    if (l < LEVELS) out.set(w.scenario.subarray(SEC3.off + l * SEC3.size, SEC3.off + (l + 1) * SEC3.size), p);
+    p += SEC3.size;
+  }
+  return out;
+}
+/** LAB_039E into the engine's memory (the screen it draws is the shell's: the message line and the member boxes) */
+function readGame(st: W6State, file: Uint8Array, kind: LoadKind): boolean {
+  const s = new W6Screen(new W6Fonts());
+  const c: LoadCtx = {
+    s, ws: setupWindows(s), m: st.m, a4: A4, msg: id => st.world.msg?.(id), cache: levelCache,
+    tables: statusTablesFrom(Array.from({ length: 16 }, (_, k) => st.m.u16(G(-30602) + 2 * k))),
+    portrait: (id, pos) => { if (st.world.screenFiles) loadPortrait(new W6Fonts(), st.world.screenFiles.wport, id, pos); },
+  };
+  PLANES.delete(st);
+  return loadGame(c, file, kind);
+}
+/** a file of the right layout: a whole number of member records after the levels and the party block */
+const diskFile = (data: string | null | undefined): Uint8Array | null => {
+  if (!data) return null;
+  let b: Uint8Array;
+  try { b = b64(data); } catch { return null; }
+  const rest = b.length - saveSize(0);
+  return rest >= 0 && rest % SAVE.member === 0 && rest / SAVE.member <= 6 ? b : null;
+};
+/** resume (LAB_03CD(1)): LAB_039E, then state 6: the level load LAB_073F for the file's level and position */
+function resumeGame(st: W6State, emit: Emit): void {
+  const file = diskFile(st.disk);
+  if (!file || !readGame(st, file, 'resume')) { emit('message', { id: 0x8d2, text: st.world.msg?.(0x8d2), routine: 'strip' }); st.pm = newPartyMenu(st); return; }
+  const m = st.m, lv = s16(m.u16(G(-18340))), L = st.world.levels[lv];
+  st.pose = { level: lv, x: s16(m.u16(G(-18338))) - L.origin.x, y: s16(m.u16(G(-18336))) - L.origin.y, facing: s16(m.u16(G(-18328))) & 3 };
+  if (lv !== 8) m.w16(G(-18136), 0);   // LAB_073F, CODE+0x10584
+  st.pm = null; st.mode = 'explore'; st.prev = null; st.fight = null; st.chest = null; st.fountain = null;
+  m.w16(G(-18610), 5); m.w16(G(-18608), 5); m.w16(G(-18148), 0xffff);
+  enterLevel(st, lv);
+  toExplore(st, () => undefined, false);
+  emit('resumed', { party: partySize(m), level: lv, x: st.pose.x, y: st.pose.y });
 }
 
 // ---- the roster screen and character creation (game-rules 13) -------------------------------------------------------------------------------------------------------------
@@ -1367,6 +1439,9 @@ function doPartyMenu(st: W6State, input: PartyInfo['inputs'][number], emit: Emit
     case 'start':
       st.pm = null;
       st.mode = 'explore';
+      // LAB_039E(0): the dungeon as NEWGAME.DBS has it, whatever an earlier game of this session changed; the party stays as formed
+      readGame(st, newImage(st.world), 'new');
+      if (st.start) st.pose = { ...(st.start as Pose) };
       enterDungeon(st);
       emit('begin', { party: now });
       return;
@@ -1382,8 +1457,11 @@ function doPartyMenu(st: W6State, input: PartyInfo['inputs'][number], emit: Emit
       st.pm = newTraining(st, run.at.mouse);
       emit('refused', { why: 'creation tables not loaded', cmd: 'menu' });
       return;
+    case 'resume':
+      resumeGame(st, emit);
+      return;
     default:
-      // engine choice: there is no saved game, title screen or desktop to go to; the shell's slots and launcher do those
+      // engine choice: there is no title screen or desktop to go to; the shell's launcher does that
       st.pm = newPartyMenu(st, run.at.mouse);
       emit('menu-item-unavailable', { item: run.result.item });
   }
@@ -1537,13 +1615,11 @@ function createView(st: W6State): CreateView {
   }
   return { roster, screen: st.pm?.screen ?? 'training', wait: partyWaitOf(st) };
 }
-const b64 = (t: string): Uint8Array => Uint8Array.from(atob(t), ch => ch.charCodeAt(0));
-const toB64 = (b: Uint8Array): string => { let t = ''; for (const x of b) t += String.fromCharCode(x); return btoa(t); };
 
 // ---- save / restore -------------------------------------------------------------------------------------------------------------------------------------------------------------
 function saveState(st: W6State): Uint8Array {
   const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, camp: st.camp ?? null, opts: st.opts ?? null, lvl: st.lvl ?? null, mouse: st.mouse ?? 1, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
-    roster: toB64(st.roster), pm: st.pm ?? null };
+    roster: toB64(st.roster), pm: st.pm ?? null, disk: st.disk ?? null, start: st.start };
   return new TextEncoder().encode(JSON.stringify(o));
 }
 function restoreState(world: W6World, bytes: Uint8Array): W6State {
@@ -1554,7 +1630,7 @@ function restoreState(world: W6World, bytes: Uint8Array): W6State {
   const rng = new W6Rng(o.rng);
   // v1 saves (before creation) carry no roster: they start from the world's roster file
   const roster = o.roster ? b64(o.roster) : (world.pcfile ?? emptyPcFile()).slice();
-  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, opts: o.opts ?? null, lvl: o.lvl ?? null, mouse: o.mouse ?? 1, tickOnTurn: o.tickOnTurn, roster, pm: o.pm ?? null };
+  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, opts: o.opts ?? null, lvl: o.lvl ?? null, mouse: o.mouse ?? 1, tickOnTurn: o.tickOnTurn, roster, pm: o.pm ?? null, disk: o.disk ?? null, start: o.start };
   // saves from before the party menu (made on a text roster screen) open the menu, their party as it stands
   if (st.mode === 'create' && !st.pm) st.pm = newPartyMenu(st);
   // a save from before the creation screens may hold a creation shown as text (`create`): it is dropped, and the player is back at the roster menu
@@ -1666,6 +1742,8 @@ export function describeEvent(e: W6Event): string {
     case 'level-up-screen': return 'level up';
     case 'not-ported': return `(${t('item')}: ${t('routine')} is not ported yet, ${t('todo')})`;
     case 'quit': return 'the game is left';
+    case 'saved': return 'the game is saved';
+    case 'resumed': return `the saved game is resumed: a party of ${e.party}`;
     case 'camp-done': return e.kind === 'cast' ? 'the spell is done' : 'the item is put away';
     case 'camp-eye': return `(the map of WIZARD EYE, power ${e.power}: not drawn yet)`;
     case 'npc-unported': return `(${e.action}: not ported yet)`;
@@ -1687,7 +1765,7 @@ export function describeEvent(e: W6Event): string {
     case 'training': return 'training: the roster menu';
     case 'training-left': return 'back to the party menu';
     case 'roster-edit': return `${t('name')} is changed`;
-    case 'menu-item-unavailable': return e.item === 'resume' ? 'use the shell\'s saved games to resume' : 'there is nothing to quit to here';
+    case 'menu-item-unavailable': return 'there is nothing to quit to here';
     default: return e.what;
   }
 }
@@ -1723,7 +1801,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Character creation screens (LAB_123C: menus, attribute screen, karma roll, portrait, skill pages, spell pick, save question)', grade: 'harness', note: 'creation-screens.ts, oracle/creation.py (game-rules 37); the karma roll\'s speed on screen is the shell\'s (hyp)' },
   { area: 'Party formation from the roster (LAB_0410 add, LAB_0413 remove)', grade: 'harness', note: 'chargen.ts partyAdd / partyRemove' },
   { area: 'Roster maintenance (state 0x10, LAB_1285): create up to the creation screens, view, delete, rename, portrait', grade: 'harness', note: 'training.ts, oracle/training.py (game-rules 36); the timed pause of a refused name lasts until the next input' },
-  { area: 'Party menu (LAB_043B) with its pickers, picture and door opening', grade: 'harness', note: 'party-menu.ts, oracle/partymenu.py (game-rules 35); the copy-protection question is not asked, resume / quit are the shell\'s; frame pacing hyp' },
+  { area: 'Party menu (LAB_043B) with its pickers, picture and door opening', grade: 'harness', note: 'party-menu.ts, oracle/partymenu.py (game-rules 35); the copy-protection question is not asked, resume reads the saved game (game-rules 38), quit is the shell\'s; frame pacing hyp' },
   { area: 'EQUIP command (LAB_15F5): derived stats (resists, attacks per round, bare hands, armour), the category lists, the hand blocks, body armour, item powers', grade: 'harness', note: 'equip.ts, whole runs under oracle/equip.py (game-rules 14); combat reads the armour from record +352..+359 (round.ts) and the party struct\'s +0x26 starts at 0 (LAB_0984); which list line the player picks is the engine\'s policy (equip / unequip commands), item powers are never invoked (the question is answered no)' },
   { area: 'Equipping a new character', grade: 'code', note: 'the game does not: creation and party add never call EQUIP (its only callers are the inspect menu and the profession change), so a created character starts unequipped; the stub party is worn through the port' },
   { area: 'NPC meeting set-up, option menu, pool, leave and fight (LAB_1811 -> LAB_1A1F: LAB_1A13, LAB_1A0D stock roll, LAB_19EB loop, LAB_17BB menu)', grade: 'harness', note: 'npc.ts, game-rules 22; npc mode: menuKey / menuClick replayed from the meeting\'s generator state; the fight goes to the NPC\'s monster (record +134) with no entry line' },
@@ -1741,6 +1819,6 @@ const COVERAGE: CoverageRow[] = [
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
   { area: 'Character sheet (REVIEW, LAB_1294 -> LAB_14FE: drawing, command list, member and row picks, EQUIP LAB_15F5, trade LAB_1453, examine LAB_1538, bag LAB_1331, combine LAB_1479, drop, SPELL LAB_13F0, USE LAB_142C)', grade: 'harness', note: 'sheet.ts, sheet-magic.ts, whole runs under oracle/sheet.py (game-rules 32, 33); SKILL LAB_143E and EDIT LAB_14F6 (rename, portrait, profession) run (game-rules 34)' },
   { area: 'Level-up screens (state 0x16, LAB_1705: LAB_16FE / LAB_16F9 with attribute, hit point and skill-point screens, spell picks LAB_13E1)', grade: 'harness', note: 'levelup.ts, sheet-skill.ts, whole runs under oracle/sheet.py --levels (game-rules 34); levelup mode: menuKey / menuClick replayed from the start generator, saved; engine choice: opened right after the experience of a fight or treasure spot' },
-  { area: 'Exploration options menu (LAB_0898: item list LAB_07D2, member pick LAB_0768, gate LAB_081A, DISK LAB_0890, configuration LAB_082B / LAB_0820, input wait LAB_0798)', grade: 'harness', note: 'options-menu.ts, options-run.ts, game-rules 30; SPELL / USE go to camp, REST runs restParty; SEARCH LAB_06D1, OPEN LAB_071B, ORDER LAB_07EF run (game-rules 31), REVIEW runs the character sheet (game-rules 32); save LAB_0870 and the drive-name editor are reported, not run (w6-options-*); the configuration persists in the shell\'s title store (the game writes it to its scenario header)' },
+  { area: 'Exploration options menu (LAB_0898: item list LAB_07D2, member pick LAB_0768, gate LAB_081A, DISK LAB_0890, configuration LAB_082B / LAB_0820, input wait LAB_0798)', grade: 'harness', note: 'options-menu.ts, options-run.ts, game-rules 30; SPELL / USE go to camp, REST runs the rest screen LAB_0808 (rest-screen.ts, game-rules 39); SEARCH LAB_06D1, OPEN LAB_071B, ORDER LAB_07EF run (game-rules 31), REVIEW runs the character sheet (game-rules 32); save LAB_0870 (savegame.ts, game-rules 38); the drive-name editor is reported, not run (no use in a browser); the configuration persists in the shell\'s title store (the game writes it to its scenario header)' },
   { area: 'SPELL / USE outside combat (LAB_1DA6 -> LAB_1F67 / LAB_1F42, KNOCK-KNOCK, key items, level keys, result line)', grade: 'harness', note: 'camp-magic.ts, camp-run.ts, game-rules 29; reached through the options menu (cast / use commands stay as debug); WIZARD EYE\'s map not drawn (w6-wizard-eye)' },
 ];

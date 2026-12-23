@@ -2008,8 +2008,9 @@ The agent clicks regions or types cursor keys and Return, walks to chosen items,
 ### 30.6 Open
 
 * REVIEW `LAB_1294` (state 0x11) is done in pass 27 (section 32); SEARCH, OPEN and ORDER in pass 26 (section 31).
-* The save `LAB_0870` and the quit state 7's `LAB_00AA` / `LAB_0338`: `w6-options-save`. The remake's saves are the shell's slots.
-* The line editor JT -32352 (CODE+0xb41c) for the save-drive string: `w6-options-line-editor`.
+* The save `LAB_0870` and the quit state 7: done in pass 33 (section 38).
+* The line editor JT -32352 (CODE+0xb41c) for the save-drive string: not ported, no use in a browser (section 38.4).
+* The rest screen: done in pass 33 (section 39).
 * `LAB_0808`'s own screen (its row-18 line 0x7f4, `LAB_0784` and its key poll) is not harnessed. Only its result is used (`restParty`).
 * The list menu's cancel row (cancel = 1) has no caller in this pass.
 
@@ -2230,7 +2231,7 @@ The cursor starts on add, or on start with a full party (also when the menu is e
 
 ### 35.5 In the remake
 
-A new game starts in mode `create` on this menu (`remake/party-run.ts`): `menuKey` / `menuClick`, replayed from the start generator on a copy-on-write layer, committed each time the menu returns to its head, saved mid-screen. REVIEW runs the sheet in the same run. The training item opens the roster menu (section 36). Engine choices: resume and the two quit items report that the shell does this and stay in the menu; the input mode follows the last input. A save made before this pass stays on the text screen. The shell plays the picture's frames (20 ms a pass, hyp) and the door opening (frame and text times hyp).
+A new game starts in mode `create` on this menu (`remake/party-run.ts`): `menuKey` / `menuClick`, replayed from the start generator on a copy-on-write layer, committed each time the menu returns to its head, saved mid-screen. REVIEW runs the sheet in the same run. The training item opens the roster menu (section 36). Engine choices: the two quit items report that the shell does this and stay in the menu (resume reads the saved game since pass 33, section 38); the input mode follows the last input. A save made before this pass stays on the text screen. The shell plays the picture's frames (20 ms a pass, hyp) and the door opening (frame and text times hyp).
 
 ### 35.6 Vectors
 
@@ -2310,6 +2311,54 @@ Engine choices: the karma roll runs in the shell, one pass each 20 ms (**hyp**: 
 ### 37.4 Vectors
 
 `oracle/creation-vectors.json` (synthetic fonts, portraits, text, pens, roster, creation tables, item records) and `oracle/creation-retail.json` (hashes only; the user's fonts, portraits, text, pens, tables and items, made-up characters). Full sets go to `oracle/generated/`. Rerun: `creation.py oracle/generated/creation-full.json --n 160 --seed 3 --keep 0` (committed set: the same with `--keep 22`); retail `--retail --n 80 --seed 17`, committed `--keep 24`. Test `__tests__/creation-screens.test.ts` (`W6_CREATION`, `W6_CREATION_RETAIL`); engine tests `remake/party-menu.test.ts`, `remake/engine.test.ts`.
+
+## 38. Pass 33: the saved game
+
+### 38.1 Save `LAB_0870` (CODE+0x13212), harness
+
+DISK's save items. It draws two row-18 lines (messages 0x8d1, then 0x8d2 on failure), builds the path from the configuration's strings, and opens the file for writing. If the open fails it returns -1 and nothing is changed. Otherwise it first copies the live maze and entity blocks into the level cache and the current level's trigger table (-18290) into the persistent one (-30310), then writes, in order:
+
+| part | size | content |
+|---|---|---|
+| header | 414 | the block at A4-30310 (trigger tables, configuration bytes, path strings) |
+| levels | 16 x (1346 + 1740) | one record per level from the cache; records 14 and 15 are zeros |
+| party block | 66 | level, position, facing and other exploration words, the three clocks, the 12 timer words from -18138, the member count |
+| members | count x 432 | the character records in memory order |
+
+So a party of 6 gives 52,448 bytes. The sizes of the level records come from `master.hdr`. NEWGAME.DBS has the same layout with no members.
+
+### 38.2 Load `LAB_039E` (CODE+0x6e22), harness
+
+Argument 0 reads NEWGAME.DBS (new game), 1 reads SAVEGAME.DBS (resume). A failed open shows message 0x8d2 and returns -1. It reads the header but keeps the configuration bytes and the four path strings already in memory (and sets the delay word from the kept delay byte), reads the level records (14 are copied to the cache), then the party block. On resume the member count starts at 0 and each record is appended with the next free position, then portraits and member boxes are drawn. A cut file is read as far as it goes.
+
+**What a resume does not restore:** the configuration (kept from memory); ORDER's arrangement (positions are reassigned in record order); the roster slot list; the random generator; anything about NPCs (records, attitude-related globals such as the steal penalty and the gift sum: the game never writes NPC records back and the file does not hold them); and, outside level 8, the word -18136 is cleared by the level load `LAB_073F`.
+
+### 38.3 Callers
+
+* The party menu's resume item (shown with an empty party) calls `LAB_03CD(1)`. That routine first asks the copy-protection question (`LAB_0397`; not run or ported here, and the remake asks nothing), then `LAB_039E`, then state 6. The main loop's state 6 loads the level (`LAB_073F`) and goes to state 5, exploring.
+* DISK "save and leave" / "leave" give state 7: `LAB_00AA` (disk handling) then `LAB_0338` / `LAB_0457`, which frees the party and returns to the **party menu** (state 4). Correction to pass 25: the remake used to end the game there.
+
+### 38.4 In the remake
+
+`savegame.ts` (`saveGame`, `loadGame`). DISK save writes the file into the engine state (`W6State.disk`) and reports it (`saved`); the shell keeps it in its title store and hands it back to a new game (`disk` command). The party menu's resume reads it; a new game reads the level blocks of NEWGAME.DBS layout afresh. The user's files are never written. The shell's own save slots are unchanged and hold the game's saved game with the rest of the state. The line editor JT -32352 only edits the save-drive string, which means nothing in a browser: not ported.
+
+### 38.5 Vectors
+
+`oracle/savegame.py` runs both routines whole on the party menu's screen with a disk in memory and seeded level records. Committed: `savegame-vectors.json` (12 saves, 12 loads, synthetic), `savegame-retail.json` (12 + 12, hashes over the user's fonts, portraits and tables). Full sets: `generated/savegame-full.json` (300 + 300), `generated/savegame-retail-full.json` (60 + 60). `__tests__/savegame.test.ts` compares files, screens and memory, with null controls; `remake/savegame.test.ts` covers the engine.
+
+## 39. Pass 33: the rest screen
+
+### 39.1 `LAB_0808` (CODE+0x12456) and its wait `LAB_0784` (CODE+0x10fb4), harness
+
+The row-18 line is message 0x7f4. Up to 8 minutes: each minute marks the members' timer byte, redraws their boxes, and waits `LAB_0784(10)`, 50 passes. A pass ends the rest on a mouse button, else reads a waiting key (Return ends the rest, other keys are lost); else every tenth pass the torch frame flips and the view is redrawn, and the other passes run the ambient step (`LAB_072B`: Random(40) <= 0 plays sound Random(3) + 10). After each minute one more key test. The ambient step draws from the game's generator, so a rest uses more of it than the rules of section 10 alone. A member dying of the tick plays sound byte414 + 8 (this call was missing from the port and is added).
+
+### 39.2 In the remake
+
+`rest-screen.ts` over `restMinutes` (itemuse.ts). In the shell the options menu's rest waits while the passes are played (10 ms a pass, hyp: the game has no timer in the loop) and Return or a click ends it (`restEnd`). Without pacing (tests, headless) it runs through, and the ambient sounds are not reported.
+
+### 39.3 Vectors
+
+`oracle/rest.py`. Committed: `restscreen-vectors.json` (16, synthetic), `restscreen-retail.json` (12, hashes). Full: `generated/restscreen-full.json` (300), `generated/restscreen-retail-full.json` (60). `__tests__/rest.test.ts`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

@@ -15,7 +15,9 @@ const T = loadVectors('W6_TICK_VECTORS', 'tick-vectors.json');
 const R = loadVectors('W6_REST_VECTORS', 'rest-vectors.json');
 const K = loadVectors('W6_STEPTICK_VECTORS', 'steptick-vectors.json');
 const D = loadVectors('W6_DISARM_VECTORS', 'disarm-vectors.json');
-const same = (v: any, r: any) => JSON.stringify(r.fx) === JSON.stringify(v.effects);
+// combat4.py stubs the sound player without logging it: the tick's death sound (checked by rest.test.ts) is left out here
+const heard = (fx: any[]) => fx.filter((e: any) => e[0] !== 'jt-32634');
+const same = (v: any, r: any) => JSON.stringify(heard(r.fx)) === JSON.stringify(v.effects);
 
 const recOf = (v: any) => (id: number) => {
   const h: string | undefined = v.items[String(id)];
@@ -89,7 +91,7 @@ describe.skipIf(T.length === 0)('member time tick LAB_07FA', () => {
 
 describe.skipIf(R.length === 0)('camp LAB_0808', () => {
   const body = (v: any, mem: any, rng: any) => { const fx: Effect[] = []; const r = restParty({ m: mem, rng, a4: v.a4 }, fx); fx.push(['ret', String(r)]); return fx; };
-  const same2 = (v: any, r: any) => JSON.stringify(r.fx.filter((e: any) => e[0] !== 'ret')) === JSON.stringify(v.effects) && r.fx[r.fx.length - 1][1] === String(v.ret);
+  const same2 = (v: any, r: any) => JSON.stringify(heard(r.fx).filter((e: any) => e[0] !== 'ret')) === JSON.stringify(v.effects) && r.fx[r.fx.length - 1][1] === String(v.ret);
   it('matches the game: clock, minute timers, per-member ticks, interruption chance', () => {
     expect(mismatches(R, body, undefined, same2)).toBe(0);
   }, 120_000);
@@ -104,7 +106,7 @@ describe.skipIf(R.length === 0)('camp LAB_0808', () => {
 
 describe.skipIf(K.length === 0)('per-step world tick LAB_08AE', () => {
   const body = (v: any, mem: any, rng: any) => { const fx: Effect[] = []; const r = stepTick({ m: mem, rng, a4: v.a4 }, fx); fx.push(['fell', String(r)]); return fx; };
-  const same2 = (v: any, r: any) => JSON.stringify(r.fx.filter((e: any) => e[0] !== 'fell')) === JSON.stringify(v.effects) && r.fx[r.fx.length - 1][1] === String(v.fell);
+  const same2 = (v: any, r: any) => JSON.stringify(heard(r.fx).filter((e: any) => e[0] !== 'fell')) === JSON.stringify(v.effects) && r.fx[r.fx.length - 1][1] === String(v.fell);
   it('matches the game: clock, hunger, ticks, wipe, forced camp, wandering encounter id', () => {
     expect(mismatches(K, body, undefined, same2)).toBe(0);
   }, 120_000);

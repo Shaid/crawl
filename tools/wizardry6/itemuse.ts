@@ -163,7 +163,7 @@ export function tickMember(c: Ctx, i: number, hpDie: number, stamMult: number, d
   if (s16(m.u16(P + 24)) > s16(m.u16(P + 26))) m.w16(P + 24, m.u16(P + 26));
   if (s16(m.u16(P + 24)) <= 0) {
     m.w16(P + 24, 0); m.w16(P + 28, 0); m.w8(P + 417, 3);
-    fx.push(['LAB_0751', hex16(i)]);
+    fx.push(['jt-32634', hex16(m.u8(P + 414) + 8)], ['LAB_0751', hex16(i)]);   // the death sound (CODE+0x121f4, rest.py log)
     return;
   }
   if (s16(m.u16(P + 28)) <= 0) { m.w16(P + 28, 0); m.w8(P + 292, rng.random(6) + 6); }
@@ -206,6 +206,13 @@ export function tickTimers(c: Ctx, dt: number): void {
  * exhaustion counter. Diffed against the game (oracle/combat4.py rest).
  */
 export function restParty(c: Ctx, fx: Effect[]): number {
+  const g = restMinutes(c, fx);
+  for (;;) { const r = g.next(); if (r.done) return r.value; }
+}
+
+/** LAB_0808's loop, stopping where its screen waits: 'minute' = the boxes are drawn and the minute's wait LAB_0784(10) is due; 'poll' = the key test at
+ * the end of the minute. Both can set -10886 (the player ends the rest); `restParty` runs through them, rest-screen.ts answers them. */
+export function* restMinutes(c: Ctx, fx: Effect[]): Generator<'minute' | 'poll', number, void> {
   const { m, rng, a4 } = c;
   const np = s16(m.u16(a4 - 15306));
   const P = (i: number): number => a4 - 17922 + i * 0x1b0;
@@ -218,6 +225,7 @@ export function restParty(c: Ctx, fx: Effect[]): number {
   m.w32(a4 - 18298, m.u32(a4 - 18302));
   while (left > 0 && m.s16(a4 - 10886) === 0 && m.s16(a4 - 18610) === 5) {
     for (let i = 0; i < np; i++) { m.w8(P(i) + 292, 10); fx.push(['LAB_0751', hex16(i)]); }
+    yield 'minute';
     left--;
     m.w32(a4 - 18302, (m.u32(a4 - 18302) + 60) >>> 0);
     tickTimers(c, 60);
@@ -229,6 +237,7 @@ export function restParty(c: Ctx, fx: Effect[]): number {
     chunks--;
     m.w8(P(rng.random(np)) + 292, 0);
     if (rng.random(1000) >= 0x3cf) return 1;
+    yield 'poll';
   }
   for (let i = 0; i < np; i++) {
     if (s16(m.u16(P(i) + 28)) > tdiv(s16(m.u16(P(i) + 30)) * 3, 4)) m.w8(P(i) + 292, 0);

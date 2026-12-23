@@ -13,7 +13,7 @@ import type { MenuWait } from '../combat-menu';
 import { campDeps, levelDeps, menuItem, npcDeps, optDeps, partyRun, type W6State } from './engine';
 import type { PmCtx } from '../party-menu';
 import type { PartyWait } from './party-run';
-import { runOptions, runLevelUp } from './options-run';
+import { runOptions, runLevelUp, type RestLive } from './options-run';
 import type { OptWait } from '../options-menu';
 import type { SheetWait } from '../sheet';
 import { NPC_STOP, runNpc, stopHooks } from './npc-run';
@@ -81,6 +81,8 @@ export interface W6ScreenPicture {
   partyReview?: boolean;
   /** the options menu: what it waits for */
   optWait?: OptWait | SheetWait | null;
+  /** a paced rest the menu waits for: the shell steps it on this screen */
+  rest?: RestLive;
 }
 
 const celCache = new WeakMap<Uint8Array, W6Cels>();
@@ -181,8 +183,9 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   }
   // the options menu (options-run.ts): LAB_0898 replayed with the player's inputs so far, on this screen
   let optWait: OptWait | SheetWait | null = null;
+  let rest: RestLive | undefined;
   if (st.mode === 'options' && st.opts) {
-    try { optWait = runOptions(m, st.opts, optDeps(st), { screen, windows }).wait; } catch { /* the engine refused that input */ }
+    try { ({ wait: optWait, rest } = runOptions(m, st.opts, optDeps(st), { screen, windows })); } catch { /* the engine refused that input */ }
     screen.flush();
   }
   // the level-up screens (LAB_1705) replayed with the player's inputs so far, on this screen
@@ -193,5 +196,5 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
     screen.flush();
   }
   if (st.mode !== 'create') drawTop(st, { screen, windows }, toggle);
-  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}), ...(st.mode === 'camp' ? { campWait } : {}), ...(st.mode === 'options' ? { optWait } : {}), ...(st.mode === 'levelup' ? { levelWait } : {}) };
+  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}), ...(st.mode === 'camp' ? { campWait } : {}), ...(st.mode === 'options' ? { optWait, rest } : {}), ...(st.mode === 'levelup' ? { levelWait } : {}) };
 }

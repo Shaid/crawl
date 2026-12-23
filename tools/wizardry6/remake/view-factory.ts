@@ -13,6 +13,8 @@ import { fetchJSON, tryFetchJSON, decodePNGToRGBA, loadBank } from '../../walker
 import { shellKeys } from './shell-entry';
 import { createWalkerSurface } from '../../remake/walker-surface';
 import { idleTick, doorOpening, type DoorStep } from '../party-menu';
+import { AMBIENT, type RestStep } from '../rest-screen';
+import type { RestLive } from './options-run';
 import type { W6ScreenPicture } from './screen-view';
 import type { W6Screen } from '../screen';
 import { W6TriggerState, type W6LevelLinks } from '../movement';
@@ -86,6 +88,8 @@ export async function loadW6WalkerView(assetBase: string, levelId: number, pose:
 const DOORS_FRAME_MS = 120, DOORS_TEXT_MS = 1500;
 /** a pass of the game's wait loops: two 10 ms timer requests (game-rules 16) */
 const TICK_MS = 20;
+/** one pass of the rest screen's wait loop (hyp: the game runs it as fast as the machine does) */
+const REST_PASS_MS = 10;
 
 function show(g: CanvasRenderingContext2D, screen: W6Screen): void {
   const idx = screen.indices(), frame = g.createImageData(320, 200);
@@ -127,6 +131,10 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     const bytes = Array.from({ length: 6 }, (_, k) => parseInt(stored.slice(2 * k, 2 * k + 2), 16));
     if (bytes.some((b, k) => b !== st00.m.u8(A4 - 29902 + k))) ctx.command({ kind: 'config', bytes });
   }
+  // the game's saved game (SAVEGAME.DBS, game-rules 38): kept in the shell's title store beside the configuration, so that the party menu's resume finds it
+  // in a new session; the user's files are never written
+  const disk = ctx.store?.get('savegame');
+  if (disk && disk !== st00.disk) ctx.command({ kind: 'disk', data: disk });
   layer.onSound = x => (x.kind === 'load' ? player?.load(x.n) : sound(x.n));
   // the round's sounds (game-rules 28): each at its `atMs` after the round's command, the time the game's delays before it take; the shell's clock
   let clock = 0;
@@ -142,6 +150,32 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   // the karma roll (LAB_11B8) runs while its wait is on screen: the passes run so far, sent with the input that stops it
   let karma: { key: string; polls: number } | null = null;
   const polls = () => (karma ? { polls: karma.polls } : {});
+  // the rest screen (LAB_0808, game-rules 39): the menu waits while its passes are played here; the pass it was ended at goes to the engine
+  let resting: { run: RestLive; next: IteratorResult<RestStep, number>; n: number; ms: number; heard: number } | null = null;
+  const restAdvance = (ms: number) => {
+    const r = resting!;
+    r.ms = Math.min(r.ms + ms, 200);
+    let moved = false;
+    while (r.ms >= REST_PASS_MS && !r.next.done) {
+      r.ms -= REST_PASS_MS;
+      r.next = r.run.steps.next(false);
+      r.n++; moved = true;
+    }
+    for (; r.heard < r.run.fx.length; r.heard++) {
+      const [name, hex] = r.run.fx[r.heard]!;
+      if (name === AMBIENT || name === 'jt-32634') sound(parseInt(hex.slice(0, 4), 16));
+      else if (name === 'jt-32358') { toggle ^= 1; moved = true; }
+    }
+    if (r.next.done) { resting = null; ctx.command({ kind: 'restEnd', at: -1 }); }
+    return moved;
+  };
+  /** the player ends the rest: Return at the pending step, a click at the next wait-loop pass */
+  const restStop = (click: boolean) => {
+    const r = resting!;
+    if (r.next.done) return;
+    resting = null;
+    ctx.command({ kind: 'restEnd', at: r.n + (click && r.next.value.kind === 'poll' ? 1 : 0) });
+  };
   return createWalkerSurface(inner, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose), attach }).then(surface => {
     const g = ctx.canvas.getContext('2d')!;
     const walkerRender = surface.render.bind(surface);
@@ -157,6 +191,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         for (const n of DOOR_SOUNDS) sound(n);   // TryMove: sound 4, frame 1, sound 13 (their waits are the records' flag bit 0)
       }
       for (const e of fr.events as readonly W6Event[]) if (e.what === 'options-done' && e.wrote && Array.isArray(e.config)) ctx.store?.set('config', (e.config as number[]).map(b => b.toString(16).padStart(2, '0')).join(''));
+      for (const e of fr.events as readonly W6Event[]) if (e.what === 'saved' && typeof e.data === 'string') ctx.store?.set('savegame', e.data);
       let evs = fr.events as readonly W6Event[];
       // the party leaves the menu: the doors open (LAB_036F) on the menu's screen before the dungeon is shown
       if (menu?.pic.party && evs.some(e => e.what === 'begin')) {
@@ -247,12 +282,14 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         if (!pic) { g.drawImage(off, 0, 0); return; }
         blinkOn = BLINKING.has(pic.menuWait?.prompt ?? '');
         lastKey = key; live = { screen: pic.screen, windows: pic.windows };
+        resting = pic.rest ? { run: pic.rest, next: pic.rest.steps.next(), n: 0, ms: 0, heard: 0 } : null;
         layer.rebuilt(st, live);
         if (scene) { scene.target = live; scene.viewPixels = () => viewIndices(off); scene.draw(); layer.version++; }
         if (npc) { npc.target = live; npc.viewPixels = () => viewIndices(off); npc.draw(); layer.version++; }
       }
       layer.events(st, evs, live);
       layer.tick(st, live, fr.dtMs);
+      if (resting && restAdvance(fr.dtMs)) layer.version++;
       // the monsters' frames: the entry animation (LAB_0A89), then whole frames (LAB_0A87); not under a message box
       if (scene && !layer.busy() && scene.tick(fr.dtMs)) layer.version++;
       // the meeting's picture: slides, pauses, then idle scene steps (LAB_1769 from the wait loops)
@@ -278,6 +315,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       const st = ctx.state() as W6State;
       if (doors) return;
       if (atMenu(st)) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y), ...polls() }); karma = null; return; }
+      if (resting) { restStop(true); return; }
       if (layer.busy()) { layer.press(st, live); return; }   // a click ends a message page (LAB_0595); nothing else is taken meanwhile
       // the meeting's picture is playing: a click ends a pause (LAB_1796's mouse test); a slide takes nothing
       if (npc?.busy()) { npc.skip(); return; }
@@ -293,7 +331,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         case 1: ctx.command(sidestep ? { kind: 'move', dir: 'right' } : { kind: 'turn', by: 1 }); break;
         case 3: ctx.command(sidestep ? { kind: 'move', dir: 'left' } : { kind: 'turn', by: -1 }); break;
         case 2: sidestep = !sidestep; break;
-        case 4: ctx.command({ kind: 'options' }); break;   // LAB_03C7's region 4: the options menu LAB_0898
+        case 4: ctx.command({ kind: 'options', paced: true }); break;   // LAB_03C7's region 4: the options menu LAB_0898
         default: break;
       }
     };
@@ -316,6 +354,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     const prev = surface.key?.bind(surface);
     surface.key = e => {
       if (doors) return true;
+      if (resting) { if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter')) restStop(false); return true; }
       if (atMenu(ctx.state() as W6State)) {
         if (e.type === 'down') {
           const c = shellKeys.key(e.code, W6Engine.view(ctx.state() as W6State), e.key);
@@ -331,7 +370,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       const v = W6Engine.view(ctx.state() as W6State);
       if (v.mode === 'npc') { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
       // SPELL / USE outside combat: the picks take the game's keys; in exploring, 1-6 select the member, C casts, T uses (keys.ts)
-      if (v.mode === 'camp' || v.mode === 'options' || v.mode === 'levelup' || (v.mode === 'explore' && /^(Digit[1-6]|KeyC|KeyT|Enter|NumpadEnter)$/.test(e.code))) { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
+      if (v.mode === 'camp' || v.mode === 'options' || v.mode === 'levelup' || (v.mode === 'explore' && /^(Digit[1-6]|KeyC|KeyT|Enter|NumpadEnter)$/.test(e.code))) { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c.kind === 'options' ? { ...c, paced: true } : c); } return true; }
       if (v.mode !== 'create') return prev ? prev(e) : false;
       if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
       return true;

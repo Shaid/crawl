@@ -10,7 +10,7 @@
  *      0 LAB_06D1 (CODE+0xee54) + the timer tick LAB_07A0(1)       1 the member pick 0x7ea; state 0x11 (LAB_1294, CODE+0x30b50, via the main loop)
  *      2 the member pick 0x7ed, the gate LAB_081A; state 0x13       3 the same with 0x7ef and record +428 > 0; state 0x14
  *      4 LAB_071B (CODE+0xfee4) + LAB_07A0(1)                       5 LAB_07EF (CODE+0x11eea)
- *      6 LAB_0808 (itemuse.ts restParty); interrupted: the encounter pick (randenc.ts) into the word at A4-18306, state 10
+ *      6 LAB_0808 (rest-screen.ts over itemuse.ts); interrupted: the encounter pick (randenc.ts) into the word at A4-18306, state 10
  *      7 `diskMenu` (LAB_0890)                                       8 nothing
  *    States 0x11 / 0x13 / 0x14 also set A4-18608 = 5 and tick the timers once.
  *  - `listMenu`: LAB_07D2(win, base, flags, x0, y0, colStep, rows, colour, cancel) (CODE+0x1188a): the enabled items of `flags` (1 = shown,
@@ -20,7 +20,7 @@
  *    row 18 and (flag 1) a cancel cell; -1 = cancelled.
  *  - `canAct`: LAB_081A (CODE+0x12676): condition +417, timers +292 / +293 all 0; else sound 0.
  *  - `diskMenu`: LAB_0890 (CODE+0x13782): a window (0, 19, 40, 5; 20; -1), the row-18 line 0x898, six items 0x899..0x89e (item 3 never shown):
- *    0 save (LAB_0870, CODE+0x13212: not ported, a `save` wait), 1 save then state 7 when it did not return -1, 2 state 7, 4 `configMenu` and
+ *    0 save (LAB_0870, savegame.ts: a `save` wait), 1 save then state 7 when it did not return -1, 2 state 7, 4 `configMenu` and
  *    the DISK menu again, 5 back.
  *  - `configMenu`: LAB_082B (CODE+0x12860): rows 0..4 (labels 0x8fc..0x900; values by LAB_0820): the sound setting A4-29902 (0..5, text
  *    0x92e + v), the delay A4-29901 (0..255, a refusal sound past the ends; copied to A4-18602), A4-29899 (0..2, text 0x935 + v), the input
@@ -33,7 +33,7 @@
  *    sound with chance 1 in 40).
  *
  * Routines not ported here are left as logged calls (`fx`): 'LAB_06D1' (SEARCH), 'LAB_071B' (OPEN), 'LAB_07EF' (ORDER), 'LAB_0808' (REST: a
- * `rest` wait the caller answers with restParty's result), 'LAB_0870' (save: a `save` wait), 'jt-32352' (the line editor), 'write'.
+ * `rest` wait the caller answers with the rest screen's result, rest-screen.ts), 'LAB_0870' (save: a `save` wait, savegame.ts), 'jt-32352' (the line editor), 'write'.
  */
 import type { Effect } from './combat';
 import type { W6Bytes } from './combat-screen';
