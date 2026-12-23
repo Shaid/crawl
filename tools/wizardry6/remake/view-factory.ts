@@ -12,6 +12,10 @@ import { Wizardry6View, type GameView } from '../../walker/games';
 import { fetchJSON, tryFetchJSON, decodePNGToRGBA, loadBank } from '../../walker/bc-loader';
 import { shellKeys } from './shell-entry';
 import { createWalkerSurface } from '../../remake/walker-surface';
+import { idleTick, doorOpening, type DoorStep } from '../party-menu';
+import { MENU_KEYS } from './menu';
+import type { W6ScreenPicture } from './screen-view';
+import type { W6Screen } from '../screen';
 import { W6TriggerState, type W6LevelLinks } from '../movement';
 import type { CellPlanes } from '../evaluate-cell';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
@@ -79,6 +83,17 @@ export async function loadW6WalkerView(assetBase: string, levelId: number, pose:
   });
 }
 
+/** the door opening's pacing (hyp: the game's frames take as long as their drawing and sound) */
+const DOORS_FRAME_MS = 120, DOORS_TEXT_MS = 1500;
+/** a pass of the game's wait loops: two 10 ms timer requests (game-rules 16) */
+const TICK_MS = 20;
+
+function show(g: CanvasRenderingContext2D, screen: W6Screen): void {
+  const idx = screen.indices(), frame = g.createImageData(320, 200);
+  for (let i = 0; i < 320 * 200; i++) { const c = SCREEN_PALETTE[idx[i]!]!; frame.data[4 * i] = c.r; frame.data[4 * i + 1] = c.g; frame.data[4 * i + 2] = c.b; frame.data[4 * i + 3] = 255; }
+  g.putImageData(frame, 0, 0);
+}
+
 export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   // the door opening in progress: the pose before the step and the time into it (view only; the engine has already moved)
   let doorAnim: { pose: Pose; ms: number } | null = null;
@@ -90,6 +105,9 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   const doc = ctx.canvas.ownerDocument;
   const off = doc.createElement('canvas');
   const inner: ViewContext = { ...ctx, canvas: off };
+  // the party menu's screen (kept for the door opening after it), its frame clock, and the doors playing
+  let menu: { key: string; pic: W6ScreenPicture } | null = null, menuMs = 0;
+  let doors: { steps: Generator<DoorStep, void, void>; left: number; pic: W6ScreenPicture } | null = null;
   let sidestep = false, lastKey = '', frame: ImageData | null = null, live: W6Live | null = null, drawn = -1, toggle = 0, lastTick = 0;
   // the blink in the spell pick's waits: frames counted since the menu's last input (display only, never sent to the engine)
   let blinkN = 0, blinkAcc = 0, blinkSig = '', blinkOn = false;
@@ -120,6 +138,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     const st = ctx.state() as W6State;
     gv.setLive({ planes: st.pose?.level === gv.levelId && st.mode !== 'create' ? viewPlanes(st) : undefined, torchFrame: toggle, doorFrame: doorFrame() });
   } : undefined);
+  const atMenu = (st: W6State) => st.mode === 'create' && st.pm?.screen === 'menu' && !st.create && !!st.world.screenFiles;
   return createWalkerSurface(inner, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose), attach }).then(surface => {
     const g = ctx.canvas.getContext('2d')!;
     const walkerRender = surface.render.bind(surface);
@@ -136,6 +155,21 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       }
       for (const e of fr.events as readonly W6Event[]) if (e.what === 'options-done' && e.wrote && Array.isArray(e.config)) ctx.store?.set('config', (e.config as number[]).map(b => b.toString(16).padStart(2, '0')).join(''));
       let evs = fr.events as readonly W6Event[];
+      // the party leaves the menu: the doors open (LAB_036F) on the menu's screen before the dungeon is shown
+      if (menu?.pic.party && evs.some(e => e.what === 'begin')) {
+        doors = { steps: doorOpening(menu.pic.party), left: 0, pic: menu.pic };
+        menu = null;
+      }
+      if (doors) {
+        doors.left -= fr.dtMs;
+        if (doors.left <= 0) {
+          const r = doors.steps.next();
+          if (r.done) doors = null;
+          else if (r.value.kind === 'frame') { sound(r.value.sound); doors.left = DOORS_FRAME_MS; }
+          else doors.left = r.value.kind === 'wait' ? r.value.ticks * TICK_MS : DOORS_TEXT_MS;
+        }
+      }
+      if (doors) { held.push(...evs); walkerRender(view, fr); show(g, doors.pic.screen); return; }
       if (doorAnim) { held.push(...evs); evs = []; } else if (held.length) evs = [...held.splice(0), ...evs];
       // the engine's sound calls (NPC, entities, traps, locks, refusals), in order; a sample event is the loader's, the sound comes later as 14
       clock += fr.dtMs;
@@ -153,6 +187,21 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         return;
       }
       const st = ctx.state() as W6State;
+      if (atMenu(st)) {
+        const key = screenKey(st, false);
+        if (!menu || menu.key !== key) {
+          const pic = playScreenOf(st, false);
+          menu = pic ? { key, pic } : null;
+        }
+        if (menu) {
+          lastKey = ''; live = null; scene = null;
+          // the game's wait loops: one pass every 20 ms, a new picture frame every tenth; under REVIEW the sheet covers the picture
+          menuMs = Math.min(menuMs + fr.dtMs, 200);
+          while (menuMs >= TICK_MS) { menuMs -= TICK_MS; if (!menu.pic.partyReview && menu.pic.party) idleTick(menu.pic.party); }
+          show(g, menu.pic.screen);
+          return;
+        }
+      } else menu = null;
       if (st.mode === 'create' || !st.world.screenFiles) { lastKey = ''; live = null; g.drawImage(off, 0, 0); return; }
       // the meeting's scene: made at the meeting's start (a view made mid-meeting plays what came before at once); its calls re-read after each command
       const ended = evs.find(e => (e.what === 'npc-left' || e.what === 'npc-fight') && e.replay) as (W6Event & { replay: NpcReplay }) | undefined;
@@ -217,6 +266,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     surface.pointer = e => {
       if (e.type !== 'down' || e.button !== 'left') return;
       const st = ctx.state() as W6State;
+      if (doors) return;
+      if (atMenu(st)) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       if (layer.busy()) { layer.press(st, live); return; }   // a click ends a message page (LAB_0595); nothing else is taken meanwhile
       // the meeting's picture is playing: a click ends a pause (LAB_1796's mouse test); a slide takes nothing
       if (npc?.busy()) { npc.skip(); return; }
@@ -238,6 +289,11 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     };
     surface.pick = (x, y) => {
       const st = ctx.state() as W6State;
+      if (atMenu(st)) {
+        const regs = W6Engine.view(st).create?.wait?.regions ?? [], cx = Math.floor(x / 8), cy = Math.floor(y / 8);
+        const k = regs.findIndex(r => cx >= r[0] && cy >= r[1] && cx <= r[2] && cy <= r[3]);
+        return k < 0 ? null : { region: k };
+      }
       if (st.mode === 'combat' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup') {
         const v = W6Engine.view(st);
         const regs = (st.mode === 'npc' ? v.npc?.wait?.regions : st.mode === 'camp' ? v.camp?.wait?.regions : st.mode === 'options' ? v.options?.wait?.regions : st.mode === 'levelup' ? v.levelup?.wait?.regions : v.fight?.menu?.regions) ?? [], cx = Math.floor(x / 8), cy = Math.floor(y / 8);
@@ -249,6 +305,11 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     // the roster screen and creation need a mode-aware policy (typed names, menu cursors) the shell's static key map cannot give
     const prev = surface.key?.bind(surface);
     surface.key = e => {
+      if (doors) return true;
+      if (atMenu(ctx.state() as W6State)) {
+        if (e.type === 'down') { const k = MENU_KEYS[e.code]; if (k !== undefined) ctx.command({ kind: 'menuKey', key: k }); }
+        return true;
+      }
       if (layer.busy()) {
         if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space')) layer.press(ctx.state() as W6State, live);
         return true;

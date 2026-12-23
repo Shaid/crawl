@@ -138,6 +138,7 @@ export class W6Keys {
         case 'KeyX': return v.party.length ? { kind: 'partyRemove', n: v.party.length - 1 } : null;
         case 'Delete': { const r = cv.roster[this.rsel]; return r && !r.inParty ? { kind: 'rosterDelete', slot: r.slot } : null; }
         case 'KeyB': return { kind: 'begin' };
+        case 'Escape': return cv.screen === 'training' ? { kind: 'trainingDone' } : null;
       }
       return null;
     }
@@ -183,8 +184,12 @@ function createLines(v: W6View, k: W6Keys): string[] {
   out.push(`ROSTER  party ${v.party.length}/6: ${v.party.map(p => p.name).join(', ') || '(none)'}`);
   cv.roster.forEach((r, i) => out.push(`${!cv.cg && i === k.rsel ? '>' : ' '} ${r.name.padEnd(8)} ${r.race.padEnd(9)} ${r.cls.padEnd(9)} L${r.level}${r.inParty ? '  (in party)' : ''}`));
   const cg = cv.cg;
+  if (!cg && cv.screen === 'menu') {
+    out.push('party menu: cursor keys + Return, or click. Its training item opens the text roster screen (new characters are made there).');
+    return out;
+  }
   if (!cg) {
-    out.push(k.name !== null ? `name: ${k.name}_   Enter create, Esc cancel` : 'N new character, Up/Down select, P/Enter add to party, X remove last member, Delete delete, B begin');
+    out.push(k.name !== null ? `name: ${k.name}_   Enter create, Esc cancel` : 'N new character, Up/Down select, P/Enter add to party, X remove last member, Delete delete, B begin, Escape back to the party menu');
     return out;
   }
   out.push(`creating ${cg.name}: ${cg.race || '-'} ${cg.gender ? 'female' : cg.stage === 'race' || cg.stage === 'gender' ? '' : 'male'} ${cg.cls}  stage ${cg.stage.toUpperCase()}`);

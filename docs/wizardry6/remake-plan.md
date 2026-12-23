@@ -49,6 +49,7 @@ Flow: `detect(files)` (names and sizes of `Bane` 354,372, `scenario.dbs` 188,980
 
 | Item | Grade | Note |
 |---|---|---|
+| Party menu (state 4) | harness | A new game starts on the game's party menu (game-rules 35; `party-menu.ts`, `remake/party-run.ts`): add, review, remove, start, picture and door opening. The training item opens the earlier text roster / creation screen (screens not ported); the copy-protection question is not asked; the walker page keeps the text screen. |
 | New-game party, starting HP / stamina / skills, resists | harness | A new game opens the roster screen (`create` mode): creation `LAB_123C`, the PCFILE roster and party formation are ported (`chargen.ts`, game-rules 13). The old template party (`party.ts`) is the explicit option `start: 'stub'`. |
 | Party armour, equip / unequip | harness | The EQUIP command `LAB_15F5` is ported (`equip.ts`, game-rules 14); commands `equip` / `unequip` (keys I / X / V). Combat reads the armour from record `+352..+359`; the struct byte `+0x26` starts at 0 as in the game. A created character starts unequipped (the game does not equip it). Which line the player picks is the engine's policy; item powers are not invoked (TODO `w6-remake-equip`). |
 | Level-up screens | harness (timing hyp) | `levelup.ts` (game-rules 34): mode `levelup` after a fight or treasure spot when a member is due; `menuKey` / `menuClick`, replayed and saved; the whole of `LAB_1705` (attributes, hit points, skill points and their spending, spell picks). Opening it right after the experience award is the engine's choice. |

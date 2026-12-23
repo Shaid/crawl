@@ -71,7 +71,7 @@ describe('shell registration', () => {
 });
 
 describe('roster and creation keys', () => {
-  const roster = (cg: any = null): W6View => view('create', { party: [], create: { roster: [{ slot: 2, name: 'R', cls: 'MAGE', race: 'ELF', level: 1, inParty: false }], cg } });
+  const roster = (cg: any = null): W6View => view('create', { party: [], create: { roster: [{ slot: 2, name: 'R', cls: 'MAGE', race: 'ELF', level: 1, inParty: false }], screen: 'training', wait: null, cg } });
   it('N, a typed name and Enter start a character; P adds the roster line; B begins', () => {
     const k = new W6Keys(), v = roster();
     expect(k.key('KeyN', v)).toBeNull();

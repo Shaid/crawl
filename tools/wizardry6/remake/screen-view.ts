@@ -10,7 +10,9 @@ import { D as CS, allyShrink, combatOpen, haveAllies, roundOpen, type W6CombatWi
 import { A4 } from './image';
 import { MenuBytes, runMenu, type MenuInfo } from './menu';
 import type { MenuWait } from '../combat-menu';
-import { campDeps, levelDeps, menuItem, npcDeps, optDeps, type W6State } from './engine';
+import { campDeps, levelDeps, menuItem, npcDeps, optDeps, partyRun, type W6State } from './engine';
+import type { PmCtx } from '../party-menu';
+import type { PmWait } from '../party-menu';
 import { runOptions, runLevelUp } from './options-run';
 import type { OptWait } from '../options-menu';
 import type { SheetWait } from '../sheet';
@@ -34,6 +36,7 @@ export function screenKey(st: W6State, sidestep: boolean): string {
   const m = st.m, n = Math.max(0, Math.min(6, m.s16(G(-15306))));
   const t = topInputs(st);
   let h = `${st.mode}|${n}|${sidestep ? 1 : 0}|${t.eff.join(',')}|${t.facing}|${t.k18308}|`;
+  if (st.mode === 'create' && st.pm) h += `|p${st.pm.screen},${st.pm.rng0.join(',')}:${st.pm.inputs.length}:${st.pm.cursor}:${st.roster.join('.').length}`;
   if (st.mode === 'npc' && st.npc) h += `|n${st.npc.rng0.join(',')}:${st.npc.inputs.length}`;
   if (st.mode === 'camp' && st.camp) h += `|k${st.camp.rng0.join(',')}:${st.camp.inputs.length}`;
   if (st.mode === 'options' && st.opts) h += `|o${st.opts.rng0.join(',')}:${st.opts.inputs.length}`;
@@ -71,6 +74,11 @@ export interface W6ScreenPicture {
   campWait?: CampWait | null;
   /** the level-up screens: what they wait for */
   levelWait?: SheetWait | null;
+  /** the party menu: what it waits for, and its context (the shell runs the picture's frames on it) */
+  partyWait?: PmWait | SheetWait | null;
+  party?: PmCtx;
+  /** REVIEW's sheet covers the party menu: its picture does not move */
+  partyReview?: boolean;
   /** the options menu: what it waits for */
   optWait?: OptWait | SheetWait | null;
 }
@@ -134,7 +142,14 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(G(-30602) + 2 * k)));
   const explore = st.mode === 'explore' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup', fight = st.mode === 'combat';
   const msg = (id: number) => st.world.msg?.(id);
-  const { screen, windows } = renderPlayScreen({ fonts: new W6Fonts({ wfont: f.wfont }), wport: f.wport, party, tables, msg, explore: explore || fight, draw });
+  const fonts = new W6Fonts({ wfont: f.wfont });
+  const { screen, windows } = renderPlayScreen({ fonts, wport: f.wport, party, tables, msg, explore: explore || fight, draw });
+  // the party menu (party-run.ts): LAB_043B replayed with the player's inputs so far, on this screen
+  if (st.mode === 'create' && st.pm?.screen === 'menu') {
+    let partyWait: PmWait | SheetWait | null = null, party: PmCtx | undefined, partyReview = false;
+    try { const r = partyRun(st, st.pm, { screen, windows, fonts }); partyWait = r.wait; party = r.ctx; partyReview = r.review; } catch { /* the engine refused that input */ }
+    return { screen, windows, indices: screen.indices(), partyWait, partyReview, ...(party ? { party } : {}) };
+  }
   if (explore && sidestep && windows.cmd) commandIcons(screen, windows.cmd, true);
   let combat: W6CombatWindows | undefined, menuWait: MenuWait | null = null;
   if (fight) {
