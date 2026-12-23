@@ -108,15 +108,83 @@ describe.skipIf(!have)('the party menu in the engine', () => {
     expect(E.view(st).party.length).toBe(2);
   });
 
-  it('the training item leads to the text roster screen and back', () => {
+  it('the training item opens the roster menu, whose exit returns', () => {
     const st = fresh();
     // with an empty party: add, resume, training, ...
     const ev = click(st, 2);
     expect(ev.map(e => e.what)).toContain('training');
     expect(view(st).screen).toBe('training');
-    expect(run(st, { kind: 'menuKey', key: 13 }).map(e => e.what)).toEqual(['refused']);
-    run(st, { kind: 'trainingDone' });
+    expect(view(st).wait!.prompt).toBe('menu');
+    expect(view(st).wait!.regions.length).toBe(6);
+    const left = click(st, 5);
+    expect(left.map(e => e.what)).toContain('training-left');
     expect(view(st).screen).toBe('menu');
+  });
+
+  /** the roster menu: create, view, delete, rename, portrait, exit */
+  const training = (): W6State => { const st = fresh(); click(st, 2); return st; };
+  const typed = (st: W6State, s: string): W6Event[] => [...s, '\r'].flatMap(ch => run(st, { kind: 'menuKey', key: ch.charCodeAt(0) }));
+  const rosterNames = (st: W6State) => view(st).roster.map(r => r.name);
+
+  it('create asks for a name, refuses a used one, then hands over to the creation and back', () => {
+    const st = training();
+    click(st, 0);
+    expect(view(st).wait!.kind).toBe('line');
+    const refused = typed(st, 'TESTA');
+    expect(refused.find(e => e.what === 'refused')?.message).toBe(0x44e);
+    expect(view(st).wait!.kind).toBe('delay');
+    press(st, 'Enter');
+    expect(view(st).wait!.prompt).toBe('menu');
+    click(st, 0);
+    expect(typed(st, 'NEWONE').map(e => e.what)).toContain('cg-start');
+    expect(view(st).cg!.name).toBe('NEWONE');
+    expect(view(st).wait).toBeNull();
+    expect(playScreenOf(st)).not.toBeNull();
+    const back = E.restore(world, E.save(st)) as W6State;
+    expect(view(back).cg!.name).toBe('NEWONE');
+    expect(view(back).screen).toBe('training');
+  });
+
+  it('renames and deletes a character, saving in the middle of each', () => {
+    const st = training();
+    const before = rosterNames(st);
+    click(st, 3);                                   // rename
+    expect(view(st).wait!.prompt).toBe('roster');
+    click(st, 0);                                   // the middle row: the first character
+    expect(view(st).wait!.kind).toBe('line');
+    press(st, 'Enter');                             // an empty line: nothing changes
+    expect(rosterNames(st)).toEqual(before);
+    click(st, 3); click(st, 0);
+    run(st, { kind: 'menuKey', key: 90 });
+    const half = E.restore(world, E.save(st)) as W6State;
+    expect(playScreenOf(half)!.indices).toEqual(playScreenOf(st)!.indices);
+    expect(typed(st, 'Q').find(e => e.what === 'roster-edit')).toBeUndefined();   // written, the screen still up
+    typed(half, 'Q');
+    press(st, 'Enter'); press(half, 'Enter');
+    expect(rosterNames(st)).toEqual(['ZQ', ...before.slice(1)]);
+    expect(saveText(half)).toBe(saveText(st));
+    click(st, 2);                                   // delete
+    click(st, 0);
+    expect(view(st).wait!.regions.length).toBe(2);  // yes / no
+    const ev = click(st, 0);
+    expect(ev.map(e => e.what)).toContain('roster-delete');
+    expect(rosterNames(st)).toEqual(before.slice(1));
+    expect(view(st).screen).toBe('training');
+  });
+
+  it('view shows a character until Return; portrait writes only a change', () => {
+    const st = training();
+    const names = rosterNames(st);
+    click(st, 1); click(st, 0);
+    expect(view(st).wait!.prompt).toBe('record');
+    press(st, 'Enter');
+    expect(view(st).wait!.prompt).toBe('menu');
+    click(st, 4); click(st, 0);
+    expect(view(st).wait!.prompt).toBe('portrait');
+    click(st, 1);                                   // next
+    const ev = [...click(st, 2), ...press(st, 'Enter')];   // done, then the record screen's prompt
+    expect(ev.map(e => e.what)).toContain('roster-edit');
+    expect(rosterNames(st)).toEqual(names);
   });
 
   it('null control: a different key gives a different state', () => {

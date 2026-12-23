@@ -7,8 +7,12 @@
  *
  * REVIEW hands over to the character sheet (sheet.ts) in the same run; the sheet's end returns to the menu (the game's state 0x11 and back).
  *
+ * With `screen: 'training'` the run is the roster maintenance menu instead (state 0x10, LAB_1285, training.ts, game-rules section 36). Its roster
+ * writes go to the run's own copy of the roster file; the engine takes that copy at a commit point. It ends at the menu's exit item, or where the
+ * game calls its creation screens (`create`: the engine runs its text creation and comes back to this menu).
+ *
  * Engine choice: the game's input mode (A4-18598, mouse or keys) follows the player's last input, so that a key player sees the menu's highlight
- * and a mouse player gets the game's mouse layout.
+ * and a mouse player gets the game's mouse layout. The game's timed pause (a refused name) has no clock here: it lasts until the next input.
  */
 import { W6Rng } from '../rules';
 import type { Effect } from '../combat';
@@ -17,6 +21,8 @@ import { W6PicBank } from '../combat-screen';
 import { W6Fonts, W6Screen, setupWindows, loadPortrait, statusTablesFrom, type W6PlayWindows } from '../screen';
 import { MD, type MenuInput } from '../combat-menu';
 import { PM, partyMenu, idleTick, pictureBank, type PmCtx, type PmGen, type PmPictures, type PmResult, type PmWait } from '../party-menu';
+import { trainingMenu, type TrStep, type TrWait } from '../training';
+import { pcRecord, readPcHeader } from '../chargen';
 import { reviewState, type SheetWait } from '../sheet';
 import type { W6Cels } from '../msgwin';
 import { MenuBytes } from './menu';
@@ -24,7 +30,7 @@ import type { OptDeps } from './options-run';
 import { A4 } from './image';
 
 export interface PartyInfo {
-  /** 'training': state 0x10, where the text roster screen and creation stand in (engine choice: the game's maintenance screens are not ported) */
+  /** 'menu': the party menu (state 4); 'training': the roster maintenance menu (state 0x10) */
   screen: 'menu' | 'training';
   /** the menu item the cursor starts on (null: the game's choice on entry) */
   cursor: number | null;
@@ -36,20 +42,27 @@ export interface PartyInfo {
 
 export interface PartyDeps {
   msg: (id: number) => string | undefined;
-  /** the roster file's record of `slot` */
-  record: (slot: number) => Uint8Array;
+  /** the roster file (PCFILE.DBS layout); a run works on a copy */
+  roster: () => Uint8Array;
   cels?: W6Cels;
   pics?: PmPictures | null;
   wport?: readonly Uint8Array[];
   sheet?: OptDeps['sheet'];
 }
 
+/** the game's timed pause, shown until the next input */
+export interface DelayWait { kind: 'delay'; prompt: 'delay'; regions: [number, number, number, number][] }
+export type PartyWait = PmWait | SheetWait | TrWait | DelayWait;
+export type PartyResult = Exclude<PmResult, { item: 'review' }> | { item: 'exit' } | { item: 'create'; name: string; slot: number };
+
 export interface PartyRun {
-  mem: MenuBytes; rng: W6Rng; wait: PmWait | SheetWait | null; fx: Effect[];
+  mem: MenuBytes; rng: W6Rng; wait: PartyWait | null; fx: Effect[];
+  /** the roster file as this run leaves it (the training menu's rename and portrait write records) */
+  roster: Uint8Array;
   /** the wait is the character sheet's (REVIEW): the menu's picture is covered */
   review: boolean;
-  /** the menu was left (start, resume, training, quit) */
-  result: Exclude<PmResult, { item: 'review' }> | null;
+  /** the menu was left (start, resume, training, quit; from training: exit, create) */
+  result: PartyResult | null;
   /** the last commit point passed: how many inputs it covers, the cursor there, the input mode there */
   at: { inputs: number; cursor: number; mouse: number };
   ctx: PmCtx; screen: W6Screen; windows: W6PlayWindows;
@@ -74,13 +87,13 @@ export function runPartyMenu(base: W6Bytes, info: PartyInfo, deps: PartyDeps, ta
   m.w16(A4 + MD.mouse, info.mouse);
   const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(A4 - 30602 + 2 * k)));
   const { screen: s, windows: ws } = target;
-  const c: PmCtx = {
-    s, ws, m, a4: A4, msg: deps.msg, tables, cels: deps.cels ?? NO_CELS, pics: deps.pics ?? noPictures(), record: deps.record,
-    portrait: (id, pos) => { if (target.fonts && deps.wport) loadPortrait(target.fonts, deps.wport as Uint8Array[], id, pos); },
-  };
+  const roster = deps.roster().slice();
+  const record = (slot: number) => pcRecord(roster, slot);
+  const portrait = (id: number, pos: number) => { if (target.fonts && deps.wport) loadPortrait(target.fonts, deps.wport as Uint8Array[], id, pos); };
+  const c: PmCtx = { s, ws, m, a4: A4, msg: deps.msg, tables, cels: deps.cels ?? NO_CELS, pics: deps.pics ?? noPictures(), record, portrait };
   let at = { inputs: 0, cursor: -1, mouse: info.mouse }, used = 0, review = false;
-  type Step = PmWait | SheetWait | { kind: 'loop'; cursor: number };
-  const g = (function* (): PmGen<Exclude<PmResult, { item: 'review' }>> {
+  type Step = PmWait | SheetWait | Exclude<TrStep, { kind: 'loop' }> | { kind: 'loop'; cursor?: number };
+  const party = function* (): PmGen<PartyResult> {
     let cursor = info.cursor ?? undefined;
     for (;;) {
       const r = yield* partyMenu(c, cursor);
@@ -95,13 +108,30 @@ export function runPartyMenu(base: W6Bytes, info: PartyInfo, deps: PartyDeps, ta
       review = false;
       m.w16(A4 + PM.state, 4);
     }
-  })() as Generator<Step, Exclude<PmResult, { item: 'review' }>, MenuInput>;
-  const done = (result: PartyRun['result'], wait: PartyRun['wait']): PartyRun => ({ mem: m, rng, wait, fx, result, review, at, ctx: c, screen: s, windows: ws });
+  };
+  const training = function* () {
+    yield* trainingMenu({
+      s, m, a4: A4, msg: deps.msg, fx, record,
+      write: (slot, rec) => { const h = readPcHeader(roster); roster.set(rec.subarray(0, h.recSize), h.dataOff + slot * h.recSize); },
+      portrait: id => portrait(id, 0),
+    });
+    m.w16(A4 + PM.state, 4);   // LAB_1042
+    return { item: 'exit' } as const;
+  };
+  const g = (info.screen === 'training' ? training() : party()) as unknown as Generator<Step, PartyResult, MenuInput>;
+  const done = (result: PartyResult | null, wait: PartyWait | null): PartyRun => ({ mem: m, rng, wait, fx, roster, result, review, at, ctx: c, screen: s, windows: ws });
   for (let r = g.next(); ;) {
     if (r.done) { at = { inputs: used, cursor: -1, mouse: m.u16(A4 + MD.mouse) }; return done(r.value, null); }
     const w = r.value;
     if (w.kind === 'loop') {
-      at = { inputs: used, cursor: w.cursor, mouse: m.u16(A4 + MD.mouse) };
+      at = { inputs: used, cursor: w.cursor ?? -1, mouse: m.u16(A4 + MD.mouse) };
+      r = g.next(undefined as never);
+      continue;
+    }
+    if (w.kind === 'create') { at = { inputs: used, cursor: -1, mouse: m.u16(A4 + MD.mouse) }; return done({ item: 'create', name: w.name, slot: w.slot }, null); }
+    if (w.kind === 'delay') {
+      if (used >= info.inputs.length) return done(null, { kind: 'delay', prompt: 'delay', regions: [] });
+      used++;
       r = g.next(undefined as never);
       continue;
     }

@@ -22,8 +22,7 @@ export async function attachW6Play(host: PlayHost, level: number) {
   const eng = makeEngine(await w6Assets({ json: async <T,>(p: string) => { const r = await fetch(`${base}/${p}`); return r.ok ? (await r.json()) as T : null; } }));
   const det = eng.detect(files); if (!det) throw new Error('Wizardry 6 files not recognised');
   const world = eng.load(files, det.variant) as W6World;
-  const st: W6State = eng.newGame(world, q.has('seed') ? Number(q.get('seed')) : Date.now() >>> 0, { ...(level === 12 || level === 1 ? {} : { level }), start: q.get('start') === 'stub' ? 'stub' : 'create' }) as W6State;
-  if (st.pm) st.pm.screen = 'training';   // this page draws no play screen: the text roster screen stands in for the party menu
+  const st: W6State = eng.newGame(world, q.has('seed') ? Number(q.get('seed')) : Date.now() >>> 0, { ...(level === 12 || level === 1 ? {} : { level }), start: 'stub' }) as W6State;   // this page draws no play screen, so it has no party menu: it starts with the template party
   const keys = new W6Keys();
   const log: string[] = [];
   const hud = document.createElement('pre');

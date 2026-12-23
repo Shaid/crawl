@@ -2226,15 +2226,57 @@ The cursor starts on add, or on start with a full party (also when the menu is e
 
 ### 35.4 Not ported
 
-`LAB_03CD` puts a manual-lookup question (copy protection) before the first entry to the dungeon. It is not run by the harness and the remake asks nothing. The read of the saved game `LAB_039E` and the roster maintenance screens (state 0x10, `LAB_1042`) are not ported.
+`LAB_03CD` puts a manual-lookup question (copy protection) before the first entry to the dungeon. It is not run by the harness and the remake asks nothing. The read of the saved game `LAB_039E` is not ported. The roster maintenance screens (state 0x10) are section 36.
 
 ### 35.5 In the remake
 
-A new game starts in mode `create` on this menu (`remake/party-run.ts`): `menuKey` / `menuClick`, replayed from the start generator on a copy-on-write layer, committed each time the menu returns to its head, saved mid-screen. REVIEW runs the sheet in the same run. Engine choices: the training item shows the earlier text roster and creation screen (Escape returns); resume and the two quit items report that the shell does this and stay in the menu; the input mode follows the last input. A save made before this pass stays on the text screen. The shell plays the picture's frames (20 ms a pass, hyp) and the door opening (frame and text times hyp).
+A new game starts in mode `create` on this menu (`remake/party-run.ts`): `menuKey` / `menuClick`, replayed from the start generator on a copy-on-write layer, committed each time the menu returns to its head, saved mid-screen. REVIEW runs the sheet in the same run. The training item opens the roster menu (section 36). Engine choices: resume and the two quit items report that the shell does this and stay in the menu; the input mode follows the last input. A save made before this pass stays on the text screen. The shell plays the picture's frames (20 ms a pass, hyp) and the door opening (frame and text times hyp).
 
 ### 35.6 Vectors
 
 `oracle/partymenu-vectors.json` (synthetic fonts, portraits, cels, pictures, records, text, roster). Retail-input runs record hashes only and stay in `oracle/generated/`. Test `__tests__/partymenu.test.ts` (`W6_PARTYMENU`, `W6_PARTYMENU_RETAIL` for other sets); engine test `remake/party-menu.test.ts`.
+
+## 36. Roster maintenance (game state 0x10, `LAB_1285`)
+
+Harness: `tools/wizardry6/oracle/training.py` runs `LAB_1285` (CODE+0x308ca) whole under Unicorn with scripted keys and clicks; port `tools/wizardry6/training.ts`. The roster file is held in memory and read and written by the game's own open / seek / read / write calls. Compared: the display and the region table at every wait, the display at each timed pause and at the end, the roster file, the slot flags, the record buffer A4-10452 and the log. Stubs: key queue, input flush, timer requests, sound player, the delay routine CODE+0xb58, and the creation screens `LAB_123C` (logged with name and slot).
+
+### 36.1 Flow
+
+`LAB_1042` runs `LAB_1285` and sets state 4 (the party menu). The party is already empty (section 35.1). The routine makes three windows (the record screen 40 x 20, the command window 40 x 5 under it, a list panel 19 x 13) and repeats: redraw (`LAB_1250`), item menu, action, until the exit item.
+
+| item | routine | shown when |
+|------|---------|------------|
+| create | `LAB_1251` | a slot is free (`LAB_1245`) |
+| view | picker, `LAB_1264` | a slot has flag 1 |
+| delete | picker, `LAB_125C` | the same |
+| rename | picker, `LAB_125F` | the same |
+| portrait | picker, `LAB_1262` | the same |
+| exit | | always |
+
+The cursor starts on the exit item each time.
+
+### 36.2 Widgets
+
+* Item menu `LAB_105D` with the input loop `LAB_1047`: the key string of message 0x3e8 (indices 1..4 move, 5 selects), two items to a column; in mouse mode an item is a region and there is no highlight. No idle step (no picture moves here).
+* Picker `LAB_126D` / `LAB_1265`: the characters with flag 1, seven rows around the selection (name, gender, race, class; the last two cut to 3 letters), an exit line in the command window. Key 1 moves to the exit line, 3 and 2 / 4 leave it.
+* Name line `LAB_104D`: at most 7 characters of 0x20..0x7F, Backspace, Return. The same routine shape as the sheet's `LAB_1447` (section 34.2).
+
+### 36.3 Actions
+
+* **Record screen** `LAB_1256`: frame `LAB_1072`, the character's record read into A4-10452, portrait tiles at position 0, `LAB_1089` (name, gender, race, class), `LAB_108A` (age in years = long +8 / 365, level, rank title message 0x320 + 10 x class + byte +416, experience +12, long +16), the six spell point pools `LAB_1081`, `LAB_1152` (attributes +300.., hit points, stamina; the bonus pool A4-10454 only while it is not negative: -1 here).
+* **View**: the record screen until Return, or any click in mouse mode (`LAB_1257`).
+* **Delete**: yes / no on the record screen; yes sets the slot's flag to 0 and writes the 24-byte header. The record is not erased.
+* **Rename**: an empty line keeps the name. A name held by any used slot (flag > 0, the character itself included; `LAB_124A`) is refused with a line, a beep and the timed pause (`LAB_124F`). Else the record is written and shown until Return.
+* **Portrait** `LAB_122E`: previous / next over the 42 portraits, done. The record is written only when the byte +412 changed.
+* **Create**: name line, the fixed-pool word A4-10456 cleared, the same name check, then `LAB_123C(name, slot)`; an empty name returns to the menu.
+
+### 36.4 In the remake
+
+`remake/party-run.ts` runs the menu in the engine's `create` mode (`menuKey` / `menuClick`), on a copy-on-write layer and a copy of the roster file, committed each time the menu comes back to its head; a save in the middle of an action restores. Where the game calls `LAB_123C` the engine runs its creation as before, shown as text (the creation screens are open, `w6-creation-screens`), and returns to this menu. Engine choices: the timed pause lasts until the next input; a typed a..z is upper-cased by the keyboard layer as the game's getkey does. The walker page, which draws no play screen, starts with the template party. A save made before the party menu opens on that menu.
+
+### 36.5 Vectors
+
+`oracle/training-vectors.json` (synthetic fonts, portraits, text, pens, roster) and `oracle/training-retail.json` (hashes only; the user's fonts, portraits, text and pens, made-up characters). Full sets go to `oracle/generated/`. Rerun: `training.py OUT --n 200 --seed 3`, retail with `--retail --n 60 --seed 17 --keep 24`. Test `__tests__/training.test.ts` (`W6_TRAINING`, `W6_TRAINING_RETAIL`); engine test `remake/party-menu.test.ts`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

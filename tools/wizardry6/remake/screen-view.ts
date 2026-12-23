@@ -12,7 +12,7 @@ import { MenuBytes, runMenu, type MenuInfo } from './menu';
 import type { MenuWait } from '../combat-menu';
 import { campDeps, levelDeps, menuItem, npcDeps, optDeps, partyRun, type W6State } from './engine';
 import type { PmCtx } from '../party-menu';
-import type { PmWait } from '../party-menu';
+import type { PartyWait } from './party-run';
 import { runOptions, runLevelUp } from './options-run';
 import type { OptWait } from '../options-menu';
 import type { SheetWait } from '../sheet';
@@ -75,7 +75,7 @@ export interface W6ScreenPicture {
   /** the level-up screens: what they wait for */
   levelWait?: SheetWait | null;
   /** the party menu: what it waits for, and its context (the shell runs the picture's frames on it) */
-  partyWait?: PmWait | SheetWait | null;
+  partyWait?: PartyWait | null;
   party?: PmCtx;
   /** REVIEW's sheet covers the party menu: its picture does not move */
   partyReview?: boolean;
@@ -144,10 +144,11 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   const msg = (id: number) => st.world.msg?.(id);
   const fonts = new W6Fonts({ wfont: f.wfont });
   const { screen, windows } = renderPlayScreen({ fonts, wport: f.wport, party, tables, msg, explore: explore || fight, draw });
-  // the party menu (party-run.ts): LAB_043B replayed with the player's inputs so far, on this screen
-  if (st.mode === 'create' && st.pm?.screen === 'menu') {
-    let partyWait: PmWait | SheetWait | null = null, party: PmCtx | undefined, partyReview = false;
-    try { const r = partyRun(st, st.pm, { screen, windows, fonts }); partyWait = r.wait; party = r.ctx; partyReview = r.review; } catch { /* the engine refused that input */ }
+  // the party menu or the roster menu (party-run.ts): LAB_043B / LAB_1285 replayed with the player's inputs so far, on this screen
+  if (st.mode === 'create' && st.pm && !st.create) {
+    let partyWait: PartyWait | null = null, party: PmCtx | undefined, partyReview = false;
+    const moves = st.pm.screen === 'menu';   // only the party menu has a moving picture
+    try { const r = partyRun(st, st.pm, { screen, windows, fonts }); partyWait = r.wait; if (moves) party = r.ctx; partyReview = r.review; } catch { /* the engine refused that input */ }
     return { screen, windows, indices: screen.indices(), partyWait, partyReview, ...(party ? { party } : {}) };
   }
   if (explore && sidestep && windows.cmd) commandIcons(screen, windows.cmd, true);

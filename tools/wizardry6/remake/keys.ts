@@ -12,8 +12,8 @@ export class W6Keys {
   sel = 0;
   /** the trap id the disarm key will name (cycled by N; the real game shows a menu of 16) */
   guess = 1;
-  /** roster screen: the roster line the cursor is on, the name being typed (null = not typing), the menu cursor in a creation menu */
-  rsel = 0; name: string | null = null; msel = 0;
+  /** the menu cursor in a creation menu */
+  msel = 0;
   /** explore: the carried row of the selected member that X wears and V takes off */
   isel = 0;
 
@@ -117,30 +117,23 @@ export class W6Keys {
     return null;
   }
 
-  /** the roster screen and creation (shell policy: the game's own screens are mouse menus and its command reader, game-rules 13.1) */
+  /** a new game: the party menu and roster menu take the game's keys (a name line: the typed character, a..z upper-cased by the game's
+   *  getkey); the creation screens are text here (shell policy: game-rules 13.1) */
   private createKey(code: string, v: W6View, ch?: string): W6Cmd | null {
     const cv = v.create!, cg = cv.cg;
     if (!cg) {
-      if (this.name !== null) {
-        if (code === 'Enter') { const n = this.name; this.name = null; return n ? { kind: 'cgNew', name: n } : null; }
-        if (code === 'Escape') { this.name = null; return null; }
-        if (code === 'Backspace') { this.name = this.name.slice(0, -1); return null; }
-        const c = (ch ?? (/^Key([A-Z])$/.exec(code)?.[1] ?? '')).toUpperCase();
-        if (/^[A-Z0-9 .'-]$/.test(c) && this.name.length < 7) this.name += c;
-        return null;
+      const enter = code === 'Enter' || code === 'NumpadEnter', key = (k: number): W6Cmd => ({ kind: 'menuKey', key: k });
+      if (cv.wait?.kind === 'line') {
+        if (enter) return key(13);
+        if (code === 'Backspace') return key(8);
+        const c = ch ?? (/^Key([A-Z])$|^Digit([0-9])$/.exec(code)?.slice(1).join('') ?? '');
+        if (c.length !== 1) return null;
+        const k = c.charCodeAt(0);
+        return k >= 0x20 && k < 0x7f ? key(k >= 0x61 && k <= 0x7a ? k - 32 : k) : null;
       }
-      const n = cv.roster.length;
-      switch (code) {
-        case 'KeyN': this.name = ''; return null;
-        case 'ArrowUp': this.rsel = n ? (this.rsel + n - 1) % n : 0; return null;
-        case 'ArrowDown': this.rsel = n ? (this.rsel + 1) % n : 0; return null;
-        case 'KeyP': case 'Enter': { const r = cv.roster[this.rsel]; return r && !r.inParty ? { kind: 'partyAdd', slot: r.slot } : null; }
-        case 'KeyX': return v.party.length ? { kind: 'partyRemove', n: v.party.length - 1 } : null;
-        case 'Delete': { const r = cv.roster[this.rsel]; return r && !r.inParty ? { kind: 'rosterDelete', slot: r.slot } : null; }
-        case 'KeyB': return { kind: 'begin' };
-        case 'Escape': return cv.screen === 'training' ? { kind: 'trainingDone' } : null;
-      }
-      return null;
+      // the timed pause takes any of these
+      if (cv.wait?.kind === 'delay') return enter || code === 'Space' || code === 'Escape' ? key(13) : null;
+      return MENU_KEYS[code] !== undefined ? key(MENU_KEYS[code]!) : null;
     }
     const cg2 = cg;
     const menu = (): W6Cmd | null => {
@@ -178,18 +171,15 @@ export class W6Keys {
 
 const ATTR_NAMES = ['STR', 'INT', 'PIE', 'VIT', 'DEX', 'SPD', 'PER', 'KAR'];
 
-/** the roster screen and creation as text lines */
+/** the party and roster menus and creation as text lines */
 function createLines(v: W6View, k: W6Keys): string[] {
   const cv = v.create!, out: string[] = [];
   out.push(`ROSTER  party ${v.party.length}/6: ${v.party.map(p => p.name).join(', ') || '(none)'}`);
-  cv.roster.forEach((r, i) => out.push(`${!cv.cg && i === k.rsel ? '>' : ' '} ${r.name.padEnd(8)} ${r.race.padEnd(9)} ${r.cls.padEnd(9)} L${r.level}${r.inParty ? '  (in party)' : ''}`));
+  cv.roster.forEach(r => out.push(`  ${r.name.padEnd(8)} ${r.race.padEnd(9)} ${r.cls.padEnd(9)} L${r.level}${r.inParty ? '  (in party)' : ''}`));
   const cg = cv.cg;
-  if (!cg && cv.screen === 'menu') {
-    out.push('party menu: cursor keys + Return, or click. Its training item opens the text roster screen (new characters are made there).');
-    return out;
-  }
   if (!cg) {
-    out.push(k.name !== null ? `name: ${k.name}_   Enter create, Esc cancel` : 'N new character, Up/Down select, P/Enter add to party, X remove last member, Delete delete, B begin, Escape back to the party menu');
+    out.push(cv.screen === 'menu' ? 'party menu: cursor keys + Return, or click. Its training item opens the roster menu (new characters are made there).'
+      : cv.wait?.kind === 'line' ? 'type a name (7 characters), Return; an empty line leaves' : 'roster menu: cursor keys + Return, or click.');
     return out;
   }
   out.push(`creating ${cg.name}: ${cg.race || '-'} ${cg.gender ? 'female' : cg.stage === 'race' || cg.stage === 'gender' ? '' : 'male'} ${cg.cls}  stage ${cg.stage.toUpperCase()}`);

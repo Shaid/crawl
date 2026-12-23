@@ -13,7 +13,6 @@ import { fetchJSON, tryFetchJSON, decodePNGToRGBA, loadBank } from '../../walker
 import { shellKeys } from './shell-entry';
 import { createWalkerSurface } from '../../remake/walker-surface';
 import { idleTick, doorOpening, type DoorStep } from '../party-menu';
-import { MENU_KEYS } from './menu';
 import type { W6ScreenPicture } from './screen-view';
 import type { W6Screen } from '../screen';
 import { W6TriggerState, type W6LevelLinks } from '../movement';
@@ -138,7 +137,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     const st = ctx.state() as W6State;
     gv.setLive({ planes: st.pose?.level === gv.levelId && st.mode !== 'create' ? viewPlanes(st) : undefined, torchFrame: toggle, doorFrame: doorFrame() });
   } : undefined);
-  const atMenu = (st: W6State) => st.mode === 'create' && st.pm?.screen === 'menu' && !st.create && !!st.world.screenFiles;
+  // the game's menu screens of a new game: the party menu and the roster menu (the creation screens are text, game-rules 36.4)
+  const atMenu = (st: W6State) => st.mode === 'create' && !!st.pm && !st.create && !!st.world.screenFiles;
   return createWalkerSurface(inner, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose), attach }).then(surface => {
     const g = ctx.canvas.getContext('2d')!;
     const walkerRender = surface.render.bind(surface);
@@ -307,7 +307,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     surface.key = e => {
       if (doors) return true;
       if (atMenu(ctx.state() as W6State)) {
-        if (e.type === 'down') { const k = MENU_KEYS[e.code]; if (k !== undefined) ctx.command({ kind: 'menuKey', key: k }); }
+        if (e.type === 'down') { const c = shellKeys.key(e.code, W6Engine.view(ctx.state() as W6State), e.key); if (c) ctx.command(c); }
         return true;
       }
       if (layer.busy()) {

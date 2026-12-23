@@ -128,8 +128,6 @@ export type W6Cmd =
   /** one input to the creation in progress: a menu choice, a command-reader command (1 remove, 2 up, 3 add, 4 down, 5 done;
    *  portrait 1 previous, 3 next, 5 done), karma (0 roll again, 1 keep) or a spell id */
   | { kind: 'cg'; op: 'choose' | 'cmd' | 'karma' | 'spell'; v: number }
-  /** leave the training stand-in (the text roster screen, state 0x10) for the party menu */
-  | { kind: 'trainingDone' }
   /** party formation from the roster (LAB_0410 add, LAB_0413 remove) and roster delete (LAB_125C) */
   | { kind: 'partyAdd'; slot: number }
   | { kind: 'partyRemove'; n: number }
@@ -1328,6 +1326,14 @@ function applyCg(cg: Creation, i: CgInput): void {
 
 // ---- the party menu (game-rules 35) ----------------------------------------------------------------------------------------------------------------------------------------
 const newPartyMenu = (st: W6State, mouse = st.mouse ?? 1): PartyInfo => ({ screen: 'menu', cursor: null, rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse });
+const newTraining = (st: W6State, mouse: number): PartyInfo => ({ ...newPartyMenu(st, mouse), screen: 'training' });
+const same = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+/** LAB_123C's place: the engine's creation of `name` into roster slot `slot` (game-rules 13) */
+function startCreation(st: W6State, name: string, slot: number, emit: Emit): void {
+  st.create = { name, slot, rng0: [...st.rng.s] as [number, number, number], inputs: [] };
+  st.create.cg = new Creation(st.world.chargen!, id => itemRecord(st.world, id), st.rng, name, false);   // LAB_1251 clears the fixed-pool flag first
+  emit('cg-start', { name, slot });
+}
 
 const picsCache = new WeakMap<W6World, PmPictures | null>();
 const celsCache = new WeakMap<Uint8Array, W6Cels>();
@@ -1345,7 +1351,7 @@ function menuPictures(st: W6State): PmPictures | null {
 }
 export function partyDeps(st: W6State): PartyDeps {
   return {
-    msg: id => st.world.msg?.(id), record: slot => pcRecord(st.roster, slot), cels: menuCels(st), pics: menuPictures(st),
+    msg: id => st.world.msg?.(id), roster: () => st.roster, cels: menuCels(st), pics: menuPictures(st),
     wport: st.world.screenFiles?.wport, sheet: optDeps(st).sheet,
   };
 }
@@ -1361,20 +1367,30 @@ function doPartyMenu(st: W6State, input: PartyInfo['inputs'][number], emit: Emit
   let run: PartyRun;
   try { run = partyRun(st, info); } catch (e) { info.inputs.pop(); emit('refused', { why: `party menu: ${(e as Error).message}`, cmd: 'menu' }); return; }
   soundFx(run.fx.slice(before), emit, 'party menu');
+  if (run.wait?.kind === 'delay') emit('refused', { why: 'name in use', cmd: 'menu', message: 0x44e });   // LAB_124F
   if (run.fx.slice(before).some(([n]) => n === 'LAB_1294')) emit('not-ported', { routine: 'LAB_1294', item: 'review', todo: 'w6-options-review' });   // only without the class tables
   if (run.at.inputs === 0 && !run.result) return;
   // commit: replay only the inputs the commit point covers, so that nothing of a later action is written
   const upto = run.result ? run : commitRun(st, info, run.at.inputs);
   const count = s16(st.m.u16(G(-15306)));
+  const flags = Array.from({ length: 16 }, (_, k) => rosterFlag(st, k));
+  const before2 = st.roster.slice();
   for (const [a, v] of upto.mem.over) st.m.w8(a, v);
+  st.roster = upto.roster;
   rosterFile(st);
+  if (info.screen === 'training') {
+    for (let k = 0; k < 16; k++) {
+      if (flags[k] && !rosterFlag(st, k)) emit('roster-delete', { slot: k });
+      else if (rosterFlag(st, k) && !same(pcRecord(before2, k), pcRecord(st.roster, k))) emit('roster-edit', { slot: k, name: recName(pcRecord(st.roster, k)) });
+    }
+  }
   st.rng.s = [...upto.rng.s] as [number, number, number];
   const now = s16(st.m.u16(G(-15306)));
   st.mouse = run.at.mouse;
   if (now > count) emit('party-add', { name: charName(st.m, now - 1), position: s16(st.m.u16(G(-15318) + 2 * (now - 1))) });
   else if (now < count) emit('party-remove', { count: count - now });
   if (!run.result) {
-    st.pm = { screen: 'menu', cursor: run.at.cursor, rng0: [...st.rng.s] as [number, number, number], inputs: info.inputs.slice(run.at.inputs), mouse: run.at.mouse };
+    st.pm = { screen: info.screen, cursor: run.at.cursor, rng0: [...st.rng.s] as [number, number, number], inputs: info.inputs.slice(run.at.inputs), mouse: run.at.mouse };
     return;
   }
   switch (run.result.item) {
@@ -1385,8 +1401,17 @@ function doPartyMenu(st: W6State, input: PartyInfo['inputs'][number], emit: Emit
       emit('begin', { party: now });
       return;
     case 'training':
-      st.pm = { screen: 'training', cursor: null, rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: run.at.mouse };
+      st.pm = newTraining(st, run.at.mouse);
       emit('training');
+      return;
+    case 'exit':
+      st.pm = newPartyMenu(st, run.at.mouse);
+      emit('training-left');
+      return;
+    case 'create':
+      st.pm = newTraining(st, run.at.mouse);
+      if (!st.world.chargen) { emit('refused', { why: 'creation tables not loaded', cmd: 'menu' }); return; }
+      startCreation(st, run.result.name, run.result.slot, emit);
       return;
     default:
       // engine choice: there is no saved game, title screen or desktop to go to; the shell's slots and launcher do those
@@ -1404,16 +1429,11 @@ function doCreate(st: W6State, cmd: W6Cmd, emit: Emit): void {
   const refuse = (why: string) => emit('refused', { why, cmd: cmd.kind });
   const m = st.m;
   if (cmd.kind === 'menuKey' || cmd.kind === 'menuClick') {
-    if (st.create || st.pm?.screen !== 'menu') return refuse('not at the party menu');
+    if (st.create || !st.pm) return refuse('not at a menu');
     return doPartyMenu(st, cmd.kind === 'menuKey' ? { key: cmd.key } : { click: [cmd.x, cmd.y] }, emit);
   }
-  if (cmd.kind === 'trainingDone') {
-    if (st.create || st.pm?.screen !== 'training') return refuse('not in training');
-    st.pm = newPartyMenu(st);
-    return;
-  }
-  // a roster command from outside the menu (training, or the debug commands) drops the menu's unfinished action
-  if (st.pm?.screen === 'menu') st.pm = { ...st.pm, inputs: [], cursor: null };
+  // a roster command from outside the menus (creation's, or the debug commands) drops the menu's unfinished action
+  if (st.pm) st.pm = { ...st.pm, inputs: [], cursor: null };
   if (st.create) {
     if (cmd.kind !== 'cg') return refuse('creating a character');
     const cg = creation(st);
@@ -1438,9 +1458,7 @@ function doCreate(st: W6State, cmd: W6Cmd, emit: Emit): void {
       let slot = -1;                                                       // LAB_1245
       for (let s2 = 0; s2 < s16(m.u16(G(SLOTS_N))); s2++) if (rosterFlag(st, s2) === 0) { slot = s2; break; }
       if (slot < 0) return refuse('roster full');
-      st.create = { name, slot, rng0: [...st.rng.s] as [number, number, number], inputs: [] };
-      st.create.cg = new Creation(st.world.chargen, id => itemRecord(st.world, id), st.rng, name, false);   // LAB_1251 clears the fixed-pool flag first
-      emit('cg-start', { name, slot });
+      startCreation(st, name, slot, emit);
       return;
     }
     case 'partyAdd': {
@@ -1510,9 +1528,9 @@ export interface W6View {
 export interface RosterEntry { slot: number; name: string; cls: string; race: string; level: number; inParty: boolean }
 export interface CreateView {
   roster: RosterEntry[];
-  /** the game's party menu, or the training stand-in (the text roster screen) */
+  /** the party menu, or the roster maintenance menu (the creation screens stand under it as text) */
   screen: 'menu' | 'training';
-  /** what the party menu (or the sheet under its REVIEW) waits for */
+  /** what the menu (or the sheet under the party menu's REVIEW) waits for */
   wait: PartyRun['wait'];
   /** the creation in progress: its stage, what the current menu offers, the screen's cursor and the record so far */
   cg: {
@@ -1596,7 +1614,7 @@ function createView(st: W6State): CreateView {
     };
   }
   const screen = st.create ? 'training' : st.pm?.screen ?? 'training';
-  return { roster, screen, wait: screen === 'menu' ? partyWaitOf(st) : null, cg };
+  return { roster, screen, wait: cg ? null : partyWaitOf(st), cg };
 }
 const SKILL_BASE = 308, ATTR_BASE = 300;
 const b64 = (t: string): Uint8Array => Uint8Array.from(atob(t), ch => ch.charCodeAt(0));
@@ -1618,8 +1636,8 @@ function restoreState(world: W6World, bytes: Uint8Array): W6State {
   // v1 saves (before creation) carry no roster: they start from the world's roster file
   const roster = o.roster ? b64(o.roster) : (world.pcfile ?? emptyPcFile()).slice();
   const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, opts: o.opts ?? null, lvl: o.lvl ?? null, mouse: o.mouse ?? 1, tickOnTurn: o.tickOnTurn, roster, create: o.create ?? null, pm: o.pm ?? null };
-  // saves from before the party menu keep the text roster screen they were made on
-  if (st.mode === 'create' && !st.pm) st.pm = { screen: 'training', cursor: null, rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1 };
+  // saves from before the party menu (made on a text roster screen) open the menu, their party as it stands
+  if (st.mode === 'create' && !st.pm) st.pm = newPartyMenu(st);
   if (st.create) creation(st);                   // replays the creation's inputs; its generator ends where the save's did
   return st;
 }
@@ -1750,7 +1768,9 @@ export function describeEvent(e: W6Event): string {
     case 'roster-delete': return `roster slot ${e.slot} deleted`;
     case 'equip': case 'unequip': return `member ${(e.who as number) + 1} equipped: ${(e.equipped as string[]).join(', ') || 'nothing'}`;
     case 'begin': return `the party of ${e.party} enters the dungeon`;
-    case 'training': return 'training: the text roster screen (Escape returns to the party menu)';
+    case 'training': return 'training: the roster menu';
+    case 'training-left': return 'back to the party menu';
+    case 'roster-edit': return `${t('name')} is changed`;
     case 'menu-item-unavailable': return e.item === 'resume' ? 'use the shell\'s saved games to resume' : 'there is nothing to quit to here';
     default: return e.what;
   }
@@ -1785,7 +1805,8 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Monster morale, flee, surprise', grade: 'code', note: 'established absent by a code census (11.3)' },
   { area: 'Character creation (LAB_123C: race, gender, bonus pool, class gate, attributes, HP / stamina / capacity, skills, realms and spells, resists, items, karma), PCFILE roster save / delete', grade: 'harness', note: 'chargen.ts, whole runs under oracle/chargen.py (game-rules 13); the roster and portrait screens\' drawing and the name line are the shell\'s; a spell group with no candidates is skipped (the game would hang)' },
   { area: 'Party formation from the roster (LAB_0410 add, LAB_0413 remove)', grade: 'harness', note: 'chargen.ts partyAdd / partyRemove' },
-  { area: 'Party menu (LAB_043B) with its pickers, picture and door opening', grade: 'harness', note: 'party-menu.ts, oracle/partymenu.py (game-rules 35); training shows the text roster / creation screen, the copy-protection question is not asked, resume / quit are the shell\'s; frame pacing hyp' },
+  { area: 'Roster maintenance (state 0x10, LAB_1285): create up to the creation screens, view, delete, rename, portrait', grade: 'harness', note: 'training.ts, oracle/training.py (game-rules 36); the creation screens LAB_123C are shown as text; the timed pause of a refused name lasts until the next input' },
+  { area: 'Party menu (LAB_043B) with its pickers, picture and door opening', grade: 'harness', note: 'party-menu.ts, oracle/partymenu.py (game-rules 35); the copy-protection question is not asked, resume / quit are the shell\'s; frame pacing hyp' },
   { area: 'EQUIP command (LAB_15F5): derived stats (resists, attacks per round, bare hands, armour), the category lists, the hand blocks, body armour, item powers', grade: 'harness', note: 'equip.ts, whole runs under oracle/equip.py (game-rules 14); combat reads the armour from record +352..+359 (round.ts) and the party struct\'s +0x26 starts at 0 (LAB_0984); which list line the player picks is the engine\'s policy (equip / unequip commands), item powers are never invoked (the question is answered no)' },
   { area: 'Equipping a new character', grade: 'code', note: 'the game does not: creation and party add never call EQUIP (its only callers are the inspect menu and the profession change), so a created character starts unequipped; the stub party is worn through the port' },
   { area: 'NPC meeting set-up, option menu, pool, leave and fight (LAB_1811 -> LAB_1A1F: LAB_1A13, LAB_1A0D stock roll, LAB_19EB loop, LAB_17BB menu)', grade: 'harness', note: 'npc.ts, game-rules 22; npc mode: menuKey / menuClick replayed from the meeting\'s generator state; the fight goes to the NPC\'s monster (record +134) with no entry line' },

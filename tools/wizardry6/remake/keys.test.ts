@@ -72,13 +72,16 @@ describe('shell registration', () => {
 
 describe('roster and creation keys', () => {
   const roster = (cg: any = null): W6View => view('create', { party: [], create: { roster: [{ slot: 2, name: 'R', cls: 'MAGE', race: 'ELF', level: 1, inParty: false }], screen: 'training', wait: null, cg } });
-  it('N, a typed name and Enter start a character; P adds the roster line; B begins', () => {
+  it('the menus take the game\'s keys; a name line takes typed characters, upper-cased', () => {
     const k = new W6Keys(), v = roster();
+    expect(k.key('ArrowDown', v)).toEqual({ kind: 'menuKey', key: 11 });
     expect(k.key('KeyN', v)).toBeNull();
-    for (const c of 'AB') k.key('Key' + c, v, c.toLowerCase());
-    expect(k.key('Enter', v)).toEqual({ kind: 'cgNew', name: 'AB' });
-    expect(k.key('KeyP', v)).toEqual({ kind: 'partyAdd', slot: 2 });
-    expect(k.key('KeyB', v)).toEqual({ kind: 'begin' });
+    const line = view('create', { party: [], create: { roster: [], screen: 'training', wait: { kind: 'line', prompt: 'name', regions: [] }, cg: null } });
+    expect(k.key('KeyA', line, 'a')).toEqual({ kind: 'menuKey', key: 65 });
+    expect(k.key('Digit4', line, '4')).toEqual({ kind: 'menuKey', key: 52 });
+    expect(k.key('Backspace', line)).toEqual({ kind: 'menuKey', key: 8 });
+    expect(k.key('Enter', line)).toEqual({ kind: 'menuKey', key: 13 });
+    expect(k.key('ShiftLeft', line, 'Shift')).toBeNull();
   });
   it('menus skip entries not offered; screens send the reader\'s commands; karma and spells', () => {
     const k = new W6Keys();
