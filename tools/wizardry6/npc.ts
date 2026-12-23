@@ -218,8 +218,8 @@ export function npcClose(u: NpcUi, name: W6Win): void {
 }
 
 // ---- the option menu -----------------------------------------------------------------------------------------------------------------------
-/** a key (getkey's byte), a click (screen pixels), an idle frame (LAB_1769's scene step; display only) or a stubbed routine's answer */
-export type NpcInput = { key: number } | { click: [number, number] } | { tick: true } | { pick: number };
+/** `leave` is the remake's own input (not the game's): Esc at a typed line, see npc-talk.ts `lineInput`; every other wait ignores it. The game's: a key (getkey's byte), a click (screen pixels), an idle frame (LAB_1769's scene step; display only) or a stubbed routine's answer */
+export type NpcInput = { key: number } | { click: [number, number] } | { tick: true } | { pick: number } | { leave: true };
 export interface NpcWait {
   /** 'menu': LAB_17BB's input wait; 'pick': the member pick LAB_17D9's input wait (the same reader LAB_178E; `askPick`, the round-1
    *  stand-in, answers `{ pick }` instead); 'line': the talk unit's line reader LAB_1781 (keys only, npc-talk.ts); 'more': its key wait

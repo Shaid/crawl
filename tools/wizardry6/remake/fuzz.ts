@@ -39,7 +39,7 @@ export function fuzz(E: ReturnType<typeof makeEngine>, world: W6World, o: FuzzOp
     if (v.mode === 'explore') return keys.key(pick(WALK), v);
     if (v.mode === 'fountain') return r() < 0.15 ? { kind: 'fountainLeave' } : r() < 0.5 ? keys.key(pick(MENU), v) : { kind: 'menuClick', x: Math.floor(r() * 160), y: 150 + Math.floor(r() * 45) };
     if (w?.kind === 'rest' as never) return { kind: 'restEnd', at: Math.floor(r() * 40) } as W6Cmd;
-    if (w?.kind === 'line') { const c = pick(['Q', 'Z', 'X', '7', 'enter', 'enter', 'back']); return keys.key(c === 'enter' ? 'Enter' : c === 'back' ? 'Backspace' : c === '7' ? 'Digit7' : `Key${c}`, v, c.length === 1 ? c : undefined); }
+    if (w?.kind === 'line') { const c = pick(['Q', 'Z', 'X', '7', 'enter', 'enter', 'back', 'esc']); return keys.key(c === 'enter' ? 'Enter' : c === 'esc' ? 'Escape' : c === 'back' ? 'Backspace' : c === '7' ? 'Digit7' : `Key${c}`, v, c.length === 1 ? c : undefined); }
     const g = w?.regions;
     if (g?.length && r() < 0.5) { const q = pick(g); if (q[0]! < 40) return { kind: 'menuClick', x: q[0]! * 8 + 4, y: q[1]! * 8 + 4 }; }
     return keys.key(pick(MENU), v);
@@ -57,7 +57,7 @@ export function fuzz(E: ReturnType<typeof makeEngine>, world: W6World, o: FuzzOp
         continue;
       }
       const v = E.view(st), c = next(v);
-      // a talk ends only by words of leave (the game's rule): made-up letters never get out, so that game is given up
+      // a question asked until it is answered, met by a warp (no square to go back to): made-up letters never get out, so that game is given up
       if (v.mode === 'npc' && waitOf(v)?.kind === 'line' && same > 150) { st = begin(games++); same = 0; continue; }
       res.modes[v.mode] = (res.modes[v.mode] ?? 0) + 1; if (v.mode !== 'create') levels.add(v.levelId);
       if (!c) continue;

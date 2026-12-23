@@ -25,6 +25,7 @@ import type { W6Bytes } from './combat-screen';
 import { testBit } from './planner';
 import { setBit } from './scripted';
 import { resolveRegion } from './entities2';
+import { TURNED_AWAY } from './npc-talk';
 import { canAct, poolGold, type NpcCtx, type NpcInput, type NpcWait } from './npc';
 
 const s16 = (v: number) => (v << 16) >> 16;
@@ -282,6 +283,8 @@ export function* runScriptGen(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number
         const v = s16(typeof tv === 'number' ? tv : yield* tv);
         if (open) { fx.push(['LAB_1830', '']); io.ui?.close(); }
         d0 = 0;
+        // Esc at a question asked until it is answered (remake addition, npc-talk.ts): the meeting ends as in case 8, the engine puts the party back
+        if (v === TURNED_AWAY) { m.w16(A(c, -18610), 5); m.w16(A(c, -18608), 0x12); return 1; }
         if (v > 1) {
           const r = yield* sub(v);
           if (s16(r) === 1) return 1;

@@ -22,6 +22,7 @@ export class W6Keys {
     if (wait === 'line') {
       if (code === 'Enter' || code === 'NumpadEnter') return { kind: 'menuKey', key: 13 };
       if (code === 'Backspace') return { kind: 'menuKey', key: 8 };
+      if (code === 'Escape') return { kind: 'npcLeave' };   // remake addition: the game ends a talk only by words of leave
       if (ch && ch.length === 1) { const k = ch.charCodeAt(0); if (k >= 0x20 && k < 0x7f) return { kind: 'menuKey', key: k }; }
       return null;
     }
@@ -161,7 +162,7 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
   if (v.mode === 'fountain') out.push('a fountain: who drinks? click a name, or cursor keys + Return; Esc leaves');
   if (v.npc) {
     const k = v.npc.wait?.kind;
-    const how = k === 'pick' ? 'which member? click a name or cursor keys + Return' : k === 'line' ? 'type a line, Backspace, Return'
+    const how = k === 'pick' ? 'which member? click a name or cursor keys + Return' : k === 'line' ? 'type a line, Backspace, Return; Esc ends the talk'
       : k === 'more' ? 'Return or a click goes on' : 'the menu: click an option or cursor keys + Return';
     out.push(`meeting ${v.npc.name}: ${how}`);
     for (const row of v.npc.talk) if (row) out.push(`  ${row}`);

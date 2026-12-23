@@ -136,6 +136,8 @@ export type W6Cmd =
   | { kind: 'chest'; trapMask?: number; treasure?: number }
   /** debug: what entity kind 5 with operand `npc` does (state 0x12, the NPC meeting) */
   | { kind: 'meet'; npc: number }
+  /** Esc at a typed line of a meeting (remake addition, the game has no such exit): ends a talk; at a question asked until it is answered the party turns back */
+  | { kind: 'npcLeave' }
   | { kind: 'warp'; level: number; x: number; y: number; facing?: number }
   /** party formation from the roster (LAB_0410 add, LAB_0413 remove) and roster delete (LAB_125C) */
   | { kind: 'partyAdd'; slot: number }
@@ -691,6 +693,8 @@ function doNpc(st: W6State, input: NpcInfo['inputs'][number] | null, emit: Emit)
     }
   }
   if (!run.done) return;
+  const back = st.prev && (st.prev.level !== st.pose.level || st.prev.x !== st.pose.x || st.prev.y !== st.pose.y);
+  if (run.turnedAway && !back) { info.inputs.pop(); emit('refused', { why: 'there is no way back from here', cmd: 'npcLeave' }); return; }   // staying would pass whoever asks
   // the shell replays the last command's meeting from the memory before the commit (its picture, pauses and the slide-out): `undo` = the old bytes
   const replay = { info: { ...info, inputs: [...info.inputs] }, undo: [...run.mem.over.keys()].map(a => [a, st.m.u8(a)] as [number, number]) };
   for (const [a, v] of run.mem.over) st.m.w8(a, v);
@@ -698,6 +702,7 @@ function doNpc(st: W6State, input: NpcInfo['inputs'][number] | null, emit: Emit)
   st.npc = null;
   if (s16(st.m.u16(G(-18610))) === 10) { emit('npc-fight', { replay }); beginFight(st, emit); return; }
   emit('npc-left', { end: run.end, replay });
+  if (run.turnedAway) { toExplore(st, emit, true); return; }
   npcPlace(st, emit);
   toExplore(st, emit, false);
 }
@@ -1344,6 +1349,7 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
     case 'npc':
       if (cmd.kind === 'menuKey') return doNpc(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doNpc(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
+      if (cmd.kind === 'npcLeave') return npcViewOf(st).wait?.kind === 'line' ? doNpc(st, { leave: true }, emit) : refuse('no typed line is waiting');
       return refuse('meeting someone');
     case 'fountain':
       if (cmd.kind === 'menuKey') return doFountainInput(st, { key: cmd.key & 0xff }, emit);

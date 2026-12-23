@@ -286,8 +286,9 @@ export const TALK_HANDLE = 0x00057876;
  * LAB_1781(win, buf, max, colour, mode) (CODE+0x403cc): a line typed at the cursor, a cursor glyph 0x61 after it. Keys are getkey's bytes
  * (a..z upper-cased): Return ends it, Backspace (8) takes the last character back (sound 0 when empty), a character 0x20..0x7f (mode 0;
  * mode 1: a digit) is added when the line is shorter than `max` (else sound 0); every other key is ignored. Clicks are not read.
+ * Remake addition (user's decision 2026-12-24; the game has no such exit): the input `{ leave }` empties the line and returns true.
  */
-export function* lineInput(t: T, w: W6Win, out: B, max: number, colour: number, mode: number): Gen<void> {
+export function* lineInput(t: T, w: W6Win, out: B, max: number, colour: number, mode: number): Gen<boolean> {
   const { s } = t.io.ui;
   let x = w.cx, len = 0;
   const y = w.cy;
@@ -298,8 +299,9 @@ export function* lineInput(t: T, w: W6Win, out: B, max: number, colour: number, 
     while (k < 0) {
       const inp = yield { kind: 'line', regions: regionsOf(t.c.m, t.c.a4) };
       if ('key' in inp) { k = inp.key & 0xff; if (k >= 0x61 && k < 0x80) k &= 0xdf; }
+      if ('leave' in inp) { s.gotoxy(w, x, y); s.putText(w, 0x20, 1); out[0] = 0; return true; }
     }
-    if (k === 0x0d) { s.gotoxy(w, x, y); s.putText(w, 0x20, 1); return; }
+    if (k === 0x0d) { s.gotoxy(w, x, y); s.putText(w, 0x20, 1); return false; }
     s.gotoxy(w, x, y); s.putText(w, 0x20, 1); s.gotoxy(w, x, y);
     if (k === 8) {
       if (len > 0) {
@@ -732,7 +734,7 @@ export function* talk(c: NpcCtx, io: TalkIO, fx: Effect[], who: number): Gen<voi
     s.putsText(w, fr.subarray(PR), 1);
     w.cx = (w.cx + 1) & 0xff;
     const b = fr.subarray(LN);
-    yield* lineInput(t, w, b, max, 6, 0);
+    if (yield* lineInput(t, w, b, max, 6, 0)) break;   // Esc (remake addition): the talk ends as by words of leave, back to the option menu
     newline(t);
     punctuation(t, b);
     const L = strlen(b);
@@ -763,6 +765,8 @@ export function* talk(c: NpcCtx, io: TalkIO, fx: Effect[], who: number): Gen<voi
 }
 
 // ---- JT -32172 = LAB_1B2D: the script case 6 reply -------------------------------------------------------------------------------------------
+/** what `talkReply` returns when the player turns away (Esc, remake addition) from a question the game asks until it is answered (arg != 1) */
+export const TURNED_AWAY = -2;
 export function* talkReply(c: NpcCtx, io: TalkIO, fx: Effect[], who: number, op: number, arg: number): Gen<number> {
   const t: T = { c, io, fx };
   const { s } = io.ui;
@@ -776,7 +780,7 @@ export function* talkReply(c: NpcCtx, io: TalkIO, fx: Effect[], who: number, op:
     s.putsText(w, p, 1);
     w.cx = (w.cx + 1) & 0xff;
     const b = buf(256);
-    yield* lineInput(t, w, b, max, 6, 0);
+    if ((yield* lineInput(t, w, b, max, 6, 0)) && arg !== 1) return TURNED_AWAY;   // with arg = 1 Esc is an empty line: the game's own miss
     newline(t);
     const L = strlen(b); b[L] = 0x20; b[L + 1] = 0;
     normalise(t, b);

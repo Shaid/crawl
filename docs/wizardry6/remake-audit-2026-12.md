@@ -45,7 +45,7 @@ Open: `w6-remake-combat-view-after-sheet`, `w6-remake-roster-free`, `w6-remake-l
 noticed in play; `w6-move-runtime-state` (crossing water) will be noticed late in the game.
 
 A talk with someone can only be ended by words of leave (the original's loop, harness-verified): neither Return on an empty line nor Escape gets out. A person who
-does not think of that is stuck there and has to load a save. The shell's help now says so; an extra way out is the owner's decision (`w6-remake-talk-exit`).
+does not think of that is stuck there and has to load a save. Since then (owner's decision, 2026-12-24) Esc ends a talk in the remake (game-rules 24.7).
 
 In the original, Escape does not leave the combat spell picker: its crossed circle does (Right twice, Return). That is kept.
 

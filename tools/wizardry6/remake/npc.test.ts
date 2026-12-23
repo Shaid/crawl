@@ -199,6 +199,38 @@ describe.skipIf(!have)('NPC meeting in the engine', () => {
     expect(E.view(st3).npc!.talk).not.toEqual(E.view(st).npc!.talk);
   });
 
+  it('Esc at a typed line (remake addition): a talk goes back to the option menu; an insisted question puts the party back, never past it', () => {
+    const k = new W6Keys(), n = npcWith((_, j) => stays(j, 9));
+    const st = fresh(9);
+    for (let i = 0; i < st.m.u16(G(-15306)); i++) st.m.w8(G(-17922) + 432 * i + 360 + n, 50);
+    meet(st, n); click(st, 0);
+    if (E.view(st).npc?.wait?.kind === 'pick') click(st, 0);
+    expect(E.view(st).npc?.wait?.kind).toBe('line');
+    run(st, k.key('KeyQ', E.view(st), 'q')!);
+    const twin = E.restore(world, E.save(st));
+    expect(k.key('Escape', E.view(st), 'Escape')).toEqual({ kind: 'npcLeave' });
+    for (const s of [st, twin]) run(s, { kind: 'npcLeave' });
+    expect(E.view(st).npc?.wait?.kind).toBe('menu');
+    expect(E.view(st).npc!.talk).toEqual([]);
+    expect(E.save(twin)).toEqual(E.save(st));
+    expect(run(st, { kind: 'npcLeave' }).map(e => e.what)).toContain('refused');   // no line is waiting
+    let insisted = 0;
+    for (let q = 0; q < 32; q++) {
+      const s2 = fresh(1); meet(s2, q);
+      if (E.view(s2).npc?.wait?.kind !== 'line' || !npcRun(s2).fx.filter(([f]) => f === 'jt-32172').at(-1)![1].endsWith('0000')) continue;
+      insisted++;
+      // null control: with no square to go back to the question stays
+      expect(whats(run(s2, { kind: 'npcLeave' }))).toContain('refused');
+      expect(E.view(s2).npc?.wait?.kind).toBe('line');
+      s2.prev = { ...s2.pose, x: s2.pose.x + 1 };
+      const want = { ...s2.prev };
+      const ev = run(s2, { kind: 'npcLeave' });
+      expect(whats(ev)).toContain('npc-left'); expect(whats(ev)).toContain('retreat'); expect(whats(ev)).not.toContain('npc-fight');
+      expect(s2.npc).toBeNull(); expect(s2.pose).toEqual(want);
+    }
+    expect(insisted).toBeGreaterThan(0);
+  });
+
   // pass 20: TRADE -> buy through the game's stock picker, committed with the meeting; save / restore mid-trade; null control. No item is named.
   it('trade (pass 20): buy one stocked item with clicks; gold and the carried rows change when the meeting ends; replay and save', () => {
     const P0 = G(-17922);

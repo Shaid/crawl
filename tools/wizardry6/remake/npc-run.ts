@@ -37,7 +37,7 @@ import type { Effect } from '../combat';
 import type { W6Bytes } from '../combat-screen';
 import { npcSetup, npcOpen, npcClose, npcFree, npcMeeting, gameMenu, gamePick, askPick, ND, type NpcInput, type NpcWait, type MeetingEnd, type NpcUi } from '../npc';
 import { runScriptGen, eventTriggerGen, type ScriptIO } from '../npc-script';
-import { talkInit, talk, talkReply, talkUi, talkPrint, talkPrintAt, openWindow, closeWindow, type TalkIO, type TalkUi } from '../npc-talk';
+import { talkInit, talk, talkReply, TURNED_AWAY, talkUi, talkPrint, talkPrintAt, openWindow, closeWindow, type TalkIO, type TalkUi } from '../npc-talk';
 import { trade, steal, refuse, type T as TradeRun } from '../npc-trade';
 import { castSpell, useItem } from '../npc-magic';
 import { greetingBox, npcSound, frame, frameStep, initAnim, loadPicture, pauseSteps, slideSteps, SD } from '../npc-scene';
@@ -49,7 +49,7 @@ import { A4 } from './image';
 
 export interface NpcInfo { rng0: [number, number, number]; inputs: NpcInput[]; mouse: number }
 export interface NpcTarget { screen: W6Screen; windows: W6PlayWindows }
-export interface NpcRun { mem: MenuBytes; rng: W6Rng; wait: NpcWait | null; done: boolean; end?: MeetingEnd; fx: Effect[]; target: NpcTarget; name: W6Win; talk: TalkUi }
+export interface NpcRun { mem: MenuBytes; rng: W6Rng; wait: NpcWait | null; done: boolean; end?: MeetingEnd; fx: Effect[]; target: NpcTarget; name: W6Win; talk: TalkUi; /** Esc at a question the game asks until it is answered: the party turns back */ turnedAway?: boolean }
 export interface NpcDeps {
   msg: (id: number) => string | undefined;
   /** ReadSection: record `idx` of scenario section `sec` from the user's scenario.dbs */
@@ -147,7 +147,7 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
   const tio: TalkIO = { ui: talkUi(t.screen, t.windows, deps.msg), script: (who, idx) => runScriptGen(c, sio, fx, who, idx) };
   const sio: ScriptIO = {
     read: deps.read,
-    talk: (who, op, arg) => talkReply(c, tio, fx, who, op, arg),
+    talk: function* (who, op, arg) { const v = yield* talkReply(c, tio, fx, who, op, arg); if (v === TURNED_AWAY) run.turnedAway = true; return v; },
     ui: {
       open: () => openWindow(c, tio), close: () => closeWindow(c, tio),
       print: (id) => talkPrint(c, tio, fx, id), printAt: (addr, colour) => talkPrintAt(c, tio, fx, addr, colour),
