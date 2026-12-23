@@ -23,7 +23,7 @@ export async function attachW6Play(host: PlayHost, level: number) {
   const det = eng.detect(files); if (!det) throw new Error('Wizardry 6 files not recognised');
   const world = eng.load(files, det.variant) as W6World;
   const st: W6State = eng.newGame(world, q.has('seed') ? Number(q.get('seed')) : Date.now() >>> 0, { ...(level === 12 || level === 1 ? {} : { level }), start: 'stub' }) as W6State;   // this page draws no play screen, so it has no party menu: it starts with the template party
-  const keys = new W6Keys();
+  const keys = new W6Keys(true);
   const log: string[] = [];
   const hud = document.createElement('pre');
   hud.style.cssText = 'font:12px monospace;margin:0;padding:6px;white-space:pre-wrap;max-height:48vh;overflow:auto;background:#111;color:#ddd';
@@ -36,7 +36,7 @@ export async function attachW6Play(host: PlayHost, level: number) {
   });
   for (const code of (q.get('keys') ?? '').split(',')) if (code) queue.push({ code });
   draw();
-  // the engine starts on its own level (12 by default); the walker page opens level 1 unless told otherwise, so load the engine's level before the first frame
+  // the engine starts on its own level; the walker page opens level 1 unless told otherwise, so load the engine's level before the first frame
   const p0 = eng.view(st).pose;
   if (host.getView().pose.level !== p0.level) await host.loadMap(p0.level, { level: p0.level, x: p0.x, y: p0.y, facing: p0.facing as 0 | 1 | 2 | 3 });
   return {

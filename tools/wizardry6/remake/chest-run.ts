@@ -19,7 +19,7 @@ import { W6PicBank, SLOT_OFFSETS, D as SCENE, SEC8_SIZE } from '../combat-screen
 import { chestSetup, CHEST_SLOTS, type ChestGen, type ChestInput, type ChestWait } from '../chest-screen';
 import { VD, foundNames, handOut, treasureStep, victoryScreen, type VictoryCtx } from '../victory';
 import type { MenuInput } from '../combat-menu';
-import { MenuBytes } from './menu';
+import { MenuBytes, inputMode } from './menu';
 import { headlessNpcTarget, type NpcTarget } from './npc-run';
 import { A4 } from './image';
 
@@ -87,6 +87,8 @@ export function runChest(base: W6Bytes, info: ChestScreenInfo, deps: ChestDeps, 
       if (preview && preview.pause === undefined && preview.passes > 0) r = g.next({ tick: preview.passes } as ChestInput);
       return at(r.done ? null : r.value);
     }
-    r = g.next(info.inputs[k++]!);
+    const inp = info.inputs[k++]!;
+    inputMode(m, inp);
+    r = g.next(inp);
   }
 }

@@ -205,9 +205,11 @@ function playView(s: GameSession, f: Found) {
   const down = (ev: KeyboardEvent) => {
     if (typing(ev)) return;
     if (host.key({ type: 'down', code: ev.code, key: ev.key, repeat: ev.repeat, ...mods(ev) })) { ev.preventDefault(); return; }
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;   // the browser's own (Ctrl+R): the key maps hold plain keys only
     if (s.loop.has(ev.code)) { s.loop.keyDown(ev.code); ev.preventDefault(); }
   };
-  const up = (ev: KeyboardEvent) => { if (host.key({ type: 'up', code: ev.code, key: ev.key, repeat: false, ...mods(ev) })) return; if (s.loop.has(ev.code)) s.loop.keyUp(ev.code); };
+  // the release always reaches the loop: a surface that has begun to take the keys (a message box over the view) would otherwise leave the key held, and the party walking
+  const up = (ev: KeyboardEvent) => { const taken = host.key({ type: 'up', code: ev.code, key: ev.key, repeat: false, ...mods(ev) }); if (s.loop.has(ev.code)) s.loop.keyUp(ev.code, taken); };
   const ptr = (type: 'down' | 'up' | 'move') => (ev: PointerEvent) => {
     // through the display's curvature when one is on (display.ts): a press on the black border outside the curved picture is no game click; a move or release there
     // goes to the nearest edge pixel so a drag still ends

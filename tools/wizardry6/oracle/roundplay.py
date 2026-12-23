@@ -117,6 +117,11 @@ def run(inp, files, msgs, keep=None):
         e.run_range(0x1eaf0, 0x1eb48)
     e.run_range(0x1eb48, 0x1eb98)
     e.w16(e.a4(-18610), 0xd)                                                 # the last store of LAB_0C9F
+    return drive(e), e
+
+
+def drive(e):
+    """the main loop's state 0xd: the round driver, then the round's end unless an equip order asks for a sheet (state 0x11)"""
     e.call(c_off('LAB_102D'), max_insn=4_000_000_000)
     state = e.r16(e.a4(-18610))
     if state == 0xe:
@@ -141,10 +146,21 @@ def all_files():
 SHEET = 0x11
 
 
+def resume(e):
+    """after an equip order's sheet: LAB_14FE sets the state back to 0xd as it opens (CODE+0x38930), so the main loop runs the driver again. The sheet itself is not run
+    here (its own harness is sheet.py): the engine's side leaves it at once, which writes nothing the driver reads. What the sheet leaves in the 3D window until the
+    first scene frame is presented is therefore not measured: both sides start from the bare view (hyp, about 15 steps)"""
+    e.recording = False
+    e.paint_view()
+    e.call(0x40d0, [(e.r32(e.a4(-18502)), 4)])
+    e.call(FLUSH)
+    e.recording = True
+    e.w16(e.a4(-18610), 0xd)
+    e.trace = []
+    return drive(e)
+
+
 def first_diff(a, b):
-    # an equip order opens the member's sheet in the middle of the round and the driver returns: the rounds agree up to there (the engine goes on)
-    if a['end']['state'] == SHEET:
-        b = {'steps': b['steps'][:len(a['steps'])], 'end': a['end']}
     for k, (x, y) in enumerate(zip(a['steps'], b['steps'])):
         if x != y:
             return k, 'rng' if x[:3] != y[:3] else 'picture'
@@ -157,21 +173,24 @@ def first_diff(a, b):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--check', action='store_true'); ap.add_argument('--only', type=int); ap.add_argument('--from', dest='first', type=int, default=0); ap.add_argument('--to', dest='last', type=int)
+    ap.add_argument('--check', action='store_true'); ap.add_argument('--only', type=int); ap.add_argument('--update', help='rerun these cases (numbers, comma separated) and replace them in the committed file'); ap.add_argument('--from', dest='first', type=int, default=0); ap.add_argument('--to', dest='last', type=int)
     ap.add_argument('--dir', help='directory of roundplay-in.json (a shard); such a run only compares')
     args = ap.parse_args()
     J = json.load(open(os.path.join(args.dir or os.path.join(HERE, 'generated'), 'roundplay-in.json')))
     if args.dir: args.check = True
     files = all_files()
+    update = [int(x) for x in args.update.split(',')] if args.update else None
     out, bad, total, steps = [], 0, 0, 0
     for k0, c in enumerate(J['cases']):
         i = c.get('index', k0)
         if (args.only is not None and i != args.only) or i < args.first or (args.last is not None and i >= args.last): continue
-        rounds = []
+        if update is not None and i not in update: continue
+        rounds, mach = [], None
         for k, r in enumerate(c['rounds']):
             total += 1
             try:
-                got = run(r['input'], files, J['msgs'])
+                if r['input'].get('resume'): got = resume(mach)
+                else: got, mach = run(r['input'], files, J['msgs'])
             except RuntimeError as ex:
                 print(f'case {i} round {k}: {ex}'); bad += 1; continue
             d = first_diff(got, r['trace'])
@@ -181,7 +200,17 @@ def main():
                 print(f'case {i} round {k}: first difference at step {d[0]}/{len(got["steps"])}: {d[1]}', flush=True)
             rounds.append({'steps': len(got['steps']), 'trace': hashlib.sha256(json.dumps(got['steps'], separators=(',', ':')).encode()).hexdigest()[:16], 'end': got['end']})
         out.append({'case': c['case'], 'rounds': rounds})
+        if update is not None: out[-1]['at'] = k0
     print(f'{total} rounds, {steps} steps, {bad} differ')
+    path = os.path.join(HERE, 'roundplay-vectors.json')
+    if update is not None and not args.check:
+        have = json.load(open(path))
+        assert len(have) == len(J['cases']), 'generate the committed case list first'
+        for o in out:
+            assert have[o['at']]['case'] == o['case']
+            have[o.pop('at')] = o
+        json.dump(have, open(path, 'w'), separators=(',', ':'))
+        return
     if not args.check and args.only is None and not args.first and args.last is None:
         json.dump(out, open(os.path.join(HERE, 'roundplay-vectors.json'), 'w'), separators=(',', ':'))
 

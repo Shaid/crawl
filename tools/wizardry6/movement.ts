@@ -401,5 +401,10 @@ export function parseEntityTable(scenario: Uint8Array, level: number): W6EntityT
   };
 }
 
-/** The game's new-party start pose (`CODE+0x4212a`..`0x4214e`): level 12, region 2, local (1,4), facing 2 (abs (137,151)). */
-export const W6_NEW_GAME_START = { level: 12, region: 2, localX: 1, localY: 4, facing: 2 } as const;
+/**
+ * Where a new game starts: the party block of NEWGAME.DBS (absolute maze cell (127, 117)), which LAB_039E(0) reads into the pose globals; LAB_03CD then loads
+ * that level and goes to state 6 (LAB_073F). Nothing else writes them on the way (game-rules 38.2).
+ * Correction (2026-12-24): this used to be level 12, region 2, (1, 4), facing 2 from `CODE+0x4212a`; that is where the closing text (NPC script case 41,
+ * `LAB_1835`) puts the party after the game's ending.
+ */
+export const W6_NEW_GAME_START = { level: 0, region: 0, localX: 7, localY: 1, facing: 0 } as const;

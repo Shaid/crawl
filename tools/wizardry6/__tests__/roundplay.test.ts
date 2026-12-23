@@ -16,15 +16,18 @@ const summary = (steps: unknown[], end: Vector['rounds'][number]['end']) => ({ s
 
 describe.skipIf(!have)('W6 round playback equals the game, step by step', () => {
   const env = have ? world() : (undefined as never);
-  // an equip order opens the member's sheet in the middle of the game's round (state 0x11); the engine goes on, so only the steps before it are compared
-  const got = (c: PlayCase, want: Vector['rounds'] = []) => runCase(env.E, env.w, c).rounds.map((r, k) => {
-    const w = want[k];
-    return w?.end.state === 0x11 ? summary(r.trace.steps.slice(0, w.steps), w.end) : summary(r.trace.steps, r.trace.end);
-  });
+  // an equip order ends the driver in the middle of the round (state 0x11, the member's sheet); what the driver plays after it is an entry of its own
+  const got = (c: PlayCase) => runCase(env.E, env.w, c).rounds.map(r => summary(r.trace.steps, r.trace.end));
 
   it('has rounds to compare', () => {
     expect(all.reduce((n, v) => n + v.rounds.length, 0)).toBeGreaterThan(20);
     expect(all.reduce((n, v) => n + v.rounds.reduce((m, r) => m + r.steps, 0), 0)).toBeGreaterThan(20000);
+  });
+
+  it('has equip orders, each with the rest of its round', () => {
+    const cut = all.flatMap(v => v.rounds.map((r, k) => [r, v.rounds[k + 1]] as const)).filter(([r]) => r.end.state === 0x11);
+    expect(cut.length).toBeGreaterThan(3);
+    expect(cut.every(([, rest]) => !!rest && rest.steps > 0)).toBe(true);
   });
 
   // each case is seconds of synchronous work: give the test worker a turn between them, or its messages to the runner time out on a loaded machine
@@ -32,7 +35,7 @@ describe.skipIf(!have)('W6 round playback equals the game, step by step', () => 
 
   it.each(all.map((v, i) => [i, v] as const))('case %i', async (_i, v) => {
     await turn();
-    expect(got(v.case, v.rounds)).toEqual(v.rounds);
+    expect(got(v.case)).toEqual(v.rounds);
   }, 120000);
 
   it('null control: another 3D view, seed or order does not match', async () => {

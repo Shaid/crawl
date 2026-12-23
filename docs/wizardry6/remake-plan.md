@@ -64,7 +64,7 @@ Flow: `detect(files)` (names and sizes of `Bane` 354,372, `scenario.dbs` 188,980
 | Exploration options menu (LAB_0898) | harness | Mode `options` (`remake/options-run.ts` over `options-menu.ts`, game-rules 30): region 4 / Return open it; SPELL / USE lead into `camp`, REST camps (`restParty`, an interruption fights), DISK's configuration writes the game's setting bytes and the shell keeps them in its title store; SEARCH / OPEN / ORDER run (game-rules 31); REVIEW runs the character sheet (below); DISK save writes the game's saved game into the engine state (game-rules 38) and the party menu resumes it; REST plays the rest screen (game-rules 39); the line editor is not ported. |
 | Character sheet (REVIEW, LAB_14FE) | harness | `sheet.ts`, `sheet-magic.ts`, `sheet-skill.ts`, `sheet-edit.ts` in the same replay as the options menu (game-rules 32 to 34): every command (EQUIP, SPELL, TRADE, EXAMINE, BAG, COMBINE, USE, DROP, SKILL, EDIT, another member). |
 | Retreat after a successful run | hyp | The party returns to the cell it stepped from (LAB_08E4 walks it back along its path). |
-| Turning in place and the world tick | open | `tickOnTurn` (new-game option, default off); the code read says a turn loops through the same tick, not confirmed in play. |
+| The exploration loop | code | `loopPass` (`LAB_08AA`): the scripted-spot test, the cell's scan when the party moved, then clock, tick, forced camp, wandering roll and zone line. A step, a refused step, a turn and the options menu all go through it (2026-12-24). |
 | Water crossing (-18136), runtime door unlocks beyond `pickLock` | open | `w6-move-runtime-state`. |
 | Shops, inns, training | open | UI and events (NPC talk: above, round 3). |
 | SNES variant | open | Not attempted. |

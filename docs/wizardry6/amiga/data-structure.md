@@ -3175,7 +3175,11 @@ at (19,14). These are the review's two "stairs" poses, and they are each other's
 partners. The review's "no teleporter on any stairs cell" was looking at the
 stairs cell itself, not the cell the stairs lead into.
 
-**New-party start — confirmed:** `CODE+0x4212a`–`0x4214e` (cases 0–2 of
+> **Correction (2026-12-24):** the paragraph below describes where the closing text (NPC script case 41, `LAB_1835`) puts the party after the ending, not
+> the start. A new game starts from the party block of NEWGAME.DBS, which `LAB_039E(0)` reads: absolute (127,117) = level 0, region 0, local (7,1), facing 0.
+> `w6.entrance` is now written there (`W6_NEW_GAME_START`, `movement.ts`).
+
+**Party position after the ending (formerly read as the new-party start):** `CODE+0x4212a`–`0x4214e` (cases 0–2 of
 the switch at `CODE+0x421a4`) sets level 12, region 2, local (1,4), facing 2,
 abs (0x89, 0x97) = (137,151). This equals region 2's origin (136,147) + (1,4),
 which is a byte-exact check. Dense walker pose: level 12 (17,15) f2. The exporter writes it as

@@ -22,7 +22,7 @@ import type { Effect } from '../combat';
 import { W6PicBank, D as SCENE, type W6Bytes } from '../combat-screen';
 import { EYE_SLOT } from '../wizard-eye';
 import { campState, type CampInput, type CampWait } from '../camp-magic';
-import { MenuBytes } from './menu';
+import { MenuBytes, inputMode } from './menu';
 import { headlessNpcTarget, type NpcTarget } from './npc-run';
 import { A4 } from './image';
 
@@ -61,7 +61,9 @@ export function runCamp(base: W6Bytes, info: CampInfo, deps: CampDeps, target?: 
     const w = r.value;
     if (w.kind !== 'input') { r = g.next({ tick: true }); continue; }
     if (k >= info.inputs.length) return { mem: m, rng, wait: w, done: false, fx, target: t };
-    r = g.next(info.inputs[k++]!);
+    const inp = info.inputs[k++]!;
+    inputMode(m, inp);
+    r = g.next(inp);
   }
 }
 /** the messages and calls a run reported, for the engine's events: the result line (LAB_1E02), WIZARD EYE (LAB_1E58) */

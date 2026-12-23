@@ -13,16 +13,16 @@ vi.mock('../../remake/walker-surface', () => ({ createWalkerSurface: async () =>
 
 const have = haveRetail() && haveLevels();
 
-interface Debug { screen(): { combat: { entryDone: boolean } | null; round: { steps: number; frame: number; frames: number } | null } }
+interface Debug { screen(): { combat: { entryDone: boolean } | null; round: { steps: number; frame: number; frames: number } | null; scan: unknown; grave: boolean } }
 const debug = () => (globalThis as unknown as { __w6Shell: Debug }).__w6Shell;
 
 describe.skipIf(!have)('W6 shell view: a fight from the keyboard', () => {
   const E = have ? makeEngine(loadAssets()) : (undefined as never);
 
-  async function start() {
+  async function start(first: W6Cmd[] = [{ kind: 'warp', level: 3, x: 5, y: 5 }, { kind: 'encounter', id: 8 }]) {
     const world = E.load(retailFiles(RETAIL_DIR, true), 'amiga') as W6World;
-    const st: W6State = E.newGame(world, 1, { start: 'stub' });
-    let events: W6Event[] = E.step(st, [{ kind: 'warp', level: 3, x: 5, y: 5 }, { kind: 'encounter', id: 8 }]);
+    const st: W6State = E.newGame(world, 4, { start: 'stub' });
+    let events: W6Event[] = E.step(st, first);
     const commands: W6Cmd[] = [], shown: Uint8ClampedArray[] = [];
     const g = {
       createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
@@ -38,7 +38,8 @@ describe.skipIf(!have)('W6 shell view: a fight from the keyboard', () => {
     const surface: ViewSurface = await createW6View(ctx);
     const frame = (dtMs: number) => { const ev = events; events = []; surface.render(E.view(st) as never, { dtMs, ticks: 0, events: ev } as never); };
     const key = (code: string): boolean => surface.key!({ type: 'down', code, key: code, repeat: false, mods: { shift: false, ctrl: false, alt: false, meta: false } } as never);
-    return { st, commands, shown, frame, key };
+    const act = (c: W6Cmd): void => { events.push(...E.step(st, [c])); };
+    return { st, commands, shown, frame, key, act };
   }
 
   it('the order menu takes keys only once the monsters stand, the round then plays and takes none, and the next order menu takes them again', async () => {
@@ -85,5 +86,22 @@ describe.skipIf(!have)('W6 shell view: a fight from the keyboard', () => {
     let passes = 0;
     while (debug().screen().round && passes < 5000) { v.frame(20); passes++; }
     expect(passes).toBeGreaterThanOrEqual(playing.steps - 2);
+  }, 60000);
+
+  it('what a square does is played in order: keys wait for it, and a wiped party gets its picture, one key and the party menu', async () => {
+    const v = await start([]);
+    v.frame(20);
+    v.act({ kind: 'warp', level: 3, x: 11, y: 4, facing: 0 });
+    v.frame(20);
+    expect(v.st.mode).toBe('over');
+    expect(debug().screen().scan).toBeTruthy();
+    expect(debug().screen().grave).toBe(false);
+    v.key('KeyW');
+    expect(v.commands).toHaveLength(0);
+    for (let i = 0; i < 2000 && !debug().screen().grave; i++) { if (i % 20 === 0) v.key('Enter'); v.frame(20); }
+    expect(debug().screen().grave).toBe(true);
+    expect(v.commands).toHaveLength(0);                       // Return ended waits and pages only
+    v.key('Enter'); v.frame(20);
+    expect(v.st.mode).toBe('create');
   }, 60000);
 });

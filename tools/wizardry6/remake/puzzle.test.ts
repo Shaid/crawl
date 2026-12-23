@@ -130,12 +130,11 @@ describe.skipIf(!have)('the in-game puzzles in the engine', () => {
       expect(nextSeen(ev)).toBe(true);
       run(st, { kind: 'turn', by: 1 });
       expect(st.mode).toBe('puzzle');
-      expect(st.puzzle!.then).toBe('turn');
       const clock = st.m.u32(A4 - 18302);
       run(st, ...type('NOT THIS'));
       expect(st.mode).toBe('explore');
       expect(st.m.u16(A4 - 10896)).toBe(0);
-      expect(st.m.u32(A4 - 18302)).toBe(clock);                            // a turn has no world tick
+      expect(st.m.u32(A4 - 18302)).toBe(clock + 1);                        // the rest of the loop's pass: a turn ticks as a step does
     });
 
     it('the shell\'s screen shows the wait; keys: the list takes the cursor keys, the line typed characters', () => {

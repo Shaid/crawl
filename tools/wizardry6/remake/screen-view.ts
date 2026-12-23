@@ -10,7 +10,7 @@ import { D as CS, allyShrink, combatOpen, haveAllies, roundOpen, type W6CombatWi
 import { A4 } from './image';
 import { MenuBytes, runMenu, type MenuInfo } from './menu';
 import type { MenuWait } from '../combat-menu';
-import { campDeps, chestDeps, levelDeps, menuItem, npcDeps, optDeps, partyRun, type W6State } from './engine';
+import { campDeps, chestDeps, levelDeps, menuItem, npcDeps, optDeps, partyRun, runFountainPick, type W6State } from './engine';
 import type { PmCtx } from '../party-menu';
 import type { PartyWait } from './party-run';
 import { runOptions, runLevelUp, type RestLive } from './options-run';
@@ -44,6 +44,7 @@ export function screenKey(st: W6State, sidestep: boolean): string {
   if (st.mode === 'create' && st.pm) h += `|p${st.pm.screen},${st.pm.rng0.join(',')}:${st.pm.inputs.length}:${st.pm.cursor}:${st.roster.join('.').length}`;
   if (st.mode === 'npc' && st.npc) h += `|n${st.npc.rng0.join(',')}:${st.npc.inputs.length}`;
   if (st.mode === 'camp' && st.camp) h += `|k${st.camp.rng0.join(',')}:${st.camp.inputs.length}`;
+  if (st.mode === 'fountain') h += `|f${JSON.stringify(st.fountain?.pick ?? null)}`;
   if (st.mode === 'puzzle' && st.puzzle) h += `|z${st.puzzle.rng0.join(',')}:${st.puzzle.inputs.length}:${m.s16(G(-18148))}`;
   if (st.mode === 'chest' && st.chest) h += `|x${st.chest.screen.rng0.join(',')}:${st.chest.screen.inputs.length}`;
   if (st.mode === 'options' && st.opts) h += `|o${st.opts.rng0.join(',')}:${st.opts.inputs.length}`;
@@ -165,15 +166,15 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   // the engine's template party (no formation written) stands in positions 0..n-1 (engine choice; the game's LAB_037C gives the first free position)
   if (new Set(party.map(p => p.pos)).size !== party.length || party.some(p => p.pos < 0 || p.pos > 5)) party.forEach((p, i) => { p.pos = i; });
   const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(G(-30602) + 2 * k)));
-  const explore = st.mode === 'explore' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup' || st.mode === 'chest' || st.mode === 'puzzle', fight = st.mode === 'combat';
+  const explore = st.mode === 'explore' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup' || st.mode === 'chest' || st.mode === 'puzzle' || st.mode === 'fountain', fight = st.mode === 'combat';
   const msg = (id: number) => st.world.msg?.(id);
   const fonts = new W6Fonts({ wfont: f.wfont });
   const { screen, windows } = renderPlayScreen({ fonts, wport: f.wport, party, tables, msg, explore: explore || fight, draw });
-  // the party menu or the roster menu (party-run.ts): LAB_043B / LAB_1285 replayed with the player's inputs so far, on this screen
+  // the party menu or the roster menu (party-run.ts): LAB_043B / LAB_1285 replayed with the player's inputs so far, on this screen. The portraits go into the screen's own fonts (`renderPlayScreen` works on a copy)
   if (st.mode === 'create' && st.pm) {
     let partyWait: PartyWait | null = null, party: PmCtx | undefined, partyReview = false;
     const moves = st.pm.screen === 'menu';   // only the party menu has a moving picture
-    try { const r = partyRun(st, st.pm, { screen, windows, fonts }); partyWait = r.wait; if (moves) party = r.ctx; partyReview = r.review; } catch { /* the engine refused that input */ }
+    try { const r = partyRun(st, st.pm, { screen, windows, fonts: screen.fonts }); partyWait = r.wait; if (moves) party = r.ctx; partyReview = r.review; } catch { /* the engine refused that input */ }
     return { screen, windows, indices: screen.indices(), partyWait, partyReview, ...(party ? { party } : {}) };
   }
   if (explore && sidestep && windows.cmd) commandIcons(screen, windows.cmd, true);
@@ -210,6 +211,8 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
     try { puzzleWait = runPuzzle(m, st.puzzle, msg, { screen, windows }).wait; } catch { /* the engine refused that input */ }
     screen.flush();
   }
+  // a fountain: its member pick (LAB_0768) replayed with the player's inputs so far, on this screen
+  if (st.mode === 'fountain' && st.fountain) { try { runFountainPick(st, st.fountain.pick ?? { inputs: [], mouse: st.mouse ?? 1 }, { screen, windows }); } catch { /* the engine refused that input */ } screen.flush(); }
   // the chest screen (chest-run.ts): LAB_1D5C replayed with the player's inputs so far, on this screen (the game presents its own picture: no flush)
   let chestWait: ChestWait | null = null;
   if (st.mode === 'chest' && st.chest) {

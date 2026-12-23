@@ -15,7 +15,7 @@ import type { Effect } from '../combat';
 import type { W6Bytes } from '../combat-screen';
 import type { MenuInput } from '../combat-menu';
 import { entityKind12, entityKind13, type PuzzleWait } from '../puzzles';
-import { MenuBytes } from './menu';
+import { MenuBytes, inputMode } from './menu';
 import { headlessNpcTarget, type NpcTarget } from './npc-run';
 import { A4 } from './image';
 
@@ -40,6 +40,8 @@ export function runPuzzle(base: W6Bytes, info: PuzzleInfo, msg: (id: number) => 
   for (let r = g.next(); ;) {
     if (r.done) return { mem: m, rng, wait: null, done: true, fx, target: t };
     if (k >= info.inputs.length) return { mem: m, rng, wait: r.value, done: false, fx, target: t };
-    r = g.next(info.inputs[k++]!);
+    const inp = info.inputs[k++]!;
+    inputMode(m, inp);
+    r = g.next(inp);
   }
 }

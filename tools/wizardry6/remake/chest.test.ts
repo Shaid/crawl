@@ -18,8 +18,8 @@ describe.skipIf(!have)('the chest screen as the shell shows it', () => {
   const world: W6World = have ? (E.load(retailFiles(undefined, true), 'amiga') as W6World) : (undefined as never);
   const run = (st: W6State, ...cmds: W6Cmd[]): W6Event[] => E.step(st, cmds);
   const click = (st: W6State, k: number): W6Event[] => { const r = E.view(st).chest!.wait!.regions[k]!; return run(st, { kind: 'menuClick', x: r[0]! * 8 + 1, y: r[1]! * 8 + 1 }); };
-  const fresh = (): W6State => {
-    const st = E.newGame(world, 8, { start: 'stub' });
+  const fresh = (seed = 8): W6State => {
+    const st = E.newGame(world, seed, { start: 'stub' });
     for (let i = 0; i < 6; i++) { st.m.w16(A4 - 17922 + i * 432 + 24, 500); st.m.w16(A4 - 17922 + i * 432 + 26, 500); }
     run(st, { kind: 'chest', trapMask: 0x0002, treasure: 35 });
     return st;
@@ -66,8 +66,10 @@ describe.skipIf(!have)('the chest screen as the shell shows it', () => {
   }, 120_000);
 
   it('plays the pauses of a sprung trap after the screen returned, with their sounds; a click shortens them', () => {
+    // a chest with nothing in it, so that the screen ends with the trap
+    const seed = Array.from({ length: 80 }, (_, k) => k + 1).find((k) => { const st = fresh(k); click(st, 2); click(st, 0); return st.mode === 'explore'; })!;
     const scene = (skip: boolean) => {
-      const st = fresh(), s = new W6ChestScene(), heard: number[] = [];
+      const st = fresh(seed), s = new W6ChestScene(), heard: number[] = [];
       s.onSound = (n) => heard.push(n);
       s.update(st);
       expect(s.busy()).toBe(false);

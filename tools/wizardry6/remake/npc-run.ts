@@ -44,7 +44,7 @@ import { greetingBox, npcSound, frame, frameStep, initAnim, loadPicture, pauseSt
 import type { NpcSceneHooks } from '../npc';
 import { D, W6PicBank, type W6SceneCtx, type W6SceneIO } from '../combat-screen';
 import { PLANE } from '../screen';
-import { MenuBytes } from './menu';
+import { MenuBytes, inputMode } from './menu';
 import { A4 } from './image';
 
 export interface NpcInfo { rng0: [number, number, number]; inputs: NpcInput[]; mouse: number }
@@ -183,6 +183,7 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
     const inp = info.inputs[i++]!;
     if (legacy && r.value.kind === 'pick' && !('pick' in inp)) throw new Error('a member pick is waiting');
     if ((!legacy || r.value.kind === 'menu') && 'pick' in inp) throw new Error('no member pick command is waited for');
+    inputMode(m, inp);
     r = gen.next(inp);
   }
 }

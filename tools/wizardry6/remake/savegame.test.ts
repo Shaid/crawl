@@ -57,7 +57,7 @@ describe.skipIf(!have)('save and resume in the engine', () => {
     expect(st.mode).toBe('explore');
     expect(party(st)).toEqual(before.party);
     expect(st.pose).toEqual(before.pose);
-    expect(E.view(st).clock).toBe(before.clock);
+    expect(E.view(st).clock).toBe(before.clock + 1);   // the first pass of the exploration loop
     expect(st.m.u8(L2_BASE + before.pose.level * L2_STRIDE + 7)).toBe(before.byte);
     expect(st.m.u16(A4 - 29902)).toBe(0x0203);
   });

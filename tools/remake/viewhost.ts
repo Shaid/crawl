@@ -24,6 +24,8 @@ export class ViewHost {
   private bound: unknown = null;            // the ShellLoop the current surface was built for
   private building = 0;                     // generation counter; a build finishing for an old generation is disposed at once
   private dead = false;
+  /** the key event being handled is an OS auto-repeat: the commands it gives are repeats for the loop */
+  private repeating = false;
   private readonly session: GameSession; private readonly ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase' | 'saveSlot' | 'loadSlot'>;
   constructor(session: GameSession, ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase' | 'saveSlot' | 'loadSlot'>) {
     this.session = session; this.ctx = ctx;
@@ -34,7 +36,7 @@ export class ViewHost {
   private teardown() { const s = this.surface; this.surface = null; this.building++; try { s?.dispose(); } catch { /* a faulty dispose must not break the shell */ } }
   private build() {
     const f = this.session.found.entry.hints.viewFactory!; const gen = ++this.building; const loop = this.session.loop; this.bound = loop;
-    const ctx: ViewContext = { ...this.ctx, assetBase: this.session.found.entry.assetBase ?? '', state: () => this.session.state, command: c => this.session.loop.command(c), saveSlot: (name, st) => { this.session.saveSlot(name, st); },
+    const ctx: ViewContext = { ...this.ctx, assetBase: this.session.found.entry.assetBase ?? '', state: () => this.session.state, command: c => this.session.loop.command(c, this.repeating), saveSlot: (name, st) => { this.session.saveSlot(name, st); },
       loadSlot: name => this.session.loadSlot(name).then(() => true, () => false) };
     void (async () => {
       try {
@@ -62,7 +64,9 @@ export class ViewHost {
   /** forward a key event; true = the title consumed it and the shell must not also play it through its key map */
   key(e: SurfaceKey): boolean {
     if (this.dead || !this.surface?.key) return false;
+    this.repeating = e.repeat;
     try { return this.surface.key(e) === true; } catch (err) { this.error = (err as Error).message ?? String(err); return false; }
+    finally { this.repeating = false; }
   }
   /** the surface's hotspot at (x, y), null when there is none or the surface does not say */
   pick(x: number, y: number): unknown { return this.surface?.pick ? this.surface.pick(x, y) ?? null : null; }

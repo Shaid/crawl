@@ -9,7 +9,7 @@ export const LEVEL_DIR = resolve('public/assets/wizardry6/amiga/dungeon');
 export const haveRetail = (): boolean => Object.keys(REQUIRED).every(n => existsSync(resolve(RETAIL_DIR, n)));
 export const haveLevels = (): boolean => Array.from({ length: 14 }, (_, l) => existsSync(resolve(LEVEL_DIR, `level${String(l).padStart(2, '0')}.json`))).every(Boolean);
 /** the play screen's optional files (screen.ts, msgwin.ts): fonts, portraits and the top strip's cels */
-export const SCREEN_FILES = ['WFONT0.EGA', 'WFONT1.EGA', 'WFONT2.EGA', 'WFONT3.EGA', 'WFONT4.EGA', 'WPORT1.EGA', 'WPORT2.EGA', 'WPORT3.EGA', 'mazedata.ega'];
+export const SCREEN_FILES = ['WFONT0.EGA', 'WFONT1.EGA', 'WFONT2.EGA', 'WFONT3.EGA', 'WFONT4.EGA', 'WPORT1.EGA', 'WPORT2.EGA', 'WPORT3.EGA', 'mazedata.ega', 'GRAVEYRD.EGA'];
 /** the monster pictures (combat-screen.ts draws them in a fight): MON00..MON63.PIC as the directory names them */
 export const monsterPictures = (dir = RETAIL_DIR): string[] => (existsSync(dir) ? readdirSync(dir).filter(n => /^mon\d\d\.pic$/i.test(n)) : []);
 /** the required files, plus the screen's files (and the monster pictures) with `screen` when they are there */

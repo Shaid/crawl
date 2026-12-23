@@ -19,6 +19,9 @@ export interface LoopOptions<Cmd> {
   maxCatchUpTicks?: number;
 }
 
+/** the most one-shot commands kept for later ticks */
+const BACKLOG = 32;
+
 interface Held<Cmd> { binding: KeyBinding<Cmd>; since: number; lastTick: number; fired: boolean }
 
 export class ShellLoop<State, Cmd, Ev> {
@@ -29,7 +32,7 @@ export class ShellLoop<State, Cmd, Ev> {
   private now = 0; private acc = 0; private tickNo = 0;
   private held = new Map<string, Held<Cmd>>();
   private taps: Cmd[] = [];
-  private queued: Cmd[] = [];
+  private queued: { cmd: Cmd; repeat: boolean }[] = [];
   readonly st: State;
   private readonly stepFn: (st: State, cmds: Cmd[]) => Ev[];
   constructor(st: State, stepFn: (st: State, cmds: Cmd[]) => Ev[], tickMs: number, o: LoopOptions<Cmd> = {}) {
@@ -42,22 +45,28 @@ export class ShellLoop<State, Cmd, Ev> {
     const b = this.keymap[code]; if (!b || this.held.has(code)) return;   // an OS-level repeat event of a key already down is ignored: repeat is ours
     this.held.set(code, { binding: b, since: this.now, lastTick: -1, fired: false });
   }
-  /** release; a key that never got its first tick (tapped and released inside one tick period) still fires once on the next tick */
-  keyUp(code: string) { const h = this.held.get(code); if (h && !h.fired) this.taps.push(h.binding.cmd); this.held.delete(code); }
+  /** release; a key that never got its first tick (tapped and released inside one tick period) still fires once on the next tick, unless the title's view took the release */
+  keyUp(code: string, taken = false) { const h = this.held.get(code); if (h && !h.fired && !taken) this.taps.push(h.binding.cmd); this.held.delete(code); }
   /** drop every held key (window blur): a key released while the page was not listening must not stay down */
   releaseAll() { this.held.clear(); }
-  /** a command that is not a key (a click): played on the next tick */
-  command(c: Cmd) { this.queued.push(c); }
+  /**
+   * a command that is not a key of the map (a click, a typed character): played on the next tick. Fast typing gives more of them than a tick's budget: the rest
+   * waits for the following ticks. `repeat`: an OS auto-repeat of a held key, dropped when the tick is full (kept, it would go on after the key is released)
+   */
+  command(c: Cmd, repeat = false) { if (this.queued.length < BACKLOG) this.queued.push({ cmd: c, repeat }); }
 
   private poll(): Cmd[] {
-    const out: Cmd[] = [...this.queued.splice(0)];
+    const out: Cmd[] = [], full = () => out.length >= this.budget;
+    while (this.queued.length && !full()) out.push(this.queued.shift()!.cmd);
+    this.queued = this.queued.filter(q => !q.repeat);
     const t = this.now - this.acc;   // the tick boundary in loop time
     for (const h of this.held.values()) {
+      if (full()) break;             // a new key waits for the next tick, a repeat is skipped
       if (!h.fired) { out.push(h.binding.cmd); h.fired = true; h.lastTick = this.tickNo; continue; }
       if (h.binding.repeat && t - h.since >= this.delay && this.tickNo - h.lastTick >= this.every) { out.push(h.binding.cmd); h.lastTick = this.tickNo; }
     }
-    out.push(...this.taps.splice(0));
-    return out.slice(0, this.budget);
+    while (this.taps.length && !full()) out.push(this.taps.shift()!);
+    return out;
   }
   /** advance by `dtMs` of (real or fake) time; returns the engine events of the ticks that ran */
   update(dtMs: number): { ticks: number; events: Ev[] } {

@@ -7,6 +7,9 @@ import { EQUIP_CATEGORIES } from '../equip';
 import { MENU_KEYS } from './menu';
 
 export class W6Keys {
+  /** the engine's stand-ins and test entries (a fight or a chest out of nothing, a round without orders, a rest or an equip without its screen) are keys only then */
+  readonly debug: boolean;
+  constructor(debug = false) { this.debug = debug; }
   /** the party member the digit keys selected */
   sel = 0;
   /** explore: the carried row of the selected member that X wears and V takes off */
@@ -64,7 +67,7 @@ export class W6Keys {
       case 'combat':
         // the game's order menu (LAB_0C05) is waiting: its keys as the game's getkey returns them (menu.ts MENU_KEYS: cursor keys, Return, Esc)
         if (v.fight?.menu && MENU_KEYS[code] !== undefined) return { kind: 'menuKey', key: MENU_KEYS[code]! };
-        switch (code) {
+        if (this.debug) switch (code) {
           // debug: the round with the stand-in plan / the orders below (the game has no such keys)
           case 'Space': case 'Enter': return { kind: 'round' };
           case 'KeyF': return { kind: 'planAll', plan: { act: 'run' } };
@@ -77,10 +80,9 @@ export class W6Keys {
         }
         return null;
       case 'fountain':
-        // the member pick (LAB_0768): 1-6 select, Return drinks, L / Esc leaves
-        if (code === 'Enter' || code === 'Space') return { kind: 'drink', who: this.sel };
-        if (code === 'KeyL' || code === 'Escape') return { kind: 'fountainLeave' };
-        return null;
+        // the member pick (LAB_0768) takes the menus' keys; Esc ends it (engine choice: the game has only the cell on row 18)
+        if (code === 'Escape' || code === 'KeyL') return { kind: 'fountainLeave' };
+        return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
       default: break;
     }
     switch (code) {
@@ -91,9 +93,11 @@ export class W6Keys {
       case 'KeyQ': case 'ArrowLeft': return { kind: 'turn', by: -1 };
       case 'KeyE': case 'ArrowRight': return { kind: 'turn', by: 1 };
       case 'Enter': case 'NumpadEnter': return { kind: 'options' };   // the exploration command window's key for region 4 (LAB_03C7): the options menu
-      case 'KeyR': return { kind: 'camp' };
       case 'KeyC': return { kind: 'cast', who: this.sel };
       case 'KeyT': return { kind: 'use', who: this.sel };
+    }
+    if (this.debug) switch (code) {
+      case 'KeyR': return { kind: 'camp' };
       case 'KeyU': return { kind: 'pickLock', who: this.sel };
       case 'KeyM': return { kind: 'encounter' };
       case 'KeyK': return { kind: 'chest' };
@@ -152,9 +156,9 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
   const out: string[] = [];
   out.push(`level ${v.levelId} region ${v.region} (${v.local.x},${v.local.y}) ${'NESW'[v.pose.facing]}  clock ${v.clock}  ${v.mode.toUpperCase()}${v.gameOver ? ' - GAME OVER' : ''}  ahead: ${v.ahead.door === 'none' ? ['open', 'doorway', 'wall', 'door'][v.ahead.code] : v.ahead.door + ' door'}`);
   v.party.forEach((p, i) => out.push(`${i === k.sel ? '>' : ' '}${i + 1} ${p.name.padEnd(9)} ${p.cls.padEnd(9)} L${String(p.level).padEnd(2)} ${String(p.hp).padStart(3)}/${String(p.maxHp).padEnd(3)} st${String(p.stamina).padStart(3)} xp${p.xp}${p.cond ? ` cond ${p.cond}` : ''}${p.tired ? ' tired' : ''}`));
-  if (v.fight) out.push(`round ${v.fight.round}${v.fight.scripted ? ' (scripted)' : ''}: ${v.fight.groups.map(g => `${g.name} x${g.living}`).join(', ')}   ${v.fight.menu ? 'orders: click the menu or use cursor keys + Return; ' : ''}debug: Space round, 1-6 select, Z attack, C cast, F run, H hide`);
+  if (v.fight) out.push(`round ${v.fight.round}${v.fight.scripted ? ' (scripted)' : ''}: ${v.fight.groups.map(g => `${g.name} x${g.living}`).join(', ')}   ${v.fight.menu ? 'orders: click the menu or use cursor keys + Return' : ''}${k.debug ? '; debug: Space round, 1-6 select, Z attack, C cast, F run, H hide' : ''}`);
   if (v.loot.length) out.push(`loot: ${v.loot.map(l => `${l.name}${l.qty > 1 ? ` x${l.qty}` : ''}${l.mustTake ? '!' : ''}`).join(', ')}   cursor keys + Return, or click`);
-  if (v.mode === 'fountain') out.push('a fountain: 1-6 pick a member, Return drinks, L leaves');
+  if (v.mode === 'fountain') out.push('a fountain: who drinks? click a name, or cursor keys + Return; Esc leaves');
   if (v.npc) {
     const k = v.npc.wait?.kind;
     const how = k === 'pick' ? 'which member? click a name or cursor keys + Return' : k === 'line' ? 'type a line, Backspace, Return'
@@ -172,6 +176,6 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
     out.push(`${me.name}: ${me.items.slice(0, me.carried).map((n, r) => `${r === k.isel ? '>' : ''}${n}${worn.has(r) ? ` [${worn.get(r)}]` : ''}`).join(', ') || '(nothing carried)'}   armour ${me.armour.join('/')}`);
   }
   out.push('', ...log.slice(-12));
-  out.push('', 'W/S/A/D move, Q/E turn, Return options menu, R camp, C cast, T use (debug), U pick lock, I next item, X wear it, V take it off, M wandering fight, K chest (debug)');
+  out.push('', `W/S/A/D or cursor keys move and turn (Q/E), Return options menu, 1-6 select a member, C cast, T use${k.debug ? '; debug: R camp, U pick lock, I next item, X wear it, V take it off, M wandering fight, K chest' : ''}`);
   return out;
 }

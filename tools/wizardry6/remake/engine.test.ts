@@ -13,7 +13,7 @@ import { CombatWorld } from '../combat-sim';
 import { SceneClock, withPresentation } from '../sound-calls';
 import { arrive, tryMove, W6TriggerState } from '../movement';
 import { W6Rng } from '../rules';
-import { makeEngine, sceneCtxOf, seedToRng, stepState, REQUIRED, level as engineLevel, itemRec, loadEffects, type W6Cmd, type W6Event, type W6State, type W6World, describeEvent } from './engine';
+import { makeEngine, newGamePose, sceneCtxOf, seedToRng, stepState, REQUIRED, level as engineLevel, itemRec, loadEffects, type W6Cmd, type W6Event, type W6State, type W6World, describeEvent } from './engine';
 import { diffRuns } from './image';
 import { STARTER_PARTY } from './party';
 import { haveLevels, haveRetail, loadAssets, retailFiles } from './node-files';
@@ -92,7 +92,9 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     expect(snapshot(fresh(7))).not.toBe(snapshot(fresh(8)));
     expect(fresh(7).rng.s).not.toEqual(fresh(8).rng.s);
     const v = E.view(fresh(7));
-    expect(v.pose).toEqual({ level: 12, x: 17, y: 15, facing: 2 });     // the game's new-party start (CODE+0x4212a)
+    // NEWGAME.DBS's party block; the first pass of the exploration loop scans the start cell, whose pusher walks the party in
+    expect(newGamePose(world)).toEqual({ level: 0, x: 117, y: 107, facing: 0 });
+    expect(v.pose).toEqual({ level: 0, x: 117, y: 111, facing: 0 });
     expect(v.party.map(p => p.name)).toEqual(STARTER_PARTY.map(p => p.name));
     expect(v.party[0].weapon).toBe('SHORT SWORD');
   });
@@ -435,8 +437,13 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
   /** disarm: walk the list of the chest's traps (one here) and choose */
   const disarm = (st: W6State, who: number) => [...chestAct(st, 1, who), ...(E.view(st).chest?.wait?.prompt === 'disarm' ? pickChest(st, 0) : [])];
 
+  /** a seed whose chest holds nothing, so that the screen ends with the trap */
+  const seedNoLoot = () => {
+    for (let seed = 1; seed < 80; seed++) { const st = fresh(seed); run(st, { kind: 'chest', trapMask: 0x0002, treasure: 35 }); chestAct(st, 2, 0); if (st.mode === 'explore') return seed; }
+    throw new Error('no such seed');
+  };
   it('chest: the screen waits at its menu; open springs the trap and hurts the party (trap 1: every member takes damage)', () => {
-    const st = fresh(8);
+    const st = fresh(seedNoLoot());
     run(st, { kind: 'chest', trapMask: 0x0002, treasure: 35 });
     expect(st.mode).toBe('chest');
     expect(E.view(st).chest!.wait!.prompt).toBe('menu');
@@ -501,7 +508,7 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
   });
 
   it('chest: save / restore mid-screen (at the member pick) continues the same', () => {
-    const st = fresh(8);
+    const st = fresh(seedNoLoot());
     run(st, { kind: 'chest', trapMask: 0x0002, treasure: 35 });
     pickChest(st, 2);
     expect(E.view(st).chest!.wait!.prompt).toBe('pick');
@@ -764,8 +771,8 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     };
     it('the walls the movement reads equal the level files on a new game (live planes rebuilt from the maze block in memory)', () => {
       for (let lv = 0; lv < 14; lv++) {
-        const st = fresh(1);
-        run(st, { kind: 'warp', level: lv, x: world.levels[lv].entrance?.x ?? 0, y: world.levels[lv].entrance?.y ?? 0 });
+        const st = E.newGame(world, 1, { start: 'create' });   // before the dungeon is entered: no cell has been scanned (level 0's gate closes behind the party at once)
+        st.pose.level = lv;
         const live = engineLevel(st).planes, file = world.levels[lv].planes;
         expect(live.wallA).toEqual(file.wallA);
         expect(live.wallB).toEqual(file.wallB);

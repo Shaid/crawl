@@ -11,7 +11,7 @@
 import { Mem, s16, type Effect } from '../combat';
 import { CombatWorld, LAYOUT, type PartyPlan } from '../combat-sim';
 import { W6Rng, levelsGained, levelUpAttributes, levelUpHpStamina, spellTierAfterLevel } from '../rules';
-import { tryMove, rawWall, type MoveResult } from '../movement';
+import { tryMove, rawWall, W6_NEW_GAME_START, type MoveResult } from '../movement';
 import { livePlanes } from '../live-planes';
 import type { CellPlanes } from '../evaluate-cell';
 import { dispatchEntities, entityKind3, entityKind6, entityKind16, findEntity, markFired } from '../entities';
@@ -52,7 +52,9 @@ import type { SheetWait } from '../sheet';
 import { runOptions, runLevelUp, CONFIG_AT, CONFIG_LEN, type OptInfo, type OptRun, type LevelInfo, type LevelRun, type LevelDeps } from './options-run';
 import { levelDue } from '../levelup';
 import { readSheetClassTables, type SheetClassTables } from '../sheet-edit';
-import type { OptWait } from '../options-menu';
+import { memberPick, type OptInput, type OptWait } from '../options-menu';
+import { MenuBytes, inputMode } from './menu';
+import { headlessNpcTarget, type NpcTarget } from './npc-run';
 import type { CampWait } from '../camp-magic';
 import { soundFile } from '../sound';
 import { DELAY_STEP_MS, SceneClock, withPresentation } from '../sound-calls';
@@ -73,6 +75,8 @@ export interface W6World {
   msg?: (id: number) => string | undefined;
   /** the creation tables read from the user's Bane at load (chargen.ts) */
   chargen?: ChargenTables;
+  /** GRAVEYRD.EGA, the picture after a lost party (LAB_031D), when it is there: 4 planes of 0x2000 bytes */
+  graveyard?: Uint8Array;
   /** the class tables of the EQUIP command's derived stats, read from the user's Bane at load (equip.ts) */
   equip?: EquipTables;
   /** the string the sheet's armour class is opened with (CODE+0x393f2, read from the user's Bane at load) */
@@ -102,6 +106,10 @@ export type W6Cmd =
   | { kind: 'config'; bytes: number[] }
   /** the saved game (SAVEGAME.DBS layout, base64) as the shell's title store kept it: what the party menu's resume reads (game-rules 38) */
   | { kind: 'disk'; data: string }
+  /** the player changed from keys (0) to the mouse (1) or back while no menu was open: the next menu opens in that mode */
+  | { kind: 'device'; mouse: 0 | 1 }
+  /** the roster file the shell kept (every character made in earlier games); taken only by a new game that has not begun */
+  | { kind: 'roster'; data: string }
   /** debug: SPELL / USE (LAB_0898 cases 2 / 3) for member `who` without the menu: the cast or use (camp-magic.ts) then takes menuKey / menuClick */
   | { kind: 'cast'; who: number }
   | { kind: 'use'; who: number }
@@ -116,8 +124,9 @@ export type W6Cmd =
   | { kind: 'planAll'; plan: PartyPlan }
   | { kind: 'round' }
   /** the game's order menu (LAB_0C05, combat-menu.ts): a key as the game's getkey returns it (MENU_KEYS), or a click in screen pixels (320 x 200) */
-  | { kind: 'menuKey'; key: number; polls?: number }
-  | { kind: 'menuClick'; x: number; y: number; polls?: number }
+  /** `round`: the fight's round the input was meant for; one that comes after that round's orders are complete is dropped (typed ahead at a menu not yet seen) */
+  | { kind: 'menuKey'; key: number; polls?: number; round?: number }
+  | { kind: 'menuClick'; x: number; y: number; polls?: number; round?: number }
   /** at a fountain (entity kind 25): member `who` drinks; `fountainLeave` ends the pick (the game's pick LAB_0768 returning -1) */
   | { kind: 'drink'; who: number }
   | { kind: 'fountainLeave' }
@@ -171,11 +180,9 @@ export interface W6State {
   fight: FightInfo | null;
   chest: ChestInfo | null;
   /** a fountain (entity kind 25) waiting for its member pick: the entity slot */
-  fountain?: { idx: number } | null;
+  fountain?: { idx: number; pick?: FountainPick } | null;
   /** an in-game puzzle in progress (entity kinds 12 / 13, puzzle-run.ts): the scan of the cell waits at its slot */
   puzzle?: PuzzleInfo | null;
-  /** set while a scan runs that a turn asked for (not saved: a command ends it) */
-  scanTurn?: boolean;
   /** an NPC meeting in progress (state 0x12, npc-run.ts): the generator state it began from and the player's inputs so far */
   npc?: NpcInfo | null;
   /** SPELL / USE outside combat in progress (states 0x13 / 0x14, camp-run.ts): the generator state it began from and the player's inputs so far */
@@ -186,8 +193,6 @@ export interface W6State {
   lvl?: LevelInfo | null;
   /** the input mode the options menu and the camp picks start in (A4-18598 after the configuration; 1 = mouse, the engine's default) */
   mouse?: number;
-  /** does turning in place also run the world tick? (code reading of LAB_08A7 says yes, not confirmed in play; default off) */
-  tickOnTurn: boolean;
   /** the roster file (PCFILE.DBS layout: 24-byte header, 16 x 432-byte records); its slot flags live in memory at A4-29122 as in the game */
   roster: Uint8Array;
   /** 'create' mode: the game's party menu in progress (party-run.ts) */
@@ -198,7 +203,7 @@ export interface W6State {
   start?: { level?: number; x?: number; y?: number; facing?: number };
 }
 /** `start: 'create'` (the default) opens the roster screen with the game's character creation; `'stub'` (or a `party` of templates) starts in the dungeon with the engine's template party (party.ts) */
-export interface W6NewGame { start?: 'create' | 'stub'; party?: CharTemplate[]; tickOnTurn?: boolean; level?: number; x?: number; y?: number; facing?: number }
+export interface W6NewGame { start?: 'create' | 'stub'; party?: CharTemplate[]; level?: number; x?: number; y?: number; facing?: number }
 
 const G = (d: number): number => A4 + d;
 /** the pause word A4-18604 as the game's start-up sets it (CODE+0x48c8); nothing else writes it */
@@ -316,6 +321,7 @@ function enterLevel(st: W6State, lv: number): void {
   st.pose.level = lv;
   syncPose(st);
   m.w16(G(-18312), 0xffff);   // LAB_0741 CODE+0x1045a (the level load's body, beside the trigger-table copy): no facing-gated entity pending
+  scanFromStart(st);          // CODE+0x10482
   for (let k = 0; k < 10; k++) m.w8(G(-18290) + lv * 10 + k, m.u8(G(-30310) + lv * 10 + k));
   for (let k = 0; k < 96; k++) m.w8(G(-18018) + k, 0);
   const c = ctx(st), blk = L2_BASE + lv * L2_STRIDE;
@@ -402,18 +408,18 @@ function runEntityBody(st: W6State, emit: Emit, name: string, fx: Effect[], args
     case 'LAB_05B1': fx.push(['LAB_05B1', args ?? '']); return;
     // pass 15 (game-rules §20, entities2.ts): harness-verified handlers; their presentation calls become events here
     case 'LAB_0695': entityKind24(c); return;
-    case 'LAB_0664': { const f: Effect[] = []; entityKind22(c, f); entityEvents(st, f, fx, emit); return; }
-    case 'LAB_05F6': { const f: Effect[] = []; entityKind11(c, f); entityEvents(st, f, fx, emit); return; }
-    case 'LAB_066A': { const f: Effect[] = []; mapEdit(st, 23, emit, () => entityKind23(c, f)); entityEvents(st, f, fx, emit); return; }
-    case 'LAB_05F1': { const f: Effect[] = []; mapEdit(st, 10, emit, () => entityKind10(c, f)); entityEvents(st, f, fx, emit); return; }
+    case 'LAB_0664': { const f = shotFx(st); entityKind22(c, f); entityEvents(st, f, fx, emit); return; }
+    case 'LAB_05F6': { const f = shotFx(st); entityKind11(c, f); entityEvents(st, f, fx, emit); return; }
+    case 'LAB_066A': { const f = shotFx(st); mapEdit(st, 23, emit, () => entityKind23(c, f)); entityEvents(st, f, fx, emit); return; }
+    case 'LAB_05F1': { const f = shotFx(st); mapEdit(st, 10, emit, () => entityKind10(c, f)); entityEvents(st, f, fx, emit); return; }
     case 'LAB_0643': {
       // LAB_0632 hands the region resolver an uninitialised local as its start region (any 0..11 finds the same cell); the party's region stands in
-      const f: Effect[] = []; mapEdit(st, 21, emit, () => entityKind21(c, f, { junk: () => s16(m.u16(G(-18330))) })); entityEvents(st, f, fx, emit); return;
+      const f = shotFx(st); mapEdit(st, 21, emit, () => entityKind21(c, f, { junk: () => s16(m.u16(G(-18330))) })); entityEvents(st, f, fx, emit); return;
     }
-    case 'LAB_05E0': { const f: Effect[] = []; entityKind8(c, f); entityEvents(st, f, fx, emit); return; }
-    case 'LAB_061D': { const f: Effect[] = []; entityKind9(c, f); entityEvents(st, f, fx, emit); return; }
+    case 'LAB_05E0': { const f = shotFx(st); entityKind8(c, f); entityEvents(st, f, fx, emit); return; }
+    case 'LAB_061D': { const f = shotFx(st); entityKind9(c, f); entityEvents(st, f, fx, emit); return; }
     case 'LAB_05BB': {
-      const f: Effect[] = [];
+      const f = shotFx(st);
       entityKind2(c, f);
       entityEvents(st, f, fx, emit);
       if (s16(m.u16(G(-18610))) === 8) return;
@@ -432,14 +438,55 @@ function runEntityBody(st: W6State, emit: Emit, name: string, fx: Effect[], args
   }
 }
 
-/** the presentation calls of the pass-15 handlers: the message box / row-18 line go the existing way (`emitFx` after the scan), the message-window lines and the notice become events */
-function entityEvents(st: W6State, f: Effect[], fx: Effect[], emit: Emit): void {
-  const id = (h: string): number => parseInt(h.slice(0, 4), 16);
+/**
+ * What the game's view showed at a point of a scan: the pose and the walls (`planes`, built when asked for). The handlers redraw the view (JT -32358) between
+ * their moves, delays and boxes, so the shell plays the scan's `view`, `wait` and `message` events in order (view-factory.ts); the state is already past them.
+ */
+export interface ViewShot { pose: Pose; planes: () => CellPlanes }
+function viewShot(st: W6State): ViewShot {
+  const m = st.m, lv = s16(m.u16(G(-18340))), L = st.world.levels[lv], src = L.planes, blk = L2_BASE + lv * L2_STRIDE;
+  const pose: Pose = { level: lv, x: s16(m.u16(G(-18338))) - L.origin.x, y: s16(m.u16(G(-18336))) - L.origin.y, facing: m.u16(G(-18328)) & 3 };
+  const bytes = Uint8Array.from({ length: 1346 }, (_, k) => m.u8(blk + k));
+  let p: CellPlanes | null = null;
+  return { pose, planes: () => (p ??= livePlanes({ ...src, level: lv, region: src.region ?? [] }, L.origin, off => bytes[off] ?? m.u8(blk + off))) };
+}
+/** a handler's effect list that takes a picture of the view at each redraw */
+type ShotFx = Effect[] & { shots: Map<Effect, ViewShot>; lost: Map<Effect, number> };
+function shotFx(st: W6State): ShotFx {
+  const f = [] as unknown as ShotFx;
+  f.shots = new Map(); f.lost = new Map();
+  let hp: number[] | null = null;   // LAB_060E reads its two texts, takes the points off, then prints the line: what a member lost is the difference
+  f.push = (...es: Effect[]) => {
+    for (const e of es) {
+      f[f.length] = e;
+      if (e[0] === 'jt-32358') f.shots.set(e, viewShot(st));
+      else if (e[0] === 'jt-32676' && e[1].startsWith('146f')) hp = Array.from({ length: 6 }, (_, i) => st.m.u16(P(i) + 24));
+      else if (e[0] === 'LAB_0600' && hp) { const w = parseInt(e[1].slice(0, 4), 16); f.lost.set(e, hp[w]! - st.m.u16(P(w) + 24)); hp = null; }
+    }
+    return f.length;
+  };
+  return f;
+}
+
+/** the presentation calls of the pass-15 handlers: the message box / row-18 line go through `emitFx` in their place, the message-window lines and the notice become events */
+function entityEvents(st: W6State, f: ShotFx, fx: Effect[], emit: Emit): void {
+  const id = (h: string): number => parseInt(h.slice(0, 4), 16), text = (n: number) => st.world.msg?.(n) ?? '';
+  let ids: number[] = [];
+  /** one centred line of the hazards' window (LAB_0600: the words with a space between, each in its pen) */
+  const line = (n: number, parts: { text: string; pen: number }[]) => emit('message', { id: n, text: text(n), routine: 'window', parts });
   for (const e of f) {
     const [name, hex] = e;
-    if (name === 'LAB_05B1' || name === 'LAB_078D') fx.push(e);
-    else if (name === 'jt-32676' || name === 'LAB_069A' || name === 'LAB_1B83') emit('message', { id: id(hex), text: st.world.msg?.(id(hex)), routine: 'window' });
-    else if (name === 'LAB_05DF') emit('notice', { member: id(hex), name: charName(st.m, id(hex)) });
+    if (name === 'LAB_05B1' || name === 'LAB_078D') { fx.push(e); emitFx(st, fx, emit); fx.length = 0; }
+    else if (name === 'jt-32358') emit('view', { shot: f.shots.get(e) });
+    else if (name === 'LAB_0784') emit('wait', { units: id(hex) });
+    else if (name === 'jt-32676') ids.push(id(hex));
+    else if (name === 'LAB_0600' && ids.length) {
+      const who = { text: charName(st.m, id(hex)), pen: 1 }, lost = f.lost.get(e);
+      line(ids[0]!, lost !== undefined ? [who, { text: text(ids[0]!), pen: 5 }, { text: String(lost), pen: 5 }, { text: text(ids[1] ?? 0), pen: 5 }] : [who, { text: text(ids[0]!), pen: 6 }]);
+      ids = [];
+    } else if (name === 'jt-32466' && ids.length) { line(ids[0]!, [{ text: text(ids[0]!), pen: 5 }]); ids = []; }   // 0x808: everyone is spared (its pen: hyp)
+    else if (name === 'LAB_1B83') line(id(hex), [{ text: text(id(hex)), pen: 5 }]);
+    else if (name === 'LAB_05DF') { emit('notice', { member: id(hex), name: charName(st.m, id(hex)), format: text(0x7f8) }); emit('wait', { units: st.m.u16(G(-18604)) }); }
     else soundFx([e], emit, 'entity');
   }
 }
@@ -453,21 +500,21 @@ function deaths(st: W6State, before: number[], emit: Emit): void {
  * the per-cell entity scan LAB_06B6 followed by what its handlers asked for (a teleport re-scans at the destination, an encounter ends the scan). A puzzle
  * stops it at its slot (mode 'puzzle'); with `resume` it goes on behind that slot
  */
-function scanCell(st: W6State, emit: Emit, resume = false): boolean {
+function scanCell(st: W6State, emit: Emit, resume = false): 'go' | 'stop' | 'handed' {
   const m = st.m;
   {
     let curLevel = st.pose.level;
     if (!resume) {
       syncPose(st);
-      const blk = L3_BASE + st.pose.level * L3_STRIDE, region = m.u16(G(-18330));
-      m.w16(G(-18148), m.u8(blk + 1728 + region));
       m.w16(G(-18610), 5);
     }
     const fx: Effect[] = [];
+    let first: ViewShot | null = resume ? null : viewShot(st);   // what the view shows while the scan begins
     dispatchEntities(ctx(st), (name, f, args) => {
-      if (name === 'LAB_0674' || name === 'LAB_068C') { emitFx(st, fx, emit); fx.length = 0; }   // what earlier slots showed comes before the puzzle's own message
+      if (first) { emit('view', { shot: first }); first = null; }
       const before = `${st.pose.level},${st.pose.x},${st.pose.y}`;
       runEntity(st, emit, name, f, args);
+      emitFx(st, fx, emit); fx.length = 0;   // each slot's text in its place among the scan's moves
       if (`${st.pose.level},${st.pose.x},${st.pose.y}` !== before) {
         // a teleport: the game's scan restarts at the destination (the handler clears the continue flag, -10918)
         m.w16(G(-10918), 0);
@@ -476,15 +523,15 @@ function scanCell(st: W6State, emit: Emit, resume = false): boolean {
       }
     }, fx, { resume, paused: () => !!st.puzzle });
     emitFx(st, fx, emit);
-    if (st.puzzle) { st.mode = 'puzzle'; return true; }
+    if (st.puzzle) { st.mode = 'puzzle'; return 'handed'; }
     const state = s16(m.u16(G(-18610)));
-    if (state === 8) { st.fountain = null; st.mode = 'over'; emit('party-wiped'); return true; }   // LAB_078E: a pusher off the map, a deadly pit
-    if (st.fountain) { st.mode = 'fountain'; emit('fountain'); }   // the drink prompt (in the game inside the handler, before later slots of the cell: hyp that nothing else waits there)
-    if (state === 5) return true;
-    if (state === 10 || state === 0x12) return false;
-    if (state === 0x15) { treasureSpot(st, emit); return true; }
+    if (state === 8) { st.fountain = null; st.mode = 'over'; emit('party-wiped'); return 'handed'; }   // LAB_078E: a pusher off the map, a deadly pit
+    if (st.fountain) { st.mode = 'fountain'; emit('fountain'); return 'handed'; }   // the drink prompt (in the game inside the handler, before later slots of the cell: hyp that nothing else waits there)
+    if (state === 5) return 'go';
+    if (state === 10 || state === 0x12) return 'stop';
+    if (state === 0x15) { treasureSpot(st, emit); return 'handed'; }
     m.w16(G(-18610), 5);   // 9: the scan ended
-    return true;
+    return 'go';
   }
 }
 
@@ -496,20 +543,43 @@ function scanCell(st: W6State, emit: Emit, resume = false): boolean {
 function treasureSpot(st: W6State, emit: Emit): void {
   const m = st.m, id = s16(m.u16(G(-15296))), spot = s16(m.u16(G(-18148)));
   m.w16(G(-18610), 5);
-  if (id === -1) return;
+  if (id === -1) { m.w16(G(-18148), spot + 1); toExplore(st, emit, false); return; }   // LAB_1B3A with no record: the cursor goes on
   beginTreasure(st, 'spot', emit, { spot });
 }
 
+/** LAB_0768(0x7ff, 1), the fountain's member pick, replayed over the engine's memory (options-menu.ts, harness): the picked member, -1 = done, or its wait */
+export interface FountainPick { inputs: OptInput[]; mouse: number }
+export function runFountainPick(st: W6State, pick: FountainPick, target?: NpcTarget): { wait: OptWait | null; who: number } {
+  const msg = (id: number) => st.world.msg?.(id), t = target ?? headlessNpcTarget(msg), m = new MenuBytes(st.m);
+  m.w16(G(-18598), pick.mouse);
+  const keys = msg(0x7d1) ?? '';
+  if (m.u8(G(-10874)) === 0) for (let k = 0; k <= keys.length; k++) m.w8(G(-10874) + k, k < keys.length ? keys.charCodeAt(k) & 0xff : 0);
+  const g = memberPick({ s: t.screen, ws: t.windows, m, a4: A4, msg, random: () => 0, fx: [] }, 0x7ff, 1);
+  let r = g.next();
+  for (const i of pick.inputs) { if (r.done) break; inputMode(m, i); r = g.next(i); }
+  return r.done ? { wait: null, who: r.value } : { wait: r.value, who: -1 };
+}
+function doFountainInput(st: W6State, input: OptInput, emit: Emit): void {
+  const f = st.fountain!, pick = { inputs: [...(f.pick?.inputs ?? []), input], mouse: f.pick?.mouse ?? st.mouse ?? 1 };
+  st.mouse = 'click' in input ? 1 : 0;
+  // a party of one is never asked: LAB_0768 answers 0 at once and LAB_069B's loop would not end (engine choice: one drink a key, Esc leaves)
+  if (partySize(st.m) < 2) return doFountain(st, 'key' in input && input.key !== 13 ? { kind: 'fountainLeave' } : { kind: 'drink', who: 0 }, emit);
+  const r = runFountainPick(st, pick);
+  if (r.wait) { f.pick = pick; return; }
+  f.pick = { inputs: [], mouse: st.mouse };
+  doFountain(st, r.who < 0 ? { kind: 'fountainLeave' } : { kind: 'drink', who: r.who }, emit);
+}
 /** at a fountain: one member drinks (LAB_069B's loop body) or the pick ends */
 function doFountain(st: W6State, cmd: W6Cmd, emit: Emit): void {
   const m = st.m, c = ctx(st), f = st.fountain!;
-  if (cmd.kind === 'fountainLeave') { st.fountain = null; st.mode = 'explore'; emit('fountain-left'); return; }
+  if (cmd.kind === 'fountainLeave') { st.fountain = null; st.mode = 'explore'; emit('fountain-left'); loopTick(st, emit); return; }
   if (cmd.kind !== 'drink') return;
   if (cmd.who < 0 || cmd.who >= partySize(m)) { emit('refused', { why: 'no such member', cmd: cmd.kind }); return; }
   syncPose(st);
   m.w16(G(-18148), f.idx);
   const before = m.u8(P(cmd.who) + 417), fx: Effect[] = [];
   fountainDrink(c, cmd.who, fx);
+  soundFx(fx, emit, 'entity');
   const res = fx.find(e => e[0] === 'LAB_069A');
   const id = res ? parseInt(res[1].slice(0, 4), 16) : 0;
   emit('drink', { who: cmd.who, name: charName(m, cmd.who), result: id, text: st.world.msg?.(id) });
@@ -522,7 +592,7 @@ export function puzzleRun(st: W6State, info: PuzzleInfo = st.puzzle!): PuzzleRun
 function puzzleWaitOf(st: W6State): PuzzleWait | null { try { return st.puzzle ? puzzleRun(st).wait : null; } catch { return null; } }
 /** the scan reached a puzzle: it runs to its first wait (then `st.puzzle` stops the scan), or through at once when it asks nothing (the party faces another side) */
 function beginPuzzle(st: W6State, kind: 12 | 13, emit: Emit): void {
-  const info: PuzzleInfo = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1, kind, then: st.scanTurn ? 'turn' : 'step' };
+  const info: PuzzleInfo = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1, kind, then: 'step' };
   const run = puzzleRun(st, info);
   emitFx(st, run.fx, emit);
   if (run.done) { commitPuzzle(st, run); return; }
@@ -547,16 +617,29 @@ function doPuzzle(st: W6State, input: PuzzleInfo['inputs'][number], emit: Emit):
   st.puzzle = null;
   st.mode = 'explore';
   emit('puzzle-done');
-  scanThen(st, emit, info.then, true);
+  scanThen(st, emit, true);
 }
 /** the cell's scan (or the rest of it after a puzzle) and what follows it: the rest of a step, or the end of a turn's scan */
-function scanThen(st: W6State, emit: Emit, then: PuzzleInfo['then'], resume = false): void {
-  st.scanTurn = then === 'turn';
-  const go = scanCell(st, emit, resume);
-  st.scanTurn = false;
-  if (!go) { scanStop(st, emit); return; }
-  if (st.puzzle) return;
-  if (then === 'turn') st.m.w16(G(-10896), 0); else restOfStep(st, emit);
+function scanThen(st: W6State, emit: Emit, resume = false): void {
+  const r = scanCell(st, emit, resume);
+  if (r === 'stop') scanStop(st, emit); else if (r === 'go') loopTick(st, emit);
+}
+/** the scan of the party's cell starts at its region's first slot (TryMove CODE+0x116a2, a turn CODE+0x140fa, the level load CODE+0x10482) */
+function scanFromStart(st: W6State): void {
+  const m = st.m;
+  syncPose(st);
+  m.w16(G(-18148), m.u8(L3_BASE + st.pose.level * L3_STRIDE + 1728 + m.u16(G(-18330))));
+}
+/**
+ * One pass of the exploration loop LAB_08AA (CODE+0x13cc4..0x13fde, code; its parts are harnessed): the scripted-spot test, then the cell's entities when
+ * the party has moved (-10896), then the clock, the members' tick, the forced camp and the wandering roll. Every command comes back here (LAB_08CD): a
+ * step, a refused step, a turn, the options menu.
+ */
+function loopPass(st: W6State, emit: Emit): void {
+  if (st.mode === 'over') return;
+  syncPose(st);
+  if (scriptedTest(ctx(st))) { emit('scripted-spot'); beginFight(st, emit); return; }
+  if (st.m.u16(G(-10896)) === 1) scanThen(st, emit); else loopTick(st, emit);
 }
 
 /** the scan stopped the exploration loop: state 0x12 = an NPC meeting (entity kind 5, game-rules 22), else (10) a fight */
@@ -583,7 +666,7 @@ function npcViewOf(st: W6State): { wait: NpcWait | null; talk: string[] } {
 }
 function beginNpc(st: W6State, emit: Emit): void {
   const n = s16(st.m.u16(G(-15102)));
-  st.npc = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: 1 };
+  st.npc = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1 };
   st.mode = 'npc';
   emit('npc', { npc: n, name: npcName(st, n) });
   doNpc(st, null, emit);
@@ -841,7 +924,7 @@ function doLevelUp(st: W6State, input: LevelInfo['inputs'][number] | null, emit:
     if (level !== w.level) emit('level-up', { member: i, name: charName(m, i), level, hp: m.s16(P(i) + 26) - w.hp, stamina: m.s16(P(i) + 30) - w.stamina });
   });
   if (info.loot) { beginTreasure(st, 'handout', emit); return; }   // a save from when the level-up came before the hand-out
-  if (info.then === 'fight') toExplore(st, emit, false);
+  toExplore(st, emit, false);
 }
 
 /** back on the map after a fight / loot: the entry half of LAB_08A7 (clears the cell's scripted region unless the party fled, state 0x17), which can itself start the scripted fight again */
@@ -855,7 +938,9 @@ function toExplore(st: W6State, emit: Emit, fled: boolean): void {
   syncPose(st);
   const fx: Effect[] = [];
   const started = exploreEntry(ctx(st), fx);
-  if (started) { emit('scripted-spot'); beginFight(st, emit); }
+  st.m.w16(G(-10896), 1);   // LAB_0764: the entry counts as a move, so the slots of the cell the scan had not reached (a guarded chest, what stands behind an NPC) follow
+  if (started) { emit('scripted-spot'); beginFight(st, emit); return; }
+  scanThen(st, emit);
 }
 
 export interface LootEntry { id: number; name: string; qty: number; mustTake: boolean }
@@ -865,8 +950,8 @@ function lootList(st: W6State, m: { u16(a: number): number }): LootEntry[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-/** a new order menu for the coming round, from the generator as it stands (engine choice: mouse mode, A4-18598 = 1) */
-function newMenu(st: W6State): MenuInfo { return { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: 1 }; }
+/** a new order menu for the coming round, from the generator as it stands in the player's last input mode (menu.ts `inputMode`) */
+function newMenu(st: W6State): MenuInfo { return { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1 }; }
 /** the order menu replayed to its current wait (headless) */
 export function menuRun(st: W6State, info: MenuInfo = st.fight?.menu ?? newMenu(st)): MenuRun {
   return runMenu(st.m, info, id => st.world.msg?.(id), undefined, undefined, { item: menuItem(st) });
@@ -892,7 +977,7 @@ function doMenu(st: W6State, input: { key: number } | { click: [number, number] 
 export interface RoundPres { scene: W6SceneCtx; text: W6RoundText; ui: RoundUi; begin: () => void }
 
 /** a copy of a fight's state from before a round: {@link doRound} on it takes the same course */
-export interface RoundSnapshot { mem: Map<number, number>; rng: [number, number, number]; fight: FightInfo; ordered: boolean }
+export interface RoundSnapshot { mem: Map<number, number>; rng: [number, number, number]; fight: FightInfo; ordered: boolean; resume?: boolean }
 /** the state before the last round of each game, for its recording. Presentation only: never in events or saves */
 const lastRound = new WeakMap<W6State, RoundSnapshot>();
 export function takeRoundSnapshot(st: W6State): RoundSnapshot | undefined { const s = lastRound.get(st); lastRound.delete(st); return s; }
@@ -903,11 +988,12 @@ export function restoreRound(st: W6State, snap: RoundSnapshot): W6State {
   return { ...st, m, rng, fight: structuredClone(snap.fight), mode: 'combat' };
 }
 
-export function doRound(st: W6State, emit: Emit, ordered = false, pres?: (scene: (hooks: Parameters<typeof sceneCtxOf>[1]) => W6SceneCtx) => RoundPres): void {
+/** `resume`: the rest of a round after an equip order's sheet: LAB_102D again (state 0xd) from tick 100, with the plans and action slots as they stand */
+export function doRound(st: W6State, emit: Emit, ordered = false, pres?: (scene: (hooks: Parameters<typeof sceneCtxOf>[1]) => W6SceneCtx) => RoundPres, resume = false): void {
   const f = st.fight!, m = st.m;
   // what the entry animation LAB_0A89 has consumed by now (the view plays it on its own layer)
   m.w16(G(CS.entryMsg), 0); m.w16(G(CS.front), 0);
-  if (!pres) lastRound.set(st, { mem: new Map(m.b), rng: [...st.rng.s] as [number, number, number], fight: structuredClone(f), ordered });
+  if (!pres) lastRound.set(st, { mem: new Map(m.b), rng: [...st.rng.s] as [number, number, number], fight: structuredClone(f), ordered, ...(resume ? { resume } : {}) });
   const w = adopt(st);
   w.partyPolicy = (_w, i) => f.plans[i] ?? { act: 'attack' };
   const np = partySize(m);
@@ -927,18 +1013,29 @@ export function doRound(st: W6State, emit: Emit, ordered = false, pres?: (scene:
   ran.text = shown?.text ?? null;
   clock = ran;
   // LAB_0C9F's end, with allies: the view is put back and one frame of it runs before the round
-  if (haveAllies(m, A4)) { m.w16(G(CS.phase), -2 & 0xffff); do frameStep(scene); while (s16(m.u16(G(CS.phase))) !== -3); }
+  if (!resume && haveAllies(m, A4)) { m.w16(G(CS.phase), -2 & 0xffff); do frameStep(scene); while (s16(m.u16(G(CS.phase))) !== -3); }
   const pre = after;
   shown?.begin();   // LAB_0C9F's end: the order menu's windows give way to the round's, after the allies' frame
-  withPresentation([], () => w.gameRound({ ordered }), ran);
+  withPresentation([], () => w.gameRound({ ordered, resume }), ran);
   emit('round-clock', { ms: roundMs(), delays: ran.delays.map(([a, b]) => [(a + pre) * DELAY_STEP_MS, (b + pre) * DELAY_STEP_MS]) });
   for (const x of ran.sounds) emit('sound', { n: x.n, routine: 'round', atMs: (x.step + pre) * DELAY_STEP_MS });
-  f.round++;
+  const sheet = s16(m.u16(G(-18610))) === 0x11 && !!st.world.equip && !!st.world.acOpen && !!st.world.sheetClasses;   // an equip order (LAB_0FC4)
+  if (!sheet) f.round++;
   for (const l of w.log) emit('attack', { actor: memberLabel(st, l.actor), target: memberLabel(st, l.target), kind: l.kind, damage: Math.max(0, l.hpBefore - l.hpAfter), killed: l.killed });
   for (const c of w.casts) emit('cast', { actor: memberLabel(st, c.actor), spell: c.spell, name: st.world.msg?.(4000 + c.spell), power: c.power, target: c.target, fizzled: c.fizzled, backfired: c.backfired });
   for (const b of w.breaths) emit('breath', { actor: memberLabel(st, b.actor), type: b.type });
   for (const x of w.flee) emit(x.act, { actor: memberLabel(st, x.actor), ok: x.ok });
   for (const a of w.actions) emit(a.act, { actor: memberLabel(st, a.actor) });
+  if (sheet) {
+    // the main loop (CODE+0x146e) runs LAB_1294 in state 0x11: the member's sheet; it sets the state back to 0xd (CODE+0x38930), so the driver runs next
+    if (pres) return;
+    f.menu = null;
+    st.opts = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1, sheet: s16(m.u16(G(-15304))) };
+    st.mode = 'options';
+    emit('fight-sheet', { member: st.opts.sheet });
+    doOptions(st, null, emit);
+    return;
+  }
   f.plans = Array.from({ length: np }, () => null);
   clock = null;   // from here the steps are the holds and slides between the rounds
   // state 0xe: the round's end LAB_0AB0 (upkeep, regrouping, identification, fading), then state 0xb: the next round's start LAB_0A9E
@@ -984,7 +1081,7 @@ function doMagic(st: W6State, input: CampInfo['inputs'][number] | null, emit: Em
   const { line } = campText(run.fx);
   if (line !== null) emit('message', { id: line, text: st.world.msg?.(line), routine: 'strip' });
   emit('camp-done', { kind: info.kind, who: info.who, replay });
-  st.mode = 'explore';
+  toExplore(st, emit, false);
 }
 
 // ---- the options menu (LAB_0898, game-rules 30) -----------------------------------------------------------------------------------------------------------------------------
@@ -1026,9 +1123,9 @@ function doOptions(st: W6State, input: OptInfo['inputs'][number] | null, emit: E
   mapEdit(st, 0, emit, () => { for (const [a, v] of run.mem.over) st.m.w8(a, v); });   // SEARCH can open a wall: the cached walls are dropped
   st.rng.s = [...run.rng.s] as [number, number, number];
   st.opts = null;
+  if (info.sheet !== undefined) { st.mode = 'combat'; doRound(st, emit, true, undefined, true); return; }
   st.mode = 'explore';
   const m = st.m;
-  st.mouse = s16(m.u16(G(-18598))) === 1 ? 1 : 0;
   const config = Array.from({ length: CONFIG_LEN }, (_, k) => m.u8(G(CONFIG_AT) + k));
   const rested = run.fx.some(([n]) => n === 'LAB_0808');
   emit('options-done', { item: run.item, config, wrote: run.fx.some(([n]) => n === 'write') });
@@ -1042,15 +1139,14 @@ function doOptions(st: W6State, input: OptInfo['inputs'][number] | null, emit: E
   if (state === 7) {
     // LAB_0338 -> LAB_0457: the party is let go and the game is back at the party menu (state 4)
     emit('quit');
-    m.w16(G(-15306), 0); m.w16(G(-18610), 4);
-    for (let k = 0; k < 24; k++) m.w8(G(-29130) + k, rosterFile(st)[k]);
-    st.mode = 'create'; st.pm = newPartyMenu(st);
+    partyLetGo(st);
     return;
   }
   if (rested) {
     emit('camp', { interrupted: state === 10 });
-    if (state === 10) { m.w16(G(-18610), 10); emit('wandering', { id: s16(m.u16(m.u32(G(-18306)))) }); beginFight(st, emit); }
+    if (state === 10) { m.w16(G(-18610), 10); emit('wandering', { id: s16(m.u16(m.u32(G(-18306)))) }); beginFight(st, emit); return; }
   }
+  loopPass(st, emit);   // LAB_08CD
 }
 /** states 0x13 / 0x14 after the options menu: the member pick, LAB_081A and USE's carried rows were the menu's */
 function startCampMagic(st: W6State, kind: 'cast' | 'use', who: number, emit: Emit): void {
@@ -1092,7 +1188,7 @@ function doMove(st: W6State, dir: Dir, emit: Emit): void {
     emit('death', { message: r.message, text: st.world.msg?.(r.message) });
     return;
   }
-  if (r.kind !== 'moved') { emit(r.kind, { message: r.message, text: r.message ? st.world.msg?.(r.message) : undefined }); return; }
+  if (r.kind !== 'moved') { emit(r.kind, { message: r.message, text: r.message ? st.world.msg?.(r.message) : undefined }); loopPass(st, emit); return; }
   st.prev = { ...st.pose };
   st.pose = { level: st.pose.level, x: r.x, y: r.y, facing: st.pose.facing };
   setDoors(m, [0, 0, 0, 0]);
@@ -1100,16 +1196,15 @@ function doMove(st: W6State, dir: Dir, emit: Emit): void {
   if (r.doorOpened) emit('door-open', { from: { ...st.prev } });   // the view plays the opening (-11728 = 1, 2) at the pose before the step (game-rules 21.3)
   if (r.warped) emit('warp', { x: r.x, y: r.y });
   emit('step', { x: r.x, y: r.y });
-  afterStep(st, emit);
+  scanFromStart(st);
+  loopPass(st, emit);
 }
 
 /** everything after a movement command: entity scan, scripted-spot test, the world tick, the zone message */
-function afterStep(st: W6State, emit: Emit): void { scanThen(st, emit, 'step'); }
-function restOfStep(st: W6State, emit: Emit): void {
+/** the pass's second half, LAB_08AE: the clock and what comes with it, then the zone line */
+function loopTick(st: W6State, emit: Emit): void {
   const m = st.m, c = ctx(st);
-  if (st.mode === 'over') return;
   syncPose(st);
-  if (scriptedTest(c)) { emit('scripted-spot'); beginFight(st, emit); return; }
   const fx: Effect[] = [];
   if (!stepTick(c, fx)) {
     emitFx(st, fx, emit);
@@ -1192,9 +1287,8 @@ function doChest(st: W6State, input: ChestScreenInfo['inputs'][number] | null, e
   if ((info.rec[39] ?? 0) > 0 && !has('chest-opened')) emit('chest-left');
   m.w16(G(VD.state), 5);
   st.mode = 'explore';
-  const then = info.flow === 'won' || info.flow === 'handout' ? 'fight' : 'spot';
-  if (beginLevelUp(st, then, emit)) return;
-  if (then === 'fight') toExplore(st, emit, false);
+  if (beginLevelUp(st, info.flow === 'won' || info.flow === 'handout' ? 'fight' : 'spot', emit)) return;
+  toExplore(st, emit, false);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1203,9 +1297,26 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
   // what the shell's title store kept, given back at any time (the game reads its own files)
   if (cmd.kind === 'config') { applyConfig(st, cmd.bytes); return; }
   if (cmd.kind === 'disk') { if (diskFile(cmd.data)) st.disk = cmd.data; else refuse('not a saved game'); return; }
+  if (cmd.kind === 'device') { st.mouse = cmd.mouse; return; }
+  if (cmd.kind === 'menuKey') st.mouse = 0; else if (cmd.kind === 'menuClick') st.mouse = 1;
+  if (cmd.kind === 'roster') {
+    const f = rosterData(cmd.data);
+    if (!f) return refuse('not a roster file');
+    // not over a roster in use: a game loaded from a slot, or one whose menus have been used, keeps its own
+    if (st.mode !== 'create' || !st.pm || st.pm.inputs.length || partySize(st.m) || !same(rosterFile(st), (st.world.pcfile ?? emptyPcFile()))) return;
+    st.roster = f;
+    for (let k = 0; k < 24; k++) st.m.w8(G(-29130) + k, f[k]!);
+    return;
+  }
+  if ((cmd.kind === 'menuKey' || cmd.kind === 'menuClick') && cmd.round !== undefined && cmd.round !== st.fight?.round) return;
   switch (st.mode) {
     case 'create': return doCreate(st, cmd, emit);
-    case 'over': return refuse('game over');
+    case 'over':
+      // LAB_031D waits on the graveyard picture for a key or a click, then state 2 (LAB_032B) sets the windows up again and goes to the party menu
+      if (cmd.kind !== 'menuKey' && cmd.kind !== 'menuClick') return refuse('game over');
+      partyLetGo(st);
+      emit('graveyard-left');
+      return;
     case 'combat':
       if (cmd.kind === 'plan') { if (cmd.member >= 0 && cmd.member < st.fight!.plans.length) st.fight!.plans[cmd.member] = cmd.plan; else refuse('no such member'); return; }
       if (cmd.kind === 'planAll') { st.fight!.plans = st.fight!.plans.map(() => cmd.plan); return; }
@@ -1235,6 +1346,8 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       if (cmd.kind === 'menuClick') return doNpc(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
       return refuse('meeting someone');
     case 'fountain':
+      if (cmd.kind === 'menuKey') return doFountainInput(st, { key: cmd.key & 0xff }, emit);
+      if (cmd.kind === 'menuClick') return doFountainInput(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
       if (cmd.kind === 'drink' || cmd.kind === 'fountainLeave') return doFountain(st, cmd, emit);
       return refuse('at a fountain');
     case 'chest':
@@ -1247,13 +1360,13 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
     case 'move': return doMove(st, cmd.dir, emit);
     case 'turn':
       st.pose.facing = (st.pose.facing + cmd.by) & 3; syncPose(st); emit('turn', { facing: st.pose.facing });
-      if (st.tickOnTurn) { afterStep(st, emit); return; }
       // CODE+0x140d8: turning to the side a facing-gated entity asked for (-18312, kinds 3 / 13 / 25) sets the moved flag and rewinds the cursor, so the
       // main loop scans the cell again (code reading; the scan itself is the harnessed dispatcher)
       if (st.pose.facing === s16(st.m.u16(G(-18312)))) {
         st.m.w16(G(-10896), 1);
-        scanThen(st, emit, 'turn');
+        scanFromStart(st);
       }
+      loopPass(st, emit);
       return;
     case 'camp': return doCamp(st, emit);
     case 'options': return beginOptions(st, !!cmd.paced, emit);
@@ -1295,15 +1408,20 @@ export function stepState(st: W6State, cmds: W6Cmd[]): W6Event[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+/** where NEWGAME.DBS puts the party (movement.ts W6_NEW_GAME_START), on the level's dense grid */
+export function newGamePose(w: W6World): Pose {
+  const s = W6_NEW_GAME_START, o = w.levels[s.level].links.regionOrigin[s.region]!;
+  return { level: s.level, x: o.x + s.localX, y: o.y + s.localY, facing: s.facing };
+}
 function newGameState(world: W6World, seed: number, opts?: W6NewGame): W6State {
   const m = freshMem(world.base);
   const rng = new W6Rng(seedToRng(seed));
   m.w16(G(-18604), PAUSE_WORD);
-  const L12 = world.levels[opts?.level ?? 12];
-  const ent = L12.entrance;
-  const pose: Pose = { level: L12.id, x: opts?.x ?? ent?.x ?? 0, y: opts?.y ?? ent?.y ?? 0, facing: opts?.facing ?? ent?.facing ?? 0 };
+  const first = opts?.level === undefined ? newGamePose(world) : null, L = world.levels[opts?.level ?? first!.level];
+  const ent = first ?? L.entrance;
+  const pose: Pose = { level: L.id, x: opts?.x ?? ent?.x ?? 0, y: opts?.y ?? ent?.y ?? 0, facing: opts?.facing ?? ent?.facing ?? 0 };
   const roster = (world.pcfile ?? emptyPcFile()).slice();
-  const st: W6State = { world, seed, tick: 0, m, rng, mode: 'explore', pose, prev: null, fight: null, chest: null, tickOnTurn: opts?.tickOnTurn ?? false, roster, start: { ...pose } };
+  const st: W6State = { world, seed, tick: 0, m, rng, mode: 'explore', pose, prev: null, fight: null, chest: null, roster, start: { ...pose } };
   const start = opts?.start ?? (opts?.party ? 'stub' : 'create');
   if (start === 'create') {
     // the roster screen: the PCFILE header (record size, slot count, records' offset, slot flags) is in memory at A4-29130 as the game keeps it
@@ -1320,20 +1438,19 @@ function newGameState(world: W6World, seed: number, opts?: W6NewGame): W6State {
   party.forEach((t, i) => writeCharacter(c, i, t, id => itemRecord(world, id), lootItem(world), world.equip));
   // formation positions 0..n-1 (engine choice; screens such as the rest screen take each member's portrait tiles from them)
   party.forEach((_, i) => m.w16(G(-15318) + 2 * i, i));
-  enterDungeon(st);
+  enterDungeon(st, () => undefined);
   st.tick = 0; m.wrote.clear();
   return st;
 }
 
 /** the new-game globals and the first level, once the party is in memory */
-function enterDungeon(st: W6State): void {
+function enterDungeon(st: W6State, emit: Emit): void {
   const m = st.m;
   m.w16(G(-3114), 0);
   m.w16(G(-18610), 5); m.w16(G(-18608), 5);
   m.w32(G(-18302), 0);
-  m.w16(G(-18148), 0xffff);
   enterLevel(st, st.pose.level);
-  toExplore(st, () => undefined, false);
+  toExplore(st, emit, false);
 }
 
 // ---- the saved game (game-rules 38) -----------------------------------------------------------------------------------------------------------------------------------------
@@ -1353,6 +1470,9 @@ function newImage(w: W6World): Uint8Array {
     if (l < LEVELS) out.set(w.scenario.subarray(SEC3.off + l * SEC3.size, SEC3.off + (l + 1) * SEC3.size), p);
     p += SEC3.size;
   }
+  // the party block (PARTY_WORDS): level, absolute, local, region, facing, and the same again as the position before (A4-18324..)
+  const n = W6_NEW_GAME_START, q = newGamePose(w), L = w.levels[n.level], at = [L.origin.x + q.x, L.origin.y + q.y, n.localX, n.localY, n.region, n.facing];
+  [n.level, ...at, n.level, ...at].forEach((v, k) => { out[p + 2 * k] = v >> 8; out[p + 2 * k + 1] = v & 0xff; });
   return out;
 }
 /** LAB_039E into the engine's memory (the screen it draws is the shell's: the message line and the member boxes) */
@@ -1382,10 +1502,10 @@ function resumeGame(st: W6State, emit: Emit): void {
   st.pose = { level: lv, x: s16(m.u16(G(-18338))) - L.origin.x, y: s16(m.u16(G(-18336))) - L.origin.y, facing: s16(m.u16(G(-18328))) & 3 };
   if (lv !== 8) m.w16(G(-18136), 0);   // LAB_073F, CODE+0x10584
   st.pm = null; st.mode = 'explore'; st.prev = null; st.fight = null; st.chest = null; st.fountain = null;
-  m.w16(G(-18610), 5); m.w16(G(-18608), 5); m.w16(G(-18148), 0xffff);
-  enterLevel(st, lv);
-  toExplore(st, () => undefined, false);
+  m.w16(G(-18610), 5); m.w16(G(-18608), 5);
   emit('resumed', { party: partySize(m), level: lv, x: st.pose.x, y: st.pose.y });
+  enterLevel(st, lv);
+  toExplore(st, emit, false);
 }
 
 // ---- the roster screen and character creation (game-rules 13) -------------------------------------------------------------------------------------------------------------
@@ -1395,6 +1515,30 @@ const rosterFlag = (st: W6State, slot: number): number => st.m.u8(G(FLAGS) + slo
 function rosterFile(st: W6State): Uint8Array {
   for (let s = 0; s < 16; s++) st.roster[8 + s] = rosterFlag(st, s);
   return st.roster;
+}
+/** the roster as the shell keeps it between games: nobody in a party (the game writes the flags to the file only when a character is made or deleted) */
+export function rosterToKeep(st: W6State): string {
+  const f = rosterFile(st).slice();
+  for (let k = 8; k < 24; k++) if (f[k] === 2) f[k] = 1;
+  return toB64(f);
+}
+const rosterData = (t: string): Uint8Array | null => {
+  let b: Uint8Array;
+  try { b = b64(t); } catch { return null; }
+  return b.length >= 24 + 16 * 432 && b[0] === 1 && b[1] === 0xb0 && b[2] === 0 && b[3] === 16 ? b : null;
+};
+/**
+ * The party is let go (state 7, or after the graveyard): back at the party menu, nobody in it. The members' roster entries are free to pick again, as they
+ * were made: the game leaves them marked "in the party" until it is started anew and reads its roster file again (engine choice: here at once).
+ */
+function partyLetGo(st: W6State): void {
+  const m = st.m;
+  m.w16(G(-15306), 0); m.w16(G(-18610), 4);
+  for (let k = 0; k < 6; k++) m.w16(G(-15330) + 2 * k, 0xffff);
+  for (let k = 0; k < 16; k++) if (rosterFlag(st, k) === 2) m.w8(G(FLAGS) + k, 1);
+  rosterFile(st);
+  st.fight = null; st.chest = null; st.fountain = null; st.npc = null; st.camp = null; st.opts = null; st.puzzle = null; st.lvl = null; st.prev = null;
+  st.mode = 'create'; st.pm = newPartyMenu(st);
 }
 const recName = (r: Uint8Array): string => { let n = ''; for (let k = 0; k < 8 && r[k]; k++) n += String.fromCharCode(r[k]); return n; };
 
@@ -1472,8 +1616,8 @@ function doPartyMenu(st: W6State, input: PartyInfo['inputs'][number], emit: Emit
       // LAB_039E(0): the dungeon as NEWGAME.DBS has it, whatever an earlier game of this session changed; the party stays as formed
       readGame(st, newImage(st.world), 'new');
       if (st.start) st.pose = { ...(st.start as Pose) };
-      enterDungeon(st);
       emit('begin', { party: now });
+      enterDungeon(st, emit);
       return;
     case 'training':
       st.pm = newTraining(st, run.at.mouse);
@@ -1535,8 +1679,8 @@ function doCreate(st: W6State, cmd: W6Cmd, emit: Emit): void {
       if (count < 1) return refuse('no party');
       st.mode = 'explore';
       st.pm = null;
-      enterDungeon(st);
       emit('begin', { party: count });
+      enterDungeon(st, emit);
       return;
     default: return refuse('at the roster');
   }
@@ -1660,7 +1804,7 @@ function createView(st: W6State): CreateView {
 
 // ---- save / restore -------------------------------------------------------------------------------------------------------------------------------------------------------------
 function saveState(st: W6State): Uint8Array {
-  const o = { v: 3, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, camp: st.camp ?? null, puzzle: st.puzzle ?? null, opts: st.opts ?? null, lvl: st.lvl ?? null, mouse: st.mouse ?? 1, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
+  const o = { v: 3, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, camp: st.camp ?? null, puzzle: st.puzzle ?? null, opts: st.opts ?? null, lvl: st.lvl ?? null, mouse: st.mouse ?? 1, mem: diffRuns(st.m, st.world.base),
     roster: toB64(st.roster), pm: st.pm ?? null, disk: st.disk ?? null, start: st.start };
   return new TextEncoder().encode(JSON.stringify(o));
 }
@@ -1672,7 +1816,7 @@ function restoreState(world: W6World, bytes: Uint8Array): W6State {
   const rng = new W6Rng(o.rng);
   // v1 saves (before creation) carry no roster: they start from the world's roster file
   const roster = o.roster ? b64(o.roster) : (world.pcfile ?? emptyPcFile()).slice();
-  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, puzzle: o.puzzle ?? null, opts: o.opts ?? null, lvl: o.lvl ?? null, mouse: o.mouse ?? 1, tickOnTurn: o.tickOnTurn, roster, pm: o.pm ?? null, disk: o.disk ?? null, start: o.start };
+  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, puzzle: o.puzzle ?? null, opts: o.opts ?? null, lvl: o.lvl ?? null, mouse: o.mouse ?? 1, roster, pm: o.pm ?? null, disk: o.disk ?? null, start: o.start };
   // a save from before the chest screen: the screen from its start, on the record the engine had put at CHEST_ADDR
   if (st.chest && !st.chest.screen) st.chest.screen = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1, rec: Array.from({ length: 40 }, (_, k) => st.m.u8(CHEST_ADDR + k)), flow: 'chest' };
   if (m.u16(G(-18604)) === 0) m.w16(G(-18604), PAUSE_WORD);
@@ -1690,6 +1834,8 @@ function restoreState(world: W6World, bytes: Uint8Array): W6State {
     if ((o.mode as string) === 'loot') { st.mode = 'explore'; if (found) beginTreasure(st, 'handout', () => undefined); }
     else if (st.lvl && found) st.lvl.loot = true;
   }
+  // saves made before a new game's start was read from NEWGAME.DBS's party block: the old default (after the ending's text) gives way to it
+  if (st.start?.level === 12 && st.start.x === 17 && st.start.y === 15 && st.start.facing === 2) st.start = { ...newGamePose(world) };
   // saves from before the party menu (made on a text roster screen) open the menu, their party as it stands
   if (st.mode === 'create' && !st.pm) st.pm = newPartyMenu(st);
   // a save from before the creation screens may hold a creation shown as text (`create`): it is dropped, and the player is back at the roster menu
@@ -1721,8 +1867,9 @@ function buildWorld(files: FileSet, a: W6Assets | undefined): W6World {
   const wfont = [0, 1, 2, 3, 4].map(k => opt(`WFONT${k}.EGA`)), wport = [1, 2, 3].map(k => opt(`WPORT${k}.EGA`));
   // mazedata.ega: the top strip's cels (msgwin.ts topStrip); optional within the screen files
   const mazedata = opt('mazedata.ega');
+  const grave = opt('GRAVEYRD.EGA');
   const screenFiles = wfont.every(Boolean) && wport.every(Boolean) ? { wfont: wfont as Uint8Array[], wport: wport as Uint8Array[], ...(mazedata ? { mazedata } : {}), ...(pics.some(Boolean) ? { pics } : {}) } : undefined;
-  return { screenFiles, ...(sounds.size ? { sounds } : {}), base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, acOpen, sheetClasses, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
+  return { screenFiles, ...(grave?.length === 0x8000 ? { graveyard: grave } : {}), ...(sounds.size ? { sounds } : {}), base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, acOpen, sheetClasses, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
 }
 
 export function makeEngine(assets?: W6Assets): Engine<W6World, W6State, W6Cmd, W6Event, W6View> & { withAssets(a: W6Assets): ReturnType<typeof makeEngine> } {
@@ -1754,11 +1901,13 @@ export const W6Engine = makeEngine();
 /** parse the walker's level files (`dungeon/levelNN.json`) */
 export const parseLevels = (raws: unknown[]): W6Level[] => raws.map(parseLevel);
 
+const plainText = (t: string): string => t.replace(/~.?/g, ' ').replace(/[^\x20-\x7e]|[\^_|]/g, ' ').replace(/\s+/g, ' ').trim();
 export function describeEvent(e: W6Event): string {
   const t = (k: string) => String(e[k] ?? '');
   switch (e.what) {
     case 'step': return `steps to (${e.x},${e.y})`;
     case 'turn': return `turns ${'NESW'[e.facing as number]}`;
+    case 'view': case 'wait': return '';   // the shell's playback
     case 'bump': return 'ouch';
     case 'locked': return 'the door is locked';
     case 'bounce': return 'the way is barred';
@@ -1766,7 +1915,8 @@ export function describeEvent(e: W6Event): string {
     case 'door-open': return 'the door opens';
     case 'teleport': return `teleported${e.to !== null && e.to !== undefined ? ` to level ${e.to}` : ''} (${e.x},${e.y})`;
     case 'warp': return 'the party is carried elsewhere';
-    case 'message': return `message ${e.id}${e.text ? `: ${e.text}` : ''}`;
+    // the printers' control characters (msgwin.ts: `^` colour, `_` a space, `~` sound, line and page ends) are not text
+    case 'message': return Array.isArray(e.parts) ? (e.parts as { text: string }[]).map(p => p.text).join(' ') : e.text ? plainText(String(e.text)) : `message ${e.id}`;
     case 'wandering': return `wandering monsters (id ${e.id})`;
     case 'advance': return `${t('name')} ${e.count === 1 ? 'moves' : 'move'} up`;
     case 'treasure': return e.chest ? 'a chest' : e.flow === 'spot' ? 'a treasure' : 'the fight is over';
@@ -1786,6 +1936,8 @@ export function describeEvent(e: W6Event): string {
     case 'victory': return `victory (xp pool ${e.xpPool})`;
     case 'level-up': return `${t('name')} reaches level ${e.level}`;
     case 'member-died': return `${t('name')} dies`;
+    case 'fight-sheet': return `member ${(e.member as number) + 1} changes equipment`;
+    case 'graveyard-left': return 'back at the party menu';
     case 'party-wiped': return 'the party is lost';
     case 'loot': return `treasure: ${(e.items as string[]).join(', ') || 'gold only'}`;
     case 'taken': return `${(e.who as number) + 1} takes ${t('name')}`;
@@ -1829,7 +1981,7 @@ export function describeEvent(e: W6Event): string {
     case 'training': return 'training: the roster menu';
     case 'training-left': return 'back to the party menu';
     case 'roster-edit': return `${t('name')} is changed`;
-    case 'menu-item-unavailable': return 'there is nothing to quit to here';
+    case 'menu-item-unavailable': return e.item === 'quitTitle' ? 'the title pages are not shown here' : 'to leave the game use "Back to games"';
     default: return e.what;
   }
 }
@@ -1845,7 +1997,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Fountain member pick (LAB_0768) and the turn rescan (CODE+0x140d8)', grade: 'code', note: 'the pick is a command (drink / fountainLeave), its argument 0x7ff is read as any member (hyp); the drink prompt opens after the rest of the cell\'s slots (hyp)' },
   { area: 'Entity kinds 12 (LAB_0674, picks from a list) and 13 (LAB_068C, a typed line)', grade: 'harness', note: 'puzzles.ts, puzzle-run.ts, game-rules 44; synthetic vectors only; puzzle mode: menuKey / menuClick, replayed and saved, the scan goes on behind the slot; needs the decoded messages' },
   { area: 'Scripted-spot regions and zone indicator', grade: 'harness', note: 'game-rules 11.2; armed at level load (LAB_073F, code)' },
-  { area: 'Per-step world tick: hunger, regen, poison, forced camp, wipe', grade: 'harness', note: 'stepTick; whether turning in place also ticks is open (option tickOnTurn, default off)' },
+  { area: 'Per-step world tick: hunger, regen, poison, forced camp, wipe', grade: 'harness', note: 'stepTick; every pass of the exploration loop runs it: steps, turns, refused steps and the options menu (LAB_08CD -> LAB_08AA, code)' },
   { area: 'Wandering encounters (0.5 percent per step) and the pick', grade: 'harness', note: '10.4' },
   { area: 'Encounter start, groups, companions, identification', grade: 'harness', note: 'LAB_0A31 on the real monster records of scenario.dbs; formation cells and pictures are presentation (not modelled)' },
   { area: 'Combat round: planner, order of play, executor, attack resolver, weapon effects, status', grade: 'harness', note: 'CombatWorld.gameRound adopted over the engine\'s own memory; parity-tested' },

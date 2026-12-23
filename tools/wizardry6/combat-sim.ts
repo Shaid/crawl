@@ -316,13 +316,16 @@ export class CombatWorld {
    * (the game takes it from the UI): each living member swings its first hand at the first living monster.
    * Spell, breath, hide, run and item actions are not wired here (monsters in this sim never pick them).
    */
-  gameRound(opts?: { ordered?: boolean }): Effect[] {
+  gameRound(opts?: { ordered?: boolean; resume?: boolean }): Effect[] {
     const { a4 } = LAYOUT; const m = this.mem; const ctx = { m, rng: this.rng, a4 };
     m.w16(a4 - 18610, 0xd);
     // party plan (policy): the game reads it from the menus; default = swing at the first living monster.
     // `ordered`: the party's pseudo-records already hold the orders of the game's menu (combat-menu.ts LAB_0C05); the stand-in is skipped
-    if (!opts?.ordered) this.orderParty();
-    planMonsters(ctx);
+    // `resume`: the main loop runs the driver (state 0xd) again after an equip order's sheet; the plans stand, and a member's action slot (+33) says what is still to do
+    if (!opts?.resume) {
+      if (!opts?.ordered) this.orderParty();
+      planMonsters(ctx);
+    }
     const ret = { cast: 0, breath: 0 };
     return runRound(ctx, ret, (e) => {
       // LAB_0DFE (CODE+0x225f8) after a party member's action: LAB_0D6A (CODE+0x20bfa) copies the member's combat struct back into its record (the same

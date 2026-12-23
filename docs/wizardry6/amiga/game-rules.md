@@ -1090,13 +1090,13 @@ Done in pass 36, section 44.
 | Kind 3's after-step `LAB_1D52` | **harness** | `entities2.ts` `treasureSpotTaken` |
 | State 0x15 chain `LAB_1B3A` -> `LAB_1DA4` -> `LAB_1D76` -> `LAB_1D5C` / roll / `LAB_1D52` | **code** | 20.3; `remake/engine.ts` `treasureSpot` / `takeTreasure` |
 | The turn rescan: turning to face `-18312` sets `-10896` and rewinds the cursor (`CODE+0x140d8`); the level load sets `-18312` = -1 (`LAB_0741`, `CODE+0x1045a`) | **code** | `engine.ts` turn |
-| The fountain pick `LAB_0768(0x7ff, 1)` offers every member; the prompt opens after the cell's other slots | **hyp** | `engine.ts` fountain mode |
+| The fountain pick `LAB_0768(0x7ff, 1)` offers every member; the prompt opens after the cell's other slots | **hyp** | `engine.ts` fountain mode (the ported member pick by keys or clicks since 2026-12-24) |
 | State 0x12 -> `LAB_1811` = the NPC module | **code** (entry), content **open** | 20.4 |
 | Kinds 12, 13 | harness | 44 |
 
 ### 20.7 In the remake
 
-`runEntity` runs the ported handlers; their message box and row-18 lines go through the existing message layer, the message-window lines become `message` events with `routine: 'window'` (logged, not drawn), the notice an event `notice`. A successful step sets the moved flag `-10896` (so kind 2 runs, as in the game); kind 2's moves and turns are read back into the pose (`pushed`, `spun`). The walls the movement reads are rebuilt from the maze block in memory (`planesOf`, cached per state and level, dropped when a handler changes the block, `map-changed`); saves carry the memory, so the edits persist. The 3D view still draws the level files (TODO `w6-remake-view`). State 8 ends the game (`party-wiped`). The fountain is a mode: `drink` (a member) and `fountainLeave` commands (keys 1-6 + Return, L / Esc). State 0x15 reads the real section-7 record: a chest when byte 39 > 0 (the existing chest commands; opening runs the roll and `LAB_1D52`), else the roll at once. Turning to face a gated entity rescans the cell.
+`runEntity` runs the ported handlers; their message box and row-18 lines go through the existing message layer, the message-window lines become `message` events with `routine: 'window'` and their `parts` (text and pen; drawn by `msg-layer.ts` since 2026-12-24), the notice an event `notice`. A successful step sets the moved flag `-10896` (so kind 2 runs, as in the game); kind 2's moves and turns are read back into the pose (`pushed`, `spun`). The walls the movement reads are rebuilt from the maze block in memory (`planesOf`, cached per state and level, dropped when a handler changes the block, `map-changed`); saves carry the memory, so the edits persist. The 3D view still draws the level files (TODO `w6-remake-view`). State 8 ends the game (`party-wiped`). The fountain is a mode: `drink` (a member) and `fountainLeave` commands (keys 1-6 + Return, L / Esc). State 0x15 reads the real section-7 record: a chest when byte 39 > 0 (the existing chest commands; opening runs the roll and `LAB_1D52`), else the roll at once. Turning to face a gated entity rescans the cell.
 
 ### 20.8 Rerun
 
@@ -2629,7 +2629,7 @@ Consequences:
 
 ### 46.5 Verification
 
-`oracle/roundplay.py` runs the game's own round (`LAB_0C9F`'s end, `LAB_102D`, `LAB_0AB0`, `LAB_0A9E`) under Unicorn, with scene, windows, text, bursts and missiles real, and records at the start of every scene step the generator's words and a hash of the display. The committed `roundplay-vectors.json` holds 38 cases (58 rounds, 113,500 compared steps; numbers and hashes), all equal at every step: swords, spells, items, hide, run, swap, summons, group clouds, allies, group advances. Rounds that end at an equip order's sheet are compared up to it.
+`oracle/roundplay.py` runs the game's own round (`LAB_0C9F`'s end, `LAB_102D`, `LAB_0AB0`, `LAB_0A9E`) under Unicorn, with scene, windows, text, bursts and missiles real, and records at the start of every scene step the generator's words and a hash of the display. The committed `roundplay-vectors.json` holds 38 cases (57 rounds and the second halves of 5 of them, 110,138 compared steps; numbers and hashes), all equal at every step: swords, spells, items, hide, run, swap, summons, group clouds, allies, group advances. An equip order's sheet ends the driver in the middle of a round; its second run is an entry of its own (46.7).
 
 Five more committed cases cover the four cloud kinds and the shield line, and one (case 55 of the list) is the fight that showed the clouds were ignored.
 
@@ -2672,13 +2672,15 @@ Headless Chromium through the shell (`?launch=wizardry6&w6start=stub`), screensh
 | Lines only the wider run reaches (silenced, summon refused, some item lines, swap) | **harness** (not in the committed set) |
 | Lines no run reaches: dodge, one of the shield lines (`0xc8c`), the cloud spell's own two lines, two item lines, the spell's surprise line | **code** |
 | No idle draws while the order menu waits | engine choice |
-| An equip order: the round driver returns with state 0x11 (the member's sheet) | **harness** up to that point; what follows is not ported |
+| An equip order: the round driver returns with state 0x11 (the member's sheet), and the driver's second run after it | **harness** (generator and display at every step, 5 cases) |
+| The first ~15 scene steps' picture after the sheet | **hyp** (both sides start from the bare view) |
 | A click or Return ending a delay | **code** |
 
 Open:
 
 - `w6-menu-idle-frames`: the order menu's idle animation uses the view's own layer and is not compared step by step.
-- `w6-combat-equip-sheet`: an equip order in a fight ends the game's round driver with state 0x11. The engine shows the line, opens no sheet and goes on with the order of play.
+
+> **Correction (2026-12-24):** earlier builds opened no sheet and dropped every action still due in the round. The main loop (CODE+0x146e) runs `LAB_1294` for state 0x11; `LAB_14FE` copies A4-18608 (0xd) to the state as it opens (CODE+0x38930), offers six commands and leaving in a fight (CODE+0x38a78), and the main loop then calls `LAB_102D` again. The driver starts at tick 100 with the plans and action slots (+33) as they stand, so whoever has acted does not act again; the allies' frame and the planning of `LAB_0C9F` do not run a second time. The engine does the same (`doRound` with `resume`, the sheet in the `options` mode's replay, saved).
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

@@ -44,8 +44,9 @@ export function recordRound(st: W6State, snap: RoundSnapshot, view: Uint8Array |
   // the screen as LAB_0C9F leaves it: the combat windows, the order menu's windows, the allies' line under the shrunken view
   const om = new MenuBytes(m);
   const cw = combatOpen(screen, windows);
-  roundOpen(screen, windows, cw, om, A4, msg);
-  const allies = haveAllies(om, A4);
+  if (snap.resume) roundClose(screen, windows, cw);   // after an equip order's sheet the driver goes on without an order menu
+  else roundOpen(screen, windows, cw, om, A4, msg);
+  const allies = !snap.resume && haveAllies(om, A4);
   if (allies) allyShrink(screen, windows, cw, om, A4, msg);
   screen.flush();
   if (view) { drawViewPixels(screen, view); screen.present(windows.view); }
@@ -74,8 +75,8 @@ export function recordRound(st: W6State, snap: RoundSnapshot, view: Uint8Array |
     })(),
     text,
     ui: { s: screen, ws: windows, cw, msg },
-    begin: () => { roundClose(screen, windows, cw); screen.flush(); },
-  }));
+    begin: () => { if (!snap.resume) roundClose(screen, windows, cw); screen.flush(); },
+  }), snap.resume);
   screen.flush();
   keep();
   return { frames, steps, end: twin };

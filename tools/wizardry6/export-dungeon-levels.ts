@@ -205,8 +205,8 @@ export function exportDungeonLevels(dataDir: string): void {
       }],
       provenance,
       // W6-specific extension (not part of the shared schema): the move
-      // port's entity/teleport/trigger data, and -- level 12 only -- the
-      // game's own new-party start pose (CODE+0x4212a).
+      // port's entity/teleport/trigger data, and -- level 0 only -- the
+      // game's own new-game start pose (the party block of NEWGAME.DBS).
       w6: {
         links: links[lvl.id],
         entrance: entranceFor(lvl, levels, links),
@@ -253,15 +253,15 @@ function newGameStart(lvl: MazeLevel, d: DenseLevel): { x: number; y: number; fa
 }
 
 /**
- * A level's default walker entrance: level 12 = the game's own new-party
- * start (CODE+0x4212a); any other level = the first teleport arrival from a
+ * A level's default walker entrance: level 0 = the game's own new-game
+ * start (the party block of NEWGAME.DBS); any other level = the first teleport arrival from a
  * different level that is enabled at new game (lowest source level, then
  * entity index), facing the
  * first direction the move port lets the party step. `null` if no level
  * links into it (the walker then falls back to a plane scan).
  */
 function entranceFor(d: DenseLevel, levels: MazeLevel[], links: W6LevelLinks[]): { x: number; y: number; facing: number; source: string } | null {
-  if (d.id === W6_NEW_GAME_START.level) return { ...newGameStart(levels[d.id]!, d), source: 'new-game start pose (CODE+0x4212a)' };
+  if (d.id === W6_NEW_GAME_START.level) return { ...newGameStart(levels[d.id]!, d), source: 'new-game start pose (NEWGAME.DBS party block)' };
   for (const src of links) {
     if (src.level === d.id) continue;
     for (let k = 0; k < src.teleportDest.length; k++) {

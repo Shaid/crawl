@@ -28,13 +28,15 @@ import type { EquipTables } from '../equip';
 import type { SheetClassTables } from '../sheet-edit';
 import { forceDoor, pickLock, type LockPolls } from '../thief';
 import type { Ctx } from '../planner';
-import { MenuBytes } from './menu';
+import { MenuBytes, inputMode } from './menu';
 import { headlessNpcTarget, type NpcTarget } from './npc-run';
 import { A4 } from './image';
 
 /** the end of a paced rest: the step (pass or key test, counted from 0) at which the player ended it, -1 = never */
 export type RestInput = { rest: number };
-export interface OptInfo { rng0: [number, number, number]; inputs: (OptInput | RestInput)[]; mouse: number; paced?: boolean }
+export interface OptInfo { rng0: [number, number, number]; inputs: (OptInput | RestInput)[]; mouse: number; paced?: boolean;
+  /** the sheet an equip order opens in a fight (state 0x11, back to 0xd): the member's place; no options menu before it */
+  sheet?: number }
 /** a paced rest being waited for: the screen's steps over a copy of the layer, and what it asks to be heard and redrawn */
 export interface RestLive { steps: Generator<RestStep, number, boolean | undefined>; fx: Effect[] }
 export interface OptRun { mem: MenuBytes; rng: W6Rng; wait: OptWait | SheetWait | null; done: boolean; fx: Effect[]; item: number; target: NpcTarget; disk?: Uint8Array; rest?: RestLive }
@@ -70,7 +72,8 @@ export function runOptions(base: W6Bytes, info: OptInfo, deps: OptDeps, target?:
   if (m.u8(A4 - 10874) === 0) { keys.forEach((b, k) => m.w8(A4 - 10874 + k, b)); m.w8(A4 - 10874 + keys.length, 0); }
   if (!(m.u8(A4 - 18600) & 0x10)) m.w8(A4 - 18600, m.u8(A4 - 18600) | 0x10);
   const g = (function* (): Generator<OptWait | SheetWait, number, OptInput> {
-    const item = yield* optionsMenu({ s: t.screen, ws: t.windows, m, a4: A4, msg: deps.msg, random: (n) => rng.random(n), fx });
+    if (info.sheet !== undefined) { m.w16(A4 - 18610, 0x11); m.w16(A4 - 18608, 0xd); m.w16(A4 - 15304, info.sheet); }
+    const item = info.sheet !== undefined ? -1 : yield* optionsMenu({ s: t.screen, ws: t.windows, m, a4: A4, msg: deps.msg, random: (n) => rng.random(n), fx });
     if (deps.sheet && m.u16(A4 - 18610) === 0x11) {
       const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(A4 - 30602 + 2 * k)));
       // the sheet's waits take keys and clicks only (never the member pick's `pick` answer)
@@ -114,7 +117,9 @@ export function runOptions(base: W6Bytes, info: OptInfo, deps: OptDeps, target?:
       continue;
     }
     if (k >= info.inputs.length) return { mem: m, rng, wait: w, done: false, fx, item: -1, target: t, disk };
-    r = g.next(info.inputs[k++]! as OptInput);
+    const inp = info.inputs[k++]! as OptInput;
+    inputMode(m, inp);
+    r = g.next(inp);
   }
 }
 
@@ -139,7 +144,9 @@ export function runLevelUp(base: W6Bytes, info: LevelInfo, deps: LevelDeps, targ
   for (let r = g.next(); ;) {
     if (r.done) return { mem: m, rng, wait: null, done: true, fx };
     if (k >= info.inputs.length) return { mem: m, rng, wait: r.value, done: false, fx };
-    r = g.next(info.inputs[k++] as never);
+    const inp = info.inputs[k++]!;
+    inputMode(m, inp);
+    r = g.next(inp as never);
   }
 }
 

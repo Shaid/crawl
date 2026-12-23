@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { haveLevels, haveRetail, loadAssets, retailFiles, RETAIL_DIR } from '../remake/node-files';
 import { adopt, doRound, itemRec, makeEngine, type RoundSnapshot, type W6State, type W6World } from '../remake/engine';
+import { takeRoundSnapshot } from '../remake/engine';
 import { recordRound } from '../remake/round-view';
 import { diffRuns } from '../remake/image';
 import { W6Rng } from '../rules';
@@ -97,7 +98,9 @@ export function viewPattern(seed: number): Uint8Array {
 
 const sha = (b: Uint8Array | string): string => createHash('sha256').update(b).digest('hex').slice(0, 16);
 
-export interface RoundInput { mem: [number, string][]; rng: number[]; view: number; over?: boolean }
+export interface RoundInput { mem: [number, string][]; rng: number[]; view: number; over?: boolean;
+  /** the rest of the round before, after an equip order's sheet (left at once): the game runs its driver again on the machine as it stands */
+  resume?: boolean }
 export interface RoundTrace {
   /** one entry per scene step: the generator's three words and the display's hash */
   steps: [number, number, number, string][];
@@ -130,16 +133,23 @@ export function runCase(E: ReturnType<typeof makeEngine>, w: W6World, c: PlayCas
     f.menu = null;
     st.m.w16(A4_18602, st.m.u8(A4_29901));   // the delay word, as the engine sets it before a round
     st.m.w16(A4 - 10862, 0); st.m.w16(A4 - 10840, 0);   // consumed by the entry animation before the first order menu
+    const play = (snap: RoundSnapshot, input: RoundInput): void => {
+      const trace: RoundTrace = { steps: [], end: { rng: [], disp: '', state: 0 } };
+      const shots: Uint8Array[] = [];
+      keep?.push(shots);
+      const rec = recordRound(st, snap, viewPattern(c.view), (disp, rng) => { if (keep) shots.push(disp.slice()); trace.steps.push([rng[0]!, rng[1]!, rng[2]!, sha(disp)]); })!;
+      trace.end = { rng: [...rec.end.rng.s], disp: sha(rec.frames[rec.frames.length - 1]!.disp), state: rec.end.m.u16(A4 - 18610) };
+      rounds.push({ input, trace });
+      ends = rec.end.rng.s.join();
+    };
+    let ends = '';
     const snap: RoundSnapshot = { mem: new Map(st.m.b), rng: [...st.rng.s] as [number, number, number], fight: structuredClone(f), ordered: true };
     const input: RoundInput = { mem: diffRuns(st.m, w.base), rng: [...st.rng.s], view: c.view };
-    const trace: RoundTrace = { steps: [], end: { rng: [], disp: '', state: 0 } };
-    const shots: Uint8Array[] = [];
-    keep?.push(shots);
-    const rec = recordRound(st, snap, viewPattern(c.view), (disp, rng) => { if (keep) shots.push(disp.slice()); trace.steps.push([rng[0]!, rng[1]!, rng[2]!, sha(disp)]); })!;
-    trace.end = { rng: [...rec.end.rng.s], disp: sha(rec.frames[rec.frames.length - 1]!.disp), state: rec.end.m.u16(A4 - 18610) };
-    rounds.push({ input, trace });
+    play(snap, input);
     doRound(st, () => undefined, true);
-    if (st.mode === 'combat' && (st.rng.s.join() !== rec.end.rng.s.join())) problems.push(`round ${k}: the recording's generator differs from the engine's`);
+    // an equip order: its sheet is left by its last entry (the cursor's default), and the rest of the round is another recording
+    while ((st.mode as string) === 'options' && st.opts?.sheet !== undefined) { E.step(st, [{ kind: 'menuKey', key: 13 }]); play(takeRoundSnapshot(st)!, { mem: [], rng: [], view: c.view, resume: true }); }
+    if (st.mode === 'combat' && (st.rng.s.join() !== ends)) problems.push(`round ${k}: the recording's generator differs from the engine's`);
   }
   return { rounds, problems };
 }

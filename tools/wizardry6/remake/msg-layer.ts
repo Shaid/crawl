@@ -10,7 +10,7 @@
  * Pure (no DOM): the shell view drives it and draws `live`.
  */
 import { messageBox, PageWait, stripMessage, stripClear, type W6BoxStep, type W6Ticker } from '../msgwin';
-import type { W6Screen, W6PlayWindows } from '../screen';
+import type { W6Screen, W6PlayWindows, W6Win } from '../screen';
 import { A4 } from './image';
 import { stripSound } from './sound';
 import type { W6State, W6Event } from './engine';
@@ -36,13 +36,44 @@ export class W6MessageLayer {
   /** a box is up or waiting: the game is inside LAB_05B1 and takes no commands */
   busy(): boolean { return this.box !== null || this.queue.length > 0; }
 
+  /** a wall or lock line stands on row 18 for its time (the game waits inside LAB_07A9) */
+  pausing(): boolean { return this.strip !== null; }
+
+  private win: W6Win | null = null;
+  /** the wide window a cell's hazards and notices print in (LAB_061D / LAB_05DF: 40 x 5 at row 19, over the message and command windows): one centred line on its row 1 */
+  private windowLine(live: W6Live, parts: readonly { text: string; pen: number }[]): void {
+    const s = live.screen;
+    this.win ??= s.create(0, 0x13, 0x28, 5, 0x14, -1, 0, 0);
+    s.fill(this.win, 0x20, 3, 0);
+    const len = parts.reduce((n, p) => n + p.text.length, 0) + parts.length - 1;
+    s.gotoxy(this.win, 20 - Math.trunc((len + 1) / 2), 1);
+    parts.forEach((p, k) => s.putsText(this.win!, Uint8Array.from((k ? ' ' : '') + p.text, ch => ch.charCodeAt(0) & 0xff), p.pen));
+    s.flush();
+    this.version++;
+  }
+  /** the cell's scan is over: its window goes (the caller rebuilds the screen); says whether there was one */
+  closeWindow(live: W6Live | null): boolean {
+    if (!this.win) return false;
+    if (live) { live.screen.destroy(this.win, 0); this.version++; }
+    this.win = null;
+    return true;
+  }
+
   /** the engine's events of one frame, in order */
   events(st: W6State, evs: readonly W6Event[], live: W6Live | null): void {
     let zoneSeen = false, stepped = false;
     for (const e of evs) {
       if (e.what === 'message' && e.routine === 'box') this.queue.push({ id: Number(e.id), mode: Number(e.mode ?? 0) });
       else if (e.what === 'message' && e.routine === 'strip') { this.zone = Number(e.id); zoneSeen = true; if (live) { stripMessage(live.screen, live.windows, this.zone, id => st.world.msg?.(id)); this.version++; } }
-      else if ((e.what === 'bump' || e.what === 'locked' || e.what === 'bounce') && Number(e.message) > 0 && live) {
+      else if (e.what === 'message' && e.routine === 'window' && live && Array.isArray(e.parts)) this.windowLine(live, e.parts as { text: string; pen: number }[]);
+      else if (e.what === 'notice' && live && e.format) this.windowLine(live, [{ text: String(e.format).replace('^', String(e.name)), pen: 5 }]);
+      else if (e.what === 'drink' && live && Number(e.result) > 0) {
+        // LAB_069A: the line on row 18, sound 0, then the pause word's wait
+        this.onSound?.({ kind: 'sound', n: 0 });
+        stripMessage(live.screen, live.windows, Number(e.result), id => st.world.msg?.(id));
+        this.strip = { ticks: Math.max(1, st.m.s16(A4 - 18604) * 5) };
+        this.version++;
+      } else if ((e.what === 'bump' || e.what === 'locked' || e.what === 'bounce') && Number(e.message) > 0 && live) {
         this.onSound?.({ kind: 'sound', n: stripSound(e.what, Number(e.message)) });   // LAB_07A9: the line, then its sound
         stripMessage(live.screen, live.windows, Number(e.message), id => st.world.msg?.(id));
         const delay = e.what === 'locked' ? Math.trunc(st.m.s16(A4 - 18604) / 2) : 2;

@@ -197,9 +197,9 @@ export function entityVisits(only?: { level: number; slot: number }): EntityVisi
       if (![10, 21, 23].includes(kind) || !o) continue;
       const x = o.x + m0.u8(base + 1008 + i), y = o.y + m0.u8(base + 1152 + i);
       if (x < 0 || y < 0 || x >= L.width || y >= L.height || (L.planes.region?.[y * L.width + x] ?? -1) < 0) continue;
-      const st = E.newGame(world, 7 + i, { start: 'stub' });
-      E.step(st, [{ kind: 'warp', level: lv, x, y, facing: 0 }]);
-      if (st.pose.level !== lv) continue;
+      // the handler on its own: placed on its square without entering the dungeon (the opening closes a gate on level 0, and arriving scans the square's other slots)
+      const st = E.newGame(world, 7 + i, { start: 'create' });
+      st.mode = 'explore'; st.pose = { level: lv, x, y, facing: 0 };
       runMapEditSlot(st, i);
       const blk = L2_BASE + lv * L2_STRIDE, edits = editsOf(lv, off => st.m.u8(blk + off));
       if (edits.length) out.push({ level: lv, slot: i, kind, st, edits });

@@ -20,11 +20,12 @@ import type { W6Screen } from '../screen';
 import { W6TriggerState, type W6LevelLinks } from '../movement';
 import type { CellPlanes } from '../evaluate-cell';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
-import { W6Engine, npcDeps, viewPlanes, takeRoundSnapshot, type W6State, type W6View } from './engine';
+import { W6Engine, npcDeps, rosterToKeep, viewPlanes, takeRoundSnapshot, type ViewShot, type W6State, type W6View } from './engine';
 import { DELAY_STEP_MS } from '../sound-calls';
 import { MENU_KEYS } from './menu';
 import { screenKey, playScreenOf, drawTop, shownCells, topInputs } from './screen-view';
 import { W6MessageLayer, type W6Live } from './msg-layer';
+import { stripMessage } from '../msgwin';
 import type { W6Event } from './engine';
 import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
 import { W6CombatScene, VIEW_RECT, FRAME_MS } from './combat-view';
@@ -41,6 +42,24 @@ const TICK_RESET: ReadonlySet<string> = new Set(['step', 'turn', 'bump', 'locked
 
 /** the spell pick's blink LAB_0AFA: once per two animation cycles of the wait loop (game-rules 19.1; the rate is hyp, as FRAME_MS) */
 const BLINK_MS = 2 * FRAME_MS;
+
+/** a full-screen .EGA picture: 4 planes of 0x2000 bytes, 40 bytes a row (decode-ega-screen.ts) */
+function showPicture(g: CanvasRenderingContext2D, b: Uint8Array): void {
+  const im = g.createImageData(320, 200);
+  for (let y = 0; y < 200; y++) for (let x = 0; x < 320; x++) {
+    const o = y * 40 + (x >> 3), k = 7 - (x & 7);
+    let v = 0;
+    for (let p = 0; p < 4; p++) v |= ((b[p * 0x2000 + o]! >> k) & 1) << p;
+    const c = SCREEN_PALETTE[v]!, i = 4 * (y * 320 + x);
+    im.data[i] = c.r; im.data[i + 1] = c.g; im.data[i + 2] = c.b; im.data[i + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+}
+
+/** the keys the title takes (all of them, whatever the game waits for: the shell has no key map to fall back on); the rest are the browser's */
+const GAME_KEYS = /^(Key[A-Z]|Digit\d|Numpad.*|Arrow.*|Enter|Escape|Backspace|Space|Minus|Equal|Quote|Comma|Period|Slash|Semicolon|Backslash|Bracket.*|Backquote|IntlBackslash)$/;
+/** the keys whose auto-repeat counts */
+const REPEATS = /^(Arrow.*|Key[WASDQE])$/;
 const BLINKING: ReadonlySet<string> = new Set(['realm', 'list', 'power']);
 
 /** the walker's 3D view (RGBA) as screen palette indices, for the drawing BitMap (the walker draws with the same 16 colours, palettes/mazedata.json) */
@@ -105,7 +124,12 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   // the door opening in progress: the pose before the step and the time into it (view only; the engine has already moved)
   let doorAnim: { pose: Pose; ms: number } | null = null;
   const held: W6Event[] = [];
-  const poseOf = (v: W6View): Pose => doorAnim ? doorAnim.pose : ({ level: v.pose.level, x: v.pose.x, y: v.pose.y, facing: v.pose.facing as 0 | 1 | 2 | 3 });
+  // a step's cell scan playing: what its handlers show, in order (the view after each move of the party or change of a wall, their timed waits, the message
+  // boxes); the engine is already past it, so what follows waits and the view shows `shot`
+  const seq: W6Event[] = [];
+  let shot: ViewShot | null = null, seqWait = 0;
+  const scanning = () => seq.length > 0 || seqWait > 0;
+  const poseOf = (v: W6View): Pose => { const p = doorAnim ? doorAnim.pose : shot ? shot.pose : v.pose; return { level: p.level, x: p.x, y: p.y, facing: p.facing as 0 | 1 | 2 | 3 }; };
   const doorFrame = (): number => (doorAnim ? (doorAnim.ms < DOOR_FRAME_MS ? 1 : 2) : 0);
   // the walker draws the 3D view on its own canvas; the shell's canvas shows the game's play screen (screen.ts) with the view in its window. Without the user's
   // WFONT / WPORT files the walker's picture is shown as before.
@@ -146,6 +170,11 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   // in a new session; the user's files are never written
   const disk = ctx.store?.get('savegame');
   if (disk && disk !== st00.disk) ctx.command({ kind: 'disk', data: disk });
+  // the roster file (PCFILE.DBS) likewise: every character made or changed goes there, and a new game starts with them
+  const kept = ctx.store?.get('roster');
+  if (kept) ctx.command({ kind: 'roster', data: kept });
+  // the lost party's picture (LAB_031D: GRAVEYRD.EGA, sound 14, then a key or a click); up once the messages of the death have been read
+  let grave = false;
   layer.onSound = x => (x.kind === 'load' ? player?.load(x.n) : sound(x.n));
   // the round's sounds (game-rules 28, 45): each at its `atMs` after the round's command, the time the game's delays before it take; the shell's clock
   let clock = 0;
@@ -168,7 +197,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   // the live inputs of the view renderer (game-rules 21.1): the maze block in memory for the level shown, the torch and door frames
   const attach = (gv: GameView) => (gv instanceof Wizardry6View ? () => {
     const st = ctx.state() as W6State;
-    gv.setLive({ planes: st.pose?.level === gv.levelId && st.mode !== 'create' ? viewPlanes(st) : undefined, torchFrame: toggle, doorFrame: doorFrame() });
+    const lv = shot ? shot.pose.level : st.pose?.level;
+    gv.setLive({ planes: lv === gv.levelId && st.mode !== 'create' ? (shot ? shot.planes() : viewPlanes(st)) : undefined, torchFrame: toggle, doorFrame: doorFrame() });
   } : undefined);
   // the game's screens of a new game: the party menu, the roster menu and the creation screens (game-rules 35-37)
   const atMenu = (st: W6State) => st.mode === 'create' && !!st.pm && !!st.world.screenFiles;
@@ -206,6 +236,16 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     const walkerRender = surface.render.bind(surface);
     // the walker's picture in the view window's cells: only those no higher window covers (the character sheet lies over the whole view)
     const pasteView = () => { if (live) for (const c of shownCells(live.screen, live.windows.view)) g.drawImage(off, c.x, c.y, 8, 8, c.x, c.y, 8, 8); };
+    /** the live screen to the canvas */
+    const present = () => {
+      if (layer.version !== drawn || !frame) {
+        drawn = layer.version;
+        const idx = live!.screen.indices();
+        frame = g.createImageData(320, 200);
+        for (let i = 0; i < 320 * 200; i++) { const c = SCREEN_PALETTE[idx[i]!]!; frame.data[4 * i] = c.r; frame.data[4 * i + 1] = c.g; frame.data[4 * i + 2] = c.b; frame.data[4 * i + 3] = 255; }
+      }
+      g.putImageData(frame, 0, 0);
+    };
     surface.render = (view, fr) => {
       const st0 = ctx.state() as W6State;
       // the door opening: frames 1 and 2 at the pose before the step, then the engine's pose. The game is inside TryMove meanwhile, so the screen and
@@ -217,6 +257,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       }
       for (const e of fr.events as readonly W6Event[]) if (e.what === 'options-done' && e.wrote && Array.isArray(e.config)) ctx.store?.set('config', (e.config as number[]).map(b => b.toString(16).padStart(2, '0')).join(''));
       for (const e of fr.events as readonly W6Event[]) if (e.what === 'saved' && typeof e.data === 'string') ctx.store?.set('savegame', e.data);
+      if ((fr.events as readonly W6Event[]).some(e => e.what === 'cg-saved' || e.what === 'roster-edit' || e.what === 'roster-delete')) ctx.store?.set('roster', rosterToKeep(st0));
+      if (st0.mode !== 'over') grave = false;
       let evs = fr.events as readonly W6Event[];
       // the party leaves the menu: the doors open (LAB_036F) on the menu's screen before the dungeon is shown
       if (menu?.pic.party && evs.some(e => e.what === 'begin')) {
@@ -234,6 +276,34 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       }
       if (doors) { held.push(...evs); walkerRender(view, fr); show(g, doors.pic.screen); return; }
       if (doorAnim) { held.push(...evs); evs = []; } else if (held.length) evs = [...held.splice(0), ...evs];
+      // a scan that shows something: its events one after the other; the rest of the command waits behind them
+      if (scanning() || (shot && layer.busy()) || evs.some(e => e.what === 'view')) {
+        seq.push(...evs);
+        const out: W6Event[] = [];
+        evs = out;
+        if (!live) { out.push(...seq.splice(0).filter(e => e.what !== 'view' && e.what !== 'wait')); seqWait = 0; }   // no picture yet (a view made just now)
+        else {
+          if (!layer.busy()) seqWait = Math.max(0, seqWait - fr.dtMs);
+          let box = false;
+          while (seq.length && seqWait <= 0 && !box && !layer.busy()) {
+            const e = seq.shift()!;
+            if (e.what === 'view') shot = e.shot as ViewShot;
+            else if (e.what === 'wait') seqWait = Number(e.units) * 5 * TICK_MS;   // LAB_0784
+            else { out.push(e); box = e.what === 'message' && e.routine === 'box'; }
+          }
+          if (scanning() || box || layer.busy()) {
+            for (const e of out) if (e.what === 'sound') { if (e.sample !== undefined) player?.load(Number(e.sample)); else sound(Number(e.n)); }
+            walkerRender(view, fr);
+            layer.events(st0, out, live);
+            layer.tick(st0, live, fr.dtMs);
+            present();
+            pasteView();
+            return;
+          }
+        }
+        shot = null;
+        if (layer.closeWindow(live)) lastKey = '';
+      }
       // the engine's sound calls (NPC, entities, traps, locks, refusals), in order; a sample event is the loader's, the sound comes later as 14
       clock += fr.dtMs;
       for (const e of evs) {
@@ -280,6 +350,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
           const pic = playScreenOf(st, false);
           menu = pic ? { key, pic } : null;
         }
+        // resume without a saved game: the game's line on row 18 of the menu's screen
+        if (menu) for (const e of evs) if (e.what === 'message' && e.routine === 'strip') stripMessage(menu.pic.screen, menu.pic.windows, Number(e.id), id => st.world.msg?.(id));
         if (menu) {
           lastKey = ''; live = null; scene = null;
           // the game's wait loops: one pass every 20 ms, a new picture frame every tenth; under REVIEW the sheet covers the picture
@@ -357,7 +429,9 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       // what follows the chest screen (the treasure, a level-up, the end) waits for its last pauses
       if (chest?.ending) chestHeld.push(...evs); else layer.events(st, chestHeld.length ? [...chestHeld.splice(0), ...evs] : evs, live);
       if (chest && !layer.busy()) chest.tick(fr.dtMs);
+      const line = layer.pausing();
       layer.tick(st, live, fr.dtMs);
+      if (line && !layer.pausing() && st.mode === 'fountain') lastKey = '';   // the fountain's pick writes its prompt on row 18 again
       if (resting && restAdvance(fr.dtMs)) layer.version++;
       // the monsters' frames: the entry animation (LAB_0A89), then whole frames (LAB_0A87); not under a message box
       if (scene && !layer.busy() && scene.tick(fr.dtMs)) layer.version++;
@@ -367,14 +441,10 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       // (CODE+0x11248, code); the view is redrawn with it (the per-frame `attach` above), the top strip when it shows an effect
       if (layer.ticker.tick === 0 && lastTick !== 0 && live) { toggle ^= 1; if (topInputs(st).eff.some(e => e > 0) && drawTop(st, live, toggle)) layer.version++; }
       lastTick = layer.ticker.tick;
+      if (st.mode === 'over' && !grave && !layer.busy() && !layer.pausing() && !chest && !npc && !playing) { grave = true; sound(14); }
+      if (grave && st.world.graveyard) { showPicture(g, st.world.graveyard); return; }
       if (!live) { g.drawImage(off, 0, 0); return; }
-      if (layer.version !== drawn || !frame) {
-        drawn = layer.version;
-        const idx = live.screen.indices();
-        frame = g.createImageData(320, 200);
-        for (let i = 0; i < 320 * 200; i++) { const c = SCREEN_PALETTE[idx[i]!]!; frame.data[4 * i] = c.r; frame.data[4 * i + 1] = c.g; frame.data[4 * i + 2] = c.b; frame.data[4 * i + 3] = 255; }
-      }
-      g.putImageData(frame, 0, 0);
+      present();
       // in a fight the view window is the drawing BitMap's (the 3D view with the monsters, presented by the frames); else the walker's picture
       if (!scene && !npc && !chest && !eye) pasteView();
     };
@@ -386,18 +456,21 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       if (doors || playing) return;
       if (atMenu(st)) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y), ...polls() }); karma = null; return; }
       if (resting) { restStop(true); return; }
+      if (scanning() && !layer.busy()) { seqWait = 0; return; }   // a click ends LAB_0784's wait
       if (layer.busy()) { layer.press(st, live); return; }   // a click ends a message page (LAB_0595); nothing else is taken meanwhile
       // the meeting's picture is playing: a click ends a pause (LAB_1796's mouse test); a slide takes nothing
       if (npc?.busy()) { npc.skip(); return; }
       if (chest?.busy()) { chest.skip(); return; }
       if (chest?.ending) return;
       // in a fight the game's order menu takes the click (LAB_0B09 -> LAB_0083 -> LAB_029F: the region table it set, in cells); the engine tests the regions
-      if (st.mode === 'combat' && scene?.entryDone && W6Engine.view(st).fight?.menu) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
+      if (st.mode === 'combat' && scene?.entryDone && W6Engine.view(st).fight?.menu) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y), round: st.fight!.round }); return; }
       // an NPC meeting: the option menu's regions (LAB_178E -> LAB_0083), tested by the engine
       if (st.mode === 'npc' && W6Engine.view(st).npc?.wait) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       // SPELL / USE outside combat (camp-magic.ts): the picks' regions (LAB_1DB4 -> LAB_0083), tested by the engine; a miss is the game's idle step
-      if (st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup' || st.mode === 'chest' || st.mode === 'puzzle') { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
+      if (st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup' || st.mode === 'chest' || st.mode === 'puzzle' || st.mode === 'fountain') { if (st.mode !== 'fountain' || !layer.pausing()) ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
+      if (st.mode === 'over') { if (grave) ctx.command({ kind: 'menuClick', x: 0, y: 0 }); return; }
       if (st.mode !== 'explore' || !st.world.screenFiles) return;
+      device(1);
       switch (exploreRegionAt(e.x, e.y)) {
         case 0: ctx.command({ kind: 'move', dir: 'forward' }); break;
         case 1: ctx.command(sidestep ? { kind: 'move', dir: 'right' } : { kind: 'turn', by: 1 }); break;
@@ -423,8 +496,12 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       const id = exploreRegionAt(x, y); return id < 0 ? null : { region: id };
     };
     // the roster screen and creation need a mode-aware policy (typed names, menu cursors) the shell's static key map cannot give
-    const prev = surface.key?.bind(surface);
+    let sent = false;   // a key's command waits for the next tick
+    const frameOf = surface.render;
+    surface.render = (view, fr) => { if (fr.ticks) sent = false; frameOf(view, fr); };
+    const device = (mouse: 0 | 1) => { const st = ctx.state() as W6State; if (st.mode === 'explore' && (st.mouse ?? 1) !== mouse) ctx.command({ kind: 'device', mouse }); };
     surface.key = e => {
+      if (!GAME_KEYS.test(e.code) || (e.type === 'down' && (e.ctrl || e.meta || e.alt))) return false;   // the browser's own (F5, Ctrl+R)
       if (doors) return true;
       if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter' || ((ctx.state() as W6State).mode !== 'combat' && !playing))) hurry();
       if (resting) { if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter')) restStop(false); return true; }
@@ -436,6 +513,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         }
         return true;
       }
+      if (scanning() && !layer.busy()) { if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter')) seqWait = 0; return true; }
       if (layer.busy()) {
         if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space')) layer.press(ctx.state() as W6State, live);
         return true;
@@ -445,22 +523,29 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       if (chest?.busy()) { if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter')) chest.skip(); return true; }
       if (chest?.ending) return true;
       const v = W6Engine.view(ctx.state() as W6State);
+      if (v.mode === 'over') { if (grave && e.type === 'down' && !e.repeat) ctx.command({ kind: 'menuKey', key: 13 }); return true; }
       if (v.mode === 'npc') { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
-      // SPELL / USE outside combat: the picks take the game's keys; in exploring, 1-6 select the member, C casts, T uses (keys.ts)
-      if (v.mode === 'camp' || v.mode === 'options' || v.mode === 'levelup' || v.mode === 'chest' || v.mode === 'puzzle' || (v.mode === 'explore' && /^(Digit[1-6]|KeyC|KeyT|Enter|NumpadEnter)$/.test(e.code))) { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c.kind === 'options' ? { ...c, paced: true } : c); } return true; }
-      // in a fight the order menu (LAB_0C05) takes its keys, once the monsters stand; the other keys stay the shell's (Space: a round without orders, debug)
-      if (v.mode === 'combat' && v.fight?.menu && MENU_KEYS[e.code] !== undefined) {
-        if (e.type === 'down' && scene?.entryDone) { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
-        return true;
+      if (v.mode === 'fountain' && layer.pausing()) return true;
+      // the other modes and exploring: the mode-aware policy (keys.ts) decides
+      if (e.type !== 'down') return true;
+      if (e.repeat) {
+        // the cursor and walking keys repeat, at most once a tick and not while the wall line stands (LAB_07A9 blocks); Return, Esc and the letters act once a press
+        if (!REPEATS.test(e.code) || sent || layer.pausing()) return true;
       }
-      if (v.mode !== 'create') return prev ? prev(e) : false;
-      if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
+      sent = true;
+      // in a fight the order menu (LAB_0C05) takes its keys, once the monsters stand
+      if (v.mode === 'combat' && !scene?.entryDone && MENU_KEYS[e.code] !== undefined) return true;
+      const c = shellKeys.key(e.code, v, e.key);
+      if (!c) return true;
+      device(0);
+      if (v.mode === 'combat' && c.kind === 'menuKey') ctx.command({ ...c, round: v.fight!.round });
+      else ctx.command(c.kind === 'options' ? { ...c, paced: true } : c);
       return true;
     };
     const walkerDispose = surface.dispose.bind(surface);
     surface.dispose = () => { walkerDispose(); off.remove(); };
     // debug / audit access (as MM1's `__mm1Shell`): the live engine state and its view (view only; commands go through the shell)
-    (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command, screen: () => ({ sidestep, key: lastKey, box: layer.busy(), version: layer.version, combat: scene ? { entryDone: scene.entryDone, sounds: [...scene.sounds] } : null,
+    (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command, screen: () => ({ sidestep, key: lastKey, box: layer.busy(), scan: scanning(), grave, shown: shot?.pose ?? null, version: layer.version, combat: scene ? { entryDone: scene.entryDone, sounds: [...scene.sounds] } : null,
         round: playing ? { steps: playing.steps, frame: playing.at, frames: playing.frames.length } : null,
         npc: npc ? { stage: npc.stage() ?? null, busy: npc.busy(), pausing: npc.pausing(), ending: !!npc.ending, sounds: [...npc.sounds] } : null,
         sound: player ? { queued: queued.length, error: player.error, sample: player.dev.sample, mode: player.dev.mode, slots: player.dev.slots.map(x => x.len), played: player.played.slice(-16) } : null }),

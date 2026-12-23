@@ -62,6 +62,13 @@ export interface MenuOpts {
   /** blink frames after the stored inputs (display only: the shell's blink, never stored) */
   ticks?: number;
 }
+/**
+ * Engine choice: the game's input mode (A4-18598: 1 mouse, 0 keys) follows the player's last input, in every menu run (party-run.ts as well): a key player sees the
+ * highlight the game draws in key mode only, a mouse player the mouse layout. The configuration screen's own setting is saved, and holds until the next input.
+ */
+export const inputMode = (m: { w16(a: number, v: number): void }, input: object): void => {
+  if ('click' in input) m.w16(A4 + MD.mouse, 1); else if ('key' in input) m.w16(A4 + MD.mouse, 0);
+};
 export function runMenu(base: Mem, info: MenuInfo, msg: Msg, target?: MenuTarget, mem?: MenuBytes, opts: MenuOpts = {}): MenuRun {
   const m = mem ?? new MenuBytes(base);
   const t = target ?? headlessTarget(m, msg);
@@ -81,7 +88,9 @@ export function runMenu(base: Mem, info: MenuInfo, msg: Msg, target?: MenuTarget
       if (ticks > 0) { ticks--; r = gen.next({ tick: true }); continue; }
       run.wait = w; return run;
     }
-    r = gen.next(info.inputs[k++]!);
+    const inp = info.inputs[k++]!;
+    inputMode(m, inp);
+    r = gen.next(inp);
   }
 }
 

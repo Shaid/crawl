@@ -13,7 +13,7 @@ const view = (mode: W6View['mode'], extra: Partial<W6View> = {}): W6View => ({
 
 describe('keys: one command per key, by mode', () => {
   it('explore keys move, turn, camp', () => {
-    const k = new W6Keys(), v = view('explore');
+    const k = new W6Keys(true), v = view('explore');
     expect(k.key('KeyW', v)).toEqual({ kind: 'move', dir: 'forward' });
     expect(k.key('KeyD', v)).toEqual({ kind: 'move', dir: 'right' });
     expect(k.key('KeyQ', v)).toEqual({ kind: 'turn', by: -1 });
@@ -21,7 +21,7 @@ describe('keys: one command per key, by mode', () => {
     expect(k.key('Space', v)).toBeNull();
   });
   it('combat keys give orders, Space plays the round; the digit selects the caster', () => {
-    const k = new W6Keys(), v = view('combat', { fight: { round: 0, scripted: false, groups: [], plans: [], menu: null } });
+    const k = new W6Keys(true), v = view('combat', { fight: { round: 0, scripted: false, groups: [], plans: [], menu: null } });
     expect(k.key('Space', v)).toEqual({ kind: 'round' });
     expect(k.key('KeyF', v)).toEqual({ kind: 'planAll', plan: { act: 'run' } });
     k.key('Digit2', v);
@@ -29,7 +29,7 @@ describe('keys: one command per key, by mode', () => {
     expect(k.key('KeyW', v)).toBeNull();                                   // no walking in a fight
   });
   it('with the game\'s order menu waiting, cursor keys, Return and Esc go to it as the game\'s codes', () => {
-    const k = new W6Keys(), v = view('combat', { fight: { round: 0, scripted: false, groups: [], plans: [], menu: { kind: 'input', prompt: 'menu', member: 0, regions: [] } } });
+    const k = new W6Keys(true), v = view('combat', { fight: { round: 0, scripted: false, groups: [], plans: [], menu: { kind: 'input', prompt: 'menu', member: 0, regions: [] } } });
     expect(k.key('Enter', v)).toEqual({ kind: 'menuKey', key: 13 });
     expect(k.key('ArrowDown', v)).toEqual({ kind: 'menuKey', key: 11 });
     expect(k.key('Escape', v)).toEqual({ kind: 'menuKey', key: 27 });
@@ -42,7 +42,7 @@ describe('keys: one command per key, by mode', () => {
     expect(k.key('KeyW', view('explore', { gameOver: true }))).toBeNull();
   });
   it('I picks a carried row, X wears it, V takes off the category it is worn in', () => {
-    const k = new W6Keys();
+    const k = new W6Keys(true);
     const me = { ...member('A'), items: ['DAGGER', 'ROBE', 'NOTE'], carried: 2, equipped: [{ cat: 'part 3', row: 1, name: 'ROBE' }] };
     const v = view('explore', { party: [me] });
     expect(k.key('KeyX', v)).toEqual({ kind: 'equip', who: 0, slot: 0 });
@@ -51,6 +51,18 @@ describe('keys: one command per key, by mode', () => {
     expect(k.key('KeyV', v)).toEqual({ kind: 'unequip', who: 0, slot: 3 });
     k.key('KeyI', v); expect(k.isel).toBe(0);                               // the second list (NOTE) is not offered
     expect(hudLines(v, k, []).some(l => l.includes('>DAGGER') && l.includes('ROBE [part 3]') && !l.includes('NOTE'))).toBe(true);
+  });
+  it('a player without ?debug=1 has none of the test keys: no fight or chest out of nothing, no round without orders', () => {
+    const k = new W6Keys(), ex = view('explore'), f = view('combat', { fight: { round: 0, scripted: false, groups: [], plans: [], menu: null } });
+    for (const c of ['KeyM', 'KeyK', 'KeyR', 'KeyU', 'KeyI', 'KeyX', 'KeyV']) expect(k.key(c, ex), c).toBeNull();
+    for (const c of ['Space', 'Enter', 'KeyF', 'KeyH', 'KeyZ', 'KeyC']) expect(k.key(c, f), c).toBeNull();
+    expect(new W6Keys(true).key('KeyM', ex)).toEqual({ kind: 'encounter' });   // null control
+    expect(k.key('Enter', ex)).toEqual({ kind: 'options' });
+  });
+  it('at a fountain the member pick takes the menus\' keys; Esc leaves', () => {
+    const k = new W6Keys(), v = view('fountain');
+    expect(k.key('ArrowDown', v)).toEqual({ kind: 'menuKey', key: MENU_KEYS.ArrowDown });
+    expect(k.key('Escape', v)).toEqual({ kind: 'fountainLeave' });
   });
   it('the HUD names the party and the mode', () => {
     const lines = hudLines(view('explore'), new W6Keys(), ['x']);
@@ -64,7 +76,7 @@ describe('shell registration', () => {
     expect(registry.get('wizardry6')).toBe(w6Entry);
     expect(w6Entry.engine.id).toBe('wizardry6');
     expect(w6Entry.engine.timing.mode).toBe('turn');
-    expect(Object.keys(W6_KEYMAP).length).toBeGreaterThan(15);
+    expect(Object.keys(W6_KEYMAP).length).toBe(10);   // walking only: the view's policy (keys.ts) has the rest
     expect(w6Entry.hints.viewFactory).toBeTypeOf('function');
     expect(w6Entry.engine.coverage().length).toBeGreaterThan(15);
   });
