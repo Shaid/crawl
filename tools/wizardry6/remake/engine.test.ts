@@ -33,7 +33,7 @@ describe('detect (no retail data needed)', () => {
   it('a step with no commands is a no-op and turn-based timing is declared', () => {
     expect(E.timing.mode).toBe('turn');
     expect(E.coverage().length).toBeGreaterThan(15);
-    expect(E.coverage().some(r => r.grade === 'stub')).toBe(true);
+    expect(E.coverage().some(r => r.grade === 'open')).toBe(true);
     expect(E.coverage().some(r => r.grade === 'harness')).toBe(true);
   });
   it('seed -> generator words are in the game\'s valid ranges and differ by seed', () => {
@@ -748,7 +748,7 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
         expect(live.wallB).toEqual(file.wallB);
       }
     });
-    it('every handled kind runs (no entity-unmodelled but 12 / 13), with its effects, and a save in the middle restores exactly', () => {
+    it('every handled kind runs (nothing is entity-unmodelled), with its effects, and a save in the middle restores exactly', () => {
       const seen = new Set<string>(), unmod = new Set<number>();
       let drift = 0;
       visit([2, 8, 9, 10, 11, 21, 22, 23, 24, 25], (_kind, st, ev) => {
@@ -757,7 +757,7 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
         const st2 = E.restore(world, E.save(st)) as W6State;
         if (JSON.stringify(E.view(st2)) !== JSON.stringify(E.view(st)) || JSON.stringify(engineLevel(st2).planes) !== JSON.stringify(engineLevel(st).planes)) drift++;
       });
-      expect([...unmod].every(k => k === 12 || k === 13)).toBe(true);
+      expect([...unmod]).toEqual([]);
       for (const w of ['pushed', 'notice', 'map-changed', 'fountain', 'drink', 'party-wiped', 'member-died']) expect(seen.has(w), w).toBe(true);
       expect(drift).toBe(0);
     }, 600_000);

@@ -17,7 +17,7 @@ const SPELLS = A4 - 31698;
 
 describe.skipIf(!have)('SPELL / USE outside combat in the engine', () => {
   const E = have ? makeEngine(loadAssets()) : (undefined as never);
-  const world: W6World = have ? (E.load(retailFiles(), 'amiga') as W6World) : (undefined as never);
+  const world: W6World = have ? (E.load(retailFiles(undefined, true), 'amiga') as W6World) : (undefined as never);
   const run = (st: W6State, ...cmds: W6Cmd[]): W6Event[] => E.step(st, cmds);
   const whats = (ev: W6Event[]) => ev.map((e) => e.what);
   const centre = (r: number[]) => ({ x: r[0]! * 8 + 4, y: r[1]! * 8 + 4 });
@@ -60,6 +60,38 @@ describe.skipIf(!have)('SPELL / USE outside combat in the engine', () => {
     expect(st.m.s16(P(3) + 40 + 4 * st.m.u8(SPELLS + 6 * heal))).toBe(sp0 - st.m.u8(SPELLS + 6 * heal + 2));
     expect(st.m.s16(P(3) + 28)).toBeLessThan(st0);
     expect(st.m.u16(A4 - 18610)).toBe(5);
+  });
+
+  it('WIZARD EYE: the map waits, drawn over the 3D view with the user\'s picture; Return or a click ends it, a save on the map restores', () => {
+    const eye = 60, view = new Uint8Array(176 * 112).fill(5);
+    const st = fresh(3, eye), realm = st.m.u8(SPELLS + 6 * eye), torch = st.m.u16(A4 - 11736);
+    const before = Buffer.from(playScreenOf(st)!.indices);
+    const ev = [...run(st, { kind: 'cast', who: 3 }), ...click(st, realm), ...click(st, realm), ...click(st, 9), ...click(st, 0)];
+    if (E.view(st).camp?.wait?.prompt === 'power') ev.push(...click(st, 0));
+    expect(whats(ev)).toContain('camp-eye');
+    expect(E.view(st).camp?.wait?.prompt).toBe('eye');
+    expect(E.view(st).camp?.wait?.regions).toEqual([[0, 0, 0x27, 0x18]]);
+    const saved = E.save(st);
+    run(st, { kind: 'menuKey', key: 0x1b });
+    expect(E.view(st).camp?.wait?.prompt).toBe('eye');                       // only Return and clicks end it
+    // the window lies at (24, 5), 6 x 6 cells (power 1): its cells are the map, the rest of the view window the 3D view given
+    const pic = playScreenOf(st, false, undefined, 0, true, 0, undefined, { view })!;
+    const box = (p: Uint8Array, x0: number, y0: number, w: number, h: number) => new Set(Array.from({ length: w * h }, (_, k) => p[(y0 + Math.floor(k / w)) * 320 + x0 + (k % w)]!));
+    expect(box(pic.indices, 72, 32, 100, 100)).toEqual(new Set([5]));
+    expect(box(pic.indices, 192, 40, 48, 48).size).toBeGreaterThan(1);
+    expect(box(before, 72, 32, 100, 100)).not.toEqual(new Set([5]));
+    const done = run(st, { kind: 'menuKey', key: 13 });
+    expect(whats(done)).toContain('camp-done');
+    expect(st.mode).toBe('explore');
+    expect(st.m.s16(P(3) + 40 + 4 * realm)).toBeLessThan(40);
+    expect(st.m.u8(A4 - 15096 + 4)).toBe(0xff);
+    expect(st.m.u16(A4 - 11736)).toBe(torch);                               // two passes: one for the Esc, one for the Return
+    const r = E.restore(world, saved) as W6State;
+    expect(E.view(r).camp?.wait?.prompt).toBe('eye');
+    run(r, { kind: 'menuClick', x: 3, y: 199 });
+    expect(r.mode).toBe('explore');
+    expect(r.rng.s).toEqual(st.rng.s);
+    expect(r.m.s16(P(3) + 40 + 4 * realm)).toBe(st.m.s16(P(3) + 40 + 4 * realm));
   });
 
   it('nothing reaches the engine before the end; a save mid-pick restores and finishes the same', () => {

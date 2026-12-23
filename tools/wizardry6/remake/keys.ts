@@ -35,6 +35,13 @@ export class W6Keys {
     if (v.mode === 'npc') return this.npcKey(code, v, ch);
     // SPELL / USE outside combat (camp-magic.ts): the picks take the game's keys through LAB_1DB4 (key string message 0x7d1, hyp: the same codes as the order menu's)
     if (v.mode === 'camp') return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
+    // an in-game puzzle (puzzles.ts): its list takes the menus' keys, its typed line (LAB_058B) the typed character (a..z are upper-cased by the game's getkey), Backspace and Return
+    if (v.mode === 'puzzle' && v.puzzle?.wait?.kind === 'line') {
+      if (code === 'Enter' || code === 'NumpadEnter') return { kind: 'menuKey', key: 13 };
+      if (code === 'Backspace') return { kind: 'menuKey', key: 8 };
+      const k = ch && ch.length === 1 ? ch.charCodeAt(0) : 0;
+      return k >= 0x20 && k < 0x7f ? { kind: 'menuKey', key: k >= 0x61 && k <= 0x7a ? k - 32 : k } : null;
+    }
     // the options menu (LAB_0898, options-menu.ts): its lists, member pick and configuration screen read keys through LAB_0798 (key string message 0x7d1)
     // the character sheet's typed line (LAB_1447, sheet.ts) takes digits (or, for a new name, any character; a..z are upper-cased by the game's getkey), Backspace and Return
     if (v.mode === 'options' && v.options?.wait?.kind === 'line') {
@@ -50,7 +57,7 @@ export class W6Keys {
       return null;
     }
     // the chest screen (chest-screen.ts): its menu and picks take the game's keys through LAB_1B89 (key string message 0x13ec)
-    if (v.mode === 'options' || v.mode === 'levelup' || v.mode === 'chest') return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
+    if (v.mode === 'options' || v.mode === 'levelup' || v.mode === 'chest' || v.mode === 'puzzle') return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
     const digit = /^Digit([1-6])$/.exec(code);
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }
     switch (v.mode) {
@@ -157,6 +164,8 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
   }
   if (v.chest?.wait?.prompt === 'page') out.push('Return, or click');
   else if (v.chest && !v.loot.length) out.push(`a chest${v.chest.letters ? `, letters ${v.chest.letters}` : ''}: cursor keys + Return, or click`);
+  if (v.puzzle) out.push(v.puzzle.wait?.kind === 'line' ? 'a puzzle: type a line, Backspace, Return' : 'a puzzle: click an entry, or cursor keys + Return');
+  if (v.camp?.wait?.prompt === 'eye') out.push('the wizard eye: Return or a click closes the map');
   const me = v.party[k.sel];
   if (v.mode === 'explore' && me) {
     const worn = new Map(me.equipped.map(e => [e.row, e.cat]));

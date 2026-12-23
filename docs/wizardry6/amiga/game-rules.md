@@ -24,7 +24,7 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 
 ## 2026-12-14 status summary (pass 24)
 
-Spells and items can be used outside combat (section 29): the options menu's SPELL / USE path, `LAB_1DA6` -> `LAB_1F67` (cast) / `LAB_1F42` (use) with the camp member pick, KNOCK-KNOCK, key items, level keys and the result line, is harness-verified (90 synthetic vectors with 58 effect cases + 30 retail-hash vectors, all equal) and runs in the engine's `camp` mode. Correction: `LAB_1D0D` / `LAB_1CCB` are the chest menu's SPELL, not the camp's. Open: the options menu `LAB_0898` itself, WIZARD EYE's map.
+Spells and items can be used outside combat (section 29): the options menu's SPELL / USE path, `LAB_1DA6` -> `LAB_1F67` (cast) / `LAB_1F42` (use) with the camp member pick, KNOCK-KNOCK, key items, level keys and the result line, is harness-verified (90 synthetic vectors with 58 effect cases + 30 retail-hash vectors, all equal) and runs in the engine's `camp` mode. Correction: `LAB_1D0D` / `LAB_1CCB` are the chest menu's SPELL, not the camp's. Open: none of the two left then: the options menu is section 30, WIZARD EYE's map section 43.
 
 Pass 23: Fights now have their round sounds, and the NPC meeting's scene draws on the meeting's generator (section 28).
 
@@ -438,7 +438,7 @@ Method as before (`oracle/combat4.py`): the routine runs under Unicorn on synthe
 > **Pass 7 (2026-11-26, section 12):** the chest trap effects, damage / status / condition helpers, the trap picker, chest inspect, can-act, the pick-lock tumbler game and thief-skill training are harness-verified.
 > **Read from code, not executed:** the chest menu, the out-of-combat cast LAB_1D0D, the pre-roll chest step LAB_1D5C, group renumbering and the mist transformation in LAB_09DC, thief skills other than disarm, inspect.
 > **Established absent (code census, 11.3):** monster flee, monster morale, encounter-start surprise rolls, monsters using hide or run.
-> **Open:** the other 19 entity kinds of LAB_06B6 (11.5); map-side cloud decay; the generator seed (the hand-out screen is done, section 41). TODO ids: `w6-world-rules`, `w6-stubbed-entity-kinds`, `w6-rng-seed`.
+> **Open:** map-side cloud decay; the generator seed (the hand-out screen is done, section 41). TODO ids: `w6-world-rules`, `w6-rng-seed`. All entity kinds are ported (sections 12, 20, 44).
 
 ### 10.1 Status
 
@@ -628,7 +628,7 @@ Method as passes 2-6 (`oracle/combat6.py`, same footprint rule: the TypeScript p
 **Kind table (jump table `CODE+0xeafc`, 25 kinds)**, derived and harness-verified through the dispatcher (stubs logged): 1 teleport `LAB_05D4` (parity-verified earlier, 770 cells) | 2 message `LAB_05BB`, only while `-10896` is set | 3 `LAB_05DA` | 4 scripted encounter `LAB_062F` (11.2) | 5 scripted encounter, inline (11.2) | 6 `LAB_0685` | 7 door state `LAB_05EA` | 8 inline: message box `LAB_05B1(word, 0)` when word `+0` is positive, else `LAB_05E0` | 9 `LAB_061D` | 10 `LAB_05F1` | 11 `LAB_05F6` | 12 `LAB_0674` | 13 `LAB_068C` | 14, 15, 19, 20: **nothing** | 16 `LAB_062B` | 17 `LAB_05EF` and 18 `LAB_05D9`: **empty routines** | 21 `LAB_0643` | 22 `LAB_0664` | 23 `LAB_066A` | 24 `LAB_0695` | 25 `LAB_069B`. Kind 0 and kinds 26+ do nothing.
 
 **Ported and verified:** *Kind 3*: if bit 14 of word `+576` is set the stored direction (bits 12-13) is written to `-18312` and the entity acts only when the party faces it (`-18328`); then the message box when word `+0` is positive; unless bit 8 is set, `-15296` takes the operand byte and the state becomes `0x15` (an event / shop state). *Kind 16*: the same gate with bits 6 and 4-5; bit 3 set ends the scan with state 9; else the message box with bit 2 as its flag, then `markFired(bits 0-1)`. *Kind 6* (a **key-item switch**): any party member carrying, in an item slot whose byte `+7` has bit 0 set, the item id held in word `+0` makes it flip the two trigger flags (word `+288`, operand byte) one way (`LAB_066D`: with the flag 0 the first is cleared and the second set, else the reverse, in both the transient and persistent tables), and only then `markFired(bits 0-1)`. `markFired(mode)` (`LAB_05CD`): mode 1 or more sets the entity's flag bit in the transient table, mode 2 or more in the persistent table too.
-**Superseded by section 20 (pass 15)**, which ports kinds 2, 8, 9, 10, 11, 21-25 and corrects kind 2 (a pusher) and state 0x15 (the treasure step). Original notes: **Not ported (smallest next steps):** 8's `LAB_05E0` (an ambush / random check using `-18130`, `-18128`: reads, per member, skill bytes and `Random(level*10+110)`), 2's `LAB_05BB` (a second message form), 7's door state beyond what `movement.ts` models (parity-verified), 9 `LAB_061D` (a pit / hazard with per-member saves: calls `LAB_060E`, `LAB_060A`, `LAB_0614` presentation + effect routines), 10 `LAB_05F1` (404 bytes, per-level flag arrays), 11 `LAB_05F6`, 12 `LAB_0674` (a code-entry puzzle driven by the menu choice routine `LAB_07D2`), 13 `LAB_068C` (a text riddle: compares the typed answer with message text, retail data), 21 to 25 (shop / healing fountain / party-wide effects: `LAB_069B` heals, drains and cures every member by a table of effect bits, with a member-pick menu `LAB_0768`). All are interleaved with window and text-entry loops that run until `-22718(A4)` (a text-exhausted flag) and need the message text for their result; the harness approach (stub the window calls, set `-22718`) applies unchanged, one maker per handler like `kind4` / `k3`.
+**Superseded by section 20 (pass 15) and, for kinds 12 and 13, section 44**; section 20 ports kinds 2, 8, 9, 10, 11, 21-25 and corrects kind 2 (a pusher) and state 0x15 (the treasure step). Original notes: **Not ported (smallest next steps):** 8's `LAB_05E0` (an ambush / random check using `-18130`, `-18128`: reads, per member, skill bytes and `Random(level*10+110)`), 2's `LAB_05BB` (a second message form), 7's door state beyond what `movement.ts` models (parity-verified), 9 `LAB_061D` (a pit / hazard with per-member saves: calls `LAB_060E`, `LAB_060A`, `LAB_0614` presentation + effect routines), 10 `LAB_05F1` (404 bytes, per-level flag arrays), 11 `LAB_05F6`, 12 `LAB_0674` (a code-entry puzzle driven by the menu choice routine `LAB_07D2`), 13 `LAB_068C` (a text riddle: compares the typed answer with message text, retail data), 21 to 25 (shop / healing fountain / party-wide effects: `LAB_069B` heals, drains and cures every member by a table of effect bits, with a member-pick menu `LAB_0768`). All are interleaved with window and text-entry loops that run until `-22718(A4)` (a text-exhausted flag) and need the message text for their result; the harness approach (stub the window calls, set `-22718`) applies unchanged, one maker per handler like `kind4` / `k3`.
 
 ### 12.5 Victory loot and the group renumbering (**harness**)
 > **Correction (pass 35):** the renumbering runs after every round (section 42). `LAB_1D2D` is now harness-verified whole (section 41.2).
@@ -1041,8 +1041,8 @@ Slots per kind (a cell can hold several slots; kind 0 = empty). Kinds 17 and 18 
 | 9 | 69 (L0 3, L3 5, L4 29, L6 14, L7 13, L9 3, L11 2) | `LAB_061D` | pit / hazard (20.2) | message window lines, delays | **harness**, wired |
 | 10 | 12 (L2 3, L3 2, L4 2, L6 1, L7 2, L9 2) | `LAB_05F1` | wall changer | none (redraw) | **harness**, wired |
 | 11 | 145 | `LAB_05F6` | flag gate | none | **harness**, wired |
-| 12 | 29 (L0 1, L1 5, L3 5, L6 14, L7 2, L8 2) | `LAB_0674` | a code puzzle on the menu-choice routine `LAB_07D2` | menu prompt | open (20.5) |
-| 13 | 3 (L0 1, L2 1, L13 1) | `LAB_068C` | a typed-word riddle (typed line `LAB_058B`) | typed line | open (20.5) |
+| 12 | 29 (L0 1, L1 5, L3 5, L6 14, L7 2, L8 2) | `LAB_0674` | a puzzle: picks from a list, on the menu routine `LAB_07D2` | menu prompt | harness (44) |
+| 13 | 3 (L0 1, L2 1, L13 1) | `LAB_068C` | a typed-word riddle (typed line `LAB_058B`) | typed line | harness (44) |
 | 19 | 98 | none | nothing (no table entry) | - | data |
 | 21 | 74 | `LAB_0643` | gate (wall + bars + animation) | animation | **harness**, wired |
 | 22 | 20 | `LAB_0664` | random flag clear | delay | **harness**, wired |
@@ -1074,9 +1074,9 @@ Slot fields: W0 = word `+0`, W1 = word `+288`, E = word `+576`, OP = byte `+1584
 
 No entity kind leads to a shop or a talk screen directly. Kind 5 (inline in the dispatcher at `CODE+0xea30`) writes its operand to the encounter id (`-18306`) and sets state **0x12**; the top-level dispatcher sends state 18 to JT -32202 = **`LAB_1811`** (`CODE+0x41ac2`), a module of about 10,400 lines (to `LAB_1B3A`) that reads scenario sections 1, 5, 6 and 7 and sets the state to 10 (a fight), 5 (back to exploring) or 6. This is the NPC meeting (talk, trade, fight or leave), mapped in section 22 (pass 17). The combat entry already treats a fight that comes from state 0x12 differently (no entry line, 17). Since pass 17 the remake runs the meeting (an `npc` mode) instead of a fight. Other top-level states with their own modules: 12 `LAB_0AC0`, 13 `LAB_0DF2`, 16 `LAB_1042`, 17 / 22 `LAB_1294`, 19 / 20 `LAB_1DA6` (JT -32328, -32322, -32316, -32310, -32154); their writers are the main loop's commands (`LAB_089A`..`LAB_089C`), combat and the camp, not entities.
 
-### 20.5 Kinds 12 and 13 (open; puzzles)
+### 20.5 Kinds 12 and 13 (puzzles)
 
-Kind 12 `LAB_0674` asks through the menu-choice routine `LAB_07D2` (E bit 13: two-digit numbers on message 0x7f6, clearing a flag; otherwise a sequence of E 4-7 choices out of E 0-3 compared with digits held in message text, the result through `LAB_066D(field(W1, 0, 8), field(W1, 8, 8), wrong)`). Kind 13 `LAB_068C` is a facing-gated (bit 11, side bits 9-10) typed line of 20 characters (`LAB_058B`) compared with a list of message texts from W0 + E 0-7 (lines starting with '$' as substrings), then `LAB_066D(W1, OP, wrong)` and, when right, the fired mark E bit 8 + 1. Both compare player input with answers held in the game's messages; per this project's rule, no answer is written down, decoded or typed anywhere: their harness may use wrong answers only, and the right path is graded from code reading. Next steps in TODO `w6-stubbed-entity-kinds`.
+Done in pass 36, section 44.
 
 ### 20.6 Grades
 
@@ -1088,7 +1088,7 @@ Kind 12 `LAB_0674` asks through the menu-choice routine `LAB_07D2` (E bit 13: tw
 | The turn rescan: turning to face `-18312` sets `-10896` and rewinds the cursor (`CODE+0x140d8`); the level load sets `-18312` = -1 (`LAB_0741`, `CODE+0x1045a`) | **code** | `engine.ts` turn |
 | The fountain pick `LAB_0768(0x7ff, 1)` offers every member; the prompt opens after the cell's other slots | **hyp** | `engine.ts` fountain mode |
 | State 0x12 -> `LAB_1811` = the NPC module | **code** (entry), content **open** | 20.4 |
-| Kinds 12, 13 | **open** | 20.5 |
+| Kinds 12, 13 | harness | 44 |
 
 ### 20.7 In the remake
 
@@ -1899,7 +1899,7 @@ The result line `LAB_1E02`: `fillDivider(row 18)`, flush, the message centred on
 ### 29.6 Open
 
 * ~~The options menu `LAB_0898` itself~~: done in pass 25 (section 30); the engine reaches SPELL / USE through it.
-* WIZARD EYE's map `LAB_1E58`: drawing not harnessed.
+* WIZARD EYE's map `LAB_1E58`: done in pass 36, section 43.
 * The pause `LAB_1DBE`'s frames and the idle step's timing in the shell (the shell does not run idle steps while a pick waits).
 * KNOCK-KNOCK's hard-door line 0x843 has no dedicated vector in the committed set.
 
@@ -2444,6 +2444,67 @@ Hyp / engine choices: the scene frames' random draws are not taken in play; the 
 ### 42.4 Vectors
 
 `oracle/roundend.py`: both routines whole on the combat screen. Committed: `roundend-vectors.json` (64, synthetic), `roundend-retail.json` (40, hashes; party and monster bytes made up). Full: `generated/roundend-full.json` (300), `generated/roundend-retail-full.json` (100). `__tests__/roundend.test.ts`.
+
+## 43. Pass 36: WIZARD EYE's map `LAB_1E58`
+
+### 43.1 The routine, harness
+
+`LAB_1E58(power)` (CODE+0x51f78) is reached from one place only: the camp cast's effect `LAB_1EA4`, spell 60 (29.2). The sheet's, the chest's and the NPC module's copies of the effects have no case for it.
+
+- Power 1..3 shows 3 x 3 cells around the party, power 4 and more 5 x 5, in a window over the 3D view (2 text cells per map cell). North is up; the map does not turn with the party.
+- The cels come from MON00.PIC, loaded into picture slot 4. The power also chooses which symbols are drawn at all: the symbol words at A4-3074.. are -1 for a kind the power does not show.
+- Four 5 x 5 grids (floor, north edge, west edge, corner) are filled from the live maze block and its features. They are cleared once, before the first pass, so a mark a feature leaves on a neighbouring cell stays.
+- The loop: flip the torch frame, redraw the 3D view, build and draw the map, then read the input. Return, or a click anywhere in mouse mode, ends it. At the end the window is removed, the view redrawn, the tick A4-11722 cleared and slot 4 marked empty.
+
+### 43.2 In the remake
+
+`wizard-eye.ts` `eyeMap`, called by `camp-magic.ts` case 60 when the caller supplies the picture bank; the engine's `camp` mode replays it as any other wait (`prompt: 'eye'`).
+
+Engine choices (hyp): the game flips the torch at the speed of its own drawing; the shell uses its usual torch rate. The engine marks slot 4 empty at the start of a camp cast, because its new-game memory holds 0 there, which is this picture's own number and would skip the load.
+
+### 43.3 Vectors
+
+`oracle/eye.py`, `LAB_1E58` whole. Committed: `eye-vectors.json` (30, synthetic), `eye-retail.json` (30, hashes only). Full: `generated/eye-full.json` (240). `__tests__/wizard-eye.test.ts`, `remake/camp.test.ts`.
+
+## 44. Pass 36: the puzzle entities, kinds 12 and 13
+
+Both kinds are puzzles of the dungeon (code: they are entity slots of the levels, 20.1). The manual lookup is a different routine on the party menu's path (35.4) and is still not run.
+
+**What is right is in the user's own message data. It is compared in memory by `puzzles.ts` and is not written in this document, the vectors, the tests, events, the view, saves or error messages.** The harness has no mode that reads the user's messages.
+
+### 44.1 Kind 12, `LAB_0674` (CODE+0xdae2), harness
+
+An operand byte above 0 names a message box shown first. Then a list window: the menu routine `LAB_07D2` (30) over the entries that follow the title. Entity word +576:
+
+| Bits | Meaning |
+|---|---|
+| 0-3 | number of entries |
+| 4-7 | number of picks |
+| 8-11 | sound of a pick |
+| 12 | the picks may come in any order |
+| 13 | a single pick that clears a transient flag (two digits per entry in the check text) |
+| 14 | a used entry leaves the list |
+| 15 | a wrong pick ends the puzzle at once |
+
+The last entry means "leave": with nothing wrong so far, no flag changes. Otherwise the result goes to `LAB_066D`.
+
+### 44.2 Kind 13, `LAB_068C` (CODE+0xe06c), harness
+
+With bit 11 of word +576 set, the party must face side bits 9-10; otherwise the handler only notes the side in A4-18312, and turning there scans the cell again. Then the message box of word 0 and a typed line (`LAB_058B`, 20 characters, upper-cased). The line is compared with a run of messages that starts bits 0-7 after word 0 and ends at the first missing id. A message starting with '$' is right anywhere in the line, another must be the whole line. The result goes to `LAB_066D`; when right, the slot is also marked fired in mode bit 8 + 1.
+
+### 44.3 `LAB_066D(a, b, wrong)`, harness
+
+The shared result routine is `entities.ts` `flipTriggers`: one trigger flag for a right answer, the other for a wrong one. For kind 12 the flags are the low and high byte of word +288; for kind 13 word +288 and the operand byte.
+
+### 44.4 In the remake
+
+`puzzles.ts` (generators), `remake/puzzle-run.ts`, engine mode `puzzle`. The entity scan stops at the puzzle's slot; when the puzzle ends its writes and generator are committed, the scan goes on behind that slot, and the rest of the step (scripted spot, world tick) or of the turn follows. `menuKey` / `menuClick` take the picks and the typed characters. A save holds the player's inputs and the start generator, and a restore replays them. Events: `puzzle` (list or line) and `puzzle-done`, without saying whether it was right; the game's own later effects show that.
+
+Engine choices (hyp): the message box is shown by the shell before the puzzle's window (the engine does not wait for its key); without decoded messages a puzzle stays `entity-unmodelled`.
+
+### 44.5 Vectors
+
+`oracle/puzzle.py`, made-up worlds and text only, right and wrong ways. Committed: `puzzle-k12-vectors.json`, `puzzle-k13-vectors.json` (60 each). Full: `generated/puzzle-k12-full.json`, `generated/puzzle-k13-full.json` (200 each). `__tests__/puzzles.test.ts`; `remake/puzzle.test.ts` (made-up puzzles both ways; the user's own only left or answered with a made-up line).
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

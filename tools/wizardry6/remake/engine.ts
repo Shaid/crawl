@@ -45,6 +45,8 @@ import { runNpc, talkLines, UNPORTED, type NpcInfo, type NpcRun } from './npc-ru
 import { runCamp, campGate, canUse, campText, type CampInfo, type CampRun } from './camp-run';
 import { runChest, CHEST_ADDR, type ChestScreenInfo, type ChestRun, type TreasureFlow } from './chest-run';
 import type { ChestWait } from '../chest-screen';
+import { runPuzzle, type PuzzleInfo, type PuzzleRun } from './puzzle-run';
+import type { PuzzleWait } from '../puzzles';
 import type { SheetWait } from '../sheet';
 import { runOptions, runLevelUp, CONFIG_AT, CONFIG_LEN, type OptInfo, type OptRun, type LevelInfo, type LevelRun, type LevelDeps } from './options-run';
 import { levelDue } from '../levelup';
@@ -134,7 +136,7 @@ export type W6Cmd =
 
 export type W6Event = { tick: number; what: string; [k: string]: unknown };
 /** 'chest': the treasure module LAB_1B3A (victory lines, chest, found items, hand-out; chest-run.ts) */
-export type Mode = 'create' | 'explore' | 'combat' | 'chest' | 'fountain' | 'npc' | 'camp' | 'options' | 'levelup' | 'over';
+export type Mode = 'create' | 'explore' | 'combat' | 'chest' | 'fountain' | 'npc' | 'camp' | 'options' | 'levelup' | 'puzzle' | 'over';
 export interface Pose { level: number; x: number; y: number; facing: number }
 
 export interface FightInfo {
@@ -169,6 +171,10 @@ export interface W6State {
   chest: ChestInfo | null;
   /** a fountain (entity kind 25) waiting for its member pick: the entity slot */
   fountain?: { idx: number } | null;
+  /** an in-game puzzle in progress (entity kinds 12 / 13, puzzle-run.ts): the scan of the cell waits at its slot */
+  puzzle?: PuzzleInfo | null;
+  /** set while a scan runs that a turn asked for (not saved: a command ends it) */
+  scanTurn?: boolean;
   /** an NPC meeting in progress (state 0x12, npc-run.ts): the generator state it began from and the player's inputs so far */
   npc?: NpcInfo | null;
   /** SPELL / USE outside combat in progress (states 0x13 / 0x14, camp-run.ts): the generator state it began from and the player's inputs so far */
@@ -413,6 +419,9 @@ function runEntityBody(st: W6State, emit: Emit, name: string, fx: Effect[], args
       st.pose = { level: st.pose.level, x, y, facing };
       return;
     }
+    case 'LAB_0674': case 'LAB_068C':
+      if (!st.world.msg) { emit('entity-unmodelled', { routine: name, kind: m.u8(B + 864 + idx) }); return; }   // nothing to show and nothing to compare with
+      beginPuzzle(st, name === 'LAB_0674' ? 12 : 13, emit); return;
     case 'LAB_069B': if (fountainEnter(c, fx)) st.fountain = { idx }; return;
     default: emit('entity-unmodelled', { routine: name, kind: m.u8(B + 864 + idx) });
   }
@@ -435,17 +444,23 @@ function deaths(st: W6State, before: number[], emit: Emit): void {
   before.forEach((c0, i) => { if (c0 < 3 && st.m.u8(P(i) + 417) >= 3) emit('member-died', { member: i, name: charName(st.m, i) }); });
 }
 
-/** the per-cell entity scan LAB_06B6 followed by what its handlers asked for (a teleport re-scans at the destination, an encounter ends the scan) */
-function scanCell(st: W6State, emit: Emit): boolean {
+/**
+ * the per-cell entity scan LAB_06B6 followed by what its handlers asked for (a teleport re-scans at the destination, an encounter ends the scan). A puzzle
+ * stops it at its slot (mode 'puzzle'); with `resume` it goes on behind that slot
+ */
+function scanCell(st: W6State, emit: Emit, resume = false): boolean {
   const m = st.m;
   {
     let curLevel = st.pose.level;
-    syncPose(st);
-    const blk = L3_BASE + st.pose.level * L3_STRIDE, region = m.u16(G(-18330));
-    m.w16(G(-18148), m.u8(blk + 1728 + region));
-    m.w16(G(-18610), 5);
+    if (!resume) {
+      syncPose(st);
+      const blk = L3_BASE + st.pose.level * L3_STRIDE, region = m.u16(G(-18330));
+      m.w16(G(-18148), m.u8(blk + 1728 + region));
+      m.w16(G(-18610), 5);
+    }
     const fx: Effect[] = [];
     dispatchEntities(ctx(st), (name, f, args) => {
+      if (name === 'LAB_0674' || name === 'LAB_068C') { emitFx(st, fx, emit); fx.length = 0; }   // what earlier slots showed comes before the puzzle's own message
       const before = `${st.pose.level},${st.pose.x},${st.pose.y}`;
       runEntity(st, emit, name, f, args);
       if (`${st.pose.level},${st.pose.x},${st.pose.y}` !== before) {
@@ -454,8 +469,9 @@ function scanCell(st: W6State, emit: Emit): boolean {
         if (st.pose.level !== curLevel) { curLevel = st.pose.level; enterLevel(st, curLevel); } else syncPose(st);
         m.w16(G(-18148), m.u8(L3_BASE + st.pose.level * L3_STRIDE + 1728 + m.u16(G(-18330))));
       }
-    }, fx);
+    }, fx, { resume, paused: () => !!st.puzzle });
     emitFx(st, fx, emit);
+    if (st.puzzle) { st.mode = 'puzzle'; return true; }
     const state = s16(m.u16(G(-18610)));
     if (state === 8) { st.fountain = null; st.mode = 'over'; emit('party-wiped'); return true; }   // LAB_078E: a pusher off the map, a deadly pit
     if (st.fountain) { st.mode = 'fountain'; emit('fountain'); }   // the drink prompt (in the game inside the handler, before later slots of the cell: hyp that nothing else waits there)
@@ -494,6 +510,48 @@ function doFountain(st: W6State, cmd: W6Cmd, emit: Emit): void {
   emit('drink', { who: cmd.who, name: charName(m, cmd.who), result: id, text: st.world.msg?.(id) });
   if (before < 3 && m.u8(P(cmd.who) + 417) >= 3) emit('member-died', { member: cmd.who, name: charName(m, cmd.who) });
   if (!Array.from({ length: partySize(m) }, (_, i) => m.u8(P(i) + 417)).some(x => x < 3)) { st.fountain = null; st.mode = 'over'; emit('party-wiped'); }
+}
+
+// ---- the in-game puzzles (entity kinds 12 / 13, game-rules 44). What is right is never in an event, the view, a save or an error message ----------------------------
+export function puzzleRun(st: W6State, info: PuzzleInfo = st.puzzle!): PuzzleRun { return runPuzzle(st.m, info, id => st.world.msg?.(id)); }
+function puzzleWaitOf(st: W6State): PuzzleWait | null { try { return st.puzzle ? puzzleRun(st).wait : null; } catch { return null; } }
+/** the scan reached a puzzle: it runs to its first wait (then `st.puzzle` stops the scan), or through at once when it asks nothing (the party faces another side) */
+function beginPuzzle(st: W6State, kind: 12 | 13, emit: Emit): void {
+  const info: PuzzleInfo = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1, kind, then: st.scanTurn ? 'turn' : 'step' };
+  const run = puzzleRun(st, info);
+  emitFx(st, run.fx, emit);
+  if (run.done) { commitPuzzle(st, run); return; }
+  st.puzzle = info;
+  emit('puzzle', { form: kind === 12 ? 'list' : 'line' });
+}
+function commitPuzzle(st: W6State, run: PuzzleRun): void {
+  for (const [a, v] of run.mem.over) st.m.w8(a, v);
+  st.rng.s = [...run.rng.s] as [number, number, number];
+}
+/** one input to the puzzle; at its end the writes and the generator are committed, the scan goes on, then the rest of the step or turn */
+function doPuzzle(st: W6State, input: PuzzleInfo['inputs'][number], emit: Emit): void {
+  const info = st.puzzle!;
+  let before = 0;
+  try { before = puzzleRun(st).fx.length; } catch { before = 0; }
+  info.inputs.push(input);
+  let run: PuzzleRun;
+  try { run = puzzleRun(st, info); } catch { info.inputs.pop(); emit('refused', { why: 'the puzzle does not take that', cmd: 'puzzle' }); return; }
+  emitFx(st, run.fx.slice(before), emit);
+  if (!run.done) return;
+  commitPuzzle(st, run);
+  st.puzzle = null;
+  st.mode = 'explore';
+  emit('puzzle-done');
+  scanThen(st, emit, info.then, true);
+}
+/** the cell's scan (or the rest of it after a puzzle) and what follows it: the rest of a step, or the end of a turn's scan */
+function scanThen(st: W6State, emit: Emit, then: PuzzleInfo['then'], resume = false): void {
+  st.scanTurn = then === 'turn';
+  const go = scanCell(st, emit, resume);
+  st.scanTurn = false;
+  if (!go) { scanStop(st, emit); return; }
+  if (st.puzzle) return;
+  if (then === 'turn') st.m.w16(G(-10896), 0); else restOfStep(st, emit);
 }
 
 /** the scan stopped the exploration loop: state 0x12 = an NPC meeting (entity kind 5, game-rules 22), else (10) a fight */
@@ -850,7 +908,7 @@ function doRound(st: W6State, emit: Emit, ordered = false): void {
   f.menu = newMenu(st);
 }
 
-export const campDeps = (st: W6State) => ({ msg: (id: number) => st.world.msg?.(id), item: (id: number) => itemRecord(st.world, id).slice() });
+export const campDeps = (st: W6State) => ({ msg: (id: number) => st.world.msg?.(id), item: (id: number) => itemRecord(st.world, id).slice(), section8: npcDeps(st).section8 });
 export function campRun(st: W6State, info: CampInfo = st.camp!): CampRun { return runCamp(st.m, info, campDeps(st)); }
 function campWaitOf(st: W6State): CampWait | null { try { return st.camp ? campRun(st).wait : null; } catch { return null; } }
 /** LAB_0898's SPELL / USE for member `who` (the member pick LAB_0768 is the command's): LAB_081A's gate (sound 0 when refused), USE's carried rows */
@@ -874,7 +932,7 @@ function doMagic(st: W6State, input: CampInfo['inputs'][number] | null, emit: Em
   try { run = campRun(st, info); } catch (e) { if (input) info.inputs.pop(); emit('refused', { why: `camp: ${(e as Error).message}`, cmd: 'camp' }); return; }
   const fx = run.fx.slice(before);
   soundFx(fx, emit, 'camp');
-  for (const [name, hex] of fx) if (name === 'LAB_1E58') emit('camp-eye', { power: parseInt(hex.slice(0, 4), 16) });   // WIZARD EYE's map: not drawn yet
+  for (const [name, hex] of fx) if (name === 'LAB_1E58') emit('camp-eye', { power: parseInt(hex.slice(0, 4), 16) });   // WIZARD EYE's map opens (wizard-eye.ts)
   if (!run.done) return;
   const replay = { info: { ...info, inputs: [...info.inputs] }, undo: [...run.mem.over.keys()].map(a => [a, st.m.u8(a)] as [number, number]) };
   for (const [a, v] of run.mem.over) st.m.w8(a, v);
@@ -1003,9 +1061,9 @@ function doMove(st: W6State, dir: Dir, emit: Emit): void {
 }
 
 /** everything after a movement command: entity scan, scripted-spot test, the world tick, the zone message */
-function afterStep(st: W6State, emit: Emit): void {
+function afterStep(st: W6State, emit: Emit): void { scanThen(st, emit, 'step'); }
+function restOfStep(st: W6State, emit: Emit): void {
   const m = st.m, c = ctx(st);
-  if (!scanCell(st, emit)) { scanStop(st, emit); return; }
   if (st.mode === 'over') return;
   syncPose(st);
   if (scriptedTest(c)) { emit('scripted-spot'); beginFight(st, emit); return; }
@@ -1125,6 +1183,10 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       if (cmd.kind === 'menuKey') return doLevelUp(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doLevelUp(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
       return refuse('levelling up');
+    case 'puzzle':
+      if (cmd.kind === 'menuKey') return doPuzzle(st, { key: cmd.key & 0xff }, emit);
+      if (cmd.kind === 'menuClick') return doPuzzle(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
+      return refuse('at a puzzle');
     case 'npc':
       if (cmd.kind === 'menuKey') return doNpc(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doNpc(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
@@ -1147,8 +1209,7 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       // main loop scans the cell again (code reading; the scan itself is the harnessed dispatcher)
       if (st.pose.facing === s16(st.m.u16(G(-18312)))) {
         st.m.w16(G(-10896), 1);
-        if (!scanCell(st, emit)) { scanStop(st, emit); return; }
-        st.m.w16(G(-10896), 0);
+        scanThen(st, emit, 'turn');
       }
       return;
     case 'camp': return doCamp(st, emit);
@@ -1469,6 +1530,8 @@ export interface W6View {
   npc: { index: number; name: string; wait: NpcWait | null; talk: string[] } | null;
   /** SPELL / USE outside combat ('camp' mode): who, which, what it waits for (the realm panel, the spell list, the power, the item list, the member pick, with their regions) */
   camp?: { kind: 'cast' | 'use'; who: number; wait: CampWait | null } | null;
+  /** an in-game puzzle ('puzzle' mode): a pick from its list or a typed line; never what is right */
+  puzzle?: { wait: PuzzleWait | null } | null;
   /** the options menu ('options' mode): what it waits for (the item list, the DISK list, the member pick, the configuration screen, with their regions) */
   options?: { wait: OptWait | SheetWait | null } | null;
   /** the level-up screens ('levelup' mode): what they wait for */
@@ -1533,6 +1596,7 @@ function viewOf(st: W6State): W6View {
     create: st.mode === 'create' ? createView(st) : null,
     npc: st.npc ? { index: s16(m.u16(G(-15102))), name: npcName(st, s16(m.u16(G(-15102)))), ...npcViewOf(st) } : null,
     camp: st.camp ? { kind: st.camp.kind, who: st.camp.who, wait: campWaitOf(st) } : null,
+    puzzle: st.puzzle ? { wait: puzzleWaitOf(st) } : null,
     options: st.opts ? { wait: optWaitOf(st) } : null,
     levelup: st.lvl ? { wait: levelWaitOf(st) } : null,
     config: Array.from({ length: CONFIG_LEN }, (_, k) => m.u8(G(CONFIG_AT) + k)),
@@ -1553,7 +1617,7 @@ function createView(st: W6State): CreateView {
 
 // ---- save / restore -------------------------------------------------------------------------------------------------------------------------------------------------------------
 function saveState(st: W6State): Uint8Array {
-  const o = { v: 3, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, camp: st.camp ?? null, opts: st.opts ?? null, lvl: st.lvl ?? null, mouse: st.mouse ?? 1, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
+  const o = { v: 3, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, camp: st.camp ?? null, puzzle: st.puzzle ?? null, opts: st.opts ?? null, lvl: st.lvl ?? null, mouse: st.mouse ?? 1, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
     roster: toB64(st.roster), pm: st.pm ?? null, disk: st.disk ?? null, start: st.start };
   return new TextEncoder().encode(JSON.stringify(o));
 }
@@ -1565,7 +1629,7 @@ function restoreState(world: W6World, bytes: Uint8Array): W6State {
   const rng = new W6Rng(o.rng);
   // v1 saves (before creation) carry no roster: they start from the world's roster file
   const roster = o.roster ? b64(o.roster) : (world.pcfile ?? emptyPcFile()).slice();
-  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, opts: o.opts ?? null, lvl: o.lvl ?? null, mouse: o.mouse ?? 1, tickOnTurn: o.tickOnTurn, roster, pm: o.pm ?? null, disk: o.disk ?? null, start: o.start };
+  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, puzzle: o.puzzle ?? null, opts: o.opts ?? null, lvl: o.lvl ?? null, mouse: o.mouse ?? 1, tickOnTurn: o.tickOnTurn, roster, pm: o.pm ?? null, disk: o.disk ?? null, start: o.start };
   // a save from before the chest screen: the screen from its start, on the record the engine had put at CHEST_ADDR
   if (st.chest && !st.chest.screen) st.chest.screen = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1, rec: Array.from({ length: 40 }, (_, k) => st.m.u8(CHEST_ADDR + k)), flow: 'chest' };
   if (m.u16(G(-18604)) === 0) m.w16(G(-18604), PAUSE_WORD);
@@ -1688,6 +1752,8 @@ export function describeEvent(e: W6Event): string {
     case 'spun': return `the party is turned ${'NESW'[e.facing as number]}`;
     case 'map-changed': return 'something changes nearby';
     case 'fountain': return 'a fountain';
+    case 'puzzle': return e.form === 'list' ? 'a puzzle: choose from the list' : 'a puzzle: type a line';
+    case 'puzzle-done': return 'the puzzle is over';
     case 'drink': return `${t('name')} drinks${e.text ? `: ${e.text}` : ''}`;
     case 'fountain-left': return 'the party leaves the fountain';
     case 'npc': return `the party meets ${t('name')}`;
@@ -1701,7 +1767,7 @@ export function describeEvent(e: W6Event): string {
     case 'saved': return 'the game is saved';
     case 'resumed': return `the saved game is resumed: a party of ${e.party}`;
     case 'camp-done': return e.kind === 'cast' ? 'the spell is done' : 'the item is put away';
-    case 'camp-eye': return `(the map of WIZARD EYE, power ${e.power}: not drawn yet)`;
+    case 'camp-eye': return `the map of the wizard eye (power ${e.power}): Return or a click closes it`;
     case 'npc-unported': return `(${e.action}: not ported yet)`;
     case 'sound': return e.sample !== undefined ? `(sample ${e.sample} loaded)` : `(sound ${e.n})`;
     case 'npc-fight': return 'the meeting turns into a fight';
@@ -1734,7 +1800,7 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Entity kinds 2, 8 (scouting), 9, 10, 11, 21-25 (pushers / spinners, pits, wall / feature changers, flag gates, gates, fountains)', grade: 'harness', note: 'entities2.ts, game-rules 20; walls the movement reads are rebuilt from the maze block in memory; the 3D view still draws the static level (w6-remake-view)' },
   { area: 'Kind 3 treasure spot (state 0x15): chest from the section-7 record, roll, the spot\'s after-step LAB_1D52', grade: 'harness', note: 'LAB_1D52 harnessed; the chain LAB_1B3A -> LAB_1DA4 -> LAB_1D76 is code reading around harnessed pieces (20.3)' },
   { area: 'Fountain member pick (LAB_0768) and the turn rescan (CODE+0x140d8)', grade: 'code', note: 'the pick is a command (drink / fountainLeave), its argument 0x7ff is read as any member (hyp); the drink prompt opens after the rest of the cell\'s slots (hyp)' },
-  { area: 'Entity kinds 12 (menu code puzzle), 13 (typed-word riddle)', grade: 'stub', note: 'reported as entity-unmodelled; plan in TODO w6-stubbed-entity-kinds' },
+  { area: 'Entity kinds 12 (LAB_0674, picks from a list) and 13 (LAB_068C, a typed line)', grade: 'harness', note: 'puzzles.ts, puzzle-run.ts, game-rules 44; synthetic vectors only; puzzle mode: menuKey / menuClick, replayed and saved, the scan goes on behind the slot; needs the decoded messages' },
   { area: 'Scripted-spot regions and zone indicator', grade: 'harness', note: 'game-rules 11.2; armed at level load (LAB_073F, code)' },
   { area: 'Per-step world tick: hunger, regen, poison, forced camp, wipe', grade: 'harness', note: 'stepTick; whether turning in place also ticks is open (option tickOnTurn, default off)' },
   { area: 'Wandering encounters (0.5 percent per step) and the pick', grade: 'harness', note: '10.4' },
@@ -1775,5 +1841,5 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Character sheet (REVIEW, LAB_1294 -> LAB_14FE: drawing, command list, member and row picks, EQUIP LAB_15F5, trade LAB_1453, examine LAB_1538, bag LAB_1331, combine LAB_1479, drop, SPELL LAB_13F0, USE LAB_142C)', grade: 'harness', note: 'sheet.ts, sheet-magic.ts, whole runs under oracle/sheet.py (game-rules 32, 33); SKILL LAB_143E and EDIT LAB_14F6 (rename, portrait, profession) run (game-rules 34)' },
   { area: 'Level-up screens (state 0x16, LAB_1705: LAB_16FE / LAB_16F9 with attribute, hit point and skill-point screens, spell picks LAB_13E1)', grade: 'harness', note: 'levelup.ts, sheet-skill.ts, whole runs under oracle/sheet.py --levels (game-rules 34); levelup mode: menuKey / menuClick replayed from the start generator, saved; engine choice: opened right after the experience of a fight or treasure spot' },
   { area: 'Exploration options menu (LAB_0898: item list LAB_07D2, member pick LAB_0768, gate LAB_081A, DISK LAB_0890, configuration LAB_082B / LAB_0820, input wait LAB_0798)', grade: 'harness', note: 'options-menu.ts, options-run.ts, game-rules 30; SPELL / USE go to camp, REST runs the rest screen LAB_0808 (rest-screen.ts, game-rules 39); SEARCH LAB_06D1, OPEN LAB_071B, ORDER LAB_07EF run (game-rules 31), REVIEW runs the character sheet (game-rules 32); save LAB_0870 (savegame.ts, game-rules 38); the drive-name editor is reported, not run (no use in a browser); the configuration persists in the shell\'s title store (the game writes it to its scenario header)' },
-  { area: 'SPELL / USE outside combat (LAB_1DA6 -> LAB_1F67 / LAB_1F42, KNOCK-KNOCK, key items, level keys, result line)', grade: 'harness', note: 'camp-magic.ts, camp-run.ts, game-rules 29; reached through the options menu (cast / use commands stay as debug); WIZARD EYE\'s map not drawn (w6-wizard-eye)' },
+  { area: 'SPELL / USE outside combat (LAB_1DA6 -> LAB_1F67 / LAB_1F42, KNOCK-KNOCK, key items, level keys, result line)', grade: 'harness', note: 'camp-magic.ts, camp-run.ts, game-rules 29; reached through the options menu (cast / use commands stay as debug); WIZARD EYE\'s map LAB_1E58 is wizard-eye.ts (game-rules 43)' },
 ];

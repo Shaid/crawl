@@ -13,8 +13,8 @@
  *    kind 0x13 or a locked door of kind 7 on the party's cell that wants this item), the item's spell (section 1 +28: power x 256 + spell)
  *    with its target, a level key (+69 = 4: two flag bits set on its level), kind 5 (levitation on level 8), else a "nothing happens" line.
  *  - `campEffect`: LAB_1EA4(caster, spell, power, target) (CODE+0x524ca): the NPC module's LAB_18BB (npc-magic.ts) without its member
- *    lines and spells 50 / 56, plus 39 KNOCK-KNOCK (`knock`, LAB_1E0A), 60 (LAB_1E58, the map display: an 'eye' wait here, its drawing is
- *    open) and 62 (does nothing).
+ *    lines and spells 50 / 56, plus 39 KNOCK-KNOCK (`knock`, LAB_1E0A), 60 (LAB_1E58, the map: wizard-eye.ts when the caller gives `eye`,
+ *    else one 'eye' wait) and 62 (does nothing).
  *  - `resultLine`: LAB_1E02, the row-18 line of A4-3078 (sound 0 when A4-3076 is set) and the pause LAB_1DBE.
  *  - the input wait LAB_1DB4: keys through A4-3088; a click outside the regions (or in keyboard mode) runs the idle step: every tenth
  *    pass the torch frame A4-11736 flips and the view is redrawn (JT -32358, logged), else the ambient LAB_1DAE (Random(40) = 0: sound
@@ -31,6 +31,7 @@ import { charges, useOne } from './npc-script';
 import { findEntity } from './entities';
 import { setBit } from './scripted';
 import type { Ctx } from './planner';
+import { eyeMap, type EyeCtx } from './wizard-eye';
 
 const s16 = (v: number) => (v << 16) >> 16;
 const trunc = Math.trunc;
@@ -46,7 +47,7 @@ export const CD = {
 /** message ids (the key string, the prompts, the result lines) */
 export const CAMP_MSG = { keys: 0x7d1, castOn: 0x7ee, useOn: 0x7f0, useTitle: 0x7f1, usePrompt: 0x7f2, useCancel: 0x7f3, tile: 0x7eb, text: 0x7ec, knock: 0x841, nothing: 0x7fe, kind5: 0x807 } as const;
 
-/** a wait: an input wait of a pick (by routine), the pause LAB_1DBE ('delay'), or the WIZARD EYE map LAB_1E58 ('eye') */
+/** a wait: an input wait of a pick (by routine) or of a pass of the WIZARD EYE map LAB_1E58 (prompt 'eye'), the pause LAB_1DBE ('delay'), or, without `CampCtx.eye`, that map as one wait (kind 'eye') */
 export interface CampWait {
   kind: 'input' | 'delay' | 'eye';
   /** 'menu' and 'disarm' are the chest screen's (chest-screen.ts), 'loot' and 'page' the hand-out screen's and its message box's (victory.ts) */
@@ -66,6 +67,8 @@ export interface CampCtx {
   /** LoadRecord section 1: item record `id` (74 bytes) */
   item(id: number): Uint8Array;
   fx: Effect[];
+  /** WIZARD EYE's map: the picture's bank and files, the 3D view behind it (wizard-eye.ts); absent = the map is one 'eye' wait */
+  eye?: Pick<EyeCtx, 'bank' | 'section8' | 'picFile' | 'view'>;
 }
 
 const G = (c: CampCtx, d: number) => c.a4 + d;
@@ -321,7 +324,11 @@ export function* campEffect(c: CampCtx, caster: number, spell: number, power: nu
     case 51: for (const k of [1, 2, 4, 8, 9]) lower(c, target, 290 + k, 2 * p); break;
     case 53: effect(c, -18130, 50 * p); m.w16(G(c, -18128), lean(5 * p + 70, W(c, -18128), 0)); break;
     case 57: lower(c, target, 297, 25 * p); break;
-    case 60: c.fx.push(['LAB_1E58', hex16(p)]); yield { kind: 'eye', prompt: 'eye', member: -1, regions: [], n: p }; break;
+    case 60:
+      c.fx.push(['LAB_1E58', hex16(p)]);
+      if (c.eye) yield* (eyeMap({ s: c.s, ws: c.ws, m: c.m, a4: c.a4, fx: c.fx, ...c.eye }, s16(p)) as unknown as CampGen<void>);
+      else yield { kind: 'eye', prompt: 'eye', member: -1, regions: [], n: p };
+      break;
     case 64: raise(c, target, 24, 26, dice(p, 7, p)); break;
     case 68: effect(c, -18126, 35 * p); m.w16(G(c, -18124), lean(trunc((p - 1) / 2) + 1, W(c, -18124), 0)); break;
     case 70: effect(c, -18122, 50 * p); m.w16(G(c, -18120), lean(5 * p, W(c, -18120), 0)); break;

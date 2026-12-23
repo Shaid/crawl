@@ -75,8 +75,8 @@ export const HDR_SIZE = 0x19e;
 
 export interface OptWait {
   kind: 'input' | 'rest' | 'save' | 'lock' | 'force';
-  /** which routine waits: the main menu (LAB_0898's LAB_07D2), the DISK menu (LAB_0890's), the member pick LAB_0768, the configuration LAB_082B */
-  prompt: 'menu' | 'disk' | 'pick' | 'config' | 'rest' | 'save' | 'lock' | 'force';
+  /** which routine waits: the main menu (LAB_0898's LAB_07D2), the DISK menu (LAB_0890's), the member pick LAB_0768, the configuration LAB_082B, a puzzle's list (puzzles.ts) */
+  prompt: 'menu' | 'disk' | 'pick' | 'config' | 'rest' | 'save' | 'lock' | 'force' | 'puzzle';
   regions: [number, number, number, number][];
   /** `lock` / `force`: the member and the door's entity slot */
   who?: number; idx?: number;

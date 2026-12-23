@@ -18,6 +18,8 @@ import type { OptWait } from '../options-menu';
 import type { SheetWait } from '../sheet';
 import { NPC_STOP, runNpc, stopHooks } from './npc-run';
 import { runCamp } from './camp-run';
+import { runPuzzle } from './puzzle-run';
+import type { PuzzleWait } from '../puzzles';
 import { runChest, type ChestPreview } from './chest-run';
 import type { ChestWait } from '../chest-screen';
 import { PLANE } from '../screen';
@@ -42,6 +44,7 @@ export function screenKey(st: W6State, sidestep: boolean): string {
   if (st.mode === 'create' && st.pm) h += `|p${st.pm.screen},${st.pm.rng0.join(',')}:${st.pm.inputs.length}:${st.pm.cursor}:${st.roster.join('.').length}`;
   if (st.mode === 'npc' && st.npc) h += `|n${st.npc.rng0.join(',')}:${st.npc.inputs.length}`;
   if (st.mode === 'camp' && st.camp) h += `|k${st.camp.rng0.join(',')}:${st.camp.inputs.length}`;
+  if (st.mode === 'puzzle' && st.puzzle) h += `|z${st.puzzle.rng0.join(',')}:${st.puzzle.inputs.length}:${m.s16(G(-18148))}`;
   if (st.mode === 'chest' && st.chest) h += `|x${st.chest.screen.rng0.join(',')}:${st.chest.screen.inputs.length}`;
   if (st.mode === 'options' && st.opts) h += `|o${st.opts.rng0.join(',')}:${st.opts.inputs.length}`;
   if (st.mode === 'levelup' && st.lvl) h += `|l${st.lvl.rng0.join(',')}:${st.lvl.inputs.length}`;
@@ -76,6 +79,8 @@ export interface W6ScreenPicture {
   npcWait?: NpcWait | null;
   /** SPELL / USE outside combat: what it waits for */
   campWait?: CampWait | null;
+  /** an in-game puzzle: what it waits for */
+  puzzleWait?: PuzzleWait | null;
   /** the chest screen: what it waits for */
   chestWait?: ChestWait | null;
   /** the level-up screens: what they wait for */
@@ -110,7 +115,7 @@ export function drawViewPixels(screen: W6Screen, px: Uint8Array): void {
   }
 }
 
-/** how the chest screen is shown: where the replay stops (chest-view.ts) and the 3D view behind the chest */
+/** how the chest screen is shown: where the replay stops (chest-view.ts) and the 3D view behind the chest; the view is also WIZARD EYE's background */
 export interface ChestShow { preview?: ChestPreview; view?: Uint8Array | null }
 
 /** the cells of `win` no higher window covers, as pixel rectangles (one per 8 x 8 cell) */
@@ -160,7 +165,7 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   // the engine's template party (no formation written) stands in positions 0..n-1 (engine choice; the game's LAB_037C gives the first free position)
   if (new Set(party.map(p => p.pos)).size !== party.length || party.some(p => p.pos < 0 || p.pos > 5)) party.forEach((p, i) => { p.pos = i; });
   const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(G(-30602) + 2 * k)));
-  const explore = st.mode === 'explore' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup' || st.mode === 'chest', fight = st.mode === 'combat';
+  const explore = st.mode === 'explore' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup' || st.mode === 'chest' || st.mode === 'puzzle', fight = st.mode === 'combat';
   const msg = (id: number) => st.world.msg?.(id);
   const fonts = new W6Fonts({ wfont: f.wfont });
   const { screen, windows } = renderPlayScreen({ fonts, wport: f.wport, party, tables, msg, explore: explore || fight, draw });
@@ -196,7 +201,13 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   // SPELL / USE outside combat (camp-run.ts): LAB_1DA6 replayed with the player's inputs so far, on this screen
   let campWait: CampWait | null = null;
   if (st.mode === 'camp' && st.camp) {
-    try { campWait = runCamp(m, st.camp, campDeps(st), { screen, windows }).wait; } catch { /* the engine refused that input */ }
+    try { const px = chestShow?.view; campWait = runCamp(m, st.camp, { ...campDeps(st), picFile: npcDeps(st).picFile }, { screen, windows }, px ? () => drawViewPixels(screen, px) : undefined).wait; } catch { /* the engine refused that input */ }
+    screen.flush();
+  }
+  // an in-game puzzle (puzzle-run.ts): LAB_0674 / LAB_068C replayed with the player's inputs so far, on this screen
+  let puzzleWait: PuzzleWait | null = null;
+  if (st.mode === 'puzzle' && st.puzzle) {
+    try { puzzleWait = runPuzzle(m, st.puzzle, msg, { screen, windows }).wait; } catch { /* the engine refused that input */ }
     screen.flush();
   }
   // the chest screen (chest-run.ts): LAB_1D5C replayed with the player's inputs so far, on this screen (the game presents its own picture: no flush)
@@ -220,5 +231,5 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
     screen.flush();
   }
   if (st.mode !== 'create') drawTop(st, { screen, windows }, toggle);
-  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}), ...(st.mode === 'camp' ? { campWait } : {}), ...(st.mode === 'chest' ? { chestWait } : {}), ...(st.mode === 'options' ? { optWait, rest } : {}), ...(st.mode === 'levelup' ? { levelWait } : {}) };
+  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}), ...(st.mode === 'camp' ? { campWait } : {}), ...(st.mode === 'chest' ? { chestWait } : {}), ...(st.mode === 'puzzle' ? { puzzleWait } : {}), ...(st.mode === 'options' ? { optWait, rest } : {}), ...(st.mode === 'levelup' ? { levelWait } : {}) };
 }

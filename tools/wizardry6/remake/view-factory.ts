@@ -120,6 +120,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   // in an NPC meeting: its picture, slides and pauses (npc-view.ts), on its own layer; kept after the meeting ends until its last command has played
   let npc: W6NpcScene | null = null, npcSig = '';
   let chest: W6ChestScene | null = null;
+  // WIZARD EYE's map is on screen (wizard-eye.ts): it lies on the 3D view, so the view window is the drawing BitMap's and is drawn again with each torch frame
+  let eye = false;
   const chestHeld: W6Event[] = [];
   // the engine's text events through the game's printers (msg-layer.ts / msgwin.ts) on the live screen
   const layer = new W6MessageLayer();
@@ -293,11 +295,14 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       const blinks = blinkN ? ((blinkN - 1) % 2) + 1 : 0;   // the picture depends only on the parity of the frames
       const npcStop = npc?.stage();
       const key = screenKey(sst, sidestep) + (scene ? (scene.entryDone ? '|R' : '|E') : '') + `|b${blinks}` + (npc ? `|n${npcStop ?? '-'}${npc.ending ? 'e' : ''}` : '')
-        + (chest ? `|x${JSON.stringify(chest.preview())}${chest.ending ? 'e' : ''}` : '');
+        + (chest ? `|x${JSON.stringify(chest.preview())}${chest.ending ? 'e' : ''}` : '') + (eye ? `|w${toggle}` : '');
       // the screen is rebuilt from the engine state on a change, but not under an open message box (the game is inside the box routine then)
-      if (!layer.busy() && (key !== lastKey || !live)) {
-        const pic = playScreenOf(sst, sidestep, undefined, toggle, scene ? scene.entryDone : true, blinks, npcStop, chest ? { preview: chest.preview(), view: viewIndices(off) } : undefined);
+      // a puzzle's message box comes before its window: the box is shown on the screen as it stands, the window is built once the box is gone
+      const boxFirst = !!live && st.mode === 'puzzle' && evs.some(e => e.what === 'message' && e.routine === 'box' && e.text !== undefined);
+      if (!layer.busy() && !boxFirst && (key !== lastKey || !live)) {
+        const pic = playScreenOf(sst, sidestep, undefined, toggle, scene ? scene.entryDone : true, blinks, npcStop, chest ? { preview: chest.preview(), view: viewIndices(off) } : st.mode === 'camp' ? { view: viewIndices(off) } : undefined);
         if (!pic) { g.drawImage(off, 0, 0); return; }
+        eye = pic.campWait?.prompt === 'eye';
         blinkOn = BLINKING.has(pic.menuWait?.prompt ?? '');
         lastKey = key; live = { screen: pic.screen, windows: pic.windows };
         resting = pic.rest ? { run: pic.rest, next: pic.rest.steps.next(), n: 0, ms: 0, heard: 0 } : null;
@@ -327,7 +332,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       }
       g.putImageData(frame, 0, 0);
       // in a fight the view window is the drawing BitMap's (the 3D view with the monsters, presented by the frames); else the walker's picture
-      if (!scene && !npc && !chest) pasteView();
+      if (!scene && !npc && !chest && !eye) pasteView();
     };
     // the exploration loop's pointer regions (screen.ts EXPLORE_REGIONS) as the engine's commands (region 4: the options menu); in a fight, the order menu's regions
     surface.pointer = e => {
@@ -346,7 +351,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       // an NPC meeting: the option menu's regions (LAB_178E -> LAB_0083), tested by the engine
       if (st.mode === 'npc' && W6Engine.view(st).npc?.wait) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       // SPELL / USE outside combat (camp-magic.ts): the picks' regions (LAB_1DB4 -> LAB_0083), tested by the engine; a miss is the game's idle step
-      if (st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup' || st.mode === 'chest') { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
+      if (st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup' || st.mode === 'chest' || st.mode === 'puzzle') { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       if (st.mode !== 'explore' || !st.world.screenFiles) return;
       switch (exploreRegionAt(e.x, e.y)) {
         case 0: ctx.command({ kind: 'move', dir: 'forward' }); break;
@@ -364,9 +369,9 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         const k = regs.findIndex(r => cx >= r[0] && cy >= r[1] && cx <= r[2] && cy <= r[3]);
         return k < 0 ? null : { region: k };
       }
-      if (st.mode === 'combat' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup' || st.mode === 'chest') {
+      if (st.mode === 'combat' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup' || st.mode === 'chest' || st.mode === 'puzzle') {
         const v = W6Engine.view(st);
-        const regs = (st.mode === 'npc' ? v.npc?.wait?.regions : st.mode === 'camp' ? v.camp?.wait?.regions : st.mode === 'options' ? v.options?.wait?.regions : st.mode === 'levelup' ? v.levelup?.wait?.regions : st.mode === 'chest' ? v.chest?.wait?.regions : v.fight?.menu?.regions) ?? [], cx = Math.floor(x / 8), cy = Math.floor(y / 8);
+        const regs = (st.mode === 'npc' ? v.npc?.wait?.regions : st.mode === 'camp' ? v.camp?.wait?.regions : st.mode === 'options' ? v.options?.wait?.regions : st.mode === 'levelup' ? v.levelup?.wait?.regions : st.mode === 'chest' ? v.chest?.wait?.regions : st.mode === 'puzzle' ? v.puzzle?.wait?.regions : v.fight?.menu?.regions) ?? [], cx = Math.floor(x / 8), cy = Math.floor(y / 8);
         const k = regs.findIndex(r => cx >= r[0] && cy >= r[1] && cx <= r[2] && cy <= r[3]);
         return k < 0 ? null : { region: k };
       }
@@ -395,7 +400,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       const v = W6Engine.view(ctx.state() as W6State);
       if (v.mode === 'npc') { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
       // SPELL / USE outside combat: the picks take the game's keys; in exploring, 1-6 select the member, C casts, T uses (keys.ts)
-      if (v.mode === 'camp' || v.mode === 'options' || v.mode === 'levelup' || v.mode === 'chest' || (v.mode === 'explore' && /^(Digit[1-6]|KeyC|KeyT|Enter|NumpadEnter)$/.test(e.code))) { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c.kind === 'options' ? { ...c, paced: true } : c); } return true; }
+      if (v.mode === 'camp' || v.mode === 'options' || v.mode === 'levelup' || v.mode === 'chest' || v.mode === 'puzzle' || (v.mode === 'explore' && /^(Digit[1-6]|KeyC|KeyT|Enter|NumpadEnter)$/.test(e.code))) { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c.kind === 'options' ? { ...c, paced: true } : c); } return true; }
       if (v.mode !== 'create') return prev ? prev(e) : false;
       if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
       return true;

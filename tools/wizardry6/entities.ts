@@ -41,10 +41,18 @@ export function findEntity(c: Ctx, x: number, y: number, region: number, from: n
 export type EntityHandlers = (name: string, fx: Effect[], argsHex?: string) => void;
 
 /** LAB_06B6: scan the entities on the party's cell in order and run each one's handler until a handler leaves the state (-18610) other than 5. */
-export function dispatchEntities(c: Ctx, run: EntityHandlers, fx: Effect[]): void {
+export function dispatchEntities(c: Ctx, run: EntityHandlers, fx: Effect[], o: { resume?: boolean; paused?: () => boolean } = {}): void {
   const { m, a4 } = c;
-  m.w16(a4 - 18312, 0xffff);
-  m.w16(a4 - 10920, 0);
+  /** after a handler returned: whether the scan goes on (with the next slot, unless the handler moved the cursor itself) */
+  const next = (): boolean => {
+    if (s16(m.u16(a4 - 18610)) !== 5) return false;
+    if (m.u16(a4 - 10918) === 1) m.w16(a4 - 18148, m.u16(a4 - 18148) + 1);
+    return true;
+  };
+  if (o.resume) { if (!next()) return; } else {
+    m.w16(a4 - 18312, 0xffff);
+    m.w16(a4 - 10920, 0);
+  }
   for (;;) {
     const idx = findEntity(c, m.u16(a4 - 18334), m.u16(a4 - 18332), m.u16(a4 - 18330), m.u16(a4 - 18148));
     m.w16(a4 - 18148, idx);
@@ -65,8 +73,7 @@ export function dispatchEntities(c: Ctx, run: EntityHandlers, fx: Effect[]): voi
       }
       default: if (ENTITY_HANDLERS[kind] !== undefined) run(ENTITY_HANDLERS[kind], fx);
     }
-    if (s16(m.u16(a4 - 18610)) !== 5) return;
-    if (m.u16(a4 - 10918) === 1) m.w16(a4 - 18148, m.u16(a4 - 18148) + 1);
+    if (o.paused?.() || !next()) return;
   }
 }
 
