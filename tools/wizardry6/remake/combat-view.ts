@@ -125,6 +125,13 @@ export class W6CombatScene {
     if (b.key !== this.bankKey) { this.bank = b.bank; this.bankKey = b.key; this.entry = null; this.entryDone = true; }
   }
 
+  /** round `n` has been shown from its recording: take the formation as it stands, without the entry animation again */
+  skipEntry(n: number): void {
+    this.round = n; this.entry = null; this.entryDone = true;
+    this.mem.over.clear();
+    ({ bank: this.bank, key: this.bankKey } = bankFor(this.st, this.mem));
+  }
+
   /** one whole frame now (after the screen was rebuilt) */
   draw(): void { if (this.target) frame(this.ctx()); }
 

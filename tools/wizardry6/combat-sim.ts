@@ -18,6 +18,7 @@ import { planMonsters } from './planner.ts';
 import { runRound } from './round.ts';
 import { W6Rng } from './rules.ts';
 import { castAction, loadSpellTable, makeEngines } from './spellrun.ts';
+import { areaDamage, areaStatus2 } from './engines.ts';
 import { castEffect } from './spells.ts';
 import { removeItem } from './inventory.ts';
 import { swapParty, useItem, type ItemRec } from './itemuse.ts';
@@ -283,20 +284,12 @@ export class CombatWorld {
     loadSpellTable({ m, rng: this.rng, a4 });
   }
 
-  /**
-   * One round through the game's own code: the monster planner (LAB_0C96) and order of play / executor
-   * (LAB_102D / LAB_0FF9), with attacks executed inline by the verified resolver. The party's plan is a POLICY
-   * (the game takes it from the UI): each living member swings its first hand at the first living monster.
-   * Spell, breath, hide, run and item actions are not wired here (monsters in this sim never pick them).
-   */
-  gameRound(opts?: { ordered?: boolean }): Effect[] {
-    const { a4 } = LAYOUT; const m = this.mem; const ctx = { m, rng: this.rng, a4 };
-    m.w16(a4 - 18610, 0xd);
-    // party plan (policy): the game reads it from the menus; default = swing at the first living monster.
-    // `ordered`: the party's pseudo-records already hold the orders of the game's menu (combat-menu.ts LAB_0C05); the stand-in is skipped
+  /** the stand-in for the order menu: each member's plan (the policy) into its combat struct, with the game's initiative roll */
+  orderParty(): void {
+    const m = this.mem;
     const tgt = this.groupSizes.map((_, k) => k + 1).find((g) => this.living(g).length > 0);
-    if (tgt === undefined) return [];
-    if (!opts?.ordered) for (const i of this.living(0)) {
+    if (tgt === undefined) return;
+    for (const i of this.living(0)) {
       const A = this.mb(0) + i * 44;
       const plan: PartyPlan = this.partyPolicy ? this.partyPolicy(this, i) : { act: 'attack' };
       const roll = this.rng.random(10) + 1;
@@ -315,6 +308,20 @@ export class CombatWorld {
         m.w8(A + 30, 0); m.w8(A + 31, g2); m.w8(A + 32, ti); m.w16(A + 10, 0);
       }
     }
+  }
+
+  /**
+   * One round through the game's own code: the monster planner (LAB_0C96) and order of play / executor
+   * (LAB_102D / LAB_0FF9), with attacks executed inline by the verified resolver. The party's plan is a POLICY
+   * (the game takes it from the UI): each living member swings its first hand at the first living monster.
+   * Spell, breath, hide, run and item actions are not wired here (monsters in this sim never pick them).
+   */
+  gameRound(opts?: { ordered?: boolean }): Effect[] {
+    const { a4 } = LAYOUT; const m = this.mem; const ctx = { m, rng: this.rng, a4 };
+    m.w16(a4 - 18610, 0xd);
+    // party plan (policy): the game reads it from the menus; default = swing at the first living monster.
+    // `ordered`: the party's pseudo-records already hold the orders of the game's menu (combat-menu.ts LAB_0C05); the stand-in is skipped
+    if (!opts?.ordered) this.orderParty();
     planMonsters(ctx);
     const ret = { cast: 0, breath: 0 };
     return runRound(ctx, ret, (e) => {
@@ -368,12 +375,25 @@ export class CombatWorld {
         this.flee.push({ actor: `${m.u16(a4 - 15138)}.${m.s16(a4 - 15136)}`, act: e[0], ok });
         return;
       }
+      // the lingering group clouds the driver runs (LAB_103C..): LAB_0E6C's damage, LAB_0E90's damage with a status; the words are the game's arguments
+      if (e[0] === 'area_dmg' || e[0] === 'area_status') {
+        const words = e[1].match(/.{4}/g)!.map((x) => parseInt(x, 16));
+        (e[0] === 'area_dmg' ? areaDamage : areaStatus2)(ctx, words, this.castFx);
+        syncs();
+        return;
+      }
       if (e[0] !== 'attack') return;
       const A = parseInt(e[1].slice(0, 8), 16); const hand = parseInt(e[1].slice(8, 12), 16); const kind = parseInt(e[1].slice(12, 16), 16);
       const g = m.u16(a4 - 15138), i = m.s16(a4 - 15136);
       const t = { g: m.u8(A + 0x1f), i: m.u8(A + 0x20) };
       const before = this.hp(t.g, t.i);
-      resolveAttack(m, this.rng, { a4, attacker: A, hand, kind, exec: true, itemCastWord: () => 0 });
+      // a thrown or swung item's cast word is the item record's word +28; its cast (and a monster's spell attack) runs inside the strike (LAB_0F06)
+      const attackFx = this.castFx.length;
+      resolveAttack(m, this.rng, {
+        a4, attacker: A, hand, kind, exec: true, itemCastWord: (id) => this.itemRec(id).w28,
+        castSpell: (who, spell, power) => castEffect(ctx, who, spell, power, makeEngines(ctx, this.castFx, this.io)),
+      });
+      for (const f of this.castFx.slice(attackFx)) if (f[0] === 'psync') writeBack(ctx, parseInt(f[1].slice(0, 4), 16));
       // the resolver ends with LAB_0DFE(target, 0) for a party defender (CODE+0x20b94; code reading): its record gets the combat struct's HP / condition
       if (t.g === 0) writeBack(ctx, t.i);
       this.log.push({ actor: `${g}.${i}`, target: `${t.g}.${t.i}`, kind, hpBefore: before, hpAfter: this.hp(t.g, t.i), killed: !this.alive(t.g, t.i) });

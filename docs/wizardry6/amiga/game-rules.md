@@ -24,7 +24,7 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 
 ## 2026-12-23 status summary (pass 37)
 
-Every sound and delay call of a combat round is made by the ports and equals the game's, down to the scene step each sound falls on (section 45). The chest after a fight, treasure spots and the level-up screens were checked in a browser (45.4). Not drawn yet: the scene's pictures during a round (`w6-sound-round-pictures`).
+Every sound and delay call of a combat round is made by the ports and equals the game's, down to the scene step each sound falls on (section 45). The chest after a fight, treasure spots and the level-up screens were checked in a browser (45.4). The round's pictures are drawn while it plays (section 46).
 
 ## 2026-12-14 status summary (pass 24)
 
@@ -300,7 +300,7 @@ So a physical blow connects when `r >= 5` and (`r >= 95` or `r > T - 5*AC`); wit
 * **Encumbrance** `LAB_0CB1` (`CODE+0x1ec26`): `pct = weight*100/capacity` (record `+32/+34`): `<= 50` none; `<= 66` hand-0/hand-1 to-hit penalty 5/10; `<= 75` armour 1, penalty 10/20; `<= 90` armour 2, 20/40; above armour 4, 40/80. Also writes seven words at `-30370(A4)` (clamped carry counts, `weight/100|50|25`).
 * **SkillUse** `LAB_0E28` (`CODE+0x22b90`): `if skill < 100 and Random(skill) - level*mult <= 0 then skill += 1` (level = record `+36`). Called with mult 2 on every attack with the weapon's skill, with 2 for a defender's SHIELD skill when its action is Defend, and with 0 when it holds a type-11 item.
 * **Dice** `LAB_0D66` (`CODE+0x20b9e`): `base + n x (Random(sides)+1)`, base a signed word. `LAB_0D69` first writes `(c, a, b)` into `-30356(A4)`.
-* **Weapon effects** `LAB_0CBB` (`CODE+0x1ede0`): for each of eight bytes `p[k]` at block `+4+k`, if `Random(100) < p[k]` the effect fires, with `pow = word0(A)/3 + 1` and resist modifier `mod = (word0(A) - word0(D)) * 3`. 0: status slot 2 (resist 9, dice `pow + pow x (Random(2)+1)`); 1: slot 3 (resist 4, `2*pow^2` dice of 5); 2: slot 5 (resist 6, base block `+12`, `pow*10` dice of 2; sets `D[0x23]`); 3: SetStatus state 2 vs resist 11; 4: nothing; 5 (monster attackers only): stamina drain (record `+0xd9 == 3`: `3*pow + 2*pow` d5, stamina floors at 0) or life drain (`== 11` and `Random(100) > rec[+0xa1]`: d4 off HP and `+4`, `+4` floors at 1, party HP copied back to the record); SetStatus 3 if HP <= 0; 6: instant death if `Random(100) > resist[11 or 13] - mod`; 7: slot 2 (resist 9, `2*pow` dice of 3).
+* **Weapon effects** `LAB_0CBB` (`CODE+0x1ede0`): for each of eight bytes `p[k]` at block `+4+k`, if `Random(100) < p[k]` the effect fires, with `pow = word0(A)/3 + 1` and resist modifier `mod = (word0(A) - word0(D)) * 3`. 0: status slot 2 (resist 9, dice `pow + pow x (Random(2)+1)`); 1: slot 3 (resist 4, `2*pow^2` dice of 5); 2: slot 5 (resist 6, base block `+12`, `pow*10` dice of 2; sets `D[0x23]`); 3: SetStatus state 2 vs resist 11; 4: nothing; 5 (monster attackers only): stamina drain (record `+0xd9 == 3`: `3*pow + 2*pow` d5, stamina floors at 0) or life drain (`== 11` and `Random(100) > rec[+0xa1]` of the **defender's** record, corrected in section 46.3: d4 off HP and `+4`, `+4` floors at 1, party HP copied back to the record); SetStatus 3 if HP <= 0; 6: instant death if `Random(100) > resist[11 or 13] - mod`; 7: slot 2 (resist 9, `2*pow` dice of 3).
 * **ApplyStatus** `LAB_0E45` (`CODE+0x23154`): skip if the defender is state >= 2 or flagged; `mag = Dice`, then **ResistScale** `LAB_0E3A`: `v = clamp(mag*(resist-mod)/100, 0, mag)`, `mag' = mag - Random(v+1)`; if `mag' > 0` and `Random(100) > resist - mod` the counter `D[0xe+slot]` rises by `mag'` (cap 250; base `0xff` = permanent). (For a party defender the member's resist bytes are first copied into the pseudo record.)
 * **SetStatus** `LAB_0E3D` (`CODE+0x2300c`): `(grp, idx, msg, resist, state, mod, ...)`: unless the defender is already at `state` or higher or flagged, a nonzero resist index needs `Random(100) > resist - mod` to land; then `D[0x22] = state`, and state >= 3 runs the **kill cleanup** (`CODE+0x22c36`): for a monster credit the attacker's kill counter (`rec -17906(A4)+i*432`, long), set the unique-monster bit (`-30150(A4)`, bit = record `+0xda`, LSB first), clear its cell in the formation grids (`-15160`, `-15124`, `-15114`, `-10478`, `-11734(A4)`), add record `+0x40` to the XP pool `-15300(A4)`; always zero HP/stamina and the four action slots, `D[0x2a] = 0xff`, state 3.
 * **Spell damage engine** `LAB_0E4F` (`CODE+0x23366`): `(grp, idx, dice1, sides, dice2, resist, mod)`: skip dead/flagged; `total = sum of dice2 x dice1 dice`; if `Random(100) <= resist - mod` the target saves for 0, else `ResistScale(total)`; `HP -= result`; HP <= 0: SetStatus 3.
@@ -1820,7 +1820,7 @@ Test `__tests__/npc-meeting-scene.test.ts`. At every wait the generator, the pic
 
 ### 28.6 Open
 
-**Pass 37 (section 45) closed this list except the last point, the round's scene pictures during the delays (`w6-sound-round-pictures`), and ran the browser check.**
+**Pass 37 (section 45) closed this list except the last point and ran the browser check; pass 38 (section 46) closed the round's scene pictures.**
 
 * `w6-sound-combat-calls-2`:
   * the spell dispatcher's 46 `LAB_0EE1` calls (`LAB_0F06`);
@@ -2573,11 +2573,112 @@ In these fights the monsters' hit points were set to 1 and the party's to 300.
 | The driver's local word before the first cloud or hidden member (not 1) | **hyp** (the harness clears the stack) |
 | A click or Return ending a delay | **code**; the harness gives no input |
 
-Open: `w6-sound-round-pictures` (the scene's pictures and random draws during the delays, `LAB_0D80` / `LAB_0D88` / `LAB_0D78` stubbed here), `w6-round-lines`.
+Section 46 draws the scene's pictures during the delays and takes their random draws (stubbed in this pass's harness).
 
 ### 45.6 Vectors
 
 `oracle/combat_sound2.py <family> OUT [--in IN] [--seed N] [--synth]`: 14 families re-run from the earlier passes' vectors. Except for the item and summon families every replay must also give the earlier vector's generator, effects and bytes; those two read made-up item and monster records (`--synth`), and were checked against the earlier vectors without it. Committed: `sound-clock-<family>-vectors.json` (805 vectors). Full: `generated/clock/` (7,410). `__tests__/combat-sound2.test.ts` (`W6_SOUND_CLOCK_DIR` for the full set).
+
+## 46. Pass 38 (2026-12-23): the round is drawn while it plays
+
+The player now sees the round: monster animation, missiles, spell bursts, vanishing monsters, the message lines, the party boxes and the group advance, each at the scene step the game draws it, with the sounds of section 45.
+
+### 46.1 What draws when (harness)
+
+| Where | What |
+|---|---|
+| Scene step `LAB_0E13`, phase -2 | the 3D view redraw; the entry list is emptied |
+| Phase -1 | per formation cell the monster (`LAB_0D80`, the round's copy of the cell builder: no x reset for record byte 309, no clamp), then its burst (`LAB_0D90`) |
+| Phase 0..11 | the entry list, drawn entry by entry |
+| Missile `LAB_0D9F` | three scene frames with the missile's cel added to the list at phase -2 |
+| Strike (`combat.ts`) | who, verb and weapon, then the target; dodge / miss / hit, body part, glance, damage; on-hit status lines |
+| Status lines `LAB_0E31`, spell damage `LAB_0E4F` | two or three centred rows |
+| Cast gate, item, breath, shields, summon, swap, equip, hide, run, cloud, stance | their lines (`spells.ts`, `engines.ts`, `itemuse.ts`, `breath.ts`, `encounter.ts`, `flee.ts`, `round.ts`) |
+| Party write-back `LAB_0DFE` | the member's box is redrawn; a member just struck has the name highlighted |
+| Between rounds | `round-end.ts` with its `ui`: the advance line and the slides (the same routines as the start of a fight, section 42) |
+
+With allies in the fight their window goes, the view is whole again and one frame of it runs before the round (the C-series copy of the scene, `LAB_0AFD`), while the order menu's windows are still up; the frame is not presented until the round's first step.
+
+### 46.2 The scene's random draws (harness)
+
+The scene calls `Random` through the same jump-table entry as the rules (CODE+0xb9c): there is **one generator**. Animation picks, idle wobble and burst frames all advance it, so they are part of the rules stream. The engine now runs the real scene in a round, in the round's end and in the round's start, and so takes these draws in the game's order.
+
+Consequences:
+
+- For a given seed a fight now takes another course than in earlier builds. Saves load unchanged (the state holds the generator's words); only what happens after the load differs.
+- The committed vectors of earlier passes are unchanged: a port called without a scene takes no scene draw.
+- While the order menu waits, the game keeps running frames, so its stream also depends on how long the player thinks. The engine takes **no** idle draw (engine choice: a command-driven engine has no idle time, and saves replay).
+
+### 46.3 Corrections
+
+> **Correction:** earlier builds noted a spell carried by an attack (a thrown item's cast word, item record word +28, or a monster's spell attack) as an effect and never cast it: the engine passed a cast word of 0 and no cast routine. `LAB_0F06` now runs inside the strike.
+
+> **Correction:** the round driver runs each group's lingering clouds (`LAB_0E6C` damage for kinds 0 and 3, `LAB_0E90` damage with a status for kinds 1 and 2) and earlier builds drew nothing and did nothing for them: the port emitted the call and `combat-sim.ts` ignored it, so a cloud never hurt anyone from one round to the next. The driver's own vectors stub these callees.
+
+> **Correction:** the life drain's gate (weapon effect 5, attacker record `+217` = 11) reads byte `+161` of the **defender's** record (CODE+0x1efd8 takes argument `16(A5)`); the port read the attacker's since section 7.3, whose vectors did not tell the two apart.
+
+> **Correction:** the scene's frames between rounds ran only when windows were drawn, and the round's own frames not at all, so their draws were missing from the rules stream (sections 28, 45).
+
+### 46.4 In the ports and the remake
+
+- `combat-screen.ts`: `roundStep`, `buildRound`, `burstEntry`, `missileFrames`.
+- `round-text.ts`: the message window, `LAB_0DBD` word wrap and the box redraw.
+- `remake/engine.ts`: `doRound` runs the scene without pictures and keeps a copy of the state before the round, outside the state, the events and the saves (`takeRoundSnapshot`).
+- `remake/round-view.ts`: `recordRound` runs `doRound` again on that copy with the screen, windows and pictures, and keeps every changed display with its scene step.
+- `remake/view-factory.ts`: plays the frames at 20 ms a step. Input is held; a click or Return ends the delay under way (frames and sounds move up together). Every frame is a whole display, so skipping leaves no old picture, and the screen is rebuilt for the next order menu.
+
+### 46.5 Verification
+
+`oracle/roundplay.py` runs the game's own round (`LAB_0C9F`'s end, `LAB_102D`, `LAB_0AB0`, `LAB_0A9E`) under Unicorn, with scene, windows, text, bursts and missiles real, and records at the start of every scene step the generator's words and a hash of the display. The committed `roundplay-vectors.json` holds 38 cases (58 rounds, 113,500 compared steps; numbers and hashes), all equal at every step: swords, spells, items, hide, run, swap, summons, group clouds, allies, group advances. Rounds that end at an equip order's sheet are compared up to it.
+
+Five more committed cases cover the four cloud kinds and the shield line, and one (case 55 of the list) is the fight that showed the clouds were ignored.
+
+A wider run (pass 38, numbers not committed) covered cases 0..159 of `allCases(w, 120)` (246 rounds, 444,998 steps) and 16 `cloudCases` (17 rounds, 54,576 steps): no difference.
+
+The same harness found, and section 46.3 and the ports now settle: the life drain's gate, the spells carried by attacks, the group clouds and the missing scene draws.
+
+Replaced in the harness: the 3D view redraw (a fixed pattern), the timer, the sound player, record loading, message fetch.
+
+Null controls (`__tests__/roundplay.test.ts`): another view picture changes the trace but not the generator; another seed or other orders change the trace.
+
+Rerun (needs `data/`; venv `oracle/.venv`), from the repo root:
+
+```
+npx tsx tools/wizardry6/oracle/roundplay-inputs.ts 24 --also 55 --clouds 5             # oracle/generated/ (gitignored): the committed set
+tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/roundplay.py          # writes roundplay-vectors.json (numbers and hashes)
+tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/roundplay.py --check  # compare only
+npx vitest run tools/wizardry6/__tests__/roundplay.test.ts
+```
+
+A wide check runs as shards, at most four at a time (look at free memory first). A shard of 5 or 6 cases takes one to two minutes:
+
+```
+npx tsx tools/wizardry6/oracle/roundplay-inputs.ts 120 --from 0 --to 6 --out DIR      # DIR outside the repository or gitignored
+tools/wizardry6/oracle/.venv/bin/python -u tools/wizardry6/oracle/roundplay.py --dir DIR   # compares only
+```
+
+`remake/view-factory.test.ts` covers the order menu's keyboard path in the shell and the playback (keys held, Return shortens).
+
+### 46.6 Browser check
+
+Headless Chromium through the shell (`?launch=wizardry6&w6start=stub`), screenshots looked at, no page errors (gitignored `build/w6-round/`): a hit and a death, a thrown missile, a spell burst with status lines, a group advance and the order menu after it. **Forced:** the template party, encounters by the debug command, the party's hit points raised to 300 before each round, monster hit points set to 1 for the death shots, and in the advance run the orders set by the debug command (everyone hides). The frames were reached by waiting, the order menus by Return.
+
+### 46.7 Grades and open
+
+| Area | Grade |
+|---|---|
+| Display and generator at every scene step for the rounds of 46.5 | **harness** |
+| A scene step as 20 ms | **hyp** |
+| Lines only the wider run reaches (silenced, summon refused, some item lines, swap) | **harness** (not in the committed set) |
+| Lines no run reaches: dodge, one of the shield lines (`0xc8c`), the cloud spell's own two lines, two item lines, the spell's surprise line | **code** |
+| No idle draws while the order menu waits | engine choice |
+| An equip order: the round driver returns with state 0x11 (the member's sheet) | **harness** up to that point; what follows is not ported |
+| A click or Return ending a delay | **code** |
+
+Open:
+
+- `w6-menu-idle-frames`: the order menu's idle animation uses the view's own layer and is not compared step by step.
+- `w6-combat-equip-sheet`: an equip order in a fight ends the game's round driver with state 0x11. The engine shows the line, opens no sheet and goes on with the order of play.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

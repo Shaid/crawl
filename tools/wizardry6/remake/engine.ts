@@ -23,9 +23,10 @@ import { entityKind4, exploreEntry, scriptedTest, setRegion, zoneIndicator } fro
 import { encounterGroup, encounterMonster, getField } from '../randenc';
 import { restParty, stepTick } from '../itemuse';
 import { startEncounter, type EncounterIO } from '../encounter';
-import { D as CS, SEC8_SIZE, W6PicBank, pickSlot, placeGroups, type W6SceneCtx } from '../combat-screen';
+import { D as CS, SEC8_SIZE, W6PicBank, pickSlot, type W6SceneCtx, loadSlot, haveAllies, frameStep } from '../combat-screen';
 import type { LootItem } from '../endcombat';
-import { RD, roundEnd, roundStart, type RoundCtx } from '../round-end';
+import { RD, roundEnd, roundStart, type RoundCtx, type RoundUi } from '../round-end';
+import type { W6RoundText } from '../round-text';
 import { VD } from '../victory';
 import { canAct, pickLock } from '../thief';
 import { runPartyMenu, pictureBank, type PartyDeps, type PartyInfo, type PartyRun, type PartyTarget } from './party-run';
@@ -218,7 +219,7 @@ export function seedToRng(seed: number): [number, number, number] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-const itemRecord = (w: W6World, id: number): Uint8Array => w.scenario.subarray(SEC1.off + id * SEC1.size, SEC1.off + (id + 1) * SEC1.size);
+export const itemRecord = (w: W6World, id: number): Uint8Array => w.scenario.subarray(SEC1.off + id * SEC1.size, SEC1.off + (id + 1) * SEC1.size);
 const be16 = (b: Uint8Array, o: number): number => (b[o] << 8) | b[o + 1];
 export const itemRec = (w: W6World) => (id: number) => { const r = itemRecord(w, id); return { w28: be16(r, 28), b60: r[60], b69: r[69] }; };
 export const lootItem = (w: W6World) => (id: number): LootItem => { const r = itemRecord(w, id); return { w20: be16(r, 20), b22: r[22], b23: r[23], w30: be16(r, 30), b59: r[59], b60: r[60], b61: r[61] }; };
@@ -239,17 +240,21 @@ export function frontRows(st: W6State): number {
 }
 
 /** the combat screen's routines on the engine's memory without drawing (no pictures loaded; the generator is the game's) */
-export function sceneCtxOf(st: W6State): W6SceneCtx {
+export function sceneCtxOf(st: W6State, hooks: { sound?: (n: number) => void; step?: () => void } = {}): W6SceneCtx {
   const sc = st.world.scenario;
   return {
     m: st.m, a4: A4, bank: new W6PicBank(), draw: new Uint8Array(0),
     io: {
-      random: n => st.rng.random(n), redraw: () => st.m.w16(G(CS.rows), frontRows(st)), present: () => {}, sound: () => {}, wait: () => {},
+      random: n => st.rng.random(n), redraw: () => st.m.w16(G(CS.rows), frontRows(st)), present: () => {}, sound: n => hooks.sound?.(n), wait: () => {}, step: () => hooks.step?.(),
       section8: p => (p >= 0 && p < SEC8.count ? sc.subarray(SEC8.off + p * SEC8.size, SEC8.off + (p + 1) * SEC8.size) : undefined),
       picFile: () => undefined,
     },
   };
 }
+
+/** the pictures a fight's bursts and missiles come from, [picture, slot] (loaded at the game's start, LAB_02B4); their section-8 records place them */
+export const EFFECT_SLOTS = [[3, 0], [1, 1], [2, 2], [7, 3], [4, 7], [5, 8], [6, 9]] as const;
+export function loadEffects(c: W6SceneCtx): void { for (const [pic, slot] of EFFECT_SLOTS) loadSlot(c, pic, slot); }
 
 /** the loader the game's LoadRecord is: scenario section 4 (250 x 222 bytes) into the group's record slot; the picture slot pick LAB_098A (combat-screen.ts) */
 function encounterIO(st: W6State): EncounterIO {
@@ -648,12 +653,17 @@ function beginFight(st: W6State, emit: Emit): void {
   const load = io.loadMonster;
   io.loadMonster = (id, dest) => { ids.push(id); load(id, dest); };
   startEncounter(c, io);
-  // after LAB_0A31: the entry line flag -10862 and the front flag -10840 from the previous state (0x12 = the one without the line), then state 0xb's
-  // formation LAB_0A69 (combat-screen.ts; the rows from the last view redraw). The entry animation LAB_0A89 is the view's (remake/combat-view.ts).
+  // after LAB_0A31: the entry line flag -10862 and the front flag -10840 from the previous state (0x12 = the one without the line), then state 0xb
+  // (LAB_0A9E: the formation and the monsters sliding in; its frames draw on the rules' generator, game-rules 46). The pictures of that are the
+  // view's (remake/combat-view.ts).
   const prevState = s16(m.u16(G(-18608)));
   m.w16(G(CS.entryMsg), prevState === 0x12 ? 0 : 1); m.w16(G(CS.front), prevState === 0x12 ? 1 : 0);
   m.w16(G(CS.rows), frontRows(st));
-  placeGroups(sceneCtxOf(st));
+  m.w16(G(RD.first), 1); m.w16(G(-15126), 0);
+  loadEffects(sceneCtxOf(st));
+  roundStart(roundCtx(st, () => {}));
+  // the view's entry animation still has the line to show: the two flags stay until the first round starts
+  m.w16(G(CS.entryMsg), prevState === 0x12 ? 0 : 1); m.w16(G(CS.front), prevState === 0x12 ? 1 : 0);
   m.w16(G(-18610), 0xd);
   st.fight = { round: 0, scripted, ids, plans: Array.from({ length: np }, () => null) };
   st.fight.menu = newMenu(st);
@@ -734,7 +744,7 @@ function groupsView(st: W6State): GroupView[] {
 }
 
 /** a CombatWorld over THIS state's memory and generator (nothing is copied): the verified round, hide/run, end-of-fight chain run through it */
-function adopt(st: W6State): CombatWorld {
+export function adopt(st: W6State): CombatWorld {
   const m = st.m;
   const sizes = Array.from({ length: groupCount(st) }, (_, k) => m.u8(gb(k + 1) + 413));
   const w = Object.create(CombatWorld.prototype) as CombatWorld;
@@ -785,9 +795,9 @@ function endFight(st: W6State, emit: Emit): void {
 }
 
 /** LAB_0AB0 / LAB_0A9E's surroundings: the engine's memory and generator, nothing drawn */
-function roundCtx(st: W6State, emit: Emit, atMs = 0): RoundCtx {
+function roundCtx(st: W6State, emit: Emit, atMs = 0, scene: W6SceneCtx = sceneCtxOf(st), ui?: RoundUi): RoundCtx {
   return {
-    c: ctx(st), scene: sceneCtxOf(st), fx: [], loadSample: n => emit('sound', { sample: n, routine: 'round-end', atMs }), sound: n => emit('sound', { n, routine: 'round-end', atMs }),
+    c: ctx(st), scene, ...(ui ? { ui } : {}), fx: [], loadSample: n => emit('sound', { sample: n, routine: 'round-end', atMs }), sound: n => emit('sound', { n, routine: 'round-end', atMs }),
   };
 }
 
@@ -878,8 +888,26 @@ function doMenu(st: W6State, input: { key: number } | { click: [number, number] 
   doRound(st, emit, true);
 }
 
-function doRound(st: W6State, emit: Emit, ordered = false): void {
+/** what a recording of a round (remake/round-view.ts) puts around the engine's own run: the scene with real pictures, the windows and the lines */
+export interface RoundPres { scene: W6SceneCtx; text: W6RoundText; ui: RoundUi; begin: () => void }
+
+/** a copy of a fight's state from before a round: {@link doRound} on it takes the same course */
+export interface RoundSnapshot { mem: Map<number, number>; rng: [number, number, number]; fight: FightInfo; ordered: boolean }
+/** the state before the last round of each game, for its recording. Presentation only: never in events or saves */
+const lastRound = new WeakMap<W6State, RoundSnapshot>();
+export function takeRoundSnapshot(st: W6State): RoundSnapshot | undefined { const s = lastRound.get(st); lastRound.delete(st); return s; }
+export function restoreRound(st: W6State, snap: RoundSnapshot): W6State {
+  const m = new Mem({}, true);
+  for (const [a, v] of snap.mem) m.b.set(a, v);
+  const rng = new W6Rng([...snap.rng]);
+  return { ...st, m, rng, fight: structuredClone(snap.fight), mode: 'combat' };
+}
+
+export function doRound(st: W6State, emit: Emit, ordered = false, pres?: (scene: (hooks: Parameters<typeof sceneCtxOf>[1]) => W6SceneCtx) => RoundPres): void {
   const f = st.fight!, m = st.m;
+  // what the entry animation LAB_0A89 has consumed by now (the view plays it on its own layer)
+  m.w16(G(CS.entryMsg), 0); m.w16(G(CS.front), 0);
+  if (!pres) lastRound.set(st, { mem: new Map(m.b), rng: [...st.rng.s] as [number, number, number], fight: structuredClone(f), ordered });
   const w = adopt(st);
   w.partyPolicy = (_w, i) => f.plans[i] ?? { act: 'attack' };
   const np = partySize(m);
@@ -887,10 +915,24 @@ function doRound(st: W6State, emit: Emit, ordered = false): void {
   // with the time of the scene step they fall on (`atMs`, sound-calls.ts SceneClock; the step length is hyp). A4-18602 is the options' delay byte A4-29901, copied as the
   // game's loader and options screen do (CODE+0x70e2, 0x12f1a)
   m.w16(G(-18602), m.u8(G(-29901)));
-  const clock = new SceneClock(m, A4), roundMs = () => clock.steps * DELAY_STEP_MS;
-  withPresentation([], () => w.gameRound({ ordered }), clock);
-  emit('round-clock', { ms: roundMs(), delays: clock.delays.map(([a, b]) => [a * DELAY_STEP_MS, b * DELAY_STEP_MS]) });
-  for (const x of clock.sounds) emit('sound', { n: x.n, routine: 'round', atMs: x.step * DELAY_STEP_MS });
+  let after = 0, clock: SceneClock | null = null;
+  const hooks = { sound: (n: number) => { emit('sound', { n, routine: 'round-end', atMs: roundMs() }); }, step: () => { if (!clock) after++; } };
+  const roundMs = (): number => ((clock ?? ran).steps + after) * DELAY_STEP_MS;
+  let shown: RoundPres | undefined;
+  const sceneOf = (): W6SceneCtx => shown?.scene ?? sceneCtxOf(st, hooks);
+  shown = pres?.((h) => sceneCtxOf(st, h));
+  const scene = sceneOf();
+  loadEffects(scene);
+  const ran = new SceneClock(m, A4, scene);
+  ran.text = shown?.text ?? null;
+  clock = ran;
+  // LAB_0C9F's end, with allies: the view is put back and one frame of it runs before the round
+  if (haveAllies(m, A4)) { m.w16(G(CS.phase), -2 & 0xffff); do frameStep(scene); while (s16(m.u16(G(CS.phase))) !== -3); }
+  const pre = after;
+  shown?.begin();   // LAB_0C9F's end: the order menu's windows give way to the round's, after the allies' frame
+  withPresentation([], () => w.gameRound({ ordered }), ran);
+  emit('round-clock', { ms: roundMs(), delays: ran.delays.map(([a, b]) => [(a + pre) * DELAY_STEP_MS, (b + pre) * DELAY_STEP_MS]) });
+  for (const x of ran.sounds) emit('sound', { n: x.n, routine: 'round', atMs: (x.step + pre) * DELAY_STEP_MS });
   f.round++;
   for (const l of w.log) emit('attack', { actor: memberLabel(st, l.actor), target: memberLabel(st, l.target), kind: l.kind, damage: Math.max(0, l.hpBefore - l.hpAfter), killed: l.killed });
   for (const c of w.casts) emit('cast', { actor: memberLabel(st, c.actor), spell: c.spell, name: st.world.msg?.(4000 + c.spell), power: c.power, target: c.target, fizzled: c.fizzled, backfired: c.backfired });
@@ -898,14 +940,13 @@ function doRound(st: W6State, emit: Emit, ordered = false): void {
   for (const x of w.flee) emit(x.act, { actor: memberLabel(st, x.actor), ok: x.ok });
   for (const a of w.actions) emit(a.act, { actor: memberLabel(st, a.actor) });
   f.plans = Array.from({ length: np }, () => null);
-  // what the entry animation LAB_0A89 left before this round (the view plays it on its own layer)
-  m.w16(G(CS.entryMsg), 0); m.w16(G(CS.front), 0);
+  clock = null;   // from here the steps are the holds and slides between the rounds
   // state 0xe: the round's end LAB_0AB0 (upkeep, regrouping, identification, fading), then state 0xb: the next round's start LAB_0A9E
   // (its sounds and the next sample come after the round's last delay)
-  const rc = roundCtx(st, emit, roundMs()), names = Array.from({ length: np }, (_, i) => charName(m, i));
+  const rc = roundCtx(st, emit, roundMs(), scene, shown?.ui), names = Array.from({ length: np }, (_, i) => charName(m, i));
   const over = roundEnd(rc);
   for (const [what, hex] of rc.fx) if (what === 'LAB_0A1E') { const i = parseInt(hex, 16); emit('member-died', { member: i, name: names[i] }); }   // the index before the sort
-  if (over) { endFight(st, emit); return; }
+  if (over) { if (!pres) endFight(st, emit); return; }   // a recording stops where the pictures do
   for (const a of roundStart(rc)) emit('advance', { group: a.group, name: a.name, count: a.count });
   f.menu = newMenu(st);
 }

@@ -49,6 +49,8 @@ export interface W6SceneIO {
   section8(pic: number): Uint8Array | undefined;
   /** MON<NN>.PIC */
   picFile(pic: number): Uint8Array | undefined;
+  /** optional: called as every scene step starts (a view records its pictures here) */
+  step?(): void;
   /** LAB_0A89's row-18 line (message 0x7e9) when A4-10862 is 1; optional */
   entryLine?(id: number): void;
 }
@@ -214,7 +216,7 @@ export function insertEntry(c: W6SceneCtx, key: number, slot: number, x: number,
 }
 
 /** LAB_0A49 (CODE+0x1847e): one formation cell into the scene list (front row: the animated parts; back row: record +306) */
-export function buildCell(c: W6SceneCtx, row: number, col: number, xoff: number): void {
+export function buildCell(c: W6SceneCtx, row: number, col: number, xoff: number, round = false): void {
   const { m, a4, io } = c;
   const g = w(c, D.grid + row * 10 + col * 2);
   if (g < 1 || g > 3 || row > w(c, D.rows)) return;
@@ -228,14 +230,99 @@ export function buildCell(c: W6SceneCtx, row: number, col: number, xoff: number)
   }
   const c1 = cels[0]!;
   const xb = sr(c, slot, 8 + (c1 - 1) * 2 + par);
-  if (sr(c, slot, 309)) xoff = 0;
+  if (!round && sr(c, slot, 309)) xoff = 0;
   let key = sr(c, slot, 127 + (c1 - 1) * 4);
   if (!key) key = s16(m.u8(a4 + D.keyBase + cell) - g);
   let x = s16(m.u8(a4 + D.jx + cell) + s8(sr(c, slot, 284 + row * 10 + col * 2)) + xoff + xb);
-  if (x < 0) x = 0;
-  else if (x >= 0xf8) return;
+  if (!round) {
+    if (x < 0) x = 0;
+    else if (x >= 0xf8) return;
+  }
   const y = s16(m.u8(a4 + D.jy + cell) + sr(c, slot, 58 + c1 - 1) + s8(sr(c, slot, 285 + row * 10 + col * 2)));
   insertEntry(c, key, slot, x, y, 0x48, 0xf8, par, cels);
+}
+
+// ---- the round's copy of the scene (LAB_0D6B .. LAB_0D9F, game-rules 46) --------------------------------------------------------------------
+/** words of the round's scene: the burst per formation cell, 'play sound 5', the burst counter */
+export const RS = { burst: -10478, vanish: -10458, count: -11734, burstX: -31814, burstY: -31794, path: -31010, missileSound: -10486 } as const;
+/** LAB_0D90's picture per burst value (+10 in the back row): [cel, mirrored]; a value not listed shows cel 1; 7 and 15 end the burst */
+const BURST_CEL: Readonly<Record<number, readonly [number, number]>> = {
+  0: [5, 0], 1: [3, 0], 2: [3, 1], 3: [2, 0], 4: [2, 1], 5: [1, 0], 6: [1, 1], 10: [4, 0], 11: [2, 0], 12: [2, 1], 13: [1, 0], 14: [1, 1],
+};
+const BURST_KEY: Readonly<Record<number, number>> = { 0: 29, 1: 50, 2: 50, 3: 24, 4: 24, 10: 14, 11: 19, 12: 19, 13: 9, 14: 9 };
+
+/** LAB_0D90(row, col) (CODE+0x216c0): the cell's burst into the scene list (slot 0), moving on one picture every third frame */
+export function burstEntry(c: W6SceneCtx, row: number, col: number): void {
+  const { m, a4 } = c;
+  const at = cellW(c, RS.burst, row, col), v = s16(m.u16(at));
+  if (v === -1) return;
+  if (w(c, RS.count) === 1 && v === 1) m.w16(a4 + RS.vanish, 1);
+  const d = s16(v + row * 10);
+  if (d === 7 || d === 15) { m.w16(at, -1 & 0xffff); return; }
+  const [cel, mirror] = BURST_CEL[d] ?? [1, 0];
+  const y = s16(s16(m.u16(cellW(c, RS.burstY, row, col))) + sr(c, 0, 58 + cel - 1) - (row === 1 ? 8 : 0));
+  const x = s16(s16(m.u16(cellW(c, RS.burstX, row, col))) + sr(c, 0, 8 + (cel - 1) * 2));
+  insertEntry(c, BURST_KEY[row * 10 + col] ?? 30, 0, x, y, 0x48, 0xf8, mirror, [cel]);
+  if (w(c, RS.count) === 0) m.w16(at, (v + 1) & 0xffff);
+}
+
+/** LAB_0D88's scene build (phase -1) of the round: cell by cell its monster then its burst */
+export function buildRound(c: W6SceneCtx): void {
+  for (let row = 0; row < 2; row++) for (let col = 0; col < 5; col++) { buildCell(c, row, col, 0, true); burstEntry(c, row, col); }
+}
+
+/**
+ * LAB_0E13 (CODE+0x229e4): one step of the round's scene. As `frameStep`, but the frame's end also plays sound 5 when a burst asked for it and counts
+ * the burst counter mod 3, and the scene build is the round's ({@link buildRound}).
+ */
+export function roundStep(c: W6SceneCtx, sound: (n: number) => void): void {
+  const { m, a4 } = c;
+  const ph = w(c, D.phase);
+  if (ph === -1) {
+    c.io.step?.();
+    buildRound(c);
+    m.w16(a4 + D.phase, 0);
+    return;
+  }
+  if (ph === -3) {
+    if (w(c, RS.vanish) === 1) sound(5);
+    m.w16(a4 + RS.vanish, 0);
+    m.w16(a4 + RS.count, (w(c, RS.count) + 1) % 3);
+  }
+  frameStep(c);
+}
+
+/** missile directions drawn unmirrored toward one side (LAB_0D9F) */
+const MISSILE_SIDE: ReadonlySet<number> = new Set([6, 8, 10, 11, 12, 13, 15]);
+
+/**
+ * LAB_0D9F (CODE+0x21940) after its first whole frame: the three frames of missile `kind` from attacker (ag, ai) at formation row `row`
+ * toward member `member`; each frame redraws the view, adds the missile to the list, and runs on to the frame's present. `step` is one
+ * scene step, `sound` the player.
+ */
+export function missileFrames(c: W6SceneCtx, ag: number, ai: number, kind: number, member: number, step: () => void, sound: (n: number) => void): void {
+  const { m, a4 } = c;
+  const slot = kind < 5 ? 7 : kind < 13 ? 8 : 9, sub = kind < 5 ? kind : kind < 13 ? kind - 5 : kind - 13;
+  let base: number, offsets: number[], side: number, mirror: number;
+  if (ag === 0 || ag === 6) {
+    base = 0; offsets = [2, 1, 0]; side = ai % 2; mirror = ai % 2;
+  } else {
+    base = 1; offsets = [0, 1, 2];
+    const odd = !(member === -1 || member % 2 === 0);
+    side = odd ? 1 : 0;
+    mirror = MISSILE_SIDE.has(kind) === odd ? 1 : 0;
+  }
+  sound(m.u16(a4 + RS.missileSound));
+  const first = sr(c, slot, 104 + sub);
+  for (let k = 0; k < 3; k++) {
+    const cel = (offsets[k]! + sr(c, slot, 124 + first * 4)) & 0xff;
+    m.w16(a4 + D.phase, -2 & 0xffff);
+    step();
+    const i = a4 + RS.path + kind * 24 + base * 12 + side * 6 + k * 2;
+    insertEntry(c, 42, slot, m.u8(i), m.u8(i + 1), 0x48, 0xf8, mirror, [cel]);
+    do step(); while (w(c, D.phase) !== -2);
+  }
+  // the hit's burst after the frames (LAB_0D9F's flag) is the caller's
 }
 
 /** LAB_0A54 (CODE+0x18730): draw scene entry k (pictures 0x14 / 0x23 / 0x36 / 0x39 cel by cel with their own offsets) */
@@ -265,6 +352,7 @@ export function drawEntry(c: W6SceneCtx, k: number): void {
 export function frameStep(c: W6SceneCtx): void {
   const { m, a4 } = c;
   const ph = w(c, D.phase);
+  c.io.step?.();
   if (ph === -3) {
     c.io.present();
     const t = s16(m.u16(a4 + D.toggle) + 1);

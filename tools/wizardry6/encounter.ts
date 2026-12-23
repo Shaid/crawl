@@ -14,7 +14,7 @@
  * **hyp**): group g gets a companion group only while g < min(5, (level+1)/2 + 1 (+1 for a scripted fight)); two
  * candidates are tried in order, record byte +164+k (monster id) with percent chance +166+k, k = 0, 1.
  */
-import { clearDelayed, delayCall, delayOf, presenting } from './sound-calls.ts';
+import { clearDelayed, delayCall, delayOf, presenting, say } from './sound-calls.ts';
 import { skillUse, s16 } from './combat.ts';
 import { type Ctx, grpBase, recBase, member } from './planner.ts';
 
@@ -154,13 +154,14 @@ export function summon(c: Ctx, io: EncounterIO, ids: number[], n: number): void 
   clearDelayed();
   const ag = s16(m.u16(a4 - 15138));
   let g: number;
+  const refused = (): void => { say()?.say(0xc91, 6, 2); };
   if (ag === 0 || ag === 6) {
     g = 6;
-    if (m.u8(grpBase(c, 6) + 413) > 0) return;
+    if (m.u8(grpBase(c, 6) + 413) > 0) { refused(); return; }
   } else if (n > 0 && s16(m.u16(a4 - 15140)) < 5) {
     m.w16(a4 - 15140, m.u16(a4 - 15140) + 1);
     g = s16(m.u16(a4 - 15140));
-  } else return;
+  } else { refused(); return; }
   const G = grpBase(c, g), R = recBase(c, g);
   for (let k = 0; k < 0x1a0; k++) m.w8(G + k, 0);
   let cnt = 0;
@@ -194,4 +195,11 @@ export function summon(c: Ctx, io: EncounterIO, ids: number[], n: number): void 
     m.w8(A + 33, 0);
     m.w8(A + 24, 0);
   }
+  // CODE+0x24d..: how many of what appeared, centred on row 2
+  const t = say();
+  if (!t) return;
+  const count = m.u8(G + 413);
+  const num = t.num(count), who = t.cstr(R + 32 * m.u8(G + 412) + (count === 1 ? 0 : 16)), what = t.msg(count === 1 ? 0xc8f : 0xc90);
+  t.gotoxy(20 - Math.trunc((num.length + who.length + what.length + 3) / 2), 2);
+  t.three(num, who, what, 1, 6, 6);
 }

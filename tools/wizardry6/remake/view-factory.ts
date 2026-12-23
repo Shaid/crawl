@@ -20,13 +20,15 @@ import type { W6Screen } from '../screen';
 import { W6TriggerState, type W6LevelLinks } from '../movement';
 import type { CellPlanes } from '../evaluate-cell';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
-import { W6Engine, npcDeps, viewPlanes, type W6State, type W6View } from './engine';
+import { W6Engine, npcDeps, viewPlanes, takeRoundSnapshot, type W6State, type W6View } from './engine';
+import { DELAY_STEP_MS } from '../sound-calls';
 import { MENU_KEYS } from './menu';
 import { screenKey, playScreenOf, drawTop, shownCells, topInputs } from './screen-view';
 import { W6MessageLayer, type W6Live } from './msg-layer';
 import type { W6Event } from './engine';
 import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
 import { W6CombatScene, VIEW_RECT, FRAME_MS } from './combat-view';
+import { recordRound, type RoundFrame } from './round-view';
 import { W6ChestScene, type ChestReplay } from './chest-view';
 import { W6NpcScene, npcTimeline, type NpcReplay } from './npc-view';
 import { W6SoundPlayer, sec9Files, DOOR_SOUNDS } from './sound';
@@ -118,6 +120,9 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   let blinkN = 0, blinkAcc = 0, blinkSig = '', blinkOn = false;
   // in a fight: the monsters in the view window (combat-view.ts), on a layer over the engine state; dropped when the fight ends
   let scene: W6CombatScene | null = null;
+  // a resolved round playing on the combat screen (round-view.ts, game-rules 46): its pictures by scene step, from `t0` on the shell's clock. The engine is
+  // already past it, so what follows (the next round's menu, the treasure) waits, and input only ends the delay under way
+  let playing: { frames: RoundFrame[]; steps: number; t0: number; at: number } | null = null;
   // in an NPC meeting: its picture, slides and pauses (npc-view.ts), on its own layer; kept after the meeting ends until its last command has played
   let npc: W6NpcScene | null = null, npcSig = '';
   let chest: W6ChestScene | null = null;
@@ -147,15 +152,16 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   const queued: { n: number; at: number; sample?: true }[] = [];
   let delays: [number, number][] = [];   // the round's delays, on the same clock
   /** what is left of a round whose time was not waited for: its sounds are dropped, a fight's next sample is still loaded */
-  const cutRound = () => { for (const q of queued.splice(0)) if (q.sample) player?.load(q.n); delays = []; };
+  const cutRound = () => { for (const q of queued.splice(0)) if (q.sample) player?.load(q.n); delays = []; playing = null; };
   /** a click or Return ends the delay under way (LAB_0E21's key and mouse tests): what follows comes that much earlier */
   const hurry = () => {
-    // the fight is over: the treasure lines are up at once here (engine choice), so the first input drops what is left of its last round
-    if ((ctx.state() as W6State).mode !== 'combat') { cutRound(); return; }
-    const d = queued.length ? delays.find(([a, b]) => a <= clock && clock < b) : undefined;
+    // the fight is over and its round has been shown: the treasure lines are up at once here (engine choice), so the first input drops what is left of it
+    if ((ctx.state() as W6State).mode !== 'combat' && !playing) { cutRound(); return; }
+    const d = delays.find(([a, b]) => a <= clock && clock < b);
     if (!d) return;
     const cut = d[1] - clock;
     for (const q of queued) q.at = Math.max(clock, q.at - cut);
+    if (playing) playing.t0 -= cut;
     delays = delays.filter(x => x !== d).map(([a, b]) => (a >= d[1] ? [a - cut, b - cut] : [a, b]));
   };
   layer.sampleSlot = () => player?.dev.sample ?? -1;
@@ -239,6 +245,27 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         else sound(n);
       }
       while (queued.length && queued[0]!.at <= clock) { const q = queued.shift()!; if (q.sample) player?.load(q.n); else sound(q.n); }
+      const snapshot = evs.some(e => e.what === 'round-clock') ? takeRoundSnapshot(ctx.state() as W6State) : undefined;
+      if (snapshot && live) {
+        const rec = recordRound(ctx.state() as W6State, snapshot, viewIndices(off));
+        if (rec) playing = { frames: rec.frames, steps: rec.steps, t0: clock, at: 0 };
+      }
+      if (playing) {
+        const step = Math.floor((clock - playing.t0) / DELAY_STEP_MS);
+        if (step < playing.steps && live) {
+          // the step's other events wait for the round's end (the sounds above are already queued)
+          held.push(...evs.filter(e => e.what !== 'round-clock' && e.what !== 'sound'));
+          walkerRender(view, fr);
+          while (playing.at + 1 < playing.frames.length && playing.frames[playing.at + 1]!.step <= step) playing.at++;
+          live.screen.disp.set(playing.frames[playing.at]!.disp);
+          show(g, live.screen);
+          return;
+        }
+        playing = null;
+        lastKey = '';
+        scene?.skipEntry((ctx.state() as W6State).fight?.round ?? 0);   // the round's own pictures showed the monsters coming in
+        if (held.length) evs = [...held.splice(0), ...evs];
+      }
       // a move or turn clears the loop's tick counter: its first iteration flips the torch at once (CODE+0x1409a / 0x140b4, then LAB_079B)
       for (const e of evs) if (TICK_RESET.has(e.what) && st0.mode === 'explore') { layer.ticker.tick = 0; toggle ^= 1; lastTick = 0; if (live) { drawTop(st0, live, toggle); layer.version++; } }
       walkerRender(view, fr);
@@ -356,7 +383,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       if (e.type !== 'down' || e.button !== 'left') return;
       const st = ctx.state() as W6State;
       hurry();
-      if (doors) return;
+      if (doors || playing) return;
       if (atMenu(st)) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y), ...polls() }); karma = null; return; }
       if (resting) { restStop(true); return; }
       if (layer.busy()) { layer.press(st, live); return; }   // a click ends a message page (LAB_0595); nothing else is taken meanwhile
@@ -399,8 +426,9 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     const prev = surface.key?.bind(surface);
     surface.key = e => {
       if (doors) return true;
-      if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter' || (ctx.state() as W6State).mode !== 'combat')) hurry();
+      if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter' || ((ctx.state() as W6State).mode !== 'combat' && !playing))) hurry();
       if (resting) { if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter')) restStop(false); return true; }
+      if (playing) return true;
       if (atMenu(ctx.state() as W6State)) {
         if (e.type === 'down') {
           const c = shellKeys.key(e.code, W6Engine.view(ctx.state() as W6State), e.key);
@@ -433,6 +461,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     surface.dispose = () => { walkerDispose(); off.remove(); };
     // debug / audit access (as MM1's `__mm1Shell`): the live engine state and its view (view only; commands go through the shell)
     (globalThis as unknown as { __w6Shell?: unknown }).__w6Shell = { state: ctx.state, view: () => W6Engine.view(ctx.state() as W6State), command: ctx.command, screen: () => ({ sidestep, key: lastKey, box: layer.busy(), version: layer.version, combat: scene ? { entryDone: scene.entryDone, sounds: [...scene.sounds] } : null,
+        round: playing ? { steps: playing.steps, frame: playing.at, frames: playing.frames.length } : null,
         npc: npc ? { stage: npc.stage() ?? null, busy: npc.busy(), pausing: npc.pausing(), ending: !!npc.ending, sounds: [...npc.sounds] } : null,
         sound: player ? { queued: queued.length, error: player.error, sample: player.dev.sample, mode: player.dev.mode, slots: player.dev.slots.map(x => x.len), played: player.played.slice(-16) } : null }),
       // debug: show message `id` through the box routine (view only; the engine is not told)

@@ -13,7 +13,7 @@
  *    group up, a group whose Random(score) beats the Random(score) of the one before it changes places with it, with a line in the message
  *    window.
  *
- * `ui` draws (the windows, the frames). Without it nothing is drawn and the frames' own random numbers are not taken: the engine runs it so.
+ * The frames (holds, slides) always run: they draw on the rules' generator (game-rules 46). `ui` adds the windows and lines.
  */
 import { compactGroup, decayBuffs, placeFormation, postCombatFull, renumberGroups, writeBack, type RegroupIO } from './endcombat.ts';
 import { evade } from './encounter.ts';
@@ -66,9 +66,9 @@ function memberSync(r: RoundCtx, i: number): void {
   memberBoxAt(ui.s, i % 2 === 0 ? ui.ws.left : ui.ws.right, 0, trunc(i / 2) * 4, b, m.u16(a4 - 15318 + 2 * i), tables);
 }
 /** LAB_0973(n) (CODE+0x15bb8): n x 10 steps of the frames; Return or a click ends it (not taken here) */
-function hold(r: RoundCtx, n: number): void { if (r.ui) for (let k = 0; k < n * 10; k++) frameStep(r.scene); }
-const drawFrame = (r: RoundCtx): void => { if (r.ui) frame(r.scene); };
-const slide = (r: RoundCtx, flag: number): void => { if (r.ui) entryAnimation(r.scene, flag); };
+function hold(r: RoundCtx, n: number): void { for (let k = 0; k < n * 10; k++) frameStep(r.scene); }
+const drawFrame = (r: RoundCtx): void => frame(r.scene);
+const slide = (r: RoundCtx, flag: number): void => entryAnimation(r.scene, flag);
 
 /** LAB_09D7 (CODE+0x16e1a): the monster picture slots given out again in the groups' order, and group 1's sample */
 export function rebuildSlots(r: RoundCtx): void {
@@ -154,7 +154,7 @@ export function groupAdvance(r: RoundCtx): { group: number; name: string; count:
     const cells = Array.from({ length: m.u8(H + 413) }, (_, i) => H + 44 * i + 42).filter((x) => m.u8(x) !== 0xff);
     const at = (x: number) => { const v = s8(m.u8(x)); return trunc(v / 10) * 10 + (v % 10) * 2; };
     for (const x of cells) m.w16(a4 + D.placed + at(x), 1);
-    if (ui) slide(r, 1); else for (let k = 0; k < 20; k++) m.w8(a4 + D.placed + k, 0);
+    slide(r, 1);
     for (const x of cells) { m.w16(a4 + D.grid + at(x), 0); m.w8(x, 0xff); }
     drawFrame(r);
     [score[g], score[g - 1]] = [score[g - 1]!, score[g]!];

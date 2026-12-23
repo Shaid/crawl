@@ -13,7 +13,7 @@
  */
 import { Mem, s16, type Effect } from './combat.ts';
 import { type Ctx, grpBase, recBase, member, groupCount, testBit } from './planner.ts';
-import { note, soundCall, delayCall, delayOf, presenting, sceneClock, sceneFrame } from './sound-calls.ts';
+import { note, soundCall, delayCall, delayOf, presenting, sceneClock, sceneFrame, say } from './sound-calls.ts';
 
 const s8 = (v: number): number => ((v & 0xff) ^ 0x80) - 0x80;
 const hex16 = (v: number): string => (v & 0xffff).toString(16).padStart(4, '0');
@@ -100,6 +100,7 @@ export function executeAction(c: Ctx, st: RoundState): void {
   m.w16(a4 - 10486, 6); m.w16(a4 - 10484, 0); m.w16(a4 - 10482, 0);
   const A = member(c, g, i);
   if (m.u8(A + 34) >= 2 || m.u8(A + 17) > 0 || m.u8(A + 16) > 0) return;
+  say()?.clear(1);   // LAB_0FFB
   let msg = 0, self = 0, x = 0;
   if (msg === 0 && m.u8(A + 15) > 0 && rng.random(100) > 80 && m.u8(A + 30) !== 7) msg = 0xc89;
   if (msg === 0 && m.u8(A + 21) > 0 && rng.random(100) > 40) {
@@ -121,6 +122,7 @@ export function executeAction(c: Ctx, st: RoundState): void {
   }
   if (msg > 0) {
     delayCall(2);   // CODE+0x28bae, then the status line
+    actorLine(g, i, msg);
     if (x > 0) {
       if (m.u8(A + 42) !== 0xff) {
         const row = tdiv(s8(m.u8(A + 42)), 10), col = s8(m.u8(A + 42)) % 10;
@@ -146,7 +148,10 @@ export function executeAction(c: Ctx, st: RoundState): void {
     m.w8(A + 28, 0);
     m.w8(A + 31, g);
     m.w8(A + 32, rng.random(groupCount(c, g)));
-    delayCall(2); soundCall(0); dly(c, 2);   // CODE+0x28ec2..0x28f28: message 0xc8b, sound 0
+    // CODE+0x28ec2..0x28f28: the line, sound 0
+    say()?.clear(1);
+    delayCall(2); actorLine(g, i, 0xc8b); soundCall(0); dly(c, 2);
+    say()?.clear(1);
   }
   // retarget when the chosen target is dead or blinked out
   {
@@ -187,9 +192,14 @@ export function executeAction(c: Ctx, st: RoundState): void {
       break;
     case 2:
       delayCall(2); emit(st, ['equip', '']);
-      if (sceneClock()) dly(c, 2);   // LAB_0FC4: its line
+      if (sceneClock()) {   // LAB_0FC4: its line
+        const t = say();
+        if (t) t.three(t.name(g, i), t.msg(0xcef), '', 1, 15, 0);
+        dly(c, 2);
+      }
       cost(rng.random(4) + 3);
       sceneFrame();
+      say()?.clear(0);
       m.w16(a4 - 18610, 0x11); m.w16(a4 - 18608, 0xd); m.w16(a4 - 15304, i);
       return;
     case 3: delayCall(2); emit(st, ['cast', hex32(A)]); cost(st.ret.cast); break;
@@ -200,7 +210,13 @@ export function executeAction(c: Ctx, st: RoundState): void {
     case 8: delayCall(2); emit(st, ['breath', hex32(A)]); cost(st.ret.breath); break;
     default: break;
   }
-  if (g === 0) emit(st, ['psync', hex16(i) + hex16(0)]);
+  if (g === 0) { emit(st, ['psync', hex16(i) + hex16(0)]); say()?.box(i); }
+}
+
+/** a combatant's name and a message on the current row (LAB_0DC9) */
+function actorLine(g: number, i: number, msg: number): void {
+  const t = say();
+  if (t) t.three(t.name(g, i), t.msg(msg), '', g === 0 ? 1 : 6, 14, 0);
 }
 
 /** The four lingering group clouds (LAB_103C cases): FIRESTORM, POISON GAS, TOXIC VAPORS, ACID CLOUD. */
@@ -210,6 +226,7 @@ function groupCloud(c: Ctx, st: RoundState, g: number, k: number, dur: number): 
   const line = (msg: number, colour: number): void => {
     emit(st, ['cloud_msg', w(msg, colour)]);
     if (!sceneClock()) return;
+    say()?.say(msg, colour, 0);
     // LAB_1029 (CODE+0x296a8): a burst at the first cell of the front row (groups 1 and 2) or the back row, then LAB_0E21(A4-18602 / 4)
     if (g !== 0 && g !== 6) { sceneClock()!.startBurst(g >= 3 ? 1 : 0, 0, 1); sceneFrame(); }
     dly(c, 4);
@@ -247,17 +264,17 @@ export function runRound(c: Ctx, ret: RoundRet, on?: (e: Effect) => void): Effec
         const tick = s16(m.u16(a4 - 15134));
         if (m.u8(A + 36) > 0 && m.u8(A + 37) === tick) {
           if (m.u8(A + 43) === 0) {
-            if (m.u8(A + 24 + m.u8(A + 33)) !== tick) { m.w8(A + 43, 3); stanceLine(c, local8); }   // message 0xdbe
+            if (m.u8(A + 24 + m.u8(A + 33)) !== tick) { m.w8(A + 43, 3); stanceLine(c, local8, 0xdbe); }
             let d = tick - rng.random(10) - 5;
             if (d < 1) d = 1;
             m.w8(A + 37, d);
             local8 = d;
           } else if (m.u8(A + 43) === 3) {
-            m.w8(A + 43, 0); m.w8(A + 37, 0); stanceLine(c, local8);   // message 0xdbf
+            m.w8(A + 43, 0); m.w8(A + 37, 0); stanceLine(c, local8, 0xdbf);
           }
         }
         if (m.u8(A + 24 + m.u8(A + 33)) === tick) {
-          if (m.u8(A + 36) > 0 && m.u8(A + 43) === 3) { m.w8(A + 43, 0); m.w8(A + 37, 0); stanceLine(c, local8); }
+          if (m.u8(A + 36) > 0 && m.u8(A + 43) === 3) { m.w8(A + 43, 0); m.w8(A + 37, 0); stanceLine(c, local8, 0xdbf); }
           executeAction(c, st);
           m.w8(A + 33, m.u8(A + 33) + 1);
           if (s16(m.u16(a4 - 18610)) !== 0xd) return st.fx;
@@ -270,7 +287,7 @@ export function runRound(c: Ctx, ret: RoundRet, on?: (e: Effect) => void): Effec
         for (let k = 0; k < 4; k++) {
           const dur = m.u8(grpBase(c, g) + 402 + k);
           local8 = dur;
-          if (m.u8(grpBase(c, g) + 406 + k) === tick0(c) && dur > 0) { delayCall(2); groupCloud(c, st, g, k, dur); }
+          if (m.u8(grpBase(c, g) + 406 + k) === tick0(c) && dur > 0) { say()?.clear(1); delayCall(2); groupCloud(c, st, g, k, dur); }
         }
       }
       m.w16(a4 - 15138, g + 1);
@@ -288,8 +305,12 @@ const tick0 = (c: Ctx): number => s16(c.m.u16(c.a4 - 15134));
  *  The driver pushes three of LAB_0FAA's four words, so the fourth is the driver's own local word (the last cloud duration read, usually
  *  the fourth cloud of the group before): when that is 1 the game shows its 'silenced' line as well (LAB_0E21(2), LAB_0E21(A4-18602 / 2)), a slip of
  *  the original */
-function stanceLine(c: Ctx, local8: number): void {
+function stanceLine(c: Ctx, local8: number, msg: number): void {
+  say()?.clear(1);
   delayCall(2);
-  if (sceneClock() && local8 === 1) { delayCall(2); dly(c, 2); }
+  const g = s16(c.m.u16(c.a4 - 15138));
+  const t = say();   // LAB_0FAA: the message in colour 6
+  if (t) t.three(t.name(g, s16(c.m.u16(c.a4 - 15136))), t.msg(msg), '', g === 0 ? 1 : 6, 6, 6);
+  if (sceneClock() && local8 === 1) { delayCall(2); say()?.say(0xc80, 3, 2); dly(c, 2); }
   dly(c, 2);
 }

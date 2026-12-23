@@ -6,13 +6,14 @@ import { createCharacter, creationKey, leaveRosterMenu, toRosterMenu } from './c
 import { describe, expect, it } from 'vitest';
 import { LAYOUT } from '../combat-sim';
 import { A4, L3_BASE, L3_STRIDE, L2_BASE, L2_STRIDE } from './image';
+import { D as CS, frameStep, haveAllies } from '../combat-screen';
 import { fileSetFromMap } from '../../remake/engine';
 import { roundEnd, roundStart, type RoundCtx } from '../round-end';
 import { CombatWorld } from '../combat-sim';
 import { SceneClock, withPresentation } from '../sound-calls';
 import { arrive, tryMove, W6TriggerState } from '../movement';
 import { W6Rng } from '../rules';
-import { makeEngine, sceneCtxOf, seedToRng, stepState, REQUIRED, level as engineLevel, type W6Cmd, type W6Event, type W6State, type W6World, describeEvent } from './engine';
+import { makeEngine, sceneCtxOf, seedToRng, stepState, REQUIRED, level as engineLevel, itemRec, loadEffects, type W6Cmd, type W6Event, type W6State, type W6World, describeEvent } from './engine';
 import { diffRuns } from './image';
 import { STARTER_PARTY } from './party';
 import { haveLevels, haveRetail, loadAssets, retailFiles } from './node-files';
@@ -540,14 +541,18 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
       const w = Object.create(CombatWorld.prototype) as CombatWorld;
       const sizes = () => Array.from({ length: twin.m.s16(G(-15140)) }, (_, k) => twin.m.u8(0x400000 + (k + 1) * 0x400 + 413));
       for (let r = 0; r < 30 && st.mode === 'combat'; r++) {
-        Object.assign(w, { mem: twin.m, rng: twin.rng, partySize: twin.m.s16(G(-15306)), groupSizes: sizes(), log: [], evaded: [], groupIds: [], casts: [], breaths: [], flee: [], castFx: [], actions: [], itemRec: () => ({ w28: 0, b60: 0, b69: 0 }) });
+        Object.assign(w, { mem: twin.m, rng: twin.rng, partySize: twin.m.s16(G(-15306)), groupSizes: sizes(), log: [], evaded: [], groupIds: [], casts: [], breaths: [], flee: [], castFx: [], actions: [], itemRec: itemRec(world) });
         w.partyPolicy = () => ({ act: 'attack' });
         w.io = { loadMonster: () => undefined, formation: () => 0, picture: () => undefined };
         twin.m.w16(G(-18602), twin.m.u8(G(-29901)));   // the delay word the game holds from its loader (the engine copies it at each round)
-        withPresentation([], () => w.gameRound(), new SceneClock(twin.m, A4));   // with the round's scene clock, whose words the engine keeps as the game does (game-rules 45)
+        twin.m.w16(G(-10862), 0); twin.m.w16(G(-10840), 0);                    // the entry animation has used its two flags
+        // the round with its scene run for real (monster and effect frames draw on the rules' generator, game-rules 46): with allies, one frame first
+        const scene = sceneCtxOf(twin);
+        loadEffects(scene);
+        if (haveAllies(twin.m, A4)) { twin.m.w16(G(CS.phase), 0xfffe); do frameStep(scene); while (twin.m.s16(G(CS.phase)) !== -3); }
+        withPresentation([], () => w.gameRound(), new SceneClock(twin.m, A4, scene));
         // the round's end and the next one's start (round-end.ts, harness-checked), as the game runs them after every round
-        twin.m.w16(G(-10862), 0); twin.m.w16(G(-10840), 0);
-        const rc: RoundCtx = { c: { m: twin.m, rng: twin.rng, a4: A4 }, scene: sceneCtxOf(twin), fx: [], loadSample: () => undefined, sound: () => undefined };
+        const rc: RoundCtx = { c: { m: twin.m, rng: twin.rng, a4: A4 }, scene, fx: [], loadSample: () => undefined, sound: () => undefined };
         const over = roundEnd(rc);
         if (!over) roundStart(rc);
         run(st, { kind: 'round' });

@@ -27,7 +27,7 @@
 import { hitAnim, s16, type Effect } from './combat.ts';
 import { areaDamage, areaStatus, areaStatus2 } from './engines.ts';
 import type { Ctx } from './planner.ts';
-import { clearDelayed, delayCall, delayOf, presenting, wasDelayed } from './sound-calls.ts';
+import { clearDelayed, delayCall, delayOf, presenting, wasDelayed, say } from './sound-calls.ts';
 
 const tdiv = (a: number, b: number): number => Math.trunc(a / b);
 
@@ -45,14 +45,22 @@ export function breath(c: Ctx, A: number, fx: Effect[]): number {
   const M = k * 4;
   const max = s16(m.u16(A + 8));
   // the breath's line LAB_0FAA, then the animation LAB_0EE1 (types 1, 3 and 8 with the hit's burst)
-  const gate = (flag: number, hit = 0): number => {
-    if (flag === 1) { if (presenting()) delayCall(2); wait2(); return 1; }   // silenced: message 0xc80
+  // LAB_0FAA: the name, the breath's two pieces (the second may be none), party white / monsters yellow, then the breath's colour
+  const announce = (a: number, b: number, colour: number): void => {
+    const t = say();
+    if (!t) return;
+    const ag = s16(m.u16(a4 - 15138));
+    t.three(t.name(ag, s16(m.u16(a4 - 15136))), t.msg(a), b < 0 ? '' : t.msg(b), ag === 0 ? 1 : 6, colour, colour);
+  };
+  const gate = (flag: number, hit: number, kind: number, line: readonly [number, number, number]): number => {
+    announce(...line);
+    if (flag === 1) { if (presenting()) delayCall(2); say()?.say(0xc80, 3, 2); wait2(); return 1; }   // silenced
     const ag = s16(m.u16(a4 - 15138));
     if (ag !== 0) {
       const R1 = m.u32(a4 - 15290);
       if (m.u8(R1 + 210) > 0 && m.u8(R1 + 210) !== 6 && m.u8(m.u32(a4 - 15294 + 4 * ag) + 210) === m.u8(R1 + 210)) m.w16(a4 - 10486, 14);
     }
-    hitAnim(m, a4, hit, g);
+    hitAnim(m, a4, hit, g, 0, kind);
     return 0;
   };
   const dmg = (d1: number, d2: number, res: number, t = -k) => areaDamage(c, [g, t, d1, d2, k, res, M], fx);
@@ -61,23 +69,23 @@ export function breath(c: Ctx, A: number, fx: Effect[]): number {
   const silenced = (): number => (m.u8(A + 14) > 0 ? 1 : 0);
   let cost = 0;
   switch (s16(m.u16(A + 10))) {
-    case 1: gate(0, 1); dmg(2, 5, 1); cost = rng.random(4) + tdiv(max, 6); break;
-    case 2: gate(0); dmg(2, 5, 7); cost = rng.random(2) + tdiv(max, 20); break;
-    case 3: gate(0, 1); dmg(3, 4, 3); cost = rng.random(4) + tdiv(max, 6); break;
-    case 8: gate(0, 1); dmg(1, 7, 8); cost = rng.random(6) + tdiv(max, 4); break;
+    case 1: gate(0, 1, 0, [0xd0c, 0xe74, 12]); dmg(2, 5, 1); cost = rng.random(4) + tdiv(max, 6); break;
+    case 2: gate(0, 0, 9, [0xd0d, 0xe79, 9]); dmg(2, 5, 7); cost = rng.random(2) + tdiv(max, 20); break;
+    case 3: gate(0, 1, 1, [0xd0c, 0xe75, 2]); dmg(3, 4, 3); cost = rng.random(4) + tdiv(max, 6); break;
+    case 8: gate(0, 1, 3, [0xd0c, 0xe7a, 6]); dmg(1, 7, 8); cost = rng.random(6) + tdiv(max, 4); break;
     case 10:
-      if (gate(silenced()) === 0) dmg(2, 4, 10, -(k + 1));
+      if (gate(silenced(), 0, 16, [0xd11, -1, 6]) === 0) dmg(2, 4, 10, -(k + 1));
       cost = rng.random(4) + tdiv(max, 10); break;
     case 12:
-      if (gate(silenced()) === 0) stat2([-(k + 1), 0xd97, 10, k, M, 1, 4, 7, 0, 10 * k, 2, 10 * k, 0, 0]);
+      if (gate(silenced(), 0, 16, [0xd12, -1, 5]) === 0) stat2([-(k + 1), 0xd97, 10, k, M, 1, 4, 7, 0, 10 * k, 2, 10 * k, 0, 0]);
       cost = rng.random(4) + tdiv(max, 10); break;
-    case 4: gate(0); stat([-k, 0xd93, 4, 3, M, 0, 2 * k, 1, k, 0, 0]); cost = rng.random(4) + tdiv(max, 10); break;
-    case 5: gate(0); stat2([-(k + 1), 0xd98, 5, k, M, 1, 6, 8, 0, k, 4, k, 0, 0]); cost = rng.random(4) + tdiv(max, 6); break;
-    case 6: gate(0); stat2([-k, 0xd95, 6, k, M, 1, 5, 5, 0, 10 * k, 2, k, 0, 0]); cost = rng.random(3) + tdiv(max, 8); break;
-    case 7: gate(0); stat([t0, 0xdaa, 13, 6, 15, 0, 5, 5, 5, 5, 5]); cost = rng.random(2) + tdiv(max, 20); break;
-    case 9: gate(0); stat([-(k + 1), 0xd92, 9, 2, M, 0, k, 2, k, 0, 0]); cost = rng.random(3) + tdiv(max, 10); break;
+    case 4: gate(0, 0, 16, [0xd0d, 0xe76, 15]); stat([-k, 0xd93, 4, 3, M, 0, 2 * k, 1, k, 0, 0]); cost = rng.random(4) + tdiv(max, 10); break;
+    case 5: gate(0, 0, 3, [0xd0e, 0xe77, 14]); stat2([-(k + 1), 0xd98, 5, k, M, 1, 6, 8, 0, k, 4, k, 0, 0]); cost = rng.random(4) + tdiv(max, 6); break;
+    case 6: gate(0, 0, 3, [0xd0c, 0xe78, 11]); stat2([-k, 0xd95, 6, k, M, 1, 5, 5, 0, 10 * k, 2, k, 0, 0]); cost = rng.random(3) + tdiv(max, 8); break;
+    case 7: gate(0, 0, 16, [0xd0f, -1, 5]); stat([t0, 0xdaa, 13, 6, 15, 0, 5, 5, 5, 5, 5]); cost = rng.random(2) + tdiv(max, 20); break;
+    case 9: gate(0, 0, 16, [0xd10, 0xe7b, 7]); stat([-(k + 1), 0xd92, 9, 2, M, 0, k, 2, k, 0, 0]); cost = rng.random(3) + tdiv(max, 10); break;
     case 11:
-      if (gate(silenced()) === 0) stat([-10, 0xd91, 10, 1, M, 0, k, 1, k, 0, 0]);
+      if (gate(silenced(), 0, 16, [0xd13, -1, 3]) === 0) stat([-10, 0xd91, 10, 1, M, 0, k, 1, k, 0, 0]);
       cost = rng.random(3) + tdiv(max, 8); break;
     default: break;
   }

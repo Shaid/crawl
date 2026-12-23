@@ -10,6 +10,8 @@
  * effect lists are unchanged.
  */
 import type { Effect } from './combat.ts';
+import { roundStep, type W6SceneCtx } from './combat-screen.ts';
+import type { W6RoundText } from './round-text.ts';
 
 let sink: Effect[] | null = null;
 let clock: SceneClock | null = null;
@@ -26,7 +28,7 @@ export function soundCall(n: number): void { sink?.push(['jt-32634', hex16(n)]);
 /** LAB_0E21(n) */
 export function delayCall(n: number): void { sink?.push(['LAB_0E21', hex16(n)]); delayed = true; clock?.delay(n); }
 /** LAB_0E27(n): its window line, then LAB_0E21(1) */
-export function delay27(n: number): void { sink?.push(['LAB_0E27', hex16(n)]); delayed = true; clock?.delay(1); }
+export function delay27(n: number): void { sink?.push(['LAB_0E27', hex16(n)]); delayed = true; clock?.text?.e27(n); clock?.delay(1); }
 /** LAB_0E1F: the scene to the end of its frame (recorded only with a clock) */
 export function sceneFrame(): void { if (clock) { sink?.push(['LAB_0E1F', '']); clock.frame(); } }
 /** A4-10480 = 0, and its test */
@@ -34,6 +36,9 @@ export function clearDelayed(): void { delayed = false; }
 export const wasDelayed = (): boolean => delayed;
 /** the clock of a full recording (null: the call set of pass 23, without the scene, the round's message lines, the clouds' lines and the equip line) */
 export const sceneClock = (): SceneClock | null => clock;
+
+/** the round's message lines and member boxes (round-text.ts), while a view records the round; null otherwise. Text changes no rules memory and draws no random number */
+export const say = (): W6RoundText | null => clock?.text ?? null;
 
 /** run `f` with `out` receiving the calls (nested calls keep the outer sink afterwards); `scene`: also run the round's scene clock over them */
 export function withPresentation<T>(out: Effect[], f: () => T, scene: SceneClock | null = null): T {
@@ -47,6 +52,10 @@ const SC = { burst: -10478, vanish: -10458, torch: -11736, count: -11734, phase:
 const S16 = (v: number): number => ((v & 0xffff) ^ 0x8000) - 0x8000;
 
 /**
+ * With a `scene` (the engine and the view, game-rules 46) every step is the game's own: the view redraw, the monsters' cels (which draw on the rules'
+ * generator), bursts, missiles and the present; `text` receives the round's message lines. Without one (the pass-37 vectors) only the clock and the burst
+ * words run.
+ *
  * The round's scene as a clock: LAB_0E13 (CODE+0x229e4) is one step, fifteen steps are a frame (phases -3 .. 11). What it does besides drawing is kept in
  * the game's words: the end of a frame (phase -3) plays sound 5 when a burst asked for it, flips the torch frame and counts the burst counter mod 3;
  * phase -1 runs LAB_0D90 for each formation cell: a burst (a monster that vanished, a spell's hit) moves on one picture every third frame and asks for
@@ -60,7 +69,9 @@ export class SceneClock {
   readonly delays: [number, number][] = [];
   private readonly m: Words;
   private readonly a4: number;
-  constructor(m: Words, a4: number) { this.m = m; this.a4 = a4; }
+  readonly scene: W6SceneCtx | null;
+  text: W6RoundText | null = null;
+  constructor(m: Words, a4: number, scene: W6SceneCtx | null = null) { this.m = m; this.a4 = a4; this.scene = scene; }
   private w(d: number): number { return S16(this.m.u16(this.a4 + d)); }
   private set(d: number, v: number): void { this.m.w16(this.a4 + d, v); }
   heard(n: number): void { this.sounds.push({ n, step: this.steps }); }
@@ -68,6 +79,7 @@ export class SceneClock {
   /** LAB_0E13 */
   step(): void {
     this.steps++;
+    if (this.scene) { roundStep(this.scene, soundCall); return; }
     const phase = this.w(SC.phase);
     if (phase === -3) {
       if (this.w(SC.vanish) === 1) soundCall(5);

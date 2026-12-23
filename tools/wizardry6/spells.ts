@@ -14,7 +14,7 @@
  */
 import { type Mem, hitAnim, s16, dice69, skillUse } from './combat.ts';
 import { type Ctx, grpBase, member, groupCount } from './planner.ts';
-import { clearDelayed, delay27, delayCall, delayOf, presenting, wasDelayed } from './sound-calls.ts';
+import { clearDelayed, delay27, delayCall, delayOf, presenting, wasDelayed, say } from './sound-calls.ts';
 import recipes from './spell-recipes.json' with { type: 'json' };
 import spellCases from './spell-cases.json' with { type: 'json' };
 
@@ -34,6 +34,14 @@ const ANIM_BURST: ReadonlySet<number> = new Set([0, 2, 4, 5, 6, 7, 8, 9, 17, 19,
 const ANIM_PLAIN: ReadonlySet<number> = new Set([1, 11, 12, 13, 18, 20, 24, 25, 27, 29, 31, 33, 34, 36, 40, 42, 48, 50, 55, 61, 65, 74, 76, 78, 79]);
 /** those whose animation goes at the other side (group 1 from the party, 0 from anyone else), not at the target group */
 const ANIM_SIDE: ReadonlySet<number> = new Set([8, 34]);
+
+/**
+ * The missile of each animated spell, the third word of its LAB_0EE1 call (read off the game's calls under the harness): the kind, or `-kind - 1` when
+ * the call also names the target member (else member 0).
+ */
+const SPELL_MISSILE: Readonly<Record<number, number>> = {
+  0: -3, 1: -4, 2: 0, 4: 0, 5: 2, 6: 2, 7: 0, 8: 0, 9: -2, 11: 16, 12: 16, 13: 16, 17: 1, 18: -17, 19: -2, 20: -4, 22: 3, 24: 16, 25: 3, 27: 4, 29: -4, 31: 3, 32: 3, 33: 4, 34: 4, 35: -4, 36: -4, 40: 15, 42: -3, 43: 3, 44: -5, 47: -17, 48: 16, 50: -17, 55: -17, 58: 16, 61: -17, 63: 16, 65: -16, 66: 2, 67: 2, 74: 4, 75: 2, 76: 4, 78: 16, 79: -5,
+};
 
 /** LAB_0EBA (CODE+0x23ff0): add a buff/debuff amount to a counter. mode 0 buff (>= amount), 1 debuff (<= -amount). */
 export function buffCounter(amount: number, cur: number, mode: number): number {
@@ -63,7 +71,8 @@ export function castEffect(c: Ctx, A: number, spell: number, power: number, eng:
   const { m, a4 } = c;
   clearDelayed();
   if (presenting() && (ANIM_BURST.has(spell) || ANIM_PLAIN.has(spell))) {
-    hitAnim(m, a4, ANIM_BURST.has(spell) ? 1 : 0, ANIM_SIDE.has(spell) ? (m.u16(a4 - 15138) === 0 ? 1 : 0) : m.u8(A + 31));
+    const v = SPELL_MISSILE[spell] ?? 0;
+    hitAnim(m, a4, ANIM_BURST.has(spell) ? 1 : 0, ANIM_SIDE.has(spell) ? (m.u16(a4 - 15138) === 0 ? 1 : 0) : m.u8(A + 31), v < 0 ? m.u8(A + 32) : 0, v < 0 ? -v - 1 : v);
   }
   applyEffect(c, A, spell, power, eng);
   if (presenting() && !wasDelayed()) delayCall(delayOf(m.u16(a4 - 18602), 2));   // LAB_0F70
@@ -79,7 +88,7 @@ function applyEffect(c: Ctx, A: number, spell: number, power: number, eng: Engin
   const tickf = (): number => s16(m.u16(a4 - 15134));
   const T = member(c, tg, ti);
   let str = s16(s16(m.u16(A) - m.u16(T)) + strengthIndex(m, a4, spell, power));
-  const psync = (idx: number) => eng.call('psync', [idx, 0]);
+  const psync = (idx: number) => { eng.call('psync', [idx, 0]); say()?.box(idx); };   // LAB_0DFE
   const GB = (g: number) => grpBase(c, g);
   const rows = RECIPES[String(spell)];
   const d = s16(m.u16(A) - m.u16(T));
@@ -229,13 +238,13 @@ function applyEffect(c: Ctx, A: number, spell: number, power: number, eng: Engin
         case 'groupSub': {
           const gb = GB(op.group === 'target' ? tg : agf());
           // spell 28, the only one with this operation: a line and a pause before the clouds, a line for the shield (CODE+0x256ee, 0x257dc)
-          if (!op.ifPositive && presenting()) { delay27(3); delayCall(delayOf(m.u16(a4 - 18602), 2)); }
+          if (!op.ifPositive && presenting()) { delay27(3); say()?.say(0xc98, 3, 3); delayCall(delayOf(m.u16(a4 - 18602), 2)); }
           for (const off of op.offs as number[]) {
             if (op.ifPositive && m.u8(gb + off) <= 0) continue;
             let v = m.u8(gb + off) - power * op.per;
             if (v < 0) v = 0;
             m.w8(gb + off, v);
-            if (op.ifPositive) delay27(3);
+            if (op.ifPositive) { delay27(3); say()?.say(v === 0 ? 0xc99 : 0xc9a, 3, 3); }
           }
           break;
         }
@@ -325,6 +334,9 @@ export function castSpell(c: Ctx, A: number, effect: (A: number, spell: number, 
   const anti = m.u8(grpBase(c, ag) + 401);
   if (rng.random(anti + s16(m.u16(A)) + 1) < anti) F = 1;
   const P = a4 - 17922 + ai * 0x1b0;                                // party record (caster, party side)
+  // the cast's line: the name, a verb, the spell's name in its realm's colour (A4-31916)
+  const text = say();
+  if (text) text.three(text.name(ag, ai), text.msg(0xcec), text.msg(0xfa0 + spell), ag === 0 ? 1 : 6, 14, m.u16(a4 - 31916 + m.u8(row) * 2));
   if (ag === 0) {
     const cls = m.u8(P + 415);
     let chance: number;
@@ -343,7 +355,7 @@ export function castSpell(c: Ctx, A: number, effect: (A: number, spell: number, 
     }
   }
   // the lines 'silenced', 'fizzle' and 'backfire'
-  const line = (): void => { if (presenting()) { delayCall(2); delayCall(delayOf(m.u16(a4 - 18602), 2)); } };
+  const line = (msg: number, colour: number): void => { if (presenting()) { delayCall(2); say()?.say(msg, colour, 2); delayCall(delayOf(m.u16(a4 - 18602), 2)); } };
   let silenceable = 1;
   if (ag === 0) {
     const cls = m.u8(P + 415);
@@ -357,11 +369,11 @@ export function castSpell(c: Ctx, A: number, effect: (A: number, spell: number, 
   if (F === 1 && !(flags() & 1)) F = 0;
   m.w16(a4 - 10484, B); m.w16(a4 - 10482, F);
   if (silenceable === 1 && m.u8(A + 14) > 0) {
-    line();   // SILENCED!
+    line(0xc80, 3);   // silenced
   } else if (F === 1) {
-    line();   // FIZZLE!
+    line(0xc81, 5);   // fizzle
   } else {
-    if (B === 1) { line(); m.w8(A + 31, ag); m.w8(A + 32, ai); }            // BACKFIRE!: aimed at the caster itself
+    if (B === 1) { line(0xc82, 4); m.w8(A + 31, ag); m.w8(A + 32, ai); }            // BACKFIRE!: aimed at the caster itself
     effect(A, spell, power);
   }
   if (ag === 0) {
