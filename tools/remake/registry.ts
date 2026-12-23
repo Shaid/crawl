@@ -60,6 +60,8 @@ export interface ViewContext {
   loadSlot?(name: string): Promise<boolean>;
   /** optional: the title's own persistent settings (`settings.ts` `titleStore`: kept per title in the shell's storage, not in a save slot); absent in hosts without storage */
   store?: import('./settings').TitleStore;
+  /** optional: the shell's UI text-size setting now as a factor (1, 1.25, 1.5), for surfaces that draw their own UI text; read it each frame; absent = 1 */
+  textScale?(): number;
 }
 
 /** Modifier keys held during an input event. */

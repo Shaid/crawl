@@ -24,10 +24,11 @@ import { Mm2Engine, itemRecord, type Mm2Member, type Mm2State, type Mm2View } fr
 import { equipClass } from '../../mm2/rules4';
 import { ROSTER_RACES } from '../../mm2/roster';
 import { GfxPages } from '../../mm2/gfx-pages';
-import { Scene, THEME, SW, SH, fitText, wrapText } from '../remaster/scene';
+import { Scene, THEME, SW, SH, fitText } from '../remaster/scene';
 import { CLASS_ICON, type IconId } from '../remaster/icons';
 import { actionById } from '../dispatch';
-import { keyName, cap, drawPanel, drawButton, drawGrid, drawTooltip, drawPills, PointerCore } from '../remaster/widgets';
+import { keyName, cap, drawPanel, drawButton, drawGrid, drawTooltip, drawPills, PointerCore, drawAssistSwitch, drawLog } from '../remaster/widgets';
+import { g } from '../../mm2/rules-mem';
 import { Tweens, drawTweenView, drawTweenSwitch, type Tween } from '../remaster/tween';
 import type { MmAction } from '../model';
 import { bribeOffer } from './adapter';
@@ -99,10 +100,22 @@ const SHEET_CMDS: [string, IconId, string][] = [
 export interface PointerIn { type: 'down' | 'up' | 'move'; x: number; y: number; button: 'left' | 'middle' | 'right' }
 /** what a pointer event asks of the surface: action ids to run in order, a forwarded pointer for the original frame, the presentation switch */
 export interface PointerOut { send: string[]; forward?: { x: number; y: number }; toggle?: boolean; /** the tween setting changed (the surface keeps it in the title store) */ tweens?: boolean;
-  /** the dim-darkness setting changed (non-canonical, view only; kept in the title store as `mmdark`) */ dimDark?: boolean }
+  /** the dim-darkness setting changed (non-canonical, view only; kept in the title store as `mmdark`) */ dimDark?: boolean; /** the assist switch changed (kept in the title store as `assist`) */ assist?: boolean }
 
 /** the view-only step / turn animations (shared: remaster/tween.ts; facing 0-3 = N E S W, row 0 is the south edge, so north is y + 1) */
 export { poseTween, TWEEN_MS, type Tween } from '../remaster/tween';
+
+/** the squares' dark test of the view redraw CODE+0x53A0 (no light A4-31147, and the map's dark flag A4-22016 or the party cell's bit 5), read without running it */
+const darkHere = (st: Mm2State) => !st.mem.r8(g(-31147)) && (st.mem.r8(g(-22016)) >= 0x80 || !!(st.mem.r8(g(-21974)) & 0x20));
+
+/**
+ * The message pane with assist off: the engine's lines that say more than the original's screens do are cut (the remake's own wording, `describeEvent`):
+ * what a won fight left on the square (unrevealed until the chest is opened) and the number of the screen the party was moved to. null = not shown
+ */
+export function plainMessage(text: string): string | null {
+  if (text.startsWith('left on the square:')) return null;
+  return text.replace(/^the party is moved to screen \d+ /, 'the party is moved ');
+}
 
 /** the text of rows of a routine's drawing (the game's own text, read from the user's executable at run time; shown, never stored) */
 export function drawnRows(gfx: Parameters<GfxPages['replay']>[0] | null | undefined, rows: number[]): string[] {
@@ -126,6 +139,11 @@ export class Mm2Remaster {
   set tweens(on: boolean) { this.tw.on = on; }
   /** the non-canonical 'dim darkness' (view only, off by default; remaster/prefs.ts `wantsDimDark`): the surface draws a dark square's lit view at about 5% */
   dimDark = false;
+  /** the assist switch (view only, off by default; remaster/prefs.ts `wantsAssist`): show what the original's screens hide: monster hit points and the raw
+   * condition byte, base stats, class restrictions, spell data, locked doors and walls in the dark, torch walls on the map, screen numbers, the dim darkness */
+  assist = false;
+  /** the shell's text-size setting (1, 1.25, 1.5); 1 = the composed screen unchanged */
+  textScale = 1;
   get tween(): Tween | null { return this.tw.tween; }
   set tween(t: Tween | null) { this.tw.tween = t; }
   constructor(pres: Mm2Presenter) { this.pres = pres; }
@@ -190,7 +208,7 @@ export class Mm2Remaster {
       s.rect(P.x, P.y, P.w, P.h, '#000000');
       // the game's 3D view at 3 x, or with the automap panel open the map on the left and the view beside it
       const R = this.showMap ? MAPVIEW : VIEW3;
-      if (this.showMap) { this.panel(s, { x: P.x, y: P.y, w: 376, h: 362 }); automapPanel(s, v, { x: P.x + 6, y: P.y + 4, w: 364, h: 354 }); }
+      if (this.showMap) { this.panel(s, { x: P.x, y: P.y, w: 376, h: 362 }); automapPanel(s, v, { x: P.x + 6, y: P.y + 4, w: 364, h: 354 }, this.assist); }
       this.viewImage(s, R);
       s.rect(R.x - 1, R.y - 1, R.w + 2, R.h + 2, undefined, THEME.border);
       // the view's thirds: turn left, step forward, turn right (docs 4.1)
@@ -202,8 +220,11 @@ export class Mm2Remaster {
       if (this.showMap) s.text(R.x, R.y + R.h + 8, 'click the view: left turn / step / right turn', 11, THEME.faint, { w: R.w });
       // the status line: position, facing, clock, what is ahead (view values), and the main loop's message as the game draws it (row 17 of its routine's drawing)
       const y = VIEW3.y + VIEW3.h + 6;
-      const ahead = v.ahead.code === 0 ? 'open ahead' : v.ahead.code === 2 ? (v.ahead.locked ? 'locked door ahead' : 'door ahead') : 'wall ahead';
-      s.text(VIEW3.x, y, `Screen ${v.pose.screen}  (${v.pose.x}, ${v.pose.y})  facing ${FACING[v.pose.facing & 3]}   day ${v.clock.day}  year ${v.clock.year}   ${v.outdoor ? 'outdoors' : ahead}`, 13, THEME.dim, { w: VIEW3.w - 172 });
+      // the original shows day, year and facing on its status line and the square on its M screen; the screen number, a locked door and what stands ahead in
+      // the dark are not shown (assist)
+      const ahead = v.ahead.code === 0 ? 'open ahead' : v.ahead.code === 2 ? (v.ahead.locked && this.assist ? 'locked door ahead' : 'door ahead') : 'wall ahead';
+      const where = v.outdoor ? 'outdoors' : !this.assist && darkHere(st) ? '' : ahead;
+      s.text(VIEW3.x, y, `${this.assist ? `Screen ${v.pose.screen}  ` : ''}(${v.pose.x}, ${v.pose.y})  facing ${FACING[v.pose.facing & 3]}   day ${v.clock.day}  year ${v.clock.year}   ${where}`, 13, THEME.dim, { w: VIEW3.w - (this.assist ? 172 : 84) });
       const line = v.line ? drawnRows(v.line, [17])[0] : '';
       if (line) s.text(VIEW3.x, y + 16, line, 13, THEME.accent, { w: VIEW3.w });
       // the automap panel's switch (presentation only; M runs the game's own map screen)
@@ -213,12 +234,15 @@ export class Mm2Remaster {
       s.text(bx + 24, y + 1, this.showMap ? 'hide map' : 'map', 11, THEME.text);
       s.region('ui:automap', bx, y - 3, 76, 20, this.showMap ? 'hide the automap panel' : 'show the automap panel (the squares the game has marked)');
       // the non-canonical dim darkness (view only, off by default): marked with an asterisk and said so in its tooltip
+      // it shows what the game hides, so it is part of assist
       const dx = bx - 88;
-      s.rect(dx, y - 3, 84, 20, this.dimDark ? THEME.buttonHi : THEME.button, this.dimDark ? THEME.accent : THEME.border);
-      s.text(dx + 42, y + 1, this.dimDark ? 'dark: dim*' : 'dark: game', 11, this.dimDark ? THEME.text : THEME.dim, { align: 'center' });
-      s.region('ui:dimdark', dx, y - 3, 84, 20, this.dimDark
-        ? '* non-canonical: a dark square shows the view dimmed to 5% under the word (view only); click for the game\'s black window'
-        : 'a dark square shows the game\'s black window; click for the non-canonical dimmed view (view only)');
+      if (this.assist) {
+        s.rect(dx, y - 3, 84, 20, this.dimDark ? THEME.buttonHi : THEME.button, this.dimDark ? THEME.accent : THEME.border);
+        s.text(dx + 42, y + 1, this.dimDark ? 'dark: dim*' : 'dark: game', 11, this.dimDark ? THEME.text : THEME.dim, { align: 'center' });
+        s.region('ui:dimdark', dx, y - 3, 84, 20, this.dimDark
+          ? '* non-canonical: a dark square shows the view dimmed to 5% under the word (view only); click for the game\'s black window'
+          : 'a dark square shows the game\'s black window; click for the non-canonical dimmed view (view only)');
+      }
       return;
     }
     if (sheet !== null) { this.sheetPane(s, st, v, sheet); return; }
@@ -232,7 +256,7 @@ export class Mm2Remaster {
     if (v.mode === 'command' && v.command?.name === 'mkey') {
       // the game's auto-map screen M is waiting: the remaster draws its own map from the same marks (any key ends the routine; Esc is a button below)
       this.panel(s, P);
-      automapPanel(s, v, { x: P.x + 120, y: P.y + 4, w: 400, h: 392 });
+      automapPanel(s, v, { x: P.x + 120, y: P.y + 4, w: 400, h: 392 }, this.assist);
       return;
     }
     // the fallback: the original frame at 2 x (the game's own screen for this mode)
@@ -259,7 +283,9 @@ export class Mm2Remaster {
     STAT_LABELS.forEach((label, i) => {
       const cur = m.stats.cur[i], base = m.stats.base[i];
       s.text(P.x + 12, y, label, 12, THEME.dim);
-      s.text(P.x + 120, y, cur === base ? String(cur) : `${cur} (${base})`, 12, cur < base ? THEME.bad : cur > base ? THEME.good : THEME.text);
+      // the game's sheet prints the working value only; the base behind it is assist
+      const worn = this.assist && cur !== base;
+      s.text(P.x + 120, y, worn ? `${cur} (${base})` : String(cur), 12, !worn ? THEME.text : cur < base ? THEME.bad : THEME.good);
       s.bar(P.x + 176, y + 2, 50, 9, cur, 40, THEME.accent);
       y += 16;
     });
@@ -273,7 +299,7 @@ export class Mm2Remaster {
     const strip = () => s.image('original', 8, 8 + 20 * 8, 304, 32, P.x + 16, P.y + P.h - 66, 608, 64);
     // the sheet routine's key wait (read off the routine on the interpreter, view only): at the cast picker the book replaces the item lists
     const site = live ? sheetSite(st) : null;
-    if (site === 'castLevel' || site === 'castSpell') { sheetBook(s, st, v, idx, this.actions(st), { x: P.x + 248, y: P.y + 80, w: P.w - 260, h: 6 * 34 + 36 }); strip(); return; }
+    if (site === 'castLevel' || site === 'castSpell') { sheetBook(s, st, v, idx, this.actions(st), { x: P.x + 248, y: P.y + 80, w: P.w - 260, h: 6 * 34 + 36 }, this.assist); strip(); return; }
     const pick = pickRows(site);
     // the items: six equipped (the game's keys 1-6), six in the backpack (A-F); a click sends the slot's key, a drag plays the game's own command
     const cols = [{ x: P.x + 248, title: 'Equipped', items: m.equippedItems, key: (i: number) => `Digit${i + 1}`, mark: (i: number) => String(i + 1), drop: 'drop:equipped', tag: 'eq' },
@@ -291,7 +317,7 @@ export class Mm2Remaster {
         s.rect(c.x, y0, w, rh - 4, asked ? THEME.button : THEME.panel2, asked ? THEME.accent : THEME.border, asked ? 2 : 1);
         s.text(c.x + 6, y0 + 9, c.mark(i), 12, THEME.faint, { bold: true });
         if (it) {
-          const cat = itemCategory(it.id), ok = usableRec(itemRecord(st.world, it.id, it.flags), m.clsId);
+          const cat = itemCategory(it.id), ok = !this.assist || usableRec(itemRecord(st.world, it.id, it.flags), m.clsId);
           s.icon(cat.icon, c.x + 22, y0 + 3, 26, ok ? THEME.accent : THEME.bad);
           s.text(c.x + 54, y0 + 9, it.name.trim(), 13, ok ? THEME.text : THEME.dim, { w: w - 58 });
           const what = `${it.name.trim()}: ${cat.label}${ok ? '' : ` (a ${m.cls} cannot use it)`}`;
@@ -419,10 +445,10 @@ export class Mm2Remaster {
       v.battle.monsters.slice(0, 10).forEach((q, i) => {
         const y = inner.y + 18 + i * 14, a = A(`menu.letter.${i}`), target = mn?.ctx === 'target' && a;
         if (target) s.rect(inner.x - 2, y - 1, lw, 14, THEME.button);
-        s.text(inner.x, y, `${String.fromCharCode(65 + i)} ${q.name}`, 12, q.hp > 0 ? THEME.text : THEME.faint, { w: lw - 80 });
-        s.text(inner.x + lw - 6, y, `${q.hp} hp`, 11, THEME.dim, { align: 'right' });
+        s.text(inner.x, y, `${String.fromCharCode(65 + i)} ${q.name}`, 12, !this.assist || q.hp > 0 ? THEME.text : THEME.faint, { w: lw - 80 });
+        if (this.assist) s.text(inner.x + lw - 6, y, `${q.hp} hp`, 11, THEME.dim, { align: 'right' });
         if (target) s.region(`action:${a.id}`, inner.x - 2, y - 1, lw, 14, `target ${q.name} (${keyName(a.keys[0])})`);
-        else s.region('ui:monster', inner.x - 2, y - 1, lw, 14, `${q.name}: ${q.hp} hp, status ${q.status}`);
+        else s.region('ui:monster', inner.x - 2, y - 1, lw, 14, this.assist ? `${q.name}: ${q.hp} hp, status ${q.status}` : `${q.name}${q.status ? ', affected' : ''}`);
       });
       // the remake's 'fight the round' first, then the menu's keys in the adapter's order
       const rest = (mn?.ctx === 'target' ? acts.filter(a => !a.id.startsWith('menu.letter.')) : acts).slice().sort((a, b) => Number(b.id === 'battle.round') - Number(a.id === 'battle.round'));
@@ -437,7 +463,7 @@ export class Mm2Remaster {
         const L = 'ABCDEF'[j], a = A(`service.key.${L}`), y = inner.y + j * 26;
         s.rect(inner.x, y, lw, 23, a ? THEME.button : THEME.panel, THEME.border);
         s.text(inner.x + 6, y + 5, L, 12, THEME.faint, { bold: true });
-        const buyer = sv.member !== null ? v.party[sv.member] : null, ok = !buyer || usableBy(st.world.itemsRaw, q.id, buyer.clsId);
+        const buyer = sv.member !== null ? v.party[sv.member] : null, ok = !this.assist || !buyer || usableBy(st.world.itemsRaw, q.id, buyer.clsId);
         s.icon(itemCategory(q.id).icon, inner.x + 20, y + 2, 19, ok ? THEME.accent : THEME.bad);
         s.text(inner.x + 44, y + 5, q.name.trim(), 12, THEME.text, { w: lw - 120 });
         s.text(inner.x + lw - 6, y + 5, `${q.price} gp`, 12, THEME.accent, { align: 'right' });
@@ -465,13 +491,13 @@ export class Mm2Remaster {
     s.text(P.x + P.w - 66, P.y + 7, 'original', 11, THEME.dim);
     s.region('ui:toggle', P.x + P.w - 88, P.y + 4, 82, 18, 'switch to the original screen (F9)');
     drawTweenSwitch(s, this.tweens, P.x + P.w - 160, P.y + 4, THEME);
-    const lines: string[] = [];
-    for (const m of v.messages.slice(-24)) lines.push(...wrapText(m.text, P.w - 16, 11));
-    const n = Math.floor((P.h - 30) / 13);
-    lines.slice(-n).forEach((l, i) => s.text(P.x + 8, P.y + 26 + i * 13, l, 11, THEME.text));
+    drawAssistSwitch(s, this.assist, P.x + P.w - 230, P.y + 4);
+    const texts = v.messages.slice(-24).map(m => (this.assist ? m.text : plainMessage(m.text))).filter((t): t is string => t !== null);
+    drawLog(s, P, texts, this.textScale);
   }
 
   private overlay(s: Scene, v: Mm2View) {
+    s.scaleText(this.textScale);
     // a drag in progress: the item under the pointer
     if (this.drag?.active) {
       const [tag, mark] = this.drag.payload.split(':');
@@ -481,7 +507,7 @@ export class Mm2Remaster {
       return;
     }
     // the tooltip of the region under the pointer
-    drawTooltip(s, this.hover);
+    drawTooltip(s, this.hover, this.textScale);
   }
 
   // ---------------------------------------------------------------- input
@@ -532,6 +558,7 @@ export class Mm2Remaster {
     if (steps) return { send: this.plan.start(st, steps, acts) };
     if (up.id === 'ui:automap') { this.showMap = !this.showMap; return { send: [] }; }
     if (up.id === 'ui:keyboard') { const v = Mm2Engine.view(st); this.keyboard = !keyboardOpen(this, v, v.mode === 'front' ? frontTokens(this.pres.textRows()) : []); return { send: [] }; }
+    if (up.id === 'ui:assist') { this.assist = !this.assist; return { send: [], assist: this.assist }; }
     if (up.id === 'ui:tweens') return { send: [], tweens: this.tw.toggle() };
     if (up.id === 'ui:dimdark') { this.dimDark = !this.dimDark; return { send: [], dimDark: this.dimDark }; }
     return this.regionOut(up.id, acts, e);

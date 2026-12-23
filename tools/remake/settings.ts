@@ -4,8 +4,10 @@ import type { Region } from './registry';
 import type { PictureScale } from './layout';
 import { DEFAULT_DISPLAY, parseDisplay, type DisplaySettings } from './display';
 
-export interface Settings { region: Region; /** master volume 0..1 (audio.ts) */ volume: number; /** audio muted */ muted: boolean; /** seconds between autosaves, 0 = off */ autosaveSec: number; /** how the picture fills the page (layout.ts) */ scale: PictureScale; /** CRT / LCD simulation on the picture (display.ts; view only) */ display: DisplaySettings }
-export const DEFAULT_SETTINGS: Settings = { region: 'PAL', volume: 0.8, muted: false, autosaveSec: 60, scale: 'fit', display: DEFAULT_DISPLAY };
+export interface Settings { region: Region; /** master volume 0..1 (audio.ts) */ volume: number; /** audio muted */ muted: boolean; /** seconds between autosaves, 0 = off */ autosaveSec: number; /** how the picture fills the page (layout.ts) */ scale: PictureScale; /** CRT / LCD simulation on the picture (display.ts; view only) */ display: DisplaySettings; /** UI text size in percent: the shell's own text and a title's remaster UI (not the game's own screens) */ textSize: TextSize }
+export const TEXT_SIZES = [100, 125, 150] as const;
+export type TextSize = typeof TEXT_SIZES[number];
+export const DEFAULT_SETTINGS: Settings = { region: 'PAL', volume: 0.8, muted: false, autosaveSec: 60, scale: 'fit', display: DEFAULT_DISPLAY, textSize: 100 };
 const KEY = 'crawl.shell.settings';
 
 export function loadSettings(kv: KV): Settings {
@@ -18,6 +20,7 @@ export function loadSettings(kv: KV): Settings {
       autosaveSec: typeof j.autosaveSec === 'number' && j.autosaveSec >= 0 ? j.autosaveSec : DEFAULT_SETTINGS.autosaveSec,
       scale: j.scale === 'integer' ? 'integer' : 'fit',
       display: parseDisplay(j.display),
+      textSize: TEXT_SIZES.find(t => t === j.textSize) ?? 100,
     };
   } catch { return { ...DEFAULT_SETTINGS, display: parseDisplay(null) }; }
 }

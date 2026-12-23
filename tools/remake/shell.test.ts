@@ -158,8 +158,9 @@ describe('settings', () => {
     const kv = memoryKV(); expect(loadSettings(kv)).toMatchObject({ region: 'PAL', volume: 0.8 });
     expect(loadSettings(kv).scale).toBe('fit');
     const display = { global: { profile: 'none' as const, knobs: {} }, byTitle: {} };
-    saveSettings(kv, { region: 'NTSC', volume: 2, muted: false, autosaveSec: 30, scale: 'integer', display }); expect(loadSettings(kv)).toEqual({ region: 'NTSC', volume: 1, muted: false, autosaveSec: 30, scale: 'integer', display });
+    saveSettings(kv, { region: 'NTSC', volume: 2, muted: false, autosaveSec: 30, scale: 'integer', textSize: 125 as const, display }); expect(loadSettings(kv)).toEqual({ region: 'NTSC', volume: 1, muted: false, autosaveSec: 30, scale: 'integer', textSize: 125, display });
     kv.set('crawl.shell.settings', JSON.stringify({ scale: 'huge' })); expect(loadSettings(kv).scale).toBe('fit');
+    kv.set('crawl.shell.settings', JSON.stringify({ textSize: 110 })); expect(loadSettings(kv).textSize).toBe(100);
     kv.set('crawl.shell.settings', '{{'); expect(loadSettings(kv).region).toBe('PAL');
   });
   it('a title store keeps its own keys apart from other titles and from the slots', () => {

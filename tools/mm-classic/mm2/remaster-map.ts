@@ -4,6 +4,8 @@
  * a member has skill 3, and the screen's visual page A4-21946). Only marked squares are drawn, with their walls and doors indoors (the routine draws walls
  * only indoors); the party arrow on its square. Row 0 is the south edge (the routine's y runs up from 0xAC), so north is up. A marked square is a `ui:` region
  * with its position as a tooltip; an unmarked one has no region (a click there does nothing).
+ * A wall with a torch is drawn as a wall unless assist is on: the game's M screen draws both with the same tile (the tile table A4-30254 and the west wall's
+ * A4-30158 give code 3 the tile of code 1, checked on the user's file in `assist.test.ts`). The screen number is assist too.
  */
 import type { Mm2View } from '../../mm2/remake/engine';
 import { Scene, THEME } from '../remaster/scene';
@@ -18,7 +20,7 @@ export function seenCount(v: Mm2View): number {
 export const isSeen = (v: Mm2View, x: number, y: number) => !!((v.automap?.seen[y] ?? 0) & (1 << x));
 
 /** draw the 16 x 16 map with its top-left at (x0, y0), `c` pixels a square */
-export function drawAutomap(s: Scene, v: Mm2View, x0: number, y0: number, c: number) {
+export function drawAutomap(s: Scene, v: Mm2View, x0: number, y0: number, c: number, assist = false) {
   const am = v.automap;
   s.rect(x0 - 2, y0 - 2, 16 * c + 4, 16 * c + 4, '#0b0d12', THEME.border);
   for (let i = 1; i < 16; i++) { s.rect(x0 + i * c, y0, 1, 16 * c, '#161a22'); s.rect(x0, y0 + i * c, 16 * c, 1, '#161a22'); }
@@ -31,7 +33,8 @@ export function drawAutomap(s: Scene, v: Mm2View, x0: number, y0: number, c: num
     let tip = `square (${x}, ${y})`;
     if (!v.outdoor) {
       // the visual byte: W bits 0-1, S 2-3, E 4-5, N 6-7 (0 open, 1 wall, 2 door, 3 wall with a torch)
-      const f = { n: (b >> 6) & 3, e: (b >> 4) & 3, s: (b >> 2) & 3, w: b & 3 };
+      const seen = (code: number) => (code === 3 && !assist ? 1 : code);
+      const f = { n: seen((b >> 6) & 3), e: seen((b >> 4) & 3), s: seen((b >> 2) & 3), w: seen(b & 3) };
       const edge = (code: number, ex: number, ey: number, ew: number, eh: number) => {
         if (!code) return;
         s.rect(ex, ey, ew, eh, code === 2 ? doorC : wallC);
@@ -49,11 +52,11 @@ export function drawAutomap(s: Scene, v: Mm2View, x0: number, y0: number, c: num
 }
 
 /** the map panel with its legend in `r` (the picture pane in the M routine's wait, or the left of it in explore) */
-export function automapPanel(s: Scene, v: Mm2View, r: { x: number; y: number; w: number; h: number }) {
+export function automapPanel(s: Scene, v: Mm2View, r: { x: number; y: number; w: number; h: number }, assist = false) {
   const c = Math.floor(Math.min(r.w - 8, r.h - 40) / 16);
   const x0 = r.x + 4, y0 = r.y + 22;
-  s.text(r.x + 4, r.y + 3, `Map of screen ${v.pose.screen}`, 13, THEME.dim, { bold: true, w: 16 * c });
-  drawAutomap(s, v, x0, y0, c);
+  s.text(r.x + 4, r.y + 3, assist ? `Map of screen ${v.pose.screen}` : 'Map', 13, THEME.dim, { bold: true, w: 16 * c });
+  drawAutomap(s, v, x0, y0, c, assist);
   const n = seenCount(v);
   s.text(r.x + 4, y0 + 16 * c + 6, n ? `${n} squares mapped; north is up` : 'nothing marked here: the game marks squares only while a member has its skill 3', 11, THEME.faint, { w: Math.max(16 * c, r.w - 8) });
 }

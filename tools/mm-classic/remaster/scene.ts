@@ -15,7 +15,7 @@ export type Color = string;
 export type DrawOp =
   | { op: 'rect'; x: number; y: number; w: number; h: number; fill?: Color; stroke?: Color; lw?: number }
   /** `y` is the text's top; one line, no wrapping (the composer wraps) */
-  | { op: 'text'; x: number; y: number; text: string; size: number; color: Color; align?: 'left' | 'center' | 'right'; bold?: boolean }
+  | { op: 'text'; x: number; y: number; text: string; size: number; color: Color; align?: 'left' | 'center' | 'right'; bold?: boolean; /** already sized for the text-size setting: `scaleText` leaves it */ fixed?: boolean }
   | { op: 'icon'; id: IconId; x: number; y: number; size: number; color: Color }
   /** a picture the back end resolves by name (`original`: the original-mode frame, 320 x 200), nearest-neighbour scaled */
   | { op: 'image'; src: string; sx: number; sy: number; sw: number; sh: number; dx: number; dy: number; dw: number; dh: number };
@@ -58,12 +58,55 @@ export class Scene {
   readonly ops: DrawOp[] = [];
   readonly regions: Region[] = [];
   rect(x: number, y: number, w: number, h: number, fill?: Color, stroke?: Color, lw = 1) { this.ops.push({ op: 'rect', x, y, w, h, fill, stroke, lw }); }
-  text(x: number, y: number, text: string, size: number, color: Color = THEME.text, o: { align?: 'left' | 'center' | 'right'; bold?: boolean; w?: number } = {}) {
+  text(x: number, y: number, text: string, size: number, color: Color = THEME.text, o: { align?: 'left' | 'center' | 'right'; bold?: boolean; w?: number; fixed?: boolean } = {}) {
     const t = o.w !== undefined ? fitText(text, o.w, size) : text;
-    if (t) this.ops.push({ op: 'text', x, y, text: t, size, color, align: o.align, bold: o.bold });
+    if (t) this.ops.push({ op: 'text', x, y, text: t, size, color, align: o.align, bold: o.bold, ...(o.fixed ? { fixed: true } : {}) });
   }
   icon(id: IconId, x: number, y: number, size: number, color: Color = THEME.text) { this.ops.push({ op: 'icon', id, x, y, size, color }); }
   image(src: string, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number) { this.ops.push({ op: 'image', src, sx, sy, sw, sh, dx, dy, dw, dh }); }
+  /**
+   * The UI text-size setting: enlarge each line of text towards `size x scale` as far as the layout allows. A line grows only while it stays inside the rectangle
+   * that holds it and reaches no other text, icon, picture or rectangle it did not already touch, so nothing is clipped or covered; lines in each other's way
+   * shrink back together. `scale` 1 changes nothing.
+   */
+  scaleText(scale: number) {
+    if (!(scale > 1)) return;
+    type Box = { x0: number; y0: number; x1: number; y1: number };
+    type TextOp = Extract<DrawOp, { op: 'text' }>;
+    const textBox = (t: TextOp, size: number): Box => {
+      const w = textW(t.text, size), x0 = t.align === 'center' ? t.x - w / 2 : t.align === 'right' ? t.x - w : t.x, y0 = t.y - Math.floor((size - t.size) / 2);
+      return { x0, y0, x1: x0 + w, y1: y0 + size };
+    };
+    const hits = (a: Box, b: Box, gap = 0) => a.x0 - gap < b.x1 && b.x0 < a.x1 + gap && a.y0 < b.y1 && b.y0 < a.y1;
+    const holds = (a: Box, b: Box) => b.x0 >= a.x0 && b.y0 >= a.y0 && b.x1 <= a.x1 && b.y1 <= a.y1;
+    const solid: Box[] = [], rects: Box[] = [];
+    for (const o of this.ops) {
+      if (o.op === 'rect') rects.push({ x0: o.x, y0: o.y, x1: o.x + o.w, y1: o.y + o.h });
+      else if (o.op === 'icon') solid.push({ x0: o.x, y0: o.y, x1: o.x + o.size, y1: o.y + o.size });
+      else if (o.op === 'image') solid.push({ x0: o.dx, y0: o.dy, x1: o.dx + o.dw, y1: o.dy + o.dh });
+    }
+    const texts = this.ops.flatMap((op, i) => (op.op === 'text' ? [{ op, i, size: op.fixed ? op.size : Math.round(op.size * scale) }] : []));
+    const info = texts.map(t => {
+      const orig = textBox(t.op, t.op.size);
+      let inside: Box = { x0: 0, y0: 0, x1: SW, y1: SH };
+      const area = (b: Box) => (b.x1 - b.x0) * (b.y1 - b.y0);
+      for (const r of rects) if (holds(r, orig) && area(r) < area(inside)) inside = r;
+      const bounds = { x0: Math.min(orig.x0, inside.x0 + 1), y0: Math.min(orig.y0, inside.y0 + 1), x1: Math.max(orig.x1, inside.x1 - 1), y1: Math.max(orig.y1, inside.y1 - 1) };
+      const near = [...solid, ...rects.filter(r => !holds(r, orig))].filter(b => !hits(orig, b));
+      return { orig, bounds, near };
+    });
+    for (;;) {
+      const boxes = texts.map(t => textBox(t.op, t.size));
+      const shrink = texts.filter((t, k) => {
+        if (t.size <= t.op.size) return false;
+        const b = boxes[k], q = info[k];
+        return !holds(q.bounds, b) || q.near.some(n => hits(b, n)) || boxes.some((n, j) => j !== k && hits(b, n, 2) && !hits(q.orig, info[j].orig, 2));
+      });
+      if (!shrink.length) break;
+      for (const t of shrink) t.size--;
+    }
+    for (const t of texts) if (t.size > t.op.size) this.ops[t.i] = { ...t.op, y: textBox(t.op, t.size).y0, size: t.size };
+  }
   /** a bar filled to `v / max` */
   bar(x: number, y: number, w: number, h: number, v: number, max: number, color: Color) {
     this.rect(x, y, w, h, '#0c0e12', THEME.border);

@@ -15,7 +15,7 @@ import { Mm2Remaster } from './remaster';
 
 /** the step / turn animations' setting (shared with MM1: remaster/prefs.ts) */
 export { wantsTweens } from '../remaster/prefs';
-import { wantsTweens, wantsDimDark } from '../remaster/prefs';
+import { wantsTweens, wantsDimDark, wantsAssist } from '../remaster/prefs';
 import { drawScene } from '../remaster/canvas';
 import { SW, SH } from '../remaster/scene';
 import { W, H } from './painter';
@@ -25,10 +25,11 @@ export async function createMm2RemasterView(ctx: ViewContext, fetchData: FetchDa
   const off = doc.createElement('canvas'); off.width = W; off.height = H;
   let remaster = true;
   // the non-canonical dim darkness applies only while the remaster is up (the original screen behind F9 is never affected)
-  const { surface: orig, pres } = await createMm2OriginalSurface({ ...ctx, canvas: off }, fetchData, {}, { dimDark: () => remaster && rem.dimDark });
+  const { surface: orig, pres } = await createMm2OriginalSurface({ ...ctx, canvas: off }, fetchData, {}, { dimDark: () => remaster && rem.assist && rem.dimDark });
   const rem = new Mm2Remaster(pres);
   rem.tweens = wantsTweens(ctx);
   rem.dimDark = wantsDimDark(ctx);
+  rem.assist = wantsAssist(ctx);
   // the last frame drawn and, while a tween runs, the frame before the pose changed (view only)
   const mk = () => { const c = doc.createElement('canvas'); c.width = W; c.height = H; return c; };
   const last = mk(), prev = mk(), lastG = last.getContext('2d')!, prevG = prev.getContext('2d')!;
@@ -50,6 +51,7 @@ export async function createMm2RemasterView(ctx: ViewContext, fetchData: FetchDa
       size();
       if (!remaster) { g.drawImage(off, 0, 0); lastG.drawImage(off, 0, 0); return; }
       const st = ctx.state() as Mm2State, now = performance.now();
+      rem.textScale = ctx.textScale?.() ?? 1;
       if (rem.observe(st, now)) prevG.drawImage(last, 0, 0);
       lastG.drawImage(off, 0, 0);
       drawScene(g, rem.compose(st, now), src => (src === 'original' ? off : src === 'prev' ? prev : null));
@@ -67,6 +69,7 @@ export async function createMm2RemasterView(ctx: ViewContext, fetchData: FetchDa
       if (out.toggle) toggle();
       if (out.tweens !== undefined) ctx.store?.set('mmtween', out.tweens ? 'on' : 'off');
       if (out.dimDark !== undefined) ctx.store?.set('mmdark', out.dimDark ? 'on' : 'off');
+      if (out.assist !== undefined) ctx.store?.set('assist', out.assist ? 'on' : 'off');
       if (out.forward) orig.pointer?.({ ...e, x: out.forward.x, y: out.forward.y });
       // a sequence (a drag in the sheet) goes out in order; every id was checked against the list legal now, and the routine waiting takes every key (24.3)
       for (const id of out.send) send(id);

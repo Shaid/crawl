@@ -20,9 +20,9 @@
  * Text shown is the user's game's (read from the running image at run time) or the remake's own wording; no retail string is written here.
  */
 import { waitOf, type Mm1State, type Mm1View, type Mm1Member } from '../../mm1/remake/engine';
-import { Scene, THEME, SW, SH, fitText, wrapText } from '../remaster/scene';
+import { Scene, THEME, SW, SH } from '../remaster/scene';
 import type { IconId } from '../remaster/icons';
-import { keyName, cap, drawPanel, drawButton, drawGrid, drawTooltip, drawPills, PointerCore, regionActions, type PointerIn } from '../remaster/widgets';
+import { keyName, cap, drawPanel, drawButton, drawGrid, drawTooltip, drawPills, PointerCore, regionActions, type PointerIn, drawAssistSwitch, drawLog } from '../remaster/widgets';
 import { Tweens, drawTweenView, drawTweenSwitch } from '../remaster/tween';
 import { actionById, actionForKey } from '../dispatch';
 import type { MmAction } from '../model';
@@ -32,7 +32,7 @@ import { INN_WAIT } from '../../mm1/remake/runtime';
 import { screenText, keyTokens, type KeyToken } from './screen-text';
 import {
   itemInfo, itemCategory, usableBy, CLASS_ICON, CLASS_NAME, RACE_NAME, SEX_NAME, ALIGN_NAME, STAT_NAMES, monsterNames, currentMember, battleOptions,
-  sheetWait, GREETING_WAIT, quickRefWait, battleViewWait, BATTLE_COMMAND_WAIT, type SheetWait,
+  sheetWait, GREETING_WAIT, quickRefWait, battleViewWait, BATTLE_COMMAND_WAIT, monsterState, type SheetWait,
 } from './remaster-data';
 
 export const PANES = {
@@ -60,7 +60,7 @@ const CMD_ICON: Record<string, IconId> = { O: 'exchange', P: 'shield', R: 'rest'
 /** what a pointer event asks of the surface */
 export interface PointerOut { send: string[]; toggle?: boolean; /** a click while the game's delays play: it ends the delay it falls in (as a key) */ skip?: boolean;
   /** `mm1-remake-title-intro`: a title button clicked while the title draws: this key (a DOM code) waits for the game's next poll, as a typed key does */ pend?: string;
-  /** the tween setting changed (the surface keeps it in the title store as `mmtween`, shared with MM2) */ tweens?: boolean }
+  /** the tween setting changed (the surface keeps it in the title store as `mmtween`, shared with MM2) */ tweens?: boolean; /** the assist switch changed (kept in the title store as `assist`, as MM2) */ assist?: boolean }
 
 /** the members' item lists as the sheet shows them: the filled slots in order, lettered 1-6 (equipped) and A-F (backpack) */
 export function itemRows(p: Mm1Member): { eq: { id: number; mark: string }[]; pk: { id: number; mark: string }[] } {
@@ -81,6 +81,11 @@ export class Mm1Remaster {
   /** the view-only step / turn animations (shared with MM2: remaster/tween.ts; same off switch) */
   readonly tw = new Tweens();
   private now: number | undefined;
+  /** the assist switch (view only, off by default): show what the game's screens hide: the party's screen, square and facing, monster levels, hit points and
+   *  condition bytes, base stats and class restrictions */
+  assist = false;
+  /** the shell's text-size setting (1, 1.25, 1.5); 1 = the composed screen unchanged */
+  textScale = 1;
   constructor(pres: Mm1Presenter) { this.pres = pres; }
 
   /** note the engine's pose before a frame is drawn (exploring, no delay playing); true = a tween starts now (the surface keeps its last frame as `prev`) */
@@ -120,7 +125,7 @@ export class Mm1Remaster {
       drawPanel(s, PANES.cmd);
       s.text(PANES.cmd.x + 12, PANES.cmd.y + 14, 'the game is showing its messages: a click or a key ends each pause', 13, THEME.dim);
       this.logPane(s, st);
-      drawTooltip(s, this.hover);
+      this.tooltip(s);
       return s;
     }
     const sheet = sheetWait(st), bview = battleViewWait(st);
@@ -156,7 +161,13 @@ export class Mm1Remaster {
     drawButton(s, esc, C.x + 320, C.y + 10, 300, 40, undefined, 'Main menu');
     s.text(C.x + 10, C.y + 64, demo ? 'the game shows its pages one by one; Esc goes to the main menu' : 'the game\'s title: any key shows its pages, Esc goes to the main menu', 12, THEME.faint, { w: C.w - 20 });
     this.logPane(s, st);
-    drawTooltip(s, this.hover);
+    this.tooltip(s);
+  }
+
+  /** the text-size setting over the composed screen, then the tooltip */
+  private tooltip(s: Scene) {
+    s.scaleText(this.textScale);
+    drawTooltip(s, this.hover, this.textScale);
   }
 
   // ---------------------------------------------------------------- explore
@@ -173,7 +184,8 @@ export class Mm1Remaster {
     });
     // the status line: where the party stands (the view's pose: the screen's own name from the user's MM.EXE, the square, the facing)
     const y = R.y + R.h + 10;
-    s.text(R.x, y, `${v.pose.slug.toUpperCase()} (screen ${v.pose.screen})   x ${v.pose.x}  y ${v.pose.y}   facing ${FACING[v.pose.facing & 3]}`, 13, THEME.dim, { w: R.w });
+    // the game's explore screen names neither the screen, the square nor the facing (assist)
+    if (this.assist) s.text(R.x, y, `${v.pose.slug.toUpperCase()} (screen ${v.pose.screen})   x ${v.pose.x}  y ${v.pose.y}   facing ${FACING[v.pose.facing & 3]}`, 13, THEME.dim, { w: R.w });
     const last = st.lines[st.lines.length - 1];
     if (last) s.text(R.x, y + 18, last.replace(/\s+/g, ' '), 13, THEME.accent, { w: R.w });
     s.text(R.x, y + 36, 'click the view: left third turns left, centre steps forward, right third turns right', 11, THEME.faint, { w: R.w });
@@ -249,11 +261,15 @@ export class Mm1Remaster {
       const L = String.fromCharCode(65 + i), y = top + i * rh, a = target ? A(`key.${L}`) : null;
       s.rect(P.x + 8, y, lw, rh - 3, a ? THEME.button : THEME.panel2, a ? THEME.accent : THEME.border);
       s.text(P.x + 14, y + 4, L, 12, THEME.faint, { bold: true });
-      s.text(P.x + 32, y + 4, names[i] || '?', 12, q.hp > 0 ? THEME.text : THEME.faint, { w: 150 });
-      s.text(P.x + 190, y + 4, `L${q.level}`, 11, THEME.dim);
-      s.text(P.x + lw - 4, y + 4, `${q.hp} hp`, 11, q.hp > 0 ? THEME.text : THEME.faint, { align: 'right' });
-      if (q.cond) { s.rect(P.x + 226, y + 3, 30, 14, '#3a1d1d', THEME.bad); s.text(P.x + 229, y + 5, `c${q.cond.toString(16)}`, 9, '#f2b8b5'); }
-      const tip = `${names[i]}: level ${q.level}, ${q.hp} hp${q.cond ? `, condition 0x${q.cond.toString(16)}` : ''}`;
+      s.text(P.x + 32, y + 4, names[i] || '?', 12, !this.assist || q.hp > 0 ? THEME.text : THEME.faint, { w: 150 });
+      // the game's list: the letter, the name, then its condition word or its mark for a hurt monster (`pmonst` 0xB958); no level, no hit points
+      const state = monsterState(st, q.slot);
+      if (this.assist) {
+        s.text(P.x + 190, y + 4, `L${q.level}`, 11, THEME.dim);
+        s.text(P.x + lw - 4, y + 4, `${q.hp} hp`, 11, q.hp > 0 ? THEME.text : THEME.faint, { align: 'right' });
+        if (q.cond) { s.rect(P.x + 226, y + 3, 30, 14, '#3a1d1d', THEME.bad); s.text(P.x + 229, y + 5, `c${q.cond.toString(16)}`, 9, '#f2b8b5'); }
+      } else if (state) s.text(P.x + lw - 4, y + 4, state, 11, THEME.bad, { align: 'right', w: 100 });
+      const tip = this.assist ? `${names[i]}: level ${q.level}, ${q.hp} hp${q.cond ? `, condition 0x${q.cond.toString(16)}` : ''}` : `${names[i]}${state ? `: ${state}` : ''}`;
       if (a) s.region(`action:${a.id}`, P.x + 8, y, lw, rh - 3, `${tip}. Click: the key ${L}`);
       else s.region('ui:monster', P.x + 8, y, lw, rh - 3, tip);
     });
@@ -317,7 +333,8 @@ export class Mm1Remaster {
       STAT_NAMES.forEach((label, i) => {
         const cur = m.stats[i], base = m.base[i];
         s.text(P.x + 12, y, label, 12, THEME.dim);
-        s.text(P.x + 120, y, cur === base ? String(cur) : `${cur} (${base})`, 12, cur < base ? THEME.bad : cur > base ? THEME.good : THEME.text);
+        const worn = this.assist && cur !== base;   // the game's sheet prints the working value only
+        s.text(P.x + 120, y, worn ? `${cur} (${base})` : String(cur), 12, !worn ? THEME.text : cur < base ? THEME.bad : THEME.good);
         s.bar(P.x + 176, y + 2, 50, 9, cur, 30, THEME.accent);
         y += 16;
       });
@@ -350,7 +367,7 @@ export class Mm1Remaster {
           s.rect(c.x, y0, w, rh - 4, a ? THEME.button : THEME.panel2, a ? THEME.accent : THEME.border);
           s.text(c.x + 6, y0 + 9, mark, 12, THEME.faint, { bold: true });
           if (!it) continue;
-          const info = itemInfo(r8, it.id), cat = itemCategory(it.id), ok = !info || usableBy(info.restrict, m.cls);
+          const info = itemInfo(r8, it.id), cat = itemCategory(it.id), ok = !this.assist || !info || usableBy(info.restrict, m.cls);
           s.icon(cat.icon, c.x + 22, y0 + 3, 26, ok ? THEME.accent : THEME.bad);
           const name = info?.name ?? `#${it.id}`;
           s.text(c.x + 54, y0 + 9, name, 13, ok ? THEME.text : THEME.dim, { w: w - 58 });
@@ -505,13 +522,13 @@ export class Mm1Remaster {
     s.text(P.x + P.w - 66, P.y + 7, 'original', 11, THEME.dim);
     s.region('ui:toggle', P.x + P.w - 88, P.y + 4, 82, 18, 'switch to the original screen (F9)');
     drawTweenSwitch(s, this.tw.on, P.x + P.w - 160, P.y + 4, THEME);
-    const lines: string[] = [];
-    for (const t of st.lines.slice(-24)) for (const part of t.split('\n')) { const q = part.replace(/\s+/g, ' ').trim(); if (q) lines.push(...wrapText(q, P.w - 16, 11)); }
-    const n = Math.floor((P.h - 30) / 13);
-    lines.slice(-n).forEach((l, i) => s.text(P.x + 8, P.y + 26 + i * 13, fitText(l, P.w - 16, 11), 11, THEME.text));
+    drawAssistSwitch(s, this.assist, P.x + P.w - 230, P.y + 4);
+    const texts = st.lines.slice(-24).flatMap(t => t.split('\n')).map(t => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    drawLog(s, P, texts, this.textScale);
   }
 
   private overlay(s: Scene, st: Mm1State, v: Mm1View) {
+    s.scaleText(this.textScale);
     const d = this.ptr.drag;
     if (d?.active) {
       const [tag, mark] = d.payload.split(':'), idx = currentMember(st), m = idx !== null ? v.party[idx] : null;
@@ -519,7 +536,7 @@ export class Mm1Remaster {
       if (it) { s.rect(d.x - 16, d.y - 16, 32, 32, '#000000aa', THEME.accent); s.icon(itemCategory(it.id).icon, d.x - 13, d.y - 13, 26, THEME.accent); }
       return;
     }
-    drawTooltip(s, this.hover);
+    drawTooltip(s, this.hover, this.textScale);
   }
 
   // ---------------------------------------------------------------- input
@@ -555,6 +572,7 @@ export class Mm1Remaster {
       const seq = Mm1Remaster.dropSequence(r.payload, r.target);
       return { send: seq.every(i => actionById(acts, i)) ? seq : [] };
     }
+    if (r.region.id === 'ui:assist') { this.assist = !this.assist; return { send: [], assist: this.assist }; }
     if (r.region.id === 'ui:tweens') return { send: [], tweens: this.tw.toggle() };
     if (this.pres.playing) {
       // the title draws for seconds at a time (no poll while it does): a button's key waits for the next poll, as a typed key

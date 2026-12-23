@@ -564,6 +564,8 @@ Proposed TODO ids:
 - **MM2:** `mm2-view-sheet-fields` (2.3), `mm2-item-give-drop-census`, `mm2-automap-seen`, `mm2-import-census`.
 - **MM1:** `mm1-font`, `mm1-automap`.
 
+**Assist (2026-12-23, phase 0 of `docs/remake-ui-design.md`).** The remasters now show by default only what the game's own screens show; monster HP and level, base stats, class restrictions, spell data, screen numbers and the other items listed in remake-ui-design.md 4.1 (including the dim darkness above) are behind the assist switch, off by default. Statements above about monster HP or those items describe the screen with assist on.
+
 ## 9. Open questions
 
 - The MM2 and MM1 screen geometry and fonts (`mm-ui-layout-capture`).

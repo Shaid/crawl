@@ -12,7 +12,7 @@ import type { Mm1State } from '../../mm1/remake/engine';
 import { W, H } from '../../mm1/remake/video';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { drawScene } from '../remaster/canvas';
-import { wantsTweens } from '../remaster/prefs';
+import { wantsTweens, wantsAssist } from '../remaster/prefs';
 import { SW, SH } from '../remaster/scene';
 import { createMm1OriginalSurface } from './view';
 import { Mm1Remaster } from './remaster';
@@ -23,6 +23,7 @@ export function createMm1RemasterView(ctx: ViewContext): ViewSurface {
   const { surface: orig, pres } = createMm1OriginalSurface({ ...ctx, canvas: off });
   const rem = new Mm1Remaster(pres);
   rem.tw.on = wantsTweens(ctx);
+  rem.assist = wantsAssist(ctx);
   // the last frame drawn and, while a tween runs, the frame before the pose changed (view only, as MM2's)
   const mk = () => { const c = doc.createElement('canvas'); c.width = W; c.height = H; return c; };
   const last = mk(), prev = mk(), lastG = last.getContext('2d')!, prevG = prev.getContext('2d')!;
@@ -53,6 +54,7 @@ export function createMm1RemasterView(ctx: ViewContext): ViewSurface {
       size();
       if (!remaster) { g.drawImage(off, 0, 0); lastG.drawImage(off, 0, 0); return; }
       const now = performance.now();
+      rem.textScale = ctx.textScale?.() ?? 1;
       if (rem.observe(st(), now)) prevG.drawImage(last, 0, 0);
       lastG.drawImage(off, 0, 0);
       drawScene(g, rem.compose(st(), now), src => (src === 'original' ? off : src === 'prev' ? prev : null));
@@ -67,6 +69,7 @@ export function createMm1RemasterView(ctx: ViewContext): ViewSurface {
       const out = rem.pointer(st(), e);
       if (out.toggle) toggle();
       if (out.tweens !== undefined) ctx.store?.set('mmtween', out.tweens ? 'on' : 'off');
+      if (out.assist !== undefined) ctx.store?.set('assist', out.assist ? 'on' : 'off');
       // a click during the game's delays ends the delay it falls in, as a key does (presenter.keyDuring, game-rules 12.2)
       if (out.pend) { pres.keyDuring(out.pend); return; }
       if (out.skip) { pres.keyDuring(null); return; }

@@ -99,10 +99,10 @@ export function battlePicture(rem: Mm2Remaster, s: Scene, st: Mm2State, v: Mm2Vi
   const mn = v.mode === 'battle' ? v.battle?.menu ?? null : null;
   if (mn && (mn.ctx === 'level' || mn.ctx === 'spell')) bookColumn(rem, s, st, v, acts, R);
   else if (mn && mn.ctx === 'item') itemColumn(rem, s, v, acts, R);
-  else monsterColumn(s, v, acts, R);
+  else monsterColumn(s, v, acts, R, rem.assist);
 }
 
-function monsterColumn(s: Scene, v: Mm2View, acts: MmAction[], R: Rect) {
+function monsterColumn(s: Scene, v: Mm2View, acts: MmAction[], R: Rect, assist: boolean) {
   s.text(R.x, R.y, 'Monsters', 13, THEME.dim, { bold: true });
   if (v.mode === 'prompt' && v.prompt) {
     const groups = new Map<string, number>();
@@ -131,10 +131,11 @@ function monsterColumn(s: Scene, v: Mm2View, acts: MmAction[], R: Rect) {
     s.rect(R.x + 4, y + 4, 20, 20, '#15181f', THEME.border);
     s.text(R.x + 14, y + 8, String.fromCharCode(65 + i), 12, a ? THEME.accent : THEME.dim, { align: 'center', bold: true });
     if (reach) s.icon('sword', R.x + 30, y + 6, 16, THEME.warn);
-    s.text(R.x + 52, y + 7, q.name, 13, q.hp > 0 ? THEME.text : THEME.faint, { w: R.w - 52 - 110 });
+    // the game's monster list: the reach mark, the letter, the name, the condition word; no hit points (CODE+0x1265E)
+    s.text(R.x + 52, y + 7, q.name, 13, !assist || q.hp > 0 ? THEME.text : THEME.faint, { w: R.w - 52 - 110 });
     if (q.status) { const tw = textW('affected', 10) + 8; s.rect(R.x + R.w - 70 - tw, y + 7, tw, 14, '#3a1d1d', THEME.bad); s.text(R.x + R.w - 66 - tw, y + 9, 'affected', 10, '#f2b8b5'); }
-    s.text(R.x + R.w - 8, y + 7, `${q.hp} hp`, 12, THEME.dim, { align: 'right' });
-    const tip = `${q.name}: ${q.hp} hp${reach ? ', in reach' : ', out of reach'}${q.status ? `, condition byte ${q.status}` : ''}`;
+    if (assist) s.text(R.x + R.w - 8, y + 7, `${q.hp} hp`, 12, THEME.dim, { align: 'right' });
+    const tip = `${q.name}: ${assist ? `${q.hp} hp, ` : ''}${reach ? 'in reach' : 'out of reach'}${q.status ? (assist ? `, condition byte ${q.status}` : ', affected') : ''}`;
     if (a) s.region(`action:${a.id}`, R.x, y, R.w, 28, `${tip}. Click: the target letter ${keyName(a.keys[0])}`);
     else s.region('ui:monster', R.x, y, R.w, 28, tip);
   });
@@ -158,15 +159,14 @@ function bookColumn(rem: Mm2Remaster, s: Scene, st: Mm2State, v: Mm2View, acts: 
       s.icon('star', x + 3, y + 3, 12, ok ? THEME.accent : sp.known ? THEME.faint : '#2f3440');
       s.text(x + bw / 2 + 4, y + 5, String(sp.n), 12, ok ? THEME.text : THEME.disabled, { align: 'center', bold: ok });
       // the record's data as a short tag: where it may be cast, gems
-      if (th >= 34) s.text(x + bw / 2, y + 21, { anywhere: 'any', 'in combat': 'fight', 'outside combat': 'out', never: '-' }[d.where] ?? '', 9, ok ? THEME.dim : THEME.disabled, { align: 'center' });
-      if (th >= 34 && d.gems) s.text(x + bw / 2, y + 31, `${d.gems}g`, 9, ok ? THEME.warn : THEME.disabled, { align: 'center' });
-      const what = `level ${row.level} spell ${sp.n}: cast ${d.where}${d.gems ? `, ${d.gems} gems` : ''}`;
+      if (rem.assist && th >= 34) s.text(x + bw / 2, y + 21, { anywhere: 'any', 'in combat': 'fight', 'outside combat': 'out', never: '-' }[d.where] ?? '', 9, ok ? THEME.dim : THEME.disabled, { align: 'center' });
+      if (rem.assist && th >= 34 && d.gems) s.text(x + bw / 2, y + 31, `${d.gems}g`, 9, ok ? THEME.warn : THEME.disabled, { align: 'center' });
+      const what = `level ${row.level} spell ${sp.n}${rem.assist ? `: cast ${d.where}${d.gems ? `, ${d.gems} gems` : ''}` : ''}`;
       if (ok && id) s.region(id, x, y, bw, th, `${what}. Click: the keys ${mn.ctx === 'level' ? `${row.level} then ${sp.n}` : sp.n}`);
       else if (sp.known) s.region('ui:spell', x, y, bw, th, `${what}${active ? '' : ' (another level is chosen)'}`);
     });
   });
-  s.text(R.x, R.y + 22 + book.length * rh + 4, 'dim = not in the book; tag = where (any / fight / out), gems', 11, THEME.faint, { w: R.w });
-  void rem;
+  s.text(R.x, R.y + 22 + book.length * rh + 4, rem.assist ? 'dim = not in the book; tag = where (any / fight / out), gems' : 'dim = not in the book', 11, THEME.faint, { w: R.w });
 }
 
 function itemColumn(rem: Mm2Remaster, s: Scene, v: Mm2View, acts: MmAction[], R: Rect) {
@@ -282,8 +282,8 @@ export function bookPanel(rem: Mm2Remaster, s: Scene, st: Mm2State, v: Mm2View, 
       s.rect(x, y, bw, rh - 6, sp.known ? THEME.button : THEME.panel, sp.known ? THEME.border : '#2a2e38');
       s.icon('star', x + 4, y + 4, 12, sp.known ? THEME.accent : '#2f3440');
       s.text(x + bw / 2 + 5, y + 4, String(sp.n), 12, sp.known ? THEME.text : THEME.disabled, { align: 'center' });
-      if (rh >= 36) s.text(x + bw / 2, y + 20, { anywhere: 'any', 'in combat': 'fight', 'outside combat': 'out', never: '-' }[d.where] ?? '', 10, sp.known ? THEME.dim : THEME.disabled, { align: 'center' });
-      if (sp.known) s.region('ui:spell', x, y, bw, rh - 6, `level ${row.level} spell ${sp.n}: cast ${d.where}${d.gems ? `, ${d.gems} gems` : ''}`);
+      if (rem.assist && rh >= 36) s.text(x + bw / 2, y + 20, { anywhere: 'any', 'in combat': 'fight', 'outside combat': 'out', never: '-' }[d.where] ?? '', 10, sp.known ? THEME.dim : THEME.disabled, { align: 'center' });
+      if (sp.known) s.region('ui:spell', x, y, bw, rh - 6, `level ${row.level} spell ${sp.n}${rem.assist ? `: cast ${d.where}${d.gems ? `, ${d.gems} gems` : ''}` : ''}`);
     });
   });
   s.text(P.x + 20, P.y + P.h - 24, 'dim = not in the book. The page takes only Back (Esc)', 11, THEME.faint);

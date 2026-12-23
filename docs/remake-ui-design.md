@@ -1,6 +1,6 @@
 # Remake UI/UX: dungeon crawlers of the era and one design for our remakes
 
-Research and design only (2026-12-23). No code was changed.
+Research and design (2026-12-23). Phase 0 of section 4 is built (section 4.1); the rest is design only.
 
 How claims are marked:
 
@@ -356,6 +356,38 @@ Sizes are relative (S = 1 unit, M = 2 to 3, L = 5). Each phase ends with its par
 | **7 Later titles** | one adapter as each engine arrives; family A reuses 4, Gold Box needs a new combat screen (L) | M each | engines |
 
 Order: 0, 1, 2, then 3 and 4 in parallel.
+
+### 4.1 Phase 0 status (2026-12-23)
+
+Built: the assist switch, the MM remasters' hidden information under it, `touch-action` on the game picture and the UI text-size setting. Long press is not built. Checked in Node (`tools/mm-classic/remaster/assist.test.ts`, renders in the gitignored `build/ui-phase0/`); **not yet checked in a browser or on a touch device**.
+
+**Assist** (`?assist=0|1`, the "assist on / off" button in the remaster's message pane, kept per title as `assist`; off by default). View only: same clicks and keys, same commands and save bytes. With it on and text at 100 %, every screen compared (20 MM2, 10 MM1) composed as before, plus the button (one-off comparison against the previous composers; the new scene ops carry an extra `fixed` flag that draws nothing).
+
+| Gated | MM2: what the game's own screen shows | MM1: what the game's own screen shows |
+|---|---|---|
+| Monster hit points | none: the list CODE+0x1265E is reach mark, letter, name, condition word (port `rules11.ts`, harness) | none: `pmonst` 0xB958 is range mark, letter, name, then the condition word or a mark for a hurt monster (`screen.ts`, harness); the remaster now shows that word with assist off |
+| Monster level, raw condition byte | not shown | not shown |
+| Base statistics "(base)" | the character page CODE+0x398C prints the working values only | the sheet prints the working values only |
+| "A class cannot use it" (sheet, shop) | not shown on the page or in the shop's list (shop list: not re-verified) | not shown on the sheet |
+| Spell "where" and gem cost | the book page CODE+0x65FA marks known spells only | no such panel |
+| Screen number | not shown (day, year, facing on the status line; x, y on the M screen, which is free, so x, y stay) | the explore screen shows no screen, square or facing: all three are gated |
+| Locked door; wall / door ahead in the dark | the view shows a door; a dark square shows a black window | no such line |
+| Torch walls on the map | the M screen draws a torch wall with the wall's tile (checked on the user's tile table) | no map |
+| Dim darkness (non-canonical) | now part of assist | none |
+| Message pane lines | "left on the square: gold, gems, items" (the chest is unrevealed) and the screen number of a move are dropped or cut | the pane holds the game's own text |
+
+Not gated, with the reason:
+
+- Party cards and quick reference (HP and maximum, SP, level, class, AC, conditions): the game shows all of these on its free sheet or quick reference.
+- MM2's automap panel: the same marks as the M screen, which any party may open.
+- Item category icons and words (sword, bow, two-handed): a picture of what the item's name says. A judgement call; easy to move under assist.
+- The "L take loot" button's presence says something waits on the square. It is a remake command, not a view item.
+- The shell's event log and the `?hud=1` text HUD sit outside the remaster and print the engine's events in both modes (including MM2's "left on the square" contents). Original mode was to stay as it is (`remake-assist-shell-log`).
+
+**Touch:** `.screen, .screen canvas` have `touch-action: none` (and no text selection or callout); the rest of the page scrolls as before. `pointercancel` now ends a press off the picture.
+
+**Text size** (the "Text" box in the shell's header: 100 / 125 / 150 %): the shell page's CSS fonts scale by `--ui-scale`; in the remaster the message pane and tooltips re-wrap at the size, and every other line grows only as far as its own box and neighbours allow (`Scene.scaleText`), so some lines stay smaller than asked. 100 % composes unchanged. The games' own screens, and Black Crypt's and Wizardry 6's pictures, are not affected.
+
 
 ## 5. Decisions for you
 

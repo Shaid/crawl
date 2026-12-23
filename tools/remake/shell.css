@@ -1,10 +1,10 @@
-:root { --bg: #14110d; --panel: #1f1a14; --ink: #e6dcc8; --dim: #8d836f; --accent: #d8a44a; --ok: #6fbf73; --bad: #c8553d; color-scheme: dark; }
+:root { --bg: #14110d; --panel: #1f1a14; --ink: #e6dcc8; --dim: #8d836f; --accent: #d8a44a; --ok: #6fbf73; --bad: #c8553d; color-scheme: dark; --ui-scale: 1; }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: calc(14px * var(--ui-scale))/1.45 system-ui, sans-serif; }
 #bar { display: flex; gap: 14px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid #3a3226; flex-wrap: wrap; }
-#bar h1 { margin: 0; font-size: 20px; color: var(--accent); letter-spacing: .08em; }
-.sub { color: var(--dim); font-size: 12px; } .grow { flex: 1; }
-label { color: var(--dim); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+#bar h1 { margin: 0; font-size: calc(20px * var(--ui-scale)); color: var(--accent); letter-spacing: .08em; }
+.sub { color: var(--dim); font-size: calc(12px * var(--ui-scale)); } .grow { flex: 1; }
+label { color: var(--dim); font-size: calc(12px * var(--ui-scale)); display: flex; gap: 6px; align-items: center; }
 select, input, button { background: #2a2319; color: var(--ink); border: 1px solid #4a3f2e; border-radius: 4px; padding: 4px 8px; font: inherit; }
 button { cursor: pointer; } button:hover:not(:disabled) { border-color: var(--accent); } button:disabled { opacity: .4; cursor: default; }
 button.primary { background: var(--accent); color: #1a1409; border-color: var(--accent); font-weight: 600; }
@@ -12,26 +12,29 @@ main { padding: 16px; max-width: 1100px; margin: 0 auto; }
 main:has(.withview) { max-width: 1700px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
 .card { background: var(--panel); border: 1px solid #3a3226; border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
-.card h2 { margin: 0; font-size: 16px; } .card.missing { opacity: .45; filter: grayscale(1); }
-.tag { font-size: 11px; color: var(--dim); } .found { color: var(--ok); }
+.card h2 { margin: 0; font-size: calc(16px * var(--ui-scale)); } .card.missing { opacity: .45; filter: grayscale(1); }
+.tag { font-size: calc(11px * var(--ui-scale)); color: var(--dim); } .found { color: var(--ok); }
 .bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #2a2319; } .bar span { display: block; }
 .g-harness { background: #6fbf73; } .g-code { background: #8fb7d8; } .g-hyp { background: #d8a44a; } .g-open { background: #7a6f5c; } .g-stub { background: #c8553d; }
-table.cov { border-collapse: collapse; width: 100%; font-size: 12px; } table.cov td { padding: 2px 6px; border-bottom: 1px solid #2d261c; vertical-align: top; } td.grade { white-space: nowrap; font-weight: 600; }
+table.cov { border-collapse: collapse; width: 100%; font-size: calc(12px * var(--ui-scale)); } table.cov td { padding: 2px 6px; border-bottom: 1px solid #2d261c; vertical-align: top; } td.grade { white-space: nowrap; font-weight: 600; }
 .play { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; } @media (max-width: 800px) { .play { grid-template-columns: 1fr; } }
 /* with a graphical view: the picture takes the page (scaled in shell.ts, layout.ts), HUD + log + slots + the folded coverage in one sidebar; one column under 800 px */
 main:has(.withview) { max-width: none; }
 .play.withview { grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
 @media (max-width: 800px) { .play.withview { grid-template-columns: minmax(0, 1fr); } }
 .sidebar { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sidebar input, .sidebar table { min-width: 0; max-width: 100%; } .sidebar td { overflow-wrap: anywhere; }
 .stage { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; } .stage .status { align-self: stretch; text-align: center; min-height: 1.4em; }
 canvas.viewport { display: block; background: #000; image-rendering: crisp-edges; image-rendering: pixelated; outline: 1px solid #3a3226; cursor: pointer; }
 .viewside-box { align-self: stretch; } .viewside { display: flex; flex-direction: row; gap: 8px; flex-wrap: wrap; margin-top: 6px; } .viewside canvas { width: 112px; height: auto; background: #0e0c09; border: 1px solid #2d261c; image-rendering: pixelated; }
 .viewside canvas:first-child { width: 112px; } .viewside canvas:last-child { width: 136px; }
-pre { margin: 0; padding: 8px; background: #0e0c09; border: 1px solid #2d261c; border-radius: 4px; white-space: pre-wrap; overflow: auto; font: 12px/1.4 ui-monospace, monospace; }
+pre { margin: 0; padding: 8px; background: #0e0c09; border: 1px solid #2d261c; border-radius: 4px; white-space: pre-wrap; overflow: auto; font: calc(12px * var(--ui-scale))/1.4 ui-monospace, monospace; }
 .hud { min-height: 8em; } .log { height: 16em; } .err { color: var(--bad); } .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
-.slot { display: flex; gap: 6px; align-items: center; padding: 3px 0; border-bottom: 1px solid #2d261c; font-size: 12px; } .slot .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-h3 { margin: 12px 0 4px; font-size: 13px; color: var(--accent); } details summary { cursor: pointer; color: var(--dim); font-size: 12px; }
+.slot { display: flex; gap: 6px; align-items: center; padding: 3px 0; border-bottom: 1px solid #2d261c; font-size: calc(12px * var(--ui-scale)); } .slot .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+h3 { margin: 12px 0 4px; font-size: calc(13px * var(--ui-scale)); color: var(--accent); } details summary { cursor: pointer; color: var(--dim); font-size: calc(12px * var(--ui-scale)); }
 /* the display simulation (display.ts): the screen box holds the title's canvas or the shader's canvas in its place; its sliders fold under the picture */
-.screen { display: block; line-height: 0; } .display-box { align-self: stretch; }
+.screen { display: block; line-height: 0; }
+/* touch on the game picture is game input (a drag does not scroll or zoom the page, a long press selects nothing); the rest of the page scrolls as usual */
+.screen, .screen canvas { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } .display-box { align-self: stretch; }
 .display-box .knobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 14px; margin-top: 6px; }
 .display-box .knob { min-width: 7em; } .display-box input[type=range] { flex: 1; }

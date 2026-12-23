@@ -59,6 +59,19 @@ export function monsterNames(st: Mm1State, slots?: number[]): string[] {
   return list.map(s => ascii(a => m.r8(a), MONREC + 32 * s, 15));
 }
 
+/** what the game's monster list prints after a name (`pmonst` 0xB958, `moncon` 0xB9E2): the condition word by the highest bit of the condition byte DS:0x3879 +
+ *  slot (table DS:0x37B4; 0xFF the ninth), else, when the hit points DS:0x3888 + slot differ from the record's byte 0x11, the game's mark for a hurt monster
+ *  (DS:0x37A9), else nothing. Read from the running image at run time */
+export function monsterState(st: Mm1State, slot: number): string {
+  const m = st.mem, r8 = (a: number) => m.r8(a), cond = r8(0x3879 + slot);
+  if (cond) {
+    let b = 8;
+    if (cond !== 0xff) for (b = 0; b < 7 && !(cond & (0x80 >> b)); b++) ;
+    return ascii(r8, m.r16(0x37b4 + 2 * b), 15);
+  }
+  return r8(0x3888 + slot) !== r8(MONREC + 32 * slot + 0x11) ? ascii(r8, 0x37a9, 15) : '';
+}
+
 /** the party index of the record the current-character word points at (null when none) */
 export function currentMember(st: Mm1State): number | null {
   const m = st.mem, p = m.r16(CHARP);

@@ -136,13 +136,14 @@ describe.skipIf(!have)('the dark view shows the darkness word; the remaster can 
     // screenshots (before = the game's black window with the word, after = the non-canonical dim view)
     const rem = new Mm2Remaster(pres);
     shot('remaster-dark-before', rem.compose(st), pres, plain);
-    rem.dimDark = true;
+    rem.assist = true; rem.dimDark = true;   // the dim view is part of assist
     shot('remaster-dark-after', rem.compose(st), pres, dim);
   });
 
   it('dim darkness is view only: the same clicks give the same commands, regions and state bytes with it on and off; its switch sends nothing', async () => {
     const pa = new Mm2Presenter(await loadAssets(fetchDisk)), pb = new Mm2Presenter(await loadAssets(fetchDisk));
     const a = { st: darkState(4), rem: new Mm2Remaster(pa), pres: pa }, b = { st: darkState(4), rem: new Mm2Remaster(pb), pres: pb };
+    a.rem.assist = b.rem.assist = true;
     a.rem.dimDark = true; b.rem.dimDark = false;
     const script = ['action:turn.left', 'action:turn.left', 'action:move.forward', 'action:turn.right', 'action:turn.right', 'action:move.forward', 'action:turn.left'];
     const logs: Mm2Cmd[][] = [[], []];

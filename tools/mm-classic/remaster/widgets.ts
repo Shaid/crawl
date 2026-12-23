@@ -52,14 +52,31 @@ export function drawGrid(s: Scene, list: MmAction[], r: Rect, cols: number, bh: 
   return shown.length;
 }
 
-/** the tooltip of the region under the pointer */
-export function drawTooltip(s: Scene, h: { x: number; y: number } | null) {
+/** the assist switch drawn as a small button with its `ui:assist` region (presentation only: what the screen shows, never what a key sends) */
+export function drawAssistSwitch(s: Scene, on: boolean, x: number, y: number) {
+  s.rect(x, y, 68, 18, on ? THEME.buttonHi : THEME.button, on ? THEME.accent : THEME.border);
+  s.text(x + 34, y + 4, on ? 'assist on' : 'assist off', 10, on ? THEME.accent : THEME.dim, { align: 'center' });
+  s.region('ui:assist', x, y, 68, 18, on ? 'assist is on: the screen shows information the original game hides (view only); click to hide it'
+    : 'assist is off: the screen shows what the original game shows; click to also show what it hides, such as monster hit points (view only)');
+}
+
+/** the message pane's lines at the text size `scale`, wrapped for that size (so they stay inside the pane) */
+export function drawLog(s: Scene, p: Rect, texts: string[], scale: number) {
+  const size = Math.round(11 * scale), lh = Math.round(13 * scale);
+  const lines: string[] = [];
+  for (const t of texts) lines.push(...wrapText(t, p.w - 16, size));
+  lines.slice(-Math.floor((p.h - 30) / lh)).forEach((l, i) => s.text(p.x + 8, p.y + 26 + i * lh, l, size, THEME.text, { fixed: true }));
+}
+
+/** the tooltip of the region under the pointer, at the text size `scale` */
+export function drawTooltip(s: Scene, h: { x: number; y: number } | null, scale = 1) {
   const r = h ? s.at(h.x, h.y) : null;
   if (!h || !r?.tip) return;
-  const lines = wrapText(r.tip, 280, 12).slice(0, 6), w = Math.max(...lines.map(l => textW(l, 12))) + 14, ht = lines.length * 15 + 10;
+  const size = Math.round(12 * scale), lh = Math.round(15 * scale);
+  const lines = wrapText(r.tip, Math.round(280 * scale), size).slice(0, 6), w = Math.max(...lines.map(l => textW(l, size))) + 14, ht = lines.length * lh + 10;
   const x = Math.min(SW - w - 4, h.x + 14), y = h.y + 18 + ht > SH ? h.y - ht - 6 : h.y + 18;
   s.rect(x, y, w, ht, THEME.tipBg, THEME.accent);
-  lines.forEach((l, i) => s.text(x + 7, y + 6 + i * 15, l, 12, THEME.text));
+  lines.forEach((l, i) => s.text(x + 7, y + 6 + i * lh, l, size, THEME.text, { fixed: true }));
 }
 
 /** condition pills ('good' when none) */

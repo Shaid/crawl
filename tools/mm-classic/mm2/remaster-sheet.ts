@@ -95,7 +95,7 @@ export function sheetLevel(st: Mm2State): number | null {
 
 /** the caster's book at the sheet's picker: per level the spells; at the level wait a known spell is a plan (level digit, spell digit), at the spell wait the
  * chosen level's known spells are the spell digits */
-export function sheetBook(s: Scene, st: Mm2State, v: Mm2View, member: number, acts: MmAction[], R: Rect) {
+export function sheetBook(s: Scene, st: Mm2State, v: Mm2View, member: number, acts: MmAction[], R: Rect, assist = false) {
   const site = sheetSite(st), book = spellBook(v, member), lvSel = site === 'castSpell' ? sheetLevel(st) : null;
   s.rect(R.x - 4, R.y - 22, R.w + 8, R.h + 26, undefined, THEME.border);
   s.text(R.x, R.y - 18, 'Spell book', 12, THEME.dim, { bold: true });
@@ -114,13 +114,14 @@ export function sheetBook(s: Scene, st: Mm2State, v: Mm2View, member: number, ac
       s.rect(x, y, bw, th, ok ? THEME.button : THEME.panel, ok ? THEME.border : '#2a2e38');
       s.icon('star', x + 3, y + 3, 12, ok ? THEME.accent : sp.known ? THEME.faint : '#2f3440');
       s.text(x + bw / 2 + 4, y + 4, String(sp.n), 12, ok ? THEME.text : THEME.disabled, { align: 'center', bold: ok });
-      if (th >= 30) s.text(x + bw / 2, y + 19, { anywhere: 'any', 'in combat': 'fight', 'outside combat': 'out', never: '-' }[d.where] ?? '', 9, ok ? THEME.dim : THEME.disabled, { align: 'center' });
-      const what = `level ${row.level} spell ${sp.n}: cast ${d.where}${d.gems ? `, ${d.gems} gems` : ''}`;
+      if (assist && th >= 30) s.text(x + bw / 2, y + 19, { anywhere: 'any', 'in combat': 'fight', 'outside combat': 'out', never: '-' }[d.where] ?? '', 9, ok ? THEME.dim : THEME.disabled, { align: 'center' });
+      // the game's book marks the spells only; where a spell may be cast and its gems (the user's spells.dat) are assist
+      const what = `level ${row.level} spell ${sp.n}${assist ? `: cast ${d.where}${d.gems ? `, ${d.gems} gems` : ''}` : ''}`;
       if (ok && id) s.region(id, x, y, bw, th, `${what}. Click: the keys ${site === 'castLevel' ? `${row.level} then ${sp.n}` : sp.n}`);
       else if (sp.known) s.region('ui:spell', x, y, bw, th, `${what}${active ? '' : ' (another level is chosen)'}`);
     });
   });
-  s.text(R.x, R.y + book.length * rh + 2, 'dim = not in the book; tag = where it may be cast', 10, THEME.faint, { w: R.w });
+  s.text(R.x, R.y + book.length * rh + 2, assist ? 'dim = not in the book; tag = where it may be cast' : 'dim = not in the book', 10, THEME.faint, { w: R.w });
 }
 
 /** a guarded plan in progress: the steps still to send, the routine it belongs to and the key count it waits for */

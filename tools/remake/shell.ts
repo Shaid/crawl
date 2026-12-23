@@ -8,7 +8,7 @@ import { detectAll, type DataSource, type DetectionReport, type Found } from './
 import { GameSession } from './session';
 import { ViewHost, toSurface, buttonName, holdsKeys } from './viewhost';
 import { SlotStore, SlotError, localKV, memoryKV, slotListKey, type KV } from './slots';
-import { loadSettings, saveSettings, titleStore, type Settings } from './settings';
+import { loadSettings, saveSettings, titleStore, TEXT_SIZES, type Settings } from './settings';
 import { ShellAudio, type AudioContextLike } from './audio';
 import { pictureScale, pictureSize } from './layout';
 import { CrtPresenter } from './crt-view';
@@ -41,8 +41,12 @@ const assetsFor = (e: EngineEntry): AssetAccess => ({ async json<T>(p: string) {
 // ---- settings bar ----
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 $<HTMLSelectElement>('region').value = settings.region; $<HTMLInputElement>('volume').value = String(settings.volume); $<HTMLInputElement>('mute').checked = settings.muted; $<HTMLSelectElement>('autosave').value = String(settings.autosaveSec);
+// the text size: every font size in shell.css is a multiple of --ui-scale
+const applyTextSize = () => document.documentElement.style.setProperty('--ui-scale', String(settings.textSize / 100));
+$<HTMLSelectElement>('textsize').value = String(settings.textSize); applyTextSize();
 let session: GameSession | null = null;
 const persist = () => { saveSettings(kv, settings); session?.setRegion(settings.region); session?.setAutosave(settings.autosaveSec); audio.region = settings.region; audio.setVolume(settings.volume); audio.setMuted(settings.muted); };
+$('textsize').onchange = e => { const n = Number((e.target as HTMLSelectElement).value); settings = { ...settings, textSize: TEXT_SIZES.find(t => t === n) ?? 100 }; persist(); applyTextSize(); window.dispatchEvent(new Event('resize')); };
 $('region').onchange = e => { settings = { ...settings, region: (e.target as HTMLSelectElement).value as Settings['region'] }; persist(); };
 $('volume').oninput = e => { settings = { ...settings, volume: Number((e.target as HTMLInputElement).value) }; persist(); };
 $('mute').onchange = e => { settings = { ...settings, muted: (e.target as HTMLInputElement).checked }; persist(); };
@@ -126,7 +130,7 @@ function playView(s: GameSession, f: Found) {
   const rows = f.entry.engine.coverage();
   // the picture: the shell owns the canvas and the layout; the entry's viewFactory fills it (none = the text HUD alone)
   const vh = hints.viewHeight ?? 200, canvas = el('canvas', { class: 'viewport', width: 320, height: vh }), side = el('div', { class: 'viewside' }), viewNote = el('div', { class: 'tag status' });
-  const host = new ViewHost(s, { canvas, side, setStatus: t => { viewNote.textContent = t; }, audio, store: titleStore(kv, f.detection.engine) });
+  const host = new ViewHost(s, { canvas, side, setStatus: t => { viewNote.textContent = t; }, audio, store: titleStore(kv, f.detection.engine), textScale: () => settings.textSize / 100 });
   const link = hints.viewUrl && !host.wanted ? el('a', { href: hints.viewUrl, textContent: 'open the 3D view (walker page, separate session)', style: 'color:var(--accent)' }) : '';
   // the picture column: the canvas scaled to the space it has (layout.ts; the setting picks fit / integer), the status line under it, the walker's debug canvases (the mini map
   // and the strip some views draw into ctx.side) folded away under a label
@@ -214,6 +218,8 @@ function playView(s: GameSession, f: Found) {
     if (type === 'down') { ev.preventDefault(); const a = document.activeElement; if (a instanceof HTMLElement && holdsKeys(a.tagName)) a.blur(); }
   };
   screen.addEventListener('pointerdown', ptr('down')); screen.addEventListener('pointerup', ptr('up')); screen.addEventListener('pointermove', ptr('move'));   // views that draw a pointer (Black Crypt's cursor item) follow it; the rest ignore 'move'
+  // a touch the browser takes away (a second finger, a system gesture) ends the press off the picture: no region is clicked and a drag drops nowhere
+  screen.addEventListener('pointercancel', ev => host.pointer({ type: 'up', x: -1, y: -1, button: 'left', ...mods(ev) }));
   screen.addEventListener('contextmenu', ev => ev.preventDefault());   // right button is a game button (Black Crypt: inventory / back)
   const blur = () => s.loop.releaseAll();
   window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
