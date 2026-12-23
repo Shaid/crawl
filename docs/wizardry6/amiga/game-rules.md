@@ -681,7 +681,7 @@ Correction: `CODE+0x2ebb6` and `CODE+0x2ef36`, listed in the 2026-11-23 summary 
 
 `tools/wizardry6/remake/engine.ts`: a new game starts in a `create` mode (the roster screen) unless `start: 'stub'` (or a `party` of templates) asks for the old template party. Commands `cgNew` (name, slot, creation), `cg` (one menu choice / reader command / karma decision / spell id), `partyAdd`, `partyRemove`, `rosterDelete`, `begin`. The roster is kept in PCFILE layout in the save (save version 2; version 1 saves load with the world's roster); a creation in progress is saved as its inputs plus the generator state it started at and replayed on restore. The world reads the creation tables from the user's `Bane` at load and the user's own `pcfile.dbs` when present. Keys (`keys.ts`, also the shell surface's key hook): N new, typed name, Enter; Up/Down + Enter in menus; arrows (Left remove, Right add, Up/Down move) + Enter on the attribute / skill / portrait screens; Space roll again / Enter keep for karma; P add, X remove, Delete delete, B begin.
 
-Not modelled: the screens' drawing and the roster menu's other entries (rename `LAB_125F`, portrait change `LAB_1262`). Equipment and armour: section 14 (pass 9).
+The screens and the roster menu's other entries came later (sections 35-37; the engine commands `cgNew` / `cg` of this pass are gone). Equipment and armour: section 14 (pass 9).
 
 ### 13.5 Rerun
 `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/chargen.py vectors tools/wizardry6/oracle/generated/chargen-full.json --n 400 --seed 5`, `... vectors tools/wizardry6/oracle/generated/chargen-retail.json --n 300 --seed 21 --retail`, `... party tools/wizardry6/oracle/generated/party-full.json --n 200 --seed 6`; committed subsets with `chargen.py subset IN OUT --n N`; then `W6_CHARGEN_VECTORS=... W6_PARTY_VECTORS=... npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/chargen.test.ts` (the retail replay runs when `oracle/generated/chargen-retail.json` or `W6_CHARGEN_RETAIL` exists and `data/` is present).
@@ -2272,11 +2272,44 @@ The cursor starts on the exit item each time.
 
 ### 36.4 In the remake
 
-`remake/party-run.ts` runs the menu in the engine's `create` mode (`menuKey` / `menuClick`), on a copy-on-write layer and a copy of the roster file, committed each time the menu comes back to its head; a save in the middle of an action restores. Where the game calls `LAB_123C` the engine runs its creation as before, shown as text (the creation screens are open, `w6-creation-screens`), and returns to this menu. Engine choices: the timed pause lasts until the next input; a typed a..z is upper-cased by the keyboard layer as the game's getkey does. The walker page, which draws no play screen, starts with the template party. A save made before the party menu opens on that menu.
+`remake/party-run.ts` runs the menu in the engine's `create` mode (`menuKey` / `menuClick`), on a copy-on-write layer and a copy of the roster file, committed each time the menu comes back to its head; a save in the middle of an action restores. Where the game calls `LAB_123C` the run goes into the creation screens (section 37) and returns to this menu. Engine choices: the timed pause lasts until the next input; a typed a..z is upper-cased by the keyboard layer as the game's getkey does. The walker page, which draws no play screen, starts with the template party. A save made before the party menu opens on that menu.
 
 ### 36.5 Vectors
 
 `oracle/training-vectors.json` (synthetic fonts, portraits, text, pens, roster) and `oracle/training-retail.json` (hashes only; the user's fonts, portraits, text and pens, made-up characters). Full sets go to `oracle/generated/`. Rerun: `training.py OUT --n 200 --seed 3`, retail with `--retail --n 60 --seed 17 --keep 24`. Test `__tests__/training.test.ts` (`W6_TRAINING`, `W6_TRAINING_RETAIL`); engine test `remake/party-menu.test.ts`.
+
+## 37. The character creation screens `LAB_123C` (pass 32)
+
+Harness: `tools/wizardry6/oracle/creation.py` runs `LAB_1285` whole under Unicorn, as section 36, with the creation routine no longer stubbed: the create item asks for the name and `LAB_123C` draws and reads everything to the end. Port `tools/wizardry6/creation-screens.ts`, which drives the already verified rules (`chargen.ts`, section 13) with the game's inputs. Compared: the display and the region table at every input wait, the display at each pause and at the end, the roster file, the slot flags, the record buffer A4-10452, the generator state and the sound calls. Extra stub: the item record read (section 1) serves the vector's records.
+
+### 37.1 Flow, harness
+
+On the three windows of section 36: the portrait's place blanked (`LAB_1086`), the statistics `LAB_108A` and attributes `LAB_1152` of the empty record; then
+
+1. race `LAB_119A`, gender `LAB_119C`, profession `LAB_119E`: a line in the command window, a title over the screen, the list in the panel (`LAB_105D`, one column). The choice is written into the sheet; the gender's changes are drawn once before the bonus pool is rolled and again with it;
+2. attributes `LAB_11A2`: a marker on one of the first seven attributes; commands remove, up, add, down, done. An add or removal redraws the attributes. The done entry is offered only when the pool is exactly 0; the screen is left by the done command with the pool at or below 0;
+3. the derived values (`LAB_123A`), drawn with the pool;
+4. karma `LAB_11B8`: a loop with no delay that rolls, draws the number and polls for a mouse click anywhere (`LAB_008A`, mouse mode) and then for a key; Return stops it, other keys are swallowed;
+5. portrait `LAB_122E` (section 34.2's picker);
+6. the starting items, the statistics redrawn;
+7. skills `LAB_10FE` when there are points: a window 20 x 16 at (20,4), the pages drawn by `LAB_10B8` (the same picture as the sheet's `LAB_165C`, from the creation's own class strings) and read by `LAB_10A1` (the level-up's `LAB_1645` with other rows for its lines);
+8. spell picks `LAB_1144`, one per grant: the line, the six current spell points set to 999, the pick `LAB_111D` (the sheet pick's panel and list `LAB_139E`, without blink, power or cost limit: leaving it only asks again), then the points restored, the spell learned and the pools redrawn (`LAB_1081`);
+9. the save question; yes writes the record, the slot flag and the 24-byte header.
+
+### 37.2 Corrections
+
+* The creation spell pick `LAB_111D` is a third copy of the pick, not the level-up's `LAB_139E`.
+* A profession whose raise asks for more than its gate counted leaves the pool below zero: the raise redraws the sheet at every point (`LAB_1158`) and draws no pool line below zero, so the line stays at 0; no done region is offered (keys still work). Seen only with synthetic tables.
+
+### 37.3 In the remake
+
+`remake/party-run.ts` passes `creationScreens` to the roster menu, so the whole creation is one run of the menu: `menuKey` / `menuClick`, saved and restored mid-screen as the inputs so far. The text creation and the engine commands `cgNew` / `cg` are gone; a save holding a creation in progress from before drops it. An event-log refusal seen with the text creation ("no command reader at confirm") came from two keys queued within one tick: the second was mapped against the stage before the first had run. The screens' inputs are the same two commands at every stage, so it cannot happen now.
+
+Engine choices: the karma roll runs in the shell, one pass each 20 ms (**hyp**: the game runs it as fast as the machine does), and the input that stops it carries the number of passes (`polls`; 0 headless). A skill page with nothing to list takes only the leave command (the game would use a stale table entry: not modelled). A spell group with no candidate is skipped (the game would not return).
+
+### 37.4 Vectors
+
+`oracle/creation-vectors.json` (synthetic fonts, portraits, text, pens, roster, creation tables, item records) and `oracle/creation-retail.json` (hashes only; the user's fonts, portraits, text, pens, tables and items, made-up characters). Full sets go to `oracle/generated/`. Rerun: `creation.py oracle/generated/creation-full.json --n 160 --seed 3 --keep 0` (committed set: the same with `--keep 22`); retail `--retail --n 80 --seed 17`, committed `--keep 24`. Test `__tests__/creation-screens.test.ts` (`W6_CREATION`, `W6_CREATION_RETAIL`); engine tests `remake/party-menu.test.ts`, `remake/engine.test.ts`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

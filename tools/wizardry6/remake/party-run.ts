@@ -8,11 +8,14 @@
  * REVIEW hands over to the character sheet (sheet.ts) in the same run; the sheet's end returns to the menu (the game's state 0x11 and back).
  *
  * With `screen: 'training'` the run is the roster maintenance menu instead (state 0x10, LAB_1285, training.ts, game-rules section 36). Its roster
- * writes go to the run's own copy of the roster file; the engine takes that copy at a commit point. It ends at the menu's exit item, or where the
- * game calls its creation screens (`create`: the engine runs its text creation and comes back to this menu).
+ * writes go to the run's own copy of the roster file; the engine takes that copy at a commit point. It ends at the menu's exit item. Its create
+ * item runs the creation screens (LAB_123C, creation-screens.ts, game-rules section 37) in the same run, so a creation in progress is saved and
+ * restored as the menu's inputs. Without the user's creation tables the run ends there instead (`create`).
  *
  * Engine choice: the game's input mode (A4-18598, mouse or keys) follows the player's last input, so that a key player sees the menu's highlight
- * and a mouse player gets the game's mouse layout. The game's timed pause (a refused name) has no clock here: it lasts until the next input.
+ * and a mouse player gets the game's mouse layout. The game's timed pause (a refused name) has no clock here: it lasts until the next input. The
+ * karma roll, which the game runs as fast as it can until a key or a click, is run by the shell (the wait's `spin`); the input that stops it says
+ * how many passes ran (`polls`, 0 headless).
  */
 import { W6Rng } from '../rules';
 import type { Effect } from '../combat';
@@ -22,6 +25,7 @@ import { W6Fonts, W6Screen, setupWindows, loadPortrait, statusTablesFrom, type W
 import { MD, type MenuInput } from '../combat-menu';
 import { PM, partyMenu, idleTick, pictureBank, type PmCtx, type PmGen, type PmPictures, type PmResult, type PmWait } from '../party-menu';
 import { trainingMenu, type TrStep, type TrWait } from '../training';
+import { creationScreens, type CreationDeps } from '../creation-screens';
 import { pcRecord, readPcHeader } from '../chargen';
 import { reviewState, type SheetWait } from '../sheet';
 import type { W6Cels } from '../msgwin';
@@ -29,13 +33,16 @@ import { MenuBytes } from './menu';
 import type { OptDeps } from './options-run';
 import { A4 } from './image';
 
+/** one input to the party menus; `polls`: the passes of the karma roll that ran before it */
+export type PartyInput = MenuInput & { polls?: number };
+
 export interface PartyInfo {
   /** 'menu': the party menu (state 4); 'training': the roster maintenance menu (state 0x10) */
   screen: 'menu' | 'training';
   /** the menu item the cursor starts on (null: the game's choice on entry) */
   cursor: number | null;
   rng0: [number, number, number];
-  inputs: MenuInput[];
+  inputs: PartyInput[];
   /** the input mode at the run's start: 1 = mouse */
   mouse: number;
 }
@@ -48,6 +55,8 @@ export interface PartyDeps {
   pics?: PmPictures | null;
   wport?: readonly Uint8Array[];
   sheet?: OptDeps['sheet'];
+  /** the creation tables and item records from the user's files (the run's generator is added here) */
+  creation?: Omit<CreationDeps, 'rng'>;
 }
 
 /** the game's timed pause, shown until the next input */
@@ -114,6 +123,7 @@ export function runPartyMenu(base: W6Bytes, info: PartyInfo, deps: PartyDeps, ta
       s, m, a4: A4, msg: deps.msg, fx, record,
       write: (slot, rec) => { const h = readPcHeader(roster); roster.set(rec.subarray(0, h.recSize), h.dataOff + slot * h.recSize); },
       portrait: id => portrait(id, 0),
+      ...(deps.creation ? { createScreens: creationScreens({ ...deps.creation, rng }) } : {}),
     });
     m.w16(A4 + PM.state, 4);   // LAB_1042
     return { item: 'exit' } as const;

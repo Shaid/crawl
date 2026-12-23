@@ -33,10 +33,15 @@ function special(c: SheetCtx, ch: number): boolean {
 
 /** LAB_165C(win, low, member, page, map): a skill is listed when the class's string has '1' there or the skill is above 0. Returns the count. */
 export function skillPage(c: SheetCtx, win: W6Win, ch: number, page: number, map: number[]): number {
+  return drawSkillPage(c, win, P(c, ch), c.classes().skillAvail[u8(c, ch, 415)] ?? [], page, map);
+}
+
+/** the page's drawing on the record at `rec` with the class's four strings: LAB_165C, and the creation screen's LAB_10B8 (the same picture) */
+export function drawSkillPage(c: Pick<SheetCtx, 's' | 'm' | 'msg'>, win: W6Win, rec: number, strings: readonly string[], page: number, map: number[]): number {
   const { s } = c;
+  const at = (o: number) => c.m.u8(rec + o);
   const shown: boolean[] = new Array(30).fill(false);
-  const strings = c.classes().skillAvail[u8(c, ch, 415)] ?? [];
-  strings.forEach((str, g) => { for (let k = 0; k < str.length; k++) shown[STRING_AT[g]! + k] = str[k] === '1' || u8(c, ch, 308 + STRING_AT[g]! + k) > 0; });
+  strings.forEach((str, g) => { for (let k = 0; k < str.length; k++) shown[STRING_AT[g]! + k] = str[k] === '1' || at(308 + STRING_AT[g]! + k) > 0; });
   s.fill(win, 0, 1, 0);
   const t = (x: number, y: number, v: number) => cell(win, x, y, v);
   t(0, 0, 0x0e); t(19, 0, 0x0a); t(0, 15, 0x0b); t(19, 15, 8);
@@ -53,12 +58,12 @@ export function skillPage(c: SheetCtx, win: W6Win, ch: number, page: number, map
   for (let k = first; k <= last; k++) {
     if (!shown[k]) continue;
     s.gotoxy(win, 1, n + 3); printMessage(s, SKILL_MSG.names + k, win, colour, c.msg);
-    s.gotoxy(win, 16, n + 3); num(c, win, u8(c, ch, 308 + k), 3, 1);
+    s.gotoxy(win, 16, n + 3); num(c as SheetCtx, win, at(308 + k), 3, 1);
     map[n] = k;
     n++;
   }
   s.gotoxy(win, 1, 14); printMessage(s, SKILL_MSG.points, win, 9, c.msg);
-  s.gotoxy(win, 16, 14); num(c, win, u8(c, ch, 424), 3, 1);
+  s.gotoxy(win, 16, 14); num(c as SheetCtx, win, at(424), 3, 1);
   s.end(win);
   s.redraw(win);
   return n;

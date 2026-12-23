@@ -62,7 +62,7 @@ const glyphAt = (c: SheetCtx, win: W6Win, x: number, y: number, ch: number) => {
 const blanks = (c: SheetCtx, win: W6Win, x: number, y: number, n: number) => { c.s.gotoxy(win, x, y); for (let k = 0; k < n; k++) c.s.putTile(win, 0x20, 3); };
 
 /** LAB_138B: the pick's panel: the frame, the cancel cell, the power digits and COST */
-function panelFrame(c: SheetCtx, win: W6Win): void {
+export function pickPanelFrame(c: SheetCtx, win: W6Win): void {
   const { s } = c;
   s.begin(win);
   s.fill(win, 0, 1, 0);
@@ -86,7 +86,7 @@ function panelFrame(c: SheetCtx, win: W6Win): void {
   s.end(win); s.redraw(win);
 }
 /** LAB_1388: the spell list's frame (blank, the scroll column); redrawn when asked */
-function listFrame(c: SheetCtx, win: W6Win, show: number): void {
+export function listFrame(c: SheetCtx, win: W6Win, show: number): void {
   const { s } = c;
   s.fill(win, 0x20, 3, 0); s.begin(win);
   tileAt(c, win, 0, 0, 0x45);
@@ -102,7 +102,7 @@ function spellsOf(c: SheetCtx, ch: number, realm: number): number[] {
   return out;
 }
 /** LAB_1398: seven rows of the list around `sel`; with `hi` the middle one in the realm's pen, padded to column 18 */
-function spellList(c: SheetCtx, win: W6Win, realm: number, sel: number, hi: number, count: number, list: readonly number[]): void {
+export function spellList(c: SheetCtx, win: W6Win, realm: number, sel: number, hi: number, count: number, list: readonly number[]): void {
   const { s } = c;
   listFrame(c, win, 0); s.begin(win);
   for (let d = -3; d <= 3; d++) {
@@ -122,7 +122,7 @@ export function* sheetSpellPick(c: SheetCtx, sheet: W6Win, low: W6Win, ch: numbe
   const panel = s.create(0x14, 4, 0x14, 0x10, 0x16, -1, 0, 0);
   const lw = s.create(0x15, 7, 0x13, 8, 0x17, -1, 0, 0);
   s.fill(lw, 0x20, 3, 0);
-  panelFrame(c, panel);
+  pickPanelFrame(c, panel);
   listFrame(c, lw, 1);
   s.redraw(low);
   const cellOf = (k: number) => ({ x: trunc(k / 3) * 10 + 1, y: (k % 3) * 2 + 14 });

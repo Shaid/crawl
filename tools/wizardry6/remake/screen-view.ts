@@ -145,7 +145,7 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   const fonts = new W6Fonts({ wfont: f.wfont });
   const { screen, windows } = renderPlayScreen({ fonts, wport: f.wport, party, tables, msg, explore: explore || fight, draw });
   // the party menu or the roster menu (party-run.ts): LAB_043B / LAB_1285 replayed with the player's inputs so far, on this screen
-  if (st.mode === 'create' && st.pm && !st.create) {
+  if (st.mode === 'create' && st.pm) {
     let partyWait: PartyWait | null = null, party: PmCtx | undefined, partyReview = false;
     const moves = st.pm.screen === 'menu';   // only the party menu has a moving picture
     try { const r = partyRun(st, st.pm, { screen, windows, fonts }); partyWait = r.wait; if (moves) party = r.ctx; partyReview = r.review; } catch { /* the engine refused that input */ }

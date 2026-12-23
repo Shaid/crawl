@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeEngine, partyRun, type W6Cmd, type W6Event, type W6State, type W6World } from './engine';
 import { MENU_KEYS } from './menu';
+import { createCharacter, creationKey, leaveRosterMenu, toRosterMenu } from './create-drive';
 import { haveLevels, haveRetail, loadAssets, retailFiles } from './node-files';
 import { playScreenOf } from './screen-view';
 
@@ -23,26 +24,14 @@ describe.skipIf(!have)('the party menu in the engine', () => {
   const saveText = (st: W6State) => Buffer.from(E.save(st)).toString('utf8');
   /** a click on region `k` of the current wait */
   const click = (st: W6State, k: number): W6Event[] => { const r = view(st).wait!.regions[k]!; return run(st, { kind: 'menuClick', x: 8 * r[0] + 1, y: 8 * r[1] + 1 }); };
-  /** a new game whose roster has `n` characters, made through the creation commands with a fixed policy */
+  /** a new game whose roster has `n` characters, made on the creation screens with a fixed policy */
   let made: Uint8Array | null = null;
   const fresh = (): W6State => {
     if (made) return E.restore(world, made) as W6State;
     const st = E.newGame(world, 3);
-    for (const name of ['TESTA', 'TESTB', 'TESTC']) {
-      run(st, { kind: 'cgNew', name });
-      for (let i = 0; view(st).cg; i++) {
-        const cg = view(st).cg!;
-        const cmd: W6Cmd = cg.stage === 'race' || cg.stage === 'gender' || cg.stage === 'class' ? { kind: 'cg', op: 'choose', v: cg.offered.findIndex(f => f === 1) }
-          : cg.stage === 'confirm' ? { kind: 'cg', op: 'choose', v: 0 }
-          : cg.stage === 'attr' ? { kind: 'cg', op: 'cmd', v: cg.pool <= 0 ? 5 : i % 3 === 2 ? 4 : 3 }
-          : cg.stage === 'skill' ? { kind: 'cg', op: 'cmd', v: cg.skills.points <= 0 || !cg.skills.list.length ? 5 : i % 3 === 2 ? 4 : 3 }
-          : cg.stage === 'portrait' ? { kind: 'cg', op: 'cmd', v: 5 }
-          : cg.stage === 'karma' ? { kind: 'cg', op: 'karma', v: 1 }
-          : { kind: 'cg', op: 'spell', v: cg.spells.candidates[0]!.id };
-        run(st, cmd);
-        if (i > 2000) throw new Error('creation did not end');
-      }
-    }
+    toRosterMenu(E, st);
+    for (const name of ['TESTA', 'TESTB', 'TESTC']) createCharacter(E, st, name);
+    leaveRosterMenu(E, st);
     made = E.save(st);
     return st;
   };
@@ -126,7 +115,7 @@ describe.skipIf(!have)('the party menu in the engine', () => {
   const typed = (st: W6State, s: string): W6Event[] => [...s, '\r'].flatMap(ch => run(st, { kind: 'menuKey', key: ch.charCodeAt(0) }));
   const rosterNames = (st: W6State) => view(st).roster.map(r => r.name);
 
-  it('create asks for a name, refuses a used one, then hands over to the creation and back', () => {
+  it('create asks for a name, refuses a used one, then runs the creation screens, saved in the middle of them', () => {
     const st = training();
     click(st, 0);
     expect(view(st).wait!.kind).toBe('line');
@@ -135,14 +124,45 @@ describe.skipIf(!have)('the party menu in the engine', () => {
     expect(view(st).wait!.kind).toBe('delay');
     press(st, 'Enter');
     expect(view(st).wait!.prompt).toBe('menu');
+    const before = rosterNames(st);
     click(st, 0);
-    expect(typed(st, 'NEWONE').map(e => e.what)).toContain('cg-start');
-    expect(view(st).cg!.name).toBe('NEWONE');
-    expect(view(st).wait).toBeNull();
-    expect(playScreenOf(st)).not.toBeNull();
-    const back = E.restore(world, E.save(st)) as W6State;
-    expect(view(back).cg!.name).toBe('NEWONE');
-    expect(view(back).screen).toBe('training');
+    typed(st, 'NEWONE');
+    expect(view(st).wait!.prompt).toBe('race');
+    const seen = new Set<string>();
+    let half: W6State | null = null;
+    for (let i = 0; view(st).wait!.prompt !== 'menu' && i < 3000; i++) {
+      const prompt = view(st).wait!.prompt;
+      seen.add(prompt);
+      // a save at the first wait of each screen restores to the same wait and picture, and both play on byte-equal
+      if (prompt === 'attr' && !half) {
+        press(st, 'ArrowRight', 'ArrowRight');
+        half = E.restore(world, E.save(st)) as W6State;
+        expect(view(half).wait).toEqual(view(st).wait);
+        expect(playScreenOf(half)!.indices).toEqual(playScreenOf(st)!.indices);
+      }
+      const cmd = creationKey(E, st, i);
+      run(st, cmd);
+      if (half) run(half, cmd);
+    }
+    for (const prompt of ['race', 'gender', 'class', 'attr', 'karma', 'portrait', 'confirm']) expect(seen).toContain(prompt);
+    expect(rosterNames(st)).toEqual([...before, 'NEWONE']);
+    expect(saveText(half!)).toBe(saveText(st));
+    expect(view(st).screen).toBe('training');
+  });
+
+  it('the karma roll runs the passes its input reports', () => {
+    const at = (): W6State => {
+      const st = training();
+      click(st, 0); typed(st, 'KARMA');
+      for (let i = 0; view(st).wait!.prompt !== 'karma' && i < 3000; i++) run(st, creationKey(E, st, i));
+      return st;
+    };
+    const a = at(), b = at();
+    run(a, { kind: 'menuKey', key: 13 });
+    run(b, { kind: 'menuKey', key: 13, polls: 5 });
+    expect(view(a).wait!.prompt).toBe('portrait');
+    expect(view(b).wait!.prompt).toBe('portrait');
+    expect(saveText(a)).not.toBe(saveText(b));
   });
 
   it('renames and deletes a character, saving in the middle of each', () => {

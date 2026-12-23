@@ -3,7 +3,6 @@
  * game's order menu (combat-menu.ts) takes the cursor keys, Return and Esc; pure, no DOM, so it is testable. One command per player action; there is no clock.
  */
 import type { W6Cmd, W6View } from './engine';
-import { CLASS_NAMES as CLASSES, RACE_NAMES as RACES } from './party';
 import { EQUIP_CATEGORIES } from '../equip';
 import { MENU_KEYS } from './menu';
 
@@ -12,8 +11,6 @@ export class W6Keys {
   sel = 0;
   /** the trap id the disarm key will name (cycled by N; the real game shows a menu of 16) */
   guess = 1;
-  /** the menu cursor in a creation menu */
-  msel = 0;
   /** explore: the carried row of the selected member that X wears and V takes off */
   isel = 0;
 
@@ -117,91 +114,48 @@ export class W6Keys {
     return null;
   }
 
-  /** a new game: the party menu and roster menu take the game's keys (a name line: the typed character, a..z upper-cased by the game's
-   *  getkey); the creation screens are text here (shell policy: game-rules 13.1) */
+  /** a new game: the party menu, the roster menu and the creation screens take the game's keys (a name line: the typed character, a..z
+   *  upper-cased by the game's getkey). The karma roll is stopped by Return (Space too: shell policy) */
   private createKey(code: string, v: W6View, ch?: string): W6Cmd | null {
-    const cv = v.create!, cg = cv.cg;
-    if (!cg) {
-      const enter = code === 'Enter' || code === 'NumpadEnter', key = (k: number): W6Cmd => ({ kind: 'menuKey', key: k });
-      if (cv.wait?.kind === 'line') {
-        if (enter) return key(13);
-        if (code === 'Backspace') return key(8);
-        const c = ch ?? (/^Key([A-Z])$|^Digit([0-9])$/.exec(code)?.slice(1).join('') ?? '');
-        if (c.length !== 1) return null;
-        const k = c.charCodeAt(0);
-        return k >= 0x20 && k < 0x7f ? key(k >= 0x61 && k <= 0x7a ? k - 32 : k) : null;
-      }
-      // the timed pause takes any of these
-      if (cv.wait?.kind === 'delay') return enter || code === 'Space' || code === 'Escape' ? key(13) : null;
-      return MENU_KEYS[code] !== undefined ? key(MENU_KEYS[code]!) : null;
+    const wait = v.create!.wait;
+    const enter = code === 'Enter' || code === 'NumpadEnter', key = (k: number): W6Cmd => ({ kind: 'menuKey', key: k });
+    if (wait?.kind === 'line') {
+      if (enter) return key(13);
+      if (code === 'Backspace') return key(8);
+      const c = ch ?? (/^Key([A-Z])$|^Digit([0-9])$/.exec(code)?.slice(1).join('') ?? '');
+      if (c.length !== 1) return null;
+      const k = c.charCodeAt(0);
+      return k >= 0x20 && k < 0x7f ? key(k >= 0x61 && k <= 0x7a ? k - 32 : k) : null;
     }
-    const cg2 = cg;
-    const menu = (): W6Cmd | null => {
-      const on = cg2.offered.map((f, i) => (f ? i : -1)).filter(i => i >= 0);
-      if (!on.length) return null;
-      if (!on.includes(this.msel)) this.msel = on[0];
-      const at = on.indexOf(this.msel);
-      if (code === 'ArrowUp') { this.msel = on[(at + on.length - 1) % on.length]; return null; }
-      if (code === 'ArrowDown') { this.msel = on[(at + 1) % on.length]; return null; }
-      if (code === 'Enter' || code === 'Space') { const i = this.msel; this.msel = 0; return { kind: 'cg', op: 'choose', v: i }; }
-      return null;
-    };
-    switch (cg.stage) {
-      case 'race': case 'gender': case 'class': case 'confirm': return menu();
-      case 'attr': case 'skill': case 'portrait': {
-        const c = ({ ArrowLeft: 1, Minus: 1, ArrowUp: 2, ArrowRight: 3, Equal: 3, ArrowDown: 4, Enter: 5 } as Record<string, number>)[code];
-        return c ? { kind: 'cg', op: 'cmd', v: c } : null;
-      }
-      case 'karma':
-        if (code === 'Space' || code === 'KeyR') return { kind: 'cg', op: 'karma', v: 0 };
-        if (code === 'Enter') return { kind: 'cg', op: 'karma', v: 1 };
-        return null;
-      case 'spell': {
-        const n = cg.spells.candidates.length;
-        if (!n) return null;
-        if (code === 'ArrowUp') { this.msel = (this.msel + n - 1) % n; return null; }
-        if (code === 'ArrowDown') { this.msel = (this.msel + 1) % n; return null; }
-        if (code === 'Enter' || code === 'Space') { const id = cg.spells.candidates[Math.min(this.msel, n - 1)].id; this.msel = 0; return { kind: 'cg', op: 'spell', v: id }; }
-        return null;
-      }
-    }
-    return null;
+    // the timed pause takes any of these
+    if (wait?.kind === 'delay') return enter || code === 'Space' || code === 'Escape' ? key(13) : null;
+    if (wait?.kind === 'karma' && code === 'Space') return key(13);
+    return MENU_KEYS[code] !== undefined ? key(MENU_KEYS[code]!) : null;
   }
 }
 
-const ATTR_NAMES = ['STR', 'INT', 'PIE', 'VIT', 'DEX', 'SPD', 'PER', 'KAR'];
+/** what each wait of the party menus and the creation screens takes, for the text HUD */
+const CREATE_HINT: Record<string, string> = {
+  name: 'type a name (7 characters), Return; an empty line leaves', record: 'Return goes on',
+  race: 'race: cursor keys + Return, or click', gender: 'gender: cursor keys + Return, or click', class: 'profession: cursor keys + Return, or click',
+  attr: 'attributes: Up/Down choose, Right adds, Left takes back, Return once the points are spent',
+  karma: 'karma: Return (or a click) stops the roll', portrait: 'portrait: Left/Right, Return', skill: 'skills: Up/Down choose, Right adds, Left takes back, Return turns the page',
+  realm: 'spell: choose a realm (cursor keys, Return)', list: 'spell: Up/Down, Return; Left goes back', confirm: 'keep this character? cursor keys + Return, or click',
+};
 
-/** the party and roster menus and creation as text lines */
-function createLines(v: W6View, k: W6Keys): string[] {
+/** the party and roster menus and the creation screens as text lines */
+function createLines(v: W6View): string[] {
   const cv = v.create!, out: string[] = [];
   out.push(`ROSTER  party ${v.party.length}/6: ${v.party.map(p => p.name).join(', ') || '(none)'}`);
   cv.roster.forEach(r => out.push(`  ${r.name.padEnd(8)} ${r.race.padEnd(9)} ${r.cls.padEnd(9)} L${r.level}${r.inParty ? '  (in party)' : ''}`));
-  const cg = cv.cg;
-  if (!cg) {
-    out.push(cv.screen === 'menu' ? 'party menu: cursor keys + Return, or click. Its training item opens the roster menu (new characters are made there).'
-      : cv.wait?.kind === 'line' ? 'type a name (7 characters), Return; an empty line leaves' : 'roster menu: cursor keys + Return, or click.');
-    return out;
-  }
-  out.push(`creating ${cg.name}: ${cg.race || '-'} ${cg.gender ? 'female' : cg.stage === 'race' || cg.stage === 'gender' ? '' : 'male'} ${cg.cls}  stage ${cg.stage.toUpperCase()}`);
-  out.push(`  ${cg.attrs.map((a, i) => `${ATTR_NAMES[i]} ${a}`).join(' ')}   bonus ${cg.pool}${cg.hp ? `  HP ${cg.hp} ST ${cg.stamina}` : ''}`);
-  const menuLine = (names: readonly string[]) => cg.offered.map((f, i) => (f ? `${i === k.msel ? '>' : ' '}${names[i] ?? i}` : '')).filter(Boolean).join(' ');
-  switch (cg.stage) {
-    case 'race': out.push(`  race: ${menuLine(RACES)}   Up/Down, Enter`); break;
-    case 'gender': out.push(`  gender: ${menuLine(['male', 'female'])}   Up/Down, Enter`); break;
-    case 'class': out.push(`  class: ${menuLine(CLASSES)}   Up/Down, Enter`); break;
-    case 'confirm': out.push(`  keep this character? ${menuLine(['save', 'discard'])}   Up/Down, Enter`); break;
-    case 'attr': out.push(`  attribute ${ATTR_NAMES[cg.cursor]}: Up/Down select, Right/= add, Left/- remove, Enter done (bonus must be spent)`); break;
-    case 'karma': out.push(`  karma rolls ${cg.karmaRolls}: Space roll again, Enter keep`); break;
-    case 'portrait': out.push(`  portrait ${cg.portrait}: Left/Right, Enter`); break;
-    case 'skill': out.push(`  skills page ${cg.skills.page}, ${cg.skills.points} points: ${cg.skills.list.map((s, i) => `${i === cg.cursor ? '>' : ''}${s.id}=${s.value}`).join(' ')}   Up/Down, Right add, Left remove, Enter next page`); break;
-    case 'spell': out.push(`  choose a spell (group ${cg.spells.group}): ${cg.spells.candidates.map((s, i) => `${i === k.msel ? '>' : ' '}${s.name}`).join(' ')}   Up/Down, Enter`); break;
-  }
+  out.push(CREATE_HINT[cv.wait?.prompt ?? ''] ?? (cv.screen === 'menu' ? 'party menu: cursor keys + Return, or click. Its training item opens the roster menu (new characters are made there).'
+    : 'roster menu: cursor keys + Return, or click.'));
   return out;
 }
 
 /** the HUD as plain text lines (the shell only prints them) */
 export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
-  if (v.mode === 'create' && v.create) return [...createLines(v, k), '', ...log.slice(-12)];
+  if (v.mode === 'create' && v.create) return [...createLines(v), '', ...log.slice(-12)];
   const out: string[] = [];
   out.push(`level ${v.levelId} region ${v.region} (${v.local.x},${v.local.y}) ${'NESW'[v.pose.facing]}  clock ${v.clock}  ${v.mode.toUpperCase()}${v.gameOver ? ' - GAME OVER' : ''}  ahead: ${v.ahead.door === 'none' ? ['open', 'doorway', 'wall', 'door'][v.ahead.code] : v.ahead.door + ' door'}`);
   v.party.forEach((p, i) => out.push(`${i === k.sel ? '>' : ' '}${i + 1} ${p.name.padEnd(9)} ${p.cls.padEnd(9)} L${String(p.level).padEnd(2)} ${String(p.hp).padStart(3)}/${String(p.maxHp).padEnd(3)} st${String(p.stamina).padStart(3)} xp${p.xp}${p.cond ? ` cond ${p.cond}` : ''}${p.tired ? ' tired' : ''}`));

@@ -32,6 +32,8 @@ def sha(b): return hashlib.sha256(bytes(b)).hexdigest()[:16]
 
 
 class Emu(ScreenEmu):
+    STUB_CREATE = True          # creation.py (pass 32) runs the creation screens
+
     def __init__(self, files, msgs, retail):
         super().__init__(files, msgs)
         self.events, self.pending, self.agent, self.abort, self.log = [], None, None, None, []
@@ -43,7 +45,7 @@ class Emu(ScreenEmu):
         install_cfunc(self, 0x257e, lambda e, ap: 0)
         install_cfunc(self, 0xc86, self._sound)
         install_cfunc(self, 0xb58, self._delay)
-        install_cfunc(self, c_off('LAB_123C'), self._create)
+        if self.STUB_CREATE: install_cfunc(self, c_off('LAB_123C'), self._create)
         install_cfunc(self, 0x5564a, self._write)
         self.uc.hook_add(UC_HOOK_CODE, self._hit, begin=self.code(0x4338), end=self.code(0x4338))
         for label, name in (('LAB_105D', 'menu'), ('LAB_126D', 'roster'), ('LAB_122E', 'portrait'), ('LAB_104D', 'line'), ('LAB_1257', 'press')):

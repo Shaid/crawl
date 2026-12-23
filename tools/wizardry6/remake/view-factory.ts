@@ -100,7 +100,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   const poseOf = (v: W6View): Pose => doorAnim ? doorAnim.pose : ({ level: v.pose.level, x: v.pose.x, y: v.pose.y, facing: v.pose.facing as 0 | 1 | 2 | 3 });
   const doorFrame = (): number => (doorAnim ? (doorAnim.ms < DOOR_FRAME_MS ? 1 : 2) : 0);
   // the walker draws the 3D view on its own canvas; the shell's canvas shows the game's play screen (screen.ts) with the view in its window. Without the user's
-  // WFONT / WPORT files, or on the roster / creation screens (not ported yet: w6-remake-screen), the walker's picture is shown as before.
+  // WFONT / WPORT files the walker's picture is shown as before.
   const doc = ctx.canvas.ownerDocument;
   const off = doc.createElement('canvas');
   const inner: ViewContext = { ...ctx, canvas: off };
@@ -137,8 +137,11 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     const st = ctx.state() as W6State;
     gv.setLive({ planes: st.pose?.level === gv.levelId && st.mode !== 'create' ? viewPlanes(st) : undefined, torchFrame: toggle, doorFrame: doorFrame() });
   } : undefined);
-  // the game's menu screens of a new game: the party menu and the roster menu (the creation screens are text, game-rules 36.4)
-  const atMenu = (st: W6State) => st.mode === 'create' && !!st.pm && !st.create && !!st.world.screenFiles;
+  // the game's screens of a new game: the party menu, the roster menu and the creation screens (game-rules 35-37)
+  const atMenu = (st: W6State) => st.mode === 'create' && !!st.pm && !!st.world.screenFiles;
+  // the karma roll (LAB_11B8) runs while its wait is on screen: the passes run so far, sent with the input that stops it
+  let karma: { key: string; polls: number } | null = null;
+  const polls = () => (karma ? { polls: karma.polls } : {});
   return createWalkerSurface(inner, poseOf(W6Engine.view(ctx.state() as W6State)), { poseOf, load: (level, pose) => loadW6WalkerView(ctx.assetBase, level, pose), attach }).then(surface => {
     const g = ctx.canvas.getContext('2d')!;
     const walkerRender = surface.render.bind(surface);
@@ -197,7 +200,14 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
           lastKey = ''; live = null; scene = null;
           // the game's wait loops: one pass every 20 ms, a new picture frame every tenth; under REVIEW the sheet covers the picture
           menuMs = Math.min(menuMs + fr.dtMs, 200);
-          while (menuMs >= TICK_MS) { menuMs -= TICK_MS; if (!menu.pic.partyReview && menu.pic.party) idleTick(menu.pic.party); }
+          const roll = menu.pic.partyWait && 'spin' in menu.pic.partyWait ? menu.pic.partyWait.spin : undefined;
+          if (roll && karma?.key !== menu.key) karma = { key: menu.key, polls: 0 };
+          else if (!roll) karma = null;
+          while (menuMs >= TICK_MS) {
+            menuMs -= TICK_MS;
+            // one pass of the roll every 20 ms (hyp: the game runs it as fast as the machine does)
+            if (roll) { roll(); karma!.polls++; } else if (!menu.pic.partyReview && menu.pic.party) idleTick(menu.pic.party);
+          }
           show(g, menu.pic.screen);
           return;
         }
@@ -267,7 +277,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       if (e.type !== 'down' || e.button !== 'left') return;
       const st = ctx.state() as W6State;
       if (doors) return;
-      if (atMenu(st)) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
+      if (atMenu(st)) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y), ...polls() }); karma = null; return; }
       if (layer.busy()) { layer.press(st, live); return; }   // a click ends a message page (LAB_0595); nothing else is taken meanwhile
       // the meeting's picture is playing: a click ends a pause (LAB_1796's mouse test); a slide takes nothing
       if (npc?.busy()) { npc.skip(); return; }
@@ -307,7 +317,10 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     surface.key = e => {
       if (doors) return true;
       if (atMenu(ctx.state() as W6State)) {
-        if (e.type === 'down') { const c = shellKeys.key(e.code, W6Engine.view(ctx.state() as W6State), e.key); if (c) ctx.command(c); }
+        if (e.type === 'down') {
+          const c = shellKeys.key(e.code, W6Engine.view(ctx.state() as W6State), e.key);
+          if (c?.kind === 'menuKey') { ctx.command({ ...c, ...polls() }); karma = null; } else if (c) ctx.command(c);
+        }
         return true;
       }
       if (layer.busy()) {

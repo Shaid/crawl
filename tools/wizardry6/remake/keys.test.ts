@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MENU_KEYS } from './menu';
 import { W6Keys, hudLines } from './keys';
 import { W6_KEYMAP, w6Entry } from './shell-entry';
 import { registry } from '../../remake/engines';
@@ -71,27 +72,24 @@ describe('shell registration', () => {
 });
 
 describe('roster and creation keys', () => {
-  const roster = (cg: any = null): W6View => view('create', { party: [], create: { roster: [{ slot: 2, name: 'R', cls: 'MAGE', race: 'ELF', level: 1, inParty: false }], screen: 'training', wait: null, cg } });
+  const roster = (wait: any = null): W6View => view('create', { party: [], create: { roster: [{ slot: 2, name: 'R', cls: 'MAGE', race: 'ELF', level: 1, inParty: false }], screen: 'training', wait } });
   it('the menus take the game\'s keys; a name line takes typed characters, upper-cased', () => {
     const k = new W6Keys(), v = roster();
     expect(k.key('ArrowDown', v)).toEqual({ kind: 'menuKey', key: 11 });
     expect(k.key('KeyN', v)).toBeNull();
-    const line = view('create', { party: [], create: { roster: [], screen: 'training', wait: { kind: 'line', prompt: 'name', regions: [] }, cg: null } });
+    const line = roster({ kind: 'line', prompt: 'name', regions: [] });
     expect(k.key('KeyA', line, 'a')).toEqual({ kind: 'menuKey', key: 65 });
     expect(k.key('Digit4', line, '4')).toEqual({ kind: 'menuKey', key: 52 });
     expect(k.key('Backspace', line)).toEqual({ kind: 'menuKey', key: 8 });
     expect(k.key('Enter', line)).toEqual({ kind: 'menuKey', key: 13 });
     expect(k.key('ShiftLeft', line, 'Shift')).toBeNull();
   });
-  it('menus skip entries not offered; screens send the reader\'s commands; karma and spells', () => {
+  it('the karma roll is stopped by Return or Space; the other creation screens take the cursor keys only', () => {
     const k = new W6Keys();
-    const cg = (stage: string, extra: object = {}) => roster({ name: 'A', slot: 0, stage, offered: [0, 1, 0, 1], cursor: 0, pool: 0, attrs: [], race: '', cls: '', gender: 0, hp: 0, stamina: 0, karmaRolls: 1, portrait: 0, skills: { page: 0, list: [], points: 0 }, spells: { group: 0, candidates: [{ id: 7, name: 'x' }, { id: 9, name: 'y' }] }, ...extra });
-    k.key('ArrowDown', cg('class'));
-    expect(k.key('Enter', cg('class'))).toEqual({ kind: 'cg', op: 'choose', v: 3 });
-    expect(k.key('ArrowRight', cg('attr'))).toEqual({ kind: 'cg', op: 'cmd', v: 3 });
-    expect(k.key('Enter', cg('skill'))).toEqual({ kind: 'cg', op: 'cmd', v: 5 });
-    expect(k.key('Space', cg('karma'))).toEqual({ kind: 'cg', op: 'karma', v: 0 });
-    k.key('ArrowDown', cg('spell'));
-    expect(k.key('Enter', cg('spell'))).toEqual({ kind: 'cg', op: 'spell', v: 9 });
+    const karma = roster({ kind: 'karma', prompt: 'karma', regions: [] }), attr = roster({ kind: 'input', prompt: 'attr', regions: [] });
+    expect(k.key('Space', karma)).toEqual({ kind: 'menuKey', key: 13 });
+    expect(k.key('Enter', karma)).toEqual({ kind: 'menuKey', key: 13 });
+    expect(k.key('Space', attr)).toBeNull();
+    expect(k.key('ArrowRight', attr)).toEqual({ kind: 'menuKey', key: MENU_KEYS.ArrowRight });
   });
 });

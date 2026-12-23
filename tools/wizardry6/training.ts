@@ -4,8 +4,8 @@
  * `__tests__/training.test.ts`): the 320 x 200 display and the pointer region table at every wait, the roster file, the record buffer and the log.
  *
  *  - `trainingMenu`: LAB_1285 with its item menu LAB_105D, input loop LAB_1047 and frame LAB_1250 / LAB_1072;
- *  - create LAB_1251 (name line LAB_104D, name check LAB_124A, free slot LAB_1245) up to the call of the creation screens LAB_123C, which this
- *    port only announces (a `create` step: the screens themselves are not ported);
+ *  - create LAB_1251 (name line LAB_104D, name check LAB_124A, free slot LAB_1245), then the creation screens LAB_123C (creation-screens.ts,
+ *    game-rules section 37; a caller that gives no `createScreens` gets a `create` step instead);
  *  - view LAB_1264, delete LAB_125C, rename LAB_125F, portrait LAB_1262 (picker LAB_122E);
  *  - the character picker LAB_126D / LAB_1265 and the record screen LAB_1256 (LAB_1223, LAB_1085, LAB_1089, LAB_108A, LAB_1152, LAB_1081).
  *
@@ -30,12 +30,16 @@ export const TR_ITEM = { create: 0, view: 1, delete: 2, rename: 3, portrait: 4, 
 export const TR = {
   record: -10452, karma: -10454, fixedPool: -10456, keys: -9920, flags: -29122, slots: -29128, pens: -31916, delayWord: -18604,
 } as const;
-const RS = 0x1b0;
+export const RS = 0x1b0;
 
 export interface TrWait {
-  kind: 'input' | 'line' | 'press';
-  prompt: 'menu' | 'roster' | 'portrait' | 'name' | 'record';
+  /** `karma`: the creation's karma roll, which the game re-rolls until a key or click (creation-screens.ts) */
+  kind: 'input' | 'line' | 'press' | 'karma';
+  prompt: 'menu' | 'roster' | 'portrait' | 'name' | 'record' | 'race' | 'gender' | 'class' | 'attr' | 'karma' | 'skill' | 'realm' | 'list' | 'confirm';
   regions: [number, number, number, number][];
+  /** a karma wait: one more pass of the game's roll loop (rolls on the run's generator and redraws the number); the input that ends the wait
+   *  carries the number of passes made as `polls` */
+  spin?: () => void;
 }
 /**
  * `loop`: the menu is back at its head with everything of the last action written; `delay`: the game's timed pause over the display as it stands
@@ -54,17 +58,19 @@ export interface TrCtx {
   write(slot: number, rec: Uint8Array): void;
   /** LAB_1223: portrait `id` into the tiles of position 0 (font 2, tiles 72..80) */
   portrait(id: number): void;
+  /** LAB_123C, the creation screens (creation-screens.ts). Without it the menu only announces the call (a `create` step) */
+  createScreens?: (c: TrCtx, wins: Wins, name: string, slot: number) => TrGen<void>;
 }
 
-interface Wins { top: W6Win; low: W6Win; panel: W6Win }
+export interface Wins { top: W6Win; low: W6Win; panel: W6Win }
 
 const s16 = (v: number) => (v << 16) >> 16;
 const trunc = Math.trunc;
-const W = (c: TrCtx, d: number) => s16(c.m.u16(c.a4 + d));
-const w = (c: TrCtx, d: number, v: number) => c.m.w16(c.a4 + d, v & 0xffff);
-const text = (c: TrCtx, id: number) => load(c, id);
-const mouse = (c: TrCtx) => W(c, MD.mouse) !== 0;
-function region(c: TrCtx, k: number, x0: number, y0: number, x1: number, y1: number): void {
+export const W = (c: TrCtx, d: number) => s16(c.m.u16(c.a4 + d));
+export const w = (c: TrCtx, d: number, v: number) => c.m.w16(c.a4 + d, v & 0xffff);
+export const text = (c: TrCtx, id: number) => load(c, id);
+export const mouse = (c: TrCtx) => W(c, MD.mouse) !== 0;
+export function region(c: TrCtx, k: number, x0: number, y0: number, x1: number, y1: number): void {
   const a = c.a4 + MD.regions + 4 * k;
   c.m.w8(a, x0 & 0xff); c.m.w8(a + 1, y0 & 0xff); c.m.w8(a + 2, x1 & 0xff); c.m.w8(a + 3, y1 & 0xff);
 }
@@ -78,8 +84,8 @@ const chars = (b: Uint8Array): string => String.fromCharCode(...b);
 const sheetCtx = (c: TrCtx) => ({ s: c.s, fx: c.fx }) as unknown as SheetCtx;
 
 // the record buffer
-const rec = (c: TrCtx, o: number) => c.m.u8(c.a4 + TR.record + o);
-const rec16 = (c: TrCtx, o: number) => s16(c.m.u16(c.a4 + TR.record + o));
+export const rec = (c: TrCtx, o: number) => c.m.u8(c.a4 + TR.record + o);
+export const rec16 = (c: TrCtx, o: number) => s16(c.m.u16(c.a4 + TR.record + o));
 const rec32 = (c: TrCtx, o: number) => c.m.u32(c.a4 + TR.record + o) | 0;
 function readRecord(c: TrCtx, slot: number): void { c.record(slot).subarray(0, RS).forEach((b, k) => c.m.w8(c.a4 + TR.record + k, b)); }
 function writeRecord(c: TrCtx, slot: number): void { c.write(slot, Uint8Array.from({ length: RS }, (_, k) => rec(c, k))); }
@@ -87,7 +93,7 @@ function writeRecord(c: TrCtx, slot: number): void { c.write(slot, Uint8Array.fr
 // ---- input and the item menu -----------------------------------------------------------------------------------------------------------------------------------
 
 /** LAB_1047 (CODE+0x29bfe): the index of a key of the key string, or of the region clicked in mouse mode */
-function* input(c: TrCtx, prompt: TrWait['prompt']): TrGen<{ k: number; click: boolean }> {
+export function* input(c: TrCtx, prompt: TrWait['prompt']): TrGen<{ k: number; click: boolean }> {
   w(c, MD.clicked, 0);
   for (;;) {
     const inp = yield { kind: 'input', prompt, regions: regionsOf(c.m, c.a4) };
@@ -103,7 +109,8 @@ function* input(c: TrCtx, prompt: TrWait['prompt']): TrGen<{ k: number; click: b
 }
 
 /** LAB_105D (CODE+0x29e64): the items of `flags` (1 = shown, -1 = end) from message `base`, `rows` to a column; returns the item's index */
-function* menu(c: TrCtx, win: W6Win, base: number, flags: readonly number[], x0: number, y0: number, colStep: number, rows: number, colour: number, sel: number): TrGen<number> {
+export function* menu(c: TrCtx, win: W6Win, base: number, flags: readonly number[], x0: number, y0: number, colStep: number, rows: number, colour: number, sel: number,
+  prompt: TrWait['prompt'] = 'menu'): TrGen<number> {
   const { s } = c;
   const pos = (n: number) => ({ x: trunc(n / rows) * colStep + x0, y: (n % rows) + y0 });
   const items: { at: number; t: Uint8Array }[] = [];
@@ -121,7 +128,7 @@ function* menu(c: TrCtx, win: W6Win, base: number, flags: readonly number[], x0:
   const plain = () => { goto(sel); s.putsTile(win, items[sel]?.t ?? '', 3); };
   for (;;) {
     if (!mouse(c)) { goto(sel); s.putsText(win, items[sel]?.t ?? '', -colour); }
-    const r = yield* input(c, 'menu');
+    const r = yield* input(c, prompt);
     if (r.click) return items[r.k]?.at ?? 0;
     if (r.k === 1) { if (sel - rows >= 0) { plain(); sel -= rows; } }
     else if (r.k === 2) { if (sel % rows > 0) { plain(); sel--; } }
@@ -134,12 +141,12 @@ function* menu(c: TrCtx, win: W6Win, base: number, flags: readonly number[], x0:
 // ---- drawing -----------------------------------------------------------------------------------------------------------------------------------------------------
 
 /** LAB_106E: the top window's row 5 right of the frame blanked */
-function clearTitle(c: TrCtx, top: W6Win): void {
+export function clearTitle(c: TrCtx, top: W6Win): void {
   c.s.gotoxy(top, 0x15, 5);
   do c.s.putTile(top, 0x20, 3); while (top.cx < 0x27);
 }
 /** LAB_1070: message `id` centred on that row */
-function title(c: TrCtx, top: W6Win, id: number): void {
+export function title(c: TrCtx, top: W6Win, id: number): void {
   clearTitle(c, top);
   const t = text(c, id);
   c.s.gotoxy(top, 30 - trunc((t.length + 1) / 2), 5);
@@ -147,7 +154,7 @@ function title(c: TrCtx, top: W6Win, id: number): void {
 }
 
 /** LAB_1072: the record screen's frame, written into the deferred top window's cells */
-function frame(c: TrCtx, win: W6Win): void {
+export function frame(c: TrCtx, win: W6Win): void {
   const t = (x: number, y: number, v: number) => cell(win, x, y, v);
   t(0, 0, 1); t(39, 0, 3); t(0, 19, 6);
   for (let x = 1; x < 39; x++) t(x, 0, 2);
@@ -171,7 +178,7 @@ function frame(c: TrCtx, win: W6Win): void {
 }
 
 /** LAB_1250(top, low): the two windows and the panel emptied, the frame drawn */
-function screenStart(c: TrCtx, { top, low, panel }: Wins): void {
+export function screenStart(c: TrCtx, { top, low, panel }: Wins): void {
   const { s } = c;
   s.fill(top, 0, 1, 0);
   s.fill(low, 0x20, 3, 0);
@@ -183,16 +190,16 @@ function screenStart(c: TrCtx, { top, low, panel }: Wins): void {
 }
 
 /** LAB_1085(win, x, y): the portrait's 3 x 3 tiles */
-function portraitTiles(c: TrCtx, win: W6Win, x: number, y: number): void {
+export function portraitTiles(c: TrCtx, win: W6Win, x: number, y: number): void {
   for (let r = 0; r < 3; r++) {
     c.s.gotoxy(win, x, y + r);
     for (let i = 0; i < 3; i++) c.s.putTile(win, 72 + 3 * r + i, 2);
   }
 }
 
-const say = (c: TrCtx, win: W6Win, id: number, x: number, y: number, colour: number) => { c.s.gotoxy(win, x, y); c.s.putsText(win, text(c, id), colour); };
-const bump = (win: W6Win, n = 1) => { win.cx = (win.cx + n) & 0xff; };
-const number = (c: TrCtx, win: W6Win, n: number, width: number, pen: number) => num(sheetCtx(c), win, n, width, pen);
+export const say = (c: TrCtx, win: W6Win, id: number, x: number, y: number, colour: number) => { c.s.gotoxy(win, x, y); c.s.putsText(win, text(c, id), colour); };
+export const bump = (win: W6Win, n = 1) => { win.cx = (win.cx + n) & 0xff; };
+export const number = (c: TrCtx, win: W6Win, n: number, width: number, pen: number) => num(sheetCtx(c), win, n, width, pen);
 /** LAB_1089: name, gender and race, class */
 function identity(c: TrCtx, top: W6Win): void {
   const { s } = c;
@@ -205,7 +212,7 @@ function identity(c: TrCtx, top: W6Win): void {
 }
 
 /** LAB_108A with LAB_1081: age, level, rank, experience, gold, the icons and the six spell point pools */
-function stats(c: TrCtx, top: W6Win): void {
+export function stats(c: TrCtx, top: W6Win): void {
   const { s } = c;
   s.gotoxy(top, 4, 1); s.putsText(top, cstr(c, c.a4 + TR.record, RS), 5);
   s.gotoxy(top, 4, 2); s.putText(top, 0x1e, 5); number(c, top, s16(trunc(rec32(c, 8) / 365)), 3, 14);
@@ -217,6 +224,12 @@ function stats(c: TrCtx, top: W6Win): void {
   say(c, top, TR_MSG.labels + 2, 25, 2, 14); bump(top); number(c, top, rec32(c, 12), 10, 6);
   say(c, top, TR_MSG.labels + 3, 25, 3, 14); bump(top); number(c, top, rec32(c, 16), 10, 6);
   ([[1, 14, 0x23], [1, 16, 0x24], [1, 18, 0x25], [11, 14, 0x26], [11, 16, 0x27], [11, 18, 0x28]] as const).forEach(([x, y, t]) => { s.gotoxy(top, x, y); s.putTile(top, t, 2); });
+  pools(c, top);
+}
+
+/** LAB_1081: the six spell point pools, current / maximum */
+export function pools(c: TrCtx, top: W6Win): void {
+  const { s } = c;
   for (let k = 0; k < 6; k++) {
     const pen = W(c, TR.pens + 2 * k);
     s.gotoxy(top, k < 3 ? 3 : 13, (k % 3) * 2 + 14);
@@ -227,7 +240,7 @@ function stats(c: TrCtx, top: W6Win): void {
 }
 
 /** LAB_1152: the eight attributes, the bonus pool while there is one (creation), hit points and stamina */
-function attributes(c: TrCtx, top: W6Win): void {
+export function attributes(c: TrCtx, top: W6Win): void {
   const { s } = c;
   for (let i = 0; i < 8; i++) { say(c, top, TR_MSG.attrs + i, 1, i + 5, 5); bump(top); number(c, top, rec(c, 300 + i), 2, 1); }
   if (W(c, TR.karma) >= 0) { s.gotoxy(top, 10, 11); printMessage(s, TR_MSG.karma, top, 0xfff9, c.msg); bump(top); number(c, top, W(c, TR.karma), 2, 7); }
@@ -406,6 +419,7 @@ function* create(c: TrCtx, wins: Wins): TrGen<void> {
   w(c, TR.fixedPool, 0);
   if (!name) return;
   if (nameTaken(c, name)) yield* refuseName(c, wins);
+  else if (c.createScreens) yield* c.createScreens(c, wins, name, slot);
   else yield { kind: 'create', name, slot };
 }
 
@@ -442,7 +456,7 @@ function* rename(c: TrCtx, wins: Wins, slot: number): TrGen<void> {
 }
 
 /** LAB_122E: previous / next over the 42 portraits in the panel, done */
-function* portraitPick(c: TrCtx, { top, low, panel }: Wins): TrGen<void> {
+export function* portraitPick(c: TrCtx, { top, low, panel }: Wins): TrGen<void> {
   const { s } = c;
   s.fill(panel, 0x20, 3, 0); s.redraw(panel);
   s.fill(low, 0x20, 3, 0); s.redraw(low);

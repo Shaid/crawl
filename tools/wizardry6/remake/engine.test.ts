@@ -2,6 +2,7 @@
  * Wizardry 6 remake engine: scripted scenarios on the user's own retail files and the walker's generated level files (skipped when either is absent: nothing retail is committed),
  * parity of the engine against driving the verified rules directly (`combat-sim.ts`, `movement.ts`), and null controls. Run: `npx vitest run tools/wizardry6/remake`.
  */
+import { createCharacter, creationKey, leaveRosterMenu, toRosterMenu } from './create-drive';
 import { describe, expect, it } from 'vitest';
 import { LAYOUT } from '../combat-sim';
 import { A4, L3_BASE, L3_STRIDE, L2_BASE, L2_STRIDE } from './image';
@@ -701,26 +702,7 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
   });
 
   describe('new game: the roster screen and character creation (game-rules 13)', () => {
-    /** one command from a fixed policy over the view: first offered entry, spend the pools, keep the first karma, first spell, save */
-    const policy = (st: W6State, i: number): W6Cmd => {
-      const cg = E.view(st).create!.cg!;
-      switch (cg.stage) {
-        case 'race': case 'gender': case 'class': return { kind: 'cg', op: 'choose', v: cg.offered.findIndex(f => f === 1) };
-        case 'confirm': return { kind: 'cg', op: 'choose', v: 0 };
-        case 'attr': return { kind: 'cg', op: 'cmd', v: cg.pool <= 0 ? 5 : i % 3 === 2 ? 4 : 3 };
-        case 'skill': return { kind: 'cg', op: 'cmd', v: cg.skills.points <= 0 || !cg.skills.list.length ? 5 : i % 3 === 2 ? 4 : 3 };
-        case 'portrait': return { kind: 'cg', op: 'cmd', v: 5 };
-        case 'karma': return { kind: 'cg', op: 'karma', v: 1 };
-        case 'spell': return { kind: 'cg', op: 'spell', v: cg.spells.candidates[0].id };
-        default: throw new Error(cg.stage);
-      }
-    };
-    const create = (st: W6State, name: string, stopAfter = Infinity): number => {
-      run(st, { kind: 'cgNew', name });
-      let n = 0;
-      while (E.view(st).create!.cg && n < stopAfter) { run(st, policy(st, n)); n++; if (n > 2000) throw new Error('creation did not end'); }
-      return n;
-    };
+    const create = (st: W6State, name: string) => { toRosterMenu(E, st); createCharacter(E, st, name); leaveRosterMenu(E, st); };
     it('starts at the roster; a created character is saved to the roster file, joins the party and the party enters the dungeon', () => {
       const st = E.newGame(world, 7);
       expect(st.mode).toBe('create');
@@ -731,7 +713,6 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
       expect(r.length).toBe(before + 1);
       const mine = r.find(x => x.name === 'TESTA')!;
       expect(mine.level).toBe(1);
-      expect(whats(run(st, { kind: 'cgNew', name: 'TESTA' }))).toEqual(['refused']);   // the name check
       run(st, { kind: 'partyAdd', slot: mine.slot });
       expect(E.view(st).create!.roster.find(x => x.slot === mine.slot)!.inParty).toBe(true);
       expect(whats(run(st, { kind: 'begin' }))).toContain('begin');
@@ -743,10 +724,11 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     });
     it('a save in the middle of creation restores to the same state and plays on byte-equal', () => {
       const a = E.newGame(world, 11);
-      create(a, 'MID', 6);
+      toRosterMenu(E, a);
+      createCharacter(E, a, 'MID', 6);
       const b = E.restore(world, E.save(a));
       expect(snapshot(b)).toBe(snapshot(a));
-      for (let i = 0; E.view(a).create!.cg; i++) { const c = policy(a, i + 6); run(a, c); run(b, c); }
+      for (let i = 0; E.view(a).create!.wait!.prompt !== 'menu' && i < 3000; i++) { const c = creationKey(E, a, i); run(a, c); run(b, c); }
       expect(snapshot(b)).toBe(snapshot(a));
       expect(memEq(a.m, b.m)).toBe(true);
     });
