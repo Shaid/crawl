@@ -1290,6 +1290,8 @@ function newGameState(world: W6World, seed: number, opts?: W6NewGame): W6State {
   m.w16(G(-15306), party.length);
   const c = ctx(st);
   party.forEach((t, i) => writeCharacter(c, i, t, id => itemRecord(world, id), lootItem(world), world.equip));
+  // formation positions 0..n-1 (engine choice; screens such as the rest screen take each member's portrait tiles from them)
+  party.forEach((_, i) => m.w16(G(-15318) + 2 * i, i));
   enterDungeon(st);
   st.tick = 0; m.wrote.clear();
   return st;
