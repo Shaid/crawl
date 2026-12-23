@@ -9,6 +9,7 @@ import { A4, L3_BASE, L3_STRIDE, L2_BASE, L2_STRIDE } from './image';
 import { fileSetFromMap } from '../../remake/engine';
 import { roundEnd, roundStart, type RoundCtx } from '../round-end';
 import { CombatWorld } from '../combat-sim';
+import { SceneClock, withPresentation } from '../sound-calls';
 import { arrive, tryMove, W6TriggerState } from '../movement';
 import { W6Rng } from '../rules';
 import { makeEngine, sceneCtxOf, seedToRng, stepState, REQUIRED, level as engineLevel, type W6Cmd, type W6Event, type W6State, type W6World, describeEvent } from './engine';
@@ -320,6 +321,23 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     expect(at.every((t, k) => k === 0 || t >= at[k - 1]!)).toBe(true);
   });
 
+  it('the round runs the scene\'s clock: every monster that falls is heard vanishing (sound 5), inside the round\'s time (game-rules 45)', () => {
+    let kills = 0;
+    for (let seed = 1; seed < 7; seed++) {
+      const st = fight(seed, 5);
+      if (st.mode !== 'combat') continue;
+      const ev = run(st, { kind: 'round' }), clock = ev.find(e => e.what === 'round-clock')!;
+      const names = E.view(st).party.map(p => p.name);
+      const dead = ev.filter(e => e.what === 'attack' && e.killed && !names.includes(String(e.target))).length;
+      const five = ev.filter(e => e.what === 'sound' && e.routine === 'round' && e.n === 5);
+      if (!ev.some(e => e.what === 'cast' || e.what === 'breath')) expect(five.length).toBe(dead);
+      expect(five.every(e => Number(e.atMs) > 0 && Number(e.atMs) <= Number(clock.ms))).toBe(true);
+      expect((clock.delays as [number, number][]).every(([a, b], k, l) => a < b && b <= Number(clock.ms) && (k === 0 || a >= l[k - 1]![1]))).toBe(true);
+      kills += dead;
+    }
+    expect(kills).toBeGreaterThan(0);
+  });
+
   it('a hopeless fight ends the game and the engine then refuses commands', () => {
     const st = fight(1, 100);
     const ev = play(st);
@@ -526,7 +544,7 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
         w.partyPolicy = () => ({ act: 'attack' });
         w.io = { loadMonster: () => undefined, formation: () => 0, picture: () => undefined };
         twin.m.w16(G(-18602), twin.m.u8(G(-29901)));   // the delay word the game holds from its loader (the engine copies it at each round)
-        w.gameRound();
+        withPresentation([], () => w.gameRound(), new SceneClock(twin.m, A4));   // with the round's scene clock, whose words the engine keeps as the game does (game-rules 45)
         // the round's end and the next one's start (round-end.ts, harness-checked), as the game runs them after every round
         twin.m.w16(G(-10862), 0); twin.m.w16(G(-10840), 0);
         const rc: RoundCtx = { c: { m: twin.m, rng: twin.rng, a4: A4 }, scene: sceneCtxOf(twin), fx: [], loadSample: () => undefined, sound: () => undefined };

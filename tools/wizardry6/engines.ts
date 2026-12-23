@@ -11,6 +11,7 @@
  */
 import { applyStatus, resistScale, s16, setStatus, spellDamage, type Effect } from './combat.ts';
 import { buffCounter } from './spells.ts';
+import { delay27, delayCall, delayOf, presenting } from './sound-calls.ts';
 import { type Ctx, grpBase, groupCount, member, recBase } from './planner.ts';
 
 const tdiv = (a: number, b: number): number => Math.trunc(a / b);
@@ -39,17 +40,18 @@ export function shield(c: Ctx, g: number, elem: number, val: number): number {
 
 const sync = (fx: Effect[], g: number, idx: number): void => { if (g === 0) fx.push(['psync', hex16(idx) + hex16(0)]); };
 
+/** A4-18602 / 2 (the options' delay word), read only while the presentation calls are recorded */
+const wait2 = (c: Ctx): void => { delayCall(delayOf(c.m.u16(c.a4 - 18602), 2)); };
+/** LAB_0E61 (CODE+0x2361e): the line of a shield that took something off (one of the `pairs` changed) */
+const shieldLine = (c: Ctx, ...pairs: [number, number][]): void => { if (presenting() && pairs.some(([a, b]) => s16(a) !== s16(b))) { delay27(2); wait2(c); } };
+
 /** Run LAB_0E4F for one target and execute the SetStatus it asks for on a kill. Returns the damage. */
 export function damageOne(c: Ctx, fx: Effect[], g: number, t: number, d1: number, sides: number, d2: number, res: number, mod: number): number {
-  const r = spellDamage(c.m, c.rng, c.a4, g, t, d1, sides, d2, res, mod);
-  for (const [name, hex] of r.fx) {
-    if (name === 'set_status') setStatus(c.m, c.rng, c.a4, hexWords(hex));
-  }
+  const r = spellDamage(c.m, c.rng, c.a4, g, t, d1, sides, d2, res, mod, true);
   // LAB_0E4F itself refreshes a wounded (still standing) party member's panel with psync(idx, 1)
   if (g === 0 && s16(r.dmg) > 0 && c.m.s16(member(c, 0, t) + 2) > 0) fx.push(['psync', hex16(t) + hex16(1)]);
   return r.dmg;
 }
-const hexWords = (h: string): number[] => (h.match(/.{4}/g) ?? []).map((x) => parseInt(x, 16));
 
 /** Apply `f` to the single target t >= 0, or to the area picked by a negative t. */
 function eachTarget(c: Ctx, g: number, t: number, f: (idx: number) => void): void {
@@ -66,6 +68,7 @@ export function areaDamage(c: Ctx, w0: number[], fx: Effect[]): void {
   const [g, t, d1, d2, cnt2, res, mod] = w0.map(s16);
   const v1 = s16(d1) > 0 ? shield(c, g, res, d1) : d1;
   const v2 = s16(d2) > 0 ? shield(c, g, res, d2) : d2;
+  shieldLine(c, [v1, d1], [v2, d2]);
   eachTarget(c, g, t, (i) => { damageOne(c, fx, g, i, v1, v2, cnt2, res, mod); sync(fx, g, i); });
 }
 
@@ -76,9 +79,11 @@ export function areaStatus(c: Ctx, w0: number[], fx: Effect[]): void {
   const [g, t, msg, res, slot, mod, kill, d1, d2, cc, w7, w8] = w0.map(s16);
   const v1 = s16(d1) > 0 ? shield(c, g, res, d1) : d1;
   const v2 = s16(d2) > 0 ? shield(c, g, res, d2) : d2;
+  shieldLine(c, [v1, d1], [v2, d2]);
   eachTarget(c, g, t, (i) => {
-    if (s16(kill) === 1) setStatus(m, c.rng, a4, [g, i, msg, res, slot, mod, w7, w8]);
-    else applyStatus(m, c.rng, a4, g, i, res, slot, mod, v1, v2, cc);
+    // the last word 1: a target that resists gets its line too
+    if (s16(kill) === 1) setStatus(m, c.rng, a4, [g, i, msg, res, slot, mod, w7, w8, 0x0d4a, 1]);
+    else applyStatus(m, c.rng, a4, g, i, res, slot, mod, v1, v2, cc, 1);
     sync(fx, g, i);
   });
 }
@@ -94,6 +99,7 @@ export function areaStatus2(c: Ctx, w0: number[], fx: Effect[]): void {
   const [g, t, msg, res, cnt2, mod, , , slot, kill, , , cc, w7, w8] = w;
   const sh = (x: number) => (s16(x) > 0 ? shield(c, g, res, x) : x);
   const v1 = sh(w[6]), v2 = sh(w[7]), v3 = sh(w[10]), v4 = sh(w[11]);
+  shieldLine(c, [v1, w[6]], [v2, w[7]], [v3, w[10]], [v4, w[11]]);
   eachTarget(c, g, t, (i) => {
     const r = damageOne(c, fx, g, i, v1, v2, cnt2, res, mod);
     if (s16(r) > 0) {
@@ -123,7 +129,10 @@ export function groupMembers(c: Ctx, w0: number[], fx: Effect[]): void {
   const [g, a10, a12, a14, a16, a18, a20, a22, a24, a26, a28] = w0.map(s16);
   let lim = 0;
   if (s16(a14) === 3 && s16(a18) === 1) {
-    if (s16(a12) === 5 && Math.floor(m.u8(grpBase(c, g) + 399) / 5) > (a20 & 0xffff)) return;
+    if (s16(a12) === 5 && Math.floor(m.u8(grpBase(c, g) + 399) / 5) > (a20 & 0xffff)) {
+      if (presenting()) { delay27(2); wait2(c); }   // CODE+0x23e2a: message 0xc8c
+      return;
+    }
     if (s16(a12) === 5) lim = 2;
     if (s16(a12) === 11) lim = 3;
   }
@@ -164,9 +173,10 @@ export function groupWeak(c: Ctx, w0: number[], fx: Effect[]): void {
   for (let i = start; i < start + n; i++) {
     const M = member(c, g, i);
     if (m.u8(M + 34) >= 3 || m.u8(M + 43) !== 0) continue;
+    if (presenting()) delayCall(1);   // CODE+0x24126
     const v = resistScale(m, rng, c.a4, g, mag, 3, mod);
-    if (v <= 0) continue;
-    if (rng.random(100) <= m.u8(recBase(c, g) + 151) - mod) continue;
+    // LAB_0ED0: the 'resisted' line
+    if (v <= 0 || rng.random(100) <= m.u8(recBase(c, g) + 151) - mod) { if (presenting()) wait2(c); continue; }
     if (mode === 1) {
       const h = tdiv(v - 1, 2) + 1;
       m.w8(M + 40, buffCounter(h, s8(m.u8(M + 40)), 1));
@@ -183,6 +193,7 @@ export function groupWeak(c: Ctx, w0: number[], fx: Effect[]): void {
       }
     }
     sync(fx, g, i);
+    if (presenting()) wait2(c);
   }
 }
 
@@ -216,6 +227,6 @@ export function groupPrismic(c: Ctx, w0: number[], fx: Effect[]): void {
         case 8: st([0xd9d, 11, 2, mod - 25, 1, 0, 0, 0, 14, 6]); break;
         default: dmg(4, 7, a, 1); break;
       }
-    }
+    } else if (presenting() && m.u8(member(c, g, i) + 34) < 3 && m.u8(member(c, g, i) + 43) === 0) { delayCall(1); wait2(c); }   // LAB_0EDC: 'resisted'
   }
 }

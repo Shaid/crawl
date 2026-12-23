@@ -21,6 +21,7 @@ import { W6TriggerState, type W6LevelLinks } from '../movement';
 import type { CellPlanes } from '../evaluate-cell';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { W6Engine, npcDeps, viewPlanes, type W6State, type W6View } from './engine';
+import { MENU_KEYS } from './menu';
 import { screenKey, playScreenOf, drawTop, shownCells, topInputs } from './screen-view';
 import { W6MessageLayer, type W6Live } from './msg-layer';
 import type { W6Event } from './engine';
@@ -141,9 +142,22 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   const disk = ctx.store?.get('savegame');
   if (disk && disk !== st00.disk) ctx.command({ kind: 'disk', data: disk });
   layer.onSound = x => (x.kind === 'load' ? player?.load(x.n) : sound(x.n));
-  // the round's sounds (game-rules 28): each at its `atMs` after the round's command, the time the game's delays before it take; the shell's clock
+  // the round's sounds (game-rules 28, 45): each at its `atMs` after the round's command, the time the game's delays before it take; the shell's clock
   let clock = 0;
-  const queued: { n: number; at: number }[] = [];
+  const queued: { n: number; at: number; sample?: true }[] = [];
+  let delays: [number, number][] = [];   // the round's delays, on the same clock
+  /** what is left of a round whose time was not waited for: its sounds are dropped, a fight's next sample is still loaded */
+  const cutRound = () => { for (const q of queued.splice(0)) if (q.sample) player?.load(q.n); delays = []; };
+  /** a click or Return ends the delay under way (LAB_0E21's key and mouse tests): what follows comes that much earlier */
+  const hurry = () => {
+    // the fight is over: the treasure lines are up at once here (engine choice), so the first input drops what is left of its last round
+    if ((ctx.state() as W6State).mode !== 'combat') { cutRound(); return; }
+    const d = queued.length ? delays.find(([a, b]) => a <= clock && clock < b) : undefined;
+    if (!d) return;
+    const cut = d[1] - clock;
+    for (const q of queued) q.at = Math.max(clock, q.at - cut);
+    delays = delays.filter(x => x !== d).map(([a, b]) => (a >= d[1] ? [a - cut, b - cut] : [a, b]));
+  };
   layer.sampleSlot = () => player?.dev.sample ?? -1;
   // the live inputs of the view renderer (game-rules 21.1): the maze block in memory for the level shown, the torch and door frames
   const attach = (gv: GameView) => (gv instanceof Wizardry6View ? () => {
@@ -216,12 +230,15 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       if (doorAnim) { held.push(...evs); evs = []; } else if (held.length) evs = [...held.splice(0), ...evs];
       // the engine's sound calls (NPC, entities, traps, locks, refusals), in order; a sample event is the loader's, the sound comes later as 14
       clock += fr.dtMs;
-      for (const e of evs) if (e.what === 'sound' && e.routine !== 'chest') {
-        if (e.sample !== undefined) player?.load(Number(e.sample));
-        else if (typeof e.atMs === 'number' && e.atMs > 0) queued.push({ n: Number(e.n), at: clock + e.atMs });
-        else sound(Number(e.n));
+      for (const e of evs) {
+        if (e.what === 'round-clock') { cutRound(); delays = (e.delays as [number, number][]).map(([a, b]) => [clock + a, clock + b]); }   // a new round: the last one is over
+        if (e.what !== 'sound' || e.routine === 'chest') continue;
+        const sample = e.sample !== undefined, n = Number(sample ? e.sample : e.n);
+        if (typeof e.atMs === 'number' && e.atMs > 0) queued.push({ n, at: clock + e.atMs, ...(sample ? { sample } : {}) });
+        else if (sample) player?.load(n);
+        else sound(n);
       }
-      for (let k = 0; k < queued.length;) if (queued[k]!.at <= clock) sound(queued.splice(k, 1)[0]!.n); else k++;
+      while (queued.length && queued[0]!.at <= clock) { const q = queued.shift()!; if (q.sample) player?.load(q.n); else sound(q.n); }
       // a move or turn clears the loop's tick counter: its first iteration flips the torch at once (CODE+0x1409a / 0x140b4, then LAB_079B)
       for (const e of evs) if (TICK_RESET.has(e.what) && st0.mode === 'explore') { layer.ticker.tick = 0; toggle ^= 1; lastTick = 0; if (live) { drawTop(st0, live, toggle); layer.version++; } }
       walkerRender(view, fr);
@@ -338,6 +355,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     surface.pointer = e => {
       if (e.type !== 'down' || e.button !== 'left') return;
       const st = ctx.state() as W6State;
+      hurry();
       if (doors) return;
       if (atMenu(st)) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y), ...polls() }); karma = null; return; }
       if (resting) { restStop(true); return; }
@@ -381,6 +399,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     const prev = surface.key?.bind(surface);
     surface.key = e => {
       if (doors) return true;
+      if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter' || (ctx.state() as W6State).mode !== 'combat')) hurry();
       if (resting) { if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter')) restStop(false); return true; }
       if (atMenu(ctx.state() as W6State)) {
         if (e.type === 'down') {
@@ -401,6 +420,11 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       if (v.mode === 'npc') { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
       // SPELL / USE outside combat: the picks take the game's keys; in exploring, 1-6 select the member, C casts, T uses (keys.ts)
       if (v.mode === 'camp' || v.mode === 'options' || v.mode === 'levelup' || v.mode === 'chest' || v.mode === 'puzzle' || (v.mode === 'explore' && /^(Digit[1-6]|KeyC|KeyT|Enter|NumpadEnter)$/.test(e.code))) { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c.kind === 'options' ? { ...c, paced: true } : c); } return true; }
+      // in a fight the order menu (LAB_0C05) takes its keys, once the monsters stand; the other keys stay the shell's (Space: a round without orders, debug)
+      if (v.mode === 'combat' && v.fight?.menu && MENU_KEYS[e.code] !== undefined) {
+        if (e.type === 'down' && scene?.entryDone) { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
+        return true;
+      }
       if (v.mode !== 'create') return prev ? prev(e) : false;
       if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
       return true;

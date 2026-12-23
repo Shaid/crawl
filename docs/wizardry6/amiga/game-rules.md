@@ -22,6 +22,10 @@ Exported tables (`buildAssets`, `tools/wizardry6/rules-tables.ts`): `public/asse
 | 3 Spells and skills | 82-row spell table (realm, level, SP cost, caster mask) and who-can-learn mask (code + data); caster groups; spell tier from skill (`skill/18+1`); SP pools per realm; known-spell bitset; skill array offsets and the 30 skill names | per-spell effects (`CODE+0x289a4`, `0x27b26`, `0x2ebb6`, `0x2ef36`), skill use and skill-point award, mapping of class to caster group |
 | 4 World | chest trap names, loot table drives chest contents (code/data) | rest, food, poison, doors/traps beyond movement, the 19 stubbed entity kinds, scripted events (section 6) |
 
+## 2026-12-23 status summary (pass 37)
+
+Every sound and delay call of a combat round is made by the ports and equals the game's, down to the scene step each sound falls on (section 45). The chest after a fight, treasure spots and the level-up screens were checked in a browser (45.4). Not drawn yet: the scene's pictures during a round (`w6-sound-round-pictures`).
+
 ## 2026-12-14 status summary (pass 24)
 
 Spells and items can be used outside combat (section 29): the options menu's SPELL / USE path, `LAB_1DA6` -> `LAB_1F67` (cast) / `LAB_1F42` (use) with the camp member pick, KNOCK-KNOCK, key items, level keys and the result line, is harness-verified (90 synthetic vectors with 58 effect cases + 30 retail-hash vectors, all equal) and runs in the engine's `camp` mode. Correction: `LAB_1D0D` / `LAB_1CCB` are the chest menu's SPELL, not the camp's. Open: none of the two left then: the options menu is section 30, WIZARD EYE's map section 43.
@@ -30,7 +34,7 @@ Pass 23: Fights now have their round sounds, and the NPC meeting's scene draws o
 
 * **Round sounds:** the attack, weapon effects, status line, spell damage, executor and round driver make their sound and delay calls at the game's points, with the game's arguments. They equal the game's call stream on all 414 combat vectors re-run under Unicorn. The engine sends them as timed sound events (step length hyp); the shell plays them.
 * **Meeting scene:** the engine runs the scene's routines on the meeting's memory and generator. Whole meetings with the scene live under Unicorn give the same generator at every wait (40 vectors).
-* **Open:** the spell, breath and item routines' own calls (`w6-sound-combat-calls-2`).
+* The spell, breath and item routines' own calls: done in pass 37, section 45.
 
 ## 2026-12-14 status summary (pass 22)
 
@@ -1671,7 +1675,7 @@ The callers:
 | 14 | a loaded sample: the box `~` code with a byte of 14 and up, pits (kind 9), the NPC's sound, the combat entry |
 | any | entity operands (kinds 9, 11, 22, 23) |
 
-The combat round's own sites (CODE+0x205cc-0x235ca) are in the round ports since pass 23 (section 28); the spell, breath and item routines' sites are open (`w6-sound-combat-calls-2`).
+The combat round's own sites (CODE+0x205cc-0x235ca) are in the round ports since pass 23 (section 28); the spell, breath and item routines' sites since pass 37 (section 45).
 
 ### 27.6 Grades
 
@@ -1731,7 +1735,7 @@ The round ports were harnessed with the sound player, the delays and the scene s
 | Routine | Calls |
 |---|---|
 | Attack `LAB_0CD0` (CODE+0x1f33e), preamble | A party member's thrown or shot item (kind 4 or 8) has an animation kind by its item subtype (slot byte +5: 0 -> 5, 6 -> 10, 18 -> 13, 20 -> 11, 21 -> 12, 22 / 83 -> 7, 23 -> 9, 32 / 100 / 101 -> 14, 34 -> 3); a monster's ranged attack by record byte +0x83+hand (2 -> 6, 7 -> 9, 9 / 10 -> 10, 13 / 18 / 19 / 24 -> 8, 28 -> 12, 32 -> 14). With a kind, the missile animation `LAB_0EE1` runs (below) |
-| `LAB_0EE1` (CODE+0x24862) -> `LAB_0D9F` (CODE+0x21940) | nothing when A4-10484 is 1, or when a party member aims at the party; else the scene to its frame end, sound A4-10486, three scene steps, and with the item's spell `LAB_0E21(2)` |
+| `LAB_0EE1` (CODE+0x24862) -> `LAB_0D9F` (CODE+0x21940) | nothing when A4-10484 is 1, or when a party member aims at the party; else the scene to its frame end, sound A4-10486, three whole frames of 15 steps (**corrected in pass 37**: not three steps), and with the item's spell the hit's burst and `LAB_0E21(2)` |
 | Attack, before the strikes (`LAB_0D3E`, CODE+0x20588) | a monster with no animation whose record byte 210 is above 0, not 6 and equal to group 1's: sound 14 (the fight's sample); then `LAB_0E21(A4-18602 / 4)` |
 | Attack, each strike | without an animation sound 6; a dodged missile sound 7; a hit sound 7 before the damage dice; a kill `LAB_0E21(w / 4)` then SetStatus; a wound of a party member sound 2, then `LAB_0E21(w / 4)`, then the weapon's effects; after every strike `LAB_0E21(w / 4)` |
 | Weapon effects `LAB_0CBB` (CODE+0x1ede0) | case 5 (drain) with damage: `LAB_0E27(4)`, a party member's cry (sound 8 + gender byte +414), `LAB_0E21(w / 2)`; case 6 on a failed save: `LAB_0E27(4)`, `LAB_0E21(w / 4)` |
@@ -1744,7 +1748,7 @@ The round ports were harnessed with the sound player, the delays and the scene s
 
 w is A4-18602, the options' delay byte A4-29901 as a word (copied at CODE+0x48d4, 0x70e2, 0x12f1a, 0x131ae; **code**). `LAB_0E21(n)` (CODE+0x22afa) runs n x 10 steps of the round's scene, ended early by a click or Return; `LAB_0E27(n)` (CODE+0x22b52) is a window line and `LAB_0E21(1)`.
 
-`LAB_0FAA` (CODE+0x27a40, the round's message line) has its own calls: with its fourth word 1, `LAB_0E21(2)`, message 0xc80, `LAB_0E21(w / 2)`; else, for a monster whose record byte 210 is group 1's, A4-10486 = 14. The round driver pushes only three words, so the fourth is the caller's stack (**code**; not emitted). Only the breath `LAB_0FB1` calls it otherwise.
+`LAB_0FAA` (CODE+0x27a40, the round's message line) has its own calls: with its fourth word 1, `LAB_0E21(2)`, message 0xc80, `LAB_0E21(w / 2)`; else, for a monster whose record byte 210 is group 1's, A4-10486 = 14. The round driver pushes only three words; the fourth is then the driver's own local (**corrected in pass 37**, section 45.2). Only the breath `LAB_0FB1` calls it otherwise.
 
 ### 28.2 The harness
 
@@ -1815,6 +1819,8 @@ Test `__tests__/npc-meeting-scene.test.ts`. At every wait the generator, the pic
 | The 3D view redraw's write of A4-15104 during the meeting's scene | **hyp** (not read by the meeting) | stubbed in the harness, not made by the engine |
 
 ### 28.6 Open
+
+**Pass 37 (section 45) closed this list except the last point, the round's scene pictures during the delays (`w6-sound-round-pictures`), and ran the browser check.**
 
 * `w6-sound-combat-calls-2`:
   * the spell dispatcher's 46 `LAB_0EE1` calls (`LAB_0F06`);
@@ -2399,7 +2405,7 @@ Engine choices: a pause runs all its passes in the engine (a click in the shell 
 State 0xf (a fight won) and state 0x15 (a treasure spot) both run `LAB_1B3A`, which sets state 0x16 and plays, each with a pause:
 
 1. After a fight: the victory line, then the experience split `LAB_1D9A` over the members at condition 0 and its line.
-2. The treasure step `LAB_1D76` (a spot goes through `LAB_1DA4`). If record byte 39 names a chest, the chest screen of section 40 runs first. Leaving the chest ends the step: no items, no gold, no bonus. So a chest can follow a fight; its record decides.
+2. The treasure step `LAB_1D76` (a spot goes through `LAB_1DA4`). If record byte 39 names a chest, the chest screen of section 40 runs first. Leaving the chest ends the step: no items, no gold, no bonus. So the code lets a chest follow a fight. The shipped data does not use it: none of the 250 monster records names a chest treasure in bytes 162 / 163, the two a fight reads (pass 37, a check of the user's file).
 3. A treasure spot's own after-step `LAB_1D52` (section 20), with its message box.
 4. The roll of section 11.4: one line per found item, then the gold, the bonus experience and the share lines.
 5. With at least one item, the hand-out screen `LAB_1D2D`.
@@ -2505,6 +2511,73 @@ Engine choices (hyp): the message box is shown by the shell before the puzzle's 
 ### 44.5 Vectors
 
 `oracle/puzzle.py`, made-up worlds and text only, right and wrong ways. Committed: `puzzle-k12-vectors.json`, `puzzle-k13-vectors.json` (60 each). Full: `generated/puzzle-k12-full.json`, `generated/puzzle-k13-full.json` (200 each). `__tests__/puzzles.test.ts`; `remake/puzzle.test.ts` (made-up puzzles both ways; the user's own only left or answered with a made-up line).
+
+## 45. Pass 37 (2026-12-23): every sound and delay of the round, with the scene's clock
+
+Section 28 left out the calls of the spells, breath, items, hide, run and the vanish animation. They are now made by the ports and compared with the game with the delays run for real, so the time of each sound in scene steps is compared too. w = A4-18602.
+
+### 45.1 The scene as a clock (harness)
+
+- `LAB_0E13` (CODE+0x229e4) is one scene step. Its phase A4-15132 runs from -3 to 11: 15 steps are a frame.
+- Phase -3: plays sound 5 when A4-10458 is 1 and clears it, flips the torch A4-11736, counts A4-11734 modulo 3.
+- Phase -1: `LAB_0D90` (CODE+0x216c0) for each of the ten formation cells A4-10478 (2 rows of 5, -1 = nothing). A burst (a monster that vanished, a spell's hit) moves on one picture every third frame, asks for sound 5 at its second, and ends at 7 (row 0) or 5 (row 1).
+- `LAB_0E1F` (CODE+0x22ae0) runs the scene to the end of a frame. `LAB_0E21(n)` runs n x 10 steps and sets A4-10480 ("a delay ran").
+
+### 45.2 The calls (harness)
+
+| Routine | Calls |
+|---|---|
+| Spell dispatcher `LAB_0F06` | A4-10480 cleared; 46 of the 82 spells start with the missile animation `LAB_0EE1`, 21 of them with the hit's burst; spells 8 and 34 aim it at the other side instead of the target group; at the end `LAB_0E21(w / 2)` if no delay ran. Spell 28: `LAB_0E27(3)`, `LAB_0E21(w / 2)` before the clouds, `LAB_0E27(3)` when the shield +399 was up |
+| `LAB_0EE1` / `LAB_0D9F` | the frame's end, the sound, three frames; with the burst flag a burst at the first cell of a row (party or allied caster) and `LAB_0E21(2)` |
+| Shield line `LAB_0E61` (area damage, area status) | when the shield changed a dice count: `LAB_0E27(2)`, `LAB_0E21(w / 2)` |
+| Area status `LAB_0E7C` | passes word 1 to SetStatus / ApplyStatus: a target that resists gets its line; the second form `LAB_0E90` does not |
+| `LAB_0EAD` (a target the attack cannot reach) | `LAB_0E27(2)`, `LAB_0E21(w / 2)` |
+| `LAB_0EC0` | per target tried `LAB_0E21(1)`, then `LAB_0E21(w / 2)`, hit or resisted |
+| `LAB_0ED3` | a spared target: `LAB_0E21(1)`, `LAB_0E21(w / 2)` |
+| Summon `LAB_0EEE` | `LAB_0E21(w / 4)` first, then A4-10480 cleared |
+| Cast gate `LAB_0F72`, item `LAB_0F8A` | silenced, fizzle, backfire: `LAB_0E21(2)`, `LAB_0E21(w / 2)`; an item without power, or a monster's: `LAB_0E21(w / 2)` |
+| Breath `LAB_0FB1` | the line `LAB_0FAA` (silenced: `LAB_0E21(2)`, `LAB_0E21(w / 2)`), the animation (types 1, 3, 8 with the burst), at the end `LAB_0E21(w / 2)` if no delay ran |
+| Hide `LAB_0FC5`, run `LAB_0FD2` | `LAB_0E21(w / 4)` before the roll and at the end; no sound |
+| Swap `LAB_0FDB` | `LAB_0E21(3)`, `LAB_0E21(3)` after each exchange, `LAB_0E21(w / 2)` |
+| Equip `LAB_0FC4` | `LAB_0E21(w / 2)`, then a frame |
+| Group cloud `LAB_1029` | a burst for a monster group and a frame, `LAB_0E21(w / 4)` |
+
+A slip of the original: the round driver gives `LAB_0FAA` three words, so its "silenced" flag is the driver's local word, normally the duration of the last group cloud it read. When that is 1, a stance line is followed by the "silenced" line and its delays.
+
+### 45.3 In the ports and the remake
+
+- `sound-calls.ts`: `SceneClock` runs 45.1 on the game's words. With it `withPresentation` gives the whole stream; without it the ports give the set of section 28, so the older vectors stand.
+- The engine's `doRound` uses it: each `sound` event's `atMs` is its scene step x 20 ms, and a `round-clock` event carries the round's length and delays.
+- Shell: a click or Return ends the delay under way, as `LAB_0E21` does, and everything after it comes earlier.
+- Fixed in the shell: the order menu took clicks only. Return ran a debug round and the cursor keys and Esc did nothing; they now reach the menu once the monsters stand.
+
+Engine choices: a new round, or the first input after the fight, drops what is left of the last round's sounds (the game makes the player wait). The engine always runs delays in full.
+
+### 45.4 Browser check
+
+Headless Chromium, original screens, screenshots looked at (gitignored `build/w6-after-fight/`), no console errors.
+
+- **Chest after a won fight:** victory line, experience, chest menu, opening, found items, hand-out, map: right. The treasure had to be set by hand (section 41: the data has no such fight).
+- **Treasure spots:** a chest in an alcove on level 0 through the options menu's OPEN, and an open spot on level 8 reached by a step, message box first: right. The party was moved next to them with the debug warp.
+- **Level-up after the hand-out:** the last victory lines, then each member's skill pages and spell pick, then the map: right. Experience of two members was set by hand; others levelled from the fight's own.
+- **Round sounds** reach `ShellAudio` in the order of the stream.
+
+In these fights the monsters' hit points were set to 1 and the party's to 300.
+
+### 45.5 Grades
+
+| Area | Grade |
+|---|---|
+| The calls of 45.2, their order and arguments, the scene step of each sound, sound 5 | **harness** |
+| A scene step as 20 ms | **hyp** (the drawing time is not measured) |
+| The driver's local word before the first cloud or hidden member (not 1) | **hyp** (the harness clears the stack) |
+| A click or Return ending a delay | **code**; the harness gives no input |
+
+Open: `w6-sound-round-pictures` (the scene's pictures and random draws during the delays, `LAB_0D80` / `LAB_0D88` / `LAB_0D78` stubbed here), `w6-round-lines`.
+
+### 45.6 Vectors
+
+`oracle/combat_sound2.py <family> OUT [--in IN] [--seed N] [--synth]`: 14 families re-run from the earlier passes' vectors. Except for the item and summon families every replay must also give the earlier vector's generator, effects and bytes; those two read made-up item and monster records (`--synth`), and were checked against the earlier vectors without it. Committed: `sound-clock-<family>-vectors.json` (805 vectors). Full: `generated/clock/` (7,410). `__tests__/combat-sound2.test.ts` (`W6_SOUND_CLOCK_DIR` for the full set).
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

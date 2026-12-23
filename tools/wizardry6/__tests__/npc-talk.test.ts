@@ -7,7 +7,7 @@
  * Compared: the picture and click regions at every wait, the final picture, the talk unit's globals A4-7872..-7792, a hash of its tables
  * A4-7790..-3246, the attitude bytes, the generator, the sound / delay / script / key-wait log, (reply) the return.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -20,6 +20,8 @@ import { dataHunk } from '../remake/image.ts';
 import { npcOpen, npcClose, npcMeeting, gameMenu, gamePick, type NpcInput, type NpcWait } from '../npc.ts';
 import { talkInit, talk, talkReply, talkUi, openWindow, closeWindow, TALK_TABLES_END, type TalkIO } from '../npc-talk.ts';
 import { inputOf } from './screen-vec.ts';
+
+vi.setConfig({ testTimeout: 30_000 });   // whole-screen replays: 4 s alone, more on a busy machine
 
 const ORACLE = resolve(__dirname, '../oracle');
 const A4 = 0x167ffe;

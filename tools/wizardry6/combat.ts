@@ -21,7 +21,7 @@
  * -15136(A4). This corrects docs/wizardry6/amiga/game-rules.md 2.5, which read them the other way.
  */
 import { W6Rng } from './rules.ts';
-import { presenting, note, soundCall, delayCall, delay27, delayOf } from './sound-calls.ts';
+import { presenting, note, soundCall, delayCall, delay27, delayOf, sceneClock, sceneFrame } from './sound-calls.ts';
 
 export const s16 = (v: number): number => ((v & 0xffff) ^ 0x8000) - 0x8000;
 const s8 = (v: number): number => ((v & 0xff) ^ 0x80) - 0x80;
@@ -181,14 +181,29 @@ const MONSTER_ANIM: Record<number, number> = { 2: 6, 7: 9, 9: 10, 10: 10, 13: 8,
 /**
  * LAB_0EE1 (CODE+0x24862) with LAB_0D9F (CODE+0x21940), the missile / thrown-item animation, as far as the sound and delays go: nothing when A4-10484 is 1
  * (a spell took over) or when a party member aims at the party; else the round's scene to the end of its frame (LAB_0E1F), sound A4-10486, the three
- * steps, and with `flag` 1 (the item casts) LAB_0E21(2). The pictures are the scene's (not ported).
+ * pictures of the flight, a frame each, and with `flag` 1 (the item casts) the hit's burst and LAB_0E21(2). `tg` is the target group. The pictures are the
+ * scene's (not ported).
  */
-export function hitAnim(m: Mem, a4: number, flag: number): void {
-  if (m.u16(a4 - 10484) === 1) return;
+export function hitAnim(m: Mem, a4: number, flag: number, tg: number): void {
+  if (!presenting() || m.u16(a4 - 10484) === 1) return;
   const ag = m.u16(a4 - 15138), ai = m.s16(a4 - 15136);
   if (ag === 0 && m.u8(m.u32(a4 - 15266) + ai * 0x2c + 31) === 0) return;
+  const clock = sceneClock();
+  sceneFrame();
   soundCall(m.u16(a4 - 10486));
-  if (flag === 1) delayCall(2);
+  if (clock) for (let k = 0; k < 3; k++) clock.frame();   // the three pictures of the flight, a frame each
+  if (flag !== 1) return;
+  if (clock) {
+    // the hit's burst at the first cell of a row, for a party or allied caster; its row: the caster's own when the target is on the party's side, else the target group's
+    let row = 1;
+    if (tg === 0 || tg === 6) {
+      const cell = m.u8(m.u32(a4 - 15266 + 4 * ag) + ai * 0x2c + 42);
+      row = cell === 0xff ? (ag === 1 ? 0 : 1) : tdiv((cell ^ 0x80) - 0x80, 10);
+    } else for (let col = 0; col < 5; col++) if (m.u16(a4 - 15160 + 2 * col) === tg) row = 0;
+    if (m.u16(a4 - 15104) === 0) row = 0;
+    clock.startBurst(row, 0, ag === 0 || ag === 6 ? 0 : -1);
+  }
+  delayCall(2);
 }
 
 /** LAB_0CD0 (CODE+0x1f33e). Returns the effect log; state changes are made through `m` and `rng`. */
@@ -236,7 +251,7 @@ export function resolveAttack(m: Mem, rng: W6Rng, x: AttackIn): Effect[] {
       if (pres) anim = MONSTER_ANIM[kindByte] ?? -1;
     }
   }
-  if (pres && anim !== -1) { hitAnim(m, a4, spell !== -1 ? 1 : 0); animPlayed = true; }
+  if (pres && anim !== -1) { hitAnim(m, a4, spell !== -1 ? 1 : 0, tg); animPlayed = true; }
 
   // ---- common base terms ----
   const sum = (g: number) => m.u8(MR(g) + 0x87) + m.u8(MR(g) + 0x88) + m.u8(MR(g) + 0x89);
@@ -590,6 +605,7 @@ export function killCleanup(m: Mem, a4: number, tg: number, ti: number): void {
       const col = c % 10;
       m.w16(a4 - 11734, 0);
       m.w16(a4 - 10478 + col * 2 + r * 10, 0);
+      sceneFrame();   // CODE+0x22d3e: the burst starts
       m.w16(a4 - 15160 + col * 2 + r * 10, 0);
       m.w8(a4 - 15124 + col + r * 5, 0);
       m.w8(a4 - 15114 + col + r * 5, 0);
@@ -650,7 +666,7 @@ export function statusMsg(m: Mem, a4: number, g: number, flag: number, snd: numb
  */
 export function spellDamage(
   m: Mem, rng: W6Rng, a4: number, tg: number, ti: number, count1: number, sides: number, count2: number,
-  res: number, mod: number,
+  res: number, mod: number, exec = false,
 ): { dmg: number; fx: Effect[] } {
   const fx: Effect[] = [];
   m.w16(a4 - 10488, 4);
@@ -669,7 +685,8 @@ export function spellDamage(
     m.w16(D + 2, m.u16(D + 2) - tot);
     if (m.s16(D + 2) <= 0) {
       if (pres) delayCall(delayOf(m.u16(a4 - 18602), 4));
-      fx.push(['set_status', setStatusArgs(tg, ti, 0x0d9e, 0, 3, 0)]); note(fx[fx.length - 1]!);
+      if (exec) setStatus(m, rng, a4, [tg, ti, 0x0d9e, 0, 3, 0, 6, 6, 0x0d50, 0]);
+      else { fx.push(['set_status', setStatusArgs(tg, ti, 0x0d9e, 0, 3, 0)]); note(fx[fx.length - 1]!); }
     } else if (pres) {
       if (tg === 0) soundCall(2);   // CODE+0x235ca: a party member hurt
       delayCall(delayOf(m.u16(a4 - 18602), 4));

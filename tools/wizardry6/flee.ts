@@ -8,6 +8,7 @@
  * end-of-round check LAB_0A03 reads any 2 in the party as "the party fled", game state 0x17).
  */
 import { s16, skillUse, type Mem } from './combat.ts';
+import { delayCall, delayOf, presenting } from './sound-calls.ts';
 import { type Ctx, member, recBase, grpBase } from './planner.ts';
 
 const pr = (c: Ctx, i: number): number => c.a4 - 17922 + i * 0x1b0;
@@ -28,16 +29,21 @@ export function hideChance(c: Ctx, A: number): number {
   return t;
 }
 
+/** the pause before the roll and after the result line: LAB_0E21(A4-18602 / 4) */
+const pause = (c: Ctx): void => { if (presenting()) delayCall(delayOf(c.m.u16(c.a4 - 18602), 4)); };
+
 /** LAB_0FC5: roll Random(100) < chance: member hidden (flag 1) and the HIDE skill (16) trains. */
 export function hide(c: Ctx, A: number): boolean {
   const { m, rng, a4 } = c;
   const t = hideChance(c, A);
-  if (rng.random(100) < t) {
+  pause(c);
+  const ok = rng.random(100) < t;
+  if (ok) {
     m.w8(A + 43, 1);
     skillUse(m, rng, a4, s16(m.u16(a4 - 15136)), 16, 1);
-    return true;
   }
-  return false;
+  pause(c);
+  return ok;
 }
 
 /** The success chance of a run: member strength + 90 minus the monsters' presence; zero when the fight cannot be fled (-15128 == 1). */
@@ -58,8 +64,11 @@ export function runChance(c: Ctx, A: number): number {
 export function run(c: Ctx, A: number): boolean {
   const { m, rng } = c;
   const t = runChance(c, A);
-  if (rng.random(100) < t) { m.w8(A + 43, 2); return true; }
-  return false;
+  pause(c);
+  const ok = rng.random(100) < t;
+  if (ok) m.w8(A + 43, 2);
+  pause(c);
+  return ok;
 }
 
 export type { Mem };

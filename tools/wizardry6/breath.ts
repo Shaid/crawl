@@ -24,15 +24,18 @@
  *  12    area status 2 damage + slot 2                      10      Random(4) + max/10  (silence-gated)
  * (the element names are **hyp**; the numbers are exact.)
  */
-import { s16, type Effect } from './combat.ts';
+import { hitAnim, s16, type Effect } from './combat.ts';
 import { areaDamage, areaStatus, areaStatus2 } from './engines.ts';
 import type { Ctx } from './planner.ts';
+import { clearDelayed, delayCall, delayOf, presenting, wasDelayed } from './sound-calls.ts';
 
 const tdiv = (a: number, b: number): number => Math.trunc(a / b);
 
 export function breath(c: Ctx, A: number, fx: Effect[]): number {
   const { m, rng, a4 } = c;
   m.w16(a4 - 10480, 0);
+  clearDelayed();
+  const wait2 = (): void => { if (presenting()) delayCall(delayOf(m.u16(a4 - 18602), 2)); };
   const g = m.u8(A + 31), t0 = m.u8(A + 32);
   let lim = 25, k = 1;
   for (let j = 0; j < 6; j++) { if (s16(m.u16(A + 2)) > lim) k++; lim *= 2; }
@@ -41,13 +44,15 @@ export function breath(c: Ctx, A: number, fx: Effect[]): number {
   if (k > 6) k = 6;
   const M = k * 4;
   const max = s16(m.u16(A + 8));
-  const gate = (flag: number): number => {
-    if (flag === 1) return 1;
+  // the breath's line LAB_0FAA, then the animation LAB_0EE1 (types 1, 3 and 8 with the hit's burst)
+  const gate = (flag: number, hit = 0): number => {
+    if (flag === 1) { if (presenting()) delayCall(2); wait2(); return 1; }   // silenced: message 0xc80
     const ag = s16(m.u16(a4 - 15138));
     if (ag !== 0) {
       const R1 = m.u32(a4 - 15290);
       if (m.u8(R1 + 210) > 0 && m.u8(R1 + 210) !== 6 && m.u8(m.u32(a4 - 15294 + 4 * ag) + 210) === m.u8(R1 + 210)) m.w16(a4 - 10486, 14);
     }
+    hitAnim(m, a4, hit, g);
     return 0;
   };
   const dmg = (d1: number, d2: number, res: number, t = -k) => areaDamage(c, [g, t, d1, d2, k, res, M], fx);
@@ -56,10 +61,10 @@ export function breath(c: Ctx, A: number, fx: Effect[]): number {
   const silenced = (): number => (m.u8(A + 14) > 0 ? 1 : 0);
   let cost = 0;
   switch (s16(m.u16(A + 10))) {
-    case 1: gate(0); dmg(2, 5, 1); cost = rng.random(4) + tdiv(max, 6); break;
+    case 1: gate(0, 1); dmg(2, 5, 1); cost = rng.random(4) + tdiv(max, 6); break;
     case 2: gate(0); dmg(2, 5, 7); cost = rng.random(2) + tdiv(max, 20); break;
-    case 3: gate(0); dmg(3, 4, 3); cost = rng.random(4) + tdiv(max, 6); break;
-    case 8: gate(0); dmg(1, 7, 8); cost = rng.random(6) + tdiv(max, 4); break;
+    case 3: gate(0, 1); dmg(3, 4, 3); cost = rng.random(4) + tdiv(max, 6); break;
+    case 8: gate(0, 1); dmg(1, 7, 8); cost = rng.random(6) + tdiv(max, 4); break;
     case 10:
       if (gate(silenced()) === 0) dmg(2, 4, 10, -(k + 1));
       cost = rng.random(4) + tdiv(max, 10); break;
@@ -76,5 +81,6 @@ export function breath(c: Ctx, A: number, fx: Effect[]): number {
       cost = rng.random(3) + tdiv(max, 8); break;
     default: break;
   }
+  if (!wasDelayed()) wait2();   // LAB_0FC2
   return cost;
 }

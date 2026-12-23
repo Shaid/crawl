@@ -14,6 +14,7 @@
  * **hyp**): group g gets a companion group only while g < min(5, (level+1)/2 + 1 (+1 for a scripted fight)); two
  * candidates are tried in order, record byte +164+k (monster id) with percent chance +166+k, k = 0, 1.
  */
+import { clearDelayed, delayCall, delayOf, presenting } from './sound-calls.ts';
 import { skillUse, s16 } from './combat.ts';
 import { type Ctx, grpBase, recBase, member } from './planner.ts';
 
@@ -148,7 +149,9 @@ export function startEncounter(c: Ctx, io: EncounterIO): void {
  */
 export function summon(c: Ctx, io: EncounterIO, ids: number[], n: number): void {
   const { m, rng, a4 } = c;
+  if (presenting()) delayCall(delayOf(m.u16(a4 - 18602), 4));
   m.w16(a4 - 10480, 0);
+  clearDelayed();
   const ag = s16(m.u16(a4 - 15138));
   let g: number;
   if (ag === 0 || ag === 6) {

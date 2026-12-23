@@ -12,8 +12,9 @@
  * Summons (ids 45 CREATE LIFE, 59 ILLUSION, 71 CONJURATION) pick their six candidate monster ids and call the
  * summon routine LAB_0EEE (encounter.ts `summon`) through the engine hook; ids 39, 46, 52, 56, 60, 62, 73, 77 have no combat effect (the game's case is empty).
  */
-import { type Mem, s16, dice69, skillUse } from './combat.ts';
+import { type Mem, hitAnim, s16, dice69, skillUse } from './combat.ts';
 import { type Ctx, grpBase, member, groupCount } from './planner.ts';
+import { clearDelayed, delay27, delayCall, delayOf, presenting, wasDelayed } from './sound-calls.ts';
 import recipes from './spell-recipes.json' with { type: 'json' };
 import spellCases from './spell-cases.json' with { type: 'json' };
 
@@ -27,6 +28,12 @@ export interface Engines { call(name: string, words: number[]): number }
 export const NO_EFFECT: ReadonlySet<number> = new Set([39, 46, 52, 56, 60, 62, 73, 77]);
 /** Ids that call the summon routine LAB_0EEE. */
 export const SUMMON: ReadonlySet<number> = new Set([45, 59, 71]);
+
+/** The spells whose case starts with the missile animation LAB_0EE1: with the hit's burst (its last word 1), and without. Read off the dispatcher's own calls. */
+const ANIM_BURST: ReadonlySet<number> = new Set([0, 2, 4, 5, 6, 7, 8, 9, 17, 19, 22, 32, 35, 43, 44, 47, 58, 63, 66, 67, 75]);
+const ANIM_PLAIN: ReadonlySet<number> = new Set([1, 11, 12, 13, 18, 20, 24, 25, 27, 29, 31, 33, 34, 36, 40, 42, 48, 50, 55, 61, 65, 74, 76, 78, 79]);
+/** those whose animation goes at the other side (group 1 from the party, 0 from anyone else), not at the target group */
+const ANIM_SIDE: ReadonlySet<number> = new Set([8, 34]);
 
 /** LAB_0EBA (CODE+0x23ff0): add a buff/debuff amount to a counter. mode 0 buff (>= amount), 1 debuff (<= -amount). */
 export function buffCounter(amount: number, cur: number, mode: number): number {
@@ -51,8 +58,18 @@ type Recipe = { fn: string; args: number[][] };
 type SpellOp = { [k: string]: any; op: string; when?: string; group?: string; off: number; offs: number[]; amt: number[]; mode: number; addr: number; pool?: string; who?: string; dice?: number[][]; stamina?: number[][]; hp?: number[][]; k: number; type: number; aliveOnly?: boolean };
 const RECIPES = (recipes as { recipes: Record<string, Recipe[]> }).recipes;
 
-/** LAB_0F06: apply the effect of `spell` at `power` from caster member A (target = A[31]/A[32]). */
+/** LAB_0F06: apply the effect of `spell` at `power` from caster member A (target = A[31]/A[32]), with its animation and, when nothing else paused, the pause at its end. */
 export function castEffect(c: Ctx, A: number, spell: number, power: number, eng: Engines): void {
+  const { m, a4 } = c;
+  clearDelayed();
+  if (presenting() && (ANIM_BURST.has(spell) || ANIM_PLAIN.has(spell))) {
+    hitAnim(m, a4, ANIM_BURST.has(spell) ? 1 : 0, ANIM_SIDE.has(spell) ? (m.u16(a4 - 15138) === 0 ? 1 : 0) : m.u8(A + 31));
+  }
+  applyEffect(c, A, spell, power, eng);
+  if (presenting() && !wasDelayed()) delayCall(delayOf(m.u16(a4 - 18602), 2));   // LAB_0F70
+}
+
+function applyEffect(c: Ctx, A: number, spell: number, power: number, eng: Engines): void {
   const { m, rng, a4 } = c;
   const tg = m.u8(A + 31), ti = m.u8(A + 32);
   m.w16(a4 - 10480, 0);
@@ -211,11 +228,14 @@ export function castEffect(c: Ctx, A: number, spell: number, power: number, eng:
         }
         case 'groupSub': {
           const gb = GB(op.group === 'target' ? tg : agf());
+          // spell 28, the only one with this operation: a line and a pause before the clouds, a line for the shield (CODE+0x256ee, 0x257dc)
+          if (!op.ifPositive && presenting()) { delay27(3); delayCall(delayOf(m.u16(a4 - 18602), 2)); }
           for (const off of op.offs as number[]) {
             if (op.ifPositive && m.u8(gb + off) <= 0) continue;
             let v = m.u8(gb + off) - power * op.per;
             if (v < 0) v = 0;
             m.w8(gb + off, v);
+            if (op.ifPositive) delay27(3);
           }
           break;
         }
@@ -322,6 +342,8 @@ export function castSpell(c: Ctx, A: number, effect: (A: number, spell: number, 
       if (rng.random(7) === 0) { F = 0; B = 1; } else F = 1;
     }
   }
+  // the lines 'silenced', 'fizzle' and 'backfire'
+  const line = (): void => { if (presenting()) { delayCall(2); delayCall(delayOf(m.u16(a4 - 18602), 2)); } };
   let silenceable = 1;
   if (ag === 0) {
     const cls = m.u8(P + 415);
@@ -335,11 +357,11 @@ export function castSpell(c: Ctx, A: number, effect: (A: number, spell: number, 
   if (F === 1 && !(flags() & 1)) F = 0;
   m.w16(a4 - 10484, B); m.w16(a4 - 10482, F);
   if (silenceable === 1 && m.u8(A + 14) > 0) {
-    /* SILENCED! */
+    line();   // SILENCED!
   } else if (F === 1) {
-    /* FIZZLE! */
+    line();   // FIZZLE!
   } else {
-    if (B === 1) { m.w8(A + 31, ag); m.w8(A + 32, ai); }            // BACKFIRE!: aimed at the caster itself
+    if (B === 1) { line(); m.w8(A + 31, ag); m.w8(A + 32, ai); }            // BACKFIRE!: aimed at the caster itself
     effect(A, spell, power);
   }
   if (ag === 0) {

@@ -39,7 +39,7 @@ export const w6Entry: EngineEntry = {
   hints: {
     keymap: W6_KEYMAP,
     help: 'New game: the party menu (cursor keys + Return, or click). Its training item opens the roster menu (the game’s screens; its creation item asks for a name and runs the creation screens: lists Up/Down + Enter, attributes and skills Up/Down choose, Right add, Left take back, Enter; Enter or a click stops the karma roll). W/S/A/D move, Q/E turn, R camp, 1-6 select a member, C cast a spell, T use an item (then click the picks or use the cursor keys, Return, Esc), U pick the lock ahead, M meet wandering monsters (debug), K chest (debug; the chest screen takes clicks or the cursor keys and Return); in a fight Space plays a round (F run / H hide for everyone first); L leaves a fountain; Return or a click closes the map of the wizard eye; a puzzle takes a click or the cursor keys and Return, or a typed line; after a fight the found items are handed out by click or keys.',
-    describeEvent: (e: W6Event) => (e.what === 'turn' || e.what === 'bump' ? null : `${e.tick} ${describeEvent(e)}`),
+    describeEvent: (e: W6Event) => (e.what === 'turn' || e.what === 'bump' || e.what === 'round-clock' ? null : `${e.tick} ${describeEvent(e)}`),
     hud: (v: W6View) => hudLines(v, shellKeys, []).slice(0, v.mode === 'create' ? 24 : 9),
     // `?w6start=stub` starts in the dungeon with the engine's template party (debug; the default is the roster screen and creation)
     newGameOptions: typeof location !== 'undefined' && new URLSearchParams(location.search).get('w6start') === 'stub' ? { start: 'stub' } : {},

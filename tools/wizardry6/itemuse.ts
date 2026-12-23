@@ -12,12 +12,16 @@
  */
 import { s16, skillUse, type Effect } from './combat.ts';
 import { type Ctx, member } from './planner.ts';
+import { delayCall, delayOf, note, presenting } from './sound-calls.ts';
 import { encounterGroup, encounterMonster } from './randenc.ts';
 
 const hex16 = (v: number): string => (v & 0xffff).toString(16).padStart(4, '0');
 const hex32 = (v: number): string => (v >>> 0).toString(16).padStart(8, '0');
 const tdiv = (a: number, b: number): number => Math.trunc(a / b);
 const SPELL = -31698;     // 6-byte spell rows; +1 level, +3 flag bits (bit 0 = castable fizzle, bit 1 = backfire)
+
+/** A4-18602 / 2, read only while the presentation calls are recorded; `line`: a window line's LAB_0E21(2) before it */
+const wait2 = (c: Ctx, line = false): void => { if (presenting()) { if (line) delayCall(2); delayCall(delayOf(c.m.u16(c.a4 - 18602), 2)); } };
 
 /** The three bytes of a scenario item record (ReadSection section 1) the action reads: word at +28, bytes +60 and +69. */
 export interface ItemRec { w28: number; b60: number; b69: number }
@@ -33,7 +37,7 @@ export interface ItemRec { w28: number; b60: number; b69: number }
 export function useItem(c: Ctx, A: number, itemRec: (id: number) => ItemRec, fx: Effect[]): void {
   const { m, rng, a4 } = c;
   const g = s16(m.u16(a4 - 15138)), i = s16(m.u16(a4 - 15136));
-  if (g !== 0) return;                       // a monster's "use item" does nothing (LAB_0F9D with power 0)
+  if (g !== 0) { wait2(c); return; }         // a monster's "use item" does nothing (LAB_0F9D with power 0)
   const P = a4 - 17922 + i * 0x1b0;
   const slot = s16(m.u16(A + 10));
   const rec = itemRec(m.u16(P + 64 + slot * 8));
@@ -50,10 +54,10 @@ export function useItem(c: Ctx, A: number, itemRec: (id: number) => ItemRec, fx:
         pw = Math.min(6, Math.max(0, pw));
       }
     }
-    fx.push(['use_ammo', hex16(slot)]);      // every item with an effect word is used up
+    fx.push(['use_ammo', hex16(slot)]); note(fx[fx.length - 1]!);      // every item with an effect word is used up
   }
   if (rec.b69 === 7) { m.w16(a4 - 15126, 1); skill = -1; }
-  if (pw === 0) return;
+  if (pw === 0) { wait2(c); return; }
   m.w16(a4 - 10484, 0); m.w16(a4 - 10482, 0);
   const r = (rng.random((m.u8(a4 - 31697 + sp * 6) * 10 + pw * 5) & 0xffff) - 10) & 0xffff;
   if (skill !== -1) {
@@ -65,9 +69,9 @@ export function useItem(c: Ctx, A: number, itemRec: (id: number) => ItemRec, fx:
   const flags = (): number => m.u8(a4 + SPELL + 6 * sp + 3);
   if (m.s16(a4 - 10484) === 1 && (flags() & 2) === 0) { m.w16(a4 - 10484, 0); m.w16(a4 - 10482, 1); }
   if (m.s16(a4 - 10482) === 1 && (flags() & 1) === 0) m.w16(a4 - 10482, 0);
-  if (m.s16(a4 - 10482) === 1) return;       // fizzled
-  if (m.s16(a4 - 10484) === 1) { m.w8(A + 31, g & 0xff); m.w8(A + 32, i & 0xff); }   // backfire: aimed at the user
-  fx.push(['spell_effect', hex32(A) + hex16(sp) + hex16(pw)]);
+  if (m.s16(a4 - 10482) === 1) { wait2(c, true); return; }       // fizzled
+  if (m.s16(a4 - 10484) === 1) { wait2(c, true); m.w8(A + 31, g & 0xff); m.w8(A + 32, i & 0xff); }   // backfire: aimed at the user
+  fx.push(['spell_effect', hex32(A) + hex16(sp) + hex16(pw)]); note(fx[fx.length - 1]!);
 }
 
 /** The C-runtime exchange helper (JT -32124): swap `n` bytes between two addresses. */
@@ -86,8 +90,9 @@ export function swapAdjacent(c: Ctx, x: number, y: number, fx: Effect[]): void {
     m.w16(a4 + base + 2 * y, m.u16(a4 + base + 2 * x));
     m.w16(a4 + base + 2 * x, t);
   }
-  fx.push(['refresh', hex16(x) + hex16(0)]);
-  fx.push(['refresh', hex16(y) + hex16(0)]);
+  fx.push(['refresh', hex16(x) + hex16(0)]); note(fx[fx.length - 1]!);
+  fx.push(['refresh', hex16(y) + hex16(0)]); note(fx[fx.length - 1]!);
+  if (presenting()) delayCall(3);
 }
 
 /** LAB_0FDB (CODE+0x286c0): move member `a` to position `b` by exchanging neighbours two places apart (rows alternate by index parity). */
@@ -95,12 +100,14 @@ export function swapParty(c: Ctx, a: number, b: number, fx: Effect[]): void {
   if (a === b) return;
   const s4 = a % 2 === b % 2 ? 0 : b % 2 === 0 ? 1 : -1;
   const s2 = a > b ? -2 : 2;
+  if (presenting()) delayCall(3);
   for (let guard = 0; b + s4 !== a; guard++) {
     if (guard > 16) throw new Error('swapParty does not terminate');
     swapAdjacent(c, a, a + s2, fx);
     a += s2;
   }
   if (s4 !== 0) swapAdjacent(c, b + s4, b, fx);
+  wait2(c);
 }
 
 /**

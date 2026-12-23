@@ -54,7 +54,7 @@ import { readSheetClassTables, type SheetClassTables } from '../sheet-edit';
 import type { OptWait } from '../options-menu';
 import type { CampWait } from '../camp-magic';
 import { soundFile } from '../sound';
-import { withPresentation, soundTimes } from '../sound-calls';
+import { DELAY_STEP_MS, SceneClock, withPresentation } from '../sound-calls';
 import type { NpcWait } from '../npc';
 import type { Engine, FileSet, Detection, CoverageRow } from '../../remake/engine';
 
@@ -785,9 +785,9 @@ function endFight(st: W6State, emit: Emit): void {
 }
 
 /** LAB_0AB0 / LAB_0A9E's surroundings: the engine's memory and generator, nothing drawn */
-function roundCtx(st: W6State, emit: Emit): RoundCtx {
+function roundCtx(st: W6State, emit: Emit, atMs = 0): RoundCtx {
   return {
-    c: ctx(st), scene: sceneCtxOf(st), fx: [], loadSample: n => emit('sound', { sample: n, routine: 'round-end' }), sound: n => emit('sound', { n, routine: 'round-end' }),
+    c: ctx(st), scene: sceneCtxOf(st), fx: [], loadSample: n => emit('sound', { sample: n, routine: 'round-end', atMs }), sound: n => emit('sound', { n, routine: 'round-end', atMs }),
   };
 }
 
@@ -883,13 +883,14 @@ function doRound(st: W6State, emit: Emit, ordered = false): void {
   const w = adopt(st);
   w.partyPolicy = (_w, i) => f.plans[i] ?? { act: 'attack' };
   const np = partySize(m);
-  // the round's sound and delay calls (game-rules 28): recorded by the ports at the game's call points, then sent as sound events with the time the
-  // delays before each take (`atMs`, sound-calls.ts soundTimes; the step length is hyp). A4-18602 is the options' delay byte A4-29901, copied as the
+  // the round's sound and delay calls (game-rules 28, 45): recorded by the ports at the game's call points with the scene's clock, then sent as sound events
+  // with the time of the scene step they fall on (`atMs`, sound-calls.ts SceneClock; the step length is hyp). A4-18602 is the options' delay byte A4-29901, copied as the
   // game's loader and options screen do (CODE+0x70e2, 0x12f1a)
   m.w16(G(-18602), m.u8(G(-29901)));
-  const calls: Effect[] = [];
-  withPresentation(calls, () => w.gameRound({ ordered }));
-  for (const x of soundTimes(calls)) emit('sound', { n: x.n, routine: 'round', atMs: x.atMs });
+  const clock = new SceneClock(m, A4), roundMs = () => clock.steps * DELAY_STEP_MS;
+  withPresentation([], () => w.gameRound({ ordered }), clock);
+  emit('round-clock', { ms: roundMs(), delays: clock.delays.map(([a, b]) => [a * DELAY_STEP_MS, b * DELAY_STEP_MS]) });
+  for (const x of clock.sounds) emit('sound', { n: x.n, routine: 'round', atMs: x.step * DELAY_STEP_MS });
   f.round++;
   for (const l of w.log) emit('attack', { actor: memberLabel(st, l.actor), target: memberLabel(st, l.target), kind: l.kind, damage: Math.max(0, l.hpBefore - l.hpAfter), killed: l.killed });
   for (const c of w.casts) emit('cast', { actor: memberLabel(st, c.actor), spell: c.spell, name: st.world.msg?.(4000 + c.spell), power: c.power, target: c.target, fizzled: c.fizzled, backfired: c.backfired });
@@ -900,7 +901,8 @@ function doRound(st: W6State, emit: Emit, ordered = false): void {
   // what the entry animation LAB_0A89 left before this round (the view plays it on its own layer)
   m.w16(G(CS.entryMsg), 0); m.w16(G(CS.front), 0);
   // state 0xe: the round's end LAB_0AB0 (upkeep, regrouping, identification, fading), then state 0xb: the next round's start LAB_0A9E
-  const rc = roundCtx(st, emit), names = Array.from({ length: np }, (_, i) => charName(m, i));
+  // (its sounds and the next sample come after the round's last delay)
+  const rc = roundCtx(st, emit, roundMs()), names = Array.from({ length: np }, (_, i) => charName(m, i));
   const over = roundEnd(rc);
   for (const [what, hex] of rc.fx) if (what === 'LAB_0A1E') { const i = parseInt(hex, 16); emit('member-died', { member: i, name: names[i] }); }   // the index before the sort
   if (over) { endFight(st, emit); return; }
@@ -1834,8 +1836,8 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Sound player JT -32634 (CODE+0xc86 / LAB_0186: setting arms, slot, rate, volume, flags, abort / skip / wait), the device opening LAB_0174, the slot loader LAB_017E, the start-up table LAB_02B9 and the sample loaders LAB_057F / LAB_0979 / LAB_1737 / LAB_1DA9', grade: 'harness', note: 'sound.ts, game-rules 27; the engine reports every call as a `sound` event (NPC, entities, traps, locks, refusals), the shell plays them and the box / row-18 / door / scene sounds through remake/sound.ts from the user\'s SOUND<NN>.SND' },
   { area: 'Sound timing in the shell (the request length at the region\'s clock, waits as start delays, channel 0)', grade: 'hyp', note: 'the game blocks during a flag-bit-0 wait; the remake starts the next sound after it but does not stall the engine or view; audio.device\'s channel choice is the first free (channel 0) when no other program holds one' },
   { area: 'Combat round sounds: the attack (missile animation, sounds 14 / 6 / 7 / 2), weapon effects, the status line LAB_0E31, spell damage, the executor (sound 0) and the round driver, with their delays', grade: 'harness', note: 'sound-calls.ts, game-rules 28; equal to the game\'s call stream on 414 combat vectors (oracle/combat_sound.py); sent as sound events with atMs, queued by the shell' },
-  { area: 'Combat round sound timing (a delay unit = 10 scene steps of 20 ms)', grade: 'hyp', note: 'the round scene\'s drawing time is not measured; a click or Return does not end a delay in the remake' },
-  { area: 'Combat sounds of the spell dispatcher, breath, item / hide / run and the vanish animation', grade: 'open', note: 'TODO w6-sound-combat-calls-2' },
+  { area: 'Combat round sound timing (a delay unit = 10 scene steps of 20 ms)', grade: 'hyp', note: 'the round scene\'s drawing time is not measured; a click or Return ends the delay under way (code)' },
+  { area: 'Combat sounds and delays: every call of the round with the scene step it falls on (spell and missile animations, breath, items, hide, run, swap, summon, vanish)', grade: 'harness', note: 'game-rules 45; a step as 20 ms is hyp' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
   { area: 'Character sheet (REVIEW, LAB_1294 -> LAB_14FE: drawing, command list, member and row picks, EQUIP LAB_15F5, trade LAB_1453, examine LAB_1538, bag LAB_1331, combine LAB_1479, drop, SPELL LAB_13F0, USE LAB_142C)', grade: 'harness', note: 'sheet.ts, sheet-magic.ts, whole runs under oracle/sheet.py (game-rules 32, 33); SKILL LAB_143E and EDIT LAB_14F6 (rename, portrait, profession) run (game-rules 34)' },
