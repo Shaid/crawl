@@ -6,7 +6,7 @@ column LAB_1519), the command list LAB_1298, the input wait LAB_13F7, the picks 
 number line LAB_1451 / LAB_1447, EXAMINE LAB_1538, the bag LAB_1331, COMBINE LAB_1479, DROP LAB_1305; (pass 28) SPELL LAB_13F0 with its pick
 LAB_139E, the blink LAB_13F4 and the effects LAB_1359 (identify through LAB_1538), USE LAB_142C with its text pages LAB_1424 / LAB_141D.
 
-Stubs (logged): skills LAB_143E, edit LAB_14F6, the timed delay LAB_005E, the input flush LAB_0170, the key queue
+Stubs (logged): the timed delay LAB_005E, the input flush LAB_0170, the key queue
 (as screen4.py; a blocking read asks the agent too).
 
 Synthetic in every vector: the party records (all fields the sheet reads), the item records, the stack-kind table A4-31716, the realm pens
@@ -16,7 +16,11 @@ user's class tables in the game and in the port, so those vectors need the user'
 Pass 28 adds, synthetic in every synthetic vector: the spell table A4-31698, the page pen A4-31918, the party effect words, the level and its
 flag bytes, the items' use and identification fields; retail keeps the user's spell table and pen. --magic aims the runs at SPELL and USE.
 
-Usage: sheet.py OUT.json [--n N] [--seed S] [--retail] [--keep K] [--magic] [--fx SPELL,...]
+Pass 29 runs the skill pages LAB_143E and the edit menu LAB_14F6 for real too (no stubs left below the sheet), and with --levels runs state 0x16,
+the level-up screens LAB_1705 (LoadRecord's section 0 = the vector's XP thresholds; synthetic runs overwrite the profession, race, class and
+skill-page strings in CODE with the vector's).
+
+Usage: sheet.py OUT.json [--n N] [--seed S] [--retail] [--keep K] [--magic] [--levels] [--train] [--sub OUT2.json --subn K] [--fx SPELL,...]
 """
 import base64, hashlib, json, os, struct, sys
 import random as pyrandom
@@ -29,6 +33,32 @@ import npc_trade as NT                              # noqa: E402
 import equip as EQ                                  # noqa: E402
 
 AC_AT = 0x393f2
+# pass 29: the switch sites (CODE offsets of their CMP.L) whose cases name the sheet's own class tables: LAB_149A (profession requirements),
+# LAB_14C3 (race limits), LAB_14B0 (class minimums), LAB_165C (skill pages, four strings per class)
+SW_PROF, SW_RACE, SW_CLASS, SW_SKILL = 0x37c20, 0x37f9a, 0x37dfa, 0x3cfdc
+SKILL_LEN = (10, 7, 5, 8)
+
+
+def string_layout():
+    """where the strings are: {name: [(offset, length)]} per case (read from the user's Bane: offsets only)"""
+    return {'prof': [[(EQ.case_operands(t)[0][0], 7)] for t in EQ.switch_targets(SW_PROF)],
+            'raceLim': [[(EQ.case_operands(t)[0][0], 7)] for t in EQ.switch_targets(SW_RACE)],
+            'classMin': [[(EQ.case_operands(t)[0][0], 7)] for t in EQ.switch_targets(SW_CLASS)],
+            'skillAvail': [list(zip(reversed(EQ.case_operands(t)[0]), SKILL_LEN)) for t in EQ.switch_targets(SW_SKILL)]}
+
+
+def synth_strings(r):
+    L = string_layout()
+    one = lambda k, n: ''.join(r.choice('11100' if k == 'skillAvail' else 'ABCDEFGHIJKLMNOPQRS' if k == 'raceLim' else 'AAABCDEFGHIJKL') for _ in range(n))
+    return {k: [[one(k, n) for _, n in case] for case in cases] for k, cases in L.items()}
+
+
+def write_strings(e, t):
+    L = string_layout()
+    for k, cases in L.items():
+        for case, strs in zip(cases, t[k]):
+            for (o, _), x in zip(case, strs): e.uc.mem_write(e.code(o), x.encode('latin1'))
+    e.uc.ctl_flush_tb()
 GLOBALS = (-18610, -18608, -15304, -15302, -9066, -15306, -10596, -18598, -9760)
 EFFECTS = (-18138, 12)                      # the party effect words (levitation A4-18136 among them)
 FLAGS = (-18290, -30310, 140)               # the two flag tables, levels 0..13
@@ -62,15 +92,18 @@ def run(v, files, agent):
             def _getkey(self, e, ap):
                 if not self.pending: self._need()
                 return super()._getkey(e, ap)
+
+            def _load(self, e, ap):               # LoadRecord: section 0 = a class's XP thresholds (pass 29: the level-up screens)
+                cat, dest, idx = self.r16(ap), self.r32(ap + 2), self.r16(ap + 6)
+                if cat == 0:
+                    self.uc.mem_write(dest, struct.pack('>16i', *v['xp'][idx]))
+                    return 0
+                return super()._load(e, ap)
         return E(f, msgs, picks=False)
     e = setup4(v, files, emu=emu)
     e.call(FLUSH)
     e.log = []
     e.items = {int(k): bytes.fromhex(x) for k, x in v['items'].items()}
-    for nm in ('LAB_143E', 'LAB_14F6'):
-        def stub(e_, ap, tag=nm):
-            e.log.append([tag]); return 0
-        install_cfunc(e, c_off(nm), stub)
     if v.get('spells') is not None: e.uc.mem_write(e.a4(-31698), bytes.fromhex(v['spells']))
     if v.get('pagePen') is not None: e.w16(e.a4(-31918), v['pagePen'])
     for k, w in enumerate(v['effects']): e.w16(e.a4(EFFECTS[0]) + 2 * k, w)
@@ -91,10 +124,12 @@ def run(v, files, agent):
             for o, x in zip(reversed(imms), vals): put(o, struct.pack('>h', x))
         e.uc.ctl_flush_tb()
     if v.get('ac') is not None: e.uc.mem_write(e.code(AC_AT), bytes.fromhex(v['ac']))
+    if v.get('strings') is not None: write_strings(e, v['strings'])
     e.w16(e.a4(-18604), v['dly'])
     R = [(k, c_off(a), c_off(b)) for k, a, b in (('menu', 'LAB_1298', 'LAB_12A9'), ('item', 'LAB_1316', 'LAB_1331'), ('who', 'LAB_1402', 'LAB_141D'),
                                                  ('spell', 'LAB_139E', 'LAB_13E1'),
-                                                 ('equip', 'LAB_15F5', 'LAB_162F'))]
+                                                 ('equip', 'LAB_15F5', 'LAB_162F'), ('portrait', 'LAB_14E8', 'LAB_14F4'),
+                                                 ('spend', 'LAB_1645', 'LAB_165C'))]
     e.ctx = ('?',)
 
     def at_input(uc, a_, s_, u_):
@@ -117,6 +152,10 @@ def run(v, files, agent):
     hook('LAB_1425', lambda uc, a_, s_, u_: cases.add('pages'))
     hook('LAB_1427', lambda uc, a_, s_, u_: cases.add('page'))
     hook('LAB_142F', lambda uc, a_, s_, u_: cases.add('learned'))
+    for nm, tag in (('LAB_143E', 'skills'), ('LAB_14F4', 'rename'), ('LAB_14E8', 'portrait'), ('LAB_14D3', 'profession'), ('LAB_16F9', 'levelup'),
+                    ('LAB_16A4', 'spend'), ('LAB_13E1', 'levelspell'), ('LAB_13EA', 'levelspellpick'), ('LAB_16E6', 'realmgain')):
+        hook(nm, lambda uc, a_, s_, u_, t=tag: cases.add(t))
+    hook('LAB_14D8', lambda uc, a_, s_, u_: cases.add('changed'))
     hook('LAB_13F7', at_input)
     hook('LAB_1448', lambda uc, a_, s_, u_: setattr(e, 'ctx', ('line', 0)))
     hook('LAB_1580', lambda uc, a_, s_, u_: setattr(e, 'ctx', ('press', 0)))
@@ -124,7 +163,7 @@ def run(v, files, agent):
     hook('LAB_141E', lambda uc, a_, s_, u_: setattr(e, 'ctx', ('press', 0)))          # the page's key wait
     hook('LAB_141F', lambda uc, a_, s_, u_: setattr(e, 'closing', e.r16(uc.reg_read(UC_M68K_REG_A5) - 2) == 0))
     e.w16(e.a4(-18598), v['mouse']); e.mouse = v['mouse']
-    e.w16(e.a4(-18610), 0x11); e.w16(e.a4(-18608), v['state2']); e.w16(e.a4(-15304), v['member']); e.w16(e.a4(-15302), 0x7777)
+    e.w16(e.a4(-18610), v.get('state', 0x11)); e.w16(e.a4(-18608), v['state2']); e.w16(e.a4(-15304), v['member']); e.w16(e.a4(-15302), 0x7777)
     e.w16(e.a4(-10596), 0x1234)
     e.set_rng(v['rng'])
     e.agent = agent
@@ -143,6 +182,14 @@ def run(v, files, agent):
             'flagsOut': [sha(e.uc.mem_read(e.a4(at), FLAGS[2])) for at in FLAGS[:2]], 'cases': sorted(cases)}
 
 
+def subset(path, out, n):
+    """the committed subset: the vectors that cover the most, written to `path`"""
+    import camp
+    camp.features = features
+    V = camp.pick_rich(out['vectors'], n) if len(out['vectors']) > n else out['vectors']
+    json.dump(dict(out, vectors=V), open(path, 'w'), separators=(',', ':'))
+
+
 def make_agent(r, v):
     st = {'queue': [], 'n': 0}
     keys = v['keys']
@@ -157,9 +204,29 @@ def make_agent(r, v):
         ctx, a5 = e.ctx
         regs = w['regions']
         st['n'] += 1
+        lvl = v.get('state') == 0x16
         tired = st['n'] > (40 if v.get('magic') else 45)
         mouse = e.r16(e.a4(-18598)) == 1
-        if st['n'] > 120: e.abort = 'long run'; e.uc.emu_stop(); return K(5)
+        if st['n'] > (400 if lvl else 120): e.abort = 'long run'; e.uc.emu_stop(); return K(5)
+        if ctx == 'spend':       # LAB_1645: remove, add, up, down, done (the next page); the screens end when the points are spent
+            busy = st['n'] < 60
+            act = r.choice(['add'] * (8 if busy else 14) + ['down'] * 4 + ['up'] * 2 + ['done'] * 2 + ['remove'])
+            if mouse and regs:
+                if r.random() < 0.02: return {'c': [r.randrange(320), r.randrange(200)]}
+                return click(regs[{'remove': 0, 'add': 1, 'up': 2, 'down': 3, 'done': 4}[act]])
+            return K({'remove': 1, 'up': 2, 'add': 3, 'down': 4, 'done': 5}[act])
+        if ctx == 'portrait':
+            act = 5 if tired else r.choice([1, 1, 3, 3, 3, 5])
+            if mouse and regs:
+                if r.random() < 0.03: return {'c': [r.randrange(320), r.randrange(200)]}
+                return click(regs[{1: 0, 3: 1, 5: 2}[act]])
+            return K(act if r.random() < 0.9 else r.choice([0, 2, 4]))
+        if ctx == 'spell' and lvl:       # the level-up pick has to end with a spell: move about, then confirm
+            if mouse and regs:
+                if len(regs) == 7: c_ = click(regs[r.randrange(6)]); st['queue'] = [c_]; return c_
+                if len(regs) == 10: return click(regs[r.choice([9] * 6 + [8, 8, 7, r.randrange(6), 6])])
+                return click(regs[0])
+            return K(r.choice([1, 2, 3, 3, 4, 4, 5, 5, 5, 5]))
         if ctx == 'spell':
             if tired:
                 if mouse: return click(regs[6] if len(regs) > 6 else regs[-1])
@@ -178,7 +245,7 @@ def make_agent(r, v):
             pool = [4, 4, 4, 3, 3, 2, 1, 5, 5, 5, 5, 5]
             return K(r.choice(pool))
         if ctx == 'line':
-            q = [{'k': r.choice([0x30, 0x31, 0x31, 0x32, 0x39, 0x35, 0x41, 8])} for _ in range(r.choice([0, 1, 1, 2, 3, 4, 9]))]
+            q = [{'k': r.choice([0x30, 0x31, 0x31, 0x32, 0x39, 0x35, 0x41, 8, 0x61, 0x7a, 0x20, 0x51])} for _ in range(r.choice([0, 1, 1, 2, 3, 4, 9]))]
             st['queue'] = q + [{'k': 13}]
             return st['queue'].pop(0)
         if ctx == 'press':
@@ -188,17 +255,24 @@ def make_agent(r, v):
         if not tired and r.random() < 0.02: return {'k': 0x7f}
         if ctx == 'menu':
             msg = e.r16(a5 + 12)
-            if msg == 301:
+            if msg in (301, 600, 650, 119):       # the command list, the skill pages, the edit menu, the professions
                 fp = e.r32(a5 + 14)
-                flags = [e.r16(fp + 2 * i) for i in range(12)]
-                shown = [i for i in range(12) if flags[i] == 1]
-                if tired: t = 11
-                else: t = r.choice([x for x in focus if x in shown] or [11])
+                flags = []
+                while len(flags) < 16 and e.r16(fp + 2 * len(flags)) != 0xffff: flags.append(e.r16(fp + 2 * len(flags)))
+                shown = [i for i, x in enumerate(flags) if x == 1]
+                rows = e.r16(a5 + 24)
+                if msg == 301:
+                    if tired: t = 11
+                    else: t = r.choice([x for x in focus if x in shown] or [11])
+                else:
+                    stay = [x for x in shown if x != {600: 4, 650: 4, 119: 0}[msg]]
+                    out = shown[-1] if msg != 119 else 0
+                    t = out if tired or not stay or r.random() < {600: 0.3, 650: 0.3, 119: 0.15}[msg] else r.choice(stay)
                 pos = shown.index(t)
                 if mouse: return click(regs[pos])
                 sel = e.r16(a5 + 28)
-                q = [K(3)] * max(0, pos // 2 - sel // 2) + [K(1)] * max(0, sel // 2 - pos // 2)
-                q += [K(2)] * max(0, sel % 2 - pos % 2) + [K(4)] * max(0, pos % 2 - sel % 2)
+                q = [K(3)] * max(0, pos // rows - sel // rows) + [K(1)] * max(0, sel // rows - pos // rows)
+                q += [K(2)] * max(0, sel % rows - pos % rows) + [K(4)] * max(0, pos % rows - sel % rows)
                 st['queue'] = q + [K(5)]
                 return st['queue'].pop(0)
             if tired:
@@ -338,7 +412,44 @@ def member_fields(r, i, items, party):
     return f
 
 
-def vector(r, retail, focus, magic=False):
+def level_fields(r, m, v):
+    """level-up vectors: a level, experience for 0..3 levels, a former level (+431), points and picks left over"""
+    f = [m['menu'][str(k)] for k in range(432)]
+    level = r.choice([1, 2, 3, 5, 6, 8, 13, 14, 15, 16, 19, 20, 21, 30])
+    f[36:38] = list(struct.pack('>h', level))
+    f[415] = m['class']
+    t = v['xp'][f[415]]
+    need = lambda lv: t[lv - 1] if lv < 16 else t[15] + (lv - 16) * (t[15] - t[14])
+    gain = r.choice([0, 1, 1, 1, 1, 2, 2, 3])
+    xp = need(level + gain - 1) if gain else need(level) - 1
+    f[12:16] = list(struct.pack('>i', xp + (r.randrange(3) if gain else -r.randrange(5))))
+    f[431] = r.choice([0, 0, 0, level + 2, level + 9, 3, 25])
+    f[424] = r.choice([0, 0, 3])
+    for k in range(4): f[280 + k] = 0
+    for k in range(6):
+        sp = r.choice([0, 3, 40])
+        f[42 + 4 * k:44 + 4 * k] = list(struct.pack('>h', sp))
+    for k in range(30): f[308 + k] = r.choice([0, 0, 1, 10, 45, 50, 51, 98, 100, r.randrange(101)])
+    f[430] = r.choice([0, 1, 100, 127, r.randrange(120)])
+    bits = [0] * 11
+    p = r.choice([0.0, 0.2, 0.5, 0.95])
+    for k in range(SPELLN):
+        if r.random() < p: bits[k >> 3] |= 1 << (k & 7)
+    f[392:403] = bits
+    m['menu'] = {str(k): x for k, x in enumerate(f)}
+
+
+def xp_tables(r):
+    out = []
+    for _ in range(14):
+        t, x = [], 0
+        for k in range(16):
+            x += r.randrange(1, 4000 * (k + 1)); t.append(x)
+        out.append(t)
+    return out
+
+
+def vector(r, retail, focus, magic=False, levels=False):
     from screen import make_vector
     v = make_vector(r, retail)
     v['explore'] = True
@@ -378,10 +489,19 @@ def vector(r, retail, focus, magic=False):
         rec += [a, b, r.choice(pool)]
     v['recipes'] = rec
     v['dly'] = r.choice([1, 3, 18])
+    v['xp'] = xp_tables(r)
+    if levels:
+        v['state'] = 0x16
+        for m in v['party']: level_fields(r, m, v)
     if not retail:
+        v['strings'] = synth_strings(r)
         v['eq'] = EQ.synth_tables(r, EQ.table_layout())
         v['ac'] = (bytes([32, r.choice(b'([<{')]) + b'\0\0').hex()
         v['spells'] = spell_table(r)
+        if levels:      # spell levels low enough and caster masks wide enough for picks to be offered
+            t = bytearray.fromhex(v['spells'])
+            for k in range(SPELLN): t[6 * k + 1] = r.choice([1, 1, 2, 2, 3, 5, 7]); t[6 * k + 5] = r.choice([15, 1, 2, 4, 8, 5, 10, r.randrange(16)])
+            v['spells'] = t.hex()
         v['pagePen'] = r.choice([1, 4, 9, 0x12])
         t = lambda n: NT.text(r, n)
         m = v['msgs']
@@ -398,10 +518,15 @@ def vector(r, retail, focus, magic=False):
         m['381'] = t(3)[:2]; m['382'] = t(3)[:2]
         m['609'] = t(30)
         for k in range(751, 755): m[str(k)] = t(6)[:6]
+        for k in range(600, 610): m[str(k)] = t(6)[:8]
+        for k in [119] + list(range(650, 656)) + [660, 661, 1112, 1113, 1128]: m[str(k)] = t(10)
+        for k in range(5500, 5531): m[str(k)] = t(16)[:14]
+        for k in range(5010, 5015): m[str(k)] = t(4)[:6] + r.choice(['^', '']) + ' ' + r.choice(['$', '$$', '']) + t(4)[:4]
+        for k in range(5050, 5058): m[str(k)] = t(8)
+        for k in (702, 703): m[str(k)] = t(6)[:8] + r.choice(['', ' $'])
         m['451'] = ''.join(r.choice(LET) for _ in range(2)); m['452'] = t(4)
         m['454'] = ''.join(r.choice(LET) for _ in range(11)); m['455'] = ''.join(r.choice(LET) for _ in range(2)); m['456'] = ''.join(r.choice(LET) for _ in range(14))
         for k in range(1550, 1568): m[str(k)] = t(16)
-        for k in range(5500, 5509): m[str(k)] = t(16)
         for k in range(4000, 4090): m[str(k)] = t(16)
         for k in range(0xbea, 0xbf3): m[str(k)] = t(6)
         for k in (701, 700, 502, 504, 408, 481): m[str(k)] = t(14)
@@ -433,11 +558,13 @@ def features(v):
     return f
 
 
-FOCUS = [[0], [0, 3], [2], [2, 4], [3], [4], [4, 7], [5], [5, 0], [6, 7], [1, 8, 9, 10], [10, 3], list(range(11)), list(range(12))]
+FOCUS = [[0], [0, 3], [2], [2, 4], [3], [4], [4, 7], [5], [5, 0], [6, 7], [1, 8, 9, 10], [10, 3], list(range(11)), list(range(12)),
+         [8], [9], [8], [9], [9, 0]]
+TRAIN_FOCUS = [[8], [9], [9], [8, 9], [9, 0], [8, 9, 10]]
 MAGIC_FOCUS = [[1], [1], [6], [6], [1, 6], [1, 10], [6, 10], [1, 6, 3]]
 
 
-def make(n, seed, retail=False, keep=0, magic=False):
+def make(n, seed, retail=False, keep=0, magic=False, levels=False, train=False):
     from screen import synth_files, retail_files
     from screen4 import Abort
     import camp
@@ -449,10 +576,10 @@ def make(n, seed, retail=False, keep=0, magic=False):
         msgs_all = json.load(open(p))['messages']
     V = []; tries = 0
     while len(V) < n and tries < 3 * n:
-        F = MAGIC_FOCUS if magic else FOCUS
+        F = [[99]] if levels else MAGIC_FOCUS if magic else TRAIN_FOCUS if train else FOCUS
         focus = F[tries % len(F)]
         tries += 1
-        v = vector(r, retail, focus, magic)
+        v = vector(r, retail, focus, magic, levels)
         if retail:
             v['msgs'] = dict(msgs_all)
             v['keys'] = [ord(ch) for ch in msgs_all.get('300', '')]
@@ -475,7 +602,8 @@ def make(n, seed, retail=False, keep=0, magic=False):
 
 if __name__ == '__main__':
     if '--fx' in sys.argv: ONLY.extend(int(x) for x in sys.argv[sys.argv.index('--fx') + 1].split(','))
-    out = make(argv('--n', 30), argv('--seed', 1), '--retail' in sys.argv, argv('--keep', 0), '--magic' in sys.argv)
+    out = make(argv('--n', 30), argv('--seed', 1), '--retail' in sys.argv, argv('--keep', 0), '--magic' in sys.argv, '--levels' in sys.argv, '--train' in sys.argv)
+    if '--sub' in sys.argv: subset(sys.argv[sys.argv.index('--sub') + 1], out, argv('--subn', 30))
     from collections import Counter
     c = Counter(x for v in out['vectors'] for x in features(v))
     print(len(out['vectors']), 'vectors', dict(sorted(c.items())), file=sys.stderr)

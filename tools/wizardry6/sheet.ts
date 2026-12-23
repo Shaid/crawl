@@ -7,9 +7,7 @@
  *  - `characterSheet`: LAB_14FE (CODE+0x3892a): three windows (the sheet, the command window under it, a deferred panel for lists), redrawn by
  *    LAB_1446 before every command, and the command list LAB_1298. Items in the game's order (`SHEET`): EQUIP LAB_15F5, spell LAB_13F0, trade
  *    LAB_1453, examine LAB_1538, bag LAB_1331, merge LAB_1479, use LAB_142C (both sheet-magic.ts, game-rules section 33), drop LAB_1305, skills LAB_143E
- *    (not ported), edit LAB_14F6 (not ported), another member LAB_1402, exit.
- *
- * Unported routines are left as logged calls (`fx`): 'LAB_143E', 'LAB_14F6'.
+ *    (sheet-skill.ts), edit LAB_14F6 (sheet-edit.ts; both game-rules section 34), another member LAB_1402, exit.
  */
 import type { Effect } from './combat';
 import type { W6Bytes } from './combat-screen';
@@ -21,6 +19,8 @@ import { load } from './options-menu';
 import { deriveStats, equipClear, equipCandidates, equipRow, equipReorder, equipPower, dropRow, type EquipCtx, type EquipTables } from './equip';
 import type { W6Rng } from './rules';
 import { sheetSpell, sheetUse } from './sheet-magic';
+import { skillView } from './sheet-skill';
+import { editMenu, type SheetClassTables } from './sheet-edit';
 
 /** the command list's items as LAB_14FE's jump table runs them */
 export const SHEET = { equip: 0, spell: 1, trade: 2, examine: 3, bag: 4, merge: 5, use: 6, drop: 7, skill: 8, edit: 9, review: 10, exit: 11 } as const;
@@ -37,9 +37,9 @@ export const SD = { party: -15306, orderB: -15318, state: -18610, state2: -18608
   delayWord: -18604, keys: -9840, stack: -31716, pens: -31916, recipes: -30570 } as const;
 
 export interface SheetWait {
-  /** `input`: LAB_13F7 (keys or a click on a region); `line`: the number line LAB_1447 (keys only); `press`: a click anywhere or CR (examine, a text page) */
+  /** `input`: LAB_13F7 (keys or a click on a region); `line`: the typed line LAB_1447 (keys only: a number, or the new name); `press`: a click anywhere or CR (examine, a text page) */
   kind: 'input' | 'line' | 'press';
-  prompt: 'menu' | 'who' | 'item' | 'equip' | 'power' | 'bag' | 'number' | 'examine' | 'realm' | 'list' | 'page';
+  prompt: 'menu' | 'who' | 'item' | 'equip' | 'power' | 'bag' | 'number' | 'name' | 'examine' | 'realm' | 'list' | 'page' | 'portrait' | 'spend';
   regions: [number, number, number, number][];
 }
 export type SheetGen<T> = Generator<SheetWait, T, MenuInput>;
@@ -55,6 +55,10 @@ export interface SheetCtx {
   /** the string the armour class is opened with (CODE+0x393f2, read from the user's Bane) */
   acOpen: Uint8Array;
   fx: Effect[];
+  /** the class tables of the skill pages and the profession change (sheet-edit.ts `readSheetClassTables`) */
+  classes: () => SheetClassTables;
+  /** the portrait files WPORT1..3, for the portrait change (absent headless: nothing is installed) */
+  wport?: readonly Uint8Array[];
   /** the deferred panel window of the running sheet (A4-9064), set by `characterSheet` */
   panel?: W6Win;
   /** the window the running pick blinks in (the game's pointer A4-10594) */
@@ -158,22 +162,14 @@ export function* input(c: SheetCtx, prompt: SheetWait['prompt']): SheetGen<numbe
   }
 }
 
-/** LAB_1447 + LAB_1451 (CODE+0x36cc2): a number typed on the panel under the prompt `id`, `width` digits; 0 when empty */
-function* typed(c: SheetCtx, win: W6Win, id: number, width: number): SheetGen<number> {
+/** LAB_1447 (CODE+0x36cc2): a line typed at the window's cursor: Return ends, Backspace erases, `digits` (mode 1) takes 0..9, else 0x20..0x7f */
+export function* lineInput(c: SheetCtx, win: W6Win, width: number, digits: boolean): SheetGen<number[]> {
   const { s } = c;
-  s.fill(win, 0x20, 3, 0);
-  s.begin(win);
-  at(c, win, 2, 1);
-  printMessage(s, id, win, 0x12, c.msg);
   let x = win.cx; const y = win.cy;
-  s.putsText(win, ' '.repeat(width + 1), 1);
-  s.end(win);
-  s.flush();
-  at(c, win, x, y);
   const buf: number[] = [];
   s.putText(win, 0x61, 1);
   for (;;) {
-    const inp = yield { kind: 'line', prompt: 'number', regions: [] };
+    const inp = yield { kind: 'line', prompt: digits ? 'number' : 'name', regions: [] };
     if (!('key' in inp)) continue;
     const k = inp.key & 0xff;
     if (k === 13) break;
@@ -182,15 +178,31 @@ function* typed(c: SheetCtx, win: W6Win, id: number, width: number): SheetGen<nu
       if (buf.length > 0) { buf.pop(); x--; at(c, win, x, y); s.putText(win, 0x20, 1); at(c, win, x, y); }
       else sound(c, 0);
     } else if (buf.length >= width) sound(c, 0);
-    else if (k >= 0x30 && k <= 0x39) { buf.push(k); s.putText(win, k, 5); x++; }
+    else if (digits ? k >= 0x30 && k <= 0x39 : k >= 0x20 && k <= 0x7f) { buf.push(k); s.putText(win, k, 5); x++; }
     s.putText(win, 0x61, 1);
   }
   at(c, win, x, y); s.putText(win, 0x20, 1);
+  return buf;
+}
+
+/** LAB_1451: a number typed on the panel under the prompt `id`, `width` digits; 0 when empty */
+function* typed(c: SheetCtx, win: W6Win, id: number, width: number): SheetGen<number> {
+  const { s } = c;
+  s.fill(win, 0x20, 3, 0);
+  s.begin(win);
+  at(c, win, 2, 1);
+  printMessage(s, id, win, 0x12, c.msg);
+  const x = win.cx, y = win.cy;
+  s.putsText(win, ' '.repeat(width + 1), 1);
+  s.end(win);
+  s.flush();
+  at(c, win, x, y);
+  const buf = yield* lineInput(c, win, width, true);
   return buf.length ? Number(String.fromCharCode(...buf)) : 0;
 }
 
 /** LAB_1298 (CODE+0x30bca): the items of `flags` (1 = shown, -1 = end) from message `base`, `rows` to a column; returns the item's index */
-function* menu(c: SheetCtx, win: W6Win, base: number, flags: readonly number[], x0: number, y0: number, colStep: number, rows: number, colour: number,
+export function* menu(c: SheetCtx, win: W6Win, base: number, flags: readonly number[], x0: number, y0: number, colStep: number, rows: number, colour: number,
   sel: number, prompt: SheetWait['prompt']): SheetGen<number> {
   const { s } = c;
   const pos = (n: number) => ({ x: trunc(n / rows) * colStep + x0, y: (n % rows) + y0 });
@@ -221,7 +233,7 @@ function* menu(c: SheetCtx, win: W6Win, base: number, flags: readonly number[], 
   return map[sel]!;
 }
 /** LAB_12F9: the position of item `k` among the shown ones */
-function positionOf(flags: readonly number[], k: number): number {
+export function positionOf(flags: readonly number[], k: number): number {
   let n = 0;
   for (let i = 0; i !== k; i++) { if (flags[i] === -1) break; if (flags[i] === 1) n++; }
   return n;
@@ -230,7 +242,7 @@ function positionOf(flags: readonly number[], k: number): number {
 // ---- drawing -------------------------------------------------------------------------------------------------------------------------------------------------
 
 /** LAB_1315 / LAB_1515: a frame tile written straight into the window's cell (the window is deferred) */
-function cell(win: W6Win, x: number, y: number, t: number): void { win.cells[2 * (win.w * y + x)] = t; }
+export function cell(win: W6Win, x: number, y: number, t: number): void { win.cells[2 * (win.w * y + x)] = t; }
 
 /** LAB_12C1 (CODE+0x313f2): the sheet's frame */
 function frame(win: W6Win): void {
@@ -252,7 +264,7 @@ function frame(win: W6Win): void {
 }
 
 /** LAB_1485 (CODE+0x377fa): the panel window's frame */
-function panelFrame(c: SheetCtx, win: W6Win): void {
+export function panelFrame(c: SheetCtx, win: W6Win): void {
   const t = (x: number, y: number, ch: number) => { at(c, win, x, y); c.s.putTile(win, ch, 1); };
   t(0, 0, 0x14); t(19, 0, 8);
   for (let x = 1; x < 19; x++) t(x, 0, 7);
@@ -284,7 +296,7 @@ function loadEffect(c: SheetCtx, ch: number): { ac: number; stamina: number; col
 }
 
 /** LAB_12E0 (CODE+0x31c72): the six spell point pools */
-function spellPoints(c: SheetCtx, win: W6Win, ch: number): void {
+export function spellPoints(c: SheetCtx, win: W6Win, ch: number): void {
   for (let i = 0; i < 6; i++) {
     const pen = W(c, SD.pens + 2 * i);
     at(c, win, i < 3 ? 3 : 13, (i % 3) * 2 + 14);
@@ -408,7 +420,7 @@ function leftSide(c: SheetCtx, win: W6Win, ch: number): void {
 }
 
 /** LAB_1446 (CODE+0x36aaa): the whole sheet redrawn, the command window blanked */
-function drawSheet(c: SheetCtx, win: W6Win, low: W6Win, ch: number, colours: number[]): void {
+export function drawSheet(c: SheetCtx, win: W6Win, low: W6Win, ch: number, colours: number[]): void {
   const { s } = c;
   s.fill(win, 0, 1, 0);
   s.fill(low, 0x20, 3, 0);
@@ -922,8 +934,14 @@ function placeMessage(b: number): number {
   return n < 0 ? 0 : n;
 }
 
+/** LAB_0039 (CODE+0x6ac): the first `mark` of `text` replaced by `by` */
+export function substitute(text: Uint8Array, by: Uint8Array, mark: number): Uint8Array {
+  const i = text.indexOf(mark);
+  return i < 0 ? text : Uint8Array.from([...text.subarray(0, i), ...by, ...text.subarray(i + 1)]);
+}
+
 /** LAB_15F5 (CODE+0x3b966): the EQUIP screen: each category's candidates listed and picked, then the power questions */
-function* equipScreen(c: SheetCtx, win: W6Win, low: W6Win, ch: number, colours: number[]): SheetGen<void> {
+export function* equipScreen(c: SheetCtx, win: W6Win, low: W6Win, ch: number, colours: number[]): SheetGen<void> {
   const { s } = c, E = eq(c);
   const powers = new Array<number>(8).fill(0);
   const hand = ch % 2 === 0 ? c.ws.left : c.ws.right;
@@ -941,11 +959,8 @@ function* equipScreen(c: SheetCtx, win: W6Win, low: W6Win, ch: number, colours: 
     s.fill(low, 0x20, 3, 0);
     s.redraw(low);
     const title = load(c, SHEET_MSG.equipTitle), cat = load(c, SHEET_MSG.category + k);
-    // LAB_0039: each '$' of the first becomes the second
-    const full: number[] = [];
-    for (const ch_ of title) if (ch_ === 0x24) full.push(...cat); else full.push(ch_);
     at(c, low, 2, 1);
-    s.putsTile(low, Uint8Array.from(full), 3);
+    s.putsTile(low, substitute(title, cat, 0x24), 3);
     bump(low);
     const nx = low.cx, ny = low.cy;
     if (W(c, MD.mouse) === 1) s.putsTile(low, none, 3); else s.putsText(low, none, -5);
@@ -1067,8 +1082,8 @@ export function* characterSheet(c: SheetCtx, ch: number): SheetGen<void> {
         }
         break;
       }
-      case SHEET.skill: c.fx.push(['LAB_143E', '']); break;
-      case SHEET.edit: c.fx.push(['LAB_14F6', '']); break;
+      case SHEET.skill: yield* skillView(c, low, ch); break;
+      case SHEET.edit: yield* editMenu(c, win, low, ch, colours); break;
       case SHEET.review: {
         const next = yield* whoPick(c, panel, low, SHEET_MSG.reviewWho, ch);
         if (next !== -1) { m.w16(G(c, SD.member), next); ch = next; m.w16(G(c, SD.named), 0); }

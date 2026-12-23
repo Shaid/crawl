@@ -39,7 +39,9 @@ import type { MenuWait } from '../combat-menu';
 import { runNpc, talkLines, UNPORTED, type NpcInfo, type NpcRun } from './npc-run';
 import { runCamp, campGate, canUse, campText, type CampInfo, type CampRun } from './camp-run';
 import type { SheetWait } from '../sheet';
-import { runOptions, CONFIG_AT, CONFIG_LEN, type OptInfo, type OptRun } from './options-run';
+import { runOptions, runLevelUp, CONFIG_AT, CONFIG_LEN, type OptInfo, type OptRun, type LevelInfo, type LevelRun, type LevelDeps } from './options-run';
+import { levelDue } from '../levelup';
+import { readSheetClassTables, type SheetClassTables } from '../sheet-edit';
 import type { OptWait } from '../options-menu';
 import type { CampWait } from '../camp-magic';
 import { soundFile } from '../sound';
@@ -65,6 +67,8 @@ export interface W6World {
   equip?: EquipTables;
   /** the string the sheet's armour class is opened with (CODE+0x393f2, read from the user's Bane at load) */
   acOpen?: Uint8Array;
+  /** the class tables of the sheet's skill pages and profession change, read from the user's Bane at load (sheet-edit.ts) */
+  sheetClasses?: SheetClassTables;
   /** the roster file a new game starts from: the user's own pcfile.dbs when present, else an empty one in the game's layout */
   pcfile?: Uint8Array;
   /** the play screen's fonts and portraits (WFONT0..4.EGA, WPORT1..3.EGA) when the user's files hold them; the view draws the game's screen from them (screen.ts) */
@@ -129,7 +133,7 @@ export type W6Cmd =
   | { kind: 'begin' };
 
 export type W6Event = { tick: number; what: string; [k: string]: unknown };
-export type Mode = 'create' | 'explore' | 'combat' | 'loot' | 'chest' | 'fountain' | 'npc' | 'camp' | 'options' | 'over';
+export type Mode = 'create' | 'explore' | 'combat' | 'loot' | 'chest' | 'fountain' | 'npc' | 'camp' | 'options' | 'levelup' | 'over';
 export interface Pose { level: number; x: number; y: number; facing: number }
 
 export interface FightInfo {
@@ -168,6 +172,8 @@ export interface W6State {
   camp?: CampInfo | null;
   /** the options menu in progress (LAB_0898, options-run.ts): the generator state it began from and the player's inputs so far */
   opts?: OptInfo | null;
+  /** the level-up screens in progress (LAB_1705, options-run.ts `runLevelUp`) */
+  lvl?: LevelInfo | null;
   /** the input mode the options menu and the camp picks start in (A4-18598 after the configuration; 1 = mouse, the engine's default) */
   mouse?: number;
   /** does turning in place also run the world tick? (code reading of LAB_08A7 says yes, not confirmed in play; default off) */
@@ -505,8 +511,8 @@ function takeTreasure(st: W6State, id: number, spot: number | undefined, emit: E
   }
   m.w16(G(-18610), 5);
   st.chest = null;
-  levelUps(st, emit);
-  if (s16(m.u16(G(-3114))) > 0) { st.mode = 'loot'; emit('loot', { items: lootList(st).map(l => l.name) }); } else st.mode = 'explore';
+  if (beginLevelUp(st, 'spot', emit)) return;
+  afterAward(st, 'spot', emit);
 }
 
 /** at a fountain: one member drinks (LAB_069B's loop body) or the pick ends */
@@ -760,10 +766,59 @@ function endFight(st: W6State, emit: Emit, w: CombatWorld): void {
   }
   if (victory) {
     emit('victory', { xpPool: pool });
-    levelUps(st, emit);
-    if (s16(m.u16(G(-3114))) > 0) { st.mode = 'loot'; emit('loot', { items: lootList(st).map(l => l.name) }); return; }
+    if (beginLevelUp(st, 'fight', emit)) return;
+    afterAward(st, 'fight', emit);
+    return;
   }
   toExplore(st, emit, false);
+}
+
+/** after the experience of a fight or a treasure spot: the loot screen if something was found, else back to the map */
+function afterAward(st: W6State, then: LevelInfo['then'], emit: Emit): void {
+  if (s16(st.m.u16(G(-3114))) > 0) { st.mode = 'loot'; emit('loot', { items: lootList(st).map(l => l.name) }); return; }
+  if (then === 'fight') toExplore(st, emit, false); else st.mode = 'explore';
+}
+
+// ---- the level-up screens (state 0x16, LAB_1705, game-rules 34) --------------------------------------------------------------------------------------------------------------
+export function levelDeps(st: W6State): LevelDeps | null {
+  const w = st.world, deps = optDeps(st);
+  return deps.sheet && w.msg?.(300) ? { msg: deps.msg, sheet: deps.sheet, xp: (cls) => w.xp[cls]! } : null;
+}
+export function levelRun(st: W6State, info: LevelInfo = st.lvl!): LevelRun { return runLevelUp(st.m, info, levelDeps(st)!); }
+function levelWaitOf(st: W6State): SheetWait | null { try { return st.lvl ? levelRun(st).wait : null; } catch { return null; } }
+/** whether the level-up screens were opened (the engine stays in them); without the class tables or messages the levels are applied at once */
+function beginLevelUp(st: W6State, then: LevelInfo['then'], emit: Emit): boolean {
+  const m = st.m;
+  const due = Array.from({ length: partySize(m) }, (_, i) => levelDue(st.world.xp[m.u8(P(i) + 415)]!, m.s16(P(i) + 36), m.u32(P(i) + 12))).some(Boolean);
+  if (!due) return false;
+  if (!levelDeps(st)) { levelUps(st, emit); return false; }
+  syncPose(st);
+  st.lvl = { rng0: [...st.rng.s] as [number, number, number], inputs: [], mouse: st.mouse ?? 1, then };
+  st.mode = 'levelup';
+  emit('level-up-screen');
+  doLevelUp(st, null, emit);
+  return true;
+}
+/** one input to the level-up screens (null: run to the first wait); at their end the writes and the generator are committed */
+function doLevelUp(st: W6State, input: LevelInfo['inputs'][number] | null, emit: Emit): void {
+  const info = st.lvl!;
+  let before = 0;
+  if (input) { try { before = levelRun(st).fx.length; } catch { before = 0; } info.inputs.push(input); }
+  let run: LevelRun;
+  try { run = levelRun(st, info); } catch (e) { if (input) info.inputs.pop(); emit('refused', { why: `level up: ${(e as Error).message}`, cmd: 'levelup' }); return; }
+  soundFx(run.fx.slice(before), emit, 'levelup');
+  if (!run.done) return;
+  const m = st.m;
+  const was = Array.from({ length: partySize(m) }, (_, i) => ({ level: m.s16(P(i) + 36), hp: m.s16(P(i) + 26), stamina: m.s16(P(i) + 30) }));
+  for (const [a, v] of run.mem.over) m.w8(a, v);
+  st.rng.s = [...run.rng.s] as [number, number, number];
+  st.lvl = null;
+  st.mode = 'explore';
+  was.forEach((w, i) => {
+    const level = m.s16(P(i) + 36);
+    if (level !== w.level) emit('level-up', { member: i, name: charName(m, i), level, hp: m.s16(P(i) + 26) - w.hp, stamina: m.s16(P(i) + 30) - w.stamina });
+  });
+  afterAward(st, info.then, emit);
 }
 
 /** back on the map after a fight / loot: the entry half of LAB_08A7 (clears the cell's scripted region unless the party fled, state 0x17), which can itself start the scripted fight again */
@@ -883,7 +938,10 @@ function doMagic(st: W6State, input: CampInfo['inputs'][number] | null, emit: Em
 // ---- the options menu (LAB_0898, game-rules 30) -----------------------------------------------------------------------------------------------------------------------------
 export const optDeps = (st: W6State) => ({
   msg: (id: number) => st.world.msg?.(id),
-  ...(st.world.equip && st.world.acOpen ? { sheet: { item: (id: number) => itemRecord(st.world, id).slice(), equip: () => st.world.equip!, acOpen: st.world.acOpen } } : {}),
+  ...(st.world.equip && st.world.acOpen && st.world.sheetClasses ? { sheet: {
+    item: (id: number) => itemRecord(st.world, id).slice(), equip: () => st.world.equip!, acOpen: st.world.acOpen, classes: () => st.world.sheetClasses!,
+    wport: st.world.screenFiles?.wport,
+  } } : {}),
 });
 export function optRun(st: W6State, info: OptInfo = st.opts!): OptRun { return runOptions(st.m, info, optDeps(st)); }
 function optWaitOf(st: W6State): OptWait | SheetWait | null { try { return st.opts ? optRun(st).wait : null; } catch { return null; } }
@@ -891,8 +949,6 @@ function optWaitOf(st: W6State): OptWait | SheetWait | null { try { return st.op
 export const OPT_UNPORTED: Readonly<Record<string, { item: string; todo: string }>> = {
   LAB_0870: { item: 'save', todo: 'w6-options-save' },
   'jt-32352': { item: 'drive name editor', todo: 'w6-options-line-editor' },
-  LAB_143E: { item: 'sheet skills', todo: 'w6-sheet-skill' },
-  LAB_14F6: { item: 'sheet edit', todo: 'w6-sheet-edit' },
 };
 function beginOptions(st: W6State, emit: Emit): void {
   syncPose(st);
@@ -1125,6 +1181,10 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
       if (cmd.kind === 'menuKey') return doOptions(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doOptions(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
       return refuse('in the options menu');
+    case 'levelup':
+      if (cmd.kind === 'menuKey') return doLevelUp(st, { key: cmd.key & 0xff }, emit);
+      if (cmd.kind === 'menuClick') return doLevelUp(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
+      return refuse('levelling up');
     case 'npc':
       if (cmd.kind === 'menuKey') return doNpc(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doNpc(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
@@ -1348,6 +1408,8 @@ export interface W6View {
   camp?: { kind: 'cast' | 'use'; who: number; wait: CampWait | null } | null;
   /** the options menu ('options' mode): what it waits for (the item list, the DISK list, the member pick, the configuration screen, with their regions) */
   options?: { wait: OptWait | SheetWait | null } | null;
+  /** the level-up screens ('levelup' mode): what they wait for */
+  levelup?: { wait: SheetWait | null } | null;
   /** the configuration bytes A4-29902..-29897 (sound, delay, level, input mode, graphics mode) */
   config?: number[];
 }
@@ -1409,6 +1471,7 @@ function viewOf(st: W6State): W6View {
     npc: st.npc ? { index: s16(m.u16(G(-15102))), name: npcName(st, s16(m.u16(G(-15102)))), ...npcViewOf(st) } : null,
     camp: st.camp ? { kind: st.camp.kind, who: st.camp.who, wait: campWaitOf(st) } : null,
     options: st.opts ? { wait: optWaitOf(st) } : null,
+    levelup: st.lvl ? { wait: levelWaitOf(st) } : null,
     config: Array.from({ length: CONFIG_LEN }, (_, k) => m.u8(G(CONFIG_AT) + k)),
   };
 }
@@ -1443,7 +1506,7 @@ const toB64 = (b: Uint8Array): string => { let t = ''; for (const x of b) t += S
 // ---- save / restore -------------------------------------------------------------------------------------------------------------------------------------------------------------
 function saveState(st: W6State): Uint8Array {
   const create = st.create ? { name: st.create.name, slot: st.create.slot, rng0: st.create.rng0, inputs: st.create.inputs } : null;
-  const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, camp: st.camp ?? null, opts: st.opts ?? null, mouse: st.mouse ?? 1, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
+  const o = { v: 2, seed: st.seed, tick: st.tick, rng: st.rng.s, mode: st.mode, pose: st.pose, prev: st.prev, fight: st.fight, chest: st.chest, fountain: st.fountain ?? null, npc: st.npc ?? null, camp: st.camp ?? null, opts: st.opts ?? null, lvl: st.lvl ?? null, mouse: st.mouse ?? 1, tickOnTurn: st.tickOnTurn, mem: diffRuns(st.m, st.world.base),
     roster: toB64(st.roster), create };
   return new TextEncoder().encode(JSON.stringify(o));
 }
@@ -1455,7 +1518,7 @@ function restoreState(world: W6World, bytes: Uint8Array): W6State {
   const rng = new W6Rng(o.rng);
   // v1 saves (before creation) carry no roster: they start from the world's roster file
   const roster = o.roster ? b64(o.roster) : (world.pcfile ?? emptyPcFile()).slice();
-  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, opts: o.opts ?? null, mouse: o.mouse ?? 1, tickOnTurn: o.tickOnTurn, roster, create: o.create ?? null };
+  const st: W6State = { world, seed: o.seed, tick: o.tick, m, rng, mode: o.mode, pose: o.pose, prev: o.prev, fight: o.fight, chest: o.chest, fountain: o.fountain ?? null, npc: o.npc ?? null, camp: o.camp ?? null, opts: o.opts ?? null, lvl: o.lvl ?? null, mouse: o.mouse ?? 1, tickOnTurn: o.tickOnTurn, roster, create: o.create ?? null };
   if (st.create) creation(st);                   // replays the creation's inputs; its generator ends where the save's did
   return st;
 }
@@ -1479,13 +1542,14 @@ function buildWorld(files: FileSet, a: W6Assets | undefined): W6World {
   const equip = readEquipTables(codeHunk(bane));
   const acCode = codeHunk(bane).subarray(0x393f2, 0x393f6), acEnd = acCode.indexOf(0);
   const acOpen = acCode.slice(0, acEnd < 0 ? acCode.length : acEnd);
+  const sheetClasses = readSheetClassTables(codeHunk(bane));
   const pc = files.read('pcfile.dbs');
   const opt = (n: string) => files.read(n) ?? files.read(n.toLowerCase());
   const wfont = [0, 1, 2, 3, 4].map(k => opt(`WFONT${k}.EGA`)), wport = [1, 2, 3].map(k => opt(`WPORT${k}.EGA`));
   // mazedata.ega: the top strip's cels (msgwin.ts topStrip); optional within the screen files
   const mazedata = opt('mazedata.ega');
   const screenFiles = wfont.every(Boolean) && wport.every(Boolean) ? { wfont: wfont as Uint8Array[], wport: wport as Uint8Array[], ...(mazedata ? { mazedata } : {}), ...(pics.some(Boolean) ? { pics } : {}) } : undefined;
-  return { screenFiles, ...(sounds.size ? { sounds } : {}), base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, acOpen, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
+  return { screenFiles, ...(sounds.size ? { sounds } : {}), base: baseImage(bane, scenario, get('scenario.hdr')), scenario, levels: a.levels, xp, msg: a.msg, chargen, equip, acOpen, sheetClasses, pcfile: pc && pc.length >= 24 + 16 * 432 ? pc.slice() : undefined };
 }
 
 export function makeEngine(assets?: W6Assets): Engine<W6World, W6State, W6Cmd, W6Event, W6View> & { withAssets(a: W6Assets): ReturnType<typeof makeEngine> } {
@@ -1561,6 +1625,7 @@ export function describeEvent(e: W6Event): string {
     case 'camp-use': return `member ${(e.who as number) + 1} uses an item`;
     case 'options': return 'the options menu';
     case 'options-done': return `options: item ${e.item}`;
+    case 'level-up-screen': return 'level up';
     case 'not-ported': return `(${t('item')}: ${t('routine')} is not ported yet, ${t('todo')})`;
     case 'quit': return 'the game is left';
     case 'camp-done': return e.kind === 'cast' ? 'the spell is done' : 'the item is put away';
@@ -1632,7 +1697,8 @@ const COVERAGE: CoverageRow[] = [
   { area: 'Combat sounds of the spell dispatcher, breath, item / hide / run and the vanish animation', grade: 'open', note: 'TODO w6-sound-combat-calls-2' },
   { area: 'Thief skills other than disarm / inspect / pick, trap-effect map triggers', grade: 'open', note: 'w6-world-rules' },
   { area: 'SNES variant', grade: 'open', note: 'not attempted: the rules are the Amiga executable\'s; the SNES data uses different level/map formats (docs/wizardry6/snes)' },
-  { area: 'Character sheet (REVIEW, LAB_1294 -> LAB_14FE: drawing, command list, member and row picks, EQUIP LAB_15F5, trade LAB_1453, examine LAB_1538, bag LAB_1331, combine LAB_1479, drop, SPELL LAB_13F0, USE LAB_142C)', grade: 'harness', note: 'sheet.ts, sheet-magic.ts, whole runs under oracle/sheet.py (game-rules 32, 33); skills and edit are reported, not run (w6-sheet-*)' },
+  { area: 'Character sheet (REVIEW, LAB_1294 -> LAB_14FE: drawing, command list, member and row picks, EQUIP LAB_15F5, trade LAB_1453, examine LAB_1538, bag LAB_1331, combine LAB_1479, drop, SPELL LAB_13F0, USE LAB_142C)', grade: 'harness', note: 'sheet.ts, sheet-magic.ts, whole runs under oracle/sheet.py (game-rules 32, 33); SKILL LAB_143E and EDIT LAB_14F6 (rename, portrait, profession) run (game-rules 34)' },
+  { area: 'Level-up screens (state 0x16, LAB_1705: LAB_16FE / LAB_16F9 with attribute, hit point and skill-point screens, spell picks LAB_13E1)', grade: 'harness', note: 'levelup.ts, sheet-skill.ts, whole runs under oracle/sheet.py --levels (game-rules 34); levelup mode: menuKey / menuClick replayed from the start generator, saved; engine choice: opened right after the experience of a fight or treasure spot' },
   { area: 'Exploration options menu (LAB_0898: item list LAB_07D2, member pick LAB_0768, gate LAB_081A, DISK LAB_0890, configuration LAB_082B / LAB_0820, input wait LAB_0798)', grade: 'harness', note: 'options-menu.ts, options-run.ts, game-rules 30; SPELL / USE go to camp, REST runs restParty; SEARCH LAB_06D1, OPEN LAB_071B, ORDER LAB_07EF run (game-rules 31), REVIEW runs the character sheet (game-rules 32); save LAB_0870 and the drive-name editor are reported, not run (w6-options-*); the configuration persists in the shell\'s title store (the game writes it to its scenario header)' },
   { area: 'SPELL / USE outside combat (LAB_1DA6 -> LAB_1F67 / LAB_1F42, KNOCK-KNOCK, key items, level keys, result line)', grade: 'harness', note: 'camp-magic.ts, camp-run.ts, game-rules 29; reached through the options menu (cast / use commands stay as debug); WIZARD EYE\'s map not drawn (w6-wizard-eye)' },
 ];

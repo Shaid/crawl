@@ -2080,9 +2080,7 @@ The engine's `options` mode continues into the sheet in the same replay (`option
 ### 32.5 Open
 
 * ~~`w6-sheet-spell`, `w6-sheet-use`~~: done in pass 28 (section 33).
-* `w6-sheet-skill`: `LAB_143E` (with `LAB_165C` / `LAB_162F`).
-* `w6-sheet-edit`: `LAB_14F6` (rename, portrait, profession change).
-* `w6-levelup-screen`: state 0x16, `LAB_1705`.
+* ~~`w6-sheet-skill`, `w6-sheet-edit`, `w6-levelup-screen`~~: done in pass 29 (section 34).
 
 ### 32.6 Rerun
 
@@ -2141,6 +2139,56 @@ Unlike the camp's USE (section 29.3) there is no key-item check, no "nothing hap
 * `oracle/sheet-magic-vectors.json` (synthetic, `--magic`) and `oracle/sheet-magic-retail.json` (hashes only). `sheet-vectors.json` / `sheet-retail.json` were regenerated with the stubs removed.
 * Compared besides section 32's: the party effect words, both flag tables (levels 0..13), the member pick's A4-9760.
 * Rerun: `sheet.py tools/wizardry6/oracle/sheet-magic-vectors.json --magic --n 400 --seed 11 --keep 90`; the retail set with `--magic --retail --n 80 --seed 13 --keep 30`. Test: `__tests__/sheet.test.ts`; other sets `W6_SHEET_MAGIC`, `W6_SHEET_MAGIC_RETAIL`.
+
+## 34. Pass 29: the sheet's SKILL and EDIT, and the level-up screens
+
+Harness: `tools/wizardry6/oracle/sheet.py` (section 32's). `LAB_143E` and `LAB_14F6` are no longer stubbed, and `--levels` runs `LAB_1294` with state 0x16, which is `LAB_1705` whole. The only stubs are the timed delay `LAB_005E`, the input flush and the key queue; `LoadRecord`'s section 0 serves the vector's XP thresholds. Ports: `sheet-skill.ts`, `sheet-edit.ts`, `levelup.ts`.
+
+### 34.1 The skill pages `LAB_165C`, harness
+
+A window (20,4) 20x16 with its own frame. Four pages of skills (record +308..+337): 0..9, 10..16, 17..21, 22..29. A skill is listed when the class's string for the page has a '1' there (`LAB_162F`; four strings per class, read from the user's `Bane`) or the skill is above 0. Each page has two heading tiles, a title, the rows with their values and the unspent points (+424).
+
+* **SKILL** `LAB_143E`: the pages only looked at. The menu under the sheet offers the other pages and EXIT. The third page is offered only to a member with one of its skills above 0.
+* **Spending** `LAB_16A4` / `LAB_1645` (level-up only): the pages in turn (the third skipped by the same rule) until no point is left. On a page: remove, up, add, down, next (keys 1..5 of the key string, or five cells). A skill takes points up to 100. Only points given on the current visit of a page can be taken back.
+
+### 34.2 EDIT `LAB_14F6`, harness
+
+A menu of rename, portrait, profession and EXIT; the sheet is redrawn after each.
+
+* **Rename** `LAB_14F4`: the typed line `LAB_1447` in its text mode (bytes 0x20..0x7F, 7 characters; the game's getkey upper-cases). An empty line keeps the name. Only the typed characters and the terminating 0 are written.
+* **Portrait** `LAB_14E8`: previous and next over the 42 portraits (+412), done. The picture is installed in the member's own tiles (`LAB_14DA`).
+* **Profession** `LAB_14D3`: the professions whose seven attribute letters (`LAB_149A`) the member meets, the current one left out; one profession is also gated on gender 1. After a choice: +415 = class, +431 = the old level when it is below 250 (else 0), level 1, tier 0, experience 0, the attributes lowered to the race's letters (`LAB_14C3`), then raised to the class's (`LAB_14B0`), the sheet redrawn and the whole EQUIP screen run (`LAB_15F5`). Cancel changes nothing.
+
+This confirms section 1.4's code reading of the change.
+
+### 34.3 The level-up screens `LAB_1705`, harness
+
+`LAB_1705` takes every party member in order, with no condition test. `LAB_16FE` opens the sheet's two windows and, while the experience reaches the threshold of the level (section 1.5), runs one level `LAB_16F9`:
+
+1. level + 1; +431 cleared when the level reaches it; spell tier `LAB_16F1`; the sheet redrawn and a line under it;
+2. the attribute raises `LAB_16EA` (section 1.5), each shown before and after its line;
+3. hit points and stamina `LAB_16B3`, shown on the sheet;
+4. up to level 20 only, `LAB_16C0`: a roll by class (2..5, 1..3, 1..4 or 3..6; one less with DEX below 8; 0 while the level is below +431) comes off the byte +430 (not below 0); the attacks per round are recomputed (`LAB_15AF`, arguments by class); the armour is 10, less 1 for SPD above 15 and again above 17, less 2 for race 5, less (level/2, at most 20) + skill +324 / 10 for classes 12 and 13. When it differs from +352 the difference is also added to +355..+359;
+5. skill points `LAB_16AC`: +424 = `Random(6) + 5`. Most classes then raise one or two of their own skills by `Random(die) + attributes/divisor - level/3` (nothing when negative or when the skill is above 50), and those come out of the points (all of them when the total is not below the points);
+6. spending (34.1) when points are left;
+7. `LAB_16D7`: a casting class at or above its lowest level gets one pick in its group (+280..+283; one class alternates two groups by level), and every realm with a maximum above 0 and a known spell grows its maximum: by 1 below +431, else by `Random(skill/20) + byte +284+realm + 2 x spells known + bonus` (bonus 1 for an attribute average above 13, 2 above 16). Current points do not change;
+8. for each pick, `LAB_13E1`: the candidates are the unknown spells of the group's caster mask up to level `skill/18 + 1` (7 from skill 98). With none, the group's picks are cleared. Else the sheet's spell pick (section 33.2, browse mode) runs with the known bits replaced by the candidates and every pool shown as 999; leaving it only asks again. The spell is learned, and its realm gains `2 x spell level + Random(skill/20) + 1` in both maximum and current points (more when needed to reach the spell's minimum).
+
+The line printer under the sheet is `LAB_16A2` (centred, an optional sound, the game's delay). `LAB_0039` replaces only the **first** mark of a line (correction: the port of EQUIP's title replaced every one; the user's text has one).
+
+Corrections to the engine: it applied hit points, stamina, attributes and tier only, and skipped members with a condition.
+
+### 34.4 In the remake
+
+`sheet.ts` runs SKILL and EDIT. After the experience of a fight or a treasure spot the engine opens mode `levelup` when a member is due (`options-run.ts` `runLevelUp`): `menuKey` / `menuClick`, replayed from the start generator, saved; writes and generator are committed at the end, then the loot screen or the map. Without the user's class tables or message file the old immediate level-up is kept. Opening the screens at that moment is the engine's choice.
+
+### 34.5 Vectors
+
+* `oracle/sheet-train-vectors.json` (synthetic, `--train`) and `oracle/sheet-train-retail.json` (hashes only).
+* `oracle/levelup-vectors.json` (synthetic, `--levels`) and `oracle/levelup-retail.json` (hashes only; thresholds, parties and items made up).
+* `sheet-vectors.json` / `sheet-retail.json` were regenerated with the two stubs removed. `sheet-magic-retail.json` was regenerated too (a vector reaches the two former stubs); the other sets of section 33.6 are unchanged.
+* Synthetic runs overwrite the profession, race, class and skill-page strings in `CODE` with the vector's.
+* Rerun: `sheet.py oracle/generated/NAME-full.json --train --n 70 --seed 29 --sub oracle/sheet-train-vectors.json --subn 30`; `--levels --n 80 --seed 31 ... levelup-vectors.json --subn 36`; retail: `--train --retail --n 36 --seed 37`, `--levels --retail --n 36 --seed 41`. Tests: `__tests__/sheet.test.ts`; other sets `W6_SHEET_TRAIN`, `W6_LEVELUP`, `W6_SHEET_TRAIN_RETAIL`, `W6_LEVELUP_RETAIL`.
 
 ## 6. Hypotheses to treat with care
 Anything marked **hyp** above (and in section 7: member `+4`, the names of `+0x22` states and `+0x1e` stances, the simulator round loop). In particular: `-10456(A4)` flag, byte meanings of treasure tail bytes 36-38, `+321` skill mapping in 2.4, and the group/member struct field names in 2.3.

@@ -14,6 +14,7 @@ import { diffRuns } from './image';
 import { STARTER_PARTY } from './party';
 import { haveLevels, haveRetail, loadAssets, retailFiles } from './node-files';
 import { Mem } from '../combat';
+import { playScreenOf } from './screen-view';
 import tableJson from '../spell-table.json' with { type: 'json' };
 
 const have = haveRetail() && haveLevels();
@@ -307,13 +308,44 @@ describe.skipIf(!have)('Wizardry 6 engine on the retail files', () => {
     expect(st.m.u32(G(-18302))).toBeGreaterThan(clock0);
   });
 
-  it('level-up on the XP award (a member near the threshold)', () => {
+  /** answer the level-up screens by clicks: add points (and move down, then NEXT) on the skill pages, take a spell from a realm clicked twice */
+  const levelDrive = (st: W6State): string[] => {
+    const prompts: string[] = [];
+    for (let n = 0; n < 800 && st.mode === 'levelup'; n++) {
+      const w = E.view(st).levelup!.wait!;
+      prompts.push(w.prompt);
+      const k = w.prompt === 'spend' ? (n % 9 === 8 ? 4 : n % 4 === 3 ? 3 : 1) : w.prompt === 'list' ? 9 : w.prompt === 'realm' ? (n >> 1) % 6 : 0;
+      const r = w.regions[Math.min(k, w.regions.length - 1)]!;
+      run(st, { kind: 'menuClick', x: r[0]! * 8 + 1, y: r[1]! * 8 + 1 });
+    }
+    return prompts;
+  };
+
+  it('level-up on the XP award: the screens open, a save inside restores, their end commits the level, hit points and spent points', () => {
     let leveled = false;
     for (let seed = 1; seed < 20 && !leveled; seed++) {
       const st = fight(seed, 8);
       st.m.w32(A4 - 17922 + 12, 990);                                  // the fighter: 1000 XP to leave level 1
-      const ev = play(st);
-      if (whats(ev).includes('level-up')) { leveled = true; expect(E.view(st).party[0].level).toBe(2); expect(E.view(st).party[0].maxHp).toBeGreaterThan(19); }
+      play(st);
+      if (st.mode !== 'levelup') continue;
+      expect(E.view(st).party[0].level).toBe(1);                       // nothing is committed while the screens run
+      expect(E.view(st).levelup!.wait!.prompt).toBe('spend');
+      const hp0 = E.view(st).party[0].maxHp;
+      expect(whats(run(st, { kind: 'move', dir: 'forward' }))).toContain('refused');
+      const r = E.view(st).levelup!.wait!.regions[1]!;
+      run(st, { kind: 'menuClick', x: r[0]! * 8 + 1, y: r[1]! * 8 + 1 });
+      const copy = E.restore(world, E.save(st));
+      expect(copy.mode).toBe('levelup');
+      const pic = playScreenOf(copy);
+      if (pic) expect(pic.levelWait?.prompt).toBe('spend');
+      levelDrive(st);
+      levelDrive(copy);
+      expect(['loot', 'explore']).toContain(st.mode as string);
+      expect(E.view(st).party[0].level).toBe(2);
+      expect(E.view(st).party[0].maxHp).toBeGreaterThan(hp0);
+      expect(st.m.u8(A4 - 17922 + 424)).toBe(0);                       // every skill point spent
+      expect(snapshot(copy)).toBe(snapshot(st));
+      leveled = true;
     }
     expect(leveled).toBe(true);
   });

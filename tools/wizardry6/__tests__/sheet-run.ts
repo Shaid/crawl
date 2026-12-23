@@ -5,6 +5,8 @@ import { Mem } from '../combat.ts';
 import { W6Rng } from '../rules.ts';
 import { renderPlayScreen, statusTablesFrom } from '../screen.ts';
 import { reviewState, type SheetWait } from '../sheet.ts';
+import { levelUpState } from '../levelup.ts';
+import type { SheetClassTables } from '../sheet-edit.ts';
 import type { EquipTables } from '../equip.ts';
 import type { MenuInput } from '../combat-menu.ts';
 import { inputOf } from './screen-vec.ts';
@@ -16,7 +18,13 @@ export interface Env {
   files: Record<string, Uint8Array>; tables: (v: any) => number[]; msg: (v: any) => (id: number) => string | undefined; data?: Uint8Array;
   /** the class tables of the user's Bane (retail vectors; the synthetic ones carry their own) */
   equip?: () => EquipTables; ac?: Uint8Array;
+  /** the skill-page and profession strings of the user's Bane (retail vectors) */
+  classes?: () => SheetClassTables;
 }
+/** the harness stores each string per case in a list */
+const classTables = (t: any): SheetClassTables => ({
+  skillAvail: t.skillAvail, prof: t.prof.map((x: string[]) => x[0]), raceLim: t.raceLim.map((x: string[]) => x[0]), classMin: t.classMin.map((x: string[]) => x[0]),
+});
 
 export function sheetRun(v: any, env: Env, onWait?: (k: number, pic: Uint8Array) => void) {
   const msg = env.msg(v);
@@ -36,7 +44,7 @@ export function sheetRun(v: any, env: Env, onWait?: (k: number, pic: Uint8Array)
   (v.pens as number[]).forEach((w, k) => m.w16(A4 - 31916 + 2 * k, w));
   (v.recipes as number[]).forEach((w, k) => m.w16(A4 - 30570 + 2 * k, w));
   m.w16(A4 - 18604, v.dly);
-  m.w16(A4 - 18598, v.mouse); m.w16(A4 - 18610, 0x11); m.w16(A4 - 18608, v.state2); m.w16(A4 - 15304, v.member); m.w16(A4 - 15302, 0x7777);
+  m.w16(A4 - 18598, v.mouse); m.w16(A4 - 18610, v.state ?? 0x11); m.w16(A4 - 18608, v.state2); m.w16(A4 - 15304, v.member); m.w16(A4 - 15302, 0x7777);
   m.w16(A4 - 10596, 0x1234);
   const bytes = (at: number, hex: string) => Buffer.from(hex, 'hex').forEach((b, k) => m.w8(A4 + at + k, b));
   if (v.spells !== undefined) bytes(-31698, v.spells);
@@ -48,10 +56,13 @@ export function sheetRun(v: any, env: Env, onWait?: (k: number, pic: Uint8Array)
   const fx: Effect[] = [];
   const items = new Map<number, Uint8Array>(Object.entries<string>(v.items).map(([k, h]) => [Number(k), Uint8Array.from(Buffer.from(h, 'hex'))]));
   const ac = v.ac !== undefined ? Uint8Array.from(Buffer.from(v.ac, 'hex')).filter((b) => b !== 0) : env.ac!;
-  const g = reviewState({
-    s, ws, m, a4: A4, rng, msg, fx, tables: statusTablesFrom(tables), item: (id) => items.get(id) ?? new Uint8Array(74),
-    equip: () => v.eq ?? env.equip!(), acOpen: ac,
-  });
+  const ctx = {
+    s, ws, m, a4: A4, rng, msg, fx, tables: statusTablesFrom(tables), item: (id: number) => items.get(id) ?? new Uint8Array(74),
+    equip: () => v.eq ?? env.equip!(), acOpen: ac, classes: () => (v.strings ? classTables(v.strings) : env.classes!()),
+    wport: [1, 2, 3].map((k) => env.files[`wport${k}.ega`]!), xp: (cls: number) => v.xp[cls] as number[],
+  };
+  if (v.state === 0x16) m.w16(A4 - 10596, 0xffff);
+  const g = v.state === 0x16 ? levelUpState(ctx) : reviewState(ctx);
   const ev: any[] = v.events;
   let e = 0;
   const waits: { pic: string; regions: number[][] }[] = [];

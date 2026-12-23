@@ -5,7 +5,7 @@
  * store, a save mid-menu restores, the shell's screen replays the menu, the keyboard policy. No game text is asserted.
  */
 import { describe, expect, it } from 'vitest';
-import { A4 } from './image';
+import { A4, SEC1 } from './image';
 import { makeEngine, type W6Cmd, type W6Event, type W6State, type W6World } from './engine';
 import { haveLevels, haveRetail, loadAssets, retailFiles } from './node-files';
 import { playScreenOf } from './screen-view';
@@ -145,6 +145,90 @@ describe.skipIf(!have)('the options menu in the engine', () => {
     run(st, { kind: 'menuClick', ...centre(exit) });
     expect(st.mode).toBe('explore');
     expect(st.m.u16(P(0) + 22)).toBe(865);
+  });
+
+  /** the sheet of member `who`: the command list's regions in the order the commands are shown */
+  const sheetOf = (st: W6State, who: number) => {
+    run(st, { kind: 'options' });
+    optClick(st, 1);
+    optClick(st, who);
+    return () => E.view(st).options!.wait!;
+  };
+  /** the command list's last region (EXIT): the sheet ends and its writes are committed */
+  const leave = (st: W6State) => { const w = E.view(st).options!.wait!; return run(st, { kind: 'menuClick', ...centre(w.regions[w.regions.length - 1]!) }); };
+  const NAMED = 9, SKILLS = 8, USE = 6;   // a member with two or more carried rows: all twelve commands are shown
+
+  it('the sheet\'s USE casts an item\'s spell and takes one charge, committed when the sheet ends', () => {
+    let st!: W6State, spent = false;
+    // an item of the user's scenario whose use is a spell (byte +69 = 0, word +28 not 0): tried until one takes a charge through the sheet
+    for (let id = 1; id < 400 && !spent; id++) {
+      const at = SEC1.off + id * SEC1.size;
+      if (world.scenario[at + 69] !== 0 || !world.scenario[at + 29]) continue;
+      st = fresh();
+      const row = P(0) + 64;
+      st.m.w16(row, id); st.m.w8(row + 4, world.scenario[at + 60]!); st.m.w8(row + 6, 3); st.m.w8(row + 7, 0);
+      const wait = sheetOf(st, 0);
+      if (st.m.u8(P(0) + 428) < 2) continue;
+      optClick(st, USE);
+      if (wait().prompt !== 'item') continue;
+      optClick(st, 0);
+      for (let n = 0; n < 6 && wait().prompt !== 'menu'; n++) optClick(st, 0);
+      if (wait().prompt !== 'menu') continue;
+      expect(st.m.u8(row + 6)).toBe(3);                        // not committed yet
+      expect(whats(leave(st))).not.toContain('not-ported');
+      expect(st.mode).toBe('explore');
+      spent = st.m.u8(row + 6) === 2;
+    }
+    expect(spent).toBe(true);
+  });
+
+  it('the sheet\'s SKILL shows the pages and EXIT returns to the command list, nothing changed', () => {
+    const st = fresh();
+    const wait = sheetOf(st, 0);
+    const before = Array.from({ length: 432 }, (_, k) => st.m.u8(P(0) + k));
+    const ev = optClick(st, SKILLS);
+    expect(whats(ev)).not.toContain('not-ported');
+    expect(wait().prompt).toBe('menu');
+    optClick(st, 0);                                           // another page
+    optClick(st, wait().regions.length - 1);                   // EXIT of the pages
+    leave(st);
+    expect(st.mode).toBe('explore');
+    expect(Array.from({ length: 432 }, (_, k) => st.m.u8(P(0) + k))).toEqual(before);
+  });
+
+  it('the sheet\'s EDIT: a typed name (a save in the line restores it), the next portrait, a change of profession', () => {
+    const st = fresh();
+    const k = new W6Keys();
+    const wait = sheetOf(st, 0);
+    const type = (code: string, ch?: string) => { const c = k.key(code, E.view(st), ch); expect(c, code).not.toBeNull(); run(st, c!); };
+    const [cls, portrait] = [st.m.u8(P(0) + 415), st.m.u8(P(0) + 412)];
+    optClick(st, NAMED);
+    expect(wait().regions.length).toBe(4);                     // rename, portrait, profession, exit
+    optClick(st, 0);
+    expect(wait().prompt).toBe('name');
+    type('KeyQ', 'q'); type('KeyZ', 'z'); type('Digit7', '7'); type('Backspace');
+    const saved = E.restore(world, E.save(st));
+    expect(E.view(saved).options!.wait!.prompt).toBe('name');
+    type('Enter');
+    optClick(st, 1);
+    expect(wait().prompt).toBe('portrait');
+    optClick(st, 1);                                           // next
+    const pic = playScreenOf(st);
+    if (pic) expect(pic.optWait?.prompt).toBe('portrait');
+    optClick(st, 2);                                           // done
+    for (let a = 0; a < 7; a++) st.m.w8(P(0) + 300 + a, 18);   // every profession is open (the run replays from the state it began in)
+    optClick(st, 2);
+    expect(wait().prompt).toBe('menu');
+    optClick(st, 1);                                           // the first profession offered
+    for (let n = 0; n < 40 && wait().prompt !== 'menu'; n++) optClick(st, wait().regions.length - 1);   // EQUIP's lists: nothing
+    optClick(st, wait().regions.length - 1);                   // leave EDIT
+    leave(st);
+    expect(st.mode).toBe('explore');
+    expect(String.fromCharCode(st.m.u8(P(0)), st.m.u8(P(0) + 1), st.m.u8(P(0) + 2))).toBe('QZ\0');
+    expect(st.m.u8(P(0) + 412)).toBe((portrait + 1) % 42);
+    expect(st.m.u8(P(0) + 415)).not.toBe(cls);
+    expect(st.m.u16(P(0) + 36)).toBe(1);
+    expect(st.m.u32(P(0) + 12)).toBe(0);
   });
 
   it('SEARCH and OPEN with nothing there finish quietly', () => {

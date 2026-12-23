@@ -96,6 +96,9 @@ function swings(r: Rec, cap: number, a: number, b: number, c: number, d: number)
   r.w8(427, r.u8(305) + lv);
 }
 
+/** LAB_15AF by itself, for the level-up (LAB_16C0) */
+export function attacksPerRound(c: EquipCtx, ch: number, cap: number, a: number, b: number, x: number, y: number): void { swings(new Rec(c, ch), cap, a, b, x, y); }
+
 /** the bare-hand block reset shared by LAB_15BC (both hands) and LAB_12FF (one hand) */
 function clearHand(r: Rec, h: number): void {
   const o = 240 + 16 * h;

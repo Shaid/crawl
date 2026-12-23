@@ -225,7 +225,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       // an NPC meeting: the option menu's regions (LAB_178E -> LAB_0083), tested by the engine
       if (st.mode === 'npc' && W6Engine.view(st).npc?.wait) { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       // SPELL / USE outside combat (camp-magic.ts): the picks' regions (LAB_1DB4 -> LAB_0083), tested by the engine; a miss is the game's idle step
-      if (st.mode === 'camp' || st.mode === 'options') { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
+      if (st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup') { ctx.command({ kind: 'menuClick', x: Math.floor(e.x), y: Math.floor(e.y) }); return; }
       if (st.mode !== 'explore' || !st.world.screenFiles) return;
       switch (exploreRegionAt(e.x, e.y)) {
         case 0: ctx.command({ kind: 'move', dir: 'forward' }); break;
@@ -238,9 +238,9 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
     };
     surface.pick = (x, y) => {
       const st = ctx.state() as W6State;
-      if (st.mode === 'combat' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options') {
+      if (st.mode === 'combat' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup') {
         const v = W6Engine.view(st);
-        const regs = (st.mode === 'npc' ? v.npc?.wait?.regions : st.mode === 'camp' ? v.camp?.wait?.regions : st.mode === 'options' ? v.options?.wait?.regions : v.fight?.menu?.regions) ?? [], cx = Math.floor(x / 8), cy = Math.floor(y / 8);
+        const regs = (st.mode === 'npc' ? v.npc?.wait?.regions : st.mode === 'camp' ? v.camp?.wait?.regions : st.mode === 'options' ? v.options?.wait?.regions : st.mode === 'levelup' ? v.levelup?.wait?.regions : v.fight?.menu?.regions) ?? [], cx = Math.floor(x / 8), cy = Math.floor(y / 8);
         const k = regs.findIndex(r => cx >= r[0] && cy >= r[1] && cx <= r[2] && cy <= r[3]);
         return k < 0 ? null : { region: k };
       }
@@ -257,7 +257,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       const v = W6Engine.view(ctx.state() as W6State);
       if (v.mode === 'npc') { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
       // SPELL / USE outside combat: the picks take the game's keys; in exploring, 1-6 select the member, C casts, T uses (keys.ts)
-      if (v.mode === 'camp' || v.mode === 'options' || (v.mode === 'explore' && /^(Digit[1-6]|KeyC|KeyT|Enter|NumpadEnter)$/.test(e.code))) { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
+      if (v.mode === 'camp' || v.mode === 'options' || v.mode === 'levelup' || (v.mode === 'explore' && /^(Digit[1-6]|KeyC|KeyT|Enter|NumpadEnter)$/.test(e.code))) { if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); } return true; }
       if (v.mode !== 'create') return prev ? prev(e) : false;
       if (e.type === 'down') { const c = shellKeys.key(e.code, v, e.key); if (c) ctx.command(c); }
       return true;

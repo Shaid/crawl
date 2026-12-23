@@ -20,7 +20,9 @@ import { optionsMenu, type OptInput, type OptWait } from '../options-menu';
 import { restParty } from '../itemuse';
 import { reviewState, type SheetWait } from '../sheet';
 import { statusTablesFrom } from '../screen';
+import { levelUpState } from '../levelup';
 import type { EquipTables } from '../equip';
+import type { SheetClassTables } from '../sheet-edit';
 import { forceDoor, pickLock, type LockPolls } from '../thief';
 import type { Ctx } from '../planner';
 import { MenuBytes } from './menu';
@@ -32,7 +34,7 @@ export interface OptRun { mem: MenuBytes; rng: W6Rng; wait: OptWait | SheetWait 
 export interface OptDeps {
   msg: (id: number) => string | undefined;
   /** what the character sheet reads: item records, the class tables, the string the armour class is opened with (absent: REVIEW is not run) */
-  sheet?: { item: (id: number) => ArrayLike<number>; equip: () => EquipTables; acOpen: Uint8Array };
+  sheet?: { item: (id: number) => ArrayLike<number>; equip: () => EquipTables; acOpen: Uint8Array; classes: () => SheetClassTables; wport?: readonly Uint8Array[] };
 }
 
 const s16 = (v: number) => (v << 16) >> 16;
@@ -85,6 +87,29 @@ export function runOptions(base: W6Bytes, info: OptInfo, deps: OptDeps, target?:
     }
     if (k >= info.inputs.length) return { mem: m, rng, wait: w, done: false, fx, item: -1, target: t };
     r = g.next(info.inputs[k++]!);
+  }
+}
+
+/** the level-up screens in progress (state 0x16, levelup.ts): replayed like the options menu; `then` = what the engine does afterwards */
+export interface LevelInfo { rng0: [number, number, number]; inputs: OptInput[]; mouse: number; then: 'fight' | 'spot' }
+export interface LevelRun { mem: MenuBytes; rng: W6Rng; wait: SheetWait | null; done: boolean; fx: Effect[] }
+export type LevelDeps = OptDeps & { sheet: NonNullable<OptDeps['sheet']>; xp: (cls: number) => readonly number[] };
+
+/** run LAB_1705 over `base` from `info` to its next input wait (or its end) */
+export function runLevelUp(base: W6Bytes, info: LevelInfo, deps: LevelDeps, target?: NpcTarget): LevelRun {
+  const m = new MenuBytes(base);
+  const t = target ?? headlessNpcTarget(deps.msg);
+  const rng = new W6Rng(info.rng0);
+  const fx: Effect[] = [];
+  m.w16(A4 - 18598, info.mouse);
+  const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(A4 - 30602 + 2 * k)));
+  m.w16(A4 - 10596, 0xffff);      // LAB_1294
+  const g = levelUpState({ s: t.screen, ws: t.windows, m, a4: A4, rng, msg: deps.msg, tables, fx, ...deps.sheet, xp: deps.xp });
+  let k = 0;
+  for (let r = g.next(); ;) {
+    if (r.done) return { mem: m, rng, wait: null, done: true, fx };
+    if (k >= info.inputs.length) return { mem: m, rng, wait: r.value, done: false, fx };
+    r = g.next(info.inputs[k++] as never);
   }
 }
 

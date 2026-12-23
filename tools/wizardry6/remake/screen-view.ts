@@ -10,8 +10,8 @@ import { D as CS, allyShrink, combatOpen, haveAllies, roundOpen, type W6CombatWi
 import { A4 } from './image';
 import { MenuBytes, runMenu, type MenuInfo } from './menu';
 import type { MenuWait } from '../combat-menu';
-import { campDeps, menuItem, npcDeps, optDeps, type W6State } from './engine';
-import { runOptions } from './options-run';
+import { campDeps, levelDeps, menuItem, npcDeps, optDeps, type W6State } from './engine';
+import { runOptions, runLevelUp } from './options-run';
 import type { OptWait } from '../options-menu';
 import type { SheetWait } from '../sheet';
 import { NPC_STOP, runNpc, stopHooks } from './npc-run';
@@ -37,6 +37,7 @@ export function screenKey(st: W6State, sidestep: boolean): string {
   if (st.mode === 'npc' && st.npc) h += `|n${st.npc.rng0.join(',')}:${st.npc.inputs.length}`;
   if (st.mode === 'camp' && st.camp) h += `|k${st.camp.rng0.join(',')}:${st.camp.inputs.length}`;
   if (st.mode === 'options' && st.opts) h += `|o${st.opts.rng0.join(',')}:${st.opts.inputs.length}`;
+  if (st.mode === 'levelup' && st.lvl) h += `|l${st.lvl.rng0.join(',')}:${st.lvl.inputs.length}`;
   if (st.mode === 'combat') h += combatKey(st) + `|m${st.fight?.menu ? `${st.fight.menu.rng0.join(',')}:${st.fight.menu.inputs.length}` : '-'}`;
   for (let i = 0; i < n; i++) {
     h += m.s16(G(-15318) + 2 * i) + ':';
@@ -68,6 +69,8 @@ export interface W6ScreenPicture {
   npcWait?: NpcWait | null;
   /** SPELL / USE outside combat: what it waits for */
   campWait?: CampWait | null;
+  /** the level-up screens: what they wait for */
+  levelWait?: SheetWait | null;
   /** the options menu: what it waits for */
   optWait?: OptWait | SheetWait | null;
 }
@@ -129,7 +132,7 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   // the engine's template party (no formation written) stands in positions 0..n-1 (engine choice; the game's LAB_037C gives the first free position)
   if (new Set(party.map(p => p.pos)).size !== party.length || party.some(p => p.pos < 0 || p.pos > 5)) party.forEach((p, i) => { p.pos = i; });
   const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(G(-30602) + 2 * k)));
-  const explore = st.mode === 'explore' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options', fight = st.mode === 'combat';
+  const explore = st.mode === 'explore' || st.mode === 'npc' || st.mode === 'camp' || st.mode === 'options' || st.mode === 'levelup', fight = st.mode === 'combat';
   const msg = (id: number) => st.world.msg?.(id);
   const { screen, windows } = renderPlayScreen({ fonts: new W6Fonts({ wfont: f.wfont }), wport: f.wport, party, tables, msg, explore: explore || fight, draw });
   if (explore && sidestep && windows.cmd) commandIcons(screen, windows.cmd, true);
@@ -166,6 +169,13 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
     try { optWait = runOptions(m, st.opts, optDeps(st), { screen, windows }).wait; } catch { /* the engine refused that input */ }
     screen.flush();
   }
+  // the level-up screens (LAB_1705) replayed with the player's inputs so far, on this screen
+  let levelWait: SheetWait | null = null;
+  const deps = st.mode === 'levelup' && st.lvl ? levelDeps(st) : null;
+  if (deps) {
+    try { levelWait = runLevelUp(m, st.lvl!, deps, { screen, windows }).wait; } catch { /* the engine refused that input */ }
+    screen.flush();
+  }
   if (st.mode !== 'create') drawTop(st, { screen, windows }, toggle);
-  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}), ...(st.mode === 'camp' ? { campWait } : {}), ...(st.mode === 'options' ? { optWait } : {}) };
+  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}), ...(st.mode === 'camp' ? { campWait } : {}), ...(st.mode === 'options' ? { optWait } : {}), ...(st.mode === 'levelup' ? { levelWait } : {}) };
 }
