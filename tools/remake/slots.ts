@@ -4,10 +4,11 @@
  * envelope as a `.crawlsave` file. Restore never trusts a slot: the engine, variant and install must match the loaded world, and a throwing `restore` is reported, not crashed.
  *
  * Format (version 1):
- *   { format: 'crawl-slot', version: 1, engine, variant, fingerprint, name, savedAt (ms epoch), tick, seed, data: base64(engine.save()) }
+ *   { format: 'crawl-slot', version: 1, engine, variant, fingerprint, name, savedAt (ms epoch), tick, seed, data: base64(engine.save()), game? }
  * The world is never in a slot: it is re-loaded from the user's files on restore (engine.restore(world, bytes)).
  */
-export interface SlotRecord { format: 'crawl-slot'; version: 1; engine: string; variant: string; fingerprint: string; name: string; savedAt: number; tick: number; seed: number; data: string }
+export interface SlotRecord { format: 'crawl-slot'; version: 1; engine: string; variant: string; fingerprint: string; name: string; savedAt: number; tick: number; seed: number; data: string;
+  /** which game this is a save of (`GameSession.gameId`), for view-only notes kept outside the save; absent in a save from before 2026-12-24 */ game?: string }
 
 export class SlotError extends Error {}
 
@@ -28,6 +29,7 @@ export function validateRecord(x: unknown): SlotRecord {
   if (r.version !== 1) throw new SlotError(`unsupported slot version ${String(r.version)}`);
   for (const k of ['engine', 'variant', 'fingerprint', 'name', 'data'] as const) if (typeof r[k] !== 'string') throw new SlotError(`slot field ${k} missing`);
   for (const k of ['savedAt', 'tick', 'seed'] as const) if (typeof r[k] !== 'number') throw new SlotError(`slot field ${k} missing`);
+  if (r.game !== undefined && typeof r.game !== 'string') throw new SlotError('slot field game is not a name');
   return r as SlotRecord;
 }
 

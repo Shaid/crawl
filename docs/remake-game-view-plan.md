@@ -1,6 +1,6 @@
 # Plan: a common "game view" layer for the remakes
 
-> **Status: APPROVED by the user (2026-12-24); phase 1 (1a-1d) built 2026-12-24, phases 2-5 open.** What was built and where the plan was wrong: section 8. Written by a planning agent (Fable). Main claims checked against the code afterwards; the rest was not re-checked.
+> **Status: APPROVED by the user (2026-12-24); phases 1 (1a-1d) and 2 built 2026-12-24, phases 3-5 open.** What was built and where the plan was wrong: section 8. Written by a planning agent (Fable). Main claims checked against the code afterwards; the rest was not re-checked.
 >
 > **Decisions (section 7's questions, all as recommended):** (1) Black Crypt's shared map opens only while Wizard Sight is active, as in the original; viewing the recorded map at any
 > time is an assist. (2) An empty map says what unlocks it, in remake wording, with the game's own name for the spell or skill only when read from the user's files. (3) The walker debug
@@ -288,7 +288,7 @@ Limits of the check: I grepped every use of that address under `tools/` (writers
 - **Fill-as-you-walk (assist, off by default):** a separate map with `source: 'assist-walked'`, drawn with a visible "assist" label.
   - It is stored in `tools/remake-ui/assist-map.ts`, in the per-title store, never in engine memory.
   - This is not optional for BC: the teleport check `+0x6B4A` reads the tile field (game-rules 22), so writing tiles would change a rule and the save bytes.
-  - Geometry for walked squares comes from the title's static level through the walker's `CellQuery`.
+  - ~~Geometry for walked squares comes from the title's static level through the walker's `CellQuery`.~~ As built it is read from the running game (section 8, phase 2).
   - Test: assist on and off give the same command log and the same save bytes.
 - **Needs the user's decision** (question 1): in BC, recorded squares exist in memory after Wizard Sight ends, but the original will not open the overview then. Showing them is more than the original shows at that moment.
 
@@ -296,7 +296,7 @@ Limits of the check: I grepped every use of that address under `tools/` (writers
 
 | Piece | Verdict |
 |---|---|
-| `automap/AutomapState.ts` | Reuse for the assist map only. It is exactly a walked-cells bitset per unit with `serialize` / `restore`. It is not the game's knowledge. |
+| `automap/AutomapState.ts` | ~~Reuse for the assist map only.~~ Not used: `tools/remake-ui` may not import the package (section 8, phase 2). It is exactly a walked-cells bitset per unit with `serialize` / `restore`. It is not the game's knowledge. |
 | `automap/AutomapRenderer.ts` | Do not use for the game-rule map. `tileForCell` is Black Crypt's tile dispatch over the static level file, without `RevealWalls`' effect on neighbours (its own header says so) and without live state (doors, pits). The engine's cell bits are the truth. Usable as the tile chooser for BC's assist map. |
 | `model/CellQuery.ts` | Reuse on the adapter side as the geometry reader for the assist map: `wallAt` already covers BC's bit flags and W6's shared edges. |
 | `schema/level.ts` (`DungeonLevelFile`) | Not as `MapView`. It is a per-install file format with title-named planes and raw entity bytes, not a per-frame description of what the player knows. |
@@ -346,7 +346,7 @@ Each phase ends green on `npm test`, with original mode byte-identical to before
 - **Done:** one renderer draws both titles' maps; each follows its own rule.
 
 ### Phase 2: assist map and the debug panel
-- `tools/remake-ui/assist-map.ts` (wraps `AutomapState`, title store). BC and MM1 adapters offer `source: 'assist-walked'` when assist is on.
+- `tools/remake-ui/assist-map.ts` (~~wraps `AutomapState`~~ a small store of its own, see section 8; title store). BC and MM1 adapters offer `source: 'assist-walked'` when assist is on.
 - Gate the walker's minimap and automap in `ctx.side` behind assist or `?debug=1`. New TODO id `remake-assist-walker-debug` beside `remake-assist-shell-log`.
 - Tests: assist on / off gives the same save bytes and command log; with assist off the side panel has no canvases.
 
@@ -414,7 +414,7 @@ Also read while implementing:
 - /home/ctemplet/Development/crawl/tools/walker/mount.ts
 - /home/ctemplet/Development/crawl/docs/remake-ui-design.md
 
-## 8. As built (phase 1, 2026-12-24)
+## 8. As built (phases 1 and 2, 2026-12-24)
 
 | Phase | Status | Where |
 |---|---|---|
@@ -444,3 +444,28 @@ message line, cut from the original picture.
 
 **Found (engine state; fixed the same day in its own commit, new games only).** `BcSim.setChar` (`tools/blackcrypt/bc-sim.ts`) writes the maximum statistics +0x6F / +0x70 as INT, WIS while the current ones at +0x65 / +0x66 are WIS, INT. The default party
 therefore starts with those two shown as lowered / raised, and RAISE DEAD, which reloads the current values from the maxima, would swap them. TODO `bc-remake-max-stats`.
+
+### Phase 2: the walked map and the debug panel (built 2026-12-24)
+
+| Part | Where |
+|---|---|
+| Store | `tools/remake-ui/assist-map.ts` `WalkedMap`: one bit per square and area, one record per game in the title store (`walked.<game id>`; the 40 games walked last are kept) |
+| Which game | `GameSession.gameId`: a new id for every new game, carried by the slot envelope as the optional field `game` (never in the engine's bytes); `ViewContext.gameId()`, `saveSlot(name, state, fresh)` |
+| Model | `GameView.walked` / `GameViewSource.walked()`: a second `MapView` with `source: 'assist-walked'`; absent (not empty) with assist off |
+| Screen | `screens/automap.ts`: a band "Assist: squares walked while assist was on. The original game does not show this map."; buttons Game / Walked where a title has both; `host.ts` `MapWindowState` (zoom, pan) is shared |
+| Black Crypt | `BcGameSource.record()` / `walked()`; opened from the inventory's Map button, or from the game's overview |
+| MM1 | `tools/mm-classic/mm1/game-view.ts` (map section only); a "Map (assist)" button under the 3D view of the remaster; movement keys still walk while it is open |
+| Debug panel | `tools/remake/debug-panel.ts`; `WalkerMount` puts its canvases in the page only with assist or `?debug=1`; the shell hides the label when there is nothing under it |
+
+**Decisions.**
+- *The store is its own.* `AutomapState` is in `@seer-project/dungeon`, which `tools/remake-ui` may not import. The bitset is a few lines, so the boundary stays.
+- *An older save of the same game* keeps the squares walked since, as a player's own notes would. The game's own map goes back with the save, as before.
+- *A new game* has its own id and starts empty; so does a party created in Black Crypt's main menu. Every save slot of one game shares that game's squares. A save from before this change gets a steady id made from its
+  time and seed: it starts empty, and two such saves of one game are two records. An exported save carries its id, but the squares stay in the browser that made them.
+- *Assist switched on later:* steps before that are not known. The band says so on every walked map and the empty map says it in full. While assist is off nothing is noted; what was noted before is kept, but out of the model.
+- *Teleports, spinners, map changes:* the square the party stands on in a drawn frame is noted, per level or screen. Nothing is filled in between two squares.
+- *Changed doors and walls* are drawn as they are now, not as they were when walked. Black Crypt asks the game's own reveal routine (`+0x382A`, on a copy of the words it writes) what tile the square would get. MM1 reads
+  the visual page of the maze in memory: what the 3D view shows, not whether the edge can be passed. Outdoors MM1's codes are terrain, so only the squares are drawn.
+- *Only the squares walked* are drawn, not the ones beside them: in Black Crypt a neighbour's tile would give away false walls.
+
+**Open.** MM2 and Wizardry 6 have no walked map (`remake-walked-mm2-w6`). `remake-assist-shell-log` stays open: the shell's HUD and event log are each title's own text, and each line needs its own decision.

@@ -10,6 +10,7 @@ import { ViewHost, toSurface, buttonName, holdsKeys } from './viewhost';
 import { SlotStore, SlotError, localKV, memoryKV, slotListKey, type KV } from './slots';
 import { loadSettings, saveSettings, titleStore, TEXT_SIZES, type Settings } from './settings';
 import { ShellAudio, type AudioContextLike } from './audio';
+import { debugViewsOn, keepAssistQuery, panelEmpty } from './debug-panel';
 import { pictureScale, pictureSize } from './layout';
 import { CrtPresenter } from './crt-view';
 import { PROFILES, PROFILE_LABELS, KNOBS, effectiveChoice, withChoice, urlProfile, toSurfaceCurved, isProfile, type DisplayChoice } from './display';
@@ -130,13 +131,14 @@ function playView(s: GameSession, f: Found) {
   const rows = f.entry.engine.coverage();
   // the picture: the shell owns the canvas and the layout; the entry's viewFactory fills it (none = the text HUD alone)
   const vh = hints.viewHeight ?? 200, canvas = el('canvas', { class: 'viewport', width: 320, height: vh }), side = el('div', { class: 'viewside' }), viewNote = el('div', { class: 'tag status' });
-  const host = new ViewHost(s, { canvas, side, setStatus: t => { viewNote.textContent = t; }, audio, store: titleStore(kv, f.detection.engine), textScale: () => settings.textSize / 100 });
+  const store = titleStore(kv, f.detection.engine); keepAssistQuery(store);
+  const host = new ViewHost(s, { canvas, side, setStatus: t => { viewNote.textContent = t; }, audio, store, textScale: () => settings.textSize / 100 });
   const link = hints.viewUrl && !host.wanted ? el('a', { href: hints.viewUrl, textContent: 'open the 3D view (walker page, separate session)', style: 'color:var(--accent)' }) : '';
   // the picture column: the canvas scaled to the space it has (layout.ts; the setting picks fit / integer), the status line under it, the walker's debug canvases (the mini map
-  // and the strip some views draw into ctx.side) folded away under a label
+  // and the strip some views draw into ctx.side, with assist or ?debug=1 only) folded away under a label; without them the label is not there either
   const scaleSel = el('select', { title: 'picture scaling' }, el('option', { value: 'fit', textContent: 'fit' }), el('option', { value: 'integer', textContent: 'whole pixels' }));
   scaleSel.value = settings.scale;
-  const sideBox = el('details', { class: 'viewside-box' }, el('summary', { textContent: 'walker debug views (mini map, strip)' }), side);
+  const sideBox = el('details', { class: 'viewside-box' }, el('summary', { textContent: 'walker debug views (mini map, strip)' }), side); sideBox.hidden = true;
   // the display simulation (display.ts / crt-view.ts, view only): the title keeps drawing into `canvas`; while a CRT / LCD profile is on, the shader's canvas is shown in
   // its place inside `screen`, which takes the pointer events for both
   const engineId = f.detection.engine, crt = new CrtPresenter(canvas);
@@ -230,6 +232,7 @@ function playView(s: GameSession, f: Found) {
     if (session !== s) { host.dispose(); crt.dispose(); audio.stop(); ro?.disconnect(); window.removeEventListener('resize', fitPicture); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); return; }
     const dt = now - last; const n = s.update(dt); last = now;
     host.frame(dt, n);
+    const none = !debugViewsOn(store) || panelEmpty(side); if (sideBox.hidden !== none) sideBox.hidden = none;
     crt.render(cssSize.width, cssSize.height, window.devicePixelRatio || 1);   // every frame the view may have drawn (no-op while the display is off)
     if (host.error) viewNote.textContent = `3D view unavailable (text HUD only): ${host.error}`;
     if (n) { hud.textContent = s.hudLines().join('\n'); log.textContent = s.logLines.slice(-60).join('\n'); log.scrollTop = log.scrollHeight; renderSlots(); }

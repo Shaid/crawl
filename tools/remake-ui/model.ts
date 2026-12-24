@@ -165,6 +165,8 @@ export interface GameView<X = unknown> {
   party: PartyView;
   items: ItemsView | null;
   map: MapView | null;
+  /** the walked map (`assist-map.ts`), a map of its own beside the game's and never mixed with it; there only with assist on */
+  walked?: MapView;
   picture?: PictureView | null;
   actions: UiAction[];
   wait: WaitView | null;
@@ -177,6 +179,8 @@ export interface GameViewSource<X = unknown> {
   party(): PartyView;
   items(): ItemsView | null;
   map(): MapView | null;
+  /** the walked map, null with assist off */
+  walked?(): MapView | null;
   picture?(): PictureView | null;
   actions(): UiAction[];
   wait(): WaitView | null;

@@ -16,6 +16,8 @@ export class GameSession {
   world: unknown;
   loop!: ShellLoop<unknown, unknown, unknown>;
   seed = 0;
+  /** one id per game started, carried by every save of it (the slot's envelope, not the engine's bytes): view-only notes kept beside the saves belong to it */
+  gameId = '';
   readonly logLines: string[] = [];
   /** raw engine events of the last `update` (empty when no tick ran), for a view surface */
   lastEvents: readonly unknown[] = [];
@@ -44,12 +46,13 @@ export class GameSession {
   setRegion(r: Region) { this.region = r; if (this.loop) this.loop.tickMs = this.tickMs; }
   setAutosave(sec: number) { this.autosaveMs = sec * 1000; }
 
+  private newId() { return `${this.now().toString(36)}-${Math.floor(Math.random() * 2 ** 48).toString(36)}`; }
   private makeLoop(state: unknown) {
     this.loop = new ShellLoop(state, (st, c) => this.engine.step(st, c), this.tickMs, { keymap: this.found.entry.hints.keymap });
     this.sinceAutosave = 0;
   }
   newGame(seed = this.now() >>> 0) {
-    this.seed = seed;
+    this.seed = seed; this.gameId = this.newId();
     this.makeLoop((this.engine as { newGame(w: unknown, s: number, o?: unknown): unknown }).newGame(this.world, seed, this.found.entry.hints.newGameOptions));
     this.logLines.length = 0;
   }
@@ -70,12 +73,12 @@ export class GameSession {
   }
 
   // ---- slots ----
-  private record(name: string, st: unknown = this.loop.st): SlotRecord {
+  private record(name: string, st: unknown = this.loop.st, game = this.gameId): SlotRecord {
     const d = this.found.detection;
-    return { format: 'crawl-slot', version: 1, engine: d.engine, variant: d.variant, fingerprint: evidenceKey(d), name, savedAt: this.now(), tick: this.loop.ticks, seed: this.seed, data: b64encode(this.engine.save(st as never)) };
+    return { format: 'crawl-slot', version: 1, engine: d.engine, variant: d.variant, fingerprint: evidenceKey(d), name, savedAt: this.now(), tick: this.loop.ticks, seed: this.seed, data: b64encode(this.engine.save(st as never)), game };
   }
-  /** save the live state, or a state the title hands over (a game's own save point, e.g. Black Crypt's save menu after FORCEHAMMER: the world before the ending started) */
-  saveSlot(name: string, st?: unknown): SlotRecord { const r = this.record(name, st ?? this.loop.st); this.slots.put(r); this.sinceAutosave = 0; return r; }
+  /** save the live state, or a state the title hands over (a game's own save point, e.g. Black Crypt's save menu after FORCEHAMMER: the world before the ending started); `fresh` = that state is a new game, not this one */
+  saveSlot(name: string, st?: unknown, fresh = false): SlotRecord { const r = this.record(name, st ?? this.loop.st, fresh ? this.newId() : this.gameId); this.slots.put(r); this.sinceAutosave = 0; return r; }
   exportSlot(name = 'export'): Uint8Array { return exportSlot(this.record(name)); }
   /** restore a record (from a slot or an imported file): checked against this install, world re-loaded, then engine.restore; on any failure the running game is untouched */
   async restoreRecord(r: SlotRecord): Promise<void> {
@@ -88,7 +91,8 @@ export class GameSession {
       const world = await this.loadWorld();
       let st: unknown;
       try { st = this.engine.restore(world, b64decode(r.data)); } catch (e) { throw new SlotError(`the save could not be restored: ${(e as Error).message}`); }
-      this.world = world; this.seed = r.seed; this.makeLoop(st); this.logLines.length = 0;
+      // a save from before ids: a name made from the record itself, the same each time it is loaded
+      this.world = world; this.seed = r.seed; this.gameId = r.game || `old-${r.savedAt.toString(36)}-${r.seed.toString(36)}`; this.makeLoop(st); this.logLines.length = 0;
     } catch (e) { this.lastError = (e as Error).message; throw e; }
   }
   async loadSlot(name: string): Promise<void> {

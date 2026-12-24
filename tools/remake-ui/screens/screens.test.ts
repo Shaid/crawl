@@ -1,7 +1,8 @@
 /** The shared screens on a made-up title: what is drawn, what is a region, and that nothing the title did not offer is either. No game data. */
 import { describe, it, expect } from 'vitest';
 import { composeInventory, INV_H, INV_W, itemFacts } from './inventory';
-import { composeMap, knownBounds, mapWindow, MAP_AREA, ZOOMS, type MapUi } from './automap';
+import { composeMap, knownBounds, mapWindow, MAP_AREA, MAP_H, ZOOMS, type MapUi } from './automap';
+import { WALKED_RULE } from '../assist-map';
 import type { CharView, ContainerView, ItemView, ItemsView, MapCell, MapView, SlotView, UiAction } from '../model';
 import { Scene, textW } from '../kit/scene';
 import { Raster } from '../kit/raster';
@@ -89,5 +90,15 @@ describe('the shared map', () => {
   it('walls between squares: an edge is drawn only when it is not open, and described', () => {
     const m = cellsMap([{ x: 3, y: 4, kind: 'floor', edges: ['wall', 'open', 'door', 'open'] }], { geometry: 'edges', area: { id: 'e', label: null, w: 16, h: 16 }, party: null });
     expect(mapRegions(composeMap(m, [], UI))[0].tip).toBe('square (3, 4): north wall, east open, south door, west open');
+  });
+  it('a walked map says it is assist at every text size, and has the buttons between the two maps only where the title has both and assist is on', () => {
+    const text = (s: Scene) => s.ops.flatMap(o => (o.op === 'text' ? [o.text] : [])).join('|'), game = cellsMap(cells), walked = cellsMap(cells, { knowledge: { ...game.knowledge, source: 'assist-walked', viewable: false, rule: WALKED_RULE } });
+    for (const textScale of [1, 1.25, 1.5]) for (const h of [MAP_H, 600]) {
+      const s = composeMap(walked, [act('shut')], { ...UI, textScale, h, both: h === MAP_H, assist: true }); expect(s.h).toBe(h); expect(textFaults(s)).toEqual([]);
+      expect(text(s)).toMatch(/Assist\|Squares walked while assist was on/); expect(text(s).replaceAll('|', ' ')).toMatch(/does not show this map/); expect(mapRegions(s)).toHaveLength(4); expect(mapRegions(s).every(r => r.y >= MAP_AREA.y + 40)).toBe(true);
+    }
+    const ids = (m: MapView, ui: Partial<MapUi>) => composeMap(m, [], { ...UI, ...ui }).regions.map(r => r.id).filter(id => /^ui:map-(game|walked)$/.test(id));
+    expect(ids(game, { both: true, assist: true })).toEqual(['ui:map-game', 'ui:map-walked']); expect(ids(game, { both: true, assist: false })).toEqual([]); expect(ids(walked, { assist: true })).toEqual([]);
+    expect(text(composeMap(game, [], { ...UI, both: true, assist: true }))).not.toMatch(/Squares walked/);   // NULL CONTROL: the game's own map does not carry the label
   });
 });

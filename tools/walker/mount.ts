@@ -12,19 +12,19 @@ export class WalkerMount {
   private view: GameView | null = null;
   private readonly surface = new IndexedSurface(320, 200);
   private readonly presenter: CanvasPresenter;
-  private readonly miniCanvas: HTMLCanvasElement; private readonly autoCanvas: HTMLCanvasElement;
+  /** the side views' canvases, there only while `panels()` says so */
+  private miniCanvas: HTMLCanvasElement | null = null; private autoCanvas: HTMLCanvasElement | null = null;
   private minimap: Minimap | null = null;
   private autoPresenter: CanvasPresenter | null = null;
   private lastItems: unknown = null; private lastPalette: unknown = null;
   private lastPose = '';
   private readonly onClick: (ev: MouseEvent) => void;
-  private readonly canvas: HTMLCanvasElement;
-  constructor(canvas: HTMLCanvasElement, side: HTMLElement) {
-    this.canvas = canvas;
+  private readonly canvas: HTMLCanvasElement; private readonly side: HTMLElement; private readonly panels: () => boolean;
+  /** `panels` = whether the side views may be shown now, asked every frame; while not, they are not in the page and no square is noted as walked */
+  constructor(canvas: HTMLCanvasElement, side: HTMLElement, panels: () => boolean = () => true) {
+    this.canvas = canvas; this.side = side; this.panels = panels;
     canvas.width = 320; canvas.height = Math.max(200, canvas.height);   // the shell may ask for rows under the 200-row picture (hints.viewHeight); the walker draws rows 0-199
     this.presenter = new CanvasPresenter(canvas.getContext('2d')!);
-    const mk = (title: string) => { const c = side.ownerDocument.createElement('canvas'); c.className = 'panelcanvas'; c.title = title; c.style.display = 'none'; side.append(c); return c; };
-    this.miniCanvas = mk('minimap'); this.autoCanvas = mk('automap');
     this.onClick = ev => {
       const r = canvas.getBoundingClientRect();
       this.view?.pick(((ev.clientX - r.left) / r.width) * canvas.width, ((ev.clientY - r.top) / r.height) * canvas.height, this.presenter.scale);
@@ -34,6 +34,14 @@ export class WalkerMount {
   /** the view to draw (a new one after a map change replaces the old) */
   setView(v: GameView) {
     this.view = v; this.lastItems = null; this.lastPalette = null; this.lastPose = '';
+    this.setPanels(this.panels());
+  }
+  /** put the side views in the page for the current view, or take them out */
+  private setPanels(on: boolean) {
+    const v = this.view;
+    if (!on || !v) { this.miniCanvas?.remove(); this.autoCanvas?.remove(); this.miniCanvas = this.autoCanvas = null; this.minimap = null; this.autoPresenter = null; return; }
+    const mk = (title: string) => { const c = this.side.ownerDocument.createElement('canvas'); c.className = 'panelcanvas'; c.title = title; this.side.append(c); return c; };
+    this.miniCanvas ??= mk('minimap'); this.autoCanvas ??= mk('automap');
     const hasAuto = !!v.automap, hasMini = hasAuto || !!v.renderMinimap;
     this.miniCanvas.style.display = hasMini ? '' : 'none'; this.autoCanvas.style.display = hasAuto ? '' : 'none';
     if (v.automap && !v.renderMinimap) this.minimap = new Minimap(this.miniCanvas.getContext('2d')!, { radius: MINIMAP_RADIUS }); else this.minimap = null;
@@ -50,6 +58,8 @@ export class WalkerMount {
       compositeDrawList(this.surface, v.banks, v.slots, v.items, v.currentTick);
       this.presenter.present(this.surface, v.palette);
     }
+    const on = this.panels(); if (on !== !!this.miniCanvas) { this.setPanels(on); this.lastPose = ''; }
+    if (!this.miniCanvas || !this.autoCanvas) return;
     const p = v.pose, key = `${p.level},${p.x},${p.y},${p.facing}`;
     if (key === this.lastPose) return;
     this.lastPose = key;
@@ -66,5 +76,5 @@ export class WalkerMount {
   }
   /** a map change: the pose key must be redrawn even when x/y/facing coincide */
   invalidate() { this.lastPose = ''; }
-  dispose() { this.canvas.removeEventListener('click', this.onClick); this.miniCanvas.remove(); this.autoCanvas.remove(); this.view = null; }
+  dispose() { this.canvas.removeEventListener('click', this.onClick); this.view = null; this.setPanels(false); }
 }

@@ -65,6 +65,12 @@ describe('view surface', () => {
     await s.loadSlot('game A'); expect((s.state as FState).x).toBe(42);
     await s.loadSlot('live'); expect((s.state as FState).x).toBe(5);
   });
+  it('the surface is told which game it shows: the same after loading its own save, another for a fresh state saved for later', async () => {
+    const log: Log = { made: [] }; const { s, host } = await open(withFactory(log));
+    host.frame(0, 0); await flush(); const c = log.made[0].ctx, g = c.gameId!(); c.saveSlot!('mine'); c.saveSlot!('other', { x: 1 }, true);
+    await s.loadSlot('mine'); host.frame(0, 0); await flush(); expect(log.made[1].ctx.gameId!()).toBe(g);
+    await s.loadSlot('other'); host.frame(0, 0); await flush(); expect(log.made[2].ctx.gameId!()).not.toBe(g);
+  });
   it('a title loads a shell slot through the context: true and the surface is rebuilt for the loaded state; false for a missing slot, the running game untouched (null control)', async () => {
     const log: Log = { made: [] }; const { s, host } = await open(withFactory(log));
     host.frame(0, 0); await flush();

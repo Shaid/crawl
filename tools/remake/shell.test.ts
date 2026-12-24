@@ -124,6 +124,16 @@ describe('save slots', () => {
     expect(new SlotStore(auto.kv).get('fake', AUTOSAVE)).not.toBeNull();
     store.remove('fake', 'one'); expect(store.get('fake', 'one')).toBeNull();
   });
+  it('every save of a game carries that game\'s id in the slot, not in the engine\'s bytes; a new game and a fresh state saved for later get their own; an old slot gets a steady one', async () => {
+    const { session, kv } = await open(src()), store = new SlotStore(kv), g1 = session.gameId; expect(g1).not.toBe('');
+    const a = session.saveSlot('a'); session.loop.command('right'); session.update(100); session.saveSlot('b'); session.saveSlot('fresh', session.state, true);
+    expect(a.game).toBe(g1); expect(atob(a.data)).not.toContain(g1);
+    session.newGame(3); const g2 = session.gameId; expect(g2).not.toBe(g1);
+    for (const n of ['a', 'b']) { await session.loadSlot(n); expect(session.gameId).toBe(g1); }
+    await session.loadSlot('fresh'); expect([g1, g2]).not.toContain(session.gameId);
+    const { game: _g, ...old } = store.get('fake', 'a')!; await session.restoreRecord(old); const o1 = session.gameId; expect([g1, g2, '']).not.toContain(o1); session.newGame(3); await session.restoreRecord(old); expect(session.gameId).toBe(o1);
+    await expect(session.restoreRecord({ ...old, engine: 'other', game: 'x' })).rejects.toThrow(SlotError); expect(session.gameId).toBe(o1);   // null control: a refused load changes nothing
+  });
   it('null: restoring a save made against a different world fails cleanly and leaves the game alone', async () => {
     const a = await open(src([1, 2, 3, 4])); a.session.loop.command('right'); a.session.update(100);
     const bytes = a.session.exportSlot();

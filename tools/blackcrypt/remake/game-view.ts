@@ -15,10 +15,14 @@
  */
 import { GAME_VIEW_VERSION, type CharView, type ContainerView, type GameView, type GameViewSource, type ItemsView, type ItemView, type MapCell, type MapKnowledge, type MapView, type PartyView, type PictureView, type SlotView, type UiAction, type WaitView, type ArtRef } from '../../remake-ui/model';
 import { actionById } from '../../remake-ui/actions';
+import { WALKED_EMPTY, WALKED_RULE, type WalkedMap } from '../../remake-ui/assist-map';
 import { BcEngine, bcItemInfo, bcMap, type BcItemInfo, type BcState, type BcView } from './engine';
 import { VIEWPORT, type BcUi, type DrawnHotspot, type UiOut } from './ui';
 import { AMIGA_RAW } from '../rules-input';
 import { SLOT_CLASS } from '../rules-inventory';
+import { revealAround } from '../rules-automap';
+import { A4Mem } from '../rules-spell';
+import { CELL } from '../rules-spell9';
 import { iconFrame, tile as portraitTile } from './panel';
 import type { AdvUiWithInv } from './panel-screens';
 import { textAt, type MessageText } from './messages';
@@ -46,6 +50,8 @@ export interface BcSourceOptions {
   /** a full screen of the title that is up outside the engine's view (menus, intro, ending) */
   screen?(): string | null;
   assist: boolean;
+  /** the squares walked with assist on (kept by the remake, outside the engine) */
+  walked?: WalkedMap | null;
   art?: BcArt | null;
 }
 export interface BcExtras {
@@ -92,6 +98,18 @@ const TILE: Record<number, [MapCell['kind'], string]> = {
 
 const words = (s: string) => s.toLowerCase().replace(/(^|[\s(-])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());
 const codeOf = (raw: number) => Object.keys(AMIGA_RAW).find(k => AMIGA_RAW[k] === raw) ?? null;
+
+/** the game's memory with writes kept aside: a verified routine can be asked for its answer without changing the game */
+class Aside extends A4Mem {
+  private readonly under: A4Mem;
+  constructor(under: A4Mem) { super(); this.under = under; }
+  override b(o: number): number { return this.m.get(o) ?? this.under.b(o); }
+}
+/** the auto-map tile the game's own reveal (+0x382A) would give the square now, as if the party stood there under Wizard Sight; the game's memory is not written */
+export function tileNow(a: A4Mem, x: number, y: number): number {
+  const m = new Aside(a); m.setW(0x1e2a, 1); m.setW(0x1742, x); m.setW(0x1740, y); revealAround(m);
+  return (m.w(CELL(x, y)) >> 4) & 0xff;
+}
 
 export class BcGameSource implements GameViewSource<BcExtras> {
   readonly version = GAME_VIEW_VERSION;
@@ -228,16 +246,32 @@ export class BcGameSource implements GameViewSource<BcExtras> {
     const text = `Squares are recorded, and the map may be opened, only while ${by} is active. Each step records the party's square and the four around it.`;
     return { source: 'game', persist: 'stored', recording: sight, viewable, ...(open ? { open } : {}), rule: { id: 'bc.wizard-sight', text }, ...(viewable || this.assist ? {} : { empty: `The map is closed. The party can record squares and look at its map only while ${by} is active.` }) };
   }
+  private cell(x: number, y: number, tile: number): MapCell {
+    const [kind, tip] = TILE[tile] ?? ['unknown', 'unknown'];
+    return { x, y, kind, tile, tip, ...(this.art?.automap && tile < 0x18 ? { art: { atlas: 'automap', frame: `tile${String(tile).padStart(2, '0')}`, w: 8, h: 8 } } : {}) };
+  }
   map(): MapView | null {
-    const v = this.synced(), k = this.knowledge(), show = k.viewable || this.assist, art = this.art?.automap, m = show ? bcMap(this.o.state()) : null;
-    const cells = (m?.tiles ?? []).map(({ x, y, tile }): MapCell => {
-      const [kind, tip] = TILE[tile] ?? ['unknown', 'unknown'];
-      return { x, y, kind, tile, tip, ...(art && tile < 0x18 ? { art: { atlas: 'automap', frame: `tile${String(tile).padStart(2, '0')}`, w: 8, h: 8 } } : {}) };
-    });
+    const v = this.synced(), k = this.knowledge(), show = k.viewable || this.assist, m = show ? bcMap(this.o.state()) : null;
+    const cells = (m?.tiles ?? []).map(({ x, y, tile }) => this.cell(x, y, tile));
     if (show && !cells.length) k.empty = k.recording ? 'Nothing is recorded here yet. The party records the squares around it as it walks.' : `Nothing is recorded here. ${k.rule.text}`;
     return {
       area: { id: `bc.${v.map}${m ? `.${m.area}` : ''}`, label: this.assist ? `Level ${v.map}` : null, w: 64, h: 64 }, geometry: 'cells', yUp: true, cells,
       party: m ? { x: m.party.x, y: m.party.y, facing: m.party.facing as 0 | 1 | 2 | 3 } : null, knowledge: k, ...(this.overview(v) ? { close: 'bc.map.close' } : {}),
+    };
+  }
+
+  /** with assist on: note the square the party stands on in the picture drawn now (a jump notes where it lands, nothing between) */
+  record(): void {
+    const w = this.o.walked; if (!w || !this.assist || this.o.screen?.()) return;
+    const v = this.v(); w.visit(`bc.${v.map}`, 64, 64, v.pose.x, v.pose.y);
+  }
+  /** the walked map (assist): the squares the party stood on, each as it is now; nothing about the squares beside them. Never the game's tiles, which TELEPORT's check +0x6B4A reads */
+  walked(): MapView | null {
+    const w = this.o.walked; if (!w || !this.assist) return null;
+    const v = this.v(), a = this.o.state().sim.a, id = `bc.${v.map}`, cells = w.squares(id).map(({ x, y }) => this.cell(x, y, tileNow(a, x, y)));
+    return {
+      area: { id, label: `Level ${v.map}`, w: 64, h: 64 }, geometry: 'cells', yUp: true, cells, party: { x: v.pose.x, y: v.pose.y, facing: (v.pose.facing & 3) as 0 | 1 | 2 | 3 },
+      knowledge: { source: 'assist-walked', persist: 'stored', recording: true, viewable: false, rule: WALKED_RULE, ...(cells.length ? {} : { empty: WALKED_EMPTY }) },
     };
   }
 
@@ -332,7 +366,8 @@ export class BcGameSource implements GameViewSource<BcExtras> {
     return { active: st.active, mode: st.mode, compass: v.compass, wizSight: v.wizSight, light: v.light, resting: v.resting, memorised: v.party.map(p => p.slots.map(s => (s === 0xff ? null : s))), status: v.party.map(p => p.status) };
   }
   snapshot(): GameView<BcExtras> {
-    return { v: GAME_VIEW_VERSION, title: 'blackcrypt', tick: this.v().tick, clock: 'realtime', party: this.party(), items: this.items(), map: this.map(), picture: this.picture(), actions: this.actions(), wait: this.wait(), extras: this.extras() };
+    const walked = this.walked();
+    return { v: GAME_VIEW_VERSION, title: 'blackcrypt', tick: this.v().tick, clock: 'realtime', party: this.party(), items: this.items(), map: this.map(), ...(walked ? { walked } : {}), picture: this.picture(), actions: this.actions(), wait: this.wait(), extras: this.extras() };
   }
 
   perform(id: string): boolean {

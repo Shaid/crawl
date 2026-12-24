@@ -78,9 +78,16 @@ export interface MapUi {
   textScale?: number; assist?: boolean;
   /** shown outside the game's own map screen (assist): closing sends nothing */
   local?: boolean;
+  /** the title has a walked map beside the game's: the two buttons that change between them (assist) */
+  both?: boolean;
+  /** the screen's height; 600 = without the message line */
+  h?: number;
   message?: { src: string; x: number; y: number; w: number; h: number } | null;
 }
 export const MAP_AREA: Rect = { x: 16, y: 16, w: 688, h: 568 };
+const isWalked = (m: MapView) => m.knowledge.source === 'assist-walked', BAND = 44;
+/** where the squares go: a walked map has a band over it that says what it is */
+export const mapArea = (m: MapView): Rect => (isWalked(m) ? { ...MAP_AREA, y: MAP_AREA.y + BAND, h: MAP_AREA.h - BAND } : MAP_AREA);
 
 /** the known squares' bounds with the party's, null = nothing to show */
 export function knownBounds(m: MapView): { x0: number; y0: number; x1: number; y1: number } | null {
@@ -89,7 +96,7 @@ export function knownBounds(m: MapView): { x0: number; y0: number; x1: number; y
   return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
 }
 /** the window of squares for this zoom and pan, and the zoom used: centred on what is known when that fits, else on the party */
-export function mapWindow(m: MapView, ui: Pick<MapUi, 'zoom' | 'pan'>, area = MAP_AREA): MapWindow & { zoom: number } {
+export function mapWindow(m: MapView, ui: Pick<MapUi, 'zoom' | 'pan'>, area = mapArea(m)): MapWindow & { zoom: number } {
   const b = knownBounds(m) ?? { x0: 0, y0: 0, x1: 0, y1: 0 }, bw = b.x1 - b.x0 + 3, bh = b.y1 - b.y0 + 3;
   let zoom = ui.zoom ?? ZOOMS.length - 1; if (ui.zoom === null) while (zoom > 0 && (bw * ZOOMS[zoom] > area.w || bh * ZOOMS[zoom] > area.h)) zoom--;
   zoom = Math.max(0, Math.min(ZOOMS.length - 1, zoom));
@@ -106,11 +113,17 @@ function legend(m: MapView): { label: string; art?: ArtRef; kind: MapCell['kind'
 }
 
 export function composeMap(m: MapView, actions: readonly { id: string }[], ui: MapUi): Scene {
-  const s = new Scene(MAP_W, MAP_H), hover = ui.hover, inside = (r: Rect) => !!hover && hover.x >= r.x && hover.y >= r.y && hover.x < r.x + r.w && hover.y < r.y + r.h;
+  const H = ui.h ?? MAP_H, scale = ui.textScale ?? 1, walked = isWalked(m), s = new Scene(MAP_W, H), hover = ui.hover, inside = (r: Rect) => !!hover && hover.x >= r.x && hover.y >= r.y && hover.x < r.x + r.w && hover.y < r.y + r.h;
   const close = ui.local ? 'ui:map-close' : m.close && actions.some(a => a.id === m.close) ? `action:${m.close}` : null;
-  s.rect(0, 0, MAP_W, MAP_H, STONE.back);
+  s.rect(0, 0, MAP_W, H, STONE.back);
   if (close?.startsWith('action:')) s.region(close, 0, 0, MAP_W, 600);   // the game's own way out: a press anywhere
-  const A = MAP_AREA; plate(s, { x: A.x - 8, y: A.y - 8, w: A.w + 16, h: A.h + 16 }, '#17181b', true, 4);
+  const A = mapArea(m); plate(s, { x: MAP_AREA.x - 8, y: MAP_AREA.y - 8, w: MAP_AREA.w + 16, h: MAP_AREA.h + 16 }, '#17181b', true, 4);
+  if (walked) {
+    plate(s, { x: MAP_AREA.x, y: MAP_AREA.y, w: MAP_AREA.w, h: BAND - 6 }, STONE.slot, true);
+    s.text(MAP_AREA.x + 10, MAP_AREA.y + 10, 'Assist', 16, STONE.gold, { bold: true });
+    const lines = wrapText(m.knowledge.rule.text, MAP_AREA.w - 110, Math.round(12 * scale)), lh = Math.round(14 * scale);
+    lines.slice(0, 2).forEach((l, i) => s.text(MAP_AREA.x + 100, MAP_AREA.y + (BAND - 6 - lines.length * lh) / 2 + 1 + i * lh, l, 12, STONE.text));
+  }
   const w = mapWindow(m, ui), side = { x: 720, y: 8, w: 232, h: 584 };
   if (m.cells.length) drawMap(s, m, A.x + Math.floor((A.w - w.cols * w.c) / 2), A.y + Math.floor((A.h - w.rows * w.c) / 2), w, { drag: 'pan' });
   else {
@@ -120,11 +133,17 @@ export function composeMap(m: MapView, actions: readonly { id: string }[], ui: M
   }
   plate(s, side);
   s.text(side.x + 14, 22, m.area.label ?? 'Map', 20, STONE.gold, { bold: true, w: side.w - 28 });
-  s.text(side.x + 14, 50, m.cells.length ? `${m.cells.length} squares. North is up.` : 'Nothing to show', 13, STONE.dim);
+  s.text(side.x + 14, 50, m.cells.length ? `${m.cells.length} square${m.cells.length === 1 ? '' : 's'}. North is up.` : 'Nothing to show', 13, STONE.dim);
   s.text(side.x + 14, 70, m.knowledge.recording ? 'Recording as you walk' : 'Not recording', 13, m.knowledge.recording ? '#a9d98e' : STONE.dim);
-  if (m.cells.length && !m.knowledge.viewable) { plate(s, { x: side.x + 14, y: 90, w: 60, h: 22 }, STONE.slot, true); s.text(side.x + 44, 94, 'Assist', 13, STONE.gold, { align: 'center' }); s.text(side.x + 82, 94, 'recorded earlier', 13, STONE.dim, { w: 140 }); }
-  legend(m).slice(0, 12).forEach((q, i) => {
-    const y = 124 + i * 26;
+  if (m.cells.length && !walked && !m.knowledge.viewable) { plate(s, { x: side.x + 14, y: 90, w: 60, h: 22 }, STONE.slot, true); s.text(side.x + 44, 94, 'Assist', 13, STONE.gold, { align: 'center' }); s.text(side.x + 82, 94, 'recorded earlier', 13, STONE.dim, { w: 140 }); }
+  if (ui.both && ui.assist) {
+    const t = (i: number): Rect => ({ x: side.x + 12 + i * 105, y: 118, w: 99, h: 30 });
+    stoneButton(s, t(0), 'ui:map-game', 'Game', 'The map the game itself keeps', { hover: inside(t(0)), on: !walked });
+    stoneButton(s, t(1), 'ui:map-walked', 'Walked', 'Assist: the squares you walked, kept by the remake', { hover: inside(t(1)), on: walked });
+  }
+  const top = ui.both && ui.assist ? 162 : 124;
+  legend(m).slice(0, Math.floor((436 - top) / 26)).forEach((q, i) => {
+    const y = top + i * 26;
     if (q.art) s.image(artSrc(q.art), 0, 0, q.art.w, q.art.h, side.x + 14, y, q.art.w * 2, q.art.h * 2); else s.rect(side.x + 14, y, 16, 16, KIND_FILL[q.kind]);
     s.text(side.x + 40, y + 1, q.label, 14, STONE.text, { w: side.w - 54 });
   });
@@ -136,9 +155,9 @@ export function composeMap(m: MapView, actions: readonly { id: string }[], ui: M
   stoneButton(s, half(0), 'ui:original', 'Original', 'Show the original screen (F9)', { hover: inside(half(0)) });
   stoneButton(s, half(1), 'ui:assist', ui.assist ? 'Assist on' : 'Assist off', ui.assist ? 'Assist shows what the original game hides. Press to hide it.' : 'The map shows what the original game shows. Press to also show what it hides.', { hover: inside(half(1)), on: ui.assist });
   const cb = b(0, 3, 540); stoneButton(s, cb, close, 'Close', undefined, { hover: inside(cb) });
-  s.rect(0, 600, MAP_W, 30, '#000000');
-  const msg = ui.message; if (msg) s.image(msg.src, msg.x, msg.y, msg.w, msg.h, 0, 603, MAP_W, Math.round((msg.h * MAP_W) / msg.w));
-  s.scaleText(ui.textScale ?? 1);
-  drawTooltip(s, hover, ui.textScale ?? 1, 13);
+  if (H > 600) s.rect(0, 600, MAP_W, H - 600, '#000000');
+  const msg = ui.message; if (msg && H > 600) s.image(msg.src, msg.x, msg.y, msg.w, msg.h, 0, 603, MAP_W, Math.round((msg.h * MAP_W) / msg.w));
+  s.scaleText(scale);
+  drawTooltip(s, hover, scale, 13);
   return s;
 }

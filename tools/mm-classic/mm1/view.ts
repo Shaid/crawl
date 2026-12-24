@@ -11,8 +11,10 @@ import { Mm1Presenter } from './presenter';
 import { ClipPlayer, loadedBank } from '../../mm1/remake/clip-player';
 import type { MmAction } from '../model';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
-import { wantsRemaster } from '../remaster/prefs';
+import { wantsAssist, wantsRemaster } from '../remaster/prefs';
 import { createMm1RemasterView } from './remaster-view';
+import { WalkedMap } from '../../remake-ui/assist-map';
+import { mm1Record } from './game-view';
 
 /** the shell surface: the original-mode screen on the shell's 320 x 200 canvas, or the remaster when chosen */
 export function createMm1ClassicView(ctx: ViewContext): ViewSurface {
@@ -21,7 +23,7 @@ export function createMm1ClassicView(ctx: ViewContext): ViewSurface {
 }
 
 /** the original-mode surface and its presenter (the remaster draws this surface's canvas and shares its adapter and delay playback) */
-export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurface; pres: Mm1Presenter } {
+export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurface; pres: Mm1Presenter; walked: WalkedMap } {
   const pres = new Mm1Presenter();
   // `?delays=0` turns the playback off (rounds 1-4: every delay passes at once); `?delays=<ms per unit>` sets its speed
   const dq = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('delays') : null;
@@ -55,6 +57,9 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
     }
     return true;
   };
+  // the walked map (assist only, `game-view.ts`): kept by the remake in the title store; the switch is read as it is now, so it follows the remaster's button
+  const walked = new WalkedMap(ctx.store, ctx.gameId?.());
+  wantsAssist(ctx);   // `?assist=` is kept
   let first = true;
   // debug / audit access (as Black Crypt's `__bcShell`): the live engine state and the presenter
   // audit 2026-12-13: the clip player too (what it issued to the audio service)
@@ -62,6 +67,7 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
   const surface: ViewSurface = {
     render(_v, frame) {
       sound(frame?.dtMs ?? 0);
+      if (ctx.store?.get('assist') === 'on') mm1Record(st(), walked);
       // round 5: the game's timed delays played back on real time (`Mm1Presenter.advance`), then the picture as it stands
       if (pres.advance(st(), frame?.dtMs ?? 0) || first) { g.putImageData(new ImageData(pres.rgba, W, H), 0, 0); first = false; }
       // a key that ended a dosound wait: the sound it would have started is not played (game-rules 14.6)
@@ -97,5 +103,5 @@ export function createMm1OriginalSurface(ctx: ViewContext): { surface: ViewSurfa
     pick(x, y) { return pres.pick(st(), x, y); },
     dispose() { player?.cut(); },
   };
-  return { surface, pres };
+  return { surface, pres, walked };
 }

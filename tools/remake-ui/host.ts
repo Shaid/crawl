@@ -4,7 +4,7 @@
  * `source.perform` with an action the title lists at that moment, so a click here is the click there.
  */
 import { DragPlan, actionById } from './actions';
-import type { GameView, GameViewSource, MapKnowledge } from './model';
+import type { GameView, GameViewSource, MapKnowledge, MapView } from './model';
 import { PointerCore, type PointerIn } from './kit/widgets';
 import type { Scene } from './kit/scene';
 import { composeInventory } from './screens/inventory';
@@ -12,6 +12,29 @@ import { composeMap, mapWindow, ZOOMS } from './screens/automap';
 
 export type SharedScreen = 'inventory' | 'map';
 export interface HostSource extends GameViewSource { /** the map rule alone, without reading the map (it is asked every frame) */ knowledge?(): MapKnowledge | null }
+/** the map window's zoom and pan (presentation state), for every surface that shows a full-screen map */
+export class MapWindowState {
+  zoom: number | null = null; pan = { x: 0, y: 0 };
+  reset() { this.zoom = null; this.pan = { x: 0, y: 0 }; }
+  /** the pan with a drag under way added, in whole squares */
+  panNow(d: PointerCore['drag'], m: MapView | null) {
+    if (!d?.active || d.payload !== 'pan' || !m) return this.pan;
+    const c = mapWindow(m, this).c;
+    return { x: this.pan.x - Math.round((d.x - d.x0) / c), y: this.pan.y + (m.yUp ? 1 : -1) * Math.round((d.y - d.y0) / c) };
+  }
+  /** the release of a map drag: true = it was one, and the pan holds it now */
+  release(core: PointerCore, e: PointerIn, m: MapView | null): boolean {
+    const d = core.drag; if (e.type !== 'up' || !d?.active || d.payload !== 'pan') return false;
+    d.x = e.x; d.y = e.y; this.pan = this.panNow(d, m); core.feed(e); return true;
+  }
+  /** one of the three zoom buttons; false = another region */
+  click(id: string, m: MapView | null): boolean {
+    if (id === 'ui:zoom-fit') { this.reset(); return true; }
+    if (id !== 'ui:zoom-in' && id !== 'ui:zoom-out') return false;
+    if (m) this.zoom = Math.max(0, Math.min(ZOOMS.length - 1, mapWindow(m, this).zoom + (id === 'ui:zoom-in' ? 1 : -1)));
+    return true;
+  }
+}
 /** what the pointer asked of the surface around the screens */
 export interface HostOut { original?: boolean; assist?: boolean }
 
@@ -21,9 +44,11 @@ export class SharedScreens {
   assist = false; textScale = 1;
   /** the title's own message line, drawn along the bottom edge */
   message: { src: string; x: number; y: number; w: number; h: number } | null = null;
-  /** the recorded map looked at outside the game's own map screen (assist) */
+  /** a map looked at outside the game's own map screen (assist) */
   private localMap = false;
-  private zoom: number | null = null; private pan = { x: 0, y: 0 };
+  /** the walked map is shown instead of the game's (assist) */
+  private walkedUp = false;
+  private readonly win = new MapWindowState();
   private last: SharedScreen | null = null;
   readonly src: HostSource;
   constructor(src: HostSource) { this.src = src; }
@@ -32,36 +57,36 @@ export class SharedScreens {
   screen(): SharedScreen | null {
     const w = this.src.wait();
     const s: SharedScreen | null = w ? (w.id === 'map' && w.kind === 'key' ? 'map' : null) : this.src.items()?.containers.length ? (this.localMap && this.assist ? 'map' : 'inventory') : null;
-    if (s !== this.last) { this.core.reset(); if (s === 'map') { this.zoom = null; this.pan = { x: 0, y: 0 }; } if (!s || w) this.localMap = false; this.last = s; }
+    if (s !== this.last) { this.core.reset(); if (s === 'map') this.win.reset(); if (s !== 'map' || w) this.walkedUp = false; if (!s || w) this.localMap = false; this.last = s; }
     return s;
   }
-  reset() { this.core.reset(); this.plan.cancel(); this.localMap = false; this.last = null; }
+  reset() { this.core.reset(); this.plan.cancel(); this.localMap = this.walkedUp = false; this.last = null; }
+
+  private walked(): MapView | null { return this.assist ? this.src.walked?.() ?? null : null; }
+  /** the one map shown now: the game's or the walked one, never both; closing is the game's own action in either case */
+  private mapNow(): MapView | null {
+    const w = this.walkedUp ? this.walked() : null; if (!w) return this.src.map();
+    const close = this.src.map()?.close; return close ? { ...w, close } : w;
+  }
 
   compose(): Scene | null {
     const which = this.screen(); if (!which) return null;
     const hover = this.core.hover, actions = this.src.actions();
     if (which === 'map') {
-      const m = this.src.map(); if (!m) return null;
-      return (this.core.scene = composeMap(m, actions, { hover: this.core.drag?.active ? null : hover, zoom: this.zoom, pan: this.panNow(), textScale: this.textScale, assist: this.assist, local: this.localMap, message: this.message }));
+      const m = this.mapNow(); if (!m) return null;
+      return (this.core.scene = composeMap(m, actions, { hover: this.core.drag?.active ? null : hover, zoom: this.win.zoom, pan: this.win.panNow(this.core.drag, m), textScale: this.textScale, assist: this.assist, local: this.localMap, both: this.assist && !!this.src.walked, message: this.message }));
     }
     const v: Pick<GameView, 'party' | 'items' | 'picture' | 'actions'> = { party: this.src.party(), items: this.src.items(), picture: this.src.picture?.() ?? null, actions };
     const k = this.src.knowledge?.() ?? null;
-    const map = k ? (k.open && actionById(actions, k.open) ? { region: `action:${k.open}`, tip: 'Open the map' } : this.assist ? { region: 'ui:map', tip: 'Look at the squares recorded so far (assist)' } : { region: null, tip: k.rule.text }) : null;
+    const map = k ? (k.open && actionById(actions, k.open) ? { region: `action:${k.open}`, tip: 'Open the map' } : this.assist ? { region: 'ui:map', tip: 'Look at the map (assist)' } : { region: null, tip: k.rule.text }) : null;
     return (this.core.scene = composeInventory(v, { hover, drag: this.core.drag, textScale: this.textScale, assist: this.assist, message: this.message, map }));
-  }
-  /** the pan with a drag under way added, in whole squares */
-  private panNow() {
-    const d = this.core.drag; if (!d?.active || d.payload !== 'pan') return this.pan;
-    const m = this.src.map(); if (!m) return this.pan;
-    const c = mapWindow(m, { zoom: this.zoom, pan: this.pan }).c;
-    return { x: this.pan.x - Math.round((d.x - d.x0) / c), y: this.pan.y + (m.yUp ? 1 : -1) * Math.round((d.y - d.y0) / c) };
   }
 
   pointer(e: PointerIn, now: number): HostOut {
     const which = this.screen(); if (!which) return {};
     if (e.type === 'down') this.plan.cancel();   // a new press ends a drag still waiting for its second one
     if (e.type === 'down' && e.button === 'right') { this.close(which); return {}; }
-    if (e.type === 'up' && this.core.drag?.active && this.core.drag.payload === 'pan') { this.core.drag.x = e.x; this.core.drag.y = e.y; this.pan = this.panNow(); this.core.feed(e); return {}; }
+    if (which === 'map' && this.win.release(this.core, e, this.mapNow())) return {};
     const r = this.core.feed(e);
     if (r.kind === 'drop') { if (r.target) this.plan.start(this.src, r.payload, r.target.slice(5), now); return {}; }
     if (r.kind !== 'click') return {};
@@ -71,12 +96,11 @@ export class SharedScreens {
     switch (id) {
       case 'ui:original': return { original: true };
       case 'ui:assist': return { assist: !this.assist };
-      case 'ui:map': this.localMap = true; break;
+      // with nothing recorded by the game the walked map is the one worth seeing first
+      case 'ui:map': this.localMap = true; this.screen(); this.walkedUp = !this.src.map()?.cells.length && !!this.walked()?.cells.length; break;
+      case 'ui:map-game': case 'ui:map-walked': this.walkedUp = id === 'ui:map-walked' && !!this.walked(); this.win.reset(); break;
       case 'ui:map-close': this.localMap = false; break;
-      case 'ui:zoom-fit': this.zoom = null; this.pan = { x: 0, y: 0 }; break;
-      case 'ui:zoom-in': case 'ui:zoom-out': {
-        const m = this.src.map(); if (m) this.zoom = Math.max(0, Math.min(ZOOMS.length - 1, mapWindow(m, { zoom: this.zoom, pan: this.pan }).zoom + (id === 'ui:zoom-in' ? 1 : -1)));
-      }
+      default: if (which === 'map') this.win.click(id, this.mapNow());
     }
     return {};
   }

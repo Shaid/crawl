@@ -7,6 +7,7 @@ import type { Pose } from '@seer-project/dungeon';
 import { WalkerMount } from '../walker/mount';
 import type { GameView } from '../walker/games';
 import type { ViewContext, ViewSurface } from './registry';
+import { debugViewsOn } from './debug-panel';
 
 export interface WalkerSurfaceOptions {
   /** the engine View's pose in walker terms (`level` = the walker's level id) */
@@ -19,7 +20,7 @@ export interface WalkerSurfaceOptions {
 const NO_KEYS = { isDown: () => false };
 
 export async function createWalkerSurface(ctx: ViewContext, firstPose: Pose, o: WalkerSurfaceOptions): Promise<ViewSurface> {
-  const mount = new WalkerMount(ctx.canvas, ctx.side);
+  const mount = new WalkerMount(ctx.canvas, ctx.side, () => debugViewsOn(ctx.store));
   let perFrame: ReturnType<NonNullable<WalkerSurfaceOptions['attach']>> = undefined;
   let loading = false, disposed = false;
   const install = (gv: GameView) => { mount.setView(gv); perFrame = o.attach?.(gv); };

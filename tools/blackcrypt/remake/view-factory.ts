@@ -38,6 +38,7 @@ import { BcGameSource } from './game-view';
 import type { AdvUiWithInv } from './panel-screens';
 import { createBcEnhancedView, type BcOriginalSurface } from './enhanced-view';
 import { wantsAssist } from '../../remake-ui/kit/assist';
+import { WalkedMap } from '../../remake-ui/assist-map';
 import { setLoadIntro, takeLoadIntro, type GameMenuTables, type LoadIntro } from './game-menu';
 
 /** the intro plays once per page load (a later New game starts at the main menu) */
@@ -155,7 +156,7 @@ export async function createBcOriginalSurface(ctx: ViewContext): Promise<BcOrigi
       save: (letter, fresh, party) => {
         if (!ctx.saveSlot) { ctx.setStatus(`game ${letter}: no save slots in this front end`); return 1; }
         // a new party (bcdfp's save after its creation screen): a new game in the user's world with the party created (the default one without bcdfp / bcdfo)
-        if (fresh) ctx.saveSlot(`game ${letter}`, BcEngine.newGame(st0().world, (Date.now() >>> 0), party ? { party } : {}));
+        if (fresh) ctx.saveSlot(`game ${letter}`, BcEngine.newGame(st0().world, (Date.now() >>> 0), party ? { party } : {}), true);
         else ctx.saveSlot(`game ${letter}`);
         ctx.setStatus(`saved as game ${letter} (the shell's save slots)`); return 0;
       },
@@ -256,7 +257,7 @@ export async function createBcOriginalSurface(ctx: ViewContext): Promise<BcOrigi
   // the common game view of this session (game-view.ts): a shared screen's presses go through the same dispatcher, gate and `apply` as the clicks below
   const itemNames = await fetch(`${ctx.assetBase}/data/item-names.json`).then(r => (r.ok ? (r.json() as Promise<{ catalog?: { gfxNumber: number; names: string[] }[] }>) : null)).catch(() => null);
   const game = new BcGameSource({
-    state: () => ctx.state() as BcState, ui, drawn: () => drawn(), send: o => apply(o), busy: inputDropped, assist: wantsAssist(ctx),
+    state: () => ctx.state() as BcState, ui, drawn: () => drawn(), send: o => apply(o), busy: inputDropped, assist: wantsAssist(ctx), walked: new WalkedMap(ctx.store, ctx.gameId?.()),
     screen: () => (front || frontPending ? 'front' : ending || view().won ? 'ending' : gm || gmOver ? 'game-menu' : null),
     art: { ui: (painter?.layout.ui as AdvUiWithInv | undefined) ?? null, automap: !!painter?.hasSheet('automap'), texts, spellNames: painter?.spellNames, itemNames: Object.fromEntries((itemNames?.catalog ?? []).map(c => [c.gfxNumber, c.names])) },
   });

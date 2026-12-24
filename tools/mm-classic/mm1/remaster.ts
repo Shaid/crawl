@@ -28,6 +28,11 @@ import { actionById, actionForKey } from '../dispatch';
 import type { MmAction } from '../model';
 import { condFlags } from './adapter';
 import { VIEW, type Mm1Presenter } from './presenter';
+import { MapWindowState } from '../../remake-ui/host';
+import { composeMap } from '../../remake-ui/screens/automap';
+import type { MapView } from '../../remake-ui/model';
+import type { WalkedMap } from '../../remake-ui/assist-map';
+import { mm1Walked } from './game-view';
 import { INN_WAIT } from '../../mm1/remake/runtime';
 import { screenText, keyTokens, type KeyToken } from './screen-text';
 import {
@@ -84,6 +89,13 @@ export class Mm1Remaster {
   /** the assist switch (view only, off by default): show what the game's screens hide: the party's screen, square and facing, monster levels, hit points and
    *  condition bytes, base stats and class restrictions */
   assist = false;
+  /** the squares walked with assist on; null = the surface keeps none */
+  walked: WalkedMap | null = null;
+  /** the walked map is asked for (assist; explore only). The game goes on under it: the movement keys still walk */
+  mapUp = false;
+  private readonly win = new MapWindowState();
+  /** the walked map when it is on the screen now */
+  mapShown(st: Mm1State): MapView | null { return this.mapUp ? mm1Walked(st, this.walked, this.assist) : null; }
   /** the shell's text-size setting (1, 1.25, 1.5); 1 = the composed screen unchanged */
   textScale = 1;
   constructor(pres: Mm1Presenter) { this.pres = pres; }
@@ -116,6 +128,12 @@ export class Mm1Remaster {
     this.ptr.scene = s;
     s.rect(0, 0, SW, SH, THEME.bg);
     if (st.title) { this.title(s, st, acts); return s; }
+    const map = this.mapShown(st);
+    if (map) {
+      const drag = this.ptr.drag;
+      return (this.ptr.scene = composeMap(map, [], { hover: drag?.active ? null : this.hover, zoom: this.win.zoom, pan: this.win.panNow(drag, map), textScale: this.textScale, assist: true, local: true, h: SH }));
+    }
+    this.mapUp = false;
     if (this.pres.playing) {
       // the game's timed delays: the frame of the delay, as the original shows it; a click ends that delay (presenter.keyDuring)
       s.rect(PANES.pic.x, PANES.pic.y, PANES.pic.w, PANES.pic.h, '#000000');
@@ -185,7 +203,12 @@ export class Mm1Remaster {
     // the status line: where the party stands (the view's pose: the screen's own name from the user's MM.EXE, the square, the facing)
     const y = R.y + R.h + 10;
     // the game's explore screen names neither the screen, the square nor the facing (assist)
-    if (this.assist) s.text(R.x, y, `${v.pose.slug.toUpperCase()} (screen ${v.pose.screen})   x ${v.pose.x}  y ${v.pose.y}   facing ${FACING[v.pose.facing & 3]}`, 13, THEME.dim, { w: R.w });
+    if (this.assist) s.text(R.x, y, `${v.pose.slug.toUpperCase()} (screen ${v.pose.screen})   x ${v.pose.x}  y ${v.pose.y}   facing ${FACING[v.pose.facing & 3]}`, 13, THEME.dim, { w: R.w - 130 });
+    if (this.assist && this.walked) {
+      const bx = R.x + R.w - 120;
+      s.rect(bx, y - 4, 120, 20, THEME.button, THEME.border); s.icon('map', bx + 5, y - 1, 14, THEME.dim); s.text(bx + 24, y, 'Map (assist)', 12, THEME.accent);
+      s.region('ui:walked', bx, y - 4, 120, 20, 'the squares you walked with assist on; the original game has no map');
+    }
     const last = st.lines[st.lines.length - 1];
     if (last) s.text(R.x, y + 18, last.replace(/\s+/g, ' '), 13, THEME.accent, { w: R.w });
     s.text(R.x, y + 36, 'click the view: left third turns left, centre steps forward, right third turns right', 11, THEME.faint, { w: R.w });
@@ -563,6 +586,16 @@ export class Mm1Remaster {
   /** a pointer event on the remaster screen (in its 960 x 600 space) */
   pointer(st: Mm1State, e: PointerIn): PointerOut {
     if (e.type === 'down' && e.button === 'left') this.tw.cancel();   // a click during an animation ends it; the command goes out unchanged
+    const map = this.mapShown(st);
+    if (map) {
+      if (e.type === 'down' && e.button === 'right') { this.mapUp = false; this.ptr.reset(); return { send: [] }; }
+      if (this.win.release(this.ptr, e, map)) return { send: [] };
+      const q = this.ptr.feed(e), id = q.kind === 'click' ? q.region.id : '';
+      if (id === 'ui:original') return { send: [], toggle: true };
+      if (id === 'ui:assist') { this.assist = this.mapUp = false; return { send: [], assist: false }; }
+      if (id === 'ui:map-close') this.mapUp = false; else this.win.click(id, map);
+      return { send: [] };
+    }
     const r = this.ptr.feed(e);
     if (r.kind === 'none') return { send: [] };
     const acts = this.actions(st);
@@ -573,6 +606,7 @@ export class Mm1Remaster {
       return { send: seq.every(i => actionById(acts, i)) ? seq : [] };
     }
     if (r.region.id === 'ui:assist') { this.assist = !this.assist; return { send: [], assist: this.assist }; }
+    if (r.region.id === 'ui:walked') { this.mapUp = this.assist; this.win.reset(); return { send: [] }; }
     if (r.region.id === 'ui:tweens') return { send: [], tweens: this.tw.toggle() };
     if (this.pres.playing) {
       // the title draws for seconds at a time (no poll while it does): a button's key waits for the next poll, as a typed key

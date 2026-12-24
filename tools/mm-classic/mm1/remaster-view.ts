@@ -20,10 +20,11 @@ import { Mm1Remaster } from './remaster';
 export function createMm1RemasterView(ctx: ViewContext): ViewSurface {
   const doc = ctx.canvas.ownerDocument;
   const off = doc.createElement('canvas'); off.width = W; off.height = H;
-  const { surface: orig, pres } = createMm1OriginalSurface({ ...ctx, canvas: off });
+  const { surface: orig, pres, walked } = createMm1OriginalSurface({ ...ctx, canvas: off });
   const rem = new Mm1Remaster(pres);
   rem.tw.on = wantsTweens(ctx);
   rem.assist = wantsAssist(ctx);
+  rem.walked = walked;
   // the last frame drawn and, while a tween runs, the frame before the pose changed (view only, as MM2's)
   const mk = () => { const c = doc.createElement('canvas'); c.width = W; c.height = H; return c; };
   const last = mk(), prev = mk(), lastG = last.getContext('2d')!, prevG = prev.getContext('2d')!;
@@ -61,6 +62,7 @@ export function createMm1RemasterView(ctx: ViewContext): ViewSurface {
     },
     key(e) {
       if (e.code === 'F9') { if (e.type === 'down' && !e.repeat) toggle(); return true; }
+      if (remaster && e.code === 'Escape' && rem.mapShown(st())) { if (e.type === 'down') rem.mapUp = false; return true; }   // the walked map is the remake's: Esc closes it
       if (e.type === 'down') rem.tw.cancel();   // a key during an animation ends it; the key itself goes on unchanged
       return orig.key?.(e) ?? false;
     },

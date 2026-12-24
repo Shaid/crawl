@@ -26,8 +26,8 @@ export class ViewHost {
   private dead = false;
   /** the key event being handled is an OS auto-repeat: the commands it gives are repeats for the loop */
   private repeating = false;
-  private readonly session: GameSession; private readonly ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase' | 'saveSlot' | 'loadSlot'>;
-  constructor(session: GameSession, ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase' | 'saveSlot' | 'loadSlot'>) {
+  private readonly session: GameSession; private readonly ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase' | 'saveSlot' | 'loadSlot' | 'gameId'>;
+  constructor(session: GameSession, ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase' | 'saveSlot' | 'loadSlot' | 'gameId'>) {
     this.session = session; this.ctx = ctx;
     this.wanted = !!session.found.entry.hints.viewFactory;
   }
@@ -36,7 +36,7 @@ export class ViewHost {
   private teardown() { const s = this.surface; this.surface = null; this.building++; try { s?.dispose(); } catch { /* a faulty dispose must not break the shell */ } }
   private build() {
     const f = this.session.found.entry.hints.viewFactory!; const gen = ++this.building; const loop = this.session.loop; this.bound = loop;
-    const ctx: ViewContext = { ...this.ctx, assetBase: this.session.found.entry.assetBase ?? '', state: () => this.session.state, command: c => this.session.loop.command(c, this.repeating), saveSlot: (name, st) => { this.session.saveSlot(name, st); },
+    const ctx: ViewContext = { ...this.ctx, assetBase: this.session.found.entry.assetBase ?? '', state: () => this.session.state, command: c => this.session.loop.command(c, this.repeating), saveSlot: (name, st, fresh) => { this.session.saveSlot(name, st, fresh); }, gameId: () => this.session.gameId,
       loadSlot: name => this.session.loadSlot(name).then(() => true, () => false) };
     void (async () => {
       try {

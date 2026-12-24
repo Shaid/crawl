@@ -40,6 +40,7 @@ export async function createBcEnhancedView(ctx: ViewContext, original: (ctx: Vie
   return {
     render(v, f) {
       orig.render(v, f);
+      if (game?.assist) game.during(v as BcView, () => game.record());
       const now = performance.now();
       const scene = on && game?.ready && screens ? game.during(v as BcView, () => { screens.textScale = ctx.textScale?.() ?? 1; screens.resume(now); return screens.compose(); }) : null;
       setUp(!!scene);

@@ -3,14 +3,18 @@
  * (`BcUi.pointer` at region centres) and through the shared screens (`SharedScreens.pointer` on the drawn scene) must give the same commands and the same save bytes.
  * Synthetic world; the region lists are the user's own and the tests skip without them.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { BcEngine, type BcCmd, type BcState } from './engine';
 import { MapBuilder, world } from './synth';
 import { BcUi, type UiOut } from './ui';
-import { BcGameSource } from './game-view';
+import { BcGameSource, tileNow } from './game-view';
 import { SharedScreens } from '../../remake-ui/host';
+import { WalkedMap } from '../../remake-ui/assist-map';
+import { checkGameView } from '../../remake-ui/check';
+import { revealAround } from '../rules-automap';
+import { CELL } from '../rules-spell9';
 import { mapTiles, mapFrame } from '../rules-picker';
 import { allocObj, OBJ } from '../rules-spell9';
 import { readRegionLists, type RegionLists } from '../rules-input';
@@ -18,6 +22,7 @@ import type { Region } from '../../remake-ui/kit/scene';
 
 const S2 = resolve(__dirname, '../../../build/cache/blackcrypt/bcdft_s2_data.bin');
 const lists: RegionLists | null = existsSync(S2) ? readRegionLists(new Uint8Array(readFileSync(S2))) : null;
+vi.setConfig({ testTimeout: 60000 });   // whole saves are compared after every move
 const suite = describe.skipIf(!lists);
 const CH = (k: number) => 0x1758 + 0xa8 * k;
 
@@ -41,8 +46,8 @@ function original() {
   return { ...s, press(id: number | null) { const v = BcEngine.view(s.st); if (id === null) s.send(s.ui.pointer(150, 60, 'right', v, [])); else { const r = s.ui.regionsNow([]).find(q => q.id === id)!; s.send(s.ui.pointer(r.x + (r.w >> 1), r.y + (r.h >> 1), 'left', v, [])); } s.tick(); }, key(k: string) { s.send(s.ui.key(k, BcEngine.view(s.st))!); s.tick(); } };
 }
 /** the shared screens, driven by the pointer on the scene last drawn */
-function shared(o: { assist?: boolean } = {}) {
-  const s = side(), src = new BcGameSource({ state: () => s.st, ui: s.ui, drawn: () => [], send: u => s.send(u), assist: !!o.assist }), scr = new SharedScreens(src); scr.assist = !!o.assist;
+function shared(o: { assist?: boolean; walked?: WalkedMap } = {}) {
+  const s = side(), src = new BcGameSource({ state: () => s.st, ui: s.ui, drawn: () => [], send: u => s.send(u), assist: !!o.assist, walked: o.walked }), scr = new SharedScreens(src); scr.assist = !!o.assist;
   let now = 0; const compose = () => scr.compose();
   const mid = (r: Region) => [r.x + r.w / 2, r.y + r.h / 2] as const, find = (id: string) => { compose(); const r = scr.core.scene.regions.find(q => q.id === id); if (!r) throw new Error(`no region ${id}`); return r; };
   const ev = (type: 'down' | 'up' | 'move', x: number, y: number, button: 'left' | 'right' = 'left') => { now += 16; return scr.pointer({ type, x, y, button }, now); };
@@ -122,5 +127,46 @@ suite('the shared map is the original\'s overview', () => {
   });
   it('TELEPORT\'s pick and the other questions stay the original\'s screen', () => {
     const s = shared(); sight(s); s.key('F5'); s.st.sim.picker = { ...s.st.sim.picker, routine: 0x6af0 } as never; expect(s.scr.screen()).toBeNull(); expect(s.compose()).toBeNull();
+  });
+});
+
+suite('the walked map (assist)', () => {
+  const store = () => { const m = new Map<string, string>(); return { get: (k: string) => m.get(k) ?? null, set: (k: string, v: string) => void m.set(k, v), remove: (k: string) => void m.delete(k) }; };
+  type S = ReturnType<typeof shared>;
+  const walk = (s: S, dirs: ('forward' | 'left' | 'right' | 'back')[]) => { for (const dir of dirs) { s.send({ cmds: [{ kind: 'move', dir }], notes: [], sfx: [] } as unknown as UiOut); s.tick(); s.src.record(); } };
+  const PATH = ['forward', 'forward', 'left', 'forward', 'right', 'right', 'back'] as const, at = (s: S) => { const p = BcEngine.view(s.st).pose; return `${p.x},${p.y}`; }, walked = (s: S) => (s.src.walked()?.cells ?? []).map(c => `${c.x},${c.y}`).sort();
+  it('assist on and off: the same commands and the same save bytes while walking, looking at both maps and closing them; the tiles in the game\'s memory stay unseen', () => {
+    const on = shared({ assist: true, walked: new WalkedMap(store(), 'g') }), off = shared({ walked: new WalkedMap(store(), 'g') }), seen = new Set<string>();
+    for (const s of [on, off]) s.src.record(); seen.add(at(on));
+    for (const d of PATH) { walk(on, [d]); walk(off, [d]); seen.add(at(on)); }
+    expect(seen.size).toBeGreaterThan(4); expect(walked(on)).toEqual([...seen].sort());
+    for (const s of [on, off]) s.key('F1');
+    on.click('ui:map'); on.compose(); expect(on.scr.core.scene.regions.filter(r => r.id.startsWith('ui:map.'))).toHaveLength(seen.size);   // nothing recorded by the game: the walked map first
+    on.click('ui:map-game'); on.compose(); expect(on.scr.core.scene.regions.filter(r => r.id.startsWith('ui:map.'))).toHaveLength(0); on.click('ui:map-walked'); on.click('ui:map-close');
+    for (let i = 0; i < 4; i++) off.tick();   // a click here lets a tick pass; the other game waits as long
+    expect(on.log).toEqual(off.log); expect(save(on)).toBe(save(off)); expect(checkGameView(on.src.snapshot())).toEqual([]);
+  });
+  it('with assist off nothing is noted, the model has no walked map and no button leads to one; switched off again, the squares stay out of sight', () => {
+    const w = new WalkedMap(store(), 'g'), s = shared({ walked: w }); walk(s, [...PATH]); expect(w.squares('bc.1')).toEqual([]); expect(s.src.walked()).toBeNull(); expect('walked' in s.src.snapshot()).toBe(false);
+    s.src.assist = s.scr.assist = true; expect(s.src.walked()!.cells).toEqual([]); expect(s.src.walked()!.knowledge.empty).toMatch(/earlier steps are not known/); walk(s, ['forward']); expect(walked(s)).toHaveLength(1);
+    s.key('F1'); s.click('ui:map'); expect(s.click('ui:assist')).toEqual({ assist: false }); s.src.assist = s.scr.assist = false;
+    expect(s.scr.screen()).toBe('inventory'); s.compose(); expect(s.scr.core.scene.regions.some(r => /^ui:map/.test(r.id))).toBe(false); expect(JSON.stringify(s.src.snapshot())).not.toContain('assist-walked');
+  });
+  it('beside the game\'s own map under Wizard Sight: two maps, never mixed; closing the walked one is the game\'s own close', () => {
+    const s = shared({ assist: true, walked: new WalkedMap(store(), 'g') }); s.src.record(); s.st.sim.a.setW(0x1e2a, 1); walk(s, ['forward', 'forward', 'forward']);
+    s.key('F5'); const n = () => { s.compose(); return s.scr.core.scene.regions.filter(r => r.id.startsWith('ui:map.')).length; }, game = n(); expect(game).toBeGreaterThan(8);
+    s.click('ui:map-walked'); expect(n()).toBe(4); expect(s.src.map()!.cells).toHaveLength(game); s.click('ui:map-game'); expect(n()).toBe(game); s.click('ui:map-walked'); s.tick(); s.click('action:bc.map.close');
+    expect(BcEngine.view(s.st).picker).toBeNull(); expect(s.log.at(-1)).toMatchObject({ kind: 'pickAnswer' });
+  });
+  it('a square is drawn as the game\'s own reveal would mark it now, without writing to the game; a jump notes only where it lands', () => {
+    const s = shared({ assist: true, walked: new WalkedMap(store(), 'g') }), a = s.st.sim.a, before = save(s); s.src.record();
+    const { x, y } = BcEngine.view(s.st).pose, id = allocObj(a), p = OBJ(id), tile = () => tileNow(a, x + 4, y + 2); expect(tile()).toBe(0x0f); expect(before).not.toBe('');
+    a.setW(p, 1); a.setB(p + 5, 0x14); a.setW(CELL(x + 4, y + 2) + 2, (a.w(CELL(x + 4, y + 2) + 2) & 0xf000) | id); expect(tile()).toBe(8);   // a pit that was not there before: drawn as it is now
+    a.setW(0x1742, x + 4); a.setW(0x1740, y + 2); const bytes = save(s); s.src.record(); expect(walked(s)).toEqual([`${x},${y}`, `${x + 4},${y + 2}`].sort()); expect(s.src.walked()!.cells.map(c => c.kind).sort()).toEqual(['feature', 'floor']);
+    expect(save(s)).toBe(bytes); a.setW(0x1e2a, 1); revealAround(a); expect(s.src.map()!.cells.find(c => c.x === x + 4 && c.y === y + 2)!.tile).toBe(8);   // the same answer as the game's
+  });
+  it('a reload keeps the game\'s squares; another game starts with none', () => {
+    const kv = store(), s = shared({ assist: true, walked: new WalkedMap(kv, 'g1') }); walk(s, ['forward', 'forward']);
+    expect(walked(shared({ assist: true, walked: new WalkedMap(kv, 'g1') }))).toEqual(walked(s)); expect(walked(s)).toHaveLength(2); expect(walked(shared({ assist: true, walked: new WalkedMap(kv, 'g2') }))).toEqual([]);
   });
 });

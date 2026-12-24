@@ -51,8 +51,10 @@ export interface ViewContext {
   setStatus(text: string): void;
   /** optional: the shell's audio service (audio.ts: signed 8-bit PCM on 4 channels with stealing, master volume / mute, Paula rates for the session's region); absent in headless hosts and tests */
   audio?: import('./audio').ShellAudio;
-  /** optional: put a state in the shell's save slots under `name` (default: the live state); a title's own save screen uses it. Absent in hosts without slots */
-  saveSlot?(name: string, state?: unknown): void;
+  /** optional: put a state in the shell's save slots under `name` (default: the live state); a title's own save screen uses it. `fresh` = the state is a new game of its own, not the running one. Absent in hosts without slots */
+  saveSlot?(name: string, state?: unknown, fresh?: boolean): void;
+  /** optional: the id of the running game, the same for every save of it: the key for view-only notes in `store` (which is per title). Absent in hosts without sessions */
+  gameId?(): string;
   /**
    * optional: load the shell's save slot `name` (a title's own load screen uses it): resolves true once the session runs the loaded state (the surface is then rebuilt for it,
    * as after the shell's own Load button), false when there is no such slot or it cannot be restored (the running game is untouched). Absent in hosts without slots
