@@ -80,6 +80,9 @@ export interface OptWait {
   regions: [number, number, number, number][];
   /** `lock` / `force`: the member and the door's entity slot */
   who?: number; idx?: number;
+  /** for a screen that offers the answers itself (view only, nothing of the game reads it): what each region stands for (an item of the list, a row, a member; -1 = none),
+   *  the message the question is, and the entry the keyboard's cursor is on (absent while the pointer is used) */
+  items?: readonly number[]; ask?: number; at?: number;
 }
 /** inputs: keys and clicks; a `rest` / `save` wait takes `{ pick: value }` (LAB_0808's / LAB_0870's return value) */
 export type OptInput = MenuInput;
@@ -120,11 +123,11 @@ function region(c: OptCtx, k: number, x0: number, y0: number, x1: number, y1: nu
 const ctxOf = (c: OptCtx): Ctx => ({ m: c.m, a4: c.a4, rng: { random: (n: number) => c.random(n) } }) as unknown as Ctx;
 
 /** LAB_0798(keys, regions) (CODE+0x1120c): the index of a key in A4-10874, or (mouse mode) of the region clicked (A4-18596 = 1) */
-function* input(c: OptCtx, prompt: OptWait['prompt']): OptGen<number> {
+function* input(c: OptCtx, prompt: OptWait['prompt'], note?: Pick<OptWait, 'items' | 'ask' | 'at'>): OptGen<number> {
   const { m } = c;
   m.w16(G(c, MD.clicked), 0);
   for (;;) {
-    const inp = yield { kind: 'input', prompt, regions: regionsOf(m, c.a4) };
+    const inp = yield { kind: 'input', prompt, regions: regionsOf(m, c.a4), ...note, ...(note && W(c, MD.mouse) !== 0 ? { at: undefined } : {}) };
     if ('key' in inp) {
       let k = inp.key & 0xff;
       if (k >= 0x61 && k < 0x80) k &= 0xdf;
@@ -186,7 +189,7 @@ export function* listMenu(c: OptCtx, win: W6Win, base: number, flags: readonly n
       if (sel === -1) { s.gotoxy(r18, cx, cy); s.putsText(r18, text, -colour); }
       else { const { x, y } = pos(sel); s.gotoxy(win, x, y); s.putsText(win, bufs[sel]!, -colour); }
     }
-    k = yield* input(c, prompt);
+    k = yield* input(c, prompt, { items: cancel === 1 ? [...map, -1] : map, ask: base, at: sel === -1 ? -1 : map[sel] });
     if (W(c, MD.clicked) === 1) { sel = k < n ? k : -1; k = 5; continue; }
     if (k === 1) { if (sel !== -1 && sel - rows >= 0) { normal(sel); sel -= rows; } }
     else if (k === 2) {
@@ -241,7 +244,7 @@ export function* memberPick(c: OptCtx, msgId: number, flag: number): OptGen<numb
       if (sel === -1) { s.gotoxy(r18, cx, cy); s.putsText(r18, text, -5); }
       else { const { x, y } = pos(sel); s.gotoxy(win, x, y); s.putsText(win, name(sel), -5); }
     }
-    k = yield* input(c, 'pick');
+    k = yield* input(c, 'pick', { items: [...Array.from({ length: np }, (_, i) => i), ...(flag === 1 ? [-1] : [])], ask: msgId, at: sel });
     if (W(c, MD.clicked) === 1) { sel = k < np ? k : -1; k = 5; continue; }
     if (k === 1) { if (sel !== -1 && sel % 2 > 0) { normal(sel); sel--; } }
     else if (k === 2) {

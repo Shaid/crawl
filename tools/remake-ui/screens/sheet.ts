@@ -40,7 +40,7 @@ export function composeSheet(v: SheetSections, ui: SheetUi): Scene {
     if (typeof me.ac === 'number') { plate(s, { x: 558, y: 20, w: 70, h: 56 }, STONE.slot, true); s.text(593, 27, 'Armour', 12, STONE.dim, { align: 'center' }); s.text(593, 46, String(me.ac), 20, STONE.text, { align: 'center', bold: true }); }
     let y = 100; const x = 20, w = 186;
     for (const [g, color] of [[me.hp, STONE.hp], ...me.gauges.map(g => [g, '#4a86d9'] as const)] as const) {
-      s.text(x, y, cap(g.label), 13, STONE.dim); s.text(x + w, y, g.max !== undefined ? `${g.cur} / ${g.max}` : String(g.cur), 13, STONE.text, { align: 'right', bold: true });
+      s.text(x, y, cap(g.label), 13, STONE.dim); s.text(x + w, y, g.pct ? `${g.cur} %` : g.max !== undefined ? `${g.cur} / ${g.max}` : String(g.cur), 13, STONE.text, { align: 'right', bold: true });
       if (g.max) stoneGauge(s, { x, y: y + 16, w, h: 10 }, g.cur, g.max, color); y += 34;
     }
     for (const t of me.stats) { s.text(x, y, t.label, 14, STONE.dim); s.text(x + w, y, t.base !== undefined && t.base !== t.cur ? `${t.cur} (${t.base})` : String(t.cur), 14, t.shift === 'low' ? STONE.bad : t.shift === 'high' ? STONE.good : STONE.text, { align: 'right', bold: true }); y += 19; }
@@ -70,6 +70,7 @@ export function composeSheet(v: SheetSections, ui: SheetUi): Scene {
   }
   const row3: [string | null, string, string, boolean?][] = [[has(q.close) ? regionOf(q.close) : null, 'Back', 'Leave this screen (Esc)'], ['ui:original', 'Original', 'Show the original screen (F9)'],
     ['ui:assist', ui.assist ? 'Assist on' : 'Assist off', ui.assist ? 'Assist shows what the original game hides. Press to hide it.' : 'The screen shows what the original game shows. Press to also show what it hides, such as who can use an item.', ui.assist]];
+  row3[0][3] = q.closeOn;
   row3.forEach(([region, label, tip, on], i) => { const r = { x: COL[0] + i * 138, y: buttons, w: 134, h: 34 }; stoneButton(s, r, region, label, tip, { hover: inside(r), on }); });
   if (q.lines) { plate(s, { x: 8, y: 592 - STRIP + 6, w: 632, h: STRIP - 6 }, '#000000', true); q.lines.slice(-4).forEach((l, i) => s.text(20, 592 - STRIP + 12 + i * 15, l, 13, q.ask ? STONE.gold : STONE.text, { w: 608 })); }
   else if (q.strip) { const t = q.strip, k = Math.min(616 / t.w, (STRIP - 12) / t.h); plate(s, { x: 8, y: 592 - STRIP + 6, w: 632, h: STRIP - 6 }, '#000000', true); s.image(t.src, t.x, t.y, t.w, t.h, 8 + Math.floor((632 - t.w * k) / 2), 592 - STRIP + 9, Math.round(t.w * k), Math.round(t.h * k)); }
@@ -106,13 +107,14 @@ export function composeSheet(v: SheetSections, ui: SheetUi): Scene {
 function row(s: Scene, q: SlotView, r: Rect, has: (id: string | undefined) => id is string, inside: (r: Rect) => boolean, gone: boolean, party: GameView['party']['members']) {
   const it = gone ? null : q.item, act = has(q.on.primary) ? q.on.primary : null, hot = inside(r) && !!act;
   plate(s, r, q.asked && q.item ? '#3a3c42' : q.item ? STONE.slot : STONE.slotOff, true);
-  if (q.asked && q.item) s.rect(r.x, r.y, r.w, r.h, undefined, STONE.good, 2); else if (hot) s.rect(r.x, r.y, r.w, r.h, undefined, STONE.text, 2);
+  if (q.asked && q.item) s.rect(r.x, r.y, r.w, r.h, undefined, q.cursor || hot ? STONE.gold : STONE.good, 2); else if (hot) s.rect(r.x, r.y, r.w, r.h, undefined, STONE.text, 2);
   if (q.mark) s.text(r.x + 7, r.y + (r.h - 13) / 2, q.mark, 13, STONE.faint, { bold: true });
+  if (!q.item && q.label) s.text(r.x + 22, r.y + (r.h - 13) / 2, q.label, 13, STONE.faint, { w: r.w - 28 });
   if (it) {
-    if (it.icon) drawArt(s, it.icon, { x: r.x + 20, y: r.y + 2, w: 30, h: r.h - 4 }, 1); else s.icon((it.glyph ?? 'pouch') as IconId, r.x + 22, r.y + (r.h - 24) / 2, 24, it.unfit ? STONE.bad : STONE.gold);
+    if (it.icon) drawArt(s, it.icon, { x: r.x + 20, y: r.y + 2, w: 30, h: r.h - 4 }, 2); else s.icon((it.glyph ?? 'pouch') as IconId, r.x + 22, r.y + (r.h - 24) / 2, 24, it.unfit ? STONE.bad : STONE.gold);
     s.text(r.x + 54, r.y + (r.h - 13) / 2, itemTitle(it), 13, it.unfit ? STONE.dim : STONE.text, { w: r.w - 60 });
   }
-  const tip = q.item ? [q.item.name ?? '', ...itemFacts(q.item, party), q.item.tip ?? ''].filter(Boolean).join('. ') : 'Empty';
+  const tip = q.item ? [q.label ?? '', q.item.name ?? '', ...itemFacts(q.item, party), q.item.tip ?? ''].filter(Boolean).join('. ') : [q.label, 'Empty'].filter(Boolean).join('. ');
   s.region(act ? regionOf(act) : 'ui:item', r.x, r.y, r.w, r.h, tip, q.item && q.drag ? q.drag : undefined);
 }
 

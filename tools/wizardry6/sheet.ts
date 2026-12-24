@@ -41,7 +41,13 @@ export interface SheetWait {
   kind: 'input' | 'line' | 'press';
   prompt: 'menu' | 'who' | 'item' | 'equip' | 'power' | 'bag' | 'number' | 'name' | 'examine' | 'realm' | 'list' | 'page' | 'portrait' | 'spend';
   regions: [number, number, number, number][];
+  /** for a screen that offers the answers itself (view only, nothing of the game reads it): what each region stands for (an item of the list, a row, a member; -1 = none),
+   *  the message the question is, and the entry the keyboard's cursor is on (absent while the pointer is used) */
+  items?: readonly number[]; ask?: number; at?: number;
+  /** a line being typed: what stands there */
+  typed?: string;
 }
+export type WaitNote = Pick<SheetWait, 'items' | 'ask' | 'at'>;
 export type SheetGen<T> = Generator<SheetWait, T, MenuInput>;
 
 export interface SheetCtx {
@@ -143,12 +149,12 @@ function blink(c: SheetCtx): void {
 }
 
 /** LAB_13F7 (CODE+0x35d78): the index of a key in A4-9840, or (mouse mode) of the region clicked (A4-18596 = 1). A click that misses is ignored here. */
-export function* input(c: SheetCtx, prompt: SheetWait['prompt']): SheetGen<number> {
+export function* input(c: SheetCtx, prompt: SheetWait['prompt'], note?: WaitNote): SheetGen<number> {
   const { m } = c;
   if (W(c, SD.blink) !== -1) blink(c);
   m.w16(G(c, MD.clicked), 0);
   for (;;) {
-    const inp = yield { kind: 'input', prompt, regions: regionsOf(m, c.a4) };
+    const inp = yield { kind: 'input', prompt, regions: regionsOf(m, c.a4), ...note, ...(note && W(c, MD.mouse) !== 0 ? { at: undefined } : {}) };
     if ('key' in inp) {
       const k = inp.key & 0xff;
       for (let j = 0; j < 256; j++) { const b = m.u8(G(c, SD.keys) + j); if (!b) break; if (b === k) return j; }
@@ -163,13 +169,13 @@ export function* input(c: SheetCtx, prompt: SheetWait['prompt']): SheetGen<numbe
 }
 
 /** LAB_1447 (CODE+0x36cc2): a line typed at the window's cursor: Return ends, Backspace erases, `digits` (mode 1) takes 0..9, else 0x20..0x7f */
-export function* lineInput(c: SheetCtx, win: W6Win, width: number, digits: boolean): SheetGen<number[]> {
+export function* lineInput(c: SheetCtx, win: W6Win, width: number, digits: boolean, ask?: number): SheetGen<number[]> {
   const { s } = c;
   let x = win.cx; const y = win.cy;
   const buf: number[] = [];
   s.putText(win, 0x61, 1);
   for (;;) {
-    const inp = yield { kind: 'line', prompt: digits ? 'number' : 'name', regions: [] };
+    const inp = yield { kind: 'line', prompt: digits ? 'number' : 'name', regions: [], ask, typed: String.fromCharCode(...buf) };
     if (!('key' in inp)) continue;
     const k = inp.key & 0xff;
     if (k === 13) break;
@@ -197,7 +203,7 @@ function* typed(c: SheetCtx, win: W6Win, id: number, width: number): SheetGen<nu
   s.end(win);
   s.flush();
   at(c, win, x, y);
-  const buf = yield* lineInput(c, win, width, true);
+  const buf = yield* lineInput(c, win, width, true, id);
   return buf.length ? Number(String.fromCharCode(...buf)) : 0;
 }
 
@@ -223,7 +229,7 @@ export function* menu(c: SheetCtx, win: W6Win, base: number, flags: readonly num
   let k = 0;
   do {
     if (W(c, MD.mouse) === 0) { const { x, y } = pos(sel); at(c, win, x, y); s.putsText(win, bufs[sel]!, -colour); }
-    k = yield* input(c, prompt);
+    k = yield* input(c, prompt, { items: map, ask: base, at: map[sel] });
     if (W(c, MD.clicked) === 1) { sel = k; k = 5; continue; }
     if (k === 1) { if (sel - rows >= 0) { normal(sel); sel -= rows; } }
     else if (k === 2) { if (sel % rows > 0) { normal(sel); sel--; } }
@@ -470,7 +476,7 @@ export function* whoPick(c: SheetCtx, box: W6Win, low: W6Win, prompt: number, se
       if (sel === -1) { at(c, low, nx, ny); s.putsText(low, none, -5); }
       else { const { x, y } = pos(sel); at(c, low, x, y); s.putsText(low, memberName(c, sel), -5); }
     }
-    k = yield* input(c, 'who');
+    k = yield* input(c, 'who', { items: [...Array.from({ length: np }, (_, i) => i), -1], ask: prompt, at: sel });
     if (W(c, MD.clicked) === 1) { sel = k < np ? k : -1; k = 5; continue; }
     if (k === 1) { if (sel !== -1) { normal(sel); if (sel % 2 > 0) sel--; else sel = -1; } }
     else if (k === 2) { if (sel !== -1 && sel - 2 >= 0) { normal(sel); sel -= 2; } }
@@ -510,7 +516,7 @@ export function* rowPick(c: SheetCtx, list: W6Win, low: W6Win, prompt: number, c
       if (sel === -1) { at(c, low, nx, ny); s.putsText(low, none, -5); }
       else { at(c, list, lx, sel + ly); s.putsText(list, name(sel), -5); }
     }
-    k = yield* input(c, 'item');
+    k = yield* input(c, 'item', { items: [...Array.from({ length: n }, (_, i) => i), -1], ask: prompt, at: sel });
     if (W(c, MD.clicked) === 1) { sel = k < n ? k : -1; k = 5; continue; }
     if (k === 2 || k === 4) {
       if (sel === -1) { at(c, low, nx, ny); s.putsTile(low, none, 3); sel = 0; }
@@ -978,7 +984,7 @@ export function* equipScreen(c: SheetCtx, win: W6Win, low: W6Win, ch: number, co
         if (sel === -1) { at(c, low, nx, ny); s.putsText(low, none, -5); }
         else { at(c, win, 22, cand[sel]! + 9); s.putsText(win, rowName(c, ch, cand[sel]!), -5); }
       }
-      key = yield* input(c, 'equip');
+      key = yield* input(c, 'equip', { items: [...cand, -1], ask: SHEET_MSG.category + k, at: sel === -1 ? -1 : cand[sel] });
       if (W(c, MD.clicked) === 1) { sel = key < n ? key : -1; key = 5; continue; }
       if (key === 2 || key === 4) {
         if (sel === -1) { at(c, low, nx, ny); s.putsTile(low, none, 3); sel = 0; }

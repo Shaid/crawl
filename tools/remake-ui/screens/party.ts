@@ -27,8 +27,8 @@ export function drawCompactCards(s: Scene, party: PartyView, rows: number[][], h
     s.text(r.x + 8, r.y + 6, `${m.pos + 1} ${m.name}`, 13, mine ? STONE.gold : m.alive ? STONE.text : STONE.faint, { bold: true, w: r.w - 16 });
     const e = { x: r.x + 6, y: r.y + 27, w: 42, h: 42 }; plate(s, e, STONE.slot, true);
     if (m.portrait) drawArt(s, m.portrait, e, 1); else s.icon((m.emblem ?? 'person') as IconId, e.x + 7, e.y + 7, 28, m.alive ? STONE.gold : STONE.faint);
-    const tx = r.x + 54, tw = r.w - 60, bar = (g: { label: string; cur: number; max?: number }, yy: number, color: string) => {
-      s.text(tx, yy, g.label, 11, STONE.dim); s.text(tx + tw, yy, g.max !== undefined ? `${g.cur}/${g.max}` : String(g.cur), 11, STONE.text, { align: 'right' });
+    const tx = r.x + 54, tw = r.w - 60, bar = (g: { label: string; cur: number; max?: number; pct?: boolean }, yy: number, color: string) => {
+      s.text(tx, yy, g.label, 11, STONE.dim); s.text(tx + tw, yy, g.pct ? `${g.cur}%` : g.max !== undefined ? `${g.cur}/${g.max}` : String(g.cur), 11, STONE.text, { align: 'right' });
       if (g.max) stoneGauge(s, { x: tx, y: yy + 12, w: tw, h: 6 }, g.cur, g.max, color);
     };
     s.text(tx, r.y + 24, `L${m.level} ${m.cls.text ?? ''}`, 11, STONE.dim, { w: tw });
@@ -37,7 +37,8 @@ export function drawCompactCards(s: Scene, party: PartyView, rows: number[][], h
     const words = m.conditions.map(c => c.label).join(', ');
     s.text(r.x + 7, r.y + 78, words || (typeof m.ac === 'number' ? `AC ${m.ac}` : ''), 11, words ? STONE.bad : STONE.faint, { w: r.w - 14 });
     if (m.note) { const w = m.note.length * 7 + 10; s.rect(r.x + r.w - w - 5, r.y + 76, w, 13, STONE.gold); s.text(r.x + r.w - 5 - w / 2, r.y + 77, m.note, 11, '#17181b', { align: 'center', bold: true }); }
-    if (m.asked) s.rect(r.x, r.y, r.w, r.h, undefined, STONE.good, 3); else if (mine) s.rect(r.x, r.y, r.w, r.h, undefined, STONE.gold, 2); else if (hot) s.rect(r.x, r.y, r.w, r.h, undefined, STONE.text, 2);
+    (m.badges ?? []).slice(0, 4).forEach((b, i, all) => { if (b.icon) drawArt(s, b.icon, { x: r.x + r.w - 6 - (all.length - i) * 18, y: r.y + 74, w: 16, h: 16 }, 2); });
+    if (m.asked) s.rect(r.x, r.y, r.w, r.h, undefined, m.on ? STONE.gold : STONE.good, 3); else if (mine) s.rect(r.x, r.y, r.w, r.h, undefined, STONE.gold, 2); else if (hot) s.rect(r.x, r.y, r.w, r.h, undefined, STONE.text, 2);
     if (m.drop) { if (ui.drag?.active) s.rect(r.x, r.y, r.w, r.h, undefined, at(ui.drag, r) ? STONE.gold : STONE.light, at(ui.drag, r) ? 3 : 2); s.region(`drop:${m.drop}`, r.x, r.y, r.w, r.h); }
     s.region(act ? regionOf(act) : 'ui:member', r.x, r.y, r.w, r.h, m.tip);
   }));
@@ -46,7 +47,7 @@ export function drawCompactCards(s: Scene, party: PartyView, rows: number[][], h
 
 /** a small button with an icon, a word and the title's key; greyed and without a press when `action` is null */
 export function commandButton(s: Scene, r: Rect, action: string | null, b: FrameButton, hover: boolean) {
-  plate(s, r, hover && action ? '#62656d' : STONE.face);
+  plate(s, r, (hover || b.on) && action ? '#62656d' : STONE.face); if (b.on && action) s.rect(r.x, r.y, r.w, r.h, undefined, STONE.gold, 2);
   const small = r.w < 110, size = small ? 11 : 13, ink = action ? STONE.text : STONE.faint; let x = r.x + 6;
   if (b.icon) { const q = small ? 15 : 20; s.icon(b.icon as IconId, x - 1, r.y + (r.h - q) / 2, q, action ? STONE.gold : STONE.faint); x += q + 2; }
   const hint = small ? '' : b.hint ?? '';

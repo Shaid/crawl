@@ -10,7 +10,7 @@
  * the face opens the inventory, a press on the name changes places.
  */
 import type { CharView, FrameView, GameView, ItemView, MapView } from '../model';
-import { dragPayload, parseDrag } from '../actions';
+import { dragPayload, parseDrag, regionOf } from '../actions';
 import { drawTweenView, type Tween } from '../kit/tween';
 import { Scene, wrapText } from '../kit/scene';
 import { cap, drawArt, drawLog, drawTooltip, plate, STONE, stoneButton, stoneGauge, type Rect } from '../kit/widgets';
@@ -45,7 +45,8 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
   const pic = v.picture;
   if (pic) {
     // with a map beside it the view is what is left; with lines under it, it stands at the top
-    const place = ui.beside ? { x: FRAME_VIEW.x + 378, y: FRAME_VIEW.y, w: FRAME_VIEW.w - 378, h: 368 } : f.status ? { ...FRAME_VIEW, h: 368 } : FRAME_VIEW, fit = Math.min((place.w - 8) / pic.w, (place.h - 8) / pic.h), k = ui.beside || f.status ? fit : Math.max(1, Math.floor(fit));
+    const above = f.strip ? 38 : 0, below = f.line !== undefined ? 46 : 0;
+    const place = above || below ? { ...FRAME_VIEW, y: FRAME_VIEW.y + above, h: FRAME_VIEW.h - above - below } : ui.beside ? { x: FRAME_VIEW.x + 378, y: FRAME_VIEW.y, w: FRAME_VIEW.w - 378, h: 368 } : f.status ? { ...FRAME_VIEW, h: 368 } : FRAME_VIEW, fit = Math.min((place.w - 8) / pic.w, (place.h - 8) / pic.h), k = ui.beside || f.status ? fit : Math.max(1, Math.floor(fit));
     const x0 = place.x + Math.floor((place.w - pic.w * k) / 2), y0 = f.status ? place.y + 4 : place.y + Math.floor((place.h - pic.h * k) / 2);
     if (ui.beside) { mapPanel(s, ui.beside.map, { x: FRAME_VIEW.x + 6, y: FRAME_VIEW.y + 4, w: 366, h: 356 }, { outdoor: ui.beside.outdoor }); }
     if (ui.tween) drawTweenView(s, ui.tween.t, ui.tween.now, pic, { x: x0, y: y0, w: pic.w * k, h: pic.h * k }); else s.image(pic.src, pic.x, pic.y, pic.w, pic.h, x0, y0, pic.w * k, pic.h * k);
@@ -53,6 +54,9 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
     for (const z of [...pic.zones].reverse()) if (has(z.action)) { const r = [x0 + z.x * k, y0 + z.y * k, z.w * k, z.h * k] as const; s.region(`action:${z.action}`, ...r); s.region(`drop:${z.action}`, ...r); }
   }
 
+  if (f.strip) { const t = f.strip, k = 36 / t.h; s.image(t.src, t.x, t.y, t.w, t.h, FRAME_VIEW.x + Math.floor((FRAME_VIEW.w - t.w * k) / 2), FRAME_VIEW.y + 4, t.w * k, 36); }
+  if (f.line) { const t = f.line, k = Math.min((FRAME_VIEW.w - 8) / t.w, 16 / t.h); s.image(t.src, t.x, t.y, t.w, t.h, FRAME_VIEW.x + Math.floor((FRAME_VIEW.w - t.w * k) / 2), FRAME_VIEW.y + 383, t.w * k, t.h * k); }
+  else if (f.caption) s.text(FRAME_VIEW.x + FRAME_VIEW.w / 2, FRAME_VIEW.y + 384, f.caption, 13, STONE.dim, { align: 'center', w: FRAME_VIEW.w - 20 });
   (f.status ?? []).slice(0, 2).forEach((l, i) => s.text(FRAME_VIEW.x + 10, FRAME_VIEW.y + 368 + i * 16, l.text, 13, l.strong ? STONE.gold : STONE.dim, { w: FRAME_VIEW.w - 20 }));
   if (ui.tools) {
     const n = ui.tools.length, w = Math.min(120, Math.floor((FRAME_VIEW.w - 16 - (n - 1) * 6) / Math.max(1, n)));
@@ -117,8 +121,8 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
   const low: Rect = { x: RIGHT, y: cardsEnd, w: 304, h: 0 }; low.h = 592 - low.y;
   plate(s, low);
   const list = f.list;
-  if (f.log && !f.notice && !list) { s.text(low.x + 8, low.y + 7, 'Messages', 12, STONE.dim, { bold: true }); drawLog(s, low, f.log, ui.textScale ?? 1); }
-  if (f.notice) {
+  if (f.log && (!f.notice || f.notice.wide) && !list) { s.text(low.x + 8, low.y + 7, 'Messages', 12, STONE.dim, { bold: true }); drawLog(s, low, f.log, ui.textScale ?? 1); }
+  if (f.notice && !f.notice.wide) {
     const n = f.notice, k = Math.min((low.w - 16) / n.w, (low.h - 60) / n.h);
     plate(s, { x: low.x + 4, y: low.y + 4, w: low.w - 8, h: low.h - 50 }, STONE.face, true);
     s.image(n.src, n.x, n.y, n.w, n.h, low.x + Math.floor((low.w - n.w * k) / 2), low.y + 8, Math.round(n.w * k), Math.round(n.h * k));
@@ -163,11 +167,23 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
   const buttons: [string | null, string, string, boolean?][] = [
     ...(f.menu ? [[has(f.menu.action) ? `action:${f.menu.action}` : null, f.menu.label, f.menu.tip ?? f.menu.label] as [string | null, string, string]] : []), ...(ui.map ? [[ui.map.region, 'Map', ui.map.tip] as [string | null, string, string]] : []),
     ['ui:original', 'Original', 'Show the original screen (F9)'], ['ui:assist', ui.assist ? 'Assist on' : 'Assist off', assistTip, ui.assist]];
-  if (f.commands) f.commands.slice(0, 12).forEach((c, i) => { const x0 = f.facing === undefined ? 214 : 325, w = Math.floor((634 - x0) / 3), r = { x: x0 + (i % 3) * w, y: py + 10 + Math.floor(i / 3) * 32, w: w - 3, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
+  if (f.ask) {
+    const x0 = f.facing === undefined ? 214 : 325, w = Math.floor((634 - x0) / 3);
+    wrapText(f.ask.text, 634 - x0 - 6, 14).slice(0, 2).forEach((l, i) => s.text(x0 + 2, py + 16 + i * 18, l, 14, STONE.gold, { bold: true }));
+    f.ask.buttons.slice(0, 6).forEach((c, i) => { const r = { x: x0 + (i % 3) * w, y: py + 64 + Math.floor(i / 3) * 32, w: w - 3, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
+  } else if (f.commands) f.commands.slice(0, 12).forEach((c, i) => { const x0 = f.facing === undefined ? 214 : 325, w = Math.floor((634 - x0) / 3), r = { x: x0 + (i % 3) * w, y: py + 10 + Math.floor(i / 3) * 32, w: w - 3, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
   else buttons.forEach(([region, label, tip, on], i) => {
     const r = { x: 366 + (i % 2) * 134, y: py + 10 + Math.floor(i / 2) * 65, w: 130, h: 62 };
     stoneButton(s, r, region, label, tip, { hover: inside(r), on }); if (!region) s.region('ui:why', r.x, r.y, r.w, r.h, tip);
   });
+
+  // --- a broad text of the title, over the pad and the buttons: a press anywhere on it takes it away
+  if (f.notice?.wide) {
+    const n = f.notice, r = { x: 8, y: py, w: 632, h: ph }, k = Math.min((r.w - 8) / n.w, (r.h - 24) / n.h);
+    plate(s, r, '#000000', true); s.image(n.src, n.x, n.y, n.w, n.h, r.x + Math.floor((r.w - n.w * k) / 2), r.y + 6, n.w * k, n.h * k);
+    s.regions.splice(0, s.regions.length, ...s.regions.filter(q => q.y < py || q.x >= 640));
+    if (has(n.close)) { s.text(r.x + r.w / 2, r.y + r.h - 18, 'Press to go on (Return)', 12, STONE.dim, { align: 'center' }); s.region(regionOf(n.close), r.x, r.y, r.w, r.h); }
+  }
 
   // --- the title's own message line
   if (H > 600) s.rect(0, 600, INV_W, 30, '#000000');

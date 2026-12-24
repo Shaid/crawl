@@ -17,7 +17,7 @@ export interface Label { id: number; text: string | null }
 /** Art the back end resolves by name (`artSrc`); `w` x `h` is the size shown in the game's own pixels, from (`x`, `y`) of the frame (default its corner). The title registers the atlas. */
 export interface ArtRef { atlas: string; frame: string; w: number; h: number; x?: number; y?: number }
 /** `max` absent = no maximum known. `coarse`: the original shows a bar only, so a screen draws no number */
-export interface Gauge { key: string; label: string; cur: number; max?: number; coarse?: boolean }
+export interface Gauge { key: string; label: string; cur: number; max?: number; coarse?: boolean; /** a percentage: written as one */ pct?: boolean }
 
 export interface CharView {
   /** title-native index, stable for the session (Black Crypt 0..3 = class slot) */
@@ -52,7 +52,7 @@ export interface CharView {
   /** a sign for a title without portraits (an icon of the kit: the class) */
   emblem?: string;
   /** the title asks for a member now, and `select` answers with this one */
-  asked?: boolean;
+  asked?: boolean; /** the title's own cursor is on this member */ on?: boolean;
   /** the drop target this card is for a dragged item (a region id's tail: `drop:<this>`) */
   drop?: string;
   /** a word on the card now ('acting') */
@@ -108,7 +108,7 @@ export interface SlotView {
   /** a container slot whose contents are shown now */
   open?: boolean;
   /** the key the title has for the slot, and whether it asks for one of these slots now */
-  mark?: string; asked?: boolean;
+  mark?: string; asked?: boolean; /** the title's own cursor is on it */ cursor?: boolean;
   /** the payload of a drag starting here, for a title whose drags are key sequences of its own (it resolves payload and target itself) */
   drag?: string;
   /** action ids; `take` = one press of it puts the slot's item in hand, so a drag may start here (absent: no drag); `drop` = the press that puts the held item here */
@@ -188,7 +188,13 @@ export interface FrameView {
   /** a short list at hand while exploring (memorised spells): whose, the lines, and the way to the full screen */
   list?: { tabs: { label: string; on: boolean; action?: string; tip?: string }[]; rows: { label: string | null; action?: string; tip?: string }[]; open?: FrameButton };
   /** a text the title puts up while exploring, as a part of its own picture, and the press that takes it away */
-  notice?: { src: string; x: number; y: number; w: number; h: number; close?: string };
+  notice?: { src: string; x: number; y: number; w: number; h: number; close?: string; /** a low, broad text: drawn over the place of the pad instead of under the cards */ wide?: boolean };
+  /** a band of the title's own picture that belongs above the view (spells at work, ...) */
+  strip?: { src: string; x: number; y: number; w: number; h: number };
+  /** the title's one-line message under the view, cut from its picture; null = the title has the line and nothing stands on it now; and what to say there meanwhile */
+  line?: { src: string; x: number; y: number; w: number; h: number } | null; caption?: string;
+  /** the title asks something while the view stays up: the question and its answers stand in the place of the commands (members answer on their cards) */
+  ask?: { text: string; buttons: FrameButton[] };
   /** the press on nothing with the right button */
   inventory?: string;
   /** the title's commands while exploring, as buttons (without `action`: greyed) */
@@ -198,7 +204,7 @@ export interface FrameView {
   /** the title's running messages, the newest last */
   log?: string[];
 }
-export interface FrameButton { label: string; action?: string; tip?: string; /** an icon of the kit */ icon?: string; /** the title's key for it */ hint?: string }
+export interface FrameButton { label: string; action?: string; tip?: string; /** an icon of the kit */ icon?: string; /** the title's key for it */ hint?: string; /** the title's own cursor is on it */ on?: boolean }
 
 /** the character screen of a title that asks for things by key (`screens/sheet.ts`): the member is `party.selected`, what is worn and carried are lists */
 export interface SheetView {
@@ -214,7 +220,7 @@ export interface SheetView {
   strip?: { src: string; x: number; y: number; w: number; h: number };
   /** or the same lines as text, read off its screen */
   lines?: string[];
-  close?: string;
+  close?: string; /** the title's own cursor is on the way back */ closeOn?: boolean;
 }
 
 export interface UiAction {
@@ -270,6 +276,7 @@ export interface GameViewSource<X = unknown> {
   walked?(): MapView | null;
   picture?(): PictureView | null;
   frame?(): FrameView | null;
+  sheet?(): SheetView | null;
   actions(): UiAction[];
   wait(): WaitView | null;
   extras(): X;

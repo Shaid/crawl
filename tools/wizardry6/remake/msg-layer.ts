@@ -39,6 +39,10 @@ export class W6MessageLayer {
   /** a wall or lock line stands on row 18 for its time (the game waits inside LAB_07A9) */
   pausing(): boolean { return this.strip !== null; }
 
+  /** a line of the game stands on row 18 (the zone's name, a wall or lock line); its window over the bottom rows is up */
+  lineUp(): boolean { return this.strip !== null || this.zone !== null; }
+  windowUp(): boolean { return this.win !== null; }
+
   private win: W6Win | null = null;
   /** the wide window a cell's hazards and notices print in (LAB_061D / LAB_05DF: 40 x 5 at row 19, over the message and command windows): one centred line on its row 1 */
   private windowLine(live: W6Live, parts: readonly { text: string; pen: number }[]): void {

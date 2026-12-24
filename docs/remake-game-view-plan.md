@@ -515,7 +515,6 @@ therefore starts with those two shown as lowered / raised, and RAISE DEAD, which
 
 **Checked.** Clicks = keys, command for command and save byte for byte (`remaster.test.ts`); 500 fuzzed steps with 167 mouse-only waits, none without a way out; a short browser pass (walk, open the page, remove and trade by drag, map, F9).
 **Not checked.** Touch; a full game; eight members on screen; the browser at text sizes over 100 %.
-**Open.** Wizardry 6 on the same screens (`remake-shared-w6`).
 
 ### Phase 5, Might and Magic I (built 2026-12-25)
 
@@ -529,3 +528,20 @@ the game's own frames keep their layouts, with the shared cards and the stone co
 - **`MmClassicView` is gone** (section 2): both adapters are now action lists only, `tools/mm-classic/model.ts` holds `MmAction`.
 
 **Checked.** Clicks = keys, commands and save bytes; 400 fuzzed steps with 134 mouse-only waits, none without a way out (no fight was met in them; `remaster.test.ts` plays one); a browser pass (turn, page, remove, equip, trade question, walked map, F9). **Not checked.** Touch; a full game.
+
+### Phase 5, Wizardry 6 (built 2026-12-25)
+
+The exploring screen, the options menu and the character page, off by default (`?ui=enhanced`, F9), as Black Crypt has them. `tools/wizardry6/remake/enhanced-view.ts` keeps the original surface running on a canvas of
+its own; `game-view.ts` (`W6GameSource`) fills the sections; `SharedScreens` runs them (it knows a `sheet` screen now).
+
+- *Every press is the original's:* a step, a turn, the options menu, or a `menuClick` in the middle of a region the game's routine waits on. The waits of `sheet.ts` and `options-menu.ts` say what each region stands for
+  (`items`, `ask`, `at`: view only), so nothing is worked out from the picture.
+- *Several presses are guarded plans* (a card opens a page = options menu, its entry, the member): each goes out only at its question, one per question, and any other input drops the rest.
+- *The page is read from the replay's layer*, since the options menu commits only when it ends.
+- *What the shared screens do not lay out stays the original's:* the spell pickers, bag, examine, skills, edit, the disk list, rest, locks, fights, meetings, chests, the menus of a new game, and the sheet an equip order opens in a fight.
+- *Messages* are shown in place: the message window over the pad, the line of row 18 and the effect strip above the view are cut from the live picture.
+- *Items:* what is worn is not dragged, because the game neither drops nor trades it. Equip has no drag: the game takes everything off first and asks for each place.
+- *Assist:* the facing (the game shows it only while its spell works), the square, stamina as numbers.
+
+**Checked.** `enhanced.test.ts`: same commands and save bytes as clicks on the original for walking, a page, drop, trade and search; same commands for equip; gold typed on the pad; looking changes nothing. A browser pass (walk, page,
+equip, a message, the wall line, assist, F9, the hand-over to the spell picker). **Not checked.** Touch, drags in a browser, a whole game.

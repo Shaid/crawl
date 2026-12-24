@@ -19,8 +19,9 @@ import type { W6ScreenPicture } from './screen-view';
 import type { W6Screen } from '../screen';
 import { W6TriggerState, type W6LevelLinks } from '../movement';
 import type { CellPlanes } from '../evaluate-cell';
-import type { ViewContext, ViewSurface } from '../../remake/registry';
-import { W6Engine, npcDeps, rosterToKeep, viewPlanes, takeRoundSnapshot, type ViewShot, type W6State, type W6View } from './engine';
+import type { ViewContext } from '../../remake/registry';
+import type { W6OriginalSurface } from './enhanced-view';
+import { W6Engine, npcDeps, rosterToKeep, viewPlanes, takeRoundSnapshot, type ViewShot, type W6Cmd, type W6State, type W6View } from './engine';
 import { DELAY_STEP_MS } from '../sound-calls';
 import { MENU_KEYS } from './menu';
 import { screenKey, playScreenOf, drawTop, shownCells, topInputs } from './screen-view';
@@ -120,7 +121,7 @@ function show(g: CanvasRenderingContext2D, screen: W6Screen): void {
   g.putImageData(frame, 0, 0);
 }
 
-export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
+export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
   // the door opening in progress: the pose before the step and the time into it (view only; the engine has already moved)
   let doorAnim: { pose: Pose; ms: number } | null = null;
   const held: W6Event[] = [];
@@ -568,6 +569,21 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
         sound: player ? { queued: queued.length, error: player.error, sample: player.dev.sample, mode: player.dev.mode, slots: player.dev.slots.map(x => x.len), played: player.played.slice(-16) } : null }),
       // debug: show message `id` through the box routine (view only; the engine is not told)
       showBox: (id: number, mode = 0) => layer.events(ctx.state() as W6State, [{ tick: 0, what: 'message', id, routine: 'box', mode }], live) };
-    return surface;
+    // for the shared screens (enhanced-view.ts): what is on the play screen now, and the way a press of theirs goes to the engine: as a click here does
+    const idle = () => !(doors || playing || resting || scanning() || layer.busy() || npc || chest);
+    return Object.assign(surface, { pointer: surface.pointer, key: surface.key, shared: {
+      free: idle,
+      up: () => !!live && !doors && !playing && !resting && !npc && !chest && !scene && !eye && !grave && !!(ctx.state() as W6State).world.screenFiles,
+      line: () => (ctx.state() as W6State).mode === 'explore' && layer.lineUp(),
+      box: () => (layer.busy() ? 'press' as const : layer.windowUp() ? 'shown' as const : false as const),
+      press: () => { if (layer.busy() || scanning()) surface.pointer!({ type: 'down', button: 'left', x: 0, y: 0 } as never); },
+      send: (c: W6Cmd) => {
+        if (!idle()) return false;
+        hurry();
+        if (c.kind !== 'menuKey') device(1);
+        ctx.command(c);
+        return true;
+      },
+    } }) as W6OriginalSurface;
   });
 }

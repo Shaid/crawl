@@ -8,11 +8,14 @@ import type { GameView, GameViewSource, MapKnowledge, MapView } from './model';
 import { PointerCore, type PointerIn } from './kit/widgets';
 import type { Scene } from './kit/scene';
 import { composeInventory } from './screens/inventory';
+import { composeSheet } from './screens/sheet';
 import { composeFrame } from './screens/frame-eob';
 import { composeMap, mapWindow, ZOOMS } from './screens/automap';
 
-export type SharedScreen = 'frame' | 'inventory' | 'map';
-export interface HostSource extends GameViewSource { /** the map rule alone, without reading the map (it is asked every frame) */ knowledge?(): MapKnowledge | null }
+export type SharedScreen = 'frame' | 'inventory' | 'map' | 'sheet';
+export interface HostSource extends GameViewSource { /** the map rule alone, without reading the map (it is asked every frame) */ knowledge?(): MapKnowledge | null;
+  /** a drag of the sheet (`SlotView.drag` onto a `drop:` target), which the title turns into presses of its own */ drop?(payload: string, target: string): void;
+  /** the player did something else: presses still to come are dropped */ cancel?(): void }
 /** the map window's zoom and pan (presentation state), for every surface that shows a full-screen map */
 export class MapWindowState {
   zoom: number | null = null; pan = { x: 0, y: 0 };
@@ -45,6 +48,8 @@ export class SharedScreens {
   assist = false; textScale = 1;
   /** the title's own message line, drawn along the bottom edge */
   message: { src: string; x: number; y: number; w: number; h: number } | null = null;
+  /** the frame's height (`FrameUi.h`), and whether its switches stand in a row under the view (a title with command buttons) */
+  frameHeight: number | undefined; toolRow = false;
   /** a map looked at outside the game's own map screen (assist) */
   private localMap = false;
   /** the walked map is shown instead of the game's (assist) */
@@ -61,12 +66,12 @@ export class SharedScreens {
   /** the shared screen for the state now, null = the title's own screen (a question, a menu) */
   screen(): SharedScreen | null {
     const w = this.src.wait();
-    const here: SharedScreen | null = !w && this.src.items()?.containers.length ? 'inventory' : this.src.frame?.() ? 'frame' : null;   // the frame stays up under a text it can show itself
+    const here: SharedScreen | null = !w && this.src.items()?.containers.length ? 'inventory' : !w && this.src.sheet?.() ? 'sheet' : this.src.frame?.() ? 'frame' : null;   // the frame stays up under a text it can show itself
     const s: SharedScreen | null = w?.id === 'map' && w.kind === 'key' ? 'map' : here && !w && this.localMap && this.assist ? 'map' : here;
     if (s !== this.last) { this.core.reset(); if (s === 'map') this.win.reset(); if (s !== 'map' || w) this.walkedUp = false; if (!s || w) this.localMap = false; this.last = s; }
     return s;
   }
-  reset() { this.core.reset(); this.plan.cancel(); this.localMap = this.walkedUp = false; this.last = null; }
+  reset() { this.core.reset(); this.plan.cancel(); this.src.cancel?.(); this.localMap = this.walkedUp = false; this.last = null; }
 
   private walked(): MapView | null { return this.assist ? this.src.walked?.() ?? null : null; }
   /** the one map shown now: the game's or the walked one, never both; closing is the game's own action in either case */
@@ -82,31 +87,39 @@ export class SharedScreens {
       const m = this.mapNow(); if (!m) return null;
       return (this.core.scene = composeMap(m, actions, { hover: this.core.drag?.active ? null : hover, zoom: this.win.zoom, pan: this.win.panNow(this.core.drag, m), textScale: this.textScale, assist: this.assist, local: this.localMap, both: this.assist && !!this.src.walked, message: this.message }));
     }
+    if (which === 'sheet') return (this.core.scene = composeSheet({ party: this.src.party(), sheet: this.src.sheet!()!, actions }, { hover, drag: this.core.drag, textScale: this.textScale, assist: this.assist }));
     const v: Pick<GameView, 'party' | 'items' | 'picture' | 'actions'> = { party: this.src.party(), items: this.src.items(), picture: this.src.picture?.() ?? null, actions };
     const k = this.src.knowledge?.() ?? null;
     const map = k ? (k.open && actionById(actions, k.open) ? { region: `action:${k.open}`, tip: 'Open the map' } : this.assist ? { region: 'ui:map', tip: 'Look at the map (assist)' } : { region: null, tip: k.rule.text }) : null;
     const ui = { hover, drag: this.core.drag, textScale: this.textScale, assist: this.assist, message: this.message, map }, frame = which === 'frame' ? this.src.frame!()! : null;
-    return (this.core.scene = frame ? composeFrame({ ...v, frame }, { ...ui, tips: this.quiet === null, touch: this.touch }) : composeInventory(v, ui));
+    return (this.core.scene = frame ? composeFrame({ ...v, frame }, { ...ui, tips: this.quiet === null, touch: this.touch, ...(this.frameHeight ? { h: this.frameHeight } : {}), ...(this.toolRow ? { tools: this.tools() } : {}) }) : composeInventory(v, ui));
+  }
+
+  private tools() {
+    return [{ region: 'ui:assist', label: this.assist ? 'Assist on' : 'Assist off', tip: this.assist ? 'Assist shows what the original game hides. Press to hide it.' : 'The screen shows what the original game shows. Press to also show what it hides.', on: this.assist },
+      { region: 'ui:original', label: 'Original', tip: 'Show the original screen (F9)' }];
   }
 
   pointer(e: PointerIn, now: number): HostOut {
     const which = this.screen(); if (!which) return {};
     if (e.type !== 'up') this.touch = !!e.touch;   // not a release: a touch the browser takes away ends as a plain one
-    if (e.type === 'down') this.plan.cancel();   // a new press ends a drag still waiting for its second one
+    if (e.type === 'down') { this.plan.cancel(); this.src.cancel?.(); }   // a new press ends a drag still waiting for its second one
     if (which === 'frame') { const id = this.core.topRegion(e.x, e.y)?.id ?? null; if (e.type === 'down') this.quiet = id; else if (id !== this.quiet) this.quiet = null; }
     if (which === 'frame' && e.type === 'down' && e.button !== 'middle') {
       // the world runs on while exploring, so a press counts when the button goes down, as in the original; only an item that can be dragged waits for the release
       const r = this.core.topRegion(e.x, e.y);
       if (e.button === 'right') { const id = (e.shift ? r?.altShift : undefined) ?? r?.alt ?? this.src.frame?.()?.inventory; if (id) this.src.perform(id); return {}; }
-      if (r?.id.startsWith('action:') && !r.drag) { this.core.hover = { x: e.x, y: e.y }; this.src.perform(r.id.slice(7)); return {}; }
+      if (r && /^(action|plan):/.test(r.id) && !r.drag) { this.core.hover = { x: e.x, y: e.y }; this.src.perform(r.id.replace(/^action:/, '')); return {}; }
     }
     if (e.type === 'down' && e.button === 'right') { this.close(which); return {}; }
     if (which === 'map' && this.win.release(this.core, e, this.mapNow())) return {};
     const r = this.core.feed(e);
+    if (r.kind === 'drop' && which === 'sheet') { if (r.target) this.src.drop?.(r.payload, r.target.slice(5)); return {}; }
     if (r.kind === 'drop') { if (r.target) this.plan.start(this.src, r.payload, r.target.slice(5), now); return {}; }
     if (r.kind !== 'click') return {};
     const id = r.region.id;
     if (id.startsWith('action:')) { this.src.perform(id.slice(7)); return {}; }
+    if (id.startsWith('plan:')) { this.src.perform(id); return {}; }
     if (id.startsWith('ui:map.')) { if (!this.localMap) this.close('map'); return {}; }   // a press on a square closes the map, as on the game's own
     switch (id) {
       case 'ui:original': return { original: true };
@@ -122,7 +135,7 @@ export class SharedScreens {
   /** leave the screen by the title's own action (or put the assist map away); false = nothing to do */
   close(which = this.screen()): boolean {
     if (which === 'map') { if (this.localMap) { this.localMap = false; return true; } const id = this.src.map()?.close; return !!id && this.src.perform(id); }
-    const id = which === 'inventory' ? this.src.items()?.close : undefined;
+    const id = which === 'inventory' ? this.src.items()?.close : which === 'sheet' ? this.src.sheet?.()?.close : undefined;
     return !!id && this.src.perform(id);
   }
   /** every frame: the second press of a drag, once its item is in hand */
