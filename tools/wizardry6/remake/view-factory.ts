@@ -570,18 +570,21 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
       // debug: show message `id` through the box routine (view only; the engine is not told)
       showBox: (id: number, mode = 0) => layer.events(ctx.state() as W6State, [{ tick: 0, what: 'message', id, routine: 'box', mode }], live) };
     // for the shared screens (enhanced-view.ts): what is on the play screen now, and the way a press of theirs goes to the engine: as a click here does
-    const idle = () => !(doors || playing || resting || scanning() || layer.busy() || npc || chest);
+    const idle = () => !(doors || playing || resting || scanning() || layer.busy() || npc || chest || (scene && !scene.entryDone));
     return Object.assign(surface, { pointer: surface.pointer, key: surface.key, shared: {
       free: idle,
-      up: () => !!live && !doors && !playing && !resting && !npc && !chest && !scene && !eye && !grave && !!(ctx.state() as W6State).world.screenFiles,
+      up: () => !!live && !doors && !resting && !npc && !chest && !eye && !grave && !!(ctx.state() as W6State).world.screenFiles,
       line: () => (ctx.state() as W6State).mode === 'explore' && layer.lineUp(),
+      round: () => (playing ? playing.frames[playing.at]!.party : null),
+      entry: () => !!scene && !scene.entryDone,
       box: () => (layer.busy() ? 'press' as const : layer.windowUp() ? 'shown' as const : false as const),
-      press: () => { if (layer.busy() || scanning()) surface.pointer!({ type: 'down', button: 'left', x: 0, y: 0 } as never); },
+      press: () => { if (layer.busy() || scanning() || playing) surface.pointer!({ type: 'down', button: 'left', x: 0, y: 0 } as never); },
       send: (c: W6Cmd) => {
         if (!idle()) return false;
         hurry();
         if (c.kind !== 'menuKey') device(1);
-        ctx.command(c);
+        const st = ctx.state() as W6State;
+        ctx.command(st.mode === 'combat' && (c.kind === 'menuKey' || c.kind === 'menuClick') ? { ...c, round: st.fight!.round } : c);
         return true;
       },
     } }) as W6OriginalSurface;

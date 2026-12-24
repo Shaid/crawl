@@ -78,15 +78,19 @@ export class W6RoundText {
     parts.forEach((p, i) => { if (p.length) this.print(p, colours[i]!); });
   }
 
-  /** LAB_0DFE's redraw of member i's box: the record with what LAB_0D6A writes back from the combat struct; `struck` shows the name highlighted */
-  box(i: number, struck = false): void {
-    const { s, ws, m, a4 } = this.d;
-    const P = a4 - 17922 + i * 0x1b0, M = m.u32(a4 - 15266) + i * 44;
-    const rec = new Uint8Array(0x1b0);
+  /** member i's record with what LAB_0D6A writes back from the combat struct: what the box shows */
+  record(i: number): Uint8Array {
+    const { m, a4 } = this.d, P = a4 - 17922 + i * 0x1b0, M = m.u32(a4 - 15266) + i * 44, rec = new Uint8Array(0x1b0);
     for (let k = 0; k < 0x1b0; k++) rec[k] = m.u8(P + k);
     rec[24] = m.u8(M + 2); rec[25] = m.u8(M + 3); rec[28] = m.u8(M + 6); rec[29] = m.u8(M + 7); rec[417] = m.u8(M + 34);
     for (let k = 0; k < 10; k++) rec[290 + k] = m.u8(M + 14 + k);
     rec[420] = m.u8(M + 35);
+    return rec;
+  }
+  /** LAB_0DFE's redraw of member i's box: the record with what LAB_0D6A writes back from the combat struct; `struck` shows the name highlighted */
+  box(i: number, struck = false): void {
+    const { s, ws, m, a4 } = this.d;
+    const P = a4 - 17922 + i * 0x1b0, rec = this.record(i);
     const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(a4 - 30602 + 2 * k)));
     const name = this.cstr(P);
     memberBoxAt(s, i % 2 === 0 ? ws.left : ws.right, 0, Math.trunc(i / 2) * 4, rec, m.u16(a4 - 15318 + 2 * i), tables, struck ? (win) => {

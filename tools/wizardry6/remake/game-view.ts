@@ -27,11 +27,11 @@ import { SHEET_MAGIC_MSG } from '../sheet-magic';
 import { SKILL_MSG } from '../sheet-skill';
 import type { CampWait } from '../camp-magic';
 import { PD } from '../combat-picks';
-import type { PickNote } from '../combat-menu';
+import { MD, ORDER, type MenuWait, type PickNote } from '../combat-menu';
 import { statusTablesFrom, SCREEN_PALETTE } from '../screen';
 import { A4 } from './image';
 import { CLASS_NAMES, RACE_NAMES } from './party';
-import { campRun, itemRecord, optRun, type W6Cmd, type W6Event, type W6State } from './engine';
+import { campRun, describeEvent, itemRecord, menuRun, optRun, type W6Cmd, type W6Event, type W6State } from './engine';
 
 const G = (d: number) => A4 + d, REC = (i: number) => A4 - 17922 + i * 0x1b0;
 const s8 = (v: number) => (v << 24) >> 24, s16 = (v: number) => (v << 16) >> 16;
@@ -40,10 +40,11 @@ interface Bytes { u8(a: number): number; u16(a: number): number; u32(a: number):
 
 /** where the game waits, for the steps of a plan; null = somewhere this adapter does not lay out */
 export type W6Site = 'explore' | 'options.menu' | 'options.pick' | 'sheet.menu' | 'sheet.who' | 'sheet.item' | 'sheet.equip' | 'sheet.power' | 'sheet.gold' | 'sheet.count'
-  | 'sheet.skills' | 'sheet.text' | 'bag.menu' | 'bag.item' | 'spell.realm' | 'spell.list' | 'spell.power' | 'camp.item' | 'camp.who';
-type AnyWait = (OptWait & { pick?: PickNote }) | SheetWait | CampWait;
+  | 'sheet.skills' | 'sheet.text' | 'bag.menu' | 'bag.item' | 'spell.realm' | 'spell.list' | 'spell.power' | 'camp.item' | 'camp.who'
+  | 'fight.menu' | 'fight.mode' | 'fight.parry' | 'fight.confirm' | 'fight.target' | 'fight.who' | 'fight.wait';
+type AnyWait = (OptWait & { pick?: PickNote }) | SheetWait | CampWait | MenuWait;
 /** the pages of the character screen's own frame: everything but these stands on it */
-const onFrame = (s: W6Site | null) => s === 'explore' || s === 'options.menu' || s === 'options.pick';
+const onFrame = (s: W6Site | null) => s === 'explore' || s === 'options.menu' || s === 'options.pick' || !!s?.startsWith('fight');
 const PICKS: Record<number, string> = { [OPT_MSG.review]: 'Whose page?', [OPT_MSG.spell]: 'Who casts a spell?', [OPT_MSG.use]: 'Who uses an item?', 0x7f5: 'New order: who comes next?' };
 /** the sheet's questions for one of the carried rows, by the game's message, and those for one of the bag's */
 const ROWS: Record<number, string> = { [SHEET_MSG.examinePick]: 'Examine: which item?', [SHEET_MSG.use]: 'Use: which item?', [SHEET_MSG.drop]: 'Drop: which item?', [SHEET_MSG.trade]: 'Trade: which item?', [SHEET_MSG.mergeA]: 'Merge: which item?', [SHEET_MSG.mergeB]: 'Merge with which item?', [SHEET_MSG.bagAdd]: 'Into the bag: which item?', [SHEET_MAGIC_MSG.identify]: 'Identify: which item?', [SHEET_MAGIC_MSG.usePage]: 'Read: which item?' };
@@ -51,10 +52,15 @@ const BAG_ROWS: Record<number, string> = { [SHEET_MSG.bagRemove]: 'Out of the ba
 /** the bag's commands, as the game numbers them */
 const BAG = { add: 0, remove: 1, drop: 2, exit: 3 } as const, SKILL_EXIT = 4;
 const WHO: Record<number, string> = { [SHEET_MSG.reviewWho]: 'Whose page?', [SHEET_MSG.tradeWho]: 'Trade: with whom?', [SHEET_MAGIC_MSG.castOn]: 'Cast: on whom?', [SHEET_MAGIC_MSG.useOn]: 'Use: on whom?' };
-export function siteOf(mode: string, w: AnyWait | null, menu: boolean): W6Site | null {
+/** the order menu's questions (LAB_0C05), by the game's message */
+const FIGHT = { orders: 0xbb8, modes: 0xbea, parry: 0xc1c, confirm: 0xdb3, targetFight: 0xe12, targetSpell: 0xe13, targetItem: 0xe14, targetBreath: 0xe15, whoSpell: 0xe19, whoItem: 0xe1a, whoMove: 0xe1b } as const;
+const FIGHT_MENUS: Record<number, W6Site> = { [FIGHT.orders]: 'fight.menu', [FIGHT.modes]: 'fight.mode', [FIGHT.parry]: 'fight.parry', [FIGHT.confirm]: 'fight.confirm' };
+const TARGETS: Record<number, string> = { [FIGHT.targetFight]: 'Attack which group?', [FIGHT.targetSpell]: 'Cast on which group?', [FIGHT.targetItem]: 'Use it on which group?', [FIGHT.targetBreath]: 'Breathe on which group?', [FIGHT.whoSpell]: 'Cast on whom? Press a card', [FIGHT.whoItem]: 'Use it on whom? Press a card', [FIGHT.whoMove]: 'Change places with whom? Press a card' };
+export function siteOf(mode: string, w: AnyWait | null): W6Site | null {
   if (mode === 'explore') return 'explore';
-  if (!w || (mode !== 'camp' && (mode !== 'options' || !menu))) return null;
+  if (!w || (mode !== 'camp' && mode !== 'options' && mode !== 'combat')) return null;
   if (w.kind === 'input' && w.pick) switch (w.prompt) { case 'realm': return 'spell.realm'; case 'list': return 'spell.list'; case 'power': return 'spell.power'; case 'item': return 'camp.item'; }
+  if (mode === 'combat') return w.kind !== 'input' ? null : w.prompt === 'menu' ? FIGHT_MENUS[(w as MenuWait).pick?.ask ?? -1] ?? null : w.prompt === 'target' ? 'fight.target' : w.prompt === 'move' ? 'fight.who' : null;
   if (mode === 'camp') return w.kind === 'input' && w.prompt === 'pick' ? 'camp.who' : null;
   if (w.kind === 'press') return w.prompt === 'examine' || w.prompt === 'page' ? 'sheet.text' : null;
   const o = w as (OptWait & { pick?: PickNote }) | SheetWait, ask = o.ask ?? -1;
@@ -84,10 +90,14 @@ const PENDING_MS = 600;
 export interface W6Surface {
   /** nothing the game is inside of (a message, a door opening, a round playing) */
   free(): boolean;
-  /** the play screen is up as a shared screen may stand for it (no fight, meeting, chest, picture) */
+  /** the play screen is up as a shared screen may stand for it (no meeting, chest, picture) */
   up(): boolean;
   /** a line of the game stands on row 18; a message window over the bottom rows, and whether it waits for a press */
   line(): boolean; box(): false | 'press' | 'shown';
+  /** a round of a fight is being shown: the members' records as the picture shows them (the engine is already past the round) */
+  round?(): readonly Uint8Array[] | null;
+  /** the monsters are still coming in */
+  entry?(): boolean;
   /** the press that ends the message or the wait */
   press(): void;
   /** a command as the original surface sends its own; false = not now */
@@ -103,11 +113,16 @@ const OPTION: [number, string, string][] = [
 ];
 const COMMAND: [number, IconId, string][] = [[SHEET.equip, 'equip', 'Equip'], [SHEET.spell, 'star', 'Cast'], [SHEET.trade, 'exchange', 'Trade'], [SHEET.use, 'flask', 'Use'], [SHEET.examine, 'eye', 'Examine'], [SHEET.drop, 'drop', 'Drop'],
   [SHEET.bag, 'pouch', 'Bag'], [SHEET.merge, 'gather', 'Merge'], [SHEET.skill, 'list', 'Skills'], [SHEET.edit, 'gear', 'Edit'], [SHEET.review, 'person', 'Other page']];
+const ORDERS: [number, IconId, string, string][] = [[ORDER.fight, 'sword', 'Attack', 'Attack a group: or press the group'], [ORDER.parry, 'shield', 'Defend', 'Defend this round'], [ORDER.spell, 'star', 'Cast', 'Cast a spell'], [ORDER.use, 'flask', 'Use item', 'Use an item'],
+  [ORDER.equip, 'equip', 'Equip', 'Change equipment when the turn comes'], [ORDER.move, 'exchange', 'Move', 'Change places with another member'], [ORDER.hide, 'eye', 'Hide', 'Hide in the shadows'], [ORDER.run, 'run', 'Run', 'Run from the fight'], [ORDER.breath, 'bolt', 'Breathe', 'Breathe on a group'],
+  [ORDER.backup, 'left', 'Back', 'Change the order of the member before'], [ORDER.cancel, 'x', 'Restart', 'Give all orders again']];
+/** what a fight tells the message log, once the round that did it has been shown */
+const TOLD: ReadonlySet<string> = new Set(['encounter', 'attack', 'cast', 'breath', 'hide', 'run', 'fled', 'member-died', 'advance']);
 const CLASS_ICON: readonly IconId[] = ['sword', 'star', 'cross', 'dagger', 'bow', 'flask', 'bolt', 'eye', 'sword', 'cross', 'shield', 'sword', 'person', 'shuriken'];
 const REALMS = ['Fire', 'Water', 'Air', 'Earth', 'Mental', 'Magic'];
 /** the windows of LAB_1538 (examine) and LAB_1421 (pages) on the game's screen */
 const EXAMINE = { x: 160, y: 64, w: 160, h: 96 }, PAGES = { x: 0, y: 32, w: 320, h: 128 };
-const BOTTOM = { x: 0, y: 152, w: 320, h: 40 }, ROW18 = { x: 0, y: 144, w: 320, h: 8 }, TOP = { x: 16, y: 0, w: 288, h: 24 };
+const BOTTOM = { x: 0, y: 152, w: 320, h: 40 }, ROUND = { x: 0, y: 144, w: 320, h: 56 }, ROW18 = { x: 0, y: 144, w: 320, h: 8 }, TOP = { x: 16, y: 0, w: 288, h: 24 };
 
 export class W6GameSource implements GameViewSource<W6Extras> {
   readonly version = GAME_VIEW_VERSION;
@@ -118,8 +133,11 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   private sent: { key: string; at: number } | null = null;
   constructor(o: W6SourceOptions) { this.o = o; this.assist = o.assist; }
   private readonly lines: string[] = [];
+  private readonly held: W6Event[] = [];
   /** the texts the game has put up (its message window and the line under the view), for the panel under the cards; not kept */
-  note(evs: readonly W6Event[]): void {
+  note(news: readonly W6Event[]): void {
+    this.held.push(...news); if (this.o.surface.round?.()) return;   // what a round did is told when it has been shown
+    const evs = this.held.splice(0);
     const msg = this.o.state().world.msg, clean = (t: string) => t.replace(/~./g, '').replace(/[^\x20-\x7e]|[\^_|$%{}@#]/g, ' ').replace(/\s+/g, ' ').trim();
     for (const e of evs) {
       let t = '';
@@ -127,6 +145,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       if (e.what === 'message' && e.routine === 'box') for (let id = Number(e.id), k = 0; k < 40 && msg?.(id) !== undefined; id++, k++) t += ` ${msg(id)}`;
       else if (e.what === 'message' && (e.routine === 'strip' || e.routine === 'window')) t = String(e.text ?? '');
       else if (e.what === 'bump' || e.what === 'locked' || e.what === 'bounce') t = msg?.(Number(e.message)) ?? '';
+      else if (TOLD.has(e.what)) t = cap(describeEvent(e));
       t = clean(t); if (t && t !== this.lines[this.lines.length - 1]) this.lines.push(t);
     }
     this.lines.splice(0, Math.max(0, this.lines.length - 30));
@@ -134,24 +153,26 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   private now() { return this.o.now?.() ?? performance.now(); }
 
   /** the wait's identity: it changes with every input the game has taken */
-  private key(): string { const st = this.o.state(); const r = st.mode === 'camp' ? st.camp : st.opts; return `${st.mode}|${r ? `${r.rng0.join(',')}:${r.inputs.length}` : ''}`; }
+  private key(): string { const st = this.o.state(); const r = st.mode === 'camp' ? st.camp : st.mode === 'combat' ? st.fight?.menu : st.opts; return `${st.mode}|${st.fight?.round ?? ''}|${r ? `${r.rng0.join(',')}:${r.inputs.length}` : ''}`; }
   /** the memory the screen shows and the wait: the options menu's and the sheet's own layer while they run */
   private at(): { m: Bytes; wait: AnyWait | null } {
     const st = this.o.state();
-    const camp = st.mode === 'camp' && !!st.camp;
-    if (!camp && (st.mode !== 'options' || !st.opts)) return { m: st.m, wait: null };
+    const shown = this.o.surface.round?.(); if (shown) return { m: overRecords(st.m, shown), wait: null };
+    const camp = st.mode === 'camp' && !!st.camp, fight = st.mode === 'combat' && !!st.fight?.menu;
+    if (!camp && !fight && (st.mode !== 'options' || !st.opts)) return { m: st.m, wait: null };
     const key = this.key();
     if (!this.run || this.run.key !== key || this.run.st !== st) {
-      try { const r = camp ? campRun(st) : optRun(st); this.run = { st, key, m: r.mem, wait: r.wait }; } catch { this.run = { st, key, m: st.m, wait: null }; }
+      try { const r = fight ? menuRun(st) : camp ? campRun(st) : optRun(st); this.run = { st, key, m: r.mem, wait: r.wait }; } catch { this.run = { st, key, m: st.m, wait: null }; }
     }
     return this.run;
   }
-  /** a sheet opened by an equip order in a fight stays the original's: it lies over the combat screen */
-  site(): W6Site | null { const st = this.o.state(); return this.o.surface.up() ? siteOf(st.mode, this.at().wait, st.opts?.sheet === undefined) : null; }
+  site(): W6Site | null { const st = this.o.state(), s = this.o.surface; return !s.up() ? null : s.round?.() || (st.mode === 'combat' && s.entry?.()) ? 'fight.wait' : siteOf(st.mode, this.at().wait); }
   /** what the cursor of a menu stands on, and the question (the camp's waits have neither) */
-  private asks(): { ask: number; at?: number } { const w = this.at().wait as OptWait | SheetWait | null; return { ask: w?.ask ?? -1, at: w?.at }; }
+  private asks(): { ask: number; at?: number } { const w = this.at().wait as SheetWait | null; return { ask: w?.ask ?? w?.pick?.ask ?? -1, at: w?.at ?? w?.pick?.at }; }
+  /** the sheet an equip order opened in a fight: some of its commands are missing, and its spells are only looked at */
+  private inFight() { return this.o.state().mode === 'options' && this.o.state().opts?.sheet !== undefined; }
   private count(m: Bytes) { return Math.max(0, Math.min(6, s16(m.u16(G(-15306))))); }
-  private member() { const { m } = this.at(), n = this.count(m), k = s16(m.u16(G(-15304))); return k >= 0 && k < n ? k : 0; }
+  private member() { const { m, wait } = this.at(), who = this.o.state().mode === 'combat' ? (wait as MenuWait | null)?.member ?? -1 : -1; if (who >= 0) return who; const n = this.count(m), k = s16(m.u16(G(-15304))); return k >= 0 && k < n ? k : 0; }
 
   // ---------------------------------------------------------------- the party
   private char(m: Bytes, i: number): CharView {
@@ -186,16 +207,22 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   }
   party(): PartyView {
     const { m } = this.at(), site = this.site(), me = this.member(), n = this.count(m), sheet = !!site && !onFrame(site), box = this.o.surface.box();
-    const asked = site === 'options.pick' ? 'pick' : site === 'sheet.who' || site === 'camp.who' ? 'who' : null;
-    return { selected: sheet ? me : null, members: Array.from({ length: n }, (_, i) => {
+    const asked = site === 'options.pick' ? 'pick' : site === 'sheet.who' || site === 'camp.who' || site === 'fight.who' ? 'who' : null, fight = !!site?.startsWith('fight'), turn = this.o.state().mode === 'combat' && !this.o.surface.round?.() ? (this.at().wait as MenuWait | null)?.member ?? null : null;
+    const trade = site === 'sheet.menu' && !!(this.at().wait as SheetWait).items?.includes(SHEET.trade);
+    return { selected: sheet ? me : fight && turn !== null && turn >= 0 ? turn : null, members: Array.from({ length: n }, (_, i) => {
       const c = this.char(m, i), select = box ? null : asked ? `${asked}.${i}` : site === 'explore' || site === 'options.menu' || site === 'sheet.menu' ? this.page(i, site) : null;
-      return { ...c, ...(select ? { select } : {}), ...(asked ? { asked: true, on: this.asks().at === i } : {}), ...(site === 'sheet.menu' && i !== me ? { drop: `member.${i}` } : {}) };
+      return { ...c, ...(select ? { select } : {}), ...(asked ? { asked: true, on: this.asks().at === i } : {}), ...(turn !== null && !c.badges?.length ? this.given(m, i, turn) : {}), ...(trade && i !== me ? { drop: `member.${i}` } : {}) };
     }) };
+  }
+  /** the order member `i` has already been given this round (turn = whose order is asked; -1 = all have theirs) */
+  private given(m: Bytes, i: number, turn: number): { note?: string } {
+    const p = REC(i); if ((turn >= 0 && i >= turn) || m.u8(p + 417) >= 2 || m.u8(p + 292) || m.u8(p + 293)) return {};
+    const o = m.u8(m.u32(G(MD.members)) + 44 * i + 30), label = ORDERS.find(q => q[0] === o)?.[2]; return label ? { note: label } : {};
   }
   /** the presses that open member `i`'s page from here; null = it is open */
   private page(i: number, site: W6Site): string | null {
     const many = this.count(this.at().m) > 1;
-    if (site === 'sheet.menu') return i === this.member() || !many ? null : planId([{ id: `sheet.${SHEET.review}`, site: 'sheet.menu' }, { id: `who.${i}`, site: 'sheet.who' }]);
+    if (site === 'sheet.menu') return i === this.member() || !many || !(this.at().wait as SheetWait).items?.includes(SHEET.review) ? null : planId([{ id: `sheet.${SHEET.review}`, site: 'sheet.menu' }, { id: `who.${i}`, site: 'sheet.who' }]);
     return planId([...(site === 'explore' ? [{ id: 'options', site: 'explore' } as PlanStep] : []), { id: `opt.${OPT.review}`, site: 'options.menu' }, ...(many ? [{ id: `pick.${i}`, site: 'options.pick' } as PlanStep] : [])]);
   }
 
@@ -208,6 +235,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   frame(): FrameView | null {
     if (!this.frameUp()) return null;
     const st = this.o.state(), site = this.site()!, { m } = this.at(), wait = this.asks(), party = this.party(), acts = this.actions(), has = (id: string) => !!actionById(acts, id);
+    if (site.startsWith('fight')) return this.fight(site, m, party, has);
     const eff = Array.from({ length: 6 }, (_, k) => s16(m.u16(G(-18138) + 4 * k))), box = this.o.surface.box();
     const commands: FrameButton[] = OPTION.map(([k, label, tip]) => {
       const id = site === 'options.menu' ? `opt.${k}` : planId([{ id: 'options', site: 'explore' }, { id: `opt.${k}`, site: 'options.menu' }]);
@@ -224,6 +252,34 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       ...(box ? { notice: { src: 'original', ...BOTTOM, wide: true, ...(box === 'press' ? { close: 'press' } : {}) } } : {}),
     };
   }
+
+  /** a fight: the groups in the pad's place, the orders of the member whose turn it is; while a round is shown, the game's own lines about it */
+  private fight(site: W6Site, m: Bytes, party: PartyView, has: (id: string) => boolean): FrameView {
+    const st = this.o.state(), s = this.o.surface, { ask, at } = this.asks(), me = party.members[this.member()], showing = !!s.round?.(), box = showing ? 'press' as const : s.box(), entry = site === 'fight.wait' && !showing;
+    const base: FrameView = { rows: pairs(party.members), strip: { src: 'original', ...TOP }, line: entry ? { src: 'original', ...ROW18 } : null, log: [...this.lines], foes: { label: 'Monsters', note: 'able', rows: entry ? [] : this.foes(m, site, at) }, commands: [],
+      ...(box ? { notice: { src: 'original', ...(showing ? ROUND : BOTTOM), wide: true, ...(box === 'press' ? { close: 'press' } : {}) } } : {}) };
+    if (site === 'fight.wait') return base;
+    base.caption = `Round ${st.fight!.round + 1}`;
+    const items = (this.at().wait as MenuWait).pick?.items ?? [], back = { 'fight.menu': `order.${ORDER.backup}`, 'fight.confirm': 'go.1', 'fight.target': 'foe.none', 'fight.who': 'who.none' }[site as string]; if (back && has(back)) base.inventory = back;
+    const own = (prefix: string, first: number, icon: IconId): FrameButton[] => items.map(k => ({ label: this.words(first + k) ?? `Way ${k + 1}`, icon, ...(has(`${prefix}.${k}`) ? { action: `${prefix}.${k}` } : {}), on: at === k }));
+    if (site === 'fight.menu') { base.caption += `   ${me?.name}: what to do?`; base.commands = ORDERS.map(([k, icon, label, tip]) => ({ label, icon, tip, ...(has(`order.${k}`) ? { action: `order.${k}` } : {}), on: at === k })); }
+    else if (site === 'fight.mode') base.ask = { text: `${me?.name}: attack how?`, buttons: own('mode', FIGHT.modes, 'sword') };
+    else if (site === 'fight.parry') base.ask = { text: `${me?.name}: defend how?`, buttons: own('parry', FIGHT.parry, 'shield') };
+    else if (site === 'fight.confirm') base.ask = { text: 'All orders are given', buttons: ([[0, 'fight', 'Fight'], [1, 'left', 'Back'], [2, 'x', 'Restart']] as const).map(([k, icon, label]) => ({ label, icon, ...(has(`go.${k}`) ? { action: `go.${k}` } : {}), on: at === k })) };
+    else base.ask = { text: TARGETS[ask] ?? 'Which one?', buttons: [{ label: 'None', icon: 'x', on: at === -1, ...(back && has(back) ? { action: back } : {}) }] };
+    return base;
+  }
+  /** the groups as the game's own list has them: how many, the name known so far, how many are able (LAB_0AC4); their hit points only with assist */
+  private foes(m: Bytes, site: W6Site, at: number | undefined): NonNullable<FrameView['foes']>['rows'] {
+    const word = (a: number) => s16(m.u16(a)), n = Math.max(0, Math.min(5, word(G(MD.groups)))), attack = site === 'fight.menu' && ((this.at().wait as MenuWait).pick?.items ?? []).includes(ORDER.fight);
+    return Array.from({ length: n }, (_, k) => {
+      const g = k + 1, B = m.u32(G(MD.members) + 4 * g), count = m.u8(B + 413), R = m.u32(G(MD.records) + 4 * g) + 32 * m.u8(B + 412) + (count === 1 ? 0 : 16); let name = ''; for (let i = 0; i < 16 && m.u8(R + i); i++) name += String.fromCharCode(m.u8(R + i));
+      const live = Array.from({ length: count }, (_, i) => B + 44 * i), able = live.filter(M => m.u8(M + 34) < 2 && !m.u8(M + 17) && !m.u8(M + 16)).length, hp = this.assist ? `HP ${live.map(M => word(M + 2)).join(' ')}` : '', action = site === 'fight.target' ? `foe.${g}` : attack ? this.attackPlan(g, n) : undefined;
+      return { label: `${count} ${cap(name)}${hp ? `   ${hp}` : ''}`, note: String(able), ...(action && (site !== 'fight.target' || this.at().wait!.regions.length > g) ? { action } : {}), ...(site === 'fight.target' ? { asked: true, on: at === g } : {}), tip: `${count} ${cap(name)}, ${able} able to act${attack ? '. Press to attack' : ''}${hp ? `. ${hp}` : ''}` };
+    });
+  }
+  /** a press on a group while an order is asked: attack, and that group at the question (the game asks for none when there is one group) */
+  private attackPlan(g: number, n: number): string { return planId([{ id: `order.${ORDER.fight}`, site: 'fight.menu' }, ...(n > 1 ? [{ id: `foe.${g}`, site: 'fight.target' } as PlanStep] : [])]); }
 
   // ---------------------------------------------------------------- the character sheet
   private item(m: Bytes, p: number, me: number, r: number): ItemView {
@@ -245,7 +301,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       ? { id: 'bag', owner: me, label: `Bag: ${nb} of 12`, layout: { kind: 'list' }, ...(has(`bag.${BAG.add}`) ? { drop: 'bag' } : {}), slots: Array.from({ length: 12 }, (_, r) => { const id = `bagrow.${r}`, on = has(id); return { id: `b${r}`, item: r < nb ? this.item(m, p, me, 10 + r) : null, on: on ? { primary: id } : {}, ...(on ? { asked: true, cursor: at === r } : {}), ...(site === 'bag.menu' && r < nb ? { drag: id } : {}) }; }) }
       : { id: 'worn', owner: me, label: 'Equipped', layout: { kind: 'list' }, slots: worn.map((r, k) => ({ id: `eq${k}`, label: place(k), item: r === 0xff ? null : item(r), on: {} })) };
     const carried: ContainerView = { id: 'carried', owner: me, label: 'Carried', layout: { kind: 'list' }, ...(has(`bag.${BAG.remove}`) ? { drop: 'carried' } : {}), slots: Array.from({ length: 10 }, (_, r) => {
-      const it = item(r), id = `row.${r}`, on = asks && has(id), where = worn.indexOf(r), free = site === 'sheet.menu' || (site === 'bag.menu' && has(`bag.${BAG.add}`));
+      const it = item(r), id = `row.${r}`, on = asks && has(id), where = worn.indexOf(r), free = (site === 'sheet.menu' && (has(`sheet.${SHEET.drop}`) || has(`sheet.${SHEET.trade}`))) || (site === 'bag.menu' && has(`bag.${BAG.add}`));
       return { id: `r${r}`, item: it ? { ...it, ...(where >= 0 ? { tip: `Equipped: ${place(where)}. The game neither drops nor trades what is worn, nor puts it in the bag: equip again without it first` } : {}) } : null, ...(where >= 0 ? { mark: '*' } : {}), ...(on ? { asked: true, cursor: at === r } : {}), on: on ? { primary: id } : {}, ...(free && it && where < 0 ? { drag: id } : {}) };
     }) };
     const none = { 'sheet.menu': `sheet.${SHEET.exit}`, 'sheet.who': 'who.none', 'sheet.item': 'row.none', 'sheet.equip': 'row.none', 'sheet.power': 'power.0', 'sheet.skills': `skill.${SKILL_EXIT}`, 'sheet.text': 'text.on', 'bag.menu': `bag.${BAG.exit}`, 'bag.item': 'bagrow.none',
@@ -255,7 +311,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       worn: first, carried, ...(none ? { close: none, closeOn: pick && site !== 'sheet.skills' ? pick.off === true || pick.realm === -1 || pick.power === 0 : at !== undefined && at === (noneAt[site] ?? -1) } : {}),
       commands: COMMAND.map(([k, icon, label]) => ({ label, icon, ...(has(`sheet.${k}`) ? { action: `sheet.${k}` } : {}), ...(site === 'sheet.menu' && at === k ? { on: true } : {}) })),
     };
-    if (site === 'sheet.menu') out.well = { label: 'Drag an item here to drop it', drop: 'discard' };
+    if (site === 'sheet.menu' && has(`sheet.${SHEET.drop}`)) out.well = { label: 'Drag an item here to drop it', drop: 'discard' };
     const stop = (label: string): FrameButton => ({ label, icon: 'x', action: none, on: out.closeOn });
     const camp = this.o.state().camp;
     if (site === 'sheet.who') out.ask = { text: `${WHO[ask] ?? 'Who?'} Press a card`, buttons: [stop('Nobody')] };
@@ -296,9 +352,10 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       out.ask = { text: `${name(spell)}: how strong?`, buttons: [...Array.from({ length: pick.max ?? 1 }, (_, k) => { const id = this.powerPlan(k + 1, pick), dear = cost * (k + 1) > left(realm); return { label: `Power ${k + 1}`, hint: String(cost * (k + 1)), icon: 'star', tip: dear ? 'More than the points left' : `Costs ${cost * (k + 1)} of ${left(realm)}`, on: pick.power === k + 1, ...(!dear && has(id) ? { action: id } : {}) }; }), stop('No spell')] };
       return;
     }
+    const look = this.inFight();
     out.choose = { label: 'Spells: the points left stand under each realm', tabs, empty: realm < 0 ? 'Press a realm' : 'No spell of this realm is known', foot: 'The number is the cost of the lowest power',
-      rows: (pick.list ?? []).map((k, i) => { const cost = this.spellByte(m, k, 2), id = this.rowPlan(site, i, pick), dear = cost > left(realm); return { label: name(k), note: String(cost), on: site === 'spell.list' && pick.sel === i, tip: dear ? `${name(k)}: more than the points left` : name(k), ...(!dear && has(id) ? { action: id } : {}) }; }) };
-    out.ask = { text: 'Cast: which spell? Press it in the list', buttons: [stop('No spell')] };
+      rows: (pick.list ?? []).map((k, i) => { const cost = this.spellByte(m, k, 2), id = this.rowPlan(site, i, pick), dear = cost > left(realm); return { label: name(k), note: String(cost), on: site === 'spell.list' && pick.sel === i, tip: dear ? `${name(k)}: more than the points left` : name(k), ...(!dear && !look && has(id) ? { action: id } : {}) }; }) };
+    out.ask = look ? { text: 'The spells known: to cast, give the order in the fight', buttons: [stop('Close')] } : { text: 'Cast: which spell? Press it in the list', buttons: [stop('No spell')] };
   }
   /** the presses that take row `i` of the open list: into the list, the cursor there, take it */
   private rowPlan(site: W6Site, i: number, pick: PickNote): string {
@@ -327,20 +384,21 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   actions(): UiAction[] {
     const site = this.site(), box = this.o.surface.box(), out: UiAction[] = [];
     const add = (id: string, cmd: W6Cmd | W6Cmd[] | null, label: string, keys: string[] = []) => out.push({ id, cmd, keys, label });
-    if (box === 'press') add('press', null, 'Go on', ['Enter']);
-    if (!site || box) return out;
+    if (box === 'press' || (site && this.o.surface.round?.())) add('press', null, 'Go on', ['Enter']);
+    if (!site || box || site === 'fight.wait') return out;
     const { m, wait } = this.at(), n = this.count(m);
     if (site === 'explore') {
       for (const [id, dir, keys] of [['forward', 'forward', ['KeyW', 'ArrowUp']], ['back', 'back', ['KeyS', 'ArrowDown']], ['left', 'left', ['KeyA']], ['right', 'right', ['KeyD']]] as const) add(`move.${id}`, { kind: 'move', dir }, `Step ${id}`, [...keys]);
       add('turn.left', { kind: 'turn', by: -1 }, 'Turn left', ['KeyQ', 'ArrowLeft']); add('turn.right', { kind: 'turn', by: 1 }, 'Turn right', ['KeyE', 'ArrowRight']);
       add('options', { kind: 'options', paced: true }, 'Options menu', ['Enter']);
     }
-    const prefix = { 'options.menu': 'opt', 'options.pick': 'pick', 'sheet.menu': 'sheet', 'sheet.who': 'who', 'sheet.item': 'row', 'sheet.equip': 'row', 'sheet.power': 'power', 'sheet.skills': 'skill', 'bag.menu': 'bag', 'bag.item': 'bagrow' }[site as string];
-    if (prefix) ((wait as OptWait | SheetWait | null)?.items ?? []).forEach((v, k) => { const r = wait!.regions[k]; if (r) add(`${prefix}.${v < 0 ? 'none' : v}`, { kind: 'menuClick', x: r[0] * 8 + 4, y: r[1] * 8 + 4 }, v < 0 ? 'None' : `${prefix} ${v}`); });
+    const prefix = { 'options.menu': 'opt', 'options.pick': 'pick', 'sheet.menu': 'sheet', 'sheet.who': 'who', 'sheet.item': 'row', 'sheet.equip': 'row', 'sheet.power': 'power', 'sheet.skills': 'skill', 'bag.menu': 'bag', 'bag.item': 'bagrow',
+      'fight.menu': 'order', 'fight.mode': 'mode', 'fight.parry': 'parry', 'fight.confirm': 'go', 'fight.target': 'foe', 'fight.who': 'who' }[site as string];
+    if (prefix) ((wait as SheetWait | null)?.items ?? wait?.pick?.items ?? []).forEach((v, k) => { const r = wait!.regions[k]; if (r) add(`${prefix}.${v < 0 ? 'none' : v}`, { kind: 'menuClick', x: r[0] * 8 + 4, y: r[1] * 8 + 4 }, v < 0 ? 'None' : `${prefix} ${v}`); });
     const at = (k: number): W6Cmd | null => { const r = wait?.regions[k]; return r ? { kind: 'menuClick', x: r[0] * 8 + 4, y: r[1] * 8 + 4 } : null; }, region = (id: string, k: number, label: string) => { const c = at(k); if (c) add(id, c, label); };
     if (site === 'sheet.text') add('text.on', { kind: 'menuClick', x: 160, y: 100 }, 'Go on', ['Enter']);
     if (site === 'camp.who') { for (let i = 0; i < n; i++) region(`who.${i}`, i, `Member ${i + 1}`); region('who.none', n, 'Nobody'); }
-    const pick = site === 'sheet.skills' ? undefined : wait?.pick, rows = pick?.list ?? [], wants: [string, string][] = [];
+    const pick = site === 'sheet.skills' || site.startsWith('fight') ? undefined : wait?.pick, rows = pick?.list ?? [], wants: [string, string][] = [];
     if (pick) {
       // the cursor to row `i`: the arrows' presses all at once, none of which leaves the list
       const list = (id: string, up: number, down: number, take: number, none: number) => {
@@ -357,6 +415,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
     // the guarded plans the sections may name (a plan's first press is one of the actions above)
     const plan = (id: string | null, label: string) => { if (id && out.some(a => a.id === parsePlan(id)[0]!.id)) out.push({ id, cmd: null, keys: [], label, plan: parsePlan(id).map(q => ({ id: q.id, when: q.site })) }); };
     for (const [id, label] of wants) plan(id, label);
+    if (site === 'fight.menu') { const g = Math.max(0, Math.min(5, s16(m.u16(G(MD.groups))))); for (let k = 1; k <= (g > 1 ? g : Math.min(g, 1)); k++) plan(this.attackPlan(k, g), 'Attack'); }
     if (site === 'explore') for (const [k, label] of OPTION) if (k !== OPT.order || n > 1) plan(planId([{ id: 'options', site: 'explore' }, { id: `opt.${k}`, site: 'options.menu' }]), label);
     if (site === 'explore' || site === 'options.menu' || site === 'sheet.menu') for (let i = 0; i < n; i++) plan(this.page(i, site), 'Character page');
     return out;
@@ -401,6 +460,11 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   busy(): boolean { return !this.o.surface.free(); }
 }
 
+/** memory with the party's records replaced by those a round's picture shows */
+function overRecords(m: Bytes, recs: readonly Uint8Array[]): Bytes {
+  const from = REC(0), to = from + 0x1b0 * recs.length, u8 = (a: number) => (a >= from && a < to ? recs[Math.trunc((a - from) / 0x1b0)]![(a - from) % 0x1b0]! : m.u8(a)), u16 = (a: number) => (u8(a) << 8) | u8(a + 1);
+  return { u8, u16, u32: a => ((u16(a) << 16) | u16(a + 2)) >>> 0 };
+}
 /** the pictures the model names, from the user's own files: `w6port` a portrait (WPORT1..3: 3 x 3 tiles), `w6item` / `w6sign` a tile of WFONT4 / WFONT1 (colour 0 clear). RGBA */
 export function w6Art(files: { wfont: readonly Uint8Array[]; wport: readonly Uint8Array[] } | undefined, atlas: ArtRef['atlas'], frame: string): { width: number; height: number; data: Uint8ClampedArray } | null {
   const n = Number(frame); if (!files || !Number.isInteger(n) || n < 0) return null;

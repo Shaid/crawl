@@ -183,6 +183,8 @@ export interface FrameView {
   choices?: FrameButton[];
   /** the button that leads to resting, saving and the like */
   menu?: FrameButton;
+  /** what the party fights, in the place of the pad and the compass: one row a group, a press on it with either button is `action` */
+  foes?: { label: string; note?: string; rows: { label: string; note?: string; action?: string; asked?: boolean; on?: boolean; tip?: string }[] };
   /** the direction shown on the compass; null = the title has one and it shows nothing now; absent = none */
   facing?: 0 | 1 | 2 | 3 | null;
   /** a short list at hand while exploring (memorised spells): whose, the lines, and the way to the full screen */

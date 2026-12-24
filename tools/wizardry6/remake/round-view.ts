@@ -18,6 +18,8 @@ export interface RoundFrame {
   step: number;
   /** the display, four planes */
   disp: Uint8Array;
+  /** the members' records as their boxes on this display show them (for a screen that draws the party itself) */
+  party: readonly Uint8Array[];
 }
 
 const same = (a: Uint8Array, b: Uint8Array): boolean => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
@@ -53,12 +55,15 @@ export function recordRound(st: W6State, snap: RoundSnapshot, view: Uint8Array |
   // the allies' window goes and the view is whole again before the frame that runs next; the display keeps the old line until something draws there
   if (allies) allyRestore(screen, windows, cw);
 
-  const frames: RoundFrame[] = [{ step: 0, disp: screen.disp.slice() }];
+  let boxes: readonly Uint8Array[] = party.map((p) => p.rec);
+  const frames: RoundFrame[] = [{ step: 0, disp: screen.disp.slice(), party: boxes }];
   let steps = 0;
   const keep = (): void => {
-    if (!same(frames[frames.length - 1]!.disp, screen.disp)) frames.push({ step: steps, disp: screen.disp.slice() });
+    if (!same(frames[frames.length - 1]!.disp, screen.disp)) frames.push({ step: steps, disp: screen.disp.slice(), party: boxes });
   };
-  const text = new W6RoundText({
+  const text = new (class extends W6RoundText {
+    override box(i: number, struck = false): void { super.box(i, struck); boxes = boxes.map((r, k) => (k === i ? this.record(i) : r)); }
+  })({
     s: screen, ws: windows, m, a4: A4, msg,
     itemName: (id) => { const r = itemRecord(twin.world, id); const end = r.indexOf(0); return r.slice(0, end < 0 ? r.length : end); },
   });

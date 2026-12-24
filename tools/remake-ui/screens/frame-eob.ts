@@ -153,6 +153,16 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
     plate(s, r, down ? STONE.slot : inside(r) && act ? '#62656d' : STONE.face, down); s.icon(icon, r.x + 14, r.y + 15, 32, act ? STONE.gold : STONE.faint);
     if (act) s.region(`action:${act}`, r.x, r.y, r.w, r.h, label);
   });
+  else if (f.foes) {
+    const q = { x: 16, y: py + 10, w: 301, h: 127 }, rh = Math.min(26, Math.floor((q.h - 18) / Math.max(1, f.foes.rows.length)));
+    s.text(q.x + 2, q.y, f.foes.label, 12, STONE.gold, { bold: true, w: 180 }); if (f.foes.note) s.text(q.x + q.w - 4, q.y, f.foes.note, 12, STONE.dim, { align: 'right' });
+    f.foes.rows.forEach((g, i) => {
+      const r = { x: q.x, y: q.y + 18 + i * rh, w: q.w, h: rh - 3 }, act = has(g.action) ? g.action : null, hot = !!act && inside(r), ty = r.y + Math.floor((r.h - 13) / 2);
+      plate(s, r, g.asked && act ? '#3a3c42' : STONE.slot, true); if (g.on || hot || (g.asked && act)) s.rect(r.x, r.y, r.w, r.h, undefined, g.on || hot ? STONE.gold : STONE.good, 2);
+      s.text(r.x + 8, ty, g.label, 13, act || !g.asked ? STONE.text : STONE.faint, { w: r.w - 20 - (g.note ? 7 * g.note.length : 0) }); if (g.note) s.text(r.x + r.w - 8, ty, g.note, 13, STONE.dim, { align: 'right' });
+      if (act) s.region(regionOf(act), r.x, r.y, r.w, r.h, g.tip, undefined, act); else s.region('ui:foe', r.x, r.y, r.w, r.h, g.tip);
+    });
+  }
   else (f.choices ?? []).slice(0, 3).forEach((c, i) => { const r = { x: 16, y: py + 10 + i * 43, w: 189, h: 40 }; stoneButton(s, r, has(c.action) ? `action:${c.action}` : null, c.label, c.tip, { hover: inside(r) }); });
   if (f.facing !== undefined) {
     const r = { x: f.commands ? 211 : 222, y: py + 10, w: f.commands ? 106 : 128, h: 127 }, cx = r.x + r.w / 2, cy = r.y + 64;
@@ -168,10 +178,10 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
     ...(f.menu ? [[has(f.menu.action) ? `action:${f.menu.action}` : null, f.menu.label, f.menu.tip ?? f.menu.label] as [string | null, string, string]] : []), ...(ui.map ? [[ui.map.region, 'Map', ui.map.tip] as [string | null, string, string]] : []),
     ['ui:original', 'Original', 'Show the original screen (F9)'], ['ui:assist', ui.assist ? 'Assist on' : 'Assist off', assistTip, ui.assist]];
   if (f.ask) {
-    const x0 = f.facing === undefined ? 214 : 325, w = Math.floor((634 - x0) / 3);
-    wrapText(f.ask.text, 634 - x0 - 6, 14).slice(0, 2).forEach((l, i) => s.text(x0 + 2, py + 16 + i * 18, l, 14, STONE.gold, { bold: true }));
-    f.ask.buttons.slice(0, 6).forEach((c, i) => { const r = { x: x0 + (i % 3) * w, y: py + 64 + Math.floor(i / 3) * 32, w: w - 3, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
-  } else if (f.commands) f.commands.slice(0, 12).forEach((c, i) => { const x0 = f.facing === undefined ? 214 : 325, w = Math.floor((634 - x0) / 3), r = { x: x0 + (i % 3) * w, y: py + 10 + Math.floor(i / 3) * 32, w: w - 3, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
+    const x0 = f.facing === undefined && !f.foes ? 214 : 325, w = Math.floor((634 - x0) / 3), many = f.ask.buttons.length > 6;
+    wrapText(f.ask.text, 634 - x0 - 6, 14).slice(0, many ? 1 : 2).forEach((l, i) => s.text(x0 + 2, py + 16 + i * 18, l, 14, STONE.gold, { bold: true }));
+    f.ask.buttons.slice(0, many ? 9 : 6).forEach((c, i) => { const r = { x: x0 + (i % 3) * w, y: py + (many ? 42 : 64) + Math.floor(i / 3) * 32, w: w - 3, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
+  } else if (f.commands) f.commands.slice(0, 12).forEach((c, i) => { const x0 = f.facing === undefined && !f.foes ? 214 : 325, w = Math.floor((634 - x0) / 3), r = { x: x0 + (i % 3) * w, y: py + 10 + Math.floor(i / 3) * 32, w: w - 3, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
   else buttons.forEach(([region, label, tip, on], i) => {
     const r = { x: 366 + (i % 2) * 134, y: py + 10 + Math.floor(i / 2) * 65, w: 130, h: 62 };
     stoneButton(s, r, region, label, tip, { hover: inside(r), on }); if (!region) s.region('ui:why', r.x, r.y, r.w, r.h, tip);

@@ -328,7 +328,7 @@ export function* itemPick(r: Run, win: W6Win, p: number): Gen<number> {
     s.gotoxy(w1, 7, 3);
     if (onCancel === 1) { s.putsText(w1, cancel, -3); itemList(r, w2, p, sel, 0, names, counts); }
     else { s.putsTile(w1, cancel, 3); itemList(r, w2, p, sel, 1, names, counts); }
-    const inp = yield* r.input('item');
+    const inp = yield* r.input('item', { list: Array.from({ length: n }, (_, i) => i), sel, off: onCancel === 1 });
     k = inp.v;
     if (inp.click) {
       if (k === 0) k = 5; else if (k === 1) k = 2; else if (k === 2) k = 4; else if (k === 3) { onCancel = 1; k = 5; }

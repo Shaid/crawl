@@ -37,7 +37,9 @@ export const ORDER = { fight: 0, parry: 1, equip: 2, spell: 3, use: 4, move: 5, 
 export type MenuInput = { key: number } | { click: [number, number] } | { tick: true } | { pick: number };
 /** what a pick shows, for a screen that offers the answers itself (view only, nothing of the game reads it): the spell pick's realm (-1 = the cancel cell), the known spells of it and the
  *  one marked, the spell taken with the power marked and the highest one; the item list with the one marked (`off`: the cursor is on the cancel entry); a skill page and its skills */
-export interface PickNote { realm?: number; list?: readonly number[]; sel?: number; spell?: number; power?: number; max?: number; off?: boolean; page?: number }
+export interface PickNote { realm?: number; list?: readonly number[]; sel?: number; spell?: number; power?: number; max?: number; off?: boolean; page?: number;
+  /** a menu or a target question of the order menu: what each region stands for (an option, a group, a member; -1 = none), the message it is, and the keyboard's cursor */
+  items?: readonly number[]; ask?: number; at?: number }
 export interface MenuWait {
   kind: 'input' | 'pick';
   /**
@@ -185,7 +187,7 @@ export class Run {
     const normal = () => { const { x, y } = pos(sel); s.gotoxy(win, x, y); s.putsTile(win, buf[sel] ?? new Uint8Array(0), 3); };
     for (;;) {
       if (this.mouse() === 0) { const { x, y } = pos(sel); s.gotoxy(win, x, y); s.putsText(win, buf[sel] ?? new Uint8Array(0), -hi); }
-      const r = yield* this.input('menu');
+      const r = yield* this.input('menu', { items: map, ask: msgBase, at: this.mouse() === 0 ? map[sel] : undefined });
       if (r.click) { sel = r.v; break; }
       if (r.v === 1) { if (sel - rows >= 0) { normal(); sel -= rows; } }
       else if (r.v === 2) { if (sel % rows > 0) { normal(); sel--; } }
@@ -230,7 +232,7 @@ export class Run {
           s.putText(cmd, (m.u8(G + 414) + 0x30) & 0xff, -7);
         }
       }
-      const r = yield* this.input('target');
+      const r = yield* this.input('target', { items: [...Array.from({ length: n }, (_, k) => k + 1), -1], ask: msgId, at: this.mouse() === 0 ? (sel === -1 ? -1 : sel + 1) : undefined });
       if (r.click) { sel = r.v < n ? r.v : -1; break; }
       if (r.v === 1) { if (sel !== -1) { this.list(1); sel = -1; } }
       else if (r.v === 2) { if (sel === -1) { cancelNormal(); sel = 0; } else { this.list(1); sel = sel - 1 >= 0 ? sel - 1 : -1; } }
@@ -279,7 +281,7 @@ export class Run {
         if (sel === -1) { s.gotoxy(r18, cx, cy); s.putsText(r18, e18, -5); }
         else { const { x, y } = at(sel); s.gotoxy(w, x, y); s.putsText(w, name(sel), -5); }
       }
-      const r = yield* this.input('move');
+      const r = yield* this.input('move', { items: [...Array.from({ length: np }, (_, d) => d), -1], ask: msgId, at: this.mouse() === 0 ? sel : undefined });
       if (r.click) { sel = r.v < np ? r.v : -1; break; }
       if (r.v === 1) { if (sel !== -1 && sel % 2 > 0) { normal(sel); sel--; } }
       else if (r.v === 2) { if (sel !== -1) { normal(sel); sel = sel - 2 >= 0 ? sel - 2 : -1; } }

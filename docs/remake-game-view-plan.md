@@ -542,11 +542,16 @@ its own; `game-view.ts` (`W6GameSource`) fills the sections; `SharedScreens` run
   The game's pick is one cursor in a short window; here the whole list is open, and a press on a row sends the game's own arrows to it and takes it (`spell.to.<n>`, worked out when the press goes out, so the
   keyboard may have moved the cursor before). The waits say what they show (`PickNote`, view only). A spell or power dearer than the points left takes no press (the game lets it be marked and refuses it).
   The bag stands in the place of what is worn; items are dragged between the two lists or to the well. Examine and the text pages are cut from the live picture.
-- *What the shared screens do not lay out stays the original's:* edit, the disk list, WIZARD EYE's map, rest, locks, fights, meetings, chests, the menus of a new game, and the sheet an equip order opens in a fight.
+- *Third round (same day), fights:* the exploring screen with the groups in the pad's place (`FrameView.foes`) and the order menu's options as buttons; the waits of `combat-menu.ts` say what their regions stand for
+  (`PickNote.items` / `ask` / `at`). A press on a group, with either button, is the attack order and that group; the right button on nothing goes back to the member before. The spell and item picks stand on the
+  character page, targets are the groups or the cards, and a card wears the order it was given. While a round is played (`round-view.ts`) the game's own lines stand under the view, the cards show the members as the
+  boxes of that picture do (`RoundFrame.party`; the engine is already past the round), and the log is told afterwards. An equip order's page works too; its spells are only to look at. Hit points of monsters: assist.
+- *What the shared screens do not lay out stays the original's:* edit, the disk list, WIZARD EYE's map, rest, locks, meetings, the lines after a won fight, chests, the menus of a new game.
 - *Messages* are shown in place: the message window over the pad, the line of row 18 and the effect strip above the view are cut from the live picture.
 - *Items:* what is worn is not dragged, because the game neither drops nor trades it. Equip has no drag: the game takes everything off first and asks for each place.
 - *Assist:* the facing (the game shows it only while its spell works), the square, stamina as numbers.
 
 **Checked.** `enhanced.test.ts`: same commands and save bytes as clicks on the original for walking, a page, drop, trade and search; same commands for equip; gold typed on the pad; looking changes nothing. A browser pass (walk, page,
 equip, a message, the wall line, assist, F9; second round: a cast, the bag, skills, examine, and drags into the bag, out of it and onto a card). Second round in the test: casting and using while exploring and the bag
-give the same commands and save bytes as clicks; casting on the page the same commands. **Not checked.** Touch, the text pages, a whole game.
+give the same commands and save bytes as clicks; casting on the page the same commands. Fights: a whole round gives the same save bytes as the same clicks on the
+original; two short fights in a browser. **Not checked.** Touch, the text pages, casting and allies in a fight in a browser, a whole game.
