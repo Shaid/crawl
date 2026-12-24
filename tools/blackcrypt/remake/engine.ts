@@ -129,7 +129,11 @@ export interface BcView {
     /** the open container's capacity (record +0x10) and contents (chain +0x0C / +0x12, cell = byte +6), +0x11FDC */ boxCap: number; boxItems: { id: number; gfx: number; cell: number }[];
     /** the hp word +0x4E unsigned (the strip redraw tests it for zero only: a negative hp is drawn alive) */ hpWord: number;
     /** the hurt display (game-rules 25): count byte +0x60 (DamageCharacter adds 1, event 0x16 five ticks later takes 1), kind byte +0x61 (the face record shown), damage word +0x5C */ hurt: number; hurtKind: number; hurtDmg: number;
-    /** the hit words +0x58 / +0x5A (hand box 0 / 1): the damage of the last hit, shown with the splat until the hit-ready event 0x15 clears it */ hits: [number, number] }[];
+    /** the hit words +0x58 / +0x5A (hand box 0 / 1): the damage of the last hit, shown with the splat until the hit-ready event 0x15 clears it */ hits: [number, number];
+    /** the five current stat bytes +0x64..+0x68 and their maxima +0x6E..+0x72, in the record's order (the game's character sheet +0x154C2 prints them): strength, wisdom,
+     *  intelligence, constitution, dexterity (game-rules 1.1) */ stats: number[]; statsMax: number[];
+    /** carried weight, the long +0xA4 */ weight: number;
+    /** the disease and poison bytes +0x97 / +0x9A (0 = none; the sheet's status words) */ disease: number; poison: number }[];
   /** the compass word A4+0x1E28 (non-zero: the panel shows the facing letter instead of the skull, +0x148F6) */
   compass: boolean;
   /** what is on the square ahead */
@@ -173,6 +177,10 @@ const DIRS: [number, number][] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 /** states made by `newGame` (not restored from a save): the shell view starts these at BlackCrypt's start-up (the intro and the main menu, game-rules 31) */
 export const freshStates = new WeakSet<object>();
 export const isFresh = (st: unknown) => !!st && typeof st === 'object' && freshStates.has(st);
+
+/** the overview opened before any square of the area was recorded (Wizard Sight cast, no step yet): the frame is inside out and the draw loops of +0x3CE4 (`mapTiles`, ported
+ *  as they are, unsigned 16-bit bounds) run 65,473 x 65,473 times, which froze the page; nothing recorded is drawn as nothing */
+const noFrame = (f: MapFrame) => f.x0 > f.x1 || f.y0 > f.y1;
 
 export const BcEngine = {
   id: 'blackcrypt',
@@ -256,7 +264,8 @@ export const BcEngine = {
         status: [0, 1, 2, 3, 4, 5].reduce((m, i) => m | (a.b(o + 0x82 + i) ? 1 << i : 0), 0) | (a.b(o + 0x69) ? 2 : 0) | (a.b(o + 0x8f) ? 0x40 : 0),
         invPage: a.b(o + 0x45), openBox: a.b(o + 0x44), boxes: [0, 1, 2, 3, 4].map(i => a.w(o + 0x3a + 2 * i)), boxGfx: [0, 1, 2, 3, 4].map(i => gfxOf(a.w(o + 0x3a + 2 * i))),
         ...boxOf(a.b(o + 0x44) < 5 ? a.w(o + 0x3a + 2 * a.b(o + 0x44)) : 0),
-        hpWord: a.w(o + 0x4e), hurt: a.b(o + 0x60), hurtKind: a.b(o + 0x61), hurtDmg: a.w(o + 0x5c), hits: [a.w(o + 0x58), a.w(o + 0x5a)] as [number, number] };
+        hpWord: a.w(o + 0x4e), hurt: a.b(o + 0x60), hurtKind: a.b(o + 0x61), hurtDmg: a.w(o + 0x5c), hits: [a.w(o + 0x58), a.w(o + 0x5a)] as [number, number],
+        stats: [0, 1, 2, 3, 4].map(i => a.b(o + 0x64 + i)), statsMax: [0, 1, 2, 3, 4].map(i => a.b(o + 0x6e + i)), weight: ((a.w(o + 0xa4) << 16) | a.w(o + 0xa6)) >>> 0, disease: a.b(o + 0x97), poison: a.b(o + 0x9a) };
     });
     const scene: BcSceneCell[] = [];
     const [rx, ry] = DIRS[(f + 1) & 3];
@@ -275,7 +284,7 @@ export const BcEngine = {
     const book = bk ? { pages: bk.pageHead.map((head, page) => { const spells: { id: number; level: number; timer: number }[] = []; for (let id = head, g = 0; id !== 0xff && g < 8; id = bk.next[id], g++) spells.push({ id, level: bk.level[id], timer: bk.timers[id] }); return { page, owned: !!bk.owned[page], spells }; }) } : null;
     return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, wizSight: a.w(0x1e2a), light: a.w(0x1754), held: a.w(0x1756), order: [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)), modal: a.b(0x1a26), plaque: st.sim.plaque ? { ...st.sim.plaque } : null, picker: st.sim.picker ? { kind: st.sim.picker.kind, routine: st.sim.picker.routine, spell: st.sim.picker.spell, line: st.sim.picker.line, effect: st.sim.picker.effect,
       states: [0, 1, 2, 3].map(k => a.b(0x1a07 + k)), faces: [0, 1, 2, 3].map(k => a.w(0x1a0c + 2 * k)), keyMode: a.b(0x1a06),
-      ...(st.sim.picker.kind === 'map' ? (() => { const frame = mapFrame(a); return { frame, tiles: mapTiles(a, frame) }; })() : {}) } : null, reader: st.sim.reader ? { char: st.sim.reader.ch, item: st.sim.reader.item, gfx: gfxOf(st.sim.reader.item), lines: st.sim.reader.lines.slice(), level: st.sim.reader.level } : null, messages: st.sim.messages.map(m => ({ ...m })), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, rest: a.w(0x1746), busy: a.w(0x1a1a), gameOver: st.sim.gameOver, won: st.sim.won, victoryText: VICTORY_TEXT, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
+      ...(st.sim.picker.kind === 'map' ? (() => { const frame = mapFrame(a); return { frame, tiles: noFrame(frame) ? [] : mapTiles(a, frame) }; })() : {}) } : null, reader: st.sim.reader ? { char: st.sim.reader.ch, item: st.sim.reader.item, gfx: gfxOf(st.sim.reader.item), lines: st.sim.reader.lines.slice(), level: st.sim.reader.level } : null, messages: st.sim.messages.map(m => ({ ...m })), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, rest: a.w(0x1746), busy: a.w(0x1a1a), gameOver: st.sim.gameOver, won: st.sim.won, victoryText: VICTORY_TEXT, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
   },
 
   /**
@@ -382,6 +391,23 @@ export function endingSaveState(st: BcState): BcState {
   const c = BcEngine.restore(st.world, BcEngine.save(st));
   c.sim.a.setW(0x1e88, 0); c.sim.won = false;
   return c;
+}
+
+/** an item's record as a front end reads it (view only; not part of `view()`, which runs every frame): word 0 low byte, the name reference +2, "who can use" +4 low nibble
+ *  (bit = class word, `+0x12B8C`), class +5, byte +7 (charges, or the class a container takes), weight +8, and +0x10 (portions of food, cells of a container) */
+export interface BcItemInfo { id: number; gfx: number; nameRef: number; usable: number; cls: number; b7: number; weight: number; w10: number }
+export function bcItemInfo(st: BcState, id: number): BcItemInfo | null {
+  if (!id) return null;
+  const a = st.sim.a, o = OBJ(id);
+  return { id, gfx: a.w(o) & 0xff, nameRef: a.w(o + 2), usable: a.b(o + 4) & 15, cls: a.b(o + 5), b7: a.b(o + 7), weight: a.w(o + 8), w10: a.w(o + 0x10) };
+}
+/** the auto-map as recorded in the cells now (view only; scans the map, so call it only while a map is drawn): the squares of the party's area with their tile, from the
+ *  same routine the overview uses (`mapTiles`), in map coordinates. Nothing recorded gives [] without running it (its loops do not end on an empty frame) */
+export interface BcMapInfo { map: number; area: number; tiles: { x: number; y: number; tile: number }[]; party: { x: number; y: number; facing: number } }
+export function bcMap(st: BcState): BcMapInfo {
+  const a = st.sim.a, f = mapFrame(a), party = { x: a.w(0x1742), y: a.w(0x1740), facing: a.w(0x1744) & 3 };
+  const tiles = noFrame(f) ? [] : mapTiles(a, f).slice(0, -1).map(t => ({ x: t.col - f.ox + f.x0, y: f.oy - t.row + f.y0, tile: t.tile }));   // the last entry is the party's arrow
+  return { map: st.map, area: f.area >>> 16, tiles, party };
 }
 
 /** one event as a log line; `names` = the party's names by character (BcState.names, the creation screen's), else the class names of the default party */

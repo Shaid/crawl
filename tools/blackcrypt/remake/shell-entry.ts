@@ -39,7 +39,7 @@ export const bcEntry: EngineEntry = {
   bind: assets => bcEngine(assets),
   hints: {
     keymap: DEFAULT_KEYMAP,
-    help: 'Game keys (one step per press, the game\'s key gate): cursor keys move and strafe, Del / Insert (Help) turn, F1-F4 inventory, Esc game menu. Mouse: click a door switch, lock or lever in the view; right-click empty space = inventory / back. Convenience (hold to repeat): W/S/A/D move and strafe, Q/E turn, O open door, Space or 1-4 attack. Spell keys are in the walker page only.',
+    help: 'Game keys (one step per press, the game\'s key gate): cursor keys move and strafe, Del / Insert (Help) turn, F1-F4 inventory, Esc game menu. Mouse: click a door switch, lock or lever in the view; right-click empty space = inventory / back. Convenience (hold to repeat): W/S/A/D move and strafe, Q/E turn, O open door, Space or 1-4 attack. Spell keys are in the walker page only. F9: enhanced inventory and map on or off.',
     describeEvent: (e: BcEvent, st?: { names?: string[] }) => (QUIET.has(e.what) ? null : `${e.tick} ${describeEvent(e, st?.names)}`),
     hud: bcHud,
     regions: { PAL: 160, NTSC: 1000 / 6 },

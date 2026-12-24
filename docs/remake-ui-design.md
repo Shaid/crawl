@@ -324,6 +324,8 @@ Extends, then absorbs the shared half. Nothing in `docs/mm-classic-ui-design.md`
 
 "Remaster" and "enhanced" are the same mode; pick one word (decision 1).
 
+**Status (2026-12-24):** the first two rows are done (`tools/remake-ui/kit/`, `actions.ts`; the old names re-export). What this section calls `UiModel` is `GameView` (`tools/remake-ui/model.ts`), with Black Crypt as its first adapter: a shared inventory and map behind `?ui=enhanced` / F9, off by default. MM2 uses the shared map renderer. The MM titles still use `?mmui=remaster`. See `docs/remake-game-view-plan.md` section 8.
+
 ### 3.9 What must not be unified
 
 | Differs | Why |

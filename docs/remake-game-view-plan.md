@@ -1,6 +1,6 @@
 # Plan: a common "game view" layer for the remakes
 
-> **Status: APPROVED by the user (2026-12-24); phase 1 in progress.** Written by a planning agent (Fable). Main claims checked against the code afterwards; the rest was not re-checked.
+> **Status: APPROVED by the user (2026-12-24); phase 1 (1a-1d) built 2026-12-24, phases 2-5 open.** What was built and where the plan was wrong: section 8. Written by a planning agent (Fable). Main claims checked against the code afterwards; the rest was not re-checked.
 >
 > **Decisions (section 7's questions, all as recommended):** (1) Black Crypt's shared map opens only while Wizard Sight is active, as in the original; viewing the recorded map at any
 > time is an assist. (2) An empty map says what unlocks it, in remake wording, with the game's own name for the spell or skill only when read from the user's files. (3) The walker debug
@@ -24,6 +24,7 @@ Premises that need correcting:
 3. **Two stale documents.**
    - `docs/remake-architecture.md:103` says the BC inventory and spell-book click handlers are not in the shell. They are routed (`ui.ts:350-359`, `inv` and `book` commands).
    - `docs/blackcrypt/amiga/game-rules.md` 1.1 calls `+0x3A..+0x43` worn equipment. Section 18.2 and the engine treat them as the five container words (`engine.ts:257`), and the hand words `+0x1A`/`+0x1C` lie inside the 18-word equipment block.
+   - (Both fixed or noted 2026-12-24: the architecture document is corrected; game-rules 1.1 is not edited.)
 4. **A walked-squares map is already on screen without assist.** The shell's "walker debug views" panel draws a minimap and a fill-as-you-walk automap for BC (`tools/walker/mount.ts:56-63`, `AutomapState.onEnterCell`). See question 3.
 
 ## 1. Types
@@ -248,7 +249,7 @@ tools/mm-classic/mm2/game-view.ts, mm1/game-view.ts
 tools/wizardry6/remake/game-view.ts         later
 ```
 
-**Enforcement: an import test, not a linter.** `package.json` has a `lint` script but there is no eslint config (checked: no `eslint.config.*`, no `.eslintrc*`). Adding one now would report on the whole repository. The repo already has the pattern: `tools/mm2/remake/runtime-guard.test.ts:26-48` walks imports with a regex, and `tools/mm1-on-mm2/__tests__/play-audit.test.ts:38` guards the shell's import graph.
+**Enforcement: an import test, not a linter.** `package.json` has a `lint` script and there is an `eslint.config.js` (correction 2026-12-24: the plan said there was none). The import test stays the enforcement: it runs with the tests and covers `import type`. The repo already has the pattern: `tools/mm2/remake/runtime-guard.test.ts:26-48` walks imports with a regex, and `tools/mm1-on-mm2/__tests__/play-audit.test.ts:38` guards the shell's import graph.
 
 `tools/remake-ui/boundary.test.ts` checks:
 
@@ -326,7 +327,7 @@ Each phase ends green on `npm test`, with original mode byte-identical to before
 
 ### Phase 1c: shared inventory on Black Crypt (milestone, first half)
 - **New:** `tools/remake-ui/screens/inventory.ts` (+ test): `(GameView, uiState) -> Scene`. Containers by `layout.kind`, the held item, a member strip, the selected item's line; regions are `action:` / `plan:` only.
-- **Edit:** `tools/blackcrypt/remake/view-factory.ts`. A switch (`?ui=enhanced`, F9, kept in the title store, off by default). While it is on and the game is in screen mode 2 with `wait === null`, the backing store becomes 960 x 600 and the shared scene is drawn; otherwise the original draws as today. Item art through the scene's `image` op from the title's own generated `items` atlas.
+- **Edit:** `tools/blackcrypt/remake/view-factory.ts`. A switch (`?ui=enhanced`, F9, kept in the title store, off by default). While it is on and the game is in screen mode 2 with `wait === null`, the backing store becomes 960 x 630 (three times Black Crypt's 320 x 210 picture; the plan said 960 x 600) and the shared scene is drawn; otherwise the original draws as today. Item art through the scene's `image` op from the title's own generated `items` atlas.
 - **Tests:**
   - Scene test in Node (`kit/raster`) on a synthetic world.
   - Region audit: every region id of the composed scene names a listed action (as `fuzz.ts` does for MM).
@@ -370,18 +371,18 @@ Each phase ends green on `npm test`, with original mode byte-identical to before
 - **Real time and plans.** A two-step drag spans ticks; monsters act in between. The guard must cancel cleanly, and the UI must show the item in hand meanwhile (it is: `held`).
 - **Per-frame cost.** `view()` already runs every frame. Adapter sections must stay lazy; `bcMap` only when the map is open.
 - **Region lists absent.** Without the generated `inputRegions` (`fetchRegionLists` returns null) the BC adapter can list no panel actions. The shared screens must then stay off, with the existing status line.
-- **Equipment effects.** `+0x18088` is still open in the sim (`equip-effect-open`). The shared inventory inherits that gap; it must not hide it.
+- ~~**Equipment effects.**~~ Outdated when written: `+0x18088` is ported and applied by the sim (game-rules 19.1).
 - **Another session is editing the repo.** W6 and BC files changed today; line numbers above may drift.
 
 **Leave out of v1.**
 - Foes and combat, spell pickers, shops, creation, save / load screens, gamepad and focus ring, the narrow layout, notes on maps.
 - Any shared item or spell table, and any conversion between cell and edge maps.
 - Extending `MmClassicView`.
-- An eslint config.
+- Changes to the eslint config.
 
 **Not verified.**
 - Whether any MM2 event opcode can write the automap bits.
-- Which item text Black Crypt prints, and where.
+- ~~Which item text Black Crypt prints, and where.~~ Read since (code): the name of an item is printed in the message area when it comes into the hand (`+0x4130`, name reference = record word +2, 0xFFFF = none); no other item text.
 - Whether Wizardry 6 keeps any seen-square data (I read game-rules 43 and grepped the engine; no hit).
 - MM1 "no map" rests on `docs/remake-ui-design.md` 4.1 and a grep of its game-rules, not on a read of its key handlers.
 - No browser or dev server was run.
@@ -412,3 +413,34 @@ Also read while implementing:
 - /home/ctemplet/Development/crawl/tools/mm2/remake/runtime-guard.test.ts
 - /home/ctemplet/Development/crawl/tools/walker/mount.ts
 - /home/ctemplet/Development/crawl/docs/remake-ui-design.md
+
+## 8. As built (phase 1, 2026-12-24)
+
+| Phase | Status | Where |
+|---|---|---|
+| 1a | done | `tools/remake-ui/{model,actions,check}.ts`, `boundary.test.ts`; `tools/blackcrypt/remake/game-view.ts` (`BcGameSource`), `BcUi.press`; view-only read-outs in `engine.ts` (`stats`, `statsMax`, `weight`, `disease`, `poison`, `bcItemInfo`, `bcMap`) |
+| 1b | done | `tools/remake-ui/kit/` (scene, canvas, raster, icons, widgets, tween, assist); the old files re-export; `MmAction = UiAction` |
+| 1c | done | `tools/remake-ui/screens/inventory.ts`, `host.ts` (`SharedScreens`: which screen, pointer, drag, zoom); `tools/blackcrypt/remake/enhanced-view.ts`; switch `?ui=enhanced` / F9, title store key `enhanced`, off by default |
+| 1d | done | `tools/remake-ui/screens/automap.ts` (`drawMap`, `mapPanel`, `composeMap`); BC full screen; MM2 `tools/mm-classic/mm2/game-view.ts` (`mm2Map`), `remaster-map.ts` is a thin call |
+
+**How Black Crypt's view is put together.** The original surface runs unchanged on a canvas of its own and is copied to the shell's canvas pixel for pixel. The shared screen is drawn instead only while the switch
+is on and the game is on its inventory screen (mode 2) or its overview map. Exploring, questions, menus, the spell book, TELEPORT's pick and the ending stay the original's. The bottom 30 rows show the game's own
+message line, cut from the original picture.
+
+**Differences from the plan.**
+- *Region meanings.* The portrait is the mouth (region 0x11): food goes onto the face. Region 5 is the spell book (opens it, or learns a page in hand), not the face. The fifth container box takes chests only.
+- *A drag starts only where one press takes the item.* A closed container opens at the first press, so it has no `take` action and cannot be dragged until it is open.
+- *A drag onto another member's card* is also two presses: take the item, show that member. The item stays in hand.
+- *What is hidden without assist.* Item weight, charges, portions, who can use an item, names of items not in hand, and the maximum of a statistic: the game's sheet only colours a value under or over its maximum.
+- *Map.* On the shared map a press on a square or the right button closes it, as in the original; Esc and F5 do too (the original reads no key there). With assist, the recorded squares open from the inventory's Map
+  button while the world runs on: presentation only, nothing is sent.
+- *Model fields added* (all optional, no version bump): `ArtRef` size and offset, `Gauge.coarse`, `CharView.select`, `stats[].shift`, `ItemView.category`, `SlotView.{empty,open}`, `on.take`, `ContainerView.{label,flip}`,
+  `ItemsView.close`, `MapCell.art`, `EdgeKind 'torch'`, `MapView.close`, `GameView.picture` (the live 3D view with its click zones), `GameViewSource.busy`.
+
+**Changed on the way.**
+- The overview opened under Wizard Sight before any step froze the page: nothing is recorded yet, the frame is inside out and `mapTiles` loops about 65,000 x 65,000 times. The engine's *view* now returns no tiles for
+  such a frame. No state, no save byte; whether the original hangs there too was not checked.
+- MM2's empty map cut its reason off after "only while"; it is now wrapped inside the empty map. That is the one MM scene whose drawing changed.
+
+**Found, not changed (engine state).** `BcSim.setChar` (`tools/blackcrypt/bc-sim.ts`) writes the maximum statistics +0x6F / +0x70 as INT, WIS while the current ones at +0x65 / +0x66 are WIS, INT. The default party
+therefore starts with those two shown as lowered / raised, and RAISE DEAD, which reloads the current values from the maxima, would swap them. TODO `bc-remake-max-stats`.

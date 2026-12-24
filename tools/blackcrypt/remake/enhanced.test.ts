@@ -1,0 +1,126 @@
+/**
+ * The shared inventory and map over Black Crypt (docs/remake-game-view-plan.md phases 1c, 1d) without a browser: the same moves through the original surface's input path
+ * (`BcUi.pointer` at region centres) and through the shared screens (`SharedScreens.pointer` on the drawn scene) must give the same commands and the same save bytes.
+ * Synthetic world; the region lists are the user's own and the tests skip without them.
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { BcEngine, type BcCmd, type BcState } from './engine';
+import { MapBuilder, world } from './synth';
+import { BcUi, type UiOut } from './ui';
+import { BcGameSource } from './game-view';
+import { SharedScreens } from '../../remake-ui/host';
+import { mapTiles, mapFrame } from '../rules-picker';
+import { allocObj, OBJ } from '../rules-spell9';
+import { readRegionLists, type RegionLists } from '../rules-input';
+import type { Region } from '../../remake-ui/kit/scene';
+
+const S2 = resolve(__dirname, '../../../build/cache/blackcrypt/bcdft_s2_data.bin');
+const lists: RegionLists | null = existsSync(S2) ? readRegionLists(new Uint8Array(readFileSync(S2))) : null;
+const suite = describe.skipIf(!lists);
+const CH = (k: number) => 0x1758 + 0xa8 * k;
+
+function game() {
+  const b = new MapBuilder().room(10, 10, 24, 14); b.cells = b.cells.map(c => (c | 0x0ff00000) >>> 0);
+  const st = BcEngine.newGame(world([b.build()]), 77, { pose: { x: 11, y: 11, facing: 1 } }), a = st.sim.a;
+  const obj = (gfx: number, cls: number, o: { use?: number; weight?: number; b7?: number; wE?: number; w10?: number } = {}) => { const id = allocObj(a), p = OBJ(id); a.setW(p, gfx); a.setW(p + 2, 0xffff); a.setB(p + 4, o.use ?? 0xff); a.setB(p + 5, cls); a.setB(p + 6, 0); a.setB(p + 7, o.b7 ?? 0); a.setW(p + 8, o.weight ?? 5); a.setW(p + 0xa, 1); a.setW(p + 0xc, 0); a.setW(p + 0xe, o.wE ?? 0); a.setW(p + 0x10, o.w10 ?? 0); a.setW(p + 0x12, 0); return id; };
+  for (let k = 0; k < 4; k++) { a.setW(CH(k) + 0x4e, 60); a.setW(CH(k) + 0x50, 60); for (const o of [0x52, 0x54, 0x56]) a.setW(CH(k) + o, 3000); }
+  const bag = obj(0x13, 0x13, { b7: 0xfe, w10: 6, wE: 1000 }), blade = obj(0x20, 0x01, { weight: 40 }), food = obj(0x21, 0x0e, { wE: 100, w10: 3 }), helm = obj(0x22, 0x07), chest = obj(0x1a, 0x23, { w10: 8, wE: 1000 });
+  a.setW(CH(0) + 0x3a, bag); a.setB(CH(0) + 0x44, 0xff); a.setW(CH(0) + 0x1c, blade); a.setW(CH(0) + 0x1a, food); a.setW(CH(1) + 0x1c, helm); a.setW(CH(1) + 0x1a, chest);
+  return { st, blade, food, helm, chest };
+}
+interface Side { st: BcState; ui: BcUi; log: BcCmd[]; ids: ReturnType<typeof game>; tick(): void; queue: BcCmd[] }
+function side(): Side & { send(o: UiOut): void } {
+  const ids = game(), queue: BcCmd[] = [], log: BcCmd[] = [], st = ids.st;
+  return { st, ids, queue, log, ui: new BcUi({ lists, tickMs: 160 }), send(o) { queue.push(...o.cmds); log.push(...o.cmds); }, tick() { BcEngine.step(st, queue.splice(0)); } };
+}
+/** the original surface: a press in the middle of a region (null = the right button on empty space) */
+function original() {
+  const s = side();
+  return { ...s, press(id: number | null) { const v = BcEngine.view(s.st); if (id === null) s.send(s.ui.pointer(150, 60, 'right', v, [])); else { const r = s.ui.regionsNow([]).find(q => q.id === id)!; s.send(s.ui.pointer(r.x + (r.w >> 1), r.y + (r.h >> 1), 'left', v, [])); } s.tick(); }, key(k: string) { s.send(s.ui.key(k, BcEngine.view(s.st))!); s.tick(); } };
+}
+/** the shared screens, driven by the pointer on the scene last drawn */
+function shared(o: { assist?: boolean } = {}) {
+  const s = side(), src = new BcGameSource({ state: () => s.st, ui: s.ui, drawn: () => [], send: u => s.send(u), assist: !!o.assist }), scr = new SharedScreens(src); scr.assist = !!o.assist;
+  let now = 0; const compose = () => scr.compose();
+  const mid = (r: Region) => [r.x + r.w / 2, r.y + r.h / 2] as const, find = (id: string) => { compose(); const r = scr.core.scene.regions.find(q => q.id === id); if (!r) throw new Error(`no region ${id}`); return r; };
+  const ev = (type: 'down' | 'up' | 'move', x: number, y: number, button: 'left' | 'right' = 'left') => { now += 16; return scr.pointer({ type, x, y, button }, now); };
+  return { ...s, src, scr, find, compose, ev,
+    click(id: string) { const [x, y] = mid(find(id)); ev('move', x, y); ev('down', x, y); const out = ev('up', x, y); s.tick(); return out; },
+    drag(from: string, to: string) { const a = mid(find(from)), b = mid(find(to)); ev('down', ...a); ev('move', ...b); ev('up', ...b); s.tick(); now += 160; compose(); scr.resume(now); s.tick(); },
+    right() { ev('down', 480, 300, 'right'); s.tick(); }, key(k: string) { s.send(s.ui.key(k, BcEngine.view(s.st))!); s.tick(); } };
+}
+/** the save file's bytes */
+const save = (s: { st: BcState }) => Buffer.from(BcEngine.save(s.st)).toString('latin1');
+const R = (id: number) => `action:bc.r2.${id.toString(16).padStart(2, '0')}.left`, D = (id: number) => `drop:bc.r2.${id.toString(16).padStart(2, '0')}.left`;
+/** bag open, blade into the bag, food out and eaten, the helm from the Cleric's hand onto the Fighter's head, pages, back */
+const MOVES: (number | null)[] = [0x14, 0x0d, 0x1e, 0x0c, 0x11, 0x20, 0x01, 0x0d, 0x00, 0x0e, 0x06, 0x06, 0x1e, 0x0d, null];
+
+suite('the shared inventory is the original\'s input', () => {
+  it('fifteen moves by clicks: same commands, same save bytes as presses on the original screen, move by move', () => {
+    const o = original(), s = shared(); o.key('F1'); s.key('F1'); expect(s.scr.screen()).toBe('inventory');
+    let changed = 0, last = save(o);
+    for (const id of MOVES) { o.press(id); if (id === null) s.right(); else s.click(R(id)); expect(s.log, String(id)).toEqual(o.log); const b = save(s); expect(b, String(id)).toBe(save(o)); if (b !== last) changed++; last = b; }
+    expect(changed).toBeGreaterThan(8); expect(s.scr.screen()).toBeNull(); expect(s.ui.st).toEqual(o.ui.st);
+    expect(s.st.sim.a.w(CH(0) + 0x52)).toBeGreaterThan(3000);   // something was eaten
+  });
+  it('a drag is two presses: the same bytes as the two clicks', () => {
+    const o = original(), s = shared(); for (const x of [o, s]) { x.key('F1'); } o.press(0x14); s.click(R(0x14));
+    o.press(0x0d); o.press(0x21); s.drag(R(0x0d), D(0x21)); expect(s.log).toEqual(o.log); expect(save(s)).toBe(save(o));
+    expect(BcEngine.view(s.st).party[0].boxItems).toEqual([expect.objectContaining({ id: s.ids.blade, cell: 3 })]);
+    o.press(0x0c); o.press(0x11); s.drag(R(0x0c), D(0x11)); expect(save(s)).toBe(save(o));                     // food dragged onto the portrait
+    o.press(0x21); expect(s.log.length).toBe(o.log.length - 1);
+  });
+  it('NULL CONTROLS: dropped on nothing, on itself or on a slot the game refuses, a drag changes no slot; refused = the item stays in hand, as after the clicks', () => {
+    const s = shared(); s.key('F2'); const n = s.log.length;
+    const a = s.find(R(0x0d)); s.ev('down', a.x + 9, a.y + 9); s.ev('move', 720, 598); s.ev('up', 720, 598); expect(s.log.length).toBe(n);
+    s.ev('down', a.x + 9, a.y + 9); s.ev('move', a.x + 40, a.y + 40); s.ev('up', a.x + 40, a.y + 40); expect(s.log.length).toBe(n); expect(s.scr.plan.active).toBe(false);
+    // the chest does not go into a small container box (+0x12128 refuses it): two presses, the box is unchanged and the chest is in hand
+    s.drag(R(0x0c), D(0x14)); expect(s.st.sim.a.w(CH(1) + 0x3a)).toBe(0); expect(BcEngine.view(s.st).cursor).toBe(s.ids.chest); expect(s.log.length).toBe(n + 2);
+    // while something is in hand no drag starts, and the click still works
+    s.compose(); expect(s.scr.core.scene.regions.some(r => r.drag)).toBe(false); s.click(R(0x18)); expect(s.st.sim.a.w(CH(1) + 0x3a + 8)).toBe(s.ids.chest);
+  });
+  it('region audit at every step: each region names a listed action or is presentation; assist changes no command and no byte', () => {
+    const p = shared(), q = shared({ assist: true }); p.key('F1'); q.key('F1');
+    for (const id of MOVES.slice(0, -1) as number[]) for (const x of [p, q]) {
+      x.click(R(id)); const s = x.compose(); if (!s) continue; const ids = new Set(x.src.actions().map(a => a.id));
+      for (const r of s.regions) if (!r.id.startsWith('ui:')) expect(ids.has(r.id.replace(/^(action|drop):/, '')), r.id).toBe(true);
+    }
+    expect(q.log).toEqual(p.log); expect(save(q)).toBe(save(p));
+  });
+  it('the buttons around the screen send nothing to the game', () => {
+    const s = shared(); s.key('F1'); const n = s.log.length;
+    expect(s.click('ui:original')).toEqual({ original: true }); expect(s.click('ui:assist')).toEqual({ assist: true }); s.click('ui:why'); expect(s.log.length).toBe(n);
+  });
+});
+
+suite('the shared map is the original\'s overview', () => {
+  const sight = (s: { st: BcState }) => { s.st.sim.a.setW(0x1e2a, 1); for (let i = 0; i < 5; i++) BcEngine.step(s.st, [{ kind: 'move', dir: 'forward' }]); };
+  it('F5 opens it, the squares are the overview\'s, and a press on a square, on the button or the right button closes it with the bytes of an original press', () => {
+    const o = original(); sight(o); o.key('F5'); o.press(null as never); if (BcEngine.view(o.st).picker) { o.send(o.ui.pointer(4, 4, 'left', BcEngine.view(o.st), [])); o.tick(); }
+    expect(BcEngine.view(o.st).picker).toBeNull(); const want = save(o);
+    for (const way of ['square', 'button', 'right'] as const) {
+      const s = shared(); sight(s); s.key('F5'); expect(s.scr.screen()).toBe('map'); s.compose();
+      const a = s.st.sim.a, tiles = mapTiles(a, mapFrame(a)).slice(0, -1), rs = s.scr.core.scene.regions.filter(r => r.id.startsWith('ui:map.')); expect(rs).toHaveLength(tiles.length);
+      s.tick(); if (way === 'square') s.click(rs[3].id); else if (way === 'button') s.click('action:bc.map.close'); else s.right();
+      expect(BcEngine.view(s.st).picker, way).toBeNull(); expect(s.scr.screen()).toBeNull(); expect(s.log.at(-1)).toMatchObject({ kind: 'pickAnswer' });
+      expect(save(s), way).toBe(want);
+    }
+  });
+  it('zoom and a drag of the map are presentation: no command', () => {
+    const s = shared(); sight(s); s.key('F5'); const n = s.log.length; s.compose();
+    const x0 = s.scr.core.scene.regions.filter(r => r.id.startsWith('ui:map.')).map(r => [r.id, r.x, r.w] as const);
+    s.click('ui:zoom-out'); s.compose(); const r1 = s.scr.core.scene.regions.find(r => r.id === x0[0][0])!; expect(r1.w).toBeLessThan(x0[0][2]);
+    const [px, py] = [r1.x + r1.w / 2, r1.y + r1.h / 2]; s.ev('down', px, py); s.ev('move', px + 4 * r1.w, py); s.compose(); s.ev('up', px + 4 * r1.w, py); s.compose();
+    expect(s.scr.core.scene.regions.find(r => r.id === x0[0][0])!.x).toBe(r1.x + 4 * r1.w); expect(s.log.length).toBe(n); expect(BcEngine.view(s.st).picker).not.toBeNull();
+  });
+  it('without Wizard Sight the map button is greyed and says why; with assist the recorded squares open beside the game, which gets no command', () => {
+    const s = shared(); sight(s); s.st.sim.a.setW(0x1e2a, 0); s.key('F1'); const n = s.log.length; expect(s.find('ui:why').tip).toMatch(/only while/); s.click('ui:why'); expect(s.scr.screen()).toBe('inventory');
+    s.scr.assist = s.src.assist = true; s.click('ui:map'); expect(s.scr.screen()).toBe('map'); s.compose(); expect(s.scr.core.scene.regions.filter(r => r.id.startsWith('ui:map.')).length).toBeGreaterThan(5);
+    s.click('ui:map-close'); expect(s.scr.screen()).toBe('inventory'); expect(s.log.length).toBe(n);
+  });
+  it('TELEPORT\'s pick and the other questions stay the original\'s screen', () => {
+    const s = shared(); sight(s); s.key('F5'); s.st.sim.picker = { ...s.st.sim.picker, routine: 0x6af0 } as never; expect(s.scr.screen()).toBeNull(); expect(s.compose()).toBeNull();
+  });
+});

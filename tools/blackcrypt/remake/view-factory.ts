@@ -34,12 +34,20 @@ import { wipeMode, revealSteps, stepsShown, wipeBlanks, composeWipe, type WipeTa
 import { shrinkPlan, shrinkShown, shrinkBlanks, shrinkSchedule, type ShrinkPlan, type ShrinkSchedule, type MonsterFxTables } from '../rules-monsterfx';
 import { drawShrinkStep } from './monsterfx-view';
 import { GameMenuScreen, loadMenuFiles, type MenuFiles, type GameMenuHooks } from './game-menu-view';
+import { BcGameSource } from './game-view';
+import type { AdvUiWithInv } from './panel-screens';
+import { createBcEnhancedView, type BcOriginalSurface } from './enhanced-view';
+import { wantsAssist } from '../../remake-ui/kit/assist';
 import { setLoadIntro, takeLoadIntro, type GameMenuTables, type LoadIntro } from './game-menu';
 
 /** the intro plays once per page load (a later New game starts at the main menu) */
 let introShown = false;
 
-export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
+/** Black Crypt in the shell: the original screen, with the optional shared inventory and map over it (`enhanced-view.ts`; off by default) */
+export const createBcView = (ctx: ViewContext): Promise<ViewSurface> => createBcEnhancedView(ctx, createBcOriginalSurface);
+
+/** the original-mode surface on `ctx.canvas`, with what the optional shared screens need of it */
+export async function createBcOriginalSurface(ctx: ViewContext): Promise<BcOriginalSurface> {
   const [groups, lists, doorAnim] = await Promise.all([
     (async () => ((await (await fetch(`${ctx.assetBase}/data/monster-names.json`)).json()) as { groups: Parameters<typeof createBcLive>[0]['groups'] }).groups)(),
     fetchRegionLists(ctx.assetBase),
@@ -243,6 +251,15 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     if (!o) return; uiSound(o.sfx); for (const c of o.cmds) ctx.command(c); if (o.notes.length) ctx.setStatus(o.notes.join(' / '));
     if (o.gameMenu === 1 && !gm) openGameMenu({ kind: 'menu', exit: 1 });
   };
+  /** the game is inside the door click / the gem slide / the flight / a wipe while they play (no input is read); dropped, not queued (hyp) */
+  const inputDropped = () => !!live?.animating || fxBusy();
+  // the common game view of this session (game-view.ts): a shared screen's presses go through the same dispatcher, gate and `apply` as the clicks below
+  const itemNames = await fetch(`${ctx.assetBase}/data/item-names.json`).then(r => (r.ok ? (r.json() as Promise<{ catalog?: { gfxNumber: number; names: string[] }[] }>) : null)).catch(() => null);
+  const game = new BcGameSource({
+    state: () => ctx.state() as BcState, ui, drawn: () => drawn(), send: o => apply(o), busy: inputDropped, assist: wantsAssist(ctx),
+    screen: () => (front || frontPending ? 'front' : ending || view().won ? 'ending' : gm || gmOver ? 'game-menu' : null),
+    art: { ui: (painter?.layout.ui as AdvUiWithInv | undefined) ?? null, automap: !!painter?.hasSheet('automap'), texts, spellNames: painter?.spellNames, itemNames: Object.fromEntries((itemNames?.catalog ?? []).map(c => [c.gfxNumber, c.names])) },
+  });
   const surf = await createWalkerSurface(ctx, poseOf(view()), {
     poseOf,
     load: (level, pose) => loadBlackCryptView(ctx.assetBase, level, pose, { play: true, onInteract: ctx.setStatus }),
@@ -261,6 +278,10 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
     },
   });
   return {
+    game: painter ? game : null,
+    art: (atlas, frame) => painter?.picture(atlas, frame) ?? null,
+    pointerAway() { pt = null; ptHist.length = 0; },
+    ownsKey: code => ui.isGameKey(code),
     render(v, f) {
       // the main menu (start-up, and after the ending) owns the picture before the won world does
       if (front) { front.draw(g2d, f.dtMs); if (front.end) closeFront(); return; }
@@ -373,7 +394,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
       if (ending) { if (e.type !== 'move' && e.button !== 'middle') ending.button(e.type === 'down', e.x, e.y, e.button === 'right' ? 'right' : 'left'); return; }
       pt = { x: e.x, y: e.y };
       if (e.type !== 'down' || e.button === 'middle') return;
-      if (live?.animating || fxBusy()) return;   // the game is inside the door click / the gem slide / the flight while they play (no input is read); dropped, not queued (hyp)
+      if (inputDropped()) return;
       apply(ui.pointer(e.x, e.y, e.button, view(), drawn()));
     },
     key(e) {
@@ -386,7 +407,7 @@ export async function createBcView(ctx: ViewContext): Promise<ViewSurface> {
       if (frontPending) return raw !== undefined;
       if (ending || gmOver) return ui.isGameKey(e.code);   // the epilogue reads only the mouse buttons (+0xEEA)
       if (e.type === 'up') return ui.isGameKey(e.code);
-      if (live?.animating || fxBusy()) return ui.isGameKey(e.code);
+      if (inputDropped()) return ui.isGameKey(e.code);
       const o = ui.key(e.code, view(), e.repeat); apply(o); return o !== null;
     },
     pick: (x, y) => ui.pick(x, y, drawn()),

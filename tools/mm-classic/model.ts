@@ -3,6 +3,8 @@
  * from the title engine's own `view()`. The layer draws only this; it never decides an outcome. `actions` lists every command legal now with its exact engine command,
  * and keys and clicks both resolve through it (`dispatch.ts`), so a click can do nothing a key cannot.
  */
+import type { UiAction } from '../remake-ui/model';
+
 export type Title = 'mm1' | 'mm2';
 export type Mode = 'explore' | 'prompt' | 'battle' | 'service' | 'chest' | 'message' | 'over' | 'front';
 
@@ -54,18 +56,8 @@ export interface MmText { tick: number; text: string }
 /** an icon id for the remaster's command bar (phase A2); original mode shows the title's own labels */
 export type IconId = string;
 
-export interface MmAction {
-  /** stable, layer-wide id ('move.forward', 'turn.left', 'prompt.attack', 'battle.round', 'service.key.A', ...) */
-  id: string;
-  /** the exact engine command a key and a click both send; null = a UI-only action (select a member, queue an order, toggle a panel) */
-  cmd: unknown | null;
-  member?: number;
-  target?: { kind: 'monster' | 'member' | 'item' | 'slot'; index: number };
-  /** the title's own keys for it (DOM `KeyboardEvent.code`), original mode */
-  keys: string[];
-  label: string;
-  icon?: IconId;
-}
+/** the shared layer's action (docs/remake-game-view-plan.md phase 1b): for the MM titles `cmd` is the exact engine command a key and a click both send, null = UI only */
+export type MmAction = UiAction;
 
 export interface MmClassicView {
   title: Title;

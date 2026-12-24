@@ -29,9 +29,5 @@ export function wantsDimDark(ctx: Pick<ViewContext, 'store'>, search = typeof lo
   return ctx.store?.get('mmdark') === 'on';
 }
 
-/** the remaster's 'assist' switch, one per title: show what the original hides (view only; never changes a command or a save byte). Off by default */
-export function wantsAssist(ctx: Pick<ViewContext, 'store'>, search = typeof location !== 'undefined' ? location.search : ''): boolean {
-  const q = new URLSearchParams(search).get('assist');
-  if (q === '0' || q === '1') { ctx.store?.set('assist', q === '1' ? 'on' : 'off'); return q === '1'; }
-  return ctx.store?.get('assist') === 'on';
-}
+/** the 'assist' switch, one per title (shared by every title's optional screens) */
+export { wantsAssist } from '../../remake-ui/kit/assist';

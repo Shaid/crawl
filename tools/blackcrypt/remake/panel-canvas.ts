@@ -57,6 +57,20 @@ export class PanelPainter {
     return idx >= 32 ? [base[0] >> 1, base[1] >> 1, base[2] >> 1].map(c => Math.floor(c / 17) * 17) as RGB : base;
   }
 
+  /** the atlas was loaded for itself (the optional ones fall back to the panel's) */
+  hasSheet(atlas: Atlas): boolean { return atlas === 'ui' || this.sheets[atlas] !== this.sheets.ui; }
+  private readonly cut = new Map<string, HTMLCanvasElement | null>();
+  /** one frame of an atlas as a picture of its own (the shared screens name art that way) */
+  picture(atlas: string, frame: string): HTMLCanvasElement | null {
+    const key = `${atlas}/${frame}`; let c = this.cut.get(key);
+    if (c === undefined) {
+      const sh = (this.sheets as Record<string, Sheet | undefined>)[atlas], f = sh?.at.get(frame); c = null;
+      if (sh && f) { c = document.createElement('canvas'); c.width = f.w; c.height = f.h; c.getContext('2d')!.drawImage(sh.img, f.x, f.y, f.w, f.h, 0, 0, f.w, f.h); }
+      this.cut.set(key, c);
+    }
+    return c;
+  }
+
   /** draw the ops; `clear` blacks out the panel area (right 112 px and the bottom 60 rows) first, so a screen change leaves nothing behind */
   paint(ctx: CanvasRenderingContext2D, ops: readonly DrawOp[], o: { clear: boolean; gradient: boolean }) {
     ctx.imageSmoothingEnabled = false;

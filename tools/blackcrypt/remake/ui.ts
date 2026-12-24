@@ -67,6 +67,25 @@ const FIXED_RAW = new Set([0x45, 0x50, 0x51, 0x52, 0x53, 0x54]);
 const REL_DIR = ['forward', 'right', 'back', 'left'] as const;
 const SCREEN_MODE = { adventure: 1, inventory: 2, spellbook: 3 } as const;
 
+/** a point the hit test answers with `region` (its centre when that is free of regions listed before it, else the first free one), at column `x` when given; region null = a
+ *  point in no region. null = there is none, so no mouse press could give it */
+export function pointIn(rects: RegionRect[], region: number | null, button: 'left' | 'right', x?: number): { x: number; y: number } | null {
+  if (region === null) {
+    for (let py = 0; py < 200; py += 4) for (let px = 0; px < 320; px += 4) if (pickRegion(rects, px, py, button) === null) return { x: px, y: py };
+    return null;
+  }
+  const id = (region << 24) >> 24;   // the hit test sign-extends the id byte
+  if (id === -1) return null;        // an unused per-frame slot
+  for (const r of rects) {
+    if (r.id !== region) continue;
+    const hit = (px: number, py: number) => pickRegion(rects, px, py, button) === id;
+    const cx = x ?? r.x + (r.w >> 1), cy = r.y + (r.h >> 1);
+    if (hit(cx, cy)) return { x: cx, y: cy };
+    for (let py = r.y; py < r.y + r.h; py++) for (let px = x ?? r.x; px < (x ?? r.x + r.w - 1) + 1; px++) if (hit(px, py)) return { x: px, y: py };
+  }
+  return null;
+}
+
 export interface BcUiOptions {
   /** the region lists from the user's S_2 (rules-tables.json `inputRegions`); null = hotspots only, no panel regions (the asset pipeline has not run) */
   lists: RegionLists | null;
@@ -118,6 +137,19 @@ export class BcUi {
     this.sync(v);
     const rects = this.regionsNow(drawn);
     const ev = pressEvent(rects, x, y, button);
+    return { ...this.run(ev, v, rects), event: ev };
+  }
+  /**
+   * A press named by its region instead of a position (the shared screens, `game-view.ts`): the event a mouse press inside that region gives, through the same dispatcher.
+   * Only the hit test is skipped, and its result is kept: the point used is one that the hit test answers with this region (`pointIn`), so a region that is not in the
+   * list now, or lies wholly under another, gives null and nothing happens. `x` picks the column inside the region (the status icons 0x41-0x44 read it). Region null = a
+   * press on empty space (right button: inventory / back).
+   */
+  press(region: number | null, button: 'left' | 'right', v: BcView, drawn: readonly DrawnHotspot[], x?: number): UiOut | null {
+    this.sync(v);
+    const rects = this.regionsNow(drawn), at = pointIn(rects, region, button, x);
+    if (!at) return null;
+    const ev = pressEvent(rects, at.x, at.y, button);
     return { ...this.run(ev, v, rects), event: ev };
   }
   /** a key press (DOM code); null = not a key the game reads. Auto-repeat presses are swallowed (the original sees one press per key down). */
