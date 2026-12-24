@@ -1,8 +1,8 @@
 /**
  * The NPC meeting's picture, scene, greeting box and pauses (game-rules section 26, pass 21) under the Unicorn harness (oracle/npc_scene.py)
  * against tools/wizardry6/npc-scene.ts.
- *  - npc-scene-{scene,box,pause}-vectors.json: synthetic fonts, portraits, text, pictures and section-8 records (no retail bytes).
- *  - npc-scene-{scene,box}-retail.json: the user's fonts, monNN.pic, section-8 records and DATA tables with made-up NPC records and
+ *  - npc-scene-{scene,box,pause,closing}-vectors.json: synthetic fonts, portraits, text, pictures and section-8 records (no retail bytes).
+ *  - npc-scene-{scene,box,closing}-retail.json: the user's fonts, monNN.pic, section-8 records and DATA tables with made-up NPC records and
  *    messages (hashes and numbers only; skipped without data/).
  * scene: the display after LAB_194A, the memory state after every operation, and the drawing BitMap, generator and timer waits at every
  * present; box: the display at every key wait and pause, the scene calls, the final display and words; pause: the steps and polls.
@@ -20,6 +20,8 @@ import { RETAIL_DIR } from '../remake/node-files.ts';
 import { centred } from '../msgwin.ts';
 import { D, SEC8_SIZE, W6PicBank, type W6SceneCtx } from '../combat-screen.ts';
 import { SD, frame, frameStep, greetingBox, initAnim, loadPicture, pauseSteps, pictureSteps, slideSteps } from '../npc-scene.ts';
+import { closingText, type ScriptIO } from '../npc-script.ts';
+import { closingScreen, closeWindow, openWindow, talkUi, type TalkIO } from '../npc-talk.ts';
 import { npcFree, type NpcCtx, type NpcInput, type NpcWait } from '../npc.ts';
 import { inputOf, type ScreenVector } from './screen-vec.ts';
 
@@ -140,6 +142,44 @@ function runBox(v: VB, files: Record<string, Uint8Array>, pool: Pool) {
   s.flush();
   return { log, final: sha(s.indices()), words: [SD.boxX, SD.boxLine, SD.boxLines, D.grid, SD.missing].map(d => m.u16(A4 + d)), box: m.u32(A4 + SD.box) };
 }
+// ---- the closing text LAB_1835 --------------------------------------------------------------------------------------------------------------
+interface VC extends ScreenVector { msg: number; arg: number; open: boolean; bits: number[]; events: Record<string, ['mouse'] | ['key', number]>; colour: number | null; log: [number, string][]; passes: number; after: string; final: string; words: number[]; out: number[]; open2: number; ret: number }
+const CLOSE_WORDS = [-10900, -10898, -8800, -18338, -18336, -18334, -18332, -18330, -18340, -18328, -18610, -18608];
+function runClosing(v: VC, files: Record<string, Uint8Array>, pool: Pool) {
+  const msg = msgOf(v);
+  const { screen: s, windows: ws } = renderPlayScreen(inputOf(v, files, v.tables ?? pool.tables, msg));
+  s.flush();
+  const m = new Mem({}, true), log: [number, string][] = [];
+  m.w16(A4 + SD.colour, v.colour ?? pool.colour);
+  for (const d of CLOSE_WORDS.slice(3)) m.w16(A4 + d, 0x1111);
+  m.w16(A4 - 15306, v.party.length);
+  v.bits.forEach((b, i) => m.w8(A4 - 17514 + 0x1b0 * i, b));
+  const c: NpcCtx = { m, a4: A4, random: () => 0 }, tio = { ui: talkUi(s, ws, msg) } as TalkIO;
+  m.w16(A4 - 10900, 0x55); m.w16(A4 - 10898, 0x33);
+  if (v.open) openWindow(c, tio);
+  // the game's wait passes: the mark every eleventh, then the polls (the engine's own wait lights the mark once and waits)
+  const scr = closingScreen(c, tio);
+  let pass = -1, last = '';
+  const wait = function* (): Generator<NpcWait, void, NpcInput> {
+    for (let cnt = 0, ph = 3; ;) {
+      if (cnt === 10) { cnt = 0; scr.mark(ph); ph = (ph + 1) % 4; } else cnt++;
+      pass++;
+      const p = sha(s.indices());
+      if (p !== last) { last = p; log.push([pass, p]); }
+      const x = v.events[String(pass)];
+      if (x && (x[0] === 'mouse' || x[1] === 0x0d)) return;
+      if (pass > 400) throw new Error('no end');
+    }
+  };
+  const io: ScriptIO = { read: () => new Uint8Array(0), talk: () => 0, found: id => msg(id) !== undefined, poll: () => 1, ui: { open: () => openWindow(c, tio), close: () => closeWindow(c, tio), print: function* () { /* not used */ }, printAt: function* () { /* not used */ }, closing: { ...scr, wait } } };
+  const g = closingText(c, io, [], v.msg, v.arg);
+  let r = g.next();
+  while (!r.done) r = g.next({ key: 13 });
+  const after = sha(s.indices());
+  s.flush();
+  return { log, passes: pass, after, final: sha(s.indices()), words: CLOSE_WORDS.map(d => m.u16(A4 + d)), out: v.bits.map((_, i) => m.u8(A4 - 17514 + 0x1b0 * i)), open2: m.u32(A4 - 7876) ? 1 : 0, ret: r.value & 0xffff };
+}
+const closingRef = (v: VC) => ({ log: v.log, passes: v.passes, after: v.after, final: v.final, words: v.words, out: v.out, open2: v.open2, ret: v.ret });
 const boxRef = (v: VB) => ({ log: v.log, final: v.final, words: v.words, box: v.box });
 
 // ---- pause --------------------------------------------------------------------------------------------------------------------------------
@@ -182,6 +222,15 @@ describe('NPC scene vs the game (synthetic)', () => {
     expect(JSON.stringify(runScene(v, files, s2))).not.toBe(ref);
   });
 
+  it('closing text: its window, lines, blinking mark, end, place and marks on the members', () => {
+    const Fv = load<VC>('npc-scene-closing-vectors.json'), files = filesOf(Fv), pool = synthPool(Fv);
+    const bad = Fv.vectors.map((v, i) => (JSON.stringify(runClosing(v, files, pool)) === JSON.stringify(closingRef(v)) ? -1 : i)).filter(i => i >= 0);
+    expect(bad).toEqual([]);
+    expect(new Set(Fv.vectors.map(v => v.arg)).size).toBeGreaterThan(4);
+    const v = Fv.vectors.find(x => /^[A-Za-z]/.test(x.msgs?.[String(x.msg)] ?? '') && x.msgs?.[String(x.msg + 8)] === undefined)!, text = v.msgs![String(v.msg)]!;
+    const t = { ...v, msgs: { ...v.msgs, [String(v.msg)]: String.fromCharCode(text.charCodeAt(0) ^ 1) + text.slice(1) } };   // null control: one letter
+    expect(JSON.stringify(runClosing(t, files, pool))).not.toBe(JSON.stringify(closingRef(v)));
+  }, 60_000);
   it('greeting box: lines, controls, columns, pages, the end by mode', () => {
     const Fv = load<VB>('npc-scene-box-vectors.json'), files = filesOf(Fv), pool = synthPool(Fv);
     const bad = Fv.vectors.map((v, i) => (JSON.stringify(runBox(v, files, pool)) === JSON.stringify(boxRef(v)) ? -1 : i)).filter(i => i >= 0);
@@ -239,6 +288,10 @@ describe.skipIf(!haveRetail)('NPC scene vs the game (the user\'s files)', () => 
       return JSON.stringify({ opened: jsha(r.opened), states: r.states.map(jsha), log: r.log }) === JSON.stringify({ opened: v.opened, states: v.states, log: v.log }) ? -1 : i;
     }).filter(i => i >= 0);
     expect(bad).toEqual([]);
+  });
+  it('closing text on the user\'s fonts and colour word', () => {
+    const R = load<VC>('npc-scene-closing-retail.json');
+    expect(R.vectors.filter(v => JSON.stringify(runClosing(v, rf, pool)) !== JSON.stringify(closingRef(v))).length).toBe(0);
   });
   it('greeting box on the user\'s fonts and colour word', () => {
     const R = load<VB>('npc-scene-box-retail.json');

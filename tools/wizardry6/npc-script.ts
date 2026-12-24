@@ -46,6 +46,8 @@ export interface ScriptIO {
     print(msg: number): Generator<NpcWait, void, NpcInput>;
     /** JT -32190 = LAB_1A8E(text at addr, colour), then LAB_173F */
     printAt(addr: number, colour: number): Generator<NpcWait, void, NpcInput>;
+    /** the closing text's own window, lines and key wait (npc-talk.ts `closingScreen`); absent: only logged */
+    closing?: { open(): void; line(msg: number): void; wait(): Generator<NpcWait, void, NpcInput>; close(): void };
   };
   /** LoadMessage of `id` into `addr` (null: a buffer on the routine's stack). The harness leaves memory alone; the engine writes the text */
   message?(id: number, addr: number | null): void;
@@ -176,7 +178,7 @@ export function useOne(c: NpcCtx, fx: Effect[], who: number, slot: number): numb
 
 // ---- the closing text (case 41) ------------------------------------------------------------------------------------------------------------
 /** LAB_1835(msg, arg) (CODE+0x41fdc) */
-export function closingText(c: NpcCtx, io: ScriptIO, fx: Effect[], msg: number, arg: number): number {
+export function* closingText(c: NpcCtx, io: ScriptIO, fx: Effect[], msg: number, arg: number): Generator<NpcWait, number, NpcInput> {
   const { m } = c;
   m.w16(A(c, -10900), 0); m.w16(A(c, -10898), 0);
   let reopen = false;
@@ -185,11 +187,13 @@ export function closingText(c: NpcCtx, io: ScriptIO, fx: Effect[], msg: number, 
   const h = (io.window?.() ?? 0) >>> 0;
   m.w16(A(c, -7876), h >>> 16); m.w16(A(c, -7874), h);
   m.w16(A(c, -8800), 0x15);
+  io.ui?.closing?.open();
   let id = msg & 0xffff;
   for (;;) {
     message(c, io, fx, id, null);
     if (!io.found(id)) break;
     fx.push(['LAB_1831', '']);
+    io.ui?.closing?.line(id);
     id = (id + 1) & 0xffff;
   }
   let ph = 3, cnt = 0, go = true;
@@ -209,6 +213,7 @@ export function closingText(c: NpcCtx, io: ScriptIO, fx: Effect[], msg: number, 
       if ((io.poll('jt-32532') & 0xff) === 0x0d) go = false;
     }
   } while (go);
+  if (io.ui?.closing) { yield* io.ui.closing.wait(); io.ui.closing.close(); }
   fx.push(['LAB_1830', '']);
   if (reopen) { fx.push(['LAB_182F', '']); io.ui?.open(); }
   m.w16(A(c, -8800), 4);
@@ -478,7 +483,7 @@ export function* runScriptGen(c: NpcCtx, io: ScriptIO, fx: Effect[], who: number
         for (const [d, v] of [[-18338, 0x81], [-18336, 0x84], [-18334, 1], [-18332, 4], [-18330, 0], [-18328, 0], [-18340, 0x0d]] as const) m.w16(A(c, d), v);
         m.w16(A(c, -18610), 6); m.w16(A(c, -18608), 0x12);
         return 1;
-      case 41: return closingText(c, io, fx, op, arg);
+      case 41: return yield* closingText(c, io, fx, op, arg);
       case 42: {                                     // the first member carrying item arg swaps it for item operand
         let s = -1, j = 0;
         while (j < np() && s === -1) {

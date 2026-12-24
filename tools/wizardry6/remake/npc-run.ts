@@ -26,7 +26,7 @@
  *
  * Engine choices (not the game's): mouse mode (A4-18598 = 1); the game's timed pause LAB_1796 stores no input (a 'delay' wait is answered
  * with a tick; the scene's steps run in full, the shell plays its length); the
- * closing text LAB_1835 (script case 41) does not wait for a key (its messages are reported, the wait ends at once); a script calling
+ * closing text LAB_1835 (script case 41) is drawn and waits as the game's (`closingScreen`; its mark is lit, not blinking); a script calling
  * scripts deeper than `SCRIPT_DEPTH` stops (the game has no guard: its stack overflows); the talk unit's key wait LAB_179C has no blinking
  * marker. Pass 23 (game-rules 28.4): the scene's routines run here on the meeting's generator (`liveScene`); the pauses run their whole
  * n x 10 steps and an answered wait no idle step (a player who answers at once: the game's generator at a wait depends on the player's time). A save from round 1 holding `{ pick }` inputs replays with the round-1 pick command.
@@ -37,7 +37,7 @@ import type { Effect } from '../combat';
 import type { W6Bytes } from '../combat-screen';
 import { npcSetup, npcOpen, npcClose, npcFree, npcMeeting, gameMenu, gamePick, askPick, ND, type NpcInput, type NpcWait, type MeetingEnd, type NpcUi } from '../npc';
 import { runScriptGen, eventTriggerGen, type ScriptIO } from '../npc-script';
-import { talkInit, talk, talkReply, TURNED_AWAY, talkUi, talkPrint, talkPrintAt, openWindow, closeWindow, type TalkIO, type TalkUi } from '../npc-talk';
+import { talkInit, talk, talkReply, TURNED_AWAY, talkUi, talkPrint, talkPrintAt, openWindow, closeWindow, closingScreen, type TalkIO, type TalkUi } from '../npc-talk';
 import { trade, steal, refuse, type T as TradeRun } from '../npc-trade';
 import { castSpell, useItem } from '../npc-magic';
 import { bareHand } from '../camp-magic';
@@ -151,7 +151,7 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
     talk: function* (who, op, arg) { const v = yield* talkReply(c, tio, fx, who, op, arg); if (v === TURNED_AWAY) run.turnedAway = true; return v; },
     ui: {
       open: () => openWindow(c, tio), close: () => closeWindow(c, tio),
-      print: (id) => talkPrint(c, tio, fx, id), printAt: (addr, colour) => talkPrintAt(c, tio, fx, addr, colour),
+      print: (id) => talkPrint(c, tio, fx, id), printAt: (addr, colour) => talkPrintAt(c, tio, fx, addr, colour), closing: closingScreen(c, tio),
     },
     message: (id, addr) => { if (addr === null) return; const s = deps.msg(id) ?? ''; for (let j = 0; j <= s.length; j++) m.w8(addr + j, j < s.length ? s.charCodeAt(j) & 0xff : 0); },
     found: (id) => deps.msg(id) !== undefined,

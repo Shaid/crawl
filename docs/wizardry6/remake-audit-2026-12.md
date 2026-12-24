@@ -125,10 +125,83 @@ screen (camp picks, chest, hand-out, fight menus, meeting, typed lines, equip, t
 
 ## Not covered
 
-- Levels 3, 4, 5, 7 to 11 and 13, and all but a corner of levels 6 and 12: not reachable without answering questions.
+- Levels 3, 4, 5, 7 to 11 and 13, and all but a corner of levels 6 and 12: not reachable without answering questions (visited by warp since: next section).
 - A spinner: none was met on the squares walked (pushers were). Crossing water in play.
 - The hand-out with every pack and bag full: it never came to that (the harness vectors cover the refusal). Leaving with items still on the list works (checked from two reached saves).
 - Stealing, casting and using items on a person in this pass (the earlier pass did); how it sounds.
+
+---
+
+# Deep levels (by warp) (2026-12-24)
+
+**Nobody walked here.** The levels behind the game's questions were entered with the debug `warp`; from each landing square the bot of the section above played on with a person's
+inputs only. No question was answered and no solved state was set: where a gate or a question separates two parts of a level, the next part got its own warp. The runs say so in
+their first line and log each `DEBUG WARP` / `DEBUG GIFT`; without `--warp` the player is the old one (tested).
+
+    npx tsx tools/wizardry6/remake/longplay.ts --party SAVE --warp LEVEL[,X,Y] --seconds 240 --log --out DIR [--give ID] [--fill ID] [--strong HP] [--xp N] [--brawl]
+
+## Per level, the party the bot had earned by play (level 9 to 10)
+
+"Squares" = stood on, of those the path search can reach from any landing. A square is given up after two lost fights there. Water needs an item on level 8, which was given.
+
+| Level | Squares | Landings | Fights met: won / fled / lost | Ways taken to | Left over because |
+|---|---|---|---|---|---|
+| 3 | 413 of 415 | 16 | 20: 19 / 1 / 0 | 2, 4, 5 | 2 deadly squares |
+| 4 | 547 of 569 | 23 | 54: 42 / 11 / 1 | 3, 7 | 22 deadly squares |
+| 5 | 605 of 605 | 15 | 66: 59 / 7 / 0 | 3, 6 | - |
+| 6 | 425 of 425 | 35 | 22: 19 / 1 / 2 | 2, 3, 5 | - |
+| 7 | 765 of 765 | 23 | 24: 17 / 5 / 2 | 4, 8, 10 | - |
+| 8 | 197 of 643 | 7 | 34: 18 / 9 / 7 | 9 | time, hard fights |
+| 9 | 353 of 571 | 13 | 68: 24 / 22 / 22 | 8 | time, hard fights |
+| 10 | 110 of 110 | 2 | 17: 9 / 4 / 4 | 7 | - |
+| 11 | 331 of 333 | 63 | 64: 5 / 7 / 52 | 12, 13 | reached almost only by new warps: too hard for this party |
+| 12 | 291 of 365 | 9 | 80: 33 / 21 / 25 | 2, 11, 13 | time, hard fights |
+| 13 | 381 of 381 | 23 | 25: 18 / 5 / 2 | 11, 12 | - |
+
+## The labelled fallback: a strengthened party
+
+The same party given 1,000,000 experience and 150 hit points each; it took its levels on the game's own level-up screens (12 to 15).
+
+| Level | Squares | Fights met: won / fled / lost |
+|---|---|---|
+| 8 | 643 of 643 (39 landings) | 93: 46 / 44 / 3 |
+| 9 | 571 of 571 (15) | 142: 76 / 56 / 10 |
+| 11 | 211 of 333 (18) | 40: 12 / 3 / 24; begun at level 14: 196 squares, 50: 31 / 9 / 10 |
+| 12 | 255 of 365 (5), begun at level 14 | 161: 97 / 50 / 14 |
+| 13 | 381 of 381 (23) | 26: 21 / 4 / 1 |
+
+Seen in play for the first time: crossing the water with its item, a spinner (level 9), a person's script that carries the party to level 13, set-piece fights on eight levels, list and typed
+puzzles left unanswered, the hand-out with every pack and bag full (packs filled by a debug step). No exception and no refused input in any run; the run that compares a restored save with the
+running game (level 8, `--twin 2`) found no difference.
+
+## The ending
+
+The game has three endings, each a script (case 41) of one person on level 13, reached through what is said to them. What happens, from the code (game-rules 23.4): a text on the
+whole screen until Return or a click, a mark on every member (shown on their sheet, kept in the save), then the party stands on level 12 and play goes on. There is no ending picture or
+credits module; the graveyard belongs to a lost party. The remake does all of this now (finding 1). Checked with a changed copy of the scenario in which that person says the script at once: all
+three endings in the engine (test), one in the browser. **Not shown:** getting there by answering; that part was not played and no answer was looked at.
+
+## Findings
+
+| # | Severity | Finding | State |
+|---|---|---|---|
+| 1 | high | The text that ends the game never appeared: its lines went to the log and the party stood on level 12 at once. The port logged the screen instead of drawing it | fixed: `LAB_1835` / `LAB_1831` whole in the harness (340 synthetic, 15 with the user's fonts) and ported; tests |
+| 2 | high | After a script had put the party before somebody else (level 9 to 13) the 3D view stayed black until the page was reloaded: the picture of a cell scan was given back only if something followed its last message box | fixed (`view-factory.ts`); seen in the browser before and after, no automatic test |
+| 3 | medium | In the same place the rest of the first scene and the whole second one were skipped, and the box between them waited unseen under the old window: only one ended meeting per command was played, and its replay read what the second had written | fixed: `MeetingQueue`, a copy of the memory at the commit; test |
+| 4 | note | An item that must be taken, with all six packs and bags full, cannot be left and cannot be given: the hand-out has no way out. It is the game's own rule (harness, 41.2); only loading a save helps. 132 full places are needed, so it took a debug step | left as the game has it |
+
+## In the browser
+
+One headless Chromium, real keys and clicks, saves imported through the shell (`build/w6-deep/`, gitignored). Looked at: the 3D view on levels 3 to 5 and 7 to 13, walking on water, two
+people of level 13 and one of level 4, the ending, the double scene, fights on levels 5, 7, 8 (in the water), 9, 11 and 13. The bot's fights were repeated input by input with mode, hit
+points, stamina and conditions compared every fifth input: one whole fight on level 7 with hiding, running and spells (39 inputs) ended equal; five more fights followed for 14 to 40 inputs each without a difference (stopped by the time limit, not finished). No page errors.
+
+## Not covered
+
+- Whether the game can be finished: the questions between the start and the end were passed by warp, so the chain of items and answers is untested.
+- 446 squares of level 8 and 218 of level 9 with the earned party (the strengthened one stood on all of them); 74 squares of level 12.
+- Level 11 is no fair picture with either party: 52 of 64 fights lost at level 9 to 10.
+- Choosing FIGHT with a person of level 13 (the bot's `--brawl` never got to that choice), stealing and spells on people there.
 
 ---
 

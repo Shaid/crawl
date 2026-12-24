@@ -7,12 +7,18 @@
  * engine's memory. It does read the state to decide (walls, doors, hit points, what a menu offers): it is a tester, not a fair opponent. The same seed and options play the
  * same game. `strong` is a separate kind of run: the party begins with that many extra hit points, written into memory once, and the result says so.
  *
+ * `--warp LEVEL[,X,Y]` is another kind of run ({@link WarpPlayer}), off by default and named in its output: the party is put on a level with the engine's debug warp and
+ * plays from there with a player's inputs only; every further warp, and an item given with `--give` or `--fill`, is counted and printed.
+ *
+ *   npx tsx tools/wizardry6/remake/longplay.ts --party SAVE --warp 7 --seed 1 --steps 5000000 --seconds 300 [--strong 500] [--xp N] [--give ID] [--fill ID] [--brawl] [--log] [--out DIR]
+ *
  * It never answers a question: a typed line gets Esc or an empty line, a puzzle's list its last entry, and the place is noted (`answers`). It does not read what is right.
  */
 import { makeEngine, campRun, chestRun, itemRecord, level as levelOf, levelRun, menuRun, npcRun, optRun, partyRun, puzzleRun, runFountainPick, type W6Cmd, type W6Event, type W6State, type W6World } from './engine';
 import { A4, L2_BASE, L2_STRIDE, L3_BASE, L3_STRIDE } from './image';
 import { livePlanes } from '../live-planes';
 import { tryMove } from '../movement';
+import { giveItem } from '../npc-script';
 import { ORDER } from '../combat-menu';
 import { OPT } from '../options-menu';
 import { SHEET } from '../sheet';
@@ -38,16 +44,40 @@ export interface LongOptions {
   memory?: ReturnType<LongPlayer['memory']>;
   /** the labelled fallback: extra hit points for every member at the start */
   strong?: number;
+  /** the other labelled fallback: this much experience for every member of the save it begins from (the levels come through the game's own level-up screens) */
+  xp?: number;
   /** the other style of play: a member who can hide in the third place, and nothing thrown away until a find has to be left for full packs */
   rogue?: boolean;
   /** compare a restored save with the running game at the first `twin` inputs of every kind of screen */
   twin?: number;
   log?: (line: string) => void;
+  /** a warp run ({@link WarpPlayer}): the level to look at and, if wanted, where to begin on it; `give` = items put in a pack by a debug step */
+  warp?: { level: number; x?: number; y?: number; give?: number[]; /** fill every pack and bag with this item (a debug step, to come to the hand-out with no room left) */ fill?: number; /** pick FIGHT once with everybody met (a player's choice, but not this player's usual one) */ brawl?: boolean };
   /** called with a save at each new screen of interest and each new level */
   keep?: (name: string, save: Uint8Array) => void;
 }
+/** what a warp run did on its level */
+export interface WarpResult {
+  level: number;
+  /** squares with floor in every part of the level, and those stood on or stepped onto (a teleport's square counts) */
+  squares: number; entered: number;
+  /** the debug warps, and how many new squares each one led to */
+  landings: { x: number; y: number; why: 'asked for' | 'arrival' | 'part'; entered: number }[];
+  /** debug items given */
+  gifts: number[];
+  /** ways to another level that were taken */
+  crossings: string[];
+  /** entity kinds that acted on the squares stepped onto */
+  kinds: Record<number, number>;
+  /** squares left out: a deadly fall, and fights lost there twice */
+  deadly: number; tooHard: number;
+  /** squares never stood on, by what the level's data has on or before them */
+  left: number;
+  /** why the run ended */
+  end: string;
+}
 export interface LongResult {
-  seed: number; strong: number; steps: number;
+  seed: number; strong: number; /** experience given (the labelled fallback) */ xp?: number; steps: number;
   findings: string[];
   /** commands given per level, and the squares walked on */
   levels: Record<number, { first: number; steps: number; cells: number }>;
@@ -55,6 +85,8 @@ export interface LongResult {
   wipes: number; reloads: number; saves: number; rests: number;
   /** party levels at the end and the best they were */
   party: number[]; best: number;
+  /** a warp run: what the debug commands did and what was seen from there; absent in a normal run */
+  warp?: WarpResult;
   /** what was done to its end, by name */
   done: Record<string, number>;
   /** places that want an answer: level and kind only */
@@ -88,30 +120,33 @@ const ATTACK_SPELLS: readonly (readonly [number, boolean, boolean])[] = [
 const READY: Record<number, number> = { 0: 1, 1: 2, 2: 4, 3: 5, 4: 6, 5: 7, 6: 8, 7: 9, 8: 10, 9: 11, 10: 11, 11: 12, 12: 12, 13: 13 };
 
 class GiveUp extends Error {}
+/** a warp run has seen what it can */
+class Finished extends Error {}
 
 export class LongPlayer {
   E: Engine; world: W6World; st: W6State; o: LongOptions; r: () => number;
   n = 0; res: LongResult; private t0 = Date.now();
   visited: Set<number>[] = Array.from({ length: 14 }, () => new Set<number>());
   /** visited cells and tries as they were at the last save */
-  private savedVisited: number[][] | null = null; private savedTried: [Map<string, number>, Set<string>] | null = null; private lostAt = ''; private trying = '';
+  protected savedVisited: number[][] | null = null; protected savedTried: [Map<string, number>, Set<string>] | null = null; protected lostAt = ''; protected trying = '';
   /** things tried at a cell with the level's flags as they stood */
-  private tried = new Map<string, number>();
+  protected tried = new Map<string, number>();
   private twins = new Map<string, number>();
-  private lastSave = 0; private dirty = new Set<number>(); private danger = new Map<string, number>();
-  private fightAt = ''; private planned = -1; private junkAt = 0; private won = false;
+  protected lastSave = 0; protected dirty = new Set<number>(); protected danger = new Map<string, number>();
+  protected fightAt = ''; protected planned = -1; private junkAt = 0; private won = false;
 
   constructor(E: Engine, world: W6World, o: LongOptions) {
     this.E = E; this.world = world; this.o = o; this.r = prng(o.seed);
     this.st = o.from ? E.restore(world, o.from) as W6State : E.newGame(world, o.seed) as W6State;
     this.res = { seed: o.seed, strong: o.strong ?? 0, steps: 0, findings: [], levels: {}, fights: { met: 0, won: 0, fled: 0, lost: 0, rounds: 0 }, wipes: 0, reloads: 0, saves: 0, rests: 0, party: [], best: 0, done: {}, answers: {}, events: {} };
     for (let i = 0; i < 6; i++) this.dirty.add(i);
+    if (o.from && (o.strong || o.xp)) this.strengthen(o.strong ?? 0);
     if (o.memory) {
       this.visited = o.memory.visited.map(v => new Set(v)); this.savedVisited = o.memory.visited; this.tried = new Map(o.memory.tried); this.danger = new Map(o.memory.danger);
       this.npcDone = new Set(o.memory.npc); this.res = structuredClone(o.memory.res); this.res.findings = []; this.res.seed = o.seed; this.n0 = this.res.steps;
     }
   }
-  private n0 = 0;
+  protected n0 = 0;
   /** what the player remembers, for a later run that goes on from this one's save */
   memory(): { visited: number[][]; tried: [string, number][]; danger: [string, number][]; npc: string[]; res: LongResult } {
     return { visited: this.visited.map(v => [...v]), tried: [...this.tried], danger: [...this.danger], npc: [...this.npcDone], res: this.res };
@@ -149,7 +184,7 @@ export class LongPlayer {
     }
     return ev;
   }
-  private see(e: W6Event, c: W6Cmd): void {
+  protected see(e: W6Event, c: W6Cmd): void {
     const R = this.res;
     R.events[e.what] = (R.events[e.what] ?? 0) + 1;
     switch (e.what) {
@@ -175,6 +210,8 @@ export class LongPlayer {
     if (this.seen?.n !== this.n || this.seen.st !== this.st) this.seen = { n: this.n, st: this.st, r: this.openNow() };
     return this.seen.r;
   }
+  /** forget what the open screen held (the state was changed outside `send`) */
+  protected fresh(): void { this.seen = null; }
   private seen: { n: number; st: W6State; r: { wait: Wait | null; mem: Bytes } } | null = null;
   private openNow(): { wait: Wait | null; mem: Bytes } {
     const st = this.st;
@@ -279,7 +316,13 @@ export class LongPlayer {
     if (this.size !== 6) this.found(`a party of ${this.size}`);
     this.did('party of six made');
     this.partyMenu(3);
-    if (this.o.strong) { for (const i of this.members()) for (const o of [24, 26]) this.st.m.w16(P(i) + o, this.word(i, o) + this.o.strong); this.st.m.wrote.clear(); this.log(`FALLBACK RUN: ${this.o.strong} extra hit points each`); }
+    if (this.o.strong) this.strengthen(this.o.strong);
+  }
+  /** the labelled fallback: `n` extra hit points each (and as much stamina, in a run that begins from a save) */
+  protected strengthen(n: number): void {
+    if (this.o.xp) { this.res.xp = this.o.xp; for (const i of this.members()) { const v = this.word(i, 12) * 65536 + (this.word(i, 14) & 0xffff) + this.o.xp; this.st.m.w16(P(i) + 12, v >>> 16); this.st.m.w16(P(i) + 14, v & 0xffff); } this.log(`FALLBACK RUN: ${this.o.xp} experience each`); }
+    if (n) for (const i of this.members()) for (const o of this.o.from ? [24, 26, 28, 30] : [24, 26]) this.st.m.w16(P(i) + o, this.word(i, o) + n);
+    this.st.m.wrote.clear(); if (n) this.log(`FALLBACK RUN: ${n} extra hit points each`);
   }
   /**
    * The skill pages of the creation and of a level-up, to their end: the points go to the first skill of SKILLS below its cap. Which skill the cursor is on is seen
@@ -430,7 +473,7 @@ export class LongPlayer {
     if (user !== undefined) { const r = rows(user, id => this.item(id)[60] === 12); this.sheet(user, SHEET.use, () => { this.click(r); for (let g = 0; g < 12 && !on('menu'); g++) { if (on('who') || on('item')) this.click(0); else this.key(13); } need(on('menu'), 'item used on the sheet'); }); }
     this.reload();
   }
-  private choresAt = [2, 5, 9];
+  protected choresAt = [2, 5, 9];
   /** how good an item is in category k for member i */
   worth(i: number, id: number, k: number): number {
     const it = this.item(id);
@@ -688,6 +731,7 @@ export class LongPlayer {
       if (once('talk')) { this.click(NPC_OPT.talk); return; }
       if (once('pool')) { this.click(NPC_OPT.pool); return; }
       if (once('trade')) { this.click(NPC_OPT.trade); if (this.at('npc', undefined, 'pick')) this.click(this.npcWho); this.trade(this.npcWho); return; }
+      if (this.o.warp?.brawl && once('fight')) { this.click(NPC_OPT.fight); this.did('a person fought'); return; }
       this.click(NPC_OPT.leave);
       return;
     }
@@ -789,7 +833,7 @@ export class LongPlayer {
   }
   private sig(lv: number): string { let t = ''; for (let k = 0; k < 10; k++) t += String.fromCharCode(this.st.m.u8(G(lv === this.st.pose.level ? -18290 : -30310) + lv * 10 + k)); return t; }
   /** where a step onto `at` leads: the square itself, a teleport's end, or null for a square to stay off */
-  private land(lv: number, at: number): { lv: number; at: number; cost: number } | null {
+  protected land(lv: number, at: number): { lv: number; at: number; cost: number } | null {
     let cost = 0;
     for (const k of this.slots(lv).get(at) ?? []) {
       if (!this.active(lv, k)) continue;
@@ -802,7 +846,7 @@ export class LongPlayer {
     return { lv, at, cost };
   }
   /** shortest ways from the party over every level it may enter; the walls, doors and teleports as they are now */
-  private search(goal: (lv: number, at: number, d: number) => boolean, allowed: (lv: number) => boolean): { path: { dir: number; lv: number; at: number }[]; lv: number; at: number } | null {
+  protected search(goal: (lv: number, at: number, d: number) => boolean, allowed: (lv: number, at: number) => boolean): { path: { dir: number; lv: number; at: number }[]; lv: number; at: number } | null {
     const st = this.st, start = `${st.pose.level}:${st.pose.y * this.world.levels[st.pose.level]!.width + st.pose.x}`;
     const from = new Map<string, { prev: string; dir: number }>(), dist = new Map<string, number>([[start, 0]]);
     const buckets: string[][] = [[start]], pl = new Map<number, CellPlanes>();
@@ -820,7 +864,7 @@ export class LongPlayer {
         const m = tryMove(p, L.links, at % L.width, Math.floor(at / L.width), dir, dir, doors, fly && lv === 8);
         if (m.kind !== 'moved') continue;
         const to = this.land(lv, m.y * L.width + m.x);
-        if (!to || (to.lv !== lv && !allowed(to.lv))) continue;
+        if (!to || (to.lv !== lv && !allowed(to.lv, to.at))) continue;
         const key = `${to.lv}:${to.at}`, nd = d + 1 + to.cost;
         if (nd < (dist.get(key) ?? Infinity)) { dist.set(key, nd); from.set(key, { prev: cur, dir }); (buckets[nd] ??= []).push(key); }
       }
@@ -831,7 +875,7 @@ export class LongPlayer {
     for (let g = 0; g < 4 && this.st.mode === 'explore' && this.st.pose.facing !== dir; g++) this.send({ kind: 'turn', by: ((dir - this.st.pose.facing + 4) & 3) === 3 ? -1 : 1 });
   }
   here(): number { return this.st.pose.y * this.world.levels[this.st.pose.level]!.width + this.st.pose.x; }
-  private mark(): void {
+  protected mark(): void {
     const lv = this.st.pose.level, at = this.here();
     const L = this.res.levels[lv] ??= { first: this.n0 + this.n, steps: 0, cells: 0 };
     L.steps++;
@@ -839,7 +883,7 @@ export class LongPlayer {
     if (L.steps === 1) { this.log(`reached level ${lv}`); this.o.keep?.(`level-${lv}`, this.E.save(this.st)); }
   }
   /** one step along a way; false when it did not lead where it should (something happened on the way) */
-  private step(dir: number): boolean {
+  protected step(dir: number): boolean {
     this.face(dir);
     if (this.st.mode !== 'explore' || this.st.pose.facing !== dir) return false;
     const before = `${this.st.pose.level}:${this.here()}`;
@@ -847,11 +891,11 @@ export class LongPlayer {
     this.mark();
     return `${this.st.pose.level}:${this.here()}` !== before;
   }
-  private allowed = (lv: number): boolean => this.level() >= (READY[lv] ?? 1) - 0.01 || lv === this.st.pose.level;
-  private grind = 0; private asked = new Set<string>();
+  protected allowed = (lv: number): boolean => this.level() >= (READY[lv] ?? 1) - 0.01 || lv === this.st.pose.level;
+  protected grind = 0; protected asked = new Set<string>();
 
   /** what there is to try on a square besides standing on it; '' = nothing */
-  private things(lv: number, at: number): string {
+  protected things(lv: number, at: number): string {
     const out: string[] = [];
     for (const k of this.slots(lv).get(at) ?? []) {
       if (!this.active(lv, k)) continue;
@@ -867,9 +911,9 @@ export class LongPlayer {
     return out.join(',');
   }
   private tryKey(lv: number, at: number): string { return `${lv}:${at}:${this.things(lv, at)}:${/item|door/.test(this.things(lv, at)) ? this.members().map(i => this.carried(i).filter(id => this.plot(id)).join('.')).join('/') : ''}`; }
-  private wantsTry(lv: number, at: number): boolean { const t = this.things(lv, at); return t !== '' && (this.tried.get(this.tryKey(lv, at)) ?? 0) < (/door|item/.test(t) ? 1 + Math.floor(this.level() / 2) : 1); }
+  protected wantsTry(lv: number, at: number): boolean { const t = this.things(lv, at); return t !== '' && (this.tried.get(this.tryKey(lv, at)) ?? 0) < (/door|item/.test(t) ? 1 + Math.floor(this.level() / 2) : 1); }
   /** everything a person does at a square that has something: look all ways, search, open, force or pick a door, hold up what they carry */
-  private tryHere(): void {
+  protected tryHere(): void {
     const lv = this.st.pose.level, at = this.here(), t = this.things(lv, at), key = this.tryKey(lv, at);
     this.tried.set(key, (this.tried.get(key) ?? 0) + 1); this.trying = key;
     const still = () => this.st.mode === 'explore' && this.st.pose.level === lv && this.here() === at;
@@ -914,10 +958,10 @@ export class LongPlayer {
     if (!shut()) { this.did('locked door opened'); this.log('a locked door is open'); }
   }
   /** play whatever came up until the party can walk again */
-  private settle(): void { for (let g = 0; g < 4000 && this.st.mode !== 'explore' && this.st.mode !== 'over' && this.st.mode !== 'create'; g++) this.once(); }
+  protected settle(): void { for (let g = 0; g < 4000 && this.st.mode !== 'explore' && this.st.mode !== 'over' && this.st.mode !== 'create'; g++) this.once(); }
 
   /** the party looks after itself; true when it did something */
-  private care(): boolean {
+  protected care(): boolean {
     const dead = this.members().filter(i => this.cond(i) >= 3);
     if (dead.length && this.st.disk) { this.log(`${dead.length} dead: back to the save`); this.reload(); return true; }
     if (this.dirty.size) { const i = [...this.dirty][0]!; if (i >= this.size) this.dirty.delete(i); else this.equip(i); return true; }
@@ -937,7 +981,7 @@ export class LongPlayer {
     if (this.resting) this.resting = Math.max(0, this.resting - 1);
     return false;
   }
-  private resting = 0; private path: { dir: number; lv: number; at: number }[] = []; private goalTry = false;
+  protected resting = 0; protected path: { dir: number; lv: number; at: number }[] = []; protected goalTry = false;
   explore(): void {
     if (this.care()) { this.path = []; return; }
     this.trying = '';
@@ -990,7 +1034,7 @@ export class LongPlayer {
     for (let i = 0; i < 6; i++) this.dirty.add(i);
     this.visited = Array.from({ length: 14 }, () => new Set<number>());
   }
-  private lost(): void {
+  protected lost(): void {
     const q = this.fightAt.split(',').map(Number);
     if (q.length === 3) { const key = `${q[0]}:${q[2]! * this.world.levels[q[0]!]!.width + q[1]!}`; this.danger.set(key, (this.danger.get(key) ?? 0) + 1); }
     this.lostAt = this.trying; this.trying = '';
@@ -1007,11 +1051,216 @@ export class LongPlayer {
         if (now === last) { if (++same > 50) { this.found('nothing left to press'); break; } } else { same = 0; last = now; }
       }
     } catch (e) {
-      if (!(e instanceof GiveUp)) this.found(`exception ${(e as Error).stack?.split('\n').slice(0, 6).join(' | ')}`);
+      if (e instanceof Finished) this.log(`finished: ${e.message}`);
+      else if (!(e instanceof GiveUp)) this.found(`exception ${(e as Error).stack?.split('\n').slice(0, 6).join(' | ')}`);
       else if (e.message !== 'steps') this.found(`given up: ${e.message}`);
     }
     this.res.steps = this.n0 + this.n; this.res.party = this.members().map(i => this.word(i, 36)); this.res.best = Math.max(this.res.best, ...this.res.party);
     return this.res;
+  }
+}
+
+/**
+ * A warp run: the levels ordinary play cannot reach without answering a question. The party is put on `warp.level` by the engine's debug warp, looks at everything it can walk
+ * to with a player's inputs, then is put into the next part it has not seen (first where the level's stairs and teleporters arrive), and so on; last it takes the ways to
+ * other levels. Questions stay unanswered: what lies behind one is another part. Every warp and gift is in the result and the log.
+ */
+export class WarpPlayer extends LongPlayer {
+  readonly target: number; readonly w: WarpResult;
+  /** squares stepped onto (level:square), kept over a reload: this is what was seen, not what the party remembers */
+  readonly entered = new Set<string>();
+  private landed = new Map<number, number>(); private crossed = new Set<string>(); private avoid = new Set<number>(); private begun = false;
+  private readonly floor: Set<number>;
+  constructor(E: Engine, world: W6World, o: LongOptions) {
+    super(E, world, o);
+    this.target = o.warp!.level;
+    this.floor = new Set(this.parts(false).filter(p => p.length > 1).flat());
+    this.w = this.res.warp = { level: this.target, squares: this.floor.size, entered: 0, landings: [], gifts: [], crossings: [], kinds: {}, deadly: 0, tooHard: 0, left: 0, end: 'time' };
+    for (const at of this.floor) for (const k of this.slots(this.target).get(at) ?? []) { const q = this.ent(this.target, k); if (q.kind === 9 && field(q.e, 8, 4) === 4) { this.avoid.add(at); this.w.deadly++; } }
+    this.choresAt = [];   // the sheet's commands were played in the normal runs
+  }
+  /** the level's connected squares as the walls stand; `doors`: with locked doors shut */
+  parts(doors: boolean): number[][] {
+    const lv = this.target, L = this.world.levels[lv]!, pl = this.planes(lv), seen = new Set<number>(), out: number[][] = [];
+    for (let s = 0; s < L.width * L.height; s++) {
+      if ((L.planes.region?.[s] ?? -1) < 0 || seen.has(s)) continue;
+      const q = [s]; seen.add(s);
+      for (let k = 0; k < q.length; k++) for (let d = 0; d < 4; d++) {
+        const at = q[k]!, m = tryMove(pl, L.links, at % L.width, Math.floor(at / L.width), d, d, doors ? this.doors(lv, at) : [0, 0, 0, 0], !doors && lv === 8);
+        const to = m.kind === 'moved' ? m.y * L.width + m.x : -1;
+        if (to >= 0 && !seen.has(to)) { seen.add(to); q.push(to); }
+      }
+      out.push(q);
+    }
+    return out;
+  }
+  /** the squares where a teleport or stairs from anywhere put the party on this level */
+  arrivals(): number[] {
+    const out = new Set<number>();
+    for (const L of this.world.levels) L.links.teleportDest.forEach((d, k) => { if (d && L.links.entities.kind[k] === 1 && d.level === this.target) out.add(d.y * this.world.levels[d.level]!.width + d.x); });
+    const e = this.world.levels[this.target]!.entrance;
+    if (e) out.add(e.y * this.world.levels[this.target]!.width + e.x);
+    return [...out];
+  }
+  /** THE DEBUG WARP: not a player's input, so it does not go through `send` */
+  private warpTo(at: number, why: WarpResult['landings'][number]['why']): void {
+    const W = this.world.levels[this.target]!.width, x = at % W, y = Math.floor(at / W);
+    if (++this.n > this.o.steps) throw new GiveUp('steps');
+    this.landed.set(at, (this.landed.get(at) ?? 0) + 1);
+    this.w.landings.push({ x, y, why, entered: 0 });
+    this.log(`DEBUG WARP ${this.w.landings.length} to level ${this.target} (${x},${y}), ${why}`);
+    this.path = []; this.seenAt(this.target, at);
+    this.debug({ kind: 'warp', level: this.target, x, y });
+    this.toSave = true;
+  }
+  private toSave = false;
+  private debug(c: W6Cmd): void { for (const e of this.E.step(this.st, [c]) as W6Event[]) this.see(e, c); this.fresh(); }
+  private seenAt(lv: number, at: number): void {
+    const key = `${lv}:${at}`;
+    if (this.entered.has(key)) return;
+    this.entered.add(key); this.visited[lv]!.add(at);
+    if (lv !== this.target) return;
+    if (this.floor.has(at)) { this.w.entered++; const l = this.w.landings.at(-1); if (l) l.entered++; }
+    for (const k of this.slots(lv).get(at) ?? []) if (this.active(lv, k)) { const kind = this.ent(lv, k).kind; this.w.kinds[kind] = (this.w.kinds[kind] ?? 0) + 1; }
+  }
+  protected override see(e: W6Event, c: W6Cmd): void {
+    super.see(e, c);
+    if (e.what === 'step') this.seenAt(this.stepLevel, (e.y as number) * this.world.levels[this.stepLevel]!.width + (e.x as number));
+    if (e.what === 'npc-moved') this.did(e.level === this.target ? 'moved by a script' : 'moved to another level by a script');
+    if (e.what === 'pushed' || (e.what === 'teleport' && (e.to === null || e.to === undefined))) this.seenAt(this.target, (e.y as number) * this.world.levels[this.target]!.width + (e.x as number));
+  }
+  private stepLevel = 0;
+  override send(c: W6Cmd): W6Event[] {
+    this.stepLevel = this.st.pose.level;
+    const was = `${this.st.pose.level}:${this.here()}`, ev = super.send(c), now = this.st.pose.level;
+    if (now !== this.stepLevel && ev.some(e => e.what === 'teleport' || e.what === 'npc-moved')) {
+      const L = this.world.levels, name = (q: string) => { const [l, a] = q.split(':').map(Number) as [number, number]; return `${l}(${a % L[l]!.width},${Math.floor(a / L[l]!.width)})`; };
+      const to = `${now}:${this.here()}`, t = `${name(was)} -> ${name(to)}${ev.some(e => e.what === 'npc-moved') ? ' by a script' : ''}`;
+      this.crossed.add(to);
+      if (this.stepLevel === this.target && !this.w.crossings.includes(t)) this.w.crossings.push(t);
+    }
+    return ev;
+  }
+  protected override land(lv: number, at: number): { lv: number; at: number; cost: number } | null {
+    if (lv === this.target && (this.avoid.has(at) || this.gone(at) || (this.danger.get(`${lv}:${at}`) ?? 0) >= 2)) return null;
+    const to = super.land(lv, at);
+    return to && to.lv === this.target && this.gone(to.at) ? null : to;
+  }
+  protected override allowed = (lv: number): boolean => lv === this.target;
+  /** what was seen stays seen after a death: only the party goes back */
+  override reload(): void {
+    const v = this.visited;
+    // a save from which the party dies every time (poisoned past help): the run begins again with the party it was given
+    this.again = this.res.saves === this.savedAt ? this.again + 1 : 0; this.savedAt = this.res.saves;
+    if (this.again >= 4 && this.o.from) {
+      this.again = 0; this.log('no way on from this save: THE PARTY AS IT WAS GIVEN again');
+      this.did('begun again with the first party');
+      this.st = this.E.restore(this.world, this.o.from) as W6State; this.fresh(); this.path = []; this.toSave = false;
+      if (this.o.strong || this.o.xp) this.strengthen(this.o.strong ?? 0);
+      for (const id of this.o.warp!.give ?? []) this.give(id);
+      this.next();
+    } else super.reload();
+    this.visited = v;
+  }
+  private again = 0; private savedAt = -1;
+  /** a poisoned party is not saved: the save could be past help */
+  override save(why: string): void { if (this.members().some(i => this.rec(i, 295) > 0) && this.st.disk) { this.lastSave = this.n; return; } super.save(why); }
+  private water = 0;
+  private level0 = 0;
+  override explore(): void {
+    if (this.o.xp && !this.begun) {
+      // the experience becomes levels at the end of the next won fight: one is waited for where the party stands, before the warp
+      this.level0 ||= this.level();
+      if (this.level() < this.level0 + 0.5) { if (!this.care()) this.send({ kind: 'turn', by: 1 }); return; }
+    }
+    if (!this.begun) {
+      this.begun = true;
+      this.log(`A WARP RUN on level ${this.target}: the party did not get here by itself`);
+      for (const id of this.o.warp!.give ?? []) this.give(id);
+      if (this.o.warp!.fill !== undefined) this.fill(this.o.warp!.fill);
+      const q = this.o.warp!, W = this.world.levels[this.target]!.width;
+      if (q.x !== undefined && q.y !== undefined) this.warpTo(q.y * W + q.x, 'asked for'); else this.next();
+      return;
+    }
+    if (this.st.pose.level !== this.target) { this.next(); return; }
+    if (this.toSave && this.health() > 0.5 && !this.members().some(i => this.cond(i) >= 3)) { this.toSave = false; this.save('after the warp'); return; }
+    if (this.care()) { this.path = []; return; }
+    this.trying = '';
+    const go = this.path.shift();
+    if (go) {
+      const before = this.visited[this.target]!.size;
+      if (!this.step(go.dir) || this.st.mode !== 'explore' || this.st.pose.level !== go.lv || this.here() !== go.at) { this.path = []; if (this.visited[this.target]!.size === before) this.missed(go.lv, go.at); }
+      else if (!this.path.length && this.goalTry) this.tryHere();
+      return;
+    }
+    let g = this.search((lv, at) => lv === this.target && !this.visited[lv]!.has(at) && !this.gone(at), this.allowed);
+    if ((!g || g.path.length > 6) && this.wantsTry(this.st.pose.level, this.here())) { this.tryHere(); return; }
+    this.goalTry = false;
+    const t = this.search((lv, at) => lv === this.target && this.wantsTry(lv, at), this.allowed);
+    if (t && (!g || t.path.length < g.path.length + 10)) { g = t; this.goalTry = true; }
+    if (!g && this.target === 8 && this.water < 12 && this.cross()) return;
+    // the ways out of the level, each once
+    if (!g) g = this.search((lv, at) => lv !== this.target && !this.crossed.has(`${lv}:${at}`), (lv, at) => lv === this.target || !this.crossed.has(`${lv}:${at}`));
+    if (g) { this.path = g.path; return; }
+    this.next();
+  }
+  private misses = new Map<number, number>();
+  private gone(at: number): boolean { return (this.misses.get(at) ?? 0) > 4; }
+  /** a step that did not arrive (a question's step back, a pusher): five times and the square is left alone */
+  private missed(lv: number, at: number): void { if (lv === this.target) { this.misses.set(at, (this.misses.get(at) ?? 0) + 1); if (this.gone(at)) this.asked.add(`${lv}:${at}`); } else this.crossed.add(`${lv}:${at}`); }
+  /** the next part of the level nobody has stood in, by a warp; the run is over when there is none */
+  private next(): void {
+    const busy = this.slots(this.target), parts = this.parts(true), big = this.floor, arr = this.arrivals();
+    const ok = (at: number) => big.has(at) && !this.visited[this.target]!.has(at) && !this.avoid.has(at) && (this.landed.get(at) ?? 0) < 2 && (this.danger.get(`${this.target}:${at}`) ?? 0) < 2;
+    const a = arr.find(ok);
+    if (a !== undefined) { this.warpTo(a, 'arrival'); return; }
+    const rest = parts.map(p => p.filter(ok)).filter(p => p.length).sort((x, y) => y.length - x.length)[0];
+    if (!rest) { this.w.end = 'nothing left to land on'; throw new Finished(this.w.end); }
+    this.warpTo(rest.find(at => !busy.has(at)) ?? rest[0]!, 'part');
+  }
+  /** A DEBUG STEP: an item put into the first pack with room */
+  private give(id: number): void {
+    const m = this.st.m, c = { m, a4: A4, random: () => 0 } as never;
+    for (const i of this.members()) {
+      if (this.rec(i, 428) >= 10) continue;
+      giveItem(c, { read: () => this.item(id) } as never, [], i, id, -1);
+      m.wrote.clear(); this.fresh(); this.w.gifts.push(id); this.log(`DEBUG GIFT: item ${id} to member ${i}`); return;
+    }
+    this.found(`no room for the item ${id}`);
+  }
+  /** A DEBUG STEP: every pack (10) and bag (12) filled up */
+  private fill(id: number): void {
+    const m = this.st.m, c = { m, a4: A4, random: () => 0 } as never;
+    let n = 0;
+    for (const i of this.members()) while (n < 200 && giveItem(c, { read: () => this.item(id) } as never, [], i, id, -1) !== -1) n++;
+    m.wrote.clear(); this.fresh(); this.w.gifts.push(id); this.log(`DEBUG GIFT: ${n} of item ${id}, every pack and bag full`);
+  }
+  /** level 8: at the water's edge, the item that lets the party across, then on over the water */
+  private cross(): boolean {
+    const m = this.st.m, L = this.world.levels[8]!, pl = this.planes(8), own = this.members().flatMap(i => this.carried(i).map((id, r) => ({ i, r, id }))).find(x => { const it = this.item(x.id); return it[69] === 5; });
+    if (!own || m.u16(G(-18136))) return false;
+    const wet = (at: number) => !!L.planes.flagP?.[at], dry = (at: number, on: boolean) => { for (let d = 0; d < 4; d++) { const q = tryMove(pl, L.links, at % L.width, Math.floor(at / L.width), d, d, this.doors(8, at), on); if (q.kind === 'moved') { const to = q.y * L.width + q.x; if (wet(to) && !this.visited[8]!.has(to) && !this.gone(to)) return d; } } return -1; };
+    const here = this.here();
+    if (dry(here, true) < 0) {
+      const g = this.search((lv, at) => lv === 8 && !wet(at) && dry(at, true) >= 0, this.allowed);
+      if (!g) return false;
+      this.path = g.path; return true;
+    }
+    this.water++;
+    this.useItem(own.i, own.r); this.settle();
+    if (m.u16(G(-18136))) this.did('the water opened by the item'); else this.found('the item did not open the water');
+    return true;
+  }
+  protected override lost(): void {
+    super.lost();
+    this.toSave = false;
+  }
+  override run(): LongResult {
+    const r = super.run(), v = this.visited[this.target]!;
+    this.w.tooHard = [...this.floor].filter(at => (this.danger.get(`${this.target}:${at}`) ?? 0) >= 2).length;
+    this.w.left = [...this.floor].filter(at => !v.has(at)).length;
+    if (r.findings.length && this.w.end === 'time') this.w.end = 'time or a finding';
+    return r;
   }
 }
 
@@ -1040,9 +1289,12 @@ if (process.argv[1]?.endsWith('longplay.ts')) {
   // an exported .crawlsave holds the engine's bytes in an envelope
   const savedBytes = (b: Uint8Array): Uint8Array => { try { const d = (JSON.parse(new TextDecoder().decode(b)) as { format?: string; data?: string }); return d.format === 'crawl-slot' ? new Uint8Array(Buffer.from(d.data!, 'base64')) : b; } catch { return b; } };
   const t = Date.now(), seed = arg('seed', 1);
-  const p = new LongPlayer(E, world, {
-    seed, steps: arg('steps', 20000), seconds: arg('seconds', 0), strong: arg('strong', 0), rogue: process.argv.includes('--rogue'), twin: arg('twin', 0), ...(from ? { from: savedBytes(new Uint8Array(readFileSync(from))) } : {}),
-    ...(from && existsSync(from.replace(/end\.json$/, 'memory.json')) && /end\.json$/.test(from) ? { memory: JSON.parse(readFileSync(from.replace(/end\.json$/, 'memory.json'), 'utf8')) } : {}),
+  const warp = text('warp')?.split(',').map(Number), gifts = text('give')?.split(',').map(Number);
+  if (warp) console.log(`WARP RUN: the party is put on level ${warp[0]} by a debug command${gifts ? `, and given item ${gifts}` : ''}${arg('fill', -1) >= 0 ? `, and its packs filled with item ${arg('fill', -1)}` : ''}${arg('strong', 0) ? `; STRENGTHENED by ${arg('strong', 0)} hit points` : ''}${arg('xp', 0) ? `; STRENGTHENED by ${arg('xp', 0)} experience` : ''}`);
+  const p = new (warp ? WarpPlayer : LongPlayer)(E, world, {
+    ...(warp ? { warp: { level: warp[0]!, ...(warp.length > 2 ? { x: warp[1], y: warp[2] } : {}), ...(gifts ? { give: gifts } : {}), ...(arg('fill', -1) >= 0 ? { fill: arg('fill', -1) } : {}), brawl: process.argv.includes('--brawl') } } : {}),
+    seed, steps: arg('steps', 20000), seconds: arg('seconds', 0), strong: arg('strong', 0), xp: arg('xp', 0), rogue: process.argv.includes('--rogue'), twin: arg('twin', 0), ...(from ? { from: savedBytes(new Uint8Array(readFileSync(from))) } : {}),
+    ...(from && !warp && existsSync(from.replace(/end\.json$/, 'memory.json')) && /end\.json$/.test(from) ? { memory: JSON.parse(readFileSync(from.replace(/end\.json$/, 'memory.json'), 'utf8')) } : {}),
     ...(process.argv.includes('--log') ? { log: (l: string) => console.log(l) } : {}),
     ...(out ? { keep: (n: string, b: Uint8Array) => writeFileSync(`${out}/seed${seed}-${n}.json`, b) } : {}),
   });

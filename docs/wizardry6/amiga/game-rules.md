@@ -1314,6 +1314,17 @@ A script that runs all 8 entries without ending returns the D0 of its last case:
 
 `LAB_1835(msg, arg)` (CODE+0x41fdc): a text window (1, 1, 0x26, 0x17) with messages msg, msg + 1, ... until one is missing, then a blinking marker until a key or click (Return); arg 0..2 sets bit arg of every member's +408, puts the party at a fixed place of level 12 and returns 1 (state 6); arg 3 returns 1; else 0.
 
+> **The ends of the game (2026-12-24, harness + data).** Args 0, 1 and 2 are the game's three endings: there is no other "won" state, picture or module (the graveyard picture
+> belongs to a lost party; code). Three persons on level 13 each have one script with such a case 41; it is reached through what is said to them. The text stands on the whole
+> screen until Return or a click, every member's +408 gets the ending's bit (the character sheet puts a sign beside the level of a member who has one, CODE+0x31ebe; it is kept in the saved record), and the party
+> stands on level 12 outside, free to go on, save or quit. Arg 3 is one person's long text on level 11, with no mark and no move. Case 40 puts the party on level 13.
+>
+> The picture is harness-verified whole (`npc_scene.py closing`): the window (1, 1, 38 x 23, priority 0x1e, no border) over the play screen, each line by `LAB_1831` (CODE+0x41f62:
+> every leading `!` skips a line; the text centred at 19 - (length + 1) / 2, or behind a `^` at the last line's column), the mark at column 37 of row A4-8800 = 0x15: tile 0x7e
+> or a blank, first drawn on the eleventh pass and then every eleventh (two drawn, two blank); a pass is two 10 ms waits. Only Return ends it among the keys. No scene step runs meanwhile. The close
+> gives rows 18 and 24 back whether or not they had been taken. Port: `npc-talk.ts` `closingScreen`, `npc-script.ts` `closingText`. The remake used to pass over this
+> screen at once (its lines only went to the log), so the game's end was not seen.
+
 ### 23.5 The event triggers `LAB_18A5(member, event, w, b1, b2)` (harness)
 
 CODE+0x4343c. The NPC record's 8 triggers (+16: word, byte, byte, event, script). Event 2 (a gift) adds (w << 8) + b1 to `-8812` and runs the first event-2 trigger whose threshold (word << 8) + byte it reaches, clearing the sum. Other events run the first trigger whose word, byte and byte equal w, b1, b2 (0 in the call = any; for event 1 a trigger word 0 makes w 0 for the triggers after it). Callers: the meeting's end (6 after FIGHT, 7 otherwise; the return is ignored) and five sites in the action routines not ported yet, passing events 1, 2, 3, 4 and 10 (code; which action passes which is for rounds 3-4). Only the first is reached in this round.
@@ -1335,9 +1346,13 @@ CODE+0x410cc. With one member it answers 0. Else a window (0, 19, 19, 5) lists t
 
 ### 23.8 In the remake
 
-`remake/npc-run.ts` runs the always-run scripts (+126..133) and the closing triggers through the ports on section 6 of the user's `scenario.dbs` (`image.ts` `SEC6`); the member pick is `memberPick` on the meeting's screen, taking the game's keys and clicks (the `npcPick` command is gone; a round-1 save holding picks replays with the old stand-in). After the meeting the party's pose follows the globals a script wrote (cases 8, 36, 37, 40, 41; `npc-moved`, a level change runs the level load). The scripts' messages are reported as `message` events. Engine choices: the talk unit's reply (JT -32172) answered 0 until pass 19 (24.7); `LAB_1835` does not wait for its key; a call depth guard of 32 (the game has none); the scene, picture, delay and box calls are not drawn.
+`remake/npc-run.ts` runs the always-run scripts (+126..133) and the closing triggers through the ports on section 6 of the user's `scenario.dbs` (`image.ts` `SEC6`); the member pick is `memberPick` on the meeting's screen, taking the game's keys and clicks (the `npcPick` command is gone; a round-1 save holding picks replays with the old stand-in). After the meeting the party's pose follows the globals a script wrote (cases 8, 36, 37, 40, 41; `npc-moved`, a level change runs the level load). The scripts' messages are reported as `message` events. Engine choices: the talk unit's reply (JT -32172) answered 0 until pass 19 (24.7); `LAB_1835` waits as the game's since 2026-12-24, its mark lit without blinking; a call depth guard of 32 (the game has none); the scene, picture, delay and box calls are not drawn.
+
+Two meetings can end within one command (case 40 puts the party before somebody who speaks, pauses and is done without asking): each is replayed in turn (`npc-view.ts` `MeetingQueue`).
 
 ### 23.9 Rerun
+
+The closing text: `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc_scene.py closing tools/wizardry6/oracle/npc-scene-closing-vectors.json --n 40 --seed 3`, `... npc-scene-closing-retail.json --n 15 --seed 9 --retail` (made-up text; hashes); a set of 300 (seed 77) was equal too. Test: `__tests__/npc-scene.test.ts` (`W6_NPC_SCENE_CLOSING`), `remake/longplay.test.ts`.
 
 `tools/wizardry6/oracle/.venv/bin/python tools/wizardry6/oracle/npc.py script tools/wizardry6/oracle/npc-script-vectors.json --n 250 --seed 1`, `... menu .../npc-pick-vectors.json --n 60 --seed 7 --pick`, `... menu .../npc-pick-retail.json --n 30 --seed 11 --retail --pick`. Test: `npx vitest run --maxWorkers=2 tools/wizardry6/__tests__/npc-script.test.ts tools/wizardry6/__tests__/npc.test.ts tools/wizardry6/remake/npc.test.ts` (larger sets: `W6_NPC_SCRIPT`, `W6_NPC_PICK`).
 

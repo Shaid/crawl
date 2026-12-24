@@ -31,7 +31,7 @@ import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
 import { W6CombatScene, VIEW_RECT, FRAME_MS } from './combat-view';
 import { recordRound, type RoundFrame } from './round-view';
 import { W6ChestScene, type ChestReplay } from './chest-view';
-import { W6NpcScene, npcTimeline, type NpcReplay } from './npc-view';
+import { W6NpcScene, MeetingQueue, meetingEnd, npcTimeline, type NpcReplay } from './npc-view';
 import { W6SoundPlayer, sec9Files, DOOR_SOUNDS } from './sound';
 import { A4 } from './image';
 
@@ -128,8 +128,10 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   // boxes); the engine is already past it, so what follows waits and the view shows `shot`
   const seq: W6Event[] = [];
   let shot: ViewShot | null = null, seqWait = 0;
+  // the view an ended meeting was held in, while its last command still plays (its script may have put the party elsewhere)
+  let npcShot: ViewShot | null = null;
   const scanning = () => seq.length > 0 || seqWait > 0;
-  const poseOf = (v: W6View): Pose => { const p = doorAnim ? doorAnim.pose : shot ? shot.pose : v.pose; return { level: p.level, x: p.x, y: p.y, facing: p.facing as 0 | 1 | 2 | 3 }; };
+  const poseOf = (v: W6View): Pose => { const p = doorAnim ? doorAnim.pose : (shot ?? npcShot)?.pose ?? v.pose; return { level: p.level, x: p.x, y: p.y, facing: p.facing as 0 | 1 | 2 | 3 }; };
   const doorFrame = (): number => (doorAnim ? (doorAnim.ms < DOOR_FRAME_MS ? 1 : 2) : 0);
   // the walker draws the 3D view on its own canvas; the shell's canvas shows the game's play screen (screen.ts) with the view in its window. Without the user's
   // WFONT / WPORT files the walker's picture is shown as before.
@@ -149,6 +151,7 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   let playing: { frames: RoundFrame[]; steps: number; t0: number; at: number } | null = null;
   // in an NPC meeting: its picture, slides and pauses (npc-view.ts), on its own layer; kept after the meeting ends until its last command has played
   let npc: W6NpcScene | null = null, npcSig = '';
+  const meetings = new MeetingQueue<W6Event>();
   let chest: W6ChestScene | null = null;
   // WIZARD EYE's map is on screen (wizard-eye.ts): it lies on the 3D view, so the view window is the drawing BitMap's and is drawn again with each torch frame
   let eye = false;
@@ -197,8 +200,8 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
   // the live inputs of the view renderer (game-rules 21.1): the maze block in memory for the level shown, the torch and door frames
   const attach = (gv: GameView) => (gv instanceof Wizardry6View ? () => {
     const st = ctx.state() as W6State;
-    const lv = shot ? shot.pose.level : st.pose?.level;
-    gv.setLive({ planes: lv === gv.levelId && st.mode !== 'create' ? (shot ? shot.planes() : viewPlanes(st)) : undefined, torchFrame: toggle, doorFrame: doorFrame() });
+    const seen = shot ?? npcShot, lv = seen ? seen.pose.level : st.pose?.level;
+    gv.setLive({ planes: lv === gv.levelId && st.mode !== 'create' ? (seen ? seen.planes() : viewPlanes(st)) : undefined, torchFrame: toggle, doorFrame: doorFrame() });
   } : undefined);
   // the game's screens of a new game: the party menu, the roster menu and the creation screens (game-rules 35-37)
   const atMenu = (st: W6State) => st.mode === 'create' && !!st.pm && !!st.world.screenFiles;
@@ -276,8 +279,19 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       }
       if (doors) { held.push(...evs); walkerRender(view, fr); show(g, doors.pic.screen); return; }
       if (doorAnim) { held.push(...evs); evs = []; } else if (held.length) evs = [...held.splice(0), ...evs];
+      // a meeting that ended plays out, on the view it was held in, before what came after it
+      const turn = meetings.take(evs, !!npc?.ending && npc.busy(), scanning() || layer.busy());
+      evs = turn.evs;
+      if (turn.released && live) {
+        // the party stands elsewhere: the meeting's windows are gone before anything is shown there
+        npcShot = null; lastKey = '';
+        const pic = playScreenOf({ ...st0, mode: 'explore', npc: null }, sidestep, undefined, toggle);
+        if (pic) { live = { screen: pic.screen, windows: pic.windows }; layer.rebuilt(st0, live); layer.version++; }
+      }
+      const last = evs.find(meetingEnd);
+      if (last) npcShot = (last.replay as NpcReplay).shot ?? null;
       // a scan that shows something: its events one after the other; the rest of the command waits behind them
-      if (scanning() || (shot && layer.busy()) || evs.some(e => e.what === 'view')) {
+      if (scanning() || shot || evs.some(e => e.what === 'view')) {   // also once more after a box that came last, to give the view back
         seq.push(...evs);
         const out: W6Event[] = [];
         evs = out;
@@ -370,16 +384,19 @@ export function createW6View(ctx: ViewContext): Promise<ViewSurface> {
       } else menu = null;
       if (st.mode === 'create' || !st.world.screenFiles) { lastKey = ''; live = null; g.drawImage(off, 0, 0); return; }
       // the meeting's scene: made at the meeting's start (a view made mid-meeting plays what came before at once); its calls re-read after each command
-      const ended = evs.find(e => (e.what === 'npc-left' || e.what === 'npc-fight') && e.replay) as (W6Event & { replay: NpcReplay }) | undefined;
-      if (st.mode === 'npc' && st.npc) {
+      const met = evs.some(e => e.what === 'npc'), ended = evs.find(meetingEnd);
+      if (ended && (npc || met)) {
+        if (!npc || npc.ending) npc = new W6NpcScene(st);
+        npc.finish(st, ended.replay as NpcReplay); npcSig = '';
+      }
+      if (npc?.ending && !npc.busy()) npc = null;
+      if (st.mode === 'npc' && st.npc && !npc?.ending && !meetings.waiting) {
         const sig = `${st.npc.rng0.join(',')}:${st.npc.inputs.length}`;
-        if (!npc) { npc = new W6NpcScene(st); npc.update(st, npcTimeline(st.m, st.npc, npcDeps(st)), !evs.some(e => e.what === 'npc')); npcSig = sig; }
+        if (!npc) { npc = new W6NpcScene(st); npc.update(st, npcTimeline(st.m, st.npc, npcDeps(st)), !met); npcSig = sig; }
         else if (sig !== npcSig) { npc.update(st, npcTimeline(st.m, st.npc, npcDeps(st))); npcSig = sig; }
-      } else if (ended && (npc || evs.some(e => e.what === 'npc'))) {
-        if (!npc) npc = new W6NpcScene(st);
-        npc.finish(st, ended.replay); npcSig = '';
       }
       if (npc && st.mode !== 'npc' && !npc.busy()) npc = null;
+      if (!npc) npcShot = null;
       // the treasure module (victory lines, chest, hand-out): its pauses and the chest picture's frames (chest-view.ts); after it returns, the last pauses on the state before
       const done = evs.find(e => e.what === 'chest-done' && e.replay) as (W6Event & { replay: ChestReplay }) | undefined;
       if (done) {

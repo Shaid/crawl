@@ -809,3 +809,33 @@ export function* talkPrintAt(c: NpcCtx, io: TalkIO, fx: Effect[], addr: number, 
   yield* printText(t, cstrMem(c.m, addr), colour);
   newline(t);
 }
+
+// ---- the closing text's screen (LAB_1835, script case 41: the endings of the game, and one person's long text) --------------------------------
+/**
+ * LAB_1835's picture (CODE+0x41fdc, harness: oracle/npc_scene.py closing): a window (1, 1, 38, 23) over the whole play screen, the messages line by line by LAB_1831
+ * (CODE+0x41f62: `!` skips a line, then the text centred, or behind `^` at the last line's column), a mark blinking in the bottom right corner (`mark`: phases 0 and 1
+ * a blank, 2 and 3 tile 0x7e; it starts at 3 and goes on every eleventh pass of 2 x 10 ms), and at the end the window gone with rows 18 and 24 given back. The wait
+ * takes Return or a click; the engine shows the mark lit (its blinking is the shell's time, not drawn).
+ */
+export function closingScreen(c: NpcCtx, io: TalkIO): { open(): void; line(msg: number): void; mark(phase: number): void; wait(): Gen<void>; close(): void } {
+  const { s, ws } = io.ui, G = (d: number) => c.a4 + d, s16 = (v: number) => (v << 16) >> 16;
+  let w: W6Win | null = null;
+  const mark = (phase: number): void => { s.gotoxy(w!, 0x25, c.m.u16(G(-8800))); if (phase < 2) s.putText(w!, 0x20, 1); else s.putTile(w!, 0x7e, 1); };
+  return {
+    open: () => { w = s.create(1, 1, 0x26, 0x17, 0x1e, 1, 0, 1); },
+    line: (msg) => {
+      const b = new Uint8Array(81);
+      load({ c, io, fx: [] }, msg, b);
+      let o = 0;
+      while (b[o] === 0x21) { o++; c.m.w16(G(-10898), c.m.u16(G(-10898)) + 1); }
+      let x = 19 - Math.trunc((strlen(b, o) + 1) / 2);
+      if (b[o] === 0x5e) { o++; x = s16(c.m.u16(G(-10900))); }
+      s.gotoxy(w!, x & 0xffff, c.m.u16(G(-10898)));
+      c.m.w16(G(-10900), x); c.m.w16(G(-10898), c.m.u16(G(-10898)) + 1);
+      s.putsText(w!, b.subarray(o), c.m.u16(G(-31918)));
+    },
+    mark,
+    wait: function* () { mark(3); yield* moreWait({ c, io, fx: [] }); },
+    close: () => { if (w) s.destroy(w, 0); w = null; s.end(ws.row18); s.end(ws.row24); },
+  };
+}

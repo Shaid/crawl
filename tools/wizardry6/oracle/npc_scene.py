@@ -15,6 +15,10 @@ Families:
          calls LAB_1764 / LAB_1709 / LAB_1774 are logged stubs (the display's hash at each wait, as it stands: no flush, the grid word at each frame).
   pause  the pause LAB_1796(n) (CODE+0x406b8): n x 10 scene steps LAB_1769 (a counting stub), ended by the mouse button (JT -32604) or
          Return (JT -32538 / -32532; another key is read and dropped), with the input flush JT -32526.
+  closing  the closing text LAB_1835(msg, arg) (CODE+0x41fdc; script case 41: the game's endings) whole, with its window, line printer LAB_1831,
+         blinking mark and the close, with or without the talk unit's window (LAB_182F) open before it, on synthetic messages. The polls (mouse JT
+         -32604, key ready -32538, key -32532) are scripted by pass; logged: the display at every pass where it changed; the display after the next
+         flush, the position and state words, every member's +408 and the return.
   meeting  (pass 23, w6-npc-scene-rng) a whole meeting with the scene live: npc.py's menu family (LAB_1A1F whole on the play screen, LAB_19EB,
          LAB_17BB, LAB_178E; the member pick and the scripts answered by the agent; LAB_1A13 / LAB_1A0D / LAB_1A1A, the box, the talk unit and the
          other actions no-ops) with LAB_194A (picture, LAB_1709, sound choice, LAB_1776(0)), the frame machine LAB_1769 in the input waits and
@@ -27,7 +31,7 @@ the sample loader LAB_1737 (file I/O into the sound buffer; logged with its numb
 
 Committed vectors hold no retail bytes (synthetic fonts, portraits, text, pictures, section-8 records); --retail runs (the user's fonts,
 MON<NN>.PIC and section-8 records; made-up NPC records and messages) keep hashes only.
-Usage: npc_scene.py scene|box|pause|meeting OUT.json [--n N] [--seed S] [--retail]
+Usage: npc_scene.py scene|box|pause|closing|meeting OUT.json [--n N] [--seed S] [--retail]
 """
 import base64, json, os, random as pyrandom, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -58,7 +62,7 @@ class EmuS(Emu3):
         self.snap = False
 
     def _sample(self, e, ap):
-        # LAB_1737's first instruction (MOVE.W 8(A5),-15098(A4)) is kept; the rest is file I/O into the sound buffer
+        # LAB_1737's first instruction (it stores its argument in A4-15098) is kept; the rest is file I/O into the sound buffer
         self.w16(self.a4(-15098), self.r16(ap))
         self.log.append(['sample', self.r16(ap)])
         return 0
@@ -231,6 +235,62 @@ def make_box(r, retail):
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------
+# closing
+
+CLOSE_WORDS = (-10900, -10898, -8800, -18338, -18336, -18334, -18332, -18330, -18340, -18328, -18610, -18608)
+
+
+def run_closing(v, files):
+    e = setup(v, files, EmuS)
+    e.call(FLUSH)
+    e.missing = True
+    if v.get('colour') is not None: e.w16(e.a4(-31918), v['colour'])
+    e.w16(e.a4(-10900), 0x55); e.w16(e.a4(-10898), 0x33)
+    for d in CLOSE_WORDS[3:]: e.w16(e.a4(d), 0x1111)
+    e.w32(e.a4(-7876), 0)
+    n = len(v['party'])
+    for i in range(6): e.w8(e.a4(-17514) + 0x1b0 * i, v['bits'][i])
+    if v['open']: e.call(c_off('LAB_182F'))
+    ev = {int(k): x for k, x in v['events'].items()}
+    st = {'pass': -1, 'last': None, 'flush': 0}
+    log = []
+
+    def mouse(e_, ap):
+        st['pass'] += 1
+        p = sha(e.picture())
+        if p != st['last']: st['last'] = p; log.append([st['pass'], p])
+        if st['pass'] > 400: raise RuntimeError('no end')
+        x = ev.get(st['pass'])
+        return 1 if x and x[0] == 'mouse' else 0
+    install_cfunc(e, 0xeb4, mouse)
+    install_cfunc(e, 0x23cc, lambda e_, ap: 1 if (ev.get(st['pass']) or [''])[0] == 'key' else 0)
+    install_cfunc(e, 0x24fc, lambda e_, ap: ev[st['pass']][1])
+    install_cfunc(e, 0x253a, lambda e_, ap: st.__setitem__('flush', st['flush'] + 1) or 0)
+    ret = e.call(c_off('LAB_1835'), [v['msg'], v['arg']]) & 0xffff
+    after = sha(e.picture())
+    e.call(FLUSH)
+    return {'log': log, 'passes': st['pass'], 'waits': e.waits, 'after': after, 'final': sha(e.picture()), 'words': [e.r16(e.a4(d)) for d in CLOSE_WORDS],
+            'out': [e.r8(e.a4(-17514) + 0x1b0 * i) for i in range(6)], 'open2': 1 if e.r32(e.a4(-7876)) else 0, 'ret': ret}
+
+
+def make_closing(r, retail):
+    v = make_vector(r, retail)
+    msg = r.choice([0x3000, 0x3100]) + r.randrange(0, 200)
+    for k in range(r.choice([0, 1, 2, 5, 9, 14, 18])):
+        t = '!' * r.choice([0, 0, 0, 0, 1, 1, 2]) + r.choice(['', '', '', '^'])
+        words = []
+        while len(' '.join(words)) < r.randrange(0, 32): words.append(''.join(r.choice(SYLL[:-1]) for _ in range(r.randrange(1, 4))))
+        v['msgs'][str(msg + k)] = (t + ' '.join(words))[:37]
+    ev = {}
+    for _ in range(r.choice([0, 1, 2])): ev[str(r.randrange(0, 70))] = ['key', r.choice([0x20, 0x41, 0x8d, 0x0b])]
+    ev[str(r.randrange(70, 90) if r.random() < .5 else r.randrange(0, 60))] = r.choice([['mouse'], ['key', 0x0d]])
+    ev['95'] = ['mouse']
+    v.update(msg=msg, arg=r.choice([0, 1, 2, 3, 4, 9]), open=r.random() < .5, bits=[r.randrange(256) for _ in range(6)], events=ev,
+             colour=None if retail else r.choice([1, 5, 12, 15]))
+    return v
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
 # pause
 
 def run_pause(v):
@@ -372,7 +432,7 @@ def make_meeting(r, pool):
 def main():
     import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument('kind', choices=['scene', 'box', 'pause', 'meeting']); ap.add_argument('out')
+    ap.add_argument('kind', choices=['scene', 'box', 'pause', 'closing', 'meeting']); ap.add_argument('out')
     ap.add_argument('--n', type=int, default=40); ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--retail', action='store_true')
     a = ap.parse_args()
@@ -407,6 +467,9 @@ def main():
         if a.kind == 'scene':
             v = make_scene(r, a.retail, pool)
             res = run_scene(v, files, *pool)
+        elif a.kind == 'closing':
+            v = make_closing(r, a.retail)
+            res = run_closing(v, files)
         else:
             v = make_box(r, a.retail)
             res = run_box(v, files)

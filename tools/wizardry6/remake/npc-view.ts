@@ -20,9 +20,9 @@ import { SD, frame, frameStep, initAnim, loadPicture, pauseSteps, slideSteps, st
 import type { NpcSceneHooks } from '../npc';
 import { PLANE, type W6Screen, type W6PlayWindows } from '../screen';
 import { centred } from '../msgwin';
-import type { Mem } from '../combat';
+import { Mem } from '../combat';
 import { A4 } from './image';
-import { npcDeps, seedToRng, SCENE_BASE, type W6State } from './engine';
+import { npcDeps, seedToRng, SCENE_BASE, type ViewShot, type W6State } from './engine';
 import { runNpc, type NpcDeps, type NpcInfo } from './npc-run';
 import type { MenuBytes } from './menu';
 import { OverlayBytes, VIEW_RECT } from './combat-view';
@@ -66,12 +66,31 @@ export class UndoMem extends OverlayBytes {
   s16(a: number): number { return (this.u16(a) << 16) >> 16; }
   w32(a: number, v: number): void { this.w16(a, v >>> 16); this.w16(a + 2, v); }
 }
-export interface NpcReplay { info: NpcInfo; undo: [number, number][] }
+/** `at` / `bytes`: the engine's memory before the commit; `shot`: the view the meeting is held in */
+export interface NpcReplay { info: NpcInfo; at: Uint32Array; bytes: Uint8Array; shot?: ViewShot }
 /** the state as it stood before the meeting's last command was committed: in the meeting, with its inputs (display only) */
 export function stateBefore(st: W6State, r: NpcReplay): W6State {
-  const m = new UndoMem(st.m);
-  for (const [a, v] of r.undo) m.w8(a, v);
-  return { ...st, m: m as unknown as Mem, mode: 'npc', npc: r.info };
+  const m = new Mem({}, true);
+  r.at.forEach((a, k) => m.b.set(a, r.bytes[k]!));
+  return { ...st, m, mode: 'npc', npc: r.info };
+}
+
+type Ev = { what: string; replay?: unknown };
+/** a meeting's end with its replay */
+export const meetingEnd = (e: Ev): boolean => (e.what === 'npc-left' || e.what === 'npc-fight') && !!e.replay;
+
+/** what a command brought, one meeting at a time: the events up to a meeting's end first, the rest (the place a script put the party, a scan there, the next meeting) once its scene has played */
+export class MeetingQueue<E extends Ev> {
+  private later: E[] = [];
+  /** `playing`: the scene of an ended meeting still runs; `scan`: a cell scan or a message box does. `released`: what waited behind a meeting comes now */
+  take(evs: readonly E[], playing: boolean, scan: boolean): { evs: readonly E[]; released: boolean } {
+    if (playing || (scan && this.later.length)) { this.later.push(...evs); return { evs: [], released: false }; }
+    const released = this.later.length > 0, all = released ? [...this.later.splice(0), ...evs] : evs, k = all.findIndex(meetingEnd);
+    if (k < 0 || k + 1 === all.length) return { evs: all, released };
+    this.later = all.slice(k + 1);
+    return { evs: all.slice(0, k + 1), released };
+  }
+  get waiting(): boolean { return this.later.length > 0; }
 }
 
 type Cur = { kind: 'slide'; gen: Generator<number, void, void> } | { kind: 'pause'; left: number };
@@ -125,7 +144,7 @@ export class W6NpcScene {
             d[p * PLANE + (R.y + y) * 40 + (R.x >> 3) + xb] = v;
           }
         },
-        present: () => { const t = this.target; if (t) t.screen.present(t.windows.view); },
+        present: () => { const t = this.target; if (t && !this.covered()) t.screen.present(t.windows.view); },
         sound: n => { this.sounds.push(n); this.onSound?.(n); },
         wait: () => {},
         section8: p => this.deps.section8(p),
@@ -210,12 +229,16 @@ export class W6NpcScene {
     }
   }
 
+  /** a window lies over the view (the closing text LAB_1835 fills the screen, and its wait loop runs no scene step): the picture stands still behind it */
+  private covered(): boolean { const t = this.target; return !!t && !t.screen.owns(t.windows.view, t.windows.view.x, t.windows.view.y); }
+
   /** a whole frame now (after the screen was rebuilt) */
   draw(): void { if (this.target && this.opened) frame(this.ctx()); }
 
   /** advance by `dtMs`: the slides and pauses in order, then idle scene steps; true when the picture changed */
   tick(dtMs: number): boolean {
     if (!this.target) return false;
+    if (this.covered() && !this.busy()) { this.acc = 0; return false; }
     this.acc = Math.min(this.acc + dtMs, 1000);
     let changed = false;
     for (let guard = 0; guard < 2000 && this.acc > 0; guard++) {

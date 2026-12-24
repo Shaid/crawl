@@ -1,12 +1,14 @@
 /**
  * What the long play found and fixed (docs/wizardry6/remake-audit-2026-12.md, "Long play"), and a short game of the player itself (longplay.ts), on the user's files
- * (skipped without them). Run: `npx vitest run tools/wizardry6/remake/longplay.test.ts`.
+ * (skipped without them). Also what the warp runs on the deep levels found ("Deep levels (by warp)"). Run: `npx vitest run tools/wizardry6/remake/longplay.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
-import { makeEngine, npcRun, type W6Cmd, type W6Event, type W6State, type W6World } from './engine';
+import { makeEngine, npcDeps as depsOf, npcRun, type W6Cmd, type W6Event, type W6State, type W6World } from './engine';
 import { haveLevels, haveRetail, loadAssets, retailFiles, RETAIL_DIR } from './node-files';
-import { A4, L3_BASE, L3_STRIDE } from './image';
-import { LongPlayer, offeredClasses, PLAYER_CMDS } from './longplay';
+import { A4, L3_BASE, L3_STRIDE, SEC5, SEC6 } from './image';
+import { LongPlayer, offeredClasses, PLAYER_CMDS, WarpPlayer } from './longplay';
+import { MeetingQueue, meetingEnd, npcTimeline, stateBefore, type NpcReplay } from './npc-view';
+import { playScreenOf } from './screen-view';
 import { tryMove } from '../movement';
 import { removeRow } from '../npc-script';
 import { bareHand } from '../camp-magic';
@@ -118,4 +120,85 @@ describe.skipIf(!have)('W6 long play', () => {
     expect(r.saves).toBeGreaterThan(0);
     expect(r.fights.won).toBeGreaterThan(0);
   }, 300_000);
+
+  /** the person's records and scripts as the user's file has them: [person, script of theirs, its live entries] */
+  const scripts = (): { npc: number; script: number; at: number; cases: { op: number; arg: number; c: number }[] }[] => {
+    const sc = world.scenario, out = [];
+    for (let npc = 0; npc < 32; npc++) for (let k = 1; k < 20; k++) {
+      const r = SEC5.off + npc * SEC5.size, at = (sc[r + 64 + 2 * k]! << 8) | sc[r + 65 + 2 * k]!, cases = [];
+      if (!at || at >= 400) continue;   // 400 records (game-rules 23.1)
+      for (let e = 0; e < 8; e++) { const o = SEC6.off + 32 * at + 4 * e; if (!sc[o + 3]) break; cases.push({ op: (sc[o]! << 8) | sc[o + 1]!, arg: sc[o + 2]!, c: sc[o + 3]! }); }
+      out.push({ npc, script: k, at, cases });
+    }
+    return out;
+  };
+  /** a world in which that person says that script at once (no question is answered: the test changes who speaks when, not what is right) */
+  const saying = (npc: number, script: number): W6World => {
+    const sc = world.scenario.slice(), at = SEC5.off + npc * SEC5.size + 126;
+    for (let k = 0; k < 8; k++) sc[at + k] = k ? 0 : script;
+    return { ...world, scenario: sc };
+  };
+  const covered = (st: W6State): boolean => { const t = npcRun(st).target; return !t.screen.owns(t.windows.view, t.windows.view.x, t.windows.view.y); };
+
+  it('the ends of the game: the closing text fills the screen and waits, then every member is marked and the party stands outside', () => {
+    const ends = scripts().filter(q => q.cases.some(e => e.c === 41 && e.arg <= 2));
+    expect(ends.map(q => q.cases.find(e => e.c === 41)!.arg).sort()).toEqual([0, 1, 2]);
+    for (const q of ends) {
+      const w = saying(q.npc, q.script), st = E.newGame(w, 4, { start: 'stub' }), arg = q.cases.find(e => e.c === 41)!.arg;
+      run(st, { kind: 'warp', level: 13, x: 10, y: 5 }, { kind: 'meet', npc: q.npc });
+      let shown = 0;
+      for (let k = 0; k < 40 && st.mode === 'npc'; k++) {
+        if (covered(st)) {
+          shown++;
+          expect(what(run(st, { kind: 'menuKey', key: 0x20 }))).not.toContain('npc-left');    // another key does not end it
+          expect(playScreenOf(st)!.indices).not.toEqual(playScreenOf({ ...st, npc: null, mode: 'explore' })!.indices);
+        }
+        run(st, { kind: 'menuKey', key: 13 });
+      }
+      expect(shown).toBe(1);
+      expect(st.mode).toBe('explore');
+      expect(st.pose.level).toBe(12);
+      for (let i = 0; i < st.m.u16(A4 - 15306); i++) expect((st.m.u8(REC(i) + 408) >> arg) & 1).toBe(1);
+      expect(E.save(E.restore(w, E.save(st)))).toEqual(E.save(st));
+    }
+  }, 120_000);
+
+  it('a script that puts the party before someone else, who speaks and is done at once: both are played', () => {
+    const q = scripts().find(x => x.cases.some(e => e.c === 40) && x.cases.every(e => e.c === 1 || e.c === 40))!, st = E.newGame(saying(q.npc, q.script), 4, { start: 'stub' });
+    const log = run(st, { kind: 'warp', level: 9, x: 34, y: 18 }, { kind: 'meet', npc: q.npc });
+    let last: W6Event[] = log;
+    for (let k = 0; k < 40 && st.mode === 'npc'; k++) last = run(st, { kind: 'menuKey', key: 13 });
+    expect(st.pose.level).toBe(13);
+    const ends = last.filter(meetingEnd).map(e => e.replay as NpcReplay);
+    expect(ends.length).toBe(2);
+    // each replay is its own meeting's, though the second one has written on what the first reads
+    const ops = ends.map(r => npcTimeline(stateBefore(st, r).m, r.info, depsOf(st)));
+    expect(JSON.stringify(ops[0])).not.toBe(JSON.stringify(ops[1]));
+    expect(ends.map(r => stateBefore(st, r).m.s16(A4 - 15102))[0]).toBe(q.npc);
+    expect(ends.map(r => stateBefore(st, r).m.s16(A4 - 15102))[1]).not.toBe(q.npc);
+    for (const o of ops) expect(o.filter(x => x.k === 'pause').length).toBeGreaterThan(0);
+    // in the shell: one after the other, each on the view it was held in, and what follows only once the scene before it is over
+    const queue = new MeetingQueue<W6Event>(), got: string[][] = [], first = queue.take(last, false, false).evs;
+    got.push(what(first as W6Event[]));
+    expect(queue.take([], true, false).evs).toEqual([]);       // its scene still plays
+    expect(queue.take([], false, true).evs).toEqual([]);       // a box is open
+    const second = queue.take([], false, false);
+    got.push(what(second.evs as W6Event[]));
+    expect(second.released).toBe(true);
+    for (const g of got) { expect(g.filter(x => x === 'npc-left').length).toBe(1); expect(g.at(-1)).toBe('npc-left'); }
+    expect(got[1]).toContain('npc');
+    expect(ends.map(r => r.shot!.pose.level)).toEqual([9, 13]);
+    expect([...got.flat(), ...what(queue.take([], false, false).evs as W6Event[])]).toEqual(what(last));
+    expect(queue.waiting).toBe(false);
+  }, 120_000);
+
+  it('a warp run is another player: it says so in its result, and a normal run has no such entry', () => {
+    const p = new WarpPlayer(E, world, { seed: 1, steps: 300, from: E.save(E.newGame(world, 4, { start: 'stub' })), warp: { level: 7 } }), r = p.run();
+    expect(r.warp?.level).toBe(7);
+    expect(r.warp!.landings.length).toBeGreaterThan(0);
+    expect(r.warp!.entered).toBeGreaterThan(0);
+    expect(r.findings).toEqual([]);
+    expect(new LongPlayer(E, world, { seed: 1, steps: 1 }).run().warp).toBeUndefined();
+    expect(() => p.send({ kind: 'warp', level: 7, x: 0, y: 0 })).toThrow(/not a player/);
+  }, 120_000);
 });
