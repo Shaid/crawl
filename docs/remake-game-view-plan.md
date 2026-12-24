@@ -1,8 +1,10 @@
 # Plan: a common "game view" layer for the remakes
 
-> **Status: PROPOSAL (2026-12-24), not approved, nothing built.** Written by a planning agent (Fable). Checked against the code afterwards: `MmClassicView` is built only by the two
-> MM adapters; MM2's auto-map mark is gated by skill 3 and marks only the party's square; Black Crypt's overview opens only under Wizard Sight; the walker debug panel fills as you
-> walk. The rest was not re-checked. Section 7 holds three questions for the user.
+> **Status: APPROVED by the user (2026-12-24); phase 1 in progress.** Written by a planning agent (Fable). Main claims checked against the code afterwards; the rest was not re-checked.
+>
+> **Decisions (section 7's questions, all as recommended):** (1) Black Crypt's shared map opens only while Wizard Sight is active, as in the original; viewing the recorded map at any
+> time is an assist. (2) An empty map says what unlocks it, in remake wording, with the game's own name for the spell or skill only when read from the user's files. (3) The walker debug
+> views go behind assist or `?debug=1` (phase 2).
 
 All paths are under `/home/ctemplet/Development/crawl` unless they start with `~`.
 
