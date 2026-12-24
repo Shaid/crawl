@@ -13,6 +13,8 @@ The package is a directory the project owner can run `crypt.exe` from:
 | `maindung.gam` | `bclib.maindung.convert(data/blackcrypt/amiga/bcdfs)` — all 13 maps, 171,005 B |
 | `clipper.clp` | stock demo `clipper.clp`, or `--clipper PATH` (e.g. the Phase 3 injector's output) |
 | `Config.dat` | stock demo `Config.dat` |
+| `bcdfu`, `bcdfv`, `ending-*.pcm` | the user's Amiga epilogue files and its three songs rendered from them (`scripts/crypt_ending/`), read by the ending |
+| `ending-preview.exe` | the same program, but New Game goes straight to the ending |
 | `orig<N>.gam` | only with `--orig-slot N`: `maindung[52:]`, 170,953 B |
 
 **Why `orig<N>.gam` drops 52 bytes.** On New Game, `fcn.00401fa0` reads
@@ -36,6 +38,7 @@ the package — it is derived copyrighted game data.
 import argparse
 import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -170,6 +173,13 @@ def main() -> int:
             print(f'error: slot {n} out of range 1..9', file=sys.stderr)
             return 1
         (out / f'orig{n}.gam').write_bytes(full[OFFSET_TABLE_BYTES:])
+
+    (out / 'ending-preview.exe').write_bytes(patch_crypt_exe_add_ending.preview(exe))
+    for n in ('bcdfu', 'bcdfv'):
+        shutil.copyfile(AMIGA_BCDFS.parent / n, out / n)
+    songs = subprocess.run(['npx', 'tsx', str(ROOT / 'scripts/crypt_ending/render-music.ts'), str(out / 'bcdfu'), str(out)],
+                           cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    log += [line for line in songs.splitlines() if line.startswith('song ')]
 
     # Re-read everything that was written.
     assert (out / 'crypt.exe').read_bytes() == exe

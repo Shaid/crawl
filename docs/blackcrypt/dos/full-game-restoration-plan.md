@@ -4464,4 +4464,35 @@ closing lines; patched at stage 4 prints exactly what the stock file does; the
 stock file at stage 5 prints the party-dead text (null control); return value,
 stack and saved registers equal; the stage hook leaves stage 5 and leave word 2
 (stock: 0). Not checked: the page on screen, and FORCEHAMMER in a real fight.
-The Amiga's illustrated epilogue is not brought over.
+
+### 8.1 The Amiga epilogue — **DONE (emulated, not yet seen in play)**
+
+The same day, at the owner's request. The closing page above stays as the fallback
+when the epilogue's files are missing.
+
+- **Code:** `scripts/crypt_ending/ending.c`, a C port of `tools/blackcrypt/remake/ending.ts`
+  (the bcdfu overlay's main routine, `amiga/game-rules.md` §24). The patcher compiles it
+  (host gcc, 32 bit, freestanding) into a fifth section `.bcend` at `0x47a000`; `0x41bbd5`
+  (the page-6 request) jumps to its stub.
+- **Data:** the user's own `bcdfu` and `bcdfv` beside the program, plus `ending-a/b/c.pcm`, the
+  three songs rendered offline by the verified player port (`render-music.ts`; 22,050 Hz
+  stereo, each with its loop point). No sound files = a silent epilogue.
+- **Drawing:** into the game's own off-screen surface, then its own flip `0x403d20`, so full
+  screen, window and scaling behave as in the title sequence. The 64 colours use palette
+  entries 16..79, set through `0x403220`. Sound: `waveOut`, looked up at run time.
+- **Timing:** 20 ms a blank (PAL); three dissolve steps a frame and the crypt's music cues as
+  in the remake's `EndingClock`. A mouse button skips a wait, as on the Amiga. The volume fade
+  is on the mixed song, not per track.
+
+| Check | Result |
+|---|---|
+| `verify.py`: ending.c against `vectors_ending.json.gz` (the retail overlay in musashi) | 11/11 traces equal; three broken copies fail |
+| `verify_exe.py`: the package's `crypt.exe` from `0x41bbd5` in Unicorn, every picture against the remake's clock | 1,361/1,361 and 1,017/1,017 pictures, same order and same blank |
+| Files missing, or a real defeat (stage 4) | goes on to page 6; stack and registers kept |
+
+Not checked: a real screen, real sound, the last fight itself. Left out: the Amiga's
+save-warning page and save menu before the epilogue, and the return to the main menu after
+it (the Windows build ends the program, as after a defeat).
+
+`ending-preview.exe` in the package is the same program with the dungeon loop returning at
+once, so New Game goes straight to the ending.

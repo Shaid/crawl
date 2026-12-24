@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Give Black Crypt's Windows demo a closing page after the last blow (plan
+"""Give Black Crypt's Windows demo its ending after the last blow (plan
 Phase 8, `docs/blackcrypt/dos/full-game-restoration-plan.md`; TODO
 `blackcrypt-dos-ending`).
 
@@ -23,11 +23,22 @@ page cannot stand in for a real defeat. The text is this project's own, not
 the game's. As after a defeat, what follows the page is the menu routine's
 return (`0x402764`), which ends the program.
 
+**The Amiga epilogue.** A new section `.bcend` holds `scripts/crypt_ending/ending.c`
+(the C port of the epilogue overlay, checked against the overlay's recorded
+traces by `scripts/crypt_ending/verify.py`), compiled here with the host's gcc.
+`0x41bbd5`, where the page is asked for, jumps to a stub there: at stage 5 it
+plays the epilogue from the user's own `bcdfu` / `bcdfv` (and `ending-*.pcm`)
+beside the program and returns past the page; when those files are missing, or
+at a real defeat, it goes on to the page. So the page above is the fallback.
+
 Same rules as the other patchers: never patches in place, refuses unknown
 input, never writes under `data/`; no patched binary is committed.
 """
 import argparse
+import struct
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -109,6 +120,68 @@ WINDOWS = [
 assert CAVE + len(CAVE_BYTES) <= 0x42E000 and TEXT + len(TEXT_BYTES) <= 0x430000
 
 
+# --- the epilogue's section ------------------------------------------------------
+SECTION = b'.bcend\0\0'
+SECTION_VA = 0x47A000        # SizeOfImage of the stock file; its four sections end there
+SECTION_FILE = 0x3E000       # end of the stock file
+SECTION_HDR = 0x1D8 + 4 * 40
+LEAVE_HOOK = 0x41BBD5        # push 6 / call 0x402b40 (page 6)
+ENDING_C = Path(__file__).resolve().parent / 'crypt_ending' / 'ending.c'
+STUB = """
+    .intel_syntax noprefix
+    .section .stub,"ax"
+    cmp word ptr [0x46f84a], 5
+    jne 1f
+    call ending
+    test eax, eax
+    jne 2f
+1:  push 6
+    mov eax, 0x402b40
+    call eax
+    mov ecx, 0x41bbdc
+    jmp ecx
+2:  mov eax, 0x41bbdf
+    jmp eax
+    .section .note.GNU-stack,"",@progbits
+"""
+LDS = """SECTIONS { . = %#x; .all : { *(.stub) *(.text*) *(.rodata*) *(.data*) . = ALIGN(16); _raw_end = .; }
+  .bss : { *(.bss*) *(COMMON) _end = .; } /DISCARD/ : { *(.note*) *(.comment*) *(.eh_frame*) } }""" % SECTION_VA
+
+
+def build_section() -> tuple[bytes, int]:
+    """(raw bytes, virtual size) of the epilogue's code, linked at SECTION_VA."""
+    with tempfile.TemporaryDirectory() as td:
+        t = Path(td)
+        (t / 's.S').write_text(STUB)
+        (t / 'l.ld').write_text(LDS)
+        cc = ['gcc', '-m32', '-march=i586', '-O2', '-ffreestanding', '-fno-pic', '-fno-pie', '-fno-stack-protector', '-fno-asynchronous-unwind-tables',
+              '-fno-tree-loop-distribute-patterns', '-fcf-protection=none', '-mpreferred-stack-boundary=2', '-Wall', '-Werror', '-c']
+        run = lambda *a: subprocess.run(a, check=True, capture_output=True, text=True).stdout  # noqa: E731
+        run(*cc, str(ENDING_C), '-o', str(t / 'e.o'))
+        run(*cc, str(t / 's.S'), '-o', str(t / 's.o'))
+        run('ld', '-m', 'elf_i386', '-T', str(t / 'l.ld'), str(t / 's.o'), str(t / 'e.o'), '-o', str(t / 'x.elf'))
+        run('objcopy', '-O', 'binary', '-j', '.all', str(t / 'x.elf'), str(t / 'x.bin'))
+        end = next(int(line.split()[0], 16) for line in run('nm', str(t / 'x.elf')).splitlines() if line.endswith(' _end'))
+        return (t / 'x.bin').read_bytes(), end - SECTION_VA
+
+
+def add_section(out: bytearray) -> None:
+    """Append `.bcend` and its section header, and send the page request there."""
+    if len(out) != SECTION_FILE or struct.unpack_from('<H', out, 0xE6)[0] != 4 or struct.unpack_from('<I', out, 0x130)[0] != SECTION_VA - BASE \
+            or any(out[SECTION_HDR:SECTION_HDR + 40]):
+        raise ValueError('the section table is not the known demo build\'s, or already patched')
+    raw, vsize = build_section()
+    raw += bytes(-len(raw) % 0x1000)
+    out[SECTION_HDR:SECTION_HDR + 40] = SECTION + struct.pack('<6I2HI', vsize, SECTION_VA - BASE, len(raw), SECTION_FILE, 0, 0, 0, 0, 0xE0000060)
+    struct.pack_into('<H', out, 0xE6, 5)
+    struct.pack_into('<I', out, 0x130, SECTION_VA - BASE + (vsize + 0xFFF & ~0xFFF))
+    off = LEAVE_HOOK - BASE
+    if out[off:off + 5] != bytes.fromhex('6a06e8646f'):
+        raise ValueError(f'page request at {LEAVE_HOOK:#x} is {out[off:off + 5].hex()}')
+    out[off:off + 5] = _jmp(LEAVE_HOOK, SECTION_VA, 5)
+    out += raw
+
+
 def patch(data: bytes) -> bytes:
     """A patched copy of `data`; ValueError if a window is not what it should be."""
     out = bytearray(data)
@@ -121,12 +194,24 @@ def patch(data: bytes) -> bytes:
         out[off:off + len(after)] = after
     x86patch.fix_virtual_size(out, '.text')
     x86patch.fix_virtual_size(out, '.rdata')
+    add_section(out)
+    return bytes(out)
+
+
+def preview(patched: bytes) -> bytes:
+    """A copy for looking at the ending only: the dungeon loop `0x41bc00` returns at once as after the last blow, so New Game goes straight to it."""
+    out = bytearray(patched)
+    code = bytes.fromhex('66c7054af84600050066c705b438470002006631c0c3')     # stage = 5, leave word = 2, return
+    off = 0x41BC00 - BASE
+    if out[off:off + 2] != b'\x66\x83':
+        raise ValueError('0x41bc00 is not the dungeon loop')
+    out[off:off + len(code)] = code
     return bytes(out)
 
 
 def _self_check(original: bytes, patched: bytes) -> list[str]:
-    assert len(original) == len(patched)
-    owned = set()
+    assert len(patched) > len(original) == SECTION_FILE and len(patched) % 0x1000 == 0
+    owned = {*range(0xE6, 0xE8), *range(0x130, 0x134), *range(SECTION_HDR, SECTION_HDR + 40), *range(LEAVE_HOOK - BASE, LEAVE_HOOK - BASE + 5)}
     for name, va, _before, after in WINDOWS:
         off = va - BASE
         assert patched[off:off + len(after)] == after, name
@@ -141,7 +226,7 @@ def _self_check(original: bytes, patched: bytes) -> list[str]:
         return ['cave: re-assembly SKIPPED (binutils not on PATH)']
     assert x86patch.assemble(CAVE_SOURCE, CAVE) == CAVE_BYTES, 'cave bytes != source'
     assert x86patch.disassemble(CAVE_BYTES, CAVE)[3][0] == PAGE_ENTRY
-    return [f'cave: re-assembled byte-exact ({len(CAVE_BYTES)} B)']
+    return [f'cave: re-assembled byte-exact ({len(CAVE_BYTES)} B)', f'epilogue section: {len(patched) - len(original):,} B at {SECTION_VA:#x}']
 
 
 def main() -> int:
