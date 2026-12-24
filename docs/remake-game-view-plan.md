@@ -414,7 +414,7 @@ Also read while implementing:
 - /home/ctemplet/Development/crawl/tools/walker/mount.ts
 - /home/ctemplet/Development/crawl/docs/remake-ui-design.md
 
-## 8. As built (phases 1, 2 and 4, 2026-12-24)
+## 8. As built (phases 1, 2 and 4, 2026-12-24; phase 5 for MM2, 2026-12-25)
 
 | Phase | Status | Where |
 |---|---|---|
@@ -492,3 +492,27 @@ therefore starts with those two shown as lowered / raised, and RAISE DEAD, which
 **Tests.** Every kind of press against the same press on the original, save bytes compared; a 600-press random session; drags; dead and held party as null controls.
 
 **Not checked.** Touch and long press; a real fight and the door slide in the browser (the feedback was forced by hand); text sizes over 100 % in the browser (tested in Node); phone widths (`remake-shared-narrow`).
+
+### Phase 5, Might and Magic II (built 2026-12-25)
+
+| Part | Where |
+|---|---|
+| Exploring | the Eye of the Beholder frame (`screens/frame-eob.ts`) with small party cards, the title's commands as buttons, two status lines, the message log, and the game's map beside the view on request |
+| Character page | **new** `screens/sheet.ts` `composeSheet`: worn and carried items as lists, statistics, purse; the commands or the question asked now under the party; the spell book in place of the lists; the game's own prompt lines below. Also the battle menu's sheet |
+| Map M | the shared full-screen map (`composeMap`, 600 rows), a press on a square ends the game's routine as any key does |
+| Party cards | **new** `screens/party.ts`: up to eight, two in a row, at the same place on every screen, fights and shops included |
+| Model | `GameView.sheet` (`SheetView`); optional fields on `CharView` (`emblem`, `asked`, `drop`, `facts`, `note`, `tip`), `ItemView` (`glyph`, `unfit`, `tip`), `SlotView` (`mark`, `asked`, `drag`), `ContainerView.drop`, `FrameView` (`commands`, `status`, `log`, `pad.noStrafe`), `FrameButton` (`icon`, `hint`). No version bump |
+| Adapter | `tools/mm-classic/mm2/game-view.ts` (`mm2Party`, `mm2Frame`, `mm2Sheet`, `mm2Map`); the same switch as before (`?mmui=remaster`, F9) |
+
+**Decisions.**
+- *A second character screen, not the inventory of Black Crypt.* MM2 holds no item on the pointer: a command key, then the key of a slot, a member or a spell. `DragPlan` (take, then put) does not fit. A drag carries a payload the title
+  resolves into its own keys (`pk:A` onto `equipped` = E, A), as before.
+- *`Mm2Remaster` keeps the pointer and the sending.* It draws the shared screens but not through `SharedScreens`, and there is no `GameViewSource` for MM2: its guarded key plans, tweens and the older screens already run through one path, which
+  the click = key tests and the fuzzer cover.
+- *Not moved:* encounter, battle, services, chest, events and the front end keep their own layouts. They take the shared cards and, by a colour table (`stoneColours`), the stone colours.
+- *The right button* opens the selected member's page while exploring, and is Esc on the page and the map.
+- *Class signs stand for portraits*: MM2 has none.
+
+**Checked.** Clicks = keys, command for command and save byte for byte (`remaster.test.ts`); 500 fuzzed steps with 167 mouse-only waits, none without a way out; a short browser pass (walk, open the page, remove and trade by drag, map, F9).
+**Not checked.** Touch; a full game; eight members on screen; the browser at text sizes over 100 %.
+**Open.** MM1 and Wizardry 6 on the same screens (`remake-shared-mm1-w6`); the unused half of `MmClassicView` goes when MM1 has moved.

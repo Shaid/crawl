@@ -9,14 +9,21 @@
  * The buttons follow that game too: left on a hand takes or puts an item, right strikes, with Shift it uses the magic of the thing held (for a pen or a finger a small blade and a star beside the hands are the same presses), a press on
  * the face opens the inventory, a press on the name changes places.
  */
-import type { CharView, FrameView, GameView, ItemView } from '../model';
+import type { CharView, FrameView, GameView, ItemView, MapView } from '../model';
 import { dragPayload, parseDrag } from '../actions';
+import { drawTweenView, type Tween } from '../kit/tween';
 import { Scene, wrapText } from '../kit/scene';
-import { cap, drawArt, drawTooltip, plate, STONE, stoneButton, stoneGauge, type Rect } from '../kit/widgets';
+import { cap, drawArt, drawLog, drawTooltip, plate, STONE, stoneButton, stoneGauge, type Rect } from '../kit/widgets';
 import { INV_H, INV_W, itemTitle, type InventoryUi } from './inventory';
+import { mapPanel } from './automap';
+import { commandButton, drawCompactCards, isCompact } from './party';
 
 export type FrameSections = Pick<GameView, 'party' | 'items' | 'picture' | 'actions'> & { frame: FrameView };
-export type FrameUi = InventoryUi & { /** false = no tooltip now */ tips?: boolean; /** played with a finger or a pen: a strike button beside each hand */ touch?: boolean };
+export type FrameUi = InventoryUi & { /** false = no tooltip now */ tips?: boolean; /** played with a finger or a pen: a strike button beside each hand */ touch?: boolean;
+  /** the screen's height; 600 = without the message line */ h?: number;
+  /** presentation switches drawn under the view (regions `ui:...`); given, they stand for the Original and Assist buttons */ tools?: { region: string; label: string; tip: string; on?: boolean }[];
+  /** the step / turn animation under way */ tween?: { t: Tween | null; now?: number };
+  /** the map shown beside the view while walking */ beside?: { map: MapView; outdoor?: boolean } | null };
 /** the picture's place: three times Black Crypt's 208 x 140, and the largest whole scale that fits for any other */
 export const FRAME_VIEW: Rect = { x: 8, y: 8, w: 632, h: 428 };
 const RIGHT = 648, CARD_W = 148, CARD_H = 172, GAP = 8;
@@ -25,25 +32,35 @@ const PAD: [keyof NonNullable<FrameView['pad']>['on'], string, string][] = [
 ];
 
 export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
-  const s = new Scene(INV_W, INV_H), f = v.frame, hover = ui.hover, held = v.items?.held ?? null;
+  const H = ui.h ?? INV_H, s = new Scene(INV_W, H), f = v.frame, hover = ui.hover, held = v.items?.held ?? null;
   const at = (p: { x: number; y: number } | null | undefined, r: Rect) => !!p && p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
   const inside = (r: Rect) => !ui.drag?.active && at(hover, r), over = (r: Rect) => at(ui.drag?.active ? ui.drag : held ? hover : null, r);
   const has = (id: string | undefined): id is string => !!id && v.actions.some(a => a.id === id && !a.disabled);
   const from = ui.drag?.active ? parseDrag(ui.drag.payload) : null;
   let carried: ItemView | null = null;
-  s.rect(0, 0, INV_W, INV_H, STONE.back);
+  s.rect(0, 0, INV_W, H, STONE.back);
 
   // --- the dungeon view, live and clickable as the title has it
   plate(s, FRAME_VIEW, '#000000', true, 4);
   const pic = v.picture;
   if (pic) {
-    const k = Math.max(1, Math.floor(Math.min((FRAME_VIEW.w - 8) / pic.w, (FRAME_VIEW.h - 8) / pic.h))), x0 = FRAME_VIEW.x + Math.floor((FRAME_VIEW.w - pic.w * k) / 2), y0 = FRAME_VIEW.y + Math.floor((FRAME_VIEW.h - pic.h * k) / 2);
-    s.image(pic.src, pic.x, pic.y, pic.w, pic.h, x0, y0, pic.w * k, pic.h * k);
+    // with a map beside it the view is what is left; with lines under it, it stands at the top
+    const place = ui.beside ? { x: FRAME_VIEW.x + 378, y: FRAME_VIEW.y, w: FRAME_VIEW.w - 378, h: 360 } : FRAME_VIEW, fit = Math.min((place.w - 8) / pic.w, (place.h - 8) / pic.h), k = ui.beside ? fit : Math.max(1, Math.floor(fit));
+    const x0 = place.x + Math.floor((place.w - pic.w * k) / 2), y0 = f.status ? place.y + 4 : place.y + Math.floor((place.h - pic.h * k) / 2);
+    if (ui.beside) { mapPanel(s, ui.beside.map, { x: FRAME_VIEW.x + 6, y: FRAME_VIEW.y + 4, w: 366, h: 356 }, { outdoor: ui.beside.outdoor }); }
+    if (ui.tween) drawTweenView(s, ui.tween.t, ui.tween.now, pic, { x: x0, y: y0, w: pic.w * k, h: pic.h * k }); else s.image(pic.src, pic.x, pic.y, pic.w, pic.h, x0, y0, pic.w * k, pic.h * k);
     // no tooltips here: they would cover what the player looks at
     for (const z of [...pic.zones].reverse()) if (has(z.action)) { const r = [x0 + z.x * k, y0 + z.y * k, z.w * k, z.h * k] as const; s.region(`action:${z.action}`, ...r); s.region(`drop:${z.action}`, ...r); }
   }
 
+  (f.status ?? []).slice(0, 2).forEach((l, i) => s.text(FRAME_VIEW.x + 10, FRAME_VIEW.y + 368 + i * 16, l.text, 13, l.strong ? STONE.gold : STONE.dim, { w: FRAME_VIEW.w - 20 }));
+  if (ui.tools) {
+    const n = ui.tools.length, w = Math.min(120, Math.floor((FRAME_VIEW.w - 16 - (n - 1) * 6) / Math.max(1, n)));
+    ui.tools.forEach((t, i) => { const r = { x: FRAME_VIEW.x + 8 + i * (w + 6), y: FRAME_VIEW.y + 402, w, h: 22 }; plate(s, r, inside(r) ? '#62656d' : t.on ? STONE.slot : STONE.face, !!t.on); s.text(r.x + r.w / 2, r.y + 5, t.label, 11, t.on ? STONE.gold : STONE.text, { align: 'center', w: r.w - 6 }); s.region(t.region, r.x, r.y, r.w, r.h, t.tip); });
+  }
+
   // --- the party
+  const compact = isCompact(v.party.members);
   const card = (m: CharView, r: Rect) => {
     const select = has(m.select) ? m.select : undefined;
     plate(s, r, m.active ? '#5a5d66' : STONE.face);
@@ -93,12 +110,14 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
     });
     if (m.hp.max) stoneGauge(s, { x: r.x + 6, y: r.y + r.h - 18, w: r.w - 12, h: 12 }, m.alive ? m.hp.cur : 0, m.hp.max, m.hp.cur * 4 <= m.hp.max ? STONE.hp : m.hp.cur * 2 <= m.hp.max ? STONE.energy : STONE.food);
   };
-  f.rows.forEach((row, y) => row.forEach((id, x) => { const m = v.party.members.find(q => q.id === id); if (m) card(m, { x: RIGHT + x * (CARD_W + GAP), y: 8 + y * (CARD_H + GAP), w: CARD_W, h: CARD_H }); }));
+  const cardsEnd = compact ? drawCompactCards(s, v.party, f.rows, has, ui) : 8 + Math.max(1, f.rows.length) * (CARD_H + GAP);
+  if (!compact) f.rows.forEach((row, y) => row.forEach((id, x) => { const m = v.party.members.find(q => q.id === id); if (m) card(m, { x: RIGHT + x * (CARD_W + GAP), y: 8 + y * (CARD_H + GAP), w: CARD_W, h: CARD_H }); }));
 
   // --- under the cards: a text the title puts up, else its quick list (memorised spells)
-  const low: Rect = { x: RIGHT, y: 8 + Math.max(1, f.rows.length) * (CARD_H + GAP), w: 304, h: 0 }; low.h = 592 - low.y;
+  const low: Rect = { x: RIGHT, y: cardsEnd, w: 304, h: 0 }; low.h = 592 - low.y;
   plate(s, low);
   const list = f.list;
+  if (f.log && !f.notice && !list) { s.text(low.x + 8, low.y + 7, 'Messages', 12, STONE.dim, { bold: true }); drawLog(s, low, f.log, ui.textScale ?? 1); }
   if (f.notice) {
     const n = f.notice, k = Math.min((low.w - 16) / n.w, (low.h - 60) / n.h);
     plate(s, { x: low.x + 4, y: low.y + 4, w: low.w - 8, h: low.h - 50 }, STONE.face, true);
@@ -125,16 +144,17 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
   const py = 444, ph = 148;
   plate(s, { x: 8, y: py, w: 632, h: ph });
   if (f.pad) PAD.forEach(([key, icon, label], i) => {
+    if (f.pad!.noStrafe && (key === 'left' || key === 'right')) return;
     const r = { x: 16 + (i % 3) * 64, y: py + 10 + Math.floor(i / 3) * 65, w: 61, h: 62 }, act = has(f.pad!.on[key]) ? f.pad!.on[key]! : null, down = f.pad!.pressed === key;
     plate(s, r, down ? STONE.slot : inside(r) && act ? '#62656d' : STONE.face, down); s.icon(icon, r.x + 14, r.y + 15, 32, act ? STONE.gold : STONE.faint);
     if (act) s.region(`action:${act}`, r.x, r.y, r.w, r.h, label);
   });
   else (f.choices ?? []).slice(0, 3).forEach((c, i) => { const r = { x: 16, y: py + 10 + i * 43, w: 189, h: 40 }; stoneButton(s, r, has(c.action) ? `action:${c.action}` : null, c.label, c.tip, { hover: inside(r) }); });
   if (f.facing !== undefined) {
-    const r = { x: 222, y: py + 10, w: 128, h: 127 }, cx = r.x + 64, cy = r.y + 64;
+    const r = { x: f.commands ? 211 : 222, y: py + 10, w: f.commands ? 106 : 128, h: 127 }, cx = r.x + r.w / 2, cy = r.y + 64;
     plate(s, r, STONE.slot, true); s.icon('star', cx - 13, cy - 13, 26, STONE.face);
     (['N', 'E', 'S', 'W'] as const).forEach((l, i) => {
-      const on = f.facing === i, [dx, dy] = [[0, -44], [48, 0], [0, 44], [-48, 0]][i];
+      const on = f.facing === i, [dx, dy] = [[0, -44], [r.w / 2 - 16, 0], [0, 44], [16 - r.w / 2, 0]][i];
       s.text(cx + dx, cy + dy - (on ? 12 : 8), l, on ? 24 : 16, on ? STONE.gold : f.facing === null ? '#3c3e44' : STONE.faint, { align: 'center', bold: true });
     });
     s.region('ui:why', r.x, r.y, r.w, r.h, f.facing === null ? 'The compass shows nothing now' : `You face ${['north', 'east', 'south', 'west'][f.facing]}`);
@@ -143,14 +163,15 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
   const buttons: [string | null, string, string, boolean?][] = [
     ...(f.menu ? [[has(f.menu.action) ? `action:${f.menu.action}` : null, f.menu.label, f.menu.tip ?? f.menu.label] as [string | null, string, string]] : []), ...(ui.map ? [[ui.map.region, 'Map', ui.map.tip] as [string | null, string, string]] : []),
     ['ui:original', 'Original', 'Show the original screen (F9)'], ['ui:assist', ui.assist ? 'Assist on' : 'Assist off', assistTip, ui.assist]];
-  buttons.forEach(([region, label, tip, on], i) => {
+  if (f.commands) f.commands.slice(0, 12).forEach((c, i) => { const r = { x: 325 + (i % 3) * 103, y: py + 10 + Math.floor(i / 3) * 32, w: 100, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
+  else buttons.forEach(([region, label, tip, on], i) => {
     const r = { x: 366 + (i % 2) * 134, y: py + 10 + Math.floor(i / 2) * 65, w: 130, h: 62 };
     stoneButton(s, r, region, label, tip, { hover: inside(r), on }); if (!region) s.region('ui:why', r.x, r.y, r.w, r.h, tip);
   });
 
   // --- the title's own message line
-  s.rect(0, 600, INV_W, 30, '#000000');
-  const msg = ui.message; if (msg) s.image(msg.src, msg.x, msg.y, msg.w, msg.h, 0, 603, INV_W, Math.round((msg.h * INV_W) / msg.w));
+  if (H > 600) s.rect(0, 600, INV_W, 30, '#000000');
+  const msg = ui.message; if (msg && H > 600) s.image(msg.src, msg.x, msg.y, msg.w, msg.h, 0, 603, INV_W, Math.round((msg.h * INV_W) / msg.w));
 
   s.scaleText(ui.textScale ?? 1);
   const p = ui.drag?.active ? ui.drag : hover, moving: ItemView | null = ui.drag?.active ? carried ?? held : held;

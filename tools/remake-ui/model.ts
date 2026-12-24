@@ -49,6 +49,18 @@ export interface CharView {
   badges?: { key: string; label: string; icon?: ArtRef; action?: string }[];
   /** the action that makes this character the one shown (inventory / sheet) */
   select?: string;
+  /** a sign for a title without portraits (an icon of the kit: the class) */
+  emblem?: string;
+  /** the title asks for a member now, and `select` answers with this one */
+  asked?: boolean;
+  /** the drop target this card is for a dragged item (a region id's tail: `drop:<this>`) */
+  drop?: string;
+  /** a word on the card now ('acting') */
+  note?: string;
+  /** one line about the member for the pointer */
+  tip?: string;
+  /** further values the title's own sheet shows (purse, age, ...), in its order */
+  facts?: { label: string; value: string }[];
   extras?: Record<string, unknown>;
 }
 export interface HandView {
@@ -77,6 +89,9 @@ export interface ItemView {
   charges?: number; count?: number; weight?: number; cursed?: boolean;
   /** CharView ids; present only when the original shows it, or assist is on */
   usableBy?: number[];
+  /** the picture for a title without item art (an icon of the kit), and whether it is drawn as not for the member shown (assist) */
+  glyph?: string; unfit?: boolean;
+  tip?: string;
   extras?: Record<string, unknown>;
 }
 export interface SlotView {
@@ -92,6 +107,10 @@ export interface SlotView {
   blocked?: string;
   /** a container slot whose contents are shown now */
   open?: boolean;
+  /** the key the title has for the slot, and whether it asks for one of these slots now */
+  mark?: string; asked?: boolean;
+  /** the payload of a drag starting here, for a title whose drags are key sequences of its own (it resolves payload and target itself) */
+  drag?: string;
   /** action ids; `take` = one press of it puts the slot's item in hand, so a drag may start here (absent: no drag); `drop` = the press that puts the held item here */
   on: { primary?: string; secondary?: string; take?: string; drop?: string };
 }
@@ -101,6 +120,8 @@ export interface ContainerView {
   layout: { kind: 'doll' | 'grid' | 'list'; cols?: number; page?: number; pages?: number };
   /** the action that turns the page, with its remake label */
   flip?: string;
+  /** the drop target the whole container is (`drop:<this>`; see `SlotView.drag`) */
+  drop?: string;
   slots: SlotView[];
 }
 export interface ItemsView {
@@ -158,7 +179,7 @@ export interface FrameView {
   /** member ids by row, the front row first, left to right as the party faces */
   rows: number[][];
   /** the movement pad; `pressed` = the arrow the title shows as pressed. Absent while the title has something else in its place (`choices`) */
-  pad?: { on: { forward?: string; back?: string; left?: string; right?: string; turnLeft?: string; turnRight?: string }; pressed?: 'forward' | 'back' | 'left' | 'right' | 'turnLeft' | 'turnRight' };
+  pad?: { /** the title has no steps to the side: those two places stay empty */ noStrafe?: boolean; on: { forward?: string; back?: string; left?: string; right?: string; turnLeft?: string; turnRight?: string }; pressed?: 'forward' | 'back' | 'left' | 'right' | 'turnLeft' | 'turnRight' };
   choices?: FrameButton[];
   /** the button that leads to resting, saving and the like */
   menu?: FrameButton;
@@ -170,8 +191,29 @@ export interface FrameView {
   notice?: { src: string; x: number; y: number; w: number; h: number; close?: string };
   /** the press on nothing with the right button */
   inventory?: string;
+  /** the title's commands while exploring, as buttons (without `action`: greyed) */
+  commands?: FrameButton[];
+  /** lines under the view: where the party is as the title says it, and the title's own message (`strong`) */
+  status?: { text: string; strong?: boolean }[];
+  /** the title's running messages, the newest last */
+  log?: string[];
 }
-export interface FrameButton { label: string; action?: string; tip?: string }
+export interface FrameButton { label: string; action?: string; tip?: string; /** an icon of the kit */ icon?: string; /** the title's key for it */ hint?: string }
+
+/** the character screen of a title that asks for things by key (`screens/sheet.ts`): the member is `party.selected`, what is worn and carried are lists */
+export interface SheetView {
+  worn: ContainerView; carried: ContainerView;
+  /** a place to drop an item on, beside the lists */
+  well?: { label: string; drop: string };
+  /** the title's commands on this screen; replaced by `ask` while it asks something */
+  commands: FrameButton[];
+  ask?: { text: string; note?: string; buttons: FrameButton[]; /** a number being typed: what is typed so far; the buttons are then a pad, digits first */ entry?: { text: string; note?: string } };
+  /** the spell book, in the place of the lists while a spell is asked for */
+  book?: { rows: { label: string; on: boolean; spells: { label: string; known: boolean; action?: string; tip?: string; note?: string }[] }[]; empty?: string; note?: string };
+  /** the title's own prompt lines, cut from its picture */
+  strip?: { src: string; x: number; y: number; w: number; h: number };
+  close?: string;
+}
 
 export interface UiAction {
   /** stable id ('move.forward', 'bc.r2.1e.left') */
@@ -209,6 +251,8 @@ export interface GameView<X = unknown> {
   picture?: PictureView | null;
   /** the exploring screen, null while another one is up */
   frame?: FrameView | null;
+  /** the character screen of a title that asks by key, null while another one is up */
+  sheet?: SheetView | null;
   actions: UiAction[];
   wait: WaitView | null;
   extras: X;

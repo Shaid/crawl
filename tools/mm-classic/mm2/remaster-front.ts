@@ -131,7 +131,7 @@ export interface FrontHost {
   keyboard: boolean | null;
   menuLabel(item: string): string;
 }
-export const PANES_FRONT = { pic: { x: 8, y: 8, w: 640, h: 400 }, party: { x: 656, y: 8, w: 296, h: 392 }, cmd: { x: 8, y: 416, w: 640, h: 176 } } as const;
+export const PANES_FRONT = { pic: { x: 4, y: 8, w: 640, h: 400 }, party: { x: 648, y: 8, w: 304, h: 392 }, cmd: { x: 4, y: 416, w: 640, h: 176 } } as const;
 
 /** is the keyboard up now */
 export function keyboardOpen(h: FrontHost, v: Mm2View, toks: readonly FeToken[]): boolean {

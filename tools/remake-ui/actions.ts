@@ -17,6 +17,9 @@ export function actionForRegion<A extends UiAction>(actions: readonly A[], regio
   return region && region.startsWith('action:') ? actionById(actions, region.slice(7)) : null;
 }
 
+/** the region id an action is drawn with: `action:<id>`, or the id itself when it is a guarded plan (`plan:...`) */
+export const regionOf = (id: string) => (id.startsWith('plan:') ? id : `action:${id}`);
+
 /** how long a drag's second press waits for the first one's result before it is dropped */
 export const DRAG_TIMEOUT_MS = 1500;
 /** what a drag region carries: the press that takes the item, and the item it must be */

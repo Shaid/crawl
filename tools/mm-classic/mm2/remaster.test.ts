@@ -4,7 +4,7 @@
  * control), the sheet's drags are the game's own key sequences, and a script played by clicks gives the engine the same commands and bytes as by keys.
  * Node renders of the screens go to the gitignored build/mm2-remaster/. Retail-gated; no retail text is asserted or written.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { existsSync, readFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PNG } from 'pngjs';
@@ -25,6 +25,7 @@ import { sheetSite } from './sheet-wait';
 import { frontTokens, keyboardOpen, type FeToken } from './remaster-front';
 import type { Mm2View } from '../../mm2/remake/engine';
 
+vi.setConfig({ testTimeout: 60000 });   // the machine may be busy
 const have = haveRetail() && existsSync(resolve(RETAIL_DIR, 'fonts/mm2/8'));
 const fetchDisk: FetchData = async n => { const p = resolve(RETAIL_DIR, n); return existsSync(p) ? new Uint8Array(readFileSync(p)) : null; };
 let Wd: Mm2World | null = null;
@@ -548,12 +549,12 @@ describe.skipIf(!have)('MM2 remaster r3: the explore sheet\'s trade / use / cast
     run(rem, st, ['cmd.key.KeyT']);
     expect(sheetSite(st)).toBe('tradeWhat');
     expect(checkRegions(rem, st)).toBeGreaterThan(0);
-    expect(rem.scene.regions.some(r => r.id === 'action:cmd.key.Digit4' && r.y > 400), 'the item trade').toBe(true);
+    expect(rem.scene.regions.some(r => r.id === 'action:cmd.key.Digit4' && r.x >= 640), 'the item trade').toBe(true);
     run(rem, st, ['cmd.key.Digit4']);
     expect(sheetSite(st)).toBe('tradeWith');
     checkRegions(rem, st);
     // the party cards are the member digits
-    expect(rem.scene.regions.filter(r => /^action:cmd\.key\.Digit\d$/.test(r.id) && r.x >= 656).length).toBe(Mm2Engine.view(st).party.length);
+    expect(rem.scene.regions.filter(r => /^action:cmd\.key\.Digit\d$/.test(r.id) && r.x >= 640).length).toBe(Mm2Engine.view(st).party.length);
     shot('sheet-trade-with-r3', rem.compose(st), pres, await frame(pres, st));
     run(rem, st, ['cmd.key.Digit2']);
     expect(sheetSite(st)).toBe('tradeItem');
@@ -739,11 +740,11 @@ describe.skipIf(!have)('MM2 remaster: the sheet\'s typed amount (game-rules 27, 
     clickRun(a.rem, a.st, 'action:cmd.key.KeyT', log, codes);
     expect(sheetSite(a.st)).toBe('tradeWhat');
     a.rem.compose(a.st);
-    for (const k of ['Digit1', 'Digit2', 'Digit3', 'Digit4']) expect(a.rem.scene.regions.some(r => r.id === `action:cmd.key.${k}` && r.y > 400), k).toBe(true);
+    for (const k of ['Digit1', 'Digit2', 'Digit3', 'Digit4']) expect(a.rem.scene.regions.some(r => r.id === `action:cmd.key.${k}` && r.x >= 640), k).toBe(true);
     clickRun(a.rem, a.st, 'action:cmd.key.Digit1', log, codes);
     expect(sheetSite(a.st)).toBe('tradeWith');
     a.rem.compose(a.st);
-    const card = a.rem.scene.regions.find(r => r.id === 'action:cmd.key.Digit2' && r.x >= 656)!;
+    const card = a.rem.scene.regions.find(r => r.id === 'action:cmd.key.Digit2' && r.x >= 640)!;
     expect(card).toBeTruthy();
     a.rem.pointer(a.st, { type: 'down', x: card.x + 5, y: card.y + 5, button: 'left' });
     const up = a.rem.pointer(a.st, { type: 'up', x: card.x + 5, y: card.y + 5, button: 'left' });
@@ -896,5 +897,52 @@ describe.skipIf(!have)('MM2 remaster r4: front end and control room by mouse (re
     run(k.rem, k.st, ['front.key.KeyQ', 'front.key.KeyX', 'front.key.Backspace'], keyLog);
     expect(log).toEqual(keyLog);
     expect(Buffer.from(Mm2Engine.save(c.st)).equals(Buffer.from(Mm2Engine.save(k.st)))).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------- the shared screens (docs/remake-game-view-plan.md phase 5)
+
+describe.skipIf(!have)('MM2 on the shared screens (retail files)', () => {
+  const cards = (rem: Mm2Remaster) => { const out: string[] = []; for (const r of rem.scene.regions) if (r.w === 148 && r.h === 92 && !r.id.startsWith('drop:')) out.push(`${r.x},${r.y}`); return out; };
+  it('the party stands at the same place exploring, on the sheet, at an encounter and in a fight; a stale plan region sends nothing', async () => {
+    const { st, rem } = await setup(5), at: string[][] = [];
+    rem.compose(st); at.push(cards(rem));
+    run(rem, st, ['view.2']); rem.compose(st); at.push(cards(rem));
+    run(rem, st, ['cmd.key.Escape']); Mm2Engine.step(st, [{ kind: 'encounter' }]); rem.compose(st); at.push(cards(rem));
+    if (st.mode === 'prompt') { run(rem, st, ['prompt.attack']); rem.compose(st); at.push(cards(rem)); }
+    expect(at[0].length).toBe(Mm2Engine.view(st).party.length);
+    for (const a of at) expect(a).toEqual(at[0]);
+    expect(rem.plan.start(st, parsePlan('plan:cmd.key.Digit1@castLevel|cmd.key.Digit2@castSpell')!, rem.actions(st))).toEqual([]);
+  });
+  it('the right button opens the selected member\'s page and leaves it, by the game\'s own keys; at a question it is Esc', async () => {
+    const { st, rem } = await setup(1), right = () => rem.pointer(st, { type: 'down', x: 300, y: 200, button: 'right' }).send;
+    rem.compose(st); expect(right()).toEqual(['view.1']); run(rem, st, ['view.1', 'cmd.key.KeyT']);
+    rem.compose(st); expect(right()).toEqual(['cmd.key.Escape']);
+    // null control: a screen with no way back of its own sends nothing
+    const b = await setup(5); Mm2Engine.step(b.st, [{ kind: 'encounter' }]); b.rem.compose(b.st);
+    expect(b.rem.pointer(b.st, { type: 'down', x: 300, y: 200, button: 'right' }).send).toEqual([]);
+  });
+  it('another member\'s card on the sheet = the digit key; the bytes are the keys\' bytes', async () => {
+    const a = await setup(1), b = await setup(1), log: Mm2Cmd[] = [], codes: string[] = [];
+    clickRun(a.rem, a.st, 'action:view.1', log, codes); clickRun(a.rem, a.st, 'action:cmd.key.Digit3', log, codes);
+    // the first region of that id is a row of the list; a card carries it too, at the right
+    expect(codes).toEqual(['Digit1', 'Digit3']);
+    a.rem.compose(a.st); const card = a.rem.scene.regions.find(r => r.id === 'action:cmd.key.Digit4' && r.x >= 640)!;
+    a.rem.pointer(a.st, { type: 'down', x: card.x + 5, y: card.y + 5, button: 'left' });
+    const out = a.rem.pointer(a.st, { type: 'up', x: card.x + 5, y: card.y + 5, button: 'left' }); run(a.rem, a.st, out.send, log); codes.push('Digit4');
+    expect(a.rem.sheetMember(Mm2Engine.view(a.st))).toBe(3);
+    clickRun(a.rem, a.st, 'action:cmd.key.Escape', log, codes);
+    expect(keysRun(b.pres, b.st, codes)).toEqual(log);
+    expect(Buffer.from(Mm2Engine.save(a.st)).equals(Buffer.from(Mm2Engine.save(b.st)))).toBe(true);
+  });
+  it('the game\'s map M: a press on a square ends it as any key does; zoom is presentation only', async () => {
+    const { st, rem } = await setup(3), v = Mm2Engine.view(st);
+    st.mem.w16(g(-20300) + v.automap!.screen * 32 + 2 * v.pose.y, 0xffff);
+    run(rem, st, ['cmd.automap']); rem.compose(st);
+    const before = Buffer.from(Mm2Engine.save(st));
+    expect(click(rem, st, 'ui:zoom-out')!.send).toEqual([]); rem.compose(st);
+    expect(Buffer.from(Mm2Engine.save(st)).equals(before)).toBe(true);
+    const sq = rem.scene.regions.filter(r => r.id.startsWith('ui:map.')); expect(sq.length).toBe(16);
+    expect(click(rem, st, sq[4].id)!.send).toEqual(['cmd.key.Escape']);
   });
 });

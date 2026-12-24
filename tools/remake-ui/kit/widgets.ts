@@ -162,6 +162,15 @@ export const STONE = {
   back: '#2b2c30', face: '#4e5056', light: '#84878f', dark: '#1b1c1f', slot: '#222222', slotOff: '#303136',
   text: '#f0ede4', dim: '#c3c1b8', faint: '#9b9a94', gold: '#e8b84a', hp: '#c8433a', energy: '#d08a35', food: '#6fae4a', bad: '#f0928a', good: '#a9d98e',
 };
+/** a screen composed in the older dark theme (`THEME`) shown in the stone screens' colours: only colours change, so a title's screens match while it moves to the shared ones */
+const TO_STONE: Record<string, string> = {
+  [THEME.bg]: STONE.back, [THEME.panel]: STONE.face, [THEME.panel2]: '#3a3c42', [THEME.border]: '#84878f', [THEME.text]: STONE.text, [THEME.dim]: STONE.dim, [THEME.faint]: STONE.faint, [THEME.accent]: STONE.gold,
+  [THEME.good]: STONE.good, [THEME.bad]: STONE.bad, [THEME.hp]: STONE.hp, [THEME.button]: '#62656d', [THEME.buttonHi]: STONE.slot, [THEME.disabled]: '#8a8c92', '#2a2e38': '#3a3c42', '#15181f': STONE.slot,
+};
+export function stoneColours(s: Scene) {
+  const c = (q: string) => TO_STONE[q] ?? q;
+  for (const o of s.ops) { if (o.op === 'rect') { if (o.fill) o.fill = c(o.fill); if (o.stroke) o.stroke = c(o.stroke); } else if (o.op === 'text' || o.op === 'icon') o.color = c(o.color); }
+}
 /** a raised (or, `sunk`, let-in) stone plate */
 export function plate(s: Scene, r: Rect, fill = STONE.face, sunk = false, lw = 2) {
   const [a, b] = sunk ? [STONE.dark, STONE.light] : [STONE.light, STONE.dark];
