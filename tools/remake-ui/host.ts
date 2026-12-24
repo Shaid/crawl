@@ -53,6 +53,8 @@ export class SharedScreens {
   private last: SharedScreen | null = null;
   /** the region pressed last while exploring: its tooltip stays away until the pointer has left it, so it covers nothing in a fight */
   private quiet: string | null = null;
+  /** the last pointer was a finger or a pen: the frame shows a strike button beside each hand, which a mouse has on its right button */
+  private touch = false;
   readonly src: HostSource;
   constructor(src: HostSource) { this.src = src; }
 
@@ -84,11 +86,12 @@ export class SharedScreens {
     const k = this.src.knowledge?.() ?? null;
     const map = k ? (k.open && actionById(actions, k.open) ? { region: `action:${k.open}`, tip: 'Open the map' } : this.assist ? { region: 'ui:map', tip: 'Look at the map (assist)' } : { region: null, tip: k.rule.text }) : null;
     const ui = { hover, drag: this.core.drag, textScale: this.textScale, assist: this.assist, message: this.message, map }, frame = which === 'frame' ? this.src.frame!()! : null;
-    return (this.core.scene = frame ? composeFrame({ ...v, frame }, { ...ui, tips: this.quiet === null }) : composeInventory(v, ui));
+    return (this.core.scene = frame ? composeFrame({ ...v, frame }, { ...ui, tips: this.quiet === null, touch: this.touch }) : composeInventory(v, ui));
   }
 
   pointer(e: PointerIn, now: number): HostOut {
     const which = this.screen(); if (!which) return {};
+    if (e.type !== 'up') this.touch = !!e.touch;   // not a release: a touch the browser takes away ends as a plain one
     if (e.type === 'down') this.plan.cancel();   // a new press ends a drag still waiting for its second one
     if (which === 'frame') { const id = this.core.topRegion(e.x, e.y)?.id ?? null; if (e.type === 'down') this.quiet = id; else if (id !== this.quiet) this.quiet = null; }
     if (which === 'frame' && e.type === 'down' && e.button !== 'middle') {

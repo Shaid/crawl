@@ -72,7 +72,7 @@ export interface InputMods { shift: boolean; ctrl: boolean; alt: boolean; meta: 
  * A raw pointer event the shell forwards to the surface, title-blind: `x`, `y` in the picture's own 320x200 space (the canvas backing store, so the game's screen pixels),
  * may lie outside it on a drag; `button` as the DOM numbers it mapped to names. The shell never interprets it.
  */
-export interface SurfacePointer extends InputMods { type: 'down' | 'up' | 'move'; x: number; y: number; button: 'left' | 'middle' | 'right' }
+export interface SurfacePointer extends InputMods { type: 'down' | 'up' | 'move'; x: number; y: number; button: 'left' | 'middle' | 'right'; /** a finger or a pen: no hover and no right button */ touch?: boolean }
 /** A raw key event (DOM `KeyboardEvent.code`); `repeat` = an OS auto-repeat of a key already down. */
 /** `key`: the DOM `KeyboardEvent.key` (the character the user's layout typed, e.g. '!' or '?'), for titles with typed text lines; `code` stays the physical key */
 export interface SurfaceKey extends InputMods { type: 'down' | 'up'; code: string; repeat: boolean; key?: string }

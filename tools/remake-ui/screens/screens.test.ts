@@ -114,9 +114,11 @@ describe('the exploring screen', () => {
     return { ...v, items: { containers: [], held }, actions: ids.map(act), frame };
   };
   it('every region names a listed action, everything offered has its place, and texts neither overlap nor leave the picture at any text size', () => {
-    for (const textScale of [1, 1.25, 1.5]) for (const held of [null, it_('axe')]) {
-      const v = frameView({}, held), s = composeFrame(v, { hover: null, textScale, map: { region: 'ui:map', tip: 'map' } }), ids = new Set(v.actions.map(a => a.id));
-      expect(named(s).filter(id => !ids.has(id))).toEqual([]); for (const id of ids) if (!['inv', 'shut', 'c1'].includes(id)) expect(named(s), id).toContain(id);
+    for (const textScale of [1, 1.25, 1.5]) for (const touch of [false, true]) for (const held of [null, it_('axe')]) {
+      const v = frameView({}, held), s = composeFrame(v, { hover: null, textScale, touch, map: { region: 'ui:map', tip: 'map' } }), ids = new Set(v.actions.map(a => a.id));
+      expect(named(s).filter(id => !ids.has(id))).toEqual([]); for (const id of ids) if (!['inv', 'shut', 'c1'].includes(id) && (touch || !id.startsWith('u.'))) expect(named(s), id).toContain(id);
+      // the strike: the right button on the hand, and a button of its own only for a finger or a pen
+      for (const k of [0, 1, 2, 3]) for (const h of [0, 1]) { expect(s.regions.find(r => r.id === `action:h.${k}.${h}`)!.alt).toBe(`u.${k}.${h}`); expect(named(s).includes(`u.${k}.${h}`)).toBe(touch); }
       expect(s.regions.every(r => r.x >= 0 && r.y >= 0 && r.x + r.w <= INV_W && r.y + r.h <= INV_H && (!r.alt || ids.has(r.alt)))).toBe(true); expect(textFaults(s)).toEqual([]);
     }
   });

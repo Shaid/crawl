@@ -217,7 +217,7 @@ function playView(s: GameSession, f: Found) {
     // goes to the nearest edge pixel so a drag still ends
     const c = crt.curvature, rect = crt.shown.getBoundingClientRect();
     const p = c > 0 ? toSurfaceCurved(rect, ev.clientX, ev.clientY, canvas.width, canvas.height, c, type !== 'down') : toSurface(rect, ev.clientX, ev.clientY, canvas.width, canvas.height);
-    if (p) host.pointer({ type, x: p.x, y: p.y, button: buttonName(ev.button), ...mods(ev) });
+    if (p) host.pointer({ type, x: p.x, y: p.y, button: buttonName(ev.button), ...(ev.pointerType === 'touch' || ev.pointerType === 'pen' ? { touch: true } : {}), ...mods(ev) });
     // preventDefault keeps the focus where it was: a volume slider, the slot name or a button would go on taking the game's keys, so drop it here
     if (type === 'down') { ev.preventDefault(); const a = document.activeElement; if (a instanceof HTMLElement && holdsKeys(a.tagName)) a.blur(); }
   };

@@ -6,7 +6,7 @@
  * `(sections of a GameView, UI state) -> Scene`. It knows no title: a part whose data is absent is not drawn, and every region is an action the title listed (`action:<id>`,
  * with the right button's in `alt`), a drag of an item in a hand (two presses, `actions.ts` DragPlan) or presentation (`ui:`).
  *
- * The buttons follow that game too: left on a hand takes or puts an item, right uses the hand (the small blade beside it is the same press, for a pen or a finger), a press on
+ * The buttons follow that game too: left on a hand takes or puts an item, right uses the hand (for a pen or a finger a small blade beside it is the same press), a press on
  * the face opens the inventory, a press on the name changes places.
  */
 import type { CharView, FrameView, GameView, ItemView } from '../model';
@@ -16,7 +16,7 @@ import { cap, drawArt, drawTooltip, plate, STONE, stoneButton, stoneGauge, type 
 import { INV_H, INV_W, itemTitle, type InventoryUi } from './inventory';
 
 export type FrameSections = Pick<GameView, 'party' | 'items' | 'picture' | 'actions'> & { frame: FrameView };
-export type FrameUi = InventoryUi & { /** false = no tooltip now */ tips?: boolean };
+export type FrameUi = InventoryUi & { /** false = no tooltip now */ tips?: boolean; /** played with a finger or a pen: a strike button beside each hand */ touch?: boolean };
 /** the picture's place: three times Black Crypt's 208 x 140, and the largest whole scale that fits for any other */
 export const FRAME_VIEW: Rect = { x: 8, y: 8, w: 632, h: 428 };
 const RIGHT = 648, CARD_W = 148, CARD_H = 172, GAP = 8;
@@ -73,18 +73,18 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
     });
     // both hands
     (m.hands ?? []).slice(0, 2).forEach((h, i) => {
-      const q = { x: r.x + 74, y: r.y + 32 + i * 57, w: 50, h: 54 }, u = { x: q.x + 51, y: q.y, w: 19, h: 54 }, use = has(h.on?.use) ? h.on!.use! : null, it = h.item ?? null, gone = !!from && it?.ref === from.ref;
+      const q = { x: r.x + 74, y: r.y + 32 + i * 57, w: ui.touch ? 50 : 70, h: 54 }, u = { x: q.x + 51, y: q.y, w: 19, h: 54 }, use = has(h.on?.use) ? h.on!.use! : null, it = h.item ?? null, gone = !!from && it?.ref === from.ref;
       const put = has(h.on?.drop) ? h.on!.drop! : null, take = has(h.on?.take) ? h.on!.take! : null, side = i ? 'Right hand' : 'Left hand';
       plate(s, q, STONE.slot, true);
-      const inner = { x: q.x + 1, y: q.y + 3, w: 48, h: 48 };
-      if (it && !gone) { if (it.icon) drawArt(s, it.icon, inner, 2); else s.text(q.x + 25, q.y + 20, itemTitle(it), 10, STONE.text, { align: 'center', w: 46 }); } else if (h.empty) drawArt(s, h.empty, inner, 2);
+      const inner = { x: q.x + (q.w - 48) / 2, y: q.y + 3, w: 48, h: 48 }, mid = q.x + q.w / 2;
+      if (it && !gone) { if (it.icon) drawArt(s, it.icon, inner, 2); else s.text(mid, q.y + 20, itemTitle(it), 10, STONE.text, { align: 'center', w: 46 }); } else if (h.empty) drawArt(s, h.empty, inner, 2);
       if (it && gone) carried = it;
       if (h.busy) s.rect(q.x + 2, q.y + 2, q.w - 4, q.h - 4, '#101114b0');
-      if (h.hit) { s.icon('bash', q.x + 5, q.y + 7, 40, '#b3261e'); s.text(q.x + 25, q.y + 20, String(h.hit), 15, '#ffffff', { align: 'center', bold: true }); }
+      if (h.hit) { s.icon('bash', mid - 20, q.y + 7, 40, '#b3261e'); s.text(mid, q.y + 20, String(h.hit), 15, '#ffffff', { align: 'center', bold: true }); }
       if (put && (over(q) || inside(q))) s.rect(q.x, q.y, q.w, q.h, undefined, over(q) ? STONE.gold : STONE.text, 2);
       const tip = h.busy ? `${side}: busy` : `${side}${it ? `: ${itemTitle(it)}` : ''}. Left button takes or puts, right button strikes`;
       if (put) { s.region(`action:${put}`, q.x, q.y, q.w, q.h, tip, take && it ? dragPayload(take, it.ref) : undefined, use ?? select); s.region(`drop:${put}`, q.x, q.y, q.w, q.h); }
-      if (h.on) {
+      if (h.on && ui.touch) {
         plate(s, u, inside(u) && use ? '#62656d' : STONE.face); s.icon('sword', u.x + 3, u.y + 20, 13, use && !h.busy ? STONE.gold : STONE.faint);
         if (use) s.region(`action:${use}`, u.x, u.y, u.w, u.h, `Strike or use: ${side.toLowerCase()}`, undefined, use);
       }

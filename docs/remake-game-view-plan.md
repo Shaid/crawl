@@ -481,8 +481,8 @@ therefore starts with those two shown as lowered / raised, and RAISE DEAD, which
 
 **Decisions.**
 - *Arrangement* checked against the play field picture in the user's own files: name bar on top of a card, face left, hands stacked at the right, 3 x 2 pad under the view, the message bar at the bottom. Drawing and colours are ours.
-- *Buttons as in that game*, each one press of Black Crypt's own: left on a hand = the hand box, right on a hand = the weapon box with that hand's button, the face = F1-F4, the name = the game's changing of places. The blade beside each
-  hand is the same strike, for a pen or a finger.
+- *Buttons as in that game*, each one press of Black Crypt's own: left on a hand = the hand box, right on a hand = the weapon box with that hand's button, the face = F1-F4, the name = the game's changing of places. A blade beside each
+  hand is the same strike, shown only while playing with a pen or a finger.
 - *Camp* is the game's options toggle; Rest, Game menu and Arrows then stand where the pad was, as in the original.
 - *The compass* shows a direction only while the game's own does (its spell).
 - *A plaque's text* stays in the frame, cut from the original's panel. The spell book, scrolls and the other questions still hand over to the original screen.

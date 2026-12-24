@@ -46,11 +46,12 @@ function original() {
   return { ...s, press(id: number | null) { const v = BcEngine.view(s.st); if (id === null) s.send(s.ui.pointer(150, 60, 'right', v, [])); else { const r = s.ui.regionsNow([]).find(q => q.id === id)!; s.send(s.ui.pointer(r.x + (r.w >> 1), r.y + (r.h >> 1), 'left', v, [])); } s.tick(); }, key(k: string) { s.send(s.ui.key(k, BcEngine.view(s.st))!); s.tick(); } };
 }
 /** the shared screens, driven by the pointer on the scene last drawn */
-function shared(o: { assist?: boolean; walked?: WalkedMap } = {}) {
+function shared(o: { assist?: boolean; walked?: WalkedMap; /** a mouse; else a pen, which has the strike buttons as well */ mouse?: boolean } = {}) {
   const s = side(), src = new BcGameSource({ state: () => s.st, ui: s.ui, drawn: () => [], send: u => s.send(u), assist: !!o.assist, walked: o.walked }), scr = new SharedScreens(src); scr.assist = !!o.assist;
   let now = 0; const compose = () => scr.compose();
   const mid = (r: Region) => [r.x + r.w / 2, r.y + r.h / 2] as const, find = (id: string) => { compose(); const r = scr.core.scene.regions.find(q => q.id === id); if (!r) throw new Error(`no region ${id}`); return r; };
-  const ev = (type: 'down' | 'up' | 'move', x: number, y: number, button: 'left' | 'right' = 'left') => { now += 16; return scr.pointer({ type, x, y, button }, now); };
+  const ev = (type: 'down' | 'up' | 'move', x: number, y: number, button: 'left' | 'right' = 'left') => { now += 16; return scr.pointer({ type, x, y, button, ...(o.mouse ? {} : { touch: true }) }, now); };
+  scr.screen(); ev('move', 1, 1);
   return { ...s, src, scr, find, compose, ev,
     click(id: string) { const [x, y] = mid(find(id)); ev('move', x, y); ev('down', x, y); const out = ev('up', x, y); s.tick(); return out; },
     drag(from: string, to: string) { const a = mid(find(from)), b = mid(find(to)); ev('down', ...a); ev('move', ...b); ev('up', ...b); s.tick(); now += 160; compose(); scr.resume(now); s.tick(); },
@@ -125,6 +126,12 @@ suite('the exploring screen in the Eye of the Beholder arrangement', () => {
     for (const id of [2, 6, 2, 5, 3, 4, 1]) { both(id); pass(3); }
     for (const [id, b] of [[0x14, 'left'], [0x1f, 'left'], [0x14, 'left'], [0x3c, 'left'], [0x3c, 'right'], [0x3d, 'left'], [0x3f, 'right'], [0x3e, 'left'], [0x10, 'left'], [0x65, 'left'], [0x65, 'left'], [0xa, 'left'], [0xc, 'left'], [0x14, 'left'], [0x3e, 'left'], [0x48, 'left'], [0x49, 'left'], [0x50, 'left'], [8, 'left'], [0x5a, 'left'], [0x5a, 'left'], [9, 'left'], [2, 'left']] as const) { both(id, b); pass(4); }
     expect(save(s)).not.toBe(start); expect(s.log.map(c => c.kind)).toEqual(expect.arrayContaining(['move', 'turn', 'hand', 'attack', 'reorder', 'cast', 'rest']));
+  });
+  it('with a mouse there is no strike button: the right button on the hand is the strike', () => {
+    const m = shared({ mouse: true }), pen = shared(), ids = (s: typeof m) => { s.compose(); return s.scr.core.scene.regions.map(r => r.id); };
+    expect(ids(m)).not.toContain(A(0x3c)); expect(ids(pen)).toContain(A(0x3c));
+    const r = m.find(A(0x14)); m.ev('down', r.x + 9, r.y + 9, 'right'); m.tick(); expect(m.log.at(-1)).toMatchObject({ kind: 'attack' });
+    m.ev('move', 20, 20); expect(ids(m)).not.toContain(A(0x3c));
   });
   it('the right button: on a hand it strikes with that hand, on a face it opens the inventory, on nothing the current member\'s', () => {
     const { o, s, orig } = pair(), right = (id: string) => { const r = s.find(id); s.ev('down', r.x + 9, r.y + 9, 'right'); s.ev('up', r.x + 9, r.y + 9, 'right'); s.tick(); };
