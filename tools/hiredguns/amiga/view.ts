@@ -1,7 +1,8 @@
 /**
  * Hired Guns (Amiga) first-person view compositor — browser-safe.
  *
- * Re-implements the game's `blit_view` (retail exe, RNC1-unpacked `Hired Guns`, file
+ * Re-implements the game's `blit_view` (draw-for-draw equal under the 68000 harness,
+ * `__tests__/oracle-view.test.ts`) (retail exe, RNC1-unpacked `Hired Guns`, file
  * 0x85FC; the CD32 dev-archive `Sources/Drawviews.s` is the readable oracle) from the
  * game's own tables, which the exporter copies out of the retail executable:
  *
@@ -44,6 +45,8 @@ const PLANES_WATER = 0x30;
 export const ENTRY = { FLOOR: 0, BLOCK: 4, PANEL: 28, AUX: 31 } as const;
 /** Misc.gfx water entry base (retail miscgfx 0x15CF0, water_addresses 0x15D30). */
 export const MISC_WATER = 16;
+/** Misc.gfx overlay drawn over the whole view when the party's own cell holds water; placement = water level. */
+export const MISC_SUBMERGED = 24;
 
 export interface HgViewTables {
   /** view position -> placement index (67). */
@@ -102,18 +105,32 @@ export function scanView(inp: HgViewInputs, cellIdx: number, facing: number): nu
   return view;
 }
 
+/** One bob draw `renderView` issues, in order (for the oracle test against `blit_view`). */
+export interface HgDraw {
+  bank: GfxBank;
+  /** Byte offset of the image inside the bank. */
+  data: number;
+  w: number; h: number; x: number; y: number;
+  flip: boolean;
+  /** Screen-plane mask the draw may touch. */
+  planes: number;
+  clipTop: number; clipBottom: number;
+}
+
 class Painter {
   readonly index = new Uint8Array(VIEW_W * VIEW_H);
   clipTop = 0;
   clipBottom = VIEW_H;
   readonly tables: HgViewTables;
-  constructor(tables: HgViewTables) { this.tables = tables; }
+  onDraw?: (d: HgDraw) => void;
+  constructor(tables: HgViewTables, onDraw?: (d: HgDraw) => void) { this.tables = tables; this.onDraw = onDraw; }
 
   private bobPixels(bank: GfxBank, rec: GfxRecord, b: Placement, x: number, y: number, flip: boolean, planes: number): void {
     const bpr = b.w >> 3;
     const psize = bpr * b.h;
     const base = rec.offset + b.data;
     const d = bank.data;
+    this.onDraw?.({ bank, data: base, w: b.w, h: b.h, x, y, flip, planes, clipTop: this.clipTop, clipBottom: this.clipBottom });
     if (base + psize > d.length) return;
     const ops = rec.planeOps;
     const mp = rec.maskPlane;
@@ -121,6 +138,10 @@ class Painter {
       const o = base + plane * psize + row * bpr + (col >> 3);
       return o < d.length ? (d[o]! >> (7 - (col & 7))) & 1 : 0;
     };
+    // The draw routine steps through the image one plane per "copy" op, whether or not the plane
+    // is drawn, so a record copying only into screen plane 4 reads image plane 0.
+    let copies = 0;
+    const source = ops.map((op) => (op === 1 ? copies++ : -1));
     for (let r = 0; r < b.h; r++) {
       const dy = y + r;
       if (dy < this.clipTop || dy >= this.clipBottom || dy < 0 || dy >= VIEW_H) continue;
@@ -134,7 +155,7 @@ class Painter {
         for (let k = 0; k < 5; k++) {
           if (!((planes >> k) & 1)) continue;
           const op = ops[k]!;
-          if (op === 1) v = bit(k, sr, c) ? v | (1 << k) : v & ~(1 << k);
+          if (op === 1) v = bit(source[k]!, sr, c) ? v | (1 << k) : v & ~(1 << k);
           else if (op === 2 || op === 4) v &= ~(1 << k);
           else if (op === 3) v |= 1 << k;
         }
@@ -183,11 +204,11 @@ function draw(p: Painter, bank: GfxBank | null | undefined, entry: number, bobId
 }
 
 /** Compose one first-person view. `cellIdx` = party cell (z*529+y*23+x). */
-export function renderView(inp: HgViewInputs, cellIdx: number, facing: number): HgFrame {
+export function renderView(inp: HgViewInputs, cellIdx: number, facing: number, onDraw?: (d: HgDraw) => void): HgFrame {
   const t = inp.tables;
   const dir = facing & 3;
   const view = scanView(inp, cellIdx, dir);
-  const p = new Painter(t);
+  const p = new Painter(t, onDraw);
   const sky = cellIdx >= 0 && cellIdx < CELLS && ((inp.sky4[cellIdx]! >> dir) & 1) === 1;
   if (sky) p.index.fill(6, 0, SKY_ROWS * VIEW_W); // skyline_window: colour 6 down to the horizon, black below
   const S = inp.style;
@@ -217,6 +238,9 @@ export function renderView(inp: HgViewInputs, cellIdx: number, facing: number): 
     if (v & AUX_HERE && ownCellObject && a !== 7) draw(p, S, ENTRY.AUX + auxRot(a), bob, 0, i);
     if (v & WATER_HERE && waterOf(v) === 3) draw(p, inp.misc, MISC_WATER + 3, bob, 0, i, PLANES_WATER);
   }
+  // The game reads the party cell from the map itself here, not from the scanned view.
+  const own = at(inp.cells, cellIdx);
+  if (own & WATER_HERE) draw(p, inp.misc, MISC_SUBMERGED, waterOf(own), 0, VIEW_POSITIONS - 1);
   return { index: p.index, sky };
 }
 

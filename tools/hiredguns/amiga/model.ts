@@ -1,9 +1,9 @@
 /**
  * Hired Guns (Amiga) movement model — browser-safe.
  *
- * Re-implements the rules of the game's `move` / `forward` / `players_fall` (CD32 dev
- * archive `Sources/Controls&Movement.s` and `Sources/Main.s`; the floppy retail exe has
- * the same 67-cell view and cell format, see view.ts). Positions are cells of the
+ * The rules of the retail game's `forward` / `move` / `players_fall`, checked against
+ * those routines under the 68000 harness (`__tests__/oracle-rules.test.ts`; names from the CD32
+ * dev archive `Sources/Controls&Movement.s` and `Sources/Main.s`). Positions are cells of the
  * 23 x 23 x 20 voxel cube; z grows upwards.
  *
  * Rules (per step in direction d, from cell C to the same-layer neighbour T):
@@ -22,8 +22,7 @@
  *     (step off a ledge: the party then falls), stone-like (< 8) or stairs/doors (16..21)
  *     are fine; a tree (4), a monster (8..15) or anything 22..47 below refuses the step.
  *  6. Falling (`players_fall`): while the cell has no floor flag, no block directly below
- *     and no tree two below, drop one layer (water >= 2 floats down slowly; here it just
- *     stops the fall, since swimming counts as support).
+ *     and no tree two below, drop one layer (in water >= 2 the game takes three ticks a layer).
  *
  * The walker shows one z-layer per "level" (`levelId = map*100 + z`); a stair or a fall
  * changes z and therefore the level.
@@ -70,7 +69,11 @@ export function passable(w: HgWorld, i: number): boolean {
   return i >= 0 && masked(cellAt(w, i), KEEP_BLOCK | OPAQUE) === 0;
 }
 
-/** Drop from cell i until supported (players_fall); returns the landing cell and layers fallen. */
+/**
+ * Drop from cell i to where `players_fall` leaves the party; returns the landing cell and layers
+ * fallen. Water does not stop a fall: the game sinks through level 2+ water one layer every third
+ * tick (rules.ts `fallTick`) until there is a floor, a block or a tree below.
+ */
 export function fall(w: HgWorld, i: number): { cell: number; fell: number } {
   let c = i;
   let n = 0;
@@ -79,7 +82,6 @@ export function fall(w: HgWorld, i: number): { cell: number; fell: number } {
     if (v & 1) break; // floor_here_bit
     if (masked(below(w, c, 2), KEEP_BLOCK) === blockWord(4)) break;
     if (below(w, c) & BLOCK_HERE) break;
-    if (masked(v, KEEP_WATER) >= ((2 << 17) | 4)) break;
     c -= LAYER;
     n++;
   }

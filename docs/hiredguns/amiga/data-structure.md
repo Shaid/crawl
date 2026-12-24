@@ -1,5 +1,9 @@
 # Hired Guns (Amiga) — data structure
 
+**Status (2026-12-24, CPU pass):** the unpackers, the view, player and monster movement,
+falling and player damage are now checked against the retail code on a 68000 core; see
+[CPU-checked routines](#cpu-checked-routines-2026-12-24).
+
 **Status (2026-11-21, walker pass):** maps, cell bitfields, the `.gfx` packer, the
 block-graphics banks and the first-person view are **decoded and in use by the walker**
 (see [Walker pass](#walker-pass-2026-11-21) at the end). The recon sections below are kept
@@ -371,10 +375,106 @@ Retail tables (copied by `tools/hiredguns/amiga/export-walker.ts`, fingerprint-c
 | `game_palette` | 0x1F996 | 32 x $0RGB (lea at 0x1EEA8) |
 | `gamegfx` slots | blit_view immediates | floor +0x00, block +0x10, panel +0x70, aux +0x7C |
 
-### Movement (rules from the dev-archive source; not yet checked in game)
+### Movement
+
+> **Correction (2026-12-24):** this section said "not yet checked". The player's rules now
+> match the retail `forward`/`backward`/`move` (below). One rule was wrong: the walker's fall
+> stopped in water of level 2 or more. The game sinks through it, one layer every third tick.
 
 `tools/hiredguns/amiga/model.ts` lists the rules (support, stairs up via aux 8..11, stairs
-down via blocks 16..19, door bump opens, ledge/step checks, falling). In the walker each
-z-layer is a level (`levelId = map*100 + z`); a stair or a fall moves the party to another
-layer and the walker reports that as a level change. All 41 maps: BFS from player 1's start
-reaches 19..952 cells; stair-up and stair-down moves pair one-for-one on every map.
+down via blocks 16..19, door bump opens, ledge/step checks, falling). A player may walk off a
+ledge; only a character being walked by the game (player `+8`, `auto_move`) refuses to. In the
+walker each z-layer is a level (`levelId = map*100 + z`); a stair or a fall moves the party to
+another layer and the walker reports that as a level change. All 41 maps: BFS from player 1's
+start reaches 19..952 cells (measured before the water-fall change); stair-up and stair-down
+moves pair one-for-one on every map.
+
+## CPU-checked routines (2026-12-24)
+
+Harness: `tools/hiredguns/amiga/oracle.ts` on `@seer-project/m68k-oracle` (build with
+`npx build-m68k-oracle`; without it the tests skip). The program is the RNC1-unpacked
+`Hired Guns`. **Offsets in this section are CODE-hunk offsets** (file offset minus `0x20`),
+unlike the walker-pass tables above, which give file offsets.
+
+### Routine map
+
+| CODE offset | Routine | Register interface |
+|---|---|---|
+| `0x0006` | bob draw | a0 record header, d5/d7 x/y, d4 flip, d6 plane mask |
+| `0x0C04..0x0C16` | draw target: screen ptr, bytes per row, plane spacing, clip x0, y0, x1, y1 | |
+| `0x21A0..0x23CC` | RNC1 unpacker | a0 packed, a1 output |
+| `0x259C..0x267C` | figure decruncher (`decrunchc`) | a0, a1; d0.b checksum residue |
+| `0x26A6` | longword: chip-memory base for the graphics banks | |
+| `0x8534` | `scan_view` | a0 struct (writes 67 longs at +118), a1 party cell, a2 direction table |
+| `0x85DC` | `blit_view` | a0 struct (+5 facing, +22 cell ptr), a5 |
+| `0x13A24` | player `move` | a0 player, a1 target, a2 current, d2/d3 stair words |
+| `0x13C78` / `0x13D60` | player `forward` / `backward` | a0 player (`+5` facing, `+0x16` cell, `+0x74` window) |
+| `0xDAB6` / `0xDC8A` | monster forward / step | a3 monster (`+4` cell, `+0xA` facing), a4 definition; d0 0/1/2 |
+| `0x1AF46` / `0x1AFC6` | `damage_fitness` / `decr_fitness` | d0 hit, a0 player, a1 stats |
+| `0x1CC76` | one player's fall tick | a0 player, a1 stats |
+
+The monster step is identified by what it reads (definition bytes +9 `two_high` and +10
+`water_only`, plane 3 `no_monster`); the path that calls `0xDAB6` has not been traced.
+
+### Coverage
+
+| Decoder, model or rule | State | Evidence |
+|---|---|---|
+| `crunch.ts` | CPU-checked | 31/31 figure files equal the game's output; a flipped bit fails |
+| RNC1 (`ancient`) | CPU-checked | 108/108 files equal the game's unpacker |
+| Cell word layout, plane index `z*529+y*23+x` | CPU-checked | through `scan_view`, `blit_view`, `move` and the monster step on real maps |
+| `scan_view` (hidden blocks) | CPU-checked | 4,100 poses on 41 maps, all 67 cells equal |
+| `view.ts` draw selection and tables | CPU-checked | same 4,100 poses, every draw's image, size, x/y, flip, planes and clip; a wrong facing or one shifted `view_offsets` entry fails |
+| Block-graphics pixels (`gfxbank.ts`, `bobPixels`) | CPU-checked against a blitter model | 820 poses pixel-equal (earlier run: 1,640). The game's routine issues the blits; `__tests__/blitter.ts` performs them |
+| Player step (`tryStep`) | CPU-checked | 6,150 forward/backward steps (scratch run: 32,800) equal in cell and outcome; a quarter-turned model fails |
+| Falling (`fallTick`, `fall`) | CPU-checked | 6,000 one-tick cases on random cubes; 600 multi-tick starts |
+| Monster step (`monsterStep`) | CPU-checked | 6,000 cases; dropping the traits or the no-monster flag fails |
+| Player damage (`damageFitness`) | CPU-checked | 4,000 cases; the CD32 source's halved rule fails |
+| Monster and item table position | CPU-checked addressing only | the game's own `A5` displacements differ by the same amount as the two table offsets |
+| Item and monster field meanings | partly | `two_high`, `water_only` are read by the monster step; other names are from the CD32 `Equates.i`, unproven |
+| `map.ts` header fields, doors table, exporter | checkable | not run (the loader and `open_door` at `0x1C0D4`) |
+| Punch/claw damage (`0x1AF6A`), its RNG `rol16(seed*27, 7)` | checkable | read in the disassembly, not run |
+| Weapon fire, hit detection, fireballs, psionics | checkable | not located in the retail code; CD32 `ItemUsage.s` `psi_table` is the lead |
+| Character statistics and experience | checkable | table not located in retail |
+| `get_random` | not a model target | returns beam position (`VHPOSR`) |
+| `skyColour` | not a game routine | placeholder |
+
+### What the game does that the earlier port did not
+
+- **Copy-only planes read the image in copy order.** The draw routine advances through the
+  image once per `planeOps == 1`, so the light-pool floor (Style entry 3, ops `0,0,0,0,1,0`)
+  reads image plane 0 into screen plane 4. The port read image plane 4.
+- **Submerged overlay.** When the party's own cell holds water, `blit_view` finishes by drawing
+  Misc.gfx entry 24, placement = water level, over the view. The port omitted it.
+- **Right clip** works in whole blitter words; the game places windows two pixels in so the
+  142-wide view ends on a word boundary.
+- **Fall** continues through deep water.
+
+No exported asset changes: the walker JSON holds the raw banks, maps and tables; only the
+browser code that draws and moves over them changed.
+
+### Rules
+
+**Falling.** Each tick with no floor flag, no block below and no tree two below drops one layer.
+The stored damage starts at `((weight / agility) + physique) * 64` and doubles for each further
+layer, capped at `0x1000000`. On landing: dry, the full value is the hit; water here at level 0,
+a quarter; level 1 or more, none. Landing on a teleport moves instead; landing on a monster,
+player or sentry block also calls the routine that finds its owner, to hurt it.
+
+**Damage.** `shield spell: hit >>= 3`; `damage = (hit / physique) * 100` (the quotient is 16
+bits; on overflow the game substitutes `0x28F5C2`, of which only the low word is used); ×4 while
+resting. Fitness is 0..65535 (655 per percent). The player dies when damage exceeds fitness or
+less than 655 is left. The floppy game does **not** halve the damage, unlike the CD32 source.
+
+**Monsters** never step off a ledge, honour the cell's no-monster bit, need headroom when
+`two_high`, need level-3 water when `water_only`, and (with either trait) avoid lift floors.
+
+### Tables in `Game/GameFast.dat` (RNC1-unpacked)
+
+| Offset | Records | Content |
+|---|---|---|
+| `0x1938C` | 114 × 286 B | items: 254 B of text lines, then category, image, container, water damage, max damage, weight, animation and sound fields (20 B), then 12 B: accuracy, 6 fireball densities, 3 clip types, max rounds, damage per hit |
+| `0x22A88` | 80 × 22 B | monsters: 20 kinds × 4 records: physique, weapon modifier, speed, fireball, poison, max distance, number, two-high, water-only, bravery, sample, period, fire speed, fire decay, outline, stunnable |
+
+The monster bytes equal the CD32 `Monsters.dat` exactly; the items agree in 32,414 of 32,604
+bytes. Kind 2 has speed 255, outside the documented 0..3; its meaning is unknown.

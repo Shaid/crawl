@@ -5,6 +5,9 @@
 > of phase 5 is answered by treating each z-layer as a walker level (stairs/falls change
 > level). Remaining work is in [`TODO.md`](TODO.md).
 
+The retail code is now run under a 68000 harness (`tools/hiredguns/amiga/oracle.ts`); see the
+data-structure doc, "CPU-checked routines".
+
 Format detail lives in [`amiga/data-structure.md`](amiga/data-structure.md).
 Open items live in [`TODO.md`](TODO.md). This file only orders the work.
 
