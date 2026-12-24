@@ -21,7 +21,7 @@ export type { CharDraft };
 export type { Cmd as BcCmd };
 export type BcEvent = { tick: number; what: string; [k: string]: unknown };
 export interface BcRulesData { tables: RuleTables; weaponBase: WeaponBase; scripts: AiScripts; spells?: BcConfig['spells']; plaqueText?: BcConfig['plaqueText']; /** the sound tables (rules-tables.json `sound`): with them the `sfx` / `msfx` events carry channel requests */ sound?: BcConfig['sound']; /** rules-tables.json `monsterFx` (Estoroth's roar key) */ monsterFx?: BcConfig['monsterFx'] }
-export interface BcWorld { rules: BcRulesData; maps: BcMap[]; /** 20 starting-kit records (4 characters x 5), when bcdfp was supplied */ kit: Uint8Array[] | null;
+export interface BcWorld { rules: BcRulesData; maps: BcMap[]; /** 20 starting-kit records (4 characters x 5), when bcdfp was supplied */ kit: Uint8Array[] | null; /** where a new party stands, read from the user's bcdfp (`parseStart`); absent = `entrancePose` of map 1 */ start?: { x: number; y: number; facing: number } | null;
   /** the 13 per-map images of the user's bcdfs (what a fresh TempDungeons holds); absent (synthetic worlds) = `serializeMap` of `maps` */ slots?: Uint8Array[] }
 
 const CH = (k: number) => 0x1758 + 0xa8 * k;
@@ -30,6 +30,20 @@ const BCDFS_SIZE = 171005, KIT_OFFSET = 0x585e;   // object ids 1..20 of bcdfp's
 export const VICTORY_TEXT = 0x1d3b0;
 export const TICK_MS = 160;   // SetIdlePeriod(10): 8 vblanks PAL (game-rules 10.1)
 const CLASS_NAMES = ['FIGHTER', 'CLERIC', 'MAGIC USER', 'DRUID'];
+
+/**
+ * The new game's start square (code, game-rules 18.5): after bcdfp's `LAB_0047` has written the dungeon files it stores the party's x and y words (`MOVE.W #n,-30236(A4)` / `-30234(A4)`)
+ * and clears the facing word (`CLR.W -30258(A4)`); `LAB_0029` packs them into CHARACTERS where the game's loader (S_1 +0x1A18A..+0x1A1B6) reads A4+0x1742 / +0x1740 / +0x1744. Null when the
+ * instructions are not found exactly once.
+ */
+export function parseStart(bcdfp: Uint8Array): { x: number; y: number; facing: number } | null {
+  const P = [0x39, 0x7c, -1, -1, 0x89, 0xe4, 0x39, 0x7c, -1, -1, 0x89, 0xe6, 0x42, 0x6c, 0x89, 0xce];
+  const hits: number[] = [];
+  for (let i = 0; i + P.length <= bcdfp.length; i += 2) if (P.every((v, k) => v < 0 || bcdfp[i + k] === v)) hits.push(i);
+  if (hits.length !== 1) return null;
+  const w = (o: number) => (bcdfp[hits[0] + o] << 8) | bcdfp[hits[0] + o + 1], x = w(2), y = w(8);
+  return x < 64 && y < 64 ? { x, y, facing: 0 } : null;
+}
 
 /** seed -> the game's 6-byte RNG state (the original seeds from the clock; any deterministic mapping will do) */
 export function seedToRng(seed: number): string {
@@ -57,7 +71,8 @@ function makeSim(world: BcWorld, seed: number): BcSim {
 
 /** the new-game party (docs 1.3) plus the 20-record starting kit when available. Hyp: kit item ids 1..20 in the table's order, 5 per character, in pack row 0 */
 function newParty(sim: BcSim, world: BcWorld, drafts: CharDraft[]) {
-  for (let k = 0; k < 4; k++) sim.a.setW(0x1e74 + 2 * k, k);   // the formation starts as the class order (hyp: the new-game init is not traced)
+  for (let k = 0; k < 4; k++) sim.a.setW(0x1e74 + 2 * k, k);   // the formation starts as the class order (code: bcdfp LAB_0024)
+  sim.a.setW(0x1a14, 1);   // the spell book's character starts as the Cleric (code: bcdfp LAB_0024, -30238(A4) = 1)
   startingParty(world.rules.tables).forEach((c, k) => {
     const d = drafts[k], t = world.rules.tables;
     const [str, int, wis, dex, con] = d.stats;
@@ -206,7 +221,7 @@ export const BcEngine = {
     const p = files.read('bcdfp');
     let kit: Uint8Array[] | null = null;
     if (p && p.length >= KIT_OFFSET + 400) { kit = Array.from({ length: 20 }, (_, i) => p.slice(KIT_OFFSET + 20 * i, KIT_OFFSET + 20 * i + 20)); if (kit.some(r => r[0] !== 0)) kit = null; }
-    return { rules, maps, kit, slots };
+    return { rules, maps, kit, slots, start: p ? parseStart(p) : null };
   },
   /** the contract's `load(files, variant)` with the rules bound */
   withRules(rules: BcRulesData) { return { ...BcEngine, load: (f: FileSet, v: string) => BcEngine.load(f, v, rules) }; },
@@ -225,7 +240,7 @@ export const BcEngine = {
     enterMap(st, map, kitReserved(world));
     st.sim.a.setW(0x1e5c, map);
     attach(st);
-    const p = opts.pose ?? entrancePose(world.maps[map - 1]);
+    const p = opts.pose ?? (map === 1 ? world.start : null) ?? entrancePose(world.maps[map - 1]);   // another first map (tests, debug) has no start of its own
     st.sim.party(p.x, p.y, p.facing);
     activationScan(st.sim.a, st.sim.rng, st.sim.tick);
     freshStates.add(st);
@@ -347,7 +362,7 @@ export const BcEngine = {
       { area: 'the ending: FORCEHAMMER -> A4+0x1E88 = 3, the epilogue overlay bcdfu (ending.ts)', grade: 'harness', note: 'hand-over messages code; the warning page and save menu on BlackCrypt\'s menu screen harness, the save into the shell slots code (game-rules 26); the music harness (game-rules 30); the main menu after the epilogue code' },
       { area: 'vitals, hunger, weight, light counter', grade: 'harness' }, { area: 'map load from bcdfs', grade: 'code', note: 'records verbatim; runtime ids are sequential (hyp)' },
       { area: 'stairs / map change: the TempDungeons per-map store (pack +0x1900E, unpack +0x18852)', grade: 'harness', note: 'rules-mapstore.ts (game-rules 23): a map left is packed and read back as left (auto-map, doors, monsters, items, levers, timers frozen); the UI parts of +0x16C62 (banner, delay, redraw) are not modelled' },
-      { area: 'starting kit and party', grade: 'hyp', note: 'bcdfp 0x585C records, ids 1-20; start pose = first corridor square' }, { area: 'rest, LIGHT', grade: 'code' },
+      { area: 'starting kit and party', grade: 'hyp', note: 'bcdfp 0x585C records, ids 1-20' }, { area: 'rest, LIGHT', grade: 'code' },
       { area: 'spell book memorise / recharge', grade: 'harness', note: 'memoriseClick / rechargeTick; needs rules.spells (BcEngine.withRules); initial owned pages 0 / 5 / 10 code, page items (learnPage) stub' },
       { area: 'relative steps (strafe left / right)', grade: 'code', note: 'MoveParty +0x16CC4(rel): dir = (facing + rel) & 3, read from the disassembly; forward / back paths harness, the two side steps share them' },
       { area: 'wall switch click (0x6D)', grade: 'code', note: 'AdjustVitals(active, -2, -1, -1) + TriggerActionsAt(party square, 0x1D), read at +0xDD1C..+0xDD48' },
@@ -365,6 +380,7 @@ export const BcEngine = {
       { area: 'equipment effects when an item is worn / removed (+0x18088), spell-page learning (+0xF3A0), plaque / face clicks', grade: 'open', note: 'the sim notes equip-effect-open / learn-page-open' },
       { area: 'cursor item drawn as the mouse pointer (the item icon, 24x24)', grade: 'hyp', note: 'drawn centred on the pointer in the shell view; the original pointer hotspot is not traced' },
       { area: 'spell-book screen: next character, next page, page strip, character tabs (+0xF548)', grade: 'harness', note: 'rules-book.ts against the real handler (game-rules 18.3); a row click memorises (memoriseClick, harness)' },
+      { area: 'new-game start square, facing and formation: bcdfp LAB_004E / LAB_0024, packed by LAB_0029', grade: 'code', note: 'read from the user\'s bcdfp; game-rules 18.5' },
       { area: 'new-game starting kit: objects 1..20 at bcdfp+0x585E, chest / legs / container / weapon placement, weight', grade: 'code', note: 'bcdfp +0x816 read, game-rules 18.4; the other hand starts empty' },
       { area: 'sound player: PlaySfx, positional volume, monster sample tables, the vblank Paula driver', grade: 'harness', note: 'rules-sound.ts, 1,600 vectors with every custom-chip write (game-rules 20); monster step / attack calls harness through the move vectors' },
       { area: 'sound call sites (doors, switches, executor, bumps, damage, deaths, keys, pits, tablet box)', grade: 'code', note: 'game-rules 20.4' },

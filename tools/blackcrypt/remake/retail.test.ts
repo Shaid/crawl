@@ -49,7 +49,7 @@ describe.skipIf(!have)('BcEngine on the retail files', () => {
       expect(BcEngine.view(st).map).toBe(m);
     }
   });
-  it('the new-game party carries the starting kit and map 1 starts in a walkable corridor', () => {
+  it('the new-game party carries the starting kit and starts where bcdfp puts it', () => {
     const w = eng.load(fs, 'amiga') as ReturnType<typeof BcEngine.load>;
     const st = BcEngine.newGame(w, 7);
     const v = BcEngine.view(st);
@@ -57,7 +57,25 @@ describe.skipIf(!have)('BcEngine on the retail files', () => {
     // the game's new-game init (game-rules 18.3): ids 5i+1 / 5i+2 are the worn chest and leg pieces, 5i+5 sits in the hand word +0x1A, 5i+3 is the first container
     for (let k = 0; k < 4; k++) { const o = 0x1758 + 0xa8 * k, a = st.sim.a; expect([a.w(o + 0x2c), a.w(o + 0x24), a.w(o + 0x3a), a.w(o + 0x1a)]).toEqual([5 * k + 1, 5 * k + 2, 5 * k + 3, 5 * k + 5]); expect(a.w(-0x6e7a + 0x14 * (5 * k + 1) + 4)).toBe(0x0f1b); }
     const ev: BcEvent[] = [];
-    for (let t = 0; t < 4; t++) ev.push(...BcEngine.step(st, [{ kind: 'move', dir: 'forward' }]));
+    expect(w.start).not.toBeNull(); expect(v.pose).toMatchObject({ map: 1, ...w.start! });
+    for (let t = 0; t < 4; t++) ev.push(...BcEngine.step(st, [{ kind: 'move', dir: 'right' }]));
     expect(ev.some(e => e.what === 'step-party')).toBe(true);
+  });
+  it('no square reachable from the start is solid rock; the old guess (first corridor square) leaks into it', () => {
+    const w = eng.load(fs, 'amiga') as ReturnType<typeof BcEngine.load>, m = w.maps[0];
+    const rock = (from: { x: number; y: number }) => {
+      const seen = new Set([from.y * 64 + from.x]), q = [...seen]; let n = 0;
+      while (q.length) {
+        const i = q.pop()!, x = i & 63, y = i >> 6; if (!m.present[i] || ((m.cells[i] >>> 28) & 1)) n++;
+        [[0, 1], [1, 0], [0, -1], [-1, 0]].forEach(([dx, dy], f) => {
+          const nx = x + dx, ny = y + dy, j = ny * 64 + nx;
+          if (nx < 0 || ny < 0 || nx > 63 || ny > 63 || seen.has(j) || (m.cells[i] & (0x1000 << f))) return;
+          seen.add(j); q.push(j);
+        });
+      }
+      return { n, size: seen.size };
+    };
+    const real = rock(w.start!); expect(real.n).toBe(0); expect(real.size).toBeGreaterThan(50);
+    expect(rock(entrancePose(m)).n).toBeGreaterThan(0);   // null control
   });
 });

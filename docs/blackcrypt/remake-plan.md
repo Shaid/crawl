@@ -102,7 +102,7 @@ Art and positions, by source:
 
 - ~~Map change (`+0x16C62` itself is open, game-rules 14.7)~~ done 2026-12-03 (game-rules 23): a map left is packed into its TempDungeons image and read back as left (auto-map, doors, monsters, items, levers, frozen timers); `BcState.dungeon`, in the save. Still hyp: the first map's runtime ids (next item).
 - Runtime object ids are sequential from 21 (ids 1-20 = starting kit); the game allocates from its free list. Rules read records, not numbers.
-- Start pose: first corridor square of the map (`entrancePose`, same rule as the walker); the real new-game position is not in the data we decoded.
+- Start pose: first corridor square of the map (`entrancePose`, same rule as the walker); ~~the real new-game position is not in the data we decoded~~ since 2026-12-24 map 1 starts where bcdfp puts a new party (game-rules 18.5); the rule above is left for the other maps and the walker.
 - Starting kit: bcdfp `0x585E` records as ids 1-20 (game-rules 18.4, code): per character chest armour, legs, the first container (with its child) and the weapon in the hand word +0x1A, as the game's new-game init places them; the other hand starts empty. Visual check 2026-11-29: the hand boxes and AC values match the reference screenshot (hammer, mace, staff, dagger; AC 8 / 6 / 8 / 8).
 - Spell book: wired (see above); page items and the book / creation UI are stubs.
 - Browser harness: live monsters, doors, items and hit flashes are drawn (placement hyp); the adventure-screen panels are drawn ("Panels" above); no automap hookup for engine moves beyond the walker's own.

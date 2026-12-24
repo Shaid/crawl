@@ -1032,6 +1032,21 @@ Method as section 17: the real routines run in oracle_spell's `script` mode on s
 The init (a loop over the four characters i = 0..3, code, `bcdfp +0x816`) places object ids 5i+1..5i+5: **5i+1 (chest armour) in equipment word +0x2C** (page 1, box 5), **5i+2 (legs) in +0x24** (page 1, box 1), **5i+3 (the container; its child 5i+4 is already linked through word +0xC) in the first container word +0x3A**, **5i+5 (the weapon: class 1) in the hand word +0x1A**; +2 is added to both armour bytes +0x62 / +0x63; the carried weight (long +0xA4) is the sum of word +8 over the five records. The other hand starts empty. The engine now does the same (`newParty`). Harness: **not** (the routine is the new-game init inside the overlay; the placement is a straight code read, graded code).
 
 
+### 18.5 Where a new party starts (**code**, bcdfp `LAB_004E`; 2026-12-24)
+
+After `LAB_0047` has written the dungeon files, `LAB_004E` calls the character init `LAB_000C` and the party init `LAB_0024`, then stores the start and packs CHARACTERS (`LAB_0029`). The packer's order is the loader's (S_1 `+0x1A156..+0x1A372`), which names each bcdfp word:
+
+| bcdfp A4 | game A4 | new game |
+|---|---|---|
+| -30236 / -30234 | +0x1742 / +0x1740, party x / y | two immediates of `LAB_004E` (the remake reads them from the user's file, `parseStart`) |
+| -30258 | +0x1744 facing | 0 (north) |
+| -30232 / -30230 | +0x1E5C map / +0x1E62 ramp | 1 / 0 |
+| -30286.. / -30278.. | +0x1E74.. formation / +0x19F8.. its inverse | 0, 1, 2, 3 |
+| -30238 | +0x1A14, the spell book's character | 1 |
+| -30268, -30264, -30242, -30240 and the counters | clock, +0x1A24, +0x1A22, +0x1A16, ... | 0 |
+
+> **Correction:** earlier builds started at the first corridor square of the map, a guess. That square lies in a part of map 1 whose squares carry no wall bits and which cannot be reached on foot from the real start, so the party could step into solid rock there. From the real start no reachable square is rock (`retail.test.ts`, with the old square as null control). The step rule itself was right.
+
 ## 19. Pass 12 (2026-11-29): equipment effects, spell-page learning, item use from the mouth, plaque / fountain, the message log
 
 Method as sections 17-18: the real routines run in `oracle_spell`'s `script` mode on synthetic A4 images, every changed byte and the hooked UI calls are compared with a TS port; null controls in each test. Offsets are S_1 file offsets.
