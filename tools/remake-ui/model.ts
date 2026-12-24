@@ -37,7 +37,7 @@ export interface CharView {
   conditions: { key: string; label: string; icon?: string }[];
   alive: boolean; able?: boolean;
   portrait?: ArtRef;
-  /** what this character holds; `busy` = the hand has just acted (real-time titles) */
+  /** what this character holds, the left hand first, then the right (weapon) hand; `busy` = the hand has just acted (real-time titles) */
   hands?: HandView[];
   /** the one who does world actions now (absent = the title has no such rule), and the action that makes it this one */
   active?: boolean; activate?: string;

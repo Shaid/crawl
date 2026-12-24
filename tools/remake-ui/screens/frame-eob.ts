@@ -71,9 +71,9 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
       if (b.icon) drawArt(s, b.icon, q, 1); else s.icon('star', q.x + 3, q.y, 12, STONE.gold);
       if (has(b.action)) s.region(`action:${b.action}`, q.x, q.y, q.w, q.h, cap(b.label), undefined, select);
     });
-    // both hands
-    (m.hands ?? []).slice(0, 2).forEach((h, i) => {
-      const q = { x: r.x + 74, y: r.y + 32 + i * 57, w: ui.touch ? 50 : 70, h: 54 }, u = { x: q.x + 51, y: q.y, w: 19, h: 54 }, use = has(h.on?.use) ? h.on!.use! : null, it = h.item ?? null, gone = !!from && it?.ref === from.ref;
+    // both hands, the right (weapon) hand above the left
+    (m.hands ?? []).slice(0, 2).forEach((h, i, both) => {
+      const q = { x: r.x + 74, y: r.y + 32 + (both.length - 1 - i) * 57, w: ui.touch ? 50 : 70, h: 54 }, u = { x: q.x + 51, y: q.y, w: 19, h: 54 }, use = has(h.on?.use) ? h.on!.use! : null, it = h.item ?? null, gone = !!from && it?.ref === from.ref;
       const put = has(h.on?.drop) ? h.on!.drop! : null, take = has(h.on?.take) ? h.on!.take! : null, side = i ? 'Right hand' : 'Left hand';
       plate(s, q, STONE.slot, true);
       const inner = { x: q.x + (q.w - 48) / 2, y: q.y + 3, w: 48, h: 48 }, mid = q.x + q.w / 2;

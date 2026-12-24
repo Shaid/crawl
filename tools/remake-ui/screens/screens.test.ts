@@ -125,7 +125,7 @@ describe('the exploring screen', () => {
   it('the arrangement: the view at the left at a whole scale, two columns at the right with the front row on top, the pad under the view', () => {
     const s = composeFrame(frameView(), { hover: null }), r = (id: string) => s.regions.find(q => q.id === `action:${id}`)!, pic = s.ops.find(o => o.op === 'image' && o.src === 'original') as { dw: number; dh: number };
     expect([pic.dw / 208, pic.dh / 140]).toEqual([3, 3]); for (const k of [0, 1, 2, 3]) expect(r(`h.${k}.0`).x).toBeGreaterThan(FRAME_VIEW.x + FRAME_VIEW.w);
-    expect(r('h.0.0').x).toBeLessThan(r('h.1.0').x); expect(r('h.3.0').x).toBe(r('h.0.0').x); expect(r('h.3.0').y).toBeGreaterThan(r('h.0.0').y); expect(r('h.0.1').y).toBeGreaterThan(r('h.0.0').y); expect(r('f').y).toBeGreaterThan(FRAME_VIEW.y + FRAME_VIEW.h);
+    expect(r('h.0.0').x).toBeLessThan(r('h.1.0').x); expect(r('h.3.0').x).toBe(r('h.0.0').x); expect(r('h.3.0').y).toBeGreaterThan(r('h.0.0').y); expect(r('h.0.1').y).toBeLessThan(r('h.0.0').y); expect(r('f').y).toBeGreaterThan(FRAME_VIEW.y + FRAME_VIEW.h);
   });
   it('the right button on a hand is that hand\'s use; NULL CONTROL: what is not listed has no region, and absent parts are not drawn', () => {
     const v = frameView(); expect(composeFrame(v, { hover: null }).regions.find(r => r.id === 'action:h.0.1')!.alt).toBe('u.0.1');
