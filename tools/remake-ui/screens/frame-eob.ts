@@ -45,7 +45,7 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
   const pic = v.picture;
   if (pic) {
     // with a map beside it the view is what is left; with lines under it, it stands at the top
-    const place = ui.beside ? { x: FRAME_VIEW.x + 378, y: FRAME_VIEW.y, w: FRAME_VIEW.w - 378, h: 360 } : FRAME_VIEW, fit = Math.min((place.w - 8) / pic.w, (place.h - 8) / pic.h), k = ui.beside ? fit : Math.max(1, Math.floor(fit));
+    const place = ui.beside ? { x: FRAME_VIEW.x + 378, y: FRAME_VIEW.y, w: FRAME_VIEW.w - 378, h: 368 } : f.status ? { ...FRAME_VIEW, h: 368 } : FRAME_VIEW, fit = Math.min((place.w - 8) / pic.w, (place.h - 8) / pic.h), k = ui.beside || f.status ? fit : Math.max(1, Math.floor(fit));
     const x0 = place.x + Math.floor((place.w - pic.w * k) / 2), y0 = f.status ? place.y + 4 : place.y + Math.floor((place.h - pic.h * k) / 2);
     if (ui.beside) { mapPanel(s, ui.beside.map, { x: FRAME_VIEW.x + 6, y: FRAME_VIEW.y + 4, w: 366, h: 356 }, { outdoor: ui.beside.outdoor }); }
     if (ui.tween) drawTweenView(s, ui.tween.t, ui.tween.now, pic, { x: x0, y: y0, w: pic.w * k, h: pic.h * k }); else s.image(pic.src, pic.x, pic.y, pic.w, pic.h, x0, y0, pic.w * k, pic.h * k);
@@ -163,7 +163,7 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
   const buttons: [string | null, string, string, boolean?][] = [
     ...(f.menu ? [[has(f.menu.action) ? `action:${f.menu.action}` : null, f.menu.label, f.menu.tip ?? f.menu.label] as [string | null, string, string]] : []), ...(ui.map ? [[ui.map.region, 'Map', ui.map.tip] as [string | null, string, string]] : []),
     ['ui:original', 'Original', 'Show the original screen (F9)'], ['ui:assist', ui.assist ? 'Assist on' : 'Assist off', assistTip, ui.assist]];
-  if (f.commands) f.commands.slice(0, 12).forEach((c, i) => { const r = { x: 325 + (i % 3) * 103, y: py + 10 + Math.floor(i / 3) * 32, w: 100, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
+  if (f.commands) f.commands.slice(0, 12).forEach((c, i) => { const x0 = f.facing === undefined ? 214 : 325, w = Math.floor((634 - x0) / 3), r = { x: x0 + (i % 3) * w, y: py + 10 + Math.floor(i / 3) * 32, w: w - 3, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
   else buttons.forEach(([region, label, tip, on], i) => {
     const r = { x: 366 + (i % 2) * 134, y: py + 10 + Math.floor(i / 2) * 65, w: 130, h: 62 };
     stoneButton(s, r, region, label, tip, { hover: inside(r), on }); if (!region) s.region('ui:why', r.x, r.y, r.w, r.h, tip);

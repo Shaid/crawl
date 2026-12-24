@@ -48,7 +48,7 @@ function click(rem: Mm1Remaster, st: Mm1State, id: string) {
 /** a drag from one region's centre to another's (drop targets included) */
 function drag(rem: Mm1Remaster, st: Mm1State, from: string, to: string) {
   rem.compose(st);
-  const a = rem.scene.regions.find(q => q.id === from)!, b = rem.scene.regions.find(q => q.id === to)!;
+  const a = rem.scene.regions.find(q => q.drag === from)!, b = rem.scene.regions.find(q => q.id === to)!;
   expect(a, from).toBeTruthy(); expect(b, to).toBeTruthy();
   rem.pointer(st, { type: 'down', x: a.x + a.w / 2, y: a.y + a.h / 2, button: 'left' });
   rem.pointer(st, { type: 'move', x: b.x + b.w / 2, y: b.y + b.h / 2, button: 'left' });
@@ -285,12 +285,12 @@ describe.skipIf(!have)('MM1 remaster (retail data)', () => {
     expect(checkRegions(a.rem, a.st)).toBeGreaterThan(8);
     shot('sheet', a.rem.compose(a.st), a.st, a.pres);
     // equipped 2 -> the backpack = R, 2
-    let out = drag(a.rem, a.st, 'ui:item.eq.2', 'drop:pack');
+    let out = drag(a.rem, a.st, 'eq:2', 'drop:pack');
     expect(out.send).toEqual(['key.R', 'key.2']);
     run(a.rem, a.st, out.send, la);
     expect(sheetWait(a.st)).toBe('command');
     // the backpack's A -> equipped = E, A
-    out = drag(a.rem, a.st, 'ui:item.pk.A', 'drop:equipped');
+    out = drag(a.rem, a.st, 'pk:A', 'drop:equipped');
     expect(out.send).toEqual(['key.E', 'key.A']);
     run(a.rem, a.st, out.send, la);
     // a question: R alone; the equipped rows are then the digits the game asks for
@@ -298,7 +298,7 @@ describe.skipIf(!have)('MM1 remaster (retail data)', () => {
     expect(sheetWait(a.st)).toBe('remove');
     expect(checkRegions(a.rem, a.st)).toBeGreaterThan(0);
     const s = a.rem.compose(a.st);
-    expect(s.regions.filter(r => r.id === 'action:key.1').length).toBeGreaterThanOrEqual(2);   // the item row and the digit button
+    expect(s.regions.filter(r => r.id === 'action:key.1').length).toBe(1);   // the item row is the digit the game asks for
     shot('sheet-remove', s, a.st, a.pres);
     clickRun(a.rem, a.st, 'action:key.Esc', la);
     clickRun(a.rem, a.st, 'action:key.Esc', la);
@@ -466,7 +466,7 @@ describe.skipIf(!have)('MM1 remaster r3: the battle\'s member sheet, the quick r
     expect(bigFrame(q.rem.compose(q.st))).toBe(false);
   });
 
-  it('the sheet\'s use prompt: the slot buttons carry the items\' names; a click is the slot\'s key; = by keys', () => {
+  it('the sheet\'s use prompt: the lists take the press; a click is the slot\'s key; = by keys', () => {
     const a = setup(7), b = setup(7);
     const la: Mm1Cmd[] = [], lb: Mm1Cmd[] = [];
     clickRun(a.rem, a.st, 'action:key.3', la);
@@ -474,11 +474,11 @@ describe.skipIf(!have)('MM1 remaster r3: the battle\'s member sheet, the quick r
     expect(sheetWait(a.st)).toBe('use');
     expect(checkRegions(a.rem, a.st)).toBeGreaterThan(0);
     const s = a.rem.compose(a.st), p = Mm1Engine.view(a.st).party[2];
-    // one named button per filled slot in the command pane (equipped and backpack)
+    // every filled slot is a press while the game asks for an item (equipped and backpack)
     const n = p.equipped.filter(Boolean).length + p.pack.filter(Boolean).length;
-    expect(s.regions.filter(r => /^action:key\.[1-6A-F]$/.test(r.id) && r.y >= PANES.cmd.y).length).toBe(Math.min(12, n));
+    expect(s.regions.filter(r => /^action:key\.[1-6A-F]$/.test(r.id) && r.x < 640).length).toBe(n);
     shot('sheet-use-r3', s, a.st, a.pres);
-    const btn = s.regions.find(r => r.id === 'action:key.1' && r.y >= PANES.cmd.y)!;
+    const btn = s.regions.find(r => r.id === 'action:key.1' && r.x < 640)!;
     a.rem.pointer(a.st, { type: 'down', x: btn.x + 4, y: btn.y + 4, button: 'left' });
     const out = a.rem.pointer(a.st, { type: 'up', x: btn.x + 4, y: btn.y + 4, button: 'left' });
     expect(out.send).toEqual(['key.1']);
@@ -488,5 +488,39 @@ describe.skipIf(!have)('MM1 remaster r3: the battle\'s member sheet, the quick r
     for (let i = 0; i < 3 && b.st.mode !== 'explore'; i++) { if (b.pres.keyAction(b.st, 'Escape')) keyRun(b.pres, b.st, ['Escape'], lb); }
     expect(la).toEqual(lb);
     expect(Buffer.from(Mm1Engine.save(a.st)).equals(Buffer.from(Mm1Engine.save(b.st)))).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------- the shared screens (docs/remake-game-view-plan.md phase 5)
+
+describe.skipIf(!have)('MM1 on the shared screens (retail data)', () => {
+  const cards = (s: Scene) => s.regions.filter(r => r.w === 148 && r.h === 92 && !r.id.startsWith('drop:')).map(r => `${r.x},${r.y}`);
+  it('the party stands at the same place exploring, on the sheet and in a fight; the right button is the sheet\'s Esc and sends nothing in a fight', () => {
+    const { st, rem } = setup(7), at: string[][] = [], right = () => rem.pointer(st, { type: 'down', x: 300, y: 200, button: 'right' }).send;
+    at.push(cards(rem.compose(st)));
+    const open = right(); expect(open.length).toBe(1); expect(open[0]).toMatch(/^key\.[1-6]$/); run(rem, st, open);
+    expect(sheetWait(st)).toBe('command'); at.push(cards(rem.compose(st)));
+    expect(right()).toEqual(['key.Esc']); run(rem, st, ['key.Esc']); expect(st.mode).toBe('explore');
+    step(st, { kind: 'encounter' }); at.push(cards(rem.compose(st)));
+    expect(right()).toEqual([]);   // null control
+    expect(at[0].length).toBe(Mm1Engine.view(st).party.length);
+    for (const a of at) expect(a).toEqual(at[0]);
+  });
+  it('the sheet\'s questions: trade is answered on the cards, share and gather by the answers the game prints; every region is listed, clicks = keys', () => {
+    for (const [k, wait] of [['T', 'trade'], ['S', 'share'], ['G', 'gather']] as const) {
+      const a = setup(7), b = setup(7), la: Mm1Cmd[] = [], lb: Mm1Cmd[] = [];
+      clickRun(a.rem, a.st, 'action:key.3', la); clickRun(a.rem, a.st, `action:key.${k}`, la);
+      expect(sheetWait(a.st), k).toBe(wait);
+      expect(checkRegions(a.rem, a.st)).toBeGreaterThan(0);
+      const s = a.rem.compose(a.st), side = s.regions.filter(r => r.id.startsWith('action:') && r.x >= 640);
+      shot(`sheet-${wait}`, s, a.st, a.pres);
+      expect(side.length, `${k}: answers beside the page`).toBeGreaterThan(0);
+      expect(s.regions.some(r => !!r.drag), 'nothing is dragged at a question').toBe(false);
+      clickRun(a.rem, a.st, side[0].id, la);
+      const code = a.pres.actions(setup(7).st).find(q => q.id === side[0].id.slice(7))?.keys[0] ?? '';
+      keyRun(b.pres, b.st, ['Digit3', `Key${k}`, code], lb);
+      expect(la, k).toEqual(lb);
+      expect(Buffer.from(Mm1Engine.save(a.st)).equals(Buffer.from(Mm1Engine.save(b.st))), k).toBe(true);
+    }
   });
 });

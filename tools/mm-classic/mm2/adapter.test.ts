@@ -112,7 +112,6 @@ describe.skipIf(!have)('MM2 adapter: keys and the action list send the same comm
     expect(st.mode).toBe('chest');
     const v = Mm2Engine.view(st);
     expect(ad.actions(v).map(x => x.id)).toEqual(['chest.open', 'chest.disarm', 'chest.detect', 'chest.leave']);
-    expect(ad.view(v).mode).toBe('chest');
     Mm2Engine.step(st, [ad.apply(v, 'chest.leave')!]);
     expect(st.mode).toBe('explore');
   });

@@ -90,17 +90,6 @@ describe('MM1 adapter (mm-classic)', () => {
     expect(a.apply(view('battle'), 'cmd.8')).toBeNull();
     expect(commandRows(() => 0, () => 0)).toEqual([]);
   });
-
-  it('the layer view: modes, members in the layer\'s stat order, items by name', () => {
-    const a = new Mm1Classic();
-    const cv = a.view(view('explore'), id => `item${id}`);
-    expect(cv.title).toBe('mm1'); expect(cv.mode).toBe('explore');
-    expect(cv.party[0].stats.cur).toEqual([2, 1, 3, 4, 5, 6, 7]);
-    expect(cv.party[0].equipped).toEqual([{ id: 3, name: 'item3', charges: 0 }]);
-    expect(a.view(view('greeting')).mode).toBe('prompt');
-    expect(a.view(view('event', { kind: 'inn' })).mode).toBe('service');
-    expect(a.view(view('battle', { monsters: [{ slot: 2, hp: 5, cond: 0, level: 1 }] })).battle?.monsters[0].hp).toBe(5);
-  });
 });
 
 describe('typed characters by the layout\'s key (browser audit 2026-12-05)', () => {

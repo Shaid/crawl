@@ -212,6 +212,8 @@ export interface SheetView {
   book?: { rows: { label: string; on: boolean; spells: { label: string; known: boolean; action?: string; tip?: string; note?: string }[] }[]; empty?: string; note?: string };
   /** the title's own prompt lines, cut from its picture */
   strip?: { src: string; x: number; y: number; w: number; h: number };
+  /** or the same lines as text, read off its screen */
+  lines?: string[];
   close?: string;
 }
 

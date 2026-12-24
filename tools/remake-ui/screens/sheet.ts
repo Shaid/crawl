@@ -27,7 +27,7 @@ export function composeSheet(v: SheetSections, ui: SheetUi): Scene {
   const has = (id: string | undefined): id is string => !!id && v.actions.some(a => a.id === id && !a.disabled);
   const at = (p: { x: number; y: number } | null, r: Rect) => !!p && p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h, inside = (r: Rect) => !drag && at(ui.hover, r);
   s.rect(0, 0, W, H, STONE.back);
-  const page = q.strip ? { ...PAGE, h: PAGE.h - STRIP } : PAGE;
+  const page = q.strip || q.lines ? { ...PAGE, h: PAGE.h - STRIP } : PAGE;
   plate(s, page);
 
   // --- the member
@@ -71,7 +71,8 @@ export function composeSheet(v: SheetSections, ui: SheetUi): Scene {
   const row3: [string | null, string, string, boolean?][] = [[has(q.close) ? regionOf(q.close) : null, 'Back', 'Leave this screen (Esc)'], ['ui:original', 'Original', 'Show the original screen (F9)'],
     ['ui:assist', ui.assist ? 'Assist on' : 'Assist off', ui.assist ? 'Assist shows what the original game hides. Press to hide it.' : 'The screen shows what the original game shows. Press to also show what it hides, such as who can use an item.', ui.assist]];
   row3.forEach(([region, label, tip, on], i) => { const r = { x: COL[0] + i * 138, y: buttons, w: 134, h: 34 }; stoneButton(s, r, region, label, tip, { hover: inside(r), on }); });
-  if (q.strip) { const t = q.strip, k = Math.min(616 / t.w, (STRIP - 12) / t.h); plate(s, { x: 8, y: 592 - STRIP + 6, w: 632, h: STRIP - 6 }, '#000000', true); s.image(t.src, t.x, t.y, t.w, t.h, 8 + Math.floor((632 - t.w * k) / 2), 592 - STRIP + 9, Math.round(t.w * k), Math.round(t.h * k)); }
+  if (q.lines) { plate(s, { x: 8, y: 592 - STRIP + 6, w: 632, h: STRIP - 6 }, '#000000', true); q.lines.slice(-4).forEach((l, i) => s.text(20, 592 - STRIP + 12 + i * 15, l, 13, q.ask ? STONE.gold : STONE.text, { w: 608 })); }
+  else if (q.strip) { const t = q.strip, k = Math.min(616 / t.w, (STRIP - 12) / t.h); plate(s, { x: 8, y: 592 - STRIP + 6, w: 632, h: STRIP - 6 }, '#000000', true); s.image(t.src, t.x, t.y, t.w, t.h, 8 + Math.floor((632 - t.w * k) / 2), 592 - STRIP + 9, Math.round(t.w * k), Math.round(t.h * k)); }
 
   // --- the party, and under it the commands or the question
   const top = drawCompactCards(s, v.party, pairs(v.party.members), has, { hover: ui.hover, drag: ui.drag }), low: Rect = { x: 648, y: top, w: 304, h: 592 - top };

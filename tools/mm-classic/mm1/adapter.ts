@@ -1,5 +1,5 @@
 /**
- * The MM1 adapter (docs/mm-classic-ui-design.md section 2): `Mm1View` -> `MmClassicView`, plus the action list legal now, each with the exact engine command a key
+ * The MM1 adapter (docs/mm-classic-ui-design.md section 2): the action list legal now, each with the exact engine command a key
  * and a click both send (`apply(id)` is the one dispatch path, as in the MM2 adapter).
  *
  * MM1's engine replays the game's own key reads (round 2/3: the greeting, the battle and every event run the game's code or its harness-verified ports with the
@@ -8,8 +8,8 @@
  * rest / search / bash and every other key goes to the game's own command dispatch `inwait` (round 3), so the command list the game draws on the right
  * (`pcomand`, rows 0-15 at column 30) is clickable: a row's key is the first character the game prints there, read from the running image (no strings here).
  */
-import type { Mm1Cmd, Mm1View, Mm1Member } from '../../mm1/remake/engine';
-import type { MmAction, MmClassicView, MmMember, Mode } from '../model';
+import type { Mm1Cmd, Mm1View } from '../../mm1/remake/engine';
+import type { MmAction } from '../model';
 
 const LETTERS = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i));
 /** DOM key code -> the byte the game's key reader returns (upper case; digits; Esc, Enter, Space, Backspace) */
@@ -93,32 +93,6 @@ export class Mm1Classic {
     if (!a) return null;
     if (a.member !== undefined && a.member < v.party.length) this.ui.selected = a.member;
     return (a.cmd as Mm1Cmd | null) ?? null;
-  }
-
-  view(v: Mm1View, itemName: (id: number) => string = id => `#${id}`, tick = 0): MmClassicView {
-    const actions = this.actions(v);
-    const mode: Mode = v.mode === 'over' ? 'over' : v.mode === 'greeting' ? 'prompt' : v.mode === 'event' ? (v.kind === 'inn' || v.kind === 'menu' ? 'service' : v.kind === 'chest' ? 'chest' : 'message') : v.mode;
-    const ref = (ids: number[], ch: number[]) => ids.map((id, i) => ({ id, name: itemName(id), charges: ch[i] })).filter(x => x.id);
-    // the layer's stat order is might, intellect, personality, endurance, speed, accuracy, luck; the record's is intellect, might, ...
-    const reorder = (s: number[]) => [s[1], s[0], s[2], s[3], s[4], s[5], s[6]];
-    const member = (p: Mm1Member, slot: number): MmMember => ({
-      slot, name: p.name, cls: p.cls, race: p.race, sex: p.sex, align: p.align, level: p.level, xp: p.xp, age: p.age,
-      stats: { cur: reorder(p.stats), base: reorder(p.base) }, hp: p.hp, maxHp: p.maxHp, sp: p.sp, maxSp: p.maxSp, spellLevel: p.spellLevel,
-      gold: p.gold, gems: p.gems, food: p.food, ac: p.ac, cond: { raw: p.cond, flags: condFlags(p.cond) },
-      equipped: ref(p.equipped, p.eqCharges), pack: ref(p.pack, p.packCharges), spells: [],
-    });
-    return {
-      title: 'mm1', tick, mode,
-      pose: { screen: v.pose.screen, x: v.pose.x, y: v.pose.y, facing: (v.pose.facing & 3) as 0 | 1 | 2 | 3 },
-      area: { outdoor: /^area/i.test(v.pose.slug) }, ahead: { code: 0, blocked: false, locked: false }, clock: { day: 0 },
-      party: v.party.map(member), selected: this.ui.selected,
-      prompt: v.mode === 'greeting' ? { kind: 'encounter', text: v.lines.slice(-3), encounter: { surprise: 0, count: v.monsters.length, monsters: [] } }
-        : v.mode === 'event' ? { kind: 'key', text: v.lines.slice(-3) } : null,
-      battle: v.mode === 'battle' ? { round: 0, queued: 0, actor: null, orders: [],
-        monsters: v.monsters.map((q, i) => ({ id: q.slot, name: String.fromCharCode(65 + i), slot: q.slot, hp: q.hp, status: q.cond, art: { title: 'mm1', picture: -1 } })) } : null,
-      service: v.mode === 'event' && v.kind === 'inn' ? { kind: 'inn', screen: 'inn', member: null, message: v.lines[v.lines.length - 1] ?? null } : null,
-      loot: [], messages: v.lines.map(text => ({ tick, text })), actions, gameOver: v.mode === 'over',
-    };
   }
 }
 

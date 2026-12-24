@@ -4,26 +4,25 @@
  * clickable region is an action of the adapter's list at that moment (`action:<id>`), a sequence of them (a drag in the sheet: the game's own command key,
  * then the item's key), or presentation state only (`ui:`). Keys are the original mode's, unchanged.
  *
- * The 960 x 600 screen (3 x the game's 320 x 200, the shell's 16:10 shape):
- * - picture pane (8, 8, 640 x 400): explore = the game's own EGA view window (240 x 128, drawn by its `draw` from WALLPIX.DTA) at 2.6 x, its left / centre /
- *   right thirds turn left / step forward / turn right, a status line under it; the encounter menu = the game's view window with its monster picture at 2 x
- *   and the monsters by name; the battle = the monster rows (target letters when the game asks for a target) beside the game's own screen at 1 x; the
- *   character sheet = the remaster sheet with item icons and the game's own bottom rows (its legend or its question) under it; every other screen = the
- *   game's frame at 2 x, with its offered keys (read off the screen in the game's notation) clickable where they are drawn;
- * - party pane (656, 8): one card per member (class badge, name, level, HP / SP bars, condition); a click is the member's digit where the game reads one;
- * - command pane (8, 416): movement pad + the game's command list as buttons (explore), the battle's options, the sheet's commands, or the offered keys;
- * - message pane (656, 408): the texts the game printed, and the presentation switch.
+ * Exploring and the character page (also the battle's) are the shared screens of `tools/remake-ui/` (docs/remake-game-view-plan.md phase 5), filled by `game-view.ts`. Every other
+ * mode is a 960 x 600 screen of this module (3 x the game's 320 x 200, the shell's 16:10 shape):
+ * - picture pane (4, 8, 640 x 400): the encounter menu = the game's view window with its monster picture at 2 x and the monsters by name; the battle = the monster rows (target
+ *   letters when the game asks for a target) beside the game's own screen at 1 x; every other screen = the game's frame at 2 x, with its offered keys (read off the screen in the
+ *   game's notation) clickable where they are drawn;
+ * - party pane (648, 8): the shared screens' party cards, at the same place;
+ * - command pane (4, 416): the battle's options, or the offered keys;
+ * - message pane (648, 408): the texts the game printed, and the presentation switch.
  * While the game's timed delays play back (`Mm1Presenter.advance`) the picture is the frame of the delay at 2 x; a click ends that delay, as a key does.
  * Polish round (r3): view-only step / turn tweens (shared `remaster/tween.ts`, the same `mmtween` / `?tweens=` switch as MM2), the battle's member sheet
  * (`doview`) and the quick reference (explore, sheet and battle `Q`) as remaster screens, item names on the sheet's item questions.
  *
  * Text shown is the user's game's (read from the running image at run time) or the remake's own wording; no retail string is written here.
  */
-import { waitOf, type Mm1State, type Mm1View, type Mm1Member } from '../../mm1/remake/engine';
+import { waitOf, type Mm1State, type Mm1View } from '../../mm1/remake/engine';
 import { Scene, THEME, SW, SH } from '../remaster/scene';
 import type { IconId } from '../remaster/icons';
-import { keyName, cap, drawPanel, drawButton, drawGrid, drawTooltip, drawPills, PointerCore, regionActions, type PointerIn, drawAssistSwitch, drawLog } from '../remaster/widgets';
-import { Tweens, drawTweenView, drawTweenSwitch } from '../remaster/tween';
+import { keyName, cap, drawPanel, drawButton, drawGrid, drawTooltip, PointerCore, regionActions, type PointerIn, drawAssistSwitch, drawLog, stoneColours } from '../remaster/widgets';
+import { Tweens, drawTweenSwitch } from '../remaster/tween';
 import { actionById, actionForKey } from '../dispatch';
 import type { MmAction } from '../model';
 import { condFlags } from './adapter';
@@ -32,26 +31,25 @@ import { MapWindowState } from '../../remake-ui/host';
 import { composeMap } from '../../remake-ui/screens/automap';
 import type { MapView } from '../../remake-ui/model';
 import type { WalkedMap } from '../../remake-ui/assist-map';
-import { mm1Walked } from './game-view';
+import { itemRows, mm1Frame, mm1Party, mm1Picture, mm1Sheet, mm1Walked } from './game-view';
+import { composeFrame } from '../../remake-ui/screens/frame-eob';
+import { composeSheet } from '../../remake-ui/screens/sheet';
+import { drawCompactCards, pairs } from '../../remake-ui/screens/party';
 import { INN_WAIT } from '../../mm1/remake/runtime';
 import { screenText, keyTokens, type KeyToken } from './screen-text';
 import {
-  itemInfo, itemCategory, usableBy, CLASS_ICON, CLASS_NAME, RACE_NAME, SEX_NAME, ALIGN_NAME, STAT_NAMES, monsterNames, currentMember, battleOptions,
+  itemInfo, itemCategory, CLASS_ICON, CLASS_NAME, monsterNames, currentMember, battleOptions,
   sheetWait, GREETING_WAIT, quickRefWait, battleViewWait, BATTLE_COMMAND_WAIT, monsterState, type SheetWait,
 } from './remaster-data';
 
 export const PANES = {
-  pic: { x: 8, y: 8, w: 640, h: 400 },
-  party: { x: 656, y: 8, w: 296, h: 392 },
-  cmd: { x: 8, y: 416, w: 640, h: 176 },
-  log: { x: 656, y: 408, w: 296, h: 184 },
+  pic: { x: 4, y: 8, w: 640, h: 400 },
+  party: { x: 648, y: 8, w: 304, h: 392 },
+  cmd: { x: 4, y: 416, w: 640, h: 176 },
+  log: { x: 648, y: 408, w: 304, h: 184 },
 } as const;
-/** the game's view window (240 x 128) at 2.6 x in the picture pane */
-export const VIEWR = { x: 16, y: 14, w: Math.round(VIEW.w * 2.6), h: Math.round(VIEW.h * 2.6) };
-/** the sheet's text rows under the item lists (19-24: the legend, or the question a command asks) */
-const SHEET_STRIP = { from: 19 };
-const FACING = 'NESW';
-
+/** where the shared exploring screen puts the game's view window (240 x 128, 2.6 x) */
+export const VIEWR = { x: 12, y: 12, w: Math.round(VIEW.w * 2.6), h: VIEW.h * 2.6 };
 /** an icon for an action id (the remaster's own mapping; none = a text button) */
 export function iconFor(id: string): IconId | undefined {
   const exact: Record<string, IconId> = {
@@ -59,27 +57,14 @@ export function iconFor(id: string): IconId | undefined {
   };
   return exact[id];
 }
-/** explore command icons by the game's key letter */
-const CMD_ICON: Record<string, IconId> = { O: 'exchange', P: 'shield', R: 'rest', S: 'search', B: 'bash', U: 'key', Q: 'list', C: 'star', V: 'sliders' };
-
 /** what a pointer event asks of the surface */
 export interface PointerOut { send: string[]; toggle?: boolean; /** a click while the game's delays play: it ends the delay it falls in (as a key) */ skip?: boolean;
   /** `mm1-remake-title-intro`: a title button clicked while the title draws: this key (a DOM code) waits for the game's next poll, as a typed key does */ pend?: string;
   /** the tween setting changed (the surface keeps it in the title store as `mmtween`, shared with MM2) */ tweens?: boolean; /** the assist switch changed (kept in the title store as `assist`, as MM2) */ assist?: boolean }
 
-/** the members' item lists as the sheet shows them: the filled slots in order, lettered 1-6 (equipped) and A-F (backpack) */
-export function itemRows(p: Mm1Member): { eq: { id: number; mark: string }[]; pk: { id: number; mark: string }[] } {
-  return {
-    eq: p.equipped.filter(Boolean).map((id, i) => ({ id, mark: String(i + 1) })),
-    pk: p.pack.filter(Boolean).map((id, i) => ({ id, mark: 'ABCDEF'[i] })),
-  };
-}
+/** the texts the game printed, for the message pane */
+const logLines = (st: Mm1State) => st.lines.slice(-24).flatMap(t => t.split('\n')).map(t => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
 const actionId = (mark: string) => `key.${mark}`;
-/** the sheet's questions that ask for an item, in the remake's words */
-const SHEET_ASK: Partial<Record<SheetWait, string>> = {
-  use: 'Use: which item?', equip: 'Equip: which item?', remove: 'Remove: which item?', discard: 'Discard: which item?', tradeItem: 'Trade: which item?',
-};
-
 export class Mm1Remaster {
   readonly pres: Mm1Presenter;
   readonly ptr = new PointerCore();
@@ -126,6 +111,7 @@ export class Mm1Remaster {
     this.tw.settle(now);
     this.now = now;
     this.ptr.scene = s;
+    this.right = null;
     s.rect(0, 0, SW, SH, THEME.bg);
     if (st.title) { this.title(s, st, acts); return s; }
     const map = this.mapShown(st);
@@ -139,7 +125,7 @@ export class Mm1Remaster {
       s.rect(PANES.pic.x, PANES.pic.y, PANES.pic.w, PANES.pic.h, '#000000');
       s.image('original', 0, 0, 320, 200, PANES.pic.x, PANES.pic.y, 640, 400);
       s.region('ui:skip', PANES.pic.x, PANES.pic.y, PANES.pic.w, PANES.pic.h, 'the game is pausing: a click or a key ends this pause');
-      this.partyPane(s, st, v, acts, null);
+      this.partyPane(s, st, v, acts);
       drawPanel(s, PANES.cmd);
       s.text(PANES.cmd.x + 12, PANES.cmd.y + 14, 'the game is showing its messages: a click or a key ends each pause', 13, THEME.dim);
       this.logPane(s, st);
@@ -148,16 +134,16 @@ export class Mm1Remaster {
     }
     const sheet = sheetWait(st), bview = battleViewWait(st);
     const rows = this.text(st);
-    if (v.mode === 'explore') this.explore(s, st, v, acts);
-    else if (sheet) this.sheet(s, st, v, acts, sheet);
-    else if (bview) this.sheet(s, st, v, acts, 'command', false);
-    else if (v.mode === 'greeting' && waitOf(st) === GREETING_WAIT) this.greeting(s, st, v, acts);
+    // exploring and the character page (also the battle's) are the shared screens (docs/remake-game-view-plan.md phase 5)
+    const shared = v.mode === 'explore' ? this.explore(st, v, acts) : sheet || bview ? this.sheet(st, v, acts, sheet ?? 'command', !!sheet, rows) : null;
+    if (shared) return (this.ptr.scene = shared);
+    if (v.mode === 'greeting' && waitOf(st) === GREETING_WAIT) this.greeting(s, st, v, acts);
     else if (quickRefWait(st)) this.quickRef(s, st, v, acts, rows);
     else if (v.mode === 'battle' && st.site && st.site !== 'view' && !(st.site === 'command' && waitOf(st) !== BATTLE_COMMAND_WAIT)) this.battle(s, st, v, acts);
     else this.fallback(s, st, v, acts, rows);
-    this.partyPane(s, st, v, acts, sheet ?? (bview ? 'command' : null));
+    this.partyPane(s, st, v, acts);
     this.logPane(s, st);
-    this.overlay(s, st, v);
+    this.tooltip(s);
     return s;
   }
 
@@ -184,62 +170,25 @@ export class Mm1Remaster {
 
   /** the text-size setting over the composed screen, then the tooltip */
   private tooltip(s: Scene) {
+    stoneColours(s);
     s.scaleText(this.textScale);
     drawTooltip(s, this.hover, this.textScale);
   }
 
   // ---------------------------------------------------------------- explore
 
-  private explore(s: Scene, st: Mm1State, v: Mm1View, acts: MmAction[]) {
-    const P = PANES.pic, R = VIEWR;
-    s.rect(P.x, P.y, P.w, P.h, '#000000');
-    drawTweenView(s, this.tw.tween, this.now, VIEW, R);
-    s.rect(R.x - 1, R.y - 1, R.w + 2, R.h + 2, undefined, THEME.border);
-    const third = R.w / 3;
-    (['turn.left', 'move.forward', 'turn.right'] as const).forEach((id, i) => {
-      const a = actionById(acts, id);
-      if (a) s.region(`action:${id}`, R.x + i * third, R.y, third, R.h, `${a.label} (${keyName(a.keys[0])})`);
-    });
-    // the status line: where the party stands (the view's pose: the screen's own name from the user's MM.EXE, the square, the facing)
-    const y = R.y + R.h + 10;
-    // the game's explore screen names neither the screen, the square nor the facing (assist)
-    if (this.assist) s.text(R.x, y, `${v.pose.slug.toUpperCase()} (screen ${v.pose.screen})   x ${v.pose.x}  y ${v.pose.y}   facing ${FACING[v.pose.facing & 3]}`, 13, THEME.dim, { w: R.w - 130 });
-    if (this.assist && this.walked) {
-      const bx = R.x + R.w - 120;
-      s.rect(bx, y - 4, 120, 20, THEME.button, THEME.border); s.icon('map', bx + 5, y - 1, 14, THEME.dim); s.text(bx + 24, y, 'Map (assist)', 12, THEME.accent);
-      s.region('ui:walked', bx, y - 4, 120, 20, 'the squares you walked with assist on; the original game has no map');
-    }
-    const last = st.lines[st.lines.length - 1];
-    if (last) s.text(R.x, y + 18, last.replace(/\s+/g, ' '), 13, THEME.accent, { w: R.w });
-    s.text(R.x, y + 36, 'click the view: left third turns left, centre steps forward, right third turns right', 11, THEME.faint, { w: R.w });
-
-    // command pane: the movement pad, then the game's own command list (pcomand, read from the image) as buttons
-    const C = PANES.cmd, A = (id: string) => actionById(acts, id);
-    drawPanel(s, C);
-    const px = C.x + 12, py = C.y + 14, b = 52, g = 6;
-    drawButton(s, A('turn.left'), px, py, b, b, 'turnLeft', '', { big: true });
-    drawButton(s, A('move.forward'), px + b + g, py, b, b, 'up', '', { big: true });
-    drawButton(s, A('turn.right'), px + 2 * (b + g), py, b, b, 'turnRight', '', { big: true });
-    drawButton(s, A('move.back'), px + b + g, py + b + g, b, b, 'down', '', { big: true });
-    s.text(px, py + 2 * (b + g) + 4, 'arrows / keypad', 10, THEME.faint);
-    const seen = new Set<number>();
-    const list: { a: MmAction; key: string; label: string }[] = [];
-    for (const c of this.pres.adapter.commands) {
-      if (typeof c.key !== 'number' || seen.has(c.key)) continue;
-      seen.add(c.key);
-      const a = A(`cmd.${c.row}`);
-      if (!a) continue;
-      list.push({ a, key: String.fromCharCode(c.key), label: cap(c.text.replace(/^[#A-Z0-9]\s+/, '').toLowerCase()) || String.fromCharCode(c.key) });
-    }
-    // cast is an explore key the list does not print (game-rules 9.3)
-    const cast = A('key.C');
-    if (cast && !seen.has(0x43)) list.push({ a: cast, key: 'C', label: 'Cast' });
-    const x0 = px + 3 * (b + g) + 14, bw = 66, bh = 74;
-    list.slice(0, 12).forEach((q, i) => {
-      const icon = q.label.toLowerCase().startsWith('view') ? 'person' : CMD_ICON[q.key];
-      drawButton(s, q.a, x0 + (i % 6) * (bw + 6), py + Math.floor(i / 6) * (bh + 6), bw, bh, icon, q.label, { big: true, hint: q.key });
-    });
+  private explore(st: Mm1State, v: Mm1View, acts: MmAction[]): Scene {
+    const party = mm1Party(v, acts, null, this.assist, 'the character sheet');
+    this.right = `key.${(currentMember(st) ?? 0) + 1}`;
+    const tools = [...(this.assist && this.walked ? [{ region: 'ui:walked', label: 'Map (assist)', tip: 'The squares you walked with assist on; the original game has no map' }] : []),
+      { region: 'ui:tweens', label: this.tw.on ? 'Motion on' : 'Motion off', tip: 'Step and turn animations (they change only the picture)', on: this.tw.on },
+      { region: 'ui:assist', label: this.assist ? 'Assist on' : 'Assist off', tip: this.assist ? 'Assist shows what the original game hides. Press to hide it.' : 'The screen shows what the original game shows. Press to also show what it hides, such as where the party stands.', on: this.assist },
+      { region: 'ui:toggle', label: 'Original', tip: 'Show the original screen (F9)' }];
+    return composeFrame({ party, items: null, picture: mm1Picture(), actions: acts, frame: mm1Frame(st, v, acts, party, this.pres.adapter.commands, this.assist, logLines(st)) },
+      { hover: this.hover, textScale: this.textScale, assist: this.assist, h: SH, tools, tween: { t: this.tw.tween, now: this.now } });
   }
+  /** what the right button does on a shared screen: a member's page while exploring, the way back on it */
+  private right: string | null = null;
 
   // ---------------------------------------------------------------- encounter
 
@@ -340,112 +289,13 @@ export class Mm1Remaster {
   // ---------------------------------------------------------------- the character sheet
 
   /** the character sheet; `live` = the explore sheet routine waiting (its commands, drags, questions); false = the battle's member sheet `doview` (read only:
-   *  it takes a member digit or Esc) */
-  private sheet(s: Scene, st: Mm1State, v: Mm1View, acts: MmAction[], wait: SheetWait, live = true) {
-    const P = PANES.pic, idx = currentMember(st), m = idx !== null ? v.party[idx] : null, A = (id: string) => actionById(acts, id);
-    drawPanel(s, P);
-    const r8 = (a: number) => st.mem.r8(a);
-    if (m) {
-      s.rect(P.x + 10, P.y + 10, 44, 44, THEME.panel2, THEME.border);
-      s.icon(CLASS_ICON[m.cls] ?? 'person', P.x + 16, P.y + 16, 32, THEME.accent);
-      s.text(P.x + 64, P.y + 10, `${idx! + 1}) ${m.name}`, 20, THEME.text, { bold: true, w: 360 });
-      s.text(P.x + 64, P.y + 36, `${SEX_NAME[m.sex] ?? '?'} ${ALIGN_NAME[m.align] ?? '?'} ${RACE_NAME[m.race] ?? '?'} ${CLASS_NAME[m.cls] ?? '?'}`, 13, THEME.dim, { w: 330 });
-      s.text(P.x + P.w - 12, P.y + 12, `Level ${m.level}   Age ${m.age}`, 13, THEME.text, { align: 'right' });
-      s.text(P.x + P.w - 12, P.y + 30, `XP ${m.xp}`, 13, THEME.dim, { align: 'right' });
-      let y = P.y + 62;
-      STAT_NAMES.forEach((label, i) => {
-        const cur = m.stats[i], base = m.base[i];
-        s.text(P.x + 12, y, label, 12, THEME.dim);
-        const worn = this.assist && cur !== base;   // the game's sheet prints the working value only
-        s.text(P.x + 120, y, worn ? `${cur} (${base})` : String(cur), 12, !worn ? THEME.text : cur < base ? THEME.bad : THEME.good);
-        s.bar(P.x + 176, y + 2, 50, 9, cur, 30, THEME.accent);
-        y += 16;
-      });
-      y += 4;
-      s.text(P.x + 12, y, 'HP', 12, THEME.dim); s.bar(P.x + 40, y + 1, 110, 10, m.hp, m.maxHp, THEME.hp); s.text(P.x + 156, y, `${m.hp}/${m.maxHp}`, 12); y += 17;
-      s.text(P.x + 12, y, 'SP', 12, THEME.dim); s.bar(P.x + 40, y + 1, 110, 10, m.sp, m.maxSp, THEME.sp); s.text(P.x + 156, y, `${m.sp}/${m.maxSp}`, 12); y += 19;
-      const kv: [string, string | number][] = [['AC', m.ac], ['Gold', m.gold], ['Spell lvl', m.spellLevel], ['Gems', m.gems], ['Food', m.food]];
-      kv.forEach(([k, val], i) => { const x = P.x + 12 + (i % 2) * 118; s.text(x, y, k, 12, THEME.dim); s.text(x + 76, y, String(val), 12); if (i % 2) y += 15; });
-      if (kv.length % 2) y += 15;
-      drawPills(s, condFlags(m.cond), P.x + 12, y + 3, 226);
-
-      // the items: equipped (the game's digits) and backpack (its letters), in the order it lists them
-      const { eq, pk } = itemRows(m);
-      const pickPack = wait === 'equip' || wait === 'discard' || wait === 'use' || wait === 'tradeItem';
-      const pickEq = wait === 'remove' || wait === 'use' || wait === 'tradeItem';
-      const dragging = this.ptr.drag?.active ? this.ptr.drag.payload : null;
-      const cols = [
-        { x: P.x + 248, title: 'Equipped', items: eq, marks: '123456', drop: 'drop:equipped', tag: 'eq', pick: pickEq },
-        { x: P.x + 444, title: 'Backpack', items: pk, marks: 'ABCDEF', drop: 'drop:pack', tag: 'pk', pick: pickPack },
-      ];
-      for (const c of cols) {
-        const top = P.y + 80, w = 188, rh = 34;
-        const hot = dragging && ((c.tag === 'eq' && dragging.startsWith('pk:')) || (c.tag === 'pk' && dragging.startsWith('eq:')));
-        s.rect(c.x - 4, top - 22, w + 8, 6 * rh + 28, hot ? THEME.panel2 : undefined, hot ? THEME.accent : THEME.border);
-        s.text(c.x, top - 18, c.title, 12, THEME.dim, { bold: true });
-        if (live) s.region(c.drop, c.x - 4, top - 22, w + 8, 6 * rh + 28);
-        for (let i = 0; i < 6; i++) {
-          const it = c.items[i], y0 = top + i * rh, mark = c.marks[i];
-          const a = it && c.pick ? A(actionId(mark)) : null;
-          s.rect(c.x, y0, w, rh - 4, a ? THEME.button : THEME.panel2, a ? THEME.accent : THEME.border);
-          s.text(c.x + 6, y0 + 9, mark, 12, THEME.faint, { bold: true });
-          if (!it) continue;
-          const info = itemInfo(r8, it.id), cat = itemCategory(it.id), ok = !this.assist || !info || usableBy(info.restrict, m.cls);
-          s.icon(cat.icon, c.x + 22, y0 + 3, 26, ok ? THEME.accent : THEME.bad);
-          const name = info?.name ?? `#${it.id}`;
-          s.text(c.x + 54, y0 + 9, name, 13, ok ? THEME.text : THEME.dim, { w: w - 58 });
-          const tip = `${name}: ${cat.label}${ok ? '' : ` (a ${CLASS_NAME[m.cls] ?? 'member'} cannot use it)`}`;
-          if (a) s.region(`action:${a.id}`, c.x, y0, w, rh - 4, `${tip}. Click: the key ${mark} (the game asks for an item)`);
-          else if (wait === 'command' && live) s.region(`ui:item.${c.tag}.${mark}`, c.x, y0, w, rh - 4, `${tip}. Drag to ${c.tag === 'pk' ? 'Equipped to equip, or the bin to discard' : 'Backpack to remove'}`, `${c.tag}:${mark}`);
-          else s.region(`ui:item.${c.tag}.${mark}`, c.x, y0, w, rh - 4, tip);
-        }
-      }
-      if (live) {
-        const bx = P.x + 444, by = P.y + 80 + 6 * 34 + 10;
-        const hotBin = dragging?.startsWith('pk:');
-        s.rect(bx - 4, by, 196, 28, hotBin ? '#3a2020' : THEME.panel2, hotBin ? THEME.bad : THEME.border);
-        s.icon('drop', bx + 4, by + 4, 20, THEME.dim);
-        s.text(bx + 30, by + 8, 'drag here to discard', 12, THEME.dim);
-        s.region('drop:discard', bx - 4, by, 196, 28);
-      }
-    }
-    // the game's own bottom rows (its legend, or the question a command asks), read off its screen
-    const rows = this.text(st).slice(SHEET_STRIP.from).map(r => r.trimEnd()).filter(r => r.trim()).slice(-4);
-    s.rect(P.x + 8, P.y + P.h - 72, P.w - 16, 66, '#0b0c10', THEME.border);
-    rows.forEach((r, i) => s.text(P.x + 16, P.y + P.h - 66 + i * 15, r, 13, wait === 'command' ? THEME.dim : THEME.accent, { w: P.w - 32 }));
-
-    const C = PANES.cmd;
-    drawPanel(s, C);
-    const inner = { x: C.x + 10, y: C.y + 10 };
-    if (!live) {
-      // the battle's member sheet: another member's digit (also the party cards) or Back
-      s.text(inner.x, inner.y + 2, 'Battle: a member\'s sheet (read only)', 14, THEME.accent, { bold: true });
-      for (let d = 1; d <= v.party.length; d++) drawButton(s, A(`key.${d}`), inner.x + (d - 1) * 104, inner.y + 30, 98, 40, 'person', v.party[d - 1]?.name ?? String(d), { hint: String(d) });
-      drawButton(s, A('key.Esc'), inner.x, inner.y + 84, 140, 36, 'x', 'Back');
-      return;
-    }
-    // at a question that asks for an item, the slot buttons carry the item's name (the remake's labels; the game's own question is in the strip above)
-    const ask = SHEET_ASK[wait];
-    if (ask && m) {
-      const { eq, pk } = itemRows(m), r8i = (a: number) => st.mem.r8(a), pick = { eq: wait === 'remove' || wait === 'use' || wait === 'tradeItem', pk: wait !== 'remove' };
-      s.text(inner.x, inner.y + 2, ask, 14, THEME.accent, { bold: true });
-      const list = [...(pick.eq ? eq : []), ...(pick.pk ? pk : [])].slice(0, 12);
-      list.forEach((it, i) => {
-        const info = itemInfo(r8i, it.id), cat = itemCategory(it.id);
-        drawButton(s, A(actionId(it.mark)), inner.x + (i % 4) * 155, inner.y + 26 + Math.floor(i / 4) * 32, 149, 28, cat.icon, info?.name ?? `#${it.id}`, { hint: it.mark });
-      });
-      if (!list.length) s.text(inner.x, inner.y + 34, 'no item to choose', 12, THEME.faint);
-      drawButton(s, A('key.Esc'), inner.x, inner.y + 26 + Math.max(1, Math.ceil(list.length / 4)) * 32 + 4, 140, 30, 'x', 'Back');
-      return;
-    }
-    const cmds: [string, IconId, string][] = [['E', 'equip', 'Equip'], ['R', 'remove', 'Remove'], ['D', 'drop', 'Discard'], ['T', 'exchange', 'Trade'], ['U', 'flask', 'Use'],
-      ['C', 'star', 'Cast'], ['S', 'share', 'Share'], ['G', 'gather', 'Gather'], ['Q', 'list', 'Quick ref'], ['Esc', 'x', 'Back']];
-    cmds.forEach(([k, icon, label], i) => drawButton(s, A(`key.${k}`), inner.x + (i % 5) * 126, inner.y + Math.floor(i / 5) * 42, 120, 36, icon, label, { hint: k }));
-    for (let d = 1; d <= 6; d++) drawButton(s, A(`key.${d}`), inner.x + (d - 1) * 52, inner.y + 92, 46, 30, undefined, String(d), { hint: '' });
-    for (let i = 0; i < 6; i++) { const L = 'ABCDEF'[i]; drawButton(s, A(`key.${L}`), inner.x + 316 + i * 52, inner.y + 92, 46, 30, undefined, L, { hint: '' }); }
-    s.text(inner.x, inner.y + 132, wait === 'command'
-      ? 'digits: another member\'s sheet. Drag: Backpack to Equipped = equip, Equipped to Backpack = remove, Backpack to the bin = discard'
-      : 'the game asks a question (the strip above): click an item, a digit or a letter, or Back', 11, THEME.faint, { w: C.w - 20 });
+   *  it takes a member digit or Esc). null = no member to show */
+  private sheet(st: Mm1State, v: Mm1View, acts: MmAction[], wait: SheetWait, live: boolean, rows: string[]): Scene | null {
+    const me = currentMember(st), m = me !== null ? v.party[me] : null;
+    if (me === null || !m) return null;
+    this.right = 'key.Esc';
+    const party = mm1Party(v, acts, me, this.assist, wait === 'command' ? 'this member\'s sheet' : wait === 'trade' ? 'trade with this member' : null, wait === 'trade');
+    return composeSheet({ party, sheet: mm1Sheet(st, acts, m, me, wait, rows, this.assist, live), actions: acts }, { hover: this.hover, drag: this.ptr.drag, textScale: this.textScale, assist: this.assist });
   }
 
   // ---------------------------------------------------------------- everything else: the game's frame
@@ -502,39 +352,13 @@ export class Mm1Remaster {
 
   // ---------------------------------------------------------------- party, log, overlay
 
-  private partyPane(s: Scene, st: Mm1State, v: Mm1View, acts: MmAction[], sheet: SheetWait | null) {
-    const P = PANES.party;
-    drawPanel(s, P);
-    const cur = currentMember(st);
-    const actor = v.mode === 'battle' && st.site === 'command' ? cur : null;
-    const shown = sheet ? cur : null;
-    // where a click on a card is the member's digit: exploring (the game opens the sheet), the sheet (another member), the battle's exchange / trade prompts
-    const digits = !this.pres.playing && (v.mode === 'explore' || sheet === 'command' || sheet === 'trade' || (v.mode === 'battle' && (st.site === 'exchange' || st.site === 'command' || battleViewWait(st))));
-    v.party.forEach((m, i) => {
-      const x = P.x + 4, y = P.y + 4 + i * 64, w = P.w - 8, h = 60;
-      const alive = !(m.cond & 0xc0);
-      const hi = shown === i || actor === i;
-      s.rect(x, y, w, h, hi ? THEME.panel2 : THEME.panel, hi ? THEME.accent : THEME.border, hi ? 2 : 1);
-      s.rect(x + 5, y + 5, 40, 40, '#15181f', THEME.border);
-      s.icon(CLASS_ICON[m.cls] ?? 'person', x + 9, y + 9, 32, alive ? THEME.accent : THEME.faint);
-      s.text(x + 52, y + 4, `${i + 1} ${m.name}`, 13, alive ? THEME.text : THEME.dim, { bold: true, w: 160 });
-      s.text(x + w - 6, y + 5, `L${m.level} ${CLASS_NAME[m.cls] ?? ''}`, 11, THEME.dim, { align: 'right' });
-      s.bar(x + 52, y + 22, 136, 8, m.hp, m.maxHp, THEME.hp);
-      s.bar(x + 52, y + 34, 136, 8, m.sp, m.maxSp, THEME.sp);
-      s.text(x + 194, y + 20, `${m.hp}/${m.maxHp}`, 11, THEME.text);
-      s.text(x + 194, y + 32, `${m.sp}/${m.maxSp}`, 11, THEME.dim);
-      const conds = condFlags(m.cond);
-      s.text(x + 52, y + 46, conds.length ? conds.join(', ') : 'good', 10, conds.length ? THEME.bad : THEME.good, { w: 130 });
-      s.text(x + w - 6, y + 46, `AC ${m.ac}`, 10, THEME.dim, { align: 'right' });
-      if (actor === i) { s.rect(x + w - 92, y + 44, 40, 13, THEME.accent); s.text(x + w - 72, y + 45, 'acting', 9, '#12141a', { align: 'center', bold: true }); }
-      const tip = `${m.name}: level ${m.level} ${RACE_NAME[m.race] ?? ''} ${CLASS_NAME[m.cls] ?? ''}, HP ${m.hp}/${m.maxHp}, SP ${m.sp}/${m.maxSp}, AC ${m.ac}, ${conds.length ? conds.join(', ') : 'good'}`;
-      const a = digits ? actionById(acts, `key.${i + 1}`) : null;
-      if (a) {
-        const what = v.mode === 'explore' || (v.mode === 'battle' && st.site === 'command') ? 'the character sheet' : sheet === 'command' ? 'this member\'s sheet' : 'this member';
-        s.region(`action:${a.id}`, x, y, w, h, `${tip}. Click: ${what} (${keyName(a.keys[0])})`);
-      } else s.region('ui:member', x, y, w, h, tip);
-    });
-    if (!v.party.length) s.text(P.x + 10, P.y + 10, 'no party', 13, THEME.dim);
+  /** the party's cards, where the shared screens have them; in a fight a card is the member's digit where the game reads one */
+  private partyPane(s: Scene, st: Mm1State, v: Mm1View, acts: MmAction[]) {
+    const actor = v.mode === 'battle' && st.site === 'command' ? currentMember(st) : null;
+    const what = this.pres.playing || v.mode !== 'battle' ? null : st.site === 'command' ? 'the character sheet' : st.site === 'exchange' ? 'this member' : null;
+    const party = mm1Party(v, acts, actor, this.assist, what, st.site === 'exchange');
+    if (actor !== null) party.members = party.members.map(m => (m.id === actor ? { ...m, note: 'acting' } : m));
+    drawCompactCards(s, party, pairs(party.members), (id): id is string => !!id && !!actionById(acts, id), { hover: this.hover });
   }
 
   private logPane(s: Scene, st: Mm1State) {
@@ -546,20 +370,7 @@ export class Mm1Remaster {
     s.region('ui:toggle', P.x + P.w - 88, P.y + 4, 82, 18, 'switch to the original screen (F9)');
     drawTweenSwitch(s, this.tw.on, P.x + P.w - 160, P.y + 4, THEME);
     drawAssistSwitch(s, this.assist, P.x + P.w - 230, P.y + 4);
-    const texts = st.lines.slice(-24).flatMap(t => t.split('\n')).map(t => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
-    drawLog(s, P, texts, this.textScale);
-  }
-
-  private overlay(s: Scene, st: Mm1State, v: Mm1View) {
-    s.scaleText(this.textScale);
-    const d = this.ptr.drag;
-    if (d?.active) {
-      const [tag, mark] = d.payload.split(':'), idx = currentMember(st), m = idx !== null ? v.party[idx] : null;
-      const rows = m ? itemRows(m) : null, it = rows ? (tag === 'eq' ? rows.eq : rows.pk).find(q => q.mark === mark) : null;
-      if (it) { s.rect(d.x - 16, d.y - 16, 32, 32, '#000000aa', THEME.accent); s.icon(itemCategory(it.id).icon, d.x - 13, d.y - 13, 26, THEME.accent); }
-      return;
-    }
-    drawTooltip(s, this.hover, this.textScale);
+    drawLog(s, P, logLines(st), this.textScale);
   }
 
   // ---------------------------------------------------------------- input
@@ -595,6 +406,11 @@ export class Mm1Remaster {
       if (id === 'ui:assist') { this.assist = this.mapUp = false; return { send: [], assist: false }; }
       if (id === 'ui:map-close') this.mapUp = false; else this.win.click(id, map);
       return { send: [] };
+    }
+    if (e.type === 'down' && e.button === 'right') {
+      if (this.pres.playing || st.title) return { send: [] };
+      this.compose(st);   // the adapter lists every key at every wait: what the button means is read off the screen of this moment
+      return { send: this.right && actionById(this.actions(st), this.right) ? [this.right] : [] };
     }
     const r = this.ptr.feed(e);
     if (r.kind === 'none') return { send: [] };

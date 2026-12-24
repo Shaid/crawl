@@ -515,4 +515,17 @@ therefore starts with those two shown as lowered / raised, and RAISE DEAD, which
 
 **Checked.** Clicks = keys, command for command and save byte for byte (`remaster.test.ts`); 500 fuzzed steps with 167 mouse-only waits, none without a way out; a short browser pass (walk, open the page, remove and trade by drag, map, F9).
 **Not checked.** Touch; a full game; eight members on screen; the browser at text sizes over 100 %.
-**Open.** MM1 and Wizardry 6 on the same screens (`remake-shared-mm1-w6`); the unused half of `MmClassicView` goes when MM1 has moved.
+**Open.** Wizardry 6 on the same screens (`remake-shared-w6`).
+
+### Phase 5, Might and Magic I (built 2026-12-25)
+
+The same screens as MM2, filled by `tools/mm-classic/mm1/game-view.ts` (`mm1Party`, `mm1Frame`, `mm1Sheet`), for exploring and for the character page (also the battle's). The fight, the encounter, the quick reference and
+the game's own frames keep their layouts, with the shared cards and the stone colours.
+
+- *Commands* are the game's own list, read from the running image; without a compass (the game shows no facing) they take its place. The square and the facing stay assist, as a line under the view.
+- *The sheet's rows take a press only while the game asks for an item:* elsewhere it reads a digit as another member and a letter as a command. Then they are dragged.
+- *The answers of a question* (gems, gold, food) are the ones the game prints, read off its lines. Those lines are drawn as text (`SheetView.lines`), where MM2 shows a piece of its picture.
+- *The right button* opens the page of the member looked at last, and is Esc there. The adapter lists every key at every wait, so the screen is composed again first, as for a left click.
+- **`MmClassicView` is gone** (section 2): both adapters are now action lists only, `tools/mm-classic/model.ts` holds `MmAction`.
+
+**Checked.** Clicks = keys, commands and save bytes; 400 fuzzed steps with 134 mouse-only waits, none without a way out (no fight was met in them; `remaster.test.ts` plays one); a browser pass (turn, page, remove, equip, trade question, walked map, F9). **Not checked.** Touch; a full game.

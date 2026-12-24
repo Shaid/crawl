@@ -1,5 +1,5 @@
 /**
- * The MM2 adapter (docs/mm-classic-ui-design.md section 2): `Mm2View` -> `MmClassicView`, plus the list of actions legal now, each with the exact engine command a key
+ * The MM2 adapter (docs/mm-classic-ui-design.md section 2): the list of actions legal now, each with the exact engine command a key
  * and a click both send. Pure apart from its small UI state (the selected member, the right-panel choice, the battle orders being taken): `Mm2Classic.apply(id)`
  * is the one dispatch path. It replaces the shell-policy key map (`tools/mm2/remake/keys.ts`) for the original mode.
  *
@@ -10,7 +10,7 @@
  * `battleKey`.
  */
 import type { Mm2Cmd, Mm2View, Order } from '../../mm2/remake/engine';
-import type { MmAction, MmClassicView, MmMember, Mode } from '../model';
+import type { MmAction } from '../model';
 
 export type Panel = 'options' | 'protect';
 
@@ -238,35 +238,6 @@ export class Mm2Classic {
     return (a.cmd as Mm2Cmd | null) ?? null;
   }
 
-  /** the layer's view model */
-  view(v: Mm2View): MmClassicView {
-    const actions = this.actions(v);
-    const mode: Mode = v.gameOver ? 'over' : v.mode === 'event' || v.mode === 'control' || v.mode === 'command' ? 'message' : v.mode;
-    const member = (p: Mm2View['party'][number]): MmMember => ({
-      slot: p.slot, name: p.name, cls: p.clsId, race: p.race, sex: p.sex, align: p.align, level: p.level, xp: p.xp, age: p.age,
-      stats: { cur: p.stats.cur, base: p.stats.base }, hp: p.hp, maxHp: p.maxHp, sp: p.sp, maxSp: p.maxSp, spellLevel: p.spellLevel,
-      gold: p.gold, gems: p.gems, food: p.food, ac: p.ac, cond: { raw: p.cond, flags: p.conds },
-      equipped: p.equippedItems.map(i => ({ id: i.id, name: i.name, charges: i.charges, flags: i.flags, cursed: i.cursed, slot: i.slot })),
-      pack: p.packItems.map(i => ({ id: i.id, name: i.name, charges: i.charges, flags: i.flags, cursed: i.cursed, slot: i.slot })),
-      spells: p.spells, hireling: p.hireling,
-    });
-    const s = v.service;
-    return {
-      title: 'mm2', tick: v.tick, mode,
-      pose: { screen: v.pose.screen, x: v.pose.x, y: v.pose.y, facing: (v.pose.facing & 3) as 0 | 1 | 2 | 3 },
-      area: { outdoor: v.outdoor }, ahead: v.ahead, clock: v.clock,
-      party: v.party.map(member), selected: this.ui.selected,
-      prompt: v.prompt ? { kind: 'encounter', text: [], encounter: { surprise: v.prompt.surprise, count: v.prompt.count, monsters: v.prompt.monsters.map(q => ({ id: q.id, name: q.name, art: { title: 'mm2', picture: -1 } })) } }
-        : v.event?.need ? { kind: v.event.need === 'line' ? 'text' : 'key', text: v.event.text } : null,
-      battle: v.battle ? { round: v.battle.round, queued: v.battle.queued, actor: this.ui.actor, orders: this.ui.orders,
-        monsters: v.battle.monsters.map(q => ({ id: q.id, name: q.name, slot: q.slot, hp: q.hp, status: q.status, art: { title: 'mm2', picture: -1 } })) } : null,
-      service: s ? { kind: s.name === 'shop' ? 'smith' : (['inn', 'training', 'temple', 'guild', 'tavern'] as string[]).includes(s.name) ? s.name as 'inn' : 'other', screen: s.screen, member: s.member, message: s.message?.text ?? null,
-        stock: s.shop?.stock.filter(q => q.id).map(q => ({ id: q.id, name: q.name, price: q.price })),
-        offers: s.keys.map(k => ({ id: k.key, label: k.label })) } : null,
-      loot: v.loot.map(l => ({ id: l.id, name: l.name })),
-      messages: v.messages, actions, gameOver: v.gameOver,
-    };
-  }
 }
 
 /** the bribe being typed at the prompt (game-rules 28): what is offered (the sub-key the prompt took last) and the digits the game's reader holds; null elsewhere */
