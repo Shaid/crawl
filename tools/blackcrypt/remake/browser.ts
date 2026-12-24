@@ -6,7 +6,7 @@
 import { BcEngine, describeEvent, type BcState } from './engine';
 import { fileSetFromMap } from '../../remake/engine';
 import { PlayLoop, DEFAULT_KEYMAP, type Region } from './play-loop';
-import { createBcLive, type BcLive, type MonsterViewData, type BossFx } from './live-play';
+import { createBcLive, type BcLive, type MonsterViewData, type BossFx, type SpecialPanels, type WallPieceArt } from './live-play';
 import type { MonsterFxTables } from '../rules-monsterfx';
 import type { EffectsJson } from './feedback-view';
 import type { FloorItemTables } from '../rules-flooritem';
@@ -43,11 +43,12 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   const groups = ((await (await fetch(`${host.assetBase}/data/monster-names.json`)).json()) as { groups: Parameters<typeof createBcLive>[0]['groups'] }).groups;
   const doorAnim = await fetchDoorAnim(host.assetBase);
   // the floor-item drawers' tables (rules-tables.json `floorItem`, game-rules 33): items where the game draws them, as in the shell view; without them the package's anchors stay
-  const rt = await fetch(`${host.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null) as { floorItem?: FloorItemTables | null; monsterView?: MonsterViewData | null; monsterFx?: MonsterFxTables | null } | null;
+  const rt = await fetch(`${host.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null) as { wallPiece?: WallPieceArt['tables'] | null; floorItem?: FloorItemTables | null; monsterView?: MonsterViewData | null; monsterFx?: MonsterFxTables | null } | null;
   const floorItems = rt?.floorItem ?? null, monsterView = rt?.monsterView ?? null;   // monsters where the game draws them (game-rules 34)
   // Estoroth's stage-4 backdrop (game-rules 35.2) in his place in the list
   const effects = rt?.monsterFx ? await fetch(`${host.assetBase}/data/bcspeed-effects.json`).then(r => (r.ok ? (r.json() as Promise<EffectsJson>) : null)).catch(() => null) : null;
   const bossFx: BossFx | null = rt?.monsterFx ? { tables: rt.monsterFx, effects } : null;
+  const wallPieces: WallPieceArt | null = rt?.wallPiece ? { tables: rt.wallPiece, effects, panels: await fetch(`${host.assetBase}/data/special-panels.json`).then(r => (r.ok ? (r.json() as Promise<SpecialPanels>) : null)).catch(() => null) } : null;
   const v0 = host.getView().pose;
   const st: BcState = BcEngine.newGame(world, (Date.now() >>> 0), { map: level, pose: { x: v0.x, y: v0.y, facing: v0.facing } });
   const region: Region = q.get('region')?.toLowerCase() === 'ntsc' ? 'NTSC' : 'PAL';
@@ -101,7 +102,7 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
     const v = host.getView() as unknown as LiveView;
     if (v === attached || typeof v.setLive !== 'function' || !v.banks?.['monsters']) return;
     attached = v;
-    live = createBcLive({ state: () => st, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems, monsterView, bossFx, slots: () => (v as unknown as { slots?: SlotTableFile }).slots ?? null, mirror: () => (v as unknown as { mirrorToggleActive?: boolean }).mirrorToggleActive ?? false });   // clicks go through ui.ts, not the package pick
+    live = createBcLive({ state: () => st, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems, monsterView, bossFx, wallPieces, slots: () => (v as unknown as { slots?: SlotTableFile }).slots ?? null, mirror: () => (v as unknown as { mirrorToggleActive?: boolean }).mirrorToggleActive ?? false });   // clicks go through ui.ts, not the package pick
     v.setLive(live);
   };
 

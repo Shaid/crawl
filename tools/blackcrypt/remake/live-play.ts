@@ -16,6 +16,7 @@ import { monstersInView, type MonsterViewTables, type MonsterLevel, type Monster
 import type { PieceBank, SlotTableFile } from '@seer-project/dungeon';
 import { bossBackdrop, type MonsterFxTables } from '../rules-monsterfx';
 import type { EffectsJson } from './feedback-view';
+import { switchDraw, panelDraw, SWITCH_FRAMES, type WallPieceTables } from '../rules-wallpiece';
 
 export interface BcLiveOptions {
   state: () => BcState;
@@ -40,7 +41,12 @@ export interface BcLiveOptions {
   slots?: () => SlotTableFile | null;
   /** Estoroth's stage-4 backdrop (rules-tables.json `monsterFx` and the user's `bcspeed-effects.json`); absent = he is drawn plain at stage 4 */
   bossFx?: BossFx | null;
+  /** wall switches, fountains and special panels; absent = not drawn, and so not clickable */
+  wallPieces?: WallPieceArt | null;
 }
+/** `tables`: rules-tables.json `wallPiece`; `effects`: bcspeed-effects.json (the water); `panels`: special-panels.json (where each level's insets go) */
+export interface WallPieceArt { tables: WallPieceTables; effects: EffectsJson | null; panels: SpecialPanels | null }
+export interface SpecialPanels { levels: { level: number; descriptors: { k: number; src: number; x: number; y: number }[] }[] }
 export interface BossFx { tables: MonsterFxTables; effects: EffectsJson | null }
 export interface MonsterViewData { tables: MonsterViewTables | null; levels: (MonsterLevel | null)[] }
 /** a dying monster the picture still shows (the death routine's first redraw, game-rules 34.4) */
@@ -94,11 +100,50 @@ export function withWallPieces(base: DrawItem[], st: BcState, slots: SlotTableFi
   return out;
 }
 
+export const PANEL_BANK = 'special-panels';
+/**
+ * The wall switches (type 0x1D), and the fountain or special panel one square ahead (type 0x1F), by the game's drawers (game-rules 37, harness), from the live chains. `tick` turns the
+ * water: the game turns it in its own tick through the object's words +0x10 / +2 (`+0x121E`, a random shift every fourth step); here that is presentation only, so neither the
+ * save nor the game's random numbers depend on what is on the screen.
+ */
+export function withSwitchesAndPanels(base: DrawItem[], W: WallPieceArt, st: BcState, banks: PieceBankLookup, tick: number): DrawItem[] {
+  const a = st.sim.a, f = a.w(0x1744) & 3, [fx, fy] = DIRS[f], [rx, ry] = DIRS[(f + 1) & 3], x0 = a.w(0x1742), y0 = a.w(0x1740), alt = (W.tables.tileset[st.map - 1] ?? 0) !== 0;
+  const tiles = Object.keys(banks).find(b => b.startsWith('dungeon-bcdf')); if (!tiles) return base;
+  const out = [...base];
+  const put = (bank: string, frame: string, x: number, y: number, at: Pick<DrawItem, 'depth' | 'lateral' | 'propType' | 'cellX' | 'cellY' | 'entityHandle'>, code: number | null, origin: string) => {
+    const b = banks[bank]; if (!b?.hasFrame(frame)) return;
+    const c = cropToViewport(b.frame(frame), x, y); if (!c) return;
+    out.push({ kind: 'prop', ...at, bank, frame, blend: 'mask', ...c, ...(code === null ? {} : { hotspot: { code } }), origin: `bcdft S_1+0x${origin}` } as DrawItem);
+  };
+  for (let depth = 3; depth >= 0; depth--) for (const lateral of [-1, 1, 0]) {
+    const cellX = x0 + depth * fx + lateral * rx, cellY = y0 + depth * fy + lateral * ry;
+    if (cellX < 0 || cellY < 0 || cellX > 63 || cellY > 63) continue;
+    for (const id of st.sim.chain(cellX, cellY)) {
+      const o = OBJ(id), type = a.b(o + 5), b4 = a.b(o + 4); if (a.b(o) & 0x80) continue;
+      const at = { depth, lateral, propType: 'wall-switch', cellX, cellY, entityHandle: `live:${st.map}:${cellY}:${cellX}:${id}` };
+      if (type === 0x1d && singleWall(b4) && !((a.b(o + 0xb) >> 1) & 1)) {
+        const dir = (Math.log2((b4 & 0xf0) >> 4) - f) & 3;
+        switchDraw(W.tables, a.w(o), depth, lateral, dir, a.w(o + 8), alt).forEach((b, i) => put(tiles, SWITCH_FRAMES[b.desc], b.x, b.y, at, i === 0 && depth === 0 && lateral === 0 && dir === 0 ? 0x6d : null, `2040E (switch #${id})`));
+      } else if (type === 0x1f) {
+        const d = panelDraw({ w2: a.w(o + 2), b7: a.b(o + 7), wE: a.w(o + 0xe), w10: a.w(o + 0x10) }, depth, lateral); if (!d) continue;
+        const open = ((((a.w(CELL(x0, y0)) << 16) | a.w(CELL(x0, y0) + 2)) >>> 0) & (0x1000 << f)) === 0, p = { ...at, propType: 'panel' };   // behind a wall it is painted over, and not to be clicked
+        put(tiles, 'panel-top', 64, 9, p, null, '25340');
+        if (d.panel) put(PANEL_BANK, `m${st.map}_panel`, 64, 38, p, open ? 0x6e : null, '25340'); else put(tiles, 'fountain', 64, 38, p, open ? 0x6e : null, '25340');
+        const desc = W.panels?.levels.find(l => l.level === st.map)?.descriptors ?? [];
+        for (const k of d.insets) if (desc[k]) put(PANEL_BANK, `m${st.map}_inset${desc.findIndex(q => q.src === desc[k].src)}`, desc[k].x, desc[k].y, p, null, '253A6');
+        const groups = d.water ? W.effects?.effects.find(e => e.index === d.water!.effect)?.groups ?? [] : [];
+        if (groups.length) for (const q of groups[tick % groups.length]) put('bcspeed', `gfk${String(q.gfkRecord).padStart(2, '0')}_f${q.gfkFrame}`, (q.x & 0xff) - 10 + ((Math.floor(tick / groups.length) * 7) % 10), q.y & 0xff, p, null, '2558C (water)');
+      }
+    }
+  }
+  return out;
+}
+
 /** the list priority of a draw item (game-rules 33.1 / 34.2): ours from the builder, the package's props by their kind's priority */
 const PRIO = new WeakMap<DrawItem, number>();
 /** the drain-loop priority of the package's prop kinds (the builder +0x2D46: plates kind 4 0x80, alcove / plaque kinds 8 / 9 0x5A, the door frame kind 11 0x3C, stairs 0x3B (kind 12,
  * hyp), the door lock / switch kinds 2 / 3 0x32; code) */
-const PROP_PRIO: Record<string, number> = { 'floor-plate': 0x80, alcove: 0x5a, plaque: 0x5a, door: 0x3c, stairs: 0x3b, 'door-switch': 0x32, 'door-lock': 0x32 };
+const PROP_PRIO: Record<string, number> = { 'floor-plate': 0x80, alcove: 0x5a, plaque: 0x5a, 'wall-switch': 0x59, panel: 0x3b, door: 0x3c, stairs: 0x3b, 'door-switch': 0x32, 'door-lock': 0x32 };
 /**
  * The game's painter's order on the package's sort (depth far first, then side / front / prop, stable): the drain visits the squares of a depth as lateral -1, +1, 0, each
  * square's walls then its props by priority (game-rules 33.1, 34.2). The package draws a depth's walls before every prop of it, so a monster or item on a lateral square went
@@ -271,7 +316,7 @@ export function createBcLive(o: BcLiveOptions): BcLive {
   const sprites = new MonsterSprites(o.groups, frameOf('monsters'));
   const fx = new EffectTracker(o.effectFrames ?? { hit: ['gfk03_f1'], cast: ['gfk02_f2'] }, 4, o.hitFlash ?? false);
   const wallAt = (st: BcState, x: number, y: number, d: number) => x >= 0 && y >= 0 && x < 64 && y < 64 && ((((st.sim.a.w(CELL(x, y)) << 16) | st.sim.a.w(CELL(x, y) + 2)) >>> 0) & (0x1000 << d)) !== 0;
-  let slide: DoorSlide | null = null;
+  let slide: DoorSlide | null = null, ticks = 0;
   const cellAt = (st: BcState, x: number, y: number) => (((st.sim.a.w(CELL(x, y)) << 16) | st.sim.a.w(CELL(x, y) + 2)) >>> 0);
   const poseNow = () => { const st = o.state(), p = BcEngine.view(st).pose; return { map: st.map, x: p.x, y: p.y, facing: p.facing }; };
   const doorMoved = (e: BcEventLike) => e.what === 'door open' || e.what === 'door close' || (e.what === 'use-key' && e.used === true && frontDoorOpen());
@@ -284,7 +329,7 @@ export function createBcLive(o: BcLiveOptions): BcLive {
     hidden: [],
     rewrite(base0) {
       const s = slide, pose = poseNow();
-      const table = o.slots?.() ?? null, walls = table ? withWallPieces(base0, o.state(), table) : base0;
+      const table = o.slots?.() ?? null, own = table ? withWallPieces(base0, o.state(), table) : base0, walls = o.wallPieces ? withSwitchesAndPanels(own, o.wallPieces, o.state(), o.banks, ticks) : own;
       const items = o.floorItems ? withFloorItems(walls, o.floorItems, o.state(), o.banks, o.mirror?.() ?? false) : walls;
       const base = o.monsterView?.tables ? inListOrder(withMonsters(items, o.monsterView, o.state(), o.banks, live.ghosts, o.slots?.() ?? null, o.bossFx ?? null, live.hidden)) : items;
       if (!s || s.done) return base;
@@ -331,7 +376,7 @@ export function createBcLive(o: BcLiveOptions): BcLive {
       const st = o.state(), v = BcEngine.view(st);
       fx.feed(events, id => { const c = v.scene.find(k => k.monsters.some(m => m.id === id)); return c ? { depth: c.depth, lateral: c.lateral } : null; });
     },
-    tick() { fx.tick(); },
+    tick() { fx.tick(); ticks++; },
     advance(dtMs) {
       const s = slide; if (!s) return false;
       const p = poseNow(), w = s.where;

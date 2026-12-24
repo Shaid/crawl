@@ -25,6 +25,10 @@ export interface DrawnHotspot { code: number; depth: number; lateral: number; x:
 const DOOR_CODES = new Set([0x64, 0x6b]);
 const WALL_CODES = new Set([0x69, 0x6a, 0x6f]);
 const NEAR_CODES = new Set([0x6d, 0x6e]);
+/** the click regions the wall pieces' handlers write, whatever the size of what they draw (game-rules 17.3; 0x6D / 0x6E harness, section 37) */
+export const CLICK_RECTS: Record<number, { x: number; y: number; w: number; h: number }> = {
+  0x69: { x: 64, y: 54, w: 80, h: 24 }, 0x6a: { x: 58, y: 20, w: 90, h: 68 }, 0x6f: { x: 58, y: 20, w: 90, h: 68 }, 0x6d: { x: 44, y: 22, w: 140, h: 70 }, 0x6e: { x: 63, y: 39, w: 81, h: 70 },
+};
 
 /** Which drawn pieces get one of the three per-frame slots (17.3; the selection by depth is hyp, see the module note). Door / lock take slot 0 as in the game. */
 export function frameHotspots(drawn: readonly DrawnHotspot[]): Hotspot[] {
@@ -39,7 +43,7 @@ export function frameHotspots(drawn: readonly DrawnHotspot[]): Hotspot[] {
   if (door) { const r = clip(door); if (r) { out.push({ slot: 0, ...r, id: door.code }); free.splice(free.indexOf(0), 1); } }
   for (const d of picked) {
     if (DOOR_CODES.has(d.code) || !free.length) continue;
-    const r = clip(d); if (r) out.push({ slot: free.shift()!, ...r, id: d.code });
+    const r = CLICK_RECTS[d.code] ?? clip(d); if (r) out.push({ slot: free.shift()!, ...r, id: d.code });
   }
   return out;
 }

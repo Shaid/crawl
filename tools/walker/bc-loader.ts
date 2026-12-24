@@ -170,6 +170,7 @@ export async function loadBlackCryptView(assetBase: string, unitId: number, star
   if (o.play) {
     banks['monsters'] = reindexed(await loadBank(assetBase, 'sprites/monsters.json', 'sprites/monsters.png'));
     banks['bcspeed'] = reindexed(await loadBank(assetBase, 'sprites/bcspeed.json', 'sprites/bcspeed.png'));
+    try { banks['special-panels'] = reindexed(await loadBank(assetBase, 'sprites/special-panels.json', 'sprites/special-panels.png')); } catch { /* not extracted: the panels stay undrawn */ }
   }
   const automapBank = await loadBank(assetBase, 'sprites/automap.json', 'sprites/automap.png');
 

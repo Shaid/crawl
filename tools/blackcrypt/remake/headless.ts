@@ -14,7 +14,7 @@ import { validateSlotTableFile, validateDungeonLevelFile, validateSemanticsFile,
 import type { AtlasMeta } from '@seer-project/core';
 import { BlackCryptView, bcEntrancePose } from '../../walker/games';
 import { BcEngine, type BcState } from './engine';
-import { createBcLive, type MonsterViewData } from './live-play';
+import { createBcLive, type MonsterViewData, type SpecialPanels, type WallPieceArt } from './live-play';
 import type { MonsterFxTables } from '../rules-monsterfx';
 import type { EffectsJson } from './feedback-view';
 import type { DoorAnimTable } from './door-anim';
@@ -60,6 +60,7 @@ export function loadViewHeadless(unitId: number, startPose?: Pose): HeadlessScen
   for (const r of slots.banks.slice(1)) banks[r.id] = re(bank(r.atlas, r.image));
   banks.monsters = re(bank('sprites/monsters.json', 'sprites/monsters.png'));
   banks.bcspeed = re(bank('sprites/bcspeed.json', 'sprites/bcspeed.png'));
+  if (existsSync(resolve(ASSETS, 'sprites/special-panels.png'))) banks['special-panels'] = re(bank('sprites/special-panels.json', 'sprites/special-panels.png'));
   const view = new BlackCryptView({
     levelFile, unit, slots, semantics, bindings: DEFAULT_BINDINGS, banks, palette, automapBank: bank('sprites/automap.json', 'sprites/automap.png'),
     startPose: startPose ?? bcEntrancePose(unit),
@@ -69,11 +70,12 @@ export function loadViewHeadless(unitId: number, startPose?: Pose): HeadlessScen
 
 /** attach the engine's live scene to a headless view (the same wiring the browser shell uses) */
 export function attachLive(scene: HeadlessScene, st: () => BcState, opts: { hitFlash?: boolean; /** false: keep the package's one-anchor floor items */ floorItems?: boolean; /** false: the old monster placement (hyp tiers) */ monsters?: boolean } = {}) {
-  const rt = tryJson<{ floorItem?: FloorItemTables | null; monsterView?: MonsterViewData | null; monsterFx?: MonsterFxTables | null }>('data/rules-tables.json');
+  const rt = tryJson<{ floorItem?: FloorItemTables | null; monsterView?: MonsterViewData | null; monsterFx?: MonsterFxTables | null; wallPiece?: WallPieceArt['tables'] | null }>('data/rules-tables.json');
   const groups = json<{ groups: { index: number; name: string; gfxId: string; frames: string[] }[] }>('data/monster-names.json').groups;
   const live = createBcLive({ state: st, banks: scene.banks, groups, getPose: () => scene.view.pose, doorAnim: tryJson<DoorAnimTable>('data/door-anim.json'), hitFlash: opts.hitFlash,
     floorItems: opts.floorItems === false ? null : rt?.floorItem ?? null, monsterView: opts.monsters === false ? null : rt?.monsterView ?? null, slots: () => scene.view.slots,
-    bossFx: rt?.monsterFx ? { tables: rt.monsterFx, effects: tryJson<EffectsJson>('data/bcspeed-effects.json') } : null });
+    bossFx: rt?.monsterFx ? { tables: rt.monsterFx, effects: tryJson<EffectsJson>('data/bcspeed-effects.json') } : null,
+    wallPieces: rt?.wallPiece ? { tables: rt.wallPiece, effects: tryJson<EffectsJson>('data/bcspeed-effects.json'), panels: tryJson<SpecialPanels>('data/special-panels.json') } : null });
   scene.view.setLive(live);
   return live;
 }

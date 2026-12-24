@@ -6,7 +6,7 @@
  * by `panel-canvas.ts` from the generated `adventure-ui` assets) is drawn from the same View and the input state words, after the walker has drawn.
  */
 import { BcEngine, TICK_MS, endingSaveState, isFresh, type BcState, type BcView } from './engine';
-import { createBcLive, drawnHotspots, type BcLive, type MonsterViewData, type MonsterGhost } from './live-play';
+import { createBcLive, drawnHotspots, type BcLive, type MonsterViewData, type MonsterGhost, type SpecialPanels, type WallPieceArt } from './live-play';
 import { BcUi, type UiOut } from './ui';
 import { AMIGA_RAW } from '../rules-input';
 import { FrontScreen, loadIntroFiles, effectiveConfig, configFile } from './front-view';
@@ -75,7 +75,7 @@ export async function createBcOriginalSurface(ctx: ViewContext): Promise<BcOrigi
   // the picker's prompt offsets (rules-tables.json `picker`, the user's S_1 / S_2)
   // BCSPEED.EFF's groups (asset pipeline, the user's bcdfa): the glyph's rune (game-rules 27)
   const effects: EffectsJson | null = await fetch(`${ctx.assetBase}/data/bcspeed-effects.json`).then(r => (r.ok ? (r.json() as Promise<EffectsJson>) : null)).catch(() => null);
-  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null; field?: FieldTables | null; floorItem?: FloorItemTables | null; wipe?: WipeTables | null; monsterView?: MonsterViewData | null; monsterFx?: MonsterFxTables | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const rulesTables: { picker?: PickerText; gameMenu?: GameMenuTables | null; field?: FieldTables | null; floorItem?: FloorItemTables | null; wipe?: WipeTables | null; monsterView?: MonsterViewData | null; monsterFx?: MonsterFxTables | null; wallPiece?: WallPieceArt['tables'] | null } | null = await fetch(`${ctx.assetBase}/data/rules-tables.json`).then(r => (r.ok ? r.json() : null)).catch(() => null);
   const pickerText: PickerText | null = rulesTables?.picker ?? null;
   // the magic field / teleporter drawer (game-rules 29): piece table, copper band and colour cycle from the user's S_1
   const fieldT: FieldTables | null = rulesTables?.field ?? null;
@@ -123,6 +123,7 @@ export async function createBcOriginalSurface(ctx: ViewContext): Promise<BcOrigi
   type WipeReq = { mode: WipeMode; black: boolean; ghost: MonsterGhost | null; hide?: number | null; shrink?: { plan: ShrinkPlan; map: number; sched: ShrinkSchedule } };
   let wipe: { mode: WipeMode; steps: Int16Array; blanks: number; old: ImageData; black: boolean; ghost: boolean; shrink?: { plan: ShrinkPlan; map: number; sched: ShrinkSchedule } } | null = null, lastView: ImageData | null = null;
   const fxT: MonsterFxTables | null = rulesTables?.monsterFx ?? null;
+  const panels: SpecialPanels | null = await fetch(`${ctx.assetBase}/data/special-panels.json`).then(r => (r.ok ? (r.json() as Promise<SpecialPanels>) : null)).catch(() => null);
   const wipeQueue: WipeReq[] = [];
   const blackView = () => { const im = new ImageData(208, 140); for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255; return im; };   // colour 0 (+0x230A0(0)) is black
   const startWipe = (r: WipeReq, old: ImageData) => {
@@ -269,7 +270,7 @@ export async function createBcOriginalSurface(ctx: ViewContext): Promise<BcOrigi
       // no onCommand: clicks are routed by ui.ts (the package's own pick still runs on the canvas click and is ignored)
       // floor items where the game draws them (game-rules 33): per corner, scattered, from the user's S_1 tables; without them the package's one-anchor items stay
       live = createBcLive({ state: () => ctx.state() as BcState, banks: v.banks, groups, getPose: () => v.pose, doorAnim, floorItems: rulesTables?.floorItem ?? null, monsterView: rulesTables?.monsterView ?? null, slots: () => v.slots, mirror: () => v.mirrorToggleActive,
-        bossFx: fxT ? { tables: fxT, effects } : null });
+        bossFx: fxT ? { tables: fxT, effects } : null, wallPieces: rulesTables?.wallPiece ? { tables: rulesTables.wallPiece, effects, panels } : null });
       v.setLive(live);
       return (_view, f) => {
         // the door slide runs in real time (one script step per PAL vblank) whether or not an engine tick ran; ticks keep running meanwhile (presentation only)

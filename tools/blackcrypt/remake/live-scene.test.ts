@@ -10,7 +10,7 @@ import { BcEngine, type BcState } from './engine';
 import { MapBuilder, monster, item, door, world, rules } from './synth';
 import { monsterTiers, cropToViewport, entityFromRaw, LiveEntityLevel, MonsterSprites, monsterItems, VIEW_W, VIEW_H, type FrameInfo } from './live-scene';
 import { CELL, OBJ } from '../rules-spell9';
-import { haveAssets, loadViewHeadless, attachLive, renderRGBA, writePng } from './headless';
+import { ASSETS, haveAssets, loadViewHeadless, attachLive, renderRGBA, writePng } from './headless';
 import { cornerOf } from '../rules-flooritem';
 import { drawnHotspots } from './live-play';
 import { frameHotspots } from './ui';
@@ -271,5 +271,34 @@ describe.skipIf(!haveAssets() || !existsSync(BCDFS))('alcoves and plaques stand 
     expect(spots.length).toBeGreaterThan(15);
     for (const [x, y, n, code] of spots) for (const d of [0, 1, 2, 3] as const) { const has = spots.some(s => s[0] === x && s[1] === y && s[2] === d && s[3] === code); expect(codes(x, y, d).includes(code), `${x},${y} wall ${n} facing ${d}`).toBe(has); }
     a.setW(0x1742, w.start!.x); a.setW(0x1740, w.start!.y); a.setW(0x1744, 0); BcEngine.step(st, [{ kind: 'alcove', char: 0 }]); expect(BcEngine.view(st).cursor).not.toBe(0);
+  }, 60000);
+});
+
+describe.skipIf(!haveAssets() || !existsSync(BCDFS))('wall switches, fountains and special panels (retail maps, game-rules 37)', () => {
+  const w = () => BcEngine.load(fileSetFromMap(new Map(['bcdfs', 'bcdfp', 'bcdft'].map(n => [n, new Uint8Array(readFileSync(resolve(BCDFS, '..', n)))] as const))), 'amiga', rules);
+  const hasTables = !!(JSON.parse(readFileSync(resolve(ASSETS, 'data/rules-tables.json'), 'utf8')) as { wallPiece?: unknown }).wallPiece;
+  it.skipIf(!hasTables).each([1, 2, 3, 4, 6, 7, 9, 11])('level %i: each is drawn and clickable where the game has it, a hidden one is not, a pressed switch changes its picture', map => {
+    const st = BcEngine.newGame(w(), map), a = st.sim.a, scene = loadViewHeadless(map, { level: map, x: 1, y: 1, facing: 0 } as never); attachLive(scene, () => st);
+    const look = (x: number, y: number, facing: 0 | 1 | 2 | 3) => { a.setW(0x1742, x); a.setW(0x1740, y); a.setW(0x1744, facing); scene.view.setPose({ level: map, x, y, facing }); scene.view.refreshLive();
+      return { ids: frameHotspots(drawnHotspots(scene.view.items, scene.view.banks, 0)).map(h => h.id), art: scene.view.items.filter(i => (i.propType === 'wall-switch' && i.depth === 0 && i.lateral === 0) || i.propType === 'panel').map(i => String(i.frame)) }; };
+    const D = [[0, 1], [1, 0], [0, -1], [-1, 0]]; let n = 0;
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) for (const id of [...st.sim.chain(x, y)]) {
+      const o = OBJ(id), t = a.b(o + 5); if (a.b(o) & 0x80) continue;
+      if (t === 0x1d) {
+        const d = [0x10, 0x20, 0x40, 0x80].indexOf(a.b(o + 4) & 0xf0) as 0 | 1 | 2 | 3, v = look(x, y, d), hidden = !!((a.b(o + 0xb) >> 1) & 1); n++;
+        expect(v.ids.includes(0x6d), `switch ${x},${y}`).toBe(!hidden);
+        if (hidden) continue;
+        expect(v.art.length).toBeGreaterThan(0); expect(look(x, y, ((d + 1) & 3) as 0).ids.includes(0x6d) && st.sim.chain(x, y).filter(q => a.b(OBJ(q) + 5) === 0x1d).length === 1).toBe(false);
+        a.setW(o + 8, 1 - a.w(o + 8)); expect(look(x, y, d).art).not.toEqual(v.art); a.setW(o + 8, 1 - a.w(o + 8));
+      } else if (t === 0x1f) {
+        for (const d of [0, 1, 2, 3] as const) {
+          const px = x - D[d][0], py = y - D[d][1]; if (px < 0 || py < 0 || px > 63 || py > 63) continue;
+          const wall = !!((((a.w(CELL(px, py)) << 16) | a.w(CELL(px, py) + 2)) >>> 0) & (0x1000 << d)), v = look(px, py, d);
+          expect(v.ids.includes(0x6e), `panel ${x},${y} from ${d}`).toBe(!wall); expect(v.art).toContain(a.w(o + 0xe) ? `m${map}_panel` : 'fountain');
+        }
+        n++;
+      }
+    }
+    expect(n).toBeGreaterThan(0);
   }, 60000);
 });

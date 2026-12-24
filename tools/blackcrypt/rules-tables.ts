@@ -5,6 +5,7 @@
  * public/assets/blackcrypt/amiga/data/rules-tables.json
  * Evidence: docs/blackcrypt/amiga/game-rules.md.
  */
+import { extractWallPieceTables } from './rules-wallpiece.ts';
 import { readFileSync, existsSync } from 'node:fs';
 import { extractAiScripts, listScripts, aiOpName } from './rules-monster';
 import { readRegionLists } from './rules-input';
@@ -159,6 +160,8 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
     monsterView: { tables: extractMonsterViewTables(s1), levels: levelFiles.map(f => (f ? parseMonsterLevel(f) : null)) as (MonsterLevel | null)[] },
     // pass 28: the monster effects (game-rules 35): DISMISS's shrink regions, Estoroth's stage-4 fill / effect and his roar key (numbers of the user's S_1)
     monsterFx: extractMonsterFxTables(s1),
+    // wall switches (game-rules 37): positions per depth, side and tileset (numbers of the user's S_1)
+    wallPiece: extractWallPieceTables(s1),
   };
 }
 

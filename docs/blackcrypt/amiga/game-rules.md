@@ -1783,3 +1783,17 @@ Method: `oracle_spell` gains token **Y**. With Q it stamps every recorded blit w
 ### 36.5 Music (`bc-remake-music-open`)
 * The walker hook's ending now has an audio service of its own (`browser.ts`: a `ShellAudio` made at the ending, unlocked by the page's gestures). The epilogue's songs play there as in the shell.
 * Still open: the A500 output filter model (not compared with a machine) and the intro's disk time.
+
+## 37. Wall switches, fountains and special panels in the view (2026-12-24)
+
+Method: `oracle_spell` `script` mode, `make_vectors_wallpiece.py` -> `vectors_wallpiece.json.gz` (900 switch and 400 panel cases, calls and numbers only). Port `tools/blackcrypt/rules-wallpiece.ts`; the positions are read from the user's S_1 (`rules-tables.json` `wallPiece`).
+
+* **Switch, type 0x1D (harness).** Handler `+0x2806`: dir = (wall bit - facing) & 3. Byte `+0xB` bit 1 set = hidden: nothing is drawn and no click region is written. Else `+0x2040E(gfx, depth, lateral, dir, state word +8)`:
+  * gfx 0x3D, the small button: only dir 0, depth 0, lateral 0.
+  * gfx 0x3E: dir 0, depths 0 and 1. Position y = 0 means not drawn.
+  * gfx 0x3F, the lever: dir 0 at depths 0..2, with a second piece below it when pressed. Dir 1 and 3 at depths 1..3, lateral 0, one drawing whatever the state.
+  * A5+0x51A, the level's tileset index, picks a second set of positions for the first two when it is not 0.
+  * Region 0x6D is written for dir 0, depth 0, lateral 0. A press turns word +8 over (`+0xCF8C`, already in `triggerActions`), so the picture follows.
+* **Fountain and special panel, type 0x1F (harness).** Handler `+0x224C`, only at depth 1, lateral 0; from farther away nothing is drawn. `+0x25340(word +0xE != 0)` draws the header and the fountain or the level's panel; a panel's insets are `+0x253A6(k)` for bits 0..2 of byte +7. A fountain with byte +7 != 0 runs PlayEffect 0x5A, group word +0x10, moved right by word +2 - 10, and sets A4+0x1A1C to the object. Region 0x6E is written in every case.
+* **The water's tick `+0x121E` (code).** While A4+0x1A1C is set: group = (group + 1) & 3, and on 0 word +2 = rand16(10). The remake turns the water in the view only (`bc-remake-fountain-tick`).
+* **Click regions.** The remake now uses the rectangles the handlers write (17.3) for all wall pieces, not the size of the picture. A fountain behind a wall is painted over and gets no region (remake's choice).
