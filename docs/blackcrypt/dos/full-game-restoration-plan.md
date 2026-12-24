@@ -208,6 +208,21 @@ not identity.
 
 ---
 
+### Finding 11 — 2026-12-24: the Windows build has no ending (**code**, not run)
+
+This plan never covered winning. On the Amiga, FORCEHAMMER removes the boss, sets
+stage 5 and then sets `A4+0x1E88 = 3`, which leaves the dungeon for the epilogue
+overlay (`amiga/game-rules.md` §24). The Windows FORCEHAMMER does the first two
+only: it frees the boss, clears the (12, 17) structure's state, redraws, writes
+stage 5 (`word[0x46f84a] = 5` at `0x41ab9f`) and returns (`0x41abb0`). No exit
+state is written, and `clipper.clp` has none of the epilogue's pictures by name.
+So after the last blow the party would just stand on map 13. A finished
+restoration needs an ending: hook `0x41ab9f` (the Phase 5 / 7 page mechanism is a
+candidate for a text page; the Amiga epilogue pictures would need injecting).
+What the party-dead path does in this build was not checked. TODO: `blackcrypt-dos-ending`.
+
+---
+
 ## §0. What the planning pass already established
 
 Three "unknowns" that were open before this plan are now answered, by
