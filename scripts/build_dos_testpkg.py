@@ -46,6 +46,7 @@ import patch_crypt_exe  # noqa: E402
 import patch_crypt_exe_guard_copy_failure  # noqa: E402
 import patch_crypt_exe_add_restoration_note  # noqa: E402
 import patch_crypt_exe_add_title_credit  # noqa: E402
+import patch_crypt_exe_add_ending  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DOS = ROOT / 'data' / 'blackcrypt' / 'dosvga'
@@ -56,10 +57,12 @@ OFFSET_TABLE_BYTES = 13 * 4  # 52
 FULL_MAINDUNG_BYTES = 171005
 
 # (name, module, required). Phase 4 + its copy-failure guard are the
-# functional patches; Phase 5/7 are cosmetic credits (--no-credits drops them).
+# functional patches, Phase 8 the closing page; Phase 5/7 are cosmetic credits
+# (--no-credits drops them).
 PATCHERS = [
     ('phase4-mapswitch+ramp', patch_crypt_exe, True),
     ('phase4b-copy-guard', patch_crypt_exe_guard_copy_failure, True),
+    ('phase8-ending', patch_crypt_exe_add_ending, True),
     ('phase5-restoration-note', patch_crypt_exe_add_restoration_note, False),
     ('phase7-title-credit', patch_crypt_exe_add_title_credit, False),
 ]

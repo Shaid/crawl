@@ -219,7 +219,7 @@ state is written, and `clipper.clp` has none of the epilogue's pictures by name.
 So after the last blow the party would just stand on map 13. A finished
 restoration needs an ending: hook `0x41ab9f` (the Phase 5 / 7 page mechanism is a
 candidate for a text page; the Amiga epilogue pictures would need injecting).
-What the party-dead path does in this build was not checked. TODO: `blackcrypt-dos-ending`.
+**Patched the same day: Phase 8**, end of this file.
 
 ---
 
@@ -4441,3 +4441,27 @@ phase as fully closed end-to-end — the fix is statically verified to the
 project's full bar and directly targets the traced root cause, but (per
 this project's own established scope boundary, § 1C) a live screenshot
 of the fix specifically has not yet been captured.
+
+## Phase 8 — a closing page — **DONE (emulated, not yet seen in play)**
+
+`scripts/patch_crypt_exe_add_ending.py`, 2026-12-24 (finding 11). The build has
+the whole party-dead ending: the tick sets the leave word `word[0x4738b4] = 2`
+(`0x4247c9`), the dungeon loop returns on any non-zero value (`0x41be96`), and
+`0x41bbd5` shows menu page 6 (builder `0x402a50`, four centred lines through
+`0x402800(str, row)`; any click leaves). The patch sends the victory the same way:
+
+| Window | Change |
+|---|---|
+| `0x41ab9f` (9 B, the stage-5 write) | jumps to the cave: same write, then leave word = 2 |
+| `0x402a50` (7 B, page 6's builder) | jumps to the cave: at stage 5 prints this project's own closing lines, else goes on with the party-dead text |
+| cave `0x42df70` (84 B), text `0x42f640` | past the earlier patches' caves |
+
+Stage 5 is written only by FORCEHAMMER and a new game resets it, so a defeat
+never shows the page. After the page the program ends, as it does after a defeat.
+
+Checked under Unicorn (glyph drawer recorded): patched at stage 5 prints the six
+closing lines; patched at stage 4 prints exactly what the stock file does; the
+stock file at stage 5 prints the party-dead text (null control); return value,
+stack and saved registers equal; the stage hook leaves stage 5 and leave word 2
+(stock: 0). Not checked: the page on screen, and FORCEHAMMER in a real fight.
+The Amiga's illustrated epilogue is not brought over.

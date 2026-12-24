@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Give Black Crypt's Windows demo a closing page after the last blow (plan
+Phase 8, `docs/blackcrypt/dos/full-game-restoration-plan.md`; TODO
+`blackcrypt-dos-ending`).
+
+The Windows FORCEHAMMER removes the boss, sets stage 5 (`word[0x46f84a]`) and
+returns: the write that leaves the dungeon for the epilogue on the Amiga is
+not there. The party-dead ending IS there: the tick routine sets the leave
+word `word[0x4738b4] = 2` (`0x4247c9`), the dungeon loop returns on any
+non-zero value (`0x41be96`), and `0x41bbd5` shows menu page 6, four centred
+lines built by `0x402a50`, which any click leaves. This patch reuses that
+whole route:
+
+* `0x41ab9f` (the stage-5 write, 9 B) jumps to a cave that makes the same
+  write and also sets the leave word to 2;
+* `0x402a50` (page 6's builder) jumps to a cave that, at stage 5 only, prints
+  the closing lines below through the game's own centred-line routine
+  `0x402800(str, row)` and returns the builder's own value 0xa ("any click");
+  at every other stage it goes on with the party-dead text as before.
+
+Stage 5 is written nowhere else and a new game resets it (`0x41b98a`), so the
+page cannot stand in for a real defeat. The text is this project's own, not
+the game's. As after a defeat, what follows the page is the menu routine's
+return (`0x402764`), which ends the program.
+
+Same rules as the other patchers: never patches in place, refuses unknown
+input, never writes under `data/`; no patched binary is committed.
+"""
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bclib import x86patch  # noqa: E402
+
+BASE = 0x400000
+STAGE_HOOK = 0x41AB9F      # mov word ptr [0x46f84a], 5
+PAGE_HOOK = 0x402A50       # push 0xa / push 0x430668
+CAVE = 0x42DF70            # after Phase 4's tail (ends 0x42df69)
+TEXT = 0x42F640            # after Phase 7's credit (ends 0x42f623)
+
+# (screen row 0..24, line). "Font" glyphs run 0x20..0x5A; the frame leaves 32 columns.
+LINES = [
+    (6, 'THE LAST BLOW HAS FALLEN.'),
+    (8, 'ESTOROTH IS NO MORE,'),
+    (10, 'AND THE BLACK CRYPT IS STILL.'),
+    (13, 'YOUR PARTY CLIMBS TOWARD'),
+    (15, 'THE DAYLIGHT, ITS WORK DONE.'),
+    (18, 'THANK YOU FOR PLAYING.'),
+]
+for _row, _s in LINES:
+    assert 0 < _row < 25 and len(_s) <= 32 and all(0x20 <= ord(c) <= 0x5A for c in _s)
+# {row byte, text, 0} repeated, then a 0 row
+TEXT_BYTES = b''.join(bytes([r]) + s.encode('ascii') + b'\0' for r, s in LINES) + b'\0'
+
+CAVE_SOURCE = f"""
+    mov word ptr [0x46f84a], 5
+    mov word ptr [0x4738b4], 2
+    jmp 0x41aba8
+page:
+    cmp word ptr [0x46f84a], 5
+    je won
+    push 0xa
+    push 0x430668
+    jmp 0x402a57
+won:
+    push esi
+    mov esi, {TEXT:#x}
+next:
+    movzx eax, byte ptr [esi]
+    inc esi
+    test eax, eax
+    je done
+    push eax
+    push esi
+    call 0x402800
+    add esp, 8
+skip:
+    mov al, byte ptr [esi]
+    inc esi
+    test al, al
+    jne skip
+    jmp next
+done:
+    pop esi
+    mov ax, 0xa
+    ret
+"""
+# x86patch.assemble(CAVE_SOURCE, CAVE)
+CAVE_BYTES = bytes.fromhex(
+    '66c7054af84600050066c705b43847000200e921ccfeff66833d4af846000574'
+    '0c6a0a6868064300e9ba4afdff56be40f642000fb6064685c074135056e84e48'
+    'fdff83c4088a064684c075f9ebe55e66b80a00c3'
+)
+PAGE_ENTRY = CAVE + 23     # `page:`
+
+
+def _jmp(at: int, to: int, size: int) -> bytes:
+    return b'\xe9' + (to - at - 5).to_bytes(4, 'little', signed=True) + b'\x90' * (size - 5)
+
+
+# (name, vaddr, bytes expected before, bytes after)
+WINDOWS = [
+    ('stage hook', STAGE_HOOK, bytes.fromhex('66c7054af846000500'), _jmp(STAGE_HOOK, CAVE, 9)),
+    ('page hook', PAGE_HOOK, bytes.fromhex('6a0a6868064300'), _jmp(PAGE_HOOK, PAGE_ENTRY, 7)),
+    ('cave', CAVE, bytes(len(CAVE_BYTES)), CAVE_BYTES),
+    ('text', TEXT, bytes(len(TEXT_BYTES)), TEXT_BYTES),
+]
+assert CAVE + len(CAVE_BYTES) <= 0x42E000 and TEXT + len(TEXT_BYTES) <= 0x430000
+
+
+def patch(data: bytes) -> bytes:
+    """A patched copy of `data`; ValueError if a window is not what it should be."""
+    out = bytearray(data)
+    for name, va, before, after in WINDOWS:
+        off = va - BASE
+        got = bytes(data[off:off + len(before)])
+        if got != before:
+            raise ValueError(f'{name} at {va:#x} is {got.hex()}, expected {before.hex()}: '
+                             'not the known demo build, or already patched')
+        out[off:off + len(after)] = after
+    x86patch.fix_virtual_size(out, '.text')
+    x86patch.fix_virtual_size(out, '.rdata')
+    return bytes(out)
+
+
+def _self_check(original: bytes, patched: bytes) -> list[str]:
+    assert len(original) == len(patched)
+    owned = set()
+    for name, va, _before, after in WINDOWS:
+        off = va - BASE
+        assert patched[off:off + len(after)] == after, name
+        owned.update(range(off, off + len(after)))
+    for sec in ('.text', '.rdata'):
+        x86patch.check_virtual_size(patched, sec)
+        off = x86patch.VIRTUAL_SIZE_FIX[sec][0]
+        owned.update(range(off, off + 4))
+    stray = [i for i, (a, b) in enumerate(zip(original, patched)) if a != b and i not in owned]
+    assert not stray, f'bytes changed outside the windows: {stray[:4]}'
+    if not x86patch.have_toolchain():
+        return ['cave: re-assembly SKIPPED (binutils not on PATH)']
+    assert x86patch.assemble(CAVE_SOURCE, CAVE) == CAVE_BYTES, 'cave bytes != source'
+    assert x86patch.disassemble(CAVE_BYTES, CAVE)[3][0] == PAGE_ENTRY
+    return [f'cave: re-assembled byte-exact ({len(CAVE_BYTES)} B)']
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('input', type=Path)
+    ap.add_argument('output', type=Path)
+    ap.add_argument('--force', action='store_true', help='overwrite an existing output')
+    args = ap.parse_args()
+    src, dst = args.input.resolve(), args.output.resolve()
+    data_root = (Path(__file__).resolve().parent.parent / 'data').resolve()
+    if src == dst or data_root in dst.parents:
+        print('error: refusing to patch in place or write under data/', file=sys.stderr)
+        return 1
+    if dst.exists() and not args.force:
+        print(f'error: {dst} exists (pass --force)', file=sys.stderr)
+        return 1
+    original = src.read_bytes()
+    try:
+        patched = patch(original)
+    except ValueError as e:
+        print(f'error: {e}', file=sys.stderr)
+        return 1
+    notes = _self_check(original, patched)
+    dst.write_bytes(patched)
+    print(f'patched {src} -> {dst}')
+    for n in notes:
+        print(f'  {n}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
