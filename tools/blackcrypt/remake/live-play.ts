@@ -6,12 +6,12 @@ import { resolveFrameName, type PieceBankLookup, type Pose, type DrawItem, type 
 import type { DrawnHotspot } from './ui';
 import type { BlackCryptLive } from '../../walker/games';
 import { BcEngine, type BcState, type BcCmd } from './engine';
-import { CELL } from '../rules-spell9';
+import { CELL, OBJ } from '../rules-spell9';
 import { DIRS } from '../bc-sim';
 import { MonsterSprites, EffectTracker, entityFromRaw, monsterItems, effectItems, type BcEventLike, type MonsterGroup, type FrameInfo } from './live-scene';
 import { DoorSlide, parseDoorScript, leafFor, leafItems, withoutFrontLeaf, type DoorAnimTable } from './door-anim';
 import { cropToViewport } from './live-scene';
-import { floorItemsInView, type FloorItemTables } from '../rules-flooritem';
+import { floorItemsInView, singleWall, type FloorItemTables } from '../rules-flooritem';
 import { monstersInView, type MonsterViewTables, type MonsterLevel, type MonsterDesc, type MonsterRec } from '../rules-monsterview';
 import type { PieceBank, SlotTableFile } from '@seer-project/dungeon';
 import { bossBackdrop, type MonsterFxTables } from '../rules-monsterfx';
@@ -66,6 +66,30 @@ export function withFloorItems(base: DrawItem[], T: FloorItemTables, st: BcState
       entityHandle: `live:${st.map}:${cellY}:${cellX}:${d.obj}`,
       origin: `bcdft S_1+0x${d.alcove ? '218FA' : '21C84'} (object #${d.obj}, dir ${d.dir}, sprite floor${d.group}-d${d.size} at (${d.x}, ${d.y}))` };
     PRIO.set(item, d.prio); out.push(item);
+  }
+  return out;
+}
+
+/** the hotspot codes the alcove / plaque drawers write (game-rules 17.3) */
+const WALL_PIECES: Record<number, { kind: 'alcove' | 'plaque'; code: number }> = { 0x16: { kind: 'alcove', code: 0x69 }, 0x20: { kind: 'plaque', code: 0x6a }, 0x21: { kind: 'plaque', code: 0x6f } };
+/**
+ * The alcoves and plaques on the walls they belong to. The kinds 8 / 9 handler `+0x2806` (game-rules 33.3, harness) takes dir = (wall bit - facing) & 3, 0 = the wall faced; the
+ * package subtracts one more and so drew each on the wall to the left of its own, where neither the click rule (`+0x11BE6`: position nibble = 0x10 << facing) nor the items lying in
+ * it (`+0x218FA`) agree with it. Here the package's are left out and the view's own slots (`prop:alcove:<lateral>:<depth>:<dir>`) are used with the game's dir, from the live chains.
+ */
+export function withWallPieces(base: DrawItem[], st: BcState, slots: SlotTableFile): DrawItem[] {
+  const out = base.filter(it => it.propType !== 'alcove' && it.propType !== 'plaque');
+  const a = st.sim.a, f = a.w(0x1744) & 3, [fx, fy] = DIRS[f], [rx, ry] = DIRS[(f + 1) & 3], x0 = a.w(0x1742), y0 = a.w(0x1740);
+  for (let depth = 2; depth >= 0; depth--) for (const lateral of [-1, 1, 0]) {
+    const cellX = x0 + depth * fx + lateral * rx, cellY = y0 + depth * fy + lateral * ry;
+    if (cellX < 0 || cellY < 0 || cellX > 63 || cellY > 63) continue;
+    for (const id of st.sim.chain(cellX, cellY)) {
+      const o = OBJ(id), b4 = a.b(o + 4), w = a.b(o) & 0x80 ? undefined : WALL_PIECES[a.b(o + 5)];
+      if (!w || !singleWall(b4)) continue;
+      const dir = (Math.log2((b4 & 0xf0) >> 4) - f) & 3;
+      for (const draw of slots.slots[`prop:${w.kind}:${lateral}:${depth}:${dir}`]?.draws ?? [])
+        out.push({ ...draw, kind: 'prop', depth, lateral, propType: w.kind, cellX, cellY, entityHandle: `live:${st.map}:${cellY}:${cellX}:${id}`, hotspot: { code: w.code }, origin: `bcdft S_1+0x2806 (${w.kind} #${id}, dir ${dir})` } as DrawItem);
+    }
   }
   return out;
 }
@@ -260,7 +284,8 @@ export function createBcLive(o: BcLiveOptions): BcLive {
     hidden: [],
     rewrite(base0) {
       const s = slide, pose = poseNow();
-      const items = o.floorItems ? withFloorItems(base0, o.floorItems, o.state(), o.banks, o.mirror?.() ?? false) : base0;
+      const table = o.slots?.() ?? null, walls = table ? withWallPieces(base0, o.state(), table) : base0;
+      const items = o.floorItems ? withFloorItems(walls, o.floorItems, o.state(), o.banks, o.mirror?.() ?? false) : walls;
       const base = o.monsterView?.tables ? inListOrder(withMonsters(items, o.monsterView, o.state(), o.banks, live.ghosts, o.slots?.() ?? null, o.bossFx ?? null, live.hidden)) : items;
       if (!s || s.done) return base;
       const w = s.where;

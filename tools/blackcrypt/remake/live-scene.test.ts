@@ -12,6 +12,8 @@ import { monsterTiers, cropToViewport, entityFromRaw, LiveEntityLevel, MonsterSp
 import { CELL, OBJ } from '../rules-spell9';
 import { haveAssets, loadViewHeadless, attachLive, renderRGBA, writePng } from './headless';
 import { cornerOf } from '../rules-flooritem';
+import { drawnHotspots } from './live-play';
+import { frameHotspots } from './ui';
 
 const f = (name: string, w: number, h: number): FrameInfo => ({ name, x: 0, y: 0, w, h });
 
@@ -256,4 +258,18 @@ describe.skipIf(!haveData || !haveAssets())('live scene on the retail files (hea
     }
     expect(done).toBe(true);
   }, 120000);
+});
+
+const BCDFS = resolve(__dirname, '../../../data/blackcrypt/amiga/bcdfs');
+describe.skipIf(!haveAssets() || !existsSync(BCDFS))('alcoves and plaques stand on their own wall (retail maps)', () => {
+  it('each on level 1 is drawn and clickable from the facing its rule asks for, and from no other; an item in the alcove can be taken', () => {
+    const w = BcEngine.load(fileSetFromMap(new Map(['bcdfs', 'bcdfp', 'bcdft'].map(n => [n, new Uint8Array(readFileSync(resolve(BCDFS, '..', n)))] as const))), 'amiga', rules), st = BcEngine.newGame(w, 1), a = st.sim.a;
+    const scene = loadViewHeadless(1, { level: 1, x: 8, y: 21, facing: 0 } as never); attachLive(scene, () => st);
+    const codes = (x: number, y: number, facing: 0 | 1 | 2 | 3) => { a.setW(0x1742, x); a.setW(0x1740, y); a.setW(0x1744, facing); scene.view.setPose({ level: 1, x, y, facing }); scene.view.refreshLive(); return frameHotspots(drawnHotspots(scene.view.items, scene.view.banks, 0)).map(h => h.id); };
+    const spots: [number, number, number, number][] = [];
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) for (const id of st.sim.chain(x, y)) { const t = a.b(OBJ(id) + 5), n = [0x10, 0x20, 0x40, 0x80].indexOf(a.b(OBJ(id) + 4) & 0xf0); if (!(a.b(OBJ(id)) & 0x80) && (t === 0x16 || t === 0x20) && n >= 0) spots.push([x, y, n, t === 0x16 ? 0x69 : 0x6a]); }
+    expect(spots.length).toBeGreaterThan(15);
+    for (const [x, y, n, code] of spots) for (const d of [0, 1, 2, 3] as const) { const has = spots.some(s => s[0] === x && s[1] === y && s[2] === d && s[3] === code); expect(codes(x, y, d).includes(code), `${x},${y} wall ${n} facing ${d}`).toBe(has); }
+    a.setW(0x1742, w.start!.x); a.setW(0x1740, w.start!.y); a.setW(0x1744, 0); BcEngine.step(st, [{ kind: 'alcove', char: 0 }]); expect(BcEngine.view(st).cursor).not.toBe(0);
+  }, 60000);
 });
