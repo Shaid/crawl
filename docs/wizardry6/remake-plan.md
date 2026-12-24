@@ -65,7 +65,7 @@ Flow: `detect(files)` (names and sizes of `Bane` 354,372, `scenario.dbs` 188,980
 | Character sheet (REVIEW, LAB_14FE) | harness | `sheet.ts`, `sheet-magic.ts`, `sheet-skill.ts`, `sheet-edit.ts` in the same replay as the options menu (game-rules 32 to 34): every command (EQUIP, SPELL, TRADE, EXAMINE, BAG, COMBINE, USE, DROP, SKILL, EDIT, another member). |
 | Retreat after a successful run | hyp | The party returns to the cell it stepped from (LAB_08E4 walks it back along its path). |
 | The exploration loop | code | `loopPass` (`LAB_08AA`): the scripted-spot test, the cell's scan when the party moved, then clock, tick, forced camp, wandering roll and zone line. A step, a refused step, a turn and the options menu all go through it (2026-12-24). |
-| Water crossing (-18136), runtime door unlocks beyond `pickLock` | open | `w6-move-runtime-state`. |
+| Water crossing (A4-18136) | code | Set to 1 by an item used on level 8 (game-rules 29, 33); `doMove` hands it to `tryMove` (TST at `CODE+0x1162a`), the first step onto a dry square clears it (`0x1152c`), a level load clears it except on level 8 (`0x10584`). Test: `remake/longplay.test.ts`. |
 | Shops, inns, training | open | UI and events (NPC talk: above, round 3). |
 | SNES variant | open | Not attempted. |
 | 3D view on live memory | harness | Game-rules 21: the view draws the maze block in memory (entity edits show), the torch frame (flipped by the exploration loop's tick, code) and the door opening (frames 1, 2 at 200 ms each, code); equal to `LAB_0554` on 4,949 live-memory cases (`__tests__/live-view.test.ts`). Door sounds 4 and 13 are played (pass 22). |

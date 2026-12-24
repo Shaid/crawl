@@ -41,8 +41,8 @@ in a browser fight (the fuzzer and the round vectors cast them); a spinner in th
 | 11 | low | Turns and refused steps took no game time | fixed (code) |
 | 12 | low | Resume without a saved game said nothing; the log showed control characters; the help named Esc as a way out of pickers that have none | fixed |
 
-Open: `w6-remake-combat-view-after-sheet`, `w6-remake-roster-free`, `w6-remake-long-play`; `w6-menu-idle-frames`, `w6-rng-seed`, `w6-skills-use` are not
-noticed in play; `w6-move-runtime-state` (crossing water) will be noticed late in the game.
+Open: `w6-remake-combat-view-after-sheet`, `w6-remake-roster-free`; `w6-menu-idle-frames`, `w6-rng-seed`, `w6-skills-use` are not
+noticed in play. Since then: play beyond the first two levels and crossing water, "Long play" below.
 
 A talk with someone can only be ended by words of leave (the original's loop, harness-verified): neither Return on an empty line nor Escape gets out. A person who
 does not think of that is stuck there and has to load a save. Since then (owner's decision, 2026-12-24) Esc ends a talk in the remake (game-rules 24.7).
@@ -65,6 +65,70 @@ Window sizes 420 to 1900 px (clicks land right at 700 px), focus loss with a hel
 each: no exception, no dead wait, no difference between a restored save and the running game. After the equip-order and input-mode changes seeds 5 (party menu),
 40 and 41 ran again: only seed 41 reported something, the talk that made-up words cannot leave (above); the fuzzer now gives such a game up. It also
 showed that a meeting slows down with its length (40 to 50 ms per key after 500 keys, `w6-remake-npc-replay`). Three 500-step runs are part of the test suite (`remake/audit.test.ts`) and pass after them. The save-drive line editor is not ported (no use here) and is excluded.
+
+---
+
+# Long play (2026-12-24)
+
+A player bot at the engine level (`tools/wizardry6/remake/longplay.ts`) plays from an empty roster and sends only what a person's keys and clicks send (a fixed list,
+tested: no warp, encounter, chest, meeting, camp, equip or plan command, no memory writes). It reads the state to decide (walls, doors, hit points, which squares
+have something), so it finds its way better than a person; its fights and its party get no help. It searches, opens, uses keys, picks and forces locks, fights with
+attacks, spells, items, hiding and running, rests, levels up, saves, and goes back to its last save after a death. Same seed and options = same game:
+
+    npx tsx tools/wizardry6/remake/longplay.ts --seed 1 --steps 5000000 --seconds 1500 [--rogue] [--twin 2] [--log] [--out DIR] [--party SAVE]
+
+It answers no question: a typed line gets an empty line, made-up letters or Esc, a list its last entry; the place is noted by level.
+
+## How far honest play got
+
+The strengthened fallback party (`--strong`) was not needed and not used: every number here is from ordinary level-1 parties, on the fixed engine.
+
+| Game | Inputs | Levels walked | Party level at the end | Fights won / fled / lost | Lost parties |
+|---|---|---|---|---|---|
+| seed 1 | 426,368 | 0, 1, 2, 6 | 9 | 1,751 / 73 / 5 | 5 |
+| seed 2 | 489,792 | 0, 1, 2, 6, 12 | 9 to 10 | 1,982 / 34 / 14 | 14 |
+| seed 3 (saves compared) | 357,248 | 0, 1, 2, 6 | 9 | 1,404 / 44 / 15 | 15 |
+| seed 4 (a member who hides; saves compared) | 112,640 | 0, 1, 2, 6, 12 | 7 | 426 / 33 / 24 | 24 |
+
+- Squares stood on (seeds 1 to 3): 289 on level 0, 228 on level 1, 198 on level 2, 19 on level 6; 2 on level 12 (seeds 2 and 4). That is every square the bot's
+  path search can reach there. Seed 2 was gone on with from its own end save, with the bot's rule about being ready for a level lifted; that is how it saw level 12.
+- **What stopped it is the test, not a bug or the difficulty:** the open ways on lead through questions. Typed answers are wanted on level 0 and level 2, choices from a
+  list on levels 0 and 1. The other closed gates want items the parties did not find; that these lie behind the questions is inferred from the maps, not shown.
+- Difficulty: two set-piece fights (levels 1 and 2) account for most lost parties. A party wins them around level 5 to 6. A new party dies to nearly anything for its first
+  few fights; saving after every win is what gets it to level 2.
+- Three earlier games (384,576 inputs) ran before finding 1 was fixed; they led to it and are not counted above.
+
+## Findings
+
+| # | Severity | Finding | State |
+|---|---|---|---|
+| 1 | high | A won set-piece fight (entity kind 4) came again on every visit to its square, for ever. The game marks the entity when the fight starts (`CODE+0xcfb4`); the harness stubs that call, the port logs it, and the engine did not make it | fixed; test with a null control |
+| 2 | medium | The item that lets the party cross water on level 8 set its word, but the movement never read it: the water stayed closed | fixed from the code (set, first dry square, level load); test. Not reached in play |
+| 3 | low | An equipped item used up in a meeting, or taken by a script, left the member fighting with its numbers (`LAB_17F8` was only logged) | fixed; test |
+| 4 | low | The shell's event log showed meeting lines twice and bare message numbers | fixed; test |
+
+No exception, no screen without a way out, no refused menu input, and no difference between a restored save and the running game (compared at the first two inputs of
+every kind of screen and every 97th step in seeds 3 and 4). After finding 1 the other calls the ports only log were looked through: the
+state-changing ones are made by the engine, except number 3.
+
+A fight can stand still when both sides are exhausted and the party only tries to run from a set-piece fight (running never works there). One attack ends it; this is the
+game's rule, not a fault.
+
+## In the browser
+
+One headless Chromium, real key and mouse events, from saves the bot reached by play, loaded through the shell's Import. The bot's own inputs were repeated and the mode,
+place, hit points, stamina and conditions compared: a whole fight with spells and targets (79 inputs), the hand-out of found items (4), a shop visit (113: a made-up word and Esc,
+pool, three sales, three purchases, leaving), the sheet (79: gold and item trade with a refused amount, examine, another member, skill pages, new name, face and
+profession, a spell, an item) and stairs both ways twice (4). All ended equal to the engine. The shell's Save, a fresh page and its Load gave back the same state in 17 of 17 kinds of
+screen (camp picks, chest, hand-out, fight menus, meeting, typed lines, equip, trade, portrait, level-up, fountain, puzzle). No page errors. Screenshots: `build/w6-long/`
+(gitignored).
+
+## Not covered
+
+- Levels 3, 4, 5, 7 to 11 and 13, and all but a corner of levels 6 and 12: not reachable without answering questions.
+- A spinner: none was met on the squares walked (pushers were). Crossing water in play.
+- The hand-out with every pack and bag full: it never came to that (the harness vectors cover the refusal). Leaving with items still on the list works (checked from two reached saves).
+- Stealing, casting and using items on a person in this pass (the earlier pass did); how it sounds.
 
 ---
 

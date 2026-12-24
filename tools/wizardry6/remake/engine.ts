@@ -326,6 +326,7 @@ function enterLevel(st: W6State, lv: number): void {
   scanFromStart(st);          // CODE+0x10482
   for (let k = 0; k < 10; k++) m.w8(G(-18290) + lv * 10 + k, m.u8(G(-30310) + lv * 10 + k));
   for (let k = 0; k < 96; k++) m.w8(G(-18018) + k, 0);
+  if (lv !== 8) m.w16(G(-18136), 0);   // CODE+0x10584: the water word lives on level 8 only
   const c = ctx(st), blk = L2_BASE + lv * L2_STRIDE;
   for (let r = 0; r < 12; r++) for (let k = 0; k < 5; k++) {
     const sx = getField(c, blk + 1274, r * 5 + k, 3), sy = getField(c, blk + 1298, r * 5 + k, 3);
@@ -406,7 +407,8 @@ function runEntityBody(st: W6State, emit: Emit, name: string, fx: Effect[], args
     case 'LAB_05DA': entityKind3(c, fx); return;
     case 'LAB_062B': entityKind16(c, fx); return;
     case 'LAB_0685': entityKind6(c); return;
-    case 'LAB_062F': entityKind4(c, fx); return;
+    // kind 4 marks itself fired before the cursor moves on (LAB_05CD at CODE+0xcfb4, bits 4-5 of its word); the port only logs that call, so it is made here
+    case 'LAB_062F': markFired(c, (m.u16(B + 576 + 2 * idx) >> 4) & 3); entityKind4(c, fx); return;
     case 'LAB_05B1': fx.push(['LAB_05B1', args ?? '']); return;
     // pass 15 (game-rules §20, entities2.ts): harness-verified handlers; their presentation calls become events here
     case 'LAB_0695': entityKind24(c); return;
@@ -680,7 +682,7 @@ const npcName = (st: W6State, n: number): string => {
 /** one input to the meeting (null: run to the first wait); at its end the writes are committed and the state it left runs */
 function doNpc(st: W6State, input: NpcInfo['inputs'][number] | null, emit: Emit): void {
   const info = st.npc!;
-  let before = 0;
+  let before = 0, said = -1;
   if (input) { try { before = npcRun(st).fx.length; } catch { before = 0; } info.inputs.push(input); }
   let run: NpcRun;
   try { run = npcRun(st, info); } catch (e) { if (input) info.inputs.pop(); emit('refused', { why: `npc: ${(e as Error).message}`, cmd: 'npc' }); return; }
@@ -689,7 +691,11 @@ function doNpc(st: W6State, input: NpcInfo['inputs'][number] | null, emit: Emit)
     else if (name === 'jt-32634' || name === 'LAB_1737') soundFx([[name, args]], emit, 'npc');   // played by remake/sound.ts
     else if (NPC_TEXT.has(name)) {
       const id = parseInt(args.slice(0, 4), 16);
-      if (name !== 'jt-32676' || (id !== 0x5dc && id !== 0x5e6)) emit('message', { id, text: st.world.msg?.(id), routine: name });   // not the key string or the menu title
+      const text = st.world.msg?.(id);
+      // not the key string or the menu title; a line loaded twice (measured, then printed) is one line, and the look past a text's last line finds no message
+      if ((name === 'jt-32676' && (id === 0x5dc || id === 0x5e6)) || id === said || (st.world.msg && text === undefined)) continue;
+      said = id;
+      emit('message', { id, text, routine: name });
     }
   }
   if (!run.done) return;
@@ -1186,7 +1192,7 @@ const REL: Record<Dir, number> = { forward: 0, right: 1, back: 2, left: 3 };
 
 function doMove(st: W6State, dir: Dir, emit: Emit): void {
   const L = level(st), m = st.m;
-  const r: MoveResult = tryMove(L.planes, L.links, st.pose.x, st.pose.y, (st.pose.facing + REL[dir]) & 3, st.pose.facing, doorsFromMem(m), false);
+  const r: MoveResult = tryMove(L.planes, L.links, st.pose.x, st.pose.y, (st.pose.facing + REL[dir]) & 3, st.pose.facing, doorsFromMem(m), s16(m.u16(G(-18136))) !== 0);   // the water word, TST at CODE+0x1162a
   if (r.kind === 'death') {
     for (let i = 0; i < partySize(m); i++) { m.w8(P(i) + 417, 3); m.w16(P(i) + 24, 0); }
     st.mode = 'over';
@@ -1194,6 +1200,8 @@ function doMove(st: W6State, dir: Dir, emit: Emit): void {
     return;
   }
   if (r.kind !== 'moved') { emit(r.kind, { message: r.message, text: r.message ? st.world.msg?.(r.message) : undefined }); loopPass(st, emit); return; }
+  // CODE+0x1152c: the first step onto dry ground ends the crossing
+  if (m.u16(G(-18136)) === 1 && !L.planes.flagP?.[r.y * L.planes.width + r.x]) m.w16(G(-18136), 0);
   st.prev = { ...st.pose };
   st.pose = { level: st.pose.level, x: r.x, y: r.y, facing: st.pose.facing };
   setDoors(m, [0, 0, 0, 0]);
@@ -1506,7 +1514,6 @@ function resumeGame(st: W6State, emit: Emit): void {
   if (!file || !readGame(st, file, 'resume')) { emit('message', { id: 0x8d2, text: st.world.msg?.(0x8d2), routine: 'strip' }); st.pm = newPartyMenu(st); return; }
   const m = st.m, lv = s16(m.u16(G(-18340))), L = st.world.levels[lv];
   st.pose = { level: lv, x: s16(m.u16(G(-18338))) - L.origin.x, y: s16(m.u16(G(-18336))) - L.origin.y, facing: s16(m.u16(G(-18328))) & 3 };
-  if (lv !== 8) m.w16(G(-18136), 0);   // LAB_073F, CODE+0x10584
   st.pm = null; st.mode = 'explore'; st.prev = null; st.fight = null; st.chest = null; st.fountain = null;
   m.w16(G(-18610), 5); m.w16(G(-18608), 5);
   emit('resumed', { party: partySize(m), level: lv, x: st.pose.x, y: st.pose.y });
@@ -1995,7 +2002,7 @@ export function describeEvent(e: W6Event): string {
 /** grades follow docs/wizardry6/amiga/game-rules.md "W6 rules status" (harness = diffed against the retail 68k code under Unicorn, code = read not run, hyp = a guess, stub / open = not modelled) */
 const COVERAGE: CoverageRow[] = [
   { area: 'RNG', grade: 'harness', note: 'W6Rng is the game\'s three-word generator; the seed -> state mapping is the engine\'s own (the original\'s seed source is untraced, w6-rng-seed)' },
-  { area: 'Movement: TryMove, doors, pits, level-1 warp', grade: 'harness', note: 'movement.ts on the walker\'s planes; runtime unlocks (-18136 water crossing) not wired (w6-move-runtime-state)' },
+  { area: 'Movement: TryMove, doors, pits, level-1 warp', grade: 'harness', note: 'movement.ts on the walker\'s planes; the water word A4-18136 (set by an item on level 8) is wired: tested at CODE+0x1162a, cleared at 0x1152c / 0x10584' },
   { area: 'Entity kinds 1 teleport, 7 door state', grade: 'harness', note: 'parity-verified arms of the walker arrival; here run inside the verified LAB_06B6 scan' },
   { area: 'Entity kinds 3, 4, 5, 6, 16 (messages, scripted fights, key switch)', grade: 'harness', note: 'entities.ts / scripted.ts; kind 5 sets state 0x12, the NPC meeting below (game-rules 22)' },
   { area: 'Entity kinds 2, 8 (scouting), 9, 10, 11, 21-25 (pushers / spinners, pits, wall / feature changers, flag gates, gates, fountains)', grade: 'harness', note: 'entities2.ts, game-rules 20; walls the movement reads are rebuilt from the maze block in memory; the 3D view still draws the static level (w6-remake-view)' },

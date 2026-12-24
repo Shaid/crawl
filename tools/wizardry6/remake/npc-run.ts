@@ -40,6 +40,7 @@ import { runScriptGen, eventTriggerGen, type ScriptIO } from '../npc-script';
 import { talkInit, talk, talkReply, TURNED_AWAY, talkUi, talkPrint, talkPrintAt, openWindow, closeWindow, type TalkIO, type TalkUi } from '../npc-talk';
 import { trade, steal, refuse, type T as TradeRun } from '../npc-trade';
 import { castSpell, useItem } from '../npc-magic';
+import { bareHand } from '../camp-magic';
 import { greetingBox, npcSound, frame, frameStep, initAnim, loadPicture, pauseSteps, slideSteps, SD } from '../npc-scene';
 import type { NpcSceneHooks } from '../npc';
 import { D, W6PicBank, type W6SceneCtx, type W6SceneIO } from '../combat-screen';
@@ -130,7 +131,7 @@ export function runNpc(base: W6Bytes, info: NpcInfo, deps: NpcDeps, target?: Npc
   const t = target ?? headlessNpcTarget(deps.msg);
   const rng = new W6Rng(info.rng0);
   const scene = both(typeof sceneArg === 'function' ? sceneArg(m, rng) : sceneArg, liveScene(headlessScene(m, rng, deps)));
-  const c = { m, a4: A4, random: (n: number) => rng.random(n), scene };
+  const c = { m, a4: A4, random: (n: number) => rng.random(n), scene, hand: (who: number, k: number) => bareHand({ m, a4: A4 }, who, k) };
   const fx: Effect[] = [];
   let k = 0;
   npcSetup(c, {

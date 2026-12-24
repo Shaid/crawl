@@ -530,6 +530,11 @@ The region clear at `CODE+0x13ca4` does precede the armed-bit test, and that is 
 * The earlier reading "after a step `LAB_08A7` ..." was imprecise: the clear is an *entry* action.
 **Encounter id sources (code, kinds 4 and 5 harness):** a wandering encounter (0.5 percent per step, camp interruptions) uses the random pick (10.4). A scripted spot uses the same pick with the scripted flag. **Entity kinds 4 and 5** (the arrival dispatcher `LAB_06B6`, jump table `CODE+0xeafc`; kind = byte `+864` of the level block, cursor `-18148` = entity index) carry the id in their **operand byte** (`B + 1584 + index`, `B` = `-18458(A4)`): kind 4 (`LAB_062F`) uses it as a monster id, or as a group for the random pick when bit 3 of the entity word `B + 576 + 2*index` is set; it shows message `(word >> 4) & 3`, sets `-15100 = 1`, `-15128 = 1` (no fleeing), state 10 and advances the cursor. Kind 5 writes the operand to the same word, sets `-15100 = 1`, state 0x12 and advances the cursor; state 0x12 is the NPC module, which reads the word as the NPC's index (scenario section 5), not a monster id (**correction, pass 17, section 22**). Others that set `-15102`: the NPC module's fight exits (byte `-8824(A4)` = NPC record `+134`, the NPC's monster; state 10, return state 0x12): the script processor's attack case (`CODE+0x422a6`) and the FIGHT option (`CODE+0x47594`). The third site `0x476f6` is in dead code (22.4) and never runs. The "map-script operand" of the old TODO is this operand byte.
 
+> **Correction to the engine (2026-12-24, code):** `LAB_062F` calls the mark routine `LAB_05CD((word >> 4) & 3)` itself (`CODE+0xcfb4`), before it moves the cursor on.
+> The harness stubs that call and the port only logs it, and the engine did not make it, so every set-piece fight came again on each visit. The engine now calls
+> `markFired` there (test: `remake/longplay.test.ts`). Bits 4-5 are the mark mode, not a message number.
+
+
 ### 11.3 Monster morale, flee and surprise: established absent (**code**, whole-code census)
 Done as a census of every writer of the relevant bytes in `Bane.asm` (grep of the displacement forms plus the block copies) rather than a search by name. Findings:
 * **Member state byte `+34`** (0 ok, 1-2 impaired, 3 dead): writers are `CODE+0x16a46` (death in the upkeep `LAB_09BA`), `0x22dc6` (kill cleanup), `0x230d8` (SetStatus with its argument), `0x28d32` (the executor's **mist transformation**: a monster whose record `+220` bit 2 is set that acts against a statused target removes *itself* afterwards, state 3 and its formation cell freed; the one way a monster leaves without being killed, already in 10.7) and the party-record load `0x164c4` (record `+417` to the member); every other write is a 44-byte block copy (compaction, swap). There is **no fled state**.
@@ -1303,6 +1308,9 @@ A script that runs all 8 entries without ending returns the D0 of its last case:
 ### 23.4 The item helpers and the closing text (harness)
 
 `LAB_1812` give (CODE+0x41adc): section 1 record; charges `LAB_17F5` = word +20 + count (byte +22) x (Random(sides, byte +23) + 1); a stack of the same stackable kind (table `A4-31716`) with count + qty <= 250 takes it, else a new row in the first list (10 rows, count +428) or the second (12 rows, count +429); full: -1. The row: id, kind (+60), byte +61, weight word (+30), count, flags from byte +59 (bit 3 -> 2, 2 -> 3, 4, 5, 1 -> 6); the weight word +32 is summed again (`LAB_180F`). `LAB_1827` find, `LAB_17FE` remove (equipment slots pointing at the row reset: the hands through `LAB_17F8`, slot 2 clears +354, 3..7 take +352; later rows and pointers move down), `LAB_180D` use one.
+
+> **Engine (2026-12-24):** `LAB_17FE`'s hand reset `LAB_17F8` is only logged by the harness replays. In play the meeting now runs it (`NpcCtx.hand` -> `bareHand` in
+> `camp-magic.ts`, the copy `LAB_1DE6`): an equipped item used up in a meeting or taken by a script leaves a bare hand.
 
 `LAB_1835(msg, arg)` (CODE+0x41fdc): a text window (1, 1, 0x26, 0x17) with messages msg, msg + 1, ... until one is missing, then a blinking marker until a key or click (Return); arg 0..2 sets bit arg of every member's +408, puts the party at a fixed place of level 12 and returns 1 (state 6); arg 3 returns 1; else 0.
 

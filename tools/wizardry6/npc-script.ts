@@ -146,7 +146,7 @@ export function removeRow(c: NpcCtx, fx: Effect[], who: number, slot: number): n
   if (d < 10) {
     for (let k = 0; k < 8; k++) {
       if (m.u8(p + 272 + k) !== (slot & 0xffff)) continue;
-      if (k < 2) fx.push(['LAB_17F8', hex16(who) + hex16(k)]);
+      if (k < 2) { fx.push(['LAB_17F8', hex16(who) + hex16(k)]); c.hand?.(who, k); }
       else if (k === 2) m.w8(p + 354, 0);
       else m.w8(p + 352 + k, m.u8(p + 352));
       m.w8(p + 272 + k, 0xff);

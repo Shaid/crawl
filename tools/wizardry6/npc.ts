@@ -43,7 +43,11 @@ export const NPC_OPT = { talk: 0, trade: 1, spell: 2, use: 3, pool: 4, steal: 5,
 /** the member-pick prompts (LAB_17D9's message) per option */
 const PICK_MSG = [0x5e8, 0x5dd, 0x5ea, 0x5eb, 0x5ef, 0x5e7] as const;
 
-export interface NpcCtx { m: W6Bytes; a4: number; random(n: number): number; scene?: NpcSceneHooks }
+export interface NpcCtx {
+  m: W6Bytes; a4: number; random(n: number): number; scene?: NpcSceneHooks;
+  /** LAB_17F8(member, hand): the hand's weapon block back to bare hands when its item is gone; the harness stubs the call, so its replays leave this out and only log it */
+  hand?(who: number, k: number): void;
+}
 /**
  * The meeting's picture calls (pass 21, npc-scene.ts): the engine runs none of them (the scene is display state, drawn by the shell on its own
  * layer and generator), the shell's view records them in order to play them. `m` is the meeting's memory at the call (the formation grid A4-15160).

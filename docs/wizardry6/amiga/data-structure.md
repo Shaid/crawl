@@ -3124,6 +3124,8 @@ decremented by `LAB_07A0`, but slot 0's value is never cleared on expiry and
 is cleared when the party steps off a flagP cell, `CODE+0x1152c`). Its
 setter wasn't found by `d16(A4)` census. **Hypothesis:** a water-crossing state
 (Levitate or similar). The walker defaults it off.
+> **Correction (2026-12-24):** the setters are `CODE+0x36816` and `0x54a88`, an
+> item used on level 8 (`game-rules.md` 29, 33). The remake moves with the word.
 
 **Post-move entity dispatch — confirmed.** `LAB_06B6` loops
 `FindEntitySlot` (§4.7.4) from the region's `+0x6c0` start, dispatching on

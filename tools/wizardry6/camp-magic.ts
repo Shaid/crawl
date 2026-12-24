@@ -361,8 +361,8 @@ function* resultLine(c: CampCtx, id: number): CampGen<void> {
 }
 
 /** LAB_1DE6(member, hand) (CODE+0x50da8): the hand's weapon block back to bare hands (the copy of LAB_17F8) */
-function bareHand(c: CampCtx, who: number, k: number): void {
-  const { m } = c, p = P(c, who), h = p + 16 * k;
+export function bareHand(c: Pick<CampCtx, 'm' | 'a4'>, who: number, k: number): void {
+  const { m } = c, p = c.a4 - 17922 + s16(who) * 0x1b0, h = p + 16 * k;
   m.w8(h + 253, 0); m.w8(h + 252, 0);
   for (let j = 0; j < 8; j++) m.w8(h + 244 + j, 0);
   m.w8(h + 254, 0); m.w8(h + 242, 2); m.w8(h + 243, 2); m.w16(h + 240, 0); m.w8(h + 255, 0x20);
