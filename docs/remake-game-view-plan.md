@@ -442,5 +442,5 @@ message line, cut from the original picture.
   such a frame. No state, no save byte; whether the original hangs there too was not checked.
 - MM2's empty map cut its reason off after "only while"; it is now wrapped inside the empty map. That is the one MM scene whose drawing changed.
 
-**Found, not changed (engine state).** `BcSim.setChar` (`tools/blackcrypt/bc-sim.ts`) writes the maximum statistics +0x6F / +0x70 as INT, WIS while the current ones at +0x65 / +0x66 are WIS, INT. The default party
+**Found (engine state; fixed the same day in its own commit, new games only).** `BcSim.setChar` (`tools/blackcrypt/bc-sim.ts`) writes the maximum statistics +0x6F / +0x70 as INT, WIS while the current ones at +0x65 / +0x66 are WIS, INT. The default party
 therefore starts with those two shown as lowered / raised, and RAISE DEAD, which reloads the current values from the maxima, would swap them. TODO `bc-remake-max-stats`.

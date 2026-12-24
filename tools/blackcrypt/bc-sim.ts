@@ -219,7 +219,7 @@ export class BcSim extends ObjectWorld {
     a.setB(o + 0x62, c.ac); a.setB(o + 0x69, c.resist); a.setW(o + 0x52, c.food); a.setW(o + 0x54, c.water); a.setW(o + 0x56, c.energy); a.setB(o + 0x6c, c.b6c);
     a.setB(o + 0x6d, c.regen ?? 0); a.setB(o + 0x86, c.prot86 ?? 0); a.setB(o + 0x90, c.sustain ?? 0);
     for (let s = 0; s < 5; s++) a.setB(o + 0x49 + s, c.slots?.[s] ?? 0xff);
-    a.setB(o + 0x6e, c.str); a.setB(o + 0x6f, c.int); a.setB(o + 0x70, c.wis); a.setB(o + 0x71, c.con); a.setB(o + 0x72, c.dex);   // maximum stats (+0x6E is the carrying limit / 1000)
+    a.setB(o + 0x6e, c.str); a.setB(o + 0x6f, c.wis); a.setB(o + 0x70, c.int); a.setB(o + 0x71, c.con); a.setB(o + 0x72, c.dex);   // maximum stats, in the order of the current ones: +0x5C06 (RAISE DEAD) copies them back byte for byte (+0x6E is the carrying limit / 1000)
     a.setB(o + 0x44, 0xff);
   }
   /** a live view of character k for the level-up routine and the ports that take plain structs */

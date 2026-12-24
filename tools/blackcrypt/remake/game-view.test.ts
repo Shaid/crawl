@@ -45,6 +45,10 @@ function rig(o: { assist?: boolean; drawn?: DrawnHotspot[]; busy?: () => boolean
 const bytes = (st: BcState) => Buffer.from(BcEngine.save(st)).toString('latin1');
 const hex = (n: number) => n.toString(16).padStart(2, '0');
 
+it('a new party starts at its own maxima: the five current stats equal the maximum bytes in the same order (the original\'s revive copies one over the other)', () => {
+  for (const m of BcEngine.view(kitted().st).party) { expect(m.stats).toEqual(m.statsMax); expect(new Set(m.stats).size).toBeGreaterThan(1); }
+});
+
 describe('a press by region is the click (BcUi.press)', () => {
   withLists('every region of the mode 1, 2 and 3 lists, both buttons: same commands, same input state, same engine bytes as a mouse press inside it', () => {
     let pressed = 0; const covered = new Set<string>();
