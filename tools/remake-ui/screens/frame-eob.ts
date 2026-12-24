@@ -6,7 +6,7 @@
  * `(sections of a GameView, UI state) -> Scene`. It knows no title: a part whose data is absent is not drawn, and every region is an action the title listed (`action:<id>`,
  * with the right button's in `alt`), a drag of an item in a hand (two presses, `actions.ts` DragPlan) or presentation (`ui:`).
  *
- * The buttons follow that game too: left on a hand takes or puts an item, right uses the hand (for a pen or a finger a small blade beside it is the same press), a press on
+ * The buttons follow that game too: left on a hand takes or puts an item, right strikes, with Shift it uses the magic of the thing held (for a pen or a finger a small blade and a star beside the hands are the same presses), a press on
  * the face opens the inventory, a press on the name changes places.
  */
 import type { CharView, FrameView, GameView, ItemView } from '../model';
@@ -73,7 +73,7 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
     });
     // both hands, the right (weapon) hand above the left
     (m.hands ?? []).slice(0, 2).forEach((h, i, both) => {
-      const q = { x: r.x + 74, y: r.y + 32 + (both.length - 1 - i) * 57, w: ui.touch ? 50 : 70, h: 54 }, u = { x: q.x + 51, y: q.y, w: 19, h: 54 }, use = has(h.on?.use) ? h.on!.use! : null, it = h.item ?? null, gone = !!from && it?.ref === from.ref;
+      const q = { x: r.x + 74, y: r.y + 32 + (both.length - 1 - i) * 57, w: ui.touch ? 50 : 70, h: 54 }, u = { x: q.x + 51, y: q.y, w: 19, h: 54 }, use = has(h.on?.use) ? h.on!.use! : null, power = has(h.on?.power) ? h.on!.power! : null, it = h.item ?? null, gone = !!from && it?.ref === from.ref;
       const put = has(h.on?.drop) ? h.on!.drop! : null, take = has(h.on?.take) ? h.on!.take! : null, side = i ? 'Right hand' : 'Left hand';
       plate(s, q, STONE.slot, true);
       const inner = { x: q.x + (q.w - 48) / 2, y: q.y + 3, w: 48, h: 48 }, mid = q.x + q.w / 2;
@@ -82,11 +82,13 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
       if (h.busy) s.rect(q.x + 2, q.y + 2, q.w - 4, q.h - 4, '#101114b0');
       if (h.hit) { s.icon('bash', mid - 20, q.y + 7, 40, '#b3261e'); s.text(mid, q.y + 20, String(h.hit), 15, '#ffffff', { align: 'center', bold: true }); }
       if (put && (over(q) || inside(q))) s.rect(q.x, q.y, q.w, q.h, undefined, over(q) ? STONE.gold : STONE.text, 2);
-      const tip = h.busy ? `${side}: busy` : `${side}${it ? `: ${itemTitle(it)}` : ''}. Left button takes or puts, right button strikes`;
-      if (put) { s.region(`action:${put}`, q.x, q.y, q.w, q.h, tip, take && it ? dragPayload(take, it.ref) : undefined, use ?? select); s.region(`drop:${put}`, q.x, q.y, q.w, q.h); }
+      const tip = h.busy ? `${side}: busy` : `${side}${it ? `: ${itemTitle(it)}` : ''}. Left button takes or puts, right button strikes${power ? ', Shift and right button uses its magic' : ''}`;
+      if (put) { s.region(`action:${put}`, q.x, q.y, q.w, q.h, tip, take && it ? dragPayload(take, it.ref) : undefined, use ?? select); if (power) s.regions[s.regions.length - 1].altShift = power; s.region(`drop:${put}`, q.x, q.y, q.w, q.h); }
       if (h.on && ui.touch) {
-        plate(s, u, inside(u) && use ? '#62656d' : STONE.face); s.icon('sword', u.x + 3, u.y + 20, 13, use && !h.busy ? STONE.gold : STONE.faint);
-        if (use) s.region(`action:${use}`, u.x, u.y, u.w, u.h, `Strike or use: ${side.toLowerCase()}`, undefined, use);
+        // one attack press for both hands: the blade stands beside the weapon hand, and the other hand's place is for the magic in the weapon
+        const one = both.length === 2 && !!use && both[0].on?.use === both[1].on?.use, magic = one && i === 0, act = magic ? (has(both[1].on?.power) ? both[1].on!.power! : null) : use;
+        plate(s, u, inside(u) && act ? '#62656d' : STONE.face); s.icon(magic ? 'star' : 'sword', u.x + 3, u.y + 20, 13, act && !h.busy ? STONE.gold : STONE.faint);
+        if (act) s.region(`action:${act}`, u.x, u.y, u.w, u.h, magic ? 'Use the magic of the weapon' : one ? 'Strike' : `Strike: ${side.toLowerCase()}`, undefined, act);
       }
     });
     if (m.hp.max) stoneGauge(s, { x: r.x + 6, y: r.y + r.h - 18, w: r.w - 12, h: 12 }, m.alive ? m.hp.cur : 0, m.hp.max, m.hp.cur * 4 <= m.hp.max ? STONE.hp : m.hp.cur * 2 <= m.hp.max ? STONE.energy : STONE.food);

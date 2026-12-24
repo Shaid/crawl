@@ -93,7 +93,7 @@ export function drawPills(s: Scene, names: string[], x: number, y: number, w: nu
   }
 }
 
-export interface PointerIn { type: 'down' | 'up' | 'move'; x: number; y: number; button: 'left' | 'middle' | 'right'; touch?: boolean }
+export interface PointerIn { type: 'down' | 'up' | 'move'; x: number; y: number; button: 'left' | 'middle' | 'right'; touch?: boolean; shift?: boolean }
 /** what a released pointer did: nothing, a click on a region (the same region pressed and released), or a drag's payload dropped on a `drop:` target (or none) */
 export type Release = { kind: 'none' } | { kind: 'click'; region: Region } | { kind: 'drop'; payload: string; target: string | null };
 

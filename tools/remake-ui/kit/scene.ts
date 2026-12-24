@@ -20,7 +20,7 @@ export type DrawOp =
   /** a picture the back end resolves by name (`original`: the original-mode frame, 320 x 200), nearest-neighbour scaled */
   | { op: 'image'; src: string; sx: number; sy: number; sw: number; sh: number; dx: number; dy: number; dw: number; dh: number };
 
-export interface Region { id: string; x: number; y: number; w: number; h: number; tip?: string; /** a drag starts here carrying this payload */ drag?: string; /** the action id the right button sends here */ alt?: string }
+export interface Region { id: string; x: number; y: number; w: number; h: number; tip?: string; /** a drag starts here carrying this payload */ drag?: string; /** the action id the right button sends here */ alt?: string; /** the one it sends with Shift held */ altShift?: string }
 
 /** the remaster's backing store: 3 x the game's 320 x 200, the same 16:10 shape, so the shell's layout and pointer mapping need no change */
 export const SW = 960, SH = 600;

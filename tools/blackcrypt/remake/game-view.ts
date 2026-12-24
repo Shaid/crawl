@@ -160,12 +160,13 @@ export class BcGameSource implements GameViewSource<BcExtras> {
     return { members, selected: st.mode === 2 || st.mode === 3 ? st.cur : null };
   }
 
-  /** a hand as the adventure screen's strip has it: its box (0x14 + 10 position + hand: swaps with the item in hand) and the weapon box (0x3C + position, left button = hand 0, right = hand 1) */
+  /** a hand as the adventure screen's strip has it: its box (0x14 + 10 position + hand: swaps with the item in hand) and the weapon box (0x3C + position). The box's
+   *  buttons are not the hands (`+0x13768`, `+0x12BE0`, harness, game-rules 20.6): left = attack, with the right hand (+0x1A) first and then, the Fighter only, the left; right = the magic of the weapon in the right hand */
   private hand(v: BcView, k: number, h: number): HandView {
     const p = v.party[k], busy = (p.busy & (2 - h)) !== 0 || v.held > 0, out: HandView = { slot: h ? 'p0.s2' : 'p0.s3', busy };
     if (this.o.ui.st.mode !== 1 || !p.alive) return out;
-    const pos = v.order.indexOf(k), it = this.item(p.hands[h], false), drop = this.id(1, 0x14 + 10 * pos + h, 'left'), use = this.id(1, 0x3c + pos, h ? 'right' : 'left'), ok = this.has(drop);
-    out.item = it; out.on = { ...(ok ? { drop } : {}), ...(ok && it && !busy && v.cursor === 0 ? { take: drop } : {}), ...(this.has(use) ? { use } : {}) };
+    const pos = v.order.indexOf(k), it = this.item(p.hands[h], false), drop = this.id(1, 0x14 + 10 * pos + h, 'left'), use = this.id(1, 0x3c + pos, 'left'), power = this.id(1, 0x3c + pos, 'right'), ok = this.has(drop);
+    out.item = it; out.on = { ...(ok ? { drop } : {}), ...(ok && it && !busy && v.cursor === 0 ? { take: drop } : {}), ...(this.has(use) ? { use } : {}), ...(h && this.has(power) ? { power } : {}) };
     if (this.art?.ui) out.empty = { atlas: 'items', frame: 'item175', w: 24, h: 24 };
     if (p.hits[h]) out.hit = p.hits[h];
     return out;
@@ -349,7 +350,7 @@ export class BcGameSource implements GameViewSource<BcExtras> {
       const at = (base: number) => who(st.order[r - base]);
       if (r >= 0x0a && r <= 0x0d) return `move ${at(0x0a)}`;
       if (r >= 0x0f && r <= 0x12) return `${at(0x0f)} acts`;
-      if (r >= 0x3c && r <= 0x3f) return `${at(0x3c)} attacks, ${button} button`;
+      if (r >= 0x3c && r <= 0x3f) return button === 'left' ? `${at(0x3c)} attacks` : `${at(0x3c)} uses the magic of the weapon`;
       if (r >= 0x41 && r <= 0x44) return `${at(0x41)}: effects`;
       if (r >= 0x47 && r <= 0x49) return `spells of ${who(r - 0x46)}`;
       if (r >= 0x4b && r <= 0x4e) return `inventory of ${at(0x4b)}`;

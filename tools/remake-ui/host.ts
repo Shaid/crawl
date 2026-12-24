@@ -97,7 +97,7 @@ export class SharedScreens {
     if (which === 'frame' && e.type === 'down' && e.button !== 'middle') {
       // the world runs on while exploring, so a press counts when the button goes down, as in the original; only an item that can be dragged waits for the release
       const r = this.core.topRegion(e.x, e.y);
-      if (e.button === 'right') { const id = r?.alt ?? this.src.frame?.()?.inventory; if (id) this.src.perform(id); return {}; }
+      if (e.button === 'right') { const id = (e.shift ? r?.altShift : undefined) ?? r?.alt ?? this.src.frame?.()?.inventory; if (id) this.src.perform(id); return {}; }
       if (r?.id.startsWith('action:') && !r.drag) { this.core.hover = { x: e.x, y: e.y }; this.src.perform(r.id.slice(7)); return {}; }
     }
     if (e.type === 'down' && e.button === 'right') { this.close(which); return {}; }

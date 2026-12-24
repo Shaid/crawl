@@ -56,8 +56,9 @@ export interface HandView {
   item?: ItemView | null;
   /** drawn while the hand is empty */
   empty?: ArtRef;
-  /** `take` = one press puts the item in hand (a drag may start); `drop` = the press for taking and putting; `use` = strike, shoot, cast with this hand */
-  on?: { take?: string; drop?: string; use?: string };
+  /** `take` = one press puts the item in hand (a drag may start); `drop` = the press for taking and putting; `use` = strike or shoot with this hand (the same action on both hands: the title has one attack press for
+   *  the character and picks the hand itself); `power` = the press for the magic in the thing held, where the title has a separate one */
+  on?: { take?: string; drop?: string; use?: string; power?: string };
   /** the number the title shows on the hand after a hit */
   hit?: number;
 }

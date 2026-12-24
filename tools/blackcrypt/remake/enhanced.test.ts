@@ -133,18 +133,24 @@ suite('the exploring screen in the Eye of the Beholder arrangement', () => {
     const r = m.find(A(0x14)); m.ev('down', r.x + 9, r.y + 9, 'right'); m.tick(); expect(m.log.at(-1)).toMatchObject({ kind: 'attack' });
     m.ev('move', 20, 20); expect(ids(m)).not.toContain(A(0x3c));
   });
-  it('the right button: on a hand it strikes with that hand, on a face it opens the inventory, on nothing the current member\'s', () => {
-    const { o, s, orig } = pair(), right = (id: string) => { const r = s.find(id); s.ev('down', r.x + 9, r.y + 9, 'right'); s.ev('up', r.x + 9, r.y + 9, 'right'); s.tick(); };
-    for (const [hand, box, b] of [[0x14, 0x3c, 'left'], [0x15, 0x3c, 'right'], [0x29, 0x3e, 'right']] as const) { orig(box, b); right(A(hand)); expect(s.log).toEqual(o.log); expect(s.log.at(-1)).toMatchObject({ kind: 'attack' }); }
+  it('the right button: on either hand it is the attack press, with Shift the magic of the weapon, on a face it opens the inventory, on nothing the current member\'s', () => {
+    const { o, s, orig } = pair(), right = (id: string, shift = false) => { const r = s.find(id); s.scr.pointer({ type: 'down', x: r.x + 9, y: r.y + 9, button: 'right', shift }, 1); s.ev('up', r.x + 9, r.y + 9, 'right'); s.tick(); };
+    for (const [hand, box, b] of [[0x14, 0x3c, 'left'], [0x15, 0x3c, 'left'], [0x29, 0x3e, 'left'], [0x15, 0x3c, 'right']] as const) { orig(box, b); right(A(hand), b === 'right'); expect(s.log).toEqual(o.log); expect(s.log.at(-1)).toMatchObject({ kind: 'attack' }); }
     const n = s.log.length; right('action:bc.char.2'); expect(s.scr.screen()).toBe('inventory'); expect(s.ui.st.cur).toBe(2); s.right(); expect(s.scr.screen()).toBe('frame'); expect(s.log.length).toBe(n);
     s.compose(); s.ev('down', 4, 4, 'right'); expect(s.scr.screen()).toBe('inventory');
+  });
+  it('a right click on either hand strikes: the hand is busy after it; NULL CONTROL: the box\'s right button does nothing with a plain weapon', () => {
+    for (const [hand, shift, busy] of [[0x15, false, 1], [0x14, false, 1], [0x15, true, 0]] as const) {
+      const s = shared({ mouse: true }), a = s.st.sim.a; a.setW(CH(0) + 0x1a, s.ids.blade); a.setW(CH(0) + 0x1c, 0);
+      const r = s.find(A(hand)); s.scr.pointer({ type: 'down', x: r.x + 9, y: r.y + 9, button: 'right', shift }, 1); s.tick(); expect(a.b(CH(0) + 0x5f), `${hand} ${shift}`).toBe(busy);
+    }
   });
   it('a press counts when the button goes down and once only; an item that can be dragged waits for the release', () => {
     const s = shared(), r = s.find(A(2)); s.ev('down', r.x + 5, r.y + 5); expect(s.log).toHaveLength(1); s.ev('up', r.x + 5, r.y + 5); expect(s.log).toHaveLength(1);
     s.tick(); const h = s.find(A(0x14)); s.ev('down', h.x + 5, h.y + 5); expect(s.log).toHaveLength(1); s.ev('up', h.x + 5, h.y + 5); expect(s.log).toHaveLength(2);
   });
   it('the tooltip of a part just pressed stays away until the pointer has left it', () => {
-    const s = shared(), r = s.find(A(0x3c)), tip = () => s.compose()!.ops.some(o => o.op === 'text' && /Strike or use/.test(o.text)); s.ev('move', r.x + 3, r.y + 3); expect(tip()).toBe(true);
+    const s = shared(), r = s.find(A(0x3c)), tip = () => s.compose()!.ops.some(o => o.op === 'text' && /^Strike$/.test(o.text)); s.ev('move', r.x + 3, r.y + 3); expect(tip()).toBe(true);
     s.ev('down', r.x + 3, r.y + 3); s.ev('up', r.x + 3, r.y + 3); s.ev('move', r.x + 4, r.y + 4); expect(tip()).toBe(false); s.ev('move', 300, 100); s.ev('move', r.x + 3, r.y + 3); expect(tip()).toBe(true);
   });
   it('a drag from hand to hand and onto the floor is the two presses', () => {
