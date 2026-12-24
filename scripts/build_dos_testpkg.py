@@ -50,6 +50,7 @@ import patch_crypt_exe_guard_copy_failure  # noqa: E402
 import patch_crypt_exe_add_restoration_note  # noqa: E402
 import patch_crypt_exe_add_title_credit  # noqa: E402
 import patch_crypt_exe_add_ending  # noqa: E402
+import patch_crypt_exe_add_cheats  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DOS = ROOT / 'data' / 'blackcrypt' / 'dosvga'
@@ -60,12 +61,13 @@ OFFSET_TABLE_BYTES = 13 * 4  # 52
 FULL_MAINDUNG_BYTES = 171005
 
 # (name, module, required). Phase 4 + its copy-failure guard are the
-# functional patches, Phase 8 the closing page; Phase 5/7 are cosmetic credits
+# functional patches, Phase 8 the ending; Phase 9 is the optional cheat menu (--no-cheats), Phase 5/7 are cosmetic credits
 # (--no-credits drops them).
 PATCHERS = [
     ('phase4-mapswitch+ramp', patch_crypt_exe, True),
     ('phase4b-copy-guard', patch_crypt_exe_guard_copy_failure, True),
     ('phase8-ending', patch_crypt_exe_add_ending, True),
+    ('phase9-cheat-menu', patch_crypt_exe_add_cheats, False),
     ('phase5-restoration-note', patch_crypt_exe_add_restoration_note, False),
     ('phase7-title-credit', patch_crypt_exe_add_title_credit, False),
 ]
@@ -99,11 +101,11 @@ def check_demo_origgam_relation() -> str:
     return '\n'.join(lines)
 
 
-def build_exe(include_credits: bool) -> tuple[bytes, list[str]]:
+def build_exe(include_credits: bool, include_cheats: bool = True) -> tuple[bytes, list[str]]:
     data = (DOS / 'crypt.exe').read_bytes()
     log = []
     for name, mod, required in PATCHERS:
-        if not required and not include_credits:
+        if not (required or (include_cheats if mod is patch_crypt_exe_add_cheats else include_credits)):
             continue
         before = data
         data = mod.patch(before)
@@ -140,6 +142,7 @@ def main() -> int:
     ap.add_argument('--orig-slot', type=int, action='append', default=[],
                     metavar='N', help='also write orig<N>.gam = maindung[52:] '
                     '(save-slot path); repeatable')
+    ap.add_argument('--no-cheats', action='store_true', help='leave the Phase 9 cheat menu out')
     ap.add_argument('--no-credits', action='store_true',
                     help='skip the cosmetic Phase 5/7 credit patches')
     ap.add_argument('--force', action='store_true',
@@ -160,7 +163,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     print(check_demo_origgam_relation())
-    exe, log = build_exe(not args.no_credits)
+    exe, log = build_exe(not args.no_credits, not args.no_cheats)
     full = build_maindung()
     clipper_src = (args.clipper or DOS / 'clipper.clp').resolve()
 

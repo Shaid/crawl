@@ -4496,3 +4496,23 @@ it (the Windows build ends the program, as after a defeat).
 
 `ending-preview.exe` in the package is the same program with the dungeon loop returning at
 once, so New Game goes straight to the ending.
+
+## Phase 9 — a cheat menu — **DONE (emulated, not yet seen in play)**
+
+At the owner's request (2026-12-24); this project's own addition, not part of the original.
+The game menu (Esc) gets a seventh line, CHEATS. Its page has four switches (infinite health,
+no food or rest, endless spells, one hit kills) and two actions (heal the party, gain a level).
+The switches start off and are not saved; `build_dos_testpkg.py --no-cheats` leaves the menu out.
+
+`scripts/patch_crypt_exe_add_cheats.py` links `scripts/crypt_cheats/cheats.c` into a section
+`.bccht` (shared helper `scripts/bclib/pesection.py`, which the ending's patch now uses too, with
+identical output). It hooks 12 places; the patcher's docstring lists them. Routines read on the
+way: `0x424360` DamageCharacter, `0x424bf0` AdjustVitals (energy, food, water), `0x411a30` the
+world tick, `0x417e00` the spent spell slot, `0x4235e5` the level tablet; monsters lose hit points
+at `0x419f34` (spells), `0x42196b` and `0x421bd3` only. Character records sit at `0x474828`,
+0xA8 bytes each, with the Amiga's field offsets.
+
+`scripts/crypt_cheats/verify.py` (Unicorn): with all cheats off, 720 random runs over the 12 hooks
+leave registers, stack and data as the unpatched program does; each cheat works when on and not when off;
+the menu is driven with scripted clicks. Limits: monsters immune to a weapon stay immune, the last
+boss still needs his items, the dead are not raised, arrows and item charges still run down.
