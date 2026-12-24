@@ -82,7 +82,7 @@ export function decrunch(src: Uint8Array): Uint8Array {
       if (k < 2) copy(k + 3, k + 9);
       else if (k === 3) literals(bits(8) + 9);
       else { const n = bits(8); copy(n + 1, 12); }
-    } else if (bits(1) === 1) copy(2, 8);
+    } else if (bits(1) !== 0) copy(2, 8); // the second selector bit
     else literals(bits(3) + 1);
   }
   if (check !== 0) throw new CrunchError(`crunch: checksum residue 0x${check.toString(16)}`);
