@@ -8,9 +8,10 @@ import type { GameView, GameViewSource, MapKnowledge, MapView } from './model';
 import { PointerCore, type PointerIn } from './kit/widgets';
 import type { Scene } from './kit/scene';
 import { composeInventory } from './screens/inventory';
+import { composeFrame } from './screens/frame-eob';
 import { composeMap, mapWindow, ZOOMS } from './screens/automap';
 
-export type SharedScreen = 'inventory' | 'map';
+export type SharedScreen = 'frame' | 'inventory' | 'map';
 export interface HostSource extends GameViewSource { /** the map rule alone, without reading the map (it is asked every frame) */ knowledge?(): MapKnowledge | null }
 /** the map window's zoom and pan (presentation state), for every surface that shows a full-screen map */
 export class MapWindowState {
@@ -50,13 +51,16 @@ export class SharedScreens {
   private walkedUp = false;
   private readonly win = new MapWindowState();
   private last: SharedScreen | null = null;
+  /** the region pressed last while exploring: its tooltip stays away until the pointer has left it, so it covers nothing in a fight */
+  private quiet: string | null = null;
   readonly src: HostSource;
   constructor(src: HostSource) { this.src = src; }
 
-  /** the shared screen for the state now, null = the title's own screen (a question, a menu, exploring) */
+  /** the shared screen for the state now, null = the title's own screen (a question, a menu) */
   screen(): SharedScreen | null {
     const w = this.src.wait();
-    const s: SharedScreen | null = w ? (w.id === 'map' && w.kind === 'key' ? 'map' : null) : this.src.items()?.containers.length ? (this.localMap && this.assist ? 'map' : 'inventory') : null;
+    const here: SharedScreen | null = !w && this.src.items()?.containers.length ? 'inventory' : this.src.frame?.() ? 'frame' : null;   // the frame stays up under a text it can show itself
+    const s: SharedScreen | null = w?.id === 'map' && w.kind === 'key' ? 'map' : here && !w && this.localMap && this.assist ? 'map' : here;
     if (s !== this.last) { this.core.reset(); if (s === 'map') this.win.reset(); if (s !== 'map' || w) this.walkedUp = false; if (!s || w) this.localMap = false; this.last = s; }
     return s;
   }
@@ -79,12 +83,20 @@ export class SharedScreens {
     const v: Pick<GameView, 'party' | 'items' | 'picture' | 'actions'> = { party: this.src.party(), items: this.src.items(), picture: this.src.picture?.() ?? null, actions };
     const k = this.src.knowledge?.() ?? null;
     const map = k ? (k.open && actionById(actions, k.open) ? { region: `action:${k.open}`, tip: 'Open the map' } : this.assist ? { region: 'ui:map', tip: 'Look at the map (assist)' } : { region: null, tip: k.rule.text }) : null;
-    return (this.core.scene = composeInventory(v, { hover, drag: this.core.drag, textScale: this.textScale, assist: this.assist, message: this.message, map }));
+    const ui = { hover, drag: this.core.drag, textScale: this.textScale, assist: this.assist, message: this.message, map }, frame = which === 'frame' ? this.src.frame!()! : null;
+    return (this.core.scene = frame ? composeFrame({ ...v, frame }, { ...ui, tips: this.quiet === null }) : composeInventory(v, ui));
   }
 
   pointer(e: PointerIn, now: number): HostOut {
     const which = this.screen(); if (!which) return {};
     if (e.type === 'down') this.plan.cancel();   // a new press ends a drag still waiting for its second one
+    if (which === 'frame') { const id = this.core.topRegion(e.x, e.y)?.id ?? null; if (e.type === 'down') this.quiet = id; else if (id !== this.quiet) this.quiet = null; }
+    if (which === 'frame' && e.type === 'down' && e.button !== 'middle') {
+      // the world runs on while exploring, so a press counts when the button goes down, as in the original; only an item that can be dragged waits for the release
+      const r = this.core.topRegion(e.x, e.y);
+      if (e.button === 'right') { const id = r?.alt ?? this.src.frame?.()?.inventory; if (id) this.src.perform(id); return {}; }
+      if (r?.id.startsWith('action:') && !r.drag) { this.core.hover = { x: e.x, y: e.y }; this.src.perform(r.id.slice(7)); return {}; }
+    }
     if (e.type === 'down' && e.button === 'right') { this.close(which); return {}; }
     if (which === 'map' && this.win.release(this.core, e, this.mapNow())) return {};
     const r = this.core.feed(e);

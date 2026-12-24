@@ -1,6 +1,7 @@
 /** The shared screens on a made-up title: what is drawn, what is a region, and that nothing the title did not offer is either. No game data. */
 import { describe, it, expect } from 'vitest';
 import { composeInventory, INV_H, INV_W, itemFacts } from './inventory';
+import { composeFrame, FRAME_VIEW, type FrameSections } from './frame-eob';
 import { composeMap, knownBounds, mapWindow, MAP_AREA, MAP_H, ZOOMS, type MapUi } from './automap';
 import { WALKED_RULE } from '../assist-map';
 import type { CharView, ContainerView, ItemView, ItemsView, MapCell, MapView, SlotView, UiAction } from '../model';
@@ -100,5 +101,37 @@ describe('the shared map', () => {
     const ids = (m: MapView, ui: Partial<MapUi>) => composeMap(m, [], { ...UI, ...ui }).regions.map(r => r.id).filter(id => /^ui:map-(game|walked)$/.test(id));
     expect(ids(game, { both: true, assist: true })).toEqual(['ui:map-game', 'ui:map-walked']); expect(ids(game, { both: true, assist: false })).toEqual([]); expect(ids(walked, { assist: true })).toEqual([]);
     expect(text(composeMap(game, [], { ...UI, both: true, assist: true }))).not.toMatch(/Squares walked/);   // NULL CONTROL: the game's own map does not carry the label
+  });
+});
+
+describe('the exploring screen', () => {
+  const frameView = (over: Partial<FrameSections['frame']> = {}, held: ItemView | null = null): FrameSections => {
+    const v = view(held), hands = (k: number): CharView['hands'] => [0, 1].map(h => ({ slot: `h${h}`, busy: k === 2, item: h ? null : it_(`w${k}`), on: { drop: `h.${k}.${h}`, use: `u.${k}.${h}`, ...(h || held ? {} : { take: `h.${k}.${h}` }) }, ...(k === 1 ? { hit: 12 } : {}) }));
+    v.party.members = [0, 1, 2, 3].map(k => who(k, { hands: hands(k), active: k === 0, activate: `act.${k}`, move: `mv.${k}`, ...(k === 3 ? { hurt: { amount: 17 } } : {}), badges: [{ key: 'b', label: 'a spell' }] }));
+    const frame: FrameSections['frame'] = { rows: [[0, 1], [3, 2]], pad: { on: { forward: 'f', back: 'b', left: 'l', right: 'r', turnLeft: 'tl', turnRight: 'tr' }, pressed: 'forward' }, menu: { label: 'Camp', action: 'camp' }, facing: 1, inventory: 'inv',
+      list: { tabs: [{ label: 'One', on: true, action: 't1' }, { label: 'Two', on: false, action: 't2' }], rows: [{ label: 'Made Up Spell', action: 'sp0' }, { label: null }], open: { label: 'Spell book', action: 'book' } }, ...over };
+    const ids = ['zone', 'f', 'b', 'l', 'r', 'tl', 'tr', 'camp', 'inv', 't1', 't2', 'sp0', 'book', 'shut', 'c1', ...[0, 1, 2, 3].flatMap(k => [`pick.${k}`, `act.${k}`, `mv.${k}`, `h.${k}.0`, `h.${k}.1`, `u.${k}.0`, `u.${k}.1`])];
+    return { ...v, items: { containers: [], held }, actions: ids.map(act), frame };
+  };
+  it('every region names a listed action, everything offered has its place, and texts neither overlap nor leave the picture at any text size', () => {
+    for (const textScale of [1, 1.25, 1.5]) for (const held of [null, it_('axe')]) {
+      const v = frameView({}, held), s = composeFrame(v, { hover: null, textScale, map: { region: 'ui:map', tip: 'map' } }), ids = new Set(v.actions.map(a => a.id));
+      expect(named(s).filter(id => !ids.has(id))).toEqual([]); for (const id of ids) if (!['inv', 'shut', 'c1'].includes(id)) expect(named(s), id).toContain(id);
+      expect(s.regions.every(r => r.x >= 0 && r.y >= 0 && r.x + r.w <= INV_W && r.y + r.h <= INV_H && (!r.alt || ids.has(r.alt)))).toBe(true); expect(textFaults(s)).toEqual([]);
+    }
+  });
+  it('the arrangement: the view at the left at a whole scale, two columns at the right with the front row on top, the pad under the view', () => {
+    const s = composeFrame(frameView(), { hover: null }), r = (id: string) => s.regions.find(q => q.id === `action:${id}`)!, pic = s.ops.find(o => o.op === 'image' && o.src === 'original') as { dw: number; dh: number };
+    expect([pic.dw / 208, pic.dh / 140]).toEqual([3, 3]); for (const k of [0, 1, 2, 3]) expect(r(`h.${k}.0`).x).toBeGreaterThan(FRAME_VIEW.x + FRAME_VIEW.w);
+    expect(r('h.0.0').x).toBeLessThan(r('h.1.0').x); expect(r('h.3.0').x).toBe(r('h.0.0').x); expect(r('h.3.0').y).toBeGreaterThan(r('h.0.0').y); expect(r('h.0.1').y).toBeGreaterThan(r('h.0.0').y); expect(r('f').y).toBeGreaterThan(FRAME_VIEW.y + FRAME_VIEW.h);
+  });
+  it('the right button on a hand is that hand\'s use; NULL CONTROL: what is not listed has no region, and absent parts are not drawn', () => {
+    const v = frameView(); expect(composeFrame(v, { hover: null }).regions.find(r => r.id === 'action:h.0.1')!.alt).toBe('u.0.1');
+    v.actions = v.actions.filter(a => a.id !== 'f' && a.id !== 'u.0.0'); const ids = named(composeFrame(v, { hover: null })); expect(ids).not.toContain('f'); expect(ids).not.toContain('u.0.0'); expect(ids).toContain('b');
+    const bare = composeFrame({ party: { members: [who(0)], selected: null }, items: null, picture: null, actions: [], frame: { rows: [[0]] } }, { hover: null }); expect(named(bare)).toEqual([]); expect(bare.ops.some(o => o.op === 'text' && o.text === 'N')).toBe(false);
+  });
+  it('choices take the pad\'s place, and a text the title puts up takes the list\'s', () => {
+    const s = composeFrame(frameView({ pad: undefined, choices: [{ label: 'Rest', action: 'c1' }, { label: 'Leave' }], notice: { src: 'original', x: 217, y: 28, w: 92, h: 52, close: 'shut' } }), { hover: null }), ids = named(s);
+    expect(ids).toContain('c1'); expect(ids).toContain('shut'); expect(ids).not.toContain('f'); expect(ids).not.toContain('sp0');
   });
 });

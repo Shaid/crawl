@@ -414,7 +414,7 @@ Also read while implementing:
 - /home/ctemplet/Development/crawl/tools/walker/mount.ts
 - /home/ctemplet/Development/crawl/docs/remake-ui-design.md
 
-## 8. As built (phases 1 and 2, 2026-12-24)
+## 8. As built (phases 1, 2 and 4, 2026-12-24)
 
 | Phase | Status | Where |
 |---|---|---|
@@ -469,3 +469,25 @@ therefore starts with those two shown as lowered / raised, and RAISE DEAD, which
 - *Only the squares walked* are drawn, not the ones beside them: in Black Crypt a neighbour's tile would give away false walls.
 
 **Open.** MM2 and Wizardry 6 have no walked map (`remake-walked-mm2-w6`). `remake-assist-shell-log` stays open: the shell's HUD and event log are each title's own text, and each line needs its own decision.
+
+### Phases 3 and 4: party cards and the Eye of the Beholder arrangement (built 2026-12-24, Black Crypt)
+
+| Part | Where |
+|---|---|
+| Screen | `tools/remake-ui/screens/frame-eob.ts` `composeFrame`: the view at three times its size at the top left, the cards in two columns at the right (front row on top), pad, compass and buttons under the view, the memorised spells under the cards, the message line below |
+| Model | `GameView.frame` / `GameViewSource.frame()` (`FrameView`: rows, pad or choices, compass, quick list, a text to show, the right button's action); `CharView` gains `active`, `activate`, `move`, `moving`, `hurt`, `badges`, and `hands` with item, actions and hit number. All optional, no version bump |
+| Host | `SharedScreens` screen `'frame'`: a press counts when the button goes down, as in the original; only an item that can be dragged waits for the release; `Region.alt` is the right button's action |
+| Black Crypt | `BcGameSource.frame()`, the same switch as before (`?ui=enhanced`, F9) |
+
+**Decisions.**
+- *Arrangement* checked against the play field picture in the user's own files: name bar on top of a card, face left, hands stacked at the right, 3 x 2 pad under the view, the message bar at the bottom. Drawing and colours are ours.
+- *Buttons as in that game*, each one press of Black Crypt's own: left on a hand = the hand box, right on a hand = the weapon box with that hand's button, the face = F1-F4, the name = the game's changing of places. The blade beside each
+  hand is the same strike, for a pen or a finger.
+- *Camp* is the game's options toggle; Rest, Game menu and Arrows then stand where the pad was, as in the original.
+- *The compass* shows a direction only while the game's own does (its spell).
+- *A plaque's text* stays in the frame, cut from the original's panel. The spell book, scrolls and the other questions still hand over to the original screen.
+- *Phase 3's separate sheet screen was not built*: for Black Crypt the inventory already holds everything the sheet shows. MM2's sheet stays with phase 5.
+
+**Tests.** Every kind of press against the same press on the original, save bytes compared; a 600-press random session; drags; dead and held party as null controls.
+
+**Not checked.** Touch and long press; a real fight and the door slide in the browser (the feedback was forced by hand); text sizes over 100 % in the browser (tested in Node); phone widths (`remake-shared-narrow`).

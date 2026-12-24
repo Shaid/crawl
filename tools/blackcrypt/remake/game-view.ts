@@ -13,7 +13,7 @@
  *
  * The map: cell bits 20-27 as recorded (game-rules 22). The game opens its overview only under Wizard Sight, so the cells are in the model only then, or with assist on.
  */
-import { GAME_VIEW_VERSION, type CharView, type ContainerView, type GameView, type GameViewSource, type ItemsView, type ItemView, type MapCell, type MapKnowledge, type MapView, type PartyView, type PictureView, type SlotView, type UiAction, type WaitView, type ArtRef } from '../../remake-ui/model';
+import { GAME_VIEW_VERSION, type CharView, type ContainerView, type FrameView, type GameView, type GameViewSource, type HandView, type ItemsView, type ItemView, type MapCell, type MapKnowledge, type MapView, type PartyView, type PictureView, type SlotView, type UiAction, type WaitView, type ArtRef } from '../../remake-ui/model';
 import { actionById } from '../../remake-ui/actions';
 import { WALKED_EMPTY, WALKED_RULE, type WalkedMap } from '../../remake-ui/assist-map';
 import { BcEngine, bcItemInfo, bcMap, type BcItemInfo, type BcState, type BcView } from './engine';
@@ -89,6 +89,11 @@ const SIGHT_SPELL = 12;
 /** region 0x41-0x44: icons 9 columns apart; icon 4 opens the overview (`BcUi` statusIcon) */
 const SIGHT_ICON_X = 3 * 9 + 4;
 
+/** the arrow highlights +0x23230(n) by number (rules-input KEY_ACTIONS) */
+const FLASH = ['forward', 'right', 'back', 'left', 'turnLeft', 'turnRight'] as const;
+/** the part of the right stone panel a plaque's text is written on (`messages.ts` plaqueOps) */
+const PLAQUE_BOX = { x: 217, y: 28, w: 92, h: 52 };
+
 /** auto-map tile -> what it is, for the renderer without art and for the tooltip (rules-automap.ts header) */
 const TILE: Record<number, [MapCell['kind'], string]> = {
   0: ['wall', 'wall'], 1: ['stairs', 'stairs up'], 2: ['stairs', 'stairs down'], 3: ['door', 'open door'], 4: ['door', 'closed door'], 5: ['door', 'open door'], 6: ['door', 'closed door'], 7: ['feature', 'pillar'], 8: ['feature', 'pit'],
@@ -120,10 +125,10 @@ export class BcGameSource implements GameViewSource<BcExtras> {
   constructor(o: BcSourceOptions) { this.o = o; this.assist = o.assist; this.art = o.art ?? null; }
 
   /** within `during`: the engine view of the frame being drawn and the action list for it (both are asked for many times while a screen is composed) */
-  private frame: { v: BcView; actions: UiAction[] | null } | null = null;
+  private cached: { v: BcView; actions: UiAction[] | null } | null = null;
   /** run `f` with the engine view `v` the shell already has; the state must not change meanwhile (engine ticks never run inside a frame) */
-  during<T>(v: BcView, f: () => T): T { const was = this.frame; this.frame = { v, actions: null }; try { return f(); } finally { this.frame = was; } }
-  private v(): BcView { return this.frame?.v ?? BcEngine.view(this.o.state()); }
+  during<T>(v: BcView, f: () => T): T { const was = this.cached; this.cached = { v, actions: null }; try { return f(); } finally { this.cached = was; } }
+  private v(): BcView { return this.cached?.v ?? BcEngine.view(this.o.state()); }
   /** the view and the input state words brought in step with it, as every press of the original does first */
   private synced(): BcView { const v = this.v(); this.o.ui.sync(v); return v; }
   busy(): boolean { return this.o.busy?.() ?? false; }
@@ -146,12 +151,34 @@ export class BcGameSource implements GameViewSource<BcExtras> {
         stats: STAT.map(([key, label], i) => ({ key, label, cur: p.stats[i], ...(this.assist ? { max: p.statsMax[i] } : {}), ...(p.stats[i] < p.statsMax[i] ? { shift: 'low' as const } : p.stats[i] > p.statsMax[i] ? { shift: 'high' as const } : {}) })),
         ac: p.ac, conditions, alive: p.alive, able: p.alive && v.held === 0,
         portrait: { atlas: 'portraits', frame: portraitTile(p.portrait), w: 30, h: 24 },   // the last two columns are the strip's own border line
-        hands: [{ slot: 'p0.s3', busy: (p.busy & 2) !== 0 }, { slot: 'p0.s2', busy: (p.busy & 1) !== 0 }],
+        hands: [0, 1].map(h => this.hand(v, k, h)),
+        ...(st.mode === 1 ? this.onStrip(v, k) : {}),
         ...(select && this.has(select) ? { select } : {}),
         ...(this.assist ? { extras: { weight: p.weight, food: p.food, water: p.water, energy: p.energy } } : {}),
       };
     });
     return { members, selected: st.mode === 2 || st.mode === 3 ? st.cur : null };
+  }
+
+  /** a hand as the adventure screen's strip has it: its box (0x14 + 10 position + hand: swaps with the item in hand) and the weapon box (0x3C + position, left button = hand 0, right = hand 1) */
+  private hand(v: BcView, k: number, h: number): HandView {
+    const p = v.party[k], busy = (p.busy & (2 - h)) !== 0 || v.held > 0, out: HandView = { slot: h ? 'p0.s2' : 'p0.s3', busy };
+    if (this.o.ui.st.mode !== 1 || !p.alive) return out;
+    const pos = v.order.indexOf(k), it = this.item(p.hands[h], false), drop = this.id(1, 0x14 + 10 * pos + h, 'left'), use = this.id(1, 0x3c + pos, h ? 'right' : 'left'), ok = this.has(drop);
+    out.item = it; out.on = { ...(ok ? { drop } : {}), ...(ok && it && !busy && v.cursor === 0 ? { take: drop } : {}), ...(this.has(use) ? { use } : {}) };
+    if (this.art?.ui) out.empty = { atlas: 'items', frame: 'item175', w: 24, h: 24 };
+    if (p.hits[h]) out.hit = p.hits[h];
+    return out;
+  }
+  /** the rest of a character's part of the strip: who acts (0x0F-0x12), the name bar (0x0A-0x0D), the hurt display, the status icons (0x41-0x44) */
+  private onStrip(v: BcView, k: number): Partial<CharView> {
+    const p = v.party[k], pos = v.order.indexOf(k), ui = this.art?.ui, move = this.id(1, 0x0a + pos, 'left'), activate = this.id(1, 0x0f + pos, 'left'), sight = `bc.sight.${k}`;
+    const face = p.hurt ? ui?.faces[p.hurtKind & 7] : undefined;
+    return {
+      active: this.o.ui.st.active === k, ...(this.has(activate) && p.alive ? { activate } : {}), ...(this.has(move) ? { move } : {}), ...(this.o.ui.pendingReorder === pos ? { moving: true } : {}),
+      ...(p.alive && p.hurt ? { hurt: { amount: p.hurtDmg, ...(face ? { art: { atlas: 'ui', frame: face, w: 30, h: 24 } } : {}) } } : {}),
+      badges: !p.alive ? [] : [0, 1, 2, 3, 4, 5].filter(i => p.status & (1 << i)).map(i => ({ key: `s${i}`, label: i === 3 ? 'Magical sight: open the map' : 'A spell is at work', ...(ui?.status.icons[i] ? { icon: { atlas: 'ui', frame: ui.status.icons[i], w: 9, h: 8 } } : {}), ...(i === 3 && this.has(sight) ? { action: sight } : {}) })),
+    };
   }
 
   /** an item as the game shows it: its picture; its name when it is in hand; the rest with assist */
@@ -286,6 +313,30 @@ export class BcGameSource implements GameViewSource<BcExtras> {
     return { src: 'original', x: 0, y: 0, w: VIEWPORT.w, h: VIEWPORT.h, zones };
   }
 
+  /** the adventure screen (mode 1): the arrow pad or the options panel in its place, the compass, the open caster's memorised lines, a plaque's text */
+  frame(): FrameView | null {
+    const v = this.synced(), st = this.o.ui.st, w = this.wait(), plaque = !!v.plaque;
+    if (st.mode !== 1 || !this.ready || (w && !(w.id === 'plaque' && plaque))) return null;
+    const act = (region: number) => { const id = this.id(1, region, 'left'); return this.has(id) ? id : undefined; }, btn = (label: string, region: number, tip?: string) => ({ label, action: act(region), ...(tip ? { tip } : {}) });
+    const o = v.order, out: FrameView = { rows: [[o[0], o[1]], [o[3], o[2]]], facing: v.compass ? (v.pose.facing & 3) as 0 | 1 | 2 | 3 : null };   // positions run clockwise from the front left
+    if (plaque) out.notice = { src: 'original', ...PLAQUE_BOX, close: this.has('bc.dismiss') ? 'bc.dismiss' : undefined };
+    if (st.options) out.choices = [btn('Rest', 0x5a, 'The party rests until it is woken'), btn('Game menu', 0x5b, 'Save, load or leave (Esc)'), btn('Arrows', 9, 'Back to the movement arrows')];
+    else {
+      const flash = this.o.ui.flash === null ? undefined : FLASH[this.o.ui.flash];
+      out.pad = { on: { forward: act(2), back: act(1), left: act(3), right: act(4), turnLeft: act(5), turnRight: act(6) }, ...(flash ? { pressed: flash } : {}) };
+      out.menu = btn('Camp', 8, 'Rest, or the game menu');
+    }
+    if (st.options) out.menu = btn('Camp', 9, 'Back to the movement arrows');
+    const names = this.art?.spellNames, who = v.party[st.sel];
+    out.list = {
+      tabs: [1, 2, 3].map(k => ({ label: words(v.party[k]?.name ?? ''), on: st.sel === k, tip: `Memorised spells of ${words(v.party[k]?.name ?? '')}`, ...(v.party[k]?.alive ? { action: act(0x46 + k) } : {}) })),
+      rows: (st.sel && who ? who.slots : [255, 255, 255, 255, 255]).map((sp, i) => (sp === 0xff ? { label: null } : { label: words(names?.[sp] ?? `spell ${sp}`), tip: 'Cast it', ...(who?.alive ? { action: act(0x50 + i) } : {}) })),
+      open: btn('Spell book', 0x0e),
+    };
+    if (this.has('bc.inventory')) out.inventory = 'bc.inventory';
+    return out;
+  }
+
   private id(mode: number, region: number, button: string) { return `bc.r${mode}.${region.toString(16).padStart(2, '0')}.${button}`; }
   private has(id: string) { return !!actionById(this.actions(), id); }
 
@@ -316,8 +367,8 @@ export class BcGameSource implements GameViewSource<BcExtras> {
   }
 
   actions(): UiAction[] {
-    if (!this.frame) return this.during(this.v(), () => this.listActions());
-    return (this.frame.actions ??= this.listActions());
+    if (!this.cached) return this.during(this.v(), () => this.listActions());
+    return (this.cached.actions ??= this.listActions());
   }
   private listActions(): UiAction[] {
     const v = this.synced(), ui = this.o.ui, st = ui.st, out: UiAction[] = [];
@@ -328,6 +379,8 @@ export class BcGameSource implements GameViewSource<BcExtras> {
       add('bc.map.close', { at: { x: 0, y: 0 }, button: 'left' }, [], 'close the map');
       return out;
     }
+    // a plaque's text: any press takes it away (+0x15F26); the frame shows it, so it lists that press. Here a point of the picture's corner
+    if (v.plaque && st.mode === 1 && !v.reader && !v.picker && !v.won && !v.gameOver) { add('bc.dismiss', { at: { x: 0, y: 0 }, button: 'left' }, [], 'close the text'); return out; }
     if (this.wait()) return out;   // a question or a dialog: the original's own screen takes it
     // the held party (17.5): only the options toggle and the game menu of the adventure screen answer
     const free = (region: number) => v.held === 0 || (st.mode === 1 && (region === 8 || region === 9 || region === 0x5b));
@@ -367,7 +420,7 @@ export class BcGameSource implements GameViewSource<BcExtras> {
   }
   snapshot(): GameView<BcExtras> {
     const walked = this.walked();
-    return { v: GAME_VIEW_VERSION, title: 'blackcrypt', tick: this.v().tick, clock: 'realtime', party: this.party(), items: this.items(), map: this.map(), ...(walked ? { walked } : {}), picture: this.picture(), actions: this.actions(), wait: this.wait(), extras: this.extras() };
+    return { v: GAME_VIEW_VERSION, title: 'blackcrypt', tick: this.v().tick, clock: 'realtime', party: this.party(), items: this.items(), map: this.map(), ...(walked ? { walked } : {}), picture: this.picture(), frame: this.frame(), actions: this.actions(), wait: this.wait(), extras: this.extras() };
   }
 
   perform(id: string): boolean {
@@ -376,7 +429,7 @@ export class BcGameSource implements GameViewSource<BcExtras> {
     const v = this.v(), ui = this.o.ui, i = a.input as BcInput;
     const out = 'key' in i ? ui.key(i.key, v) : 'at' in i ? ui.pointer(i.at.x, i.at.y, i.button, v, this.o.drawn()) : ui.press(i.region, i.button, v, this.o.drawn(), i.x);
     if (!out) return false;
-    if (this.frame) this.frame.actions = null;   // the press may have changed the screen mode
+    if (this.cached) this.cached.actions = null;   // the press may have changed the screen mode
     this.o.send(out);
     return true;
   }

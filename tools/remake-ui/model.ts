@@ -37,11 +37,29 @@ export interface CharView {
   conditions: { key: string; label: string; icon?: string }[];
   alive: boolean; able?: boolean;
   portrait?: ArtRef;
-  /** real-time titles only */
-  hands?: { slot: string; busy: boolean }[];
+  /** what this character holds; `busy` = the hand has just acted (real-time titles) */
+  hands?: HandView[];
+  /** the one who does world actions now (absent = the title has no such rule), and the action that makes it this one */
+  active?: boolean; activate?: string;
+  /** the action that picks this character for changing places; `moving` = picked, the next press names the other */
+  move?: string; moving?: boolean;
+  /** the title shows damage just taken: the number, and the picture it puts in the portrait's place */
+  hurt?: { amount: number; art?: ArtRef };
+  /** the small signs the title draws beside a character (spells at work, ...) */
+  badges?: { key: string; label: string; icon?: ArtRef; action?: string }[];
   /** the action that makes this character the one shown (inventory / sheet) */
   select?: string;
   extras?: Record<string, unknown>;
+}
+export interface HandView {
+  slot: string; busy: boolean;
+  item?: ItemView | null;
+  /** drawn while the hand is empty */
+  empty?: ArtRef;
+  /** `take` = one press puts the item in hand (a drag may start); `drop` = the press for taking and putting; `use` = strike, shoot, cast with this hand */
+  on?: { take?: string; drop?: string; use?: string };
+  /** the number the title shows on the hand after a hit */
+  hit?: number;
 }
 export interface PartyView { members: CharView[]; selected: number | null; shared?: Gauge[] }
 
@@ -134,6 +152,26 @@ export interface MapView {
 /** The title's own 3D picture as the shared screens embed it: a rectangle of the original frame, with the places the game would take a press in, front-most first. */
 export interface PictureView { src: string; x: number; y: number; w: number; h: number; zones: { x: number; y: number; w: number; h: number; action: string; tip?: string }[] }
 
+/** What the exploring screen needs beside the party, the picture and the map; null while the title is on another screen. */
+export interface FrameView {
+  /** member ids by row, the front row first, left to right as the party faces */
+  rows: number[][];
+  /** the movement pad; `pressed` = the arrow the title shows as pressed. Absent while the title has something else in its place (`choices`) */
+  pad?: { on: { forward?: string; back?: string; left?: string; right?: string; turnLeft?: string; turnRight?: string }; pressed?: 'forward' | 'back' | 'left' | 'right' | 'turnLeft' | 'turnRight' };
+  choices?: FrameButton[];
+  /** the button that leads to resting, saving and the like */
+  menu?: FrameButton;
+  /** the direction shown on the compass; null = the title has one and it shows nothing now; absent = none */
+  facing?: 0 | 1 | 2 | 3 | null;
+  /** a short list at hand while exploring (memorised spells): whose, the lines, and the way to the full screen */
+  list?: { tabs: { label: string; on: boolean; action?: string; tip?: string }[]; rows: { label: string | null; action?: string; tip?: string }[]; open?: FrameButton };
+  /** a text the title puts up while exploring, as a part of its own picture, and the press that takes it away */
+  notice?: { src: string; x: number; y: number; w: number; h: number; close?: string };
+  /** the press on nothing with the right button */
+  inventory?: string;
+}
+export interface FrameButton { label: string; action?: string; tip?: string }
+
 export interface UiAction {
   /** stable id ('move.forward', 'bc.r2.1e.left') */
   id: string;
@@ -168,6 +206,8 @@ export interface GameView<X = unknown> {
   /** the walked map (`assist-map.ts`), a map of its own beside the game's and never mixed with it; there only with assist on */
   walked?: MapView;
   picture?: PictureView | null;
+  /** the exploring screen, null while another one is up */
+  frame?: FrameView | null;
   actions: UiAction[];
   wait: WaitView | null;
   extras: X;
@@ -182,6 +222,7 @@ export interface GameViewSource<X = unknown> {
   /** the walked map, null with assist off */
   walked?(): MapView | null;
   picture?(): PictureView | null;
+  frame?(): FrameView | null;
   actions(): UiAction[];
   wait(): WaitView | null;
   extras(): X;

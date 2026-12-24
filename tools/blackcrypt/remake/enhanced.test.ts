@@ -67,7 +67,7 @@ suite('the shared inventory is the original\'s input', () => {
     const o = original(), s = shared(); o.key('F1'); s.key('F1'); expect(s.scr.screen()).toBe('inventory');
     let changed = 0, last = save(o);
     for (const id of MOVES) { o.press(id); if (id === null) s.right(); else s.click(R(id)); expect(s.log, String(id)).toEqual(o.log); const b = save(s); expect(b, String(id)).toBe(save(o)); if (b !== last) changed++; last = b; }
-    expect(changed).toBeGreaterThan(8); expect(s.scr.screen()).toBeNull(); expect(s.ui.st).toEqual(o.ui.st);
+    expect(changed).toBeGreaterThan(8); expect(s.scr.screen()).toBe('frame'); expect(s.ui.st).toEqual(o.ui.st);
     expect(s.st.sim.a.w(CH(0) + 0x52)).toBeGreaterThan(3000);   // something was eaten
   });
   it('a drag is two presses: the same bytes as the two clicks', () => {
@@ -100,6 +100,72 @@ suite('the shared inventory is the original\'s input', () => {
   });
 });
 
+suite('the exploring screen in the Eye of the Beholder arrangement', () => {
+  const A = (id: number, b = 'left') => `action:bc.r1.${id.toString(16).padStart(2, '0')}.${b}`, Dr = (id: number) => A(id).replace('action:', 'drop:');
+  /** the same press on both: the original at the region's centre, the frame wherever it draws that action */
+  const pair = () => {
+    const o = side(), s = shared(); for (const x of [o, s]) for (let k = 1; k < 4; k++) x.st.sim.a.setB(CH(k) + 0x49, 13);   // a memorised line for each caster
+    const orig = (id: number, button: 'left' | 'right' = 'left') => { const v = BcEngine.view(o.st), r = o.ui.regionsNow([]).find(q => q.id === id)!; o.send(o.ui.pointer(r.x + (r.w >> 1), r.y + (r.h >> 1), button, v, [])); o.tick(); };
+    const both = (id: number, b: 'left' | 'right' = 'left') => { orig(id, b); s.click(A(id, b)); expect(s.log, `${id} ${b}`).toEqual(o.log); expect(save(s), `${id} ${b}`).toBe(save(o)); };
+    /** time passes in both: the key gate and the busy hands run out */
+    const pass = (n: number) => { for (let i = 0; i < n; i++) for (const x of [o, s]) { x.send(x.ui.advance(160, BcEngine.view(x.st))); x.tick(); } };
+    return { o, s, orig, both, pass };
+  };
+  it('is the screen while exploring; every region and right button names a listed action, and every arrow, hand, name and spell line the game lists is there', () => {
+    for (const assist of [false, true]) {
+      const s = shared({ assist }); expect(s.scr.screen()).toBe('frame'); const c = s.compose()!, ids = new Set(s.src.actions().map(a => a.id)), on = new Set(c.regions.map(r => r.id));
+      for (const r of c.regions) { if (!r.id.startsWith('ui:')) expect(ids.has(r.id.replace(/^(action|drop):/, '')), r.id).toBe(true); if (r.alt) expect(ids.has(r.alt), r.alt).toBe(true); }
+      for (const id of [1, 2, 3, 4, 5, 6, 8, 0xe, 0xa, 0xb, 0xc, 0xd, 0xf, 0x10, 0x11, 0x12, 0x14, 0x15, 0x1e, 0x1f, 0x28, 0x29, 0x32, 0x33, 0x3c, 0x3d, 0x3e, 0x3f, 0x47, 0x48, 0x49, 0x65, 0x66, 0x67, 0x68]) expect(on.has(A(id)), id.toString(16)).toBe(true);
+      for (const id of [0x3c, 0x3d, 0x3e, 0x3f]) expect(on.has(A(id, 'right'))).toBe(true);
+      expect(checkGameView(s.src.snapshot())).toEqual([]);
+    }
+  });
+  it('the arrows, the hands with either button, the names, who acts, the caster tabs and the options give the bytes of the presses on the original', () => {
+    const { both, pass, s } = pair(), start = save(s);
+    for (const id of [2, 6, 2, 5, 3, 4, 1]) { both(id); pass(3); }
+    for (const [id, b] of [[0x14, 'left'], [0x1f, 'left'], [0x14, 'left'], [0x3c, 'left'], [0x3c, 'right'], [0x3d, 'left'], [0x3f, 'right'], [0x3e, 'left'], [0x10, 'left'], [0x65, 'left'], [0x65, 'left'], [0xa, 'left'], [0xc, 'left'], [0x14, 'left'], [0x3e, 'left'], [0x48, 'left'], [0x49, 'left'], [0x50, 'left'], [8, 'left'], [0x5a, 'left'], [0x5a, 'left'], [9, 'left'], [2, 'left']] as const) { both(id, b); pass(4); }
+    expect(save(s)).not.toBe(start); expect(s.log.map(c => c.kind)).toEqual(expect.arrayContaining(['move', 'turn', 'hand', 'attack', 'reorder', 'cast', 'rest']));
+  });
+  it('the right button: on a hand it strikes with that hand, on a face it opens the inventory, on nothing the current member\'s', () => {
+    const { o, s, orig } = pair(), right = (id: string) => { const r = s.find(id); s.ev('down', r.x + 9, r.y + 9, 'right'); s.ev('up', r.x + 9, r.y + 9, 'right'); s.tick(); };
+    for (const [hand, box, b] of [[0x14, 0x3c, 'left'], [0x15, 0x3c, 'right'], [0x29, 0x3e, 'right']] as const) { orig(box, b); right(A(hand)); expect(s.log).toEqual(o.log); expect(s.log.at(-1)).toMatchObject({ kind: 'attack' }); }
+    const n = s.log.length; right('action:bc.char.2'); expect(s.scr.screen()).toBe('inventory'); expect(s.ui.st.cur).toBe(2); s.right(); expect(s.scr.screen()).toBe('frame'); expect(s.log.length).toBe(n);
+    s.compose(); s.ev('down', 4, 4, 'right'); expect(s.scr.screen()).toBe('inventory');
+  });
+  it('a press counts when the button goes down and once only; an item that can be dragged waits for the release', () => {
+    const s = shared(), r = s.find(A(2)); s.ev('down', r.x + 5, r.y + 5); expect(s.log).toHaveLength(1); s.ev('up', r.x + 5, r.y + 5); expect(s.log).toHaveLength(1);
+    s.tick(); const h = s.find(A(0x14)); s.ev('down', h.x + 5, h.y + 5); expect(s.log).toHaveLength(1); s.ev('up', h.x + 5, h.y + 5); expect(s.log).toHaveLength(2);
+  });
+  it('the tooltip of a part just pressed stays away until the pointer has left it', () => {
+    const s = shared(), r = s.find(A(0x3c)), tip = () => s.compose()!.ops.some(o => o.op === 'text' && /Strike or use/.test(o.text)); s.ev('move', r.x + 3, r.y + 3); expect(tip()).toBe(true);
+    s.ev('down', r.x + 3, r.y + 3); s.ev('up', r.x + 3, r.y + 3); s.ev('move', r.x + 4, r.y + 4); expect(tip()).toBe(false); s.ev('move', 300, 100); s.ev('move', r.x + 3, r.y + 3); expect(tip()).toBe(true);
+  });
+  it('a drag from hand to hand and onto the floor is the two presses', () => {
+    const { o, s, orig } = pair(); orig(0x14); orig(0x33); s.drag(A(0x14), Dr(0x33)); expect(s.log).toEqual(o.log); expect(save(s)).toBe(save(o)); expect(BcEngine.view(s.st).party[3].hands[1]).toBe(s.ids.blade);
+    orig(0x33); orig(0x65); s.drag(A(0x33), Dr(0x65)); expect(save(s)).toBe(save(o)); expect(BcEngine.view(s.st).party[3].hands[1]).toBe(0);
+  });
+  it('NULL CONTROLS: a dead member\'s hands and face take nothing; a held party leaves only the options; a greyed part sends nothing', () => {
+    const s = shared(); s.st.sim.a.setW(CH(1) + 0x4e, 0); s.compose(); let ids = s.scr.core.scene.regions.map(r => r.id); for (const id of [A(0x1e), A(0x1f), A(0x3d), 'action:bc.char.1']) expect(ids).not.toContain(id); expect(ids).toContain(A(0x14));
+    s.st.sim.a.setW(0x1756, 50); s.compose(); ids = s.scr.core.scene.regions.map(r => r.id).filter(i => /^(action|drop):/.test(i)); expect(ids).toEqual([A(8)]);
+    const n = s.log.length; s.click('ui:why'); expect(s.log.length).toBe(n);
+  });
+  it('a plaque\'s text stays in the frame and one press takes it away; a question goes to the original', () => {
+    const s = shared(); s.st.sim.plaque = { index: 0, count: 2, off: 0 } as never; s.st.sim.a.setB(0x1a26, 1); expect(s.scr.screen()).toBe('frame'); expect(s.src.actions().map(a => a.id)).toEqual(['bc.dismiss']); expect(checkGameView(s.src.snapshot())).toEqual([]);
+    s.click('action:bc.dismiss'); expect(s.log.at(-1)).toMatchObject({ kind: 'dismiss' }); expect(BcEngine.view(s.st).modal).toBe(0); s.compose(); expect(s.find(A(2))).toBeTruthy();
+    s.key('F1'); expect(s.scr.screen()).toBe('inventory');
+  });
+  it.each([5, 6, 7])('a long session, the frame against the original: 200 presses with the same bytes (seed %i)', first => {
+    const { o, s, orig, pass } = pair(); let seed = first; const rnd = (n: number) => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0, (seed >>> 16) % n), PAD = [1, 2, 3, 4, 5, 6, 2, 2, 0x3c, 0x3d, 0x3e, 0x3f, 0x14, 0x33, 0x65, 0x66, 0x10, 0x47];
+    let pressed = 0;
+    for (let i = 0; i < 200; i++) {
+      const id = PAD[rnd(PAD.length)]; s.compose();
+      if (s.scr.core.scene.regions.some(r => r.id === A(id))) { orig(id); s.click(A(id)); pressed++; } if (i % 3 === 0) pass(1 + rnd(3));
+      if (i % 25 === 24) { expect(s.log, String(i)).toEqual(o.log); expect(save(s), String(i)).toBe(save(o)); }
+    }
+    expect(pressed).toBeGreaterThan(130); expect(s.ui.st).toEqual(o.ui.st);
+  });
+});
+
 suite('the shared map is the original\'s overview', () => {
   const sight = (s: { st: BcState }) => { s.st.sim.a.setW(0x1e2a, 1); for (let i = 0; i < 5; i++) BcEngine.step(s.st, [{ kind: 'move', dir: 'forward' }]); };
   it('F5 opens it, the squares are the overview\'s, and a press on a square, on the button or the right button closes it with the bytes of an original press', () => {
@@ -109,7 +175,7 @@ suite('the shared map is the original\'s overview', () => {
       const s = shared(); sight(s); s.key('F5'); expect(s.scr.screen()).toBe('map'); s.compose();
       const a = s.st.sim.a, tiles = mapTiles(a, mapFrame(a)).slice(0, -1), rs = s.scr.core.scene.regions.filter(r => r.id.startsWith('ui:map.')); expect(rs).toHaveLength(tiles.length);
       s.tick(); if (way === 'square') s.click(rs[3].id); else if (way === 'button') s.click('action:bc.map.close'); else s.right();
-      expect(BcEngine.view(s.st).picker, way).toBeNull(); expect(s.scr.screen()).toBeNull(); expect(s.log.at(-1)).toMatchObject({ kind: 'pickAnswer' });
+      expect(BcEngine.view(s.st).picker, way).toBeNull(); expect(s.scr.screen()).toBe('frame'); expect(s.log.at(-1)).toMatchObject({ kind: 'pickAnswer' });
       expect(save(s), way).toBe(want);
     }
   });

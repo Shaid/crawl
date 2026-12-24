@@ -1,8 +1,9 @@
 /**
- * Black Crypt with the shared inventory and map (docs/remake-game-view-plan.md phases 1c and 1d), optional and off by default (`?ui=enhanced`, F9, kept in the title store).
+ * Black Crypt with the shared exploring screen, inventory and map (docs/remake-game-view-plan.md phases 1c, 1d and 4), optional and off by default (`?ui=enhanced`, F9, kept in the
+ * title store).
  * The original surface runs unchanged on a canvas of its own; this one copies its picture to the shell's canvas pixel for pixel, except while the switch is on and the game
- * is on its inventory screen (mode 2) or its overview map: then the shared screen is drawn, 960 x 630, the same shape as the 320 x 210 picture, so the shell's layout and
- * pointer mapping need no change. Everything else (exploring, questions, menus, TELEPORT's pick, the ending) stays the original's.
+ * is on its adventure screen (mode 1), its inventory screen (mode 2) or its overview map: then the shared screen is drawn, 960 x 630, the same shape as the 320 x 210 picture,
+ * so the shell's layout and pointer mapping need no change. Everything else (questions, the spell book, menus, TELEPORT's pick, the ending) stays the original's.
  */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import type { BcView } from './engine';
@@ -35,7 +36,7 @@ export async function createBcEnhancedView(ctx: ViewContext, original: (ctx: Vie
   status();
   const size = (w: number, h: number) => { if (ctx.canvas.width !== w) ctx.canvas.width = w; if (ctx.canvas.height !== h) ctx.canvas.height = h; };
   const setUp = (v: boolean) => { if (v === up) return; up = v; if (v) orig.pointerAway(); ctx.canvas.style.imageRendering = v ? 'auto' : styleWas; };
-  const toggle = () => { on = !on; ctx.store?.set('enhanced', on ? 'on' : 'off'); screens?.reset(); ctx.setStatus(on ? 'enhanced inventory and map (F9: original)' : 'original screens (F9: enhanced inventory and map)'); status(); };
+  const toggle = () => { on = !on; ctx.store?.set('enhanced', on ? 'on' : 'off'); screens?.reset(); ctx.setStatus(on ? 'enhanced screens (F9: original)' : 'original screens (F9: enhanced)'); status(); };
   if (new URLSearchParams(globalThis.location?.search ?? '').get('debug') === '1') (globalThis as unknown as { __bcEnhanced: unknown }).__bcEnhanced = { screens, game, on: () => on, up: () => up };
   return {
     render(v, f) {
@@ -48,7 +49,7 @@ export async function createBcEnhancedView(ctx: ViewContext, original: (ctx: Vie
         size(INV_W, INV_H);
         drawScene(g, scene, src => { if (src === 'original') return off; const a = parseArt(src); return a ? orig.art(a.atlas, a.frame) : null; });
         // the item in hand is the pointer, as in the original
-        const cur = (v as BcView).cursor && screens!.screen() === 'inventory' && screens!.core.hover ? 'none' : ''; if (ctx.canvas.style.cursor !== cur) ctx.canvas.style.cursor = cur;
+        const cur = (v as BcView).cursor && screens!.screen() !== 'map' && screens!.core.hover ? 'none' : ''; if (ctx.canvas.style.cursor !== cur) ctx.canvas.style.cursor = cur;
         return;
       }
       size(W, H);

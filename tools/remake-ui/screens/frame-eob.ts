@@ -1,0 +1,160 @@
+/**
+ * The exploring screen in the Eye of the Beholder arrangement (docs/remake-game-view-plan.md phase 4): the dungeon view at the top left, the party on cards in two columns at
+ * the right (name on top, the face, both hands beside it, the hit point bar below), the movement pad and the compass under the view, the message line along the bottom edge.
+ * The arrangement only, checked against the play field picture of that game; the drawing is this project's own.
+ *
+ * `(sections of a GameView, UI state) -> Scene`. It knows no title: a part whose data is absent is not drawn, and every region is an action the title listed (`action:<id>`,
+ * with the right button's in `alt`), a drag of an item in a hand (two presses, `actions.ts` DragPlan) or presentation (`ui:`).
+ *
+ * The buttons follow that game too: left on a hand takes or puts an item, right uses the hand (the small blade beside it is the same press, for a pen or a finger), a press on
+ * the face opens the inventory, a press on the name changes places.
+ */
+import type { CharView, FrameView, GameView, ItemView } from '../model';
+import { dragPayload, parseDrag } from '../actions';
+import { Scene, wrapText } from '../kit/scene';
+import { cap, drawArt, drawTooltip, plate, STONE, stoneButton, stoneGauge, type Rect } from '../kit/widgets';
+import { INV_H, INV_W, itemTitle, type InventoryUi } from './inventory';
+
+export type FrameSections = Pick<GameView, 'party' | 'items' | 'picture' | 'actions'> & { frame: FrameView };
+export type FrameUi = InventoryUi & { /** false = no tooltip now */ tips?: boolean };
+/** the picture's place: three times Black Crypt's 208 x 140, and the largest whole scale that fits for any other */
+export const FRAME_VIEW: Rect = { x: 8, y: 8, w: 632, h: 428 };
+const RIGHT = 648, CARD_W = 148, CARD_H = 172, GAP = 8;
+const PAD: [keyof NonNullable<FrameView['pad']>['on'], string, string][] = [
+  ['turnLeft', 'turnLeft', 'Turn left'], ['forward', 'up', 'Step forward'], ['turnRight', 'turnRight', 'Turn right'], ['left', 'left', 'Step left'], ['back', 'down', 'Step back'], ['right', 'right', 'Step right'],
+];
+
+export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
+  const s = new Scene(INV_W, INV_H), f = v.frame, hover = ui.hover, held = v.items?.held ?? null;
+  const at = (p: { x: number; y: number } | null | undefined, r: Rect) => !!p && p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
+  const inside = (r: Rect) => !ui.drag?.active && at(hover, r), over = (r: Rect) => at(ui.drag?.active ? ui.drag : held ? hover : null, r);
+  const has = (id: string | undefined): id is string => !!id && v.actions.some(a => a.id === id && !a.disabled);
+  const from = ui.drag?.active ? parseDrag(ui.drag.payload) : null;
+  let carried: ItemView | null = null;
+  s.rect(0, 0, INV_W, INV_H, STONE.back);
+
+  // --- the dungeon view, live and clickable as the title has it
+  plate(s, FRAME_VIEW, '#000000', true, 4);
+  const pic = v.picture;
+  if (pic) {
+    const k = Math.max(1, Math.floor(Math.min((FRAME_VIEW.w - 8) / pic.w, (FRAME_VIEW.h - 8) / pic.h))), x0 = FRAME_VIEW.x + Math.floor((FRAME_VIEW.w - pic.w * k) / 2), y0 = FRAME_VIEW.y + Math.floor((FRAME_VIEW.h - pic.h * k) / 2);
+    s.image(pic.src, pic.x, pic.y, pic.w, pic.h, x0, y0, pic.w * k, pic.h * k);
+    // no tooltips here: they would cover what the player looks at
+    for (const z of [...pic.zones].reverse()) if (has(z.action)) { const r = [x0 + z.x * k, y0 + z.y * k, z.w * k, z.h * k] as const; s.region(`action:${z.action}`, ...r); s.region(`drop:${z.action}`, ...r); }
+  }
+
+  // --- the party
+  const card = (m: CharView, r: Rect) => {
+    const select = has(m.select) ? m.select : undefined;
+    plate(s, r, m.active ? '#5a5d66' : STONE.face);
+    if (select) s.region(`action:${select}`, r.x, r.y, r.w, r.h, undefined, undefined, select);
+    // the name bar: a press picks it for changing places; the stud at its end marks who acts
+    const bar = { x: r.x + 4, y: r.y + 4, w: r.w - 8, h: 22 }, stud = { x: bar.x + bar.w - 22, y: bar.y, w: 22, h: 22 };
+    s.rect(bar.x, bar.y, bar.w, bar.h, m.moving ? '#6d5a2a' : STONE.slot, m.moving || (has(m.move) && inside(bar)) ? STONE.gold : STONE.dark);
+    s.text(bar.x + 6, bar.y + 4, m.name, 14, m.active ? STONE.gold : STONE.text, { bold: true, w: bar.w - (m.activate ? 30 : 8) });
+    if (has(m.move)) s.region(`action:${m.move}`, bar.x, bar.y, bar.w, bar.h, m.moving ? 'Press another name to change places, or this one again to leave it' : 'Change places: press this name, then another', undefined, select);
+    if (m.active !== undefined && m.alive) {
+      s.icon('person', stud.x + 4, stud.y + 4, 14, m.active ? STONE.gold : STONE.faint);
+      if (has(m.activate)) s.region(`action:${m.activate}`, stud.x, stud.y, stud.w, stud.h, m.active ? `${m.name} opens doors and picks things up` : `Let ${m.name} open doors and pick things up`, undefined, select);
+    }
+    // the face: the inventory; an item let go here goes along in the hand
+    const face = { x: r.x + 6, y: r.y + 32, w: 64, h: 52 };
+    plate(s, face, '#000000', true); const art = m.hurt?.art ?? m.portrait, fit = { x: face.x + 2, y: face.y + 2, w: 60, h: 48 };
+    if (art) drawArt(s, art, fit, 2);
+    if (!m.alive) { s.rect(fit.x, fit.y, fit.w, fit.h, '#000000b0'); s.text(face.x + 32, face.y + 19, 'dead', 14, STONE.bad, { align: 'center', bold: true }); }
+    else if (m.hurt) { s.rect(fit.x, fit.y + 28, fit.w, 20, '#000000a0'); s.text(face.x + 32, face.y + 32, String(m.hurt.amount), 16, STONE.bad, { align: 'center', bold: true }); }
+    if (select) { if (inside(face) || over(face)) s.rect(face.x, face.y, face.w, face.h, undefined, over(face) ? STONE.gold : STONE.text, 2); s.region(`action:${select}`, face.x, face.y, face.w, face.h, `Inventory of ${m.name}`, undefined, select); s.region(`drop:${select}`, face.x, face.y, face.w, face.h); }
+    s.text(face.x + 2, r.y + 90, `Level ${m.level}`, 12, STONE.dim, { w: 62 });
+    if (typeof m.ac === 'number') s.text(face.x + 2, r.y + 105, `AC ${m.ac}`, 12, STONE.dim, { w: 62 });
+    (m.badges ?? []).slice(0, 6).forEach((b, i) => {
+      const q = { x: face.x + (i % 3) * 21, y: r.y + 121 + Math.floor(i / 3) * 14, w: 20, h: 13 };
+      if (b.icon) drawArt(s, b.icon, q, 1); else s.icon('star', q.x + 3, q.y, 12, STONE.gold);
+      if (has(b.action)) s.region(`action:${b.action}`, q.x, q.y, q.w, q.h, cap(b.label), undefined, select);
+    });
+    // both hands
+    (m.hands ?? []).slice(0, 2).forEach((h, i) => {
+      const q = { x: r.x + 74, y: r.y + 32 + i * 57, w: 50, h: 54 }, u = { x: q.x + 51, y: q.y, w: 19, h: 54 }, use = has(h.on?.use) ? h.on!.use! : null, it = h.item ?? null, gone = !!from && it?.ref === from.ref;
+      const put = has(h.on?.drop) ? h.on!.drop! : null, take = has(h.on?.take) ? h.on!.take! : null, side = i ? 'Right hand' : 'Left hand';
+      plate(s, q, STONE.slot, true);
+      const inner = { x: q.x + 1, y: q.y + 3, w: 48, h: 48 };
+      if (it && !gone) { if (it.icon) drawArt(s, it.icon, inner, 2); else s.text(q.x + 25, q.y + 20, itemTitle(it), 10, STONE.text, { align: 'center', w: 46 }); } else if (h.empty) drawArt(s, h.empty, inner, 2);
+      if (it && gone) carried = it;
+      if (h.busy) s.rect(q.x + 2, q.y + 2, q.w - 4, q.h - 4, '#101114b0');
+      if (h.hit) { s.icon('bash', q.x + 5, q.y + 7, 40, '#b3261e'); s.text(q.x + 25, q.y + 20, String(h.hit), 15, '#ffffff', { align: 'center', bold: true }); }
+      if (put && (over(q) || inside(q))) s.rect(q.x, q.y, q.w, q.h, undefined, over(q) ? STONE.gold : STONE.text, 2);
+      const tip = h.busy ? `${side}: busy` : `${side}${it ? `: ${itemTitle(it)}` : ''}. Left button takes or puts, right button strikes`;
+      if (put) { s.region(`action:${put}`, q.x, q.y, q.w, q.h, tip, take && it ? dragPayload(take, it.ref) : undefined, use ?? select); s.region(`drop:${put}`, q.x, q.y, q.w, q.h); }
+      if (h.on) {
+        plate(s, u, inside(u) && use ? '#62656d' : STONE.face); s.icon('sword', u.x + 3, u.y + 20, 13, use && !h.busy ? STONE.gold : STONE.faint);
+        if (use) s.region(`action:${use}`, u.x, u.y, u.w, u.h, `Strike or use: ${side.toLowerCase()}`, undefined, use);
+      }
+    });
+    if (m.hp.max) stoneGauge(s, { x: r.x + 6, y: r.y + r.h - 18, w: r.w - 12, h: 12 }, m.alive ? m.hp.cur : 0, m.hp.max, m.hp.cur * 4 <= m.hp.max ? STONE.hp : m.hp.cur * 2 <= m.hp.max ? STONE.energy : STONE.food);
+  };
+  f.rows.forEach((row, y) => row.forEach((id, x) => { const m = v.party.members.find(q => q.id === id); if (m) card(m, { x: RIGHT + x * (CARD_W + GAP), y: 8 + y * (CARD_H + GAP), w: CARD_W, h: CARD_H }); }));
+
+  // --- under the cards: a text the title puts up, else its quick list (memorised spells)
+  const low: Rect = { x: RIGHT, y: 8 + Math.max(1, f.rows.length) * (CARD_H + GAP), w: 304, h: 0 }; low.h = 592 - low.y;
+  plate(s, low);
+  const list = f.list;
+  if (f.notice) {
+    const n = f.notice, k = Math.min((low.w - 16) / n.w, (low.h - 60) / n.h);
+    plate(s, { x: low.x + 4, y: low.y + 4, w: low.w - 8, h: low.h - 50 }, STONE.face, true);
+    s.image(n.src, n.x, n.y, n.w, n.h, low.x + Math.floor((low.w - n.w * k) / 2), low.y + 8, Math.round(n.w * k), Math.round(n.h * k));
+    const r = { x: low.x + 92, y: low.y + low.h - 40, w: 120, h: 32 }; stoneButton(s, r, has(n.close) ? `action:${n.close}` : null, 'Close', undefined, { hover: inside(r) });
+  } else if (list) {
+    const n = list.tabs.length, tw = n ? Math.floor((low.w - 16 - (n - 1) * 4) / n) : 0;
+    list.tabs.forEach((t, i) => {
+      const r = { x: low.x + 8 + i * (tw + 4), y: low.y + 8, w: tw, h: 28 }, act = has(t.action) ? t.action : null;
+      plate(s, r, t.on ? STONE.slot : inside(r) && act ? '#62656d' : STONE.face, t.on); s.text(r.x + r.w / 2, r.y + 8, t.label, 12, t.on ? STONE.gold : act ? STONE.text : STONE.faint, { align: 'center', w: r.w - 6 });
+      if (act) s.region(`action:${act}`, r.x, r.y, r.w, r.h, t.tip);
+    });
+    const top = low.y + (n ? 42 : 8), foot = list.open ? 40 : 8, rh = Math.min(28, Math.floor((low.y + low.h - foot - top) / Math.max(1, list.rows.length)));
+    list.rows.forEach((q, i) => {
+      const r = { x: low.x + 8, y: top + i * rh, w: low.w - 16, h: rh - 3 }, act = has(q.action) ? q.action : null;
+      s.rect(r.x, r.y, r.w, r.h, act && inside(r) ? '#3a3c42' : STONE.slot, act && inside(r) ? STONE.gold : STONE.dark);
+      s.text(r.x + 10, r.y + Math.floor((r.h - 14) / 2), q.label ?? '-', 14, act ? STONE.text : STONE.faint, { w: r.w - 20 });
+      if (act) s.region(`action:${act}`, r.x, r.y, r.w, r.h, q.tip);
+    });
+    if (list.open) { const r = { x: low.x + 8, y: low.y + low.h - 36, w: low.w - 16, h: 28 }; stoneButton(s, r, has(list.open.action) ? `action:${list.open.action}` : null, list.open.label, undefined, { hover: inside(r) }); }
+  }
+
+  // --- under the view: the movement pad (or what the title puts in its place), the compass, the buttons
+  const py = 444, ph = 148;
+  plate(s, { x: 8, y: py, w: 632, h: ph });
+  if (f.pad) PAD.forEach(([key, icon, label], i) => {
+    const r = { x: 16 + (i % 3) * 64, y: py + 10 + Math.floor(i / 3) * 65, w: 61, h: 62 }, act = has(f.pad!.on[key]) ? f.pad!.on[key]! : null, down = f.pad!.pressed === key;
+    plate(s, r, down ? STONE.slot : inside(r) && act ? '#62656d' : STONE.face, down); s.icon(icon, r.x + 14, r.y + 15, 32, act ? STONE.gold : STONE.faint);
+    if (act) s.region(`action:${act}`, r.x, r.y, r.w, r.h, label);
+  });
+  else (f.choices ?? []).slice(0, 3).forEach((c, i) => { const r = { x: 16, y: py + 10 + i * 43, w: 189, h: 40 }; stoneButton(s, r, has(c.action) ? `action:${c.action}` : null, c.label, c.tip, { hover: inside(r) }); });
+  if (f.facing !== undefined) {
+    const r = { x: 222, y: py + 10, w: 128, h: 127 }, cx = r.x + 64, cy = r.y + 64;
+    plate(s, r, STONE.slot, true); s.icon('star', cx - 13, cy - 13, 26, STONE.face);
+    (['N', 'E', 'S', 'W'] as const).forEach((l, i) => {
+      const on = f.facing === i, [dx, dy] = [[0, -44], [48, 0], [0, 44], [-48, 0]][i];
+      s.text(cx + dx, cy + dy - (on ? 12 : 8), l, on ? 24 : 16, on ? STONE.gold : f.facing === null ? '#3c3e44' : STONE.faint, { align: 'center', bold: true });
+    });
+    s.region('ui:why', r.x, r.y, r.w, r.h, f.facing === null ? 'The compass shows nothing now' : `You face ${['north', 'east', 'south', 'west'][f.facing]}`);
+  }
+  const assistTip = ui.assist ? 'Assist shows what the original game hides. Press to hide it.' : 'The screen shows what the original game shows. Press to also show what it hides.';
+  const buttons: [string | null, string, string, boolean?][] = [
+    ...(f.menu ? [[has(f.menu.action) ? `action:${f.menu.action}` : null, f.menu.label, f.menu.tip ?? f.menu.label] as [string | null, string, string]] : []), ...(ui.map ? [[ui.map.region, 'Map', ui.map.tip] as [string | null, string, string]] : []),
+    ['ui:original', 'Original', 'Show the original screen (F9)'], ['ui:assist', ui.assist ? 'Assist on' : 'Assist off', assistTip, ui.assist]];
+  buttons.forEach(([region, label, tip, on], i) => {
+    const r = { x: 366 + (i % 2) * 134, y: py + 10 + Math.floor(i / 2) * 65, w: 130, h: 62 };
+    stoneButton(s, r, region, label, tip, { hover: inside(r), on }); if (!region) s.region('ui:why', r.x, r.y, r.w, r.h, tip);
+  });
+
+  // --- the title's own message line
+  s.rect(0, 600, INV_W, 30, '#000000');
+  const msg = ui.message; if (msg) s.image(msg.src, msg.x, msg.y, msg.w, msg.h, 0, 603, INV_W, Math.round((msg.h * INV_W) / msg.w));
+
+  s.scaleText(ui.textScale ?? 1);
+  const p = ui.drag?.active ? ui.drag : hover, moving: ItemView | null = ui.drag?.active ? carried ?? held : held;
+  if (moving && p) {
+    if (moving.icon) drawArt(s, moving.icon, { x: p.x - moving.icon.w, y: p.y - moving.icon.h, w: moving.icon.w * 2, h: moving.icon.h * 2 }, 2);
+    else { const t = wrapText(itemTitle(moving), 160, 13)[0]; s.text(p.x + 8, p.y - 6, t, 13, STONE.gold); }
+  } else if (ui.tips !== false) drawTooltip(s, hover, ui.textScale ?? 1, 13);
+  return s;
+}

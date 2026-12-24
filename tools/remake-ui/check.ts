@@ -29,7 +29,14 @@ export function checkGameView(v: GameView): string[] {
   }
   // every action a section names is listed (a slot or a zone cannot offer what the title would not take)
   const named = (id: string | undefined, where: string) => { if (id !== undefined) need(ids.has(id), `${where} names the unlisted action ${id}`); };
-  for (const m of v.party?.members ?? []) named(m.select, `member ${m.id}`);
+  for (const m of v.party?.members ?? []) {
+    for (const id of [m.select, m.activate, m.move, ...(m.badges ?? []).map(b => b.action), ...(m.hands ?? []).flatMap(h => [h.on?.take, h.on?.drop, h.on?.use])]) named(id, `member ${m.id}`);
+  }
+  const f = v.frame;
+  if (f) {
+    for (const id of [...Object.values(f.pad?.on ?? {}), ...(f.choices ?? []).map(c => c.action), f.menu?.action, ...(f.list?.tabs ?? []).map(t => t.action), ...(f.list?.rows ?? []).map(r => r.action), f.list?.open?.action, f.notice?.close, f.inventory]) named(id, 'frame');
+    for (const id of f.rows.flat()) need(v.party.members.some(m => m.id === id), `frame.rows names no member ${id}`);
+  }
   for (const c of v.items?.containers ?? []) { named(c.flip, c.id); for (const s of c.slots) for (const k of ['primary', 'secondary', 'take', 'drop'] as const) named(s.on[k], `${c.id}.${s.id}`); }
   named(v.items?.close, 'items.close'); named(v.map?.knowledge.open, 'map.open'); named(v.map?.close, 'map.close');
   for (const z of v.picture?.zones ?? []) named(z.action, 'picture zone');

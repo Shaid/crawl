@@ -175,3 +175,10 @@ export function stoneButton(s: Scene, r: Rect, region: string | null, label: str
   s.text(r.x + r.w / 2, r.y + (r.h - 14) / 2, label, 14, region ? (o.on ? STONE.gold : STONE.text) : STONE.faint, { bold: true, align: 'center' });
   if (region) s.region(region, r.x, r.y, r.w, r.h, tip);
 }
+
+/** a bar let into the stone, filled to `cur / max` */
+export function stoneGauge(s: Scene, r: Rect, cur: number, max: number, color: string) {
+  s.rect(r.x, r.y, r.w, r.h, '#141416', STONE.dark);
+  const f = Math.max(0, Math.min(1, cur / max)); if (f <= 0) return;
+  const w = Math.max(1, Math.round((r.w - 2) * f)); s.rect(r.x + 1, r.y + 1, w, r.h - 2, color); s.rect(r.x + 1, r.y + 1, w, 2, '#ffffff40');
+}

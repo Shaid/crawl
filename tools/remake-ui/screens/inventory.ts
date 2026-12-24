@@ -9,7 +9,7 @@
 import type { CharView, ContainerView, GameView, ItemView, SlotView } from '../model';
 import { dragPayload, parseDrag } from '../actions';
 import { Scene, wrapText } from '../kit/scene';
-import { cap, drawArt, drawTooltip, plate, STONE, stoneButton, type Rect } from '../kit/widgets';
+import { cap, drawArt, drawTooltip, plate, STONE, stoneButton, stoneGauge, type Rect } from '../kit/widgets';
 
 export const INV_W = 960, INV_H = 630;
 export type InventoryView = Pick<GameView, 'party' | 'items' | 'picture' | 'actions'>;
@@ -94,7 +94,7 @@ export function composeInventory(v: InventoryView, ui: InventoryUi): Scene {
     if (m.portrait) drawArt(s, m.portrait, pr, 2);
     if (!m.alive) { s.rect(pr.x + 4, pr.y + 3, 64, 48, '#000000aa'); s.text(r.x + r.w / 2, pr.y + 20, 'dead', 14, STONE.bad, { align: 'center', bold: true }); }
     s.text(r.x + r.w / 2, r.y + 68, m.name, 14, mine ? STONE.gold : STONE.text, { align: 'center', bold: true, w: r.w - 8 });
-    if (m.hp.max) gauge(s, { x: r.x + 10, y: r.y + 88, w: r.w - 20, h: 10 }, m.hp.cur, m.hp.max, STONE.hp);
+    if (m.hp.max) stoneGauge(s, { x: r.x + 10, y: r.y + 88, w: r.w - 20, h: 10 }, m.hp.cur, m.hp.max, STONE.hp);
     if (mine) s.rect(r.x, r.y, r.w, r.h, undefined, STONE.gold, 2);
     if (act) { s.region(`action:${act}`, r.x, r.y, r.w, r.h, `Show ${m.name}`); s.region(`drop:${act}`, r.x, r.y, r.w, r.h); }
   });
@@ -145,7 +145,7 @@ export function composeInventory(v: InventoryView, ui: InventoryUi): Scene {
     let y = 116;
     for (const [q, color] of [[me.hp, STONE.hp], ...me.gauges.map(g => [g, g.key === 'food' ? STONE.food : g.key === 'energy' ? STONE.energy : '#4a86d9'] as const)] as const) {
       s.text(cx, y, cap(q.label), 13, STONE.dim); if (!q.coarse) s.text(cx + cw2, y, q.max !== undefined ? `${q.cur} / ${q.max}` : String(q.cur), 14, STONE.text, { align: 'right', bold: true });
-      if (q.max) gauge(s, { x: cx, y: y + 17, w: cw2, h: 11 }, q.cur, q.max, color);
+      if (q.max) stoneGauge(s, { x: cx, y: y + 17, w: cw2, h: 11 }, q.cur, q.max, color);
       y += 36;
     }
     y += 2;
@@ -222,10 +222,4 @@ export function composeInventory(v: InventoryView, ui: InventoryUi): Scene {
   if (moving?.icon && at) drawArt(s, moving.icon, { x: at.x - moving.icon.w, y: at.y - moving.icon.h, w: moving.icon.w * 2, h: moving.icon.h * 2 }, 2);
   if (!drag?.active && !held) drawTooltip(s, hover, ui.textScale ?? 1, 13);
   return s;
-}
-
-function gauge(s: Scene, r: Rect, cur: number, max: number, color: string) {
-  s.rect(r.x, r.y, r.w, r.h, '#141416', STONE.dark);
-  const f = Math.max(0, Math.min(1, cur / max)); if (f <= 0) return;
-  const w = Math.max(1, Math.round((r.w - 2) * f)); s.rect(r.x + 1, r.y + 1, w, r.h - 2, color); s.rect(r.x + 1, r.y + 1, w, 2, '#ffffff40');
 }

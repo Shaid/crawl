@@ -20,7 +20,7 @@ export type DrawOp =
   /** a picture the back end resolves by name (`original`: the original-mode frame, 320 x 200), nearest-neighbour scaled */
   | { op: 'image'; src: string; sx: number; sy: number; sw: number; sh: number; dx: number; dy: number; dw: number; dh: number };
 
-export interface Region { id: string; x: number; y: number; w: number; h: number; tip?: string; /** a drag starts here carrying this payload */ drag?: string }
+export interface Region { id: string; x: number; y: number; w: number; h: number; tip?: string; /** a drag starts here carrying this payload */ drag?: string; /** the action id the right button sends here */ alt?: string }
 
 /** the remaster's backing store: 3 x the game's 320 x 200, the same 16:10 shape, so the shell's layout and pointer mapping need no change */
 export const SW = 960, SH = 600;
@@ -116,7 +116,7 @@ export class Scene {
     const f = max > 0 ? Math.max(0, Math.min(1, v / max)) : 0;
     if (f > 0) this.rect(x + 1, y + 1, Math.max(1, Math.round((w - 2) * f)), h - 2, color);
   }
-  region(id: string, x: number, y: number, w: number, h: number, tip?: string, drag?: string) { this.regions.push({ id, x, y, w, h, tip, drag }); }
+  region(id: string, x: number, y: number, w: number, h: number, tip?: string, drag?: string, alt?: string) { this.regions.push({ id, x, y, w, h, tip, drag, ...(alt ? { alt } : {}) }); }
   /** the topmost region at (x, y) (regions laid out later win), optionally only those with a given prefix */
   at(x: number, y: number, prefix?: string): Region | null {
     for (let i = this.regions.length - 1; i >= 0; i--) {
