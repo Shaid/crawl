@@ -25,7 +25,7 @@ import type { W6Bytes } from './combat-screen';
 import type { W6Screen, W6Win, W6PlayWindows } from './screen';
 import { printMessage } from './screen';
 import { centred } from './msgwin';
-import { Run, MD, regionsOf, hitRegion, substitute, type MenuCtx, type MenuWait, type MenuInput } from './combat-menu';
+import { Run, MD, regionsOf, hitRegion, substitute, type MenuCtx, type MenuWait, type MenuInput, type PickNote } from './combat-menu';
 import { spellPick, PD } from './combat-picks';
 import { charges, useOne } from './npc-script';
 import { findEntity } from './entities';
@@ -56,6 +56,7 @@ export interface CampWait {
   regions: [number, number, number, number][];
   /** 'delay': LAB_1DBE's argument (n x 5 frames); 'eye': the power */
   n?: number;
+  pick?: PickNote;
 }
 export type CampInput = MenuInput;
 export type CampGen<T> = Generator<CampWait, T, CampInput>;
@@ -113,13 +114,13 @@ function idle(c: CampCtx, run: Run | null, saved: number): void {
 }
 
 /** LAB_1DB4 (CODE+0x506f8) as the pick's input wait: a mapped key (its index in A4-3088) or, in mouse mode, a click in a region */
-function* campInput(c: CampCtx, run: Run | null, prompt: CampWait['prompt'], member: number): CampGen<{ v: number; click: boolean }> {
+function* campInput(c: CampCtx, run: Run | null, prompt: CampWait['prompt'], member: number, pick?: PickNote): CampGen<{ v: number; click: boolean }> {
   const { m } = c;
   const saved = W(c, CD.torch);
   if (W(c, PD.blink) !== -1) run?.blinkStep();
   m.w16(G(c, MD.clicked), 0);
   for (;;) {
-    const inp = yield { kind: 'input', prompt, member, regions: regionsOf(m, c.a4) };
+    const inp = yield { kind: 'input', prompt, member, regions: regionsOf(m, c.a4), ...(pick ? { pick } : {}) };
     if ('key' in inp) {
       let k = inp.key & 0xff;
       if (k >= 0x61 && k < 0x80) k &= 0xdf;
@@ -150,8 +151,8 @@ class CampRun extends Run {
     super({ s: cc.s, ws: cc.ws, cw: {} as MenuCtx['cw'], m: cc.m, a4: cc.a4, msg: cc.msg, random: cc.random } as MenuCtx);
     this.cc = cc;
   }
-  override *input(prompt: MenuWait['prompt']): Generator<MenuWait, { v: number; click: boolean }, MenuInput> {
-    return yield* (campInput(this.cc, this, prompt as CampWait['prompt'], this.member) as unknown as Generator<MenuWait, { v: number; click: boolean }, MenuInput>);
+  override *input(prompt: MenuWait['prompt'], pick?: PickNote): Generator<MenuWait, { v: number; click: boolean }, MenuInput> {
+    return yield* (campInput(this.cc, this, prompt as CampWait['prompt'], this.member, pick) as unknown as Generator<MenuWait, { v: number; click: boolean }, MenuInput>);
   }
 }
 
@@ -535,7 +536,7 @@ export function* campUse(c: CampCtx, who: number): CampGen<void> {
     s.gotoxy(w1, 7, 3);
     if (onCancel === 1) { s.putsText(w1, cancel, -3); itemRows(c, w2, who, sel, 0); }
     else { s.putsTile(w1, cancel, 3); itemRows(c, w2, who, sel, 1); }
-    const inp = yield* campInput(c, null, 'item', who);
+    const inp = yield* campInput(c, null, 'item', who, { list: Array.from({ length: W(c, CD.listN) }, (_, i) => W(c, CD.list + 2 * i)), sel, off: onCancel === 1 });
     k = inp.v;
     if (W(c, MD.clicked) === 1) {
       if (k === 0) k = 5; else if (k === 1) k = 2; else if (k === 2) k = 4; else if (k === 3) { onCancel = 1; k = 5; }

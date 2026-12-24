@@ -35,6 +35,9 @@ export const ORDER = { fight: 0, parry: 1, equip: 2, spell: 3, use: 4, move: 5, 
  * display only, the engine never stores one), or a stubbed pick's value.
  */
 export type MenuInput = { key: number } | { click: [number, number] } | { tick: true } | { pick: number };
+/** what a pick shows, for a screen that offers the answers itself (view only, nothing of the game reads it): the spell pick's realm (-1 = the cancel cell), the known spells of it and the
+ *  one marked, the spell taken with the power marked and the highest one; the item list with the one marked (`off`: the cursor is on the cancel entry); a skill page and its skills */
+export interface PickNote { realm?: number; list?: readonly number[]; sel?: number; spell?: number; power?: number; max?: number; off?: boolean; page?: number }
 export interface MenuWait {
   kind: 'input' | 'pick';
   /**
@@ -46,6 +49,7 @@ export interface MenuWait {
   member: number;
   /** the region table A4-18592 up to its terminator: [x0, y0, x1, y1] in cells, inclusive */
   regions: [number, number, number, number][];
+  pick?: PickNote;
 }
 export interface MenuCtx {
   s: W6Screen; ws: W6PlayWindows; cw: W6CombatWindows; m: W6Bytes; a4: number; msg: Msg;
@@ -116,12 +120,12 @@ export class Run {
   }
 
   /** LAB_0B09: wait for a mapped key (its index in the key map A4-15180) or, in mouse mode (A4-18598 = 1), a click in a region (its number) */
-  *input(prompt: MenuWait['prompt']): Generator<MenuWait, { v: number; click: boolean }, MenuInput> {
+  *input(prompt: MenuWait['prompt'], pick?: PickNote): Generator<MenuWait, { v: number; click: boolean }, MenuInput> {
     const m = this.m;
     if (this.w(PD.blink) !== -1) this.blinkStep();
     m.w16(this.g(MD.clicked), 0);
     for (;;) {
-      const inp = yield { kind: 'input', prompt, member: this.member, regions: regionsOf(m, this.c.a4) };
+      const inp = yield { kind: 'input', prompt, member: this.member, regions: regionsOf(m, this.c.a4), ...(pick ? { pick } : {}) };
       if ('tick' in inp) { if (this.w(PD.blink) !== -1) this.blinkStep(); continue; }
       if ('key' in inp) {
         let k = inp.key & 0xff;

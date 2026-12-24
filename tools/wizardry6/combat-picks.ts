@@ -172,7 +172,7 @@ export function* spellPick(r: Run, win: W6Win, p: number, after?: (spell: number
         poke(r, PD.blinkStr + 24, [0x63]); W(PD.blinkPen + 2, 5); poke(r, PD.blinkStr, [(realm + 0x23) & 0xff]); W(PD.blinkPen, 0x11);
         redraw = 0;
       }
-      const inp = yield* r.input('realm');
+      const inp = yield* r.input('realm', { realm, list: realm === -1 ? [] : list });
       k = inp.v;
       if (inp.click) {
         if (k === realm) k = 5;
@@ -209,7 +209,7 @@ export function* spellPick(r: Run, win: W6Win, p: number, after?: (spell: number
       W(PD.blinkPen + 2, pen(r, realm));
       spellList(r, w2, realm, sel, 1, count, list);
       costAt(m.u8(row(r, list[sel]!) + 2));
-      const inp = yield* r.input('list');
+      const inp = yield* r.input('list', { realm, list, sel });
       k = inp.v;
       if (inp.click) {
         if (k < 6) { realm = k; k = 1; }
@@ -249,7 +249,7 @@ export function* spellPick(r: Run, win: W6Win, p: number, after?: (spell: number
         costAt(cost);
       }
     }
-    const inp = yield* r.input('power');
+    const inp = yield* r.input('power', { realm, spell, power, max: maxp });
     k = inp.v;
     if (inp.click) {
       if (k + 1 === power) k = 5;

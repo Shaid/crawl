@@ -166,7 +166,7 @@ export function* sheetSpellPick(c: SheetCtx, sheet: W6Win, low: W6Win, ch: numbe
         blink([(realm + 0x23) & 0xff], 0x11, [0x63], 5);
         redraw = 0;
       }
-      k = yield* input(c, 'realm');
+      k = yield* input(c, 'realm', { pick: { realm, list: realm === -1 ? [] : list } });
       if (W(c, MD.clicked) === 1) {
         if (k === realm) k = 5;
         else {
@@ -200,7 +200,7 @@ export function* sheetSpellPick(c: SheetCtx, sheet: W6Win, low: W6Win, ch: numbe
       blink(null, m.u16(G(c, SMD.blinkPen)), load(c, (list[sel]! + SHEET_MAGIC_MSG.spell) & 0xffff), pen(c, realm));
       spellList(c, lw, realm, sel, 1, count, list);
       costAt(m.u8(spellRow(c, list[sel]!) + 2), realm);
-      k = yield* input(c, 'list');
+      k = yield* input(c, 'list', { pick: { realm, list, sel } });
       if (W(c, MD.clicked) === 1) {
         if (k < 6) { realm = k; k = 1; }
         else if (k === 6) { gone(); return -1; }
@@ -239,7 +239,7 @@ export function* sheetSpellPick(c: SheetCtx, sheet: W6Win, low: W6Win, ch: numbe
         costAt(cost, realm);
       }
     }
-    k = yield* input(c, 'power');
+    k = yield* input(c, 'power', { pick: { realm, spell, power, max: maxp } });
     if (W(c, MD.clicked) === 1) {
       if (k + 1 === power) k = 5;
       else { lowlight(); power = k < maxp ? k + 1 : 0; k = power === 0 ? 5 : 0; }

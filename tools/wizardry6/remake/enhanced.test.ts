@@ -30,13 +30,13 @@ const fresh = (seed = 5): W6State => { const st = E.newGame(world, seed, { start
 function shared(st = fresh(), o: { assist?: boolean } = {}) {
   let now = 1000, box: false | 'press' | 'shown' = false, free = true, presses = 0;
   const log: W6Cmd[] = [], queue: W6Cmd[] = [];
-  const src = new W6GameSource({ state: () => st, assist: !!o.assist, now: () => now, surface: { free: () => free, up: () => st.mode === 'explore' || st.mode === 'options', line: () => false, box: () => box, press: () => { presses++; }, send: c => { queue.push(c); return true; } } });
+  const src = new W6GameSource({ state: () => st, assist: !!o.assist, now: () => now, surface: { free: () => free, up: () => st.mode === 'explore' || st.mode === 'options' || st.mode === 'camp', line: () => false, box: () => box, press: () => { presses++; }, send: c => { queue.push(c); return true; } } });
   const scr = new SharedScreens(src); scr.assist = !!o.assist; scr.frameHeight = 600; scr.toolRow = true;
   const tick = () => { now += 100; const q = queue.splice(0); if (q.length) { log.push(...q); E.step(st, q); } src.resume(); };
   const settle = () => { for (let k = 0; k < 12; k++) tick(); };
   const find = (id: string) => { const r = scr.compose()?.regions.find(q => q.id === id); if (!r) throw new Error(`no region ${id}`); return r; };
   const ev = (type: 'down' | 'up' | 'move', x: number, y: number, button: 'left' | 'right' = 'left') => scr.pointer({ type, x, y, button }, now);
-  const click = (id: string) => { const r = find(id), x = r.x + r.w / 2, y = r.y + r.h / 2; ev('move', x, y); ev('down', x, y); const out = ev('up', x, y); settle(); return out; };
+  const click = (name: string) => { const r = find(/^(action|plan|ui|drop):/.test(name) ? name : `action:${name}`), x = r.x + r.w / 2, y = r.y + r.h / 2; ev('move', x, y); ev('down', x, y); const out = ev('up', x, y); settle(); return out; };
   return { st, src, scr, log, queue, tick, settle, find, ev, click,
     set: (q: { box?: typeof box; free?: boolean }) => { if (q.box !== undefined) box = q.box; if (q.free !== undefined) free = q.free; }, presses: () => presses,
     right: () => { ev('down', 400, 560, 'right'); settle(); }, has: (id: string) => !!scr.compose()?.regions.some(q => q.id === id),
@@ -45,7 +45,7 @@ function shared(st = fresh(), o: { assist?: boolean } = {}) {
 /** the original surface: a click on the k-th region of the wait */
 function original(st = fresh()) {
   const run = (c: W6Cmd) => { log.push(c); E.step(st, [c]); }, log: W6Cmd[] = [];
-  return { st, log, run, opt: () => run({ kind: 'options', paced: true }), region: (k: number) => { const r = E.view(st).options!.wait!.regions[k]!; run({ kind: 'menuClick', x: r[0] * 8 + 4, y: r[1] * 8 + 4 }); }, key: (key: number) => run({ kind: 'menuKey', key }) };
+  return { st, log, run, opt: () => run({ kind: 'options', paced: true }), region: (k: number) => { const v = E.view(st), r = (st.mode === 'camp' ? v.camp!.wait! : v.options!.wait!).regions[k]!; run({ kind: 'menuClick', x: r[0] * 8 + 4, y: r[1] * 8 + 4 }); }, key: (key: number) => run({ kind: 'menuKey', key }) };
 }
 /** a sheet command's region: its place among the entries the game shows now */
 const cmdAt = (o: { st: W6State }, k: number) => (E.view(o.st).options!.wait as unknown as { items: readonly number[] }).items.indexOf(k);
@@ -62,12 +62,15 @@ function shot(name: string, s: ReturnType<typeof shared>) {
 const whole = (s: ReturnType<typeof shared>) => { expect(checkGameView(s.src.snapshot()).join('; ')).toBe(''); for (const r of s.scr.compose()!.regions) if (/^(action|plan):/.test(r.id)) expect(s.src.actions().some(a => a.id === r.id.replace(/^action:/, '')), r.id).toBe(true); };
 
 describe('W6 shared screens: the waits (no data)', () => {
-  it('only the questions this adapter lays out have a site; NULL CONTROL: the bag, skills, names and pickers have none', () => {
+  it('only the questions this adapter lays out have a site; NULL CONTROL: names, the disk list and a wait that does not say what it shows have none', () => {
     const w = (prompt: string, ask?: number, kind = 'input') => ({ kind, prompt, regions: [], items: [0], ask }) as never;
     expect(siteOf('explore', null, true)).toBe('explore');
     expect(siteOf('options', w('menu', OPT_MSG.items), true)).toBe('options.menu'); expect(siteOf('options', w('menu', SHEET_MSG.items), true)).toBe('sheet.menu');
     expect(siteOf('options', w('item', SHEET_MSG.drop), true)).toBe('sheet.item'); expect(siteOf('options', w('number', SHEET_MSG.gold, 'line'), true)).toBe('sheet.gold');
-    for (const q of [w('menu', 1), w('item', SHEET_MSG.bagAdd), w('item', SHEET_MSG.bagDrop), w('bag', SHEET_MSG.bagItems), w('name', undefined, 'line'), w('realm'), w('pick', 1), w('config'), w('page')]) expect(siteOf('options', q, true)).toBeNull();
+    expect(siteOf('options', w('item', SHEET_MSG.bagAdd), true)).toBe('sheet.item'); expect(siteOf('options', w('item', SHEET_MSG.bagDrop), true)).toBe('bag.item'); expect(siteOf('options', w('bag', SHEET_MSG.bagItems), true)).toBe('bag.menu'); expect(siteOf('options', w('page', undefined, 'press'), true)).toBe('sheet.text');
+    for (const m of ['options', 'camp']) expect(siteOf(m, { ...(w('list') as object), pick: {} } as never, true)).toBe('spell.list'); expect(siteOf('camp', w('pick'), true)).toBe('camp.who');
+    expect(siteOf('camp', w('eye'), true)).toBeNull(); expect(siteOf('npc', { ...(w('list') as object), pick: {} } as never, true)).toBeNull();
+    for (const q of [w('menu', 1), w('name', undefined, 'line'), w('realm'), w('pick', 1), w('config'), w('page')]) expect(siteOf('options', q, true)).toBeNull();
     expect(siteOf('options', w('menu', SHEET_MSG.items), false)).toBeNull(); expect(siteOf('combat', w('menu', SHEET_MSG.items), true)).toBeNull();
   });
 });
@@ -112,13 +115,68 @@ describe.skipIf(!have)('W6 shared screens (retail data)', () => {
     s.click('action:num.enter'); if (s.src.site() === 'sheet.item') s.click('action:row.none'); expect(s.src.site()).toBe('sheet.menu'); s.right();
     expect([gold(0), gold(1)]).toEqual([a - 12, b + 12]);
   });
-  it('the options stay on the exploring screen: search, the order picks on the cards, casting hands over to the original', () => {
+  it('the options stay on the exploring screen: search, the order picks on the cards, the disk list hands over to the original', () => {
     const s = shared(), o = original(); s.click(OPTION(OPT.search)); o.opt(); o.region(OPT.search); expect(s.log).toEqual(o.log); expect(save(s.st)).toBe(save(o.st));
     s.click(OPTION(OPT.order)); expect(s.src.site()).toBe('options.pick'); whole(s); shot('order', s);
     const names = s.src.party().members.map(m => m.name); s.click('action:pick.1'); while (s.src.site() === 'options.pick') s.click('action:pick.0');
     expect(s.src.party().members.map(m => m.name)).toEqual([names[1], names[0], ...names.slice(2)]);
     s.click(OPTION(OPT.spell)); expect(s.src.site()).toBe('options.pick'); s.right(); expect(s.st.mode).toBe('explore');   // nobody
     s.click(OPTION(OPT.disk)); expect(s.st.mode).toBe('options'); expect(s.scr.screen()).toBeNull();
+  });
+  // --- the spell pick, using, the bag, skills, examine
+  const SP = (k: number, o: number) => A4 - 31698 + 6 * k + o, HEAL = 64;
+  /** member `who` knows `n` spells of the heal spell's realm  and one of another realm, with points for low powers only */
+  const mage = (who = 0, points = 10) => {
+    const st = fresh(), m = st.m, p = P(who), realm = m.u8(SP(HEAL, 0)), all = Array.from({ length: 82 }, (_, k) => k), of = (r: number) => all.filter(k => m.u8(SP(k, 0)) === r && m.u8(SP(k, 2)) > 0 && m.u8(SP(k, 2)) <= points);
+    for (let k = 0; k < 11; k++) m.w8(p + 392 + k, 0);
+    const list = [HEAL, ...of(realm).filter(k => k !== HEAL).slice(0, 4)].sort((a, b) => a - b), other = (realm + 1) % 6; for (const k of [...list, of(other)[0]!]) m.w8(p + 392 + (k >> 3), m.u8(p + 392 + (k >> 3)) | (1 << (k & 7)));
+    m.w16(p + 36, 9); for (let r = 0; r < 6; r++) { m.w16(p + 40 + 4 * r, points); m.w16(p + 42 + 4 * r, 60); } for (const o of [292, 293, 417]) m.w8(p + o, 0); m.w16(p + 28, m.u16(p + 30)); m.w16(P(1) + 24, 1);
+    return { st, realm, other, list, at: list.indexOf(HEAL) };
+  };
+  const rowsOf = (s: ReturnType<typeof shared>) => s.src.sheet()!.choose!.rows;
+  /** the clicks the original needs for the same: the realm (twice when it is not the first), down to the spell, take it, the power twice (once for the first), the member */
+  const cast = (o: ReturnType<typeof original>, realm: number, down: number, power: number, who: number) => { if (realm) o.region(realm); o.region(realm); for (let k = 0; k < down; k++) o.region(8); o.region(9); if (power > 1) o.region(power - 1); o.region(power - 1); o.region(who); };
+  it('casting while exploring: the realm\'s spells in one list, a press takes one; the power with its cost, the member; the same commands and save bytes as the clicks', () => {
+    const q = mage(), s = shared(q.st), o = original(mage().st), before = q.st.m.u16(P(0) + 40 + 4 * q.realm);
+    s.click(OPTION(OPT.spell)); s.click('action:pick.0'); o.opt(); o.region(OPT.spell); o.region(0); expect(s.st.mode).toBe('camp'); expect(s.src.site()).toBe('spell.realm'); expect(s.scr.screen()).toBe('sheet'); whole(s); shot('spell-realm', s);
+    if (q.realm) s.click(`action:spell.realm.${q.realm}`); expect(rowsOf(s).length).toBe(q.list.length); whole(s); shot('spell-list', s);
+    const down = q.at; expect(q.list.length).toBeGreaterThan(2); s.click(rowsOf(s)[down]!.action!); expect(s.src.site()).toBe('spell.power'); whole(s); shot('spell-power', s);
+    const cost = q.st.m.u8(SP(HEAL, 2)); for (const [k, b] of s.src.sheet()!.ask!.buttons.slice(0, -1).entries()) expect(!!b.action, `power ${k + 1}`).toBe(cost * (k + 1) <= 10); expect(cost * 6).toBeGreaterThan(10);
+    s.click(s.src.sheet()!.ask!.buttons[1]!.action!); expect(s.src.site()).toBe('camp.who'); expect(s.src.party().members.every(m => m.asked)).toBe(true); whole(s); s.click('action:who.1');
+    cast(o, q.realm, down, 2, 1); expect(s.log).toEqual(o.log); expect(s.st.mode).toBe('explore'); expect(save(s.st)).toBe(save(o.st)); expect(before - s.st.m.u16(P(0) + 40 + 4 * q.realm)).toBe(2 * cost); expect(s.st.m.u16(P(1) + 24)).toBeGreaterThan(1);
+  });
+  it('the same pick from the character page; back out of it at every stage charges nothing', () => {
+    const q = mage(), s = shared(q.st), o = original(mage().st), pool = () => s.src.party().members[0]!.facts; s.click(PAGE(0)); o.opt(); o.region(OPT.review); o.region(0); const was = pool();
+    const open = () => { s.click(`action:sheet.${SHEET.spell}`); if (q.realm) s.click(`action:spell.realm.${q.realm}`); };
+    open(); s.right(); expect(s.src.site()).toBe('sheet.menu'); open(); s.click(rowsOf(s)[1]!.action!); s.right(); expect(s.src.site()).toBe('sheet.menu'); expect(pool()).toEqual(was); s.log.length = 0;
+    open(); s.click(rowsOf(s)[q.at]!.action!); s.click(s.src.sheet()!.ask!.buttons[0]!.action!); expect(s.src.site()).toBe('sheet.who'); whole(s); s.click('action:who.1'); expect(s.src.site()).toBe('sheet.menu');
+    o.log.length = 0; o.region(cmdAt(o, SHEET.spell)); cast(o, q.realm, q.at, 1, 1); expect(s.log).toEqual(o.log); expect(pool()).not.toEqual(was);
+  });
+  it('a row is taken wherever the game\'s cursor stands: moved by the keyboard, or on its cancel entry; another realm from inside a list', () => {
+    const q = mage(), s = shared(q.st); s.click(OPTION(OPT.spell)); s.click('action:pick.0'); if (q.realm) s.click(`action:spell.realm.${q.realm}`);
+    E.step(s.st, [{ kind: 'menuKey', key: 13 }, { kind: 'menuKey', key: MENU_KEYS.ArrowDown! }, { kind: 'menuKey', key: MENU_KEYS.ArrowDown! }]); expect(s.src.site()).toBe('spell.list'); expect(rowsOf(s).findIndex(r => r.on)).toBe(2); whole(s);
+    s.click(`action:spell.realm.${q.other}`); expect(s.src.site()).toBe('spell.realm'); expect(rowsOf(s).length).toBe(1); s.click(`action:spell.realm.${q.realm}`);
+    E.step(s.st, [{ kind: 'menuKey', key: 13 }, { kind: 'menuKey', key: MENU_KEYS.ArrowDown! }]); s.click(rowsOf(s)[0]!.action!); const pick = E.view(s.st).camp!.wait!.pick!; expect(pick.spell).toBe(q.list[0]); s.right(); expect(s.st.mode).toBe('explore');
+    s.click(OPTION(OPT.use)); s.click('action:pick.0'); expect(s.src.site()).toBe('camp.item'); expect(rowsOf(s).length).toBe(3); whole(s); shot('use', s);
+    E.step(s.st, [{ kind: 'menuKey', key: MENU_KEYS.ArrowLeft! }]); expect(s.src.sheet()!.closeOn).toBe(true); expect(s.src.actions().find(a => a.id === 'thing.to.2')!.cmd).toHaveLength(3); expect(s.src.actions().find(a => a.id === 'thing.to.0')!.cmd).toHaveLength(1);
+    s.right(); expect(s.st.mode).toBe('explore');
+  });
+  it('using a thing from the open list: the same commands and save bytes as the clicks', () => {
+    const s = shared(), o = original(); s.click(OPTION(OPT.use)); s.click('action:pick.0'); s.click(rowsOf(s)[2]!.action!); o.opt(); o.region(OPT.use); o.region(0); o.region(2); o.region(2); o.region(0);
+    expect(s.log).toEqual(o.log); expect(save(s.st)).toBe(save(o.st));
+  });
+  it('the bag: by the buttons and by drags between the lists and to the well; the same commands and save bytes as the clicks', () => {
+    const s = shared(), o = original(), bagAt = (k: number) => cmdAt(o, k); s.click(PAGE(0)); o.opt(); o.region(OPT.review); o.region(0); s.click(`action:sheet.${SHEET.bag}`); o.region(cmdAt(o, SHEET.bag));
+    const n = () => [s.src.sheet()!.worn.slots.filter(q => q.item).length, s.src.sheet()!.carried.slots.filter(q => q.item).length]; expect(s.src.site()).toBe('bag.menu'); expect(n()).toEqual([0, 3]); whole(s);
+    s.click('action:bag.0'); whole(s); s.click('action:row.1'); o.region(bagAt(0)); o.region(1); expect(n()).toEqual([1, 2]); expect(s.log).toEqual(o.log);
+    s.drag('row.0', 'drop:bag'); o.region(bagAt(0)); o.region(0); expect(n()).toEqual([2, 1]); whole(s); shot('bag', s);
+    s.drag('bagrow.1', 'drop:carried'); o.region(bagAt(1)); o.region(1); expect(n()).toEqual([1, 2]); s.drag('bagrow.0', 'drop:discard'); o.region(bagAt(2)); o.region(0); expect(n()[0]).toBeLessThanOrEqual(1);
+    s.right(); o.region(bagAt(3)); expect(s.src.site()).toBe('sheet.menu'); expect(s.src.sheet()!.worn.id).toBe('worn'); s.right(); o.region(cmdAt(o, SHEET.exit)); expect(s.log).toEqual(o.log); expect(save(s.st)).toBe(save(o.st));
+  });
+  it('the skill pages and examine: looked at and left, nothing changed', () => {
+    const s = shared(); s.click(PAGE(0)); s.click(`action:sheet.${SHEET.skill}`); expect(s.src.site()).toBe('sheet.skills'); whole(s); shot('skills', s); const one = rowsOf(s).map(r => r.label); s.click('action:skill.1'); expect(rowsOf(s).map(r => r.label)).not.toEqual(one); whole(s);
+    s.right(); expect(s.src.site()).toBe('sheet.menu'); s.click(`action:sheet.${SHEET.examine}`); s.click('action:row.0'); expect(s.src.site()).toBe('sheet.text'); expect(s.src.sheet()!.text!.src).toBe('original'); whole(s); shot('examine', s); s.click('action:text.on'); expect(s.src.site()).toBe('sheet.menu');
+    const still = (st: W6State) => save(st).replace(/"tick":\d+/, ''); s.right(); expect(still(s.st)).toBe(still((() => { const o = original(); o.opt(); o.region(OPT.review); o.region(0); o.region(cmdAt(o, SHEET.exit)); return o.st; })()));
   });
   it('one press per question, none while the game is busy; NULL CONTROL: a plan is dropped by another press', () => {
     const s = shared(); const press = (id: string) => s.src.perform(id);

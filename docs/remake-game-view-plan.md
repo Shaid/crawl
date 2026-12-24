@@ -538,10 +538,15 @@ its own; `game-view.ts` (`W6GameSource`) fills the sections; `SharedScreens` run
   (`items`, `ask`, `at`: view only), so nothing is worked out from the picture.
 - *Several presses are guarded plans* (a card opens a page = options menu, its entry, the member): each goes out only at its question, one per question, and any other input drops the rest.
 - *The page is read from the replay's layer*, since the options menu commits only when it ends.
-- *What the shared screens do not lay out stays the original's:* the spell pickers, bag, examine, skills, edit, the disk list, rest, locks, fights, meetings, chests, the menus of a new game, and the sheet an equip order opens in a fight.
+- *Second round (same day):* the spell pick (exploring and on the page), the use pick, the bag, the skill pages, examine and the text pages stand on the character page (`SheetView.choose`, `SheetView.text`).
+  The game's pick is one cursor in a short window; here the whole list is open, and a press on a row sends the game's own arrows to it and takes it (`spell.to.<n>`, worked out when the press goes out, so the
+  keyboard may have moved the cursor before). The waits say what they show (`PickNote`, view only). A spell or power dearer than the points left takes no press (the game lets it be marked and refuses it).
+  The bag stands in the place of what is worn; items are dragged between the two lists or to the well. Examine and the text pages are cut from the live picture.
+- *What the shared screens do not lay out stays the original's:* edit, the disk list, WIZARD EYE's map, rest, locks, fights, meetings, chests, the menus of a new game, and the sheet an equip order opens in a fight.
 - *Messages* are shown in place: the message window over the pad, the line of row 18 and the effect strip above the view are cut from the live picture.
 - *Items:* what is worn is not dragged, because the game neither drops nor trades it. Equip has no drag: the game takes everything off first and asks for each place.
 - *Assist:* the facing (the game shows it only while its spell works), the square, stamina as numbers.
 
 **Checked.** `enhanced.test.ts`: same commands and save bytes as clicks on the original for walking, a page, drop, trade and search; same commands for equip; gold typed on the pad; looking changes nothing. A browser pass (walk, page,
-equip, a message, the wall line, assist, F9, the hand-over to the spell picker). **Not checked.** Touch, drags in a browser, a whole game.
+equip, a message, the wall line, assist, F9; second round: a cast, the bag, skills, examine, and drags into the bag, out of it and onto a card). Second round in the test: casting and using while exploring and the bag
+give the same commands and save bytes as clicks; casting on the page the same commands. **Not checked.** Touch, the text pages, a whole game.

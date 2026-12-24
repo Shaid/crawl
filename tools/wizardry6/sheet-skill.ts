@@ -76,14 +76,14 @@ export function* skillView(c: SheetCtx, low: W6Win, ch: number): SheetGen<void> 
   const win = s.create(0x14, 4, 0x14, 0x10, 0x19, -1, 0, 0);
   let page = 0;
   do {
-    skillPage(c, win, ch, page, []);
+    const map: number[] = [], n = skillPage(c, win, ch, page, map);
     const flags = [1, 1, 1, 1, 1, -1];
     flags[page] = 0;
     if (!sp) flags[2] = 0;
     const sel = positionOf(flags, page + 1 === 2 && !sp ? page + 2 : page + 1);
     s.fill(low, 0x20, 3, 0);
     s.redraw(low);
-    page = yield* menu(c, low, SKILL_MSG.pages, flags, 2, 1, 10, 2, 5, sel, 'menu');
+    page = yield* menu(c, low, SKILL_MSG.pages, flags, 2, 1, 10, 2, 5, sel, 'menu', { page, list: map.slice(0, n) });
   } while (page !== 4);
   s.fill(low, 0x20, 3, 0);
   s.destroy(win, 1);

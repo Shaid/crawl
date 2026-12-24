@@ -14,7 +14,7 @@ import type { W6Bytes } from './combat-screen';
 import { blankLine } from './combat-screen';
 import type { W6Screen, W6Win, W6PlayWindows, W6StatusTables } from './screen';
 import { memberBoxAt, printMessage } from './screen';
-import { MD, regionsOf, hitRegion, type MenuInput } from './combat-menu';
+import { MD, regionsOf, hitRegion, type MenuInput, type PickNote } from './combat-menu';
 import { load } from './options-menu';
 import { deriveStats, equipClear, equipCandidates, equipRow, equipReorder, equipPower, dropRow, type EquipCtx, type EquipTables } from './equip';
 import type { W6Rng } from './rules';
@@ -44,10 +44,12 @@ export interface SheetWait {
   /** for a screen that offers the answers itself (view only, nothing of the game reads it): what each region stands for (an item of the list, a row, a member; -1 = none),
    *  the message the question is, and the entry the keyboard's cursor is on (absent while the pointer is used) */
   items?: readonly number[]; ask?: number; at?: number;
+  /** what a pick shows (combat-menu.ts) */
+  pick?: PickNote;
   /** a line being typed: what stands there */
   typed?: string;
 }
-export type WaitNote = Pick<SheetWait, 'items' | 'ask' | 'at'>;
+export type WaitNote = Pick<SheetWait, 'items' | 'ask' | 'at' | 'pick'>;
 export type SheetGen<T> = Generator<SheetWait, T, MenuInput>;
 
 export interface SheetCtx {
@@ -209,7 +211,7 @@ function* typed(c: SheetCtx, win: W6Win, id: number, width: number): SheetGen<nu
 
 /** LAB_1298 (CODE+0x30bca): the items of `flags` (1 = shown, -1 = end) from message `base`, `rows` to a column; returns the item's index */
 export function* menu(c: SheetCtx, win: W6Win, base: number, flags: readonly number[], x0: number, y0: number, colStep: number, rows: number, colour: number,
-  sel: number, prompt: SheetWait['prompt']): SheetGen<number> {
+  sel: number, prompt: SheetWait['prompt'], pick?: PickNote): SheetGen<number> {
   const { s } = c;
   const pos = (n: number) => ({ x: trunc(n / rows) * colStep + x0, y: (n % rows) + y0 });
   const bufs: Uint8Array[] = [], map: number[] = [];
@@ -229,7 +231,7 @@ export function* menu(c: SheetCtx, win: W6Win, base: number, flags: readonly num
   let k = 0;
   do {
     if (W(c, MD.mouse) === 0) { const { x, y } = pos(sel); at(c, win, x, y); s.putsText(win, bufs[sel]!, -colour); }
-    k = yield* input(c, prompt, { items: map, ask: base, at: map[sel] });
+    k = yield* input(c, prompt, { items: map, ask: base, at: map[sel], ...(pick ? { pick } : {}) });
     if (W(c, MD.clicked) === 1) { sel = k; k = 5; continue; }
     if (k === 1) { if (sel - rows >= 0) { normal(sel); sel -= rows; } }
     else if (k === 2) { if (sel % rows > 0) { normal(sel); sel--; } }

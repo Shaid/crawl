@@ -38,7 +38,8 @@ export function checkGameView(v: GameView): string[] {
     for (const id of f.rows.flat()) need(v.party.members.some(m => m.id === id), `frame.rows names no member ${id}`);
   }
   for (const b of [...(f?.commands ?? []), ...(f?.ask?.buttons ?? []), ...(v.sheet?.commands ?? []), ...(v.sheet?.ask?.buttons ?? [])]) named(b.action, `the button ${b.label}`);
-  named(f?.inventory, 'frame.inventory'); named(f?.notice?.close, 'frame.notice'); named(v.sheet?.close, 'sheet.close');
+  named(f?.inventory, 'frame.inventory'); named(f?.notice?.close, 'frame.notice'); named(v.sheet?.close, 'sheet.close'); named(v.sheet?.text?.close, 'sheet.text');
+  for (const r of [...(v.sheet?.choose?.tabs ?? []), ...(v.sheet?.choose?.rows ?? [])]) named(r.action, `the choice ${r.label}`);
   for (const c of v.sheet ? [v.sheet.worn, v.sheet.carried] : []) for (const s of c.slots) named(s.on.primary, `${c.id}.${s.id}`);
   for (const c of v.items?.containers ?? []) { named(c.flip, c.id); for (const s of c.slots) for (const k of ['primary', 'secondary', 'take', 'drop'] as const) named(s.on[k], `${c.id}.${s.id}`); }
   named(v.items?.close, 'items.close'); named(v.map?.knowledge.open, 'map.open'); named(v.map?.close, 'map.close');

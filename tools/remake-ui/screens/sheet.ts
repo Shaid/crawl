@@ -52,7 +52,12 @@ export function composeSheet(v: SheetSections, ui: SheetUi): Scene {
 
   // --- what is worn and carried, or the spell book in its place
   const foot = page.y + page.h, buttons = foot - 42, wellY = buttons - 38;
-  if (q.book) book(s, q.book, { x: COL[0], y: 100, w: 410, h: wellY + 26 - 100 }, has, inside);
+  if (q.text) {
+    const t = q.text, r = { x: COL[0], y: 100, w: 410, h: wellY + 26 - 100 }, k = Math.min((r.w - 8) / t.w, (r.h - 34) / t.h), w = Math.round(t.w * k), h = Math.round(t.h * k), y = r.y + Math.floor((r.h - 26 - h) / 2);
+    plate(s, r, '#000000', true); s.image(t.src, t.x, t.y, t.w, t.h, r.x + Math.floor((r.w - w) / 2), y, w, h);
+    if (has(t.close)) { s.text(r.x + r.w / 2, r.y + r.h - 20, 'Press to go on (Return)', 12, STONE.dim, { align: 'center' }); s.region(regionOf(t.close), r.x, r.y, r.w, r.h); }
+  } else if (q.choose) choose(s, q.choose, { x: COL[0], y: 98, w: 410, h: wellY + 26 - 98 }, has, inside);
+  else if (q.book) book(s, q.book, { x: COL[0], y: 100, w: 410, h: wellY + 26 - 100 }, has, inside);
   else {
     const rh = Math.min(48, Math.floor((wellY - 8 - 120) / Math.max(q.worn.slots.length, q.carried.slots.length, 1)));
     ([q.worn, q.carried] as ContainerView[]).forEach((c, k) => {
@@ -116,6 +121,31 @@ function row(s: Scene, q: SlotView, r: Rect, has: (id: string | undefined) => id
   }
   const tip = q.item ? [q.label ?? '', q.item.name ?? '', ...itemFacts(q.item, party), q.item.tip ?? ''].filter(Boolean).join('. ') : [q.label, 'Empty'].filter(Boolean).join('. ');
   s.region(act ? regionOf(act) : 'ui:item', r.x, r.y, r.w, r.h, tip, q.item && q.drag ? q.drag : undefined);
+}
+
+/** a list to choose from: its tabs in a row, then the rows, in two columns when there are many */
+function choose(s: Scene, c: NonNullable<SheetView['choose']>, r: Rect, has: (id: string | undefined) => id is string, inside: (r: Rect) => boolean) {
+  s.text(r.x + 2, r.y + 3, c.label, 13, STONE.gold, { bold: true, w: r.w - 4 });
+  let y = r.y + 22; const tabs = c.tabs ?? [], tw = Math.floor((r.w - (tabs.length - 1) * 4) / Math.max(1, tabs.length));
+  tabs.forEach((t, i) => {
+    const q = { x: r.x + i * (tw + 4), y, w: tw, h: t.note !== undefined ? 36 : 26 }, act = has(t.action) ? t.action : null;
+    plate(s, q, t.on ? STONE.slot : inside(q) && act ? '#62656d' : STONE.face, t.on);
+    s.text(q.x + q.w / 2, q.y + 6, t.label, 12, t.on ? STONE.gold : act ? STONE.text : STONE.faint, { align: 'center', w: q.w - 4, bold: t.on });
+    if (t.note !== undefined) s.text(q.x + q.w / 2, q.y + 21, t.note, 11, STONE.dim, { align: 'center', w: q.w - 4 });
+    s.region(act ? regionOf(act) : 'ui:tab', q.x, q.y, q.w, q.h);
+  });
+  if (tabs.length) y += (tabs[0].note !== undefined ? 36 : 26) + 8;
+  const foot = c.foot ? 20 : 0, cols = c.rows.length > 14 ? 2 : 1, n = Math.ceil(c.rows.length / cols), cw = Math.floor((r.w - (cols - 1) * 6) / cols), rh = Math.min(30, Math.floor((r.y + r.h - foot - y) / Math.max(1, n)));
+  if (!c.rows.length && c.empty) s.text(r.x + 2, y + 8, c.empty, 14, STONE.dim, { w: r.w - 4 });
+  c.rows.forEach((t, i) => {
+    const q = { x: r.x + Math.floor(i / n) * (cw + 6), y: y + (i % n) * rh, w: cw, h: rh - 3 }, act = has(t.action) ? t.action : null, ty = q.y + (q.h - 13) / 2;
+    plate(s, q, act && inside(q) ? '#3a3c42' : STONE.slot, true); if (t.on || (act && inside(q))) s.rect(q.x, q.y, q.w, q.h, undefined, t.on ? STONE.gold : STONE.text, 2);
+    if (t.icon) drawArt(s, t.icon, { x: q.x + 5, y: q.y + 2, w: 24, h: q.h - 4 }, 2);
+    s.text(q.x + (t.icon ? 34 : 10), ty, t.label, 13, act || !c.rows.some(k => k.action) ? STONE.text : STONE.faint, { w: q.w - (t.icon ? 42 : 18) - (t.note ? 7 * t.note.length + 8 : 0) });
+    if (t.note) s.text(q.x + q.w - 8, ty, t.note, 13, STONE.dim, { align: 'right' });
+    s.region(act ? regionOf(act) : 'ui:choice', q.x, q.y, q.w, q.h, t.tip);
+  });
+  if (c.foot) s.text(r.x + 2, r.y + r.h - 14, c.foot, 12, STONE.dim, { w: r.w - 4 });
 }
 
 function book(s: Scene, b: NonNullable<SheetView['book']>, r: Rect, has: (id: string | undefined) => id is string, inside: (r: Rect) => boolean) {
