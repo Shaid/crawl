@@ -28,6 +28,7 @@ import type { LootItem } from '../endcombat';
 import { RD, roundEnd, roundStart, type RoundCtx, type RoundUi } from '../round-end';
 import type { W6RoundText } from '../round-text';
 import { VD } from '../victory';
+import { giveItem } from '../divvy';
 import { canAct, pickLock } from '../thief';
 import { runPartyMenu, pictureBank, type PartyDeps, type PartyInfo, type PartyRun, type PartyTarget } from './party-run';
 import type { PmPictures } from '../party-menu';
@@ -138,6 +139,8 @@ export type W6Cmd =
   | { kind: 'meet'; npc: number }
   /** Esc at a typed line of a meeting (remake addition, the game has no such exit): ends a talk; at a question asked until it is answered the party turns back */
   | { kind: 'npcLeave' }
+  /** Esc at the hand-out screen when an item that must be taken fits in nobody's pack (remake addition, the game has no way out): everything is put back, the treasure stays */
+  | { kind: 'lootLeave' }
   | { kind: 'warp'; level: number; x: number; y: number; facing?: number }
   /** party formation from the roster (LAB_0410 add, LAB_0413 remove) and roster delete (LAB_125C) */
   | { kind: 'partyAdd'; slot: number }
@@ -1271,6 +1274,39 @@ function startChest(st: W6State, mask: number, treasure: number, emit: Emit): vo
   st.m.w16(G(-15296), treasure);
   beginTreasure(st, 'chest', emit, { rec });
 }
+/**
+ * Whether the hand-out screen of `run` cannot be left: an entry with the must-take flag that no member has room for (tried with the game's own routine on the run's
+ * throwaway memory). Only where the treasure can wait: a spot (or the debug chest); a won fight's find would be lost.
+ */
+function lootStuck(st: W6State, run: ChestRun): boolean {
+  const flow = st.chest!.screen.flow;
+  if (run.wait?.prompt !== 'loot' || (flow !== 'spot' && flow !== 'chest')) return false;
+  const list = lootList(st, run.mem), item = lootItem(st.world);
+  if (!list.some(l => l.mustTake)) return false;
+  return list.some((l, k) => {
+    if (!l.mustTake) return false;
+    for (let who = 0; who < partySize(st.m); who++) {
+      const t = chestRun(st);   // a fresh copy for each try: a success writes
+      if (giveItem({ ...ctx(st), m: t.mem as unknown as Mem, rng: t.rng }, who, k, item) !== -1) return false;
+    }
+    return true;
+  });
+}
+/**
+ * The way out of a stuck hand-out (remake addition, the user's decision 2026-12-24): nothing the screen did is committed, as with a chest left unopened, so the treasure is
+ * still there when the party comes back with room.
+ */
+function leaveStuckLoot(st: W6State, emit: Emit): void {
+  const run = chestRun(st);
+  if (run.wait?.prompt !== 'loot') { emit('refused', { why: 'at a chest', cmd: 'lootLeave' }); return; }
+  if (!lootStuck(st, run)) { emit('refused', { why: 'choose the exit on the screen', cmd: 'lootLeave' }); return; }
+  const spot = st.chest!.spot;
+  st.chest = null;
+  st.m.w16(G(-15296), 0xffff); st.m.w16(G(VD.state), 5);
+  if (spot !== undefined) st.m.w16(G(-18148), spot + 1);   // the scan goes on behind the spot (LAB_1DA4's own step); coming back to the square starts it again
+  emit('loot-put-back');
+  toExplore(st, emit, false);
+}
 /** one input to the module (null: run to the first wait); at its end the writes and the generator are committed and the level-up screens follow (state 0x16) */
 function doChest(st: W6State, input: ChestScreenInfo['inputs'][number] | null, emit: Emit): void {
   const ch = st.chest!, info = ch.screen;
@@ -1368,6 +1404,7 @@ function stepCmd(st: W6State, cmd: W6Cmd, emit: Emit): void {
     case 'chest':
       if (cmd.kind === 'menuKey') return doChest(st, { key: cmd.key & 0xff }, emit);
       if (cmd.kind === 'menuClick') return doChest(st, { click: [cmd.x | 0, cmd.y | 0] }, emit);
+      if (cmd.kind === 'lootLeave') return leaveStuckLoot(st, emit);
       return refuse('at a chest');
     default: break;
   }
@@ -1723,7 +1760,8 @@ export interface W6View {
   /** the found items while the hand-out screen waits */
   loot: LootEntry[];
   /** the treasure module ('chest' mode): the letters guessed so far and what it waits for (the command menu, the member pick, the trap list, the spell pick; with its regions) */
-  chest: { letters: string; wait: ChestWait | null } | null;
+  /** `stuck`: an item that must be taken fits nowhere; Esc (`lootLeave`) puts everything back */
+  chest: { letters: string; wait: ChestWait | null; stuck?: boolean } | null;
   /** the roster and the party menus' wait ('create' mode only) */
   create: CreateView | null;
   /** an NPC meeting ('npc' mode): the NPC's index and name, what the meeting waits for (the option menu with its regions, the member pick, a
@@ -1783,7 +1821,7 @@ function viewOf(st: W6State): W6View {
     try {
       const r = chestRun(st), n = Math.max(0, s16(r.mem.u16(G(-3134))));
       if (r.wait?.prompt === 'loot') loot = lootList(st, r.mem);
-      chest = { letters: Array.from({ length: n }, (_, k) => String.fromCharCode(r.mem.u8(G(-3194) + k))).join(''), wait: r.wait };
+      chest = { letters: Array.from({ length: n }, (_, k) => String.fromCharCode(r.mem.u8(G(-3194) + k))).join(''), wait: r.wait, ...(loot.length && lootStuck(st, r) ? { stuck: true } : {}) };
     } catch { chest = { letters: '', wait: null }; }
   }
   return {
@@ -1983,6 +2021,7 @@ export function describeEvent(e: W6Event): string {
     case 'npc-moved': return 'the party is moved';
     case 'npc-left': return e.end === 'script' ? 'the meeting ends' : 'the party leaves';
     case 'treasure-taken': return 'the treasure is taken';
+    case 'loot-put-back': return 'the party puts everything back: make room in a pack, then step away and come back';
     case 'disarmed': return 'the trap is disarmed';
     case 'trap': return `the trap goes off: ${e.name ?? e.trap}`;
     case 'refused': return `(${e.cmd}: ${e.why})`;

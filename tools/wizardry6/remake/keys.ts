@@ -61,6 +61,7 @@ export class W6Keys {
       return null;
     }
     // the chest screen (chest-screen.ts): its menu and picks take the game's keys through LAB_1B89 (key string message 0x13ec)
+    if (v.mode === 'chest' && v.chest?.stuck && code === 'Escape') return { kind: 'lootLeave' };   // remake addition: the game has no way out here
     if (v.mode === 'options' || v.mode === 'levelup' || v.mode === 'chest' || v.mode === 'puzzle') return MENU_KEYS[code] !== undefined ? { kind: 'menuKey', key: MENU_KEYS[code]! } : null;
     const digit = /^Digit([1-6])$/.exec(code);
     if (digit) { this.sel = Math.min(+digit[1] - 1, Math.max(0, v.party.length - 1)); return null; }
@@ -159,6 +160,7 @@ export function hudLines(v: W6View, k: W6Keys, log: string[]): string[] {
   v.party.forEach((p, i) => out.push(`${i === k.sel ? '>' : ' '}${i + 1} ${p.name.padEnd(9)} ${p.cls.padEnd(9)} L${String(p.level).padEnd(2)} ${String(p.hp).padStart(3)}/${String(p.maxHp).padEnd(3)} st${String(p.stamina).padStart(3)} xp${p.xp}${p.cond ? ` cond ${p.cond}` : ''}${p.tired ? ' tired' : ''}`));
   if (v.fight) out.push(`round ${v.fight.round}${v.fight.scripted ? ' (scripted)' : ''}: ${v.fight.groups.map(g => `${g.name} x${g.living}`).join(', ')}   ${v.fight.menu ? 'orders: click the menu or use cursor keys + Return' : ''}${k.debug ? '; debug: Space round, 1-6 select, Z attack, C cast, F run, H hide' : ''}`);
   if (v.loot.length) out.push(`loot: ${v.loot.map(l => `${l.name}${l.qty > 1 ? ` x${l.qty}` : ''}${l.mustTake ? '!' : ''}`).join(', ')}   cursor keys + Return, or click`);
+  if (v.chest?.stuck) out.push('nobody has room for an item that must be taken: Esc puts everything back; make room, step away and come back');
   if (v.mode === 'fountain') out.push('a fountain: who drinks? click a name, or cursor keys + Return; Esc leaves');
   if (v.npc) {
     const k = v.npc.wait?.kind;

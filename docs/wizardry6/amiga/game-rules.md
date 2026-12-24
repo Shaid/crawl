@@ -2451,6 +2451,10 @@ The pause word A4-18604 is 16 from a new game on, as the game's start-up sets it
 
 Engine choices: a party wiped by a chest trap ends the game at once.
 
+**Remake addition (user's decision, 2026-12-24), not the game's:** when an item that must be taken fits in nobody's pack or bag, the game has no way out of this screen. There Esc (`lootLeave`)
+puts everything back: nothing the screen did is committed, the treasure stays on its square, and the scan goes on behind it. Coming back to the square brings it up again (three squares of the user's data can do this, all tested). Anywhere
+else Esc does nothing new. After a won fight it is not offered, since the find could not wait (no monster record in the user's data carries a treasure).
+
 ### 41.4 Vectors
 
 `oracle/victory.py`. Committed: `victory-vectors.json` (80, synthetic), `victory-retail.json` (30, hashes; party, treasure and items made up). Full: `generated/victory-full.json` (260), `generated/victory-retail-full.json` (60). `__tests__/victory.test.ts`.

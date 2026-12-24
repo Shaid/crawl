@@ -7,10 +7,12 @@
 import { describe, expect, it } from 'vitest';
 import { A4 } from './image';
 import { makeEngine, type W6Cmd, type W6Event, type W6State, type W6World } from './engine';
+import { W6Keys } from './keys';
 import { haveLevels, haveRetail, loadAssets, retailFiles } from './node-files';
 import { playScreenOf } from './screen-view';
 import { W6ChestScene, PASS_MS, type ChestReplay } from './chest-view';
 
+const whatsOf = (evs: W6Event[]) => evs.map(e => e.what);
 const have = haveRetail() && haveLevels();
 
 describe.skipIf(!have)('the chest screen as the shell shows it', () => {
@@ -63,6 +65,44 @@ describe.skipIf(!have)('the chest screen as the shell shows it', () => {
     expect(E.view(st!).chest!.wait!.prompt).toBe('pick');
     click(st!, 0);
     expect(E.view(st!).loot).toHaveLength(n - 1);
+  }, 120_000);
+
+  it('an item that must be taken and no room anywhere: Esc puts everything back, and the treasure is there again when the party has room (remake addition)', () => {
+    const P = (i: number) => A4 - 17922 + i * 432, ship = new W6Keys(false);
+    const fill = (st: W6State, first: number, bag: number) => { for (let i = 0; i < 6; i++) { st.m.w8(P(i) + 428, 10); st.m.w8(P(i) + 429, i ? 12 : bag); for (let k = 0; k < 22; k++) { st.m.w16(P(i) + 64 + 8 * k, first); st.m.w8(P(i) + 70 + 8 * k, 1); } } };
+    // every treasure spot without a chest that leaves the party before a must-take item
+    let tried = 0;
+    for (const L of world.levels) L.links.entities.kind.forEach((kind, k) => {
+      const o = L.links.regionOrigin[L.links.entities.region[k]!];
+      if (kind !== 3 || !o || tried >= 9) return;
+      const at = { level: L.id, x: o.x + L.links.entities.localX[k]!, y: o.y + L.links.entities.localY[k]! };
+      const come = (bag: number, first = 1) => { const st = E.newGame(world, 5, { start: 'stub' }); fill(st, first, bag); run(st, { kind: 'warp', ...at }); for (let n = 0; n < 9 && st.mode === 'chest' && E.view(st).chest!.wait?.prompt === 'page'; n++) run(st, { kind: 'menuKey', key: 13 }); return st; };
+      const st = come(12), v = E.view(st), must = v.loot.find(l => l.mustTake);
+      if (st.mode !== 'chest' || !must || must.id === 1) return;
+      tried++;
+      expect(v.chest!.stuck).toBe(true);
+      const packs = () => Array.from({ length: 6 * 432 }, (_, b) => st.m.u8(P(0) + b)).join(), before = packs();
+      expect(whatsOf(click(st, v.loot.length))).not.toContain('chest-done');                       // the game's own exit stays shut
+      expect(st.mode).toBe('chest');
+      const saved = E.restore(world, E.save(st));
+      const esc = ship.key('Escape', E.view(st))!;
+      expect(esc).toEqual({ kind: 'lootLeave' });
+      expect(whatsOf(run(st, esc))).toContain('loot-put-back');
+      expect(st.mode).toBe('explore'); expect(packs()).toBe(before);
+      run(saved, esc); expect(Buffer.from(E.save(saved)).equals(Buffer.from(E.save(st)))).toBe(true);
+      // with room, coming to the square again offers it, and it can be taken
+      st.m.w8(P(0) + 429, 11); run(st, { kind: 'warp', ...at });
+      for (let n = 0; n < 9 && E.view(st).chest?.wait?.prompt === 'page'; n++) run(st, { kind: 'menuKey', key: 13 });
+      const w = E.view(st), j = w.loot.findIndex(l => l.id === must.id);
+      expect(j).toBeGreaterThanOrEqual(0); expect(w.chest!.stuck).toBeUndefined();
+      // null controls: with room Esc is the game's own key (nothing), and the command is refused
+      expect(ship.key('Escape', w)).toEqual({ kind: 'menuKey', key: 0x1b });
+      expect(whatsOf(run(st, { kind: 'lootLeave' }))).toEqual(['refused']);
+      if (j) click(st, j);
+      click(st, j); click(st, 0);
+      expect(Array.from({ length: 22 }, (_, s) => st.m.u16(P(0) + 64 + 8 * s)).includes(must.id) || E.view(st).loot.every(l => l.id !== must.id)).toBe(true);
+    });
+    expect(tried).toBe(3);   // every such spot of the user's data
   }, 120_000);
 
   it('plays the pauses of a sprung trap after the screen returned, with their sounds; a click shortens them', () => {
