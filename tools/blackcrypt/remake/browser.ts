@@ -85,7 +85,7 @@ export async function attachBlackCryptPlay(host: PlayHost, level: number) {
   }
   window.addEventListener('keydown', ev => {
     if (live?.animating) { if (DEFAULT_KEYMAP[ev.code]) ev.preventDefault(); return; }
-    const g = ui.key(ev.code, BcEngine.view(st), ev.repeat);
+    const g = ui.key(ev.code, BcEngine.view(st), ev.repeat, ev.key);
     if (g) { apply(g); ev.preventDefault(); return; }
     if (ev.code === 'KeyT' && !ev.repeat) { sel = (sel + 1) & 3; draw(); ev.preventDefault(); }
     else if (rows[ev.code] !== undefined && !ev.repeat) { loop.command({ kind: 'memorise', char: sel, row: rows[ev.code] }); ev.preventDefault(); }

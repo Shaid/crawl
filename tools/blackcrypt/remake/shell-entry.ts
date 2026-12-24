@@ -6,6 +6,7 @@ import { BcEngine, describeEvent, type BcRulesData, type BcView, type BcEvent } 
 import { DEFAULT_KEYMAP } from './play-loop';
 import type { EngineEntry, AssetAccess } from '../../remake/registry';
 import type { RegionLists } from '../rules-input';
+import { plateMatcher } from '../rules-plate';
 import { BANNER_Y } from './messages';
 
 const QUIET = new Set(['step-party', 'ramp', 'sfx', 'msfx', 'wipe']);   // the sound notes go to the audio layer (sound.ts)
@@ -21,8 +22,9 @@ export const bcHud = (v: BcView): string[] => {
 /** the rules tables: committed vectors (no retail data) + the generated spell-book tables when the asset pipeline has produced them */
 export async function bcEngine(assets: AssetAccess) {
   const V = (await import('../rules_oracle/vectors.json')).default as unknown as { tables: BcRulesData['tables']; weaponBase: BcRulesData['weaponBase']; aiScripts: BcRulesData['scripts'] };
-  const rt = await assets.json<{ spellBook?: BcRulesData['spells']; plaqueText?: BcRulesData['plaqueText']; sound?: BcRulesData['sound']; monsterFx?: BcRulesData['monsterFx'] }>('data/rules-tables.json');
-  return BcEngine.withRules({ tables: V.tables, weaponBase: V.weaponBase, scripts: V.aiScripts, spells: rt?.spellBook, plaqueText: rt?.plaqueText, sound: rt?.sound, monsterFx: rt?.monsterFx });
+  const text = await assets.json<{ strings: Record<string, string> }>('data/messages.json');
+  const rt = await assets.json<{ plate?: Parameters<typeof plateMatcher>[0]; spellBook?: BcRulesData['spells']; plaqueText?: BcRulesData['plaqueText']; sound?: BcRulesData['sound']; monsterFx?: BcRulesData['monsterFx'] }>('data/rules-tables.json');
+  return BcEngine.withRules({ tables: V.tables, weaponBase: V.weaponBase, scripts: V.aiScripts, spells: rt?.spellBook, plaqueText: rt?.plaqueText, sound: rt?.sound, monsterFx: rt?.monsterFx, ...(rt?.plate && text ? { plateMatch: plateMatcher(rt.plate, text.strings) } : {}) });
 }
 
 /** the input region lists the asset pipeline exported from the user's S_2 (rules-tables.json `inputRegions`, game-rules 17); null when it has not run */

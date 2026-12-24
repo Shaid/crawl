@@ -99,6 +99,15 @@ export interface BcUiOptions {
   keys?: number[];
 }
 
+/** a key as the plate's line reads it (the characters of the raw-key table A4-0x7BF1 that the line takes): the character the player's layout typed, else the key's place */
+export function plateChar(code: string, typed?: string): string | null {
+  if (code === 'Enter' || code === 'NumpadEnter') return '\r';
+  if (code === 'Backspace') return '\b';
+  if (code === 'Escape') return '\x1b';
+  const c = typed && typed.length === 1 ? typed.toUpperCase() : code === 'Space' ? ' ' : /^(?:Key([A-Z])|Digit(\d))$/.exec(code)?.slice(1).join('') ?? '';
+  return /^[A-Z0-9 ]$/.test(c) ? c : null;
+}
+
 export class BcUi {
   readonly st: InputState;
   private readonly lists: RegionLists | null;
@@ -159,7 +168,8 @@ export class BcUi {
   /** a key press (DOM code); null = not a key the game reads. Auto-repeat presses are swallowed (the original sees one press per key down). */
   /** a key the game reads: Esc, F1-F5 and the six configured movement keys (`st.keys`, Configuration.Dat bytes 0..5; game-rules 17.6, 31.4) */
   isGameKey(code: string): boolean { const raw = AMIGA_RAW[code]; return raw !== undefined && (FIXED_RAW.has(raw) || this.st.keys.includes(raw)); }
-  key(code: string, v: BcView, repeat = false): UiOut | null {
+  key(code: string, v: BcView, repeat = false, typed?: string): UiOut | null {
+    if (v.plate) { const out = empty(), k = plateChar(code, typed); if (k && (!repeat || k === '\b')) out.cmds.push({ kind: 'plateKey', key: k }); return out; }   // the line owns the keyboard
     if (!this.isGameKey(code)) return null;
     const ev = keyEvent(code); if (!ev) return null;
     if (repeat) return empty();
@@ -189,6 +199,7 @@ export class BcUi {
     const st = this.st;
     st.poll = this.timers.has(1) ? 1 : 0;
     const modeBefore = st.mode;
+    if (v.plate) return this.runPlate(ev);
     if (v.picker) return this.runPicker(ev, v);
     if (st.mode === 10 && v.reader) return this.runReader(ev, v);
     const r = dispatch(st, ev, rects ?? (this.lists ? listFor(this.lists, st.mode, st.options !== 0) ?? undefined : undefined));
@@ -210,6 +221,12 @@ export class BcUi {
     for (const a of actions) this.toCommands(a, v, out, modeBefore);
     // Esc / the options panel's region 0x5B wrote A4+0x1E88 = 1: the main loop returns to the game function's menu (game-rules 28); the view opens it and the engine stops
     if (st.exit !== 0) { out.gameMenu = st.exit; out.cmds.push({ kind: 'gameMenu' }); st.exit = 0; }
+    return out;
+  }
+  /** the plate's own loop (+0x16064, rules-plate.ts, harness): a click leaves the line (when it can be left); its keys come through `plateKey` */
+  private runPlate(ev: InputEvent): UiOut {
+    const out: UiOut = { cmds: [], actions: [], notes: [], sfx: [] };
+    if (ev.code === 2 || ev.code === 0x20 || ev.code === 0x80) out.cmds.push({ kind: 'plateClick' });
     return out;
   }
   /** the picker that is up (the view's), null = none */
@@ -272,7 +289,7 @@ export class BcUi {
       case 'options': out.notes.push(a.on ? 'options panel (rest / game menu) on' : 'arrow pad on'); break;
       case 'floorItem': out.cmds.push({ kind: 'floor', q: a.quadrant, char }); break;
       case 'searchAlcove': out.cmds.push({ kind: 'alcove', char }); break;
-      case 'readPlaque': if (a.variant === 0) out.cmds.push({ kind: 'plaque', char }); else out.notes.push('typed-answer plate (+0x15F4C): not ported (bc-input-modals)'); break;
+      case 'readPlaque': if (a.variant === 0) out.cmds.push({ kind: 'plaque', char }); else out.cmds.push({ kind: 'plate' }); break;
       case 'fountainOrPanel': out.cmds.push({ kind: 'fountain', char }); break;
       case 'reorder': {
         // the name bar opens the game's two-pick dialog (+0x10852 twice): here the first press picks a bar, the second names the bar it swaps with (hyp: the dialog's own clicks); the swap is the harnessed `+0x1017E`

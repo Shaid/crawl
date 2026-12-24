@@ -19,7 +19,7 @@ import { fetchRegionLists } from './shell-entry';
 import { fetchDoorAnim } from './door-anim';
 import { PanelPainter } from './panel-canvas';
 import { panelOps, iconFrame, type DrawOp } from './panel';
-import { banner, plaqueOps, inDialogBox, type MessageText } from './messages';
+import { banner, plaqueOps, plateOps, inDialogBox, type MessageText } from './messages';
 import { scrollMenuOps } from './scroll-menu';
 import { pickerOps, mapOps, type PickerText } from './picker-screen';
 import { loadBcBank, voicesFor, voiceFor, slideMarker, type BcBank } from './sound';
@@ -331,6 +331,7 @@ export async function createBcOriginalSurface(ctx: ViewContext): Promise<BcOrigi
         const flyOps = fx && flyFrame ? flightOps(fx, flyFrame) : [], panelDraw = panelOps(v as BcView, { ...ps, gemFrame, hideHits: !!flyFrame }, painter.layout, painter.spellNames);
         let ops = dark.length ? [...fieldOps, ...rune, ...dark, ...flyOps, ...panelDraw] : [...flyOps, ...fieldOps, ...rune, ...panelDraw];
         if (texts && (v as BcView).plaque) ops = [...ops.filter(o => !inDialogBox(o)), ...plaqueOps(v as BcView, texts)];
+        if (texts && (v as BcView).plate) ops = [...ops.filter(o => !inDialogBox(o)), ...plateOps(v as BcView, texts)];
         const rd = (v as BcView).reader, rk = rd ? `${rd.char}:${rd.item}` : null;
         if (rk !== readerSeen) { readerSeen = rk; readerSince = performance.now(); }
         if (rd) ops = [...ops, ...scrollMenuOps(v as BcView, painter.layout, texts, performance.now() - readerSince)];
@@ -410,7 +411,7 @@ export async function createBcOriginalSurface(ctx: ViewContext): Promise<BcOrigi
       if (ending || gmOver) return ui.isGameKey(e.code);   // the epilogue reads only the mouse buttons (+0xEEA)
       if (e.type === 'up') return ui.isGameKey(e.code);
       if (inputDropped()) return ui.isGameKey(e.code);
-      const o = ui.key(e.code, view(), e.repeat); apply(o); return o !== null;
+      const o = ui.key(e.code, view(), e.repeat, e.key); apply(o); return o !== null;
     },
     pick: (x, y) => ui.pick(x, y, drawn()),
     dispose() { surf.dispose(); audio?.stop(); ending?.dispose(); front?.dispose(); ctx.canvas.style.cursor = ''; },

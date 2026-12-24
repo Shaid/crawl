@@ -56,3 +56,16 @@ and the character / map pickers (no scroll or TELEPORT at hand), the party-dead 
 
 `npx tsc --noEmit -p .` clean; `npx vitest run tools/blackcrypt tools/remake`: 66 files, 663 tests passing (one ending-trace timeout under load in the first run,
 passing alone and in a rerun).
+
+## Play-through by a bot (2026-12-24)
+`tools/blackcrypt/remake/longplay.ts` plays with the shared screen's own presses (`--seed N --seconds N [--strong N] [--map N]`; same seed, same game). It walks, fights, rests, casts, wears and
+unlocks things, saves with a check that a restored twin plays on equally, and reports anything a player could not do. It answers no riddle.
+
+* **Walked from the start:** level 1 only, in three games of up to 5,268 presses (409 of its squares seen in the longest). It never found its way to level 2, so nobody has yet shown that
+  the game can be walked from start to finish.
+* **By debug start (`--map N`, 2,000 extra hit points, 60 s each):** all 13 levels, no crash. How much was seen differs widely (200 squares walked on level 12, none on levels 3, 8 and 9).
+* **Fixed, a right click on the weapon did nothing** (9c10f1d): the shared screen sent the box's magic button for an ordinary weapon. Right click strikes, Shift + right click uses the magic.
+* **Fixed, the typed-answer plates did nothing:** they are ported (game-rules 38). The plates on levels 1, 4 and 12 ask for a word from the manual, which was the copy protection; the remake does
+  not ask (the user's decision) and a click opens them. The riddles on levels 3 and 7 are asked.
+* **Not faults:** a party under a hold spell can do nothing for a while; monster type 0xB2 on level 1 is hurt by one blade only.
+* **Open:** `bc-remake-walk-through` (a walk from level 1 to the end), `bc-remake-plate-touch`.

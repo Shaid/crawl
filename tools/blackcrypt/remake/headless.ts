@@ -5,6 +5,7 @@
  */
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import {
   PieceBank, IndexedSurface, compositeDrawList, indexedTilesetPaths, rampPalettePath, paletteRampForUnit, parseRampPalette, DEFAULT_BINDINGS,
@@ -20,7 +21,7 @@ import type { EffectsJson } from './feedback-view';
 import type { DoorAnimTable } from './door-anim';
 import type { FloorItemTables } from '../rules-flooritem';
 
-export const ASSETS = resolve(__dirname, '../../../public/assets/blackcrypt/amiga');
+export const ASSETS = resolve(dirname(fileURLToPath(import.meta.url)), '../../../public/assets/blackcrypt/amiga');
 export const haveAssets = () => existsSync(resolve(ASSETS, 'dungeon/levels.json')) && existsSync(resolve(ASSETS, 'sprites/monsters.png')) && existsSync(resolve(ASSETS, 'sprites/bcspeed.png'));
 
 const json = <T>(rel: string): T => JSON.parse(readFileSync(resolve(ASSETS, rel), 'utf8')) as T;

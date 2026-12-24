@@ -98,10 +98,14 @@ typedef struct { uint32_t off; uint16_t w[8]; uint32_t l0; uint32_t d[4]; uint32
 static LogEnt logv[MAXLOG]; static int nlog=0;
 static void hooks_clear(void){ nhook=0; nlog=0; }
 static void hook_add(uint32_t off,int ret){ hook_off[nhook]=off; hook_ret[nhook]=ret; nhook++; }
+/* `E n code id ...` (script mode): the event queue of a routine's own loop: every hooked call of the event fetch +0x1FD06 writes the next pair to A4+0x1EB2 / +0x1EB4 (the last one
+ * stays when the queue is empty); bit 16 of the code also sets the byte A4+0x1E9E (a dialog forced shut) */
+static long evq[256]; static int nev=0, evi=0;
 static int hook_hit(uint32_t pc){
   for(int i=0;i<nhook;i++) if(pc==S1_BASE+hook_off[i]){
     uint32_t sp=m68k_get_reg(NULL,M68K_REG_A7);
     if(nlog<MAXLOG){ LogEnt*e=&logv[nlog++]; e->off=hook_off[i]; for(int k=0;k<8;k++) e->w[k]=m68k_read_memory_16(sp+4+2*k); e->l0=m68k_read_memory_32(sp+4); e->d[0]=m68k_get_reg(NULL,M68K_REG_D0); e->d[1]=m68k_get_reg(NULL,M68K_REG_D1); e->d[2]=m68k_get_reg(NULL,M68K_REG_D2); e->d[3]=m68k_get_reg(NULL,M68K_REG_D3); e->a0=m68k_get_reg(NULL,M68K_REG_A0); e->dx=m68k_read_memory_16(e->a0+0x12); e->dy=m68k_read_memory_16(e->a0+0x14); for(int k=0;k<5;k++) e->aw[k]=m68k_read_memory_16(e->a0+2*k); for(int k=0;k<19;k++){ unsigned c=m68k_read_memory_8(e->a0+k); e->str[k]=(c>=0x20&&c<0x7f)?c:0; if(!c) break; } e->str[19]=0; for(int k=0;k<19;k++){ unsigned c=m68k_read_memory_8(e->l0+k); e->str2[k]=(c>=0x20&&c<0x7f)?c:0; if(!c) break; } e->str2[19]=0; }
+    if(nev && hook_off[i]==0x1FD06u){ int k=evi<nev?evi++:nev-1; w16(A4V+0x1EB2,evq[2*k]&0xFFFF); w16(A4V+0x1EB4,evq[2*k+1]); if(evq[2*k]&0x10000) w8(A4V+0x1E9E,1); }
     m68k_set_reg(M68K_REG_D0,(uint32_t)hook_ret[i]);
     m68k_set_reg(M68K_REG_PC,m68k_read_memory_32(sp));
     m68k_set_reg(M68K_REG_A7,sp+4);
@@ -378,7 +382,7 @@ int main(int argc,char**argv){
     static char big[1<<21];   /* `X addr hex` bulk pokes (map images) make long lines */
     while(fgets(big,sizeof big,stdin)){
       char*sp; char*t=strtok_r(big," \t\r\n",&sp); if(!t) continue;
-      memcpy(mem,snap,MEM_SIZE); hooks_clear(); stop_pc=RET_SENTINEL; regm=0; qbase=0; nq=0; ycyc=0; cyc=0;
+      memcpy(mem,snap,MEM_SIZE); hooks_clear(); stop_pc=RET_SENTINEL; regm=0; qbase=0; nq=0; ycyc=0; cyc=0; nev=0; evi=0;
       unsigned char sd[6]={0}; 
       uint32_t coff=0; int cn=0; int csz[16]; uint32_t cval[16]; int called=0;
       char peekk[256][8]; uint32_t peeka[256]; int np=0; uint32_t dumpa=0, dumpn=0; int vlog=0;
@@ -396,6 +400,7 @@ int main(int argc,char**argv){
         else if(!strcmp(t,"X")){ uint32_t a=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); const char*h=strtok_r(NULL," \t\r\n",&sp); for(size_t i=0;h[2*i]&&h[2*i+1];i++){unsigned q; sscanf(h+2*i,"%2x",&q); w8(a+i,q);} }  /* X addr hex: poke a byte string */
         else if(!strcmp(t,"M")){ dumpa=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); dumpn=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); }  /* M addr n: print n bytes at addr after the run (hex, before the A4 diff) */
         else if(!strcmp(t,"Q")){ qbase=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); }   /* Q base: record the blits of a custom block at base (see m68k_write_memory_16) */
+        else if(!strcmp(t,"E")){ nev=atoi(strtok_r(NULL," \t\r\n",&sp)); for(int i=0;i<2*nev;i++) evq[i]=strtol(strtok_r(NULL," \t\r\n",&sp),0,0); }   /* E n code id ..: see hook_hit */
         else if(!strcmp(t,"Y")) ycyc=1;   /* Y: with Q, print the blits' clock stamps and the call's total (" Y n total c0 c1 ... |") */
         else if(!strcmp(t,"V")) vlog=1;  /* V: verbose hook log, each entry also gets d0, a0, the words at a0+0x12 / +0x14 (a blit descriptor's dest), the five words at a0 (a fill record x, y, w, h, colour) the C string at a0 and the one at the first stacked long (hex, printable bytes, up to 19 each) */
         else if(t[0]=='r'){ strncpy(peekk[np],t,7); peekk[np][7]=0; peeka[np]=strtoul(strtok_r(NULL," \t\r\n",&sp),0,0); np++; }

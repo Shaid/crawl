@@ -20,7 +20,7 @@ export type { CharDraft };
 
 export type { Cmd as BcCmd };
 export type BcEvent = { tick: number; what: string; [k: string]: unknown };
-export interface BcRulesData { tables: RuleTables; weaponBase: WeaponBase; scripts: AiScripts; spells?: BcConfig['spells']; plaqueText?: BcConfig['plaqueText']; /** the sound tables (rules-tables.json `sound`): with them the `sfx` / `msfx` events carry channel requests */ sound?: BcConfig['sound']; /** rules-tables.json `monsterFx` (Estoroth's roar key) */ monsterFx?: BcConfig['monsterFx'] }
+export interface BcRulesData { tables: RuleTables; weaponBase: WeaponBase; scripts: AiScripts; spells?: BcConfig['spells']; plaqueText?: BcConfig['plaqueText']; plateMatch?: BcConfig['plateMatch']; /** the sound tables (rules-tables.json `sound`): with them the `sfx` / `msfx` events carry channel requests */ sound?: BcConfig['sound']; /** rules-tables.json `monsterFx` (Estoroth's roar key) */ monsterFx?: BcConfig['monsterFx'] }
 export interface BcWorld { rules: BcRulesData; maps: BcMap[]; /** 20 starting-kit records (4 characters x 5), when bcdfp was supplied */ kit: Uint8Array[] | null; /** where a new party stands, read from the user's bcdfp (`parseStart`); absent = `entrancePose` of map 1 */ start?: { x: number; y: number; facing: number } | null;
   /** the 13 per-map images of the user's bcdfs (what a fresh TempDungeons holds); absent (synthetic worlds) = `serializeMap` of `maps` */ slots?: Uint8Array[] }
 
@@ -66,7 +66,7 @@ export class BcState {
 }
 
 function makeSim(world: BcWorld, seed: number): BcSim {
-  return new BcSim({ tables: world.rules.tables, weaponBase: world.rules.weaponBase, scripts: world.rules.scripts, spells: world.rules.spells, plaqueText: world.rules.plaqueText, sound: world.rules.sound, monsterFx: world.rules.monsterFx, seed: seedToRng(seed) }, 0);
+  return new BcSim({ tables: world.rules.tables, weaponBase: world.rules.weaponBase, scripts: world.rules.scripts, spells: world.rules.spells, plaqueText: world.rules.plaqueText, plateMatch: world.rules.plateMatch, sound: world.rules.sound, monsterFx: world.rules.monsterFx, seed: seedToRng(seed) }, 0);
 }
 
 /** the new-game party (docs 1.3) plus the 20-record starting kit when available. Hyp: kit item ids 1..20 in the table's order, 5 per character, in pack row 0 */
@@ -164,6 +164,8 @@ export interface BcView {
   modal: number;
   /** the open plaque dialog: text index, line count, S_1 offset of its first line (the text itself is read from the user's files by the shell) */
   plaque: { index: number; count: number; off: number } | null;
+  /** the typed-answer plate whose line is up (+0x15F4C): its text, whether it can be left, the player's line so far */
+  plate: { index: number; count: number; off: number; leave: boolean; typed: string } | null;
   /** the scroll menu that is up (screen mode 10, the reader +0x10BCE in its loop): the reading character, the scroll (object id, gfx), its line ids (the S_2 name table A4-0x7DAA index) and level word +0x10 */
   reader: { char: number; item: number; gfx: number; lines: number[]; level: number } | null;
   /** the character picker (+0x10852) or the map pick (+0x3B94) that is up: what asked (routine, spell / scroll line / item effect), the per-position state bytes A4+0x1A07.. and
@@ -297,7 +299,7 @@ export const BcEngine = {
     }
     const bk = st.sim.book;
     const book = bk ? { pages: bk.pageHead.map((head, page) => { const spells: { id: number; level: number; timer: number }[] = []; for (let id = head, g = 0; id !== 0xff && g < 8; id = bk.next[id], g++) spells.push({ id, level: bk.level[id], timer: bk.timers[id] }); return { page, owned: !!bk.owned[page], spells }; }) } : null;
-    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, wizSight: a.w(0x1e2a), light: a.w(0x1754), held: a.w(0x1756), order: [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)), modal: a.b(0x1a26), plaque: st.sim.plaque ? { ...st.sim.plaque } : null, picker: st.sim.picker ? { kind: st.sim.picker.kind, routine: st.sim.picker.routine, spell: st.sim.picker.spell, line: st.sim.picker.line, effect: st.sim.picker.effect,
+    return { tick: st.sim.tick, map: st.map, pose: { map: st.map, x, y, facing: f }, party, ahead, wizSight: a.w(0x1e2a), light: a.w(0x1754), held: a.w(0x1756), order: [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)), modal: a.b(0x1a26), plaque: st.sim.plaque ? { ...st.sim.plaque } : null, plate: st.sim.plate ? { index: st.sim.plate.index, count: st.sim.plate.count, off: st.sim.plate.off, leave: st.sim.plate.leave, typed: st.sim.plate.typed } : null, picker: st.sim.picker ? { kind: st.sim.picker.kind, routine: st.sim.picker.routine, spell: st.sim.picker.spell, line: st.sim.picker.line, effect: st.sim.picker.effect,
       states: [0, 1, 2, 3].map(k => a.b(0x1a07 + k)), faces: [0, 1, 2, 3].map(k => a.w(0x1a0c + 2 * k)), keyMode: a.b(0x1a06),
       ...(st.sim.picker.kind === 'map' ? (() => { const frame = mapFrame(a); return { frame, tiles: noFrame(frame) ? [] : mapTiles(a, frame) }; })() : {}) } : null, reader: st.sim.reader ? { char: st.sim.reader.ch, item: st.sim.reader.item, gfx: gfxOf(st.sim.reader.item), lines: st.sim.reader.lines.slice(), level: st.sim.reader.level } : null, messages: st.sim.messages.map(m => ({ ...m })), compass: a.w(0x1e28) !== 0, resting: a.w(0x1746) !== 0, rest: a.w(0x1746), busy: a.w(0x1a1a), gameOver: st.sim.gameOver, won: st.sim.won, victoryText: VICTORY_TEXT, cursorGfx: a.w(0x1a22) ? gfxOf(a.w(0x1a22)) : 0, cursor: a.w(0x1a22), book, scene };
   },
@@ -331,7 +333,7 @@ export const BcEngine = {
     const keys = [...st.sim.a.m.keys()].sort((p, q) => p - q);
     const rng = (st.sim.rng as unknown as { s: number[] }).s;
     const doc = { v: 1, engine: 'blackcrypt', seed: st.seed, map: st.map, names: st.names, portraits: st.portraits, gameOver: st.sim.gameOver, won: st.sim.won, monsterIds: st.sim.monsterIds, nextFixed: (st.sim as unknown as { nextFixed: number }).nextFixed,
-      rng, book: st.sim.book, reader: st.sim.reader, picker: st.sim.picker, a4: { k: keys, b: keys.map(k => st.sim.a.m.get(k)!) },
+      rng, book: st.sim.book, reader: st.sim.reader, picker: st.sim.picker, plate: st.sim.plate ? { ...st.sim.plate, typed: '' } : null, a4: { k: keys, b: keys.map(k => st.sim.a.m.get(k)!) },
       /** TempDungeons: the maps left behind (base64 images, null = untouched); saves before 2026-12 have none and read every map back as the original */
       dungeon: st.dungeon.map(img => (img ? b64(img) : null)) };
     return new TextEncoder().encode(JSON.stringify(doc));
@@ -350,7 +352,7 @@ export const BcEngine = {
     // failed) is not saved and is cleared when the game function starts (+0xD430): a load from the game menu keeps the old value (the view writes it back)
     if (st.sim.a.w(0x1e88) === 1) st.sim.a.setW(0x1e88, 0);
     if (st.sim.a.w(0x1eb0)) st.sim.a.setW(0x1eb0, 0);
-    st.sim.monsterIds = d.monsterIds; (st.sim as unknown as { nextFixed: number }).nextFixed = d.nextFixed; st.sim.book = d.book; st.sim.reader = d.reader ?? null; st.sim.picker = d.picker ?? null;
+    st.sim.monsterIds = d.monsterIds; (st.sim as unknown as { nextFixed: number }).nextFixed = d.nextFixed; st.sim.book = d.book; st.sim.reader = d.reader ?? null; st.sim.picker = d.picker ?? null; st.sim.plate = d.plate ?? null; st.sim.textTable();
     return st;
   },
 
@@ -370,7 +372,7 @@ export const BcEngine = {
       { area: 'input: per-frame view hotspots from the drawn pieces', grade: 'hyp', note: 'drawn rect of the walker piece, door / lock at depth 1, alcove / plaque at depth 0 lateral 0 (17.3 index mapping hyp)' },
       { area: 'input: key gate timer unit', grade: 'hyp', note: '10 units of timer 1 = one 160 ms tick; type-ahead 9 (harness); no held-key repeat for the game keys' },
       { area: 'floor quadrant pick-up / drop (+0x11ADA), alcove put / take (+0x11BE6), the cursor item and its AdjustVitals costs', grade: 'harness', note: 'rules-floor.ts, 1,000 vectors incl. weight-plate and alcove triggers (game-rules 18.1); the cursor-class-0x2C event and the pit destination included' },
-      { area: 'plaque, fountain / panel clicks', grade: 'open', note: 'routed (17.3) but +0x15D82 / +0x15F4C are not in the sim' },
+      { area: 'plaque, fountain / panel clicks, typed-answer plates', grade: 'harness', note: 'game-rules 19, 38; the question out of the manual is not asked (remake choice)' },
       { area: 'adventure-screen panel: art and positions', grade: 'code', note: 'panel.ts: S_1 draw tables / descriptors (scripts/extract_adventure_ui.py) and the S_2 region records the draw code reads; text offsets, HP bar, colours, mode-1 gradient read from the code' },
       { area: 'adventure-screen panel: portraits from bcdfo, skull without compass, static palette for non-strip sprites', grade: 'hyp' },
       { area: 'combat feedback: hurt face and number (+0x60 / +0x61 / +0x5C), hand-box hit splat, tombstone, gem slide, flight', grade: 'harness', note: 'rules-feedback.ts, feedback-view.ts (game-rules 25); frames per vertical blank hyp (bc-remake-feedback-timing)' },

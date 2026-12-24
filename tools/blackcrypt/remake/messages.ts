@@ -36,15 +36,25 @@ export function banner(v: BcView, t: MessageText): Banner | null {
 }
 /** the plaque dialog's text as panel draw ops (micro font), [] when no dialog is up */
 export function plaqueOps(v: BcView, t: MessageText): DrawOp[] {
-  if (!v.plaque) return [];
-  const lines = plaqueLines(t, v.plaque.off, v.plaque.count), n = lines.length;
-  const ops: DrawOp[] = []; let y = 0x37 - (3 * n + (n >> 1));
+  return v.plaque ? dialogText(plaqueLines(t, v.plaque.off, v.plaque.count), 0).ops : [];
+}
+/** the typed-answer plate (`+0x15C36(1, ..)` and the loop's redraw `+0x161BA`, code; the calls harness, game-rules 38): the text 6 rows higher, the input box under it, the line and its cursor */
+export function plateOps(v: BcView, t: MessageText): DrawOp[] {
+  if (!v.plate) return [];
+  const { ops, y: end } = dialogText(plaqueLines(t, v.plate.off, v.plate.count), 6), y = end + 4;
+  ops.push({ k: 'fill', x: 0xe0, y: y - 1, w: 0x52, h: 9, colour: 0x15 }, { k: 'fill', x: 0xe1, y, w: 0x50, h: 7, colour: 0 });
+  if (v.plate.typed) ops.push({ k: 'text', text: v.plate.typed, x: 0xe3, y: y + 1, colour: 0xd });
+  ops.push({ k: 'fill', x: 0xe3 + 4 * v.plate.typed.length, y: y + 1, w: 4, h: 5, colour: 0xf });
+  return ops;
+}
+function dialogText(lines: string[], up: number): { ops: DrawOp[]; y: number } {
+  const n = lines.length, ops: DrawOp[] = []; let y = 0x37 - (3 * n + (n >> 1)) - up;
   for (const s of lines) {
     const x = 0xd8 + 0x31 - 2 * s.length;
     ops.push({ k: 'text', text: s, x: x + 1, y: y - 1, colour: 0x15 }, { k: 'text', text: s, x: x + 2, y: y - 1, colour: 0x15 }, { k: 'text', text: s, x, y, colour: 0x18 });
     y += 7;
   }
-  return ops;
+  return { ops, y };
 }
 /** the grey box of the right stone panel the dialog takes over: the spell-line texts inside it are not drawn while the dialog is up */
 export const inDialogBox = (o: DrawOp) => o.k === 'text' && o.x >= 216 && o.y >= 28 && o.y <= 80;

@@ -27,7 +27,8 @@ import {
 } from './rules-spell9';
 import { popDue, type DueEvent } from './rules-pop';
 import { monsterDeath, damageCharacter, enterParty, cancelEventsFor, triggerActions } from './rules-death';
-import { executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHooks } from './rules-action';
+import { plateUnasked, plateOpen, plateKey, plateClick, plateClose, type Plate, type PlateHooks } from './rules-plate';
+import { partyDamageRaw, executeAction, glyphEffect, pitEffect, doorClick, keyUse, type ExecHooks } from './rules-action';
 import { useItem, lightEffect, type ItemCallee } from './rules-item';
 import { revealAround } from './rules-automap';
 import { stepWipe } from './rules-wipe';
@@ -124,6 +125,10 @@ export type Cmd =
   | { kind: 'fountain'; char?: number }
   | { kind: 'plaque'; char?: number }
   | { kind: 'dismiss' }
+  /** the typed-answer plate, hotspot 0x6F (+0x15F4C, rules-plate.ts, harness): the click, a key of its line (a character, '\b', '\r', '\x1b'), a click while the line is up. The world goes on meanwhile */
+  | { kind: 'plate' }
+  | { kind: 'plateKey'; key: string }
+  | { kind: 'plateClick' }
   /** the party reorder `+0x1017E` (rules-reorder.ts, harness): swap the name-bar positions `a` and `b` (4 = cancel) */
   | { kind: 'reorder'; a: number; b: number }
   | { kind: 'rest'; on: boolean }
@@ -141,6 +146,8 @@ export interface BcConfig {
   spells?: { pageHead: number[]; next: number[]; level: number[]; pageNext: number[]; pageKey?: number[]; timers?: number[]; owned?: number[] };
   /** the plaque text table (S_2 A4-0x7B90, 6 bytes: line count, pointer; `off` = the S_1 offset of the first line; numbers only, the text itself stays in the user's files) */
   plaqueText?: { count: number; off: number }[];
+  /** is the typed line an answer of plate `n`? (rules-plate.ts `plateMatcher`: the user's own strings stay inside it.) Absent = the plates do not answer a click */
+  plateMatch?: PlateHooks['match'];
   /** the sound tables (rules-sound.ts extractSoundTables, rules-tables.json `sound`): with them every `sfx` / `msfx` note carries the channel requests the game would make */
   sound?: SoundTables;
   /** the monster-effect constants (rules-monsterfx.ts extractMonsterFxTables, rules-tables.json `monsterFx`): Estoroth's roar key; without them the roar is not noted */
@@ -169,6 +176,8 @@ export class BcSim extends ObjectWorld {
   messages: BcMessage[] = [];
   /** the plaque dialog that is up, null = none */
   plaque: BcPlaque | null = null;
+  /** the typed-answer plate whose line is up, null = none; `typed` is the player's own line and is not saved */
+  plate: Plate | null = null;
   /** the scroll menu that is up, null = none (the remake's two-step click: `attack` with `menu` opens it, `scrollPick` or a forced cancel closes it) */
   reader: BcReader | null = null;
   /** the character picker / map pick that is up, null = none */
@@ -190,12 +199,15 @@ export class BcSim extends ObjectWorld {
     this.a.setW(0x1a18, 1);   // the UI's "input ready" word the door click waits on
     this.a.setW(0x1e5e, 1);   // the view-on word: 1 from the new-game set-up (+0x1950A), 0 only while the whole party sleeps (+0x104F6); gates the flight animation and its sfx 11
     for (let k = 0; k < 4; k++) this.a.setW(0x19f8 + 2 * k, k);   // the per-character screen slot (the inverse of the order array A4+0x1E74, swapped with it by the reorder): the missile's side
-    (cfg.plaqueText ?? []).forEach((e, t) => { const o = -0x7b90 + 6 * t; this.a.setW(o, e.count); this.a.setW(o + 2, (e.off + 0x80058) >>> 16); this.a.setW(o + 4, (e.off + 0x80058) & 0xffff); });
+    this.textTable();
     if (cfg.spells) {
       const sp = cfg.spells;
       this.book = { pageHead: [...sp.pageHead], pageKey: [...(sp.pageKey ?? DEFAULT_PAGE_KEYS)], next: sp.next, level: sp.level, timers: [...(sp.timers ?? sp.next.map(() => 0))], owned: [...(sp.owned ?? sp.pageHead.map(() => 1))] };
     }
   }
+
+  /** the text table A4-0x7B90 (line counts and pointers), also written after a restore: saves made before 2026-12-24 hold only its first 45 entries */
+  textTable() { (this.cfg.plaqueText ?? []).forEach((e, t) => { const o = -0x7b90 + 6 * t; this.a.setW(o, e.count); this.a.setW(o + 2, (e.off + 0x80058) >>> 16); this.a.setW(o + 4, (e.off + 0x80058) & 0xffff); }); }
 
   // ------------------------------------------------------------------ building
   /** walls around a rectangle (bit 12 + d = wall on side d: 0 +y, 1 +x, 2 -y, 3 -x) */
@@ -836,6 +848,15 @@ export class BcSim extends ObjectWorld {
       case 'plaque': { if (c.char !== undefined) a.setW(0x1a24, c.char); this.plaque = null; plaqueClick(a, 0, this.panelHooks()); const pl = this.plaque as BcPlaque | null; this.note(pl ? 'plaque-read' : 'plaque-click', pl ? { ...pl } : {}); break; }
       case 'reorder': { const o0 = [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)); reorder(a, c.a, () => c.b); this.note('reorder', { a: c.a, b: c.b, order: [0, 1, 2, 3].map(k => a.w(0x1e74 + 2 * k)), was: o0 }); break; }
       case 'dismiss': a.setB(0x1a26, 0); this.plaque = null; break;
+      case 'plate': {
+        let open = false; this.effect(() => (open ? 'plate-right' : 'plate-click'), () => { open = plateUnasked(a, this.itemHooks()); });   // the question out of the manual is not asked
+        if (open) break;
+        if (!this.cfg.plateMatch) { this.note('plate-no-text'); break; }   // the generated strings are missing: no question rather than one that is always wrong
+        this.plate = plateOpen(a, this.rng);
+        this.note(this.plate ? 'plate-open' : 'plate-solved'); break;
+      }
+      case 'plateKey': { const p = this.plate; if (p) { const end = plateKey(p, c.key); if (end) this.closePlate(end === 'answer'); } break; }
+      case 'plateClick': if (this.plate && plateClick(a, this.plate)) this.closePlate(false); break;
       case 'trigger': this.trigger(c.x, c.y, c.type); break;
       case 'pull': { const k = c.char ?? a.w(0x1a24); adjustVitals(a, this.t.statBonusT1, k, 0xfffe, 0xffff, 0xffff); this.note('pull', { ch: k }); this.trigger(a.w(0x1742), a.w(0x1740), 0x1d); break; }
       case 'use': this.useItem(c.char, c.item, { pick: c.pick }); break;
@@ -916,13 +937,21 @@ export class BcSim extends ObjectWorld {
     raiseDead(b, this.t.statBonusT1, 4);
     return [0, 1, 2, 3].some(k => b.b(0x1a07 + k) === 3);
   }
+  /** the plate's line ends (`plateClose`, harness): the notes say right, wrong or left, never the line */
+  private closePlate(answered: boolean) {
+    const p = this.plate!; this.plate = null;
+    const h: PlateHooks = { ...this.itemHooks(), match: this.cfg.plateMatch, damage: (b, n, k) => partyDamageRaw(this.a, this.rng, this.t.statBonusT1, b, n, k) };
+    const ui = h.ui!; h.ui = (off, args) => { if (off === 0x4ae) this.sfx(args[0], 0x1636a); else ui(off, args); };
+    let r: boolean | null = null;
+    this.effect(() => (r === null ? 'plate-left' : r ? 'plate-right' : 'plate-wrong'), () => { r = plateClose(this.a, p, answered, h); });
+  }
   private snapshot() {
     return { m: new Map(this.a.m), rng: [...(this.rng as unknown as { s: number[] }).s], log: this.log.length, messages: this.messages.map(m => ({ ...m })), book: this.book ? JSON.stringify(this.book) : null,
-      monsterIds: [...this.monsterIds], plaque: this.plaque, reader: this.reader, gameOver: this.gameOver, won: this.won, light: this.light, nextFixed: (this as unknown as { nextFixed: number }).nextFixed };
+      monsterIds: [...this.monsterIds], plaque: this.plaque, plate: this.plate && { ...this.plate }, reader: this.reader, gameOver: this.gameOver, won: this.won, light: this.light, nextFixed: (this as unknown as { nextFixed: number }).nextFixed };
   }
   private restore(s: ReturnType<BcSim['snapshot']>) {
     this.a.m = s.m; (this.rng as unknown as { s: number[] }).s = s.rng; this.log.length = s.log; this.messages = s.messages; this.book = s.book ? JSON.parse(s.book) : null;
-    this.monsterIds = s.monsterIds; this.plaque = s.plaque; this.reader = s.reader; this.gameOver = s.gameOver; this.won = s.won; this.light = s.light; (this as unknown as { nextFixed: number }).nextFixed = s.nextFixed;
+    this.monsterIds = s.monsterIds; this.plaque = s.plaque; this.plate = s.plate; this.reader = s.reader; this.gameOver = s.gameOver; this.won = s.won; this.light = s.light; (this as unknown as { nextFixed: number }).nextFixed = s.nextFixed;
   }
 
   /** record a line in the message area and the event log */
@@ -1029,7 +1058,9 @@ export class BcSim extends ObjectWorld {
     if (this.picker?.kind === 'map') { for (const c of cmds) if (c.kind === 'pickAnswer') this.command(c); if (this.picker) return; }
     // the game menu (game-rules 28): A4+0x1E88 = 1 means the main loop has returned to the game function's menu loop; nothing of the world runs until the menu resumes
     if (a.w(0x1e88) === 1) { if (cmds.some(c => c.kind === 'resume')) a.setW(0x1e88, 0); else return; }
-    for (const c of cmds) if (!this.won && (a.w(0x1756) === 0 || c.kind === 'scrollPick' || c.kind === 'pickAnswer' || c.kind === 'gameMenu')) this.command(c);
+    // the plate's own event loop (+0x16064) reads every key and click while its line is up; the world goes on around it
+    if (this.plate) cmds = cmds.filter(c => c.kind === 'plateKey' || c.kind === 'plateClick');
+    for (const c of cmds) if (!this.won && (a.w(0x1756) === 0 || c.kind === 'scrollPick' || c.kind === 'pickAnswer' || c.kind === 'gameMenu' || c.kind === 'plateKey')) this.command(c);
     // the main loop tests A4+0x1E88 at its top (+0xD6E0): after FORCEHAMMER, or once Esc / region 0x5B asked for the game menu, nothing else of the world runs (hyp: the rest of this tick is skipped)
     if (this.won || a.w(0x1e88) === 1) return;
     const t = (this.tick + 1) >>> 0; a.setW(0x1750, t >>> 16); a.setW(0x1752, t & 0xffff);
@@ -1054,6 +1085,7 @@ export class BcSim extends ObjectWorld {
     // the character picker's loop is the inner one (a scroll line's routine runs after the reader's loop has ended): +0x10B7E takes A4+0x1E9E first, as pick 4
     if (this.picker?.kind === 'char' && a.b(0x1e9e) !== 0) { a.setB(0x1e9e, 0); this.note('picker-forced', {}); this.answerPicker(4); }
     if (this.reader && a.b(0x1e9e) !== 0) this.closeReader(4, {}, true);
+    if (this.plate && a.b(0x1e9e) !== 0) { a.setB(0x1e9e, 0); this.closePlate(false); }   // +0x16254
   }
   private rechargeMem(): number[] {
     const mem = new Array(0x1a0b - 0x19f8).fill(0);

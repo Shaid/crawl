@@ -410,6 +410,7 @@ export class BcGameSource implements GameViewSource<BcExtras> {
     const s = this.o.screen?.(); if (s) return { kind: 'modal', id: s };
     const v = this.v();
     if (v.won || v.gameOver) return { kind: 'modal', id: v.won ? 'ending' : 'game-over' };
+    if (v.plate) return { kind: 'text', id: 'plate' };
     if (v.modal || v.plaque) return { kind: 'modal', id: 'plaque' };
     if (v.reader) return { kind: 'choice', id: 'scroll' };
     if (v.picker) return v.picker.kind === 'char' ? { kind: 'member', id: 'picker' } : this.overview(v) ? { kind: 'key', id: 'map' } : { kind: 'choice', id: 'teleport' };

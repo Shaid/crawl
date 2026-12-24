@@ -16,6 +16,7 @@ import { extractFloorItemTables } from './rules-flooritem';
 import { extractWipeTables } from './rules-wipe';
 import { extractMonsterViewTables, parseMonsterLevel, type MonsterLevel } from './rules-monsterview';
 import { extractMonsterFxTables } from './rules-monsterfx';
+import { extractPlateTables } from './rules-plate';
 
 const S1_BASE = 0x80058; // S_1 load address; absolute pointers in S_2 = S1_BASE + S_1 offset
 
@@ -138,6 +139,8 @@ export function extractRulesTables(s1: Uint8Array, s2: Uint8Array, bcdfp: Uint8A
     },
     // pass 12: the plaque text table (S_2 A4-0x7B90 = +0x46E: 6 bytes, line count + pointer into S_1; offsets only, the text stays in the user's S_1)
     plaqueText: readPlaqueTable(s2, s1.length),
+    // the typed-answer plates (rules-plate.ts, game-rules 38): S_1 offsets of the strings a line is compared with; offsets only
+    plate: extractPlateTables(s2),
     weaponBase: decodeWeaponSwitch(s1),
     // pass 10: the input region lists (S_2 linked lists read by readRegionLists, game-rules 17.1-17.4); the remake's ui.ts hit-tests against them. Generated from the user's S_2, never committed.
     inputRegions: readRegionLists(s2),
@@ -172,12 +175,12 @@ export function buildRulesTables(cacheDir: string, dataDir: string) {
   return extractRulesTables(readFileSync(f1), readFileSync(f2), readFileSync(`${dataDir}/bcdfp`), levels);
 }
 
-/** the plaque text table at S_2 +0x46E: entries (line count word, pointer long) while the pointer falls inside S_1 (S_1 is linked at 0x80058). `off` = S_1 offset of the first line. */
+/** the plaque text table at S_2 +0x46E: entries (line count word, pointer long) while the pointer falls inside S_1 (S_1 is linked at 0x80058). `off` = S_1 offset of the first line. Entry 0x2D has no lines (the plate's 'question out of the manual'); the table ends where the plate's answer pointers start (+0x6CC). */
 export function readPlaqueTable(s2: Uint8Array, s1len: number): { count: number; off: number }[] {
   const out: { count: number; off: number }[] = [];
-  for (let o = 0x46e; o + 6 <= s2.length; o += 6) {
+  for (let o = 0x46e; o + 6 <= Math.min(s2.length, 0x6cc); o += 6) {
     const count = (s2[o] << 8) | s2[o + 1], ptr = ((s2[o + 2] << 24) | (s2[o + 3] << 16) | (s2[o + 4] << 8) | s2[o + 5]) >>> 0, off = ptr - 0x80058;
-    if (count === 0 || count > 12 || off < 0x1a000 || off >= s1len) break;
+    if (count > 12 || off < 0x1a000 || off >= s1len) break;
     out.push({ count, off });
   }
   return out;
