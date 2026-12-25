@@ -22,8 +22,8 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
   let typed = '';
   let now: View | null = null;
   let last = '';
-  /** clickable lines: top, left, right, choice */
-  let spots: { y: number; x0: number; x1: number; index: number }[] = [];
+  /** clickable lines: top, left, right, what a click sends */
+  let spots: { y: number; x0: number; x1: number; pick: Cmd }[] = [];
 
   const blit = (rgba: Uint8ClampedArray<ArrayBuffer>, w: number, h: number, x: number, y: number, scale: number) => {
     small.width = w;
@@ -72,6 +72,11 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
     c.fillStyle = '#000';
     c.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
     c.imageSmoothingEnabled = false;
+    spots = [];
+    if (v.sheet) {
+      sheet(v);
+      return;
+    }
     if (!picture(v)) scene(v);
     c.textBaseline = 'top';
     c.font = '9px monospace';
@@ -84,13 +89,18 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
     c.fillStyle = '#ddd';
     const lines = v.lines.flatMap((l) => wrap(l, TEXT.columns)).slice(-TEXT.rows);
     lines.forEach((l, i) => c.fillText(l, TEXT.x, TEXT.y + i * TEXT.line));
-    let y = TEXT.y + TEXT.rows * TEXT.line + 4;
+    const y = TEXT.y + TEXT.rows * TEXT.line + 4;
+    asked(v, y);
+  };
+
+  /** the question under the screen and its clickable choices */
+  const asked = (v: View, top: number) => {
+    let y = top;
     c.fillStyle = '#8f8';
     for (const l of wrap(prompt(v.wait, typed), TEXT.columns)) {
       c.fillText(l, TEXT.x, y);
       y += TEXT.line;
     }
-    spots = [];
     let x = TEXT.x;
     choices(v.wait).forEach((choice, index) => {
       const label = `${index + 1} ${choice.label}`;
@@ -101,9 +111,37 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
       }
       c.fillStyle = '#ff8';
       c.fillText(label, x, y);
-      spots.push({ y, x0: x, x1: x + w, index });
+      spots.push({ y, x0: x, x1: x + w, pick: { kind: 'choose', index } });
       x += w + 14;
     });
+  };
+
+  const sheet = (v: View) => {
+    const s = v.sheet!;
+    c.textBaseline = 'top';
+    c.font = '9px monospace';
+    c.fillStyle = '#8cf';
+    c.fillText(s.title, TEXT.x, 8);
+    c.fillStyle = '#ddd';
+    let y = 24;
+    for (const l of s.lines.flatMap((line) => wrap(line, TEXT.columns))) {
+      c.fillText(l, TEXT.x, y);
+      y += TEXT.line;
+    }
+    if (s.page !== 'sheet') {
+      // a window of rows around the chosen one
+      const first = Math.max(0, Math.min(s.selected - 8, s.items.length - 16));
+      s.items.slice(first, first + Math.floor((228 - y) / TEXT.line)).forEach((name, row) => {
+        const index = first + row;
+        c.fillStyle = index === s.selected ? '#ff8' : '#ddd';
+        c.fillText(name.slice(0, TEXT.columns), TEXT.x, y);
+        spots.push({ y, x0: TEXT.x, x1: 312, pick: { kind: 'select', index } });
+        y += TEXT.line;
+      });
+    }
+    c.fillStyle = '#f88';
+    c.fillText(s.note, TEXT.x, 232);
+    asked(v, 248);
   };
 
   const send = (cmd: Cmd) => {
@@ -115,7 +153,7 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
     render(view) {
       now = view as View;
       const v = now;
-      const key = JSON.stringify([v.block, v.map, v.x, v.y, v.facing, v.walls, v.words, v.hour, v.picture, v.lines, v.wait, v.party, v.current, typed])
+      const key = JSON.stringify([v.block, v.map, v.x, v.y, v.facing, v.walls, v.words, v.hour, v.picture, v.lines, v.wait, v.party, v.current, v.sheet, typed])
         + (v.planes ? v.planes.subarray(0x300).join('') : '');
       if (key === last) return;
       last = key;
@@ -125,6 +163,12 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
       // while something is asked, every plain key belongs to the question
       if (!now?.wait || e.ctrl || e.meta || e.alt) return false;
       if (e.type === 'up') return true;
+      const s = now.sheet;
+      if (s && s.page !== 'sheet' && s.items.length && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        const n = s.items.length;
+        send({ kind: 'select', index: (s.selected + (e.key === 'ArrowUp' ? n - 1 : 1)) % n });
+        return true;
+      }
       const result = keyWhileWaiting(now.wait, e.key ?? '', typed);
       if (e.repeat && result.cmd) return true;
       typed = result.typed;
@@ -134,7 +178,7 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
     pointer(e) {
       if (e.type !== 'down' || !now?.wait) return;
       const hit = spots.find((s) => e.y >= s.y && e.y < s.y + TEXT.line && e.x >= s.x0 && e.x < s.x1);
-      if (hit) send({ kind: 'choose', index: hit.index });
+      if (hit) send(hit.pick);
       else if (now.wait.kind === 'key' || now.wait.kind === 'stub') send({ kind: 'key' });
     },
     dispose() { /* nothing added to the page */ },

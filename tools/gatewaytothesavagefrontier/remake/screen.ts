@@ -31,6 +31,8 @@ export function prompt(wait: View['wait'], typed: string): string {
     case 'string': return `> ${typed}_`;
     case 'door': return 'The door is locked.';
     case 'member': return 'Who?';
+    case 'sheet': return '';
+    case 'camp': return '';
     case 'stub': return `Not in the remake yet: ${wait.what}. Press Return to go on.`;
     default: return '';
   }

@@ -89,6 +89,15 @@ every question), loads another block, and saves and loads at any wait; a
 headless browser run walked, saved and loaded with ordinary keys.
 Not checked: nothing is compared with the running game.
 
+Rounds 3 and 4 (2026-12-25): `items.ts` with `remake/sheet.ts` (character
+screen, ready, drop, halve, join, trade), `camp.ts` with
+`remake/camp-screen.ts` (rest, memorise, cast, the script's camp command; the
+block's before-camp and broken-off routines run around a camp the player
+makes). Routines: data-structure 12 and 13. The screens are ours (grade code).
+Not there: items' own magic, what effects do as they start and end, scrolls,
+spells with their own routine, the game's screen frame and font (the border
+tiles are in `Always.tlb`; the code that places them is not traced).
+
 ## Rounds
 
 1. Data: extract scripts, maps, strings, monsters, items into

@@ -17,7 +17,7 @@ const about = k({ kind: 'move', dir: 'about' });
 
 export const GSF_KEYMAP: Record<string, { cmd: Cmd; repeat: boolean }> = {
   KeyW: forward, ArrowUp: forward, KeyA: left, ArrowLeft: left, KeyD: right, ArrowRight: right, KeyS: about, ArrowDown: about,
-  KeyF: k({ kind: 'search' }), KeyL: k({ kind: 'look' }),
+  KeyF: k({ kind: 'search' }), KeyL: k({ kind: 'look' }), KeyV: k({ kind: 'sheet' }), KeyC: k({ kind: 'camp' }),
 };
 
 export const describeEvent = (e: Ev): string | null =>
@@ -40,7 +40,7 @@ export const gsfEntry: EngineEntry = {
   },
   hints: {
     keymap: GSF_KEYMAP,
-    help: 'W forward, A/D turn, S turn about, F search on or off, L look. When asked: the number or first letter of a choice, Return to go on, Y or N, or type the answer and press Return. Walking, scripts, text and pictures; no combat, camp or shops yet.',
+    help: 'W forward, A/D turn, S turn about, F search on or off, L look, V character screen, C make camp (up and down pick a row). When asked: the number or first letter of a choice, Return to go on, Y or N, or type the answer and press Return. Walking, scripts, text and pictures; no combat or shops yet.',
     describeEvent,
     hud: (v: View) => [
       `block ${v.block}  map ${v.map ?? '-'}  x ${v.x} y ${v.y}  facing ${DIRECTIONS[v.facing]}${v.searching ? '  searching' : ''}`,

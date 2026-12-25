@@ -56,6 +56,7 @@ function planes(): Uint8Array {
 const json: GameJson = {
   scripts: { 1: toBase64(block()) }, monsters: { cha: {}, itm: {}, spc: {} }, items: {}, itemTypes: '', strings: {},
   pictures: { pic: {}, big: {}, head: {}, body: {} },
+  words: { classes: [], races: [], alignments: [], sexes: [], coins: [], status: [], items: ['W1'], spells: [] }, spells: '',
 };
 const viewData: ViewData = { palette: [], colourTable: [], maps: { 1: toBase64(planes()) }, walls: {}, tiles: {}, skies: [], colours: {} };
 const world: World = { game: gameData(json, viewData), party: { members: standInParty(), source: 'test' } };
@@ -133,6 +134,29 @@ describe('the remake engine', () => {
     expect([s.wait?.kind, s.mem.globals.mapX]).toEqual(['door', 7]);
     go(s, { kind: 'choose', index: 1 });
     expect([s.wait, s.tasks]).toEqual([null, []]);
+  });
+
+  it('makes camp, shows a character there, rests and comes out again', () => {
+    const s = engine.newGame(world, 1);
+    go(s, { kind: 'key' });
+    for (let i = 0; i < 10 && s.wait; i++) go(s, s.wait.kind === 'yesno' ? { kind: 'answer', yes: false } : s.wait.kind === 'key' ? { kind: 'key' } : s.wait.kind === 'string' || s.wait.kind === 'number' ? { kind: 'text', value: 'NOTHING' } : { kind: 'choose', index: 0 });
+    const pick = (name: string) => go(s, { kind: 'choose', index: engine.view(s).wait!.options!.indexOf(name) });
+    go(s, { kind: 'camp' });
+    expect(s.wait?.kind).toBe('camp');
+    pick('View');
+    expect(s.wait?.kind).toBe('sheet');
+    pick('Exit');
+    expect(s.wait?.kind).toBe('camp');
+    const before = engine.view(s);
+    pick('Rest');
+    pick('More');
+    const resumed = engine.restore(world, engine.save(s));
+    expect(engine.view(resumed).sheet).toEqual(engine.view(s).sheet);
+    pick('Begin');
+    const after = engine.view(s);
+    expect(after.hour * 60 + after.minute).toBe((before.hour * 60 + before.minute + 60) % 1440);
+    pick('Exit');
+    expect([s.wait, s.over]).toEqual([null, null]);
   });
 
   it('takes keys as answers', () => {

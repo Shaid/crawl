@@ -9,8 +9,23 @@ export interface GameJson {
   monsters: { cha: Record<string, string>; itm: Record<string, string>; spc: Record<string, string> };
   items: Record<string, string>;
   itemTypes: string;
+  /** the spell table of the executable, 16 bytes a spell */
+  spells: string;
   strings: Record<string, string>;
+  /** the game's word lists (from the executable's own tables) */
+  words: Words;
   pictures: { pic: Record<string, PictureJson>; big: Record<string, PictureJson>; head: Record<string, PictureJson>; body: Record<string, PictureJson> };
+}
+
+export interface Words {
+  classes: string[];
+  races: string[];
+  alignments: string[];
+  sexes: string[];
+  coins: string[];
+  status: string[];
+  items: string[];
+  spells: string[];
 }
 
 export interface GameData { json: GameJson; view: ViewData }

@@ -12,10 +12,51 @@ import { decodeGlibIndex, readBlock } from '../../shared/goldbox-glib.ts';
 import { loadGlibFile } from '../../shared/goldbox-glib-codecs.ts';
 import { glibLeaves } from '../../shared/goldbox-glib-catalog.ts';
 import { decodeGlibImage, isGlibPaletteBlock, readGlibPalette } from '../../shared/goldbox-glib-image.ts';
-import type { GameJson, PictureJson } from '../remake/data.ts';
+import type { GameJson, PictureJson, Words } from '../remake/data.ts';
 import { exportViewData } from './export-view.ts';
 
 const b64 = (b: ArrayBufferView) => Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString('base64');
+
+/**
+ * The word lists: tables of pointers in the data hunk, one after the other from
+ * A4-0x523E (classes 17, races 8, alignments 9, sexes 2, coins 7, states 9,
+ * then the item words), each pointing into the code hunk.
+ */
+export function readWords(exe: Uint8Array): Words & { table: Uint8Array } {
+  const d = new DataView(exe.buffer, exe.byteOffset, exe.byteLength);
+  const w = (o: number) => d.getUint32(o);
+  if (w(0) !== 0x3f3 || w(8) < 2) throw new Error('GateWay: not the game executable');
+  const hunks: { at: number; length: number }[] = [];
+  let o = 20 + 4 * w(8);
+  while (o < exe.length && hunks.length < 2) {
+    const kind = w(o) & 0x3fffffff;
+    o += 4;
+    if (kind === 0x3e9 || kind === 0x3ea) {
+      const length = w(o) * 4;
+      hunks.push({ at: o + 4, length });
+      o += 4 + length;
+    } else if (kind === 0x3ec) {
+      while (w(o)) o += 8 + 4 * w(o);
+      o += 4;
+    } else if (kind !== 0x3f2 && kind !== 0x3eb) throw new Error(`GateWay: hunk block ${kind}`);
+    else if (kind === 0x3eb) o += 4;
+  }
+  const [code, data] = hunks;
+  let table = data.at + 0x7ffe - 0x523e;
+  const list = (count: number) => Array.from({ length: count }, () => {
+    let p = code.at + w(table);
+    table += 4;
+    let s = '';
+    while (p < code.at + code.length && exe[p]) s += String.fromCharCode(exe[p++]);
+    return s;
+  });
+  const words = { classes: list(17), races: list(8), alignments: list(9), sexes: list(2), coins: list(7), status: list(9), items: list(266) };
+  // the spell names (A4-0x5A62) and the spell table (A4-0x58DE)
+  table = data.at + 0x7ffe - 0x5a62;
+  const spells = list(97);
+  const at = data.at + 0x7ffe - 0x58de;
+  return { ...words, spells, table: exe.slice(at, at + 16 * 101) };
+}
 
 export function buildGameJson(dataDir: string): GameJson {
   const file = (name: string) => readFileSync(resolve(dataDir, name));
@@ -49,12 +90,16 @@ export function buildGameJson(dataDir: string): GameJson {
     return out;
   };
 
+  const { table, ...words } = readWords(file('GateWay'));
+
   return {
     scripts,
     monsters: { cha: records('DiskB/MonCha.glb'), itm: records('DiskB/MonItm.glb'), spc: records('DiskB/MonSpc.glb') },
     items: records('DiskB/Item.glb'),
     itemTypes: b64(file('DiskA/Items.dat')),
     strings: records('DiskA/Strings.glb'),
+    words,
+    spells: b64(table),
     pictures: { pic: pictures('DiskB/Pic.tlb'), big: pictures('DiskC/BigPic.tlb'), head: pictures('DiskB/Head.tlb'), body: pictures('DiskB/Body.tlb') },
   };
 }

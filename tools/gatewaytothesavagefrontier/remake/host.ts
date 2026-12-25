@@ -90,7 +90,7 @@ export function blockLoaded(m: ScriptMemory, resume: boolean): void {
  * The run order. `entry` `step` `look` are the block's scripts, `level` records
  * the block number in word 0x4BF2, `move` is the forward step itself.
  */
-export type Task = 'entry' | 'level' | 'step' | 'look' | 'move' | 'lookDone';
+export type Task = 'entry' | 'level' | 'step' | 'look' | 'move' | 'lookDone' | 'camp' | 'broken' | 'campMenu' | 'campEnd';
 /** the first run of a new game */
 export const bootTasks = (): Task[] => ['entry', 'level'];
 /** after a command loaded another block: everything left is dropped for this */

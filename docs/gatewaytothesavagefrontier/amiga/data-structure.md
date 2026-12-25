@@ -526,7 +526,7 @@ Seven words from `0x4BC6` with limits 10, 10, 6, 24, 30, 12, 256: tick,
 minute, ten minutes, hour, day, month, year. `0x1298C(count, word)` adds one
 unit at a time and carries once per word per unit; the year word is not taken
 down, so every unit after year 256 ages the party again. After adding,
-`0x12702` expires timed effects (not ported).
+`0x12702` expires timed effects (13.1).
 
 ## 11. Saved files, run order and the commands handed out (2026-12-25)
 
@@ -582,3 +582,91 @@ and `0x7EE1` = 0xFF.
 | menuDown `0x15` | stores the line's number from 0 (**code**) |
 | showEncounter `0x0C` | word `0x7EC0` = distance, `0x7EC1` = the lesser of it and the open squares ahead, at most 2 (**code**) |
 | engine calls | `0x0809` wait for a key, `0x2E10` redraw, `0xC01E` party one square forward, `0xC018` wall seen, `0x6803` next picture frame, `0xB200` sound, `0x080F` money change for the current member (**code**) |
+
+## 12. Character values and items (2026-12-25)
+
+Grade **confirmed**: the game's routines and `tools/gatewaytothesavagefrontier/items.ts`
+agree on made-up characters, items and item types
+(`oracle/items.py`, `vectors/items.json.gz`). The user's six saved characters
+already hold exactly what `recalculate` writes (0 differing bytes; with their
+items removed the values differ), which checks the item-type table and the
+record offsets against real data.
+
+### 12.1 Routines
+
+| Address | Routine |
+|---|---|
+| `0x29300` | recalculate (1,500 cases) |
+| `0x28AAA`, `0x28BE6`, `0x28C50`, `0x28D1E` | weapon, armour movement, protection, encumbrance (inside it) |
+| `0x29670`, `0x296F6`, `0x297E8`, `0x29870`, `0x298EC`, `0x29766` | dexterity and strength tables |
+| `0x306BA` | ready / put away (800) |
+| `0x299EA` | drop (300) |
+| `0x31106` | carrying test; recalculates first (300) |
+| `0x308BC`, `0x3094C` | halve, join (300 each). Join compares three bytes of the other item with themselves |
+| `0x28D70` | item name (300) |
+
+### 12.2 Item type table and item record
+
+`DiskA/Items.dat` (2,048 bytes) is loaded at `A4-0x225A`: 16 bytes a type.
+Byte 0 slot (9: ring; 2: armour), 1 hands, 6 protection (bit 7: counts),
+9 damage dice, 10 sides, 11 bonus, 13 classes allowed, 14 flags (2 missile,
+4 strength applies; bit 7 and bit 0 add the plus of a readied quiver).
+
+Item (0x42 bytes): `+0x2A` next, `+0x2E` type, `+0x30..+0x32` three name word
+codes, `+0x33` plus, `+0x34` save bonus, `+0x35` readied, `+0x36` which words
+are hidden, `+0x37` cursed, `+0x38` weight (word), `+0x3A` count.
+
+### 12.3 Word lists
+
+Pointer tables in the data hunk, one after the other from `A4-0x523E`: 17
+classes, 8 races, 9 alignments, 2 sexes, 7 coins, 9 states, then 266 item
+words. All 318 pointers resolve to strings (closed structure). Spell names: 97
+pointers at `A4-0x5A62`; spell table 16 bytes a spell at `A4-0x58DE`
+(byte 0 class, 1 level, 4-5 duration, 7 whom it can be cast on: 0 battle only,
+1 caster, 2 one, 4 party; 8-9 saving throw; 10 effect added). The exporter
+copies all of these from the executable into the gitignored `game.json`.
+
+## 13. Camp (2026-12-25)
+
+Grade **confirmed** for the routines below on made-up characters and a made-up
+spell table (`oracle/camp.py`, `vectors/camp.json.gz`, port `camp.ts`); screen,
+keys, dice and the heap are stubbed, and so are the routines an effect runs as
+it starts or ends and the attribute recalculation (their calls are counted).
+
+| Address | Routine | Cases |
+|---|---|---|
+| `0x1298C` + `0x12702` | clock and effect expiry | 500 |
+| `0x131A4` | rest, not interruptible by the player | 500 |
+| `0x10396`, `0x10A72`, `0x3C042`, `0x1052E` | time needed, sorted list, may memorise, free places | 600 each |
+| `0x3CFAA` | cast outside combat, 33 spell numbers | 1,320 |
+
+### 13.1 Effect expiry
+
+The elapsed amount is `count` times the clock radices below the unit, taken
+off in steps of at most 10. An effect (10 bytes: `+0` id, `+2` turns, `+4`
+data, `+5` has an end routine, `+6` next) with 0 turns is lasting. Quirk, kept
+in the port: after the second effect of a list is removed the walk starts
+again at the first, which loses the step twice.
+
+### 13.2 Rest
+
+Time left is seven digits like the clock at `A4-0x2A10`. Each step takes 5
+minutes off, advances the clock, counts towards a healing of 1 hit point every
+288 steps (`A4-0x29D4`), lets each member study, and every `[0x7ED2]` steps
+interrupts with chance `[0x7ED3]` in 100. A spell to memorise is its number
+with bit 7 set in the list at record `+0x1E` (84 places). Record
+`+0x72` holds hours of preparation (4, or 6 above level 2); after them a spell
+is learned every 3 steps per level. Memorising needs record `+0x19B` set and
+`A4-0x6F6A` (the game sets it on the rest screen). A spell cast is marked to
+be memorised again (`0x299B0`).
+
+### 13.3 Casting
+
+Ported: the healing spells 3, 58, 62, 71; every spell whose routine only calls
+the common effect routine `0x3CD54` (found by its code pattern, not by name);
+spell 32, which keeps 1-4 in the high bits of the effect's data. Not ported:
+all other spell routines, saving throws, immunity, scribing scrolls.
+
+Not compared with the game: the camp menu itself, how the rest time is chosen
+on screen, message order on screen, which script words a rest needs beyond the
+two above.
