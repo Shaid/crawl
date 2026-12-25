@@ -8,8 +8,8 @@
  *  - Facing 0=N(-y) 1=E(+x) 2=S(+y) 3=W(-x); key $81 = +1, $85 = -1 (+0x91AE..+0x91D4).
  *  - View gather (+0xBFF6): 17 cells copied to A6+$1872 in a fixed order, see `VIEW_CELLS`.
  *  - Draw list (+0xAB72): painter's order far->near, cmd 3 = one wall piece by slot number; the
- *    wall-emitting tests are transcribed in `wallSlots` (doors, decorations, objects, monsters and
- *    floor items — cmds 1/2/4-9 — are not drawn yet).
+ *    wall-emitting tests are transcribed in `wallSlots`; doors and decorations are in `scene.ts`
+ *    (objects, monsters and floor items, cmds 1/4/9, are not drawn yet).
  *  - Piece blit (cmd-3 handler +0xCCBE): straight A->D copy, 3 consecutive source planes into
  *    view planes 0-2 (plane 3 cleared), so wall pixels are colour indices 0-7.
  *  - Ceiling = slot 15, floor = slot 16 (DT1, not in the draw list); rows 84-162 are cleared every
@@ -36,17 +36,17 @@ export interface EdLevel {
 }
 
 /** 12-byte door record: x, y, type byte, phase byte ($0A = open), art byte. */
-export interface EdDoor { x: number; y: number; type: number; state: number; art: number }
+export interface EdDoor { x: number; y: number; type: number; state: number; art: number; art5?: number }
 export const DOOR_OPEN = 0x0a;
 
 /** 10-byte passage record: x, y, level.w, type byte, argument byte, then destination x, y, level.w. */
-export interface EdLink { x: number; y: number; type: number; tx: number; ty: number; tl: number }
+export interface EdLink { x: number; y: number; type: number; arg?: number; tx: number; ty: number; tl: number }
 
 /** Door records from a state block: 12 bytes each, ended by a record whose x byte has bit 7 set. */
 export function readDoors(state: Uint8Array, off: number): EdDoor[] {
   const out: EdDoor[] = [];
   for (let o = off; o + 12 <= state.length && state[o]! < 0x80; o += 12) {
-    out.push({ x: state[o]!, y: state[o + 1]!, type: state[o + 2]!, state: state[o + 3]!, art: state[o + 4]! });
+    out.push({ x: state[o]!, y: state[o + 1]!, type: state[o + 2]!, state: state[o + 3]!, art: state[o + 4]!, art5: state[o + 5]! });
   }
   return out;
 }
@@ -56,7 +56,7 @@ export function readLinks(state: Uint8Array, off: number): Array<EdLink & { leve
   const out: Array<EdLink & { level: number }> = [];
   for (let o = off; o + 10 <= state.length && state[o]! < 0x80; o += 10) {
     out.push({
-      x: state[o]!, y: state[o + 1]!, level: (state[o + 2]! << 8) | state[o + 3]!, type: state[o + 4]!,
+      x: state[o]!, y: state[o + 1]!, level: (state[o + 2]! << 8) | state[o + 3]!, type: state[o + 4]!, arg: state[o + 5]!,
       tx: state[o + 6]!, ty: state[o + 7]!, tl: (state[o + 8]! << 8) | state[o + 9]!,
     });
   }
@@ -64,16 +64,29 @@ export function readLinks(state: Uint8Array, off: number): Array<EdLink & { leve
 }
 
 /**
- * The passage the party takes on arriving at (x, y): the cell has bit 2 and a record of type 2
- * (same level, +0x482C), 5 (up) or 6 (down, +0x4898..+0x4946). Type 5 on the first level leaves
- * the dungeon (+0x42D2) and is not followed. Facing is kept.
+ * The passage the party takes on arriving at (x, y): the cell has bit 2 (the game tests its own
+ * cell, +0x4676) and the first record on it is of type 0 (a drop, +0x47DC), 2 (teleport), 5 (up)
+ * or 6 (down); all four share the relocation at +0x482C, which loads the record's level if it
+ * differs. Type 5 on the first level leaves the dungeon (+0x42D2) and is not followed. Facing is
+ * kept.
  */
 export function passageAt(level: EdLevel, levelNo: number, x: number, y: number): { level: number; x: number; y: number } | null {
   if (!(cellAt(level, x, y) & 0x04)) return null;
   const l = level.links?.find((k) => k.x === x && k.y === y);
   if (!l) return null;
-  if (l.type === 2) return { level: levelNo, x: l.tx, y: l.ty };
-  if (l.type === 6 || (l.type === 5 && levelNo > 0)) return { level: l.tl, x: l.tx, y: l.ty };
+  if (l.type === 0 || l.type === 2 || l.type === 6 || (l.type === 5 && levelNo > 0)) return { level: l.tl, x: l.tx, y: l.ty };
+  return null;
+}
+
+/**
+ * Passage types that only turn the party (same test as `passageAt`): 7 turns it round (+0x4750),
+ * 8 to a random facing (+0x476C). `roll` is 0..3 for type 8.
+ */
+export function spinAt(level: EdLevel, x: number, y: number, facing: Facing, roll: number): Facing | null {
+  if (!(cellAt(level, x, y) & 0x04)) return null;
+  const type = level.links?.find((k) => k.x === x && k.y === y)?.type;
+  if (type === 7) return ((facing + 2) & 3) as Facing;
+  if (type === 8) return (roll & 3) as Facing;
   return null;
 }
 

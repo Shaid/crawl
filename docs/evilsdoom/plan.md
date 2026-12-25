@@ -30,8 +30,8 @@ user's in-game magic map (`M` key). Pitfalls:
 ## Phase 2 — view slots and wall art · `evilsdoom-view-slots`, `evilsdoom-wal`
 
 - Done 2026-11-21 for walls/floor/ceiling + palette + step mirroring
-  (data-structure.md § First-person view — walls). Left: `evilsdoom-doors`,
-  `evilsdoom-decor`.
+  (data-structure.md § First-person view — walls). Doors, face decorations and passage pictures
+  done 2026-12-25 (§ "doors and decorations"); floor items and objects are left; monsters are drawn (§ Monsters).
 
 Spec § "First-person view". Decode the 14-B descriptor table at
 `BEL.dat+0x16834` (and siblings in the other 4 modules), settle plane count
@@ -81,8 +81,8 @@ code at other addresses. Grade: confirmed = run in a harness; code = read; hyp =
 | movement | `+0x9BCE`..`+0x9CC6` | step tests | confirmed (forward), code (others) |
 | movement | `+0x91AE`, `+0x9CE0` | turns, art mirror per step | code |
 | doors | `+0x4B2C`, `+0x4B4C` | record lookup, open or close | confirmed (lookup), hyp (toggle) |
-| passages | `+0x4674`..`+0x4946`, `+0xBDAA` | stairs, teleports, leaving | code |
-| view | `+0xBFF6`, `+0xAB72`, `+0xC55C` | gather, draw list, draw-list interpreter | code (walls rendered) |
+| passages | `+0x4674`..`+0x4946`, `+0xBDAA` | stairs, drops, teleports, spinners, leaving | code |
+| view | `+0xBFF6`, `+0xAB72`, `+0xC55C` | gather, draw list, draw-list interpreter | confirmed (static part) |
 | monsters | `+0x2B66`, `+0x61E8` | steps, damage to a monster | hyp |
 | characters | A6+`16304`, 214-byte records | party records (`CHAR` file) | hyp |
 | random | `LAB_051D` | random number | hyp |
@@ -90,6 +90,6 @@ code at other addresses. Grade: confirmed = run in a harness; code = read; hyp =
 | automap | `+0x3F90`.. | symbol per cell | code |
 | combat, items, spells, time, shops and overland | not located | | |
 
-A harness round should start with the step handler that calls the passage and trigger code, then
-the two undecoded per-level lists, then the character record.
+A harness round should start with the monster tick (cell marking, movement), then the
+scripted passage actions (`+0x49B0`), then the character record.
 

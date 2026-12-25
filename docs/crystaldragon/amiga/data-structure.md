@@ -308,6 +308,16 @@ end at `0xB4AE` (loader `+0x3D2E`, confirmed by size).
 
 (The other pointers, 2292-2336, are set at `+0x2EF0`...`+0x2FF8`; their records are not decoded.)
 
+**Triggers: first reading (2026-12-25, code, not run).** The floor-plate branch (`+0x103A6`) picks an
+8-byte floor record at `2448(A5)`; if its flag byte is 0 and the action byte at +3 is non-negative
+with bit 1 clear, it runs the shared trigger routine `+0x103E0`. That routine (also reached from
+`+0x10B0C`, `+0x1C43E`, and its inner part `+0x10456` from `+0x1AF8E`, `+0x1DBBE`, `+0x1DF9C`)
+reads an action byte and a kind byte. Kinds of 12 and more walk a chain of 6-bit record numbers into
+the wall (`2452`), floor (`2448`), lock-list (`2460`) and decoration (`2464`) lists, toggling bit 4
+or 7 there; kinds below 12 name one target (below 7: through a far lookup `+0x0E4C` family; 7: a
+door record; 8-11: one of the four lists), and an entry can be queued in a 20-entry table at
+`2292(A5)`. Porting it needs a memory-compare harness around `+0x103E0`; none exists yet.
+
 **Cell type = word 0 & 7** (type 5 with other bits is a redirect to the real record):
 
 | Type | Meaning | Step into it |

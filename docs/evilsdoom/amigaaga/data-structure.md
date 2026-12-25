@@ -188,6 +188,9 @@ picture. Evidence:
 Confidence: **hypothesis, strong** (descriptor self-consistency + fixed
 file sizes + mirrored X coordinates); not rendered yet.
 
+> **Correction (2026-12-25):** resolved. Walls and pictures are drawn and compared with the
+> game's routine; see "First-person view: doors and decorations".
+
 > **Correction (2026-11-21):** the 14-B records at `BEL.dat+0x16834` are
 > **not** the wall slots. They are the masked-sprite descriptor family
 > (colour planes + mask, `x, y, w, h, pad`) used by draw-list cmds 2/6/7/8
@@ -295,10 +298,26 @@ every cell of every level (32,688 cases, doors shut and open): no difference fro
 
 **Passages (records confirmed, action code).** One list per dungeon (BEL A6+`$791A`, inside the
 state block; lookup `+0xBDAA`), 10-byte records `x, y, level.w, type, argument, tx, ty, tl.w`,
-ended by a byte with bit 7 set. Types 6 (down) and 5 (up) pair: all 80 have a record leading back
-within one cell. Type 2 moves within the level (`+0x482C`); type 5 on level 0 leaves the dungeon
-(`+0x42D2`). The action is at `+0x4674`..`+0x4946` for a party cell with bit 2; facing is not
-changed. Types 0, 1, 7, 8, 9 and `$FF` are not decoded.
+ended by a byte with bit 7 set. The main loop calls the handler (`+0x4674`) after the party's step
+handling; it acts when the party's own cell has bit 2. Facing is kept unless the type changes it.
+
+| Type | Action (code) |
+|---|---|
+| 0 | a drop: message `$14F`, each of the four characters gets status bit 3 with a random byte 0..31, then move to `tx, ty` on level `tl` |
+| 1 | nothing |
+| 2 | teleport, message `$170`; loads level `tl` when it differs (33 of 48 stay on the level) |
+| 5 | up (asks first; on level 0 leaves the dungeon, `+0x42D2`) |
+| 6 | down (asks first) |
+| 7 | turn the party round (once per arrival) |
+| 8 | random facing (once per arrival) |
+| 9 | each character takes a random hit (`LAB_02CB`, argument 0..127) |
+| bit 7 set | scripted action, code in the byte at +6 (`+0x49B0`), not decoded |
+
+Types 5 and 6 pair: all 80 have a record leading back within one cell.
+
+> **Correction (2026-12-25):** type 2 was described as a move within the level. It moves to the
+> record's level (`+0x482C..+0x4878`). The fifth per-level list (A6+`$451E`) is the monster list
+> (38-byte records, read by `+0xBB50/+0xBB56`, cell bit 1).
 
 ## First-person view — walls (2026-11-21)
 
@@ -342,6 +361,88 @@ changed. Types 0, 1, 7, 8, 9 and `$FF` are not decoded.
   (A6+`$4644`, set at `+0x5D0E`) swaps in `$7A0` (levels 0-1) or `$8B0`
   (`+0xA9EA`). Identical in all five modules. Colours are 12-bit (nibble
   × 17); BPLCON3 `$0040` in the `.chip` copper list, no LOCT writes.
-- Not drawn by the walker: cmds 1/2/4-9 (doors: DOR banks through the 14-B
-  descriptors at A6+`$3C4C`/`$3CF0`/`$3B04`; decorations from `EVE/*`;
-  objects, floor items, monsters).
+- Cmds 2/3/5/6/7/8 are drawn (§ "First-person view: doors and decorations"), cmd 9 (§
+  "Monsters"); cmds 1/4 (floor items, objects) are not.
+
+## First-person view: doors and decorations (2026-12-25)
+
+**Confirmed.** `tools/evilsdoom/amigaaga/scene.ts` builds the draw list (+0xAB72..+0xBA0A) and draws
+cmds 2/3/5/6/7/8. `emu/view_oracle.py` runs each module's own gather, builder and interpreter under
+Unicorn with the floor-item, object and monster helpers turned off. Across all 36 levels of the
+five modules, 24 poses each, both wall phases, door phases as saved or forced to 0/3/6/10: equal
+pixel for pixel (`__tests__/view.test.ts`, hashes in `vectors/view.json`). Null controls: doors
+forced open, or no face records, or no passage records, change the hashes. Offsets below are BEL's.
+
+**Art blocks.**
+- The block at A6+2502 is `EVE/<dng>.MAIN` (loader file 32; MYT and IOW also get `EVE/CLL.MAIN`,
+  the MINE module too) with the level's `DOR/*` file loaded over it at the first long of the door
+  table (`$5198`).
+- The level's `EVE/<dng>.<n>` file is loaded separately. Each level routine calls its loaders as
+  `MOVEQ #id,D0 / BSR.W`: monster, door set, EVE index.
+
+**Frame records** are 14 bytes: source offset, mask offset, x, y, width in words, rows, modulo in
+words. The 3-plane pictures clear plane 3 under their mask.
+
+| Table (A6+) | Layout | Used by |
+|---|---|---|
+| `$3B04` | 7 banks of 164 B: long data base, word planes, 2 B, word alternate offset, records at +10 | cmd 2/8, banks 0-6 (MAIN) |
+| per EVE index | 8 long offsets into the EVE file (PC-relative table in the module) | cmd 2/8, banks 7 and up |
+| `$3C4C` | long data base, word planes, records at +10 | cmd 6, door leaves |
+| `$3CF0` | long data base, records at +10; art byte x `$490` added to the source | cmd 7, door frames |
+
+An EVE bank header is `planes.w, valid.w, alternate.w`, records at +6, data at +160.
+
+**Door leaf phase** (cmd 6): the record's phase byte. `$0A` draws nothing. Phases 1-9 cut rows off
+the top of the source (table of 3 depths x 9 words after the handler). This is the opening motion.
+
+**Door frame** (cmd 7): drawn when the low three bits of the type byte are 4 or equal the facing.
+The picture is byte 4 of the record, or byte 5 when open. With type bit 5 set, "open" is type
+bit 3; otherwise it is phase non-zero and (phase `$0A` or type bit 6).
+
+**Cell bits in the view:** bit 2 passage picture (every passage record on the cell, argument byte =
+bank), bit 3 door, bit 4 (solid) face record from the 18-byte list, bit 5 face record from the
+6-byte list.
+
+**Face lists.**
+- 18-byte records (A6+`$451A`): `x, y, .., facing` at +3, alternate flag word at +4, bank word at
+  +14. Ended by a word `$FFFF`. Only the first record of a cell is tried.
+- 6-byte records (A6+`$4512`): `x, y, 0, facing, frame-set, bank`. The search (+0xBD52) ends only
+  at four `$FF` bytes, so it runs past a `$FFFF` cell word into the data behind it.
+
+`cmd 5` shades door niches by AND masks (nine variants).
+
+**A solid cell behind a solid one** (cells 1 and 3 of the gather) is treated like an open one: its
+door and contents are still tried (+0xACA4, +0xADC4).
+
+## Monsters (2026-12-25)
+
+**Confirmed** (same harness; `vectors/view.json` `monsters`: in every level with a monster file,
+each monster with altered quadrant, facing, flags and slot and its cell marked, seen from 1-3
+cells away; null control: without the records the hashes differ).
+
+**Records** (fifth per-level list, A6+`$451E`, 38 bytes, ended by a cell word with bit 15 set):
+`x, y` at 0, quadrant byte at 3 (4 = the whole cell), facing word at 4, type word at 6 (slot of
+the level's monster files), flags byte at 12. Drawn only when the cell has bit 1.
+
+**Command 9** `pos, quad, picture, type`:
+- `pos` 1-11 = the view cell; `quad` = (quadrant + party facing) & 3, or 4.
+- `picture` = (monster facing - party facing) & 3. 4 (close-up) at `pos` 10 with flag `$10`.
+- `type` = slot + 1; negative (drawn as a colour-15 silhouette) with flag bit 0 or 1.
+- Before a door (+0xBB50) quadrants 2 and 3 are drawn, after it (+0xBB56) 0, 1 and 4. In the first
+  pass a whole-cell record ends the search of that cell. The far cells only get the second pass.
+- Module special cases: CLL level 5 draws the record's own facing (no subtraction); MINE levels 5
+  and 6 take the picture number from the state word at A6+`$4660`.
+
+**`MON/*` files:** byte 1 low bits = planes (3 or 4). Screen positions `x (words), y, size` at
+`+$B8 + (pos-1)*24 + quad*6`, or `+$1C0 + (pos-1)*6` for quadrant 4; `y` = 0 hides. Frames of 14
+bytes (`data offset.L, width in words, rows, -, dx in words, dy`) at `+$10 + size*56 + picture*14`,
+the close-up at `+2`. Pictures from `+$2C6`: the planes, then the mask. A picture below the view is
+cut by clearing the excess rows in the loaded file over five plane-sized stretches (+0xCC4A); in a
+3-plane file the fifth is the start of the next picture, which the game keeps damaged.
+
+**Monster files** are loaded by the level routine into two slots (A6+2542, +2546), by number; some
+MINE levels take the number from a state word.
+
+**Not established:** when the game sets bit 1 on a monster's cell. In the new-game state it is set
+in every Belcoon level, most of Wisdom and Lost Legions level 0 only, so the walker shows no
+monsters elsewhere.

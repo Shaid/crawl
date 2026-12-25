@@ -12,7 +12,8 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { ancientDecompressFile } from '@seer-project/pipeline';
 import { assetRoot, writeJson } from '../../shared/asset-paths.ts';
-import { readModule } from './module.ts';
+import { readModule, readSceneTables } from './module.ts';
+import { readFaces, readEves, readMonsters } from './scene.ts';
 import { canEnter, readDoors, readLinks, GRID, type EdLevel } from './view-model.ts';
 
 const GAME = 'evilsdoom';
@@ -72,6 +73,7 @@ const b64 = (a: Uint8Array) => Buffer.from(a).toString('base64');
 export function exportWalker(): { dungeons: number; levels: number } {
   const root = assetRoot(GAME, PLATFORM);
   mkdirSync(resolve(root, 'walker/art'), { recursive: true });
+  mkdirSync(resolve(root, 'walker/scene'), { recursive: true });
   mkdirSync(resolve(root, 'dungeon'), { recursive: true });
   const index: Array<{ id: number; file: string }> = [];
   const dungeons = DUNGEONS.map((dn, di) => {
@@ -81,15 +83,35 @@ export function exportWalker(): { dungeons: number; levels: number } {
     const dv = new DataView(state.buffer, state.byteOffset, state.byteLength);
     const p = t.poseOffset;
     const saved = { level: dv.getInt16(p), facing: dv.getInt16(p + 2), x: dv.getInt16(p + 4), y: dv.getInt16(p + 6) };
+    const scene = readSceneTables(unpacked(`PRG/${dn.tag}.dat`));
+    /** the level's monster files by slot; a number is a state word holding the file number */
+    const monsterNames = (li: number): string[] => (scene.levelFiles[li]?.monsters ?? []).flatMap((m) => {
+      if (typeof m === 'string') return [m];
+      const n = scene.fileName((state[m - t.stateBase]! << 8) | state[m - t.stateBase + 1]!);
+      return n.startsWith('MON/') ? [n] : [];
+    });
+    const doorSets = [...new Set(scene.levelFiles.flatMap((f) => (f ? [f.door] : [])))];
+    writeJson(resolve(root, `walker/scene/${dn.tag}.json`), {
+      tables: { banks: b64(scene.banks), doors: b64(scene.doors), frames: b64(scene.frames), slide: b64(scene.slide), eveOffsets: b64(scene.eveOffsets) },
+      main: b64(unpacked(scene.mainName)),
+      doorSets: Object.fromEntries(doorSets.map((n) => [n, b64(unpacked(n))])),
+      eveFiles: scene.eveNames.map((n) => b64(unpacked(n))),
+      monsterFiles: Object.fromEntries([...new Set(scene.levelFiles.flatMap((_, li) => monsterNames(li)))].map((n) => [n, b64(unpacked(n))])),
+    }, false);
     const allLinks = readLinks(state, t.linkOffset);
     const levels = t.gridOffsets.flatMap((off, li) => {
       if (off === null) return [];
       const grid = state.slice(off, off + GRID * GRID);
       const doors = readDoors(state, t.doorOffsets[li]!);
       const links = allLinks.filter((l) => l.level === li).map(({ level: _, ...l }) => l);
+      const faces = readFaces(state, t.faceOffsets[li]!);
+      const eves = readEves(state, t.eveListOffsets[li]!);
+      const files = scene.levelFiles[li]!;
+      const monsters = readMonsters(state, t.monsterOffsets[li]!);
       const id = di * 10 + li;
       index.push({ id, file: 'walker/dungeons.json' });
-      return [{ id, level: li, stateOffset: off, grid: b64(grid), start: startPose({ grid, doors }, saved, li), doors, links }];
+      return [{ id, level: li, stateOffset: off, grid: b64(grid), start: startPose({ grid, doors }, saved, li), doors, links, faces, eves, monsters, door: files.door, eve: files.eve, monsterFiles: monsterNames(li), rawMonsterFacing: li === scene.rawFacingLevel,
+        monsterFrame: scene.frameOverride?.levels.includes(li) ? (state[scene.frameOverride.at - t.stateBase]! << 8) | state[scene.frameOverride.at - t.stateBase + 1]! : undefined }];
     });
     const dt0 = unpacked(`WAL/${dn.wal}.DT0`), dt1 = unpacked(`WAL/${dn.wal}.DT1`);
     const art = new Uint8Array(dt0.length + dt1.length);

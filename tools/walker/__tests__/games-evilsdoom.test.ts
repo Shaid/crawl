@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  canEnter, gatherView, passageAt, readDoors, readLinks, GRID, mirrorArt, mirrorPhase, renderView, stepPose, wallSlots, VIEW_W, VIEW_H,
+  spinAt, canEnter, gatherView, passageAt, readDoors, readLinks, GRID, mirrorArt, mirrorPhase, renderView, stepPose, wallSlots, VIEW_W, VIEW_H,
   type EdLevel, type Slot,
 } from '../../evilsdoom/amigaaga/view-model.ts';
 
@@ -36,16 +36,27 @@ describe("Evil's Doom movement / collision (synthetic)", () => {
   it('door and passage records parse; stairs relocate from a bit-2 cell', () => {
     const state = new Uint8Array(64);
     state.set([5, 6, 4, 0x0a, 7, 0, 0, 0, 0, 0, 0, 0, 0x80], 0);
-    expect(readDoors(state, 0)).toEqual([{ x: 5, y: 6, type: 4, state: 0x0a, art: 7 }]);
+    expect(readDoors(state, 0)).toEqual([{ x: 5, y: 6, type: 4, state: 0x0a, art: 7, art5: 0 }]);
     state.set([3, 4, 0, 1, 6, 0, 8, 9, 0, 2, 0xff, 0xff], 20);
     const links = readLinks(state, 20);
-    expect(links).toEqual([{ x: 3, y: 4, level: 1, type: 6, tx: 8, ty: 9, tl: 2 }]);
+    expect(links).toEqual([{ x: 3, y: 4, level: 1, type: 6, tx: 8, ty: 9, tl: 2, arg: 0 }]);
     const l = synth((x, y) => (x === 3 && y === 4 ? 0x04 : 0));
     l.links = links;
     expect(passageAt(l, 1, 3, 4)).toEqual({ level: 2, x: 8, y: 9 });
     expect(passageAt(l, 1, 4, 4)).toBeNull();
     l.links = [{ ...links[0]!, type: 5 }];
     expect(passageAt(l, 0, 3, 4)).toBeNull(); // the way out of the dungeon is not followed
+    for (const type of [0, 2]) {
+      l.links = [{ ...links[0]!, type }];
+      expect(passageAt(l, 1, 3, 4)).toEqual({ level: 2, x: 8, y: 9 });
+    }
+    l.links = [{ ...links[0]!, type: 7 }];
+    expect(passageAt(l, 1, 3, 4)).toBeNull();
+    expect(spinAt(l, 3, 4, 1, 0)).toBe(3);
+    l.links = [{ ...links[0]!, type: 8 }];
+    expect(spinAt(l, 3, 4, 1, 2)).toBe(2);
+    l.links = [{ ...links[0]!, type: 9 }];
+    expect(spinAt(l, 3, 4, 1, 2)).toBeNull();
   });
   it('mirror phase flips on every move and turn', () => {
     const o = { x: 5, y: 5, facing: 0 };
