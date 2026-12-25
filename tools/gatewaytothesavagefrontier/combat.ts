@@ -85,7 +85,7 @@ export interface CombatEnv {
   /** an effect moment (0x1D9B6): effects.ts has what the listed effects do */
   moment?(f: Fighter, moment: number): void;
   /** the values the effects may change at a moment */
-  vars?: { roll: number; save: number };
+  vars?: { roll: number; save: number; saveClass?: number; damage?: number; moves?: number };
   /** held, asleep and the like (0x292BC) */
   helpless?(f: Fighter): boolean;
   distance(a: Fighter, b: Fighter): number;
@@ -140,6 +140,13 @@ export const isRanged = (env: CombatEnv, f: Fighter) => (weaponType(env, f)?.[0x
 /** 0x183C8: half attacks, the odd one in odd rounds */
 const halve = (env: CombatEnv, n: number) => (((n + (env.round & 1)) & 0xff) >> 1) & 0xff;
 
+/** moment 18: attacks or movement of a round pass through the effects */
+function atMoment(env: CombatEnv, f: Fighter, count: number): number {
+  if (env.vars) env.vars.moves = count & 0xff;
+  env.moment?.(f, 0x12);
+  return env.vars?.moves ?? count;
+}
+
 /** 0x182E6: the attacks of the main hand this round */
 export function mainAttacks(env: CombatEnv, f: Fighter): void {
   const r = f.record;
@@ -149,8 +156,7 @@ export function mainAttacks(env: CombatEnv, f: Fighter): void {
   const flying = isRanged(env, f) && !env.noCount && (!!f.ammo || weaponType(env, f)![14] === 0x0a);
   const ammo = flying ? f.ammo : null;
   const rate = flying ? Math.max(2, weaponType(env, f)![5]) : r[0x1a1];
-  env.moment?.(f, 0x12);
-  let n = halve(env, rate);
+  let n = halve(env, atMoment(env, f, rate));
   if (ammo) {
     const held = ammo[0x3a] > 1 ? ammo[0x3a] : 1;
     if (held < n && ammo[0x3a] > 0) n = held;
@@ -163,8 +169,7 @@ export function movement(env: CombatEnv, f: Fighter): number {
   let v = f.record[0x1aa];
   if (!f.record[0x19c]) v = (v + env.moveBonus) & 0xff;
   if (v < 1 || v > 0x60) v = 1;
-  env.moment?.(f, 0x12);
-  return (v * 2) & 0xff;
+  return (atMoment(env, f, v) * 2) & 0xff;
 }
 
 /** 0x1766E: a member or monster at the start of a round */
@@ -177,8 +182,7 @@ export function prepare(env: CombatEnv, f: Fighter): void {
   c[C.slot] = 2;
   mainAttacks(env, f);
   const off = r[0x11e];
-  env.moment?.(f, 0x12);
-  r[0x1a2] = halve(env, off);
+  r[0x1a2] = halve(env, atMoment(env, f, off));
   c[C.b7] = r[0xdd];
   if (r[0x19b]) {
     const roll = dice(env, 1, 6);
@@ -237,10 +241,12 @@ export function toHit(env: CombatEnv, attacker: Fighter, target: Fighter, ac: nu
 /** 0x1E81C: true when the save is made */
 export function savingThrow(env: CombatEnv, target: Fighter, save: number, modifier: number): boolean {
   let d = dice(env, 1, 20);
+  // the die is kept for the effects even when it settles the matter
+  if (env.vars) env.vars.save = d;
   if (d === 1) return false;
   if (d === 20) return true;
   d = (d + s8(modifier) + s8(target.record[0x18b])) & 0xff;
-  if (env.vars) env.vars.save = d;
+  if (env.vars) { env.vars.save = d; env.vars.saveClass = save; }
   env.moment?.(target, 0xc);
   if (env.vars) d = env.vars.save;
   return d >= target.record[0xdf + s8(save)];
@@ -304,9 +310,11 @@ export function damageRoll(env: CombatEnv, attacker: Fighter, target: Fighter, s
     const factor = Math.trunc(((oldClassActive(r) ? 1 : 0) * s8(r[0x118]) + s8(r[0x110]) - 1) / 4) + 2;
     v = (factor * v) & 0xff;
   }
+  const vars = env.vars;
+  if (vars) vars.damage = v;
   env.moment?.(attacker, 4);
   env.moment?.(target, 5);
-  return v;
+  return vars?.damage ?? v;
 }
 
 /** 0x18EF4: the armour class grows with the range band */

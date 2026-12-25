@@ -78,6 +78,7 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
         dumped.add(moment);
         writeFileSync(`${dump}/${moment}.save`, engine.save(s));
       }
+      if (wait?.options?.includes('Turn') && v.fight?.asking === 'turn') count('(turned undead)');
       let cmd: Cmd;
       if (!wait) {
         // to the least visited side, with some wandering; search and look now and then
@@ -137,7 +138,7 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
         const take = (label: string): Cmd => ({ kind: 'choose', index: o.indexOf(label) });
         if (++turns > 2000) throw new Error(`a fight that does not end (${asking})`);
         if (asking === 'after') cmd = { kind: 'key' };
-        else if (asking === 'turn') cmd = o.includes('Cast') && pick(3) === 0 ? take('Cast') : take('Quick');
+        else if (asking === 'turn') cmd = o.includes('Turn') ? take('Turn') : o.includes('Cast') && pick(3) === 0 ? take('Cast') : take('Quick');
         else if (asking === 'spell') cmd = { kind: 'choose', index: pick(o.length) };
         else if (asking === 'target') {
           if (o.includes('Pick')) { casts++; cmd = take('Pick'); }

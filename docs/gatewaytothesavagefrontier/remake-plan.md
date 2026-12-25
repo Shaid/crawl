@@ -140,7 +140,9 @@ catching everyone within the radius, the computer's and Quick's targets, and
 effects heard only at blow and save moments in ordinary attacks (the handlers
 themselves are verified, this wiring is not).
 
-Not there: the other spells, most effects at their moments, using items, turning undead, clouds, the View
+Since data-structure 25 also: the level 1 to 3 spells listed there, effect
+handlers at every moment the ported rules raise, and turning undead. Not there:
+the other spells, using items, clouds, the View
 and Speed commands, attack poses and missile art, sound, outdoor fights.
 
 Browser check: the first town's tavern fight was played from the saved game to
@@ -209,7 +211,9 @@ second opens create, add, remove, drop, next and set out; a script's party menu
 opens the same pages as "Company". Creation and the add test are the game's
 (data-structure 24); the pages and words are ours. The figure editor offers
 head and body only, not size or colours. Made and removed characters wait on a
-roster in the remake's save, so they are lost with "New game".
+roster that the save holds and the shell's store for the title keeps as well, so
+a new game finds them. Adding one leaves the roster entry, dropping deletes it,
+the same name overwrites (our choices).
 
 **Next:** modify and change class; a play of the opening against the running
 game.

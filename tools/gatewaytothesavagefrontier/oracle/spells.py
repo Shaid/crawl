@@ -16,16 +16,20 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+from unicorn import UC_HOOK_CODE  # noqa: E402
 from ai import RECORDS, RSIZE, COMBAT, CSIZE, World  # noqa: E402
 from gsf import SYN  # noqa: E402
 
+COMMITTED = 1500
 OUT = Path(__file__).resolve().parent.parent / 'vectors/spells.json.gz'
 
 PICKER, EFFECTS, HEAP = SYN + 0x33000, SYN + 0x34000, SYN + 0x36000
-SPELLS = [1, 2, 3, 4, 6, 7, 8, 9, 15, 16, 17, 19, 20, 21, 23]
+SPELLS = [1, 2, 3, 4, 6, 7, 8, 9, 15, 16, 17, 19, 20, 21, 23, 5, 11, 18, 22, 24, 25, 29, 30, 32, 33, 38, 42, 44, 45,
+          47, 48, 49, 50, 52, 53, 54, 55, 58, 71, 94, 100]
 # effects put on made-up fighters: the ones whose handlers the port has, and
 # the immunities the game's monsters carry
-FX = [1, 2, 8, 9, 10, 17, 20, 25, 53, 73, 82, 84, 93, 105, 106, 108, 109, 110, 111, 112, 113, 133]
+FX = [1, 2, 8, 9, 10, 17, 20, 25, 53, 73, 82, 84, 93, 105, 106, 108, 109, 110, 111, 112, 113, 133,
+      21, 28, 29, 33, 36, 37, 39, 41, 42, 45, 46, 49, 63, 101, 119]
 
 
 class Casting(World):
@@ -39,8 +43,6 @@ class Casting(World):
             if at not in g.stubs:
                 g.stub_at(at, 'q')
         g.stub_at(0x420CA, 'q', ret=0)
-        # the animation steps along a line until its end
-        g.stub_at(0x34552, 'q', ret=1)
         # called off: 'give the spell up?' is answered yes (no would ask for targets again)
         g.stub_at(0x34B96, 'q', ret=ord('Y'))
         self.heap = HEAP
@@ -61,11 +63,21 @@ class Casting(World):
                 g.w32(self.a4(0x1A1A) + 4 * (k + 1), RECORDS + i * 0x200)
             g.w8(self.a4(0x1A18), len(self.chosen))
             if self.chosen:
+                at = bytes(g.r(self.a4(0x25E4) + 6 * (self.chosen[0] + 1), 6))
+                g.w8(self.a4(0x1A1A), at[1])
+                g.w8(self.a4(0x1A19), at[3])
                 g.w32(self.a4(0x1A16), RECORDS + self.chosen[0] * 0x200)
             g.w8(out, 1 if self.chosen else 0)
             return 0
 
         g.stub_at(PICKER, 'targets', 'bbl', ret=pick_targets)
+
+        def caught(uc, address, size, user):
+            n = g.r(self.a4(0x22A4), 1)[0]
+            self.caught = [self.who(g.r32(self.a4(0x1A1A) + 4 * (k + 1))) for k in range(n)]
+
+        # the fireball's own list, taken indoors
+        g.uc.hook_add(UC_HOOK_CODE, caught, begin=0x3EE94, end=0x3EE94)
         # the tables of spell and effect routines, as the game fills them
         g.call(0x4042A, count=400000)
         g.call(0x21C74, count=400000)
@@ -117,9 +129,12 @@ class Casting(World):
             f['effects'] = [r.hex() for r in rows]
         # who is chosen: sleep and the party-wide ones take many
         others = [i for i in range(n)]
-        many = {1: n, 2: n, 21: rnd.randrange(1, n + 1), 23: rnd.randrange(1, min(4, n) + 1), 9: 1}.get(ident, 1)
+        few = lambda k: rnd.randrange(1, min(k, n) + 1)
+        many = {1: n, 2: n, 21: few(n), 23: few(4), 49: few(4), 94: few(4), 9: 1, 42: n, 44: few(2),
+                47: few(n), 48: n, 55: n, 100: few(3)}.get(ident, 1)
         self.chosen = rnd.sample(others, many) if rnd.random() > 0.04 else []
         v['spell'], v['chosen'] = ident, list(self.chosen)
+        self.caught = None
         g.w32(self.a4(0x2A1A), RECORDS + caster * 0x200)
         g.w32(self.a4(0x293E), PICKER)
         for off, size in ((0xB36, 4), (0x1A17, 2), (0x1A42, 3), (0xB4E, 4), (0x9F2, 1)):
@@ -128,6 +143,8 @@ class Casting(World):
         g.calls.clear()
         g.call(0x3CFAA, ('b', ident), ('b', 0), ('b', 1), ('l', SYN + 0x32000), count=20_000_000)
         out = self.after(v)
+        if self.caught is not None:
+            out['caught'] = self.caught
         for i, f in enumerate(out['f']):
             f['after']['effects'] = self.effects_of(i)
             rec = bytearray.fromhex(f['after']['record'])
@@ -145,7 +162,7 @@ class Casting(World):
 def main():
     w = Casting()
     rows, skipped = [], 0
-    for case in range(1500):
+    for case in range(3000):
         ident = SPELLS[case % len(SPELLS)]
         try:
             rows.append(w.case(ident))
@@ -156,7 +173,8 @@ def main():
             print('case', case, ident, err, hex(w.g.uc.reg_read(__import__('unicorn').m68k_const.UC_M68K_REG_PC)))
             if skipped > 5:
                 raise
-    OUT.write_bytes(gzip.compress(json.dumps({'casts': rows}, separators=(',', ':')).encode(), mtime=0))
+    # the cases go round the spells, so the first of them cover all; the rest is only for a check by hand
+    OUT.write_bytes(gzip.compress(json.dumps({'casts': rows[:COMMITTED]}, separators=(',', ':')).encode(), mtime=0))
     print(len(rows), 'casts,', skipped, 'did not return;', OUT.stat().st_size, 'bytes')
 
 

@@ -11,6 +11,7 @@ import { hunkData } from '../amiga/export-view.ts';
 import { castInFight, type Spellbook } from '../casting.ts';
 import type { Fighter } from '../combat.ts';
 import * as turns from '../turns.ts';
+import * as sight from '../sight.ts';
 import { build, haveGame, tables, type Row } from './fight-row.ts';
 
 type Cast = Omit<Row, 'types'> & { spell: number; chosen: number[]; f: (Row['f'][number] & { effects: string[]; after: { effects: string[] } })[] };
@@ -22,7 +23,7 @@ const toHex = (b: Uint8Array) => Buffer.from(b).toString('hex');
 /** `spoil` changes one rule, for the control */
 function run(row: Cast, spoil?: (table: Uint8Array) => void, deaf = false): string {
   const data = hunkData(readFileSync(resolve('data/ssi/GatewayToSavageFrontier/data/GateWay')))[1];
-  const table = new Uint8Array(data.subarray(0x7ffe - 0x58de, 0x7ffe - 0x58de + 100 * 16));
+  const table = new Uint8Array(data.subarray(0x7ffe - 0x58de, 0x7ffe - 0x58de + 128 * 16));
   spoil?.(table);
   const types = new Uint8Array(data.subarray(0x7ffe - 0x225a, 0x7ffe - 0x225a + 128 * 16));
   const made = build(tables(), { ...row, types: toHex(types), events: [], f: row.f.map((m) => ({ ...m, effects: [] })) } as unknown as Row);
@@ -31,12 +32,17 @@ function run(row: Cast, spoil?: (table: Uint8Array) => void, deaf = false): stri
   b.env.hasEffect = (f, id) => effects.get(f)!.some((e) => e[0] === id);
   b.env.helpless = undefined;
   b.env.moment = undefined;
+  b.env.noCount = !!(row as unknown as { noCount: number }).noCount;
   const book: Spellbook = {
     env: b.env, table,
     lostWhenDown: new Uint8Array(data.subarray(0x7ffe - 0x6e30, 0x7ffe - 0x6e30 + 20)),
     effects: (f) => effects.get(f)!,
     setEffects: (f, list) => effects.set(f, list),
     adjacent: (f) => turns.adjacentTo(b, f),
+    all: () => fighters,
+    around: (x, y, radius) => sight.reachList(b, x, y, 1, radius, 0xff).map((e) => b.combatants[e.id - 1].fighter),
+    reaches: (f, radius) => sight.reachList(b, f.x, f.y, sight.sizeOf(b, f), radius, 0xff).map((e) => b.combatants[e.id - 1].fighter),
+    target: (f) => turns.targetOf(b, f),
     remove: (f) => turns.remove(b, f),
     unported: (e) => { throw new Error(`effect ${e} has no handler`); },
     hears: deaf ? () => false : undefined,
@@ -46,7 +52,9 @@ function run(row: Cast, spoil?: (table: Uint8Array) => void, deaf = false): stri
   } catch (e) {
     return (e as Error).message;
   }
-  const diff = made.compare().split('; ').filter((d) => d && !d.startsWith('events'));
+  const diff = made.compare().split('; ').filter((d) => d && !d.startsWith('events')
+    // the fireball's drawing scrolls the window to the aimed square: not ported
+    && !(row.spell === 47 && d.startsWith('view')));
   fighters.forEach((f, i) => {
     // the link to the next effect is the game's address
     const got = effects.get(f)!.map((e) => toHex(e.subarray(0, 6))).join(' ');

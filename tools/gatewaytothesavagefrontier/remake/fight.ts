@@ -11,16 +11,17 @@
  * the clouds, the game speed.
  */
 import { buildField, muster, placeAll, readTables, type Encounter, type FieldEnv } from '../battlefield.ts';
-import { C, movement, nextActor, prepare, type CombatEnv, type Fighter } from '../combat.ts';
-import { spellRow } from '../camp.ts';
-import { castInFight, chooseSpell, forget, fallen, rangeOf, COMBAT_SPELLS, type Spellbook } from '../casting.ts';
-import { moment as effectsAt, working } from '../effects.ts';
+import { C, movement, nextActor, prepare, savingThrow, type CombatEnv, type Fighter } from '../combat.ts';
+import { casterLevel, spellRow } from '../camp.ts';
+import { castInFight, chooseSpell, effectWorld, forget, fallen, rangeOf, COMBAT_SPELLS, type Spellbook } from '../casting.ts';
+import { moment as effectsAt, working, type EffectEnv } from '../effects.ts';
 import { endOfRound, settle, AFTER_EFFECTS, type Result } from '../fight.ts';
 import { recalculate, sheetValues, tooMuch } from '../items.ts';
 import { monsterEffects, monsterItems, monsterRecord, scale } from '../monsters.ts';
 import * as player from '../player.ts';
 import { footprint, opponents, reachList, sizeOf, readTurnTables, distance, type TurnTables } from '../sight.ts';
 import * as turns from '../turns.ts';
+import { mayTurn, turnUndead } from '../turning.ts';
 import { arm, chooseWeapon } from '../weapon.ts';
 import { fromBase64, toBase64, type GameJson } from './data.ts';
 import { nameOf, type Character } from './party.ts';
@@ -108,22 +109,31 @@ function environment(f: Fight, json: GameJson, pick: (n: number) => number, word
     arm(f.battle.env, x, recalculate(x.record, who(f, x).items, types).slots);
   };
   const values = working();
-  const heard = {
+  const table = spellsOf(json);
+  const actor = () => (f.actor < 0 ? null : f.fighters[f.actor]);
+  const heard: EffectEnv = {
     pick,
-    actor: () => (f.actor < 0 ? null : f.fighters[f.actor]),
+    actor,
     hasEffect: has,
-    save: () => false,
-    spellSaves: () => false,
-    casterLevel: () => 0,
+    save: (x, cls, mod) => savingThrow(f.battle.env, x, cls, mod),
+    spellSaves: (spell) => !!spellRow(table, spell)[8],
+    casterLevel: (spell) => casterLevel(actor()?.record ?? new Uint8Array(0x1b2), spell, table),
+  };
+  const hear = (x: Fighter, when: number) => {
+    heard.world ??= effectWorld(book(f, json), actor, hear);
+    effectsAt(heard, values, x, when);
   };
   return {
     // what an effect does to a blow or a save
     vars: values,
-    moment: (x, when) => {
-      if (when === 0xa || when === 0x10 || when === 0xc) effectsAt(heard, values, x, when);
-    },
+    moment: hear,
     loseSpell: (x, spell) => { forget(x, spell); say(f, `${nameIn(f, x)} loses the spell`); },
     castSpell: (x) => computerCast(f, json, x),
+    turnUndead: (x) => {
+      if (!mayTurn(x) || !undead(f, x)) return false;
+      doTurn(f, json, x);
+      return true;
+    },
     castPending: (x, spell) => {
       x.combat[C.spell] = 0;
       cast(f, json, x, spell, autoTargets(f, json, x, spell), true);
@@ -159,7 +169,7 @@ const spellsOf = (json: GameJson) => {
 };
 const spellName = (json: GameJson, id: number) => json.words.spells[id] || `spell ${id}`;
 /** spells that go to the other side */
-const HARMFUL = new Set([2, 4, 9, 15, 20, 21, 23]);
+const HARMFUL = new Set([2, 4, 9, 15, 20, 21, 23, 25, 33, 38, 44, 47, 49, 55, 94, 100]);
 
 function book(f: Fight, json: GameJson): Spellbook {
   const { data } = fixed(json);
@@ -170,9 +180,26 @@ function book(f: Fight, json: GameJson): Spellbook {
     effects: (x) => who(f, x).effects,
     setEffects: (x, list) => { who(f, x).effects = list; },
     adjacent: (x) => opponents(f.battle, x, 1).length,
+    all: () => f.fighters,
+    reaches: (x, radius) => reachList(f.battle, x.x, x.y, sizeOf(f.battle, x), radius, 0xff).map((e) => f.battle.combatants[e.id - 1].fighter),
+    around: (x, y, radius) => reachList(f.battle, x, y, 1, radius, 0xff).map((e) => f.battle.combatants[e.id - 1].fighter),
+    target: (x) => turns.targetOf(f.battle, x),
+    endTurn: (x) => turns.endTurn(x),
+    kill: () => player.countSides(f.battle),
     remove: (x) => turns.remove(f.battle, x),
     say: (what, x, amount) => say(f, `${nameIn(f, x)} ${{ unaffected: 'shrugs it off', hurt: `takes ${amount}`, down: 'falls', lost: 'loses a spell', fizzle: 'fumbles the spell', healed: 'is healed', held: 'is under a spell' }[what]}`),
   };
+}
+
+const undead = (f: Fight, x: Fighter) => opponents(f.battle, x, 0xff)
+  .some((n) => { const t = f.battle.combatants[n - 1].fighter; return !t.combat[0x12] && t.record[0xe9] > 0 && t.record[0xe9] < 13; });
+
+function doTurn(f: Fight, json: GameJson, x: Fighter): void {
+  say(f, `${nameIn(f, x)} calls on the gods against the undead`);
+  // the game's table, with the row before it (see turning.ts)
+  const out = turnUndead(f.battle, x, fixed(json).data.subarray(0x7ffe - 0x6ea4 - 10));
+  for (const t of out) say(f, `${nameIn(f, t.who)} ${t.destroyed ? 'crumbles to dust' : 'flees the holy sign'}`);
+  if (!out.length) say(f, 'The dead pay no heed.');
 }
 
 /** memorised spells a member can cast here: byte 11 of the spell table and the ports we have */
@@ -427,7 +454,7 @@ function targets(f: Fight): number[] {
 export function options(f: Fight): string[] {
   const b = f.battle, x = f.actor < 0 ? null : f.fighters[f.actor];
   switch (f.asking) {
-    case 'turn': return [...(x!.combat[C.movement] ? ['Move'] : []), 'Aim', ...(castable(f, f.json!, x!).length ? ['Cast'] : []), 'Done', 'Quick'];
+    case 'turn': return [...(x!.combat[C.movement] ? ['Move'] : []), 'Aim', ...(castable(f, f.json!, x!).length ? ['Cast'] : []), ...(mayTurn(x!) ? ['Turn'] : []), 'Done', 'Quick'];
     case 'spell': return [...castable(f, f.json!, x!).map((id, i) => `${String.fromCharCode(65 + i)} ${spellName(f.json!, id)}`), 'Exit'];
     case 'target': return ['Next', 'Prev', ...(f.target >= 0 ? ['Pick'] : []), ...(f.casting!.chosen.length ? ['Done'] : []), 'Exit'];
     case 'move': return ['Undo', 'Done'];
@@ -530,6 +557,10 @@ export function choose(f: Fight, label: string, member = 0): boolean {
         if (f.target >= 0) player.lookAt(b, f.fighters[f.target]);
         f.asking = 'aim';
       } else if (label === 'Cast') f.asking = 'spell';
+      else if (label === 'Turn') {
+        doTurn(f, f.json!, x!);
+        advance(f);
+      }
       else if (label === 'Done') f.asking = 'done';
       else {
         f.quick.push(f.actor);

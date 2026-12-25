@@ -1082,7 +1082,8 @@ program's own (hashes) equal `creation.ts`.
 Then the name (15 characters; empty gives the character up), the head and body
 editor (head 0..13, body 0..31) and "save?". The game writes the character
 to a file of its own; it does **not** join the party. The remake keeps it on a
-roster in its save and writes nothing to the user's files. **No
+roster (in its save and the shell's store) and writes nothing to the user's
+files. **No
 copy-protection question** is on this path.
 
 ### 24.2 Add, remove, drop
@@ -1097,3 +1098,46 @@ copy-protection question** is on this path.
 - A new party starts as the game's new game does (11.2: x 7, y 13, facing
   north, script block 1, whose entry script places the party; difficulty 2).
 
+## 25. More spells, effects at their moments, turning undead (2026-12-26)
+
+### 25.1 Spells (**confirmed**)
+
+`casting.ts` now covers spells 1-9, 11, 15-25, 29, 30, 32, 33, 38, 42, 44,
+45, 47-50, 52-55, 58, 71, 94 and 100: 3,000 castings (1,500 committed) equal the game's
+`0x3CFAA` (`oracle/spells.py`, `vectors/spells.json.gz`). Not compared: the
+window scroll of the fireball's drawing. Found on the way:
+
+- A missed touch spell ends the damage for the rest of the casting but not the
+  effect: each later target still gets its own save.
+- Fireball (47) indoors does not use the targets picked: it takes everybody
+  within 2 of the aimed square. With the no-missiles word set nothing happens.
+- Haste and slow (48, 55) take as many of one side as the caster has levels;
+  one under the opposite spell only loses it.
+- The die of a saving throw is stored for the effects even on a 1 or a 20.
+- The spell table is read past 100 rows (spell 100).
+
+The earlier oracle stubbed `0x34552` as an animation step; it is the arc test,
+and the stub made every reach list's direction 0.
+
+### 25.2 Effects (**confirmed**)
+
+`0x1D9B6` with 55 effects (5, 8-10, 17, 19-22, 25, 27-29, 31, 33, 36-39, 41,
+42, 45, 46, 49, 51-53, 63-67, 70, 71, 73, 82, 84, 93, 100, 101, 105, 106,
+108-113, 115, 117, 119, 133, 151, 153) equals the port over 1,600 made-up
+calls (`oracle/effects.py`, `vectors/effects.json.gz`). Silence, the two
+circles and prayer (21, 45, 46, 49) are also heard from a holder near enough.
+Handlers that read the fight get it through `EffectWorld`; the remake now
+raises every moment in ordinary attacks. Other effect numbers do nothing in
+the port.
+
+### 25.3 Turning undead (**confirmed**)
+
+`turning.ts` equals `0x16090` with `0x18822` and `0x18606` over 700 made-up
+fights (`oracle/turning.py`). d12 is how many, d20 the roll; the weakest kind
+(`+0xE9`, 1..12) goes first; a positive table entry turns (the creature
+leaves), zero or less destroys, and destroying may go on past the d12, six in
+all. The table at `A4-0x6EA4` (ten columns a row) is read from the user's
+file. The game takes the cleric level itself for columns 1..8, so a paladin
+with no cleric levels reads one column before the table's row; kept. The
+player's menu entry uses the computer's gate without the candidate (**code**).
+The remake's messages are its own.

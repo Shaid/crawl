@@ -6,7 +6,7 @@ import { combatColours, shown } from '../palette.ts';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { LevelView, type ViewData } from '../level-view.ts';
 import { fromBase64, type GameJson, type PictureJson } from './data.ts';
-import type { Cmd, State, View } from './engine.ts';
+import { keptRoster, type Cmd, type State, type View } from './engine.ts';
 import { composeScreen, SCREEN, WINDOW, type ScreenArt, type Spot } from './game-screen.ts';
 import { keyWhileWaiting } from './screen.ts';
 
@@ -23,6 +23,10 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
     tiles: fromBase64(json.screen.tiles), font: fromBase64(json.screen.font),
     combat: { ground: indexed(json.combat.ground), monsters: indexed(json.combat.monsters), heads: indexed(json.combat.heads), bodies: indexed(json.combat.bodies) },
   };
+  // made characters are kept for the title, so that a new game has them
+  const kept = ctx.store?.get('roster');
+  if (kept) ctx.command({ kind: 'roster', data: kept });
+  let stamp = (ctx.state() as State).rosterStamp;
   let typed = '';
   let now: View | null = null;
   let last = '';
@@ -94,6 +98,11 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
   return {
     render(view) {
       now = view as View;
+      const state = ctx.state() as State;
+      if (state.rosterStamp !== stamp) {
+        stamp = state.rosterStamp;
+        ctx.store?.set('roster', keptRoster(state));
+      }
       const v = now;
       const key = JSON.stringify([v.block, v.map, v.x, v.y, v.facing, v.walls, v.words, v.hour, v.picture, v.lines, v.wait, v.party, v.current, v.sheet, v.fight, typed])
         + (v.planes ? v.planes.subarray(0x300).join('') : '');

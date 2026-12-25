@@ -1,8 +1,9 @@
 /**
  * The company: making a character and adding, removing and dropping members.
  * The rules are creation.ts and companion.ts (the game's); the pages and words
- * are ours. Made characters wait on a roster kept in the remake's own save;
- * the user's files are never written.
+ * are ours. Made characters stay on a roster, as the game keeps them in files:
+ * the view puts it in the shell's title store, so a new game has them too. The
+ * user's files are never written.
  */
 import { addRefusal, freeSlot, leave, type Refused } from '../companion.ts';
 import {
@@ -63,10 +64,30 @@ function wait(page: MakePage, script: boolean, options: string[], more: Partial<
 
 export const startMenu = (ctx: MakeContext): MakeWait => wait('start', false, [...(ctx.saved ? ['Saved party'] : []), 'Make a party']);
 
+/** the roster's characters who are not in the party: whom "add" offers */
+export function waiting(ctx: Pick<MakeContext, 'members' | 'roster'>): number[] {
+  const riding = new Set(ctx.members.map((m) => nameOf(m.record)));
+  return ctx.roster.flatMap((c, i) => (riding.has(nameOf(c.record)) ? [] : [i]));
+}
+
+const copyOf = (c: Character): Character => ({ record: c.record.slice(), items: c.items.map((i) => i.slice()), effects: c.effects.map((e) => e.slice()), ...(c.picture === undefined ? {} : { picture: c.picture }) });
+
+/** the roster's character of this name is written over, as the game's file would be */
+function store(roster: Character[], c: Character): void {
+  const at = roster.findIndex((r) => nameOf(r.record) === nameOf(c.record));
+  if (at < 0) roster.push(copyOf(c));
+  else roster[at] = copyOf(c);
+}
+
+function forget(roster: Character[], name: string): void {
+  const at = roster.findIndex((r) => nameOf(r.record) === name);
+  if (at >= 0) roster.splice(at, 1);
+}
+
 export function hall(ctx: MakeContext, script: boolean, note = ''): MakeWait {
   const any = ctx.members.length > 0;
   return wait('hall', script, [
-    'Create', ...(ctx.roster.length ? ['Add'] : []), ...(any ? ['Remove', 'Drop', 'Next', script ? 'Back' : 'Set out'] : []),
+    'Create', ...(waiting(ctx).length ? ['Add'] : []), ...(any ? ['Remove', 'Drop', 'Next', script ? 'Back' : 'Set out'] : []),
   ], { note });
 }
 
@@ -79,7 +100,10 @@ function listed(page: MakePage, script: boolean, names: string[], values: number
 
 function choices(ctx: MakeContext, page: MakePage, script: boolean, from: number, c?: NewCharacter): MakeWait {
   const draft = c && draftOf(c);
-  if (page === 'add') return listed(page, script, ctx.roster.map((r) => nameOf(r.record)), ctx.roster.map((_, i) => i), from);
+  if (page === 'add') {
+    const free = waiting(ctx);
+    return listed(page, script, free.map((i) => nameOf(ctx.roster[i].record)), free, from);
+  }
   const r = c!.record;
   const values = page === 'race' ? [...RACES] : page === 'class' ? classesFor(ctx.data, r[RACE]) : page === 'alignment' ? alignmentsFor(ctx.data, r[CLASS]) : [0, 1];
   const names = page === 'race' ? ctx.words.races : page === 'class' ? ctx.words.classes : page === 'alignment' ? ctx.words.alignments : ctx.words.sexes;
@@ -103,7 +127,7 @@ export function makeChoose(ctx: MakeContext, w: MakeWait, index: number): MakeSt
   switch (w.page) {
     case 'start': {
       if (label !== 'Saved party') return toHall();
-      ctx.members.push(...ctx.saved!.map((m) => ({ record: m.record.slice(), items: m.items.map((i) => i.slice()), effects: m.effects.map((e) => e.slice()), ...(m.picture === undefined ? {} : { picture: m.picture }) })));
+      ctx.members.push(...ctx.saved!.map(copyOf));
       current = 0;
       return step(null);
     }
@@ -115,7 +139,7 @@ export function makeChoose(ctx: MakeContext, w: MakeWait, index: number): MakeSt
       if (label === 'Remove') {
         const who = ctx.members[current];
         // one of the game's own people is not kept: they leave as if dropped
-        if (who.record[0xf7] < 0x80) ctx.roster.push(who);
+        if (who.record[0xf7] < 0x80) store(ctx.roster, who);
         const name = nameOf(who.record);
         current = leave(ctx.members, current);
         return toHall(`${name} waits behind.`);
@@ -126,15 +150,15 @@ export function makeChoose(ctx: MakeContext, w: MakeWait, index: number): MakeSt
       if (label !== 'Yes') return toHall();
       const name = nameOf(ctx.members[current].record);
       current = leave(ctx.members, current);
+      forget(ctx.roster, name);
       return toHall(`${name} is gone for good.`);
     }
     case 'add': {
       if (picked === undefined) return toHall();
-      const who = ctx.roster[picked];
+      const who = copyOf(ctx.roster[picked]);
       const why = addRefusal(ctx.members.map((m) => m.record), who.record, ctx.members.length);
       if (why) return toHall(REFUSALS[why]);
       who.record[0x147] = freeSlot(ctx.members);
-      ctx.roster.splice(picked, 1);
       ctx.members.push(who);
       ctx.refresh(who);
       current = ctx.members.length - 1;
@@ -170,7 +194,7 @@ export function makeChoose(ctx: MakeContext, w: MakeWait, index: number): MakeSt
       const who: Character = { record: c!.record, items: [], effects: c!.effects };
       // the record says whether it has effects
       if (who.effects.length) who.record[0xf5] = 1;
-      ctx.roster.push(who);
+      store(ctx.roster, who);
       return toHall(`${nameOf(who.record)} is ready to be added.`);
     }
     default: return step(w);
@@ -212,7 +236,8 @@ const TITLES: Record<MakePage, string> = {
 export function makeView(ctx: MakeContext, w: MakeWait): SheetView {
   const c = w.draft ? made(w) : null;
   const party = () => ctx.members.map((m, i) => `${i === ctx.current ? '>' : ' '} ${nameOf(m.record)}`);
-  const lines = w.page === 'hall' ? [...party(), ...(ctx.roster.length ? [`Waiting: ${ctx.roster.map((m) => nameOf(m.record)).join(', ')}`] : [])]
+  const free = waiting(ctx).map((i) => nameOf(ctx.roster[i].record));
+  const lines = w.page === 'hall' ? [...party(), ...(free.length ? [`Waiting: ${free.join(', ')}`] : [])]
     : w.page === 'drop' ? party()
       : c && (w.page === 'roll' || w.page === 'keep' || w.page === 'look' || w.page === 'name') ? sheetLines(ctx, c.record) : [];
   return {

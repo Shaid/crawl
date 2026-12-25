@@ -5,7 +5,7 @@
  */
 import { heal, casterLevel, duration, makeEffect, spellRow, turnsOf } from './camp.ts';
 import { C, harm, savingThrow, toHit, type CombatEnv, type Fighter } from './combat.ts';
-import { moment, working, type EffectEnv, type Working } from './effects.ts';
+import { moment, working, type EffectEnv, type EffectWorld, type Working } from './effects.ts';
 
 export interface Spellbook {
   env: CombatEnv;
@@ -24,10 +24,72 @@ export interface Spellbook {
   say?(what: 'unaffected' | 'hurt' | 'down' | 'lost' | 'fizzle' | 'healed' | 'held', f: Fighter, amount?: number): void;
   unported?(effect: number): void;
   hears?(effect: number): boolean;
+  /** every combatant, in the game's list order */
+  all?(): Fighter[];
+  /** 0x34832 from one square: who is within `radius` of it (indoors) */
+  around?(x: number, y: number, radius: number): Fighter[];
+  /** 0x34832: everybody a line reaches within `radius` of `from`, itself too */
+  reaches?(from: Fighter, radius: number): Fighter[];
+  /** whom a combatant has picked (combat block +0x0C) */
+  target?(f: Fighter): Fighter | null;
+  /** 0x1E1A8 with status 6 took `f` down: the sides are counted again */
+  kill?(f: Fighter): void;
+  /** 0x2A8D2 */
+  endTurn?(f: Fighter): void;
+}
+
+/** what the effect handlers find of the fight, over a spell book */
+export function effectWorld(book: Spellbook, actor: () => Fighter | null, hear: (f: Fighter, when: number) => void): EffectWorld {
+  const weapon = () => {
+    const a = actor(), w = a?.weapon;
+    if (!a || !w) return null;
+    const flags = book.env.itemTypes[w[0x2e] * 16 + 0xe];
+    let out: Uint8Array | null | undefined = flags & 0x10 ? w : null;
+    if (flags & 8 && flags & 1) out = a.arrows;
+    if (flags & 8 && flags & 0x80) out = a.bolts;
+    return !book.env.noCount && out ? out : w;
+  };
+  return {
+    weapon,
+    hand: () => actor()?.weapon ?? null,
+    itemTypes: book.env.itemTypes,
+    distance: (a, b) => book.env.distance(a, b),
+    data: (f, id) => book.effects(f).find((e) => e[0] === id) ?? null,
+    remove: (f, id) => {
+      const at = book.effects(f).findIndex((e) => e[0] === id);
+      if (at >= 0) book.setEffects(f, book.effects(f).filter((_, k) => k !== at));
+    },
+    // silence, the circles and prayer: the first holder near enough (0x1D88A)
+    held: (f, id) => {
+      for (const holder of book.all?.() ?? []) {
+        const record = book.effects(holder).find((e) => e[0] === id);
+        if (record && book.reaches!(holder, id === 49 ? 6 : 1).includes(f)) return record;
+      }
+      return null;
+    },
+    target: (f) => book.target?.(f) ?? null,
+    add: (f, id, turns, level, ends) => book.setEffects(f, [...book.effects(f), makeEffect(id, turns, level, ends)]),
+    kill: (f) => {
+      const r = f.record;
+      if (r[0x19a] >= 6 && r[0x19a] <= 8) return;
+      r[0x19a] = 6;
+      r[0x19b] = 0;
+      r[0x1a9] = 0;
+      fallen(book, f);
+      hear(f, 0xd);
+      if (!r[0x19b]) book.remove(f);
+      book.kill?.(f);
+    },
+    spellLevel: (id) => spellRow(book.table, id)[1],
+    endTurn: (f) => book.endTurn?.(f),
+  };
 }
 
 /** the spells ported here */
-export const COMBAT_SPELLS = new Set([1, 2, 3, 4, 6, 7, 8, 9, 15, 16, 17, 19, 20, 21, 23]);
+export const COMBAT_SPELLS = new Set([
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 29, 30, 32, 33, 38, 42, 44, 45, 47, 48, 49, 50, 52, 53, 54, 55,
+  58, 71, 94, 100,
+]);
 
 const s8 = (v: number) => (v << 24) >> 24;
 const has = (book: Spellbook, f: Fighter, id: number) => book.effects(f).some((e) => e[0] === id);
@@ -62,6 +124,7 @@ function start(book: Spellbook, caster: Fighter, id: number): Cast {
     unported: (e) => book.unported?.(e),
     hears: book.hears && ((e) => book.hears!(e)),
   };
+  c.effects.world = effectWorld(book, () => caster, (f, when) => moment(c.effects, w, f, when));
   // the rules run with the effects heard at their moments
   c.env = {
     ...book.env,
@@ -142,7 +205,6 @@ function common(c: Cast, list: (Fighter | null)[], opts: { damage?: number; type
   w.kind = amount ? opts.type ?? 0 : 0;
   if (!list.length) return;
   const level = opts.level || casterLevel(c.caster.record, id, book.table);
-  let missed = false;
   for (const t of list) {
     if (!t) continue;
     let saved = row[8] ? savingThrow(env, t, row[9], 0) : false;
@@ -150,9 +212,8 @@ function common(c: Cast, list: (Fighter | null)[], opts: { damage?: number; type
     if (row[2] === 0xff) {
       book.recalc?.(t);
       moment(c.effects, w, t, 0xb);
-      if (!toHit(env, c.caster, t, t.record[0x19f])) { amount = 0; missed = true; }
+      if (!toHit(env, c.caster, t, t.record[0x19f])) { amount = 0; saved = true; }
     }
-    if (missed) saved = true;
     if (amount) damage(c, t, amount, row[8], saved);
     if (s8(row[10]) > 0) addEffect(c, t, row[10], duration(c.caster.record, id, book.table, (n, s) => dice(env, n, s)), level, opts.ends ?? 0, row[8], saved);
   }
@@ -171,10 +232,49 @@ function routine(c: Cast, chosen: Fighter[]): void {
       common(c, chosen.map((t) => (t.record[0x19c] !== side || (id === 1 && book.adjacent(t) > 0) ? null : t)));
       return;
     }
-    case 3: {
+    // cure light, serious and critical wounds: the first one chosen
+    case 3: case 58: case 71: {
       if (!chosen.length) return;
-      const amount = dice(env, 1, 8);
+      const amount = id === 3 ? dice(env, 1, 8) : id === 58 ? (dice(env, 2, 8) + 1) & 0xff : (dice(env, 3, 8) + 3) & 0xff;
       if (heal(chosen[0].record, amount)) book.say?.('healed', chosen[0], amount);
+      return;
+    }
+    // mirror images: 1d4 of them kept above the caster's level
+    case 32: {
+      const images = dice(env, 1, 4);
+      common(c, list, { level: ((images << 4) | level()) & 0xff });
+      return;
+    }
+    // prayer remembers whose side it is on
+    case 42: common(c, list, { level: (level() + (caster.record[0x19c] << 4)) & 0xff }); return;
+    // fireball: a die of six a level
+    case 47: {
+      const n = level();
+      if (book.env.noCount) return;
+      c.w.dice = n;
+      c.w.area = true;
+      // indoors the game takes everybody round the aimed square itself
+      const at = chosen[0];
+      common(c, book.around?.(at.x, at.y, 2) ?? list, { damage: dice(env, n, 6), type: 9 });
+      return;
+    }
+    // haste and slow: as many of one side as the caster has levels; the opposite spell is only ended
+    case 48: case 55: {
+      const side = id === 48 ? caster.record[0x19c] : caster.record[0x19c] ? 0 : 1;
+      const opposite = id === 48 ? 42 : 39;
+      let room = level();
+      c.w.area = true;
+      const kept = chosen.map((t) => {
+        if (t.record[0x19c] !== side || !room) return null;
+        room--;
+        if (!has(book, t, opposite)) return t;
+        book.say?.('healed', t);
+        const at = book.effects(t).findIndex((e) => e[0] === opposite);
+        book.setEffects(t, book.effects(t).filter((_, k) => k !== at));
+        return null;
+      });
+      common(c, kept);
+      for (const t of kept) if (t) moment(c.effects, c.w, t, 0x12);
       return;
     }
     case 4: c.w.dice = 1; common(c, list, { damage: dice(env, 1, 8), type: 8 }); return;
@@ -203,14 +303,15 @@ function routine(c: Cast, chosen: Fighter[]): void {
       }));
       return;
     }
-    case 23: {
+    case 23: case 49: case 94: {
       // hold: the fewer chosen, the harder to save against; last chosen first
-      const mod = [undefined, -2, -1, 0, 0][chosen.length] ?? 0;
+      const mod = [undefined, id === 23 ? -2 : -3, -1, 0, 0][chosen.length] ?? 0;
+      c.w.area = true;
       const row = spellRow(book.table, id);
       for (let i = chosen.length - 1; i >= 0; i--) {
         const t = chosen[i];
         let saved = savingThrow(env, t, row[9], mod);
-        if (t.record[0x11b] > 1 || t.record[0xde] > 1) saved = true;
+        if ((t.record[0x11b] > 1 || t.record[0xde] > 1) && id !== 94) saved = true;
         addEffect(c, t, row[10], duration(caster.record, id, book.table, (n, s) => dice(env, n, s)), level(), 0, row[8], saved);
       }
       return;

@@ -80,8 +80,10 @@ export interface State {
   mem: ScriptMemory;
   members: Character[];
   current: number;
-  /** made or removed characters who wait to be added */
+  /** the characters made or removed, as the game keeps them in files */
   roster: Character[];
+  /** counts the company's changes to the roster: the view then stores it */
+  rosterStamp: number;
   vm: VmState;
   /** a script is running (and `wait` may hold it) */
   running: boolean;
@@ -123,6 +125,8 @@ export type Cmd =
   | { kind: 'sheet' }
   /** make camp */
   | { kind: 'camp' }
+  /** the characters kept for this title across games (the view reads them from the shell) */
+  | { kind: 'roster'; data: string }
   /** pick an item row on the items page */
   | { kind: 'select'; index: number }
   /** a direction of the eight, in a fight */
@@ -308,6 +312,7 @@ function company(s: State, wait: MakeWait, cmd: Cmd, ev: Ev[]): boolean {
   if (cmd.kind !== 'choose') return false;
   const step = makeChoose(makeContext(s), wait, cmd.index);
   s.current = step.current;
+  s.rosterStamp++;
   partyChanged(s);
   for (const line of step.say) say(s, ev, line, 'line');
   s.wait = step.wait;
@@ -843,6 +848,12 @@ function answer(s: State, cmd: Cmd, ev: Ev[]): boolean {
 }
 
 function command(s: State, cmd: Cmd, ev: Ev[]): void {
+  // the roster the shell kept for this title, whatever the game is doing
+  if (cmd.kind === 'roster') {
+    s.roster = loadRoster(cmd.data) ?? s.roster;
+    if (s.wait?.kind === 'make' && s.wait.page === 'hall') s.wait = hall(makeContext(s), s.wait.script, s.wait.note);
+    return;
+  }
   if (s.over) return;
   if (s.wait) {
     if (!answer(s, cmd, ev)) return;
@@ -917,7 +928,7 @@ function newGame(world: World, seed: number, opts?: unknown): State {
   const globals = newGlobals();
   Object.assign(globals, { mapX: START.x, mapY: START.y, facing: START.facing, value7F12: 1 });
   const s: State = {
-    world, rng: seed >>> 0, mem: null as unknown as ScriptMemory, members, current: 0, roster: [], vm: newVmState(),
+    world, rng: seed >>> 0, mem: null as unknown as ScriptMemory, members, current: 0, roster: [], rosterStamp: 0, vm: newVmState(),
     running: false, tasks: bootTasks(), block: START.block, map: null, planes: null, walls: [null, null, null],
     offers: { bash: true, pick: true, knock: true }, searchKept: 0, picture: null, lines: [], monsters: [], pile: emptyPile(), vault: emptyPile(), fight: null,
     wait: null, over: null, healCounter: 0, disturbed: false,
@@ -942,6 +953,19 @@ const loadCharacter = (m: { record: string; items: string[]; effects: string[]; 
 });
 
 const SAVE_VERSION = 2;
+
+/** the roster as the title store holds it */
+export const keptRoster = (s: State): string => JSON.stringify(s.roster.map(saveCharacter));
+
+/** null: not a roster this engine wrote */
+function loadRoster(data: string): Character[] | null {
+  try {
+    const list = (JSON.parse(data) as Parameters<typeof loadCharacter>[0][]).map(loadCharacter);
+    return list.every((c) => c.record.length === 0x1b2) ? list : null;
+  } catch {
+    return null;
+  }
+}
 
 /** the script block is saved as what differs from the extracted one, so its literal strings stay out of the save */
 function scriptChanges(s: State): [number, number][] {
@@ -977,7 +1001,7 @@ function restore(world: World, data: Uint8Array): State {
   if (j.engine !== ENGINE_ID || (j.version !== 1 && j.version !== SAVE_VERSION)) throw new Error('not a save of this game and version');
   const members: Character[] = j.members.map(loadCharacter);
   const s: State = {
-    world, rng: j.rng, mem: null as unknown as ScriptMemory, members, current: j.current, roster: (j.roster ?? []).map(loadCharacter), vm: j.vm,
+    world, rng: j.rng, mem: null as unknown as ScriptMemory, members, current: j.current, roster: (j.roster ?? []).map(loadCharacter), rosterStamp: 0, vm: j.vm,
     running: j.running, tasks: j.tasks, block: j.block, map: j.map, planes: j.planes === null ? null : fromBase64(j.planes),
     walls: j.walls, offers: j.offers, searchKept: j.searchKept, picture: j.picture, lines: j.lines,
     monsters: j.monsters, pile: loadPile(j.pile), vault: loadPile(j.vault), fight: null, wait: j.wait, over: j.over,
