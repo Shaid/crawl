@@ -6,7 +6,6 @@ Single status surface for this game (Amiga only). See
 
 | ID | Status | Question (one line) | Evidence | Updated |
 |----|--------|---------------------|----------|---------|
-| dqok-wallpiece-render | open | Map the 48 pre-scaled sub-images per `Disk2/8X8DB.TLB`/`8X8DC.TLB` block to wall views/distances, confirm 5-plane order, render textures + a wall index (wallset bindings already exported) | data-structure.md §3 correction (2026-11-18) | 2026-11-18 game-re |
-| dqok-ecl-geo24-26 | open | GEO 24 has no static wallset binding and GEO 26 binds the 255 sentinel under `OPCODE_TABLE_DQK` — script-less/non-dungeon, or dynamic? | data-structure.md §3 correction | 2026-11-18 game-re |
-| dqok-geo-reserved-header | open | The 6 reserved bytes of the GEO record header (bytes 2-7) are non-constant and undecoded | data-structure.md §2 | 2026-11-18 game-re |
-| dqok-full-catalog | open | Most `.GLB`/`.TLB` files' semantic content (items, monsters, PIC/FRAME/TOPVIEW banks, commands, strings) not catalogued | data-structure.md §5 | 2026-11-18 game-re |
+| dqok-geo-reserved-header | open | GEO bytes 2-4 are the wall sets; bytes 5-7 pick the backdrop, and the choice between them is not traced | data-structure.md "Wall art" | 2026-12-25 game-re |
+| dqok-view-layout | open | Screen position of each view, the backdrop, and a walker that draws all views (only front faces are used now) | data-structure.md "Wall art" | 2026-12-25 game-re |
+| dqok-full-catalog | open | Every file is catalogued and every image decoded; still open: record field layouts (MonCha/item/spc), the colours of images without a palette block, `SLBR` libraries, `ITEMS.DAT` | data-structure.md "File catalog" | 2026-12-25 game-re |

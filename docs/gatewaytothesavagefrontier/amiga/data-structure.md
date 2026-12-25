@@ -113,9 +113,47 @@ npx tsx tools/gatewaytothesavagefrontier/amiga/export-data.ts
   `dungeon/wall-index.json` — 30 decoded GEO levels + wallset-binding data
   for 22 of them, consumed by the walker.
 
-## 6. Full file catalog — not attempted this pass
+## 6. File catalog (2026-12-25)
 
-Per this task's scope, the remaining `.GLB`/`.TLB` files' semantic content
-(items, monsters, sprites, portraits, dungeon commands, strings, sounds) is
-NOT catalogued — only the outer GLIB container structure is validated (§1).
-See `docs/gatewaytothesavagefrontier/TODO.md`.
+Counts and geometry only; formats in `docs/goldbox-glib-format.md` §8. Regenerate
+with the extractor (`data/glib-catalog.json`). "5p" = 5 colour planes.
+
+| File | Tag | Blocks | Images | Geometry (count) | Palettes |
+|---|---|---|---|---|---|
+| `DiskA/Always.tlb` | TILE | 129 | 128 | 8x8 5p (62), 16x16 5p (11), 8x12 5p (6), +21 more | 1 |
+| `DiskA/ComSpr.tlb` | TILE | 26 | 26 | 24x24 5p+mask (26) |  |
+| `DiskA/Sky.tlb` | TILE | 3 | 3 | 88x15 5p+mask (1), 24x15 5p+mask (1), 88x45 5p (1) |  |
+| `DiskA/Sounds.glb` | DIG8 | 11 |  | block sizes: 192 (1), 466 (1), 2246 (1) |  |
+| `DiskA/Strings.glb` | TEXT | 308 |  | block sizes: 6 (40), 8 (39), 4 (37) |  |
+| `DiskA/Walls.tlb` | GLIB | 65 | 65 | 8x8 5p+mask (49), 8x8 5p (16) |  |
+| `DiskB/Body.tlb` | TILE | 17 | 17 | 88x48 5p (17) |  |
+| `DiskB/CBody.tlb` | TILE | 128 | 128 | 24x24 5p+mask (128) |  |
+| `DiskB/CHead.tlb` | TILE | 56 | 56 | 24x10 5p+mask (28), 24x8 5p+mask (28) |  |
+| `DiskB/Cpic.tlb` | TILE | 130 | 130 | 24x24 5p+mask (85), 24x48 5p+mask (22), 48x24 5p+mask (17), +1 more |  |
+| `DiskB/DungCom.tlb` | TILE | 25 | 25 | 24x24 5p (25) |  |
+| `DiskB/Head.tlb` | TILE | 20 | 20 | 88x40 5p (20) |  |
+| `DiskB/Item.glb` | GLIB | 28 |  | block sizes: 63 (16), 126 (5), 189 (3) |  |
+| `DiskB/MonCha.glb` | GLIB | 69 |  | block sizes: 422 (69) |  |
+| `DiskB/MonItm.glb` | GLIB | 37 |  | block sizes: 189 (12), 126 (11), 252 (7) |  |
+| `DiskB/MonSpc.glb` | GLIB | 33 |  | block sizes: 9 (13), 18 (9), 27 (4) |  |
+| `DiskB/Pic.tlb` | GLIB | 146 | 73 | 88x88 5p (73) | 73 |
+| `DiskB/RandCom.tlb` | TILE | 6 | 6 | 24x24 5p (6) |  |
+| `DiskB/Title.tlb` | TILE | 7 | 6 | 320x200 5p packed (4), 320x100 5p packed (2) | 1 |
+| `DiskB/WildCom.tlb` | TILE | 34 | 34 | 24x24 5p (34) |  |
+| `DiskC/BigPic.tlb` | TILE | 13 | 12 | 128x120 5p (4), 320x200 5p (1), 304x120 5p (1), +6 more | 1 |
+| `DiskC/ECL.glb` | DATA | 24 |  | block sizes: 1097 (1), 3462 (1), 3798 (1) |  |
+| `DiskC/Geo.glb` | DATA | 30 |  | block sizes: 1024 (30) |  |
+| `DiskC/Sprit.tlb` | GLIB | 120 | 120 | 24x21 4p+mask packed (15), 8x12 4p+mask packed (10), 24x14 4p+mask packed (4), +58 more |  |
+| `DiskC/Tiles.tlb` | HLIB | 48 | 48 | 24x24 4p (48) |  |
+| `DiskC/WallDef.glb` | DATA | 19 |  | block sizes: 780 (19) |  |
+| `DiskC/Walls.tlb` | GLIB | 2392 | 2384 | 8x8 5p+mask (1474), 8x8 5p (910) [8 empty] |  |
+
+Not identified: `*.slb` (magic `SLBR`, sound/music library), `*.fon`,
+`ITEMS.DAT` (2,048 bytes; 128 x 16 as in the DOS item-type table is a
+hypothesis), and what the individual ids mean.
+
+## Script operand counts from the executable (2026-12-25)
+
+The export now uses the table read from this title's own command handlers
+(`tools/shared/goldbox-ecl-exe.ts`; `docs/goldbox-remake-survey.md`, "Script
+language"). All 24 script blocks walk with 0 unknown opcodes and 0 lost jumps (before: 110 lost). **Correction:** §4's 'v1.1 table unchanged' is wrong for the menus and `32`, `34`, `36`, `40`. 23 of 30 levels now bind a wall set.

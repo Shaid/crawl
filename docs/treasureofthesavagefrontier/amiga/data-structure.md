@@ -310,9 +310,46 @@ npx tsx tools/treasureofthesavagefrontier/amiga/export-data.ts
   apply (wilderness geos `51`-`62` remain unresolved). The walker now
   renders real per-cell wall art for every dungeon level in this corpus.
 
-## 6. Full file catalog — not attempted this pass
+## 6. File catalog (2026-12-25)
 
-Per this task's scope, the remaining `.GLB`/`.TLB` files' semantic content
-(items, monsters, sprites, portraits, dungeon commands, strings, sounds) is
-NOT catalogued — only the outer GLIB container structure is validated (§1).
-See `docs/treasureofthesavagefrontier/TODO.md`.
+Counts and geometry only; formats in `docs/goldbox-glib-format.md` §8. Regenerate
+with the extractor (`data/glib-catalog.json`). "5p" = 5 colour planes.
+
+| File | Tag | Blocks | Images | Geometry (count) | Palettes |
+|---|---|---|---|---|---|
+| `DiskC/Luck.glb` | TILE | 43 |  | block sizes: 141 (2), 247 (2), 52 (1) |  |
+| `DiskC/Pic.tlb` | GLIB | 280 | 140 | 88x88 5p (140) | 140 |
+| `DiskC/WallDef.glb` | GLIB | 12 |  | block sizes: 780 (12) |  |
+| `DiskC/walls.tlb` | GLIB | 1412 | 1404 | 8x8 5p+mask (1404) [8 empty] |  |
+| `diska/Always.tlb` | TILE | 165 | 164 | 8x8 5p (90), 16x15 5p (11), 8x12 5p (6), +23 more | 1 |
+| `diska/Sky.tlb` | TILE | 3 | 3 | 88x15 5p+mask (1), 24x15 5p+mask (1), 88x45 5p (1) |  |
+| `diska/Sounds.glb` | DIG8 | 11 |  | block sizes: 192 (1), 466 (1), 2246 (1) |  |
+| `diska/Strings.glb` | TEXT | 308 |  | block sizes: 6 (40), 8 (39), 4 (37) |  |
+| `diska/Walls.tlb` | GLIB | 65 | 65 | 8x8 5p+mask (49), 8x8 5p (16) |  |
+| `diska/bigpic.tlb` | GLIB | 12 | 6 | 304x120 5p (6) | 6 |
+| `diska/comspr.tlb` | TILE | 26 | 26 | 24x24 5p+mask (26) |  |
+| `diska/cpic.tlb` | TILE | 204 | 204 | 24x24 5p+mask (118), 24x48 5p+mask (46), 48x24 5p+mask (24), +1 more |  |
+| `diska/dungcom.tlb` | TILE | 25 | 25 | 24x24 5p (25) |  |
+| `diska/randcom.tlb` | TILE | 6 | 6 | 24x24 5p+mask (6) |  |
+| `diska/title.tlb` | GLIB | 10 | 5 | 320x200 5p (5) | 5 |
+| `diska/wildcom.tlb` | TILE | 34 | 34 | 24x24 5p (34) |  |
+| `diskb/CBody.tlb` | TILE | 128 | 128 | 24x24 5p+mask (128) |  |
+| `diskb/chead.tlb` | TILE | 56 | 56 | 24x10 5p+mask (28), 24x8 5p+mask (28) |  |
+| `diskb/ecl.glb` | TILE | 30 |  | block sizes: 1190 (1), 2739 (1), 3971 (1) |  |
+| `diskb/geo.glb` | GLIB | 41 |  | block sizes: 1024 (41) |  |
+| `diskb/item.glb` | GLIB | 68 |  | block sizes: 63 (53), 378 (4), 315 (3) |  |
+| `diskb/map.tlb` | TILE | 7 | 7 | 128x128 5p (7) |  |
+| `diskb/moncha.glb` | GLIB | 130 |  | block sizes: 422 (130) |  |
+| `diskb/monitm.glb` | GLIB | 57 |  | block sizes: 189 (17), 252 (17), 315 (13) |  |
+| `diskb/monspc.glb` | GLIB | 68 |  | block sizes: 9 (25), 18 (16), 27 (11) |  |
+
+Not identified: `*.slb` (magic `SLBR`, sound/music library), `*.fon`,
+`ITEMS.DAT` (2,048 bytes; 128 x 16 as in the DOS item-type table is a
+hypothesis), and what the individual ids mean.
+`Luck.glb` is tagged `TILE` but holds text ("not images" above).
+
+## Script operand counts from the executable (2026-12-25)
+
+The export now uses the table read from this title's own command handlers
+(`tools/shared/goldbox-ecl-exe.ts`; `docs/goldbox-remake-survey.md`, "Script
+language"). `31`, `32` and `40` differ from the previous table; all 30 blocks walk cleanly before and after.

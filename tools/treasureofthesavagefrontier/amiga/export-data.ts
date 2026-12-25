@@ -44,7 +44,10 @@
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { exportGoldBoxGlibData } from '../../shared/goldbox-glib-export.ts';
-import { OPCODE_TABLE_TREASURE_V13X, TREASURE_WALLSET_LOAD, TREASURE_EXE_WALLSETS, remapTreasureWallId } from '../../shared/goldbox-ecl.ts';
+import { exportGlibCatalog } from '../../shared/goldbox-glib-catalog.ts';
+import { TREASURE_WALLSET_LOAD, TREASURE_EXE_WALLSETS, remapTreasureWallId } from '../../shared/goldbox-ecl.ts';
+
+import { OPCODE_TABLE_TSF } from '../../shared/goldbox-ecl-exe.ts';
 
 const GAME = 'treasureofthesavagefrontier';
 const PLATFORM = 'amiga';
@@ -60,7 +63,7 @@ export async function exportTreasuresOfTheSavageFrontierData(dataDir: string) {
     // Every ECL block starts with a constant 2-byte 0x8813 tag (same as
     // Pool of Radiance's own `.dax`-based ECL entries) — see module doc.
     eclBlockPrefixLength: 2,
-    eclOptions: { opcodeTable: OPCODE_TABLE_TREASURE_V13X, wallsetLoad: TREASURE_WALLSET_LOAD },
+    eclOptions: { opcodeTable: OPCODE_TABLE_TSF, wallsetLoad: TREASURE_WALLSET_LOAD },
     // The real wallset-binding authority for dungeon geos 16-50 — see
     // module doc and goldbox-ecl.ts's "Treasures of the Savage Frontier"
     // section.
@@ -71,6 +74,7 @@ export async function exportTreasuresOfTheSavageFrontierData(dataDir: string) {
       return { slot1, slot2, slot3 };
     },
   });
+  await exportGlibCatalog(GAME, dataDir);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

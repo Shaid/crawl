@@ -25,36 +25,77 @@
  *    deviation, see `tools/shared/goldbox-geo.ts`'s module doc.
  *    `goldbox-glib-export.ts`'s `decodeGeoLevel` auto-detects this.
  *
- * Wall art: there IS first-person wall art (corrected 2026-11-18; the old
- * "no wall-art mechanism" verdict was wrong). Wallsets load via ECL `0x21`
- * (LOAD FILES) as in Pools of Darkness, and the art lives in
- * `Disk2/8X8DB.TLB` / `8X8DC.TLB` (48 pre-scaled sub-images per block).
- * No `WALLDEF`-named file exists, and the piece banks are not rendered yet
- * (TODO `dqok-wallpiece-render`), so `walldefPath` stays omitted.
+ * Wall art: `Disk2/8X8DB.TLB` / `8X8DC.TLB`, composed by
+ * `tools/shared/goldbox-dqk-walls.ts` as the game's wall routine does. Each
+ * level's three wall sets are bytes 2-4 of its GEO record.
  */
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { exportGoldBoxGlibData } from '../../shared/goldbox-glib-export.ts';
+import { exportGlibCatalog, glibLeaves } from '../../shared/goldbox-glib-catalog.ts';
+import { composeDqkView, dqkGeoWallsets, loadDqkWallSet, DQK_STYLES } from '../../shared/goldbox-dqk-walls.ts';
+import { assetDir } from '../../shared/asset-paths.ts';
+import { readBinary, writePNG } from '@seer-project/pipeline';
 import { OPCODE_TABLE_DQK } from '../../shared/goldbox-ecl.ts';
 
 const GAME = 'darkqueenofkrynn';
 const PLATFORM = 'amiga';
 
 export async function exportTheDarkQueenOfKrynnData(dataDir: string) {
+  // Wall art and each level's three wall sets come before the dungeon export,
+  // whose wall index scans `textures/`.
+  await exportWalls(dataDir);
+  const geo = new Map(
+    glibLeaves(readBinary(resolve(dataDir, 'Disk3/GEO.GLB'))).leaves.map((l) => [l.path[0], l.data]),
+  );
   await exportGoldBoxGlibData(GAME, PLATFORM, dataDir, {
-    // No walldefPath / tilesPath / specificTilesPath / universalTilesPath —
-    // this title ships no wall-art format at all, see module doc.
+    // No walldefPath / tilesPath: the walls are exported above.
     geoPath: 'Disk3/GEO.GLB',
-    // The exe's own v1.3-family ECL table + `0x21` wallset load (2026-11-18:
-    // 0 unknown / 0 desync, 19/20 levels bind wallsets 1-6 -- see
-    // `OPCODE_TABLE_DQK`). Bindings are exported; the 48-piece wall banks
-    // (Disk2/8X8DB.TLB, 8X8DC.TLB) are not rendered yet (TODO dqok-wallpiece-render).
+    // The exe's own v1.3-family ECL table (0 unknown / 0 desync).
     eclPath: 'Disk3/ECL.GLB',
     eclOptions: {
       opcodeTable: OPCODE_TABLE_DQK,
       wallsetLoad: { opcode: 0x21, mode: 'fill-all-from-second-operand' },
     },
+    // The 3D view takes its wall sets from the GEO record, not from the script.
+    wallsetOverride: (geoId) => {
+      const record = geo.get(geoId);
+      return record ? dqkGeoWallsets(record) : undefined;
+    },
   });
+  await exportGlibCatalog(GAME, dataDir);
+}
+
+/** Each style's front face (view 6) as `walldef-<set>-wall<style>-view6.png`, the other views as `dqkwall-*`. */
+async function exportWalls(dataDir: string): Promise<void> {
+  const outDir = assetDir('textures', GAME, PLATFORM);
+  let sets = 0;
+  for (const file of ['Disk2/8X8DB.TLB', 'Disk2/8X8DC.TLB']) {
+    const blocks = new Map<number, Uint8Array[]>();
+    for (const leaf of glibLeaves(readBinary(resolve(dataDir, file))).leaves) {
+      if (!blocks.has(leaf.path[0])) blocks.set(leaf.path[0], []);
+      blocks.get(leaf.path[0])!.push(leaf.data);
+    }
+    for (const [id, set] of blocks) {
+      const { palette, pieces } = loadDqkWallSet(set);
+      const rgbaOf = (pixels: Int8Array) => {
+        const rgba = new Uint8Array(pixels.length * 4);
+        pixels.forEach((v, i) => {
+          if (v >= 0) rgba.set([...palette[v], 255], i * 4);
+        });
+        return rgba;
+      };
+      for (let style = 0; style < DQK_STYLES; style++) {
+        for (let view = 0; view < 10; view++) {
+          const { width, height, pixels } = composeDqkView(pieces, style, view);
+          const name = view === 6 ? `walldef-${id}-wall${style}-view6` : `dqkwall-${id}-wall${style}-view${view}`;
+          await writePNG(resolve(outDir, `${name}.png`), rgbaOf(pixels), width, height);
+        }
+      }
+      sets++;
+    }
+  }
+  console.log(`walls: ${sets} sets, ${DQK_STYLES} styles x 10 views each`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

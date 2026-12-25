@@ -26,6 +26,9 @@
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { exportGoldBoxGlibData } from '../../shared/goldbox-glib-export.ts';
+import { exportGlibCatalog } from '../../shared/goldbox-glib-catalog.ts';
+
+import { OPCODE_TABLE_GSF } from '../../shared/goldbox-ecl-exe.ts';
 
 const GAME = 'gatewaytothesavagefrontier';
 const PLATFORM = 'amiga';
@@ -56,7 +59,9 @@ export async function exportGatewayToTheSavageFrontierData(dataDir: string) {
     // title's own WALLDEF directory id space. See
     // tools/shared/goldbox-ecl.ts and data-structure.md §5.
     eclPath: 'DiskC/ECL.glb',
+    eclOptions: { opcodeTable: OPCODE_TABLE_GSF },
   });
+  await exportGlibCatalog(GAME, dataDir);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

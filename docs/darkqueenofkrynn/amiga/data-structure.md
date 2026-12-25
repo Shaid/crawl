@@ -103,6 +103,43 @@ GEO_RECORD_SIZE` (1024) first, falling back to `decodeVariableGeoRecord()`
 otherwise — every sibling title's own extractor call is unaffected by this
 addition.
 
+## Wall art (2026-12-25) — CONFIRMED from the game's wall routine
+
+Extractor `tools/shared/goldbox-dqk-walls.ts`, run by
+`tools/darkqueenofkrynn/amiga/export-data.ts`. All offsets are file offsets
+in `The Dark Queen of Krynn` (image base: hunk data at file 0x28).
+
+| Routine | File offset | Role |
+|---|---|---|
+| set binding | `0x420D4` | GEO record bytes 2, 3, 4 are the set ids of slots 1-3 (`0xFF` = none) |
+| set loader | `0x42A64` | loads `8x8d` library A (ids below 10) or B, then fills the mirrored stubs |
+| block select | `0x41B34` | (wall type, view) to block index |
+| wall read | `0x41E44` | wall type from the four GEO planes |
+| view draw | `0x42092` | the whole 3D view |
+| image draw | `0x46F04` | draws at `(x - hotX, y - hotY)` |
+
+- Wall type `t` (1..15): slot `(t-1)/5`, style `(t-1)%5`.
+- Block order within ten views is 9,0,1,..,8 (`slot = (view+1)%10`). Styles 0
+  and 1 take blocks `style*10 + slot + 1`. Styles 2-4 are overlays: block
+  `slot+1`, then block `style*9 + slot + 2`; at view 9 style 0 alone.
+- Views with `slot < 8` are drawn 8 pixels lower.
+- A stub (shorter than 16 bytes) at block 4, 7, 10, 14, 17, .. 47 is the
+  previous block mirrored, header unchanged.
+- View sizes in cells are those of the other Gold Box titles
+  (`1,1,1,3,2,2,7,2,2,1` x `2,4,4,4,8,8,8,11,11,2`).
+- Each block 0 is the set's own palette.
+
+Grade: the rules above are read from the code (not run in a harness). Checks
+on the data: 17 sets x 48 blocks; 231 of 252 overlay pieces lie inside their
+base view's box with the header read y first (81 with x and y exchanged); 959
+of 516,066 composed opaque pixels fall outside the view's cell box (the game
+clips to the viewport, not to the cell); all 20,720 wall edges of the 20 maps
+resolve to a rendered texture. Set 4 is empty. Not done: the screen positions
+of the views, the backdrop, the walker drawing more than the front face.
+
+GEO bytes 5-7 select the backdrop picture (`back%d`), by the code at
+`0x41A80`; which of the three applies is not traced.
+
 ## 3. Wall art — SUPERSEDED: the art exists (see the 2026-11-18 correction first; everything below it is history)
 
 > **Correction (2026-11-18, audit) — the "Final verdict" below is WRONG.** The
@@ -128,7 +165,7 @@ addition.
 > cave-rock wall faces and a doorway with steps. The GEO agrees: 19/20 levels
 > use wall types in all three 5-slice slot ranges (max type 15). Mapping the 48
 > sub-images to views/distances and confirming plane order (sequential
-> 5 planes renders cleanly) is open: TODO `dqok-wallpiece-render`. The wall
+> 5 planes renders cleanly) is open: since solved ("Wall art"). The wall
 > bindings are now exported (`wallsetBinding` in `dungeon/level-*.json`);
 > textures are not.
 > The "no first-person wall-art compositing mechanism" conclusion, the
@@ -286,18 +323,45 @@ npx tsx tools/darkqueenofkrynn/amiga/export-data.ts
   top-level-compressed), 0 truncated.
 - `dungeon/level-<id>.json`, `dungeon/levels-index.json`,
   `dungeon/wall-index.json` — 20 decoded GEO levels (§2), an empty wall
-  index (0 entries — the tile banks are not rendered yet, TODO
-  `dqok-wallpiece-render`; ECL wallset bindings ARE exported since 2026-11-18).
+  index (85 front faces since 2026-12-25, see "Wall art"; bindings come from
+  the GEO record).
 
-No `textures/` PNGs are produced for this title (0 wall textures — a real
-gap, not a confirmed-correct absence; see §3). `manifest.json` carries the
+`textures/` holds every composed view (see "Wall art"). `manifest.json` carries the
 container-directory data record only; the `dungeon/` outputs are consumed
 directly by the walker.
 
-## 5. Full file catalog — not attempted this pass
+## 5. File catalog (2026-12-25)
 
-Per this task's scope, the remaining files' semantic content (items,
-monsters, sprites, the PIC/FRAME/TOPVIEW picture banks themselves, dungeon
-commands, strings, sounds) is NOT catalogued — only the outer GLIB container
-structure is validated (§1) and GEO is decoded (§2). See
-`docs/darkqueenofkrynn/TODO.md`.
+Counts and geometry only; formats in `docs/goldbox-glib-format.md` §8. Regenerate
+with the extractor (`data/glib-catalog.json`). "5p" = 5 colour planes.
+
+| File | Tag | Blocks | Images | Geometry (count) | Palettes |
+|---|---|---|---|---|---|
+| `Disk1/ALWAYS.TLB` | TILE | 30 | 29 | 16x16 5p+mask (15), 8x8 5p+mask (5), 16x7 5p+mask (5), +1 more | 1 |
+| `Disk1/COMSPR.TLB` | TILE | 47 | 46 | 24x24 5p+mask (40), 24x24 5p (6) | 1 |
+| `Disk1/SOUNDS.GLB` | DIG8 | 13 |  | block sizes: 328 (1), 466 (1), 954 (1) |  |
+| `Disk1/TITLE.TLB` | GLIB | 25 | 15 | 320x200 5p packed (3), 272x85 5p+mask packed (1), 320x95 5p+mask packed (1), +10 more | 10 |
+| `Disk1/TOPVIEW.TLB` | TILE | 21 | 20 | 8x8 5p (16), 8x8 5p+mask (4) | 1 |
+| `Disk2/8X8DB.TLB` | GLIB | 432 | 423 | 8x1 5p+mask (166), 8x8 5p+mask (35), 8x24 5p+mask (18), +78 more | 9 |
+| `Disk2/8X8DC.TLB` | GLIB | 384 | 376 | 8x1 5p+mask (139), 8x8 5p+mask (40), 8x24 5p+mask (24), +68 more | 8 |
+| `Disk2/BACK.TLB` | GLIB | 40 | 20 | 88x88 5p (18), 88x88 5p packed (2) | 20 |
+| `Disk2/BIGPIC.TLB` | GLIB | 6 | 3 | 304x120 5p packed (3) | 3 |
+| `Disk2/CPIC.TLB` | TILE | 191 | 190 | 24x24 5p+mask (90), 24x48 5p+mask (41), 48x48 5p+mask (39), +4 more | 1 |
+| `Disk2/DUNGCOM.TLB` | GLIB | 33 | 32 | 24x24 5p (32) | 1 |
+| `Disk2/MONCHA.GLB` | DATA | 98 |  | block sizes: 129 (6), 117 (4), 100 (3) |  |
+| `Disk2/PICA.TLB` | GLIB | 42 | 21 | 88x88 5p packed (19), 104x104 5p packed (1), 104x103 5p packed (1) | 21 |
+| `Disk2/PICB.TLB` | GLIB | 42 | 21 | 88x88 5p packed (18), 88x88 5p (2), 104x104 5p packed (1) | 21 |
+| `Disk2/PICC.TLB` | GLIB | 46 | 23 | 88x88 5p packed (22), 88x88 5p (1) | 23 |
+| `Disk2/SPRIT.TLB` | GLIB | 128 | 96 | 40x44 5p+mask packed (3), 24x27 5p+mask packed (3), 32x29 5p+mask packed (3), +76 more | 32 |
+| `Disk2/WILDCOM.TLB` | GLIB | 41 | 40 | 24x24 5p (40) | 1 |
+| `Disk3/CBODY.TLB` | TILE | 99 | 98 | 24x24 5p+mask (98) | 1 |
+| `Disk3/ECL.GLB` | DATA | 47 |  | block sizes: 1348 (1), 1434 (1), 2020 (1) |  |
+| `Disk3/FINAL.TLB` | GLIB | 6 | 3 | 304x120 5p packed (3) | 3 |
+| `Disk3/FRAME.TLB` | TILE | 48 | 40 | 8x8 5p (15), 8x11 5p+mask (6), 8x1 5p+mask (4), +11 more [3 undecoded] | 5 |
+| `Disk3/GEN.TLB` | TILE | 2 | 1 | 320x90 5p packed (1) | 1 |
+| `Disk3/GEO.GLB` | DATA | 20 |  | block sizes: 3144 (7), 3128 (2), 3140 (2) |  |
+
+Not identified: `*.slb` (magic `SLBR`, sound/music library), `*.fon`,
+`ITEMS.DAT` (2,048 bytes; 128 x 16 as in the DOS item-type table is a
+hypothesis), and what the individual ids mean.
+`ITEM.DAT` (4,572 bytes) is not decoded.

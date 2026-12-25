@@ -45,7 +45,10 @@ import { decodeDaaPalette, buildDkkWallColorBank, renderColorView } from '../../
 import { assetDir, syncDataManifest, manifestEntry, writeManifest } from '../../shared/asset-paths.ts';
 import { decodePorGeoEntry, type GeoLevel } from '../../shared/goldbox-geo.ts';
 import { exportGeoDungeon } from '../../shared/goldbox-dungeon-export.ts';
-import { findWallsetBindings, POR_ECL_PREFIX_LENGTH } from '../../shared/goldbox-ecl.ts';
+import { exportKrynnPictures } from '../../shared/goldbox-krynn-pic-export.ts';
+import { findWallsetBindings, readEclHeader, reachabilityScanWallsets, POR_ECL_PREFIX_LENGTH } from '../../shared/goldbox-ecl.ts';
+
+import { OPCODE_TABLE_DKK } from '../../shared/goldbox-ecl-exe.ts';
 
 const GAME = 'deathknightsofkrynn';
 const PLATFORM = 'amiga';
@@ -156,13 +159,9 @@ export async function exportDeathKnightsOfKrynnData(dataDir: string) {
     );
   }
 
-  // 3. GEO + ECL wallset bindings, per bank. Confirmed default engine
-  // config: base 0x8000, standard v1.1 opcode table, wallset load via
-  // opcode 0x37 "LOAD PIECES" — the SAME config as Champions of Krynn (and
-  // Curse/Secret/Pool of Radiance's own engine revision), NOT Pools of
-  // Darkness's v1.3 revision. See docs/deathknightsofkrynn/amiga/
-  // data-structure.md §ECL for the manual-disassembly evidence that
-  // overturned an earlier (wrong) v1.3-table hypothesis.
+  // 3. GEO + ECL wallset bindings, per bank. Base 0x8000, the executable's
+  // own operand counts (`goldbox-ecl-exe.ts`: the later engine's shapes),
+  // wallset load by opcode 0x37.
   const perBankLevels: GeoLevel[][] = [];
   for (const bank of BANKS) {
     const geoPath = resolve(dataDir, `GEO${bank}.DAX`);
@@ -182,7 +181,12 @@ export async function exportDeathKnightsOfKrynnData(dataDir: string) {
       const geoIdInBank = level.id - bank * LEVEL_ID_MULTIPLIER;
       const raw = resolveBlock(geoIdInBank);
       if (!raw) continue;
-      const { binding } = findWallsetBindings(raw, { base: 0x8000, resolveBlock });
+      const { binding } = findWallsetBindings(raw, { base: 0x8000, opcodeTable: OPCODE_TABLE_DKK, resolveBlock });
+      // A script may load different walls on different paths; the level's
+      // entry code decides what the party sees on arrival.
+      const entryPos = readEclHeader(raw).eclInitialEntryPoint - 0x8000;
+      const onEntry = reachabilityScanWallsets(raw, entryPos, { opcodeTable: OPCODE_TABLE_DKK }).hits[0]?.slot1;
+      if (onEntry?.value !== undefined) binding.slot1 = onEntry.value;
       const n = (binding.slot1 !== undefined ? 1 : 0) + (binding.slot2 !== undefined ? 1 : 0) + (binding.slot3 !== undefined ? 1 : 0);
       if (n > 0) {
         // Direct-slice model (2026-11-18 audit): every resolved level binds only
@@ -199,6 +203,7 @@ export async function exportDeathKnightsOfKrynnData(dataDir: string) {
   }
 
   exportGeoDungeon(GAME, PLATFORM, perBankLevels.flat());
+  await exportKrynnPictures(GAME, dataDir, { transparent: 16, spritesAreDeltas: false });
   syncDataManifest(GAME, PLATFORM);
 }
 

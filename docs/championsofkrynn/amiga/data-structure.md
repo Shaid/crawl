@@ -65,7 +65,7 @@ levels coexist in one `dungeon/levels-index.json` — see
 size. `tools/poolofradiance/amiga/walldef.ts`'s `decodeWallSlices`/`renderView`
 apply unchanged.
 
-## 4. 8x8 tile pixel format — CONFIRMED for `8X8D1.DAX` AND for the
+## 4. 8x8 tile pixel format (addressing: see §8) — CONFIRMED for `8X8D1.DAX` AND for the
 separate `8X8D0/1/2.DAA` files (SOLVED 2026-09-02, see correction below)
 
 `8X8D1.DAX` is itself a DOS-DaxFile container (8 entries: 201/202/203/11/12/
@@ -404,8 +404,103 @@ errors).
 | 8x8 tiles (`8X8D1.DAX`) | CONFIRMED (format corrected 2026-11-18) | 9-byte LE header + 8-byte EGA->CGA map + 32 B/4bpp tile; 100% pixel agreement with the Amiga DAA tiles |
 | 8x8 tiles (`8X8D*.DAA`) container | CONFIRMED | BE DaxFile sibling container, 12/13 + 13/13 entries byte-exact (id 201 is a genuine all-zero stub) |
 | 8x8 tiles (`8X8D*.DAA`) pixel payload | CONFIRMED | 24/25 entries' offset-8 tile count matches body-length division exactly (1 off-by-one, see §4); pixel indices equal the DOS `8X8D1.DAX` nibbles at 100% (ids 11/23/202), 99.97% (id 203) |
-| 8x8 tiles (`8X8D*.DAA`) addressing model | UNSUPPORTED (2026-11-18) | Flat whole-file bank: in-range 115/115 (cannot fail), but seam agreement 0.23-0.50 ~ null 0.16-0.34; per-wall model 0.39-0.68. Open `cok-wall-addressing` |
+| 8x8 tiles (`8X8D*.DAA`) addressing | CONFIRMED (code and data) | §8 |
 | 8x8 tiles (`8X8D*.DAA`) colour palette | DOS-INDEX-IDENTICAL | `DUNGCOM.DAA` palette entries 0-15 (EGA default ramp); Amiga on-screen colours unverified |
 | ECL wallset bindings | CONFIRMED (bindings); opcode table approximate | 15/15 levels, base 0x8000, v1.1 table; but unknown-opcode ratio is 0.18-0.24%, not 0 — read the exe's own operand table (open `cok-ecl-opcode-table`) |
 
-See `docs/championsofkrynn/TODO.md` for open items (wall addressing, palette screenshot check, ECL opcode table, SPRIT/PIC container).
+See `docs/championsofkrynn/TODO.md` for open items.
+
+## 7. SPRIT / PIC: monster sprites and location pictures (2026-12-25, CONFIRMED)
+
+Shared with Death Knights of Krynn. Code: `tools/shared/goldbox-krynn-pic.ts`,
+test `tools/shared/__tests__/goldbox-krynn-pic.test.ts`; both extractors write
+`public/assets/<title>/amiga/sprites/{sprit,pic}<n>-<id>.{png,json}` (one
+frame strip per entry).
+
+Reader in `data/game` (file offsets): LoadSequence `0x320de`, ByteRun1
+`0x6959c`, frame getter `0x32794`, XOR blit `0x31fd0`, Show3DSprite `0x32b64`.
+Death Knights: XOR blit `0x2f9ac`, the name test that skips it `0x303de`.
+
+**File** (`SPRIT1/2.DAA`, `pic1/2.DAA`; DKK `SPRIT1.DAA`, `PIC1/2.DAA`):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | u16 BE | `headerLen`; entries = (headerLen-2)/6 |
+| 2+6i | u8, u8 | id, 0 |
+| 4+6i | u32 BE | entry offset from `headerLen`; an entry ends where the next starts |
+
+**Entry**
+
+| Order | Size | Field |
+|---|---|---|
+| 1 | u16 BE | n = packed header length |
+| 2 | n | ByteRun1 -> picture header (86 bytes; Death Knights 94) |
+| 3 | per frame | `packedLength[f]` bytes ByteRun1, then one u16 |
+
+**Picture header**
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | u16 | height (88) |
+| 2 | u16 | width / 8 (11) |
+| 4, 6 | u16 | x, y (0) |
+| 8 | u16 | frame count (1..6) |
+| 10 | 32 x u16 | palette, 0x0RGB |
+| 74 | 6 x u16 (DKK 10) | packed length per frame, 0 beyond the count |
+
+A frame is 5 bitplanes one after the other, 12 bytes a row (the 4 padding
+bits are 0), 5,280 bytes. Frames 2.. are stored as XOR against frame 1 (not
+against the previous frame). Death Knights compares the file name and skips
+the XOR for `SPRIT*`; Champions has no such test, so its sprites are deltas
+too. A sprite's 3 frames are the 3 view distances; a picture's frames are its
+animation. Sprite transparency: the mask routine gets colour 13 (Champions)
+or 16 (Death Knights) for every file but `PIC`/`FINAL` (code; all 160 sprite
+corner samples have that index).
+
+**Evidence**: all 158 entries (96 Champions, 62 Death Knights) decode with
+every declared packed length consumed exactly, every frame exactly 5,280
+bytes, and 0 bytes left over; the delta rule is the game's own frame getter,
+and the other two readings (raw, chained XOR) render as noise.
+
+Not decoded: the u16 after each frame (values like 8, 1, 2 on animated
+pictures: a delay, hypothesis). `BIGPIC`, `CPIC`, `comspr`, `BODY`, `HEAD`
+are 9-byte-directory files and are not covered here.
+
+## 8. Wall addressing (2026-12-25)
+
+Code: `tools/shared/goldbox-cok-walls.ts`. File offsets in `game`:
+
+| Routine | File offset | Role |
+|---|---|---|
+| wall set load | `0x14852` | loads a WALLDEF block and its tile sets into slots 1-3 |
+| tile set load | `0x305EA` | `8x8d` block into slot 0-4, mask colour 13 |
+| one wall view | `0x13BD0` | walks the view's cells; byte 0 is not drawn |
+| masked symbol | `0x39128` | draws one symbol through its mask |
+| constants | `0x2AF2` | symbol bases 1, 46, 116, 186, 256 |
+| view tables | `0x14D6A` | offsets, columns and rows of the ten views |
+
+A WALLDEF byte is a symbol: 1..45 the universal set (block 203), 46..115,
+116..185 and 186..255 the sets in slots 1, 2 and 3, 256.. slot 4 (block 202).
+A block of n x 780 bytes fills n slots from the one named, with tile blocks
+`id*10+1..n` (n = 1: block `id`); above slot 1 the game adds 70 per slot to
+every byte from 45 up. A wall type 1..15 takes slot `(t-1)/5+1` and slice
+`(t-1)%5`. The view tables equal those of the other Gold Box titles.
+
+Evidence: all 15 WALLDEF ids of the two disks have exactly the tile blocks
+this rule names (8 pairs and 7 single); all 1,150 views compose; every one of
+the 7,863 wall edges of the 15 maps resolves to a rendered front face; the
+renders are doors, stairs, gates and walls (read from code; not run in a
+harness, not compared with an Amiga screen).
+
+A wall of one WALLDEF may name tiles of another slot (bytes 116..255), which
+hold whatever that binding loaded. The export composes each entry from its own
+sets only and leaves those cells empty (1,417 cells over all views).
+
+> **Correction:** both bank models of §4 (flat whole-file, per composite id)
+> are wrong, and "indices 186-236 unexplained" is slot 3.
+
+## Script operand counts from the executable (2026-12-25)
+
+The export now uses the table read from this title's own command handlers
+(`tools/shared/goldbox-ecl-exe.ts`; `docs/goldbox-remake-survey.md`, "Script
+language"). All 22 script blocks walk with 0 unknown opcodes and 0 lost jumps (before: 34 and 225). **Correction:** the vertical and horizontal menus take a list, `34`/`36` take two operands and `41` two.

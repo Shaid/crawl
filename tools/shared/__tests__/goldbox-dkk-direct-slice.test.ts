@@ -17,7 +17,7 @@ describe.skipIf(!existsSync(resolve(DIR, 'levels-index.json')))('Death Knights d
   const flat = [...maxN].map(([id, m]) => ({ id, wallsetCount: Math.ceil((m + 1) / SLICES_PER_WALLSET) }));
   const bound = levels.filter((l) => l.wallsetBinding?.directWalldefId !== undefined);
 
-  it('resolved levels carry directWalldefId (16 of 19)', () => expect(bound.length).toBe(16));
+  it('resolved levels carry directWalldefId (19 of 19)', () => expect(bound.length).toBe(19));
 
   it('direct model resolves every wall face; the old per-slot model leaves slots 2/3 unbound', () => {
     let faces = 0;

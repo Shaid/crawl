@@ -63,6 +63,12 @@ BIG-ENDIAN sibling of the DOS DaxFile container)
 > sprites and location pictures are the largest undecoded asset class
 > (`globals.daa` and `pointers.daa`, with no directory, are also untracked).
 > Tracked as `dkok-sprit-pic-container`.
+>
+> **Solved 2026-12-25** (row closed): the container, ByteRun1 packing, 88x88
+> 5-plane frames, per-picture palette and XOR deltas are in
+> `docs/championsofkrynn/amiga/data-structure.md` §7 (this title differs in
+> a 10-slot length table and in storing sprite frames without deltas).
+> `BIGPIC*.DAA` and `CPIC1.daa` are the 9-byte-directory shape, not this one.
 
 > **Correction (2026-09-01, `re-oracle` escalation + independent
 > re-verification):** the earlier "OPEN, resists every hypothesis" verdict
@@ -204,3 +210,9 @@ investigated further this pass.
 | ECL wallset bindings | CONFIRMED for slot1 only | 16/19 levels, base 0x8000, v1.1 table; slots 2/3 are the 127 sentinel — see the 2026-11-18 direct-slice correction in §5 |
 
 See `docs/deathknightsofkrynn/TODO.md` for open items.
+
+## Script operand counts from the executable (2026-12-25)
+
+The export now uses the table read from this title's own command handlers
+(`tools/shared/goldbox-ecl-exe.ts`; `docs/goldbox-remake-survey.md`, "Script
+language"). All 25 script blocks walk with 0 unknown opcodes and 0 lost jumps (before: 1,402 and 277). **Correction:** §5's verdict that this title runs the v1.1 table is wrong; it has the later engine's operand shapes (`21` and `37` take 3). All 19 levels now bind a wall set (before 16); where a script loads different walls on different paths, the export takes the entry code's.

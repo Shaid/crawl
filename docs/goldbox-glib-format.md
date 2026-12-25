@@ -930,3 +930,70 @@ Full writeup, VM opcode table, and verification evidence:
 > | Pools of Darkness | 32/32 | 96 |
 > | Gateway to the Savage Frontier | 22/30 | 64 |
 > | Treasures of the Savage Frontier | 29/41 (override) + 24/41 (ECL-only, overlapping) | 87 (override, authoritative for dungeon geos) |
+
+## 8. Image, sound and record blocks (2026-12-25)
+
+Code: `tools/shared/goldbox-glib-image.ts` (decoder), `goldbox-glib-catalog.ts`
+(walks every file; writes `data/glib-catalog.json` and, gitignored, every
+image as `sprites/glib-*` and the samples as `audio/glib-*.wav`), tests
+`__tests__/goldbox-glib-image.test.ts`. Wired into the Gateway, Treasures and
+Dark Queen extractors. The other GLIB titles can call the same function; not
+run on them yet.
+
+**TILE block header** (8 bytes): u16 height (0 = palette block), s16 hotY, s16 hotX
+(the image is drawn at `(x - hotX, y - hotY)`; y comes first), u8 width/8,
+u8 flags. Flags: bit 0 mask, bit 1 packed, any of bits 5-7 = 5
+colour planes, none = 4. A palette block is 104 bytes: header + 32 RGB888; in
+the files that have them each precedes the images it colours.
+
+| Flags | Body |
+|---|---|
+| `e0`, `00` | the colour planes, each whole (height rows of width/8 bytes) |
+| `e1`, `01` | mask plane first (**1 = transparent**), then the colour planes |
+| `e2` | ByteRun1, `height` rows, each row its 5 planes of width/8 bytes one after the other; 0..9 bytes follow the last row |
+| `e3`, `03` | u16 `maskLength`, u16 `planeLength`, mask stream, then P planes of `planeLength` bytes |
+
+Mask stream (`e3`/`03`), per row, tokens ended by `0`; `n` = low 6 bits
+(bytes of the row), top two bits:
+
+| Token | Meaning | Plane bytes used |
+|---|---|---|
+| `0x00+n` | transparent | 0 |
+| `0x40+n` | n mask bytes follow in the stream | n |
+| `0x80+n` | opaque, one plane byte repeated | 1 |
+| `0xC0+n` | opaque | n |
+
+The stream is walked once per plane. Source: the Dark Queen plane blitter,
+image address `0x5ac4c` with the single code hunk loaded at `0x10000`
+(file offset = address - `0x10000` + `0x28`), which also has a skip-rows
+pre-loop and left/right clipping.
+
+**Evidence** (confirmed for flags e3, 03, e2): all 213 masked-packed blocks
+have rows within the header width, mask and plane lengths consumed to within
+the one byte of even rounding, and `P x planeLength` of data (P = 5 Dark
+Queen, 4 Gateway); every packed row ends exactly on a run (31 pictures plus
+the Dark Queen/Gateway title screens), where a row one byte longer fails on
+all of them. Unpacked blocks: body length is exactly planes x height x
+width/8. Not explained: the 0..9 bytes after packed rows; three Dark Queen
+`FRAME.TLB` blocks with flags `0x19` (another scheme).
+
+**Colours** of images in files without a palette block (combat icons, wall
+glyphs, frames) are a placeholder (EGA ramp + grey): where the game takes
+them from is open.
+
+**DIG8 samples** (`Sounds.glb`): u16 rate (5564, 7418, 11127: Hz is a
+hypothesis), u32 length = block size - 6 (exact), signed 8-bit PCM. One block
+per file has another shape.
+
+**Record blocks** (files tagged `GLIB` whose blocks are not containers):
+
+| File kind | Record | Evidence |
+|---|---|---|
+| `MonCha` (Gateway, Treasures) | 422 bytes, length-prefixed name at 0 | 69/69 and 130/130 |
+| `MonItm`, `Item` | 63-byte item records, several per block | every block a multiple of 63 |
+| `MonSpc` | 9-byte records | every block a multiple of 9 |
+| `MONCHA` (Dark Queen) | variable, 91..129 bytes, starts with a u16 (values 408 + 6k): packed or size-prefixed, not decoded | - |
+
+Krynn `.DAX` sizes: `MON*CHA` 409 (Champions) and 216 (Death Knights), name
+at 0 in every record; `MON*ITM`/`ITEM*` multiples of 63 (`ITEM0` 1,632 is
+not), `MON*SPC` multiples of 9.

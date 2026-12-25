@@ -355,7 +355,7 @@ export async function exportGoldBoxGlibData(
           overridden++;
         }
       }
-      console.log(`Wallset binding override: ${overridden}/${levels.length} level(s) replaced with the executable-derived table`);
+      console.log(`Wallset binding override: ${overridden}/${levels.length} level(s) replaced by the title's own rule`);
     }
 
     exportGeoDungeon(game, platform, levels);
