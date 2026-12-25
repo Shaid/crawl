@@ -60,7 +60,7 @@ const clockText = (minutes: number) => `${Math.floor(minutes / 1440)} days ${Mat
 export function campOptions(ctx: CampContext, w: CampWait): string[] {
   switch (w.page) {
     case 'main': return ['Rest', 'Memorise', 'Cast', 'View', 'Next', 'Exit'];
-    case 'rest': return ['Begin', 'More', 'Less', 'Exit'];
+    case 'rest': return ['Begin', 'More', 'Less', 'Day', 'Exit'];
     case 'memorise': return ['Add', 'Forget', 'Exit'];
     case 'cast': return ['Cast', 'Exit'];
     case 'target': return [...ctx.members.map((c) => nameOf(c.record)), 'Exit'];
@@ -134,6 +134,8 @@ export function campChoose(ctx: CampContext, w: CampWait, index: number): CampSt
       if (choice === 'Exit') return to({ page: 'main' });
       if (choice === 'More') return to({ minutes: Math.min(99 * 1440, w.minutes + 60) });
       if (choice === 'Less') return to({ minutes: Math.max(0, w.minutes - 60) });
+      // ours: resting a day at a time, or healing takes two dozen presses
+      if (choice === 'Day') return to({ minutes: Math.min(99 * 1440, w.minutes + 1440) });
       if (!w.minutes) return to({ note: 'Choose how long first.' });
       const time = [0, w.minutes % 10, Math.floor(w.minutes / 10) % 6, Math.floor(w.minutes / 60) % 24, Math.floor(w.minutes / 1440), 0, 0];
       const run = {

@@ -337,7 +337,8 @@ const types = new WeakMap<World, Uint8Array>();
 function sheetContext(s: State): SheetContext {
   let t = types.get(s.world);
   if (!t) types.set(s.world, t = fromBase64(s.world.game.json.itemTypes));
-  return { members: s.members, types: t, words: s.world.game.json.words };
+  const camp = campContext(s);
+  return { members: s.members, types: t, words: s.world.game.json.words, spells: camp.spells, dice: camp.dice };
 }
 
 const spellTables = new WeakMap<World, Uint8Array>();
@@ -686,7 +687,7 @@ function beginFight(s: State, ev: Ev[]): boolean {
     wall: (x, y, f) => wallAt(map, x, y, f as Facing),
     square: (x, y) => squareAt(map, x, y),
     words: {
-      difficulty: area(s, 0x4cf4), noMissiles: area(s, 0x4cf7), noWayBack: area(s, 0x4d01), surprise: word(s, 0x7ecb),
+      difficulty: area(s, 0x4cf4), noMissiles: area(s, 0x4cf7), noMagic: area(s, 0x4be5), noWayBack: area(s, 0x4d01), surprise: word(s, 0x7ecb),
       morale: word(s, 0x7ec6), moveBonus: word(s, 0x7f72), partyHit: word(s, 0x7f71), monsterHit: word(s, 0x7f70),
     },
     ground: { revive: word(s, 0x7ee6) !== 0, noItems: word(s, 0x7ee3) !== 0 },

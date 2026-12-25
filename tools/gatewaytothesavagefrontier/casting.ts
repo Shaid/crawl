@@ -22,6 +22,8 @@ export interface Spellbook {
   /** leave the field (0x4278E) */
   remove(f: Fighter): void;
   say?(what: 'unaffected' | 'hurt' | 'down' | 'lost' | 'fizzle' | 'healed' | 'held', f: Fighter, amount?: number): void;
+  /** the spell comes out of an item (-$9F2): nothing is forgotten, level 6 */
+  fromItem?: boolean;
   unported?(effect: number): void;
   hears?(effect: number): boolean;
   /** every combatant, in the game's list order */
@@ -120,7 +122,7 @@ function start(book: Spellbook, caster: Fighter, id: number): Cast {
     hasEffect: (f, e) => has(book, f, e),
     save: (f, cls, mod) => savingThrow(c.env, f, cls, mod),
     spellSaves: (spell) => !!spellRow(book.table, spell)[8],
-    casterLevel: (spell) => casterLevel(caster.record, spell, book.table),
+    casterLevel: (spell) => casterLevel(caster.record, spell, book.table, book.fromItem),
     unported: (e) => book.unported?.(e),
     hears: book.hears && ((e) => book.hears!(e)),
   };
@@ -204,7 +206,7 @@ function common(c: Cast, list: (Fighter | null)[], opts: { damage?: number; type
   let amount = opts.damage ?? 0;
   w.kind = amount ? opts.type ?? 0 : 0;
   if (!list.length) return;
-  const level = opts.level || casterLevel(c.caster.record, id, book.table);
+  const level = opts.level || casterLevel(c.caster.record, id, book.table, book.fromItem);
   for (const t of list) {
     if (!t) continue;
     let saved = row[8] ? savingThrow(env, t, row[9], 0) : false;
@@ -215,7 +217,7 @@ function common(c: Cast, list: (Fighter | null)[], opts: { damage?: number; type
       if (!toHit(env, c.caster, t, t.record[0x19f])) { amount = 0; saved = true; }
     }
     if (amount) damage(c, t, amount, row[8], saved);
-    if (s8(row[10]) > 0) addEffect(c, t, row[10], duration(c.caster.record, id, book.table, (n, s) => dice(env, n, s)), level, opts.ends ?? 0, row[8], saved);
+    if (s8(row[10]) > 0) addEffect(c, t, row[10], duration(c.caster.record, id, book.table, (n, s) => dice(env, n, s), book.fromItem), level, opts.ends ?? 0, row[8], saved);
   }
   w.kind = 0;
 }
@@ -224,7 +226,7 @@ function common(c: Cast, list: (Fighter | null)[], opts: { damage?: number; type
 function routine(c: Cast, chosen: Fighter[]): void {
   const { book, id, caster, env } = c;
   const list: (Fighter | null)[] = chosen.slice();
-  const level = () => casterLevel(caster.record, id, book.table);
+  const level = () => casterLevel(caster.record, id, book.table, book.fromItem);
   switch (id) {
     case 1: case 2: {
       // bless the own side (not those in melee), curse the other
@@ -312,7 +314,7 @@ function routine(c: Cast, chosen: Fighter[]): void {
         const t = chosen[i];
         let saved = savingThrow(env, t, row[9], mod);
         if ((t.record[0x11b] > 1 || t.record[0xde] > 1) && id !== 94) saved = true;
-        addEffect(c, t, row[10], duration(caster.record, id, book.table, (n, s) => dice(env, n, s)), level(), 0, row[8], saved);
+        addEffect(c, t, row[10], duration(caster.record, id, book.table, (n, s) => dice(env, n, s), book.fromItem), level(), 0, row[8], saved);
       }
       return;
     }
@@ -336,11 +338,11 @@ export function castInFight(book: Spellbook, caster: Fighter, id: number, chosen
     return { cast: false };
   }
   if (!chosen.length) {
-    if (spend) forget(caster, id);
+    if (spend && !book.fromItem) forget(caster, id);
     return { cast: false };
   }
   removeAll(book, caster, 0x19);
-  forget(caster, id);
+  if (!book.fromItem) forget(caster, id);
   routine(start(book, caster, id), chosen);
   return { cast: true };
 }
@@ -360,15 +362,31 @@ export interface Choosing {
   friendsNear(at: Fighter, id: number): boolean;
 }
 
+/**
+ * 0x160E0: would the spell catch a friend? `caught` is who stands within the
+ * table's radius (byte 15) of where it would go off. Every friend among them
+ * rolls a save against it (at -2 for the party, +8 for the others), unless a
+ * save only negates; one failure and the spell is not chosen.
+ */
+export function endangersFriends(env: CombatEnv, table: Uint8Array, caster: Fighter, id: number, caught: Fighter[]): boolean {
+  const row = spellRow(table, id), side = caster.record[0x19c];
+  let out = false;
+  for (const t of caught) {
+    if (t.record[0x19c] === (side ? 0 : 1) || row[8] === 1) continue;
+    if (!savingThrow(env, t, row[9], side ? 8 : -2)) out = true;
+  }
+  return out;
+}
+
 /** 0x3CB96: how far a spell reaches, in squares */
-export function rangeOf(table: Uint8Array, caster: Uint8Array, id: number): number {
+export function rangeOf(table: Uint8Array, caster: Uint8Array, id: number, item = false): number {
   const row = spellRow(table, id);
-  const v = (row[3] * casterLevel(caster, id, table) + row[2]) & 0xff;
+  const v = (row[3] * (item ? 6 : casterLevel(caster, id, table)) + row[2]) & 0xff;
   return !v && row[6] ? 1 : v === 0xff ? 1 : v;
 }
 
 /** 0x161BA: would this spell do, at this level of urgency? */
-function fits(c: Choosing, caster: Fighter, id: number, urgency: number): boolean {
+export function fits(c: Choosing, caster: Fighter, id: number, urgency: number): boolean {
   const row = spellRow(c.table, id);
   if (row[0xd] < urgency) return false;
   if (id === 3 || !row[0xe]) return id !== 3 || c.someoneHurt();

@@ -3,13 +3,16 @@
  * (items.ts). What the values are and what each command does is the game's;
  * the screen's layout, its option words and its messages are ours.
  */
+import { cast, castSupported, targetKind, type Dice } from '../camp.ts';
 import { drop, halve, hasEffect, itemName, join, ready, recalculate, sheetValues, tooMuch } from '../items.ts';
+import { isScroll, itemSpell, scrollSpells, useItem } from '../itemuse.ts';
 import type { Words } from './data.ts';
 import { nameOf, type Character } from './party.ts';
 
-export type SheetPage = 'sheet' | 'items' | 'drop' | 'trade';
+export type SheetPage = 'sheet' | 'items' | 'drop' | 'trade' | 'scroll' | 'on';
 
-export interface SheetWait { kind: 'sheet'; page: SheetPage; member: number; item: number; note: string }
+/** `spell`: the one being used out of the item */
+export interface SheetWait { kind: 'sheet'; page: SheetPage; member: number; item: number; note: string; spell?: number }
 
 export interface SheetView {
   page: SheetPage; title: string; lines: string[]; items: string[]; selected: number; note: string;
@@ -21,6 +24,9 @@ export interface SheetContext {
   members: Character[];
   types: Uint8Array;
   words: Words;
+  /** the spell table and dice, for using items */
+  spells: Uint8Array;
+  dice: Dice;
 }
 
 export const openSheet = (member: number): SheetWait => ({ kind: 'sheet', page: 'sheet', member, item: 0, note: '' });
@@ -32,10 +38,38 @@ export function refresh(ctx: SheetContext, c: Character) {
 export function sheetOptions(ctx: SheetContext, w: SheetWait): string[] {
   switch (w.page) {
     case 'sheet': return ['Items', 'Next', 'Previous', 'Exit'];
-    case 'items': return ['Ready', 'Drop', 'Halve', 'Join', 'Trade', 'Exit'];
+    case 'items': return ['Ready', 'Use', 'Drop', 'Halve', 'Join', 'Trade', 'Exit'];
+    case 'scroll': return [...written(ctx, w).map((id) => ctx.words.spells[id] || `spell ${id}`), 'Exit'];
+    case 'on': return [...ctx.members.map((c) => nameOf(c.record)), 'Exit'];
     case 'drop': return ['Yes', 'No'];
     case 'trade': return [...ctx.members.map((c) => nameOf(c.record)), 'Exit'];
   }
+}
+
+/** what the chosen scroll shows, without touching it */
+function written(ctx: SheetContext, w: SheetWait): number[] {
+  const c = ctx.members[w.member], item = c.items[w.item];
+  return item ? scrollSpells(c.record, c.effects.some((e) => e[0] === 0x10), ctx.types, item.slice()) : [];
+}
+
+/** use the chosen item's spell on member `on`, outside a fight */
+function apply(ctx: SheetContext, w: SheetWait, spell: number, on: number): string {
+  const c = ctx.members[w.member], item = c.items[w.item];
+  let note = '';
+  const out = useItem({
+    types: ctx.types, record: c.record, items: c.items, item, chosen: spell, inFight: false,
+    fightSpell: () => false,
+    cast: (id) => {
+      const res = cast(ctx.members, w.member, on, id, ctx.spells, ctx.dice, true);
+      note = res.miscast ? 'The magic goes astray.' : `${ctx.words.spells[id] || 'The spell'} takes hold.`;
+      return res.done;
+    },
+    endTurn: () => {}, pick: (n) => ctx.dice(1, n) - 1,
+  });
+  c.items = out.items;
+  if (!out.cast) note = 'The writing means nothing to them.';
+  for (const m of ctx.members) refresh(ctx, m);
+  return note;
 }
 
 const COINS = 0xfc;
@@ -119,6 +153,18 @@ export function sheetChoose(ctx: SheetContext, w: SheetWait, index: number): { w
     refresh(ctx, to);
     return next({ page: 'items', item: clamp() });
   }
+  if (w.page === 'scroll' || w.page === 'on') {
+    if (choice === 'Exit' || !item) return next({ page: 'items' });
+    const spell = w.page === 'scroll' ? written(ctx, w)[index] : w.spell!;
+    if (w.page === 'scroll') {
+      // the writing is unveiled by looking at it
+      scrollSpells(c.record, c.effects.some((e) => e[0] === 0x10), ctx.types, item);
+      if (!castSupported(ctx.spells, spell)) return next({ page: 'items', note: 'That is of no use here.' });
+      if (targetKind(ctx.spells, spell) === 'one') return next({ page: 'on', spell, note: 'On whom?' });
+    }
+    const note = apply(ctx, w, spell, w.page === 'on' ? index : w.member);
+    return next({ page: 'items', item: clamp(), note });
+  }
   if (choice === 'Exit') return next({ page: 'sheet' });
   if (!item) return next({ note: 'There is nothing there.' });
   const { slots } = refresh(ctx, c);
@@ -132,6 +178,19 @@ export function sheetChoose(ctx: SheetContext, w: SheetWait, index: number): { w
         ...next({ note: result in NOTES ? NOTES[result as keyof typeof NOTES] : '' }),
         ...(done && effect ? { unported: 'the item\'s own magic' } : {}),
       };
+    }
+    case 'Use': {
+      if (!item[0x35]) return next({ note: 'Take it in hand first.' });
+      if (isScroll(ctx.types, item)) {
+        return written(ctx, w).length ? next({ page: 'scroll', note: 'Which spell?' }) : next({ note: 'They cannot make anything of it.' });
+      }
+      const spell = itemSpell(item);
+      if (!spell) return next({ note: 'Nothing comes of it.' });
+      // the game lets a charge go to waste on a spell for fights; we keep it
+      if (!castSupported(ctx.spells, spell)) return next({ note: 'That is of no use here.' });
+      if (targetKind(ctx.spells, spell) === 'one') return next({ page: 'on', spell, note: 'On whom?' });
+      const note = apply(ctx, w, spell, w.member);
+      return next({ item: Math.max(0, Math.min(w.item, c.items.length - 1)), note });
     }
     case 'Drop':
     case 'Trade':

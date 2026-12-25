@@ -218,3 +218,14 @@ the same name overwrites (our choices).
 **Next:** modify and change class; a play of the opening against the running
 game.
 
+**Items and made parties (2026-12-26).** Potions, wands and scrolls can be used
+in a fight (turn menu) and from the character page (data-structure 26). The
+bot's `--new` runs now make a party, shop, ready what was bought, rest a day at
+a time (the Day button on the rest page is ours) and walk back to the start
+square to rest when hurt. Made parties still lose some runs: they start at
+level 1 with 35 coins of the one kind, a rest on most town squares is broken
+off by guards (the game's own interval and chance), so wounds carry from fight
+to fight, and some fights are far beyond them (two creatures of 8 hit dice).
+A browser run made three characters, rested, shopped from empty packs, readied,
+cast Sleep, won, and kept the roster for a new game. No undead were met.
+

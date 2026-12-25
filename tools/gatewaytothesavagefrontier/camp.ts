@@ -297,7 +297,9 @@ export function forgetPending(r: Uint8Array): void {
 }
 
 /** 0x2A936: the level a caster casts the spell at (0: no such level) */
-export function casterLevel(r: Uint8Array, id: number, table: Uint8Array): number {
+export function casterLevel(r: Uint8Array, id: number, table: Uint8Array, item = false): number {
+  // out of an item everything below class 3 is cast at level 6
+  if (item && spellRow(table, id)[0] !== 3) return 6;
   if (!r[0x10a] && !r[0x10f] && s8(r[0x10d]) < 9 && s8(r[0x10e]) < 8) return 6;
   const old = oldClassActive(r);
   const sum = (i: number, less = 0) => (old * s8(r[0x112 + i]) + s8(r[0x10a + i]) - less) & 0xff;
@@ -312,7 +314,7 @@ export function casterLevel(r: Uint8Array, id: number, table: Uint8Array): numbe
 }
 
 /** 0x3CC3E: how long the spell lasts, in the units of the effect's count */
-export function duration(r: Uint8Array, id: number, table: Uint8Array, dice: Dice): number {
+export function duration(r: Uint8Array, id: number, table: Uint8Array, dice: Dice, item = false): number {
   switch (id) {
     case 0x28: return dice(1, 6) * 10;
     case 0x39: case 0x3d: return dice(5, 4);
@@ -321,7 +323,7 @@ export function duration(r: Uint8Array, id: number, table: Uint8Array, dice: Dic
     case 0x43: return 1440;
     default: {
       const row = spellRow(table, id);
-      return (s8(casterLevel(r, id, table)) * row[5] + row[4]) & 0xffff;
+      return (s8(casterLevel(r, id, table, item)) * row[5] + row[4]) & 0xffff;
     }
   }
 }
@@ -354,7 +356,7 @@ export const castSupported = (table: Uint8Array, id: number) => targetKind(table
  * 0x3CFAA outside combat: `caster` casts memorised spell `id` (its slot is then
  * marked to be memorised again). `target` is used when the spell is for one.
  */
-export function cast(members: Member[], caster: number, target: number, id: number, table: Uint8Array, dice: Dice): CastResult {
+export function cast(members: Member[], caster: number, target: number, id: number, table: Uint8Array, dice: Dice, fromItem = false): CastResult {
   const out: CastResult = { done: false, log: [] };
   if (!castSupported(table, id)) return out;
   const c = members[caster];
@@ -365,7 +367,8 @@ export function cast(members: Member[], caster: number, target: number, id: numb
     return out;
   }
   for (const e of c.effects.filter((x) => x[0] === 0x19)) removeEffect(c, e, caster, out.log);
-  for (let i = 0; i < SLOTS; i++) {
+  // out of an item nothing memorised is used up
+  for (let i = 0; i < SLOTS && !fromItem; i++) {
     if (r[MEMORISED + i] === id) { r[MEMORISED + i] = id | 0x80; break; }
   }
   const kind = targetKind(table, id);
@@ -379,11 +382,11 @@ export function cast(members: Member[], caster: number, target: number, id: numb
   }
   const row = spellRow(table, id);
   // spell 32 keeps a count of 1 to 4 beside the level in the effect's data
-  const data = id === 32 ? ((dice(1, 4) << 4) | casterLevel(r, id, table)) & 0xff : casterLevel(r, id, table);
+  const data = id === 32 ? ((dice(1, 4) << 4) | casterLevel(r, id, table, fromItem)) & 0xff : casterLevel(r, id, table, fromItem);
   for (const i of targets) {
     const to = members[i];
     if (!row[10]) continue;
-    const turns = duration(r, id, table, dice);
+    const turns = duration(r, id, table, dice, fromItem);
     for (const old of to.effects.filter((e) => e[0] === row[10]).slice(0, 1)) {
       if (turnsOf(old)) removeEffect(to, old, i, out.log);
     }

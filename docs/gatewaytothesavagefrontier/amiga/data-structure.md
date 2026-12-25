@@ -1141,3 +1141,28 @@ file. The game takes the cleric level itself for columns 1..8, so a paladin
 with no cleric levels reads one column before the table's row; kept. The
 player's menu entry uses the computer's gate without the candidate (**code**).
 The remake's messages are its own.
+
+## 26. Items used in a fight and from the character page (2026-12-26)
+
+**Confirmed** against the game's routines under Unicorn (`oracle/itemuse.py`,
+synthetic items and fighters; `itemuse.ts`, `__tests__/itemuse.test.ts`):
+
+| Routine | What it does | Cases |
+|---------|--------------|-------|
+| `0x30A88` | use an item: the spell it holds (word `+0x40` low seven bits, or the three scroll slots `+0x3F..0x41`), who may read a scroll (`0x45EFE` / `0x45F52`), spending a charge, a count or a scroll line, dropping the empty item | 900, with the casting path and the scroll list stubbed |
+| `0x3CFAA` with the item flag | a spell out of an item: caster level 6 for a spell that is not class 3, nothing forgotten, range from level 6 | 150 whole castings |
+| `0x162BA` | the computer's choice of an item in a fight: a d7 is always drawn, urgency from 7 down, readied items that are not scrolls; spell numbers above `0x38` lose `0x17` | 300 |
+| `0x160E0` | whether a spell's area would catch a friend: every friend caught rolls a save, and any failure counts | inside the 300 |
+
+Controls: the same uses judged outside a fight, and the same castings not
+taken from an item, differ.
+
+**Correction:** the computer's spell choice in the remake treated `0x160E0` as
+always false (as `oracle/choice.py` stubs it), so it drew none of those saves.
+It now runs the port.
+
+**Code grade** (read, wired, not compared with the running game): the remake's
+Use entries in the turn menu and on the character page. From the character
+page a spell that only works in a fight is refused without spending the item;
+that is our choice. Scribing is not ported.
+
