@@ -26,9 +26,8 @@ Verified two ways:
 1. There is no main game executable that references `.PAK` files. The only
    two `.EXE`s present are `SETUP.EXE` (16,866 bytes — a small config
    utility) and `START.EXE` (333,328 bytes). `strings START.EXE` shows it
-   IS the real game (`"Xanathar the Beholder"`, `"...into your Eye of the
-   Beholder II"`, `"Eye of the Beholder II requires %lu bytes of RAM
-   free."`) and references dozens of `.CPS` filenames directly by name
+   IS the real game (its messages name the game, among them the one about
+   too little free memory) and references dozens of `.CPS` filenames directly by name
    (`COIN.CPS`, `DRAGON1.CPS`, `KHELBAN1.CPS`, `ITEM.DAT`, `TEXT.DAT`,
    etc.) — zero `.PAK`/`.APK`/`.VRM`/`.CMP`/`.TLK` string matches anywhere
    in the binary.
@@ -121,6 +120,12 @@ correctly, which is reasonably strong evidence the heuristic generalizes,
 but it is not a per-file guarantee. (Superseded for monster CPS files
 specifically — see the Correction block below; still accurate for the
 remaining genuine UI/wall-set fallback screens.)
+
+> **Correction (2026-12-26):** the two paragraphs below cite ScummVM; do not rest on them. Read from the program's
+> own loader (file-image 0x6AB47..0x6ACAC, code): it builds `<wall set>.PAL` (`.EGA` in EGA mode) from the wall set
+> name, and when the byte behind that name is not 0xFF it builds the path again from the second name, before the one
+> palette load. So the second name **replaces the palette**; it is not a second wall set or a UI file. What the first
+> game does was not re-read for this note.
 
 **Confirmed mechanism (2026-08-02, ScummVM source) for wall-set/dungeon
 screens** — same trace as EOB1 (`docs/eotb/dosvga/data-structure.md` §
@@ -289,6 +294,23 @@ optional second field is present (flag `0x01`) in exactly `LEVEL10`-
 `LEVEL14` and decodes to `"azure"` in all 5 — **this is the same discovery
 as `eotb2-dos-cps-palette-second-field`, confirmed from two angles at
 once as the task brief predicted.**
+
+### What the program's loader reads (2026-12-26, `START.EXE` 0x6B0E5 and 0x6AB47; harness for the results)
+
+Offsets are in the unpacked file. A fresh entry of sub-level 0 was run whole under Unicorn for all 16 levels
+(`tools/eotb2/rules_oracle/level.py`); our reading (`tools/eotb2/remake/level.ts`) leaves the same walls, square flags
+(monster counts aside), script offsets and view type / special type / flag tables on all of them.
+
+| At | What | Confidence |
+|----|------|------------|
+| 0x000 | u16 offset of the sub-level's closing data (`S`); at `S` a u16 `T` | confirmed |
+| 0x002 | u16: next sub-level, as an offset from byte 2 | code |
+| after the sound set name | two door entries: tag 0xEC or 0xEA then 64 bytes (name 13, door number at +14 from the tag, three shape rectangles, two buttons), or one other byte. Tag 0xEA sets, 0xEC clears bit 1 of the flags of walls 10n+3..6 and 10n+8..11 | confirmed (flags) |
+| later | wall records: 0xEC, u16 count; per record either 0xEC + two 13-byte names (decoration files) or wall, view type, decoration, special type, flags (stored xor 4) | confirmed (tables), shape numbers not checked |
+| `T` | u16 count, then 6 bytes each: square, flags (u16, ORed into the square's word at +4), script offset (to +8) | confirmed |
+| `.MAZ` | 6 header bytes, then 4 wall bytes per square; the maze is the one the `.INF` names | confirmed |
+
+A level block record is 10 bytes at DS:A360: walls +0..3, flags u16 +4, items u16 +6, script offset u16 +8.
 
 ### Sub-level chaining (found 2026-09-02, not covered by `decode-inf.ts`)
 
@@ -637,9 +659,7 @@ entries; all 122 offsets are strictly monotonically increasing; the first
 string starts at byte 244 (exactly where the 122×2-byte offset table
 ends); the last string flows to 22,347, well within the 22,463-byte file.
 Every one of the 122 strings decodes to fully legible EOB2 NPC dialogue
-text — `"Oh great heroes, thank you for your timely rescue..."`,
-`"Calandra eagerly joins your party."`, `"You befriended my brothers. \rBut
-Dran closed the path..."`, etc. **Closes `eotb2-dos-item-text-dat`** (all
+text (not quoted here). **Closes `eotb2-dos-item-text-dat`** (all
 three files now byte-exact confirmed). **Wired into the extractor
 (2026-08-29):** `data/item.json` (`{items, names}`), `data/itemtype.json`
 (`{types}`), `data/text.json` (`{strings}`) — new shared modules

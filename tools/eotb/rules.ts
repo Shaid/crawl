@@ -20,6 +20,21 @@ export const A = {
   monsters: 0x8a82, chars: 0xf580, objects: 0xdd2c, items: 0x8dd2,
 } as const;
 
+/**
+ * Where a game keeps what movement, turning, passability and the dice read, and how its records are laid out. The
+ * default is the first game's; the second's is `tools/eotb2/remake/rules.ts`.
+ */
+export interface Profile {
+  blocks: number; blockSize: number; dirStep: number;
+  /** table of the side that meets a party moving in a direction; null: the direction xor 2 */
+  dirSide: number | null;
+  wallFlags: number; party: number; dir: number; seed: number; diceDivisor: number; redraw: number; redrawView: number;
+}
+export const EOB1_PROFILE: Profile = {
+  blocks: A.blocks, blockSize: 9, dirStep: A.dirStep, dirSide: A.dirSide, wallFlags: A.wallFlags,
+  party: A.party, dir: A.dir, seed: A.seed, diceDivisor: 0x7fff, redraw: A.redraw, redrawView: A.redrawView,
+};
+
 /** calls into code that is not ported: a name and the 16-bit arguments the original pushes; the result is AX */
 export interface Host { call(name: string, args: number[]): number }
 
@@ -30,7 +45,8 @@ export class Game {
   /** the segments the original would have: they appear only in the arguments of calls */
   readonly dsSeg = 0x312e;
   readonly scriptSeg = 0x8000;
-  constructor(host: Host, d: Uint8Array = new Uint8Array(0x10000)) { this.host = host; this.d = d; }
+  readonly p: Profile;
+  constructor(host: Host, d: Uint8Array = new Uint8Array(0x10000), p: Profile = EOB1_PROFILE) { this.host = host; this.d = d; this.p = p; }
 
   u8(a: number) { return this.d[a & 0xffff]; }
   s8(a: number) { return (this.d[a & 0xffff] << 24) >> 24; }
@@ -43,16 +59,16 @@ export class Game {
   call(name: string, ...args: number[]) { return this.host.call(name, args.map(v => v & 0xffff)) & 0xffff; }
 
   // ---- blocks ----
-  block(b: number) { return (A.blocks + 9 * b) & 0xffff; }
+  block(b: number) { return (this.p.blocks + this.p.blockSize * b) & 0xffff; }
   wall(b: number, side: number) { return this.u8(this.block(b) + side); }
   blockFlags(b: number) { return this.u8(this.block(b) + 4); }
   /** wall property byte; wall numbers are read as signed bytes by the game */
-  flagsOf(wall: number) { return this.u8(A.wallFlags + ((wall << 24) >> 24)); }
+  flagsOf(wall: number) { return this.u8(this.p.wallFlags + ((wall << 24) >> 24)); }
 
   // ---- random numbers (Borland rand, 1000:55b7) ----
   rand(): number {
-    const s = (BigInt(this.u32(A.seed)) * 0x15a4e35n + 1n) & 0xffffffffn;
-    this.w32(A.seed, Number(s));
+    const s = (BigInt(this.u32(this.p.seed)) * 0x15a4e35n + 1n) & 0xffffffffn;
+    this.w32(this.p.seed, Number(s));
     return Number(s >> 16n) & 0x7fff;
   }
   /** 182c:0458: `times` rolls of 1..pips plus `bonus`, all signed bytes; 0 rolls when times or pips is not positive */
@@ -60,7 +76,7 @@ export class Game {
     times = (times << 24) >> 24; pips = (pips << 24) >> 24; bonus = (bonus << 24) >> 24;
     let sum = 0;
     if (times > 0 && pips > 0) for (let i = 0; i < times; i++) {
-      let r = (Math.trunc((this.rand() * pips) / 0x7fff) + 1);
+      let r = (Math.trunc((this.rand() * pips) / this.p.diceDivisor) + 1);
       if (pips < r) r -= pips;
       sum = (sum + r) & 0xffff;
     }
@@ -69,23 +85,25 @@ export class Game {
 
   // ---- movement ----
   /** 1d20:009a: the neighbouring block on the 32 x 32 torus */
-  step(block: number, dir: number) { return (block + this.s8(A.dirStep + dir)) & 0x3ff; }
+  step(block: number, dir: number) { return (block + this.s8(this.p.dirStep + dir)) & 0x3ff; }
+  /** the side of the block entered that faces a party moving towards `dir` */
+  sideMet(dir: number) { return this.p.dirSide === null ? dir ^ 2 : this.s8(this.p.dirSide + dir); }
   /** 1d20:0040: the block the party would move to from `block` towards `dir`, or 0xffff when it may not */
   passable(block: number, dir: number): number {
     const t = this.step(block, dir);
-    const w = this.wall(t, this.s8(A.dirSide + dir));
+    const w = this.wall(t, this.sideMet(dir));
     if (!(this.flagsOf(w) & 1)) return 0xffff;
     if (this.blockFlags(t) & 7) return 0xffff;   // monsters on the block
     return t;
   }
   /** 1acd:04f8 / 0529 / 05ba / 05ff: one step relative to the party's facing; true when it moved */
   move(how: 'forward' | 'back' | 'left' | 'right', run: (block: number, flags: number) => void): boolean {
-    const d = this.u16(A.dir);
+    const d = this.u16(this.p.dir);
     const dir = how === 'forward' ? d & 0xff
       : how === 'back' ? (d + 2) % 4
         : how === 'left' ? ((((d - 1) << 16) >> 16) < 0 ? 3 : d - 1)
           : (d + 1) % 4;
-    const t = this.passable(this.u16(A.party), (dir << 24) >> 24);
+    const t = this.passable(this.u16(this.p.party), (dir << 24) >> 24);
     if (t === 0xffff) { this.blocked(); return false; }
     this.moveTo(t, run);
     return true;

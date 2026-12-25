@@ -1,0 +1,54 @@
+/**
+ * Offline extractor for the EOB2 (DOS) remake: from the user's files into gitignored
+ * `public/assets/eotb2/dosvga/engine/`: levels.json (level scripts and mazes, unpacked), wallsets/ (tiles, view map,
+ * palette) and screen.json (the play screen's picture). The play path only loads these.
+ *   npx tsx tools/eotb2/remake/extract.ts [dataDir] [outDir]
+ */
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { unpack } from '../../eotb/remake/extract.ts';
+import { decodeInf, decompressInf } from '../decode-inf.ts';
+import { decodeVcn } from '../decode-vcn.ts';
+import { decodeVmp, type VmpTileRef } from '../decode-vmp.ts';
+import { decodePal } from '../palette.ts';
+
+export const LEVELS = 16;
+export const bundleName = (wallSet: string, palette?: string) => (palette && palette.toLowerCase() !== wallSet.toLowerCase() ? `${wallSet}+${palette}` : wallSet).toLowerCase();
+
+export function extract(dataDir: string, outDir: string): { levels: number; wallSets: number } {
+  const names = new Map(readdirSync(dataDir).map(n => [n.toUpperCase(), n]));
+  const read = (n: string) => {
+    const real = names.get(n.toUpperCase());
+    if (!real) throw new Error(`${n} is not in ${dataDir}`);
+    return new Uint8Array(readFileSync(join(dataDir, real)));
+  };
+  const b64 = (a: Uint8Array) => Buffer.from(a).toString('base64');
+  mkdirSync(join(outDir, 'wallsets'), { recursive: true });
+  const sets = new Map<string, [string, string]>();
+  const levels = Array.from({ length: LEVELS }, (_, i) => {
+    const packed = read(`LEVEL${i + 1}.INF`), head = decodeInf(packed);
+    const palette = head.secondWallSetStem ?? head.wallSetStem, set = bundleName(head.wallSetStem, head.secondWallSetStem);
+    sets.set(set, [head.wallSetStem, palette]);
+    const maze = read(head.mazStem);
+    return { inf: b64(decompressInf(packed)), maz: b64(maze.length === 4102 ? maze : unpack(maze)), set };
+  });
+  for (const [set, [tiles, palette]] of sets) {
+    const vcn = decodeVcn(read(`${tiles}.VCN`)), vmp = decodeVmp(read(`${tiles}.VMP`), vcn.numTiles);
+    const refs = (cells: VmpTileRef[]) => cells.map(r => [r.tileIndex, r.mirrorX, r.zMask]);
+    writeFileSync(join(outDir, 'wallsets', `${set}.json`), JSON.stringify({
+      numTiles: vcn.numTiles, palette: decodePal(read(`${palette}.PAL`)),
+      tiles: vcn.tiles.map(t => Array.from(t)), wallTiles: vcn.wallTiles!.map(t => Array.from(t)),
+      vmp: { header: 0, backdrop: vmp.backdrop.map(refs), wallTiles: vmp.wallTiles.map(refs) },
+    }));
+  }
+  writeFileSync(join(outDir, 'levels.json'), JSON.stringify({ levels }));
+  writeFileSync(join(outDir, 'screen.json'), JSON.stringify({ playfield: b64(unpack(read('PLAYFLD.CPS'))) }));
+  return { levels: LEVELS, wallSets: sets.size };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.dirname, 'extract.ts')) {
+  const root = resolve(import.meta.dirname, '../../..');
+  const out = process.argv[3] ?? join(root, 'public/assets/eotb2/dosvga/engine');
+  const n = extract(process.argv[2] ?? join(root, 'data/eotb2/dosvga'), out);
+  console.log(`eotb2/dosvga: ${n.levels} levels and ${n.wallSets} wall sets -> ${out}`);
+}

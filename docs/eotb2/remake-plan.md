@@ -1,7 +1,7 @@
 # Eye of the Beholder II (DOS): remake plan
 
 Aim: a second title on the EOB1 engine (`tools/eotb/`), with EOB2's own rules proved against `START.EXE` before they
-are used. Nothing of EOB2 is playable yet.
+are used. Walking works (below); nothing else does.
 
 ## What START.EXE shares with EOB.EXE (`tools/eotb/rules_oracle/eotb2_map.py`)
 
@@ -56,22 +56,17 @@ known about whether they pass.
 | entering a square (24ec:0076) | leave and enter scripts | the same, plus: a sound text every fourth step, a square whose first wall is 0x1A has its four walls cleared |
 | passability (file image 0x1E2D1) | the wall's passable flag and no monster | also: wall 0x4A from the party's square consults a list of up to five places (purpose not traced) |
 
-## A first round that gives something playable
+## Round 1, "walk level 1": done (2026-12-26)
 
-"Walk level 1": the party moves through EOB2's first level in the EOB1 engine's screen, with its walls and doors seen,
-and nothing that has not been proved.
+The game's first level is file level 4 (a new game starts there). Shell entry `eotb2` (`tools/eotb2/remake/`, needs
+`npm run eotb2:extract`; one registry line in `tools/remake/engines.ts`; until then
+`/tools/eotb2/remake/index.html` on the dev server): game profile, level entry equal to the program's loader on all 16
+levels, stepping / turning / doors / wall switches equal to `START.EXE`, walls of the view, the program's movement
+buttons. Rules: `dosvga/game-rules.md`. Missing, and said on screen: scripts, monsters, items, camp, characters (four
+labelled stand-ins), door pictures (a labelled panel), decorations, compass.
 
-1. A game profile for the engine: the addresses and record sizes above as data, so that `rules.ts` movement, turning
-   and passability run for both titles, with the dice divisor a field of the profile. The two vector runs are the gate.
-2. Level entry: EOB2's `.MAZ` and `.INF` read by our own code and compared with what `START.EXE`'s loader leaves in
-   the block array (harness). The current `.INF` notes cite ScummVM; re-derive what the round uses from the loader.
-3. The view: wall sets from `tools/eotb2/`, scene routines 679a's EOB2 counterparts (0ad0 and 1091 are close) checked
-   against EOB1's scene and deco sets after their tables are mapped.
-4. Doors: find and harness EOB2's door routines (the static match for them is not to be trusted: 0.35 to 0.42).
-5. Screen: EOB2's play screen pages and movement buttons; a labelled stand-in party, no inventory.
-
-Not in the round, and said on screen: scripts (nothing triggers), monsters, items, camp. Round 2 is the script
-interpreter (30 opcodes against EOB1's 26): it decides what makes a level playable.
+Round 2: the script interpreter (30 opcodes against EOB1's 26), which gives stairs and teleports; then door and
+decoration drawing.
 
 ## After that
 

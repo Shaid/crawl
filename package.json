@@ -29,6 +29,7 @@
     "ishar:vm-extract": "npx tsx tools/ishar/amigaaga/vm-extract.ts",
     "eotb:extract": "npx tsx tools/eotb/remake/extract.ts",
     "eotb:sound": "npx tsx tools/eotb/sound/render.ts",
+    "eotb2:extract": "npx tsx tools/eotb2/remake/extract.ts",
     "ap2:assets": "npx tsx tools/abandonedplaces2/amiga/export-walker.ts",
     "gsf:extract": "npx tsx tools/gatewaytothesavagefrontier/amiga/export-engine.ts",
     "theronsquest:data": "tsx tools/theronsquest/pcecd/export.ts",

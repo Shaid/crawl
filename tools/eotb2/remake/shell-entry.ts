@@ -1,0 +1,44 @@
+/**
+ * EOB2's registration for the generic shell. In tools/remake/engines.ts:
+ * `import { eotb2Entry } from '../eotb2/remake/shell-entry';` and add `eotb2Entry` to the list.
+ * Level data come from `npm run eotb2:extract`.
+ */
+import type { EngineEntry } from '../../remake/registry';
+import { makeEotb2Engine, type Eotb2Cmd, type Eotb2Event, type Eotb2View, type LevelFile } from './engine';
+
+const k = (cmd: Eotb2Cmd) => ({ cmd, repeat: cmd.kind !== 'click' });
+export const EOTB2_KEYMAP: Record<string, { cmd: Eotb2Cmd; repeat: boolean }> = {
+  KeyW: k({ kind: 'move', dir: 'forward' }), ArrowUp: k({ kind: 'move', dir: 'forward' }),
+  KeyS: k({ kind: 'move', dir: 'back' }), ArrowDown: k({ kind: 'move', dir: 'back' }),
+  KeyA: k({ kind: 'move', dir: 'left' }), KeyD: k({ kind: 'move', dir: 'right' }),
+  KeyQ: k({ kind: 'turn', dir: 'left' }), ArrowLeft: k({ kind: 'turn', dir: 'left' }),
+  KeyE: k({ kind: 'turn', dir: 'right' }), ArrowRight: k({ kind: 'turn', dir: 'right' }),
+  Space: k({ kind: 'click' }), Enter: k({ kind: 'click' }),
+};
+
+export const describeEvent = (e: Eotb2Event): string =>
+  e.type === 'blocked' ? 'You can\'t go that way.' : e.type === 'unported' ? `(not yet in the remake: ${e.text})` : e.type === 'error' ? `error: ${e.text}` : e.text;
+
+interface LevelsJson { levels: { inf: string; maz: string; set: string }[] }
+const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+export const parseLevels = (j: LevelsJson): LevelFile[] => j.levels.map(l => ({ inf: unb64(l.inf), maze: unb64(l.maz), set: l.set }));
+
+export const eotb2Entry: EngineEntry = {
+  id: 'eotb2',
+  title: 'Eye of the Beholder II (DOS), walking only',
+  dataDirs: ['eotb2/dosvga'],
+  assetBase: '/assets/eotb2/dosvga/engine',
+  engine: makeEotb2Engine(null),
+  bind: async assets => {
+    const j = await assets.json<LevelsJson>('levels.json');
+    return makeEotb2Engine(j ? parseLevels(j) : null);
+  },
+  hints: {
+    keymap: EOTB2_KEYMAP,
+    help: 'Walking only: W/S step, A/D sidestep, Q/E turn, Space or a click on the view uses the wall ahead; the arrows on the screen work by click. There are no scripts (so no stairs), monsters, items, camp or party yet.',
+    describeEvent,
+    hud: (v: Eotb2View) => [`level ${v.level} (${v.wallSet})  x ${v.x} y ${v.y}  facing ${'NESW'[v.facing]}`,
+      ...(v.doorAhead ? [`door ahead: ${v.doorAhead}`] : []), 'walking only; stand-in party'],
+    viewFactory: async ctx => (await import('./view-factory')).createEotb2View(ctx),
+  },
+};

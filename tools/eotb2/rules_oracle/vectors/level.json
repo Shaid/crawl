@@ -1,0 +1,217 @@
+{
+ "newGame": {
+  "level": 4,
+  "block": 171,
+  "facing": 2
+ },
+ "levels": [
+  {
+   "level": 1,
+   "sub": 0,
+   "sha": {
+    "walls": "4a57600910e436afe496a13160d63657678cc51091aa139f7744f9f348c1b478",
+    "flags": "f88478bfe6341411c35df5071c40fe9e1dbf96a13b82865b5eaabbd20728f64e",
+    "script": "1ccb93421b2040c5805d0b54b62df892350d9c37375b232454e7a579c0750784",
+    "wallVmp": "ce19580fe7a66932b535d233f878254d54b1f8035dc572ebf6d649e4131db9e2",
+    "wallShape": "caed2d972d1ac3f0bf1655f3ae7fc21aaab7514dbb0319580caa845d03c02f3b",
+    "wallSpecial": "f6e4524bc33f6f6c796a80a533018c3397958284a0bead6d2b1d0639b7a0dfe0",
+    "wallFlags": "0d8728afa85b34827db7c0498efc07ef88e92922b63a235b494fa6ec37a1c0f4"
+   }
+  },
+  {
+   "level": 2,
+   "sub": 0,
+   "sha": {
+    "walls": "7129ca429e59b4b690bd8702dda8258e7abf5d760cb01a23505644b11945cc3f",
+    "flags": "45c96aebee557ae33de80c52557d50b62318f6c88d2075788162780a3b007717",
+    "script": "440d2a22ad840d2f66fcdbfd233da655968fffa2f2b184f4858fdb56b482deb9",
+    "wallVmp": "36fd05f9b991c0ef654b2b9dbc72f881b21b4123826604b8f5cd1acbffd57268",
+    "wallShape": "1489b44e1f86828cdd0b1764dec9501fe7af22bb6eeb996c99ed672006727e4e",
+    "wallSpecial": "77c9800f1390eefd4e007583a25bb7ca23b9d73c4a559d5468e7fe05159c6d38",
+    "wallFlags": "2b8b5fc8ec7d13f6bc31ddafb1be32f9b542c7c8eb759a103c8fdc8e6f885bc5"
+   }
+  },
+  {
+   "level": 3,
+   "sub": 0,
+   "sha": {
+    "walls": "b2bbd90d962c8c3b3df2bfa26a3f032cbbc6e0663ad22390e0dbd79f318afb10",
+    "flags": "d49d54581b929a28fdceb6555e7f7de8f06d1520f84305acf946966fbc35bf2f",
+    "script": "540bb7722f4840e6f6b4f1ed0f2f383492ce60cbb4907b022658a74835d63427",
+    "wallVmp": "b36c17e31edc45f640a9a419cf8c439cae6534a5c550fed421f357540461a0d0",
+    "wallShape": "c1aec7a96f6646266fc7bafc312a8665433e15cf1133326850590999e6d58580",
+    "wallSpecial": "079b41a908c75e46dcc33438c611d4aa58d874596340a0cb07308f8bcd59f740",
+    "wallFlags": "e0a4bf43738670360a3f83de929abe7e0f0a40632bc3b20ec6c6313d73e0e58a"
+   }
+  },
+  {
+   "level": 4,
+   "sub": 0,
+   "sha": {
+    "walls": "346767f539bc6f5c00ea9a0f9633abc8e60dbe275f6224035322691000c34b19",
+    "flags": "b14569cff4c0cb6b1cb3929a940f2822881bfe579f218dc594ea48d0d23f35b9",
+    "script": "acf712f1c32c38dfa37a0710e659a4f15289e5f403a9b8208981d6c24d44e981",
+    "wallVmp": "b532734bec09c78c4b79c00aaf2f3c3bde5fcf8cd7fa195f4ab68aeecb4c0583",
+    "wallShape": "f149b1c3da0e331fb97fc92756a69f9908ee0aa87c619d78431dad4d2efc82da",
+    "wallSpecial": "d1ac0d9ee5bdcc270c0c8dcca55774facd5738df95a990540f9949e55716a67c",
+    "wallFlags": "e0ac1d1b29499db48de21e55ef2d0b51e029340598c0eb8a51f886deb439be18"
+   }
+  },
+  {
+   "level": 5,
+   "sub": 0,
+   "sha": {
+    "walls": "7bee851317e68da6baf3e5ef5157c2b1f2a3222645d416a2abaafdeb63db3a53",
+    "flags": "f9f56d1eff30365689675262955810535bc3f3c2fa40dba07ddeb5d051d4fa10",
+    "script": "763906fb2f8b77b8b25e4c13eff755aed6bb899a45f5c96d0bdb972dc15fa2e3",
+    "wallVmp": "5f441dd89f1fd000aba2831ef89539f9a2478c93b0193b45e3b3615d04bd18ca",
+    "wallShape": "b118dda1f82b68754e1eb7e5acad5269a49bd949d689f439ef79f3b73d477dc5",
+    "wallSpecial": "59117b6b7c768b410e23fb97b4f2fe10b14bee930688a6b0ff27bb22eab175f4",
+    "wallFlags": "f139647d222456d5cc66da9f972aef7814afb23049b36e8a920b56933faa1853"
+   }
+  },
+  {
+   "level": 6,
+   "sub": 0,
+   "sha": {
+    "walls": "7bee851317e68da6baf3e5ef5157c2b1f2a3222645d416a2abaafdeb63db3a53",
+    "flags": "78e42c8e42d437a4b22e1608a8c655eaefa02e516593497ec0a68dff9ce3ed1d",
+    "script": "e4a32dd0eba4159d0d53bd1b35d87d51c302f90a82456ac7fbe93402e84f71be",
+    "wallVmp": "3bfc9e7a19d1dd8870ebcdf1a09fd0b210b6613aefd2911d46dfcf4dd7e5f6a9",
+    "wallShape": "5c3844b435806d8627a90b43c6694617690f35339b402fd399e7e1a568d4830a",
+    "wallSpecial": "f2c53eeaf9971830cefcd5a6cef877d489cbc395ad7451f905125fb21bf7fc60",
+    "wallFlags": "5124c56ac1a0af284024d493539cf8fb7ff62986ac4b4712bf16317c36782aaf"
+   }
+  },
+  {
+   "level": 7,
+   "sub": 0,
+   "sha": {
+    "walls": "91d0760c9fbb9811283bc320040581889b5c9ba89a790ddd3ff2c321ba1d2925",
+    "flags": "92e664d4ef8de0d48e37f16cf6e98659310545ef05d504e774f6a801be4f85b4",
+    "script": "42978d2d5b639ce19184053e8946d6dcf0336c2f136b5d1a5d3c04bec5ed173a",
+    "wallVmp": "5a85e1c0aab5036ce851189de951a32e6c9d9c9d40ff93864b65b02bfc2a0201",
+    "wallShape": "1822c428abe57b0db04c02f1c1aad66f453365d31b0e6afc3485a90e3a5307b0",
+    "wallSpecial": "5e87e58a9dc59c22aba954f79b220830f9afd48d91161de86e3d65ec7973317a",
+    "wallFlags": "aeb285311639830112369fb5c1e1d84e4d5730d17592f303a990709cec257424"
+   }
+  },
+  {
+   "level": 8,
+   "sub": 0,
+   "sha": {
+    "walls": "c52d98e7016f41d12c61dd993a091084ab170ac65833a8ed152ce2bb3aa23b3a",
+    "flags": "cd3d2460ea0a1e0f85b50cc1e2cb3847e603209b72822bcb24f641644310036e",
+    "script": "d4177998c4f44f57ead53cd4f2f2523ad28daa14655101a856c5d163f3483bcd",
+    "wallVmp": "e366a6f20c8a743983d03a8e44707218ef75b9c7aea81140ca4c50dfc9ed1e59",
+    "wallShape": "ef22042fa9367741c8eb3314646d85b093bac591c607b6e89dc0e6e3ae42b5e8",
+    "wallSpecial": "0031c123c9c7f2c0760564be7bde37e86e38df25133928ba696aaa44c17ac5d7",
+    "wallFlags": "69f79de36ed7a86e2d3b88aa6b05518f7ca1fec350535ebf486e014bacae8419"
+   }
+  },
+  {
+   "level": 9,
+   "sub": 0,
+   "sha": {
+    "walls": "7560f18d59a5b0c292fbd6ad0facb0a0c14b8ae8f25a19fd1f513744baebcd52",
+    "flags": "a4e3a9130693509a4b1e6841c698da363232940bbb6159842f145f77057ed6d5",
+    "script": "b55d895087328c82edd56155a3aa541937e75f20d591b8dad60048bbfa1901b7",
+    "wallVmp": "3a8436892add60a88cc8440595735a01688933d91434bd604ff7df6caadb88ae",
+    "wallShape": "b85d8b51557f7cbbed63586f410b29d3481bd37b8ffe2953b994223fcbc4a47a",
+    "wallSpecial": "d02b7d73ba48f6b8afbb1f9ba60b8a1975d1d8751275787f9a65987c4484030e",
+    "wallFlags": "93a562864ffbf76c4ba5a98efb3f909e1ef5a0c2e51c41306688db7636cebf18"
+   }
+  },
+  {
+   "level": 10,
+   "sub": 0,
+   "sha": {
+    "walls": "3a1ebb42a8dafcfccefe3b1ef37982ead119bf2287563c3269dea88ea96c7645",
+    "flags": "6bf78493a9a6d0d173e094e76378f7ab7f96a9a2e83651e9168a35e872551a07",
+    "script": "6b31f6c7186801392bdb199b2058a2d940fc3186f7f50a51456c4b2eca61b8db",
+    "wallVmp": "a38e41325e5ec6befb1ae5c4fb740ff406f597e2af0c7401d078dca8467244bf",
+    "wallShape": "009bc3163e0a3680d3813c80b72b7dd875976748c2b50c4e4474abc365f2c09a",
+    "wallSpecial": "06192159814ac2e99017417773f60c212eac516fb917220bd70b83ee1bbc802f",
+    "wallFlags": "bba28fd850f0efba8ad157b2cad080a0c5cad70f807e76affc0cdc4db87968a7"
+   }
+  },
+  {
+   "level": 11,
+   "sub": 0,
+   "sha": {
+    "walls": "329c6990a2779935daa081dd51539232ec9ee3b4940647c1deb10d60705b139f",
+    "flags": "73e8d9edcd4cbea07158d19cbdda5c8cdec915c0c5a8a73ddcbe2a7a6e99e847",
+    "script": "6320871db067772d428c9863279bd88926c82439523d5eb9c2ceadde39aa014b",
+    "wallVmp": "52cffaae90e32611582fd9612116bc0a0c9091e5e6982004c84942fb2a819f23",
+    "wallShape": "82dee6bc5fcf9d51a977793a0fad4b4377cb5164b8b38efc1360fcb45b6b1d59",
+    "wallSpecial": "83acfa560ee349fbdab0d814e47f57bbb46a284bbe17b41f7ae6f7a80aa7685b",
+    "wallFlags": "9125dcdddaa3713c6109f4cb7611bc1bdfcfd74d75850aa42cf6328f194d39d0"
+   }
+  },
+  {
+   "level": 12,
+   "sub": 0,
+   "sha": {
+    "walls": "9aeff14ce96805ca3840152319da565d8f59822daa00a406c194f2ec6a72effa",
+    "flags": "845ee772ebecf3c82f92c9be9e18d1a48476a1336f9637584e139112ef06ad54",
+    "script": "f178d1a6ea78ba90104c81f3b46f5f1db0be0e0fa982d1b3735b9fafb10b84c9",
+    "wallVmp": "80cbaf96ab56a51ba7c109c043b63032a12fa528da4df3f72c97c402e09131b8",
+    "wallShape": "3223da0b4ddf27e80da0c5d81ceab51df46fd7b8d0d4858dc579ae940c998e86",
+    "wallSpecial": "d141b995d33b3e8beed1c46e0be6ef9bea8473570616813e17815b4d6e9bacfc",
+    "wallFlags": "0a9a7caf13c28017edc9dd317e82989eae117a5371ecf8765ac001785f1a9e0c"
+   }
+  },
+  {
+   "level": 13,
+   "sub": 0,
+   "sha": {
+    "walls": "1f071121d298a9ea6c5c546a9568ebf204daf738557201f6d214c0b2ba53b619",
+    "flags": "f1e2d82a3342bcb08e0c110304afc57f9e875fc0d6786ddddad0e3e650b67c2e",
+    "script": "c8f3b9b4f49fe1bb7351a0a34963b53d8a6b0543fd6d984d8c67299b02900c3c",
+    "wallVmp": "0138e6752f5d89a322df4bed9343009c0432140747b28d57cd4962e9b26cc132",
+    "wallShape": "4fdecc078ef9782da2f5dcc544db7e368454d0fb3159aab6c11637e5267f84c4",
+    "wallSpecial": "16430fb2414eb51ea9d81101ba79917bf0618269d8aac3e7c73dd7bf5401174a",
+    "wallFlags": "877fe1a6ae451f38ba43d0143a75f2768d3834568eb24213e013e23157e1bb69"
+   }
+  },
+  {
+   "level": 14,
+   "sub": 0,
+   "sha": {
+    "walls": "9aeff14ce96805ca3840152319da565d8f59822daa00a406c194f2ec6a72effa",
+    "flags": "43e8e4fa7115e96da6c8279782d847013be8854cba968f2b36356c5926d9001f",
+    "script": "7bc52ce5abe8f21211d840f90994624c12f555affff18b8c77e612ca70a59a88",
+    "wallVmp": "48903bd6cd62e174cdf445ae32e11da770a15c8585aa9b9244175754ebcc92a8",
+    "wallShape": "1ee4a1964c3fc1390745c507079778c5b60a4cebb0af4ebb2f49a167432f137d",
+    "wallSpecial": "9ba5421c1d17e430ccee24f4ee798b79ff5f3eb5fbe141fe736f7f7d21c37238",
+    "wallFlags": "0a9a7caf13c28017edc9dd317e82989eae117a5371ecf8765ac001785f1a9e0c"
+   }
+  },
+  {
+   "level": 15,
+   "sub": 0,
+   "sha": {
+    "walls": "703a511f90d46d8cbed5ac2b02dde8ac3d204440798c618049305fb95f5279f0",
+    "flags": "282d5310b89e98509e274fe0b9cfa5f1c3c50d2e8fd83521e7dce8e5ae950718",
+    "script": "9e00aab004f3199698cfe6e5441d8c234854eacc9352758405d994b797d213f9",
+    "wallVmp": "e461478d931f0d3e7fc05d2410f9261ebb4b23894e935062017fd11e88999b19",
+    "wallShape": "85c933a147406be4251be41fa4a70b404c1fec6b5182e27c90e71f11751e1fda",
+    "wallSpecial": "eff722d767920fd6f964088cae5ead405519cfbeeca6d3f4f4e823d6f49a5eb8",
+    "wallFlags": "78403bdc922dec9228182a665de119ac1cbf1938c2baca53e169dd1ed2296e9c"
+   }
+  },
+  {
+   "level": 16,
+   "sub": 0,
+   "sha": {
+    "walls": "41d84091852ee5c04ef03516fc95012f11f246ae95fe34dfef1666d0065f8292",
+    "flags": "ac5a889ed8bdbdb3908eb103b70a12ed1b08b291165441043a5be655c7451e5f",
+    "script": "b9a040387d5dfafef4ced0bdea7912f15cc5c9cfc6662f9eb31f57e8d8814899",
+    "wallVmp": "3dd191c74e94e42a097e8f10caf2e67c5098eb80a84bd175f698b887dcbbfd50",
+    "wallShape": "d2e607774fc119cd6b9468a81a7a4c0d5ed56bea0204717ddcf21bf9f903bc45",
+    "wallSpecial": "98b6ef1336bdcd80758b3e026b6ce6cd30d3c02524ba7cc4d08aabbfccade95d",
+    "wallFlags": "82f2035e110ccf7c69d141be0c858b5d8b34c3f53cf988904d4342be5b9f0b97"
+   }
+  }
+ ]
+}
