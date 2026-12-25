@@ -5,6 +5,7 @@ import './ops-query.ts';
 import './ops-screen.ts';
 import './ops-load.ts';
 import './ops-host.ts';
+import './ops-film.ts';
 
 export { Vm, VmError, VmSignal } from './core.ts';
 export { G, HEAP_BASE } from './layout.ts';

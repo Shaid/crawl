@@ -301,13 +301,25 @@ export class Vm {
       case 0x9a: this.parseNumber(); break;
       case 0x9c: this.d7 = this.host.query('fileExists', this.strA) === 0 ? -1 : 0; break;
       case 0x9e: r.w8(this.strA, this.d7); r.w8(this.strA + 1, 0); break;
-      case 0xa0: this.d7 = s16(this.host.query('diskChange', this.d7 & 0xffff)); break;
+      case 0xa0: this.driveQuery(); break;
       case 0xa2: this.d7 = r.r8(G.b4d1); break;
       case 0xa4: this.d7 = 0x64; break;
       case 0xa6: this.d7 = r.r8(G.noOsInput) ? 0 : this.host.query('joyKey', this.d7 & 0xffff) & 0xff; break;
       case 0xa8: this.d7 = 0; break;
       default: throw new VmError(`operand ${code.toString(16)} does not exist (at ${(this.a3 - 1).toString(16)})`);
     }
+  }
+
+  /**
+   * The drive question (operand a0, routine 0x9932 over 0x278C): d7 holds a drive letter or `?`. `?` answers the
+   * current drive's letter; a letter A to D asks for that drive; anything else, and a refusal, give -1.
+   */
+  private driveQuery(): void {
+    const c = this.d7 & 0xffff;
+    if (c === 0x3f) { this.d7 = s16(this.host.query('drive', 0xffff) + 0x41); return; }
+    const unit = 'ABCD'.indexOf(String.fromCharCode(c).toUpperCase());
+    const r = unit < 0 ? -1 : s16(this.host.query('drive', unit));
+    this.d7 = r < 0 ? -1 : r;
   }
 
   private formatNumber(v: number): void {

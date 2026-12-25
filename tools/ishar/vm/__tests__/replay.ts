@@ -56,6 +56,7 @@ const SCRATCH: Record<string, number[]> = {
 export function replay(v: Vector): string | null {
   const mem = new Sparse(bytes(v.init));
   const calls: [string, ...number[]][] = [];
+  const HANDLE = 5;   // what the harness answers every open with
   const queries = [...v.queries];
   const answer = (name: string) => {
     const want = name === 'waitKey' ? 'getKey' : name;
@@ -77,7 +78,7 @@ export function replay(v: Vector): string | null {
     },
     query: answer,
     script: () => undefined,
-    fileOpen: () => { throw new Error('files are outside the vectors'); },
+    fileOpen: (name, create) => { calls.push(['fileOpen', name as unknown as number, create ? 1 : 0]); return HANDLE; },
     fileRead: (_, n) => {
       calls.push(['fileRead', n]);
       return Uint8Array.from({ length: n }, (_x, i) => parseInt((v.file ?? '').substr(i * 2, 2), 16));

@@ -13,7 +13,7 @@ import { s16 } from './mem.ts';
 export const ELEM = 36;
 /** putting a palette resource sets the palette; the palette code registers itself here */
 export const hooks: { palette(vm: Vm, res: number): void } = { palette: () => { throw new VmError('no palette handler'); } };
-const sprites = (vm: Vm) => vm.ram.r32(G.sprites);
+export const sprites = (vm: Vm) => vm.ram.r32(G.sprites);
 
 /** resource `index` of the current script (of the main script for the `cm*` forms): address of the resource */
 export function resource(vm: Vm, index: number): { res: number; entry: number } {
@@ -27,13 +27,13 @@ export function resource(vm: Vm, index: number): { res: number; entry: number } 
 }
 
 /** is element `e` on my current screen with the current element number */
-const matches = (vm: Vm, a1: number, e: number) =>
+export const matches = (vm: Vm, a1: number, e: number) =>
   vm.ram.r16(a1 + e + 2) === vm.ram.r16(vm.a6 - 0x16) && vm.ram.r8(a1 + e + 1) === vm.ram.r8(G.numElem);
 
 interface Cursor { prev: number; cur: number; found: boolean }
 
 /** my first element with the current screen and element number (the list is sorted by both, descending) */
-function findElement(vm: Vm): Cursor {
+export function findElement(vm: Vm): Cursor {
   const r = vm.ram, a1 = sprites(vm);
   let prev = 0, cur = r.r16s(vm.a6 - 0x18);
   if (cur === 0) return { prev, cur, found: false };
@@ -70,7 +70,7 @@ function findOnScreen(vm: Vm): Cursor {
     return { prev, cur, found: screen === s };
   }
 }
-function nextMatch(vm: Vm, c: Cursor): void {
+export function nextMatch(vm: Vm, c: Cursor): void {
   const a1 = sprites(vm);
   c.prev = c.cur;
   c.cur = vm.ram.r16s(a1 + c.cur + 4);
@@ -78,7 +78,7 @@ function nextMatch(vm: Vm, c: Cursor): void {
 }
 
 /** take a free element, link it before `c.cur` in my list and behind the screen's head element */
-function newElement(vm: Vm, c: Cursor): void {
+export function newElement(vm: Vm, c: Cursor): void {
   const r = vm.ram, a1 = sprites(vm);
   const e = r.r16s(G.sprFree);
   if (e === 0) throw new VmError('out of sprite elements', 0x0a);
@@ -211,8 +211,13 @@ function putResource(vm: Vm, index: number): void {
     setElement(vm, a1 + c.cur, index);
   }
   if (r.r8(G.putComposite)) { r.w8(G.putLoop, 0); return; }
-  // a plain put leaves exactly the elements it wrote: drop the untouched ones of this number
-  c = findElement(vm);
+  dropUntouched(vm);
+}
+
+/** a plain put leaves exactly the elements it wrote: drop the untouched ones of this number */
+export function dropUntouched(vm: Vm): void {
+  const r = vm.ram, a1 = sprites(vm);
+  const c = findElement(vm);
   if (!c.found) return;
   for (;;) {
     if (r.r8(a1 + c.cur) === 0) {
@@ -226,9 +231,13 @@ function putResource(vm: Vm, index: number): void {
   r.w8(G.putLoop, 0);
 }
 
-function setElement(vm: Vm, at: number, index: number): void {
+export function setElement(vm: Vm, at: number, index: number): void {
+  linkElement(vm, at, resource(vm, index).entry);
+}
+
+/** an element's picture pointer, drawing flags and position, from the entity's context (routine 0x5E1E) */
+export function linkElement(vm: Vm, at: number, entry: number): void {
   const r = vm.ram, a6 = vm.a6;
-  const { entry } = resource(vm, index);
   r.w32(at + 0x12, entry);
   r.w8(at + 0x12, r.r8(G.putInvert));
   r.w16(at + 0x1e, r.r16(a6 - 0x2a));

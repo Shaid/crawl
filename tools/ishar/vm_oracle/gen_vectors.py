@@ -303,6 +303,21 @@ def operands(op, g, w):
         return [r.choice([10, 13, 32, 65, 66, 90, 122, 200]) for _ in range(r.randrange(0, 4))] + [0]
     if op == 0xBA:
         return E() + E() + E() + E() + E()
+    if op in (0x70, 0x72, 0x73):
+        name = [r.choice([46, 58, 65, 66, 90, 97, 122]) for _ in range(r.randrange(1, 9))] + [0]
+        mode = be(r.choice([0, 1, 0x100, 0x200, 0x300, 0x400, 0x2300]), 2)
+        if op == 0x73:
+            return name
+        if op == 0x72 or r.random() < 0.7:
+            return name + mode
+        return [0xFF] + g.text() + [0x02] + mode
+    if op in (0xE3, 0xE4, 0xE5):
+        where = be(g.off(), 2) if r.random() < 0.7 else be(0, 2) + be(g.off(), 2)
+        # constants only: a variable operand moves the original's record pointer (register a0) under it
+        imm = lambda: [0x02] + be(r.randrange(-2000, 2000), 2) if r.random() < 0.5 else [0x00, r.randrange(256)]
+        if op == 0xE5:
+            return where + imm() + imm() + imm() + [0x00, r.choice([0, 0, 1, 2])]
+        return where + sum((imm() for _ in range(7 if op == 0xE3 else 6)), [])
     if op == 0x74:
         return g.target(r.choice([0x08, 0x14, 0x20]))
     if op == 0x75:
@@ -351,6 +366,7 @@ def answers(r):
     out = {n: [r.randrange(0, 0x100) for _ in range(12)] for n in names}
     out["fileData"] = [r.randrange(256) for _ in range(64)]
     out["getKey"] = [r.choice([13, 8, 45, 48, 55, 65, 97]) for _ in range(6)] + [13] * 6
+    out["fileExists"] = [r.choice([0, 0xFFFFFFFF]) for _ in range(4)]
     return out
 
 
@@ -427,7 +443,12 @@ def main():
     missing = [hex(o) for o in range(230) if o not in covered]
     print("vectors %d, opcodes covered %d/230, without vectors: %s" % (len(vectors), len(covered - {"frame"}),
                                                                        " ".join(missing)))
-    if not only:
+    if only:
+        # keep every other opcode's vectors
+        kept = [v for v in json.loads(gzip.decompress(OUT.read_bytes())) if v["op"] not in only]
+        vectors = kept + vectors
+        print("merged: %d vectors" % len(vectors))
+    if vectors:
         OUT.parent.mkdir(parents=True, exist_ok=True)
         with open(OUT, "wb") as f:
             with gzip.GzipFile(fileobj=f, mode="wb", mtime=0) as z:

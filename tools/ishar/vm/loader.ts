@@ -37,7 +37,9 @@ export function insertScript(vm: Vm, at: number, size: number): void {
     p += 4;
     if (p > r.r32(G.scriptTableEnd)) break;
     if (id > r.r16(entry)) continue;
-    for (let q = r.r32(G.scriptTableEnd); q - 4 >= p; ) { q -= 4; r.w32(q + 4, r.r32(q)); }
+    // every entry from the greater one (at p - 4) on moves up
+    let q = r.r32(G.scriptTableEnd);
+    do { q -= 4; r.w32(q + 4, r.r32(q)); } while (q >= p);
     break;
   }
   r.w32(p - 4, at);

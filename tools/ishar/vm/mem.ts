@@ -9,13 +9,21 @@ export const s16 = (v: number): number => (v << 16) >> 16;
 
 export class Mem implements ByteStore {
   readonly bytes: Uint8Array;
+  /** while set, every write records [address, old value] so the writes can be undone */
+  journal: number[] | null = null;
   constructor(bytes: Uint8Array) { this.bytes = bytes; }
+  rollback(): void {
+    const j = this.journal!;
+    for (let i = j.length - 2; i >= 0; i -= 2) this.bytes[j[i]!] = j[i + 1]!;
+    this.journal = null;
+  }
   get(a: number): number {
     if (a < 0 || a >= this.bytes.length) throw new Error(`read outside memory: ${a.toString(16)}`);
     return this.bytes[a]!;
   }
   set(a: number, v: number): void {
     if (a < 0 || a >= this.bytes.length) throw new Error(`write outside memory: ${a.toString(16)}`);
+    this.journal?.push(a, this.bytes[a]!);
     this.bytes[a] = v;
   }
 }

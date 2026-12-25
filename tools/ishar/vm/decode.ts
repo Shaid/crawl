@@ -46,6 +46,8 @@ export interface Walk {
   /** opcode -> times met, counting each instruction address once */
   used: Map<number, number>;
   instructions: number;
+  /** operand code -> times read */
+  operands: Map<number, number>;
   /** reasons paths were given up, by text */
   failures: Map<string, number>;
   entries: number;
@@ -63,6 +65,7 @@ export function entryPoints(data: Uint8Array): number[] {
 
 export function walk(data: Uint8Array, entries = entryPoints(data)): Walk {
   const used = new Map<number, number>(), failures = new Map<string, number>(), seen = new Set<number>();
+  const operands = new Map<number, number>();
   const todo = [...entries];
   const where: Walk['where'] = [];
   let p = 0;
@@ -84,6 +87,7 @@ export function walk(data: Uint8Array, entries = entryPoints(data)): Walk {
   const operand = (depth = 0): boolean => {
     const c = u8();
     if (c & 1 || c > 0xa8 || depth > 40) fail(`operand code ${c.toString(16)}`);
+    operands.set(c, (operands.get(c) ?? 0) + 1);
     if (c === 0x00) p += 1;
     else if (c === 0x02) p += 2;
     else if (c === 0x04) str();
@@ -186,5 +190,5 @@ export function walk(data: Uint8Array, entries = entryPoints(data)): Walk {
   }
   let instructions = 0;
   for (const n of used.values()) instructions += n;
-  return { used, instructions, failures, where, entries: entries.length };
+  return { used, operands, instructions, failures, where, entries: entries.length };
 }

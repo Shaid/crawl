@@ -15,8 +15,8 @@ export interface Host {
   query(name: string, ...regs: number[]): number;
   /** file services for script loading: the unpacked content of a script file, or undefined */
   script(name: string): ScriptFile | undefined;
-  /** plain data files of the game (cfopen): returns a handle, negative when missing */
-  fileOpen(name: string, mode: number): number;
+  /** plain data files of the game: returns a handle, negative when missing; `create` starts the file empty */
+  fileOpen(name: string, create: boolean): number;
   fileRead(handle: number, length: number): Uint8Array;
   fileWrite(handle: number, data: Uint8Array): void;
   fileClose(handle: number): void;

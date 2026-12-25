@@ -26,7 +26,7 @@ describe('ALIS VM against the original interpreter', () => {
     const seen = new Set(vectors.map(v => v.op));
     const missing = [...Array(230).keys()].filter(o => !seen.has(o)).map(o => o.toString(16));
     // cload and the file open / create / delete calls; the three film effects are not implemented
-    expect(missing).toEqual(['45', '70', '72', '73', 'e3', 'e4', 'e5']);
+    expect(missing).toEqual(['45']);
   });
 
   it('null control: a neighbouring handler does not pass', () => {

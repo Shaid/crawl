@@ -54,6 +54,10 @@ REGS = {"d0": R.UC_M68K_REG_D0, "d1": R.UC_M68K_REG_D1, "d2": R.UC_M68K_REG_D2, 
 
 # the OS calls under the interpreter's file routines: close, read d1 bytes to a1, write d1 bytes from a1
 F_CLOSE, F_READ, F_WRITE = 0x2326, 0x2416, 0x2438
+# open, create, delete (a0 = name) and the existence test, which answers through the condition codes
+F_OPEN, F_CREATE, F_DELETE, F_EXISTS = 0x22A6, 0x23BA, 0x23F0, 0x22DC
+HANDLE = 5
+YES, NO = 0x1FF000, 0x1FF004
 
 
 class Harness:
@@ -75,6 +79,7 @@ class Harness:
             for i in range(a, a + len(data)):
                 synthetic[i >> 3] |= 1 << (i & 7)
 
+        uc.mem_write(YES, bytes.fromhex("70004e75" "70ff4e75"))
         for lo, hi in fill:
             poke(lo, rnd.randbytes(hi - lo))
         for a, data in pokes:
@@ -136,6 +141,28 @@ class Harness:
                         vals.append(v & 0xFF if r.endswith("b") else v & 0xFFFF if r[0] == "d" else v)
                     calls.append([name, *vals])
                 ret(uc)
+            elif a in (F_OPEN, F_CREATE, F_DELETE):
+                at = uc.reg_read(REGS["a0"])
+                if a == F_DELETE:
+                    calls.append(["fileDelete", at])
+                    uc.reg_write(REGS["d0"], 0)
+                else:
+                    name = ""
+                    while len(name) < 200:
+                        i = at + len(name)
+                        c = uc.mem_read(i, 1)[0]
+                        if i not in written and i not in init and not skip(i):
+                            init[i] = c
+                        if not c:
+                            break
+                        name += chr(c)
+                    calls.append(["fileOpen", name, int(a == F_CREATE)])
+                    uc.reg_write(REGS["d0"], HANDLE)
+                ret(uc)
+            elif a == F_EXISTS:
+                v = answers["fileExists"].pop(0)
+                queries.append(["fileExists", v])
+                uc.reg_write(REGS["pc"], YES if v == 0 else NO)
             elif a in (F_CLOSE, F_READ, F_WRITE):
                 n, at = uc.reg_read(REGS["d1"]) & 0xFFFFFFFF, uc.reg_read(R.UC_M68K_REG_A1)
                 if a == F_CLOSE:
@@ -168,7 +195,7 @@ class Harness:
 
         uc.hook_add(UC_HOOK_MEM_READ, on_read)
         uc.hook_add(UC_HOOK_MEM_WRITE, on_write)
-        for at in [*CALLS, *QUERIES, F_CLOSE, F_READ, F_WRITE, SENTINEL, ERROR, KILLED_SELF, EXIT]:
+        for at in [*CALLS, *QUERIES, F_CLOSE, F_READ, F_WRITE, F_OPEN, F_CREATE, F_DELETE, F_EXISTS, SENTINEL, ERROR, KILLED_SELF, EXIT]:
             uc.hook_add(UC_HOOK_CODE, on_code, begin=at, end=at)
         uc.hook_add(UC_HOOK_CODE, on_entry, begin=entry, end=entry)
         uc.reg_write(R.UC_M68K_REG_SR, 0x2700)

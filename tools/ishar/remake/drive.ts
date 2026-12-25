@@ -10,7 +10,8 @@ export const INTRO_TO_GAME: Act[] = [
   [9000, { key: 0x31 }],
   [9600, { click: [285, 82] }],
   [9700, { click: [285, 82] }],
-  [9800, { click: [266, 80] }],
+  // turn left (the pad: top row sidesteps and steps forward, bottom row turns and steps back)
+  [9800, { click: [266, 108] }],
 ];
 
 /** run the machine to tick `to`; `before` is called ahead of each tick */
@@ -19,7 +20,7 @@ export function play(m: Machine, acts: Act[], to: number, before?: () => void): 
   while (m.ticks < to && !m.halted) {
     for (const [at, act] of acts) {
       if (at !== m.ticks) continue;
-      if ('key' in act) m.input.keys.push(act.key);
+      if ('key' in act) m.tap(act.key);
       else {
         [m.input.x, m.input.y] = act.click;
         m.input.buttons = 1;

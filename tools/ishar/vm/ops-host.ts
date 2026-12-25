@@ -587,12 +587,22 @@ op(0xce, instrument(true));
 
 // ---------------------------------------------------------------- files
 const handle = (vm: Vm) => vm.ram.r32s(0xb4f2);
+/** routines 0xAC76 / 0xAC9E / 0x22A6: a failed open is an interpreter error */
+function osOpen(vm: Vm, nameAt: number, create: boolean, error: number): void {
+  const h = vm.host.fileOpen(vm.cstring(nameAt), create);
+  vm.ram.w32(0xb4f2, h);
+  if (h < 0) throw new VmError(`cannot open ${vm.cstring(nameAt)}`, error);
+}
+/**
+ * The open of routine 0xABAC: with mode bit 8 or 9 a missing file is created; anything else must exist.
+ */
 function openFile(vm: Vm, nameAt: number, mode: number): void {
   vm.ram.w32(0xb4ee, nameAt);
   w16(vm, G.fileMode, mode);
-  const h = vm.host.fileOpen(vm.cstring(nameAt), mode & 0xffff);
-  vm.ram.w32(0xb4f2, h);
-  if (h < 0) throw new VmError(`cannot open ${vm.cstring(nameAt)}`, 1);
+  const missing = () => vm.host.query('fileExists', nameAt) !== 0;
+  if (mode & 0x100 && missing()) osOpen(vm, nameAt, true, 8);
+  else if (mode & 0x200) osOpen(vm, nameAt, missing(), 8);
+  else osOpen(vm, nameAt, false, 1);
 }
 op(0x70, vm => {
   if (vm.ram.r8(vm.a3) !== 0xff) {
@@ -608,8 +618,9 @@ op(0x70, vm => {
 op(0x71, vm => vm.host.fileClose(handle(vm)));
 op(0x72, vm => {
   const at = inlineString(vm);
-  const mode = vm.u16();
-  vm.host.fileClose(vm.host.fileOpen(vm.cstring(at), mode | 0x100));
+  vm.u16();
+  osOpen(vm, at, true, 8);
+  vm.host.fileClose(handle(vm));
 });
 op(0x73, vm => vm.host.call('fileDelete', inlineString(vm)));
 const readInto = (vm: Vm, to: number, n: number) => {

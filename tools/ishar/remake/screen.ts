@@ -40,34 +40,52 @@ export class Screen {
     const start = at + (raw ? 6 : 8);
     const clear = type === 0x00 || type === 0x10 || type === 0x14;
     const rowBytes = four ? width >> 1 : width;
+    const under = new Uint8Array(WIDTH);
     for (let py = Math.max(y, y1); py <= Math.min(y + height - 1, y2); py++) {
       const row = start + (py - y) * rowBytes;
+      if (type === 0x12) under.set(this.pixels.subarray(py * WIDTH, (py + 1) * WIDTH));
       for (let px = Math.max(x, x1); px <= Math.min(x + width - 1, x2); px++) {
         const sx = mirrored ? width - 1 - (px - x) : px - x;
         let colour: number;
         if (type === 0x01) colour = mem[at + 1]!;
         else if (four) {
-          const b = mem[row + (sx >> 1)]!;
-          const n = sx & 1 ? b & 0x0f : b >> 4;
-          if (n === 0) { if (clear) continue; colour = 0; } else colour = (bank & 0xf0) | ((bank + n) & 0x0f);
+          // The original adds the low nibble of the bank to the stored picture when it loads the script, sixteen
+          // bits (four pixels) at a time, so a carry runs into the pixel on the left but not past the word. In a
+          // see-through picture empty pixels get nothing added, only a neighbour's carry.
+          const k = (py - y) * rowBytes + (sx >> 1), word = start + (k & ~1);
+          const stored = mem[word]! << 8 | mem[word + 1]!;
+          let add = (bank & 0x0f) * 0x1111;
+          if (clear) for (let nibble = 0xf000; nibble; nibble >>= 4) if (!(stored & nibble)) add &= ~nibble;
+          const n = ((stored + add) >> (12 - 4 * ((k & 1) * 2 + (sx & 1)))) & 0x0f;
+          if (n === 0 && clear) continue;
+          colour = (bank & 0xf0) | n;
         } else {
           colour = mem[row + sx]!;
           if (colour === 0 && clear) continue;
         }
         this.pixels[py * WIDTH + px] = colour;
       }
+      // A defect of the original, kept: routine 0xD578 loses the pixel shift when it fills bit 6 of the colour from
+      // the bank of an opaque four-bit picture, so that bit lands up to 15 pixels to the left of the picture.
+      const shift = x & 15, from = Math.max(x, x1), to = Math.min(x + width - 1, x2);
+      if (type === 0x12 && shift && bank & 0x40 && to >= from) this.shiftBit6(py * WIDTH, from, to, shift, under);
     }
   }
 
+  private shiftBit6(row: number, from: number, to: number, shift: number, under: Uint8Array): void {
+    for (let px = from; px <= to; px++) this.pixels[row + px] = (this.pixels[row + px]! & ~0x40) | (under[px]! & 0x40);
+    for (let at = row + from - shift; at <= row + to - shift; at++) if (at >= 0) this.pixels[at] = this.pixels[at]! | 0x40;
+  }
+
   /** the palette in VM memory ([R, G, 0, B] per colour, seven bits each) as RGBA */
-  rgba(r: Ram, out = new Uint8ClampedArray(WIDTH * HEIGHT * 4)): Uint8ClampedArray {
+  rgba(r: Ram, other?: { pixels: Uint8Array; palette: Uint8Array }): Uint8ClampedArray {
+    const out = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
+    const pixels = other?.pixels ?? this.pixels;
+    const palette = other?.palette ?? (r.store as Mem).bytes.subarray(G.palCur, G.palCur + 1024);
     const pal = new Uint8ClampedArray(256 * 3);
-    for (let i = 0; i < 256; i++) {
-      const c = G.palCur + i * 4;
-      pal.set([r.r8(c) * 2, r.r8(c + 1) * 2, r.r8(c + 3) * 2], i * 3);
-    }
-    for (let i = 0; i < this.pixels.length; i++) {
-      const c = this.pixels[i]! * 3;
+    for (let i = 0; i < 256; i++) pal.set([palette[i * 4]! * 2, palette[i * 4 + 1]! * 2, palette[i * 4 + 3]! * 2], i * 3);
+    for (let i = 0; i < pixels.length; i++) {
+      const c = pixels[i]! * 3;
       out.set([pal[c]!, pal[c + 1]!, pal[c + 2]!, 255], i * 4);
     }
     return out;

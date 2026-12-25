@@ -43,9 +43,15 @@ describe.skipIf(!haveData())('Ishar engine (needs data/ishar/amigaaga and the ex
     run(a, 9780);
     expect(sha(a.machine.screen.pixels)).not.toBe(standing);
 
+    // a file the game has open goes with the save (made-up contents)
+    const held = a.machine as unknown as { open: { name: string; data: Uint8Array; at: number } | null };
+    held.open = { name: 'X.DAT', data: Uint8Array.of(1, 2, 3), at: 1 };
     const saved = engine.save(a);
-    expect(saved.length).toBeLessThan(2_500_000);
+    expect(saved.length).toBeLessThan(400_000);
     const b = engine.restore(world, saved);
+    expect(b.machine.openFile()).toEqual(a.machine.openFile());
+    held.open = null;
+    (b.machine as unknown as { open: null }).open = null;
     expect(sha(b.machine.memory)).toBe(sha(a.machine.memory));
     expect(sha(b.machine.screen.pixels)).toBe(sha(a.machine.screen.pixels));
     run(a, 9900);
@@ -57,5 +63,40 @@ describe.skipIf(!haveData())('Ishar engine (needs data/ishar/amigaaga and the ex
     while (c.machine.ticks < 9900) engine.step(c, []);
     expect(sha(c.machine.screen.pixels)).not.toBe(sha(a.machine.screen.pixels));
     console.log(`save size ${saved.length} bytes`);
+  }, 120_000);
+
+  // the movement pad and the game's disk menu, as screen coordinates
+  it('saves and loads through the game\'s own disk menu', () => {
+    const s = engine.newGame(engine.load(files, 'ishar-amiga-aga') as ReturnType<typeof engine.newGame>['world'], 1);
+    run(s, 9950);
+    const press = (cmd: Cmd) => engine.step(s, [cmd]);
+    const wait = (n: number) => { for (let i = 0; i < n; i++) engine.step(s, []); };
+    const click = (x: number, y: number) => {
+      press({ t: 'mouse', x, y, buttons: 1 }); wait(5); press({ t: 'mouse', x, y, buttons: 0 }); wait(300);
+    };
+    const type = (text: string) => {
+      for (const c of text) { engine.step(s, [{ t: 'key', code: c.charCodeAt(0), down: true }, { t: 'key', code: c.charCodeAt(0), down: false }]); wait(15); }
+      wait(200);
+    };
+    /** the compass at the top right */
+    const compass = () => {
+      const p = s.machine.screen.pixels, rows: number[] = [];
+      for (let y = 10; y < 45; y++) rows.push(...p.subarray(y * 320 + 262, y * 320 + 316));
+      return sha(Uint8Array.from(rows));
+    };
+    const before = compass();
+    click(308, 58); click(133, 146); click(266, 157);   // disk, save, accept the fee
+    type('ab\r');
+    type('\r');                                          // "insert the save disk"
+    wait(300);
+    expect([...s.machine.files].map(([k, v]) => [k, v.length])).toEqual([['AB.SAV', 5216]]);
+    click(266, 108);                                    // turn left
+    expect(compass()).not.toBe(before);
+    click(308, 58); click(160, 154);                    // disk, load
+    type('ab\r');
+    type('\r');
+    wait(600);
+    expect(s.halted).toBeNull();
+    expect(compass()).toBe(before);
   }, 120_000);
 });

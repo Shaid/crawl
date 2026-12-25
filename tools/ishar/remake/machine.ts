@@ -16,10 +16,29 @@ export interface Install {
 }
 export const fromBase64 = (s: string): Uint8Array => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
-/** `keys` are presses waiting; `held` is the one down now, with the frames it stays down */
-export interface Input { x: number; y: number; buttons: number; keys: number[]; held: number; hold: number }
-/** frames a press is held: long enough for scripts that poll once a pass */
+/**
+ * The keyboard and mouse as the interpreter sees them. A character key is the value its routine returns (the printed
+ * character, or its codes for the other keys); `down` lists the keys held, newest last. `pressed` are presses no
+ * blocking read has taken yet; `taps` are key strokes given without a release. `click` keeps buttons pressed and
+ * released between two frames until a frame has seen them.
+ */
+export interface Input {
+  x: number; y: number; buttons: number; click: number;
+  down: { key: number; age: number; released: boolean }[]; pressed: number[]; taps: number[]; shift: number;
+}
+/** frames a key stays down at least, so that a script polling once a pass sees a short stroke */
 const HOLD = 4;
+const freshInput = (): Input => ({ x: 160, y: 100, buttons: 0, click: 0, down: [], pressed: [], taps: [], shift: 0 });
+/**
+ * A pass that cannot finish yet: a blocking read with nothing typed (`forKey`), or a script that spins on the
+ * keyboard or mouse until they change (the original's loops do, its input moving under them).
+ */
+class NeedInput extends Error {
+  readonly forKey: boolean;
+  constructor(forKey: boolean) { super('waiting for input'); this.forKey = forKey; }
+}
+/** input reads in one pass before it is taken to be a wait */
+const SPIN = 400;
 
 // room above the script memory base for what Ishar's main script asks for
 const MEMORY = 0x600000;
@@ -29,7 +48,15 @@ export class Machine {
   readonly memory = new Uint8Array(MEMORY);
   readonly vm: Vm;
   readonly screen = new Screen();
-  readonly input: Input = { x: 160, y: 100, buttons: 0, keys: [], held: 0, hold: 0 };
+  readonly input: Input = freshInput();
+  /** the pass is waiting for input: what it had drawn, and every input answer it has been given so far */
+  waiting: { pixels: Uint8Array; palette: Uint8Array; answers: number[]; forKey: boolean; seen: string } | null = null;
+  private answers: number[] = [];
+  private at = 0;
+  private fresh = 0;
+  private presses: number[] = [];
+  /** counts changes to `files` */
+  disk = 0;
   /** files the scripts wrote, over the user's own (never written back) */
   readonly files = new Map<string, Uint8Array>();
   /** what the scripts asked for that is not done yet, by name: count */
@@ -50,6 +77,20 @@ export class Machine {
   }
 
   private note(what: string): void { this.missing.set(what, (this.missing.get(what) ?? 0) + 1); }
+
+  /** an input answer: the recorded one while a pass is played again, else the live one */
+  private read(live: () => number): number {
+    if (this.at < this.answers.length) return this.answers[this.at++]!;
+    if (++this.fresh > SPIN) throw new NeedInput(false);
+    const v = live();
+    this.answers.push(v);
+    this.at++;
+    return v;
+  }
+  private inputSeen(): string {
+    const i = this.input;
+    return `${i.down.at(-1)?.key ?? 0},${i.buttons | i.click},${i.x},${i.y},${i.shift}`;
+  }
 
   private script(name: string): ScriptFile | undefined {
     const s = this.install.scripts[baseName(name)];
@@ -91,25 +132,39 @@ export class Machine {
       },
       // one buffer: presenting and copying between the two screens have nothing to do
       presentRect: () => {},
-      call: name => {
+      call: (name, ...args) => {
+        if (name === 'fileDelete') {
+          if (this.files.delete(this.vm.cstring(args[0]!).replace(/^.*[/\\:]/, '').toUpperCase())) this.disk++;
+          return;
+        }
         const silent = ['frameWait', 'driverPoll', 'copyRect', 'flip', 'waitBeam', 'vsync', 'setPalette', 'scriptLoaded',
           'scriptMoved', 'entityMoved', 'cursorSave', 'cursorErase', 'cursorDraw', 'cursorShape', 'linePalette'];
         if (!silent.includes(name)) this.note(name);
       },
       query: name => {
+        const i = this.input;
         switch (name) {
-          case 'mouseX': return this.input.x;
-          case 'mouseY': return this.input.y;
-          case 'mouseButtons': return this.input.buttons;
-          // the original reads the keyboard matrix: the character stays as long as the key is down
-          case 'inkey': return this.input.held;
-          case 'getKey': case 'waitKey': {
-            const k = this.input.held || this.input.keys.shift();
-            this.input.held = 0;
-            // a blocking read with nothing typed: answered with Enter for now
-            if (k === undefined) { this.note('blockingKey'); return 13; }
-            return k;
+          case 'mouseX': return this.read(() => i.x);
+          case 'mouseY': return this.read(() => i.y);
+          case 'mouseButtons': return this.read(() => i.buttons | i.click);
+          // the original reads the keyboard matrix: the newest key still held
+          case 'inkey': return this.read(() => i.down.at(-1)?.key ?? 0);
+          case 'shiftKey': return this.read(() => i.shift);
+          case 'joy': case 'joyKey': return 0;   // no joystick in port
+          case 'drive': return 0;                  // one drive, the current one
+          // routine 0x2CE0: free bytes of the disk / 1000 - 2; the emulated disk is an 880 KB floppy
+          case 'driveFree': {
+            let used = 0;
+            for (const data of this.files.values()) used += data.length;
+            return Math.max(0, Math.floor(Math.max(0, 901120 - used) / 1000) - 2);
           }
+          // a blocking read: the original waits for a key to go down and come up again
+          case 'getKey': case 'waitKey':
+            return this.read(() => {
+              const k = this.presses.shift();
+              if (k === undefined) throw new NeedInput(true);
+              return k;
+            });
           case 'randomSeed': this.rng = (Math.imul(this.rng, 0x41c64e6d) + 12345) >>> 0; return this.rng >>> 16;
           case 'fileExists': return findFile(this.vm.cstring(this.vm.strA)) ? 0 : 1;
           case 'hours': case 'minutes': case 'seconds': return 0;
@@ -117,11 +172,11 @@ export class Machine {
         }
       },
       script: name => this.script(name),
-      fileOpen: (name, mode) => {
+      fileOpen: (name, create) => {
         const n = name.replace(/^.*[/\\:]/, '').toUpperCase();
-        let data = findFile(name);
-        if (mode & 0x100) data = new Uint8Array(0);
-        if (!data) { if (mode & 0x200) data = new Uint8Array(0); else { this.note(`open ${n}`); return -1; } }
+        let data = create ? new Uint8Array(0) : findFile(name);
+        if (!data) { this.note(`open ${n}`); return -1; }
+        if (create) { this.files.set(n, data); this.disk++; }
         this.open = { name: n, data: data.slice(), at: 0 };
         return 1;
       },
@@ -141,6 +196,7 @@ export class Machine {
         f.data = next;
         f.at += data.length;
         this.files.set(f.name, next);
+        this.disk++;
       },
       fileClose: () => { this.open = null; },
       fileSeek: (_, offset) => { if (this.open) this.open.at = offset; },
@@ -152,14 +208,31 @@ export class Machine {
     const i = this.input;
     i.x = Math.max(0, Math.min(319, Math.round(x)));
     i.y = Math.max(0, Math.min(199, Math.round(y)));
+    i.click |= buttons & ~i.buttons;
     i.buttons = buttons;
   }
+  keyDown(key: number): void {
+    const i = this.input;
+    i.down = i.down.filter(d => d.key !== key);
+    i.down.push({ key, age: 0, released: false });
+    i.pressed.push(key);
+    if (i.pressed.length > 32) i.pressed.shift();
+  }
+  keyUp(key: number): void {
+    for (const d of this.input.down) if (d.key === key) d.released = true;
+  }
+  /** a whole key stroke */
+  tap(key: number): void { this.input.taps.push(key); }
+
+  /** the file the scripts have open, for tools */
+  openFile() { return this.open; }
 
   /** everything outside memory and the picture that a save needs */
   snapshot() {
     const { d5, d6, d7 } = this.vm;
     return { d5, d6, d7, rng: this.rng, ticks: this.ticks, frames: this.frames, halted: this.halted,
-      input: { ...this.input, keys: [...this.input.keys] } };
+      input: structuredClone(this.input),
+      open: this.open ? { name: this.open.name, at: this.open.at, data: [...this.open.data] } : null };
   }
   resume(s: ReturnType<Machine['snapshot']>): void {
     this.vm.d5 = s.d5;
@@ -169,8 +242,21 @@ export class Machine {
     this.ticks = s.ticks;
     this.frames = s.frames;
     this.halted = s.halted;
-    Object.assign(this.input, s.input, { keys: [...s.input.keys] });
-    this.open = null;
+    Object.assign(this.input, structuredClone(s.input));
+    this.open = s.open ? { name: s.open.name, at: s.open.at, data: Uint8Array.from(s.open.data) } : null;
+    this.waiting = null;
+  }
+
+  /** the keys held now: strokes start one at a time, a key up between two, and short ones last `HOLD` frames */
+  private keyboard(): void {
+    const i = this.input;
+    for (const d of i.down) d.age++;
+    i.down = i.down.filter(d => !d.released || d.age <= HOLD);
+    if (!i.down.length && i.taps.length) {
+      const k = i.taps.shift()!;
+      this.keyDown(k);
+      this.keyUp(k);
+    }
   }
 
   /** one video frame (1/50 s): the interrupt's work, then a pass of the script loop when its wait is over */
@@ -178,48 +264,106 @@ export class Machine {
     if (this.halted) return;
     const r = this.vm.ram;
     this.ticks++;
-    // one frame up between two presses
-    const i = this.input;
-    if (i.hold > 0) { if (--i.hold === 0) i.held = 0; }
-    else if (i.keys.length) { i.held = i.keys.shift()!; i.hold = HOLD; }
+    this.keyboard();
     if (r.r8(G.tickCount) < 0xff) r.w8(G.tickCount, r.r8(G.tickCount) + 1);
     this.interrupt();
-    if (r.r8(G.tickCount) < r.r8(G.frameTicks)) return;
+    if (this.waiting) {
+      // go on only when there is something new to give
+      if (this.waiting.forKey ? !this.input.pressed.length : this.waiting.seen === this.inputSeen()) return;
+    } else if (r.r8(G.tickCount) < r.r8(G.frameTicks)) return;
+    this.pass();
+    this.input.click = 0;
+  }
+
+  /**
+   * One pass of the script loop. A pass that has to wait for input is undone, and played again from the same state
+   * once there is more, with the input it has already had answered as before.
+   */
+  private pass(): void {
+    const mem = this.vm.ram.store as Mem;
+    const before = {
+      pixels: this.screen.pixels.slice(), d5: this.vm.d5, d6: this.vm.d6, d7: this.vm.d7, rng: this.rng, disk: this.disk,
+      files: new Map(this.files), open: this.open ? { ...this.open } : null,
+    };
+    this.answers = this.waiting?.answers ?? [];
+    this.at = 0;
+    this.fresh = 0;
+    // keys pressed before a blocking read started do not count
+    this.presses = this.waiting ? this.input.pressed : [];
+    this.input.pressed = [];
+    mem.journal = [];
     try {
       this.frame();
       this.frames++;
+      mem.journal = null;
+      this.waiting = null;
     } catch (e) {
+      if (e instanceof NeedInput) {
+        const palette = mem.bytes.slice(G.palCur, G.palCur + 1024), pixels = this.screen.pixels.slice();
+        mem.rollback();
+        this.screen.pixels.set(before.pixels);
+        Object.assign(this.vm, { d5: before.d5, d6: before.d6, d7: before.d7 });
+        this.rng = before.rng;
+        this.disk = before.disk;
+        this.files.clear();
+        for (const [k, v] of before.files) this.files.set(k, v);
+        this.open = before.open;
+        this.waiting = { pixels, palette, answers: this.answers, forKey: e.forKey, seen: this.inputSeen() };
+        return;
+      }
+      mem.journal = null;
       if (e instanceof VmSignal && e.kind === 'restart') { this.boot('MAIN'); return; }
       if (e instanceof VmSignal) { this.halted = e.kind; return; }
       this.halted = `${(e as Error).message} (entity ${this.vm.d5}, code ${this.vm.a3.toString(16)})`;
     }
   }
 
-  /** one pass of the script loop (the comparison tool wraps this) */
-  protected frame(): void { runFrame(this.vm); }
+  /** the picture to show, with the palette of the moment it was drawn */
+  rgba(): Uint8ClampedArray {
+    return this.waiting
+      ? this.screen.rgba(this.vm.ram, this.waiting)
+      : this.screen.rgba(this.vm.ram);
+  }
+
+  /** wraps each pass of the script loop, for the comparison tool */
+  around: ((pass: () => void) => void) | null = null;
+  private frame(): void {
+    if (this.around) this.around(() => runFrame(this.vm));
+    else runFrame(this.vm);
+  }
 
   private interrupt(): void {
     const r = this.vm.ram;
     if (r.r8(G.palSpeed) !== 0) {
-      r.w8(0xb5f3, r.r8(0xb5f3) - 1);
-      if (r.r8(0xb5f3) === 0) {
-        r.w8(0xb5f3, r.r8(0xb5f2));
+      r.w8(G.palCountdown, r.r8(G.palCountdown) - 1);
+      if (r.r8(G.palCountdown) === 0) {
+        r.w8(G.palCountdown, r.r8(G.palPeriod));
         fadeStep(this.vm);
         r.w8(G.palSpeed, r.r8(G.palSpeed) - 1);
       }
     }
-    // the interrupt redraws the pointer and frees the two locks the frame end takes on it
+    // the mouse pointer (the interpreter's vertical blank routine at 0xADE6); its two locks are free between passes
     r.w8(G.mouseBusy, 0xff);
-    r.w8(G.mouseLock, 0);
-    // the mouse pointer: switched on it is shown from the next frame; a click stays latched for a while
     const state = r.r8s(G.mouseState);
-    if (state < 0 || state === 0) return;
-    if (state === 2) r.w8(G.mouseState, 1);
-    if (this.input.buttons) { r.w8(G.mouseKey, this.input.buttons); r.w8(G.mouseKeyTimer, 0x28); }
+    if (state < 0) return;
+    if (state === 0) {
+      r.w8(G.mouseState, 0xff);
+      r.w32(G.mouseLast, 0xffffffff);
+      r.w8(G.mouseLock, 0);
+      return;
+    }
+    const buttons = this.input.buttons | this.input.click;
+    if (buttons) { r.w8(G.mouseKey, buttons); r.w8(G.mouseKeyTimer, 0x28); }
     const t = r.r8(G.mouseKeyTimer);
     if (t) {
       r.w8(G.mouseKeyTimer, t - 1);
       if (t === 1) r.w8(G.mouseKey, 0);
     }
+    const at = this.input.x * 0x10000 + this.input.y;
+    if (r.r8(G.mouseLock) !== 0 || at !== r.r32(G.mouseLast)) {
+      r.w32(G.mouseLast, at);
+      r.w8(G.mouseState, 1);
+    }
+    r.w8(G.mouseLock, 0);
   }
 }
