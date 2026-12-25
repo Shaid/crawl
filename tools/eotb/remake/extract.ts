@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { parsePak } from './pak.ts';
 import { decompressLCW } from '../lcw.ts';
 import { parseInfLevelData } from '../decode-inf.ts';
+import { monsterPages } from './play.ts';
 
 /** the common Kyra bitmap header: u16 size, u16 type (0 raw, 4 LCW), u32 unpacked size, u16 palette size */
 export function unpack(data: Uint8Array): Uint8Array {
@@ -80,6 +81,7 @@ export function graphics(files: Map<string, Uint8Array>) {
   const b64 = (a: Uint8Array) => Buffer.from(a).toString('base64');
   const pages = new Set(['DOOR', 'ITEML1', 'ITEMS1', 'ITEMICN', 'PLAYFLD', 'INVENT', 'CHARGENA']), dats = new Set<string>();
   for (const l of levelFiles(files)) {
+    for (const m of monsterPages(l.inf)) pages.add(m.page);
     for (const r of parseInfLevelData(l.inf).decorationLoads) {
       pages.add(r.cpsFile.toUpperCase().replace(/\..*$/, ''));
       dats.add(r.decFile.toUpperCase());

@@ -6,7 +6,8 @@ import oracle
 from oracle import Emu, poke, w16, UcError, DS, SCRIPT
 
 SCENE_STUBS = ({'draw': ('182c:063b', 6), 'mirror': ('182c:0681', 6), 'clip': ('2de7:02fe', 5),
-                     'monsters': ('679a:0d1b', 1), 'objects': ('679a:19c4', 1), 'portal': ('679a:1d20', 1)})
+                     'scale': ('27a6:0ffa', 4), 'grey': ('182c:06c7', 6), 'greymirror': ('182c:070d', 6),
+                     'recolour': ('0000:0500', 2), 'objects': ('679a:19c4', 1), 'portal': ('679a:1d20', 1)})
 TEMP = 0x7000
 
 def s8(r, lo, hi, n):
@@ -52,7 +53,7 @@ def unit(r, level):
     for i, rec in recs.items():
         p.append(poke(0x8dd0 + 14 * i, *rec))
     for b in set(cells):
-        p.append(poke(0xb894 + 9 * b, *[r.randrange(n_walls) for _ in range(4)], 0, heads.get(b, 0), 0, 0, 0))
+        p.append(poke(0xb894 + 9 * b, *[r.randrange(n_walls) for _ in range(4)], r.choice([0, 1, 2]), heads.get(b, 0), 0, 0, 0))
     ptrs = []
     for t in range(36):
         ptrs += far(r.choice([0xa9c6, 0xefb9, 0xefd0]), DS) if r.random() < 0.7 else [0, 0, 0, 0]
@@ -70,6 +71,8 @@ def unit(r, level):
     p.append(poke(0x716e, *s8(r, -2, 6, 30)))
     p.append(poke(0x714e, *[r.randrange(0, 40) for _ in range(32)]))
     p.append(poke(0x7106, *words([r.randrange(0, 176) for _ in range(20)])))
+    p.append(poke(0xb802 - 4, *[b for _ in range(38) for b in far(8 * r.randrange(SHAPES), SCRIPT)]))
+    p.append(poke(0xdcfc, *far(8 * r.randrange(SHAPES), SCRIPT)))
     for o in (0xef, 0xf1, 0xf3, 0xf5):
         p.append(w16(o, r.randrange(0, 120)))
     p.append(poke(0x6f86, *[r.choice([0xff, 0xff, r.randrange(18)]) for _ in range(18)]))
@@ -79,6 +82,26 @@ def unit(r, level):
     p.append(poke(0x19e5, *words([r.randrange(-60, 230) for _ in range(18)])))
     p.append(poke(0x1a2b, *[r.randrange(4) for _ in range(16)]))
     p.append(poke(0x181f, *[r.randrange(0, 12) for _ in range(40)]))
+    # monsters on the visible blocks
+    p.append(w16(0x8102, 1))
+    p.append(poke(0x80d2, 0, 5, 0, 0))
+    p.append(poke(0x6fbe, *s8(r, 0, 2, 3)))
+    p.append(poke(0x7001, *[v for _ in range(4) for v in r.sample(range(5), 5)]))
+    for t in (0x6fc1, 0x6fe1):
+        p.append(poke(t, *[r.choice([1, -1]) * r.randrange(1, 5) for _ in range(32)]))
+    p.append(poke(0x7015, *s8(r, -9, 9, 3)))
+    for t in range(6):
+        p.append(poke(0x1a3b + 27 * t + 0xe, r.choice([0, 2, 1])))
+        p.append(poke(0x1a3b + 27 * t + 0x15, r.choice([0, 1])))
+    mons = [0] * 18
+    for i in range(30):
+        c = r.randrange(18)
+        b = cells[c] if r.random() < 0.6 else r.randrange(1024)
+        if b in cells:
+            mons[cells.index(b)] += 1
+        rec = [r.randrange(6), i, b & 255, b >> 8, r.randrange(5), r.randrange(4), r.randrange(2), r.randrange(2), 0, 0,
+               r.choice([0, 0, 0xfe, 0xff]), 0] + [0] * 10 + [r.choice([0, 0, 2]), r.randrange(256)] + [0] * 4
+        p.append(poke(0x8a82 + 28 * i, *rec))
     # shapes: headers in a side buffer, pointed at by the tables
     script = bytearray(0x400)
     for i in range(SHAPES):
@@ -146,7 +169,7 @@ def main():
         except (UcError, RuntimeError):
             failed += 1
             continue
-        v['calls'] = [c for c in calls if c[0] in ('draw', 'mirror', 'clip')]
+        v['calls'] = [c for c in calls if c[0] in ('draw', 'mirror', 'clip', 'scale', 'grey', 'greymirror')]
         vectors.append(v)
     with gzip.GzipFile(out_path, 'wb', mtime=0) as f:
         f.write(json.dumps(vectors, separators=(',', ':')).encode())

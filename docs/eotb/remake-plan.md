@@ -35,6 +35,12 @@ with party panels, inventory page, hands, floor places and movement buttons; par
 else a labelled stand-in. Not done: using items, plate / throw clicks, camp button, compass needle, the game's fonts and
 message texts.
 
+## Round 3 (done)
+
+Timer scheduler, monster groups (notice, move, turn, strike), monster damage, death and drops, party melee, monsters in
+the view. `dosvga/game-rules.md` § 11. Next: use of the other items (bows, throwing, food, potions), experience,
+character timers, compass needle, button dispatcher, level revisit against the original.
+
 ## Rules work list
 
 1. Items: records, block lists, `items.*` routines, niches, plates, pointer / inventory (the most frequent script calls).

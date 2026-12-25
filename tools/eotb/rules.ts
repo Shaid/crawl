@@ -176,15 +176,6 @@ export class Game {
     if (dir === -1 && this.blockFlags(block) & 1) return;
     this.startDoor(block, dir);
   }
-  /** one game tick: the clock and the door timer. That the game compares `due <= clock` is a hypothesis (scheduler not traced). */
-  tick() {
-    this.w32(A.clock, (this.u32(A.clock) + 1) >>> 0);
-    if (this.doorBusy() && this.u32(A.doorTimer + 8) <= this.u32(A.clock)) {
-      const b = this.u16(A.doorTimer + 0xc);
-      this.w32(A.doorTimer + 8, (this.u32(A.clock) + this.u32(A.doorTimer + 4)) >>> 0);
-      this.doorStep(b);
-    }
-  }
 }
 
 // ---- clicks on the wall in front (222e:0933 -> 0896 -> handler by the wall's special type) ----

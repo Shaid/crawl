@@ -97,11 +97,14 @@ The new game starts on level 1, block 490, facing north (1acd:1040).
 
 ## 6. Not traced
 
-Monster, character creation, combat and spell routines; using an item; the timer scheduler and clock rate.
+Character creation, experience and spell routines; launchers, thrown weapons, food, potions and scrolls; flying objects.
+
+> **Correction (round 3):** monster turns, melee both ways, the timer scheduler and the clock rate were listed here; they
+> are in section 11.
 
 ## 7. Not ported in level entry
 
-Monster shapes and timers, and the reload of a visited level (the engine keeps the level's walls and monsters and
+The reload of a visited level (monster pictures and timers are ported now, section 11; the engine keeps the level's walls and monsters and
 recounts them, as 65e5:109d does; *code*, not compared with the original).
 
 ## 8. Items (*harness*; `items.ts`, `rules_oracle/items.py`)
@@ -121,8 +124,12 @@ records, 12 x 2040 level bytes, 3 bytes, 0x60 bytes of item types (DS:AD20). The
 679a:1e18 walks 18 view cells in the order at DS:7278; per cell: column clip (679a:0097) from the walls ahead, then
 decorations (1091), floor and niche items (0ad0), door (1411; four drawing kinds by level range). Compared: every draw
 and clip call with its arguments on 96 synthetic views over all 12 levels, all tables randomised. A clip equal to the
-one in force is ignored: the original re-applies it or not by an unset stack byte. Monsters (0d1b), flying objects
-(19c4) and teleporters (1d20) are not ported.
+one in force is ignored: the original re-applies it or not by an unset stack byte. Monsters (0d1b) are ported (below); flying
+objects (19c4) and teleporters (1d20) are not.
+
+Monsters (679a:0d1b, *harness*): cells below 15 whose block holds monsters; drawn by quarter in the order at DS:7001,
+shrunk once per depth step (27a6:0ffa keeps rows and columns whose index is not 2 modulo 3), mirrored for negative
+poses, pose 5/6 while attacking. The recolour of a flashing monster is compared as a call but drawn normally.
 
 Decoration records (65e5:01c8, *harness*): the `.DAT` chain of 52-byte records is copied to DS:E06A, links renumbered,
 and `wallShape` keeps the 1-based first slot. Where each picture is cut from (*code*, rendered): `DOOR.CPS` with the
@@ -136,3 +143,60 @@ Records of 0x3c bytes from DS:3A62: rectangle at +0x1e (x, y, w, h), far callbac
 remake for presses: 6-9 floor places, 10-13 portraits, 14-17 hands, 22-46 inventory slots, 49 close, 50-55 movement,
 59 wall, 60-61 previous / next member. The original's dispatcher (which list is live on which screen, priority where
 rectangles overlap) is not traced. The view is drawn at screen (0, 0).
+
+## 11. Timers, monsters, melee (*harness* unless marked; `monsters.ts`, `combat.ts`, `rules_oracle/monsters.py`)
+
+Unit vectors are synthetic worlds with every table the routines read replaced by random values. Compared: the data
+segment below `FE00` and the calls with their arguments. A failed run of the original can write over code, so the
+harness starts a new emulator after one. Routines the disassembly lists under segment 19c4 offsets `xxxx` are
+`18e6:(xxxx + 0xde0)` and must be run with that code segment, or their near calls go astray.
+
+### 11.1 Clock and scheduler
+
+- **Clock** DS:8492 (u32): counted by the handler at 2d8f:0055 installed on interrupt 1Ch (BIOS tick, 18.2 Hz) while
+  bit 1 of DS:849E is set. *code*. This settles the rate that was a hypothesis.
+- **Timers**: 16 records of 16 bytes at DS:5BA8: far routine, interval u32, due u32, argument u16, type, active. Count
+  at DS:5CA8. 2414:04e7 runs, in table order, each active record whose due time is **below** the clock, then sets due =
+  clock + interval if it is still active; after the list, the level's script timer (18e6:1410).
+- Records 2..5 run the monster groups (2414:05df -> 18e6:0cc8), 12 the doors (2414:03b4). The `.INF` pairs (picture
+  slot, ticks) before the monster records set the intervals of records `2 + 2*slot` and the next; the second of each
+  starts half an interval late (65e5, *code*).
+- Not ported: records 0, 1, 6..11 (character timers), 13..15.
+- Script timer (18e6:1410): mode byte DS:F51B: 1 = after its time, 2 = after its step count, 3 = after the step count
+  or *before* its time (as compiled). It runs block 0's script with flags 0x20, and if no monster record is dead,
+  removes the first one more than 3 squares away.
+
+### 11.2 Monsters
+
+Record (28 bytes, DS:8A82, 30): +0 type, +1 group, +2 block, +4 quarter (4 = centre), +5 direction, +6 step frame,
++8 mode, +9 wall-follow state, +0xa attack pose, +0xb countdown, +0xc / +0xe hit points maximum / now, +0x10 goal
+block, +0x12 / +0x14 carried items, +0x16 flags, +0x18 delay, +0x19 special uses left.
+
+A group's turn (18e6:0cc8), per living member: notice the party (within 3, ahead or adjacent); a hit one in a mode
+above 0 turns to hunting; then by mode: 0 hunt (special attack, else strike, else approach, and strike again if its
+type flag 8), 1-3 patrol, 5/6 follow a wall, 7 and 10 count down, 4, 8, 9 nothing. Noticing after a party step is
+18e6:0150 (*code*).
+
+Special attacks (18e6:0765) are harnessed as calls: spells, thrown items and the party-wide effects are not carried
+out by the remake.
+
+### 11.3 Melee on the party (18e6:10f3) and character damage (1de8:09b9)
+
+A character is picked by the tables at DS:324B / 325B / 328B; each of the type's attacks rolls 1d20 against the type's
+number less the armour class, damage from the type's dice. -10 hit points is death.
+
+### 11.4 Damage and death of a monster (18e6:0fbe, 0ec3)
+
+At 0 hit points: item +0x12 falls with half chance, item +0x14 always, onto the monster's block; experience is handed
+out (routine not ported); the record leaves the map.
+
+### 11.5 Party melee (1bd2:1001 -> 1de8:0763 -> 0359)
+
+Only the two front members reach (-3 otherwise). The target is the monster ahead chosen by the table at DS:329B (a
+large one first). To hit: 1d20 (+1 with each of two state bits) against a class-and-level number less the armour class,
+strength bonus and, for item kinds 1-3, the item's value. Damage: the type's dice (a second set for large monsters)
+plus strength plus item value. With no monster ahead, a wall of special 0xFF is advanced one step (-2). The hand is
+then busy; the delay passed to the character timer is 0x12 ticks. The remake keeps that delay itself instead of
+porting the timer (*hyp*). Launchers, thrown weapons, scrolls, potions and food are not ported.
+
+Weakest coverage: of 300 attack vectors 60 reach an attack (the rest end in the gates) and 4 kill.

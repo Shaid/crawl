@@ -18,6 +18,8 @@ export const EOTB_KEYMAP: Record<string, { cmd: EotbCmd; repeat: boolean }> = {
   // inventory of member 1 to 4, and back
   Digit1: k({ kind: 'open', char: 0 }), Digit2: k({ kind: 'open', char: 1 }), Digit3: k({ kind: 'open', char: 2 }), Digit4: k({ kind: 'open', char: 3 }),
   Escape: k({ kind: 'close' }), Backspace: k({ kind: 'close' }),
+  // the two front members strike with their main hand
+  KeyF: k({ kind: 'use', char: 0, hand: 0 }), KeyG: k({ kind: 'use', char: 1, hand: 0 }),
   // the two floor places at the party's feet
   KeyZ: k({ kind: 'floor', sub: 0 }), KeyX: k({ kind: 'floor', sub: 1 }),
 };
@@ -42,7 +44,7 @@ export const eotb1Entry: EngineEntry = {
   },
   hints: {
     keymap: EOTB_KEYMAP,
-    help: 'W/S move, A/D sidestep, Q/E turn, Space or a click uses the wall ahead, 1-4 inventory, Esc closes it, Z/X floor at your feet. Portraits, hands, slots, floor and arrows on the screen work by click. No monsters, combat or spells yet.',
+    help: 'W/S move, A/D sidestep, Q/E turn, Space or a click uses the wall ahead, 1-4 inventory, Esc closes it, Z/X floor at your feet, F/G the two front members strike. Portraits, hands, slots, floor and arrows on the screen work by click; a right click on a hand uses its weapon. No bows, throwing, potions, food or spells yet.',
     describeEvent,
     hud: (v: EotbView) => [`level ${v.level} (${v.wallSet})  x ${v.x} y ${v.y}  facing ${'NESW'[v.facing]}`,
       ...(v.doorAhead === null ? [] : [`door ahead: ${v.doorAhead >= 1 ? 'open' : v.doorAhead <= 0 ? 'closed' : 'moving'}`]),

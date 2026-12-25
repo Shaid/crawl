@@ -61,7 +61,19 @@ export function standInParty(g: Game): void {
 /** a rectangle of a 320 x 200 page; x and w in 8-pixel columns */
 export interface Shape { page: string; x: number; y: number; w: number; h: number }
 /** the game keeps far pointers to its shapes in the data segment; here they are these numbers */
-const KIND = { decor: 1, door: 2, button: 3, item: 4 } as const;
+const KIND = { decor: 1, door: 2, button: 3, item: 4, monster: 5 } as const;
+
+/** the two monster picture pages a level's `.INF` names at +47 and +60: {loader number, page name} */
+export function monsterPages(inf: Uint8Array): { kind: number; page: string; base: number }[] {
+  return [0, 1].flatMap(i => {
+    const o = 47 + 13 * i, kind = inf[o]!;
+    let page = '';
+    for (let k = o + 1; k < o + 13 && inf[k]; k++) page += String.fromCharCode(inf[k]!);
+    return kind < 3 && page ? [{ kind, page: page.toUpperCase() + (kind === 2 ? '1' : ''), base: i ? 18 : 0 }] : [];
+  });
+}
+/** the six rectangles of the three monster loaders (65e5:0624, 069e, 0718): words x, y, w, h */
+const MONSTER_RECTS = [0x6930, 0x69c0, 0x6a50] as const;
 const num = (kind: number, i: number) => kind * 0x10000 + i;
 
 /** fill the shape tables of the current level; returns number -> where the picture is (65e5:004f, 65e5:03a2, 6513:0171) */
@@ -93,7 +105,20 @@ export function installShapes(g: Game, inf: Uint8Array, gfx: Gfx): Map<number, S
       }
     }
   }
+  for (const m of monsterPages(inf)) {
+    for (let k = 0; k < 6; k++) {
+      const o = MONSTER_RECTS[m.kind]! + 8 * k;
+      put(S.monsterShapes + 4 * (k + 1 + m.base), num(KIND.monster, m.base + k), { page: m.page, x: g.u16(o), y: g.u16(o + 2), w: g.u16(o + 4), h: g.u16(o + 6) });
+    }
+  }
   return shapes;
+}
+
+/** 27a6:0ffa: the header of a picture shrunk `times` times to two thirds */
+export function shrunk(s: { w: number; h: number }, times: number): { w: number; h: number } {
+  let { w, h } = s;
+  for (let i = 0; i < times; i++) { w = Math.ceil((2 * w) / 3); h = Math.floor((2 * (h + 1)) / 3); }
+  return { w, h };
 }
 
 // ------------------------------------------------------------------ buttons
@@ -101,6 +126,7 @@ export type Press =
   | { kind: 'floor'; sub: number }
   | { kind: 'click' }
   | { kind: 'hand'; char: number; slot: number }
+  | { kind: 'use'; char: number; hand: number }
   | { kind: 'open'; char: number }
   | { kind: 'slot'; slot: number }
   | { kind: 'close' }
@@ -126,7 +152,7 @@ const MOVES: [number, Press][] = [
  * screen, and that a floor place wins over the wall where the two overlap, are read off the callbacks, not traced
  * through the original's dispatcher.
  */
-export function pressAt(g: Game, x: number, y: number, page: boolean): Press | null {
+export function pressAt(g: Game, x: number, y: number, page: boolean, right = false): Press | null {
   for (const [i, p] of MOVES) if (inside(g, i, x, y)) return p;
   for (const i of range(6, 9)) {
     const r = inside(g, i, x, y);
@@ -144,7 +170,9 @@ export function pressAt(g: Game, x: number, y: number, page: boolean): Press | n
   for (const i of [...range(10, 13), 79, 80]) { const r = inside(g, i, x, y); if (r) return { kind: 'open', char: r.arg }; }
   for (const i of [...range(14, 17), 81, 82]) {
     const r = inside(g, i, x, y);
-    if (r) return { kind: 'hand', char: r.arg, slot: y >= g.u16(0x36b0 + 2 * r.arg) ? 1 : 0 };
+    if (!r) continue;
+    const slot = y >= g.u16(0x36b0 + 2 * r.arg) ? 1 : 0;
+    return right ? { kind: 'use', char: r.arg, hand: slot } : { kind: 'hand', char: r.arg, slot };
   }
   return null;
 }

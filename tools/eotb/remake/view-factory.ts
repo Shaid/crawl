@@ -53,7 +53,7 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
     },
     pointer(e) {
       if (e.type !== 'down') return;
-      if (gfx) ctx.command({ kind: 'press', x: Math.floor(e.x / full()), y: Math.floor(e.y / full()) });
+      if (gfx) ctx.command({ kind: 'press', x: Math.floor(e.x / full()), y: Math.floor(e.y / full()), ...(e.button === 'right' ? { right: true } : {}) });
       else if (e.x >= 28 && e.x < 292 && e.y >= 10 && e.y < 190) ctx.command({ kind: 'click' });
     },
     dispose() { /* nothing added to the page */ },

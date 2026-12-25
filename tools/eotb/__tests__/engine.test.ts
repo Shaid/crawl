@@ -75,6 +75,52 @@ describe.skipIf(!have)('EOB1 engine on the retail files', () => {
     expect(walls()).toBe(after);       // and stopped
   });
 
+  let armed: ReturnType<typeof makeEotb1Engine> | null = null;
+  const withItems = (seed: number) => {
+    armed ??= makeEotb1Engine(levelFiles(paks), parseGfx(graphics(paks)));
+    return armed.newGame(armed.load(files, 'dosvga') as ReturnType<typeof world>, seed, { party: 'stand-in' });
+  };
+  it('the monsters of level 1 move on their timers, and hurt a party that stands by them', () => {
+    const st = withItems(3);
+    const g = st.g, at = () => Array.from({ length: 30 }, (_, i) => `${g.u16(A.monsters + 0x1c * i + 2)}/${g.u8(A.monsters + 0x1c * i + 5)}`).join();
+    const before = at();
+    play(st, [], 200);
+    expect(at()).not.toBe(before);
+    // stand the party beside the first living monster
+    const m = Array.from({ length: 30 }, (_, i) => A.monsters + 0x1c * i).find(o => g.u16(o + 2) && g.s16(o + 0xe) > 0)!;
+    const block = g.u16(m + 2), from = (block + 32) & 0x3ff;
+    for (let s = 0; s < 4; s++) { g.w8(g.block(block) + s, 0); g.w8(g.block(from) + s, 0); }
+    g.w16(A.party, from);
+    g.w16(A.dir, 0);
+    const hurt = play(st, [], 600).filter(e => e.type === 'message' && /takes \d+ damage/.test(e.text));
+    expect(hurt.length).toBeGreaterThan(0);
+  });
+
+  it('a front member strikes the monster ahead until it dies; the hand rests between blows', () => {
+    const st = withItems(7);
+    const g = st.g;
+    const i = Array.from({ length: 30 }, (_, k) => k).find(k => g.u16(A.monsters + 0x1c * k + 2) && g.s16(A.monsters + 0x1c * k + 0xe) > 0)!;
+    const m = A.monsters + 0x1c * i, block = g.u16(m + 2), from = (block + 32) & 0x3ff;
+    for (let s = 0; s < 4; s++) { g.w8(g.block(block) + s, 0); g.w8(g.block(from) + s, 0); }
+    g.w16(A.party, from);
+    g.w16(A.dir, 0);
+    const said: string[] = [];
+    let blows = 0;
+    for (let t = 0; t < 3000 && g.s16(m + 0xe) > 0; t++) {
+      for (const e of play(st, [{ kind: 'use', char: 0, hand: 0 }])) if (e.type === 'message') { said.push(e.text); if (/hits for|misses/.test(e.text)) blows++; }
+      for (let c = 0; c < 6; c++) g.w8(A.chars + 0xf3 * c + 0x1b, 60);      // the party is kept alive for the test
+      // a monster that steps aside is put back
+      if (g.u16(m + 2) !== block && g.s16(m + 0xe) > 0) {
+        const old = g.block(g.u16(m + 2)) + 4;
+        g.w8(old, g.u8(old) - 1); g.w16(m + 2, block); g.w8(g.block(block) + 4, g.u8(g.block(block) + 4) + 1); g.w8(m + 4, 4);
+      }
+      if (t < 2) expect(blows).toBeLessThanOrEqual(1);
+    }
+    expect(said.some(s => /hits for/.test(s))).toBe(true);
+    expect(g.s16(m + 0xe)).toBeLessThanOrEqual(0);
+    expect(g.u16(m + 2)).toBe(0);
+  });
+
   it('a script message reaches the event list with its text', () => {
     const st = eng.newGame(world(), 1);
     const ev = play(st, [{ kind: 'click' }]);

@@ -11,3 +11,4 @@ done
 $PY level.py
 $PY items.py
 $PY scene.py
+$PY monsters.py

@@ -9,6 +9,7 @@ import type { VmpData, VmpTileRef } from '../decode-vmp.ts';
 import type { Facing } from '../view-model.ts';
 import type { EotbView } from './engine';
 import type { Gfx } from './levels';
+import { shrunk } from './play.ts';
 
 export interface WallSetJson { numTiles: number; palette: [number, number, number][]; tiles: number[][]; vmp: { header: number; backdrop: [number, boolean, boolean][][]; wallTiles: [number, boolean, boolean][][] } }
 export interface WallSet { vcn: VcnData; vmp: VmpData; palette: [number, number, number][] }
@@ -39,6 +40,26 @@ function blit(out: Image, set: WallSet, page: Uint8Array | undefined, src: Rect,
   }
 }
 
+/** the picture with every third column and row dropped, `times` times, as a page of its own (27a6:0ffa) */
+function shrinkPicture(page: Uint8Array, src: Rect, times: number): { page: Uint8Array; src: Rect } {
+  let pic = new Uint8Array(src.w * src.h), w = src.w, h = src.h;
+  for (let y = 0; y < h; y++) pic.set(page.subarray((src.y + y) * 320 + src.x, (src.y + y) * 320 + src.x + w), y * w);
+  for (let t = 0; t < times; t++) {
+    const out = shrunk({ w: w / 8, h }, 1), nw = out.w * 8, next = new Uint8Array(nw * out.h);
+    for (let y = 0; y < out.h; y++) {
+      const sy = y + (y >> 1);
+      for (let x = 0; x < nw; x++) {
+        const sx = x + (x >> 1);
+        if (sx < w && sy < h) next[y * nw + x] = pic[sy * w + sx]!;
+      }
+    }
+    pic = next; w = nw; h = out.h;
+  }
+  const full = new Uint8Array(320 * h);
+  for (let y = 0; y < h; y++) full.set(pic.subarray(y * w, (y + 1) * w), y * 320);
+  return { page: full, src: { x: 0, y: 0, w, h } };
+}
+
 /** RGBA, 176 x 120 */
 export function drawView(v: EotbView, set: WallSet, gfx: Gfx | null = null): Image {
   const maze = { width: 32, height: 32, cells: Array.from({ length: 1024 }, (_, i) => v.walls.subarray(4 * i, 4 * i + 4)) };
@@ -49,7 +70,13 @@ export function drawView(v: EotbView, set: WallSet, gfx: Gfx | null = null): Ima
   for (const op of v.ops) {
     if (op.op === 'clip') { clip = { x: op.x * 8, y: op.y, w: Math.max(0, op.w * 8), h: Math.max(0, op.h) }; continue; }
     const shape = v.shapes.get(op.ptr);
-    if (shape) blit(out, set, gfx?.pages[shape.page], { x: shape.x * 8, y: shape.y, w: shape.w * 8, h: shape.h }, op.x, op.y, clip, op.mirror);
+    if (!shape) continue;
+    const src = { x: shape.x * 8, y: shape.y, w: shape.w * 8, h: shape.h };
+    const page = gfx?.pages[shape.page];
+    if (op.scale && page) {
+      const small = shrinkPicture(page, src, op.scale);
+      blit(out, set, small.page, small.src, op.x, op.y, clip, op.mirror);
+    } else blit(out, set, page, src, op.x, op.y, clip, op.mirror);
   }
   return out;
 }

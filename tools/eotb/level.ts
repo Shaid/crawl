@@ -4,6 +4,7 @@
  * reload of an already visited level (docs/eotb/dosvga/game-rules.md section 7).
  */
 import { A, type Game } from './rules.ts';
+import { monsterTimers } from './monsters.ts';
 
 export interface LevelHeader { maze: string; wallSet: string; decorationLoads: number; wallMappings: number; end: number }
 
@@ -136,7 +137,9 @@ export function loadLevel(g: Game, level: number, inf: Uint8Array, maz: Uint8Arr
   g.w32(0xf512, (g.u32(A.clock) + ((g.u16(0xf510) << 16) >> 16)) >>> 0);
   g.w16(0xf540, 0);
   for (let i = 0; i < 2; i++) { u8(); p += 12; }     // monster shape slots
-  for (let guard = 0; guard < 64 && u8() !== 0xff; guard++) u8();   // monster timers (not ported)
+  const pairs: [number, number][] = [];                             // monster timers: picture slot, ticks
+  for (let guard = 0; guard < 64; guard++) { const slot = u8(); if (slot === 0xff) break; pairs.push([slot, u8()]); }
+  monsterTimers(g, pairs);
   if (!(g.u16(A.visited) & (1 << (level - 1)))) {
     g.d.fill(0, A.monsters, A.monsters + 0x348);
     for (let i = 0; i < 30; i++) {

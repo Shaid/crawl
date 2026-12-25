@@ -2,8 +2,8 @@
  * What `EOB.EXE` draws over the walls of the first-person view: decorations, door leaves and buttons, floor items,
  * with the game's own order, placement and column clipping (overlay unit 679a: main loop 1e18, clip 0097, door clip
  * 021e, items 0ad0, decorations 1091, doors 1411). Every table is read from the data segment at run time. Checked
- * against the original's draw calls under Unicorn (`rules_oracle/scene.py`). Monsters, flying objects and
- * teleporters are not ported.
+ * against the original's draw calls under Unicorn (`rules_oracle/scene.py`). Flying objects and teleporters are not
+ * ported.
  *
  * Coordinates are view pixels (176 x 120). A shape is named by the far pointer the game would hold; `header` gives the
  * three bytes of its header the placement code reads.
@@ -11,11 +11,11 @@
 import type { Game } from './rules.ts';
 
 export type DrawOp =
-  | { op: 'shape'; ptr: number; x: number; y: number; mirror: boolean }
+  | { op: 'shape'; ptr: number; x: number; y: number; mirror: boolean; /** times the picture is shrunk to 2/3 */ scale?: number; grey?: boolean }
   | { op: 'clip'; x: number; y: number; w: number; h: number };
 /** bytes +1 (height) and +2 (width in 8-pixel columns) of a shape header */
 export interface ShapeHeader { h: number; w: number }
-export type Headers = (ptr: number) => ShapeHeader;
+export type Headers = (ptr: number, scale?: number) => ShapeHeader;
 
 export const S = {
   cellOfs: 0x199d, frontSide: 0x1991, order: 0x7278, sidePtrs: 0x7018,
@@ -23,7 +23,8 @@ export const S = {
   clipFront: 0x6b82, clipSide: 0x6cc6, doorClipL: 0x6f6d, doorClipR: 0x6f79, doorClipX: 0x6f4e,
   depth: 0x1a09, doorType: 0x716e, doorBase: 0x714e, parity: 0xf4bc,
   decor: 0xe06a, decorSize: 52,
-  decorShapes: 0xefd4, doorShapes: 0xfb5e, buttons: 0xa99c, itemShapes: 0xec9a,
+  decorShapes: 0xefd4, doorShapes: 0xfb5e, buttons: 0xa99c, itemShapes: 0xec9a, monsterShapes: 0xb7fe,
+  monsters: 0x8a82, types: 0x1a3b, typeSize: 27,
 } as const;
 
 const sx = (v: number) => (v << 16) >> 16;
@@ -47,7 +48,8 @@ export function drawObjects(g: Game, headers: Headers): DrawOp[] {
 
   const setClip = (x1: number, y1: number, x2: number, y2: number) =>
     ops.push({ op: 'clip', x: sx(x1), y: sx(y1 << 3), w: sx(x2 - x1), h: sx((y2 - y1) << 3) });
-  const shape = (ptr: number, x: number, y: number, mirror = false) => ops.push({ op: 'shape', ptr, x: sx(x), y: sx(y), mirror });
+  const shape = (ptr: number, x: number, y: number, mirror = false, scale = 0, grey = false) =>
+    ops.push({ op: 'shape', ptr, x: sx(x), y: sx(y), mirror, ...(scale ? { scale } : {}), ...(grey ? { grey } : {}) });
 
   /** 679a:0097: the columns (of 22) of cell `c` that the walls in front leave visible */
   const clip = (c: number) => {
@@ -218,6 +220,42 @@ export function drawObjects(g: Game, headers: Headers): DrawOp[] {
     setClip(range[0], 0, range[1], 15);
   };
 
+  /** 679a:0d1b: up to five monsters of the cell, back ones first; further ones are the near picture shrunk */
+  const monsters = (c: number) => {
+    const scale = g.s8(0x6fbe + depth(c)), dir = g.u16(0xfbcc);
+    const block = (g.u16(0xfbca) + g.s8(S.cellOfs + dir * 18 + c)) & 0x3ff;
+    const slots: (number | undefined)[] = [];
+    for (let i = 0; i < 30; i++) {
+      const m = S.monsters + 0x1c * i;
+      if (g.u16(m + 2) === block) slots[g.s8(0x7001 + dir * 5 + g.s8(m + 4))] = m;
+    }
+    for (let k = 0; k < 5; k++) {
+      const m = slots[k];
+      if (m === undefined) continue;
+      const type = S.types + S.typeSize * g.s8(m);
+      const facing = (g.s8(m + 6) << 4) + dir * 4 + g.s8(m + 5);
+      let pose = g.s8((g.u8(type + 0xe) & 2 ? 0x6fc1 : 0x6fe1) + facing);
+      if (scale === 0) {
+        if (g.u8(m + 0xa) === 0xfe) pose = 5;
+        else if (g.u8(m + 0xa) === 0xff) pose = 6;
+      }
+      const which = Math.abs(pose);
+      const ptr = far(g, S.monsterShapes + 4 * (which + (g.u8(m + 7) ? 18 : 0)));
+      const times = Math.max(0, scale);
+      const sub = g.u8(m + 4) === 4 ? 4 : g.s8(0x1a2b + dir * 4 + g.s8(m + 4));
+      const j = (c * 5 + sub) * 2;
+      let x = sx(g.u16(S.altX + 2 * j) + 0x58);
+      let y = sx(g.u16(S.altX + 2 + 2 * j) + 0x7f);
+      if (g.u8(type + 0x15) === 1 && (which === 1 || which > 3)) y += g.s8(0x7015 + scale);
+      const hd = headers(ptr, times);
+      x -= ((hd.w << 3) << 16 >> 16) >> 1;
+      y -= hd.h;
+      x += g.u8(m + 0x17) >> 4;
+      y += g.u8(m + 0x17) & 0xf;
+      shape(ptr, x, y, pose < 0, times, !!(g.u8(m + 0x16) & 2));
+    }
+  };
+
   for (let i = 0; i < 18; i++) {
     const c = g.s8(S.order + i);
     clip(c);
@@ -227,6 +265,7 @@ export function drawObjects(g: Game, headers: Headers): DrawOp[] {
     const head = g.u16(blockOf(c) + 5);
     if (head) items(c, head);
     if (c < 15 && g.u8(0x194b + wall) & 8) door(c);
+    if (c < 15 && g.u8(blockOf(c) + 4) & 7) monsters(c);
   }
   return ops;
 }
