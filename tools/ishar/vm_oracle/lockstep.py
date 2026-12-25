@@ -36,6 +36,12 @@ YES, NO = 0x7E0000, 0x7E0004
 BUFFER_AT, BUFFER = 0x365A, 0x7C0000
 # where the frame waits for the mouse pointer's two locks (B534, B535); on the machine the vertical blank frees them
 LOCKS, LOCK = [0x65E8, 0x65F0, 0x66DA, 0x6C94], (0xB534, 0xB535)
+# the sound driver's entries: not stubbed here, the original's own driver runs in the pass and its variables are
+# compared with the port's. Its two system calls (supervisor state on and off) return at once;
+# what it saves of them (B5A0) and of the timer's vector is not compared.
+for _driver in (0xE3B0, 0xE0BE, 0xE3FC, 0xE40C, 0xE432, 0xE448):
+    CALLS.pop(_driver)
+EXEC = 0x7E1000
 QUIET = [0x1C8A, 0x1C90, 0x1C96, 0x1F9A, 0x1566, 0x338A, *DISK_CHECKS]
 
 
@@ -57,8 +63,14 @@ def main(where):
     uc = Uc(UC_ARCH_M68K, UC_MODE_BIG_ENDIAN)
     uc.ctl_set_cpu_model(R.UC_CPU_M68K_M68000)
     uc.mem_map(0, MEM)
+    # the sound driver runs in the pass as on the machine; what it writes to the chip and the timer goes nowhere
+    uc.mem_map(0xDFF000, 0x1000)
+    uc.mem_map(0xBFD000, 0x2000)
     uc.mem_write(0, pre)
     uc.mem_write(BUFFER_AT, BUFFER.to_bytes(4, "big"))
+    uc.mem_write(4, EXEC.to_bytes(4, "big"))
+    for vector in (EXEC - 0x96, EXEC - 0x9C):
+        uc.mem_write(vector, bytes.fromhex("4e75"))
     uc.mem_write(YES, bytes.fromhex("70004e75" "70ff4e75"))
     calls, state = [], {"why": None, "files": 0}
     values = frame["inputs"]
@@ -168,6 +180,11 @@ def main(where):
             sys.stderr.write("orig write %x=%x size %d pc %x a3 %x op %02x\n" % (at, value & 0xffffffff, size, u.reg_read(REGS["pc"]), a3, u.mem_read(a3, 1)[0]))
         for w in watch.split(","):
             uc.hook_add(UC_HOOK_MEM_WRITE, seen, begin=int(w, 16), end=int(w, 16))
+    cost = [0, 0]
+    if os.environ.get("COST"):
+        # instructions executed in the pass (the stubbed draw routines not counted) and ALIS opcodes dispatched
+        uc.hook_add(UC_HOOK_CODE, lambda *a: cost.__setitem__(0, cost[0] + 1))
+        uc.hook_add(UC_HOOK_CODE, lambda *a: cost.__setitem__(1, cost[1] + 1), begin=0x4D8E, end=0x4D8E)
     try:
         uc.emu_start(LOOP_HEAD, MEM, count=30_000_000)
     except UcError as e:
@@ -186,7 +203,9 @@ def main(where):
             i = next((i for i, (a, b) in enumerate(zip(calls, mine)) if a != b), min(len(calls), len(mine)))
             out["firstCall"] = [i, calls[i:i + 2], mine[i:i + 2], len(mine)]
         after = bytes(uc.mem_read(0, len(post)))
-        diff = [i for i in range(len(post)) if after[i] != post[i] and i not in LOCK and not BUFFER_AT <= i < BUFFER_AT + 4] if after != post else []
+        diff = [i for i in range(len(post)) if after[i] != post[i] and i not in LOCK and not 4 <= i < 8 and not EXEC - 0x100 <= i < EXEC
+                and not 0x78 <= i < 0x7C and not 0xED48 <= i < 0xED4C
+                and not 0xB5A0 <= i < 0xB5A4 and not BUFFER_AT <= i < BUFFER_AT + 4] if after != post else []
         # what a script load leaves behind that the VM does not imitate (see lockstep.ts)
         loose = frame["scratch"] if state["files"] else []
         hit = [i for i in diff if any(a <= i < b for a, b in loose)]
@@ -198,6 +217,8 @@ def main(where):
         if os.environ.get("TRAIL"):
             sys.stderr.write("diff %s\n" % " ".join("%x:%02x/%02x/%02x" % (i, pre[i], after[i], post[i]) for i in diff[:40]))
         out["changed"] = sum(1 for x, y in zip(pre, post) if x != y)
+    if os.environ.get("COST"):
+        sys.stderr.write("cost instr %d opcodes %d draws %d\n" % (cost[0], cost[1], sum(1 for c in calls if c[0] == "blit")))
     print(json.dumps(out))
 
 

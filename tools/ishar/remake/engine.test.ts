@@ -18,7 +18,7 @@ describe.skipIf(!haveData())('Ishar engine (needs data/ishar/amigaaga and the ex
     read: n => install!.file(n),
     size: n => install!.file(n)?.length,
   };
-  const engine = makeEngine(install?.scripts);
+  const engine = makeEngine(install?.scripts, { pacing: false });
 
   const run = (s: State, to: number) => {
     while (s.machine.ticks < to) {
@@ -63,6 +63,46 @@ describe.skipIf(!haveData())('Ishar engine (needs data/ishar/amigaaga and the ex
     while (c.machine.ticks < 9900) engine.step(c, []);
     expect(sha(c.machine.screen.pixels)).not.toBe(sha(a.machine.screen.pixels));
     console.log(`save size ${saved.length} bytes`);
+  }, 120_000);
+
+  it('sounds when the pad is used, and paces passes by the original\'s processor time', () => {
+    const world = engine.load(files, 'ishar-amiga-aga') as ReturnType<typeof engine.newGame>['world'];
+    const a = engine.newGame(world, 1);
+    run(a, 9500);
+    const standing = engine.save(a);
+    const loud = (s: State) => s.machine.heard.splice(0).some(([l]) => l.some(x => Math.abs(x) > 0.01));
+    /** hold the turn button for `ticks` blanks: the times the compass changes, and whether anything sounded */
+    const hold = (ticks: number, pacing: boolean) => {
+      const s = engine.restore(world, standing), m = s.machine;
+      m.pacing = pacing;
+      m.listening = true;
+      for (let i = 0; i < 100; i++) m.tick();
+      loud(s);
+      const compass = () => sha(Uint8Array.from({ length: 35 * 54 }, (_, i) => m.screen.pixels[(10 + Math.floor(i / 54)) * 320 + 262 + (i % 54)]!));
+      let seen = compass(), turns = 0, sounded = 0;
+      m.pointer(303, 108, 0);
+      for (let i = 0; i < 6; i++) m.tick();
+      for (let i = 0; i < 300; i++) {
+        if (i === 0 && ticks) m.pointer(303, 108, 1);
+        if (i === ticks) m.pointer(303, 108, 0);
+        m.tick();
+        if (loud(s)) sounded++;
+        if (compass() !== seen) { seen = compass(); turns++; }
+      }
+      return { turns, sounded };
+    };
+    expect(hold(8, true).turns).toBe(1);
+    // null control: without the processor's time the same hold repeats
+    expect(hold(8, false).turns).toBeGreaterThan(1);
+    const pressed = hold(8, false);
+    expect(pressed.sounded).toBeGreaterThan(0);
+    // null control: a machine that does not listen keeps nothing, and the game runs the same
+    const [x, y] = [engine.restore(world, standing), engine.restore(world, standing)];
+    x.machine.listening = true;
+    for (let i = 0; i < 100; i++) { x.machine.tick(); y.machine.tick(); }
+    expect(x.machine.heard.length).toBeGreaterThan(0);
+    expect(y.machine.heard).toEqual([]);
+    expect(sha(y.machine.memory)).toBe(sha(x.machine.memory));
   }, 120_000);
 
   // the movement pad and the game's disk menu, as screen coordinates

@@ -31,6 +31,8 @@ export class Vm {
   private fin = false;
   /** opcode handlers, filled by the op modules */
   static ops: (OpFn | undefined)[] = [];
+  /** instructions executed since the start, for the engine's time model */
+  executed = 0;
 
   readonly host: Host;
   constructor(store: ByteStore, host: Host) { this.ram = new Ram(store); this.host = host; }
@@ -47,6 +49,7 @@ export class Vm {
     const op = this.u8();
     const fn = Vm.ops[op];
     if (!fn) throw new VmError(`opcode ${op.toString(16)} is not implemented (at ${(this.a3 - 1).toString(16)})`);
+    this.executed++;
     fn(this);
   }
   /** the original's run loop: execute until an instruction stops the activation */

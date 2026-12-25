@@ -1,5 +1,6 @@
 /** The picture: a 320x200 buffer of palette indices and the drawing of the interpreter's bitmap resources. */
 import { G, Mem, type Ram } from '../vm/index.ts';
+import { drawCost, fillCost } from './pacing.ts';
 
 export const WIDTH = 320;
 export const HEIGHT = 200;
@@ -9,8 +10,11 @@ export class Screen {
   /** bitmap types met that are not drawn */
   readonly unknown = new Set<number>();
   constructor(pixels = new Uint8Array(WIDTH * HEIGHT)) { this.pixels = pixels; }
+  /** what the drawing since the start would have cost the machine (see `pacing.ts`) */
+  work = { slots: 0, instructions: 0 };
 
   fill(x1: number, y1: number, x2: number, y2: number, colour: number): void {
+    fillCost(this.work, x2 - x1 + 1, y2 - y1 + 1);
     for (let y = Math.max(0, y1); y <= Math.min(HEIGHT - 1, y2); y++) {
       const from = Math.max(0, x1), to = Math.min(WIDTH - 1, x2);
       if (to >= from) this.pixels.fill(colour, y * WIDTH + from, y * WIDTH + to + 1);
@@ -36,6 +40,7 @@ export class Screen {
     const raw = type === 0x00 || type === 0x02;
     const four = raw || type === 0x10 || type === 0x12;
     if (!four && type !== 0x14 && type !== 0x16 && type !== 0x01) { this.unknown.add(type); return; }
+    drawCost(this.work, type, Math.min(width, x2 - x + 1, x + width - x1), Math.min(height, y2 - y + 1, y + height - y1), mirrored);
     const bank = raw ? 0 : r.r8(at + 6);
     const start = at + (raw ? 6 : 8);
     const clear = type === 0x00 || type === 0x10 || type === 0x14;

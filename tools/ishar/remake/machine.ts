@@ -3,6 +3,12 @@ import {
   G, HEAP_BASE, Mem, Vm, VmSignal, fadeStep, runFrame, startMain, type Host, type ScriptFile,
 } from '../vm/index.ts';
 import { loadHunks } from './image.ts';
+import { passBlanks } from './pacing.ts';
+import { NOISE, PER_FRAME, Paula, SQUARE } from './paula.ts';
+import {
+  effectsBlank, initChannels, musicBlank, musicFade, musicStart, musicTempo, musicVolume, sampleInterrupt,
+  startBlank, startSample, stopSamples, type Chip,
+} from '../vm/sound.ts';
 import { Screen } from './screen.ts';
 
 export interface StoredScript { isMain: boolean; magic: number; spec?: string; data: string }
@@ -52,6 +58,16 @@ export class Machine {
   /** the pass is waiting for input: what it had drawn, and every input answer it has been given so far */
   waiting: { pixels: Uint8Array; palette: Uint8Array; answers: number[]; forKey: boolean; seen: string } | null = null;
   private answers: number[] = [];
+  /** the sound chip; frames of output are kept only while somebody listens */
+  readonly paula: Paula;
+  listening = false;
+  readonly heard: [Float32Array, Float32Array][] = [];
+  /** register writes of the running pass: they reach the chip when the pass is over, and not if it is undone */
+  private asked: Parameters<Chip['write']>[] = [];
+  /** model the time the original's processor and blitter take; off for tools that count frames */
+  pacing = false;
+  /** the first tick at which the next pass may run */
+  private busyUntil = 0;
   private at = 0;
   private fresh = 0;
   private presses: number[] = [];
@@ -73,6 +89,13 @@ export class Machine {
     this.rng = seed >>> 0 || 1;
     loadHunks(install.exe, this.memory);
     this.vm = new Vm(new Mem(this.memory), this.host());
+    // the start-up code loads 2000 bytes of BLANC.SND as the noise waveform, and builds a two-byte square
+    const noise = install.file('blanc.snd')?.subarray(0, 2000) ?? new Uint8Array(2000);
+    this.paula = new Paula(a => {
+      if (a >= NOISE) return noise[a - NOISE] ?? 0;
+      if (a >= SQUARE) return (a - SQUARE) & 1 ? 0xb0 : 0x50;
+      return this.memory[a] ?? 0;
+    }, c => sampleInterrupt(this.vm.ram, this.paula, c));
     this.boot('MAIN');
   }
 
@@ -114,6 +137,10 @@ export class Machine {
     r.w32(G.memEnd, 0);
     const file = this.script(main);
     if (!file) throw new Error(`no script ${main}`);
+    // the start-up code's sound set-up: the four effect channels and the two waveforms it builds
+    initChannels(r);
+    r.w32(0x366a, SQUARE);
+    r.w32(0x366e, NOISE);
     startMain(this.vm, file, HEAP_BASE);
     if (r.r32(G.memEnd) > MEMORY) throw new Error('script memory larger than the VM allows');
   }
@@ -133,6 +160,7 @@ export class Machine {
       // one buffer: presenting and copying between the two screens have nothing to do
       presentRect: () => {},
       call: (name, ...args) => {
+        if (this.soundCall(name, args)) return;
         if (name === 'fileDelete') {
           if (this.files.delete(this.vm.cstring(args[0]!).replace(/^.*[/\\:]/, '').toUpperCase())) this.disk++;
           return;
@@ -231,7 +259,7 @@ export class Machine {
   snapshot() {
     const { d5, d6, d7 } = this.vm;
     return { d5, d6, d7, rng: this.rng, ticks: this.ticks, frames: this.frames, halted: this.halted,
-      input: structuredClone(this.input),
+      input: structuredClone(this.input), busyUntil: this.busyUntil, sound: this.paula.snapshot(),
       open: this.open ? { name: this.open.name, at: this.open.at, data: [...this.open.data] } : null };
   }
   resume(s: ReturnType<Machine['snapshot']>): void {
@@ -243,6 +271,8 @@ export class Machine {
     this.frames = s.frames;
     this.halted = s.halted;
     Object.assign(this.input, structuredClone(s.input));
+    this.busyUntil = s.busyUntil ?? 0;
+    if (s.sound) this.paula.restore(s.sound);
     this.open = s.open ? { name: s.open.name, at: s.open.at, data: Uint8Array.from(s.open.data) } : null;
     this.waiting = null;
   }
@@ -270,8 +300,11 @@ export class Machine {
     if (this.waiting) {
       // go on only when there is something new to give
       if (this.waiting.forKey ? !this.input.pressed.length : this.waiting.seen === this.inputSeen()) return;
-    } else if (r.r8(G.tickCount) < r.r8(G.frameTicks)) return;
+    } else if (r.r8(G.tickCount) < r.r8(G.frameTicks) || (this.pacing && this.ticks < this.busyUntil)) return;
+    const executed = this.vm.executed, { slots, instructions } = this.screen.work;
     this.pass();
+    this.busyUntil = this.ticks + passBlanks(this.vm.executed - executed,
+      { slots: this.screen.work.slots - slots, instructions: this.screen.work.instructions - instructions });
     this.input.click = 0;
   }
 
@@ -292,11 +325,13 @@ export class Machine {
     this.presses = this.waiting ? this.input.pressed : [];
     this.input.pressed = [];
     mem.journal = [];
+    this.asked = [];
     try {
       this.frame();
       this.frames++;
       mem.journal = null;
       this.waiting = null;
+      for (const w of this.asked) this.paula.write(...w);
     } catch (e) {
       if (e instanceof NeedInput) {
         const palette = mem.bytes.slice(G.palCur, G.palCur + 1024), pixels = this.screen.pixels.slice();
@@ -332,6 +367,37 @@ export class Machine {
     else runFrame(this.vm);
   }
 
+  /**
+   * The driver routine a host call of the interpreter runs ('sound' needs none, the blank does its work); false if the
+   * call is not about sound. Its memory writes are the pass's own; its register writes wait for the pass to end.
+   */
+  private soundCall(name: string, args: number[]): boolean {
+    const r = this.vm.ram, chip: Chip = { write: (...w) => { this.asked.push(w); } };
+    switch (name) {
+      case 'sound': return true;
+      case 'sample': startSample(r, chip, args[0]!); return true;
+      case 'stopSound': stopSamples(r, chip); return true;
+      case 'music': musicStart(r, chip); return true;
+      case 'musicFade': musicFade(r, chip); return true;
+      case 'musicVolume': musicVolume(r); return true;
+      case 'musicTempo': musicTempo(r); return true;
+      default: return false;
+    }
+  }
+
+  /** the blank's sound work and one frame of the chip */
+  private sound(): void {
+    const r = this.vm.ram;
+    effectsBlank(r, this.paula);
+    startBlank(r, this.paula);
+    musicBlank(r, this.paula);
+    const left = new Float32Array(PER_FRAME), right = new Float32Array(PER_FRAME);
+    this.paula.frame(left, right);
+    if (!this.listening) return;
+    this.heard.push([left, right]);
+    if (this.heard.length > 25) this.heard.shift();
+  }
+
   private interrupt(): void {
     const r = this.vm.ram;
     if (r.r8(G.palSpeed) !== 0) {
@@ -342,6 +408,7 @@ export class Machine {
         r.w8(G.palSpeed, r.r8(G.palSpeed) - 1);
       }
     }
+    this.sound();
     // the mouse pointer (the interpreter's vertical blank routine at 0xADE6); its two locks are free between passes
     r.w8(G.mouseBusy, 0xff);
     const state = r.r8s(G.mouseState);

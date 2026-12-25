@@ -18,7 +18,7 @@ const OUT = resolve('build/cache/ishar-vm');
 
 export function session() {
   const install = nodeInstall();
-  const engine = makeEngine(install.scripts);
+  const engine = makeEngine(install.scripts, { pacing: false });
   const files = { has: (n: string) => !!install.file(n), read: install.file, size: (n: string) => install.file(n)?.length };
   const world = engine.load(files, 'x') as World;
   return { engine, world, install };

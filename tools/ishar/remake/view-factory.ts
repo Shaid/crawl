@@ -1,6 +1,7 @@
 /** The in-shell view: the VM's picture on the shell's canvas, the pointer and keys handed to the game. */
 import type { SurfaceKey, SurfacePointer, ViewContext, ViewSurface } from '../../remake/registry.ts';
 import type { Cmd, View } from './engine.ts';
+import { SoundQueue } from './paula.ts';
 
 /** Amiga raw codes of the keys that type no character; what they give comes from the interpreter's table */
 const RAW: Record<string, number> = {
@@ -19,6 +20,8 @@ export function isharView(ctx: ViewContext): ViewSurface {
   if (!g) throw new Error('no canvas');
   const image = g.createImageData(320, 200);
   const send = (c: Cmd) => ctx.command(c);
+  const queue = new SoundQueue();
+  const stream = ctx.audio?.stream(queue, { tag: 'ishar', leadMs: 80, chunk: 1024 });
   let buttons = 0, shift = 0, written = 0, view: View | null = null;
   /** characters sent down, by physical key, so that the release matches whatever the layout says then */
   const held = new Map<string, number>();
@@ -35,6 +38,7 @@ export function isharView(ctx: ViewContext): ViewSurface {
       view = v as View;
       image.data.set(view.rgba());
       g.putImageData(image, 0, 0);
+      if (stream) queue.push(view.sound());
       if (view.disk !== written) {
         written = view.disk;
         try { ctx.store?.set(DISK, JSON.stringify(view.files())); } catch { ctx.setStatus('the browser has no room left to keep the game\'s files'); }
@@ -73,6 +77,9 @@ export function isharView(ctx: ViewContext): ViewSurface {
       }
       return true;
     },
-    dispose() { window.removeEventListener('blur', releaseAll); },
+    dispose() {
+      stream?.stop();
+      window.removeEventListener('blur', releaseAll);
+    },
   };
 }

@@ -24,6 +24,8 @@ export interface View {
   waiting: boolean;
   /** changes when the game has written a file */
   disk: number;
+  /** the sound made since the last call, one pair of channel buffers a frame; nothing is kept until it is asked for */
+  sound(): [Float32Array, Float32Array][];
   files(): [string, string][];
   /** the character the interpreter's own table gives for an Amiga raw key code */
   key(raw: number): number;
@@ -110,7 +112,7 @@ function loadedScripts(m: Machine): [number, number][] {
 /** runs of equal bytes as [count - 1, value] pairs */
 
 /** `scripts`: the output of the offline extractor; without it the engine can only detect */
-export function makeEngine(scripts?: Record<string, StoredScript>): Engine<World, State, Cmd, Ev, View> {
+export function makeEngine(scripts?: Record<string, StoredScript>, { pacing = true } = {}): Engine<World, State, Cmd, Ev, View> {
   return {
     id: 'ishar',
     timing: { tickMs: 20 },
@@ -124,6 +126,7 @@ export function makeEngine(scripts?: Record<string, StoredScript>): Engine<World
     },
     newGame(world: World, seed: number): State {
       const machine = new Machine(world.install, seed);
+      machine.pacing = pacing;
       world.base ??= machine.memory.slice();
       return { machine, world, halted: null };
     },
@@ -150,6 +153,7 @@ export function makeEngine(scripts?: Record<string, StoredScript>): Engine<World
         rgba: () => m.rgba(), halted: state.halted, waiting: !!m.waiting, disk: m.disk,
         files: () => [...m.files].map(([k, v]) => [k, toBase64(v)] as [string, string]),
         key: raw => m.memory[KEY_TABLE + raw] ?? 0,
+        sound: () => { m.listening = true; return m.heard.splice(0); },
       };
     },
     save(state: State): Uint8Array {
@@ -171,6 +175,7 @@ export function makeEngine(scripts?: Record<string, StoredScript>): Engine<World
       };
       if (s.v !== 3) throw new Error('unknown save version');
       const machine = new Machine(world.install);
+      machine.pacing = pacing;
       world.base ??= machine.memory.slice();
       machine.memory.set(baseWith(world, s.scripts));
       patch(machine.memory, bytesOf(s.memory));
@@ -186,11 +191,12 @@ export function makeEngine(scripts?: Record<string, StoredScript>): Engine<World
         { area: 'Screen redraw, sprite projection', grade: 'harness' },
         { area: 'Whole frames of the scripts (intro, menu, first steps)', grade: 'harness', note: 'only as far as they were played' },
         { area: 'Vertical blank, mouse and key input', grade: 'code' },
-        { area: 'Frame pacing (processor time of the original)', grade: 'hyp' },
+        { area: 'Frame pacing (processor time of the original)', grade: 'hyp', note: 'measured instruction and blitter counts, assumed A1200 speed' },
         { area: 'Bitmap drawing', grade: 'harness', note: 'every bitmap of the extracted scripts, five placements each' },
         { area: 'Saved games and other files', grade: 'harness', note: 'the game\'s own save and load; the disk is emulated in the shell store' },
         { area: 'Typed input (name entry)', grade: 'code', note: 'played; the keyboard layout for printable keys is the remake choice' },
-        { area: 'Sound and music', grade: 'open' },
+        { area: 'Sound driver: effects, samples, music', grade: 'harness', note: 'register writes and variables on made-up data' },
+        { area: 'Sound output (chip mixing, channel timing)', grade: 'hyp', note: 'no output filter; not compared with a recording' },
       ];
     },
   };

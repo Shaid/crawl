@@ -18,7 +18,7 @@ source is used in `tools/ishar/vm/`; opcode names follow the naming already used
 | Path | What |
 |---|---|
 | `tools/ishar/vm/` | the VM: memory, operands, opcodes, loader, scheduler, screen redraw, static script walk (`decode.ts`), census (`census.ts`), the `0xA1` unpacker |
-| `tools/ishar/vm_oracle/` | Unicorn harness: single instructions and redraws (`gen_vectors.py`), whole frames (`lockstep.ts`), the unpacker (`unpack_check.py`) |
+| `tools/ishar/vm_oracle/` | Unicorn harness: single instructions and redraws (`gen_vectors.py`), sound (`gen_sound.py`), whole frames (`lockstep.ts`), the unpacker (`unpack_check.py`) |
 | `tools/ishar/amigaaga/vm-extract.ts` | offline script extractor (Ishar 1) |
 | `tools/ishar/remake/` | Ishar 1 engine on the shell contract: machine, bitmap drawing, engine, view, shell entry |
 
@@ -32,6 +32,7 @@ npx tsx tools/ishar/remake/script-play.ts --load boot wait:9800 --save start sho
 npx tsx tools/ishar/vm_oracle/lockstep.ts --load start --every 4 click:285x82 wait:200   # whole frames
 npx tsx tools/ishar/vm_oracle/blit.ts --part 1/3     # every bitmap against the original routines (--null)
 cd tools/ishar/vm_oracle && ../../mm2/rules_oracle/.venv/bin/python gen_vectors.py
+cd tools/ishar/vm_oracle && ../../mm2/rules_oracle/.venv/bin/python gen_sound.py  # the sound driver
 ```
 
 The older walkers and the alis-based oracle (`tools/ishar/oracle/`) are untouched; the VM does not build on them.
@@ -42,15 +43,16 @@ The older walkers and the alis-based oracle (`tools/ishar/oracle/`) are untouche
 |---|---|---|
 | Opcodes and operands (Ishar 1) | single instructions under Unicorn against synthetic state: registers, memory writes, calls | 4,196 vectors, all equal; 229 of 230 opcodes (`45`, script load, only by whole frames). Null control: each handler swapped for its neighbour's fails over 95% of the telling vectors |
 | Screen redraw | same, whole redraw routine | about 360 vectors |
-| Whole frames | the original runs one pass over all entities from the VM's own memory image (user's data, scratch only); memory and draw calls compared | all compared passes equal: intro and start; script loads; name entry, save and load; talking, character sheet, map (every pass), an attack on three orcs through the party's death (every 2nd and 8th pass), a walk (every 10th). Null control: 1 flipped byte, 5 of 5 frames reported (first round's tool) |
+| Whole frames | the original runs one pass over all entities from the VM's own memory image (user's data, scratch only), with its own sound driver; memory and draw calls compared | all compared passes equal: intro and start; script loads; name entry, save and load; talking, character sheet, map (every pass), an attack on three orcs through the party's death (every 2nd and 8th pass), a walk (every 10th). Null control: 1 flipped byte, 5 of 5 frames reported (first round's tool) |
 | Bitmap drawing | every bitmap of the 98 scripts: the original converts it as the loader does and draws it (`0x17A4`, `0xD886`, blitter modelled), five placements each, picture against `Screen.blit` | 8,040 of 8,040 equal. Null control: 163 of 165 reported (two pictures show nothing) |
 | The game's own save and load | engine test: disk menu, save under a made-up name, turn, load; the emulated disk answers the free-space question as an empty 880 KB floppy | passes (file written, 5,216 bytes; facing restored) |
 | Unpacker | original routine on the user's 98 scripts | 98 equal, except 14 bytes past the end of the packed data, which are whatever the buffer held before (undefined in the original) |
 | Static walk | every Ishar 1 script from its three header entries | 98 of 98 without failure, 33,971 instructions, 100 opcodes, all implemented. Null control: entries moved one byte give up 107 paths |
+| Sound driver | single calls under Unicorn on made-up data (see "Sound and music"); whole frames with the original's own driver running | all calls equal; frames: 374 passes of a route with samples (four differed only in the saved supervisor-call result at `0xB5A0`, now not compared), 60 across a music start, 150 while it played |
 
-Not verified: frame pacing (the original is slower than one frame per vertical blank when it has much to draw;
-the remake is not), the vertical blank handler as a whole (ported from reading `0x145A`), sound. Not played:
-entering a building, resting, the typed-line operands `b0` / `b1`.
+Not verified: frame pacing against a machine (see below), the vertical blank handler as a whole (ported from
+reading `0x145A`), sound output against a recording. Not played: entering a building, resting, recruiting a member,
+winning a fight, the typed-line operands `b0` / `b1`.
 
 ## What the original does that looks like a mistake
 
@@ -71,6 +73,14 @@ Both are reproduced in `remake/screen.ts`.
   the typed character for the others.
 - A script that waits for input inside one pass (name entry) is run again from the pass's start with the answers
   recorded so far, once per frame, until it goes through.
+- Keys lost in fast typing: the original loses them too. `0x20A8` returns the held character until the matrix is
+  empty, so with a second key down before the first is up the script's wait for "no key" never ends between them
+  (code).
+- Pace: a pass of the script loop takes as long as the processor and blitter need. Measured under Unicorn: about 42
+  68000 instructions per script instruction, about 300 per picture drawn, blitter slots from each picture's size.
+  `remake/pacing.ts` turns them into blanks for an assumed stock A1200 (26,000 instructions and 70,000 blitter
+  slots a blank). Idle passes then run 50 in 100 blanks, a turn takes 19 blanks to show, and a turn button held 80
+  to 320 ms turns once, 800 ms twice. The counts are measured, the machine speed is assumed (hyp).
 - The movement pad: top row sidestep left (266,80), forward (285,82), sidestep right (303,80); bottom row turn
   left (266,108), back (285,112), turn right (303,108).
 
@@ -111,7 +121,8 @@ data file names, the start-up flags the executable sets.
 1. (done) VM, verification, extractor, Ishar 1 boots into the game in Node tests.
 2. (done) Ishar 1 in the shell, input read from the executable, the game's own save and load, bitmap drawing
    equal to the original, whole frames through talk, sheet, map and a fight.
-3. Sound and music (below), the enhanced shared screens if wanted, a full play audit of Ishar 1.
+3. (done) Sound and music, frame pacing, the game's load in the browser.
+   Open from it: the parts of the game not played under comparison.
 4. Ishar 2: title profile, the six handlers, opcode `e6`, vectors for them, extractor, lockstep.
 5. Ishar 3: the new operand kinds and opcodes; its `amiga` and `amigaaga` builds.
 6. Crystals.
@@ -128,7 +139,25 @@ data file names, the start-up flags the executable sets.
 
 ## Sound and music
 
-Nothing plays yet and no extractor was checked. Leads, all hypotheses: scripts start samples with opcodes `9d` /
-`9e` (resource types 1 and 2) and music with `95` / `ac` (type 4) from resources inside script files; `blanc.snd`
-is a silent or filler sample; Ishar 3 has `MUSIC1.DO` / `MUSIC2.DO`. The replay routine in the executable is the
-thing to read.
+Read from the interpreter `T.X` and ported in `vm/sound.ts`; offsets are addresses in the loaded hunks.
+
+| What | Original | Grade |
+|---|---|---|
+| Synthesised effects (`6b`-`6e`) | the opcode fills one of four 16-byte channel records at `0xF70C`; the blank steps length, volume and pitch (`0xAEC4`) and `0x1566` programs the chip: a two-byte square wave, or the first 2000 bytes of `BLANC.SND` as noise | harness |
+| Samples (`9d` / `9e`, `a1`) | resource types 1 and 2 (rate byte, length, data); `0x87FE` / `0xE0BE` start one, period from the table at `0xE17E`; the audio interrupt (`0xE368`) counts the repeats; `0xE3B0` stops | harness |
+| Channel switch-on | three blanks' delay held at `0x3672` (`0x14A8`) | harness |
+| Music (`95` / `ac`, `96`-`98`) | resource type 4: a pattern player in the ProTracker manner (31 instruments from the script's `cd` / `ce` table, 64 rows of 4 channels, effects arpeggio, slides, vibrato, volume, jump, break, speed) with its own fade-in, hold and release (`0xE3FC`-`0xEC76`) | harness |
+| Mixing | `remake/paula.ts`: four looping channels, block latching and interrupts, hard stereo, one frame per blank | hyp |
+
+The harness (`vm_oracle/gen_sound.py`, `vm/__tests__/sound.test.ts`) runs the driver routines under Unicorn on
+made-up tables, samples and patterns: 25 scenarios, 8,361 calls, 10,966 register writes, all equal in writes and
+memory. Null control: skewed made-up tables make over 80% of the telling scenarios differ. Not covered by it: a
+sample rate of 20 (the original reads past its 20-entry table), music speeds that count past tick 31 (the arpeggio
+table ends there), the output filter effect (`E`), the two timer interrupts' delays (the writes are applied at
+once), and the pointer arithmetic of an instrument slot that holds no instrument.
+
+As in the original: stopping samples while music plays clears the wrong byte, so the flag at `0x3672` stays set;
+effect 5 (slide with volume) takes a step of 0x500 more than written; a new tempo resets the tick count.
+
+The sample and music tables and `BLANC.SND` are read from the user's files at run time. Nothing was compared with
+a recording of the machine, and nobody has listened to the output.
