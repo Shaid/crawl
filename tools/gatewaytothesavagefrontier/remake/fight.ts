@@ -52,6 +52,8 @@ export interface Fight {
   result: Result | null;
   /** party words 0x7EE6 and 0x7EE3, and the effects that end with a fight */
   ground: { revive: boolean; noItems: boolean; partySize: number };
+  /** an outdoor fight: the other ground pictures */
+  wild: boolean;
   ending: number[];
   words: Setting['words'];
   /** those the player set to Quick this round (ours: the game keeps them so until Space) */
@@ -290,7 +292,12 @@ export function loadMonsters(json: GameJson, list: Setting['monsters'], difficul
     record[0x147] = slot;
     const base: Character = { record, items: monsterItems(bytes(json.monsters.itm, m.id)), effects: monsterEffects(bytes(json.monsters.spc, m.id)) };
     // the game's limit of combatants of the other side
-    for (let i = 0; i < m.count && out.length < 63; i++) out.push({ ...copyOf(base), monster: true, picture: m.picture });
+    // every copy after the first gets its items and effects in reverse order (0x2CE6A prepends them)
+    for (let i = 0; i < m.count && out.length < 63; i++) {
+      const c = copyOf(base);
+      if (i) { c.items.reverse(); c.effects.reverse(); }
+      out.push({ ...c, monster: true, picture: m.picture });
+    }
     slot++;
   }
   return out;
@@ -311,7 +318,7 @@ export function startFight(s: Setting): Fight {
   const field = placeAll(env, s.place as Encounter, map, fighters);
 
   const f: Fight = { who: people, fighters, battle: null as unknown as turns.Battle, asking: 'turn', actor: -1, from: null, pending: {}, target: -1, log: [], result: null,
-    ground: { ...s.ground, partySize: party.length }, words: s.words, quick: [], casting: null,
+    ground: { ...s.ground, partySize: party.length }, words: s.words, quick: [], casting: null, wild: !s.place.dungeon,
     ending: Array.from(fixed(s.json).data.subarray(AFTER_EFFECTS, AFTER_EFFECTS + 20)),
     json: s.json,
   };
@@ -692,7 +699,9 @@ export function fightView(f: Fight, json: GameJson): FightView {
     for (let col = 0; col < WINDOW_SQUARES; col++) {
       const x = v.x + col, y = v.y + row;
       const kind = x >= 0 && x < 50 && y >= 0 && y < 25 ? b.map[y * 50 + x] : 0;
-      ground.push(kind ? b.tables.tiles[kind * 4 + 3] : -1);
+      const tile = kind ? b.tables.tiles[kind * 4 + 3] : -1;
+      // outdoors the slots below RandCom's 34 hold WildCom (0x15396), exported at 100 up
+      ground.push(f.wild && tile >= 0 && tile < 34 ? tile + 100 : tile);
     }
   }
   const figures: FightView['figures'] = [];
@@ -736,7 +745,7 @@ export function saveFight(f: Fight, members: Character[]): unknown {
     },
     asking: f.asking, actor: f.actor, from: f.from, pending: f.pending, target: f.target, log: f.log,
     result: f.result && { ...f.result, treasure: f.result.treasure.map(toBase64), removed: f.result.removed.map(at) },
-    ground: f.ground, ending: f.ending, words: f.words, quick: f.quick, casting: f.casting,
+    ground: f.ground, ending: f.ending, words: f.words, quick: f.quick, casting: f.casting, wild: f.wild,
   };
 }
 
@@ -754,7 +763,7 @@ export function restoreFight(j: any, json: GameJson, members: Character[], pick:
   const f: Fight = {
     who: people, fighters, battle: null as unknown as turns.Battle, asking: j.asking, actor: j.actor, from: j.from, pending: j.pending,
     target: j.target, log: j.log, result: j.result && { ...j.result, treasure: j.result.treasure.map(fromBase64), removed: j.result.removed.map((i: number) => fighters[i]) },
-    ground: j.ground, ending: j.ending, words: j.words, quick: j.quick, casting: j.casting ?? null, json,
+    ground: j.ground, ending: j.ending, words: j.words, quick: j.quick, casting: j.casting ?? null, wild: !!j.wild, json,
   };
   const s = j.battle;
   f.battle = turns.battle({

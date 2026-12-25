@@ -29,6 +29,7 @@ import { lookAhead } from '../overland.ts';
 import { doorAt } from '../view.ts';
 import { choose as fightChoose, direct as fightDirect, fightView, options as fightOptions, restoreFight, saveFight, startFight, type Fight, type FightView } from './fight.ts';
 import { recalculate, sheetValues } from '../items.ts';
+import { partyLines } from '../party-menu.ts';
 import { campChoose, campOptions, campRows, campView, openCamp, type CampContext, type CampWait } from './camp-screen.ts';
 import { openSheet, refresh, sheetChoose, sheetOptions, sheetView, type SheetContext, type SheetView, type SheetWait } from './sheet.ts';
 import { findParty, nameOf, standInParty, walkerOf, type Character, type SavedParty } from './party.ts';
@@ -59,6 +60,8 @@ export type Wait =
   | { kind: 'door'; ways: DoorWay[] }
   | (SheetWait & { camp?: CampWait })
   | CampWait
+  /** the party menu a script opens: a training hall is one */
+  | { kind: 'party'; options: string[] }
   /** the fight in `State.fight` asks */
   | { kind: 'fight' }
   /** a shop, the vault or a treasure */
@@ -243,6 +246,15 @@ function enter(s: State, ev: Ev[], place: Place): void {
   s.wait = wait;
 }
 
+/** what of the game's party menu the remake can do; which lines the game would offer is party-menu.ts */
+function partyOptions(s: State): string[] {
+  const lines = partyLines({
+    kinds: s.members.map((c) => c.record[0xf7]), current: s.current, trainer: word(s, 0x7ea8), noBegin: area(s, 0x4cfd),
+    load: false, canChange: false, human: false,
+  });
+  return [...(lines.includes('train') ? ['Train'] : []), 'Go on'];
+}
+
 /** a part that is not ported: say so and wait, so the player sees it happen */
 function stub(s: State, ev: Ev[], what: string): void {
   ev.push({ type: 'unported', what });
@@ -412,7 +424,8 @@ function hostFor(s: State, ev: Ev[]): VmHost {
         case 'program':
           if (n(0) === 3) { s.over = 'the game is over'; return; }
           if (n(0) === 9) { s.wait = openCamp(s.current); return; }
-          stub(s, ev, n(0) === 0 ? 'the party menu' : n(0) === 8 ? 'the ending' : `program ${n(0)}`);
+          if (n(0) === 0) { s.wait = { kind: 'party', options: partyOptions(s) }; return; }
+          stub(s, ev, n(0) === 8 ? 'the ending' : `program ${n(0)}`);
           return;
         case 'engineCall':
           engineCall(s, ev, n(0));
@@ -653,6 +666,17 @@ function answer(s: State, cmd: Cmd, ev: Ev[]): boolean {
       if (wait.place !== 'vault') s.pile = emptyPile();
       return true;
     }
+    case 'party': {
+      const label = cmd.kind === 'choose' ? wait.options[cmd.index] : undefined;
+      if (!label) return false;
+      if (label === 'Train') {
+        ev.push({ type: 'unported', what: 'training' });
+        say(s, ev, 'Training is not in the remake yet.', 'line');
+        return false;
+      }
+      s.wait = null;
+      return true;
+    }
     case 'key':
     case 'stub':
       if (cmd.kind !== 'key') return false;
@@ -888,7 +912,7 @@ function view(s: State): View {
     searching: (word(s, 0x7eca) & 1) !== 0, picture: s.picture, lines: [...s.lines],
     wait: wait && {
       kind: wait.kind,
-      ...(wait.kind === 'menu' ? { options: wait.options }
+      ...(wait.kind === 'menu' || wait.kind === 'party' ? { options: wait.options }
         : wait.kind === 'door' ? { options: wait.ways as string[] }
           : wait.kind === 'fight' ? { options: fightOptions(s.fight!) }
           : wait.kind === 'trade' ? { options: tradeOptions(tradeContext(s, wait.place), wait) }

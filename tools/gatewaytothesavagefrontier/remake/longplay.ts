@@ -72,7 +72,7 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
       inFight = !!v.fight;
       const wait = v.wait;
       // --dump DIR: keep a save at the first spell choice and the first shop, to look at in a browser
-      const moment = wait?.kind === 'fight' && v.fight!.asking === 'turn' && wait.options?.includes('Cast') ? 'cast' : wait?.kind === 'trade' ? (s.wait as { place: string }).place : null;
+      const moment = wait?.kind === 'fight' && v.fight!.asking === 'turn' && v.outdoor ? 'outdoor-fight' : wait?.kind === 'fight' && v.fight!.asking === 'turn' && wait.options?.includes('Cast') ? 'cast' : wait?.kind === 'trade' ? (s.wait as { place: string }).place : null;
       if (dump && moment && !dumped.has(moment)) {
         dumped.add(moment);
         writeFileSync(`${dump}/${moment}.save`, engine.save(s));
@@ -111,6 +111,10 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
         count(`stand-in: ${wait.what}`);
         cmd = { kind: 'key' };
       } else if (wait.kind === 'key') cmd = { kind: 'key' };
+      else if (wait.kind === 'party') {
+        count(`(the party menu${wait.options?.includes('Train') ? ', a training hall' : ''})`);
+        cmd = { kind: 'choose', index: (wait.options?.length ?? 1) - 1 };
+      }
       else if (wait.kind === 'fight') {
         const o = wait.options ?? [];
         const asking = v.fight!.asking;

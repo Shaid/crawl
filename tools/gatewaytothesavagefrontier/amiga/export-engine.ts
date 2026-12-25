@@ -104,7 +104,7 @@ export function buildGameJson(dataDir: string): GameJson {
     itemTypes: b64(file('DiskA/Items.dat')),
     exeData: b64(hunkData(file('GateWay'))[1]),
     combat: {
-      ground: { ...pictures('DiskB/DungCom.tlb'), ...Object.fromEntries(Object.entries(pictures('DiskB/RandCom.tlb')).map(([k, v]) => [String(Number(k) + 34), v])) },
+      ground: { ...pictures('DiskB/DungCom.tlb'), ...Object.fromEntries(Object.entries(pictures('DiskB/WildCom.tlb')).map(([k, v]) => [String(Number(k) + 100), v])), ...Object.fromEntries(Object.entries(pictures('DiskB/RandCom.tlb')).map(([k, v]) => [String(Number(k) + 34), v])) },
       monsters: pictures('DiskB/Cpic.tlb'), heads: pictures('DiskB/CHead.tlb'), bodies: pictures('DiskB/CBody.tlb'),
     },
     strings: records('DiskA/Strings.glb'),

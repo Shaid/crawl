@@ -315,7 +315,7 @@ five are by these call sites (grade C).
 | 08 | random | 2 | second = 0..first inclusive | H |
 | 09 | store | 2 | number or text to the address | H |
 | 0A | pickMember | 1 | current = member `v & 0x7F`; bit 7: also drop a member marked by the 0x7C00 / 0x7D00 writes; a number past the party sets the "missed" cell read at 0x7D00 | H (the drop is a stubbed call) |
-| 0B | addMonsters | 3 | monster id, count, picture: append to the party list (at most 0x3F); below difficulty 5 (word 0x4CF4) hit points are scaled by (difficulty + 2) / 4 | C |
+| 0B | addMonsters | 3 | monster id, count, picture: append to the party list (at most 0x3F); below difficulty 5 (word 0x4CF4) hit points are scaled by (difficulty + 2) / 4 | H (section 23) |
 | 0C | showEncounter | 3 | sprite, distance, picture: distance in 0x7EC0, what can be seen in 0x7EC1 | C |
 | 0E | picture | 1 | show picture `v` (0xFF: back to the view) | H (11) |
 | 0F, 10 | inputNumber, inputString | 2 | prompt, address: typed value to the address | C |
@@ -790,9 +790,7 @@ command and yes/no questions are hooked; effect routines, item recalculation
 | `0x1660A`, `0x16500` | the computer's choice of weapon | `weapon.ts` | about 1,150 |
 | `0x32D36`, `0x33338` | stored monster (422 bytes) and item (63) to records; effects 9 to 10 bytes | `monsters.ts` | 60, 120 |
 
-Code grade: the monsters' change by difficulty (`0x2CCCA`: other side only,
-`+0xF7` `0x80` -> `0xB1`, below difficulty 5 hit points times `(d+2)/4`, at
-least 1), the fight loop `0x1428C`, the set-up `0x15ED6` (centre from area
+The monsters' set-up is confirmed (section 23). Code grade: the fight loop `0x1428C`, the set-up `0x15ED6` (centre from area
 words `0x4CFE` / `0x4D00` when word `0x4D01` is 1, else the party's square) and
 the words the script reads afterwards (`0x3AC34`, `0x2DA16`): party word
 `0x7EC7` is 0 won, `0x80` lost, `0x81` fled (those who did not flee leave the
@@ -804,7 +802,8 @@ Grade code, not compared with the running game.
 
 - 7 x 7 squares of 24 x 24 pixels; square (column, row) at `(8 + 24c, 8 + 24r)`.
 - Ground picture number = byte 3 of the 4-byte tile record (`A4-0x6046`):
-  below 34 in `DungCom.tlb` (dungeon), from 34 in `RandCom.tlb` (number - 34).
+  below 34 in `DungCom.tlb` (dungeon) or `WildCom.tlb` (outdoors, the chooser at
+  `0x15326`; **code**), from 34 in `RandCom.tlb` (number - 34).
 - Monster picture: `Cpic.tlb` leaf with the third operand of the script's
   add-monsters command as id; attack pose id + 128. Turned to the left
   (facing 4..7) it is mirrored.
@@ -962,3 +961,49 @@ property records), `__tests__/money.test.ts`. **confirmed** unless marked.
   error in the remake. Some long flights (3 of 1,500 made-up ones) never end in
   the game; the remake ends them with the view on the target (our change).
 
+
+## 23. Monster set-up, difficulty and the party menu (2026-12-26)
+
+### 23.1 addMonsters (**confirmed**, `oracle/addmonsters.py`)
+
+`0x2CCCA` run whole with the loader `0x334E6` and both converters (80 made-up
+cases, 1,049 monsters) equals `loadMonsters` (`remake/fight.ts`), record, items
+and effects.
+
+- Difficulty is area word `0x4CF4`: other side only (record `+0x19C` = 1),
+  `+0xF7` `0x80` -> `0xB1`, below 5 hit points `+0x1A9` and `+0x78` times
+  `(d + 2) / 4`, both 1 if either becomes 0. No hit points are rolled.
+- A new game sets 2, the unchanged strength (`0x2C41E`, code); the game's menu
+  changes it (`0x119F8`, code).
+- Every copy after the first gets its items and effects **in reverse order**
+  (the port did not; corrected).
+- A new word 0 counts as 1; at most 0x3F monsters.
+- On the user's 69 stored monsters at difficulties 0..4 (run locally, nothing
+  kept): hit points equal in 345 of 345 cases, whole output in 340. The other
+  five are one monster with an item whose name length byte is over 127, where
+  the game writes a zero before that item's own memory.
+
+So outdoor monsters are as strong in the remake as the game's set-up makes
+them: stored hit points (median 26, highest 150 over all monsters), unchanged
+at difficulty 2, and the count the script gives. Not compared: a fight's
+outcome in the running game, and the script's choice to meet at all against
+the player's choices (the play bot always fights).
+
+### 23.2 Party menu lines (**confirmed**, `oracle/partymenu.py`, 600 cases)
+
+`0x285F2`, called by script command 38 with operand 0. The flags it sets before
+its selector `0x26452` are `partyLines` (`party-menu.ts`). Training needs a
+current member and party word `0x7EA8` above 0 (the classes taught there);
+"begin adventuring" needs area word `0x4CFD` to be 0; loading is not offered
+with a party. The actions behind the lines are not ported.
+
+### 23.3 Training hall (**code**, read only, not ported)
+
+`0x2595A`: status `+0x19A` must be 0; 1,000 gold (`0x25868`), from another
+member if the current one is short; per class (levels `+0x10A`, 7 classes) a
+race and ability limit (switch at `0x25A6A`), the class's level limit
+(`0x460A2`) and the experience table `A4-0x67BE` (0x82 bytes a class); one
+class at a time, the one with the highest requirement, and experience above the
+next level but one is cut. The new level runs `0x45186` (saves `0x44E5A`,
+`0x454FA`, thief skills `0x4580C`, attacks), hit points `0x257A6` (two rolls,
+the better) plus constitution `0x23288`, and a spell to learn (`0x3123E`).
