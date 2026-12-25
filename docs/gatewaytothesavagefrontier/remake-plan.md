@@ -238,7 +238,6 @@ cast Sleep, won, and kept the roster for a new game. No undead were met.
 
 ## Sound
 
-Samples, tune and the sites in fights and the dungeon are built
-(data-structure.md section 35). Left: the three songs of `GateWay.slb`
-(sequencer `0x47D14` and the `Music.task` that steps it; calls 13, 16, 17,
-18) and the sites that start them.
+Built: samples, the tune, the three songs and the game's sites for them
+(data-structure.md section 35). Left: nobody has judged how it sounds against
+the running game; the dungeon's other pauses are not reproduced.

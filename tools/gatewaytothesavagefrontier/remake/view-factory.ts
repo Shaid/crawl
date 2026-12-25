@@ -32,6 +32,8 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
   if (kept) ctx.command({ kind: 'roster', data: kept });
   let stamp = (ctx.state() as State).rosterStamp;
   let typed = '';
+  /** the title's song has been asked for, and not yet stopped */
+  let title: 'due' | 'playing' | 'done' = 'due';
   let now: View | null = null;
   let last = '';
   /** clickable lines of the screen last drawn */
@@ -101,7 +103,7 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
 
   return {
     render(view, frame) {
-      for (const e of (frame?.events ?? []) as Ev[]) if (e.type === 'sound') sound.call(e.n);
+      for (const e of (frame?.events ?? []) as Ev[]) if (e.type === 'sound') sound.call(e.n, e.after);
       now = view as View;
       const state = ctx.state() as State;
       if (state.rosterStamp !== stamp) {
@@ -109,6 +111,10 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
         ctx.store?.set('roster', keptRoster(state));
       }
       const v = now;
+      // the game's title song (0x2ED3E): over the first choice of a new game; ours to stop it there
+      const starting = state.wait?.kind === 'make' && state.wait.page === 'start';
+      if (title === 'due' && starting && ctx.audio?.unlocked) { sound.call(13); title = 'playing'; }
+      else if (title === 'playing' && !starting) { sound.call(0xff); title = 'done'; }
       const key = JSON.stringify([v.block, v.map, v.x, v.y, v.facing, v.walls, v.words, v.hour, v.picture, v.lines, v.wait, v.party, v.current, v.sheet, v.fight, typed])
         + (v.planes ? v.planes.subarray(0x300).join('') : '');
       if (key === last) return;
@@ -116,6 +122,11 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
       draw(v);
     },
     key(e) {
+      // Ctrl+S: the game's own sound switch, in every one of its key waits
+      if (e.ctrl && e.code === 'KeyS') {
+        if (e.type === 'down' && !e.repeat) sound.toggle();
+        return true;
+      }
       // while something is asked, every plain key belongs to the question
       if (!now?.wait || e.ctrl || e.meta || e.alt) return false;
       if (e.type === 'up') return true;

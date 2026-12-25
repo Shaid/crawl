@@ -8,7 +8,7 @@ export interface PictureJson { width: number; height: number; pixels: string; pa
 
 export interface GameJson {
   /** the samples (DiskA/Sounds.glb), the tune's waves and steps (the executable); absent in an older export: no sound */
-  sounds?: { samples: { rate: number; data: string }[]; waves: string[]; tune: TuneStep[] };
+  sounds?: { samples: { rate: number; data: string }[]; waves: string[]; tune: TuneStep[]; songs?: string[]; periods?: number[] };
   /** script block number -> bytes (loaded at script address 0x8000) */
   scripts: Record<number, string>;
   monsters: { cha: Record<string, string>; itm: Record<string, string>; spc: Record<string, string> };

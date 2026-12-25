@@ -161,4 +161,5 @@ def main():
     print(len(out['synthetic']), 'synthetic cases; retail', bool(out['retail']), OUT.stat().st_size, 'bytes')
 
 
-main()
+if __name__ == '__main__':
+    main()

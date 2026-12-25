@@ -25,6 +25,7 @@ import {
   pictureCommand, typedNumber, typedText, yesNoFlags, type Picture, type Task, type WallBindings,
 } from './host.ts';
 import { passClock, type Unported } from '../camp.ts';
+import { moveSounds } from '../sound.ts';
 import { lookAhead } from '../overland.ts';
 import { doorAt } from '../view.ts';
 import { choose as fightChoose, direct as fightDirect, fightView, options as fightOptions, restoreFight, saveFight, startFight, type Fight, type FightView } from './fight.ts';
@@ -110,6 +111,8 @@ export interface State {
   fight: Fight | null;
   wait: Wait | null;
   over: string | null;
+  /** the picture's song has been asked for (A4-0x5C4E; not saved) */
+  sang?: boolean;
   /** five-minute steps of rest since the last healing */
   healCounter: number;
   /** the rest's interruption counter: never saved, as the game clears it when a game is loaded */
@@ -142,7 +145,7 @@ export type Ev =
   | { type: 'unported'; what: string }
   | { type: 'door'; text: string }
   /** a call of the game's sound routine (sound.ts numbers) */
-  | { type: 'sound'; n: number }
+  | { type: 'sound'; n: number; after?: number }
   | { type: 'error'; text: string };
 
 export interface View {
@@ -588,7 +591,7 @@ function move(s: State, ev: Ev[], way: DoorWay | null): boolean {
     });
     setWord(s, 0x7ec9, state.blocked);
     if (result.kind === 'moved') {
-      ev.push({ type: 'sound', n: 10 });
+      for (const c of moveSounds(true, false)) ev.push({ type: 'sound', ...c });
       g.mapX = state.x;
       g.mapY = state.y;
       s.picture = null;
@@ -720,6 +723,18 @@ function beginFight(s: State, ev: Ev[]): boolean {
   return true;
 }
 
+const atTreasure = (s: State) => (s.wait?.kind === 'trade' && s.wait.place === 'treasure') || s.fight?.asking === 'treasure';
+
+/** the songs the game asks for around a command: a treasure (0x3A65C), a script's picture (0x39616) */
+function songSounds(s: State, hoard: boolean, ev: Ev[]): void {
+  if (atTreasure(s) !== hoard) ev.push({ type: 'sound', n: hoard ? 0xff : 16 });
+  if (!area(s, 0x4cff)) s.sang = false;
+  else if (s.picture && !s.sang) {
+    s.sang = true;
+    ev.push({ type: 'sound', n: 16 });
+  }
+}
+
 function fightSounds(f: Fight, ev: Ev[]): void {
   for (const n of f.sounds.splice(0)) ev.push({ type: 'sound', n });
 }
@@ -745,6 +760,8 @@ function endFight(s: State, ev: Ev[]): void {
     s.mem.record = s.members[s.current].record;
   }
   fightSounds(f, ev);
+  // the party's end has its own song (0x3AC68)
+  if (r.lost) ev.push({ type: 'sound', n: 17 });
   s.fight = null;
 }
 
@@ -1149,9 +1166,11 @@ export function makeGatewayEngine(data: GameData | null): Engine<World, State, C
       const ev: Ev[] = [];
       for (const cmd of cmds) {
         const { mapX, mapY } = s.mem.globals;
+        const hoard = atTreasure(s);
         command(s, cmd, ev);
+        songSounds(s, hoard, ev);
         // the dungeon loop sounds again when the party has ended elsewhere (0x2EC3C)
-        if (s.mem.globals.mapX !== mapX || s.mem.globals.mapY !== mapY) ev.push({ type: 'sound', n: 10 });
+        for (const c of moveSounds(false, s.mem.globals.mapX !== mapX || s.mem.globals.mapY !== mapY)) ev.push({ type: 'sound', ...c });
         if (s.fight) fightSounds(s.fight, ev);
       }
       return ev;

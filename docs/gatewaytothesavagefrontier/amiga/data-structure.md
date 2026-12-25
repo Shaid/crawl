@@ -1570,9 +1570,9 @@ for as long as it is answered. The port has the whole rule (`fight.ts`
 |---|------|
 | 0 / 1 | sound switched off / on (the flag flips) |
 | 2..12 | sample `n - 2` of `DiskA/Sounds.glb` |
-| 13, 16, 17 | start song 0, 1, 2 of `GateWay.slb` (not ported) |
+| 13, 16, 17 | start song 0, 1, 2 of `GateWay.slb` (35.5) |
 | 14 | the tune |
-| 18 | wait for the song (not ported) |
+| 18 | wait for the song (the remake does not block) |
 | 255 | stop everything |
 
 `Sounds.glb` is a `GLIB` library of type `DIG8` with 11 entries: rate (word),
@@ -1599,20 +1599,26 @@ beside differs.
 |-------|-------|-------|
 | an attack `0x1888C` | 7 for a helpless target and before each hit, 9 if nothing hit | confirmed |
 | a thing let fly `0x19B5C` | 12, then by item type: 12 (9, 21, 28, 31, 73, 100), 6 (47, 85, 86, 98, 101), else 9 | confirmed |
-| a step on the field `0x17C2A` | 10 | confirmed |
+| a step on the field `0x17C2A` (`0x17DD2`) | 10 | confirmed |
 | one leaving the field `0x4278E` | 5 | confirmed |
 | a casting `0x3CFAA` | 11 (spell `0x2F`), 8 (`0x33`), else 2 | confirmed for the spells in the vectors |
 | hold's flashes `0x3D75C` | 2 to each target after the first | confirmed |
 | the burst over a fighter `0x2A3BC` (fights only) | 3 for damage (`0x1F488`); 4 for an effect put on (`0x1F79A`), confusion, disease, paralysis, and some cures and liftings | confirmed where the vectors reach |
 | fight set-up `0x15ED6` | 255, 14, 18 | code |
-| a step or turn in the dungeon `0x3885A`, `0x38AE8` | 10 (turning about is silent) | code |
-| dungeon loop `0x2EC3C` | 10 when the party has ended elsewhere, so a step is heard twice | code; twice not checked in the running game |
-| script engine call `0xB200` | by word `0x3DE`: 8 -> 10, 10 -> 11, else 10 | code |
+| a step in the dungeon `0x3885A` | 10, then a pause of 50 ms | confirmed (`oracle/dungeon_sound.py`) |
+| a turn `0x38AE8` | 10 (turning about is silent) | code |
+| dungeon loop `0x2EC3C` | 10 when the party has ended elsewhere than before the command: a step is heard twice, 50 ms apart; a step the script takes back once | confirmed: the loop run round 300 made-up commands |
+| script engine call `0xB200` | by word `0x3DE`: 8 -> 10, 10 -> 11, else 10 | confirmed (`0x2E3E0`, 11 values) |
+| program start `0x2ED3E` | 13 | code |
+| a script picture while script word `0x4CFF` is set `0x39616` | 16 once (flag A4-`0x5C4E`), then 18 | code |
+| the treasure menu `0x3A644` | 16 on entry, 255 on leaving | code |
+| the party's end `0x3AC68` | 17, a key, 255 | code |
+| Ctrl+S in the key waits (`0x3BAEE`) | switches sound off or on | code (the switch itself confirmed) |
 
 The `sounds` of each vector row in `ai`, `player`, `spells`, `effects`,
 `effects2` and `attacks` record what the game asked, and the ports must ask
-the same. Not wired: the songs' calls (title, `0x39616`, `0x3A644`, party
-defeat `0x3AC68`), `0x17DD2`, `0x22D86`, the sound switch.
+the same. Not wired: `0x22D86` (a 255 in a screen not identified). The
+pause `0x395AE(n)` is `n` milliseconds (code).
 
 ### 35.4 In the remake
 
@@ -1624,4 +1630,40 @@ computer's turn are not reproduced, periods are played at the clock the game
 works them out with (3,579,545 Hz). In a browser the calls for walking,
 turning and a fight reach the service with non-zero output and no errors;
 nobody has listened.
+
+The songs run beside the queue, stepped every 10 ms of the stream. Ours: a
+new game's first choice is where the title song starts (when the page may
+sound) and leaving it stops it; call 18 does not hold anything up; the
+treasure and picture songs are tied to the remake's own screens.
+
+### 35.5 Songs (**confirmed**: `oracle/song.py`)
+
+`GateWay.slb`: `SLBR`, size (long), count (byte) and a byte, count + 1 word
+offsets, the songs. A song: tempo (word), volume (byte), count (byte), one
+word offset for each count, relative to the song's byte 14. **The count is
+one more than the voices**: voice `i` (of count - 1, at most 5; only four
+sound) reads offset `i + 1`. One unit of time holds `105 * tempo / 24000`
+units of length. A track is pairs of bytes:
+
+| First byte | Meaning |
+|------------|---------|
+| `00`-`7F` | note; 60 is the period table's own octave (12 words at A4-`0x468C`), at most two octaves up or down |
+| `80` | rest |
+| `81` | stop the voice (the second byte goes to A4-`0x2A50`, which nothing in this player reads) |
+| `84` | volume |
+| `FF` | the voice ends |
+| other over `80` | passed over |
+
+The second byte of a note or rest is its length: `0x6900 >> (b & 7)`, times
+3/2 with bit 3, and `n/(n+1)` of it with `n = (b & 0x30) >> 3`; bit 6 ties
+the note to the next. A note followed by the same note is cut one unit short
+and stopped, so the two are heard apart. The tick is `0x47E3C(now)`, `now` in
+1/200 s, called by `Music.task` every 10,000 us (code) and by the game's
+waits. When all voices have ended the song set before the call starts again;
+for calls 13, 16 and 17 there is none, so they play once (about 54, 4 and 2
+seconds).
+
+Checked: 120 made-up libraries with calls in mid-song in full (long ones cut
+at 1,500 ticks), the user's three to their ends by hash. Null control: another
+tempo differs.
 
