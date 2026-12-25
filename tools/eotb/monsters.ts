@@ -12,7 +12,7 @@ import { blockList, I, make, place } from './items.ts';
 
 export const TIMERS = { base: 0x5ba8, size: 16, count: 0x5ca8 } as const;
 /** a timer's routine, as the far pointer in the static table (segment relative to the load module) */
-export const TIMER_FN = { door: 0x141403b4, monsters: 0x141405df } as const;
+export const TIMER_FN = { door: 0x141403b4, monsters: 0x141405df, character: 0x141407ca, food: 0x14140c82, shuffle: 0x14140ce7, flying: 0x14140285 } as const;
 
 const M = A.monsters, MSIZE = 0x1c, TYPES = 0x1a3b, TSIZE = 27, CHARS = 0xf580, CSIZE = 0xf3;
 const s8 = (v: number) => (v << 24) >> 24;

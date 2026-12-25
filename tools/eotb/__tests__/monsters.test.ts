@@ -43,7 +43,7 @@ function check(v: Vector): string {
   spoil?.(want);
   for (let i = 0; i < 0xfe00; i++) if (want[i] !== d[i]) return `byte ${i.toString(16)}: ${d[i]} != ${want[i]}`;
   // the remake's own two calls stand for the original's message texts and for the uses that are not ported
-  const texts = v.port[0] === 'useHand' ? ['text.show', 'item.other', 'msg.classCannot'] : ['game.end2'];
+  const texts = v.port[0] === 'useHand' ? ['text.show', 'item.other', 'msg.classCannot', 'game.end2'] : ['game.end2'];
   const a1 = calls.filter(c => !texts.includes(c[0])).map(key).join(';'), a2 = v.calls.filter(c => !texts.includes(c[0])).map(key).join(';');
   return a1 === a2 ? '' : `calls ${a1} != ${a2}`;
 }
@@ -58,6 +58,11 @@ describe.skipIf(!have)('EOB1 scheduler, monsters and damage equal the original c
       expect([f.length, ...f.slice(0, 3)]).toEqual([0]);
     });
   }
+  it('the attack set is mostly blows, many of them deadly', () => {
+    const calls = load('attack').map(v => v.calls.map(c => c[0]));
+    expect(calls.filter(c => !c.includes('char.timer')).length * 3).toBeLessThanOrEqual(calls.length);
+    expect(calls.filter(c => c.includes('party.xp')).length).toBeGreaterThanOrEqual(50);
+  });
   const cases: [string, string, (d: Uint8Array) => void][] = [
     ['the sidestep pattern reversed', 'turn', d => d.set(d.slice(0x31fe, 0x320e).reverse(), 0x31fe)],
     ['no monster can reach the front', 'turn', d => d.fill(0, 0x323b, 0x324b)],

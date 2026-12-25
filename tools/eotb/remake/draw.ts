@@ -26,7 +26,7 @@ export const parseWallSet = (j: WallSetJson): WallSet => ({
 interface Rect { x: number; y: number; w: number; h: number }
 
 /** copy a rectangle of a 320 x 200 page; colour 0 is transparent unless `solid` */
-function blit(out: Image, set: WallSet, page: Uint8Array | undefined, src: Rect, x: number, y: number, clip: Rect, mirror = false, solid = false) {
+function blit(out: Image, set: WallSet, page: Uint8Array | undefined, src: Rect, x: number, y: number, clip: Rect, mirror = false, solid = false, flash = false) {
   if (!page) return;
   for (let j = 0; j < src.h; j++) {
     const ty = y + j;
@@ -35,7 +35,10 @@ function blit(out: Image, set: WallSet, page: Uint8Array | undefined, src: Rect,
       const tx = x + i;
       if (tx < clip.x || tx >= clip.x + clip.w || tx < 0 || tx >= out.width) continue;
       const c = page[(src.y + j) * 320 + src.x + (mirror ? src.w - 1 - i : i)] ?? 0;
-      if (c || solid) out.data.set([...(set.palette[c] ?? [0, 0, 0]), 255], (ty * out.width + tx) * 4);
+      if (!c && !solid) continue;
+      const rgb = set.palette[c] ?? [0, 0, 0];
+      // a monster that was hit flashes: the original recolours it through a driver table, here it is washed out
+      out.data.set([...(flash ? rgb.map(v => (v + 2 * 255) / 3) : rgb), 255], (ty * out.width + tx) * 4);
     }
   }
 }
@@ -75,8 +78,8 @@ export function drawView(v: EotbView, set: WallSet, gfx: Gfx | null = null): Ima
     const page = gfx?.pages[shape.page];
     if (op.scale && page) {
       const small = shrinkPicture(page, src, op.scale);
-      blit(out, set, small.page, small.src, op.x, op.y, clip, op.mirror);
-    } else blit(out, set, page, src, op.x, op.y, clip, op.mirror);
+      blit(out, set, small.page, small.src, op.x, op.y, clip, op.mirror, false, op.grey);
+    } else blit(out, set, page, src, op.x, op.y, clip, op.mirror, false, op.grey);
   }
   return out;
 }
@@ -93,12 +96,18 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
     if (n !== null && n !== undefined) blit(out, set, gfx.pages.ITEMICN, { x: (n % 20) * 16, y: Math.floor(n / 20) * 16, w: 16, h: 16 }, x, y, whole);
   };
   const portrait = (n: number, x: number, y: number) => blit(out, set, gfx.pages.CHARGENA, { x: (n % 10) * 32, y: Math.floor(n / 10) * 32, w: 32, h: 32 }, x, y, whole);
+  const mark = (x: number, y: number, s: string) => {
+    for (let j = 0; j < 9; j++) for (let i = 0; i < 17; i++) out.data.set([150, 16, 16, 255], ((y + j) * 320 + x + i) * 4);
+    texts.push({ x: x + 1, y: y + 1, s, light: true });
+  };
   if (v.page) {
     const m = v.members[v.page.char];
     blit(out, set, gfx.pages.INVENT, { x: 176, y: 0, w: 144, h: 168 }, 176, 0, whole, false, true);
     if (m) {
       portrait(m.portrait, rect(49).x, rect(49).y);
       texts.push({ x: 219, y: 6, s: m.name }, { x: 250, y: 17, s: `${m.hp} of ${m.max}` });
+      // the food bar, the remake's own: 64 pixels for a full stomach
+      for (let j = 0; j < 5; j++) for (let i = 0; i < 64; i++) out.data.set(i < (m.food * 64) / 100 ? [60, 170, 60, 255] : [40, 40, 60, 255], ((26 + j) * 320 + 248 + i) * 4);
     }
     v.page.icons.forEach((n, slot) => { if (slot < 25) { const r = rect(22 + slot); icon(n, r.x, r.y); } });
   } else {
@@ -109,11 +118,13 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
       portrait(m.portrait, face.x, face.y);
       icon(m.hands[0], hand.x + 8, hand.y);
       icon(m.hands[1], hand.x + 8, hand.y + 16);
+      // damage taken and dealt: the remake's own marks (the original draws a splash picture with the number)
+      if (m.hurt) mark(face.x + 8, face.y + 12, String(m.hurt));
+      m.marks.forEach((v, h) => { if (v) mark(hand.x + 8, hand.y + 16 * h + 4, v > 0 ? String(v) : v === -1 ? 'miss' : '--'); });
     });
   }
   icon(v.held, 270, 181);                              // the item on the pointer, shown in the message bar
-  // the compass needle is not placed yet (the picture always shows north): the direction in words
-  texts.push({ x: 120, y: 122, s: `facing ${'NESW'[v.facing]}`, light: true });
-  v.log.forEach((s, i) => texts.push({ x: 6, y: 179 + 7 * i, s: s.slice(0, 62), light: true }));
+  for (const p of v.compass) blit(out, set, gfx.pages.DECORATE, { x: p.sx, y: p.sy, w: p.w, h: p.h }, p.x, p.y, whole);
+  v.log.slice(-2).forEach((s, i) => texts.push({ x: 6, y: 179 + 7 * i, s: s.slice(0, 62), light: true }));
   return { image: out, texts };
 }

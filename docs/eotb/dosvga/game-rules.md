@@ -104,8 +104,7 @@ Character creation, experience and spell routines; launchers, thrown weapons, fo
 
 ## 7. Not ported in level entry
 
-The reload of a visited level (monster pictures and timers are ported now, section 11; the engine keeps the level's walls and monsters and
-recounts them, as 65e5:109d does; *code*, not compared with the original).
+The reload of a visited level is compared with the original since round 4 (section 12).
 
 ## 8. Items (*harness*; `items.ts`, `rules_oracle/items.py`)
 
@@ -200,3 +199,30 @@ then busy; the delay passed to the character timer is 0x12 ticks. The remake kee
 porting the timer (*hyp*). Launchers, thrown weapons, scrolls, potions and food are not ported.
 
 Weakest coverage: of 300 attack vectors 60 reach an attack (the rest end in the gates) and 4 kill.
+
+## 12. Round 4 (*harness* unless marked)
+
+**Character timers** (`chars.ts`, `rules_oracle/chars.py`, vectors `chr-*`). Setter 05a4 / 05ed, firing 2414:07ca with the ten slot
+codes (hands free again, number on the hand wiped, strength back, poison, paralysis), food 2414:0c82, monster shuffle 2414:0ce7,
+party experience 1de8:0c2b and level gain 1de8:0c82. Negative codes hand over to the unported spell expiry (1ef3:0d78).
+
+**Flying things** (`missiles.ts`, `rules_oracle/missiles.py`, `mis-fire|fly|update`). Launch 1bd2:07de, throw and shoot (thrown
+weapons; bows and slings take ammunition from hands, quiver or belt), flight 2414:0285, the per-tick update 2414:0d63, hits on
+monsters and on the party. Items in flight are not drawn.
+
+**Potions, food, saving throws** (`use.ts`, `mis-drink|eat|status`). Potion 1bd2:0d2d, eating 1acd:07e0 (the plate, button 47),
+save 1d1c:059b over the tables at 1a72:0006, status 1de8:101a. The race byte is compared after doubling, so only one of the three
+compared values can match: kept as compiled. Scrolls, wands and spells are not ported.
+
+**Level revisit** (`level.ts` `storeLevel` / `restoreLevel`, `rules_oracle/revisit.py`, 8 vectors). 65e5:0fd1 keeps the walls (packed
+by the game's own compressor) and the 30 monster records, 65e5:109d restores them and counts every record, empty ones too, into
+the flags byte of the block it names. Trigger flags come from the fresh load. The port equals this; the engine uses it.
+
+**Screen** (*code*). Compass 679a:1ede: three parts from the DECORATE page, x/y at DS:728a / 7290, row DS:65c3, height DS:65c0,
+column 24 x facing. Attack pose (monster byte 0x0a) and hit flash (byte 0x16 bit 2) are shown for 8 and 4 ticks. The flash colour,
+the damage and hit marks on the panels and the food bar are the remake's own drawing.
+
+**Floor presses** (*code*, correction). 1acd:0644: the two places ahead exist only when the face of the square ahead has wall flag
+1, 2 or 8. Rounds 2 and 3 tested `passable()` of the wrong square as a boolean (it returns 0xFFFF when blocked), so the condition
+was always true.
+

@@ -12,3 +12,6 @@ $PY level.py
 $PY items.py
 $PY scene.py
 $PY monsters.py
+$PY chars.py
+$PY missiles.py
+$PY revisit.py

@@ -117,6 +117,19 @@ function infRecords(inf: Uint8Array): number {
   return p + 0x1a4;
 }
 
+/** what the original keeps of a level that is left (65e5:0fd1): the four walls of every block and the 30 monsters */
+export interface StoredLevel { walls: Uint8Array; monsters: Uint8Array }
+export const storeLevel = (g: Game): StoredLevel => ({
+  walls: Uint8Array.from({ length: 4096 }, (_, i) => g.u8(A.blocks + 9 * (i >> 2) + (i & 3))),
+  monsters: g.d.slice(A.monsters, A.monsters + 0x348),
+});
+/** 65e5:109d: walls and monsters back, and every one of the 30 records counts in the block it names */
+export function restoreLevel(g: Game, s: StoredLevel): void {
+  for (let i = 0; i < 4096; i++) g.w8(A.blocks + 9 * (i >> 2) + (i & 3), s.walls[i]!);
+  g.d.set(s.monsters, A.monsters);
+  for (let i = 0; i < 30; i++) { const p = g.block(g.u16(A.monsters + 0x1c * i + 2)) + 4; g.w8(p, g.u8(p) + 1); }
+}
+
 export function loadLevel(g: Game, level: number, inf: Uint8Array, maz: Uint8Array): LevelHeader {
   g.w16(A.level, level);
   g.script = inf;

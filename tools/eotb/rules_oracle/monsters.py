@@ -167,9 +167,9 @@ def u_attack(r):
         p += [poke(steps, *sorted(r.randrange(100) for _ in range(5))), poke(values, *u8s(r, 0, 7, 5))]
     p.append(poke(0x3474, *sum((le(r.randint(-3, 3) & 0xffff) for _ in range(21)), [])))
     p += [poke(0x116e, *u8s(r, 0, 3, 16)), poke(0x3610, *u8s(r, 1, 3, 4), *u8s(r, 1, 4, 4))]
-    p.append(poke(0x1231, *[r.choice([0xff, 0xff, 5, 2]) for _ in range(16)]))
+    p.append(poke(0x1231, *[r.choice([0xff] * 24 + [5, 2]) for _ in range(16)]))
     for t in sorted(set(TYPES)):
-        p.append(poke(0x1a3b + 27 * t, r.randint(-8, 10) & 255))
+        p.append(poke(0x1a3b + 27 * t, r.choice([10, 10, 10, 10, 8, 4, -8]) & 255))
         p.append(poke(0x1a3b + 27 * t + 0xe, r.choice([0, 1, 4, 5])))
         p.append(poke(0x1a3b + 27 * t + 0x1a, r.choice([0, 0, 60, 100])))
     # items 1..8 with types of their own; 57 kinds cover the shrugged-off range
@@ -177,27 +177,27 @@ def u_attack(r):
     for i in range(9):
         p.append(poke(0x8dd0 + 14 * i, *u8s(r, 0, 9, 2), r.choice([0, 0, 8, 0x10, 0x18]), 0, kinds[i], 0, 5 if i else 0, 0, 0, 0, 0, 0, r.randint(-3, 5) & 255))
     for k in set(kinds):
-        p.append(poke(0xa9f0 + 16 * k + 5, r.choice([0xff, 0xff, 1, 4]), r.choice([0, 0, 2]), r.randrange(1, 3), r.randrange(1, 9), r.randrange(3),
+        p.append(poke(0xa9f0 + 16 * k + 5, r.choice([0xff] * 24 + [1, 4]), r.choice([0] * 15 + [2]), r.randrange(1, 3), r.randrange(1, 9), r.randrange(3),
                       r.randrange(1, 3), r.randrange(1, 13)))
-        p.append(poke(0xa9f0 + 16 * k + 0xe, r.choice([1, 1, 1, 0x81, 0x40]), 0))
-    ch = r.choice([0, 1, 0, 1, 2, 4])
+        p.append(poke(0xa9f0 + 16 * k + 0xe, r.choice([1] * 20 + [0x81] * 3 + [0x40]), 0))
+    ch = r.choice([0, 1] * 8 + [2, 4])
     hand = r.randrange(2)
     base = 0xf580 + 0xf3 * ch
-    p += [poke(base + 1, r.choice([1, 1, 1, 1, 1, 1, 5])), poke(base + 0x1b, r.choice([40, 40, 40, 126, 126, 0])), poke(base + 0xd, r.randrange(3, 20)),
-          poke(base + 0xf, r.choice([0, 0, 40, 99])), poke(base + 0x15, r.randrange(3, 19)), poke(base + 0x1e, r.choice([0, 0, 0, 1, 2])),
+    p += [poke(base + 1, r.choice([1] * 30 + [5])), poke(base + 0x1b, r.choice([40] * 15 + [126] * 15 + [0])), poke(base + 0xd, r.randrange(3, 20)),
+          poke(base + 0xf, r.choice([0, 0, 40, 99])), poke(base + 0x15, r.randrange(3, 19)), poke(base + 0x1e, r.choice([0] * 30 + [1, 2])),
           poke(base + 0x20, r.randrange(16)), poke(base + 0x24, r.randrange(1, 15)), poke(base + 0xe3, r.choice([0, 4, 0x40, 0x44]), 0),
-          w16(base + 0x77, r.choice([0, 1, 2, 3, 4, 1, 2])), w16(base + 0x79, r.choice([0, 0, 5, 6, 7, 8]))]
-    p += [poke(0xdca4, 0), poke(0xfb44, r.choice([0, 0, 0, 0, 0, 1]))]
+          w16(base + 0x77, r.choice([0, 1, 2, 3, 4, 1, 2, 3, 4])), w16(base + 0x79, r.choice([0, 0, 0, 5, 6, 7, 8]))]
+    p += [poke(0xdca4, 0), poke(0xfb44, r.choice([0] * 15 + [1]))]
     # most often somebody stands ahead
-    if r.random() < 0.85:
+    if r.random() < 0.96:
         for i in range(1, r.randrange(2, 4)):
             p.append(poke(0x8a82 + 28 * i + 2, *le(ahead)))
-            p.append(poke(0x8a82 + 28 * i + 4, r.choice([4, 0, 1, 2, 3])))
-            p.append(poke(0x8a82 + 28 * i + 0xe, r.choice([1, 8, 60]), 0))
+            p.append(poke(0x8a82 + 28 * i + 4, r.choice([4, 4, 0, 1, 2, 3])))
+            p.append(poke(0x8a82 + 28 * i + 0xe, r.choice([1, 1, 1, 1, 2, 60]), 0))
     return dict(addr='1bd2:1001', args=[ch, hand], pokes=p, port=['useHand', ch, hand])
 
 UNITS = dict(turn=(u_turn, 260), melee=(u_melee, 80), damage=(u_damage, 60), char=(u_char, 60), sched=(u_sched, 40), stimer=(u_stimer, 60),
-             attack=(u_attack, 300))
+             attack=(u_attack, 500))
 # the trigger unit 19c4:0630 and the timer list are units of their own: inside 2414:04e7 the former is stubbed
 STUB_EXTRA = {'sched': ('script.timer', '19c4:0630', 0)}
 

@@ -41,6 +41,11 @@ Timer scheduler, monster groups (notice, move, turn, strike), monster damage, de
 the view. `dosvga/game-rules.md` § 11. Next: use of the other items (bows, throwing, food, potions), experience,
 character timers, compass needle, button dispatcher, level revisit against the original.
 
+## Round 4 (done)
+
+Character timers, experience, thrown weapons and bows, potions, food, saving throws, compass, attack pose, damage marks, level
+revisit. `dosvga/game-rules.md` § 12. Next: spells (camp, scrolls, wands), the button dispatcher, creation.
+
 ## Rules work list
 
 1. Items: records, block lists, `items.*` routines, niches, plates, pointer / inventory (the most frequent script calls).

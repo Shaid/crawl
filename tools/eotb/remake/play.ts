@@ -54,6 +54,11 @@ export function standInParty(g: Game): void {
     g.w8(o + CHARS.hp, 10);
     g.w8(o + CHARS.max, 10);
     g.w8(o + CHARS.portrait, c);
+    // a plain first-level fighter: attributes 10, armour class 10, well fed
+    for (const k of [0xd, 0x15, 0x17]) g.w8(o + k, 10);
+    g.w8(o + 0x1d, 10);
+    g.w8(o + 0x23, 100);
+    g.w8(o + 0x24, 1);
   }
 }
 
@@ -130,6 +135,7 @@ export type Press =
   | { kind: 'open'; char: number }
   | { kind: 'slot'; slot: number }
   | { kind: 'close' }
+  | { kind: 'eat' }
   | { kind: 'other-char'; delta: -1 | 1 }
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' }
   | { kind: 'turn'; dir: 'left' | 'right' };
@@ -156,13 +162,14 @@ export function pressAt(g: Game, x: number, y: number, page: boolean, right = fa
   for (const [i, p] of MOVES) if (inside(g, i, x, y)) return p;
   for (const i of range(6, 9)) {
     const r = inside(g, i, x, y);
-    // the two places ahead only exist where the square ahead is open; otherwise the press is for the wall
-    if (r && (r.arg < 2 || g.passable(g.step(g.u16(A.party), g.u16(A.dir)), g.u16(A.dir)))) return { kind: 'floor', sub: r.arg };
+    // 1acd:0644: the two places ahead exist where the face of the square ahead has flag 1, 2 or 8; otherwise the press is for the wall
+    if (r && (r.arg < 2 || g.flagsOf(g.wall(g.step(g.u16(A.party), g.u16(A.dir)), g.s8(A.dirSide + g.u16(A.dir)))) & 0xb)) return { kind: 'floor', sub: r.arg };
   }
   if (inside(g, 59, x, y)) return { kind: 'click' };
   if (page) {
     for (const i of [...range(22, 46), 85, 86]) { const r = inside(g, i, x, y); if (r) return { kind: 'slot', slot: r.arg }; }
     if (inside(g, 49, x, y)) return { kind: 'close' };
+    if (inside(g, 47, x, y)) return { kind: 'eat' };            // the plate (1acd:08d1)
     if (inside(g, 60, x, y)) return { kind: 'other-char', delta: -1 };
     if (inside(g, 61, x, y)) return { kind: 'other-char', delta: 1 };
     return null;

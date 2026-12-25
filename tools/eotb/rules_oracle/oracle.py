@@ -102,7 +102,7 @@ class Emu:
         uc.reg_write(UC_X86_REG_EFLAGS, 2)
         self.written, self.calls, self.rets, self.count = set(), [], list(rets), 0
         end = SENTSEG * 16 + SENT
-        uc.emu_start(seg * 16 + ofs, end, count=4000000)
+        uc.emu_start(seg * 16 + ofs, end, count=getattr(self, "limit", 4000000))
         if (uc.reg_read(UC_X86_REG_CS) << 4) + uc.reg_read(UC_X86_REG_IP) != end:
             raise RuntimeError('did not return')
         after = bytes(uc.mem_read(DS * 16, 0x10000))

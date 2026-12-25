@@ -2,17 +2,20 @@
  * The party strikes with what a hand holds (`EOB.EXE`): 1bd2:1001 (may the hand act), 1de8:0763 (by the item's kind),
  * 1de8:0359 (melee), the to-hit and damage routines and the bonuses of unit 1a72. Harnessed with the monsters
  * (`rules_oracle/monsters.py`, unit `attack`); docs/eotb/dosvga/game-rules.md section 11.5.
- * Launchers, thrown weapons, scrolls, potions and food are not ported: the host is told which was asked for.
+ * Launchers and thrown weapons are in `missiles.ts`, potions in `use.ts`; scrolls, wands and spell books are not ported:
+ * the host is told which was asked for.
  */
 import { A, type Game } from './rules.ts';
 import { I, invAddr } from './items.ts';
 import { damageMonster } from './monsters.ts';
+import { shoot, throwItem } from './missiles.ts';
+import { drink } from './use.ts';
 
 const CHARS = 0xf580, CSIZE = 0xf3, M = A.monsters, TYPES = 0x1a3b;
-const chr = (c: number) => CHARS + CSIZE * c;
-const rec = (item: number) => (I.records + 14 * item) & 0xffff;
-const kindOf = (g: Game, item: number) => g.s8(rec(item) + 4);
-const typeRec = (_: Game, k: number) => (I.types + 16 * k) & 0xffff;
+export const chr = (c: number) => (CHARS + CSIZE * c) & 0xffff;
+export const rec = (item: number) => (I.records + 14 * item) & 0xffff;
+export const kindOf = (g: Game, item: number) => g.s8(rec(item) + 4);
+export const typeRec = (_: Game, k: number) => (I.types + 16 * k) & 0xffff;
 const monType = (g: Game, m: number) => TYPES + 27 * g.s8(M + 28 * m);
 const d = (g: Game, n: number, sides: number, add: number) => (g.roll(n, sides, add) << 16) >> 16;
 
@@ -32,7 +35,7 @@ function needed(g: Game, ch: number, armour: number): number {
 }
 
 /** 1de8:0007 (the blade is `melee`; a shot takes the dexterity bonus instead) */
-function hits(g: Game, ch: number, m: number, item: number, melee: number): boolean {
+export function hits(g: Game, ch: number, m: number, item: number, melee: number): boolean {
   const kind = item ? kindOf(g, item) : 0;
   let bonus = kind >= 1 && kind <= 3 ? g.s8(rec(item) + 0xd) : 0;
   bonus += melee ? strength(g, ch, 0x3439, 0x3430, 0x3435) : (g.u16(0x3474 + 2 * g.s8(chr(ch) + 0x15)) << 16) >> 16;
@@ -46,7 +49,7 @@ function hits(g: Game, ch: number, m: number, item: number, melee: number): bool
 }
 
 /** 1de8:011a */
-function damage(g: Game, ch: number, m: number, item: number, kind: number, useStrength: boolean): number {
+export function damage(g: Game, ch: number, m: number, item: number, kind: number, useStrength: boolean): number {
   let total = useStrength ? strength(g, ch, 0x345c, 0x3453, 0x3458) : 0;
   if (item) {
     const t = typeRec(g, kind);
@@ -94,8 +97,9 @@ export function attack(g: Game, ch: number, hand: number, item: number): void {
   const c = chr(ch), kind = item ? kindOf(g, item) : 0;
   if (g.u16(c + 0xe3) & 4) g.call('char.unhide', c, g.dsSeg);
   const use = g.u16(typeRec(g, kind) + 0xe) & 0x7f;
-  if (use === 2 || use === 3) { g.call('item.ranged', ch, hand, item); return; }
   let res = 0;
+  if (use === 2) res = throwItem(g, ch, hand, item);
+  if (use === 3) { res = shoot(g, ch, item); g.call('char.redraw', ch); }
   if (use === 1) {
     res = melee(g, ch, item) || -1;
     g.call('sound', 0x20);
@@ -142,5 +146,6 @@ export function useHand(g: Game, ch: number, hand: number): void {
   if (!item && h === -1) return;
   const use = g.u16(typeRec(g, kindOf(g, item)) + 0xe) & 0x7f;
   if (use >= 1 && use <= 3) { if (!g.u8(0xfb44)) attack(g, ch, hand, item); return; }
+  if (use === 14) { drink(g, ch, hand); return; }
   if (use <= 0x12) g.call('item.other', ch, hand, use);
 }

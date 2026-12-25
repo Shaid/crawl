@@ -11,8 +11,12 @@ import * as items from '../items.ts';
 import { drawObjects, setupView, type DrawOp } from '../scene.ts';
 import { buttonRect, CHARS, installShapes, shrunk, loadItems, partyFromSave, pressAt, standInParty, type Press, type Shape } from './play.ts';
 import type { Gfx } from './levels.ts';
-import { loadLevel } from '../level.ts';
+import { loadLevel, restoreLevel, storeLevel } from '../level.ts';
+import { flyingStep, flyingUpdate, launch } from '../missiles.ts';
+import { eat, heal, status } from '../use.ts';
+import { damageChar } from '../monsters.ts';
 import { useHand } from '../combat.ts';
+import { charFire, charTimer, hunger, partyExperience, ring, shuffle } from '../chars.ts';
 import { monsterTurn, noticeAll, runTimers, scriptTimer, TIMER_FN } from '../monsters.ts';
 import { readDataSegment, readStart } from './exe.ts';
 
@@ -32,10 +36,18 @@ export interface EotbState {
   g: Game; events: EotbEvent[]; stored: Record<number, { walls: string; monsters: string }>; world: EotbWorld;
   /** item names, the current level's shapes, the last messages and where the party came from */
   names: string[]; shapes: Map<number, Shape>; log: string[]; party: 'save' | 'stand-in' | 'none';
-  /** hands still busy after a blow: the clock they are free again at */
-  busy: { until: number; char: number; hand: number }[];
+  /** what only the picture shows for a few ticks: a monster's attack pose, or its flash when hit; not saved */
+  anim: { monster: number; pose: number; from: number; until: number }[];
 }
-export interface EotbMember { name: string; hp: number; max: number; portrait: number; hands: (number | null)[] }
+export interface EotbMember {
+  name: string; hp: number; max: number; portrait: number; hands: (number | null)[];
+  /** 0 to 100 (byte 0x23) */
+  food: number;
+  /** the damage just taken (the record's byte 0xe7), and what each hand's last use gave (bytes 0xe8, 0xe9; 0 = nothing) */
+  hurt: number; marks: number[];
+}
+/** a rectangle of the DECORATE page and where on the screen it goes */
+export interface EotbPiece { sx: number; sy: number; w: number; h: number; x: number; y: number }
 export interface EotbView {
   level: number; wallSet: string; x: number; y: number; facing: 0 | 1 | 2 | 3;
   /** 1024 x 4 raw wall numbers and the level's wall number -> view type table */
@@ -54,22 +66,24 @@ export interface EotbView {
   party: 'save' | 'stand-in' | 'none';
   /** the game's button rectangles by record number, for the screen layout */
   buttons: { x: number; y: number; w: number; h: number }[];
+  /** the three parts of the compass for the way the party faces (679a:1ede) */
+  compass: EotbPiece[];
 }
 
 /** calls that only draw, or feed code the engine does not have: silently ignored */
-const SILENT = new Set(['text.open', 'text.close', 'print.color', 'objects.update', 'view.draw', 'monster.flash', 'attack.absorbed', 'char.page', 'char.unhide', 'spell.end', 'party.check', 'text.build', 'text.show', '2414:0d63', '2aad:0480', 'screen.closeA', 'screen.closeB', 'screen.fade', 'screen.draw', 'level.leave']);
+const SILENT = new Set(['text.open', 'text.close', 'print.color', 'objects.update', 'attack.absorbed', 'char.page', 'char.unhide', 'food.redraw', 'spell.expire', 'wall.hit', 'char.flash', 'timer.drop', 'spell.end', 'party.check', 'text.build', 'text.show', '2414:0d63', '2aad:0480', 'screen.closeA', 'screen.closeB', 'screen.fade', 'screen.draw', 'level.leave']);
 
 const b64 = (a: Uint8Array) => { let s = ''; for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]!); return btoa(s); };
 const unb64 = (s: string): Uint8Array => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
-const wallBytes = (g: Game) => Uint8Array.from({ length: 4096 }, (_, i) => g.u8(A.blocks + 9 * (i >> 2) + (i & 3)));
 
 /** 1-based level number -> the header of its script */
 function headerName(inf: Uint8Array, o: number) { let s = ''; for (let i = o; i < o + 12 && inf[i]; i++) s += String.fromCharCode(inf[i]!); return s; }
 
 function store(st: EotbState) {
   const g = st.g, level = g.u16(A.level);
-  st.stored[level] = { walls: b64(wallBytes(g)), monsters: b64(g.d.slice(A.monsters, A.monsters + 0x348)) };
+  const kept = storeLevel(g);
+  st.stored[level] = { walls: b64(kept.walls), monsters: b64(kept.monsters) };
   g.w16(A.visited, g.u16(A.visited) | (1 << (level - 1)));
 }
 
@@ -79,12 +93,7 @@ function enter(st: EotbState, level: number) {
   if (!file) throw new Error(`no level ${level}`);
   loadLevel(g, level, file.inf, file.maze);
   const old = st.stored[level];
-  if (old) {
-    const walls = unb64(old.walls);
-    for (let i = 0; i < 4096; i++) g.w8(A.blocks + 9 * (i >> 2) + (i & 3), walls[i]!);
-    g.d.set(unb64(old.monsters), A.monsters);
-    for (let i = 0; i < 30; i++) { const p = g.block(g.u16(A.monsters + 0x1c * i + 2)) + 4; g.w8(p, g.u8(p) + 1); }   // 65e5:109d
-  }
+  if (old) restoreLevel(g, { walls: unb64(old.walls), monsters: unb64(old.monsters) });
   g.w8(A.doorTimer + 0xf, 0);
   prepare(st, level);
   items.linkLevelItems(g);
@@ -103,6 +112,30 @@ function host(st: () => EotbState) {
   return {
     call(name: string, args: number[]): number {
       const s = st(), g = s.g, ev = s.events;
+      const script = (b: number, f: number) => run(g, b, f);
+      // flying things, potions, poison
+      if (name === 'script') { script(args[0]!, args[1]!); return 0; }
+      if (name === 'monster.throw' || name === 'object.throw') return launch(g, args[0]! << 16 >> 16, args[1]!, args[2]!, args[3]! & 0xff, args[4]! & 0xff, args[5]! & 0xff);
+      if (name === 'objects.update') { flyingUpdate(g); return 0; }
+      // the pictures the original draws on the spot, each for its eight ticks
+      if (name === 'view.draw') {
+        for (let i = 0; i < 30; i++) {
+          const pose = g.u8(A.monsters + 0x1c * i + 0xa);
+          if (!pose) continue;
+          const from = Math.max(g.u32(A.clock), ...s.anim.filter(a => a.monster === i && a.pose).map(a => a.until));
+          s.anim.push({ monster: i, pose, from, until: from + 8 });
+        }
+        return 0;
+      }
+      if (name === 'monster.flash') { const i = Math.round((args[0]! - A.monsters) / 0x1c); s.anim.push({ monster: i, pose: 0, from: g.u32(A.clock), until: g.u32(A.clock) + 4 }); return 0; }
+      if (name === 'char.status') { status(g, args[0]!, args[1]!, args[2]!, args[4]!, args[5]!, args[6]!, args[7]!); return 0; }
+      if (name === 'status.shown') { ev.push({ type: 'message', text: `${memberName(g, args[0]!)} is ${args[1] === 2 ? 'poisoned' : 'paralysed'}.` }); return 0; }
+      if (name === 'potion.text') { ev.push({ type: 'message', text: `${memberName(g, args[0]!)} drinks a potion.` }); return 0; }
+      if (name === 'msg.notFood') { ev.push({ type: 'message', text: 'That is not food.' }); return 0; }
+      if (name === 'msg.cannotEat') { ev.push({ type: 'message', text: `${memberName(g, args[0]!)} cannot eat now.` }); return 0; }
+      if (name === 'damage.a') { heal(g, args[0]!, args[1]! << 16 >> 16); return 0; }
+      if (name === 'damage.b') { damageChar(g, args[0]!, args[1]!); return 0; }
+      if (name === 'party.experience') { partyExperience(g, args[0]!); return 0; }
       if (name === 'print') {
         if (args[1] === g.scriptSeg) {
           let text = '';
@@ -114,15 +147,21 @@ function host(st: () => EotbState) {
       if (name === 'sound' || name === 'sound.door') { ev.push({ type: 'sound', id: args[0]! & 0xff }); return 0; }
       if (name === 'sound.monster') { ev.push({ type: 'sound', id: args[0]! & 0xff }); return 0; }
       if (name === 'monsters.update') { noticeAll(g); return 0; }
-      // the original frees the hand by a character timer (2414:05ed, not ported): the same delay, kept here
-      if (name === 'char.timer') { if (args[3]! < 4) s.busy.push({ until: g.u32(A.clock) + args[1]!, char: args[0]! & 0xff, hand: args[3]! & 1 }); return 0; }
-      if (name === 'item.ranged') { ev.push({ type: 'unported', what: 'launchers and thrown weapons' }); return 0; }
+      if (name === 'char.timer') { charTimer(g, args[0]! & 0xff, (args[1]! | args[2]! << 16) >>> 0, args[3]! & 0xff, args[4]! & 0xff); return 0; }
+      if (name === 'party.xp') { partyExperience(g, args[0]!); return 0; }
+      if (name === 'char.level') { ev.push({ type: 'message', text: `${memberName(g, args[0]!)} gains a level.` }); return 0; }
+      // the original's texts for what wears off are not used: these three are the remake's words
+      if (name === 'text.build' && args[2]! < 10) {
+        const who = memberName(g, Math.round((args[3]! - 0xf582) / CHARS.size));
+        ev.push({ type: 'message', text: args[2] === 7 ? `${who}'s strength is as before.` : args[2] === 8 ? `${who} suffers from poison.` : `${who} can move again.` });
+        return 0;
+      }
       if (name === 'item.other') { ev.push({ type: 'unported', what: 'using that item' }); return 0; }
       if (name === 'sound.at') { ev.push({ type: 'sound', id: args[0]! & 0xff }); return 0; }
       if (name === 'level.store') { store(s); return 0; }
       if (name === 'level.load') { const level = args[0]!; enter(s, level); ev.push({ type: 'level', level }); return 0; }
       if (name === 'hit' || name === 'hit.door') return 1;   // the press has already been matched to the thing ahead
-      if (name === 'char.test') return 1;                    // damage to characters is not ported, so nothing is hurt
+      if (name === 'char.test') return ring(g, args[0]!, args[1]!) ? 1 : 0;   // 1d1c:0163: the ring that saves from a fall
       // the routines the scripts call (list heads are data segment offsets)
       if (name === 'items.count') return items.count(g, args[0]!, args[2]!, args[3]!, args[4]!);
       if (name === 'items.remove') return items.remove(g, args[0]!, args[2]!, args[3]!);
@@ -147,7 +186,7 @@ function host(st: () => EotbState) {
 
 function fresh(world: EotbWorld): EotbState {
   const g: Game = new Game(host(() => st), world.ds.slice());   // the host reads `st` only when a rule calls out
-  const st: EotbState = { g, events: [], stored: {}, world, names: [], shapes: new Map(), log: [], party: 'none', busy: [] };
+  const st: EotbState = { g, events: [], stored: {}, world, names: [], shapes: new Map(), log: [], party: 'none', anim: [] };
   return st;
 }
 
@@ -161,9 +200,18 @@ function setUpParty(st: EotbState, standIn: boolean) {
   const g = st.g, gfx = st.world.gfx;
   if (!gfx) return;
   st.names = loadItems(g, gfx);
-  if (!standIn && st.world.save && partyFromSave(g, st.world.save)) { st.party = 'save'; return; }
+  if (!standIn && st.world.save && partyFromSave(g, st.world.save)) { clearClocks(g); st.party = 'save'; return; }
   standInParty(g);
   st.party = 'stand-in';
+}
+
+/** a saved game's character clocks count from its own time: start with none running and both hands free */
+function clearClocks(g: Game) {
+  for (let c = 0; c < CHARS.count; c++) {
+    const o = A.chars + CHARS.size * c;
+    for (let k = 0xad; k < 0xdf; k++) g.w8(o + k, 0);
+    for (const k of [0x1e, 0xe7, 0xe8, 0xe9]) g.w8(o + k, 0);
+  }
 }
 
 const icon = (g: Game, item: number) => (item ? items.itemAt(g, item).icon : null);
@@ -178,7 +226,7 @@ function members(g: Game): (EotbMember | null)[] {
   return Array.from({ length: CHARS.count }, (_, c) => {
     const o = A.chars + CHARS.size * c;
     if (!(g.u8(o + CHARS.flags) & 1)) return null;
-    return { name: memberName(g, c), hp: g.s8(o + CHARS.hp), max: g.u8(o + CHARS.max), portrait: g.u8(o + CHARS.portrait), hands: [0, 1].map(k => icon(g, g.u16(items.invAddr(c, k)))) };
+    return { name: memberName(g, c), food: g.u8(o + 0x23), hurt: g.u8(o + 0xe7), marks: [g.s8(o + 0xe8), g.s8(o + 0xe9)], hp: g.s8(o + CHARS.hp), max: g.u8(o + CHARS.max), portrait: g.u8(o + CHARS.portrait), hands: [0, 1].map(k => icon(g, g.u16(items.invAddr(c, k)))) };
   });
 }
 
@@ -202,9 +250,21 @@ function view(st: EotbState): EotbView {
   const header = (p: number, scale = 0) => shrunk(st.shapes.get(p) ?? { h: 0, w: 0 }, scale);
   const char = g.s8(items.I.current);
   const page = g.u8(items.I.view) === 1 ? { char, icons: Array.from({ length: 27 }, (_, k) => icon(g, g.u16(items.invAddr(char, k)))) } : null;
+  // the pose and flash bytes are set for the draw only
+  const now = g.u32(A.clock), kept: [number, number][] = [];
+  for (const a of st.anim) {
+    if (now < a.from || now >= a.until) continue;
+    const at = A.monsters + 0x1c * a.monster + (a.pose ? 0xa : 0x16);
+    kept.push([at, g.u8(at)]);
+    g.w8(at, a.pose || g.u8(at) | 2);
+  }
+  const ops = st.shapes.size ? drawObjects(g, header) : [];
+  for (const [at, v] of kept.reverse()) g.w8(at, v);
+  const compass = [0, 1, 2].map(i => ({ sx: facing * 24, sy: g.u8(0x65c3 + i), w: 24, h: g.u8(0x65c0 + i), x: g.s16(0x728a + 2 * i), y: g.s16(0x7290 + 2 * i) }));
   return {
-    level, wallSet: headerName(st.world.levels[level - 1]!.inf, 14), x: block & 31, y: block >> 5, facing, walls: wallBytes(g), vmp, doorAhead,
-    ops: st.shapes.size ? drawObjects(g, header) : [], shapes: st.shapes,
+    compass,
+    level, wallSet: headerName(st.world.levels[level - 1]!.inf, 14), x: block & 31, y: block >> 5, facing, walls: storeLevel(g).walls, vmp, doorAhead,
+    ops, shapes: st.shapes,
     members: members(g), page, held: icon(g, g.u16(items.I.hand)), log: st.log.slice(), party: st.party,
     buttons: Array.from({ length: 87 }, (_, i) => buttonRect(g, i)),
   };
@@ -215,17 +275,15 @@ function tick(st: EotbState, runner: (b: number, f: number) => void): void {
   const g = st.g, hp = () => Array.from({ length: CHARS.count }, (_, c) => g.s8(A.chars + CHARS.size * c + CHARS.hp));
   const before = hp();
   g.w32(A.clock, (g.u32(A.clock) + 1) >>> 0);
-  st.busy = st.busy.filter(b => {
-    if (b.until >= g.u32(A.clock)) return true;
-    const o = A.chars + CHARS.size * b.char;
-    g.w8(o + 0x1e, g.u8(o + 0x1e) & ~(1 << b.hand));
-    g.w8(o + 0xe8 + b.hand, 0);
-    return false;
-  });
+  st.anim = st.anim.filter(a => a.until > g.u32(A.clock));
   runTimers(g, (fn, arg) => {
     if (fn === TIMER_FN.door) g.doorStep(arg);
     else if (fn === TIMER_FN.monsters) monsterTurn(g, arg);
-    // the other timers (regeneration, spell effects, food) are not ported: their routines do not run
+    else if (fn === TIMER_FN.character) charFire(g, arg);
+    else if (fn === TIMER_FN.food) hunger(g);
+    else if (fn === TIMER_FN.shuffle) shuffle(g);
+    else if (fn === TIMER_FN.flying) { flyingStep(g); redraw(g); }
+    // the screen's blinking and the teleporter's shimmer do not run
   }, () => { if (g.u8(g.block(0) + 4) & 0x20) scriptTimer(g, runner); });
   hp().forEach((v, c) => {
     if (v < before[c]!) st.events.push({ type: 'message', text: `${memberName(g, c)} takes ${before[c]! - v} damage.` });
@@ -242,11 +300,14 @@ function act(st: EotbState, c: EotbCmd, runner: (b: number, f: number) => void):
     case 'use': {
       if (!member(c.char)) break;
       const o = A.chars + CHARS.size * c.char, was = g.u8(o + 0x1e);
+      const held = g.u16(items.invAddr(c.char, c.hand));
+      const use = g.u16(items.I.types + 16 * (held ? items.itemAt(g, held).type : g.u8(items.I.records + 4)) + 0xe) & 0x7f;
       useHand(g, c.char, c.hand);
-      if ((g.u8(o + 0x1e) ^ was) & (1 << c.hand)) {
+      // only a blow reports a number; a shot without ammunition says so
+      if (((g.u8(o + 0x1e) ^ was) & (1 << c.hand)) && (use === 1 || (use === 3 && g.s8(o + 0xe8 + c.hand) === -4))) {
         const res = g.s8(o + 0xe8 + c.hand), who = memberName(g, c.char);
         // the remake's words: the original draws the number on the hand
-        st.events.push({ type: 'message', text: res > 0 ? `${who} hits for ${res}.` : res === -2 ? 'The wall gives way.' : res === -3 ? `${who} cannot reach.` : `${who} misses.` });
+        st.events.push({ type: 'message', text: res > 0 ? `${who} hits for ${res}.` : res === -2 ? 'The wall gives way.' : res === -3 ? `${who} cannot reach.` : res === -4 ? `${who} has nothing to shoot.` : `${who} misses.` });
       }
       redraw(g);
       break;
@@ -264,6 +325,7 @@ function act(st: EotbState, c: EotbCmd, runner: (b: number, f: number) => void):
     case 'open': if (member(c.char)) { g.w8(items.I.current, c.char); g.w8(items.I.view, 1); } break;
     case 'slot': if (paged()) items.inventoryClick(g, c.slot); break;
     case 'close': g.w8(items.I.view, 0); break;
+    case 'eat': if (paged()) eat(g, g.s8(items.I.current)); break;
     case 'other-char': {
       if (!paged()) break;
       let ch = g.s8(items.I.current);
@@ -323,11 +385,11 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
         runs.push([i, b64(d.subarray(i, j))]);
         i = j;
       }
-      return new TextEncoder().encode(JSON.stringify({ v: 3, level: st.g.u16(A.level), runs, stored: st.stored, log: st.log, party: st.party, busy: st.busy }));
+      return new TextEncoder().encode(JSON.stringify({ v: 4, level: st.g.u16(A.level), runs, stored: st.stored, log: st.log, party: st.party }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; runs: [number, string][]; stored: EotbState['stored']; log: string[]; party: EotbState['party']; busy?: EotbState['busy'] };
-      if ((s.v !== 2 && s.v !== 3) || !world.levels[s.level - 1]) throw new Error('unknown EOB1 save');
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; runs: [number, string][]; stored: EotbState['stored']; log: string[]; party: EotbState['party'] };
+      if (s.v !== 4 || !world.levels[s.level - 1]) throw new Error('unknown EOB1 save');
       const st = fresh(world);
       // the records themselves are in the save; only the names are read again
       if (world.gfx) st.names = loadItems(new Game({ call: () => 0 }, new Uint8Array(0x10000)), world.gfx);
@@ -335,7 +397,6 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
       st.stored = s.stored;
       st.log = s.log;
       st.party = s.party;
-      st.busy = s.busy ?? [];
       st.g.script = world.levels[s.level - 1]!.inf;
       prepare(st, s.level);
       return st;
@@ -353,8 +414,10 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
       { area: 'items, niches, floor places, hands, inventory', grade: 'harness', note: 'using an item (weapons, food, potions) is open' },
       { area: 'play screen and buttons', grade: 'code', note: 'rectangles from the executable; panels and texts are the remake\'s own layout' },
       { area: 'party', grade: 'code', note: 'taken from the saved game in the data directory; creation is open' },
-      { area: 'party melee (to hit, damage, the hand\'s delay)', grade: 'harness', note: 'the delay after a blow is kept by the engine, not by the original\'s character timer; no experience is given' },
-      { area: 'launchers, thrown weapons, potions, food, scrolls, spells', grade: 'open' },
+      { area: 'party melee (to hit, damage, the hand\'s delay)', grade: 'harness', note: 'the hand is freed by the character timer' },
+      { area: 'character timers, food, experience and level gain', grade: 'harness', note: 'no camp or rest; poison and paralysis wear off by their timer' },
+      { area: 'thrown weapons, bows, flying items, potions, food, saving throws', grade: 'harness', note: 'items in flight are not drawn' },
+      { area: 'scrolls, wands, spells', grade: 'open' },
     ],
   };
   return eng;

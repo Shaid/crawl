@@ -79,7 +79,7 @@ export function extract(dataDir: string, outDir: string): number {
 /** the 320 x 200 pages the view and the play screen cut pictures from, the decoration tables and the item files */
 export function graphics(files: Map<string, Uint8Array>) {
   const b64 = (a: Uint8Array) => Buffer.from(a).toString('base64');
-  const pages = new Set(['DOOR', 'ITEML1', 'ITEMS1', 'ITEMICN', 'PLAYFLD', 'INVENT', 'CHARGENA']), dats = new Set<string>();
+  const pages = new Set(['DOOR', 'ITEML1', 'ITEMS1', 'ITEMICN', 'PLAYFLD', 'INVENT', 'CHARGENA', 'DECORATE']), dats = new Set<string>();
   for (const l of levelFiles(files)) {
     for (const m of monsterPages(l.inf)) pages.add(m.page);
     for (const r of parseInfLevelData(l.inf).decorationLoads) {

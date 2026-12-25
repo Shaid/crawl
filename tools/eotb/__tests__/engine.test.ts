@@ -8,6 +8,7 @@ import { drawScreen, drawView, parseWallSet } from '../remake/draw.ts';
 import { parseGfx } from '../remake/levels.ts';
 import { run } from '../script.ts';
 import { A } from '../rules.ts';
+import { buttonRect, pressAt } from '../remake/play.ts';
 import { fileSetFromMap } from '../../remake/engine.ts';
 
 const dir = resolve(__dirname, '../../../data/eotb/dosvga');
@@ -94,6 +95,50 @@ describe.skipIf(!have)('EOB1 engine on the retail files', () => {
     g.w16(A.dir, 0);
     const hurt = play(st, [], 600).filter(e => e.type === 'message' && /takes \d+ damage/.test(e.text));
     expect(hurt.length).toBeGreaterThan(0);
+  });
+
+  it('a hand that struck is free again after its timer; food runs down', () => {
+    const st = withItems(5);
+    const g = st.g, o = A.chars;
+    const food = g.u8(o + 0x23);
+    play(st, [{ kind: 'use', char: 0, hand: 0 }]);
+    expect(g.u8(o + 0x1e) & 1).toBe(1);
+    let n = 0;
+    while (g.u8(o + 0x1e) & 1 && n < 200) { play(st, [], 1); n++; }
+    expect(n).toBeGreaterThan(10);
+    expect(n).toBeLessThan(80);
+    play(st, [], 1200);
+    if (food) expect(g.u8(o + 0x23)).toBeLessThan(food);
+    expect(food).toBeGreaterThan(0);
+  });
+
+  it('the two floor places ahead are there only before an open face; a wall takes the press', () => {
+    const st = withItems(9), g = st.g;
+    const face = (k: number) => g.flagsOf(g.wall(g.step(g.u16(A.party), k), g.s8(A.dirSide + k))) & 0xb;
+    for (const [k, open] of [[[0, 1, 2, 3].find(k => !face(k))!, false], [[0, 1, 2, 3].find(k => face(k))!, true]] as const) {
+      g.w16(A.dir, k);
+      const b = buttonRect(g, 8);
+      expect(pressAt(g, b.x + 2, b.y + 2, false)?.kind === 'floor').toBe(open);
+    }
+  });
+
+  it('a thrown item leaves the hand, flies and comes down further off', () => {
+    const st = withItems(9);
+    const g = st.g, hand = A.chars + 0x77;
+    // any item of a thrown kind from the level's item table
+    const i = Array.from({ length: 499 }, (_, k) => k + 1).find(k => (g.u16(0xa9f0 + 16 * g.u8(0x8dd0 + 14 * k + 4) + 0xe) & 0x7f) === 2)!;
+    // two open squares ahead (a flying thing needs flag 1 on the side it comes in by)
+    const open = (b: number, k: number) => !!(g.flagsOf(g.wall(b, k ^ 2)) & 1);
+    const d = [0, 1, 2, 3].find(k => open(g.step(g.u16(A.party), k), k) && open(g.step(g.step(g.u16(A.party), k), k), k))!;
+    g.w16(A.dir, d);
+    g.w16(hand, i);
+    const from = g.u16(A.party);
+    play(st, [{ kind: 'use', char: 0, hand: 0 }]);
+    expect(g.u16(hand)).not.toBe(i);
+    play(st, [], 80);
+    expect(g.u8(0xdd2c)).toBe(0);
+    expect(g.u16(0x8dd0 + 14 * i + 6)).not.toBe(0xffff);
+    expect(g.u16(0x8dd0 + 14 * i + 6)).not.toBe(from);
   });
 
   it('a front member strikes the monster ahead until it dies; the hand rests between blows', () => {
