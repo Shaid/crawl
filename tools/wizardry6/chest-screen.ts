@@ -23,7 +23,7 @@ import type { W6Win } from './screen.ts';
 import { memberBoxAt, printMessage, statusTablesFrom } from './screen.ts';
 import { drawCels, W6PicBank, D as SCENE } from './combat-screen.ts';
 import { centred } from './msgwin.ts';
-import { Run, MD, regionsOf, hitRegion, type MenuCtx, type MenuWait, type MenuInput } from './combat-menu.ts';
+import { Run, MD, regionsOf, hitRegion, type PickNote, type MenuCtx, type MenuWait, type MenuInput } from './combat-menu.ts';
 import { spellPick, PD } from './combat-picks.ts';
 import { campEffect, memberPickCamp, CD, type CampCtx, type CampInput, type CampWait, type MemberPickCopy } from './camp-magic.ts';
 import { chestTrapSteps, pickTrap, type TrapShow, type TrapUi } from './traps.ts';
@@ -160,12 +160,12 @@ export function* chestPause(c: ChestCtx, n: number): ChestGen<void> {
   for (let i = 0; i < k; i++) pass(c, null, 0);
 }
 /** LAB_1B89(keys, regions) (CODE+0x4a...): a mapped key (its index in A4-3246) or, in mouse mode, a click in a region */
-export function* chestInput(c: ChestCtx, run: Run | null, prompt: CampWait['prompt'], member: number): ChestGen<{ v: number; click: boolean }> {
+export function* chestInput(c: ChestCtx, run: Run | null, prompt: CampWait['prompt'], member: number, pick?: PickNote): ChestGen<{ v: number; click: boolean }> {
   const saved = W(c, CH.torch);
   if (W(c, PD.blink) !== -1) run?.blinkStep();
   Wr(c, MD.clicked, 0);
   for (;;) {
-    const inp = yield { kind: 'input', prompt, member, regions: regionsOf(c.m, c.a4) };
+    const inp = yield { kind: 'input', prompt, member, regions: regionsOf(c.m, c.a4), ...(pick ? { pick } : {}) };
     if ('key' in inp) {
       let k = inp.key & 0xff;
       if (k >= 0x61 && k < 0x80) k &= 0xdf;   // getkey: a..z upper-cased (the byte test runs to 0x7f)
@@ -263,7 +263,7 @@ export function* runTrap(c: ChestCtx, trap: number, who: number): ChestGen<void>
 // ---- the picks -------------------------------------------------------------------------------------------------------------------------
 /** the chest's copy of the member pick, LAB_1BCD(id, flush) (CODE+0x4af64): row 18 by LAB_1BAD, then both windows redrawn (or, for the
  *  spell's target, the whole screen flushed) and the wait LAB_1B89 */
-const chestPick = (flush: boolean): MemberPickCopy<ChestCtx> => ({
+const chestPick = (flush: boolean, ask: number): MemberPickCopy<ChestCtx> => ({
   prompt(c, msgId, win) {
     const len = load(c, msgId).length;
     row18Line(c, msgId, 10 - trunc((len + 6) / 2));
@@ -271,10 +271,10 @@ const chestPick = (flush: boolean): MemberPickCopy<ChestCtx> => ({
     if (flush) c.s.flush(); else { c.s.redraw(c.ws.row18); c.s.redraw(win); }
     c.s.gotoxy(c.ws.row18, cx, cy);
   },
-  input: (c) => chestInput(c, null, 'pick', -1) as unknown as Generator<CampWait, { v: number; click: boolean }, CampInput>,
+  input: (c) => chestInput(c, null, 'pick', -1, { ask, items: [...Array.from({ length: W(c, MD.party) }, (_, i) => i), -1] }) as unknown as Generator<CampWait, { v: number; click: boolean }, CampInput>,
 });
 export function* memberPickChest(c: ChestCtx, msgId: number, flush = false): ChestGen<number> {
-  return yield* (memberPickCamp(c, msgId, chestPick(flush)) as unknown as ChestGen<number>);
+  return yield* (memberPickCamp(c, msgId, chestPick(flush, msgId)) as unknown as ChestGen<number>);
 }
 
 /** LAB_1BAF (CODE+0x4a...): the command menu: the items of `list` (1 = offered, -1 ends) as messages base + index in columns of `rows`;
@@ -298,7 +298,7 @@ function* menu(c: ChestCtx, win: W6Win, base: number, list: number[], x0: number
   let sel = 0, k = 0;
   do {
     if (W(c, MD.mouse) === 0 && sel !== -1) { const { x, y } = pos(sel); s.gotoxy(win, x, y); s.putsText(win, text[sel]!, -hi); }
-    const r = yield* chestInput(c, null, 'menu', -1);
+    const r = yield* chestInput(c, null, 'menu', -1, { ask: base, items: map, at: W(c, MD.mouse) === 0 ? map[sel] : undefined });
     k = r.v;
     if (W(c, MD.clicked) === 1) { sel = k < count ? k : -1; k = 5; continue; }
     if (k === 1) { if (sel !== -1 && sel - rows >= 0) { restore(sel); sel -= rows; } }
@@ -344,7 +344,7 @@ function* disarm(c: ChestCtx, who: number, chest: number): ChestGen<number> {
   let sel = 0, k = 0;
   do {
     trapList(c, win, sel, list);
-    const r = yield* chestInput(c, null, 'disarm', who);
+    const r = yield* chestInput(c, null, 'disarm', who, { list, sel });
     k = r.v;
     if (W(c, MD.clicked) === 1) { if (k === 0) k = 5; else if (k === 1) k = 2; else if (k === 2) k = 4; }
     if (k === 2) { if (sel > 0) sel--; }
@@ -425,14 +425,15 @@ class ChestRun extends Run {
     super({ s: cc.s, ws: cc.ws, cw: {} as MenuCtx['cw'], m: cc.m, a4: cc.a4, msg: cc.msg, random: cc.random } as MenuCtx);
     this.cc = cc;
   }
-  override *input(prompt: MenuWait['prompt']): Generator<MenuWait, { v: number; click: boolean }, MenuInput> {
-    return yield* (chestInput(this.cc, this, prompt as CampWait['prompt'], this.member) as unknown as Generator<MenuWait, { v: number; click: boolean }, MenuInput>);
+  override *input(prompt: MenuWait['prompt'], pick?: PickNote): Generator<MenuWait, { v: number; click: boolean }, MenuInput> {
+    return yield* (chestInput(this.cc, this, prompt as CampWait['prompt'], this.member, pick) as unknown as Generator<MenuWait, { v: number; click: boolean }, MenuInput>);
   }
 }
 
 /** LAB_1D0D(A, B, member) (CODE+0x4f1...): the chest's SPELL: the pick LAB_1CCB, the points, the effect, the caster's stamina */
 export function* chestSpell(c: ChestCtx, a: W6Win, b: W6Win, who: number): ChestGen<void> {
   const r = new ChestRun(c);
+  r.member = who;
   const after = function* (spell: number): Generator<MenuWait, number, MenuInput> {
     if (c.m.u8(G(c, PD.spells) + 6 * spell + 4) !== 1) return 0;
     const v = yield* (memberPickChest(c, CHEST_MSG.castOn, true) as unknown as Generator<MenuWait, number, MenuInput>);

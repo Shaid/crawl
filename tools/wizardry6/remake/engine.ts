@@ -959,7 +959,7 @@ function toExplore(st: W6State, emit: Emit, fled: boolean): void {
 }
 
 export interface LootEntry { id: number; name: string; qty: number; mustTake: boolean }
-function lootList(st: W6State, m: { u16(a: number): number }): LootEntry[] {
+export function lootList(st: W6State, m: { u16(a: number): number }): LootEntry[] {
   const n = s16(m.u16(G(-3114)));
   return Array.from({ length: Math.max(0, n) }, (_, k) => { const id = m.u16(G(-5446 + 2 * k)); return { id, name: itemName(st.world, id), qty: m.u16(G(-8674 + 2 * k)), mustTake: m.u16(G(-3100 + 2 * k)) === 1 }; });
 }
@@ -1278,7 +1278,7 @@ function startChest(st: W6State, mask: number, treasure: number, emit: Emit): vo
  * Whether the hand-out screen of `run` cannot be left: an entry with the must-take flag that no member has room for (tried with the game's own routine on the run's
  * throwaway memory). Only where the treasure can wait: a spot (or the debug chest); a won fight's find would be lost.
  */
-function lootStuck(st: W6State, run: ChestRun): boolean {
+export function lootStuck(st: W6State, run: ChestRun): boolean {
   const flow = st.chest!.screen.flow;
   if (run.wait?.prompt !== 'loot' || (flow !== 'spot' && flow !== 'chest')) return false;
   const list = lootList(st, run.mem), item = lootItem(st.world);

@@ -156,7 +156,7 @@ export function* handOut(c: ChestCtx): ChestGen<void> {
         const v = s16(m.u16(G(c, VD.weight) + 2 * sel));
         s.gotoxy(a, 12, 3); putNumber(c, a, trunc(v / 10), 4, 3); s.putText(a, 0x2e, 3); putNumber(c, a, v % 10, 1, 3);
       }
-      const r = yield* chestInput(c, null, 'loot', -1);
+      const r = yield* chestInput(c, null, 'loot', -1, { list: Array.from({ length: count() }, (_, i) => i), sel, off: sel === -1 });
       k = r.v;
       if (W(c, MD.clicked) === 1) {
         if (k === sel) k = 5;

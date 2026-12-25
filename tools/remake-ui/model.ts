@@ -183,8 +183,9 @@ export interface FrameView {
   choices?: FrameButton[];
   /** the button that leads to resting, saving and the like */
   menu?: FrameButton;
-  /** what the party fights, in the place of the pad and the compass: one row a group, a press on it with either button is `action` */
-  foes?: { label: string; note?: string; rows: { label: string; note?: string; action?: string; asked?: boolean; on?: boolean; tip?: string }[] };
+  /** a list in the place of the pad and the compass (the groups the party fights, things found): a press on a row with either button is `action`; `drag` = its payload for a drag onto a
+   *  card with `drop`. `picture` = a crop of the title's own screen instead of rows */
+  panel?: { label: string; note?: string; rows: { label: string; note?: string; action?: string; asked?: boolean; drag?: string; icon?: ArtRef; on?: boolean; tip?: string }[]; picture?: { src: string; x: number; y: number; w: number; h: number } };
   /** the direction shown on the compass; null = the title has one and it shows nothing now; absent = none */
   facing?: 0 | 1 | 2 | 3 | null;
   /** a short list at hand while exploring (memorised spells): whose, the lines, and the way to the full screen */

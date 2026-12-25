@@ -20,7 +20,7 @@ import { NPC_STOP, runNpc, stopHooks } from './npc-run';
 import { runCamp } from './camp-run';
 import { runPuzzle } from './puzzle-run';
 import type { PuzzleWait } from '../puzzles';
-import { runChest, type ChestPreview } from './chest-run';
+import { runChest, type ChestPreview, type ChestRun } from './chest-run';
 import type { ChestWait } from '../chest-screen';
 import { PLANE } from '../screen';
 import type { CampWait } from '../camp-magic';
@@ -84,6 +84,8 @@ export interface W6ScreenPicture {
   puzzleWait?: PuzzleWait | null;
   /** the chest screen: what it waits for */
   chestWait?: ChestWait | null;
+  /** the memory of the treasure module at the point shown (the engine may be past it) */
+  chestMem?: ChestRun['mem'];
   /** the level-up screens: what they wait for */
   levelWait?: SheetWait | null;
   /** the party menu: what it waits for, and its context (the shell runs the picture's frames on it) */
@@ -214,10 +216,10 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
   // a fountain: its member pick (LAB_0768) replayed with the player's inputs so far, on this screen
   if (st.mode === 'fountain' && st.fountain) { try { runFountainPick(st, st.fountain.pick ?? { inputs: [], mouse: st.mouse ?? 1 }, { screen, windows }); } catch { /* the engine refused that input */ } screen.flush(); }
   // the chest screen (chest-run.ts): LAB_1D5C replayed with the player's inputs so far, on this screen (the game presents its own picture: no flush)
-  let chestWait: ChestWait | null = null;
+  let chestWait: ChestWait | null = null, chestMem: ChestRun['mem'] | undefined;
   if (st.mode === 'chest' && st.chest) {
     const px = chestShow?.view;
-    try { chestWait = runChest(m, st.chest.screen, chestDeps(st), { screen, windows }, chestShow?.preview, px ? () => drawViewPixels(screen, px) : undefined).wait; } catch { /* the engine refused that input */ }
+    try { ({ wait: chestWait, mem: chestMem } = runChest(m, st.chest.screen, chestDeps(st), { screen, windows }, chestShow?.preview, px ? () => drawViewPixels(screen, px) : undefined)); } catch { /* the engine refused that input */ }
   }
   // the options menu (options-run.ts): LAB_0898 replayed with the player's inputs so far, on this screen
   let optWait: OptWait | SheetWait | null = null;
@@ -234,5 +236,5 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
     screen.flush();
   }
   if (st.mode !== 'create') drawTop(st, { screen, windows }, toggle);
-  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}), ...(st.mode === 'camp' ? { campWait } : {}), ...(st.mode === 'chest' ? { chestWait } : {}), ...(st.mode === 'puzzle' ? { puzzleWait } : {}), ...(st.mode === 'options' ? { optWait, rest } : {}), ...(st.mode === 'levelup' ? { levelWait } : {}) };
+  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}), ...(st.mode === 'camp' ? { campWait } : {}), ...(st.mode === 'chest' ? { chestWait, chestMem } : {}), ...(st.mode === 'puzzle' ? { puzzleWait } : {}), ...(st.mode === 'options' ? { optWait, rest } : {}), ...(st.mode === 'levelup' ? { levelWait } : {}) };
 }

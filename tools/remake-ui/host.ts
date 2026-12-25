@@ -114,7 +114,7 @@ export class SharedScreens {
     if (e.type === 'down' && e.button === 'right') { this.close(which); return {}; }
     if (which === 'map' && this.win.release(this.core, e, this.mapNow())) return {};
     const r = this.core.feed(e);
-    if (r.kind === 'drop' && which === 'sheet') { if (r.target) this.src.drop?.(r.payload, r.target.slice(5)); return {}; }
+    if (r.kind === 'drop' && (which === 'sheet' || (which === 'frame' && this.src.drop))) { if (r.target) this.src.drop?.(r.payload, r.target.slice(5)); return {}; }
     if (r.kind === 'drop') { if (r.target) this.plan.start(this.src, r.payload, r.target.slice(5), now); return {}; }
     if (r.kind !== 'click') return {};
     const id = r.region.id;

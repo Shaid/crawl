@@ -34,7 +34,7 @@ export function checkGameView(v: GameView): string[] {
   }
   const f = v.frame;
   if (f) {
-    for (const id of [...Object.values(f.pad?.on ?? {}), ...(f.choices ?? []).map(c => c.action), f.menu?.action, ...(f.list?.tabs ?? []).map(t => t.action), ...(f.list?.rows ?? []).map(r => r.action), f.list?.open?.action, f.notice?.close, f.inventory, ...(f.foes?.rows ?? []).map(r => r.action)]) named(id, 'frame');
+    for (const id of [...Object.values(f.pad?.on ?? {}), ...(f.choices ?? []).map(c => c.action), f.menu?.action, ...(f.list?.tabs ?? []).map(t => t.action), ...(f.list?.rows ?? []).map(r => r.action), f.list?.open?.action, f.notice?.close, f.inventory, ...(f.panel?.rows ?? []).map(r => r.action)]) named(id, 'frame');
     for (const id of f.rows.flat()) need(v.party.members.some(m => m.id === id), `frame.rows names no member ${id}`);
   }
   for (const b of [...(f?.commands ?? []), ...(f?.ask?.buttons ?? []), ...(v.sheet?.commands ?? []), ...(v.sheet?.ask?.buttons ?? [])]) named(b.action, `the button ${b.label}`);

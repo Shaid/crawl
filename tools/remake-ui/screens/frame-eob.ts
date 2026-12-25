@@ -37,7 +37,7 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
   const inside = (r: Rect) => !ui.drag?.active && at(hover, r), over = (r: Rect) => at(ui.drag?.active ? ui.drag : held ? hover : null, r);
   const has = (id: string | undefined): id is string => !!id && v.actions.some(a => a.id === id && !a.disabled);
   const from = ui.drag?.active ? parseDrag(ui.drag.payload) : null;
-  let carried: ItemView | null = null;
+  let carried: ItemView | null = null, row: NonNullable<FrameView['panel']>['rows'][number] | null = null;
   s.rect(0, 0, INV_W, H, STONE.back);
 
   // --- the dungeon view, live and clickable as the title has it
@@ -153,14 +153,18 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
     plate(s, r, down ? STONE.slot : inside(r) && act ? '#62656d' : STONE.face, down); s.icon(icon, r.x + 14, r.y + 15, 32, act ? STONE.gold : STONE.faint);
     if (act) s.region(`action:${act}`, r.x, r.y, r.w, r.h, label);
   });
-  else if (f.foes) {
-    const q = { x: 16, y: py + 10, w: 301, h: 127 }, rh = Math.min(26, Math.floor((q.h - 18) / Math.max(1, f.foes.rows.length)));
-    s.text(q.x + 2, q.y, f.foes.label, 12, STONE.gold, { bold: true, w: 180 }); if (f.foes.note) s.text(q.x + q.w - 4, q.y, f.foes.note, 12, STONE.dim, { align: 'right' });
-    f.foes.rows.forEach((g, i) => {
-      const r = { x: q.x, y: q.y + 18 + i * rh, w: q.w, h: rh - 3 }, act = has(g.action) ? g.action : null, hot = !!act && inside(r), ty = r.y + Math.floor((r.h - 13) / 2);
-      plate(s, r, g.asked && act ? '#3a3c42' : STONE.slot, true); if (g.on || hot || (g.asked && act)) s.rect(r.x, r.y, r.w, r.h, undefined, g.on || hot ? STONE.gold : STONE.good, 2);
-      s.text(r.x + 8, ty, g.label, 13, act || !g.asked ? STONE.text : STONE.faint, { w: r.w - 20 - (g.note ? 7 * g.note.length : 0) }); if (g.note) s.text(r.x + r.w - 8, ty, g.note, 13, STONE.dim, { align: 'right' });
-      if (act) s.region(regionOf(act), r.x, r.y, r.w, r.h, g.tip, undefined, act); else s.region('ui:foe', r.x, r.y, r.w, r.h, g.tip);
+  else if (f.panel) {
+    // one column, or two of smaller rows for a long list
+    const q = { x: 16, y: py + 10, w: 301, h: 127 }, rows = f.panel.rows, cols = rows.length > 6 ? 2 : 1, deep = Math.ceil(rows.length / cols), rh = Math.min(26, Math.floor((q.h - 18) / Math.max(1, deep))), w = Math.floor((q.w - (cols - 1) * 4) / cols), size = Math.min(13, rh - 2);
+    s.text(q.x + 2, q.y, f.panel.label, 12, STONE.gold, { bold: true, w: 180 }); if (f.panel.note) s.text(q.x + q.w - 4, q.y, f.panel.note, 12, STONE.dim, { align: 'right' });
+    if (f.panel.picture) { const n = f.panel.picture, k = Math.min((q.w - 4) / n.w, (q.h - 22) / n.h); plate(s, { x: q.x, y: q.y + 18, w: q.w, h: q.h - 18 }, '#000000', true); s.image(n.src, n.x, n.y, n.w, n.h, q.x + (q.w - n.w * k) / 2, q.y + 18 + (q.h - 18 - n.h * k) / 2, n.w * k, n.h * k); }
+    rows.forEach((g, i) => {
+      const r = { x: q.x + Math.floor(i / deep) * (w + 4), y: q.y + 18 + (i % deep) * rh, w, h: rh - (rh > 16 ? 3 : 1) }, act = has(g.action) ? g.action : null, hot = !!act && inside(r), ty = r.y + Math.floor((r.h - size) / 2), gone = !!g.drag && ui.drag?.active && ui.drag.payload === g.drag, tx = r.x + (g.icon ? 28 : 8);
+      if (gone) row = g;
+      plate(s, r, g.asked && act ? '#3a3c42' : STONE.slot, true); if (g.on || hot || (g.asked && act)) s.rect(r.x, r.y, r.w, r.h, undefined, g.on || hot ? STONE.gold : STONE.good, rh > 16 ? 2 : 1);
+      if (g.icon && !gone) drawArt(s, g.icon, { x: r.x + 7, y: r.y + Math.floor((r.h - 16) / 2), w: 16, h: 16 }, 2);
+      s.text(tx, ty, g.label, size, gone ? STONE.faint : act || !g.asked ? STONE.text : STONE.faint, { w: r.x + r.w - tx - 12 - (g.note ? 7 * g.note.length : 0) }); if (g.note) s.text(r.x + r.w - 8, ty, g.note, size, STONE.dim, { align: 'right' });
+      if (act) s.region(regionOf(act), r.x, r.y, r.w, r.h, g.tip, g.drag, act); else s.region('ui:row', r.x, r.y, r.w, r.h, g.tip);
     });
   }
   else (f.choices ?? []).slice(0, 3).forEach((c, i) => { const r = { x: 16, y: py + 10 + i * 43, w: 189, h: 40 }; stoneButton(s, r, has(c.action) ? `action:${c.action}` : null, c.label, c.tip, { hover: inside(r) }); });
@@ -178,10 +182,10 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
     ...(f.menu ? [[has(f.menu.action) ? `action:${f.menu.action}` : null, f.menu.label, f.menu.tip ?? f.menu.label] as [string | null, string, string]] : []), ...(ui.map ? [[ui.map.region, 'Map', ui.map.tip] as [string | null, string, string]] : []),
     ['ui:original', 'Original', 'Show the original screen (F9)'], ['ui:assist', ui.assist ? 'Assist on' : 'Assist off', assistTip, ui.assist]];
   if (f.ask) {
-    const x0 = f.facing === undefined && !f.foes ? 214 : 325, w = Math.floor((634 - x0) / 3), many = f.ask.buttons.length > 6;
+    const x0 = f.facing === undefined && !f.panel ? 214 : 325, w = Math.floor((634 - x0) / 3), many = f.ask.buttons.length > 6;
     wrapText(f.ask.text, 634 - x0 - 6, 14).slice(0, many ? 1 : 2).forEach((l, i) => s.text(x0 + 2, py + 16 + i * 18, l, 14, STONE.gold, { bold: true }));
     f.ask.buttons.slice(0, many ? 9 : 6).forEach((c, i) => { const r = { x: x0 + (i % 3) * w, y: py + (many ? 42 : 64) + Math.floor(i / 3) * 32, w: w - 3, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
-  } else if (f.commands) f.commands.slice(0, 12).forEach((c, i) => { const x0 = f.facing === undefined && !f.foes ? 214 : 325, w = Math.floor((634 - x0) / 3), r = { x: x0 + (i % 3) * w, y: py + 10 + Math.floor(i / 3) * 32, w: w - 3, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
+  } else if (f.commands) f.commands.slice(0, 12).forEach((c, i) => { const x0 = f.facing === undefined && !f.panel ? 214 : 325, w = Math.floor((634 - x0) / 3), r = { x: x0 + (i % 3) * w, y: py + 10 + Math.floor(i / 3) * 32, w: w - 3, h: 29 }; commandButton(s, r, has(c.action) ? c.action : null, c, inside(r)); });
   else buttons.forEach(([region, label, tip, on], i) => {
     const r = { x: 366 + (i % 2) * 134, y: py + 10 + Math.floor(i / 2) * 65, w: 130, h: 62 };
     stoneButton(s, r, region, label, tip, { hover: inside(r), on }); if (!region) s.region('ui:why', r.x, r.y, r.w, r.h, tip);
@@ -201,7 +205,9 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
 
   s.scaleText(ui.textScale ?? 1);
   const p = ui.drag?.active ? ui.drag : hover, moving: ItemView | null = ui.drag?.active ? carried ?? held : held;
-  if (moving && p) {
+  const r0 = row as NonNullable<FrameView['panel']>['rows'][number] | null;
+  if (r0 && p) { if (r0.icon) drawArt(s, r0.icon, { x: p.x - 16, y: p.y - 16, w: 32, h: 32 }); s.text(p.x + 20, p.y - 6, r0.label, 13, STONE.gold); }
+  else if (moving && p) {
     if (moving.icon) drawArt(s, moving.icon, { x: p.x - moving.icon.w, y: p.y - moving.icon.h, w: moving.icon.w * 2, h: moving.icon.h * 2 }, 2);
     else { const t = wrapText(itemTitle(moving), 160, 13)[0]; s.text(p.x + 8, p.y - 6, t, 13, STONE.gold); }
   } else if (ui.tips !== false) drawTooltip(s, hover, ui.textScale ?? 1, 13);

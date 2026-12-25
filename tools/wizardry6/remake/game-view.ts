@@ -28,10 +28,12 @@ import { SKILL_MSG } from '../sheet-skill';
 import type { CampWait } from '../camp-magic';
 import { PD } from '../combat-picks';
 import { MD, ORDER, type MenuWait, type PickNote } from '../combat-menu';
+import { CHEST_MSG, type ChestWait } from '../chest-screen';
+import { VD, VICTORY_MSG } from '../victory';
 import { statusTablesFrom, SCREEN_PALETTE } from '../screen';
 import { A4 } from './image';
 import { CLASS_NAMES, RACE_NAMES } from './party';
-import { campRun, describeEvent, itemRecord, menuRun, optRun, type W6Cmd, type W6Event, type W6State } from './engine';
+import { campRun, chestRun, describeEvent, itemRecord, lootList, lootStuck, menuRun, optRun, type W6Cmd, type W6Event, type W6State } from './engine';
 
 const G = (d: number) => A4 + d, REC = (i: number) => A4 - 17922 + i * 0x1b0;
 const s8 = (v: number) => (v << 24) >> 24, s16 = (v: number) => (v << 16) >> 16;
@@ -41,10 +43,11 @@ interface Bytes { u8(a: number): number; u16(a: number): number; u32(a: number):
 /** where the game waits, for the steps of a plan; null = somewhere this adapter does not lay out */
 export type W6Site = 'explore' | 'options.menu' | 'options.pick' | 'sheet.menu' | 'sheet.who' | 'sheet.item' | 'sheet.equip' | 'sheet.power' | 'sheet.gold' | 'sheet.count'
   | 'sheet.skills' | 'sheet.text' | 'bag.menu' | 'bag.item' | 'spell.realm' | 'spell.list' | 'spell.power' | 'camp.item' | 'camp.who'
-  | 'fight.menu' | 'fight.mode' | 'fight.parry' | 'fight.confirm' | 'fight.target' | 'fight.who' | 'fight.wait';
-type AnyWait = (OptWait & { pick?: PickNote }) | SheetWait | CampWait | MenuWait;
+  | 'fight.menu' | 'fight.mode' | 'fight.parry' | 'fight.confirm' | 'fight.target' | 'fight.who' | 'fight.wait'
+  | 'chest.menu' | 'chest.who' | 'chest.trap' | 'chest.page' | 'chest.loot' | 'chest.wait';
+type AnyWait = (OptWait & { pick?: PickNote }) | SheetWait | CampWait | MenuWait | ChestWait;
 /** the pages of the character screen's own frame: everything but these stands on it */
-const onFrame = (s: W6Site | null) => s === 'explore' || s === 'options.menu' || s === 'options.pick' || !!s?.startsWith('fight');
+const onFrame = (s: W6Site | null) => s === 'explore' || s === 'options.menu' || s === 'options.pick' || !!s?.startsWith('fight') || !!s?.startsWith('chest');
 const PICKS: Record<number, string> = { [OPT_MSG.review]: 'Whose page?', [OPT_MSG.spell]: 'Who casts a spell?', [OPT_MSG.use]: 'Who uses an item?', 0x7f5: 'New order: who comes next?' };
 /** the sheet's questions for one of the carried rows, by the game's message, and those for one of the bag's */
 const ROWS: Record<number, string> = { [SHEET_MSG.examinePick]: 'Examine: which item?', [SHEET_MSG.use]: 'Use: which item?', [SHEET_MSG.drop]: 'Drop: which item?', [SHEET_MSG.trade]: 'Trade: which item?', [SHEET_MSG.mergeA]: 'Merge: which item?', [SHEET_MSG.mergeB]: 'Merge with which item?', [SHEET_MSG.bagAdd]: 'Into the bag: which item?', [SHEET_MAGIC_MSG.identify]: 'Identify: which item?', [SHEET_MAGIC_MSG.usePage]: 'Read: which item?' };
@@ -56,11 +59,15 @@ const WHO: Record<number, string> = { [SHEET_MSG.reviewWho]: 'Whose page?', [SHE
 const FIGHT = { orders: 0xbb8, modes: 0xbea, parry: 0xc1c, confirm: 0xdb3, targetFight: 0xe12, targetSpell: 0xe13, targetItem: 0xe14, targetBreath: 0xe15, whoSpell: 0xe19, whoItem: 0xe1a, whoMove: 0xe1b } as const;
 const FIGHT_MENUS: Record<number, W6Site> = { [FIGHT.orders]: 'fight.menu', [FIGHT.modes]: 'fight.mode', [FIGHT.parry]: 'fight.parry', [FIGHT.confirm]: 'fight.confirm' };
 const TARGETS: Record<number, string> = { [FIGHT.targetFight]: 'Attack which group?', [FIGHT.targetSpell]: 'Cast on which group?', [FIGHT.targetItem]: 'Use it on which group?', [FIGHT.targetBreath]: 'Breathe on which group?', [FIGHT.whoSpell]: 'Cast on whom? Press a card', [FIGHT.whoItem]: 'Use it on whom? Press a card', [FIGHT.whoMove]: 'Change places with whom? Press a card' };
+/** the chest's commands as the game numbers them, and the questions of the treasure module that ask for a member */
+const CHEST = { inspect: 0, disarm: 1, open: 2, spell: 3, leave: 4 } as const;
+const CHEST_WHO: Record<number, string> = { [CHEST_MSG.inspect]: 'Who inspects the chest?', [CHEST_MSG.disarm]: 'Who disarms the trap?', [CHEST_MSG.open]: 'Who opens the chest?', [CHEST_MSG.spell]: 'Who casts a spell?', [CHEST_MSG.castOn]: 'Cast: on whom?', [VICTORY_MSG.who]: 'Who takes it?' };
 export function siteOf(mode: string, w: AnyWait | null): W6Site | null {
   if (mode === 'explore') return 'explore';
-  if (!w || (mode !== 'camp' && mode !== 'options' && mode !== 'combat')) return null;
+  if (!w || (mode !== 'camp' && mode !== 'options' && mode !== 'combat' && mode !== 'chest')) return null;
   if (w.kind === 'input' && w.pick) switch (w.prompt) { case 'realm': return 'spell.realm'; case 'list': return 'spell.list'; case 'power': return 'spell.power'; case 'item': return 'camp.item'; }
   if (mode === 'combat') return w.kind !== 'input' ? null : w.prompt === 'menu' ? FIGHT_MENUS[(w as MenuWait).pick?.ask ?? -1] ?? null : w.prompt === 'target' ? 'fight.target' : w.prompt === 'move' ? 'fight.who' : null;
+  if (mode === 'chest') return w.kind !== 'input' ? null : ({ menu: 'chest.menu', pick: 'chest.who', disarm: 'chest.trap', page: 'chest.page', loot: 'chest.loot' } as Record<string, W6Site>)[w.prompt] ?? null;
   if (mode === 'camp') return w.kind === 'input' && w.prompt === 'pick' ? 'camp.who' : null;
   if (w.kind === 'press') return w.prompt === 'examine' || w.prompt === 'page' ? 'sheet.text' : null;
   const o = w as (OptWait & { pick?: PickNote }) | SheetWait, ask = o.ask ?? -1;
@@ -90,12 +97,14 @@ const PENDING_MS = 600;
 export interface W6Surface {
   /** nothing the game is inside of (a message, a door opening, a round playing) */
   free(): boolean;
-  /** the play screen is up as a shared screen may stand for it (no meeting, chest, picture) */
+  /** the play screen is up as a shared screen may stand for it (no meeting, no picture) */
   up(): boolean;
   /** a line of the game stands on row 18; a message window over the bottom rows, and whether it waits for a press */
   line(): boolean; box(): false | 'press' | 'shown';
   /** a round of a fight is being shown: the members' records as the picture shows them (the engine is already past the round) */
   round?(): readonly Uint8Array[] | null;
+  /** a pause of the treasure module is being shown (victory lines, a trap, the last look at a chest): the memory at that point (the engine is already past it) */
+  treasure?(): { m: Bytes } | null;
   /** the monsters are still coming in */
   entry?(): boolean;
   /** the press that ends the message or the wait */
@@ -117,26 +126,28 @@ const ORDERS: [number, IconId, string, string][] = [[ORDER.fight, 'sword', 'Atta
   [ORDER.equip, 'equip', 'Equip', 'Change equipment when the turn comes'], [ORDER.move, 'exchange', 'Move', 'Change places with another member'], [ORDER.hide, 'eye', 'Hide', 'Hide in the shadows'], [ORDER.run, 'run', 'Run', 'Run from the fight'], [ORDER.breath, 'bolt', 'Breathe', 'Breathe on a group'],
   [ORDER.backup, 'left', 'Back', 'Change the order of the member before'], [ORDER.cancel, 'x', 'Restart', 'Give all orders again']];
 /** what a fight tells the message log, once the round that did it has been shown */
-const TOLD: ReadonlySet<string> = new Set(['encounter', 'attack', 'cast', 'breath', 'hide', 'run', 'fled', 'member-died', 'advance']);
+const TOLD: ReadonlySet<string> = new Set(['encounter', 'attack', 'cast', 'breath', 'hide', 'run', 'fled', 'member-died', 'advance', 'chest-opened', 'chest-left', 'loot', 'loot-put-back']);
 const CLASS_ICON: readonly IconId[] = ['sword', 'star', 'cross', 'dagger', 'bow', 'flask', 'bolt', 'eye', 'sword', 'cross', 'shield', 'sword', 'person', 'shuriken'];
 const REALMS = ['Fire', 'Water', 'Air', 'Earth', 'Mental', 'Magic'];
 /** the windows of LAB_1538 (examine) and LAB_1421 (pages) on the game's screen */
 const EXAMINE = { x: 160, y: 64, w: 160, h: 96 }, PAGES = { x: 0, y: 32, w: 320, h: 128 };
+/** the chest's right window: the letters found so far */
+const KNOWN = { x: 160, y: 152, w: 160, h: 40 };
 const BOTTOM = { x: 0, y: 152, w: 320, h: 40 }, ROUND = { x: 0, y: 144, w: 320, h: 56 }, ROW18 = { x: 0, y: 144, w: 320, h: 8 }, TOP = { x: 16, y: 0, w: 288, h: 24 };
 
 export class W6GameSource implements GameViewSource<W6Extras> {
   readonly version = GAME_VIEW_VERSION;
   assist: boolean;
   private readonly o: W6SourceOptions;
-  private run: { st: W6State; key: string; m: Bytes; wait: AnyWait | null } | null = null;
+  private run: { st: W6State; key: string; m: Bytes; wait: AnyWait | null; stuck?: boolean } | null = null;
   private plan: { steps: PlanStep[]; until: number } | null = null;
-  private sent: { key: string; at: number } | null = null;
+  private sent: { key: string; at: number; n: number } | null = null;
   constructor(o: W6SourceOptions) { this.o = o; this.assist = o.assist; }
   private readonly lines: string[] = [];
   private readonly held: W6Event[] = [];
   /** the texts the game has put up (its message window and the line under the view), for the panel under the cards; not kept */
   note(news: readonly W6Event[]): void {
-    this.held.push(...news); if (this.o.surface.round?.()) return;   // what a round did is told when it has been shown
+    this.held.push(...news); if (this.o.surface.round?.() || this.o.surface.treasure?.()) return;   // what a round or a chest did is told when it has been shown
     const evs = this.held.splice(0);
     const msg = this.o.state().world.msg, clean = (t: string) => t.replace(/~./g, '').replace(/[^\x20-\x7e]|[\^_|$%{}@#]/g, ' ').replace(/\s+/g, ' ').trim();
     for (const e of evs) {
@@ -145,6 +156,9 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       if (e.what === 'message' && e.routine === 'box') for (let id = Number(e.id), k = 0; k < 40 && msg?.(id) !== undefined; id++, k++) t += ` ${msg(id)}`;
       else if (e.what === 'message' && (e.routine === 'strip' || e.routine === 'window')) t = String(e.text ?? '');
       else if (e.what === 'bump' || e.what === 'locked' || e.what === 'bounce') t = msg?.(Number(e.message)) ?? '';
+      else if (e.what === 'victory') t = 'The fight is won';
+      else if (e.what === 'trap') t = Number(e.trap) ? 'A trap goes off' : '';
+      else if (e.what === 'taken') t = `${this.char(this.o.state().m, Number(e.who)).name} takes ${cap(String(e.name))}`;
       else if (TOLD.has(e.what)) t = cap(describeEvent(e));
       t = clean(t); if (t && t !== this.lines[this.lines.length - 1]) this.lines.push(t);
     }
@@ -153,26 +167,27 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   private now() { return this.o.now?.() ?? performance.now(); }
 
   /** the wait's identity: it changes with every input the game has taken */
-  private key(): string { const st = this.o.state(); const r = st.mode === 'camp' ? st.camp : st.mode === 'combat' ? st.fight?.menu : st.opts; return `${st.mode}|${st.fight?.round ?? ''}|${r ? `${r.rng0.join(',')}:${r.inputs.length}` : ''}`; }
+  private key(): string { const st = this.o.state(); const r = st.mode === 'camp' ? st.camp : st.mode === 'combat' ? st.fight?.menu : st.mode === 'chest' ? st.chest?.screen : st.opts; return `${st.mode}|${st.fight?.round ?? ''}|${r ? `${r.rng0.join(',')}:${r.inputs.length}` : ''}`; }
   /** the memory the screen shows and the wait: the options menu's and the sheet's own layer while they run */
   private at(): { m: Bytes; wait: AnyWait | null } {
     const st = this.o.state();
     const shown = this.o.surface.round?.(); if (shown) return { m: overRecords(st.m, shown), wait: null };
-    const camp = st.mode === 'camp' && !!st.camp, fight = st.mode === 'combat' && !!st.fight?.menu;
-    if (!camp && !fight && (st.mode !== 'options' || !st.opts)) return { m: st.m, wait: null };
+    const past = this.o.surface.treasure?.(); if (past) return { m: past.m, wait: null };
+    const camp = st.mode === 'camp' && !!st.camp, fight = st.mode === 'combat' && !!st.fight?.menu, chest = st.mode === 'chest' && !!st.chest;
+    if (!camp && !fight && !chest && (st.mode !== 'options' || !st.opts)) return { m: st.m, wait: null };
     const key = this.key();
     if (!this.run || this.run.key !== key || this.run.st !== st) {
-      try { const r = fight ? menuRun(st) : camp ? campRun(st) : optRun(st); this.run = { st, key, m: r.mem, wait: r.wait }; } catch { this.run = { st, key, m: st.m, wait: null }; }
+      try { if (chest) { const c = chestRun(st); this.run = { st, key, m: c.mem, wait: c.wait, stuck: lootStuck(st, c) }; return this.run; } const r = fight ? menuRun(st) : camp ? campRun(st) : optRun(st); this.run = { st, key, m: r.mem, wait: r.wait }; } catch { this.run = { st, key, m: st.m, wait: null }; }
     }
     return this.run;
   }
-  site(): W6Site | null { const st = this.o.state(), s = this.o.surface; return !s.up() ? null : s.round?.() || (st.mode === 'combat' && s.entry?.()) ? 'fight.wait' : siteOf(st.mode, this.at().wait); }
+  site(): W6Site | null { const st = this.o.state(), s = this.o.surface; return !s.up() ? null : s.round?.() || (st.mode === 'combat' && s.entry?.()) ? 'fight.wait' : s.treasure?.() ? 'chest.wait' : siteOf(st.mode, this.at().wait); }
   /** what the cursor of a menu stands on, and the question (the camp's waits have neither) */
   private asks(): { ask: number; at?: number } { const w = this.at().wait as SheetWait | null; return { ask: w?.ask ?? w?.pick?.ask ?? -1, at: w?.at ?? w?.pick?.at }; }
   /** the sheet an equip order opened in a fight: some of its commands are missing, and its spells are only looked at */
   private inFight() { return this.o.state().mode === 'options' && this.o.state().opts?.sheet !== undefined; }
   private count(m: Bytes) { return Math.max(0, Math.min(6, s16(m.u16(G(-15306))))); }
-  private member() { const { m, wait } = this.at(), who = this.o.state().mode === 'combat' ? (wait as MenuWait | null)?.member ?? -1 : -1; if (who >= 0) return who; const n = this.count(m), k = s16(m.u16(G(-15304))); return k >= 0 && k < n ? k : 0; }
+  private member() { const { m, wait } = this.at(), who = this.o.state().mode === 'combat' || this.o.state().mode === 'chest' ? (wait as MenuWait | null)?.member ?? -1 : -1; if (who >= 0) return who; const n = this.count(m), k = s16(m.u16(G(-15304))); return k >= 0 && k < n ? k : 0; }
 
   // ---------------------------------------------------------------- the party
   private char(m: Bytes, i: number): CharView {
@@ -207,11 +222,11 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   }
   party(): PartyView {
     const { m } = this.at(), site = this.site(), me = this.member(), n = this.count(m), sheet = !!site && !onFrame(site), box = this.o.surface.box();
-    const asked = site === 'options.pick' ? 'pick' : site === 'sheet.who' || site === 'camp.who' || site === 'fight.who' ? 'who' : null, fight = !!site?.startsWith('fight'), turn = this.o.state().mode === 'combat' && !this.o.surface.round?.() ? (this.at().wait as MenuWait | null)?.member ?? null : null;
+    const asked = site === 'options.pick' ? 'pick' : site === 'sheet.who' || site === 'camp.who' || site === 'fight.who' || site === 'chest.who' ? 'who' : null, fight = !!site?.startsWith('fight'), turn = this.o.state().mode === 'combat' && !this.o.surface.round?.() ? (this.at().wait as MenuWait | null)?.member ?? null : null;
     const trade = site === 'sheet.menu' && !!(this.at().wait as SheetWait).items?.includes(SHEET.trade);
     return { selected: sheet ? me : fight && turn !== null && turn >= 0 ? turn : null, members: Array.from({ length: n }, (_, i) => {
       const c = this.char(m, i), select = box ? null : asked ? `${asked}.${i}` : site === 'explore' || site === 'options.menu' || site === 'sheet.menu' ? this.page(i, site) : null;
-      return { ...c, ...(select ? { select } : {}), ...(asked ? { asked: true, on: this.asks().at === i } : {}), ...(turn !== null && !c.badges?.length ? this.given(m, i, turn) : {}), ...(trade && i !== me ? { drop: `member.${i}` } : {}) };
+      return { ...c, ...(select ? { select } : {}), ...(asked ? { asked: true, on: this.asks().at === i } : {}), ...(turn !== null && !c.badges?.length ? this.given(m, i, turn) : {}), ...((trade && i !== me) || site === 'chest.loot' ? { drop: `member.${i}` } : {}) };
     }) };
   }
   /** the order member `i` has already been given this round (turn = whose order is asked; -1 = all have theirs) */
@@ -236,6 +251,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
     if (!this.frameUp()) return null;
     const st = this.o.state(), site = this.site()!, { m } = this.at(), wait = this.asks(), party = this.party(), acts = this.actions(), has = (id: string) => !!actionById(acts, id);
     if (site.startsWith('fight')) return this.fight(site, m, party, has);
+    if (site.startsWith('chest')) return this.treasure(site, m, party, has);
     const eff = Array.from({ length: 6 }, (_, k) => s16(m.u16(G(-18138) + 4 * k))), box = this.o.surface.box();
     const commands: FrameButton[] = OPTION.map(([k, label, tip]) => {
       const id = site === 'options.menu' ? `opt.${k}` : planId([{ id: 'options', site: 'explore' }, { id: `opt.${k}`, site: 'options.menu' }]);
@@ -256,7 +272,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   /** a fight: the groups in the pad's place, the orders of the member whose turn it is; while a round is shown, the game's own lines about it */
   private fight(site: W6Site, m: Bytes, party: PartyView, has: (id: string) => boolean): FrameView {
     const st = this.o.state(), s = this.o.surface, { ask, at } = this.asks(), me = party.members[this.member()], showing = !!s.round?.(), box = showing ? 'press' as const : s.box(), entry = site === 'fight.wait' && !showing;
-    const base: FrameView = { rows: pairs(party.members), strip: { src: 'original', ...TOP }, line: entry ? { src: 'original', ...ROW18 } : null, log: [...this.lines], foes: { label: 'Monsters', note: 'able', rows: entry ? [] : this.foes(m, site, at) }, commands: [],
+    const base: FrameView = { rows: pairs(party.members), strip: { src: 'original', ...TOP }, line: entry ? { src: 'original', ...ROW18 } : null, log: [...this.lines], panel: { label: 'Monsters', note: 'able', rows: entry ? [] : this.foes(m, site, at) }, commands: [],
       ...(box ? { notice: { src: 'original', ...(showing ? ROUND : BOTTOM), wide: true, ...(box === 'press' ? { close: 'press' } : {}) } } : {}) };
     if (site === 'fight.wait') return base;
     base.caption = `Round ${st.fight!.round + 1}`;
@@ -270,7 +286,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
     return base;
   }
   /** the groups as the game's own list has them: how many, the name known so far, how many are able (LAB_0AC4); their hit points only with assist */
-  private foes(m: Bytes, site: W6Site, at: number | undefined): NonNullable<FrameView['foes']>['rows'] {
+  private foes(m: Bytes, site: W6Site, at: number | undefined): NonNullable<FrameView['panel']>['rows'] {
     const word = (a: number) => s16(m.u16(a)), n = Math.max(0, Math.min(5, word(G(MD.groups)))), attack = site === 'fight.menu' && ((this.at().wait as MenuWait).pick?.items ?? []).includes(ORDER.fight);
     return Array.from({ length: n }, (_, k) => {
       const g = k + 1, B = m.u32(G(MD.members) + 4 * g), count = m.u8(B + 413), R = m.u32(G(MD.records) + 4 * g) + 32 * m.u8(B + 412) + (count === 1 ? 0 : 16); let name = ''; for (let i = 0; i < 16 && m.u8(R + i); i++) name += String.fromCharCode(m.u8(R + i));
@@ -280,6 +296,28 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   }
   /** a press on a group while an order is asked: attack, and that group at the question (the game asks for none when there is one group) */
   private attackPlan(g: number, n: number): string { return planId([{ id: `order.${ORDER.fight}`, site: 'fight.menu' }, ...(n > 1 ? [{ id: `foe.${g}`, site: 'fight.target' } as PlanStep] : [])]); }
+
+  /** after a won fight and at a treasure: the game's lines, the chest, what was found. Nothing here goes back with the right button but the choice of a member: leaving gives the rest up */
+  private treasure(site: W6Site, m: Bytes, party: PartyView, has: (id: string) => boolean): FrameView {
+    const { ask, at } = this.asks(), wait = this.at().wait as ChestWait | null, pick = wait?.pick, s = this.o.surface, box = s.box(), close = site === 'chest.wait' || box === 'press' ? 'press' : site === 'chest.page' ? 'page.on' : null;
+    const found = site === 'chest.loot' || (site === 'chest.who' && ask === VICTORY_MSG.who), trap = site === 'chest.trap';
+    const out: FrameView = { rows: pairs(party.members), strip: { src: 'original', ...TOP }, line: null, log: [...this.lines], commands: [], ...(site === 'chest.wait' || site === 'chest.page' ? {} : { caption: found ? 'What was found' : 'A chest' }),
+      panel: found ? { label: 'Found', note: 'weight', rows: this.found(m, site, pick) }
+        : trap ? { label: 'The traps it may have', rows: (pick?.list ?? []).map((k, i) => { const id = this.rowPlan(site, i, pick!); return { label: this.words(CHEST_MSG.trapName + k) ?? `Trap ${k}`, ...(has(id) ? { action: id } : {}), asked: true, on: pick!.sel === i }; }) }
+          : { label: 'What is known of the trap', rows: [], ...(site === 'chest.menu' || site === 'chest.who' ? { picture: { src: 'original', ...KNOWN } } : {}) },
+      ...(close || box ? { notice: { src: 'original', ...ROUND, wide: true, ...(close ? { close } : {}) } } : {}) };
+    const b = (id: string, icon: IconId, label: string, tip?: string, on = false): FrameButton => ({ label, icon, ...(tip ? { tip } : {}), ...(has(id) ? { action: id } : {}), on });
+    if (site === 'chest.menu') out.commands = [b(`chest.${CHEST.inspect}`, 'search', 'Inspect', 'Look for the trap: each member once', at === CHEST.inspect), b(`chest.${CHEST.disarm}`, 'key', 'Disarm', 'Name the trap and disarm it: a wrong name may set it off', at === CHEST.disarm),
+      b(`chest.${CHEST.open}`, 'chest', 'Open', 'Open it as it is: a trap goes off', at === CHEST.open), b(`chest.${CHEST.spell}`, 'star', 'Cast', 'Cast a spell', at === CHEST.spell), b(`chest.${CHEST.leave}`, 'x', 'Leave', 'Leave the chest closed', at === CHEST.leave)];
+    else if (site === 'chest.who') { out.ask = { text: `${CHEST_WHO[ask] ?? 'Who?'} Press a card`, buttons: [b('who.none', 'x', 'Nobody')] }; if (has('who.none')) out.inventory = 'who.none'; }
+    else if (trap) out.ask = { text: `${party.members[this.member()]?.name}: which trap is it? Press it in the list`, buttons: [] };
+    else if (site === 'chest.loot') out.ask = { text: 'Press a thing, then who takes it, or drag it to a card', buttons: [b('loot.exit', 'x', 'Leave rest', 'Go on: what is still in the list is left behind', !!pick?.off), ...(this.run?.stuck ? [b('loot.back', 'left', 'Put back', 'Nobody has room for a thing that must be taken: put everything back, make room and come again')] : [])] };
+    return out;
+  }
+  private found(m: Bytes, site: W6Site, pick?: PickNote): NonNullable<FrameView['panel']>['rows'] {
+    return lootList(this.o.state(), m).map((l, k) => { const id = `loot.${k}`, here = site === 'chest.loot', w = s16(m.u16(G(VD.weight + 2 * k))); return {
+      label: `${cap(l.name)}${l.qty > 1 ? ` x${l.qty}` : ''}`, note: `${Math.trunc(w / 10)}.${w % 10}`, icon: { atlas: 'w6item', frame: String((m.u16(G(VD.kind + 2 * k)) + 1) & 0xff), w: 8, h: 8 }, ...(here ? { action: id, drag: id, on: !pick?.off && pick?.sel === k } : {}), tip: cap(l.name) }; });
+  }
 
   // ---------------------------------------------------------------- the character sheet
   private item(m: Bytes, p: number, me: number, r: number): ItemView {
@@ -359,7 +397,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   }
   /** the presses that take row `i` of the open list: into the list, the cursor there, take it */
   private rowPlan(site: W6Site, i: number, pick: PickNote): string {
-    const item = site === 'camp.item', at: W6Site = item ? 'camp.item' : 'spell.list', id = item ? 'thing' : 'spell', here = site === 'spell.realm' ? 0 : pick.off ? -1 : pick.sel ?? 0;
+    const at: W6Site = site === 'spell.realm' ? 'spell.list' : site, id = site === 'camp.item' ? 'thing' : site === 'chest.trap' ? 'trap' : 'spell', here = site === 'spell.realm' ? 0 : pick.off ? -1 : pick.sel ?? 0;
     return planId([...(site === 'spell.realm' ? [{ id: `spell.realm.${pick.realm}`, site } as PlanStep] : []), ...(i !== here ? [{ id: `${id}.to.${i}`, site: at }] : []), { id: `${id}.take`, site: at }]);
   }
   /** power `k`: marked by the first press, taken by the second */
@@ -367,6 +405,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   /** an item dragged on the sheet: onto the well = drop it, onto a card = the game's trade (no gold), between the bag and the carried rows, each press at its question. A stack leaves
    *  the number to the player */
   drop(payload: string, target: string): void {
+    if (/^loot\.\d+$/.test(payload) && /^member\.\d$/.test(target)) { this.perform(planId([{ id: payload, site: 'chest.loot' }, ...(this.count(this.at().m) > 1 ? [{ id: `who.${target.slice(7)}`, site: 'chest.who' } as PlanStep] : [])])); return; }
     const site = this.site(), b = Number(/^bagrow\.(\d+)$/.exec(payload)?.[1] ?? -1), r = Number(/^row\.(\d)$/.exec(payload)?.[1] ?? -1), { m } = this.at(), p = REC(this.member()), n = m.u8(p + 428);
     if (site === 'bag.menu') {
       if (b >= 0 && (target === 'carried' || target === 'discard')) this.perform(planId([{ id: `bag.${target === 'carried' ? BAG.remove : BAG.drop}`, site }, { id: `bagrow.${b}`, site: 'bag.item' }]));
@@ -384,8 +423,8 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   actions(): UiAction[] {
     const site = this.site(), box = this.o.surface.box(), out: UiAction[] = [];
     const add = (id: string, cmd: W6Cmd | W6Cmd[] | null, label: string, keys: string[] = []) => out.push({ id, cmd, keys, label });
-    if (box === 'press' || (site && this.o.surface.round?.())) add('press', null, 'Go on', ['Enter']);
-    if (!site || box || site === 'fight.wait') return out;
+    if (box === 'press' || (site && (this.o.surface.round?.() || site === 'chest.wait'))) add('press', null, 'Go on', ['Enter']);
+    if (!site || box || site === 'fight.wait' || site === 'chest.wait') return out;
     const { m, wait } = this.at(), n = this.count(m);
     if (site === 'explore') {
       for (const [id, dir, keys] of [['forward', 'forward', ['KeyW', 'ArrowUp']], ['back', 'back', ['KeyS', 'ArrowDown']], ['left', 'left', ['KeyA']], ['right', 'right', ['KeyD']]] as const) add(`move.${id}`, { kind: 'move', dir }, `Step ${id}`, [...keys]);
@@ -393,12 +432,18 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       add('options', { kind: 'options', paced: true }, 'Options menu', ['Enter']);
     }
     const prefix = { 'options.menu': 'opt', 'options.pick': 'pick', 'sheet.menu': 'sheet', 'sheet.who': 'who', 'sheet.item': 'row', 'sheet.equip': 'row', 'sheet.power': 'power', 'sheet.skills': 'skill', 'bag.menu': 'bag', 'bag.item': 'bagrow',
-      'fight.menu': 'order', 'fight.mode': 'mode', 'fight.parry': 'parry', 'fight.confirm': 'go', 'fight.target': 'foe', 'fight.who': 'who' }[site as string];
+      'fight.menu': 'order', 'fight.mode': 'mode', 'fight.parry': 'parry', 'fight.confirm': 'go', 'fight.target': 'foe', 'fight.who': 'who', 'chest.menu': 'chest', 'chest.who': 'who' }[site as string];
     if (prefix) ((wait as SheetWait | null)?.items ?? wait?.pick?.items ?? []).forEach((v, k) => { const r = wait!.regions[k]; if (r) add(`${prefix}.${v < 0 ? 'none' : v}`, { kind: 'menuClick', x: r[0] * 8 + 4, y: r[1] * 8 + 4 }, v < 0 ? 'None' : `${prefix} ${v}`); });
     const at = (k: number): W6Cmd | null => { const r = wait?.regions[k]; return r ? { kind: 'menuClick', x: r[0] * 8 + 4, y: r[1] * 8 + 4 } : null; }, region = (id: string, k: number, label: string) => { const c = at(k); if (c) add(id, c, label); };
     if (site === 'sheet.text') add('text.on', { kind: 'menuClick', x: 160, y: 100 }, 'Go on', ['Enter']);
+    if (site === 'chest.page') add('page.on', { kind: 'menuClick', x: 160, y: 176 }, 'Go on', ['Enter']);
+    if (site === 'chest.loot') {
+      // a press marks a thing, a second one takes it (LAB_1D2D)
+      const q = wait!.pick!, k = q.list!.length; q.list!.forEach(i => { const c = at(i); if (c) add(`loot.${i}`, !q.off && q.sel === i ? c : [c, c], `Take ${i + 1}`); });
+      region('loot.exit', k, 'Leave the rest'); if (this.run?.stuck) add('loot.back', { kind: 'lootLeave' }, 'Put everything back', ['Escape']);
+    }
     if (site === 'camp.who') { for (let i = 0; i < n; i++) region(`who.${i}`, i, `Member ${i + 1}`); region('who.none', n, 'Nobody'); }
-    const pick = site === 'sheet.skills' || site.startsWith('fight') ? undefined : wait?.pick, rows = pick?.list ?? [], wants: [string, string][] = [];
+    const pick = site === 'sheet.skills' || site.startsWith('fight') || (site.startsWith('chest') && site !== 'chest.trap') ? undefined : wait?.pick, rows = pick?.list ?? [], wants: [string, string][] = [];
     if (pick) {
       // the cursor to row `i`: the arrows' presses all at once, none of which leaves the list
       const list = (id: string, up: number, down: number, take: number, none: number) => {
@@ -408,6 +453,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       if (site === 'spell.realm' || site === 'spell.list') { for (let r = 0; r < 6; r++) region(`spell.realm.${r}`, r, REALMS[r]!); region('spell.none', 6, 'No spell'); }
       if (site === 'spell.list') list('spell', 7, 8, 9, -1);
       if (site === 'camp.item') list('thing', 1, 2, 0, 3);
+      if (site === 'chest.trap') list('trap', 1, 2, 0, -1);
       if (site === 'spell.power') { const max = pick.max ?? 1; for (let k = 1; k <= max; k++) { region(`spell.power.${k}`, k - 1, `Power ${k}`); wants.push([this.powerPlan(k, pick), `Power ${k}`]); } region('spell.none', max, 'No spell'); }
       else rows.forEach((_, i) => wants.push([this.rowPlan(site, i, pick), `Row ${i + 1}`]));
     }
@@ -434,8 +480,16 @@ export class W6GameSource implements GameViewSource<W6Extras> {
     if (!id.startsWith('plan:')) return this.press(id);
     const steps = parsePlan(id), first = steps[0]!;
     if (first.site !== this.site() || !this.press(first.id)) return false;
-    if (steps.length > 1) this.plan = { steps: steps.slice(1), until: this.now() + PLAN_MS };
+    if (steps.length > 1) this.plan = { steps: steps.slice(1), until: this.limit() };
     return true;
+  }
+  /** a plan's next question may come only after all the commands just sent (the shell takes one a tick) */
+  private limit() { return this.now() + PLAN_MS + 100 * (this.sent?.n ?? 0); }
+  /** the commands sent have not all reached the game yet (a wait's key counts the inputs it has taken) */
+  private pending(): boolean {
+    const q = this.sent; if (!q) return false;
+    const a = q.key.split(':'), b = this.key().split(':');
+    return a[0] === b[0] && Number(b[1] ?? 0) - Number(a[1] ?? 0) < q.n && this.now() - q.at < PENDING_MS + 100 * (q.n - 1);
   }
   private press(id: string): boolean {
     const a = actionById(this.actions(), id); if (!a) return false;
@@ -443,9 +497,10 @@ export class W6GameSource implements GameViewSource<W6Extras> {
     if (!a.cmd || !this.o.surface.free()) return false;
     // at a question: one press each. A command waits for the shell's next tick, and a second one would answer the next question with this one's place
     const key = this.key(), now = this.now(), question = this.site() !== 'explore' || id === 'options';
-    if (question && this.sent?.key === key && now - this.sent.at < PENDING_MS) return false;
-    for (const c of (Array.isArray(a.cmd) ? a.cmd : [a.cmd]) as W6Cmd[]) if (!this.o.surface.send(c)) return false;
-    this.sent = question ? { key, at: now } : null;
+    if (question && this.pending()) return false;
+    const cmds = (Array.isArray(a.cmd) ? a.cmd : [a.cmd]) as W6Cmd[];
+    for (const c of cmds) if (!this.o.surface.send(c)) return false;
+    this.sent = question ? { key, at: now, n: cmds.length } : null;
     return true;
   }
   /** every frame: the next press of a plan, once the game waits at its question */
@@ -453,7 +508,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
     const p = this.plan; if (!p) return;
     if (this.now() > p.until) { this.plan = null; return; }
     if (this.site() !== p.steps[0]!.site || !this.press(p.steps[0]!.id)) return;
-    p.steps.shift(); p.until = this.now() + PLAN_MS;
+    p.steps.shift(); p.until = this.limit();
     if (!p.steps.length) this.plan = null;
   }
   cancel(): void { this.plan = null; }
