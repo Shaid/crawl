@@ -141,9 +141,13 @@ function choose(s: Scene, c: NonNullable<SheetView['choose']>, r: Rect, has: (id
     const q = { x: r.x + Math.floor(i / n) * (cw + 6), y: y + (i % n) * rh, w: cw, h: rh - 3 }, act = has(t.action) ? t.action : null, ty = q.y + (q.h - 13) / 2;
     plate(s, q, act && inside(q) ? '#3a3c42' : STONE.slot, true); if (t.on || (act && inside(q))) s.rect(q.x, q.y, q.w, q.h, undefined, t.on ? STONE.gold : STONE.text, 2);
     if (t.icon) drawArt(s, t.icon, { x: q.x + 5, y: q.y + 2, w: 24, h: q.h - 4 }, 2);
-    s.text(q.x + (t.icon ? 34 : 10), ty, t.label, 13, act || !c.rows.some(k => k.action) ? STONE.text : STONE.faint, { w: q.w - (t.icon ? 42 : 18) - (t.note ? 7 * t.note.length + 8 : 0) });
-    if (t.note) s.text(q.x + q.w - 8, ty, t.note, 13, STONE.dim, { align: 'right' });
+    s.text(q.x + (t.icon ? 34 : 10), ty, t.label, 13, act || !c.rows.some(k => k.action) ? STONE.text : STONE.faint, { w: q.w - (t.icon ? 42 : 18) - (t.step ? 64 : 0) - (t.note ? 7 * t.note.length + 8 : 0) });
+    const steps = t.step ? 64 : 0; if (t.note) s.text(q.x + q.w - 8 - steps, ty, t.note, 13, STONE.dim, { align: 'right' });
     s.region(act ? regionOf(act) : 'ui:choice', q.x, q.y, q.w, q.h, t.tip);
+    if (t.step) ([[t.step.less, '-', 'One less'], [t.step.more, '+', 'One more']] as const).forEach(([id, sign, tip], k) => {
+      const b = { x: q.x + q.w - 62 + k * 31, y: q.y, w: 30, h: q.h }, on = has(id) ? id : null;
+      plate(s, b, on && inside(b) ? '#62656d' : STONE.face); s.text(b.x + 15, ty - 1, sign, 16, on ? STONE.gold : '#5a5c63', { align: 'center', bold: true }); s.region(on ? regionOf(on) : 'ui:choice', b.x, b.y, b.w, b.h, on ? tip : undefined);
+    });
   });
   if (c.foot) s.text(r.x + 2, r.y + r.h - 14, c.foot, 12, STONE.dim, { w: r.w - 4 });
 }

@@ -90,7 +90,7 @@ export function* skillView(c: SheetCtx, low: W6Win, ch: number): SheetGen<void> 
 }
 
 /** LAB_1645(low, win, member, page, map, count): the points moved on one page; NEXT ends it. Only points given on this visit can be taken back. */
-function* spendPage(c: SheetCtx, low: W6Win, win: W6Win, ch: number, map: number[], count: number): SheetGen<void> {
+function* spendPage(c: SheetCtx, low: W6Win, win: W6Win, ch: number, map: number[], count: number, page: number): SheetGen<void> {
   const { s, m } = c;
   let points = u8(c, ch, 424);
   s.fill(low, 0x20, 3, 0);
@@ -114,7 +114,7 @@ function* spendPage(c: SheetCtx, low: W6Win, win: W6Win, ch: number, map: number
   do {
     s.gotoxy(low, 7, 2); printMessage(s, points > 0 ? SKILL_MSG.more : SKILL_MSG.none, low, 0x12, c.msg);
     region(4, low.x + (points > 0 ? 13 : 18), low.y + 2);
-    k = yield* input(c, 'spend');
+    k = yield* input(c, 'spend', { pick: { page, list: map.slice(0, count), sel: cur, amount: points, given: Array.from({ length: count }, (_, i) => added.get(i) ?? 0) } });
     if (s16(m.u16(c.a4 + MD.clicked)) === 1) k = [1, 3, 2, 4, 5][k] ?? k;
     const at = 308 + (map[cur] ?? 0), given = added.get(cur) ?? 0;
     if (k === 1) {
@@ -148,7 +148,7 @@ export function* spendScreen(c: SheetCtx, low: W6Win, ch: number): SheetGen<void
   let page = 0;
   do {
     const n = skillPage(c, win, ch, page, map);
-    yield* spendPage(c, low, win, ch, map, n);
+    yield* spendPage(c, low, win, ch, map, n, page);
     page = (page + 1) % 4;
     if (page === 2 && !sp) page++;
   } while (u8(c, ch, 424) > 0);

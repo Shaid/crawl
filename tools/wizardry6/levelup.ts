@@ -18,6 +18,8 @@ import { spendScreen } from './sheet-skill';
 import { SD, drawSheet, num, spellPoints, substitute, type SheetCtx, type SheetGen } from './sheet';
 
 export interface LevelCtx extends SheetCtx {
+  /** the member on the screen (view only) */
+  who?: number;
   /** the 16 thresholds of a class (scenario.dbs section 0) */
   xp(cls: number): readonly number[];
 }
@@ -254,6 +256,7 @@ export function* levelUpState(c: LevelCtx): SheetGen<void> {
   m.w8(c.a4 + SD.keys + keys.length, 0);
   const colours: number[] = [];
   for (let ch = 0; ch < s16(m.u16(c.a4 + SD.party)); ch++) {
+    c.who = ch;
     const sheet = s.create(0, 0, 0x28, 0x14, 0x14, -1, 0, 0);
     const low = s.create(0, 0x14, 0x28, 4, 0x0f, -1, 0, 0);
     s.end(ws.row24);

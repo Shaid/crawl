@@ -555,7 +555,10 @@ its own; `game-view.ts` (`W6GameSource`) fills the sections; `SharedScreens` run
   What is said is the game's own window, cut out; TALK's line is typed on the keyboard or on keys under that window (`notice.keys`, the same 40 keys for everybody). Nothing is suggested, no text of the person's goes into
   the log, and no word is ever listed. The waits of `npc.ts` / `npc-trade.ts` / `npc-talk.ts` say what they show (`NpcWait.pick` / `prompt` / `member`, view only). Slides and pauses are played by the shell after the
   engine has passed them, so cards and log follow that moment's memory (`W6Surface.meeting`). The right button never leaves a meeting.
-- *What the shared screens do not lay out stays the original's:* edit, the disk list, WIZARD EYE's map, rest, locks, level-up, the endings' full-screen text, the menus of a new game.
+- *Sixth round (same day), rest and level-up:* a rest stays on the exploring screen, with the cards read from the layer the rest runs on (`RestLive.mem`) and one press to end it. A level stands on the member's page: what
+  it brought (against the record as it stood), the skills of the page with one less / one more on every row (`choose.rows[].step`: the game's arrows to that row, then its minus or plus) and the page button; new spells as
+  the open list, with how many each realm offers. Neither can be left before it is done, as in the game. The game's lines about each gain are not paced in the remake (they were not before).
+- *What the shared screens do not lay out stays the original's:* edit, the disk list, WIZARD EYE's map, locks, the endings' full-screen text, the menus of a new game.
 - *Messages* are shown in place: the message window over the pad, the line of row 18 and the effect strip above the view are cut from the live picture.
 - *Items:* what is worn is not dragged, because the game neither drops nor trades it. Equip has no drag: the game takes everything off first and asks for each place.
 - *Assist:* the facing (the game shows it only while its spell works), the square, stamina as numbers.
@@ -564,4 +567,5 @@ its own; `game-view.ts` (`W6GameSource`) fills the sections; `SharedScreens` run
 equip, a message, the wall line, assist, F9; second round: a cast, the bag, skills, examine, and drags into the bag, out of it and onto a card). Second round in the test: casting and using while exploring and the bag
 give the same commands and save bytes as clicks; casting on the page the same commands. Fights: a whole round gives the same save bytes as the same clicks on the
 original, and so do a chest and a hand-out; fights, a won one with its treasure and a sprung trap in a browser. Meetings: pooling gold, buying, an offer refused, a gift and a talk with made-up letters give the same
-commands as the original's clicks and keys, and save bytes at the points compared; in a browser a greeting, buying, a refused sale, stealing, a talk, leaving and a fight. **Not checked.** Touch, the text pages, a question a person asks on their own, casting in a meeting in a browser, casting and allies in a fight in a browser, a whole game.
+commands as the original's clicks and keys, and save bytes at the points compared; in a browser a greeting, buying, a refused sale, stealing, a talk, leaving and a fight. A level with points given and taken back, and one with
+new spells, give the same commands and save bytes as the clicks; both and a rest ended by a press in a browser. **Not checked.** Touch, the text pages, a question a person asks on their own, casting in a meeting in a browser, casting and allies in a fight in a browser, a whole game.

@@ -23,7 +23,7 @@ import { AMBIENT, restScreen, runRest, type RestStep } from '../rest-screen';
 import { reviewState, type SheetWait } from '../sheet';
 import { statusTablesFrom } from '../screen';
 import { saveGame, type LevelCache } from '../savegame';
-import { levelUpState } from '../levelup';
+import { levelUpState, type LevelCtx } from '../levelup';
 import type { EquipTables } from '../equip';
 import type { SheetClassTables } from '../sheet-edit';
 import { forceDoor, pickLock, type LockPolls } from '../thief';
@@ -38,7 +38,7 @@ export interface OptInfo { rng0: [number, number, number]; inputs: (OptInput | R
   /** the sheet an equip order opens in a fight (state 0x11, back to 0xd): the member's place; no options menu before it */
   sheet?: number }
 /** a paced rest being waited for: the screen's steps over a copy of the layer, and what it asks to be heard and redrawn */
-export interface RestLive { steps: Generator<RestStep, number, boolean | undefined>; fx: Effect[] }
+export interface RestLive { steps: Generator<RestStep, number, boolean | undefined>; fx: Effect[]; /** the layer the rest runs on, as far as it has been played */ mem: MenuBytes }
 export interface OptRun { mem: MenuBytes; rng: W6Rng; wait: OptWait | SheetWait | null; done: boolean; fx: Effect[]; item: number; target: NpcTarget; disk?: Uint8Array; rest?: RestLive }
 export interface OptDeps {
   msg: (id: number) => string | undefined;
@@ -93,7 +93,7 @@ export function runOptions(base: W6Bytes, info: OptInfo, deps: OptDeps, target?:
       if (info.paced) {
         // keys and clicks given to the menu meanwhile are lost, as in the game's wait
         while (k < info.inputs.length && !('rest' in info.inputs[k]!)) k++;
-        if (k >= info.inputs.length) return { mem: m, rng, wait: w, done: false, fx, item: -1, target: t, disk, rest: { steps: restScreen(rc), fx: own } };
+        if (k >= info.inputs.length) return { mem: m, rng, wait: w, done: false, fx, item: -1, target: t, disk, rest: { steps: restScreen(rc), fx: own, mem: m } };
         at = (info.inputs[k++] as RestInput).rest;
       }
       const pick = runRest(rc, at);
@@ -127,7 +127,7 @@ export function runOptions(base: W6Bytes, info: OptInfo, deps: OptDeps, target?:
 export interface LevelInfo { rng0: [number, number, number]; inputs: OptInput[]; mouse: number; then: 'fight' | 'spot';
   /** saves from before the treasure module: found items still to hand out */
   loot?: boolean }
-export interface LevelRun { mem: MenuBytes; rng: W6Rng; wait: SheetWait | null; done: boolean; fx: Effect[] }
+export interface LevelRun { mem: MenuBytes; rng: W6Rng; wait: SheetWait | null; done: boolean; fx: Effect[]; /** the member on the screen */ who?: number }
 export type LevelDeps = Omit<OptDeps, 'cache'> & { sheet: NonNullable<OptDeps['sheet']>; xp: (cls: number) => readonly number[] };
 
 /** run LAB_1705 over `base` from `info` to its next input wait (or its end) */
@@ -139,11 +139,11 @@ export function runLevelUp(base: W6Bytes, info: LevelInfo, deps: LevelDeps, targ
   m.w16(A4 - 18598, info.mouse);
   const tables = statusTablesFrom(Array.from({ length: 16 }, (_, k) => m.u16(A4 - 30602 + 2 * k)));
   m.w16(A4 - 10596, 0xffff);      // LAB_1294
-  const g = levelUpState({ s: t.screen, ws: t.windows, m, a4: A4, rng, msg: deps.msg, tables, fx, ...deps.sheet, xp: deps.xp });
+  const c: LevelCtx = { s: t.screen, ws: t.windows, m, a4: A4, rng, msg: deps.msg, tables, fx, ...deps.sheet, xp: deps.xp }, g = levelUpState(c);
   let k = 0;
   for (let r = g.next(); ;) {
     if (r.done) return { mem: m, rng, wait: null, done: true, fx };
-    if (k >= info.inputs.length) return { mem: m, rng, wait: r.value, done: false, fx };
+    if (k >= info.inputs.length) return { mem: m, rng, wait: r.value, done: false, fx, who: c.who };
     const inp = info.inputs[k++]!;
     inputMode(m, inp);
     r = g.next(inp as never);

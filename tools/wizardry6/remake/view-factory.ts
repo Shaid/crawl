@@ -575,14 +575,15 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
     const idle = () => !(doors || playing || resting || scanning() || layer.busy() || inMeeting() || chest?.busy() || chest?.ending || (scene && !scene.entryDone));
     return Object.assign(surface, { pointer: surface.pointer, key: surface.key, shared: {
       free: idle,
-      up: () => !!live && !doors && !resting && !npc?.covered() && !((ctx.state() as W6State).mode === 'npc' && !npc) && !eye && !grave && !!(ctx.state() as W6State).world.screenFiles,
+      up: () => !!live && !doors && !npc?.covered() && !((ctx.state() as W6State).mode === 'npc' && !npc) && !eye && !grave && !!(ctx.state() as W6State).world.screenFiles,
       line: () => (ctx.state() as W6State).mode === 'explore' && layer.lineUp(),
       round: () => (playing ? playing.frames[playing.at]!.party : null),
       treasure: () => (chest && (chest.busy() || chest.ending) ? { m: chestMem ?? (ctx.state() as W6State).m } : null),
       meeting: () => (inMeeting() ? { m: npcMem ?? (ctx.state() as W6State).m, pause: npc!.pausing() } : null),
+      rest: () => (resting ? { m: resting.run.mem } : null),
       entry: () => !!scene && !scene.entryDone,
       box: () => (layer.busy() ? 'press' as const : layer.windowUp() ? 'shown' as const : false as const),
-      press: () => { if (layer.busy() || scanning() || playing || npc?.busy() || chest?.busy()) surface.pointer!({ type: 'down', button: 'left', x: 0, y: 0 } as never); },
+      press: () => { if (layer.busy() || scanning() || playing || resting || npc?.busy() || chest?.busy()) surface.pointer!({ type: 'down', button: 'left', x: 0, y: 0 } as never); },
       send: (c: W6Cmd) => {
         if (!idle()) return false;
         hurry();

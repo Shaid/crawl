@@ -41,7 +41,9 @@ export interface PickNote { realm?: number; list?: readonly number[]; sel?: numb
   /** a menu or a target question of the order menu: what each region stands for (an option, a group, a member; -1 = none), the message it is, and the keyboard's cursor */
   items?: readonly number[]; ask?: number; at?: number;
   /** a meeting (npc.ts): the offer for the thing in row `slot`, and a number typed so far */
-  amount?: number; slot?: number; typed?: string }
+  amount?: number; slot?: number; typed?: string;
+  /** a level-up's skill page (sheet-skill.ts): `amount` points left, and how many each listed skill has been given on this visit (those can be taken back) */
+  given?: readonly number[] }
 export interface MenuWait {
   kind: 'input' | 'pick';
   /**

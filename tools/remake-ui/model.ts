@@ -221,7 +221,7 @@ export interface SheetView {
   /** the spell book, in the place of the lists while a spell is asked for */
   book?: { rows: { label: string; on: boolean; spells: { label: string; known: boolean; action?: string; tip?: string; note?: string }[] }[]; empty?: string; note?: string };
   /** a list to choose from (or only to read), in the place of the two lists: spells by realm, skills by page, the things to use; the tabs change what is listed */
-  choose?: { label: string; tabs?: { label: string; note?: string; action?: string; on?: boolean }[]; rows: { label: string; note?: string; icon?: ArtRef; action?: string; on?: boolean; tip?: string }[]; empty?: string; foot?: string };
+  choose?: { label: string; tabs?: { label: string; note?: string; action?: string; on?: boolean }[]; rows: { label: string; note?: string; icon?: ArtRef; action?: string; on?: boolean; tip?: string; /** the number of the row can be changed: the presses for one less and one more */ step?: { less?: string; more?: string } }[]; empty?: string; foot?: string };
   /** a text or a small window the title puts up over the lists, cut from its picture, and the press that takes it away */
   text?: { src: string; x: number; y: number; w: number; h: number; close?: string };
   /** the title's own prompt lines, cut from its picture */

@@ -1,8 +1,8 @@
 /**
  * Wizardry 6 with the shared exploring screen and character sheet (docs/remake-game-view-plan.md section 8, phase 5), optional and off by default (`?ui=enhanced`, F9, kept in the
  * title store), as Black Crypt has them (tools/blackcrypt/remake/enhanced-view.ts). The original surface runs unchanged on a canvas of its own, 320 x 200; while the switch is on
- * and the party explores, fights, stands at a chest, meets somebody, answers the options menu or reads a sheet, the shared screen is drawn from its live picture and the engine's state, 960 x 600 (the same shape, so the
- * shell's layout and pointer mapping need no change). Everything else (level-ups, the disk list, a sheet's edit, the menus of a new game) stays the original's.
+ * and the party explores, fights, stands at a chest, meets somebody, rests, gains a level, answers the options menu or reads a sheet, the shared screen is drawn from its live picture and the engine's state, 960 x 600 (the same shape, so the
+ * shell's layout and pointer mapping need no change). Everything else (the disk list, a sheet's edit, the menus of a new game) stays the original's.
  */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { SharedScreens } from '../../remake-ui/host';
