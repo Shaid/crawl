@@ -9,6 +9,8 @@ import { renderView } from '../../eotb/renderer.ts';
 import type { Facing } from '../../eotb/view-model.ts';
 import { paintParty } from './paint';
 import type { Eotb2View } from './engine';
+import { drawCreation } from './create-render';
+import type { CreateTables } from '../create-draw.ts';
 import { parseGfx, type GfxJson } from './shell-entry';
 
 export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
@@ -20,6 +22,8 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
   };
   const page = Uint8Array.from(atob((await get<{ playfield: string }>('screen.json')).playfield), x => x.charCodeAt(0));
   const gfx = parseGfx(await get<GfxJson>('gfx.json'));
+  const tables = (await get<{ create: CreateTables }>('screen.json')).create;
+  let making: string | null = null, spin = 0;
   const sets = new Map<string, WallSet | null>();
   let last = '';
   const load = (name: string) => {
@@ -43,9 +47,24 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
   };
   // the game's pointer in place of the browser's, where a mouse has been seen over the picture
   let mouse: { x: number; y: number } | null = null;
+  /** the creation's pages use the colours of the first level's wall set */
+  const renderCreation = (v: Eotb2View) => {
+    const set = sets.get(v.wallSet);
+    if (set === undefined) load(v.wallSet);
+    if (!set || !v.create) return;
+    const frame = v.create.stars ? Math.floor(spin++ / 4) % 10 : 0;
+    const key = JSON.stringify([v.create, frame, mouse]);
+    if (key === last) return;
+    last = key;
+    const k = ctx.canvas.width / 320;
+    const screen = drawCreation({ pages: gfx.pages, font: gfx.dats['FONT8.FNT']!, small: gfx.dats['FONT6.FNT']! }, tables, v.create, frame);
+    if (screen) paint(rgba(set, screen, 320, 200), k);
+  };
   return {
     render(view) {
       const v = view as Eotb2View;
+      making = v.create?.at ?? null;
+      if (v.create) { renderCreation(v); return; }
       const set = sets.get(v.wallSet);
       if (set === undefined) load(v.wallSet);
       if (!set) return;
@@ -115,6 +134,15 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       } else if (e.touch) mouse = null;
       if (e.type !== 'down') return;
       ctx.command({ kind: 'press', x: Math.floor(e.x / k), y: Math.floor(e.y / k) });
+    },
+    key(e) {                                                   // letters of a name, while the party is made
+      if (!making || e.type !== 'down') return false;
+      const special = e.code === 'Backspace' || e.code === 'Escape';
+      const letter = special ? e.code : e.key;
+      // letters belong to the name; elsewhere only the program's P (play) and Escape are taken
+      if (!letter || (!special && (letter.length > 1 || letter === ' ' || !(making === 'name' || (making === 'pick' && letter.toUpperCase() === 'P'))))) return false;
+      ctx.command({ kind: 'name-key', key: letter });
+      return true;
     },
     dispose() { ctx.canvas.style.cursor = ''; },
   };

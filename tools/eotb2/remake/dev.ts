@@ -10,7 +10,7 @@ async function main() {
   const world = await engine.load({ has: n => files.has(n), read: n => files.get(n), size: n => files.get(n)?.length ?? 0 }, 'dosvga') as Eotb2World;
   const q = new URLSearchParams(location.search);
   const num = (k: string) => (q.has(k) ? Number(q.get(k)) : undefined);
-  const state = engine.newGame(world, 1, { level: num('level'), block: num('block'), dir: num('dir') }) as Eotb2State;
+  const state = engine.newGame(world, 1, { level: num('level'), block: num('block'), dir: num('dir'), party: 'ready' }) as Eotb2State;
   const cmds: unknown[] = [];
   const surface = await eotb2Entry.hints.viewFactory!({ canvas, side: document.querySelector('#side')!, assetBase: eotb2Entry.assetBase!, state: () => state, command: c => cmds.push(c), setStatus: t => { hud.textContent = t; } });
   addEventListener('keydown', e => { const b = EOTB2_KEYMAP[e.code]; if (b) { cmds.push(b.cmd); e.preventDefault(); } });

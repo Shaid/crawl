@@ -89,7 +89,10 @@ screens.
 
 Round 5, third step (2026-12-26): the scripts' questions and instructions about members (healing, damage and saving
 throws, experience and levels) and the two conversation screens (`dosvga/game-rules.md` §§ 14, 15). Save version 5.
-The creation screens are not started.
+The creation screens were not started.
+
+Round 6 (2026-12-26): the creation screens (`dosvga/game-rules.md` § 16); New game asks for a new party or the saved
+one. Save version 6. The conversation box's layout is still ours.
 
 ## After that
 

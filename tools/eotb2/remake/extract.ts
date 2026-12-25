@@ -5,6 +5,8 @@
  * from, and the decoration tables). The play path only loads these.
  *   npx tsx tools/eotb2/remake/extract.ts [dataDir] [outDir]
  */
+import { createTables } from './create-render.ts';
+import { farReader } from './exe.ts';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { unpack } from '../../eotb/remake/extract.ts';
@@ -49,7 +51,7 @@ export function extract(dataDir: string, outDir: string): { levels: number; wall
     }));
   }
   // the pictures the object pass and the compass are cut from, and the decoration tables
-  const pages = new Set(['DECORATE', 'ITEML1', 'ITEMS1', 'ITEMICN', 'INVENT', 'CHARGENA', 'OUTPORTS']), dats = new Set<string>();
+  const pages = new Set(['DECORATE', 'ITEML1', 'ITEMS1', 'ITEMICN', 'INVENT', 'CHARGENA', 'CHARGEN', 'CHARGENB', 'OUTPORTS']), dats = new Set<string>();
   for (const l of levels) {
     const inf = new Uint8Array(Buffer.from(l.inf, 'base64'));
     for (const at of subLevels(inf)) {
@@ -63,10 +65,10 @@ export function extract(dataDir: string, outDir: string): { levels: number; wall
   }
   writeFileSync(join(outDir, 'gfx.json'), JSON.stringify({
     pages: Object.fromEntries([...pages].map(n => [n, b64(unpack(read(`${n}.CPS`)))])),
-    dats: Object.fromEntries([...dats, 'FONT6.FNT'].map(n => [n, b64(read(n))])),
+    dats: Object.fromEntries([...dats, 'FONT6.FNT', 'FONT8.FNT'].map(n => [n, b64(read(n))])),
   }));
   writeFileSync(join(outDir, 'levels.json'), JSON.stringify({ levels }));
-  writeFileSync(join(outDir, 'screen.json'), JSON.stringify({ playfield: b64(unpack(read('PLAYFLD.CPS'))) }));
+  writeFileSync(join(outDir, 'screen.json'), JSON.stringify({ playfield: b64(unpack(read('PLAYFLD.CPS'))), create: createTables(farReader(read('START.EXE'))) }));
   return { levels: LEVELS, wallSets: sets.size };
 }
 

@@ -25,7 +25,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
 
   it('walks from the new game\'s square, turns by a press on the pad and opens what it may', async () => {
     expect(made.levels).toBe(16);
-    const world = await engine.load(files, 'dosvga'), st = engine.newGame(world, 1);
+    const world = await engine.load(files, 'dosvga'), st = engine.newGame(world, 1, { party: 'ready' });
     const at = () => [st.g.u16(B.level), st.g.u16(B.party), st.g.u16(B.dir)];
     expect(at()).toEqual([4, 0xab, 2]);
     const r = button(world.ds, 55);                       // turn right
@@ -46,7 +46,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
     const world = await engine.load(files, 'dosvga');
     let done = 0;
     for (let level = 1; level <= 16 && !done; level++) {
-      const st = engine.newGame(world, 1, { level }), g = st.g;
+      const st = engine.newGame(world, 1, { party: 'ready', level }), g = st.g;
       for (let b = 0; b < 1024 && !done; b++) {
         if (!g.u16(g.block(b) + 6) || g.u16(g.block(b) + 8) || g.s8(g.block(b))) continue;
         for (let dir = 0; dir < 4 && !done; dir++) {
@@ -85,7 +85,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
   it('starts with the saved party, or stand-ins without a saved game; names change places and hands give', async () => {
     const world = await engine.load(files, 'dosvga');
     for (const [save, who] of [[world.save, world.save ? 'saved' : 'stand-ins'], [null, 'stand-ins']] as const) {
-      const st = engine.newGame({ ...world, save }, 3), g = st.g;
+      const st = engine.newGame({ ...world, save }, 3, { party: 'ready' }), g = st.g;
       expect(st.members).toBe(who);
       const tap = (i: number, dy = 2) => { const q = button(world.ds, i); engine.step(st, [{ kind: 'press', x: q.x + 2, y: q.y + dy }]); };
       const record = (c: number) => Buffer.from(g.d.slice(0xe608 + 0x159 * c, 0xe608 + 0x159 * (c + 1)));
@@ -114,7 +114,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
   it('brings the saved members with all they carry, and their armour class works out as stored', async () => {
     const world = await engine.load(files, 'dosvga');
     if (!world.save) return;
-    const st = engine.newGame(world, 1), g = st.g, saved = parseSave(world.save);
+    const st = engine.newGame(world, 1, { party: 'ready' }), g = st.g, saved = parseSave(world.save);
     const u16 = (b: Uint8Array, o: number) => b[o]! | (b[o + 1]! << 8);
     for (let c = 0; c < 4; c++) {
       const m = 0xe608 + 0x159 * c;
@@ -132,10 +132,10 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
   it('every level enters and a save restores the same view', async () => {
     const world = await engine.load(files, 'dosvga');
     for (let level = 1; level <= 16; level++) {
-      const st = engine.newGame(world, 1, { level });
+      const st = engine.newGame(world, 1, { party: 'ready', level });
       expect(engine.view(st).level).toBe(level);
     }
-    const st = engine.newGame(world, 7);
+    const st = engine.newGame(world, 7, { party: 'ready' });
     engine.step(st, [{ kind: 'turn', dir: 'left' }]);
     engine.step(st, [{ kind: 'move', dir: 'forward' }]);
     const again = engine.restore(world, engine.save(st));
@@ -147,12 +147,12 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
     // every scripted square, entered by a step from a neighbour, until one changes the level
     let moved: ReturnType<typeof engine.newGame> | null = null;
     for (let level = 1; level <= 16 && !moved; level++) {
-      const probe = engine.newGame(world, 1, { level });
+      const probe = engine.newGame(world, 1, { party: 'ready', level });
       for (let b = 0; b < 1024 && !moved; b++) {
         if (!probe.g.u16(probe.g.block(b) + 8)) continue;
         for (let d = 0; d < 4; d++) {
           const from = probe.g.step(b, d ^ 2);
-          const st = engine.newGame(world, 1, { level, block: from, dir: d });
+          const st = engine.newGame(world, 1, { party: 'ready', level, block: from, dir: d });
           if (st.g.passable(from, d) === 0xffff) continue;
           engine.step(st, [{ kind: 'move', dir: 'forward' }]);
           if (st.g.u16(B.level) !== level || st.g.u16(B.sub) !== 0) { moved = st; break; }
@@ -170,12 +170,12 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
     // every closed door that faces a free square and has a button picture, until one is found
     let tried = 0;
     for (let level = 1; level <= 16 && !tried; level++) {
-      const probe = engine.newGame(world, 1, { level });
+      const probe = engine.newGame(world, 1, { party: 'ready', level });
       for (let b = 0; b < 1024 && !tried; b++) {
         for (let d = 0; d < 4; d++) {
           const g = probe.g, wall = g.s8(g.block(b) + (d ^ 2));
           if ((g.flagsOf(wall) & 0x28) !== 0x28 || g.s8(B.wallShape + wall) !== -1 || g.s8(B.wallSpecial + wall) !== 1) continue;
-          const from = g.step(b, d ^ 2), st = engine.newGame(world, 1, { level, block: from, dir: d });
+          const from = g.step(b, d ^ 2), st = engine.newGame(world, 1, { party: 'ready', level, block: from, dir: d });
           const view = engine.view(st);
           // the button: the last shape of the doorway straight ahead that is not a leaf
           const button = view.ops.flatMap(o => (o.op === 'shape' && o.ptr >>> 16 === 3 ? [o] : [])).at(-1);
@@ -206,7 +206,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
     scriptData(inf).set(code);
     world.levels = world.levels.map((l, i) => (i === home ? { ...l, inf } : l));
     const start = () => {
-      const st = engine.newGame(world, 1), g = st.g, ahead = g.step(g.u16(B.party), g.u16(B.dir) & 3);
+      const st = engine.newGame(world, 1, { party: 'ready' }), g = st.g, ahead = g.step(g.u16(B.party), g.u16(B.dir) & 3);
       for (let k = 0; k < 4; k++) g.w8(g.block(ahead) + k, 0);
       g.w16(g.block(ahead) + 4, g.u16(g.block(ahead) + 4) | 0xfff8);
       g.w16(g.block(ahead) + 8, 6);
@@ -238,5 +238,44 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
     engine.step(st, [{ kind: 'move', dir: 'forward' }]);
     engine.step(st, [{ kind: 'turn', dir: 'right' }, { kind: 'click' }]);
     expect(flag(st)).toBe(true);
+  });
+
+  it('asks for a new party or the saved one, and a made party walks in with its gear', async () => {
+    const world = await engine.load(files, 'dosvga');
+    const st = engine.newGame(world, 7), at = () => engine.view(st).create?.at;
+    expect(at()).toBe('ask');
+    const click = { kind: 'click' as const }, left = { kind: 'turn' as const, dir: 'left' as const };
+    for (let n = 0; n < 4; n++) {
+      if (!n) engine.step(st, [click]);                                     // new party
+      expect(at()).toBe('pick');
+      // the box cursor: 0, 1, 3, 2
+      if (n) engine.step(st, [n === 2 ? { kind: 'move', dir: 'back' } : { kind: 'turn', dir: n === 1 ? 'right' : 'left' }]);
+      for (const step of ['race', 'class', 'alignment', 'faces', 'sheet']) { engine.step(st, [click]); expect(at()).toBe(step); }
+      if (n === 1) {                                                        // a save in the middle of it
+        const back = engine.restore(world, engine.save(st));
+        expect(engine.view(back).create).toEqual(engine.view(st).create);
+      }
+      engine.step(st, [left, click]);                                       // the fourth button keeps
+      expect(at()).toBe('name');
+      engine.step(st, [...'abc'].map(key => ({ kind: 'name-key' as const, key })));
+      engine.step(st, [click]);
+    }
+    expect(at()).toBe('pick');
+    engine.step(st, [{ kind: 'name-key', key: 'p' }]);
+    expect([at(), st.members]).toEqual([undefined, 'made']);
+    for (let c = 0; c < 4; c++) {
+      const o = 0xe608 + 0x159 * c, g = st.g;
+      expect([g.u8(o + 1) & 1, g.s16(o + 0x1b) > 0, g.u16(o + 0xdd) > 0]).toEqual([1, true, true]);
+    }
+    const from = st.g.u16(B.party);
+    while (st.g.passable(from, st.g.u16(B.dir) & 3) === 0xffff) engine.step(st, [{ kind: 'turn', dir: 'right' }]);
+    engine.step(st, [{ kind: 'move', dir: 'forward' }]);
+    expect(st.g.u16(B.party)).not.toBe(from);
+    // the other answer to the first question brings the saved members
+    if (world.save) {
+      const saved = engine.newGame(world, 7);
+      engine.step(saved, [{ kind: 'move', dir: 'back' }, click]);
+      expect([saved.create, saved.members]).toEqual([null, 'saved']);
+    }
   });
 });

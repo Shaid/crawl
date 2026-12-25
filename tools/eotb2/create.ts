@@ -1,8 +1,7 @@
 /**
  * EOB2 character creation as `START.EXE` does it: what the race and class menus offer (0x64157, 0x6432D), the roll
  * (0x63D56 with 0x63F80, 0x63252 and the hit points 1B54:01FB), the party's starting gear (0x64ABA), the spells set
- * for casters (0x64D8E) and the last copy of "current" to "to return to" (0x64DF0). The creation screens themselves
- * are not ported. Checked against the program under Unicorn (`rules_oracle/chargen.py`); tables are read from the
+ * for casters (0x64D8E) and the last copy of "current" to "to return to" (0x64DF0). The screens are `create-draw.ts`. Checked against the program under Unicorn (`rules_oracle/chargen.py`); tables are read from the
  * data segment. docs/eotb2/dosvga/data-structure.md "Character record".
  */
 import { make } from '../eotb/items.ts';

@@ -135,7 +135,7 @@ nothing.
 ## 11. Character creation: the rules (harness)
 
 Port `tools/eotb2/create.ts`, oracle `rules_oracle/chargen.py` (made-up tables: 300 rolls, 100 parties' gear, 200 menu
-masks; 60 whole parties on the program's tables and the user's items, by hash). The creation screens are not ported.
+masks; 60 whole parties on the program's tables and the user's items, by hash). The screens are in § 16.
 
 | Step | Where | What |
 |---|---|---|
@@ -219,3 +219,30 @@ tables). Member fields are those of §12.
   0-1 for two answers, 2-4 for three.
 - The remake draws its own box (text position and button row are ours). Because its script VM runs in one piece, a
   command that reaches a question is run again from the state before it once the answer is known.
+
+## 16. Creation screens (drawing calls: harness; order, clicks and keys: code)
+
+Overlay unit `0x62150`; port `tools/eotb2/create-draw.ts` (drawing), `remake/creation.ts` (order), oracle
+`rules_oracle/create_screen.py` (made-up tables, words and members). Offsets below are in the unit.
+
+| Routine | What | Grade |
+|---|---|---|
+| +0x00E3, +0x0335 | a button composed beside the panel; pressed (in, sound, out) | harness |
+| +0x04C9, +0x0581 | the four boxes' PLAY button and words; the name under a box (small font) | harness |
+| +0x0624 | the sheet, with the buttons of its use (1 keep, 2 delete, 3 editing, 4 none) | harness |
+| +0x0A2A, +0x0D43 | the face row and the next face that suits the sex and is nobody's | harness |
+| +0x1077, +0x114B, +0x11B6 | the instruction panel; a face in its box; the turning stars | harness |
+| +0x1EED, +0x2007, +0x21DD | the race, class and alignment lists with their masks | harness (first draw; the lists' own input loop, unit 0x28A80, is played by the recorder) |
+| +0x1A8A, +0x12EF | changing STR, INT, WIS, DEX, CON, CHA and hit points; limits 1B54:034E / 040A | harness |
+| +0x0ED3 | a made member's sheet with Delete and OK | harness (both buttons) |
+| +0x266F, +0x2392, +0x0DC4 | main loop, one member in order, the sheet's four buttons | code |
+
+- Tables: buttons (17 records of 9 bytes), their source rectangles (16 of 4) and the press boxes (8 bytes: x in cells,
+  y, width, height, key), far segments 0x242C, 0x2428, 0x2413 of the program's file.
+- Pictures: `CHARGENA.CPS` faces, `CHARGEN.CPS` screen, `CHARGENB.CPS` buttons and stars.
+- Order: box, race and sex, class, alignment, roll, face, sheet (roll again / change / faces / keep), name. Delete
+  leads straight to the race list for that box. PLAY needs four names.
+- Not from the program: the first question (new party or saved), the name's line editor (letters, digits, space, . ' -,
+  ten, upper case), the mark that lets the arrows walk the sheet's four buttons, and the shadow of the letters. The
+  pictures are drawn in the colours of the level's wall set.
+
