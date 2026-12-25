@@ -10,7 +10,7 @@
  *
  * A dungeon fight is remake/fight.ts.
  *
- * Not ported: fights outdoors, shops, temples, vaults, companions, timed
+ * Not ported: fights outdoors, temples, companions, selling, timed
  * effects, the outdoor map's own drawing. Each says so when a script reaches it, and the script goes on (a stand-in of ours, not
  * the game's behaviour).
  */
@@ -32,6 +32,9 @@ import { campChoose, campOptions, campRows, campView, openCamp, type CampContext
 import { openSheet, refresh, sheetChoose, sheetOptions, sheetView, type SheetContext, type SheetView, type SheetWait } from './sheet.ts';
 import { findParty, nameOf, standInParty, walkerOf, type Character, type SavedParty } from './party.ts';
 import type { ViewData } from '../level-view.ts';
+import { openTrade, tradeChoose, tradeIntro, tradeOptions, type Place, type TradeContext, type TradeWait } from './trade.ts';
+import { emptyPile, guestsCut, scriptTreasure, type Pile } from '../treasure.ts';
+import { monsterItems } from '../monsters.ts';
 
 export const ENGINE_ID = 'gsf';
 
@@ -57,6 +60,8 @@ export type Wait =
   | CampWait
   /** the fight in `State.fight` asks */
   | { kind: 'fight' }
+  /** a shop, the vault or a treasure */
+  | TradeWait
   /** something not ported yet; Return goes on as if it were over */
   | { kind: 'stub'; what: string };
 
@@ -82,6 +87,10 @@ export interface State {
   /** the text window since it was last cleared */
   lines: string[];
   monsters: { id: number; count: number; picture: number }[];
+  /** what a script has put before the party: a treasure, or a shop's goods */
+  pile: Pile;
+  /** what the party has stored; the game keeps it in a file of its own, the remake in the save */
+  vault: Pile;
   fight: Fight | null;
   wait: Wait | null;
   over: string | null;
@@ -188,6 +197,40 @@ function say(s: State, ev: Ev[], line: string, how: 'add' | 'page' | 'line'): vo
   else s.lines.push(line);
   if (s.lines.length > 24) s.lines.splice(0, s.lines.length - 24);
   if (line.trim()) ev.push({ type: 'message', text: line });
+}
+
+const exes = new WeakMap<World, Uint8Array>();
+function exeData(world: World): Uint8Array {
+  let d = exes.get(world);
+  if (!d) exes.set(world, d = fromBase64(world.game.json.exeData));
+  return d;
+}
+const itemBlock = (world: World, id: number) => {
+  const block = world.game.json.items[id];
+  return block === undefined ? [] : monsterItems(fromBase64(block));
+};
+
+function tradeContext(s: State, place: Place): TradeContext {
+  const types = sheetContext(s).types;
+  return {
+    members: s.members, current: s.current, pile: place === 'vault' ? s.vault : s.pile,
+    factor: word(s, 0x7f6d), data: exeData(s.world), words: s.world.game.json.words,
+    recalc: (c) => { recalculate(c.record, c.items, types); },
+  };
+}
+
+/** a shop, the vault or a treasure opens; an empty treasure does not */
+function enter(s: State, ev: Ev[], place: Place): void {
+  const ctx = tradeContext(s, place);
+  // the shop starts with no money lying about; guests take their part of a treasure first
+  if (place === 'shop') s.pile.coins.fill(0);
+  if (place === 'treasure') {
+    guestsCut(s.members.map((c) => c.record), s.pile.coins);
+    if (!s.pile.items.length && !s.pile.coins.some((c) => c)) return;
+  }
+  const wait = openTrade(place);
+  for (const line of tradeIntro(ctx, wait)) say(s, ev, line, 'line');
+  s.wait = wait;
 }
 
 /** a part that is not ported: say so and wait, so the player sees it happen */
@@ -323,6 +366,7 @@ function hostFor(s: State, ev: Ev[]): VmHost {
         }
         case 'clearMonsters':
           s.monsters = [];
+          s.pile.items = [];
           return;
         case 'addMonsters':
           s.monsters.push({ id: n(0) & 0xff, count: Math.max(1, n(1) & 0xff), picture: n(2) & 0xff });
@@ -333,17 +377,26 @@ function hostFor(s: State, ev: Ev[]): VmHost {
         case 'dropMember':
           notYet('a member leaving');
           return;
-        case 'treasure':
-          notYet('treasure');
+        case 'treasure': {
+          const dice = (count: number, sides: number) => {
+            let sum = 0;
+            for (let i = 0; i < count; i++) sum += 1 + random(s, sides);
+            return sum;
+          };
+          scriptTreasure(s.pile, args.slice(0, 7).map((_, i) => n(i)), n(7), dice, exeData(s.world), (id) => itemBlock(s.world, id));
           return;
+        }
         case 'encounter': {
-          const what = s.monsters.length ? 'combat'
-            : area(s, 0x4cfc) === 1 ? 'the vault'
-              : word(s, 0x7f6c) === 1 ? 'the shop'
-                : word(s, 0x7ee2) === 1 ? 'the temple' : 'the treasure screen';
-          if (what === 'combat' && beginFight(s, ev)) return;
-          s.monsters = [];
-          stub(s, ev, what);
+          if (s.monsters.length) {
+            if (beginFight(s, ev)) return;
+            s.monsters = [];
+            stub(s, ev, 'combat');
+            return;
+          }
+          if (area(s, 0x4cfc) === 1) { setArea(s, 0x4cfc, 0); enter(s, ev, 'vault'); }
+          else if (word(s, 0x7f6c) === 1) { setWord(s, 0x7f6c, 0); enter(s, ev, 'shop'); }
+          else if (word(s, 0x7ee2) === 1) { setWord(s, 0x7ee2, 0); stub(s, ev, 'the temple'); }
+          else enter(s, ev, 'treasure');
           return;
         }
         case 'program':
@@ -577,6 +630,17 @@ function answer(s: State, cmd: Cmd, ev: Ev[]): boolean {
       endFight(s, ev);
       break;
     }
+    case 'trade': {
+      if (cmd.kind !== 'choose') return false;
+      const step = tradeChoose(tradeContext(s, wait.place), wait, cmd.index);
+      s.current = step.current;
+      s.mem.record = s.members[s.current].record;
+      for (const line of step.say) say(s, ev, line, 'line');
+      s.wait = step.wait;
+      if (step.wait) return false;
+      if (wait.place !== 'vault') s.pile = emptyPile();
+      return true;
+    }
     case 'key':
     case 'stub':
       if (cmd.kind !== 'key') return false;
@@ -730,7 +794,7 @@ function newGame(world: World, seed: number, opts?: unknown): State {
   const s: State = {
     world, rng: seed >>> 0, mem: null as unknown as ScriptMemory, members, current: 0, vm: newVmState(),
     running: false, tasks: bootTasks(), block: START.block, map: null, planes: null, walls: [null, null, null],
-    offers: { bash: true, pick: true, knock: true }, searchKept: 0, picture: null, lines: [], monsters: [], fight: null,
+    offers: { bash: true, pick: true, knock: true }, searchKept: 0, picture: null, lines: [], monsters: [], pile: emptyPile(), vault: emptyPile(), fight: null,
     wait: null, over: null, healCounter: 0, disturbed: false,
   };
   s.mem = emptyMemory(members, globals, () => s);
@@ -755,6 +819,9 @@ function scriptChanges(s: State): [number, number][] {
 }
 const words = (a: Uint16Array) => toBase64(new Uint8Array(a.buffer, a.byteOffset, a.byteLength).slice());
 
+const savePile = (p: Pile) => ({ coins: p.coins, items: p.items.map(toBase64) });
+const loadPile = (j?: { coins: number[]; items: string[] }): Pile => (j ? { coins: j.coins, items: j.items.map(fromBase64) } : emptyPile());
+
 function save(s: State): Uint8Array {
   return new TextEncoder().encode(JSON.stringify({
     engine: ENGINE_ID, version: SAVE_VERSION, rng: s.rng,
@@ -765,6 +832,7 @@ function save(s: State): Uint8Array {
     vm: s.vm, running: s.running, tasks: s.tasks, block: s.block, map: s.map,
     planes: s.planes ? toBase64(s.planes) : null, walls: s.walls, offers: s.offers, searchKept: s.searchKept,
     picture: s.picture, lines: s.lines, monsters: s.monsters, wait: s.wait, over: s.over,
+    pile: savePile(s.pile), vault: savePile(s.vault),
     fight: s.fight ? saveFight(s.fight, s.members) : null,
     healCounter: s.healCounter, disturbed: s.disturbed,
   }));
@@ -780,7 +848,7 @@ function restore(world: World, data: Uint8Array): State {
     world, rng: j.rng, mem: null as unknown as ScriptMemory, members, current: j.current, vm: j.vm,
     running: j.running, tasks: j.tasks, block: j.block, map: j.map, planes: j.planes === null ? null : fromBase64(j.planes),
     walls: j.walls, offers: j.offers, searchKept: j.searchKept, picture: j.picture, lines: j.lines,
-    monsters: j.monsters, fight: null, wait: j.wait, over: j.over,
+    monsters: j.monsters, pile: loadPile(j.pile), vault: loadPile(j.vault), fight: null, wait: j.wait, over: j.over,
     healCounter: j.healCounter ?? 0, disturbed: j.disturbed ?? false,
   };
   s.mem = emptyMemory(members, j.globals, () => s);
@@ -809,6 +877,7 @@ function view(s: State): View {
       ...(wait.kind === 'menu' ? { options: wait.options }
         : wait.kind === 'door' ? { options: wait.ways as string[] }
           : wait.kind === 'fight' ? { options: fightOptions(s.fight!) }
+          : wait.kind === 'trade' ? { options: tradeOptions(tradeContext(s, wait.place), wait) }
           : wait.kind === 'member' ? { options: s.members.map((c) => nameOf(c.record)) }
             : wait.kind === 'sheet' ? { options: sheetOptions(sheetContext(s), wait) }
               : wait.kind === 'camp' ? { options: campOptions(campContext(s), wait) }
@@ -841,7 +910,9 @@ const coverage = (): CoverageRow[] => [
   { area: 'level 1 and 2 combat spells and the computer’s choice of spell', grade: 'harness' },
   { area: 'who a spell goes to (our lists), effects heard in ordinary attacks', grade: 'stub', note: 'our own' },
   { area: 'other spells, most effect moments, clouds, turning undead, item use, outdoor fights', grade: 'open' },
-  { area: 'shops, temples, vaults, treasure outside fights, companions, effects, sound', grade: 'open' },
+  { area: 'money, taking and buying, random treasure', grade: 'harness' },
+  { area: 'shop, vault and treasure menus; the vault kept in the save', grade: 'stub', note: 'our own' },
+  { area: 'temples, selling and appraising, companions, effects, sound', grade: 'open' },
 ];
 
 /** `data`: the extracted files (amiga/export-engine.ts); null: detection only */

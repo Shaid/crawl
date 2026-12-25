@@ -851,3 +851,38 @@ Not ported: the other spells, effects with no handler in `effects.ts` (among
 them the area effects `0x15`, `0x2D`, `0x2E`, `0x31`), turning undead
 (`0x16090`), item use (`0x162BA`), the game's target picker.
 
+## 20. Money, treasure, shop and vault (2026-12-25)
+
+Port `treasure.ts`, harness `oracle/money.py` (made-up parties, piles and item
+property records), `__tests__/money.test.ts`. **confirmed** unless marked.
+
+| Routine | Address |
+|---|---|
+| vault menu (loads and writes `Vault.dat`) | `0x46214` (code) |
+| shop menu / buy | `0x3B512` (code) / `0x3B342` |
+| treasure menu / screen before it | `0x3A65C` / `0x3AC34` (code) |
+| pool / share | `0x36798` / `0x36866` |
+| take coins / drop coins | `0x36C86` / `0x36C02` |
+| guests' part of a treasure | `0x3AA60` |
+| take a copy of an item | `0x3B25C` |
+| script command 0x27 / random item | `0x2DAFC` / `0x3711A` |
+
+- The pile is seven longs at `A4-0x1A3A` and an item list at `A4-0x1A1E`.
+  Coin kinds are worth 1, 10, 100, 200, 1000 of the smallest (table
+  `A4-0x6196`), then gems and jewellery.
+- A shop's goods are the pile's items, put there by command 0x27; the price is
+  the item word `+0x3C` shifted by the factor word 0x7F6D (1, 2, 4, 8: sixteenth
+  to half; 0x20, 0x40, 0x80: two, four, eight times; else as is). The buyer's
+  own money pays first; the change comes back as the two largest coins.
+- Command 0x27 sets the seven coin words and takes an item byte: under 0x80 a
+  stored item block (order reversed, code grade), 0xFF nothing, else that many
+  random items less 0x80. Random items are built from fixed tables in code and,
+  for some types, from 8-word property records at `A4-0x5DCE` (read from the
+  user's file at run time).
+- Shares and guests' parts are cut to bytes or words as the game does it
+  (a guest takes only the low byte of its part per coin kind).
+- Not ported: selling and appraising (`0x37926`), the menu's detect-magic
+  spell, temple services (`0x435E0`), naming (`0x28D70`, the remake uses
+  `itemName`). Not checked: whether the game adds a script's pile to the loot
+  of a fight that follows; the remake does not.
+

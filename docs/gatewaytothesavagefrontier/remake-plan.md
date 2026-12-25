@@ -71,8 +71,12 @@ by the game's own command, so it is in the save as it is in the game's.
   member cannot succeed (data-structure 10.2). The remake treats that as a
   failed bash and asks the door question again (the offer stays withdrawn
   where the game withdrew it).
-- **Parts not ported** (fights outdoors, shop, temple, vault, treasure from
-  scripts, party menu) show a "not in the remake yet" wait; Return goes on as if it were
+- **The vault** is kept in the remake's own save, not in a file beside the
+  saved games; the user's files are never written.
+- **Shop, vault and treasure menus** are ours (`remake/trade.ts`): taking
+  coins takes as many of one kind as the member can carry, and no amount is
+  typed. The money and item rules are the game's (data-structure 20).
+- **Parts not ported** (fights outdoors, temple, selling, party menu) show a "not in the remake yet" wait; Return goes on as if it were
   over. Monsters are dropped, nobody is hurt, no words change.
 - Our own random numbers; our own words on the character and camp pages.
 
@@ -160,3 +164,12 @@ blocks 1 and 21 only. What stops it, most often first: the vault, fights
 outside a dungeon map (and the outdoor map itself), treasure from scripts, the
 party menu, shop, temple, a companion joining. The saved party has no spell
 memorised, so the bot casts none.
+
+Re-run with rest and memorising added, and the vault, shop and treasures in
+(40 seeds of 6,000 steps): 248 fights (236 won), 84 spells aimed, no error, no
+save that loads differently. It now stops at: the temple, fights outside a
+dungeon map, the party menu, a companion joining, engine routine 0x80F.
+A browser run (saves made by the bot, put into a shell slot) cast a spell in
+a fight and opened a shop and the vault; refused a purchase for want of money
+and stored a member's coins. Return now also takes a spell's target.
+

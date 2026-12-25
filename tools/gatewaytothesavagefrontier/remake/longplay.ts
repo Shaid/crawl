@@ -5,7 +5,7 @@
  *
  *     npx tsx tools/gatewaytothesavagefrontier/remake/longplay.ts [--seeds 4] [--steps 3000]
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { gameData, makeGatewayEngine, type Cmd, type State, type World } from './engine.ts';
 
@@ -31,6 +31,10 @@ const stops = new Map<string, number>();
 const count = (what: string) => stops.set(what, (stops.get(what) ?? 0) + 1);
 const places = new Set<string>();
 const blocks = new Set<number>();
+const dumpAt = process.argv.indexOf('--dump');
+const dump = dumpAt > 0 ? resolve(process.argv[dumpAt + 1]) : null;
+if (dump) mkdirSync(dump, { recursive: true });
+const dumped = new Set<string>();
 let fights = 0, won = 0, lost = 0, fled = 0, casts = 0;
 
 for (let seed = 1; seed <= arg('seeds', 4); seed++) {
@@ -42,6 +46,9 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
   let s: State = engine.newGame(world, seed);
   const visits = new Map<string, number>();
   let inFight = false, turns = 0, step = 0;
+  /** what the camp visit in hand has done */
+  let camped = { members: 0, added: 0, rested: false };
+  let trading = false;
   try {
     for (; step < arg('steps', 3000); step++) {
       const v = engine.view(s);
@@ -62,14 +69,39 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
       }
       inFight = !!v.fight;
       const wait = v.wait;
+      // --dump DIR: keep a save at the first spell choice and the first shop, to look at in a browser
+      const moment = wait?.kind === 'fight' && v.fight!.asking === 'turn' && wait.options?.includes('Cast') ? 'cast' : wait?.kind === 'trade' ? (s.wait as { place: string }).place : null;
+      if (dump && moment && !dumped.has(moment)) {
+        dumped.add(moment);
+        writeFileSync(`${dump}/${moment}.save`, engine.save(s));
+      }
       let cmd: Cmd;
       if (!wait) {
         // to the least visited side, with some wandering; search and look now and then
         visits.set(here, (visits.get(here) ?? 0) + 1);
         const facing = g.facing as number;
         const ahead = `${s.block}:${g.mapX + STEP[facing][0]},${g.mapY + STEP[facing][1]}`;
-        cmd = pick(40) === 0 ? { kind: 'look' } : (visits.get(ahead) ?? 0) <= (visits.get(here) ?? 0) && pick(5) ? { kind: 'move', dir: 'forward' }
+        const camp = pick(120) === 0;
+        if (camp) camped = { members: 0, added: 0, rested: false };
+        cmd = camp ? { kind: 'camp' } : pick(40) === 0 ? { kind: 'look' } : (visits.get(ahead) ?? 0) <= (visits.get(here) ?? 0) && pick(5) ? { kind: 'move', dir: 'forward' }
           : { kind: 'move', dir: (['left', 'right', 'forward', 'about'] as const)[pick(4)] };
+      } else if (wait.kind === 'camp') {
+        // memorise what each can, rest once, leave
+        const o = wait.options ?? [];
+        const take = (label: string): Cmd => ({ kind: 'choose', index: o.indexOf(label) });
+        if (o.includes('Add')) {
+          if (v.sheet!.items.length && camped.added < 6) { camped.added++; cmd = take('Add'); }
+          else { camped.members++; camped.added = -1; cmd = take('Exit'); }
+        } else if (o.includes('Begin')) {
+          // with nothing to study the screen suggests no time: then go back
+          cmd = take(camped.rested ? 'Exit' : 'Begin');
+          if (!camped.rested && !v.sheet!.lines[0].includes(' 0 days 0 hours 0 minutes')) count('(rested)');
+          camped.rested = true;
+        } else if (o.includes('Memorise')) {
+          if (camped.added === -1) { camped.added = 0; cmd = take('Next'); }
+          else if (camped.members < s.members.length) cmd = take('Memorise');
+          else cmd = take(camped.rested ? 'Exit' : 'Rest');
+        } else cmd = take('Exit');
       } else if (wait.kind === 'yesno') cmd = { kind: 'answer', yes: pick(2) === 0 };
       else if (wait.kind === 'string') cmd = { kind: 'text', value: 'zzz' };
       else if (wait.kind === 'number') cmd = { kind: 'text', value: '0' };
@@ -91,6 +123,8 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
         } else if (asking === 'treasure') cmd = take(o.includes('Share') ? 'Share' : 'Exit');
         else cmd = take(['Done', 'No', 'Exit', 'Guard', 'Quit', 'Delay'].find((l) => o.includes(l))!);
       } else cmd = { kind: 'choose', index: pick(wait.options?.length || 1) };
+      if (wait?.kind === 'trade' && !trading) count(`(a ${(s.wait as { place: string }).place} opened)`);
+      trading = wait?.kind === 'trade';
       for (const e of engine.step(s, [cmd])) {
         if (e.type === 'error') count(`error: ${e.text}`);
         if (e.type === 'unported') count(`not ported: ${e.what}`);

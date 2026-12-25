@@ -67,7 +67,7 @@ export function keyWhileWaiting(wait: NonNullable<View['wait']>, key: string, ty
       return only(out < 0 ? null : { kind: 'choose', index: out });
     }
     let i = list.findIndex((c) => c.key === key.toUpperCase());
-    if (i < 0 && key === 'Enter') i = list.findIndex((c) => c.label === 'Target');
+    if (i < 0 && key === 'Enter') i = list.findIndex((c) => c.label === 'Target' || c.label === 'Pick');
     return only(i < 0 ? null : { kind: 'choose', index: i });
   }
   if (wait.kind === 'yesno') {
