@@ -28,6 +28,7 @@
     "ishar:vm-extract": "npx tsx tools/ishar/amigaaga/vm-extract.ts",
     "eotb:extract": "npx tsx tools/eotb/remake/extract.ts",
     "theronsquest:data": "tsx tools/theronsquest/pcecd/export.ts",
+    "theronsquest:views": "tsx tools/theronsquest/pcecd/export-views.ts",
     "mm1:sound": "npx tsx tools/mm1/sound-extract.ts data/mm1/dosega public/assets/mm1/dosega/sound",
     "mm1:gfx": "python3 scripts/extract_mm1_gfx.py",
     "mm1:misc": "python3 scripts/extract_mm1_misc.py",

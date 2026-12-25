@@ -42,13 +42,14 @@ export const GAME_IDS = [
   'evilsdoom',
   'hiredguns',
   'liberation',
+  'theronsquest',
   'perihelion',
   'zombi',
 ] as const;
 export type GameId = (typeof GAME_IDS)[number];
 
 /** 'cd32' is the Amiga CD32 console release (Liberation: Captive II). 'amigaaga' is the Ishar-trilogy Amiga AGA release specifically (see `docs/ishar-container-format.md`) — distinct from the plain OCS/ECS 'amiga' id used elsewhere in this corpus. */
-export const PLATFORM_IDS = ['amiga', 'dosvga', 'dosega', 'snes', 'amigaaga', 'cd32'] as const;
+export const PLATFORM_IDS = ['amiga', 'dosvga', 'dosega', 'snes', 'amigaaga', 'cd32', 'pcecd'] as const;
 export type PlatformId = (typeof PLATFORM_IDS)[number];
 
 export const DEFAULT_GAME: GameId = 'blackcrypt';
@@ -102,6 +103,7 @@ export const GAME_DISPLAY_NAMES: Record<GameId, string> = {
   evilsdoom: "Evil's Doom",
   hiredguns: "Hired Guns",
   liberation: "Liberation: Captive II",
+  theronsquest: "Dungeon Master: Theron's Quest",
   perihelion: "Perihelion: The Prophecy",
   zombi: "Zombi",
 };
@@ -113,4 +115,5 @@ export const PLATFORM_DISPLAY_NAMES: Record<PlatformId, string> = {
   snes: 'SNES',
   amigaaga: 'Amiga AGA',
   cd32: 'Amiga CD32',
+  pcecd: 'PC Engine CD',
 };

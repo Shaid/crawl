@@ -77,6 +77,7 @@ import { loadBardsTale2View, bardsTale2LevelList } from './games-bardstale2.ts';
 import { loadBardsTale3View, bardsTale3LevelList } from './games-bardstale3.ts';
 import { loadDungeonMasterView, loadChaosStrikesBackView, dungeonMasterLevelList } from './games-dungeonmaster.ts';
 import { loadDungeonMaster2View, dungeonMaster2LevelList } from './games-dungeonmaster2.ts';
+import { loadTheronsQuestView, theronsQuestLevelList } from './games-theronsquest.ts';
 import { loadHiredGunsView, hiredGunsLevelList } from './games-hiredguns.ts';
 import type { CellPlanes } from '../wizardry6/evaluate-cell.ts';
 import { W6TriggerState, type W6LevelLinks } from '../wizardry6/movement.ts';
@@ -250,6 +251,7 @@ const GAMES = [
   { id: 'dungeonmaster', label: 'Dungeon Master', loader: loadDungeonMasterView, defaultLevel: 0, platform: 'amiga' as const },
   { id: 'chaosstrikesback', label: 'Chaos Strikes Back', loader: loadChaosStrikesBackView, defaultLevel: 100, platform: 'amiga' as const },
   { id: 'dungeonmaster2', label: 'Dungeon Master II: Skullkeep', loader: loadDungeonMaster2View, defaultLevel: 0, platform: 'amiga' as const },
+  { id: 'theronsquest', label: "Dungeon Master: Theron's Quest", loader: loadTheronsQuestView, defaultLevel: 0, platform: 'pcecd' as const },
   { id: 'hiredguns', label: 'Hired Guns', loader: loadHiredGunsView, defaultLevel: 111, platform: 'amiga' as const },
   { id: 'evilsdoom', label: "Evil's Doom", loader: loadEvilsDoomView, defaultLevel: 10, platform: 'amigaaga' as const },
 ] as const;
@@ -351,6 +353,7 @@ async function listLevels(game: GameId, assetBase: string): Promise<Array<{ id: 
   if (game === 'bardstale3') return bardsTale3LevelList(assetBase);
   if (game === 'dungeonmaster' || game === 'chaosstrikesback') return dungeonMasterLevelList(assetBase);
   if (game === 'dungeonmaster2') return dungeonMaster2LevelList(assetBase);
+  if (game === 'theronsquest') return theronsQuestLevelList(assetBase);
   if (game === 'hiredguns') return hiredGunsLevelList(assetBase);
   if (game === 'blackcrypt') {
     const lv = await fetchJSON<DungeonLevelFile>(`${assetBase}/dungeon/levels.json`);

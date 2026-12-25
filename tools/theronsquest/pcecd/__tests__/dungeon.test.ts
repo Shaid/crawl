@@ -8,7 +8,9 @@ function synthetic(): Uint8Array {
   const banks = new Uint8Array(0x4000);
   const put = (address: number, ...bytes: number[]) => banks.set(bytes, address - 0x6000);
   const words = (address: number, ...w: number[]) => put(address, ...w.flatMap((v) => [v & 255, v >> 8]));
-  put(0x6100, 2, 3, 0, 0, 0); // width, height, offset x, offset y, level
+  put(0x61f7, 2, 3, 0, 0, 0, 0, 0, 1, 2); // the nine per-map arrays; one creature type
+  words(0x62fd, 0x62ff); // creature list pointer, then the list, then the map pointers
+  put(0x62ff, 7);
   const counts = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 60, 50];
   words(0x6200, ...counts);
   words(0x6220, 0x100, 3, 0); // two unused per-map words, column start
@@ -16,6 +18,7 @@ function synthetic(): Uint8Array {
   put(0x622a, ...RECORD_SIZES);
   const things = [0x6800, 0x6810, ...Array<number>(14).fill(0x6820)];
   put(0x623a, ...things.map((p) => p & 255), ...things.map((p) => p >> 8));
+  put(0x625a, ...Array<number>(16).fill(12));
   words(0x6300, 0x6302, 0x6306, 0x6309); // map pointer, two column pointers
   put(0x6306, 0x90, 0x20, 0x00, 0x20, 0xb0, 0x20); // door at (0,0), teleporter at (1,1)
   words(0x6500, 0x0000, 0x0400); // object list
@@ -68,6 +71,6 @@ describe.skipIf(!hasDisc())("Theron's Quest dungeons (user's disc)", () => {
 
   it('parses the same content as when it was verified', () => {
     const digest = createHash('sha256').update(JSON.stringify(quests().map((q) => [q.counts, q.maps]))).digest('hex');
-    expect(digest).toBe('48df786ec30b5d6e8b565800942783800db48afe1f36130ca7fcf94d5a6240b9');
+    expect(digest).toBe('77086a0499156ccdae9c5b26c6b4198d6f12c67fb4efc65b4ce941ec034364ec');
   });
 });

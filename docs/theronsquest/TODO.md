@@ -4,8 +4,9 @@ Single status surface. Spec: `docs/theronsquest/pcecd/data-structure.md`. Plan: 
 
 | ID | Status | Question (one line) | Evidence | Updated |
 |----|--------|---------------------|----------|---------|
-| tq-code | open | Disassemble the HuC6280 program: sector loads, bank mapping, the dungeon reader, the graphics drawer and its decompressor | data-structure.md § 1, § 4 | 2026-12-25 game-re |
-| tq-map-defs | open | Per-map ornament/door/creature lists, difficulty, start position and the undecoded per-map arrays | data-structure.md § 2.1, § 4 | 2026-12-25 game-re |
-| tq-thing-fields | open | Check the thing record fields against DM1 beyond next/possessions/teleporter (byte order of bit fields) | data-structure.md § 2.1 | 2026-12-25 game-re |
-| tq-graphics | open | Wall pieces, creatures, portraits, palettes and layout tables; which regions are compressed | data-structure.md § 3 | 2026-12-25 game-re |
-| tq-teleporter-walls | open | 5 of 335 teleporter destinations are wall squares: intended, or a field read wrongly | data-structure.md § 2.3 | 2026-12-25 game-re |
+| tq-loader | open | How the title program loads a dungeon block (the only untraced load) | data-structure.md § 1a | 2026-12-25 game-re |
+| tq-thing-fields | open | Sensor, text, weapon, potion, chest and group fields; per-map ornament lists | data-structure.md § 2.1a | 2026-12-25 game-re |
+| tq-pieces | open | The drawer's piece and layout tables (bank 1 blitter, banks 15-19 and 24), creature pieces, sprites | data-structure.md § 3 | 2026-12-25 game-re |
+| tq-view-capture | open | Compare a captured view with a real machine or emulator picture | data-structure.md § 3 | 2026-12-25 game-re |
+| tq-walk-rules | open | Stairs, door states, pits and teleporter rotation in the program's own move routine | `tools/theronsquest/pcecd/walk.ts` header | 2026-12-25 game-re |
+| tq-walker-register | open | Register the walker view in `tools/walker/walker.ts` and try it in a browser | plan.md | 2026-12-25 game-re |

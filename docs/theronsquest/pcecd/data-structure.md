@@ -6,8 +6,9 @@ extracted with `chdman extractcd` to `data/theronsquest/pcecd/tq.{cue,bin}`
 
 Grades: **confirmed** = a closed structure with a control that fails;
 **code** = read from the game's code; **rendered** = plausible picture only;
-**hypothesis**. No code of the game has been disassembled so far, so nothing
-here is graded "code".
+**hypothesis**. "Run" below means: the program's own routine, executed on the
+offline HuC6280 interpreter (`huc6280.ts`), against our parser. Disassembly
+dumps of dungeon 1 are in `data/theronsquest/pcecd/` (gitignored).
 
 ## 1. Disc
 
@@ -28,6 +29,22 @@ are sectors of data track 2 (2,048 user bytes each; 3,221 sectors). Track 19
 The disc also holds readable tool strings of a CD-ROM development system
 ("CD-ROM SIMULATOR", "BIOS MAIN CODE"), so not every byte belongs to the game.
 
+## 1a. Programs, banks, loads
+
+| Item | Grade |
+|---|---|
+| Boot block (sector 931, at `$4000`): `CD_READ` 2 sectors from 995, `CD_EXEC` 17 sectors from 999 (the title program, which interprets its own byte code) | code |
+| A dungeon is a 256 KiB image of 32 banks of 8 KiB (block of §1), self-contained: it boots and runs from RAM with no disc read on the harness | confirmed (run) |
+| Bank 0 is at `$4000`; banks 1-7 are far-called at `$C000`, bank 8 is at `$A000`, banks 12 and 13 (dungeon data) at `$6000`, banks 15-19 and 24 hold view graphics | confirmed (run) for those the harness used |
+| `$00` holds the machine bank of block bank 0; `$44ED/$4501/$450B` map bank A+`$00` at `$6000/$A000/$C000` | code |
+| Far call: `JSR $45E3` + address low byte, `bank<<5 \| page` (bank 0 = the fixed bank) | code |
+| Leaving a dungeon: bank 5 reads 4 sectors from `$03C7`+n to `$4000` and jumps (a copy of the boot loader) | code |
+| How the title program loads a dungeon block | not traced |
+
+Entry points (bank 0, dungeon 1; found by code shape in the others): `$4050`
+main loop, `$4190` new game, `$42BF` vertical blank, `$4F73` set map, `$5040`
+first thing of a square, `$5147` record address, `$517E` next thing.
+
 ## 2. Dungeon data (confirmed)
 
 It is the Dungeon Master 1 data model, **not** the `DUNGEON.DAT` file of
@@ -43,23 +60,47 @@ bank A at sector `83 + 128q`, bank B at sector `87 + 128q`.
 
 | Item (in address order) | Size | Notes |
 |---|---|---|
-| map widths, heights, offset X, offset Y, level | 5 × N bytes | five byte arrays, N = number of maps |
-| (further per-map byte arrays and a few header bytes) | | not decoded (§4) |
+| map widths, heights, offset X, offset Y, level, random floor ornament count, random wall ornament count, creature type count, difficulty | 9 × N bytes | N = number of maps; the counts follow directly |
 | thing counts | 16 × u16 | order as DM1: door, teleporter, text, sensor, group, weapon, armour, scroll, potion, chest, junk, 3 unused, projectile (60), explosion (50) |
-| two per-map u16 arrays | 2 × N u16 | values such as `0x0100`/`0x0000` and 3/0; meaning open |
+| two per-map pairs, indexed `map*2 + door type bit` | 2 × N × 2 bytes | the second is the door type of the map (code); the first is read by the door drawer and is probably its graphics set (hypothesis) |
 | first column of each map × 2 | N u16 | byte offsets into the column table |
 | column table | (sum of widths) u16 | number of object squares before each column |
 | record sizes | 16 bytes | `4 6 4 8 16 4 4 4 4 8 4 0 0 0 8 4`, the DM1 table |
-| thing array pointers | 16 low bytes, 16 high bytes | |
+| thing array pointers | 16 low bytes, 16 high bytes, 16 bank numbers | bank 12 = A, 13 = B |
+| creature list pointers (N u16), then the lists | 2N + sum of counts | the creature type numbers that live on each map |
 | map pointers, then column pointers | N u16, (sum of widths) u16 | pointer to each map's first column pointer; one pointer per column |
 | map data | sum of width × height | column-major, `type<<5 \| hasObject<<4 \| attributes`, DM1 square types |
 | object list | u16 per object square | first thing of each, column-major; DM1 reference `cell<<14 \| type<<10 \| index` |
 
-Thing arrays start in bank A (doors first) and continue in bank B: a pointer
-lower than the door pointer means bank B. Records are DM1's: word 0 is the next
+Thing arrays start in bank A (doors first) and continue in bank B. Records are DM1's: word 0 is the next
 thing (`0xFFFE` end, `0xFFFF` unused record); groups (type 4) and chests
 (type 9) hold a possession chain in word 1. Teleporter: word 1 bits 0-4 X,
 5-9 Y; word 2 high byte = map.
+
+The start of a new game is two constants and two more in the code at `$41EF`:
+map 0, direction 1 (east), x 0, y 0, the same in all seven programs. That square
+is an open teleporter to (2,3) of map 0; on the harness a new game stands at
+(2,3) facing east (confirmed, run).
+
+Per-map fields, grades: width/height (run); offsets and level (pit check);
+random ornament counts (code; all 0 on this disc); difficulty (code: multiplies
+in the experience routine); creature lists (all 165 groups are of a type listed
+on their own map; against the next map's list only 101 are). No per-map lists of
+wall, floor or door ornaments were found where DM1 has them.
+
+### 2.1a Thing fields
+
+| Field | Grade |
+|---|---|
+| next, possessions (groups, chests) | confirmed (run: chains and record bytes) |
+| teleporter x, y, map, rotation, relative, scope | confirmed (run: the program's accessors on every teleporter); sound bit: code. Same bit positions as DM1 |
+| teleporter rule: square bit 3 = open; party needs scope bit 1, groups bit 0 | code |
+| door word 1 bit 0 = which of the map's two door types | code |
+| group word 1 low byte = creature type | confirmed (closure above) |
+| all other fields | open (record sizes equal DM1's) |
+
+The five teleporters whose destination is a wall square have scope 0: they take
+neither the party nor creature groups, only things (code).
 
 ### 2.2 How it is located
 
@@ -80,8 +121,13 @@ teleporter square a teleporter. Each search must have exactly one answer.
 | pits have a non-wall square below, using offset X/Y and level | 276/276 | offsets ignored: 193/276 |
 
 The door/teleporter rule is part of how the object list is found, so it is not
-independent evidence; its uniqueness is. The 5 teleporters that land on wall
-squares were not examined.
+independent evidence; its uniqueness is. The wall destinations are explained
+in §2.1a.
+
+**The program's own reader (confirmed).** `$4F73`, `$5040`, `$517E` and `$5147`
+were run for every square of every map of the seven dungeons: 5,619 squares,
+map sizes, reference chains and record words all equal the parser's. Asked with
+x and y exchanged, they disagree.
 
 ### 2.4 Contents
 
@@ -98,31 +144,44 @@ squares were not examined.
 34 maps. Every dungeon starts with a 5×7 map. The order of the seven blocks on
 disc is not known to be the order the game offers them.
 
-### 2.5 Compared with Dungeon Master and Chaos Strikes Back
+## 3. The view (confirmed: the program's own drawer)
 
-No map of more than 3 squares' width is identical, under 8 orientations and any
-shift, to a map of the Amiga DM1 dungeon, the CSB Prison or the CSB main
-dungeon. Best agreement of square types: 0.75 (the 5×7 maps), at most 0.69 for
-larger maps. No null control was run on this score, so partial reuse is open.
+The dungeon window is 224×136 at (0,40) of a 64-column tile map: Dungeon
+Master's viewport size. The program composes it in video memory, reading back
+what is there to merge pieces (a harness that returns 0 for video reads draws
+black gaps). The blitter is in bank 1: a list per piece with one mask byte per
+tile, bits 4 and up selecting mirrored reading through a table at `$A000`, and
+8-byte bit-plane chunks shared between tiles, source graphics in banks 15-19
+and 24 (code). The piece list and the layout tables are not decoded.
 
-## 3. Graphics (rendered only)
+`machine.ts` boots a dungeon program with video memory, the memory-to-memory
+DMA, the palette and one frame interrupt per wait; BIOS calls return at once;
+sprites are not drawn. `export-views.ts` stores one picture per open square and
+direction, taken from that drawer. Two things are changed in the harness's copy
+of the dungeon first: creature groups are unlinked (they move), and every map's
+difficulty is set to 0. With difficulty 0 the program sets its light index
+(`$2DFE`) to 0 and draws at full light; a party with no torch sees the other
+maps almost black (code, and seen on the harness). Evidence that the pictures are stable: the same pose gives the same
+pixels after other poses, another map or an extra frame, and a re-capture in
+reverse order equals the stored pictures of one map (`__tests__/views.test.ts`).
+They have not been compared with a picture from real hardware or an emulator.
 
-The HuC6270 formats read uncompressed data here: background tiles (8×8, planes
-0/1 interleaved then 2/3, 32 bytes) show pictures around sector 1040; sprites
-(16×16, four 16-word planes, 128 bytes) show item and weapon shapes around
-sectors 1200 and 1232. No palette, no layout tables, no wall or creature
-pieces were located, and large regions look compressed.
+The view shows walls, floor, ceiling, doors, buttons, ornaments, alcoves,
+stairs, pits, teleporter fields and floor objects. Creatures, champions, open or
+moving doors and sprite overlays are not captured.
+
+Elsewhere on the disc the standard HuC6270 tile and sprite layouts show
+uncompressed pictures and item shapes (around sectors 1040, 1200 and 1232;
+rendered only).
 
 ## 4. Open
 
-- Per-map definitions beyond size, offset and level (ornament, door and
-  creature-type lists, difficulty), and the header bytes before the counts
-  (start position).
+- Thing fields other than those in §2.1a; per-map ornament lists, if any.
+- How the title program loads a dungeon.
+- The drawer's piece and layout tables; creature pieces; sprites.
 - Text data (not decoded; it may hold riddle answers, which are never to be
   written out).
-- Thing fields other than next/possessions and teleporter destination.
-- Loader, sector table and banking, from the program code.
-- Graphics, palettes, audio (the music is CD audio; samples not looked for).
+- Sound (the music is CD audio; samples not looked for).
 
 ## Paths tried
 
@@ -131,3 +190,4 @@ pieces were located, and large regions look compressed.
 | Scan for a `DUNGEON.DAT` header (either byte order) with 16-byte map definitions | none: the game stores its in-memory form |
 | `0x8104` signature | only chance hits |
 | Fixed-height column-count search with a big-endian, one-column-late reading of the column table | none; the table is little-endian at an odd address |
+| Harness returning 0 for video-memory reads | black 4-pixel gaps between wall pieces |

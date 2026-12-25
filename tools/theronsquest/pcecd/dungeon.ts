@@ -34,6 +34,8 @@ export interface Thing {
   index: number;
   /** Position bits of the reference that pointed here. */
   cell: number;
+  /** Word 0 of the record: the next reference in this chain. */
+  next: number;
   /** The record after its `next` word, as little-endian words. */
   words: number[];
 }
@@ -44,6 +46,15 @@ export interface QuestMap {
   offsetX: number;
   offsetY: number;
   level: number;
+  /** Random floor / wall ornament counts and the map difficulty, as in Dungeon Master 1. */
+  floorRandomCount: number;
+  wallRandomCount: number;
+  difficulty: number;
+  /** Creature type numbers that live on this map. */
+  creatureTypes: number[];
+  /** Two per-map values for each of the two door types a door record selects. */
+  doorTypes: [number, number];
+  doorOrnamentSet: [number, number];
   /** Raw square bytes, `columns[x][y]`: type<<5 | hasObject<<4 | attributes. */
   columns: number[][];
   /** Object chains of the squares that have one. */
@@ -60,6 +71,8 @@ export interface Quest {
     mapPointers: number;
     objectList: number;
     thingData: number[];
+    /** Block bank of each thing array. */
+    thingBanks: number[];
   };
   /** Closure of the object lists. */
   closure: {
@@ -122,7 +135,8 @@ function findHeader(a: Uint8Array): Header {
 function findMapPointers(a: Uint8Array, h: Header): number {
   const found: number[] = [];
   for (let at = BASE; at < BASE + BANK - 2 * (h.mapCount + h.columns); at++) {
-    let ok = word(a, at) === at + 2 * h.mapCount;
+    // The map data follows the column pointers directly.
+    let ok = word(a, at) === at + 2 * h.mapCount && word(a, at + 2 * h.mapCount) === at + 2 * (h.mapCount + h.columns);
     for (let m = 1; ok && m < h.mapCount; m++) {
       ok = word(a, at + 2 * m) === at + 2 * h.mapCount + 2 * h.columnStarts[m]!;
     }
@@ -149,6 +163,25 @@ export function parseQuest(banks: Uint8Array): Quest {
   const offsetX = per(2);
   const offsetY = per(3);
   const levels = per(4);
+  const floorRandom = per(5);
+  const wallRandom = per(6);
+  const creatureCounts = per(7);
+  const difficulty = per(8);
+  if (at + BASE + 9 * h.mapCount !== h.counts) throw new Error('the thing counts do not follow the nine per-map arrays');
+
+  // Pointers to each map's creature type list; the lists follow the pointers.
+  const listPointers: number[] = [];
+  for (let p = mapPointers - 2; p >= BASE; p--) {
+    let next = p + 2 * h.mapCount;
+    let ok = true;
+    for (let m = 0; ok && m < h.mapCount; m++) {
+      ok = word(a, p + 2 * m) === next;
+      next += creatureCounts[m]!;
+    }
+    if (ok && next === mapPointers) listPointers.push(p);
+  }
+  if (listPointers.length !== 1) throw new Error(`expected one creature list pointer array, found ${listPointers.length}`);
+  const pair = (address: number, m: number): [number, number] => [a[address - BASE + 2 * m]!, a[address - BASE + 2 * m + 1]!];
 
   // Column pointers give the heights a second time.
   for (let m = 0; m < h.mapCount; m++) {
@@ -166,6 +199,12 @@ export function parseQuest(banks: Uint8Array): Quest {
     offsetX: offsetX[m]!,
     offsetY: offsetY[m]!,
     level: levels[m]!,
+    floorRandomCount: floorRandom[m]!,
+    wallRandomCount: wallRandom[m]!,
+    difficulty: difficulty[m]!,
+    creatureTypes: Array.from({ length: creatureCounts[m]! }, (_, i) => a[word(a, listPointers[0]! + 2 * m) - BASE + i]!),
+    doorOrnamentSet: pair(h.counts + 32, m),
+    doorTypes: pair(h.counts + 32 + 2 * h.mapCount, m),
     columns: Array.from({ length: width }, (_, x) => {
       const p = columnPointers[h.columnStarts[m]! + x]! - BASE;
       return Array.from(a.subarray(p, p + heights[m]!));
@@ -190,8 +229,10 @@ export function parseQuest(banks: Uint8Array): Quest {
   // 16 thing-array pointers, low bytes then high bytes, after the record sizes.
   const lo = h.recordTable + 16 - BASE;
   const thingData = Array.from({ length: 16 }, (_, t) => a[lo + t]! | (a[lo + 16 + t]! << 8));
-  // Arrays run on from bank A into bank B: a pointer below the first one is in B.
-  const bankOf = (t: number): Uint8Array => (thingData[t]! >= thingData[0]! ? a : b);
+  // A third table of 16 bytes gives each array's bank: 12 is bank A, 13 is bank B.
+  const bankNumbers = Array.from({ length: 16 }, (_, t) => a[lo + 32 + t]!);
+  if (bankNumbers.some((n, t) => counts[t]! > 0 && n !== 12 && n !== 13)) throw new Error(`thing banks ${bankNumbers}`);
+  const bankOf = (t: number): Uint8Array => (bankNumbers[t] === 12 ? a : b);
   const validRef = (v: number): boolean => (v & 0x3ff) < counts[(v >> 10) & 15]!;
 
   // Object list: the only place where every door and teleporter square's
@@ -230,10 +271,11 @@ export function parseQuest(banks: Uint8Array): Quest {
       const rec = thingData[type]! + index * RECORD_SIZES[type]!;
       const bank = bankOf(type);
       const words = Array.from({ length: RECORD_SIZES[type]! / 2 - 1 }, (_, i) => word(bank, rec + 2 + 2 * i));
-      into.push({ type, index, cell: v >> 14, words });
+      const next = word(bank, rec);
+      into.push({ type, index, cell: v >> 14, next, words });
       // Creature groups and chests hold a second chain of possessions.
       if (type === 4 || type === 9) chain(words[0]!, into);
-      v = word(bank, rec);
+      v = next;
     }
   };
   occupied.forEach((sq, i) => {
@@ -255,9 +297,34 @@ export function parseQuest(banks: Uint8Array): Quest {
   return {
     counts,
     maps,
-    layout: { counts: h.counts, columnTable: h.columnTable, mapPointers, objectList, thingData },
+    layout: { counts: h.counts, columnTable: h.columnTable, mapPointers, objectList, thingData, thingBanks: bankNumbers },
     closure: { listed: occupied.length, reached: seen.size, unreachedFree, unreachedOther, duplicates, badRefs },
   };
+}
+
+export interface Start {
+  map: number;
+  x: number;
+  y: number;
+  /** 0 north, 1 east, 2 south, 3 west. */
+  direction: number;
+}
+
+/**
+ * The party's position in a new game: constants in the program's start-up code
+ * (`LDA #map / STA $3E`, direction `$3F`, `$40` x, `$41` y). `program` is the
+ * first bank of a dungeon block.
+ */
+export function startPosition(program: Uint8Array): Start {
+  const shape = [0xa9, -1, 0x85, 0x3e, 0xa9, -1, 0x85, 0x3f, 0xa2, -1, 0x86, 0x40, 0xa0, -1, 0x84, 0x41];
+  const found: Start[] = [];
+  for (let i = 0; i + shape.length <= program.length; i++) {
+    if (shape.every((v, j) => v < 0 || program[i + j] === v)) {
+      found.push({ map: program[i + 1]!, direction: program[i + 5]!, x: program[i + 9]!, y: program[i + 13]! });
+    }
+  }
+  if (found.length !== 1) throw new Error(`expected one start position, found ${found.length}`);
+  return found[0]!;
 }
 
 export interface Destination {

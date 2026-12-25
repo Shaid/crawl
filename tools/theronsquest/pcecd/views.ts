@@ -1,0 +1,54 @@
+/**
+ * First-person pictures taken from the program's own drawer on the offline
+ * harness. Two things are changed in the harness's copy of the dungeon first:
+ * creature groups are unlinked from the object lists, since they move, and
+ * every map's difficulty is set to 0, with which the program draws at full
+ * light (a party with no torch sees the other maps almost black).
+ */
+import { BANK_SECTORS, bankLba, END_OF_LIST, parseQuest, RECORD_SIZES, type Quest, type Thing } from './dungeon.ts';
+import type { Disc } from './disc.ts';
+import { Machine } from './machine.ts';
+import { BLOCK_SECTORS, blockLba } from './oracle.ts';
+
+const ref = (t: Thing): number => (t.cell << 14) | (t.type << 10) | t.index;
+
+/** A copy of the dungeon block with no creature group in any chain and no map difficulty. */
+export function forViews(block: Uint8Array, quest: Quest): Uint8Array {
+  const out = block.slice();
+  const bankA = 12 * 0x2000;
+  const at = (address: number, bank = bankA) => bank + address - 0x6000;
+  const put = (offset: number, v: number) => {
+    out[offset] = v & 0xff;
+    out[offset + 1] = v >> 8;
+  };
+  // Offset of the `next` word of a thing's record.
+  const nextOf = (t: Thing): number => {
+    const table = quest.layout.thingData[t.type]!;
+    const bank = quest.layout.thingBanks[t.type]!;
+    return at(table + t.index * RECORD_SIZES[t.type]!, bank * 0x2000);
+  };
+  // The ninth per-map array, directly before the thing counts.
+  out.fill(0, at(quest.layout.counts - quest.maps.length), at(quest.layout.counts));
+  let square = 0;
+  for (const map of quest.maps) {
+    for (const sq of map.squares) {
+      let link = at(quest.layout.objectList + 2 * square++);
+      let want = out[link]! | (out[link + 1]! << 8);
+      for (const t of sq.things) {
+        if (ref(t) !== want) continue;
+        if (t.type === 4) put(link, t.next);
+        else link = nextOf(t);
+        want = t.next;
+        if (want === END_OF_LIST) break;
+      }
+    }
+  }
+  return out;
+}
+
+export function openMachine(disc: Disc, q: number): { machine: Machine; quest: Quest } {
+  const quest = parseQuest(disc.read(bankLba(q), BANK_SECTORS));
+  const machine = new Machine(forViews(disc.read(blockLba(q), BLOCK_SECTORS), quest));
+  machine.boot();
+  return { machine, quest };
+}

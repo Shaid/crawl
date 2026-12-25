@@ -8,7 +8,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { writePNG } from '@seer-project/pipeline';
 import { openDisc } from './disc.ts';
-import { BANK_SECTORS, bankLba, parseQuest, pitCheck, QUEST_COUNT, teleporterCheck, type QuestMap } from './dungeon.ts';
+import { blockLba } from './oracle.ts';
+import { BANK_SECTORS, bankLba, parseQuest, pitCheck, QUEST_COUNT, startPosition, teleporterCheck, type QuestMap } from './dungeon.ts';
 
 const CELL = 8;
 const COLOURS: [number, number, number][] = [
@@ -57,7 +58,8 @@ mkdirSync(PICS, { recursive: true });
 const disc = openDisc();
 for (let q = 0; q < QUEST_COUNT; q++) {
   const quest = parseQuest(disc.read(bankLba(q), BANK_SECTORS));
-  writeFileSync(`${OUT}/quest${q + 1}.json`, JSON.stringify({ counts: quest.counts, maps: quest.maps }));
+  const start = startPosition(disc.read(blockLba(q), 4));
+  writeFileSync(`${OUT}/quest${q + 1}.json`, JSON.stringify({ start, counts: quest.counts, maps: quest.maps }));
   const images = quest.maps.map(render);
   images.forEach((im, m) => writePNG(`${PICS}/quest${q + 1}-map${m}.png`, im.rgba, im.width, im.height));
   const all = sheet(images);

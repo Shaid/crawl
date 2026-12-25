@@ -262,6 +262,12 @@ export const VIEWER_CONFIGS: Record<GameId, ViewerConfig> = {
     defaultPlatform: 'cd32',
     supportedPlatforms: ['cd32'],
   },
+  theronsquest: {
+    gameId: 'theronsquest',
+    name: GAME_DISPLAY_NAMES.theronsquest,
+    defaultPlatform: 'pcecd',
+    supportedPlatforms: ['pcecd'],
+  },
   perihelion: {
     gameId: 'perihelion',
     name: GAME_DISPLAY_NAMES.perihelion,
