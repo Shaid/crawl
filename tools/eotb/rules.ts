@@ -254,7 +254,7 @@ export const WALL_HANDLERS: Record<number, (g: Game, block: number, side: number
   6: (g, b, s) => stuckDoor(g, b, s),
 };
 
-/** 222e:0933: click on the wall ahead of the party. Special type 10 (niche) is the engine's (`items.nicheClick`). */
+/** 222e:0933: click on the wall ahead of the party. Special type 10 (niche) is the host's (`items.nicheClick`). */
 export function clickWall(g: Game, run: Run): number {
   g.w16(A.clickFlags, 0x40);
   const dir = g.u16(A.dir);

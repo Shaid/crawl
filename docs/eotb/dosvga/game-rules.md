@@ -351,10 +351,21 @@ thief, cleric, mage. It reads the maze and scripts to choose what is worth tryin
   call. The engine was not at fault. What the bot lacked: walls that shut behind the party unless another square was
   stepped on first, doors opened by switches elsewhere, weights laid on plates, an item taken into and out of a niche,
   and waiting for a moving door (the game has one door timer and drops a request for a second door).
-* **Level 2: not solved.** 40,000 tries saw 124 squares (the thief picks the first locks). Stairs down at 97 and 155
-  stay out of reach, and so does the portal at 39. Not tried: throwing things (the flying-object script trigger 0x10),
-  keys not carried down from level 1, leaving something on a teleport. Levels 3-12 have not been reached.
-* **Scripts against the original at the stuck state** (*harness*, the user's own scripts, nothing committed): every
-  scripted block of levels 1, 2 (after the chain) and 3 under trigger flags 1, 2, 4, 8 and 0x40, 1,075 runs of
-  `222e:1da8`, 364 with an effect: no difference in the data segment below `FE00` or in the calls (texts aside). With
-  the port given other flags than the original, 760 differ. Items and monster routines are stubbed on both sides.
+* **Level 2: solved** (round 9), by the search plus hand-picked steps; 30 actions from the stairs down to the stairs to
+  level 3, replayed from a new game. It takes keys, the thief's picks, niches, a thrown item, a plate and teleports;
+  the squares are not written down here. Nothing typed, no warp. The route is kept outside the
+  repository (`build/eotb-remake/route.json`; `solver.test.ts` replays it when present).
+* **What the bot lacked:** keys told apart by their value; trying picks again after a miss; throwing at a plate; a pit
+  that is shut is a floor (it stopped every walk there). The engine was not at fault on the way.
+* **Level 3: the way on not found** (378 squares within reach over the search). Its first exit found falls to a sealed
+  9-square room of level 4 (arrival `957`) with nothing to do in it, which the search now can be told to refuse
+  (`descend`'s `avoid`). Levels 4-12 proper have not been reached.
+* **Clicks against the original** (*harness*, `222e:0933` on the engine's own states, the user's data, nothing
+  committed; the items routines real on both sides): every clickable or scripted face within reach at eight states of
+  level 2 and at states of levels 3 and 4, with empty hands and with each sort of item carried: 4,926 clicks, 595
+  changing the maze or the hand, no difference after one fix (the mouse cursor's globals `8156..815b` and the icon call
+  aside). With the port given an empty hand against the original's item, 61 differ. **The fix:** the niche is type 10
+  of the wall click's own handlers, so it runs with the click's flags set and they are cleared behind it; the engine
+  called it directly (`engine.ts` `wall.special10`).
+* **Scripts against the original** (*harness*, round 8): every scripted block of levels 1-3 under trigger flags 1, 2, 4,
+  8 and 0x40, 1,075 runs of `222e:1da8`: no difference.

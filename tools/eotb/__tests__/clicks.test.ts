@@ -71,4 +71,10 @@ describe.skipIf(!have)('EOB1 live buttons and their order', () => {
     expect(st.g.u16(I.hand)).toBe(0);                       // gone, and not into the niche
     expect(where(item)).not.toBe(ahead);
   });
+  it('a niche is one of the wall click\'s handlers: the click\'s flags are cleared behind it, as in the program', () => {
+    const st = before();
+    eng.step(st, [{ kind: 'click' }]);
+    expect(st.g.u16(I.hand)).not.toBe(0);
+    expect(st.g.u16(0xefd2)).toBe(0);
+  });
 });

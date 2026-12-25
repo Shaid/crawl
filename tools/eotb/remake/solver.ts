@@ -22,9 +22,10 @@ const PICKS = 28;
 /** one thing to try: get to `at` (or beside it) and do something there */
 export type Action =
   | { do: 'enter'; at: number; from: number }                    // step onto `at` going `from`
-  | { do: 'click'; at: number; face: number; hold: number }      // click the wall ahead, holding an item type (0 none)
+  | { do: 'click'; at: number; face: number; hold: number }      // click the wall ahead, holding an item of a kind (0 none)
+  | { do: 'throw'; at: number; face: number; hold: number }      // throw an item of a kind ahead
   | { do: 'weigh'; at: number; face: number; sub: number }       // set something down ahead (or take it up again)
-  | { do: 'niche'; at: number; face: number; hold: number }      // put something of a type into the niche ahead, take it out
+  | { do: 'niche'; at: number; face: number; hold: number }      // put something of a kind into the niche ahead, take it out
   | { do: 'take'; at: number };                                  // take what lies on `at`
 
 export interface Found {
@@ -57,6 +58,9 @@ export function makeSolver(dir: string, seed: number) {
   const up = (c: number) => !!(st.g.u8(chr(c) + 1) & 1) && hp(c) > 0;
   const alive = () => [0, 1, 2, 3].some(up);
   const typeOf = (item: number) => st.g.s8(ITEMS + 14 * item + 4);
+  /** type and value in one number: a lock takes a key of one value only. A plain type stands for any value */
+  const kindOf = (item: number) => typeOf(item) | (st.g.s8(ITEMS + 14 * item + 13) & 0xff) << 8;
+  const isKind = (item: number, kind: number) => kind < 0 || (kind > 0xff ? kindOf(item) : typeOf(item)) === kind;
   const monsterAt = (b: number) => { for (let i = 0; i < 30; i++) if (st.g.u16(A.monsters + 0x1c * i + 2) === b && st.g.s16(A.monsters + 0x1c * i + 0xe) > 0) return true; return false; };
   const scriptAt = (b: number) => st.g.u16(st.g.block(b) + 7);
   const face = (d: number) => { for (let i = 0; i < 3 && st.g.u16(A.dir) !== d; i++) send({ kind: 'turn', dir: ((d - st.g.u16(A.dir)) & 3) === 3 ? 'left' : 'right' }); };
@@ -87,6 +91,8 @@ export function makeSolver(dir: string, seed: number) {
   function teleports(b: number): boolean {
     const at = scriptAt(b), inf = st.world.levels[st.g.u16(A.level) - 1]!.inf;
     if (!at) return false;
+    // a pit that asks first whether its own square shows the pit wall (`if wall(b) == n`) and is shut now is a floor
+    if (inf[at] === 0xee && inf[at + 1] === 0xf7 && (inf[at + 2]! | inf[at + 3]! << 8) === b && inf[at + 5] === 0xff && st.g.s8(st.g.block(b)) !== inf[at + 4]) return false;
     for (let i = at; i < at + 48; i++) if (inf[i] === 0xfa && inf[i + 1] === 0xe8) return true;
     return false;
   }
@@ -158,11 +164,11 @@ export function makeSolver(dir: string, seed: number) {
     return false;
   }
 
-  /** an item of `type` in somebody's pack, onto the pointer; gives the slot to put it back into */
-  function hold(type: number): { char: number; slot: number } | null {
+  /** an item of `kind` in somebody's pack, onto the pointer; gives the slot to put it back into */
+  function hold(kind: number): { char: number; slot: number } | null {
     for (let c = 0; c < 4; c++) for (let s = 0; s < SLOTS; s++) {
       const it = st.g.u16(chr(c) + INV + 2 * s);
-      if (it && (type < 0 || typeOf(it) === type)) {
+      if (it && isKind(it, kind)) {
         send({ kind: 'hand', char: c, slot: s });
         if (st.g.u16(HAND)) return { char: c, slot: s };
       }
@@ -210,12 +216,27 @@ export function makeSolver(dir: string, seed: number) {
       if (st.g.u16(HAND)) { send({ kind: 'hand', char: back.char, slot: back.slot }); stow(); }
       return true;
     }
+    if (a.do === 'throw') {
+      const back = hold(a.hold);
+      if (!back) return false;
+      send({ kind: 'throw', side: 0 });
+      idle(60);
+      doorWait();
+      if (st.g.u16(HAND)) { send({ kind: 'hand', char: back.char, slot: back.slot }); stow(); }
+      return true;
+    }
     if (a.do === 'click') {
       const back = a.hold ? hold(a.hold) : null;
       if (a.hold && !back) return false;
-      send({ kind: 'click' });
-      doorWait();
-      idle(30);
+      const ahead = st.g.step(a.at, a.face), side = () => st.g.u8(st.g.block(ahead) + (a.face ^ 2));
+      const before = side();
+      // picks fail by chance and a player tries again: until the wall answers, the picks break or the tries are up
+      for (let i = 0; i < (a.hold && (a.hold & 0xff) === PICKS ? 12 : 1) && (!a.hold || st.g.u16(HAND)); i++) {
+        send({ kind: 'click' });
+        doorWait();
+        idle(30);
+        if (side() !== before || passes(a.at, a.face)) break;
+      }
       if (st.g.u16(HAND)) { if (back) send({ kind: 'hand', char: back.char, slot: back.slot }); stow(); }
       return true;
     }
@@ -230,17 +251,19 @@ export function makeSolver(dir: string, seed: number) {
   function actions(): Action[] {
     const g = st.g, r = reach(), out: Action[] = [], walls = new Set<string>();
     const carried = new Set<number>();
-    for (let c = 0; c < 4; c++) for (let s = 0; s < SLOTS; s++) { const it = g.u16(chr(c) + INV + 2 * s); if (it) carried.add(typeOf(it)); }
+    for (let c = 0; c < 4; c++) for (let s = 0; s < SLOTS; s++) { const it = g.u16(chr(c) + INV + 2 * s); if (it) carried.add(kindOf(it)); }
     for (const b of r.keys()) {
       for (let d = 0; d < 4; d++) {
         const n = g.step(b, d), w = g.wall(n, d ^ 2), sp = g.s8(A.wallSpecial + w), f = g.flagsOf(w);
         if (sp && !(f & 1) && sp !== 1 && sp !== 5 && !walls.has(`${n}:${d}`)) {
           walls.add(`${n}:${d}`);
           out.push({ do: 'click', at: b, face: d, hold: 0 });
-          if (scriptAt(n)) for (const t of types()) if (carried.has(t)) out.push({ do: 'click', at: b, face: d, hold: t });
+          if (scriptAt(n)) for (const t of carried) if (types().includes(t & 0xff)) out.push({ do: 'click', at: b, face: d, hold: t });
           if (sp === 10) for (const t of carried) out.push({ do: 'niche', at: b, face: d, hold: t });
         }
         if (scriptAt(n) && passes(b, d) && !backUp(n)) out.push({ do: 'enter', at: n, from: d });
+        // a block that listens for flying things (trigger 0x10, its flag bit 0x80)
+        if (scriptAt(n) && g.u8(g.block(n) + 4) & 0x80) for (const t of carried) out.push({ do: 'throw', at: b, face: d, hold: t });
         if (scriptAt(n) && f & 1) out.push({ do: 'weigh', at: b, face: d, sub: 2 }, { do: 'weigh', at: b, face: d, sub: 3 });
       }
       let item = g.u16(g.block(b) + 5);
@@ -281,7 +304,7 @@ export function makeSolver(dir: string, seed: number) {
   };
 
   /** best-first from `from` until the party stands on a lower level. It lets go of the thread twice a second (a test runner has its own messages to answer); do nothing else with this solver meanwhile */
-  async function descend(from: Uint8Array, maxNodes: number, until: number, trace: boolean): Promise<Found> {
+  async function descend(from: Uint8Array, maxNodes: number, until: number, trace: boolean, avoid: ReadonlySet<string> = new Set()): Promise<Found> {
     st = eng.restore(world, from);
     const level = st.g.u16(A.level);
     interface Node { save: Uint8Array; chain: Action[]; score: number }
@@ -301,8 +324,9 @@ export function makeSolver(dir: string, seed: number) {
         if (!apply(a) || !alive()) continue;
         for (let i = 0; i < 20 && screens(); i++);
         const chain = [...node.chain, a], now = st.g.u16(A.level);
-        if (now > level) return { chain, levels: [level, now], nodes, save: eng.save(st), best };
-        if (now < level) continue;
+        // an arrival named in `avoid` (`level:square`) was found to lead nowhere
+        if (now > level && !avoid.has(`${now}:${st.g.u16(A.party)}`)) return { chain, levels: [level, now], nodes, save: eng.save(st), best };
+        if (now !== level) continue;
         const k = key();
         if (keys.has(k)) continue;
         keys.add(k);
@@ -337,6 +361,16 @@ export function makeSolver(dir: string, seed: number) {
     return [`${r.size} squares, party at ${g.u16(A.party)}: ${[...r.keys()].sort((x, y) => x - y).join()}`, ...out.values()];
   }
 
+  /** one action on a saved state: what came of it */
+  function attempt(from: Uint8Array, a: Action) {
+    st = eng.restore(world, from);
+    const done = apply(a);
+    for (let i = 0; i < 20 && screens(); i++);
+    const carried: number[] = [];
+    for (let c = 0; c < 4; c++) for (let s = 0; s < SLOTS; s++) { const it = st.g.u16(chr(c) + INV + 2 * s); if (it) carried.push(kindOf(it)); }
+    return { done, alive: alive(), save: eng.save(st), level: st.g.u16(A.level), at: st.g.u16(A.party), reach: [...reach().keys()], carried };
+  }
+
   /** play chains from a new game */
   function replay(chains: Action[][]): { save: Uint8Array; level: number; at: number; whole: boolean } {
     st = eng.restore(world, start());
@@ -353,7 +387,7 @@ export function makeSolver(dir: string, seed: number) {
     return got.whole && got.level === level && got.at === at;
   }
 
-  return { start, descend, replay, verify, errors, eng, world };
+  return { start, descend, attempt, replay, verify, errors, eng, world };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

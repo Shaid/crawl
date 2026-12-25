@@ -94,3 +94,8 @@ route finder that leaves level 1 by a player's commands (`dosvga/game-rules.md` 
 the maze, moved monsters, the ending, and the saved party as a second choice at creation. Not done: level 2's way down,
 the game's own creation and camp layouts and the ability editor (`eotb1-remake-creation-edit`).
 
+
+Round 9 (2026-12-26): level 2 passed by a player's commands (`dosvga/game-rules.md` § 17); 4,926 wall and niche clicks
+on the engine's own states agree with the program after the niche was put among the click's handlers. A niche and a
+lock pressed with the mouse work in the shell. Not done: level 3's way on (`eotb1-remake-bot-level3`), creation screen
+and ability editor.

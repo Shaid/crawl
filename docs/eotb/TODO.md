@@ -17,4 +17,4 @@ full evidence and paths-tried tables — this file is pointers only.
 | eotb1-remake-creation-edit | open | The creation screen's ability editor, the game's own creation pictures and layout | `dosvga/game-rules.md` § 14 | 2026-12-25 game-re |
 | eotb1-remake-screen | open | Food bar, pointer sprite, the camp's and the character page's own layout | `dosvga/game-rules.md` § 13, 14 | 2026-12-25 game-re |
 | eotb1-remake-special-e6 | open | Scenes 8 and 9 (the longer sequences) are not ported | `dosvga/game-rules.md` § 15 | 2026-12-25 game-re |
-| eotb1-remake-bot-level2 | open | No way found off level 2 (124 squares seen): untried are thrown items on triggers, keys from level 1, things left on teleports; levels 3-12 not reached without a warp | `dosvga/game-rules.md` § 17 | 2026-12-25 game-re |
+| eotb1-remake-bot-level3 | open | Levels 1 and 2 are passed; no way found off level 3 but a sealed pit room of level 4; levels 4-12 not reached without a warp | `dosvga/game-rules.md` § 17 | 2026-12-26 game-re |

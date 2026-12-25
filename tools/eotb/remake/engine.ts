@@ -151,6 +151,8 @@ function host(st: () => EotbState) {
       const script = (b: number, f: number) => run(g, b, f);
       // flying things, potions, poison
       if (name === 'script') { script(args[0]!, args[1]!); return 0; }
+      // the niche is one of the wall click's handlers (type 10): it works with the click's flags set
+      if (name === 'wall.special10') return items.nicheClick(g, args[0]!, args[1]! & 3, script);
       if (name === 'monster.throw' || name === 'object.throw') return launch(g, args[0]! << 16 >> 16, args[1]!, args[2]!, args[3]! & 0xff, args[4]! & 0xff, args[5]! & 0xff);
       if (name === 'objects.update') { flyingUpdate(g); return 0; }
       // spells
@@ -552,9 +554,7 @@ function act(st: EotbState, c: EotbCmd, runner: (b: number, f: number) => void):
     case 'move': st.events.push({ type: g.move(c.dir, runner) ? 'moved' : 'blocked' }); redraw(g); break;
     case 'turn': g.turn(c.dir); redraw(g); break;
     case 'click': {
-      const block = g.step(g.u16(A.party), g.u16(A.dir)), side = g.s8(items.I.clickSide);
-      if (g.u8(A.wallSpecial + g.wall(block, side)) === 10) items.nicheClick(g, block, side, runner);
-      else clickWall(g, runner);
+      clickWall(g, runner);
       break;
     }
     case 'floor': items.floorClick(g, c.sub, runner); break;
