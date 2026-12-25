@@ -65,7 +65,7 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
   const scene = (v: View) => {
     if (v.map === null || !v.planes) return;
     const [slot1, slot2, slot3] = v.walls.map((w) => w ?? undefined);
-    const rgba = view3d.render(v.map, v.x, v.y, v.facing, { slot1, slot2, slot3 }, v.hour, { planes: v.planes, script: v.block, words: v.words });
+    const rgba = view3d.render(v.map, v.x, v.y, v.facing, { slot1, slot2, slot3 }, v.hour, { planes: v.planes, script: v.block, words: v.words, outdoor: v.outdoor });
     if (rgba) blit(rgba, 88, 88, WINDOW.x, WINDOW.y);
   };
 

@@ -62,9 +62,18 @@ describe.skipIf(!existsSync(EXE))('battlefield', () => {
     cases.forEach((c, i) => expect(play(t, c, i), `case ${i}`).toEqual(want(c)));
   });
 
+  it('control: another kind of country is noticed', () => {
+    const t = tables();
+    const wild = cases.map((c, i) => [c, i] as const).filter(([c]) => !c.encounter.dungeon);
+    const same = wild.filter(([c, i]) => play(t, { ...c, encounter: { ...c.encounter, terrain: (c.encounter.terrain! + 7) & 0xff } }, i).ground === c.ground);
+    expect(wild.length).toBe(60);
+    expect(same.length).toBeLessThan(wild.length / 3);
+  });
+
   it('control: another map or another distance is noticed', () => {
     const t = tables();
-    expect(cases.filter((c, i) => play(t, c, i + 1).ground === c.ground).length).toBeLessThan(cases.length / 10);
+    // outdoors no map is read, so only the dungeon cases can tell
+    expect(cases.filter((c, i) => c.encounter.dungeon && play(t, c, i + 1).ground === c.ground).length).toBeLessThan(cases.length / 10);
     const moved = cases.filter((c, i) => play(t, { ...c, encounter: { ...c.encounter, distance: c.encounter.distance + 1 } }, i).placed === c.placed);
     expect(moved.length).toBeLessThan(cases.length / 2);
   });

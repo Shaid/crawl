@@ -10,8 +10,8 @@
  *
  * A dungeon fight is remake/fight.ts.
  *
- * Not ported: fights outdoors, companions, identifying, timed
- * effects, the outdoor map's own drawing. Each says so when a script reaches it, and the script goes on (a stand-in of ours, not
+ * Not ported: companions, identifying, timed
+ * effects. Each says so when a script reaches it, and the script goes on (a stand-in of ours, not
  * the game's behaviour).
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine.ts';
@@ -25,6 +25,7 @@ import {
   pictureCommand, typedNumber, typedText, yesNoFlags, type Picture, type Task, type WallBindings,
 } from './host.ts';
 import { passClock, type Unported } from '../camp.ts';
+import { lookAhead } from '../overland.ts';
 import { doorAt } from '../view.ts';
 import { choose as fightChoose, direct as fightDirect, fightView, options as fightOptions, restoreFight, saveFight, startFight, type Fight, type FightView } from './fight.ts';
 import { recalculate, sheetValues } from '../items.ts';
@@ -133,6 +134,8 @@ export interface View {
   walls: WallBindings;
   /** the script words for the colour over an open and a roofed square */
   words: { open: number; roof: number };
+  /** the overhead map stands where the 3D view does */
+  outdoor: boolean;
   hour: number;
   minute: number;
   day: number;
@@ -163,13 +166,15 @@ function random(s: State, n: number): number {
 const viewMap = (s: State): ViewMap | null => (s.planes ? { planes: s.planes, level: s.block } : null);
 const facingOf = (s: State) => s.mem.globals.facing as Facing;
 
-/** what a redraw stores for the script: the wall ahead and the square's byte */
+/** what a redraw stores for the script: the wall and the side ahead and the square's byte */
 function see(s: State): void {
   const map = viewMap(s);
   if (!map) return;
   const g = s.mem.globals;
-  g.valueC04E = wallAt(map, g.mapX, g.mapY, facingOf(s));
-  g.valueC04F = squareAt(map, g.mapX, g.mapY);
+  const ahead = lookAhead(map, g.mapX, g.mapY, facingOf(s), area(s, 0x4be6) !== 0);
+  g.valueC04E = ahead.wall;
+  g.valueC04F = ahead.square;
+  setArea(s, 0x4cf6, ahead.side);
 }
 
 function loadMap(s: State, block: number): void {
@@ -467,7 +472,7 @@ function move(s: State, ev: Ev[], way: DoorWay | null): boolean {
   if (!map) return true;
   const state: MoveState = {
     map, x: g.mapX, y: g.mapY, facing: facingOf(s), offers: s.offers,
-    search: word(s, 0x7eca), blocked: word(s, 0x7ec9),
+    search: word(s, 0x7eca), blocked: word(s, 0x7ec9), dungeon: area(s, 0x4be6) !== 0,
   };
   try {
     const result = forward(state, walkers(s), {
@@ -568,17 +573,17 @@ function run(s: State, ev: Ev[]): void {
   }
 }
 
-/** false: this fight cannot be fought (no dungeon map) */
+/** false: this fight cannot be fought (no map) */
 function beginFight(s: State, ev: Ev[]): boolean {
   const map = viewMap(s);
-  if (!map || area(s, 0x4be6) === 0) return false;
+  if (!map) return false;
   const g = s.mem.globals;
   const back = area(s, 0x4d01) !== 1;
   s.fight = startFight({
     json: s.world.game.json, members: s.members, pick: (n) => random(s, n), monsters: s.monsters,
     place: {
       partyX: g.mapX, partyY: g.mapY, centreX: back ? g.mapX : area(s, 0x4cfe) & 0xff, centreY: back ? g.mapY : area(s, 0x4d00) & 0xff,
-      facing: facingOf(s), distance: word(s, 0x7ec1), noRubble: area(s, 0x4cf7) !== 0, dungeon: true,
+      facing: facingOf(s), distance: word(s, 0x7ec1), noRubble: area(s, 0x4cf7) !== 0, dungeon: area(s, 0x4be6) !== 0, terrain: area(s, 0x4ca1) & 0xff,
     },
     door: (x, y, f) => doorAt(map, x, y, f as Facing),
     wall: (x, y, f) => wallAt(map, x, y, f as Facing),
@@ -608,7 +613,7 @@ function endFight(s: State, ev: Ev[]): void {
   setWord(s, 0x7eca, word(s, 0x7eca) & 1);
   const gone = new Set(r.removed.map((x) => x.record));
   const stay = s.members.filter((m) => !gone.has(m.record));
-  if (r.lost || !stay.length) s.over = 'the party has been destroyed';
+  if (r.lost || !stay.length) s.over = 'no one in the party is left';
   else {
     s.members.splice(0, s.members.length, ...stay);
     s.mem.members = s.members.map((c) => c.record);
@@ -766,7 +771,8 @@ function command(s: State, cmd: Cmd, ev: Ev[]): void {
     return;
   } else if (cmd.kind === 'move') {
     const map = viewMap(s);
-    setWord(s, 0x7ed5, map && leavesMap({ map, x: g.mapX, y: g.mapY, facing: facingOf(s) }) ? 1 : 0);
+    see(s);
+    setWord(s, 0x7ed5, map && leavesMap({ map, x: g.mapX, y: g.mapY, facing: facingOf(s), dungeon: area(s, 0x4be6) !== 0 }) ? 1 : 0);
     s.tasks = forwardTasks();
     s.lines = [];
   } else return;
@@ -877,6 +883,7 @@ function view(s: State): View {
   return {
     block: s.block, map: s.map, x: g.mapX, y: g.mapY, facing: facingOf(s), planes: s.planes, walls: [...s.walls] as WallBindings,
     words: { open: area(s, 0x4bfd), roof: area(s, 0x4bfe) },
+    outdoor: area(s, 0x4be6) === 0,
     hour: area(s, 0x4bc9), minute: area(s, 0x4bc8) * 10 + area(s, 0x4bc7), day: area(s, 0x4bca),
     searching: (word(s, 0x7eca) & 1) !== 0, picture: s.picture, lines: [...s.lines],
     wait: wait && {
@@ -912,11 +919,11 @@ const coverage = (): CoverageRow[] => [
   { area: 'character screen layout and its trade and drop questions', grade: 'code' },
   { area: 'clock and effect expiry, resting, memorising, healing and effect spells outside combat', grade: 'harness' },
   { area: 'what an effect does as it starts or ends, scribing, spells with their own routine', grade: 'open' },
-  { area: 'dungeon fights: round order, both sides’ turns, blows, moving, guarding, fleeing, morale, weapon choice, monsters, end of fight, experience, treasure', grade: 'harness' },
+  { area: 'fights, indoors and out: the ground, round order, both sides’ turns, blows, moving, guarding, fleeing, morale, weapon choice, monsters, end of fight, experience, treasure', grade: 'harness' },
   { area: 'fight menus, aim list, treasure page, the fight screen’s layout', grade: 'stub', note: 'our own' },
   { area: 'level 1 and 2 combat spells and the computer’s choice of spell', grade: 'harness' },
   { area: 'who a spell goes to (our lists), effects heard in ordinary attacks', grade: 'stub', note: 'our own' },
-  { area: 'other spells, most effect moments, clouds, turning undead, item use, outdoor fights', grade: 'open' },
+  { area: 'other spells, most effect moments, clouds, turning undead, item use', grade: 'open' },
   { area: 'money, buying, selling, appraising, random treasure, temple services', grade: 'harness' },
   { area: 'shop, temple, vault and treasure menus; the vault kept in the save', grade: 'stub', note: 'our own' },
   { area: 'identifying, companions, effects, sound', grade: 'open' },

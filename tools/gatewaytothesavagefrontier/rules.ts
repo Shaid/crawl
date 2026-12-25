@@ -37,6 +37,8 @@ export interface MoveState {
   search: number;
   /** script word 0x7EC9: 0xFF or more cancels the step (and is cleared) */
   blocked: number;
+  /** word 0x4BE6 is not 0 (the default): a side without a wall is open whatever its door bits say */
+  dungeon?: boolean;
 }
 
 export interface MoveHost {
@@ -57,8 +59,8 @@ export const KNOCK = 0x1f;
 const inside = (v: number) => v >= 0 && v <= 15;
 
 /** true if stepping this way would leave the 16x16 map (the script word 0x7ED5 the step script sees) */
-export function leavesMap(s: Pick<MoveState, 'map' | 'x' | 'y' | 'facing'>): boolean {
-  if (!doorAt(s.map, s.x, s.y, s.facing)) return false;
+export function leavesMap(s: Pick<MoveState, 'map' | 'x' | 'y' | 'facing' | 'dungeon'>): boolean {
+  if (!doorAt(s.map, s.x, s.y, s.facing, s.dungeon)) return false;
   const [dx, dy] = STEP[s.facing];
   return !inside(s.x + dx) || !inside(s.y + dy);
 }
@@ -165,7 +167,7 @@ export function forward(s: MoveState, members: readonly Walker[], host: MoveHost
     s.blocked = 0;
     return { kind: 'stayed' };
   }
-  const door = doorAt(s.map, s.x, s.y, s.facing);
+  const door = doorAt(s.map, s.x, s.y, s.facing, s.dungeon);
   if (door === 0) return { kind: 'stayed' };
   if (door === 1) return step(s);
 

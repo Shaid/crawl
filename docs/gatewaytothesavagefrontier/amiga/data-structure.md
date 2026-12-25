@@ -69,6 +69,9 @@ levels, zero deviation.
 > ~236/256 cells, so these are not dungeon grids — likely overland/wilderness
 > data in a different encoding. The walker's maze for 21-26 is therefore
 > meaningless. Tracked as `gsf-geo-21-26-encoding`.
+>
+> **Solved (2026-12-26):** these are outdoor levels: same block, the first
+> plane is a grid of tile numbers (section 22). Seen played for level 22.
 
 ## 4. `ECL.GLB` wallset-slot binding — CONFIRMED, v1.1 opcode table UNCHANGED
 
@@ -764,7 +767,7 @@ needs the user's file).
   is taken out.
 - The game has no guard if no room exists at all; ours throws.
 
-Wilderness fields (`0x152E4`) are not ported. Combat pictures: section 18.
+The wilderness field (`0x152E4`) is in section 22. Combat pictures: section 18.
 
 ## 17. Combat: turns, rounds and the aftermath (2026-12-25)
 
@@ -922,3 +925,40 @@ property records), `__tests__/money.test.ts`. **confirmed** unless marked.
   a second roll. A stone is kept as an item (with room for it) or sold at once
   for platinum (value / 5).
 - A shop offers half an item's value word, times quantity / 20 for bundles.
+
+## 22. The outdoors (2026-12-26)
+
+**confirmed** unless marked.
+
+| Routine | Address | Port | Harness |
+|---|---|---|---|
+| map drawer | `0x43AA6` | `overland.ts` `outdoorCells` | `oracle/overland.py`, 300 |
+| redraw's look ahead | `0x44E10` | `lookAhead` | `oracle/overland.py`, 3,000 |
+| fight ground chooser | `0x15396`..`0x153B2` (code) | `buildField` | |
+| wilderness field | `0x152E4` (`0x14D1E`, `0x14E22`, `0x1515A`, `0x14FC2`) | `battlefield.ts` | `oracle/battlefield.py`, 60 of 320 |
+| flying missile's view | `0x29D7C` | `turns.ts` `missile` | `oracle/missile.py`, 1,500 |
+
+- **Map.** A 16x16 grid: the first plane of the level block holds a tile number
+  per square (drawn as number + 46, from the three tile blocks the script's
+  wall command names; outdoors only the tile blocks load, sets 19..29 as 31
+  higher). The view shows 11x11 squares, scrolled 0..5 to keep the party near
+  the middle, with the party mark (tile 256 + facing / 2) on top.
+- **Moving** is the dungeon's loop, keys and step. A side without a wall is
+  open only in a dungeon; outdoors the two door bits decide.
+- **The redraw** leaves the wall ahead in `0xC04E`, the square byte in
+  `0xC04F` and the **door bits ahead in word `0x4CF6`**. The outdoor step
+  script cancels the step when `0x4CF6` is 0.
+
+  > **Correction:** the port did not set `0x4CF6`, so no step outdoors
+  > succeeded in the remake.
+
+- **Field.** 50x25 cells of plain ground, then by one feature byte per kind of
+  country (table A4-`0x6EEE`, kind = low byte of area word `0x4CA1`): a
+  slanting stream with crossings, trees of one or two cells, small objects.
+  Placing and combat are the dungeon's with no walls. Only kinds 0..39 are
+  compared; past the table the game reads pointers.
+- **Missile.** The port's later passes were wrong (part-squares must carry
+  over; the step leaving the window is not taken back); open ground raised an
+  error in the remake. Some long flights (3 of 1,500 made-up ones) never end in
+  the game; the remake ends them with the view on the target (our change).
+

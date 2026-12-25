@@ -132,7 +132,7 @@ export function sheetChoose(ctx: SheetContext, w: SheetWait, index: number): { w
     case 'Drop':
     case 'Trade':
       if (item[0x35]) return next({ note: 'Put it away first.' });
-      return next({ page: choice === 'Drop' ? 'drop' : 'trade', note: choice === 'Drop' ? 'Drop it for good?' : 'Trade with whom?' });
+      return next({ page: choice === 'Drop' ? 'drop' : 'trade', note: choice === 'Drop' ? 'Drop it for good?' : 'Who is it for?' });
     case 'Halve': {
       const out = halve(c.items, item);
       if (!out) return next({ note: 'It cannot be halved.' });

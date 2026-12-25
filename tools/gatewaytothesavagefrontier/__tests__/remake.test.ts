@@ -275,6 +275,6 @@ describe.skipIf(!existsSync(resolve(DATA, 'Save')) || !existsSync(resolve(ASSETS
   it('a lost fight ends the game', () => {
     const { s } = tavern(true);
     expect(s.fight).toBeNull();
-    expect(s.over).toBe('the party has been destroyed');
+    expect(s.over).toBe('no one in the party is left');
   });
 });

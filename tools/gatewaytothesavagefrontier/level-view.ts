@@ -4,6 +4,7 @@
  * sets and the sky and floor words come from static reads of the level's
  * script (they can differ from what a played game would have loaded).
  */
+import { outdoorCells } from './overland.ts';
 import { composeView, loadWallSet, newWallSlots, paintView, squareAt, WINDOW, type Facing, type PaintSources } from './view.ts';
 
 interface StoredImage { width: number; height: number; x: number; y: number; pixels: string }
@@ -25,7 +26,7 @@ const UNIVERSAL_BLOCK = 203;
 const SKY_TILE_BLOCK = 202;
 
 /** what a running game knows better than the static reads: the planes with its door bits, the script block (the wrap rule) and the sky / floor words */
-export interface LiveMap { planes?: Uint8Array; script?: number; words?: { open?: number; roof?: number } }
+export interface LiveMap { planes?: Uint8Array; script?: number; words?: { open?: number; roof?: number }; outdoor?: boolean }
 
 export class LevelView {
   private readonly data: ViewData;
@@ -52,8 +53,9 @@ export class LevelView {
     const slots = newWallSlots();
     const blocks = [UNIVERSAL_BLOCK, 0, 0, 0, SKY_TILE_BLOCK];
     for (const [i, set] of [binding.slot1, binding.slot2, binding.slot3].entries()) {
-      if (set === undefined || !this.data.walls[set]) continue;
-      for (const [block, bank] of loadWallSet(slots, set, i + 1, (s) => bytes(this.data.walls[s]))) blocks[bank] = block;
+      // outdoors a set is only its tile block
+      if (set === undefined || (!live.outdoor && !this.data.walls[set])) continue;
+      for (const [block, bank] of loadWallSet(slots, set, i + 1, (s) => bytes(this.data.walls[s]), !live.outdoor)) blocks[bank] = block;
     }
     if (!blocks[1] && !blocks[2] && !blocks[3]) return null;
 
@@ -73,7 +75,10 @@ export class LevelView {
       map, x, y, facing, walls: slots.walls, large: slots.large,
       sky: this.data.colourTable[word ?? 0] ?? 0, floor: 8, hour,
     };
-    const indexed = paintView(composeView(scene), sources);
+    const ops = live.outdoor
+      ? outdoorCells(map.planes, x, y, facing).map(([col, row, tile]) => ({ kind: 'tile' as const, cellX: col, cellY: row, tile }))
+      : composeView(scene);
+    const indexed = paintView(ops, sources);
     const rgba = new Uint8ClampedArray(WINDOW.width * WINDOW.height * 4);
     indexed.forEach((c, i) => rgba.set([...(this.data.palette[c] ?? [0, 0, 0]), 255], i * 4));
     return rgba;

@@ -66,7 +66,7 @@ export interface Setting {
   pick(n: number): number;
   monsters: { id: number; count: number; picture: number }[];
   /** map square the party is on, the square the field is built around, facing 0/2/4/6, squares to the other side */
-  place: Pick<Encounter, 'partyX' | 'partyY' | 'centreX' | 'centreY' | 'facing' | 'distance' | 'noRubble' | 'dungeon'>;
+  place: Pick<Encounter, 'partyX' | 'partyY' | 'centreX' | 'centreY' | 'facing' | 'distance' | 'noRubble' | 'dungeon' | 'terrain'>;
   door: FieldEnv['door'];
   wall: FieldEnv['wall'];
   square: FieldEnv['square'];
@@ -142,7 +142,7 @@ function environment(f: Fight, json: GameJson, pick: (n: number) => number, word
     dropAmmo: (x, item) => { const w = who(f, x); w.items = w.items.filter((i) => i !== item); recalc(x); },
     blow: (b) => say(f, `${nameIn(f, b.attacker)} ${b.hit ? `hits ${nameIn(f, b.target)} for ${b.damage}` : `misses ${nameIn(f, b.target)}`}${b.backstab ? ' from behind' : ''}`),
     down: (x) => {
-      say(f, `${nameIn(f, x)} goes down`);
+      say(f, `${nameIn(f, x)} falls`);
       fallen(book(f, json), x);
     },
     note: (n) => { if (NOTES[n.kind]) say(f, `${nameIn(f, n.who)} ${NOTES[n.kind]}`); },
@@ -169,7 +169,7 @@ function book(f: Fight, json: GameJson): Spellbook {
     setEffects: (x, list) => { who(f, x).effects = list; },
     adjacent: (x) => opponents(f.battle, x, 1).length,
     remove: (x) => turns.remove(f.battle, x),
-    say: (what, x, amount) => say(f, `${nameIn(f, x)} ${{ unaffected: 'shrugs it off', hurt: `takes ${amount}`, down: 'goes down', lost: 'loses a spell', fizzle: 'fumbles the spell', healed: 'is healed', held: 'is under a spell' }[what]}`),
+    say: (what, x, amount) => say(f, `${nameIn(f, x)} ${{ unaffected: 'shrugs it off', hurt: `takes ${amount}`, down: 'falls', lost: 'loses a spell', fizzle: 'fumbles the spell', healed: 'is healed', held: 'is under a spell' }[what]}`),
   };
 }
 

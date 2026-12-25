@@ -45,8 +45,8 @@ export interface TradeStep {
 }
 
 const SERVICE_NAMES: Record<Service, string> = {
-  blindness: 'Cure blind', disease: 'Cure disease', light: 'Heal light', serious: 'Heal serious', critical: 'Heal grave',
-  heal: 'Full heal', poison: 'Draw poison', raise: 'Raise dead', curse: 'Lift curse', stone: 'Stone to flesh',
+  blindness: 'Restore sight', disease: 'Heal sickness', light: 'Heal light', serious: 'Heal serious', critical: 'Heal grave',
+  heal: 'Full heal', poison: 'Draw poison', raise: 'Revive the dead', curse: 'Lift curse', stone: 'Undo petrifying',
 };
 
 export const openTrade = (place: Place): TradeWait => ({ kind: 'trade', place, page: 'menu', from: 0 });

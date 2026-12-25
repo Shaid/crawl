@@ -76,7 +76,7 @@ by the game's own command, so it is in the save as it is in the game's.
 - **Shop, vault and treasure menus** are ours (`remake/trade.ts`): taking
   coins takes as many of one kind as the member can carry, and no amount is
   typed. The money and item rules are the game's (data-structure 20).
-- **Parts not ported** (fights outdoors, party menu) show a "not in the remake yet" wait; Return goes on as if it were
+- **Parts not ported** (the party menu, a companion joining) show a "not in the remake yet" wait; Return goes on as if it were
   over. Monsters are dropped, nobody is hurt, no words change.
 - Our own random numbers; our own words on the character and camp pages.
 
@@ -179,6 +179,18 @@ at: fights outside a dungeon map 79, the party menu 51, a companion joining 34,
 engine routine 0x80F 29. A browser run showed the treasure page (share, the
 item list) and the temple's services on states made from bot saves.
 
-**Next:** the outdoor map, the wilderness field and outdoor fights; not
-started (it is what keeps play inside two script blocks).
+### Outdoors (2026-12-26)
+
+The overhead map, moving on it and outdoor fights are in (data-structure 22).
+From the first town the party crosses to the outdoor map and from there
+reaches other script blocks with ordinary commands.
+
+Play bot, 40 seeds of 6,000 steps: 305 fights (265 won, 40 parties destroyed)
+in script blocks 1 and 21. With `--heal` (not play: the party is made whole
+before every command, to see how far it gets): 1,266 fights, 1,244 won, blocks
+1 3 5 6 7 14 15 18 19 21, no error. Stops then: the party menu 101, engine
+routine 0x80F 57, a companion joining 41. A browser run showed the outdoor map
+and turning on it.
+
+**Next:** the party menu, then a companion joining, then routine 0x80F.
 

@@ -4,7 +4,8 @@
  * (oracle/battlefield.py, `__tests__/battlefield.test.ts`): the 50 x 25 ground
  * 0x14BC2 (walls 0x1468A, floor and wall pieces 0x14700 / 0x147A4 / 0x14830 /
  * 0x14A02, rubble 0x143E0), the members' start 0x153CC, the placing 0x15AE8
- * (0x15614, 0x154D4) and the occupancy map 0x41D6E.
+ * (0x15614, 0x154D4) and the occupancy map 0x41D6E. Outdoors the ground is
+ * the wilderness field 0x152E4 (0x14D1E, 0x14E22, 0x1515A).
  */
 import { COMBAT_SIZE, C, dice, type Fighter } from './combat.ts';
 
@@ -26,11 +27,13 @@ export interface FieldTables {
   /** the four neighbours of a square for rubble: x and y, entries 1..4 */
   nx: Int8Array;
   ny: Int8Array;
+  /** one byte of features a terrain type */
+  terrain: Uint8Array;
 }
 
 /** where the tables lie below A4 in the data hunk */
 export const TABLE_PLACES = {
-  dx: [0x6134, 9], dy: [0x612b, 9], tiles: [0x6046, 0x60 * 4], cover: [0x5e94, 64], place: [0x6f68, 0x34], shapes: [0x6f34, 72], nx: [0x6ef8, 5], ny: [0x6ef3, 5],
+  dx: [0x6134, 9], dy: [0x612b, 9], tiles: [0x6046, 0x60 * 4], cover: [0x5e94, 64], place: [0x6f68, 0x34], shapes: [0x6f34, 72], nx: [0x6ef8, 5], ny: [0x6ef3, 5], terrain: [0x6eee, 40],
 } as const;
 
 export function readTables(data: Uint8Array): FieldTables {
@@ -38,7 +41,7 @@ export function readTables(data: Uint8Array): FieldTables {
   for (const [name, [below, size]] of Object.entries(TABLE_PLACES)) {
     // a copy: the data may be a Buffer, whose slice shares memory
     const bytes = new Uint8Array(data.subarray(0x7ffe - below, 0x7ffe - below + size));
-    out[name] = name === 'tiles' ? bytes : new Int8Array(bytes.buffer);
+    out[name] = name === 'tiles' || name === 'terrain' ? bytes : new Int8Array(bytes.buffer);
   }
   return out as unknown as FieldTables;
 }
@@ -66,6 +69,8 @@ export interface Encounter {
   noRubble: boolean;
   /** area word 0x4BE6: in a dungeon */
   dungeon: boolean;
+  /** the low byte of area word 0x4CA1: the kind of country, outdoors */
+  terrain?: number;
 }
 
 const s8 = (v: number) => (v << 24) >> 24;
@@ -84,6 +89,7 @@ function side(env: FieldEnv, e: Encounter, x: number, y: number, facing: number)
 
 /** 0x14BC2: the ground, row by row; a tile is kept as its number plus one, 0 is off the field */
 export function buildField(env: FieldEnv, e: Encounter): Uint8Array {
+  if (!e.dungeon) return wildField(env, e.terrain ?? 0);
   const map = new Uint8Array(FIELD.width * FIELD.height);
   for (let oy = -2; oy <= 2; oy++) {
     for (let ox = -6; ox <= 6; ox++) {
@@ -132,6 +138,77 @@ export function buildField(env: FieldEnv, e: Encounter): Uint8Array {
 
       const roofed = (env.square(x, y) & 0x40) !== 0;
       if (!e.noRubble) rubble(env, map, { left, top, roofed, n, e: east, s, w });
+    }
+  }
+  return map;
+}
+
+/** 0x152E4: open country, by the features of its kind */
+function wildField(env: FieldEnv, terrain: number): Uint8Array {
+  const { width, height } = FIELD;
+  const map = new Uint8Array(width * height).fill(0x17);
+  // a kind past the table reads other data in the game; here: no features
+  const f = env.tables.terrain[terrain & 0xff] ?? 0;
+  const has = (bit: number) => (f & bit) !== 0;
+  const roll = (sides: number) => dice(env, 1, sides);
+  // cells are reached as the game reaches them: by offset, running on into the next row
+  const put = (row: number, col: number, v: number) => { if (row * width + col < map.length) map[row * width + col] = v; };
+
+  // a slanting stream
+  const stream = has(0x10) ? 0x4b : has(0x20) ? 0x23 : 0;
+  if (roll(100) <= stream) {
+    let col = 0x22 - dice(env, 5, 4);
+    while ((col + 2) % 7 > 0) col--;
+    for (let row = 0; row <= 0x18; row++) {
+      if (col > 0x31) continue;
+      put(row, col, 0x3b + roll(2));
+      if (col < 0x31) put(row, col + 1, 0x3d + roll(2));
+      if (roll(20) === 1) {
+        // a crossing
+        if (col < 0x31) put(row, col + 1, 0x40);
+        if (row < 0x18 && col < 0x31) put(row + 1, col + 1, 0x41);
+      }
+      col++;
+    }
+  }
+
+  const floor = (i: number) => env.tables.tiles[map[i] * 4 + 3] === 0x16;
+
+  // trees, one row high or two
+  if (!has(0x80)) {
+    let chance = 10 - (has(2) ? 5 : 0) - (has(4) ? 2 : 0) + (has(0x40) ? 5 : 0) + (has(8) ? 10 : 0);
+    if (chance < 0) chance = 1;
+    for (let col = 0; col <= 0x31; col++) {
+      for (let row = 1; row <= 0x18; row++) {
+        if (!floor(row * width + col) || !floor((row - 1) * width + col) || roll(100) > chance) continue;
+        if (roll(100) <= chance) put(row, col, 0x29 + roll(2));
+        else {
+          put(row - 1, col, 0x1f + roll(5));
+          put(row, col, 0x24 + roll(5));
+        }
+      }
+    }
+  }
+
+  // small things on the open ground
+  const rough = 50 + (has(0x10) ? 10 : 0) + (has(0x20) ? 30 : 0) + (has(0x40) ? 20 : 0) - (has(4) ? 10 : 0) - (has(2) ? 20 : 0) - (has(0x80) ? 50 : 0);
+  /** of a d100, in turn: chances and (first tile less one, how many) */
+  const kinds = [[0x39, 2], [0x2f, 2], [0x2b, 4], [0x36, 3], [0x31, 4]];
+  const chances = rough <= 9 ? [0, 0, 0, 30, 15] : rough <= 29 ? [0, 1, 5, 20, 10] : rough <= 69 ? [0, 2, 5, 10, 5]
+    : rough <= 89 ? [10, 2, 10, 10, 1] : rough <= 110 ? [15, 5, 15, 10, 1] : null;
+  if (rough < -30 || !chances) return map;
+  for (let col = 0; col <= 0x31; col++) {
+    for (let row = 0; row <= 0x18; row++) {
+      if (!floor(row * width + col)) continue;
+      const d = roll(100);
+      let upTo = 0;
+      for (let k = 0; k < kinds.length; k++) {
+        upTo += chances[k];
+        if (d <= upTo) {
+          put(row, col, kinds[k][0] + roll(kinds[k][1]));
+          break;
+        }
+      }
     }
   }
   return map;

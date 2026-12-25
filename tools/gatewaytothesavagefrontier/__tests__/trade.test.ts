@@ -89,7 +89,7 @@ describe('trade menus', () => {
     press('More');
     press('More');
     press('More');
-    press('Cure blind (1000)');
+    press('Restore sight (1000)');
     press('No');
     press('Cure');
     press('Heal light (100)');

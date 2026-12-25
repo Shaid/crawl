@@ -93,12 +93,16 @@ def main():
     g.stub_at(0x2B2FA, 'remove', 'bb', ret=remove)
 
     cases = []
-    for k in range(260):
+    for k in range(320):
         state.update(seed=k, picks=[], left=[], open=[rng.choice([0, 0.15, 0.3, 0.5, 0.8]), rng.choice([0, 0.2, 0.6])])
         big = k % 4 == 0
+        wild = k >= 260
         px, py = rng.randrange(0, 16), rng.randrange(0, 16)
         e = {'partyX': px, 'partyY': py, 'centreX': px, 'centreY': py, 'facing': rng.choice([0, 2, 4, 6]), 'distance': rng.choice([0, 1, 1, 2]),
              'noRubble': rng.random() < 0.2, 'dungeon': True}
+        if wild:
+            # kinds inside the feature table; beyond it lie pointers, which differ once loaded
+            e.update(dungeon=False, terrain=rng.randrange(40))
         if rng.random() < 0.15:
             e['centreX'], e['centreY'] = max(0, min(15, px + rng.randrange(-2, 3))), max(0, min(15, py + rng.randrange(-2, 3)))
         party = rng.randrange(1, 7)
@@ -124,7 +128,8 @@ def main():
         for a, v in ((0x7EC1, e['distance']), (0x7EC6, muster['morale']), (0x7F3E, party)):
             g.w16(PARTY + (a - 0x7C00) * 2, v)
         g.w16(AREA + (0x4CF7 - 0x4B00) * 2, 1 if e['noRubble'] else 0)
-        g.w16(AREA + (0x4BE6 - 0x4B00) * 2, 1)
+        g.w16(AREA + (0x4BE6 - 0x4B00) * 2, 0 if wild else 1)
+        g.w16(AREA + (0x4CA1 - 0x4B00) * 2, e.get('terrain', 0))
         g.w16(a4(0x2806), px)
         g.w16(a4(0x2804), py)
         g.w8(a4(0x456F), e['centreX'])
@@ -133,7 +138,7 @@ def main():
         g.w8(a4(0x2425), 0)
         g.w8(a4(0x2424), 0)
         g.w(a4(0x25E4), bytes(6 * 74))
-        g.call(0x14BC2, count=30000000)
+        g.call(0x152E4 if wild else 0x14BC2, count=30000000)      # as 0x15396 chooses
         ground = bytes(g.r(FIELDS + 9, 1250))
         g.call(0x153CC, count=30000000)
         g.call(0x15AE8, count=60000000)

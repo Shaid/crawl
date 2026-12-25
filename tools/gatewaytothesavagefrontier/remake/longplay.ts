@@ -3,7 +3,7 @@
  * and lists what stops it. Typed questions get a made-up answer, never the
  * right one; it reads no script text to decide anything.
  *
- *     npx tsx tools/gatewaytothesavagefrontier/remake/longplay.ts [--seeds 4] [--steps 3000]
+ *     npx tsx tools/gatewaytothesavagefrontier/remake/longplay.ts [--seeds 4] [--steps 3000] [--heal]
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -51,6 +51,8 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
   let trading = false;
   try {
     for (; step < arg('steps', 3000); step++) {
+      // --heal: keep the party whole (not play: only to see where the bot gets to)
+      if (process.argv.includes('--heal')) for (const c of s.members) { c.record[0x1a9] = c.record[0x78]; c.record[0x19a] = 0; c.record[0x19b] = 1; }
       const v = engine.view(s);
       if (s.over) {
         count(`ended: ${s.over}`);

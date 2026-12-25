@@ -196,7 +196,8 @@ export function missile(b: Battle, a: Fighter, t: Fighter): void {
   let i = 0, mx = 0, my = 0;
   /** the flight through the window; `sign` -1 walks it backwards from the target */
   const walk = (sign: 1 | -1): void => {
-    let px = (src.x - b.view.x) * 3, py = (src.y - b.view.y) * 3;
+    // a later pass starts with the part-squares the walk back left
+    let px = (src.x - b.view.x) * 3 + mx, py = (src.y - b.view.y) * 3 + my;
     for (let guard = 0; guard < 1000; guard++) {
       const ax = sign * T.dx[codes[i] ?? 8], ay = sign * T.dy[codes[i] ?? 8];
       px += ax;
@@ -221,15 +222,14 @@ export function missile(b: Battle, a: Fighter, t: Fighter): void {
           my = 0;
         }
       }
-      if (sign === -1) i = (i - 1) & 0xff;
+      // the step that leaves the window is not taken back
+      if (sign === -1 && !out) i = (i - 1) & 0xff;
       if (out || (sign === 1 && i >= count)) return;
     }
     throw new Error('turns: a missile that never lands');
   };
 
   for (let guard = 0; guard < 8; guard++) {
-    mx = 0;
-    my = 0;
     walk(1);
     if (i >= count) {
       if (!visible(t.x, t.y)) recentre(b, t.x, t.y, 3);
@@ -247,7 +247,8 @@ export function missile(b: Battle, a: Fighter, t: Fighter): void {
     walk(-1);
     if (near) return;
   }
-  throw new Error('turns: a missile that never lands');
+  // the game goes round for ever on some long flights; here the view ends on the target (our change)
+  if (!visible(t.x, t.y)) recentre(b, t.x, t.y, 3);
 }
 
 // ---- leaving the field
