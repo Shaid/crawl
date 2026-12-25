@@ -10,6 +10,8 @@ const bytes = (h: string) => Uint8Array.from(Buffer.from(h, 'hex'));
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
 const data = new Uint8Array(0x8000);
 data.set([0x1f, 0x22, 0x2b, 0x2c, 0x32, 0x39], 0x7ffe - 0x4d46 + 1);
+// the class limits oracle/temple.py puts in, made up
+data.set([7, 9, 6, 8, 9, 5, 10, 12], 0x7ffe - 0x5e9d);
 
 /** how many cases differ; `change` disturbs the character before the service */
 function wrong(change: (r: Uint8Array) => void = () => {}, only = -1): number {
@@ -17,9 +19,6 @@ function wrong(change: (r: Uint8Array) => void = () => {}, only = -1): number {
   for (const [index, coins, before, rolls, asked, after, left] of v) {
     if (only >= 0 && index !== only) continue;
     const c = { record: bytes(before[0]), effects: before[1].map(bytes), items: before[2].map(bytes) };
-    // taking off a cursed item with magic of its own recalculates every ability in the game: not ported
-    const magic = index === 8 && !c.effects.some((e) => e[0] === 0x24) && (c.items.find((i) => i[0x37])?.[0x41] ?? 0) > 0x7f;
-    if (magic) continue;
     change(c.record);
     const [service, fee] = SERVICES[index];
     const pile = coins.slice();

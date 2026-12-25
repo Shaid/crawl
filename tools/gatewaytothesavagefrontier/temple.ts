@@ -4,6 +4,7 @@
  * shop's. Effects are the character's list; an effect that has something to do
  * as it ends is reported, not run.
  */
+import { hitDiceLimits, recalcAll } from './recalc.ts';
 import type { Member, Unported } from './camp.ts';
 import { heal } from './camp.ts';
 
@@ -86,12 +87,16 @@ function raise(c: Member, log: Unported[]): void {
 }
 
 /** 0x3ECBA: the curse effect goes, or else the first cursed item comes off */
-function uncurse(c: Member, log: Unported[]): void {
+function uncurse(c: Member, limits: Uint8Array, log: Unported[]): void {
   if (take(c, CURSE, log)) return;
   const item = c.items.find((i) => i[0x37]);
   if (!item) return;
   item[0x35] = 0;
-  if (item[0x41] > 0x7f) log.push({ member: 0, effect: item[0x41], what: 'attribute' });
+  if (item[0x41] > 0x7f) {
+    // the item's own end routine, then every attribute made up again
+    log.push({ member: 0, effect: item[0x41], what: 'effect end' });
+    recalcAll(c, limits);
+  }
 }
 
 /** what the fee buys; `dice(count, sides)` as the game rolls them */
@@ -120,7 +125,7 @@ export function serve(c: Member, service: Service, dice: (count: number, sides: 
       r[0x19a] = 0;
       break;
     case 'raise': if (r[0x19a] === 6 || r[0x19a] === 1) raise(c, log); break;
-    case 'curse': uncurse(c, log); break;
+    case 'curse': uncurse(c, hitDiceLimits(data), log); break;
     case 'stone':
       if (r[0x19a] === 7) {
         r[0x19a] = 0;

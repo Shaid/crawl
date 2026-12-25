@@ -11,6 +11,7 @@
  * call is reported), the recalculation of an attribute after some effects,
  * scribing scrolls, saving throws, spells with their own routine.
  */
+import { recalcStat, strengthen } from './recalc.ts';
 import { oldClassActive } from './script-mem.ts';
 import { advanceClock } from './rules.ts';
 
@@ -354,13 +355,17 @@ export const targetKind = (table: Uint8Array, id: number): 'none' | 'self' | 'on
   return k === 1 ? 'self' : k === 2 ? 'one' : k === 4 ? 'party' : 'none';
 };
 
-export const castSupported = (table: Uint8Array, id: number) => targetKind(table, id) !== 'none' && (id in HEALING || id === 32 || EFFECT_SPELLS.has(id));
+/** enlarge, strength, friends and the two cures: the routines of casting.ts, on the camp's people */
+const OWN_ROUTINE = new Set([12, 14, 35, 37, 39]);
+
+export const castSupported = (table: Uint8Array, id: number) =>
+  targetKind(table, id) !== 'none' && (id in HEALING || id === 32 || EFFECT_SPELLS.has(id) || OWN_ROUTINE.has(id));
 
 /**
  * 0x3CFAA outside combat: `caster` casts memorised spell `id` (its slot is then
  * marked to be memorised again). `target` is used when the spell is for one.
  */
-export function cast(members: Member[], caster: number, target: number, id: number, table: Uint8Array, dice: Dice, fromItem = false): CastResult {
+export function cast(members: Member[], caster: number, target: number, id: number, table: Uint8Array, dice: Dice, fromItem = false, limits: Uint8Array = new Uint8Array(8).fill(255)): CastResult {
   const out: CastResult = { done: false, log: [] };
   if (!castSupported(table, id)) return out;
   const c = members[caster];
@@ -382,6 +387,31 @@ export function cast(members: Member[], caster: number, target: number, id: numb
     const amount = (dice(count, sides) + plus) & 0xff;
     // a spell of this kind goes to the one chosen (the last of the party for none)
     heal(members[kind === 'one' ? target : caster].record, amount);
+    return out;
+  }
+  if (id === 12 || id === 35) {
+    strengthen(members[target], id, casterLevel(r, id, table, fromItem), () => duration(r, id, table, dice, fromItem), dice, limits);
+    return out;
+  }
+  if (id === 37 || id === 39) {
+    const to = members[target];
+    const cure = (effect: number) => {
+      const e = to.effects.find((x) => x[0] === effect);
+      if (e) removeEffect(to, e, target, out.log);
+      return !!e;
+    };
+    if (id === 37) cure(0x21);
+    else {
+      cure(0x22);
+      if (cure(0x2b)) { cure(0x2c); cure(0x1f); }
+      if (cure(0x32)) cure(0x39);
+    }
+    return out;
+  }
+  if (id === 14) {
+    const charm = dice(2, 4);
+    c.effects = [...c.effects, makeEffect(0x0e, duration(r, id, table, dice, fromItem), charm, 1)];
+    recalcStat(c, 5, limits);
     return out;
   }
   const row = spellRow(table, id);

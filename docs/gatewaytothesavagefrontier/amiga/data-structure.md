@@ -1208,3 +1208,36 @@ Not ported in dispel: removing clouds (the remake has none) and end handlers of
 removed effects (reported as unported). Friends (14) was tried and left out:
 its effect recalculates charisma through `0x1ED54`, which is not ported.
 
+## 28. The attribute recalculation and the spells that need it (2026-12-26)
+
+**Confirmed** (`recalc.ts`, `oracle/recalc.py`: 2,400 cases over the six
+attributes, made-up characters, items and class limits; controls: no items, other
+limits). `0x1ED54(member, attribute)`:
+
+- From the natural value (`+0x10 + 2n`) by the readied items with `+0x41` above
+  `0x80`, then the effects (strength `0x26` adds its die to the strength,
+  `0x92` and `0x0C` replace it when greater; `0x44` on wits; `0x0E` adds its
+  data to charisma). The exceptional part is cut to a byte before the cap of 100.
+- Constitution remakes the hit points from `+0x12D`: a bonus per hit die up to
+  the class limits (`A4-0x5E9D`), divided by the number of classes (none would
+  divide by zero). Levels up to the old class's (`+0xE6`) add nothing. 20 or
+  more gives effect `0x3E`.
+- Removing effect `0x0E`, `0x0C`, `0x26` or `0x92` (`0x1E2C4`) recalculates;
+  their end routines are empty.
+
+Spells now cast in fights (`oracle/spells.py`, same vector file): 12 enlarge,
+13 reduce, 14 friends, 35 strength. The temple's lifting of a curse from an item
+with a power recalculates all six (`temple.ts`, the skipped cases of 21 now run).
+**Code** (the same routines, not harnessed outside a fight): 12, 14, 35, 37 and
+39 from the camp and character page.
+
+Still to do: lightning `0x3F33C` and cloud `0x3E1B0`.
+
+**Remake fixes found by the browser run:** a fight saved while a scroll was
+being read could not be loaded or drawn (the chosen scroll was not saved), and
+item names in the fight carried the readied mark.
+
+**The choice before a meeting** (block 21 zones, one saved instance): two
+choices, one that fights and one that leaves; both work in the remake (leaving
+returns to walking on the same square).
+

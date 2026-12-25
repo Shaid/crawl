@@ -26,6 +26,7 @@ def main():
     g = Gsf()
     r = random.Random(21)
     a4 = g.a4
+    g.w(a4 - 0x5E9D, bytes([7, 9, 6, 8, 9, 5, 10, 12]))  # made-up class limits
     rolls, answers = [], []
     pick = {}
 

@@ -14,6 +14,7 @@
  * effects. Each says so when a script reaches it, and the script goes on (a stand-in of ours, not
  * the game's behaviour).
  */
+import { hitDiceLimits, settleAttributes } from '../recalc.ts';
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine.ts';
 import { forward, leavesMap, type MoveState, type Offers, type Walker } from '../rules.ts';
 import { BLOCKS, newGlobals, scriptWrite, scriptWriteString, type ScriptGlobals, type ScriptMemory } from '../script-mem.ts';
@@ -340,7 +341,7 @@ function sheetContext(s: State): SheetContext {
   let t = types.get(s.world);
   if (!t) types.set(s.world, t = fromBase64(s.world.game.json.itemTypes));
   const camp = campContext(s);
-  return { members: s.members, types: t, words: s.world.game.json.words, spells: camp.spells, dice: camp.dice };
+  return { members: s.members, types: t, words: s.world.game.json.words, spells: camp.spells, dice: camp.dice, limits: camp.limits };
 }
 
 const spellTables = new WeakMap<World, Uint8Array>();
@@ -348,7 +349,7 @@ function campContext(s: State): CampContext {
   let t = spellTables.get(s.world);
   if (!t) spellTables.set(s.world, t = fromBase64(s.world.game.json.spells));
   return {
-    members: s.members, words: s.world.game.json.words, spells: t,
+    members: s.members, words: s.world.game.json.words, spells: t, limits: hitDiceLimits(exeData(s.world)),
     clock: Array.from({ length: 7 }, (_, i) => area(s, 0x4bc6 + i)),
     healCounter: s.healCounter, checkCounter: s.checkCounter ?? 0, interval: word(s, 0x7ed2), chance: word(s, 0x7ed3),
     dice: (count, sides) => {
@@ -553,7 +554,7 @@ function passTime(s: State, ev: Ev[], count: number, unit: number): void {
   const log: Unported[] = [];
   passClock(clock, count, unit, s.members, log);
   setClock(s, clock);
-  reportEffects(ev, log);
+  reportEffects(ev, settleAttributes(s.members, log, hitDiceLimits(exeData(s.world))));
 }
 
 const walkers = (s: State): Walker[] => s.members.map((c) => walkerOf(c.record));

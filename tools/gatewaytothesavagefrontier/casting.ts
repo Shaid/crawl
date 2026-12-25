@@ -3,6 +3,7 @@
  * 0x1F488, adding an effect 0x1F79A and the routines of the level 1 and 2
  * combat spells. Choosing the targets (0x192B2) is the caller's.
  */
+import { recalcAfter, recalcStat, strengthen, type Recalc } from './recalc.ts';
 import { heal, casterLevel, duration, makeEffect, spellRow, turnsOf } from './camp.ts';
 import { C, harm, savingThrow, toHit, type CombatEnv, type Fighter } from './combat.ts';
 import { moment, working, type EffectEnv, type EffectWorld, type Working } from './effects.ts';
@@ -19,6 +20,9 @@ export interface Spellbook {
   adjacent(f: Fighter): number;
   /** recalculate after an attack-roll spell (0x29300) */
   recalc?(f: Fighter): void;
+  /** 0x1ED54 and what it needs (recalc.ts): the combatant's items and the class limits */
+  items?(f: Fighter): readonly Uint8Array[];
+  limits?: Uint8Array;
   /** leave the field (0x4278E) */
   remove(f: Fighter): void;
   say?(what: 'unaffected' | 'hurt' | 'down' | 'lost' | 'fizzle' | 'healed' | 'held', f: Fighter, amount?: number): void;
@@ -87,10 +91,25 @@ export function effectWorld(book: Spellbook, actor: () => Fighter | null, hear: 
   };
 }
 
+/** a combatant as the recalculation sees it, and its effects written back */
+function withAttributes<T>(book: Spellbook, f: Fighter, run: (c: Recalc, limits: Uint8Array) => T): T {
+  const c: Recalc = { record: f.record, items: book.items?.(f) ?? [], effects: book.effects(f) };
+  const out = run(c, book.limits ?? NO_LIMITS);
+  book.setEffects(f, c.effects);
+  return out;
+}
+const NO_LIMITS = new Uint8Array(8).fill(255);
+
+/** 0x1E2C4: one effect off, and the attribute it carried made up again */
+function takeOff(book: Spellbook, f: Fighter, e: Uint8Array): void {
+  book.setEffects(f, book.effects(f).filter((x) => x !== e));
+  withAttributes(book, f, (c, limits) => recalcAfter(c, e[0], limits));
+}
+
 /** the spells ported here */
 export const COMBAT_SPELLS = new Set([
   1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 29, 30, 32, 33, 38, 42, 44, 45, 47, 48, 49, 50, 52, 53, 54, 55,
-  58, 71, 94, 100, 31, 37, 39, 40, 41, 46,
+  58, 71, 94, 100, 12, 13, 14, 35, 31, 37, 39, 40, 41, 46,
 ]);
 
 const s8 = (v: number) => (v << 24) >> 24;
@@ -303,6 +322,30 @@ function routine(c: Cast, chosen: Fighter[]): void {
       if (any) book.say?.('healed', t);
       return;
     }
+    // enlarge and strength: the first one chosen
+    case 12: case 35: {
+      const t = chosen[0];
+      if (!t) return;
+      const turns = () => duration(caster.record, id, book.table, (n, s) => dice(env, n, s), book.fromItem);
+      const done = withAttributes(book, t, (w, limits) => strengthen(w, id, level(), turns, (n, s) => dice(env, n, s), limits));
+      book.say?.(done ? 'held' : 'unaffected', t);
+      return;
+    }
+    // reduce: a failed save ends an enlargement
+    case 13: {
+      const t = chosen[0];
+      if (!t || savingThrow(env, t, 4, 0)) return;
+      const e = book.effects(t).find((x) => x[0] === 0x0c);
+      if (!e) return;
+      takeOff(book, t, e);
+      book.say?.('healed', t);
+      return;
+    }
+    // friends: 2d4 more charisma for the caster, carried by the effect
+    case 14:
+      common(c, list, { level: dice(env, 2, 4), ends: 1 });
+      withAttributes(book, caster, (w, limits) => recalcStat(w, 5, limits));
+      return;
     // dispel magic: every effect that is not for good may go, by the two levels
     case 41: case 46: {
       const mine = level();
@@ -315,8 +358,8 @@ function routine(c: Cast, chosen: Fighter[]): void {
           const theirs = e[4] & 0x0f;
           const chance = (mine > theirs ? (mine - theirs) * 5 + 50 : mine < theirs ? 50 - (theirs - mine) * 2 : 50) & 0xff;
           if (dice(env, 1, 100) > chance) continue;
-          if (e[5]) book.unported?.(e[0]);
-          book.setEffects(t, book.effects(t).filter((x) => x !== e));
+          if (e[5] && ![0x0c, 0x0e, 0x26, 0x92].includes(e[0])) book.unported?.(e[0]);
+          takeOff(book, t, e);
           any = true;
         }
         if (any) book.say?.('healed', t);

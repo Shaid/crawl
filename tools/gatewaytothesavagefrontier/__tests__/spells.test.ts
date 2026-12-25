@@ -44,6 +44,7 @@ function run(row: Cast, spoil?: (table: Uint8Array) => void, deaf = false): stri
     reaches: (f, radius) => sight.reachList(b, f.x, f.y, sight.sizeOf(b, f), radius, 0xff).map((e) => b.combatants[e.id - 1].fighter),
     target: (f) => turns.targetOf(b, f),
     remove: (f) => turns.remove(b, f),
+    limits: new Uint8Array(data.subarray(0x7ffe - 0x5e9d, 0x7ffe - 0x5e9d + 8)),
     unported: (e) => { throw new Error(`effect ${e} has no handler`); },
     hears: deaf ? () => false : undefined,
   };

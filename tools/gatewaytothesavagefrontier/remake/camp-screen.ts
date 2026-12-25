@@ -4,6 +4,7 @@
  * option words and messages are ours, as are the choice of the time to rest
  * (the game's own suggestion, then whole hours added or taken off).
  */
+import { settleAttributes } from '../recalc.ts';
 import { canMemorise, cast, castSupported, freeSlots, memorise, forgetPending, rest, spellRow, targetKind, timeToRest, type Dice } from '../camp.ts';
 import type { Words } from './data.ts';
 import { nameOf, type Character } from './party.ts';
@@ -28,6 +29,8 @@ export interface CampContext {
   members: Character[];
   words: Words;
   spells: Uint8Array;
+  /** the class limits the attribute recalculation reads */
+  limits: Uint8Array;
   clock: number[];
   healCounter: number;
   checkCounter?: number;
@@ -107,7 +110,8 @@ export interface CampStep {
 }
 
 function doCast(ctx: CampContext, w: CampWait, spell: number, target: number): CampStep {
-  const res = cast(ctx.members, w.member, target, spell, ctx.spells, ctx.dice);
+  const res = cast(ctx.members, w.member, target, spell, ctx.spells, ctx.dice, false, ctx.limits);
+  res.log = settleAttributes(ctx.members, res.log, ctx.limits);
   const who = nameOf(ctx.members[w.member].record);
   const note = res.miscast ? 'The spell is miscast.' : `${who} casts ${spellName(ctx, spell)}.`;
   return {
@@ -145,6 +149,7 @@ export function campChoose(ctx: CampContext, w: CampWait, index: number): CampSt
         interval: ctx.interval, chance: ctx.chance, study: true, dice: ctx.dice,
       };
       const res = rest(run);
+      res.log = settleAttributes(ctx.members, res.log, ctx.limits);
       const said = res.learned.map((l) => `${nameOf(ctx.members[l.member].record)} has memorised ${spellName(ctx, l.spell)}.`);
       if (res.healed) said.push('The party is healing.');
       said.push(res.interrupted ? 'The rest is broken off!' : 'The party has rested.');

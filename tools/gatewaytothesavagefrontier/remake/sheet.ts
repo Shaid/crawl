@@ -3,6 +3,7 @@
  * (items.ts). What the values are and what each command does is the game's;
  * the screen's layout, its option words and its messages are ours.
  */
+import { settleAttributes } from '../recalc.ts';
 import { cast, castSupported, targetKind, type Dice } from '../camp.ts';
 import { drop, halve, hasEffect, itemName, join, ready, recalculate, sheetValues, tooMuch } from '../items.ts';
 import { isScroll, itemSpell, scrollSpells, useItem } from '../itemuse.ts';
@@ -23,6 +24,7 @@ export interface SheetView {
 export interface SheetContext {
   members: Character[];
   types: Uint8Array;
+  limits: Uint8Array;
   words: Words;
   /** the spell table and dice, for using items */
   spells: Uint8Array;
@@ -60,7 +62,8 @@ function apply(ctx: SheetContext, w: SheetWait, spell: number, on: number): stri
     types: ctx.types, record: c.record, items: c.items, item, chosen: spell, inFight: false,
     fightSpell: () => false,
     cast: (id) => {
-      const res = cast(ctx.members, w.member, on, id, ctx.spells, ctx.dice, true);
+      const res = cast(ctx.members, w.member, on, id, ctx.spells, ctx.dice, true, ctx.limits);
+      settleAttributes(ctx.members, res.log, ctx.limits);
       note = res.miscast ? 'The magic goes astray.' : `${ctx.words.spells[id] || 'The spell'} takes hold.`;
       return res.done;
     },

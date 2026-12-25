@@ -10,6 +10,7 @@
  * memory or out of items; turning undead. Not ported: the other spells, the
  * clouds, the game speed.
  */
+import { hitDiceLimits } from '../recalc.ts';
 import { buildField, muster, placeAll, readTables, type Encounter, type FieldEnv } from '../battlefield.ts';
 import { C, movement, nextActor, prepare, savingThrow, type CombatEnv, type Fighter } from '../combat.ts';
 import { casterLevel, spellRow } from '../camp.ts';
@@ -180,6 +181,8 @@ function book(f: Fight, json: GameJson): Spellbook {
   return {
     env: f.battle.env,
     table: spellsOf(json),
+    items: (x) => who(f, x).items,
+    limits: hitDiceLimits(fromBase64(json.exeData)),
     lostWhenDown: data.subarray(0x7ffe - 0x6e30, 0x7ffe - 0x6e30 + 20),
     effects: (x) => who(f, x).effects,
     setEffects: (x, list) => { who(f, x).effects = list; },
@@ -293,7 +296,7 @@ const usableItems = (f: Fight, x: Fighter) => who(f, x).items.map((_, i) => i).f
 /** 0x30A88 in a fight: the casting, and what it costs */
 function useNow(f: Fight, json: GameJson, x: Fighter, item: Uint8Array, spell: number, targets: Fighter[]): void {
   const side = who(f, x), env = f.battle.env, table = spellsOf(json);
-  say(f, `${nameIn(f, x)} calls on ${itemName(item, json.words.items, false, true).trim()}`);
+  say(f, `${nameIn(f, x)} calls on ${itemName(item, json.words.items, false, false).trim()}`);
   const out = useItem({
     types: env.itemTypes, record: x.record, items: side.items, item, chosen: spell, inFight: true,
     fightSpell: (s) => !!spellRow(table, s)[0xb],
@@ -524,7 +527,7 @@ export function options(f: Fight): string[] {
   const b = f.battle, x = f.actor < 0 ? null : f.fighters[f.actor];
   switch (f.asking) {
     case 'turn': return [...(x!.combat[C.movement] ? ['Move'] : []), 'Aim', ...(castable(f, f.json!, x!).length ? ['Cast'] : []), ...(mayTurn(x!) ? ['Turn'] : []), ...(usableItems(f, x!).length ? ['Use'] : []), 'Done', 'Quick'];
-    case 'use': return [...usableItems(f, x!).map((i, k) => `${String.fromCharCode(65 + k)} ${itemName(who(f, x!).items[i], f.json!.words.items, false, true).trim()}`), 'Exit'];
+    case 'use': return [...usableItems(f, x!).map((i, k) => `${String.fromCharCode(65 + k)} ${itemName(who(f, x!).items[i], f.json!.words.items, false, false).trim()}`), 'Exit'];
     case 'scroll': return [...itemSpells(f, x!, who(f, x!).items[f.reading!]).map((id, i) => `${String.fromCharCode(65 + i)} ${spellName(f.json!, id)}`), 'Exit'];
     case 'spell': return [...castable(f, f.json!, x!).map((id, i) => `${String.fromCharCode(65 + i)} ${spellName(f.json!, id)}`), 'Exit'];
     case 'target': return ['Next', 'Prev', ...(f.target >= 0 ? ['Pick'] : []), ...(f.casting!.chosen.length ? ['Done'] : []), 'Exit'];
@@ -876,7 +879,7 @@ export function saveFight(f: Fight, members: Character[]): unknown {
     },
     asking: f.asking, actor: f.actor, from: f.from, pending: f.pending, target: f.target, log: f.log,
     result: f.result && { ...f.result, treasure: f.result.treasure.map(toBase64), removed: f.result.removed.map(at) },
-    ground: f.ground, ending: f.ending, words: f.words, quick: f.quick, casting: f.casting, wild: f.wild,
+    ground: f.ground, ending: f.ending, words: f.words, quick: f.quick, casting: f.casting, reading: f.reading, wild: f.wild,
   };
 }
 
@@ -894,7 +897,7 @@ export function restoreFight(j: any, json: GameJson, members: Character[], pick:
   const f: Fight = {
     who: people, fighters, battle: null as unknown as turns.Battle, asking: j.asking, actor: j.actor, from: j.from, pending: j.pending,
     target: j.target, log: j.log, result: j.result && { ...j.result, treasure: j.result.treasure.map(fromBase64), removed: j.result.removed.map((i: number) => fighters[i]) },
-    ground: j.ground, ending: j.ending, words: j.words, quick: j.quick, casting: j.casting ?? null, wild: !!j.wild, json,
+    ground: j.ground, ending: j.ending, words: j.words, quick: j.quick, casting: j.casting ?? null, reading: j.reading ?? undefined, wild: !!j.wild, json,
   };
   const s = j.battle;
   f.battle = turns.battle({

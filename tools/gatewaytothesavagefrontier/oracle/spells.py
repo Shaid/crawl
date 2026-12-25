@@ -26,7 +26,7 @@ OUT = Path(__file__).resolve().parent.parent / 'vectors/spells.json.gz'
 PICKER, EFFECTS, HEAP = SYN + 0x33000, SYN + 0x34000, SYN + 0x36000
 SPELLS = [1, 2, 3, 4, 6, 7, 8, 9, 15, 16, 17, 19, 20, 21, 23, 5, 11, 18, 22, 24, 25, 29, 30, 32, 33, 38, 42, 44, 45,
           47, 48, 49, 50, 52, 53, 54, 55, 58, 71, 94, 100,
-          31, 37, 39, 40, 41, 46]
+          31, 37, 39, 40, 41, 46, 12, 13, 14, 35]
 # effects put on made-up fighters: the ones whose handlers the port has, and
 # the immunities the game's monsters carry
 FX = [1, 2, 8, 9, 10, 17, 20, 25, 53, 73, 82, 84, 93, 105, 106, 108, 109, 110, 111, 112, 113, 133,
@@ -113,12 +113,21 @@ class Casting(World):
             if i == caster:
                 for k in rnd.sample(range(84), 3):
                     put(0x1E + k, rnd.choice([ident, ident, 7]))
+            if ident in (12, 13, 14, 35):
+                base = rnd.choice([3, 9, 15, 17, 18, 18, 19])
+                for off, value in ((0x10, base), (0x11, base), (0x1A, base), (0x1B, base), (0x1C, rnd.choice([0, 50, 100])), (0x1D, rnd.choice([0, 30, 100]))):
+                    put(off, value)
+                if i != caster:
+                    for k in rnd.sample([0, 2, 3, 4, 5, 6], rnd.randrange(1, 3)):
+                        put(0x10A + k, rnd.randrange(1, 9))
             fx = [e for e in FX if rnd.random() < (0.02 if i == caster else 0.06)]
             if i == caster and rnd.random() < 0.05:
                 fx.append(0x4A)
             # what the cures look for, and effects of many levels for dispel
             if ident in (37, 39):
                 fx += [e for e in (33, 34, 43, 44, 31, 50, 57) if rnd.random() < 0.3 and e not in fx]
+            if ident == 13 and rnd.random() < 0.5:
+                fx.append(0x0C)
             rows = []
             for k, e in enumerate(fx):
                 level = rnd.choice([0xFF, rnd.randrange(1, 16), rnd.randrange(1, 16)]) if ident in (41, 46) else rnd.randrange(1, 8)
