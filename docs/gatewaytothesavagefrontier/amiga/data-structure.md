@@ -796,6 +796,17 @@ the words the script reads afterwards (`0x3AC34`, `0x2DA16`): party word
 `0x7EC7` is 0 won, `0x80` lost, `0x81` fled (those who did not flee leave the
 party); `0x7ECA &= 1`.
 
+**After an encounter with no monsters** (handler `0x2D964`; **code**, 2026-12-26).
+The handler takes the vault (area `0x4CFC` = 1), else the shop (party `0x7F6C`
+= 1), else the temple (`0x7EE2` = 1), else the treasure screen, clears the
+flag it used and ends with `0x7ECA &= 1`. The treasure screen is `0x3AC34`, the
+routine that also ends a fight: it clears `0x7EC7`, `0x7F70..0x7F72`, `0x7EE3`
+and `0x7EE6`. The shop, temple and vault routines write none of these. Indoor
+and outdoor fights go the same way (no branch on the kind of map in the
+handler). `0x3A9B0` also leaves in `0x7EC8` a count of the guests who went
+down; no script of the user's refers to that word (operand scan of all
+blocks: `0x7EC7` 27 references in 10 blocks, `0x7EC8` none), so it is not ported.
+
 ## 18. Combat: the screen (2026-12-25)
 
 Grade code, not compared with the running game.

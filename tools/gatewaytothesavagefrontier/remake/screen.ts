@@ -18,6 +18,7 @@ const DIRECTIONS: Record<string, number> = {
   ArrowUp: 0, ArrowRight: 2, ArrowDown: 4, ArrowLeft: 6, PageUp: 1, PageDown: 3, End: 5, Home: 7,
   8: 0, 9: 1, 6: 2, 3: 3, 2: 4, 1: 5, 4: 6, 7: 7,
 };
+const ESCAPE = ['Exit', 'Back', 'Nobody', 'No', 'Done'];
 const DOOR: Record<string, [string, string]> = { bash: ['B', 'Bash'], pick: ['P', 'Pick'], knock: ['K', 'Knock'], exit: ['E', 'Exit'] };
 
 /** the choices of a wait, each with the letter that takes it */
@@ -77,10 +78,10 @@ export function keyWhileWaiting(wait: NonNullable<View['wait']>, key: string, ty
     return only(k === 'Y' || k === 'N' ? { kind: 'answer', yes: k === 'Y' } : null);
   }
   const list = choices(wait);
-  // Escape leaves a character or camp page as its Exit does (the drop question: No)
+  // Escape leaves a page as its way out does (the drop question: No); a script's own menu has no such key
   if (key === 'Escape') {
-    if (wait.kind !== 'sheet' && wait.kind !== 'camp') return only(null);
-    const out = list.findIndex((c) => c.label === 'Exit' || c.label === 'No');
+    if (wait.kind === 'menu' || wait.kind === 'door') return only(null);
+    const out = list.findIndex((c) => ESCAPE.includes(c.label));
     return only(out < 0 ? null : { kind: 'choose', index: out });
   }
   if (/^[1-9]$/.test(key) && +key <= list.length) return only({ kind: 'choose', index: +key - 1 });

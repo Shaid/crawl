@@ -257,15 +257,17 @@ describe.skipIf(!existsSync(resolve(DATA, 'Save')) || !existsSync(resolve(ASSETS
     real.step(s, [{ kind: 'choose', index: 0 }]);
     expect(s.fight).not.toBeNull();
     const fought = s.fight!;
+    /** the sound calls of the whole fight */
+    const sounds: number[] = [];
     const bytes = real.save(s);
     expect(real.save(real.restore(w, bytes))).toEqual(bytes);
     for (let i = 0; i < 3000 && s.fight; i++) {
       const o = real.view(s).wait!.options ?? [];
       // the weak party does nothing but end its turns
       const pick = (weaken ? ['Quit', 'Done', 'No'] : ['Quick', 'Guard', 'Quit', 'Share', 'Exit', 'Done', 'No']).find((l) => o.includes(l));
-      real.step(s, [pick ? { kind: 'choose', index: o.indexOf(pick) } : { kind: 'key' }]);
+      for (const e of real.step(s, [pick ? { kind: 'choose', index: o.indexOf(pick) } : { kind: 'key' }])) if (e.type === 'sound') sounds.push(e.n);
     }
-    return { real, s, passed: minutes() - began, rounds: fought.battle.env.round };
+    return { sounds, real, s, passed: minutes() - began, rounds: fought.battle.env.round };
   };
 
   it('the rounds of a fight pass on the clock, a minute each', () => {
@@ -284,11 +286,27 @@ describe.skipIf(!existsSync(resolve(DATA, 'Save')) || !existsSync(resolve(ASSETS
   });
 
   it('a lost fight ends the game', () => {
-    const { real, s } = tavern(true);
+    const { real, s, sounds } = tavern(true);
     expect(s.fight).toBeNull();
+    // the party's end has its own song; a won fight does not ask for it
+    expect(sounds.at(-1)).toBe(17);
+    expect(tavern(false).sounds).not.toContain(17);
     expect(s.over).toBe('no one in the party is left');
     // the shell stops autosaving
     expect(real.over!(s)).toBe(true);
     expect(real.over!(tavern(false).s)).toBe(false);
+  });
+});
+
+describe('choices that do not fit the bar', () => {
+  it('stand in rows that can all be clicked, with Escape as the way out', () => {
+    const art = { tiles: new Uint8Array(64 * 64), font: new Uint8Array(96 * 8) };
+    const options = ['Pallid Name', 'Another Name', 'A Third Name', 'Fourth Of Them', 'Fifth Of Them', 'Sixth Of Them', 'Nobody'];
+    const s = makeGatewayEngine(world.game).newGame(world, 1);
+    const view = { ...makeGatewayEngine(world.game).view(s), sheet: null, lines: [], wait: { kind: 'member' as const, options } };
+    const picked = composeScreen(art, view, '').spots.map((p) => (p.pick.kind === 'choose' ? p.pick.index : -1));
+    expect([...picked].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(keyWhileWaiting(view.wait, 'Escape', '').cmd).toEqual({ kind: 'choose', index: 6 });
+    expect(keyWhileWaiting({ kind: 'menu', options: ['Exit', 'Stay'] }, 'Escape', '').cmd).toBeNull();
   });
 });

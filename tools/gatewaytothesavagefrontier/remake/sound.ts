@@ -144,3 +144,23 @@ export class GatewaySound {
     this.stream = null;
   }
 }
+
+/** the songs around a command: a treasure opening or closing (0x3A65C), a script's picture while its flag is set (0x39616) */
+export function songCalls(now: { hoardBefore: boolean; hoard: boolean; flag: number; picture: boolean; sang: boolean }): { calls: number[]; sang: boolean } {
+  const calls = now.hoard !== now.hoardBefore ? [now.hoardBefore ? 0xff : 16] : [];
+  let sang = now.flag !== 0 && now.sang;
+  if (now.flag !== 0 && now.picture && !sang) {
+    sang = true;
+    calls.push(16);
+  }
+  return { calls, sang };
+}
+
+export type TitleSong = 'due' | 'playing' | 'done';
+
+/** the title song (0x2ED3E): over the first choice of a new game once sound may play; ours to stop it there */
+export function titleSong(phase: TitleSong, starting: boolean, unlocked: boolean): { phase: TitleSong; call?: number } {
+  if (phase === 'due' && starting && unlocked) return { phase: 'playing', call: 13 };
+  if (phase === 'playing' && !starting) return { phase: 'done', call: 0xff };
+  return { phase };
+}

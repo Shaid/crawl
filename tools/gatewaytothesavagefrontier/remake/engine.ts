@@ -25,6 +25,7 @@ import {
   pictureCommand, typedNumber, typedText, yesNoFlags, type Picture, type Task, type WallBindings,
 } from './host.ts';
 import { passClock, type Unported } from '../camp.ts';
+import { songCalls } from './sound.ts';
 import { moveSounds } from '../sound.ts';
 import { lookAhead } from '../overland.ts';
 import { doorAt } from '../view.ts';
@@ -507,10 +508,12 @@ function hostFor(s: State, ev: Ev[]): VmHost {
             stub(s, ev, 'combat');
             return;
           }
-          if (area(s, 0x4cfc) === 1) { setArea(s, 0x4cfc, 0); enter(s, ev, 'vault'); }
-          else if (word(s, 0x7f6c) === 1) { setWord(s, 0x7f6c, 0); enter(s, ev, 'shop'); }
-          else if (word(s, 0x7ee2) === 1) { setWord(s, 0x7ee2, 0); enter(s, ev, 'temple'); }
-          else enter(s, ev, 'treasure');
+          const place: Place = area(s, 0x4cfc) === 1 ? 'vault' : word(s, 0x7f6c) === 1 ? 'shop' : word(s, 0x7ee2) === 1 ? 'temple' : 'treasure';
+          if (place === 'vault') setArea(s, 0x4cfc, 0);
+          else if (place === 'shop') setWord(s, 0x7f6c, 0);
+          else if (place === 'temple') setWord(s, 0x7ee2, 0);
+          for (const [a, value] of encounterWords(place, word(s, 0x7eca))) setWord(s, a, value);
+          enter(s, ev, place);
           return;
         }
         case 'program':
@@ -725,18 +728,26 @@ function beginFight(s: State, ev: Ev[]): boolean {
 
 const atTreasure = (s: State) => (s.wait?.kind === 'trade' && s.wait.place === 'treasure') || s.fight?.asking === 'treasure';
 
-/** the songs the game asks for around a command: a treasure (0x3A65C), a script's picture (0x39616) */
+/** the songs the game asks for around a command */
 function songSounds(s: State, hoard: boolean, ev: Ev[]): void {
-  if (atTreasure(s) !== hoard) ev.push({ type: 'sound', n: hoard ? 0xff : 16 });
-  if (!area(s, 0x4cff)) s.sang = false;
-  else if (s.picture && !s.sang) {
-    s.sang = true;
-    ev.push({ type: 'sound', n: 16 });
-  }
+  const songs = songCalls({ hoardBefore: hoard, hoard: atTreasure(s), flag: area(s, 0x4cff), picture: !!s.picture, sang: !!s.sang });
+  s.sang = songs.sang;
+  for (const n of songs.calls) ev.push({ type: 'sound', n });
 }
 
 function fightSounds(f: Fight, ev: Ev[]): void {
   for (const n of f.sounds.splice(0)) ev.push({ type: 'sound', n });
+}
+
+/**
+ * The party words the game leaves after an encounter with no monsters (0x2D964):
+ * a treasure goes through the routine that ends a fight (0x3AC34), which clears
+ * the fight's words; a shop, temple or vault does not. The search word keeps
+ * only its first bit after any of them.
+ */
+export function encounterWords(place: Place, search: number): [number, number][] {
+  const cleared = place === 'treasure' ? [0x7ec7, 0x7f70, 0x7f71, 0x7f72, 0x7ee3, 0x7ee6] : [];
+  return [...cleared.map((a): [number, number] => [a, 0]), [0x7eca, search & 1]];
 }
 
 /** what the game writes for the script when a fight is over (0x3AC34) */

@@ -93,40 +93,61 @@ const MENU_Y = 188;
 const WINDOW_ROWS = 6;
 const COLUMNS = 38;
 
-/** the choices on the gold bar, or in the text rows above it when they do not fit */
-function menu(screen: Canvas8, v: View, spots: Spot[], lines: string[]): void {
+/** a row of choices standing above the bar: its text and where each choice is in it */
+interface ChoiceRow { text: string; parts: { from: number; length: number; index: number }[] }
+
+/** the choices on the gold bar, or, when they do not fit, returned packed into rows for the text above it */
+function menu(screen: Canvas8, v: View, spots: Spot[]): ChoiceRow[] {
   const list = choices(v.wait);
   const labels = list.map((c, i) => (c.label.toUpperCase().startsWith(c.key) ? c.label : `${i + 1} ${c.label}`));
-  const across = labels.join(' ').length <= COLUMNS;
-  let col = 1;
-  labels.forEach((label, index) => {
-    const pick: Cmd = { kind: 'choose', index };
-    if (across) {
+  if (labels.join(' ').length <= COLUMNS) {
+    let col = 1;
+    labels.forEach((label, index) => {
       const x = (col + 1) * 8;
       if (x + 8 * label.length > SCREEN.width) return;
       screen.print(x, MENU_Y, 4, 1, label);
       screen.print(x, MENU_Y, 19, 1, label.slice(0, 1));
-      spots.push({ x0: x, x1: x + 8 * label.length, y: MENU_Y, pick });
+      spots.push({ x0: x, x1: x + 8 * label.length, y: MENU_Y, pick: { kind: 'choose', index } });
       col += label.length + 1;
-    } else lines.push(`${index + 1} ${list[index].label}`);
+    });
+    return [];
+  }
+  const rows: ChoiceRow[] = [];
+  list.forEach((c, index) => {
+    const entry = `${index + 1} ${c.label}`.slice(0, COLUMNS);
+    let row = rows[rows.length - 1];
+    if (!row || row.text.length + 2 + entry.length > COLUMNS) rows.push((row = { text: '', parts: [] }));
+    else row.text += '  ';
+    row.parts.push({ from: row.text.length, length: entry.length, index });
+    row.text += entry;
+  });
+  return rows;
+}
+
+/** rows of text and of choices from text row `top` down; the choices can be clicked */
+function rows(screen: Canvas8, spots: Spot[], top: number, list: (string | ChoiceRow)[]): void {
+  list.forEach((l, i) => {
+    const y = (top + i) * 8;
+    screen.print(8, y, 15, 0, typeof l === 'string' ? l : l.text);
+    if (typeof l === 'string') return;
+    for (const p of l.parts) spots.push({ x0: 8 + 8 * p.from, x1: 8 + 8 * (p.from + p.length), y, pick: { kind: 'choose', index: p.index } });
   });
 }
 
-/** text in the window at the foot; numbered choice lines are clickable */
+/** text in the window at the foot */
 function talk(screen: Canvas8, v: View, spots: Spot[], typed: string): void {
-  const asked: string[] = [];
-  menu(screen, v, spots, asked);
-  const own = prompt(v.wait, typed);
-  const tail = [...wrap(own, COLUMNS), ...asked].slice(-WINDOW_ROWS);
+  const asked = menu(screen, v, spots);
+  let own = prompt(v.wait, typed);
+  // "Press Return" stands on the empty bar, so that a full page of text is seen whole
+  if (v.wait && !v.wait.options?.length && own === 'Press Return') {
+    screen.print(16, MENU_Y, 4, 1, own);
+    own = '';
+  }
+  const tail = [...(own ? wrap(own, COLUMNS) : []), ...asked].slice(-WINDOW_ROWS);
   const room = WINDOW_ROWS - tail.length;
   const shown = room > 0 ? v.lines.flatMap((l) => wrap(l, COLUMNS)).slice(-room) : [];
   shown.forEach((l, i) => screen.text(1, 17 + i, 10, l));
-  tail.forEach((l, i) => {
-    const y = (17 + shown.length + i) * 8;
-    screen.print(8, y, 15, 0, l);
-    const n = asked.includes(l) ? parseInt(l, 10) : 0;
-    if (n) spots.push({ x0: 8, x1: 8 + 8 * l.length, y, pick: { kind: 'choose', index: n - 1 } });
-  });
+  rows(screen, spots, 17 + shown.length, tail);
 }
 
 function party(screen: Canvas8, v: View): void {
@@ -152,10 +173,15 @@ function page(screen: Canvas8, art: ScreenArt, v: View, spots: Spot[], typed: st
   const s = v.sheet!;
   screen.frame('plain');
   screen.text(1, 1, 15, s.title.slice(0, COLUMNS));
+  // the foot first: choices, then the note over them; the page has the rows above
+  const asked = menu(screen, v, spots);
+  const tail = [...wrap(prompt(v.wait, typed), COLUMNS).filter(Boolean), ...asked].slice(-6);
+  const note = s.note ? wrap(s.note, COLUMNS).slice(0, 2) : [];
+  const bottom = 23 - tail.length - note.length;
   let row = 3;
-  for (const l of s.lines.flatMap((line) => wrap(line, COLUMNS))) if (row < 21) screen.text(1, row++, 10, l);
+  for (const l of s.lines.flatMap((line) => wrap(line, COLUMNS))) if (row < bottom) screen.text(1, row++, 10, l);
   if (s.page !== 'sheet') {
-    const room = Math.max(1, 21 - row);
+    const room = Math.max(1, bottom - row);
     // a window of rows around the chosen one
     const first = Math.max(0, Math.min(s.selected - (room >> 1), s.items.length - room));
     s.items.slice(first, first + room).forEach((name, i) => {
@@ -170,18 +196,8 @@ function page(screen: Canvas8, art: ScreenArt, v: View, spots: Spot[], typed: st
     stamp(screen, art.combat?.bodies[s.figure.body], 272, 24, false, s.figure.colours);
     stamp(screen, art.combat?.heads[s.figure.head], 272, 24, false, s.figure.colours);
   }
-  screen.text(1, 21, 14, s.note.slice(0, COLUMNS));
-  const asked: string[] = [];
-  menu(screen, v, spots, asked);
-  // choices too long for the bar stand in the rows above it
-  const tail = [...wrap(prompt(v.wait, typed), COLUMNS), ...asked].filter(Boolean).slice(-6);
-  if (tail.length) screen.fill(8, (22 - tail.length + 1) * 8, 312, 184, 0);
-  tail.forEach((l, i) => {
-    const y = (23 - tail.length + i) * 8;
-    screen.print(8, y, 15, 0, l);
-    const n = asked.includes(l) ? parseInt(l, 10) : 0;
-    if (n) spots.push({ x0: 8, x1: 8 + 8 * l.length, y, pick: { kind: 'choose', index: n - 1 } });
-  });
+  note.forEach((l, k) => screen.text(1, bottom + k, 14, l));
+  rows(screen, spots, 23 - tail.length, tail);
 }
 
 /** a picture onto the screen; `left`: mirrored, as the game turns those facing west */
@@ -240,8 +256,7 @@ function battlefield(screen: Canvas8, art: ScreenArt, v: View, spots: Spot[]): v
   });
   const lines = (fight.list.length ? [] : fight.log).flatMap((l) => wrap(l, 16));
   for (const l of lines.slice(-Math.max(0, 22 - row))) panel(l, 10);
-  const asked: string[] = [];
-  if (!fight.list.length) menu(screen, v, spots, asked);
+  if (!fight.list.length) menu(screen, v, spots);
   if (v.wait && !v.wait.options?.length) screen.print(8, MENU_Y, 15, 0, 'Press Return');
 }
 
@@ -278,5 +293,7 @@ export function composeScreen(art: ScreenArt, v: View, typed: string): Screen {
   party(screen, v);
   screen.text(17, 15, 15, placeLine(v).slice(0, 22));
   talk(screen, v, spots, typed);
+  // a lost game takes no key: say where to go from here
+  if (v.over) screen.print(16, MENU_Y, 4, 1, 'Game over. Use New game or Load.');
   return { pixels: screen.pixels, spots, window: true };
 }

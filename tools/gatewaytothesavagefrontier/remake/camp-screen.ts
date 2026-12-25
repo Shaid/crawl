@@ -91,6 +91,12 @@ export function campOptions(ctx: CampContext, w: CampWait): string[] {
 }
 
 export function campView(ctx: CampContext, w: CampWait): SheetView {
+  const view = campPage(ctx, w);
+  if (view.page === 'items' && !view.items.length && !view.note) view.note = 'Nothing here for this one.';
+  return view;
+}
+
+function campPage(ctx: CampContext, w: CampWait): SheetView {
   const c = ctx.members[w.member];
   const names = (ids: number[]) => ids.map((id) => spellName(ctx, id)).join(', ') || 'none';
   const base = { title: `Camp - ${nameOf(c.record)}`, note: w.note, selected: w.item, items: [] as string[], lines: [] as string[] };
@@ -104,7 +110,7 @@ export function campView(ctx: CampContext, w: CampWait): SheetView {
     case 'memorise':
       return {
         ...base, page: 'items', lines: [`to memorise: ${names(pendingOf(c))}`],
-        items: choosable(ctx, c).map((s) => `level ${spellRow(ctx.spells, s.id)[1]}  ${spellName(ctx, s.id)}  (${s.free} free)`),
+        items: choosable(ctx, c).map((s) => `level ${spellRow(ctx.spells, s.id)[1]} ${spellName(ctx, s.id)} (${s.free} free)`),
       };
     case 'scribe':
       return { ...base, page: 'items', lines: [`to copy: ${names(marked(ctx, c))}`], items: onScrolls(ctx, c).map((e) => `level ${spellRow(ctx.spells, e.id)[1]}  ${spellName(ctx, e.id)}${e.marked ? '  *' : ''}`) };

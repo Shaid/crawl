@@ -15,7 +15,6 @@ Single status surface for this game (Amiga only). See
 | gsf-combat | open | Fights indoors and out are played in the remake; open are clouds, View/Speed, a treasure menu like `0x3A65C`; the screen is code grade | data-structure.md 17, 18; remake-plan.md "Fights" | 2026-12-26 game-re |
 | gsf-temple-party | open | The scroll question on a sale `0x30192` | data-structure.md 20-21, 23.2, 24, 31.4, 33.4; remake-plan.md "Play bot" | 2026-12-26 game-re |
 | gsf-remake-play-check | blocked:a play of the opening in the running game | The remake (rounds 1-4) is not compared with the game: text layout and paging, encounter sprites, when pictures are cleared, the hit points shown | remake-plan.md "Where it stands" | 2026-12-25 game-re |
-| gsf-remake-after-combat | open | A dungeon fight writes the script's words (code grade); what scripts read after a shop or temple, and after outdoor fights, is not done | data-structure.md 17; remake-plan.md "Deliberate differences" | 2026-12-25 game-re |
 | gsf-walker-outdoor | open | The walker page still shows the outdoor levels 21-26 as mazes; it should draw the tile map | data-structure.md 22 | 2026-12-26 game-re |
 | gsf-cloud-cold | open | Cloud on ground of kind `0x1C` (spell `0x5B`, level 5: no party can memorise it) | data-structure.md 29, 32.1 | 2026-12-26 game-re |
 | gsf-item-spell-98 | open | The one item spell not ported (one item): targets from the line routine `0x3D424` | data-structure.md 32.1 | 2026-12-26 game-re |

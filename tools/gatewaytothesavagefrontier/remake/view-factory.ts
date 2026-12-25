@@ -9,7 +9,7 @@ import { fromBase64, type GameJson, type PictureJson } from './data.ts';
 import { keptRoster, type Cmd, type State, type View } from './engine.ts';
 import { composeScreen, SCREEN, WINDOW, type ScreenArt, type Spot } from './game-screen.ts';
 import { keyWhileWaiting } from './screen.ts';
-import { GatewaySound } from './sound.ts';
+import { GatewaySound, titleSong, type TitleSong } from './sound.ts';
 import type { Ev } from './engine.ts';
 
 export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> {
@@ -33,7 +33,7 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
   let stamp = (ctx.state() as State).rosterStamp;
   let typed = '';
   /** the title's song has been asked for, and not yet stopped */
-  let title: 'due' | 'playing' | 'done' = 'due';
+  let title: TitleSong = 'due';
   let now: View | null = null;
   let last = '';
   /** clickable lines of the screen last drawn */
@@ -111,10 +111,10 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
         ctx.store?.set('roster', keptRoster(state));
       }
       const v = now;
-      // the game's title song (0x2ED3E): over the first choice of a new game; ours to stop it there
       const starting = state.wait?.kind === 'make' && state.wait.page === 'start';
-      if (title === 'due' && starting && ctx.audio?.unlocked) { sound.call(13); title = 'playing'; }
-      else if (title === 'playing' && !starting) { sound.call(0xff); title = 'done'; }
+      const song = titleSong(title, starting, !!ctx.audio?.unlocked);
+      title = song.phase;
+      if (song.call !== undefined) sound.call(song.call);
       const key = JSON.stringify([v.block, v.map, v.x, v.y, v.facing, v.walls, v.words, v.hour, v.picture, v.lines, v.wait, v.party, v.current, v.sheet, v.fight, typed])
         + (v.planes ? v.planes.subarray(0x300).join('') : '');
       if (key === last) return;

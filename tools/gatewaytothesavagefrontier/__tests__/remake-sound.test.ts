@@ -1,6 +1,7 @@
 /** remake/sound.ts: the requests as sound, on made-up samples and waves. */
 import { describe, expect, it } from 'vitest';
-import { pieces, Queue } from '../remake/sound.ts';
+import { encounterWords } from '../remake/engine.ts';
+import { pieces, Queue, songCalls, titleSong } from '../remake/sound.ts';
 import { SamplePlayer, tone } from '../sound.ts';
 
 const waves = [18, 54, 108].map((n) => Uint8Array.from({ length: n }, (_, i) => (i < n / 2 ? 0x40 : 0xc0)));
@@ -50,5 +51,38 @@ describe('the sound queue', () => {
     const q = new Queue();
     for (let i = 0; i < 100; i++) q.add([{ voices: [], seconds: 1 }]);
     expect(q.seconds).toBe(6);
+  });
+});
+
+describe('the songs the engine and the view ask for', () => {
+  const quiet = { hoardBefore: false, hoard: false, flag: 0, picture: false, sang: false };
+
+  it('plays over a treasure from its opening to its close', () => {
+    expect(songCalls({ ...quiet, hoard: true }).calls).toEqual([16]);
+    expect(songCalls({ ...quiet, hoardBefore: true, hoard: true }).calls).toEqual([]);
+    expect(songCalls({ ...quiet, hoardBefore: true }).calls).toEqual([0xff]);
+  });
+
+  it('sings once for a picture while the script’s flag is set', () => {
+    expect(songCalls({ ...quiet, picture: true })).toEqual({ calls: [], sang: false });
+    const first = songCalls({ ...quiet, flag: 1, picture: true });
+    expect(first).toEqual({ calls: [16], sang: true });
+    expect(songCalls({ ...quiet, flag: 1, picture: true, sang: first.sang })).toEqual({ calls: [], sang: true });
+    expect(songCalls({ ...quiet, sang: true }).sang).toBe(false);
+  });
+
+  it('holds the title song until sound may play and stops it after the first choice', () => {
+    expect(titleSong('due', true, false)).toEqual({ phase: 'due' });
+    expect(titleSong('due', true, true)).toEqual({ phase: 'playing', call: 13 });
+    expect(titleSong('playing', true, true)).toEqual({ phase: 'playing' });
+    expect(titleSong('playing', false, true)).toEqual({ phase: 'done', call: 0xff });
+    expect(titleSong('done', true, true)).toEqual({ phase: 'done' });
+  });
+});
+
+describe('the words left after an encounter with no monsters', () => {
+  it('a treasure clears the fight’s words, the other places keep them', () => {
+    expect(encounterWords('treasure', 3)).toContainEqual([0x7ec7, 0]);
+    for (const place of ['shop', 'temple', 'vault'] as const) expect(encounterWords(place, 3)).toEqual([[0x7eca, 1]]);
   });
 });
