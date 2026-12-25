@@ -702,6 +702,23 @@ ITEM.DAT: u16 count, records, u16 name count, names. The loader (0x68BE2) marks 
 The portrait number and the rest of the record are not mapped. DS:9317 is the current member; DS:EE3A what the right
 half of the screen shows (0 the party panel).
 
+## Saved game: `EOBDATA%d.SAV` (harness for the first three blocks)
+
+46,891 bytes, read by `START.EXE` at 0x6BE50 in this order (sizes: the longword table at DS:1346).
+
+| Offset | Size | Field | Notes |
+|--------|------|-------|-------|
+| 0 | 20 | description | text |
+| 20 | 2,070 | six member records of 345 bytes | loaded to DS:E608; the portrait pointer at +0x35 is rebuilt from the portrait number +0x24 (>= 0: `CHARGENA.CPS` cell, ten a row; < 0: `OUTPORTS.CPS`) |
+| 2,090 | 92 | party block | DS:6DCE: level, sub-level, square, facing, pointer's item |
+| 2,182 | 8,400 | 600 item records | DS:71CA; names stay those of `ITEM.DAT` |
+| 10,582 | 36,210 | stored levels | written to `LEVELS.TMP`; format not decoded |
+| 46,792 | 3 | DS:65FC, 65FA, E4C5 | the third is the hit-point bar setting (code) |
+| 46,795 | 96 | DS:979E | flags (code) |
+
+The loader changes none of the member records (but the portrait pointers), the party block or the items
+(`rules_oracle/save.py`, digests; member timers at +0x113 are relative to the clock, zero in the harness).
+
 ## Not extracted this session (remaining open items)
 
 | Item | Notes |

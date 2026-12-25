@@ -145,3 +145,35 @@ masks; 60 whole parties on the program's tables and the user's items, by hash). 
 
 It differs from the first game's (`tools/eotb/create.ts`) in record layout, experience, the hit point routine and the
 gear, so it is a port of its own.
+
+## 12. The party panel and the character page (harness)
+
+`tools/eotb2/{party,party-draw}.ts` against `rules_oracle/party.py` (`vectors/party.json.gz`: 120 draws with 2,981
+calls, 500 clicks, 250 armour classes, made-up members and items). Drawing is compared call by call, not by pixels.
+
+- Data segment: view `EE3A` (0 panel, 1 carried things, 2 figures), current member `9317`, member whose name waits
+  for a second click `EE20` (-1 none), hit points as bars `E4C5`.
+- Button records at `39B8` (`0x3C` bytes; rectangle `+0x1E`, argument `+0x38`). The lists are far pointers at `5038`:
+  entries 0..37 the panel, 92..138 the carried-things page, 139..157 the figures (which list a view uses is code grade;
+  54..91 and 158..250 are the lists with a spell book open, not ported).
+- Handlers (segment `1BB3`): portrait `003D` opens the page; hand `03CA` (the lower hand from the height in the word
+  table `350C`); name `026C` changes two records over whole; `00C9` / `010E` previous / next member; `0195` turns
+  between carried things and figures; portrait on the page `01F2` closes; slot `01CE` -> `1CBE:0CB7`.
+- Slot rules `1CBE:0B90`: the mask of the item's type (word 0) against the table `2362` for the slot; a cursed item in
+  a hand stays; slot 17 asks whether the class may use the item. Slot 16 is the quiver (a list). A hand click on a
+  thing that does not fit changes nothing but still recalculates the armour class.
+- Armour class `1F55:0CF7`: the dexterity table `32E8` plus 10; armour, shield hand and the fourth slot of the list
+  `5540` add their type's modifier less the item's bonus; of the two rings only the better bonus, and only while the
+  armour has none; the shield effect (`+145`) caps at its own class or is cleared; `+149` bit 8 caps at 4, bit
+  `4000h` adds a third of a level above five (that level routine is not ported); never below -10.
+- The box's edge is drawn in solid colour by party and member effects, in dashes when two kinds are on.
+- Empty hands are item icons 85 and 86 (103 for the upper hand with a party flag).
+
+Not established: the right button on a hand (using), the box of a member struck (`+14D`, `+14E`: drawn nowhere in the
+remake), the button at (236,37) on the page, the spell book pages, the program's tints.
+
+## 13. Starting with a saved party
+
+The remake's new game reads `EOBDATA0.SAV` (`save.ts`, data-structure "Saved game"), keeps the six member records and
+copies what they carry into free records of a fresh `ITEM.DAT`, and starts at the new-game square. That is the
+remake's choice; the program's own load resumes the whole save including the stored levels, which is not ported.

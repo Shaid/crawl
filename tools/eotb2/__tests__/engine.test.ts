@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { H } from '../items.ts';
+import { recalcArmor } from '../party.ts';
+import { parseSave } from '../save.ts';
 import { B } from '../remake/rules.ts';
-import { BAG, button, makeEotb2Engine } from '../remake/engine.ts';
+import { button, makeEotb2Engine } from '../remake/engine.ts';
 import { extract } from '../remake/extract.ts';
 import { parseGfx, parseLevels } from '../remake/shell-entry.ts';
 
@@ -58,10 +60,18 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
             expect(g.u16(g.block(b) + 6) === g.u16(H.hand)).toBe(false);
             const back = engine.restore(world, engine.save(st));
             expect(engine.view(back).held).toBe(held);
-            const bag = { kind: 'press' as const, x: BAG.x + 2, y: BAG.y + 2 };
-            engine.step(back, [bag]);
-            expect([engine.view(back).held, engine.view(back).bag]).toEqual([null, 1]);
-            engine.step(back, [bag]);
+            // into the first member's pack and out again, by presses
+            const tap = (i: number) => { const q = button(world.ds, i); engine.step(back, [{ kind: 'press', x: q.x + 2, y: q.y + 2 }]); };
+            const inv = (slot: number) => back.g.u16(0xe608 + 0xdd + 2 * slot);
+            tap(10);                                          // the portrait
+            expect(engine.view(back).page).toBe(1);
+            const free = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].find(n => !inv(n))!;
+            tap(22 + free);
+            expect([engine.view(back).held, inv(free) > 0]).toEqual([null, true]);
+            tap(22 + free);
+            expect([engine.view(back).held, inv(free)]).toEqual([held, 0]);
+            tap(49);
+            expect(engine.view(back).page).toBe(0);
             engine.step(back, [press]);
             expect([engine.view(back).held, back.g.u16(back.g.block(b) + 6) > 0]).toEqual([null, true]);
             break;
@@ -70,6 +80,53 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
       }
     }
     expect(done).toBe(1);
+  });
+  it('starts with the saved party, or stand-ins without a saved game; names change places and hands give', async () => {
+    const world = await engine.load(files, 'dosvga');
+    for (const [save, who] of [[world.save, world.save ? 'saved' : 'stand-ins'], [null, 'stand-ins']] as const) {
+      const st = engine.newGame({ ...world, save }, 3), g = st.g;
+      expect(st.members).toBe(who);
+      const tap = (i: number, dy = 2) => { const q = button(world.ds, i); engine.step(st, [{ kind: 'press', x: q.x + 2, y: q.y + dy }]); };
+      const record = (c: number) => Buffer.from(g.d.slice(0xe608 + 0x159 * c, 0xe608 + 0x159 * (c + 1)));
+      const [a, b] = [record(0), record(1)];
+      tap(18);
+      tap(19);
+      expect([record(0).equals(b), record(1).equals(a)]).toEqual([true, true]);
+      // every member has boxes drawn, and a hand's thing can be taken and given back
+      expect(engine.view(st).panel.filter(o => o.op === 'shape' && o.shape.kind === 'portrait')).toHaveLength(4);
+      const c = [0, 1, 2, 3].find(n => g.u16(0xe608 + 0x159 * n + 0xdd))!, item = g.u16(0xe608 + 0x159 * c + 0xdd);
+      const ac = g.u8(0xe608 + 0x159 * c + 0x1f);
+      tap(14 + c);
+      if (!(g.u8(B.items + 14 * item + 2) & 0x20)) {
+        expect(g.u16(H.hand)).toBe(item);
+        tap(14 + c);
+        expect([g.u16(H.hand), g.u16(0xe608 + 0x159 * c + 0xdd), g.u8(0xe608 + 0x159 * c + 0x1f)]).toEqual([0, item, ac]);
+      }
+      tap(10);
+      tap(48);                                               // the figures
+      expect(engine.view(st).page).toBe(2);
+      expect(engine.view(st).panel.some(o => o.op === 'num')).toBe(true);
+      const again = engine.restore({ ...world, save }, engine.save(st));
+      expect(engine.view(again)).toEqual(engine.view(st));
+    }
+  });
+  it('brings the saved members with all they carry, and their armour class works out as stored', async () => {
+    const world = await engine.load(files, 'dosvga');
+    if (!world.save) return;
+    const st = engine.newGame(world, 1), g = st.g, saved = parseSave(world.save);
+    const u16 = (b: Uint8Array, o: number) => b[o]! | (b[o + 1]! << 8);
+    for (let c = 0; c < 4; c++) {
+      const m = 0xe608 + 0x159 * c;
+      for (let slot = 0; slot < 27; slot++) {
+        const was = u16(saved.members, 0x159 * c + 0xdd + 2 * slot), now = g.u16(m + 0xdd + 2 * slot);
+        expect(!!now).toBe(!!was);
+        // the same record but for its place in the lists
+        if (was) expect([...g.d.slice(0x71ca + 14 * now, 0x71ca + 14 * now + 6)]).toEqual([...saved.items.slice(14 * was, 14 * was + 6)]);
+      }
+      const ac = g.u8(m + 0x1f);
+      recalcArmor(g, c);
+      expect(g.u8(m + 0x1f)).toBe(ac);
+    }
   });
   it('every level enters and a save restores the same view', async () => {
     const world = await engine.load(files, 'dosvga');

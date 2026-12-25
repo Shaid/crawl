@@ -5,7 +5,7 @@ import type { Eotb2Event, Eotb2State, Eotb2World } from './engine';
 async function main() {
   const canvas = document.querySelector('canvas')!, hud = document.querySelector('#hud')!, log = document.querySelector('#log')!;
   const file = async (n: string) => new Uint8Array(await (await fetch(`/data/eotb2/dosvga/${n}`)).arrayBuffer());
-  const files = new Map(await Promise.all(['START.EXE', 'ITEM.DAT', 'ITEMTYPE.DAT'].map(async n => [n, await file(n)] as const)));
+  const files = new Map(await Promise.all(['START.EXE', 'ITEM.DAT', 'ITEMTYPE.DAT', 'EOBDATA0.SAV'].map(async n => [n, await file(n)] as const)));
   const engine = await eotb2Entry.bind!({ json: async <T>(p: string) => (await (await fetch(`${eotb2Entry.assetBase}/${p}`)).json()) as T });
   const world = await engine.load({ has: n => files.has(n), read: n => files.get(n), size: n => files.get(n)?.length ?? 0 }, 'dosvga') as Eotb2World;
   const q = new URLSearchParams(location.search);

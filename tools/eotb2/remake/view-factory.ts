@@ -1,13 +1,14 @@
 /**
  * The shell picture: the game's play screen page, the view (`tools/eotb/renderer.ts`, whose wall layer is checked
- * against START.EXE) with doors and decorations from `scene.ts` and the compass, and what the remake has not got,
- * said in words: the party and the rest.
+ * against START.EXE) with doors and decorations from `scene.ts`, the compass and the party's panel or pages
+ * (`paint.ts`), and what the remake has not got, said in words.
  */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { blit, parseWallSet, pointerShape, shrinkPicture, type WallSet, type WallSetJson } from '../../eotb/remake/draw';
 import { renderView } from '../../eotb/renderer.ts';
 import type { Facing } from '../../eotb/view-model.ts';
-import { BAG, type Eotb2View } from './engine';
+import { paintParty } from './paint';
+import type { Eotb2View } from './engine';
 import { parseGfx, type GfxJson } from './shell-entry';
 
 export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
@@ -48,11 +49,14 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       const set = sets.get(v.wallSet);
       if (set === undefined) load(v.wallSet);
       if (!set) return;
-      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.bag, mouse, v.walls.join('')]);
+      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.page, v.panel, mouse, v.walls.join('')]);
       if (key === last) return;
       last = key;
       const k = ctx.canvas.width / 320;
-      const screen = rgba(set, page, 320, 200);
+      const shown = page.slice(0, 64000), work = new Uint8Array(64000);
+      work.set(gfx.pages.INVENT?.subarray(0, 64000) ?? []);
+      paintParty(shown, work, { pages: gfx.pages, font: gfx.dats['FONT6.FNT'], portraits: v.portraits }, v.panel);
+      const screen = rgba(set, shown, 320, 200);
       for (const c of v.compass) {
         const s = v.shapes.get(c.ptr);
         if (s) blit(screen, set, gfx.pages[s.page], { x: s.x * 8, y: s.y, w: s.w * 8, h: s.h }, c.x, c.y, { x: 0, y: 0, w: 320, h: 200 });
@@ -78,16 +82,8 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
         c.fillText(t, x * k, y * k);
       };
       const box = (x: number, y: number, w: number, h: number, colour: string) => { c.fillStyle = colour; c.fillRect(x * k, y * k, w * k, h * k); };
-      for (let i = 0; i < 4; i++) {
-        const x = 184 + 68 * (i % 2), y = 6 + 52 * (i >> 1);
-        box(x, y, 60, 44, '#222');
-        text(`STAND-IN ${i + 1}`, x + 4, y + 8);
-        text('no character', x + 4, y + 20, '#aaa', 5);
-      }
-      box(BAG.x, BAG.y, BAG.w, BAG.h, '#222');
-      text(`STAND-IN BAG: ${v.bag}`, BAG.x + 4, BAG.y + 4);
       box(0, 177, 320, 23, '#000');
-      const lines = [...v.log, 'No monsters, camp or party yet.'].slice(-3);
+      const lines = [...v.log, 'No monsters, spells or camp yet.'].slice(-3);
       lines.forEach((t, i) => text(t, 4, 178 + 7 * i, i === lines.length - 1 ? '#aaa' : '#fff', 6));
       const p = mouse && pointerShape(set, gfx as unknown as Parameters<typeof pointerShape>[1], v.held);
       if (p && mouse) {

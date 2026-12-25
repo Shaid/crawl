@@ -80,8 +80,12 @@ Round 4: items (2026-12-26): floor and niches, the pointer, the script's questio
 (`dosvga/game-rules.md` § 10). Carried beyond the pointer: a labelled stand-in bag. Not done: throwing.
 
 Round 5, first step (2026-12-26): the character record and the rules of creation (`dosvga/game-rules.md` § 11); not
-wired into the engine, so the stand-ins and the bag are still there. Next: screens (creation, panel, character page),
-then the script's questions about characters.
+wired into the engine.
+
+Round 5, second step (2026-12-26): the party panel, both character pages, hands, pack, quiver, swapping and the armour
+class (`dosvga/game-rules.md` §§ 12-13); the party is that of `EOBDATA0.SAV`, or four stand-ins made by `create.ts`. The
+stand-in boxes and the bag are gone; saves are v4. Next: the script's questions about characters and the creation
+screens.
 
 ## After that
 

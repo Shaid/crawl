@@ -49,7 +49,7 @@ export function extract(dataDir: string, outDir: string): { levels: number; wall
     }));
   }
   // the pictures the object pass and the compass are cut from, and the decoration tables
-  const pages = new Set(['DECORATE', 'ITEML1', 'ITEMS1', 'ITEMICN']), dats = new Set<string>();
+  const pages = new Set(['DECORATE', 'ITEML1', 'ITEMS1', 'ITEMICN', 'INVENT', 'CHARGENA', 'OUTPORTS']), dats = new Set<string>();
   for (const l of levels) {
     const inf = new Uint8Array(Buffer.from(l.inf, 'base64'));
     for (const at of subLevels(inf)) {
@@ -63,7 +63,7 @@ export function extract(dataDir: string, outDir: string): { levels: number; wall
   }
   writeFileSync(join(outDir, 'gfx.json'), JSON.stringify({
     pages: Object.fromEntries([...pages].map(n => [n, b64(unpack(read(`${n}.CPS`)))])),
-    dats: Object.fromEntries([...dats].map(n => [n, b64(read(n))])),
+    dats: Object.fromEntries([...dats, 'FONT6.FNT'].map(n => [n, b64(read(n))])),
   }));
   writeFileSync(join(outDir, 'levels.json'), JSON.stringify({ levels }));
   writeFileSync(join(outDir, 'screen.json'), JSON.stringify({ playfield: b64(unpack(read('PLAYFLD.CPS'))) }));
