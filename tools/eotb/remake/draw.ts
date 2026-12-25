@@ -12,6 +12,7 @@ import type { Gfx } from './levels';
 import { BOOK, shrunk } from './play.ts';
 import { MEETING_TEXT } from './meeting-screen.ts';
 import { CAMP_PANEL } from './camp-screen.ts';
+import { paintCamp } from './camp-window.ts';
 import { drawCreation } from './create-render.ts';
 
 export interface WallSetJson { numTiles: number; palette: [number, number, number][]; tiles: number[][]; /** the tiles in the walls' colours (absent in older extractions) */ wallTiles?: number[][]; vmp: { header: number; backdrop: [number, boolean, boolean][][]; wallTiles: [number, boolean, boolean][][] } }
@@ -149,9 +150,13 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
     blit(out, set, gfx.pages.INVENT, { x: 176, y: 0, w: 144, h: 168 }, 176, 0, whole, false, true);
     if (m) {
       portrait(m.portrait, rect(49).x, rect(49).y);
-      texts.push({ x: 219, y: 6, s: m.name }, { x: 250, y: 17, s: `${m.hp} of ${m.max}` });
-      // the food bar, the remake's own: 64 pixels for a full stomach
-      for (let j = 0; j < 5; j++) for (let i = 0; i < 64; i++) out.data.set(i < (m.food * 64) / 100 ? [60, 170, 60, 255] : [40, 40, 60, 255], ((26 + j) * 320 + 248 + i) * 4);
+      texts.push({ x: 219, y: 6, s: m.name });
+      if (v.bars && gfx.font) paintCamp(out, set, gfx.font, v.bars);
+      else {
+        texts.push({ x: 250, y: 17, s: `${m.hp} of ${m.max}` });
+        // the remake's own bar when the data has none of the game's: 64 pixels for a full stomach
+        for (let j = 0; j < 5; j++) for (let i = 0; i < 64; i++) out.data.set(i < (m.food * 64) / 100 ? [60, 170, 60, 255] : [40, 40, 60, 255], ((26 + j) * 320 + 248 + i) * 4);
+      }
     }
     if (v.info) {                                          // the other side: the panel's lines are the remake's layout
       for (let j = 36; j < 148; j++) for (let i = 178; i < 318; i++) out.data.set([60, 52, 44, 255], (j * 320 + i) * 4);
@@ -195,7 +200,8 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
     texts.push({ x: c.x + 30, y: c.y - 1, s: 'close', light: true });
   }
   const window = v.create ?? v.camp;                 // the creation's lines only without its pictures
-  if (window) {                                          // the camp's and the creation's window: the remake's frame around the game's words
+  if (!v.create && v.camp?.window && gfx.font8) paintCamp(out, set, gfx.font8, v.camp.window.ops);
+  else if (window) {                                     // the camp's and the creation's window: the remake's frame around the game's words
     const fill = (x: number, y: number, w: number, h: number, c: number[]) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) out.data.set(c, (j * 320 + i) * 4); };
     fill(CAMP_PANEL.x, CAMP_PANEL.y, CAMP_PANEL.w, CAMP_PANEL.h, [60, 52, 44, 255]);
     window.title.forEach((s, i) => texts.push({ x: 6, y: 4 + 8 * i, s, light: true }));

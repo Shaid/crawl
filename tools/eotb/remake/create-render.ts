@@ -10,7 +10,7 @@ import type { CreateView } from './create-screen.ts';
 const W = 320, H = 200;
 
 /** text in the game's fonts with their drop shadow (182c:0898); `\r` begins a new line */
-function words(page: Uint8Array, font: Uint8Array, s: string, x: number, y: number, fg: number, bg: number, shadow: boolean): void {
+export function words(page: Uint8Array, font: Uint8Array, s: string, x: number, y: number, fg: number, bg: number, shadow: boolean): void {
   const height = font[258]!, width = font[259]!;
   const lines = s.split('\r');
   lines.forEach((line, n) => {

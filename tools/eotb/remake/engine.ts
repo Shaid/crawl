@@ -23,6 +23,7 @@ import { readDataSegment, readStart } from './exe.ts';
 import { actMeeting, meetingView, resumeMeeting, startMeeting, type Meeting, type MeetingView } from './meeting-screen.ts';
 import { MEETINGS } from '../meetings.ts';
 import { actCreate, createView, openCreation, type CreateScreen, type CreateView } from './create-screen.ts';
+import * as draw from '../camp-draw.ts';
 import { actCamp, campView, openCamp, restTick, spellName, type CampScreen, type CampView, type Resting } from './camp-screen.ts';
 
 export interface LevelFile { maze: Uint8Array; inf: Uint8Array }
@@ -89,6 +90,8 @@ export interface EotbView {
   members: (EotbMember | null)[];
   /** the inventory page of one member: the 27 slot icons */
   page: { char: number; icons: (number | null)[] } | null;
+  /** the page's hit points and food bar as the game draws them (`../camp-draw.ts`); null without the pictures' data */
+  bars: draw.CampOp[] | null;
   held: number | null;
   /** the words a hand shows for a blow that did nothing, -1 to -4, one or two lines each; read from the executable */
   markWords: string[][];
@@ -405,7 +408,7 @@ function view(st: EotbState): EotbView {
     compass,
     level, wallSet: headerName(st.world.levels[level - 1]!.inf, 14), x: block & 31, y: block >> 5, facing, walls: storeLevel(g).walls, vmp, doorAhead,
     ops, shapes: st.shapes,
-    members: members(g), page, pick: st.pick,
+    members: members(g), page, bars: page && st.world.gfx?.camp ? pageBars(g, st.world.gfx, char) : null, pick: st.pick,
     camp: campView(st), create: createView(st), meeting: meetingView(st),
     swap: st.swap === null ? null : { char: st.swap, word: dsText(g, 0x5d82) }, info: page && st.info ? infoLines(g, char) : null,
     markWords: [[0x5d61], [0x5d66], [0x5d6b, 0x5d71], [0x5d77, 0x5d7a]].map(lines => lines.map(at => cString(g, at))),
@@ -444,6 +447,12 @@ export function swapMembers(g: Game, a: number, b: number): void {
   spells.refreshTimers(g);
 }
 
+/** 2547:033f / 04a0: the colour behind an empty bar is set at run time (6513:0937), 0x85 in VGA */
+function pageBars(g: Game, gfx: Gfx, ch: number): draw.CampOp[] {
+  const c = draw.campContext(g, gfx.camp!, () => '', draw.VGA_COLOURS);
+  draw.pageBars(c, ch, 0x85);
+  return c.ops;
+}
 /** the numbers on the second side of the inventory page */
 function infoLines(g: Game, ch: number): string[] {
   const o = A.chars + CHARS.size * ch, listed = (table: number, i: number) => dsText(g, g.u16(table + 4 * i));

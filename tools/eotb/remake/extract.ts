@@ -10,7 +10,7 @@ import { parsePak } from './pak.ts';
 import { decompressLCW } from '../lcw.ts';
 import { parseInfLevelData } from '../decode-inf.ts';
 import { monsterPages } from './play.ts';
-import { readCreateTables, readDataSegment } from './exe.ts';
+import { readCampButtons, readCreateTables, readDataSegment } from './exe.ts';
 import type { GameText } from './levels.ts';
 
 /** the common Kyra bitmap header: u16 size, u16 type (0 raw, 4 LCW), u32 unpacked size, u16 palette size */
@@ -72,7 +72,7 @@ export function extract(dataDir: string, outDir: string): number {
   }
   const exe = readFileSync(join(dataDir, 'EOB.EXE'));
   writeFileSync(join(outDir, 'gfx.json'), JSON.stringify({ ...graphics(files), text: gameText(exe), meetings: meetingData(files, exe),
-    font: b64(readFileSync(join(dataDir, 'FONT6.FNT'))), font8: b64(readFileSync(join(dataDir, 'FONT8.FNT'))), create: readCreateTables(exe) }));
+    font: b64(readFileSync(join(dataDir, 'FONT6.FNT'))), font8: b64(readFileSync(join(dataDir, 'FONT8.FNT'))), create: readCreateTables(exe), camp: readCampButtons(exe) }));
   return LEVELS;
 }
 

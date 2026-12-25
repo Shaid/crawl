@@ -390,3 +390,26 @@ Not the game's, or not compared: the mark that shows where the keys stand, the t
 line, Esc as a step back, the name's cursor and which characters the name takes; the lists' polling (24ef:0274) and
 the press routine (26a5) are not ported, and pixels are not compared with a running game.
 
+
+## 19. Round 11: the camp's windows and the page's bars (*harness* unless marked)
+
+Port `tools/eotb/camp-draw.ts`, vectors `rules_oracle/camp_screen.py` (synthetic tables, words and members), test
+`__tests__/camp-draw.test.ts` (call for call, with a null control). The routines are compared as lists of the game's
+own drawing calls; pixels are not compared with the running game.
+
+| Routine | What it draws |
+|---|---|
+| `62a9:1153` / `1551` | a menu's window from the record at `DS:628C + 5n` (title, window, first button, count, title colour); buttons from segment `308E`, nine bytes each |
+| `1d1c:0c21` / `182c:09d5` | the two frames of a window or button: top and right in one colour, left and bottom in the other |
+| `62a9:13f7`, `243a` | a message in window 11; yes or no (up to the first press) |
+| `62a9:097a`, `0881` | memorising and praying: level buttons, the spell lines at `y = 50 + 9i`, what remains |
+| `62a9:1691` | the scrolls that may be copied (up to the first press) |
+| `62a9:0416` | the member choice: the names of those who cannot are covered; with one able member no window is shown |
+| `2547:028c`, `033f`, `04a0` | the character page's bar, hit points and food bar (food colour changes under 33 and under 20) |
+
+The colours are set by `6513:0937`; VGA: face `0x84`, light `0x82`, dark `0x87` (*code*). Camp text is FONT8, the
+character page FONT6 (*code*, seen to fit the pictures).
+
+Not from the game: the chequer over the names of those who cannot (the game cuts a shape from a picture page that was
+not traced), the key mark on a member's box, the hours' line during a rest, and `Preferences` / `Game Options`, which
+are drawn and do nothing.

@@ -27,6 +27,9 @@ class Screen(Emu):
                      ('2a72:02a6', 4)):
             self.handlers[lin(a)] = ('nothing', n)
         self.stubs = {}
+        # nothing of the program's data but the C library's table of format characters: what a routine reads and no
+        # poke set is 0, so no table of the game's can reach a vector
+        self.ds0 = bytes(0x883e) + self.ds0[0x883e:0x889e] + bytes(0x10000 - 0x889e)
         self.script, self.ops, self.spin_live = [], [], False
 
     def text_at(self, seg, ofs):

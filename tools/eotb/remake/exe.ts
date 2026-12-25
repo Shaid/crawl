@@ -37,3 +37,9 @@ export function readCreateTables(exe: Uint8Array): { buttons: number[][]; rects:
   });
   return { buttons: rows(0x3084, 17, 9), rects: rows(0x3080, 16, 4), hits: rows(0x306b, 42, 5, 8) };
 }
+
+/** the camp's buttons (segment 308e, nine bytes each: words, x, y, width, height, key, flags; `../camp-draw.ts`) */
+export function readCampButtons(exe: Uint8Array): number[][] {
+  const header = (exe[8]! | (exe[9]! << 8)) * 16;
+  return Array.from({ length: 36 }, (_, i) => Array.from(exe.subarray(header + 0x208e0 + 9 * i, header + 0x208e0 + 9 * i + 9)));
+}

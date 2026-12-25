@@ -5,6 +5,8 @@ import { resolve } from 'node:path';
 import { makeEotb1Engine, type EotbState, type EotbCmd } from '../remake/engine.ts';
 import { levelFiles, graphics, readPaks } from '../remake/extract.ts';
 import { parseGfx } from '../remake/levels.ts';
+import { readCampButtons } from '../remake/exe.ts';
+import { gameText } from '../remake/extract.ts';
 import { fileSetFromMap } from '../../remake/engine.ts';
 import { A } from '../rules.ts';
 
@@ -58,6 +60,30 @@ describe.skipIf(!have)('EOB1 resting in play', () => {
     rest(st);
     expect(st.camp).toBeNull();
     expect(spent(st)).toBe(12);
+  });
+
+  it('the buttons of the game\'s own window are what a click takes', () => {
+    const exe = readFileSync(resolve(dir, 'EOB.EXE'));
+    const gfx = { ...parseGfx(graphics(paks)), text: gameText(exe), camp: readCampButtons(exe), font8: new Uint8Array(readFileSync(resolve(dir, 'FONT8.FNT'))) };
+    const st = start();
+    st.world.gfx = gfx;
+    step(st, [{ kind: 'camp' }]);
+    const hits = () => eng.view(st).camp!.window!.hits;
+    const press = (h: { x: number; y: number }) => step(st, [{ kind: 'press', x: h.x + 2, y: h.y + 2 }]);
+    expect(hits().map(h => h.line)).toEqual([0, 1, 2, 3, 4]);
+    step(st, [{ kind: 'press', x: 300, y: 190 }]);          // beside every button
+    expect(st.camp?.at).toBe('menu');
+    press(hits()[2]!);                                      // pray
+    if (st.camp?.at === 'who') press(hits()[st.camp.members.indexOf(1)]!);
+    expect(st.camp?.at).toBe('memorise');
+    const levels = hits().filter(h => h.level !== undefined);
+    expect(levels.map(h => h.level)).toEqual([0, 1, 2, 3, 4]);
+    press(levels[1]!);
+    expect(st.camp?.at === 'memorise' && st.camp.w.level).toBe(1);
+    press(hits().at(-1)!);                                  // exit
+    expect(st.camp?.at).toBe('menu');
+    press(hits()[4]!);
+    expect(st.camp).toBeNull();
   });
 
   it('a game saved during a rest comes back at the camp menu', () => {

@@ -8,6 +8,7 @@ import { A, type Game } from '../rules.ts';
 import * as camp from '../camp.ts';
 import { I } from '../items.ts';
 import { SPELLS } from '../spells.ts';
+import { campHitAt, campWindow, type CampWindow } from './camp-window.ts';
 import { dsText, memberName, type EotbCmd, type EotbState } from './engine.ts';
 
 export type CampScreen =
@@ -18,7 +19,7 @@ export type CampScreen =
   | { at: 'ask'; id: number }
   | { at: 'rest' };
 export interface CampLine { text: string; right?: boolean }
-export interface CampView { title: string[]; lines: CampLine[]; cursor: number; /** where the first line is */ top?: number; /** how many of the lines can be picked, when not all */ choices?: number; portrait?: number }
+export interface CampView { title: string[]; lines: CampLine[]; cursor: number; /** where the first line is */ top?: number; /** how many of the lines can be picked, when not all */ choices?: number; portrait?: number; /** the game's own drawing of the camp's window */ window?: CampWindow }
 
 /** where the lines of the window are on the 320 x 200 screen */
 export const CAMP_PANEL = { x: 0, y: 0, w: 176, h: 170, top: 48, step: 9 } as const;
@@ -51,7 +52,9 @@ const MENU = [2, 3, 4, 5, 8] as const;                       // rest, memorise, 
 
 export function campView(st: EotbState): CampView | null {
   const v = campLines(st);
-  return v && { ...v, cursor: st.cursor };
+  if (!v) return null;
+  const window = campWindow(st, st.camp!, st.cursor, v.title.join(' '));
+  return { ...v, cursor: st.cursor, ...(window ? { window } : {}) };
 }
 function campLines(st: EotbState): Omit<CampView, 'cursor'> | null {
   const s = st.camp, g = st.g;
@@ -161,8 +164,18 @@ export function actCamp(st: EotbState, c: EotbCmd): void {
   }
   let k = keyLine(c);
   if (c.kind === 'press') {
-    const line = campLineAt(c.x, c.y);
-    k = line === null ? (c.right ? 'back' : null) : { line, right: c.right };
+    const window = campView(st)!.window;
+    if (window) {
+      const h = campHitAt(window, c.x, c.y);
+      if (h?.level !== undefined) {
+        if (s.at === 'memorise') camp.memoriseKey(g, s.w, camp.MEMORISE.level + h.level);
+        return;
+      }
+      k = h?.line === undefined ? (c.right ? 'back' : null) : { line: h.line, right: c.right };
+    } else {
+      const line = campLineAt(c.x, c.y);
+      k = line === null ? (c.right ? 'back' : null) : { line, right: c.right };
+    }
   }
   // the up and down keys move a cursor over the lines, the use key picks; the floor key X takes a spell back
   const lines = campView(st)!.lines.length || 1;
@@ -170,6 +183,7 @@ export function actCamp(st: EotbState, c: EotbCmd): void {
   if (c.kind === 'click') k = { line: st.cursor };
   if (c.kind === 'floor' && c.sub === 1) k = { line: st.cursor, right: true };
   if (!k) return;
+  if (s.at === 'menu' && s.note && c.kind === 'press') { st.camp = { at: 'menu' }; return; }   // the message goes first
   if (s.at === 'menu') {
     if (k === 'back') st.camp = null;
     else if ('line' in k) {

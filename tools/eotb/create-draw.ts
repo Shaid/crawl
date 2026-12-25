@@ -40,7 +40,10 @@ export function cstr(g: Game, at: number): string {
 /** the few things the game's `sprintf` is asked for here */
 export function format(f: string, ...args: (string | number)[]): string {
   let i = 0;
-  return f.replace(/%(0?)(\d*)([sd])/g, (_, zero: string, width: string) => String(args[i++]).padStart(Number(width || 0), zero ? '0' : ' '));
+  return f.replace(/%(-?)(0?)(\d*)([sd])/g, (_, left: string, zero: string, width: string) => {
+    const s = String(args[i++]);
+    return left ? s.padEnd(Number(width || 0)) : s.padStart(Number(width || 0), zero ? '0' : ' ');
+  });
 }
 const listed = (g: Game, table: number, i: number) => cstr(g, g.u16(table + 4 * i));
 
