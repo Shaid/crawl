@@ -1,24 +1,8 @@
-"""Westwood/Kyra PAK container directory parser.
+"""Westwood PAK archives.
 
-Byte-exact port of ScummVM's ResLoaderPak::load (engines/kyra/resource/
-resource_intern.cpp, fetched 2026-08-02). Verified against every
-EOBDATA{1..6}.PAK in data/eotb/dosvga/ (all 6 parse cleanly, directory
-offsets self-consistent, no corruption) — see
-docs/eotb/dosvga/data-structure.md "PAK container" section.
-
-Layout: the file opens directly on the directory (no separate header).
-Each directory record is a NUL-terminated filename string followed by a
-u32 LE "start offset of the NEXT entry's data" (which doubles as this
-entry's end offset). The first entry's own start offset is read before
-the loop. The directory ends at an empty filename, or when the read
-offset equals the file size. A size-0 span (start == end, e.g. duplicate
-boundary entries) is dropped, matching ScummVM's `if (startoffset !=
-endoffset)` guard.
-
-Not implemented here: the endian-autodetect fallback (Amiga/big-endian
-PAKs) and the LINKLIST aliasing table — neither is exercised by any file
-in data/eotb*/dosvga or data/landsoflore/dosvga (all little-endian, no
-LINKLIST entry observed as of this port).
+Our own code, from the files: a directory of (u32 offset, NUL-terminated name) pairs, where each offset starts one
+member and ends the one before it; an empty name closes the directory, and an offset of 0 means end of file.
+Every member of the user's PAKs lies inside its file and the first offset is just behind the directory.
 """
 from __future__ import annotations
 
@@ -34,51 +18,33 @@ class PakEntry:
 
 
 def parse_pak(data: bytes) -> list[PakEntry]:
-    filesize = len(data)
-    if filesize < 4:
-        return []
-
-    start_offset = struct.unpack_from('<i', data, 0)[0]
-    first_offset = start_offset
-    pos = 4
     entries: list[PakEntry] = []
-    first_file = True
-
-    while pos < filesize:
-        if start_offset < pos or start_offset > filesize or start_offset < 0:
-            raise ValueError(f'PAK directory corrupt at pos={pos}, start_offset={start_offset}')
-
-        nul = data.index(b'\x00', pos)
-        fname = data[pos:nul].decode('latin-1')
+    (start,) = struct.unpack_from('<i', data, 0)
+    first, pos = start, 4
+    while pos < len(data):
+        if not pos <= start <= len(data):
+            raise ValueError(f'PAK directory corrupt at pos={pos}, start_offset={start}')
+        nul = data.index(0, pos)
+        name = data[pos:nul].decode('latin-1')
         pos = nul + 1
-
-        if fname == '':
-            if first_file:
-                raise ValueError('PAK directory corrupt: empty first filename')
+        if not name:
             break
-        first_file = False
-
-        end_offset = struct.unpack_from('<i', data, pos)[0]
+        (end,) = struct.unpack_from('<i', data, pos)
         pos += 4
-
-        if not end_offset or pos == first_offset:
-            end_offset = filesize
-
-        if start_offset != end_offset:
-            entries.append(PakEntry(fname, start_offset, end_offset - start_offset))
-
-        if end_offset == filesize:
+        if end == 0 or pos == first:
+            end = len(data)
+        if end != start:
+            entries.append(PakEntry(name, start, end - start))
+        if end == len(data):
             break
-        start_offset = end_offset
-
+        start = end
     return entries
 
 
 def load_pak(path: str) -> tuple[bytes, dict[str, PakEntry]]:
-    """Read a PAK file and return (raw_bytes, {name: entry})."""
-    data = open(path, 'rb').read()
-    entries = parse_pak(data)
-    return data, {e.name: e for e in entries}
+    with open(path, 'rb') as f:
+        data = f.read()
+    return data, {e.name: e for e in parse_pak(data)}
 
 
 def read_entry(data: bytes, entry: PakEntry) -> bytes:

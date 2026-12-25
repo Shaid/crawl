@@ -541,14 +541,16 @@ closed. `view-model.ts`'s `rotateOffset` (cell-offset rotation) and
 self-consistent by construction but never checked against a real oracle for
 facings 1-3 (only facing 0/North was diagrammed from the VMP spec).
 
-**Oracle: ScummVM's own `devtools/create_kyradat/resources/eob1_amiga.h`**
-(fetched from `github.com/scummvm/scummvm`) — not the engine C++ source
-itself, but the literal, per-platform static-data tables the ScummVM team
-reverse-engineered from the real games and ships as readable C arrays,
-registered specifically for `{ kEoB1, kPlatformAmiga }`
-(`kEoB1DscBlockIndexAmigaProvider`, `kEoB1DscBlockMapAmigaProvider`, etc.) —
-i.e. this exact game and platform, not a DOS/PC98/FMTowns/SegaCD sibling's
-values. Transcribed into `tools/eotb/dsc-tables.ts`.
+**Source of the tables (2026-12-25):** `tools/eotb/dsc-tables.ts` is our own
+transcription of the integers in the game's executables; the Amiga `eob2` and
+the DOS `EOB.EXE` hold identical values. Amiga file offsets: block map 0x26a41
+(12 bytes), coords 0x26b7c (180 words BE), shape index 0x2ce72 (36 bytes), shape
+x 0x2ce96 (18 words BE). DOS data segment: 0x1991, 0x1d61, 0x70a8, 0x70cc.
+`readDscTables` reads either file; `__tests__/dsc-tables.test.ts` compares.
+
+> **Correction:** these values were first transcribed from a third-party
+> project's headers; the bullets below still name its symbols as a record of
+> that reading.
 
 - **`DSC_BLOCK_MAP`** (`kEoB1DscBlockMapAmiga`, `eob1_amiga.h:1420`, 12
   bytes) drives `KyraRpgEngine::generateBlockDrawingBuffer`

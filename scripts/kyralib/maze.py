@@ -1,13 +1,7 @@
-"""MAZ (dungeon level grid) decode, EOB DOS/VGA.
+"""Level maps, `.MAZ` (our own code, from the files).
 
-Ported from ScummVM's EoBCoreEngine::loadBlockProperties (engines/kyra/
-engine/scene_eob.cpp): `p = getBlockFileData(mazFile) + 6` then 1024 cells
-x 4 wall bytes (N/E/S/W), raw (uncompressed) file read — no LCW.
-
-Header (6 bytes, little-endian): width=32 (u16), height=32 (u16), tile-size
-flag=4 (u16) — verified against data/eotb/dosvga LEVEL1.MAZ: header bytes
-decode to exactly (32, 32, 4), and 6 + 1024*4 = 4102 matches the file's
-size exactly (no residue), for every LEVELn.MAZ in the corpus.
+u16 width, u16 height, u16 bytes per cell, then width x height cells of four wall numbers (north, east, south, west).
+The user's files are 32 x 32 and exactly 6 + 4096 bytes.
 """
 from __future__ import annotations
 
@@ -26,13 +20,10 @@ class MazeGrid:
     width: int
     height: int
     tile_size_flag: int
-    walls: np.ndarray  # (1024, 4) uint8, order N/E/S/W per ScummVM's wall[4]
+    walls: np.ndarray
 
 
 def parse_maz(data: bytes) -> MazeGrid:
-    width, height, tile_size_flag = struct.unpack_from('<3H', data, 0)
-    cells = data[HEADER_SIZE:HEADER_SIZE + width * height * 4]
-    if len(cells) != width * height * 4:
-        raise ValueError(f'MAZ cell data truncated: got {len(cells)}, expected {width * height * 4}')
-    walls = np.frombuffer(cells, dtype=np.uint8).reshape(width * height, 4)
-    return MazeGrid(width, height, tile_size_flag, walls)
+    width, height, per_cell = struct.unpack_from('<HHH', data, 0)
+    walls = np.frombuffer(data, np.uint8, width * height * 4, HEADER_SIZE).reshape(-1, 4)
+    return MazeGrid(width, height, per_cell, walls)

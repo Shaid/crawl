@@ -1,30 +1,11 @@
 /**
- * Eye of the Beholder II (Amiga) `ITEM.DAT` / `ITEMTYPE.DAT` decoder.
+ * Eye of the Beholder II (Amiga) `ITEM.DAT` and `ITEMTYPE.DAT`: the records of the DOS files (see
+ * scripts/kyralib/items.py) with their words stored big-endian.
  *
- * **Confirmed (2026-09-02): same `EoBItem`/`EoBItemType` record layout,
- * counts, and total size as EOB2 DOS/VGA's own files -- but every
- * multi-byte field is big-endian (Amiga-native), not DOS's little-endian.**
- * The two files are NOT byte-identical (`md5sum` differs, unlike `.DEC`/
- * `.DCR`) despite being byte-for-byte the *same size* (10,385 and 1,026
- * bytes respectively) -- this module resolves that: a whole-file
- * little-endian parse (the DOS reader, `scripts/kyralib/items.py`) fails
- * to land on EOF, while the identical field layout read big-endian lands
- * exactly on EOF with zero residue for both files, and the resulting
- * `numItems`/`numNames`/`numTypes` counts match DOS's own values exactly:
- *
- * - `ITEM.DAT` (10,385 bytes): `numItems=434` (BE) -> item table ends at
- *   `2+434*14=6078`; `numNames=123` (BE) at that offset -> name table
- *   `6078+2+123*35=10385` = file size exactly. First name decodes to
- *   `"Mouse Pointer"`, matching both EOB1 and EOB2 DOS's own convention.
- * - `ITEMTYPE.DAT` (1,026 bytes): `numTypes=64` (BE) -> `2+64*16=1026` =
- *   file size exactly.
- *
- * Record layout is a direct port of `EoBCoreEngine::loadItemDefs`
- * (`engine/items_eob.cpp:35-143`, shared code, already confirmed for both
- * EOB1 and EOB2 DOS -- `docs/eotb2/dosvga/data-structure.md` § "ITEM.DAT
- * / ITEMTYPE.DAT / TEXT.DAT"), field-for-field identical to
- * `scripts/kyralib/items.py`'s `parse_item_dat`/`parse_itemtype_dat`
- * except every multi-byte read uses big-endian instead of little-endian.
+ * Our own code, from the files: both end exactly at the last record.
+ *   ITEM.DAT      u16 count, 14-byte item records, u16 count, 35-byte NUL-padded names
+ *   ITEMTYPE.DAT  u16 count, 16-byte records
+ * The field names are this project's.
  */
 
 export interface EobItem {
@@ -57,77 +38,69 @@ export interface EobItemType {
   extraProperties: number;
 }
 
-function s8(v: number): number {
-  return v < 0x80 ? v : v - 0x100;
-}
-function s16be(data: Uint8Array, off: number): number {
-  const v = (data[off]! << 8) | data[off + 1]!;
-  return v < 0x8000 ? v : v - 0x10000;
-}
+const ITEM_BYTES = 14;
+const TYPE_BYTES = 16;
+const NAME_BYTES = 35;
 
-const ITEM_RECORD_SIZE = 14;
-const NAME_SIZE = 35;
-const ITEMTYPE_RECORD_SIZE = 16;
+const viewOf = (data: Uint8Array) => new DataView(data.buffer, data.byteOffset, data.byteLength);
+
+function mustEndAt(file: string, data: Uint8Array, end: number): void {
+  if (end !== data.length) throw new Error(`${file}: expected to land exactly on EOF (${data.length}), stopped at ${end}`);
+}
 
 export function decodeItemDat(data: Uint8Array): { items: EobItem[]; names: string[] } {
-  const numItems = (data[0]! << 8) | data[1]!;
-  let off = 2;
+  const view = viewOf(data);
+  const count = view.getUint16(0);
   const items: EobItem[] = [];
-  for (let i = 0; i < numItems; i++) {
+  for (let at = 2; items.length < count; at += ITEM_BYTES) {
     items.push({
-      nameUnid: data[off]!,
-      nameId: data[off + 1]!,
-      flags: data[off + 2]!,
-      icon: s8(data[off + 3]!),
-      type: s8(data[off + 4]!),
-      pos: s8(data[off + 5]!),
-      block: s16be(data, off + 6),
-      next: s16be(data, off + 8),
-      prev: s16be(data, off + 10),
-      level: data[off + 12]!,
-      value: s8(data[off + 13]!),
+      nameUnid: view.getUint8(at),
+      nameId: view.getUint8(at + 1),
+      flags: view.getUint8(at + 2),
+      icon: view.getInt8(at + 3),
+      type: view.getInt8(at + 4),
+      pos: view.getInt8(at + 5),
+      block: view.getInt16(at + 6),
+      next: view.getInt16(at + 8),
+      prev: view.getInt16(at + 10),
+      level: view.getUint8(at + 12),
+      value: view.getInt8(at + 13),
     });
-    off += ITEM_RECORD_SIZE;
   }
-  const numNames = (data[off]! << 8) | data[off + 1]!;
-  off += 2;
+  let at = 2 + count * ITEM_BYTES;
+  const nameCount = view.getUint16(at);
+  at += 2;
+  mustEndAt('ITEM.DAT', data, at + nameCount * NAME_BYTES);
   const names: string[] = [];
-  for (let i = 0; i < numNames; i++) {
-    const raw = data.subarray(off, off + NAME_SIZE);
-    const nul = raw.indexOf(0);
-    names.push(Buffer.from(raw.subarray(0, nul === -1 ? NAME_SIZE : nul)).toString('latin1'));
-    off += NAME_SIZE;
-  }
-  if (off !== data.length) {
-    throw new Error(`decodeItemDat: oracle check failed -- expected to land exactly on EOF (${data.length}), stopped at ${off}`);
+  for (; names.length < nameCount; at += NAME_BYTES) {
+    const field = data.subarray(at, at + NAME_BYTES);
+    const nul = field.indexOf(0);
+    names.push(String.fromCharCode(...(nul < 0 ? field : field.subarray(0, nul))));
   }
   return { items, names };
 }
 
 export function decodeItemTypeDat(data: Uint8Array): EobItemType[] {
-  const numTypes = (data[0]! << 8) | data[1]!;
-  let off = 2;
-  const types: EobItemType[] = [];
-  for (let i = 0; i < numTypes; i++) {
-    types.push({
-      invFlags: (data[off]! << 8) | data[off + 1]!,
-      handFlags: (data[off + 2]! << 8) | data[off + 3]!,
-      armorClass: s8(data[off + 4]!),
-      allowedClasses: s8(data[off + 5]!),
-      requiredHands: s8(data[off + 6]!),
-      dmgNumDiceS: s8(data[off + 7]!),
-      dmgNumPipsS: s8(data[off + 8]!),
-      dmgIncS: s8(data[off + 9]!),
-      dmgNumDiceL: s8(data[off + 10]!),
-      dmgNumPipsL: s8(data[off + 11]!),
-      dmgIncL: s8(data[off + 12]!),
-      unk1: data[off + 13]!,
-      extraProperties: (data[off + 14]! << 8) | data[off + 15]!,
-    });
-    off += ITEMTYPE_RECORD_SIZE;
-  }
-  if (off !== data.length) {
-    throw new Error(`decodeItemTypeDat: oracle check failed -- expected to land exactly on EOF (${data.length}), stopped at ${off}`);
-  }
-  return types;
+  const view = viewOf(data);
+  const count = view.getUint16(0);
+  mustEndAt('ITEMTYPE.DAT', data, 2 + count * TYPE_BYTES);
+  return Array.from({ length: count }, (_, i) => {
+    const at = 2 + i * TYPE_BYTES;
+    const byte = (offset: number) => view.getInt8(at + offset);
+    return {
+      invFlags: view.getUint16(at),
+      handFlags: view.getUint16(at + 2),
+      armorClass: byte(4),
+      allowedClasses: byte(5),
+      requiredHands: byte(6),
+      dmgNumDiceS: byte(7),
+      dmgNumPipsS: byte(8),
+      dmgIncS: byte(9),
+      dmgNumDiceL: byte(10),
+      dmgNumPipsL: byte(11),
+      dmgIncL: byte(12),
+      unk1: view.getUint8(at + 13),
+      extraProperties: view.getUint16(at + 14),
+    };
+  });
 }

@@ -100,9 +100,7 @@ equivalents of `.VCN`/`.VMP`.
 
 ## Kyra shared bitmap header (CPS/CMP/VCN)
 
-**Confirmed.** Port of `Screen::loadBitmap`
-(`engines/kyra/graphics/screen.cpp:3430-3477`). Implementation:
-`scripts/kyralib/format80.py`.
+**Confirmed.** Implementation: `scripts/kyralib/format80.py` (our own code, 2026-12-25).
 
 | Offset | Size | Field | Notes |
 |--------|------|-------|-------|
@@ -119,39 +117,28 @@ length mismatches, zero decode exceptions).
 
 ### LCW (Format80) decompression
 
-Byte-exact port of `Screen::decodeFrame4`
-(`engines/kyra/graphics/screen.cpp:2560-2607`) — the same "Format 80"
-algorithm documented for the Amiga port
-(`docs/eotb/amiga/data-structure.md`), confirmed identical between
-platforms. Independently cross-checked against a second, unrelated
-reimplementation already in this repo (`scripts/eotb3lib/cps.py`, itself
-checked against the open-source "ThirdEye" EOB3 port) — both produce the
-same opcode semantics.
+`tools/eotb/lcw.ts` and `scripts/kyralib/format80.py` are written from the
+unpacker in `EOB.EXE` (segment 1d9a offset 0x13) and checked against it under
+Unicorn (`tools/eotb/codec_oracle/`): 1,500 made-up streams, and every packed
+body of the DOS and Amiga Eye of the Beholder 1 and 2 files and the Lands of
+Lore PAKs, byte for byte. The routine writes no more than the size it is given
+(`EOBTITLE.CMP` carries commands past its 64,000 bytes).
 
-```
-while dst not full:
-    code = next byte
-    if code & 0x80 == 0:                    # short relative copy
-        len = min(remaining, (code>>4) + 3)
-        offs = ((code & 0xF) << 8) | next byte
-        copy len bytes from dst[dst_pos - offs]
-    elif code & 0x40:                        # 0xC0-0xFF
-        if code == 0xFE:                     # fill
-            len = u16 LE; val = next byte; fill len bytes with val
-        else:
-            if code == 0xFF: len = u16 LE     # long copy, else len = (code&0x3F)+3
-            offs = u16 LE (absolute dst position)
-            copy len bytes from dst[offs]
-    elif code != 0x80:                        # 0x80 < code < 0xC0: literal run
-        copy (code & 0x3F) bytes verbatim
-    else:                                      # code == 0x80: EOF
-        break
-```
+> **Correction (2026-12-25):** this section used to describe a port of another
+> project's decoder, with its pseudocode; that text is removed.
 
-**Verified:** 67/67 `.CPS`/`.CMP` files decode to exactly the header's
-declared `imgSize` with no truncation/overrun; `BRICK1.CPS` and
-`BRICK.VCN` (below) both render as legible, recognisable content (see
-"Rendering verification").
+| First byte c | Meaning (words little-endian) |
+|---|---|
+| `0cccpppp pppppppp` | copy c+3 bytes from p bytes behind the write position |
+| `0x80` | end |
+| `10cccccc` | c literal bytes |
+| `11cccccc pos` (0xC0-0xFD) | copy c+3 bytes from output position pos |
+| `0xFE count value` | fill |
+| `0xFF count pos` | copy count bytes from output position pos |
+
+The run-length method 3 (same executable, offset 0x113): c > 0 copies c bytes,
+c < 0 repeats the next byte -c times, c = 0 reads a word count (big-endian in
+DOS files, little-endian in the Amiga files), then the byte.
 
 ### Pixel layout (CPS/CMP)
 
@@ -635,8 +622,8 @@ fixed-width sequential stream read with no branching) — logged as
 
 ## ITEM.DAT / ITEMTYPE.DAT
 
-**Confirmed, byte-exact.** Port of `EoBCoreEngine::loadItemDefs`
-(`engine/items_eob.cpp:35-143`). The previous pass's stride search (8, 10,
+**Confirmed, byte-exact.** Implementation: `scripts/kyralib/items.py` (our own
+code, 2026-12-25; both files end exactly at the last record). The previous pass's stride search (8, 10,
 12, 15, 16, 20, 24, 25, 30 bytes) missed the actual record sizes — **14**
 bytes for `EoBItem` and **16** bytes for `EoBItemType` — because it
 miscounted the field list by hand instead of reading the reader function

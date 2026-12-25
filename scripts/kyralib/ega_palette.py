@@ -1,36 +1,22 @@
-"""EOB1 (DOS) EGA/CGA render-mode palette.
+"""The colours of the games' EGA mode (our own code).
 
-Ported from `Palette::_egaColors` (`engines/kyra/graphics/screen.cpp:4269-
-4276`) and `EoBEngine::_egaDefaultPalette` (`engines/kyra/resource/
-staticres_eob.cpp:1785-1787`), fetched 2026-08-02. See
-docs/eotb/dosvga/data-structure.md § "EGA render mode".
-
-Unlike VGA-mode CPS files (which resolve a per-file palette via the
-wall-set-stem name-match or an embedded palette), EOB1's `.EGA`/`.ECN`
-render-mode assets all share **one single, static, game-wide 16-colour
-palette** loaded once at `EoBEngine::init()` — no name-matching needed.
+EGA_COLORS are the 16 colours of the IBM EGA/CGA hardware. EGA_DEFAULT_PALETTE_INDICES is the 16-byte index table
+read from the user's `EOB.EXE` at file offset 0x26b37 (the same bytes are in Eye of the Beholder II's `START.EXE` at
+0x346ef). That the game uses it for the .EGA pictures is taken from the rendered result, not traced in its code.
 """
+from __future__ import annotations
+
 import numpy as np
 
-# Palette::_egaColors -- 16 x (R, G, B), each component already in the
-# engine's internal 0-63 VGA-DAC range (classic RGBI EGA hardware values
-# 0x00/0x55/0xAA/0xFF scaled by >>2).
+# bit 3 = intensity, bits 2-0 = red, green, blue; colour 6 is brown on IBM monitors
 EGA_COLORS = [
-    (0x00, 0x00, 0x00), (0x00, 0x00, 0xAA), (0x00, 0xAA, 0x00), (0x00, 0xAA, 0xAA),
-    (0xAA, 0x00, 0x00), (0xAA, 0x00, 0xAA), (0xAA, 0x55, 0x00), (0xAA, 0xAA, 0xAA),
-    (0x55, 0x55, 0x55), (0x55, 0x55, 0xFF), (0x55, 0xFF, 0x55), (0x55, 0xFF, 0xFF),
-    (0xFF, 0x55, 0x55), (0xFF, 0x55, 0xFF), (0xFF, 0xFF, 0x55), (0xFF, 0xFF, 0xFF),
+    tuple((0xAA if i & bit else 0) + (0x55 if i & 8 else 0) for bit in (4, 2, 1))
+    for i in range(16)
 ]
+EGA_COLORS[6] = (0xAA, 0x55, 0x00)
 
-# EoBEngine::_egaDefaultPalette -- indices into EGA_COLORS, one game-wide
-# 16-colour palette used for every EOB1 .EGA/.ECN asset.
 EGA_DEFAULT_PALETTE_INDICES = [0, 5, 3, 2, 10, 14, 12, 6, 4, 11, 9, 1, 0, 8, 7, 15]
 
 
 def ega_default_palette_rgb() -> np.ndarray:
-    """The resolved 16 x 3 uint8 RGB palette for EOB1 EGA-mode assets (0-255 range)."""
-    rgb64 = np.array([EGA_COLORS[i] for i in EGA_DEFAULT_PALETTE_INDICES], dtype=np.uint8)
-    # These EGA_COLORS component values are already full 0-255-range bytes
-    # (0x00/0x55/0xAA/0xFF), unlike the 0-63 VGA DAC range .PAL/.COL files
-    # use -- no 6-to-8-bit expansion needed here.
-    return rgb64
+    return np.array([EGA_COLORS[i] for i in EGA_DEFAULT_PALETTE_INDICES], np.uint8)

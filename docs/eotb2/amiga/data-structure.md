@@ -362,8 +362,7 @@ legitimately draw nothing" caveat, not a decode bug.)
 files.** Both files are exactly the same *size* as EOB2 DOS's own copies
 (10,385 and 1,026 bytes respectively) but **not** md5-identical (unlike
 `.DEC`/`.DCR`) — a naive little-endian parse (DOS's own reader,
-`scripts/kyralib/items.py`, ported field-for-field from
-`EoBCoreEngine::loadItemDefs`) does not land cleanly on EOF. Reading the
+`scripts/kyralib/items.py`) does not land cleanly on EOF. Reading the
 identical field layout **big-endian** instead resolves it completely:
 
 - `ITEM.DAT`: `numItems=434` (BE) — matches DOS's own count exactly — item

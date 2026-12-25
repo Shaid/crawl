@@ -2,7 +2,7 @@
 """Eye of the Beholder 1 (DOS/VGA) extractor.
 
 Reads the six EOBDATA{1..6}.PAK containers under data/eotb/dosvga/ (parsed
-with kyralib.pak, byte-exact port of ScummVM's ResLoaderPak) and writes:
+with kyralib.pak) and writes:
 
   - palettes/*.json      every standalone 768-byte VGA palette (.PAL / .COL)
   - screens/*.png (+json) every .CPS/.CMP full-canvas image (320x200 VGA),

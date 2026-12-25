@@ -1,54 +1,68 @@
 /**
- * Westwood "Format 80" (LCW) decompression, used by Eye of the Beholder's
- * `.CPS` container (compression type 4) on both DOS and Amiga.
+ * LCW ("Format 80") decompression, as used by the Eye of the Beholder and Lands of Lore data files.
  *
- * Ported directly from the command pseudocode in
- * `docs/eotb/amiga/data-structure.md` § "LCW Decompression" (itself
- * transcribed from ScummVM's real decoder).
+ * Our own code, written from the decompressor in the retail DOS `EOB.EXE` of Eye of the Beholder (root code, segment
+ * 1d9a, offset 0x13; a far routine taking source pointer, destination pointer and output size). It is checked against
+ * that routine run under Unicorn: `tools/eotb/codec_oracle/lcw.py` and `tools/eotb/__tests__/lcw.test.ts`.
+ *
+ * Commands (first byte c; all words little-endian):
+ *   0cccpppp pppppppp   copy ccc+3 bytes from `p` bytes behind the write position
+ *   10cccccc            c = 0x80: end of stream; otherwise copy c & 0x3f literal bytes from the source
+ *   11cccccc pos        copy (c & 0x3f)+3 bytes from output position `pos`          (c = 0xc0..0xfd)
+ *   0xfe count value    fill `count` bytes with `value`
+ *   0xff count pos      copy `count` bytes from output position `pos`
+ * Copies run byte by byte forwards, so a source that overlaps the write position repeats.
+ *
+ * `expectedSize` is the routine's size argument: no more than that is written, and decoding stops when it is reached.
+ * Without it there is no limit. Where the game's routine would read memory we do not have (a source byte past the end
+ * of `src`, a copy from outside the output written so far), the byte read here is 0.
  */
 export function decompressLCW(src: Uint8Array, expectedSize?: number): Uint8Array {
-  const out: number[] = [];
-  let sp = 0;
+  const limit = expectedSize ?? Number.POSITIVE_INFINITY;
+  let out = new Uint8Array(expectedSize || Math.max(64, src.length * 4));
+  let length = 0;
+  let at = 0;
 
-  while (sp < src.length) {
-    const cmd = src[sp++]!;
-    if (cmd === 0x80) break; // EOF marker (command 1 with count 0)
-
-    if ((cmd & 0x80) === 0) {
-      // Command 2: 0xxxyyyy yyyyyyyy -- copy (xxx+3) bytes from out[out.length - pos]
-      const count = ((cmd >> 4) & 7) + 3;
-      const pos = ((cmd & 0x0f) << 8) | src[sp++]!;
-      let from = out.length - pos;
-      for (let i = 0; i < count; i++) out.push(out[from++]!);
-    } else if ((cmd & 0x40) === 0) {
-      // Command 1: 10xxxxxx -- copy xxxxxx literal bytes
-      const count = cmd & 0x3f;
-      for (let i = 0; i < count; i++) out.push(src[sp++]!);
-    } else {
-      const sub = cmd & 0x3f;
-      if (sub === 0x3e) {
-        // Command 4: fill
-        const count = src[sp]! | (src[sp + 1]! << 8);
-        sp += 2;
-        const val = src[sp++]!;
-        for (let i = 0; i < count; i++) out.push(val);
-      } else if (sub === 0x3f) {
-        // Command 5: long copy, absolute position
-        const count = src[sp]! | (src[sp + 1]! << 8);
-        sp += 2;
-        const pos = src[sp]! | (src[sp + 1]! << 8);
-        sp += 2;
-        for (let i = 0; i < count; i++) out.push(out[pos + i]!);
-      } else {
-        // Command 3: medium copy, absolute position
-        const count = sub + 3;
-        const pos = src[sp]! | (src[sp + 1]! << 8);
-        sp += 2;
-        for (let i = 0; i < count; i++) out.push(out[pos + i]!);
-      }
+  const byte = () => src[at++] ?? 0;
+  const word = () => {
+    const low = byte();
+    return low | (byte() << 8);
+  };
+  /** Makes room for `count` more bytes, cut to what the limit still allows. */
+  const reserve = (count: number) => {
+    const n = Math.min(count, limit - length);
+    if (length + n > out.length) {
+      const grown = new Uint8Array(Math.max(out.length * 2, length + n));
+      grown.set(out);
+      out = grown;
     }
-    if (expectedSize !== undefined && out.length >= expectedSize) break;
-  }
+    return n;
+  };
+  const copy = (from: number, count: number) => {
+    for (let n = reserve(count); n > 0; n--) out[length++] = (from >= 0 ? out[from++] : (from++, 0)) ?? 0;
+  };
 
-  return Uint8Array.from(out);
+  while (at < src.length && length < limit) {
+    const c = byte();
+    if (c < 0x80) {
+      const back = ((c & 0x0f) << 8) | byte();
+      copy(length - back, (c >> 4) + 3);
+    } else if (c === 0x80) {
+      break;
+    } else if (c < 0xc0) {
+      for (let n = reserve(c & 0x3f); n > 0; n--) out[length++] = byte();
+    } else if (c === 0xfe) {
+      const count = word();
+      const value = byte();
+      const n = reserve(count);
+      out.fill(value, length, length + n);
+      length += n;
+    } else if (c === 0xff) {
+      const count = word();
+      copy(word(), count);
+    } else {
+      copy(word(), (c & 0x3f) + 3);
+    }
+  }
+  return out.slice(0, length);
 }

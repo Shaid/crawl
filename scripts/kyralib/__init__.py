@@ -1,10 +1,6 @@
-"""Shared decode helpers for Westwood "Kyra"-engine games (EOB1, EOB2, Lands
-of Lore — DOS/VGA ports).
+"""Shared decode helpers for the Westwood engine games (Eye of the Beholder 1 and 2, Lands of Lore), DOS versions.
 
-Every routine here is ported from ScummVM's engines/kyra/ source (the
-ground-truth oracle for this engine family; see
-docs/eotb/dosvga/data-structure.md for the exact files/line numbers cited)
-and verified against the real game files in this project. Keep new
-Kyra-format decode logic here rather than re-deriving it inline in an
+Each module's docstring says where it comes from. `inf.py` and `shp.py` still derive from ScummVM and are to be
+replaced (docs/remake-TODO.md, `gpl-derived-extractors`). Keep new format code here rather than inline in an
 extractor script.
 """
