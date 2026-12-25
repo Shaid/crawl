@@ -349,7 +349,7 @@ function hammer(c: Cast, t: Fighter): void {
 
 /** the spells ported here */
 export const COMBAT_SPELLS = new Set([
-  1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 29, 30, 32, 33, 38, 42, 44, 45, 47, 48, 49, 50, 52, 53, 54, 55,
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 29, 30, 32, 33, 38, 42, 44, 45, 47, 48, 49, 50, 52, 53, 54, 55, 87, 99, 31,
   58, 71, 94, 100, 10, 26, 27, 28, 43, 34, 51, 12, 13, 14, 35, 31, 37, 39, 40, 41, 46,
 ]);
 
@@ -504,6 +504,14 @@ function routine(c: Cast, chosen: Fighter[], spot: { x: number; y: number }): vo
       if (heal(chosen[0].record, amount)) book.say?.('healed', chosen[0], amount);
       return;
     }
+    // two spells items alone carry: a blast and a heal (the third, 98, asks a line routine: not ported)
+    case 87: common(c, list, { damage: dice(env, 3, 10), type: 10 }); return;
+    case 99:
+      if (!chosen.length) return;
+      if (heal(chosen[0].record, (dice(env, 2, 4) + 2) & 0xff)) book.say?.('healed', chosen[0]);
+      return;
+    // knock: a word and nothing more
+    case 31: common(c, list); return;
     // mirror images: 1d4 of them kept above the caster's level
     case 32: {
       const images = dice(env, 1, 4);

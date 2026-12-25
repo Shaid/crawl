@@ -97,7 +97,7 @@ function immune(w: Working, id: number): void {
 }
 
 /** handlers with nothing to do at these moments */
-const NOTHING = new Set([24, 61, 73, 84, 86, 90, 120, 127, 131]);
+const NOTHING = new Set([24, 60, 61, 73, 84, 86, 90, 120, 127, 131, 145]);
 
 export function applyEffect(env: EffectEnv, w: Working, id: number, f: Fighter, record: Uint8Array | null = env.world?.data(f, id) ?? null): void {
   const r = f.record;
@@ -106,6 +106,12 @@ export function applyEffect(env: EffectEnv, w: Working, id: number, f: Fighter, 
     case 1: w.morale = add(w.morale, 5); w.roll = add(w.roll, 1); return;
     case 2: w.morale = w.morale < 5 ? 0 : w.morale - 5; w.roll = add(w.roll, -1); return;
     // protection from evil and from good, one's own and a circle
+    // two better to hit, to no more than 60 - 0
+    case 7:
+      r[0x19f] = r[0x19f] < 0x3a ? r[0x19f] + 2 : 0x3c;
+      r[0x1a0] = r[0x1a0] < 0x3a ? r[0x1a0] + 2 : 0x3c;
+      return;
+    case 136: f.combat[8] = 0; return;
     case 8: case 9: case 45: case 46:
       if (align(env, id === 8 || id === 45 ? [2, 5, 8] : [0, 3, 6])) { w.save = add(w.save, 2); w.roll = add(w.roll, -2); }
       return;

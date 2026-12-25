@@ -341,7 +341,7 @@ five are by these call sites (grade C).
 | 35 | writeIndexed | 3 | value to (second + third) | H |
 | 36 | addCompanion | 2 | monster id, morale: joins the party (at most 8), +0xF7 = morale/2 or 0x80 | C |
 | 37 | loadWalls | 3 | load wall sets into slots 1..3 (0xFF: none) | H (11) |
-| 38 | program | 1 | 0: party menu; 3: game over; 8: ending sequence; 9: camp | C |
+| 38 | program | 1 | 0: party menu; 3: game over; 8: ending sequence; 9: camp; any other number: nothing (32.4) | C |
 | 39 | askMember | 1 | prompt text; the player picks the current member | C |
 | 3A | pause | 0 | wait by the game speed | C |
 | 3B | findSpell | 3 | spell id, two addresses: the id's place in the 84 bytes at +0x1E of the first member who has it (0xFF: nobody) and that member's number (nobody: the last) | H |
@@ -1397,3 +1397,47 @@ least (`0x2336A`) and most (`0x23424`). `Keep` recounts a cleric's slots, sets
 `+0xF8`, stores the hit points without the constitution bonus at `+0x12D` and
 copies the abilities to their other byte; `Exit` puts the old values back.
 With no class at all the game divides by zero.
+
+## 32. Spell levels, the remaining spells outside fights, and a census (2026-12-26)
+
+### 32.1 How high a party's spells go (confirmed: the game's training routine in the port's harnessed form)
+
+A character of each single class, abilities at 18, trained until the game
+refuses: the top levels keep every caster at spell level 3 or below (cleric 6:
+three levels of slots; magic-user 6: three; paladin and ranger: none). No
+training gives a level 4 or 5 spell. A character brought in from elsewhere with
+more slots was not considered.
+
+Level 4 and 5 spells can still reach a fight through items. No monster record
+memorises a spell the port lacks (11 spells, all ported). Three items among the
+treasure blocks carry spells outside the party's levels: 87, 98 and 99. 87 (3d10
+of damage, kind 10) and 99 (2d4+2 healed) equal the game's casting
+(`oracle/spells.py items`, 180 cases, with 31); 98 (`0x3FD1C`) builds its
+targets with a line routine (`0x3D424`) and is not ported.
+
+### 32.2 Outside fights (confirmed)
+
+Spells 1, 13, 26, 28, 41, 42, 43, 46 and 48 cast from camp through the same
+routines as in a fight: 540 camp castings equal the game's (`oracle/camp.py
+routines`, effect handlers and recalculation running). The items' list pointer
+(`+0x152`) and the bytes of the hammer item are not compared. Outside fights
+haste's moment does not age anyone.
+
+### 32.3 Effects
+
+Handlers added (confirmed, `oracle/effects.py`): 7 (two better to hit, to no
+more than 60), 136 (clears combat byte 8); 60 and 145 do nothing. Carried by a
+monster or a spell of the user's files and still without a handler in the port:
+80, 83 (one monster each), 11, 13, 23, 35, 69 (spells).
+
+### 32.4 Script commands (static walk of every block from the five entries)
+
+13,610 commands are reached; none is undecodable. Every engine call reached
+(`0x809`, `0x2E10`, `0x80C`, `0xC01E`, `0x80F`) is handled. Stand-ins reached by
+the scripts before this round: the damage command (3 sites), `program` with 8
+(one site, the ending) and with 18 (one site). The damage command now runs the
+saving throw `0x1E81C`, the attack roll `0x1E6D4` and the harm routine `0x1D76E`
+(which leaves a member of status 6 alone); effects are not heard there (code).
+**Correction:** `program` (`0x2E568`) acts on 0, 3, 8 and 9 only; 18 does
+nothing, and the remake no longer stops at it.
+

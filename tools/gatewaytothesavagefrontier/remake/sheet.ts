@@ -62,7 +62,7 @@ function apply(ctx: SheetContext, w: SheetWait, spell: number, on: number): stri
     types: ctx.types, record: c.record, items: c.items, item, chosen: spell, inFight: false,
     fightSpell: () => false,
     cast: (id) => {
-      const res = cast(ctx.members, w.member, on, id, ctx.spells, ctx.dice, true, ctx.limits);
+      const res = cast(ctx.members, w.member, on, id, ctx.spells, ctx.dice, true, ctx.limits, ctx.types);
       settleAttributes(ctx.members, res.log, ctx.limits);
       note = res.miscast ? 'The magic goes astray.' : `${ctx.words.spells[id] || 'The spell'} takes hold.`;
       return res.done;

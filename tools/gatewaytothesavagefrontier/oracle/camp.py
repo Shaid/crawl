@@ -57,7 +57,8 @@ HEALS = [3, 58, 62, 71]
 
 
 class Camp:
-    def __init__(self):
+    def __init__(self, live=False):
+        """live: the effect handlers and the attribute recalculation run"""
         g = self.g = Gsf()
         self.data = g.hunks[1][0]
         self.base = g.r(self.data, g.hunks[-1][0] + len(g.hunks[-1][1]) - self.data)
@@ -70,8 +71,9 @@ class Camp:
         g.stub_at(0x40340, 'says', 'llb', ret=lambda: self.said.append(g.calls[-1][-1]) or 0)
         g.stub_at(0x34B0E, 'choose', '', ret=lambda: self.pick)
         g.stub_at(0x1E8C0, 'dice', 'bb', ret=self.dice)
-        g.stub_at(0x1E278, 'handler', 'blll', ret=lambda: self.note('handler'))
-        g.stub_at(0x1ED54, 'stat', 'lb', ret=lambda: self.note('stat'))
+        if not live:
+            g.stub_at(0x1E278, 'handler', 'blll', ret=lambda: self.note('handler'))
+            g.stub_at(0x1ED54, 'stat', 'lb', ret=lambda: self.note('stat'))
         g.stub_at(0x39286, 'free', 'lwl')
         g.stub_at(0x38F5E, 'alloc', 'lwl', ret=self.alloc)
         # the spell routines by number: lea x(pc),a0; move.l a0,d16(a4)
@@ -414,7 +416,44 @@ def scribing(count=300):
     print(path.stat().st_size, 'bytes')
 
 
+# the spells of a fight's own routines that the camp offers too
+ROUTINES = [1, 13, 26, 28, 41, 42, 43, 46, 48]
+
+
+def routines():
+    c = Camp(live=True)
+    c.reset()
+    r, out = Rng(23), []
+    g = c.g
+    for case in range(60 * len(ROUTINES)):
+        c.reset(seed=900 + case)
+        ident = ROUTINES[case % len(ROUTINES)]
+        caster = {0x10A: 1 + r.next() % 9, 0x10F: r.next() % 2 and 1 + r.next() % 9, 0x10D: 0, 0x10E: 0,
+                  0x1E: ident, 0x1F: ident, 0x19A: 0, 0x19B: 1, 0x19C: 0, 0xE5: 1 + r.next() % 8}
+        members = [character(r, ROUTINES, caster)] + [
+            character(r, ROUTINES, {0x19C: r.next() % 5 == 0, 0xE5: 1 + r.next() % 8, 0x19A: 0, 0x19B: 1}) for _ in range(r.next() % 4)]
+        for m in members:
+            # enlargement, slow, haste, curse and others, some of them for good
+            m['effects'] = [[[0x0C, 39, 42, 0x24, 1, 5, 0x16, 0x17][r.next() % 8], 1 + r.next() % 100, [r.next() % 256, 1 + r.next() % 12, 0xFF][r.next() % 3], 0]
+                            for _ in range(r.next() % 4)]
+        target = r.next() % len(members)
+        c.put(members)
+        c.pick = MEMBER + 0x400 * target
+        g.call(0x21C74, count=2000000)          # the handler table
+        g.call(0x3CFAA, ('b', ident), ('b', 0), ('b', 1), ('l', SYN + 0x30000), count=4000000)
+        changed = c.changes(members)
+        for o in changed:       # the pointer to the items' list (the hammer makes one)
+            o['record'] = [p for p in o['record'] if not 0x152 <= p[0] < 0x156]
+        out.append({'members': members, 'spell': ident, 'target': target, 'dice': c.rolls, 'out': changed})
+    path = OUT.parent / 'camp-routines.json.gz'
+    path.write_bytes(gzip.compress(json.dumps({'cast': out, 'spells': list(c.table)}, separators=(',', ':')).encode(), mtime=0))
+    print(len(out), 'casts,', sum(any(o['record'] or o['effects'] != [[e[0], e[1], e[2], e[3]] for e in m['effects']] for m, o in zip(x['members'], x['out'])) for x in out),
+          'changed something;', path.stat().st_size, 'bytes')
+
+
 def main():
+    if 'routines' in sys.argv:
+        return routines()
     if 'scribe' in sys.argv:
         return scribing()
     c = Camp()

@@ -147,4 +147,30 @@ describe('camp', () => {
     expect([...bad]).toEqual([]);
     expect(ran).toBeGreaterThan(400);
   });
+
+  it('casts the spells that have a routine of their own as the game does', () => {
+    const own = JSON.parse(gunzipSync(readFileSync(resolve(__dirname, '../vectors/camp-routines.json.gz'))).toString()) as {
+      cast: (Base & { spell: number; target: number; dice: [number, number, number][] })[]; spells: number[];
+    };
+    const t = Uint8Array.from(own.spells);
+    const bad = new Map<number, number>();
+    const ran = new Set<number>();
+    for (const c of own.cast) {
+      const members = c.members.map(member);
+      let k = 0;
+      // the game asks for a roll of several dice at once, the port die by die: hand the total out as the first
+      let extra = 0;
+      const dice: Dice = (_, sides) => {
+        if (extra) { extra--; return 1; }
+        const [count, , value] = c.dice[k++] ?? [1, sides, 1];
+        extra = count - 1;
+        return value - (count - 1);
+      };
+      if (!cast(members, 0, c.target, c.spell, t, dice, false, undefined, new Uint8Array(0x1000)).done) continue;
+      ran.add(c.spell);
+      if (JSON.stringify(state(c.members, members)) !== JSON.stringify(c.out) || k !== c.dice.length) bad.set(c.spell, (bad.get(c.spell) ?? 0) + 1);
+    }
+    expect([...bad]).toEqual([]);
+    expect(ran.size).toBeGreaterThan(6);
+  });
 });

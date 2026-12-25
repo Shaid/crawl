@@ -155,3 +155,17 @@ describe.skipIf(!haveGame())('charm, slow poison, snake charm, hammer and remove
     expect(ended.filter((row) => run(row, undefined, false, false, true)).length).toBeGreaterThan(30);
   }, 60_000);
 });
+
+describe.skipIf(!haveGame())('the spells only items carry, and knock, against the game', () => {
+  const items: Cast[] = JSON.parse(gunzipSync(readFileSync(new URL('../vectors/spells-items.json.gz', import.meta.url))).toString()).casts;
+
+  it('gives every casting as the game does', () => {
+    const bad = new Map<number, [number, string]>();
+    for (const row of items) {
+      const diff = run(row);
+      if (diff) bad.set(row.spell, [(bad.get(row.spell)?.[0] ?? 0) + 1, bad.get(row.spell)?.[1] ?? diff]);
+    }
+    expect([...bad]).toEqual([]);
+    expect(items.length).toBe(180);
+  }, 60_000);
+});

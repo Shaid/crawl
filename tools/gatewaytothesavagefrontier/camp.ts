@@ -11,6 +11,9 @@
  * call is reported), the recalculation of an attribute after some effects,
  * saving throws, spells with their own routine.
  */
+import { castInFight, type Spellbook } from './casting.ts';
+import { recalculate } from './items.ts';
+import type { Fighter } from './combat.ts';
 import { recalcStat, strengthen } from './recalc.ts';
 import { oldClassActive } from './script-mem.ts';
 import { advanceClock } from './rules.ts';
@@ -432,19 +435,45 @@ export const targetKind = (table: Uint8Array, id: number): 'none' | 'self' | 'on
 /** enlarge, strength, friends and the two cures: the routines of casting.ts, on the camp's people */
 const OWN_ROUTINE = new Set([12, 14, 35, 37, 39]);
 
+/** bless, reduce, haste, slow, dispel, remove curse and the like: casting.ts's routines (oracle/camp.py routines); the hammer (28) needs the item types */
+export const FIGHT_ROUTINES = new Set([1, 13, 26, 28, 41, 42, 43, 46, 48]);
+
 export const castSupported = (table: Uint8Array, id: number) =>
-  targetKind(table, id) !== 'none' && (id in HEALING || id === 32 || EFFECT_SPELLS.has(id) || OWN_ROUTINE.has(id));
+  targetKind(table, id) !== 'none' && (id in HEALING || id === 32 || EFFECT_SPELLS.has(id) || OWN_ROUTINE.has(id) || FIGHT_ROUTINES.has(id));
+
+/** one of those, on the camp's people */
+function castRoutine(members: Member[], caster: number, targets: number[], id: number, table: Uint8Array, dice: Dice, fromItem: boolean, limits: Uint8Array, out: CastResult, itemTypes?: Uint8Array): CastResult {
+  const fighters = members.map((m) => ({ record: m.record, combat: new Uint8Array(0x20), weapon: null, arrows: null, bolts: null, ammo: null, x: 0, y: 0 } as Fighter));
+  const of = (f: Fighter) => members[fighters.indexOf(f)];
+  const book: Spellbook = {
+    env: { pick: (n: number) => dice(1, n) - 1, inFight: false, itemTypes } as unknown as Spellbook['env'],
+    table, fromItem, limits, lostWhenDown: new Uint8Array(20),
+    items: (f) => of(f).items,
+    rearm: (f) => { if (itemTypes) recalculate(f.record, of(f).items, itemTypes); },
+    effects: (f) => of(f).effects,
+    setEffects: (f, list) => { of(f).effects = list; },
+    adjacent: () => 0,
+    remove: () => {},
+    unported: (effect) => { out.log.push({ member: caster, effect, what: 'effect end' }); },
+  };
+  if (!castInFight(book, fighters[caster], id, targets.map((i) => fighters[i])).cast) out.miscast = true;
+  return out;
+}
 
 /**
  * 0x3CFAA outside combat: `caster` casts memorised spell `id` (its slot is then
  * marked to be memorised again). `target` is used when the spell is for one.
  */
-export function cast(members: Member[], caster: number, target: number, id: number, table: Uint8Array, dice: Dice, fromItem = false, limits: Uint8Array = new Uint8Array(8).fill(255)): CastResult {
+export function cast(members: Member[], caster: number, target: number, id: number, table: Uint8Array, dice: Dice, fromItem = false, limits: Uint8Array = new Uint8Array(8).fill(255), itemTypes?: Uint8Array): CastResult {
   const out: CastResult = { done: false, log: [] };
-  if (!castSupported(table, id)) return out;
+  if (!castSupported(table, id) || (id === 28 && !itemTypes)) return out;
   const c = members[caster];
   const r = c.record;
   out.done = true;
+  if (FIGHT_ROUTINES.has(id)) {
+    const how = targetKind(table, id);
+    return castRoutine(members, caster, how === 'self' ? [caster] : how === 'one' ? [target] : members.map((_, i) => i), id, table, dice, fromItem, limits, out, itemTypes);
+  }
   if (c.effects.some((e) => e[0] === 0x4a) && dice(1, 2) === 1) {
     out.miscast = true;
     return out;

@@ -236,7 +236,7 @@ class Casting(World):
         self.chosen = rnd.sample(others, many) if rnd.random() > 0.04 else []
         if ident == 28:
             self.chosen = [caster if rnd.random() < 0.6 else rnd.randrange(n)]
-        elif ident in MORE and not self.chosen:
+        elif ident in MORE + ITEMS and not self.chosen:
             self.chosen = [rnd.randrange(n)]
         v['spell'], v['chosen'] = ident, list(self.chosen)
         self.caught = None
@@ -323,6 +323,16 @@ def bolts():
 
 
 MORE = (10, 26, 27, 28, 43)
+# what only items (and, the last, the outdoors) bring
+ITEMS = (87, 99, 31)
+
+
+def of_items():
+    w = Casting()
+    rows = [w.case(ITEMS[k % 3]) for k in range(180)]
+    out = OUT.parent / 'spells-items.json.gz'
+    out.write_bytes(gzip.compress(json.dumps({'casts': rows}, separators=(',', ':')).encode(), mtime=0))
+    print(len(rows), 'casts;', out.stat().st_size, 'bytes')
 
 
 def more():
@@ -347,6 +357,8 @@ def clouds():
 
 
 def main():
+    if 'items' in sys.argv:
+        return of_items()
     if 'more' in sys.argv:
         return more()
     if 'clouds' in sys.argv:

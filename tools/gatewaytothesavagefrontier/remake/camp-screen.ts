@@ -131,7 +131,7 @@ export interface CampStep {
 }
 
 function doCast(ctx: CampContext, w: CampWait, spell: number, target: number): CampStep {
-  const res = cast(ctx.members, w.member, target, spell, ctx.spells, ctx.dice, false, ctx.limits);
+  const res = cast(ctx.members, w.member, target, spell, ctx.spells, ctx.dice, false, ctx.limits, ctx.types);
   res.log = settleAttributes(ctx.members, res.log, ctx.limits);
   const who = nameOf(ctx.members[w.member].record);
   const note = res.miscast ? 'The spell is miscast.' : `${who} casts ${spellName(ctx, spell)}.`;

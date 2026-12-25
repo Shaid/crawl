@@ -36,6 +36,7 @@ import { COMPANY, partyChoose, partyMenu, type PartyContext, type PartyWait } fr
 import { hall, makeChoose, makeName, makeView, startMenu, type MakeContext, type MakeWait } from './make-screen.ts';
 import { campChoose, campOptions, campRows, campView, openCamp, type CampContext, type CampWait } from './camp-screen.ts';
 import { openSheet, refresh, sheetChoose, sheetOptions, sheetView, type SheetContext, type SheetView, type SheetWait } from './sheet.ts';
+import { attackRoll, harm, savingThrow, type CombatEnv, type Fighter } from '../combat.ts';
 import { findParty, nameOf, standInParty, walkerOf, type Character, type SavedParty } from './party.ts';
 import type { ViewData } from '../level-view.ts';
 import { openTrade, tradeChoose, tradeIntro, tradeOptions, type Place, type TradeContext, type TradeWait } from './trade.ts';
@@ -372,6 +373,8 @@ function membersOf(s: State): VmMember[] {
 
 function hostFor(s: State, ev: Ev[]): VmHost {
   const notYet = (what: string) => ev.push({ type: 'unported', what });
+  const env = () => ({ pick: (n: number) => random(s, n), inFight: false } as unknown as CombatEnv);
+  const fighter = (record: Uint8Array) => ({ record, combat: new Uint8Array(0x20) } as unknown as Fighter);
   return {
     random: (n) => random(s, n),
     dice: (count, sides) => {
@@ -379,10 +382,16 @@ function hostFor(s: State, ev: Ev[]): VmHost {
       for (let i = 0; i < count; i++) sum += 1 + random(s, sides);
       return sum;
     },
-    // the combat rules behind these are not ported: nobody is hurt
-    save: () => { notYet('saving throw'); return true; },
-    attack: () => { notYet('attack'); return false; },
-    harm: () => notYet('damage'),
+    // traps and the like: 0x1E81C, 0x1E6D4 and 0x1D76E (effects are not heard here)
+    save: (m, kind, modifier) => savingThrow(env(), fighter(m.record), kind, modifier),
+    attack: (m, bonus) => attackRoll(env(), fighter(m.record), bonus),
+    harm: (m, amount) => {
+      // nothing more happens to one who is gone
+      if (m.record[0x19a] === 6) return;
+      const name = nameOf(m.record);
+      say(s, ev, amount > m.record[0x1a9] + 10 ? `${name} is slain.` : `${name} takes ${amount} damage.`, 'line');
+      harm(env(), fighter(m.record), amount);
+    },
     removeItem: (m, item) => {
       const c = s.members.find((x) => x.record === m.record);
       if (c) c.items.splice(c.items.indexOf(item), 1);
@@ -396,6 +405,8 @@ function hostFor(s: State, ev: Ev[]): VmHost {
       switch (name) {
         case 'stop':
         case 'damageDone':
+          if (s.members.length && s.members.every((c) => !c.record[0x19b])) s.over = 'no one in the party is left';
+          return;
         case 'pause':
         case 'redrawScene':
         case 'repaintView':
@@ -512,7 +523,8 @@ function hostFor(s: State, ev: Ev[]): VmHost {
           if (n(0) === 3) { s.over = 'the game is over'; return; }
           if (n(0) === 9) { s.wait = openCamp(s.current); return; }
           if (n(0) === 0) { s.wait = partyMenu(partyContext(s)); return; }
-          stub(s, ev, n(0) === 8 ? 'the ending' : `program ${n(0)}`);
+          // (0x2E568: any other number does nothing)
+          if (n(0) === 8) stub(s, ev, 'the ending');
           return;
         case 'engineCall':
           engineCall(s, ev, n(0));
@@ -783,6 +795,8 @@ function answer(s: State, cmd: Cmd, ev: Ev[]): boolean {
       const step = partyChoose(partyContext(s), wait, cmd.index);
       s.current = step.current;
       s.mem.record = s.members[s.current].record;
+      // the pupil's ability is shown on a window of its own (our layout)
+      if (step.wait?.page === 'modify') s.lines = [];
       for (const line of step.say) say(s, ev, line, 'line');
       s.wait = step.wait;
       if (step.wait) return false;
@@ -1084,18 +1098,21 @@ const coverage = (): CoverageRow[] => [
   { area: 'derived character values, readying, dropping, halving, joining, carrying, item names', grade: 'harness' },
   { area: 'character screen layout and its trade and drop questions', grade: 'code' },
   { area: 'clock and effect expiry, resting, memorising, healing and effect spells outside combat', grade: 'harness' },
-  { area: 'what an effect does as it starts or ends, scribing, spells with their own routine', grade: 'open' },
+  { area: 'scribing; spells with their own routine; casting outside combat', grade: 'harness' },
+  { area: 'what some effects do as they end or inside a fight; a few spells', grade: 'open' },
+  { area: 'saving throws, hits and damage a script deals out', grade: 'code', note: 'the rules are the fight’s; effects are not heard' },
   { area: 'fights, indoors and out: the ground, round order, both sides’ turns, blows, moving, guarding, fleeing, morale, weapon choice, monsters, end of fight, experience, treasure', grade: 'harness' },
   { area: 'fight menus, aim list, treasure page, the fight screen’s layout', grade: 'stub', note: 'our own' },
   { area: 'level 1 and 2 combat spells and the computer’s choice of spell', grade: 'harness' },
   { area: 'who and what a spell is aimed at; the scroll list; modify and changing class', grade: 'harness' },
   { area: 'stepping the aim between fighters, effects heard in ordinary attacks', grade: 'stub', note: 'our own' },
-  { area: 'other spells, most effect moments, the level 5 cloud, turning undead, item use', grade: 'open' },
+  { area: 'level 3 spells, clouds, turning undead, item use, the spells items carry', grade: 'harness' },
+  { area: 'one spell an item carries (98); level 4 and 5 spells no one can memorise', grade: 'open' },
   { area: 'money, buying, selling, appraising, random treasure, temple services', grade: 'harness' },
   { area: 'shop, temple, vault and treasure menus; the vault kept in the save', grade: 'stub', note: 'our own' },
   { area: 'making a character: tables, dice, ability limits, starting levels, spells and money; who may be added', grade: 'harness' },
   { area: 'the company’s pages; no picture editor beyond head and body', grade: 'stub', note: 'our own' },
-  { area: 'identifying, effects, sound, renaming', grade: 'open' },
+  { area: 'identifying, sound, renaming, the ending', grade: 'open' },
 ];
 
 /** `data`: the extracted files (amiga/export-engine.ts); null: detection only */
