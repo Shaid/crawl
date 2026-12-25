@@ -144,15 +144,53 @@ x and y exchanged, they disagree.
 34 maps. Every dungeon starts with a 5×7 map. The order of the seven blocks on
 disc is not known to be the order the game offers them.
 
-## 3. The view (confirmed: the program's own drawer)
+## 3. The view (confirmed)
 
-The dungeon window is 224×136 at (0,40) of a 64-column tile map: Dungeon
-Master's viewport size. The program composes it in video memory, reading back
-what is there to merge pieces (a harness that returns 0 for video reads draws
-black gaps). The blitter is in bank 1: a list per piece with one mask byte per
-tile, bits 4 and up selecting mirrored reading through a table at `$A000`, and
-8-byte bit-plane chunks shared between tiles, source graphics in banks 15-19
-and 24 (code). The piece list and the layout tables are not decoded.
+The dungeon window is 224×136 at (0,40) of a 64-column tile map (Dungeon
+Master's viewport size), all in colour palette 0. The program composes it in
+video memory, back to front. `view.ts`, `blit.ts` and `pieces.ts` are the
+project's renderer of the same pieces; no original code runs in it.
+
+**Result.** 10,925 of the 10,944 captured views are equal pixel for pixel
+(`verify-view.ts`). Controls: composing the next facing 0 of 10,944; exchanging
+the walls' two forms 0 of 10,944. Of the 19 others, 10 look straight at writing,
+whose letters are not drawn (the text is left undecoded); 9 are not explained
+(dungeons 2: 3, 4: 4, 6: 1, 7: 1; a few looked at are scaled things or teleporter fields). 928 of
+the equal views hold a teleporter field and match at one of its animation
+phases; the phase at capture time is not recorded. The harness removes creature
+groups, so creatures are outside this result.
+
+**Code and data per dungeon.** The seven programs have the same view code with
+different operands. The renderer reads every draw call's operands and every
+table address (and table bank: 13 or 14) from the user's block at the code
+addresses of dungeon 1, so no piece address is committed.
+
+**Piece** (bank `n` of the block, at `$6000`+): width in cells, x0, x1, y0, y1
+(pixels in the window), plane flags (bits 0-3 colour planes, bit 4 mask), then
+`width` cells a row. A cell is one byte of code (0: empty). Bit 5: the next byte
+and code bits 0-4 select an entry in the dictionary in bank 12, whose address is
+an operand of the drawer and differs per dungeon; the entry starts with its own
+code byte. Bit 6: no mask plane. Then one chunk per present plane, mask first:
+code bits 0 up, shifted out in turn, say whether the chunk is 8 bytes here or a
+two-byte reference (`lo`, `hi`) to offset `lo*256 + (hi & $FC)` of bank
+`10 + (hi & 3)`. A cell is drawn as `(screen AND mask) OR colour`, or opaque
+without a mask. Flags 0: a box only.
+
+**Draw call** (inline after the `JSR`): piece address, bank, flags; with bit 7
+clear the flags byte is a parity and an alternate address and bank follow. The
+parity is `(x + y + facing) & 1`; the alternate is drawn mirrored. Flag bits:
+3 replaces columns (two bytes), 5 adds dx and dy, 4 makes dx count cells,
+2 makes dy the lower edge.
+
+**Scaled drawer** (wall ornaments, things): the same box header without the
+flags byte, then `width` bytes a row, two 4-bit pixels a byte; source colour 15
+is transparent. Scale is thirty-seconds of full size from two tables in bank 1;
+rows are taken at `floor(row*32/scale)`, columns by whole bytes. At reduced size
+the colours go through a sixteen-entry shade table; at full size they do not.
+
+**Field drawer** (teleporter): a 4×4-cell pattern drawn where the shape piece
+is (shape mask OR pattern mask), starting at a pattern row that advances with
+every field.
 
 `machine.ts` boots a dungeon program with video memory, the memory-to-memory
 DMA, the palette and one frame interrupt per wait; BIOS calls return at once;
@@ -166,9 +204,11 @@ pixels after other poses, another map or an extra frame, and a re-capture in
 reverse order equals the stored pictures of one map (`__tests__/views.test.ts`).
 They have not been compared with a picture from real hardware or an emulator.
 
-The view shows walls, floor, ceiling, doors, buttons, ornaments, alcoves,
-stairs, pits, teleporter fields and floor objects. Creatures, champions, open or
-moving doors and sprite overlays are not captured.
+The captures show walls, floor, ceiling, doors, buttons, ornaments, alcoves,
+stairs, pits, teleporter fields and floor objects, as a new game leaves them
+(it removes some things and switches off some sensors, so the renderer is
+checked against the data banks as they are in memory after the new game).
+Creatures, moving doors and sprite overlays are not captured.
 
 Elsewhere on the disc the standard HuC6270 tile and sprite layouts show
 uncompressed pictures and item shapes (around sectors 1040, 1200 and 1232;

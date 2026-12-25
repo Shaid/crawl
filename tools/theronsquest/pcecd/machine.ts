@@ -164,6 +164,12 @@ export class Machine {
     return { map: at(0x3e), direction: at(0x3f), x: at(0x40), y: at(0x41) };
   }
 
+  /** The dungeon's two data banks as they are now in memory (copies). */
+  dataBanks(): Uint8Array[] {
+    // Bank n of the block is at page 0x68 + n.
+    return [12, 13].map((b) => this.cpu.pages[0x68 + b]!.slice());
+  }
+
   /** The dungeon window as colour numbers into the palette. */
   view(): Uint16Array {
     const out = new Uint16Array(VIEW.width * VIEW.height);

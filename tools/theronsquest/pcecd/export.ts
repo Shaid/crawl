@@ -4,10 +4,14 @@
  * Reads data/theronsquest/pcecd/tq.cue (from `chdman extractcd`), writes one
  * JSON per dungeon to public/assets/theronsquest/pcecd/dungeons/ and one
  * top-down picture per map to build/theronsquest/maps/ (both gitignored).
+ * Also writes what the view renderer draws from, per dungeon, to
+ * public/assets/theronsquest/pcecd/view/: the dungeon's program block (read as
+ * data; none of it is run in the browser), its maps and colours.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { writePNG } from '@seer-project/pipeline';
 import { openDisc } from './disc.ts';
+import { newGameDungeon } from './views.ts';
 import { blockLba } from './oracle.ts';
 import { BANK_SECTORS, bankLba, parseQuest, pitCheck, QUEST_COUNT, startPosition, teleporterCheck, type QuestMap } from './dungeon.ts';
 
@@ -53,8 +57,10 @@ function sheet(images: { rgba: Uint8Array; width: number; height: number }[]) {
 
 const OUT = 'public/assets/theronsquest/pcecd/dungeons';
 const PICS = 'build/theronsquest/maps';
+const VIEW_OUT = 'public/assets/theronsquest/pcecd/view';
 mkdirSync(OUT, { recursive: true });
 mkdirSync(PICS, { recursive: true });
+mkdirSync(VIEW_OUT, { recursive: true });
 const disc = openDisc();
 for (let q = 0; q < QUEST_COUNT; q++) {
   const quest = parseQuest(disc.read(bankLba(q), BANK_SECTORS));
@@ -64,6 +70,10 @@ for (let q = 0; q < QUEST_COUNT; q++) {
   images.forEach((im, m) => writePNG(`${PICS}/quest${q + 1}-map${m}.png`, im.rgba, im.width, im.height));
   const all = sheet(images);
   writePNG(`${PICS}/quest${q + 1}.png`, all.rgba, all.width, all.height);
+  // What the walker's renderer draws from: the dungeon as a new game leaves it.
+  const live = newGameDungeon(disc, q);
+  writeFileSync(`${VIEW_OUT}/quest${q + 1}.bin`, live.block);
+  writeFileSync(`${VIEW_OUT}/quest${q + 1}.json`, JSON.stringify({ colours: live.colours, maps: live.quest.maps }));
   const c = quest.closure;
   const tp = teleporterCheck(quest);
   const pit = pitCheck(quest);

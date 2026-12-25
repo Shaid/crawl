@@ -146,9 +146,19 @@ function findMapPointers(a: Uint8Array, h: Header): number {
   return found[0]!;
 }
 
-export function parseQuest(banks: Uint8Array): Quest {
+/** As the program's memory holds a dungeon now, for a dungeon located in `banks`. */
+export function liveQuest(banks: Uint8Array, now: Uint8Array): Quest {
+  return parseQuest(banks, now);
+}
+
+/**
+ * The dungeon in the two data banks. Its parts are located in `banks`; the
+ * squares, the object list and the records are read from `now`.
+ */
+export function parseQuest(banks: Uint8Array, now: Uint8Array = banks): Quest {
+  const liveA = now.subarray(0, BANK);
+  const liveB = now.subarray(BANK, 2 * BANK);
   const a = banks.subarray(0, BANK);
-  const b = banks.subarray(BANK, 2 * BANK);
   const h = findHeader(a);
   const counts = Array.from({ length: 16 }, (_, t) => word(a, h.counts + 2 * t));
   const mapPointers = findMapPointers(a, h);
@@ -207,7 +217,7 @@ export function parseQuest(banks: Uint8Array): Quest {
     doorTypes: pair(h.counts + 32 + 2 * h.mapCount, m),
     columns: Array.from({ length: width }, (_, x) => {
       const p = columnPointers[h.columnStarts[m]! + x]! - BASE;
-      return Array.from(a.subarray(p, p + heights[m]!));
+      return Array.from(liveA.subarray(p, p + heights[m]!));
     }),
     squares: [],
   }));
@@ -217,7 +227,7 @@ export function parseQuest(banks: Uint8Array): Quest {
   let column = 0;
   maps.forEach((map, m) => {
     map.columns.forEach((cells, x) => {
-      if (word(a, h.columnTable + 2 * column++) !== occupied.length) {
+      if (word(liveA, h.columnTable + 2 * column++) !== occupied.length) {
         throw new Error(`column table disagrees at map ${m} column ${x}`);
       }
       cells.forEach((v, y) => {
@@ -226,23 +236,35 @@ export function parseQuest(banks: Uint8Array): Quest {
     });
   });
 
+  function discSquares(): { type: number }[] {
+    const out: { type: number }[] = [];
+    maps.forEach((map, m) => {
+      for (let x = 0; x < map.width; x++) {
+        const p = columnPointers[h.columnStarts[m]! + x]! - BASE;
+        for (const v of a.subarray(p, p + map.height)) if (v & 0x10) out.push({ type: v >> 5 });
+      }
+    });
+    return out;
+  }
+
   // 16 thing-array pointers, low bytes then high bytes, after the record sizes.
   const lo = h.recordTable + 16 - BASE;
   const thingData = Array.from({ length: 16 }, (_, t) => a[lo + t]! | (a[lo + 16 + t]! << 8));
   // A third table of 16 bytes gives each array's bank: 12 is bank A, 13 is bank B.
   const bankNumbers = Array.from({ length: 16 }, (_, t) => a[lo + 32 + t]!);
   if (bankNumbers.some((n, t) => counts[t]! > 0 && n !== 12 && n !== 13)) throw new Error(`thing banks ${bankNumbers}`);
-  const bankOf = (t: number): Uint8Array => (bankNumbers[t] === 12 ? a : b);
+  const bankOf = (t: number): Uint8Array => (bankNumbers[t] === 12 ? liveA : liveB);
   const validRef = (v: number): boolean => (v & 0x3ff) < counts[(v >> 10) & 15]!;
 
   // Object list: the only place where every door and teleporter square's
   // first reference has the matching thing type.
+  const onDisc = now === banks ? occupied : discSquares();
   const lists: number[] = [];
-  for (let start = BASE; start + 2 * occupied.length <= BASE + BANK; start++) {
+  for (let start = BASE; start + 2 * onDisc.length <= BASE + BANK; start++) {
     let ok = true;
-    for (let i = 0; ok && i < occupied.length; i++) {
+    for (let i = 0; ok && i < onDisc.length; i++) {
       const v = word(a, start + 2 * i);
-      const sq = occupied[i]!.type;
+      const sq = onDisc[i]!.type;
       const t = (v >> 10) & 15;
       ok = validRef(v) && (sq !== 4 || t === 0) && (sq !== 5 || t === 1);
     }
@@ -280,7 +302,7 @@ export function parseQuest(banks: Uint8Array): Quest {
   };
   occupied.forEach((sq, i) => {
     const things: Thing[] = [];
-    chain(word(a, objectList + 2 * i), things);
+    chain(word(liveA, objectList + 2 * i), things);
     maps[sq.m]!.squares.push({ x: sq.x, y: sq.y, things });
   });
 

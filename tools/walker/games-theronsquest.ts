@@ -1,10 +1,9 @@
 /**
  * Dungeon Master: Theron's Quest (PC Engine CD) `GameView`.
  *
- * Shows the pictures the program's own drawer made for each square and
- * direction (tools/theronsquest/pcecd/export-views.ts); no view is composed
- * here, so doors, objects and buttons look as on a new game and creatures are
- * absent. Movement follows the Dungeon Master rules as far as the data is
+ * The view is composed from the user's pieces by the project's own renderer
+ * (tools/theronsquest/pcecd/view.ts), from the dungeon as a new game leaves it.
+ * Creatures and the writing straight ahead on a wall are not drawn. Movement follows the Dungeon Master rules as far as the data is
  * understood: walls and closed doors block, teleporters for the party and open
  * pits move it. Stairs do not move it yet.
  *
@@ -15,7 +14,8 @@ import type { DrawItem, KeyStateLike, PieceBankLookup, Pose, RGBAColor } from '@
 import type { SlotTableFile } from '@seer-project/dungeon/schema';
 import type { GameView } from './games.ts';
 import type { Quest, QuestMap, Start } from '../theronsquest/pcecd/dungeon.ts';
-import type { ViewSheet } from '../theronsquest/pcecd/export-views.ts';
+import { WINDOW_HEIGHT, WINDOW_WIDTH } from '../theronsquest/pcecd/blit.ts';
+import { ViewRenderer } from '../theronsquest/pcecd/view.ts';
 import { levelId, step, type Position } from '../theronsquest/pcecd/walk.ts';
 
 const DUNGEONS = 7;
@@ -41,18 +41,22 @@ export async function theronsQuestLevelList(assetBase: string): Promise<Array<{ 
   );
 }
 
-interface Sheet {
-  info: ViewSheet;
-  image: HTMLImageElement;
+interface Drawer {
+  view: ViewRenderer;
+  /** The maps as a new game leaves them; movement and drawing share them. */
+  maps: QuestMap[];
+  colours: number[][];
 }
 
-async function loadSheet(assetBase: string, q: number, m: number): Promise<Sheet> {
-  const base = `${assetBase}/views/quest${q + 1}/map${m}`;
-  const info = await fetchJSON<ViewSheet>(`${base}.json`);
-  const image = new Image();
-  image.src = `${base}.png`;
-  await image.decode();
-  return { info, image };
+async function loadDrawer(assetBase: string, q: number): Promise<Drawer> {
+  const base = `${assetBase}/view/quest${q + 1}`;
+  const [data, bin] = await Promise.all([
+    fetchJSON<{ colours: number[][]; maps: QuestMap[] }>(`${base}.json`),
+    fetch(`${base}.bin`),
+  ]);
+  if (!bin.ok) throw new Error(`GET ${base}.bin -> ${bin.status} ${bin.statusText}`);
+  const block = new Uint8Array(await bin.arrayBuffer());
+  return { view: new ViewRenderer(block, { maps: data.maps }), maps: data.maps, colours: data.colours };
 }
 
 class TheronsQuestView implements GameView {
@@ -68,14 +72,15 @@ class TheronsQuestView implements GameView {
   private pending: Pose | null = null;
   private message: string | null = null;
   private readonly maps: QuestMap[];
-  private readonly sheet: Sheet;
+  private readonly drawer: Drawer;
+  private drawn: { key: string; image: ImageData } | null = null;
   private readonly quest: number;
   private at: Position;
 
-  constructor(quest: number, maps: QuestMap[], sheet: Sheet, at: Position) {
+  constructor(quest: number, drawer: Drawer, at: Position) {
     this.quest = quest;
-    this.maps = maps;
-    this.sheet = sheet;
+    this.maps = drawer.maps;
+    this.drawer = drawer;
     this.at = at;
   }
 
@@ -140,17 +145,17 @@ class TheronsQuestView implements GameView {
   pick(): void {}
 
   renderCanvas(ctx: CanvasRenderingContext2D): void {
-    const { info, image } = this.sheet;
-    const map = this.maps[this.at.map]!;
-    const n = info.views[this.at.y * map.width + this.at.x]?.[this.at.direction] ?? -1;
-    ctx.canvas.width = info.width;
-    ctx.canvas.height = info.height;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, info.width, info.height);
-    if (n < 0) return; // inside a wall (noclip)
-    const sx = (n % info.columns) * info.width;
-    const sy = Math.floor(n / info.columns) * info.height;
-    ctx.drawImage(image, sx, sy, info.width, info.height, 0, 0, info.width, info.height);
+    const key = `${this.at.map},${this.at.x},${this.at.y},${this.at.direction}`;
+    // Drawn once per pose: the teleporter field steps with every drawing.
+    if (this.drawn?.key !== key) {
+      const { pixels } = this.drawer.view.render(this.at);
+      const image = new ImageData(WINDOW_WIDTH, WINDOW_HEIGHT);
+      pixels.forEach((c, i) => image.data.set([...this.drawer.colours[c]!, 255], i * 4));
+      this.drawn = { key, image };
+    }
+    ctx.canvas.width = WINDOW_WIDTH;
+    ctx.canvas.height = WINDOW_HEIGHT;
+    ctx.putImageData(this.drawn.image, 0, 0);
   }
 }
 
@@ -170,5 +175,5 @@ export async function loadTheronsQuestView(assetBase: string, level: number, sta
     const landed = step(data.maps, data.start, data.start.direction, false, true).position ?? data.start;
     at = landed;
   } else at = { map: m, ...open(), direction: 0 };
-  return new TheronsQuestView(quest, data.maps, await loadSheet(assetBase, quest, at.map), at);
+  return new TheronsQuestView(quest, await loadDrawer(assetBase, quest), at);
 }

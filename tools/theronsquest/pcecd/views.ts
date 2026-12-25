@@ -5,7 +5,7 @@
  * every map's difficulty is set to 0, with which the program draws at full
  * light (a party with no torch sees the other maps almost black).
  */
-import { BANK_SECTORS, bankLba, END_OF_LIST, parseQuest, RECORD_SIZES, type Quest, type Thing } from './dungeon.ts';
+import { BANK_SECTORS, bankLba, END_OF_LIST, parseQuest, RECORD_SIZES, type Quest, type Thing, liveQuest } from './dungeon.ts';
 import type { Disc } from './disc.ts';
 import { Machine } from './machine.ts';
 import { BLOCK_SECTORS, blockLba } from './oracle.ts';
@@ -51,4 +51,19 @@ export function openMachine(disc: Disc, q: number): { machine: Machine; quest: Q
   const machine = new Machine(forViews(disc.read(blockLba(q), BLOCK_SECTORS), quest));
   machine.boot();
   return { machine, quest };
+}
+
+/**
+ * What the renderer needs for one dungeon, as a new game leaves it: the program
+ * block with its two data banks taken from memory, the dungeon read from those,
+ * and the sixteen colours of the window.
+ */
+export function newGameDungeon(disc: Disc, q: number): { block: Uint8Array; quest: Quest; colours: number[][] } {
+  const { machine } = openMachine(disc, q);
+  const block = new Uint8Array(disc.read(blockLba(q), BLOCK_SECTORS));
+  const fromDisc = block.slice(12 * 0x2000, 14 * 0x2000);
+  machine.dataBanks().forEach((bank, i) => block.set(bank, (12 + i) * 0x2000));
+  const quest = liveQuest(fromDisc, block.subarray(12 * 0x2000, 14 * 0x2000));
+  const rgba = machine.rgba(Uint16Array.from({ length: 16 }, (_, i) => i));
+  return { block, quest, colours: Array.from({ length: 16 }, (_, i) => Array.from(rgba.subarray(i * 4, i * 4 + 3))) };
 }
