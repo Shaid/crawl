@@ -255,6 +255,50 @@ Rules as ported, Dungeon Master's model (used as the reference model, checked ag
 
 Not ported: creature behaviour, a projectile's flight and landing, falling and door damage, champions, held objects beyond what a wall hands out (which object a storage accepts needs the object type table).
 
+### Objects (confirmed by comparison)
+
+`play.ts` holds one thing in the leader's hand and moves it with the program's
+own rules (`verify-items.ts`; the program is driven through its take branch
+`$CFD0`, its put branch `$D03B` and its wall click `$CFAC`, bank 5).
+
+- **Places:** 0 and 1 the near corners of the party's square, 2 and 3 the far
+  corners of the square ahead; the thing's cell is `(facing + place) & 3`. An
+  alcove takes cell `(facing + 2) & 3`. Leader's hand: thing reference at
+  `$2DF5`, `$2DF8` = 1 when empty, leader index `$2DF4`.
+- **Object type** (what sensors compare with): byte 0 of the five-byte record
+  the graphic number selects (`objects.ts`); 581 of 581 carried things equal
+  the program's routine `$5BC8`, 66 with the neighbour's.
+- **Wall click with a held thing** (bank 5 `$C4EC`): 1 any; 2 empty hand or
+  not; 3 / 4 the named kind (4 uses it up); 11 / 17 the named kind on the last
+  sensor of the face (both use it up, 17 removes itself); 12 hands out a new
+  thing; 13 stores one of a kind; 16 exchanges. Sensor revert negates a test.
+- **Floor sensors with a thing** (bank 5 `$C23E`): type 4 is a plate for one
+  kind; a second of that kind on the square changes nothing.
+- **Alcoves** run the same routine with other meanings: 1 any thing, 2 the
+  named kind, 3 any other kind, each only when no like thing is on the face.
+  After the first sensor fires the program has overwritten the face number and
+  reads the remaining sensors, of every face, by the floor rules (types 1 and 4
+  can then fire). The port does the same.
+- A thing keeps its cell through teleporters and pits. On stairs it leaves one
+  square the way one walks off them, after going down a level if the stairs go
+  down.
+
+| Cases (`verify-items.ts`) | Equal |
+|---|---|
+| take and put (`--count 100`) | 568 of 568 (1136 of 1136 steps) |
+| walls, keyholes, stores with the wanted or another kind | 105 of 105 |
+| object plates and floor sensors (`--count 60`) | 420 of 420 |
+| walls that hand out or store, empty hand | 126 of 126 |
+| teleporters, pits, stairs (`--count 40`) | 280 of 280, 8 cut short |
+
+Controls on keyholes (dungeons 1 and 3): port does nothing 0 of 37; port
+without object types 26 of 37; without sensors 24 of 37. "Cut short": the
+harness unlinks creature groups but leaves their square's occupied bit, so the
+program links a thing put there into nothing.
+
+Not compared: taking from under a creature group (the port refuses), throwing,
+champions' packs, chest contents.
+
 ## 3b. Creatures in the view (confirmed)
 
 `view.ts` draws them; `verify-creatures.ts` compares with the program's drawer from every open square up to three squares short of a group, groups left in place and no timeline event queued: 1,707 of 1,710 views equal, 928 of the 930 that show a creature (1,556 creatures drawn). The three others: two face writing straight ahead, one differs by 25 pixels. With the attack and mirror pose bits forced, every second view: 858 of 858. Controls, dungeon 1: facing turned 54 of 115 creature views equal, pose bits flipped 71 of 115, groups not drawn 162 of 249 views.
@@ -276,6 +320,29 @@ Group record (16 bytes, type 4), fields used:
 Active group record (16 bytes): 2 facing and 3 positions (two bits a creature), 12-15 one pose byte each (bit 7 attack, bit 6 mirrored). Bank and address are immediates at `$54EA`, `$54E0`, `$54E6` (bank 11 or 12).
 
 Kind tables (bank number at `$5478`, at `$8000`): offset table at the operand of `$547C` gives each kind's information record: byte 0 look number, byte 2 bits 0-1 size (0 quarter, 1 half, 2 full), byte 4 which pictures exist (bit 2 mirrored attack or pose, 3 side, 4 back, 5 attack, 7 mirrored variant), byte 5. Two bytes a look: picture base and placement set. Position tables: x and y by `view cell * 5 + place + set`; y = 127 hides.
+
+## 3c. Click places (confirmed by comparison)
+
+The view code keeps six boxes of four bytes at `$287F`: x0, x1, y0, y1 in
+window pixels. All are emptied at the start of a frame (x0 = 255). Boxes 0-3
+are set by things lying nearest the party and box 4 by the alcove's;
+**box 5** (`$2893`) is a copy of the box of the last draw, made for the
+wall ornament straight ahead (view cell 12) and for the door button one square
+ahead. The click handler (bank 5 from `$D165`) tests a point against them: the
+column pair `2X, 2X+1` and the rows `Y, Y+1` must lie inside (`x0 <= 2X`,
+`2X+1 < x1`, `y0 <= Y`, `Y+1 < y1`); it tries six points running down and to
+the right from the cursor's position (code). A wall switch is pressed only
+through box 5, and not when the thing there is an alcove.
+
+Boxes 0-3 take the middle column of the view only: every place of the party's
+square and the two near places of the square ahead. The first thing sets a box
+(at least 14 rows high), later ones widen it, and `$289B` records the last
+thing drawn in each. A held thing is put down through four fixed boxes at
+`$79B4` with bank 3 mapped there (the same in all seven programs).
+
+`view.ts` returns the same boxes and things: `verify-zone.ts` finds 887 of 887
+poses equal (613 boxes, 325 thing records). Control (`--shift`, the next
+facing, dungeons 1 and 2): 60 of 160.
 
 ## 4. Open
 

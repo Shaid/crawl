@@ -26,10 +26,13 @@ export interface Clip {
   maxRows: number;
 }
 
+/** The box a drawer call covered after clipping: x0, x1, y0, y1; the program keeps it to aim clicks. */
+export type Box = readonly [number, number, number, number];
+
 /** What is painted for the cell at row `r`, column `c` of the drawn box. */
 export type Paint = (cell: Cell, r: number, c: number) => Cell;
 
-export function draw(window: Uint8Array, piece: Piece, at: Placement, clip: Clip, paint?: Paint): void {
+export function draw(window: Uint8Array, piece: Piece, at: Placement, clip: Clip, paint?: Paint): Box | undefined {
   let x0 = piece.x0;
   let x1 = piece.x1;
   if (at.flip) {
@@ -74,6 +77,7 @@ export function draw(window: Uint8Array, piece: Piece, at: Placement, clip: Clip
   if (x0 >= x1) return;
   y1 = (y1 - clip.trimRows) & 0xff;
   if (y0 >= y1) return;
+  const box: Box = [x0, x1, y0, y1];
   columnSkip += clip.trimColumns;
   rowSkip += clip.trimRows;
   y0 = (y0 - (clip.trimRows & 7)) & 0xff;
@@ -112,6 +116,7 @@ export function draw(window: Uint8Array, piece: Piece, at: Placement, clip: Clip
       }
     }
   }
+  return box;
 }
 
 /** A scaled-drawer piece: a box and rows of two four-bit pixels a byte. */
@@ -141,7 +146,7 @@ export function drawSprite(
   at: Placement,
   clip: Clip,
   style: SpriteStyle,
-): void {
+): Box | undefined {
   let { x0, x1, y0, y1 } = piece;
   const scale = style.scale;
   if (scale !== 32) {
@@ -188,11 +193,14 @@ export function drawSprite(
   if (y0 >= y1) return;
   columnSkip += clip.trimColumns * 4;
   rowSkip += clip.trimRows;
+  const top = y0;
   let rows = Math.min(y1 - y0 + 1, clip.maxRows);
   if (style.bottom !== undefined) {
     y0 = style.bottom - rows + 1;
     if (style.bottom > 0x87) rows -= style.bottom - 0x87;
   }
+  // The box sits where the picture does, after a fixed lower edge moved it.
+  const box: Box = [x0, x1, y0 & 0xff, (y0 + y1 - top) & 0xff];
   const bytes = Math.min(((x1 - x0) >> 1) + 1, piece.width);
   const first = at.flip ? x1 | 1 : x0 & ~1;
   const size = piece.width * 2;
@@ -211,6 +219,7 @@ export function drawSprite(
       if (source !== 15) window[sy * WINDOW_WIDTH + sx] = style.shade[source]!;
     }
   }
+  return box;
 }
 
 /**

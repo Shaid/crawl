@@ -2,7 +2,7 @@
  * Runs the program's own party commands on the offline harness, so that the
  * port in play.ts can be compared with them. Test oracle only.
  */
-import { BANK_SECTORS, bankLba, liveQuest, parseQuest, type Quest } from './dungeon.ts';
+import { BANK_SECTORS, bankLba, liveQuest, parseQuest, type Quest, type Thing } from './dungeon.ts';
 import type { Disc } from './disc.ts';
 import type { Machine, Pose } from './machine.ts';
 import { openMachine } from './views.ts';
@@ -12,6 +12,14 @@ const TURN = 0xcd30;
 const MOVE = 0xcd87;
 const CLICK_WALL = 0xcfac;
 const BANK5 = 0x68 + 5;
+/** Take the thing recorded for click box A; put the held thing at place A. */
+const TAKE = 0xcfd0;
+const PUT = 0xd03b;
+/** The click boxes' thing references, two bytes each. */
+const BOX_THINGS = 0x289b;
+/** The leader's hand: the thing reference, and 1 when it is empty. */
+const HAND = 0x2df5;
+const EMPTY = 0x2df8;
 const COMPOSE_VIEW = 0xa097;
 const ADD_TIMELINE_EVENT = 0x5d58;
 const SET_MAP = 0x4f73;
@@ -85,6 +93,35 @@ export class PlayOracle {
 
   command(n: number): void {
     this.far(n <= 2 ? TURN : MOVE, n);
+  }
+
+  /**
+   * Take `thing` through the click handler's branch for box `zone`; the box's
+   * record of what was drawn in it is written here, the handler reads it.
+   */
+  take(zone: number, thing: { type: number; index: number; cell: number }): void {
+    const ref = thing.index | (thing.type << 10) | (thing.cell << 14);
+    this.machine.cpu.write(BOX_THINGS + 2 * zone, ref & 0xff);
+    this.machine.cpu.write(BOX_THINGS + 2 * zone + 1, ref >> 8);
+    this.far(TAKE, zone);
+  }
+
+  /** Put the held thing at place 0 to 3, or 4 for the alcove. */
+  put(place: number): void {
+    this.far(PUT, place);
+  }
+
+  /** The thing in the leader's hand, with its record as it is in memory. */
+  get hand(): Pick<Thing, 'type' | 'words'> | null {
+    const c = this.machine.cpu;
+    if (c.read(EMPTY)) return null;
+    const ref = c.read(HAND) | (c.read(HAND + 1) << 8);
+    const [type, index] = [(ref >> 10) & 15, ref & 0x3ff];
+    const { thingData, thingBanks } = this.quest().layout;
+    const size = [4, 6, 4, 8, 16, 4, 4, 4, 4, 8, 4][type]!;
+    const bank = this.machine.dataBanks()[thingBanks[type]! - 12]!;
+    const at = thingData[type]! + index * size - 0x6000;
+    return { type, words: Array.from({ length: size / 2 - 1 }, (_, i) => bank[at + 2 + 2 * i]! | (bank[at + 3 + 2 * i]! << 8)) };
   }
 
   clickWall(): void {

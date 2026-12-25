@@ -6,7 +6,8 @@
  * top-down picture per map to build/theronsquest/maps/ (both gitignored).
  * Also writes what the view renderer draws from, per dungeon, to
  * public/assets/theronsquest/pcecd/view/: the dungeon's program block (read as
- * data; none of it is run in the browser), its maps and colours.
+ * data; none of it is run in the browser), its maps and colours. The remake
+ * shell gets the same with the start position as JSON in remake/.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { writePNG } from '@seer-project/pipeline';
@@ -58,6 +59,8 @@ function sheet(images: { rgba: Uint8Array; width: number; height: number }[]) {
 const OUT = 'public/assets/theronsquest/pcecd/dungeons';
 const PICS = 'build/theronsquest/maps';
 const VIEW_OUT = 'public/assets/theronsquest/pcecd/view';
+const REMAKE_OUT = 'public/assets/theronsquest/pcecd/remake';
+mkdirSync(REMAKE_OUT, { recursive: true });
 mkdirSync(OUT, { recursive: true });
 mkdirSync(PICS, { recursive: true });
 mkdirSync(VIEW_OUT, { recursive: true });
@@ -74,6 +77,11 @@ for (let q = 0; q < QUEST_COUNT; q++) {
   const live = newGameDungeon(disc, q, true);
   writeFileSync(`${VIEW_OUT}/quest${q + 1}.bin`, live.block);
   writeFileSync(`${VIEW_OUT}/quest${q + 1}.json`, JSON.stringify({ colours: live.colours, maps: live.quest.maps }));
+  // The remake's copy: the same, with the start, in one file the shell can fetch.
+  writeFileSync(
+    `${REMAKE_OUT}/quest${q + 1}.json`,
+    JSON.stringify({ start, colours: live.colours, maps: live.quest.maps, block: Buffer.from(live.block).toString('base64') }),
+  );
   const c = quest.closure;
   const tp = teleporterCheck(quest);
   const pit = pitCheck(quest);

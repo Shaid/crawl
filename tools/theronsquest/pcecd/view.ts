@@ -11,7 +11,7 @@
  * from the user's program block at the addresses the code has them, so no piece
  * address is written here. Browser-safe.
  */
-import { draw, drawSprite, fieldPaint, WINDOW_HEIGHT, WINDOW_WIDTH, type Clip, type Paint, type Placement } from './blit.ts';
+import { draw, drawSprite, fieldPaint, WINDOW_HEIGHT, WINDOW_WIDTH, type Box, type Clip, type Paint, type Placement } from './blit.ts';
 import { readPiece, readSprite, type Piece } from './pieces.ts';
 import type { Quest, QuestMap, Thing } from './dungeon.ts';
 
@@ -78,6 +78,21 @@ export interface ViewResult {
   missing: Set<string>;
   /** Teleporter fields drawn. */
   fields: number;
+  /**
+   * The window box a click must fall in to reach the wall or door button
+   * straight ahead: the ornament, alcove or button drawn there.
+   */
+  zone: Box | undefined;
+  /** What stands straight ahead is an alcove: a click there is for things, not a switch. */
+  alcove: boolean;
+  /** By place: 0 and 1 own square, 2 and 3 the square ahead, 4 the alcove. */
+  things: (ThingZone | undefined)[];
+}
+
+/** A place where a lying thing can be clicked, and the thing a click takes. */
+export interface ThingZone {
+  box: Box;
+  thing: Thing;
 }
 
 export type DrawLog = (bank: number, address: number, at: Placement, clip: Clip) => void;
@@ -96,6 +111,11 @@ export class ViewRenderer {
   /** A null control for the checks: walls take the other of their two forms. */
   mirrored = false;
   private fields = 0;
+  private zone: Box | undefined;
+  private alcove = false;
+  private thingZones: (ThingZone | undefined)[] = [];
+  /** Where the last draw call landed. */
+  private box: Box | undefined;
   /**
    * The sprite drawer's shade variable and the colour table it last built. A
    * full-size wall ornament does not set the variable, and the program ends each
@@ -187,7 +207,7 @@ export class ViewRenderer {
       this.resetTrim();
       return;
     }
-    draw(this.window, this.piece(bank, address), placement, this.clip, paint);
+    this.box = draw(this.window, this.piece(bank, address), placement, this.clip, paint);
     this.resetTrim();
   }
 
@@ -230,7 +250,7 @@ export class ViewRenderer {
       const from = tables + operand(0xcfe2) + (shade & 0x80 ? 0 : shade);
       this.table = this.block.subarray(from, from + 16);
     }
-    drawSprite(this.window, readSprite(this.block, bank, address), placement, this.clip, {
+    this.box = drawSprite(this.window, readSprite(this.block, bank, address), placement, this.clip, {
       scale,
       shade: level ? this.table : IDENTITY,
       ...(bottom === undefined ? {} : { bottom }),
@@ -265,6 +285,10 @@ export class ViewRenderer {
       level,
       level ? (level === 0x15 ? 0x10 : 0x20) : this.shade,
     );
+    if (cell === 12) {
+      this.zone = this.box;
+      this.alcove = !!(kind & 0x80);
+    }
     // The mirror straight ahead shows its portrait.
     if (cell === 12 && portrait) {
       const p = this.tables(this.code(0xaf76), this.operandOf(0xaf7b) + portrait - 1);
@@ -356,7 +380,10 @@ export class ViewRenderer {
         if (cell >= 10 || t.type >= 14 || t.cell !== spot) continue;
         const graphic = this.graphic(t);
         if (graphic === null) continue;
+        this.box = undefined;
         pile = this.item(graphic, cell, place, pile);
+        // Only the middle column, and of the square ahead only its near places.
+        if (this.box && cell % 3 === 0 && (cell === 9 || (cell >= 6 && place >= 2))) this.clickable(place, this.box, t);
       }
       // No later place of this square is behind the middle of it.
       const last = (place < 2 || used === 1) && (!h || (h & 15) >= 3);
@@ -474,6 +501,26 @@ export class ViewRenderer {
     if (y === 0x7f) return;
     this.drawnCreatures++;
     this.draw(0xa493, [table(0xa458, i), table(0xa45e, i), table(0xa464, i), mirror ? 0xb3 : 0xb2, table(0xa47e, n), y]);
+  }
+
+  /** Grow a place's click box over what was just drawn there. */
+  private clickable(place: number, box: Box, thing: Thing): void {
+    const [x0, x1, y0, y1] = box;
+    const zone = this.thingZones[place];
+    if (!zone) {
+      let [top, bottom] = [y0, y1];
+      const height = (y1 - y0) & 0xff;
+      // A low thing gets a box of at least fourteen rows.
+      if (height < 14) {
+        const half = height >> 1;
+        top = (y0 + half - 7) & 0xff;
+        if (half < 4) bottom = (y1 - (half - 3)) & 0xff;
+      }
+      this.thingZones[place] = { box: [x0, x1, top, bottom], thing };
+      return;
+    }
+    const [a, b, c, d] = zone.box;
+    this.thingZones[place] = { box: [Math.min(a, x0), Math.max(b, x1), Math.min(c, y0), Math.max(d, y1)], thing };
   }
 
   /** Draw one thing and return the next pile offset. */
@@ -773,6 +820,8 @@ export class ViewRenderer {
       this.code(0xadaf),
       this.data(this.operandOf(0xad9e) + cell),
     ]);
+    // The program keeps the button's box from one view cell only.
+    if (cell === 7) this.zone = this.box;
   }
 
   /** The inline records at these sites, in order. */
@@ -864,6 +913,10 @@ export class ViewRenderer {
     this.drawnCreatures = 0;
     this.parity = (pose.x + pose.y + pose.direction + (this.mirrored ? 1 : 0)) & 1;
     this.fields = 0;
+    this.zone = undefined;
+    this.alcove = false;
+    this.thingZones = [];
+    this.box = undefined;
     this.shade = 0xff;
     this.clip = { left: 0, right: WINDOW_WIDTH - 1, top: 0, trimColumns: 0, trimRows: 0, maxRows: 255 };
 
@@ -899,7 +952,7 @@ export class ViewRenderer {
       if (c.visible && !c.visible(this.open.bind(this))) continue;
       this.cell(a, x, y, c);
     }
-    return { pixels: this.window, missing: this.missing, fields: this.fields };
+    return { pixels: this.window, missing: this.missing, fields: this.fields, zone: this.zone, alcove: this.alcove, things: this.thingZones };
   }
 }
 

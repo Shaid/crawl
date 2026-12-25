@@ -20,6 +20,7 @@ import type { Quest, QuestMap, Start } from '../theronsquest/pcecd/dungeon.ts';
 import { WINDOW_HEIGHT, WINDOW_WIDTH } from '../theronsquest/pcecd/blit.ts';
 import { ViewRenderer } from '../theronsquest/pcecd/view.ts';
 import { COMMANDS, Play, type Pose as Position } from '../theronsquest/pcecd/play.ts';
+import { objectTypes } from '../theronsquest/pcecd/objects.ts';
 
 const DUNGEONS = 7;
 const STEP_COOLDOWN_MS = 175;
@@ -227,7 +228,7 @@ export async function loadTheronsQuestView(assetBase: string, level: number, sta
   if (startPose) at = { map: m, x: startPose.x, y: startPose.y, direction: startPose.facing };
   else if (m === data.start.map) at = data.start;
   else at = { map: m, ...open(), direction: 0 };
-  const play = new Play(drawer.maps, at);
+  const play = new Play(drawer.maps, at, objectTypes(drawer.block));
   // A new game arrives on its square, a teleporter that moves the party at once.
   if (!startPose && m === data.start.map) {
     play.arrive();

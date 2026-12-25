@@ -4,12 +4,11 @@
  * the program's routines and compared with them by verify-play.ts. The record
  * and event model is Dungeon Master's.
  *
- * Scope: a party carrying nothing except what it takes from a wall with its
- * empty hand, and no creatures. Item sensors on the floor therefore see no
- * item; launchers and champion portraits do nothing, creature generators only
- * switch themselves off, falls and closing doors do no damage. Which objects a
- * wall storage accepts is not known (the object type table is not decoded): the
- * one that came out of it goes back.
+ * Scope: one party with its leader's hand and no creatures: things are taken
+ * from and put on the floor and into alcoves, and walls, keyholes and floor
+ * plates react to what is held or put down. Not ported: the champions' own
+ * carried things, champion mirrors, throwing, what launchers throw, creature
+ * generators beyond making a group, damage from falls and closing doors.
  */
 import type { QuestMap, Thing } from './dungeon.ts';
 
@@ -45,6 +44,11 @@ const HOLD = 3;
 /** The dungeon version the version-checking sensor compares with. */
 const VERSION = 20;
 
+/** Weapons to junk: what a hand can hold. */
+const carried = (t: Thing): boolean => t.type > GROUP && t.type < 11;
+
+export type Place = 0 | 1 | 2 | 3 | 'alcove';
+
 export interface Event {
   time: number;
   map: number;
@@ -56,6 +60,18 @@ export interface Event {
   generator?: number;
   /** A door on its way: the next quarter. */
   moving?: boolean;
+}
+
+/** Everything that changes in play, as plain data. */
+export interface PlayState {
+  maps: QuestMap[];
+  pose: Pose;
+  time: number;
+  events: Event[];
+  hand: Thing | undefined;
+  nextGroup: number;
+  nextItem: number;
+  arriving: boolean;
 }
 
 /** Fields of a sensor record. */
@@ -78,13 +94,38 @@ export function sensor(t: Thing) {
   };
 }
 
+const reference = (t: Thing): number => (t.cell << 14) | (t.type << 10) | t.index;
+
+/** The things a square's list reaches by its `next` words, in order. */
+export function ownChain(things: readonly Thing[]): Thing[] {
+  const out: Thing[] = [];
+  for (let t: Thing | undefined = things[0]; t && out.length < things.length; ) {
+    out.push(t);
+    const want: number = t.next;
+    t = things.find((o) => reference(o) === want);
+  }
+  return out;
+}
+
+/** Rewrite the `next` words after a list changed: the view follows them. */
+function relink(list: Thing[]): void {
+  list.forEach((t, i) => {
+    const next = list[i + 1];
+    t.next = next ? reference(next) : 0xfffe;
+  });
+}
+
 export class Play {
   readonly maps: QuestMap[];
   pose: Pose;
   time = 0;
   events: Event[] = [];
-  /** The one thing held: taken from a wall, with the sensor's object code. */
-  hand: { thing: Thing | undefined; code: number } | undefined;
+  /** The one thing the leader holds. */
+  hand: Thing | undefined;
+  /** What kind of object a thing is; without it, object sensors never match. */
+  private readonly typeOf: (t: Thing) => number;
+  /** Index for the next thing a wall hands out: past any the dungeon stores. */
+  private nextItem = 0x300;
   /** Index for the next generated group: past any the dungeon stores. */
   private nextGroup = 0x200;
   /** Set when the party changed map and has not yet arrived on its square. */
@@ -93,11 +134,13 @@ export class Play {
   readonly skipped = new Set<string>();
   private rotation: { effect: number; x: number; y: number; cell: number | undefined } | undefined;
 
-  constructor(maps: readonly QuestMap[], pose: Pose) {
+  constructor(maps: readonly QuestMap[], pose: Pose, typeOf: (t: Thing) => number = () => -1) {
+    this.typeOf = typeOf;
     this.maps = maps.map((m) => ({
       ...m,
       columns: m.columns.map((c) => c.slice()),
-      squares: m.squares.map((s) => ({ x: s.x, y: s.y, things: s.things.map((t) => ({ ...t, words: t.words.slice() })) })),
+      // Only each square's own chain: what a chest or group holds is left out.
+      squares: m.squares.map((s) => ({ x: s.x, y: s.y, things: ownChain(s.things).map((t) => ({ ...t, words: t.words.slice() })) })),
     }));
     this.pose = { ...pose };
   }
@@ -130,6 +173,24 @@ export class Play {
       if (m.level === from.level + down && mx >= 0 && my >= 0 && mx < m.width && my < m.height) return { map: n, x: mx, y: my };
     }
     return undefined;
+  }
+
+  /** A copy of the game as it is, for saving. */
+  snapshot(): PlayState {
+    const { maps, pose, time, events, hand, nextGroup, nextItem, arriving } = this;
+    return structuredClone({ maps, pose, time, events, hand, nextGroup, nextItem, arriving });
+  }
+
+  static restore(state: PlayState, typeOf?: (t: Thing) => number): Play {
+    const play = new Play(state.maps, state.pose, typeOf);
+    const copy = structuredClone(state);
+    play.time = copy.time;
+    play.events = copy.events;
+    play.hand = copy.hand;
+    play.nextGroup = copy.nextGroup;
+    play.arriving = copy.arriving;
+    play.nextItem = copy.nextItem;
+    return play;
   }
 
   // ---- commands
@@ -175,12 +236,15 @@ export class Play {
     const { map, x, y } = this.pose;
     const to = this.otherLevel(map, x, y, up ? -1 : 1);
     if (!to) return;
-    const v = this.square(to.map, to.x, to.y)!;
-    let d = v & 8 ? 0 : 1;
-    const ahead = this.type(to.map, to.x + DX[d]!, to.y + DY[d]!);
-    if (ahead === WALL || ahead === STAIRS) d += 2;
-    this.pose = { ...to, direction: d };
+    this.pose = { ...to, direction: this.stairsExit(to) };
     this.arriving = true;
+  }
+
+  /** The way one leaves the stairs at a square. */
+  private stairsExit(at: { map: number; x: number; y: number }): number {
+    const d = this.square(at.map, at.x, at.y)! & 8 ? 0 : 1;
+    const ahead = this.type(at.map, at.x + DX[d]!, at.y + DY[d]!);
+    return ahead === WALL || ahead === STAIRS ? d + 2 : d;
   }
 
   /** The button of a door square directly ahead. */
@@ -200,6 +264,74 @@ export class Play {
     this.wallSensors(map, x + DX[direction]!, y + DY[direction]!, (direction + 2) & 3);
   }
 
+  // ---- the leader's hand
+
+  /**
+   * One of the places a thing can lie: 0 and 1 the near corners of the party's
+   * square, 2 and 3 the far corners of the square ahead, 'alcove' the alcove
+   * in the wall ahead.
+   */
+  private spot(place: Place): { map: number; x: number; y: number; cell: number } | undefined {
+    const { map, x, y, direction } = this.pose;
+    const ahead = place === 'alcove' || place >= 2;
+    const at = ahead ? { map, x: x + DX[direction]!, y: y + DY[direction]! } : { map, x, y };
+    const type = this.square(at.map, at.x, at.y);
+    if (type === undefined) return;
+    // The click handler offers the far places only when no wall is ahead.
+    if (place === 'alcove' ? type >> 5 !== WALL : ahead && type >> 5 === WALL) return;
+    return { ...at, cell: (direction + (place === 'alcove' ? 2 : place)) & 3 };
+  }
+
+  /** The thing on top at a place, which an empty hand takes. */
+  top(place: Place): Thing | undefined {
+    const at = this.spot(place);
+    return at && this.things(at.map, at.x, at.y).findLast((t) => carried(t) && t.cell === at.cell);
+  }
+
+  pickUp(place: Place): void {
+    const at = this.spot(place);
+    const thing = this.top(place);
+    // Creatures on a square keep what lies there (not compared with the game).
+    if (!at || !thing || this.hand || this.things(at.map, at.x, at.y).some((t) => t.type === GROUP)) return;
+    this.hand = this.unlink(at.map, at.x, at.y, thing);
+  }
+
+  putDown(place: Place): void {
+    const at = this.spot(place);
+    if (!at || !this.hand) return;
+    const thing = { ...this.hand, cell: at.cell };
+    this.hand = undefined;
+    this.drop(at, thing);
+  }
+
+  /** Take a thing off a square, telling its floor sensors. */
+  private unlink(map: number, x: number, y: number, thing: Thing): Thing {
+    const list = this.things(map, x, y);
+    list.splice(list.indexOf(thing), 1);
+    relink(list);
+    // Bit 4 of a square says that something is there.
+    if (!list.length) this.setSquare(map, x, y, this.square(map, x, y)! & ~0x10);
+    this.floorSensors(map, x, y, false, false, thing);
+    return thing;
+  }
+
+  /** Let a thing go on a square: through teleporters and pits, onto the sensors. */
+  private drop(to: { map: number; x: number; y: number }, thing: Thing): void {
+    const wall = this.type(to.map, to.x, to.y) === WALL;
+    const at = wall ? to : this.fall(to, 0, true).at;
+    const moved = { ...thing };
+    this.floorSensors(at.map, at.x, at.y, true, false, moved);
+    this.link(at.map, at.x, at.y, moved);
+  }
+
+  private link(map: number, x: number, y: number, thing: Thing): void {
+    let square = this.maps[map]!.squares.find((s) => s.x === x && s.y === y);
+    if (!square) this.maps[map]!.squares.push((square = { x, y, things: [] }));
+    square.things.push(thing);
+    relink(square.things);
+    this.setSquare(map, x, y, this.square(map, x, y)! | 0x10);
+  }
+
   // ---- moving the party
 
   private moveParty(from: { map: number; x: number; y: number } | undefined, to: { map: number; x: number; y: number }): void {
@@ -217,7 +349,6 @@ export class Play {
   private fall(to: { map: number; x: number; y: number }, facing: number, object: boolean) {
     let at = { ...to };
     let direction = facing;
-    let turn = 0;
     for (let hop = 0; hop < 100; hop++) {
       const v = this.square(at.map, at.x, at.y)!;
       if (v >> 5 === TELEPORTER && v & 8) {
@@ -231,7 +362,6 @@ export class Play {
         const rotate = (w0 >> 10) & 3;
         const absolute = (w0 >> 12) & 1;
         direction = absolute ? rotate : (direction + rotate) & 3;
-        if (!absolute) turn = (turn + rotate) & 3;
         const self = dest.map === at.map && dest.x === at.x && dest.y === at.y;
         at = dest;
         if (self) break;
@@ -243,9 +373,20 @@ export class Play {
         at = below;
         continue;
       }
+      // A thing put on stairs leaves them the way one walks off them; stairs
+      // going down take it to the level below first.
+      if (object && v >> 5 === STAIRS) {
+        const from = v & 4 ? at : this.otherLevel(at.map, at.x, at.y, 1);
+        if (from) {
+          const way = this.stairsExit(from);
+          at = { map: from.map, x: from.x + DX[way]!, y: from.y + DY[way]! };
+          continue;
+        }
+      }
       break;
     }
-    return { at, direction, turn };
+    // A thing keeps its corner; only the party's facing turns.
+    return { at, direction };
   }
 
   // ---- sensors
@@ -256,8 +397,12 @@ export class Play {
    * `object`, a lying thing leaves or arrives instead (it is not in the list).
    */
   private floorSensors(map: number, x: number, y: number, add: boolean, already: boolean, object?: Thing): void {
-    const list = this.things(map, x, y);
     const type = this.type(map, x, y);
+    if (type === WALL) {
+      if (object) this.alcoveSensors(map, x, y, add, object);
+      return;
+    }
+    const list = this.things(map, x, y);
     const group = list.some((t) => t.type === GROUP);
     const item = list.some((t) => t.type > GROUP && t.type < 14);
     for (const t of list) {
@@ -269,9 +414,9 @@ export class Play {
       if (s.type === 1) {
         if (already || group || item || party) continue;
       } else if (object) {
-        // Item-type plates need the object type table, which is not decoded.
-        if (s.type === 4) this.skipped.add('floor sensor 4');
-        continue;
+        // A plate for one kind of object; a second of that kind changes nothing.
+        const kind = this.typeOf(object);
+        if (s.type !== 4 || s.data !== kind || list.some((o) => carried(o) && this.typeOf(o) === kind)) continue;
       } else if (s.type === 2) {
         if (already || group) continue;
       } else if (s.type === 3) {
@@ -280,8 +425,10 @@ export class Play {
         } else on = add && this.pose.direction + 1 === s.data;
       } else if (s.type === 5) {
         if (type !== STAIRS) continue;
+      } else if (s.type === 4) {
+        continue;
       } else if (s.type === 8) {
-        on = false; // nothing is carried
+        on = add && !!this.hand && this.typeOf(this.hand) === s.data;
       } else if (s.type === 9) {
         if (!add || already) continue;
         on = VERSION >= s.data;
@@ -295,61 +442,128 @@ export class Play {
     this.rotate(map);
   }
 
+  /**
+   * A thing put into or taken from an alcove. The sensor types mean something
+   * else than on a floor: 1 any object, 2 one kind, 3 any other kind.
+   */
+  private alcoveSensors(map: number, x: number, y: number, add: boolean, object: Thing): void {
+    const kind = this.typeOf(object);
+    const list = this.things(map, x, y);
+    const there = list.filter((t) => t.type > GROUP && t.cell === object.cell);
+    const another = there.some((o) => this.typeOf(o) === kind);
+    // Once one sensor has fired the program has forgotten which face this is,
+    // and reads the rest as floor sensors, of any face.
+    let forgotten = false;
+    for (const t of list) {
+      if (t.type !== SENSOR || (!forgotten && t.cell !== object.cell)) continue;
+      const s = sensor(t);
+      if (s.type === 1) {
+        if (there.length) continue;
+      } else if (forgotten ? s.type === 4 : s.type === 2) {
+        if (s.data !== kind || another) continue;
+      } else if (!forgotten && s.type === 3) {
+        if (s.data === kind || there.some((o) => this.typeOf(o) !== kind)) continue;
+      } else continue;
+      const triggered = Number(add) ^ s.revert;
+      let effect = s.effect;
+      if (effect === HOLD) effect = triggered ? SET : CLEAR;
+      else if (!triggered) continue;
+      this.trigger(t, map, x, y, effect, undefined);
+      forgotten = true;
+    }
+    this.rotate(map);
+  }
+
+  /** A click on a wall face, with whatever the leader holds. */
   private wallSensors(map: number, x: number, y: number, cell: number): void {
     if (this.type(map, x, y) !== WALL) return;
-    const list = this.things(map, x, y);
+    const list = [...this.things(map, x, y)];
     let remaining = list.filter((t) => t.type === SENSOR && t.cell === cell).length;
-    for (const t of [...list]) {
+    for (const t of list) {
       if (t.type !== SENSOR || t.cell !== cell) continue;
       remaining--;
       const s = sensor(t);
-      let effect = s.effect;
-      let skip: boolean;
+      if (!s.type) continue;
       const empty = !this.hand;
+      const held = this.hand ? this.typeOf(this.hand) : -1;
+      // Whether the sensor's test fails; a held effect turns that into set or clear.
+      let skip = false;
       let turns = false;
       if (s.type === 1) {
-        if (effect === HOLD) continue;
-        skip = false;
+        if (s.effect === HOLD) continue;
       } else if (s.type === 2) skip = Number(empty) !== s.revert;
-      else if (s.type === 3 || s.type === 4) skip = !s.revert; // the held object's code is not known
+      else if (s.type === 3 || s.type === 4) skip = Number(held === s.data) === s.revert;
       else if (s.type === 11 || s.type === 17) {
         if (remaining) continue;
-        skip = !s.revert;
-        turns = s.type === 11;
+        skip = Number(held === s.data) === s.revert;
+        if (!skip) {
+          const live = this.things(map, x, y);
+          // Type 17 takes its sensor away, unless it heads the list.
+          if (s.type === 17 && live.indexOf(t) > 0) {
+            live.splice(live.indexOf(t), 1);
+            relink(live);
+          }
+          turns = s.type === 11;
+        }
       } else if (s.type === 12) {
         // Hands out a new object.
-        if (remaining || !empty) continue;
-        this.hand = { thing: undefined, code: s.data };
-        skip = false;
-        turns = true;
+        if (remaining) continue;
+        skip = !empty;
+        turns = !skip;
       } else if (s.type === 13) {
-        if (this.hand) {
-          if (this.hand.code !== s.data) continue;
-          if (this.hand.thing) list.push({ ...this.hand.thing, cell });
-          this.hand = undefined;
-          this.things(map, x, y).splice(0, this.things(map, x, y).length, ...list);
+        // A store for one object of one kind: a torch holder, a lock that keeps.
+        const stored = this.things(map, x, y).find((o) => carried(o) && o.cell === cell && this.typeOf(o) === s.data);
+        if (empty) {
+          if (!stored) continue;
+          this.hand = this.unlink(map, x, y, stored);
+          skip = s.effect === HOLD;
         } else {
-          const live = this.things(map, x, y);
-          const i = live.findIndex((o) => o.type > GROUP && o.type < 14 && o.cell === cell);
-          if (i < 0) continue;
-          this.hand = { thing: live.splice(i, 1)[0]!, code: s.data };
+          if (held !== s.data || stored) continue;
+          const thing = { ...this.hand!, cell };
+          this.hand = undefined;
+          this.link(map, x, y, thing);
         }
-        skip = false;
         turns = true;
+      } else if (s.type === 16) {
+        // Exchanges the object lying there for the held one of the wanted kind.
+        if (remaining) continue;
+        const there = this.things(map, x, y).find(carried);
+        if (!there || held !== s.data) continue;
+        const given = { ...this.hand!, cell };
+        this.hand = this.unlink(map, x, y, there);
+        this.link(map, x, y, given);
       } else {
-        // 16 swaps items, 127 is a champion.
-        if (s.type) this.skipped.add(`wall sensor ${s.type}`);
+        // 127 is a champion's mirror.
+        this.skipped.add(`wall sensor ${s.type}`);
         continue;
       }
+      let effect = s.effect;
       if (effect === HOLD) {
         effect = skip ? CLEAR : SET;
         skip = false;
       }
-      if (skip) continue;
       if (turns) this.rotation = { effect: TOGGLE, x, y, cell };
+      if (skip) continue;
+      // Keys and coins that are used up, and the object a wall hands out.
+      if (this.hand && (s.type === 4 || s.type === 11 || s.type === 17)) this.hand = undefined;
+      else if (!this.hand && s.type === 12) this.hand = this.made(s.data);
       this.trigger(t, map, x, y, effect, cell);
     }
     this.rotate(map);
+  }
+
+  /** The object a wall makes for a kind number, as the program chooses it. */
+  private made(kind: number): Thing | undefined {
+    // [thing type, number within it]; torches stand for all their charge states.
+    const torch = kind >= 4 && kind < 8;
+    const choice: Record<number, [number, number]> = {
+      4: [5, 2], 16: [5, 8], 23: [5, 28], 24: [5, 30], 25: [5, 32], 57: [10, 25], 250: [5, 27],
+    };
+    const pick = choice[torch ? 4 : kind];
+    if (!pick) return undefined;
+    const [type, number] = pick;
+    // A new torch is fully charged.
+    return { type, index: this.nextItem++, cell: 0, next: 0xfffe, words: [number | (torch ? 0x3c00 : 0)] };
   }
 
   private trigger(t: Thing, map: number, x: number, y: number, effect: number, cell: number | undefined): void {
@@ -374,6 +588,7 @@ export class Play {
     const first = mine[0]!;
     list.splice(list.indexOf(first), 1);
     list.splice(list.indexOf(mine[mine.length - 1]!) + 1, 0, first);
+    relink(list);
   }
 
   // ---- time
@@ -447,20 +662,10 @@ export class Play {
   /** What lies on a square whose pit or teleporter opens goes through it. */
   private moveThings(map: number, x: number, y: number): void {
     for (const t of this.things(map, x, y).filter((o) => o.type > GROUP && o.type < 14)) {
-      const { at, turn } = this.fall({ map, x, y }, 0, true);
+      const { at } = this.fall({ map, x, y }, 0, true);
       if (at.map === map && at.x === x && at.y === y) return;
-      const from = this.things(map, x, y);
-      if (!from.includes(t)) continue;
-      from.splice(from.indexOf(t), 1);
-      // Bit 4 of a square says that something is there.
-      if (!from.length) this.setSquare(map, x, y, this.square(map, x, y)! & ~0x10);
-      this.floorSensors(map, x, y, false, false, t);
-      const moved = { ...t, cell: (t.cell + turn) & 3 };
-      this.floorSensors(at.map, at.x, at.y, true, false, moved);
-      let square = this.maps[at.map]!.squares.find((s) => s.x === at.x && s.y === at.y);
-      if (!square) this.maps[at.map]!.squares.push((square = { x: at.x, y: at.y, things: [] }));
-      square.things.push(moved);
-      this.setSquare(at.map, at.x, at.y, this.square(at.map, at.x, at.y)! | 0x10);
+      if (!this.things(map, x, y).includes(t)) continue;
+      this.drop({ map, x, y }, this.unlink(map, x, y, t));
     }
   }
 
@@ -499,6 +704,7 @@ export class Play {
     if (!square) this.maps[e.map]!.squares.push((square = { x: e.x, y: e.y, things: [] }));
     const index = this.nextGroup++;
     square.things.push({ type: GROUP, index, cell: 0, next: 0xfffe, words: [0xfffe, kind | (cells << 8), 0, 0, 0, 0, count << 5] });
+    relink(square.things);
     this.setSquare(e.map, e.x, e.y, this.square(e.map, e.x, e.y)! | 0x10);
   }
 
@@ -516,6 +722,7 @@ export class Play {
         const i = list.findIndex((o) => o.type > GROUP && o.type < 14 && (o.cell === e.cell || o.cell === ((e.cell + 1) & 3)));
         if (i < 0) return;
         list.splice(i, 1);
+        relink(list);
       }
     }
     if (s.once) t.words[0] = s.data << 7;

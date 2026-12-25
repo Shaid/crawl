@@ -4,6 +4,7 @@ import type { QuestMap, Thing } from '../dungeon.ts';
 import { COMMANDS, Play } from '../play.ts';
 import { compare as compareViews } from '../verify-creatures.ts';
 import { compare, sequences } from '../verify-play.ts';
+import { compareItems } from '../verify-items.ts';
 
 const thing = (type: number, words: number[], cell = 0): Thing => ({ type, index: 0, cell, next: 0xfffe, words });
 /** A sensor record: type, data, effect (0 set, 3 hold), target square. */
@@ -67,7 +68,7 @@ describe("Theron's Quest party actions on made-up maps", () => {
 describe.skipIf(!hasDisc())("Theron's Quest party actions against the program", () => {
   it('agrees on every wall switch of the first dungeon', () => {
     const r = compare(openDisc(), 0, 'switch');
-    expect([r.equal, r.total]).toEqual([41, 41]);
+    expect([r.equal, r.total]).toEqual([34, 34]);
   }, 60_000);
 
   it('agrees on floor squares of the first dungeon, and not when sensors are off', () => {
@@ -95,4 +96,13 @@ describe.skipIf(!hasDisc())("Theron's Quest creatures in the view", () => {
     const turned = compareViews(disc, 0, 6, 'facing');
     expect(turned.equalWithCreatures).toBeLessThan(turned.withCreatures);
   }, 120_000);
+});
+
+describe.skipIf(!hasDisc())("Theron's Quest objects against the program", () => {
+  it('agrees on keyholes, stores and alcoves, and not without object types', () => {
+    const r = compareItems(openDisc(), 0, 'lock');
+    expect([r.equalSteps, r.steps]).toEqual([56, 56]);
+    const blind = compareItems(openDisc(), 0, 'lock', 0, Infinity, 'untyped');
+    expect(blind.equalCases).toBeLessThan(blind.cases);
+  });
 });

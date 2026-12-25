@@ -21,22 +21,26 @@ Missing, in the order that unblocks the most:
    one has to be checked, not assumed.
 5. Audio: CD tracks can be taken from the user's disc by an offline step.
 
-## A first playable round in the shell
+## The remake, rounds 1 and 2 (built)
 
-An exploring game without fights or objects, one entry in `tools/remake/`:
+`tools/theronsquest/remake/` on the contract of `tools/remake/engine.ts`:
+choose one of the seven dungeons; six commands (keys and on-screen arrows);
+a click on the door button or wall switch, inside the box the game uses
+(data-structure.md § 3c); save and load. One hand takes and puts things on the
+floor and in alcoves (click the thing, the floor or the alcove; keys Z X C V
+B), and keyholes, stores and object plates react (§ 3a, Objects). `Play` and `ViewRenderer` do the
+work; no code of the program runs. Data: `npm run theronsquest:data` writes
+`public/assets/theronsquest/pcecd/remake/`. Until the registry line exists,
+`/tools/theronsquest/remake/index.html` on the dev server runs the shell with
+this title added.
 
-- choose one of the seven dungeons; the state is `Play`'s maps, pose, queued
-  effects and held object, saved and loaded as JSON;
-- the view from `view.ts`, the loop pass at a fixed rate (the game's own rate is
-  not measured), a click on the button or switch itself instead of anywhere;
-- keys and on-screen arrows for the six commands;
-- an engine `tools/theronsquest/remake/` on the contract of
-  `tools/remake/engine.ts`; a shell registry line (a shared file);
-- labelled as missing: creature movement and combat, objects, champions,
-  projectiles, sound. Creatures stand still.
+Choices of ours: the screen layout; one click point where the game tries six;
+166 ms a loop pass (hypothesis, the game's rate is not measured); keyboard
+Space presses what is straight ahead.
 
-Some puzzles need objects or creatures, so not every dungeon can be finished in
-this round. Which can has not been measured.
+Missing: creature movement and combat (creatures stand still), champions and
+their packs, throwing and projectiles, sound, the letters of writing straight ahead. Which
+dungeons can be finished like this has not been measured.
 
 ## Main routines (dungeon 1; the other six have the same code, other operands)
 
@@ -69,3 +73,11 @@ Bank 0 is at `$4000`, bank 8 (view) at `$A000`, bank 1 (drawers) at `$C000`.
 
 The interpreter and `machine.ts` are tooling: they produce files and tests, and
 nothing in the browser path imports them.
+
+## Leads for champions (not decoded)
+
+A click on a mirror (wall sensor 127, seven mirrors in dungeon 1, bank 2
+`$CBAD`) raises the count at `$20DA` and writes the champion into work RAM
+(`$2000` page, changes from offset `$54` up to `$FF5`), and sets bit 14 of one
+carried item's word. The champion's data comes from the mirror's text, which
+has not been decoded.

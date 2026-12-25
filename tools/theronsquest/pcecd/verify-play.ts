@@ -11,10 +11,12 @@
  * of every square but projectiles. --live lets creatures behave.
  */
 import { pathToFileURL } from 'node:url';
+import { objectTypes } from './objects.ts';
+import { blockLba, BLOCK_SECTORS } from './oracle.ts';
 import { openDisc, type Disc } from './disc.ts';
 import type { Quest, QuestMap } from './dungeon.ts';
 import { PlayOracle } from './play-oracle.ts';
-import { Play, sensor, type Pose } from './play.ts';
+import { ownChain, Play, sensor, type Pose } from './play.ts';
 
 export type Kind = 'walk' | 'plate' | 'switch' | 'button';
 export interface Case {
@@ -57,7 +59,7 @@ export function cases(quest: Quest, kind: Kind): Case[] {
 }
 
 /** Position, squares and things, as one line per item, for comparison. */
-function state(maps: readonly QuestMap[], pose: Pose): string[] {
+export function state(maps: readonly QuestMap[], pose: Pose): string[] {
   const out = [`pose ${pose.map} ${pose.x} ${pose.y} ${pose.direction}`];
   maps.forEach((map, m) => {
     // Bit 4 says that a square holds something, a projectile included.
@@ -66,9 +68,13 @@ function state(maps: readonly QuestMap[], pose: Pose): string[] {
     for (const s of map.squares) {
       // Projectiles and explosions are not ported. Groups are unlinked in the
       // harness copy, so any there is a generated one: its kind is compared.
-      const list = s.things.filter((t) => t.type < 14).map((t) => (t.type === 4
+      // Things that can be carried are compared by what they are, not by their
+      // record number: one a wall hands out takes whatever record is free.
+      const list = ownChain(s.things).filter((t) => t.type < 14).map((t) => (t.type === 4
         ? `group.${t.words[1]! & 0xff}`
-        : `${t.type}.${t.index}.${t.cell}.${t.type === 3 || t.type === 0 ? t.words.join('/') : t.type === 2 ? t.words[0]! & 1 : ''}`));
+        : t.type > 4
+          ? `${t.type}.${t.cell}.${t.words.join('/')}`
+          : `${t.type}.${t.index}.${t.cell}.${t.type === 3 || t.type === 0 ? t.words.join('/') : t.type === 2 ? t.words[0]! & 1 : ''}`));
       if (list.length) lines.push(`things ${m} ${s.x} ${s.y} ${list.join(' ')}`);
     }
     // The port may hold a square the game's list reaches in another order.
@@ -99,6 +105,7 @@ export function compare(disc: Disc, q: number, kind: Kind, from = 0, count = Inf
   const oracle = new PlayOracle(disc, q);
   if (!live) oracle.holdCreatures();
   const quest = oracle.quest();
+  const typeOf = objectTypes(disc.read(blockLba(q), BLOCK_SECTORS));
   const all = cases(quest, kind);
   // A spread sample: every k-th case.
   const stride = Number.isFinite(count) ? Math.max(1, Math.floor(all.length / count)) : 1;
@@ -111,12 +118,14 @@ export function compare(disc: Disc, q: number, kind: Kind, from = 0, count = Inf
     try {
       oracle.place(c.pose);
       const before = oracle.quest();
-      const port = new Play(before.maps, oracle.machine.pose);
+      const port = new Play(before.maps, oracle.machine.pose, typeOf);
       const start = state(before.maps, port.pose);
       if (c.action === 'click') oracle.clickWall();
       else if (c.action === 'button') oracle.pressDoorButton();
       else oracle.command(c.action);
       oracle.tick(ticks);
+      // A click on a champion's mirror takes him in: champions are not ported.
+      if (oracle.champions !== 1) continue;
       const after = oracle.quest().maps;
       // The harness starts without creature groups, so any group is a new one.
       const missile = after.some((m) => m.squares.some((s) => s.things.some((t) => t.type >= 14)));
@@ -169,6 +178,7 @@ export function sequences(disc: Disc, q: number, runs: number, length: number, s
   const oracle = new PlayOracle(disc, q);
   oracle.holdCreatures();
   const quest = oracle.quest();
+  const typeOf = objectTypes(disc.read(blockLba(q), BLOCK_SECTORS));
   const starts = [...cases(quest, 'plate'), ...cases(quest, 'switch'), ...cases(quest, 'button')];
   let s = seed + q;
   const random = (n: number): number => {
@@ -181,7 +191,7 @@ export function sequences(disc: Disc, q: number, runs: number, length: number, s
     const start = starts[random(starts.length)]!.pose;
     const done: (number | string)[] = [];
     oracle.place(start);
-    const port = new Play(oracle.quest().maps, oracle.machine.pose);
+    const port = new Play(oracle.quest().maps, oracle.machine.pose, typeOf);
     result.runs++;
     let ok = true;
     for (let i = 0; ok && i < length; i++) {
