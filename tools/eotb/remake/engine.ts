@@ -15,7 +15,7 @@ import { loadLevel, restoreLevel, storeLevel, createMonster } from '../level.ts'
 import { flyingStep, flyingUpdate, launch } from '../missiles.ts';
 import * as spells from '../spells.ts';
 import { eat, heal, status } from '../use.ts';
-import { damageChar } from '../monsters.ts';
+import { damageChar, distance } from '../monsters.ts';
 import { handFree, useHand } from '../combat.ts';
 import { charFire, charTimer, hunger, partyExperience, ring, shuffle } from '../chars.ts';
 import { monsterTurn, noticeAll, relocate, runTimers, scriptTimer, TIMER_FN } from '../monsters.ts';
@@ -42,7 +42,8 @@ export type EotbCmd = Press
 export type EotbEvent =
   | { type: 'moved' } | { type: 'blocked' }
   | { type: 'message'; text: string }
-  | { type: 'sound'; id: number }
+  /** a sound number; `distance` is there for a request by distance (177d:0106), which sounds with the next such request or at the pass's end (`EotbMixer.flush`) */
+  | { type: 'sound'; id: number; distance?: number }
   | { type: 'level'; level: number }
   | { type: 'unported'; what: string }
   | { type: 'error'; text: string };
@@ -199,13 +200,16 @@ function host(st: () => EotbState) {
         }
         return 0;
       }
-      if (name === 'sound' || name === 'sound.door') { ev.push({ type: 'sound', id: args[0]! & 0xff }); return 0; }
-      if (name === 'sound.monster') { ev.push({ type: 'sound', id: args[0]! & 0xff }); return 0; }
+      // DS:80E6 is the camp's "Sounds" switch; with it off the original neither plays nor stores a request
+      if (name.startsWith('sound') && !g.u16(0x80e6)) return 0;
+      if (name === 'sound') { ev.push({ type: 'sound', id: args[0]! & 0xff }); return 0; }
+      // at the party's square: the by-distance request with no distance
+      if (name === 'sound.door' || name === 'sound.monster') { ev.push({ type: 'sound', id: args[0]! & 0xff, distance: 0 }); return 0; }
       if (name === 'monsters.update') { noticeAll(g); return 0; }
       if (name === 'char.timer') { charTimer(g, args[0]! & 0xff, (args[1]! | args[2]! << 16) >>> 0, args[3]! & 0xff, args[4]! & 0xff); return 0; }
       if (name === 'party.xp') { partyExperience(g, args[0]!); return 0; }
       if (name === 'item.other') { ev.push({ type: 'unported', what: 'using that item' }); return 0; }
-      if (name === 'sound.at') { ev.push({ type: 'sound', id: args[0]! & 0xff }); return 0; }
+      if (name === 'sound.at') { ev.push({ type: 'sound', id: args[0]! & 0xff, distance: args[1] ? distance(g.u16(A.party), args[1]) : 0 }); return 0; }
       if (name === 'level.store') { store(s); return 0; }
       if (name === 'level.load') { const level = args[0]!; enter(s, level); ev.push({ type: 'level', level }); return 0; }
       // 222e:0055 under a press: is the pointer on the wall's picture? A command without a pointer means the thing ahead

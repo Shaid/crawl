@@ -145,9 +145,12 @@ driver with a second channel switched by the sign of the table entry (PCjr / Tan
 
 - `0x1A040` (n): play sound n, if sound is on (DS:80E6) and the table gives a track below `0x96`. 36 direct calls
   (18 resident, 3 in unit 6000, 1 in the level load, 14 in unit 69a0).
-- `0x1A0D6` (n, block): the same by distance from the party; silent from 16 squares. With AdLib the track's volume
-  parameter is raised towards `0x3F` by `(distance - 1) / 16` and put back before the next such sound; it first waits
-  until the driver is free. 8 direct calls.
+- `0x1A0D6` (n, block): by distance from the party. **Correction (round 16):** it does not play n. It plays the sound
+  the *previous* such call stored, then stores n with its distance (run under the emulator: the first call plays
+  nothing, the second plays the first one's track); the main loop lets the last one out at the end of every pass
+  (game-rules § 21). Silent from 16 squares. With AdLib the volume parameter is raised
+  towards `0x3F` by `(distance - 1) / 16`, the priority set to `20h - distance`, and after the start it sets a count of
+  11 interrupts that the next start waits out. 8 direct calls.
 - `0x1A0C3` (n): at the party's square. 7 direct calls.
 - Script command F6 and the monster and spell routines go through these; the port already calls `sound`, `sound.at`,
   `sound.door` and `sound.monster` at its ported sites (they make nothing yet).
@@ -165,3 +168,9 @@ under Unicorn by the sequence of port writes, on made-up program data (committed
 Either way an OPL2 synthesiser is needed (offline or live). It must be our own or under a licence compatible with the
 project: check the licence before taking one. The speaker path needs no synthesiser and is much the smaller job; MM1's
 `speaker.ts` shows the shape. Order suggested: port and verify the driver, then clips, then decide about live synthesis.
+
+## Sound: built (round 16)
+
+`dosvga/game-rules.md` § 21. `npm run eotb:sound` renders the clips (needs only the user's files); without them the
+remake is silent. Nobody has listened to them yet. Not done: the speaker and third-device drivers, the intro's and
+ending's sound, comparison of the synthesiser with a real chip.

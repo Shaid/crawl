@@ -2,6 +2,7 @@
  * The shell picture: the game's 320 x 200 play screen (or, without the extracted pages, the bare view). Every press
  * goes to the engine as screen coordinates; the engine matches it against the game's button rectangles.
  */
+import { loadClips, type EotbMixer } from './sound.ts';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import type { EotbState, EotbView } from './engine';
 import { drawScreen, drawView, parseWallSet, type Image, type Text, type WallSet, type WallSetJson } from './draw';
@@ -37,6 +38,14 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
     c.imageSmoothingEnabled = false;
     c.drawImage(small, x, y, w, h);
   };
+  // the sounds: clips of `npm run eotb:sound` on one stream; without them, or without an audio service, nothing
+  let mixer: EotbMixer | null = null, stream: { stop(): void } | null = null, gone = false;
+  if (ctx.audio?.stream) void loadClips(`${ctx.assetBase}/sound`).then(m => {
+    if (!m || gone) return;
+    mixer = m;
+    stream = ctx.audio!.stream(m, { tag: 'eob sound', leadMs: 60, chunk: 1024 });
+    (globalThis as { __eotbSound?: EotbMixer }).__eotbSound = m;      // the browser check looks here
+  });
   // the game's button records, read by the screen layout through the view
   let buttons: EotbView['buttons'] = [], naming = false, picking = false;
   const full = () => ctx.canvas.width / 320;
@@ -53,8 +62,10 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
     if (job === 'save' || !ok) ctx.command({ kind: 'slot-done', ok });
   };
   return {
-    render(view) {
+    render(view, frame) {
       const v = view as EotbView;
+      for (const e of (frame?.events ?? []) as { type: string; id: number; distance?: number }[]) if (e.type === 'sound') mixer?.request(e.id, e.distance);
+      mixer?.flush();
       if (v.slot && !slotBusy) { slotBusy = true; queueMicrotask(() => { void useSlot(v.slot!); }); }
       const set = sets.get(v.wallSet);
       if (set === undefined) load(v.wallSet);
@@ -84,6 +95,6 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
       if (gfx) ctx.command({ kind: 'press', x: Math.floor(e.x / full()), y: Math.floor(e.y / full()), ...(e.button === 'right' ? { right: true } : {}) });
       else if (e.x >= 28 && e.x < 292 && e.y >= 10 && e.y < 190) ctx.command({ kind: 'click' });
     },
-    dispose() { /* nothing added to the page */ },
+    dispose() { gone = true; stream?.stop(); },
   };
 }

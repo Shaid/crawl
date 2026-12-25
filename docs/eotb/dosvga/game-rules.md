@@ -455,3 +455,32 @@ kept alive; many arrivals are small places it does not get out of, so much of th
   out, which leaves the old maze in place so the move repeats without end in both; with the load the port returns.
   Those 50 are therefore not compared.
 - Special attacks: the program's table handles monster kinds 4, 14, 15, 16, 17 and 21, as the port does.
+
+## 21. Sound (round 16)
+
+**Driver** (`sound/adl-driver.ts`; *harness*). The first code segment: init `3f77`, loader's fix-up `3fa` (adds the
+load address to the 150 program and 150 instrument offsets of the data), play `400c` (a 16-entry queue), parameter read
+and write `3ca` / `3b0`, timer interrupt `3e66` at PIT divisor 555h (874 Hz; every 12th interrupt one step: queue, ten
+channels, the wait counter), 74 script commands, three per-step effects (vibrato, slide, level wave). Port writes and
+the driver's memory equal the program's on 40 made-up programs (113,851 writes) and on all 118 sounds of `ADLIB.DAT`
+(21,414 writes, 6,000 interrupts each); committed are the made-up data and hashes. Null controls (note table, operator
+slot table) fail. Two things the program does that the port keeps: a key released at a set count leaves its register
+byte where the count was, which the next test then reads; a program started by another skips the queue's two special
+cases. Two made-up inputs the program itself does not survive (a slide to frequency zero, a stop with the count not
+zero) are not in the vectors and do not occur in the played sounds.
+
+**Synthesiser** (`sound/opl2.ts`; *our model*). YM3812 from its published description; attack curve, feedback averaging,
+modulation depth, noise, rhythm phase mix and output scale are our choices. Tested on hand-worked cases only, never
+against a chip or another emulator.
+
+**Playback** (`sound/render.ts`, `remake/sound.ts`; *code*). One clip per program (97 with sound, 4 numbers silent).
+A sound takes each voice it uses unless the holder ranks higher; a clip with no voice left stops. Distance is a gain of
+0.75 dB per step of the level the driver would add. A clip cannot lose one voice and keep the rest, or restart a
+program's loop as the driver would, and sounds that never end stop at 12 s. The camp's "Sounds" switch (DS:80E6) stops
+requests. "Music" (DS:80E8) has nothing to switch: no in-game music was found.
+
+**The main loop's part** (*code*, file `0xE3A0`-`0xE43D`): every pass ends with `177d:00f3(0)`, a request for sound 0 at
+the party's square. It makes no sound itself but lets out the one stored last, so a sound by distance is heard at the end
+of the pass that asked for it, not one request late (`EotbMixer.flush`). Just before it, on levels 1 to 3, sound `1Eh` is
+asked for at the party's block + roll(1, 12, -1) whenever the clock passes `fc5a`, which is then set to the clock +
+18 x roll(1, 10, 3). Not in the remake yet (`eotb1-remake-ambient`): it draws on the game's own generator.
