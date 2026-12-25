@@ -214,6 +214,42 @@ Elsewhere on the disc the standard HuC6270 tile and sprite layouts show
 uncompressed pictures and item shapes (around sectors 1040, 1200 and 1232;
 rendered only).
 
+## 3a. What the party does (confirmed by comparison)
+
+`play.ts` is our port; `verify-play.ts` runs the same action in the program on the harness and compares the party's position, every square byte of every map and the things of every square (door, sensor and text records included). Creature groups are unlinked in the harness copy, and the comparison runs some loop passes (3 for steps, 24 otherwise).
+
+| Cases | Equal | The rest |
+|---|---|---|
+| wall switches, all 190 | 188 | 2 generated a creature |
+| door buttons, all 45 | 45 | |
+| stepping onto every special floor square from each neighbour, 1,264 | 1,128 | 104 generated a creature, 29 launched a projectile, 3 unexplained (dungeon 4) |
+| any command from any open square, sample of 10,500 | 10,409 | 65 creature, 26 projectile |
+
+Controls, on 160 floor cases of dungeons 1 and 3 (148 equal unaltered): doing nothing 7, without sensors 110, without events 110.
+
+Routines (dungeon 1; bank in brackets; all far calls):
+
+| Address | Role |
+|---|---|
+| `$CD30` [5] | turn, A = 1 left, 2 right; on stairs it takes them |
+| `$CD87` [5] | move, A = 3 forward, 4 right, 5 back, 6 left |
+| `$CCEF` [5] | take stairs, A nonzero = up |
+| `$C141` [6] | move a thing to a square: teleporters and pits, then sensors |
+| `$C23E` [5] | a thing leaves or enters a floor square (floor sensors) |
+| `$C4EC` [5] | click on a wall, A = cell (called from `$CFAC`) |
+| `$4F45` [0] | queue an effect for a door (from the click handler's button branch) |
+
+Rules as ported, Dungeon Master's model (used as the reference model, checked against this program; no source was copied):
+
+- A step is refused by a wall, a door not in state 0, 1 or 5, and a fake wall with neither attribute bit 0 nor 2.
+- Teleporter word 0: x bits 0-4, y 5-9, rotation 10-11, absolute 12, scope 13-14 (party needs bit 1 of the scope; objects any scope but 1). Word 1 high byte: map.
+- Stairs: same global place one level up (square bit 2) or down; facing from bit 3 and the square ahead.
+- Sensor words: type bits 0-6, data 7-15; once 2, effect 3-4, revert 5, audible 6, delay 7-10, local 11, ornament 12-15; target cell 4-5, x 6-10, y 11-15 of word 3.
+- Floor sensor types 1, 2, 3, 5, 8, 9 and wall types 1-4, 11, 12, 13, 17; events for walls (countdown, and/or gate, writing), corridors (writing, generator switching off), pits, teleporters, fake walls, doors (a quarter a pass).
+- A square whose pit or teleporter opens moves what is on it, the party included.
+
+Not ported: creatures, projectiles and their launchers, falling and door damage, champion portraits, held objects beyond what a wall hands out (which object a storage accepts needs the object type table).
+
 ## 4. Open
 
 - Thing fields other than those in §2.1a; per-map ornament lists, if any.

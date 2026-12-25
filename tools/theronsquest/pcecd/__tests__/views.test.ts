@@ -6,7 +6,7 @@ import { hasDisc, openDisc } from '../disc.ts';
 import type { ViewSheet } from '../export-views.ts';
 import { VIEW, type Machine } from '../machine.ts';
 import { openMachine } from '../views.ts';
-import { step } from '../walk.ts';
+import { Play } from '../play.ts';
 
 const SHEETS = 'public/assets/theronsquest/pcecd/views';
 
@@ -74,7 +74,9 @@ describe.skipIf(!hasDisc())("the program's own drawer (user's disc)", () => {
     const disc = openDisc();
     const { machine, quest } = openMachine(disc, 0);
     disc.close();
-    const landed = step(quest.maps, { map: 0, x: 0, y: 0, direction: 1 }, 1, false, true).position;
-    expect(landed).toEqual(machine.pose);
+    const party = new Play(quest.maps, { map: 0, x: 0, y: 0, direction: 1 });
+    party.arrive();
+    party.tick();
+    expect(party.pose).toEqual(machine.pose);
   }, 120_000);
 });

@@ -29,6 +29,7 @@
     "eotb:extract": "npx tsx tools/eotb/remake/extract.ts",
     "gsf:extract": "npx tsx tools/gatewaytothesavagefrontier/amiga/export-engine.ts",
     "theronsquest:data": "tsx tools/theronsquest/pcecd/export.ts",
+    "theronsquest:verify-play": "tsx tools/theronsquest/pcecd/verify-play.ts",
     "theronsquest:verify-view": "tsx tools/theronsquest/pcecd/verify-view.ts",
     "theronsquest:views": "tsx tools/theronsquest/pcecd/export-views.ts",
     "mm1:sound": "npx tsx tools/mm1/sound-extract.ts data/mm1/dosega public/assets/mm1/dosega/sound",
