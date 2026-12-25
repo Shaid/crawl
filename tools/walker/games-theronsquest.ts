@@ -4,8 +4,9 @@
  * The view is composed from the user's pieces by the project's own renderer
  * (tools/theronsquest/pcecd/view.ts), from the dungeon as play.ts keeps it:
  * stairs, pits, teleporters, doors, wall switches and floor plates work, for a
- * party with empty hands and no creatures. Creatures and the writing straight
- * ahead on a wall are not drawn.
+ * party with empty hands. Creature groups stand where the dungeon puts them,
+ * in their plain pose, and block the way; they do not move or fight. The
+ * writing straight ahead on a wall is not drawn.
  *
  * Controls: W/Up forward, S/Down back, A/D strafe, Q/E or Left/Right turn.
  * A click on the view presses the door button or the wall switch ahead

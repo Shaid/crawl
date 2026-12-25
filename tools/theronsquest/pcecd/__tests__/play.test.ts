@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { hasDisc, openDisc } from '../disc.ts';
 import type { QuestMap, Thing } from '../dungeon.ts';
 import { COMMANDS, Play } from '../play.ts';
-import { compare } from '../verify-play.ts';
+import { compare as compareViews } from '../verify-creatures.ts';
+import { compare, sequences } from '../verify-play.ts';
 
 const thing = (type: number, words: number[], cell = 0): Thing => ({ type, index: 0, cell, next: 0xfffe, words });
 /** A sensor record: type, data, effect (0 set, 3 hold), target square. */
@@ -29,6 +30,18 @@ describe("Theron's Quest party actions on made-up maps", () => {
     p.clickWall();
     passes(p);
     expect(p.maps[0]!.columns[3]![0]! & 7).toBe(0);
+  });
+
+  it('turns a moving door back on a second press', () => {
+    const door = thing(0, [1 << 6]);
+    const p = new Play(row([{ x: 3, things: [door] }]), { map: 0, x: 2, y: 0, direction: 1 });
+    p.pressDoorButton();
+    passes(p, 3);
+    const half = p.maps[0]!.columns[3]![0]! & 7;
+    expect(half).toBeLessThan(4);
+    p.pressDoorButton();
+    passes(p, 8);
+    expect(p.maps[0]!.columns[3]![0]! & 7).toBe(4);
   });
 
   it('holds a door open only while the party stands on the plate', () => {
@@ -60,7 +73,26 @@ describe.skipIf(!hasDisc())("Theron's Quest party actions against the program", 
   it('agrees on floor squares of the first dungeon, and not when sensors are off', () => {
     const disc = openDisc();
     const r = compare(disc, 0, 'plate', 0, 30);
-    expect(r.equal + r.projectiles).toBe(r.total);
+    expect(r.equal).toBe(r.total);
     expect(compare(disc, 0, 'plate', 0, 30, 'nosensors').equal).toBeLessThan(r.equal);
   }, 60_000);
+});
+
+describe.skipIf(!hasDisc())("Theron's Quest runs of actions against the program", () => {
+  it('stays equal over mixed actions in the third dungeon', () => {
+    const r = sequences(openDisc(), 2, 8, 40);
+    expect(r.equalActions).toBe(r.actions);
+    expect(r.actions).toBeGreaterThan(200);
+  }, 120_000);
+});
+
+describe.skipIf(!hasDisc())("Theron's Quest creatures in the view", () => {
+  it('equals the program on views with creatures, and not with their facing turned', () => {
+    const disc = openDisc();
+    const r = compareViews(disc, 0, 6);
+    expect(r.withCreatures).toBeGreaterThan(10);
+    expect(r.equal).toBe(r.total);
+    const turned = compareViews(disc, 0, 6, 'facing');
+    expect(turned.equalWithCreatures).toBeLessThan(turned.withCreatures);
+  }, 120_000);
 });

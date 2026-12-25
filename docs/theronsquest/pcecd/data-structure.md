@@ -158,7 +158,7 @@ whose letters are not drawn (the text is left undecoded); 9 are not explained
 (dungeons 2: 3, 4: 4, 6: 1, 7: 1; a few looked at are scaled things or teleporter fields). 928 of
 the equal views hold a teleporter field and match at one of its animation
 phases; the phase at capture time is not recorded. The harness removes creature
-groups, so creatures are outside this result.
+groups, so creatures are outside this result (§ 3b covers them).
 
 **Code and data per dungeon.** The seven programs have the same view code with
 different operands. The renderer reads every draw call's operands and every
@@ -216,18 +216,21 @@ rendered only).
 
 ## 3a. What the party does (confirmed by comparison)
 
-`play.ts` is our port; `verify-play.ts` runs the same action in the program on the harness and compares the party's position, every square byte of every map and the things of every square (door, sensor and text records included). Creature groups are unlinked in the harness copy, and the comparison runs some loop passes (3 for steps, 24 otherwise).
+`play.ts` is our port; `verify-play.ts` runs the same action in the program on the harness and compares the party's position, every square byte of every map (but the occupied bit 4) and the things of every square (door, sensor and text records; a generated group by its kind). The harness copy starts without creature groups and, unless `--live`, drops the behaviour events (timeline types 29-41) so that a generated group stays put. Projectiles and explosions are left out of the comparison. Some loop passes follow each action (3 for steps, 24 otherwise).
 
-| Cases | Equal | The rest |
+| Cases | Equal | Notes |
 |---|---|---|
-| wall switches, all 190 | 188 | 2 generated a creature |
-| door buttons, all 45 | 45 | |
-| stepping onto every special floor square from each neighbour, 1,264 | 1,128 | 104 generated a creature, 29 launched a projectile, 3 unexplained (dungeon 4) |
-| any command from any open square, sample of 10,500 | 10,409 | 65 creature, 26 projectile |
+| wall switches, all | 190 of 190 | |
+| door buttons, all | 45 of 45 | |
+| stepping onto every special floor square from each neighbour | 1,264 of 1,264 | 131 generate a group; 30 end with a projectile |
+| any command from any open square, sample | 10,499 of 10,500 | 1 unexplained (dungeon 7) |
+| runs of up to 40 mixed actions, 280 runs, compared after each | 10,352 of 10,358 actions, 273 runs | the rest: a door one or two quarters off |
 
-Controls, on 160 floor cases of dungeons 1 and 3 (148 equal unaltered): doing nothing 7, without sensors 110, without events 110.
+A run also ends when a projectile is in the air or a click on a mirror has added a champion.
 
-Routines (dungeon 1; bank in brackets; all far calls):
+Controls, on 160 floor cases of dungeons 1 and 3 (all equal unaltered): doing nothing 7, without sensors 112.
+
+Routines (dungeon 1; bank in brackets):
 
 | Address | Role |
 |---|---|
@@ -241,14 +244,38 @@ Routines (dungeon 1; bank in brackets; all far calls):
 
 Rules as ported, Dungeon Master's model (used as the reference model, checked against this program; no source was copied):
 
-- A step is refused by a wall, a door not in state 0, 1 or 5, and a fake wall with neither attribute bit 0 nor 2.
+- A step is refused by a wall, a creature group, a door not in state 0, 1 or 5, and a fake wall with neither attribute bit 0 nor 2.
 - Teleporter word 0: x bits 0-4, y 5-9, rotation 10-11, absolute 12, scope 13-14 (party needs bit 1 of the scope; objects any scope but 1). Word 1 high byte: map.
 - Stairs: same global place one level up (square bit 2) or down; facing from bit 3 and the square ahead.
 - Sensor words: type bits 0-6, data 7-15; once 2, effect 3-4, revert 5, audible 6, delay 7-10, local 11, ornament 12-15; target cell 4-5, x 6-10, y 11-15 of word 3.
-- Floor sensor types 1, 2, 3, 5, 8, 9 and wall types 1-4, 11, 12, 13, 17; events for walls (countdown, and/or gate, writing), corridors (writing, generator switching off), pits, teleporters, fake walls, doors (a quarter a pass).
+- Floor sensor types 1, 2, 3, 5, 8, 9 and wall types 1-4, 11, 12, 13, 17; events for walls (countdown, and/or gate, launchers, writing), corridors (writing, generators), pits, teleporters, fake walls, doors (a quarter a pass; a new order replaces the movement, a toggle reverses it).
+- A generator (corridor sensor type 6) makes a group: data = kind, value = number (bit 3: by lot). It switches off, for good when used once, else for bits 4 up of word 3 >> 4 passes (from 127: `(n - 126) * 64`). Positions, facing and health are random in the program and fixed values in the port.
+- Launchers: types 14 and 15 take one or two things from their own wall square.
 - A square whose pit or teleporter opens moves what is on it, the party included.
 
-Not ported: creatures, projectiles and their launchers, falling and door damage, champion portraits, held objects beyond what a wall hands out (which object a storage accepts needs the object type table).
+Not ported: creature behaviour, a projectile's flight and landing, falling and door damage, champions, held objects beyond what a wall hands out (which object a storage accepts needs the object type table).
+
+## 3b. Creatures in the view (confirmed)
+
+`view.ts` draws them; `verify-creatures.ts` compares with the program's drawer from every open square up to three squares short of a group, groups left in place and no timeline event queued: 1,707 of 1,710 views equal, 928 of the 930 that show a creature (1,556 creatures drawn). The three others: two face writing straight ahead, one differs by 25 pixels. With the attack and mirror pose bits forced, every second view: 858 of 858. Controls, dungeon 1: facing turned 54 of 115 creature views equal, pose bits flipped 71 of 115, groups not drawn 162 of 249 views.
+
+The routine is `$A49D` (which creature, which place) and `$A32F` (one picture), called from the things drawer `$A62B` after the items of each place. The piece drawer `$C1DF` draws it: creature pictures are ordinary pieces stored at three distances.
+
+Group record (16 bytes, type 4), fields used:
+
+| Offset | Field |
+|---|---|
+| 0 | next thing |
+| 2 | first possession |
+| 4 | kind (0-26) |
+| 5 | positions, two bits a creature, or 255 for one in the middle; on the party's map instead the number of its active group record |
+| 6 | health, a word for each of four |
+| 14 | bits 5-6: creatures minus one |
+| 15 | bits 0-1: facing (copied to the active record when the map is entered) |
+
+Active group record (16 bytes): 2 facing and 3 positions (two bits a creature), 12-15 one pose byte each (bit 7 attack, bit 6 mirrored). Bank and address are immediates at `$54EA`, `$54E0`, `$54E6` (bank 11 or 12).
+
+Kind tables (bank number at `$5478`, at `$8000`): offset table at the operand of `$547C` gives each kind's information record: byte 0 look number, byte 2 bits 0-1 size (0 quarter, 1 half, 2 full), byte 4 which pictures exist (bit 2 mirrored attack or pose, 3 side, 4 back, 5 attack, 7 mirrored variant), byte 5. Two bytes a look: picture base and placement set. Position tables: x and y by `view cell * 5 + place + set`; y = 127 hides.
 
 ## 4. Open
 

@@ -3,9 +3,9 @@
  * draws, in its order: ceiling and floor, walls, wall ornaments, alcoves and
  * mirrors, writing further off and at an angle, doors with their ornament and
  * button, stairs, pits, ceiling pits, floor ornaments, things lying on the
- * floor or in alcoves, and the teleporter field. Not ported: the letters of the
- * writing straight ahead (the text is left undecoded), creatures, projectiles
- * and explosions.
+ * floor or in alcoves, creatures, and the teleporter field. Not ported: the
+ * letters of the writing straight ahead (the text is left undecoded),
+ * projectiles and explosions.
  *
  * The draw calls of the program carry their operands in its code. They are read
  * from the user's program block at the addresses the code has them, so no piece
@@ -57,6 +57,21 @@ interface Aspect {
   door: Thing | null;
 }
 
+/** A creature group as the program's active group record holds it. */
+export interface CreatureState {
+  /** Two bits of position per creature, or 255 for one in the middle. */
+  cells: number;
+  /** Two bits of facing per creature. */
+  directions: number;
+  /** The record from byte 12 on, indexed from there: one pose byte per creature. */
+  aspect: (i: number) => number;
+}
+
+/** A group as it stands in the dungeon data, facing one way, in its plain pose. */
+export function restingCreatures(t: Thing): CreatureState {
+  return { cells: t.words[1]! >> 8, directions: ((t.words[6]! >> 8) & 3) * 0x55, aspect: () => 0 };
+}
+
 export interface ViewResult {
   pixels: Uint8Array;
   /** Draw calls the program would make that are not ported. */
@@ -72,6 +87,10 @@ export class ViewRenderer {
   private readonly quest: Pick<Quest, 'maps'>;
   private readonly pieces = new Map<number, Piece>();
   log: DrawLog | null = null;
+  /** How each group stands; the dungeon data alone says where and what. */
+  creatures: (t: Thing) => CreatureState = restingCreatures;
+  /** Creatures drawn in the last frame. */
+  drawnCreatures = 0;
   /** The field's animation counter; it carries from one field to the next. */
   phase = 0;
   /** A null control for the checks: walls take the other of their two forms. */
@@ -306,9 +325,17 @@ export class ViewRenderer {
     let h = order;
     let pile = 0;
     let used = 0;
-    if (h & 8) h >>= 4;
+    // Beside a door the order starts with a marker: the pass behind the leaf or
+    // the one before it.
+    let pass = 0;
+    if (h & 8) {
+      pass = (h & 1) + 1;
+      h >>= 4;
+    }
     const alcove = h === 0;
     const facing = this.pose.direction;
+    let group: Thing | undefined;
+    const drawn = { group: false };
     for (;;) {
       let place: number;
       let spot: number;
@@ -325,13 +352,128 @@ export class ViewRenderer {
       }
       pile += (spot & 1) * 8;
       for (const t of list) {
+        if (t.type === 4) group = t;
         if (cell >= 10 || t.type >= 14 || t.cell !== spot) continue;
         const graphic = this.graphic(t);
         if (graphic === null) continue;
         pile = this.item(graphic, cell, place, pile);
       }
+      // No later place of this square is behind the middle of it.
+      const last = (place < 2 || used === 1) && (!h || (h & 15) >= 3);
+      if (group && !drawn.group) drawn.group = this.group(group, cell, place, spot, h, pass, last);
       if (!h || used > 4) return;
     }
+  }
+
+  /**
+   * The creatures of a group that belong to the place just drawn. True when the
+   * whole group is done for this square.
+   */
+  private group(t: Thing, cell: number, place: number, spot: number, rest: number, pass: number, last: boolean): boolean {
+    const kind = t.words[1]! & 0xff;
+    // The kind tables' addresses are operands of the fixed bank.
+    const infoBase = this.fixed(0x5481) | (this.fixed(0x5486) << 8);
+    const info = infoBase + this.kinds(this.fixedWord(0x547d) + kind);
+    const k = (i: number): number => this.kinds(info + i);
+    const size = k(2) & 3;
+    const state = this.creatures(t);
+    const count = (t.words[6]! >> 5) & 3;
+    const cellOf = (i: number): number => (state.cells >> (2 * i)) & 3;
+    // Which creature stands at this spot (ordinal, 0 for none).
+    let found = 0;
+    if (state.cells === 0xff) found = 1;
+    else {
+      let want = spot;
+      if (size === 1 && !((state.directions ^ want) & 1)) want = (want + 3) & 3;
+      for (let i = count; i >= 0 && !found; i--) {
+        if (cellOf(i) === want || (size === 1 && cellOf(i) === ((want + 1) & 3))) found = i + 1;
+      }
+    }
+    if (!found && size !== 1) return false;
+    let which = found - 1;
+    const index = found ? found - 1 : 0;
+    const relative = (this.pose.direction - ((state.directions >> (2 * index)) & 3)) & 3;
+    const one = (position: number, creature: number): void => {
+      this.creature(info, state.aspect(creature), relative, cell, position);
+    };
+    if (state.cells === 0xff) {
+      if (rest || pass === 1) return false;
+      one(size === 1 && relative & 1 ? 3 : 4, which);
+      return true;
+    }
+    if (size === 0) {
+      one(place, which);
+      return false;
+    }
+    if (size !== 1) return false;
+    if (!last && rest && which >= 0) return false;
+    if (last && pass !== 2) {
+      if (which >= 0 && relative & 1) one(2, which);
+      return false;
+    }
+    if (pass === 1 || rest) return false;
+    if (relative & 1) {
+      if (which >= 0) one(4, which);
+      return false;
+    }
+    which = Math.max(which, 0);
+    const own = cellOf(index);
+    const position = own === this.pose.direction || own === ((this.pose.direction + 3) & 3) ? 0 : 1;
+    one(position, which);
+    if (count) one(position === 1 ? 0 : 1, which === 0 ? 1 : 0);
+    return true;
+  }
+
+  /**
+   * A byte of the creature kind tables, in the bank at $8000 whose number is an
+   * immediate of the fixed bank (11 or 12 by dungeon).
+   */
+  private kinds(address: number): number {
+    return this.block[this.fixed(0x5478) * BANK - 0x8000 + address]!;
+  }
+
+  /** One creature: its picture by side and pose, at one of three distances. */
+  private creature(info: number, pose: number, relative: number, cell: number, position: number): void {
+    const k = (i: number): number => this.kinds(info + i);
+    const flags = k(4);
+    const look = (this.fixed(0x551a) | (this.fixed(0x5520) << 8)) + 2 * k(0);
+    let picture = this.kinds(look);
+    const set = this.code(0xa32c + (this.kinds(look + 1) >> 4));
+    let side = false;
+    let back = false;
+    let attack = false;
+    let turned = false;
+    if (flags & 8 && relative & 1) {
+      side = true;
+      picture += 1;
+    } else if (flags & 0x10 && relative === 0) {
+      back = true;
+      picture += flags & 8 ? 2 : 1;
+    } else if (pose & 0x80 && flags & 0x20) {
+      attack = true;
+      picture += 1 + (flags & 8 ? 1 : 0) + (flags & 0x10 ? 1 : 0);
+    } else if (flags & 4 && pose & 0x40) turned = true;
+    let mirror = false;
+    if (cell >= 6) {
+      if (side) mirror = relative === 1;
+      else if (!back && turned) mirror = !!(flags & 4);
+      else mirror = attack && !!(pose & 0x40);
+    } else {
+      const special = cell >= 3 && !!(flags & 0x80) && !side && !back && !attack;
+      mirror =
+        (side && relative === 1) ||
+        (attack && !!(pose & 0x40)) ||
+        (special && !!(k(5) & 1)) ||
+        (turned && !!(flags & 4));
+    }
+    const i = (picture * 3 + (cell < 3 ? 2 : cell < 6 ? 1 : 0)) & 0xff;
+    const bank = this.code(0xa454);
+    const table = (site: number, n: number): number => this.tables(bank, this.operandOf(site) + n);
+    const n = (cell * 5 + position + set) & 0xff;
+    const y = table(0xa484, n);
+    if (y === 0x7f) return;
+    this.drawnCreatures++;
+    this.draw(0xa493, [table(0xa458, i), table(0xa45e, i), table(0xa464, i), mirror ? 0xb3 : 0xb2, table(0xa47e, n), y]);
   }
 
   /** Draw one thing and return the next pile offset. */
@@ -719,6 +861,7 @@ export class ViewRenderer {
     this.map = this.quest.maps[pose.map]!;
     this.window = new Uint8Array(WINDOW_WIDTH * WINDOW_HEIGHT);
     this.missing = new Set();
+    this.drawnCreatures = 0;
     this.parity = (pose.x + pose.y + pose.direction + (this.mirrored ? 1 : 0)) & 1;
     this.fields = 0;
     this.shade = 0xff;

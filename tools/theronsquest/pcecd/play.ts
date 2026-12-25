@@ -52,6 +52,10 @@ export interface Event {
   y: number;
   cell: number;
   effect: number;
+  /** Instead of an effect: the generator sensor with this index works again. */
+  generator?: number;
+  /** A door on its way: the next quarter. */
+  moving?: boolean;
 }
 
 /** Fields of a sensor record. */
@@ -81,6 +85,8 @@ export class Play {
   events: Event[] = [];
   /** The one thing held: taken from a wall, with the sensor's object code. */
   hand: { thing: Thing | undefined; code: number } | undefined;
+  /** Index for the next generated group: past any the dungeon stores. */
+  private nextGroup = 0x200;
   /** Set when the party changed map and has not yet arrived on its square. */
   private arriving = false;
   /** Things the port met and does not act on, for reports. */
@@ -152,6 +158,8 @@ export class Play {
     if (v === undefined) return;
     const t = v >> 5;
     if (t === WALL) return;
+    // A creature group stands in the way.
+    if (this.things(map, tx, ty).some((o) => o.type === GROUP)) return;
     if (t === DOOR && ![0, 1, 5].includes(v & 7)) return;
     if (t === FAKEWALL && !(v & 5)) return;
     if (t === STAIRS) {
@@ -376,17 +384,23 @@ export class Play {
 
   /** One pass of the game's loop. */
   tick(): void {
-    if (this.arriving) {
-      this.arriving = false;
-      this.moveParty(undefined, this.pose);
-    }
+    this.land();
     for (let guard = 0; guard < 256; guard++) {
       const i = this.events.findIndex((e) => e.time <= this.time);
       if (i < 0) break;
       const [e] = this.events.splice(i, 1);
       this.process(e!);
+      // A teleport to another map by an effect lands within the same pass.
+      this.land();
     }
     this.time++;
+  }
+
+  /** The destination square's own effects, after a change of map. */
+  private land(): void {
+    if (!this.arriving) return;
+    this.arriving = false;
+    this.moveParty(undefined, this.pose);
   }
 
   private partyOn(e: Event): boolean {
@@ -394,6 +408,11 @@ export class Play {
   }
 
   private process(e: Event): void {
+    if (e.generator !== undefined) {
+      const t = this.things(e.map, e.x, e.y).find((o) => o.type === SENSOR && o.index === e.generator);
+      if (t) t.words[0] = t.words[0]! | 6;
+      return;
+    }
     const v = this.square(e.map, e.x, e.y);
     if (v === undefined) return;
     switch (v >> 5) {
@@ -450,20 +469,70 @@ export class Play {
     const state = v & 7;
     if (state === 5) return;
     let effect = e.effect;
-    if (effect === TOGGLE) effect = state === 0 ? CLEAR : SET;
+    // A new order replaces the movement under way; a toggle then reverses it.
+    let was: number | undefined;
+    if (!e.moving) {
+      const under = (o: Event): boolean => !!o.moving && o.map === e.map && o.x === e.x && o.y === e.y;
+      was = this.events.find(under)?.effect;
+      this.events = this.events.filter((o) => !under(o));
+    }
+    if (effect === TOGGLE) effect = was !== undefined ? was ^ 1 : state === 0 ? CLEAR : SET;
     let next = effect === SET ? state - 1 : state + 1;
     if (effect === CLEAR && this.partyOn(e)) next = state > 0 ? state - 1 : 0;
     if (next < 0 || next > 4) return;
     this.setSquare(e.map, e.x, e.y, (v & ~7) | next);
-    if (next !== (effect === SET ? 0 : 4)) this.addEvent({ ...e, effect, time: this.time + 1 });
+    if (next !== (effect === SET ? 0 : 4)) this.addEvent({ ...e, effect, moving: true, time: this.time + 1 });
+  }
+
+  /**
+   * A new creature group on a free square. Its kind and number are the
+   * sensor's; where each stands, facing and health are drawn by lot in the
+   * program and are fixed values here. A number drawn by lot (value bit 3) is
+   * taken as the middle of its range.
+   */
+  private generate(e: Event, kind: number, value: number): void {
+    const list = this.things(e.map, e.x, e.y);
+    if (list.some((t) => t.type === GROUP) || this.partyOn(e)) return;
+    const count = Math.max(0, value & 8 ? (value & 7) >> 1 : value - 1) & 3;
+    const cells = count ? 0xe4 : 0xff;
+    let square = this.maps[e.map]!.squares.find((s) => s.x === e.x && s.y === e.y);
+    if (!square) this.maps[e.map]!.squares.push((square = { x: e.x, y: e.y, things: [] }));
+    const index = this.nextGroup++;
+    square.things.push({ type: GROUP, index, cell: 0, next: 0xfffe, words: [0xfffe, kind | (cells << 8), 0, 0, 0, 0, count << 5] });
+    this.setSquare(e.map, e.x, e.y, this.square(e.map, e.x, e.y)! | 0x10);
+  }
+
+  /**
+   * A projectile launcher. Kinds 14 and 15 throw one or two of the things lying
+   * on their own wall square; the others make what they throw. The flight,
+   * what it hits and where it comes down are not ported.
+   */
+  private launch(t: Thing, e: Event): void {
+    const s = sensor(t);
+    this.skipped.add('projectile');
+    if (s.type === 14 || s.type === 15) {
+      const list = this.things(e.map, e.x, e.y);
+      for (let n = s.type === 15 ? 2 : 1; n > 0; n--) {
+        const i = list.findIndex((o) => o.type > GROUP && o.type < 14 && (o.cell === e.cell || o.cell === ((e.cell + 1) & 3)));
+        if (i < 0) return;
+        list.splice(i, 1);
+      }
+    }
+    if (s.once) t.words[0] = s.data << 7;
   }
 
   private textEvent(e: Event): void {
     for (const t of this.things(e.map, e.x, e.y)) {
       if (t.type === SENSOR) {
         const s = sensor(t);
-        // A creature generator: no creatures here, it only switches off.
-        if (s.type === 6 && (s.once || s.localEffect)) t.words[0] = s.data << 7;
+        // A creature generator. It switches off, for good when used once, or
+        // for the time it names.
+        if (s.type === 6) this.generate(e, s.data, s.value);
+        const ticks = s.localEffect >> 4;
+        if (s.type === 6 && (s.once || ticks)) {
+          t.words[0] = s.data << 7;
+          if (!s.once) this.addEvent({ ...e, time: this.time + (ticks < 127 ? ticks : (ticks - 126) << 6), generator: t.index });
+        }
       }
       if (t.type !== TEXT) continue;
       const shown = t.words[0]! & 1;
@@ -497,6 +566,9 @@ export class Play {
         else if (e.effect === CLEAR) data &= ~bit;
         else data |= bit;
         fire = (data & 15) === ((data >> 4) & 15);
+      } else if ([7, 8, 9, 10, 14, 15].includes(s.type)) {
+        this.launch(t, e);
+        continue;
       } else {
         if (s.type) this.skipped.add(`wall event sensor ${s.type}`);
         continue;

@@ -29,6 +29,7 @@
     "eotb:extract": "npx tsx tools/eotb/remake/extract.ts",
     "gsf:extract": "npx tsx tools/gatewaytothesavagefrontier/amiga/export-engine.ts",
     "theronsquest:data": "tsx tools/theronsquest/pcecd/export.ts",
+    "theronsquest:verify-creatures": "tsx tools/theronsquest/pcecd/verify-creatures.ts",
     "theronsquest:verify-play": "tsx tools/theronsquest/pcecd/verify-play.ts",
     "theronsquest:verify-view": "tsx tools/theronsquest/pcecd/verify-view.ts",
     "theronsquest:views": "tsx tools/theronsquest/pcecd/export-views.ts",

@@ -13,6 +13,8 @@ const MOVE = 0xcd87;
 const CLICK_WALL = 0xcfac;
 const BANK5 = 0x68 + 5;
 const COMPOSE_VIEW = 0xa097;
+const ADD_TIMELINE_EVENT = 0x5d58;
+const SET_MAP = 0x4f73;
 /** In the fixed bank: queue an effect for a square (the door button's last step). */
 const ADD_EVENT = 0x4f45;
 const DX = [0, 1, 0, -1];
@@ -57,7 +59,20 @@ export class PlayOracle {
     this.machine.setPose(p);
   }
 
+  /**
+   * The program handles input with the party's map selected; events of the
+   * passes before may have left another one.
+   */
+  private selectPartyMap(): void {
+    const c = this.machine.cpu;
+    const { pc } = c;
+    c.x = c.read(0x203e);
+    c.call(SET_MAP);
+    c.pc = pc;
+  }
+
   private far(address: number, a = 0): void {
+    this.selectPartyMap();
     const c = this.machine.cpu;
     const { pc } = c;
     const slot = c.mpr[6]!;
@@ -81,7 +96,13 @@ export class PlayOracle {
    * toggle the door ahead.
    */
   pressDoorButton(): void {
-    const { x, y, direction } = this.machine.pose;
+    const { map, x, y, direction } = this.machine.pose;
+    // The handler gets here only with a door and its button ahead.
+    const [tx, ty] = [x + DX[direction]!, y + DY[direction]!];
+    const at = this.quest().maps[map]!;
+    const door = at.squares.find((s) => s.x === tx && s.y === ty)?.things.find((t) => t.type === 0);
+    if ((at.columns[tx]?.[ty] ?? 0) >> 5 !== 4 || !door || !((door.words[0]! >> 6) & 1)) return;
+    this.selectPartyMap();
     const c = this.machine.cpu;
     const { pc } = c;
     c.x = x + DX[direction]!;
@@ -89,6 +110,20 @@ export class PlayOracle {
     c.a = 2;
     c.call(ADD_EVENT);
     c.pc = pc;
+  }
+
+  /**
+   * Drop the program's creature behaviour events (types 29 to 41 of its
+   * timeline), so that a generated group stays where it was made.
+   */
+  holdCreatures(): void {
+    const c = this.machine.cpu;
+    const step = c.step.bind(c);
+    c.step = () => {
+      const type = c.pc === ADD_TIMELINE_EVENT ? c.read(0x2939) : 0;
+      if (type >= 29 && type <= 41) c.returnFromHook();
+      else step();
+    };
   }
 
   tick(n = 1): void {

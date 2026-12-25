@@ -71,7 +71,7 @@ for (let q = 0; q < QUEST_COUNT; q++) {
   const all = sheet(images);
   writePNG(`${PICS}/quest${q + 1}.png`, all.rgba, all.width, all.height);
   // What the walker's renderer draws from: the dungeon as a new game leaves it.
-  const live = newGameDungeon(disc, q);
+  const live = newGameDungeon(disc, q, true);
   writeFileSync(`${VIEW_OUT}/quest${q + 1}.bin`, live.block);
   writeFileSync(`${VIEW_OUT}/quest${q + 1}.json`, JSON.stringify({ colours: live.colours, maps: live.quest.maps }));
   const c = quest.closure;

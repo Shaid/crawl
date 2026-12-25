@@ -8,17 +8,15 @@ Have: the seven dungeons' maps, object chains and start position
 against the program's drawer (`view.ts`, `verify-view.ts`); a walker that draws
 with it. `export-views.ts` (about 15 minutes) is only needed for that check.
 
-The party's actions (`play.ts`) work as in the program: steps, stairs, pits,
-teleporters, doors, wall switches, floor plates; the walker uses them.
+The party's actions (`play.ts`) work as in the program, generators included;
+creatures are drawn where the dungeon puts them and block the way.
 
 Missing, in the order that unblocks the most:
 
-1. Creatures: drawing (`$A32F`), group records, then their behaviour (events of
-   types 32 and 37 in the timeline). They are every floor case `play.ts` cannot
-   follow except projectiles.
-2. Thing fields and the character record (`tq-thing-fields`): needed for held
+1. Thing fields and the champion record (`tq-thing-fields`): needed for held
    objects, keyholes, alcoves, the inventory and combat.
-3. Projectiles and explosions (also launchers).
+2. Creature movement and attacks (timeline event types 29-41).
+3. Projectiles and explosions in flight.
 4. Rules. The data model is DM1's; whether this program computes like the Amiga
    one has to be checked, not assumed.
 5. Audio: CD tracks can be taken from the user's disc by an offline step.
@@ -34,7 +32,8 @@ An exploring game without fights or objects, one entry in `tools/remake/`:
 - keys and on-screen arrows for the six commands;
 - an engine `tools/theronsquest/remake/` on the contract of
   `tools/remake/engine.ts`; a shell registry line (a shared file);
-- labelled as missing: creatures, objects, champions, projectiles, sound.
+- labelled as missing: creature movement and combat, objects, champions,
+  projectiles, sound. Creatures stand still.
 
 Some puzzles need objects or creatures, so not every dungeon can be finished in
 this round. Which can has not been measured.
@@ -66,7 +65,7 @@ Bank 0 is at `$4000`, bank 8 (view) at `$A000`, bank 1 (drawers) at `$C000`.
 | `$C188` | teleporter field | confirmed |
 | `$C1DF` | piece drawer | confirmed |
 | `$CDF4` | scaled drawer | confirmed |
-| `$A32F` | creature drawing | code, not ported |
+| `$A49D`, `$A32F` | creature choice and drawing | confirmed |
 
 The interpreter and `machine.ts` are tooling: they produce files and tests, and
 nothing in the browser path imports them.
