@@ -375,6 +375,14 @@ thief, cleric, mage. It reads the maze and scripts to choose what is worth tryin
   squares and no way down; a resumed run of 37,656 further tries added none, so what is missing is a kind of action the
   search does not try, not more of the same (*hypothesis*: it only picks up item types a script asks to see in the hand).
 
+* **Round 14:** listing level 3's scripted squares and clickable walls never set off showed a fault in the solver, not
+  the engine: it looked for stairs and teleports by scanning the bytes after a square's script, so short scripts took on
+  the next square's (it now counts an instruction only if the script can reach it). With that, and a thing a script asks
+  for counting as progress once carried, the search reaches level 4 by a second way down, into a second sealed 9-square
+  room (arrival `787`; no click changes anything there, in `EOB.EXE` too). With both arrivals refused, 413 squares and no
+  other way down in one 9-minute run. Compared along the new route (*harness*): 3,184 wall clicks and 1,674 script runs
+  (triggers 1, 2, 4, 8, 0x10, 0x40) on its states, no difference.
+
 ## 18. Round 10: the creation screens (*harness* unless marked)
 
 `create-draw.ts` ports the screens of unit 6000 as lists of the game's own drawing calls (page copy 29f3:000e, shape

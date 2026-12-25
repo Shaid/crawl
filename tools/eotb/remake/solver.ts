@@ -14,7 +14,8 @@ import { makeEotb1Engine, type EotbCmd, type EotbState } from './engine.ts';
 import { levelFiles, graphics, meetingData, gameText, readPaks } from './extract.ts';
 import { parseGfx } from './levels.ts';
 import { fileSetFromMap } from '../../remake/engine.ts';
-import { A } from '../rules.ts';
+import { A, Game } from '../rules.ts';
+import { OPCODES } from '../script.ts';
 
 /** what a search of one level keeps between runs: what it has seen and the states it has still to try */
 export interface Memory { level: number; squares: number[]; keys: string[]; tried: [string, number][]; open: { save: string; chain: Action[]; score: number }[] }
@@ -22,6 +23,8 @@ export interface Memory { level: number; squares: number[]; keys: string[]; trie
 /** item records, the item on the pointer, the member records and what this needs of them */
 const ITEMS = 0x8dd0, HAND = 0xfbce, CHAR = 0xf580, CSIZE = 0xf3, INV = 0x77, SLOTS = 27;
 const PICKS = 28;
+/** operand bytes of the tokens of an `if` (222e:147f) */
+const IF_OPERANDS: Record<number, number> = { [256 - 9]: 2, [256 - 11]: 3, [256 - 13]: 2, [256 - 14]: 4, [256 - 15]: 2, [256 - 16]: 1, [256 - 17]: 1, [256 - 23]: 3, [256 - 25]: 1, [256 - 35]: 1, [256 - 36]: 1, [256 - 37]: 3 };
 
 /** one thing to try: get to `at` (or beside it) and do something there */
 export type Action =
@@ -84,12 +87,49 @@ export function makeSolver(dir: string, seed: number) {
     return t;
   }
 
+  /**
+   * The instructions a script can reach from `start`, as (opcode, offset): its branches, jumps and calls followed, and
+   * nothing behind its end (a scan of the bytes that follow would read the next square's script as this one's)
+   */
+  const listed = new Map<string, [number, number][]>();
+  function instructions(start: number): [number, number][] {
+    const l = st.g.u16(A.level), id = `${l}:${start}`;
+    let out = listed.get(id);
+    if (out) return out;
+    listed.set(id, (out = []));
+    const inf = st.world.levels[l - 1]!.inf, u16 = (o: number) => inf[o]! | inf[o + 1]! << 8;
+    const todo = [start], done = new Set<number>();
+    while (todo.length) {
+      for (let off = todo.pop()!; off < inf.length && !done.has(off);) {
+        done.add(off);
+        const op = inf[off]!;
+        if (op < 0xe6) { off++; continue; }
+        out.push([op, off]);
+        if (op === 0xf1 || op === 0xf0) break;
+        if (op === 0xf2) { todo.push(u16(off + 1)); break; }
+        if (op === 0xef) { todo.push(u16(off + 1)); off += 3; continue; }
+        if (op === 0xee) {
+          for (off++; off < inf.length && inf[off] !== 0xee;) off += 1 + (IF_OPERANDS[inf[off]!] ?? 0);
+          todo.push(u16(off + 1));
+          off += 3;
+          continue;
+        }
+        // any other: how far it reads, found by running it on a throwaway copy
+        const copy = new Game({ call: () => 0 }, st.g.d.slice());
+        copy.script = st.g.script;
+        let at = off + 1;
+        const p = { get off() { return at; }, set off(v: number) { at = v; }, u8: () => inf[at++]!, s8: () => (inf[at++]! << 24) >> 24, u16: () => { at += 2; return u16(at - 2); }, peek: () => inf[at]! };
+        try { OPCODES[0xff - op]!(copy, p as never); } catch { break; }
+        off = at;
+      }
+    }
+    return out;
+  }
   /** where the level a script sends to is above the present one: stairs back up */
   function backUp(b: number): boolean {
     const at = scriptAt(b), l = st.g.u16(A.level), inf = st.world.levels[l - 1]!.inf;
-    if (!at) return false;
-    for (let i = at; i < at + 160; i++) if (inf[i] === 0xec && inf[i + 1] === 0xe5) return inf[i + 2]! < l;
-    return false;
+    // the near-by scan, and the instruction must be one the script itself can reach
+    return !!at && instructions(at).some(([op, o]) => op === 0xec && inf[o + 1] === 0xe5 && inf[o + 2]! < l && o >= at && o < at + 160);
   }
   /** a square whose script can carry the party elsewhere (op 0xFA 0xE8): a way ends on it, whichever way it sends */
   function teleports(b: number): boolean {
@@ -97,8 +137,7 @@ export function makeSolver(dir: string, seed: number) {
     if (!at) return false;
     // a pit that asks first whether its own square shows the pit wall (`if wall(b) == n`) and is shut now is a floor
     if (inf[at] === 0xee && inf[at + 1] === 0xf7 && (inf[at + 2]! | inf[at + 3]! << 8) === b && inf[at + 5] === 0xff && st.g.s8(st.g.block(b)) !== inf[at + 4]) return false;
-    for (let i = at; i < at + 48; i++) if (inf[i] === 0xfa && inf[i + 1] === 0xe8) return true;
-    return false;
+    return instructions(at).some(([op, o]) => op === 0xfa && inf[o + 1] === 0xe8 && o >= at && o < at + 48);
   }
   /** `from` walked in direction `d`: open, or a door that opens to a click */
   function passes(b: number, d: number): boolean {
@@ -349,7 +388,10 @@ export function makeSolver(dir: string, seed: number) {
         tried.set(kind, times + 1);
         const flags = [...Array(0x34).keys()].reduce((n, i) => { let v = st.g.u8(A.levelFlags + i); for (; v; v &= v - 1) n++; return n; }, 0);
         if (r.size > width) { width = r.size; widest = eng.save(st); wide = chain; }
-        const score = fresh * 4 + r.size + flags * 20 - times * 15 - chain.length;
+        // a thing a script asks for, newly in the party's hands, is worth going on from though it shows no new square
+        const inHand = new Set<number>();
+        for (let c = 0; c < 4; c++) for (let k2 = 0; k2 < SLOTS; k2++) { const it = st.g.u16(chr(c) + INV + 2 * k2); if (it && types().includes(typeOf(it))) inHand.add(kindOf(it)); }
+        const score = fresh * 4 + r.size + flags * 20 + inHand.size * 40 - times * 15 - chain.length;
         open.push({ save: eng.save(st), chain, score });
         if (fresh) {
           frontier = { chain, save: eng.save(st) };
