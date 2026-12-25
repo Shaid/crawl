@@ -38,6 +38,8 @@ export interface Side extends Character {
 export type Asking = 'turn' | 'move' | 'done' | 'aim' | 'ally' | 'flee' | 'goOn' | 'after' | 'treasure' | 'spell' | 'target' | 'use' | 'scroll';
 
 export interface Fight {
+  /** rounds ended since the engine last moved the clock on (a minute each) */
+  minutes?: number;
   /** stinking clouds lying on the field */
   clouds?: Cloud[];
   /** the game's data the fight runs on (not saved) */
@@ -177,12 +179,18 @@ const spellsOf = (json: GameJson) => {
 };
 const spellName = (json: GameJson, id: number) => json.words.spells[id] || `spell ${id}`;
 /** spells that go to the other side */
-const HARMFUL = new Set([2, 4, 9, 15, 20, 21, 23, 25, 33, 38, 44, 47, 49, 55, 94, 100]);
+const HARMFUL = new Set([2, 4, 9, 10, 15, 20, 21, 23, 25, 27, 33, 34, 38, 40, 44, 47, 49, 51, 55, 94, 100]);
+/** dispel magic may be aimed at anybody */
+const EITHER = new Set([41, 46]);
 
 function book(f: Fight, json: GameJson): Spellbook {
-  const { data } = fixed(json);
+  const { data, types } = fixed(json);
+  const rearm = (x: Fighter) => { arm(f.battle.env, x, recalculate(x.record, who(f, x).items, types).slots); };
   return {
     env: f.battle.env,
+    recalc: rearm,
+    rearm,
+    morale: (value) => { f.battle.moraleNow = value; },
     field: { ground: f.battle, dungeon: !f.wild, clouds: (f.clouds ??= []), bodies: f.battle.bodies },
     table: spellsOf(json),
     items: (x) => who(f, x).items,
@@ -243,7 +251,8 @@ const near = (f: Fight, from: Fighter, range: number) =>
 function aimable(f: Fight, json: GameJson, x: Fighter, id: number, item = false): number[] {
   const range = rangeOf(spellsOf(json), x.record, id, item);
   const enemy = HARMFUL.has(id);
-  const list = [...(enemy ? [] : [x]), ...near(f, x, range).filter((t) => t !== x && (t.record[0x19c] !== x.record[0x19c]) === enemy)];
+  const side = (t: Fighter) => EITHER.has(id) || (t.record[0x19c] !== x.record[0x19c]) === enemy;
+  const list = [...(enemy ? [] : [x]), ...near(f, x, range).filter((t) => t !== x && side(t))];
   return list.map((t) => f.fighters.indexOf(t));
 }
 
@@ -505,6 +514,7 @@ export function advance(f: Fight): void {
  */
 function roundPasses(f: Fight, json: GameJson): void {
   const before = f.who.map((w) => [...w.effects]);
+  f.minutes = (f.minutes ?? 0) + 1;
   expireEffects(f.who, 1, 1);
   const spells = book(f, json);
   f.who.forEach((w, i) => {

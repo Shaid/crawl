@@ -39,7 +39,7 @@ class Casting(World):
     def __init__(self):
         super().__init__(player=True)
         g = self.g
-        for at in (0x1D9B6, 0x292BC, 0x2A564, 0x1E2C4, 0x299B0, 0x1EA2C, 0x38F5E, 0x39286, 0x1E42C):
+        for at in (0x1D9B6, 0x292BC, 0x2A564, 0x1E2C4, 0x299B0, 0x299EA, 0x1EA2C, 0x38F5E, 0x39286, 0x1E42C):
             if at in g.stubs:
                 g.uc.hook_del(g.stubs.pop(at))
         for at in (0x29B22, 0x42466, 0x29D7C, 0x40340, 0x2A3BC, 0x39000):
@@ -95,6 +95,91 @@ class Casting(World):
             at = g.r32(at + 6)
         return out
 
+    def items_of(self, i):
+        g, out = self.g, []
+        at = g.r32(RECORDS + i * 0x200 + 0x152)
+        while at:
+            raw = bytearray(g.r(at, 0x42))
+            at = int.from_bytes(raw[0x2A:0x2E], 'big')
+            raw[0x2A:0x2E] = bytes(4)
+            out.append(raw.hex())
+        return out
+
+    def more(self, v, ident, n, caster):
+        """states the spells 10, 26, 27, 28 and 43 look at"""
+        g, rnd = self.g, self.r
+        for i, f in enumerate(v['f']):
+            at = RECORDS + i * 0x200
+            put = lambda off, value: g.w8(at + off, value)
+            add = []
+            if ident == 10:
+                put(0x11B, rnd.choice([0, 0, 1, 2, 5]))
+                put(0xF7, rnd.choice([0, 0x20, 0x80, 0xB3, 0xB2]))
+                put(0xDE, rnd.choice([1, 1, 1, 2, 0x81]))
+            if ident == 26:
+                put(0x19A, rnd.choice([0, 0, 0, 1, 4, 5]))
+                put(0x1A9, rnd.choice([0, 1, 5, 9]))
+                if rnd.random() < 0.7:
+                    add.append(0x37)
+            if ident == 27:
+                put(0x11B, rnd.choice([0x0E, 0x0E, 0x0E, 1]))
+                put(0x1A9, rnd.choice([1, 3, 8, 20]) if i != caster else rnd.choice([5, 20, 60]))
+            if ident == 43:
+                if rnd.random() < 0.3:
+                    add.append(0x24)
+            if add:
+                a = EFFECTS + i * 0x100 + 0x80
+                g.w(a, bytes([add[0], 0, 0, 3, rnd.randrange(1, 8), 0, 0, 0, 0, 0]))
+                g.w32(a + 6, g.r32(at + 0xF2))
+                g.w32(at + 0xF2, a)
+                f['effects'] = [bytes(g.r(a, 6)).hex() + '00000000'] + f['effects']
+            if ident in (28, 43):
+                # a pack of made-up things; nothing in the hands to begin with
+                for off in range(0x156, 0x18A, 4):
+                    g.w32(at + off, 0)
+                for key in ('weapon', 'arrows', 'bolts'):
+                    f[key] = None
+                items = []
+                count = rnd.choice([0, 1, 2, 2, 3, 16] if ident == 28 else [0, 1, 2, 3])
+                for k in range(count):
+                    it = bytearray(0x42)
+                    it[0x2E] = 0x14
+                    it[0x32] = rnd.choice([0, 0xF3 if ident == 28 else 0, 5])
+                    it[0x34] = rnd.randrange(3)
+                    it[0x35] = rnd.choice([0, 0, 1])
+                    if ident == 43:
+                        it[0x37] = rnd.choice([0, 1])
+                    items.append(it)
+                base = SYN + 0x3C000 + i * 0x500
+                for k, it in enumerate(items):
+                    w = bytearray(it)
+                    w[0x2A:0x2E] = (base + (k + 1) * 0x44 if k + 1 < len(items) else 0).to_bytes(4, 'big')
+                    g.w(base + k * 0x44, bytes(w))
+                g.w32(at + 0x152, base if items else 0)
+                put(0x150, len(items))
+                put(0x12C, rnd.choice([0, 0xFF, 0xFF]))
+                f['items'] = [it.hex() for it in items]
+            f['record'] = bytearray(g.r(at, RSIZE)).hex()
+        if ident in (28, 43):
+            # the item type of them all (the hammer's), made up
+            row = bytes([0, 1, 1, 4, 1, 1, 4, 0, 0, 1, 2, 4, 1, 0xFF, 0, 0])
+            g.w(self.a4(0x225A) + 0x14 * 16, row)
+            types = bytearray.fromhex(v['types'])
+            types += bytes(max(0, 0x15 * 16 - len(types)))
+            types[0x140:0x150] = row
+            v['types'] = types.hex()
+            v['itemTypes'] = v['types']
+            # recalculation, stubbed for the other spells, runs here; the
+            # casters' records start recalculated
+            if 0x29300 in g.stubs:
+                g.uc.hook_del(g.stubs.pop(0x29300))
+            for i, f in enumerate(v['f']):
+                at = RECORDS + i * 0x200
+                g.call(0x29300, ('l', at), count=400000)
+                f['record'] = bytearray(g.r(at, RSIZE)).hex()
+        elif 0x29300 not in g.stubs:
+            g.stub_at(0x29300, 'q')
+
     def case(self, ident, then=None):
         g, rnd = self.g, self.r
         v = self.setup()
@@ -149,6 +234,10 @@ class Casting(World):
         many = {1: n, 2: n, 21: few(n), 23: few(4), 49: few(4), 94: few(4), 9: 1, 42: n, 44: few(2),
                 47: few(n), 48: n, 55: n, 100: few(3), 41: few(n), 46: few(n)}.get(ident, 1)
         self.chosen = rnd.sample(others, many) if rnd.random() > 0.04 else []
+        if ident == 28:
+            self.chosen = [caster if rnd.random() < 0.6 else rnd.randrange(n)]
+        elif ident in MORE and not self.chosen:
+            self.chosen = [rnd.randrange(n)]
         v['spell'], v['chosen'] = ident, list(self.chosen)
         self.caught = None
         for off in (0x2962, 0x2952):
@@ -176,6 +265,8 @@ class Casting(World):
                 if rnd.random() < 0.08:
                     g.w(RECORDS + i * 0x200, b'SH')
                     f['record'] = bytearray(g.r(RECORDS + i * 0x200, RSIZE)).hex()
+        if ident in MORE:
+            self.more(v, ident, n, caster)
         g.w32(self.a4(0x2A1A), RECORDS + caster * 0x200)
         g.w32(self.a4(0x293E), PICKER)
         for off, size in ((0xB36, 4), (0x1A17, 2), (0x1A42, 3), (0xB4E, 4), (0x9F2, 1)):
@@ -185,7 +276,8 @@ class Casting(World):
         g.call(0x3CFAA, ('b', ident), ('b', 0), ('b', 1), ('l', SYN + 0x32000), count=20_000_000)
         if then == 'end':
             # the cloud's effect taken off the caster
-            g.call(0x1E2C4, ('l', RECORDS + caster * 0x200), ('b', 0x28), ('l', 0), count=20_000_000)
+            who, effect = (self.chosen[0] if ident in (10, 28) and self.chosen else caster), {34: 0x28, 10: 0x0B, 28: 0x17}[ident]
+            g.call(0x1E2C4, ('l', RECORDS + who * 0x200), ('b', effect), ('l', 0), count=20_000_000)
         elif then:
             for off, size in ((0xB36, 4), (0x1A42, 3), (0xB4E, 4)):
                 g.w(self.a4(off), bytes(size))
@@ -194,6 +286,9 @@ class Casting(World):
         if then:
             v['then'] = then
         out = self.after(v)
+        if ident in (28, 43):
+            for i, f in enumerate(out['f']):
+                f['after']['items'] = self.items_of(i)
         if self.caught is not None:
             out['caught'] = self.caught
         for i, f in enumerate(out['f']):
@@ -206,6 +301,13 @@ class Casting(World):
             for off in (0x156, 0x182, 0x186, 0x18E, 0x192):
                 before[off:off + 4] = bytes(4)
             f['record'] = before.hex()
+        if ident in (28, 43):
+            # the game's address of the first item
+            for f in out['f']:
+                for of, key in ((f, 'record'), (f['after'], 'record')):
+                    rec = bytearray.fromhex(of[key])
+                    rec[0x152:0x156] = bytes(4)
+                    of[key] = rec.hex()
         del out['types']
         return out
 
@@ -220,6 +322,21 @@ def bolts():
     print(len(rows), 'bolts;', out.stat().st_size, 'bytes')
 
 
+MORE = (10, 26, 27, 28, 43)
+
+
+def more():
+    """charm, slow poison, snake charm, spiritual hammer, remove curse: vectors/spells-more.json.gz"""
+    w = Casting()
+    rows = []
+    for k in range(750):
+        ident = MORE[k % 5]
+        rows.append(w.case(ident, 'end' if ident in (10, 28) and k % 10 >= 5 else None))
+    out = OUT.parent / 'spells-more.json.gz'
+    out.write_bytes(gzip.compress(json.dumps({'casts': rows}, separators=(',', ':')).encode(), mtime=0))
+    print(len(rows), 'casts;', out.stat().st_size, 'bytes')
+
+
 def clouds():
     """a cloud laid, then ended or dispelled: vectors/clouds.json.gz"""
     w = Casting()
@@ -230,6 +347,8 @@ def clouds():
 
 
 def main():
+    if 'more' in sys.argv:
+        return more()
     if 'clouds' in sys.argv:
         return clouds()
     if 'bolts' in sys.argv:

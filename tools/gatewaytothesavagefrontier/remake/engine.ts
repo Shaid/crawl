@@ -349,7 +349,7 @@ function campContext(s: State): CampContext {
   let t = spellTables.get(s.world);
   if (!t) spellTables.set(s.world, t = fromBase64(s.world.game.json.spells));
   return {
-    members: s.members, words: s.world.game.json.words, spells: t, limits: hitDiceLimits(exeData(s.world)),
+    members: s.members, words: s.world.game.json.words, spells: t, types: fromBase64(s.world.game.json.itemTypes), limits: hitDiceLimits(exeData(s.world)),
     clock: Array.from({ length: 7 }, (_, i) => area(s, 0x4bc6 + i)),
     healCounter: s.healCounter, checkCounter: s.checkCounter ?? 0, interval: word(s, 0x7ed2), chance: word(s, 0x7ed3),
     dice: (count, sides) => {
@@ -674,6 +674,19 @@ function run(s: State, ev: Ev[]): void {
   }
 }
 
+/**
+ * The rounds that ended: a minute each on the party's clock (0x14144 begins
+ * with 0x1298C). The effects have run down in the fight already.
+ */
+function fightClock(s: State): void {
+  const f = s.fight;
+  if (!f?.minutes) return;
+  const clock = Array.from({ length: 7 }, (_, i) => area(s, 0x4bc6 + i));
+  passClock(clock, f.minutes, 1, s.members.map((c) => ({ record: c.record, items: c.items, effects: [] })));
+  setClock(s, clock);
+  f.minutes = 0;
+}
+
 /** false: this fight cannot be fought (no map) */
 function beginFight(s: State, ev: Ev[]): boolean {
   const map = viewMap(s);
@@ -695,6 +708,7 @@ function beginFight(s: State, ev: Ev[]): boolean {
     },
     ground: { revive: word(s, 0x7ee6) !== 0, noItems: word(s, 0x7ee3) !== 0 },
   });
+  fightClock(s);
   setWord(s, 0x7ecb, 0);
   s.monsters = [];
   s.wait = { kind: 'fight' };
@@ -733,12 +747,15 @@ function answer(s: State, cmd: Cmd, ev: Ev[]): boolean {
       const f = s.fight!;
       if (cmd.kind === 'dir') {
         fightDirect(f, cmd.dir);
+        fightClock(s);
         return false;
       }
       const label = cmd.kind === 'choose' ? fightOptions(f)[cmd.index] : undefined;
       if (label === undefined && !(cmd.kind === 'key' && f.asking === 'after')) return false;
       if (f.asking === 'after' && f.result) s.pile = joinLoot(f.result, s.pile);
-      if (fightChoose(f, label ?? '', s.current)) return false;
+      const going = fightChoose(f, label ?? '', s.current);
+      fightClock(s);
+      if (going) return false;
       endFight(s, ev);
       break;
     }

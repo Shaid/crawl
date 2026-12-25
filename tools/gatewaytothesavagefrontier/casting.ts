@@ -3,10 +3,11 @@
  * 0x1F488, adding an effect 0x1F79A and the routines of the level 1 and 2
  * combat spells. Choosing the targets (0x192B2) is the caller's.
  */
+import { ready, recalculate } from './items.ts';
 import { oldClassActive } from './script-mem.ts';
 import { FIELD } from './battlefield.ts';
 import { footprint, inField, stepper, type Cloud, type Ground } from './sight.ts';
-import { recalcAfter, recalcStat, strengthen, type Recalc } from './recalc.ts';
+import { recalcAll, recalcAfter, recalcStat, strengthen, type Recalc } from './recalc.ts';
 import { heal, casterLevel, duration, makeEffect, spellRow, turnsOf } from './camp.ts';
 import { C, harm, savingThrow, toHit, type CombatEnv, type Fighter } from './combat.ts';
 import { applyEffect, moment, working, type EffectEnv, type EffectWorld, type Working } from './effects.ts';
@@ -23,10 +24,13 @@ export interface Spellbook {
   adjacent(f: Fighter): number;
   /** recalculate after an attack-roll spell (0x29300) */
   recalc?(f: Fighter): void;
+  /** 0x29300 and the weapons in hand, after the items changed */
+  rearm?(f: Fighter): void;
+  morale?(value: number): void;
   /** the field, for what flies across it; `dungeon`: walls throw a bolt back (area word 0x4BE6 is 1) */
   field?: { ground: Ground; dungeon: boolean; clouds?: Cloud[]; bodies?: readonly { x: number; y: number }[] };
   /** 0x1ED54 and what it needs (recalc.ts): the combatant's items and the class limits */
-  items?(f: Fighter): readonly Uint8Array[];
+  items?(f: Fighter): Uint8Array[];
   limits?: Uint8Array;
   /** leave the field (0x4278E) */
   remove(f: Fighter): void;
@@ -115,6 +119,18 @@ export function takeOff(book: Spellbook, f: Fighter, e: Uint8Array): void {
 /** what an effect carried, once it is off the list (taken or run out) */
 export function effectGone(book: Spellbook, f: Fighter, e: Uint8Array): void {
   withAttributes(book, f, (c, limits) => recalcAfter(c, e[0], limits));
+  if (e[0] === CHARMED) {
+    f.record[0x19c] = (e[4] & 0x40) >> 6;
+    if (f.record[0xf7] === 0xb3) f.record[0xf7] = 0;
+  }
+  if (e[0] === HAMMER) {
+    const items = book.items?.(f);
+    const at = items?.findIndex(isHammer) ?? -1;
+    if (at >= 0) {
+      items!.splice(at, 1);
+      book.rearm?.(f);
+    }
+  }
   if (e[0] === 0x28) endCloud(book, f, e);
 }
 
@@ -291,10 +307,50 @@ function dispelClouds(c: Cast, aim: { x: number; y: number }, mine: number): voi
   }
 }
 
+const CHARMED = 0x0b, HAMMER = 0x17, SLOWED_POISON = 0x0f, SLOW_POISON = 0x4e, POISONED = 0x37, CURSED = 0x24;
+const ITEM_SIZE = 0x42;
+
+/**
+ * 0x1FB92: a charmed creature fights for the caster's side; its own side is
+ * kept in the effect for when the charm ends.
+ */
+function charmed(book: Spellbook, f: Fighter, e: Uint8Array): void {
+  const r = f.record;
+  if (!(e[4] & 0x20)) e[4] = (e[4] + (r[0x19c] << 6) + 0x20) & 0xff;
+  r[0x19c] = e[4] >> 7;
+  r[0x19d] = 1;
+  if (r[0xf7] <= 0x7f) r[0xf7] = 0xb3;
+  f.combat.fill(0, 0xc, 0x10);
+  book.kill?.(f);
+  book.morale?.(100);
+}
+
+/** 0x1FE12 with its flag: the hammer goes with the effect that made it */
+const isHammer = (item: Uint8Array) => item[0x2e] === 0x14 && item[0x32] === 0xf3;
+
+/** 0x1FE12: a hammer into the hand (or the pack) of who was chosen */
+function hammer(c: Cast, t: Fighter): void {
+  const { book, env } = c;
+  const items = book.items?.(t);
+  if (!items) return;
+  if (!items.some(isHammer) && items.length < 16) {
+    const item = new Uint8Array(ITEM_SIZE);
+    item[0x2e] = 0x14;
+    item[0x31] = 0x14;
+    item[0x32] = 0xf3;
+    item[0x33] = 1;
+    item[0x40] = 0x17;
+    item[0x41] = 0x89;
+    items.push(item);
+    ready(t.record, item, env.itemTypes, recalculate(t.record.slice(), items, env.itemTypes).slots, true);
+  }
+  book.rearm?.(t);
+}
+
 /** the spells ported here */
 export const COMBAT_SPELLS = new Set([
   1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 29, 30, 32, 33, 38, 42, 44, 45, 47, 48, 49, 50, 52, 53, 54, 55,
-  58, 71, 94, 100, 34, 51, 12, 13, 14, 35, 31, 37, 39, 40, 41, 46,
+  58, 71, 94, 100, 10, 26, 27, 28, 43, 34, 51, 12, 13, 14, 35, 31, 37, 39, 40, 41, 46,
 ]);
 
 const s8 = (v: number) => (v << 24) >> 24;
@@ -561,6 +617,72 @@ function routine(c: Cast, chosen: Fighter[]): void {
         if (any) book.say?.('healed', t);
       }
       if (chosen.length) dispelClouds(c, chosen[0], mine);
+      return;
+    }
+    // charm: a person, no more than one hit die's worth over it
+    case 10: {
+      const t = chosen[0];
+      if (!t) return;
+      if (t.record[0x11b] > 1 || t.record[0xde] > 1) {
+        book.say?.('unaffected', t);
+        return;
+      }
+      common(c, list, { level: (level() + (caster.record[0x19c] << 7)) & 0xff, ends: 1 });
+      const e = book.effects(t).find((x) => x[0] === CHARMED);
+      if (e) charmed(book, t, e);
+      return;
+    }
+    // slow poison: nothing for the dead proper
+    case 26: {
+      const t = chosen[0];
+      if (!t || t.record[0x19a] === 1 || !has(book, t, POISONED)) return;
+      const r = t.record;
+      if (!r[0x1a9]) r[0x1a9] = 1;
+      common(c, list, { level: 0xff, ends: 1 });
+      // 0x20C74 -> 0x1F908: on their feet again where they stand
+      const under = book.field && footprint(book.field.ground, t, 8);
+      if (under && !under.occupant && under.tile && book.field!.ground.tables.tiles[under.tile * 4] < 0xff) {
+        r[0x19a] = 0;
+        r[0x19b] = 1;
+        book.kill?.(t);
+      } else book.unported?.(SLOW_POISON);
+      book.setEffects(t, [...book.effects(t), makeEffect(SLOWED_POISON, 10, 0xff, 1)]);
+      return;
+    }
+    // snake charm: as many hit points of snakes as the caster has
+    case 27: {
+      let left = caster.record[0x1a9];
+      const snakes = (book.all?.() ?? []).filter((t) => {
+        if (t.record[0x11b] !== 0x0e || left < t.record[0x1a9]) return false;
+        left -= t.record[0x1a9];
+        return true;
+      });
+      common(c, snakes);
+      return;
+    }
+    // spiritual hammer
+    case 28: {
+      common(c, list, { ends: 1 });
+      if (chosen[0]) hammer(c, chosen[0]);
+      return;
+    }
+    // remove curse: the spell first, else the first cursed thing carried
+    case 43: {
+      const t = chosen[0];
+      if (!t) return;
+      const curse = book.effects(t).find((e) => e[0] === CURSED);
+      if (curse) {
+        takeOff(book, t, curse);
+        book.say?.('healed', t);
+        return;
+      }
+      const item = book.items?.(t).find((i) => i[0x37]);
+      if (!item) return;
+      item[0x35] = 0;
+      if (item[0x41] > 0x7f) {
+        book.unported?.(item[0x41]);
+        withAttributes(book, t, (m, limits) => recalcAll(m, limits));
+      }
       return;
     }
     case 34: {

@@ -6,8 +6,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { GameJson } from '../remake/data.ts';
+import { type GameJson } from '../remake/data.ts';
 import { choose, direct, fightView, options, restoreFight, saveFight, startFight, type Fight, type Setting } from '../remake/fight.ts';
+import { C } from '../combat.ts';
 import { standInParty, type Character } from '../remake/party.ts';
 
 const FILE = resolve('public/assets/gatewaytothesavagefrontier/amiga/engine/game.json');
@@ -172,4 +173,127 @@ describe.skipIf(!here)('a fight in the remake', () => {
     }
     expect(cast).toBe(true);
   }, 60_000);
+});
+
+const CLOUD_GROUND = 0x1e, CLOUD_SPELL = 34, BOLT = 51, DISPEL = 46;
+
+/** the first of the party a magic-user with the cloud, the bolt and dispel magic */
+function mages(): Character[] {
+  const members = party(200, false);
+  const r = members[0].record;
+  r[0x10a + 5] = r[0x10f] = 5;
+  r.fill(0, 0x1e, 0x1e + 84);
+  r.set([CLOUD_SPELL, BOLT, DISPEL], 0x1e);
+  return members;
+}
+
+const clouded = (f: Fight) => f.battle.map.reduce((n, t) => n + (t === CLOUD_GROUND ? 1 : 0), 0);
+
+/** one command of a player who only ends turns, until the first member is asked */
+function wait(f: Fight): void {
+  if (f.asking === 'turn') choose(f, 'Done');
+  else if (f.asking === 'done') choose(f, options(f).includes('Guard') ? 'Guard' : 'Quit');
+  else choose(f, options(f).includes('Exit') ? 'Exit' : 'No');
+}
+
+/** false: the fight ended first */
+function untilCaster(f: Fight): boolean {
+  for (let i = 0; i < 400; i++) {
+    if (f.asking === 'turn' && f.actor === 0 && options(f).includes('Cast')) return true;
+    if (f.result) return false;
+    wait(f);
+  }
+  throw new Error('the caster gets no turn');
+}
+
+/** cast the spell at the first monster the list of targets offers */
+function castAt(f: Fight, spell: number, want = (i: number) => !!f.who[i]?.monster): boolean {
+  if (!untilCaster(f)) return false;
+  choose(f, 'Cast');
+  const list = options(f);
+  const at = [CLOUD_SPELL, BOLT, DISPEL].filter((id) => f.fighters[0].record.subarray(0x1e, 0x1e + 84).includes(id)).indexOf(spell);
+  if (at < 0) return false;
+  choose(f, list[at]);
+  const pick = () => {
+    for (let k = 0; k < 20 && !want(f.target); k++) choose(f, 'Next');
+    // nobody wanted in reach: give it up
+    if (!want(f.target)) return void choose(f, 'Exit');
+    choose(f, 'Pick');
+    if (f.asking === 'target' && options(f).includes('Done')) choose(f, 'Done');
+  };
+  pick();
+  // a slow spell is aimed again when it goes off, later in the round
+  for (let i = 0; i < 200 && f.asking !== 'target' && f.fighters[0].combat[C.spell] && !f.result; i++) wait(f);
+  if (f.asking === 'target') pick();
+  return true;
+}
+
+describe.skipIf(!here)('a cloud and a bolt in a remake fight', () => {
+  const begin = (seed: number) => {
+    const members = mages();
+    const pick = dice(seed);
+    return { members, pick, f: startFight(setting(members, pick, weakId(), 2)) };
+  };
+
+  it('lays the cloud on the field and draws it from the fight ground set', () => {
+    const { f } = begin(11);
+    expect(clouded(f)).toBe(0);
+    expect(castAt(f, CLOUD_SPELL)).toBe(true);
+    expect(f.clouds).toHaveLength(1);
+    const cloud = f.clouds![0];
+    const squares = cloud.on.filter(Boolean).length;
+    expect(clouded(f)).toBe(squares);
+    expect(squares).toBeGreaterThan(0);
+    const tile = f.battle.tables.tiles[CLOUD_GROUND * 4 + 3];
+    expect(tile).toBeGreaterThanOrEqual(0);
+    expect(json().combat.ground[tile]).toBeDefined();
+    const shown = fightView(f, json()).ground.filter((n) => n === tile).length;
+    expect(shown).toBeGreaterThan(0);
+  });
+
+  it('keeps the cloud in a save and gives the ground back when it runs out', () => {
+    const { members, pick, f: first } = begin(12);
+    const ground = Array.from(first.battle.map);
+    castAt(first, CLOUD_SPELL);
+    const laid = clouded(first);
+    const f = restoreFight(JSON.parse(JSON.stringify(saveFight(first, members))), json(), members, pick);
+    expect(clouded(f)).toBe(laid);
+    expect(f.clouds![0].owner).toBe(f.fighters[0]);
+    expect(f.clouds![0].saved).toEqual(first.clouds![0].saved);
+    const rounds = f.battle.env.round;
+    for (let i = 0; i < 1000 && f.clouds!.length; i++) wait(f);
+    // five rounds, one a level
+    expect(f.battle.env.round - rounds).toBe(5);
+    expect(clouded(f)).toBe(0);
+    // bodies apart, the field is as before
+    f.battle.map.forEach((t, i) => { if (t !== 0x1f) expect(t).toBe(ground[i]); });
+  });
+
+  it('can have the cloud dispelled', () => {
+    let gone = 0, held = 0;
+    for (let seed = 20; seed < 40; seed++) {
+      const { f } = begin(seed);
+      castAt(f, CLOUD_SPELL);
+      const round = f.battle.env.round;
+      // at somebody standing in or beside it
+      const cloud = f.clouds![0];
+      const inIt = (i: number) => !!cloud && i >= 0 && Math.abs(f.fighters[i].x - cloud.x) <= 1 && Math.abs(f.fighters[i].y - cloud.y) <= 1;
+      if (!cloud || !castAt(f, DISPEL, inIt)) continue;
+      // dispel magic goes before the cloud's own time is up
+      if (f.battle.env.round - round >= 4) continue;
+      if (!f.clouds!.length) { gone++; expect(clouded(f)).toBe(0); }
+      else if (f.clouds![0].held) held++;
+    }
+    expect(gone).toBeGreaterThan(0);
+    expect(held).toBeGreaterThan(0);
+  });
+
+  it('throws a bolt that hurts', () => {
+    const { f } = begin(13);
+    const monsters = () => f.fighters.filter((_, i) => f.who[i].monster).map((x) => x.record[0x1a9]);
+    const before = monsters();
+    castAt(f, BOLT);
+    expect(monsters().reduce((a, b) => a + b)).toBeLessThan(before.reduce((a, b) => a + b));
+    expect(f.fighters[0].record.subarray(0x1e, 0x1e + 84).includes(BOLT)).toBe(false);
+  });
 });

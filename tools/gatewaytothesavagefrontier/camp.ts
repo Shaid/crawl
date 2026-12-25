@@ -9,11 +9,12 @@
  *
  * Not ported: what an effect does when it starts or ends (only that routine's
  * call is reported), the recalculation of an attribute after some effects,
- * scribing scrolls, saving throws, spells with their own routine.
+ * saving throws, spells with their own routine.
  */
 import { recalcStat, strengthen } from './recalc.ts';
 import { oldClassActive } from './script-mem.ts';
 import { advanceClock } from './rules.ts';
+import { isScroll } from './itemuse.ts';
 
 export interface Member {
   record: Uint8Array;
@@ -107,8 +108,67 @@ export function heal(r: Uint8Array, amount: number, onlyIfHurt = false): boolean
   return true;
 }
 
+/** a scroll keeps up to three spells in bytes +0x3F..+0x41; bit 7: waiting to be scribed */
+const SCROLL_SPELLS = [0x3f, 0x40, 0x41];
+
+export type ScribeResult = 'marked' | 'known' | 'already' | 'full' | 'none' | 'unfit';
+
+/**
+ * The scribe command (0x10CD0) once a spell is picked: mark it on a scroll, to
+ * be learned at the next rest. `known` is the flag byte record +0x78 + spell.
+ */
+export function scribe(r: Uint8Array, items: readonly Uint8Array[], id: number, table: Uint8Array, types: Uint8Array): ScribeResult {
+  if (r[STATE] === 1 || !r[0x19b]) return 'unfit';
+  if (r[0x78 + id]) return 'known';
+  if (items.some((i) => isScroll(types, i) && SCROLL_SPELLS.some((o) => i[o] > 0x7f && (i[o] & 0x7f) === id))) return 'already';
+  const [cls, level] = spellRow(table, id);
+  if (!r[0x12e + cls * 6 + level - 1]) return 'full';
+  // the game does not ask here whether it is a scroll
+  for (const item of items) {
+    const at = SCROLL_SPELLS.find((o) => item[o] === id);
+    if (at !== undefined) {
+      item[at] |= 0x80;
+      return 'marked';
+    }
+  }
+  return 'none';
+}
+
+/** 0x104C8: give up what is marked on the scrolls */
+export function forgetScribing(items: readonly Uint8Array[], types: Uint8Array): void {
+  for (const item of items) if (isScroll(types, item)) for (const o of SCROLL_SPELLS) item[o] &= 0x7f;
+}
+
+/**
+ * 0x12F70: the first marked spell is written into the book and comes off its
+ * scroll (the scroll goes with its last one); returns the level of the next,
+ * and in `done` whether one was learned (then none is memorised in this turn).
+ */
+function scribeNext(c: Member, i: number, table: Uint8Array, types: Uint8Array, learned: Learned[], done: boolean): { level: number; done: boolean } {
+  if (!c.record[0x19b]) return { level: 0, done };
+  for (const item of [...c.items]) {
+    if (!isScroll(types, item)) continue;
+    for (const o of SCROLL_SPELLS) {
+      if (item[o] <= 0x80) continue;
+      const id = item[o] & 0x7f;
+      if (done) return { level: spellRow(table, id)[1], done };
+      c.record[0x78 + id] = 1;
+      // 0x402DA: the last slot that holds it
+      const at = SCROLL_SPELLS.filter((k) => (item[k] & 0x7f) === id).pop()!;
+      item[at] = 0;
+      item[0x31]--;
+      if (item[0x31] < 0xd2) c.items.splice(c.items.indexOf(item), 1);
+      learned.push({ member: i, spell: id, scribed: true });
+      done = true;
+    }
+    // a scroll thrown away has lost its link: the game's walk ends there
+    if (!c.items.includes(item)) break;
+  }
+  return { level: 0, done };
+}
+
 /** 0x10396: hours of preparation (stored in the record) and the minutes a rest needs for the pending spells */
-export function timeToRest(r: Uint8Array, table: Uint8Array): number {
+export function timeToRest(r: Uint8Array, table: Uint8Array, items: readonly Uint8Array[] = [], types?: Uint8Array): number {
   let top = 0;
   let sum = 0;
   for (let i = 0; i < SLOTS; i++) {
@@ -117,13 +177,23 @@ export function timeToRest(r: Uint8Array, table: Uint8Array): number {
     if (level > top) top = level;
     sum = (sum + level) & 0xff;
   }
-  // (scrolls waiting to be scribed count the same way; not ported)
-  const hours = top > 2 ? 6 : sum ? 4 : 0;
+  let scrollTop = 0;
+  let scrolls = 0;
+  for (const item of types ? items : []) {
+    if (!isScroll(types!, item)) continue;
+    for (const o of SCROLL_SPELLS) {
+      if (item[o] <= 0x7f) continue;
+      const level = spellRow(table, item[o] & 0x7f)[1];
+      if (level > scrollTop) scrollTop = level;
+      scrolls = (scrolls + level) & 0xffff;
+    }
+  }
+  const hours = top > 2 || scrollTop > 2 ? 6 : sum || scrolls ? 4 : 0;
   r[PREPARE] = hours;
-  return (hours * 60 + sum * 15) & 0xffff;
+  return (hours * 60 + (sum + scrolls) * 15) & 0xffff;
 }
 
-export interface Learned { member: number; spell: number }
+export interface Learned { member: number; spell: number; scribed?: boolean }
 
 /**
  * 0x12EC0: memorise the first pending spell (not when `done` already, as after
@@ -148,6 +218,8 @@ function memoriseNext(c: Member, i: number, table: Uint8Array, learned: Learned[
 export interface RestContext {
   members: Member[];
   table: Uint8Array;
+  /** the item types, to know scrolls by; without them nothing is scribed */
+  types?: Uint8Array;
   /** time to rest: seven digits as the clock's (digit 1: minutes, 2: tens, 3: hours, 4: days) */
   time: number[];
   clock: number[];
@@ -216,7 +288,9 @@ export function rest(ctx: RestContext): RestResult {
   let tick = 0;
   const study = (c: Member, i: number, prepared: boolean) => {
     if (!c.record[0x19b] || !ctx.study) return;
-    counters[i] = (memoriseNext(c, i, table, out.learned, prepared) * 3) & 0xff;
+    // scrolls first: while one is waiting, no spell is memorised
+    const scroll = ctx.types ? scribeNext(c, i, table, ctx.types, out.learned, prepared) : { level: 0, done: prepared };
+    counters[i] = ((scroll.level || memoriseNext(c, i, table, out.learned, scroll.done)) * 3) & 0xff;
   };
   while (!out.interrupted && (t[4] || t[3] || t[2] || t[1])) {
     countDown(t);

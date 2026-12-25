@@ -1164,7 +1164,7 @@ It now runs the port.
 **Code grade** (read, wired, not compared with the running game): the remake's
 Use entries in the turn menu and on the character page. From the character
 page a spell that only works in a fight is refused without spending the item;
-that is our choice. Scribing is not ported.
+that is our choice. Scribing: section 30.
 
 ## 27. Rest interruptions, one random meeting, and more spells (2026-12-26)
 
@@ -1283,6 +1283,48 @@ Round end (`0x14144`) begins with `0x1298C(1, 1)`: one turn off every timed
 effect. The remake had left this out of fights; `remake/fight.ts`
 `roundPasses` now runs it (code: the expiry itself is harnessed, section
 13.1; the wiring is ours). The game clock shown outside is still not advanced
-by fight rounds.
+by fight rounds (since done, section 30).
 
 Not ported: the cloud of ground `0x1C` (effect `0x5B`, a level 5 spell).
+
+## 30. Fights and the clock; charm to remove curse; scribing
+
+**Clock (code).** `0x14144` begins with `0x1298C(1, 1)`, one minute, and
+`0x1298C` writes the area words `0x4BC6` that the game shows outside; no other
+writer of them runs in a fight. So every round of a fight is a minute on the
+party's clock (ageing included). The remake now does this
+(`remake/engine.ts` `fightClock`).
+
+**In the remake.** A cloud and a bolt are now cast through the fight's menu in
+tests (save and load with the cloud lying, running out, dispel). The cloud is
+drawn by the battle's ground tiles (tile of kind `0x1E` in the game's tile
+table) and was looked at in the browser. Two faults of our own target lists
+came out: stinking cloud, lightning and cause disease were offered against the
+own side, and dispel magic only on friends.
+
+**Spells** (`casting.ts`; `vectors/spells-more.json.gz`, 750 casts, confirmed
+under Unicorn; control: a charm or hammer left in place differs):
+
+- 10 charm person: nothing on creatures with `+0x11B` over 1 or size over 1;
+  the effect keeps the old side (`0x1FB92`), and ending it gives it back.
+- 26 slow poison: only on the poisoned and not dead; stands them up where
+  they are and adds effect `0x0F`. Standing up one that is off the field is
+  not ported.
+- 27 snake charm: creatures of kind `0x0E`, up to the caster's hit points.
+- 28 spiritual hammer: a made item (type `0x14`) readied at once; the end of
+  effect `0x17` takes it back (`0x1FE12`).
+- 43 remove curse: the curse spell first, else the first cursed item is
+  unreadied.
+
+**Scribing** (`camp.ts`; `vectors/scribe.json.gz`, confirmed; control: without
+scrolls the times and packs differ):
+
+- the command (`0x10CD0`) marks bit 7 on the spell byte of a scroll
+  (`+0x3F..+0x41`); refused when the book has it (`+0x78 + spell`), it is
+  already marked, or the caster has no places of that level;
+- time to rest counts marked scrolls like pending spells;
+- in a rest (`0x12F70`) a marked spell is copied before any is memorised, and
+  comes off the scroll; a scroll thrown away ends the walk over the pack.
+
+Which spells the camp screen offers (those the member can read on the carried
+scrolls) is our choice; the game's list routine was not traced for this.

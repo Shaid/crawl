@@ -314,7 +314,109 @@ def cast(c, count, castable):
     return out, used
 
 
+SCROLL_TYPE = 0x50          # made-up types: scrolls and a thing that is none
+
+
+def pack(c, r, member, spells, want=0):
+    """made-up scrolls for one member; returns them"""
+    g = c.g
+    for t, cls in ((SCROLL_TYPE, 11), (SCROLL_TYPE + 1, 13), (SCROLL_TYPE + 2, 5)):
+        g.w(g.a4 - 0x225A + 16 * t, bytes([cls]) + bytes(15))
+    items = []
+    for _ in range(r.next() % 4):
+        it = bytearray(0x42)
+        it[0x2E] = SCROLL_TYPE + [0, 0, 1, 2][r.next() % 4]
+        n = 1 + r.next() % 3
+        for k in range(n):
+            it[0x3F + k] = spells[r.next() % len(spells)] | (0x80 if r.next() % 3 else 0)
+        it[0x31] = 0xD1 + n
+        if want and r.next() % 2:
+            it[0x3F + r.next() % n] = want
+        items.append(it)
+    base = SYN + 0x24000 + 0x400 * member
+    for k, it in enumerate(items):
+        w = bytearray(it)
+        w[0x2A:0x2E] = (base + 0x80 * (k + 1) if k + 1 < len(items) else 0).to_bytes(4, 'big')
+        g.w(base + 0x80 * k, bytes(w))
+    g.w32(MEMBER + 0x400 * member + 0x152, base if items else 0)
+    return [it.hex() for it in items]
+
+
+def packed(c, member):
+    g, out = c.g, []
+    at = g.r32(MEMBER + 0x400 * member + 0x152)
+    while at:
+        raw = bytearray(g.r(at, 0x42))
+        at = int.from_bytes(raw[0x2A:0x2E], 'big')
+        raw[0x2A:0x2E] = bytes(4)
+        out.append(raw.hex())
+    return out
+
+
+def scribing(count=300):
+    """the scribe command, the time to rest and resting with scrolls: vectors/scribe.json.gz"""
+    c = Camp()
+    g = c.g
+    # the routines that take a spell off a scroll run here
+    for at in (0x402DA, 0x299EA):
+        if at in g.stubs:
+            g.uc.hook_del(g.stubs.pop(at))
+    pick = {'id': 0}
+
+    def chosen():
+        _, mode, _, _, flag = g.calls[-1]
+        g.w8(flag, 1 if mode == 3 else 0)
+        ident, pick['id'] = (pick['id'], 0) if mode == 3 else (0, pick['id'])
+        return ident
+
+    g.stub_at(0x3123E, 'list', 'bbll', ret=chosen)
+    r, spells = Rng(23), list(range(1, 57))
+    out = {'scribe': [], 'need': [], 'rest': [], 'spells': list(c.table)}
+    for case in range(count):
+        c.reset(seed=900 + case)
+        m = character(r, spells)
+        rec = dict((k, v) for k, v in m['record'])
+        ident = spells[r.next() % 12]
+        rec[0x78 + ident] = int(r.next() % 6 == 0)
+        m['record'] = sorted([k, v] for k, v in rec.items() if v)
+        c.put([m])
+        items = pack(c, r, 0, spells[:12], ident)
+        pick['id'] = ident
+        g.call(0x10CD0, count=2000000)
+        out['scribe'].append({'members': [m], 'spell': ident, 'items': [items], 'after': [packed(c, 0)]})
+
+        c.reset()
+        m = character(r, spells)
+        c.put([m])
+        items = pack(c, r, 0, spells)
+        minutes = g.call(0x10396, ('l', MEMBER), count=400000) & 0xFFFF
+        out['need'].append({'members': [m], 'items': [items], 'minutes': minutes, 'out': c.changes([m])})
+
+        c.reset(seed=1200 + case)
+        members = [character(r, spells) for _ in range(1 + r.next() % 3)]
+        c.put(members)
+        items = [pack(c, r, i, spells) for i in range(len(members))]
+        minutes = [120, 270, 500, 1500][r.next() % 4]
+        digits = [0, minutes % 10, minutes % 60 // 10, minutes // 60 % 24, minutes // 1440, 0, 0]
+        for i, v in enumerate(digits):
+            g.w16(g.a4 - 0x2A10 + 2 * i, v)
+        g.w16(PARTY + (0x7ED2 - 0x7C00) * 2, 0)
+        g.w16(g.a4 - 0x29D4, 0)
+        g.w16(g.a4 - 0x2964, 0)
+        clock = random_clock(r)
+        set_clock(c, clock)
+        g.w8(g.a4 - 0x6F6A, 1)
+        g.call(0x131A4, ('b', 0), count=60000000)
+        out['rest'].append({'members': members, 'items': items, 'digits': digits, 'clock': clock, 'dice': c.rolls, 'out': c.changes(members),
+                            'after': [packed(c, i) for i in range(len(members))]})
+    path = OUT.parent / 'scribe.json.gz'
+    path.write_bytes(gzip.compress(json.dumps(out, separators=(',', ':')).encode(), mtime=0))
+    print(path.stat().st_size, 'bytes')
+
+
 def main():
+    if 'scribe' in sys.argv:
+        return scribing()
     c = Camp()
     c.reset()
     spells = list(range(1, 100))

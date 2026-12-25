@@ -251,8 +251,12 @@ describe.skipIf(!existsSync(resolve(DATA, 'Save')) || !existsSync(resolve(ASSETS
     // the script's own two choices: fight or not
     expect(real.view(s).wait?.options).toHaveLength(2);
     if (weaken) for (const m of s.members) m.record[0x1a9] = 1;
+    // the clock's minutes, ten-minutes and hours (area words from 0x4BC6)
+    const minutes = () => [1, 2, 3].reduce((n, i) => n + (s.mem.area[0x4bc6 - 0x4b00 + i] ?? 0) * [1, 10, 60][i - 1], 0);
+    const began = minutes();
     real.step(s, [{ kind: 'choose', index: 0 }]);
     expect(s.fight).not.toBeNull();
+    const fought = s.fight!;
     const bytes = real.save(s);
     expect(real.save(real.restore(w, bytes))).toEqual(bytes);
     for (let i = 0; i < 3000 && s.fight; i++) {
@@ -261,8 +265,15 @@ describe.skipIf(!existsSync(resolve(DATA, 'Save')) || !existsSync(resolve(ASSETS
       const pick = (weaken ? ['Quit', 'Done', 'No'] : ['Quick', 'Guard', 'Quit', 'Share', 'Exit', 'Done', 'No']).find((l) => o.includes(l));
       real.step(s, [pick ? { kind: 'choose', index: o.indexOf(pick) } : { kind: 'key' }]);
     }
-    return { real, s };
+    return { real, s, passed: minutes() - began, rounds: fought.battle.env.round };
   };
+
+  it('the rounds of a fight pass on the clock, a minute each', () => {
+    const { s, passed, rounds } = tavern(true);
+    expect(s.fight).toBeNull();
+    expect(rounds).toBeGreaterThan(0);
+    expect(passed).toBe(rounds);
+  });
 
   it('the tavern fight is won and the script goes on', () => {
     const { real, s } = tavern(false);

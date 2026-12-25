@@ -4,13 +4,14 @@
  * option words and messages are ours, as are the choice of the time to rest
  * (the game's own suggestion, then whole hours added or taken off).
  */
+import { isScroll, scrollSpells } from '../itemuse.ts';
 import { settleAttributes } from '../recalc.ts';
-import { canMemorise, cast, castSupported, freeSlots, memorise, forgetPending, rest, spellRow, targetKind, timeToRest, type Dice } from '../camp.ts';
+import { canMemorise, cast, castSupported, freeSlots, memorise, forgetPending, forgetScribing, rest, scribe, type ScribeResult, spellRow, targetKind, timeToRest, type Dice } from '../camp.ts';
 import type { Words } from './data.ts';
 import { nameOf, type Character } from './party.ts';
 import type { SheetView } from './sheet.ts';
 
-export type CampPage = 'main' | 'rest' | 'memorise' | 'cast' | 'target';
+export type CampPage = 'main' | 'rest' | 'memorise' | 'scribe' | 'cast' | 'target';
 
 export interface CampWait {
   kind: 'camp';
@@ -29,6 +30,8 @@ export interface CampContext {
   members: Character[];
   words: Words;
   spells: Uint8Array;
+  /** the item types, to know scrolls by */
+  types: Uint8Array;
   /** the class limits the attribute recalculation reads */
   limits: Uint8Array;
   clock: number[];
@@ -59,13 +62,30 @@ export function choosable(ctx: CampContext, c: Character): { id: number; free: n
 const memorisedOf = (c: Character) => Array.from(c.record.subarray(0x1e, 0x1e + 0x54)).filter((v) => v > 0 && v < 0x80);
 const pendingOf = (c: Character) => Array.from(c.record.subarray(0x1e, 0x1e + 0x54)).filter((v) => v > 0x7f).map((v) => v - 0x80);
 
+/** what the scrolls a member carries show (with read magic on, or to a cleric) */
+function onScrolls(ctx: CampContext, c: Character): number[] {
+  const readMagic = c.effects.some((e) => e[0] === 0x10);
+  const ids = c.items.filter((i) => isScroll(ctx.types, i)).flatMap((i) => scrollSpells(c.record, readMagic, ctx.types, i));
+  return [...new Set(ids)];
+}
+
+/** the spells marked on scrolls, waiting for a rest */
+const marked = (ctx: CampContext, c: Character) => c.items.filter((i) => isScroll(ctx.types, i))
+  .flatMap((i) => [i[0x3f], i[0x40], i[0x41]]).filter((v) => v > 0x7f).map((v) => v - 0x80);
+
+const SCRIBED: Record<ScribeResult, string> = {
+  marked: 'It will be copied during the next rest.', known: 'That spell is in the book already.', already: 'That one is waiting to be copied.',
+  full: 'No room for a spell of that level.', none: 'No scroll gives that spell.', unfit: 'In no state to study.',
+};
+
 const clockText = (minutes: number) => `${Math.floor(minutes / 1440)} days ${Math.floor(minutes / 60) % 24} hours ${minutes % 60} minutes`;
 
 export function campOptions(ctx: CampContext, w: CampWait): string[] {
   switch (w.page) {
-    case 'main': return ['Rest', 'Memorise', 'Cast', 'View', 'Next', 'Exit'];
+    case 'main': return ['Rest', 'Memorise', 'Scribe', 'Cast', 'View', 'Next', 'Exit'];
     case 'rest': return ['Begin', 'More', 'Less', 'Day', 'Exit'];
     case 'memorise': return ['Add', 'Forget', 'Exit'];
+    case 'scribe': return ['Copy', 'Forget', 'Exit'];
     case 'cast': return ['Cast', 'Exit'];
     case 'target': return [...ctx.members.map((c) => nameOf(c.record)), 'Exit'];
   }
@@ -87,6 +107,8 @@ export function campView(ctx: CampContext, w: CampWait): SheetView {
         ...base, page: 'items', lines: [`to memorise: ${names(pendingOf(c))}`],
         items: choosable(ctx, c).map((s) => `level ${spellRow(ctx.spells, s.id)[1]}  ${spellName(ctx, s.id)}  (${s.free} free)`),
       };
+    case 'scribe':
+      return { ...base, page: 'items', lines: [`to copy: ${names(marked(ctx, c))}`], items: onScrolls(ctx, c).map((id) => spellName(ctx, id)) };
     case 'cast':
       return { ...base, page: 'items', items: memorisedOf(c).map((id) => spellName(ctx, id) + (castSupported(ctx.spells, id) ? '' : ' (not from here)')) };
     case 'target': return { ...base, page: 'sheet', lines: [`${spellName(ctx, w.spell)} on whom?`] };
@@ -132,10 +154,10 @@ export function campChoose(ctx: CampContext, w: CampWait, index: number): CampSt
       if (choice === 'View') return { wait: w, view: true };
       if (choice === 'Next') return to({ member: (w.member + 1) % ctx.members.length });
       if (choice === 'Rest') {
-        const minutes = Math.max(0, ...ctx.members.map((m) => timeToRest(m.record, ctx.spells)));
+        const minutes = Math.max(0, ...ctx.members.map((m) => timeToRest(m.record, ctx.spells, m.items, ctx.types)));
         return to({ page: 'rest', minutes });
       }
-      return to({ page: choice === 'Memorise' ? 'memorise' : 'cast', item: 0 });
+      return to({ page: choice === 'Memorise' ? 'memorise' : choice === 'Scribe' ? 'scribe' : 'cast', item: 0 });
     case 'rest': {
       if (choice === 'Exit') return to({ page: 'main' });
       if (choice === 'More') return to({ minutes: Math.min(99 * 1440, w.minutes + 60) });
@@ -145,12 +167,12 @@ export function campChoose(ctx: CampContext, w: CampWait, index: number): CampSt
       if (!w.minutes) return to({ note: 'Choose how long first.' });
       const time = [0, w.minutes % 10, Math.floor(w.minutes / 10) % 6, Math.floor(w.minutes / 60) % 24, Math.floor(w.minutes / 1440), 0, 0];
       const run = {
-        members: ctx.members, table: ctx.spells, time, clock: ctx.clock, healCounter: ctx.healCounter, checkCounter: ctx.checkCounter,
+        members: ctx.members, table: ctx.spells, types: ctx.types, time, clock: ctx.clock, healCounter: ctx.healCounter, checkCounter: ctx.checkCounter,
         interval: ctx.interval, chance: ctx.chance, study: true, dice: ctx.dice,
       };
       const res = rest(run);
       res.log = settleAttributes(ctx.members, res.log, ctx.limits);
-      const said = res.learned.map((l) => `${nameOf(ctx.members[l.member].record)} has memorised ${spellName(ctx, l.spell)}.`);
+      const said = res.learned.map((l) => `${nameOf(ctx.members[l.member].record)} has ${l.scribed ? 'copied' : 'memorised'} ${spellName(ctx, l.spell)}.`);
       if (res.healed) said.push('The party is healing.');
       said.push(res.interrupted ? 'The rest is broken off!' : 'The party has rested.');
       const unported = [...new Set(res.log.map((l) => `${l.what} of effect ${l.effect}`))];
@@ -168,6 +190,16 @@ export function campChoose(ctx: CampContext, w: CampWait, index: number): CampSt
       if (!spell) return to({ note: 'There is nothing to choose.' });
       memorise(c.record, spell.id);
       return to({ item: Math.min(w.item, Math.max(0, choosable(ctx, c).length - 1)) });
+    }
+    case 'scribe': {
+      if (choice === 'Exit') return to({ page: 'main' });
+      if (choice === 'Forget') {
+        forgetScribing(c.items, ctx.types);
+        return to({});
+      }
+      const id = onScrolls(ctx, c)[w.item];
+      if (!id) return to({ note: 'There is no scroll to read.' });
+      return to({ note: SCRIBED[scribe(c.record, c.items, id, ctx.spells, ctx.types)] });
     }
     case 'cast': {
       if (choice === 'Exit') return to({ page: 'main' });
