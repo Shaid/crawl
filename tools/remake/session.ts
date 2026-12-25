@@ -68,7 +68,7 @@ export class GameSession {
     const d = this.found.entry.hints.describeEvent;
     for (const e of events) { const t = d ? d(e, this.loop.st) : null; if (t) this.logLines.push(t); }
     if (this.logLines.length > this.logLimit) this.logLines.splice(0, this.logLines.length - this.logLimit);
-    if (this.autosaveMs > 0 && this.loop.played) { this.sinceAutosave += dtMs; if (this.sinceAutosave >= this.autosaveMs) this.saveSlot(AUTOSAVE); }
+    if (this.autosaveMs > 0 && this.loop.played && !this.engine.over?.(this.loop.st)) { this.sinceAutosave += dtMs; if (this.sinceAutosave >= this.autosaveMs) this.saveSlot(AUTOSAVE); }
     return ticks;
   }
 

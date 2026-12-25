@@ -329,6 +329,8 @@ export const BcEngine = {
     return st.sim.chain(x, y).map(id => ({ id, monster: (a.w(OBJ(id)) & 0x8000) !== 0, raw: Array.from({ length: 20 }, (_, i) => a.b(OBJ(id) + i)) }));
   },
 
+  over: (st: BcState) => !!st.sim.gameOver,
+
   save(st: BcState): Uint8Array {
     const keys = [...st.sim.a.m.keys()].sort((p, q) => p - q);
     const rng = (st.sim.rng as unknown as { s: number[] }).s;

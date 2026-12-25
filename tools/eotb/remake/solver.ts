@@ -292,7 +292,7 @@ export function makeSolver(dir: string, seed: number) {
 
   /** what there is to try from here */
   function actions(): Action[] {
-    const g = st.g, r = reach(), out: Action[] = [], walls = new Set<string>();
+    const g = st.g, r = reach(), out: Action[] = [], walls = new Set<string>(), struck = new Set<string>();
     const carried = new Set<number>();
     for (let c = 0; c < 4; c++) for (let s = 0; s < SLOTS; s++) { const it = g.u16(chr(c) + INV + 2 * s); if (it) carried.add(kindOf(it)); }
     for (const b of r.keys()) {
@@ -308,6 +308,16 @@ export function makeSolver(dir: string, seed: number) {
         // a block that listens for flying things (trigger 0x10, its flag bit 0x80)
         if (scriptAt(n) && g.u8(g.block(n) + 4) & 0x80) for (const t of carried) out.push({ do: 'throw', at: b, face: d, hold: t });
         if (scriptAt(n) && f & 1) out.push({ do: 'weigh', at: b, face: d, sub: 2 }, { do: 'weigh', at: b, face: d, sub: 3 });
+        // farther off: what a thing thrown from here would strike that answers to it (a face flag 1 lets all pass, flag 2 the small)
+        for (let k = 0, at = b; k < 8; k++) {
+          const next = g.step(at, d), side = g.wall(next, d ^ 2), open = g.flagsOf(side);
+          if (!(open & 1) && g.s8(A.wallSpecial + side) && g.u8(g.block(next) + 4) & 0x80 && k && !struck.has(`${next}:${d}`)) {
+            struck.add(`${next}:${d}`);
+            for (const t of carried) out.push({ do: 'throw', at: b, face: d, hold: t });
+          }
+          if (!(open & 3)) break;
+          at = next;
+        }
       }
       let item = g.u16(g.block(b) + 5);
       const first = item;

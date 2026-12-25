@@ -527,3 +527,12 @@ Left to drawing or the machine, judged from the code and not compared: `text.ope
 `char.page`, `char.flash`, `food.redraw`, `spell.cone`, `spell.impact`, `screen.*`, `2aad:0480` (input). The wall
 table's types 7 to 9 have null handlers in the program and no level uses them.
 
+
+## 23. Round 18: the new wiring in play
+
+- `__tests__/wiring.test.ts` and `loop.test.ts` run each newly answered host call in a game; with the engine's branch
+  taken out, that call's test fails (tried for all six).
+- Seen in the browser from prepared saves: the camp's Sounds switch stops the requests and brings them back; a thing
+  thrown at a wall switch moves it; a fallen party gets the program's words in a box over the picture (the box's layout
+  is the remake's), from which a new game or a saved one goes on.
+- After a game over the shell stops autosaving (`Engine.over`), so the last autosave from before it stays.

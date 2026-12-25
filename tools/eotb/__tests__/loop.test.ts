@@ -31,6 +31,7 @@ describe.skipIf(!existsSync(resolve(dir, 'EOB.EXE')))('EOB1 main loop', () => {
     expect(st.lost).toBeFalsy();                             // one still stands
     damageChar(st.g, last, 100);
     expect(st.lost).toBe(true);
+    expect((s.eng.view(st) as { over: string | null }).over!.length).toBeGreaterThan(40);
     expect(s.eng.restore(s.world, s.eng.save(st)).lost).toBe(true);
     expect(s.eng.step(st, [])).toEqual([]);
   });

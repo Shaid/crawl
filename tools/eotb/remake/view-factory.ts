@@ -61,6 +61,26 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
     slotBusy = false;
     if (job === 'save' || !ok) ctx.command({ kind: 'slot-done', ok });
   };
+  /** the end of the game, over the picture: the original stops on a box and offers the saved game (the layout is ours) */
+  const overBox = (words: string) => {
+    const k = full(), lines: string[] = [];
+    for (const w of words.split(/\s+/)) {
+      if (lines.length && lines[lines.length - 1]!.length + w.length < 44) lines[lines.length - 1] += ` ${w}`;
+      else lines.push(w);
+    }
+    lines.push('', 'Load a saved game, or New game.');
+    const h = 10 * lines.length + 16, top = (200 - h) / 2;
+    c.fillStyle = '#000';
+    c.fillRect(20 * k, top * k, 280 * k, h * k);
+    c.strokeStyle = '#ddd';
+    c.strokeRect(22 * k, (top + 2) * k, 276 * k, (h - 4) * k);
+    c.fillStyle = '#ddd';
+    c.font = `${8 * k}px monospace`;
+    c.textBaseline = 'top';
+    c.textAlign = 'center';
+    lines.forEach((t, i) => c.fillText(t, 160 * k, (top + 9 + 10 * i) * k));
+    c.textAlign = 'left';
+  };
   return {
     render(view, frame) {
       const v = view as EotbView;
@@ -74,12 +94,13 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
       naming = v.create?.at === 'name';
       picking = v.create?.at === 'pick' && v.create.lines.at(-1)?.text === 'PLAY';
       if (v.create?.stars) Object.assign(v.create, { frame: Math.floor(performance.now() / 110) % 10 });
-      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.members, v.page, v.held, v.book, v.pick, v.camp, v.create, v.meeting, v.swap, v.info, v.log, v.walls.join(''), v.vmp.join('')]);
+      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.members, v.page, v.held, v.book, v.pick, v.camp, v.create, v.meeting, v.swap, v.info, v.log, v.over, v.walls.join(''), v.vmp.join('')]);
       if (key === last) return;
       last = key;
       if (!gfx) { put(drawView(v, set, null), 28, 10, 264, 180, []); return; }
       const { image, texts } = drawScreen(v, set, gfx, i => buttons[i]!);
       put(image, 0, 0, 320 * full(), 200 * full(), texts);
+      if (v.over) overBox(v.over);
     },
     key(e) {
       // the game's own shortcut on the finished party's screen

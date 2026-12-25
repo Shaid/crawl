@@ -40,6 +40,8 @@ export interface Engine<World, State, Cmd, Ev, View> {
   step(state: State, cmds: Cmd[]): Ev[];   // a turn-based engine (`timing.mode === 'turn'`): one command = one step of play; `[]` = no-op
   /** everything a shell needs to draw and play this moment; no engine internals */
   view(state: State): View;
+  /** the game is lost and only a saved or a new one goes on: the shell stops autosaving, so the last good autosave stays */
+  over?(state: State): boolean;
   /** JSON-serialisable snapshot, bytes via TextEncoder (stable key order). `restore` needs the same `world`. */
   save(state: State): Uint8Array;
   restore(world: World, bytes: Uint8Array): State;

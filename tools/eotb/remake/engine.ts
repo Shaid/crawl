@@ -87,6 +87,8 @@ export interface EotbMember {
 export interface EotbPiece { sx: number; sy: number; w: number; h: number; x: number; y: number }
 export interface EotbView {
   level: number; wallSet: string; x: number; y: number; facing: 0 | 1 | 2 | 3;
+  /** the program's words for a fallen party: the game is over and only a saved or a new one goes on */
+  over: string | null;
   /** 1024 x 4 raw wall numbers and the level's wall number -> view type table */
   walls: Uint8Array; vmp: Uint8Array;
   /** the door on the block ahead: 0 closed .. 1 open; null = no door there */
@@ -434,6 +436,7 @@ function view(st: EotbState): EotbView {
   for (const [at, v] of kept.reverse()) g.w8(at, v);
   const compass = [0, 1, 2].map(i => ({ sx: facing * 24, sy: g.u8(0x65c3 + i), w: 24, h: g.u8(0x65c0 + i), x: g.s16(0x728a + 2 * i), y: g.s16(0x7290 + 2 * i) }));
   return {
+    over: st.lost ? dsText(g, 0x5543) : null,
     compass,
     level, wallSet: headerName(st.world.levels[level - 1]!.inf, 14), x: block & 31, y: block >> 5, facing, walls: storeLevel(g).walls, vmp, doorAhead,
     ops, shapes: st.shapes,
@@ -649,6 +652,7 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
       return st.events;
     },
     view,
+    over: st => st.lost,
     save(st) {
       // only what differs from the user's own data segment: the tables of the executable stay out of the save
       // during a meeting: the segment as it was before it, and the answers given

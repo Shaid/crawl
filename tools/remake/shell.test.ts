@@ -126,6 +126,16 @@ describe('save slots', () => {
     expect(new SlotStore(auto.kv).get('fake', AUTOSAVE)).not.toBeNull();
     store.remove('fake', 'one'); expect(store.get('fake', 'one')).toBeNull();
   });
+  it('a lost game does not take the place of the last autosave', async () => {
+    const { session, kv } = await open(src(), memoryKV(), { autosaveSec: 1 }), kept = () => new SlotStore(kv).get('fake', AUTOSAVE)!.data;
+    session.engine = { ...fake, over: (s: FState) => s.x > 100 };
+    session.loop.command('right'); session.update(1000);
+    const good = kept();
+    (session.state as FState).x = 101; session.update(1000); session.update(1000);
+    expect(kept()).toBe(good);
+    (session.state as FState).x = 7; session.update(1000);        // control: a game that goes on is saved
+    expect(kept()).not.toBe(good);
+  });
   it('every save of a game carries that game\'s id in the slot, not in the engine\'s bytes; a new game and a fresh state saved for later get their own; an old slot gets a steady one', async () => {
     const { session, kv } = await open(src()), store = new SlotStore(kv), g1 = session.gameId; expect(g1).not.toBe('');
     const a = session.saveSlot('a'); session.loop.command('right'); session.update(100); session.saveSlot('b'); session.saveSlot('fresh', session.state, true);
