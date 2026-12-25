@@ -440,3 +440,18 @@ picture page that was not traced), the key mark on a member's box, and the hours
   save; here it is the shell's slot `eob save`. A page cannot exit, so quitting says to use New game. No protection
   question stands on these paths.
 * Leaving the camp with spells still to be learnt says so (message 44, `62a9:20db`).
+
+## 20. Levels 4 to 12 by debug warp (round 15)
+
+A fault hunt, not a route: each level was entered by a **debug warp** at the squares other levels' scripts send a party
+to (55 arrivals), not reached by play. `remake/longplay.ts` walked and fought for 9 s an arrival, mostly with a party
+kept alive; many arrivals are small places it does not get out of, so much of these levels was not walked.
+
+- One gap: script command FB, create a monster (18e6:1505 with 18e6:131d), was never ported. Now `createMonster`
+  (`level.ts`): none on a square that holds one, else the first record without hit points; *harness*, 80 synthetic cases.
+- A save taken during the walks, loaded twice and run on, stayed equal to itself and to the game it was taken from.
+- Wall clicks on states of each level: 15,663 cases equal the program. Script runs (every scripted square, triggers
+  1, 2, 4, 8, 10h, 40h): 7,872 cases, 7,822 equal the program. The other 50 are stairs run with the level load stubbed
+  out, which leaves the old maze in place so the move repeats without end in both; with the load the port returns.
+  Those 50 are therefore not compared.
+- Special attacks: the program's table handles monster kinds 4, 14, 15, 16, 17 and 21, as the port does.

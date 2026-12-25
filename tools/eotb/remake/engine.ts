@@ -11,7 +11,7 @@ import * as items from '../items.ts';
 import { drawObjects, setupView, type DrawOp } from '../scene.ts';
 import { bookAt, buttonRect, targetAt, CHARS, installShapes, shrunk, loadItems, partyFromSave, pressAt, wallTakes, standInParty, type Press, type Shape } from './play.ts';
 import type { Gfx } from './levels.ts';
-import { loadLevel, restoreLevel, storeLevel } from '../level.ts';
+import { loadLevel, restoreLevel, storeLevel, createMonster } from '../level.ts';
 import { flyingStep, flyingUpdate, launch } from '../missiles.ts';
 import * as spells from '../spells.ts';
 import { eat, heal, status } from '../use.ts';
@@ -247,6 +247,7 @@ function host(st: () => EotbState) {
       }
       // a spell cast by the maze itself (1ef3:097b, the routine monsters cast with)
       if (name === 'object.spell') { spells.launch(g, args[0]!, args[1]!, args[2]!, args[3]!, args[4]!); return 0; }
+      if (name === 'monster.create') { createMonster(g, ...(args as Parameters<typeof createMonster> extends [unknown, ...infer R] ? R : never)); return 0; }
       // script teleport of monsters: record, data segment, square, facing
       if (name === 'monster.move') { relocate(g, args[0]!, args[2]!, args[3]! << 16 >> 16); return 0; }
       if (!SILENT.has(name)) ev.push({ type: 'unported', what: name });

@@ -116,3 +116,52 @@ Round 11: the camp's windows, the hit points and the food bar are the game's (`d
 
 Round 13: the camp's Preferences and Game Options work (`dosvga/game-rules.md` § 19.1); Save and Load Game use the
 shell slot `eob save`. Saves are unchanged. Level 3 was not taken up.
+
+## Sound: survey (round 15, not built)
+
+Read from the DOS files and `EOB.EXE`; file offsets are into `EOB.EXE`. Nothing here was run or heard.
+
+**Data.** Each is a table of 120 bytes (sound number to driver track, `0xFF` = none) and then the driver's program
+data (code):
+
+| File | Read by | Entries used |
+|---|---|---|
+| `ADLIB.DAT` | `EOB.EXE`, sound device 0 (AdLib) | 118 |
+| `PCGAMESN.DAT` | `EOB.EXE`, the other two devices | 120 |
+| `PCSOUND.DAT` | named by `INTRO.EXE` (and in `EOB.EXE`'s list of data files) | 120 |
+| `SOUND.DAT` | named by `INTRO.EXE` (and in that list) | 15 |
+
+The loader is at `0x19FDA`: it reads the table and then up to 13,000 bytes of data into the driver's buffer. The device
+byte (DS:B892) is taken from a start argument (code). 0 starts the AdLib driver; 1 the speaker driver; 2 the speaker
+driver with a second channel switched by the sign of the table entry (PCjr / Tandy is a guess).
+
+**Drivers**, both inside the executable:
+
+- AdLib: the first code segment, about `0x6600`-`0x7500` for the OPL ports (388h) and its timer. Entries used by the game:
+  start `0x6777`, stop `0x67CA`, play a track `0x680C`, read and set a track's parameter `0x2BCA` / `0x2BB0`.
+- Speaker: its own segment, about `0x1BE80`-`0x1C100` (ports 42h, 43h, 61h), fed with the same kind of program data.
+
+**Where the game asks for a sound** (segment `177d`):
+
+- `0x1A040` (n): play sound n, if sound is on (DS:80E6) and the table gives a track below `0x96`. 36 direct calls
+  (18 resident, 3 in unit 6000, 1 in the level load, 14 in unit 69a0).
+- `0x1A0D6` (n, block): the same by distance from the party; silent from 16 squares. With AdLib the track's volume
+  parameter is raised towards `0x3F` by `(distance - 1) / 16` and put back before the next such sound; it first waits
+  until the driver is free. 8 direct calls.
+- `0x1A0C3` (n): at the party's square. 7 direct calls.
+- Script command F6 and the monster and spell routines go through these; the port already calls `sound`, `sound.at`,
+  `sound.door` and `sound.monster` at its ported sites (they make nothing yet).
+
+No in-game music was found: the requests are numbered effects. The intro has its own data; the ending's was not traced.
+
+**Way that fits the run-time rule.** A TypeScript port of the driver (AdLib first), compared with the game's driver
+under Unicorn by the sequence of port writes, on made-up program data (committed) and on the user's (hashes only). Then:
+
+- Recommended: an offline step renders each sound number to a clip in gitignored `public/assets/eotb/`, as MM1 does;
+  play only picks and scales clips. Distance becomes playback gain, which is not exactly the chip's volume parameter,
+  and a new sound does not cut or share voices as the driver does.
+- Alternative: run the ported driver in play and synthesise there. Closer, but needs an FM synthesiser in the browser.
+
+Either way an OPL2 synthesiser is needed (offline or live). It must be our own or under a licence compatible with the
+project: check the licence before taking one. The speaker path needs no synthesiser and is much the smaller job; MM1's
+`speaker.ts` shows the shape. Order suggested: port and verify the driver, then clips, then decide about live synthesis.

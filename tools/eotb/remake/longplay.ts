@@ -18,7 +18,10 @@ import { A } from '../rules.ts';
 export interface Result { level: number; levels: number[]; steps: number; deaths: number; stops: Map<string, number>; log: string[]; walked: string[]; walls: Set<string> }
 
 /** `warp` starts a new party straight on a deeper level: a labelled shortcut for finding what stops play there */
-export function play(dir: string, seed: number, steps: number, seconds: number, trace = false, warp = 0): Result {
+/** for fault finding on a warp: where to arrive, a party that does not fall, and a look at the state now and then */
+export interface Probe { block?: number; dir?: number; strong?: boolean; every?: number; look?: (eng: ReturnType<typeof makeEotb1Engine>, st: EotbState, step: number) => EotbState | void }
+
+export function play(dir: string, seed: number, steps: number, seconds: number, trace = false, warp = 0, probe: Probe = {}): Result {
   const paks = readPaks(dir), exe = readFileSync(resolve(dir, 'EOB.EXE'));
   const files = fileSetFromMap(new Map(['EOB.EXE', 'EOBDATA3.PAK', 'EOBDATA6.PAK'].map(n => [n, new Uint8Array(readFileSync(resolve(dir, n)))])));
   const gfx = parseGfx({ ...graphics(paks), text: gameText(exe), meetings: meetingData(paks, exe) });
@@ -26,7 +29,7 @@ export function play(dir: string, seed: number, steps: number, seconds: number, 
   let rnd = seed >>> 0;
   const pick = (n: number) => { rnd = (Math.imul(rnd, 1664525) + 1013904223) >>> 0; return (rnd >>> 8) % n; };
   const world = eng.load(files, 'dosvga') as EotbState['world'];
-  let st: EotbState = eng.newGame(world, seed, warp ? { level: warp } : {}), saved: Uint8Array | null = null;
+  let st: EotbState = eng.newGame(world, seed, warp ? { level: warp, ...(probe.block === undefined ? {} : { block: probe.block, dir: probe.dir }) } : {}), saved: Uint8Array | null = null;
   const out: Result = { level: warp || 1, levels: [warp || 1], steps: 0, deaths: 0, stops: new Map(), log: [], walked: [], walls: new Set() };
   const stop = (what: string) => { out.stops.set(what, (out.stops.get(what) ?? 0) + 1); if (trace && out.stops.get(what) === 1) console.log(out.steps, what); };
 
@@ -102,9 +105,12 @@ export function play(dir: string, seed: number, steps: number, seconds: number, 
   }
 
   const started = Date.now();
+  let looked = 0;
   let since = 0, lastPlace = '', restAt = 0, saveAt = 0, unmoved = 0;
   while (out.steps < steps && Date.now() - started < seconds * 1000) {
     if (st.create) { make(); continue; }
+    if (probe.strong) for (let c = 0; c < 6; c++) if (st.g.u8(chr(c) + 1) & 1) { st.g.w8(chr(c) + 0x1b, 120); st.g.w8(chr(c) + 0x1c, 120); st.g.w8(chr(c) + 0x23, 100); }
+    if (probe.look && out.steps - looked >= (probe.every ?? 500)) { looked = out.steps; st = probe.look(eng, st, out.steps) || st; }
     if (st.meeting) {
       const v = eng.view(st).meeting!;
       send(v.more ? { kind: 'click' } : { kind: 'camp-line', line: pick(Math.max(1, v.choices.length)) });

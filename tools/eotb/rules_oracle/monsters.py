@@ -209,8 +209,23 @@ def u_break(r):
     p.append(poke(base + 0x77, *sum((le(r.choice([0, 0, r.randrange(1, 41)])) for _ in range(27)), [])))
     return dict(addr='1bd2:000e', args=[c], pokes=p, port=['breakItem', c])
 
+def u_create(r):
+    """the script's monster: free and taken records, free and held blocks"""
+    p, party, group, n = world(r)
+    for t in sorted(set(TYPES)):
+        p.append(poke(0x1a3b + 27 * t + 2, r.choice([1, 2, 5, 9, 0xff])))
+        p.append(poke(0x1a3b + 27 * t + 0x18, r.choice([0, 1, 4, 0xff])))
+    if r.random() < 0.15:     # no record free
+        for i in range(30):
+            p.append(poke(0x8a82 + 28 * i + 0xe, 7, 0))
+    block = r.choice([(party + r.choice([-32, 32, -1, 1])) & 0x3ff, r.randrange(1, 1024), r.randrange(1, 1024)])
+    if r.random() < 0.7:
+        p.append(poke(0xb894 + 9 * block + 4, r.choice([0, 0, 8, 16])))
+    args = [r.randrange(4), block, r.randrange(5), r.randrange(4), r.choice(TYPES), r.randrange(4), r.randrange(8), r.randrange(3), r.choice([0, 1, 5]), r.choice([0, 3])]
+    return dict(addr='18e6:1505', args=args, pokes=p, port=['createMonster', *args])
+
 UNITS = dict(breaking=(u_break, 60), turn=(u_turn, 260), melee=(u_melee, 80), damage=(u_damage, 60), char=(u_char, 60), sched=(u_sched, 40), stimer=(u_stimer, 60),
-             attack=(u_attack, 500))
+             attack=(u_attack, 500), create=(u_create, 80))
 # the trigger unit 19c4:0630 and the timer list are units of their own: inside 2414:04e7 the former is stubbed
 STUB_EXTRA = {'sched': ('script.timer', '19c4:0630', 0), 'breaking': ('item.print', '1bd2:05b5', 1)}
 

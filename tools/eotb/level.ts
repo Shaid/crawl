@@ -4,7 +4,7 @@
  * reload of an already visited level (docs/eotb/dosvga/game-rules.md section 7).
  */
 import { A, type Game } from './rules.ts';
-import { monsterTimers } from './monsters.ts';
+import { monsterTimers, visible } from './monsters.ts';
 
 export interface LevelHeader { maze: string; wallSet: string; decorationLoads: number; wallMappings: number; end: number }
 
@@ -54,6 +54,17 @@ function initMonster(g: Game, r: { index: number; unit: number; block: number; p
   g.w16(rec + 0x12, r.item1);
   g.w16(rec + 0x14, r.item2);
   moveMonster(g, rec, r.block, r.dir);
+}
+
+/** 18e6:1505, the script's monster: none on a block that holds one; else the first of the 30 records without hit points */
+export function createMonster(g: Game, unit: number, block: number, pos: number, dir: number, type: number, shape: number, mode: number, spell: number, item1: number, item2: number): void {
+  if (g.u8(g.block(block) + 4) & 7) return;
+  for (let index = 0; index < 30; index++) {
+    if (g.s16(A.monsters + 0x1c * index + 0xe) > 0) continue;
+    initMonster(g, { index, unit, block, pos: pos & 0xff, dir: dir & 0xff, type: type & 0xff, shape: shape & 0xff, mode: mode & 0xff, spell: spell & 0xff, item1, item2 });
+    if (block) { visible(g, 0); visible(g, block); }      // the move's redraw mark, from the cleared record and to the block
+    return;
+  }
 }
 
 /** where a decoration picture is cut from: a CPS page, x and w in 8-pixel columns, y and h in rows */
