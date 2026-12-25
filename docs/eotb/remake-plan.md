@@ -99,3 +99,14 @@ Round 9 (2026-12-26): level 2 passed by a player's commands (`dosvga/game-rules.
 on the engine's own states agree with the program after the niche was put among the click's handlers. A niche and a
 lock pressed with the mouse work in the shell. Not done: level 3's way on (`eotb1-remake-bot-level3`), creation screen
 and ability editor.
+
+### round 10
+
+The creation screens and the ability editor are the game's (`dosvga/game-rules.md` § 18); re-run `npm run eotb:extract`.
+Saves are v8 (v7 loads; a party half made starts again at the boxes).
+
+The creation screen once seen after loading a slot: the dev server had reloaded the page because a source file changed
+(its log says so), which starts a new game. No path in the engine does it. A related hazard is real and in the shell:
+the autosave (every 60 s by default) also runs on an untouched new game, the slot list is newest first, so after any
+reload the first "Load" offers that new game. The player's named slots are not overwritten; the earlier autosave is. (Fixed the same day: the shell autosaves only once a command has been played.)
+

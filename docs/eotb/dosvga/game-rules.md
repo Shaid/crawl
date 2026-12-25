@@ -291,8 +291,7 @@ are still the remake's words. Nothing memorises spells until there is a camp, so
 (DS:6081), paladin withheld beside an evil member; alignments = class mask (DS:6099), evil withheld beside a paladin.
 The roll is four d6 without the lowest, plus race adjustment, clamped to the class and race limits; a fighter type with
 strength 18 gets a percentile. Hit points are 1a72:01ae. Starting gear (6000:26c6), the mages' book `0x26c`
-(6000:280d), current = maximum (6000:284a, *code*). The menu screens' layout is the remake's; the game's editor for
-single abilities is not ported.
+(6000:280d), current = maximum (6000:284a, *code*). The screens and the editor are § 18.
 
 **Force door** (222e:0325, special type 5): the strongest member who is up rolls 1d20 against the table at DS:59B0
 by strength. As compiled, the comparison of two members adds the standing best's percentile to both. Special type 6
@@ -369,3 +368,25 @@ thief, cleric, mage. It reads the maze and scripts to choose what is worth tryin
   called it directly (`engine.ts` `wall.special10`).
 * **Scripts against the original** (*harness*, round 8): every scripted block of levels 1-3 under trigger flags 1, 2, 4,
   8 and 0x40, 1,075 runs of `222e:1da8`: no difference.
+
+## 18. Round 10: the creation screens (*harness* unless marked)
+
+`create-draw.ts` ports the screens of unit 6000 as lists of the game's own drawing calls (page copy 29f3:000e, shape
+2a29:000f, text 182c:0898 and [80ca], fill 182c:04c4). `rules_oracle/create_screen.py` runs the program with those
+recorded, on made-up tables, words and members; `create-draw.test.ts` requires the same calls in the same order and the
+same member bytes: buttons 0128 / 037a, box frame 0504, box name 05ba, sheet 065b, stars 1224, prompts 1071 / 10f6,
+11ba, the three lists (1f66, 207a, 2238 with 24ef:0154), the face row 0a5e / 0d5b and the editor 1add / 135d.
+
+- Pages: 0 is CHARGEN.CPS, 2 is CHARGENB.CPS with a copy of the empty panel (cells 18..38, lines 64..192) in its
+  corner; faces are on CHARGENA. A button's frames and labels are CHARGENB rectangles of the tables at 3080 / 3084 /
+  306b (segments of the load image, outside the data segment; 42 press boxes, 16 source rectangles, 17 buttons).
+- Text is the 8x8 font (FONT8), the name under a box the 6x6 one (*code*).
+- Editor: + and - by press or key; strength above 18 goes into the percentile; hit points are kept between
+  1a72:03a4 and 02b3 (the fewest and the most the dice allow), and a new constitution moves them there.
+- Order (*code*, 28f9 / 23ec / 0ddc / 0ee5): a box is chosen; race, class, alignment; the roll; a face; the sheet with
+  REROLL, MODIFY, FACES, KEEP; the name. A filled box shows its sheet with DELETE and OK. PLAY when all four are full.
+
+Not the game's, or not compared: the mark that shows where the keys stand, the timing of the stars, the saved-party
+line, Esc as a step back, the name's cursor and which characters the name takes; the lists' polling (24ef:0274) and
+the press routine (26a5) are not ported, and pixels are not compared with a running game.
+

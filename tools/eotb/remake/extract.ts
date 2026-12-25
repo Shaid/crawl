@@ -10,7 +10,7 @@ import { parsePak } from './pak.ts';
 import { decompressLCW } from '../lcw.ts';
 import { parseInfLevelData } from '../decode-inf.ts';
 import { monsterPages } from './play.ts';
-import { readDataSegment } from './exe.ts';
+import { readCreateTables, readDataSegment } from './exe.ts';
 import type { GameText } from './levels.ts';
 
 /** the common Kyra bitmap header: u16 size, u16 type (0 raw, 4 LCW), u32 unpacked size, u16 palette size */
@@ -72,7 +72,7 @@ export function extract(dataDir: string, outDir: string): number {
   }
   const exe = readFileSync(join(dataDir, 'EOB.EXE'));
   writeFileSync(join(outDir, 'gfx.json'), JSON.stringify({ ...graphics(files), text: gameText(exe), meetings: meetingData(files, exe),
-    font: b64(readFileSync(join(dataDir, 'FONT6.FNT'))) }));
+    font: b64(readFileSync(join(dataDir, 'FONT6.FNT'))), font8: b64(readFileSync(join(dataDir, 'FONT8.FNT'))), create: readCreateTables(exe) }));
   return LEVELS;
 }
 
@@ -96,7 +96,7 @@ export function gameText(exe: Uint8Array): GameText {
 /** the 320 x 200 pages the view and the play screen cut pictures from, the decoration tables and the item files */
 export function graphics(files: Map<string, Uint8Array>) {
   const b64 = (a: Uint8Array) => Buffer.from(a).toString('base64');
-  const pages = new Set(['DOOR', 'ITEML1', 'ITEMS1', 'THROWN', 'ITEMICN', 'PLAYFLD', 'INVENT', 'CHARGENA', 'DECORATE', 'OUTTAKE']), dats = new Set<string>();
+  const pages = new Set(['DOOR', 'ITEML1', 'ITEMS1', 'THROWN', 'ITEMICN', 'PLAYFLD', 'INVENT', 'CHARGENA', 'CHARGEN', 'CHARGENB', 'DECORATE', 'OUTTAKE']), dats = new Set<string>();
   for (const l of levelFiles(files)) {
     for (const m of monsterPages(l.inf)) pages.add(m.page);
     for (const r of parseInfLevelData(l.inf).decorationLoads) {

@@ -22,8 +22,8 @@ import { monsterTurn, noticeAll, relocate, runTimers, scriptTimer, TIMER_FN } fr
 import { readDataSegment, readStart } from './exe.ts';
 import { actMeeting, meetingView, resumeMeeting, startMeeting, type Meeting, type MeetingView } from './meeting-screen.ts';
 import { MEETINGS } from '../meetings.ts';
-import { createPick, createView, nameKey, openCreation, type CreateScreen } from './create-screen.ts';
-import { actCamp, campLineAt, campView, openCamp, restTick, spellName, type CampScreen, type CampView, type Resting } from './camp-screen.ts';
+import { actCreate, createView, openCreation, type CreateScreen, type CreateView } from './create-screen.ts';
+import { actCamp, campView, openCamp, restTick, spellName, type CampScreen, type CampView, type Resting } from './camp-screen.ts';
 
 export interface LevelFile { maze: Uint8Array; inf: Uint8Array }
 export interface EotbWorld { ds: Uint8Array; start: { block: number; dir: number }; levels: LevelFile[]; gfx: Gfx | null; save: Uint8Array | null }
@@ -49,6 +49,8 @@ export interface EotbState {
   names: string[]; shapes: Map<number, Shape>; log: string[]; party: 'save' | 'stand-in' | 'made' | 'none';
   /** the screens that make a new party, and the line the keys stand on in them and in the camp */
   create: CreateScreen | null; cursor: number;
+  /** the creation screens are being worked by the keys, so the remake marks the line the next press would take */
+  createKeys: boolean;
   /** the member whose name was pressed first, and whether the inventory page shows the character's numbers */
   swap: number | null; info: boolean;
   /** a rest under way */
@@ -96,7 +98,7 @@ export interface EotbView {
   log: string[];
   party: 'save' | 'stand-in' | 'made' | 'none';
   /** the creation screen, when a party is being made */
-  create: CampView | null;
+  create: CreateView | null;
   meeting: MeetingView | null;
   /** the words over a member's box while a swap waits, and the second side of the inventory page */
   swap: { char: number; word: string } | null; info: string[] | null;
@@ -250,7 +252,7 @@ const shapeSize = (st: EotbState) => (n: number) => st.shapes.get(st.g.u32(0xefd
 
 function fresh(world: EotbWorld): EotbState {
   const g: Game = new Game(host(() => st), world.ds.slice());   // the host reads `st` only when a rule calls out
-  const st: EotbState = { g, events: [], stored: {}, world, names: [], shapes: new Map(), log: [], party: 'none', anim: [], book: null, pick: false, camp: null, create: null, cursor: 0, swap: null, info: false, rest: null, pending: null, meeting: null, won: false, pointer: null };
+  const st: EotbState = { g, events: [], stored: {}, world, names: [], shapes: new Map(), log: [], party: 'none', anim: [], book: null, pick: false, camp: null, create: null, cursor: 0, createKeys: false, swap: null, info: false, rest: null, pending: null, meeting: null, won: false, pointer: null };
   return st;
 }
 
@@ -432,21 +434,6 @@ function tick(st: EotbState, runner: (b: number, f: number) => void): void {
   });
 }
 
-/** one command with a party being made: the lines of the screen, by the pointer or the keys */
-function actCreate(st: EotbState, c: EotbCmd): void {
-  const v = createView(st)!, lines = v.choices ?? v.lines.length, before = st.create!.at, slot = st.create!.slot;
-  if (c.kind === 'name-key') nameKey(st, c.key);
-  else if (c.kind === 'camp-line') createPick(st, c.line, c.right);
-  else if (c.kind === 'open') createPick(st, c.char);
-  else if (c.kind === 'click') createPick(st, st.cursor);
-  else if (c.kind === 'close' || c.kind === 'camp') createPick(st, 'back');
-  else if (c.kind === 'move' && (c.dir === 'forward' || c.dir === 'back')) st.cursor = (st.cursor + (c.dir === 'back' ? 1 : lines - 1)) % lines;
-  else if (c.kind === 'press') {
-    const line = campLineAt(c.x, c.y, v.top);
-    if (line !== null && line < lines) { st.cursor = line; createPick(st, line, c.right); } else if (c.right) createPick(st, 'back');
-  }
-  if (!st.create || st.create.at !== before || st.create.slot !== slot) st.cursor = 0;
-}
 
 /** 1acd:02a8: two members change places, their clocks with them; the second one pressed stands highlighted */
 export function swapMembers(g: Game, a: number, b: number): void {
@@ -629,11 +616,13 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
         runs.push([i, b64(d.subarray(i, j))]);
         i = j;
       }
-      return new TextEncoder().encode(JSON.stringify({ v: 7, meeting: st.meeting && { n: st.meeting.n, answers: st.meeting.answers, top: st.meeting.top }, camp: st.camp, create: st.create, cursor: st.cursor, swap: st.swap, info: st.info, level: st.g.u16(A.level), runs, stored: st.stored, log: st.log, party: st.party, pick: st.pick, won: st.won }));
+      return new TextEncoder().encode(JSON.stringify({ v: 8, meeting: st.meeting && { n: st.meeting.n, answers: st.meeting.answers, top: st.meeting.top }, camp: st.camp, create: st.create, cursor: st.cursor, swap: st.swap, info: st.info, level: st.g.u16(A.level), runs, stored: st.stored, log: st.log, party: st.party, pick: st.pick, won: st.won }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; runs: [number, string][]; stored: EotbState['stored']; log: string[]; party: EotbState['party']; pick: boolean; camp: CampScreen | null; create: CreateScreen | null; cursor: number; swap: number | null; info: boolean; meeting: { n: number; answers: number[]; top: number } | null; won?: boolean };
-      if (s.v !== 7 || !world.levels[s.level - 1]) throw new Error('unknown EOB1 save');
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; runs: [number, string][]; stored: EotbState['stored']; log: string[]; party: EotbState['party']; pick: boolean; camp: CampScreen | null; create: CreateScreen | null; cursor: number;
+  /** the creation screens are being worked by the keys, so the remake marks the line the next press would take */
+  createKeys: boolean; swap: number | null; info: boolean; meeting: { n: number; answers: number[]; top: number } | null; won?: boolean };
+      if ((s.v !== 7 && s.v !== 8) || !world.levels[s.level - 1]) throw new Error('unknown EOB1 save');
       const st = fresh(world);
       // the records themselves are in the save; only the names are read again
       if (world.gfx) st.names = loadItems(new Game({ call: () => 0 }, new Uint8Array(0x10000)), world.gfx);
@@ -645,7 +634,7 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
       st.won = !!s.won;
       st.rest = null;
       st.camp = s.camp && (s.camp.at === 'rest' || s.camp.at === 'ask') ? { at: 'menu' } : s.camp;
-      st.create = s.create;
+      st.create = s.create && s.v === 7 ? { at: 'pick' } : s.create;   // v7 kept a party half made another way
       st.cursor = s.cursor;
       st.swap = s.swap;
       st.info = s.info;

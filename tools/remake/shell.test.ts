@@ -120,7 +120,9 @@ describe('save slots', () => {
     const bytes = session.exportSlot('portable');
     session.loop.command('left'); session.update(100); expect(session.view().x).toBe(3);
     await session.importFile(bytes); expect(session.view().x).toBe(4);
-    const auto = await open(src(), memoryKV(), { autosaveSec: 1 }); auto.session.update(1000);
+    const auto = await open(src(), memoryKV(), { autosaveSec: 1 }); auto.session.update(1000); auto.session.update(1000);
+    expect(new SlotStore(auto.kv).get('fake', AUTOSAVE)).toBeNull();      // nobody has touched it: it must not take an older autosave's place
+    auto.session.loop.command('right'); auto.session.update(1000);
     expect(new SlotStore(auto.kv).get('fake', AUTOSAVE)).not.toBeNull();
     store.remove('fake', 'one'); expect(store.get('fake', 'one')).toBeNull();
   });

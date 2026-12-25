@@ -293,12 +293,11 @@ export function makeSolver(dir: string, seed: number) {
 
   const start = (): Uint8Array => {
     st = eng.newGame(world, seed, {});
-    for (let i = 0; i < 40 && st.create; i++) {
+    for (let i = 0; i < 60 && st.create; i++) {
       const s = st.create;
-      if (s.at === 'sheet') {
-        for (const k of `BOT${'ABCD'[s.slot]}`) send({ kind: 'name-key', key: k });
-        send({ kind: 'camp-line', line: 3 });
-      } else send({ kind: 'camp-line', line: s.at === 'class' ? [0, 5, 4, 3][s.slot]! : 0 });   // fighter, thief, cleric, mage
+      if (s.at === 'pick') send({ kind: 'camp-line', line: [0, 1, 2, 3].find(c => !st.g.u8(A.chars + 0xf3 * c + 2)) ?? 4 });
+      else if (s.at === 'name') { for (const k of `BOT${'ABCD'[s.slot]}`) send({ kind: 'name-key', key: k }); send({ kind: 'camp-line', line: 0 }); }
+      else send({ kind: 'camp-line', line: s.at === 'sheet' ? 3 : s.at === 'class' ? [0, 5, 4, 3][s.slot]! : 0 });   // fighter, thief, cleric, mage
     }
     return eng.save(st);
   };

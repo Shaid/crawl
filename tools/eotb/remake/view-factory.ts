@@ -35,7 +35,7 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
     c.drawImage(small, x, y, w, h);
   };
   // the game's button records, read by the screen layout through the view
-  let buttons: EotbView['buttons'] = [], naming = false;
+  let buttons: EotbView['buttons'] = [], naming = false, picking = false;
   const full = () => ctx.canvas.width / 320;
   return {
     render(view) {
@@ -44,7 +44,9 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
       if (set === undefined) load(v.wallSet);
       if (!set) return;
       buttons = v.buttons;
-      naming = v.create?.portrait !== undefined;
+      naming = v.create?.at === 'name';
+      picking = v.create?.at === 'pick' && v.create.lines.at(-1)?.text === 'PLAY';
+      if (v.create?.stars) Object.assign(v.create, { frame: Math.floor(performance.now() / 110) % 10 });
       const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.members, v.page, v.held, v.book, v.pick, v.camp, v.create, v.meeting, v.swap, v.info, v.log, v.walls.join(''), v.vmp.join('')]);
       if (key === last) return;
       last = key;
@@ -53,6 +55,8 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
       put(image, 0, 0, 320 * full(), 200 * full(), texts);
     },
     key(e) {
+      // the game's own shortcut on the finished party's screen
+      if (picking && e.code === 'KeyP') { if (e.type === 'down') ctx.command({ kind: 'camp-line', line: 4 }); return true; }
       // a new member's name is typed: letters and Backspace go to it instead of the walking keys
       if (!naming || e.code === 'Enter' || e.code.startsWith('Arrow') || e.code === 'Escape' || !e.key) return false;
       if (e.key !== 'Backspace' && e.key.length !== 1) return false;

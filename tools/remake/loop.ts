@@ -33,6 +33,8 @@ export class ShellLoop<State, Cmd, Ev> {
   private held = new Map<string, Held<Cmd>>();
   private taps: Cmd[] = [];
   private queued: { cmd: Cmd; repeat: boolean }[] = [];
+  /** a command has been played since this loop began: a game nobody has touched is not worth an autosave, and must not replace one */
+  played = false;
   readonly st: State;
   private readonly stepFn: (st: State, cmds: Cmd[]) => Ev[];
   constructor(st: State, stepFn: (st: State, cmds: Cmd[]) => Ev[], tickMs: number, o: LoopOptions<Cmd> = {}) {
@@ -76,6 +78,7 @@ export class ShellLoop<State, Cmd, Ev> {
     const events: Ev[] = []; let n = 0;
     while (this.acc >= this.tickMs && n < this.cap) {
       const cmds = this.poll();
+      if (cmds.length) this.played = true;
       this.acc -= this.tickMs;
       events.push(...this.stepFn(this.st, cmds));
       this.tickNo++; n++;

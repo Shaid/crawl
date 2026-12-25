@@ -109,3 +109,17 @@ export function settle(g: Game): void {
     for (const k of [0xd, 0xf, 0x11, 0x13, 0x15, 0x17, 0x19, 0x1b]) g.w8(o + k + 1, g.u8(o + k));
   }
 }
+
+/** 1a72:02b3 and 03a4: the most and the least hit points a member of these levels may have, from the dice and the constitution */
+export function hitLimits(g: Game, cls: number, con: number, levels: number[]): { max: number; min: number } {
+  const die = [0x174b, 0x175a, 0x1769].map(t => g.s8(t + cls)), s16 = (v: number) => (v << 16) >> 16;
+  let adj = g.s8(0x1778 + (((con - 1) << 24) >> 24));
+  if (adj > 2 && die[0]! < 10) adj = 2;
+  const total = (sum: number) => {
+    let n = sum + adj * levels[0]!;
+    for (const i of [1, 2]) if (levels[i] && die[i]) n += adj * levels[i]!;
+    n = s16(n);
+    return die[2] ? Math.trunc(n / 3) : die[1] ? Math.trunc(n / 2) : n;
+  };
+  return { max: total(die[0]! * levels[0]! + die[1]! * levels[1]! + die[2]! * levels[2]!), min: Math.max(1, total(levels[0]! + levels[1]! + levels[2]!)) };
+}

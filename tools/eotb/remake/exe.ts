@@ -26,3 +26,14 @@ export function readStart(exe: Uint8Array): { block: number; dir: number } {
   }
   throw new Error('EOB.EXE: start position not found');
 }
+
+/** the creation screens' three tables, which the program keeps outside its data segment (`../create-draw.ts`) */
+export function readCreateTables(exe: Uint8Array): { buttons: number[][]; rects: number[][]; hits: number[][] } {
+  const u16 = (o: number) => exe[o]! | (exe[o + 1]! << 8);
+  const header = u16(8) * 16;
+  const rows = (segment: number, count: number, size: number, stride = size) => Array.from({ length: count }, (_, i) => {
+    const at = header + (segment - 0x1000) * 16 + stride * i;
+    return Array.from(exe.subarray(at, at + size));
+  });
+  return { buttons: rows(0x3084, 17, 9), rects: rows(0x3080, 16, 4), hits: rows(0x306b, 42, 5, 8) };
+}

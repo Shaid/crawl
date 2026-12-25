@@ -18,5 +18,6 @@ $PY revisit.py
 $PY spells.py
 $PY camp.py
 $PY chargen.py
+$PY create_screen.py
 $PY meetings.py
 $PY deco.py

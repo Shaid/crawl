@@ -12,6 +12,7 @@ import type { Gfx } from './levels';
 import { BOOK, shrunk } from './play.ts';
 import { MEETING_TEXT } from './meeting-screen.ts';
 import { CAMP_PANEL } from './camp-screen.ts';
+import { drawCreation } from './create-render.ts';
 
 export interface WallSetJson { numTiles: number; palette: [number, number, number][]; tiles: number[][]; /** the tiles in the walls' colours (absent in older extractions) */ wallTiles?: number[][]; vmp: { header: number; backdrop: [number, boolean, boolean][][]; wallTiles: [number, boolean, boolean][][] } }
 export interface WallSet { vcn: VcnData; vmp: VmpData; palette: [number, number, number][] }
@@ -130,6 +131,7 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
   const out: Image = { width: 320, height: 200, data: new Uint8ClampedArray(320 * 200 * 4) };
   const whole = { x: 0, y: 0, w: 320, h: 200 };
   const texts: Text[] = [];
+  if (v.create && drawCreation(out, set, gfx, v.create)) return { image: out, texts };
   blit(out, set, gfx.pages.PLAYFLD, whole, 0, 0, whole, false, true);
   const view = drawView(v, set, gfx);
   for (let y = 0; y < view.height; y++) out.data.set(view.data.subarray(y * view.width * 4, (y + 1) * view.width * 4), y * 320 * 4);
@@ -192,7 +194,7 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
     fill(c, [50, 44, 80, 255]);
     texts.push({ x: c.x + 30, y: c.y - 1, s: 'close', light: true });
   }
-  const window = v.create ?? v.camp;
+  const window = v.create ?? v.camp;                 // the creation's lines only without its pictures
   if (window) {                                          // the camp's and the creation's window: the remake's frame around the game's words
     const fill = (x: number, y: number, w: number, h: number, c: number[]) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) out.data.set(c, (j * 320 + i) * 4); };
     fill(CAMP_PANEL.x, CAMP_PANEL.y, CAMP_PANEL.w, CAMP_PANEL.h, [60, 52, 44, 255]);

@@ -14,7 +14,6 @@ full evidence and paths-tried tables — this file is pointers only.
 | eotb-build-cache-migration | deferred:out-of-scope | `data/eotb/amiga/LEVEL1.INF.dec` is a derived file in the original-data zone (nothing references it); should live under `build/cache/` | `audit-2026-11-13.md` finding 11 | 2026-11-18 game-re |
 | eotb1-rules-vm-unrun | open | 9 generated script cases never returned from the original; opcode `FA` monster-move direction is stack garbage | `dosvga/game-rules.md` § 4 | 2026-12-25 game-re |
 | eotb1-remake-shape-cuts | open | Which rectangle each shape number is cut from is read off the loaders, rendered but not compared with the original | `dosvga/game-rules.md` § 9 | 2026-12-25 game-re |
-| eotb1-remake-creation-edit | open | The creation screen's ability editor, the game's own creation pictures and layout | `dosvga/game-rules.md` § 14 | 2026-12-25 game-re |
-| eotb1-remake-screen | open | Food bar, pointer sprite, the camp's and the character page's own layout | `dosvga/game-rules.md` § 13, 14 | 2026-12-25 game-re |
+| eotb1-remake-screen | open | Food bar, pointer sprite, the camp's window (unit 62a9 draws it; the remake's own layout stands) and the character page's layout | `dosvga/game-rules.md` § 13, 14 | 2026-12-26 game-re |
 | eotb1-remake-special-e6 | open | Scenes 8 and 9 (the longer sequences) are not ported | `dosvga/game-rules.md` § 15 | 2026-12-25 game-re |
 | eotb1-remake-bot-level3 | open | Levels 1 and 2 are passed; no way found off level 3 but a sealed pit room of level 4; levels 4-12 not reached without a warp | `dosvga/game-rules.md` § 17 | 2026-12-26 game-re |

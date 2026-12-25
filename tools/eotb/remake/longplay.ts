@@ -71,15 +71,12 @@ export function play(dir: string, seed: number, steps: number, seconds: number, 
 
   function make() {
     const s = st.create!;
-    if (s.at === 'sheet') {
-      for (const k of `BOT${'ABCD'[s.slot]}`) send({ kind: 'name-key', key: k });
-      send({ kind: 'camp-line', line: 3 });
-      return;
-    }
     // two fighters, a cleric, a mage
-    const want = [0, 0, 4, 3][s.slot]!;
-    const lines = eng.view(st).create!.lines.length;
-    send({ kind: 'camp-line', line: s.at === 'class' ? Math.min(want, lines - 1) : s.at === 'race' ? 0 : pick(Math.min(lines, 3)) });
+    if (s.at === 'pick') { const n = [0, 1, 2, 3].find(c => !st.g.u8(A.chars + 0xf3 * c + 2)); send({ kind: 'camp-line', line: n ?? 4 }); return; }
+    if (s.at === 'name') { for (const k of `BOT${'ABCD'[s.slot]}`) send({ kind: 'name-key', key: k }); send({ kind: 'camp-line', line: 0 }); return; }
+    if (s.at === 'sheet') { send({ kind: 'camp-line', line: 3 }); return; }
+    const lines = eng.view(st).create!.lines.length, want = [0, 0, 4, 3][s.slot]!;
+    send({ kind: 'camp-line', line: s.at === 'class' ? Math.min(want, lines - 1) : s.at === 'alignment' ? pick(Math.min(lines, 3)) : 0 });
   }
 
   /** memorise and pray what there is room for, then rest; the windows are worked line by line */
