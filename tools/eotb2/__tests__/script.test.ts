@@ -7,6 +7,7 @@ import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { decompressInf, parseInfLevelData } from '../decode-inf.ts';
 import { H, linkLevelItems, loadItems } from '../items.ts';
+import { M, noticeAll } from '../monsters.ts';
 import { readDataSegment } from '../remake/exe.ts';
 import { loadLevel2 } from '../remake/level.ts';
 import { B, Game2 } from '../remake/rules.ts';
@@ -20,8 +21,9 @@ const far = (at: number) => (at ? [at, S.seg] : [0, 0]);
 
 function play(v: Vector, script = Uint8Array.from(Buffer.from(v.script, 'hex'))): string | null {
   const calls: (string | number)[][] = [];
-  const g = new Game2({ call: (name, args) => {
-    if (name === 'say') calls.push(['print', 0xf16e]);                        // a message with a member's name in it
+  const g: Game2 = new Game2({ call: (name, args) => {
+    if (name === 'monsters.update') noticeAll(g);                            // the program's runs in the harness
+    else if (name === 'say') calls.push(['print', 0xf16e]);                        // a message with a member's name in it
     else if (name === 'dialogue.say') calls.push([name, args[0]!, ...far(args[1]!)]);
     else if (name === 'dialogue.ask') calls.push([name, args[0]!, ...args.slice(1).flatMap(far)]);
     else if (!name.startsWith('skip:') && name !== 'item.picked') calls.push([name, ...args.slice(0, ARGS[name] ?? 0)]);
@@ -68,7 +70,8 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 level scripts equal 
     for (const [level, squares] of Object.entries(levels)) {
       const inf = decompressInf(file(`LEVEL${level}.INF`)), maz = file(parseInfLevelData(inf).mazStem.toUpperCase());
       for (const [b, sha] of Object.entries(squares)) {
-        const g = new Game2({ call: name => (name === 'dialogue.ask' ? 1 : 0) }, ds.slice());   // the harness answers with the first
+        const g: Game2 = new Game2({ call: name => { if (name === 'monsters.update') noticeAll(g); return name === 'dialogue.ask' ? 1 : 0; } }, ds.slice());   // the harness answers with the first
+        g.w32(B.seed, 0x1234);                                        // the loader's dice, as `level.py` seeds them
         loadLevel2(g, Number(level), inf, maz);
         g.names = loadItems(g, file('ITEM.DAT'), file('ITEMTYPE.DAT'));
         for (let i = 0; i < 1024; i++) g.w16(g.block(i) + 6, 0);
@@ -90,9 +93,9 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 level scripts equal 
           stopped++;
           continue;
         }
-        const block = (i: number) => { const at = g.block(i); return [g.u8(at), g.u8(at + 1), g.u8(at + 2), g.u8(at + 3), g.u8(at + 4) & 0xf8, g.u8(at + 5), g.u8(at + 6), g.u8(at + 7)]; };
+        const block = (i: number) => { const at = g.block(i); return [...g.d.subarray(at, at + 8)]; };
         const state = Uint8Array.from([...Array.from({ length: 1024 }, (_, i) => block(i)).flat(), ...g.d.subarray(B.party, B.party + 4), ...g.d.subarray(S.levelFlags, S.levelFlags + 0x48),
-          ...g.d.subarray(B.items, B.items + 8400), ...g.d.subarray(H.hand, H.hand + 2), ...g.d.subarray(0xe608, 0xe608 + 6 * 0x159)]);
+          ...g.d.subarray(B.items, B.items + 8400), ...g.d.subarray(H.hand, H.hand + 2), ...g.d.subarray(M.base, M.base + M.size * M.count), ...g.d.subarray(0xe608, 0xe608 + 6 * 0x159)]);
         if (createHash('sha256').update(state).digest('hex').slice(0, 16) === sha) same++;
         else wrong.push(`${level}:${b}`);
       }

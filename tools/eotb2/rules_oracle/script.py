@@ -23,7 +23,7 @@ REAL = {(0x1e24, 5), (0x1e24, 0x12f), (0x1e24, 0x91), (0x1e24, 0x869), (0x18d7, 
         (0x1e24, 0x352), (0x1e24, 0x37c), (0x18ae, 0x197)}
 REAL |= {(0x1e24, 0x6e9), (0x1e24, 0x1be), (0x1e24, 0xbbc), (0x1e24, 0x148),     # is a member there; rings; who carries
          (0x20e2, 0x2afb)}                                                     # what a death clears
-REAL_SEG = (0x1cbe, 0x1f55, 0x1b54)                           # the item lists; members; class tables
+REAL_SEG = (0x1cbe, 0x1f55, 0x1b54, 0x1997, 0x2a68)            # the item lists; members; class tables; monsters; distance
 ASK, SAY = (0x3af4, 0xac), (0x3af4, 0x2f)                     # the two dialogue screens
 # calls recorded in a vector: name and how many argument words say something
 SEEN = {(0x31b0, 0x284): ('print', 1), (0x2c9f, 0xaa): ('sound', 1), (0x2a30, 0x14): ('sound.at', 2), (0x2a30, 0): ('sound.door', 1),
@@ -51,9 +51,6 @@ class Machine:
             uc.mem_write(at, ((struct.unpack('<I', uc.mem_read(at, 4))[0] + 1) & 0xffffffff).to_bytes(4, 'little'))
 
     def _write(self, uc, access, addr, size, value, ud):
-        ip = (uc.reg_read(UC_X86_REG_CS) << 4) + uc.reg_read(UC_X86_REG_IP)
-        if ip == 0x26468:                                        # into the monster table, which the port lacks
-            return
         if 0xf16e <= addr - self.ds * 16 < 0xf16e + 80:          # the buffer a message is put together in
             return
         self.written.update(range(addr - self.ds * 16, addr - self.ds * 16 + size))
@@ -162,14 +159,15 @@ def instruction(rng, blocks, base, depth):
         return o + rng.choice([bytes([0x100 - 23]) + w + bytes([r(4), r(5), r(5)]), bytes([0x100 - 22]) + w, bytes([0x100 - 9]) + w + bytes([r(5), r(5)]), bytes([r(100)])])
     if op in (3, 4):
         return o + w
-    if op == 5:
-        return o + bytes(r(256) for _ in range(14))
+    if op == 5:                                                   # a monster appears
+        return o + bytes([r(256), r(2)]) + w + bytes([r(5), r(4), r(4), r(2), r(11), r(5)]) + word(r(600)) + word(r(600))
     if op == 6:
-        return o + rng.choice([bytes([0x100 - 24]) + w + word(rng.choice(blocks[:-2])), bytes([0x100 - 13]) + w + word(rng.choice(blocks))])
+        return o + rng.choice([bytes([0x100 - 24]) + w + word(rng.choice(blocks[:-2])), bytes([0x100 - 13]) + w + word(rng.choice(blocks[:-2]))])
     if op == 8:
         return o + word(r(4)) + bytes([r(16), r(256)])
     if op == 9:
-        return o + rng.choice([bytes([0x100 - 17, r(32)]), bytes([0x100 - 16, r(32)]), bytes([0x100 - 28]), bytes([0x100 - 47])])
+        return o + rng.choice([bytes([0x100 - 17, r(32)]), bytes([0x100 - 16, r(32)]), bytes([0x100 - 28]), bytes([0x100 - 47]),
+                               bytes([0x100 - 13, r(30), r(8)])])
     if op == 10:
         return o + bytes([r(60)]) + rng.choice([word(0), w])
     if op == 11:
@@ -306,6 +304,30 @@ def put_members(rng, w8, w16):
         w16(0xe608 + 0x159 * rng.randrange(6) + 0xdd + 2 * rng.choice([25, 26]), item)
     w8(0xdf2a, rng.randrange(256)); w8(0x931c, rng.randrange(6))
 
+def put_monsters(rng, w8, w16, blocks):
+    """made-up monsters and their types"""
+    r = rng.randrange
+    for t in range(4):
+        at = 0xcd1a + 46 * t
+        for k, v in ((3, r(1, 4)), (4, r(1, 9)), (5, r(20)), (0x1e, rng.choice([0, 0, 0, 1])), (0x21, rng.choice([0, 2]))):
+            w8(at + k, v)
+    count = {}
+    for i in range(30):
+        at = 0x6e2a + 30 * i
+        for k in range(30):
+            w8(at + k, 0)
+        if r(3) == 0:
+            continue
+        b = rng.choice(blocks)
+        if count.get(b, 0) >= 4:
+            continue
+        count[b] = count.get(b, 0) + 1
+        w8(at, r(4)); w16(at + 2, b); w8(at + 4, r(5)); w8(at + 5, r(4)); w8(at + 8, r(11))
+        w16(at + 0xe, rng.choice([0xffff, 0, 5, 30])); w8(at + 0x16, rng.choice([0, 0x40, 1])); w8(at + 0x1d, r(2))
+    for b, c in count.items():
+        w8(0xa360 + 10 * b + 4, c)
+    w16(0x6dd0, r(2))
+
 def character(rng, blocks):
     """one question about the members"""
     w = word(rng.choice([0xffff, rng.randrange(5)])) + word(rng.choice([0xffff, rng.randrange(1, 4), 3]))
@@ -313,6 +335,8 @@ def character(rng, blocks):
         bytes([0x100 - 24]), bytes([0x100 - 33]), bytes([0x100 - 38]), bytes([0x100 - 35, rng.randrange(6)]),
         bytes([0x100 - 36, rng.randrange(1, 64)]), bytes([0x100 - 50, rng.choice([1, 2, 3, 0xfa, 0xff, rng.randrange(40)])]),
         bytes([0x100 - 15, 0xf5]) + w,
+        bytes([0x100 - 13, 0xff]) + word(rng.choice(blocks)),
+        bytes([0x100 - 13, rng.randrange(4)]) + bytes(rng.randrange(4) for _ in range(rng.randrange(1, 3))) + b'\xff',
     ])
 
 def case(rng):
@@ -339,6 +363,7 @@ def case(rng):
     put_items(rng, w8, w16, blocks)
     put_tables(w8, w16)
     put_members(rng, w8, w16)
+    put_monsters(rng, w8, w16, blocks)
     main = blocks[2]
     party, dr = rng.choice([blocks[3], main, rng.randrange(1024)]), rng.randrange(4)
     CASE['level'] = rng.randrange(1, 17)
@@ -433,8 +458,8 @@ def load_items(loader, level):
 
 def state_of(mem, read):
     block = lambda b: mem[0xa360 + 10 * b:0xa360 + 10 * b + 10]
-    return b''.join(block(b)[:4] + bytes([block(b)[4] & 0xf8, block(b)[5]]) + block(b)[6:8] for b in range(1024)) + b''.join(
-        read(o, n) for o, n in ((0x6dd2, 4), (0x6de2, 0x48), (0x71ca, 8400), (0x6dd6, 2)))
+    return b''.join(block(b)[:8] for b in range(1024)) + b''.join(
+        read(o, n) for o, n in ((0x6dd2, 4), (0x6de2, 0x48), (0x71ca, 8400), (0x6dd6, 2), (0x6e2a, 900)))
 
 def seed_flags(flags16):
     mask = ((flags16 & 0xfff8) >> 3) | 0xe0

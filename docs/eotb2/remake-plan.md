@@ -94,6 +94,12 @@ The creation screens were not started.
 Round 6 (2026-12-26): the creation screens (`dosvga/game-rules.md` § 16); New game asks for a new party or the saved
 one. Save version 6. The conversation box's layout is still ours.
 
+## Round 5: monsters that are there and move (2026-12-26)
+
+Records, types and timers, the monsters in the view and their turn (`dosvga/game-rules.md` § 17). A monster beside the
+party does nothing and the log says so. Compressed pictures of type 3 are unpacked now (`tools/eotb/remake/extract.ts`
+`unpack`). Saves are version 7. Next: fighting both ways, drops and experience.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

@@ -74,11 +74,12 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 level entry equals w
     const g = new Game2({ call: () => 0 }, readDataSegment(file('START.EXE')));
     const inf = decompressInf(file(`LEVEL${level}.INF`));
     const own = parseInfLevelData(inf.subarray(subLevels(inf)[sub]! - 2));
+    g.w32(B.seed, 0x1234);                                // as `level.py` seeds the dice for the monsters' hit points
     loadLevel2(g, level, inf, file(own.mazStem.toUpperCase()), sub);
     spoil(g);
     return Object.fromEntries(Object.entries({ ...regions(g), code: g.script }).map(([k, v]) => [k, sha(v)]));
   };
-  it('walls, square flags, script offsets and wall tables of all sixteen levels and their sub-levels', () => {
+  it('walls, square flags, script offsets, wall tables, monsters, their types and timers of all levels and sub-levels', () => {
     expect(levels.levels.length).toBe(22);
     for (const l of levels.levels) {
       const got = enter(l.level, l.sub);

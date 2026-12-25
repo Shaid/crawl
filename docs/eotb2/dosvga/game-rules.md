@@ -56,10 +56,10 @@ facing south (`0x1CBA6`, code).
   entries and wall records; script data and square list are shared.
 - Ported and compared: walls, doors, teleporting the party, flags, turning, sound, jump / call / return / end,
   conditions on walls, squares, flags, facing, trigger, answer and dice, messages, level change.
-- Stepped over and reported (they act only on what the remake lacks): monsters created, moved or changed; things
-  thrown or cast; pictures.
-- The script ends and says why (never guessed): a condition about monsters; the special scenes (0xE6, 0xE2); damage
-  taken from a weapon (flag 0x100 of the damage instruction).
+- Monsters (§17): the two monster conditions (count on a square; how many of a type are left), create, move and mark.
+- Stepped over and reported (they act only on what the remake lacks): things thrown or cast; pictures.
+- The script ends and says why (never guessed): the special scenes (0xE6, 0xE2); damage taken from a weapon
+  (flag 0x100 of the damage instruction).
 
 > **Correction:** the condition 0xF1 0xF5 was listed as "who stands on a square". It counts the members who carry an
 > item of a type and value (two words, 0xFFFF = any; `0x1EDFC`).
@@ -99,7 +99,7 @@ not compared with the running game.
 ## 9. Not established
 
 The storing of a level that is left (the remake keeps walls and square flags; the program's own routine is not ported),
-the teleporter's sparkle, monsters, characters, camp, throwing and things in flight, the keyboard's way of holding an
+the teleporter's sparkle, fighting with monsters (§17), characters, camp, throwing and things in flight, the keyboard's way of holding an
 item, the message the program prints when an item is taken to the pointer (only printed in one display mode, DS:636F = 7).
 
 ## 10. Items (harness)
@@ -245,4 +245,39 @@ Overlay unit `0x62150`; port `tools/eotb2/create-draw.ts` (drawing), `remake/cre
 - Not from the program: the first question (new party or saved), the name's line editor (letters, digits, space, . ' -,
   ten, upper case), the mark that lets the arrows walk the sheet's four buttons, and the shadow of the letters. The
   pictures are drawn in the colours of the level's wall set.
+
+## 17. Monsters: records, view and turn (2026-12-26)
+
+Port `tools/eotb2/monsters.ts`; addresses are linear, load segment 0x1000.
+
+### 17.1 Records and tables (harness: all 16 levels, both sub-levels, by hash)
+
+- 30 records of 30 bytes at DS:6E2A: +0 type, +1 timer group, +2 square, +4 quarter (4 = middle), +5 facing, +6 step
+  picture, +7 picture set, +8 mode, +9 wall-follow state, +0xA pose, +0xB pause, +0xC / +0xE hit points, +0x10 goal,
+  +0x12 / +0x14 carried items, +0x16 flags, +0x18 spell index, +0x19 spells left, +0x1A frame offset, +0x1B turned with
+  its square, +0x1C spell wait, +0x1D sub-level.
+- 8 types of 46 bytes at DS:CD1A, filled from the `.INF` header. The square's flags word +4 counts monsters in its low
+  three bits.
+- Timers 2..5 of the table at DS:5BFC (16 bytes each) are the monster groups; the level gives the ticks per picture set.
+  The word DS:EE1E is a step count after which the level's script runs from square 0 with flag 0x20.
+
+### 17.2 View (harness, draw calls; no pixels compared)
+
+`0x60E2A`, with the program's three picture-set routines (`0x6A19A`, `0x6A238`, `0x6A2D6`) and the parts of a `.DCR`
+file. Equal on made-up views and on the level views. The colour variants' recolouring (`0x6A0A0`) and the flash and
+stone tables are from the code. A call at `0x6576` with the distance, around shrinking a shape, was not traced
+(possibly fading with distance).
+
+### 17.3 The turn (harness, 700 made-up states)
+
+`0x1A88C` for a group: noticing (`0x19C1A`: within three squares, not only behind), modes 0 hunt, 1..3 patrol, 5/6
+wall following, 7/10 pause; places on a square; doors; the gate of a spell. As compiled: a teleported monster's quarter
+is passed as its facing; a door is worked only if its wall has bit 0x20; "monsters of a type left" counts empty records.
+Attacks and spell effects are not ported: the port tells the host.
+
+### 17.4 Scripts
+
+The `.INF` data's monsters are placed on a fresh entry; the script instructions create (`0x1B0EE`), move (`0x25FB0`)
+and mark monsters. A level left and entered again keeps its records (the remake's own storing, not the program's).
+A question a script asks while run by a monster's step is not asked (remake).
 

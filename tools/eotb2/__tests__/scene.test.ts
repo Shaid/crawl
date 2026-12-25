@@ -10,13 +10,19 @@ import { readDataSegment } from '../remake/exe.ts';
 import { linkLevelItems, loadItems } from '../items.ts';
 import { installShapes2, loadLevel2 } from '../remake/level.ts';
 import { B, Game2 } from '../remake/rules.ts';
-import { buttonRect, decorationRects, drawCompass, drawObjects, setupView, type DrawOp } from '../scene.ts';
+import { buttonRect, decorationRects, drawCompass, drawObjects, setupView, type MonsterOp } from '../scene.ts';
 
 type Call = (string | number)[];
 interface Vector { block: number; dir: number; pokes: [number, string][]; script: string; calls: Call[]; compass: Call[] }
 const vectors = JSON.parse(gunzipSync(readFileSync(join(import.meta.dirname, '../rules_oracle/vectors/scene.json.gz'))).toString()) as Vector[];
-const asCalls = (ops: DrawOp[], name: (p: number) => string | number = p => p): Call[] =>
-  ops.map(o => (o.op === 'clip' ? ['clip', o.x, o.y, o.w, o.h] : [o.mirror ? 'mirror' : 'draw', name(o.ptr), o.x, o.y, ...(o.scale ? [o.scale] : [])]));
+/** a monster's colour table is set before its picture: the flash and stone tables are in the program's data segment
+ * (DS = 0x3B16), the variants' behind the pointer at DS:9318 (made up: 9000:0100) */
+const asCalls = (ops: MonsterOp[], name: (p: number) => string | number = p => p): Call[] =>
+  ops.flatMap((o): Call[] => {
+    if (o.op === 'clip') return [['clip', o.x, o.y, o.w, o.h]];
+    const remap: Call[] = o.tint ? [['remap', o.tint === 'hit' ? 0x23a8 : 0x23b8, 0x3b16]] : o.pal !== undefined ? [['remap', (0x100 + o.pal) & 0xffff, 0x9000]] : [];
+    return [...remap, [(o.mirror ? 'mirror' : 'draw') + (remap.length ? '-remap' : ''), name(o.ptr), o.x, o.y, ...(o.scale ? [o.scale] : [])]];
+  });
 
 /** without the window calls that set the window already in force (see `narrowed` in the oracle) */
 const once = (calls: Call[]) => {
@@ -38,6 +44,11 @@ describe('EOB2 object pass and compass equal START.EXE', () => {
   it('on made-up views', () => {
     expect(vectors.length).toBeGreaterThan(150);
     expect(vectors.map((v, i) => (play(v) ? -1 : i)).filter(i => i >= 0).slice(0, 8)).toEqual([]);
+  });
+  it('null control: monsters without the places\' table or their scaling are caught', () => {
+    for (const spoil of [(g: Game2) => g.d.fill(0, 0x4f1, 0x505), (g: Game2) => g.d.fill(0, 0x4ae, 0x4b1)]) {
+      expect(vectors.filter(v => !play(v, spoil)).length).toBeGreaterThan(5);
+    }
   });
   it('null controls: the first game\'s door index, doorway rows left out, or no scatter of the items, are caught', () => {
     for (const spoil of [(g: Game2) => g.d.set(g.d.slice(0x620, 0x640).map(t => t + 1), 0x620), (g: Game2) => g.d.fill(0, 0x45e, 0x466), (g: Game2) => g.d.fill(0, 0x48e, 0x49e)]) {
@@ -77,7 +88,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 doors and decoration
       items: Array.from({ length: 41 }, (_, i) => named(0xde20 + 4 * i)) };
     expect(createHash('sha256').update(JSON.stringify(cuts)).digest('hex').slice(0, 16)).toBe(levels.fixed);
   });
-  it('by hash, from poses that face a door or a decoration', () => {
+  it('by hash, from poses that face a door, a decoration, items or monsters', () => {
     const ds = readDataSegment(file('START.EXE'));
     const wrong: string[] = [];
     let views = 0, drawn = 0;
@@ -97,7 +108,8 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 doors and decoration
         g.d.set(image);
         g.w16(B.level, l.level);
         setupView(g, block, dir);
-        const calls = once(asCalls(drawObjects(g, header), name));
+        // (the colour tables of the variants are named by their place behind the pointer, not by address)
+        const calls = once(asCalls(drawObjects(g, header), name).map(c => (c[0] === 'remap' ? ['remap', ((c[1] as number) - 0x100) & 0xffff] : c)));
         views++;
         drawn += calls.filter(c => c[0] !== 'clip').length;
         if (createHash('sha256').update(JSON.stringify(calls)).digest('hex').slice(0, 16) !== sha) wrong.push(`${l.level}:${block}:${dir}`);

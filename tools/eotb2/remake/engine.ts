@@ -13,6 +13,7 @@ import type { CreateTables } from '../create-draw.ts';
 import type { DrawCall } from '../party-draw.ts';
 import { buttonRect, decorationRects, DOORWAY, drawCompass, drawObjects, inside, setupView, type DrawOp } from '../scene.ts';
 import { CH, floorClick, H, linkLevelItems, loadItems, nicheClick } from '../items.ts';
+import { M, noticeAll, runMonsterTimers, T, TIMERS, WANDER } from '../monsters.ts';
 import { installShapes2, loadLevel2, scriptData, type Shape } from './level.ts';
 import { run, S } from './script.ts';
 import { B, Game2 } from './rules.ts';
@@ -96,6 +97,8 @@ const KEPT: [number, number][] = [
   [B.blocks, 0x2800], [B.items, 14 * 600], [B.wallVmp, 0x140], [B.doors, 9], [B.force, 30], [B.level, 8], [B.seed, 4], [B.footstep, 2], [B.steps, 2],
   [S.levelFlags, 0x48], [S.depth, 2], [S.returns, 40], [S.mark, 1], [H.hand, 2],
   [0xe608, 6 * 0x159], [0x6ddc, 4], [0x79a, 4], [0xcb64, 14], [0xcc18, 14], [0x6c72, 2], [0xcb78, 2], [0x6288, 2], [0x1e2c, 0x40], [0x9317, 1], [0xee3a, 1], [0xee20, 1], [0xe4c5, 1], [0xe5a4, 1],
+  // monsters, their types, their timers, the step pattern's counter, the noise interval
+  [M.base, M.size * M.count], [T.base, T.size * T.count], [TIMERS.base + TIMERS.size * TIMERS.first, TIMERS.size * 4], [WANDER.which, 4], [0xee1e, 2],
 ];
 const b64 = (a: Uint8Array) => btoa(Array.from(a, c => String.fromCharCode(c)).join(''));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -150,6 +153,9 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
           say(text(world.ds, args[0]!).replace(/%s/g, text(st.g.d, at)).replace(/[\r\n]+/g, ' ').trim());
         } else if (name === 'timer.on') st.due = st.tick + DOOR_TICKS;
         else if (name === 'level.load') change(st, args[0]!, args[1]!);
+        else if (name === 'monsters.update') noticeAll(st.g);
+        else if (name === 'monsters.attack') skipped('a monster strikes at you: fighting is not in the remake yet');
+        else if (name === 'monsters.cast') skipped('a monster would cast a spell: that is not in the remake yet');
         else if (name.startsWith('skip:')) skipped(`${name.slice(5)}: not in the remake`);
         else if (name.startsWith('hit')) return hit(name, args) ? 1 : 0;
         else if (name === 'wall.special10') return nicheClick(st.g, args[0]!, args[1]!, (b, f) => run(st.g, b, f));
@@ -172,7 +178,11 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     const l = st.world.levels[level - 1], s = l?.subs[sub];
     if (!l || !s) throw new Error(`EOB2 has no level ${level} sub-level ${sub}`);
     st.g.d.set(st.world.ds.subarray(B.wallVmp, B.wallVmp + 0x140), B.wallVmp);
-    loadLevel2(st.g, level, l.inf, s.maze, sub);
+    // a level's monsters are shared by its sub-levels; one been on before gets its own back
+    const monsters = st.left[`m${level}`];
+    loadLevel2(st.g, level, l.inf, s.maze, sub, undefined, !monsters, st.tick);
+    if (monsters) st.g.d.set(monsters, M.base);
+    st.g.w16(B.steps, 0);
     shapes(st, l.inf, sub);
     const kept = st.left[`${level}.${sub}`];
     if (kept) for (let b = 0; b < 1024; b++) st.g.d.set(kept.subarray(6 * b, 6 * b + 6), st.g.block(b));
@@ -186,6 +196,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     const kept = new Uint8Array(6 * 1024);
     for (let b = 0; b < 1024; b++) kept.set(g.d.subarray(g.block(b), g.block(b) + 6), 6 * b);
     st.left[`${g.u16(B.level)}.${g.u16(B.sub)}`] = kept;
+    st.left[`m${g.u16(B.level)}`] = g.d.slice(M.base, M.base + M.size * M.count);
     enter(st, level, sub);
   };
   /** a press: the pad, then the wall ahead where it takes it (its picture), then the floor places */
@@ -236,6 +247,18 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     } finally {
       st.pointer = null;
     }
+  };
+  /** the monsters' timers, and the level's script that runs every so many steps (0x1A0D1 = DS:EE1E) */
+  const monsters = (st: Eotb2State) => {
+    const g = st.g;
+    // a script a monster starts cannot hold a conversation here: it ends where it would ask
+    const script = (b: number, f: number) => {
+      try { run(g, b, f); } catch (e) { if (!(e instanceof Ask)) throw e; st.talk.pop(); st.events.push({ type: 'unported', text: 'a question a monster set off is not asked' }); }
+    };
+    st.replay = { answers: [], next: 0, skip: { messages: 0, talk: 0 }, made: { messages: 0, talk: 0 } };
+    setupView(g, g.u16(B.party), g.u16(B.dir) & 3);             // the squares in view, which an attack looks at
+    runMonsterTimers(g, st.tick, script);
+    if (g.u16(0xee1e) && g.s16(B.steps) > g.s16(0xee1e)) { script(0, 0x20); g.w16(B.steps, 0); }
   };
   /** a command while a conversation screen is up: left and right move the cursor, use or a button answers */
   const converse = (st: Eotb2State, c: Eotb2Cmd) => {
@@ -288,7 +311,10 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
           else if (st.talk.length) converse(st, c);
           else if (c.kind !== 'answer') attempt(st, c, snapshot(st), [], { messages: 0, talk: 0 });
         }
-        if (!st.talk.length && !st.create && ++st.tick >= st.due) { st.g.doorStep(); st.due = st.tick + DOOR_TICKS; }
+        if (!st.talk.length && !st.create) {
+          if (++st.tick >= st.due) { st.g.doorStep(); st.due = st.tick + DOOR_TICKS; }
+          monsters(st);
+        }
       } catch (e) {
         st.events.push({ type: 'error', text: e instanceof Error ? e.message : String(e) });
       }
@@ -324,11 +350,11 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       const data = KEPT.map(([at, n]) => b64(from.d.subarray(at, at + n)));
       const left = Object.fromEntries(Object.entries(from.left).map(([k, v]) => [k, b64(v)]));
       const asked = a ? { cmd: a.cmd, answers: a.answers, waiting: st.talk.length } : null;
-      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 6, create: st.create, members: st.members, tick: st.tick, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk }));
+      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 7, create: st.create, members: st.members, tick: st.tick, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk }));
     },
     restore(world, bytes) {
       const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; members: Eotb2State['members']; create: creation.Making | null; tick: number; due: number; log: string[]; data: string[]; left: Record<string, string>; talk: Talk[]; asked: { cmd: Eotb2Cmd; answers: number[] } | null };
-      if (s.game !== 'eotb2' || s.v !== 6) throw new Error('not an EOB2 save of this version');
+      if (s.game !== 'eotb2' || s.v !== 7) throw new Error('not an EOB2 save of this version');
       const st = fresh(world);
       s.data.forEach((d, i) => st.g.d.set(unb64(d), KEPT[i]![0]));
       st.g.script = scriptData(world.levels[st.g.u16(B.level) - 1]!.inf);
@@ -356,9 +382,13 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         { area: 'Script questions and instructions about items', grade: 'harness' },
         { area: 'Script questions and instructions about the members: healing, damage, saving throws, experience and levels', grade: 'harness' },
         { area: 'Conversations: what the script shows and asks', grade: 'harness', note: 'the calls; the screen\'s layout and keys are read from the code' },
-        { area: 'Script questions about monsters, special scenes', grade: 'open', note: 'the script stops and says so' },
+        { area: 'Script questions and instructions about monsters: count, create, move, mark', grade: 'harness' },
+        { area: 'Special scenes', grade: 'open', note: 'the script stops and says so' },
         { area: 'Squares kept when a level is left', grade: 'code', note: 'the program\'s own storing is not ported' },
-        { area: 'Monsters', grade: 'open', note: 'none, and their squares are free' },
+        { area: 'Monsters: records, types, timer intervals as a level is entered', grade: 'harness' },
+        { area: 'Monsters in the view', grade: 'harness', note: 'draw calls; no pixels compared, the variants\' colours are from the code' },
+        { area: 'Monsters\' turn: noticing, moving, turning, doors, places on a square', grade: 'harness', note: 'on made-up monsters' },
+        { area: 'Fighting both ways, monsters\' spells, drops, experience', grade: 'open', note: 'a monster beside the party does nothing and the log says so' },
         { area: 'Items on the floor and in niches: the files, the lists, their pictures', grade: 'harness', note: 'draw calls; no pixels compared' },
         { area: 'Picking up and putting down on the floor and in niches', grade: 'harness' },
         { area: 'Throwing, things in flight', grade: 'open' },

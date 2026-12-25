@@ -312,6 +312,14 @@ Offsets are in the unpacked file. A fresh entry of sub-level 0 was run whole und
 
 A level block record is 10 bytes at DS:A360: walls +0..3, flags u16 +4, items u16 +6, script offset u16 +8.
 
+The monster part (harness, both sub-levels): after the door entries a u16 step count, two optional picture sets
+(0xEC, kind, slot, name 13, decorations flag), then the monster types until 0xFF; at `S`+2 a tag 0xEC gives timer pairs
+(picture set, ticks) until 0xFF and 30 entries of 14 bytes (slot, group, square, quarter, facing, type, picture, mode,
+pause, two items; a first byte 0xFF skips). Reader: `tools/eotb2/remake/level.ts` `levelMonsters`.
+
+`.CPS` compression type 3 (seen on a monster picture): a control byte 1..127 copies that many, 128..255 repeats the next
+byte 256 - n times, 0 is followed by a big-endian count and the byte (program routine `0x33FC4`; confirmed on that file).
+
 ### Sub-level chaining (found 2026-09-02, not covered by `decode-inf.ts`)
 
 `.INF` files chain to further sub-levels. The u16 before a sub-level's `0xEC` tag

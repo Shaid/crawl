@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { unpack } from '../../eotb/remake/extract.ts';
 import { decompressInf, parseInfLevelData } from '../decode-inf.ts';
-import { doorPages, subLevels } from './level.ts';
+import { doorPages, levelMonsters, subLevels } from './level.ts';
 import { decodeVcn } from '../decode-vcn.ts';
 import { decodeVmp, type VmpTileRef } from '../decode-vmp.ts';
 import { decodePal } from '../palette.ts';
@@ -54,9 +54,14 @@ export function extract(dataDir: string, outDir: string): { levels: number; wall
   const pages = new Set(['DECORATE', 'ITEML1', 'ITEMS1', 'ITEMICN', 'INVENT', 'CHARGENA', 'CHARGEN', 'CHARGENB', 'OUTPORTS']), dats = new Set<string>();
   for (const l of levels) {
     const inf = new Uint8Array(Buffer.from(l.inf, 'base64'));
-    for (const at of subLevels(inf)) {
+    for (const [sub, at] of subLevels(inf).entries()) {
       const own = inf.subarray(at - 2);
       for (const page of doorPages(own)) pages.add(page);
+      for (const set of levelMonsters(inf, sub).sets) {
+        const name = set.name.toUpperCase().replace(/\..*$/, '');
+        pages.add(name);
+        if (set.decorations) dats.add(`${name}.DCR`);
+      }
       for (const r of parseInfLevelData(own).decorationLoads) {
         pages.add(r.cpsFile.toUpperCase().replace(/\..*$/, ''));
         dats.add(r.decFile.toUpperCase());

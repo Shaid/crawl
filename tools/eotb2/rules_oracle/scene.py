@@ -16,7 +16,8 @@ import exe
 import level as L
 
 STACK, SENT, SHAPE_SEG, CUT_SEG, UNIT = 0x9800, (0x9f00, 0xfff0), 0x9000, 0x9c00, 0x6000
-DRAW = {(0x18d7, 0x6ad): 'draw', (0x18d7, 0x6ee): 'mirror', (0x2da3, 0x4a): 'compass'}
+DRAW = {(0x18d7, 0x6ad): 'draw', (0x18d7, 0x6ee): 'mirror', (0x18d7, 0x72f): 'draw-remap', (0x18d7, 0x770): 'mirror-remap',
+        (0x2da3, 0x4a): 'compass'}
 
 class Pass:
     """runs one routine of the object-pass unit on `uc`, recording its draw and window calls"""
@@ -37,6 +38,8 @@ class Pass:
             return
         if seg == 0x1000:
             return
+        if b[:4] == b'\xff\x9f\x9e\x04':                        # lcall [bx + 0x49e]: a monster's picture, by kind
+            ofs, seg = struct.unpack('<HH', uc.mem_read(self.ds * 16 + 0x49e + uc.reg_read(UC_X86_REG_BX), 4))
         sp = (uc.reg_read(UC_X86_REG_SS) << 4) + uc.reg_read(UC_X86_REG_SP)
         a = struct.unpack('<6h', uc.mem_read(sp, 12))
         if (seg, ofs) in DRAW:
@@ -50,6 +53,8 @@ class Pass:
             uc.mem_write(dseg * 16 + do, bytes([0, (2 * (h + 1) // 3) & 255, ((2 * w + 2) // 3) & 255]))
             base, times = self.shrunk.get(src, (src, 0))
             self.shrunk[dst] = (base, times + 1)
+        elif b[0] == 0xff and b[1:4] == b'\x1e\x4e\x65':      # the colour table the next picture is drawn through
+            self.calls.append(['remap', a[0] & 0xffff, a[1] & 0xffff])
         elif (seg, ofs) == (0x310c, 9):
             self.calls.append(['clip'] + list(a[1:5]))
             uc.mem_write(self.ds * 16 + 0x1cfc + 16 * a[0], struct.pack('<4h', *a[1:5]))
@@ -93,7 +98,7 @@ def narrowed(calls):
     return out
 
 # ---- made-up views ----
-def case(r, items=False):
+def case(r, items=False, monsters=False):
     mem = {}
     def put(o, *b):
         for i, v in enumerate(b):
@@ -187,6 +192,42 @@ def case(r, items=False):
                     put(0x71ca + 14 * i + 3, r.randrange(12))
                     put(0x71ca + 14 * i + 5, r.choice([0, 1, 2, 3, 3, 8, 5]))
                     words(0x71ca + 14 * i + 8, [chain[(k + 1) % len(chain)]])
+    if monsters:
+        put(0x4ae, *[r.choice([0, 0, 1, 2]) for _ in range(3)])
+        for base in (0x4b1, 0x4d1):
+            put(base, *[r.choice([1, -1]) * r.randrange(1, 5) for _ in range(32)])
+        put(0x4f1, *[v for _ in range(4) for v in r.sample(range(5), 5)])
+        put(0x505, *[r.randint(-10, 20) for _ in range(6)])
+        words(0x6dd4, [d])
+        words(0x6ddc, [r.choice([0, 0, 0x20, 0x200])])
+        far(0x9318, 0x100, SHAPE_SEG)
+        for i, ofs in enumerate((0x6ad, 0x6ee, 0x72f, 0x770)):     # the program's four drawing routines (code addresses)
+            far(0x49e + 4 * i, ofs, 0x18d7)
+        for i in range(36):
+            far(0xa2d0 + 4 * i, *shape())
+        for i in range(36 + 18):
+            if r.random() < 0.8:
+                far(0x936c + 6 * i, *shape())
+            else:
+                far(0x936c + 6 * i, 0, 0)
+            put(0x936c + 6 * i + 4, r.randint(-40, 40), r.randint(-40, 40))
+        for t in range(4):
+            put(0xcd1a + 46 * t, *[0] * 46)
+            words(0xcd1a + 46 * t + 0x12, [r.choice([0, 0, 2, 0x100, 0x102])])
+            put(0xcd1a + 46 * t + 0x1e, r.choice([0, 0, 1, 2]))
+            put(0xcd1a + 46 * t + 0x2b, *[r.choice([0, 0, 1, 2]) for _ in range(3)])
+        for i in range(30):
+            put(0x6e2a + 30 * i, *[0] * 30)
+        spots = sorted(set(cells))
+        for i in range(r.randrange(1, 12)):
+            b, at = r.choice(spots), 0x6e2a + 30 * i
+            put(at, r.randrange(4))
+            words(at + 2, [b])
+            put(at + 4, r.randrange(5), r.randrange(4), r.randrange(2), r.choice([0, 0, 1]))
+            put(at + 0xa, r.choice([0, 0, 0xfe, 0xff]))
+            put(at + 0x16, r.choice([0, 0, 0, 2, 0x20, 4]), r.choice([0, 0, r.randrange(256)]))
+            put(at + 0x1a, r.choice([0, 1, 2]))
+            put(0xa360 + 10 * b + 4, r.randrange(1, 5))
     return mem, bytes(script), block, d
 
 def runs(mem):
@@ -212,7 +253,7 @@ def synthetic(x, count):
     r = random.Random('eotb2 scene')
     out = []
     for n in range(count):
-        mem, script, block, d = case(r, items=n % 2 == 1)
+        mem, script, block, d = case(r, items=n % 2 == 1, monsters=n % 3 != 0)
         assert ds == 0x3b16
         pokes = runs(mem)
         m.uc.mem_write(ds * 16, bytes(0x10000))
@@ -238,16 +279,40 @@ def synthetic(x, count):
 class Cutting(L.Loader):
     """the level loader, with every cut from a picture page answered by a made-up pointer and written down"""
     def load(self, level, sub=0):
-        self.cuts, self.page, self.done = {}, '', False
+        self.cuts, self.page, self.done, self.sets = {}, '', False, []
         ds = super().load(level, sub)
         self.done = True                                       # the object pass has its own stubs
         return ds
+
+    def monsters(self):
+        """the picture sets the load asked for (through the table at DS:125A), by the program's own three routines"""
+        uc, base = self.uc, self.ds * 16
+        uc.mem_write(base + 0xa2d0, bytes(4 * 36))
+        uc.mem_write(base + 0x936c, bytes(6 * 36 * 6))
+        uc.mem_write(base + 0xcbc4, struct.pack('<HH', 0, 0x9d00))  # the buffer a `.DCR` file is read into
+        self.done = False
+        for kind, o, s, first, flag in self.sets:
+            seg, ofs = self.cs_of((0x6a19a, 0x6a238, 0x6a2d6)[kind])
+            uc.mem_write(STACK * 16 + 0xf000, struct.pack('<6H', SENT[1], SENT[0], o, s, first, flag))
+            for reg, val in ((UC_X86_REG_SS, STACK), (UC_X86_REG_SP, 0xf000), (UC_X86_REG_CS, seg), (UC_X86_REG_DS, self.ds)):
+                uc.reg_write(reg, val)
+            uc.emu_start(seg * 16 + ofs, SENT[0] * 16 + SENT[1], count=2_000_000)
+            assert (uc.reg_read(UC_X86_REG_CS) << 4) + uc.reg_read(UC_X86_REG_IP) == SENT[0] * 16 + SENT[1]
+        self.done = True
 
     def _code(self, uc, addr, size, ud):
         if self.done:
             return
         b = bytes(uc.mem_read(addr, 5))
         sp = (uc.reg_read(UC_X86_REG_SS) << 4) + uc.reg_read(UC_X86_REG_SP)
+        if b[0] == 0x9a and struct.unpack_from('<HH', b, 1) == (0x9b6, 0x2dce):   # is there such a file?
+            o, s = struct.unpack('<HH', uc.mem_read(sp, 4))
+            name = bytes(uc.mem_read(s * 16 + o, 16)).split(b'\0')[0].decode('latin1').upper()
+            uc.reg_write(UC_X86_REG_AX, int(name in self.names))
+            uc.reg_write(UC_X86_REG_IP, uc.reg_read(UC_X86_REG_IP) + 5)
+            return
+        if b[:4] == b'\xff\x9f\x5a\x12':                        # lcall [bx + 0x125a]: a monster picture set
+            self.sets.append((uc.reg_read(UC_X86_REG_BX) >> 2,) + struct.unpack('<4H', uc.mem_read(sp, 8)))
         if b[0] == 0x9a and struct.unpack_from('<HH', b, 1) == (0x657, 0x18d7):
             o, s = struct.unpack('<HH', uc.mem_read(sp, 4))
             self.page = bytes(uc.mem_read(s * 16 + o, 16)).split(b'\0')[0].decode('latin1').upper().split('.')[0]
@@ -262,8 +327,9 @@ class Cutting(L.Loader):
             return
         super()._code(uc, addr, size, ud)
 
-def named(calls, cuts):
-    return [[c[0], cuts.get(c[1], '?%x' % c[1])] + c[2:] if c[0] != 'clip' else c for c in calls]
+def named(calls, cuts, palettes=0):
+    return [c if c[0] == 'clip' else ['remap', (c[1] - palettes) & 0xffff] if c[0] == 'remap'
+            else [c[0], cuts.get(c[1], '?%x' % c[1])] + c[2:] for c in calls]
 
 def hits(x, count):
     """the click rectangles: 0x24FC8 (a decoration chain) and 0x25568 (a door's button), as handed to the rectangle test"""
@@ -364,13 +430,12 @@ def levels():
             continue
         l.load(level)
         uc, base = l.uc, l.ds * 16
+        l.monsters()
         for at, b in l.x.blocks():                               # the program again: the loader's scratch writes land in code
             low, high = max(0, base - at), max(0, base + 0x10000 - at)
             uc.mem_write(at, b[:low])
             if high < len(b):
                 uc.mem_write(at + high, b[high:])
-        for o in range(0xa360, 0xa360 + 10240, 10):                # no monsters in the view
-            uc.mem_write(base + o + 4, bytes([uc.mem_read(base + o + 4, 1)[0] & 0xf8]))
         # the user's items, as the program's own loader and linker leave them on this level
         items = open(os.path.join(L.DATA, 'ITEM.DAT'), 'rb').read()
         n = struct.unpack_from('<H', items)[0]
@@ -407,18 +472,27 @@ def levels():
         m = Pass(uc, l.ds)
         rows, total = [], 0
         image = bytes(uc.mem_read(base, 0x10000))
-        for b, d in poses[:40] + lying[:40]:
+        # and poses that face a monster, one to three squares off
+        stands = [struct.unpack_from('<H', ds, 0x6e2a + 30 * i + 2)[0] for i in range(30)]
+        facing = [((b - step[d] * k) & 1023, d) for b in sorted(set(stands)) if b for d in range(4) for k in (1, 2, 3)]
+        random.Random(level + 200).shuffle(facing)
+        palettes = struct.unpack_from('<H', ds, 0x9318)[0]
+        for b, d in poses[:40] + lying[:40] + facing[:40]:
             uc.mem_write(base, image)
-            calls = named(m.view(b, d), l.cuts)
+            calls = named(m.view(b, d), l.cuts, palettes)
             total += sum(1 for c in calls if c[0] != 'clip')
             rows.append([b, d, hashlib.sha256(json.dumps(calls, separators=(',', ':')).encode()).hexdigest()[:16]])
+        if os.environ.get('DUMP', '').startswith('%d:' % level):
+            b, d = [int(v) for v in os.environ['DUMP'].split(':')[1:]]
+            uc.mem_write(base, image)
+            print('DUMP', json.dumps(named(m.view(b, d), l.cuts, palettes)))
         out.append(dict(level=level, poses=rows))
         print('level', level, len(rows), 'poses', total, 'shapes drawn', len(l.cuts), 'cuts', flush=True)
     json.dump(dict(fixed=start, levels=out), open(os.path.join(HERE, 'vectors', 'scene-levels.json'), 'w'), separators=(',', ':'))
 
 def main():
     x = exe.Exe(os.path.join(L.HERE, '..', '..', '..', 'data', 'eotb2', 'dosvga', 'START.EXE'))
-    synthetic(x, 300)
+    synthetic(x, 330)
     hits(x, 100)
     levels()
 

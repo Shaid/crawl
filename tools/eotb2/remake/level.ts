@@ -7,11 +7,12 @@
 import { parseInfLevelData, type InfLevelData } from '../decode-inf.ts';
 import { V } from '../scene.ts';
 import { B, type Game2 } from './rules.ts';
+import { addMonster, M, monAt, monsterTimers, T, type MonsterEntry } from '../monsters.ts';
 
 /** a rectangle of a 320 x 200 page; x and w in 8-pixel columns */
 export interface Shape { page: string; x: number; y: number; w: number; h: number }
 /** the program keeps far pointers to its shapes in the data segment; here they are these numbers */
-const KIND = { decor: 1, leaf: 2, button: 3, force: 4, compass: 5, item: 6 } as const;
+const KIND = { decor: 1, leaf: 2, button: 3, force: 4, compass: 5, item: 6, monster: 7, part: 8 } as const;
 const shapeId = (kind: number, i: number) => kind * 0x10000 + i;
 
 /** the two door entries behind the names of a (sub-)level's header: where each starts and its picture page */
@@ -68,6 +69,7 @@ export function installShapes2(g: Game2, inf: Uint8Array, sub: number, dec: (nam
   // floor and niche items, cut at start-up (0x68CF7): 11 large ones from ITEML1, 26 small ones from ITEMS1 at 15 on
   for (let i = 0; i < 11; i++) put(V.itemShapes + 4 * i, shapeId(KIND.item, i), { page: 'ITEML1', x: (i >> 3) * 8, y: (i & 7) * 24, w: 8, h: 24 });
   for (let i = 0; i < 26; i++) put(V.itemShapes + 4 * (15 + i), shapeId(KIND.item, 15 + i), { page: 'ITEMS1', x: (i >> 3) * 4, y: (i & 7) * 24, w: 4, h: 24 });
+  monsterShapes(g, levelMonsters(inf, sub).sets, put, dec);
   // decorations, in the order of the record list
   let cps = '', table: Uint8Array = new Uint8Array(4), count = 0;
   for (const r of parseInfLevelData(own).records) {
@@ -99,6 +101,119 @@ export function installShapes2(g: Game2, inf: Uint8Array, sub: number, dec: (nam
   return shapes;
 }
 
+export interface MonsterSet { kind: number; slot: number; name: string; decorations: number }
+export interface LevelMonsters {
+  /** the sound's interval word (DS:EE1E) */
+  noise: number;
+  sets: MonsterSet[];
+  types: { index: number; at: [number, number][] }[];
+  /** null: the file has no monster block at all, and the loader leaves the timers alone */
+  pairs: [number, number][] | null;
+  monsters: MonsterEntry[];
+}
+
+/**
+ * The monsters of a sub-level, as the loader reads them: behind the two door entries a word, two picture sets and the
+ * type records (0x6A81E); and, shared by the sub-levels, the timer intervals and 30 monsters of 14 bytes (0x6AF8A).
+ */
+export function levelMonsters(inf: Uint8Array, sub = 0): LevelMonsters {
+  const own = inf.subarray(subLevels(inf)[sub]! - 2);
+  const u16 = (b: Uint8Array, o: number) => b[o]! | (b[o + 1]! << 8);
+  let p = 5 + 13 + 13;
+  if (own[p++] !== 0xff) p += 13;
+  p += 13;
+  for (let i = 0; i < 2; i++) p += own[p] === 0xec || own[p] === 0xea ? 1 + 0x10 + 3 * 8 + 2 * 12 : 1;
+  const noise = u16(own, p);
+  p += 2;
+  const sets: MonsterSet[] = [];
+  for (let i = 0; i < 2; i++) {
+    if (own[p++] !== 0xec) continue;
+    let name = '';
+    for (let k = 2; k < 15 && own[p + k]; k++) name += String.fromCharCode(own[p + k]!);
+    sets.push({ kind: own[p]!, slot: own[p + 1]!, name, decorations: own[p + 15]! });
+    p += 16;
+  }
+  const types: LevelMonsters['types'] = [];
+  for (let guard = 0; guard < T.count && own[p] !== 0xff; guard++) {
+    const index = own[p++]!, at: [number, number][] = [];
+    const bytes = (from: number, n: number) => { for (let k = 0; k < n; k++) at.push([from + k, own[p++]!]); };
+    bytes(0, 18);                                        // 16 bytes and a word
+    for (const o of [0x12, 0x16, 0x1a]) {
+      const v = u16(own, p);
+      p += 2;
+      at.push([o, v & 0xff], [o + 1, v >> 8], [o + 2, v & 0x8000 ? 0xff : 0], [o + 3, v & 0x8000 ? 0xff : 0]);
+    }
+    bytes(0x1e, 4);
+    if (own[p++] !== 0xff) {
+      bytes(0x22, 2);
+      const n = (at[at.length - 1]![1] << 24) >> 24;
+      for (let k = 0; k < n; k++, p += 2) at.push([0x24 + k, own[p]!]);
+    }
+    bytes(0x29, 5);
+    types.push({ index, at });
+  }
+  let pairs: [number, number][] | null = null;
+  const monsters: MonsterEntry[] = [];
+  const s = u16(inf, 0);
+  if (inf[s + 2] === 0xec) {
+    let q = s + 3;
+    pairs = [];
+    for (; q < inf.length && inf[q] !== 0xff; q += 2) pairs.push([(inf[q]! << 24) >> 24, inf[q + 1]!]);
+    q++;
+    for (let i = 0; i < 30; i++, q += 14) {
+      if (inf[q] === 0xff) continue;
+      const b = (k: number) => inf[q + k]!;
+      monsters.push({
+        slot: b(0), group: b(1), block: u16(inf, q + 2), place: b(4), dir: b(5), type: b(6), picture: b(7), mode: b(8), pause: b(9),
+        items: [u16(inf, q + 10), u16(inf, q + 12)],
+      });
+    }
+  }
+  return { noise, sets, types, pairs, monsters };
+}
+
+/** the type table and the intervals always; the monsters themselves only on a level not been on before */
+export function loadMonsters(g: Game2, data: LevelMonsters, fresh: boolean, clock: number): void {
+  g.w16(0xee1e, data.noise);
+  for (const t of data.types) for (const [o, v] of t.at) g.w8(T.base + T.size * t.index + o, v);
+  if (!data.pairs) return;
+  monsterTimers(g, data.pairs, clock);
+  if (!fresh) return;
+  g.d.fill(0, M.base, M.base + M.size * M.count);
+  for (const m of data.monsters) {
+    addMonster(g, m, () => {});                          // the squares' scripts are not there yet
+    g.w8(monAt(m.slot) + 0x16, g.u8(monAt(m.slot) + 0x16) | 0x40);
+  }
+}
+
+/**
+ * 0x6A19A / 0x6A238 / 0x6A2D6: a picture set's six pictures, cut from its page by one of three tables of rectangles
+ * (DS:110A, 119A, 122A), and, for a set that has them, the parts drawn over them, from its `.DCR` file: a count and
+ * records of 36 bytes, six of x, y, width, height and the offset (dx, dy) from the monster's picture.
+ */
+function monsterShapes(g: Game2, sets: MonsterSet[], put: (table: number, id: number, s: Shape) => void, file: (name: string) => Uint8Array): void {
+  g.d.fill(0, V.monsterShapes, V.monsterShapes + 4 * 36);
+  g.d.fill(0, V.parts, V.parts + 6 * 36);       // two sets, three parts, six pictures; the view's blocks follow
+  for (const set of sets) {
+    const base = 18 * set.slot, page = set.name.toUpperCase().replace(/\..*$/, '');
+    for (let i = 0; i < 6; i++) {
+      const r = [0x110a, 0x119a, 0x122a][set.kind]! + 8 * i;
+      put(V.monsterShapes + 4 * (base + i), shapeId(KIND.monster, base + i), { page, x: g.u16(r), y: g.u16(r + 2), w: g.u16(r + 4), h: g.u16(r + 6) });
+    }
+    if (!set.decorations) continue;
+    const data = file(`${page}.DCR`);
+    const count = (data[0] ?? 0) | ((data[1] ?? 0) << 8);
+    for (let n = 0; n < count; n++) for (let i = 0; i < 6; i++) {
+      const e = 2 + 36 * n + 6 * i;
+      if (e + 6 > data.length || !data[e + 2] || !data[e + 3] || base + 6 * n + i >= 36) continue;
+      const slot = base + 6 * n + i;
+      put(V.parts + 6 * slot, shapeId(KIND.part, slot), { page, x: data[e]!, y: data[e + 1]!, w: data[e + 2]!, h: data[e + 3]! });
+      g.w8(V.parts + 6 * slot + 4, data[e + 4]!);
+      g.w8(V.parts + 6 * slot + 5, data[e + 5]!);
+    }
+  }
+}
+
 /** how many sub-levels a level's `.INF` chains: the word at 2 leads to the next, measured from byte 2 */
 export function subLevels(inf: Uint8Array): number[] {
   const u16 = (o: number) => inf[o]! | (inf[o + 1]! << 8);
@@ -123,7 +238,8 @@ export function scriptData(inf: Uint8Array): Uint8Array {
   return inf.subarray(p, u16(s));
 }
 
-export function loadLevel2(g: Game2, level: number, inf: Uint8Array, maz: Uint8Array, sub = 0, walls?: Uint8Array): InfLevelData {
+/** `fresh` false: the level has been on before, so its monsters are the caller's to put back */
+export function loadLevel2(g: Game2, level: number, inf: Uint8Array, maz: Uint8Array, sub = 0, walls?: Uint8Array, fresh = true, clock = 0): InfLevelData {
   const u16 = (o: number) => inf[o]! | (inf[o + 1]! << 8);
   const at = subLevels(inf)[sub];
   if (at === undefined) throw new Error(`level ${level} has no sub-level ${sub}`);
@@ -143,6 +259,7 @@ export function loadLevel2(g: Game2, level: number, inf: Uint8Array, maz: Uint8A
     g.w8(B.wallSpecial + w, m.specialType);
     g.w8(B.wallFlags + w, m.flags ^ 4);
   }
+  loadMonsters(g, levelMonsters(inf, sub), fresh, clock);
   g.d.fill(0, B.doors, B.doors + 9);
   g.d.fill(0, B.force, B.force + 30);
   // the square list that closes the script: block, flags (ORed), script offset
@@ -185,6 +302,11 @@ export function regions(g: Game2): Record<string, Uint8Array> {
     walls: each(at => [g.u8(at), g.u8(at + 1), g.u8(at + 2), g.u8(at + 3)]),
     flags: each(at => [g.u8(at + 4) & 0xf8, g.u8(at + 5)]),
     script: each(at => [g.u8(at + 8), g.u8(at + 9)]),
+    counts: each(at => [g.u8(at + 4) & 7]),
+    monsters: g.d.slice(M.base, M.base + M.size * M.count),
+    types: g.d.slice(T.base, T.base + T.size * T.count),
+    // (without each record's far routine pointer: the program's is relocated, the file's is not)
+    timers: Uint8Array.from(Array.from({ length: 6 }, (_, i) => [...g.d.subarray(0x5bfc + 16 * i + 4, 0x5bfc + 16 * (i + 1))]).flat()),
     wallVmp: g.d.slice(B.wallVmp, B.wallVmp + 80),
     wallSpecial: g.d.slice(B.wallSpecial, B.wallSpecial + 80),
     wallFlags: g.d.slice(B.wallFlags, B.wallFlags + 80),

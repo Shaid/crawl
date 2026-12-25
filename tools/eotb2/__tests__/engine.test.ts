@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { H } from '../items.ts';
+import { distance, M } from '../monsters.ts';
 import { recalcArmor } from '../party.ts';
 import { parseSave } from '../save.ts';
 import { B } from '../remake/rules.ts';
@@ -160,7 +161,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
       }
     }
     expect(moved).not.toBeNull();
-    expect(Object.keys(moved!.left).length).toBe(1);
+    expect(Object.keys(moved!.left).filter(k => !k.startsWith('m')).length).toBe(1);
     const again = engine.restore(world, engine.save(moved!));
     expect(engine.view(again)).toEqual(engine.view(moved!));
     expect(engine.save(again)).toEqual(engine.save(moved!));
@@ -277,5 +278,66 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
       engine.step(saved, [{ kind: 'move', dir: 'back' }, click]);
       expect([saved.create, saved.members]).toEqual([null, 'saved']);
     }
+  });
+});
+
+describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', () => {
+  const out = existsSync(join(DATA, 'START.EXE')) ? mkdtempSync(join(tmpdir(), 'eotb2m-')) : '';
+  if (out) extract(DATA, out);
+  const levels = out ? parseLevels(JSON.parse(readFileSync(join(out, 'levels.json'), 'utf8'))) : [];
+  const gfx = out ? parseGfx(JSON.parse(readFileSync(join(out, 'gfx.json'), 'utf8'))) : null;
+  if (out) rmSync(out, { recursive: true, force: true });
+  const engine = makeEotb2Engine(levels, gfx);
+  const files = { has: () => true, size: () => 1, read: (n: string) => new Uint8Array(readFileSync(join(DATA, n))) };
+  const monster = (g: { d: Uint8Array; u16(a: number): number; s16(a: number): number }, i: number) => ({ at: g.u16(M.base + M.size * i + 2), hp: g.s16(M.base + M.size * i + 0xe) });
+
+  /** a level, a monster and a square three steps of open floor from it, the party facing the monster */
+  const meet = async () => {
+    const world = await engine.load(files, 'dosvga');
+    for (let level = 1; level <= 16; level++) {
+      for (let i = 0; i < M.count; i++) {
+        const st = engine.newGame(world, 1, { party: 'ready', level }), g = st.g, m = monster(g, i);
+        if (!m.at || m.hp <= 0) continue;
+        for (let dir = 0; dir < 4; dir++) {
+          let b = m.at, open = true;
+          for (let k = 0; k < 3 && open; k++) { b = g.passable(b, dir); open = b !== 0xffff && !g.u16(g.block(b) + 8); }
+          if (!open) continue;
+          g.w16(B.party, b);
+          g.w16(B.dir, dir ^ 2);
+          g.w8(M.base + M.size * i + 8, 0);
+          g.w16(M.base + M.size * i + 0x10, b);
+          g.w8(M.base + M.size * i + 0x19, 0);              // no spells: it has to come
+          return { world, st, i, level };
+        }
+      }
+    }
+    throw new Error('no monster with three open squares in front of it');
+  };
+
+  it('a monster comes to the party and strikes at it, which is said and does nothing', async () => {
+    const { world, st, i } = await meet(), g = st.g;
+    const far = () => distance(monster(g, i).at, g.u16(B.party));
+    expect(far()).toBe(3);
+    const seen = engine.view(st).ops.filter(o => o.op === 'shape').length;
+    expect(seen).toBeGreaterThan(0);
+    const hp = () => Array.from({ length: 6 }, (_, c) => g.s16(0xe608 + 0x159 * c + 0x1b));
+    const before = hp(), log: string[] = [];
+    for (let t = 0; t < 600; t++) log.push(...engine.step(st, []).flatMap(e => (e.type === 'unported' ? [e.text] : [])));
+    expect(far()).toBe(1);
+    expect(log.some(t => t.includes('strikes at you'))).toBe(true);
+    expect(hp()).toEqual(before);
+    // its square is taken: the party cannot step onto it
+    expect(g.passable(g.u16(B.party), g.u16(B.dir))).toBe(0xffff);
+    const back = engine.restore(world, engine.save(st));
+    expect([...back.g.d.subarray(M.base, M.base + M.size * M.count)]).toEqual([...g.d.subarray(M.base, M.base + M.size * M.count)]);
+    expect(engine.view(back).ops).toEqual(engine.view(st).ops);
+  });
+  it('a level left and entered again has its monsters where they were', async () => {
+    const { st, i, level } = await meet(), g = st.g;
+    for (let t = 0; t < 100; t++) engine.step(st, []);
+    const at = monster(g, i).at, count = g.u8(g.block(at) + 4) & 7;
+    g.call('level.load', level === 1 ? 2 : 1, 0);
+    g.call('level.load', level, 0);
+    expect([monster(g, i).at, g.u8(g.block(at) + 4) & 7]).toEqual([at, count]);
   });
 });

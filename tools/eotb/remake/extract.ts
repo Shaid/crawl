@@ -13,13 +13,29 @@ import { monsterPages } from './play.ts';
 import { readCampButtons, readCreateTables, readDataSegment } from './exe.ts';
 import type { GameText } from './levels.ts';
 
-/** the common Kyra bitmap header: u16 size, u16 type (0 raw, 4 LCW), u32 unpacked size, u16 palette size */
+/** the common Kyra bitmap header: u16 size, u16 type (0 raw, 3 runs, 4 LCW), u32 unpacked size, u16 palette size */
 export function unpack(data: Uint8Array): Uint8Array {
   const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const type = v.getUint16(2, true), size = v.getUint32(4, true), body = data.subarray(10 + v.getUint16(8, true));
   if (type === 0) return body.slice(0, size);
+  if (type === 3) return runs(body, size);
   if (type !== 4) throw new Error(`unknown compression type ${type}`);
   return decompressLCW(body, size);
+}
+
+/** type 3, as EOB2's `START.EXE` unpacks it (0x33FC4): a control byte 1..127 copies, 128..255 repeats one byte
+ * 256 - n times, 0 is followed by a big-endian count and the byte */
+function runs(src: Uint8Array, size: number): Uint8Array {
+  const out = new Uint8Array(size);
+  for (let i = 0, at = 0; at < size && i < src.length;) {
+    const c = src[i++]!;
+    if (c && c < 128) { out.set(src.subarray(i, i + Math.min(c, size - at)), at); i += c; at += c; continue; }
+    let n = 256 - c;
+    if (!c) { n = (src[i]! << 8) | src[i + 1]!; i += 2; }
+    out.fill(src[i++]!, at, Math.min(size, at + n));
+    at += n;
+  }
+  return out;
 }
 
 const vga = (v: number) => ((v & 0x3f) << 2) | (v & 3);

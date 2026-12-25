@@ -13,6 +13,7 @@ DATA = os.path.join(HERE, '..', '..', '..', 'data', 'eotb2', 'dosvga')
 STACK, SENT = 0x9800, (0x9f00, 0xfff0)
 PACKED, OUT, SCRIPT = 0x8000, 0x8800, 0x9000            # segments for the loader's three buffers
 SUBS = (1, 3, 7, 8, 11, 16)                             # the levels whose `.INF` chains a second sub-level
+SEED = 0x1234
 NEW_GAME = dict(level=4, block=0xab, facing=2)          # the new-game routine at 0x1CBA6 (read from the code)
 
 # DS regions compared: name -> (offset, length)
@@ -34,6 +35,7 @@ class Loader:
         for o, seg in ((0xdf3a, PACKED), (0xd0ac, OUT), (0x71c4, SCRIPT)):
             uc.mem_write(self.ds * 16 + o, struct.pack('<HH', 0, seg))
         uc.hook_add(UC_HOOK_CODE, self._code)
+        uc.mem_write(self.ds * 16 + 0x6962, struct.pack('<I', SEED))       # the dice the monsters' hit points use
         sp = 0xf000
         uc.mem_write(STACK * 16 + sp, struct.pack('<HHHH', SENT[1], SENT[0], level, sub))
         for reg, val in ((UC_X86_REG_SS, STACK), (UC_X86_REG_SP, sp), (UC_X86_REG_DS, self.ds), (UC_X86_REG_ES, self.ds),
@@ -56,7 +58,7 @@ class Loader:
 
     def real(self, seg, ofs):
         """far targets that run as they are: the C runtime, the far copy, the decompressor, the monster set-up"""
-        return seg in (0x1000, 0x3374, 0x33ec) or (seg, ofs) == (0x3069, 0x186) or seg == 0x1997
+        return seg in (0x1000, 0x3374, 0x33ec) or (seg, ofs) in ((0x3069, 0x186), (0x18d7, 0x505)) or seg == 0x1997
 
     def _code(self, uc, addr, size, ud):
         b = bytes(uc.mem_read(addr, 5))
@@ -101,9 +103,11 @@ class Loader:
 def regions(ds):
     block = lambda b: ds[0xa360 + 10 * b:0xa360 + 10 * b + 10]
     out = {'walls': b''.join(block(b)[:4] for b in range(1024)),
-           # the low three bits count monsters, which this round does not place
+           # the low three bits count monsters (their own region)
            'flags': b''.join(bytes([block(b)[4] & 0xf8, block(b)[5]]) for b in range(1024)),
-           'script': b''.join(block(b)[8:10] for b in range(1024))}
+           'script': b''.join(block(b)[8:10] for b in range(1024)),
+           'counts': bytes(block(b)[4] & 7 for b in range(1024)),
+           'monsters': ds[0x6e2a:0x6e2a + 30 * 30], 'types': ds[0xcd1a:0xcd1a + 8 * 46], 'timers': b''.join(ds[0x5bfc + 16 * i + 4:0x5bfc + 16 * (i + 1)] for i in range(6))}
     for k, v in REGIONS.items():
         if v:
             out[k] = ds[v[0]:v[0] + v[1]]

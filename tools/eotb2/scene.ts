@@ -2,17 +2,21 @@
  * What `START.EXE` (EOB2) draws over the walls of the view (decorations, door leaves and buttons, the wall of force)
  * and its compass, ported from overlay unit at 0x60000: main loop 0x61E44, column clip 0x6009C, decorations 0x612E4,
  * floor and niche items 0x60B50,
- * doors 0x6166A with the doorway clip 0x602A2, wall of force 0x61D2A, compass 0x61F7A. Every table is read from the
- * data segment. Compared with the program's draw calls under Unicorn (`rules_oracle/scene.py`). Monsters, things in
- * flight and the teleporter's sparkle are not ported.
+ * doors 0x6166A with the doorway clip 0x602A2, monsters 0x60E2A, wall of force 0x61D2A, compass 0x61F7A. Every table is read from the
+ * data segment. Compared with the program's draw calls under Unicorn (`rules_oracle/scene.py`). Things in flight and the
+ * teleporter's sparkle are not ported.
  *
  * Coordinates are view pixels (176 x 120); the compass is in screen pixels.
  */
 import { shrunk } from '../eotb/remake/play.ts';
 import type { DrawOp } from '../eotb/scene.ts';
+import { M, T } from './monsters.ts';
 import { B, type Game2 } from './remake/rules.ts';
 
 export type { DrawOp };
+/** a monster's picture may be drawn flashed (`hit`), in stone, or with the colour table of its variant (`pal`, the
+ * offset in the table at DS:9318) */
+export type MonsterOp = DrawOp & { tint?: 'hit' | 'stone'; pal?: number };
 export interface ShapeHeader { h: number; w: number }
 export type Headers = (ptr: number) => ShapeHeader;
 
@@ -24,6 +28,8 @@ export const V = {
   doorY: 0x5e3, splitY: 0x5e7, sunk: 0x655, sunkSplit: 0x65d, sunkExtra: 0x661, doorRowTop: 0x45e, doorRowEnd: 0x462,
   /** window 5, the one the view is drawn in: column, row, columns, rows */
   window: 0x1cfc + 5 * 16,
+  monsterScale: 0x4ae, frames: 0x4d1, framesAlt: 0x4b1, monsterSlot: 0x4f1, lift: 0x505, liftOff: 0x508,
+  monsterShapes: 0xa2d0, parts: 0x936c, viewParty: 0x6ddc,
   forceKind: 0x6fd, forceAcross: 0x700, forceTop: 0x703, forceShape: 0x706, forceX: 0x6d9, forceFrame: 0x6d7e, forceShapes: 0xcc40,
   /** which button record a click on a door wall is tested against */
   hitButton: 0x5a55,
@@ -49,6 +55,8 @@ export function drawObjects(g: Game2, headers: Headers): DrawOp[] {
   const shape = (ptr: number, x: number, y: number, mirror = false, scale = 0) =>
     ops.push({ op: 'shape', ptr, x: sx(x), y: sx(y), mirror, ...(scale ? { scale } : {}) });
   const cache = new Map<number, [number, number]>();
+  /** the rows of a cell seen through a doorway that is not wide open */
+  const rows = new Map<number, [number, number]>();
   const range: [number, number] = [0, 22];
 
   /** 310c:0009 on window 5: the clip is that window */
@@ -64,6 +72,8 @@ export function drawObjects(g: Game2, headers: Headers): DrawOp[] {
     const have = cache.get(c);
     if (have) [x1, x2] = have;
     else {
+      let y1 = 0, y2 = 120;
+      const through = () => { const a = g.s8(V.depth + c), i = a === 3 ? a : a + 1; y1 = g.s8(V.doorRowTop + i); y2 = g.s8(V.doorRowEnd + i); };
       for (let k = 0; k < 18; k++) {
         const w = wallOf(k, side), j = c * 18 + k;
         if (!(g.u8(B.wallFlags + w) & 8)) {
@@ -73,12 +83,14 @@ export function drawObjects(g: Game2, headers: Headers): DrawOp[] {
           if (d > 0 && x2 > d) x2 = d;
           if (d < 0 && -d > x1) x1 = -d;
         } else {
-          if (g.s8(V.clipSide + 2 * j) > x1) x1 = g.s8(V.clipSide + 2 * j);
-          if (g.s8(V.clipSide + 2 * j + 1) < x2) x2 = g.s8(V.clipSide + 2 * j + 1);
+          const open = g.u8(B.wallFlags + w) & 0x10;
+          if (g.s8(V.clipSide + 2 * j) > x1) { x1 = g.s8(V.clipSide + 2 * j); if (!open) through(); }
+          if (g.s8(V.clipSide + 2 * j + 1) < x2) { x2 = g.s8(V.clipSide + 2 * j + 1); if (!open) through(); }
         }
         if (x2 < x1) break;
       }
       cache.set(c, [x1, x2]);
+      rows.set(c, [y1, y2]);
     }
     range[0] = x1; range[1] = x2;
     columns();
@@ -183,6 +195,60 @@ export function drawObjects(g: Game2, headers: Headers): DrawOp[] {
     columns();
   };
 
+  /** 0x60E2A: the monsters standing on the cell's square, the farther places first */
+  const monsters = (c: number) => {
+    const a = g.s8(V.depth + c), dist = g.s8(V.monsterScale + a), block = g.u16(V.blockNums + 2 * c);
+    if (!block) return;
+    const dir = g.u16(B.dir);
+    const slots: (number | undefined)[] = [];
+    for (let i = 0; i < M.count; i++) {
+      const m = M.base + M.size * i;
+      if (g.u16(m + 2) === block) slots[g.s8(V.monsterSlot + dir * 5 + g.s8(m + 4))] = m;
+    }
+    const draw = (ptr: number, x: number, y: number, mirror: boolean, flags: number, pal: number) => {
+      const tint = flags & 2 ? 'hit' : flags & 0x20 ? 'stone' : undefined;
+      const op: MonsterOp = { op: 'shape', ptr, x: sx(x), y: sx(y), mirror, ...(dist ? { scale: dist } : {}), ...(tint ? { tint } : {}) };
+      if (!tint && pal !== -1) op.pal = pal;
+      ops.push(op);
+    };
+    for (let k = 0; k < 5; k++) {
+      const m = slots[k];
+      if (m === undefined) continue;
+      const t = T.base + T.size * g.s8(m), kind = g.u16(t + 0x12);
+      if (kind & 0x100 && !(g.u16(V.viewParty) & 0x220) && !(g.u8(m + 0x16) & 2)) continue;    // not to be seen
+      let f = g.s8((kind & 2 ? V.framesAlt : V.frames) + g.s8(m + 6) * 16 + dir * 4 + g.s8(m + 5));
+      if (!dist && g.s8(m + 0xa) < 0) f = g.s8(m + 0xa) + 7;              // the two pictures of an attack
+      const n = Math.abs(f), set = g.u8(m + 7) ? 18 : 0, variant = g.s8(m + 0x1a);
+      const pal = variant ? (((set ? n + 5 : n - 1) << 5) + ((variant - 1) << 4)) & 0xffff : -1;
+      const ptr = g.u32(V.monsterShapes + 4 * (set + n - 1));
+      const place = g.s8(m + 4) === 4 ? 4 : g.s8(V.floorPlace + dir * 4 + g.s8(m + 4));
+      const at = V.floorXY + 4 * (c * 5 + place);
+      let x = g.s16(at) + 0x58, y = g.s16(at + 2) + 0x7f;
+      if (g.u8(t + 0x1e) === 1) {
+        if (n === 1 || n > 3) {
+          y += g.s16(V.floorXY + 4 * c * 5 + 2) - g.s16(at + 2) + g.s8((place === 4 ? V.lift : V.liftOff) + dist);
+        } else x += g.s16(V.floorXY + 4 * (c * 5 + 4)) - g.s16(at);
+      }
+      const head = shrunk(headers(ptr), dist), width = ((head.w << 24) >> 24) * 8;
+      const shift = g.s8(m + 0x17);
+      x += -(width >> 1) + ((shift & 0xf0) >> 4);
+      y += -((head.h << 24) >> 24) + (shift & 0xf);
+      const flags = g.u8(m + 0x16);
+      draw(ptr, x, y, f < 0, flags, pal);
+      // up to three things worn or carried, drawn over it
+      for (let o = 0; o < 3; o++) {
+        const part = g.s8(t + 0x2b + o);
+        if (!part) continue;
+        const e = V.parts + 6 * (set + (part - 1) * 6 + n - 1), p = g.u32(e);
+        if (!p) continue;
+        let dx = g.s8(e + 4), dy = g.s8(e + 5);
+        for (let i = 0; i < dist; i++) { dx = Math.trunc((dx * 2) / 3); dy = Math.trunc((dy * 2) / 3); }
+        const over = shrunk(headers(p), dist);
+        draw(p, f >= 0 ? x + dx : x + width - dx - over.w * 8, y + dy, f < 0, flags, -1);
+      }
+    }
+  };
+
   /** 0x61D2A: wall 0x4A, a grid of pictures that swaps with its neighbour frame */
   const force = (c: number) => {
     const a = g.s8(V.depth + c), rows = g.s8(V.forceKind + a), across = g.s8(V.forceAcross + a);
@@ -205,9 +271,30 @@ export function drawObjects(g: Game2, headers: Headers): DrawOp[] {
     if (head) items(c, head);
     const wall = wallOf(c, side);
     if (c < 15 && g.u8(B.wallFlags + wall) & 8) door(c);
+    if (c < 15 && g.u16(blockOf(c) + 4) & 7) {
+      const [y1, y2] = rows.get(c)!;
+      window(g.u16(V.window), y1, g.u16(V.window + 4), y2 - y1);
+      monsters(c);
+      const [x1, x2] = cache.get(c)!;
+      window(x1, 0, x2 - x1, 120);
+    }
     if (c < 15 && wall === 0x4a) force(c);
   }
   return ops;
+}
+
+/**
+ * The colours of a monster's variant (0x6A0A0, from the code): the picture page's column 302 + 3 x picture, rows 184
+ * to 199, names the colours to change, the next two columns what they become for the first and second variant.
+ * Returns the page with the picture at `src` so changed.
+ */
+export function recolour(page: Uint8Array, src: { x: number; y: number; w: number; h: number }, pal: number): Uint8Array {
+  const x = 302 + 3 * ((pal >> 5) % 6), variant = ((pal >> 4) & 1) + 1;
+  const to = new Map<number, number>();
+  for (let row = 184; row < 200; row++) if (page[row * 320 + x]) to.set(page[row * 320 + x]!, page[row * 320 + x + variant]!);
+  const out = page.slice();
+  for (let y = src.y; y < src.y + src.h; y++) for (let i = src.x; i < src.x + src.w; i++) out[y * 320 + i] = to.get(page[y * 320 + i]!) ?? page[y * 320 + i]!;
+  return out;
 }
 
 /** 0x61F7A: the three pieces of the compass for the facing, in screen pixels */

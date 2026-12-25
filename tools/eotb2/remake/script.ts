@@ -7,6 +7,7 @@
  */
 import { count, H, moveItems, scriptCreate, scriptDelete, scriptIdentify, takeFromParty } from '../items.ts';
 import { allWarded, anyOfClass, anyOfRace, awardExperience, carrying, hasPortrait, heal, partySize, strike } from '../member.ts';
+import { countType, createMonster, markMonster, moveMonsters } from '../monsters.ts';
 import { B, type Game2 } from './rules.ts';
 
 export class Unported extends Error {}
@@ -113,7 +114,13 @@ function evaluate(g: Game2, p: Cursor) {
         else if (sub === -36) push(g.u16(B.itemTypes + 16 * g.s8(rec + 4) + 14) & 0x7f);
         break;
       }
-      case -13: stop('a question about monsters'); break;
+      case -13: {                                                // monsters on a square, or of the types listed
+        if (p.u8() === 0xff) { push(g.u8(g.block(p.u16()) + 4) & 7); break; }   // the other marker byte is not read
+        let n = 0;
+        for (let guard = 0, t = p.u8(); t !== 0xff && guard < 32; guard++, t = p.u8()) n += countType(g, s8(t));
+        push(n);
+        break;
+      }
       case -24: push(partySize(g)); break;
       case -33: push(g.s8(S.earlier)); break;
       case -35: push(anyOfRace(g, S.who, p.s8())); break;
@@ -148,7 +155,12 @@ function step(g: Game2, p: Cursor, op: number): void {
     }
     case -3: g.openDoor(p.u16()); return;
     case -4: g.closeDoor(p.u16()); return;
-    case -5: p.skip(14); skip(g, 'a monster appears'); return;
+    case -5: {                                                   // a monster appears: 14 bytes, the first unused
+      p.skip(1);
+      const group = p.s8(), block = p.u16(), place = p.s8(), dir = p.s8(), type = p.s8(), picture = p.s8(), mode = p.s8(), pause = p.s8();
+      createMonster(g, { group, block, place, dir, type, picture, mode, pause, items: [p.u16(), p.u16()] }, (b, f) => run(g, b, f));
+      return;
+    }
     case -6: {                                                   // teleport
       const sub = p.s8();
       if (sub === -31 || sub === -11) {                          // items
@@ -157,15 +169,14 @@ function step(g: Game2, p: Cursor, op: number): void {
         const from = where(), to = where();
         moveItems(g, type, from.level, from.block, to.level, to.block);
       } else {
-        p.skip(2);                                               // from
-        const to = p.u16();
+        const from = p.u16(), to = p.u16();
         if (sub === -24) {
           const keep = [g.u8(S.answer), g.u16(S.block), g.u16(S.trigger), g.u8(S.abort), g.u8(S.who), g.u16(S.depth)] as const;
           g.moveTo(to, (b, f) => run(g, b, f));
           g.w8(S.answer, keep[0]); g.w16(S.block, keep[1]); g.w16(S.trigger, keep[2]); g.w8(S.abort, keep[3]); g.w8(S.who, keep[4]);
           if (!g.u16(S.moved)) g.w16(S.depth, keep[5]);
           g.w8(B.turned, 0);
-        } else if (sub === -13) skip(g, 'monsters are moved');
+        } else if (sub === -13) moveMonsters(g, from, to, (b, f) => run(g, b, f));
       }
       g.w8(B.redraw, 1);
       return;
@@ -183,7 +194,7 @@ function step(g: Game2, p: Cursor, op: number): void {
       const sub = p.s8();
       if (sub === -17) or32(g, flagAt(g), bit(p.u8()));
       else if (sub === -16) or32(g, S.globalFlags, bit(p.u8()));
-      else if (sub === -13) { p.skip(2); skip(g, 'a monster is changed'); }
+      else if (sub === -13) { const i = p.s8(); markMonster(g, i, p.s8()); }
       else if (sub === -28) g.w8(S.answer, 1);
       else if (sub === -47) g.w8(S.mark, 0);
       return;

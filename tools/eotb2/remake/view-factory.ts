@@ -11,6 +11,7 @@ import { paintParty } from './paint';
 import type { Eotb2View } from './engine';
 import { drawCreation } from './create-render';
 import type { CreateTables } from '../create-draw.ts';
+import { recolour, type MonsterOp } from '../scene.ts';
 import { parseGfx, type GfxJson } from './shell-entry';
 
 export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
@@ -90,8 +91,10 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
         const shape = v.shapes.get(op.ptr);
         if (!shape) continue;
         const src = { x: shape.x * 8, y: shape.y, w: shape.w * 8, h: shape.h }, sheet = gfx.pages[shape.page];
-        const small = op.scale && sheet ? shrinkPicture(sheet, src, op.scale) : null;
-        blit(scene, set, small?.page ?? sheet, small?.src ?? src, op.x, op.y, clip, op.mirror);
+        const look = op as MonsterOp;
+        const own = look.pal !== undefined && sheet ? recolour(sheet, src, look.pal) : sheet;
+        const small = op.scale && own ? shrinkPicture(own, src, op.scale) : null;
+        blit(scene, set, small?.page ?? own, small?.src ?? src, op.x, op.y, clip, op.mirror, false, look.tint === 'hit');
       }
       paint(scene, k);
       const text = (t: string, x: number, y: number, colour = '#fff', size = 6) => {
@@ -102,7 +105,7 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       };
       const box = (x: number, y: number, w: number, h: number, colour: string) => { c.fillStyle = colour; c.fillRect(x * k, y * k, w * k, h * k); };
       box(0, 177, 320, 23, '#000');
-      const lines = [...v.log, 'No monsters, spells or camp yet.'].slice(-3);
+      const lines = [...v.log, 'No fighting, spells or camp yet.'].slice(-3);
       lines.forEach((t, i) => text(t, 4, 178 + 7 * i, i === lines.length - 1 ? '#aaa' : '#fff', 6));
       if (v.talk) {
         box(0, 121, 320, 79, '#000');
