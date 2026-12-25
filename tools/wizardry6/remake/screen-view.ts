@@ -118,6 +118,7 @@ export function drawViewPixels(screen: W6Screen, px: Uint8Array): void {
     for (let b = 0; b < 8; b++) if ((px[y * 176 + xb * 8 + b]! >> p) & 1) v |= 0x80 >> b;
     screen.draw[p * PLANE + (32 + y) * 40 + 9 + xb] = v;
   }
+  screen.uncover(72, 32, 176, 112);
 }
 
 /** how the chest screen is shown: where the replay stops (chest-view.ts) and the 3D view behind the chest; the view is also WIZARD EYE's background */

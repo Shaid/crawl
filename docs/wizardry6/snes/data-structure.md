@@ -3535,6 +3535,17 @@ the BG1/BG3 layers (`snes-bg1-bg3`).
 
 ## 4. Text / font system
 
+
+#### 3.14.14 The mazes are the Amiga's (2026-12-25)
+
+Region origins agree on every level once the Amiga level origin is added (global x / y, north = +y), and all 9,536 region cells line up: the wall
+at bits 0-1 (north) equals the Amiga's wall A on 9,370 cells and bits 2-3 (east) wall B on 9,392; the feature code and its orientation agree but for
+some 200 cells, about 110 of them Amiga feature 7 (left out here) and the SNES's own fillers 13 / 14 on empty squares.
+
+So the remake can show the SNES walls in the Amiga game (`tools/wizardry6/remake/snes-walls.ts`): the SNES window for the square, with the Amiga's live
+walls and features written into it, through the view walk of 3.14.13. Wall styles and palettes stay the SNES's per region. Its view is 144 x 120, shown
+unscaled in the Amiga's 176 x 112 window: the top 8 rows cut, 16 columns black at each side. Check sheet: `tools/wizardry6/snes/render-wall-sheet.ts`.
+
 ### 4.1 Encoding — confirmed for short game-term strings
 
 Contrary to the initial assumption that this would need a fully custom

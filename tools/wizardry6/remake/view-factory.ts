@@ -32,6 +32,8 @@ import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
 import { W6CombatScene, VIEW_RECT, FRAME_MS } from './combat-view';
 import { recordRound, type RoundFrame } from './round-view';
 import { MonsterArt, checkIndex, layerOf, paintLayer, type ArtLayer } from './monster-art';
+import { SnesWalls, wallPalettes } from './snes-walls';
+import { extractPoolIndices, type LevelPalettesFile, type MazeWindowsFile, type Palette16, type ViewPiecesFile } from '../snes/view-model';
 import { W6ChestScene, type ChestReplay } from './chest-view';
 import { W6NpcScene, MeetingQueue, meetingEnd, npcTimeline, type NpcReplay } from './npc-view';
 import { W6SoundPlayer, sec9Files, DOOR_SOUNDS } from './sound';
@@ -116,10 +118,10 @@ const TICK_MS = 20;
 /** one pass of the rest screen's wait loop (hyp: the game runs it as fast as the machine does) */
 const REST_PASS_MS = 10;
 
-function show(g: CanvasRenderingContext2D, screen: W6Screen, layer?: ArtLayer | null): void {
+function show(g: CanvasRenderingContext2D, screen: W6Screen, layer?: ArtLayer | null, walls: Uint32Array | null = null): void {
   const idx = screen.indices(), frame = g.createImageData(320, 200);
   for (let i = 0; i < 320 * 200; i++) { const c = SCREEN_PALETTE[idx[i]!]!; frame.data[4 * i] = c.r; frame.data[4 * i + 1] = c.g; frame.data[4 * i + 2] = c.b; frame.data[4 * i + 3] = 255; }
-  if (layer) paintLayer(layer, idx, frame.data);
+  if (layer) paintLayer(layer, idx, frame.data, walls);
   g.putImageData(frame, 0, 0);
 }
 
@@ -149,25 +151,41 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
   let blinkN = 0, blinkAcc = 0, blinkSig = '', blinkOn = false;
   // in a fight: the monsters in the view window (combat-view.ts), on a layer over the engine state; dropped when the fight ends
   let scene: W6CombatScene | null = null;
-  // the monsters of the SNES version in the fights (monster-art.ts; remake addition, off by default): the user's own extracted pictures, fetched when wanted
-  const artBase = `${ctx.assetBase.replace(/\/amiga$/, '/snes')}/monsters`;
+  // the SNES version's monsters and walls (monster-art.ts, snes-walls.ts; remake addition, off by default): the user's own extracted pictures, fetched when wanted
+  const snesBase = ctx.assetBase.replace(/\/amiga$/, '/snes'), artBase = `${snesBase}/monsters`;
   const art = new MonsterArt(null, async r => {
     const p = await decodePNGToRGBA(`${artBase}/${r}.png`);
     return p ? { width: p.width, height: p.height, px: Uint8Array.from({ length: p.width * p.height }, (_, i) => p.rgba[4 * i]!) } : null;
   });
-  let artIds = '';
+  let artIds = '', walls: SnesWalls | null = null;
+  const loadWalls = async (): Promise<SnesWalls | null> => {
+    const [windows, pieces, palettes] = await Promise.all([tryFetchJSON<MazeWindowsFile>(`${snesBase}/dungeon/maze-windows.json`), tryFetchJSON<ViewPiecesFile>(`${snesBase}/dungeon/view-pieces.json`), tryFetchJSON<LevelPalettesFile>(`${snesBase}/dungeon/level-palettes.json`)]);
+    if (!windows || !pieces || !palettes) return null;
+    const [img, ...cols] = await Promise.all([decodePNGToRGBA(`${snesBase}/dungeon/${pieces.poolAtlas}`), ...wallPalettes(palettes).map(async (n): Promise<[number, Palette16 | undefined]> => [n, (await tryFetchJSON<{ colors: Palette16 }>(`${snesBase}/palettes/dungeon-region-${n}.json`))?.colors])]);
+    if (!img) return null;
+    return new SnesWalls({ windows, pieces, palettes, colours: new Map(cols.filter((c): c is [number, Palette16] => !!c[1])), pool: extractPoolIndices(img.rgba, img.width, img.height), poolW: img.width });
+  };
+  /** the SNES walls for what the 3D view shows now (the same pose and live maze the Amiga view is drawn from); null = the Amiga's */
+  const wallsNow = (): Uint32Array | null => {
+    if (!walls || !art.on) return null;
+    const st = ctx.state() as W6State, seen = shot ?? npcShot;
+    if (st.mode === 'create' || !st.pose) return null;
+    const p = doorAnim ? doorAnim.pose : seen?.pose ?? st.pose, lv = seen ? seen.pose.level : st.pose.level, origin = st.world.levels[lv]?.origin;
+    return p.level === lv && origin ? walls.picture({ level: lv, x: p.x + origin.x, y: p.y + origin.y, facing: p.facing, planes: seen ? seen.planes() : viewPlanes(st), origin }) : null;
+  };
   const setArt = async (on: boolean, tell = true): Promise<void> => {
-    if (on && !art.index) art.index = checkIndex(await tryFetchJSON<unknown>(`${artBase}/index.json`));
-    art.on = on && !!art.index; artIds = '';
+    if (on && !art.index) { const [ix, w] = await Promise.all([tryFetchJSON<unknown>(`${artBase}/index.json`), loadWalls().catch(() => null)]); art.index = checkIndex(ix); walls = w; }
+    art.on = on && !!art.index; artIds = ''; drawn = -1;
     if (!tell) return;
-    if (on && !art.index) { ctx.setStatus('SNES monsters: no pictures yet (npm run w6:snes:monsters)'); return; }
+    if (on && !art.index) { ctx.setStatus('SNES art: no pictures yet (npm run w6:snes:monsters)'); return; }
     ctx.store?.set('art', on ? 'snes' : 'amiga');
-    ctx.setStatus(on ? 'monsters: SNES pictures (F8: Amiga)' : 'monsters: Amiga pictures (F8: SNES)');
+    ctx.setStatus(on ? `SNES art${walls ? '' : ' (monsters only: npm run w6:snes:view, w6:snes:windows)'} (F8: Amiga)` : 'Amiga art (F8: SNES)');
   };
   const wanted = new URLSearchParams(globalThis.location?.search ?? '').get('w6art') ?? ctx.store?.get('art');
   if (wanted === 'snes') void setArt(true, false);
   // a resolved round playing on the combat screen (round-view.ts, game-rules 46): its pictures by scene step, from `t0` on the shell's clock. The engine is
   // already past it, so what follows (the next round's menu, the treasure) waits, and input only ends the delay under way
+  let roundWalls: Uint32Array | null = null;
   let playing: { frames: RoundFrame[]; steps: number; t0: number; at: number } | null = null;
   // in an NPC meeting: its picture, slides and pauses (npc-view.ts), on its own layer; kept after the meeting ends until its last command has played
   let npc: W6NpcScene | null = null, npcSig = '', npcMem: typeof chestMem = null;
@@ -258,16 +276,25 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
     const g = ctx.canvas.getContext('2d')!;
     const walkerRender = surface.render.bind(surface);
     // the walker's picture in the view window's cells: only those no higher window covers (the character sheet lies over the whole view)
-    const pasteView = () => { if (live) for (const c of shownCells(live.screen, live.windows.view)) g.drawImage(off, c.x, c.y, 8, 8, c.x, c.y, 8, 8); };
+    const wallCanvas = doc.createElement('canvas'), R = VIEW_RECT;
+    wallCanvas.width = R.w; wallCanvas.height = R.h;
+    let wallDrawn: Uint32Array | null = null;
+    const pasteView = () => {
+      if (!live) return;
+      const px = wallsNow();
+      if (px && px !== wallDrawn) { const wg = wallCanvas.getContext('2d')!, im = wg.createImageData(R.w, R.h); px.forEach((v, i) => { im.data[4 * i] = v & 255; im.data[4 * i + 1] = (v >> 8) & 255; im.data[4 * i + 2] = (v >> 16) & 255; im.data[4 * i + 3] = 255; }); wg.putImageData(im, 0, 0); wallDrawn = px; }
+      for (const c of shownCells(live.screen, live.windows.view)) if (px) g.drawImage(wallCanvas, c.x - R.x, c.y - R.y, 8, 8, c.x, c.y, 8, 8); else g.drawImage(off, c.x, c.y, 8, 8, c.x, c.y, 8, 8);
+    };
+    let framed: Uint32Array | null = null;
     /** the live screen to the canvas */
     const present = () => {
-      if (layer.version !== drawn || !frame) {
-        drawn = layer.version;
+      const behind = (scene || npc || chest) && !eye ? wallsNow() : null;
+      if (layer.version !== drawn || !frame || framed !== behind) {
+        drawn = layer.version; framed = behind;
         const idx = live!.screen.indices();
         frame = g.createImageData(320, 200);
         for (let i = 0; i < 320 * 200; i++) { const c = SCREEN_PALETTE[idx[i]!]!; frame.data[4 * i] = c.r; frame.data[4 * i + 1] = c.g; frame.data[4 * i + 2] = c.b; frame.data[4 * i + 3] = 255; }
-        const l = scene ? layerOf(art, live!.screen, live!.windows.view) : null;
-        if (l) paintLayer(l, idx, frame.data);
+        if (behind || (scene && art.shown)) paintLayer(layerOf(scene ? art : null, live!.screen, live!.windows.view), idx, frame.data, behind);
       }
       g.putImageData(frame, 0, 0);
     };
@@ -354,6 +381,7 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
       const snapshot = evs.some(e => e.what === 'round-clock') ? takeRoundSnapshot(ctx.state() as W6State) : undefined;
       if (snapshot && live) {
         const rec = recordRound(ctx.state() as W6State, snapshot, viewIndices(off), undefined, art.on ? art : null);
+        roundWalls = wallsNow();
         if (rec) playing = { frames: rec.frames, steps: rec.steps, t0: clock, at: 0 };
       }
       if (playing) {
@@ -364,7 +392,7 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
           walkerRender(view, fr);
           while (playing.at + 1 < playing.frames.length && playing.frames[playing.at + 1]!.step <= step) playing.at++;
           live.screen.disp.set(playing.frames[playing.at]!.disp);
-          show(g, live.screen, playing.frames[playing.at]!.layer);
+          show(g, live.screen, playing.frames[playing.at]!.layer, art.on ? roundWalls : null);
           return;
         }
         playing = null;

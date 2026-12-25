@@ -29,8 +29,8 @@ export interface MonsterArtIndex {
 /** a record's sheet: one byte a pixel, the colour's number in its 32-colour palette (0 = clear) */
 export interface ArtSheet { width: number; height: number; px: Uint8Array }
 
-/** what is over the view window: colour (0xAABBGGRR, 0 = nothing) and which 8 x 8 cells of the window no other window covers */
-export interface ArtLayer { rgba: Uint32Array; under: Uint8Array; cells: Uint8Array }
+/** what is over the view window: the figures' colours (0xAABBGGRR, 0 = nothing), the picture they stand in front of, which 8 x 8 cells of the window no other window covers, and where the game's own pictures lie on the 3D view (1) */
+export interface ArtLayer { rgba: Uint32Array | null; under: Uint8Array; cells: Uint8Array; cover: Uint8Array }
 
 export function checkIndex(j: unknown): MonsterArtIndex | null {
   const i = j as MonsterArtIndex | null;
@@ -55,7 +55,7 @@ export class MonsterArt implements W6MonsterSkin {
   /** the animations' clock, ms */
   now = 0;
   /** the layer as last put on the display (a new object only when it changed) */
-  shown: { rgba: Uint32Array; under: Uint8Array } | null = null;
+  shown: Uint32Array | null = null;
   private work = new Uint32Array(W * H);
   private any = false;
   /** switched on; off, every monster is the game's own picture */
@@ -79,11 +79,9 @@ export class MonsterArt implements W6MonsterSkin {
 
   begin(): void { this.work.fill(0); this.any = false; }
 
-  present(c: W6SceneCtx): void {
+  present(): void {
     if (!this.any) { this.shown = null; return; }
-    const under = viewOf(c.draw), s = this.shown;
-    if (s && s.rgba.every((v, i) => v === this.work[i]) && s.under.every((v, i) => v === under[i])) return;
-    this.shown = { rgba: this.work.slice(), under };
+    if (!this.shown?.every((v, i) => v === this.work[i])) this.shown = this.work.slice();
   }
 
   /** the frame of `record` at the clock, for the figure in formation cell `cell` (each cell starts elsewhere in the animation, as the game's random start does) */
@@ -140,18 +138,20 @@ export class MonsterArt implements W6MonsterSkin {
   }
 }
 
-/** the layer as it lies on `screen` now */
-export function layerOf(art: MonsterArt, screen: W6Screen, view: W6Win): ArtLayer | null {
-  if (!art.shown) return null;
+/** the layer as it lies on `screen` now (`art` null: no figures of this set, only what is known of the game's own) */
+export function layerOf(art: MonsterArt | null, screen: W6Screen, view: W6Win): ArtLayer {
   const cells = new Uint8Array((W / 8) * (H / 8));
   for (let y = 0; y < H / 8; y++) for (let x = 0; x < W / 8; x++) cells[y * (W / 8) + x] = screen.owns(view, X0 / 8 + x, Y0 / 8 + y) ? 1 : 0;
-  return { ...art.shown, cells };
+  const cover = new Uint8Array(W * H);
+  for (let i = 0; i < cover.length; i++) { const x = X0 + (i % W); cover[i] = (screen.shownCover[(Y0 + Math.floor(i / W)) * 40 + (x >> 3)]! >> (7 - (x & 7))) & 1; }
+  return { rgba: art?.shown ?? null, under: viewOf(screen.shown), cells, cover };
 }
 
-/** put the layer over a 320 x 200 RGBA picture whose colour numbers are `idx`: only where the view window is on top and still shows the picture the figures stood in front of */
-export function paintLayer(l: ArtLayer, idx: Uint8Array, out: Uint8ClampedArray): void {
+/** put the layer over a 320 x 200 RGBA picture whose colour numbers are `idx`: only where the view window is on top and still shows the picture the figures stood in
+ * front of. `walls` (snes-walls.ts): another picture for the 3D view, shown where neither figures nor the game's own pictures are */
+export function paintLayer(l: ArtLayer, idx: Uint8Array, out: Uint8ClampedArray, walls: Uint32Array | null = null): void {
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = y * W + x, v = l.rgba[i]!, o = (Y0 + y) * 320 + X0 + x;
+    const i = y * W + x, v = l.rgba?.[i] || (walls && !l.cover[i] ? walls[i]! : 0), o = (Y0 + y) * 320 + X0 + x;
     if (!v || !l.cells[(y >> 3) * (W / 8) + (x >> 3)] || idx[o] !== l.under[i]) continue;
     out[4 * o] = v & 0xff; out[4 * o + 1] = (v >> 8) & 0xff; out[4 * o + 2] = (v >> 16) & 0xff;
   }

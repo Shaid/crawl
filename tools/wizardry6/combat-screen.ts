@@ -11,7 +11,7 @@
  * text come from the caller (the user's files).
  */
 import type { W6Screen, W6Win, W6PlayWindows } from './screen';
-import { printMessage } from './screen';
+import { coverOf, printMessage } from './screen';
 
 export interface W6Bytes {
   u8(a: number): number; w8(a: number, v: number): void; u16(a: number): number; w16(a: number, v: number): void; u32(a: number): number;
@@ -502,6 +502,7 @@ export function drawCels(bank: W6PicBank, slot: number, x: number, y: number, cl
   let d6: number, d7: number, at: number;
   const yy = (y & 0xffff) * 40;
   if (sx >= 0) { d6 = sx & 7; d7 = 8 - d6; at = yy + (sx >> 3); } else { const nx = -sx; d7 = nx & 7; d6 = 8 - d7; at = yy - 1 - (nx >>> 3); }
+  const cov = coverOf.get(draw);
   const put = (p: number, i: number, keep: number, v: number) => { if (i >= 0 && i < plane) { const o = p * plane + i; draw[o] = (draw[o]! & keep) | v; } };
   let tb = 0;
   for (let ty = 0; ty < H; ty++, at += 320) for (let tx = 0; tx < W; tx++, tb += 32) {
@@ -511,6 +512,7 @@ export function drawCels(bank: W6PicBank, slot: number, x: number, y: number, cl
       const t = work[tb + r]! & work[tb + 8 + r]! & work[tb + 16 + r]! & work[tb + 24 + r]!;
       const v = 0xff00 | t;
       const kr = ((v >>> d6) | (v << (16 - d6))) & 0xff, kl = ((v << d7) | (v >>> (16 - d7))) & 0xff;
+      if (cov) { if (a2 >= 0) cov[a2] = cov[a2]! | (~kr & 0xff); if (a2 >= -1) cov[a2 + 1] = cov[a2 + 1]! | (~kl & 0xff); }
       for (let p = 0; p < 4; p++) {
         const s = work[tb + p * 8 + r]! & ~t & 0xff;
         put(p, a2, kr, d6 >= 8 ? 0 : s >> d6);

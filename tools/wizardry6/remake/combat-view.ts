@@ -93,6 +93,7 @@ export class W6CombatScene {
               for (let b = 0; b < 8; b++) if ((px[y * R.w + xb * 8 + b]! >> p) & 1) v |= 0x80 >> b;
               d[p * PLANE + (R.y + y) * 40 + (R.x >> 3) + xb] = v;
             }
+            t.screen.uncover(R.x, R.y, R.w, R.h);
           }
           this.mem.w16(A4 + D.rows, frontRows(this.st));
         },

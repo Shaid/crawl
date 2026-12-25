@@ -119,7 +119,7 @@ const PENDING_MS = 600;
 export interface W6Surface {
   /** nothing the game is inside of (a message, a door opening, a round playing) */
   free(): boolean;
-  /** the monsters' picture set in fights (monster-art.ts), when there is a choice */
+  /** the picture set of walls and monsters (monster-art.ts, snes-walls.ts), when there is a choice */
   art?: { on(): boolean; set(on: boolean): void };
   /** the play screen is up as a shared screen may stand for it (no meeting, no picture) */
   up(): boolean;

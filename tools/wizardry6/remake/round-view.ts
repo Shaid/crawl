@@ -32,7 +32,7 @@ const same = (a: Uint8Array, b: Uint8Array): boolean => { for (let i = 0; i < a.
  * null when the user's files lack the screen's graphics. `view` is the 3D view's colour indices (176 x 112) the fight stands in front of.
  * `onStep` (tests) sees the display and generator as each step starts. `end` is the state the copy reached.
  */
-export function recordRound(st: W6State, snap: RoundSnapshot, view: Uint8Array | null, onStep?: (disp: Uint8Array, rng: readonly number[]) => void, art?: MonsterArt | null):
+export function recordRound(st: W6State, snap: RoundSnapshot, view: Uint8Array | null, onStep?: (disp: Uint8Array, rng: readonly number[]) => void, art?: MonsterArt | null, layers = !!art):
   { frames: RoundFrame[]; steps: number; end: W6State } | null {
   const f = st.world.screenFiles;
   if (!f) return null;
@@ -60,14 +60,14 @@ export function recordRound(st: W6State, snap: RoundSnapshot, view: Uint8Array |
   if (allies) allyRestore(screen, windows, cw);
 
   let boxes: readonly Uint8Array[] = party.map((p) => p.rec);
-  const layerNow = (): ArtLayer | null => (art ? layerOf(art, screen, windows.view) : null);
-  const frames: RoundFrame[] = [{ step: 0, disp: screen.disp.slice(), party: boxes, ...(art ? { layer: layerNow() } : {}) }];
+  const layerNow = (): ArtLayer | null => (layers ? layerOf(art ?? null, screen, windows.view) : null);
+  const frames: RoundFrame[] = [{ step: 0, disp: screen.disp.slice(), party: boxes, ...(layers ? { layer: layerNow() } : {}) }];
   let steps = 0, shown = art?.shown ?? null;
   const from = art?.now ?? 0;
   const keep = (): void => {
     if (same(frames[frames.length - 1]!.disp, screen.disp) && (!art || art.shown === shown)) return;
     shown = art?.shown ?? null;
-    frames.push({ step: steps, disp: screen.disp.slice(), party: boxes, ...(art ? { layer: layerNow() } : {}) });
+    frames.push({ step: steps, disp: screen.disp.slice(), party: boxes, ...(layers ? { layer: layerNow() } : {}) });
   };
   const text = new (class extends W6RoundText {
     override box(i: number, struck = false): void { super.box(i, struck); boxes = boxes.map((r, k) => (k === i ? this.record(i) : r)); }

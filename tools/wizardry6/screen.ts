@@ -47,6 +47,11 @@ export class W6Fonts {
   copy(): W6Fonts { const c = new W6Fonts(); c.mem.set(this.mem); return c; }
 }
 
+/**
+ * Remake addition (not the game's): one bit a pixel for each drawing BitMap, set where the cel drawer (combat-screen.ts `drawCels`) put a picture, so that the shell
+ * can tell a figure from the 3D view behind it (remake/monster-art.ts). Nothing of the game reads it.
+ */
+export const coverOf = new WeakMap<Uint8Array, Uint8Array>();
 export class W6Screen {
   /** display BitMap, 4 planes of 40 x 200 bytes */
   readonly disp = new Uint8Array(4 * PLANE);
@@ -57,7 +62,11 @@ export class W6Screen {
   /** LAB_00CB: inverse flag of the next text glyph */
   private inverse = false;
   readonly fonts: W6Fonts;
-  constructor(fonts: W6Fonts) { this.fonts = fonts; }
+  /** the cover bits of `draw`; and, as last presented, the cover bits and the picture */
+  readonly cover = new Uint8Array(PLANE); readonly shownCover = new Uint8Array(PLANE); readonly shown = new Uint8Array(4 * PLANE);
+  constructor(fonts: W6Fonts) { this.fonts = fonts; coverOf.set(this.draw, this.cover); }
+  /** the 3D view was drawn again over this rectangle (pixels, x and w in eights) */
+  uncover(x: number, y: number, w: number, h: number): void { for (let r = y; r < y + h; r++) this.cover.fill(0, r * 40 + (x >> 3), r * 40 + ((x + w) >> 3)); }
 
   private index(win: W6Win): number { const i = this.list.indexOf(win); return i < 0 ? 0 : i + 1; }
 
@@ -290,8 +299,9 @@ export class W6Screen {
   present(win: W6Win): void {
     for (let p = 0; p < 4; p++) for (let r = win.y * 8; r < (win.y + win.h) * 8; r++) {
       const o = p * PLANE + r * 40 + win.x;
-      this.disp.set(this.draw.subarray(o, o + win.w), o);
+      this.disp.set(this.draw.subarray(o, o + win.w), o); this.shown.set(this.draw.subarray(o, o + win.w), o);
     }
+    for (let r = win.y * 8; r < (win.y + win.h) * 8; r++) { const o = r * 40 + win.x; this.shownCover.set(this.cover.subarray(o, o + win.w), o); }
   }
 
   /** LAB_0066 (CODE+0xbba): fill with the divider tile (28 in the row-18 window, else 30) of font 3 and draw */

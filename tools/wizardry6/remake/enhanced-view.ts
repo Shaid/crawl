@@ -21,8 +21,8 @@ export async function createW6EnhancedView(ctx: ViewContext, original: (ctx: Vie
   const orig = await original({ ...ctx, canvas: off }), g = ctx.canvas.getContext('2d')!, styleWas = ctx.canvas.style.imageRendering;
   const src = new W6GameSource({ state: () => ctx.state() as W6State, surface: orig.shared, assist: wantsAssist(ctx) }), screens = new SharedScreens(src);
   screens.assist = src.assist; screens.frameHeight = SHARED_H; screens.toolRow = true;
-  const monsters = orig.shared.art;
-  if (monsters) screens.switches = () => [{ id: 'art', label: monsters.on() ? 'SNES monsters' : 'Amiga monsters', tip: monsters.on() ? 'Monsters as the SNES version draws them. Press for the Amiga pictures (F8).' : 'Monsters as the Amiga version draws them. Press for the SNES pictures (F8).', on: monsters.on() }];
+  const artSwitch = orig.shared.art;
+  if (artSwitch) screens.switches = () => [{ id: 'art', label: artSwitch.on() ? 'SNES art' : 'Amiga art', tip: artSwitch.on() ? 'Walls and monsters as the SNES version draws them. Press for the Amiga pictures (F8).' : 'Walls and monsters as the Amiga version draws them. Press for the SNES pictures (F8).', on: artSwitch.on() }];
   let on = wantsEnhanced(ctx), up = false;
   const art = new Map<string, HTMLCanvasElement | null>();
   const image = (name: string): CanvasImageSource | null => {
@@ -54,7 +54,7 @@ export async function createW6EnhancedView(ctx: ViewContext, original: (ctx: Vie
       if (!up) { src.cancel(); orig.pointer(e); return; }
       const out = screens.pointer(e, performance.now());
       if (out.original) toggle();
-      if (out.switched === 'art') monsters?.set(!monsters.on());
+      if (out.switched === 'art') artSwitch?.set(!artSwitch.on());
       if (out.assist !== undefined) { screens.assist = src.assist = out.assist; ctx.store?.set('assist', out.assist ? 'on' : 'off'); }
     },
     key(e) {

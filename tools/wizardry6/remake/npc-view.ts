@@ -143,6 +143,7 @@ export class W6NpcScene {
             for (let b = 0; b < 8; b++) if ((px[y * R.w + xb * 8 + b]! >> p) & 1) v |= 0x80 >> b;
             d[p * PLANE + (R.y + y) * 40 + (R.x >> 3) + xb] = v;
           }
+          t.screen.uncover(R.x, R.y, R.w, R.h);
         },
         present: () => { const t = this.target; if (t && !this.covered()) t.screen.present(t.windows.view); },
         sound: n => { this.sounds.push(n); this.onSound?.(n); },
