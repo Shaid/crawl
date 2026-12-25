@@ -192,7 +192,7 @@ export function makeSolver(dir: string, seed: number) {
     for (let i = 0; i < 400; i++) {
       if (!alive() || st.g.u16(A.level) !== level) return false;
       if (screens()) continue;
-      if (fight()) { if (++fights > 150) return false; i--; continue; }
+      if (fight()) { if (++fights > 150) return false; rested = false; i--; continue; }     // a hurt party rests after each fight
       if (!rested && [0, 1, 2, 3].some(c => up(c) && hp(c) * 2 < max(c))) { rested = true; rest(); continue; }
       const here = st.g.u16(A.party);
       if (here === to) return true;
@@ -400,7 +400,7 @@ export function makeSolver(dir: string, seed: number) {
         if (r.size > width) { width = r.size; widest = eng.save(st); wide = chain; }
         // a thing a script asks for, newly in the party's hands, is worth going on from though it shows no new square
         const inHand = new Set<number>();
-        for (let c = 0; c < 4; c++) for (let k2 = 0; k2 < SLOTS; k2++) { const it = st.g.u16(chr(c) + INV + 2 * k2); if (it && types().includes(typeOf(it))) inHand.add(kindOf(it)); }
+        for (let c = 0; c < 4; c++) for (let k2 = 0; k2 < SLOTS; k2++) { const it = st.g.u16(chr(c) + INV + 2 * k2); if (it && types().includes(typeOf(it))) inHand.add(it); }
         const score = fresh * 4 + r.size + flags * 20 + inHand.size * 40 - times * 15 - chain.length;
         open.push({ save: eng.save(st), chain, score });
         if (fresh) {

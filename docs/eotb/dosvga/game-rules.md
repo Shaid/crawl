@@ -536,3 +536,16 @@ table's types 7 to 9 have null handlers in the program and no level uses them.
   thrown at a wall switch moves it; a fallen party gets the program's words in a box over the picture (the box's layout
   is the remake's), from which a new game or a saved one goes on.
 - After a game over the shell stops autosaving (`Engine.over`), so the last autosave from before it stays.
+
+## 24. Round 19: what stopped the finder below level 3 (no route is written here)
+
+- The steps on level 3 that the way on needs were done by hand in the engine and in `EOB.EXE` (222e:0933) on the same
+  states, item and experience routines live: every byte the click changes agrees, apart from the two the harness's own
+  set-up makes. No fault of the port was found there.
+- The finder's faults: it counted several identical things a script asks for as one, so gathering them scored nothing;
+  it rested once per walk only. Both are changed in `solver.ts`. Its party is also weak by then; the hand-run steps
+  were done with hit points topped up, which a player cannot do.
+- Level 4's maze-changing scripts agree with the original in 276 runs on varied states. The way down there has not been
+  walked; a bounded walk through the engine's commands (220,000 states) did not find it.
+- To overlay the port's data segment on the oracle's, poke only the bytes the game changed (the load image holds the
+  relocated far pointers) and set the script pointer at DS:8DCA.
