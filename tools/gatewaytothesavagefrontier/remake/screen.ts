@@ -37,7 +37,7 @@ export function prompt(wait: View['wait'], typed: string): string {
     case 'member': return 'Who?';
     case 'sheet': return '';
     case 'camp': return '';
-    case 'party': return 'What will the party do?';
+    case 'party': return '';
     case 'stub': return `Not in the remake yet: ${wait.what}. Press Return to go on.`;
     default: return '';
   }

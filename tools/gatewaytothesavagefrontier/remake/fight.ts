@@ -684,7 +684,7 @@ export interface FightView {
 /** 0x32930: which pictures a party member is made of and their colours */
 function figure(f: Fight, i: number, x: number, y: number, data: Uint8Array): Figure {
   const person = f.who[i], r = f.fighters[i].record, left = f.fighters[i].combat[C.facing] > 3;
-  if (person.monster) return { x, y, left, monster: person.picture };
+  if (person.monster || person.picture !== undefined) return { x, y, left, monster: person.picture };
   // the pictures of the taller ones ("T") follow 64 later
   const tall = data[0x7ffe - 0x5de5 + r[0x148]] === 'T'.charCodeAt(0) ? 64 : 0;
   const colours: [number, number][] = [];

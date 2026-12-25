@@ -10,7 +10,7 @@
  *
  * A dungeon fight is remake/fight.ts.
  *
- * Not ported: companions, identifying, timed
+ * Not ported: identifying, timed
  * effects. Each says so when a script reaches it, and the script goes on (a stand-in of ours, not
  * the game's behaviour).
  */
@@ -28,6 +28,8 @@ import { passClock, type Unported } from '../camp.ts';
 import { lookAhead } from '../overland.ts';
 import { doorAt } from '../view.ts';
 import { choose as fightChoose, direct as fightDirect, fightView, options as fightOptions, restoreFight, saveFight, startFight, type Fight, type FightView } from './fight.ts';
+import { changeUp, join, leave } from '../companion.ts';
+import { levelValues } from '../training.ts';
 import { recalculate, sheetValues } from '../items.ts';
 import { partyChoose, partyMenu, type PartyContext, type PartyWait } from './training-screen.ts';
 import { campChoose, campOptions, campRows, campView, openCamp, type CampContext, type CampWait } from './camp-screen.ts';
@@ -254,6 +256,33 @@ function partyContext(s: State): PartyContext {
   };
 }
 
+/** the script's copy of the party, after members came or went */
+function partyChanged(s: State): void {
+  s.mem.members = s.members.map((c) => c.record);
+  membersOf(s);
+  setWord(s, 0x7f3e, s.members.length);
+  if (s.members.length) s.mem.record = s.members[s.current].record;
+}
+
+function dropCurrent(s: State, ev: Ev[]): void {
+  say(s, ev, `${nameOf(s.members[s.current].record)} leaves the party.`, 'line');
+  s.current = leave(s.members, s.current);
+  partyChanged(s);
+  // nobody left is the end of the road
+  if (!s.members.length) s.over = 'no one in the party is left';
+}
+
+function joinParty(s: State, ev: Ev[], id: number, morale: number): void {
+  const stored = s.world.game.json.monsters;
+  const file = (from: Record<string, string>) => (from[String(id)] ? fromBase64(from[String(id)]) : undefined);
+  const cha = file(stored.cha);
+  const before = s.members.length;
+  s.current = join(s.members, s.current, id, morale, cha && { cha, itm: file(stored.itm), spc: file(stored.spc) },
+    (c) => levelValues(c.record, c.items, exeData(s.world)), (c) => refresh(sheetContext(s), c));
+  partyChanged(s);
+  if (s.members.length > before) say(s, ev, `${nameOf(s.members[s.current].record)} joins the party.`, 'line');
+}
+
 /** a part that is not ported: say so and wait, so the player sees it happen */
 function stub(s: State, ev: Ev[], what: string): void {
   ev.push({ type: 'unported', what });
@@ -283,8 +312,14 @@ function campContext(s: State): CampContext {
   };
 }
 
+const vmLists = new WeakMap<State, VmMember[]>();
+/** the party as the script machine sees it: one list, refreshed in place so a running script sees who came and went */
 function membersOf(s: State): VmMember[] {
-  return s.members.map((c) => ({ record: c.record, items: c.items, effects: c.effects.map((e) => e[0]) }));
+  let list = vmLists.get(s);
+  if (!list) vmLists.set(s, list = []);
+  list.length = 0;
+  list.push(...s.members.map((c) => ({ record: c.record, items: c.items, effects: c.effects.map((e) => e[0]) })));
+  return list;
 }
 
 function hostFor(s: State, ev: Ev[]): VmHost {
@@ -319,7 +354,12 @@ function hostFor(s: State, ev: Ev[]): VmHost {
           return;
         case 'pickMember':
           if (s.members[n(0)]) s.current = n(0);
-          if (n(1)) notYet('dropping a marked member');
+          // bit 7: a member the script marked (name and status cells written 0) is dropped (0x2CB88)
+          if (n(1) && s.mem.globals.flag7C00 && s.mem.globals.flag7D00) {
+            s.mem.globals.flag7C00 = 0;
+            s.mem.globals.flag7D00 = 0;
+            dropCurrent(s, ev);
+          }
           return;
         case 'print':
         case 'printPage':
@@ -393,10 +433,10 @@ function hostFor(s: State, ev: Ev[]): VmHost {
           s.monsters.push({ id: n(0) & 0xff, count: Math.max(1, n(1) & 0xff), picture: n(2) & 0xff });
           return;
         case 'addCompanion':
-          notYet('a companion joining');
+          joinParty(s, ev, n(0) & 0xff, n(1) & 0xff);
           return;
         case 'dropMember':
-          notYet('a member leaving');
+          dropCurrent(s, ev);
           return;
         case 'treasure': {
           const dice = (count: number, sides: number) => {
@@ -440,6 +480,7 @@ function engineCall(s: State, ev: Ev[], call: number): void {
   const g = s.mem.globals;
   switch (call) {
     case 0x0809: s.wait = { kind: 'key' }; return;
+    case 0x080f: changeUp(s.members[s.current].record, exeData(s.world)); return;
     case 0x080c: s.wait = { kind: 'yesno' }; return;
     case 0x2e10: s.picture = null; see(s); return;
     case 0xc018: see(s); return;
@@ -817,7 +858,7 @@ function emptyMemory(members: Character[], globals: ScriptGlobals, s: () => Stat
   };
 }
 
-const copy = (c: Character): Character => ({ record: c.record.slice(), items: c.items.map((i) => i.slice()), effects: c.effects.map((e) => e.slice()) });
+const copy = (c: Character): Character => ({ record: c.record.slice(), items: c.items.map((i) => i.slice()), effects: c.effects.map((e) => e.slice()), ...(c.picture === undefined ? {} : { picture: c.picture }) });
 
 export interface NewGameOptions { party?: 'stand-in' }
 
@@ -862,7 +903,7 @@ function save(s: State): Uint8Array {
     engine: ENGINE_ID, version: SAVE_VERSION, rng: s.rng,
     area: words(s.mem.area), party: words(s.mem.party), temp: words(s.mem.temp), script: scriptChanges(s),
     globals: s.mem.globals,
-    members: s.members.map((c) => ({ record: toBase64(c.record), items: c.items.map(toBase64), effects: c.effects.map(toBase64) })),
+    members: s.members.map((c) => ({ record: toBase64(c.record), items: c.items.map(toBase64), effects: c.effects.map(toBase64), picture: c.picture })),
     current: s.current, record: s.members.findIndex((c) => c.record === s.mem.record),
     vm: s.vm, running: s.running, tasks: s.tasks, block: s.block, map: s.map,
     planes: s.planes ? toBase64(s.planes) : null, walls: s.walls, offers: s.offers, searchKept: s.searchKept,
@@ -876,8 +917,8 @@ function save(s: State): Uint8Array {
 function restore(world: World, data: Uint8Array): State {
   const j = JSON.parse(new TextDecoder().decode(data));
   if (j.engine !== ENGINE_ID || (j.version !== 1 && j.version !== SAVE_VERSION)) throw new Error('not a save of this game and version');
-  const members: Character[] = j.members.map((m: { record: string; items: string[]; effects: string[] }) => ({
-    record: fromBase64(m.record), items: m.items.map(fromBase64), effects: m.effects.map(fromBase64),
+  const members: Character[] = j.members.map((m: { record: string; items: string[]; effects: string[]; picture?: number }) => ({
+    record: fromBase64(m.record), items: m.items.map(fromBase64), effects: m.effects.map(fromBase64), ...(m.picture === undefined ? {} : { picture: m.picture }),
   }));
   const s: State = {
     world, rng: j.rng, mem: null as unknown as ScriptMemory, members, current: j.current, vm: j.vm,
@@ -948,7 +989,7 @@ const coverage = (): CoverageRow[] => [
   { area: 'other spells, most effect moments, clouds, turning undead, item use', grade: 'open' },
   { area: 'money, buying, selling, appraising, random treasure, temple services', grade: 'harness' },
   { area: 'shop, temple, vault and treasure menus; the vault kept in the save', grade: 'stub', note: 'our own' },
-  { area: 'identifying, companions, effects, sound', grade: 'open' },
+  { area: 'identifying, effects, sound', grade: 'open' },
 ];
 
 /** `data`: the extracted files (amiga/export-engine.ts); null: detection only */

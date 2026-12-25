@@ -72,7 +72,7 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
       inFight = !!v.fight;
       const wait = v.wait;
       // --dump DIR: keep a save at the first spell choice and the first shop, to look at in a browser
-      const moment = wait?.kind === 'fight' && v.fight!.asking === 'turn' && v.outdoor ? 'outdoor-fight' : wait?.kind === 'fight' && v.fight!.asking === 'turn' && wait.options?.includes('Cast') ? 'cast' : wait?.kind === 'trade' ? (s.wait as { place: string }).place : null;
+      const moment = wait?.kind === 'fight' && v.fight!.asking === 'turn' && v.outdoor ? 'outdoor-fight' : wait?.kind === 'fight' && v.fight!.asking === 'turn' && v.fight!.dungeon ? 'dungeon-fight' : wait?.kind === 'party' && wait.options?.includes('Train') ? 'training' : wait?.kind === 'fight' && v.fight!.asking === 'turn' && wait.options?.includes('Cast') ? 'cast' : wait?.kind === 'trade' ? (s.wait as { place: string }).place : null;
       if (dump && moment && !dumped.has(moment)) {
         dumped.add(moment);
         writeFileSync(`${dump}/${moment}.save`, engine.save(s));

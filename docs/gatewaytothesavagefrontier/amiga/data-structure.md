@@ -584,7 +584,7 @@ and `0x7EE1` = 0xFF.
 | engine call `0x080C` | yes / no; flags compare the key with `N` |
 | menuDown `0x15` | stores the line's number from 0 (**code**) |
 | showEncounter `0x0C` | word `0x7EC0` = distance, `0x7EC1` = the lesser of it and the open squares ahead, at most 2 (**code**) |
-| engine calls | `0x0809` wait for a key, `0x2E10` redraw, `0xC01E` party one square forward, `0xC018` wall seen, `0x6803` next picture frame, `0xB200` sound, `0x080F` money change for the current member (**code**) |
+| engine calls | `0x0809` wait for a key, `0x2E10` redraw, `0xC01E` party one square forward, `0xC018` wall seen, `0x6803` next picture frame, `0xB200` sound, `0x080F` money change for the current member (23.4) |
 
 ## 12. Character values and items (2026-12-25)
 
@@ -1027,3 +1027,25 @@ kind 4 in 200 cases.
   after them. **Deliberate change**: we stop at the fifth.
 - Not compared: the screens and their order of text, which member the game's
   picker offers.
+
+### 23.4 Companions and routine 0x80F (**confirmed**, `oracle/companion.py`)
+
+- Script command 0x36 (`0x2E27C`, `0x3372E`, `0x34076`): with party word
+  `0x7F3E` at most 7, the monster's record, items and effects are read (no
+  difficulty scaling), `+0x127` gets its number, `+0x147` the lowest free icon
+  slot 0..8; with `+0xF7` above 0x7F the level values are recomputed
+  (`0x45186`); it becomes the current member. Then `+0xF7` = `morale / 2 |
+  0x80` and `0x29300`. With a full party nobody joins, but the morale byte and
+  the recalculation still hit the current member (the game's; kept).
+- Command 0x3E (`0x2E60A`, `0x2B2FA`): the current member is unlinked with its
+  items, the one before it becomes current.
+- Command 0x0A with bit 7 drops the chosen member when the script has written 0
+  to both its name cell (`0x7C00`) and status cell (`0x7D00`) (`0x2CB88`,
+  **code**, not harnessed).
+- Engine routine 0x80F (`0x36260`): the current member's coins of each of the
+  first four kinds become the next kind at the rates at A4-`0x5DDA`; weight
+  follows. It is money changing only.
+- In fights and shares a member with `+0xF7` of 0x80 or more is run by the
+  computer (19.2), gets no share when coins are shared and takes its own part
+  of a treasure first (`0x3AA60`, section 20). The companion's combat figure is
+  its monster picture (our reading of `0x3372E`, **code**).

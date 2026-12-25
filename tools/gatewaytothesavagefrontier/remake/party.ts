@@ -13,7 +13,13 @@ import type { FileSet } from '../../remake/engine.ts';
 export const ITEM_SIZE = 0x42;
 export const EFFECT_SIZE = 10;
 
-export interface Character { record: Uint8Array; items: Uint8Array[]; effects: Uint8Array[] }
+export interface Character {
+  record: Uint8Array;
+  items: Uint8Array[];
+  effects: Uint8Array[];
+  /** a companion's picture in Cpic */
+  picture?: number;
+}
 
 const long = (b: Uint8Array, o: number) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
 const s8 = (v: number) => (v << 24) >> 24;
