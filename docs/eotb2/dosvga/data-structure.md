@@ -679,16 +679,28 @@ three files now byte-exact confirmed). **Wired into the extractor
 
 ITEM.DAT: u16 count, records, u16 name count, names. The loader (0x68BE2) marks all 600 records free first.
 
-**Character records**, as far as items need them: six of 0x159 bytes from DS:E608.
+**Character records:** six of 0x159 bytes from DS:E608.
 
 | Offset | What | Grade |
 |---|---|---|
-| +1 | bit 0: in the party | harness (identify, steal) |
-| +2 | name | code (message routine) |
-| +0xDD | 27 words carried: 0 and 1 the hands; 16 (+0xFD) is the list head of the quiver | harness for the slots' use by identify and steal; the hands code |
+| +0x00 | member number | harness (gear) |
+| +0x01 | bit 0: in the party | harness |
+| +0x02 | name (empty: no member, for the menus) | harness (menus) |
+| +0x0D..+0x1A | STR, percentile, INT, WIS, DEX, CON, CHA, each twice: now and to return to | harness |
+| +0x1B, +0x1D | hit points and most, words | harness |
+| +0x1F | armour class | harness at the roll (10 + DEX adjustment); the later recalculation (1F55:0CF7) is not ported |
+| +0x21 | sex and race, 0..11 | harness |
+| +0x22 | class, 0..14 | harness |
+| +0x23 | alignment, 0..8 (6 and up evil) | harness (menus) |
+| +0x25 | food, 100 | harness |
+| +0x26 | three levels | harness |
+| +0x29 | three dwords of experience | harness |
+| +0x89 | priest spell byte (a new caster's: 0x1D) | harness write; meaning not decoded |
+| +0xD9 | dword, a new mage's 0x00081CB6 | harness write; meaning not decoded |
+| +0xDD | 27 words carried: 0 and 1 the hands; 16 (+0xFD) the list head of the quiver | harness (gear, identify, steal) |
 
-DS:9317 is the current member; DS:EE3A what the right half of the screen shows (0 the party panel). The rest of the
-record is not mapped.
+The portrait number and the rest of the record are not mapped. DS:9317 is the current member; DS:EE3A what the right
+half of the screen shows (0 the party panel).
 
 ## Not extracted this session (remaining open items)
 

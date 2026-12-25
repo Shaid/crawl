@@ -79,7 +79,9 @@ Door leaves and buttons, decorations, the wall of force and the compass (`tools/
 Round 4: items (2026-12-26): floor and niches, the pointer, the script's questions and instructions about them
 (`dosvga/game-rules.md` § 10). Carried beyond the pointer: a labelled stand-in bag. Not done: throwing.
 
-Round 5: the party (the character records; most remaining script stops).
+Round 5, first step (2026-12-26): the character record and the rules of creation (`dosvga/game-rules.md` § 11); not
+wired into the engine, so the stand-ins and the bag are still there. Next: screens (creation, panel, character page),
+then the script's questions about characters.
 
 ## After that
 

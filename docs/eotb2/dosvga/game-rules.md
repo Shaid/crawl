@@ -127,3 +127,21 @@ pointer's item or a block's items, -22 makes a copy of a record (pointer, underf
 with sub -11 / -31 moves items between blocks and levels. **The level byte of -6 is two bytes for another level**
 (a marker that is not 0xEB, then the level). -7 with nobody in the party never returns in the program; the port does
 nothing.
+
+## 11. Character creation: the rules (harness)
+
+Port `tools/eotb2/create.ts`, oracle `rules_oracle/chargen.py` (made-up tables: 300 rolls, 100 parties' gear, 200 menu
+masks; 60 whole parties on the program's tables and the user's items, by hash). The creation screens are not ported.
+
+| Step | Where | What |
+|---|---|---|
+| classes offered | 0x64157 | mask by race (DS:096F); no paladin beside an evil member |
+| alignments offered | 0x6432D | mask by class (DS:0987); no evil one beside a paladin |
+| roll | 0x63D56 | levels and share of 69,000 experience by class (DS:07E7, 4 bytes); each ability four dice of six less the lowest (0x63252) plus the race's adjustment (DS:079F), held between the higher of class and race minimum (DS:08B3, 0823) and the race maximum (DS:086B; DS:1ED7 lifts strength to 18); strength 18 rolls a percentile |
+| hit points | 1B54:01FB, per level and class | die by class (DS:3262, 319A), a fixed number past a level (DS:31A0, 31A6), plus constitution (DS:3319, at most 2 unless the class fights), divided by the number of classes (DS:1EC8), at least 1 |
+| gear | 0x64ABA | one of the class's packages of two (far pointers at DS:0AF2, by DS:0B02; a count word, then 12 bytes a package), then a weapon, rations and the class's tools (in the code); identified; hands first, then the pack |
+| casters | 0x64D8E | the two spell fields above |
+| last | 0x64DF0 | current abilities and hit points become the ones to return to |
+
+It differs from the first game's (`tools/eotb/create.ts`) in record layout, experience, the hit point routine and the
+gear, so it is a port of its own.

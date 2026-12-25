@@ -14,3 +14,9 @@ export function readStart(exe: Uint8Array): { level: number; sub: number; block:
   }
   throw new Error('START.EXE: start position not found');
 }
+
+/** a byte of the program's image by segment and offset, as its own far pointers name it */
+export function farReader(exe: Uint8Array): (segment: number, offset: number) => number {
+  const header = (exe[8]! | (exe[9]! << 8)) * 16;
+  return (segment, offset) => exe[header + segment * 16 + offset] ?? 0;
+}
