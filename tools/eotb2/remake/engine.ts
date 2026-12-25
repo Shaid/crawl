@@ -17,7 +17,7 @@ import { B, Game2 } from './rules.ts';
 export interface LevelFile { inf: Uint8Array; subs: { maze: Uint8Array; set: string }[] }
 /** unpacked picture pages (320 x 200) and decoration tables, from `npm run eotb2:extract` */
 export interface Eotb2Gfx { pages: Record<string, Uint8Array>; dats: Record<string, Uint8Array> }
-export interface Eotb2World { /** `EOBDATA0.SAV`, when the user has one */ save: Uint8Array | null; far: (segment: number, offset: number) => number; gfx: Eotb2Gfx | null; items: Uint8Array; itemTypes: Uint8Array; ds: Uint8Array; start: { level: number; block: number; dir: number }; levels: LevelFile[] }
+export interface Eotb2World { /** `TEXT.DAT`: the conversations' texts */ talkText: Uint8Array | null; /** `EOBDATA0.SAV`, when the user has one */ save: Uint8Array | null; far: (segment: number, offset: number) => number; gfx: Eotb2Gfx | null; items: Uint8Array; itemTypes: Uint8Array; ds: Uint8Array; start: { level: number; block: number; dir: number }; levels: LevelFile[] }
 export interface Eotb2State {
   world: Eotb2World; g: Game2; events: Eotb2Event[]; log: string[]; tick: number; /** when the door timer next runs */ due: number;
   /** squares (walls and flags, 6 bytes each) of the levels that have been left, by `level.sub` */
@@ -28,10 +28,20 @@ export interface Eotb2State {
   shapes: Map<number, Shape>;
   /** where the mouse is while a press is being handled; null for a key, which touches whatever is ahead */
   pointer: { x: number; y: number } | null;
+  /** conversation screens waiting to be read or answered, and the answer the cursor stands on */
+  talk: Talk[]; cursor: number;
+  /** a script has asked: the game as it was before the command, the command, and the answers given so far. The command
+   * is run again with them; `seen` = what the player has already been shown of it */
+  asked: { before: Snapshot; cmd: Eotb2Cmd; answers: number[]; seen: Seen } | null;
+  replay: { answers: number[]; next: number; skip: Seen; made: Seen };
 }
+export interface Talk { text: string; answers: string[] }
+interface Seen { messages: number; talk: number }
+interface Snapshot { d: Uint8Array; script: Uint8Array; left: Record<string, Uint8Array>; shapes: Map<number, Shape>; log: string[]; due: number }
+class Ask extends Error {}
 export type Eotb2Cmd =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' } | { kind: 'turn'; dir: 'left' | 'right' }
-  | { kind: 'click' } | { kind: 'press'; x: number; y: number };
+  | { kind: 'click' } | { kind: 'press'; x: number; y: number } | { kind: 'answer'; n: number };
 export type Eotb2Event = { type: 'message' | 'unported' | 'error'; text: string } | { type: 'blocked' };
 export interface Eotb2View {
   level: number; wallSet: string; x: number; y: number; facing: number;
@@ -44,6 +54,8 @@ export interface Eotb2View {
   held: number | null;
   /** 0 the party panel, 1 a member's carried things, 2 the figures; and the program's drawing calls for it */
   page: number; panel: DrawCall[];
+  /** the conversation screen on show, with its buttons and where they are */
+  talk: { text: string; answers: { label: string; x: number; y: number; w: number; h: number; lit: boolean }[] } | null;
   /** the portrait number of each of the six places */
   portraits: number[];
   /** door leaves, buttons and decorations in the program's draw order and clips; the compass in screen pixels */
@@ -56,6 +68,19 @@ export const PAD: Record<number, Eotb2Cmd> = {
   50: { kind: 'move', dir: 'forward' }, 51: { kind: 'move', dir: 'back' }, 52: { kind: 'move', dir: 'left' },
   53: { kind: 'move', dir: 'right' }, 54: { kind: 'turn', dir: 'left' }, 55: { kind: 'turn', dir: 'right' }, 59: { kind: 'click' },
 };
+/** text `n` (from 1) of TEXT.DAT: a table of word offsets, then zero-ended strings */
+export function talkLine(file: Uint8Array | null, n: number): string {
+  let t = '';
+  if (file && n >= 1) for (let i = file[2 * n - 2]! | (file[2 * n - 1]! << 8); file[i] && t.length < 800; i++) t += file[i]! >= 32 ? String.fromCharCode(file[i]!) : ' ';
+  return t;
+}
+
+/** the answers' buttons: columns from the program's table at DS:1484 (two answers use its entries 0-1, three 2-4); the row is ours */
+function talkButtons(ds: Uint8Array, count: number) {
+  const first = count === 3 ? 2 : 0;
+  return Array.from({ length: count }, (_, i) => ({ x: count === 1 ? 113 : ds[0x1484 + first + i]!, y: 187, w: 0x5f, h: 9 }));
+}
+
 /** ticks between two steps of the doors: timer 12 of the program's table (DS:5CBC, function 0x27F68, interval 5) */
 const DOOR_TICKS = 5;
 
@@ -70,7 +95,7 @@ const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
 export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null = null): Engine<Eotb2World, Eotb2State, Eotb2Cmd, Eotb2Event, Eotb2View> {
   const fresh = (world: Eotb2World): Eotb2State => {
-    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, left: {}, shapes: new Map(), pointer: null, members: 'saved' } as unknown as Eotb2State;
+    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, left: {}, shapes: new Map(), pointer: null, members: 'saved', talk: [], cursor: 0, asked: null, replay: { answers: [], next: 0, skip: { messages: 0, talk: 0 }, made: { messages: 0, talk: 0 } } } as unknown as Eotb2State;
     const header = (p: number) => st.shapes.get(p) ?? { h: 0, w: 0 };
     /** does the pointer touch what the handler asks about? A key (no pointer) always does */
     const hit = (name: string, args: number[]) => {
@@ -87,15 +112,35 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       return t.replace(/%s/g, 'someone');
     };
     const skipped = (what: string) => st.events.push({ type: 'unported', text: what });
+    /** a command run again after an answer must not show a second time what it showed the first */
+    const say = (message: string) => {
+      const r = st.replay;
+      r.made.messages++;
+      if (r.skip.messages) r.skip.messages--;
+      else st.events.push({ type: 'message', text: message });
+    };
+    const page = (t: Talk) => {
+      const r = st.replay;
+      r.made.talk++;
+      if (r.skip.talk) r.skip.talk--;
+      else st.talk.push(t);
+    };
+    const label = (at: number) => (at ? text(st.g.script, at) : '');
     st.g = new Game2({
       call: (name, args) => {
         // messages in the user's own words: a script's, and the program's for a door that will not give (DS:5BD2)
-        if (name === 'print' && args[1] === 1) st.events.push({ type: 'message', text: text(st.g.script, args[0]!) });
-        else if (name === 'dialogue') st.events.push({ type: 'message', text: text(st.g.script, args[0]!) });
-        else if (name === 'print' && args[0] === 0x5bd2) st.events.push({ type: 'message', text: text(world.ds, 0x5bd2) });
+        if (name === 'print' && args[1] === 1) say(text(st.g.script, args[0]!));
+        else if (name === 'dialogue.say') page({ text: talkLine(world.talkText, args[0]!), answers: [label(args[1]!) || 'more'] });
+        else if (name === 'dialogue.ask') {
+          const r = st.replay, given = r.answers[r.next];
+          const answers = args.slice(1).filter(a => a).map(label);
+          if (given !== undefined) { r.next++; return given; }
+          st.talk.push({ text: talkLine(world.talkText, args[0]!), answers });
+          throw new Ask();
+        } else if (name === 'print' && args[0] === 0x5bd2) say(text(world.ds, 0x5bd2));
         else if (name === 'say') {
           const at = CH.records + CH.size * args[1]! + 2;
-          st.events.push({ type: 'message', text: text(world.ds, args[0]!).replace(/%s/g, text(st.g.d, at)).replace(/[\r\n]+/g, ' ').trim() });
+          say(text(world.ds, args[0]!).replace(/%s/g, text(st.g.d, at)).replace(/[\r\n]+/g, ' ').trim());
         } else if (name === 'timer.on') st.due = st.tick + DOOR_TICKS;
         else if (name === 'level.load') change(st, args[0]!, args[1]!);
         else if (name.startsWith('skip:')) skipped(`${name.slice(5)}: not in the remake`);
@@ -151,11 +196,43 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     if (c.kind === 'move') { if (!g.move(c.dir, script)) st.events.push({ type: 'blocked' }); }
     else if (c.kind === 'turn') g.turn(c.dir);
     else if (c.kind === 'click') g.click(script);
-    else {
+    else if (c.kind === 'press') {
       st.pointer = { x: c.x, y: c.y };
       press(st, c.x, c.y);
       st.pointer = null;
     }
+  };
+  const snapshot = (st: Eotb2State): Snapshot => ({ d: st.g.d.slice(), script: st.g.script, left: { ...st.left }, shapes: st.shapes, log: [...st.log], due: st.due });
+  const back = (st: Eotb2State, s: Snapshot) => { st.g.d.set(s.d); st.g.script = s.script; st.left = { ...s.left }; st.shapes = s.shapes; st.log = [...s.log]; st.due = s.due; };
+  /** run a command; if a script asks for an answer it has not got, the game stays where it asked */
+  const attempt = (st: Eotb2State, cmd: Eotb2Cmd, before: Snapshot, answers: number[], seen: Seen) => {
+    st.replay = { answers, next: 0, skip: { ...seen }, made: { messages: 0, talk: 0 } };
+    st.asked = null;
+    try {
+      act(st, cmd);
+    } catch (e) {
+      if (!(e instanceof Ask)) throw e;
+      st.asked = { before, cmd, answers, seen: { ...st.replay.made } };
+      st.cursor = 0;
+    } finally {
+      st.pointer = null;
+    }
+  };
+  /** a command while a conversation screen is up: left and right move the cursor, use or a button answers */
+  const converse = (st: Eotb2State, c: Eotb2Cmd) => {
+    const count = st.talk[0]!.answers.length;
+    let chosen = 0;
+    if ((c.kind === 'move' || c.kind === 'turn') && (c.dir === 'left' || c.dir === 'right')) st.cursor = (st.cursor + (c.dir === 'left' ? count - 1 : 1)) % count;
+    else if (c.kind === 'click') chosen = st.cursor + 1;
+    else if (c.kind === 'answer') chosen = c.n >= 1 && c.n <= count ? c.n : 0;
+    else if (c.kind === 'press') chosen = 1 + talkButtons(st.world.ds, count).findIndex(b => c.x >= b.x && c.x < b.x + b.w && c.y >= b.y && c.y < b.y + b.h);
+    if (!chosen) return;
+    st.talk.shift();
+    st.cursor = 0;
+    const asked = st.asked;
+    if (st.talk.length || !asked) return;                        // the last screen of a question is the question
+    back(st, asked.before);
+    attempt(st, asked.cmd, asked.before, [...asked.answers, chosen], asked.seen);
   };
   return {
     id: 'eotb2',
@@ -171,7 +248,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       if (!levels) throw new Error('EOB2 levels are not extracted: run `npm run eotb2:extract`');
       const items = files.read('ITEM.DAT'), itemTypes = files.read('ITEMTYPE.DAT');
       if (!items || !itemTypes) throw new Error('ITEM.DAT and ITEMTYPE.DAT are needed');
-      return { gfx, items, itemTypes, ds: readDataSegment(exe), start: readStart(exe), levels, save: files.read('EOBDATA0.SAV') ?? null, far: farReader(exe) };
+      return { gfx, items, itemTypes, ds: readDataSegment(exe), start: readStart(exe), levels, save: files.read('EOBDATA0.SAV') ?? null, far: farReader(exe), talkText: files.read('TEXT.DAT') ?? null };
     },
     newGame(world, seed, opts) {
       const st = fresh(world), g = st.g, o = (opts ?? {}) as { level?: number; block?: number; dir?: number };
@@ -185,8 +262,11 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     step(st, cmds) {
       st.events = [];
       try {
-        for (const c of cmds) act(st, c);
-        if (++st.tick >= st.due) { st.g.doorStep(); st.due = st.tick + DOOR_TICKS; }
+        for (const c of cmds) {
+          if (st.talk.length) converse(st, c);
+          else if (c.kind !== 'answer') attempt(st, c, snapshot(st), [], { messages: 0, talk: 0 });
+        }
+        if (!st.talk.length && ++st.tick >= st.due) { st.g.doorStep(); st.due = st.tick + DOOR_TICKS; }
       } catch (e) {
         st.events.push({ type: 'error', text: e instanceof Error ? e.message : String(e) });
       }
@@ -205,6 +285,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       return {
         ops, compass: drawCompass(g), shapes: st.shapes,
         held: held(g), page: g.u8(0xee3a), panel: panelCalls(g),
+        talk: st.talk[0] ? { text: st.talk[0].text, answers: talkButtons(st.world.ds, st.talk[0].answers.length).map((b, i) => ({ ...b, label: st.talk[0]!.answers[i]!, lit: i === st.cursor })) } : null,
         portraits: [0, 1, 2, 3, 4, 5].map(c => g.s8(CH.records + CH.size * c + 0x24)),
         level, wallSet: st.world.levels[level - 1]!.subs[g.u16(B.sub)]!.set, x: party & 31, y: party >> 5, facing,
         walls: Uint8Array.from({ length: 4096 }, (_, i) => g.u8(g.block(i >> 2) + (i & 3))),
@@ -215,13 +296,16 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       };
     },
     save(st) {
-      const data = KEPT.map(([a, n]) => b64(st.g.d.subarray(a, a + n)));
-      const left = Object.fromEntries(Object.entries(st.left).map(([k, v]) => [k, b64(v)]));
-      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 4, members: st.members, tick: st.tick, due: st.due, log: st.log, data, left }));
+      // a game saved at a question is saved as it was before the command, with what is needed to ask again
+      const a = st.asked, from = a?.before ?? { d: st.g.d, left: st.left, log: st.log, due: st.due };
+      const data = KEPT.map(([at, n]) => b64(from.d.subarray(at, at + n)));
+      const left = Object.fromEntries(Object.entries(from.left).map(([k, v]) => [k, b64(v)]));
+      const asked = a ? { cmd: a.cmd, answers: a.answers, waiting: st.talk.length } : null;
+      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 5, members: st.members, tick: st.tick, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; members: 'saved' | 'stand-ins'; tick: number; due: number; log: string[]; data: string[]; left: Record<string, string> };
-      if (s.game !== 'eotb2' || s.v !== 4) throw new Error('not an EOB2 save of this version');
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; members: 'saved' | 'stand-ins'; tick: number; due: number; log: string[]; data: string[]; left: Record<string, string>; talk: Talk[]; asked: { cmd: Eotb2Cmd; answers: number[] } | null };
+      if (s.game !== 'eotb2' || s.v !== 5) throw new Error('not an EOB2 save of this version');
       const st = fresh(world);
       s.data.forEach((d, i) => st.g.d.set(unb64(d), KEPT[i]![0]));
       st.g.script = scriptData(world.levels[st.g.u16(B.level) - 1]!.inf);
@@ -231,6 +315,9 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       st.tick = s.tick;
       st.due = s.due;
       st.log = s.log;
+      st.talk = s.talk;
+      if (s.asked) attempt(st, s.asked.cmd, snapshot(st), s.asked.answers, { messages: 0, talk: 0 });
+      st.events = [];
       return st;
     },
     coverage(): CoverageRow[] {
@@ -243,7 +330,9 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         { area: 'Teleporter sparkle', grade: 'open', note: 'not drawn' },
         { area: 'Level scripts: walls, doors, flags, messages, teleports, stairs', grade: 'harness' },
         { area: 'Script questions and instructions about items', grade: 'harness' },
-        { area: 'Script questions about monsters, characters, conversations', grade: 'open', note: 'the script stops and says so' },
+        { area: 'Script questions and instructions about the members: healing, damage, saving throws, experience and levels', grade: 'harness' },
+        { area: 'Conversations: what the script shows and asks', grade: 'harness', note: 'the calls; the screen\'s layout and keys are read from the code' },
+        { area: 'Script questions about monsters, special scenes', grade: 'open', note: 'the script stops and says so' },
         { area: 'Squares kept when a level is left', grade: 'code', note: 'the program\'s own storing is not ported' },
         { area: 'Monsters', grade: 'open', note: 'none, and their squares are free' },
         { area: 'Items on the floor and in niches: the files, the lists, their pictures', grade: 'harness', note: 'draw calls; no pixels compared' },

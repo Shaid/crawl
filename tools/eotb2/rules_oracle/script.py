@@ -21,12 +21,15 @@ SCRIPT, STACK, SENT = 0x9000, 0x9800, (0x9f00, 0xfff0)
 REAL = {(0x1e24, 5), (0x1e24, 0x12f), (0x1e24, 0x91), (0x1e24, 0x869), (0x18d7, 0x505),
         # the item pointer: read, store, put
         (0x1e24, 0x352), (0x1e24, 0x37c), (0x18ae, 0x197)}
-REAL_SEG = (0x1cbe,)                                          # the item lists
+REAL |= {(0x1e24, 0x6e9), (0x1e24, 0x1be), (0x1e24, 0xbbc), (0x1e24, 0x148),     # is a member there; rings; who carries
+         (0x20e2, 0x2afb)}                                                     # what a death clears
+REAL_SEG = (0x1cbe, 0x1f55, 0x1b54)                           # the item lists; members; class tables
+ASK, SAY = (0x3af4, 0xac), (0x3af4, 0x2f)                     # the two dialogue screens
 # calls recorded in a vector: name and how many argument words say something
 SEEN = {(0x31b0, 0x284): ('print', 1), (0x2c9f, 0xaa): ('sound', 1), (0x2a30, 0x14): ('sound.at', 2), (0x2a30, 0): ('sound.door', 1),
         (0x27b7, 0x66d): ('timer.on', 2), (0x3ae3, 0x7f): ('level.load', 2), (0x1997, 0x33d): ('monsters.update', 0),
-        (0x27b7, 0xec1): ('screen.compass', 0)}
-CHAR_TEST = (0x1e24, 0x6e9)
+        (0x27b7, 0xec1): ('screen.compass', 0),
+        ASK: ('dialogue.ask', 7), SAY: ('dialogue.say', 3)}
 
 class Machine:
     def __init__(self, x, image):
@@ -51,6 +54,8 @@ class Machine:
         ip = (uc.reg_read(UC_X86_REG_CS) << 4) + uc.reg_read(UC_X86_REG_IP)
         if ip == 0x26468:                                        # into the monster table, which the port lacks
             return
+        if 0xf16e <= addr - self.ds * 16 < 0xf16e + 80:          # the buffer a message is put together in
+            return
         self.written.update(range(addr - self.ds * 16, addr - self.ds * 16 + size))
 
     def _code(self, uc, addr, size, ud):
@@ -66,15 +71,15 @@ class Machine:
         if seg in (0x1000, 0x3374, 0x24ec) or (seg in REAL_SEG and not launching) or (seg, ofs) in REAL:
             return
         sp = (uc.reg_read(UC_X86_REG_SS) << 4) + uc.reg_read(UC_X86_REG_SP)
-        args = struct.unpack('<4H', uc.mem_read(sp, 8))
+        args = struct.unpack('<8H', uc.mem_read(sp, 16))
         if (seg, ofs) in SEEN:
             name, n = SEEN[(seg, ofs)]
             self.calls.append([name] + list(args[:n]))
-        uc.reg_write(UC_X86_REG_AX, 1 if (seg, ofs) == CHAR_TEST else 0)
+        uc.reg_write(UC_X86_REG_AX, self.answer if (seg, ofs) == ASK else 0)
         uc.reg_write(UC_X86_REG_DX, 0)
         uc.reg_write(UC_X86_REG_IP, uc.reg_read(UC_X86_REG_IP) + length)
 
-    def run(self, pokes, script, block, flags):
+    def run(self, pokes, script, block, flags, answer=1):
         """(data bytes written, calls), or None when the routine does not come back"""
         uc = self.uc
         uc.mem_write(self.ds * 16, self.data)
@@ -89,7 +94,7 @@ class Machine:
         for reg, val in ((UC_X86_REG_SS, STACK), (UC_X86_REG_SP, 0xf000), (UC_X86_REG_DS, self.ds), (UC_X86_REG_ES, self.ds),
                          (UC_X86_REG_CS, seg), (UC_X86_REG_EFLAGS, 2)):
             uc.reg_write(reg, val)
-        self.written, self.calls = set(), []
+        self.written, self.calls, self.answer = set(), [], answer
         try:
             uc.emu_start(seg * 16 + ofs, SENT[0] * 16 + SENT[1], count=400_000)
         except UcError:
@@ -107,6 +112,8 @@ def expression(rng, blocks, depth=0):
     if depth < 2 and rng.random() < 0.5:
         return expression(rng, blocks, depth + 1) + expression(rng, blocks, depth + 1) + bytes([0x100 - rng.randrange(1, 9)])
     b = rng.choice(blocks)
+    if rng.random() < 0.3:
+        return character(rng, blocks)
     if rng.random() < 0.3:                                        # questions about items
         word_ = bytes(rng.choice(b'abcde') for _ in range(rng.randrange(1, 3))) + b'\0'
         sub = rng.choice([0x100 - 31, 0x100 - 11, 0x100 - 10, 0x100 - 48, 0x100 - 49, 7])
@@ -169,9 +176,9 @@ def instruction(rng, blocks, base, depth):
         sub = rng.choice([0x100 - 17, 0x100 - 16, 0x100 - 28, 0x100 - 47])
         return o + bytes([sub, r(32)]) if sub in (0x100 - 17, 0x100 - 16) else o + bytes([sub])   # the next byte is read again
     if op == 12:
-        return o + bytes([r(6), r(20)])
-    if op == 13:
-        return o + bytes(r(6) for _ in range(7))
+        return o + bytes([rng.choice([0xff, r(6)]), rng.randrange(-20, 30) & 0xff])
+    if op == 13:                                                  # who, dice, flags, saving throw, what a save does
+        return o + bytes([rng.choice([0xff, r(6)]), r(1, 5), r(1, 9), r(6), rng.choice([0, 4, 8, 2, 6]), rng.choice([0, 1, 2, 3, 4, 5]), r(4)])
     if op == 14:                                                  # jump over a few bytes that must not run
         junk = bytes([0x100 - 9, 0x100 - 16, r(32)])
         return o + word(base + 3 + len(junk)) + junk
@@ -187,7 +194,7 @@ def instruction(rng, blocks, base, depth):
             return o + bytes([0xe5, r(1, 17), r(2)]) + word(rng.choice(blocks[:-2])) + bytes([rng.choice([0, 1, 2, 3, 0xff])])
         return o + bytes([r(0x80), r(8), r(4)]) + bytes(r(256) for _ in range(13))
     if op == 21:
-        return o + rng.choice([bytes([0xe2]) + word(r(5000)), bytes([r(100)])])
+        return o + rng.choice([bytes([0xe2]) + word(rng.choice([r(5000), r(40000), 0xfff0])), bytes([0xe2]) + word(r(3000)), bytes([r(100)])])
     if op == 23:
         return o + bytes([rng.choice([0xdf, 0xea]), r(40), 0]) + w + bytes([r(4), r(4)])
     if op == 24:
@@ -197,9 +204,11 @@ def instruction(rng, blocks, base, depth):
     if op == 28:
         return o
     return o + rng.choice([bytes([0x100 - 43]), bytes([0x100 - 42]), bytes([0x100 - 44]), bytes([0x100 - 45]) + bytes(r(256) for _ in range(20)),
-                           bytes([0x100 - 8]) + word(r(100)) + word(r(4))])
+                           bytes([0x100 - 8]) + word(r(100)) + word(r(4)),
+                           bytes([0x100 - 40]) + word(r(1, 100)) + word(r(4)) + word(r(4)) + word(rng.choice([0xffff, r(4)]))])
 
 CASE = dict(level=1, party=0)
+DGROUP = 0x3b16                                                   # the data segment as loaded
 NAMES_AT = 0x37da0                                               # the far segment of the item names, 35 bytes each
 NAMES = ['abc', 'deed', 'cab', 'bead', 'ace', 'dab', 'a', '']    # made up
 
@@ -241,6 +250,71 @@ def put_items(rng, w8, w16, blocks):
     for t in range(5):
         w8(0x946e + 16 * t + 14, rng.randrange(256))
 
+def put_tables(w8, w16):
+    """made-up class, saving throw and experience tables, the same in every case (so that the file packs)"""
+    rng = random.Random('eotb2 tables')
+    for cls in range(15):
+        w8(0x1f9a + cls, rng.randrange(1, 64))
+        w8(0x1ec8 + cls, rng.choice([1, 1, 2, 3]))
+        w8(0x1ed7 + cls, rng.randrange(4))
+        for i in range(3):
+            w8(0x3262 + 3 * cls + i, rng.randrange(6) if i == 0 or rng.random() < 0.4 else 0xff)
+    for i in range(6):                                            # hit dice per single class
+        w8(0x319a + i, rng.randrange(2, 11)); w8(0x31a0 + i, rng.randrange(1, 12)); w8(0x31a6 + i, rng.randrange(1, 4))
+    for i in range(30):
+        w8(0x3319 + i, rng.randrange(0, 5))                        # constitution bonus
+    for g in range(4):
+        w16(0x3238 + 4 * g, 0x4000 + 0x80 * g); w16(0x323a + 4 * g, DGROUP)
+        w8(0x3250 + g, rng.randrange(8, 22)); w8(0x3256 + g, rng.randrange(1, 5)); w8(0x325c + g, rng.randrange(6, 12))
+        for k in range(0x60):
+            w8(0x4000 + 0x80 * g + k, rng.randrange(2, 20))
+    for c in range(6):
+        w16(0x344a + 4 * c, 0x4400 + 0x80 * c); w16(0x344c + 4 * c, DGROUP)
+        for k in range(16):
+            v = rng.choice([0xffffffff, rng.randrange(1, 40000), rng.randrange(1, 400)])
+            w16(0x4400 + 0x80 * c + 4 * k, v & 0xffff); w16(0x4400 + 0x80 * c + 4 * k + 2, v >> 16)
+    for i in range(30):
+        w8(0x5545 + i, rng.randrange(5))
+
+def put_members(rng, w8, w16):
+    """made-up members: what the questions and the instructions about characters read"""
+    for c in range(6):
+        at = 0xe608 + 0x159 * c
+        w8(at + 1, rng.choice([1, 1, 1, 0, 9, 3]))
+        w8(at + 0x0d, rng.randrange(3, 19)); w8(at + 0x0e, rng.randrange(3, 19)); w8(at + 0x0f, rng.randrange(100)); w8(at + 0x10, rng.randrange(100))
+        w8(at + 0x17, rng.randrange(3, 20))
+        hp = rng.choice([rng.randrange(1, 60), rng.randrange(1, 8), 0, -3, -10])
+        w16(at + 0x1b, hp & 0xffff); w16(at + 0x1d, max(hp, rng.randrange(1, 90)))
+        w8(at + 0x20, rng.randrange(4))
+        w8(at + 0x21, rng.randrange(12)); w8(at + 0x22, rng.randrange(15)); w8(at + 0x24, rng.choice([1, 2, 3, 0xfa, 0xff, rng.randrange(40)]))
+        w8(at + 0x25, rng.randrange(101))
+        for i in range(3):
+            w8(at + 0x26 + i, rng.randrange(1, 12))
+            v = rng.randrange(0, 3000)
+            w16(at + 0x29 + 4 * i, v); w16(at + 0x2b + 4 * i, 0)
+        for i in range(10):
+            w16(at + 0x113 + 4 * i, rng.choice([0, 0, rng.randrange(65536)])); w16(at + 0x115 + 4 * i, 0)
+            w8(at + 0x13b + i, rng.choice([0, 0, 0, 5]))
+        for i in range(4):
+            w8(at + 0x145 + i, rng.choice([0, 0, 0, rng.randrange(1, 30)]))
+        w16(at + 0x149, rng.choice([0, 0x40, 0x2000, 0x2040, rng.randrange(65536)])); w16(at + 0x14b, rng.randrange(65536))
+        for i in range(3):
+            w8(at + 0x14d + i, rng.randrange(20))
+    for s in range(2):                                            # rings of the kind the damage asks about
+        item = 1 + rng.randrange(15)
+        w8(0x71ca + 14 * item + 4, 0x2f); w8(0x71ca + 14 * item + 13, rng.choice([3, 3, 1]))
+        w16(0xe608 + 0x159 * rng.randrange(6) + 0xdd + 2 * rng.choice([25, 26]), item)
+    w8(0xdf2a, rng.randrange(256)); w8(0x931c, rng.randrange(6))
+
+def character(rng, blocks):
+    """one question about the members"""
+    w = word(rng.choice([0xffff, rng.randrange(5)])) + word(rng.choice([0xffff, rng.randrange(1, 4), 3]))
+    return rng.choice([
+        bytes([0x100 - 24]), bytes([0x100 - 33]), bytes([0x100 - 38]), bytes([0x100 - 35, rng.randrange(6)]),
+        bytes([0x100 - 36, rng.randrange(1, 64)]), bytes([0x100 - 50, rng.choice([1, 2, 3, 0xfa, 0xff, rng.randrange(40)])]),
+        bytes([0x100 - 15, 0xf5]) + w,
+    ])
+
 def case(rng):
     mem = {}
     def w8(o, v): mem[o] = v & 0xff
@@ -263,6 +337,8 @@ def case(rng):
         w16(0xa360 + 10 * b + 4, rng.choice([0, 0x08, 0x38, 0xfff8]))
         w16(0xa360 + 10 * b + 8, 0)
     put_items(rng, w8, w16, blocks)
+    put_tables(w8, w16)
+    put_members(rng, w8, w16)
     main = blocks[2]
     party, dr = rng.choice([blocks[3], main, rng.randrange(1024)]), rng.randrange(4)
     CASE['level'] = rng.randrange(1, 17)
@@ -318,13 +394,14 @@ def synthetic(x, count):
     for _ in range(count):
         mem, script, block, flags = case(rng)
         pokes = runs(mem)
-        got = m.run([(o, bytes.fromhex(h)) for o, h in pokes], script, block, flags)
+        answer = rng.randrange(1, 4)
+        got = m.run([(o, bytes.fromhex(h)) for o, h in pokes], script, block, flags, answer)
         if len(out) % 100 == 99:
             print("at", len(out), "lost", lost, flush=True)
         if got is None:
             lost += 1
             continue
-        out.append(dict(names=NAMES, block=block, flags=flags, pokes=pokes, script=script.hex(), writes=runs(got[0]), calls=got[1]))
+        out.append(dict(names=NAMES, block=block, flags=flags, pokes=pokes, script=script.hex(), writes=runs(got[0]), calls=got[1], answer=answer))
     path = os.path.join(HERE, 'vectors', 'script.json.gz')
     with gzip.GzipFile(path, 'wb', mtime=0) as f:
         f.write(json.dumps(out, separators=(',', ':')).encode())
@@ -363,6 +440,16 @@ def seed_flags(flags16):
     mask = ((flags16 & 0xfff8) >> 3) | 0xe0
     return mask & -mask
 
+def fixed_party():
+    """two made-up members for the user's squares, the same in the test (script.test.ts)"""
+    out = []
+    for c, (race, cls) in enumerate(((0, 0), (3, 4))):
+        at = 0xe608 + 0x159 * c
+        out += [(at + 1, b'\x01'), (at + 0x17, b'\x0e'), (at + 0x1b, struct.pack('<HH', 50, 50)), (at + 0x21, bytes([race, cls])),
+                (at + 0x26, b'\x05\x05\x05')]
+    return out
+PARTY = fixed_party()
+
 def retail(x):
     loader = L.Loader()
     out, lost = {}, []
@@ -380,12 +467,12 @@ def retail(x):
             at = 0xa360 + 10 * b
             if not ds[at + 8] | ds[at + 9]:
                 continue
-            got = m.run([(0xe609, b'\x01'), (0x6962, struct.pack('<I', 1234)), (0x6dd2, struct.pack('<HH', b, 0))], None, b, seed_flags(ds[at + 4] | ds[at + 5] << 8))
+            got = m.run([*PARTY, (0x6962, struct.pack('<I', 1234)), (0x6dd2, struct.pack('<HH', b, 0))], None, b, seed_flags(ds[at + 4] | ds[at + 5] << 8))
             if got is None:
                 lost.append((level, b))
                 continue
             mem = bytes(m.uc.mem_read(base, 0x10000))
-            rows[b] = hashlib.sha256(state_of(mem, lambda o, n: mem[o:o + n])).hexdigest()[:16]
+            rows[b] = hashlib.sha256(state_of(mem, lambda o, n: mem[o:o + n]) + mem[0xe608:0xe608 + 6 * 0x159]).hexdigest()[:16]
         out[level] = rows
         assert script
     json.dump(out, open(os.path.join(HERE, 'vectors', 'script-levels.json'), 'w'), separators=(',', ':'))
@@ -394,7 +481,7 @@ def retail(x):
 def main():
     x = exe.Exe(os.path.join(L.DATA, 'START.EXE'))
     t = __import__("time").time()
-    synthetic(x, 1500)
+    synthetic(x, 800)
     print("synthetic took", __import__("time").time() - t, flush=True)
     retail(x)
 

@@ -10,6 +10,7 @@ import { B } from '../remake/rules.ts';
 import { button, makeEotb2Engine } from '../remake/engine.ts';
 import { extract } from '../remake/extract.ts';
 import { parseGfx, parseLevels } from '../remake/shell-entry.ts';
+import { scriptData } from '../remake/level.ts';
 
 const DATA = join(import.meta.dirname, '../../../data/eotb2/dosvga');
 
@@ -190,5 +191,52 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
       }
     }
     expect(tried).toBe(1);
+  });
+
+  it('stops a made-up script at its question, keeps it through a save and goes on with the answer', async () => {
+    const world = { ...(await engine.load(files, 'dosvga')) };
+    // made-up texts: one conversation, its two button words; a script that says a line, asks, and marks answer 2
+    world.talkText = Uint8Array.from([2, 0, ...Buffer.from('a made up question\0')]);
+    const head = [2, 0, ...Buffer.from('y\0n\0'), 0xf8, 0, 0, 0, 0];
+    const ask = [0xe3, 0xd8, 1, 0, 0, 0, 1, 0, 0xff, 0xff];
+    const end = head.length + ask.length + 8 + 3;
+    const code = Uint8Array.from([...head, ...ask, 0xee, 0xe4, 0xd2, 2, 0, 0xff, 0xee, end, 0, 0xf7, 0xf0, 3, 0xf1]);
+    // the made-up script is written over the start of the level's own, so that a restored game runs it too
+    const home = world.start.level - 1, inf = world.levels[home]!.inf.slice();
+    scriptData(inf).set(code);
+    world.levels = world.levels.map((l, i) => (i === home ? { ...l, inf } : l));
+    const start = () => {
+      const st = engine.newGame(world, 1), g = st.g, ahead = g.step(g.u16(B.party), g.u16(B.dir) & 3);
+      for (let k = 0; k < 4; k++) g.w8(g.block(ahead) + k, 0);
+      g.w16(g.block(ahead) + 4, g.u16(g.block(ahead) + 4) | 0xfff8);
+      g.w16(g.block(ahead) + 8, 6);
+      g.w32(0x6e26, 0);
+      return { st, ahead };
+    };
+    const flag = (st: ReturnType<typeof start>['st']) => !!(st.g.u32(0x6e26) & 8);
+    for (const answer of [1, 2]) {
+      const { st, ahead } = start();
+      const events = engine.step(st, [{ kind: 'move', dir: 'forward' }]);
+      expect(st.g.u16(B.party)).toBe(ahead);
+      expect(events.filter(e => e.type === 'message').length).toBe(1);
+      const talk = engine.view(st).talk!;
+      expect([talk.text, talk.answers.map(a => [a.label, a.lit])]).toEqual(['a made up question', [['y', true], ['n', false]]]);
+      // nothing else happens until the answer; a save made here asks again
+      engine.step(st, [{ kind: 'move', dir: 'back' }]);
+      expect(st.g.u16(B.party)).toBe(ahead);
+      const saved = engine.restore(world, engine.save(st));
+      expect(engine.view(saved).talk?.text).toBe('a made up question');
+      expect(flag(saved)).toBe(false);
+      engine.step(saved, [{ kind: 'answer', n: answer }]);
+      expect([engine.view(saved).talk, flag(saved)]).toEqual([null, answer === 2]);
+      // the second answer by the right key and use, or by its button
+      const again = engine.step(st, answer === 1 ? [{ kind: 'click' }] : [{ kind: 'press', x: talk.answers[1]!.x + 3, y: talk.answers[1]!.y + 3 }]);
+      expect(again.filter(e => e.type === 'message').length).toBe(0);
+      expect([engine.view(st).talk, st.g.u16(B.party), flag(st)]).toEqual([null, ahead, answer === 2]);
+    }
+    const { st } = start();
+    engine.step(st, [{ kind: 'move', dir: 'forward' }]);
+    engine.step(st, [{ kind: 'turn', dir: 'right' }, { kind: 'click' }]);
+    expect(flag(st)).toBe(true);
   });
 });

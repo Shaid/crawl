@@ -6,6 +6,7 @@
  * `Unported`, which ends the script.
  */
 import { count, H, moveItems, scriptCreate, scriptDelete, scriptIdentify, takeFromParty } from '../items.ts';
+import { allWarded, anyOfClass, anyOfRace, awardExperience, carrying, hasPortrait, heal, partySize, strike } from '../member.ts';
 import { B, type Game2 } from './rules.ts';
 
 export class Unported extends Error {}
@@ -13,7 +14,7 @@ export class Unported extends Error {}
 /** places in the data segment the interpreter keeps its state */
 export const S = {
   answer: 0x6d7c, block: 0xa2ce, trigger: 0xee22, abort: 0x946a, who: 0x931c, moved: 0xe5a6,
-  triggerItem: 0xcc32, depth: 0xe59e, returns: 0xe4d6 - 2, stack: 0x92da, sp: 0x946c, levelFlags: 0x6de2, globalFlags: 0x6e26, mark: 0x6de1,
+  triggerItem: 0xcc32, depth: 0xe59e, returns: 0xe4d6 - 2, stack: 0x92da, sp: 0x946c, levelFlags: 0x6de2, globalFlags: 0x6e26, mark: 0x6de1, earlier: 0xdf2a,
   seg: 0x9000,
 } as const;
 
@@ -73,9 +74,9 @@ function evaluate(g: Game2, p: Cursor) {
       case -7: compare((a, b) => a !== 0 && b !== 0); break;
       case -8: compare((a, b) => a !== 0 || b !== 0); break;
       case -9: push(g.s8(g.block(p.u16()))); break;
-      case -15: {
-        if (p.u8() === 0xf5) stop('a question about who stands on a square');
-        push(g.u16(B.party) === p.u16() ? 1 : 0);
+      case -15: {                                                // members who carry an item, or where the party stands
+        if (p.u8() === 0xf5) { const type = p.u16(); push(carrying(g, type, p.u16())); }
+        else push(g.u16(B.party) === p.u16() ? 1 : 0);
         break;
       }
       case -16: push(g.u32(S.globalFlags) & bit(p.u8()) ? 1 : 0); break;
@@ -113,8 +114,12 @@ function evaluate(g: Game2, p: Cursor) {
         break;
       }
       case -13: stop('a question about monsters'); break;
-      case -24: case -35: case -36: case -38: case -50: stop('a question about the party\'s characters'); break;
-      case -33: stop('a question about an earlier answer'); break;
+      case -24: push(partySize(g)); break;
+      case -33: push(g.s8(S.earlier)); break;
+      case -35: push(anyOfRace(g, S.who, p.s8())); break;
+      case -36: push(anyOfClass(g, S.who, p.s8())); break;
+      case -38: push(allWarded(g)); break;
+      case -50: push(hasPortrait(g, S.who, p.s8())); break;
       default: break;
     }
   }
@@ -195,8 +200,17 @@ function step(g: Game2, p: Cursor, op: number): void {
       else if (sub === -28 || sub === -47) { g.w8(sub === -28 ? S.answer : S.mark, sub === -28 ? 0 : 1); p.skip(-1); }
       return;
     }
-    case -12: p.skip(2); skip(g, 'the party is hurt'); return;
-    case -13: p.skip(7); skip(g, 'the party is hurt'); return;
+    case -12: {                                                  // hit points back (or gone), no questions
+      const who = p.s8(), amount = p.s8();
+      for (const c of who === -1 ? [0, 1, 2, 3, 4, 5] : [who]) heal(g, c, amount);
+      return;
+    }
+    case -13: {                                                  // damage
+      const who = p.s8(), times = p.s8(), pips = p.s8(), add = p.s8(), flags = p.s8(), save = p.s8(), onSave = p.s8();
+      if (flags & 0x100) stop('damage out of a weapon');
+      for (const c of who === -1 ? [0, 1, 2, 3, 4, 5] : [who]) strike(g, c, { times, pips, add, flags, save, onSave });
+      return;
+    }
     case -14: p.off = p.u16(); return;                           // jump
     case -15: g.w8(S.abort, 1); g.w16(S.depth, 0); return;       // end
     case -16: {                                                  // return
@@ -234,7 +248,7 @@ function step(g: Game2, p: Cursor, op: number): void {
       g.w16(S.depth, 0);
       return;
     }
-    case -21: if (p.u8() === 0xe2) { p.skip(2); skip(g, 'experience is given'); } return;
+    case -21: if (p.u8() === 0xe2) awardExperience(g, p.u16()); return;
     case -22: {                                                  // create item
       const proto = p.u16(), b = p.u16(), at = p.u8(), mask = p.u8();
       scriptCreate(g, proto, b, at, {
@@ -256,8 +270,11 @@ function step(g: Game2, p: Cursor, op: number): void {
       const sub = p.s8();
       if (sub === -43 || sub === -42 || sub === -44) return;     // close, clear
       if (sub === -45) { p.skip(20); skip(g, 'a picture or a sequence is shown'); return; }
-      if (sub === -8) { p.skip(2); g.call('dialogue', textAt(g, p.u16())); skip(g, 'a dialogue picture'); return; }
-      if (sub === -40) stop('a conversation that asks for an answer');
+      if (sub === -8) { const n = p.u16(); g.call('dialogue.say', n, textAt(g, p.u16())); return; }   // a text of TEXT.DAT, one button
+      if (sub === -40) {                                         // the same with two or three answers
+        const n = p.u16(), labels = [p.u16(), p.u16(), p.u16()].map(t => (t === 0xffff ? 0 : textAt(g, t)));
+        g.w8(S.answer, g.call('dialogue.ask', n, ...labels));
+      }
       return;
     }
     case -30: stop('a special scene'); return;

@@ -49,7 +49,7 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       const set = sets.get(v.wallSet);
       if (set === undefined) load(v.wallSet);
       if (!set) return;
-      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.page, v.panel, mouse, v.walls.join('')]);
+      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.page, v.panel, v.talk, mouse, v.walls.join('')]);
       if (key === last) return;
       last = key;
       const k = ctx.canvas.width / 320;
@@ -85,6 +85,19 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       box(0, 177, 320, 23, '#000');
       const lines = [...v.log, 'No monsters, spells or camp yet.'].slice(-3);
       lines.forEach((t, i) => text(t, 4, 178 + 7 * i, i === lines.length - 1 ? '#aaa' : '#fff', 6));
+      if (v.talk) {
+        box(0, 121, 320, 79, '#000');
+        const words = v.talk.text.split(/\s+/).filter(Boolean), rows = [''];
+        for (const w of words) {
+          if ((rows.at(-1) + ' ' + w).length > 82 && rows.at(-1)) rows.push(w);
+          else rows[rows.length - 1] = `${rows.at(-1)} ${w}`.trim();
+        }
+        rows.slice(0, 9).forEach((t, i) => text(t, 4, 123 + 7 * i));
+        for (const a of v.talk.answers) {
+          box(a.x, a.y, a.w, a.h, a.lit ? '#666' : '#333');
+          text(a.label, a.x + 3, a.y + 1, a.lit ? '#f88' : '#fff');
+        }
+      }
       const p = mouse && pointerShape(set, gfx as unknown as Parameters<typeof pointerShape>[1], v.held);
       if (p && mouse) {
         small.width = small.height = 16;

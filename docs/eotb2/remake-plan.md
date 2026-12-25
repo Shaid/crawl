@@ -87,6 +87,10 @@ class (`dosvga/game-rules.md` §§ 12-13); the party is that of `EOBDATA0.SAV`, 
 stand-in boxes and the bag are gone; saves are v4. Next: the script's questions about characters and the creation
 screens.
 
+Round 5, third step (2026-12-26): the scripts' questions and instructions about members (healing, damage and saving
+throws, experience and levels) and the two conversation screens (`dosvga/game-rules.md` §§ 14, 15). Save version 5.
+The creation screens are not started.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

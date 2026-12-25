@@ -56,17 +56,21 @@ facing south (`0x1CBA6`, code).
   entries and wall records; script data and square list are shared.
 - Ported and compared: walls, doors, teleporting the party, flags, turning, sound, jump / call / return / end,
   conditions on walls, squares, flags, facing, trigger, answer and dice, messages, level change.
-- Stepped over and reported (they act only on what the remake lacks): monsters created, moved or changed; items
-  created, moved, taken, removed, identified or thrown; damage; experience; pictures.
-- The script ends and says why (never guessed): a condition about items, monsters, characters or an earlier answer;
-  the special scenes (0xE6, 0xE2); a conversation that asks for an answer (0xE3 0xD8).
+- Stepped over and reported (they act only on what the remake lacks): monsters created, moved or changed; things
+  thrown or cast; pictures.
+- The script ends and says why (never guessed): a condition about monsters; the special scenes (0xE6, 0xE2); damage
+  taken from a weapon (flag 0x100 of the damage instruction).
 
-Coverage: 1,480 made-up scripts equal (20 more did not return in the harness). Of the user's scripted squares, run
-once each from a fresh entry with trigger-matching flags: 755 leave the same walls, flags and party as the program,
-274 stop at something not ported (171 items, 45 characters, 21 special scenes, 20 answers, 11 monsters, 6 other), 18
-did not return in the harness and are not compared. Most of those that first did not return were waiting on one of the
-two clocks (0x667C, the wait instruction; 0x6684, the special scene), which the harness now advances inside the two
-waiting routines; what keeps the last 18 has not been looked into beyond the run loop.
+> **Correction:** the condition 0xF1 0xF5 was listed as "who stands on a square". It counts the members who carry an
+> item of a type and value (two words, 0xFFFF = any; `0x1EDFC`).
+
+Coverage: 763 made-up scripts equal (37 more did not return in the harness). Of the user's scripted squares, run once
+each from a fresh entry with trigger-matching flags, two made-up members and the first answer to every question: 983
+leave the same walls, flags, party, items and members as the program, 46 stop at something not ported (24 special
+scenes, 22 monsters), none differ, and 18 did not return in the harness and are not compared. Most of those that first
+did not return were waiting on one of the two clocks (0x667C, the wait instruction; 0x6684, the special scene), which
+the harness now advances inside the two waiting routines; what keeps the last 18 has not been looked into beyond the
+run loop.
 
 ## 7. Door timer
 
@@ -177,3 +181,41 @@ remake), the button at (236,37) on the page, the spell book pages, the program's
 The remake's new game reads `EOBDATA0.SAV` (`save.ts`, data-structure "Saved game"), keeps the six member records and
 copies what they carry into free records of a fresh `ITEM.DAT`, and starts at the new-game square. That is the
 remake's choice; the program's own load resumes the whole save including the stored levels, which is not ported.
+
+## 14. Scripts and the members (harness)
+
+`tools/eotb2/member.ts`, compared through the script vectors (made-up members, class, saving throw and experience
+tables). Member fields are those of §12.
+
+| Script bytes | Routine | What it does |
+|---|---|---|
+| condition 0xE8 | | how many members there are |
+| condition 0xDF | | the answer a value at DS:DF2A holds; nothing ported writes it |
+| condition 0xDD, race | | a member of that race (`record+0x21 >> 1`) with hit points, looked for from a random place; becomes the script's member (DS:931C) |
+| condition 0xDC, mask | | the same for a class whose use byte (DS:1F9A) meets the mask |
+| condition 0xCE, portrait | | the same for a portrait number, from place 0 |
+| condition 0xDA | | every member has effect bit 0x40 |
+| 0xF4: who, amount | `0x20015` | hit points added (signed), up to the maximum; who 0xFF = all |
+| 0xF3: who, times, pips, add, flags, save, on-save | `0x2098E` | damage, rolled per member |
+| 0xEB 0xE2, word | `0x2015F` | experience |
+
+- Damage (`0x20854`): the dice; a saving throw of the given type unless it is 5 (on a success: on-save 0 or 1 halve,
+  3 nothing); flag 4 with a ring of type 0x2F value 3 gives nothing; flag 0x400 gives nothing to a member with effect
+  bit 0x2000 and otherwise says a line with the name. Flag 0x100 (a weapon's damage) is not ported.
+- Saving throw (`0x204DA`): the need comes from the class group's table (pointer DS:3238, level cap DS:3250, levels per
+  step DS:3256, step per type DS:325C); some races take a constitution bonus (DS:5545) off; d20 >= need saves.
+- Losing hit points (`0x209FF`): at -10 or less the member dies (hp -10, effects, timers and shields cleared, strength
+  back to its base).
+- Experience: the amount is divided by the members who can take it, then by each member's number of classes; a class
+  gains one level when its total is greater than the next threshold (tables at DS:344A), with that class's hit points.
+
+## 15. Conversations (calls: harness; screen and keys: code)
+
+- 0xE3 0xF8: text number, label. A text of `TEXT.DAT` (a table of word offsets from the file's start, then zero-ended
+  strings; numbers from 1) with one button.
+- 0xE3 0xD8: text number and three labels (0xFFFF = none): the same with two or three answers. The answer (1..3) goes
+  where condition 0xE4 reads it. `0x6D573`, keys and clicks in its choice loop: left and right move with wrap, Enter,
+  Space and keypad 5 take the marked one, a click takes the button under the pointer. Button columns: DS:1484 entries
+  0-1 for two answers, 2-4 for three.
+- The remake draws its own box (text position and button row are ours). Because its script VM runs in one piece, a
+  command that reaches a question is run again from the state before it once the answer is known.

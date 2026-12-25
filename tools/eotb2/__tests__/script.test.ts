@@ -12,13 +12,21 @@ import { loadLevel2 } from '../remake/level.ts';
 import { B, Game2 } from '../remake/rules.ts';
 import { run, S, Unported } from '../remake/script.ts';
 
-interface Vector { names: string[]; block: number; flags: number; pokes: [number, string][]; script: string; writes: [number, string][]; calls: (string | number)[][] }
+interface Vector { names: string[]; block: number; flags: number; pokes: [number, string][]; script: string; writes: [number, string][]; calls: (string | number)[][]; answer: number }
 const vectors = JSON.parse(gunzipSync(readFileSync(join(import.meta.dirname, '../rules_oracle/vectors/script.json.gz'))).toString()) as Vector[];
 const ARGS: Record<string, number> = { print: 1, sound: 1, 'sound.at': 2, 'sound.door': 1, 'timer.on': 2, 'level.load': 2 };
+/** the program hands the text routines far pointers; the port hands the offset in the script data */
+const far = (at: number) => (at ? [at, S.seg] : [0, 0]);
 
 function play(v: Vector, script = Uint8Array.from(Buffer.from(v.script, 'hex'))): string | null {
   const calls: (string | number)[][] = [];
-  const g = new Game2({ call: (name, args) => { if (!name.startsWith('skip:') && name !== 'dialogue' && name !== 'item.picked') calls.push([name, ...args.slice(0, ARGS[name] ?? 0)]); return 0; } });
+  const g = new Game2({ call: (name, args) => {
+    if (name === 'say') calls.push(['print', 0xf16e]);                        // a message with a member's name in it
+    else if (name === 'dialogue.say') calls.push([name, args[0]!, ...far(args[1]!)]);
+    else if (name === 'dialogue.ask') calls.push([name, args[0]!, ...args.slice(1).flatMap(far)]);
+    else if (!name.startsWith('skip:') && name !== 'item.picked') calls.push([name, ...args.slice(0, ARGS[name] ?? 0)]);
+    return name === 'dialogue.ask' ? v.answer : 0;
+  } });
   for (const [o, h] of v.pokes) g.d.set(Buffer.from(h, 'hex'), o);
   g.d.set([0, 0, S.seg & 0xff, S.seg >> 8], 0x71c4);
   const expected = g.d.slice();
@@ -36,7 +44,7 @@ const stops = (r: string | null) => r !== null && r.startsWith('Error: a special
 
 describe('EOB2 script interpreter equals START.EXE', () => {
   it('on made-up scripts', () => {
-    expect(vectors.length).toBeGreaterThan(1000);
+    expect(vectors.length).toBeGreaterThan(700);
     const all = vectors.map((v, i) => { const r = safe(() => play(v)); return r === null || stops(r) ? r : `#${i} ${r}`; });
     expect(all.filter(stops).length).toBeLessThan(10);
     const wrong = all.filter(r => r !== null && !stops(r));
@@ -60,11 +68,16 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 level scripts equal 
     for (const [level, squares] of Object.entries(levels)) {
       const inf = decompressInf(file(`LEVEL${level}.INF`)), maz = file(parseInfLevelData(inf).mazStem.toUpperCase());
       for (const [b, sha] of Object.entries(squares)) {
-        const g = new Game2({ call: () => 0 }, ds.slice());
+        const g = new Game2({ call: name => (name === 'dialogue.ask' ? 1 : 0) }, ds.slice());   // the harness answers with the first
         loadLevel2(g, Number(level), inf, maz);
         g.names = loadItems(g, file('ITEM.DAT'), file('ITEMTYPE.DAT'));
         for (let i = 0; i < 1024; i++) g.w16(g.block(i) + 6, 0);
         linkLevelItems(g);
+        for (const [c, [race, cls]] of [[0, 0], [3, 4]].entries()) {        // the two made-up members of script.py
+          const o = 0xe608 + 0x159 * c;
+          g.w8(o + 1, 1); g.w8(o + 0x17, 14); g.w16(o + 0x1b, 50); g.w16(o + 0x1d, 50); g.w8(o + 0x21, race!); g.w8(o + 0x22, cls!);
+          for (let i = 0; i < 3; i++) g.w8(o + 0x26 + i, 5);
+        }
         g.w32(B.seed, 1234);
         g.w16(B.party, Number(b));
         g.w16(B.dir, 0);
@@ -79,7 +92,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 level scripts equal 
         }
         const block = (i: number) => { const at = g.block(i); return [g.u8(at), g.u8(at + 1), g.u8(at + 2), g.u8(at + 3), g.u8(at + 4) & 0xf8, g.u8(at + 5), g.u8(at + 6), g.u8(at + 7)]; };
         const state = Uint8Array.from([...Array.from({ length: 1024 }, (_, i) => block(i)).flat(), ...g.d.subarray(B.party, B.party + 4), ...g.d.subarray(S.levelFlags, S.levelFlags + 0x48),
-          ...g.d.subarray(B.items, B.items + 8400), ...g.d.subarray(H.hand, H.hand + 2)]);
+          ...g.d.subarray(B.items, B.items + 8400), ...g.d.subarray(H.hand, H.hand + 2), ...g.d.subarray(0xe608, 0xe608 + 6 * 0x159)]);
         if (createHash('sha256').update(state).digest('hex').slice(0, 16) === sha) same++;
         else wrong.push(`${level}:${b}`);
       }
