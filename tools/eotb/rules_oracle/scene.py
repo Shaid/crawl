@@ -7,7 +7,7 @@ from oracle import Emu, poke, w16, UcError, DS, SCRIPT
 
 SCENE_STUBS = ({'draw': ('182c:063b', 6), 'mirror': ('182c:0681', 6), 'clip': ('2de7:02fe', 5),
                      'scale': ('27a6:0ffa', 4), 'grey': ('182c:06c7', 6), 'greymirror': ('182c:070d', 6),
-                     'recolour': ('0000:0500', 2), 'objects': ('679a:19c4', 1), 'portal': ('679a:1d20', 1)})
+                     'recolour': ('0000:0500', 2), 'portal': ('679a:1d20', 1)})
 TEMP = 0x7000
 
 def s8(r, lo, hi, n):
@@ -116,6 +116,18 @@ def unit(r, level):
         rec = [r.choice([255, r.randrange(24)]) for _ in range(10)] + [r.choice([0, 0, i + 2 if i < 6 else 0]), r.choice([0, 1, 2, 4, 5])]
         rec += words([r.randint(-60, 200) for _ in range(20)])
         p.append(poke(0xe06a + 52 * i, *rec))
+    # things in flight: items and spell missiles over the visible blocks
+    p.append(poke(0x71a6, *[r.randrange(0, 200) for _ in range(72)]))
+    p.append(poke(0x71ee, *s8(r, -20, 100, 16)))
+    p.append(poke(0x71fe, *s8(r, -1, 3, 72)))
+    p.append(poke(0x7246, *[v for _ in range(4) for v in r.sample(range(5), 5)]))
+    p.append(poke(0x725a, *s8(r, 1, 11, 4), *s8(r, -9, 9, 4), *[r.choice([0, 1]) for _ in range(16)]))
+    p.append(poke(0x1d07, *[r.choice([255, r.randrange(12)]) for _ in range(90)]))
+    p.append(poke(0xf2f8, *[b for _ in range(12 * 4) for b in ptr()]))
+    for i in range(10):
+        b = cells[r.randrange(18)] if r.random() < 0.8 else r.randrange(1024)
+        p.append(poke(0xdd2c + 18 * i, r.choice([0, 1, 2]), 0, 0, 0, b & 255, b >> 8, r.randrange(4), r.randrange(4),
+                      *words([r.randrange(1, 60)]), r.randrange(12), 0, r.choice([0, 0x40, 0x41]), 1, 0, 0, 0, 0))
     p += [w16(0xfbc8, level), w16(0xfbca, block), w16(0xfbcc, d)]
     return dict(block=block, dir=d, pokes=p, script=script.hex())
 

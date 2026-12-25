@@ -13,7 +13,7 @@ const later = (g: Game, ch: number, delay: number, what: number) => { g.call('ch
 const fit = (g: Game, ch: number) => !!(g.u8(chr(ch) + 1) & 1) && g.s8(chr(ch) + 0x1b) > -10;
 
 /** 1a72:0006: what a class of a level must roll to save against `kind` */
-function saveNeeded(g: Game, cls: number, level: number, kind: number): number {
+export function saveNeeded(g: Game, cls: number, level: number, kind: number): number {
   const top = g.s8(0x341e + cls);
   const l = top >= level ? level : top;
   const row = s8(Math.trunc(l / g.s8(0x3424 + cls)) + g.s8(0x342a + cls) * kind);

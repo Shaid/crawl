@@ -2,8 +2,7 @@
  * What `EOB.EXE` draws over the walls of the first-person view: decorations, door leaves and buttons, floor items,
  * with the game's own order, placement and column clipping (overlay unit 679a: main loop 1e18, clip 0097, door clip
  * 021e, items 0ad0, decorations 1091, doors 1411). Every table is read from the data segment at run time. Checked
- * against the original's draw calls under Unicorn (`rules_oracle/scene.py`). Flying objects and teleporters are not
- * ported.
+ * against the original's draw calls under Unicorn (`rules_oracle/scene.py`). Teleporters are not ported.
  *
  * Coordinates are view pixels (176 x 120). A shape is named by the far pointer the game would hold; `header` gives the
  * three bytes of its header the placement code reads.
@@ -25,6 +24,8 @@ export const S = {
   decor: 0xe06a, decorSize: 52,
   decorShapes: 0xefd4, doorShapes: 0xfb5e, buttons: 0xa99c, itemShapes: 0xec9a, monsterShapes: 0xb7fe,
   monsters: 0x8a82, types: 0x1a3b, typeSize: 27,
+  // things in flight (679a:19c4)
+  flying: 0xdd2c, flyShapes: 0xf2f8, flyQuarter: 0x7246, flyX: 0x71a6, flyY: 0x71ee, flyView: 0x71fe, flyWide: 0x725a, flyNudge: 0x725e, flyMirror: 0x7262, flySide: 0x1d07,
 } as const;
 
 const sx = (v: number) => (v << 16) >> 16;
@@ -164,6 +165,44 @@ export function drawObjects(g: Game, headers: Headers): DrawOp[] {
     }
   };
 
+  /** 679a:19c4: the things in flight over the cell, one to a quarter (the last record wins), back quarters first */
+  const flying = (c: number) => {
+    const block = g.u16(S.blockNums + 2 * c), w = wallOf(c, side), dir = g.u16(0xfbcc);
+    if (g.u8(0x1879 + w) && !(g.s8(0x194b + w) & 0x80)) return;
+    const slots: (number | undefined)[] = [];
+    for (let i = 0; i < 10; i++) {
+      const o = S.flying + 0x12 * i;
+      if (g.u8(o) && g.u16(o + 4) === block) slots[g.s8(S.flyQuarter + dir * 5 + (g.s8(o + 6) & 3))] = o;
+    }
+    for (let k = 0; k < 5; k++) {
+      const o = slots[k];
+      if (o === undefined) continue;
+      const col = g.s8(0x1a2b + 4 * dir + (g.s8(o + 6) & 3));
+      let x = g.u8(S.flyX + c * 4 + col), y = g.s8(S.flyY + depth(c) * 4 + col);
+      const view = g.s8(S.flyView + c * 4 + col);
+      if (view < 0) continue;
+      const turned = g.s8(S.flyMirror + g.s8(o + 7) * 4 + g.s8(o + 6));
+      let ptr: number, mirror: boolean;
+      if (g.u8(o) === 1) {                                        // an item
+        const item = (0x8dd0 + 14 * g.u16(o + 8)) & 0xffff, kind = g.s8(0x181f + g.s8(item + 3)), way = g.s8(o + 7);
+        const r = way === dir ? 0 : way === (dir ^ 2) ? 1 : -1;
+        const along = r === -1 ? 0xff : g.u8(S.flySide + r * 45 + kind);
+        if (along !== 0xff) { ptr = far(g, S.flyShapes + 16 * ((along << 24) >> 24) + 4 * view); mirror = !!turned; }
+        else { ptr = far(g, S.itemShapes + 16 * kind + 4 * view); mirror = way === ((dir + 1) & 3); }
+        if (headers(ptr).w === g.s8(S.flyWide + view)) x += g.s8(S.flyNudge + view);
+      } else {                                                    // a spell's missile
+        ptr = far(g, S.flyShapes + 16 * g.s8(o + 0xa) + 4 * view);
+        mirror = !!turned;
+        if (g.u8(o + 0xc) & 0x40) {                               // bursts: in the middle of the cell
+          const hd = headers(ptr);
+          x = sx(g.u16(S.altX + (c * 5 + 4) * 4) + 0x58) - (sx((hd.w << 3) & 0xffff) >> 1);
+          y = 0x2c - (hd.h >> 1);
+        }
+      }
+      shape(ptr, x, y, mirror);
+    }
+  };
+
   /** 679a:1411 */
   const door = (c: number) => {
     const d = depth(c);
@@ -266,6 +305,7 @@ export function drawObjects(g: Game, headers: Headers): DrawOp[] {
     if (head) items(c, head);
     if (c < 15 && g.u8(0x194b + wall) & 8) door(c);
     if (c < 15 && g.u8(blockOf(c) + 4) & 7) monsters(c);
+    flying(c);
   }
   return ops;
 }

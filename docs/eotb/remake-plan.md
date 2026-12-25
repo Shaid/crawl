@@ -46,6 +46,15 @@ character timers, compass needle, button dispatcher, level revisit against the o
 Character timers, experience, thrown weapons and bows, potions, food, saving throws, compass, attack pose, damage marks, level
 revisit. `dosvga/game-rules.md` § 12. Next: spells (camp, scrolls, wands), the button dispatcher, creation.
 
+## Round 5 (done in part)
+
+Spells (book, scroll, wand, monsters' missiles, effect ends), the button records checked against their callbacks, things in
+flight and damage marks drawn (`dosvga/game-rules.md` 13). Browser pass with ordinary keys and mouse: stairs down and up,
+eating, a potion, an arrow, magic missile, cure light wounds on a member, save and load; the party was a saved game with
+spells, a potion and a bow written into a shell slot, since nothing can memorise yet. Seen and left: script opcode E6 is an
+unported call on the level 1 stairs; "In hand:" without a name for a food item. Not started: camp, rest, the game's own
+messages, character creation.
+
 ## Rules work list
 
 1. Items: records, block lists, `items.*` routines, niches, plates, pointer / inventory (the most frequent script calls).

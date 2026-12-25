@@ -67,6 +67,8 @@ describe.skipIf(!have)('EOB1 decorations, doors, floor items and monsters equal 
     ['item scatter ignored', d => d.fill(0, 0x6fae, 0x6fbe)],
     ['every door shut at rest', d => d.fill(40, 0x714e, 0x716e)],
     ['monsters never mirrored', d => { for (const t of [0x6fc1, 0x6fe1]) d.set(d.slice(t, t + 32).map(v => Math.abs((v << 24) >> 24)), t); }],
+    ['things in flight all in one quarter', d => d.fill(0, 0x7246, 0x725a)],
+    ['things in flight never turned', d => d.fill(0, 0x7262, 0x7272)],
     ['monsters never shrunk', d => d.fill(0, 0x6fbe, 0x6fc1)],
   ];
   for (const [name, f] of cases) {

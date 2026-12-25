@@ -66,7 +66,7 @@ export function standInParty(g: Game): void {
 /** a rectangle of a 320 x 200 page; x and w in 8-pixel columns */
 export interface Shape { page: string; x: number; y: number; w: number; h: number }
 /** the game keeps far pointers to its shapes in the data segment; here they are these numbers */
-const KIND = { decor: 1, door: 2, button: 3, item: 4, monster: 5 } as const;
+const KIND = { decor: 1, door: 2, button: 3, item: 4, monster: 5, flying: 6 } as const;
 
 /** the two monster picture pages a level's `.INF` names at +47 and +60: {loader number, page name} */
 export function monsterPages(inf: Uint8Array): { kind: number; page: string; base: number }[] {
@@ -110,6 +110,13 @@ export function installShapes(g: Game, inf: Uint8Array, gfx: Gfx): Map<number, S
       }
     }
   }
+  // things in flight (6513:0270): twelve kinds cut from THROWN by the small items' rectangles
+  for (let s = 0; s < 12; s++) {
+    for (let v = 0; v < 4; v++) {
+      put(S.flyShapes + 16 * s + 4 * v, num(KIND.flying, s * 4 + v),
+        { page: 'THROWN', x: g.u16(0x6534 + 4 * s), y: g.u16(0x6536 + 4 * s) + g.u8(0x65ac + v), w: g.u8(0x65b8 + 2 * v), h: g.u8(0x65b9 + 2 * v) });
+    }
+  }
   for (const m of monsterPages(inf)) {
     for (let k = 0; k < 6; k++) {
       const o = MONSTER_RECTS[m.kind]! + 8 * k;
@@ -129,6 +136,7 @@ export function shrunk(s: { w: number; h: number }, times: number): { w: number;
 // ------------------------------------------------------------------ buttons
 export type Press =
   | { kind: 'floor'; sub: number }
+  | { kind: 'throw'; side: number }
   | { kind: 'click' }
   | { kind: 'hand'; char: number; slot: number }
   | { kind: 'use'; char: number; hand: number }
@@ -140,6 +148,19 @@ export type Press =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' }
   | { kind: 'turn'; dir: 'left' | 'right' };
 
+/** the spell book's records: five level tabs (1ef3:25bd), six lines of one level (1ef3:2929) and its closing (1ef3:2541) */
+export const BOOK = { tabs: [62, 63, 64, 65, 66], lines: [67, 68, 69, 70, 71, 72], close: 89 } as const;
+/** the four places a spell's target is named on (1ef3:08cf) */
+const TARGETS = [73, 74, 75, 76] as const;
+export function targetAt(g: Game, x: number, y: number): number | null {
+  for (const i of TARGETS) { const r = inside(g, i, x, y); if (r) return r.arg; }
+  return null;
+}
+export function bookAt(g: Game, x: number, y: number): { level: number } | { line: number } | 'close' | null {
+  for (const i of BOOK.tabs) { const r = inside(g, i, x, y); if (r) return { level: r.arg }; }
+  for (const i of BOOK.lines) { const r = inside(g, i, x, y); if (r) return { line: r.arg }; }
+  return inside(g, BOOK.close, x, y) ? 'close' : null;
+}
 const BUTTONS = 0x3a62, BUTTON = 0x3c;
 export function buttonRect(g: Game, i: number) {
   const r = BUTTONS + BUTTON * i;
@@ -165,6 +186,8 @@ export function pressAt(g: Game, x: number, y: number, page: boolean, right = fa
     // 1acd:0644: the two places ahead exist where the face of the square ahead has flag 1, 2 or 8; otherwise the press is for the wall
     if (r && (r.arg < 2 || g.flagsOf(g.wall(g.step(g.u16(A.party), g.u16(A.dir)), g.s8(A.dirSide + g.u16(A.dir)))) & 0xb)) return { kind: 'floor', sub: r.arg };
   }
+  // 1acd:0494: the upper half of the view throws what the pointer holds, to that side
+  if (g.u16(I.hand)) for (const i of [57, 58]) { const r = inside(g, i, x, y); if (r) return { kind: 'throw', side: r.arg }; }
   if (inside(g, 59, x, y)) return { kind: 'click' };
   if (page) {
     for (const i of [...range(22, 46), 85, 86]) { const r = inside(g, i, x, y); if (r) return { kind: 'slot', slot: r.arg }; }

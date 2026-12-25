@@ -210,9 +210,12 @@ party experience 1de8:0c2b and level gain 1de8:0c82. Negative codes hand over to
 weapons; bows and slings take ammunition from hands, quiver or belt), flight 2414:0285, the per-tick update 2414:0d63, hits on
 monsters and on the party. Items in flight are not drawn.
 
+> **Correction (round 5):** `advance` (2414:003e) treats a spell's record differently from an item's: it stops at any face
+> without wall flag 1 and counts `+0xd` down only when it is not 0xFF. Items and missiles are now drawn (section 13).
+
 **Potions, food, saving throws** (`use.ts`, `mis-drink|eat|status`). Potion 1bd2:0d2d, eating 1acd:07e0 (the plate, button 47),
 save 1d1c:059b over the tables at 1a72:0006, status 1de8:101a. The race byte is compared after doubling, so only one of the three
-compared values can match: kept as compiled. Scrolls, wands and spells are not ported.
+compared values can match: kept as compiled. (Scrolls, wands and spells: section 13.)
 
 **Level revisit** (`level.ts` `storeLevel` / `restoreLevel`, `rules_oracle/revisit.py`, 8 vectors). 65e5:0fd1 keeps the walls (packed
 by the game's own compressor) and the 30 monster records, 65e5:109d restores them and counts every record, empty ones too, into
@@ -226,3 +229,37 @@ the damage and hit marks on the panels and the food bar are the remake's own dra
 1, 2 or 8. Rounds 2 and 3 tested `passable()` of the wrong square as a boolean (it returns 0xFFFF when blocked), so the condition
 was always true.
 
+
+## 13. Round 5
+
+**Spells** (*harness*; `spells.ts`, `rules_oracle/spells.py`, vectors `spl-*`, 1,840 synthetic cases). Unit 1ef3: casting
+2676 (the hand/free-hand gate, scroll or wand consumption, the memorised list's shift), the target choice 08cf, scrolls 28ed and
+wands 1bd2:0ee8, the routine of each of the 48 spell records (19 bytes from DS:1344: name, target flags, cast, impact and end
+routines, sound), the missile launcher 097b over DS:56E7 (also the monsters' spell attacks), the twelve impact routines,
+effect ends 0d78, armour class 1de8:0d5e and stoneskin 18a2. Compared: the data segment below `FE00`, the calls both sides
+name (sounds, redraws, scripts, wall hits, deaths) and the timer requests. Drawing and messages are not compared.
+As compiled, kept: a missile that may not strike monsters in its block goes on to the party test; a burst spell reaching the
+quarter table goes on to the two places in front; cone of cold leaves its redraw flag to the caller's DI when nothing is
+there; the petrifying beam starts its search one place up. Spells with empty routines (stinking cloud, cloudkill,
+protection from lightning) do nothing in the original too.
+
+**Buttons** (*code*; `__tests__/buttons.test.ts`). The static records at DS:3A62 carry id, key (+6), mouse flags (+0x0E:
+0x1000 one button, 0x1100 both) and the far callback. The test reads each callback out of the executable and checks that a
+press on that record's rectangle ends in the matching command: faces (1acd:0034), hands (0415), floor (0644), thrown item
+on the upper view (0494, new), wall (122e:0933), inventory slots (01c0), close (01e3), plate (08d1), neighbours (008c, 00eb),
+spell level tabs (1ef3:25bd), spell lines (2929), book close (2541), spell target (08cf). Still not traced: which list is live
+on which screen and the order in which overlapping rectangles are tried (the remake's choice: a held item is thrown before
+the wall is clicked). Not ported: name swap (264), the second inventory page (018e), camp (2102:0020).
+
+**Things in flight** (*harness*; `scene.ts`, 679a:19c4, in the `scene` vectors). One object to a quarter, the last record
+wins; item pictures come from the item shapes or, seen end on, from the twelve shapes of `THROWN` (cut by the small items'
+rectangles, 6513:0270); bursts are centred in the cell.
+
+**Damage and hand marks** (*code*; `draw.ts`). 2547:0af8 and 0642: the splash shapes are cut from `THROWN` (128,144 40x24 on
+a face, 128,168 40x16 on a hand), the number or the executable's own word sits on it, and a blow that could not be made (-3,
+-4) gets a plain box. The text font and the box's bevel are the remake's. The monsters' hit flash is still the remake's
+wash: the original passes a recolour table to the graphics driver, which is not traced.
+
+**In the engine** (*code*): right click on a book or holy symbol opens the memorised spells at the original's buttons; scrolls
+and wands cast from the hand; monsters cast; effects expire; armour class is recomputed after equipment moves. Spell messages
+are still the remake's words. Nothing memorises spells until there is a camp, so a party has only what its saved game holds.

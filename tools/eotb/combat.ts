@@ -5,6 +5,7 @@
  * Launchers and thrown weapons are in `missiles.ts`, potions in `use.ts`; scrolls, wands and spell books are not ported:
  * the host is told which was asked for.
  */
+import { useScroll } from './spells.ts';
 import { A, type Game } from './rules.ts';
 import { I, invAddr } from './items.ts';
 import { damageMonster } from './monsters.ts';
@@ -123,7 +124,7 @@ const classMayUse = (g: Game, ch: number, item: number) =>
   !item || (g.u8(typeRec(g, kindOf(g, item)) + 5) & g.u8(I.classMask + g.s8(chr(ch) + 0x20))) !== 0;
 
 /** 1d1c:07db: the main hand always; the other one not beside a two-handed item, and only with small things */
-function handFree(g: Game, ch: number, hand: number): boolean {
+export function handFree(g: Game, ch: number, hand: number): boolean {
   const main = g.u16(invAddr(ch, 0));
   if (!hand) return classMayUse(g, ch, main);
   const off = g.u16(invAddr(ch, 1)), may = classMayUse(g, ch, off);
@@ -147,5 +148,7 @@ export function useHand(g: Game, ch: number, hand: number): void {
   const use = g.u16(typeRec(g, kindOf(g, item)) + 0xe) & 0x7f;
   if (use >= 1 && use <= 3) { if (!g.u8(0xfb44)) attack(g, ch, hand, item); return; }
   if (use === 14) { drink(g, ch, hand); return; }
+  if (use === 9 || use === 10 || use === 18) { if (!g.u8(0xfb44)) useScroll(g, ch, hand, use); return; }
+  if (use === 5 || use === 6) { if (!g.u8(0xfb44)) g.call('spell.book', ch, hand, use === 6 ? 1 : 0); return; }
   if (use <= 0x12) g.call('item.other', ch, hand, use);
 }

@@ -4,6 +4,7 @@
  * (they strike and land), 1de8:02d4 / 01ff (a monster / the party is struck). Spells in flight are not made by the
  * remake. Compared with the original under Unicorn (`rules_oracle/missiles.py`); game-rules section 12.
  */
+import { impact } from './spells.ts';
 import { A, type Game } from './rules.ts';
 import { blockList, I, invAddr, place, remove } from './items.ts';
 import { damage, hits, typeRec, chr, rec, kindOf } from './combat.ts';
@@ -117,7 +118,7 @@ function strikeParty(g: Game, o: number): boolean {
 /** 2414:0172 */
 function strikes(g: Game, o: number, block: number, pos: number): boolean {
   if (g.u16(o + 2)) return false;                       // not in the tick it was thrown
-  if (g.u8(o) === 2) return false;                      // a spell: not made here
+  if (g.u8(o) === 2) return impact(g, o);               // a spell: the routine its record names
   if (g.u8(g.block(block) + 4) & 7) {
     for (let i = 0; i < 30; i++) {
       const m = A.monsters + 0x1c * i;
@@ -149,18 +150,24 @@ function finish(g: Game, o: number): void {
 /** 2414:003e: to the next place, if nothing solid is there */
 function advance(g: Game, o: number, block: number, pos: number): boolean {
   const flags = g.u8(A.wallFlags + g.s8(g.block(block) + s8(g.u8(o + 7) ^ 2)));
-  const item = g.u16(o + 8);
-  const small = g.s8(I.iconSize + g.s8(rec(item) + 3)) >= 0xf;
-  if (!(flags & 1 || g.u16(o + 2) || (flags & 2 && small))) {
-    g.w16(A.clickFlags, 0x10);
+  const item = g.u16(o + 8), flying = g.u8(o) === 1;
+  if (flying) {
+    const small = g.s8(I.iconSize + g.s8(rec(item) + 3)) >= 0xf;
+    if (!(flags & 1 || g.u16(o + 2) || (flags & 2 && small))) {
+      g.w16(A.clickFlags, 0x10);
+      g.call('wall.hit', block, g.s8(o + 7));
+      return false;
+    }
+    remove(g, blockList(g, g.u16(o + 4)), 0, item);
+    place(g, blockList(g, block), block, item, (pos | 4) & 0xff);
+  } else if (!(flags & 1) && g.u16(o + 4) !== block) {   // a spell stops at any face without flag 1
+    g.w16(A.clickFlags, 1);
     g.call('wall.hit', block, g.s8(o + 7));
     return false;
   }
-  remove(g, blockList(g, g.u16(o + 4)), 0, item);
-  place(g, blockList(g, block), block, item, (pos | 4) & 0xff);
   g.w16(o + 4, block);
   g.w8(o + 6, pos);
-  g.w8(o + 0xd, g.u8(o + 0xd) - 1);
+  if (flying || g.u8(o + 0xd) !== 0xff) g.w8(o + 0xd, g.u8(o + 0xd) - 1);
   return true;
 }
 

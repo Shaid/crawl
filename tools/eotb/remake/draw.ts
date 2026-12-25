@@ -9,7 +9,7 @@ import type { VmpData, VmpTileRef } from '../decode-vmp.ts';
 import type { Facing } from '../view-model.ts';
 import type { EotbView } from './engine';
 import type { Gfx } from './levels';
-import { shrunk } from './play.ts';
+import { BOOK, shrunk } from './play.ts';
 
 export interface WallSetJson { numTiles: number; palette: [number, number, number][]; tiles: number[][]; /** the tiles in the walls' colours (absent in older extractions) */ wallTiles?: number[][]; vmp: { header: number; backdrop: [number, boolean, boolean][][]; wallTiles: [number, boolean, boolean][][] } }
 export interface WallSet { vcn: VcnData; vmp: VmpData; palette: [number, number, number][] }
@@ -96,10 +96,9 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
     if (n !== null && n !== undefined) blit(out, set, gfx.pages.ITEMICN, { x: (n % 20) * 16, y: Math.floor(n / 20) * 16, w: 16, h: 16 }, x, y, whole);
   };
   const portrait = (n: number, x: number, y: number) => blit(out, set, gfx.pages.CHARGENA, { x: (n % 10) * 32, y: Math.floor(n / 10) * 32, w: 32, h: 32 }, x, y, whole);
-  const mark = (x: number, y: number, s: string) => {
-    for (let j = 0; j < 9; j++) for (let i = 0; i < 17; i++) out.data.set([150, 16, 16, 255], ((y + j) * 320 + x + i) * 4);
-    texts.push({ x: x + 1, y: y + 1, s, light: true });
-  };
+  /** the splash of a blow (2547:0af8 on a face, 2547:0642 on a hand), cut from the THROWN page */
+  const splash = (sy: number, h: number, x: number, y: number) => blit(out, set, gfx.pages.THROWN, { x: 128, y: sy, w: 40, h }, x, y, whole);
+  const centred = (s: string, x: number, y: number) => texts.push({ x: x - 3 * s.length, y, s, light: true });
   if (v.page) {
     const m = v.members[v.page.char];
     blit(out, set, gfx.pages.INVENT, { x: 176, y: 0, w: 144, h: 168 }, 176, 0, whole, false, true);
@@ -118,13 +117,35 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
       portrait(m.portrait, face.x, face.y);
       icon(m.hands[0], hand.x + 8, hand.y);
       icon(m.hands[1], hand.x + 8, hand.y + 16);
-      // damage taken and dealt: the remake's own marks (the original draws a splash picture with the number)
-      if (m.hurt) mark(face.x + 8, face.y + 12, String(m.hurt));
-      m.marks.forEach((v, h) => { if (v) mark(hand.x + 8, hand.y + 16 * h + 4, v > 0 ? String(v) : v === -1 ? 'miss' : '--'); });
+      // damage taken: at the member's box, 13 across and 30 down from the name
+      if (m.hurt > 0) { splash(144, 24, name.x + 13, name.y + 30); centred(String(m.hurt), name.x + 34, name.y + 42); }
+      // what a hand's blow did: a number or a word on the splash, a plain box for a blow that could not be made
+      m.marks.forEach((n, h) => {
+        if (!n) return;
+        const x = hand.x, y = hand.y + 1 + 16 * h;
+        if (n > -3) splash(168, 16, x - 1, y);
+        else for (let j = 0; j < 16; j++) for (let i = 0; i < 31; i++) out.data.set([90, 90, 100, 255], ((y + j) * 320 + x + i) * 4);
+        const words = n > 0 ? [String(n)] : v.markWords[-n - 1] ?? [];
+        if (words.length === 1) centred(words[0]!, x + 16, y + (n === -1 ? 6 : 5));
+        else words.forEach((s, k) => centred(s, x + 16, y + 2 + 7 * k));
+      });
     });
   }
   icon(v.held, 270, 181);                              // the item on the pointer, shown in the message bar
   for (const p of v.compass) blit(out, set, gfx.pages.DECORATE, { x: p.sx, y: p.sy, w: p.w, h: p.h }, p.x, p.y, whole);
+  if (v.book) {                                          // the book at its own buttons; the colours are the remake's
+    const fill = (r: Rect, c: number[]) => { for (let y = r.y; y < r.y + r.h && y < 200; y++) for (let x = r.x; x < r.x + r.w; x++) out.data.set(c, (y * 320 + x) * 4); };
+    const level = v.book.level;
+    BOOK.tabs.forEach((b, i) => { const r = rect(b); fill(r, i === level ? [110, 90, 160, 255] : [50, 44, 80, 255]); texts.push({ x: r.x + 8, y: r.y + 1, s: String(i + 1), light: true }); });
+    BOOK.lines.forEach((b, i) => {
+      const r = rect(b), l = v.book!.spells.find(s => s.level === level && s.index === i);
+      fill(r, [24, 20, 40, 255]);
+      if (l) texts.push({ x: r.x + 1, y: r.y - 1, s: l.name.slice(0, 22), light: true });
+    });
+    const c = rect(BOOK.close);
+    fill(c, [50, 44, 80, 255]);
+    texts.push({ x: c.x + 30, y: c.y - 1, s: 'close', light: true });
+  }
   v.log.slice(-2).forEach((s, i) => texts.push({ x: 6, y: 179 + 7 * i, s: s.slice(0, 62), light: true }));
   return { image: out, texts };
 }

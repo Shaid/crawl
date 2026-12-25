@@ -44,7 +44,7 @@ export const eotb1Entry: EngineEntry = {
   },
   hints: {
     keymap: EOTB_KEYMAP,
-    help: 'W/S move, A/D sidestep, Q/E turn, Space or a click uses the wall ahead, 1-4 inventory, Esc closes it, Z/X floor at your feet, F/G the two front members strike. Portraits, hands, slots, floor and arrows on the screen work by click; a right click on a hand uses what it holds: a weapon strikes, a thrown thing or bow shoots, a potion is drunk. The plate on the inventory page eats the item on the pointer. No scrolls, wands or spells yet.',
+    help: 'W/S move, A/D sidestep, Q/E turn, Space or a click uses the wall ahead, 1-4 inventory, Esc closes it, Z/X floor at your feet, F/G the two front members strike. Portraits, hands, slots, floor and arrows on the screen work by click; a right click on a hand uses what it holds: a weapon strikes, a thrown thing or bow shoots, a potion is drunk, a scroll or wand casts, a spell book or holy symbol opens the memorised spells (level tabs, lines and close below the view), then click a character for spells that ask whom. The upper part of the view throws the item on the pointer. The plate on the inventory page eats the item on the pointer. No camp, resting or memorising yet.',
     describeEvent,
     hud: (v: EotbView) => [`level ${v.level} (${v.wallSet})  x ${v.x} y ${v.y}  facing ${'NESW'[v.facing]}`,
       ...(v.doorAhead === null ? [] : [`door ahead: ${v.doorAhead >= 1 ? 'open' : v.doorAhead <= 0 ? 'closed' : 'moving'}`]),
