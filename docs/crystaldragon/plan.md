@@ -58,17 +58,10 @@ Oracles: the 23 levels' structural closure (solid border, paired door cells,
 stairs linking level N↔N+1 at matching coordinates) and the `Solution`
 walkthrough. Agent: `amiga-disasm` on `Crystal_Dragon`.
 
-## Phase 4 — view renderer (walker question 2)
+## Phase 4 — view renderer and cell rules
 
-Done 2026-11-21 for walls, pillars, floors, ceilings: `tools/crystaldragon/amiga/view-model.ts`,
-walker `tools/walker/games-crystaldragon.ts`. Doors, decorations, stairs and occlusion are open
-(`cd-doors`, `cd-pasteons`, `cd-area-links`, `cd-occlusion`).
-
-
-`cd-view-slots`: confirm that the `.SCR` companion tables are view-slot tables
-(slot → frame, x, y) by tracing the draw loop that reads the level name table
-→ SA set → table. Then build a 3D-view compositor and compare against public
-in-game screenshots.
+Done 2026-12-25 and checked against the game's own routines: `amiga/scene.ts`, `amiga/movement.ts`,
+walker `tools/walker/games-crystaldragon.ts`.
 
 ## Phase 5 — the rest
 
@@ -80,3 +73,31 @@ lists in the level file (`cd-level-objects`).
 
 - `@seer-project/gfx` for planar decode, `@seer-project/amiga` for HUNK parsing.
 - Upstream candidate: none yet. The `S?` codecs look private to this engine.
+
+## Routine survey for a browser remake
+
+Addresses are hunk-0 offsets in `Crystal_Dragon` (A5 = `+0x229E4`). Grade: confirmed = run in a
+harness and ported; code = read in the disassembly; hyp = role guessed from a partial read.
+
+| Area | Routine | Role | Grade |
+|---|---|---|---|
+| start | `+0x3172`..`+0x3270` | new game from file `c4`, level load, facing | code |
+| files | `+0x388A`, `+0x4124`, `+0x3D2E` | file name from id, set loader, level block copy | code |
+| codecs | `+0x0004`, `+0x0746` | `Unpack` (`SA`/`SF` done), `SQ` | confirmed / not traced |
+| view | `+0x1DFE0`, `+0x1E0B4`, `+0x1E172`, `+0x1E584` | view set-up, view cells, painter, walls | confirmed |
+| view | `+0x1F7AC`, `+0x1F968`, `+0x1FFC8`, `+0x20260` | face draw, absolute face, wall decorations, doors | confirmed |
+| view | `+0x1FAA0`, `+0x2018E` | floor items and monsters, alcove items | code (role only) |
+| blit | `+0x12FE2`, `+0x1307C`, `+0x14290`, `+0x142D4`, `+0x14384` | blitters and slot put | confirmed through the view |
+| movement | `+0x0E9AE`..`+0x0F954` (commit `+0x0F94E`, bump `+0x0F7D4`) | step, turn, strafe, cell rules | confirmed (cell rules) |
+| movement | `+0x146C8` | cell lookup with redirect | confirmed |
+| passages | `+0x0EB28`, `+0x0EC3E` | stairs, level change | confirmed outcome / code |
+| triggers | `+0x103A6`..`+0x1068E`, `+0x0FCB6`..`+0x0FD94` | floor plates, buttons and locks on the party's cell | hyp |
+| damage | `+0x4F02`, `LAB_1159` | party loops reached from traps | hyp |
+| automap | `+0xC19A` | area bounds | code |
+| sound | `+0x29CDA` | sound call | code |
+| random | `1900(A5)` * `0x4B` | random word | code |
+| combat, items, character record, spells, time | not located | | |
+
+Next harness round: the triggers and record lists (they decide every door that opens), then the
+character record and combat.
+

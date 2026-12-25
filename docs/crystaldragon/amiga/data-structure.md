@@ -239,6 +239,12 @@ row 1); frames span x 9…155, y 0…115.
 
 ## First-person renderer (2026-11-21)
 
+> **Correction (2026-12-25):** this section's port (`view-model.ts`, painter order, walls and floors
+> only) is replaced by `tools/crystaldragon/amiga/scene.ts`, a port of the whole static view; see
+> "View, cells and movement (2026-12-25)" below. Three statements here were wrong: the view's
+> background is colour 7 over 115 rows (not black), the first row is screen row 0 of the view
+> (not 1), and the game has its own visibility masks which the port now reproduces.
+
 Traced from `+0x1E172` (`LAB_15A0`) onward; ported in `tools/crystaldragon/amiga/view-model.ts`.
 
 - **View cells** (`+0x1E0B4`): 12 cells, 3 wide × 4 deep, index = row·3 + column, row 0 = the
@@ -266,6 +272,69 @@ and does not use the clipped alternates; it draws nothing beyond row 3.
 | Approach | Result | Why it failed |
 |---|---|---|
 | `ancient identify` on `SA`/`SP`/`SQ` | unknown | custom codec |
+
+## View, cells and movement (2026-12-25)
+
+Oracles: `tools/crystaldragon/amiga/emu/view_oracle.py` runs the game's own view routine
+(entry `+0x1DFE0`) under Unicorn with a software blitter; `move_oracle.py` runs its move routine
+(`+0x0E640` ...). Per-level hashes: `amiga/vectors/{view,move}.json`, test
+`amiga/__tests__/rules.test.ts`. Ports: `scene.ts`, `movement.ts`.
+
+**Grades.** *Confirmed*: `scene.ts` equals the game pixel for pixel on the committed sample (40
+poses on each of 23 levels, door phase varied) and on about 3,800 further random poses used while
+fixing it, with floor items, monsters and alcove items patched out of the game (`+0x1FAA0`,
+`+0x2018E` set to `RTS`) and the party light `2194(A5)` = 100. `movement.ts` equals the game on 120
+poses per level (outcome, destination, facing, teleport flag). *Not covered by either*: animation
+frames other than tick 0, darkness, moving door animation, the floor-plate action (`+0x103DA`,
+skipped by ending the run at `+0x103A6`) and the trap damage behind it.
+
+**Entry and level files.** New game: file `c4` (`SF`, magic `DUNG`): long, word level, word area,
+word x, word y, then 32 KB of object data copied to `2248(A5)` (`+0x3172`...`+0x31F4`); facing is
+set by code to 2 = E (`+0x3206`). Shipped values: level 0, area 0, (-6, 0): the party starts with
+a door behind it (confirmed: the oracle and port draw it). A level file is closed: 27 x 32 B set
+names, `0x360`...`0xB140` = record lists and grid, then 24 + 226 + 14 + 2 + 100 + 512 bytes to the
+end at `0xB4AE` (loader `+0x3D2E`, confirmed by size).
+
+| File offset | A5 pointer | Records |
+|---|---|---|
+| `0x0360` | 2448 | 8 B floor records (flag, two floor pasteons) |
+| `0x0B60` | 2452 | 32 B wall records (pasteon, lock, ...) |
+| `0x1360` | 2460 | 32 B cell lock lists |
+| `0x1560` | 2464 | 32 B cell door decorations |
+| `0x1760` | 2456 | 32 B door records |
+| `0x1B60` | 2468 | teleport destinations |
+| `0x2424` | 2324 | 32 B cell chain records |
+| `0x2C04` | 2328 | 16 B object records |
+
+(The other pointers, 2292-2336, are set at `+0x2EF0`...`+0x2FF8`; their records are not decoded.)
+
+**Cell type = word 0 & 7** (type 5 with other bits is a redirect to the real record):
+
+| Type | Meaning | Step into it |
+|---|---|---|
+| 0 | open floor | allowed; byte 2 low bits: 1 spinner, 2 barrier (blocks if the upper bits are positive), 3 teleport |
+| 1 | wall; bit 7 = see-through pillar; bytes 2-7 = two wall-record indices per face | blocked |
+| 2 | looks like a wall until bit 8 is set (hidden passage) | allowed |
+| 3 | wall with one decoration | blocked |
+| 4 | floor that holds items only | allowed |
+| 5 | (exactly `0005`) solid rock | no cell |
+| 6 | door cell; bits 7-8 = face the door stands on (0..3 = N,S,E,W) | allowed; blocked only when entering through that face with the door shut |
+| 7 | passage (stairs, level or area link) | only through its face, door rules apply |
+
+A door is two type-6 cells back to back sharing one record (384 of 549 door cells pair this way;
+the other 165 stand alone). Door record number = `((byte0 & 0x38) | (byte4 & 0xC0)) >> 3`
+(1-31). Record byte 4 is the door's phase, an index into the word table at `+0x206DA`; the door
+lets the party pass when the entry is below `0x4000`. Byte 5 selects the door graphics slot.
+
+**Passages (type 7).** Destination area = byte 2 & 0x7F, x = word 2 & 0x3FFF with bits 14-15 from
+word 0 bit 6 and byte 2 bit 7, y = word 3. Word 0 bits 4-5: `00` same level (the step continues
+at the destination), `01` level + 1, other level - 1. All 165 passages land on a door cell (type 6)
+of the target level; taking the level 7 further on, 159 of them hit no cell at all (null control).
+
+**Graphic slots** (the 27 names): 0-3 walls and pillar, 4-7 floors, 8-11 ceilings, 12-15 door
+frames, 16-19 doors, 20 stairs, 21 barrier, 22 teleport, 23 wall, 24 floor and 25 door pasteons,
+26 locks. The walker's earlier "remap" of repeated set names does not happen: no level repeats a
+name.
 
 ## Raw (unpacked) files
 

@@ -28,6 +28,10 @@ export interface ModuleTables {
   stateSize: number;
   /** 10 level slots: state-block offsets of each level's 30x30 grid (null = dummy slot). */
   gridOffsets: (number | null)[];
+  /** The same levels' door lists (third of the five per-level pointers, A6+$4516 in BEL). */
+  doorOffsets: (number | null)[];
+  /** State-block offset of the dungeon's passage list (A6+$791A in BEL). */
+  linkOffset: number;
   /** State-block offset of the party pose words (level, facing, x, y). */
   poseOffset: number;
   /** 25 wall slots (A6+$15DE, 16 B each). */
@@ -78,7 +82,7 @@ function findState(d: Uint8Array, tag: string): { base: number; size: number } {
  * read by the grid accessor at +0x9CCA: `grid + y*30 + x`). Levels 0-6 use `LEA d16(A6),A0`,
  * levels 7-9 `LEA (A6),A0 / ADDA.L #d32,A0`. A level whose five pointers are all equal is a dummy.
  */
-function findGridPointers(d: Uint8Array, stateBase: number): (number | null)[] {
+function findGridPointers(d: Uint8Array, stateBase: number, which = 0): (number | null)[] {
   const out: (number | null)[] = [];
   // short form: 5 x (41 EE d16 / 2D 48 g16)
   for (let i = 0; i + 40 <= d.length; i++) {
@@ -88,7 +92,7 @@ function findGridPointers(d: Uint8Array, stateBase: number): (number | null)[] {
     const ptrs = Array.from({ length: 5 }, (_, k) => u16(d, i + k * 8 + 2));
     const regs = Array.from({ length: 5 }, (_, k) => u16(d, i + k * 8 + 6));
     if (!regs.every((r, k) => r === regs[0] + 4 * k)) continue;
-    out.push(ptrs.every((p) => p === ptrs[0]) ? null : ptrs[0] - stateBase);
+    out.push(ptrs.every((p) => p === ptrs[0]) ? null : ptrs[which]! - stateBase);
     i += 39;
   }
   // long form: 5 x (41 D6 / D1 FC d32 / 2D 48 g16)
@@ -100,11 +104,18 @@ function findGridPointers(d: Uint8Array, stateBase: number): (number | null)[] {
     }
     if (!ok) continue;
     const ptrs = Array.from({ length: 5 }, (_, k) => u32(d, i + k * 12 + 4));
-    out.push(ptrs.every((p) => p === ptrs[0]) ? null : ptrs[0] - stateBase);
+    out.push(ptrs.every((p) => p === ptrs[0]) ? null : ptrs[which]! - stateBase);
     i += 59;
   }
   if (out.length !== 10) throw new Error(`evilsdoom: expected 10 level setup blocks, found ${out.length}`);
   return out;
+}
+
+/** Passage lookup (BEL +0xBDAA): `MOVE.L D0,-(A7) / LEA (A6),A0 / ADDA.L #list,A0 / MOVE.W level(A6),D0 / TST.W (A0)`. */
+function findLinks(d: Uint8Array, stateBase: number): number {
+  const i = find(d, [0x2f, 0x00, 0x41, 0xd6, 0xd1, 0xfc, null, null, null, null, 0x30, 0x2e, null, null, 0x4a, 0x50]);
+  if (i < 0) throw new Error('evilsdoom: passage lookup not found');
+  return u32(d, i + 6) - stateBase;
 }
 
 /** Grid accessor `MOVEQ #$1E,D0 / MULU.W y(A6),D0 / ADD.W x(A6),D0` (BEL +0x2BB2): x at $47D8, y at $47DA. */
@@ -156,6 +167,8 @@ export function readModule(d: Uint8Array, tag: string): ModuleTables {
     stateBase: st.base,
     stateSize: st.size,
     gridOffsets: findGridPointers(d, st.base),
+    doorOffsets: findGridPointers(d, st.base, 2),
+    linkOffset: findLinks(d, st.base),
     poseOffset: findPose(d, st.base),
     slots: findSlots(d, a6),
     palette: findPalette(d, a6),

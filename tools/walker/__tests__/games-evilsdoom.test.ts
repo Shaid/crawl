@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  canEnter, gatherView, GRID, mirrorArt, mirrorPhase, renderView, stepPose, wallSlots, VIEW_W, VIEW_H,
+  canEnter, gatherView, passageAt, readDoors, readLinks, GRID, mirrorArt, mirrorPhase, renderView, stepPose, wallSlots, VIEW_W, VIEW_H,
   type EdLevel, type Slot,
 } from '../../evilsdoom/amigaaga/view-model.ts';
 
@@ -21,13 +21,31 @@ describe("Evil's Doom movement / collision (synthetic)", () => {
     expect(stepPose(open, { x: 5, y: 5, facing: 3 }, 'turnR')).toEqual({ x: 5, y: 5, facing: 0 });
     expect(stepPose(open, { x: 5, y: 1, facing: 0 }, 'fwd')).toBeNull();
   });
-  it('solid blocks unless bit 6 (illusion); open cell bit 1 blocks; door bit 3 walkable (doors not decoded)', () => {
+  it('solid blocks unless bit 6 (illusion); open cell bit 1 blocks; a door bit passes only with an open record', () => {
     const l = synth((x) => ({ 2: 0x80, 3: 0xc0, 4: 0x02, 5: 0x08, 6: 0x04 } as Record<number, number>)[x] ?? 0);
     expect(canEnter(l, 2, 5)).toBe(false);
     expect(canEnter(l, 3, 5)).toBe(true);
     expect(canEnter(l, 4, 5)).toBe(false);
+    expect(canEnter(l, 5, 5)).toBe(false); // door bit without a record
+    l.doors = [{ x: 5, y: 5, type: 0, state: 0, art: 0 }];
+    expect(canEnter(l, 5, 5)).toBe(false);
+    l.doors[0]!.state = 0x0a;
     expect(canEnter(l, 5, 5)).toBe(true);
     expect(canEnter(l, 6, 5)).toBe(true);
+  });
+  it('door and passage records parse; stairs relocate from a bit-2 cell', () => {
+    const state = new Uint8Array(64);
+    state.set([5, 6, 4, 0x0a, 7, 0, 0, 0, 0, 0, 0, 0, 0x80], 0);
+    expect(readDoors(state, 0)).toEqual([{ x: 5, y: 6, type: 4, state: 0x0a, art: 7 }]);
+    state.set([3, 4, 0, 1, 6, 0, 8, 9, 0, 2, 0xff, 0xff], 20);
+    const links = readLinks(state, 20);
+    expect(links).toEqual([{ x: 3, y: 4, level: 1, type: 6, tx: 8, ty: 9, tl: 2 }]);
+    const l = synth((x, y) => (x === 3 && y === 4 ? 0x04 : 0));
+    l.links = links;
+    expect(passageAt(l, 1, 3, 4)).toEqual({ level: 2, x: 8, y: 9 });
+    expect(passageAt(l, 1, 4, 4)).toBeNull();
+    l.links = [{ ...links[0]!, type: 5 }];
+    expect(passageAt(l, 0, 3, 4)).toBeNull(); // the way out of the dungeon is not followed
   });
   it('mirror phase flips on every move and turn', () => {
     const o = { x: 5, y: 5, facing: 0 };
@@ -80,18 +98,18 @@ describe("Evil's Doom mirror buffer (synthetic)", () => {
 
 const ASSETS = resolve('public/assets/evilsdoom/amigaaga/walker');
 const PRG = resolve('build/cache/evilsdoom/unpacked/PRG');
-const have = existsSync(resolve(ASSETS, 'dungeons.json')) && existsSync(resolve(PRG, 'BEL.dat')) && existsSync(resolve('data/evilsdoom/amigaaga/data/SAVE/B/.BEL'));
+const have = existsSync(resolve(ASSETS, 'dungeons.json')) && existsSync(resolve(PRG, 'BEL.dat')) && existsSync(resolve('data/evilsdoom/amigaaga/data/SAVE/Y/.BEL'));
 
 describe.skipIf(!have)("Evil's Doom real data", async () => {
   const { readModule } = await import('../../evilsdoom/amigaaga/module.ts');
   const tags = ['BEL', 'CLL', 'IOW', 'MIN', 'MYT'];
   const mods = Object.fromEntries(tags.map((t) => [t, readModule(new Uint8Array(readFileSync(resolve(PRG, `${t}.dat`))), `.${t}`)]));
-  const dungeons = JSON.parse(readFileSync(resolve(ASSETS, 'dungeons.json'), 'utf8')) as Array<{ tag: string; wal: string; slots: Slot[]; levels: Array<{ id: number; level: number; grid: string; start: { x: number; y: number; facing: number; source: string } }> }>;
+  const dungeons = JSON.parse(readFileSync(resolve(ASSETS, 'dungeons.json'), 'utf8')) as Array<{ tag: string; wal: string; slots: Slot[]; levels: Array<{ id: number; level: number; grid: string; start: { x: number; y: number; facing: number; source: string }; doors: Array<{ x: number; y: number }>; links: Array<{ x: number; y: number; type: number; tx: number; ty: number; tl: number }> }> }>;
 
   it('level counts per module match the guides (CLL 10, BEL 7, MIN 9, MYT 6, IOW 4) and every grid has a solid top/left/right border', () => {
     const n = Object.fromEntries(tags.map((t) => [t, mods[t].gridOffsets.filter((g) => g !== null).length]));
     expect(n).toEqual({ BEL: 7, CLL: 10, IOW: 4, MIN: 9, MYT: 6 });
-    for (const t of tags) expect(mods[t].stateSize).toBe(readFileSync(resolve('data/evilsdoom/amigaaga/data/SAVE/B', `.${t}`)).length);
+    for (const t of tags) expect(mods[t].stateSize).toBe(readFileSync(resolve('data/evilsdoom/amigaaga/data/SAVE/Y', `.${t}`)).length);
     const unbordered: number[] = [];
     for (const d of dungeons) for (const l of d.levels) {
       const g = Buffer.from(l.grid, 'base64');
@@ -132,6 +150,38 @@ describe.skipIf(!have)("Evil's Doom real data", async () => {
     }
     expect(hits).toBeGreaterThan(10);
     expect(shuffledHits).toBeLessThan(hits / 4);
+  });
+
+  it('every open door-bit cell has exactly one door record (a transposed pairing fails)', () => {
+    let records = 0, onDoor = 0, transposed = 0, missing = 0;
+    for (const d of dungeons) for (const l of d.levels) {
+      const g = Buffer.from(l.grid, 'base64');
+      const at = (x: number, y: number) => !(g[y * 30 + x]! & 0x80) && (g[y * 30 + x]! & 0x08) !== 0;
+      for (const r of l.doors) { records++; if (at(r.x, r.y)) onDoor++; if (at(r.y, r.x)) transposed++; }
+      const has = new Set(l.doors.map((r) => r.y * 30 + r.x));
+      expect(has.size).toBe(l.doors.length);
+      // cells that also have bit 1 are blocked anyway; 0x4D is the one other value without a record
+      for (let c = 0; c < 900; c++) if (!(g[c]! & 0x82) && g[c]! & 0x08 && !has.has(c) && g[c] !== 0x4d) missing++;
+    }
+    expect([records, onDoor, missing]).toEqual([288, 288, 0]);
+    expect(transposed).toBeLessThan(records / 10);
+  });
+
+  it('stairs come in pairs: every up/down record has one that leads back', () => {
+    let n = 0, back = 0, shifted = 0;
+    for (const d of dungeons) for (const l of d.levels) for (const k of l.links) {
+      if (k.type !== 5 && k.type !== 6) continue;
+      if (k.type === 5 && l.level === 0) continue; // the way out
+      n++;
+      const to = d.levels.find((v) => v.level === k.tl);
+      const other = k.type === 5 ? 6 : 5;
+      const near = (dx: number) => !!to?.links.some((r) => r.type === other && r.tl === l.level && Math.abs(r.x + dx - k.tx) + Math.abs(r.y - k.ty) <= 1);
+      if (near(0)) back++;
+      if (near(9)) shifted++;
+    }
+    expect(n).toBeGreaterThan(20);
+    expect(back / n).toBeGreaterThan(0.9);
+    expect(shifted / n).toBeLessThan(0.2);
   });
 
   it('saved start pose is enterable and renders a non-blank frame', () => {

@@ -2,24 +2,25 @@
  * Evil's Doom (Amiga AGA) `GameView`: renders through `tools/evilsdoom/amigaaga/view-model.ts`
  * (368x274 indexed view, the game's own wall-slot table / emit order / step mirroring) via
  * `renderCanvas`. Level ids are dungeon*10 + level (0x Lost Legions, 1x Belcoon, 2x Mine,
- * 3x Mythil, 4x Wisdom). Confidence: map/collision/wall placement/palette are read from the
- * per-dungeon module + save-slot state (see the module doc); doors are walkable and not drawn,
- * decorations/objects/monsters are not drawn, stairs are not followed, start poses other than the
- * saved one are a heuristic.
+ * 3x Mythil, 4x Wisdom). Map and door records come from the new-game state (save slot Y),
+ * collision is checked against the game's routine, stairs and same-level teleports are followed.
+ * NOT drawn: doors, decorations, objects, monsters. Start poses on levels the party does not start
+ * on are a heuristic.
+ * DEBUG AID (not a game control): Space opens or closes the door ahead.
  */
 import type { KeyStateLike, Pose, DrawItem, RGBAColor, PieceBankLookup } from '@seer-project/dungeon';
 import type { SlotTableFile } from '@seer-project/dungeon/schema';
 import type { GameView } from './games.ts';
 import {
-  renderView, stepPose, mirrorArt, mirrorPhase, paletteRGB, VIEW_W, VIEW_H,
-  type Art, type EdLevel, type Facing, type Op, type Slot,
+  renderView, stepPose, passageAt, DELTAS, DOOR_OPEN, mirrorArt, mirrorPhase, paletteRGB, VIEW_W, VIEW_H,
+  type Art, type EdDoor, type EdLink, type EdLevel, type Facing, type Op, type Slot,
 } from '../evilsdoom/amigaaga/view-model.ts';
 
 const STEP_COOLDOWN_MS = 175;
 
 interface DungeonJson {
   index: number; tag: string; name: string; wal: string; palette: number[]; slots: Slot[];
-  levels: Array<{ id: number; level: number; grid: string; start: { x: number; y: number; facing: number; source: string } }>;
+  levels: Array<{ id: number; level: number; grid: string; start: { x: number; y: number; facing: number; source: string }; doors: EdDoor[]; links: EdLink[] }>;
 }
 
 async function fetchJSON<T>(url: string): Promise<T> {
@@ -47,12 +48,14 @@ export class EvilsDoomView implements GameView {
   private noclip = false;
   private cooldown = 0;
   private readonly palette_: RGBAColor[];
-  private readonly origin: { x: number; y: number; facing: number };
+  /** every level of this dungeon, for stairs */
+  dungeon: ReadonlyMap<number, { id: number; level: EdLevel }> = new Map();
+  private origin: { x: number; y: number; facing: number };
 
   private readonly dungeonName: string;
-  private readonly levelNo: number;
-  private readonly id_: number;
-  private readonly level: EdLevel;
+  private id_: number;
+  private level: EdLevel;
+  private levelNo: number;
   private readonly wallSlots: Slot[];
   private readonly art: Art;
 
@@ -83,16 +86,37 @@ export class EvilsDoomView implements GameView {
     const d = (...c: string[]) => c.some((k) => keys.isDown(k));
     const op: Op | null = d('KeyQ', 'ArrowLeft') ? 'turnL' : d('KeyE', 'ArrowRight') ? 'turnR'
       : d('KeyW', 'ArrowUp') ? 'fwd' : d('KeyS', 'ArrowDown') ? 'back' : d('KeyA') ? 'left' : d('KeyD') ? 'right' : null;
+    if (d('Space')) {
+      const [dx, dy] = DELTAS[this.pose_.facing]!;
+      const door = this.level.doors?.find((r) => r.x === this.pose_.x + dx && r.y === this.pose_.y + dy);
+      if (!door) return null;
+      door.state = door.state === DOOR_OPEN ? 0 : DOOR_OPEN;
+      this.cooldown = STEP_COOLDOWN_MS * 2;
+      return this.pose_;
+    }
     if (!op) return null;
     const next = stepPose(this.level, { x: this.pose_.x, y: this.pose_.y, facing: this.pose_.facing as Facing }, op, this.noclip);
     if (!next) return null;
     this.cooldown = STEP_COOLDOWN_MS;
     this.pose_ = { level: this.id_, ...next };
+    if (op !== 'turnL' && op !== 'turnR' && !this.noclip) this.follow(next.x, next.y, next.facing);
     return this.pose_;
+  }
+  /** Stairs and teleports (`passageAt`). The mirror phase is re-based so it does not jump. */
+  private follow(x: number, y: number, facing: number): void {
+    const to = passageAt(this.level, this.levelNo, x, y);
+    const target = to && this.dungeon.get(to.level);
+    if (!to || !target) return;
+    const phase = mirrorPhase(x, y, facing, this.origin);
+    this.origin = { x: to.x + phase, y: to.y, facing };
+    this.levelNo = to.level;
+    this.id_ = target.id;
+    this.level = target.level;
+    this.pose_ = { level: target.id, x: to.x, y: to.y, facing: facing as Facing };
   }
   setPose(pose: Pose): void { this.pose_ = pose; }
   setNoclip(on: boolean): void { this.noclip = on; }
-  interactCodes(): string[] { return []; }
+  interactCodes(): string[] { return ['Space']; }
   automapCodes(): string[] { return []; }
   pick(): void { /* no hotspots */ }
 
@@ -119,5 +143,8 @@ export async function loadEvilsDoomView(assetBase: string, levelId: number, star
   const normal = fromB64(artJ.data);
   const art: Art = { normal, mirror: mirrorArt(normal, dn.slots) };
   const pose = startPose && startPose.level === lv.id ? startPose : null;
-  return new EvilsDoomView(dn.name, lv.level, lv.id, { grid: fromB64(lv.grid) }, dn.slots, art, dn.palette, lv.start, pose);
+  const levels = new Map(dn.levels.map((l) => [l.level, { id: l.id, level: { grid: fromB64(l.grid), doors: l.doors, links: l.links } }] as const));
+  const view = new EvilsDoomView(dn.name, lv.level, lv.id, levels.get(lv.level)!.level, dn.slots, art, dn.palette, lv.start, pose);
+  view.dungeon = levels;
+  return view;
 }

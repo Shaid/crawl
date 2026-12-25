@@ -92,7 +92,10 @@ offsets, no hunk header):
   path `+0x1326` copies it back.
 - `SAGA:SAVE/` (`+0xEEA2`) and `SAGA:SAVE/DIR` (`+0xF3F0`) are the save paths.
 
-**Which file seeds a new game is not yet known** (`evilsdoom-newgame-state`).
+> **Correction (2026-12-25):** slot **Y** seeds a new game (§ "New game, doors and passages").
+> The next paragraph's majority-copy argument is history; the exporter now reads slot Y.
+
+**Which file seeds a new game** was open until 2026-12-25.
 For decoding, the pristine copies are enough: 12 of 18 slots carry a
 byte-identical `.BEL` (sha1 `63eeda17…`), likewise `.IOW` 12, `.MIN` 11,
 `.MYT` 10 — those slots never entered the dungeon. `.CLL` has **no** such
@@ -270,6 +273,32 @@ the saves).
   L0, so the walker uses slot B and labels CLL "max-wall, not byte-pristine".
 - Still open: the four per-level lists (`evilsdoom-level-lists`), what
   seeds a new game (`evilsdoom-newgame-state`).
+
+## New game, doors and passages (2026-12-25)
+
+**New game (code).** The overland program loads files by number through a table of word offsets
+at `OUT.DAT +0x10ACE` (routine `+0x84C0`). The routine at `OUT.DAT +0x390E`, reached from the load
+menu when the choice is 16 or more (`+0x332A`), loads files 37-40, 71, 72, 75 and 85, which are
+`SAGA:SAVE/Y/{DATA,CHAR,FACE,.CLL,.MYT,.BEL,.IOW,.MIN}`. So the dungeons of a new game are slot Y.
+Against slot B (used before) only `.CLL` differs, in 15 grid cells.
+
+**Door records (confirmed).** The third per-level pointer (BEL A6+`$4516`, lookup `+0x4B2C`) is a
+list of 12-byte records `x, y, type, phase, art, …`, ended by a byte with bit 7 set. In the
+new-game state the 288 records lie on 288 door-bit cells, one each (transposed: 13 hits). Phase
+`$0A` = open. Door-bit cells without a record that bit 1 does not already block all hold `0x4D`
+(152 cells, Mine and Mythil); the game blocks them (lookup miss).
+
+**Movement (confirmed).** `emu/move_oracle.py` runs each module's forward test under Unicorn on
+every cell of every level (32,688 cases, doors shut and open): no difference from
+`view-model.ts` `canEnter` (bit 1 flipped: 18,827 differences). Back and sideways (`+0x9C0E`,
+`+0x9C4A`, `+0x9C80`) read the same way (code).
+
+**Passages (records confirmed, action code).** One list per dungeon (BEL A6+`$791A`, inside the
+state block; lookup `+0xBDAA`), 10-byte records `x, y, level.w, type, argument, tx, ty, tl.w`,
+ended by a byte with bit 7 set. Types 6 (down) and 5 (up) pair: all 80 have a record leading back
+within one cell. Type 2 moves within the level (`+0x482C`); type 5 on level 0 leaves the dungeon
+(`+0x42D2`). The action is at `+0x4674`..`+0x4946` for a party cell with bit 2; facing is not
+changed. Types 0, 1, 7, 8, 9 and `$FF` are not decoded.
 
 ## First-person view — walls (2026-11-21)
 

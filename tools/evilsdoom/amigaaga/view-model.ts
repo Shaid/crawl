@@ -29,6 +29,52 @@ export interface Slot { src: number; x: number; y: number; w: number; h: number;
 export interface EdLevel {
   /** 900 bytes, row-major. */
   grid: Uint8Array;
+  /** Door records; a door-bit cell without one stays shut. */
+  doors?: EdDoor[];
+  /** Passages that start on this level. */
+  links?: EdLink[];
+}
+
+/** 12-byte door record: x, y, type byte, phase byte ($0A = open), art byte. */
+export interface EdDoor { x: number; y: number; type: number; state: number; art: number }
+export const DOOR_OPEN = 0x0a;
+
+/** 10-byte passage record: x, y, level.w, type byte, argument byte, then destination x, y, level.w. */
+export interface EdLink { x: number; y: number; type: number; tx: number; ty: number; tl: number }
+
+/** Door records from a state block: 12 bytes each, ended by a record whose x byte has bit 7 set. */
+export function readDoors(state: Uint8Array, off: number): EdDoor[] {
+  const out: EdDoor[] = [];
+  for (let o = off; o + 12 <= state.length && state[o]! < 0x80; o += 12) {
+    out.push({ x: state[o]!, y: state[o + 1]!, type: state[o + 2]!, state: state[o + 3]!, art: state[o + 4]! });
+  }
+  return out;
+}
+
+/** Passage records, ended by a word with bit 15 set. */
+export function readLinks(state: Uint8Array, off: number): Array<EdLink & { level: number }> {
+  const out: Array<EdLink & { level: number }> = [];
+  for (let o = off; o + 10 <= state.length && state[o]! < 0x80; o += 10) {
+    out.push({
+      x: state[o]!, y: state[o + 1]!, level: (state[o + 2]! << 8) | state[o + 3]!, type: state[o + 4]!,
+      tx: state[o + 6]!, ty: state[o + 7]!, tl: (state[o + 8]! << 8) | state[o + 9]!,
+    });
+  }
+  return out;
+}
+
+/**
+ * The passage the party takes on arriving at (x, y): the cell has bit 2 and a record of type 2
+ * (same level, +0x482C), 5 (up) or 6 (down, +0x4898..+0x4946). Type 5 on the first level leaves
+ * the dungeon (+0x42D2) and is not followed. Facing is kept.
+ */
+export function passageAt(level: EdLevel, levelNo: number, x: number, y: number): { level: number; x: number; y: number } | null {
+  if (!(cellAt(level, x, y) & 0x04)) return null;
+  const l = level.links?.find((k) => k.x === x && k.y === y);
+  if (!l) return null;
+  if (l.type === 2) return { level: levelNo, x: l.tx, y: l.ty };
+  if (l.type === 6 || (l.type === 5 && levelNo > 0)) return { level: l.tl, x: l.tx, y: l.ty };
+  return null;
 }
 
 /** (right, forward) offsets of the 17 gathered cells, in A6+$1872 order (+0xC0B8 for facing N). */
@@ -100,16 +146,17 @@ export function wallSlots(c: Uint8Array): number[] {
 }
 
 /**
- * Movement test (+0x9BCE forward, +0x9C0E back, +0x9C4A/+0x9C80 sideways): a solid cell blocks
- * unless bit 6 is also set (illusory wall: the game prints message $146 and lets you through);
- * an open cell blocks if bit 1 is set; bit 3 (door) blocks unless its door object is open — the
- * door objects are not decoded yet, so doors are treated as open here.
+ * Movement test (+0x9BCE forward, +0x9C0E back, +0x9C4A/+0x9C80 sideways), checked against all
+ * five modules (emu/move_oracle.py): a solid cell blocks unless bit 6 is also set (illusory wall:
+ * the game prints message $146 and lets you through); an open cell blocks if bit 1 is set, or if
+ * bit 3 (door) is set and its door record is not open (no record: never).
  */
 export function canEnter(level: EdLevel, x: number, y: number): boolean {
   if (x < 0 || y < 0 || x >= GRID || y >= GRID) return false;
   const v = cellAt(level, x, y);
   if (v & 0x80) return (v & 0x40) !== 0;
-  return (v & 0x02) === 0;
+  if (v & 0x02) return false;
+  return !(v & 0x08) || level.doors?.find((d) => d.x === x && d.y === y)?.state === DOOR_OPEN;
 }
 
 export type Op = 'fwd' | 'back' | 'left' | 'right' | 'turnL' | 'turnR';

@@ -67,3 +67,29 @@ Type-derived → per-cell conversion (existing rule), slot-table composite via
 PIC chunks), `@seer-project/amiga` (HUNK for `INT.DAT`), `@seer-project/tracker`
 (check for P60A), `@seer-project/dungeon`. Upstream candidates: CrM2 decoder,
 P60A reader if hunter's isn't upstream yet.
+
+## Routine survey for a browser remake
+
+Offsets are file offsets in `PRG/BEL.dat` unless marked; the other four modules carry the same
+code at other addresses. Grade: confirmed = run in a harness; code = read; hyp = role guessed.
+
+| Area | Routine | Role | Grade |
+|---|---|---|---|
+| start | `OUT +0x32EE`, `+0x390E`, `+0x84C0` | load menu, new game (slot Y), file by number | code |
+| state | `+0x1308`, `+0x1326`, `+0xF0D4` | module entry and exit copy, save | code |
+| levels | `+0xE3AA`.. | the five per-level pointers | code |
+| movement | `+0x9BCE`..`+0x9CC6` | step tests | confirmed (forward), code (others) |
+| movement | `+0x91AE`, `+0x9CE0` | turns, art mirror per step | code |
+| doors | `+0x4B2C`, `+0x4B4C` | record lookup, open or close | confirmed (lookup), hyp (toggle) |
+| passages | `+0x4674`..`+0x4946`, `+0xBDAA` | stairs, teleports, leaving | code |
+| view | `+0xBFF6`, `+0xAB72`, `+0xC55C` | gather, draw list, draw-list interpreter | code (walls rendered) |
+| monsters | `+0x2B66`, `+0x61E8` | steps, damage to a monster | hyp |
+| characters | A6+`16304`, 214-byte records | party records (`CHAR` file) | hyp |
+| random | `LAB_051D` | random number | hyp |
+| text | `LAB_0664`, `LAB_0665` | message by number | hyp |
+| automap | `+0x3F90`.. | symbol per cell | code |
+| combat, items, spells, time, shops and overland | not located | | |
+
+A harness round should start with the step handler that calls the passage and trigger code, then
+the two undecoded per-level lists, then the character record.
+
