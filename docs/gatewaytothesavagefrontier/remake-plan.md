@@ -129,8 +129,14 @@ aiming (enemies nearest first), Return takes the target, Escape, the side panel
 and message log, the after-fight treasure page (share the coins evenly, take
 things one at a time), "Quick" lasting one round, a stop after 4,000 turns.
 
-Not there: spells (memorised spells cannot be cast and monsters do not cast),
-what effects do at their moments, using items, turning undead, clouds, the View
+Spells (data-structure 19): the level 1 and 2 ones listed there can be cast
+from the Cast choice and by monsters and Quick. Ours: the spell list, who a
+spell can be aimed at (the game's range and counts, nearest first), area spells
+catching everyone within the radius, the computer's and Quick's targets, and
+effects heard only at blow and save moments in ordinary attacks (the handlers
+themselves are verified, this wiring is not).
+
+Not there: the other spells, most effects at their moments, using items, turning undead, clouds, the View
 and Speed commands, attack poses and missile art, sound, outdoor fights.
 
 Browser check: the first town's tavern fight was played from the saved game to
@@ -141,6 +147,16 @@ the running game.
 
 ## Combat routines
 
-Located and ported: data-structure 15, 16, 17. Open: the casting path
-`0x3CFAA` in a fight with its spell routines, effect moments `0x1D88A` /
-`0x1E278`, the wilderness field `0x152E4`.
+Located and ported: data-structure 15, 16, 17, 19. Open: the other spell
+routines, the remaining effect handlers, turning undead, item use, the
+wilderness field `0x152E4`.
+
+## Play bot (2026-12-25)
+
+`remake/longplay.ts` plays from the saved party with ordinary commands and
+never gives a right answer. 60 seeds of 12,000 steps: 362 fights (350 won, 12
+party deaths, no error, no save that loads differently), 164 squares, script
+blocks 1 and 21 only. What stops it, most often first: the vault, fights
+outside a dungeon map (and the outdoor map itself), treasure from scripts, the
+party menu, shop, temple, a companion joining. The saved party has no spell
+memorised, so the bot casts none.

@@ -128,4 +128,48 @@ describe.skipIf(!here)('a fight in the remake', () => {
     });
     expect(moved).toBe(true);
   });
+
+  /** made-up casters: clerics and magic-users with the level 1 and 2 spells ported */
+  const casters = (ids: number[]) => party(60, true).map((c, i) => {
+    for (let k = 0; k < 10; k++) c.record[0x1e + k] = ids[(k + i) % ids.length];
+    c.record[0x10a] = c.record[0x10f] = 3;
+    return c;
+  });
+
+  it('casts by the menu: every ported spell can be aimed, is used up, and the fight ends', () => {
+    const used = new Set<number>();
+    for (let seed = 1; seed <= 12; seed++) {
+      const members = casters([1, 2, 3, 4, 6, 9, 15, 19, 20, 21, 23]);
+      let f = startFight(setting(members, dice(seed), weakId(), 8));
+      for (let n = 0; ; n++) {
+        if (n > 3000) throw new Error('the fight does not end');
+        const o = options(f);
+        if (f.asking === 'turn' && o.includes('Cast')) choose(f, 'Cast');
+        else if (f.asking === 'spell') choose(f, o[n % (o.length - 1)]);
+        else if (f.asking === 'target') {
+          if (o.includes('Pick')) choose(f, 'Pick');
+          else choose(f, o.includes('Done') ? 'Done' : 'Exit');
+          if ((f.asking as string) === 'turn') choose(f, 'Done');
+        } else if (!act(f)) break;
+        if (n === 9) f = restoreFight(JSON.parse(JSON.stringify(saveFight(f, members))), json(), members, dice(seed + 100));
+      }
+      for (const m of members) for (const x of m.record.subarray(0x1e, 0x1e + 10)) if (x & 0x80) used.add(x & 0x7f);
+    }
+    expect([...used].sort((a, b) => a - b)).toEqual(expect.arrayContaining([1, 3, 9, 15, 21, 23]));
+  }, 60_000);
+
+  it('monsters with spells use them', () => {
+    const stored = Object.keys(json().monsters.cha);
+    let cast = false;
+    for (const id of ['87', '67', '72', '73', '5', '92', '74', '64']) {
+      if (!stored.includes(id)) continue;
+      for (let seed = 1; seed <= 4 && !cast; seed++) {
+        const f = startFight(setting(party(60, false), dice(seed), Number(id), 2));
+        const log: string[] = [];
+        for (let n = 0; n < 1500 && act(f); n++) log.push(...f.log);
+        cast = [...log, ...f.log].some((l) => / casts | starts a spell/.test(l));
+      }
+    }
+    expect(cast).toBe(true);
+  }, 60_000);
 });

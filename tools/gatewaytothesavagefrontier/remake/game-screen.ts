@@ -223,10 +223,17 @@ function battlefield(screen: Canvas8, art: ScreenArt, v: View, spots: Spot[]): v
   }
   panel(fight.question, 14);
   row++;
-  const lines = fight.log.flatMap((l) => wrap(l, 16));
+  // a list of spells: a letter or a click takes one
+  fight.list.forEach((name, index) => {
+    if (row >= 22) return;
+    screen.text(23, row, 15, name.slice(0, 16));
+    spots.push({ x0: 184, x1: 184 + 8 * Math.min(16, name.length), y: row * 8, pick: { kind: 'choose', index } });
+    row++;
+  });
+  const lines = (fight.list.length ? [] : fight.log).flatMap((l) => wrap(l, 16));
   for (const l of lines.slice(-Math.max(0, 22 - row))) panel(l, 10);
   const asked: string[] = [];
-  menu(screen, v, spots, asked);
+  if (!fight.list.length) menu(screen, v, spots, asked);
   if (v.wait && !v.wait.options?.length) screen.print(8, MENU_Y, 15, 0, 'Press Return');
 }
 

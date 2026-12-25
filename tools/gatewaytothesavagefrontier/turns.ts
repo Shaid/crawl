@@ -792,3 +792,6 @@ export function countEnemies(b: Battle): void {
   }
   if (max) b.enemyShare = (Math.trunc(((now * 20) & 0xffff) / max) * 5) & 0xff;
 }
+
+/** how many of the other side stand next to a combatant (0x2A732, range 1) */
+export const adjacentTo = (b: Battle, f: Fighter): number => opponents(b, f, 1).length;

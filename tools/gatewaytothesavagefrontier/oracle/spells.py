@@ -1,0 +1,164 @@
+"""Casting in a fight: the game's whole 0x3CFAA with its spell routines, the
+saving throw, damage, the effects added and what the listed effects do at
+their moments, all in place. The target picker (the routine pointer at
+A4-0x293E) is replaced by a made-up choice; drawing, text, sound and the
+attribute recalculation are stubbed.
+
+Writes vectors/spells.json.gz (made-up fighters and choices; the game's spell
+table is read by the test from the user's file and never stored).
+
+    tools/mm2/rules_oracle/.venv/bin/python tools/gatewaytothesavagefrontier/oracle/spells.py
+"""
+import gzip
+import json
+import random
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from ai import RECORDS, RSIZE, COMBAT, CSIZE, World  # noqa: E402
+from gsf import SYN  # noqa: E402
+
+OUT = Path(__file__).resolve().parent.parent / 'vectors/spells.json.gz'
+
+PICKER, EFFECTS, HEAP = SYN + 0x33000, SYN + 0x34000, SYN + 0x36000
+SPELLS = [1, 2, 3, 4, 6, 7, 8, 9, 15, 16, 17, 19, 20, 21, 23]
+# effects put on made-up fighters: the ones whose handlers the port has, and
+# the immunities the game's monsters carry
+FX = [1, 2, 8, 9, 10, 17, 20, 25, 53, 73, 82, 84, 93, 105, 106, 108, 109, 110, 111, 112, 113, 133]
+
+
+class Casting(World):
+    def __init__(self):
+        super().__init__(player=True)
+        g = self.g
+        for at in (0x1D9B6, 0x292BC, 0x2A564, 0x1E2C4, 0x299B0, 0x1EA2C, 0x38F5E, 0x39286):
+            if at in g.stubs:
+                g.uc.hook_del(g.stubs.pop(at))
+        for at in (0x29B22, 0x42466, 0x29D7C, 0x40340, 0x2A3BC, 0x39000):
+            if at not in g.stubs:
+                g.stub_at(at, 'q')
+        g.stub_at(0x420CA, 'q', ret=0)
+        # the animation steps along a line until its end
+        g.stub_at(0x34552, 'q', ret=1)
+        # called off: 'give the spell up?' is answered yes (no would ask for targets again)
+        g.stub_at(0x34B96, 'q', ret=ord('Y'))
+        self.heap = HEAP
+
+        def alloc():
+            _, out, size = g.calls.pop()
+            g.w32(out, self.heap)
+            g.w(self.heap, bytes(size))
+            self.heap += size + 2
+            return 0
+
+        g.stub_at(0x38F5E, 'alloc', 'lw', ret=alloc)
+        g.stub_at(0x39286, 'free')
+
+        def pick_targets():
+            _, ident, quick, out = g.calls.pop()
+            for k, i in enumerate(self.chosen):
+                g.w32(self.a4(0x1A1A) + 4 * (k + 1), RECORDS + i * 0x200)
+            g.w8(self.a4(0x1A18), len(self.chosen))
+            if self.chosen:
+                g.w32(self.a4(0x1A16), RECORDS + self.chosen[0] * 0x200)
+            g.w8(out, 1 if self.chosen else 0)
+            return 0
+
+        g.stub_at(PICKER, 'targets', 'bbl', ret=pick_targets)
+        # the tables of spell and effect routines, as the game fills them
+        g.call(0x4042A, count=400000)
+        g.call(0x21C74, count=400000)
+
+    def effects_of(self, i):
+        g, out = self.g, []
+        at = g.r32(RECORDS + i * 0x200 + 0xF2)
+        while at:
+            raw = bytearray(g.r(at, 10))
+            raw[6:10] = bytes(4)
+            out.append(raw.hex())
+            at = g.r32(at + 6)
+        return out
+
+    def case(self, ident):
+        g, rnd = self.g, self.r
+        v = self.setup()
+        n, caster = len(v['f']), v['actor']
+        self.heap = HEAP
+        for i, f in enumerate(v['f']):
+            at = RECORDS + i * 0x200
+            put = lambda off, value: g.w8(at + off, value)
+            put(0x11C, rnd.randrange(9))
+            put(0x11B, rnd.choice([0, 0, 0, 1, 2, 3]))
+            put(0x74, rnd.choice([0, 0, 2, 7]))
+            put(0xE5, rnd.choice([0, 0, 1, 3, 4, 5]))
+            for k in range(8):
+                put(0x10A + k, rnd.choice([0, 0, 1, 3, 5, 9]) if i == caster else 0)
+                put(0x112 + k, 0)
+            for k in range(84):
+                put(0x1E + k, 0)
+            if i == caster:
+                for k in rnd.sample(range(84), 3):
+                    put(0x1E + k, rnd.choice([ident, ident, 7]))
+            fx = [e for e in FX if rnd.random() < (0.02 if i == caster else 0.06)]
+            if i == caster and rnd.random() < 0.05:
+                fx.append(0x4A)
+            rows = []
+            for k, e in enumerate(fx):
+                rows.append(bytes([e, 0, 0, rnd.choice([0, 3]), rnd.randrange(1, 8), 0, 0, 0, 0, 0]))
+            prev = at + 0xF2
+            g.w32(prev, 0)
+            for k, row in enumerate(rows):
+                a = EFFECTS + i * 0x100 + k * 10
+                g.w(a, row)
+                g.w32(prev, a)
+                prev = a + 6
+            f['record'] = bytearray(g.r(at, RSIZE)).hex()
+            f['effects'] = [r.hex() for r in rows]
+        # who is chosen: sleep and the party-wide ones take many
+        others = [i for i in range(n)]
+        many = {1: n, 2: n, 21: rnd.randrange(1, n + 1), 23: rnd.randrange(1, min(4, n) + 1), 9: 1}.get(ident, 1)
+        self.chosen = rnd.sample(others, many) if rnd.random() > 0.04 else []
+        v['spell'], v['chosen'] = ident, list(self.chosen)
+        g.w32(self.a4(0x2A1A), RECORDS + caster * 0x200)
+        g.w32(self.a4(0x293E), PICKER)
+        for off, size in ((0xB36, 4), (0x1A17, 2), (0x1A42, 3), (0xB4E, 4), (0x9F2, 1)):
+            g.w(self.a4(off), bytes(size))
+        self.picks.clear()
+        g.calls.clear()
+        g.call(0x3CFAA, ('b', ident), ('b', 0), ('b', 1), ('l', SYN + 0x32000), count=20_000_000)
+        out = self.after(v)
+        for i, f in enumerate(out['f']):
+            f['after']['effects'] = self.effects_of(i)
+            rec = bytearray.fromhex(f['after']['record'])
+            rec[0xF2:0xF6] = bytes(4)
+            f['after']['record'] = rec.hex()
+            before = bytearray.fromhex(f['record'])
+            before[0xF2:0xF6] = bytes(4)
+            for off in (0x156, 0x182, 0x186, 0x18E, 0x192):
+                before[off:off + 4] = bytes(4)
+            f['record'] = before.hex()
+        del out['types']
+        return out
+
+
+def main():
+    w = Casting()
+    rows, skipped = [], 0
+    for case in range(1500):
+        ident = SPELLS[case % len(SPELLS)]
+        try:
+            rows.append(w.case(ident))
+            if case % 100 == 0:
+                print(case, flush=True)
+        except Exception as err:  # noqa: BLE001
+            skipped += 1
+            print('case', case, ident, err, hex(w.g.uc.reg_read(__import__('unicorn').m68k_const.UC_M68K_REG_PC)))
+            if skipped > 5:
+                raise
+    OUT.write_bytes(gzip.compress(json.dumps({'casts': rows}, separators=(',', ':')).encode(), mtime=0))
+    print(len(rows), 'casts,', skipped, 'did not return;', OUT.stat().st_size, 'bytes')
+
+
+if __name__ == '__main__':
+    main()

@@ -812,3 +812,42 @@ Grade code, not compared with the running game.
 - Palette: the dungeon screen palette, whose colour 0 is dark blue; floor tiles
   that are all 0 therefore show blue. **Hypothesis**: no palette change for
   combat was found, but the running game was not seen.
+
+## 19. Combat: spells (2026-12-25)
+
+### 19.1 Casting
+
+Confirmed: `casting.ts` and `effects.ts` give the records, combat blocks, effect
+lists, field and draws of the whole `0x3CFAA` under Unicorn on 1,500 made-up
+casts (`oracle/spells.py`; the picker, drawing, text and the attribute
+recalculation are stubbed; controls: no saving throw, and effects not listened
+to, must differ). Spells 1, 2, 3, 4, 6, 7, 8, 9, 15, 16, 17, 19, 20, 21, 23.
+
+- Spell routines: table at `A4-0x9B6` filled by `0x4042A`. Effect handlers:
+  table at `A4-0xDE2` filled by `0x21C74`. The picker is called through the
+  pointer at `A4-0x293E` (`0x192B2` in a fight).
+- A fumble (effect `0x4A`, one time in two) casts nothing. Calling the targets
+  off asks whether to give the spell up; answering no asks for targets again.
+- Common routine `0x3CD54`: save (table bytes 8, 9); a touch spell (byte 2 =
+  `0xFF`) then needs a hit, and one miss leaves the damage at 0 for the rest;
+  damage (`0x1F488`); effect in byte 10 (`0x1F79A`), turned away by immunity or
+  by a made save when byte 8 is 1.
+- Working values the handlers change: the d20 (`-$23D0`), morale (`-$1A4A`),
+  save (`-$B4D`), damage and its kind (`-$1A42`, `-$1A41`), effect being added
+  (`-$B36`).
+- A casting time (byte 12 / 3, code grade) makes the spell wait: initiative
+  drops by it and the spell goes off at the caster's next turn; a hit loses it.
+
+### 19.2 The computer's choice
+
+Confirmed (`oracle/choice.py`, 600 cases, `0x16394` with `0x161BA`; the casting,
+the search for somebody hurt and the friends-near check are stubbed): only with
+the may-cast flag, morale byte above `0x7F` (or word `-$23D1`) and an enemy
+left. It tries 1d7 levels of urgency from 7 down, three random memorised spells
+at each; a spell qualifies when table byte 13 reaches the urgency and somebody
+is in range `byte 3 x caster level + byte 2`.
+
+Not ported: the other spells, effects with no handler in `effects.ts` (among
+them the area effects `0x15`, `0x2D`, `0x2E`, `0x31`), turning undead
+(`0x16090`), item use (`0x162BA`), the game's target picker.
+

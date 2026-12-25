@@ -838,7 +838,9 @@ const coverage = (): CoverageRow[] => [
   { area: 'what an effect does as it starts or ends, scribing, spells with their own routine', grade: 'open' },
   { area: 'dungeon fights: round order, both sides’ turns, blows, moving, guarding, fleeing, morale, weapon choice, monsters, end of fight, experience, treasure', grade: 'harness' },
   { area: 'fight menus, aim list, treasure page, the fight screen’s layout', grade: 'stub', note: 'our own' },
-  { area: 'spells in a fight, effect moments, clouds, turning undead, outdoor fights', grade: 'open' },
+  { area: 'level 1 and 2 combat spells and the computer’s choice of spell', grade: 'harness' },
+  { area: 'who a spell goes to (our lists), effects heard in ordinary attacks', grade: 'stub', note: 'our own' },
+  { area: 'other spells, most effect moments, clouds, turning undead, item use, outdoor fights', grade: 'open' },
   { area: 'shops, temples, vaults, treasure outside fights, companions, effects, sound', grade: 'open' },
 ];
 

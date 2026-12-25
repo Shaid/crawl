@@ -1,0 +1,78 @@
+/**
+ * casting.ts and effects.ts against the game's 0x3CFAA under Unicorn
+ * (oracle/spells.py). The spell and effect tables are the user's: skipped
+ * without the executable.
+ */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import { hunkData } from '../amiga/export-view.ts';
+import { castInFight, type Spellbook } from '../casting.ts';
+import type { Fighter } from '../combat.ts';
+import * as turns from '../turns.ts';
+import { build, haveGame, tables, type Row } from './fight-row.ts';
+
+type Cast = Omit<Row, 'types'> & { spell: number; chosen: number[]; f: (Row['f'][number] & { effects: string[]; after: { effects: string[] } })[] };
+
+const rows: Cast[] = JSON.parse(gunzipSync(readFileSync(new URL('../vectors/spells.json.gz', import.meta.url))).toString()).casts;
+const hex = (s: string) => Uint8Array.from(Buffer.from(s, 'hex'));
+const toHex = (b: Uint8Array) => Buffer.from(b).toString('hex');
+
+/** `spoil` changes one rule, for the control */
+function run(row: Cast, spoil?: (table: Uint8Array) => void, deaf = false): string {
+  const data = hunkData(readFileSync(resolve('data/ssi/GatewayToSavageFrontier/data/GateWay')))[1];
+  const table = new Uint8Array(data.subarray(0x7ffe - 0x58de, 0x7ffe - 0x58de + 100 * 16));
+  spoil?.(table);
+  const types = new Uint8Array(data.subarray(0x7ffe - 0x225a, 0x7ffe - 0x225a + 128 * 16));
+  const made = build(tables(), { ...row, types: toHex(types), events: [], f: row.f.map((m) => ({ ...m, effects: [] })) } as unknown as Row);
+  const { b, fighters } = made;
+  const effects = new Map<Fighter, Uint8Array[]>(fighters.map((f, i) => [f, row.f[i].effects.map(hex)]));
+  b.env.hasEffect = (f, id) => effects.get(f)!.some((e) => e[0] === id);
+  b.env.helpless = undefined;
+  b.env.moment = undefined;
+  const book: Spellbook = {
+    env: b.env, table,
+    lostWhenDown: new Uint8Array(data.subarray(0x7ffe - 0x6e30, 0x7ffe - 0x6e30 + 20)),
+    effects: (f) => effects.get(f)!,
+    setEffects: (f, list) => effects.set(f, list),
+    adjacent: (f) => turns.adjacentTo(b, f),
+    remove: (f) => turns.remove(b, f),
+    unported: (e) => { throw new Error(`effect ${e} has no handler`); },
+    hears: deaf ? () => false : undefined,
+  };
+  try {
+    castInFight(book, fighters[row.actor], row.spell, row.chosen.map((i) => fighters[i]), true);
+  } catch (e) {
+    return (e as Error).message;
+  }
+  const diff = made.compare().split('; ').filter((d) => d && !d.startsWith('events'));
+  fighters.forEach((f, i) => {
+    // the link to the next effect is the game's address
+    const got = effects.get(f)!.map((e) => toHex(e.subarray(0, 6))).join(' ');
+    const want = row.f[i].after.effects.map((e) => e.slice(0, 12)).join(' ');
+    if (got !== want) diff.push(`effects ${i}: ${got} != ${want}`);
+  });
+  return diff.slice(0, 6).join('; ');
+}
+
+describe.skipIf(!haveGame())('casting in a fight against the game', () => {
+  it('gives every casting as the game does', () => {
+    const bad = new Map<number, [number, string]>();
+    for (const row of rows) {
+      const diff = run(row);
+      if (diff) bad.set(row.spell, [(bad.get(row.spell)?.[0] ?? 0) + 1, bad.get(row.spell)?.[1] ?? diff]);
+    }
+    expect([...bad]).toEqual([]);
+    expect(rows.length).toBeGreaterThan(1400);
+  }, 60_000);
+
+  it('the effects are heard: without them casts differ', () => {
+    expect(rows.filter((row) => run(row, undefined, true)).length).toBeGreaterThan(20);
+  }, 60_000);
+
+  it('a changed spell table is seen', () => {
+    // nothing can be saved against
+    expect(rows.slice(0, 300).some((row) => run(row, (t) => { for (let i = 0; i < 100; i++) t[i * 16 + 8] = 0; }))).toBe(true);
+  }, 60_000);
+});

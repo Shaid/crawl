@@ -1,0 +1,112 @@
+/**
+ * A player bot: plays from the user's saved party with ordinary commands only
+ * and lists what stops it. Typed questions get a made-up answer, never the
+ * right one; it reads no script text to decide anything.
+ *
+ *     npx tsx tools/gatewaytothesavagefrontier/remake/longplay.ts [--seeds 4] [--steps 3000]
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { gameData, makeGatewayEngine, type Cmd, type State, type World } from './engine.ts';
+
+const DATA = resolve('data/ssi/GatewayToSavageFrontier/data');
+const ASSETS = resolve('public/assets/gatewaytothesavagefrontier/amiga');
+const arg = (name: string, value: number) => {
+  const at = process.argv.indexOf(`--${name}`);
+  return at < 0 ? value : Number(process.argv[at + 1]);
+};
+
+if (!existsSync(resolve(ASSETS, 'engine/game.json')) || !existsSync(resolve(DATA, 'Save'))) {
+  console.log('needs the user\'s files and npm run gsf:extract');
+  process.exit(0);
+}
+
+const load = (p: string) => JSON.parse(readFileSync(resolve(ASSETS, p), 'utf8'));
+const engine = makeGatewayEngine(gameData(load('engine/game.json'), load('view/view.json')));
+const names = ['GateWay', 'DiskC/ECL.glb', 'DiskC/Geo.glb', ...readdirSync(resolve(DATA, 'Save')).map((n) => `Save/${n}`)];
+const world = engine.load({ has: (n) => names.includes(n), read: (n) => (names.includes(n) ? new Uint8Array(readFileSync(resolve(DATA, n))) : undefined), size: () => 1 }, 'amiga') as World;
+
+const STEP = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
+const stops = new Map<string, number>();
+const count = (what: string) => stops.set(what, (stops.get(what) ?? 0) + 1);
+const places = new Set<string>();
+const blocks = new Set<number>();
+let fights = 0, won = 0, lost = 0, fled = 0, casts = 0;
+
+for (let seed = 1; seed <= arg('seeds', 4); seed++) {
+  let r = seed * 2654435761;
+  const pick = (n: number) => {
+    r = (Math.imul(r, 1103515245) + 12345) >>> 0;
+    return (r >>> 16) % n;
+  };
+  let s: State = engine.newGame(world, seed);
+  const visits = new Map<string, number>();
+  let inFight = false, turns = 0, step = 0;
+  try {
+    for (; step < arg('steps', 3000); step++) {
+      const v = engine.view(s);
+      if (s.over) {
+        count(`ended: ${s.over}`);
+        break;
+      }
+      blocks.add(s.block);
+      const g = s.mem.globals;
+      const here = `${s.block}:${g.mapX},${g.mapY}`;
+      places.add(here);
+      if (v.fight && !inFight) { fights++; turns = 0; }
+      if (!v.fight && inFight) {
+        const word = s.mem.party[0x7ec7 - 0x7c00];
+        if (word === 0x80) lost++;
+        else if (word === 0x81) fled++;
+        else won++;
+      }
+      inFight = !!v.fight;
+      const wait = v.wait;
+      let cmd: Cmd;
+      if (!wait) {
+        // to the least visited side, with some wandering; search and look now and then
+        visits.set(here, (visits.get(here) ?? 0) + 1);
+        const facing = g.facing as number;
+        const ahead = `${s.block}:${g.mapX + STEP[facing][0]},${g.mapY + STEP[facing][1]}`;
+        cmd = pick(40) === 0 ? { kind: 'look' } : (visits.get(ahead) ?? 0) <= (visits.get(here) ?? 0) && pick(5) ? { kind: 'move', dir: 'forward' }
+          : { kind: 'move', dir: (['left', 'right', 'forward', 'about'] as const)[pick(4)] };
+      } else if (wait.kind === 'yesno') cmd = { kind: 'answer', yes: pick(2) === 0 };
+      else if (wait.kind === 'string') cmd = { kind: 'text', value: 'zzz' };
+      else if (wait.kind === 'number') cmd = { kind: 'text', value: '0' };
+      else if (wait.kind === 'stub') {
+        count(`stand-in: ${wait.what}`);
+        cmd = { kind: 'key' };
+      } else if (wait.kind === 'key') cmd = { kind: 'key' };
+      else if (wait.kind === 'fight') {
+        const o = wait.options ?? [];
+        const asking = v.fight!.asking;
+        const take = (label: string): Cmd => ({ kind: 'choose', index: o.indexOf(label) });
+        if (++turns > 2000) throw new Error(`a fight that does not end (${asking})`);
+        if (asking === 'after') cmd = { kind: 'key' };
+        else if (asking === 'turn') cmd = o.includes('Cast') && pick(3) === 0 ? take('Cast') : take('Quick');
+        else if (asking === 'spell') cmd = { kind: 'choose', index: pick(o.length) };
+        else if (asking === 'target') {
+          if (o.includes('Pick')) { casts++; cmd = take('Pick'); }
+          else cmd = take(o.includes('Done') ? 'Done' : 'Exit');
+        } else if (asking === 'treasure') cmd = take(o.includes('Share') ? 'Share' : 'Exit');
+        else cmd = take(['Done', 'No', 'Exit', 'Guard', 'Quit', 'Delay'].find((l) => o.includes(l))!);
+      } else cmd = { kind: 'choose', index: pick(wait.options?.length || 1) };
+      for (const e of engine.step(s, [cmd])) {
+        if (e.type === 'error') count(`error: ${e.text}`);
+        if (e.type === 'unported') count(`not ported: ${e.what}`);
+      }
+      // a save and a load now and then, which must change nothing
+      if (step % 251 === 250) {
+        const bytes = engine.save(s);
+        s = engine.restore(world, bytes);
+        if (engine.save(s).join() !== bytes.join()) count('a save that loads differently');
+      }
+    }
+  } catch (e) {
+    count(`thrown (seed ${seed}, step ${step}): ${(e as Error).message.slice(0, 120)}`);
+  }
+}
+
+console.log(`places ${places.size}, script blocks ${[...blocks].sort((a, b) => a - b).join(' ')}`);
+console.log(`fights ${fights}: won ${won}, lost ${lost}, fled ${fled}; spells aimed ${casts}`);
+for (const [what, n] of [...stops].sort((a, b) => b[1] - a[1])) console.log(`${n}\t${what}`);

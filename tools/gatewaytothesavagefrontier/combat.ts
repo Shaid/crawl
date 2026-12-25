@@ -82,8 +82,10 @@ export interface CombatEnv {
   partyHit: number;
   monsterHit: number;
   areaHit: number;
-  /** an effect moment (0x1D9B6): what the record's effects do there is not ported */
+  /** an effect moment (0x1D9B6): effects.ts has what the listed effects do */
   moment?(f: Fighter, moment: number): void;
+  /** the values the effects may change at a moment */
+  vars?: { roll: number; save: number };
   /** held, asleep and the like (0x292BC) */
   helpless?(f: Fighter): boolean;
   distance(a: Fighter, b: Fighter): number;
@@ -223,8 +225,11 @@ export function toHit(env: CombatEnv, attacker: Fighter, target: Fighter, ac: nu
   let d = dice(env, 1, 20);
   if (d <= 1) return false;
   if (d === 20) d = 100;
+  const vars = env.vars;
+  if (vars) vars.roll = d;
   env.moment?.(attacker, 0xa);
   env.moment?.(target, 0x10);
+  if (vars) d = vars.roll;
   const bonus = attacker.record[0x19c] ? env.monsterHit : env.partyHit + (AREA_HIT[env.areaHit] ?? 0);
   return s8(d) >= 0 && s8(d) + attacker.record[0x19e] + s8(bonus) >= ac;
 }
@@ -235,7 +240,9 @@ export function savingThrow(env: CombatEnv, target: Fighter, save: number, modif
   if (d === 1) return false;
   if (d === 20) return true;
   d = (d + s8(modifier) + s8(target.record[0x18b])) & 0xff;
+  if (env.vars) env.vars.save = d;
   env.moment?.(target, 0xc);
+  if (env.vars) d = env.vars.save;
   return d >= target.record[0xdf + s8(save)];
 }
 
