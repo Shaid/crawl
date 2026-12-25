@@ -83,3 +83,12 @@ disassembly read for this purpose; **located** = found by its data accesses, rol
 
 First harness round suggested: movement + door + switch/trigger handlers on synthetic levels (no kernel needed), then
 0x8004 and 0x621A. The character record needs the outer program traced (new-game template) before combat.
+
+## First remake round: what it would consist of (2026-12-25)
+
+Playable: one dungeon entered at one of the 21 entrances with a made-up party, shown by `draw.ts`, moved and
+triggered by `world.ts` (doors, teleports, stairs, switches, plates, locks, floor items, wall niches), the party's
+equipment through `records.ts`, hand clicks through `fight.ts` (melee only). Missing for a game: monsters do not
+act (0x621A), the other attack kinds and spells, the panel/sheet screens (drawn by routines not ported), the
+party's real start, the world map and towns (`code`), saving. An engine plug-in would add a `timing` of one frame
+per tick (the game's frame rate is unmeasured) and the dungeon store already kept by `World` for saves.

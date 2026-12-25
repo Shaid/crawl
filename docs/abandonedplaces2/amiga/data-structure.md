@@ -351,7 +351,48 @@ Order: byte5 bit0 (wall) or bit7 (monster), byte3 bit1 (chest) or bit2, byte1 bi
 then bit5 look up a stair of kind 2 / 1 (none = no move); byte4 bit6 needs a gate record with state bit0 set
 (no record = blocked); otherwise move. `$54E8` (set elsewhere) skips all tests. `move.py` runs the routine on
 every cell of all 28 levels (SHA-1 per level); the port matches all, mirrored targets match none.
-Floor pits are not tested here: the party walks on and +0xB8C2 drops it (**code**).
+Floor pits are not tested here: the party walks on and +0xB8C2 drops it (§ 6.3b).
+
+> **Correction (2026-12-25, later):** cell byte 3 bits 4..7 are push squares (north, east, south, west):
+> +0xBE98, every second frame, moves the party on through +0x9A12. The offs[6] type 2 "hole above" acts only
+> while the party levitates (`$8D62`).
+
+### 6.3b Mechanisms and their programs (**confirmed**, 2026-12-25)
+
+Port: `tools/abandonedplaces2/amiga/world.ts`; oracle `oracle/world.py` (966 scripts, 28,538 commands over
+all 28 levels plus 120 made-up programs: pose, level bytes, flags, missiles, character places, things and
+messages equal after every command).
+
+- **`button.dat` holds the programs** (loaded into `$96D2`, the block `menu` also writes into a new save): a
+  table of longs (offsets from the file start) then 8-byte steps (operation, three operands; bit 15 of an
+  operand names a variable = a word of the mechanism record). Handler table +0xC8EA; the shipped programs and
+  the port use operations 1 2 3 8 13 14 15 16 20 25 26 27 29 30 31 33 35 36 39 45 46 47 48 49 51 80 81 83 84
+  85 86.
+- **Mechanism record** (offs[2], 36 B): +0 type, +2 program, +4 step, +6 delay, +0x10/+0x11 compare flags
+  (differs / less), +0x12 bits 0 down, 1 handled, 2 changed, +0x14 condition mask, +0x16/+0x18 square,
+  +0x1A side, +0x1C variant, +0x1E plate weight, +0x20 key item, +0x22 missile kind.
+- **Frame** (main loop +0x292, then the scheduler table +0xB3AA of routine + interval): plates +0xFCDC, gate
+  counters +0xC530, pits +0xB8C2, programs +0xBA62, push squares +0xBE98 (every 2nd).
+- **Plate** (+0xFD42) is down when any masked condition holds: party (not levitating), monster, pile weight
+  >= +0x1E, cell byte 3 bit 2, a thing of description +0x20, a missile of kind +0x22, cell byte 5 bit 5,
+  wall.
+- **Clicks** set "changed" and flip "down": wall switch +0xFA0C (party square, facing), keyhole switch
+  +0xF948, lever +0xFA84 (square ahead); mask bit 4 asks for the key, which is used up.
+- **Gate** state word (offs[4] +6): bit 0 open, high byte animation frame 1..8 while moving.
+
+### 6.6 New game and character records (2026-12-25)
+
+- **New-game block (confirmed by closure):** `menu` +0x28F0 (hunk offset), 0x130A bytes, is what `main` reads
+  to 0x80C2; it ends at 0x93CC where `main`'s next routine begins. It starts the party on level 0 at (10,15)
+  facing north with nothing in hand and empty character records (`chargen` fills them).
+- **Characters:** four records of 0x28A bytes at 0x8110; party order three words at 0x8108.
+- **Derived values** (+0x104D0, +0x1091A..0x10BDA, +0xC58E) — **confirmed** (`records.ts`, 800 made-up
+  characters; a shifted table differs): bonus words of the worn things (description words 0x2E..0x4A, class
+  word 0x16, 2 = any) into record 0x242..0x25E, weight (word 8) into 0x260; abilities 0x114..0x11C = base
+  (0x0A..) + gear + extra (0xE2..) - loss (0xF8), 0..19; per-level class tables behind 0x11ACC/0x11AD4/
+  0x11ADC/0x11AE4; carry limit 0x112; overloaded 0x142.
+- **Not ported:** level advance (+0x10704, +0x107DE), hit point rolls (+0x10C08), spell timers, combat.
+
 
 
 ### 6.4 Paths tried / honesty

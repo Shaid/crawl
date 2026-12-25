@@ -312,3 +312,104 @@ Atlases: `export-sprites.ts` (38 monsters and the items).
   the engine is entered: d0 = level, d1 = area, d2, d3 = x, y, d4 = facing. 17 entries stand on the square next to an exit
   record of their own level, facing away from it; with the facing reversed almost none do. Which of the three dungeon files
   an entry uses, and the entry of the four unmatched records, is not traced.
+
+## 9. Movement and triggers (2026-12-25) — **confirmed**
+
+Port: `tools/abandonedplaces/amiga/world.ts`. Oracle: `amiga/oracle/world.py` runs the game's button handlers,
+frame routines and click handlers; 1,249 scripts over all 36 levels, 42,752 commands, the whole state (pose,
+level, grid, ten lists, held item) equal after every command (`__tests__/world.test.ts`; a shifted key table
+diverges). Offsets are hunk offsets in `module`.
+
+- **Buttons** (table 0xA4A): turn left 0x5BC0, forward 0x5B3C, turn right 0x5BE4, left 0x5B72, back 0x5B60,
+  right 0x5B4E. A successful step sets cell bit 1 on the new square and clears it on the old.
+- **Step test** 0x5C0C: rock (bit 0) and monster (bit 3) block. Bit 7: a list 7 record of type 5 or 6 is a
+  teleport / stairway: words +8/+10 destination, +12 facing (4 = keep), +14 area, +16 level (0 = same,
+  negative = leave the dungeon, refused while something is in hand); any other type blocks. Bit 4: a list 6
+  door admits from state 2 (byte 9 bits 0-2).
+- **Frame:** doors (0x8004: byte 8 bit 1 = opening, state one step per frame 0..4), list 7 types 1-3 count word
+  +6 down and vanish with cell bit 7 (0x916E), the plaque in front (list 7 type 4, 0x7246), switches (0x74BE).
+  Switches and plates are looked at again only after a button or an action.
+- **List 9** (+0 type, +2 x, +4 y, +6 facing, +7 one-shot, +8 action, +9 argument, +10 picture flip, +12 x, +14 y,
+  +16 lock or payload, +18 area): 1 wall switch, 2 keyed switch (both on the party's square, facing), 3 floor
+  plate (on entry, latched), 4 keyhole and 5 button (on the square in front, door), 6 wall launcher.
+  Plate actions (0x7704): 0 toggle wall, 1 toggle door, 2 toggle monster barrier, 3 remove the square's list 7
+  records, 4 send the party, 5 launch a missile, 6 message, 7/8 turn the party, 9-12 effects on the characters
+  (their character writes are not ported). Switch actions (0x76D4): 0 wall, 1 door, 2 barrier, 3 remove, 4 send;
+  keyed (0x76F0): 0 wall, 1 door, 2 send. The remaining entries of the three tables are integrity checks and are
+  not ported.
+- **Locks:** the word is a number into a table at 0x7330 giving the item code that opens it (word 0x604C).
+- **Game's own slip:** "remove" walks list 7 in steps of 10 bytes although its records are 64 (0x7AD2).
+- **Level change** (0x10D76): the level left is written back into its record: grid words keep only rock,
+  illusory wall and barrier (mask 0x6001, 0x11286); item lists are regrouped by the class table 0x1613E; lists 3
+  and 7 move running timers to the end and drop other types (0x10DC2). List slots per level: 192, 16, 32, 128,
+  16, 56, 32, 72, 24, 64 (0x10D88).
+
+- **Floor items** (click places 0x5DC4 / 0x5DD6 ahead, 0x5DE8 / 0x5DFA underfoot): list 0 record = word item
+  code (0 = free), x, y, byte quarter, byte height in the pile, word payload. The quarter for a place and facing
+  is in the table at 0x5E1C. An empty hand takes the top of that quarter (0x5EDC); a full one adds to it
+  (0x5F48), at most 19 per quarter, then the next; an open hole (list 3 type 3 under grid bit 8) passes the item
+  to words +6/+8. Cell byte 1 bit 6 says the square has items. Ahead, nothing is put into rock or a door square.
+- **Wall niche** (list 5 type 3, 0x7342): in the wall face the party looks at; byte 7 = open, two places at +8
+  and +12 (item, payload), swapped with the hand (0x7418 / 0x7464); it shuts when the party moves.
+
+### 9.1 New game start (**code**)
+A new game does not start in a dungeon: the outer program starts on the world map, and a dungeon is entered
+when the party reaches a location (`code` +0x47C4 -> +0x350E -> +0x357A, the entry table at +0x35DC: level,
+area, x, y, facing). The dungeon file (`dungeon1..3`) is named by `main`, not by `code`. The module stores its
+entry registers d0..d4 as level, area, x, y, facing (+0x000D4).
+
+## 10. Item and character records (2026-12-25) — **confirmed**
+
+Port: `tools/abandonedplaces/amiga/records.ts`; vectors `oracle/records.py` (600 made-up characters; place
+clicks and derived values equal; weight table shifted by a word -> differs). All offsets are hunk offsets in
+`module`.
+
+**Items.** Code 1..140 (0 = nothing). Seven word tables of 141 entries lie back to back and end where the next
+begins: 0x15988 base damage, 0x15AA2 random damage mask, 0x15BBC added to the attack roll, 0x15CD6 recovery,
+0x15DF0 mask of classes that may attack with it (bit 0 mage, 1 cleric, 2 fighter), 0x15F0A weight, 0x16024
+(no reader found). Then 0x1613E one class byte per code (regrouping of item lists) and 0x161CC one name pointer
+per code (names end with 0xFF, all fit the game's 30-byte line). The routine for an attack comes from a table
+of 141 longs at 0x40FA (0 = none). Code 0x8C is money: its payload word is the amount, 16 to a weight unit.
+
+**Characters** are parallel arrays, each behind a table of four pointers (by member index):
+
+| Pointer table | Field |
+|---|---|
+| 0x103EE | sixteen item places of 4 bytes (code, payload); places 0, 1 take only the codes listed at 0x10D59, 0x10D52; 2, 3 are the hands |
+| 0x103FE / 0x1040E | name (12 bytes) / class word |
+| 0x1041E / 0x1042E | max / current hit points; 0x1043E / 0x1044E a second pool |
+| 0x1045E / 0x1053E | two more worn items |
+| 0x1047E / 0x1048E / 0x1049E | carrying limit / weight carried / money |
+| 0x104BE | experience (long) |
+| 0x104CE / 0x104DE / 0x104EE | three ability scores (indices into bonus tables) |
+| 0x1055E / 0x1056E / 0x1058E | hit bonus / defence / damage bonus |
+| 0x1057E | recovery added to each attack |
+| 0x105AE / 0x105BE | resistance (0..15) / overloaded |
+| 0x1051E / 0x105EE | busy timer per hand / hurt display (timer, amount) |
+
+The party order is four words at 0x10734 (position -> member), 0x10834 gives each member's place in the
+marching square. The derived values (0x3414) are byte sums of bonus tables 0x10BCC..0x10D7F over the scores,
+the items in places 0 and 1 and the two extra items, plus two timed blessings (0x8ED2, 0x8ED4) that reach one
+member each. Weight (0x3990) sums the places, the extra items (not item 0x4F) and money / 16; at or above the
+limit (+200 with 0x8ED6) recovery grows by 0x30; 0x8EDA halves recovery. An item put into place 2 keeps
+working; taking place 2 turns codes 0x25 -> 0x24 and 0x27 -> 0x26.
+
+## 11. Fight routines (2026-12-25)
+
+Port: `tools/abandonedplaces/amiga/fight.ts`; vectors `oracle/fight.py` (1,500 made-up fights, monsters, party
+and random counter equal; another random table -> differs). **confirmed** for what is listed.
+
+- **Random** 0xE1BA: a 256-byte table at 0xE1EE read backwards by a counter (0xE1EC).
+- **Monsters** are list 8 (32 bytes): word type, x, y, byte 6 quarter, byte 8 flags, byte 11 defence (signed),
+  word 12 hit points, byte 14 resistance, byte 15 alive, byte 23 experience per point of damage.
+- **Melee** (0x400E -> 0x432E): the hand must be free of its timer and the class bit set. Roll = item's attack
+  value + rnd&7 + hit bonus. The table 0x409A (party position, marching place) says whether a comrade stands
+  ahead: then the roll must exceed his defence and he takes mask&rnd + base + damage bonus. Otherwise the
+  square and quarter ahead come from 0x40AA / 0x40CA; with no monster in that quarter the neighbouring one is
+  tried once. The roll must exceed byte 11. A blow larger than the remaining hit points clears the live bytes
+  (the hit point word keeps its value) and counts only that word; experience += counted damage x byte 23.
+- **Explosion / missile hit** (0x8CDC): every live monster of the quarter, and the party if it stands there,
+  halves the damage unless rnd&15 exceeds its resistance.
+- **Located, not ported:** other attack kinds (0x462C, 0x47B6, 0x485C, 0x49AC, 0x4B0E, 0x4BFC, 0x4BFE, 0x4F1E,
+  0x5012, 0x5020 per the table at 0x40FA), monster movement and timers (0x621A), monster attacks (handlers
+  calling 0x8AD6 around 0x8690..0x926A), missile flight (0x8088).

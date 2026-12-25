@@ -54,10 +54,10 @@ code = read in the disassembly; hyp = role guessed from data references only.
 | Level load | 0x12732 (change level), 0x1280A, 0x949A, 0x9402, 0x9442 | file, list pointers, resets | 0x949A/0x9402 confirmed, rest code |
 | Theme load | 0x12214, 0x1237C, 0x1247A | tileset files by level | confirmed (run) |
 | View | 0x66CC, 0x67E8 | whole dungeon picture | confirmed |
-| Movement | 0x9A12, step deltas 0x115CA, caller 0xBE98 | step, stairs, gates | 0x9A12 confirmed; 0xBE98 code |
-| Pits and teleports | 0xB8C2 | damage, fall, level change | code |
+| Movement | 0x9A12, step deltas 0x115CA; push squares 0xBE98 | step, stairs, gates, push | confirmed (`world.ts`) |
+| Pits | 0xB8C2 (teleports are program operation 81) | fall, level change | confirmed (damage not applied) |
 | Area damage | 0xF5BC, 0xF5FE, 0xF806 | damage party and monsters on a square | hyp |
-| Doors/gates | 0xC530 (tick), 0x9B4A, 0x7FC2 | animation, passage | code |
+| Gates and mechanisms | 0xC530, 0xFD42, 0xFA0C/0xF948/0xFA84, 0xBA62 + table 0xC8EA (`button.dat`) | animation counter, plates, clicks, programs | confirmed (`world.ts`); drawing 0x7FC2 code |
 | Triggers | 0xFCDC (plates/mechanisms), 0xFE7A / 0xFC8C (chest ahead), 0xBA62 | wall mechanisms, chests | code / hyp |
 | Projectiles and spells | 0x9442, 0xBC56, 0xBDAA, 0xBE36 | run-time lists `$96BA/BE/C2` | hyp |
 | Monsters | 0xBAC4 (references list and `$96D2`, the monster-type table) | set-up / turn | hyp |
@@ -69,3 +69,12 @@ code = read in the disassembly; hyp = role guessed from data references only.
 
 Harness start: `tools/abandonedplaces2/amiga/oracle/harness.py` loads a level in the game's own state;
 `call(addr, d0=..)` runs one routine.
+
+## First remake round: what it would consist of (2026-12-25)
+
+Playable: the real start (level 0, `menu`'s block), all 28 levels walked with `world.ts` (gates, plates,
+switches, levers and keys, programs, pits, push squares, stairs, messages by number), drawn by
+`view-model.ts`; party sheets from `records.ts` with a made-up party (chargen untraced); messages read from the
+user's text files by number. Missing for a game: monsters do not act, combat, spells and missile flight,
+picking up and using things, the gate animation, chargen, saving. An engine plug-in can keep `Ap2World` and
+its `Party` as the whole save state.

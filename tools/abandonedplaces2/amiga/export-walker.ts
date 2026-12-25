@@ -1,7 +1,8 @@
 /**
  * Abandoned Places 2 (Amiga): walker data. Emits to public/assets/abandonedplaces2/amiga/walker/:
  *   tables.json      view/slot tables read from the unpacked `main` (HUNK offsets = code offsets)
- *   levels.json      28 levels: theme, palette set, per-family tileset names, cells, decor/gate/stairs lists
+ *   levels.json      28 levels: theme, palette set, per-family tileset names, cells, lists, the level file
+ *   world.json       mechanism programs, things, random bytes, two tables of `main` (world.ts)
  *   res/<base>.json  per-triplet record images as SCREEN values 0..63 (image planes remapped the way the
  *                    game's view-buffer descriptors do it; padded to 8*bytesPerRow, 255 = transparent)
  *   pal/set_NN.json  64-entry screen palettes: set_NN[0..15] + display.clr[16..31] + EHB halves (§5.1)
@@ -112,6 +113,14 @@ export function exportWalker(): { levels: number; res: number } {
 
   const inst = new Uint8Array(readFileSync(resolve(cache, 'item.dat')));
   const desc = new Uint8Array(readFileSync(resolve(cache, 'itemdesc.dat')));
+  // what world.ts needs: the programs, the things, the random bytes and two tables of `main`
+  const main = new Uint8Array(readFileSync(resolve(cache, 'main')));
+  const range = (at: number, n: number) => ({ at, b64: b64(main.subarray(HUNK_CODE + at, HUNK_CODE + at + n)) });
+  writeJson(resolve(root, 'world.json'), {
+    programs: b64(new Uint8Array(readFileSync(resolve(cache, 'button.dat')))),
+    items: b64(inst), itemDesc: b64(desc), random: b64(new Uint8Array(readFileSync(resolve(cache, 'rnd.dat')))),
+    main: [range(0x11566, 0x60), range(0x11d12, 16 * 0x1a)],
+  }, false);
   const needed = new Set<string>();
   const levels = [];
   for (let n = 0; n < 28; n++) {
@@ -126,7 +135,8 @@ export function exportWalker(): { levels: number; res: number } {
     });
     for (const f of ['fire', 'chest', 'water', 'items']) { fam[f] = f; needed.add(f); }
     const set = tables.themeSet[theme];
-    levels.push({ id: n, theme, set, families: fam, ...parseLevel(new Uint8Array(readFileSync(resolve(cache, `dng_${String(n).padStart(2, '0')}.dat`))), inst, desc) });
+    const dng = new Uint8Array(readFileSync(resolve(cache, `dng_${String(n).padStart(2, '0')}.dat`)));
+    levels.push({ id: n, theme, set, families: fam, raw: b64(dng), ...parseLevel(dng, inst, desc) });
     needed.add(`set:${set}`);
   }
   writeJson(resolve(root, 'levels.json'), levels, false);
