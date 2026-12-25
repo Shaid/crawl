@@ -387,16 +387,18 @@ export function addMonster(g: Game2, e: MonsterEntry, run: Run): void {
 
 // ------------------------------------------------------------------ what a level's script does with monsters
 /**
- * 0x1AAC1 with no experience to give: the monster is dead, what it carries falls (the first thing one time in ten),
- * and its record leaves the map. The program's end of the game on the last level (a type with flag 4) is not here.
+ * 0x1AAC1: the monster is dead, what it carries falls (the first thing one time in ten), the party learns from it
+ * (`reward`), and its record leaves the map. The program's end of the game on the last level (a type with flag 4) is
+ * not here.
  */
-export function removeMonster(g: Game2, m: number, run: Run): void {
+export function removeMonster(g: Game2, m: number, run: Run, reward?: (experience: number) => void): void {
   g.w16(m + 0xe, 0xffff);
   let at = g.s8(m + 4);
   if (at === 4) at = (g.roll(1, 4, -1) << 24) >> 24;
   const drop = (proto: number) => { const block = squareOf(g, m); place(g, blockList(g, block), block, make(g, proto), at); };
   if (g.u16(m + 0x12) && g.roll(1, 10, 0) === 1) drop(g.u16(m + 0x12));
   if (g.u16(m + 0x14)) drop(g.u16(m + 0x14));
+  reward?.(g.u16(typeOf(g, m) + 0x1a));
   relocate(g, m, 0, -1, run);
   if (g.s8(m + 8) === 8) alarm(g);
 }

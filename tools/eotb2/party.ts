@@ -26,13 +26,15 @@ const typeAt = (g: Game, i: number) => (B.itemTypes + 16 * g.s8(itemAt(i) + 4)) 
 const held = (g: Game) => g.u16(H.hand);
 const setHand = (g: Game, item: number) => { g.w16(H.hand, item); g.call('item.picked', item); };
 
-/** 0x1E929: bit 0: in the party; bit 1: above -10 and not turned to stone; bit 2: above 0 and not stone */
+/** 0x1E929: bit 0: in the party; bit 1: above -10 and not turned to stone; bit 2: above 0 and not stone; bit 3: not
+ * held or stone */
 export function present(g: Game, c: number, ask = 1): number {
   const m = memberAt(c), hp = g.s16(m + 0x1b), stone = g.u8(m + CH.flags) & 8;
   let r = 1;
   if (ask & 1) r &= g.u8(m + CH.flags) & 1;
   if (ask & 2) r &= hp > -10 && !stone ? 1 : 0;
   if (ask & 4) r &= hp > 0 && !stone ? 1 : 0;
+  if (ask & 8) r &= g.u8(m + CH.flags) & 0xc ? 0 : 1;
   return r;
 }
 

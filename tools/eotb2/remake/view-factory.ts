@@ -105,7 +105,7 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       };
       const box = (x: number, y: number, w: number, h: number, colour: string) => { c.fillStyle = colour; c.fillRect(x * k, y * k, w * k, h * k); };
       box(0, 177, 320, 23, '#000');
-      const lines = [...v.log, 'You cannot strike back yet; no spells or camp.'].slice(-3);
+      const lines = [...v.log, 'No spells or camp yet.'].slice(-3);
       lines.forEach((t, i) => text(t, 4, 178 + 7 * i, i === lines.length - 1 ? '#aaa' : '#fff', 6));
       if (v.over) {
         box(0, 121, 320, 29, '#000');
@@ -140,10 +140,13 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
         ctx.canvas.style.cursor = 'none';
       } else if (e.touch) mouse = null;
       if (e.type !== 'down') return;
-      ctx.command({ kind: 'press', x: Math.floor(e.x / k), y: Math.floor(e.y / k) });
+      ctx.command({ kind: 'press', x: Math.floor(e.x / k), y: Math.floor(e.y / k), ...(e.button === 'right' ? { right: true } : {}) });
     },
     key(e) {                                                   // letters of a name, while the party is made
-      if (!making || e.type !== 'down') return false;
+      if (e.type !== 'down') return false;
+      // the two front members strike with their main hand
+      if (!making && (e.code === 'KeyF' || e.code === 'KeyG')) { ctx.command({ kind: 'use', member: e.code === 'KeyF' ? 0 : 1, hand: 0 }); return true; }
+      if (!making) return false;
       const special = e.code === 'Backspace' || e.code === 'Escape';
       const letter = special ? e.code : e.key;
       // letters belong to the name; elsewhere only the program's P (play) and Escape are taken

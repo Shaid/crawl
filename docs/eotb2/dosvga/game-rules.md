@@ -297,6 +297,27 @@ Port `tools/eotb2/blow.ts`, oracle `rules_oracle/blow.py` (600 made-up cases, ha
   the special touches (`0x20B26`: poison, paralysis, stone). Neither routine is ported.
 - `0x209FC`: hit points less the damage, the mark at +0x14D (a timer of 18 ticks removes it); at -10 the member is
   dead. The mark is the red shape at (128, 72), 40 x 24, of `THROWN.CPS`, drawn by the panel routine.
-- Remake: the game is over when no member of the party is above 0 and free of stone (the program's own test was not
-  traced).
+- The game is over when `0x1FF51` finds no member in the party, above 0 hit points and neither held nor turned to
+  stone (code).
+
+## 19. The party's blows, the members' clocks, the touches (2026-12-26)
+
+Ports `tools/eotb2/{strike,timers}.ts`, oracle `rules_oracle/strike.py` (1,200 made-up cases, harness).
+
+- Clocks: ten per member (due at +0x113, what at +0x13B), woken by timers 6..11 of the table at DS:5BFC; `0x28227`
+  sets one, `0x283F5` runs what is due. 0..5 free a hand (2, 3 then wait 0x24 more ticks, 9 with bit 0 of +0x14B),
+  6 removes the hit mark, 7 ends a change of strength, 8 is poison (5 points, again in 0x222 ticks), 9 ends
+  paralysis, 11 and 12 end further effects (code). Negative kinds end a spell (not ported).
+- `0x1DD20` hand use: the member must be present and not held; a blade strikes only from the two front places. After
+  a use the wall ahead runs its script with flag 0x100 (a blade only from the front).
+- `0x1F933` melee: whom a member faces (slots by quarter, table DS:30E6); into empty air a wall of special kind -1, 8
+  or 9 gives way. `0x1F55F`: d20, 1..20, against the group's attack step less the armour class less bonuses; types with
+  flag 0x200 / 0x1000 (+0x10) need an enchantment of 1 / 2.
+- `0x20662`: weapon dice (other dice against a large type), strength, enchantment; flag 0x100 halves without an edge
+  (**as compiled, the item's number picks the type record asked**), 0x2000 cuts unenchanted blades, magic resistance
+  (type +0x2A) stops items 11..17.
+- `0x205A0` / `0x1AAC1`: hit points, the flash, death with drops, and the type's experience (+0x1A) shared out.
+- `0x20B26` touches: poison (no save against type 0), paralysis and stone (save type 2); the save is asked with half
+  the race number.
+- Not ported: the knocked-out thing (`0x1CBE5`), throwing and shooting, type flag 0x2000 (+0x12) on a struck monster.
 

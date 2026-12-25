@@ -357,3 +357,48 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     expect([monster(g, i).at, g.u8(g.block(at) + 4) & 7]).toEqual([at, count]);
   });
 });
+
+describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, striking back', () => {
+  const out = existsSync(join(DATA, 'START.EXE')) ? mkdtempSync(join(tmpdir(), 'eotb2s-')) : '';
+  if (out) extract(DATA, out);
+  const levels = out ? parseLevels(JSON.parse(readFileSync(join(out, 'levels.json'), 'utf8'))) : [];
+  const gfx = out ? parseGfx(JSON.parse(readFileSync(join(out, 'gfx.json'), 'utf8'))) : null;
+  if (out) rmSync(out, { recursive: true, force: true });
+  const engine = makeEotb2Engine(levels, gfx);
+  const files = { has: () => true, size: () => 1, read: (n: string) => new Uint8Array(readFileSync(join(DATA, n))) };
+
+  it('the two front members strike until a monster beside them dies, and the party learns from it', async () => {
+    const world = await engine.load(files, 'dosvga'), st = engine.newGame(world, 1, { party: 'ready', level: 1 }), g = st.g;
+    const at = (i: number) => g.u16(M.base + M.size * i + 2), alive = (i: number) => at(i) !== 0 && g.s16(M.base + M.size * i + 0xe) > 0;
+    const xp = () => Array.from({ length: 6 }, (_, c) => g.u32(0xe608 + 0x159 * c + 0x29));
+    const before = xp();
+    const near = () => {
+      const ahead = g.step(g.u16(B.party), g.u16(B.dir));
+      for (let i = 0; i < M.count; i++) if (alive(i) && at(i) === ahead) return i;
+      return -1;
+    };
+    // stand before the first monster, as the other tests do
+    let target = -1;
+    for (let i = 0; i < M.count && target < 0; i++) {
+      if (!alive(i)) continue;
+      for (let dir = 0; dir < 4; dir++) {
+        const from = g.step(at(i), dir);
+        if (g.passable(from, dir ^ 2) === 0xffff && !g.u16(g.block(from) + 8) && (g.u8(g.block(from) + 4) & 7) === 0) { g.w16(B.party, from); g.w16(B.dir, dir ^ 2); target = near(); if (target >= 0) break; }
+      }
+    }
+    expect(target).toBeGreaterThanOrEqual(0);
+    const dead: number[] = [];
+    for (let t = 0; t < 6000 && !dead.length; t++) {
+      const i = near();
+      engine.step(st, t % 4 === 0 ? [{ kind: 'use', member: (t / 4) % 2, hand: 0 }] : []);
+      if (i >= 0 && !alive(i)) dead.push(i);
+    }
+    // the white mark of a blow is gone a frame later
+    engine.step(st, []);
+    expect(Array.from({ length: M.count }, (_, i) => g.u8(M.base + M.size * i + 0x16) & 2).every(v => !v)).toBe(true);
+    expect(dead.length).toBe(1);
+    expect(xp().some((v, c) => v > before[c]!)).toBe(true);
+    const back = engine.restore(world, engine.save(st));
+    expect(engine.view(back)).toEqual(engine.view(st));
+  });
+});

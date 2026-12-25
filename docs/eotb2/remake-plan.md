@@ -106,6 +106,12 @@ A monster's attack, the hit mark, a member's fall and the end of the game (`dosv
 cannot strike back yet. Next: the party's blows (right click on a hand, F and G), monster death with drops,
 experience; then throwing.
 
+## Round 7: striking back (2026-12-26)
+
+The party's blows with hand weapons (right click on a hand; F and G), monsters' death with drops and experience, the
+members' clocks, poison, paralysis and stone (`dosvga/game-rules.md` § 19). Saves are version 8. Next: throwing and
+shooting, then spells and camp.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

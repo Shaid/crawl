@@ -60,6 +60,17 @@ export function panelCalls(g: Game2): DrawCall[] {
   return p.out;
 }
 
+/** the member and hand whose box is at (x, y) on the party panel, null elsewhere: the right button uses it */
+export function handUnder(g: Game2, ds: Uint8Array, x: number, y: number): { c: number; hand: number } | null {
+  if (g.u8(party.P.view)) return null;
+  for (const i of listed(ds, LISTS.main)) {
+    if (!(i >= 14 && i <= 17 || i === 81 || i === 82)) continue;
+    const r = button(ds, i);
+    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return { c: r.arg, hand: party.handAt(g, r.arg, y) };
+  }
+  return null;
+}
+
 /** a left press on the party panel or the page; false when no button of theirs is there */
 export function pressParty(g: Game2, ds: Uint8Array, x: number, y: number): boolean {
   const view = g.u8(party.P.view), list = listed(ds, view === 0 ? LISTS.main : view === 1 ? LISTS.page : LISTS.figures);

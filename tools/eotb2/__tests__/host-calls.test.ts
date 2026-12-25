@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 const read = (f: string) => readFileSync(join(import.meta.dirname, '..', f), 'utf8');
 /** nothing to do in the remake */
 const SILENT: Record<string, string> = {
-  sound: 'no sound yet', 'sound.at': 'no sound yet', 'sound.door': 'no sound yet',
+  sound: 'no sound yet', 'page.redraw': 'the page is drawn from the state every frame', 'sound.at': 'no sound yet', 'sound.door': 'no sound yet',
   'objects.update': 'the view is drawn afresh from the state every frame',
 };
 const calls = (src: string) => [...new Set([...src.matchAll(/g\.call\('([^']+)'/g)].map(m => m[1]!))];
@@ -14,8 +14,8 @@ const calls = (src: string) => [...new Set([...src.matchAll(/g\.call\('([^']+)'/
 describe('EOB2 host calls of the monster and attack ports', () => {
   it('are each answered by the engine or listed', () => {
     const engine = read('remake/engine.ts');
-    const made = [...calls(read('monsters.ts')), ...calls(read('blow.ts'))];
+    const made = ['monsters.ts', 'blow.ts', 'strike.ts', 'timers.ts'].flatMap(f => calls(read(f)));
     expect(made.length).toBeGreaterThan(8);
-    expect(made.filter(n => !SILENT[n] && !engine.includes(`name === '${n}'`))).toEqual([]);
+    expect(made.filter(n => !SILENT[n] && !n.startsWith('skip:') && !engine.includes(`name === '${n}'`))).toEqual([]);
   });
 });

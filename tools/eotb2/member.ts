@@ -65,7 +65,7 @@ export function heal(g: Game2, c: number, amount: number): void {
 }
 
 /** 0x2391B: nothing a member had going on survives */
-function clearMember(g: Game2, c: number): void {
+export function clearMember(g: Game2, c: number): void {
   const o = rec(c);
   g.w32(o + M.effects, 0);
   for (let i = 0; i < 4; i++) g.w8(o + M.shield + i, 0);
@@ -103,19 +103,19 @@ export function damage(g: Game2, c: number, amount: number): void {
     g.w8(o + M.shield, g.u8(o + M.shield) - amount);
     if (g.s8(o + M.shield) <= 0) {
       g.w8(o + M.shield, 0);
-      g.call('skip:the end of a shield');
+      g.call('skip:the end of a shield', 1, c, 1);
     }
   }
 }
 
 /** 0x204DA: saving throw of `type` (5 = none) */
-function saves(g: Game2, c: number, type: number): boolean {
+export function saves(g: Game2, c: number, type: number, raceShift = 0): boolean {
   if (type === 5) return false;
   const o = rec(c), group = g.s8(T.group + g.s8(o + M.cls));
   const level = Math.min(g.s8(o + M.level), g.s8(T.levelCap + group));
   const step = s8(s8(Math.trunc(level / g.s8(T.perStep + group))) + s8(g.s8(T.typeStride + group) * type));
   let need = g.s8((g.u16(T.saves + 4 * group) + step) & 0xffff);
-  const race = g.s8(o + M.race), con = g.s8(o + M.con);
+  const race = g.s8(o + M.race) >> raceShift, con = g.s8(o + M.con);
   if (((race === 3 || race === 5) && (type === 0 || type === 1 || type === 4)) || (race === 4 && (type === 1 || type === 4))) need -= g.s8(T.conSave + con);
   return s16(g.roll(1, 20, 0)) >= need;
 }
