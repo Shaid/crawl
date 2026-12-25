@@ -216,10 +216,12 @@ roster that the save holds and the shell's store for the title keeps as well, so
 a new game finds them. Adding one leaves the roster entry, dropping deletes it,
 the same name overwrites (our choices).
 
-Modify and "Switch class" are in the party menu (data-structure 31.3-31.4;
-renaming is not).
+Modify and "Switch class" are in the party menu (data-structure 31.3-31.4).
+Rename asks for a typed name, where the game edits it in place. The shop
+identifies for 200 gold, and `program 8` shows the ending's six pages
+(data-structure 33). No level 4 or 5 spell can be trained (data-structure 32.1).
 
-**Next:** the level 4 and 5 spells a party can reach; a play of the opening
+**Next:** a play of the opening
 against the running game.
 
 **Items and made parties (2026-12-26).** Potions, wands and scrolls can be used

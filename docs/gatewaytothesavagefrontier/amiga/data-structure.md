@@ -1441,3 +1441,44 @@ saving throw `0x1E81C`, the attack roll `0x1E6D4` and the harm routine `0x1D76E`
 **Correction:** `program` (`0x2E568`) acts on 0, 3, 8 and 9 only; 18 does
 nothing, and the remake no longer stops at it.
 
+## 33. The script's damage, the ending, six more effects, identifying (2026-12-26)
+
+### 33.1 The damage command as a whole (confirmed)
+
+Command `0x2E` with dice `0x1E8C0`, saving throw `0x1E81C`, attack roll
+`0x1E6D4` and harm `0x1D76E` all running equals the port over 600 synthetic
+casts (`oracle/scripthurt.py`; parties without effects, the die and the screen
+stubbed). Effects are not heard there in the remake.
+
+### 33.2 The ending (`0x2217E`; confirmed in structure, code for the drawing)
+
+Six pages. Each loads one `BigPic.tlb` block (126 to 131) and puts it onto the
+screen at a cell: (1,1), (1,1), (1,1), (1,9), (26,1), (21,9) as (column, row),
+each over what is there; then wipes rows 20..23, prints four lines there in
+colour 10 and waits for a key, or about 20 seconds (`0x2ECD6`). All pages use
+the palette at A4-`0x72B4` (mode 6 of `0x1013C`, pictures `0x7E`..`0x82`; 9.4
+had it untraced). No question is asked. The remake reads the pages out of the
+user's executable (`amiga/ending.ts`, constant call arguments only) at export;
+its frame around them is ours and it does not advance by itself. Not compared
+with a running game.
+
+### 33.3 Effects (confirmed, `oracle/effects.py`)
+
+| id | at its moment |
+|----|---------------|
+| 11 | charm: the first time, side bit from data bit 6, data + side*64 + 0x20, target dropped; morale word 100 |
+| 13 | data counts down; at 0 the holder dies |
+| 23 | the hammer is made if missing |
+| 35 | d100: 1-10 flees (effect `0x8E`), 11-60 loses the turn, 61-80 turns on the nearest (effect `0x89`), else nothing; then a save at -2 removes it |
+| 69 | only when the one acting is of type `0x13`: unseen without effect `0x18`, roll - 4 |
+| 80 | damage kind `0x10`; 1d4 to the target |
+| 83 | the target saves or is turned to stone (status 7); a readied item with name word `0x76` under effect `0x7F` turns it back |
+
+### 33.4 Identifying (`0x30F0A`) and renaming
+
+After a yes, 200 gold from the character, else from the pile, taken even when
+there is nothing to learn; item byte `+0x36` is cleared (confirmed,
+`oracle/identify.py`, 300 askings). The modify page's eighth field is the name,
+edited in place (code); the remake asks for a typed name of up to 15 letters
+instead.
+

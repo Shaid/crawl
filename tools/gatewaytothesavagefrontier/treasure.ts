@@ -408,3 +408,18 @@ export function sellItem(r: Uint8Array, items: Uint8Array[], item: Uint8Array, c
   add(r, COINS + 6, rest);
   return price_;
 }
+
+/** what the shop asks for telling what a thing is */
+export const IDENTIFY_FEE = 200;
+
+/**
+ * 0x30F0A, after a yes: the fee from the character, else from the pile (and it
+ * is taken whether or not there is anything to tell), then every hidden word of
+ * the name is shown (item byte 0x36).
+ */
+export function identify(r: Uint8Array, item: Uint8Array, coins: number[], values: readonly number[]): 'identified' | 'nothing' | 'poor' {
+  if (pay(r, IDENTIFY_FEE, coins, values) !== 'paid') return 'poor';
+  if (!item[0x36]) return 'nothing';
+  item[0x36] = 0;
+  return 'identified';
+}

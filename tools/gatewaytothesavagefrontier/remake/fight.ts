@@ -199,6 +199,8 @@ function book(f: Fight, json: GameJson): Spellbook {
     setEffects: (x, list) => { who(f, x).effects = list; },
     adjacent: (x) => opponents(f.battle, x, 1).length,
     all: () => f.fighters,
+    setTarget: (x, t) => turns.setTarget(f.battle, x, t),
+    countSides: () => player.countSides(f.battle),
     reaches: (x, radius) => reachList(f.battle, x.x, x.y, sizeOf(f.battle, x), radius, 0xff).map((e) => f.battle.combatants[e.id - 1].fighter),
     around: (x, y, radius) => reachList(f.battle, x, y, 1, radius, 0xff).map((e) => f.battle.combatants[e.id - 1].fighter),
     target: (x) => turns.targetOf(f.battle, x),

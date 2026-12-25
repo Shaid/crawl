@@ -43,6 +43,8 @@ function run(row: Case, deaf = false): string {
     all: () => fighters,
     reaches: (f, radius) => sight.reachList(b, f.x, f.y, sight.sizeOf(b, f), radius, 0xff).map((e) => b.combatants[e.id - 1].fighter),
     target: (f) => turns.targetOf(b, f),
+    setTarget: (f, t) => turns.setTarget(b, f, t),
+    countSides: () => player.countSides(b),
     endTurn: (f) => turns.endTurn(f),
     kill: () => player.countSides(b),
   };
@@ -67,7 +69,8 @@ function run(row: Case, deaf = false): string {
   } catch (e) {
     return (e as Error).message;
   }
-  const diff = made.compare().split('; ').filter((d) => d && !d.startsWith('events') && !d.startsWith('view'));
+  // (the pointer to the items' list, which the hammer gives a new head, is not compared)
+  const diff = made.compare().split('; ').filter((d) => d && !d.startsWith('events') && !d.startsWith('view') && !/^record \d+ (15[2-5]:\S+ ?)+$/.test(d));
   for (const [name, want] of Object.entries(row.out)) {
     const got = Number(w[name as keyof Values]) & 0xff;
     if (got !== want) diff.push(`${name}: ${got} != ${want}`);

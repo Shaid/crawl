@@ -10,9 +10,8 @@
  *
  * A dungeon fight is remake/fight.ts.
  *
- * Not ported: identifying, timed
- * effects. Each says so when a script reaches it, and the script goes on (a stand-in of ours, not
- * the game's behaviour).
+ * What is not ported says so when it is reached, and the script goes on (a stand-in of ours, not
+ * the game's behaviour); the table below grades each area.
  */
 import { hitDiceLimits, settleAttributes } from '../recalc.ts';
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine.ts';
@@ -32,11 +31,11 @@ import { choose as fightChoose, direct as fightDirect, fightView, options as fig
 import { changeUp, join, leave } from '../companion.ts';
 import { levelValues } from '../training.ts';
 import { recalculate, sheetValues } from '../items.ts';
-import { COMPANY, partyChoose, partyMenu, type PartyContext, type PartyWait } from './training-screen.ts';
+import { COMPANY, partyChoose, partyMenu, partyName, type PartyContext, type PartyWait } from './training-screen.ts';
 import { hall, makeChoose, makeName, makeView, startMenu, type MakeContext, type MakeWait } from './make-screen.ts';
 import { campChoose, campOptions, campRows, campView, openCamp, type CampContext, type CampWait } from './camp-screen.ts';
 import { openSheet, refresh, sheetChoose, sheetOptions, sheetView, type SheetContext, type SheetView, type SheetWait } from './sheet.ts';
-import { attackRoll, harm, savingThrow, type CombatEnv, type Fighter } from '../combat.ts';
+import { scriptHurt } from '../script-harm.ts';
 import { findParty, nameOf, standInParty, walkerOf, type Character, type SavedParty } from './party.ts';
 import type { ViewData } from '../level-view.ts';
 import { openTrade, tradeChoose, tradeIntro, tradeOptions, type Place, type TradeContext, type TradeWait } from './trade.ts';
@@ -74,6 +73,8 @@ export type Wait =
   /** a shop, the vault or a treasure */
   | TradeWait
   /** something not ported yet; Return goes on as if it were over */
+  /** the closing pages, one a press */
+  | { kind: 'ending'; page: number }
   | { kind: 'stub'; what: string };
 
 export interface State {
@@ -160,7 +161,7 @@ export interface View {
   searching: boolean;
   picture: Picture | null;
   lines: string[];
-  wait: { kind: Wait['kind']; options?: string[]; what?: string } | null;
+  wait: { kind: Wait['kind']; options?: string[]; what?: string; page?: number } | null;
   sheet: SheetView | null;
   fight: FightView | null;
   party: { name: string; hp: number; max: number; ac: number; state: 'ok' | 'other' | 'out' }[];
@@ -373,25 +374,13 @@ function membersOf(s: State): VmMember[] {
 
 function hostFor(s: State, ev: Ev[]): VmHost {
   const notYet = (what: string) => ev.push({ type: 'unported', what });
-  const env = () => ({ pick: (n: number) => random(s, n), inFight: false } as unknown as CombatEnv);
-  const fighter = (record: Uint8Array) => ({ record, combat: new Uint8Array(0x20) } as unknown as Fighter);
   return {
     random: (n) => random(s, n),
-    dice: (count, sides) => {
-      let sum = 0;
-      for (let i = 0; i < count; i++) sum += 1 + random(s, sides);
-      return sum;
-    },
-    // traps and the like: 0x1E81C, 0x1E6D4 and 0x1D76E (effects are not heard here)
-    save: (m, kind, modifier) => savingThrow(env(), fighter(m.record), kind, modifier),
-    attack: (m, bonus) => attackRoll(env(), fighter(m.record), bonus),
-    harm: (m, amount) => {
-      // nothing more happens to one who is gone
-      if (m.record[0x19a] === 6) return;
-      const name = nameOf(m.record);
-      say(s, ev, amount > m.record[0x1a9] + 10 ? `${name} is slain.` : `${name} takes ${amount} damage.`, 'line');
-      harm(env(), fighter(m.record), amount);
-    },
+    // traps and the like (script-harm.ts)
+    ...scriptHurt((n) => random(s, n), (record, amount, slain) => {
+      const name = nameOf(record);
+      say(s, ev, slain ? `${name} is slain.` : `${name} takes ${amount} damage.`, 'line');
+    }),
     removeItem: (m, item) => {
       const c = s.members.find((x) => x.record === m.record);
       if (c) c.items.splice(c.items.indexOf(item), 1);
@@ -524,7 +513,7 @@ function hostFor(s: State, ev: Ev[]): VmHost {
           if (n(0) === 9) { s.wait = openCamp(s.current); return; }
           if (n(0) === 0) { s.wait = partyMenu(partyContext(s)); return; }
           // (0x2E568: any other number does nothing)
-          if (n(0) === 8) stub(s, ev, 'the ending');
+          if (n(0) === 8) s.wait = { kind: 'ending', page: 0 };
           return;
         case 'engineCall':
           engineCall(s, ev, n(0));
@@ -787,6 +776,14 @@ function answer(s: State, cmd: Cmd, ev: Ev[]): boolean {
       if (!company(s, wait, cmd, ev)) return false;
       break;
     case 'party': {
+      if (wait.page === 'rename') {
+        if (cmd.kind !== 'text') return false;
+        const named = partyName(partyContext(s), wait, cmd.value);
+        s.lines = [];
+        for (const line of named.say) say(s, ev, line, 'line');
+        s.wait = named.wait;
+        return false;
+      }
       if (cmd.kind !== 'choose') return false;
       if (wait.page === 'menu' && wait.options[cmd.index] === COMPANY) {
         s.wait = hall(makeContext(s), true);
@@ -805,6 +802,13 @@ function answer(s: State, cmd: Cmd, ev: Ev[]): boolean {
     case 'key':
     case 'stub':
       if (cmd.kind !== 'key') return false;
+      break;
+    case 'ending':
+      if (cmd.kind !== 'key') return false;
+      if (wait.page + 1 < s.world.game.json.ending.pages.length) {
+        s.wait = { kind: 'ending', page: wait.page + 1 };
+        return false;
+      }
       break;
     case 'yesno':
       if (cmd.kind !== 'answer') return false;
@@ -1066,15 +1070,15 @@ function view(s: State): View {
     hour: area(s, 0x4bc9), minute: area(s, 0x4bc8) * 10 + area(s, 0x4bc7), day: area(s, 0x4bca),
     searching: (word(s, 0x7eca) & 1) !== 0, picture: s.picture, lines: [...s.lines],
     wait: wait && {
-      kind: wait.kind === 'make' && wait.page === 'name' ? 'string' as const : wait.kind,
-      ...(wait.kind === 'menu' || wait.kind === 'party' || (wait.kind === 'make' && wait.page !== 'name') ? { options: wait.options }
+      kind: (wait.kind === 'make' && wait.page === 'name') || (wait.kind === 'party' && wait.page === 'rename') ? 'string' as const : wait.kind,
+      ...(wait.kind === 'menu' || (wait.kind === 'party' && wait.page !== 'rename') || (wait.kind === 'make' && wait.page !== 'name') ? { options: wait.options }
         : wait.kind === 'door' ? { options: wait.ways as string[] }
           : wait.kind === 'fight' ? { options: fightOptions(s.fight!) }
           : wait.kind === 'trade' ? { options: tradeOptions(tradeContext(s, wait.place), wait) }
           : wait.kind === 'member' ? { options: s.members.map((c) => nameOf(c.record)) }
             : wait.kind === 'sheet' ? { options: sheetOptions(sheetContext(s), wait) }
               : wait.kind === 'camp' ? { options: campOptions(campContext(s), wait) }
-              : wait.kind === 'stub' ? { what: wait.what } : {}),
+              : wait.kind === 'stub' ? { what: wait.what } : wait.kind === 'ending' ? { page: wait.page } : {}),
     },
     fight: s.fight ? fightView(s.fight, s.world.game.json) : null,
     sheet: wait?.kind === 'sheet' ? sheetView(sheetContext(s), wait) : wait?.kind === 'camp' ? campView(campContext(s), wait)
@@ -1112,7 +1116,8 @@ const coverage = (): CoverageRow[] => [
   { area: 'shop, temple, vault and treasure menus; the vault kept in the save', grade: 'stub', note: 'our own' },
   { area: 'making a character: tables, dice, ability limits, starting levels, spells and money; who may be added', grade: 'harness' },
   { area: 'the company’s pages; no picture editor beyond head and body', grade: 'stub', note: 'our own' },
-  { area: 'identifying, sound, renaming, the ending', grade: 'open' },
+  { area: 'sound', grade: 'open' },
+  { area: 'identifying in the shop; the ending’s pages', grade: 'harness', note: 'the ending’s pages are read from the game’s code; frame and pacing ours' },
 ];
 
 /** `data`: the extracted files (amiga/export-engine.ts); null: detection only */

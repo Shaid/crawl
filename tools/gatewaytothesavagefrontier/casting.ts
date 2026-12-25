@@ -47,6 +47,8 @@ export interface Spellbook {
   reaches?(from: Fighter, radius: number): Fighter[];
   /** whom a combatant has picked (combat block +0x0C) */
   target?(f: Fighter): Fighter | null;
+  setTarget?(f: Fighter, t: Fighter | null): void;
+  countSides?(): void;
   /** 0x1E1A8 with status 6 took `f` down: the sides are counted again */
   kill?(f: Fighter): void;
   /** 0x2A8D2 */
@@ -85,10 +87,16 @@ export function effectWorld(book: Spellbook, actor: () => Fighter | null, hear: 
     target: (f) => book.target?.(f) ?? null,
     recalc: (f) => book.recalc?.(f),
     add: (f, id, turns, level, ends) => book.setEffects(f, [...book.effects(f), makeEffect(id, turns, level, ends)]),
-    kill: (f) => {
+    hurt: (t, amount) => wound(book, t, amount, hear),
+    setTarget: (f, t) => book.setTarget?.(f, t),
+    reached: (f) => book.reaches?.(f, 0xff) ?? [],
+    items: (f) => book.items?.(f) ?? [],
+    hammer: (f) => hammer({ book, env: book.env } as unknown as Cast, f),
+    countSides: () => book.countSides?.(),
+    kill: (f, status = 6) => {
       const r = f.record;
       if (r[0x19a] >= 6 && r[0x19a] <= 8) return;
-      r[0x19a] = 6;
+      r[0x19a] = status;
       r[0x19b] = 0;
       r[0x1a9] = 0;
       fallen(book, f);
@@ -119,6 +127,11 @@ export function takeOff(book: Spellbook, f: Fighter, e: Uint8Array): void {
 /** what an effect carried, once it is off the list (taken or run out) */
 export function effectGone(book: Spellbook, f: Fighter, e: Uint8Array): void {
   withAttributes(book, f, (c, limits) => recalcAfter(c, e[0], limits));
+  // berserk over: back to the side of before
+  if (e[0] === 0x89) {
+    if (f.record[0xf7] === 0xb3) f.record[0xf7] = 0;
+    f.record[0x19c] = e[4];
+  }
   if (e[0] === CHARMED) {
     f.record[0x19c] = (e[4] & 0x40) >> 6;
     if (f.record[0xf7] === 0xb3) f.record[0xf7] = 0;
@@ -409,9 +422,14 @@ function damage(c: Cast, t: Fighter, amount: number, kind: number, saved: boolea
     if (kind === 1) w.damage = 0;
     else if (kind === 2) w.damage >>= 1;
   } else moment(c.effects, w, t, 0x14);
-  if (!w.damage) return;
-  harm(c.env, t, w.damage);
-  book.say?.('hurt', t, w.damage);
+  wound(book, t, w.damage, (f, when) => moment(c.effects, w, f, when), c.env);
+}
+
+/** what is left of damage, done: harm, a spell being cast is lost, and one who goes down */
+function wound(book: Spellbook, t: Fighter, amount: number, hear: (f: Fighter, when: number) => void, env: CombatEnv = book.env): void {
+  if (!amount) return;
+  harm(env, t, amount);
+  book.say?.('hurt', t, amount);
   t.combat[C.mayCast] = 0;
   if (t.combat[C.spell]) {
     book.say?.('lost', t);
@@ -421,7 +439,7 @@ function damage(c: Cast, t: Fighter, amount: number, kind: number, saved: boolea
   if (t.record[0x19b]) return;
   book.say?.('down', t);
   fallen(book, t);
-  moment(c.effects, w, t, 0xd);
+  hear(t, 0xd);
   if (!t.record[0x19b]) book.remove(t);
 }
 

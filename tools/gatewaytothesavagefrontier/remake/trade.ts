@@ -5,7 +5,7 @@
 
 import { nameOf } from './party.ts';
 import { itemName } from '../items.ts';
-import { appraise, buy, canKeep, coinValues, dropCoins, keepStone, money, offer, pay, pool, price, sellItem, sellStone, share, stonesOf, takeCoins, takeItem, type Pile, type Stone } from '../treasure.ts';
+import { IDENTIFY_FEE, identify, appraise, buy, canKeep, coinValues, dropCoins, keepStone, money, offer, pay, pool, price, sellItem, sellStone, share, stonesOf, takeCoins, takeItem, type Pile, type Stone } from '../treasure.ts';
 import { needed, serve, SERVICES, type Service } from '../temple.ts';
 import type { Unported } from '../camp.ts';
 import type { Character } from './party.ts';
@@ -14,7 +14,7 @@ export type Place = 'shop' | 'vault' | 'treasure' | 'temple';
 export interface TradeWait {
   kind: 'trade';
   place: Place;
-  page: 'menu' | 'items' | 'coins' | 'put' | 'give' | 'leave' | 'services' | 'anyway' | 'pay' | 'sell' | 'deal' | 'stones' | 'stone';
+  page: 'menu' | 'items' | 'coins' | 'put' | 'give' | 'leave' | 'services' | 'anyway' | 'pay' | 'sell' | 'identify' | 'know' | 'deal' | 'stones' | 'stone';
   from: number;
   /** the temple service chosen */
   service?: number;
@@ -62,6 +62,7 @@ function rows(ctx: TradeContext, w: TradeWait): string[] {
     case 'put': return ['All coins', ...c.items.map((i) => nameLine(ctx, i))];
     case 'give': return ctx.members.map((m) => nameOf(m.record));
     case 'sell': return c.items.map((i) => `${nameLine(ctx, i)} (${offer(i)})`);
+    case 'identify': return c.items.map((i) => nameLine(ctx, i));
     case 'services': return SERVICES.map(([name, fee]) => `${SERVICE_NAMES[name]} (${fee})`);
     default: return [];
   }
@@ -71,7 +72,7 @@ const menuOf = (ctx: TradeContext, w: TradeWait): string[] => {
   const coins = ctx.pile.coins.some((n) => n > 0);
   switch (w.place) {
     case 'temple': return ['Cure', 'Gems', ...(coins ? ['Take', 'Share'] : []), 'Pool', 'Who', 'Exit'];
-    case 'shop': return ['Buy', 'Sell', 'Gems', ...(coins ? ['Take', 'Share'] : []), 'Pool', 'Who', 'Exit'];
+    case 'shop': return ['Buy', 'Sell', 'Identify', 'Gems', ...(coins ? ['Take', 'Share'] : []), 'Pool', 'Who', 'Exit'];
     case 'vault': return ['Take', 'Store', ...(coins ? ['Coins', 'Share'] : []), 'Pool', 'Who', 'Exit'];
     default: return [...(ctx.pile.items.length ? ['Take'] : []), ...(coins ? ['Coins', 'Share'] : []), 'Pool', 'Who', 'Exit'];
   }
@@ -79,7 +80,7 @@ const menuOf = (ctx: TradeContext, w: TradeWait): string[] => {
 
 export function tradeOptions(ctx: TradeContext, w: TradeWait): string[] {
   if (w.page === 'menu') return menuOf(ctx, w);
-  if (w.page === 'leave' || w.page === 'anyway' || w.page === 'pay' || w.page === 'deal') return ['Yes', 'No'];
+  if (w.page === 'leave' || w.page === 'anyway' || w.page === 'pay' || w.page === 'deal' || w.page === 'know') return ['Yes', 'No'];
   const r = ctx.members[ctx.current].record;
   if (w.page === 'stones') return [...(stonesOf(r, 'gem') ? ['Gem'] : []), ...(stonesOf(r, 'jewel') ? ['Jewel'] : []), 'Back'];
   if (w.page === 'stone') return [...(canKeep(r) ? ['Keep'] : []), 'Sell'];
@@ -112,6 +113,7 @@ export function tradeChoose(ctx: TradeContext, w: TradeWait, index: number): Tra
     switch (label) {
       case 'Cure': to('services'); break;
       case 'Sell': if (c.items.length) to('sell'); else out.say.push('There is nothing to sell.'); break;
+      case 'Identify': if (c.items.length) to('identify'); else out.say.push('There is nothing to look at.'); break;
       case 'Gems':
         if (stonesOf(c.record, 'gem') || stonesOf(c.record, 'jewel')) to('stones');
         else out.say.push(`${nameOf(c.record)} has no stones to show.`);
@@ -142,6 +144,15 @@ export function tradeChoose(ctx: TradeContext, w: TradeWait, index: number): Tra
   if (w.page === 'leave') {
     if (label === 'Yes') out.wait = null;
     else to('menu');
+    return out;
+  }
+  if (w.page === 'know') {
+    if (label === 'Yes') {
+      const got = identify(c.record, c.items[w.offered!], ctx.pile.coins, coinValues(ctx.data));
+      ctx.recalc(c);
+      out.say.push(got === 'poor' ? 'That costs more than there is.' : got === 'nothing' ? 'There is nothing more to learn about it.' : `It is: ${nameLine(ctx, c.items[w.offered!]).trim()}.`);
+    }
+    to('menu');
     return out;
   }
   if (w.page === 'deal') {
@@ -191,6 +202,11 @@ export function tradeChoose(ctx: TradeContext, w: TradeWait, index: number): Tra
   const list = rows(ctx, w);
   if (label === 'More' && index === options.length - 2) { to(w.page, w.from + PAGE < list.length ? w.from + PAGE : 0); return out; }
   const at = w.from + index;
+  if (w.page === 'identify') {
+    out.wait = { ...w, page: 'know', offered: at };
+    out.say.push(`To learn what it is costs ${IDENTIFY_FEE} gold. Pay?`);
+    return out;
+  }
   if (w.page === 'sell') {
     const item = c.items[at];
     if (item[0x35]) out.say.push('Unready it first.');

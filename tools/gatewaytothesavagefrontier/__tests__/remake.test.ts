@@ -57,7 +57,7 @@ function planes(): Uint8Array {
 const json: GameJson = {
   scripts: { 1: toBase64(block()) }, monsters: { cha: {}, itm: {}, spc: {} }, items: {}, exeData: '', combat: { ground: {}, monsters: {}, heads: {}, bodies: {} }, itemTypes: '', strings: {},
   pictures: { pic: {}, big: {}, head: {}, body: {} }, screen: { tiles: toBase64(new Uint8Array(49 * 64).fill(7)), font: toBase64(new Uint8Array(768).fill(0xff)) },
-  words: { classes: [], races: [], alignments: [], sexes: [], coins: [], status: [], items: ['W1'], spells: [] }, spells: '',
+  words: { classes: [], races: [], alignments: [], sexes: [], coins: [], status: [], items: ['W1'], spells: [] }, spells: '', ending: { palette: [], pages: [] },
 };
 const viewData: ViewData = { palette: [], colourTable: [], maps: { 1: toBase64(planes()) }, walls: {}, tiles: {}, skies: [], colours: {} };
 const world: World = { game: gameData(json, viewData), party: { members: standInParty(), source: 'test' } };

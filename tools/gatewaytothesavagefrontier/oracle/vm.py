@@ -83,6 +83,8 @@ class Vm:
             rec = record(m['seed'])
             rec[0x1E:0x1E + 0x54] = bytes(m['spells'])
             rec[0x19B] = m['able']
+            for off, value in m.get('rec', []):
+                rec[off] = value
             for field, value in ((0x18E, at + 0x400 if i + 1 < len(case['members']) else 0), (0xF2, 0), (0x152, 0)):
                 rec[field:field + 4] = value.to_bytes(4, 'big')
             link = 0x152

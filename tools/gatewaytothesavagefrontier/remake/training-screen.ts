@@ -11,7 +11,7 @@ import { nameOf, type Character } from './party.ts';
 
 export interface PartyWait {
   kind: 'party';
-  page: 'menu' | 'payer' | 'agree' | 'learn' | 'class' | 'modify';
+  page: 'menu' | 'payer' | 'agree' | 'learn' | 'class' | 'modify' | 'rename';
   options: string[];
   /** who pays */
   payer?: number;
@@ -69,7 +69,7 @@ const ABILITIES = ['Strength', 'Intelligence', 'Wisdom', 'Dexterity', 'Constitut
 /** the editor's page: the field the cursor is on, and what it stands at */
 function editing(r: Uint8Array, m: Modifying): [PartyWait, string] {
   const value = m.field === 6 ? `${r[0x78]}` : `${r[0x11 + 2 * m.field]}${m.field === 0 && r[0x1c] ? `/${String(r[0x1c] % 100).padStart(2, '0')}` : ''}`;
-  return [{ kind: 'party', page: 'modify', options: ['Next', 'Previous', 'Add', 'Sub', 'Keep', 'Exit'], modify: m }, `${ABILITIES[m.field]}: ${value}`];
+  return [{ kind: 'party', page: 'modify', options: ['Next', 'Previous', 'Add', 'Sub', 'Keep', 'Exit', 'Rename'], modify: m }, `${ABILITIES[m.field]}: ${value}`];
 }
 
 const REFUSALS = { status: 'is in no state to train.', class: 'finds no teacher for that calling here.', experience: 'has more to learn on the road first.' };
@@ -135,6 +135,8 @@ export function partyChoose(ctx: PartyContext, w: PartyWait, index: number): Par
       ctx.refresh(c);
       return menu(`${name()} takes up a new calling: ${label}.`);
     }
+    // answered by partyName
+    case 'rename': return step(w);
     case 'modify': {
       const c = who(), m = { ...w.modify! };
       if (label === 'Keep' || label === 'Exit') {
@@ -143,7 +145,8 @@ export function partyChoose(ctx: PartyContext, w: PartyWait, index: number): Par
         ctx.refresh(c);
         return menu(label === 'Keep' ? `${name()} is remade.` : `${name()} stays as before.`);
       }
-      // the game's editor also stops at the name; ours does not rename
+      // the game's editor edits the name in place as one more field; ours asks for it
+      if (label === 'Rename') return step({ kind: 'party', page: 'rename', options: [], modify: m }, 'New name?');
       if (label === 'Next') m.field = (m.field + 1) % 7;
       else if (label === 'Previous') m.field = (m.field + 6) % 7;
       else modifyStep(c.record, m.field, label === 'Add', ctx.data);
@@ -154,4 +157,13 @@ export function partyChoose(ctx: PartyContext, w: PartyWait, index: number): Par
       learn(who().record, w.spells![index]);
       return menu(`${name()} has learnt ${label}.`);
   }
+}
+
+/** the typed name, up to 15 letters; an empty one keeps the old. Then the abilities again. */
+export function partyName(ctx: PartyContext, w: PartyWait, typed: string): PartyStep {
+  const c = ctx.members[ctx.current];
+  const name = typed.trim().slice(0, 15);
+  if (name) for (let i = 0; i < 16; i++) c.record[i] = i < name.length ? name.charCodeAt(i) & 0x7f : 0;
+  const [wait, line] = editing(c.record, w.modify!);
+  return { wait, current: ctx.current, say: [line] };
 }

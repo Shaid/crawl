@@ -232,7 +232,7 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
       else if (wait.kind === 'stub') {
         count(`stand-in: ${wait.what}`);
         cmd = { kind: 'key' };
-      } else if (wait.kind === 'key') cmd = { kind: 'key' };
+      } else if (wait.kind === 'key' || wait.kind === 'ending') cmd = { kind: 'key' };
       else if (wait.kind === 'make') {
         const o = wait.options ?? [];
         const w = s.wait as { page: string };

@@ -29,7 +29,8 @@ export function choices(wait: View['wait']): { key: string; label: string }[] {
 
 export function prompt(wait: View['wait'], typed: string): string {
   switch (wait?.kind) {
-    case 'key': return 'Press Return';
+    case 'key':
+    case 'ending': return 'Press Return';
     case 'yesno': return 'Yes or No? (Y / N)';
     case 'number':
     case 'string': return `> ${typed}_`;
@@ -56,7 +57,7 @@ export function keyWhileWaiting(wait: NonNullable<View['wait']>, key: string, ty
     const fits = wait.kind === 'number' ? /^[0-9]$/ : /^[ -~]$/;
     return { cmd: null, typed: fits.test(key) && typed.length < 40 ? typed + key.toUpperCase() : typed };
   }
-  if (wait.kind === 'key' || wait.kind === 'stub') return only(enter ? { kind: 'key' } : null);
+  if (wait.kind === 'key' || wait.kind === 'stub' || wait.kind === 'ending') return only(enter ? { kind: 'key' } : null);
   if (wait.kind === 'fight') {
     // directions as the game's keypad has them; the choices by their letters
     const dir = DIRECTIONS[key];

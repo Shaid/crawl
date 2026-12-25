@@ -13,6 +13,7 @@ import { countSides } from '../player.ts';
 import { castInFight, inCloud, takeOff, type Spellbook } from '../casting.ts';
 import type { Fighter } from '../combat.ts';
 import * as turns from '../turns.ts';
+import * as player from '../player.ts';
 import * as sight from '../sight.ts';
 import { build, haveGame, tables, type Row } from './fight-row.ts';
 
@@ -44,6 +45,8 @@ function run(row: Cast, spoil?: (table: Uint8Array) => void, deaf = false, open 
     adjacent: (f) => turns.adjacentTo(b, f),
     all: () => fighters,
     around: (x, y, radius) => sight.reachList(b, x, y, 1, radius, 0xff).map((e) => b.combatants[e.id - 1].fighter),
+    setTarget: (f, t) => turns.setTarget(b, f, t),
+    countSides: () => player.countSides(b),
     reaches: (f, radius) => sight.reachList(b, f.x, f.y, sight.sizeOf(b, f), radius, 0xff).map((e) => b.combatants[e.id - 1].fighter),
     target: (f) => turns.targetOf(b, f),
     remove: (f) => turns.remove(b, f),

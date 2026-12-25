@@ -13,6 +13,7 @@ import { loadGlibFile } from '../../shared/goldbox-glib-codecs.ts';
 import { glibLeaves } from '../../shared/goldbox-glib-catalog.ts';
 import { decodeGlibImage, isGlibPaletteBlock, readGlibPalette } from '../../shared/goldbox-glib-image.ts';
 import type { GameJson, PictureJson, Words } from '../remake/data.ts';
+import { readEnding } from './ending.ts';
 import { exportViewData, hunkData } from './export-view.ts';
 
 const b64 = (b: ArrayBufferView) => Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString('base64');
@@ -109,6 +110,7 @@ export function buildGameJson(dataDir: string): GameJson {
     },
     strings: records('DiskA/Strings.glb'),
     words,
+    ending: readEnding(file('GateWay')),
     spells: b64(table),
     screen: { tiles: b64(tiles), font: b64(file('DiskA/GateWay.fon')) },
     pictures: { pic: pictures('DiskB/Pic.tlb'), big: pictures('DiskC/BigPic.tlb'), head: pictures('DiskB/Head.tlb'), body: pictures('DiskB/Body.tlb') },

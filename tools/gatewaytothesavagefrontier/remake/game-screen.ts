@@ -11,6 +11,7 @@
  * Ours: what stands on the character and camp pages, the menu bar's words and
  * their key letters, the prompts.
  */
+import type { Ending } from '../amiga/ending.ts';
 import { frameOps, type FrameName } from '../frame.ts';
 import type { Cmd, View } from './engine.ts';
 import { choices, prompt, wrap } from './screen.ts';
@@ -26,6 +27,9 @@ export interface ScreenArt {
   tiles: Uint8Array;
   /** 8 bytes a character from the space on */
   font: Uint8Array;
+  /** the closing pages and the large pictures they use */
+  ending?: Ending;
+  pictures?: Record<string, { width: number; height: number; pixels: Uint8Array }>;
 }
 
 /** a clickable line of text and what it sends */
@@ -241,9 +245,27 @@ function battlefield(screen: Canvas8, art: ScreenArt, v: View, spots: Spot[]): v
   if (v.wait && !v.wait.options?.length) screen.print(8, MENU_Y, 15, 0, 'Press Return');
 }
 
+/**
+ * A closing page: the pictures put up so far, each over the last, the page's
+ * lines in rows 20 to 23 as the game prints them. The frame about them is ours.
+ */
+function ending(screen: Canvas8, pages: Ending, pictures: NonNullable<ScreenArt['pictures']>, page: number): void {
+  screen.frame('plain');
+  for (const p of pages.pages.slice(0, page + 1)) {
+    const picture = pictures[p.picture];
+    stamp(screen, picture, p.col * 8, p.row * 8, false);
+  }
+  screen.fill(8, 160, 312, 192, 0);
+  pages.pages[page].lines.forEach((line, i) => screen.text(1, 20 + i, 10, line));
+}
+
 export function composeScreen(art: ScreenArt, v: View, typed: string): Screen {
   const screen = new Canvas8(art);
   const spots: Spot[] = [];
+  if (v.wait?.kind === 'ending' && art.ending) {
+    ending(screen, art.ending, art.pictures!, v.wait.page ?? 0);
+    return { pixels: screen.pixels, spots, window: false };
+  }
   if (v.sheet) {
     page(screen, art, v, spots, typed);
     return { pixels: screen.pixels, spots, window: false };

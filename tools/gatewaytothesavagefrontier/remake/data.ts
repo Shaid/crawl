@@ -1,6 +1,8 @@
 /** What amiga/export-engine.ts writes, and the decoded form the engine uses. */
 import type { ViewData } from '../level-view.ts';
 
+import type { Ending } from '../amiga/ending.ts';
+
 export interface PictureJson { width: number; height: number; pixels: string; palette?: number[][] }
 
 export interface GameJson {
@@ -13,6 +15,8 @@ export interface GameJson {
   exeData: string;
   /** combat pictures by number: ground (DungCom 0.., RandCom 34.., WildCom 100..), monsters (Cpic), party heads and bodies */
   combat: { ground: Record<string, PictureJson>; monsters: Record<string, PictureJson>; heads: Record<string, PictureJson>; bodies: Record<string, PictureJson> };
+  /** the game's closing pages (amiga/ending.ts) */
+  ending: Ending;
   /** the spell table of the executable, 16 bytes a spell */
   spells: string;
   strings: Record<string, string>;

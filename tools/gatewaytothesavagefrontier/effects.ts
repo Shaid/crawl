@@ -76,8 +76,17 @@ export interface EffectWorld {
   recalc?(f: Fighter): void;
   /** 0x1E91A */
   add(f: Fighter, id: number, turns: number, level: number, ends: number): void;
-  /** 0x1E1A8 with status 6 */
-  kill(f: Fighter): void;
+  /** 0x1E1A8 with status 6, or `status` */
+  kill(f: Fighter, status?: number): void;
+  /** harm, a spell lost, and one who goes down (the moments of the damage are the caller's) */
+  hurt?(t: Fighter, amount: number): void;
+  setTarget?(f: Fighter, t: Fighter | null): void;
+  /** 0x34832 with no limit of range: everybody a line reaches from `f`, nearest first */
+  reached?(f: Fighter): Fighter[];
+  items?(f: Fighter): Uint8Array[];
+  /** 0x1FE12 */
+  hammer?(f: Fighter): void;
+  countSides?(): void;
   spellLevel(id: number): number;
   /** 0x2A8D2 */
   endTurn(f: Fighter): void;
@@ -204,7 +213,85 @@ function fought(env: EffectEnv, world: EffectWorld, w: Working, id: number, f: F
     }
     return true;
   }
+  // one made to fight for someone: turned on their own side
+  const stray = () => {
+    r[0x19d] = 1;
+    r[0xf7] = r[0xf7] <= 0x7f || r[0xf7] === 0xb3 ? 0xb3 : 0xb2;
+    world.setTarget?.(f, null);
+  };
   switch (id) {
+    // charm: the first moment after it takes hold changes the side
+    case 11:
+      if (!record) return true;
+      if (!(record[4] & 0x20)) {
+        record[4] += (r[0x19c] << 6) + 0x20;
+        r[0x19c] = record[4] >> 7;
+        r[0x19d] = 1;
+        if (r[0xf7] <= 0x7f) r[0xf7] = 0xb3;
+        world.setTarget?.(f, null);
+        world.countSides?.();
+      }
+      w.morale = 100;
+      return true;
+    // suffocating: the turns left are counted in the effect
+    case 13:
+      if (!record) return true;
+      if (record[4]) record[4]--;
+      else world.kill(f);
+      return true;
+    case 23: world.hammer?.(f); return true;
+    // confusion: a die of 100 for what the confused one does, then a save to be rid of it
+    case 35: {
+      const d = roll(env, 100);
+      if (d <= 10) {
+        world.remove(f, 35);
+        f.combat[0x12] = 1;
+        r[0x19d] = 1;
+        if (r[0xf7] <= 0x7f) r[0xf7] = 0xb3;
+        world.setTarget?.(f, null);
+        world.add(f, 0x8e, 10, 0, 1);
+        w.adding = 0x8e;
+      } else if (d <= 60) { world.endTurn(f); w.moves = 0; }
+      else if (d <= 80) {
+        world.add(f, 0x89, 1, r[0x19c], 1);
+        w.adding = 0x89;
+        stray();
+        const near = world.reached?.(f).find((x) => x !== f);
+        if (near) {
+          world.setTarget?.(f, near);
+          r[0x19c] = near.record[0x19c] ^ 1;
+        }
+      }
+      if (env.save(f, 4, 0xfe)) world.remove(f, 35);
+      return true;
+    }
+    // harder to hit for the one acting; some cannot make out their target at all
+    case 69:
+      if (actor && actor.record[0x11b] === 0x13) {
+        if (!env.hasEffect(actor, 0x18)) w.unseen = true;
+        w.roll = (w.roll - 4) & 0xff;
+      }
+      return true;
+    // squeezing: 1d4 more to whoever is held
+    case 80: {
+      w.kind = 0x10;
+      const t = world.target(f);
+      if (!t) return true;
+      w.dice = 1;
+      w.damage = roll(env, 4);
+      moment(env, w, t, 6);
+      moment(env, w, t, 0x14);
+      world.hurt?.(t, w.damage);
+      return true;
+    }
+    // a gaze that turns to stone, and a mirror that turns it back
+    case 83: {
+      let t = world.target(f);
+      if (!t) return true;
+      if (env.hasEffect(t, 0x7f) && world.items?.(t).some((i) => i[0x35] && has(i, 0x76))) t = f;
+      if (!env.save(t, 1, 0)) world.kill(t, 7);
+      return true;
+    }
     // held, charmed and the like: the turn is over
     case 3: case 27: case 31: case 51: case 52: case 53:
       world.endTurn(f);

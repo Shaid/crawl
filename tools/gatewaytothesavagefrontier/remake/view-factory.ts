@@ -21,6 +21,7 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
   const exeData = fromBase64(json.exeData);
   const art: ScreenArt = {
     tiles: fromBase64(json.screen.tiles), font: fromBase64(json.screen.font),
+    ending: json.ending, pictures: indexed(json.pictures.big),
     combat: { ground: indexed(json.combat.ground), monsters: indexed(json.combat.monsters), heads: indexed(json.combat.heads), bodies: indexed(json.combat.bodies) },
   };
   // made characters are kept for the title, so that a new game has them
@@ -80,7 +81,7 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
     spots = screen.spots;
     const rgba = new Uint8ClampedArray(SCREEN.width * SCREEN.height * 4);
     // the combat screen has its own palette (screen mode 0)
-    const palette = v.fight ? shown(combatColours(exeData, v.fight)) : data.palette;
+    const palette = v.wait?.kind === 'ending' ? json.ending.palette : v.fight ? shown(combatColours(exeData, v.fight)) : data.palette;
     screen.pixels.forEach((colour, i) => {
       const [r, g, b] = palette[colour] ?? [0, 0, 0];
       rgba.set([r, g, b, 255], i * 4);
@@ -130,7 +131,7 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
       if (e.type !== 'down' || !now?.wait) return;
       const hit = spots.find((s) => e.y >= s.y && e.y < s.y + 8 && e.x >= s.x0 && e.x < s.x1);
       if (hit) send(hit.pick);
-      else if (now.wait.kind === 'key' || now.wait.kind === 'stub') send({ kind: 'key' });
+      else if (now.wait.kind === 'key' || now.wait.kind === 'stub' || now.wait.kind === 'ending') send({ kind: 'key' });
     },
     dispose() { /* nothing added to the page */ },
   };
