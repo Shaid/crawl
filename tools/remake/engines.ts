@@ -21,7 +21,7 @@ export const registry = new Registry([
   w6Entry,
   mm1Entry,
   eotb1Entry,
-  eotb2Entry,   // round 1: walking, doors and wall switches only
+  eotb2Entry,   // walking, doors, level scripts and stairs; no items, monsters or party
   isharEntry,   // round 1: Ishar 1 boots its own scripts and walks
   gsfEntry,   // walking, scripts, camp, dungeon fights without spells
   ap2Entry,   // exploring, items, party making, monsters and melee; no missiles or spells

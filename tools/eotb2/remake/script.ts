@@ -1,0 +1,262 @@
+/**
+ * EOB2's level script interpreter, ported from `START.EXE`'s own run loop (0x27AA9) and its 30 handlers (table
+ * DS:5AB1, opcodes 0xFF..0xE2), and compared with them under Unicorn (`../rules_oracle/script.py`). What this round
+ * has not got (items, monsters, characters, dialogue, special sequences) is never guessed: an instruction that only
+ * acts on them is stepped over and reported (`skip:` host calls); one that asks about them, or the player, throws
+ * `Unported`, which ends the script.
+ */
+import { B, type Game2 } from './rules.ts';
+
+export class Unported extends Error {}
+
+/** places in the data segment the interpreter keeps its state */
+export const S = {
+  answer: 0x6d7c, block: 0xa2ce, trigger: 0xee22, abort: 0x946a, who: 0x931c, moved: 0xe5a6,
+  depth: 0xe59e, returns: 0xe4d6 - 2, stack: 0x92da, sp: 0x946c, levelFlags: 0x6de2, globalFlags: 0x6e26, mark: 0x6de1,
+  seg: 0x9000,
+} as const;
+
+const bit = (n: number) => (1 << (n & 31)) >>> 0;
+const s8 = (v: number) => (v << 24) >> 24;
+
+class Cursor {
+  private readonly g: Game2;
+  off: number;
+  constructor(g: Game2, off: number) { this.g = g; this.off = off; }
+  u8() { const v = this.g.script[this.off] ?? 0; this.off = (this.off + 1) & 0xffff; return v; }
+  s8() { return s8(this.u8()); }
+  u16() { const a = this.u8(); return a | (this.u8() << 8); }
+  skip(n: number) { this.off = (this.off + n) & 0xffff; }
+}
+
+/** string `n` of the level's texts (0x1E8E9 -> their table is the word the script data starts with) */
+export function textAt(g: Game2, n: number): number {
+  let at = (g.script[0] ?? 0) | ((g.script[1] ?? 0) << 8);
+  for (let k = 0; k < n && at < g.script.length;) if (!g.script[at++]) k++;
+  return at;
+}
+
+const skip = (g: Game2, what: string) => { g.call(`skip:${what}`); };
+const stop = (what: string): never => { throw new Unported(what); };
+const walls = (g: Game2, b: number, v: number) => { for (let s = 0; s < 4; s++) g.w8(g.block(b) + s, v); };
+const flagAt = (g: Game2) => S.levelFlags + 4 * g.u16(B.level);
+const or32 = (g: Game2, a: number, v: number) => g.w32(a, (g.u32(a) | v) >>> 0);
+const and32 = (g: Game2, a: number, v: number) => g.w32(a, (g.u32(a) & v) >>> 0);
+
+/** postfix up to 0xEE; 0 jumps to the u16 behind it. Numbers come as 0xD2 and a word; other bytes push nothing */
+function evaluate(g: Game2, p: Cursor) {
+  const push = (v: number) => { g.w16(S.stack + 2 * g.u16(S.sp), v); g.w16(S.sp, g.u16(S.sp) + 1); };
+  const pop = () => { g.w16(S.sp, g.u16(S.sp) - 1); return g.s16(S.stack + 2 * g.u16(S.sp)); };
+  const compare = (f: (a: number, b: number) => boolean) => { const top = pop(), second = pop(); push(f(second, top) ? 1 : 0); };
+  for (let guard = 0; guard < 0x1000; guard++) {
+    const t = p.s8();
+    if (t === -18) {
+      if (pop() !== 0) p.skip(2);
+      else p.off = p.u16();
+      return;
+    }
+    switch (t) {
+      case -1: compare((a, b) => a === b); break;
+      case -2: compare((a, b) => a !== b); break;
+      case -3: compare((a, b) => a < b); break;
+      case -4: compare((a, b) => a <= b); break;
+      case -5: compare((a, b) => a > b); break;
+      case -6: compare((a, b) => a >= b); break;
+      case -7: compare((a, b) => a !== 0 && b !== 0); break;
+      case -8: compare((a, b) => a !== 0 || b !== 0); break;
+      case -9: push(g.s8(g.block(p.u16()))); break;
+      case -15: {
+        if (p.u8() === 0xf5) stop('a question about who stands on a square');
+        push(g.u16(B.party) === p.u16() ? 1 : 0);
+        break;
+      }
+      case -16: push(g.u32(S.globalFlags) & bit(p.u8()) ? 1 : 0); break;
+      case -17: push(g.u32(flagAt(g)) & bit(p.u8()) ? 1 : 0); break;
+      case -19: push(g.u16(B.dir)); break;
+      case -23: { const side = p.u8(), b = p.u16(); push(g.s8(g.block(b) + s8(side))); break; }
+      case -28: push(g.s8(S.answer)); break;
+      case -32: push(g.u16(S.trigger)); break;
+      case -37: { const n = p.u8(), pips = p.u8(), add = p.u8(); push(g.roll(n, pips, add)); break; }
+      case -46: push(p.u16()); break;
+      case -11: case -14: case -25: case -41: stop('a question about items'); break;
+      case -13: stop('a question about monsters'); break;
+      case -24: case -35: case -36: case -38: case -50: stop('a question about the party\'s characters'); break;
+      case -33: stop('a question about an earlier answer'); break;
+      default: break;
+    }
+  }
+}
+
+/** one instruction; the cursor is behind the opcode */
+function step(g: Game2, p: Cursor, op: number): void {
+  switch (op) {
+    case -1: {                                                   // set wall
+      const sub = p.s8();
+      if (sub === -23) { const b = p.u16(), side = p.s8(); g.w8(g.block(b) + side, p.u8()); g.seen(b); }
+      else if (sub === -9) { const b = p.u16(); walls(g, b, p.u8()); g.seen(b); }
+      else if (sub === -19) g.w16(B.dir, p.s8());
+      return;
+    }
+    case -2: {                                                   // toggle wall / door
+      const sub = p.s8();
+      if (sub === -23) {
+        const b = p.u16(), side = p.s8(), a = p.s8(), c = p.u8();
+        const at = g.block(b) + side;
+        g.w8(at, g.s8(at) === a ? c : a);
+        g.seen(b);
+      } else if (sub === -22) g.toggleDoor(p.u16());
+      else if (sub === -9) { const b = p.u16(), a = p.s8(), c = p.u8(); walls(g, b, g.s8(g.block(b)) === a ? c : a); g.seen(b); }
+      return;
+    }
+    case -3: g.openDoor(p.u16()); return;
+    case -4: g.closeDoor(p.u16()); return;
+    case -5: p.skip(14); skip(g, 'a monster appears'); return;
+    case -6: {                                                   // teleport
+      const sub = p.s8();
+      if (sub === -31) p.skip(2);
+      if (sub === -31 || sub === -11) {
+        for (let i = 0; i < 2; i++) { if (p.u8() !== 0xeb) p.skip(1); p.skip(2); }
+        skip(g, 'things are moved');
+      } else {
+        p.skip(2);                                               // from
+        const to = p.u16();
+        if (sub === -24) {
+          const keep = [g.u8(S.answer), g.u16(S.block), g.u16(S.trigger), g.u8(S.abort), g.u8(S.who), g.u16(S.depth)] as const;
+          g.moveTo(to, (b, f) => run(g, b, f));
+          g.w8(S.answer, keep[0]); g.w16(S.block, keep[1]); g.w16(S.trigger, keep[2]); g.w8(S.abort, keep[3]); g.w8(S.who, keep[4]);
+          if (!g.u16(S.moved)) g.w16(S.depth, keep[5]);
+          g.w8(B.turned, 0);
+        } else if (sub === -13) skip(g, 'monsters are moved');
+      }
+      g.w8(B.redraw, 1);
+      return;
+    }
+    case -7: {
+      const who = p.s8();
+      p.skip(3);
+      if (who === -1) g.roll(1, 6, 0xff);                        // the program's own rolls: whose, and which place
+      g.roll(1, 0x1b, 0);
+      skip(g, 'an item is taken from the party');
+      return;
+    }
+    case -8: {                                                   // message
+      const text = p.u16();
+      p.skip(2);
+      if (g.u8(S.who) === 0xff) g.roll(1, 6, 0xff);              // the member whose name a text may use
+      g.call('print', textAt(g, text), 1);      // the second word marks the script's own text
+      g.call('print', 0x5bf9);
+      return;
+    }
+    case -9: {                                                   // set flag
+      const sub = p.s8();
+      if (sub === -17) or32(g, flagAt(g), bit(p.u8()));
+      else if (sub === -16) or32(g, S.globalFlags, bit(p.u8()));
+      else if (sub === -13) { p.skip(2); skip(g, 'a monster is changed'); }
+      else if (sub === -28) g.w8(S.answer, 1);
+      else if (sub === -47) g.w8(S.mark, 0);
+      return;
+    }
+    case -10: {                                                  // sound
+      const sound = p.s8(), at = p.u16();
+      if (at) g.call('sound.at', sound, at); else g.call('sound', sound);
+      return;
+    }
+    case -11: {                                                  // clear flag
+      const sub = p.s8(), n = p.u8();
+      if (sub === -17) and32(g, flagAt(g), ~bit(n));
+      else if (sub === -16) and32(g, S.globalFlags, ~bit(n));
+      else if (sub === -28 || sub === -47) { g.w8(sub === -28 ? S.answer : S.mark, sub === -28 ? 0 : 1); p.skip(-1); }
+      return;
+    }
+    case -12: p.skip(2); skip(g, 'the party is hurt'); return;
+    case -13: p.skip(7); skip(g, 'the party is hurt'); return;
+    case -14: p.off = p.u16(); return;                           // jump
+    case -15: g.w8(S.abort, 1); g.w16(S.depth, 0); return;       // end
+    case -16: {                                                  // return
+      if (!g.u16(S.depth)) { g.w8(S.abort, 1); return; }
+      g.w16(S.depth, g.u16(S.depth) - 1);
+      p.off = g.u16(S.returns + 4 * g.u16(S.depth));
+      return;
+    }
+    case -17: {                                                  // call
+      const to = p.u16();
+      if (g.s16(S.depth) >= 10) return;
+      const at = S.returns + 4 * g.u16(S.depth);
+      g.w16(at, p.off);
+      g.w16(at + 2, S.seg);
+      g.w16(S.depth, g.u16(S.depth) + 1);
+      p.off = to;
+      return;
+    }
+    case -18: evaluate(g, p); return;
+    case -19: {                                                  // delete items
+      if (p.s8() !== -1) p.skip(2);
+      skip(g, 'items are removed');
+      return;
+    }
+    case -20: {                                                  // another level, or monster pictures to load
+      if (p.u8() !== 0xe5) { p.skip(15); return; }
+      const level = p.u8(), sub = p.u8(), block = p.u16(), dir = p.u8();
+      g.w16(B.party, block);
+      if (dir !== 0xff) g.w16(B.dir, s8(dir));
+      g.call('level.load', level, sub);
+      g.moveTo(block, (b, f) => run(g, b, f));
+      g.w8(S.abort, 1);
+      g.w16(S.moved, 1);
+      g.w8(B.redraw, 1);
+      g.w16(S.depth, 0);
+      return;
+    }
+    case -21: if (p.u8() === 0xe2) { p.skip(2); skip(g, 'experience is given'); } return;
+    case -22: {                                                  // create item
+      p.skip(5);
+      const mask = p.u8();
+      p.skip((mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1));
+      skip(g, 'an item appears');
+      return;
+    }
+    case -23: p.skip(7); skip(g, 'something is thrown or cast'); return;
+    case -24: {                                                  // turn
+      const sub = p.s8(), n = p.u8();
+      if (sub === -15) { g.w16(B.dir, (g.u16(B.dir) + n) & 3); g.w8(B.redrawView, 0xff); g.w8(B.redraw, 1); }
+      return;                                                    // -11 turns things in flight: there are none
+    }
+    case -25: p.skip(2); skip(g, 'items are identified'); return;
+    case -26: stop('a special scene'); return;
+    case -27: p.skip(2); return;                                 // wait
+    case -28: return;                                            // draw the screen
+    case -29: {                                                  // dialogue screens
+      const sub = p.s8();
+      if (sub === -43 || sub === -42 || sub === -44) return;     // close, clear
+      if (sub === -45) { p.skip(20); skip(g, 'a picture or a sequence is shown'); return; }
+      if (sub === -8) { p.skip(2); g.call('dialogue', textAt(g, p.u16())); skip(g, 'a dialogue picture'); return; }
+      if (sub === -40) stop('a conversation that asks for an answer');
+      return;
+    }
+    case -30: stop('a special scene'); return;
+  }
+}
+
+/** 0x27AA9: run the script of `block` if it listens to one of `flags` */
+export function run(g: Game2, block: number, flags: number, limit = 100_000): void {  // the pointer wraps in its segment
+  const rec = g.block(block), start = g.u16(rec + 8);
+  if (!start) return;
+  if (!(flags & (((g.u16(rec + 4) & 0xfff8) >> 3) | 0xe0))) return;
+  g.w8(S.answer, 0);
+  g.w16(S.block, block);
+  g.w16(S.trigger, flags);
+  g.w8(S.abort, 0);
+  g.w8(S.who, 0xff);
+  g.w16(S.moved, 0);
+  const p = new Cursor(g, start);
+  try {
+    do {
+      if (limit-- <= 0) throw new Unported('a script that does not end');
+      const op = p.s8();
+      if (op < 0 && op > -31) step(g, p, op);
+    } while (!g.u8(S.abort) && !g.u16(S.moved));
+  } catch (e) {
+    if (!(e instanceof Unported) || !g.onStop) throw e;
+    g.onStop(e.message);
+  }
+}

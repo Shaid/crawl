@@ -9,7 +9,7 @@ import { EOB1_PROFILE } from '../../eotb/rules.ts';
 import { B, EOB2_PROFILE, Game2 } from '../remake/rules.ts';
 import { decompressInf, parseInfLevelData } from '../decode-inf.ts';
 import { readDataSegment, readStart } from '../remake/exe.ts';
-import { loadLevel2, regions } from '../remake/level.ts';
+import { loadLevel2, regions, subLevels } from '../remake/level.ts';
 
 interface Vector {
   op: string; pokes: [number, string][]; writes: [number, string][]; calls: (string | number)[][]; rets: Record<string, number>;
@@ -66,28 +66,29 @@ describe('EOB2 movement, doors and wall clicks equal START.EXE', () => {
 const DATA = join(import.meta.dirname, '../../../data/eotb2/dosvga');
 const file = (n: string) => new Uint8Array(readFileSync(join(DATA, n)));
 const levels = JSON.parse(readFileSync(join(import.meta.dirname, '../rules_oracle/vectors/level.json'), 'utf8')) as
-  { newGame: { level: number; block: number; facing: number }; levels: { level: number; sha: Record<string, string> }[] };
+  { newGame: { level: number; block: number; facing: number }; levels: { level: number; sub: number; sha: Record<string, string> }[] };
 
 describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 level entry equals what START.EXE\'s loader leaves', () => {
   const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
-  const enter = (level: number, spoil: (g: Game2) => void = () => {}) => {
+  const enter = (level: number, sub = 0, spoil: (g: Game2) => void = () => {}) => {
     const g = new Game2({ call: () => 0 }, readDataSegment(file('START.EXE')));
     const inf = decompressInf(file(`LEVEL${level}.INF`));
-    loadLevel2(g, level, inf, file(parseInfLevelData(inf).mazStem.toUpperCase()));
+    const own = parseInfLevelData(inf.subarray(subLevels(inf)[sub]! - 2));
+    loadLevel2(g, level, inf, file(own.mazStem.toUpperCase()), sub);
     spoil(g);
-    return Object.fromEntries(Object.entries(regions(g)).map(([k, v]) => [k, sha(v)]));
+    return Object.fromEntries(Object.entries({ ...regions(g), code: g.script }).map(([k, v]) => [k, sha(v)]));
   };
-  it('walls, square flags, script offsets and wall tables of all sixteen levels', () => {
-    expect(levels.levels.length).toBe(16);
+  it('walls, square flags, script offsets and wall tables of all sixteen levels and their sub-levels', () => {
+    expect(levels.levels.length).toBe(22);
     for (const l of levels.levels) {
-      const got = enter(l.level);
-      for (const k of Object.keys(got)) expect([l.level, k, got[k]]).toEqual([l.level, k, l.sha[k]]);
+      const got = enter(l.level, l.sub);
+      for (const k of Object.keys(got)) expect([l.level, l.sub, k, got[k]]).toEqual([l.level, l.sub, k, l.sha[k]]);
     }
   });
   it('null control: one wall byte or one square flag changed is caught', () => {
-    const want = levels.levels[3]!.sha;
-    expect(enter(4, g => { g.w8(g.block(40), g.u8(g.block(40)) ^ 1); }).walls).not.toBe(want.walls);
-    expect(enter(4, g => { g.w8(g.block(40) + 4, 0x80 ^ g.u8(g.block(40) + 4)); }).flags).not.toBe(want.flags);
+    const want = levels.levels.find(l => l.level === 4)!.sha;
+    expect(enter(4, 0, g => { g.w8(g.block(40), g.u8(g.block(40)) ^ 1); }).walls).not.toBe(want.walls);
+    expect(enter(4, 0, g => { g.w8(g.block(40) + 4, 0x80 ^ g.u8(g.block(40) + 4)); }).flags).not.toBe(want.flags);
   });
   it('a new game starts where the program\'s own routine puts it', () => {
     expect(readStart(file('START.EXE'))).toEqual({ level: levels.newGame.level, sub: 0, block: levels.newGame.block, dir: levels.newGame.facing });

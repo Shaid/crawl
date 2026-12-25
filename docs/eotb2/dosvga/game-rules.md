@@ -44,7 +44,33 @@ facing south (`0x1CBA6`, code).
 - The program's button records are at DS:39B8, 0x3C bytes each; 50-55 (step and turn) and 59 (view) have the
   rectangles of the first game's and lie on the arrows of `PLAYFLD.CPS` (seen in the browser).
 
-## 6. Not established
+## 6. Level scripts (harness)
 
-Door and decoration drawing, the compass, the door timer's rate (the remake uses 5 ticks of 55 ms, hyp), where on a
-door the button is, scripts, monsters, items, characters, camp.
+- Run loop `0x27AA9`: opcodes 0xFF..0xE2, handler table DS:5AB1; other bytes are skipped. A square's script runs
+  when the trigger flag is in `(flags >> 3) | 0xE0`. Offsets (square list, jumps, calls) are relative to the script
+  data: the part of the `.INF` behind the 30 monsters (14 bytes each, after the slot/ticks pairs) up to the square list
+  (`level.ts` `scriptData`, equal to the loader's copy on every level).
+- Conditions (0xEE) are postfix up to 0xEE. A literal number is 0xD2 and a word; bytes that name no term push nothing.
+- Messages are text number n of a string table; the script data's first word is the table's offset.
+- Level change (0xEC 0xE5): level, sub-level, square, facing. Sub-levels of one `.INF` differ in maze, wall set, door
+  entries and wall records; script data and square list are shared.
+- Ported and compared: walls, doors, teleporting the party, flags, turning, sound, jump / call / return / end,
+  conditions on walls, squares, flags, facing, trigger, answer and dice, messages, level change.
+- Stepped over and reported (they act only on what the remake lacks): monsters created, moved or changed; items
+  created, moved, taken, removed, identified or thrown; damage; experience; pictures.
+- The script ends and says why (never guessed): a condition about items, monsters, characters or an earlier answer;
+  the special scenes (0xE6, 0xE2); a conversation that asks for an answer (0xE3 0xD8).
+
+Coverage: 1,480 made-up scripts equal (20 more did not return in the harness). Of the user's scripted squares, run
+once each from a fresh entry with trigger-matching flags: 721 leave the same walls, flags and party as the program,
+244 stop at something not ported (164 items, 45 characters, 15 answers, 10 monsters, 10 other), 82 did not return in
+the harness and are not compared.
+
+## 7. Door timer
+
+Timer 12 of the program's table (DS:5BFC, 16 bytes each) calls `0x27F68` every 5 clock ticks.
+
+## 8. Not established
+
+Door and decoration drawing, the compass, where on a door the button is, the storing of a level that is left (the
+remake keeps walls and square flags; the program's own routine is not ported), monsters, items, characters, camp.

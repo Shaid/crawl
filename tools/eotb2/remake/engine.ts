@@ -1,15 +1,21 @@
 /**
- * Eye of the Beholder II, first round: walking a level. The rules are `rules.ts` (checked against START.EXE), the
- * level entry `level.ts`. There is no script, monster, item, character or camp code; the view says so.
+ * Eye of the Beholder II: walking the levels, with their scripts as far as `script.ts` goes. The rules are `rules.ts`
+ * and `script.ts` (checked against START.EXE), the level entry `level.ts`. There is no monster, item, character or camp
+ * code; the view says so.
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { readDataSegment, readStart } from './exe.ts';
-import { loadLevel2 } from './level.ts';
+import { loadLevel2, scriptData } from './level.ts';
+import { run, S } from './script.ts';
 import { B, Game2 } from './rules.ts';
 
-export interface LevelFile { inf: Uint8Array; maze: Uint8Array; set: string }
+export interface LevelFile { inf: Uint8Array; subs: { maze: Uint8Array; set: string }[] }
 export interface Eotb2World { ds: Uint8Array; start: { level: number; block: number; dir: number }; levels: LevelFile[] }
-export interface Eotb2State { world: Eotb2World; g: Game2; events: Eotb2Event[]; log: string[]; tick: number }
+export interface Eotb2State {
+  world: Eotb2World; g: Game2; events: Eotb2Event[]; log: string[]; tick: number; /** when the door timer next runs */ due: number;
+  /** squares (walls and flags, 6 bytes each) of the levels that have been left, by `level.sub` */
+  left: Record<string, Uint8Array>;
+}
 export type Eotb2Cmd =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' } | { kind: 'turn'; dir: 'left' | 'right' }
   | { kind: 'click' } | { kind: 'press'; x: number; y: number };
@@ -32,43 +38,66 @@ export const PAD: Record<number, Eotb2Cmd> = {
   50: { kind: 'move', dir: 'forward' }, 51: { kind: 'move', dir: 'back' }, 52: { kind: 'move', dir: 'left' },
   53: { kind: 'move', dir: 'right' }, 54: { kind: 'turn', dir: 'left' }, 55: { kind: 'turn', dir: 'right' }, 59: { kind: 'click' },
 };
-/** ticks between two steps of the doors: not read from the program (hyp) */
+/** ticks between two steps of the doors: timer 12 of the program's table (DS:5CBC, function 0x27F68, interval 5) */
 const DOOR_TICKS = 5;
 
 /** what a save keeps of the data segment: everything this round's rules can change, and the wall tables */
 const KEPT: [number, number][] = [
   [B.blocks, 0x2800], [B.wallVmp, 0x140], [B.doors, 9], [B.force, 30], [B.level, 8], [B.seed, 4], [B.footstep, 2], [B.steps, 2],
+  [S.levelFlags, 0x48], [S.depth, 2], [S.returns, 40], [S.mark, 1],
 ];
+const b64 = (a: Uint8Array) => btoa(Array.from(a, c => String.fromCharCode(c)).join(''));
+const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
 export function makeEotb2Engine(levels: LevelFile[] | null): Engine<Eotb2World, Eotb2State, Eotb2Cmd, Eotb2Event, Eotb2View> {
   const fresh = (world: Eotb2World): Eotb2State => {
-    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0 } as unknown as Eotb2State;
+    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, left: {} } as unknown as Eotb2State;
+    const text = (b: Uint8Array, at: number) => {
+      let t = '';
+      for (let i = at; b[i] && t.length < 400; i++) if (b[i]! >= 32) t += String.fromCharCode(b[i]!);
+      return t.replace(/%s/g, 'someone');
+    };
+    const skipped = (what: string) => st.events.push({ type: 'unported', text: what });
     st.g = new Game2({
       call: (name, args) => {
-        // the one message the ported rules print that needs saying: a door that will not give (DS:5BD2, the user's text)
-        if (name === 'print' && args[0] === 0x5bd2) {
-          let text = '';
-          for (let i = 0x5bd2; world.ds[i] && text.length < 60; i++) if (world.ds[i]! >= 32) text += String.fromCharCode(world.ds[i]!);
-          st.events.push({ type: 'message', text });
-        }
-        if (name.startsWith('hit')) return 1;            // no decoration or button picture to aim at: the view counts
-        if (name.startsWith('wall.special')) st.events.push({ type: 'unported', text: `what this wall does (special type ${name.slice(12)})` });
+        // messages in the user's own words: a script's, and the program's for a door that will not give (DS:5BD2)
+        if (name === 'print' && args[1] === 1) st.events.push({ type: 'message', text: text(st.g.script, args[0]!) });
+        else if (name === 'dialogue') st.events.push({ type: 'message', text: text(st.g.script, args[0]!) });
+        else if (name === 'print' && args[0] === 0x5bd2) st.events.push({ type: 'message', text: text(world.ds, 0x5bd2) });
+        else if (name === 'timer.on') st.due = st.tick + DOOR_TICKS;
+        else if (name === 'level.load') change(st, args[0]!, args[1]!);
+        else if (name.startsWith('skip:')) skipped(`${name.slice(5)}: not in the remake`);
+        else if (name.startsWith('hit')) return 1;       // no decoration or button picture to aim at: the view counts
+        else if (name.startsWith('wall.special')) skipped(`what this wall does (special type ${name.slice(12)}) is not in the remake`);
         return 0;
       },
     }, world.ds.slice());
+    st.g.onStop = what => skipped(`the script stops at ${what}`);
+    st.g.w16(0x71c6, S.seg);                                     // the far pointer to the script data: its segment
     return st;
   };
-  const enter = (st: Eotb2State, level: number) => {
-    const l = st.world.levels[level - 1];
-    if (!l) throw new Error(`EOB2 has no level ${level}`);
+  /** walls, tables and script data of a level; squares left behind come back as they were */
+  const enter = (st: Eotb2State, level: number, sub = 0) => {
+    const l = st.world.levels[level - 1], s = l?.subs[sub];
+    if (!l || !s) throw new Error(`EOB2 has no level ${level} sub-level ${sub}`);
     st.g.d.set(st.world.ds.subarray(B.wallVmp, B.wallVmp + 0x140), B.wallVmp);
-    loadLevel2(st.g, level, l.inf, l.maze);
+    loadLevel2(st.g, level, l.inf, s.maze, sub);
+    const kept = st.left[`${level}.${sub}`];
+    if (kept) for (let b = 0; b < 1024; b++) st.g.d.set(kept.subarray(6 * b, 6 * b + 6), st.g.block(b));
+  };
+  const change = (st: Eotb2State, level: number, sub: number) => {
+    const g = st.g;
+    for (let i = 0; i < 64 && [0, 1, 2].some(k => g.u16(B.doors + 3 * k)); i++) g.doorStep();   // doors come to rest
+    const kept = new Uint8Array(6 * 1024);
+    for (let b = 0; b < 1024; b++) kept.set(g.d.subarray(g.block(b), g.block(b) + 6), 6 * b);
+    st.left[`${g.u16(B.level)}.${g.u16(B.sub)}`] = kept;
+    enter(st, level, sub);
   };
   const act = (st: Eotb2State, c: Eotb2Cmd): void => {
-    const g = st.g, run = () => { st.events.push({ type: 'unported', text: 'the script of this square' }); };
-    if (c.kind === 'move') { if (!g.move(c.dir, () => {})) st.events.push({ type: 'blocked' }); }
+    const g = st.g, script = (b: number, f: number) => run(g, b, f);
+    if (c.kind === 'move') { if (!g.move(c.dir, script)) st.events.push({ type: 'blocked' }); }
     else if (c.kind === 'turn') g.turn(c.dir);
-    else if (c.kind === 'click') g.click(run);
+    else if (c.kind === 'click') g.click(script);
     else {
       for (const [i, cmd] of Object.entries(PAD)) {
         const r = button(st.world.ds, Number(i));
@@ -102,12 +131,12 @@ export function makeEotb2Engine(levels: LevelFile[] | null): Engine<Eotb2World, 
       st.events = [];
       try {
         for (const c of cmds) act(st, c);
-        if (++st.tick % DOOR_TICKS === 0) st.g.doorStep();
+        if (++st.tick >= st.due) { st.g.doorStep(); st.due = st.tick + DOOR_TICKS; }
       } catch (e) {
         st.events.push({ type: 'error', text: e instanceof Error ? e.message : String(e) });
       }
       for (const e of st.events) {
-        if (e.type === 'unported') st.log.push(`Not in the remake yet: ${e.text}.`);
+        if (e.type === 'unported') st.log.push(`${e.text[0]!.toUpperCase()}${e.text.slice(1)}.`);
         else if (e.type === 'message') st.log.push(e.text);
       }
       st.log.splice(0, st.log.length - 2);
@@ -117,7 +146,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null): Engine<Eotb2World, 
       const g = st.g, party = g.u16(B.party), facing = g.u16(B.dir) & 3, level = g.u16(B.level);
       const ahead = g.step(party, facing), wall = g.s8(g.block(ahead) + (facing ^ 2)), flags = g.flagsOf(wall);
       return {
-        level, wallSet: st.world.levels[level - 1]!.set, x: party & 31, y: party >> 5, facing,
+        level, wallSet: st.world.levels[level - 1]!.subs[g.u16(B.sub)]!.set, x: party & 31, y: party >> 5, facing,
         walls: Uint8Array.from({ length: 4096 }, (_, i) => g.u8(g.block(i >> 2) + (i & 3))),
         vmp: g.d.slice(B.wallVmp, B.wallVmp + 256), doors: Array.from({ length: 256 }, (_, w) => (g.flagsOf(w) & 8) !== 0),
         doorAhead: !(flags & 8) ? null : flags & 0x10 ? 'open' : flags & 0x20 ? 'closed' : 'moving',
@@ -126,27 +155,32 @@ export function makeEotb2Engine(levels: LevelFile[] | null): Engine<Eotb2World, 
       };
     },
     save(st) {
-      const data = KEPT.map(([a, n]) => btoa(String.fromCharCode(...st.g.d.subarray(a, a + n))));
-      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 1, tick: st.tick, log: st.log, data }));
+      const data = KEPT.map(([a, n]) => b64(st.g.d.subarray(a, a + n)));
+      const left = Object.fromEntries(Object.entries(st.left).map(([k, v]) => [k, b64(v)]));
+      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 2, tick: st.tick, due: st.due, log: st.log, data, left }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; tick: number; log: string[]; data: string[] };
-      if (s.game !== 'eotb2' || s.v !== 1) throw new Error('not an EOB2 save of this version');
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; tick: number; due: number; log: string[]; data: string[]; left: Record<string, string> };
+      if (s.game !== 'eotb2' || s.v !== 2) throw new Error('not an EOB2 save of this version');
       const st = fresh(world);
-      s.data.forEach((d, i) => st.g.d.set(Uint8Array.from(atob(d), c => c.charCodeAt(0)), KEPT[i]![0]));
-      st.g.script = world.levels[st.g.u16(B.level) - 1]!.inf;
+      s.data.forEach((d, i) => st.g.d.set(unb64(d), KEPT[i]![0]));
+      st.g.script = scriptData(world.levels[st.g.u16(B.level) - 1]!.inf);
+      st.left = Object.fromEntries(Object.entries(s.left).map(([k, v]) => [k, unb64(v)]));
       st.tick = s.tick;
+      st.due = s.due;
       st.log = s.log;
       return st;
     },
     coverage(): CoverageRow[] {
       return [
         { area: 'Stepping, turning, passability, walls of force', grade: 'harness' },
-        { area: 'Level entry: walls, square flags, wall tables (first sub-level)', grade: 'harness' },
+        { area: 'Level entry: walls, square flags, wall tables, sub-levels', grade: 'harness' },
         { area: 'Walls of the view', grade: 'harness', note: 'the tile map; decorations and door pictures are not drawn' },
-        { area: 'Doors: buttons, moving, switches that change a wall', grade: 'harness', note: 'speed and where to aim are guesses' },
+        { area: 'Doors: buttons, moving, switches that change a wall', grade: 'harness', note: 'where to aim is a guess' },
         { area: 'Door pictures', grade: 'stub', note: 'a labelled panel, only in the face straight ahead' },
-        { area: 'Scripts', grade: 'open', note: 'nothing triggers; no stairs or teleports' },
+        { area: 'Level scripts: walls, doors, flags, messages, teleports, stairs', grade: 'harness' },
+        { area: 'Script questions about items, monsters, characters, conversations', grade: 'open', note: 'the script stops and says so' },
+        { area: 'Squares kept when a level is left', grade: 'code', note: 'the program\'s own storing is not ported' },
         { area: 'Monsters', grade: 'open', note: 'none, and their squares are free' },
         { area: 'Items', grade: 'open' },
         { area: 'Party and characters', grade: 'stub', note: 'four labelled stand-ins' },

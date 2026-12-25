@@ -19,13 +19,13 @@ export const EOTB2_KEYMAP: Record<string, { cmd: Eotb2Cmd; repeat: boolean }> = 
 export const describeEvent = (e: Eotb2Event): string =>
   e.type === 'blocked' ? 'You can\'t go that way.' : e.type === 'unported' ? `(not yet in the remake: ${e.text})` : e.type === 'error' ? `error: ${e.text}` : e.text;
 
-interface LevelsJson { levels: { inf: string; maz: string; set: string }[] }
+interface LevelsJson { levels: { inf: string; subs: { maz: string; set: string }[] }[] }
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-export const parseLevels = (j: LevelsJson): LevelFile[] => j.levels.map(l => ({ inf: unb64(l.inf), maze: unb64(l.maz), set: l.set }));
+export const parseLevels = (j: LevelsJson): LevelFile[] => j.levels.map(l => ({ inf: unb64(l.inf), subs: l.subs.map(s => ({ maze: unb64(s.maz), set: s.set })) }));
 
 export const eotb2Entry: EngineEntry = {
   id: 'eotb2',
-  title: 'Eye of the Beholder II (DOS), walking only',
+  title: 'Eye of the Beholder II (DOS), walking and level scripts',
   dataDirs: ['eotb2/dosvga'],
   assetBase: '/assets/eotb2/dosvga/engine',
   engine: makeEotb2Engine(null),
@@ -35,10 +35,10 @@ export const eotb2Entry: EngineEntry = {
   },
   hints: {
     keymap: EOTB2_KEYMAP,
-    help: 'Walking only: W/S step, A/D sidestep, Q/E turn, Space or a click on the view uses the wall ahead; the arrows on the screen work by click. There are no scripts (so no stairs), monsters, items, camp or party yet.',
+    help: 'W/S step, A/D sidestep, Q/E turn, Space or a click on the view uses the wall ahead; the arrows on the screen work by click. Stairs and switches work where the level script needs nothing else. There are no monsters, items, camp, party or conversations yet.',
     describeEvent,
     hud: (v: Eotb2View) => [`level ${v.level} (${v.wallSet})  x ${v.x} y ${v.y}  facing ${'NESW'[v.facing]}`,
-      ...(v.doorAhead ? [`door ahead: ${v.doorAhead}`] : []), 'walking only; stand-in party'],
+      ...(v.doorAhead ? [`door ahead: ${v.doorAhead}`] : []), 'no monsters or items; stand-in party'],
     viewFactory: async ctx => (await import('./view-factory')).createEotb2View(ctx),
   },
 };

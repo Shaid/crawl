@@ -1,0 +1,304 @@
+"""Vectors for `../remake/script.ts`: EOB2's script run loop (`START.EXE` 0x27AA9 and its handlers) under Unicorn.
+
+  synthetic  made-up scripts, walls and flags; `vectors/script.json.gz` holds them with what the program wrote
+  retail     every scripted square of every level of the user's files, run from a fresh entry; only SHA-256 of the
+             state left behind goes to `vectors/script-levels.json`
+
+Items, monsters, characters, damage, sound, pictures and level loading are stubbed (calls recorded). `python3 script.py`
+(needs unicorn and data/eotb2/dosvga)."""
+import gzip, hashlib, json, os, random, struct, sys
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'eotb', 'rules_oracle'))
+sys.path.insert(0, HERE)                                 # our level.py before the first game's
+from unicorn import Uc, UcError, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+from unicorn.x86_const import *
+import exe
+import level as L
+
+SCRIPT, STACK, SENT = 0x9000, 0x9800, (0x9f00, 0xfff0)
+# far calls that run as they are: the C runtime, the far copy, the interpreter's own unit, step / passable / redraw /
+# string table, and the dice
+REAL = {(0x1e24, 5), (0x1e24, 0x12f), (0x1e24, 0x91), (0x1e24, 0x869), (0x18d7, 0x505)}
+# calls recorded in a vector: name and how many argument words say something
+SEEN = {(0x31b0, 0x284): ('print', 1), (0x2c9f, 0xaa): ('sound', 1), (0x2a30, 0x14): ('sound.at', 2), (0x2a30, 0): ('sound.door', 1),
+        (0x27b7, 0x66d): ('timer.on', 2), (0x3ae3, 0x7f): ('level.load', 2), (0x1997, 0x33d): ('monsters.update', 0),
+        (0x27b7, 0xec1): ('screen.compass', 0)}
+CHAR_TEST = (0x1e24, 0x6e9)
+
+class Machine:
+    def __init__(self, x, image):
+        """`image` = [(linear address, bytes)]: the program, or a level as the loader left it"""
+        self.x, self.ds, self.image = x, struct.unpack_from('<H', x.image, 1)[0], image
+        uc = self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
+        uc.mem_map(0, 0x100000)
+        # the program is written once (rewriting code makes the emulator translate it again); each run restores the data
+        for base, b in image:
+            uc.mem_write(base, b)
+        self.data = bytes(uc.mem_read(self.ds * 16, 0x10000))
+        uc.hook_add(UC_HOOK_CODE, self._code)
+        uc.hook_add(UC_HOOK_MEM_WRITE, self._write, begin=self.ds * 16, end=self.ds * 16 + 0xffff)
+
+    def _write(self, uc, access, addr, size, value, ud):
+        ip = (uc.reg_read(UC_X86_REG_CS) << 4) + uc.reg_read(UC_X86_REG_IP)
+        if 0x273ad <= ip < 0x27501 or ip == 0x26468:             # into the item and monster tables, which the port lacks
+            return
+        self.written.update(range(addr - self.ds * 16, addr - self.ds * 16 + size))
+
+    def _code(self, uc, addr, size, ud):
+        b = bytes(uc.mem_read(addr, 5))
+        if b[0] == 0x9a:
+            ofs, seg = struct.unpack_from('<HH', b, 1)
+            length = 5
+        elif b[0] == 0xff and (b[1] >> 3 & 7) == 3:          # through a pointer: the handler table, or a picture routine
+            seg, ofs, length = 0, 0, 4 if b[1] >> 6 == 2 or (b[1] & 0xc7) == 6 else 3 if b[1] >> 6 == 1 else 2
+        else:
+            return
+        if seg in (0x1000, 0x3374, 0x24ec) or (seg, ofs) in REAL:
+            return
+        sp = (uc.reg_read(UC_X86_REG_SS) << 4) + uc.reg_read(UC_X86_REG_SP)
+        args = struct.unpack('<4H', uc.mem_read(sp, 8))
+        if (seg, ofs) in SEEN:
+            name, n = SEEN[(seg, ofs)]
+            self.calls.append([name] + list(args[:n]))
+        uc.reg_write(UC_X86_REG_AX, 1 if (seg, ofs) == CHAR_TEST else 0)
+        uc.reg_write(UC_X86_REG_DX, 0)
+        uc.reg_write(UC_X86_REG_IP, uc.reg_read(UC_X86_REG_IP) + length)
+
+    def run(self, pokes, script, block, flags):
+        """(data bytes written, calls), or None when the routine does not come back"""
+        uc = self.uc
+        uc.mem_write(self.ds * 16, self.data)
+        for o, b in pokes:
+            uc.mem_write(self.ds * 16 + o, b)
+        uc.mem_write(self.ds * 16 + 0x71c4, struct.pack('<HH', 0, SCRIPT))
+        if script is not None:
+            uc.mem_write(SCRIPT * 16, bytes(0x10000))
+            uc.mem_write(SCRIPT * 16, script)
+        seg, ofs = self.x.resolve(0x24ec, 0x2be9) if hasattr(self.x, 'resolve') else (0x24ec, 0x2be9)
+        uc.mem_write(STACK * 16 + 0xf000, struct.pack('<HHHH', SENT[1], SENT[0], block, flags))
+        for reg, val in ((UC_X86_REG_SS, STACK), (UC_X86_REG_SP, 0xf000), (UC_X86_REG_DS, self.ds), (UC_X86_REG_ES, self.ds),
+                         (UC_X86_REG_CS, seg), (UC_X86_REG_EFLAGS, 2)):
+            uc.reg_write(reg, val)
+        self.written, self.calls = set(), []
+        try:
+            uc.emu_start(seg * 16 + ofs, SENT[0] * 16 + SENT[1], count=400_000)
+        except UcError:
+            return None
+        if (uc.reg_read(UC_X86_REG_CS) << 4) + uc.reg_read(UC_X86_REG_IP) != SENT[0] * 16 + SENT[1]:
+            return None
+        mem = uc.mem_read(self.ds * 16, 0x10000)
+        return {o: mem[o] for o in self.written}, list(self.calls)
+
+# ---- made-up scripts ----
+def word(v):
+    return bytes([v & 0xff, v >> 8 & 0xff])
+
+def expression(rng, blocks, depth=0):
+    if depth < 2 and rng.random() < 0.5:
+        return expression(rng, blocks, depth + 1) + expression(rng, blocks, depth + 1) + bytes([0x100 - rng.randrange(1, 9)])
+    b = rng.choice(blocks)
+    return rng.choice([
+        bytes([0x100 - 46]) + word(rng.choice([0, 1, 2, 3, b, rng.randrange(0x10000)])),
+        bytes([0x100 - 9]) + word(b), bytes([0x100 - 23, rng.randrange(4)]) + word(b),
+        bytes([0x100 - 15, rng.randrange(0xf0)]) + word(b), bytes([0x100 - 16, rng.randrange(32)]),
+        bytes([0x100 - 17, rng.randrange(32)]), bytes([0x100 - 19]), bytes([0x100 - 28]), bytes([0x100 - 32]),
+        bytes([0x100 - 37, rng.randrange(1, 4), rng.randrange(2, 9), rng.randrange(3)]),
+        bytes([rng.randrange(100)]) + bytes([0x100 - 19]),       # a small byte pushes nothing
+    ])
+
+def instruction(rng, blocks, base, depth):
+    """one instruction placed at offset `base` of the script"""
+    b = rng.choice(blocks)
+    op = rng.choice([1, 1, 2, 2, 3, 4, 5, 6, 6, 7, 8, 9, 9, 10, 11, 11, 12, 13, 18, 18, 18, 19, 20, 20, 21, 22, 23, 24, 25, 27, 28, 29]
+                    + ([14, 17] if depth < 2 else []))
+    o = bytes([0x100 - op])
+    w, r = word(b), rng.randrange
+    if op == 1:
+        return o + rng.choice([bytes([0x100 - 23]) + w + bytes([r(4), r(1, 7)]), bytes([0x100 - 9]) + w + bytes([r(7)]), bytes([0x100 - 19, r(4)]), bytes([r(100)])])
+    if op == 2:
+        return o + rng.choice([bytes([0x100 - 23]) + w + bytes([r(4), r(5), r(5)]), bytes([0x100 - 22]) + w, bytes([0x100 - 9]) + w + bytes([r(5), r(5)]), bytes([r(100)])])
+    if op in (3, 4):
+        return o + w
+    if op == 5:
+        return o + bytes(r(256) for _ in range(14))
+    if op == 6:
+        level = lambda: rng.choice([bytes([0xeb]), bytes([r(1, 17), r(1, 17)])])   # this level, or a byte and the level
+        return o + rng.choice([bytes([0x100 - 24]) + w + word(rng.choice(blocks[:-2])), bytes([0x100 - 13]) + w + word(rng.choice(blocks)),
+                               bytes([0x100 - 11]) + level() + w + level() + w, bytes([0x100 - 31]) + word(r(600)) + level() + w + level() + w])
+    if op == 7:
+        return o + bytes(r(256) for _ in range(4))
+    if op == 8:
+        return o + word(r(4)) + bytes([r(16), r(256)])
+    if op == 9:
+        return o + rng.choice([bytes([0x100 - 17, r(32)]), bytes([0x100 - 16, r(32)]), bytes([0x100 - 28]), bytes([0x100 - 47])])
+    if op == 10:
+        return o + bytes([r(60)]) + rng.choice([word(0), w])
+    if op == 11:
+        sub = rng.choice([0x100 - 17, 0x100 - 16, 0x100 - 28, 0x100 - 47])
+        return o + bytes([sub, r(32)]) if sub in (0x100 - 17, 0x100 - 16) else o + bytes([sub])   # the next byte is read again
+    if op == 12:
+        return o + bytes([r(6), r(20)])
+    if op == 13:
+        return o + bytes(r(6) for _ in range(7))
+    if op == 14:                                                  # jump over a few bytes that must not run
+        junk = bytes([0x100 - 9, 0x100 - 16, r(32)])
+        return o + word(base + 3 + len(junk)) + junk
+    if op == 17:                                                  # call: the routine sits behind a jump over it
+        body = bytes([0x100 - 9, 0x100 - 16, r(32), 0x100 - 16])
+        return o + word(base + 6) + bytes([0x100 - 14]) + word(base + 6 + len(body)) + body
+    if op == 18:
+        e = expression(rng, blocks)
+        then = bytes([0x100 - 9, 0x100 - rng.choice([16, 17]), r(32)])
+        return o + e + bytes([0x100 - 18]) + word(base + 1 + len(e) + 3 + len(then)) + then
+    if op == 19:
+        return o + rng.choice([bytes([0xff]), bytes([0xfe]) + w, bytes([r(100)]) + w])
+    if op == 20:
+        if rng.random() < 0.5:                                    # another level
+            return o + bytes([0xe5, r(1, 17), r(2)]) + word(rng.choice(blocks[:-2])) + bytes([rng.choice([0, 1, 2, 3, 0xff])])
+        return o + bytes([r(0x80), r(8), r(4)]) + bytes(r(256) for _ in range(13))
+    if op == 21:
+        return o + rng.choice([bytes([0xe2]) + word(r(5000)), bytes([r(100)])])
+    if op == 22:
+        mask = r(8)
+        return o + word(r(100)) + word(rng.choice(blocks)) + bytes([r(4), mask]) + bytes(r(100) for _ in range(bin(mask).count('1')))
+    if op == 23:
+        return o + bytes([rng.choice([0xdf, 0xea]), r(40), 0]) + w + bytes([r(4), r(4)])
+    if op == 24:
+        return o + bytes([rng.choice([0x100 - 15, 0x100 - 11]), r(4)])
+    if op in (25, 27):
+        return o + word(rng.choice(blocks[:-1]) if op == 25 else 0)   # a wait of no ticks: the clock stands still here
+    if op == 28:
+        return o
+    return o + rng.choice([bytes([0x100 - 43]), bytes([0x100 - 42]), bytes([0x100 - 44]), bytes([0x100 - 45]) + bytes(r(256) for _ in range(20)),
+                           bytes([0x100 - 8]) + word(r(100)) + word(r(4))])
+
+def case(rng):
+    mem = {}
+    def w8(o, v): mem[o] = v & 0xff
+    def w16(o, v): w8(o, v); w8(o + 1, v >> 8)
+    for w in range(8):
+        w8(0x2268 + w, rng.randrange(256) if w else rng.choice([1, 7]))
+    for w, f in zip(range(10, 15), (0x28, 0x0c, 0x0c, 0x0c, 0x19)):
+        w8(0x2268 + w, f)
+    w8(0x5a2a, 0x20); w8(0x5a2c, 0x10)
+    for o, v in zip(range(0x20e9, 0x20ed), (-32, 1, 32, -1)):
+        w8(o, v)
+    blocks = rng.sample(range(34, 990), 7)
+    for i, b in enumerate(blocks):
+        door = i < 2
+        for k in range(4):
+            w8(0xa360 + 10 * b + k, rng.randrange(10, 15) if door and not k % 2 else rng.randrange(1, 8))
+        if door:
+            stage = rng.randrange(10, 15)
+            w8(0xa360 + 10 * b, stage); w8(0xa360 + 10 * b + 2, stage)
+        w16(0xa360 + 10 * b + 4, rng.choice([0, 0x08, 0x38, 0xfff8]))
+        w16(0xa360 + 10 * b + 8, 0)
+    main = blocks[2]
+    party, dr = rng.choice([blocks[3], main, rng.randrange(1024)]), rng.randrange(4)
+    w16(0x6dd2, party); w16(0x6dd4, dr); w16(0x6dce, rng.randrange(1, 17))
+    w16(0x6962, rng.randrange(0x10000)); w16(0x6964, rng.randrange(0x10000))
+    w16(0x6e26, rng.randrange(0x10000)); w16(0x6e28, rng.randrange(0x10000))
+    for i in range(32):
+        w16(0x6de2 + 2 * i, rng.randrange(0x10000))
+    w8(0x6de1, rng.randrange(2)); w16(0xe59e, 0); w16(0x946c, 0)
+    w16(0x5a28, rng.randrange(5))
+    w8(0xe609, 1)                                                 # one member present: "take an item" looks for one
+    # the string table at the head of the script, then the squares' own scripts
+    texts = bytes([ord('a'), 0] * 6)
+    script = bytearray(word(2) + texts)
+    def emit(block, lo, hi):
+        start = len(script)
+        for _ in range(rng.randrange(lo, hi)):
+            script.extend(instruction(rng, blocks, len(script), 0))
+        script.append(rng.choice([0xf1, 0xf1, 0xf0]))
+        w16(0xa360 + 10 * block + 8, start)
+    emit(main, 1, 9)
+    # where a teleport or a level change of the script can put the party: their own scripts run on leave and enter
+    for b in blocks[3:5]:
+        if rng.random() < 0.5:
+            start = len(script)
+            script.extend(bytes([0x100 - 9, 0x100 - 16, rng.randrange(32), 0xf1]))
+            w16(0xa360 + 10 * b + 8, start)
+    flags = rng.choice([1, 2, 0x20, 0x40, 0x80])
+    w16(0xa360 + 10 * main + 4, rng.choice([0x08, 0x10, 0xfff8, 0]))
+    return mem, bytes(script), main, flags
+
+def runs(mem):
+    out = []
+    for o in sorted(mem):
+        if out and out[-1][0] + len(out[-1][1]) == o:
+            out[-1][1].append(mem[o])
+        else:
+            out.append([o, [mem[o]]])
+    return [[o, bytes(b).hex()] for o, b in out]
+
+def image_of(x):
+    return [(base, bytes(b)) for base, b in x.blocks()]
+
+def synthetic(x, count):
+    ds = struct.unpack_from('<H', x.image, 1)[0]
+    # zero but for the run loop's own table of 30 handler addresses, which is code and not part of any vector
+    at = ds * 16 - x.load * 16 + 0x5ab1
+    zero = image_of(x) + [(ds * 16, bytes(0x5ab1) + bytes(x.image[at:at + 0x78]) + bytes(0x10000 - 0x5ab1 - 0x78))]
+    m = Machine(x, zero)
+    rng = random.Random('eotb2 script')
+    out, lost = [], 0
+    for _ in range(count):
+        mem, script, block, flags = case(rng)
+        pokes = runs(mem)
+        got = m.run([(o, bytes.fromhex(h)) for o, h in pokes], script, block, flags)
+        if len(out) % 100 == 99:
+            print("at", len(out), "lost", lost, flush=True)
+        if got is None:
+            lost += 1
+            continue
+        out.append(dict(block=block, flags=flags, pokes=pokes, script=script.hex(), writes=runs(got[0]), calls=got[1]))
+    path = os.path.join(HERE, 'vectors', 'script.json.gz')
+    with gzip.GzipFile(path, 'wb', mtime=0) as f:
+        f.write(json.dumps(out, separators=(',', ':')).encode())
+    print('synthetic:', len(out), 'vectors,', lost, 'did not return ->', os.path.getsize(path), 'bytes')
+
+def state_of(mem, read):
+    block = lambda b: mem[0xa360 + 10 * b:0xa360 + 10 * b + 10]
+    return b''.join(block(b)[:4] + bytes([block(b)[4] & 0xf8, block(b)[5]]) for b in range(1024)) + b''.join(
+        read(o, n) for o, n in ((0x6dd2, 4), (0x6de2, 0x48)))
+
+def seed_flags(flags16):
+    mask = ((flags16 & 0xfff8) >> 3) | 0xe0
+    return mask & -mask
+
+def retail(x):
+    loader = L.Loader()
+    out, lost = {}, []
+    for level in range(1, 17):
+        print("level", level, flush=True)
+        ds = loader.load(level)
+        base = loader.ds * 16
+        snapshot = [(0, bytes(loader.uc.mem_read(0, 0x100000)))]
+        script = bytes(loader.uc.mem_read(SCRIPT * 16, loader.code))
+        m = Machine(x, snapshot)
+        rows = {}
+        for b in range(1024):
+            at = 0xa360 + 10 * b
+            if not ds[at + 8] | ds[at + 9]:
+                continue
+            got = m.run([(0xe609, b'\x01'), (0x6962, struct.pack('<I', 1234)), (0x6dd2, struct.pack('<HH', b, 0))], None, b, seed_flags(ds[at + 4] | ds[at + 5] << 8))
+            if got is None:
+                lost.append((level, b))
+                continue
+            mem = bytes(m.uc.mem_read(base, 0x10000))
+            rows[b] = hashlib.sha256(state_of(mem, lambda o, n: mem[o:o + n])).hexdigest()[:16]
+        out[level] = rows
+        assert script
+    json.dump(out, open(os.path.join(HERE, 'vectors', 'script-levels.json'), 'w'), separators=(',', ':'))
+    print('retail:', sum(len(v) for v in out.values()), 'squares,', len(lost), 'did not return')
+
+def main():
+    x = exe.Exe(os.path.join(L.DATA, 'START.EXE'))
+    t = __import__("time").time()
+    synthetic(x, 1500)
+    print("synthetic took", __import__("time").time() - t, flush=True)
+    retail(x)
+
+if __name__ == '__main__':
+    main()

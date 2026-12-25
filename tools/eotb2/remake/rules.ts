@@ -28,6 +28,8 @@ type Run = (block: number, flags: number) => void;
 
 export class Game2 extends Game {
   constructor(host: Host, d: Uint8Array = new Uint8Array(0x10000)) { super(host, d, EOB2_PROFILE); }
+  /** set by a front end: a script that reaches something not ported ends there and says what (else it throws) */
+  onStop?: (what: string) => void;
 
   /**
    * 0x1E2D1. Besides the first game's test: stepping from the party's square into wall 0x4A that is in the party's
@@ -69,7 +71,12 @@ export class Game2 extends Game {
     this.w8(B.redrawView, 0xff);
     this.w8(B.redraw, 1);
     this.call('screen.compass');
-    this.w8(B.turned, 1);                                        // the four step routines, 0x1BFE0..0x1C0ED
+  }
+  /** the four step routines, 0x1BFE0..0x1C0ED: a step that is taken says so (a script's moves do not) */
+  override move(how: 'forward' | 'back' | 'left' | 'right', run: Run): boolean {
+    const moved = super.move(how, run);
+    if (moved) this.w8(B.turned, 1);
+    return moved;
   }
   /** 0x1C05F / 0x1C082 */
   override turn(how: 'left' | 'right'): void {
@@ -85,7 +92,8 @@ export class Game2 extends Game {
   private wallAt(b: number, side: number) { return this.s8(this.block(b) + side); }
   private slot(i: number) { return B.doors + 3 * i; }
   private bump(a: number, d: number) { this.w8(a, this.u8(a) + d); }
-  private seen(b: number) { for (let i = 0; i < 15; i++) if (this.u16(B.visibleBlocks + 2 * i) === b) { this.w8(B.redraw, 1); break; } }
+  /** 0x1E245: redraw if the square is in view */
+  seen(b: number) { for (let i = 0; i < 15; i++) if (this.u16(B.visibleBlocks + 2 * i) === b) { this.w8(B.redraw, 1); break; } }
   private doorSound(flags: number, dir: number) { this.call('sound.door', flags & 0x20 ? 5 : dir === -1 ? 4 : 3); }
 
   /** 0x250C9: start a door moving towards `dir` (1 open, -1 closed) */

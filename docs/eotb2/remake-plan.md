@@ -65,8 +65,13 @@ levels, stepping / turning / doors / wall switches equal to `START.EXE`, walls o
 buttons. Rules: `dosvga/game-rules.md`. Missing, and said on screen: scripts, monsters, items, camp, characters (four
 labelled stand-ins), door pictures (a labelled panel), decorations, compass.
 
-Round 2: the script interpreter (30 opcodes against EOB1's 26), which gives stairs and teleports; then door and
-decoration drawing.
+## Round 2: level scripts (2026-12-26)
+
+The interpreter (`tools/eotb2/remake/script.ts`, `rules_oracle/script.py`), stairs, teleports, sub-levels and the door
+timer's rate; `dosvga/game-rules.md` §§ 6-7. Scripts that ask about items, monsters, characters or a conversation stop
+and say so.
+
+Round 3: door pictures and decorations (and with them the button's own place), then the compass.
 
 ## After that
 

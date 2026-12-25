@@ -50,4 +50,27 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
     expect(engine.view(again)).toEqual(engine.view(st));
     expect(engine.save(again)).toEqual(engine.save(st));
   });
+  it('a stairs script takes the party to another level, and the squares left behind are saved', async () => {
+    const world = await engine.load(files, 'dosvga');
+    // every scripted square, entered by a step from a neighbour, until one changes the level
+    let moved: ReturnType<typeof engine.newGame> | null = null;
+    for (let level = 1; level <= 16 && !moved; level++) {
+      const probe = engine.newGame(world, 1, { level });
+      for (let b = 0; b < 1024 && !moved; b++) {
+        if (!probe.g.u16(probe.g.block(b) + 8)) continue;
+        for (let d = 0; d < 4; d++) {
+          const from = probe.g.step(b, d ^ 2);
+          const st = engine.newGame(world, 1, { level, block: from, dir: d });
+          if (st.g.passable(from, d) === 0xffff) continue;
+          engine.step(st, [{ kind: 'move', dir: 'forward' }]);
+          if (st.g.u16(B.level) !== level || st.g.u16(B.sub) !== 0) { moved = st; break; }
+        }
+      }
+    }
+    expect(moved).not.toBeNull();
+    expect(Object.keys(moved!.left).length).toBe(1);
+    const again = engine.restore(world, engine.save(moved!));
+    expect(engine.view(again)).toEqual(engine.view(moved!));
+    expect(engine.save(again)).toEqual(engine.save(moved!));
+  });
 });

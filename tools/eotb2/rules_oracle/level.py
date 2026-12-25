@@ -12,6 +12,7 @@ import exe
 DATA = os.path.join(HERE, '..', '..', '..', 'data', 'eotb2', 'dosvga')
 STACK, SENT = 0x9800, (0x9f00, 0xfff0)
 PACKED, OUT, SCRIPT = 0x8000, 0x8800, 0x9000            # segments for the loader's three buffers
+SUBS = (1, 3, 7, 8, 11, 16)                             # the levels whose `.INF` chains a second sub-level
 NEW_GAME = dict(level=4, block=0xab, facing=2)          # the new-game routine at 0x1CBA6 (read from the code)
 
 # DS regions compared: name -> (offset, length)
@@ -65,10 +66,12 @@ class Loader:
             ofs, seg = 0, 0
         else:
             return
-        if self.real(seg, ofs):
-            return
         sp = (uc.reg_read(UC_X86_REG_SS) << 4) + uc.reg_read(UC_X86_REG_SP)
         args = struct.unpack('<8H', uc.mem_read(sp, 16))
+        if (seg, ofs) == (0x3374, 4) and args[3] == SCRIPT:     # the copy of the script data: its length
+            self.code = args[4]
+        if self.real(seg, ofs):
+            return
         ax = 0
         if (seg, ofs) == (0x2dce, 0x107):                   # open(name, mode)
             name = bytes(uc.mem_read(args[1] * 16 + args[0], 16)).split(b'\0')[0].decode('latin1').upper()
@@ -109,13 +112,14 @@ def regions(ds):
 def main():
     l = Loader()
     out = []
-    for level in range(1, 17):
-        if 'LEVEL%d.INF' % level not in l.names:
+    for level, sub in [(n, s) for n in range(1, 17) for s in range(2)]:
+        if 'LEVEL%d.INF' % level not in l.names or (sub and level not in SUBS):
             continue
-        ds = l.load(level)
+        ds = l.load(level, sub)
         r = regions(ds)
         monsters = sum(ds[0xa364 + 10 * b] & 7 for b in range(1024))
-        out.append(dict(level=level, sub=0, sha={k: hashlib.sha256(v).hexdigest() for k, v in r.items()}))
+        r['code'] = bytes(l.uc.mem_read(SCRIPT * 16, l.code))
+        out.append(dict(level=level, sub=sub, sha={k: hashlib.sha256(v).hexdigest() for k, v in r.items()}))
         print(level, 'opened', len(l.opened), 'missing', l.missing, 'squares with a monster count', monsters,
               'scripted squares', sum(1 for b in range(1024) if ds[0xa368 + 10 * b] | ds[0xa369 + 10 * b]))
         if '--calls' in sys.argv:

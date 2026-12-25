@@ -7,7 +7,8 @@
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { unpack } from '../../eotb/remake/extract.ts';
-import { decodeInf, decompressInf } from '../decode-inf.ts';
+import { decompressInf, parseInfLevelData } from '../decode-inf.ts';
+import { subLevels } from './level.ts';
 import { decodeVcn } from '../decode-vcn.ts';
 import { decodeVmp, type VmpTileRef } from '../decode-vmp.ts';
 import { decodePal } from '../palette.ts';
@@ -26,11 +27,16 @@ export function extract(dataDir: string, outDir: string): { levels: number; wall
   mkdirSync(join(outDir, 'wallsets'), { recursive: true });
   const sets = new Map<string, [string, string]>();
   const levels = Array.from({ length: LEVELS }, (_, i) => {
-    const packed = read(`LEVEL${i + 1}.INF`), head = decodeInf(packed);
-    const palette = head.secondWallSetStem ?? head.wallSetStem, set = bundleName(head.wallSetStem, head.secondWallSetStem);
-    sets.set(set, [head.wallSetStem, palette]);
-    const maze = read(head.mazStem);
-    return { inf: b64(decompressInf(packed)), maz: b64(maze.length === 4102 ? maze : unpack(maze)), set };
+    const inf = decompressInf(read(`LEVEL${i + 1}.INF`));
+    // every sub-level names its own maze and wall set
+    const subs = subLevels(inf).map(at => {
+      const head = parseInfLevelData(inf.subarray(at - 2));
+      const palette = head.secondWallSetStem ?? head.wallSetStem, set = bundleName(head.wallSetStem, head.secondWallSetStem);
+      sets.set(set, [head.wallSetStem, palette]);
+      const maze = read(head.mazStem);
+      return { maz: b64(maze.length === 4102 ? maze : unpack(maze)), set };
+    });
+    return { inf: b64(inf), subs };
   });
   for (const [set, [tiles, palette]] of sets) {
     const vcn = decodeVcn(read(`${tiles}.VCN`)), vmp = decodeVmp(read(`${tiles}.VMP`), vcn.numTiles);

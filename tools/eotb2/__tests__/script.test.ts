@@ -1,0 +1,85 @@
+/** `remake/script.ts` against START.EXE (`rules_oracle/script.py`): made-up scripts byte for byte, and every scripted
+ * square of the user's levels by the hash of the state it leaves, where the port knows all the script asks. */
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import { decompressInf, parseInfLevelData } from '../decode-inf.ts';
+import { readDataSegment } from '../remake/exe.ts';
+import { loadLevel2 } from '../remake/level.ts';
+import { B, Game2 } from '../remake/rules.ts';
+import { run, S, Unported } from '../remake/script.ts';
+
+interface Vector { block: number; flags: number; pokes: [number, string][]; script: string; writes: [number, string][]; calls: (string | number)[][] }
+const vectors = JSON.parse(gunzipSync(readFileSync(join(import.meta.dirname, '../rules_oracle/vectors/script.json.gz'))).toString()) as Vector[];
+const ARGS: Record<string, number> = { print: 1, sound: 1, 'sound.at': 2, 'sound.door': 1, 'timer.on': 2, 'level.load': 2 };
+
+function play(v: Vector, script = Uint8Array.from(Buffer.from(v.script, 'hex'))): string | null {
+  const calls: (string | number)[][] = [];
+  const g = new Game2({ call: (name, args) => { if (!name.startsWith('skip:') && name !== 'dialogue') calls.push([name, ...args.slice(0, ARGS[name] ?? 0)]); return 0; } });
+  for (const [o, h] of v.pokes) g.d.set(Buffer.from(h, 'hex'), o);
+  g.d.set([0, 0, S.seg & 0xff, S.seg >> 8], 0x71c4);
+  const expected = g.d.slice();
+  for (const [o, h] of v.writes) expected.set(Buffer.from(h, 'hex'), o);
+  g.script = script;
+  run(g, v.block, v.flags);
+  if (JSON.stringify(calls) !== JSON.stringify(v.calls)) return `calls ${JSON.stringify(calls)} for ${JSON.stringify(v.calls)}`;
+  const at = g.d.findIndex((c, i) => c !== expected[i]);
+  return at < 0 ? null : `byte ${at.toString(16)}: ${g.d[at]} for ${expected[at]} (script ${v.script.slice(28)})`;
+}
+const safe = (f: () => string | null) => { try { return f(); } catch (e) { return String(e); } };
+/** a random script can run into bytes the port does not know; it stops there, which is not a comparison */
+const stops = (r: string | null) => r !== null && r.startsWith('Error: a special scene');
+
+describe('EOB2 script interpreter equals START.EXE', () => {
+  it('on made-up scripts', () => {
+    expect(vectors.length).toBeGreaterThan(1000);
+    const all = vectors.map((v, i) => { const r = safe(() => play(v)); return r === null || stops(r) ? r : `#${i} ${r}`; });
+    expect(all.filter(stops).length).toBeLessThan(10);
+    const wrong = all.filter(r => r !== null && !stops(r));
+    expect([wrong.length, wrong.slice(0, 3)]).toEqual([0, []]);
+  });
+  it('null control: scripts with their set and clear flag instructions exchanged are caught', () => {
+    const swapped = (v: Vector) => Uint8Array.from(Buffer.from(v.script, 'hex'), (b, i) => (i < 14 ? b : b === 0xf7 ? 0xf5 : b === 0xf5 ? 0xf7 : b));
+    expect(vectors.filter(v => safe(() => play(v, swapped(v))) !== null).length).toBeGreaterThan(100);
+  });
+});
+
+const DATA = join(import.meta.dirname, '../../../data/eotb2/dosvga');
+const levels = JSON.parse(readFileSync(join(import.meta.dirname, '../rules_oracle/vectors/script-levels.json'), 'utf8')) as Record<string, Record<string, string>>;
+
+describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 level scripts equal START.EXE on every square the port can finish', () => {
+  const file = (n: string) => new Uint8Array(readFileSync(join(DATA, n)));
+  it('the state left behind', () => {
+    const ds = readDataSegment(file('START.EXE'));
+    let same = 0, stopped = 0;
+    const wrong: string[] = [], why = new Map<string, number>();
+    for (const [level, squares] of Object.entries(levels)) {
+      const inf = decompressInf(file(`LEVEL${level}.INF`)), maz = file(parseInfLevelData(inf).mazStem.toUpperCase());
+      for (const [b, sha] of Object.entries(squares)) {
+        const g = new Game2({ call: () => 0 }, ds.slice());
+        loadLevel2(g, Number(level), inf, maz);
+        g.w32(B.seed, 1234);
+        g.w16(B.party, Number(b));
+        g.w16(B.dir, 0);
+        const mask = ((g.u16(g.block(Number(b)) + 4) & 0xfff8) >> 3) | 0xe0;
+        try {
+          run(g, Number(b), mask & -mask);
+        } catch (e) {
+          if (!(e instanceof Unported)) throw e;
+          why.set(e.message, (why.get(e.message) ?? 0) + 1);
+          stopped++;
+          continue;
+        }
+        const block = (i: number) => { const at = g.block(i); return [g.u8(at), g.u8(at + 1), g.u8(at + 2), g.u8(at + 3), g.u8(at + 4) & 0xf8, g.u8(at + 5)]; };
+        const state = Uint8Array.from([...Array.from({ length: 1024 }, (_, i) => block(i)).flat(), ...g.d.subarray(B.party, B.party + 4), ...g.d.subarray(S.levelFlags, S.levelFlags + 0x48)]);
+        if (createHash('sha256').update(state).digest('hex').slice(0, 16) === sha) same++;
+        else wrong.push(`${level}:${b}`);
+      }
+    }
+    console.log(`scripted squares: ${same} equal, ${stopped} stop at something not ported`, Object.fromEntries(why), wrong.length, 'differ');
+    expect([wrong.length, wrong.slice(0, 12)]).toEqual([0, []]);
+    expect(same).toBeGreaterThan(400);
+  });
+});

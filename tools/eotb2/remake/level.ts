@@ -7,17 +7,44 @@
 import { parseInfLevelData, type InfLevelData } from '../decode-inf.ts';
 import { B, type Game2 } from './rules.ts';
 
-export function loadLevel2(g: Game2, level: number, inf: Uint8Array, maz: Uint8Array): InfLevelData {
+/** how many sub-levels a level's `.INF` chains: the word at 2 leads to the next, measured from byte 2 */
+export function subLevels(inf: Uint8Array): number[] {
   const u16 = (o: number) => inf[o]! | (inf[o + 1]! << 8);
-  const head = parseInfLevelData(inf);
+  const at = [2];
+  while (at.length < 4) {
+    const next = 2 + u16(at[at.length - 1]!);
+    if (next >= u16(0) || inf[next + 2] !== 0xec) break;
+    at.push(next);
+  }
+  return at;
+}
+
+/** the part of the file the program keeps as the level's script data (0x6B0E5): behind the monsters, to the square list */
+export function scriptData(inf: Uint8Array): Uint8Array {
+  const u16 = (o: number) => inf[o]! | (inf[o + 1]! << 8);
+  const s = u16(0);
+  let p = s + 3;
+  if (inf[s + 2] === 0xec) {
+    while (p < inf.length && inf[p] !== 0xff) p += 2;
+    p += 1 + 30 * 14;
+  }
+  return inf.subarray(p, u16(s));
+}
+
+export function loadLevel2(g: Game2, level: number, inf: Uint8Array, maz: Uint8Array, sub = 0, walls?: Uint8Array): InfLevelData {
+  const u16 = (o: number) => inf[o]! | (inf[o + 1]! << 8);
+  const at = subLevels(inf)[sub];
+  if (at === undefined) throw new Error(`level ${level} has no sub-level ${sub}`);
+  const own = inf.subarray(at - 2);                              // the sub-level's header at the place of the first
+  const head = parseInfLevelData(own);
   g.w16(B.level, level);
-  g.w16(B.sub, 0);
-  g.script = inf;
+  g.w16(B.sub, sub);
+  g.script = scriptData(inf);
   // the maze's six header bytes land in block 0 first; its walls then replace the first four
   g.d.fill(0, B.blocks, B.blocks + 0x2800);
   g.d.set(maz.subarray(0, 6), B.blocks);
-  for (let b = 0; b < 1024; b++) g.d.set(maz.subarray(6 + 4 * b, 10 + 4 * b), g.block(b));
-  doorWalls(g, inf);
+  for (let b = 0; b < 1024; b++) g.d.set(walls ? walls.subarray(4 * b, 4 * b + 4) : maz.subarray(6 + 4 * b, 10 + 4 * b), g.block(b));
+  doorWalls(g, own);
   for (const m of head.wallMappings) {                            // 0x69AB8
     const w = m.wallIndex;
     g.w8(B.wallVmp + w, m.vmpIndex);

@@ -69,7 +69,7 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       text(`FACING ${['NORTH', 'EAST', 'SOUTH', 'WEST'][v.facing]}`, 104, 144);
       text('(compass not drawn)', 100, 156, '#aaa', 5);
       box(0, 177, 320, 23, '#000');
-      const lines = [...v.log, 'Walking only: no scripts, monsters, items or camp; no decorations.'].slice(-3);
+      const lines = [...v.log, 'No monsters, items, camp or party yet; decorations are not drawn.'].slice(-3);
       lines.forEach((t, i) => text(t, 4, 178 + 7 * i, i === lines.length - 1 ? '#aaa' : '#fff', 6));
     },
     pointer(e) {
