@@ -355,3 +355,29 @@ monsters' turn, 154 wall hits; 52 + 50 throws, 38 shots, 31 upper-view throws, 3
 - `0x20DA4` (type flag 0x2000): the monster bursts when struck; next to the party all six places take 6d6, save type 1
   for half; then it dies. The picture effect (`0x22D19`) is not ported.
 
+
+## 21. Camp: resting
+
+Unit at `0x67680` (memory address). Port `tools/eotb2/camp.ts`, harness `rules_oracle/camp.py` (160 made-up states;
+monsters' turns, flight, questions, keys and drawing are stubbed and recorded). **Confirmed** for these states unless
+marked.
+
+- Member record: `+0x39` and `+0x89` are two lists of 80 bytes, mage spells and priest spells. A positive byte is a
+  spell held, a negative one waits for a rest. A rest turns it positive.
+- Spell table at segment `0x39A6`: 25 bytes an entry, the name pointer first; priest entries follow at `+0x339`.
+  The other fields are not decoded.
+- No rest at all when `[0x6DE1]` is set; level 3 shows a scene instead. A rest is broken off when, after five turns of
+  the monsters, one of them not in mode 8 stands within one square.
+- A step is a sixth of an hour. Each step every member (fed, conscious) counts up from `0x30`; a list entry at index
+  `i` is reached after `i / 10` (priest, needs a holy symbol, item type 0x1E) or `i / 6` (mage, needs a book, type
+  0x1D) further steps. One spell a step, then the count starts again. Listed types come from the code; that the items
+  are symbol and book is read from the program's use of them (**hypothesis** as names).
+- Healing while resting (asked once): cures are priest spells 3, 16 and 20 (1d8, 2d8+1, 3d8+3), cast on the member
+  with the fewest hit points and then prayed for again. A cure still waiting holds up all later healers.
+- Each hour the clock gains `0x7FF8`; a poisoned member takes 10. Every eighth hour a paladin gets spell 28 back and
+  a hurt, fed member gains one hit point. Every twenty-fourth hour an unfed member loses one and the player is asked
+  whether to go on. The test for a ring that saves food is compiled so that a rest costs no food.
+- After a rest of more than four hours the program calls `0x6869A` (a story event, **code** only, not ported).
+
+Not read or not ported: memorise, pray and scribe (unit `0x65020`), the camp's windows and drawing, save and load from
+the camp.

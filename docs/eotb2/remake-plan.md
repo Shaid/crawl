@@ -117,6 +117,12 @@ shooting, then spells and camp.
 Things in flight, throwing, shooting from the quiver, the upper-view throw, script throws, their drawing, the
 knocked-out thing and the bursting monster (`dosvga/game-rules.md` § 20). Saves are version 9. Next: spells and camp.
 
+## Round 9: resting (2026-12-26)
+
+Resting hour by hour equals the program on made-up state (`camp.ts`, game-rules section 21); R rests in the remake.
+The status line is shown in capitals, as the program's 6x6 font has it (the line's font is not traced). Camp windows,
+memorising and casting are next.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

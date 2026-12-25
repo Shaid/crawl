@@ -35,6 +35,9 @@ export function present(g: Game, c: number, ask = 1): number {
   if (ask & 2) r &= hp > -10 && !stone ? 1 : 0;
   if (ask & 4) r &= hp > 0 && !stone ? 1 : 0;
   if (ask & 8) r &= g.u8(m + CH.flags) & 0xc ? 0 : 1;
+  if (ask & 0x10) r &= g.u8(m + CH.flags) & 2 ? 0 : 1;
+  if (ask & 0x20) r &= g.u8(m + CH.flags) & 4 ? 0 : 1;
+  if (ask & 0x40) r &= g.u8(m + 0x25) ? 1 : 0;
   return r;
 }
 

@@ -376,6 +376,22 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     expect([g.u8(0xcc5c), g.s8(0xe608 + 0x14e)]).toEqual([0, -4]);
   });
 
+  it('a rest brings back the spells that wait and heals, hour by hour, and the clock moves', async () => {
+    const { st } = await meet(), g = st.g;
+    for (let k = 0; k < M.count; k++) g.w16(M.base + M.size * k + 2, 0);        // nobody to break it
+    for (let b = 0; b < 1024; b++) g.w16(g.block(b) + 4, g.u16(g.block(b) + 4) & ~7);
+    const rec = (i: number) => 0x71ca + 14 * i, m = 0xe608;
+    const holy = Array.from({ length: 599 }, (_, k) => k + 1).find(i => g.u8(rec(i) + 4) === 0x1e)!;
+    g.w16(m + 0xdd + 2 * 8, holy);
+    g.w8(m + 0x89, -5 & 0xff);                                                   // a prayer that waits
+    g.w16(m + 0x1b, g.s16(m + 0x1d) - 3);
+    g.w8(m + 0x25, 100);
+    g.w8(0x3262 + 3 * g.s8(m + 0x22), 2);                                        // its first class prays
+    const tick = st.tick, events = engine.step(st, [{ kind: 'rest' }]);
+    expect([g.s8(m + 0x89), g.s16(m + 0x1d) - g.s16(m + 0x1b), st.tick > tick + 0x7ff8]).toEqual([5, 0, true]);
+    expect(events.filter(e => e.type === 'message').some(e => e.type === 'message' && e.text.includes('prayed for'))).toBe(true);
+  });
+
   it('a monster comes to the party and strikes it; the hit shows and passes', async () => {
     const { world, st, i } = await meet(), g = st.g;
     const far = () => distance(monster(g, i).at, g.u16(B.party));

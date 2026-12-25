@@ -12,6 +12,7 @@ import { createTables } from './create-render.ts';
 import type { CreateTables } from '../create-draw.ts';
 import type { DrawCall } from '../party-draw.ts';
 import { buttonRect, decorationRects, DOORWAY, drawCompass, drawObjects, inside, setupView, type DrawOp } from '../scene.ts';
+import { restSteps } from '../camp.ts';
 import { flyingStep, landFlying, throwHand } from '../flight.ts';
 import { CH, floorClick, H, linkLevelItems, loadItems, nicheClick } from '../items.ts';
 import { monsterAttack } from '../blow.ts';
@@ -53,7 +54,7 @@ interface Snapshot { d: Uint8Array; script: Uint8Array; left: Record<string, Uin
 class Ask extends Error {}
 export type Eotb2Cmd =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' } | { kind: 'turn'; dir: 'left' | 'right' }
-  | { kind: 'click' } | { kind: 'press'; x: number; y: number; right?: boolean } | { kind: 'use'; member: number; hand: number } | { kind: 'answer'; n: number } | { kind: 'name-key'; key: string };
+  | { kind: 'click' } | { kind: 'press'; x: number; y: number; right?: boolean } | { kind: 'use'; member: number; hand: number } | { kind: 'answer'; n: number } | { kind: 'name-key'; key: string } | { kind: 'rest' };
 export type Eotb2Event = { type: 'message' | 'unported' | 'error'; text: string } | { type: 'blocked' };
 export interface Eotb2View {
   level: number; wallSet: string; x: number; y: number; facing: number;
@@ -184,6 +185,11 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         else if (name === 'print' && [0x5571, 0x3951, 0x396a, 0x5d31].includes(args[0]!)) say(text(world.ds, args[0]!).replace(/[\r\n]+/g, ' ').trim());
         else if (name === 'item.other') skipped('using that is not in the remake yet');
         else if (name === 'spell.end') return 0;                                       // no spells on the members yet
+        else if (name === 'camp.learnt') say(`${memberName(st, args[0]!)} has ${args[2] ? 'prayed for' : 'memorised'} a spell.`);
+        else if (name === 'camp.healed') say(`${memberName(st, args[0]!)} heals ${memberName(st, args[1]!)}.`);
+        else if (name === 'camp.message') say(args[0] === 0x2b ? 'The party is healed.' : text(world.ds, args[0]!).replace(/[\r\n]+/g, ' ').trim());
+        else if (name === 'camp.dream') skipped('a rest on this level brings a scene of its own');
+        else if (name === 'camp.after') return 0;                          // a story event after a long rest: not ported
         else if (name === 'member.disarm') {                          // the program's two lines around the thing's name
           const at = CH.records + CH.size * args[0]!, rec = 0x71ca + 14 * args[1]!;
           const thing = st.g.names[st.g.u8(rec + (st.g.u8(rec + 2) & 0x40 ? 1 : 0))] ?? '';
@@ -269,12 +275,33 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     st.create = null;
     st.members = done === 'made' ? 'made' : newParty(st.g, st.world.save, st.world.far);
   };
+  /**
+   * Rest until there is nothing left to gain. The camp's windows are not ported, so its questions are answered here:
+   * heal and go on, but do not rest a poisoned party and stop when somebody starves
+   */
+  const camp = (st: Eotb2State) => {
+    const g = st.g, say = (text: string) => st.events.push({ type: 'message', text });
+    g.w32(CLOCK, st.tick);
+    setupView(g, g.u16(B.party), g.u16(B.dir) & 3);
+    const steps = restSteps(g, (b, f) => scripted(st, b, f), () => false);
+    let r = steps.next(false), hours = 0;
+    while (!r.done) {
+      if ('hours' in r.value) hours = r.value.hours;
+      else if (r.value.ask === 0x3b) say('Somebody is poisoned: the party does not rest.');
+      else if (r.value.ask === 0x2f) say('Somebody is starving: the rest ends.');
+      r = steps.next('ask' in r.value && (r.value.ask === 0x28 || r.value.ask === 0x29));
+      if (hours > 24 * 30) break;                                            // nothing here rests for a month
+    }
+    st.tick = g.u32(CLOCK);
+    say(`Rested ${hours} ${hours === 1 ? 'hour' : 'hours'}${r.done && r.value ? ', and were disturbed' : ''}.`);
+  };
   const act = (st: Eotb2State, c: Eotb2Cmd): void => {
     const g = st.g, script = (b: number, f: number) => run(g, b, f);
     if (c.kind === 'move') { if (!g.move(c.dir, script)) st.events.push({ type: 'blocked' }); }
     else if (c.kind === 'turn') g.turn(c.dir);
     else if (c.kind === 'click') g.click(script);
     else if (c.kind === 'name-key') return;
+    else if (c.kind === 'rest') camp(st);
     else if (c.kind === 'use') use(st, c.member, c.hand);
     else if (c.kind === 'press') {
       st.pointer = { x: c.x, y: c.y };
