@@ -215,74 +215,14 @@ while sp < len(src):
             copy count bytes from position
 ```
 
-### A second, distinct Amiga-only codec (`loadSpecialAmigaCPS`) — bonus finding
+### A second Amiga codec: not used by the user's files
 
-Not one of this pass's requested items, but discovered while tracing
-Amiga `.INF`-equivalent level loading and worth recording: some Amiga
-files are **not** LCW at all. `Screen_EoB::loadSpecialAmigaCPS`
-(`graphics/screen_eob_amiga.cpp:62-154`) implements a second, unrelated
-compression scheme — a **backwards-reading bit-level LZ variant with an
-XOR checksum**, reading both the compressed input and the decompressed
-output from high addresses down to low:
-```cpp
-// graphics/screen_eob_amiga.cpp:36-60 (bit reader) + 62-154 (decoder)
-// input header: u32 BE inSize, u32 BE outSize, u32 BE chk (running XOR checksum, must == 0 at end)
-// reads a 32-bit "code" register 1 bit at a time, refilling 4 bytes (BE) from
-// `pos -= 4` whenever exhausted -- both pos (input) and dst (output) count DOWN
-```
-Used for: the Amiga equivalent of `readLevelFileData`'s DOS `.INF` LCW
-branch (`engine/scene_eob.cpp:144-145`, gated on
-`s->readSint32BE() + 12 == s->size()`), `TEXT.CPS`
-(`engine/eobcommon.cpp:1406,1721,1972`), and as an EOB2-Amiga-German
-fallback for `.CPS` files whose header size doesn't match the normal LCW
-convention (`graphics/screen_eob.cpp:492-499,516-517` — "some localized
-versions... simply check for certain file names which aren't actual CPS
-files"). Also carries its own 32-colour palette (64 raw bytes, Amiga
-12-bit RGB, loaded via the same `loadAmigaPalette` as VCN) **before** the
-compression header, but only when a size-check fails
-(`screen_eob_amiga.cpp:75-79`) — "unlike normal CPS files these files
-never have more than one palette" (source comment).
+Some Amiga releases (other languages) are said to pack a few files with a second scheme that reads backwards and
+carries a checksum, its header holding a packed size 12 below the file size. No file in `data/eotb/amiga/` has such a
+header (all 12 `LEVELn.INF` and `TEXT.CPS` are ordinary LCW), so nothing here needs it.
 
-**Implemented and tested (2026-08-29), but unverifiable against real
-corpus data.** Ported byte-for-byte to `tools/eotb/decode-special-cps.ts`
-(`usesSpecialAmigaCodec()` implementing the exact
-`stream.readSint32BE() + 12 === stream.size()` gate the outer call sites
-use, and `decodeSpecialAmigaCps()` implementing the bit reader + decode
-loop). Working through the bit-reader arithmetic by hand established that
-each refilled 32-bit word contributes exactly **31** usable bits, not 32
-— the 32nd `readNextBit()` call against any freshly-loaded word always
-lands on the `val === 0` refill branch and its own extracted bit is
-discarded, regardless of the word's actual top-bit value (documented in
-the file's module doc).
-
-Verification:
-- **Whole-corpus gate scan** (`tools/eotb/__tests__/eotb-special-cps.test.ts`):
-  ran `usesSpecialAmigaCodec()` against every file in `data/eotb/amiga/`
-  including all 12 `LEVELn.INF` and `TEXT.CPS` — **zero matches**. Every
-  one of these files has an ordinary `compType=4` Kyra-bitmap (LCW) header
-  instead, confirming this EOB1 (English) Amiga corpus never takes this
-  branch — consistent with the source's own comment that it's chiefly an
-  EOB2-Amiga-German fallback path. Same honest-negative shape as
-  `eotb1-amiga-dec-verify`'s "no `.DEC` file exists in this corpus either."
-- **Hand-built synthetic test vector**, since no real file exercises the
-  codec: a 16-byte file (`inSize=4, outSize=1`) with one compressed word
-  chosen bit-by-bit (worked out by hand from the decode loop's own branch
-  structure) to drive the literal-byte path and emit exactly `0x41` (`'A'`),
-  with the header `chk` field set so the format's own self-check (running
-  XOR checksum, `error("checksum error")` in the source) lands on exactly
-  0 at EOF. This exercises the bit reader and the literal-byte decode path
-  for real. A second test confirms a deliberately-corrupted checksum is
-  correctly rejected. The match-copy branches (`code<2`/`code===2`/
-  `code===3`) remain ported-from-source only, with no oracle available in
-  this corpus to exercise them — labelled **source-confirmed, not
-  data-verified** for those specific branches.
-- 5/5 tests passing in `tools/eotb/__tests__/eotb-special-cps.test.ts`.
-
-This closes the *implementation* half of `eotb1-amiga-special-cps-codec`
-(a working, tested decoder exists and is committed) while leaving the
-*real-file verification* half an honest negative — there is no `TEXT.CPS`
-or any other file in this project's data directory that actually needs
-this codec.
+> **Removed (2026-12-25):** a decoder for it taken from another project's source, and this section's pseudocode. If a
+> file ever needs it, write one from that release's executable.
 
 ### Image Data
 
@@ -918,46 +858,13 @@ palette already used for wall rendering — no separate decoration palette).
 
 ## EOBDATA.SAV — Save game (confirmed, ported, byte-exact verified — 2026-08-29)
 
-**`eotb1-amiga-savegame-port` closed.** The full record layout below was
-ported to `tools/eotb/decode-savegame.ts` (`decodeSavegame`) and verified
-against the real `data/eotb/amiga/EOBDATA.SAV` (33,107 bytes): the decoder
-throws unless its cursor lands **exactly** on EOF after walking every
-character record, party field, INF-processor flag state, all 500 item
-slots, all 12 per-level temp-data blocks, and the 6 `EoBItemType`
-overrides — and it does, with **zero residue**. Along the way it decoded
-plausible, semantically correct content with no further oracle needed:
-4 active party members with legible AD&D-style names (`ALLABAR`, `ARIEL`,
-`VALANAU`, `TENMIYANA`), in-range HP (`cur <= max` for every character and
-every decoded monster-in-play record), party at dungeon level 1, and
-exactly 1 of 12 level temp-data slots flagged active (`hasTempDataFlags =
-0x0001`), matching a party that has only ever visited level 1.
+The Amiga file (33,107 bytes) closes exactly on this layout: the six character records, the party fields, 52 bytes of
+script state (12 `u32` flags and one more), 500 item records of 14 bytes, **12** level blocks of 2,040 bytes and six item
+types. The remake reads the DOS file (33,101 bytes) with its own code, from the routine in `EOB.EXE`
+(`tools/eotb/remake/play.ts`).
 
-**One confirmed discrepancy from a literal reading of the ScummVM
-source, resolved empirically.** `readOriginalSaveFile`'s per-level
-temp-data loop is written as `for (i = 0; i < numParts + 1; i++)` with
-`numParts = 12` for EOB1 (13 fixed 2040-byte blocks). Walking the real
-file with 13 blocks overshoots it by exactly one block (2040 bytes);
-walking it with **12** blocks (`numParts`, not `numParts + 1`) lands the
-cursor on the file's last byte exactly. Every other section (character
-records, item table, the 6 `EoBItemType` overrides) verified size-exact
-against the literal source reading with no adjustment needed — this
-discrepancy is isolated to that one loop bound. See
-`tools/eotb/decode-savegame.ts`'s module doc for the full byte-accounting
-derivation that pinned this down (each of: character-record size,
-party-field size, INF-processor state size, and the item table's 14-byte-
-per-record layout, cross-checked field-by-field against the source before
-concluding the loop bound itself was the discrepancy, not a miscounted
-field elsewhere).
-
-Also newly load-bearing for this decode: `EoBInfProcessor::loadState`
-(`script/script_eob.cpp:215-220`) for the `origFile`+EOB1 case reads **no**
-`_preventRest` byte (unlike EOB2/non-`origFile`), then exactly 12 `u32`
-flags, then one more `u32` merged into `_flagTable[17]` — 52 bytes total,
-not documented anywhere before this pass since it sits between the
-already-documented party fields and the item table.
-
-Tests: `tools/eotb/__tests__/eotb-savegame.test.ts` (4 tests, real-file-
-gated — skips cleanly if the corpus file isn't present).
+> **Removed (2026-12-25):** the reader for the Amiga file, which was taken from another project's source and used only by
+> its test.
 
 ### Original text (superseded by the above, kept for the historical
 record of what this item looked like before this pass)
