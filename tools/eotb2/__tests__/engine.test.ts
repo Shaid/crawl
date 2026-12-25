@@ -314,23 +314,39 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     throw new Error('no monster with three open squares in front of it');
   };
 
-  it('a monster comes to the party and strikes at it, which is said and does nothing', async () => {
+  it('a monster comes to the party and strikes it; the hit shows and passes', async () => {
     const { world, st, i } = await meet(), g = st.g;
     const far = () => distance(monster(g, i).at, g.u16(B.party));
     expect(far()).toBe(3);
     const seen = engine.view(st).ops.filter(o => o.op === 'shape').length;
     expect(seen).toBeGreaterThan(0);
     const hp = () => Array.from({ length: 6 }, (_, c) => g.s16(0xe608 + 0x159 * c + 0x1b));
-    const before = hp(), log: string[] = [];
-    for (let t = 0; t < 600; t++) log.push(...engine.step(st, []).flatMap(e => (e.type === 'unported' ? [e.text] : [])));
+    const before = hp();
+    let marked = false;
+    for (let t = 0; t < 1500; t++) {
+      engine.step(st, []);
+      marked ||= engine.view(st).panel.some(c => c.op === 'shape' && c.shape.kind === 'splat');
+    }
     expect(far()).toBe(1);
-    expect(log.some(t => t.includes('strikes at you'))).toBe(true);
-    expect(hp()).toEqual(before);
+    expect(marked).toBe(true);
+    expect(hp().some((h, c) => h < before[c]!)).toBe(true);
     // its square is taken: the party cannot step onto it
     expect(g.passable(g.u16(B.party), g.u16(B.dir))).toBe(0xffff);
     const back = engine.restore(world, engine.save(st));
     expect([...back.g.d.subarray(M.base, M.base + M.size * M.count)]).toEqual([...g.d.subarray(M.base, M.base + M.size * M.count)]);
     expect(engine.view(back).ops).toEqual(engine.view(st).ops);
+  });
+  it('the game is over when nobody stands: the shell is told and nothing moves any more', async () => {
+    const { st } = await meet(), g = st.g;
+    for (let c = 0; c < 6; c++) g.w16(0xe608 + 0x159 * c + 0x1b, 1);
+    expect(engine.over!(st)).toBe(false);
+    let t = 0;
+    for (; t < 20000 && !engine.over!(st); t++) engine.step(st, []);
+    expect(engine.over!(st)).toBe(true);
+    expect(engine.view(st).over).toContain('fallen');
+    const was = [st.tick, g.u16(B.party), g.u16(B.dir)];
+    engine.step(st, [{ kind: 'move', dir: 'back' }, { kind: 'turn', dir: 'right' }]);
+    expect([st.tick, g.u16(B.party), g.u16(B.dir)]).toEqual(was);
   });
   it('a level left and entered again has its monsters where they were', async () => {
     const { st, i, level } = await meet(), g = st.g;

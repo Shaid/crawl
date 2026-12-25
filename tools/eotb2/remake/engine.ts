@@ -13,6 +13,8 @@ import type { CreateTables } from '../create-draw.ts';
 import type { DrawCall } from '../party-draw.ts';
 import { buttonRect, decorationRects, DOORWAY, drawCompass, drawObjects, inside, setupView, type DrawOp } from '../scene.ts';
 import { CH, floorClick, H, linkLevelItems, loadItems, nicheClick } from '../items.ts';
+import { monsterAttack } from '../blow.ts';
+import { closePage, present, recalcArmor } from '../party.ts';
 import { M, noticeAll, runMonsterTimers, T, TIMERS, WANDER } from '../monsters.ts';
 import { installShapes2, loadLevel2, scriptData, type Shape } from './level.ts';
 import { run, S } from './script.ts';
@@ -24,6 +26,7 @@ export interface Eotb2Gfx { pages: Record<string, Uint8Array>; dats: Record<stri
 export interface Eotb2World { tables: CreateTables; /** `TEXT.DAT`: the conversations' texts */ talkText: Uint8Array | null; /** `EOBDATA0.SAV`, when the user has one */ save: Uint8Array | null; far: (segment: number, offset: number) => number; gfx: Eotb2Gfx | null; items: Uint8Array; itemTypes: Uint8Array; ds: Uint8Array; start: { level: number; block: number; dir: number }; levels: LevelFile[] }
 export interface Eotb2State {
   world: Eotb2World; g: Game2; events: Eotb2Event[]; log: string[]; tick: number; /** when the door timer next runs */ due: number;
+  /** when each member's hit mark goes (0: none) */ marks: number[];
   /** squares (walls and flags, 6 bytes each) of the levels that have been left, by `level.sub` */
   left: Record<string, Uint8Array>;
   /** who the party is: the saved game's, one made here, or stand-ins */
@@ -56,6 +59,8 @@ export interface Eotb2View {
   doorAhead: 'open' | 'closed' | 'moving' | null;
   buttons: Record<number, { x: number; y: number; w: number; h: number }>;
   log: string[];
+  /** set when nobody is left standing: only a saved or a new game goes on */
+  over: string | null;
   /** the icon of the item on the pointer (a cell of ITEMICN), null when it is empty */
   held: number | null;
   /** 0 the party panel, 1 a member's carried things, 2 the figures; and the program's drawing calls for it */
@@ -104,8 +109,15 @@ const b64 = (a: Uint8Array) => btoa(Array.from(a, c => String.fromCharCode(c)).j
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
 export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null = null): Engine<Eotb2World, Eotb2State, Eotb2Cmd, Eotb2Event, Eotb2View> {
+  /** nobody is in the party and above 0 hit points (the remake's test; the program's own was not traced) */
+  const fallen = (st: Eotb2State) => !st.create && [0, 1, 2, 3, 4, 5].every(c => !present(st.g, c, 5));
+  const memberName = (st: Eotb2State, c: number) => {
+    let t = '';
+    for (let i = CH.records + CH.size * c + 2; st.g.u8(i) && t.length < 11; i++) t += String.fromCharCode(st.g.u8(i));
+    return t || 'A member';
+  };
   const fresh = (world: Eotb2World): Eotb2State => {
-    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, left: {}, shapes: new Map(), pointer: null, members: 'saved', create: null, talk: [], cursor: 0, asked: null, replay: { answers: [], next: 0, skip: { messages: 0, talk: 0 }, made: { messages: 0, talk: 0 } } } as unknown as Eotb2State;
+    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, marks: [0, 0, 0, 0, 0, 0], left: {}, shapes: new Map(), pointer: null, members: 'saved', create: null, talk: [], cursor: 0, asked: null, replay: { answers: [], next: 0, skip: { messages: 0, talk: 0 }, made: { messages: 0, talk: 0 } } } as unknown as Eotb2State;
     const header = (p: number) => st.shapes.get(p) ?? { h: 0, w: 0 };
     /** does the pointer touch what the handler asks about? A key (no pointer) always does */
     const hit = (name: string, args: number[]) => {
@@ -154,7 +166,13 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         } else if (name === 'timer.on') st.due = st.tick + DOOR_TICKS;
         else if (name === 'level.load') change(st, args[0]!, args[1]!);
         else if (name === 'monsters.update') noticeAll(st.g);
-        else if (name === 'monsters.attack') skipped('a monster strikes at you: fighting is not in the remake yet');
+        else if (name === 'monsters.attack') monsterAttack(st.g, args[0]!);
+        else if (name === 'char.timer') st.marks[args[0]! & 0xff] = st.tick + args[1]!;                // only the hit mark (6) so far
+        else if (name === 'member.die') st.events.push({ type: 'message', text: `${memberName(st, args[0]!)} has fallen.` });
+        else if (name === 'member.special') skipped(`a monster's special touch (poison, paralysis or stone) is not in the remake`);
+        else if (name === 'member.disarm') skipped('a monster that knocks a thing from a hand is not in the remake');
+        else if (name === 'armor.end') recalcArmor(st.g, args[1]!);
+        else if (name === 'page.close') closePage(st.g);
         else if (name === 'monsters.cast') skipped('a monster would cast a spell: that is not in the remake yet');
         else if (name.startsWith('skip:')) skipped(`${name.slice(5)}: not in the remake`);
         else if (name.startsWith('hit')) return hit(name, args) ? 1 : 0;
@@ -307,11 +325,13 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       st.events = [];
       try {
         for (const c of cmds) {
+          if (fallen(st)) break;
           if (st.create) make(st, c);
           else if (st.talk.length) converse(st, c);
           else if (c.kind !== 'answer') attempt(st, c, snapshot(st), [], { messages: 0, talk: 0 });
         }
-        if (!st.talk.length && !st.create) {
+        if (!st.talk.length && !st.create && !fallen(st)) {
+          for (let c = 0; c < 6; c++) if (st.marks[c] && st.tick >= st.marks[c]!) { st.marks[c] = 0; st.g.w8(CH.records + CH.size * c + 0x14d, 0); }
           if (++st.tick >= st.due) { st.g.doorStep(); st.due = st.tick + DOOR_TICKS; }
           monsters(st);
         }
@@ -342,18 +362,20 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         doorAhead: !(flags & 8) ? null : flags & 0x10 ? 'open' : flags & 0x20 ? 'closed' : 'moving',
         buttons: Object.fromEntries(Object.keys(PAD).map(i => [Number(i), button(st.world.ds, Number(i))])),
         log: [...st.log],
+        over: fallen(st) ? 'The party has fallen. Load a saved game or start again.' : null,
       };
     },
+    over: st => fallen(st),
     save(st) {
       // a game saved at a question is saved as it was before the command, with what is needed to ask again
       const a = st.asked, from = a?.before ?? { d: st.g.d, left: st.left, log: st.log, due: st.due };
       const data = KEPT.map(([at, n]) => b64(from.d.subarray(at, at + n)));
       const left = Object.fromEntries(Object.entries(from.left).map(([k, v]) => [k, b64(v)]));
       const asked = a ? { cmd: a.cmd, answers: a.answers, waiting: st.talk.length } : null;
-      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 7, create: st.create, members: st.members, tick: st.tick, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk }));
+      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 7, create: st.create, members: st.members, marks: st.marks, tick: st.tick, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; members: Eotb2State['members']; create: creation.Making | null; tick: number; due: number; log: string[]; data: string[]; left: Record<string, string>; talk: Talk[]; asked: { cmd: Eotb2Cmd; answers: number[] } | null };
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; members: Eotb2State['members']; create: creation.Making | null; tick: number; marks?: number[]; due: number; log: string[]; data: string[]; left: Record<string, string>; talk: Talk[]; asked: { cmd: Eotb2Cmd; answers: number[] } | null };
       if (s.game !== 'eotb2' || s.v !== 7) throw new Error('not an EOB2 save of this version');
       const st = fresh(world);
       s.data.forEach((d, i) => st.g.d.set(unb64(d), KEPT[i]![0]));
@@ -361,6 +383,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       shapes(st, world.levels[st.g.u16(B.level) - 1]!.inf, st.g.u16(B.sub));
       st.left = Object.fromEntries(Object.entries(s.left).map(([k, v]) => [k, unb64(v)]));
       st.members = s.members;
+      st.marks = s.marks ?? [0, 0, 0, 0, 0, 0];
       st.tick = s.tick;
       st.due = s.due;
       st.log = s.log;
@@ -388,7 +411,9 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         { area: 'Monsters: records, types, timer intervals as a level is entered', grade: 'harness' },
         { area: 'Monsters in the view', grade: 'harness', note: 'draw calls; no pixels compared, the variants\' colours are from the code' },
         { area: 'Monsters\' turn: noticing, moving, turning, doors, places on a square', grade: 'harness', note: 'on made-up monsters' },
-        { area: 'Fighting both ways, monsters\' spells, drops, experience', grade: 'open', note: 'a monster beside the party does nothing and the log says so' },
+        { area: 'A monster\'s attack: whom it picks, hit, damage, a member\'s fall', grade: 'harness', note: 'on made-up members; the mark is the panel\'s own, timed in shell ticks' },
+        { area: 'Special touches (poison, paralysis, stone), knocking a thing from a hand', grade: 'open', note: 'said in the log, not applied' },
+        { area: 'The party\'s blows, monsters\' spells, drops, experience', grade: 'open' },
         { area: 'Items on the floor and in niches: the files, the lists, their pictures', grade: 'harness', note: 'draw calls; no pixels compared' },
         { area: 'Picking up and putting down on the floor and in niches', grade: 'harness' },
         { area: 'Throwing, things in flight', grade: 'open' },

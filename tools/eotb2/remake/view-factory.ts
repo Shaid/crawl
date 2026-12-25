@@ -105,8 +105,12 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       };
       const box = (x: number, y: number, w: number, h: number, colour: string) => { c.fillStyle = colour; c.fillRect(x * k, y * k, w * k, h * k); };
       box(0, 177, 320, 23, '#000');
-      const lines = [...v.log, 'No fighting, spells or camp yet.'].slice(-3);
+      const lines = [...v.log, 'You cannot strike back yet; no spells or camp.'].slice(-3);
       lines.forEach((t, i) => text(t, 4, 178 + 7 * i, i === lines.length - 1 ? '#aaa' : '#fff', 6));
+      if (v.over) {
+        box(0, 121, 320, 29, '#000');
+        text(v.over, 8, 132, '#fff', 7);
+      }
       if (v.talk) {
         box(0, 121, 320, 79, '#000');
         const words = v.talk.text.split(/\s+/).filter(Boolean), rows = [''];

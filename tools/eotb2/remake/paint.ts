@@ -9,7 +9,7 @@ export interface PartyArt { pages: Record<string, Uint8Array>; font: Uint8Array 
 const W = 320, H = 200;
 
 /** page, column and row in pixels, size of a shape the program cuts from a picture */
-function cut(art: PartyArt, s: ShapeRef): [string, number, number, number, number] | null {
+function cut(art: PartyArt, s: ShapeRef): [string, number, number, number, number] {
   if (s.kind === 'icon') return ['ITEMICN', (s.icon % 20) * 16, Math.floor(s.icon / 20) * 16, 16, 16];
   if (s.kind === 'portrait') {
     const n = art.portraits[s.member] ?? 0;
@@ -18,7 +18,7 @@ function cut(art: PartyArt, s: ShapeRef): [string, number, number, number, numbe
   if (s.kind === 'skull') return ['DECORATE', 0, 88, 32, 32];
   if (s.kind === 'down') return ['DECORATE', 32, 88, 32, 32];
   if (s.kind === 'disabled') return ['DECORATE', 64, 88, 32, 16];
-  return null;                                                    // the mark of a blow: there is no combat
+  return ['THROWN', 128, 72, 40, 24];                              // the mark of a blow (0x68ED3)
 }
 
 /** `work` is the page the program keeps INVENT.CPS on: the backgrounds of the boxes lie in its bottom rows and the

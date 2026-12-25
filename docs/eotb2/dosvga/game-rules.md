@@ -281,3 +281,22 @@ The `.INF` data's monsters are placed on a fresh entry; the script instructions 
 and mark monsters. A level left and entered again keeps its records (the remake's own storing, not the program's).
 A question a script asks while run by a monster's step is not asked (remake).
 
+## 18. A monster's attack (2026-12-26)
+
+Port `tools/eotb2/blow.ts`, oracle `rules_oracle/blow.py` (600 made-up cases, harness).
+
+- `0x1AEAD`: the party's heading and the monster's facing pick one of four columns (DS:3096), the monster's quarter a
+  half (DS:30D6; from the middle a roll). The six members of that order (DS:30A6) are tried: in the party, above -10,
+  not stone. A member with effect bit 0x100 or 0x40 is passed over 15 times in 20. The first one is attacked; a type
+  with flag 0x4000 goes on to the next.
+- `0x1AD07`: the type's attacks (count at type +6, dice at +7) are each rolled to hit; the sum is the damage.
+- `0x1AC62`: d20 against type +1 less the armour class; -2 each for effect bits 0x800 and 0x10, -1 for DS:6DDC bit
+  0x8000; 20 always hits. **As compiled, the caller passes the number of the attack where the member's number belongs**,
+  so attack 0, 1, 2 is tried against the armour class of member 0, 1, 2, whoever is struck.
+- With damage: type flag 0x80 knocks a thing from a hand three times in four (`0x1CBE5`); flags 0x10, 0x20, 0x8000 are
+  the special touches (`0x20B26`: poison, paralysis, stone). Neither routine is ported.
+- `0x209FC`: hit points less the damage, the mark at +0x14D (a timer of 18 ticks removes it); at -10 the member is
+  dead. The mark is the red shape at (128, 72), 40 x 24, of `THROWN.CPS`, drawn by the panel routine.
+- Remake: the game is over when no member of the party is above 0 and free of stone (the program's own test was not
+  traced).
+

@@ -100,6 +100,12 @@ Records, types and timers, the monsters in the view and their turn (`dosvga/game
 party does nothing and the log says so. Compressed pictures of type 3 are unpacked now (`tools/eotb/remake/extract.ts`
 `unpack`). Saves are version 7. Next: fighting both ways, drops and experience.
 
+## Round 6: monsters strike (2026-12-26)
+
+A monster's attack, the hit mark, a member's fall and the end of the game (`dosvga/game-rules.md` § 18). The party
+cannot strike back yet. Next: the party's blows (right click on a hand, F and G), monster death with drops,
+experience; then throwing.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).
