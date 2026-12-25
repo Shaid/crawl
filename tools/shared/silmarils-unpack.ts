@@ -1,3 +1,4 @@
+// Based in part on alis (https://github.com/maestun/alis), Copyright 2023 Olivier Huguenot, Vadim Kindl; MIT licence: see alis-LICENSE.txt
 /**
  * Silmarils "ALIS" engine script/resource depacker — the compression codec
  * used by every `.DO`/`.CO` file in the Ishar trilogy and Crystals of

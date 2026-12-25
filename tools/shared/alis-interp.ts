@@ -1,3 +1,4 @@
+// Based in part on alis (https://github.com/maestun/alis), Copyright 2023 Olivier Huguenot, Vadim Kindl; MIT licence: see alis-LICENSE.txt
 /**
  * A tiny, scoped ALIS bytecode interpreter built on top of `alis-disasm.ts`.
  *

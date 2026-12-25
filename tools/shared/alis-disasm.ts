@@ -1,3 +1,4 @@
+// Based in part on alis (https://github.com/maestun/alis), Copyright 2023 Olivier Huguenot, Vadim Kindl; MIT licence: see alis-LICENSE.txt
 /**
  * Minimal ALIS bytecode reader (Silmarils "ALIS" VM, platform.version 20/21 —
  * Ishar 1/2 era, Amiga). Scoped per the task brief: NOT a general-purpose
