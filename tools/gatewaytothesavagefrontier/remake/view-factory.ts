@@ -2,6 +2,7 @@
  * The shell picture at the game's own size: the screen of game-screen.ts (the
  * game's frame and font) with the 3D view, or the picture a script shows, in it.
  */
+import { combatColours, shown } from '../palette.ts';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { LevelView, type ViewData } from '../level-view.ts';
 import { fromBase64, type GameJson, type PictureJson } from './data.ts';
@@ -17,6 +18,7 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
   const json: GameJson = world.game.json;
   const view3d = new LevelView(data);
   const indexed = (set: Record<string, PictureJson>) => Object.fromEntries(Object.entries(set).map(([k, p]) => [k, { width: p.width, height: p.height, pixels: fromBase64(p.pixels) }]));
+  const exeData = fromBase64(json.exeData);
   const art: ScreenArt = {
     tiles: fromBase64(json.screen.tiles), font: fromBase64(json.screen.font),
     combat: { ground: indexed(json.combat.ground), monsters: indexed(json.combat.monsters), heads: indexed(json.combat.heads), bodies: indexed(json.combat.bodies) },
@@ -73,8 +75,10 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
     const screen = composeScreen(art, v, typed);
     spots = screen.spots;
     const rgba = new Uint8ClampedArray(SCREEN.width * SCREEN.height * 4);
+    // the combat screen has its own palette (screen mode 0)
+    const palette = v.fight ? shown(combatColours(exeData, v.fight)) : data.palette;
     screen.pixels.forEach((colour, i) => {
-      const [r, g, b] = data.palette[colour] ?? [0, 0, 0];
+      const [r, g, b] = palette[colour] ?? [0, 0, 0];
       rgba.set([r, g, b, 255], i * 4);
     });
     c.imageSmoothingEnabled = false;

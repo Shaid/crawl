@@ -811,9 +811,13 @@ Grade code, not compared with the running game.
   same place; both +64 when the size letter at `A4-0x5DE5 + +0x148` is `T`.
   Colours are replaced through the 12 indices at `A4-0x6DBA` by the record's
   `+0x149..+0x14E` and `+0x1AB..+0x1B0`.
-- Palette: the dungeon screen palette, whose colour 0 is dark blue; floor tiles
-  that are all 0 therefore show blue. **Hypothesis**: no palette change for
-  combat was found, but the running game was not seen.
+- Palette (**correction**: not the dungeon view's): the set-up selects screen
+  mode 0 (`0x1603E` -> `0x2AD80` -> `0x41ABA`, code). Its table is
+  A4-`0x7494`, in which `0x10028` sets colour 0, the ground, and colour 13
+  (**confirmed**, `oracle/palette.py`): outdoors brown `C07030` and blue
+  `0000A0`; in a dungeon grey `303030` and `F050F0`; with area word `0x4CF7`
+  set blue `0000A0` and `F050F0`. Modes: 0 `-7494`, 1 `-7434`, 2 `-73D4`,
+  3 `-7374` (dungeon view), 4 `-7314` (map).
 
 ## 19. Combat: spells (2026-12-25)
 
@@ -997,13 +1001,29 @@ current member and party word `0x7EA8` above 0 (the classes taught there);
 "begin adventuring" needs area word `0x4CFD` to be 0; loading is not offered
 with a party. The actions behind the lines are not ported.
 
-### 23.3 Training hall (**code**, read only, not ported)
+### 23.3 Training hall (**confirmed**, `oracle/training.py`; corrects the earlier read of it)
 
-`0x2595A`: status `+0x19A` must be 0; 1,000 gold (`0x25868`), from another
-member if the current one is short; per class (levels `+0x10A`, 7 classes) a
-race and ability limit (switch at `0x25A6A`), the class's level limit
-(`0x460A2`) and the experience table `A4-0x67BE` (0x82 bytes a class); one
-class at a time, the one with the highest requirement, and experience above the
-next level but one is cut. The new level runs `0x45186` (saves `0x44E5A`,
-`0x454FA`, thief skills `0x4580C`, attacks), hit points `0x257A6` (two rolls,
-the better) plus constitution `0x23288`, and a spell to learn (`0x3123E`).
+`0x2595A` run whole with `0x45186` and every routine under it (2,500 made-up
+characters, made-up tables) equals `training.ts`; the spell list `0x3C8A8`
+kind 4 in 200 cases.
+
+- Order: status `+0x19A` must be 0; **then** the fee of 1,000 gold: short of
+  it, another member is picked to pay, before the character is looked at.
+  Then the class checks, a yes/no, payment (`0x25868`), the level.
+- The class loops run over 8 entries (the eighth has no name).
+- Table A4-`0x67BE`: a row of 0x82 bytes per class, 13 experience longs then 13
+  levels of spells a day (6 bytes each); paladin, ranger and magic-user spell
+  tables are later rows' (`-0x6604`, `-0x6582`, `-0x6500`).
+- Per class: level limit (`0x460A2`), race and ability limit (`0x25A6A`),
+  experience for the next level. One class goes up at a time, the one with the
+  highest requirement (it uses the last class's level, the game's slip).
+  Experience above the level after next is cut, even when training is refused.
+- A level runs `0x45186`: attacks, spells a day and spells known, saves,
+  thief skills; hit points are two rolls, the better, plus constitution,
+  divided by the number of classes; a magic-user (or ranger above 8) then picks
+  one spell.
+- The fee check rounds the purse up and the payment cuts coin counts to 16
+  bits, so five coin kinds can fall short; the game then takes from the words
+  after them. **Deliberate change**: we stop at the fifth.
+- Not compared: the screens and their order of text, which member the game's
+  picker offers.

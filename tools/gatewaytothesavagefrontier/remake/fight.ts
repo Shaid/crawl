@@ -663,6 +663,9 @@ export interface Figure {
 }
 
 export interface FightView {
+  /** where it is fought: the ground's colour goes by it */
+  dungeon: boolean;
+  flooded: boolean;
   /** picture numbers of the ground, 7 x 7 row by row, -1 off the field */
   ground: number[];
   /** those in the window: place in squares and the pictures that make them */
@@ -714,6 +717,7 @@ export function fightView(f: Fight, json: GameJson): FightView {
   const at = (f.asking === 'aim' || f.asking === 'target') && f.target >= 0 ? f.fighters[f.target] : f.actor >= 0 ? f.fighters[f.actor] : null;
   const me = f.actor >= 0 ? f.fighters[f.actor] : null;
   return {
+    dungeon: !f.wild, flooded: !!f.words.noMissiles,
     ground, figures,
     mark: at ? { x: at.x - v.x, y: at.y - v.y } : null,
     panel: me ? { name: nameIn(f, me), hp: me.record[0x1a9], ac: sheetValues(me.record).armourClass, hands: me.weapon ? 'armed' : '' } : null,

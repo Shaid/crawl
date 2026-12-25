@@ -112,8 +112,15 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
         cmd = { kind: 'key' };
       } else if (wait.kind === 'key') cmd = { kind: 'key' };
       else if (wait.kind === 'party') {
-        count(`(the party menu${wait.options?.includes('Train') ? ', a training hall' : ''})`);
-        cmd = { kind: 'choose', index: (wait.options?.length ?? 1) - 1 };
+        const o = wait.options ?? [];
+        const w = s.wait as { page: string };
+        if (w.page === 'agree') count('(training offered)');
+        if (w.page === 'learn') count('(a spell learnt)');
+        if (w.page !== 'menu') cmd = { kind: 'choose', index: w.page === 'agree' ? 0 : pick(o.length) };
+        else {
+          count(`(the party menu${o.includes('Train') ? ', a training hall' : ''})`);
+          cmd = { kind: 'choose', index: pick(o.length) };
+        }
       }
       else if (wait.kind === 'fight') {
         const o = wait.options ?? [];

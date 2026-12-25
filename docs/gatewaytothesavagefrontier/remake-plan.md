@@ -76,7 +76,7 @@ by the game's own command, so it is in the save as it is in the game's.
 - **Shop, vault and treasure menus** are ours (`remake/trade.ts`): taking
   coins takes as many of one kind as the member can carry, and no amount is
   typed. The money and item rules are the game's (data-structure 20).
-- **Parts not ported** (training, a companion joining) show a "not in the remake yet" wait; Return goes on as if it were
+- **Parts not ported** (a companion joining, most party menu actions) show a "not in the remake yet" wait; Return goes on as if it were
   over. Monsters are dropped, nobody is hurt, no words change.
 - Our own random numbers; our own words on the character and camp pages.
 
@@ -194,8 +194,11 @@ and turning on it.
 
 The monsters' set-up equals the game's (data-structure 23.1): outdoor fights
 are as hard as the data makes them. A script's party menu now offers "Go on",
-and "Train" where the game would (training itself is not ported). Outdoor fights
-draw the game's outdoor ground tiles (before: the dungeon's).
+and "Train" where the game would. Training is the game's (data-structure 23.3),
+with our pages: who pays, yes or no, the spell. Outdoor fights draw the game's
+outdoor ground tiles in the combat palette (brown ground; before: the dungeon's
+tiles on blue).
 
-**Next:** training (23.3), then a companion joining, then routine 0x80F.
+**Next:** a companion joining, then routine 0x80F, then the other party menu
+actions.
 
