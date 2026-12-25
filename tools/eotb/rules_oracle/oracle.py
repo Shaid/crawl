@@ -78,7 +78,7 @@ class Emu:
         uc.reg_write(UC_X86_REG_CS, cs)
         uc.reg_write(UC_X86_REG_IP, ip)
 
-    def run(self, addr, args, pokes, script=b'', rets=(), keep=False):
+    def run(self, addr, args, pokes, script=b'', rets=(), keep=False, until=None):
         """far call of `addr` with word args; returns (ax, writes, calls)"""
         uc = self.uc
         if not keep:   # keep: a second call on the memory the first one left
@@ -101,7 +101,7 @@ class Emu:
         uc.reg_write(UC_X86_REG_CS, seg)
         uc.reg_write(UC_X86_REG_EFLAGS, 2)
         self.written, self.calls, self.rets, self.count = set(), [], list(rets), 0
-        end = SENTSEG * 16 + SENT
+        end = SENTSEG * 16 + SENT if until is None else until      # `until`: a stretch of a routine, run to there
         uc.emu_start(seg * 16 + ofs, end, count=getattr(self, "limit", 4000000))
         if (uc.reg_read(UC_X86_REG_CS) << 4) + uc.reg_read(UC_X86_REG_IP) != end:
             raise RuntimeError('did not return')

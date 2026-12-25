@@ -258,7 +258,11 @@ export const WALL_HANDLERS: Record<number, (g: Game, block: number, side: number
 export function clickWall(g: Game, run: Run): number {
   g.w16(A.clickFlags, 0x40);
   const dir = g.u16(A.dir);
-  const b = g.step(g.u16(A.party), (dir << 24) >> 24);
+  return hitWall(g, g.step(g.u16(A.party), (dir << 24) >> 24), dir, run);
+}
+
+/** 222e:0896: the wall face that looks back along `dir`, hit with the click flags already set (a hand, a thing in flight) */
+export function hitWall(g: Game, b: number, dir: number, run: Run): number {
   const side = (dir ^ 2) & 0xffff;
   const wall = g.s8(g.block(b) + side);
   const type = g.s8(A.wallSpecial + wall);

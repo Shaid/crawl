@@ -4,6 +4,7 @@
  * points of a level). Compared with the original under Unicorn (`rules_oracle/chars.py`);
  * docs/eotb/dosvga/game-rules.md section 12.
  */
+import { refreshTimers } from './spells.ts';
 import { A, type Game } from './rules.ts';
 import { damageChar, TIMERS, visible } from './monsters.ts';
 
@@ -13,6 +14,16 @@ const due = (_: Game, ch: number, i: number) => (chr(ch) + 0xad + 4 * i) & 0xfff
 const code = (_: Game, ch: number, i: number) => (chr(ch) + 0xd5 + i) & 0xffff;
 const s8 = (v: number) => (v << 24) >> 24;
 
+/** 2414:0c2d: a member's clocks of one kind are struck out (a cure drops the poison's or a spell's) */
+export function dropTimer(g: Game, ch: number, what: number): void {
+  const c = chr(ch);
+  for (let i = 0; i < SLOTS; i++) {
+    if (g.s8(c + 0xd5 + i) !== (what << 16) >> 16) continue;
+    g.w8(c + 0xd5 + i, 0);
+    g.w32(c + 0xad + 4 * i, 0);
+  }
+  refreshTimers(g);
+}
 /** 2414:05a4 */
 export function setTimer(g: Game, index: number, active: number): void {
   const t = TIMERS.base + TIMERS.size * index;

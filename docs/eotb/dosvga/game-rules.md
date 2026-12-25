@@ -484,3 +484,46 @@ the party's square. It makes no sound itself but lets out the one stored last, s
 of the pass that asked for it, not one request late (`EotbMixer.flush`). Just before it, on levels 1 to 3, sound `1Eh` is
 asked for at the party's block + roll(1, 12, -1) whenever the clock passes `fc5a`, which is then set to the clock +
 18 x roll(1, 10, 3). Not in the remake yet (`eotb1-remake-ambient`): it draws on the game's own generator.
+
+## 22. The main loop and the host-call census (round 17)
+
+The loop is file `0xE39E`-`0xE43D`. Before the first pass (`0xE35A`) the clock of the first background sound is rolled
+(DS:FC5A). Each pass:
+
+| Step | Call | Engine |
+|------|------|--------|
+| input | near `0xE33C` -> `0xE26D`: nine key commands (steps, turns, a hand, and shortcuts at `0xDDB7` / `0xE076`) | the player's commands; the two shortcuts are not matched to the remake's presses (code) |
+| timers, then the script timer | 2414:04e7 -> 18e6:1410 | `runTimers`, `scriptTimer` (harness) |
+| view redraw if DS:DF4C | 3116:005c | the view, drawn by the host |
+| background sound | `0xE3BE` | `loop.ts` `ambientSound` (harness) |
+| let a stored sound out | 277d:00f3(0) | the player's `flush` |
+| turning of undead | 1d1c:0a43 | `loop.ts` `turnUndead` (harness) |
+
+- **Background sound** (*harness*): levels 1 to 3; when DS:FC5A is behind the clock it is set 18 x (1d10+3) ticks on and
+  sound 1Eh is asked for at the block `party + 1d12 - 1`.
+- **Turning** (*harness*): levels 2 and 7, a monster on the block ahead, a member who is present, above 0 hit points,
+  not held, a cleric or paladin (two levels less) holding a holy symbol in a hand. One d20 per pass against the row of
+  DS:3618 by the monster's kind and the level (to 14): -1 destroys (100 damage), a die at or above the number sends it
+  away. Each monster is tried once (flag 0x10). The original passes many times in a tick and the die is cast on each;
+  the engine passes once a tick, so the generator does not run in step with the original there.
+
+### Host calls
+
+Every name a port asks its host for is now answered or listed as drawing only; `__tests__/host-calls.test.ts` checks it.
+The census found calls the engine dropped that carry rules:
+
+| Call | Routine | Was lost |
+|------|---------|----------|
+| `2414:0d63` | things in flight, after the party's step | they moved only on their own timer |
+| `wall.hit` | 222e:0896, the wall click | thrown things and spells never worked a switch or button |
+| `level.leave` | 65e5:19f7 (*harness*) | a level was stored with poses and a half-open door; items in flight were lost |
+| `timer.drop` | 2414:0c2d (*harness*) | a cured character's clocks stayed |
+| `char.unhide` | 1ef3:12a1 (code) | invisibility outlasted an attack |
+| `party.check` | 1de8:093b (code) | a fallen party played on; now the game ends with the program's line |
+| `text.show` with a fixed string | 2de7:060a | one monster's announcement |
+| `spell.flash` | 1ef3:06e7 (code) | one state bit |
+
+Left to drawing or the machine, judged from the code and not compared: `text.open` / `text.close`, `print.color`,
+`char.page`, `char.flash`, `food.redraw`, `spell.cone`, `spell.impact`, `screen.*`, `2aad:0480` (input). The wall
+table's types 7 to 9 have null handlers in the program and no level uses them.
+

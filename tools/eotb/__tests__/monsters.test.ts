@@ -7,7 +7,9 @@ import { Game } from '../rules.ts';
 import * as mon from '../monsters.ts';
 import { useHand } from '../combat.ts';
 import { breakItem } from '../items.ts';
-import { createMonster } from '../level.ts';
+import { createMonster, leaveLevel } from '../level.ts';
+import { dropTimer } from '../chars.ts';
+import { ambientSound, loopStart, turnUndead } from '../loop.ts';
 import { readDataSegment } from '../remake/exe.ts';
 
 const exe = resolve(__dirname, '../../../data/eotb/dosvga/EOB.EXE');
@@ -24,6 +26,11 @@ const ops: Record<string, (g: Game, call: (n: string, ...a: number[]) => void, .
   useHand: (g, _, c, h) => useHand(g, c!, h!),
   breakItem: (g, _, c) => breakItem(g, c!),
   damageChar: (g, _, c, n) => mon.damageChar(g, c!, n!),
+  turnUndead: g => { turnUndead(g); },
+  ambient: g => ambientSound(g),
+  leaveLevel: g => leaveLevel(g),
+  dropTimer: (g, _, ch, what) => dropTimer(g, ch!, what!),
+  loopStart: g => loopStart(g),
   createMonster: (g, _, ...a) => createMonster(g, ...(a as [number, number, number, number, number, number, number, number, number, number])),
   timers: (g, call) => mon.runTimers(g, (_fn, arg) => { call('timer', arg); }, () => { call('script.timer'); }),
   scriptTimer: (g, call) => mon.scriptTimer(g, (b, f) => call('run', b, f)),
@@ -48,7 +55,7 @@ function check(v: Vector): string {
   for (let i = 0; i < 0xfe00; i++) if (want[i] !== d[i]) return `byte ${i.toString(16)}: ${d[i]} != ${want[i]}`;
   // the remake's own two calls stand for the original's message texts and for the uses that are not ported
   const texts = v.port[0] === 'useHand' ? ['text.show', 'item.other', 'msg.classCannot', 'game.end2'] : ['game.end2'];
-  const a1 = calls.filter(c => !texts.includes(c[0])).map(key).join(';'), a2 = broke(v.calls).filter(c => !texts.includes(c[0])).map(key).join(';');
+  const a1 = calls.filter(c => !texts.includes(c[0])).map(key).join(';'), a2 = (v.port[0] === 'turnUndead' ? v.calls : broke(v.calls)).filter(c => !texts.includes(c[0])).map(key).join(';');
   return a1 === a2 ? '' : `calls ${a1} != ${a2}`;
 }
 /**
@@ -62,7 +69,7 @@ function broke(calls: [string, number[]][]): [string, number[]][] {
   const msg: [string, number[]] = ['msg.broke', [build![1][2]!, (build![1][4]! - 0xf582) / 0xf3, item![1][0]!]];
   return [...calls.slice(0, at), msg, ...calls.slice(at + 4)];
 }
-const UNITS = ['breaking', 'turn', 'melee', 'damage', 'char', 'sched', 'stimer', 'attack', 'create'];
+const UNITS = ['breaking', 'turn', 'melee', 'damage', 'char', 'sched', 'stimer', 'attack', 'create', 'undead', 'ambient', 'leave', 'drop'];
 const failures = (u: string) => load(u).map((v, i) => [i, check(v)] as const).filter(f => f[1]);
 
 describe.skipIf(!have)('EOB1 scheduler, monsters and damage equal the original code', () => {
@@ -89,6 +96,11 @@ describe.skipIf(!have)('EOB1 scheduler, monsters and damage equal the original c
     ['no strength bonus to damage', 'attack', d => d.fill(0, 0x345c, 0x345c + 26)],
     ['every weapon one damage stronger', 'attack', d => { for (let i = 0; i < 9; i++) d[0x8dd0 + 14 * i + 0xd] = d[0x8dd0 + 14 * i + 0xd]! + 1; }],
     ['the level trigger is never of the third kind', 'stimer', d => { if (d[0xf51b] === 3) d[0xf51b] = 0; }],
+    ['things in flight are spells', 'leave', d => { for (let i = 0; i < 10; i++) if (d[0xdd2c + 18 * i] === 1) d[0xdd2c + 18 * i] = 2; }],
+    ['a clock of another kind', 'drop', d => { for (let c = 0; c < 6; c++) for (let i = 0; i < 10; i++) if (d[0xf580 + 0xf3 * c + 0xd5 + i] === 8) d[0xf580 + 0xf3 * c + 0xd5 + i] = 0xde; }],
+    ['nothing is undead', 'undead', d => { for (let t = 0; t < 22; t++) d[0x1a4a + 27 * t] = d[0x1a4a + 27 * t]! & ~4; }],
+    ['the turning table one level on', 'undead', d => d.set(d.slice(0x3619, 0x3619 + 14 * 16), 0x3618)],
+    ['a level more has the background sound', 'ambient', d => { d[0xfbc8] = d[0xfbc8]! + 1; }],
     ['no block holds a monster', 'create', d => { for (let b = 0; b < 1024; b++) d[0xb894 + 9 * b + 4] = d[0xb894 + 9 * b + 4]! & 0xf8; }],
   ];
   for (const [name, unit, f] of cases) {

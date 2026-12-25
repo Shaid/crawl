@@ -130,6 +130,29 @@ function infRecords(inf: Uint8Array): number {
 
 /** what the original keeps of a level that is left (65e5:0fd1): the four walls of every block and the 30 monsters */
 export interface StoredLevel { walls: Uint8Array; monsters: Uint8Array }
+/**
+ * 65e5:19f7, before a level is stored: monsters drop their pose, things in flight come to rest (an item stays where it
+ * is) and spells in flight end, and a door caught moving finishes at once.
+ */
+export function leaveLevel(g: Game): void {
+  for (let i = 0; i < 30; i++) g.w8(A.monsters + 0x1c * i + 0xa, 0);
+  for (let i = 0; i < 10; i++) {
+    const o = 0xdd2c + 0x12 * i;
+    if (g.u8(o) === 1) {
+      const p = 0x8dd0 + 14 * g.u16(o + 8) + 5;
+      g.w8(p, g.u8(p) & 3);
+      g.w8(o, 0);
+    }
+    if (g.u8(o) === 2) g.w8(o, 0);
+  }
+  if (!g.u8(A.doorTimer + 0xf)) return;
+  const p = g.block(g.u16(A.doorTimer + 0xc)), dir = g.u8(A.doorTimer + 0xe);
+  const wall = () => g.s8(A.wallFlags + g.s8(p + side));
+  const side: number = g.u8(A.wallFlags + g.s8(p)) & 8 ? 0 : 1;
+  while (!(wall() & 0x30)) { g.w8(p + side, g.u8(p + side) + dir); g.w8(p + side + 2, g.u8(p + side + 2) + dir); }
+  g.w8(A.doorTimer + 0xf, 0);
+}
+
 export const storeLevel = (g: Game): StoredLevel => ({
   walls: Uint8Array.from({ length: 4096 }, (_, i) => g.u8(A.blocks + 9 * (i >> 2) + (i & 3))),
   monsters: g.d.slice(A.monsters, A.monsters + 0x348),

@@ -38,7 +38,7 @@ const fit = (g: Game, ch: number, what: number) => !(what & 1 && !(g.u8(chr(ch) 
 
 // ---- levels, saves ----------------------------------------------------------------------------------------------
 /** 1a72:007b: which of a character's (up to three) classes is `want`, or -1 */
-const classPlace = (g: Game, cls: number, want: number) => [0, 1, 2].find(i => g.s8(0x35d4 + 4 * cls + i) === want) ?? -1;
+export const classPlace = (g: Game, cls: number, want: number) => [0, 1, 2].find(i => g.s8(0x35d4 + 4 * cls + i) === want) ?? -1;
 /** 1ef3:0498 */
 export function mageLevel(g: Game, ch: number): number {
   if (g.u16(V.scroll)) return 9;
@@ -204,7 +204,7 @@ function reachable(g: Game, ch: number, block: number): number {
   return -1;
 }
 /** 18e6:17fd with 18e6:1775: the monsters of a block: all of them, or the one in a quarter, or the nearest to it */
-function monstersAt(g: Game, block: number, pos: number, dir: number, all: number, pick: number): number[] {
+export function monstersAt(g: Game, block: number, pos: number, dir: number, all: number, pick: number): number[] {
   const here: number[] = [];
   for (let i = 0; i < 30; i++) if (g.u16(mon(i) + 2) === block) here.push(i);
   if (all) return here;

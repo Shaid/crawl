@@ -4,20 +4,21 @@
  * commands, level changes, the calls the rules make into unported code (turned into events), save and view.
  * Monsters move and strike (`../monsters.ts`), the party strikes back (`../combat.ts`), casts (`../spells.ts`), camps (`../camp.ts`) and is made at the start of a new game (`../create.ts`).
  */
+import { ambientSound, loopStart, turnUndead } from '../loop.ts';
 import type { Engine, FileSet } from '../../remake/engine';
-import { A, Game, clickWall, decorationHit } from '../rules.ts';
+import { A, Game, clickWall, decorationHit, hitWall } from '../rules.ts';
 import { run } from '../script.ts';
 import * as items from '../items.ts';
 import { drawObjects, setupView, type DrawOp } from '../scene.ts';
 import { bookAt, buttonRect, targetAt, CHARS, installShapes, shrunk, loadItems, partyFromSave, pressAt, wallTakes, standInParty, type Press, type Shape } from './play.ts';
 import type { Gfx } from './levels.ts';
-import { loadLevel, restoreLevel, storeLevel, createMonster } from '../level.ts';
+import { loadLevel, restoreLevel, storeLevel, createMonster, leaveLevel } from '../level.ts';
 import { flyingStep, flyingUpdate, launch } from '../missiles.ts';
 import * as spells from '../spells.ts';
 import { eat, heal, status } from '../use.ts';
 import { damageChar, distance } from '../monsters.ts';
 import { handFree, useHand } from '../combat.ts';
-import { charFire, charTimer, hunger, partyExperience, ring, shuffle } from '../chars.ts';
+import { charFire, charTimer, hunger, partyExperience, ring, shuffle, dropTimer } from '../chars.ts';
 import { monsterTurn, noticeAll, relocate, runTimers, scriptTimer, TIMER_FN } from '../monsters.ts';
 import { readDataSegment, readStart } from './exe.ts';
 import { actMeeting, meetingView, resumeMeeting, startMeeting, type Meeting, type MeetingView } from './meeting-screen.ts';
@@ -63,6 +64,8 @@ export interface EotbState {
   pending: number | null; meeting: Meeting | null;
   /** the last scene has run: the original leaves the program here, so nothing more is taken */
   won: boolean;
+  /** the game's own end when nobody is left standing; a saved game takes it up again */
+  lost: boolean;
   /** where the mouse stands while a press is being worked */
   pointer: { x: number; y: number } | null;
   /** what only the picture shows for a few ticks: a monster's attack pose, or its flash when hit; not saved */
@@ -118,7 +121,7 @@ export interface EotbView {
 }
 
 /** calls that only draw, or feed code the engine does not have: silently ignored */
-const SILENT = new Set(['text.open', 'text.close', 'print.color', 'objects.update', 'char.page', 'char.unhide', 'food.redraw', 'wall.hit', 'char.flash', 'timer.drop', 'spell.flash', 'spell.cone', 'spell.impact', 'party.check', 'text.build', 'text.show', '2414:0d63', '2aad:0480', 'screen.closeA', 'screen.closeB', 'screen.fade', 'screen.draw', 'level.leave']);
+const SILENT = new Set(['text.open', 'text.close', 'print.color', 'objects.update', 'char.page', 'food.redraw', 'char.flash', 'spell.cone', 'spell.impact', 'text.build', 'text.show', '2aad:0480', 'screen.closeA', 'screen.closeB', 'screen.fade', 'screen.draw']);
 
 const b64 = (a: Uint8Array) => { let s = ''; for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]!); return btoa(s); };
 const unb64 = (s: string): Uint8Array => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -165,7 +168,22 @@ function host(st: () => EotbState) {
       // the niche is one of the wall click's handlers (type 10): it works with the click's flags set
       if (name === 'wall.special10') return items.nicheClick(g, args[0]!, args[1]! & 3, script);
       if (name === 'monster.throw' || name === 'object.throw') return launch(g, args[0]! << 16 >> 16, args[1]!, args[2]!, args[3]! & 0xff, args[4]! & 0xff, args[5]! & 0xff);
-      if (name === 'objects.update') { flyingUpdate(g); return 0; }
+      // the same routine under its two names: after a monster's turn and after the party's step (2414:0d63)
+      if (name === 'objects.update' || name === '2414:0d63') { flyingUpdate(g); return 0; }
+      if (name === 'wall.hit') { hitWall(g, args[0]!, args[1]!, script); return 0; }      // a thing in flight strikes a face
+      if (name === 'level.leave') { leaveLevel(g); return 0; }
+      if (name === 'timer.drop') { dropTimer(g, args[0]!, args[1]!); return 0; }
+      if (name === 'char.unhide') { g.w16(args[0]! + 0xe3, g.u16(args[0]! + 0xe3) & 0xfffb); return 0; }   // 1ef3:12a1
+      // 1de8:093b: nobody is left standing
+      if (name === 'party.check') {
+        if (!s.lost && [0, 1, 2, 3, 4, 5].every(c => !(g.u8(A.chars + 0xf3 * c + 1) & 1) || g.s8(A.chars + 0xf3 * c + 0x1b) <= 0)) {
+          s.lost = true;
+          ev.push({ type: 'message', text: dsText(g, 0x5543) });
+        }
+        return 0;
+      }
+      // a line the program keeps whole (one built first has been said by 'text.build')
+      if (name === 'text.show' && args[0] !== 0xfe6e) { ev.push({ type: 'message', text: dsText(g, args[0]!) }); return 0; }
       // spells
       if (name === 'monster.spell') { spells.launch(g, args[0]!, args[1]!, args[2]!, args[3]!, args[4]!); return 0; }
       if (name === 'attack.absorbed') return spells.absorb(g, args[0]!) ? 1 : 0;
@@ -186,6 +204,7 @@ function host(st: () => EotbState) {
         }
         return 0;
       }
+      if (name === 'turn.flash' || name === 'spell.flash') { g.w16(0x849e, g.u16(0x849e) & 0xfffd); return 0; }     // the rest of 1ef3:06e7 draws
       if (name === 'monster.flash') { const i = Math.round((args[0]! - A.monsters) / 0x1c); s.anim.push({ monster: i, pose: 0, from: g.u32(A.clock), until: g.u32(A.clock) + 4 }); return 0; }
       if (name === 'char.status') { status(g, args[0]!, args[1]!, args[2]!, args[4]!, args[5]!, args[6]!, args[7]!); return 0; }
       if (name === 'damage.a') { heal(g, args[0]!, args[1]! << 16 >> 16); return 0; }
@@ -265,7 +284,7 @@ const shapeSize = (st: EotbState) => (n: number) => st.shapes.get(st.g.u32(0xefd
 
 function fresh(world: EotbWorld): EotbState {
   const g: Game = new Game(host(() => st), world.ds.slice());   // the host reads `st` only when a rule calls out
-  const st: EotbState = { g, events: [], stored: {}, world, names: [], shapes: new Map(), log: [], party: 'none', anim: [], book: null, pick: false, camp: null, slot: null, create: null, cursor: 0, createKeys: false, swap: null, info: false, rest: null, pending: null, meeting: null, won: false, pointer: null };
+  const st: EotbState = { g, events: [], stored: {}, world, names: [], shapes: new Map(), log: [], party: 'none', anim: [], book: null, pick: false, camp: null, slot: null, create: null, cursor: 0, createKeys: false, swap: null, info: false, rest: null, pending: null, meeting: null, won: false, lost: false, pointer: null };
   return st;
 }
 
@@ -442,6 +461,10 @@ function tick(st: EotbState, runner: (b: number, f: number) => void): void {
     else if (fn === TIMER_FN.flying) { flyingStep(g); redraw(g); }
     // the screen's blinking and the teleporter's shimmer do not run
   }, () => { if (g.u8(g.block(0) + 4) & 0x20) scriptTimer(g, runner); });
+  // the rest of the main loop's pass (0xE3BE-0xE43D): the background sound, the request that lets a stored sound out
+  // (the player's `flush`), the turning of undead
+  ambientSound(g);
+  turnUndead(g);
   hp().forEach((v, c) => {
     if (v < before[c]!) st.events.push({ type: 'message', text: `${memberName(g, c)} takes ${before[c]! - v} damage.` });
   });
@@ -609,9 +632,10 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
     step(st, cmds) {
       const g = st.g, runner = (b: number, f: number) => run(g, b, f);
       st.events = [];
-      if (st.won) return st.events;
+      if (st.won || st.lost) return st.events;
       try {
-        for (const c of cmds) act(st, c, runner);
+        if (!st.create && !g.u32(0xfc5a)) loopStart(g);      // once, before the loop's first pass
+      for (const c of cmds) act(st, c, runner);
         if (st.meeting) { /* the game waits for the meeting */ }
         else if (!st.camp && !st.create) tick(st, runner);  // the game waits while the camp or the creation is open
         else restTick(st);
@@ -636,12 +660,12 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
         runs.push([i, b64(d.subarray(i, j))]);
         i = j;
       }
-      return new TextEncoder().encode(JSON.stringify({ v: 8, meeting: st.meeting && { n: st.meeting.n, answers: st.meeting.answers, top: st.meeting.top }, camp: st.camp, create: st.create, cursor: st.cursor, swap: st.swap, info: st.info, level: st.g.u16(A.level), runs, stored: st.stored, log: st.log, party: st.party, pick: st.pick, won: st.won }));
+      return new TextEncoder().encode(JSON.stringify({ v: 8, lost: st.lost, meeting: st.meeting && { n: st.meeting.n, answers: st.meeting.answers, top: st.meeting.top }, camp: st.camp, create: st.create, cursor: st.cursor, swap: st.swap, info: st.info, level: st.g.u16(A.level), runs, stored: st.stored, log: st.log, party: st.party, pick: st.pick, won: st.won }));
     },
     restore(world, bytes) {
       const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; runs: [number, string][]; stored: EotbState['stored']; log: string[]; party: EotbState['party']; pick: boolean; camp: CampScreen | null; create: CreateScreen | null; cursor: number;
   /** the creation screens are being worked by the keys, so the remake marks the line the next press would take */
-  createKeys: boolean; swap: number | null; info: boolean; meeting: { n: number; answers: number[]; top: number } | null; won?: boolean };
+  createKeys: boolean; swap: number | null; info: boolean; meeting: { n: number; answers: number[]; top: number } | null; won?: boolean; lost?: boolean };
       if ((s.v !== 7 && s.v !== 8) || !world.levels[s.level - 1]) throw new Error('unknown EOB1 save');
       const st = fresh(world);
       // the records themselves are in the save; only the names are read again
@@ -652,6 +676,7 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
       st.party = s.party;
       st.pick = s.pick;
       st.won = !!s.won;
+      st.lost = !!s.lost;
       st.rest = null;
       st.camp = s.camp && (s.camp.at === 'rest' || s.camp.at === 'ask') ? { at: 'menu' } : s.camp;
       st.create = s.create && s.v === 7 ? { at: 'pick' } : s.create;   // v7 kept a party half made another way

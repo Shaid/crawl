@@ -224,10 +224,100 @@ def u_create(r):
     args = [r.randrange(4), block, r.randrange(5), r.randrange(4), r.choice(TYPES), r.randrange(4), r.randrange(8), r.randrange(3), r.choice([0, 1, 5]), r.choice([0, 3])]
     return dict(addr='18e6:1505', args=args, pokes=p, port=['createMonster', *args])
 
+def u_undead(r):
+    """the loop's last call: clerics and paladins turning what stands ahead on levels 2 and 7"""
+    p, party, group, n = world(r)
+    d = r.randrange(4)
+    ahead = (party + (-32, 1, 32, -1)[d]) & 0x3ff
+    p += [w16(0xfbcc, d), poke(0x1790, 0xe0, 1, 0x20, 0xff), w16(0xfbc8, r.choice([2, 7, 2, 7, 1, 3, 8]))]
+    p.append(poke(0x35d4, *[r.choice([0, 1, 2, 4, 0xff]) for _ in range(64)]))
+    p.append(poke(0x3618, *[r.choice([0xff, 0xff, 1, 5, 10, 15, 20, 21]) for _ in range(14 * 16)]))
+    for t in sorted(set(TYPES)):
+        p.append(poke(0x1a3b + 27 * t + 0xf, r.choice([4, 4, 4, 0, 5, 1]), 0))
+        p.append(poke(0x1a3b + 27 * t + 0x19, r.randrange(12)))
+    for i in range(1, 6):
+        p.append(poke(0x8dd0 + 14 * i + 4, i))
+        p.append(poke(0xa9f0 + 16 * i + 0xe, r.choice([6, 6, 1, 0]), 0))
+    for c in range(6):
+        base = 0xf580 + 0xf3 * c
+        p.append(poke(base + 0x20, r.randrange(12)))
+        p.append(poke(base + 0x24, r.randrange(0, 18), r.randrange(0, 18), r.randrange(0, 18)))
+        p.append(poke(base + 0x77, *le(r.choice([0, 1, 2, 3])), *le(r.choice([0, 0, 4, 5]))))
+    block = [0, 0, 0, 0]
+    here = 0
+    for i in range(1, r.randrange(1, 8)):
+        p.append(poke(0x8a82 + 28 * i + 2, *le(ahead)))
+        p.append(poke(0x8a82 + 28 * i, r.choice(TYPES)))
+        p.append(poke(0x8a82 + 28 * i + 4, r.randrange(4)))
+        p.append(poke(0x8a82 + 28 * i + 0x16, r.choice([0, 0, 0, 0x10, 8])))
+        p.append(poke(0x8a82 + 28 * i + 0xe, r.choice([1, 30, 99, 101, 250]), 0))
+        here += 1
+    p.append(poke(0xb894 + 9 * ahead, *block, min(here, 7) | r.choice([0, 0, 8]), 0, 0, 0, 0))
+    if r.random() < 0.7:
+        p.append(poke(0xa9c8, *le(ahead)))
+    return dict(addr='1d1c:0a43', args=[], pokes=p, port=['turnUndead'])
+
+# the background sound and the roll before the loop's first pass are stretches of the main loop, not routines
+LOOP = lambda file: 0x10000 + file - 0x2800
+
+def u_ambient(r):
+    now = r.choice([100, 0x1fffe, 70000])
+    at = now + r.randint(-3, 1)
+    party = r.randrange(1024)
+    p = [w16(0x8492, now & 0xffff), w16(0x8494, now >> 16), poke(0xfc5a, *le32(at)), w16(0xfbc8, r.choice([0, 1, 2, 3, 4, 5, 12])),
+         w16(0xfbca, party), w16(0x8784, r.randrange(65536)), w16(0x8786, r.randrange(65536))]
+    start = r.random() < 0.3
+    lin = LOOP(0xe35d if start else 0xe3be)
+    return dict(addr=f'{lin >> 4:x}:{lin & 15:x}', args=[], until=LOOP(0xe388 if start else 0xe42f), pokes=p, port=['loopStart' if start else 'ambient'])
+
+def u_leave(r):
+    """a level is left with monsters posed, things and spells in flight and perhaps a door moving"""
+    p, party, group, n = world(r)
+    for i in range(30):
+        p.append(poke(0x8a82 + 28 * i + 0xa, r.choice([0, 0, 1, 2])))
+    for i in range(10):
+        p.append(poke(0xdd2c + 18 * i, r.choice([0, 1, 1, 2])))
+        p.append(poke(0xdd2c + 18 * i + 8, *le(r.randrange(1, 60))))
+    for i in range(60):
+        p.append(poke(0x8dd0 + 14 * i + 5, r.randrange(256)))
+    b = r.randrange(1024)
+    # walls 1..8 are a door's steps; 5 or 8 ends it open, 1 closed
+    for w in range(1, 9):
+        p.append(poke(0x1903 + 8 + w, 0))
+    flags = {70: 0x28, 71: 0, 72: 0, 73: 0x10, 80: 0x20, 81: 8, 82: 8, 83: 0x18}
+    for w, f in flags.items():
+        p.append(poke(0x1943 + 8 + w, f))
+    d = r.choice([1, 0xff])
+    door = r.choice([True, False])
+    wall = r.choice([81, 82]) if door else r.choice([71, 72])
+    other = r.choice([0, 1])
+    walls = [wall if door == (s % 2 == 0) else r.choice([0, 1]) for s in range(4)]
+    if not door:
+        walls = [0, wall, 0, wall]
+    p.append(poke(0xb894 + 9 * b, *walls, 0, 0, 0, 0, 0))
+    p += [w16(0x5c74, b), poke(0x5c76, d, r.choice([0, 1, 1]))]
+    return dict(addr='65e5:19f7', args=[], pokes=p, port=['leaveLevel'])
+
+def u_drop(r):
+    p, party, group, n = world(r)
+    ch = r.randrange(6)
+    what = r.choice([-34 & 0xffff, 8, 7, -34 & 0xffff])
+    now = r.randrange(1000, 100000)
+    p += [w16(0x8492, now & 0xffff), w16(0x8494, now >> 16)]
+    for c in range(6):
+        base = 0xf580 + 0xf3 * c
+        p.append(poke(base + 1, r.choice([1, 1, 0, 3])))
+        for i in range(10):
+            p.append(poke(base + 0xd5 + i, r.choice([0, 0, 7, 8, -34 & 255, 3])))
+            p.append(poke(base + 0xad + 4 * i, *le32(r.choice([0, now + r.randrange(1, 5000)]))))
+    for c in range(16):
+        p.append(poke(0x5c08 + 16 * c, *le32(r.randrange(1 << 20)), *le32(r.randrange(1 << 20)), 0, 0, 0, r.choice([0, 1])))
+    return dict(addr='2414:0c2d', args=[ch, what], pokes=p, port=['dropTimer', ch, what])
+
 UNITS = dict(breaking=(u_break, 60), turn=(u_turn, 260), melee=(u_melee, 80), damage=(u_damage, 60), char=(u_char, 60), sched=(u_sched, 40), stimer=(u_stimer, 60),
-             attack=(u_attack, 500), create=(u_create, 80))
+             attack=(u_attack, 500), create=(u_create, 80), undead=(u_undead, 300), ambient=(u_ambient, 100), leave=(u_leave, 120), drop=(u_drop, 120))
 # the trigger unit 19c4:0630 and the timer list are units of their own: inside 2414:04e7 the former is stubbed
-STUB_EXTRA = {'sched': ('script.timer', '19c4:0630', 0), 'breaking': ('item.print', '1bd2:05b5', 1)}
+STUB_EXTRA = {'undead': ('turn.flash', '1ef3:06e7', 0), 'sched': ('script.timer', '19c4:0630', 0), 'breaking': ('item.print', '1bd2:05b5', 1)}
 
 def fresh():
     emu = Emu()
@@ -252,7 +342,7 @@ def main():
             v = unit(r)
             v['rets'] = [r.choice([0, 0, 1]) for _ in range(40)]
             try:
-                ax, writes, calls = emu.run(v.pop('addr'), v.pop('args'), v['pokes'], b'', v['rets'])
+                ax, writes, calls = emu.run(v.pop('addr'), v.pop('args'), v['pokes'], b'', v['rets'], until=v.pop('until', None))
             except (UcError, RuntimeError) as e:
                 failed += 1
                 why.append(str(e))
