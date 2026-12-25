@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  step, toggleDoor, windowOf, farCalls, nearCalls, renderView, blocks, toSeerFacing, toGameFacing,
+  step, windowOf, farCalls, nearCalls, renderView, blocks, toSeerFacing, toGameFacing,
   VIEW_W, VIEW_H, type PeriMap, type GameFacing, type ViewData,
 } from '../../perihelion/amiga/view-model.ts';
 import { MainProgram, readDungeons, readPalette, decodeLeaf, dataDir } from '../../perihelion/amiga/exe.ts';
@@ -54,14 +54,6 @@ describe('Perihelion movement / collision (synthetic)', () => {
     expect(step(c, 1, { x: 2, y: 1, facing: 3 }, 'back', { x: 1, y: 1 }).pose).toEqual({ x: 1, y: 1, facing: 3 });
     // a 3 elsewhere is an open door you walk through
     expect(step(c, 2, { x: 2, y: 1, facing: 3 }, 'fwd', { x: 1, y: 1 }).pose).toEqual({ x: 3, y: 1, facing: 3 });
-  });
-  it('use toggles the door ahead 2 <-> 3 and nothing else', () => {
-    const c = synth(['#+.']);
-    expect(toggleDoor(c, { x: 2, y: 0, facing: 1 })).toBe(true);
-    expect(c.cells[1]).toBe(3);
-    expect(toggleDoor(c, { x: 2, y: 0, facing: 1 })).toBe(true);
-    expect(c.cells[1]).toBe(2);
-    expect(toggleDoor(c, { x: 1, y: 0, facing: 1 })).toBe(false); // wall ahead
   });
   it('seer <-> game facing: game 0 (+y) is south, 2 (-y) north; bijection', () => {
     for (let f = 0; f < 4; f++) expect(toSeerFacing(toGameFacing(f))).toBe(f);

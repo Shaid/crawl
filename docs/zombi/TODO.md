@@ -2,9 +2,8 @@
 
 | ID | Status | Question (one line) | Evidence | Updated |
 |----|--------|---------------------|----------|---------|
-| zombi-ilieux-fields | open | Meaning of `i-lieux` bytes 6–8 and the 4x10 slot grid values (10..49); special exit values `F0`/`FA`/`1E` | amiga/data-structure.md § i-lieux | 2026-11-21 recon |
-| zombi-objects | open | `i-objets` (66 × 4 B) vs 67 `objet.seq` frames; sprite placement over location pictures | amiga/data-structure.md § i-objets | 2026-11-21 recon |
 | zombi-sys | deferred:low value | `zombi.sys` layout (game state; contains a re-strided copy of `plan`) | amiga/data-structure.md § Inventory | 2026-11-21 recon |
-
-| zombi-special-exits | open | Effects of exit values 0xFE (event 5), 0xFA (id 46), 0xF0 (36/39), 0x1E (59, unreachable); walker treats them as blocked | amiga/data-structure.md § Movement and compass | 2026-11-21 walker |
-| zombi-walker-overlay | open | Objects (slot grid) and zombies/characters over the picture; shared 16-colour palette (only index 0 differs between SCREEN and LIEUX) | tools/walker/games-zombi.ts | 2026-11-21 walker |
+| zombi-item-numbers | open | What each item number is (names, weapons, keys); what reads the `i-objets` offset; how colour 0 is masked | amiga/data-structure.md § Objects | 2026-12-25 |
+| zombi-characters | open | Member record fields, the fight, sleep and upkeep: trace to the end and harness | amiga/data-structure.md § Rules: first look | 2026-12-25 |
+| zombi-actions | open | Command handlers: use item, location actions, vehicles, end screens | plan.md § Main routines | 2026-12-25 |
+| zombi-walker-people | open | Portraits/hands panel and the walk timing are not in the walker | amiga/data-structure.md § Zombies and light | 2026-12-25 |

@@ -9,6 +9,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { LockRecord, Teleport } from './rules.ts';
 
 export const LOAD_BASE = 0x80000;
 export const MAIN_PROGRAM = '000316B00105D570';
@@ -75,6 +76,27 @@ export interface DungeonInfo {
   cells: number[];
   start: { x: number; y: number; facing: number };
   atlasFile: number; modFile: number; sampleFile: number;
+}
+
+/** The two per-dungeon record lists the movement rules read (rules.ts): list 4 of the dungeon
+ *  table ($C4C98, door locks, 12 B) and list 6 ($C4CA0, teleports / ladders, 22 B). Both end at a
+ *  negative word. */
+export function readLocks(p: MainProgram, dungeon: number): LockRecord[] {
+  const out: LockRecord[] = [];
+  for (let a = p.u32(DUNGEON_TABLE + 10 + 20 * 4 + 4 * (dungeon - 1)); p.s16(a) >= 0; a += 12) {
+    out.push({ x: p.u16(a), y: p.u16(a + 2), type: p.u16(a + 4), from: p.s16(a + 6), to: p.s16(a + 8), raise: p.s16(a + 10) });
+  }
+  return out;
+}
+export function readTeleports(p: MainProgram, dungeon: number): Teleport[] {
+  const out: Teleport[] = [];
+  for (let a = p.u32(DUNGEON_TABLE + 10 + 20 * 6 + 4 * (dungeon - 1)); p.s16(a) >= 0; a += 22) {
+    out.push({
+      x: p.u16(a), y: p.u16(a + 2), toX: p.u16(a + 4), toY: p.u16(a + 6), facing: p.u16(a + 8), kind: p.u16(a + 10),
+      from: p.s16(a + 12), to: p.s16(a + 14), raise: p.s16(a + 16),
+    });
+  }
+  return out;
 }
 
 export function readDungeons(p: MainProgram): DungeonInfo[] {

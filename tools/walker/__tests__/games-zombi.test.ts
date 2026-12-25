@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { buildMap, moveArrow, moveVertical, type LieuxRecord, type ZombiMap, ARROW_DELTA, ARROW_EXIT_BYTE, type Arrow } from '../../zombi/amiga/map.ts';
 import { buildZombiMap } from '../../zombi/amiga/export-map.ts';
-import { ZombiView, ARROW_RECTS, PICTURE_X, PICTURE_Y, startPose, START_LOCATION_ID } from '../games-zombi.ts';
+import { ZombiView, ARROW_RECTS, PICTURE_X, PICTURE_Y, startPose, START_LOCATION_ID, zombieWalk } from '../games-zombi.ts';
 
 const OPEN = 0x00;
 const WALL = 0x0a;
@@ -69,6 +69,28 @@ describe('moveArrow (the game\'s move())', () => {
   it('moveVertical needs the same (row, col) cell on the other floor', () => {
     expect(moveVertical(m, { level: 0, x: 1, y: 1 }, 'up').ok).toBe(true);
     expect(moveVertical(m, { level: 0, x: 0, y: 1 }, 'up')).toMatchObject({ ok: false });
+  });
+});
+
+describe('overlays', () => {
+  it('the passer-by walks left from 176 to -32, then the other walks right from 0 to 208', () => {
+    expect(zombieWalk(0)).toEqual({ sheet: 'z', frame: 0, x: 176 });
+    expect(zombieWalk(25)).toEqual({ sheet: 'z', frame: 1, x: -24 });
+    expect(zombieWalk(26)).toEqual({ sheet: 'skins', frame: 2, x: 0 });
+    expect(zombieWalk(51)).toMatchObject({ sheet: 'skins', x: 200 });
+    expect(zombieWalk(52)).toMatchObject({ sheet: 'z', x: 176 });
+  });
+  it('an object in a slot is drawn at its square plus the frame offset', () => {
+    const m = synth();
+    const cell = m.levels[0].cells[1 * 3 + 1]!;
+    cell.slots = new Array(40).fill(0);
+    cell.slots[10 * 2 + 3] = 4; // row 2, column 3 -> frame 1
+    const frames = [0, 1].map((i) => ({ name: `${i}`, x: i * 16, y: 0, w: 16, h: 16, ox: 2, oy: 1 }));
+    const view = new ZombiView(m, [0, 1, 2, 3].map((i) => ({ name: `${i}`, x: i * 160, y: 0, w: 160, h: 80 })), { screen: 'S' as unknown as CanvasImageSource, lieux: 'L' as unknown as CanvasImageSource, objet: { image: 'O' as unknown as CanvasImageSource, frames } }, { level: 0, x: 1, y: 1, facing: 0 });
+    const calls: unknown[][] = [];
+    const ctx = { canvas: { width: 0, height: 0 }, fillRect() {}, drawImage: (...a: unknown[]) => calls.push(a), set fillStyle(_v: string) {}, set imageSmoothingEnabled(_v: boolean) {} } as unknown as CanvasRenderingContext2D;
+    view.renderCanvas(ctx);
+    expect(calls[2]).toEqual(['O', 16, 0, 16, 16, 8 + 3 * 16 + 2, 48 + 16 + 2 * 16 + 1, 16, 16]);
   });
 });
 

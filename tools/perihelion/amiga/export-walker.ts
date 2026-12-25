@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { assetRoot, writeJson } from '../../shared/asset-paths.ts';
 import {
-  MainProgram, dataDir, tableFileNames, readPalette, readDungeons, readPieces, readDests, decodeLeaf, decodeInterleaved,
+  MainProgram, dataDir, tableFileNames, readPalette, readDungeons, readLocks, readTeleports, readPieces, readDests, decodeLeaf, decodeInterleaved,
   FAR_PIECES, FAR_PIECE_COUNT, FAR_DESTS, FAR_DEST_COUNT, NEAR_PIECES, NEAR_PIECE_COUNT, NEAR_DESTS, NEAR_DEST_COUNT,
   type Leaf,
 } from './exe.ts';
@@ -34,6 +34,10 @@ export interface WalkerJson {
   dungeons: Array<{
     index: number; name: string; kind: 'far' | 'near'; width: number; height: number; mapAddr: string;
     cells: number[]; start: { x: number; y: number; facing: number };
+    locks: ReturnType<typeof readLocks>;
+    teleports: ReturnType<typeof readTeleports>;
+    /** progress word assumed on arrival: the lowest stage of the dungeon's own lock records */
+    progress: number;
     atlas: { file: string; source: string; w: number; h: number };
   }>;
   composers: {
@@ -60,6 +64,9 @@ export function buildWalker(dir = dataDir()): { json: WalkerJson; atlases: Map<n
       name: modTitle(new Uint8Array(readFileSync(resolve(dir, names[d.modFile]!)))),
       kind, width: d.width, height: d.height, mapAddr: `$${d.mapAddr.toString(16).toUpperCase()}`,
       cells: d.cells, start: d.start,
+      locks: readLocks(p, d.index),
+      teleports: readTeleports(p, d.index),
+      progress: Math.min(...readLocks(p, d.index).map((l) => l.from)),
       atlas: { file: `atlas-${d.index}.bin`, source: atlasName, w: bm.w, h: bm.h },
     };
   });

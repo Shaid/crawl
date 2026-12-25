@@ -1,5 +1,7 @@
 # Perihelion: The Prophecy (Amiga) — plan
 
+**Status 2026-12-25:** phases 1-3 done; phase 4 walker with ladders and locks done; next is a harness round (below). The phase notes are recon history.
+
 Format detail lives in `docs/perihelion/amiga/data-structure.md`; open work in `docs/perihelion/TODO.md`. This file only orders the work.
 
 ## Step 0 — scaffold
@@ -46,3 +48,40 @@ Format detail lives in `docs/perihelion/amiga/data-structure.md`; open work in `
 ## Seer packages
 
 `@seer-project/iff` (8SVX/ILBM/ANIM), `@seer-project/tracker` (MOD), `@seer-project/gfx` (row-interleaved planar), `@seer-project/dungeon` (walker, phase 4). No new upstream candidates yet.
+
+## Main routines (survey for a full remake, 2026-12-25)
+
+Runtime addresses (image at $80000). Grade: H = run under Unicorn and ported, C = read from code, ? = guess from context.
+
+| Address | Role | Grade |
+|---|---|---|
+| `$B7454` / `$B74D8` | entry, supervisor set-up | C |
+| `$B7670`-`$B7760` | game init (tables to `$F1DDC`, first load, palette fade) | C |
+| `$B7344` | palette fade (A0 table, A1 copper list) | C |
+| `$EE27C` | file loader by Table.Dat index | C |
+| `$BCBF4` | after every action: teleport, view, triggers `$C0AC6`, moving people `$C1654`, people `$BE7CC`, music `$C2904` | C |
+| `$BCDBE`-`$BCF1A` | exploration input wait and dispatch (keys w s a d q e; command numbers 1..19) | C |
+| `$BCF26` `$BCFDC` `$BD0A2` `$BD150` | step / strafe handlers | H |
+| `$BD204` `$BD24E` | turns | C (ported by hand) |
+| `$BD30A` / `$BD374` / `$BD3CC` | use door, lock scan, interlocks | H |
+| `$BDD0E` | teleport / ladder | H |
+| `$BDF52` | leave-the-dungeon prompt | C |
+| `$BD8C4` | per-step party tick (walks `$F2C32`, the six characters) | ? |
+| `$BED5A` | dungeon set-up (atlas, music, sample) | C |
+| `$C2A2E` `$C2A94` `$C2FA0` `$C30F4` | 3D view and blitters | C (ported, not harnessed) |
+| `$BE9CC`-`$BEA20`, `$C25F4` | fixed monster groups, proximity | C |
+| `$C16A4`-`$C1B30` | meeting a person: portrait `$C1776`, script table `$C1C18` | C |
+| `$CDB5E` / `$CDF80` | typed words, conversation pictures | ? |
+| `$D8C8E` / `$DF2AE` | battle entry: tileset, map, monsters, placement | C |
+| `$DACE2`-`$DAD6E`, `$DC696`-`$DC800` | battle map draw, cursor movement and solidity | C |
+| `$DA000`-`$DE000` | battle turn handling and actions | ? |
+| `$DB4FA` | battle end (fight number -> progress) | C |
+| `$E02B4` / `$E02D6` | current actor working copy (`$F0D64`, 600 B) | C |
+| `$E05EC`-`$E0900` | location screens and travel (`$F2C28`) | C |
+| `$E2358` | picture dissolve | C |
+| `$E795C`-`$E7F00` | title, intro pictures, fades | C |
+| `$ECA40` / `$EC99A` / `$EC232` | music player calls, line input | ? |
+
+Data a harness round needs: party records `$F1DDE` (6 x 600 B), monster records loaded from the per-fight list
+`$DF492`, group table `$F2C40`, progress `$F2C1C`, fight number `$F2C3C`. Order: character record layout
+(`$BC64E`, sheet screens near `$BB000`), then a battle turn (`$DA000`), then the meeting scripts.

@@ -19,6 +19,8 @@
  * (`decodeLeaf` in exe.ts) and handed in as `leaves`, keyed by address.
  */
 
+import { FWD, cellAt, step as stepRule, type GameFacing, type MoveState, type StepKey } from './rules.ts';
+
 export const VIEW_W = 176;
 export const VIEW_H = 120;
 /** view buffer is 432 px wide; the visible 176 px start at x = 128 (16 bytes in) */
@@ -28,9 +30,7 @@ export const BUF_X0 = 128;
 /** cell values (map bytes): 0 floor, 1 wall, 2 closed door, 3 open door, 4/5 ladder walls, 6 exit */
 export const CELL = { FLOOR: 0, WALL: 1, DOOR_CLOSED: 2, DOOR_OPEN: 3, LADDER_A: 4, LADDER_B: 5, EXIT: 6 } as const;
 
-export type GameFacing = 0 | 1 | 2 | 3;
-/** forward vector per game facing ($C2640 / $C2678 step routines) */
-export const FWD: ReadonlyArray<readonly [number, number]> = [[0, 1], [-1, 0], [0, -1], [1, 0]];
+export type { GameFacing };
 /** window +1 (left) per game facing, from the $C26F4 / $C271C / $C2758 / $C2786 copy loops */
 export const LEFT: ReadonlyArray<readonly [number, number]> = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 
@@ -48,11 +48,7 @@ export interface ViewData {
   leaves: Record<string, Leaf>;
 }
 
-/** Cells outside the grid read as wall (the game reads whatever bytes lie beside the grid). */
-export function cellAt(m: PeriMap, x: number, y: number): number {
-  if (x < 0 || y < 0 || x >= m.width || y >= m.height) return CELL.WALL;
-  return m.cells[y * m.width + x]!;
-}
+export { FWD, cellAt };
 
 /** Window accessor: `w(o)` = the byte at window offset `o` from the party's cell, o = 7*fwd + left. */
 export function windowOf(m: PeriMap, x: number, y: number, facing: GameFacing): (o: number) => number {
@@ -224,53 +220,44 @@ export function renderView(m: PeriMap, v: ViewData, x: number, y: number, facing
   return out;
 }
 
-// ── movement ($BCF26 'w', $BCFDC 's', $BD0A2 'a', $BD150 'd', $BD204 'q', $BD24E 'e') ──
-
-export type Op = 'fwd' | 'back' | 'left' | 'right' | 'turnL' | 'turnR';
-export interface GamePose { x: number; y: number; facing: GameFacing }
-export interface StepResult { pose: GamePose | null; message?: string }
-
-/** relative direction passed to $C2640 per key: w 0, d 1, s 2, a 3 (direction = facing + rel) */
-const REL: Record<'fwd' | 'right' | 'back' | 'left', number> = { fwd: 0, right: 1, back: 2, left: 3 };
+// ── movement: the rules themselves are in rules.ts ($BCF26 'w' .. $BD150 'd', $BD204 'q', $BD24E 'e') ──
 
 /** cells the move handlers refuse ($BCF94..$BCFC2): 1 and 2 always, 4 and 5 in dungeon 4 only */
 export function blocks(dungeon: number, v: number): boolean {
   return v === 1 || v === 2 || (dungeon === 4 && (v === 4 || v === 5));
 }
 
+export type Op = 'fwd' | 'back' | 'left' | 'right' | 'turnL' | 'turnR';
+export interface GamePose { x: number; y: number; facing: GameFacing }
+export interface StepResult { pose: GamePose | null; message?: string }
+
+const KEY: Record<'fwd' | 'right' | 'back' | 'left', StepKey> = { fwd: 'w', right: 'd', back: 's', left: 'a' };
+
 /**
- * One key press. `prev` is the position before the last step ($F2C08/$F2C0C), used by dungeon 1's
- * doorway rule: standing on a 3 there, w/a/d do nothing and s steps back to `prev`.
- * A 6 (exit) opens the game's "leave?" prompt ($BDF52); the walker refuses the step instead.
+ * One key press for a viewer. `prev` is the position before the last step ($F2C08/$F2C0C), used by
+ * dungeon 1's doorway rule. A 6 (exit) opens the game's "leave?" prompt ($BDF52); a viewer refuses
+ * the step instead. Teleports and ladders are a separate call (rules.ts teleport()).
  */
-export function step(m: PeriMap, dungeon: number, pose: GamePose, op: Op, prev: { x: number; y: number } | null, noclip = false): StepResult {
+export function step(
+  m: PeriMap, dungeon: number, pose: GamePose, op: Op, prev: { x: number; y: number } | null, noclip = false, progress = 0,
+): StepResult {
   const { x, y, facing } = pose;
   if (op === 'turnL') return { pose: { x, y, facing: ((facing + 3) & 3) as GameFacing } };
   if (op === 'turnR') return { pose: { x, y, facing: ((facing + 1) & 3) as GameFacing } };
-  if (!noclip && dungeon === 1 && cellAt(m, x, y) === CELL.DOOR_OPEN) {
-    if (op === 'back' && prev) return { pose: { x: prev.x, y: prev.y, facing } };
-    return { pose: null, message: 'inside a doorway: only back leaves it' };
+  if (noclip) {
+    const [dx, dy] = FWD[(facing + { fwd: 0, right: 1, back: 2, left: 3 }[op]) & 3]!;
+    const nx = x + dx, ny = y + dy;
+    return { pose: nx >= 0 && ny >= 0 && nx < m.width && ny < m.height ? { x: nx, y: ny, facing } : null };
   }
-  const dir = (facing + REL[op]) & 3;
-  const nx = x + FWD[dir]![0]!, ny = y + FWD[dir]![1]!;
-  const inside = nx >= 0 && ny >= 0 && nx < m.width && ny < m.height;
-  if (noclip) return { pose: inside ? { x: nx, y: ny, facing } : null };
-  const v = cellAt(m, nx, ny);
-  if (blocks(dungeon, v)) return { pose: null, message: v === 2 ? 'closed door (Space opens it)' : undefined };
-  if (v === CELL.EXIT) return { pose: null, message: 'exit to the overworld (not followed)' };
-  return { pose: { x: nx, y: ny, facing } };
-}
-
-/** The use-command ($BD30A, command 5) on the cell ahead: 2 -> 3 opens, 3 -> 2 closes.
- *  The game first checks the door-lock table ($C4C98 list, keys / codes); the walker does not. */
-export function toggleDoor(m: PeriMap, pose: GamePose): boolean {
-  const [fx, fy] = FWD[pose.facing]!;
-  const nx = pose.x + fx, ny = pose.y + fy;
-  if (nx < 0 || ny < 0 || nx >= m.width || ny >= m.height) return false;
-  const i = ny * m.width + nx;
-  if (m.cells[i] === 2) { m.cells[i] = 3; return true; }
-  if (m.cells[i] === 3) { m.cells[i] = 2; return true; }
-  return false;
+  const st: MoveState = { dungeon, x, y, facing, px: prev?.x ?? x, py: prev?.y ?? y, progress, mode: 0 };
+  const what = stepRule(m, st, KEY[op]);
+  if (what === 'exit') return { pose: null, message: 'exit to the overworld (not followed)' };
+  if (what === 'blocked') {
+    const [dx, dy] = FWD[(facing + { fwd: 0, right: 1, back: 2, left: 3 }[op]) & 3]!;
+    return { pose: null, message: cellAt(m, x + dx, y + dy) === 2 ? 'closed door (Space opens it)' : undefined };
+  }
+  if (st.x === x && st.y === y) return { pose: null, message: 'inside a doorway: only back leaves it' };
+  return { pose: { x: st.x, y: st.y, facing } };
 }
 
 /** game facing (0 +y, 1 -x, 2 -y, 3 +x) <-> seer facing (0 N = -y, 1 E, 2 S, 3 W); self-inverse */

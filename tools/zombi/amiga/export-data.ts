@@ -38,6 +38,9 @@ export function resolveDataDir(dataDir: string): string {
   return existsSync(resolve(dataDir, 'data')) ? resolve(dataDir, 'data') : resolve(dataDir);
 }
 
+/** sprites drawn over a room picture: colour 0 is left transparent, and the frame header offsets are kept */
+const OVERLAY = new Set(['objet', 'z', 'skins']);
+
 export async function exportSeqFile(dir: string, file: string): Promise<{ frames: number; entry: ManifestEntry }> {
   const d = new Uint8Array(readFileSync(resolve(dir, file)));
   const seq = parseSeq(d);
@@ -55,7 +58,7 @@ export async function exportSeqFile(dir: string, file: string): Promise<{ frames
       for (let x = 0; x < f.width; x++) {
         const c = pal[idx[y * f.width + x]];
         const o = ((oy + y) * pack.width + ox + x) * 4;
-        rgba[o] = c[0]; rgba[o + 1] = c[1]; rgba[o + 2] = c[2]; rgba[o + 3] = 255;
+        rgba[o] = c[0]; rgba[o + 1] = c[1]; rgba[o + 2] = c[2]; rgba[o + 3] = OVERLAY.has(name) && idx[y * f.width + x] === 0 ? 0 : 255;
       }
     }
   });
@@ -69,7 +72,7 @@ export async function exportSeqFile(dir: string, file: string): Promise<{ frames
   } else {
     await writePNG(resolve(outDir, `${name}.png`), rgba, pack.width, pack.height);
     writeJson(resolve(outDir, `${name}.json`), {
-      frames: pack.frames.map((p, i) => ({ name: `${i}`, x: p.x, y: p.y, w: seq.frames[i].width, h: seq.frames[i].height, label: seq.frames[i].name, storage: seq.frames[i].storage, op: seq.frames[i].operation })),
+      frames: pack.frames.map((p, i) => ({ name: `${i}`, x: p.x, y: p.y, w: seq.frames[i].width, h: seq.frames[i].height, label: seq.frames[i].name, storage: seq.frames[i].storage, op: seq.frames[i].operation, ox: seq.frames[i].x, oy: seq.frames[i].y })),
       width: pack.width,
       height: pack.height,
     });

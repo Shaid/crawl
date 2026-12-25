@@ -34,8 +34,10 @@ export function faceKind(v: number): FaceKind {
     case 0x14: return 'door'; // `+0x6470` handles 0x14 exactly like 0x00
     case 0x0a: return 'blocked';
     case 0xfe: return 'edge'; // `+0x66aa`: event 5 (the horde picture, frame 80)
-    case 0xfa: return 'special'; // `+0x6552`: id 46 only
-    default: return 'unknown'; // F0 (ids 36/39), 1E (id 59): fall to the "blocked" branch
+    case 0xfa: return 'special'; // `+0x6552`: location 46 only; needs item 0x29 in hand, else death
+    // F0 (locations 35 and 38) has no reader and blocks; 1E (location 59) is named at +$62C4.
+    // The whole routine, special cases included, is ported in move.ts.
+    default: return 'unknown';
   }
 }
 
@@ -57,9 +59,9 @@ export interface LieuxRecord {
   id: number;
   /** Bytes 0..5: exits [row+1, col+1, row-1, col-1, floor-1, floor+1]. */
   exits: number[];
-  /** Byte 6 (0/1/2) — `+0x6(rec)` is tested by the zombie/light code, meaning unconfirmed. */
+  /** Byte 6: number of zombies in the location. */
   b6: number;
-  /** Byte 7: area/lighting class (`+0x130e` selects the lighting state from it). */
+  /** Byte 7: light class (+$130E): 0 always lit, 0x80 lit 6-21 h or with power, 0xA0 lit 6-21 h, 0xFF lit with power. */
   flags: number;
   /** Byte 9: picture override (1-based LIEUX.SEQ picture), 0 = none. */
   pictureOverride: number;

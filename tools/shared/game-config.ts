@@ -529,6 +529,10 @@ export const GAME_CONFIGS: GameConfig[] = defineGameConfig([{
         const { exportWalker } = await import('../perihelion/amiga/export-walker.ts');
         const w = exportWalker(resolve(dataDir, 'PerihelionData'));
         console.log(`  perihelion/amiga walker: ${w.dungeons} dungeons, ${w.leaves} composer leaves`);
+        const { exportPictures } = await import('../perihelion/amiga/export-pictures.ts');
+        const { exportMedia } = await import('../perihelion/amiga/export-media.ts');
+        exportPictures(resolve(dataDir, 'PerihelionData'));
+        exportMedia(resolve(dataDir, 'PerihelionData'));
       },
     }],
   },

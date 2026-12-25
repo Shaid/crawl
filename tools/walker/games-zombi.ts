@@ -18,8 +18,7 @@
  *   - the party starts in location 62 (the helicopter, roof) — `+0x0980`.
  *
  * Still hypothesis (labelled in the confidence note): the compass NAMES (we call
- * the top arrow "N"; the game never prints one), the 0xFE/0xFA/0xF0/0x1E special
- * exits' real effects, the shared-palette detail (this view draws each image with
+ * the top arrow "N"; the game never prints one), the shared-palette detail (this view draws each image with
  * its own baked palette; only index 0 differs), and any object/zombie overlay
  * (none drawn).
  *
@@ -30,6 +29,7 @@
 import type { KeyStateLike, Pose, DrawItem, RGBAColor, PieceBankLookup } from '@seer-project/dungeon';
 import type { SlotTableFile } from '@seer-project/dungeon/schema';
 import type { GameView } from './games.ts';
+import { roomBlits } from '../zombi/amiga/items.ts';
 import { ARROWS, cellAt, moveArrow, moveVertical, type Arrow, type MoveOutcome, type ZombiMap } from '../zombi/amiga/map.ts';
 
 const STEP_COOLDOWN_MS = 175;
@@ -49,9 +49,25 @@ export const ARROW_RECTS: Record<Arrow, [number, number, number, number]> = {
 
 export const START_LOCATION_ID = 62;
 
-interface AtlasFrame { name: string; x: number; y: number; w: number; h: number }
-export interface ZombiImages { screen: CanvasImageSource; lieux: CanvasImageSource }
+interface AtlasFrame { name: string; x: number; y: number; w: number; h: number; ox?: number; oy?: number }
+export interface SpriteSheet { image: CanvasImageSource; frames: AtlasFrame[] }
+export interface ZombiImages { screen: CanvasImageSource; lieux: CanvasImageSource; objet?: SpriteSheet; z?: SpriteSheet; skins?: SpriteSheet }
 
+/** the passer-by's clip window in view coordinates, and its walk (+$875A) */
+const WALK_STEP = 8;
+const WALK_FRAMES = 6;
+/** the game steps every 11th tick of its counter; 50 ticks a second assumed */
+export const WALK_STEP_MS = 220;
+
+export interface Walk { sheet: 'z' | 'skins'; frame: number; x: number }
+/** step n of the loop: a zombie from x 176 to -32, then the other figure from 0 to 208 */
+export function zombieWalk(n: number): Walk {
+  const left = (176 + 32) / WALK_STEP, right = 208 / WALK_STEP;
+  const k = n % (left + right);
+  return k < left
+    ? { sheet: 'z', frame: n % WALK_FRAMES, x: 176 - k * WALK_STEP }
+    : { sheet: 'skins', frame: n % WALK_FRAMES, x: (k - left) * WALK_STEP };
+}
 async function fetchJSON<T>(url: string): Promise<T> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`GET ${url} -> ${res.status} ${res.statusText}`);
@@ -193,6 +209,35 @@ export class ZombiView implements GameView {
     const f = this.atlas[cell.picture.frame];
     if (!f) return;
     ctx.drawImage(this.images.lieux, f.x, f.y, f.w, f.h, PICTURE_X + cell.picture.ox, PICTURE_Y + cell.picture.oy, f.w, f.h);
+    this.drawObjects(ctx, cell.slots);
+    if (cell.b6) this.drawWalker(ctx);
+  }
+
+  /** view-buffer (0, 0) is the screen's (0, 48) */
+  private drawObjects(ctx: CanvasRenderingContext2D, slots: number[]): void {
+    const sheet = this.images?.objet;
+    if (!sheet) return;
+    const boxes = sheet.frames.map((f) => ({ x: f.ox ?? 0, y: f.oy ?? 0, width: f.w, height: f.h }));
+    for (const [n, x, y] of roomBlits(slots, boxes)) this.blit(ctx, sheet, n, x, y);
+  }
+
+  private drawWalker(ctx: CanvasRenderingContext2D): void {
+    const w = zombieWalk(Math.floor(this.tick / WALK_STEP_MS));
+    const sheet = this.images?.[w.sheet];
+    const f = sheet?.frames[w.frame];
+    if (!sheet || !f) return;
+    // the figure walking right is placed by its right edge
+    this.blit(ctx, sheet, w.frame, (w.sheet === 'z' ? w.x : w.x - f.w) + (f.ox ?? 0), 20 + (f.oy ?? 0));
+  }
+
+  /** draw one sprite at a view-buffer point, clipped to the picture */
+  private blit(ctx: CanvasRenderingContext2D, sheet: SpriteSheet, n: number, x: number, y: number): void {
+    const f = sheet.frames[n];
+    if (!f) return;
+    const x0 = Math.max(x, PICTURE_X), x1 = Math.min(x + f.w, PICTURE_X + 160);
+    const h = Math.min(f.h, 80 - y);
+    if (x1 <= x0 || h <= 0) return;
+    ctx.drawImage(sheet.image, f.x + x0 - x, f.y, x1 - x0, h, x0, PICTURE_Y + y, x1 - x0, h);
   }
 
   renderMinimap(ctx: CanvasRenderingContext2D): void {
@@ -233,6 +278,14 @@ export class ZombiView implements GameView {
 
 let cached: { map: ZombiMap; atlas: AtlasFrame[]; images: ZombiImages } | null = null;
 
+async function loadSheet(assetBase: string, name: string): Promise<SpriteSheet> {
+  const [json, image] = await Promise.all([
+    fetchJSON<{ frames: AtlasFrame[] }>(`${assetBase}/sprites/${name}.json`),
+    loadImage(`${assetBase}/sprites/${name}.png`),
+  ]);
+  return { image, frames: json.frames };
+}
+
 export async function loadZombiView(assetBase: string, levelId: number, start: Pose | null): Promise<ZombiView> {
   if (!cached) {
     const [map, atlas, screen, lieux] = await Promise.all([
@@ -241,7 +294,8 @@ export async function loadZombiView(assetBase: string, levelId: number, start: P
       loadImage(`${assetBase}/screens/screen.png`),
       loadImage(`${assetBase}/sprites/lieux.png`),
     ]);
-    cached = { map, atlas: atlas.frames, images: { screen, lieux } };
+    const [objet, z, skins] = await Promise.all(['objet', 'z', 'skins'].map((n) => loadSheet(assetBase, n)));
+    cached = { map, atlas: atlas.frames, images: { screen, lieux, objet, z, skins } };
   }
   const { map, atlas, images } = cached;
   // Level 5 is where the party starts (helicopter); any other level starts at its first cell.

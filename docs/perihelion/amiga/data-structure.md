@@ -1,6 +1,7 @@
 # Perihelion: The Prophecy (Amiga) — data structure
 
-Recon 2026-11-21 (re-recon). Nothing here is decoded by a committed extractor yet; confidence labels are per claim.
+Recon 2026-11-21 (re-recon); decode pass 2026-12-25 (movement rules, event lists, pictures, battle maps, audio).
+Extractors: `tools/perihelion/amiga/{export-walker,export-pictures,export-media}.ts`. Confidence labels are per claim.
 
 ## Title / version
 
@@ -23,7 +24,13 @@ Recon 2026-11-21 (re-recon). Nothing here is decoded by a committed extractor ye
 
 ## Game shape (answers the walker questions)
 
-Perihelion has **two exploration modes**, both confirmed from the data:
+> **Correction (2026-12-25):** the overhead tile maps below are **not** an exploration mode. They are the
+> battlefields of the turn-based tactical combat: `$DF2AE` loads them when the fight number `$F2C3C` becomes
+> non-zero, places the party of six and shows the battle-start message; `$DB4FA` ends the fight
+> (**confirmed** from code). Exploration is the first-person dungeon view (dungeon 1, the inner city, included)
+> plus the six location screens (`$E0774`). Item 1 below is kept as recon history.
+
+Recon reading (superseded): Perihelion has **two exploration modes**, both confirmed from the data:
 
 1. **Overhead tile maps** (outdoor/city locations): 40×40 cells of 16×16 tiles, plus a parallel 40×40 passability layer. **rendered + structural invariant** (§ Overhead maps).
 2. **First-person dungeons** (`inside.*` locations — colony, mine, farm, tower): drawn by blitting pre-drawn wall pieces (front faces at several depths, slanted side walls, doors, ladders, ceiling/floor) from one 352×364 atlas per dungeon. **rendered** (§ Wall atlases). The slot/rectangle table that places them is not located yet.
@@ -60,7 +67,7 @@ Offsets are file-relative. "Disk/track" come from the name.
 | Intro bank | `010100060106A60E` (520 KB) | | `JMP $0F9B60` + 7 ILBM + 4 ANIM (96% IFF coverage) + code at the tail | intro/prophecy sequence |
 | Main program | `000316B00105D570` (520 KB, disk 0) | | `JMP $0B7454` at +0; 8 8SVX + 3 ILBM (two 112×150×5 with 32-entry CMAPs, one 1120×75×1 font strip) in the first ~0x35000 B, 68k code ≈ +0x60000…+0x7FFFF, game text ("SECURITY PASSWAY", "MIDLIGHT I.S.") | engine + dungeon data candidates |
 | `01640A960105970A` | 405 KB, disk 1 | | high entropy (~7), `JMP $073536`, code only at the tail | likely the packed "prophecy-sequence" / second program; **hypothesis** |
-| **Portraits / document pictures** | 28 × 10,500 B (`025F…`–`0275…`, `0322…`–`0328…`) | | **rendered**: 112×150, 5 planes, **row-interleaved** (14 B/plane-row, 70 B/row) | NPC talk portraits + in-game documents |
+| **Portraits / document pictures** | 32 × 10,500 B (corrected 2026-12-25; recon counted 28) (`025F…`–`0275…`, `0322…`–`0328…`) | | **rendered**: 112×150, 5 planes, **row-interleaved** (14 B/plane-row, 70 B/row) | NPC talk portraits + in-game documents |
 | **Location pictures** | 6 × 19,500 B (`0201…`, `020C…`, `0215…`, `021F…`, `0301…`, `030A…`) | | **rendered**: 240×130, 5 planes, row-interleaved (30 B/plane-row) | establishing shots (city skyline, fortress, forest, ruins, tower, cave) |
 | **Wall atlases** | 4 × 80,080 B (`0238…`, `0246…`, `0252…`, `0314…`) | | **rendered**: 352×364, 5 planes, row-interleaved (44 B/plane-row, 220 B/row) | first-person piece sheets, one per `inside.*` dungeon (§ Wall atlases) |
 | **Overhead tilesets** | 6 (`0281…` 24,000; `02830E0A` 16,960; `02850F1C` 15,680; `02870728` 16,000; `033405CE` 16,160; `03360514` 20,960) | | **confirmed (structural)**: N × 160 B, 16×16×5 planes row-interleaved | tile graphics for the overhead maps |
@@ -176,6 +183,94 @@ The extractor decodes every leaf (74, both parities) straight from the code and 
 
 `$E7BDE`: 32 words, `000 FFF FED EDC … 210` (warm grey ramp) + `FEC … 310` (amber ramp). Faded into the copper list's COLOR00–31 (`$7D8DC`) by `$B7344` at game start (`$B768C`) and after interludes (`$C0E74`); the copper list has no mid-screen colour changes and no dungeon code loads another palette. Renders of all 5 atlases and an overhead town (`02830A9E` with tileset `02810AC2`) are coherent with it. `$E7B9E` is the title variant (pure grey ramp), `$E7B5E`/`$E7C1E` all-black / all-white fade targets.
 
+## Teleports, ladders and door locks (2026-12-25)
+
+Port: `tools/perihelion/amiga/rules.ts`. Oracle: the game's own routines under Unicorn
+(`oracle/move.py`): step handlers `$BCF26 / $BCFDC / $BD0A2 / $BD150`, teleport `$BDD0E`, use-command
+`$BD31C` with `$BD374 / $BD3CC`. 12 made-up worlds (about 4,000 cases, committed in full) and every
+square x facing x recorded stage of the five dungeons (hashes) are identical; with the two tables
+removed, several hundred made-up cases differ (null control). Grade **confirmed**.
+
+All lists end at a negative word. `progress` is the word `$F2C1C` (story stage); a record applies when
+`from <= progress <= to`.
+
+**Lock record** (list 4, `$C4C98`, 12 B): `x, y, type, from, to, raise` (words). 50 records.
+
+| type | Effect on the use-command |
+|---|---|
+| 0 | not locked; `raise >= progress` sets `progress = raise` and clears the step count `$F2C04` |
+| 6, 7 | locked only while the square (11,6) resp. (11,10) is an open door (dungeon 3 airlocks) |
+| 8, 9 | locked only while (20,7) resp. (16,7) is open and `$F2C30 != 2` |
+| other (1..5, 10..12) | locked, with message `type` from the table at `$BD476` |
+
+A lock is cleared at run time by `$C163A(x, y, type)`, called from event handlers (`$BF22C` .. `$C1072`);
+which event opens which door is not decoded. 48 of 50 records sit on a door square in the grid; in
+dungeon 4, 2 of 12 do not (values 0 and 4) and so never act.
+
+**Teleport record** (list 6, `$C4CA0`, 22 B): `x, y, toX, toY, facing, kind, from, to, raise` (words),
+`message` (long). Run after every action (`$BCBF4`), turns included. 41 records (dungeons 2, 3, 5); all
+sources and destinations are non-wall, and in dungeons 3 and 5 the sources are ladder squares (4 / 5).
+Outside the stage range the party is put back on its previous square and `message` is shown. `kind` 0
+picks a per-dungeon transition (`$BDE22`: dungeon 2 -> 5, 3 -> 3 or 4 by the source square, 5 -> 2),
+`kind` 1 -> 1. Dungeon 4 has no records; its 4 / 5 squares block.
+
+Movement additions (same routines): in dungeon 5, square (18,4) is not collision-tested once
+`progress >= $33`; while a fight is running (`$F2C3C != 0`) every step key only shows a message.
+
+Walker (hypothesis): `progress` is taken as the lowest `from` of the dungeon's lock records
+(0, 7, 22, 36, 46), and no event is run, so locked doors stay shut.
+
+## Event lists (2026-12-25)
+
+`tools/perihelion/amiga/events.ts`. Sizes are **confirmed** by closure: in 44 of 45 places one list's
+terminator ends exactly where the next list begins (the exception is where dungeon 2 keeps its two
+teleport messages); with two extra bytes per record fewer than 12 close. Lists 1, 4, 8, 9 are stored
+dungeon after dungeon; 3, 2, 5, 6, 7, 10 together per dungeon. Field meanings are **code** grade.
+
+| List | Live pointer | Reader | Size | Fields | Meaning |
+|---|---|---|---|---|---|
+| 1 | `$C4C8C` | `$BE7CC` | 14 | x, y, person, from, to, raise, extra | people standing in the dungeon; `person` indexes `$C1CC0` (portrait) and `$C1C18` (script), negated once met; `$C16EA` can start a fight (`to < raise` -> `$F2C3C = raise`) |
+| 2 | `$C4C90` | `$C1654` | 12 | progress, count, place (long), place2 (long) | on the `count`-th step of a stage, writes the party's x, y into the record at `place` (a list 1, list 5 or fight record; 11 of 11 pointers land on one) |
+| 3 | `$C4C94` | `$C2904` | 10 | from, to, x, y, track | music change squares (`$F2C38`) |
+| 4 | `$C4C98` | `$BD374` | 12 | see above | door locks |
+| 5 | `$C4C9C` | `$BEAF4` | 6 | x, y, mask | squares where a typed word is accepted (`$CDB5E`); the word table is not read and not documented |
+| 6 | `$C4CA0` | `$BDD0E` | 22 | see above | teleports / ladders |
+| 7 | `$C4CA4` | `$C0AC6` | 14 | x, y, from, to, raise, handler (long) | step triggers running code |
+| 8 | `$C4CA8` | `$BEE8C` | 12 | x, y, facings, item, handler | using the selected item on a square |
+| 9 | `$C4CAC` | `$BEEE6` | 8 | item, person, handler | using an item on a person |
+| 10 | `$C4CB0` | `$BCCEA` | 16 | x, y, facings, kind, from, to, message (long) | facing-dependent descriptions, "seen" bytes at `$C4C72`'s buffers; ends at a **zero** word |
+| fights | `$F4112` | `$C25F4` | 10 | x, y, dungeon, from, to | 37 fixed monster groups; index -> `$F2C3A`, groups at `$F2C40` |
+
+The handlers (lists 7-9 and `$C1C18`) are native 68k code; what each does is **not decoded**.
+
+## Pictures and battle maps (2026-12-25)
+
+`tools/perihelion/amiga/pictures.ts`, `export-pictures.ts`. All lists come from the program:
+
+| What | Source | Format | Grade |
+|---|---|---|---|
+| 6 location pictures | records `$E098E[location]`, loaded to `$10642` | 240x130, 5 planes, row-interleaved; `$E2358` reveals it in 10 x 14 blocks of 16x13 | confirmed (code) |
+| 32 portraits / document pictures | every 10,500-B file; per person `$C1CC0`, per NPC `$CF3AE` | 112x150x5; `$CE810` blits 750 lines x 14 B | confirmed (code) |
+| 6 battle tilesets | records `$DF41A[location]`, loaded to `$27270` | 160 B per tile, 16x16x5 row-interleaved (`$DACE2`, `$DAD22`) | confirmed (code) |
+| battle maps | 18 entries `$DF426[fight counter $F2C1A]` (16 distinct), loaded to `$25FB0` | 40x40 tile bytes + 40x40 solidity (`$DB69E`: non-zero = solid) | confirmed (code) |
+
+The view is 14 x 8 tiles. The map -> tileset pairing also follows from disk order and from the largest
+tile index per location (16 / 16; a shifted pairing fails).
+
+**Palette.** `$E7BDE` is the only non-black, non-fade colour table loaded while the game screen is up (all
+callers of `$B7344` listed: `$E7BDE`, the identical `$E7F8A`, the grey title ramp `$E7B9E`, black, white and
+the red flash `$C0EB4`), so portraits, location pictures and battle maps use it (**code** grade; renders are
+coherent).
+
+## Audio and IFF banks (2026-12-25)
+
+`tools/perihelion/amiga/media.ts`, `export-media.ts`. 20 ProTracker modules: 15 files are one module each
+(`map.wind` has 188,986 B appended) and 5 sit inside other files: `0002000001002F30`+0x24C2 (boot loader),
+`01461308...`+0xC824 (`intro.perihelion`), `01640A96...`+0xB1C6 (`intro.prophecy`), and +0x7580 of both
+copies of the combat effect bank `0277022E...` (16 named effect samples; the module's single pattern is
+empty). 13 8SVX (8 in the main program). 10 ILBMs decoded, 6 ANIMs listed but not decoded. Module sizes
+close against their own headers (**confirmed**).
+
 ### In-game checks (for the user; x/y = grid column/row, y grows southwards; game facing 0 = S, 1 = W, 2 = N, 3 = E)
 
 1. Dungeon 2 (`inside.colony`) start (6,39) facing N: corridor walls both sides on the near square, then a wider room; turn round (S): a closed door with a red glyph, centred, filling the front-wall frame.
@@ -188,4 +283,5 @@ Frames rendered for these: `build/cache/perihelion/walker-frames/` (`npx tsx too
 
 ### Open
 
-The door-lock records (`$C4C98` list), teleport/ladder records (`$C4CA0`), event/zone lists, and what the overhead 40×40 maps connect to are not decoded. See `docs/perihelion/TODO.md`.
+What the event handlers do, the music zone track numbers' module mapping, the combat rules and the typed-word
+system are not decoded. See `docs/perihelion/TODO.md`.

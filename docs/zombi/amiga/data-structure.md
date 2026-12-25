@@ -32,10 +32,10 @@ Probe scripts (throwaway, not committed): session scratchpad `unx/zombi/`
 | File(s) | Size | Family | Role | Status |
 |---|---|---|---|---|
 | `plan` | 336 | map | 6 floors × 7 rows × 8 cols of location ids | **confirmed structure** (§ plan) |
-| `i-lieux` | 4,500 | map | 90 × 50-B location records (exits, flags, slots) | exits **confirmed**, rest hypothesis (§ i-lieux) |
+| `i-lieux` | 4,500 | map | 90 × 50-B location records (exits, zombies, light, picture, item grid) | **code/confirmed** (§ i-lieux) |
 | `LIEUX.SEQ` | 334,400 | Cyber Paint SEQ | 82 frames 160×80 — location pictures (+2 binocular masks, 2 horde shots) | **decoded** (§ SEQ) |
 | `objet.seq` | 18,022 | SEQ | 67 small object sprites (3×5 … 46×46) | decodes, closure 67/67 |
-| `i-objets` | 264 | table | 66 × 4 B object records | hypothesis (§ i-objets) |
+| `i-objets` | 264 | table | 66 × 4 B: size of each object sprite in 16-px squares + offset | **confirmed** closure (§ i-objets) |
 | `z.seq`, `skins.seq` | 19,932 / 19,198 | SEQ | 22 + 22 zombie / "skins" figures (23–76 px) | decodes, closure 22/22 each |
 | `tetes.seq` | 6,448 | SEQ | 11 heads (32×~31) — party portraits? | decodes, 11/11 |
 | `SCREEN.SEQ` | 7,314 | SEQ | 320×200 main UI frame | decodes |
@@ -79,17 +79,22 @@ Vertical links (from `i-lieux` bytes 4/5, below) all join cells at the
 | 0..3 | 4×1 | horizontal exits | see below — **confirmed** |
 | 4 | 1 | vertical exit A | `00` open, `0A` blocked. Open on 18 (lower end of the stair) and the shaft cells |
 | 5 | 1 | vertical exit B | ditto; open on 1 (stair room) and the shaft |
-| 6 | 1 | ? | values 0/1/2 (42/40/8) — hypothesis: zombie density or light |
-| 7 | 1 | flags | `00`/`FF`/`80`/`A0`; `FF` on ids 2–17 (basement), `80` mall, `A0` exterior + vehicles — looks like an area class |
+| 6 | 1 | zombies | number of zombies in the location (values 0/1/2 in the file, up to 5 in play) — code (§ Zombies and light) |
+| 7 | 1 | light class | `00` always lit, `80` lit 06-21 h or with power, `A0` lit 06-21 h only, `FF` lit only with power — code (`+0x130E`) |
 | 8 | 1 | always 0 | |
-| 9 | 1 | picture override | non-zero = 1-based `LIEUX.SEQ` picture used instead of the default (`0x4D` on ids 72, 77, 82) — **confirmed** (§ SEQ, picture map) |
-| 10..41 | 32 | slot table | mostly `FF`; values recur in pairs exactly 10 B apart (e.g. id 20: `+11=0x36`, `+21=0x37`) — hypothesis: object/hotspot slots, two parallel arrays |
-| 42..49 | 8 | ? | mostly 0; a few small values |
+| 9 | 1 | picture override | non-zero = 1-based `LIEUX.SEQ` picture used instead of the default (`0x4D` on ids 72, 77, 82) — **confirmed** (§ SEQ, picture map); also marks those three as vehicle squares for `move()` |
+| 10..49 | 40 | item grid | 4 rows x 10 columns: `00` empty square, `FF` not a square, else an item number (§ Objects) |
+
+> **Correction (2026-12-25):** an older table here gave a 32-B "two parallel
+> arrays" slot table at 10..41 with 8 unknown bytes, byte 6 as "density or
+> light" and byte 7 as an "area class". The loader reads one 4x10 grid at
+> 10..49; byte 6 is the zombie count and byte 7 the light class.
 
 **Exit bytes 0..3.** Values: `00` open (120), `14` open-door-ish (42),
 `0A` blocked (151), `FE` map edge facing outdoors (27, only on car-park
-cells with no neighbour), and four one-offs (`F0` ×2 on id 36/39, `FA` on
-id 46, `1E` on id 59) — special exits, hypothesis.
+cells with no neighbour), and four one-offs (`F0` on location 35 byte 3 and
+location 38 byte 1, `FA` on location 46 byte 0, `1E` on location 59 byte 2) —
+see § Special exits. (Correction 2026-12-25: `F0` is on 35/38, not 36/39.)
 
 Byte order: bytes 0,1,2,3 lead to plan cells **(row+1, col), (row, col+1),
 (row−1, col), (row, col−1)**. That is N,E,S,W if `plan` rows count
@@ -199,12 +204,61 @@ Confidence: **confirmed from code**; not yet cross-checked against live play.
 `i-lieux` bytes 10..41 are read as four 10-byte pieces into memory
 offsets 22/33/44/55 (`+0x0626`..), with +10..21 filled at run time.
 
-## i-objets (hypothesis)
+## i-objets (confirmed by closure)
 
-264 B = 66 × 4 B: `u8 a, u8 b, u16 LE value` — `a,b ∈ {1,2}`, value
-steps by `0x40`·(a·b)-ish (`0x0000, 0x0080, 0x0100, 0x0140 …` ending
-`0x17C0`). Looks like per-object cell-size + offset into a packed buffer.
-`objet.seq` has 67 frames — check the off-by-one.
+264 B = 66 records, record `i` = `objet.seq` frame `i` (frame 66, 46x46, has none).
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | width in 16-px squares (1 or 2) |
+| 1 | 1 | height in 16-px squares (1 or 2) |
+| 2 | 2 | u16 **little-endian** offset = 64 x (squares of all earlier records) |
+
+66/66 records fit their frame (`(a-1)*16 < w <= a*16+1`, the same for height);
+with the pairing shifted by one, fewer than 45 fit. Offsets are the exact running
+sum, 66/66. What reads the offset at run time was not traced.
+
+## Objects: the item grid over the picture
+
+Port: `tools/zombi/amiga/items.ts`; oracle `oracle/items.py` runs the room redraw
+`+0x36F4` and the per-object draw `+0x2AD6` under Unicorn with only the two blitters
+stubbed. 200 made-up grids (committed) and all 89 records of the user's file (hash;
+50 objects drawn) are identical.
+
+| Rule | Where | Status |
+|---|---|---|
+| Grid read row by row; `00` and `FF` skipped; values `7A..7E` count as value-100 | `+0x37AE` | confirmed |
+| Each value is drawn once per location, at its first square; value `0x30` once per square | `+0x37E6` | confirmed |
+| Point in the 176x80 view buffer: x = 8 + col*16, y = 16 + row*16 (screen (8,64) grid) | `+0x381E` | confirmed |
+| Value -> frame (`+0x2918`): 1-3 -> 1; 4-13 -> v-2; 14-16 -> 12; 17-28 -> v-4; 29-32 -> 25; 33-57 -> v-7; else v-9 (all after -100 for v>=100). The result indexes a table whose entry 1 is frame 0 (`A4+$582 + n*$84`; `objet.seq` loads at `A4+$606`), so **frame = result - 1** | `+0x2918`, `+0x2AD6` | confirmed (256/256 values) |
+| The blit goes to (x + frame header x, y + frame header y), frame header width/height | `+0x2AD6` | confirmed |
+| Colour 0 is transparent (the blitter at `+0x951C` builds a mask; its construction was not traced). The rendered rooms put items on floors and shelves | | hypothesis |
+
+## Zombies and light
+
+| Fact | Where | Status |
+|---|---|---|
+| With byte 6 non-zero a figure walks across the picture: a zombie (`z.seq` frames 0..5) from x 176 to -32 in steps of 8, then a `skins.seq` figure from x 0 to 208 (placed by its right edge), and again. y = 20 + frame y; every walking frame then ends on the same line (frame y + height = 59 for `z.seq` frames 0..19) | `+0x875A` | code |
+| A step every 11th tick of the counter at `A4+0x46FE` | `+0x87A2` | code; 50 ticks/s assumed |
+| Zombies move once per game hour, half of the locations at a time: each takes a random one of six directions through an exit `00`/`14` into a location of id < 64 with fewer than 5 | `+0x1494`, driven by `+0x1A54` | code |
+| Three spawn counters (locations 19, 31, 32), hourly | `+0x163C` | code |
+| Light: hour = minutes/60 mod 24; classes of byte 7 as in § i-lieux; when unlit, a member in the location holding item `0x2B` as `+$33` lights it | `+0x130E`, `+0x128C` | code |
+
+## Special exits and the whole of move()
+
+`move(dir)` is ported in `tools/zombi/amiga/move.ts` and compared with `+0x6254`
+under Unicorn (`oracle/move.py`; display, loading and death routines stubbed):
+2,664 made-up cases (committed, all seven outcomes reached) and 1,032 cases on
+the user's map (hash) are identical.
+
+| Exit | Behaviour | Status |
+|---|---|---|
+| `00`, `14` | move | confirmed |
+| `FE` | the member walks out into the horde and is lost (`+0x3E46` cause 5, picture 81) | confirmed (call); picture code |
+| `FA` (location 46, bottom arrow) | holding item `0x29`: the item is left in the last free square of the room and the member arrives on the ground floor one square on. Otherwise the member dies (cause 0). With no free square: blocked | confirmed |
+| `F0` (35, 38) | no code tests it: an ordinary wall (on the top/bottom arrows it would fall back to stairs) | confirmed |
+| `1E` (59 byte 2) | the only reader is `+0x62C4`: moving **bottom** from location 63 on memory floor 5 reads location 59's byte 2, and with item `0x31` in hand clears it. Location 63 is on file floor 1 (memory 2), so the condition cannot be met with the shipped map: location 59 stays sealed. Looks like a mistake in the game | code; the unreachability is from the data |
+| top arrow on location 62 or a byte-9 square | boards the vehicle there (`+0x66DA`) instead of moving | confirmed (call) |
 
 ## SON — sound effects (confirmed)
 
@@ -230,11 +284,29 @@ Offsets are `zombi` hunk S_0, file-relative to the code hunk start (A4 = data hu
 | Click rects (data `A4+0x4C0`, 8 B each): 1 left (0,75)-(7,101), 2 right (168,75)-(175,101), 3 top (75,40)-(101,47), 4 bottom (75,128)-(101,135); 5-8 portraits, 9-19 other buttons; 4x10 grid of 16x16 cells at (8,64) = object slots | confirmed |
 | Dispatcher `+0x7486`: rect1 -> `move(1)`, rect2 -> `move(0)`, rect3 -> `move(3)`, rect4 -> `move(2)` | confirmed |
 | `move(dir)` `+0x6254`: dir0 col+1 / exit byte 1; dir1 col-1 / byte 3; dir2 row+1 / byte 0; dir3 row-1 / byte 2. Plan memory is [floor][row][col], strides 72/9/1, 1-based | confirmed |
-| Exit values that move: 0x00 and 0x14 only (`+0x6470`); 0xFE -> event 5 (horde picture 81); 0xFA -> special (id 46); anything else (0x0A, 0xF0, 0x1E) is "blocked" | confirmed |
+| Exit values that move: 0x00 and 0x14 only (`+0x6470`); 0xFE -> event 5 (horde picture 81); 0xFA -> special (location 46, § Special exits); anything else (0x0A, 0xF0, 0x1E) is "blocked" | confirmed |
 | Vertical: only dir 2/3 fall back when their exit is not 0x00/0x14/0xFA/0xFE: top arrow -> floor+1 via byte 5, bottom arrow -> floor-1 via byte 4. So byte 5 = up, byte 4 = down | confirmed |
 | New game start: location 62 (helicopter, roof) `+0x0980` | confirmed (init code) |
-| `i-lieux` bytes 10..49 are 4 rows x 10 columns of object slots (read as four 10-B pieces, memory stride 11), the item grid over the picture | structural |
+| `i-lieux` bytes 10..49 are 4 rows x 10 columns of object slots (read as four 10-B pieces, memory stride 11), the item grid over the picture | confirmed (§ Objects) |
 
 > **Correction (2026-11-21):** the `i-lieux` table above lists a 32-B slot table at 10..41 and 42..49 unknown; the loader (`+0x0604`..`+0x0692`) reads bytes 0..9 then four 10-B rows, so 10..49 is one 4x10 grid.
 
-Orientation settled: `zombi-exit-orientation` is closed. Rows count DOWN the screen (top arrow = row-1 = byte 2). The game never prints a compass name; the walker calls the top arrow "N" (convention). Walker: `tools/walker/games-zombi.ts`, rules in `tools/zombi/amiga/map.ts`, export `tools/zombi/amiga/export-map.ts` -> `data/map.json`. Under `move()`, 85 of 86 cells are reachable from the start; location 59 (floor 4, exit value 0x1E) is not (its special exit is unimplemented).
+Orientation settled: `zombi-exit-orientation` is closed. Rows count DOWN the screen (top arrow = row-1 = byte 2). The game never prints a compass name; the walker calls the top arrow "N" (convention). Walker: `tools/walker/games-zombi.ts`, rules in `tools/zombi/amiga/map.ts`, export `tools/zombi/amiga/export-map.ts` -> `data/map.json`. Under `move()`, 85 of 86 cells are reachable from the start; location 59 (floor 4, exit value 0x1E) is not, and the game has no working way to open it (§ Special exits).
+
+## Rules: first look (2026-12-25, code grade unless said)
+
+- **Main loop** `+0x7430`: from `+0x745C` it reads one input event (`+0x850C`), handles it by
+  mode (`A4+0x4908`, 0..3), then redraws the clock (`+0x2286`), runs the per-member sleep check
+  (`+0x1B5A`), another timer (`+0x1C60`, `+0x1DD0`) and the world tick (`+0x1A54`).
+- **Time** `+0x2244`: (counter from `+0x411C` - base at `A4+0x7738`) / 5 = game minutes; `+0x2260`
+  sets the base. What the counter counts was not traced.
+- **World tick** `+0x1A54`: three hourly jobs in turn: party upkeep `+0x1720`, spawn counters
+  `+0x163C`, zombie movement `+0x1494`.
+- **Characters**: four 58-B records at `A4+0x603E` (`+$a` state long: 0 normal, 2 asleep?, 4 dead;
+  `+$12`, `+$16` words that a zombie attack lowers together; `+$1a`/`+$1c` a value and its maximum,
+  lowered with time and raised by sleep; `+$22` non-walking state: bed or vehicle;
+  `+$2f..$31` floor, row, column; `+$32..` carried items, the first in hand). The meanings of the
+  numeric fields are **hypothesis**.
+- **Fights** `+0x89AE` (called from the attack commands `+0x437C`, `+0x4496`, `+0x47DA`): a timer of
+  21 ticks; on each zombie blow a random 0..4 is taken from both `+$12` and `+$16`, and the member
+  goes to state 4 when either would reach zero.
