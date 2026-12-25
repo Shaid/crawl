@@ -12,6 +12,9 @@ export const B = {
   blocks: 0xa360,          // 1024 x 10: walls[4], flags u16, items u16, script offset u16
   dirStep: 0x20e9, wallVmp: 0x2178, wallShape: 0x21c8, wallSpecial: 0x2218, wallFlags: 0x2268, wallCount: 80,
   level: 0x6dce, sub: 0x6dd0, party: 0x6dd2, dir: 0x6dd4, seed: 0x6962,
+  items: 0x71ca,           // 600 x 14, the first game's record
+  itemTypes: 0x946e,       // 16 bytes each
+  itemNameCount: 0xe5a0,   // the names are in a far segment of their own, 35 bytes each
   redraw: 0xd0aa, redrawView: 0xdf24, turned: 0xdf2c, clickFlags: 0xdf4c, footstep: 0x5a28, steps: 0xe5c8,
   visibleBlocks: 0x9446,
   doors: 0x929c,           // 3 x { block u16, direction s8 }
@@ -22,6 +25,7 @@ export const B = {
 export const EOB2_PROFILE: Profile = {
   blocks: B.blocks, blockSize: 10, dirStep: B.dirStep, dirSide: null, wallFlags: B.wallFlags,
   party: B.party, dir: B.dir, seed: B.seed, diceDivisor: 0x8000, redraw: B.redraw, redrawView: B.redrawView,
+  items: B.items, blockItems: 6, level: B.level,
 };
 
 type Run = (block: number, flags: number) => void;
@@ -30,6 +34,8 @@ export class Game2 extends Game {
   constructor(host: Host, d: Uint8Array = new Uint8Array(0x10000)) { super(host, d, EOB2_PROFILE); }
   /** set by a front end: a script that reaches something not ported ends there and says what (else it throws) */
   onStop?: (what: string) => void;
+  /** ITEM.DAT's names, by the name numbers in the records; scripts compare them (`items.ts` `loadItems`) */
+  names: string[] = [];
 
   /**
    * 0x1E2D1. Besides the first game's test: stepping from the party's square into wall 0x4A that is in the party's

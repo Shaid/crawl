@@ -11,7 +11,7 @@ import { B, type Game2 } from './rules.ts';
 /** a rectangle of a 320 x 200 page; x and w in 8-pixel columns */
 export interface Shape { page: string; x: number; y: number; w: number; h: number }
 /** the program keeps far pointers to its shapes in the data segment; here they are these numbers */
-const KIND = { decor: 1, leaf: 2, button: 3, force: 4, compass: 5 } as const;
+const KIND = { decor: 1, leaf: 2, button: 3, force: 4, compass: 5, item: 6 } as const;
 const shapeId = (kind: number, i: number) => kind * 0x10000 + i;
 
 /** the two door entries behind the names of a (sub-)level's header: where each starts and its picture page */
@@ -65,6 +65,9 @@ export function installShapes2(g: Game2, inf: Uint8Array, sub: number, dec: (nam
       g.w8(V.buttons + 6 * (3 * t + k) + 5, own[q + 10]!);
     }
   }
+  // floor and niche items, cut at start-up (0x68CF7): 11 large ones from ITEML1, 26 small ones from ITEMS1 at 15 on
+  for (let i = 0; i < 11; i++) put(V.itemShapes + 4 * i, shapeId(KIND.item, i), { page: 'ITEML1', x: (i >> 3) * 8, y: (i & 7) * 24, w: 8, h: 24 });
+  for (let i = 0; i < 26; i++) put(V.itemShapes + 4 * (15 + i), shapeId(KIND.item, 15 + i), { page: 'ITEMS1', x: (i >> 3) * 4, y: (i & 7) * 24, w: 4, h: 24 });
   // decorations, in the order of the record list
   let cps = '', table: Uint8Array = new Uint8Array(4), count = 0;
   for (const r of parseInfLevelData(own).records) {

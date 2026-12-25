@@ -18,7 +18,10 @@ import level as L
 SCRIPT, STACK, SENT = 0x9000, 0x9800, (0x9f00, 0xfff0)
 # far calls that run as they are: the C runtime, the far copy, the interpreter's own unit, step / passable / redraw /
 # string table, and the dice
-REAL = {(0x1e24, 5), (0x1e24, 0x12f), (0x1e24, 0x91), (0x1e24, 0x869), (0x18d7, 0x505)}
+REAL = {(0x1e24, 5), (0x1e24, 0x12f), (0x1e24, 0x91), (0x1e24, 0x869), (0x18d7, 0x505),
+        # the item pointer: read, store, put
+        (0x1e24, 0x352), (0x1e24, 0x37c), (0x18ae, 0x197)}
+REAL_SEG = (0x1cbe,)                                          # the item lists
 # calls recorded in a vector: name and how many argument words say something
 SEEN = {(0x31b0, 0x284): ('print', 1), (0x2c9f, 0xaa): ('sound', 1), (0x2a30, 0x14): ('sound.at', 2), (0x2a30, 0): ('sound.door', 1),
         (0x27b7, 0x66d): ('timer.on', 2), (0x3ae3, 0x7f): ('level.load', 2), (0x1997, 0x33d): ('monsters.update', 0),
@@ -46,7 +49,7 @@ class Machine:
 
     def _write(self, uc, access, addr, size, value, ud):
         ip = (uc.reg_read(UC_X86_REG_CS) << 4) + uc.reg_read(UC_X86_REG_IP)
-        if 0x273ad <= ip < 0x27501 or ip == 0x26468:             # into the item and monster tables, which the port lacks
+        if ip == 0x26468:                                        # into the monster table, which the port lacks
             return
         self.written.update(range(addr - self.ds * 16, addr - self.ds * 16 + size))
 
@@ -59,7 +62,8 @@ class Machine:
             seg, ofs, length = 0, 0, 4 if b[1] >> 6 == 2 or (b[1] & 0xc7) == 6 else 3 if b[1] >> 6 == 1 else 2
         else:
             return
-        if seg in (0x1000, 0x3374, 0x24ec) or (seg, ofs) in REAL:
+        launching = 0x25da2 <= addr < 0x25ead                    # throwing is not ported: its item calls are stubbed
+        if seg in (0x1000, 0x3374, 0x24ec) or (seg in REAL_SEG and not launching) or (seg, ofs) in REAL:
             return
         sp = (uc.reg_read(UC_X86_REG_SS) << 4) + uc.reg_read(UC_X86_REG_SP)
         args = struct.unpack('<4H', uc.mem_read(sp, 8))
@@ -103,6 +107,14 @@ def expression(rng, blocks, depth=0):
     if depth < 2 and rng.random() < 0.5:
         return expression(rng, blocks, depth + 1) + expression(rng, blocks, depth + 1) + bytes([0x100 - rng.randrange(1, 9)])
     b = rng.choice(blocks)
+    if rng.random() < 0.3:                                        # questions about items
+        word_ = bytes(rng.choice(b'abcde') for _ in range(rng.randrange(1, 3))) + b'\0'
+        sub = rng.choice([0x100 - 31, 0x100 - 11, 0x100 - 10, 0x100 - 48, 0x100 - 49, 7])
+        held = bytes([0x100 - 25, sub]) + (bytes([len(word_)]) + word_ if sub in (0x100 - 48, 0x100 - 49) else b'')
+        return rng.choice([
+            bytes([0x100 - 11, rng.choice([0, 1]), rng.choice([0xff, rng.randrange(5)])]) + word(b),
+            bytes([0x100 - 14]) + word(rng.randrange(1, 16)) + word(b), held, held,
+            bytes([0x100 - 41, rng.choice([0x100 - 11, 0x100 - 31, 0x100 - 10, 0x100 - 36, 7])])])
     return rng.choice([
         bytes([0x100 - 46]) + word(rng.choice([0, 1, 2, 3, b, rng.randrange(0x10000)])),
         bytes([0x100 - 9]) + word(b), bytes([0x100 - 23, rng.randrange(4)]) + word(b),
@@ -115,7 +127,25 @@ def expression(rng, blocks, depth=0):
 def instruction(rng, blocks, base, depth):
     """one instruction placed at offset `base` of the script"""
     b = rng.choice(blocks)
-    op = rng.choice([1, 1, 2, 2, 3, 4, 5, 6, 6, 7, 8, 9, 9, 10, 11, 11, 12, 13, 18, 18, 18, 19, 20, 20, 21, 22, 23, 24, 25, 27, 28, 29]
+    level = lambda: rng.choice([bytes([0xeb]), bytes([0, rng.choice([CASE['level'], CASE['level'], rng.randrange(1, 17)])])])
+    if rng.random() < 0.25:                                       # instructions about items
+        o2 = rng.choice([7, 19, 22, 22, 25, 6])
+        o, w, r = bytes([0x100 - o2]), word(b), rng.randrange
+        if o2 == 7:
+            return o + bytes([rng.choice([0xff, r(6)])]) + w + bytes([r(4)])
+        if o2 == 19:
+            return o + rng.choice([bytes([0xff]), bytes([0xfe]) + w, bytes([r(5)]) + w])
+        if o2 == 22:
+            mask = r(8)
+            return (o + word(r(1, 16)) + word(rng.choice([b, 0xffff, 0xfffe])) + bytes([r(4), mask])
+                    + bytes(r(20) for _ in range(bin(mask).count('1'))))
+        if o2 == 25:
+            return o + rng.choice([w, word(CASE['party'])])
+        # items never go from a block to itself on this level: the program would not come back
+        other = rng.choice([x for x in blocks[:-1] if x != b])
+        head = bytes([0x100 - 31]) + word(rng.choice([0xffff, r(5)])) if r(2) else bytes([0x100 - 11])
+        return o + head + level() + w + level() + word(other)
+    op = rng.choice([1, 1, 2, 2, 3, 4, 5, 6, 6, 8, 9, 9, 10, 11, 11, 12, 13, 18, 18, 18, 20, 20, 21, 23, 24, 27, 28, 29]
                     + ([14, 17] if depth < 2 else []))
     o = bytes([0x100 - op])
     w, r = word(b), rng.randrange
@@ -128,11 +158,7 @@ def instruction(rng, blocks, base, depth):
     if op == 5:
         return o + bytes(r(256) for _ in range(14))
     if op == 6:
-        level = lambda: rng.choice([bytes([0xeb]), bytes([r(1, 17), r(1, 17)])])   # this level, or a byte and the level
-        return o + rng.choice([bytes([0x100 - 24]) + w + word(rng.choice(blocks[:-2])), bytes([0x100 - 13]) + w + word(rng.choice(blocks)),
-                               bytes([0x100 - 11]) + level() + w + level() + w, bytes([0x100 - 31]) + word(r(600)) + level() + w + level() + w])
-    if op == 7:
-        return o + bytes(r(256) for _ in range(4))
+        return o + rng.choice([bytes([0x100 - 24]) + w + word(rng.choice(blocks[:-2])), bytes([0x100 - 13]) + w + word(rng.choice(blocks))])
     if op == 8:
         return o + word(r(4)) + bytes([r(16), r(256)])
     if op == 9:
@@ -156,27 +182,64 @@ def instruction(rng, blocks, base, depth):
         e = expression(rng, blocks)
         then = bytes([0x100 - 9, 0x100 - rng.choice([16, 17]), r(32)])
         return o + e + bytes([0x100 - 18]) + word(base + 1 + len(e) + 3 + len(then)) + then
-    if op == 19:
-        return o + rng.choice([bytes([0xff]), bytes([0xfe]) + w, bytes([r(100)]) + w])
     if op == 20:
         if rng.random() < 0.5:                                    # another level
             return o + bytes([0xe5, r(1, 17), r(2)]) + word(rng.choice(blocks[:-2])) + bytes([rng.choice([0, 1, 2, 3, 0xff])])
         return o + bytes([r(0x80), r(8), r(4)]) + bytes(r(256) for _ in range(13))
     if op == 21:
         return o + rng.choice([bytes([0xe2]) + word(r(5000)), bytes([r(100)])])
-    if op == 22:
-        mask = r(8)
-        return o + word(r(100)) + word(rng.choice(blocks)) + bytes([r(4), mask]) + bytes(r(100) for _ in range(bin(mask).count('1')))
     if op == 23:
         return o + bytes([rng.choice([0xdf, 0xea]), r(40), 0]) + w + bytes([r(4), r(4)])
     if op == 24:
         return o + bytes([rng.choice([0x100 - 15, 0x100 - 11]), r(4)])
-    if op in (25, 27):
-        return o + word(rng.choice(blocks[:-1]) if op == 25 else 0)   # a wait of no ticks: the clock stands still here
+    if op == 27:
+        return o + word(0)                                        # a wait of no ticks: the clock stands still here
     if op == 28:
         return o
     return o + rng.choice([bytes([0x100 - 43]), bytes([0x100 - 42]), bytes([0x100 - 44]), bytes([0x100 - 45]) + bytes(r(256) for _ in range(20)),
                            bytes([0x100 - 8]) + word(r(100)) + word(r(4))])
+
+CASE = dict(level=1, party=0)
+NAMES_AT = 0x37da0                                               # the far segment of the item names, 35 bytes each
+NAMES = ['abc', 'deed', 'cab', 'bead', 'ace', 'dab', 'a', '']    # made up
+
+def put_items(rng, w8, w16, blocks):
+    """made-up records 1..15: in the lists of the squares, on members, on the pointer, or free"""
+    ids = list(range(1, 16))
+    rng.shuffle(ids)
+    def rec(i, block, pos, level, nxt=0, prev=0):
+        at = 0x71ca + 14 * i
+        for k, v in enumerate((rng.randrange(len(NAMES)), rng.randrange(len(NAMES)), rng.choice([0, 1, 0x20]), rng.randrange(16),
+                               rng.randrange(5), pos)):
+            w8(at + k, v)
+        w16(at + 6, block); w16(at + 8, nxt); w16(at + 10, prev); w8(at + 12, level); w8(at + 13, rng.randrange(-3, 8))
+    for b in blocks:
+        chain = [ids.pop() for _ in range(min(len(ids), rng.choice([0, 0, 1, 1, 2, 3])))]
+        w16(0xa360 + 10 * b + 6, chain[0] if chain else 0)
+        for k, i in enumerate(chain):
+            rec(i, b, rng.randrange(9), CASE['level'], chain[(k + 1) % len(chain)], chain[k - 1])
+    hand = rng.choice([0, ids.pop() if ids else 0])
+    if hand:
+        rec(hand, 0, rng.randrange(4), 0)
+    w16(0x6dd6, hand)
+    w16(0xcc32, rng.randrange(1, 16))
+    for c in range(6):
+        at = 0xe608 + 0x159 * c
+        w8(at + 1, 1 if c == 0 else rng.choice([0, 0, 1]))
+        for s in range(27):
+            item = 0
+            if ids and rng.random() < 0.06:
+                item = ids.pop()
+                rec(item, 0, 0, 0)
+            w16(at + 0xdd + 2 * s, item)
+    for i in ids:                                                 # what is left is free to be made into something
+        rec(i, rng.choice([0xffff, 0xffff, 0x0007]), 0, rng.choice([CASE['level'], 3]))
+    w8(0x9317, rng.randrange(6)); w8(0xee3a, rng.choice([0, 0, 0, 1])); w8(0x6655, 0); w8(0xe5a4, 0)
+    for i in range(16):
+        w8(0x2590 + i, rng.randrange(24))
+        w8(0x2342 + i, rng.randrange(4))
+    for t in range(5):
+        w8(0x946e + 16 * t + 14, rng.randrange(256))
 
 def case(rng):
     mem = {}
@@ -199,13 +262,16 @@ def case(rng):
             w8(0xa360 + 10 * b, stage); w8(0xa360 + 10 * b + 2, stage)
         w16(0xa360 + 10 * b + 4, rng.choice([0, 0x08, 0x38, 0xfff8]))
         w16(0xa360 + 10 * b + 8, 0)
+    put_items(rng, w8, w16, blocks)
     main = blocks[2]
     party, dr = rng.choice([blocks[3], main, rng.randrange(1024)]), rng.randrange(4)
-    w16(0x6dd2, party); w16(0x6dd4, dr); w16(0x6dce, rng.randrange(1, 17))
+    CASE['level'] = rng.randrange(1, 17)
+    w16(0x6dd2, party); w16(0x6dd4, dr); w16(0x6dce, CASE['level'])
     w16(0x6962, rng.randrange(0x10000)); w16(0x6964, rng.randrange(0x10000))
     w16(0x6e26, rng.randrange(0x10000)); w16(0x6e28, rng.randrange(0x10000))
     for i in range(32):
         w16(0x6de2 + 2 * i, rng.randrange(0x10000))
+    CASE.update(party=party)
     w8(0x6de1, rng.randrange(2)); w16(0xe59e, 0); w16(0x946c, 0)
     w16(0x5a28, rng.randrange(5))
     w8(0xe609, 1)                                                 # one member present: "take an item" looks for one
@@ -246,7 +312,7 @@ def synthetic(x, count):
     # zero but for the run loop's own table of 30 handler addresses, which is code and not part of any vector
     at = ds * 16 - x.load * 16 + 0x5ab1
     zero = image_of(x) + [(ds * 16, bytes(0x5ab1) + bytes(x.image[at:at + 0x78]) + bytes(0x10000 - 0x5ab1 - 0x78))]
-    m = Machine(x, zero)
+    m = Machine(x, zero + [(NAMES_AT, b''.join(n.encode().ljust(35, b'\0') for n in NAMES))])
     rng = random.Random('eotb2 script')
     out, lost = [], 0
     for _ in range(count):
@@ -258,16 +324,40 @@ def synthetic(x, count):
         if got is None:
             lost += 1
             continue
-        out.append(dict(block=block, flags=flags, pokes=pokes, script=script.hex(), writes=runs(got[0]), calls=got[1]))
+        out.append(dict(names=NAMES, block=block, flags=flags, pokes=pokes, script=script.hex(), writes=runs(got[0]), calls=got[1]))
     path = os.path.join(HERE, 'vectors', 'script.json.gz')
     with gzip.GzipFile(path, 'wb', mtime=0) as f:
         f.write(json.dumps(out, separators=(',', ':')).encode())
     print('synthetic:', len(out), 'vectors,', lost, 'did not return ->', os.path.getsize(path), 'bytes')
 
+def load_items(loader, level):
+    """ITEM.DAT, ITEMTYPE.DAT and the lists of this level, as the program's loader and linker leave them"""
+    uc, base = loader.uc, loader.ds * 16
+    items = open(os.path.join(L.DATA, 'ITEM.DAT'), 'rb').read()
+    types = open(os.path.join(L.DATA, 'ITEMTYPE.DAT'), 'rb').read()
+    n = struct.unpack_from('<H', items)[0]
+    uc.mem_write(base + 0x71ca, (bytes(6) + b'\xff\xff' + bytes(6)) * 600)
+    uc.mem_write(base + 0x71ca, items[2:2 + 14 * n])
+    uc.mem_write(base + 0x946e, types[2:])
+    uc.mem_write(NAMES_AT, items[4 + 14 * n:])
+    for b in range(1024):
+        uc.mem_write(base + 0xa366 + 10 * b, bytes(2))
+    level_at = base + 0x6dce
+    uc.mem_write(level_at, struct.pack('<H', level))
+    for i in range(600):
+        rec = bytes(uc.mem_read(base + 0x71ca + 14 * i, 14))
+        block = struct.unpack_from('<h', rec, 6)[0]
+        if rec[12] != level or block <= 0:
+            continue
+        uc.mem_write(STACK * 16 + 0xf000, struct.pack('<7H', SENT[1], SENT[0], 0xa366 + 10 * block, loader.ds, block, i, rec[5]))
+        for reg, val in ((UC_X86_REG_SS, STACK), (UC_X86_REG_SP, 0xf000), (UC_X86_REG_DS, loader.ds), (UC_X86_REG_CS, 0x1cbe)):
+            uc.reg_write(reg, val)
+        uc.emu_start(0x1cdb4, SENT[0] * 16 + SENT[1], count=10_000)
+
 def state_of(mem, read):
     block = lambda b: mem[0xa360 + 10 * b:0xa360 + 10 * b + 10]
-    return b''.join(block(b)[:4] + bytes([block(b)[4] & 0xf8, block(b)[5]]) for b in range(1024)) + b''.join(
-        read(o, n) for o, n in ((0x6dd2, 4), (0x6de2, 0x48)))
+    return b''.join(block(b)[:4] + bytes([block(b)[4] & 0xf8, block(b)[5]]) + block(b)[6:8] for b in range(1024)) + b''.join(
+        read(o, n) for o, n in ((0x6dd2, 4), (0x6de2, 0x48), (0x71ca, 8400), (0x6dd6, 2)))
 
 def seed_flags(flags16):
     mask = ((flags16 & 0xfff8) >> 3) | 0xe0
@@ -280,6 +370,8 @@ def retail(x):
         print("level", level, flush=True)
         ds = loader.load(level)
         base = loader.ds * 16
+        load_items(loader, level)
+        ds = bytes(loader.uc.mem_read(base, 0x10000))
         snapshot = [(0, bytes(loader.uc.mem_read(0, 0x100000)))]
         script = bytes(loader.uc.mem_read(SCRIPT * 16, loader.code))
         m = Machine(x, snapshot)

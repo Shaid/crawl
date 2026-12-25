@@ -40,10 +40,10 @@ export const eotb2Entry: EngineEntry = {
   },
   hints: {
     keymap: EOTB2_KEYMAP,
-    help: 'W/S step, A/D sidestep, Q/E turn; Space uses the wall ahead, a click on the view must be on the button or switch itself; the arrows on the screen work by click. Stairs and switches work where the level script needs nothing else. There are no monsters, items, camp, party or conversations yet.',
+    help: 'W/S step, A/D sidestep, Q/E turn; Space uses the wall ahead, a click on the view must be on the button or switch itself; the arrows on the screen work by click. A click on the floor in front of you picks an item up or puts the held one down; a niche takes a click on its picture. The stand-in bag box carries more than the pointer. Stairs and switches work where the level script needs nothing else. There are no monsters, camp, party or conversations yet, and nothing can be thrown.',
     describeEvent,
     hud: (v: Eotb2View) => [`level ${v.level} (${v.wallSet})  x ${v.x} y ${v.y}  facing ${'NESW'[v.facing]}`,
-      ...(v.doorAhead ? [`door ahead: ${v.doorAhead}`] : []), 'no monsters or items; stand-in party'],
+      ...(v.doorAhead ? [`door ahead: ${v.doorAhead}`] : []), 'no monsters; stand-in party and bag'],
     viewFactory: async ctx => (await import('./view-factory')).createEotb2View(ctx),
   },
 };

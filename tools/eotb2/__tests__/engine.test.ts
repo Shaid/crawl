@@ -3,10 +3,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { button, makeEotb2Engine } from '../remake/engine.ts';
+import { H } from '../items.ts';
+import { B } from '../remake/rules.ts';
+import { BAG, button, makeEotb2Engine } from '../remake/engine.ts';
 import { extract } from '../remake/extract.ts';
 import { parseGfx, parseLevels } from '../remake/shell-entry.ts';
-import { B } from '../remake/rules.ts';
 
 const DATA = join(import.meta.dirname, '../../../data/eotb2/dosvga');
 
@@ -37,6 +38,38 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
       }
     }
     expect(seen.size).toBeGreaterThan(20);
+  });
+  it('takes an item from underfoot by a press, keeps it through a save and puts it back', async () => {
+    const world = await engine.load(files, 'dosvga');
+    let done = 0;
+    for (let level = 1; level <= 16 && !done; level++) {
+      const st = engine.newGame(world, 1, { level }), g = st.g;
+      for (let b = 0; b < 1024 && !done; b++) {
+        if (!g.u16(g.block(b) + 6) || g.u16(g.block(b) + 8) || g.s8(g.block(b))) continue;
+        for (let dir = 0; dir < 4 && !done; dir++) {
+          g.w16(B.party, b);
+          g.w16(B.dir, dir);
+          for (const i of [6, 7]) {
+            const r = button(world.ds, i), press = { kind: 'press' as const, x: r.x + 4, y: r.y + r.h - 2 };
+            engine.step(st, [press]);
+            const held = engine.view(st).held;
+            if (held === null) continue;
+            done++;
+            expect(g.u16(g.block(b) + 6) === g.u16(H.hand)).toBe(false);
+            const back = engine.restore(world, engine.save(st));
+            expect(engine.view(back).held).toBe(held);
+            const bag = { kind: 'press' as const, x: BAG.x + 2, y: BAG.y + 2 };
+            engine.step(back, [bag]);
+            expect([engine.view(back).held, engine.view(back).bag]).toEqual([null, 1]);
+            engine.step(back, [bag]);
+            engine.step(back, [press]);
+            expect([engine.view(back).held, back.g.u16(back.g.block(b) + 6) > 0]).toEqual([null, true]);
+            break;
+          }
+        }
+      }
+    }
+    expect(done).toBe(1);
   });
   it('every level enters and a save restores the same view', async () => {
     const world = await engine.load(files, 'dosvga');

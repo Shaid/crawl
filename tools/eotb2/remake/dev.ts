@@ -4,9 +4,10 @@ import type { Eotb2Event, Eotb2State, Eotb2World } from './engine';
 
 async function main() {
   const canvas = document.querySelector('canvas')!, hud = document.querySelector('#hud')!, log = document.querySelector('#log')!;
-  const exe = new Uint8Array(await (await fetch('/data/eotb2/dosvga/START.EXE')).arrayBuffer());
+  const file = async (n: string) => new Uint8Array(await (await fetch(`/data/eotb2/dosvga/${n}`)).arrayBuffer());
+  const files = new Map(await Promise.all(['START.EXE', 'ITEM.DAT', 'ITEMTYPE.DAT'].map(async n => [n, await file(n)] as const)));
   const engine = await eotb2Entry.bind!({ json: async <T>(p: string) => (await (await fetch(`${eotb2Entry.assetBase}/${p}`)).json()) as T });
-  const world = await engine.load({ has: n => n === 'START.EXE', read: n => (n === 'START.EXE' ? exe : undefined), size: () => exe.length }, 'dosvga') as Eotb2World;
+  const world = await engine.load({ has: n => files.has(n), read: n => files.get(n), size: n => files.get(n)?.length ?? 0 }, 'dosvga') as Eotb2World;
   const q = new URLSearchParams(location.search);
   const num = (k: string) => (q.has(k) ? Number(q.get(k)) : undefined);
   const state = engine.newGame(world, 1, { level: num('level'), block: num('block'), dir: num('dir') }) as Eotb2State;

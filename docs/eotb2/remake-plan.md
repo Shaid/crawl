@@ -76,7 +76,10 @@ and say so.
 Door leaves and buttons, decorations, the wall of force and the compass (`tools/eotb2/scene.ts`,
 `rules_oracle/scene.py`), and clicks that test the program's own rectangles; `dosvga/game-rules.md` § 8.
 
-Round 4: items (most script stops), then the party.
+Round 4: items (2026-12-26): floor and niches, the pointer, the script's questions and instructions about them
+(`dosvga/game-rules.md` § 10). Carried beyond the pointer: a labelled stand-in bag. Not done: throwing.
+
+Round 5: the party (the character records; most remaining script stops).
 
 ## After that
 

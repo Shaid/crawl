@@ -1,12 +1,14 @@
 /**
  * What `START.EXE` (EOB2) draws over the walls of the view (decorations, door leaves and buttons, the wall of force)
  * and its compass, ported from overlay unit at 0x60000: main loop 0x61E44, column clip 0x6009C, decorations 0x612E4,
+ * floor and niche items 0x60B50,
  * doors 0x6166A with the doorway clip 0x602A2, wall of force 0x61D2A, compass 0x61F7A. Every table is read from the
- * data segment. Compared with the program's draw calls under Unicorn (`rules_oracle/scene.py`). Items, monsters,
- * things in flight and the teleporter's sparkle are not ported.
+ * data segment. Compared with the program's draw calls under Unicorn (`rules_oracle/scene.py`). Monsters, things in
+ * flight and the teleporter's sparkle are not ported.
  *
  * Coordinates are view pixels (176 x 120); the compass is in screen pixels.
  */
+import { shrunk } from '../eotb/remake/play.ts';
 import type { DrawOp } from '../eotb/scene.ts';
 import { B, type Game2 } from './remake/rules.ts';
 
@@ -26,6 +28,8 @@ export const V = {
   /** which button record a click on a door wall is tested against */
   hitButton: 0x5a55,
   compass: 0x92a8, compassX: 0x723, compassY: 0x729,
+  items: 0x71ca, itemSize: 14, iconSize: 0x2590, itemShapes: 0xde20,
+  floorPlace: 0x2352, floorXY: 0x23ec, nicheX: 0x230c, nicheY: 0x488, itemScale: 0x478, itemDoorClip: 0x466, scatter: 0x48e,
 } as const;
 
 const sx = (v: number) => (v << 16) >> 16;
@@ -42,7 +46,8 @@ export function drawObjects(g: Game2, headers: Headers): DrawOp[] {
   const side = g.s8(V.side);
   const blockOf = (c: number) => g.block(g.u16(V.blockNums + 2 * c));
   const wallOf = (c: number, s: number) => g.s8(blockOf(c) + s);
-  const shape = (ptr: number, x: number, y: number, mirror = false) => ops.push({ op: 'shape', ptr, x: sx(x), y: sx(y), mirror });
+  const shape = (ptr: number, x: number, y: number, mirror = false, scale = 0) =>
+    ops.push({ op: 'shape', ptr, x: sx(x), y: sx(y), mirror, ...(scale ? { scale } : {}) });
   const cache = new Map<number, [number, number]>();
   const range: [number, number] = [0, 22];
 
@@ -105,6 +110,47 @@ export function drawObjects(g: Game2, headers: Headers): DrawOp[] {
     }
   };
 
+  /** 0x60B50: the items on a block's floor and in its niche, in the order of its list from the one after the head */
+  const items = (c: number, head: number) => {
+    const wall = wallOf(c, side), flags = c === 0x10 ? 0x80 : g.u8(B.wallFlags + wall);
+    if (g.u8(B.wallVmp + wall) && !(flags & 0x80)) return;
+    const rec = (i: number) => V.items + V.itemSize * i;
+    let item = g.u16(rec(head) + 8);
+    const first = item;
+    // the cell whose clip was borrowed; kept until the next item that is looked at. The program leaves it unset
+    // until then, which can only matter for an item behind the block's middle that comes first
+    let other = 0xff;
+    for (let guard = 0; guard < 600; guard++) {
+      const r = rec(item), niche = g.u8(r + 5) === 8;
+      if (niche || g.s8(r + 5) < 4) {
+        other = 0xff;
+        const a = g.s8(V.depth + c);
+        let place = niche ? 4 : g.s8(V.floorPlace + g.u16(B.dir) * 4 + (g.s8(r + 5) & 3));
+        const xy = V.floorXY + 4 * (c * 5 + place);
+        let x = sx(g.u16(xy) + 0x58), y = sx(g.u16(xy + 2) + 0x7c);
+        if (niche) { x = g.s16(V.nicheX + 2 * c); y = g.s16(V.nicheY + 2 * a); place = 0; }
+        const dist = g.s8(V.itemScale + a * 4 + place);
+        if (flags & 8 && place < 2 && dist !== 0) {
+          other = g.u8(V.itemDoorClip + c);
+          if (other !== 0xff) clip((other << 24) >> 24);
+          y -= 4;
+        }
+        if (dist >= 0) {
+          const ptr = g.u32(V.itemShapes + 4 * g.s8(V.iconSize + g.u8(r + 3)));
+          // the video overlay's shrink to two thirds, `dist` times: the same sizes as the first game's
+          const head = shrunk(headers(ptr), dist);
+          x += g.s16(V.scatter + 2 * (item & 7)) * 2 - ((head.w * 8) >> 1);
+          y -= head.h;
+          if (!niche) y += g.s16(V.scatter + 2 * ((item >> 1) & 7));
+          shape(ptr, x, y, false, dist);
+        }
+      }
+      item = g.u16(r + 8);
+      if (other !== 0xff) clip(c);
+      if (item === first) break;
+    }
+  };
+
   /** 0x6166A */
   const door = (c: number) => {
     const wall = wallOf(c, side), type = g.s8(V.doorType + wall), d = g.s8(V.depth + c);
@@ -155,6 +201,8 @@ export function drawObjects(g: Game2, headers: Headers): DrawOp[] {
     clip(c);
     if (range[1] < range[0]) continue;
     decorations(c);
+    const head = g.u16(blockOf(c) + 6);
+    if (head) items(c, head);
     const wall = wallOf(c, side);
     if (c < 15 && g.u8(B.wallFlags + wall) & 8) door(c);
     if (c < 15 && wall === 0x4a) force(c);

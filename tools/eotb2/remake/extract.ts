@@ -49,7 +49,7 @@ export function extract(dataDir: string, outDir: string): { levels: number; wall
     }));
   }
   // the pictures the object pass and the compass are cut from, and the decoration tables
-  const pages = new Set(['DECORATE']), dats = new Set<string>();
+  const pages = new Set(['DECORATE', 'ITEML1', 'ITEMS1', 'ITEMICN']), dats = new Set<string>();
   for (const l of levels) {
     const inf = new Uint8Array(Buffer.from(l.inf, 'base64'));
     for (const at of subLevels(inf)) {

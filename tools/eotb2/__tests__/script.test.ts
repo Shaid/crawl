@@ -6,23 +6,25 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { decompressInf, parseInfLevelData } from '../decode-inf.ts';
+import { H, linkLevelItems, loadItems } from '../items.ts';
 import { readDataSegment } from '../remake/exe.ts';
 import { loadLevel2 } from '../remake/level.ts';
 import { B, Game2 } from '../remake/rules.ts';
 import { run, S, Unported } from '../remake/script.ts';
 
-interface Vector { block: number; flags: number; pokes: [number, string][]; script: string; writes: [number, string][]; calls: (string | number)[][] }
+interface Vector { names: string[]; block: number; flags: number; pokes: [number, string][]; script: string; writes: [number, string][]; calls: (string | number)[][] }
 const vectors = JSON.parse(gunzipSync(readFileSync(join(import.meta.dirname, '../rules_oracle/vectors/script.json.gz'))).toString()) as Vector[];
 const ARGS: Record<string, number> = { print: 1, sound: 1, 'sound.at': 2, 'sound.door': 1, 'timer.on': 2, 'level.load': 2 };
 
 function play(v: Vector, script = Uint8Array.from(Buffer.from(v.script, 'hex'))): string | null {
   const calls: (string | number)[][] = [];
-  const g = new Game2({ call: (name, args) => { if (!name.startsWith('skip:') && name !== 'dialogue') calls.push([name, ...args.slice(0, ARGS[name] ?? 0)]); return 0; } });
+  const g = new Game2({ call: (name, args) => { if (!name.startsWith('skip:') && name !== 'dialogue' && name !== 'item.picked') calls.push([name, ...args.slice(0, ARGS[name] ?? 0)]); return 0; } });
   for (const [o, h] of v.pokes) g.d.set(Buffer.from(h, 'hex'), o);
   g.d.set([0, 0, S.seg & 0xff, S.seg >> 8], 0x71c4);
   const expected = g.d.slice();
   for (const [o, h] of v.writes) expected.set(Buffer.from(h, 'hex'), o);
   g.script = script;
+  g.names = v.names;
   run(g, v.block, v.flags);
   if (JSON.stringify(calls) !== JSON.stringify(v.calls)) return `calls ${JSON.stringify(calls)} for ${JSON.stringify(v.calls)}`;
   const at = g.d.findIndex((c, i) => c !== expected[i]);
@@ -60,6 +62,9 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 level scripts equal 
       for (const [b, sha] of Object.entries(squares)) {
         const g = new Game2({ call: () => 0 }, ds.slice());
         loadLevel2(g, Number(level), inf, maz);
+        g.names = loadItems(g, file('ITEM.DAT'), file('ITEMTYPE.DAT'));
+        for (let i = 0; i < 1024; i++) g.w16(g.block(i) + 6, 0);
+        linkLevelItems(g);
         g.w32(B.seed, 1234);
         g.w16(B.party, Number(b));
         g.w16(B.dir, 0);
@@ -72,8 +77,9 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 level scripts equal 
           stopped++;
           continue;
         }
-        const block = (i: number) => { const at = g.block(i); return [g.u8(at), g.u8(at + 1), g.u8(at + 2), g.u8(at + 3), g.u8(at + 4) & 0xf8, g.u8(at + 5)]; };
-        const state = Uint8Array.from([...Array.from({ length: 1024 }, (_, i) => block(i)).flat(), ...g.d.subarray(B.party, B.party + 4), ...g.d.subarray(S.levelFlags, S.levelFlags + 0x48)]);
+        const block = (i: number) => { const at = g.block(i); return [g.u8(at), g.u8(at + 1), g.u8(at + 2), g.u8(at + 3), g.u8(at + 4) & 0xf8, g.u8(at + 5), g.u8(at + 6), g.u8(at + 7)]; };
+        const state = Uint8Array.from([...Array.from({ length: 1024 }, (_, i) => block(i)).flat(), ...g.d.subarray(B.party, B.party + 4), ...g.d.subarray(S.levelFlags, S.levelFlags + 0x48),
+          ...g.d.subarray(B.items, B.items + 8400), ...g.d.subarray(H.hand, H.hand + 2)]);
         if (createHash('sha256').update(state).digest('hex').slice(0, 16) === sha) same++;
         else wrong.push(`${level}:${b}`);
       }

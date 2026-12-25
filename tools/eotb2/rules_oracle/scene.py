@@ -21,7 +21,7 @@ DRAW = {(0x18d7, 0x6ad): 'draw', (0x18d7, 0x6ee): 'mirror', (0x2da3, 0x4a): 'com
 class Pass:
     """runs one routine of the object-pass unit on `uc`, recording its draw and window calls"""
     def __init__(self, uc, ds):
-        self.uc, self.ds, self.calls, self.on = uc, ds, [], False
+        self.uc, self.ds, self.calls, self.on, self.shrunk = uc, ds, [], False, {}
         uc.hook_add(UC_HOOK_CODE, self._code, begin=UNIT * 16, end=UNIT * 16 + 0x2200)
 
     def _code(self, uc, addr, size, ud):
@@ -40,7 +40,16 @@ class Pass:
         sp = (uc.reg_read(UC_X86_REG_SS) << 4) + uc.reg_read(UC_X86_REG_SP)
         a = struct.unpack('<6h', uc.mem_read(sp, 12))
         if (seg, ofs) in DRAW:
-            self.calls.append([DRAW[(seg, ofs)], (a[2] & 0xffff) << 16 | a[1] & 0xffff, a[3], a[4]])
+            ptr = (a[2] & 0xffff) << 16 | a[1] & 0xffff
+            src, times = self.shrunk.get(ptr, (ptr, 0))
+            self.calls.append([DRAW[(seg, ofs)], src, a[3], a[4]] + ([times] if times else []))
+        elif b[0] == 0xff and b[1:4] == b'\x1e\xce\x65':      # the video overlay's shrink: its header rule, no pixels
+            so, ss, do, dseg = (v & 0xffff for v in a[:4])
+            src, dst = ss << 16 | so, dseg << 16 | do
+            h, w = uc.mem_read(ss * 16 + so + 1, 2)
+            uc.mem_write(dseg * 16 + do, bytes([0, (2 * (h + 1) // 3) & 255, ((2 * w + 2) // 3) & 255]))
+            base, times = self.shrunk.get(src, (src, 0))
+            self.shrunk[dst] = (base, times + 1)
         elif (seg, ofs) == (0x310c, 9):
             self.calls.append(['clip'] + list(a[1:5]))
             uc.mem_write(self.ds * 16 + 0x1cfc + 16 * a[0], struct.pack('<4h', *a[1:5]))
@@ -66,12 +75,25 @@ class Pass:
         self.uc.mem_write(self.ds * 16 + 0x9444, mem(0x22b8 + d, 1))
         self.uc.mem_write(self.ds * 16 + 0xe54c, struct.pack('<H', ((block >> 5) + (block & 31) + d) & 1))
         self.run(0x60000, [block, d])
-        self.calls = []
+        self.calls, self.shrunk = [], {}
         self.run(0x61e44, [0])
-        return self.calls
+        return narrowed(self.calls)
+
+def narrowed(calls):
+    """without the window calls that set the window already in force. The item routine makes some: it re-applies the
+    clip when a byte of its stack frame that it has not set yet (left from an earlier call) says so, which happens for
+    an item behind the block's middle that comes first in the list"""
+    out, last = [], None
+    for c in calls:
+        if c[0] == 'clip':
+            if c == last:
+                continue
+            last = c
+        out.append(c)
+    return out
 
 # ---- made-up views ----
-def case(r):
+def case(r, items=False):
     mem = {}
     def put(o, *b):
         for i, v in enumerate(b):
@@ -141,6 +163,30 @@ def case(r):
     for i in range(6):
         far(0xcc40 + 4 * i, *shape())
     words(0x1cfc + 80, [r.randrange(20), r.randrange(60), r.randrange(1, 22), r.randrange(1, 120)])
+    if items:
+        put(0x2352, *[r.randrange(4) for _ in range(16)])
+        words(0x6dd4, [d])
+        words(0x230c, [r.randint(-60, 200) for _ in range(18)])
+        words(0x488, [r.randrange(120) for _ in range(3)])
+        put(0x478, *[r.choice([-1, 0, 0, 1, 2]) for _ in range(12)])
+        put(0x466, *[r.choice([255, r.randrange(18)]) for _ in range(18)])
+        words(0x48e, [r.randint(-6, 6) for _ in range(8)])
+        for i in range(12):
+            put(0x2590 + i, r.randrange(24))
+        for i in range(24):
+            far(0xde20 + 4 * i, *shape())
+        ids = list(range(1, 60))
+        r.shuffle(ids)
+        for b in sorted(set(cells)):
+            if r.random() < 0.6:
+                chain = [ids.pop() for _ in range(min(len(ids), r.choice([1, 1, 2, 3])))]
+                if not chain:
+                    continue
+                words(0xa360 + 10 * b + 6, [chain[0]])
+                for k, i in enumerate(chain):
+                    put(0x71ca + 14 * i + 3, r.randrange(12))
+                    put(0x71ca + 14 * i + 5, r.choice([0, 1, 2, 3, 3, 8, 5]))
+                    words(0x71ca + 14 * i + 8, [chain[(k + 1) % len(chain)]])
     return mem, bytes(script), block, d
 
 def runs(mem):
@@ -165,8 +211,8 @@ def synthetic(x, count):
     ds = m.ds
     r = random.Random('eotb2 scene')
     out = []
-    for _ in range(count):
-        mem, script, block, d = case(r)
+    for n in range(count):
+        mem, script, block, d = case(r, items=n % 2 == 1)
         assert ds == 0x3b16
         pokes = runs(mem)
         m.uc.mem_write(ds * 16, bytes(0x10000))
@@ -176,7 +222,7 @@ def synthetic(x, count):
         calls = m.view(block, d)
         # the compass: its own made-up tables
         comp = [[0x92a8, b''.join(struct.pack('<HH', 8 * r.randrange(64), SHAPE_SEG) for _ in range(12)).hex()],
-                [0x723, struct.pack('<6h', *[r.randrange(0, 300) for _ in range(6)]).hex()], [0x6dd4, struct.pack('<H', r.randrange(4)).hex()]]
+                [0x723, struct.pack('<6h', *[r.randrange(0, 300) for _ in range(6)]).hex()], [0x6dd4, struct.pack('<H', d).hex()]]
         for o, h in comp:
             m.uc.mem_write(ds * 16 + o, bytes.fromhex(h))
         m.calls = []
@@ -288,7 +334,26 @@ def fixed(l):
     uc.emu_start(seg * 16 + ofs, SENT[0] * 16 + SENT[1], count=400_000)
     mem = bytes(uc.mem_read(base, 0x10000))
     named = lambda at: l.cuts.get(struct.unpack_from('<I', mem, at)[0], '?')
-    return dict(force=[named(0xcc40 + 4 * i) for i in range(6)], compass=[named(0x92a8 + 4 * i) for i in range(12)])
+    out = dict(force=[named(0xcc40 + 4 * i) for i in range(6)], compass=[named(0x92a8 + 4 * i) for i in range(12)])
+    # 0x68CF7: the item pictures (ITEML1, ITEMS1; DS:DE20 on)
+    l.cuts = {}
+    uc.mem_write(STACK * 16 + 0xf000, struct.pack('<HH', SENT[1], SENT[0]))
+    seg, ofs = l.cs_of(0x68cf7)
+    for reg, val in ((UC_X86_REG_SS, STACK), (UC_X86_REG_SP, 0xf000), (UC_X86_REG_CS, seg)):
+        uc.reg_write(reg, val)
+    uc.emu_start(seg * 16 + ofs, SENT[0] * 16 + SENT[1], count=400_000)
+    mem = bytes(uc.mem_read(base, 0x10000))
+    l.item_cuts = {i: l.cuts[p] for i in range(41) for p in [struct.unpack_from('<I', mem, 0xde20 + 4 * i)[0]] if p in l.cuts}
+    out['items'] = [l.item_cuts.get(i, '?') for i in range(41)]
+    return out
+
+def link(l, uc, base):
+    uc.mem_write(STACK * 16 + 0xf000, struct.pack('<HH', SENT[1], SENT[0]))
+    seg, ofs = l.cs_of(0x6a6c9)
+    for reg, val in ((UC_X86_REG_SS, STACK), (UC_X86_REG_SP, 0xf000), (UC_X86_REG_CS, seg), (UC_X86_REG_DS, l.ds), (UC_X86_REG_ES, l.ds)):
+        uc.reg_write(reg, val)
+    uc.emu_start(seg * 16 + ofs, SENT[0] * 16 + SENT[1], count=2_000_000)
+    assert (uc.reg_read(UC_X86_REG_CS) << 4) + uc.reg_read(UC_X86_REG_IP) == SENT[0] * 16 + SENT[1]
 
 def levels():
     l = Cutting()
@@ -304,17 +369,34 @@ def levels():
             uc.mem_write(at, b[:low])
             if high < len(b):
                 uc.mem_write(at + high, b[high:])
-        for o in range(0xa360, 0xa360 + 10240, 10):                # no monsters or items in the view
+        for o in range(0xa360, 0xa360 + 10240, 10):                # no monsters in the view
             uc.mem_write(base + o + 4, bytes([uc.mem_read(base + o + 4, 1)[0] & 0xf8]))
+        # the user's items, as the program's own loader and linker leave them on this level
+        items = open(os.path.join(L.DATA, 'ITEM.DAT'), 'rb').read()
+        n = struct.unpack_from('<H', items)[0]
+        uc.mem_write(base + 0x71ca, b''.join(b'\0' * 6 + b'\xff\xff' + b'\0' * 6 for _ in range(600)))
+        uc.mem_write(base + 0x71ca, items[2:2 + 14 * n])
+        for o in range(0xa360, 0xa360 + 10240, 10):
             uc.mem_write(base + o + 6, b'\0\0')
+        uc.mem_write(base + 0x6dce, struct.pack('<H', level))
+        link(l, uc, base)
+        for i, name in l.item_cuts.items():                        # the start-up cuts, under made-up pointers
+            y, p = name.split(','), CUT_SEG << 16 | 8 * (1100 + i)
+            l.cuts[p] = name
+            uc.mem_write(CUT_SEG * 16 + 8 * (1100 + i), bytes([0, int(y[4]), int(y[3])]))
+            uc.mem_write(base + 0xde20 + 4 * i, struct.pack('<I', p))
         ds = bytes(uc.mem_read(base, 0x10000))
         step = [-32, 1, 32, -1]
         faced = lambda b, d: ds[0xa360 + 10 * b + ((d + 2) & 3)]
+        heads = [b for b in range(1024) if ds[0xa366 + 10 * b] | ds[0xa367 + 10 * b]]
+        lying = [((b - step[d] * k) & 1023, d) for b in heads for d in range(4) for k in (0, 1, 2)]
+        random.Random(level + 100).shuffle(lying)
         poses = [(b, d) for b in range(1024) for d in range(4)
                  if any(faced((b + step[d] * k) & 1023, d) and (ds[0x21c8 + faced((b + step[d] * k) & 1023, d)] or ds[0x2268 + faced((b + step[d] * k) & 1023, d)] & 8) for k in (1, 2, 3))]
         random.Random(level).shuffle(poses)
         uc.mem_write(0x61c31, b'\xcb')                             # the teleporter's sparkle: random, not ported
         uc.mem_write(0, bytes(64))                                  # what a null shape pointer reads
+        uc.mem_write(base + 0xcbc4, struct.pack('<HH', 0, 0x9d00))   # the buffer the shrunk copies are built in
         # the wall of force's six pictures are cut at start-up, not per level (checked in `fixed`)
         for i in range(6):
             x, y, w, h = ds[0xfd6 + 6 * i:0xfd6 + 6 * i + 4]
@@ -325,7 +407,7 @@ def levels():
         m = Pass(uc, l.ds)
         rows, total = [], 0
         image = bytes(uc.mem_read(base, 0x10000))
-        for b, d in poses[:60]:
+        for b, d in poses[:40] + lying[:40]:
             uc.mem_write(base, image)
             calls = named(m.view(b, d), l.cuts)
             total += sum(1 for c in calls if c[0] != 'clip')
@@ -336,7 +418,7 @@ def levels():
 
 def main():
     x = exe.Exe(os.path.join(L.HERE, '..', '..', '..', 'data', 'eotb2', 'dosvga', 'START.EXE'))
-    synthetic(x, 200)
+    synthetic(x, 300)
     hits(x, 100)
     levels()
 

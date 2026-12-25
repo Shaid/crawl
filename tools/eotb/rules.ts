@@ -29,10 +29,13 @@ export interface Profile {
   /** table of the side that meets a party moving in a direction; null: the direction xor 2 */
   dirSide: number | null;
   wallFlags: number; party: number; dir: number; seed: number; diceDivisor: number; redraw: number; redrawView: number;
+  /** the item records (14 bytes each), the offset of a block record's item list, the current level's word */
+  items: number; blockItems: number; level: number;
 }
 export const EOB1_PROFILE: Profile = {
   blocks: A.blocks, blockSize: 9, dirStep: A.dirStep, dirSide: A.dirSide, wallFlags: A.wallFlags,
   party: A.party, dir: A.dir, seed: A.seed, diceDivisor: 0x7fff, redraw: A.redraw, redrawView: A.redrawView,
+  items: 0x8dd0, blockItems: 5, level: A.level,
 };
 
 /** calls into code that is not ported: a name and the 16-bit arguments the original pushes; the result is AX */

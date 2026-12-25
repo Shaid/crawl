@@ -95,4 +95,35 @@ not compared with the running game.
 ## 9. Not established
 
 The storing of a level that is left (the remake keeps walls and square flags; the program's own routine is not ported),
-the teleporter's sparkle, monsters, items, characters, camp.
+the teleporter's sparkle, monsters, characters, camp, throwing and things in flight, the keyboard's way of holding an
+item, the message the program prints when an item is taken to the pointer (only printed in one display mode, DS:636F = 7).
+
+## 10. Items (harness)
+
+Records, lists and files: `data-structure.md` "Items in memory". Port: `tools/eotb2/items.ts`; the list routines are the
+first game's (`tools/eotb/items.ts` under `EOB2_PROFILE`) except the count. Oracle: `rules_oracle/items.py` (5,999 list
+calls, 500 floor and niche clicks, the two file loaders by hash), `scene.py`, `script.py`.
+
+| Routine | Where (file image) | What |
+|---|---|---|
+| list: put / take / count / put behind / delete / copy / identify | segment 1CBE: 01D4 / 02BF / 0387 / 0474 / 04C6 / 092B / 042D | as the first game; **count** ignores places 4 to 7 unless asked |
+| link a level | 0x6A6C9 | empties all 1024 heads, then every record with this level and block > 0 |
+| floor places | 1BB3:0605 | buttons 6-9: 0, 1 the party's block, 2, 3 the block ahead if its face has flag 1, 2 or 8 |
+| niche | 0x2574F (special type 10) | list place 8; the pointer must be on the picture; an item fits if its icon's size class (DS:2590) is over 14 |
+| view | 0x60B50, called by the object pass after the decorations, before doors | below |
+
+**View.** For each cell (not behind a wall that hides it) the list is walked from the entry after the head. Places 0-3
+and 8 are drawn. Floor: the place seen is `DS:2352[dir*4 + pos]`, the point DS:23EC by cell and place; a niche uses
+DS:230C (x by cell) and DS:0488 (y by depth). `DS:0478[depth*4 + place]` says how often the picture is shrunk to two
+thirds (negative: not drawn). On a door wall, the two near places are clipped by the columns of the cell `DS:0466` names
+and raised 4 rows. The picture is `DS:DE20[DS:2590[icon]]`: 11 from ITEML1, 26 from ITEMS1 at 15 on; x is centred and
+scattered by `item & 7`, y by `(item >> 1) & 7` (DS:048E). The routine re-applies the clip on a stack byte it has not
+set yet; that changes no pixel.
+
+**Scripts** (all harness): condition -11 counts a block's items (hidden flag, type or any), -14 asks whether one record
+lies on a block, -25 asks about the pointer's item (id, type, value, or whether a word is part of one of its names),
+-41 about the item that set the script off. Opcode -7 takes a small thing from a member to a block, -19 removes the
+pointer's item or a block's items, -22 makes a copy of a record (pointer, underfoot or a block), -25 identifies, -6
+with sub -11 / -31 moves items between blocks and levels. **The level byte of -6 is two bytes for another level**
+(a marker that is not 0xEB, then the level). -7 with nobody in the party never returns in the program; the port does
+nothing.

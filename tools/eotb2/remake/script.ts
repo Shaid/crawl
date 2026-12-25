@@ -1,10 +1,11 @@
 /**
  * EOB2's level script interpreter, ported from `START.EXE`'s own run loop (0x27AA9) and its 30 handlers (table
  * DS:5AB1, opcodes 0xFF..0xE2), and compared with them under Unicorn (`../rules_oracle/script.py`). What this round
- * has not got (items, monsters, characters, dialogue, special sequences) is never guessed: an instruction that only
+ * has not got (monsters, characters, dialogue, special sequences) is never guessed: an instruction that only
  * acts on them is stepped over and reported (`skip:` host calls); one that asks about them, or the player, throws
  * `Unported`, which ends the script.
  */
+import { count, H, moveItems, scriptCreate, scriptDelete, scriptIdentify, takeFromParty } from '../items.ts';
 import { B, type Game2 } from './rules.ts';
 
 export class Unported extends Error {}
@@ -12,7 +13,7 @@ export class Unported extends Error {}
 /** places in the data segment the interpreter keeps its state */
 export const S = {
   answer: 0x6d7c, block: 0xa2ce, trigger: 0xee22, abort: 0x946a, who: 0x931c, moved: 0xe5a6,
-  depth: 0xe59e, returns: 0xe4d6 - 2, stack: 0x92da, sp: 0x946c, levelFlags: 0x6de2, globalFlags: 0x6e26, mark: 0x6de1,
+  triggerItem: 0xcc32, depth: 0xe59e, returns: 0xe4d6 - 2, stack: 0x92da, sp: 0x946c, levelFlags: 0x6de2, globalFlags: 0x6e26, mark: 0x6de1,
   seg: 0x9000,
 } as const;
 
@@ -42,6 +43,13 @@ const walls = (g: Game2, b: number, v: number) => { for (let s = 0; s < 4; s++) 
 const flagAt = (g: Game2) => S.levelFlags + 4 * g.u16(B.level);
 const or32 = (g: Game2, a: number, v: number) => g.w32(a, (g.u32(a) | v) >>> 0);
 const and32 = (g: Game2, a: number, v: number) => g.w32(a, (g.u32(a) & v) >>> 0);
+
+/** the zero-ended string at `at` */
+function text(b: Uint8Array, at: number): string {
+  let t = '';
+  for (let i = at; b[i] && t.length < 80; i++) t += String.fromCharCode(b[i]!);
+  return t;
+}
 
 /** postfix up to 0xEE; 0 jumps to the u16 behind it. Numbers come as 0xD2 and a word; other bytes push nothing */
 function evaluate(g: Game2, p: Cursor) {
@@ -78,7 +86,32 @@ function evaluate(g: Game2, p: Cursor) {
       case -32: push(g.u16(S.trigger)); break;
       case -37: { const n = p.u8(), pips = p.u8(), add = p.u8(); push(g.roll(n, pips, add)); break; }
       case -46: push(p.u16()); break;
-      case -11: case -14: case -25: case -41: stop('a question about items'); break;
+      case -11: {                                                // how many on a block, of a type or of any
+        const hidden = p.u8(), type = p.s8(), b = p.u16();
+        push(count(g, g.block(b) + 6, 0xffff, type, 1, hidden));
+        break;
+      }
+      case -14: { const item = p.u16(), b = p.u16(); push(count(g, g.block(b) + 6, item, 0xffff, 0)); break; }
+      case -25: {                                                // the item on the pointer
+        const item = g.u16(H.hand), rec = B.items + 14 * item, sub = p.s8();
+        if (sub === -31) push(g.s8(rec + 4));
+        else if (sub === -11) push(item);
+        else if (sub === -10) push(g.s8(rec + 13));
+        else if (sub === -48 || sub === -49) {                   // is this word part of its name?
+          const length = p.u8(), word = text(g.script, p.off);
+          p.skip(length);
+          push((g.names[g.u8(rec + (sub === -48 ? 0 : 1))] ?? '').toUpperCase().includes(word.toUpperCase()) ? 1 : 0);
+        }
+        break;
+      }
+      case -41: {                                                // the item that set the script off
+        const item = g.u16(S.triggerItem), rec = B.items + 14 * item, sub = p.s8();
+        if (sub === -11) push(item);
+        else if (sub === -31) push(g.s8(rec + 4));
+        else if (sub === -10) push(g.s8(rec + 13));
+        else if (sub === -36) push(g.u16(B.itemTypes + 16 * g.s8(rec + 4) + 14) & 0x7f);
+        break;
+      }
       case -13: stop('a question about monsters'); break;
       case -24: case -35: case -36: case -38: case -50: stop('a question about the party\'s characters'); break;
       case -33: stop('a question about an earlier answer'); break;
@@ -113,10 +146,11 @@ function step(g: Game2, p: Cursor, op: number): void {
     case -5: p.skip(14); skip(g, 'a monster appears'); return;
     case -6: {                                                   // teleport
       const sub = p.s8();
-      if (sub === -31) p.skip(2);
-      if (sub === -31 || sub === -11) {
-        for (let i = 0; i < 2; i++) { if (p.u8() !== 0xeb) p.skip(1); p.skip(2); }
-        skip(g, 'things are moved');
+      if (sub === -31 || sub === -11) {                          // items
+        const type = sub === -31 ? p.u16() : 0xffff;
+        const where = () => { const level = p.u8() === 0xeb ? g.u16(B.level) : p.u8(); return { level, block: p.u16() }; };   // another level is two bytes
+        const from = where(), to = where();
+        moveItems(g, type, from.level, from.block, to.level, to.block);
       } else {
         p.skip(2);                                               // from
         const to = p.u16();
@@ -131,14 +165,7 @@ function step(g: Game2, p: Cursor, op: number): void {
       g.w8(B.redraw, 1);
       return;
     }
-    case -7: {
-      const who = p.s8();
-      p.skip(3);
-      if (who === -1) g.roll(1, 6, 0xff);                        // the program's own rolls: whose, and which place
-      g.roll(1, 0x1b, 0);
-      skip(g, 'an item is taken from the party');
-      return;
-    }
+    case -7: { const who = p.s8(), b = p.u16(); takeFromParty(g, who, b, p.u8()); return; }
     case -8: {                                                   // message
       const text = p.u16();
       p.skip(2);
@@ -190,8 +217,8 @@ function step(g: Game2, p: Cursor, op: number): void {
     }
     case -18: evaluate(g, p); return;
     case -19: {                                                  // delete items
-      if (p.s8() !== -1) p.skip(2);
-      skip(g, 'items are removed');
+      const mode = p.s8();
+      scriptDelete(g, mode, mode === -1 ? 0 : p.u16());
       return;
     }
     case -20: {                                                  // another level, or monster pictures to load
@@ -209,10 +236,10 @@ function step(g: Game2, p: Cursor, op: number): void {
     }
     case -21: if (p.u8() === 0xe2) { p.skip(2); skip(g, 'experience is given'); } return;
     case -22: {                                                  // create item
-      p.skip(5);
-      const mask = p.u8();
-      p.skip((mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1));
-      skip(g, 'an item appears');
+      const proto = p.u16(), b = p.u16(), at = p.u8(), mask = p.u8();
+      scriptCreate(g, proto, b, at, {
+        ...(mask & 1 ? { value: p.u8() } : {}), ...(mask & 2 ? { flags: p.u8() } : {}), ...(mask & 4 ? { icon: p.u8() } : {}),
+      });
       return;
     }
     case -23: p.skip(7); skip(g, 'something is thrown or cast'); return;
@@ -221,7 +248,7 @@ function step(g: Game2, p: Cursor, op: number): void {
       if (sub === -15) { g.w16(B.dir, (g.u16(B.dir) + n) & 3); g.w8(B.redrawView, 0xff); g.w8(B.redraw, 1); }
       return;                                                    // -11 turns things in flight: there are none
     }
-    case -25: p.skip(2); skip(g, 'items are identified'); return;
+    case -25: scriptIdentify(g, p.u16()); return;
     case -26: stop('a special scene'); return;
     case -27: p.skip(2); return;                                 // wait
     case -28: return;                                            // draw the screen

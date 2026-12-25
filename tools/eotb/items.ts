@@ -18,22 +18,22 @@ export const I = {
   hand: 0xfbce, clickSide: 0xa9c6, quiverSlot: 16,
 } as const;
 
-const rec = (i: number) => (I.records + 14 * ((i << 16) >> 16)) & 0xffff;
+const rec = (g: Game, i: number) => (g.p.items + 14 * ((i << 16) >> 16)) & 0xffff;
 const chr = (c: number) => A.chars + 0xf3 * c;
 export const invAddr = (c: number, slot: number) => (chr(c) + 0x77 + 2 * slot) & 0xffff;
-export const blockList = (g: Game, b: number) => (g.block(b) + 5) & 0xffff;
+export const blockList = (g: Game, b: number) => (g.block(b) + g.p.blockItems) & 0xffff;
 
 export interface ItemRecord { id: number; nameUnid: number; name: number; flags: number; icon: number; type: number; pos: number; block: number; level: number; value: number }
 export function itemAt(g: Game, i: number): ItemRecord {
-  const r = rec(i);
+  const r = rec(g, i);
   return { id: i, nameUnid: g.u8(r), name: g.u8(r + 1), flags: g.u8(r + 2), icon: g.u8(r + 3), type: g.u8(r + 4), pos: g.s8(r + 5), block: g.s16(r + 6), level: g.u8(r + 12), value: g.s8(r + 13) };
 }
 
 /** 1bd2:01d0: put `item` into the list at `head`; it becomes the new head (the list is circular) */
 export function place(g: Game, head: number, block: number, item: number, pos: number): void {
   if (!(item & 0xffff)) return;
-  const r = rec(item);
-  const level = (block << 16) >> 16 < 0 ? 0xff : g.u8(A.level);
+  const r = rec(g, item);
+  const level = (block << 16) >> 16 < 0 ? 0xff : g.u8(g.p.level);
   const first = g.u16(head);
   if (!first) {
     g.w16(head, item);
@@ -44,7 +44,7 @@ export function place(g: Game, head: number, block: number, item: number, pos: n
     g.w8(r + 12, level);
     return;
   }
-  const h = rec(first), next = g.u16(h + 8), n = rec(next);
+  const h = rec(g, first), next = g.u16(h + 8), n = rec(g, next);
   g.w16(r + 6, block);
   g.w8(r + 5, pos);
   g.w8(r + 12, level);
@@ -61,11 +61,11 @@ export function remove(g: Game, head: number, pos: number, item: number): number
   if (!si) return 0;
   const first = si;
   for (let n = 0; n < I.count; n++) {
-    const r = rec(si);
+    const r = rec(g, si);
     if (((item & 0xffff) === 0xffff && g.s8(r + 5) === (pos << 16) >> 16) || (item & 0xffff) === si) {
       const a = g.u16(r + 8), b = g.u16(r + 10);
-      g.w16(rec(a) + 10, b);
-      g.w16(rec(b) + 8, a);
+      g.w16(rec(g, a) + 10, b);
+      g.w16(rec(g, b) + 8, a);
       g.w16(r + 10, 0);
       g.w16(r + 8, 0);
       g.w16(r + 6, 0);
@@ -91,12 +91,12 @@ export function count(g: Game, head: number, item: number, type: number, countAl
   const first = si;
   let n = 0;
   for (let guard = 0; guard < I.count; guard++) {
-    const t = g.s8(rec(si) + 4) & 0xffff;
+    const t = g.s8(rec(g, si) + 4) & 0xffff;
     if ((item === 0xffff && type === 0xffff) || (item === 0xffff && t === type) || (type === 0xffff && si === item)) {
       if (!countAll) return si;
       n++;
     }
-    si = g.u16(rec(si) + 10);
+    si = g.u16(rec(g, si) + 10);
     if (si === first) break;
   }
   return countAll ? n : 0;
@@ -108,8 +108,8 @@ export function identify(g: Game, head: number): void {
   if (!si) return;
   const first = si;
   for (let guard = 0; guard < I.count; guard++) {
-    g.w8(rec(si) + 2, g.u8(rec(si) + 2) | 0x40);
-    si = g.u16(rec(si) + 10);
+    g.w8(rec(g, si) + 2, g.u8(rec(g, si) + 2) | 0x40);
+    si = g.u16(rec(g, si) + 10);
     if (si === first) break;
   }
 }
@@ -118,7 +118,7 @@ export function identify(g: Game, head: number): void {
 export function placeEnd(g: Game, block: number, item: number, pos: number): void {
   const head = blockList(g, block);
   place(g, head, block, item, pos);
-  if (g.u16(rec(item) + 10) !== (item & 0xffff)) g.w16(head, g.u16(rec(item) + 10));
+  if (g.u16(rec(g, item) + 10) !== (item & 0xffff)) g.w16(head, g.u16(rec(g, item) + 10));
 }
 
 /** 1bd2:04aa: delete the block's items of `type` (0xffff = all) */
@@ -129,7 +129,7 @@ export function deleteOnBlock(g: Game, block: number, type: number): void {
   g.w16(head, 0);
   const first = si;
   for (let guard = 0; guard < I.count; guard++) {
-    const di = si, r = rec(di);
+    const di = si, r = rec(g, di);
     const hit = (g.s8(r + 4) & 0xffff) === (type & 0xffff) || (type & 0xffff) === 0xffff;
     if (hit) { g.w16(r + 6, 0xffff); g.w8(r + 12, 0); }
     si = g.u16(r + 10);
@@ -142,11 +142,11 @@ export function deleteOnBlock(g: Game, block: number, type: number): void {
 
 /** 1bd2:089e: a copy of record `proto` in the first free record (block -1); 0 when there is none */
 export function make(g: Game, proto: number): number {
-  const p = rec(proto);
+  const p = rec(g, proto);
   if (g.u16(p + 6) === 0xffff) return 0;
   for (let i = 1; i < I.count; i++) {
-    if (g.u16(rec(i) + 6) !== 0xffff) continue;
-    for (let k = 0; k < 14; k++) g.w8(rec(i) + k, g.u8(p + k));
+    if (g.u16(rec(g, i) + 6) !== 0xffff) continue;
+    for (let k = 0; k < 14; k++) g.w8(rec(g, i) + k, g.u8(p + k));
     return i;
   }
   return 0;
@@ -170,14 +170,14 @@ export function deleteHand(g: Game, ch: number, slot: number): number {
   let item: number;
   if ((slot & 0xffff) === 0xffff) item = handItem(g);
   else item = g.u16(invAddr(ch, slot));
-  g.w16(rec(item) + 6, 0xffff);
+  g.w16(rec(g, item) + 6, 0xffff);
   if ((slot & 0xffff) === 0xffff) setHand(g, 0);
   else {
     g.w16(invAddr(ch, slot), 0);
     if (g.u8(I.view) === 1) g.call('slot.redraw', slot);
     else if (g.u8(I.view) === 0) g.call('char.redraw', ch);
   }
-  return g.s8(rec(item) + 13) & 0xffff;
+  return g.s8(rec(g, item) + 13) & 0xffff;
 }
 
 /**
@@ -189,7 +189,7 @@ export function breakItem(g: Game, ch: number): void {
   let slot = (g.roll(1, 27, -1) << 16) >> 16;
   for (let k = 0; k < 27; k++) {
     const item = g.u16(chr + 0x77 + 2 * slot);
-    if (item && g.u16(I.types + 16 * g.s8(rec(item) + 4) + 0xe) & 0x80) {
+    if (item && g.u16(I.types + 16 * g.s8(rec(g, item) + 4) + 0xe) & 0x80) {
       g.w16(chr + 0x77 + 2 * slot, 0);
       g.call('msg.broke', g.u8(chr + 0x1f) & 1 ? 0x3901 : 0x3912, ch, item);
       break;
@@ -202,25 +202,25 @@ export function breakItem(g: Game, ch: number): void {
 /** 65e5:0951: link every item of the current level into its block's list */
 export function linkLevelItems(g: Game): void {
   for (let i = 0; i < I.count; i++) {
-    const r = rec(i);
-    if (g.s8(r + 12) !== g.s16(A.level) || g.s16(r + 6) <= 0) continue;
+    const r = rec(g, i);
+    if (g.s8(r + 12) !== g.s16(g.p.level) || g.s16(r + 6) <= 0) continue;
     const b = g.u16(r + 6);
-    place(g, (A.blocks + 9 * b + 5) & 0xffff, b, i, g.s8(r + 5));
+    place(g, blockList(g, b), b, i, g.s8(r + 5));
   }
 }
 
 /** 1bd2:11fd: may this character's class use the item (by the item type's usage byte) */
 function classMayUse(g: Game, ch: number, item: number): boolean {
   if (!item) return true;
-  const usage = g.u8(I.types + 16 * g.s8(rec(item) + 4) + 5);
+  const usage = g.u8(I.types + 16 * g.s8(rec(g, item) + 4) + 5);
   return (usage & g.u8(I.classMask + g.s8(chr(ch) + 0x20))) !== 0;
 }
 
 /** 1bd2:0af2: may the pointer item go into `slot` (and may what is there come out) */
 function canPlace(g: Game, hand: number, ch: number, slot: number): boolean {
   if (slot === 0x11 && hand && !classMayUse(g, ch, hand)) { g.call('msg.classCannot', ch); return false; }
-  if (g.u8(rec(g.u16(invAddr(ch, slot))) + 2) & 0x20) return false;
-  const mask = hand ? g.u16(I.types + 16 * g.s8(rec(hand) + 4)) : 0xffff;
+  if (g.u8(rec(g, g.u16(invAddr(ch, slot))) + 2) & 0x20) return false;
+  const mask = hand ? g.u16(I.types + 16 * g.s8(rec(g, hand) + 4)) : 0xffff;
   if (!(g.u16(I.slotMask + 2 * slot) & mask)) { g.call('msg.cannotPlace'); return false; }
   return true;
 }
@@ -253,9 +253,9 @@ export function inventoryClick(g: Game, slot: number): void {
 /** 1bd2:0c8e: a click on a hand in the party panel (slot 0 or 1) */
 export function handSlotClick(g: Game, ch: number, slot: number): void {
   const item = g.u16(invAddr(ch, slot));
-  if (g.u8(rec(item) + 2) & 0x20) return;
+  if (g.u8(rec(g, item) + 2) & 0x20) return;
   const hand = handItem(g);
-  const type = g.s8(rec(hand) + 4);
+  const type = g.s8(rec(g, hand) + 4);
   const mask = hand ? g.u8(I.types + 16 * type) : 0xff;
   if (g.u16(I.slotMask + 2 * slot) & mask) {
     setHand(g, item);
@@ -295,7 +295,7 @@ export function nicheClick(g: Game, block: number, side: number, run: Run): numb
   if (g.u16(A.clickFlags) === 0x40 && !g.call('hit', g.s8(A.wallShape + g.wall(block, side)))) return 0;
   if (g.u16(I.keyboard) && g.u8(I.inventory) === I.quiverSlot) {
     const item = remove(g, blockList(g, block), 8, 0xffff);
-    if (g.s8(rec(item) + 4) === I.quiverSlot) {
+    if (g.s8(rec(g, item) + 4) === I.quiverSlot) {
       place(g, invAddr(g.s8(I.current), I.quiverSlot), 0xfffe, item, 0);
       g.call('slot.redraw', I.quiverSlot);
     } else {
@@ -312,7 +312,7 @@ export function nicheClick(g: Game, block: number, side: number, run: Run): numb
       setHand(g, item);
       g.w8(A.redraw, 1);
     }
-  } else if (g.s8(I.iconSize + g.s8(rec(hand) + 3)) > 0xe) {
+  } else if (g.s8(I.iconSize + g.s8(rec(g, hand) + 3)) > 0xe) {
     place(g, blockList(g, block), block, handItem(g), 8);
     run(block, 4);
     setHand(g, 0);

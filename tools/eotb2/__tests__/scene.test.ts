@@ -7,6 +7,7 @@ import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { decompressInf, parseInfLevelData } from '../decode-inf.ts';
 import { readDataSegment } from '../remake/exe.ts';
+import { linkLevelItems, loadItems } from '../items.ts';
 import { installShapes2, loadLevel2 } from '../remake/level.ts';
 import { B, Game2 } from '../remake/rules.ts';
 import { buttonRect, decorationRects, drawCompass, drawObjects, setupView, type DrawOp } from '../scene.ts';
@@ -15,8 +16,13 @@ type Call = (string | number)[];
 interface Vector { block: number; dir: number; pokes: [number, string][]; script: string; calls: Call[]; compass: Call[] }
 const vectors = JSON.parse(gunzipSync(readFileSync(join(import.meta.dirname, '../rules_oracle/vectors/scene.json.gz'))).toString()) as Vector[];
 const asCalls = (ops: DrawOp[], name: (p: number) => string | number = p => p): Call[] =>
-  ops.map(o => (o.op === 'clip' ? ['clip', o.x, o.y, o.w, o.h] : [o.mirror ? 'mirror' : 'draw', name(o.ptr), o.x, o.y]));
+  ops.map(o => (o.op === 'clip' ? ['clip', o.x, o.y, o.w, o.h] : [o.mirror ? 'mirror' : 'draw', name(o.ptr), o.x, o.y, ...(o.scale ? [o.scale] : [])]));
 
+/** without the window calls that set the window already in force (see `narrowed` in the oracle) */
+const once = (calls: Call[]) => {
+  let last = '';
+  return calls.filter(c => { if (c[0] !== 'clip') return true; const t = JSON.stringify(c), same = t === last; last = t; return !same; });
+};
 function play(v: Vector, spoil: (g: Game2) => void = () => {}): boolean {
   const g = new Game2({ call: () => 0 });
   for (const [o, h] of v.pokes) g.d.set(Buffer.from(h, 'hex'), o);
@@ -25,7 +31,7 @@ function play(v: Vector, spoil: (g: Game2) => void = () => {}): boolean {
   setupView(g, v.block, v.dir);
   const ops = drawObjects(g, p => ({ h: script[(p & 0xffff) + 1]!, w: script[(p & 0xffff) + 2]! }));
   const compass = drawCompass(g).map(c => ['compass', c.ptr, c.x, c.y]);
-  return JSON.stringify(asCalls(ops)) === JSON.stringify(v.calls) && JSON.stringify(compass) === JSON.stringify(v.compass);
+  return JSON.stringify(once(asCalls(ops))) === JSON.stringify(v.calls) && JSON.stringify(compass) === JSON.stringify(v.compass);
 }
 
 describe('EOB2 object pass and compass equal START.EXE', () => {
@@ -33,8 +39,8 @@ describe('EOB2 object pass and compass equal START.EXE', () => {
     expect(vectors.length).toBeGreaterThan(150);
     expect(vectors.map((v, i) => (play(v) ? -1 : i)).filter(i => i >= 0).slice(0, 8)).toEqual([]);
   });
-  it('null controls: the first game\'s door index, or doorway rows left out, are caught', () => {
-    for (const spoil of [(g: Game2) => g.d.set(g.d.slice(0x620, 0x640).map(t => t + 1), 0x620), (g: Game2) => g.d.fill(0, 0x45e, 0x466)]) {
+  it('null controls: the first game\'s door index, doorway rows left out, or no scatter of the items, are caught', () => {
+    for (const spoil of [(g: Game2) => g.d.set(g.d.slice(0x620, 0x640).map(t => t + 1), 0x620), (g: Game2) => g.d.fill(0, 0x45e, 0x466), (g: Game2) => g.d.fill(0, 0x48e, 0x49e)]) {
       expect(vectors.filter(v => !play(v, spoil)).length).toBeGreaterThan(30);
     }
   });
@@ -67,7 +73,8 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 doors and decoration
     loadLevel2(g, 1, inf, file(parseInfLevelData(inf).mazStem.toUpperCase()));
     const shapes = installShapes2(g, inf, 0, n => file(n));
     const named = (at: number) => { const s = shapes.get(g.u32(at)); return s ? `${s.page},${s.x},${s.y},${s.w},${s.h}` : '?'; };
-    const cuts = { force: Array.from({ length: 6 }, (_, i) => named(0xcc40 + 4 * i)), compass: Array.from({ length: 12 }, (_, i) => named(0x92a8 + 4 * i)) };
+    const cuts = { force: Array.from({ length: 6 }, (_, i) => named(0xcc40 + 4 * i)), compass: Array.from({ length: 12 }, (_, i) => named(0x92a8 + 4 * i)),
+      items: Array.from({ length: 41 }, (_, i) => named(0xde20 + 4 * i)) };
     expect(createHash('sha256').update(JSON.stringify(cuts)).digest('hex').slice(0, 16)).toBe(levels.fixed);
   });
   it('by hash, from poses that face a door or a decoration', () => {
@@ -79,6 +86,10 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 doors and decoration
       const g = new Game2({ call: () => 0 }, ds.slice());
       loadLevel2(g, l.level, inf, file(parseInfLevelData(inf).mazStem.toUpperCase()));
       const shapes = installShapes2(g, inf, 0, n => file(n));
+      loadItems(g, file('ITEM.DAT'), file('ITEMTYPE.DAT'));
+      g.w16(B.level, l.level);
+      for (let b = 0; b < 1024; b++) g.w16(g.block(b) + 6, 0);
+      linkLevelItems(g);
       const image = g.d.slice();
       const header = (p: number) => shapes.get(p) ?? { h: 0, w: 0 };
       const name = (p: number) => { const s = shapes.get(p); return s ? `${s.page},${s.x},${s.y},${s.w},${s.h}` : `?${p.toString(16)}`; };
@@ -86,7 +97,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 doors and decoration
         g.d.set(image);
         g.w16(B.level, l.level);
         setupView(g, block, dir);
-        const calls = asCalls(drawObjects(g, header), name);
+        const calls = once(asCalls(drawObjects(g, header), name));
         views++;
         drawn += calls.filter(c => c[0] !== 'clip').length;
         if (createHash('sha256').update(JSON.stringify(calls)).digest('hex').slice(0, 16) !== sha) wrong.push(`${l.level}:${block}:${dir}`);

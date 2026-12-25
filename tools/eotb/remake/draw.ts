@@ -48,7 +48,7 @@ export function blit(out: Image, set: WallSet, page: Uint8Array | undefined, src
 }
 
 /** the picture with every third column and row dropped, `times` times, as a page of its own (27a6:0ffa) */
-function shrinkPicture(page: Uint8Array, src: Rect, times: number): { page: Uint8Array; src: Rect } {
+export function shrinkPicture(page: Uint8Array, src: Rect, times: number): { page: Uint8Array; src: Rect } {
   let pic = new Uint8Array(src.w * src.h), w = src.w, h = src.h;
   for (let y = 0; y < h; y++) pic.set(page.subarray((src.y + y) * 320 + src.x, (src.y + y) * 320 + src.x + w), y * w);
   for (let t = 0; t < times; t++) {

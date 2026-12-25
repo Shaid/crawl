@@ -4,10 +4,10 @@
  * said in words: the party and the rest.
  */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
-import { blit, parseWallSet, type WallSet, type WallSetJson } from '../../eotb/remake/draw';
+import { blit, parseWallSet, pointerShape, shrinkPicture, type WallSet, type WallSetJson } from '../../eotb/remake/draw';
 import { renderView } from '../../eotb/renderer.ts';
 import type { Facing } from '../../eotb/view-model.ts';
-import type { Eotb2View } from './engine';
+import { BAG, type Eotb2View } from './engine';
 import { parseGfx, type GfxJson } from './shell-entry';
 
 export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
@@ -40,13 +40,15 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
     c.imageSmoothingEnabled = false;
     c.drawImage(small, 0, 0, w * k, h * k);
   };
+  // the game's pointer in place of the browser's, where a mouse has been seen over the picture
+  let mouse: { x: number; y: number } | null = null;
   return {
     render(view) {
       const v = view as Eotb2View;
       const set = sets.get(v.wallSet);
       if (set === undefined) load(v.wallSet);
       if (!set) return;
-      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.walls.join('')]);
+      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.bag, mouse, v.walls.join('')]);
       if (key === last) return;
       last = key;
       const k = ctx.canvas.width / 320;
@@ -63,7 +65,10 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       for (const op of v.ops) {
         if (op.op === 'clip') { clip = { x: op.x * 8, y: op.y, w: Math.max(0, op.w * 8), h: Math.max(0, op.h) }; continue; }
         const shape = v.shapes.get(op.ptr);
-        if (shape) blit(scene, set, gfx.pages[shape.page], { x: shape.x * 8, y: shape.y, w: shape.w * 8, h: shape.h }, op.x, op.y, clip, op.mirror);
+        if (!shape) continue;
+        const src = { x: shape.x * 8, y: shape.y, w: shape.w * 8, h: shape.h }, sheet = gfx.pages[shape.page];
+        const small = op.scale && sheet ? shrinkPicture(sheet, src, op.scale) : null;
+        blit(scene, set, small?.page ?? sheet, small?.src ?? src, op.x, op.y, clip, op.mirror);
       }
       paint(scene, k);
       const text = (t: string, x: number, y: number, colour = '#fff', size = 6) => {
@@ -79,15 +84,29 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
         text(`STAND-IN ${i + 1}`, x + 4, y + 8);
         text('no character', x + 4, y + 20, '#aaa', 5);
       }
+      box(BAG.x, BAG.y, BAG.w, BAG.h, '#222');
+      text(`STAND-IN BAG: ${v.bag}`, BAG.x + 4, BAG.y + 4);
       box(0, 177, 320, 23, '#000');
-      const lines = [...v.log, 'No monsters, items, camp or party yet.'].slice(-3);
+      const lines = [...v.log, 'No monsters, camp or party yet.'].slice(-3);
       lines.forEach((t, i) => text(t, 4, 178 + 7 * i, i === lines.length - 1 ? '#aaa' : '#fff', 6));
+      const p = mouse && pointerShape(set, gfx as unknown as Parameters<typeof pointerShape>[1], v.held);
+      if (p && mouse) {
+        small.width = small.height = 16;
+        const s = small.getContext('2d')!, img = s.createImageData(16, 16);
+        img.data.set(p.data);
+        s.putImageData(img, 0, 0);
+        c.drawImage(small, (mouse.x - p.hot) * k, (mouse.y - p.hot) * k, 16 * k, 16 * k);
+      }
     },
     pointer(e) {
-      if (e.type !== 'down') return;
       const k = ctx.canvas.width / 320;
+      if (!e.touch && e.x >= 0) {
+        mouse = { x: Math.floor(e.x / k), y: Math.floor(e.y / k) };
+        ctx.canvas.style.cursor = 'none';
+      } else if (e.touch) mouse = null;
+      if (e.type !== 'down') return;
       ctx.command({ kind: 'press', x: Math.floor(e.x / k), y: Math.floor(e.y / k) });
     },
-    dispose() { /* nothing kept outside the canvas */ },
+    dispose() { ctx.canvas.style.cursor = ''; },
   };
 }

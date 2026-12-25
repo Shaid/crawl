@@ -667,6 +667,29 @@ three files now byte-exact confirmed). **Wired into the extractor
 
 ---
 
+## Items in memory (2026-12-26; harness for the lists and loaders)
+
+| Place | What |
+|---|---|
+| DS:71CA | 600 item records of 14 bytes: +0 name when unidentified, +1 name, +2 flags (0x40 identified), +3 icon, +4 type, +5 place (0-3 quarters, 4-7 hidden, 8 niche), +6 block (-1 free), +8 next, +10 previous, +12 level, +13 value |
+| block record +6 | head of the block's circular list (10-byte records at DS:A360) |
+| DS:6DD6 | the item on the pointer |
+| DS:946E | ITEMTYPE.DAT: 16 bytes a type (+14: use class in the low 7 bits) |
+| DS:E5A0, segment 37DA | ITEM.DAT's name count and names (35 bytes each) |
+
+ITEM.DAT: u16 count, records, u16 name count, names. The loader (0x68BE2) marks all 600 records free first.
+
+**Character records**, as far as items need them: six of 0x159 bytes from DS:E608.
+
+| Offset | What | Grade |
+|---|---|---|
+| +1 | bit 0: in the party | harness (identify, steal) |
+| +2 | name | code (message routine) |
+| +0xDD | 27 words carried: 0 and 1 the hands; 16 (+0xFD) is the list head of the quiver | harness for the slots' use by identify and steal; the hands code |
+
+DS:9317 is the current member; DS:EE3A what the right half of the screen shows (0 the party panel). The rest of the
+record is not mapped.
+
 ## Not extracted this session (remaining open items)
 
 | Item | Notes |
