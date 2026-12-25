@@ -453,7 +453,94 @@ export function makeSolver(dir: string, seed: number) {
     return got.whole && got.level === level && got.at === at;
   }
 
-  return { start, descend, attempt, replay, verify, errors, eng, world };
+  // ---- the walk: every state the maze can be brought to by stepping and clicking ----
+
+  /**
+   * An action of the walk: the facing (0-3), plus 4 times what is done (0-3 a step: ahead, right, back, left; 4 a
+   * click), plus 32 times a choice of roll: 0 the dice as they stand, else one of a few other states of the random
+   * numbers set before the action (a player gets such a roll by trying again, not by choosing it)
+   */
+  const SEED = 0x8784;
+  const seedOf = (choice: number) => Math.imul(choice, 0x9e3779b1) >>> 0;
+  const STEPS = ['forward', 'right', 'back', 'left'] as const;
+  /** do one action of the walk as a player would, and wait for what it starts */
+  function pace(code: number) {
+    face(code & 3);
+    if (code >> 5) st.g.w32(SEED, seedOf(code >> 5));
+    send((code >> 2 & 7) === 4 ? { kind: 'click' } : { kind: 'move', dir: STEPS[code >> 2 & 7]! });
+    for (let i = 0; i < 20 && screens(); i++);
+    doorWait();
+  }
+  /** what a walk's path does from a saved state, everything in the level alive */
+  function follow(from: Uint8Array, path: readonly number[]) {
+    st = eng.restore(world, from);
+    for (const code of path) pace(code);
+    return { save: eng.save(st), level: st.g.u16(A.level), at: st.g.u16(A.party), alive: alive() };
+  }
+  /**
+   * Breadth-first over the states of the maze (the walls, the flags and where the party stands) from `from`, the party
+   * facing any way it likes for each step, so that a square can be entered backwards or sideways. A state that has left
+   * the level is an outcome, kept with its path. Monsters are taken out and nothing is carried or used: a path is an
+   * answer only once `follow` has played it. Yields like `descend`
+   */
+  async function walk(from: Uint8Array, maxStates: number, until: number, goals: ReadonlySet<number> = new Set()) {
+    st = eng.restore(world, from);
+    const g = st.g, level = g.u16(A.level);
+    for (let i = 0; i < 30; i++) { g.w16(A.monsters + 0x1c * i + 2, 0); g.w16(A.monsters + 0x1c * i + 0xe, 0); }
+    for (let b = 0; b < 1024; b++) g.w8(g.block(b) + 4, g.u8(g.block(b) + 4) & ~7);   // and their count on each square
+    const base = g.d.slice(), script = g.script, stored = { ...st.stored };
+    const cells: number[] = [];
+    for (let b = 0; b < 1024; b++) for (let s = 0; s < 4; s++) cells.push(g.block(b) + s);
+    for (let i = 0; i < 4; i++) cells.push(A.globalFlags + i);
+    for (let i = 0; i < 0x34; i++) cells.push(A.levelFlags + i);
+    const take = () => {
+      let k = String.fromCharCode(g.u16(A.party));
+      for (let i = 0; i < cells.length; i++) if (g.d[cells[i]!] !== base[cells[i]!]) k += String.fromCharCode(i, g.d[cells[i]!]!);
+      return k;
+    };
+    const put = (k: string) => {
+      g.d.set(base);
+      g.w16(A.party, k.charCodeAt(0));
+      for (let i = 1; i < k.length; i += 2) g.d[cells[k.charCodeAt(i)]!] = k.charCodeAt(i + 1);
+      g.script = script;
+      Object.assign(st, { stored: { ...stored }, meeting: null, pending: null, anim: [], log: [], lost: false, camp: null, book: null, pick: false });
+    };
+    const first = take(), before = new Map<string, [string, number] | null>([[first, null]]), queue = [first];
+    const squares = new Set<number>([g.u16(A.party)]), exits: { level: number; at: number; path: number[] }[] = [];
+    const pathTo = (k: string) => { const out: number[] = []; for (let s = before.get(k); s; s = before.get(s[0])) out.unshift(s[1]); return out; };
+    // the first way found to each square the caller asks for
+    const ways = new Map<number, number[]>();
+    let h = 0, held = Date.now();
+    for (; h < queue.length && before.size < maxStates && Date.now() < until; h++) {
+      if (Date.now() - held > 500) { await new Promise<void>(r => setImmediate(r)); held = Date.now(); }
+      const codes = Array.from({ length: 20 }, (_, i) => i);
+      for (let at = 0; at < codes.length; at++) {
+        const code = codes[at]!;
+        put(queue[h]!);
+        const was = g.u16(A.party), d = code & 3;
+        if ((code >> 2 & 7) === 4 && !g.s8(A.wallSpecial + g.wall(g.step(was, d), d ^ 2))) continue;
+        g.w16(A.dir, d);
+        const seed = g.u32(SEED);
+        pace(code);
+        if (code < 32 && g.u32(SEED) !== seed) for (let v = 1; v <= 6; v++) codes.push(code + 32 * v);   // it rolled: other rolls too
+        const now = g.u16(A.level);
+        if (now !== level) {
+          const at = g.u16(A.party);
+          if (!exits.some(e => e.level === now && e.at === at)) exits.push({ level: now, at, path: [...pathTo(queue[h]!), code] });
+          continue;
+        }
+        const k = take();
+        if (before.has(k)) continue;
+        before.set(k, [queue[h]!, code]);
+        queue.push(k);
+        squares.add(g.u16(A.party));
+        if (goals.has(g.u16(A.party)) && !ways.has(g.u16(A.party))) ways.set(g.u16(A.party), pathTo(k));
+      }
+    }
+    return { exits, states: before.size, left: queue.length - h, squares: [...squares], ways };
+  }
+
+  return { start, descend, attempt, replay, verify, walk, follow, errors, eng, world };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

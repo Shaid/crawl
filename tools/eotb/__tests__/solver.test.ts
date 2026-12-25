@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { makeSolver } from '../remake/solver.ts';
+import { A } from '../rules.ts';
 
 const dir = resolve(__dirname, '../../../data/eotb/dosvga');
 const have = existsSync(resolve(dir, 'EOB.EXE'));
@@ -30,4 +31,32 @@ describe.skipIf(!have)('EOB1 route finder', () => {
     expect(s.replay([found.chain.slice(0, -1)]).level).toBe(1);
     expect([...s.errors.keys()]).toEqual([]);
   }, 270_000);
+});
+
+describe.skipIf(!have)('EOB1 maze walk', () => {
+  it('finds the level change one step away and keeps it as an outcome', async () => {
+    const s = makeSolver(dir, 1), from = s.start();
+    // stand the party beside each scripted square of level 1 in turn until one step leaves the level
+    const st = s.eng.restore(s.world, from), g = st.g;
+    const beside = [...Array(1024).keys()].filter(b => g.u16(g.block(b) + 7)).flatMap(b => [0, 1, 2, 3].map(d => g.step(b, d)));
+    let found: { save: Uint8Array; level: number; path: number[] } | null = null;
+    for (const at of beside) {
+      g.w16(A.party, at);
+      const save = s.eng.save(st), r = await s.walk(save, 2, Date.now() + 10_000);
+      const exit = r.exits.find(e => e.path.length === 1 && e.level === 2);
+      if (exit) { found = { save, level: exit.level, path: exit.path }; break; }
+    }
+    expect(found).not.toBeNull();
+    expect(s.follow(found!.save, found!.path).level).toBe(2);
+    // null control: without the action the party is where it was
+    expect(s.follow(found!.save, []).level).toBe(1);
+    expect([...s.errors.keys()]).toEqual([]);
+  }, 120_000);
+  it('walks over a square a monster stands on', async () => {
+    const s = makeSolver(dir, 1), st = s.eng.restore(s.world, s.start()), g = st.g;
+    const at = g.u16(A.party), d = [0, 1, 2, 3].find(k => g.passable(at, k) !== 0xffff)!, next = g.passable(at, d);
+    g.w8(g.block(next) + 4, g.u8(g.block(next) + 4) | 1);
+    expect(g.passable(at, d)).toBe(0xffff);                     // a player cannot step there
+    expect((await s.walk(s.eng.save(st), 30, Date.now() + 10_000)).squares).toContain(next);
+  }, 30_000);
 });

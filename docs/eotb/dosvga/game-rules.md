@@ -578,3 +578,16 @@ mouse is over the picture; by touch the item in hand stays in the message bar.
 - In the harness a movement that draws text needs a `retf` behind the far pointers at DS:8052, 80CA, 806A and 8062,
   and waits for the timer after a level load: stop at 65e5:0a7c.
 
+## 27. Round 21: the walk in the route finder, level 5 on (no route is written here)
+
+- `solver.ts` `walk`: breadth-first over the walls, flags and place, each step taken facing any way; a state that has
+  left the level is an outcome with its path, and an action that rolled dice is repeated with other rolls (`follow`
+  sets the same roll, which a player only gets by trying again). Monsters are taken out, with their count on each
+  square; a path counts only when played.
+- Two faults of the walk itself were found on the way: it left the monster count on the squares (blocking them), and it
+  saw one outcome of each roll. Both have this shape: the walk reported "nothing more" for its own reason.
+- Level 5 has a way on that needs a thing carried and used. Its 42 movement and click actions equal `EOB.EXE` on the
+  same states (the item going onto the pointer is the harness's stub; the last reaches the same level store and load,
+  arrival square and facing). Played with monsters taken out and hit points topped up, not as a player would.
+- The level it arrives on begins in a closed room that the walk exhausts at once and `descend` did not leave in 45 s.
+
