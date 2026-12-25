@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { CHARACTER_BYTES, derive, SAVE_BLOCK } from '../amiga/records.ts';
+import { advance, CHARACTER_BYTES, derive, SAVE_BLOCK } from '../amiga/records.ts';
 
 const CACHE = resolve('build/cache/abandonedplaces2');
 const VECTORS = resolve('tools/abandonedplaces2/amiga/vectors/records.json.gz');
@@ -41,5 +41,17 @@ describe.skipIf(!have)('AP2 records', () => {
     const grid = (dng[6] << 8) | dng[7];
     const cell = dng.subarray(grid + 8 * (y * dng[1] + x), grid + 8 * (y * dng[1] + x) + 8);
     expect(cell[5] & 0x81).toBe(0);
+  });
+  it.skipIf(!existsSync(resolve(CACHE, 'rnd.dat')))('level and hit points equal the game for 600 made-up characters', () => {
+    const files = { main: read('main'), items: read('item.dat'), itemDesc: read('itemdesc.dat') };
+    const dice = read('rnd.dat');
+    const cases: { words: Record<string, number>; rnd: number; after: number; hash: string }[] = JSON.parse(gunzipSync(readFileSync(resolve('tools/abandonedplaces2/amiga/vectors/advance.json.gz'))).toString()).cases;
+    let bad = 0;
+    for (const v of cases) {
+      const c = new Uint8Array(CHARACTER_BYTES);
+      for (const [o, w] of Object.entries(v.words)) { c[+o] = w >> 8; c[+o + 1] = w & 0xff; }
+      if (advance(files, c, dice, v.rnd) !== v.after || createHash('sha1').update(c).digest('hex').slice(0, 12) !== v.hash) bad++;
+    }
+    expect([cases.length, bad]).toEqual([600, 0]);
   });
 });

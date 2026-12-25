@@ -11,8 +11,8 @@
  * read and write the record's words as variables. Each step is 8 bytes: operation and three operands, an
  * operand with bit 15 naming a variable.
  *
- * Not covered: monsters, missile flight (a program may create one), damage, fall damage, chests, the party's
- * characters beyond the item places two operations search and empty.
+ * Items and chests are in items.ts, monsters in monsters.ts. Not covered: missile flight (a program may create one), damage,
+ * fall damage, the party's characters beyond their item places.
  */
 
 export interface Ap2Files {
@@ -35,7 +35,9 @@ export interface Party {
 }
 export type Ap2Event =
   | { kind: 'level'; level: number } | { kind: 'message'; id: number } | { kind: 'refused'; id: number }
-  | { kind: 'special'; what: 'teleporter-flag' };
+  | { kind: 'special'; what: 'teleporter-flag' }
+  /** a message with a parameter (items.ts) */
+  | { kind: 'say'; id: number; param: number };
 
 const rd = (b: Uint8Array, o: number): number => (b[o] << 8) | b[o + 1];
 const rd32 = (b: Uint8Array, o: number): number => rd(b, o) * 0x10000 + rd(b, o + 2);
@@ -58,7 +60,8 @@ export class Ap2World {
   events: Ap2Event[] = [];
   /** Program operations run so far (for test coverage). */
   readonly ran = new Set<number>();
-  private pushPhase = 0;
+  /** push squares act every second frame */
+  pushPhase = 0;
 
   constructor(files: Ap2Files, party: Party, missileSlots = 32) {
     this.files = files;
@@ -70,11 +73,11 @@ export class Ap2World {
     this.off = Array.from({ length: 10 }, (_, i) => rd32(this.level, 4 + 4 * i));
     this.missiles = new Uint8Array(32 * missileSlots + 2);
     wr(this.missiles, 32 * missileSlots, 0xffff);
-    this.load();
+    this.enter();
   }
 
-  /** 0x9402: what the level reader resets. */
-  private load(): void {
+  /** 0x9402: what the level reader resets, on every entry. */
+  enter(): void {
     for (const m of this.mechanisms()) {
       if (rd(m, 0) !== 5) continue;
       m[18] = (m[18] & ~5) | 2;
@@ -94,14 +97,21 @@ export class Ap2World {
   grid(): Uint8Array { return this.level.subarray(this.off[0], this.off[0] + 8 * this.w * this.h); }
   gateRecords(): Uint8Array[] { return [...this.records(4, 10)].filter((g) => rd(g, 0)); }
   mechanisms(): Uint8Array[] { return [...this.records(2, MECHANISM_BYTES)]; }
+  monsterRecords(): Uint8Array[] { return [...this.records(1, 30)]; }
+  chestRecords(): Uint8Array[] { return [...this.records(8, 12)]; }
   cell(x: number, y: number): Uint8Array {
     const at = this.off[0] + 8 * (((y << 16 >> 16) * this.w + (x << 16 >> 16)));
     return this.level.subarray(at, at + 8);
   }
 
-  private random(n: number): number {
+  /** 0x34C6: the next byte of `rnd.dat`. */
+  randomByte(): number {
     this.party.rnd = (this.party.rnd + 1) & 0x1ff;
-    return ((this.files.random[this.party.rnd] * n) >>> 8) + 1;
+    return this.files.random[this.party.rnd];
+  }
+  /** 1..n */
+  random(n: number): number {
+    return ((this.randomByte() * n) >>> 8) + 1;
   }
 
   // ---- movement ----
@@ -286,7 +296,8 @@ export class Ap2World {
     }
   }
 
-  private operation(m: Uint8Array, s: Uint8Array): void {
+  /** One program step on a record (a mechanism, or a monster: monsters.ts). */
+  operation(m: Uint8Array, s: Uint8Array): void {
     const op = rd(s, 0), a1 = rd(s, 2), a2 = rd(s, 4), a3 = rd(s, 6);
     const res = (v: number): number => (v & 0x8000 ? rd(m, v & 0x7fff) : v);
     this.ran.add(op);
@@ -386,6 +397,10 @@ export class Ap2World {
     }
     return null;
   }
+  /** The gate record standing on a square. */
+  gateAt(x: number, y: number): Uint8Array | null {
+    return this.gateRecords().find((g) => rd(g, 2) === x && rd(g, 4) === y) ?? null;
+  }
   private gate(x: number, y: number, mode: number): void {
     for (const g of this.records(4, 10)) {
       if (!rd(g, 0) || rd(g, 2) !== x || rd(g, 4) !== y) continue;
@@ -420,10 +435,12 @@ export class Ap2World {
   }
 
   /** One frame, in the order of the game's loop; push squares act every second frame. */
-  tick(): void {
+  tick(stopAtTravel = false): void {
     this.plates();
     this.gates();
     this.pit();
+    // the game loads the new level inside the pit routine, so the rest of its frame runs there
+    if (stopAtTravel && this.events.some((e) => e.kind === 'level')) return;
     this.run();
     this.pushPhase ^= 1;
     if (!this.pushPhase) this.push();

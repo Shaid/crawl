@@ -70,11 +70,13 @@ code = read in the disassembly; hyp = role guessed from data references only.
 Harness start: `tools/abandonedplaces2/amiga/oracle/harness.py` loads a level in the game's own state;
 `call(addr, d0=..)` runs one routine.
 
-## First remake round: what it would consist of (2026-12-25)
+## Remake, first round (2026-12-25)
 
-Playable: the real start (level 0, `menu`'s block), all 28 levels walked with `world.ts` (gates, plates,
-switches, levers and keys, programs, pits, push squares, stairs, messages by number), drawn by
-`view-model.ts`; party sheets from `records.ts` with a made-up party (chargen untraced); messages read from the
-user's text files by number. Missing for a game: monsters do not act, combat, spells and missile flight,
-picking up and using things, the gate animation, chargen, saving. An engine plug-in can keep `Ap2World` and
-its `Party` as the whole save state.
+Engine `tools/abandonedplaces2/remake/` (shell entry `ap2`; assets from `amiga/export-walker.ts`): the
+game's new-game start and party generator, all 28 dungeon levels with their mechanisms, the game's messages,
+chests and things, monsters and close combat, save and load. It needs one line in `tools/remake/engines.ts`.
+
+Still missing for a game, in the order suggested: missile flight with thrown and shot weapons; spells; using
+and eating things (with whatever hunger or sleep the game has, not yet looked for); party death and the
+game's screens (`gameover`, `theend`); places shown as pictures (levels 28 and up, outdoor side of the game);
+the game's own screen frame, font and sheets (`ap2-ui-palettes`); sound.

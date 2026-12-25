@@ -101,3 +101,39 @@ export function derive(files: RecordFiles, c: Uint8Array): void {
   wr(c, FIELD.carryLimit, (table(0x11734, a0) + rd(c, 0xdc)) & 0xffff);
   wr(c, FIELD.overloaded, ((rd(c, FIELD.carried) << 16) >> 16) >= ((rd(c, FIELD.carryLimit) << 16) >> 16) ? 0xffff : 0);
 }
+
+/**
+ * Level from experience (0x10704) and maximum hit points (0x10C08): a die is rolled once for every level
+ * reached that has none yet (fighting class 7..16, the other 4..9, from the bytes of `rnd.dat`), plus a
+ * bonus per level. Returns the advanced random position.
+ */
+export function advance(files: RecordFiles, c: Uint8Array, random: Uint8Array, rnd: number): number {
+  const word = (a: number): number => rd(files.main, 0x20 + a);
+  const xp = ((rd(c, FIELD.experience) * 0x10000 + rd(c, FIELD.experience + 2)) | 0);
+  let level = 0;
+  for (let a = 0x1078e; level < 64 && !(word(a) & 0x8000) && xp >= word(a) * 0x10000 + word(a + 2); a += 4) level++;
+  wr(c, 0x280, level);
+  level = (level + rd(c, 0x25e)) << 16 >> 16;
+  level = Math.min(Math.max(level, 0), 19);
+  wr(c, 0x132, rd(c, FIELD.level));
+  wr(c, FIELD.level, level);
+  let total = 0, at = FIELD.hitPointRolls as number, left = 19, todo = level;
+  for (;;) {
+    if (!rd(c, at)) {
+      rnd = (rnd + 1) & 0x1ff;
+      const die = rd(c, FIELD.klass) ? 6 : 10;
+      wr(c, at, ((random[rnd]! * die) >>> 8) + 1 + (die === 10 ? 6 : 3));
+    }
+    total = (total + rd(c, at)) & 0xffff;
+    at += 2;
+    if (--left < 0) break;
+    if (--todo < 0) {
+      for (; left >= 0; left--, at += 2) wr(c, at, 0);
+      break;
+    }
+  }
+  const bonus = word(0x118ec + 2 * rd(c, 0x11c));
+  total = (total + bonus * level + rd(c, 0x24c)) & 0xffff;
+  wr(c, FIELD.maxHitPoints, (total << 16 >> 16) >= 1 ? total : 1);
+  return rnd;
+}

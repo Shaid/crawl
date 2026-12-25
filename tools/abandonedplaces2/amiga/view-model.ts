@@ -293,6 +293,18 @@ function unb64(s: string): Uint8Array {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
+/** Item instances (`item.dat`, 10 bytes: description, -, next, quadrant) and descriptions (76 bytes: graphic). */
+export function itemChain(inst: Uint8Array, desc: Uint8Array, head: number): { gfx: number; quad: number }[] {
+  const a = new DataView(inst.buffer, inst.byteOffset, inst.byteLength);
+  const b = new DataView(desc.buffer, desc.byteOffset, desc.byteLength);
+  const out: { gfx: number; quad: number }[] = [];
+  for (let i = head; i && out.length < 64 && i * 10 + 10 <= inst.length; i = a.getUint16(i * 10 + 4)) {
+    const d = a.getUint16(i * 10);
+    out.push({ gfx: d * 76 + 2 <= desc.length ? b.getUint16(d * 76) : 0, quad: a.getUint16(i * 10 + 6) & 3 });
+  }
+  return out;
+}
+
 export function decodeRes(j: { recs: ({ w: number; h: number; pw: number; x: number; y: number; fw: number; fh: number; masked: boolean; fill: number; pix: string } | null)[] }): ApRes {
   return j.recs.map((r) => (r ? { ...r, pix: unb64(r.pix) } : null));
 }

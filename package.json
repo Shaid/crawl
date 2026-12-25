@@ -27,6 +27,7 @@
     "mm1:maps": "npx tsx tools/mm1/export-maps.ts data/mm1/dosega",
     "ishar:vm-extract": "npx tsx tools/ishar/amigaaga/vm-extract.ts",
     "eotb:extract": "npx tsx tools/eotb/remake/extract.ts",
+    "ap2:assets": "npx tsx tools/abandonedplaces2/amiga/export-walker.ts",
     "gsf:extract": "npx tsx tools/gatewaytothesavagefrontier/amiga/export-engine.ts",
     "theronsquest:data": "tsx tools/theronsquest/pcecd/export.ts",
     "theronsquest:verify-creatures": "tsx tools/theronsquest/pcecd/verify-creatures.ts",

@@ -16,7 +16,7 @@ interface Case {
   items: [number, number][][]; ops: string; hashes: string; programs?: string;
 }
 const read = (name: string): Uint8Array => new Uint8Array(readFileSync(resolve(CACHE, name)));
-const CODE: Record<Ap2Event['kind'], string> = { level: 'level', message: 'message', refused: 'refused', special: '' };
+const CODE: Record<Ap2Event['kind'], string> = { level: 'level', message: 'message', refused: 'refused', special: '', say: '' };
 
 describe.skipIf(!have)('AP2 movement and mechanisms vs the game', () => {
   const run = async (every: number, tamper: (files: Record<string, Uint8Array>) => void = () => undefined) => {

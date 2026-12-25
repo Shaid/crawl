@@ -15,6 +15,10 @@ import { assetRoot, writeJson } from '../../shared/asset-paths.ts';
 import { decodeRecord, parseDef, readClr } from '../../shared/artgame-tileset.ts';
 import { unpackAll } from '../../abandonedplaces/unpack.ts';
 import { planeMapFor, screenPalette, toScreenIndex } from './screen-palette.ts';
+import { splitMessages } from './messages.ts';
+import { SAVE_BLOCK } from './records.ts';
+import { CHARGEN_TABLES, genSections, TEMPLATES } from './chargen.ts';
+import { itemChain } from './view-model.ts';
 
 const GAME = 'abandonedplaces2';
 const PLATFORM = 'amiga';
@@ -60,18 +64,6 @@ export function readTables(main: Uint8Array) {
 }
 
 function b64(a: Uint8Array): string { return Buffer.from(a).toString('base64'); }
-
-/** Item instances (`item.dat`, 10 bytes: description, -, next, quadrant) and descriptions (76 bytes: graphic). */
-export function itemChain(inst: Uint8Array, desc: Uint8Array, head: number): { gfx: number; quad: number }[] {
-  const a = new DataView(inst.buffer, inst.byteOffset, inst.byteLength);
-  const b = new DataView(desc.buffer, desc.byteOffset, desc.byteLength);
-  const out: { gfx: number; quad: number }[] = [];
-  for (let i = head; i && out.length < 64 && i * 10 + 10 <= inst.length; i = a.getUint16(i * 10 + 4)) {
-    const d = a.getUint16(i * 10);
-    out.push({ gfx: d * 76 + 2 <= desc.length ? b.getUint16(d * 76) : 0, quad: a.getUint16(i * 10 + 6) & 3 });
-  }
-  return out;
-}
 
 export function parseLevel(d: Uint8Array, inst?: Uint8Array, desc?: Uint8Array) {
   const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
@@ -170,6 +162,26 @@ export function exportWalker(): { levels: number; res: number } {
     writeJson(resolve(root, 'res', `${base}.json`), { recs: out }, false);
     res++;
   }
+  // what the remake engine needs beyond the walker: the messages and the new-game block
+  const read = (n: string): Uint8Array => new Uint8Array(readFileSync(resolve(cache, n)));
+  const engine = resolve(assetRoot(GAME, PLATFORM), 'engine');
+  mkdirSync(engine, { recursive: true });
+  const block = read('menu').subarray(SAVE_BLOCK.fileOffsetInMenu, SAVE_BLOCK.fileOffsetInMenu + SAVE_BLOCK.length);
+  // the generator: its four tables, its names and the labels of the five abilities
+  const gen = ['00', '01', '02'].map((n) => genSections(read(`Gen_${n}.txt`)));
+  const chargen = read('chargen');
+  const table = (at: number, n: number) => ({ at, b64: b64(chargen.subarray(HUNK_CODE + at, HUNK_CODE + at + n)) });
+  writeJson(resolve(engine, 'engine.json'), {
+    chargen: {
+      tables: [table(CHARGEN_TABLES.cost, 0x20), table(CHARGEN_TABLES.extras, 0x20), table(CHARGEN_TABLES.party, 8), table(CHARGEN_TABLES.templates, 20 * TEMPLATES)],
+      names: b64(gen[0]![5]!),
+      abilities: Buffer.from(gen[0]![0]!).toString('latin1').split('\n').slice(0, 5).map((l) => l.trim()),
+    },
+    messages: ['00', '01', '02'].map((n) => splitMessages(read(`Game_${n}.txt`), read(`Play_${n}.txt`))),
+    newGame: b64(block),
+    // item places and allowed types, derived-value tables, floor click rectangles
+    main: [range(0x0cc0, 0x280), range(0x10600, 0x1a00), range(0x14bf8, 0x40), range(0xe12a, 0x10), range(0x120ee, 0x70)],
+  }, false);
   return { levels: levels.length, res };
 }
 

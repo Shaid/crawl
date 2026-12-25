@@ -395,6 +395,43 @@ messages equal after every command).
 
 
 
+### 6.7 Messages, things, party generator, level and hit points (**confirmed**, 2026-12-25)
+
+- **Message table** (splitter +0x4516): `Game_xx.txt` is one section, `Play_xx.txt` seven; eight running
+  counts bound them (the same in the three languages). Programs index the whole list, the refusal routine
+  +0x15B2 counts from the end of the second section, item names are `bounds[6] + description - 1`.
+  `messages.ts`; 40 made-up texts and the three user files.
+- **Things**: floor quarters +0x115BA, carried places (25) +0x0CC0, worn places (8, place then record
+  offset) +0x0ED8, chest of six slots. `items.ts`; 336 click sequences.
+- **Party generator** (`chargen`, separate program): 100 points less the sum of the ability costs, 14 at
+  most; 33 templates of 20 bytes; starting party of four. `chargen.ts`; 40 scripts, 4,840 steps.
+- **Level and hit points**: +0x10704 and +0x10C08 (`records.ts` `advance`); 600 records.
+
+> **Correction:** 6.6's "Not ported: level advance, hit point rolls" and "`chargen` fills them" (untraced)
+> are superseded by this section.
+
+### 6.8 Monsters and the party's blows (**confirmed**, 2026-12-25)
+
+The frame scheduler's table (+0xB3AA: routine, interval) runs the monsters (+0xBAC4) every second frame and
+the hands' recovery (+0xBCE8) every frame.
+
+Monster record (30 bytes): 0x00 type (1/2), 0x02 program (0 = the kind's), 0x04 step, 0x06 delay, 0x10
+flags, 0x12 x, 0x14 y, 0x16 facing, 0x18 quarter, 0x1A hit points, 0x1C carried pile. Kind table +0x11B1C,
+24 bytes a kind; each level names two kinds at +0x120EE. Programs are in `button.dat` with the mechanisms'
+handler table (+0xC8EA).
+
+- Window: only monsters within 7 squares of the party run; fire and water (+0xBBBE, +0xF806) act on all.
+- Operations: movement with the kind's block mask (54), turns (55/56), looking 1-3 quarters ahead (57-59),
+  direction to the party (60), tests (32, 61, 62), attack (66), dropping what is carried and removal
+  (63, 65), position reads (67-69). `monsters.ts`; 280 cases, 44,800 frames on the 28 levels, 758 blows
+  on the party and 717 deaths, equal frame by frame; null control (kind table shifted a word) differs.
+- The party's blow (right click on a hand, +0x9C2A..+0x9F88): close weapons and bare hands. Damage and
+  attack rolls, front positions 0 and 1 only, quarters from +0x1165A, the attack must reach the kind's word
+  2; experience = kind word 0x12 times damage. `combat.ts`; 336 cases, 13,440 steps, 1,471 hits; null
+  control (reach table turned) differs.
+- **Not ported:** thrown and shot weapons (+0xA20E and the missile path), other item actions and spells,
+  missile flight, what happens when the whole party is down, the drawing of attacks.
+
 ### 6.4 Paths tried / honesty
 | Item | Result |
 |---|---|
