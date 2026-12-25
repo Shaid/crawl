@@ -88,3 +88,9 @@ the game's own creation and camp layouts and the ability editor, scenes 8 and 9.
 - The screens code is in overlays and calls far into graphics libraries: screen harnesses will need more stubs.
 - Real-time behaviour depends on the untraced scheduler.
 - Copy-protection checks, if present, are only located and skipped; answers are never read out or stored.
+
+Round 8 (2026-12-25): the live button lists and their order (the wall ahead takes a press only on its picture), a
+route finder that leaves level 1 by a player's commands (`dosvga/game-rules.md` § 17), the rusting blow, spells out of
+the maze, moved monsters, the ending, and the saved party as a second choice at creation. Not done: level 2's way down,
+the game's own creation and camp layouts and the ability editor (`eotb1-remake-creation-edit`).
+

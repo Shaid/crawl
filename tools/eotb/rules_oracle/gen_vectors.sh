@@ -19,3 +19,4 @@ $PY spells.py
 $PY camp.py
 $PY chargen.py
 $PY meetings.py
+$PY deco.py

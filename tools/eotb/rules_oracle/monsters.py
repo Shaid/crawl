@@ -196,10 +196,23 @@ def u_attack(r):
             p.append(poke(0x8a82 + 28 * i + 0xe, r.choice([1, 1, 1, 1, 2, 60]), 0))
     return dict(addr='1bd2:1001', args=[ch, hand], pokes=p, port=['useHand', ch, hand])
 
-UNITS = dict(turn=(u_turn, 260), melee=(u_melee, 80), damage=(u_damage, 60), char=(u_char, 60), sched=(u_sched, 40), stimer=(u_stimer, 60),
+def u_break(r):
+    """the rusting blow: random packs, a type table where some kinds give way"""
+    p, *_ = world(r)
+    c = r.randrange(6)
+    base = 0xf580 + 0xf3 * c
+    p.append(poke(base + 0x1f, r.randrange(4)))
+    for i in range(1, 41):
+        p.append(poke(0x8dd0 + 14 * i + 4, r.randrange(12)))
+    for k in range(12):
+        p.append(poke(0xa9f0 + 16 * k + 0xe, r.choice([0, 1, 0x40, 0x80, 0x81]) if r.random() < 0.6 else 0, 0))
+    p.append(poke(base + 0x77, *sum((le(r.choice([0, 0, r.randrange(1, 41)])) for _ in range(27)), [])))
+    return dict(addr='1bd2:000e', args=[c], pokes=p, port=['breakItem', c])
+
+UNITS = dict(breaking=(u_break, 60), turn=(u_turn, 260), melee=(u_melee, 80), damage=(u_damage, 60), char=(u_char, 60), sched=(u_sched, 40), stimer=(u_stimer, 60),
              attack=(u_attack, 500))
 # the trigger unit 19c4:0630 and the timer list are units of their own: inside 2414:04e7 the former is stubbed
-STUB_EXTRA = {'sched': ('script.timer', '19c4:0630', 0)}
+STUB_EXTRA = {'sched': ('script.timer', '19c4:0630', 0), 'breaking': ('item.print', '1bd2:05b5', 1)}
 
 def fresh():
     emu = Emu()
@@ -212,11 +225,13 @@ def main():
     for k, (name, (unit, n)) in enumerate(UNITS.items()):
         oracle.STUBS.clear()
         oracle.STUBS.update(base)
+        if name == 'breaking':
+            del oracle.STUBS['item.break']           # the routine under test
         if name in STUB_EXTRA:
             s, a, na = STUB_EXTRA[name]
             oracle.STUBS[s] = (a, na)
         emu = fresh()
-        r = random.Random(4000 + k)
+        r = random.Random(4000 + (k - 1 if k else 90))      # 'breaking' was added first: the others keep their seeds
         vectors, failed, why = [], 0, []
         for i in range(n):
             v = unit(r)

@@ -6,6 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import { Game } from '../rules.ts';
 import * as mon from '../monsters.ts';
 import { useHand } from '../combat.ts';
+import { breakItem } from '../items.ts';
 import { readDataSegment } from '../remake/exe.ts';
 
 const exe = resolve(__dirname, '../../../data/eotb/dosvga/EOB.EXE');
@@ -20,6 +21,7 @@ const ops: Record<string, (g: Game, call: (n: string, ...a: number[]) => void, .
   melee: (g, _, m) => mon.meleeAttack(g, M(m!)),
   damage: (g, _, m, n) => mon.damageMonster(g, M(m!), n!),
   useHand: (g, _, c, h) => useHand(g, c!, h!),
+  breakItem: (g, _, c) => breakItem(g, c!),
   damageChar: (g, _, c, n) => mon.damageChar(g, c!, n!),
   timers: (g, call) => mon.runTimers(g, (_fn, arg) => { call('timer', arg); }, () => { call('script.timer'); }),
   scriptTimer: (g, call) => mon.scriptTimer(g, (b, f) => call('run', b, f)),
@@ -44,10 +46,21 @@ function check(v: Vector): string {
   for (let i = 0; i < 0xfe00; i++) if (want[i] !== d[i]) return `byte ${i.toString(16)}: ${d[i]} != ${want[i]}`;
   // the remake's own two calls stand for the original's message texts and for the uses that are not ported
   const texts = v.port[0] === 'useHand' ? ['text.show', 'item.other', 'msg.classCannot', 'game.end2'] : ['game.end2'];
-  const a1 = calls.filter(c => !texts.includes(c[0])).map(key).join(';'), a2 = v.calls.filter(c => !texts.includes(c[0])).map(key).join(';');
+  const a1 = calls.filter(c => !texts.includes(c[0])).map(key).join(';'), a2 = broke(v.calls).filter(c => !texts.includes(c[0])).map(key).join(';');
   return a1 === a2 ? '' : `calls ${a1} != ${a2}`;
 }
-const UNITS = ['turn', 'melee', 'damage', 'char', 'sched', 'stimer', 'attack'];
+/**
+ * The original says what broke with a formatted line, the item's name and a tail; the port makes one call with the
+ * string's address, the member and the item. Both are brought to that one call.
+ */
+function broke(calls: [string, number[]][]): [string, number[]][] {
+  const at = calls.findIndex(c => c[0] === 'text.build');
+  if (at < 0) return calls;
+  const [build, , item] = calls.slice(at, at + 3) as [string, number[]][];
+  const msg: [string, number[]] = ['msg.broke', [build![1][2]!, (build![1][4]! - 0xf582) / 0xf3, item![1][0]!]];
+  return [...calls.slice(0, at), msg, ...calls.slice(at + 4)];
+}
+const UNITS = ['breaking', 'turn', 'melee', 'damage', 'char', 'sched', 'stimer', 'attack'];
 const failures = (u: string) => load(u).map((v, i) => [i, check(v)] as const).filter(f => f[1]);
 
 describe.skipIf(!have)('EOB1 scheduler, monsters and damage equal the original code', () => {

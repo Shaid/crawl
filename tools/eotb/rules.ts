@@ -181,6 +181,25 @@ export class Game {
 // ---- clicks on the wall in front (222e:0933 -> 0896 -> handler by the wall's special type) ----
 type Run = (block: number, flags: number) => void;
 
+/**
+ * 222e:0055, the pointer test of a wall's decoration: is (mx, my) on any picture of the chain that starts at the
+ * 1-based record `first`? `size` gives a shape's width in 8-pixel columns and its height in rows.
+ */
+export function decorationHit(g: Game, first: number, mx: number, my: number, size: (shape: number) => { w: number; h: number } | undefined): boolean {
+  let i = (first << 24) >> 24;
+  for (let n = 0; i > 0 && n < 80; n++) {
+    const rec = 0xe06a + 52 * (i - 1), sz = size(g.u8(rec + 1));
+    if (sz) {
+      const w = sz.w * 8 + 6, h = sz.h + 6, y = g.s16(rec + 0x22) - 3;
+      let x = g.s16(rec + 0xe) - 3;
+      if (g.u8(rec + 0xb) & 1) x = 0xb0 - x - w;
+      if (mx >= x && mx <= x + w && my >= y && my <= y + h) return true;
+    }
+    i = g.s8(rec + 0xa);
+  }
+  return false;
+}
+
 /** 222e:0055: script-only clicks (flags 0x40) need the pointer on the decoration; other callers always hit */
 const onShape = (g: Game) => g.u16(A.clickFlags) !== 0x40 || g.call('hit') !== 0;
 

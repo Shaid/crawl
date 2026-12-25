@@ -5,11 +5,11 @@
  * Monsters move and strike (`../monsters.ts`), the party strikes back (`../combat.ts`), casts (`../spells.ts`), camps (`../camp.ts`) and is made at the start of a new game (`../create.ts`).
  */
 import type { Engine, FileSet } from '../../remake/engine';
-import { A, Game, clickWall } from '../rules.ts';
+import { A, Game, clickWall, decorationHit } from '../rules.ts';
 import { run } from '../script.ts';
 import * as items from '../items.ts';
 import { drawObjects, setupView, type DrawOp } from '../scene.ts';
-import { bookAt, buttonRect, targetAt, CHARS, installShapes, shrunk, loadItems, partyFromSave, pressAt, standInParty, type Press, type Shape } from './play.ts';
+import { bookAt, buttonRect, targetAt, CHARS, installShapes, shrunk, loadItems, partyFromSave, pressAt, wallTakes, standInParty, type Press, type Shape } from './play.ts';
 import type { Gfx } from './levels.ts';
 import { loadLevel, restoreLevel, storeLevel } from '../level.ts';
 import { flyingStep, flyingUpdate, launch } from '../missiles.ts';
@@ -18,7 +18,7 @@ import { eat, heal, status } from '../use.ts';
 import { damageChar } from '../monsters.ts';
 import { handFree, useHand } from '../combat.ts';
 import { charFire, charTimer, hunger, partyExperience, ring, shuffle } from '../chars.ts';
-import { monsterTurn, noticeAll, runTimers, scriptTimer, TIMER_FN } from '../monsters.ts';
+import { monsterTurn, noticeAll, relocate, runTimers, scriptTimer, TIMER_FN } from '../monsters.ts';
 import { readDataSegment, readStart } from './exe.ts';
 import { actMeeting, meetingView, resumeMeeting, startMeeting, type Meeting, type MeetingView } from './meeting-screen.ts';
 import { MEETINGS } from '../meetings.ts';
@@ -55,6 +55,10 @@ export interface EotbState {
   rest: Resting | null;
   /** a meeting a level script called up (E6): one waiting for the step to end, and the one on screen */
   pending: number | null; meeting: Meeting | null;
+  /** the last scene has run: the original leaves the program here, so nothing more is taken */
+  won: boolean;
+  /** where the mouse stands while a press is being worked */
+  pointer: { x: number; y: number } | null;
   /** what only the picture shows for a few ticks: a monster's attack pose, or its flash when hit; not saved */
   anim: { monster: number; pose: number; from: number; until: number }[];
   /** the open spell book, and whether a spell waits for its target */
@@ -192,7 +196,12 @@ function host(st: () => EotbState) {
       if (name === 'sound.at') { ev.push({ type: 'sound', id: args[0]! & 0xff }); return 0; }
       if (name === 'level.store') { store(s); return 0; }
       if (name === 'level.load') { const level = args[0]!; enter(s, level); ev.push({ type: 'level', level }); return 0; }
-      if (name === 'hit' || name === 'hit.door') return 1;   // the press has already been matched to the thing ahead
+      // 222e:0055 under a press: is the pointer on the wall's picture? A command without a pointer means the thing ahead
+      if (name === 'hit' && s.pointer) {
+        const ahead = g.step(g.u16(A.party), g.u16(A.dir)), wall = g.s8(g.block(ahead) + ((g.u16(A.dir) ^ 2) & 3));
+        return decorationHit(g, g.s8(A.wallShape + wall), s.pointer.x, s.pointer.y, shapeSize(s)) ? 1 : 0;
+      }
+      if (name === 'hit' || name === 'hit.door') return 1;
       if (name === 'char.test') return ring(g, args[0]!, args[1]!) ? 1 : 0;   // 1d1c:0163: the ring that saves from a fall
       // the routines the scripts call (list heads are data segment offsets)
       if (name === 'items.count') return items.count(g, args[0]!, args[2]!, args[3]!, args[4]!);
@@ -206,23 +215,53 @@ function host(st: () => EotbState) {
       if (name === 'hand.set') { items.setHand(g, args[0]!); return 0; }
       if (name === 'char.recalc') { spells.armorClass(g, args[0]!, handFree); return 0; }
       if (name === 'char.redraw' || name === 'slot.redraw') return 0;
-      // script opcode E6: 0..7 are meetings, 10 the cut-scene on the way down (a picture only), 8 and 9 not ported
+      // script opcode E6: 0..7 are meetings; 8 (through a portal) and 10 (on the way down) show pictures and change
+      // nothing, so nothing is done for them; 9 is the last scene, which ends in the same words as the death of the
+      // thing at the bottom ('game.end')
       if (name === 'special') {
         if (MEETINGS[args[0]!]) s.pending = args[0]!;
-        else if (args[0] !== 10) ev.push({ type: 'unported', what: `scene ${args[0]}` });
+        else if (args[0] === 9) finish(s);
+        else if (args[0] !== 8 && args[0] !== 10) ev.push({ type: 'unported', what: `scene ${args[0]}` });
         return 0;
       }
+      if (name === 'game.end') { finish(s); return 0; }
       if (name === 'monsters.turn') { monsterTurn(g, args[0]!); return 0; }
+      if (name === 'item.break') { items.breakItem(g, args[0]!); return 0; }
+      if (name === 'msg.broke') {
+        const [at, ch, item] = args as [number, number, number];
+        const what = items.itemTitle(g, item, i => s.names[i] ?? '');
+        ev.push({ type: 'message', text: [dsText(g, at, memberName(g, ch)), what, dsText(g, 0x3923)].filter(Boolean).join(' ') });
+        return 0;
+      }
+      // a spell cast by the maze itself (1ef3:097b, the routine monsters cast with)
+      if (name === 'object.spell') { spells.launch(g, args[0]!, args[1]!, args[2]!, args[3]!, args[4]!); return 0; }
+      // script teleport of monsters: record, data segment, square, facing
+      if (name === 'monster.move') { relocate(g, args[0]!, args[2]!, args[3]! << 16 >> 16); return 0; }
       if (!SILENT.has(name)) ev.push({ type: 'unported', what: name });
       return 0;
     },
   };
 }
 
+/** a decoration shape's width (8-pixel columns) and height, by the game's shape number */
+const shapeSize = (st: EotbState) => (n: number) => st.shapes.get(st.g.u32(0xefd4 + 4 * n));
+
 function fresh(world: EotbWorld): EotbState {
   const g: Game = new Game(host(() => st), world.ds.slice());   // the host reads `st` only when a rule calls out
-  const st: EotbState = { g, events: [], stored: {}, world, names: [], shapes: new Map(), log: [], party: 'none', anim: [], book: null, pick: false, camp: null, create: null, cursor: 0, swap: null, info: false, rest: null, pending: null, meeting: null };
+  const st: EotbState = { g, events: [], stored: {}, world, names: [], shapes: new Map(), log: [], party: 'none', anim: [], book: null, pick: false, camp: null, create: null, cursor: 0, swap: null, info: false, rest: null, pending: null, meeting: null, won: false, pointer: null };
   return st;
+}
+
+/**
+ * 69a0:160a, the words of the ending: the story's text 0x33 (the pictures are not drawn). With all twelve special
+ * quests done the original goes on to a contest screen with a password; that screen is left out, and the password is
+ * neither worked out nor shown. The original then leaves the program.
+ */
+function finish(st: EotbState): void {
+  if (st.won) return;
+  st.won = true;
+  const text = (st.world.gfx?.meetings.story[0x32] ?? '').replace(/\r/g, ' ').trim();
+  if (text) st.events.push({ type: 'message', text });
 }
 
 /** a string of the data segment, without its colour codes (byte 6 and its value) and carriage returns */
@@ -282,9 +321,19 @@ function setUpParty(st: EotbState, party: 'create' | 'save' | 'stand-in') {
   if (!gfx) return;
   st.names = loadItems(g, gfx);
   if (party === 'create') { openCreation(st); return; }
-  if (party === 'save' && st.world.save && partyFromSave(g, st.world.save)) { clearClocks(g); st.party = 'save'; return; }
+  if (party === 'save' && takeSavedParty(st)) return;
   standInParty(g);
   st.party = 'stand-in';
+}
+
+/** the party and items of the original's saved game, in place of one being made */
+export function takeSavedParty(st: EotbState): boolean {
+  const g = st.g;
+  if (!st.world.save || !partyFromSave(g, st.world.save)) return false;
+  clearClocks(g);
+  st.create = null;
+  st.party = 'save';
+  return true;
 }
 
 /** a saved game's character clocks count from its own time: start with none running and both hands free */
@@ -454,7 +503,12 @@ function act(st: EotbState, c: EotbCmd, runner: (b: number, f: number) => void):
         else if (at) act(st, { kind: 'cast', level: st.book.level, index: at.line }, runner);
         if (at) break;                                      // the rest of the screen still works
       }
-      const p = pressAt(g, c.x, c.y, paged(), c.right); if (p) act(st, p, runner); break;
+      // the pointer stands while the press is worked: the wall's routines test their picture against it
+      st.pointer = { x: c.x, y: c.y };
+      try {
+        const p = pressAt(g, c.x, c.y, paged(), c.right, wallTakes(g, c.x, c.y, shapeSize(st)), st.info); if (p) act(st, p, runner);
+      } finally { st.pointer = null; }
+      break;
     }
     case 'book-close': st.book = null; break;
     case 'throw': {
@@ -548,6 +602,7 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
     step(st, cmds) {
       const g = st.g, runner = (b: number, f: number) => run(g, b, f);
       st.events = [];
+      if (st.won) return st.events;
       try {
         for (const c of cmds) act(st, c, runner);
         if (st.meeting) { /* the game waits for the meeting */ }
@@ -574,10 +629,10 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
         runs.push([i, b64(d.subarray(i, j))]);
         i = j;
       }
-      return new TextEncoder().encode(JSON.stringify({ v: 7, meeting: st.meeting && { n: st.meeting.n, answers: st.meeting.answers, top: st.meeting.top }, camp: st.camp, create: st.create, cursor: st.cursor, swap: st.swap, info: st.info, level: st.g.u16(A.level), runs, stored: st.stored, log: st.log, party: st.party, pick: st.pick }));
+      return new TextEncoder().encode(JSON.stringify({ v: 7, meeting: st.meeting && { n: st.meeting.n, answers: st.meeting.answers, top: st.meeting.top }, camp: st.camp, create: st.create, cursor: st.cursor, swap: st.swap, info: st.info, level: st.g.u16(A.level), runs, stored: st.stored, log: st.log, party: st.party, pick: st.pick, won: st.won }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; runs: [number, string][]; stored: EotbState['stored']; log: string[]; party: EotbState['party']; pick: boolean; camp: CampScreen | null; create: CreateScreen | null; cursor: number; swap: number | null; info: boolean; meeting: { n: number; answers: number[]; top: number } | null };
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; runs: [number, string][]; stored: EotbState['stored']; log: string[]; party: EotbState['party']; pick: boolean; camp: CampScreen | null; create: CreateScreen | null; cursor: number; swap: number | null; info: boolean; meeting: { n: number; answers: number[]; top: number } | null; won?: boolean };
       if (s.v !== 7 || !world.levels[s.level - 1]) throw new Error('unknown EOB1 save');
       const st = fresh(world);
       // the records themselves are in the save; only the names are read again
@@ -587,6 +642,7 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
       st.log = s.log;
       st.party = s.party;
       st.pick = s.pick;
+      st.won = !!s.won;
       st.rest = null;
       st.camp = s.camp && (s.camp.at === 'rest' || s.camp.at === 'ask') ? { at: 'menu' } : s.camp;
       st.create = s.create;

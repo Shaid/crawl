@@ -3,7 +3,7 @@
  * and the game's button rectangles (records of 0x3c bytes at DS:3A62; rectangle at +0x1e, argument at +0x38), so that
  * a press on the 320 x 200 screen is resolved against the user's own executable. No rule is decided here.
  */
-import { A, type Game } from '../rules.ts';
+import { A, decorationHit, type Game } from '../rules.ts';
 import { I } from '../items.ts';
 import { S } from '../scene.ts';
 import { loadDecorations } from '../level.ts';
@@ -178,12 +178,23 @@ const MOVES: [number, Press][] = [
   [53, { kind: 'move', dir: 'right' }], [54, { kind: 'turn', dir: 'left' }], [55, { kind: 'turn', dir: 'right' }],
 ];
 
+/** would the wall ahead take a press here? (222e:0933: a special face, live, and the pointer on what it needs) */
+export function wallTakes(g: Game, x: number, y: number, size: (shape: number) => { w: number; h: number } | undefined): boolean {
+  const dir = g.u16(A.dir), block = g.step(g.u16(A.party), dir);
+  const wall = g.s8(g.block(block) + ((dir ^ 2) & 3)), type = g.s8(A.wallSpecial + wall);
+  if (type <= 0 || !(0x40 & (((g.blockFlags(block) & 0xf8) >> 3) | 0xe0))) return false;
+  // a door answers anywhere in the view's rectangle; the others want their picture
+  return type === 1 || type === 6 || decorationHit(g, g.s8(A.wallShape + wall), x, y, size);
+}
+
 /**
- * The button under a point of the screen. `page` is true with the inventory page open. Which records are live on which
- * screen, and that a floor place wins over the wall where the two overlap, are read off the callbacks, not traced
- * through the original's dispatcher.
+ * The button under a point of the screen. `page` is true with the inventory page open, `info` with the member's
+ * numbers on it. The lists of live buttons and their order are the original's (DS:506A and DS:51D2 / 53C6, linked by
+ * 1cf7:0028..; the dispatcher 26a5:00bd goes down the list until a routine takes the press): the wall ahead stands
+ * first, so it wins over the floor and the throw where it takes the press at all (`wall`).
  */
-export function pressAt(g: Game, x: number, y: number, page: boolean, right = false): Press | null {
+export function pressAt(g: Game, x: number, y: number, page: boolean, right = false, wall = false, info = false): Press | null {
+  if (wall && inside(g, 59, x, y)) return { kind: 'click' };
   for (const [i, p] of MOVES) if (inside(g, i, x, y)) return p;
   if (inside(g, 5, x, y)) return { kind: 'camp' };
   for (const i of range(6, 9)) {
@@ -195,7 +206,7 @@ export function pressAt(g: Game, x: number, y: number, page: boolean, right = fa
   if (g.u16(I.hand)) for (const i of [57, 58]) { const r = inside(g, i, x, y); if (r) return { kind: 'throw', side: r.arg }; }
   if (inside(g, 59, x, y)) return { kind: 'click' };
   if (page) {
-    for (const i of [...range(22, 46), 85, 86]) { const r = inside(g, i, x, y); if (r) return { kind: 'slot', slot: r.arg }; }
+    if (!info) for (const i of [...range(22, 46), 85, 86]) { const r = inside(g, i, x, y); if (r) return { kind: 'slot', slot: r.arg }; }
     if (inside(g, 49, x, y)) return { kind: 'close' };
     if (inside(g, 48, x, y)) return { kind: 'info' };           // the page's corner button
     if (inside(g, 47, x, y)) return { kind: 'eat' };            // the plate (1acd:08d1)

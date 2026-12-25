@@ -124,7 +124,7 @@ export const OPCODES: Op[] = [
     else if (sub === -13) {
       for (let i = 0; i < 30; i++) {
         const m = A.monsters + 0x1c * i;
-        if (g.u16(m + 2) === from) g.call('monster.move', m, g.dsSeg, to);
+        if (g.u16(m + 2) === from) g.call('monster.move', m, g.dsSeg, to, g.s8(m + 4) & 0xffff);   // its quarter goes in as the facing
       }
     } else if (sub === -11) {
       for (let guard = 0; guard < 600; guard++) {

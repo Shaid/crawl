@@ -17,7 +17,7 @@ SENTSEG = 0x9800
 
 # name -> (linear-independent address "seg:ofs" as in the disassembly (root) or unit, number of argument words)
 STUBS = {
-    'monsters.update': ('18e6:0150', 0), 'monster.move': ('18e6:0297', 3), 'monster.create': ('18e6:1505', 10),
+    'monsters.update': ('18e6:0150', 0), 'monster.move': ('18e6:0297', 4), 'monster.create': ('18e6:1505', 10),
     'items.remove': ('1bd2:02b9', 4), 'items.place': ('1bd2:01d0', 5), 'items.count': ('1bd2:0385', 5),
     'items.make': ('1bd2:089e', 1), 'object.throw': ('1bd2:07de', 6), 'items.deleteHand': ('1bd2:0106', 2),
     'items.delete': ('1bd2:04aa', 2), 'items.identify': ('1bd2:040e', 2), 'object.spell': ('1ef3:097b', 5),

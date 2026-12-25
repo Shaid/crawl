@@ -8,8 +8,12 @@ import * as create from '../create.ts';
 import { handFree } from '../combat.ts';
 import { armorClass } from '../spells.ts';
 import { readDataSegment } from '../remake/exe.ts';
+import { makeEotb1Engine, type EotbState } from '../remake/engine.ts';
+import { levelFiles, graphics, meetingData, readPaks } from '../remake/extract.ts';
+import { parseGfx } from '../remake/levels.ts';
+import { fileSetFromMap } from '../../remake/engine.ts';
 
-const exe = resolve(__dirname, '../../../data/eotb/dosvga/EOB.EXE');
+const dir = resolve(__dirname, '../../../data/eotb/dosvga'), exe = resolve(dir, 'EOB.EXE');
 const have = existsSync(exe);
 const ds0 = have ? readDataSegment(new Uint8Array(readFileSync(exe))) : new Uint8Array(0);
 interface Vector { ch: number; pokes: [number, string][]; writes: [number, string][] }
@@ -46,5 +50,28 @@ describe.skipIf(!have)('EOB1 character creation equals the original code', () =>
   it('null control: every class another first item', () => {
     spoil = d => { for (let c = 0; c < 15; c++) d[0x6101 + 4 * c] = (d[0x6101 + 4 * c]! + 1) % 11; };
     try { expect(failures('gear').length).toBeGreaterThan(20); } finally { spoil = undefined; }
+  });
+});
+
+describe.skipIf(!have)('EOB1 the saved party as the second choice', () => {
+  const paks = have ? readPaks(dir) : new Map<string, Uint8Array>();
+  const names = ['EOB.EXE', 'EOBDATA3.PAK', 'EOBDATA6.PAK', ...(existsSync(resolve(dir, 'EOBDATA.SAV')) ? ['EOBDATA.SAV'] : [])];
+  const files = fileSetFromMap(new Map(have ? names.map(n => [n, new Uint8Array(readFileSync(resolve(dir, n)))]) : []));
+  const eng = makeEotb1Engine(have ? levelFiles(paks) : null, have ? parseGfx({ ...graphics(paks), meetings: meetingData(paks, readFileSync(resolve(dir, 'EOB.EXE'))) }) : null);
+  const begin = () => eng.newGame(eng.load(files, 'dosvga') as EotbState['world'], 5, {});
+
+  it.skipIf(!names.includes('EOBDATA.SAV'))('stands under the races of the first member and nowhere else', () => {
+    const st = begin(), lines = eng.view(st).create!.lines;
+    expect(lines.at(-1)!.text).toContain('EOBDATA.SAV');
+    eng.step(st, [{ kind: 'camp-line', line: lines.length - 1 }]);
+    expect([st.create, st.party]).toEqual([null, 'save']);
+  });
+  it('is not offered without a saved game', () => {
+    const st = begin();
+    st.world = { ...st.world, save: null };
+    const n = eng.view(st).create!.lines.length;
+    expect(eng.view(st).create!.lines.some(l => l.text.includes('EOBDATA.SAV'))).toBe(false);
+    eng.step(st, [{ kind: 'camp-line', line: n }]);
+    expect(st.party).not.toBe('save');
   });
 });

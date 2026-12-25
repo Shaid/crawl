@@ -8,7 +8,7 @@ import type { Game } from '../rules.ts';
 import * as create from '../create.ts';
 import { handFree } from '../combat.ts';
 import { armorClass } from '../spells.ts';
-import { dsText, type EotbState } from './engine.ts';
+import { dsText, takeSavedParty, type EotbState } from './engine.ts';
 import type { CampView } from './camp-screen.ts';
 
 export type CreateScreen =
@@ -34,12 +34,17 @@ function roll(st: EotbState, slot: number): void {
   create.rollCharacter(st.g, slot);
 }
 
+/** the remake's own second choice, offered before the first member is begun when the data holds a saved game */
+export const SAVED_LINE = 'Saved party (EOBDATA.SAV)';
+const savedOffered = (st: EotbState) => st.create?.at === 'race' && st.create.slot === 0 && !!st.world.save;
+
 export function createView(st: EotbState): CampView | null {
   const s = st.create, g = st.g;
   if (!s) return null;
   const who = `Member ${s.slot + 1} of 4`, head = (at: number) => [who, dsText(g, at)], o = chr(s.slot);
   const list = (title: string[], lines: string[]) => ({ title, lines: lines.map(text => ({ text })), top: 26, cursor: st.cursor });
-  if (s.at === 'race') return list(head(0x623f), Array.from({ length: create.MENUS.count.races }, (_, i) => listed(g, create.MENUS.races, i)));
+  if (s.at === 'race') return list(head(0x623f), [...Array.from({ length: create.MENUS.count.races }, (_, i) => listed(g, create.MENUS.races, i)),
+    ...(savedOffered(st) ? [SAVED_LINE] : [])]);
   if (s.at === 'class') return list(head(0x624c), classList(g, s.slot).map(i => listed(g, create.MENUS.classes, i)));
   if (s.at === 'alignment') return list(head(0x625a), alignmentList(g, s.slot).map(i => listed(g, create.MENUS.alignments, i)));
   const v = (k: number) => g.u8(o + k), pct = g.u8(o + 0xf);
@@ -82,6 +87,7 @@ export function createPick(st: EotbState, line: number | 'back', right = false):
     return;
   }
   if (s.at === 'race') {
+    if (line === create.MENUS.count.races && savedOffered(st)) { takeSavedParty(st); return; }
     if (line >= create.MENUS.count.races) return;
     set(create.C.sexRace, line);
     st.create = { at: 'class', slot: s.slot };

@@ -180,6 +180,25 @@ export function deleteHand(g: Game, ch: number, slot: number): number {
   return g.s8(rec(item) + 13) & 0xffff;
 }
 
+/**
+ * 1bd2:000e, what a rusting blow does: from a random slot on, the first thing the member carries whose kind gives way
+ * to it is gone. The two words said for it differ with bit 0 of the member's byte 0x1f.
+ */
+export function breakItem(g: Game, ch: number): void {
+  const chr = A.chars + 0xf3 * ch;
+  let slot = (g.roll(1, 27, -1) << 16) >> 16;
+  for (let k = 0; k < 27; k++) {
+    const item = g.u16(chr + 0x77 + 2 * slot);
+    if (item && g.u16(I.types + 16 * g.s8(rec(item) + 4) + 0xe) & 0x80) {
+      g.w16(chr + 0x77 + 2 * slot, 0);
+      g.call('msg.broke', g.u8(chr + 0x1f) & 1 ? 0x3901 : 0x3912, ch, item);
+      break;
+    }
+    slot = slot + 1 === 27 ? 0 : slot + 1;
+  }
+  g.call('char.redraw', ch);
+}
+
 /** 65e5:0951: link every item of the current level into its block's list */
 export function linkLevelItems(g: Game): void {
   for (let i = 0; i < I.count; i++) {

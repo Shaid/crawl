@@ -85,8 +85,9 @@ EF n (level flag), ED (facing), E9 side b (wall), E7 what (item in hand), E0 (tr
 DB n sides bonus (roll), DA (no member able).
 
 Opcode vectors: at least 10 with an observable effect for each of the 26. 9 generated cases did not return from the
-original within the instruction limit and were dropped (not investigated). The `FA` monster-move direction argument is
-stack garbage in the original and is not modelled.
+original within the instruction limit and were dropped (not investigated). > **Correction (round 8):** the `FA` monster-move facing was called stack garbage here. The caller pushes four
+> words: the record, the square and the record's **quarter** (byte +4), which `18e6:0297` takes as the new facing when
+> it is not -1. Ported so; the `vm` vectors were regenerated.
 
 ## 5. Level entry (65e5:0a7c)
 
@@ -251,6 +252,16 @@ spell level tabs (1ef3:25bd), spell lines (2929), book close (2541), spell targe
 on which screen and the order in which overlapping rectangles are tried (the remake's choice: a held item is thrown before
 the wall is clicked). Not ported: name swap (264), the second inventory page (018e), camp (2102:0020).
 
+> **Superseded (round 8): the live lists and their order are traced** (*code*; `__tests__/clicks.test.ts` reads the
+> lists from the executable). A list is an array of far pointers to the static records, chained by `1cf7:0028..0211`:
+> play screen DS:0x506A (38 entries), inventory page DS:0x51D2 (47), member's numbers DS:0x53C6 (32), a second set for
+> the keyboard mode at DS:0x5102 / 52DA / 528E, and short lists at DS:0x5446 / 5462. The dispatcher `26a5:00bd` walks
+> the chain and stops at the first record whose routine returns nonzero. Record 59 (the wall ahead) heads the three
+> main lists: it wins over the floor places and the throw where it takes the press, which it does only for a special
+> wall with the pointer on its picture (`222e:0055`, **harness**: `decorationHit` in `rules.ts`, `rules_oracle/deco.py`,
+> 600 made-up cases, null control). The inventory lists keep camp, floor, movement and throw and drop the other
+> members; the numbers list drops the item slots. The record-to-routine table is unchanged.
+
 **Things in flight** (*harness*; `scene.ts`, 679a:19c4, in the `scene` vectors). One object to a quarter, the last record
 wins; item pictures come from the item shapes or, seen end on, from the twelve shapes of `THROWN` (cut by the small items'
 rectangles, 6513:0270); bursts are centred in the cell.
@@ -311,6 +322,13 @@ Texts are TEXT.DAT's (word offsets, then strings). Three of 483 generated runs d
 were left out. The remake starts a meeting when the script that called for it has run out (the original runs it in the
 middle of the script). Numbers 8 and 9 are not ported; 10 is silent.
 
+> **Round 8** (*code*): 8 (`69a0:1204`, through a portal) draws pictures, plays sounds and writes nothing that lasts,
+> so the remake does nothing for it, as for 10. 9 (`69a0:17c8`, level 12, block 540) is the last scene: it ends by
+> calling the ending `69a0:160a`, which the death of the monster of type 0x15 also calls, and leaves the program. The
+> remake shows the ending's story text and takes no further command (`EotbState.won`). The pictures are not drawn.
+> With all twelve special quests done the original goes on to a contest screen with a password; that screen is left
+> out, and the password is neither worked out nor shown.
+
 ## 16. The bot (`remake/longplay.ts`)
 
 Ordinary commands only, map read for path finding, save and load after a death, no typed answers. From a new game
@@ -318,3 +336,25 @@ Ordinary commands only, map read for path finding, save and load after a death, 
 on the way after the empty pick-up message was fixed. With `--warp N` (a party put on level N at level 1's start
 square, so often in rock or beside nothing: a shortcut for finding faults, not play) levels 2-12 showed two unported
 calls, both on level 9: `object.spell` (a monster's spell striking an object in flight) and `item.break`.
+
+The long-play bot wanders; it does not work out what a level asks for. Round 8 added a second tool for that.
+
+## 17. The route finder (`remake/solver.ts`), round 8
+
+Best-first search over saved games. Every move is a player's (walk, turn, click with an empty hand or holding an item,
+use a niche, set something down ahead, pick up, strike, rest), tried from a saved state, so a winning chain is a
+playthrough; it is played again from a new game to check (`__tests__/solver.test.ts`). The party it makes is fighter,
+thief, cleric, mage. It reads the maze and scripts to choose what is worth trying and changes neither; no typed answers.
+`npx tsx tools/eotb/remake/solver.ts [--to L] [--nodes N] [--seconds N] [--chains FILE] [--hop] [--trace]`.
+
+* **Level 1: solved.** About 1,000-1,500 tries give a chain of 10-11 actions down the stairs; no error and no unported
+  call. The engine was not at fault. What the bot lacked: walls that shut behind the party unless another square was
+  stepped on first, doors opened by switches elsewhere, weights laid on plates, an item taken into and out of a niche,
+  and waiting for a moving door (the game has one door timer and drops a request for a second door).
+* **Level 2: not solved.** 40,000 tries saw 124 squares (the thief picks the first locks). Stairs down at 97 and 155
+  stay out of reach, and so does the portal at 39. Not tried: throwing things (the flying-object script trigger 0x10),
+  keys not carried down from level 1, leaving something on a teleport. Levels 3-12 have not been reached.
+* **Scripts against the original at the stuck state** (*harness*, the user's own scripts, nothing committed): every
+  scripted block of levels 1, 2 (after the chain) and 3 under trigger flags 1, 2, 4, 8 and 0x40, 1,075 runs of
+  `222e:1da8`, 364 with an effect: no difference in the data segment below `FE00` or in the calls (texts aside). With
+  the port given other flags than the original, 760 differ. Items and monster routines are stubbed on both sides.
