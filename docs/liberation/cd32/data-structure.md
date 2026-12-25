@@ -122,6 +122,12 @@ under the project's 68k emulator (`scripts/m68k_emu.py` /
   building façades. Hypothesis: interiors = VGM slots + vector props; city =
   vector buildings + ground.
 
+> **Correction (2026-12-25):** that last hypothesis is settled by the two
+> composer ports: the city's walls and the interiors' walls are both VGM
+> slot art (byte-exact against the game's composer with vector drawing
+> stubbed). The `.x3g` objects add to those views; which object is drawn
+> where is not decoded.
+
 ## Families
 
 ### `AmSp` — planar sprite banks (`Wall*.VGM` ×71, `gamemenu.spr`)
@@ -254,12 +260,126 @@ world 1 zone 0, world 37 zone 4), vector objects disabled on both sides.
 - **Palette** (`+0x1CA8A`, AGA path): base CMAP body at DATA +0x389C (64 x
   RGB8) for 0-23 / 32-55; the wall CMAP's 2 x 24 B (CMAP + 12) for 24-31 /
   56-63. Closes TODO `lib-vgm-palette` for the city.
-- **Collision** (`+0x24628` / `+0x282DA`): flags word = `(2012)` table +2 for
-  the cell's window value at the player's layer: bits 1-2 solid, bit 3
-  stairs/ramp (layer change), bit 4 drop (refused unless a ramp below), value
-  bit 7 = door/object cell (`+0x246F4`).
+- **Collision**: see "Party movement and height layers" below.
+
+  > **Correction (2026-12-25):** this entry used to give `+0x24628` as the
+  > walker's collision rule. That routine (reached from `+0x2447E`, entity
+  > position `(1920,A5)`) moves **droids and people**, not the party. The
+  > party's rule is `+0x29806`. "Value bit 7 = door cell" is also wrong: bit 7
+  > of a cell byte is **occupied** (the party sets it on its own square,
+  > `+0x292A4`, and clears it before stepping, `+0x2936A`).
 
 | Approach | Result | Why it failed |
 |---|---|---|
 | TS window without the `+0x28646` visibility pass | windows 0/5 | the game blanks hidden cells to 8 after the fill |
 | texture mode bit-reversing texture bytes when mirrored, phase from x | 6/40 views off | mirrored path reverses only the mask; phase starts at x+width |
+
+## Party movement and height layers (2026-12-25) — **confirmed** (equal to the game's code)
+
+Port: `tools/liberation/cd32/move.ts`. Check: `verify-move.ts` runs the
+game's dispatcher `+0x28CB0` and fall routine `+0x28FD8` in the harness
+(`emu/gen.c` move mode, no entities): **47,932 commands over 11 (world, zone)
+pairs, 0 differences** (position, layer, facing, falls, return code, building
+entrance flag). Null control (in the test): the same port fed the wrong facing
+disagrees on more than a tenth of the commands. The composed view is also
+byte-exact on layers 0-7 (600 poses each on 5 zones).
+
+A position is `x | y << 6 | layer << 12`. Layer 0 = underworld, 1 = street,
+2 and up = building levels and roofs. Every cell has a value per layer (the
+four 28-byte tables above) and each value a flags word (type table `+0x26C16`,
+word 2): bits 0-1 solid, bit 2 locked (refused), bit 3 stair, bit 4 no floor,
+bit 7 ledge/ladder (with bit 4), bit 9 lift or trap.
+
+| Code | Command | Effect |
+|---|---|---|
+| `0x3E` / `0x2E` | forward / back | step on the same layer (rules below) |
+| `0x2D` / `0x2F` | strafe left / right | same |
+| `0x3D` / `0x3F` | turn left / right | facing -1 / +1 |
+| `0x1F` | climb up | on value `0x0B`/`0x0D` facing the ladder: layer +1 |
+| `0x1D` | climb down | on a ledge (flags `0x90`): layer -1. On values `0x0A 0x12 0x17 0x18 0x19` with no floor ahead: step off the edge without the warning |
+
+The ladder faces `(aux byte + 1) & 3`, the aux byte being the cell decode's
+second window byte (`(1299,A5)` after a single-cell decode, `+0x282EE`).
+
+Step rules, in the game's order (`+0x29806`, `cur` = current cell, `next` =
+target on the same layer, `dir` = 0 W, 1 N, 2 E, 3 S):
+
+1. Walking **back** off a ledge climbs down; walking **forward** into the
+   ladder climbs up.
+2. Leaving a **stair**: `(cur value - dir + 3) & 3` = 2 goes up one layer; = 0
+   with no floor ahead goes down one; otherwise level (refused by solid cells).
+3. **No floor** ahead: stairs below = walk down them; a ledge = walk on; else
+   the edge warning — two refusals counted per square (`(13042,A5)`), the
+   third step goes through.
+4. Value 6: passes only on the street with plane-1 bit 7.
+5. Value < 6 (building): open above its top (`(plane1 >> 4) + 1`); at layer 0 /
+   1 an entrance when plane 1 `& 0x0C` = 8 / 4 (return -3; `(11407,A5)` =
+   plane1 `^ 2`); else solid.
+6. A stair is entered only from its foot (`(value - dir + 3) & 3` = 2).
+
+**Falling** (`+0x28FD8`, once per game tick): above layer 0 a cell without a
+floor drops the party one layer. On a ledge cell a die roll against the lead
+droid comes first; if it passes, the party stays only while it faces the
+ladder below. The facing the fall check reads, `(1592,A5)`, is reloaded from
+`(1928,A5)` with the party's record every tick (`+0x28F46`).
+
+**Map edge** (`+0x29450`, **code**): a step off a 64x64 city map moves to a
+neighbouring zone, from a 9 x 4 byte table at `+0x29CBA` (zone, direction; a
+negative entry is stored complemented). The walker does not follow it.
+
+Not ported: entities in the way, the split party (`(12001,A5)`), fall damage,
+building interiors, the lift/trap cell's effect (`+0x29AFA`).
+
+## Building interiors (2026-12-25) — **confirmed** where stated
+
+Offsets are captiveII CODE offsets. Ports: `tools/liberation/cd32/interior.ts`;
+harness: `emu/gen.c` (`LIB_BUILD`); checks: `verify-interior.ts`.
+
+**Entry** (**confirmed** by running it; the order is code). `+0x5918`
+(caller `+0x55AE`) with `(11404)` = door cell, `(11402)` = the party's
+position word on the square it stepped from (`+0x29996`), `(11406)` bit 0
+(bit 2 as well from the underworld) and `(11407)` = the door's plane-1 byte
+`^ 2`: `+0x580C` (building index = plane 2 byte), `+0x5B90`, `+0x22AAC`
+(parameter block), `+0x56FC` (per-building state), `+0x59CE` (indoor mode
+`(2016)` = 2, handlers `+0x27B04`, type table `+0x266F8`), then BuildingGen
+`+2` with A0 = `A5+0x1D7A`. Wall set `+0x36A24`, its CMAP `+0x36A76`.
+
+**What BuildingGen writes:** the three planes into the `(12,A0)` buffer
+(index `(z*h + y)*w + x`), `(36/38/40,A0)` = width, height, layers,
+`(32,A0)` = the party's cell, `(34,A0)` = facing, `(54,A0)` = building index,
+`(96,A0)` = count of locked doors with 4-byte records from `(98,A0)` whose
+first word is the cell. Only the first `w*h*layers` bytes of a plane mean
+anything.
+
+**View** (**confirmed**: 7,920/7,920 poses byte-exact in window and view, 66
+buildings on 11 world/zone pairs). The window holds raw cell bytes (default
+`0x01` outside the building; standing on a cell whose type flags have bit 3
+looks one layer higher), then the same visibility script and slot walk as
+outdoors. Values 0-7 draw; `v & 7` = 1 or 5 uses the upper colour set. The
+backdrop (`+0x1D6E2`) is colour 32 everywhere (the CPU path was run; the
+blitter fill words read the same). Palette choice is the game's routine, not
+compared with a screen.
+
+**Movement** (`+0x29492`; **confirmed**: 63,360 commands, 0 differences,
+including falls). No climb commands. Leaving a stair cell (flags bit 3):
+with `d = (value - dir + 3) & 3`, `d` = 2 goes up one layer, `d` = 0 goes
+down when the target's flags have bit 4. Otherwise: occupied (bit 7) refuses;
+type `0x13` leaves the building; flags bit 5 is a door (bit 2 set = shut,
+refuses and queues it); bit 2 refuses; bit 3 is a stair entered only from its
+foot; bit 4 leads one layer down; bit 1 blocks. The map edge blocks. Above
+layer 0 a cell with flags bit 4 drops the party.
+
+**Doors** (code). `+0x35A90` queues a walked-into door that is not on the
+locked list; `+0x230D6` adds 8 to its cell after 7 ticks, which changes the
+type to the open one. Keys and lock messages (`+0x35956..`) are not traced.
+**Leaving** (code): the party returns to the saved square with the facing it
+has inside (`+0x5364`).
+
+**Export.** `export-walker.ts` writes every entrance of world 0, zones 0-8:
+1,030 interiors, 66 wall sets. Two entrances (zone 2 at 5,28; zone 5 at
+32,16) do not finish within 30 million instructions in the harness and are
+left out; the cause is **open**.
+
+**Not done:** CityGen, PlotGen and BuildingGen are still the game's code run
+at export time; none is ported to TypeScript. Vector objects (which include
+whatever a shut door looks like) are not drawn.

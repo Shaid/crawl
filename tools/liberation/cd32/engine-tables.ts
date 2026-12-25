@@ -10,6 +10,7 @@ export const OFF = {
   layerM1: 0x285ba, layerZ0: 0x285d6, layerZ1: 0x285f2, layerZ2: 0x2860e, layerZ3: 0x2862a,
   cityTypeTable: 0x26c16, // (2012,A5) in city mode: 64 x {s16 handler off, u16 flags}
   clip: 0x25a62,
+  indoorTypeTable: 0x266f8, // (2012,A5) indoors (+0x59CE)
   slotBank0: 0x2b230, // LAB_2B22E+2: static view, bank 0 (+0x2800E)
   texA: 0x2e220, texB: 0x2d5d0, // type-6 6-plane texture tables (+0x27BFE / +0x27C06)
   cityWalls: 0x37010, // count byte + VGM numbers (+0x36A0E)
@@ -83,6 +84,11 @@ export function readVisScript(code: Uint8Array, base = OFF.slotBank0): number[] 
     else p += 1;
   }
   return Array.from(code.subarray(start, p));
+}
+
+/** Indoor per-type flags words (+0x266F8 table, word +2), indexed by cell byte & 0x3f. */
+export function readInteriorFlags(code: Uint8Array): number[] {
+  return Array.from({ length: 64 }, (_, i) => (code[OFF.indoorTypeTable + 4 * i + 2]! << 8) | code[OFF.indoorTypeTable + 4 * i + 3]!);
 }
 
 export function readEngineTables(code: Uint8Array): EngineTables {

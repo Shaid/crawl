@@ -313,18 +313,3 @@ export function chunky(view: Uint8Array): Uint8Array {
     }
   return out;
 }
-
-/**
- * Walker passability at the street layer, read off captiveII +0x24628 / +0x282DA:
- * blocked when the cell's window value has bit 7 (door/object cell, +0x246F4),
- * or its flags word has bits 1-2 (solid), bit 3 (stairs/ramp: layer change,
- * not followed here) or bit 4 (drop to the layer below: the game refuses with
- * -10 unless a ramp is under it).
- */
-export function canEnter(t: EngineTables, zone: CityZone, x: number, y: number, z: number): boolean {
-  if (x < 0 || y < 0 || x >= MAP || y >= MAP) return false;
-  const v = cellAt(t, zone, x, y, z);
-  if (v & 0x80) return false;
-  const f = t.flags[v & 0x3f]!;
-  return (f & 0x1e) === 0;
-}

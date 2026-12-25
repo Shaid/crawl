@@ -16,10 +16,10 @@ import { parseVgm, fillWindow, composeView, PLANE_BYTES, type CityZone } from '.
 const DATA = resolve('data/liberation/cd32/data');
 const CACHE = resolve('build/cache/liberation');
 
-export function runGen(world: number, zone: number, views?: string, viewOut?: string): { zone: CityZone; wall: number; cmap: number } {
+export function runGen(world: number, zone: number, views?: string, viewOut?: string, extra: Record<string, string> = {}): { zone: CityZone; wall: number; cmap: number } {
   mkdirSync(CACHE, { recursive: true });
   const out = resolve(CACHE, `w${world}z${zone}.bin`);
-  const env = { ...process.env } as Record<string, string>;
+  const env = { ...process.env, ...extra } as Record<string, string>;
   if (views) { env.LIB_VIEWS = views; env.LIB_VIEWOUT = viewOut!; }
   execFileSync(resolve(CACHE, 'gen'), [DATA, String(world), String(zone), out], { env, stdio: ['ignore', 'ignore', 'pipe'] });
   const b = new Uint8Array(readFileSync(out));
@@ -40,11 +40,11 @@ function main() {
   const backdrop = readBackdrop(img);
   const first = runGen(world, zoneN);
   const vgm = parseVgm(new Uint8Array(readFileSync(resolve(DATA, `Wall${String(first.wall).padStart(2, '0')}.VGM`))));
-  // deterministic pose sample: every street-ish cell, all facings, z = 1 (and some z = 0/2)
+  // deterministic pose sample: all facings, 40% street (z = 1), the rest over layers 0-7
   const poses: Array<[number, number, number, number]> = [];
   let seed = 12345;
   const rnd = () => (seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32;
-  while (poses.length < count) poses.push([Math.floor(rnd() * 64), Math.floor(rnd() * 64), rnd() < 0.8 ? 1 : Math.floor(rnd() * 3), Math.floor(rnd() * 4)]);
+  while (poses.length < count) poses.push([Math.floor(rnd() * 64), Math.floor(rnd() * 64), rnd() < 0.4 ? 1 : Math.floor(rnd() * 8), Math.floor(rnd() * 4)]);
   const vout = resolve(CACHE, 'oracle-views.bin');
   runGen(world, zoneN, poses.map((p) => p.join(',')).join(';'), vout);
   const ov = new Uint8Array(readFileSync(vout));

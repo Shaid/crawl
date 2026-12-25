@@ -20,6 +20,14 @@
  * handlers skipped (LIB_NOOBJ, default on), and writes the 75-byte window plus
  * the 6 x 2400-byte planar 192x100 view per pose.
  *
+ * Optional move mode (LIB_MOVES="x,y,z,f,key,seed;..." LIB_MOVEOUT=file): runs
+ * the game's own player-command dispatcher +0x28CB0 (key codes 0x3e fwd, 0x2e
+ * back, 0x2d/0x2f strafe, 0x3d/0x3f turn, 0x1f/0x1d climb up/down) with no
+ * entities, then the fall routine +0x28FD8 until it rests. One 16-byte record
+ * per command (see MOVE_REC below); the grid is restored between commands.
+ * A command with a trailing "+" keeps the state of the previous one (so the
+ * edge-bump counter can be exercised).
+ *
  * usage: gen <game-data-dir> <world> <zone> <out.bin>
  * out.bin: grid 0x3000 | param block 1200 | u16 wall | u32 cmap(captiveII CODE offset)
  *
@@ -66,7 +74,7 @@ unsigned int m68k_int_ack_callback(int l){return M68K_INT_ACK_AUTOVECTOR;}
 #define OTHER 0x00D000
 #define STK   0x0F0000
 #define RET   0x0F8000
-static unsigned heap=HEAP, capA5;
+static unsigned heap=HEAP, capA5; static int vecstub;
 static const char *datadir;
 static FILE *fh[16];
 #define R(r) m68k_get_reg(NULL,r)
@@ -120,22 +128,31 @@ static int lvo(unsigned pc){
     else if(off==-102){FILE*f=fh[d1&0xff];long c=ftell(f);fseek(f,0,SEEK_END);long s=ftell(f);fseek(f,c,SEEK_SET);memset(mem+d2,0,260);wr32(d2+4,(unsigned)-3);wr32(d2+124,s);W(M68K_REG_D0,1);}
     else if(off==-126){W(M68K_REG_D0,0);}
     else {fprintf(stderr,"unhandled dos LVO %d\n",off);exit(2);}
-  } else {fprintf(stderr,"unhandled library LVO %d\n",off);exit(2);}
+  } else if(vecstub){}   /* vector.library: polygon objects are not drawn */
+  else {fprintf(stderr,"unhandled library LVO %d\n",off);exit(2);}
   unsigned sp=R(M68K_REG_SP);W(M68K_REG_PC,rd32(sp));W(M68K_REG_SP,sp+4);return 1;
 }
-static unsigned stopat; static int noobj=1; static FILE*blog;
+static unsigned lastpc; static unsigned stopat; static int noobj=1; static FILE*blog;
+static int moving; static int stepret; static int soundstubs;
 static void rts(void){unsigned sp=R(M68K_REG_SP);W(M68K_REG_PC,rd32(sp));W(M68K_REG_SP,sp+4);}
+static long budget=300000000L; static int soft,hung;
 static void call(unsigned pc){
+  if(hung)return;
   unsigned sp0=R(M68K_REG_SP)-4;wr32(sp0,RET);W(M68K_REG_SP,sp0);W(M68K_REG_PC,pc);
   long n=0;
   for(;;){unsigned p=R(M68K_REG_PC);if(p==RET)break;
     if(stopat&&p==stopat){W(M68K_REG_SP,sp0+4);break;}
     if(lvo(p))continue;
+    if(moving){
+      /* sound / message / damage routines: nothing the movement rule reads */
+      if(p==CAP+0x4B36||p==CAP+0x4B62||p==CAP+0x4AC2||p==CAP+0x325A||p==CAP+0x4016||p==CAP+0x40A2){soundstubs++;rts();continue;}
+      if(p==CAP+0x29406)stepret=(short)R(M68K_REG_D0);
+    }
     if(blog&&p==CAP+0x259F8){unsigned a2=R(M68K_REG_A2);fprintf(blog,"%02x%02x%02x%02x d5=%d\n",mem[a2],mem[a2+1],mem[a2+2],mem[a2+3],(signed char)R(M68K_REG_D5));}
     if(noobj&&p==CAP+0x256B6){W(M68K_REG_PC,CAP+0x25698);continue;} /* skip (2012) vector-object handler */
     if(noobj&&p==CAP+0x27C5C){rts();continue;}                       /* skip type 1/2 door/sign objects */
-    if(p<0x1000){fprintf(stderr,"wild PC %x\n",p);exit(3);}
-    m68k_execute(1);if(++n>300000000L){fprintf(stderr,"timeout\n");exit(4);}}
+    if(p<0x1000){unsigned sp=R(M68K_REG_SP);fprintf(stderr,"wild PC %x (last +%x, stack +%x +%x)\n",p,lastpc-CAP,rd32(sp)-CAP,rd32(sp+4)-CAP);exit(3);}lastpc=p;
+    m68k_execute(1);if(++n>budget){if(soft){hung=1;W(M68K_REG_SP,sp0+4);break;}fprintf(stderr,"timeout at pc %x\n",R(M68K_REG_PC));exit(4);}}
 }
 int main(int argc,char**argv){
   if(argc<5){fprintf(stderr,"usage: gen <data-dir> <world> <zone> <out.bin>\n");return 1;}
@@ -170,9 +187,50 @@ int main(int argc,char**argv){
   unsigned char t[6]={wall>>8,wall,cmap>>24,cmap>>16,cmap>>8,cmap};fwrite(t,1,6,o);fclose(o);
   fprintf(stderr,"world %d zone %d: wall %d cmap +%x\n",world,zone,wall,cmap);
 
+  /* Building mode (LIB_BUILD="x,y[,1 = underground entrance];..." LIB_BUILDOUT=file): captiveII's own
+   * entry sequence (+0x5918) for the entrance of the building at (x,y),
+   * then BuildingGen. The city is restored (full memory copy) between buildings.
+   * Per building: grid 0x3000 | param block 1200 | u16 wall | u32 cmap |
+   * u16 type | 0x400 bytes at (8816) .. (object records) */
+  const char*build=getenv("LIB_BUILD");
+  /* LIB_VIEWS / LIB_MOVES after LIB_BUILD run inside the last building built (mode 2) */
+  int mode=1,bwall=0;
+  if(build){
+    unsigned char*snap=malloc(MEM_SIZE);memcpy(snap,mem,MEM_SIZE);unsigned heap0=heap;
+    FILE*bo=fopen(getenv("LIB_BUILDOUT"),"wb");
+    char*buf=strdup(build);
+    for(char*tk=strtok(buf,";");tk;tk=strtok(0,";")){
+      int x,y,under=0;sscanf(tk,"%d,%d,%d",&x,&y,&under);
+      memcpy(mem,snap,MEM_SIZE);heap=heap0;hung=0;soft=1;budget=30000000L;
+      unsigned cell=(y<<6)|x,p1=mem[GRID+4096+cell];
+      wr16(A5+7548,zone&15);wr16(A5+11404,cell);mem[A5+11406]=under?5:1;mem[A5+11407]=p1^2;
+      wr16(A5+11402,((under?0:1)<<12)|cell);wr16(A5+8614,under?0xffff:0);
+      moving=1; /* message routines off */
+      W(M68K_REG_A5,A5);call(CAP+0x580C);
+      W(M68K_REG_A5,A5);call(CAP+0x5B90);
+      W(M68K_REG_A5,A5);call(CAP+0x22AAC);
+      wr16(A5+7578,cell);
+      W(M68K_REG_A5,A5);call(CAP+0x56FC);
+      W(M68K_REG_A5,A5);call(CAP+0x59CE);
+      W(M68K_REG_A0,A5+7546);W(M68K_REG_A5,A5);call(BG+2);
+      moving=0;
+      W(M68K_REG_D0,mem[A5+7600]<<8|mem[A5+7601]);W(M68K_REG_A5,A5);call(CAP+0xEC6A);
+      W(M68K_REG_D1,((under?0:1)<<12)|cell);W(M68K_REG_A5,A5);call(CAP+0x36A24);int bw=R(M68K_REG_D0)&0xff;
+      W(M68K_REG_D0,bw);W(M68K_REG_D1,((under?0:1)<<12)|cell);W(M68K_REG_A5,A5);call(CAP+0x36A76);unsigned bc=rd32(A5+32302)-CAP;
+      fwrite(mem+GRID,1,0x3000,bo);fwrite(mem+A5+7546,1,1200,bo);
+      unsigned char t2[8]={bw>>8,bw,bc>>24,bc>>16,bc>>8,bc,mem[A5+8616],mem[A5+8617]};
+      if(hung){t2[6]=t2[7]=0xff;}           /* this entrance does not finish: type 0xFFFF */
+      fwrite(t2,1,8,bo);
+      mode=2;bwall=bw;
+    }
+    fclose(bo);soft=0;hung=0;budget=300000000L;
+  }
+  unsigned handlers=mode==2?0x27B04:0x27BBA,types=mode==2?0x266F8:0x26C16;
+  if(mode==2)wall=bwall;
   const char*views=getenv("LIB_VIEWS");
   if(views){
-    wr16(A5+2016,1);wr32(A5+2008,CAP+0x27BBA);wr32(A5+2012,CAP+0x26C16);wr32(A5+2004,GRID); /* +0x22B6E */
+    wr16(A5+2016,mode);wr32(A5+2008,CAP+handlers);wr32(A5+2012,CAP+types);wr32(A5+2004,GRID); /* +0x22B6E / +0x59CE */
+    if(mode==2){wr16(A5+11708,1);wr32(A5+352,OTHER);wr32(A5+356,OTHER);vecstub=noobj;} /* backdrop by the CPU path (+0x1D736) */
     W(M68K_REG_A5,A5);call(CAP+0x22B3E);
     W(M68K_REG_A5,A5);call(CAP+0x252AA);
     char vp[64];snprintf(vp,sizeof vp,"Wall%02d.VGM",wall);FILE*vf=openci(vp);fread(mem+VGM,1,0x40000,vf);fclose(vf);
@@ -194,5 +252,49 @@ int main(int argc,char**argv){
       fwrite(mem+VIEW,1,0x3840,vo);
     }
     fclose(vo);
+  }
+  const char*moves=getenv("LIB_MOVES");
+  if(moves){
+    /* MOVE_REC (big endian u16 x8): x y z facing stepret(0x7fff = no step) falls flags newzone|pos
+     * flags: bit0 = entering a building (11406), bits 1-3 = (13042), bit4 = leaving (11420), bits 8-15 = (11407) */
+    static unsigned char grid0[0x3000];
+    wr16(A5+2016,mode);wr32(A5+2008,CAP+handlers);wr32(A5+2012,CAP+types);wr32(A5+2004,GRID);
+    W(M68K_REG_A5,A5);call(CAP+0x22B3E);
+    int gw=(mem[A5+2020]<<8)|mem[A5+2021],gh=(mem[A5+2022]<<8)|mem[A5+2023];
+    memcpy(grid0,mem+GRID,0x3000);
+    wr32(A5+2876,VTAB);memset(mem+VTAB,0,64);   /* empty entity list */
+    memset(mem+A5+326,0xff,4);                    /* no droids: fall damage and zone sounds skip them */
+    FILE*mo=fopen(getenv("LIB_MOVEOUT"),"wb");
+    char*buf=strdup(moves);moving=1;
+    for(char*tk=strtok(buf,";");tk;tk=strtok(0,";")){
+      int x,y,z,f,key,seed=0,keep=0;
+      if(*tk=='+'){keep=1;tk++;}
+      sscanf(tk,"%d,%d,%d,%d,%d,%d",&x,&y,&z,&f,&key,&seed);
+      if(!keep){
+        memcpy(mem+GRID,grid0,0x3000);
+        wr16(A5+1584,x);wr16(A5+1586,y);wr16(A5+1588,z);W(M68K_REG_A5,A5);call(CAP+0x2528E);
+        wr16(A5+1928,f&3);wr16(A5+1592,f&3);
+        wr16(A5+12398,0);mem[A5+1726]=0;mem[A5+12504]=0;mem[A5+12505]=0;mem[A5+12511]=0;mem[A5+12001]=0;
+        wr16(A5+13042,0);wr16(A5+13044,0xffff);mem[A5+12722]=0;mem[A5+1930]=0;
+        mem[GRID+(mode==2?(z*gh+y)*gw+x:(y<<6|x))]|=0x80;   /* the party occupies its cell (+0x292A4) */
+      } else wr16(A5+1592,mem[A5+1929]&3);
+      mem[A5+11406]=0;mem[A5+11407]=0;wr16(A5+7548,zone&15);mem[A5+12724]=0xff;wr16(A5+11540,seed);
+      /* the game's loop checks for a fall before it takes a command: this also sets (12136) */
+      W(M68K_REG_A5,A5);call(CAP+0x28FD8);int unstable=(R(M68K_REG_D0)&0xffff)!=0;
+      stepret=0x7fff;
+      mem[A5+11420]=0;
+      W(M68K_REG_D1,key);W(M68K_REG_A5,A5);call(CAP+0x28CB0);
+      int falls=0;
+      /* every game tick reloads (1592) = (1928) & 3 (+0x28F46) before the fall check */
+      for(;falls<32;){wr16(A5+1592,mem[A5+1929]&3);W(M68K_REG_A5,A5);call(CAP+0x28FD8);if(!(R(M68K_REG_D0)&0xffff))break;falls++;}
+      unsigned short rec[8];
+      rec[0]=(mem[A5+1584]<<8)|mem[A5+1585];rec[1]=(mem[A5+1586]<<8)|mem[A5+1587];
+      rec[2]=(mem[A5+1588]<<8)|mem[A5+1589];rec[3]=mem[A5+1929]&3;
+      rec[4]=stepret;rec[5]=unstable?0xffff:falls;
+      rec[6]=(mem[A5+11406]&1)|((mem[A5+13043]&7)<<1)|((mem[A5+11420]&1)<<4)|(mem[A5+11407]<<8);
+      rec[7]=mem[A5+12724];
+      for(int i=0;i<8;i++){fputc(rec[i]>>8,mo);fputc(rec[i]&255,mo);}
+    }
+    fclose(mo);moving=0;
   }
   return 0;}

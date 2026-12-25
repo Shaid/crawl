@@ -4,7 +4,7 @@
  */
 import type { EngineTables, Sprite, CityZone } from './view-model.ts';
 
-export interface EngineJson extends Omit<EngineTables, 'textures'> { textures: string[]; backdrop: string }
+export interface EngineJson extends Omit<EngineTables, 'textures'> { textures: string[]; backdrop: string; indoorFlags?: number[] }
 export interface ZoneMeta { id: number; world: number; zone: number; wall: number; start: CityZone['start']; label: string }
 export interface ZoneJson { planes: string; palette: Array<[number, number, number]> }
 export interface WallSpriteJson { wb: number; h: number; planes: string; mask: string }
@@ -16,7 +16,7 @@ export function fromB64(s: string): Uint8Array {
   return a;
 }
 export function decodeEngine(j: EngineJson): { tables: EngineTables; backdrop: Uint8Array } {
-  const { backdrop, textures, ...rest } = j;
+  const { backdrop, textures, indoorFlags: _, ...rest } = j;
   return { tables: { ...rest, textures: textures.map(fromB64) }, backdrop: fromB64(backdrop) };
 }
 export function decodeWall(j: WallSpriteJson[]): Sprite[] {
@@ -28,3 +28,10 @@ export function decodeWall(j: WallSpriteJson[]): Sprite[] {
 export function decodeZone(meta: ZoneMeta, j: ZoneJson): CityZone {
   return { world: meta.world, zone: meta.zone, planes: fromB64(j.planes), start: meta.start };
 }
+
+export interface BuildingJson {
+  x: number; y: number; under: boolean; wall: number; pal: number;
+  w: number; h: number; layers: number; planes: string;
+  start: { x: number; y: number; z: number; facing: number }; locked: number[];
+}
+export interface BuildingsJson { palettes: Array<Array<[number, number, number]>>; buildings: BuildingJson[] }
