@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
@@ -12,7 +13,7 @@ import { halfBright, planeMapFor, screenPalette, toScreenIndex } from '../../aba
 function synth(w: number, h: number, set: (x: number, y: number) => Partial<Record<number, number>>): ApLevel {
   const cells = new Uint8Array(w * h * 8);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (const [k, v] of Object.entries(set(x, y))) cells[(y * w + x) * 8 + Number(k)] = v!;
-  return { id: 0, theme: 0, set: 0, families: {}, w, h, cells, decor: [], gates: [], stairs: [] };
+  return { id: 0, theme: 0, set: 0, families: {}, w, h, cells, decor: [], gates: [], stairs: [], pits: [], monsters: [], mechs: [], items: [] };
 }
 
 describe('AP2 movement / collision (synthetic)', () => {
@@ -22,6 +23,15 @@ describe('AP2 movement / collision (synthetic)', () => {
     expect(stepPose(lvl, { x: 2, y: 1, facing: 0 }, 'fwd')).toBeNull();
     expect(stepPose(lvl, { x: 2, y: 2, facing: 1 }, 'fwd')).toEqual({ x: 3, y: 2, facing: 1 });
     expect(stepPose(lvl, { x: 2, y: 2, facing: 0 }, 'turnR')).toEqual({ x: 2, y: 2, facing: 1 });
+  });
+  it('stairs and floor pits change level; levels 28 up stay shut', () => {
+    const l = synth(3, 1, (x) => (x === 1 ? { 4: 0x10 } : x === 2 ? { 4: 8 } : {}));
+    l.stairs = [{ kind: 2, x: 1, y: 0, dx: 7, dy: 8, level: 3 }];
+    l.pits = [{ type: 1, x: 2, y: 0, dx: 4, dy: 5, level: 9 }];
+    expect(stepPose(l, { x: 0, y: 0, facing: 1 }, 'fwd')).toEqual({ x: 7, y: 8, facing: 1, level: 3 });
+    expect(stepPose(l, { x: 1, y: 0, facing: 1 }, 'fwd')).toEqual({ x: 4, y: 5, facing: 1, level: 9 });
+    l.stairs[0].level = 28;
+    expect(stepPose(l, { x: 0, y: 0, facing: 1 }, 'fwd')).toBeNull();
   });
   it('illusory wall (byte5 bit1) draws solid but walks; byte3 bit1/2, byte1 bit0 block; closed gate blocks', () => {
     const l = synth(3, 1, (x) => (x === 1 ? { 5: 2 } : {}));
@@ -116,16 +126,17 @@ describe.skipIf(!have)('AP2 real data', () => {
   it('level 13 black band is the fl horizon void (rows 38-63 of every fl image), visible only when no wall is within 4 cells', () => {
     const l13 = decodeLevel(levels[13]);
     const th = { res: Object.fromEntries(resNamesFor(l13).map((n) => [n, decodeRes(J(`res/${n}.json`))])) };
-    const open = renderView(l13, tables, th, 16, 17, 0 as Facing); // column x=16, y=10..17 all open
+    const bare = { ...l13, cells: l13.cells.map((v, i) => (i % 8 === 5 ? v & 3 : 0)) }; // walls and floor only: objects, monsters and pits stand in this corridor
+    const open = renderView(bare, tables, th, 16, 17, 0 as Facing); // column x=16, y=10..17 all open
     for (let yy = 38; yy <= 63; yy++) expect(open[yy * VIEW_W + 96]).toBe(0);
     for (const fl of ['fl_00', 'fl_03', 'fl_06'] as const) {
       const rr = (fl === 'fl_06' ? th.res.fl_06 : decodeRes(J(`res/${fl}.json`)))![0]!;
       expect(rr.pix[50 * rr.pw + 96]).toBe(0); // the band is in the shipped art itself
     }
     // a wall within range covers the band (fails if the renderer dropped far-wall pieces)
-    const cells = Uint8Array.from(l13.cells);
+    const cells = Uint8Array.from(bare.cells);
     cells[(15 * l13.w + 16) * 8 + 5] = 1; // wall 2 cells ahead of (16,17)
-    const walled = renderView({ ...l13, cells }, tables, th, 16, 17, 0 as Facing);
+    const walled = renderView({ ...bare, cells }, tables, th, 16, 17, 0 as Facing);
     expect(Array.from({ length: 26 }, (_, i) => walled[(38 + i) * VIEW_W + 96]).filter((v) => v !== 0).length).toBeGreaterThan(20);
   });
 });
@@ -158,13 +169,14 @@ describe('AP2 screen palette: plane remap + EHB (spec §5.1)', () => {
 const MAIN = resolve('build/cache/abandonedplaces2/main');
 describe.skipIf(!have || !existsSync(MAIN))('AP2 screen palette (real data)', () => {
   const main = new Uint8Array(readFileSync(MAIN)).subarray(0x20);
+  const sha = (a: number, n: number) => createHash('sha1').update(main.subarray(a, a + n)).digest('hex');
   const hex = (a: number, n: number) => Buffer.from(main.subarray(a, a + n)).toString('hex');
   it('main carries the facts the remap rests on', () => {
     expect(hex(0x14e90, 4)).toBe('01006200'); // copper BPLCON0: 6 planes, no HAM/DPF = EHB
-    expect(hex(0x3a8c, 16)).toBe('2028000c222800142141000c21400014'); // desc 4: swap plane ptr 3 <-> 5
-    expect(hex(0x3aec, 16)).toBe('20280010222800142141001021400014'); // desc 8: swap 4 <-> 5
-    expect(hex(0x3b4c, 16)).toBe('20280010222800142141001021400014'); // desc 9: swap 4 <-> 5
-    expect(hex(0x47e4, 12)).toBe('207a0b5c227a0b5c303c000f'); // $5342 -> $5346, 16 words only
+    expect(sha(0x3a8c, 16)).toBe('327efa561763e3c3d9d39a5768820258db8ebe53'); // desc 4: swap plane ptr 3 <-> 5
+    expect(sha(0x3aec, 16)).toBe('d79d41510a1ebe77f570349fb92963654607f071'); // desc 8: swap 4 <-> 5
+    expect(sha(0x3b4c, 16)).toBe('d79d41510a1ebe77f570349fb92963654607f071'); // desc 9: swap 4 <-> 5
+    expect(sha(0x47e4, 12)).toBe('8cd7df1e8177dec46afb6246a12ba80942d34a13'); // $5342 -> $5346, 16 words only
   });
   it('level 0 corridor has no lime/teal speckle; the old raw set_00 lookup would (null control)', () => {
     const levels = J('levels.json');
@@ -184,5 +196,23 @@ describe.skipIf(!have || !existsSync(MAIN))('AP2 screen palette (real data)', ()
     });
     const unmap = (v: number) => (v & 7) | (v & 32 ? 8 : 0) | (v & 16);
     expect(share((v) => rawPal[unmap(v)])).toBeGreaterThan(0.1);
+  });
+});
+
+describe.skipIf(!have)('AP2 level lists (real data)', () => {
+  it('every pit record sits on a cell with its bit; a shifted position does not', () => {
+    let total = 0, hit = 0, shifted = 0;
+    for (const l0 of J('levels.json')) {
+      const l = decodeLevel(l0);
+      for (const p of l.pits) {
+        const bit = p.type === 1 ? 8 : 4;
+        total++;
+        if (cellAt(l, p.x, p.y)[4] & bit) hit++;
+        if (cellAt(l, (p.x + 11) % 32, (p.y + 7) % 32)[4] & bit) shifted++;
+      }
+    }
+    expect(total).toBeGreaterThan(10);
+    expect(hit).toBe(total);
+    expect(shifted).toBeLessThan(total / 4);
   });
 });

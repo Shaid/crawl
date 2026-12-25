@@ -207,7 +207,7 @@ switch, button, gate; word 17 picks the music pair. Value = 1-based index into t
 |---|---|
 | `moduleN` (21,330 B) | **25 wall pieces**, geometry table in `module`: width bytes/height words at `0xD5DE` (25 x `w,h`), screen x / y at `0xD642` (y gets +4 at draw, 0xD5D4), source offset longs at `0xD6A6`. Each piece = 4 colour planes then 1 mask plane, `w*h` bytes each (blitter 0xD740: minterm 0x0FCA, A = mask, B = planes). The pieces tile the file **exactly** (last ends at 21,330; three pieces share offsets 16570 / 19330). |
 | `backgndN` (13,824 B) | **two** 144x96 4-plane images (6,912 B each, plane stride 1,728, 18 B/row): ceiling + floor perspective. Blit 0xDDE4 to screen (32,4); half chosen by table `0xDE96[(x&1)+2*(y&1)+4*facing]` = `((x^y)&1) ^ (facing&1)`. |
-| other wall-set files | `wallN.M`/`blockN.M`/`doorN.M`/`stairsN`/`gateN`/`switchN`/`buttonN`/`carpetN.M`/`cupboardN`: **not decoded** (`wallN.M` is NOT the wall; see 7.4) |
+| other wall-set files | `wallN.M`/`blockN.M`/`doorN.M`/`stairsN`/`gateN`/`switchN`/`buttonN`/`carpetN.M`/`cupboardN`: object art, cut by the tables of section 8 (`wallN.M` is NOT the wall) |
 
 Screen = 320x198, 5 planes (plane stride 7,920). View window (32,4)-(176,100): `display1` (4 planes, 31,680 B) shows it empty.
 **Palette** (confirmed): one 16-colour table for all sets, the final step of the fade table at `0xDBE4` (16 colours x 16
@@ -247,9 +247,68 @@ cross-level records, `level-1` lands on an open cell 23/24 times (null control: 
 (dungeon1 level 6 -> 5, dest 26,18) lands on a wall.
 The dungeon entrance is level 1's `level = -1` record: dest (2,25) facing 0, area 0 (used as the start pose; hypothesis).
 
+> **Correction (2026-12-25):** a `level = -1` record is a way **out** (0x5CE6 saves the level and leaves the engine with
+> `trap #0`). Its destination words are (0,0) in 25 of the 26 such records, so they are not arrival squares. Arrival
+> squares of a new visit come from the outer program's entry table, section 8.4.
+
 ### 7.5 Paths tried
 | Approach | Result | Why |
 |---|---|---|
 | `wallN.M` as the wall art | Wrong | The `0xC41A` table indexes var `0x1DC` (wall file) from the *object* draw (type 6, `8(a3)` 0/1): it is an on-wall decoration bank; the walls are `moduleN` |
 | `icons` bank 0x81 as palette | Wrong | Sprite data (0x102AC copies 4 sprite sets); palette is the fade table at 0xDBE4 |
 | Window 192x144 (from `backgndN` size guess) | Wrong | 144x96 at (32,4): backdrop blit BLTSIZE 0x1809 + `display1` layout |
+
+
+## 8. Object layers (2026-12-25) - confirmed
+
+Oracle: the game's own routines under Unicorn (`tools/abandonedplaces/amiga/oracle/harness.py`: `module` loaded at
+address 0, `trap #2` file loads served from the unpacked files, blitter writes executed in Python). Port:
+`tools/abandonedplaces/amiga/draw.ts`; all art positions, sizes and frame offsets are read at run time from data ranges
+cut out of the user's `module`. `oracle/view.py` wrote 1,302 cases (shipped levels, and synthetic rooms filled with
+shipped records and patched state bytes): the TypeScript view window equals the game's in 1,302/1,302; the same scenes
+turned by one facing match in under 10% (`__tests__/draw.test.ts`).
+
+### 8.1 Draw order
+Draw-list entries with bit 7 set are object groups. The second byte is the group (1..16), table `0xAF3E` gives its view
+cell. For each group the table at `0xB046` (entries `u16 cell-bit, u32 handler`, bit 0x20 = always, ends 0xFFFF) runs:
+list 5, list 3, list 9, list 0 (collect), list 2 (collect), list 1 (collect), list 8 (collect), then the items and
+effects layer by layer with a monster between layers, then doors, list 7, list 4, list 3 again.
+After the 41 entries 0xDF32 lays two frame strips of `display.border` over the left and right 16 pixels of the window.
+
+### 8.2 The ten lists (record = `type.w, x.w, y.w, ...`; type 0 = empty slot)
+
+| List | Bytes | Cell bit | Drawn from (area file) | Record bytes used by the renderer | Shipped types |
+|---|---|---|---|---|---|
+| 0 | 0xA | 6 | `item` (54 sets x 1,330 B; set = `0xB349[type]`) | 6 = corner, 7 = place in the pile (0 = not drawn) | 49 values |
+| 1 | 0xE | 5 | `item`, higher positions (`0xBB9E`) | 6 = corner | none |
+| 2 | 0xC | 9 | `spell` | 6 = corner, 7 = direction of type 10 | none |
+| 3 | 0xC | 8 | 1 `fire1/2` (animated), 2 `ground1`, 3 `ground2`, 4 `pit` | - | 1-4 |
+| 4 | 0xA | 10 | `explosion1/2` | - | none |
+| 5 | 0x10 | 2 | 1 `carpetN.1` or `.2` (random frame), 2 `carpetN.2`, 3 `cupboardN` (with the items of words 8 and 12), 4 `picture` + `kepek` (word 8) | 6 = side, 7 | 1-4 |
+| 6 | 0xA | 4 | doors: frame `gateN`, leaves `doorN.1/.2` | word 6 = leaf type, 8 = orientation, 9 = state (low 3 bits; 4 = open) | 1 |
+| 7 | 0x40 | 7 | 1 `web`, 2 `blockN.1`, 3 `blockN.2`, 4 `chest`, 5 and 6 `stairsN`, 7 `wallN.M` | word 6 = side, word 8 = chest open / wall variant | 1-7 |
+| 8 | 0x20 | 3 | monsters `monster A/B` of the area (type 1/2) | 6 = square quarter, 7 = facing, 8 = special pose, 0x13 = animation step, 0x15 = veil (1-4 dithered by `death`, 5 invisible) | 1, 2 |
+| 9 | 0x14 | 11 | 1, 2 `switchN` on a wall; 4, 5 `buttonN` beside a door | 6 = side, 9 = picture (0 = none), 10 = pressed | 1-6 (3 and 6 are not drawn) |
+
+Object names are from the file each routine reads. Two quirks of the original are kept by the port: list 7 draws only the
+first record on a square; in list 0 a record with no pile place leaves the screen position in the registers that held x,y
+(0xB1C0 branches past the reload), so later records on that square are not drawn.
+
+### 8.3 Art formats - confirmed
+Every object piece is 4 colour planes then 1 mask plane, `w` bytes x `h` rows each (blit 0xD740). 0xD962 mirrors it.
+- `monsterN` (22,040 B): 22 frames, offsets `0xB8FE`, shape `0xBFA0`, sizes `0xBFB6`; they cover the file with no gap.
+- `item`: six sizes per item (`0xB2C8` offsets, `0xBEA0` sizes) covering 1,330 bytes exactly.
+- `gateN` (10,040 B): 14 door-frame pictures (`0xD228`, sizes `0xD260`) covering it exactly.
+- Door leaves of the side views (positions of kind 3/4 in `0xD506`) are 2-byte columns cut from a 7-byte-wide picture.
+
+Atlases: `export-sprites.ts` (38 monsters and the items).
+
+### 8.4 Movement and entry
+- Party step test (0x5C0C): rock (bit 0) and a monster (cell bit 3) block. A square with a list 7 record is entered only
+  through a type 5/6 record (the teleport). A door (cell bit 4) blocks while state < 2. Confirmed from the code.
+- Teleport (types 5/6): words 8, 10 = arrival x, y; 12 = facing (4 = keep); 14 = area; 16 = level (1-based, 0 = same,
+  negative = leave the dungeon). Arrival on another level is therefore the game's rule, not a guess.
+- Entry table of the outer program `code` (hunk `0x35DC`, routine 0x357A): 21 records of 8 words, loaded into d0..d7 before
+  the engine is entered: d0 = level, d1 = area, d2, d3 = x, y, d4 = facing. 17 entries stand on the square next to an exit
+  record of their own level, facing away from it; with the facing reversed almost none do. Which of the three dungeon files
+  an entry uses, and the entry of the four unmatched records, is not traced.

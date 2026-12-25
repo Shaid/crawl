@@ -44,12 +44,35 @@ export function readTables(main: Uint8Array) {
     gateOrient: u8(0x6bd4, 8),
     levelTheme: u16(0x170a4, 28), themeSet: u16(0x17088, 14),
     themeRows: Array.from({ length: 14 }, (_, r) => u16(0x16ec8 + 32 * r, 16)),
+    water: u8(0x1641e, 40),
+    fireA: [u8(0x1650e, 40), u8(0x16536, 40)], fireB: [u8(0x1655e, 40), u8(0x16586, 40)],
+    featureDest: s16(0x16716, 40), fireDest: s16(0x16856, 40),
+    // 0x6AA4: eight (records, bitmap, offsets) pointer-variable triples; 0x541E/0x542A/0x5436 = obj1..3
+    objFamily: Array.from({ length: 8 }, (_, i) => ({ 0x541e: 1, 0x542a: 2, 0x5436: 3 } as Record<number, number>)[dv.getUint32(0x6aa4 + i * 12)] ?? 0),
+    lever: [u8(0x165ae, 40), u8(0x165d6, 40), u8(0x165fe, 40)],
+    plate: [u8(0x16626, 40), u8(0x1664e, 40)],
+    wallSwitch: Array.from({ length: 6 }, (_, i) => u8(dv.getUint32(0x6da6 + i * 4), 144)),
+    quadRot: u8(0x158b6, 16), monFacingBase: u16(0x6f86, 4), monRow: s16(0x6f8e, 8), itemRow: s16(0x71ae, 8),
+    monPairs: u8(0x15916, 40), monOffsets: s16(0x15966, 160), itemPairs: u8(0x1593e, 40), itemOffsets: s16(0x15be6, 160),
+    entityDest: s16(0x15e66, 40),
   };
 }
 
 function b64(a: Uint8Array): string { return Buffer.from(a).toString('base64'); }
 
-export function parseLevel(d: Uint8Array) {
+/** Item instances (`item.dat`, 10 bytes: description, -, next, quadrant) and descriptions (76 bytes: graphic). */
+export function itemChain(inst: Uint8Array, desc: Uint8Array, head: number): { gfx: number; quad: number }[] {
+  const a = new DataView(inst.buffer, inst.byteOffset, inst.byteLength);
+  const b = new DataView(desc.buffer, desc.byteOffset, desc.byteLength);
+  const out: { gfx: number; quad: number }[] = [];
+  for (let i = head; i && out.length < 64 && i * 10 + 10 <= inst.length; i = a.getUint16(i * 10 + 4)) {
+    const d = a.getUint16(i * 10);
+    out.push({ gfx: d * 76 + 2 <= desc.length ? b.getUint16(d * 76) : 0, quad: a.getUint16(i * 10 + 6) & 3 });
+  }
+  return out;
+}
+
+export function parseLevel(d: Uint8Array, inst?: Uint8Array, desc?: Uint8Array) {
   const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
   const W = dv.getUint16(0), H = dv.getUint16(2);
   const offs = Array.from({ length: 10 }, (_, i) => dv.getUint32(4 + i * 4));
@@ -63,8 +86,16 @@ export function parseLevel(d: Uint8Array) {
     }
     return out;
   };
+  const items: { x: number; y: number; chain: { gfx: number; quad: number }[] }[] = [];
+  if (inst && desc) for (let i = 0; i < W * H; i++) {
+    const head = dv.getUint16(offs[0] + i * 8 + 6);
+    if (head) items.push({ x: i % W, y: Math.floor(i / W), chain: itemChain(inst, desc, head) });
+  }
   return {
-    w: W, h: H, cells: b64(d.subarray(offs[0], offs[0] + W * H * 8)),
+    w: W, h: H, cells: b64(d.subarray(offs[0], offs[0] + W * H * 8)), items,
+    pits: list(6, 14).map((r) => ({ type: r[0], x: r[1], y: r[2], dx: r[3], dy: r[4], level: r[5] })),
+    monsters: list(1, 30).map((r) => ({ type: r[0], x: r[9], y: r[10], facing: r[11], quad: r[12], anim: r[7] })),
+    mechs: list(2, 36).map((r) => ({ type: r[0], x: r[11], y: r[12], flags: r[9], tone: r[10], side: r[13], variant: r[14] })),
     decor: list(5, 8).map((r) => ({ type: r[0], x: r[1], y: r[2], side: r[3] })),
     gates: list(4, 10).map((r) => ({ type: r[0], x: r[1], y: r[2], state: r[3], orient: r[4] })),
     stairs: list(7, 12).map((r) => ({ kind: r[0], x: r[1], y: r[2], dx: r[3], dy: r[4], level: r[5] })),
@@ -79,6 +110,8 @@ export function exportWalker(): { levels: number; res: number } {
   const tables = readTables(new Uint8Array(readFileSync(resolve(cache, 'main'))));
   writeJson(resolve(root, 'tables.json'), tables, false);
 
+  const inst = new Uint8Array(readFileSync(resolve(cache, 'item.dat')));
+  const desc = new Uint8Array(readFileSync(resolve(cache, 'itemdesc.dat')));
   const needed = new Set<string>();
   const levels = [];
   for (let n = 0; n < 28; n++) {
@@ -86,14 +119,14 @@ export function exportWalker(): { levels: number; res: number } {
     const row = tables.themeRows[theme];
     const fam: Record<string, string | null> = {};
     FAMILY_ORDER.forEach((f, i) => {
-      if (!['wl', 'fl', 'pit', 'onwl1', 'onwl2', 'stru', 'strd', 'gt'].includes(f)) return;
       const base = `${FAMILY_PREFIX(f)}_${String(row[i]).padStart(2, '0')}`;
       const real = existsSync(resolve(cache, `${base}.def`)) && row[i] !== 99;
       fam[f] = real ? base : null;
       if (real) needed.add(base);
     });
+    for (const f of ['fire', 'chest', 'water', 'items']) { fam[f] = f; needed.add(f); }
     const set = tables.themeSet[theme];
-    levels.push({ id: n, theme, set, families: fam, ...parseLevel(new Uint8Array(readFileSync(resolve(cache, `dng_${String(n).padStart(2, '0')}.dat`)))) });
+    levels.push({ id: n, theme, set, families: fam, ...parseLevel(new Uint8Array(readFileSync(resolve(cache, `dng_${String(n).padStart(2, '0')}.dat`))), inst, desc) });
     needed.add(`set:${set}`);
   }
   writeJson(resolve(root, 'levels.json'), levels, false);
@@ -110,16 +143,19 @@ export function exportWalker(): { levels: number; res: number } {
       continue;
     }
     const bpl = new Uint8Array(readFileSync(resolve(cache, `${base}.bpl`)));
-    const ofsP = resolve(cache, `${base}.ofs`);
-    const recs = parseDef(new Uint8Array(readFileSync(resolve(cache, `${base}.def`))), existsSync(ofsP) ? new Uint8Array(readFileSync(ofsP)) : null, bpl.length);
-    const map = planeMapFor(base);
+    const tableBase = base === 'water' ? 'grounda' : base; // water.bpl is addressed by grounda's records
+    const ofsP = resolve(cache, `${tableBase}.ofs`);
+    const recs = parseDef(new Uint8Array(readFileSync(resolve(cache, `${tableBase}.def`))), existsSync(ofsP) ? new Uint8Array(readFileSync(ofsP)) : null, bpl.length);
+    const map = base === 'items' ? 'desc8' : planeMapFor(base); // in the view items use descriptor 9 (0x70CA)
     const out = recs.map((r) => {
       if (r.empty || r.offset + r.planeSize * (r.planes + (r.hasMask ? 1 : 0)) > bpl.length) return null;
       const pw = r.bytesPerRow * 8;
       const img = decodeRecord(bpl, { ...r, w: pw });
       const pix = new Uint8Array(pw * r.h);
       for (let i = 0; i < pix.length; i++) pix[i] = img.mask && !img.mask[i] ? 255 : toScreenIndex(img.indices[i] & 31, map);
-      return { w: r.w, h: r.h, pw, x: r.x, y: r.y, fw: r.frameW, fh: r.frameH, masked: r.hasMask, pix: b64(pix) };
+      // the first plane the image lacks, as the screen bit a filled draw sets
+      const fill = r.planes < 6 ? toScreenIndex(1 << r.planes, map) : 0;
+      return { w: r.w, h: r.h, pw, x: r.x, y: r.y, fw: r.frameW, fh: r.frameH, masked: r.hasMask, fill, pix: b64(pix) };
     });
     writeJson(resolve(root, 'res', `${base}.json`), { recs: out }, false);
     res++;

@@ -1,18 +1,18 @@
 /**
- * Abandoned Places 1 (Amiga) `GameView`: renders through the port of the dungeon view in
- * `tools/abandonedplaces/amiga/view-model.ts` (144x96 indexed view) via `renderCanvas`.
- * Confidence: wall geometry, draw order, backdrop parity, palette (fade-table step 15), grid
- * semantics, collision and teleports come from the game's own `module` tables/code (spec section 7).
- * Hypotheses: start pose of levels other than dungeon 1 level 1; the window clip (original overdraws
- * the frame). NOT drawn: wall-mounted objects, doors/gates, stairs art, monsters, items; closed
- * doors do not block; the 8 forest levels are not supported (separate `forest` engine).
+ * Abandoned Places 1 (Amiga) `GameView`: renders through `tools/abandonedplaces/amiga/draw.ts` (the
+ * game's own view routines read into TypeScript, walls and objects) via `renderCanvas`. Doors, items,
+ * monsters and fittings are drawn as the level starts; closed doors and monsters block (noclip passes).
+ * Space opens or closes the door ahead: a walker aid, not the game's lock rules.
+ * Hypotheses: start pose of levels other than dungeon 1 level 1; the 8 forest levels are not supported.
  */
+
 import type { KeyStateLike, Pose, DrawItem, RGBAColor, PieceBankLookup } from '@seer-project/dungeon';
 import type { SlotTableFile } from '@seer-project/dungeon/schema';
 import type { GameView } from './games.ts';
+import type { Art, Tables } from '../abandonedplaces/amiga/draw.ts';
 import {
-  renderView, canEnter, teleportAt, decodeLevel, fromB64, areaIds, paletteRGB, DELTAS, VIEW_W, VIEW_H,
-  type Ap1Level, type Ap1Tables, type Theme, type Facing,
+  renderView, canEnter, teleportAt, decodeLevel, decodeTables, areaArt, toggleDoor, paletteRGB, DELTAS, VIEW_W, VIEW_H,
+  type Ap1Level, type Facing, type ArtJson, type LevelJson, type TablesJson,
 } from '../abandonedplaces/amiga/view-model.ts';
 
 const STEP_COOLDOWN_MS = 175;
@@ -58,17 +58,18 @@ export class Ap1View implements GameView {
   private noclip = false;
   private cooldown = 0;
   private area: number;
+  private spaceWasDown = false;
   private levelChange: Pose | null = null;
 
   private readonly level: Ap1Level;
-  private readonly tables: Ap1Tables;
-  private readonly themes: Map<number, Theme>;
+  private readonly tables: Tables;
+  private readonly art: Art[];
   private readonly palette_: RGBAColor[];
 
-  constructor(level: Ap1Level, tables: Ap1Tables, themes: Map<number, Theme>, palette: RGBAColor[], start: Pose | null, area: number | null) {
+  constructor(level: Ap1Level, tables: Tables, art: Art[], palette: RGBAColor[], start: Pose | null, area: number | null) {
     this.level = level;
     this.tables = tables;
-    this.themes = themes;
+    this.art = art;
     this.palette_ = palette;
     this.area = area ?? level.start.area;
     this.pose_ = start ?? { level: level.id, x: level.start.x, y: level.start.y, facing: level.start.facing as Pose['facing'] };
@@ -83,6 +84,12 @@ export class Ap1View implements GameView {
   update(dtMs: number, keys: KeyStateLike): Pose | null {
     this.tick += dtMs;
     this.cooldown = Math.max(0, this.cooldown - dtMs);
+    const space = keys.isDown('Space');
+    if (space && !this.spaceWasDown) {
+      const [dx, dy] = DELTAS[this.pose_.facing as Facing];
+      toggleDoor(this.level, this.pose_.x + dx, this.pose_.y + dy);
+    }
+    this.spaceWasDown = space;
     if (this.cooldown > 0) return null;
     const d = (...c: string[]) => c.some((k) => keys.isDown(k));
     const op: Op | null = d('KeyQ', 'ArrowLeft') ? 'turnL' : d('KeyE', 'ArrowRight') ? 'turnR'
@@ -108,17 +115,15 @@ export class Ap1View implements GameView {
   }
   setPose(pose: Pose): void { this.pose_ = pose; }
   setNoclip(on: boolean): void { this.noclip = on; }
-  interactCodes(): string[] { return []; }
+  interactCodes(): string[] { return ['Space']; }
   automapCodes(): string[] { return []; }
   pick(): void { /* no hotspots */ }
 
   renderCanvas(ctx: CanvasRenderingContext2D): void {
-    const th = this.themes.get(areaIds(this.level, this.area).module * 100 + areaIds(this.level, this.area).backgnd);
-    if (!th) return;
-    const px = renderView(this.level, this.tables, th, this.pose_.x, this.pose_.y, this.pose_.facing as Facing);
+    const px = renderView(this.level, this.tables, this.art[this.area], this.pose_.x, this.pose_.y, this.pose_.facing as Facing);
     const img = ctx.createImageData(VIEW_W, VIEW_H);
     for (let i = 0; i < px.length; i++) {
-      const c = this.palette_[px[i]] ?? { r: 255, g: 0, b: 255, a: 255 };
+      const c = this.palette_[px[i] & 15] ?? { r: 255, g: 0, b: 255, a: 255 };
       img.data[i * 4] = c.r; img.data[i * 4 + 1] = c.g; img.data[i * 4 + 2] = c.b; img.data[i * 4 + 3] = 255;
     }
     ctx.canvas.width = VIEW_W;
@@ -129,19 +134,19 @@ export class Ap1View implements GameView {
 
 export async function loadAp1View(assetBase: string, levelId: number, startPose: Pose | null): Promise<Ap1View> {
   const w = `${assetBase}/walker`;
-  const [tables, levels] = await Promise.all([fetchJSON<Ap1Tables>(`${w}/tables.json`), fetchJSON<Parameters<typeof decodeLevel>[0][]>(`${w}/levels.json`)]);
+  const [tables, levels, art] = await Promise.all([
+    fetchJSON<TablesJson & { palette: number[] }>(`${w}/tables.json`), fetchJSON<LevelJson[]>(`${w}/levels.json`), fetchJSON<ArtJson>(`${w}/art.json`),
+  ]);
   const level = decodeLevel(levels[levelId]!);
-  const themes = new Map<number, Theme>();
-  const mods = new Map<number, Promise<Uint8Array[]>>(), bgs = new Map<number, Promise<Uint8Array[]>>();
-  for (let a = 0; a < 4; a++) {
-    const { module, backgnd } = areaIds(level, a);
-    if (module < 1 || backgnd < 1) continue;
-    if (!mods.has(module)) mods.set(module, fetchJSON<{ pieces: string[] }>(`${w}/module/${module}.json`).then((j) => j.pieces.map(fromB64)));
-    if (!bgs.has(backgnd)) bgs.set(backgnd, fetchJSON<{ halves: string[] }>(`${w}/backgnd/${backgnd}.json`).then((j) => j.halves.map(fromB64)));
-    themes.set(module * 100 + backgnd, { pieces: await mods.get(module)!, halves: await bgs.get(backgnd)! });
-  }
+  const names = new Set([...art.fixed, ...art.areas[levelId].flatMap((a) => a ?? [])].map((f) => f.name));
+  const files = new Map<string, Uint8Array>();
+  await Promise.all([...names].map(async (name) => {
+    const res = await fetch(`${w}/art/${name}`);
+    if (res.ok) files.set(name, new Uint8Array(await res.arrayBuffer()));
+  }));
+  const perArea = [0, 1, 2, 3].map((a) => areaArt(art, levelId, a, (n) => files.get(n)));
   const area = pendingArea;
   pendingArea = null;
   const pal = paletteRGB(tables.palette).map(([r, g, b]) => ({ r, g, b, a: 255 }));
-  return new Ap1View(level, tables, themes, pal, startPose, area);
+  return new Ap1View(level, decodeTables(tables), perArea, pal, startPose, area);
 }

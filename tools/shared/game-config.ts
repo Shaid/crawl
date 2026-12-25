@@ -404,6 +404,8 @@ export const GAME_CONFIGS: GameConfig[] = defineGameConfig([{
         const { exportWalker } = await import('../abandonedplaces/amiga/export-walker.ts');
         const w = exportWalker();
         console.log(`  abandonedplaces/amiga walker: ${w.levels} levels, ${w.modules} modules, ${w.backdrops} backdrops`);
+        const { exportSprites } = await import('../abandonedplaces/amiga/export-sprites.ts');
+        exportSprites();
       },
     }],
   },

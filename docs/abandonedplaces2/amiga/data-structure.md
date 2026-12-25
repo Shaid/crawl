@@ -74,7 +74,10 @@ placeholders) have stored = unpacked.
 | +2 | 2 | height | `0x20` in 28/28 |
 | +4 | 40 | 10 × u32 block offsets | `offs[0] = 0x2C` and `offs[1]-offs[0] = W·H·8` in 28/28; `offs[9] = file size − 2` in 28/28 |
 | +0x2C | 8192 | cell grid | 32 × 32 cells × **8 bytes**, row-major. **byte 5 bit 0 = solid wall square**. Bytes 0–4 and the rest of byte 5 (`0x40`/`0x80`) carry per-cell features (doors/decorations/objects?), unknown |
-| offs[1]… | var | 8 more blocks | Lists (objects, monsters, events?); `offs[3]`/`offs[6]` blocks are 2-B `FFFF` terminators |
+| offs[1]… | var | 9 lists | Record layouts in § 6.2 |
+
+> **Correction (2026-12-25):** `offs[6]` is not an empty block (it holds the pit records, § 6.2). The
+> blocks that are a bare `FFFF` terminator in all 28 levels are `offs[3]` and `offs[9]`.
 
 Evidence: dng_00 renders as a coherent 32×32 maze with a solid border. 11 of 28
 levels have a fully solid border. The others (11–15, 24–27, plus near-misses) have
@@ -200,7 +203,7 @@ Offsets are hunk offsets in `main` (= file offset − 0x20). Code: `tools/abando
 - **Images are drawn through view-buffer descriptors with swapped plane pointers.** Bitmap descriptors
   (`$628E` table, 0x2C B each, selected by `+0x56F6`) hold a plane-pointer list at +0x14; the blitter
   `+0x5F6E` writes image plane *k* through pointer slot *k* and fills the remaining slots under the mask
-  from def word 9 (0 for every dungeon family). The set-up code swaps pointers right after building three
+  from def word 9 (0 for every dungeon family). The set-up code swaps pointers right after building three (Correction 2026-12-25: draws of water, chest, fire and items override word 9 with 1, see § 6.3.)
   192×135×6 view descriptors over the same buffer:
 
   | Descriptor | Swap | Set-up | Used by |
@@ -254,15 +257,26 @@ shipped file at the offsets cited); port: `tools/abandonedplaces2/amiga/view-mod
   fixed resources: `grounda.def/.ofs` + `water.bpl` (`$53E6/$53E2/$53EA`), chest `$53FA..`, fire `$53EE/53F2/53F6`,
   items `$547A..`, fspells `$546E..`, spani `$5406/$540A`.
 
-### 6.2 Level file blocks (**confirmed** for 3 of 10; others rendered)
-`dng_NN.dat` header offsets map to runtime vars in the loader at +0x949A: offs[0] cells (`$968E`),
-offs[1] list `$9692` (30-B records, x@+0x12 y@+0x14; set by cell byte5 bit7), offs[2] `$9696` (36-B, x@+0x16
-y@+0x18; byte5 bit6), offs[3] `$969A`, offs[4] **gates** `$969E` (10-B: type, x, y, state, orient),
-offs[5] **wall decorations** `$96A2` (8-B: type 1/2 = onwl1/onwl2, x, y, side 0..3 absolute N,E,S,W),
-offs[6] `$96A6`, offs[7] **stairs/teleports** `$96AA` (12-B: kind 1/2, x, y, destX, destY, destLevel), offs[8]/[9] unknown.
-Lists are terminated by a word `0xFFFF`; a word `0` is an empty slot. Evidence: 29/29 decor entries in
-dng_00 sit on cells with byte3 bit3 set (null control: shuffled coordinates fail); block lengths are
-`10n+2` (gates), `8n+2` (decor), `12n+2` (stairs).
+### 6.2 Level file blocks (**confirmed** where a census is given, else **code**)
+`dng_NN.dat` header offsets map to runtime variables in the parser at +0x949A. Lists end with a word
+`0xFFFF`; a first word `0` is an empty slot.
+
+| Block | Var | Record | Fields (byte offsets) | Meaning |
+|---|---|---|---|---|
+| offs[0] | `$968E` | 8 B x W x H | cell bytes below | grid |
+| offs[1] | `$9692` | 30 B | +0 type 1/2 (theme monster set), +0x0E animation/variant, +0x12 x, +0x14 y, +0x16 facing, +0x18 floor quadrant 0..3 | monsters (1,420; all on cells with byte5 bit7) |
+| offs[2] | `$9696` | 36 B | +0 type, +0x12 flags (bit 8 of the word = pressed/pulled), +0x14 lever tone (bit 4), +0x16 x, +0x18 y, +0x1A side, +0x1C variant | wall mechanisms: 1 pressure plate (`swp`, variant 1 visible), 2 wall switch (`sww`), 3 gate lever (`swg`), 5 reset at level load (+0x9402) |
+| offs[3] | `$969A` | - | empty in 28/28 | |
+| offs[4] | `$969E` | 10 B | type, x, y, state, orientation | gates; state bit0 = open, high byte = animation counter (+0xC530) |
+| offs[5] | `$96A2` | 8 B | type 1/2 = onwl1/onwl2, x, y, side 0..3 (N,E,S,W) | wall decorations (29/29 in level 0 on byte3-bit3 cells; shuffled control fails) |
+| offs[6] | `$96A6` | 14 B | +0 type, +2 x, +4 y, +6 destX, +8 destY, +0xA level, +0xC damage base | pits: 1 floor pit (cell byte4 bit3), 2 hole above (bit2); 18/18 on their bit, shifted control 0/18. Fall handler +0xB8C2 |
+| offs[7] | `$96AA` | 12 B | kind 1/2, x, y, destX, destY, level | stairs; levels >= 28 are special (8 records). 52/52 of the others have a reverse stair adjacent to the destination that returns beside the source (shifted control < 1/4) |
+| offs[8] | `$96AE` | 12 B | type, x, y, two words, +0xA head of an item chain (`item.dat` index) | chests (125/125 on byte3-bit1 cells, shifted control 2/125); readers +0xFC8C, +0xFE7A |
+| offs[9] | `$96B2` | - | empty in 28/28 | |
+
+Items: cell word +6 is the head of a chain in the instance table `item.dat` (10 B: +0 description,
++4 next, +6 floor quadrant 0..3), copied to `$96CA`/`$96B6`; `itemdesc.dat` (76 B per description,
+word +0 = graphics row) is `$96C6`. A wall cell can carry items (drawn before, so behind, the wall).
 
 Cell bytes (8 per cell, row-major `y*W+x`):
 
@@ -271,13 +285,16 @@ Cell bytes (8 per cell, row-major `y*W+x`):
 | 5.0 | wall; blocks movement | 0x9A42, draw 0x7980 |
 | 5.1 | illusory wall: drawn as wall unless flag `$49A6`, does **not** block party | 0x7980/0x9A2E; toggled by event at 0xB294 |
 | 5.7 | monster present (list offs[1]); blocks party | 0x79D2, 0x9A4C |
-| 5.3/4/5/6 | presence flags for entity lists (`$96BE`/`$96BA`/`$96C2`/`$9696`) | 0x7A22–0x7B8C (hypothesis: items/monsters) |
+| 5.3/4/5 | a run-time record of `$96BE`/`$96BA`/`$96C2` is on the cell (projectiles and spells; the tables are empty in the shipped `main`) | 0x7A22-0x7B3C, drawn with `items`/`fspells` |
+| 5.6 | wall mechanism(s) in offs[2] | 0x7B8C |
+| 1.1-1.3 | object kind 0..7 -> `obj1/2/3` (table +0x6AA4: 0,1,4..7 = obj1, 2 = obj2, 3 = obj3) | 0x6A32 |
+| 2.0 | the party stands here (set/cleared by movement) | 0x9A92 |
 | 0.0 / 0.1 | fire (animated, two flicker frames) / water | 0x698E, 0x68A4 |
-| 1.0 | ceiling-hung `obj_` object; blocks party | 0x6A32, 0x9A6A |
+| 1.0 | `obj_` object; blocks party | 0x6A32, 0x9A6A |
 | 3.1 | chest (`chest.def`); blocks party | 0x6952, 0x9A56 |
 | 3.2 | blocks party (not drawn by any routine found) | 0x9A60 |
 | 3.3 | has on-wall decoration(s) in offs[5] | 0x78A8 |
-| 4.2 / 4.3 | pit B (ceiling, pit recs 8–15) / pit A (floor, recs 0–7) | 0x6918 / 0x68DE |
+| 4.2 / 4.3 | hole above / floor pit (offs[6] records) | 0x6918 / 0x68DE, 0xB8C2 |
 | 4.4 / 4.5 | stairs/teleport kinds 2 / 1 (offs[7]) | 0x9AB8 / 0x9AC0, 0x6CC4 |
 | 4.6 | gate (offs[4]); blocked while `state` bit0 clear | 0x6B04, 0x9B4A (bit0 set = open) |
 
@@ -299,10 +316,43 @@ Facing: 0 = north (−y), 1 = east, 2 = south, 3 = west; step deltas at `+0x115C
   `(kind,rec)` = `+0x1614E[slot]`, kinds 0 none / 1 plain / 2 flipped / 3 flipped iff parity 0. A decoration with a
   non-empty record **replaces** the wall face of that slot (onwl pieces are full wall pictures).
 - **Pits**: `(action,rec)` pairs per cell `+0x16446` (A) / `+0x1646E` (B), dest `+0x16676` / `+0x166C6`.
-- **Stairs**: cell flag + offs[7]; drawn through the decoration path on `rot = 2` (near face), `strd` for kind 1, `stru` for kind 2.
+- **Stairs**: cell flag + offs[7]; drawn through the decoration path on side `facing ^ 2`, `strd` for kind 1, `stru` for kind 2;
+  a pre-pass (+0x7810) removes the wall face of that slot, as for decorations.
 - **Gates**: orientation test `+0x6BD4[orient*4+facing]`; face-on uses `+0x16496`/`+0x16766` (recs 0–2) plus bars `+0x164E6`/`+0x16806`
   (recs 3–5) while `state==0`; edge-on `+0x164BE`/`+0x167B6` (rec 6). The opening animation (state ≠ 0, high byte) is not ported.
-- Not ported (draw routines located, tables not decoded): monsters/items/objects/chests/water/fire/switches (`ap2-entities`).
+- **Order inside an open cell** (+0x67E8): floor pit, pressure plate, hole above, water, decoration, stairs,
+  wall switch, floor items of the far half, monsters of the far half, fire, chest, object, gate (+ bars, lever),
+  items of the near half, monsters of the near half, fire again. A solid cell draws its items first.
+- **Cell features** (+0x7BDC): `(kind,record)` per view cell, kind 1 plain / 2 mirrored; pairs `+0x16446` (pit
+  A table, also chest and object), `+0x1641E` water, `+0x1650E/16536` then `+0x1655E/16586` fire (frame by one
+  pseudo-random bit, +0x34C6 over `rnd.dat`), `+0x16626/1664E` plate, `+0x165AE/165D6/165FE` lever; wall
+  switches go through the decoration path with six pair tables (+0x6DA6).
+- **Monsters and items** (+0x7E4C): record = per-cell base (`+0x15916` monsters, `+0x1593E` items) + graphic,
+  position = `+0x15E66[cell]` + per-quadrant offset (`+0x15966` / `+0x15BE6`), never mirrored. Monster graphic =
+  `+0x6F86[relative facing]` + row value `+0x6F8E`; item = `description graphic * 3` + `+0x71AE`. Quadrants are
+  rotated by facing (`+0x158B6`) and split into a far and a near pass. A pile shows its latest 20 per quadrant.
+- **Fill planes:** draws with `d0 = 1` (water, chest, fire, items) put 1 into the record copy's word +18, so the
+  first plane slot the image lacks is filled with ones (screen bit 4 for these 5-plane images). The image
+  alone, without it, comes out in the wrong colour ramp. Correction of § 5.1's "def word 9 is 0".
+- **Mirrored clip:** +0x5D3C culls on the record's own width, not the padded one, so a mirrored piece hanging
+  off the left edge can be dropped although pixels of it would be visible.
+- **Items in the view use descriptor 9** (plane swap 4<->5); the identity map applies to UI drawing only.
+- Not ported: projectiles and spells (run-time lists), the monster attack and dithered states (+0x63B8; no
+  shipped monster has a non-zero +0x0E), the gate opening animation (+0x6C16/+0x7FC2).
+
+**Verification (confirmed, 2026-12-25):** the game's own routine +0x66CC runs under Unicorn
+(`tools/abandonedplaces2/amiga/oracle/harness.py`: kernel replaced, start-up, theme loader and level parser
+are the game's). `view.py` picks 1,037 poses over all 28 levels around every cell feature;
+`tools/abandonedplaces2/__tests__/view.test.ts` reproduces all of them pixel for pixel (SHA-1), and with the
+facing turned more than 90 % differ.
+
+### 6.3a Movement (**confirmed**, +0x9A12)
+Order: byte5 bit0 (wall) or bit7 (monster), byte3 bit1 (chest) or bit2, byte1 bit0 (object) block; byte4 bit4
+then bit5 look up a stair of kind 2 / 1 (none = no move); byte4 bit6 needs a gate record with state bit0 set
+(no record = blocked); otherwise move. `$54E8` (set elsewhere) skips all tests. `move.py` runs the routine on
+every cell of all 28 levels (SHA-1 per level); the port matches all, mirrored targets match none.
+Floor pits are not tested here: the party walks on and +0xB8C2 drops it (**code**).
+
 
 ### 6.4 Paths tried / honesty
 | Item | Result |
