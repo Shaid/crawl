@@ -1,0 +1,50 @@
+# Eye of the Beholder 1 and 2 — remake plan
+
+Goal: both games fully playable in the crawl shell (`docs/remake-architecture.md`). Status of single items: `TODO.md`
+here and in `../eotb2/`. Rules and grades: `dosvga/game-rules.md`.
+
+## Reference executables: DOS
+
+| | DOS (chosen) | Amiga |
+|---|---|---|
+| EOB1 | `EOB.EXE` 264 KB, unpacked Borland C++, 7 overlay units; all 12 levels in PAK files | `eob2` 190 KB, 17 hunks, no symbols |
+| EOB2 | `START.EXE` 333 KB, same compiler, 13 units (the same loader opens it) | `EOBII` 300 KB, 57 hunks |
+
+DOS is the original release of both; the Amiga versions are later ports. The DOS files need no unpacking, the two
+executables share a compiler and layout style, and single routines run under Unicorn (`tools/eotb/rules_oracle/`).
+
+## Shared and per title
+
+- **Shared (one core):** overlay loader and oracle method, PAK / Kyra compression, VCN / VMP / MAZ readers, the
+  first-person compositor, the engine skeleton (commands, events, save as a difference against the user's data
+  segment), shell view. Likely also the rule shapes (blocks, wall properties, doors): *hyp* until EOB2 is read.
+- **Per title:** data-segment offsets, the script interpreter (EOB1 has 26 opcodes; EOB2's run loop at linear 0x27B47
+  accepts 30), level header layout, EOB2 sub-levels (cumulative wall layers), items, monsters, spells, party
+  transfer. No EOB1 operand layout may be assumed for EOB2.
+
+## Round 1 (done)
+
+EOB1: RNG, movement, doors, wall clicks, 26 script opcodes, fresh level entry, all harnessed; engine
+`tools/eotb/remake/` with walking, level changes, save/load and the view. Renderer fixed for both games.
+No party, items, monsters or combat.
+
+## Rules work list
+
+1. Items: records, block lists, `items.*` routines, niches, plates, pointer / inventory (the most frequent script calls).
+2. Characters: creation or the savegame / quick-start party, inventory, experience, damage, saving throws.
+3. Monsters: timers, movement, perception, attacks; then party melee and missiles.
+4. Spells, camp / rest / food, `special` events, dialogue sequences, force door.
+5. Timer scheduler and clock rate; door and decoration graphics; the game's own play screen.
+6. Save format in and out (decoder exists), endings.
+
+## Rounds
+
+2. EOB1 items and the play screen (hands, inventory, floor items, plates) with real door and decoration art.
+3. EOB1 party and monsters. 4. EOB1 combat, spells, camp; a play audit.
+5. EOB2 on the core: its script interpreter and level entry, walking. 6. EOB2 remaining rules; party transfer.
+
+## Risks
+
+- The screens code is in overlays and calls far into graphics libraries: screen harnesses will need more stubs.
+- Real-time behaviour depends on the untraced scheduler.
+- Copy-protection checks, if present, are only located and skipped; answers are never read out or stored.

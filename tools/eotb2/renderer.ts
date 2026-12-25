@@ -90,7 +90,7 @@ export function drawBackdrop(surface: IndexedSurface, vcn: VcnData, vmp: VmpData
   }
 }
 
-/** Draw one of the 25 fixed wall positions for a given wallType (1..vmp.wallTiles.length; 0 = no wall, caller should skip). Wall sets vary in how many wall-type runs their VMP carries (`decode-vmp.ts`'s module doc), so the bound is per-VMP, not a fixed 6. See `tools/eotb/renderer.ts`'s `drawWallSlot` doc for the `flipX`-sense derivation this reuses verbatim. */
+/** Draw one of the 25 fixed wall positions for a given wallType (1..vmp.wallTiles.length; 0 = no wall, caller should skip). Wall sets vary in how many wall-type runs their VMP carries (`decode-vmp.ts`'s module doc), so the bound is per-VMP, not a fixed 6. Width/height and mirror sense corrected 2026-12-25, see `tools/eotb/renderer.ts`'s `drawWallSlot`. */
 export function drawWallSlot(surface: IndexedSurface, vcn: VcnData, vmp: VmpData, slotIndex: number, wallType: number): void {
   if (wallType < 1 || wallType > vmp.wallTiles.length) return;
   const slot = WALL_RENDER_SLOTS[slotIndex]!;
@@ -98,13 +98,11 @@ export function drawWallSlot(surface: IndexedSurface, vcn: VcnData, vmp: VmpData
   let offset = slot.baseOffset;
   for (let row = 0; row < slot.heightBlocks; row++) {
     for (let col = 0; col < slot.widthBlocks; col++) {
-      const blockIndex = slot.flipX
-        ? col + row * BACKDROP_W + slot.offsetInViewport
-        : slot.offsetInViewport + slot.widthBlocks - 1 - col + row * BACKDROP_W;
+      const blockIndex = slot.offsetInViewport + (slot.flipX ? slot.widthBlocks - 1 - col : col) + row * BACKDROP_W;
       const xpos = blockIndex % BACKDROP_W;
       const ypos = Math.floor(blockIndex / BACKDROP_W);
       const ref = run[offset]!;
-      const mirror = ref.mirrorX === slot.flipX;
+      const mirror = ref.mirrorX !== slot.flipX;
       surface.blit(tileSource(vcn, ref), 0, 0, TILE, TILE, xpos * TILE, ypos * TILE, mirror, 'mask');
       offset++;
     }

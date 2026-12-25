@@ -1,0 +1,107 @@
+/**
+ * Level entry (65e5:0a7c, fresh visit): walls, wall properties, trigger list and monster placement, from the
+ * decompressed `.INF` and the `.MAZ`. Not ported: graphics loading, monster timers, items on the floor, and the
+ * reload of an already visited level (docs/eotb/dosvga/game-rules.md section 7).
+ */
+import { A, type Game } from './rules.ts';
+
+export interface LevelHeader { maze: string; wallSet: string; decorationLoads: number; wallMappings: number; end: number }
+
+const name = (b: Uint8Array, o: number) => { let s = ''; for (let i = o; i < o + 12 && b[i]; i++) s += String.fromCharCode(b[i]!); return s; };
+
+/** 65e5:01c8, the table writes (the decoration frame chain itself is graphics data and is not loaded) */
+export function assignWall(g: Game, wall: number, vmp: number, decoration: number, special: number, flags: number) {
+  if (wall >= A.wallCount) return;
+  g.w8(A.wallVmp + wall, vmp);
+  g.w8(A.wallShape + wall, decoration === 0xff ? 0 : 1);
+  g.w8(A.wallSpecial + wall, special);
+  g.w8(A.wallFlags + wall, flags ^ 4);
+}
+
+/** 18e6:0297 */
+export function moveMonster(g: Game, record: number, block: number, dir?: number) {
+  if (block !== 0xffff) {
+    const old = g.block(g.u16(record + 2)) + 4;
+    if (g.u8(old) & 7) g.w8(old, g.u8(old) - 1);
+    g.w16(record + 2, block);
+    const p = g.block(block) + 4;
+    g.w8(p, g.u8(p) + 1);
+  }
+  if (dir !== undefined && dir !== 0xff) g.w8(record + 5, dir);
+}
+
+/** 18e6:131d: one of the level's 30 monster records */
+function initMonster(g: Game, r: { index: number; unit: number; block: number; pos: number; dir: number; type: number; shape: number; mode: number; spell: number; item1: number; item2: number }) {
+  const rec = A.monsters + 0x1c * r.index;
+  for (let i = 0; i < 0x1c; i++) g.w8(rec + i, 0);
+  if (!r.block) return;
+  let unit = (r.unit << 1) & 0xff;
+  if (r.index & 1) unit = (unit + 1) & 0xff;
+  const t = (r.type << 24) >> 24;
+  g.w8(rec, r.type);
+  g.w8(rec + 0x19, g.u8(0x1a53 + t * 0x1b));
+  g.w8(rec + 1, unit);
+  g.w8(rec + 4, r.pos);
+  g.w8(rec + 7, r.shape);
+  g.w8(rec + 8, r.mode);
+  g.w8(rec + 0xb, r.spell);
+  g.w8(rec + 5, r.dir);
+  const dice = g.u8(0x1a3d + t * 0x1b);
+  const hp = dice !== 0xff ? g.roll(dice, 8, 0) : g.roll(1, 4, 0);
+  g.w16(rec + 0xe, hp);
+  g.w16(rec + 0xc, hp);
+  g.w16(rec + 0x12, r.item1);
+  g.w16(rec + 0x14, r.item2);
+  moveMonster(g, rec, r.block, r.dir);
+}
+
+export function loadLevel(g: Game, level: number, inf: Uint8Array, maz: Uint8Array): LevelHeader {
+  g.w16(A.level, level);
+  g.script = inf;
+  // block records: the six header bytes of the maze land in block 0 first, as in the original
+  g.d.fill(0, A.blocks, A.blocks + 0x2400);
+  g.d.set(maz.subarray(0, 6), A.blocks);
+  for (let b = 0; b < 1024; b++) g.d.set(maz.subarray(6 + 4 * b, 10 + 4 * b), A.blocks + 9 * b);
+
+  let p = 2;
+  const u8 = () => inf[p++]!;
+  const u16 = () => { const a = u8(); return a | (u8() << 8); };
+  const maze = name(inf, p); p += 12;
+  const wallSet = name(inf, p); p += 24;
+  p += 4;                                            // door shapes
+  g.w8(0xf51b, u8());
+  g.w16(0xf510, u16());
+  g.w16(0xfb32, u16());
+  g.w32(0xf512, (g.u32(A.clock) + ((g.u16(0xf510) << 16) >> 16)) >>> 0);
+  g.w16(0xf540, 0);
+  for (let i = 0; i < 2; i++) { u8(); p += 12; }     // monster shape slots
+  for (let guard = 0; guard < 64 && u8() !== 0xff; guard++) u8();   // monster timers (not ported)
+  if (!(g.u16(A.visited) & (1 << (level - 1)))) {
+    g.d.fill(0, A.monsters, A.monsters + 0x348);
+    for (let i = 0; i < 30; i++) {
+      const index = u8(), unit = u8(), block = u16(), pos = u8(), dir = u8(), type = u8(), shape = u8(), mode = u8(), spell = u8(), item1 = u16(), item2 = u16();
+      if (index < 30) initMonster(g, { index, unit, block, pos, dir, type, shape, mode, spell, item1, item2 });
+    }
+  } else p += 0x1a4;
+
+  const records = u16();
+  let decorationLoads = 0, wallMappings = 0;
+  for (let i = 0; i < records; i++) {
+    if (u8() === 0xec) { p += 24; decorationLoads++; continue; }
+    assignWall(g, inf[p]!, inf[p + 1]!, inf[p + 2]!, inf[p + 3]!, inf[p + 4]!);
+    p += 5;
+    wallMappings++;
+  }
+  const end = p;
+  g.w16(0x8115, 0);
+  let q = inf[0]! | (inf[1]! << 8);
+  const next = () => { const v = inf[q]! | (inf[q + 1]! << 8); q += 2; return v; };
+  const n = next();
+  for (let b = 0; b < 1024; b++) g.w16(g.block(b) + 5, 0);
+  for (let i = 0; i < n; i++) {
+    const b = next(), flags = inf[q++]!, script = next();
+    g.w8(g.block(b) + 4, g.u8(g.block(b) + 4) | flags);
+    g.w16(g.block(b) + 7, script);
+  }
+  return { maze, wallSet, decorationLoads, wallMappings, end };
+}

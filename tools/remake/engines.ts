@@ -7,6 +7,7 @@ import { bcEntry } from '../blackcrypt/remake/shell-entry';
 import { mm2Entry } from '../mm2/remake/shell-entry';
 import { w6Entry } from '../wizardry6/remake/shell-entry';
 import { mm1Entry } from '../mm1/remake/shell-entry';
+import { eotb1Entry } from '../eotb/remake/shell-entry';
 import { m1m2Entry } from '../mm1-on-mm2/shell-entry';
 
 export const registry = new Registry([
@@ -14,5 +15,6 @@ export const registry = new Registry([
   mm2Entry,
   w6Entry,
   mm1Entry,
+  eotb1Entry,   // round 1: walking, doors and scripts only
   m1m2Entry,   // dev: MM1 on the MM2 engine (non-canonical), needs both titles' files
 ]);

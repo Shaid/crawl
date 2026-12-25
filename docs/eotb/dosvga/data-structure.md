@@ -428,6 +428,11 @@ All 5 EOB1 wall sets extracted: BLUE, BRICK, DROW, GREEN, XANATHA.
 
 ## VMP — Viewport tile-index map
 
+> **Correction (2026-12-25).** The backdrop (first 330 entries) is stored **row by row** (15 rows of 22), not
+> column by column. In the walker's wall-slot table width and height were exchanged and the mirror sense inverted;
+> with all three fixed a straight corridor renders in perspective (DOS, Amiga and EOB2). Fixed in
+> `tools/eotb{,2}/decode-vmp.ts` and `renderer.ts`.
+
 **Confirmed.** Port of `EoBCoreEngine::getVmpData`
 (`engines/kyra/engine/scene_eob.cpp:364-366`) and its EOB1 read loop
 (`engine/scene_eob.cpp:173-182`). Uncompressed, no header beyond a count:
@@ -562,6 +567,9 @@ and that `assignedObjects` is indeed a script-entry-point offset, not a
 coincidence.
 
 ### Event script (`EoBInfProcessor`, the bytes between decoration-list-end and `trailerOffset`)
+
+> **Correction (2026-12-25).** Now decoded from `EOB.EXE` itself: **26** opcodes (not ~30), all operand layouts,
+> harness-verified. See `game-rules.md` section 4; the text below is the earlier, source-derived state.
 
 **Confirmed as a bytecode region** (2018 bytes for `LEVEL1.INF`, offsets
 719–2737), not yet decoded opcode-by-opcode. `EoBCoreEngine::_inf` is an

@@ -127,23 +127,12 @@ export function drawBackdrop(surface: IndexedSurface, vcn: VcnData, vmp: VmpData
 }
 
 /**
- * Draw one of the 25 fixed wall positions for a given wallType (1-6; 0 =
- * no wall, caller should skip).
+ * Draw one of the 25 fixed wall positions for a given wallType (1-6; 0 = no wall, caller should skip). A slot is
+ * `widthBlocks` x `heightBlocks` tiles read row by row from the wall type's 431-entry run; `flipX` slots are the
+ * mirror image (columns reversed, every tile's mirror bit inverted).
  *
- * **`flipX` sense -- inverted from a literal reading of the ModdingWiki
- * pseudocode, confirmed by tracing its own local-variable reuse.**
- * `drawWall`'s pseudocode reassigns `flipX = wallRenderData[pos].flipFlag
- * ? 0 : 0x4000` and then branches on *that local* being zero -- so
- * `flipFlag == true` (this repo's `slot.flipX`) actually selects the
- * *simple* (non-mirrored) placement formula, and `flipFlag == false`
- * selects the mirrored one; the same local value then XORs against each
- * tile's own stored mirror bit for the final blit-mirror decision. A
- * first pass here read `slot.flipX` as directly selecting the mirrored
- * placement (the natural reading of "flipFlag" as a name) and produced a
- * scrambled, non-repeating render for every wall position -- this
- * corrected version was verified by re-rendering and visually confirming
- * coherent, repeating brick/stone structure appears (see
- * `docs/eotb/TODO.md`'s walker row for the before/after).
+ * Corrected 2026-12-25: the table had width and height exchanged and the mirror sense was inverted to compensate,
+ * which drew fragments instead of walls (check: a straight corridor renders as one, `docs/eotb/remake-plan.md`).
  */
 export function drawWallSlot(surface: IndexedSurface, vcn: VcnData, vmp: VmpData, slotIndex: number, wallType: number): void {
   if (wallType < 1 || wallType > 6) return;
@@ -152,13 +141,11 @@ export function drawWallSlot(surface: IndexedSurface, vcn: VcnData, vmp: VmpData
   let offset = slot.baseOffset;
   for (let row = 0; row < slot.heightBlocks; row++) {
     for (let col = 0; col < slot.widthBlocks; col++) {
-      const blockIndex = slot.flipX
-        ? col + row * BACKDROP_W + slot.offsetInViewport
-        : slot.offsetInViewport + slot.widthBlocks - 1 - col + row * BACKDROP_W;
+      const blockIndex = slot.offsetInViewport + (slot.flipX ? slot.widthBlocks - 1 - col : col) + row * BACKDROP_W;
       const xpos = blockIndex % BACKDROP_W;
       const ypos = Math.floor(blockIndex / BACKDROP_W);
       const ref = run[offset]!;
-      const mirror = ref.mirrorX === slot.flipX;
+      const mirror = ref.mirrorX !== slot.flipX;
       surface.blit(tileSource(vcn, ref), 0, 0, TILE, TILE, xpos * TILE, ypos * TILE, mirror, 'mask');
       offset++;
     }

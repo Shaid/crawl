@@ -81,12 +81,9 @@ export function decodeVmp(data: Uint8Array, numTiles: number): VmpData {
     return w;
   };
 
-  const backdrop: VmpTileRef[][] = [];
-  for (let x = 0; x < BACKDROP_W; x++) {
-    const col: VmpTileRef[] = [];
-    for (let y = 0; y < BACKDROP_H; y++) col.push(decodeRef(readWord()));
-    backdrop.push(col);
-  }
+  // stored row by row (15 rows of 22), indexed here as backdrop[x][y] (corrected 2026-12-25, as in tools/eotb)
+  const backdrop: VmpTileRef[][] = Array.from({ length: BACKDROP_W }, () => []);
+  for (let y = 0; y < BACKDROP_H; y++) for (let x = 0; x < BACKDROP_W; x++) backdrop[x]!.push(decodeRef(readWord()));
   const wallTiles: VmpTileRef[][] = [];
   for (let t = 0; t < wallTypes; t++) {
     const run: VmpTileRef[] = [];

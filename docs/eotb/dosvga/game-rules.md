@@ -1,0 +1,105 @@
+# Eye of the Beholder (DOS) — game rules from the executable
+
+Source: the user's `data/eotb/dosvga/EOB.EXE` only. ScummVM is not a source; claims elsewhere in `docs/eotb/` that
+cite it are not rules until re-derived here. Addresses are `segment:offset` with the image loaded at segment 0
+(overlay units are numbered as `rules_oracle/exe.py` places them). `DS:x` = offset in the data segment (0x212e).
+
+**Grades:** *harness* = the TypeScript port and the original routine under Unicorn give the same memory writes, result
+and calls on the committed vectors; *code* = read from the disassembly, not run; *hyp* = unconfirmed.
+
+## 1. Executable and oracle
+
+- *code* MZ, Borland C++ large model, VROOMM overlays after the image (`FBOV`, 7 units). Stub segment: `CD 3F`, memory
+  pointer, u32 file offset (from `FBOV`+16), u16 code size, u16 fixup bytes, u16 entry count, padded to 32; then 5-byte
+  entries `CD 3F ofs 00`.
+- *harness* (the loader's output runs) **Overlay fixup words are indexes into Borland's segment table** (value = index x 8,
+  table at image +0x20c10, entries `{seg, maxoff, flags, minoff}`), not load-relative segments.
+- Oracle: `tools/eotb/rules_oracle/{exe,oracle,level}.py`, `gen_vectors.sh` (needs a venv with `unicorn`; the MM2 one
+  serves). State is synthetic, including the small constant tables the units read; no byte of the game is in a vector.
+  `vectors/level.json.gz` holds hashes only. **Read footprint is not compared.**
+- Tests: `tools/eotb/__tests__/rules.test.ts` (with 7 null controls), `engine.test.ts`.
+
+## 2. Data
+
+| DS offset | Field |
+|---|---|
+| 0xB894 | 1024 blocks x 9: walls[4] (N E S W), flags u8 (+4; low 3 bits = monster count), item list head u16 (+5), script offset u16 (+7) |
+| 0x1879 / 0x18BF / 0x1905 / 0x194B | per wall number (70): view type, has-shape, special (click) type, property flags |
+| 0x1790 / 0x547E | per direction: block step s8; side of the target block facing the party |
+| 0xFBC8 / 0xFBCA / 0xFBCC | level, party block, facing |
+| 0xFBD0 / 0xFBD4+4·level / 0xFC04 | visited-levels mask; level flags u32; global flags u32 |
+| 0x8784 / 0x8492 | RNG seed u32; clock u32 |
+| 0x8A82 | 30 monsters x 0x1C |
+| 0x5BA8 | timer table, 16 bytes an entry; entry 12 (0x5C68) is the door (interval 5) |
+
+## 3. Random numbers, movement, doors, clicks (*harness*)
+
+- RNG (1000:55b7): `s = s·0x15A4E35 + 1`; result `(s >> 16) & 0x7FFF`. Dice (182c:0458): each die
+  `r = rand·pips / 0x7FFF + 1`, and `r -= pips` if `r > pips`.
+- Step (1d20:009a) `(block + step[dir]) & 0x3FF`. Passable (1d20:0040): the target's facing side has wall flag 1, and
+  the target has no monster. Move handlers 1acd:04f8 / 0529 / 05ba / 05ff; blocked 1acd:0008. Turns 1acd:056c / 0593
+  run no script. Arrival (222e:0001): script flag 2 on the old block, then flag 1 on the new.
+- Doors: open 222e:0154, close 222e:01d9 (not with a monster), toggle 0271, step 2414:03b4 (both faces; wall number
+  +/- 1 until flag 0x10 = open or 0x20 = closed; flag 8 marks the door side), arm 055b, disable 05a4.
+- Wall click (222e:0933 -> 0896): the block ahead, side `dir ^ 2`, handler by special type (table DS:0x5A18):
+  1 button (toggle), 2 script, 3 wall+1 and script, 4 wall-1 and script, 6 stuck door are ported; 5 (force door) and
+  10 (niche) are not.
+- *hyp* the scheduler runs a timer when `due <= clock`, and one clock step is one BIOS tick.
+
+## 4. Level scripts (*harness*; 222e:1da8, table DS:0x5A4D, 26 opcodes 0xFF..0xE6)
+
+Runs when the block has a script offset and `flags & (((blockflags & 0xF8) >> 3) | 0xE0)`. Trigger flags: 1 enter,
+2 leave, 4 item placed/removed, 8 item, 0x10 flying object, 0x20 (*hyp* monster), 0x40 wall click. Other bytes are
+skipped. `b`/`to`/`from` = u16 block; `u8`, `u16` little-endian; sub-codes are the byte shown.
+
+| Op | Operands | Effect |
+|---|---|---|
+| FF set wall | F7 b v / E9 b side v / ED dir | all sides / one side / party facing |
+| FE toggle | EA b / F7 b a c | door toggle / swap walls a<->c |
+| FD, FC | b | open, close door |
+| FB monster | x unit b 6·u8 item1:u16 item2:u16 | create |
+| FA teleport | E8 x to / F3 from to / F5 from to / F1 to | party / monsters / items and objects / (no source) |
+| F9 take item | char b pos | from a party member to a block |
+| F8 message | text NUL c1 c2 | |
+| F7 set flag | EF n / F0 n / F3 monster n / E4 | level / global / monster bit / a byte at DS:0xFB76 |
+| F6 sound | id b | b = 0: everywhere |
+| F5 clear flag | EF n / F0 n | level / global |
+| F4 damage | char amount | char 0xFF = all |
+| F3 dice damage | char n sides bonus | a single character gets `n`, not the roll (the game's own behaviour) |
+| F2 jump | target:u16 | offsets into the decompressed `.INF` |
+| F1 end | (none) | |
+| F0 return / EF call | / target:u16 | 10 levels |
+| EE if | postfix tokens, EE, target:u16 | jumps when the value is 0 |
+| ED delete items | mode [b] | FF = the item in hand (no b) |
+| EC level | x level b dir | store this level, load the other, move there |
+| EB experience | E2 amount:u16 | |
+| EA item | proto:u16 b pos | |
+| E9 launch | kind what x b dir sub | kind DF = spell |
+| E8 rotate | F1 n / F5 n | party / flying objects on the script's block |
+| E7 identify | b | |
+| E6 special | n | |
+
+`EE` tokens: values >= 0 are literals; FF `=`, FE `!=`, FD `<`, FC `<=`, FB `>`, FA `>=`, F9 and, F8 or;
+F7 b (wall of side 0), F5 type b (item count), F3 b (flags & 1), F2 type:u16 b, F1 b (party here), F0 n (global flag),
+EF n (level flag), ED (facing), E9 side b (wall), E7 what (item in hand), E0 (trigger flags), DD race, DC class mask,
+DB n sides bonus (roll), DA (no member able).
+
+Opcode vectors: at least 10 with an observable effect for each of the 26. 9 generated cases did not return from the
+original within the instruction limit and were dropped (not investigated). The `FA` monster-move direction argument is
+stack garbage in the original and is not modelled.
+
+## 5. Level entry (65e5:0a7c)
+
+*harness* (hashes, all 12 levels, fresh visit): maze into the block records, wall tables from the `.INF` records
+(`65e5:01c8`; flags stored as `flags ^ 4`), the trailer list `{block, flags OR, script offset}`, the 30 monster records
+with their hit-point rolls. *code* the wall tables are **not reset between levels**: records add to what is there.
+The new game starts on level 1, block 490, facing north (1acd:1040).
+
+## 6. Not traced
+
+Item, monster, character and spell routines; the timer scheduler; character creation; combat; save files.
+
+## 7. Not ported in level entry
+
+Graphics loading, decoration frame chains, monster timers, floor items, and the reload of a visited level (the engine
+keeps the level's walls and monsters and recounts them, as 65e5:109d does; *code*, not compared with the original).

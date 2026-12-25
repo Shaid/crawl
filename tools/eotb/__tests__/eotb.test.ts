@@ -225,9 +225,9 @@ describe('decodeVmp', () => {
     expect(vmp.backdrop[0]).toHaveLength(15);
     expect(vmp.wallTiles).toHaveLength(6);
     expect(vmp.wallTiles[0]).toHaveLength(431);
-    // The backdrop's first column is confirmed (this session) to be a
+    // The backdrop is stored row by row (2026-12-25): its first 15 words are row 0, a
     // clean ascending 1..15 run -- the structural evidence that settled
     // the BE-vs-LE endianness question for this format.
-    expect(vmp.backdrop[0]!.map((r) => r.tileIndex)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(vmp.backdrop.slice(0, 15).map((c) => c[0]!.tileIndex)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
   });
 });

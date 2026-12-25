@@ -42,6 +42,8 @@ struct VMP {
 };
 ```
 
+> **Correction (2026-12-25).** The backdrop is stored as 15 rows of 22 (`[15][22]`), not `[22][15]`: read column-major the floor and ceiling come out scrambled. Seen on the DOS, Amiga and EOB2 data.
+
 - **header** – Not yet fully investigated, but most likely specifies the number of wall types defined in the file.
 - **backdrop_tiles** – Tile indices defining the static backdrop (ceiling/floor) image.
 - **padding** – Each wall type uses 431 tile indices. To match this count for the backdrop tiles, a padding of 101 empty indices is added (`22 × 15 + 101 = 431`).
