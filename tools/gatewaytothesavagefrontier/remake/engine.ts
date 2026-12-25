@@ -31,7 +31,8 @@ import { choose as fightChoose, direct as fightDirect, fightView, options as fig
 import { changeUp, join, leave } from '../companion.ts';
 import { levelValues } from '../training.ts';
 import { recalculate, sheetValues } from '../items.ts';
-import { partyChoose, partyMenu, type PartyContext, type PartyWait } from './training-screen.ts';
+import { COMPANY, partyChoose, partyMenu, type PartyContext, type PartyWait } from './training-screen.ts';
+import { hall, makeChoose, makeName, makeView, startMenu, type MakeContext, type MakeWait } from './make-screen.ts';
 import { campChoose, campOptions, campRows, campView, openCamp, type CampContext, type CampWait } from './camp-screen.ts';
 import { openSheet, refresh, sheetChoose, sheetOptions, sheetView, type SheetContext, type SheetView, type SheetWait } from './sheet.ts';
 import { findParty, nameOf, standInParty, walkerOf, type Character, type SavedParty } from './party.ts';
@@ -64,6 +65,8 @@ export type Wait =
   | CampWait
   /** the party menu a script opens: a training hall is one */
   | PartyWait
+  /** making characters and ordering the company (make-screen.ts) */
+  | MakeWait
   /** the fight in `State.fight` asks */
   | { kind: 'fight' }
   /** a shop, the vault or a treasure */
@@ -77,6 +80,8 @@ export interface State {
   mem: ScriptMemory;
   members: Character[];
   current: number;
+  /** made or removed characters who wait to be added */
+  roster: Character[];
   vm: VmState;
   /** a script is running (and `wait` may hold it) */
   running: boolean;
@@ -281,6 +286,40 @@ function joinParty(s: State, ev: Ev[], id: number, morale: number): void {
     (c) => levelValues(c.record, c.items, exeData(s.world)), (c) => refresh(sheetContext(s), c));
   partyChanged(s);
   if (s.members.length > before) say(s, ev, `${nameOf(s.members[s.current].record)} joins the party.`, 'line');
+}
+
+function makeContext(s: State): MakeContext {
+  const party = s.world.party;
+  return {
+    members: s.members, current: s.current, roster: s.roster, saved: party.source.startsWith('stand-in') ? null : party.members,
+    data: exeData(s.world), words: s.world.game.json.words, random: (n) => random(s, n),
+    dice: (count, sides) => Array.from({ length: count }, () => 1 + random(s, sides)).reduce((a, b) => a + b, 0),
+    refresh: (c) => refresh(sheetContext(s), c),
+  };
+}
+
+/** a choice or a typed name in the company's pages; true when the game goes on */
+function company(s: State, wait: MakeWait, cmd: Cmd, ev: Ev[]): boolean {
+  if (wait.page === 'name') {
+    if (cmd.kind !== 'text') return false;
+    s.wait = makeName(makeContext(s), wait, cmd.value);
+    return false;
+  }
+  if (cmd.kind !== 'choose') return false;
+  const step = makeChoose(makeContext(s), wait, cmd.index);
+  s.current = step.current;
+  partyChanged(s);
+  for (const line of step.say) say(s, ev, line, 'line');
+  s.wait = step.wait;
+  if (step.wait) return false;
+  if (wait.script) {
+    s.wait = partyMenu(partyContext(s));
+    return false;
+  }
+  // the party sets out: a saved one brings its difficulty, a new one the game's own
+  setArea(s, 0x4cf4, (wait.page === 'start' ? s.world.party.difficulty : undefined) ?? 2);
+  loadBlock(s, START.block, ev);
+  return true;
 }
 
 /** a part that is not ported: say so and wait, so the player sees it happen */
@@ -706,8 +745,15 @@ function answer(s: State, cmd: Cmd, ev: Ev[]): boolean {
       if (wait.place !== 'vault') s.pile = emptyPile();
       return true;
     }
+    case 'make':
+      if (!company(s, wait, cmd, ev)) return false;
+      break;
     case 'party': {
       if (cmd.kind !== 'choose') return false;
+      if (wait.page === 'menu' && wait.options[cmd.index] === COMPANY) {
+        s.wait = hall(makeContext(s), true);
+        return false;
+      }
       const step = partyChoose(partyContext(s), wait, cmd.index);
       s.current = step.current;
       s.mem.record = s.members[s.current].record;
@@ -849,7 +895,8 @@ function emptyMemory(members: Character[], globals: ScriptGlobals, s: () => Stat
     temp: new Uint16Array(0x200),
     script: new Uint8Array(0x1e00),
     globals,
-    record: members[0].record,
+    // nobody yet at the start: the script is not running then
+    record: members[0]?.record ?? new Uint8Array(0x1b2),
     members: members.map((c) => c.record),
     host: {
       setArea: (v) => { s().mem.globals.value7F12 = v; },
@@ -860,15 +907,17 @@ function emptyMemory(members: Character[], globals: ScriptGlobals, s: () => Stat
 
 const copy = (c: Character): Character => ({ record: c.record.slice(), items: c.items.map((i) => i.slice()), effects: c.effects.map((e) => e.slice()), ...(c.picture === undefined ? {} : { picture: c.picture }) });
 
-export interface NewGameOptions { party?: 'stand-in' }
+/** `menu`: start where the game does, at the choice of a party */
+export interface NewGameOptions { party?: 'stand-in' | 'menu' }
 
 function newGame(world: World, seed: number, opts?: unknown): State {
-  const standIn = (opts as NewGameOptions | undefined)?.party === 'stand-in';
-  const members = (standIn ? standInParty() : world.party.members).map(copy);
+  const { party } = (opts as NewGameOptions | undefined) ?? {};
+  const standIn = party === 'stand-in', menu = party === 'menu';
+  const members = menu ? [] : (standIn ? standInParty() : world.party.members).map(copy);
   const globals = newGlobals();
   Object.assign(globals, { mapX: START.x, mapY: START.y, facing: START.facing, value7F12: 1 });
   const s: State = {
-    world, rng: seed >>> 0, mem: null as unknown as ScriptMemory, members, current: 0, vm: newVmState(),
+    world, rng: seed >>> 0, mem: null as unknown as ScriptMemory, members, current: 0, roster: [], vm: newVmState(),
     running: false, tasks: bootTasks(), block: START.block, map: null, planes: null, walls: [null, null, null],
     offers: { bash: true, pick: true, knock: true }, searchKept: 0, picture: null, lines: [], monsters: [], pile: emptyPile(), vault: emptyPile(), fight: null,
     wait: null, over: null, healCounter: 0, disturbed: false,
@@ -877,11 +926,20 @@ function newGame(world: World, seed: number, opts?: unknown): State {
   // the difficulty is a setting the saved games carry
   setArea(s, 0x4cf4, (standIn ? undefined : world.party.difficulty) ?? 2);
   setWord(s, 0x7f3e, members.length);
+  if (menu) {
+    s.wait = startMenu(makeContext(s));
+    return s;
+  }
   const ev: Ev[] = [];
   loadBlock(s, START.block, ev);
   pump(s, ev);
   return s;
 }
+
+const saveCharacter = (c: Character) => ({ record: toBase64(c.record), items: c.items.map(toBase64), effects: c.effects.map(toBase64), picture: c.picture });
+const loadCharacter = (m: { record: string; items: string[]; effects: string[]; picture?: number }): Character => ({
+  record: fromBase64(m.record), items: m.items.map(fromBase64), effects: m.effects.map(fromBase64), ...(m.picture === undefined ? {} : { picture: m.picture }),
+});
 
 const SAVE_VERSION = 2;
 
@@ -903,7 +961,7 @@ function save(s: State): Uint8Array {
     engine: ENGINE_ID, version: SAVE_VERSION, rng: s.rng,
     area: words(s.mem.area), party: words(s.mem.party), temp: words(s.mem.temp), script: scriptChanges(s),
     globals: s.mem.globals,
-    members: s.members.map((c) => ({ record: toBase64(c.record), items: c.items.map(toBase64), effects: c.effects.map(toBase64), picture: c.picture })),
+    members: s.members.map(saveCharacter), roster: s.roster.map(saveCharacter),
     current: s.current, record: s.members.findIndex((c) => c.record === s.mem.record),
     vm: s.vm, running: s.running, tasks: s.tasks, block: s.block, map: s.map,
     planes: s.planes ? toBase64(s.planes) : null, walls: s.walls, offers: s.offers, searchKept: s.searchKept,
@@ -917,11 +975,9 @@ function save(s: State): Uint8Array {
 function restore(world: World, data: Uint8Array): State {
   const j = JSON.parse(new TextDecoder().decode(data));
   if (j.engine !== ENGINE_ID || (j.version !== 1 && j.version !== SAVE_VERSION)) throw new Error('not a save of this game and version');
-  const members: Character[] = j.members.map((m: { record: string; items: string[]; effects: string[]; picture?: number }) => ({
-    record: fromBase64(m.record), items: m.items.map(fromBase64), effects: m.effects.map(fromBase64), ...(m.picture === undefined ? {} : { picture: m.picture }),
-  }));
+  const members: Character[] = j.members.map(loadCharacter);
   const s: State = {
-    world, rng: j.rng, mem: null as unknown as ScriptMemory, members, current: j.current, vm: j.vm,
+    world, rng: j.rng, mem: null as unknown as ScriptMemory, members, current: j.current, roster: (j.roster ?? []).map(loadCharacter), vm: j.vm,
     running: j.running, tasks: j.tasks, block: j.block, map: j.map, planes: j.planes === null ? null : fromBase64(j.planes),
     walls: j.walls, offers: j.offers, searchKept: j.searchKept, picture: j.picture, lines: j.lines,
     monsters: j.monsters, pile: loadPile(j.pile), vault: loadPile(j.vault), fight: null, wait: j.wait, over: j.over,
@@ -950,8 +1006,8 @@ function view(s: State): View {
     hour: area(s, 0x4bc9), minute: area(s, 0x4bc8) * 10 + area(s, 0x4bc7), day: area(s, 0x4bca),
     searching: (word(s, 0x7eca) & 1) !== 0, picture: s.picture, lines: [...s.lines],
     wait: wait && {
-      kind: wait.kind,
-      ...(wait.kind === 'menu' || wait.kind === 'party' ? { options: wait.options }
+      kind: wait.kind === 'make' && wait.page === 'name' ? 'string' as const : wait.kind,
+      ...(wait.kind === 'menu' || wait.kind === 'party' || (wait.kind === 'make' && wait.page !== 'name') ? { options: wait.options }
         : wait.kind === 'door' ? { options: wait.ways as string[] }
           : wait.kind === 'fight' ? { options: fightOptions(s.fight!) }
           : wait.kind === 'trade' ? { options: tradeOptions(tradeContext(s, wait.place), wait) }
@@ -961,7 +1017,8 @@ function view(s: State): View {
               : wait.kind === 'stub' ? { what: wait.what } : {}),
     },
     fight: s.fight ? fightView(s.fight, s.world.game.json) : null,
-    sheet: wait?.kind === 'sheet' ? sheetView(sheetContext(s), wait) : wait?.kind === 'camp' ? campView(campContext(s), wait) : null,
+    sheet: wait?.kind === 'sheet' ? sheetView(sheetContext(s), wait) : wait?.kind === 'camp' ? campView(campContext(s), wait)
+      : wait?.kind === 'make' ? makeView(makeContext(s), wait) : null,
     party: s.members.map((c) => ({
       name: nameOf(c.record), hp: c.record[0x1a9], max: c.record[0x78], ac: sheetValues(c.record).armourClass,
       // the game colours the name by these two bytes of the record
@@ -989,7 +1046,9 @@ const coverage = (): CoverageRow[] => [
   { area: 'other spells, most effect moments, clouds, turning undead, item use', grade: 'open' },
   { area: 'money, buying, selling, appraising, random treasure, temple services', grade: 'harness' },
   { area: 'shop, temple, vault and treasure menus; the vault kept in the save', grade: 'stub', note: 'our own' },
-  { area: 'identifying, effects, sound', grade: 'open' },
+  { area: 'making a character: tables, dice, ability limits, starting levels, spells and money; who may be added', grade: 'harness' },
+  { area: 'the company’s pages; no picture editor beyond head and body', grade: 'stub', note: 'our own' },
+  { area: 'identifying, effects, sound, modify, change class', grade: 'open' },
 ];
 
 /** `data`: the extracted files (amiga/export-engine.ts); null: detection only */

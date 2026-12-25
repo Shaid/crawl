@@ -39,6 +39,7 @@ export const gsfEntry: EngineEntry = {
     return makeGatewayEngine(json && view ? gameData(json, view) : null);
   },
   hints: {
+    newGameOptions: { party: 'menu' },
     keymap: GSF_KEYMAP,
     help: 'W forward, A/D turn, S turn about, F search on or off, L look, V character screen, C make camp (up and down pick a row). When asked: the number or first letter of a choice, Return to go on, Y or N, or type the answer and press Return. In a fight: M move, A aim, D done, Q quick (letters of the choices); move with the arrows, Home, PageUp, End, PageDown or the keypad; Return takes the target. Walking, scripts, text, the outdoor map, and fights indoors and out with low-level spells (C on your turn), shops, temples, the vault and treasures.',
     describeEvent,

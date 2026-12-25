@@ -144,7 +144,7 @@ function placeLine(v: View): string {
 }
 
 /** a page of the character or camp screen in the game's plain frame */
-function page(screen: Canvas8, v: View, spots: Spot[], typed: string): void {
+function page(screen: Canvas8, art: ScreenArt, v: View, spots: Spot[], typed: string): void {
   const s = v.sheet!;
   screen.frame('plain');
   screen.text(1, 1, 15, s.title.slice(0, COLUMNS));
@@ -161,6 +161,10 @@ function page(screen: Canvas8, v: View, spots: Spot[], typed: string): void {
       spots.push({ x0: 8, x1: 8 + 8 * label.length, y: row * 8, pick: { kind: 'select', index } });
       row++;
     });
+  }
+  if (s.figure) {
+    stamp(screen, art.combat?.bodies[s.figure.body], 272, 24, false, s.figure.colours);
+    stamp(screen, art.combat?.heads[s.figure.head], 272, 24, false, s.figure.colours);
   }
   screen.text(1, 21, 14, s.note.slice(0, COLUMNS));
   const asked: string[] = [];
@@ -241,7 +245,7 @@ export function composeScreen(art: ScreenArt, v: View, typed: string): Screen {
   const screen = new Canvas8(art);
   const spots: Spot[] = [];
   if (v.sheet) {
-    page(screen, v, spots, typed);
+    page(screen, art, v, spots, typed);
     return { pixels: screen.pixels, spots, window: false };
   }
   if (v.fight) {

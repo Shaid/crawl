@@ -3,7 +3,7 @@
  * and lists what stops it. Typed questions get a made-up answer, never the
  * right one; it reads no script text to decide anything.
  *
- *     npx tsx tools/gatewaytothesavagefrontier/remake/longplay.ts [--seeds 4] [--steps 3000] [--heal]
+ *     npx tsx tools/gatewaytothesavagefrontier/remake/longplay.ts [--seeds 4] [--steps 3000] [--heal] [--new]
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -43,7 +43,8 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
     r = (Math.imul(r, 1103515245) + 12345) >>> 0;
     return (r >>> 16) % n;
   };
-  let s: State = engine.newGame(world, seed);
+  // --new: begin at the choice of a party and make one (the bot takes pages at random)
+  let s: State = engine.newGame(world, seed, process.argv.includes('--new') ? { party: 'menu' } : undefined);
   const visits = new Map<string, number>();
   let inFight = false, turns = 0, step = 0;
   /** what the camp visit in hand has done */
@@ -105,12 +106,20 @@ for (let seed = 1; seed <= arg('seeds', 4); seed++) {
           else cmd = take(camped.rested ? 'Exit' : 'Rest');
         } else cmd = take('Exit');
       } else if (wait.kind === 'yesno') cmd = { kind: 'answer', yes: pick(2) === 0 };
-      else if (wait.kind === 'string') cmd = { kind: 'text', value: 'zzz' };
+      else if (wait.kind === 'string') cmd = { kind: 'text', value: (s.wait as { kind: string }).kind === 'make' ? `BOT${pick(99)}` : 'zzz' };
       else if (wait.kind === 'number') cmd = { kind: 'text', value: '0' };
       else if (wait.kind === 'stub') {
         count(`stand-in: ${wait.what}`);
         cmd = { kind: 'key' };
       } else if (wait.kind === 'key') cmd = { kind: 'key' };
+      else if (wait.kind === 'make') {
+        const o = wait.options ?? [];
+        const w = s.wait as { page: string };
+        count(`(company: ${w.page})`);
+        // leave the company once there is one of six or a few
+        const go = o.indexOf('Set out') >= 0 ? o.indexOf('Set out') : o.indexOf('Back');
+        cmd = { kind: 'choose', index: w.page === 'hall' && go >= 0 && (s.members.length > 3 || pick(3) === 0) ? go : pick(o.length) };
+      }
       else if (wait.kind === 'party') {
         const o = wait.options ?? [];
         const w = s.wait as { page: string };

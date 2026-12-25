@@ -23,7 +23,7 @@ TABLES = {
     0x67BE: 8 * 0x82,  # with the spell tables inside its rows
     0x5EAE: 8, 0x5E9D: 8, 0x5EB6: 8, 0x6D5A: 8, 0x6D52: 8, 0x67D8: 26, 0x4CDC: 8, 0x5F1E: 8 * 13,
     0x639E: 8 * 0x41,
-    0x6122: 13 * 8, 0x60BA: 8 * 8, 0x607A: 17 * 5, 0x6196: 20, 0x58DE: 16 * 101,
+    0x6122: 13 * 8, 0x60BA: 8 * 8, 0x607A: 17 * 5, 0x6196: 48, 0x58DE: 16 * 101,
 }
 
 
@@ -52,7 +52,8 @@ def make_tables(r):
     for at in (0x60BA, 0x607A):
         t[at] = bytearray(r.randrange(-20, 21) & 0xFF for _ in range(TABLES[at]))
     values = [1, r.choice([10, 20]), r.choice([100, 50]), 200, 1000]
-    t[0x6196] = bytearray(b''.join(v.to_bytes(4, 'big') for v in values))
+    # with what follows it: the saving throws read one row past their eight
+    t[0x6196] = bytearray(b''.join(v.to_bytes(4, 'big') for v in values)) + bytearray(r.randrange(1, 30) for _ in range(28))
     spells = bytearray(16 * 101)
     for i in range(1, 101):
         spells[16 * i], spells[16 * i + 1] = r.randrange(3), r.randrange(1, 6)
@@ -82,6 +83,9 @@ def make_record(r, values):
     b[0x128:0x12C] = r.choice([r.randrange(2000), r.randrange(40000), r.randrange(120000)]).to_bytes(4, 'big')
     for i in range(0x78, 0x78 + 101):
         b[i] = 1 if r.random() < 0.1 else 0
+    # spells a day left over from before: the game clears all eighteen
+    for i in range(0x12E, 0x140):
+        b[i] = r.choice([0, 0, r.randrange(9)])
     b[0x78] = r.randrange(4, 100)
     b[0x1A9] = r.randrange(1, b[0x78] + 1)
     b[0x12D] = r.randrange(0, 60)

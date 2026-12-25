@@ -685,6 +685,11 @@ export interface FightView {
 function figure(f: Fight, i: number, x: number, y: number, data: Uint8Array): Figure {
   const person = f.who[i], r = f.fighters[i].record, left = f.fighters[i].combat[C.facing] > 3;
   if (person.monster || person.picture !== undefined) return { x, y, left, monster: person.picture };
+  return { x, y, left, ...figureParts(r, data) };
+}
+
+/** 0x32930: a character's two pictures and the colours changed in them */
+export function figureParts(r: Uint8Array, data: Uint8Array): { body: number; head: number; colours: [number, number][] } {
   // the pictures of the taller ones ("T") follow 64 later
   const tall = data[0x7ffe - 0x5de5 + r[0x148]] === 'T'.charCodeAt(0) ? 64 : 0;
   const colours: [number, number][] = [];
@@ -692,7 +697,7 @@ function figure(f: Fight, i: number, x: number, y: number, data: Uint8Array): Fi
     const from = data[0x7ffe - 0x6dba + k], to = data[0x7ffe - 0x6dba + 6 + k];
     colours.push([from, r[0x149 + k]], [to, r[0x1ab + k]]);
   }
-  return { x, y, left, body: r[0x146] + tall, head: r[0x145] + tall, colours };
+  return { body: r[0x146] + tall, head: r[0x145] + tall, colours };
 }
 
 export function fightView(f: Fight, json: GameJson): FightView {

@@ -1028,6 +1028,11 @@ kind 4 in 200 cases.
 - Not compared: the screens and their order of text, which member the game's
   picker offers.
 
+> **Correction (2026-12-26):** `0x44E5A` clears the eighteen slot bytes
+> `+0x12E`..`+0x13F`, magic-user row included. `training.ts` cleared twelve, so
+> the remake added a magic-user's spells a day again at every training. The
+> vectors had no leftover slots to show it; they do now.
+
 ### 23.4 Companions and routine 0x80F (**confirmed**, `oracle/companion.py`)
 
 - Script command 0x36 (`0x2E27C`, `0x3372E`, `0x34076`): with party word
@@ -1049,3 +1054,46 @@ kind 4 in 200 cases.
   computer (19.2), gets no share when coins are shared and takes its own part
   of a treasure first (`0x3AA60`, section 20). The companion's combat figure is
   its monster picture (our reading of `0x3372E`, **code**).
+
+## 24. Making a character and adding to the party (2026-12-26)
+
+### 24.1 Creation (**confirmed**, `oracle/creation.py`)
+
+The party menu's first line, `0x28432`, run whole with windows, menus, dice,
+the name line, the picture editor and the save question stubbed: 1,500
+characters on made-up tables (record, effects and every die) and 600 on the
+program's own (hashes) equal `creation.ts`.
+
+| Step | What it does |
+|---|---|
+| blank record | colours `+0x149` / `+0x1AB` from A4-`0x6DBA`, `+0x125` 0x32, `+0x73` 0x28, `+0x127` random(256), icon slot 10 |
+| people (`0x274B0`) | 1-5 and 7 (6 is not offered); `0x26856` gives the size `+0x148` and lasting effects |
+| sex | `+0x11A` 0 / 1 |
+| calling (`0x2774C`) | the people's list (A4-`0x6ABA`, 14 bytes a row); **3,000 experience**, level 1 in each of its classes, experience divided by their number (`0x26986`) |
+| leaning (`0x27974`) | the class's list (A4-`0x68A4`, 12 a row) |
+| age | once: base + dice from A4-`0x6A4A`; a multi-class takes the maximum, no roll |
+| abilities (`0x27BB4`) | each the best of six 3d6+1 with the people's adjustments, then `0x26B6C`: age steps, people and sex limits, class minimum; percentile strength for an 18 in a fighting class |
+| money | a die per class is rolled and thrown away; **35 platinum** |
+| spells | a priest knows every level 1 priest spell, a magic-user five set ones |
+| hit points | the training hall's two-roll rule and constitution, divided by the classes, at least 1 |
+| training | `0x2595A` in creation mode: free, silent, every class that can, until none can; no experience cut, no one-class rule; a magic-user's new level brings a set spell |
+| roll again | from the abilities on: the age stays, spells and the highest level are not cleared |
+
+Then the name (15 characters; empty gives the character up), the head and body
+editor (head 0..13, body 0..31) and "save?". The game writes the character
+to a file of its own; it does **not** join the party. The remake keeps it on a
+roster in its save and writes nothing to the user's files. **No
+copy-protection question** is on this path.
+
+### 24.2 Add, remove, drop
+
+- Add (`0x2480C`): the test from `0x2493A` is **confirmed** on 4,000 made-up
+  parties (`oracle/add.py`): room is six of one's own or eight in all; not a
+  character already there; no paladin beside evil and no evil beside a paladin;
+  at most three rangers. The list of files and the loading are not run.
+- Remove: the current member's file is written and they leave; one of the
+  game's own people (`+0xF7` 0x80 up) is dropped instead. Drop asks twice and
+  deletes the file (**code**). The remake asks once.
+- A new party starts as the game's new game does (11.2: x 7, y 13, facing
+  north, script block 1, whose entry script places the party; difficulty 2).
+

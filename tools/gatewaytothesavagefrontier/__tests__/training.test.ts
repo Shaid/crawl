@@ -89,7 +89,7 @@ describe('the hall in the remake', () => {
   it('asks, charges and raises through its pages', () => {
     const record = bytes(found.record), c = ctx(record);
     const menu = partyMenu(c);
-    expect(menu.options).toEqual(['Train', 'Next character', 'Go on']);
+    expect(menu.options).toEqual(['Train', 'Next character', 'Go on', 'Company']);
     const agree = partyChoose(c, menu, 0).wait!;
     expect([agree.page, agree.options]).toEqual(['agree', ['Yes', 'No']]);
     const after = partyChoose(c, agree, 0).wait!;

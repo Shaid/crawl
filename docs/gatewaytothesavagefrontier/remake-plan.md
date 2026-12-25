@@ -202,6 +202,15 @@ tiles on blue).
 Companions join and leave and routine 0x80F works (data-structure 23.4); the
 play bot (`--heal`, 20 seeds of 5,000 steps) meets nothing unported.
 
-**Next:** the other party menu actions; a play of the opening against the
-running game.
+### The company
+
+"New game" asks who sets out: the saved party, or a party of one's own. The
+second opens create, add, remove, drop, next and set out; a script's party menu
+opens the same pages as "Company". Creation and the add test are the game's
+(data-structure 24); the pages and words are ours. The figure editor offers
+head and body only, not size or colours. Made and removed characters wait on a
+roster in the remake's save, so they are lost with "New game".
+
+**Next:** modify and change class; a play of the opening against the running
+game.
 

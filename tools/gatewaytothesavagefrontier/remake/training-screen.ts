@@ -37,12 +37,15 @@ export interface PartyStep {
   say: string[];
 }
 
+/** the menu line that opens create, add, remove and drop (make-screen.ts) */
+export const COMPANY = 'Company';
+
 export function partyMenu(ctx: PartyContext): PartyWait {
   const lines = partyLines({
     kinds: ctx.members.map((c) => c.record[0xf7]), current: ctx.current, trainer: ctx.trainer, noBegin: ctx.noBegin,
     load: false, canChange: false, human: false,
   });
-  return { kind: 'party', page: 'menu', options: [...(lines.includes('train') ? ['Train', 'Next character'] : []), 'Go on'] };
+  return { kind: 'party', page: 'menu', options: [...(lines.includes('train') ? ['Train', 'Next character'] : []), 'Go on', COMPANY] };
 }
 
 const REFUSALS = { status: 'is in no state to train.', class: 'finds no teacher for that calling here.', experience: 'has more to learn on the road first.' };

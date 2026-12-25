@@ -58,7 +58,7 @@ export function payFee(r: Uint8Array, data: Uint8Array, gold = TRAIN_FEE): void 
 }
 
 /** the race and ability limits of 0x2595A (the switch at 0x25A6A) */
-function raceCapped(r: Uint8Array, cls: number, level: number): boolean {
+export function raceCapped(r: Uint8Array, cls: number, level: number): boolean {
   const str = r[0x11], dex = r[0x13];
   switch (r[0x74]) {
     case 1:
@@ -129,7 +129,7 @@ export function trainingOffer(r: Uint8Array, trainer: number, data: Uint8Array):
 }
 
 /** 0x453E4: further cleric levels and the wisdom slots */
-function wisdomSlots(r: Uint8Array): void {
+export function wisdomSlots(r: Uint8Array): void {
   const level = (oldClassActive(r) * s8(r[OLD]) + s8(r[LEVEL])) & 0xff;
   if (s8(level) <= 0) return;
   const wis = r[0x15];
@@ -143,7 +143,7 @@ function wisdomSlots(r: Uint8Array): void {
 
 /** 0x44E5A: the spells a day, and the spells a priest or druid knows by level alone */
 function spellSlots(r: Uint8Array, items: readonly Uint8Array[], data: Uint8Array): void {
-  r.fill(0, 0x12e, 0x13a);
+  r.fill(0, 0x12e, 0x140);
   const spell = (id: number) => ({ cls: u8(data, TABLES.spells, 16 * id), level: i8(data, TABLES.spells, 16 * id + 1) });
   const add = (table: number, to: number, level: number, from: number, upTo: number, base = from) => {
     for (let s = from; s <= upTo; s++) r[to + s - base] += u8(data, table, level * 6 + s);
@@ -267,7 +267,7 @@ export function levelValues(r: Uint8Array, items: readonly Uint8Array[], data: U
 }
 
 /** 0x257A6: two rolls of the hit die of each class that went up, the better */
-function hitDice(r: Uint8Array, mask: number, data: Uint8Array, dice: (count: number, sides: number) => number): number {
+export function hitDice(r: Uint8Array, mask: number, data: Uint8Array, dice: (count: number, sides: number) => number): number {
   let sum = 0;
   for (let cls = 0; cls < CLASSES; cls++) {
     const level = s8(r[LEVEL + cls]);
@@ -281,7 +281,7 @@ function hitDice(r: Uint8Array, mask: number, data: Uint8Array, dice: (count: nu
 }
 
 /** 0x23288: hit points for constitution */
-function constitutionBonus(r: Uint8Array, data: Uint8Array): number {
+export function constitutionBonus(r: Uint8Array, data: Uint8Array): number {
   let sum = 0;
   const con = r[0x19];
   for (let cls = 0; cls < CLASSES; cls++) {

@@ -11,7 +11,11 @@ export type SheetPage = 'sheet' | 'items' | 'drop' | 'trade';
 
 export interface SheetWait { kind: 'sheet'; page: SheetPage; member: number; item: number; note: string }
 
-export interface SheetView { page: SheetPage; title: string; lines: string[]; items: string[]; selected: number; note: string }
+export interface SheetView {
+  page: SheetPage; title: string; lines: string[]; items: string[]; selected: number; note: string;
+  /** a combat figure shown beside the page */
+  figure?: { body: number; head: number; colours: [number, number][] };
+}
 
 export interface SheetContext {
   members: Character[];
