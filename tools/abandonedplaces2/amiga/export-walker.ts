@@ -16,6 +16,8 @@ import { decodeRecord, parseDef, readClr } from '../../shared/artgame-tileset.ts
 import { unpackAll } from '../../abandonedplaces/unpack.ts';
 import { planeMapFor, screenPalette, toScreenIndex } from './screen-palette.ts';
 import { splitMessages } from './messages.ts';
+import { packArt } from './screen.ts';
+import { screenArt } from './screen-art.ts';
 import { SAVE_BLOCK } from './records.ts';
 import { CHARGEN_TABLES, genSections, TEMPLATES } from './chargen.ts';
 import { itemChain } from './view-model.ts';
@@ -171,7 +173,9 @@ export function exportWalker(): { levels: number; res: number } {
   const gen = ['00', '01', '02'].map((n) => genSections(read(`Gen_${n}.txt`)));
   const chargen = read('chargen');
   const table = (at: number, n: number) => ({ at, b64: b64(chargen.subarray(HUNK_CODE + at, HUNK_CODE + at + n)) });
+  const art = screenArt((name) => (existsSync(resolve(cache, name)) ? new Uint8Array(readFileSync(resolve(cache, name))) : null));
   writeJson(resolve(engine, 'engine.json'), {
+    art: packArt(art),
     chargen: {
       tables: [table(CHARGEN_TABLES.cost, 0x20), table(CHARGEN_TABLES.extras, 0x20), table(CHARGEN_TABLES.party, 8), table(CHARGEN_TABLES.templates, 20 * TEMPLATES)],
       names: b64(gen[0]![5]!),
@@ -180,7 +184,7 @@ export function exportWalker(): { levels: number; res: number } {
     messages: ['00', '01', '02'].map((n) => splitMessages(read(`Game_${n}.txt`), read(`Play_${n}.txt`))),
     newGame: b64(block),
     // item places and allowed types, derived-value tables, floor click rectangles
-    main: [range(0x0cc0, 0x280), range(0x10600, 0x1a00), range(0x14bf8, 0x40), range(0xe12a, 0x10), range(0x120ee, 0x70)],
+    main: [range(0x0cc0, 0x280), range(0x10600, 0x1a00), range(0x14bf8, 0x40), range(0xe12a, 0x10), range(0x120ee, 0x70), range(0x2030, 0x40)],
   }, false);
   return { levels: levels.length, res };
 }

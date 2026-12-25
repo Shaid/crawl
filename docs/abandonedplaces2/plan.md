@@ -76,7 +76,7 @@ Engine `tools/abandonedplaces2/remake/` (shell entry `ap2`; assets from `amiga/e
 game's new-game start and party generator, all 28 dungeon levels with their mechanisms, the game's messages,
 chests and things, monsters and close combat, save and load. It needs one line in `tools/remake/engines.ts`.
 
-Still missing for a game, in the order suggested: missile flight with thrown and shot weapons; spells; using
-and eating things (with whatever hunger or sleep the game has, not yet looked for); party death and the
-game's screens (`gameover`, `theend`); places shown as pictures (levels 28 and up, outdoor side of the game);
+The play screen, sheet and carried places are the game's own (spec § 6.9). Still missing for a game, in the order suggested: missile flight with thrown and shot weapons; spells; using
+and eating things (with whatever hunger or sleep the game has, not yet looked for); the game-over and ending
+screens (`gameover`, `theend`); places shown as pictures (levels 28 and up, outdoor side of the game);
 the game's own screen frame, font and sheets (`ap2-ui-palettes`); sound.

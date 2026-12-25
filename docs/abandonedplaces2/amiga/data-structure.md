@@ -430,7 +430,43 @@ handler table (+0xC8EA).
   2; experience = kind word 0x12 times damage. `combat.ts`; 336 cases, 13,440 steps, 1,471 hits; null
   control (reach table turned) differs.
 - **Not ported:** thrown and shot weapons (+0xA20E and the missile path), other item actions and spells,
-  missile flight, what happens when the whole party is down, the drawing of attacks.
+  missile flight, the game-over program, the drawing of attacks.
+
+### 6.9 The play screen, the sheet and the loop's timing (2026-12-25)
+
+**Confirmed** (the game's redraw run in the harness, pixel for pixel; `screen.ts`, `sheet-screen.ts`,
+`oracle/screen.py`):
+
+- Frame `display.bpl` 320 x 200, six planes by line. Redraw table +0x145F8 (flags +0x54F2): portraits
+  +0x1D7A, hands +0x1DD0, gauges +0x1C18, message +0x20DE, right panel +0x219C, carried places +0x1E5A.
+- Portraits `plheads` (record word 0) at +0x150F8; hands at +0x1512C entries 0-7, icon = description word
+  2 + 75, bare 15/16; `pleffect` 1 over a dead member, 3 over a recovering hand (placed by def words 2, 3).
+- Four gauges a member are attached sprites of 22 lines: each line is the line of icon 17 whose number has
+  bit k set when bar k reaches it; bars = words 0x126/0x110, 0x124/0x10E, 0x122/0x10C, 0x11E/0x108, top
+  line = 22 x now / max, one less on a remainder under half.
+- Compass sprite at (280, 138), icon 7 + facing.
+- Right panel mode 1 (carried): `dispadd` 0 at (200, 8), 25 boxes `dispadd` 1, five a row from (206, 20),
+  21 apart. Mode 2 is the spell book, 3 a list of weapon icons (seen, not ported).
+- Sheet (+0x80EE = 2, drawn over the view): `dispadd` 3 as ground, 4 the figure, 5 the close mark, eight
+  worn places (+0x2036, empty icons from 19). Text +0x2A7E: labels from the message table (messages
+  `bounds[2]` + 0 and + 3, class + `bounds[3]`, sphere + `bounds[4]`), lines 11 apart, values coloured by
+  the entries at +0x14D56.. (colours for equal, above, below, nothing).
+- Font: `chrset1.bpl` 10 bytes a character, boxed by `chrset1.fnt` (28 bytes: width, height, x, y);
+  pen advance = width + 1 (space 4).
+
+> **Correction:** § 5 and the `sprites/icons` atlas read `icons.bpl` as 168 icons of four planes and a
+> mask. The game reads **210 icons of 128 bytes, four planes** (+0x245A, +0x38D8); 26,880 = 210 x 128.
+> The atlas export is still wrong (`ap2-icons-atlas`).
+
+**Code** (read, not run): the leader's frame is a line blit (+0x31DC, colour 0x13), which the harness does
+not execute. The movement pad's six rectangles are at +0x149A8; which does what is taken from their places.
+The view draw ends by waiting until 6 interrupt ticks have passed since the last (+0x67C2, counter +0x347E
+bumped by +0x33AE, installed at +0x3BEC in a kernel hook; taken to be the vertical blank), so a main-loop
+pass is at least 120 ms. The scheduler's intervals count passes. +0x37DE ends the game when all four have
+no hit points. Entry 0xB486 (every 5 passes) runs +0x10442, which gives a level and rolls its die.
+
+**Not ported:** the chest screen (+0x80EE = 1) and party generator screen, the gate animation, attack
+drawing, the message ticker's scrolling, the pointer.
 
 ### 6.4 Paths tried / honesty
 | Item | Result |

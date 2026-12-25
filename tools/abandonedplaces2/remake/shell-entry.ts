@@ -40,7 +40,7 @@ export const ap2Entry: EngineEntry = {
   },
   hints: {
     keymap: AP2_KEYMAP,
-    help: 'W/S move, A/D sidestep, Q/E turn, Space or a click uses the switch, lever or chest you face, Z/X take or put down at your feet, C/V in front (or click the floor), 1-4 character sheet (click a place to take or put), Esc closes, R/T and F/G (or a click on a hand) strike with the two front characters. Spells, thrown and shot weapons are not in yet.',
+    help: 'W/S move, A/D sidestep, Q/E turn, Space or a click uses the switch, lever or chest you face, Z/X take or put down at your feet, C/V in front (or click the floor), 1-4 or a click on a portrait opens a sheet (click a place to take or put), Esc closes, R/T and F/G or a click on a hand strike with the two front characters, the pad bottom right walks. Spells, thrown and shot weapons are not in yet.',
     describeEvent,
     hud: (v: Ap2View) => [`level ${v.level}  x ${v.x} y ${v.y}  facing ${'NESW'[v.facing]}`, ...(v.create ? ['making the party'] : [])],
     viewFactory: async (ctx) => (await import('./view-factory')).createAp2View(ctx),

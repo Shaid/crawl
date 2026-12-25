@@ -142,6 +142,20 @@ describe.skipIf(!have)('AP2 remake engine', () => {
     expect([st.party.x, st.party.y]).toEqual(where);
   }, 60_000);
 
+  it('a character with the experience gains a level on the fifth pass, once', () => {
+    const { game, engine } = load();
+    const st = engine.newGame(game, 5, GO);
+    const c = st.party.characters[0]!;
+    const hp = () => (c[0x108]! << 8) | c[0x109]!;
+    const before = [c[0x130], c[0x131], hp()];
+    c[0x27b] = 1; // made-up experience
+    const said: string[] = [];
+    for (let i = 0; i < 20; i++) for (const e of engine.step(st, [])) if (e.type === 'message') said.push(e.text);
+    expect(said.filter((s) => s.endsWith('gains a level.')).length).toBe(1);
+    expect(c[0x131]!).toBeGreaterThan(before[1]!);
+    expect(hp()).toBeGreaterThan(before[2]!);
+  });
+
   it('saves and restores to the same bytes and the same run', () => {
     const { game, engine } = load();
     const st = engine.newGame(game, 7, GO);

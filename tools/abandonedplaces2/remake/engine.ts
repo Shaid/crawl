@@ -10,23 +10,24 @@
  *
  * Not in yet: thrown and shot weapons, spells, using or eating things, what the game does when all are dead. What the game does to the
  * generator's characters before the first step is taken from its recompute chain (code, not traced whole). Places the game shows as pictures (levels 28 and up) are not run.
- * The 100 ms frame is assumed.
  */
 import type { Engine, FileSet } from '../../remake/engine';
 import { Ap2World, type Party } from '../amiga/world.ts';
-import { advance, derive, FIELD, SAVE_BLOCK, THING_BYTES } from '../amiga/records.ts';
+import { advance, derive, DESC_BYTES, FIELD, SAVE_BLOCK, THING_BYTES } from '../amiga/records.ts';
 import { CHARACTER_HP, monsterFrame } from '../amiga/monsters.ts';
 import { HANDS, COOLDOWN, recover, strike } from '../amiga/combat.ts';
 import { chestAhead, chestClose, chestOpen, chestSwap, floorClick, gearPlace, gearSwap, GEAR_PLACES, CHEST_SLOTS, packOffset, PACK_PLACES, packSwap, SAY_THING } from '../amiga/items.ts';
 import { adjust, cycle, generator, nameOf, ready, remaining, setName, startingParty, type Generator } from '../amiga/chargen.ts';
 import { decodeLevel, itemChain, type ApLevel } from '../amiga/view-model.ts';
+import { handIcon, type PackedArt, type ScreenMember } from '../amiga/screen.ts';
+import { references, WORN } from '../amiga/sheet-screen.ts';
 import { plainText, type Messages } from '../amiga/messages.ts';
 
 /** `walker/levels.json` (export-walker.ts) */
 export type Ap2LevelJson = Parameters<typeof decodeLevel>[0] & { id: number; raw: string; set: number; theme: number };
 export interface Ap2WorldJson { programs: string; items: string; itemDesc: string; random: string; main: { at: number; b64: string }[] }
 export interface Ap2EngineJson {
-  messages: Messages[]; newGame: string; main: { at: number; b64: string }[];
+  art: PackedArt; messages: Messages[]; newGame: string; main: { at: number; b64: string }[];
   chargen: { tables: { at: number; b64: string }[]; names: string; abilities: string[] };
 }
 export interface Ap2Data { levels: Ap2LevelJson[]; world: Ap2WorldJson; engine: Ap2EngineJson }
@@ -75,7 +76,12 @@ export interface Ap2View {
   create: { name: string; abilities: number[]; left: number }[] | null; abilityNames: string[];
   /** marching order: the party index at each position */
   order: number[]; dead: boolean;
-  held: string; chest: string[] | null; gear: { types: string; name: string }[]; pack: string[];
+  held: string; heldIcon: number | null;
+  /** for the game's own screen (`screen.ts`, `sheet-screen.ts`): the party by marching position, and of the open sheet */
+  members: ScreenMember[]; record: Uint8Array | null;
+  /** by `gear` index: the icon worn there and which of the sheet's eight places shows it */
+  wornIcons: (number | null)[]; wornAt: number[]; packIcons: (number | null)[];
+  chest: string[] | null; gear: { types: string; name: string }[]; pack: string[];
 }
 
 /** The game's floor click rectangles (of its view region table at 0x14BF8, entries 4..7). */
@@ -92,7 +98,14 @@ export function itemName(st: Ap2State, thing: number): string {
 
 /** dungeon files; higher level numbers are places the game handles apart */
 export const LEVELS = 28;
-export const FRAME_MS = 100;
+/**
+ * One pass of the game's main loop. A pass that draws the view waits until 6 interrupt ticks have gone by
+ * since the last (main 0x67C2; the tick is taken to be the PAL vertical blank), so 120 ms is the shortest
+ * the loop runs; a slow machine may take longer, and with a sheet open the game does not wait.
+ */
+export const FRAME_MS = 120;
+/** every so many passes each character's level and hit points are worked out again (scheduler entry 0xB486) */
+const RECOMPUTE_EVERY = 5;
 const HUNK = 0x20;
 const b64 = (a: Uint8Array): string => { let s = ''; for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]!); return btoa(s); };
 const unb64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -248,6 +261,18 @@ function command(st: Ap2State, ev: Ap2Event[], c: Ap2Cmd): void {
   } else if (c.kind === 'click') click(st, ev);
 }
 
+/** 0x10442 for every character: derived values, and a level gained from experience with its die. */
+function recompute(st: Ap2State, ev: Ap2Event[]): void {
+  const files = { main: st.game.main, items: st.items, itemDesc: st.game.itemDesc };
+  for (const c of st.party.characters) {
+    const level = rd(c, FIELD.level);
+    derive(files, c);
+    st.party.rnd = advance(files, c, st.game.random, st.party.rnd);
+    // the wording is the remake's
+    if (rd(c, FIELD.level) > level) say(st, ev, { type: 'message', text: `${nameOf(c)} gains a level.` });
+  }
+}
+
 export function step(st: Ap2State, cmds: Ap2Cmd[]): Ap2Event[] {
   const ev: Ap2Event[] = [];
   const p = st.party;
@@ -261,11 +286,37 @@ export function step(st: Ap2State, cmds: Ap2Cmd[]): Ap2Event[] {
       }
     });
     recover(p.characters);
+    if (st.frame % RECOMPUTE_EVERY === 0) recompute(st, ev);
     if (partyDead(p)) say(st, ev, { type: 'message', text: DEAD_MESSAGE });
   }
   st.frame++;
   if (before !== `${st.level},${p.x},${p.y},${p.facing}`) ev.push({ type: 'moved' });
   return ev;
+}
+
+/** The icon of a thing on the game's screen. */
+function iconOf(st: Ap2State, thing: number): number | null {
+  if (!thing) return null;
+  return handIcon(thing, rd(st.game.itemDesc, DESC_BYTES * rd(st.items, THING_BYTES * thing) + 2), 0);
+}
+/** Which of the sheet's places (main 0x2036) shows the record offset `offset`. */
+function wornAt(main: Uint8Array, offset: number): number {
+  for (let i = 0; i < WORN.length; i++) if (rd(main, HUNK + 0x2036 + 4 * i) === offset) return rd(main, HUNK + 0x2036 + 4 * i + 2) - 39;
+  return -1;
+}
+function screenMember(st: Ap2State, c: Uint8Array): ScreenMember {
+  const hand = (side: 0 | 1): number => iconOf(st, rd(c, HANDS[side])) ?? handIcon(0, 0, side);
+  const g = (now: number, max: number) => ({ now: rd(c, now), max: rd(c, max) });
+  return {
+    head: rd(c, 0), dead: !rd(c, CHARACTER_HP), hands: [hand(0), hand(1)], busy: [!!rd(c, COOLDOWN[0]), !!rd(c, COOLDOWN[1])],
+    gauges: [g(0x126, 0x110), g(0x124, 0x10e), g(0x122, 0x10c), g(0x11e, 0x108)],
+  };
+}
+function sheetRecord(st: Ap2State): Uint8Array | null {
+  if (st.sheet === null) return null;
+  const record = st.party.characters[st.sheet]!.slice();
+  references(st.game.main, record);
+  return record;
 }
 
 export function view(st: Ap2State): Ap2View {
@@ -293,7 +344,12 @@ export function view(st: Ap2State): Ap2View {
     create: st.create ? st.party.characters.map((c) => ({ name: nameOf(c), abilities: [0, 1, 2, 3, 4].map((a) => rd(c, FIELD.abilityBase + 2 * a)), left: remaining(st.game.generator, c) })) : null,
     abilityNames: st.game.data.engine.chargen.abilities,
     order: st.party.order.slice(), dead: !st.create && partyDead(st.party),
-    held: itemName(st, st.party.held),
+    held: itemName(st, st.party.held), heldIcon: iconOf(st, st.party.held),
+    members: st.party.order.map((i) => screenMember(st, st.party.characters[i]!)),
+    record: sheetRecord(st),
+    wornIcons: st.sheet === null ? [] : Array.from({ length: GEAR_PLACES }, (_, i) => iconOf(st, rd(st.party.characters[st.sheet!]!, gearPlace(w, i).offset))),
+    wornAt: Array.from({ length: GEAR_PLACES }, (_, i) => wornAt(st.game.main, gearPlace(w, i).offset)),
+    packIcons: st.sheet === null ? [] : Array.from({ length: PACK_PLACES }, (_, i) => iconOf(st, rd(st.party.characters[st.sheet!]!, packOffset(w, i)))),
     chest: st.chest && Array.from({ length: CHEST_SLOTS }, (_, i) => itemName(st, rd(st.chest!, 2 * i))),
     gear: st.sheet === null ? [] : Array.from({ length: GEAR_PLACES }, (_, i) => {
       const place = gearPlace(w, i);
@@ -348,9 +404,9 @@ export function makeAp2Engine(game: Ap2Game | null): Engine<Ap2Game, Ap2State, A
       { area: 'plates, switches, levers, programs', grade: 'harness', note: 'no missile flight' },
       { area: 'floor, chests, item places', grade: 'harness' },
       { area: 'messages', grade: 'harness', note: 'the splitter; the box they are drawn in is the shell\'s' },
-      { area: 'frame rate', grade: 'hyp' },
+      { area: 'frame rate and timers', grade: 'code', note: '6 ticks a pass at least; level every 5 passes' },
       { area: 'party generator, level and hit points', grade: 'harness', note: 'the hand-over to the game is by its code' },
-      { area: 'monsters: movement, watching, attacks, death', grade: 'harness', note: 'the 2-frame interval is by the scheduler table' },
+      { area: 'monsters: movement, watching, attacks, death', grade: 'harness', note: 'every second pass, by the scheduler table' },
       { area: 'the party\'s blows with close weapons and bare hands', grade: 'harness' },
       { area: 'thrown and shot weapons, using things, spells, missile flight, party death', grade: 'open' },
     ],
