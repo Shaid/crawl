@@ -35,7 +35,7 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
     c.drawImage(small, x, y, w, h);
   };
   // the game's button records, read by the screen layout through the view
-  let buttons: EotbView['buttons'] = [];
+  let buttons: EotbView['buttons'] = [], naming = false;
   const full = () => ctx.canvas.width / 320;
   return {
     render(view) {
@@ -44,12 +44,20 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
       if (set === undefined) load(v.wallSet);
       if (!set) return;
       buttons = v.buttons;
-      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.members, v.page, v.held, v.book, v.pick, v.log, v.walls.join(''), v.vmp.join('')]);
+      naming = v.create?.portrait !== undefined;
+      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.members, v.page, v.held, v.book, v.pick, v.camp, v.create, v.swap, v.info, v.log, v.walls.join(''), v.vmp.join('')]);
       if (key === last) return;
       last = key;
       if (!gfx) { put(drawView(v, set, null), 28, 10, 264, 180, []); return; }
       const { image, texts } = drawScreen(v, set, gfx, i => buttons[i]!);
       put(image, 0, 0, 320 * full(), 200 * full(), texts);
+    },
+    key(e) {
+      // a new member's name is typed: letters and Backspace go to it instead of the walking keys
+      if (!naming || e.code === 'Enter' || e.code.startsWith('Arrow') || e.code === 'Escape' || !e.key) return false;
+      if (e.key !== 'Backspace' && e.key.length !== 1) return false;
+      if (e.type === 'down') ctx.command({ kind: 'name-key', key: e.key });
+      return true;
     },
     pointer(e) {
       if (e.type !== 'down') return;

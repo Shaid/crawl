@@ -425,7 +425,7 @@ const dispel: Cast = g => {
 const CAST: Record<number, Cast> = {
   1: g => {                                                                      // armor
     const c = targetPtr(g), mod = (g.u16(0x349e + 2 * g.s8(c + 0x15)) << 16) >> 16;
-    if (g.s8(c + 0x1d) <= mod + 6) { say(g, 'msg.noEffect', g.u8(V.target)); return; }
+    if (g.s8(c + 0x1d) <= mod + 6) { say(g, 'msg.armorHigh', g.u8(V.target)); return; }
     g.w8(c + 0xdf, mageLevel(g, caster(g)) + 8);
     acUpdate(g, g.s8(V.target));
   },
@@ -507,7 +507,7 @@ const CAST: Record<number, Cast> = {
   29: detect,
   30: g => { orEffect(g, targetPtr(g), 0x200); lasting(g, spellNo(g), 0, 3, 1); },                 // protection from evil
   31: g => {                                                                     // aid
-    if (!fit(g, g.s8(V.target), 3)) { say(g, 'msg.noEffect', g.u8(V.target)); return; }
+    if (!fit(g, g.s8(V.target), 3)) { say(g, 'msg.aidFails', g.u8(V.target)); return; }
     const c = targetPtr(g);
     orEffect(g, c, 0x40);
     const r = roll(g, 1, 8, 0);
@@ -653,7 +653,7 @@ export function cast(g: Game, n: number, hand: number): 'done' | 'target' | 'no'
   if (kind & 2) {
     const h0 = g.u16(c + 0x77), h1 = g.u16(c + 0x79);
     if (h0 && h1) { say(g, 'msg.handsFull', by); return 'no'; }
-    if (conjured(h0) || conjured(h1)) { say(g, 'msg.handsFull', by); return 'no'; }
+    if (conjured(h0) || conjured(h1)) { say(g, 'msg.twoActive', by); return 'no'; }
   }
   if (g.u16(V.scroll)) consume(g, by, hand);
   else useMemorised(g, g.u16(0xdd14), g.s8(0xdde2), g.s8(0xa9c5));

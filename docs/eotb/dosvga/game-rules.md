@@ -263,3 +263,32 @@ wash: the original passes a recolour table to the graphics driver, which is not 
 **In the engine** (*code*): right click on a book or holy symbol opens the memorised spells at the original's buttons; scrolls
 and wands cast from the hand; monsters cast; effects expire; armour class is recomputed after equipment moves. Spell messages
 are still the remake's words. Nothing memorises spells until there is a camp, so a party has only what its saved game holds.
+
+## 14. Round 6: camp, messages, creation, force door (*harness* unless marked)
+
+**Camp** (`camp.ts`, `rules_oracle/camp.py`, vectors `camp-{name,who,window,scribe,rest}`): item names
+(1bd2:05b5), who may memorise / pray / scribe (62a9:0416), the memorise window (62a9:097a / 00dd / 025d), scribing
+(62a9:1691) and resting (6b9b:0000).
+
+- Resting gives one spell a step; a spell of level n needs n-1 further steps. An hour is 6 steps and adds 0x7ff8 to
+  the clock. A poisoned member loses 10 an hour. Every 8 hours: 1 hit point, the paladin's healing returns. A
+  starving member (food 0) loses 1 every 24 hours. Healers use healing spells themselves when the player agrees.
+- The ring test that would take food while camping (`< 0`) can never pass: camping costs no food.
+- Monsters nearby stop the rest (code and harness); the engine's camp is closed then.
+
+**Character creation** (`create.ts`, `rules_oracle/chargen.py`, synthetic tables). The two menu limits are *code*, not harnessed: classes offered = race mask
+(DS:6081), paladin withheld beside an evil member; alignments = class mask (DS:6099), evil withheld beside a paladin.
+The roll is four d6 without the lowest, plus race adjustment, clamped to the class and race limits; a fighter type with
+strength 18 gets a percentile. Hit points are 1a72:01ae. Starting gear (6000:26c6), the mages' book `0x26c`
+(6000:280d), current = maximum (6000:284a, *code*). The menu screens' layout is the remake's; the game's editor for
+single abilities is not ported.
+
+**Force door** (222e:0325, special type 5): the strongest member who is up rolls 1d20 against the table at DS:59B0
+by strength. As compiled, the comparison of two members adds the standing best's percentile to both. Special type 6
+(a door with no button) stays shut and says so.
+
+**Messages and font** (*code*): the far message list at image 0x20030, data-segment formats read at run time, game
+font `FONT6.FNT` with its drop shadow (182c:0898). A struck monster is drawn all colour 15 (679a:0fec).
+
+**Name swap** (1acd:02a8, *code*): press one name, then another; the records change places and the second stands
+highlighted. The second side of the inventory page shows the game's labels with the remake's layout.

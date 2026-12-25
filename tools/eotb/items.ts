@@ -301,3 +301,26 @@ export function nicheClick(g: Game, block: number, side: number, run: Run): numb
   } else g.call('msg.doesNotFit');
   return 1;
 }
+
+/**
+ * 1bd2:05b5: what an item is called. An identified item with a name of its own shows that; one without is named by
+ * its type's use and its value ("+1", a scroll's spell, a ring of ...). The words and formats are the program's.
+ */
+export function itemTitle(g: Game, id: number, name: (i: number) => string): string {
+  const r = itemAt(g, id);
+  if (!(r.flags & 0x40)) return name(r.nameUnid);
+  if (name(r.name)) return name(r.name);
+  const text = (at: number) => { let t = ''; for (let i = at; g.u8(i) && t.length < 60; i++) t += String.fromCharCode(g.u8(i)); return t; };
+  const fill = (at: number, ...args: (string | number)[]) => { let n = 0; return text(at).replace(/%[sd]/g, () => String(args[n++] ?? '')); };
+  const row = (at: number, n: number) => { for (let i = 0; i < n; i++) { while (g.u8(at)) at++; at++; } return text(at); };
+  const unnamed = name(r.nameUnid), v = r.value;
+  switch (g.u8(I.types + 16 * r.type + 0xe) & 0x7f) {
+    case 0: case 1: case 2: case 3: return !v ? unnamed : v < 0 ? fill(0x3926, unnamed, v) : fill(0x3933, unnamed, v);
+    case 9: return fill(0x3965, text(0x393a), text(g.u16(0x1278 + 4 * v)));
+    case 10: return fill(0x3965, text(0x3946), text(g.u16(0x12e0 + 4 * v)));
+    case 14: return fill(0x3965, text(0x3959), row(0x37e1, v));
+    case 16: return fill(0x3965, text(0x3954), row(0x37b4, v));
+    case 18: return fill(0x3965, text(0x3960), row(0x3837, v));
+    default: return unnamed;
+  }
+}

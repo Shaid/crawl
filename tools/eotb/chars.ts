@@ -160,7 +160,7 @@ function threshold(g: Game, cls: number, i: number, level: number): number {
 }
 
 /** 1a72:01ae: the hit points a level brings; `gain` says which of the class places advanced */
-function levelHits(g: Game, cls: number, con: number, gain: [number, number, number]): number {
+export function levelHits(g: Game, cls: number, con: number, gain: [number, number, number]): number {
   const [a, b, c] = gain;
   const die = (t: number) => g.s8(t + cls);
   const roll = (n: number, t: number) => (g.roll(n, die(t) & 0xff, 0) << 16) >> 16;

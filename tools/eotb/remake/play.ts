@@ -144,6 +144,10 @@ export type Press =
   | { kind: 'slot'; slot: number }
   | { kind: 'close' }
   | { kind: 'eat' }
+  | { kind: 'camp' }
+  /** a member's name box (two presses swap places) and the inventory page's other side */
+  | { kind: 'name'; char: number }
+  | { kind: 'info' }
   | { kind: 'other-char'; delta: -1 | 1 }
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' }
   | { kind: 'turn'; dir: 'left' | 'right' };
@@ -181,6 +185,7 @@ const MOVES: [number, Press][] = [
  */
 export function pressAt(g: Game, x: number, y: number, page: boolean, right = false): Press | null {
   for (const [i, p] of MOVES) if (inside(g, i, x, y)) return p;
+  if (inside(g, 5, x, y)) return { kind: 'camp' };
   for (const i of range(6, 9)) {
     const r = inside(g, i, x, y);
     // 1acd:0644: the two places ahead exist where the face of the square ahead has flag 1, 2 or 8; otherwise the press is for the wall
@@ -192,11 +197,13 @@ export function pressAt(g: Game, x: number, y: number, page: boolean, right = fa
   if (page) {
     for (const i of [...range(22, 46), 85, 86]) { const r = inside(g, i, x, y); if (r) return { kind: 'slot', slot: r.arg }; }
     if (inside(g, 49, x, y)) return { kind: 'close' };
+    if (inside(g, 48, x, y)) return { kind: 'info' };           // the page's corner button
     if (inside(g, 47, x, y)) return { kind: 'eat' };            // the plate (1acd:08d1)
     if (inside(g, 60, x, y)) return { kind: 'other-char', delta: -1 };
     if (inside(g, 61, x, y)) return { kind: 'other-char', delta: 1 };
     return null;
   }
+  for (const i of [...range(18, 21), 83, 84]) { const r = inside(g, i, x, y); if (r) return { kind: 'name', char: r.arg }; }
   for (const i of [...range(10, 13), 79, 80]) { const r = inside(g, i, x, y); if (r) return { kind: 'open', char: r.arg }; }
   for (const i of [...range(14, 17), 81, 82]) {
     const r = inside(g, i, x, y);

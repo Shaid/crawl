@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 PY=${EOB_PY:-$(pwd)/../../mm2/rules_oracle/.venv/bin/python}
-for spec in rand:100 roll:300 pass_:400 move:400 turn:40 door:600 click:600 vm:1040; do
+for spec in rand:100 roll:300 pass_:400 move:400 turn:40 door:600 click:600 vm:1040 force:400; do
   IFS=: read -r unit n <<<"$spec"
   $PY oracle.py $unit vectors/$unit.json.gz $n
 done
@@ -16,3 +16,5 @@ $PY chars.py
 $PY missiles.py
 $PY revisit.py
 $PY spells.py
+$PY camp.py
+$PY chargen.py

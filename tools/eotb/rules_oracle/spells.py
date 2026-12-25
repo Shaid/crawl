@@ -90,10 +90,10 @@ def u_cast(r):
 
 def u_target(r):
     p, party, n = world(r)
-    ch, spell, to = r.randrange(6), r.choice([1, 8, 12, 27, 30, 31, 34, 37, 40, 42, 45, 48, 49]), r.choice([0, 1, 2, 3, 4, 5, 0xff])
+    ch, spell, to = r.randrange(6), r.choice([1, 8, 12, 22, 27, 30, 31, 34, 36, 37, 40, 42, 45, 48, 49]), r.choice([0, 1, 2, 3, 4, 5, 0xff])
     ch_setup(r, p, ch)
-    p += [poke(0xefb8, spell), poke(0xe038, to), poke(0xefba, *le([0xf0b, 0x127f, 0x131a, 0x1b20, 0x1b5a, 0x1ba3, 0x1c75, 0x1ddf, 0x1ecc, 0x1f0b, 0x1fd2, 0x2050, 0x21bc][
-        [1, 8, 12, 27, 30, 31, 34, 37, 40, 42, 45, 48, 49].index(spell)]), *le(0x1ef3))]
+    p += [poke(0xefb8, spell), poke(0xe038, to), poke(0xefba, *le([0xf0b, 0x127f, 0x131a, 0x1b20, 0x1b5a, 0x1ba3, 0x1c75, 0x1ddf, 0x1ecc, 0x1f0b, 0x1fd2, 0x2050, 0x21bc, 0x1865, 0x131a][
+        [1, 8, 12, 27, 30, 31, 34, 37, 40, 42, 45, 48, 49, 22, 36].index(spell)]), *le(0x1ef3))]
     return dict(addr='1ef3:08cf', args=[0xe000, oracle.DS], pokes=p, port=['castOn', to])
 
 def u_scroll(r):

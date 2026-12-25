@@ -10,6 +10,7 @@ import type { Facing } from '../view-model.ts';
 import type { EotbView } from './engine';
 import type { Gfx } from './levels';
 import { BOOK, shrunk } from './play.ts';
+import { CAMP_PANEL } from './camp-screen.ts';
 
 export interface WallSetJson { numTiles: number; palette: [number, number, number][]; tiles: number[][]; /** the tiles in the walls' colours (absent in older extractions) */ wallTiles?: number[][]; vmp: { header: number; backdrop: [number, boolean, boolean][][]; wallTiles: [number, boolean, boolean][][] } }
 export interface WallSet { vcn: VcnData; vmp: VmpData; palette: [number, number, number][] }
@@ -37,8 +38,8 @@ function blit(out: Image, set: WallSet, page: Uint8Array | undefined, src: Rect,
       const c = page[(src.y + j) * 320 + src.x + (mirror ? src.w - 1 - i : i)] ?? 0;
       if (!c && !solid) continue;
       const rgb = set.palette[c] ?? [0, 0, 0];
-      // a monster that was hit flashes: the original recolours it through a driver table, here it is washed out
-      out.data.set([...(flash ? rgb.map(v => (v + 2 * 255) / 3) : rgb), 255], (ty * out.width + tx) * 4);
+      // a monster that was hit flashes: every colour of its picture becomes colour 15 (679a:0fec, table DS:1CD3)
+      out.data.set([...(flash ? set.palette[15] ?? rgb : rgb), 255], (ty * out.width + tx) * 4);
     }
   }
 }
@@ -84,6 +85,36 @@ export function drawView(v: EotbView, set: WallSet, gfx: Gfx | null = null): Ima
   return out;
 }
 
+/** break at spaces into lines of at most `width` characters */
+export function wrap(s: string, width: number): string[] {
+  const out: string[] = [];
+  for (const word of s.split(' ')) {
+    const last = out[out.length - 1];
+    if (last !== undefined && last.length + 1 + word.length <= width) out[out.length - 1] = `${last} ${word}`;
+    else out.push(word);
+  }
+  return out;
+}
+
+/**
+ * A line in the game's font (`.FNT`: u16 size - 2, 128 glyph offsets, then height and width, one byte a row). Light text
+ * has the game's drop shadow of colour 12 to the left and below (182c:0898); dark text is that colour alone.
+ */
+export function write(out: Image, set: WallSet, font: Uint8Array, t: Text): void {
+  const height = font[258]!, width = font[259]!;
+  const put = (dx: number, dy: number, colour: number) => {
+    const rgb = set.palette[colour] ?? [0, 0, 0];
+    for (let i = 0; i < t.s.length; i++) {
+      const c = t.s.charCodeAt(i) & 127, at = font[2 + 2 * c]! | (font[3 + 2 * c]! << 8);
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const px = t.x + dx + i * width + x, py = t.y + dy + y;
+        if ((font[at + y]! & (128 >> x)) && px >= 0 && px < out.width && py >= 0 && py < out.height) out.data.set([...rgb, 255], (py * out.width + px) * 4);
+      }
+    }
+  };
+  if (t.light) { put(-1, 0, 12); put(0, 1, 12); put(-1, 1, 12); put(0, 0, 15); } else put(0, 0, 12);
+}
+
 /** the play screen: RGBA 320 x 200 and the lines of text over it */
 export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: number) => Rect): { image: Image; texts: Text[] } {
   const out: Image = { width: 320, height: 200, data: new Uint8ClampedArray(320 * 200 * 4) };
@@ -108,12 +139,15 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
       // the food bar, the remake's own: 64 pixels for a full stomach
       for (let j = 0; j < 5; j++) for (let i = 0; i < 64; i++) out.data.set(i < (m.food * 64) / 100 ? [60, 170, 60, 255] : [40, 40, 60, 255], ((26 + j) * 320 + 248 + i) * 4);
     }
-    v.page.icons.forEach((n, slot) => { if (slot < 25) { const r = rect(22 + slot); icon(n, r.x, r.y); } });
+    if (v.info) {                                          // the other side: the panel's lines are the remake's layout
+      for (let j = 36; j < 148; j++) for (let i = 178; i < 318; i++) out.data.set([60, 52, 44, 255], (j * 320 + i) * 4);
+      v.info.forEach((s, i) => texts.push({ x: 182, y: 40 + 9 * i, s: s.slice(0, 22), light: true }));
+    } else v.page.icons.forEach((n, slot) => { if (slot < 25) { const r = rect(22 + slot); icon(n, r.x, r.y); } });
   } else {
     v.members.forEach((m, c) => {
       if (!m || c > 3) return;                           // the screen of a party of four
       const name = rect(18 + c), face = rect(10 + c), hand = rect(14 + c);
-      texts.push({ x: name.x + 2, y: name.y + 1, s: m.name }, { x: face.x, y: face.y + 34, s: `HP ${m.hp}/${m.max}` });
+      texts.push({ x: name.x + 2, y: name.y + 1, s: v.swap?.char === c ? v.swap.word : m.name }, { x: face.x, y: face.y + 34, s: `HP ${m.hp}/${m.max}` });
       portrait(m.portrait, face.x, face.y);
       icon(m.hands[0], hand.x + 8, hand.y);
       icon(m.hands[1], hand.x + 8, hand.y + 16);
@@ -146,6 +180,20 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
     fill(c, [50, 44, 80, 255]);
     texts.push({ x: c.x + 30, y: c.y - 1, s: 'close', light: true });
   }
-  v.log.slice(-2).forEach((s, i) => texts.push({ x: 6, y: 179 + 7 * i, s: s.slice(0, 62), light: true }));
-  return { image: out, texts };
+  const window = v.create ?? v.camp;
+  if (window) {                                          // the camp's and the creation's window: the remake's frame around the game's words
+    const fill = (x: number, y: number, w: number, h: number, c: number[]) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) out.data.set(c, (j * 320 + i) * 4); };
+    fill(CAMP_PANEL.x, CAMP_PANEL.y, CAMP_PANEL.w, CAMP_PANEL.h, [60, 52, 44, 255]);
+    window.title.forEach((s, i) => texts.push({ x: 6, y: 4 + 8 * i, s, light: true }));
+    if (window.portrait !== undefined) portrait(window.portrait, 140, 4);
+    window.lines.forEach((l, i) => {
+      const y = (window.top ?? CAMP_PANEL.top) + CAMP_PANEL.step * i;
+      fill(4, y, CAMP_PANEL.w - 8, CAMP_PANEL.step - 1, i === window.cursor ? [90, 74, 40, 255] : [30, 26, 22, 255]);
+      texts.push({ x: 8, y: y + 1, s: l.text, light: true });
+    });
+  }
+  v.log.flatMap(s => wrap(s, 38)).slice(-3).forEach((s, i) => texts.push({ x: 6, y: 179 + 7 * i, s, light: true }));
+  if (!gfx.font) return { image: out, texts };
+  for (const t of texts) write(out, set, gfx.font, t);
+  return { image: out, texts: [] };
 }

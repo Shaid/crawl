@@ -32,7 +32,7 @@ describe.skipIf(!have)('EOB1 engine on the retail files', () => {
   });
 
   it('starts on level 1; walls stop the party; turning goes round', () => {
-    const st = eng.newGame(world(), 1);
+    const st = eng.newGame(world(), 1, { party: 'save' });
     const v = eng.view(st);
     expect([v.level, v.wallSet, v.facing]).toEqual([1, 'brick', 0]);
     const seen: string[] = [];
@@ -63,7 +63,7 @@ describe.skipIf(!have)('EOB1 engine on the retail files', () => {
   }, 120_000);
 
   it('a wall switch from the level data opens a door over several ticks', () => {
-    const st = eng.newGame(world(), 1, { block: 461, dir: 0 });
+    const st = eng.newGame(world(), 1, { block: 461, dir: 0, party: 'save' });
     const walls = () => eng.view(st).walls.join();
     const before = walls();
     play(st, [{ kind: 'click' }]);
@@ -167,7 +167,7 @@ describe.skipIf(!have)('EOB1 engine on the retail files', () => {
   });
 
   it('a script message reaches the event list with its text', () => {
-    const st = eng.newGame(world(), 1);
+    const st = eng.newGame(world(), 1, { party: 'save' });
     const ev = play(st, [{ kind: 'click' }]);
     expect(ev.some(e => e.type === 'message' && e.text.length > 10)).toBe(true);
   });
@@ -191,7 +191,7 @@ describe.skipIf(!have)('EOB1 engine on the retail files', () => {
   });
 
   it('level change: a level keeps its doors when the party comes back', () => {
-    const st = eng.newGame(world(), 1, { block: 461, dir: 0 });
+    const st = eng.newGame(world(), 1, { block: 461, dir: 0, party: 'save' });
     play(st, [{ kind: 'click' }], 60);
     const walls = eng.view(st).walls.join();
     const go = (level: number) => { st.g.host.call('level.store', [st.g.u16(A.level)]); st.g.host.call('level.load', [level]); };
@@ -203,7 +203,7 @@ describe.skipIf(!have)('EOB1 engine on the retail files', () => {
   });
 
   it('the first view draws', () => {
-    const st = eng.newGame(world(), 1);
+    const st = eng.newGame(world(), 1, { party: 'save' });
     const v = eng.view(st);
     const set = parseWallSet(wallSet(paks.get('BRICK.VCN')!, paks.get('BRICK.VMP')!, paks.get('BRICK.PAL')!));
     const p = drawView(v, set);
@@ -222,7 +222,7 @@ describe.skipIf(!have)('EOB1 engine with items and pictures', () => {
   const slotsFull = (v: ReturnType<typeof eng.view>) => v.page!.icons.filter(n => n !== null).length;
 
   it.skipIf(!names.includes('EOBDATA.SAV'))('takes the party of the saved game', () => {
-    const v = eng.view(eng.newGame(world(), 1));
+    const v = eng.view(eng.newGame(world(), 1, { party: 'save' }));
     expect(v.party).toBe('save');
     expect(v.members.filter(Boolean).length).toBeGreaterThanOrEqual(4);
     expect(v.buttons[14]).toMatchObject({ x: 216, y: 10 });
@@ -234,7 +234,7 @@ describe.skipIf(!have)('EOB1 engine with items and pictures', () => {
   });
 
   it('an item goes from a slot to the pointer, to the floor and back; presses reach the same routines', () => {
-    const st = eng.newGame(world(), 1);
+    const st = eng.newGame(world(), 1, { party: 'save' });
     eng.step(st, [{ kind: 'open', char: 0 }]);
     const before = slotsFull(eng.view(st));
     expect(before).toBeGreaterThan(0);
@@ -260,7 +260,7 @@ describe.skipIf(!have)('EOB1 engine with items and pictures', () => {
   it('every level draws from all four directions; every shape the draw calls name has a picture', () => {
     let shapes = 0, missing = 0, doorsSeen = 0;
     for (let level = 1; level <= 12; level++) {
-      const st = eng.newGame(world(), 1, { level });
+      const st = eng.newGame(world(), 1, { level, party: 'save' });
       for (let b = 0; b < 1024; b += 3) {
         for (let d = 0; d < 4; d++) {
           st.g.w16(A.party, b);
@@ -283,7 +283,7 @@ describe.skipIf(!have)('EOB1 engine with items and pictures', () => {
   }, 240_000);
 
   it('the play screen composes', () => {
-    const st = eng.newGame(world(), 1);
+    const st = eng.newGame(world(), 1, { party: 'save' });
     const v = eng.view(st);
     const set = parseWallSet(wallSet(paks.get('BRICK.VCN')!, paks.get('BRICK.VMP')!, paks.get('BRICK.PAL')!));
     const { image, texts } = drawScreen(v, set, parseGfx(g!), i => v.buttons[i]!);

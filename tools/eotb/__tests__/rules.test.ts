@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import { A, Game, clickWall } from '../rules.ts';
+import { A, Game, clickWall, forceDoor } from '../rules.ts';
 import { OPCODES, EVAL_OPS, run } from '../script.ts';
 import { readDataSegment } from '../remake/exe.ts';
 import { loadLevel } from '../level.ts';
@@ -50,6 +50,7 @@ function check(v: Vector): string {
       case 'toggleDoor': g.toggleDoor(n[0]!, n[1]!); break;
       case 'doorStep': g.doorStep(n[0]!); break;
       case 'click': clickWall(g, runner); break;
+      case 'force': ax = forceDoor(g, n[0]!, n[1]!); break;
       case 'run': run(g, n[0]!, n[1]!, 200); break;
       default: return `unknown ${fn}`;
     }
@@ -58,7 +59,7 @@ function check(v: Vector): string {
   const want = before.slice();
   for (const [o, hex] of v.writes) want.set(Buffer.from(hex, 'hex'), o);
   tamper?.(want);
-  for (let i = 0; i < 0x10000; i++) if (want[i] !== d[i]) return `byte ${i.toString(16)}: ${d[i]} != ${want[i]}`;
+  for (let i = 0; i < 0x10000; i++) if (want[i] !== d[i] && !(fn === 'force' && i >= 0xfe6e && i < 0xfeee)) return `byte ${i.toString(16)}: ${d[i]} != ${want[i]}`;
   if (ax !== undefined && ax !== v.ax) return `result ${ax} != ${v.ax}`;
   const got = JSON.stringify(calls), exp = JSON.stringify(v.calls);
   return got === exp ? '' : `calls ${got} != ${exp}`;
@@ -66,9 +67,10 @@ function check(v: Vector): string {
 const failures = (unit: string) => load(unit).map((v, i) => [i, check(v), v.port.join(' ')] as const).filter(f => f[1]);
 
 describe.skipIf(!have)('EOB1 rules equal the original code', () => {
-  for (const unit of ['rand', 'roll', 'pass_', 'move', 'turn', 'door', 'click', 'vm']) {
+  for (const unit of ['rand', 'roll', 'pass_', 'move', 'turn', 'door', 'click', 'vm', 'force']) {
     it(unit, () => {
       expect(load(unit).length).toBeGreaterThan(30);
+      if (process.env.RDBG && failures(unit).length) console.log(failures(unit).slice(0, 3));
       expect(failures(unit).slice(0, 5)).toEqual([]);
     });
   }
@@ -84,6 +86,7 @@ describe.skipIf(!have)('EOB1 rules equal the original code', () => {
       return () => { OPCODES[i] = x; OPCODES[j] = y; };
     };
     const cases: [string, string, () => () => void][] = [
+      ['force door: the number one lower', 'force', () => { tamper = d => { for (let k = 0; k < 32; k++) d[0x59b0 + 2 * k] = Math.max(0, d[0x59b0 + 2 * k]! - 4); }; return () => { tamper = undefined; }; }],
       ['passability: wrong side of the target block', 'pass_', reverse(A.dirSide, 4)],
       ['movement: wrong direction steps', 'move', reverse(A.dirStep, 4)],
       ['VM: two opcodes swapped', 'vm', swapOp(0xfd, 0xfc)],

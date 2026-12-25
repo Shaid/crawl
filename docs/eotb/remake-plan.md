@@ -55,6 +55,14 @@ spells, a potion and a bow written into a shell slot, since nothing can memorise
 unported call on the level 1 stairs; "In hand:" without a name for a food item. Not started: camp, rest, the game's own
 messages, character creation.
 
+## Round 6 (done)
+
+Camp (menu, rest, memorise, pray, scribe), the game's messages in its own font, the hit flash, item names, character
+creation, force door, name swap and the inventory's second side. A new game in the shell now makes its own party; the
+saved-game party is kept only for tests. Saves are v6. Browser pass with ordinary keys from a new game: create four,
+camp, memorise, pray, rest, switches, fight, cast, take damage, save, load (no console errors). Not seen there: a
+death, scribing, a force door, the name swap, the second inventory side.
+
 ## Rules work list
 
 1. Items: records, block lists, `items.*` routines, niches, plates, pointer / inventory (the most frequent script calls).

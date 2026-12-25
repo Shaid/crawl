@@ -10,6 +10,8 @@ import { parsePak } from './pak.ts';
 import { decompressLCW } from '../lcw.ts';
 import { parseInfLevelData } from '../decode-inf.ts';
 import { monsterPages } from './play.ts';
+import { readDataSegment } from './exe.ts';
+import type { GameText } from './levels.ts';
 
 /** the common Kyra bitmap header: u16 size, u16 type (0 raw, 4 LCW), u32 unpacked size, u16 palette size */
 export function unpack(data: Uint8Array): Uint8Array {
@@ -68,8 +70,19 @@ export function extract(dataDir: string, outDir: string): number {
   for (const s of ['BRICK', 'BLUE', 'DROW', 'GREEN', 'XANATHA']) {
     writeFileSync(join(outDir, 'wallsets', `${s.toLowerCase()}.json`), JSON.stringify(wallSet(need(files, `${s}.VCN`), need(files, `${s}.VMP`), need(files, `${s}.PAL`))));
   }
-  writeFileSync(join(outDir, 'gfx.json'), JSON.stringify(graphics(files)));
+  writeFileSync(join(outDir, 'gfx.json'), JSON.stringify({ ...graphics(files), text: gameText(readFileSync(join(dataDir, 'EOB.EXE'))),
+    font: b64(readFileSync(join(dataDir, 'FONT6.FNT'))) }));
   return LEVELS;
+}
+
+/** where the camp's messages stand in the loaded program (segment 2003 above the load address), and in the data segment */
+const MESSAGES = { at: 0x20030, count: 60 } as const;
+export function gameText(exe: Uint8Array): GameText {
+  const ds = readDataSegment(exe), header = (exe[8]! | (exe[9]! << 8)) * 16;
+  const str = (b: Uint8Array, at: number) => { let t = ''; for (let i = at; b[i]; i++) t += String.fromCharCode(b[i]!); return t; };
+  let p = header + MESSAGES.at;
+  const messages = Array.from({ length: MESSAGES.count }, () => { const t = str(exe, p); p += t.length + 1; return t; });
+  return { messages, prayed: str(ds, 0x7f46), memorised: str(ds, 0x7f55), healed: str(ds, 0x7f67), camped: str(ds, 0x7f93) };
 }
 
 /** the 320 x 200 pages the view and the play screen cut pictures from, the decoration tables and the item files */

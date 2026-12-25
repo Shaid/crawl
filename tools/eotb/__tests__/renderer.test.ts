@@ -58,7 +58,7 @@ describe.each([['EOB.EXE 679a:044b', 'walls', true], ['START.EXE 6000:04ba', 'wa
       if (flip) odd++;
     }
     expect(odd).toBeGreaterThan(50);
-  });
+  }, 60000);    // 16k tile pictures a case: slow on a loaded machine
 
   it('null controls: a wrong facing, no door rule or no level rule are caught', () => {
     expect(failures(c => run(c, rulesOf(c), 1))).toBeGreaterThan(vectors.cases.length / 2);

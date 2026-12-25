@@ -13,10 +13,9 @@ full evidence and paths-tried tables — this file is pointers only.
 | eotb1-level3-maz-4-30-xport | open | `LEVEL3.MAZ` cell (4,30) differs between DOS and Amiga (E/W sides 13/18 vs 3/8); same VMP either way but the door shape set differs (`_wllShapeMap` -1 for 3-7 / 13-17). Which port is canonical for the door shape? | `dosvga/data-structure.md` § MAZ (cross-port note, 2026-11) | 2026-11-18 game-re |
 | eotb-build-cache-migration | deferred:out-of-scope | `data/eotb/amiga/LEVEL1.INF.dec` is a derived file in the original-data zone (nothing references it); should live under `build/cache/` | `audit-2026-11-13.md` finding 11 | 2026-11-18 game-re |
 | eotb1-rules-vm-unrun | open | 9 generated script cases never returned from the original; opcode `FA` monster-move direction is stack garbage | `dosvga/game-rules.md` § 4 | 2026-12-25 game-re |
-| eotb1-remake-party | open | Character creation not started; a saved game gives characters and items only | `dosvga/game-rules.md` § 8, 12 | 2026-12-25 game-re |
-| eotb1-remake-clicks | open | Live button lists and overlap order not traced; force door (special 5), camp, name swap, second inventory page | `dosvga/game-rules.md` § 13 | 2026-12-25 game-re |
-| eotb1-remake-screen | open | The game's fonts, message texts, monsters' hit flash (driver recolour), food bar, pointer sprite, panel layout | `dosvga/game-rules.md` § 13 | 2026-12-25 game-re |
-| eotb1-remake-camp | open | Camp menu, resting, memorising and praying; without it no new spells (not started) | `dosvga/game-rules.md` § 13 | 2026-12-25 game-re |
-| eotb1-remake-special-e6 | open | Script opcode E6 is still an unported call; the level 1 stairs script makes it | `remake-plan.md` | 2026-12-25 game-re |
-| eotb1-remake-hand-name | open | The "In hand:" line showed an empty item name for food taken from a saved party's pack (browser) | `remake-plan.md` | 2026-12-25 game-re |
 | eotb1-remake-shape-cuts | open | Which rectangle each shape number is cut from is read off the loaders, rendered but not compared with the original | `dosvga/game-rules.md` § 9 | 2026-12-25 game-re |
+| eotb1-remake-creation-edit | open | The creation screen's ability editor, the game's own creation pictures and layout | `dosvga/game-rules.md` § 14 | 2026-12-25 game-re |
+| eotb1-remake-clicks | open | Live button lists and overlap order not traced | `dosvga/game-rules.md` § 13 | 2026-12-25 game-re |
+| eotb1-remake-screen | open | Food bar, pointer sprite, the camp's and the character page's own layout | `dosvga/game-rules.md` § 13, 14 | 2026-12-25 game-re |
+| eotb1-remake-special-e6 | open | Script E6: 10 is silent; scenes 0..9 (meetings, sequences) are not ported | `dosvga/game-rules.md` § 14 | 2026-12-25 game-re |
+| eotb1-remake-rest-live | open | A rest runs at once: no passing hours on screen, a key cannot break it off | `dosvga/game-rules.md` § 14 | 2026-12-25 game-re |

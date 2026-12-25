@@ -199,6 +199,26 @@ function stuckDoor(g: Game, block: number, side: number): number {
   if (g.call('hit.door') !== 0 && g.flagsOf(g.wall(block, side)) & 0x20) { g.call('print', 0x5b78, g.dsSeg); return 1; }
   return 0;
 }
+/** 222e:0325: the strongest member on their feet tries the door; the block opens if a die does not pass the strength's number */
+export function forceDoor(g: Game, block: number, side: number): number {
+  if (g.call('hit') === 0 && g.u16(A.clickFlags) === 0x40) return 0;
+  const chr = (c: number) => A.chars + 0xf3 * c, str = (c: number) => g.s8(chr(c) + 0xd), pct = (c: number) => g.s8(chr(c) + 0xf);
+  let best = -1;
+  for (let c = 0; c < 6; c++) {
+    if (!(g.u8(chr(c) + 1) & 1) || g.s8(chr(c) + 0x1b) <= 0) continue;
+    // as compiled the newcomer's strength is taken with the standing one's percentage
+    if (best < 0 || !(str(best) + pct(best) > str(c) + pct(best))) best = c;
+  }
+  if (best < 0) return 1;                                       // the program builds the line and does not show it
+  if (((g.roll(1, 20, 0) << 16) >> 16) <= g.s16(0x59b0 + 2 * g.s8(chr(best) + 0xd))) {
+    g.call('print', 0x5ada, g.dsSeg);
+    const at = g.block(block), open = g.u8(at + side) === 0x1e ? 8 : 0x12;
+    g.w8(at + side, open);
+    g.w8(at + (side ^ 2), open);
+    g.openDoor(block);
+  } else g.call('print', 0x5b0b, g.dsSeg);
+  return 1;
+}
 /** handlers by special type (the game's table at DS:5a18, types 1..10) */
 export const WALL_HANDLERS: Record<number, (g: Game, block: number, side: number, run: Run) => number> = {
   1: (g, b, s) => {   // 222e:04ca door button
@@ -211,10 +231,11 @@ export const WALL_HANDLERS: Record<number, (g: Game, block: number, side: number
   2: (g, b, s, run) => wallScript(g, b, s, 0, run),    // 222e:05df switch: run the block's script
   3: (g, b, s, run) => wallScript(g, b, s, 1, run),    // 222e:0620 switch: next wall picture, then script
   4: (g, b, s, run) => wallScript(g, b, s, -1, run),   // 222e:0678 switch: previous wall picture, then script
+  5: forceDoor,
   6: (g, b, s) => stuckDoor(g, b, s),
 };
 
-/** 222e:0933: click on the wall ahead of the party. Special types 5 (force door) and 10 (niche) are not ported: they go to the host. */
+/** 222e:0933: click on the wall ahead of the party. Special type 10 (niche) is the engine's (`items.nicheClick`). */
 export function clickWall(g: Game, run: Run): number {
   g.w16(A.clickFlags, 0x40);
   const dir = g.u16(A.dir);

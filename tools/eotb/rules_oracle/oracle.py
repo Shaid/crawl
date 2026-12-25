@@ -191,6 +191,18 @@ def u_click(r):
     p = world(r, [t]) + door_state(r, t) + [w16(0xfbca, b), w16(0xfbcc, d), w16(0xefd2, 0x40)]
     return dict(addr='222e:0933', args=[0, 0, 0] , pokes=p, rets=[r.randrange(2) for _ in range(3)], port=['click'])
 
+def u_force(r):
+    """222e:0325 with a made-up strength table and party"""
+    b, side = r.randrange(1024), r.randrange(4)
+    p = world(r, [b]) + door_state(r, b) + [w16(0xefd2, r.choice([0x40, 0x40, 1])), poke(0x8784, *[r.randrange(256) for _ in range(4)]),
+                                             poke(0x59b0, *[v for _ in range(32) for v in (r.choice([0, 2, 5, 10, 18, 25]), 0)])]
+    if r.random() < 0.3:                      # the other sort of stuck wall
+        p.append(poke(BLOCKS + 9 * b + side, 0x1e))
+    for c in range(6):
+        o = 0xf580 + 0xf3 * c
+        p += [poke(o + 1, r.choice([0, 1, 1, 1])), poke(o + 0x1b, r.choice([20, 20, 0, 0xfb])), poke(o + 0xd, r.randint(3, 18)), poke(o + 0xf, r.choice([0, 0, 30, 100]))]
+    return dict(addr='222e:0325', args=[b, side], pokes=p, rets=[r.randrange(2)], port=['force', b, side])
+
 VM_OPS = list(range(0xe6, 0x100))
 
 def le(v):
@@ -324,7 +336,7 @@ def u_vm(r, op=None):
         rets = [r.randrange(1, 60), 0, 0, 0]
     return dict(addr='222e:1da8', args=[b, flags], pokes=p, script=script.hex(), rets=rets, port=['run', b, flags])
 
-UNITS = dict(rand=u_rand, roll=u_roll, pass_=u_pass, move=u_move, turn=u_turn, door=u_door, click=u_click, vm=u_vm)
+UNITS = dict(rand=u_rand, roll=u_roll, pass_=u_pass, move=u_move, turn=u_turn, door=u_door, click=u_click, vm=u_vm, force=u_force)
 
 def main():
     unit, out, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -338,6 +350,8 @@ def main():
         except (UcError, RuntimeError) as e:
             failed += 1
             continue
+        if unit == 'force':   # the unit builds two lines of the game's text in a scratch buffer: they stay out of the file
+            writes = [w for w in writes if not 0xfe6e <= w[0] < 0xfeee]
         v.update(ax=ax, writes=writes, calls=calls)
         vectors.append(v)
     with gzip.GzipFile(out, 'wb', mtime=0) as f:
