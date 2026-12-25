@@ -120,8 +120,13 @@ knocked-out thing and the bursting monster (`dosvga/game-rules.md` § 20). Saves
 ## Round 9: resting (2026-12-26)
 
 Resting hour by hour equals the program on made-up state (`camp.ts`, game-rules section 21); R rests in the remake.
-The status line is shown in capitals, as the program's 6x6 font has it (the line's font is not traced). Camp windows,
+The status line is shown in capitals, as the program's 6x6 font has it (traced in round 10). Camp windows,
 memorising and casting are next.
+
+## Round 10: memorise, pray, scribe (2026-12-26)
+
+The rules equal the program on made-up state (game-rules section 22); no window calls them yet. The message line's font
+is traced to FONT6 by code (section 23). Next: the camp's windows.
 
 ## After that
 

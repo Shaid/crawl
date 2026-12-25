@@ -381,3 +381,34 @@ marked.
 
 Not read or not ported: memorise, pray and scribe (unit `0x65020`), the camp's windows and drawing, save and load from
 the camp.
+
+## 22. Camp: memorise, pray, scribe
+
+Unit at `0x65020`. Port `tools/eotb2/camp-spells.ts`, harness `rules_oracle/camp_spells.py` (850 made-up cases: 250
+choosers, 350 spell windows with key presses, 250 scroll lists; drawing stubbed). **Confirmed** for these cases unless
+marked.
+
+- **Who** (`+0x3E4`): memorise and scribe take class flags `DS:1F9A` & 2, praying & 0x14; the member must be fed and
+  have hit points. A lone candidate is taken without asking and without the two further tests, which otherwise refuse
+  a paladin below level 9 and a mage without a spell book (item type 0x1D).
+- **How many** (`+0x9DF`), eight bytes a level: cleric `DS:0C05`, plus `DS:0C8D` by wisdom - 12 (not below 0) where the
+  level already has one; paladin `DS:0CCD`; mage `DS:0D55`, with levels 4 and 5 doubled by a ring of value 1.
+- **What** may be chosen: a cleric any of 32 spells but the 28th, a paladin the mask `0x0A9BBD1D`, a mage his book.
+  **`+0xD9` is the mage's book**, a 32-bit mask: the window lists by it and scribing sets its bits.
+- **Fields of a spell this unit reads:** its level (one byte a spell in the strings at `DS:0BBB` mage, `DS:0BDC`
+  priest) and its name (far pointers at `DS:1FE1` mage, `DS:2065` priest). It does not read the 25-byte table of
+  section 21.
+- **The window** (`+0x8C` list, keys, `+0x212` write back): left and right change the level, up, down, Home and End the
+  line, Enter takes, 0x42 or 0x69 gives back, one button clears the level. There is a tab for the eighth level, but its
+  code is outside the key table, so only seven levels can be opened. On closing, the list is rewritten ten slots a
+  level: held spells first, then the ones that wait for a rest, negative. A priest's first slot holds spell 29.
+- **Scribe** (`+0x176C`): one scroll (item type 0x22, value the spell + 1) per spell, at most six not yet in the book;
+  copying sets the bit, empties the slot and frees the item (block `0xFFFF`).
+
+Not ported: the camp's windows, main menu, preferences, save and load (**code** not read beyond their places).
+
+## 23. The message line's font
+
+`START.EXE` loads `FONT6.FNT` (name at `DS:2FD6`) into the pointer at `DS:9342`, and the end of start-up makes it the
+current font (`0x18C62`). The camp's messages set it again before they print in window 7. **Code**, not run; that every
+routine which switches to the other font switches back is not checked. `FONT6` has one set of shapes for both cases.
