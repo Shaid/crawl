@@ -28,6 +28,7 @@ import { mkdirSync } from 'node:fs';
 import { exportGoldBoxGlibData } from '../../shared/goldbox-glib-export.ts';
 import { exportGlibCatalog } from '../../shared/goldbox-glib-catalog.ts';
 
+import { exportViewData } from './export-view.ts';
 import { OPCODE_TABLE_GSF } from '../../shared/goldbox-ecl-exe.ts';
 
 const GAME = 'gatewaytothesavagefrontier';
@@ -62,6 +63,7 @@ export async function exportGatewayToTheSavageFrontierData(dataDir: string) {
     eclOptions: { opcodeTable: OPCODE_TABLE_GSF },
   });
   await exportGlibCatalog(GAME, dataDir);
+  exportViewData(dataDir, resolve(`public/assets/${GAME}/${PLATFORM}/view`));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

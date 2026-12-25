@@ -157,3 +157,373 @@ hypothesis), and what the individual ids mean.
 The export now uses the table read from this title's own command handlers
 (`tools/shared/goldbox-ecl-exe.ts`; `docs/goldbox-remake-survey.md`, "Script
 language"). All 24 script blocks walk with 0 unknown opcodes and 0 lost jumps (before: 110 lost). **Correction:** §4's 'v1.1 table unchanged' is wrong for the menus and `32`, `34`, `36`, `40`. 23 of 30 levels now bind a wall set.
+
+## 7. Script address space and character record (2026-12-25)
+
+Harness grade: the game's own read, write and string routines run under Unicorn
+on synthetic memory for every one of the 65,536 addresses
+(`tools/gatewaytothesavagefrontier/oracle/script_mem.py` ->
+`vectors/script-mem.json`), and the port `script-mem.ts` reproduces the values,
+every changed byte and the two outward calls. Control: a map shifted by one
+address or by one record byte fails.
+
+Image addresses below; file offset = image address - 0x10000 + 0x28.
+Routines: read 0x1C1AC, write 0x1CB7A (character part 0x1C798), string write
+0x1CD2C, string read 0x1B9F4, area classifier 0x1B99C.
+
+### 7.1 The blocks
+
+| Script addresses | Cell | Block | Allocated (0x2C27A..0x2C2C6) |
+|------------------|------|-------|------------------------------|
+| 0x4B00..0x4EFF | word | "area" words | 0x800 bytes |
+| 0x7A00..0x7BFF | word | "temp" words | 0x400 bytes |
+| 0x7C00..0x7FFF | word | "party" words, read behind the character fields | 0x800 bytes |
+| 0x8000..0x9DFF | byte | the loaded script block | 0x1E00 bytes |
+| any other | - | named cells, else nothing | - |
+
+The four allocation sizes equal the four ranges exactly.
+
+Quirks, both the game's own:
+- a write of a **string** to 0x7A00..0x7BFF also runs the script-block loop and
+  writes the same bytes 0x600 bytes before that block;
+- an unknown address outside the blocks returns whatever was in the register
+  (the port returns undefined).
+
+### 7.2 Named cells outside the blocks
+
+Globals are given as A4 offsets.
+
+| Address | Read | Write |
+|---------|------|-------|
+| 0x00B1, 0x00FB, 0x00FC | words -0xE36, -0xE34, -0xE32 | ignored |
+| 0x00B8, 0x00B9, 0x03DE | - | words -0xDF2, -0xDF0, -0xDF4 |
+| 0x033D | facing 0/2/4/6 (-0x2802) | - |
+| 0x03B2, 0xC04D | facing / 2 | facing = (value mod 4) x 2, view dirty |
+| 0xC04B, 0xC04C | map x, y | low byte, view dirty |
+| 0xC04E | byte -0x2801 (result of the routine at -0x78DE(a4): wall seen; hypothesis until movement is traced) | - |
+| 0xC04F | byte -0x2800 (result of -0x78D8(a4): square property) | - |
+| 0xC059, 0xC05F | - | flag -0xE2C (redraw) |
+
+Area writes to 0x4BFD / 0x4BFE also set the flag -0xDF6 (redraw).
+
+### 7.3 Character fields seen through 0x7C00..0x7FFF
+
+A write stores the party word first, then the field. "r" read, "w" write.
+
+| Address | Record | Access | Field |
+|---------|--------|--------|-------|
+| 0x7C00 | +0x00 | string r/w | name; writing the number 0 sets flag -0xE2D |
+| 0x7C14..0x7C19 | +0x11,13,15,17,19,1B | r | STR INT WIS DEX CON CHA as the sheet shows them |
+| 0x7C20..0x7C73 | +0x1E..+0x71 | r/w | 84 bytes, not named |
+| 0x7C77, 0x7C78 | +0x74, +0x75 | r | race, class |
+| 0x7C9B, 0x7CA0 | +0xE0, +0xE5 | r | not named |
+| 0x7CA5..0x7CAC | +0xEA..+0xF1 | r | not named |
+| 0x7CB8 | +0xF7 | r/w | a write above 0xB2 stores value - 50 |
+| 0x7CBB, BD, BF, C1, C3 | +0xFC..+0x104 (words) | r/w | copper, silver, electrum, gold, platinum (gems +0x106 and jewelry +0x108 are not reachable) |
+| 0x7CC9, 0x7CCB | +0x10F, +0x110 (plus +0x117, +0x118) | r | a class level; the old-class level of a dual-class human is added when the new one passed it |
+| 0x7CD6, 0x7CD8 | +0x11A, +0x11C | r | sex, alignment |
+| 0x7CE4 | +0x197 bit 0 | r | not named |
+| 0x7CF7, 0x7CF9 | +0x140 (word), +0x142 | r/w | not named |
+| 0x7D00 | +0x19B | r/w | read: 1 or 0x80 (0 once after a missed member pick); write >= 0x80 clears it, 0x87 also sets status 7; write 0 sets flag -0xE2E |
+| 0x7D0C | +0x19C, +0x19D | r/w | 0, 0x80 or 0x81 |
+| 0x7D1B | +0x1AA | r | movement |
+| 0x7EB1, 0x7EB4 | - | r | position of the current member in the party list |
+| 0x7ECF | +0x1B | r | charisma as a percentage (3:0, 4:5, 5:10, 6:15, 7-12:25 with 7:20, 13:30, 14:35, 15:40, 16:50, 17:55, 18+:60) |
+| 0x7F12 | - | r/w | area (disk) number -0xE37; write calls -0x7E48(a4) |
+| 0x7F22, 0x7F24, 0x7F26 | - | w | value above 0x80 loads wall set value - 0x80 into slot 1, 2, 3 (-0x78C6(a4)) |
+
+Every other 0x7Cxx..0x7Fxx address is a plain party word.
+
+### 7.4 Character record, 0x1B2 bytes (code grade)
+
+Size from the file reads and writes of a record (0x1C57A, 0x1D38E). The names
+come from what the character sheet draws with each field (0x2EFC2..0x2F850,
+0x2F8CE) against the game's own name tables.
+
+| Offset | Field |
+|--------|-------|
+| +0x00 | name |
+| +0x10..+0x1B | six stats in byte pairs; the sheet prints the second of each |
+| +0x1C | exceptional strength (printed when STR is 18; 100 prints as 00) |
+| +0x74, +0x75 | race, class |
+| +0x76 | age (word) |
+| +0x78 | maximum hit points |
+| +0xF7 | byte; above 0x7F the sheet adds a mark |
+| +0xFC..+0x108 | copper, silver, electrum, gold, platinum, gems, jewelry (words) |
+| +0x10A..+0x111 | level per class |
+| +0x112..+0x119 | former level per class |
+| +0x11A, +0x11C | sex, alignment |
+| +0x128 | experience (long) |
+| +0x156, +0x15E | pointers to the readied weapon and armour items |
+| +0x18C | encumbrance (word) |
+| +0x18E | pointer to the next party member |
+| +0x19A | status (Okay .. Gone) |
+| +0x19E | armour class, printed as 60 - value |
+| +0x19F | THAC0, printed as 60 - value |
+| +0x1A3, +0x1A5, +0x1A7 | damage dice count, die size, bonus |
+| +0x1A9 | current hit points |
+| +0x1AA | movement |
+
+### 7.5 Party and area words the engine itself touches
+
+Constant accesses found by scanning the code (a scan, not a census of indexed
+accesses); meanings are not established here unless named above.
+
+- area: 4B00, 4BC5-4BCD, 4BE5-4BE8 (4BE6 is by far the most read), 4BF0-4BF2,
+  4BFB-4BFF, 4C21, 4C27, 4CA1, 4CF4-4CF9, 4CFC-4D03.
+- party: 7C00, 7EA8, 7EC0-7ECB, 7ED2-7ED5, 7EE1-7EE6, 7F12, 7F33, 7F3E, 7F3F,
+  7F6C-7F72.
+
+## 8. Script commands (2026-12-25)
+
+Dispatcher 0x2E71C (table 0x2E8AA), run loop 0x2E944, operand loader 0x1BC16 /
+0x1C2D8. Names are ours, from what the handler does. Grade **H**: the handler
+ran under Unicorn on synthetic scripts and parties and the port `vm.ts`
+reproduces pc, call stack, flags, every written byte and the calls
+(`oracle/vm.py`, `vectors/vm.json.gz`, 2,180 cases; control: inverted flags,
+another current member or a changed operand fail). Grade **C**: read from the
+listing; `vm.ts` only decodes the operands and calls the host.
+
+### 8.1 Operands
+
+Each is `kind, low [, high]`. 0: the byte; 1 and 3: the value at address
+high:low; 2: the word itself; 0x80: literal text, `low` bytes of six-bit codes
+(1..31 are letters, +0x40); 0x81: the text stored at address high:low. The high
+byte of a kind-0 operand keeps what the previous command left there.
+
+### 8.2 Script header and run order
+
+A loaded block starts with five word operands (0x1C36A): **step** (-0xE16),
+**look** (-0xE14), **before camp** (-0xE12), **camp broken off** (-0xE10),
+**entry** (-0xE0E). 0x2E97C runs entry, then step, then look, and starts over
+when a command loaded another block; camping (0x2EC96) runs before-camp, the
+camp routine, and camp-broken-off when the camp was disturbed. Names of the
+five are by these call sites (grade C).
+
+### 8.3 Commands
+
+| Op | Name | Operands | What it does | Grade |
+|----|------|----------|--------------|-------|
+| 00 | stop | 0 | end this run; drops the call stack and resets the text window | H |
+| 01 | goto | 1 | jump to the address | H |
+| 02 | gosub | 1 | push and jump | H |
+| 03 | compare | 2 | sets the flags, below | H |
+| 04-07 | add, subtract, divide, multiply | 3 | third operand = a+b, **b-a**, a/b (remainder to 0x7F3F), a*b | H |
+| 08 | random | 2 | second = 0..first inclusive | H |
+| 09 | store | 2 | number or text to the address | H |
+| 0A | pickMember | 1 | current = member `v & 0x7F`; bit 7: also drop a member marked by the 0x7C00 / 0x7D00 writes; a number past the party sets the "missed" cell read at 0x7D00 | H (the drop is a stubbed call) |
+| 0B | addMonsters | 3 | monster id, count, picture: append to the party list (at most 0x3F); below difficulty 5 (word 0x4CF4) hit points are scaled by (difficulty + 2) / 4 | C |
+| 0C | showEncounter | 3 | sprite, distance, picture: distance in 0x7EC0, what can be seen in 0x7EC1 | C |
+| 0E | picture | 1 | show picture `v` (0xFF: back to the view) | C |
+| 0F, 10 | inputNumber, inputString | 2 | prompt, address: typed value to the address | C |
+| 11, 12 | print, printPage | 1 | number or text into the text window; 12 clears it first | C |
+| 13 | return | 0 | pop; with an empty stack it stops | H |
+| 14 | compareBoth | 4 | equal flag if a==b and c==d; only equal / not equal | H |
+| 15 | menuDown | 3 + n | address, title, count, then n texts: chosen number to the address | C |
+| 16-1B | ifEqual .. ifAtLeast | 0 | if the flag is off, skip one command | H |
+| 1C | clearMonsters | 0 | empty the monster list and the items on the ground | C |
+| 20 | loadScript | 1 | load another script block and restart | C |
+| 21 | loadMap | 3 | first operand: load that map (values 0xFF / 0x7F: not) | C |
+| 24 | encounter | 0 | with monsters loaded: combat; without: vault (word 0x4CFC = 1), shop (0x7F6C = 1), temple (0x7EE2 = 1), else the treasure screen | C |
+| 25, 26 | onGoto, onGosub | 2 + n | index, count, n addresses; an index past the count does nothing | H |
+| 27 | treasure | 8 | seven coin amounts and an item set (below 0x80: item block; above: that many random items; 0xFF: none) | C |
+| 2A | readIndexed | 3 | third = value at (first + second) | H |
+| 2B | menuAcross | 2 + n | address, count, n texts | C |
+| 2D | engineCall | 1 | a fixed engine routine chosen by the number: 0x0809 wait for key, 0x2E10 move/redraw party, 0x6803 animate picture, 0x8000 / 0x8001 combat picture, 0xB200 sound (by word 0x3DE), 0xC018 recompute the wall seen, 0x080C, 0x080F, 0xC01E | C |
+| 2E | damage | 5 | flags, dice count (bit 7: the member after the current one), sides, bonus, extra; details in `vm.ts` | H |
+| 2F, 30 | and, or | 3 | result byte to third; flags compare 0 with the result | H |
+| 32 | findItem | 4 | any member holds an item of type a (0: any); b not 0: item bytes +0x30..+0x32 must be d, c, b | H |
+| 33 | newLine | 0 | next line in the text window | C |
+| 34 | passTime | 2 | amount, unit: advance the clock (7 words from 0x4BC6) and age effects | C |
+| 35 | writeIndexed | 3 | value to (second + third) | H |
+| 36 | addCompanion | 2 | monster id, morale: joins the party (at most 8), +0xF7 = morale/2 or 0x80 | C |
+| 37 | loadWalls | 3 | load wall sets into slots 1..3 (0xFF: none) | C |
+| 38 | program | 1 | 0: party menu; 3: game over; 8: ending sequence; 9: camp | C |
+| 39 | askMember | 1 | prompt text; the player picks the current member | C |
+| 3A | pause | 0 | wait by the game speed | C |
+| 3B | findSpell | 3 | spell id, two addresses: the id's place in the 84 bytes at +0x1E of the first member who has it (0xFF: nobody) and that member's number (nobody: the last) | H |
+| 3C, 3D | redrawScene, repaintView | 1, 0 | redraw the party panel / picture and status line | C |
+| 3E | dropMember | 0 | the current member leaves | C |
+| 3F | findEffect | 1 | equal flag if the current member has effect v (list at +0xF2) | H |
+| 40 | destroyItems | 4 | like findItem, removes every match and recalculates each member | H |
+| 0D, 1D-1F, 22, 23, 28, 29, 2C, 31 | - | - | no handler: the program counter does not move (0x0D, 0x31 run; the others by the same table) | H / C |
+
+### 8.4 Flags of compare
+
+Numbers (unsigned): equal, not equal, <, >, <=, >= of first against second.
+Texts (signed bytes): equal, not equal, <, >, then **first starts second** and
+**second starts first** instead of <= and >=. These two read a register they
+have not set when the longer text is the one tested; with a zero there the test
+would answer yes. The vectors assume it is not zero.
+
+### 8.5 IF skipping
+
+A false IF skips one command using its own table (0x1D654), which does not
+always agree with what the handler reads: 15, 25, 26, 2B skip the command byte
+only, 32 and 40 skip one operand of four, 34 and 36 one of two. A script that
+put one of these after an IF would run into the operands. Verified for all 65
+command bytes (H).
+
+## 9. The 3D dungeon view (2026-12-25)
+
+Port `tools/gatewaytothesavagefrontier/view.ts`, harness `oracle/view.py`
+(the game's composer, loader and tile drawer with only the blitters and the
+disk read stubbed), vectors `vectors/view.json.gz` (synthetic): 1,200 views /
+115,048 draw operations, 972 map queries, 240 wall set loads and all 1,063
+tile numbers, all equal. Controls: a turned party changes over 95 % of the
+views, a mirrored column over 80 %. **Confirmed** for the draw list; the
+pixel output of the game's blitters was not compared (no emulator).
+
+### 9.1 Routines
+
+| Address | Routine |
+|---|---|
+| `0x442FA` | view composer `(x, y, facing)`; returns if word `0x4BC5` = 0; `0x4BE6` = 0 draws the outdoor map (`0x43AA6`); byte A4-`0x17A4` set draws the 11x11 area map (`0x43D5A`) |
+| `0x43EC6` | backdrop: three fills, sun / moon, horizon picture |
+| `0x440A4` | one wall slice `(col, row, type, view)`, clipped cell by cell to 0..10 |
+| `0x43BE0` / `0x43CF0` / `0x441C2` | wall type / square byte / door bits |
+| `0x44AE8` | load a wall set into slot 1..3 |
+| `0x40BEE` | tile number to bank and index |
+
+Map: the `Geo.glb` block is four planes of 256 bytes (walls north / east,
+walls south / west, square byte, door bits, two per direction). Outside
+0..15 the queries answer "nothing" on script levels 0 and 10 and wrap to the
+other side otherwise (15 <-> 0, one step only).
+
+### 9.2 Screen layout
+
+The view is the 11x11 character cells from cell (2, 2): pixels 16..103 on both
+axes. Fills: x 16, y 16, 88x44 in the sky colour; y 60, 88x2 in a colour that
+is 0 in the program; y 62, 88x42 in colour 8. Walls go on top, far to near.
+
+The ten views of a 156-byte wall definition (offset, width x height, and the
+cell of the straight-ahead piece):
+
+| View | Offset | Cells | Column, row | Use |
+|---|---|---|---|---|
+| 0 | 0 | 1x2 | 5, 4 | far front |
+| 1 / 2 | 2 / 6 | 1x4 | 4, 3 / 6, 3 | far side, left / right |
+| 3 | 10 | 3x4 | 4, 3 | middle front |
+| 4 / 5 | 22 / 38 | 2x8 | 2, 1 / 7, 1 | middle side |
+| 6 | 54 | 7x8 | 2, 1 | near front |
+| 7 / 8 | 110 / 132 | 2x11 | 0, 0 / 9, 0 | near side |
+| 9 | 154 | 1x2 | 5, 4 | filler between two far fronts |
+
+Starting two squares ahead: the far row draws fronts for four squares to each
+side (column offset 2 per square), a filler piece where two neighbouring
+fronts meet or a front ends at a side wall, then the far sides of three
+squares each way; the middle row takes three squares from each side (offset 3
+per square, fronts from offset 6), the near row two (offset 7). The exact
+order is in `composeView`.
+
+### 9.3 Wall sets and tiles
+
+A code in a wall definition is a tile number. Bank 0 is block 203 of
+`DiskA/Walls.tlb` (numbers 1..45), bank 4 is block 202 (from 256), banks 1..3
+are the set's block of `DiskC/Walls.tlb` (46.., 116.., 186..). A `WallDef.glb`
+block is one or more parts of 780 bytes (5 definitions); a block with several
+parts fills consecutive slots and takes tile blocks `set * 10 + part` (kept in
+a byte). Codes from 45 up are raised by 70 x (slot asked for - 1), the same for
+every part. Sets 15 and 30 up are large: nothing is raised, their tile numbers
+are offset by `slot * 256 + 40`, which selects ranges that mix bank 0 and the
+slot's bank. Wall type `t` is definition `t - 1` counting through the slots.
+
+Outdoors (`0x4BE6` = 0) sets 19..29 are replaced by 31 higher and only the tile
+block is loaded.
+
+### 9.4 Colours, sky and sun
+
+Tiles are 8x8, five planes plus mask (flags `0xE1`), colour indices used as
+pens directly. The dungeon view's palette is the 32 x RGB table at
+A4-`0x7374` (palette mode 3, set by `0x100EC`; each gun rounded to 4 bits).
+Other modes have their own tables (A4-`0x7494`, -`0x7434`, -`0x73D4`,
+-`0x7314`, -`0x72B4`, -`0x7254`; which screen uses which is not traced).
+
+The sky colour is `table[word 0x4BFE]` under a roof (square byte above
+`0x7F`), else `table[word 0x4BFD]`, table at A4-`0x6E40` (16 entries; 3 gives
+the blue of index 9) (code, `0x1B75A`). The floor colour is always 8.
+Under open sky with sky colour 9 the sun or moon (`DiskA/Sky.tlb` image 1) is
+drawn by the hour (word `0x4BC9`): hours 1..5 in the east (cell (9, 7 - h)
+looking east; (h - 1, 7 - h) looking south for h > 2), hours 13..18 in the
+west (cell (2, h - 11) looking west; (h - 6, h - 11) looking south for
+h < 16); looking north image 0 is drawn at cell (2, 2). The horizon picture
+(image 2, 88x45) is drawn at cell (2, 7) in every case. Images are drawn at
+`(x - hotX, y - hotY)`; clipping of the images to the view is this port's
+assumption.
+
+### 9.5 Data and walker
+
+`amiga/export-view.ts` writes `view/view.json` (maps, wall sets, tile blocks,
+sky images, palette, colour table; gitignored). `level-view.ts` renders a
+square; the walker page uses it. A walker runs no script, so wall sets come
+from the static `wallsetBinding` and the sky / floor words from the first
+constant each level's script saves to them (**hypothesis**: a played game can
+load other sets), the hour is fixed at 12, and levels without a binding keep
+the old placeholder drawing.
+
+Champions of Krynn and The Dark Queen of Krynn were not given this treatment:
+their routines differ (Champions shares no run of six instructions with these
+three; Dark Queen matches about 59 % of the composer's instructions and has
+variable map sizes). Treasures of the Savage Frontier is closer (about 73 %)
+and untested.
+
+## 10. Walking, doors and the clock (2026-12-25)
+
+Port `tools/gatewaytothesavagefrontier/rules.ts`, harness `oracle/move.py`,
+vectors `vectors/move.json.gz` (synthetic): 2,500 forward steps and 600 clock
+cases, the port equal in every one; turning the party round or clearing the
+search flag changes the outcomes. Forward step, doors and clock **confirmed**;
+turning, the command loop and the script order are **code**.
+
+### 10.1 Command loop
+
+`0x388FC` waits for a command in a dungeon (mode byte A4-`0x29D6` = 4): menu
+a menu of six commands (area map, cast, view, camp, search, look) and the movement keys. Turning right,
+about and left (`+2`, `+4`, `+6` on the facing) redraws and stays in the loop,
+takes no time and runs no script. Search toggles bit 0 of word `0x7ECA`; Look
+sets bit 1, passes ten minutes and runs the look script. For the forward key
+`0x387AC` only sets word `0x7ED5` if the step would leave the map; the caller
+(`0x2EB2E`) then runs the level's **step** script, copies the position to words
+`0x4BF0` / `0x4BF1`, performs the move (`0x38BD8`) and runs the **look**
+script.
+
+No random encounter is rolled by the engine on a step: the move, door and
+clock routines call the dice only for doors. Encounters come from the level
+scripts (code; an absence, from tracing these routines only).
+
+### 10.2 The forward step
+
+1. Word `0x7EC9` >= `0xFF`: clear it, stay.
+2. Door bits ahead (`0x441C2`): 0 stay, 1 walk, 2 locked, 3 wizard locked.
+3. Walking: sound 10, position += direction, wrapping 15 <-> 0, one minute
+   (ten while searching).
+
+Locked doors offer Bash (while the offer is on), Pick (and a member has a
+thief level: record `+0x110` above 0, or `+0x118` above 0 with a usable old
+class) and Knock (a member has spell `0x1F` memorised). The three offer bytes
+(A4-`0x9BB` bash, -`0x9BA` pick, -`0x9B9` knock) are set when a game starts
+(`0x2C4EE`, `0x2C7F8`); no other writer that sets them again was found.
+
+- **Bash**, code 2: each member in party order until one succeeds. Strength
+  3..7: 1 on d6; 8..15: 1..2; 16..17: 1..3; 18: 1..3, 1..4 (exceptional 51+),
+  1..5 (99+); 19..20: 1..7 on d8; 21: 1..9 on d10; 22..23: 1..11 on d12; 24:
+  1..19 on d20; 25: always. Success sets both sides' door bits to 1.
+- **Bash, code 3**: only the first member is ever used, and the loop does not
+  advance: he rolls until he succeeds (19..20: 1..3 on d6; 21..22: 1..4; 23:
+  1..5; 24: 1..7 on d8; 25: always; 18 with exceptional 91..99: 1, 100: 1..2
+  and a failure withdraws the offer). With strength under 18, or 18 with
+  exceptional under 91, the routine **never returns** (seen in the harness: the
+  game's own code). Strength outside 18..25 withdraws the offer first.
+- **Pick**: each member rolls d100 against `+0xEB` until one is at or under it
+  with byte `+0x19A` = 0. The offer is withdrawn after one try, successful or
+  not. On code 3 it only withdraws the offer.
+- **Knock**: the first memorised copy of spell `0x1F` is used up and the party
+  walks through; the door bits stay as they were.
+
+### 10.3 Clock
+
+Seven words from `0x4BC6` with limits 10, 10, 6, 24, 30, 12, 256: tick,
+minute, ten minutes, hour, day, month, year. `0x1298C(count, word)` adds one
+unit at a time and carries once per word per unit; the year word is not taken
+down, so every unit after year 256 ages the party again. After adding,
+`0x12702` expires timed effects (not ported).

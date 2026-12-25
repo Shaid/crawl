@@ -51,6 +51,7 @@ import type { SlotTableFile } from '@seer-project/dungeon/schema';
 import type { GameView } from './games.ts';
 import type { GeoLevel, GeoCell, Direction } from '../shared/goldbox-geo.ts';
 import { isBlocked, isDoor, hasWall, resolveWallFlatId, resolveDirectWall } from '../shared/goldbox-geo.ts';
+import { LevelView, type ViewData } from '../gatewaytothesavagefrontier/level-view.ts';
 import { resolveFlatWalldefId, SLICES_PER_WALLSET, type FlatWalldefEntry } from '../shared/goldbox-walltiles.ts';
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -69,6 +70,8 @@ interface GoldBoxData {
   /** One entry per distinct WALLDEF id in `walls`, `wallsetCount` re-derived from the max `wallNumber` seen for that id — see `resolveFlatWalldefId`'s doc. */
   flatEntries: FlatWalldefEntry[];
   assetBase: string;
+  /** The game's own view composer, for the title that has one (view/view.json). */
+  levelView?: LevelView;
 }
 
 const dataCache = new Map<string, Promise<GoldBoxData>>();
@@ -183,6 +186,7 @@ export class GoldBoxView implements GameView {
   private tick = 0;
   private noclip = false;
   private stepCooldown = 0;
+  private ownCanvas?: HTMLCanvasElement;
   /** One (id,wallNumber) texture per level, chosen deterministically from that level's id — see module doc's "wall ART not confirmed" note. */
   private readonly wallTextureByLevel = new Map<number, WallTextureEntry | undefined>();
 
@@ -305,11 +309,26 @@ export class GoldBoxView implements GameView {
     // No hotspots/picking in this view.
   }
 
+  /** Draw the game's own 88x88 view, scaled and centred; false if this level cannot be shown that way. */
+  private renderOwnView(ctx: CanvasRenderingContext2D): boolean {
+    const level = this.level();
+    const rgba = this.data.levelView?.render(
+      level.id, this.pose_.x, this.pose_.y, (this.pose_.facing * 2) as 0 | 2 | 4 | 6, level.wallsetBinding,
+    );
+    if (!rgba) return false;
+    this.ownCanvas ??= Object.assign(document.createElement('canvas'), { width: 88, height: 88 });
+    this.ownCanvas.getContext('2d')!.putImageData(new ImageData(rgba, 88, 88), 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.ownCanvas, (CANVAS_W - 176) / 2, (CANVAS_H - 176) / 2, 176, 176);
+    return true;
+  }
+
   renderCanvas(ctx: CanvasRenderingContext2D): void {
     ctx.canvas.width = CANVAS_W;
     ctx.canvas.height = CANVAS_H;
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    if (this.renderOwnView(ctx)) return;
     // sky/ceiling band
     ctx.fillStyle = '#1c1c28';
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H / 2);
@@ -454,7 +473,10 @@ export async function loadDarkQueenOfKrynnView(assetBase: string, levelId: numbe
   return loadGoldBoxView('darkqueenofkrynn', 'The Dark Queen of Krynn', assetBase, levelId, startPose);
 }
 export async function loadGatewayToTheSavageFrontierView(assetBase: string, levelId: number, startPose: Pose | null): Promise<GoldBoxView> {
-  return loadGoldBoxView('gatewaytothesavagefrontier', 'Gateway to the Savage Frontier', assetBase, levelId, startPose);
+  const data = await loadGoldBoxData(assetBase);
+  // absent until tools/gatewaytothesavagefrontier/amiga/export-view.ts has run
+  data.levelView ??= await fetchJSON<ViewData>(`${assetBase}/view/view.json`).then((v) => new LevelView(v), () => undefined);
+  return new GoldBoxView('gatewaytothesavagefrontier', 'Gateway to the Savage Frontier', data, levelId, startPose);
 }
 export async function loadTreasuresOfTheSavageFrontierView(assetBase: string, levelId: number, startPose: Pose | null): Promise<GoldBoxView> {
   return loadGoldBoxView('treasureofthesavagefrontier', 'Treasures of the Savage Frontier', assetBase, levelId, startPose);
