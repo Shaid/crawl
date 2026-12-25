@@ -89,6 +89,8 @@ export function standInParty(): Character[] {
     [...`STAND-IN ${n}`].forEach((c, i) => { record[i] = c.charCodeAt(0); });
     record[0x11] = 16;
     record[0x78] = record[0x1a9] = 10;
+    // up, on their feet
+    record[0x19b] = 1;
     return { record, items: [], effects: [] };
   });
 }

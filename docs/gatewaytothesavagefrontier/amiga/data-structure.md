@@ -736,11 +736,13 @@ or rule and must fail).
 The dexterity routine means to give 0 below 2 (`tstb` then `bcs`, never taken),
 so 0 and 1 give -4.
 
-Not ported: what an effect does at a moment (`0x1D88A`, `0x1E278`), the message
-text of `0x17894`, the wrapper `0x18C90` (ammunition, facing, sweeps `0x183FA`),
-target choice (`0x1ADF2`, `0x2A732`), line of sight and paths, the computer's
-turn `0x174A2`, the player's menu `0x13DFC`, the end of a round `0x14144` and
-the fight loop `0x1428C`.
+Not ported: what an effect does at a moment (`0x1D88A`, `0x1E278`) and the
+message text of `0x17894`. Turns, the round's end and the aftermath: section 17.
+
+> **Correction** to the `0x1888C` port: a missile attack (ammunition, or weapon
+> type byte 14 = `0x0A`) takes its number of attacks from the weapon type
+> (byte 5, at least 2) unless area word `0x4CF7` forbids missiles; the earlier
+> port did not look at the flags or the area word.
 
 ## 16. Combat: the battlefield of a dungeon fight (2026-12-25)
 
@@ -762,4 +764,51 @@ needs the user's file).
   is taken out.
 - The game has no guard if no room exists at all; ours throws.
 
-Wilderness fields (`0x152E4`) and the combat sprites (`0x1531C`) are not ported.
+Wilderness fields (`0x152E4`) are not ported. Combat pictures: section 18.
+
+## 17. Combat: turns, rounds and the aftermath (2026-12-25)
+
+Confirmed: each port gives the records, combat blocks, positions and draws of
+the game's routine under Unicorn on made-up fights (`oracle/{ai,player,after,
+weapon,monsters}.py`, vectors with made-up values only; every suite has a
+control that changes one fact and must fail). Screen, sound, messages, the menu
+command and yes/no questions are hooked; effect routines, item recalculation
+(its own harness) and the allocator are stubbed where named in each oracle.
+
+| Routine | What | Port | Cases |
+|---|---|---|---|
+| `0x2A732`, `0x343FC` | opponents in range or in sight | `sight.ts` | in turns |
+| `0x164B2` | reach and movement costs | `sight.ts` | in turns |
+| `0x174A2` | the computer's turn: spell and item skipped, morale, flight, surrender, bandaging, approach, target, attack, guard | `turns.ts` | 1,900 |
+| `0x13DFC` with `0x137C2`, `0x1372C`, `0x19E38`, `0x1A2BE`, `0x1A3E8`, `0x2A904` | the player's move, attack on an ally, leaving the field, aim, delay, guard, quit, quick | `player.ts` | 900 turns, 1,200 aims |
+| `0x18C90` | the attack as struck: facing, free blows, sweep, ammunition | `turns.ts` `strike` | in turns |
+| `0x14144` | end of round: round number, dying, bandaging, whether the fight goes on | `fight.ts` | 700 |
+| `0x39E60`, `0x39AF0`, `0x39D30` | the fallen, coins and things, effects that end, experience | `fight.ts` `settle` | 1,500 |
+| `0x1660A`, `0x16500` | the computer's choice of weapon | `weapon.ts` | about 1,150 |
+| `0x32D36`, `0x33338` | stored monster (422 bytes) and item (63) to records; effects 9 to 10 bytes | `monsters.ts` | 60, 120 |
+
+Code grade: the monsters' change by difficulty (`0x2CCCA`: other side only,
+`+0xF7` `0x80` -> `0xB1`, below difficulty 5 hit points times `(d+2)/4`, at
+least 1), the fight loop `0x1428C`, the set-up `0x15ED6` (centre from area
+words `0x4CFE` / `0x4D00` when word `0x4D01` is 1, else the party's square) and
+the words the script reads afterwards (`0x3AC34`, `0x2DA16`): party word
+`0x7EC7` is 0 won, `0x80` lost, `0x81` fled (those who did not flee leave the
+party); `0x7ECA &= 1`.
+
+## 18. Combat: the screen (2026-12-25)
+
+Grade code, not compared with the running game.
+
+- 7 x 7 squares of 24 x 24 pixels; square (column, row) at `(8 + 24c, 8 + 24r)`.
+- Ground picture number = byte 3 of the 4-byte tile record (`A4-0x6046`):
+  below 34 in `DungCom.tlb` (dungeon), from 34 in `RandCom.tlb` (number - 34).
+- Monster picture: `Cpic.tlb` leaf with the third operand of the script's
+  add-monsters command as id; attack pose id + 128. Turned to the left
+  (facing 4..7) it is mirrored.
+- Party figure: `CBody.tlb` id `+0x146`, over it `CHead.tlb` id `+0x145` at the
+  same place; both +64 when the size letter at `A4-0x5DE5 + +0x148` is `T`.
+  Colours are replaced through the 12 indices at `A4-0x6DBA` by the record's
+  `+0x149..+0x14E` and `+0x1AB..+0x1B0`.
+- Palette: the dungeon screen palette, whose colour 0 is dark blue; floor tiles
+  that are all 0 therefore show blue. **Hypothesis**: no palette change for
+  combat was found, but the running game was not seen.

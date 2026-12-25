@@ -14,6 +14,10 @@ export function wrap(text: string, width: number): string[] {
   return out;
 }
 
+const DIRECTIONS: Record<string, number> = {
+  ArrowUp: 0, ArrowRight: 2, ArrowDown: 4, ArrowLeft: 6, PageUp: 1, PageDown: 3, End: 5, Home: 7,
+  8: 0, 9: 1, 6: 2, 3: 3, 2: 4, 1: 5, 4: 6, 7: 7,
+};
 const DOOR: Record<string, [string, string]> = { bash: ['B', 'Bash'], pick: ['P', 'Pick'], knock: ['K', 'Knock'], exit: ['E', 'Exit'] };
 
 /** the choices of a wait, each with the letter that takes it */
@@ -52,6 +56,20 @@ export function keyWhileWaiting(wait: NonNullable<View['wait']>, key: string, ty
     return { cmd: null, typed: fits.test(key) && typed.length < 40 ? typed + key.toUpperCase() : typed };
   }
   if (wait.kind === 'key' || wait.kind === 'stub') return only(enter ? { kind: 'key' } : null);
+  if (wait.kind === 'fight') {
+    // directions as the game's keypad has them; the choices by their letters
+    const dir = DIRECTIONS[key];
+    if (dir !== undefined) return only({ kind: 'dir', dir });
+    const list = choices(wait);
+    if (!list.length) return only(enter ? { kind: 'key' } : null);
+    if (key === 'Escape') {
+      const out = list.findIndex((c) => c.label === 'Exit' || c.label === 'No' || c.label === 'Done');
+      return only(out < 0 ? null : { kind: 'choose', index: out });
+    }
+    let i = list.findIndex((c) => c.key === key.toUpperCase());
+    if (i < 0 && key === 'Enter') i = list.findIndex((c) => c.label === 'Target');
+    return only(i < 0 ? null : { kind: 'choose', index: i });
+  }
   if (wait.kind === 'yesno') {
     const k = key.toUpperCase();
     return only(k === 'Y' || k === 'N' ? { kind: 'answer', yes: k === 'Y' } : null);

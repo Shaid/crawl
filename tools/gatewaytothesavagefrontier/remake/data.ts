@@ -9,6 +9,10 @@ export interface GameJson {
   monsters: { cha: Record<string, string>; itm: Record<string, string>; spc: Record<string, string> };
   items: Record<string, string>;
   itemTypes: string;
+  /** the executable's data hunk: the fight's tables are read out of it */
+  exeData: string;
+  /** combat pictures by number: ground (DungCom 0.., RandCom 34..), monsters (Cpic), party heads and bodies */
+  combat: { ground: Record<string, PictureJson>; monsters: Record<string, PictureJson>; heads: Record<string, PictureJson>; bodies: Record<string, PictureJson> };
   /** the spell table of the executable, 16 bytes a spell */
   spells: string;
   strings: Record<string, string>;

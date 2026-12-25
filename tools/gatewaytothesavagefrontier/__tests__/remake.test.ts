@@ -55,7 +55,7 @@ function planes(): Uint8Array {
 }
 
 const json: GameJson = {
-  scripts: { 1: toBase64(block()) }, monsters: { cha: {}, itm: {}, spc: {} }, items: {}, itemTypes: '', strings: {},
+  scripts: { 1: toBase64(block()) }, monsters: { cha: {}, itm: {}, spc: {} }, items: {}, exeData: '', combat: { ground: {}, monsters: {}, heads: {}, bodies: {} }, itemTypes: '', strings: {},
   pictures: { pic: {}, big: {}, head: {}, body: {} }, screen: { tiles: toBase64(new Uint8Array(49 * 64).fill(7)), font: toBase64(new Uint8Array(768).fill(0xff)) },
   words: { classes: [], races: [], alignments: [], sexes: [], coins: [], status: [], items: ['W1'], spells: [] }, spells: '',
 };
@@ -237,5 +237,44 @@ describe.skipIf(!existsSync(resolve(DATA, 'Save')) || !existsSync(resolve(ASSETS
     expect(seen.size).toBeGreaterThan(5);
     const bytes = real.save(s);
     expect(real.save(real.restore(w, bytes))).toEqual(bytes);
+  });
+
+  /** the tavern of the first town: walk in, take the fight, play it by the menu's commands */
+  const tavern = (weaken: boolean) => {
+    const load = (p: string) => JSON.parse(readFileSync(resolve(ASSETS, p), 'utf8'));
+    const real = makeGatewayEngine(gameData(load('engine/game.json'), load('view/view.json')));
+    const w = real.load({ has: (n) => names().includes(n), read: (n) => (names().includes(n) ? read(n) : undefined), size: () => 1 }, 'amiga') as World;
+    const s = real.newGame(w, 1);
+    for (let i = 0; i < 20 && real.view(s).wait; i++) real.step(s, [{ kind: 'key' }]);
+    Object.assign(s.mem.globals, { mapX: 1, mapY: 7, facing: 0 });
+    real.step(s, [{ kind: 'move', dir: 'forward' }]);
+    // the script's own two choices: fight or not
+    expect(real.view(s).wait?.options).toHaveLength(2);
+    if (weaken) for (const m of s.members) m.record[0x1a9] = 1;
+    real.step(s, [{ kind: 'choose', index: 0 }]);
+    expect(s.fight).not.toBeNull();
+    const bytes = real.save(s);
+    expect(real.save(real.restore(w, bytes))).toEqual(bytes);
+    for (let i = 0; i < 3000 && s.fight; i++) {
+      const o = real.view(s).wait!.options ?? [];
+      // the weak party does nothing but end its turns
+      const pick = (weaken ? ['Quit', 'Done', 'No'] : ['Quick', 'Guard', 'Quit', 'Share', 'Exit', 'Done', 'No']).find((l) => o.includes(l));
+      real.step(s, [pick ? { kind: 'choose', index: o.indexOf(pick) } : { kind: 'key' }]);
+    }
+    return { real, s };
+  };
+
+  it('the tavern fight is won and the script goes on', () => {
+    const { real, s } = tavern(false);
+    expect(s.fight).toBeNull();
+    expect(s.over).toBeNull();
+    expect(s.mem.party[0x7ec7 - 0x7c00]).toBe(0);
+    expect(real.view(s).lines.length).toBeGreaterThan(0);
+  });
+
+  it('a lost fight ends the game', () => {
+    const { s } = tavern(true);
+    expect(s.fight).toBeNull();
+    expect(s.over).toBe('the party has been destroyed');
   });
 });

@@ -8,9 +8,10 @@
  * and goes on when the answer arrives, so a save can be made at any point.
  * Turn based: `step` with no command does nothing.
  *
- * Not ported: combat, shops, temples, vaults,
- * treasure, companions, timed effects, the outdoor map's own drawing. Each says
- * so when a script reaches it, and the script goes on (a stand-in of ours, not
+ * A dungeon fight is remake/fight.ts.
+ *
+ * Not ported: fights outdoors, shops, temples, vaults, companions, timed
+ * effects, the outdoor map's own drawing. Each says so when a script reaches it, and the script goes on (a stand-in of ours, not
  * the game's behaviour).
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine.ts';
@@ -24,6 +25,8 @@ import {
   pictureCommand, typedNumber, typedText, yesNoFlags, type Picture, type Task, type WallBindings,
 } from './host.ts';
 import { passClock, type Unported } from '../camp.ts';
+import { doorAt } from '../view.ts';
+import { choose as fightChoose, direct as fightDirect, fightView, options as fightOptions, restoreFight, saveFight, startFight, type Fight, type FightView } from './fight.ts';
 import { recalculate, sheetValues } from '../items.ts';
 import { campChoose, campOptions, campRows, campView, openCamp, type CampContext, type CampWait } from './camp-screen.ts';
 import { openSheet, refresh, sheetChoose, sheetOptions, sheetView, type SheetContext, type SheetView, type SheetWait } from './sheet.ts';
@@ -52,6 +55,8 @@ export type Wait =
   | { kind: 'door'; ways: DoorWay[] }
   | (SheetWait & { camp?: CampWait })
   | CampWait
+  /** the fight in `State.fight` asks */
+  | { kind: 'fight' }
   /** something not ported yet; Return goes on as if it were over */
   | { kind: 'stub'; what: string };
 
@@ -76,7 +81,8 @@ export interface State {
   picture: Picture | null;
   /** the text window since it was last cleared */
   lines: string[];
-  monsters: { id: number; count: number }[];
+  monsters: { id: number; count: number; picture: number }[];
+  fight: Fight | null;
   wait: Wait | null;
   over: string | null;
   /** five-minute steps of rest since the last healing */
@@ -98,7 +104,9 @@ export type Cmd =
   /** make camp */
   | { kind: 'camp' }
   /** pick an item row on the items page */
-  | { kind: 'select'; index: number };
+  | { kind: 'select'; index: number }
+  /** a direction of the eight, in a fight */
+  | { kind: 'dir'; dir: number };
 
 export type Ev =
   | { type: 'message'; text: string }
@@ -124,6 +132,7 @@ export interface View {
   lines: string[];
   wait: { kind: Wait['kind']; options?: string[]; what?: string } | null;
   sheet: SheetView | null;
+  fight: FightView | null;
   party: { name: string; hp: number; max: number; ac: number; state: 'ok' | 'other' | 'out' }[];
   current: number;
   source: string;
@@ -316,7 +325,7 @@ function hostFor(s: State, ev: Ev[]): VmHost {
           s.monsters = [];
           return;
         case 'addMonsters':
-          s.monsters.push({ id: n(0) & 0xff, count: Math.max(1, n(1) & 0xff) });
+          s.monsters.push({ id: n(0) & 0xff, count: Math.max(1, n(1) & 0xff), picture: n(2) & 0xff });
           return;
         case 'addCompanion':
           notYet('a companion joining');
@@ -332,6 +341,7 @@ function hostFor(s: State, ev: Ev[]): VmHost {
             : area(s, 0x4cfc) === 1 ? 'the vault'
               : word(s, 0x7f6c) === 1 ? 'the shop'
                 : word(s, 0x7ee2) === 1 ? 'the temple' : 'the treasure screen';
+          if (what === 'combat' && beginFight(s, ev)) return;
           s.monsters = [];
           stub(s, ev, what);
           return;
@@ -500,10 +510,73 @@ function run(s: State, ev: Ev[]): void {
   }
 }
 
+/** false: this fight cannot be fought (no dungeon map) */
+function beginFight(s: State, ev: Ev[]): boolean {
+  const map = viewMap(s);
+  if (!map || area(s, 0x4be6) === 0) return false;
+  const g = s.mem.globals;
+  const back = area(s, 0x4d01) !== 1;
+  s.fight = startFight({
+    json: s.world.game.json, members: s.members, pick: (n) => random(s, n), monsters: s.monsters,
+    place: {
+      partyX: g.mapX, partyY: g.mapY, centreX: back ? g.mapX : area(s, 0x4cfe) & 0xff, centreY: back ? g.mapY : area(s, 0x4d00) & 0xff,
+      facing: facingOf(s), distance: word(s, 0x7ec1), noRubble: area(s, 0x4cf7) !== 0, dungeon: true,
+    },
+    door: (x, y, f) => doorAt(map, x, y, f as Facing),
+    wall: (x, y, f) => wallAt(map, x, y, f as Facing),
+    square: (x, y) => squareAt(map, x, y),
+    words: {
+      difficulty: area(s, 0x4cf4), noMissiles: area(s, 0x4cf7), noWayBack: area(s, 0x4d01), surprise: word(s, 0x7ecb),
+      morale: word(s, 0x7ec6), moveBonus: word(s, 0x7f72), partyHit: word(s, 0x7f71), monsterHit: word(s, 0x7f70),
+    },
+    ground: { revive: word(s, 0x7ee6) !== 0, noItems: word(s, 0x7ee3) !== 0 },
+  });
+  setWord(s, 0x7ecb, 0);
+  s.monsters = [];
+  s.wait = { kind: 'fight' };
+  ev.push({ type: 'message', text: 'A fight!' });
+  return true;
+}
+
+/** what the game writes for the script when a fight is over (0x3AC34) */
+function endFight(s: State, ev: Ev[]): void {
+  const f = s.fight!, r = f.result!;
+  for (const line of f.log.slice(-3)) say(s, ev, line, 'line');
+  setWord(s, 0x7ec7, r.lost ? 0x80 : r.fled ? 0x81 : 0);
+  setArea(s, 0x4d03, f.battle.fled);
+  if (f.battle.exit) setArea(s, 0x4cf9, f.battle.exit);
+  if (f.battle.turnedOnFriends) setWord(s, 0x7c66, 1);
+  for (const a of [0x7f70, 0x7f71, 0x7f72, 0x7ee3, 0x7ee6]) setWord(s, a, 0);
+  setWord(s, 0x7eca, word(s, 0x7eca) & 1);
+  const gone = new Set(r.removed.map((x) => x.record));
+  const stay = s.members.filter((m) => !gone.has(m.record));
+  if (r.lost || !stay.length) s.over = 'the party has been destroyed';
+  else {
+    s.members.splice(0, s.members.length, ...stay);
+    s.mem.members = s.members.map((c) => c.record);
+    setWord(s, 0x7f3e, s.members.length);
+    s.current = Math.min(s.current, s.members.length - 1);
+    s.mem.record = s.members[s.current].record;
+  }
+  s.fight = null;
+}
+
 /** the answer to what is waiting; false if the command does not answer it */
 function answer(s: State, cmd: Cmd, ev: Ev[]): boolean {
   const wait = s.wait!;
   switch (wait.kind) {
+    case 'fight': {
+      const f = s.fight!;
+      if (cmd.kind === 'dir') {
+        fightDirect(f, cmd.dir);
+        return false;
+      }
+      const label = cmd.kind === 'choose' ? fightOptions(f)[cmd.index] : undefined;
+      if (label === undefined && !(cmd.kind === 'key' && f.asking === 'after')) return false;
+      if (fightChoose(f, label ?? '', s.current)) return false;
+      endFight(s, ev);
+      break;
+    }
     case 'key':
     case 'stub':
       if (cmd.kind !== 'key') return false;
@@ -593,6 +666,7 @@ function command(s: State, cmd: Cmd, ev: Ev[]): void {
   }
   const g: ScriptGlobals = s.mem.globals;
   setArea(s, 0x4bf2, s.block);
+  if (cmd.kind === 'dir') return;
   if (cmd.kind === 'camp') {
     // the block's routine before camp runs first, then the camp, then (if the
     // rest was broken off) its routine for that
@@ -656,7 +730,7 @@ function newGame(world: World, seed: number, opts?: unknown): State {
   const s: State = {
     world, rng: seed >>> 0, mem: null as unknown as ScriptMemory, members, current: 0, vm: newVmState(),
     running: false, tasks: bootTasks(), block: START.block, map: null, planes: null, walls: [null, null, null],
-    offers: { bash: true, pick: true, knock: true }, searchKept: 0, picture: null, lines: [], monsters: [],
+    offers: { bash: true, pick: true, knock: true }, searchKept: 0, picture: null, lines: [], monsters: [], fight: null,
     wait: null, over: null, healCounter: 0, disturbed: false,
   };
   s.mem = emptyMemory(members, globals, () => s);
@@ -691,6 +765,7 @@ function save(s: State): Uint8Array {
     vm: s.vm, running: s.running, tasks: s.tasks, block: s.block, map: s.map,
     planes: s.planes ? toBase64(s.planes) : null, walls: s.walls, offers: s.offers, searchKept: s.searchKept,
     picture: s.picture, lines: s.lines, monsters: s.monsters, wait: s.wait, over: s.over,
+    fight: s.fight ? saveFight(s.fight, s.members) : null,
     healCounter: s.healCounter, disturbed: s.disturbed,
   }));
 }
@@ -705,7 +780,7 @@ function restore(world: World, data: Uint8Array): State {
     world, rng: j.rng, mem: null as unknown as ScriptMemory, members, current: j.current, vm: j.vm,
     running: j.running, tasks: j.tasks, block: j.block, map: j.map, planes: j.planes === null ? null : fromBase64(j.planes),
     walls: j.walls, offers: j.offers, searchKept: j.searchKept, picture: j.picture, lines: j.lines,
-    monsters: j.monsters, wait: j.wait, over: j.over,
+    monsters: j.monsters, fight: null, wait: j.wait, over: j.over,
     healCounter: j.healCounter ?? 0, disturbed: j.disturbed ?? false,
   };
   s.mem = emptyMemory(members, j.globals, () => s);
@@ -717,6 +792,7 @@ function restore(world: World, data: Uint8Array): State {
   if (stored !== undefined) s.mem.script.set(fromBase64(stored).subarray(0, s.mem.script.length));
   for (const [at, v] of j.script as [number, number][]) s.mem.script[at] = v;
   if (members[j.record]) s.mem.record = members[j.record].record;
+  if (j.fight) s.fight = restoreFight(j.fight, world.game.json, members, (n) => random(s, n));
   return s;
 }
 
@@ -732,11 +808,13 @@ function view(s: State): View {
       kind: wait.kind,
       ...(wait.kind === 'menu' ? { options: wait.options }
         : wait.kind === 'door' ? { options: wait.ways as string[] }
+          : wait.kind === 'fight' ? { options: fightOptions(s.fight!) }
           : wait.kind === 'member' ? { options: s.members.map((c) => nameOf(c.record)) }
             : wait.kind === 'sheet' ? { options: sheetOptions(sheetContext(s), wait) }
               : wait.kind === 'camp' ? { options: campOptions(campContext(s), wait) }
               : wait.kind === 'stub' ? { what: wait.what } : {}),
     },
+    fight: s.fight ? fightView(s.fight, s.world.game.json) : null,
     sheet: wait?.kind === 'sheet' ? sheetView(sheetContext(s), wait) : wait?.kind === 'camp' ? campView(campContext(s), wait) : null,
     party: s.members.map((c) => ({
       name: nameOf(c.record), hp: c.record[0x1a9], max: c.record[0x78], ac: sheetValues(c.record).armourClass,
@@ -758,7 +836,10 @@ const coverage = (): CoverageRow[] => [
   { area: 'character screen layout and its trade and drop questions', grade: 'code' },
   { area: 'clock and effect expiry, resting, memorising, healing and effect spells outside combat', grade: 'harness' },
   { area: 'what an effect does as it starts or ends, scribing, spells with their own routine', grade: 'open' },
-  { area: 'combat, shops, temples, vaults, treasure, companions, effects, sound', grade: 'open' },
+  { area: 'dungeon fights: round order, both sides’ turns, blows, moving, guarding, fleeing, morale, weapon choice, monsters, end of fight, experience, treasure', grade: 'harness' },
+  { area: 'fight menus, aim list, treasure page, the fight screen’s layout', grade: 'stub', note: 'our own' },
+  { area: 'spells in a fight, effect moments, clouds, turning undead, outdoor fights', grade: 'open' },
+  { area: 'shops, temples, vaults, treasure outside fights, companions, effects, sound', grade: 'open' },
 ];
 
 /** `data`: the extracted files (amiga/export-engine.ts); null: detection only */

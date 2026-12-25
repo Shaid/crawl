@@ -21,7 +21,7 @@ export const registry = new Registry([
   mm1Entry,
   eotb1Entry,   // round 1: walking, doors and scripts only
   isharEntry,   // round 1: Ishar 1 boots its own scripts and walks
-  gsfEntry,   // rounds 1-2: walking and scripts, no combat
+  gsfEntry,   // walking, scripts, camp, dungeon fights without spells
   ap2Entry,   // exploring, items, party making, monsters and melee; no missiles or spells
   theronsQuestEntry,   // exploring with one hand: doors, switches, objects; no champions or combat
   m1m2Entry,   // dev: MM1 on the MM2 engine (non-canonical), needs both titles' files

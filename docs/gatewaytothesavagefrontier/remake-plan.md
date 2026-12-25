@@ -71,8 +71,8 @@ by the game's own command, so it is in the save as it is in the game's.
   member cannot succeed (data-structure 10.2). The remake treats that as a
   failed bash and asks the door question again (the offer stays withdrawn
   where the game withdrew it).
-- **Parts not ported** (combat, camp, shop, temple, vault, treasure, party
-  menu) show a "not in the remake yet" wait; Return goes on as if it were
+- **Parts not ported** (fights outdoors, shop, temple, vault, treasure from
+  scripts, party menu) show a "not in the remake yet" wait; Return goes on as if it were
   over. Monsters are dropped, nobody is hurt, no words change.
 - Our own random numbers; our own words on the character and camp pages.
 
@@ -117,20 +117,30 @@ pages (the drop question: No).
 7. Outdoor map, save and load, title and party assembly, the game's screen
    frame and fonts, sound.
 
+## Fights (2026-12-25)
+
+`remake/fight.ts` runs a dungeon fight on the verified modules (data-structure
+15-18) in the round order of `0x1428C`; it is plain data between key presses,
+so a save works mid-fight. The script continues afterwards with the game's
+words set (17).
+
+Ours, not the game's: the menu wording and letters, the list of targets when
+aiming (enemies nearest first), Return takes the target, Escape, the side panel
+and message log, the after-fight treasure page (share the coins evenly, take
+things one at a time), "Quick" lasting one round, a stop after 4,000 turns.
+
+Not there: spells (memorised spells cannot be cast and monsters do not cast),
+what effects do at their moments, using items, turning undead, clouds, the View
+and Speed commands, attack poses and missile art, sound, outdoor fights.
+
+Browser check: the first town's tavern fight was played from the saved game to
+its end with ordinary keys (question, move, aim, guard, won, coins shared), and
+the script went on. The lost fight and a save mid-fight are tests only
+(`__tests__/remake.test.ts`, `remake-fight.test.ts`). Nothing is compared with
+the running game.
+
 ## Combat routines
 
-Ported and compared with the game (data-structure 15, 16; `combat.ts`,
-`battlefield.ts`; not yet used by the engine): set-up, preparation, turn order,
-to hit, harm, save, damage, one attack. The rest is located only (grade code).
-
-| Address | Role |
-|---|---|
-| `0x1428C` | combat driver (mode byte 5) |
-| `0x15ED6` | set-up of the battlefield and combatants (calls `0x15AE8`, `0x1531C`) |
-| `0x1766E` | per-member preparation |
-| `0x13440` | pick the next to act (rolls dice) |
-| `0x14050` | one combatant's turn (`0x174A2` or `0x13DFC` by record byte `+0x19D`) |
-| `0x14144` | end of round: a minute on the clock, effects, continue or end |
-| `0x1339E` | clean-up after the fight |
-| `0x1E6D4`, `0x1D76E`, `0x1E81C` | attack, harm, saving throw (also used by scripts) |
-| `0x1888C`, `0x18C90` | the attacks on a target (ported); the wrapper around it |
+Located and ported: data-structure 15, 16, 17. Open: the casting path
+`0x3CFAA` in a fight with its spell routines, effect moments `0x1D88A` /
+`0x1E278`, the wilderness field `0x152E4`.

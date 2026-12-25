@@ -57,6 +57,9 @@ export interface Fighter {
   /** readied weapon and the ammunition it takes (item records) */
   weapon: Uint8Array | null;
   ammo: Uint8Array | null;
+  /** what record +0x182 / +0x186 point to */
+  arrows?: Uint8Array | null;
+  bolts?: Uint8Array | null;
   /** cell on the battlefield */
   x: number;
   y: number;
@@ -70,6 +73,8 @@ export interface CombatEnv {
   counts: [number, number];
   inFight: boolean;
   round: number;
+  /** area word 0x4CF7: nothing that flies is counted */
+  noCount?: boolean;
   /** party word 0x7ECB: the party is surprised */
   surprise: number;
   /** party words 0x7F72, 0x7F71, 0x7F70 and area word 0x4CF4 */
@@ -89,6 +94,8 @@ export interface CombatEnv {
   remove?(f: Fighter): void;
   /** the turn is over (0x2A8D2); returns the flag the game keeps */
   endTurn?(f: Fighter): number;
+  /** one attempt of hand 1 or 2 (the counters -$1A3C) */
+  swing?(hand: number): void;
   /** our log: one line per blow, in our words */
   blow?(b: Blow): void;
   /** clear what an attacker loses by striking (0x1EA2C: effect 0x19) */
@@ -136,15 +143,17 @@ export function mainAttacks(env: CombatEnv, f: Fighter): void {
   const r = f.record;
   const before = r[0x1a1];
   r[0x1a1] = r[0x11d];
-  const ammo = isRanged(env, f) ? f.ammo : null;
-  const rate = ammo ? Math.max(2, weaponType(env, f)![5]) : r[0x1a1];
+  // something that flies, with its ammunition or needing none (flags 0x0A)
+  const flying = isRanged(env, f) && !env.noCount && (!!f.ammo || weaponType(env, f)![14] === 0x0a);
+  const ammo = flying ? f.ammo : null;
+  const rate = flying ? Math.max(2, weaponType(env, f)![5]) : r[0x1a1];
   env.moment?.(f, 0x12);
   let n = halve(env, rate);
   if (ammo) {
     const held = ammo[0x3a] > 1 ? ammo[0x3a] : 1;
     if (held < n && ammo[0x3a] > 0) n = held;
   }
-  if (!f.combat[C.used] || n < before || (n < before * 2 && !ammo)) r[0x1a1] = n;
+  if (!f.combat[C.used] || n < before || (n < before * 2 && !flying)) r[0x1a1] = n;
 }
 
 /** 0x17780: the movement of a round, in half squares */
@@ -327,7 +336,7 @@ function land(env: CombatEnv, attacker: Fighter, target: Fighter, hit: boolean, 
  * 0x1888C: the attacks of one combatant on one target. Returns whether the
  * turn is over.
  */
-export function attack(env: CombatEnv, a: Fighter, t: Fighter, fromBehind = false): number {
+export function attack(env: CombatEnv, a: Fighter, t: Fighter, fromBehind = false, ammo: Uint8Array | null = a.ammo): number {
   const r = a.record;
   let done = 0;
   const finish = () => {
@@ -340,6 +349,7 @@ export function attack(env: CombatEnv, a: Fighter, t: Fighter, fromBehind = fals
 
   if (env.helpless?.(t)) {
     for (let guard = 0; guard < 255 && !r[0x1a0 + a.combat[C.slot]]; guard++) a.combat[C.slot] = (a.combat[C.slot] - 1) & 0xff;
+    env.swing?.(a.combat[C.slot]);
     land(env, a, t, true, (t.record[0x1a9] + 5) & 0xff, false);
     env.strikes?.(a);
     r[0x1a1] = 0;
@@ -371,6 +381,7 @@ export function attack(env: CombatEnv, a: Fighter, t: Fighter, fromBehind = fals
     while (r[0x1a0 + hand] && !over) {
       r[0x1a0 + hand]--;
       a.combat[C.slot] = hand;
+      env.swing?.(hand);
       let hit = toHit(env, a, t, ac);
       if (!hit && env.helpless?.(t)) hit = true;
       if (!hit) continue;
@@ -382,7 +393,7 @@ export function attack(env: CombatEnv, a: Fighter, t: Fighter, fromBehind = fals
       if (!r[0x19b]) r[0x1a0 + hand] = 0;
     }
   }
-  if (a.ammo && !a.ammo[0x3a] && a.ammo[0x2e] === 0x64) {
+  if (ammo && !ammo[0x3a] && ammo[0x2e] === 0x64) {
     r[0x1a1] = 0;
     r[0x1a2] = 0;
   }

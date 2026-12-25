@@ -40,12 +40,13 @@ export const gsfEntry: EngineEntry = {
   },
   hints: {
     keymap: GSF_KEYMAP,
-    help: 'W forward, A/D turn, S turn about, F search on or off, L look, V character screen, C make camp (up and down pick a row). When asked: the number or first letter of a choice, Return to go on, Y or N, or type the answer and press Return. Walking, scripts, text and pictures; no combat or shops yet.',
+    help: 'W forward, A/D turn, S turn about, F search on or off, L look, V character screen, C make camp (up and down pick a row). When asked: the number or first letter of a choice, Return to go on, Y or N, or type the answer and press Return. In a fight: M move, A aim, D done, Q quick (letters of the choices); move with the arrows, Home, PageUp, End, PageDown or the keypad; Return takes the target. Walking, scripts, text, pictures and dungeon fights without spells; no shops yet.',
     describeEvent,
     hud: (v: View) => [
       `block ${v.block}  map ${v.map ?? '-'}  x ${v.x} y ${v.y}  facing ${DIRECTIONS[v.facing]}${v.searching ? '  searching' : ''}`,
       `day ${v.day}  ${String(v.hour).padStart(2, '0')}:${String(v.minute).padStart(2, '0')}`,
       `party from: ${v.source}`,
+      ...(v.fight ? [`fight, round ${v.fight.round}: ${v.wait?.options?.join(' ') || 'Return'}`] : []),
       ...(v.over ? [v.over] : []),
     ],
     viewFactory: async (ctx) => (await import('./view-factory.ts')).createGatewayView(ctx),

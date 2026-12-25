@@ -20,6 +20,8 @@ export const SCREEN = { width: 320, height: 200 };
 export const WINDOW = { x: 24, y: 24, size: 88 };
 
 export interface ScreenArt {
+  /** combat pictures, colour indices with 255 for nothing */
+  combat?: Record<'ground' | 'monsters' | 'heads' | 'bodies', Record<string, { width: number; height: number; pixels: Uint8Array }>>;
   /** 8x8 images of the frame set, 64 palette indices each, by image number */
   tiles: Uint8Array;
   /** 8 bytes a character from the space on */
@@ -174,11 +176,69 @@ function page(screen: Canvas8, v: View, spots: Spot[], typed: string): void {
   });
 }
 
+/** a picture onto the screen; `left`: mirrored, as the game turns those facing west */
+function stamp(screen: Canvas8, p: { width: number; height: number; pixels: Uint8Array } | undefined, x: number, y: number, left: boolean, colours: [number, number][] = []): void {
+  if (!p) return;
+  const map = new Map(colours);
+  for (let row = 0; row < p.height; row++) {
+    for (let col = 0; col < p.width; col++) {
+      const v = p.pixels[row * p.width + (left ? p.width - 1 - col : col)];
+      if (v === 0xff || x + col >= SCREEN.width || y + row >= SCREEN.height) continue;
+      screen.pixels[(y + row) * SCREEN.width + x + col] = map.get(v) ?? v;
+    }
+  }
+}
+
+/** the fight: 7 x 7 squares of 24 from (8, 8) as the game has them; the side panel is laid out by us */
+function battlefield(screen: Canvas8, art: ScreenArt, v: View, spots: Spot[]): void {
+  const fight = v.fight!;
+  screen.frame('plain');
+  fight.ground.forEach((n, i) => stamp(screen, n < 0 ? undefined : art.combat?.ground[n], 8 + (i % 7) * 24, 8 + Math.floor(i / 7) * 24, false));
+  for (const f of fight.figures) {
+    const x = 8 + f.x * 24, y = 8 + f.y * 24;
+    if (f.monster !== undefined) stamp(screen, art.combat?.monsters[f.monster], x, y, f.left);
+    else {
+      stamp(screen, art.combat?.bodies[f.body!], x, y, f.left, f.colours);
+      stamp(screen, art.combat?.heads[f.head!], x, y, f.left, f.colours);
+    }
+  }
+  const m = fight.mark;
+  if (m && m.x >= 0 && m.y >= 0 && m.x < 7 && m.y < 7) {
+    const x = 8 + m.x * 24, y = 8 + m.y * 24;
+    screen.fill(x, y, x + 24, y + 1, 15);
+    screen.fill(x, y + 23, x + 24, y + 24, 15);
+    screen.fill(x, y, x + 1, y + 24, 15);
+    screen.fill(x + 23, y, x + 24, y + 24, 15);
+  }
+  let row = 1;
+  const panel = (text: string, colour: number) => {
+    for (const l of wrap(text, 16)) if (row < 22) screen.text(23, row++, colour, l.slice(0, 16));
+  };
+  const p = fight.panel;
+  if (p) {
+    panel(p.name, 15);
+    panel(`Hitpoints ${p.hp}`, 10);
+    panel(`AC ${p.ac}`, 10);
+    row++;
+  }
+  panel(fight.question, 14);
+  row++;
+  const lines = fight.log.flatMap((l) => wrap(l, 16));
+  for (const l of lines.slice(-Math.max(0, 22 - row))) panel(l, 10);
+  const asked: string[] = [];
+  menu(screen, v, spots, asked);
+  if (v.wait && !v.wait.options?.length) screen.print(8, MENU_Y, 15, 0, 'Press Return');
+}
+
 export function composeScreen(art: ScreenArt, v: View, typed: string): Screen {
   const screen = new Canvas8(art);
   const spots: Spot[] = [];
   if (v.sheet) {
     page(screen, v, spots, typed);
+    return { pixels: screen.pixels, spots, window: false };
+  }
+  if (v.fight) {
+    battlefield(screen, art, v, spots);
     return { pixels: screen.pixels, spots, window: false };
   }
   screen.frame('adventure');
