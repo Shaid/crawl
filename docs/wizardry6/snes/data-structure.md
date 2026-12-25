@@ -1391,6 +1391,18 @@ effect art rather than a creature.
 >   directly after `$F617` (file `0x761E`: `0000 0040 0004 0048 ...`) is
 >   the per-slot staging-offset array those positions index.
 
+#### 3.11.1 The table goes by the Amiga's monster numbers (2026-12-25)
+
+- **Index.** Master-table slot n is monster n of the Amiga's scenario section 4 (250 records). Every named Amiga monster has a picture record
+  other than 0 (the empty picture), and the pairs of monsters that share a picture agree between the two versions (score 0.84); shifted by one
+  slot either way the score is 0.11. Some unnamed slots hold pictures too (their Amiga records have no name); their use is open.
+- **Header.** Consumer 2 stores byte 0 in `$D4` and a random 1..byte 0 in `$D3`: the frame period and the first frame's countdown (code; the unit,
+  60ths of a second, is hyp). Byte 1 (`$D7` / `$D9`) is the figure's top row and bytes 2-4 (`$DA`..`$DC`) its left edge at the left, middle and
+  right place (hyp, from the values: top + height ends near row 144, middle + half the width near column 128).
+- **See-through figures.** Records 6 and 65 switch a dotted picture on and off every 2 or 4 units.
+
+Used by the remake's art switch: `tools/wizardry6/snes/export-remake-monsters.ts` (`npm run w6:snes:monsters`), `tools/wizardry6/remake/monster-art.ts`.
+
 > **Correction to §3.7:** full-body monster/character sprites *do* exist in
 > this ROM and are now located. The prior sessions' negative was
 > methodological: every check looked for a directory resembling the

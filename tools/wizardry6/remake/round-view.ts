@@ -12,6 +12,8 @@ import { MenuBytes } from './menu';
 import { doRound, itemRecord, restoreRound, type RoundSnapshot, type W6State } from './engine';
 import { bankFor } from './combat-view';
 import { drawViewPixels } from './screen-view';
+import { DELAY_STEP_MS } from '../sound-calls';
+import { layerOf, type ArtLayer, type MonsterArt } from './monster-art';
 
 export interface RoundFrame {
   /** scene steps run before the picture stands */
@@ -20,6 +22,8 @@ export interface RoundFrame {
   disp: Uint8Array;
   /** the members' records as their boxes on this display show them (for a screen that draws the party itself) */
   party: readonly Uint8Array[];
+  /** the monsters in another picture set over this display (monster-art.ts), when one is on */
+  layer?: ArtLayer | null;
 }
 
 const same = (a: Uint8Array, b: Uint8Array): boolean => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
@@ -28,7 +32,7 @@ const same = (a: Uint8Array, b: Uint8Array): boolean => { for (let i = 0; i < a.
  * null when the user's files lack the screen's graphics. `view` is the 3D view's colour indices (176 x 112) the fight stands in front of.
  * `onStep` (tests) sees the display and generator as each step starts. `end` is the state the copy reached.
  */
-export function recordRound(st: W6State, snap: RoundSnapshot, view: Uint8Array | null, onStep?: (disp: Uint8Array, rng: readonly number[]) => void):
+export function recordRound(st: W6State, snap: RoundSnapshot, view: Uint8Array | null, onStep?: (disp: Uint8Array, rng: readonly number[]) => void, art?: MonsterArt | null):
   { frames: RoundFrame[]; steps: number; end: W6State } | null {
   const f = st.world.screenFiles;
   if (!f) return null;
@@ -56,10 +60,14 @@ export function recordRound(st: W6State, snap: RoundSnapshot, view: Uint8Array |
   if (allies) allyRestore(screen, windows, cw);
 
   let boxes: readonly Uint8Array[] = party.map((p) => p.rec);
-  const frames: RoundFrame[] = [{ step: 0, disp: screen.disp.slice(), party: boxes }];
-  let steps = 0;
+  const layerNow = (): ArtLayer | null => (art ? layerOf(art, screen, windows.view) : null);
+  const frames: RoundFrame[] = [{ step: 0, disp: screen.disp.slice(), party: boxes, ...(art ? { layer: layerNow() } : {}) }];
+  let steps = 0, shown = art?.shown ?? null;
+  const from = art?.now ?? 0;
   const keep = (): void => {
-    if (!same(frames[frames.length - 1]!.disp, screen.disp)) frames.push({ step: steps, disp: screen.disp.slice(), party: boxes });
+    if (same(frames[frames.length - 1]!.disp, screen.disp) && (!art || art.shown === shown)) return;
+    shown = art?.shown ?? null;
+    frames.push({ step: steps, disp: screen.disp.slice(), party: boxes, ...(art ? { layer: layerNow() } : {}) });
   };
   const text = new (class extends W6RoundText {
     override box(i: number, struck = false): void { super.box(i, struck); boxes = boxes.map((r, k) => (k === i ? this.record(i) : r)); }
@@ -69,10 +77,11 @@ export function recordRound(st: W6State, snap: RoundSnapshot, view: Uint8Array |
   });
   doRound(twin, () => undefined, snap.ordered, (scene) => ({
     scene: (() => {
-      const c = scene({ step: () => { keep(); onStep?.(screen.disp, twin.rng.s); steps++; } });
+      const c = scene({ step: () => { keep(); onStep?.(screen.disp, twin.rng.s); steps++; if (art) art.now = from + steps * DELAY_STEP_MS; } });
       c.bank = bankFor(twin, m).bank;
       c.draw = screen.draw;
       c.plane = PLANE;
+      if (art) c.skin = art;
       c.io.redraw = ((inner) => () => { if (view) drawViewPixels(screen, view); inner(); })(c.io.redraw);
       c.io.present = () => screen.present(windows.view);
       c.io.picFile = (p) => twin.world.screenFiles?.pics?.[p];

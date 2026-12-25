@@ -55,7 +55,20 @@ export interface W6SceneIO {
   entryLine?(id: number): void;
 }
 
-export interface W6SceneCtx { m: W6Bytes; a4: number; io: W6SceneIO; bank: W6PicBank; draw: Uint8Array; plane?: number }
+export interface W6SceneCtx { m: W6Bytes; a4: number; io: W6SceneIO; bank: W6PicBank; draw: Uint8Array; plane?: number; skin?: W6MonsterSkin }
+/**
+ * Remake addition (not the game's): another picture set for the monsters (remake/monster-art.ts). It is told what each scene entry stands for and may draw
+ * it in the entry's place, on a layer of its own; it reads the scene and writes nothing, so the rules, the generator and the scene list are the same with it.
+ */
+export interface W6SceneTag { g: number; row: number; col: number }
+export interface W6MonsterSkin {
+  /** what each entry of the scene list stands for, in the list's order (null: a burst, a missile) */
+  tags: (W6SceneTag | null)[]; tag: W6SceneTag | null;
+  /** a new picture begins (the view was redrawn) / it is put on the display */
+  begin(): void; present(c: W6SceneCtx): void;
+  /** true when entry `k` has been drawn here and the game's own picture is left out */
+  entry(c: W6SceneCtx, k: number): boolean;
+}
 
 const grp = (c: W6SceneCtx, g: number) => c.m.u32(c.a4 + D.members + 4 * g);
 const rec = (c: W6SceneCtx, g: number) => c.m.u32(c.a4 + D.records + 4 * g);
@@ -213,6 +226,7 @@ export function insertEntry(c: W6SceneCtx, key: number, slot: number, x: number,
   m.w8(e + 20, key); m.w8(e + 21, slot); m.w16(e, x); m.w16(e + 2, y); m.w16(e + 4, c0); m.w16(e + 6, c1); m.w8(e + 22, flags);
   cels.forEach((v, k) => m.w8(e + 8 + k, v)); m.w8(e + 8 + cels.length, 0);
   m.w16(a4 + D.count, n + 1);
+  if (c.skin) c.skin.tags.splice(i, 0, c.skin.tag);
 }
 
 /** LAB_0A49 (CODE+0x1847e): one formation cell into the scene list (front row: the animated parts; back row: record +306) */
@@ -239,7 +253,9 @@ export function buildCell(c: W6SceneCtx, row: number, col: number, xoff: number,
     else if (x >= 0xf8) return;
   }
   const y = s16(m.u8(a4 + D.jy + cell) + sr(c, slot, 58 + c1 - 1) + s8(sr(c, slot, 285 + row * 10 + col * 2)));
+  if (c.skin) c.skin.tag = { g, row, col };
   insertEntry(c, key, slot, x, y, 0x48, 0xf8, par, cels);
+  if (c.skin) c.skin.tag = null;
 }
 
 // ---- the round's copy of the scene (LAB_0D6B .. LAB_0D9F, game-rules 46) --------------------------------------------------------------------
@@ -330,6 +346,7 @@ export function drawEntry(c: W6SceneCtx, k: number): void {
   const { m, a4 } = c;
   const e = entry(c, k);
   if (m.u8(e + 20) === 0xff) { c.io.wait(); c.io.wait(); return; }
+  if (c.skin?.entry(c, k)) return;
   const slot = m.u8(e + 21), pic = m.u8(a4 + D.slotPic + slot), fl = m.u8(e + 22);
   const ex = s16(m.u16(e)), ey = s16(m.u16(e + 2)), c0 = m.u16(e + 4), c1 = m.u16(e + 6);
   if (pic === 0x14 || pic === 0x23 || pic === 0x36 || pic === 0x39) {
@@ -355,10 +372,12 @@ export function frameStep(c: W6SceneCtx): void {
   c.io.step?.();
   if (ph === -3) {
     c.io.present();
+    c.skin?.present(c);
     const t = s16(m.u16(a4 + D.toggle) + 1);
     m.w16(a4 + D.toggle, t % 2);
   } else if (ph === -2) {
     c.io.redraw();
+    if (c.skin) { c.skin.tags = []; c.skin.begin(); }
     for (let k = 0; k < 12; k++) m.w8(entry(c, k) + 20, 0xff);
     m.w16(a4 + D.count, 0);
   } else if (ph === -1) {

@@ -31,6 +31,7 @@ import type { W6Event } from './engine';
 import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
 import { W6CombatScene, VIEW_RECT, FRAME_MS } from './combat-view';
 import { recordRound, type RoundFrame } from './round-view';
+import { MonsterArt, checkIndex, layerOf, paintLayer, type ArtLayer } from './monster-art';
 import { W6ChestScene, type ChestReplay } from './chest-view';
 import { W6NpcScene, MeetingQueue, meetingEnd, npcTimeline, type NpcReplay } from './npc-view';
 import { W6SoundPlayer, sec9Files, DOOR_SOUNDS } from './sound';
@@ -115,9 +116,10 @@ const TICK_MS = 20;
 /** one pass of the rest screen's wait loop (hyp: the game runs it as fast as the machine does) */
 const REST_PASS_MS = 10;
 
-function show(g: CanvasRenderingContext2D, screen: W6Screen): void {
+function show(g: CanvasRenderingContext2D, screen: W6Screen, layer?: ArtLayer | null): void {
   const idx = screen.indices(), frame = g.createImageData(320, 200);
   for (let i = 0; i < 320 * 200; i++) { const c = SCREEN_PALETTE[idx[i]!]!; frame.data[4 * i] = c.r; frame.data[4 * i + 1] = c.g; frame.data[4 * i + 2] = c.b; frame.data[4 * i + 3] = 255; }
+  if (layer) paintLayer(layer, idx, frame.data);
   g.putImageData(frame, 0, 0);
 }
 
@@ -147,6 +149,23 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
   let blinkN = 0, blinkAcc = 0, blinkSig = '', blinkOn = false;
   // in a fight: the monsters in the view window (combat-view.ts), on a layer over the engine state; dropped when the fight ends
   let scene: W6CombatScene | null = null;
+  // the monsters of the SNES version in the fights (monster-art.ts; remake addition, off by default): the user's own extracted pictures, fetched when wanted
+  const artBase = `${ctx.assetBase.replace(/\/amiga$/, '/snes')}/monsters`;
+  const art = new MonsterArt(null, async r => {
+    const p = await decodePNGToRGBA(`${artBase}/${r}.png`);
+    return p ? { width: p.width, height: p.height, px: Uint8Array.from({ length: p.width * p.height }, (_, i) => p.rgba[4 * i]!) } : null;
+  });
+  let artIds = '';
+  const setArt = async (on: boolean, tell = true): Promise<void> => {
+    if (on && !art.index) art.index = checkIndex(await tryFetchJSON<unknown>(`${artBase}/index.json`));
+    art.on = on && !!art.index; artIds = '';
+    if (!tell) return;
+    if (on && !art.index) { ctx.setStatus('SNES monsters: no pictures yet (npm run w6:snes:monsters)'); return; }
+    ctx.store?.set('art', on ? 'snes' : 'amiga');
+    ctx.setStatus(on ? 'monsters: SNES pictures (F8: Amiga)' : 'monsters: Amiga pictures (F8: SNES)');
+  };
+  const wanted = new URLSearchParams(globalThis.location?.search ?? '').get('w6art') ?? ctx.store?.get('art');
+  if (wanted === 'snes') void setArt(true, false);
   // a resolved round playing on the combat screen (round-view.ts, game-rules 46): its pictures by scene step, from `t0` on the shell's clock. The engine is
   // already past it, so what follows (the next round's menu, the treasure) waits, and input only ends the delay under way
   let playing: { frames: RoundFrame[]; steps: number; t0: number; at: number } | null = null;
@@ -247,6 +266,8 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
         const idx = live!.screen.indices();
         frame = g.createImageData(320, 200);
         for (let i = 0; i < 320 * 200; i++) { const c = SCREEN_PALETTE[idx[i]!]!; frame.data[4 * i] = c.r; frame.data[4 * i + 1] = c.g; frame.data[4 * i + 2] = c.b; frame.data[4 * i + 3] = 255; }
+        const l = scene ? layerOf(art, live!.screen, live!.windows.view) : null;
+        if (l) paintLayer(l, idx, frame.data);
       }
       g.putImageData(frame, 0, 0);
     };
@@ -332,7 +353,7 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
       while (queued.length && queued[0]!.at <= clock) { const q = queued.shift()!; if (q.sample) player?.load(q.n); else sound(q.n); }
       const snapshot = evs.some(e => e.what === 'round-clock') ? takeRoundSnapshot(ctx.state() as W6State) : undefined;
       if (snapshot && live) {
-        const rec = recordRound(ctx.state() as W6State, snapshot, viewIndices(off));
+        const rec = recordRound(ctx.state() as W6State, snapshot, viewIndices(off), undefined, art.on ? art : null);
         if (rec) playing = { frames: rec.frames, steps: rec.steps, t0: clock, at: 0 };
       }
       if (playing) {
@@ -343,7 +364,7 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
           walkerRender(view, fr);
           while (playing.at + 1 < playing.frames.length && playing.frames[playing.at + 1]!.step <= step) playing.at++;
           live.screen.disp.set(playing.frames[playing.at]!.disp);
-          show(g, live.screen);
+          show(g, live.screen, playing.frames[playing.at]!.layer);
           return;
         }
         playing = null;
@@ -415,11 +436,14 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
       const sst = chest?.ending ?? npc?.ending ?? st;
       if (sst.mode === 'combat' && st.world.screenFiles) {
         if (!scene) {
-          scene = new W6CombatScene(st, id => st.world.msg?.(id));
+          art.shown = null;
+          scene = new W6CombatScene(st, id => st.world.msg?.(id), art);
           scene.onSound = sound;
           const smp = scene.sample();
           if (smp > 0) player?.load(smp);   // CODE+0x1607a: LAB_0979 loads the fight's sample at the set-up, before the entry animation
         } else scene.update(st);
+        const ids = W6Engine.view(st).fight?.groups.map(x => x.id) ?? [], sig = ids.join();
+        if (art.on && sig !== artIds) { artIds = sig; void art.want(ids); }
       } else scene = null;
       if (npc && !npc.onSound) npc.onSound = sound;
       const mi = st.mode === 'combat' ? st.fight?.menu : null;
@@ -452,6 +476,7 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
       if (line && !layer.pausing() && st.mode === 'fountain') lastKey = '';   // the fountain's pick writes its prompt on row 18 again
       if (resting && restAdvance(fr.dtMs)) layer.version++;
       // the monsters' frames: the entry animation (LAB_0A89), then whole frames (LAB_0A87); not under a message box
+      art.now += Math.min(fr.dtMs, 200);
       if (scene && !layer.busy() && scene.tick(fr.dtMs)) layer.version++;
       // the meeting's picture: slides, pauses, then idle scene steps (LAB_1769 from the wait loops)
       if (npc && !layer.busy() && npc.tick(fr.dtMs)) layer.version++;
@@ -519,6 +544,7 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
     surface.render = (view, fr) => { if (fr.ticks) sent = false; frameOf(view, fr); };
     const device = (mouse: 0 | 1) => { const st = ctx.state() as W6State; if (st.mode === 'explore' && (st.mouse ?? 1) !== mouse) ctx.command({ kind: 'device', mouse }); };
     surface.key = e => {
+      if (e.code === 'F8') { if (e.type === 'down' && !e.repeat) void setArt(!art.on); return true; }
       if (!GAME_KEYS.test(e.code) || (e.type === 'down' && (e.ctrl || e.meta || e.alt))) return false;   // the browser's own (F5, Ctrl+R)
       if (doors) return true;
       if (e.type === 'down' && !e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter' || ((ctx.state() as W6State).mode !== 'combat' && !playing))) hurry();
@@ -575,6 +601,7 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
     const idle = () => !(doors || playing || resting || scanning() || layer.busy() || inMeeting() || chest?.busy() || chest?.ending || (scene && !scene.entryDone));
     return Object.assign(surface, { pointer: surface.pointer, key: surface.key, shared: {
       free: idle,
+      art: { on: () => art.on, set: (on: boolean) => void setArt(on) },
       up: () => !!live && !doors && !npc?.covered() && !((ctx.state() as W6State).mode === 'npc' && !npc) && !eye && !grave && !!(ctx.state() as W6State).world.screenFiles,
       line: () => (ctx.state() as W6State).mode === 'explore' && layer.lineUp(),
       round: () => (playing ? playing.frames[playing.at]!.party : null),

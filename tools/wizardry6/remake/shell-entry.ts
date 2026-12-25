@@ -38,7 +38,7 @@ export const w6Entry: EngineEntry = {
   bind: async assets => makeEngine(await w6Assets(assets)),
   hints: {
     keymap: W6_KEYMAP,
-    help: 'Everything on the picture takes clicks. Keys: cursor keys and Return in every menu (choose its last entry, or the crossed circle of the spell picker, to go back); typed lines take letters, Backspace, Return. New game: make characters under the character menu, add them to the party, start. '
+    help: 'Everything on the picture takes clicks. F8 changes the monsters in fights between the Amiga and the SNES pictures. Keys: cursor keys and Return in every menu (choose its last entry, or the crossed circle of the spell picker, to go back); typed lines take letters, Backspace, Return. New game: make characters under the character menu, add them to the party, start. '
       + 'Exploring: W/S/A/D or the cursor keys move and turn (Q/E too), Return opens the options menu (search, review and equip, spells, rest, save); 1-6 select a member, C casts and T uses an item for that member. '
       + 'Creation: Up/Down choose, Right adds, Left takes back; Return or a click stops the karma roll. In a fight a click or Return cuts the waits short. A talk with someone ends when you take your leave in words, or with Esc; at a question someone insists on, Esc takes the party back a step. F9 changes between the original screens and the shared ones (walking, the options menu and the character page).',
     describeEvent: (e: W6Event) => (SILENT.has(e.what) ? null : `${e.tick} ${describeEvent(e)}`),

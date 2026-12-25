@@ -40,7 +40,9 @@ export class MapWindowState {
   }
 }
 /** what the pointer asked of the surface around the screens */
-export interface HostOut { original?: boolean; assist?: boolean }
+export interface HostOut { original?: boolean; assist?: boolean; /** one of the title's own `switches` was pressed */ switched?: string }
+/** a title's own presentation switch beside Assist and Original */
+export interface HostSwitch { id: string; label: string; tip: string; on: boolean }
 
 export class SharedScreens {
   readonly core = new PointerCore();
@@ -50,6 +52,8 @@ export class SharedScreens {
   message: { src: string; x: number; y: number; w: number; h: number } | null = null;
   /** the frame's height (`FrameUi.h`), and whether its switches stand in a row under the view (a title with command buttons) */
   frameHeight: number | undefined; toolRow = false;
+  /** more switches in the tool row, the title's own */
+  switches: (() => HostSwitch[]) | null = null;
   /** a map looked at outside the game's own map screen (assist) */
   private localMap = false;
   /** the walked map is shown instead of the game's (assist) */
@@ -97,7 +101,8 @@ export class SharedScreens {
 
   private tools() {
     return [{ region: 'ui:assist', label: this.assist ? 'Assist on' : 'Assist off', tip: this.assist ? 'Assist shows what the original game hides. Press to hide it.' : 'The screen shows what the original game shows. Press to also show what it hides.', on: this.assist },
-      { region: 'ui:original', label: 'Original', tip: 'Show the original screen (F9)' }];
+      { region: 'ui:original', label: 'Original', tip: 'Show the original screen (F9)' },
+      ...(this.switches?.() ?? []).map((s) => ({ region: `ui:switch.${s.id}`, label: s.label, tip: s.tip, on: s.on }))];
   }
 
   pointer(e: PointerIn, now: number): HostOut {
@@ -120,6 +125,7 @@ export class SharedScreens {
     const id = r.region.id;
     if (id.startsWith('action:')) { this.src.perform(id.slice(7)); return {}; }
     if (id.startsWith('plan:')) { this.src.perform(id); return {}; }
+    if (id.startsWith('ui:switch.')) return { switched: id.slice(10) };
     if (id.startsWith('ui:map.')) { if (!this.localMap) this.close('map'); return {}; }   // a press on a square closes the map, as on the game's own
     switch (id) {
       case 'ui:original': return { original: true };

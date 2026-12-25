@@ -8,7 +8,7 @@
  * (engine choice) and paces a whole frame every `FRAME_MS` (hyp: the game's rate was not measured).
  */
 import { W6Rng } from '../rules';
-import { D, SLOT_OFFSETS, W6PicBank, entrySteps, frame, type W6Bytes, type W6SceneCtx } from '../combat-screen';
+import { D, SLOT_OFFSETS, W6PicBank, entrySteps, frame, type W6Bytes, type W6MonsterSkin, type W6SceneCtx } from '../combat-screen';
 import { PLANE, type W6Screen, type W6PlayWindows } from '../screen';
 import { centred } from '../msgwin';
 import { A4 } from './image';
@@ -61,6 +61,8 @@ export class W6CombatScene {
   /** sounds the frames asked for (in order; the shell plays them through `onSound`) */
   readonly sounds: number[] = [];
   onSound: ((n: number) => void) | null = null;
+  /** another picture set for the monsters (monster-art.ts); null = the game's own */
+  readonly skin: W6MonsterSkin | null;
   /** the fight's sample: group 1's section-8 record byte 210 (CODE+0x1607a: LAB_0979 loads it into slot 14 when above 0; the entry plays it as sound 14) */
   sample(): number { const r = this.mem.u32(A4 + D.records + 4); return r ? this.mem.u8(r + 210) : 0; }
   entryDone = false;
@@ -68,8 +70,8 @@ export class W6CombatScene {
   private st: W6State;
   private readonly msg: (id: number) => string | undefined;
 
-  constructor(st: W6State, msg: (id: number) => string | undefined = () => undefined) {
-    this.st = st; this.msg = msg; this.round = st.fight?.round ?? 0;
+  constructor(st: W6State, msg: (id: number) => string | undefined = () => undefined, skin: W6MonsterSkin | null = null) {
+    this.skin = skin; this.st = st; this.msg = msg; this.round = st.fight?.round ?? 0;
     this.mem = new OverlayBytes(st.m);
     this.rng = new W6Rng(seedToRng((st.seed ^ 0x5f3759df) >>> 0));
     ({ bank: this.bank, key: this.bankKey } = bankFor(st, this.mem));
@@ -79,7 +81,7 @@ export class W6CombatScene {
   private ctx(): W6SceneCtx {
     const self = this;
     return {
-      m: this.mem, a4: A4, bank: this.bank, get draw() { return self.target?.screen.draw ?? new Uint8Array(4 * PLANE); }, plane: PLANE,
+      m: this.mem, a4: A4, bank: this.bank, get draw() { return self.target?.screen.draw ?? new Uint8Array(4 * PLANE); }, plane: PLANE, ...(this.skin ? { skin: this.skin } : {}),
       io: {
         random: n => this.rng.random(n),
         redraw: () => {
