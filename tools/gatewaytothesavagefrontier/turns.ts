@@ -168,8 +168,18 @@ export function turnTo(b: Battle, f: Fighter, dir: number): void {
   f.combat[C.facing] = dir;
 }
 
+/** the second sound of 0x19B5C by the item's type */
+function missileSound(type: number): number {
+  if ([9, 21, 28, 31, 73, 100].includes(type)) return 12;
+  if (type === 85 || type === 86 || type === 47 || type === 98 || type === 101) return 6;
+  return 9;
+}
+
 /** 0x29D7C as far as the window goes: a missile or a weapon flying from `a` to `t` */
-export function missile(b: Battle, a: Fighter, t: Fighter): void {
+export function missile(b: Battle, a: Fighter, t: Fighter, item: number): void {
+  // 0x19B5C: one sound as it is let fly, one by what it is
+  b.env.sound?.(12);
+  b.env.sound?.(missileSound(item));
   const T = b.tables;
   const line = stepper(T, a.x * 3, a.y * 3, t.x * 3, t.y * 3);
   const codes: number[] = [];
@@ -256,6 +266,7 @@ export function missile(b: Battle, a: Fighter, t: Fighter): void {
 /** 0x4278E: the fallen leave the field */
 export function remove(b: Battle, f: Fighter): void {
   if (b.bodies.some((d) => d.fighter === f)) return;
+  b.env.sound?.(5);
   if (!onScreen(b, f, true)) centreOn(b, f, 3);
   if (!f.combat[0x15]) {
     const k = (f.y & 0xff) * FIELD.width + (f.x & 0xff);
@@ -339,9 +350,9 @@ export function strike(b: Battle, a: Fighter, t: Fighter, fromBehind: boolean, a
   if (onScreen(b, t)) turnTo(b, t, look);
   turnTo(b, a, direction(a, t));
   setTarget(b, a, t);
-  if (ammo) missile(b, a, t);
+  if (ammo) missile(b, a, t, ammo[0x2e]);
   const held = a.weapon?.[0x2e];
-  if (held === 0x2f || held === 0x65) missile(b, a, t);
+  if (held === 0x2f || held === 0x65) missile(b, a, t, held);
   let done = 1;
   if (r[0x1a1] || r[0x1a2]) {
     b.swings = [0, 0, 0];
@@ -424,6 +435,7 @@ export function step(b: Battle, f: Fighter, dir: number): void {
   f.combat[C.attacked] = 0;
   f.combat[C.turned] = 0;
   note(b, 'move', f);
+  b.env.sound?.(10);
   guards(b, f);
   if (!hit(f) || helpless(b, f)) f.combat[C.movement] = 0;
 }

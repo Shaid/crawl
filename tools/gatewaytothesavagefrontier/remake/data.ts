@@ -1,4 +1,5 @@
 /** What amiga/export-engine.ts writes, and the decoded form the engine uses. */
+import type { TuneStep } from '../sound.ts';
 import type { ViewData } from '../level-view.ts';
 
 import type { Ending } from '../amiga/ending.ts';
@@ -6,6 +7,8 @@ import type { Ending } from '../amiga/ending.ts';
 export interface PictureJson { width: number; height: number; pixels: string; palette?: number[][] }
 
 export interface GameJson {
+  /** the samples (DiskA/Sounds.glb), the tune's waves and steps (the executable); absent in an older export: no sound */
+  sounds?: { samples: { rate: number; data: string }[]; waves: string[]; tune: TuneStep[] };
   /** script block number -> bytes (loaded at script address 0x8000) */
   scripts: Record<number, string>;
   monsters: { cha: Record<string, string>; itm: Record<string, string>; spc: Record<string, string> };

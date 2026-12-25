@@ -236,26 +236,9 @@ to fight, and some fights are far beyond them (two creatures of 8 hit dice).
 A browser run made three characters, rested, shopped from empty packs, readied,
 cast Sleep, won, and kept the roster for a new game. No undead were met.
 
-## Sound (survey 2026-12-26, not built)
+## Sound
 
-Grade: code (read, not harnessed, nothing played).
-
-- **One call**, `0x3B82E(n)`, asked from 36 places: 0 / 1 switch sound, 2..12
-  play sample n-2, 13 stops the song, 14 a short tune written in the code as
-  tones (`0x4FDA0(voice, period, volume)` with waits), 16 / 17 start songs 1 and
-  2, 18 waits until a sound is done, 255 stops all.
-- **Files**: `Sounds.glb` (GLIB, type `DIG8`, 11 entries, the samples of
-  calls 2..12; each entry starts with a small header whose first word looks like
-  a rate, hyp) and `GateWay.slb` (magic `SLBR`, three songs: offsets after a
-  count of 3). Songs are note tracks over `0x47D14`'s 14-byte voice table,
-  stepped by a task of the game's own (`Music.task`, timer.device) on Paula and
-  `audio.device`.
-- **Fit with the run-time rule**: a TypeScript port of the sample player and the
-  song sequencer, both checked against the original in the harness as request
-  streams (as `tools/ishar/vm/sound.ts`, `tools/mm2/rules14.ts`), samples and
-  songs extracted offline by `gsf:extract` into gitignored assets, played on the
-  shell's `ShellAudio.stream`. The 36 call sites then go into the ported rules as
-  events, checked against the calls the combat harnesses can record.
-- **Order**: 1 samples and their rate; 2 the call sites in fights and doors;
-  3 the song sequencer and the title; 4 the tone tune.
-
+Samples, tune and the sites in fights and the dungeon are built
+(data-structure.md section 35). Left: the three songs of `GateWay.slb`
+(sequencer `0x47D14` and the `Music.task` that steps it; calls 13, 16, 17,
+18) and the sites that start them.

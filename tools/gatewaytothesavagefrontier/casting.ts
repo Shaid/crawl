@@ -112,6 +112,7 @@ export function effectWorld(book: Spellbook, actor: () => Fighter | null, hear: 
     },
     standUp: book.standUp ? (f, hp) => book.standUp!(f, hp) : undefined,
     tell: (what, f, t) => book.tell?.(what, f, t),
+    sound: (n) => { if (book.env.inFight) book.env.sound?.(n); },
     recalc: (f) => book.recalc?.(f),
     add: (f, id, turns, level, ends) => book.setEffects(f, [...book.effects(f), makeEffect(id, turns, level, ends)]),
     hurt: (t, amount) => wound(book, t, amount, hear),
@@ -454,6 +455,12 @@ function start(book: Spellbook, caster: Fighter, id: number): Cast {
   return c;
 }
 
+/** a healing or a lifting, told with its burst (0x2A3BC, sound 4 in a fight) */
+function healed(book: Spellbook, t: Fighter, amount?: number): void {
+  if (book.env.inFight) book.env.sound?.(4);
+  book.say?.('healed', t, amount);
+}
+
 /** 0x1F488: damage from a spell; `kind` 1: a made save negates it, 2: halves */
 function damage(c: Cast, t: Fighter, amount: number, kind: number, saved: boolean): void {
   const { w, book } = c;
@@ -469,6 +476,7 @@ function damage(c: Cast, t: Fighter, amount: number, kind: number, saved: boolea
 /** what is left of damage, done: harm, a spell being cast is lost, and one who goes down */
 function wound(book: Spellbook, t: Fighter, amount: number, hear: (f: Fighter, when: number) => void, env: CombatEnv = book.env): void {
   if (!amount) return;
+  if (env.inFight) env.sound?.(3);
   harm(env, t, amount);
   book.say?.('hurt', t, amount);
   t.combat[C.mayCast] = 0;
@@ -520,6 +528,7 @@ function addEffect(c: Cast, t: Fighter, effect: number, turns: number, level: nu
   const old = book.effects(t).find((e) => e[0] === effect);
   if (old && turnsOf(old)) book.setEffects(t, book.effects(t).filter((e) => e !== old));
   book.setEffects(t, [...book.effects(t), makeEffect(effect, turns, level, ends)]);
+  if (book.env.inFight) book.env.sound?.(4);
   book.say?.('held', t);
 }
 
@@ -631,7 +640,8 @@ function routine(c: Cast, chosen: Fighter[], spot: { x: number; y: number }): vo
         if (cure(0x2b)) { any = true; cure(0x2c); cure(0x1f); }
         if (cure(0x32)) { any = true; cure(0x39); }
       }
-      if (any) book.say?.('healed', t);
+      if (any && id === 37) healed(book, t);
+      else if (any) book.say?.('healed', t);
       return;
     }
     // enlarge and strength: the first one chosen
@@ -682,7 +692,7 @@ function routine(c: Cast, chosen: Fighter[], spot: { x: number; y: number }): vo
           takeOff(book, t, e);
           any = true;
         }
-        if (any) book.say?.('healed', t);
+        if (any) healed(book, t);
       }
       dispelClouds(c, spot, mine);
       return;
@@ -741,7 +751,7 @@ function routine(c: Cast, chosen: Fighter[], spot: { x: number; y: number }): vo
       const curse = book.effects(t).find((e) => e[0] === CURSED);
       if (curse) {
         takeOff(book, t, curse);
-        book.say?.('healed', t);
+        healed(book, t);
         return;
       }
       const item = book.items?.(t).find((i) => i[0x37]);
@@ -790,6 +800,8 @@ function routine(c: Cast, chosen: Fighter[], spot: { x: number; y: number }): vo
       const row = spellRow(book.table, id);
       for (let i = chosen.length - 1; i >= 0; i--) {
         const t = chosen[i];
+        // 0x3D75C: a flash (and its sound) to each after the first
+        if (i < chosen.length - 1 && env.inFight) env.sound?.(2);
         let saved = savingThrow(env, t, row[9], mod);
         if ((t.record[0x11b] > 1 || t.record[0xde] > 1) && id !== 94) saved = true;
         addEffect(c, t, row[10], duration(caster.record, id, book.table, (n, s) => dice(env, n, s), book.fromItem), level(), 0, row[8], saved);
@@ -822,6 +834,7 @@ export function castInFight(book: Spellbook, caster: Fighter, id: number, chosen
   }
   removeAll(book, caster, 0x19);
   if (!book.fromItem) forget(caster, id);
+  if (env.inFight) env.sound?.(id === 0x2f ? 11 : id === 0x33 ? 8 : 2);
   routine(start(book, caster, id), chosen, spot ?? chosen[0]);
   return { cast: true };
 }

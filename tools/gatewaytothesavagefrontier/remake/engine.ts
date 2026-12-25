@@ -141,6 +141,8 @@ export type Ev =
   | { type: 'message'; text: string }
   | { type: 'unported'; what: string }
   | { type: 'door'; text: string }
+  /** a call of the game's sound routine (sound.ts numbers) */
+  | { type: 'sound'; n: number }
   | { type: 'error'; text: string };
 
 export interface View {
@@ -539,7 +541,7 @@ function engineCall(s: State, ev: Ev[], call: number): void {
       see(s);
       return;
     case 0x6803: return; // the next frame of an animated picture
-    case 0xb200: return; // a sound
+    case 0xb200: ev.push({ type: 'sound', n: g.value03DE === 8 ? 10 : g.value03DE === 10 ? 11 : 10 }); return;
     default: ev.push({ type: 'unported', what: `engine routine 0x${call.toString(16)}` });
   }
 }
@@ -586,6 +588,7 @@ function move(s: State, ev: Ev[], way: DoorWay | null): boolean {
     });
     setWord(s, 0x7ec9, state.blocked);
     if (result.kind === 'moved') {
+      ev.push({ type: 'sound', n: 10 });
       g.mapX = state.x;
       g.mapY = state.y;
       s.picture = null;
@@ -717,6 +720,10 @@ function beginFight(s: State, ev: Ev[]): boolean {
   return true;
 }
 
+function fightSounds(f: Fight, ev: Ev[]): void {
+  for (const n of f.sounds.splice(0)) ev.push({ type: 'sound', n });
+}
+
 /** what the game writes for the script when a fight is over (0x3AC34) */
 function endFight(s: State, ev: Ev[]): void {
   const f = s.fight!, r = f.result!;
@@ -737,6 +744,7 @@ function endFight(s: State, ev: Ev[]): void {
     s.current = Math.min(s.current, s.members.length - 1);
     s.mem.record = s.members[s.current].record;
   }
+  fightSounds(f, ev);
   s.fight = null;
 }
 
@@ -926,6 +934,8 @@ function command(s: State, cmd: Cmd, ev: Ev[]): void {
     s.tasks = ['look', 'lookDone'];
   } else if (cmd.kind === 'move' && cmd.dir !== 'forward') {
     g.facing = (g.facing + (cmd.dir === 'right' ? 2 : cmd.dir === 'about' ? 4 : 6)) % 8;
+    // the game is silent for turning about
+    if (cmd.dir !== 'about') ev.push({ type: 'sound', n: 10 });
     s.picture = null;
     see(s);
     return;
@@ -1137,7 +1147,13 @@ export function makeGatewayEngine(data: GameData | null): Engine<World, State, C
     newGame,
     step(s: State, cmds: Cmd[]) {
       const ev: Ev[] = [];
-      for (const cmd of cmds) command(s, cmd, ev);
+      for (const cmd of cmds) {
+        const { mapX, mapY } = s.mem.globals;
+        command(s, cmd, ev);
+        // the dungeon loop sounds again when the party has ended elsewhere (0x2EC3C)
+        if (s.mem.globals.mapX !== mapX || s.mem.globals.mapY !== mapY) ev.push({ type: 'sound', n: 10 });
+        if (s.fight) fightSounds(s.fight, ev);
+      }
       return ev;
     },
     view,

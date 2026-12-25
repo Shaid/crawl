@@ -16,10 +16,10 @@ describe.skipIf(!existsSync(EXE))('a flying missile moves the view as the game',
     const data = hunkData(readFileSync(EXE))[1];
     const tables = readTurnTables(data, readTables(data));
     return cases.filter(([x1, y1, x2, y2, vx, vy, ex, ey]) => {
-      const b = { tables, view: { x: vx, y: vy }, show: true } as unknown as Battle;
+      const b = { tables, view: { x: vx, y: vy }, show: true, env: {} } as unknown as Battle;
       const at = (x: number, y: number) => ({ x, y } as Fighter);
       try {
-        missile(b, at(x1, y1), at(x2 + shift > 49 ? x2 - shift : x2 + shift, y2));
+        missile(b, at(x1, y1), at(x2 + shift > 49 ? x2 - shift : x2 + shift, y2), 0);
       } catch {
         return true;
       }

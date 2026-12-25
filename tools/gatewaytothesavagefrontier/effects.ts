@@ -108,6 +108,8 @@ export interface EffectWorld {
   surrender?(f: Fighter): void;
   /** 0x1F908: on their feet again with `hp`, if there is room */
   standUp?(f: Fighter, hp: number): boolean;
+  /** the sound of the burst over a fighter (0x2A3BC; silent outside a fight) */
+  sound?(n: number): void;
   /** something to tell the player, `t`: whom it is done to */
   tell?(what: 'grabs' | 'acid' | 'diseased' | 'weakened' | 'charmed' | 'rises', f: Fighter, t?: Fighter): void;
 }
@@ -451,6 +453,7 @@ function fought(env: EffectEnv, world: EffectWorld, w: Working, id: number, f: F
     case 159: {
       const on = t();
       if (on && !env.save(on, 0, 0)) {
+        world.sound?.(4);
         world.tell?.('diseased', f, on);
         apply(34, on, record);
       }
@@ -496,6 +499,8 @@ function fought(env: EffectEnv, world: EffectWorld, w: Working, id: number, f: F
     // confusion: a die of 100 for what the confused one does, then a save to be rid of it
     case 35: {
       const d = roll(env, 100);
+      // each branch tells what happens with a burst
+      world.sound?.(4);
       if (d <= 10) {
         world.remove(f, 35);
         f.combat[0x12] = 1;
@@ -553,7 +558,10 @@ function fought(env: EffectEnv, world: EffectWorld, w: Working, id: number, f: F
     case 67: {
       const turns = (roll(env, 8) + roll(env, 8)) & 0xff;
       const t = world.target(f);
-      if (t && !env.save(t, 0, 0)) world.add(t, 0x34, turns, 0xc, 0);
+      if (t && !env.save(t, 0, 0)) {
+        world.sound?.(4);
+        world.add(t, 0x34, turns, 0xc, 0);
+      }
       return true;
     }
     // coughing in a cloud: no spells for the turn, and easier to hit

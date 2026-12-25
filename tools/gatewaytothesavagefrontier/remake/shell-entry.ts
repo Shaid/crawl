@@ -21,7 +21,8 @@ export const GSF_KEYMAP: Record<string, { cmd: Cmd; repeat: boolean }> = {
 };
 
 export const describeEvent = (e: Ev): string | null =>
-  e.type === 'message' || e.type === 'door' ? e.text
+  e.type === 'sound' ? null
+    : e.type === 'message' || e.type === 'door' ? e.text
     : e.type === 'unported' ? `(not yet in the remake: ${e.what})`
       : `error: ${e.text}`;
 

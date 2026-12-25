@@ -16,6 +16,8 @@ export interface Row {
   partyHit: number; monsterHit: number; areaHit: number; moveBonus: number; noCount: number; actor: number; f: Member[];
   after: { view: [number, number]; map: string; occupancy: string; sides: number[]; bodies: number; fled: number; exit: number };
   picks: [number, number][]; events: (string | number)[][];
+  /** the numbers the game's sound call was asked for */
+  sounds?: number[];
 }
 const EXE = resolve('data/ssi/GatewayToSavageFrontier/data/GateWay');
 const hex = (s: string) => Uint8Array.from(Buffer.from(s, 'hex'));
@@ -40,6 +42,7 @@ export function build(t: TurnTables, row: Row) {
   const who = (f: Fighter) => fighters.indexOf(f);
   const events: (string | number)[][] = [];
   let k = 0;
+  const sounds: number[] = [];
   const b = turns.battle({
     tables: t, map: hex(row.map), combatants: fighters.map((fighter, i) => ({ fighter, size: row.f[i].size })),
     view: { x: row.view[0], y: row.view[1] }, facing: row.facing, enemyShare: row.share, morale: row.morale,
@@ -52,6 +55,7 @@ export function build(t: TurnTables, row: Row) {
       itemTypes: hex(row.types), counts: [...row.counts] as [number, number], inFight: true, round: row.round,
       surprise: 0, moveBonus: row.moveBonus, partyHit: row.partyHit, monsterHit: row.monsterHit, areaHit: row.areaHit,
       distance: () => 0,
+      sound: (n) => sounds.push(n),
       moment: (f, m) => { if (m > 1) events.push(['moment', m, who(f)]); },
       helpless: (f) => row.f[who(f)].helpless,
       hasEffect: (f, id) => row.f[who(f)].effects.includes(id),
@@ -91,6 +95,8 @@ export function build(t: TurnTables, row: Row) {
   same('bodies', b.bodies.length, row.after.bodies);
   same('fled', b.fled, row.after.fled);
   same('exit', b.exit, row.after.exit);
+  // before the others are cut off: it has its own test
+  if (row.sounds) same('sounds', sounds, row.sounds);
   return diff.slice(0, 8).join('; ');
     },
   };

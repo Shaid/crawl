@@ -9,6 +9,8 @@ import { fromBase64, type GameJson, type PictureJson } from './data.ts';
 import { keptRoster, type Cmd, type State, type View } from './engine.ts';
 import { composeScreen, SCREEN, WINDOW, type ScreenArt, type Spot } from './game-screen.ts';
 import { keyWhileWaiting } from './screen.ts';
+import { GatewaySound } from './sound.ts';
+import type { Ev } from './engine.ts';
 
 export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> {
   const c = ctx.canvas.getContext('2d')!;
@@ -17,6 +19,7 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
   const data: ViewData = world.game.view;
   const json: GameJson = world.game.json;
   const view3d = new LevelView(data);
+  const sound = new GatewaySound(json.sounds, ctx.audio ?? null);
   const indexed = (set: Record<string, PictureJson>) => Object.fromEntries(Object.entries(set).map(([k, p]) => [k, { width: p.width, height: p.height, pixels: fromBase64(p.pixels) }]));
   const exeData = fromBase64(json.exeData);
   const art: ScreenArt = {
@@ -97,7 +100,8 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
   };
 
   return {
-    render(view) {
+    render(view, frame) {
+      for (const e of (frame?.events ?? []) as Ev[]) if (e.type === 'sound') sound.call(e.n);
       now = view as View;
       const state = ctx.state() as State;
       if (state.rosterStamp !== stamp) {
@@ -133,6 +137,6 @@ export async function createGatewayView(ctx: ViewContext): Promise<ViewSurface> 
       if (hit) send(hit.pick);
       else if (now.wait.kind === 'key' || now.wait.kind === 'stub' || now.wait.kind === 'ending') send({ kind: 'key' });
     },
-    dispose() { /* nothing added to the page */ },
+    dispose() { sound.stop(); },
   };
 }

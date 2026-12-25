@@ -96,6 +96,8 @@ export interface CombatEnv {
   remove?(f: Fighter): void;
   /** the turn is over (0x2A8D2); returns the flag the game keeps */
   endTurn?(f: Fighter): number;
+  /** the sound call 0x3B82E with its number (sound.ts plays them) */
+  sound?(n: number): void;
   /** one attempt of hand 1 or 2 (the counters -$1A3C) */
   swing?(hand: number): void;
   /** our log: one line per blow, in our words */
@@ -379,6 +381,7 @@ export function attack(env: CombatEnv, a: Fighter, t: Fighter, fromBehind = fals
 
   if (env.helpless?.(t)) {
     for (let guard = 0; guard < 255 && !r[0x1a0 + a.combat[C.slot]]; guard++) a.combat[C.slot] = (a.combat[C.slot] - 1) & 0xff;
+    env.sound?.(7);
     env.swing?.(a.combat[C.slot]);
     land(env, a, t, true, (t.record[0x1a9] + 5) & 0xff, false);
     env.strikes?.(a);
@@ -416,6 +419,7 @@ export function attack(env: CombatEnv, a: Fighter, t: Fighter, fromBehind = fals
       if (!hit && env.helpless?.(t)) hit = true;
       if (!hit) continue;
       landed = true;
+      env.sound?.(7);
       if (hand === 1 && env.vars) env.vars.strikes = ((env.vars.strikes ?? 0) + 1) & 0xff;
       land(env, a, t, true, damageRoll(env, a, t, hand), kind === 2);
       if (t.record[0x19b]) env.moment?.(a, hand + 1);
@@ -429,7 +433,10 @@ export function attack(env: CombatEnv, a: Fighter, t: Fighter, fromBehind = fals
     r[0x1a1] = 0;
     r[0x1a2] = 0;
   }
-  if (!landed) land(env, a, t, false, 0, kind === 2);
+  if (!landed) {
+    env.sound?.(9);
+    land(env, a, t, false, 0, kind === 2);
+  }
   done = r[0x1a1] || r[0x1a2] ? 0 : 1;
   return finish();
 }

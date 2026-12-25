@@ -272,6 +272,7 @@ class Casting(World):
         for off, size in ((0xB36, 4), (0x1A17, 2), (0x1A42, 3), (0xB4E, 4), (0x9F2, 1)):
             g.w(self.a4(off), bytes(size))
         self.picks.clear()
+        self.sounds.clear()
         g.calls.clear()
         g.call(0x3CFAA, ('b', ident), ('b', 0), ('b', 1), ('l', SYN + 0x32000), count=20_000_000)
         if then == 'end':

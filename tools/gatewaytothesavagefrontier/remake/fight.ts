@@ -58,6 +58,8 @@ export interface Fight {
   pending: { dir?: number; aim?: number };
   target: number;
   log: string[];
+  /** the numbers of the game's sound calls not yet played (not saved) */
+  sounds: number[];
   result: Result | null;
   /** party words 0x7EE6 and 0x7EE3, and the effects that end with a fight */
   ground: { revive: boolean; noItems: boolean; partySize: number };
@@ -180,6 +182,7 @@ function environment(f: Fight, json: GameJson, pick: (n: number) => number, word
       fallen(book(f, json), x);
     },
     note: (n) => { if (NOTES[n.kind]) say(f, `${nameIn(f, n.who)} ${NOTES[n.kind]}`); },
+    sound: (n) => { f.sounds.push(n); },
   };
 }
 
@@ -504,7 +507,7 @@ export function startFight(s: Setting): Fight {
   muster(s.place as Encounter, { partySize: party.length, morale: s.words.morale }, fighters);
   const field = placeAll(env, s.place as Encounter, map, fighters);
 
-  const f: Fight = { who: people, fighters, battle: null as unknown as turns.Battle, asking: 'turn', actor: -1, from: null, pending: {}, target: -1, log: [], result: null,
+  const f: Fight = { who: people, fighters, battle: null as unknown as turns.Battle, asking: 'turn', actor: -1, from: null, pending: {}, target: -1, log: [], sounds: [255, 14, 18], result: null,
     ground: { ...s.ground, partySize: party.length }, words: s.words, quick: [], casting: null, wild: !s.place.dungeon,
     ending: Array.from(fixed(s.json).data.subarray(AFTER_EFFECTS, AFTER_EFFECTS + 20)),
     json: s.json,
@@ -990,7 +993,7 @@ export function restoreFight(j: any, json: GameJson, members: Character[], pick:
   });
   const f: Fight = {
     who: people, fighters, battle: null as unknown as turns.Battle, asking: j.asking, actor: j.actor, from: j.from, pending: j.pending,
-    target: j.target, log: j.log, result: j.result && { ...j.result, treasure: j.result.treasure.map(fromBase64), removed: j.result.removed.map((i: number) => fighters[i]) },
+    target: j.target, log: j.log, sounds: [], result: j.result && { ...j.result, treasure: j.result.treasure.map(fromBase64), removed: j.result.removed.map((i: number) => fighters[i]) },
     ground: j.ground, ending: j.ending, words: j.words, quick: j.quick, casting: j.casting ?? null, cursor: j.cursor ?? undefined, reading: j.reading ?? undefined, wild: !!j.wild, json,
   };
   const s = j.battle;

@@ -38,6 +38,19 @@ class World:
         self.r = random.Random(7)
         self.picks, self.events = [], []
         self.helpless, self.effects = set(), {}
+        # the numbers the sound call 0x3B82E is asked for, in order
+        self.sounds = []
+        g.stub_at(0x3B82E, 'sound', 'w', ret=lambda: self.sounds.append(g.calls.pop()[1]) or 0)
+
+        def hail():
+            # 0x2A3BC, a message with its burst over a fighter: it asks for sound 4
+            # (flag set) or 3, in a fight
+            _, _who, flag = g.calls.pop()
+            if g.r(self.a4(0x29D6), 1)[0] == 5:
+                self.sounds.append(4 if flag >> 8 else 3)
+            return 0
+
+        g.stub_at(0x2A3BC, 'hail', 'lw', ret=hail)
 
         def pick():
             _, n = g.calls.pop()
@@ -84,7 +97,7 @@ class World:
             return 0
 
         g.stub_at(0x38F5E, 'alloc', 'lw', ret=alloc)
-        for at in (0x169B6, 0x1EAC4, 0x1EA2C, 0x1E2C4, 0x299B0, 0x29300, 0x3B82E, 0x395AE, 0x29B22, 0x29C26, 0x29C9E, 0x29AFA,
+        for at in (0x169B6, 0x1EAC4, 0x1EA2C, 0x1E2C4, 0x299B0, 0x29300, 0x395AE, 0x29B22, 0x29C26, 0x29C9E, 0x29AFA,
                    0x2BF46, 0x2BF02, 0x2BE1A, 0x2BD48, 0x29BEE, 0x34B70, 0x4DE20, 0x4DD96, 0x41AEC, 0x41EFE, 0x41C9C,
                    0x407F6, 0x40A2A, 0x2B564, 0x2B544, 0x2BBC6, 0x2BC86, 0x29D5E, 0x29D46, 0x29D52, 0x29CA2, 0x29CFA,
                    0x2910E, 0x2C202, 0x1E42C, 0x2A5A4 + 0x100000, 0x5247A, 0x51DC6, 0x39000, 0x29620, 0x4E74E, 0x39286):
@@ -280,12 +293,14 @@ class World:
         g.w32(self.a4(0x2942), FIELD)
         self.picks.clear()
         self.events.clear()
+        self.sounds.clear()
         g.calls.clear()
         g.call(0x41D6E, count=5_000_000)
         return v
 
     def after(self, v):
         g = self.g
+        v['sounds'] = list(self.sounds)
         n = len(v['f'])
         for i, f in enumerate(v['f']):
             out = bytearray(g.r(RECORDS + i * 0x200, RSIZE))

@@ -1544,3 +1544,84 @@ Not compared: the drawing and the facing the hold turns to (stubbed); who sets
 `-0xB32` (two routines at `0x33C98` / `0x3401E`, not ported, so it stays clear).
 The remake's messages for these are its own.
 
+## 35. Sound, and whether a quiet fight ends (2026-12-26)
+
+### 35.1 A fight in which nobody strikes (**confirmed**: round end `0x14144`, `oracle/after.py`)
+
+The game does end it. The round end finishes the fight when the party is
+gone, when no enemy is left and there is no way back, when someone got away,
+or when the round count reaches a limit: 15 at the start, moved to the round
+of the strike plus 15 by every strike (`0x18C90`). The one exception is the
+game's own question, asked at each round end while the party stands, no enemy
+is left and there is a way back: "go on?". Answering yes overrides the limit
+for as long as it is answered. The port has the whole rule (`fight.ts`
+`endOfRound`, `remake/fight.ts`).
+
+> **Correction:** the "33 of 207 fights did not finish" of the previous round
+> came from the scratch driver, which answered yes to that question every
+> time. With no, all 207 (69 kinds x 3 seeds) finish, the longest in 15
+> rounds.
+
+### 35.2 The sound call and its players (**confirmed**: `oracle/sound.py`)
+
+`0x3B82E(n)`, ported in `sound.ts`:
+
+| n | What |
+|---|------|
+| 0 / 1 | sound switched off / on (the flag flips) |
+| 2..12 | sample `n - 2` of `DiskA/Sounds.glb` |
+| 13, 16, 17 | start song 0, 1, 2 of `GateWay.slb` (not ported) |
+| 14 | the tune |
+| 18 | wait for the song (not ported) |
+| 255 | stop everything |
+
+`Sounds.glb` is a `GLIB` library of type `DIG8` with 11 entries: rate (word),
+length (long), signed 8-bit data. The sample player `0x50126` waits for the
+sample before, copies at most `0x7FF8` bytes to a chip buffer (the lesser of
+the two as signed words) and writes it through `audio.device` to two voices,
+once, at volume 45 and period `(3579545 + rate/2) / rate`.
+
+The tune (from `0x3B8C4`) is code: calls of `0x4FDA0(voice, period, volume)`
+and pauses `0x46EA0(n)` of `7n/72` s. A voice plays one of three waves in the
+data hunk (A4-`0x4672`, 18 bytes; -`0x4660`, 54; -`0x462A`, 108): periods
+under `0x177` the first as given, under `0x2EE` the second at
+`(period+1)/3`, else the third at `(period+3)/6`; volume `vol/8 + 3`; a period
+or volume of 0 stops the voice. `readTune` reads the steps out of the user's
+executable.
+
+Checked: 60 made-up libraries with 30 calls each, 600 voice settings, in
+full; the user's samples and tune by hash. Null control: asking for the sample
+beside differs.
+
+### 35.3 Where the game asks
+
+| Where | Calls | Grade |
+|-------|-------|-------|
+| an attack `0x1888C` | 7 for a helpless target and before each hit, 9 if nothing hit | confirmed |
+| a thing let fly `0x19B5C` | 12, then by item type: 12 (9, 21, 28, 31, 73, 100), 6 (47, 85, 86, 98, 101), else 9 | confirmed |
+| a step on the field `0x17C2A` | 10 | confirmed |
+| one leaving the field `0x4278E` | 5 | confirmed |
+| a casting `0x3CFAA` | 11 (spell `0x2F`), 8 (`0x33`), else 2 | confirmed for the spells in the vectors |
+| hold's flashes `0x3D75C` | 2 to each target after the first | confirmed |
+| the burst over a fighter `0x2A3BC` (fights only) | 3 for damage (`0x1F488`); 4 for an effect put on (`0x1F79A`), confusion, disease, paralysis, and some cures and liftings | confirmed where the vectors reach |
+| fight set-up `0x15ED6` | 255, 14, 18 | code |
+| a step or turn in the dungeon `0x3885A`, `0x38AE8` | 10 (turning about is silent) | code |
+| dungeon loop `0x2EC3C` | 10 when the party has ended elsewhere, so a step is heard twice | code; twice not checked in the running game |
+| script engine call `0xB200` | by word `0x3DE`: 8 -> 10, 10 -> 11, else 10 | code |
+
+The `sounds` of each vector row in `ai`, `player`, `spells`, `effects`,
+`effects2` and `attacks` record what the game asked, and the ports must ask
+the same. Not wired: the songs' calls (title, `0x39616`, `0x3A644`, party
+defeat `0x3AC68`), `0x17DD2`, `0x22D86`, the sound switch.
+
+### 35.4 In the remake
+
+`npm run gsf:extract` puts samples, waves and tune steps into the gitignored
+`engine/game.json`; an older export is silent. `remake/sound.ts` plays the
+requests one after another on `ShellAudio.stream` (voices 0 and 3 left, 1 and
+2 right). Ours: at most 6 s waits in the queue, the game's pauses inside a
+computer's turn are not reproduced, periods are played at the clock the game
+works them out with (3,579,545 Hz). In a browser the calls for walking,
+turning and a fight reach the service with non-zero output and no errors;
+nobody has listened.
+

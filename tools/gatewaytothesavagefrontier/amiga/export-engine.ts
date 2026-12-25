@@ -13,6 +13,7 @@ import { loadGlibFile } from '../../shared/goldbox-glib-codecs.ts';
 import { glibLeaves } from '../../shared/goldbox-glib-catalog.ts';
 import { decodeGlibImage, isGlibPaletteBlock, readGlibPalette } from '../../shared/goldbox-glib-image.ts';
 import type { GameJson, PictureJson, Words } from '../remake/data.ts';
+import { readSamples, readTune, readWaves } from '../sound.ts';
 import { readEnding } from './ending.ts';
 import { exportViewData, hunkData } from './export-view.ts';
 
@@ -98,7 +99,14 @@ export function buildGameJson(dataDir: string): GameJson {
   const tiles = new Uint8Array(49 * 64);
   for (let i = 1; i < 49; i++) tiles.set(new Uint8Array(decodeGlibImage(frame[i].data).pixels.buffer, 0, 64), i * 64);
 
+  const [codeHunk, dataHunk] = hunkData(file('GateWay'));
+  const sounds = {
+    samples: readSamples(file('DiskA/Sounds.glb')).map((s) => ({ rate: s.rate, data: b64(s.data) })),
+    waves: readWaves(dataHunk).map(b64), tune: readTune(codeHunk),
+  };
+
   return {
+    sounds,
     scripts,
     monsters: { cha: records('DiskB/MonCha.glb'), itm: records('DiskB/MonItm.glb'), spc: records('DiskB/MonSpc.glb') },
     items: records('DiskB/Item.glb'),

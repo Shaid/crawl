@@ -11,7 +11,7 @@ Single status surface for this game (Amiga only). See
 | gsf-vm-code-commands | open | Still code only: inputNumber, menuDown, showEncounter, clearMonsters, encounter, program, askMember, the drop of a marked member, most engine calls | data-structure.md 8.3, 11.4, 23.4 | 2026-12-26 game-re |
 | gsf-view-pixels | blocked:screenshot of a known square from the running game | Draw list is harness-verified; the pixel output, image clipping and the palette in use are not compared with the game | data-structure.md 9 | 2026-12-25 game-re |
 | gsf-spells-effects | open | Casting time; the effects no monster carries that still do nothing; who sets `-0xB32` | data-structure.md 13.3, 32.3, 33.3, 34.2 | 2026-12-26 game-re |
-| gsf-sound | open | Sound surveyed, not built: sample player, song sequencer, 36 call sites | remake-plan.md "Sound" | 2026-12-26 game-re |
+| gsf-sound | open | The three songs (`GateWay.slb`) are not ported; nobody has heard the samples or the tune | data-structure.md 35; remake-plan.md "Sound" | 2026-12-26 game-re |
 | gsf-combat | open | Fights indoors and out are played in the remake; open are clouds, View/Speed, a treasure menu like `0x3A65C`; the screen is code grade | data-structure.md 17, 18; remake-plan.md "Fights" | 2026-12-26 game-re |
 | gsf-temple-party | open | The scroll question on a sale `0x30192` | data-structure.md 20-21, 23.2, 24, 31.4, 33.4; remake-plan.md "Play bot" | 2026-12-26 game-re |
 | gsf-remake-play-check | blocked:a play of the opening in the running game | The remake (rounds 1-4) is not compared with the game: text layout and paging, encounter sprites, when pictures are cleared, the hit points shown | remake-plan.md "Where it stands" | 2026-12-25 game-re |
