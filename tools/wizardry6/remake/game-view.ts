@@ -30,10 +30,12 @@ import { PD } from '../combat-picks';
 import { MD, ORDER, type MenuWait, type PickNote } from '../combat-menu';
 import { CHEST_MSG, type ChestWait } from '../chest-screen';
 import { VD, VICTORY_MSG } from '../victory';
+import { ND, NPC_LINE, NPC_OPT, type NpcWait } from '../npc';
+import { TR } from '../npc-trade';
 import { statusTablesFrom, SCREEN_PALETTE } from '../screen';
 import { A4 } from './image';
 import { CLASS_NAMES, RACE_NAMES } from './party';
-import { campRun, chestRun, describeEvent, itemRecord, lootList, lootStuck, menuRun, optRun, type W6Cmd, type W6Event, type W6State } from './engine';
+import { campRun, chestRun, describeEvent, itemRecord, lootList, lootStuck, menuRun, npcRun, optRun, type W6Cmd, type W6Event, type W6State } from './engine';
 
 const G = (d: number) => A4 + d, REC = (i: number) => A4 - 17922 + i * 0x1b0;
 const s8 = (v: number) => (v << 24) >> 24, s16 = (v: number) => (v << 16) >> 16;
@@ -44,10 +46,13 @@ interface Bytes { u8(a: number): number; u16(a: number): number; u32(a: number):
 export type W6Site = 'explore' | 'options.menu' | 'options.pick' | 'sheet.menu' | 'sheet.who' | 'sheet.item' | 'sheet.equip' | 'sheet.power' | 'sheet.gold' | 'sheet.count'
   | 'sheet.skills' | 'sheet.text' | 'bag.menu' | 'bag.item' | 'spell.realm' | 'spell.list' | 'spell.power' | 'camp.item' | 'camp.who'
   | 'fight.menu' | 'fight.mode' | 'fight.parry' | 'fight.confirm' | 'fight.target' | 'fight.who' | 'fight.wait'
-  | 'chest.menu' | 'chest.who' | 'chest.trap' | 'chest.page' | 'chest.loot' | 'chest.wait';
-type AnyWait = (OptWait & { pick?: PickNote }) | SheetWait | CampWait | MenuWait | ChestWait;
+  | 'chest.menu' | 'chest.who' | 'chest.trap' | 'chest.page' | 'chest.loot' | 'chest.wait'
+  | 'npc.menu' | 'npc.who' | 'npc.trade' | 'npc.ware' | 'npc.item' | 'npc.sell' | 'npc.gold' | 'npc.line' | 'npc.page' | 'npc.wait';
+type AnyWait = (OptWait & { pick?: PickNote }) | SheetWait | CampWait | MenuWait | ChestWait | NpcWait;
+/** the parts of a meeting that stand on the page of the member who trades or uses something */
+const NPC_SHEET: ReadonlySet<W6Site> = new Set<W6Site>(['npc.ware', 'npc.item', 'npc.sell', 'npc.gold']);
 /** the pages of the character screen's own frame: everything but these stands on it */
-const onFrame = (s: W6Site | null) => s === 'explore' || s === 'options.menu' || s === 'options.pick' || !!s?.startsWith('fight') || !!s?.startsWith('chest');
+const onFrame = (s: W6Site | null) => s === 'explore' || s === 'options.menu' || s === 'options.pick' || !!s?.startsWith('fight') || !!s?.startsWith('chest') || (!!s?.startsWith('npc') && !NPC_SHEET.has(s));
 const PICKS: Record<number, string> = { [OPT_MSG.review]: 'Whose page?', [OPT_MSG.spell]: 'Who casts a spell?', [OPT_MSG.use]: 'Who uses an item?', 0x7f5: 'New order: who comes next?' };
 /** the sheet's questions for one of the carried rows, by the game's message, and those for one of the bag's */
 const ROWS: Record<number, string> = { [SHEET_MSG.examinePick]: 'Examine: which item?', [SHEET_MSG.use]: 'Use: which item?', [SHEET_MSG.drop]: 'Drop: which item?', [SHEET_MSG.trade]: 'Trade: which item?', [SHEET_MSG.mergeA]: 'Merge: which item?', [SHEET_MSG.mergeB]: 'Merge with which item?', [SHEET_MSG.bagAdd]: 'Into the bag: which item?', [SHEET_MAGIC_MSG.identify]: 'Identify: which item?', [SHEET_MAGIC_MSG.usePage]: 'Read: which item?' };
@@ -62,9 +67,24 @@ const TARGETS: Record<number, string> = { [FIGHT.targetFight]: 'Attack which gro
 /** the chest's commands as the game numbers them, and the questions of the treasure module that ask for a member */
 const CHEST = { inspect: 0, disarm: 1, open: 2, spell: 3, leave: 4 } as const;
 const CHEST_WHO: Record<number, string> = { [CHEST_MSG.inspect]: 'Who inspects the chest?', [CHEST_MSG.disarm]: 'Who disarms the trap?', [CHEST_MSG.open]: 'Who opens the chest?', [CHEST_MSG.spell]: 'Who casts a spell?', [CHEST_MSG.castOn]: 'Cast: on whom?', [VICTORY_MSG.who]: 'Who takes it?' };
+/** a meeting's questions, by the game's message: its menus, who does it, and which of the carried things */
+const NPC = { options: 0x5fa, trade: 0x5f0, yesNo: 0x5f6, ware: 0x5e5 } as const;
+const NPC_WHO: Record<number, string> = { 0x5e8: 'Who talks?', 0x5dd: 'Who trades?', 0x5ea: 'Who casts a spell?', 0x5eb: 'Who uses an item?', 0x5ef: 'Who gets all the gold?', 0x5e7: 'Who steals?', 0x7ee: 'Cast: on whom?', 0x7f0: 'Use: on whom?' };
+const NPC_ITEM: Record<number, string> = { 0x5ec: 'Use: which item?', 0x5ed: 'Sell: which item?', 0x62c: 'Give: which item?' };
+const TRADE = { buy: 0, sell: 1, give: 2, done: 3 } as const;
+function npcSite(w: NpcWait): W6Site | null {
+  const ask = w.pick?.ask ?? -1;
+  if (w.kind === 'more') return 'npc.page';
+  if (w.kind === 'line') return ask === NPC_LINE.gold ? 'npc.gold' : ask === NPC_LINE.talk || ask === NPC_LINE.question ? 'npc.line' : null;
+  if (w.kind === 'pick') return ask in NPC_WHO ? 'npc.who' : null;
+  if (w.kind !== 'menu' || !w.pick) return null;
+  switch (w.prompt) { case 'realm': return 'spell.realm'; case 'list': return 'spell.list'; case 'power': return 'spell.power'; }
+  return ask === NPC.options ? 'npc.menu' : ask === NPC.trade ? 'npc.trade' : ask === NPC.yesNo ? 'npc.sell' : ask === NPC.ware ? 'npc.ware' : ask in NPC_ITEM ? 'npc.item' : null;
+}
 export function siteOf(mode: string, w: AnyWait | null): W6Site | null {
   if (mode === 'explore') return 'explore';
-  if (!w || (mode !== 'camp' && mode !== 'options' && mode !== 'combat' && mode !== 'chest')) return null;
+  if (mode === 'npc') return w ? npcSite(w as NpcWait) : null;
+  if (!w || w.kind === 'menu' || w.kind === 'more' || w.kind === 'delay' || (mode !== 'camp' && mode !== 'options' && mode !== 'combat' && mode !== 'chest')) return null;
   if (w.kind === 'input' && w.pick) switch (w.prompt) { case 'realm': return 'spell.realm'; case 'list': return 'spell.list'; case 'power': return 'spell.power'; case 'item': return 'camp.item'; }
   if (mode === 'combat') return w.kind !== 'input' ? null : w.prompt === 'menu' ? FIGHT_MENUS[(w as MenuWait).pick?.ask ?? -1] ?? null : w.prompt === 'target' ? 'fight.target' : w.prompt === 'move' ? 'fight.who' : null;
   if (mode === 'chest') return w.kind !== 'input' ? null : ({ menu: 'chest.menu', pick: 'chest.who', disarm: 'chest.trap', page: 'chest.page', loot: 'chest.loot' } as Record<string, W6Site>)[w.prompt] ?? null;
@@ -105,6 +125,8 @@ export interface W6Surface {
   round?(): readonly Uint8Array[] | null;
   /** a pause of the treasure module is being shown (victory lines, a trap, the last look at a chest): the memory at that point (the engine is already past it) */
   treasure?(): { m: Bytes } | null;
+  /** a slide or a pause of a meeting is being shown, or its end: the memory at that point (the engine is already past it); `pause` = a press ends it */
+  meeting?(): { m: Bytes; pause: boolean } | null;
   /** the monsters are still coming in */
   entry?(): boolean;
   /** the press that ends the message or the wait */
@@ -126,7 +148,11 @@ const ORDERS: [number, IconId, string, string][] = [[ORDER.fight, 'sword', 'Atta
   [ORDER.equip, 'equip', 'Equip', 'Change equipment when the turn comes'], [ORDER.move, 'exchange', 'Move', 'Change places with another member'], [ORDER.hide, 'eye', 'Hide', 'Hide in the shadows'], [ORDER.run, 'run', 'Run', 'Run from the fight'], [ORDER.breath, 'bolt', 'Breathe', 'Breathe on a group'],
   [ORDER.backup, 'left', 'Back', 'Change the order of the member before'], [ORDER.cancel, 'x', 'Restart', 'Give all orders again']];
 /** what a fight tells the message log, once the round that did it has been shown */
-const TOLD: ReadonlySet<string> = new Set(['encounter', 'attack', 'cast', 'breath', 'hide', 'run', 'fled', 'member-died', 'advance', 'chest-opened', 'chest-left', 'loot', 'loot-put-back']);
+const TOLD: ReadonlySet<string> = new Set(['encounter', 'attack', 'cast', 'breath', 'hide', 'run', 'fled', 'member-died', 'advance', 'chest-opened', 'chest-left', 'loot', 'loot-put-back', 'npc-fight', 'npc-left', 'npc-moved']);
+const NPC_OPTION: [number, IconId, string, string][] = [[NPC_OPT.talk, 'person', 'Talk', 'Talk: type what to say'], [NPC_OPT.trade, 'exchange', 'Trade', 'Buy, sell or give'], [NPC_OPT.spell, 'star', 'Cast', 'Cast a spell'], [NPC_OPT.use, 'flask', 'Use item', 'Use an item'],
+  [NPC_OPT.pool, 'gather', 'Pool gold', 'All the gold to one member'], [NPC_OPT.steal, 'pouch', 'Steal', 'Try to steal'], [NPC_OPT.fight, 'sword', 'Fight', 'Attack them'], [NPC_OPT.leave, 'x', 'Leave', 'Leave them']];
+/** the keys for a typed line: nothing is suggested, whatever is asked */
+const TYPING: [string, string, string, IconId?][] = [...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'].map(c => [`type.${c}`, c, c] as [string, string, string]), ['type.space', '_', 'Space'], ['type.back', 'Delete', 'Delete the last letter', 'left'], ['type.enter', 'Enter', 'Say it (Return)', 'check'], ['line.leave', 'End', 'End the talk, or turn away from a question (Esc)', 'x']];
 const CLASS_ICON: readonly IconId[] = ['sword', 'star', 'cross', 'dagger', 'bow', 'flask', 'bolt', 'eye', 'sword', 'cross', 'shield', 'sword', 'person', 'shuriken'];
 const REALMS = ['Fire', 'Water', 'Air', 'Earth', 'Mental', 'Magic'];
 /** the windows of LAB_1538 (examine) and LAB_1421 (pages) on the game's screen */
@@ -147,7 +173,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   private readonly held: W6Event[] = [];
   /** the texts the game has put up (its message window and the line under the view), for the panel under the cards; not kept */
   note(news: readonly W6Event[]): void {
-    this.held.push(...news); if (this.o.surface.round?.() || this.o.surface.treasure?.()) return;   // what a round or a chest did is told when it has been shown
+    this.held.push(...news); if (this.o.surface.round?.() || this.o.surface.treasure?.() || this.o.surface.meeting?.()) return;   // what a round or a chest did is told when it has been shown
     const evs = this.held.splice(0);
     const msg = this.o.state().world.msg, clean = (t: string) => t.replace(/~./g, '').replace(/[^\x20-\x7e]|[\^_|$%{}@#]/g, ' ').replace(/\s+/g, ' ').trim();
     for (const e of evs) {
@@ -157,6 +183,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       else if (e.what === 'message' && (e.routine === 'strip' || e.routine === 'window')) t = String(e.text ?? '');
       else if (e.what === 'bump' || e.what === 'locked' || e.what === 'bounce') t = msg?.(Number(e.message)) ?? '';
       else if (e.what === 'victory') t = 'The fight is won';
+      else if (e.what === 'npc') t = `The party meets ${cap(String(e.name ?? '').trim())}`;
       else if (e.what === 'trap') t = Number(e.trap) ? 'A trap goes off' : '';
       else if (e.what === 'taken') t = `${this.char(this.o.state().m, Number(e.who)).name} takes ${cap(String(e.name))}`;
       else if (TOLD.has(e.what)) t = cap(describeEvent(e));
@@ -167,27 +194,27 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   private now() { return this.o.now?.() ?? performance.now(); }
 
   /** the wait's identity: it changes with every input the game has taken */
-  private key(): string { const st = this.o.state(); const r = st.mode === 'camp' ? st.camp : st.mode === 'combat' ? st.fight?.menu : st.mode === 'chest' ? st.chest?.screen : st.opts; return `${st.mode}|${st.fight?.round ?? ''}|${r ? `${r.rng0.join(',')}:${r.inputs.length}` : ''}`; }
+  private key(): string { const st = this.o.state(); const r = st.mode === 'camp' ? st.camp : st.mode === 'combat' ? st.fight?.menu : st.mode === 'chest' ? st.chest?.screen : st.mode === 'npc' ? st.npc : st.opts; return `${st.mode}|${st.fight?.round ?? ''}|${r ? `${r.rng0.join(',')}:${r.inputs.length}` : ''}`; }
   /** the memory the screen shows and the wait: the options menu's and the sheet's own layer while they run */
   private at(): { m: Bytes; wait: AnyWait | null } {
     const st = this.o.state();
     const shown = this.o.surface.round?.(); if (shown) return { m: overRecords(st.m, shown), wait: null };
-    const past = this.o.surface.treasure?.(); if (past) return { m: past.m, wait: null };
-    const camp = st.mode === 'camp' && !!st.camp, fight = st.mode === 'combat' && !!st.fight?.menu, chest = st.mode === 'chest' && !!st.chest;
-    if (!camp && !fight && !chest && (st.mode !== 'options' || !st.opts)) return { m: st.m, wait: null };
+    const past = this.o.surface.meeting?.() ?? this.o.surface.treasure?.(); if (past) return { m: past.m, wait: null };
+    const camp = st.mode === 'camp' && !!st.camp, fight = st.mode === 'combat' && !!st.fight?.menu, chest = st.mode === 'chest' && !!st.chest, npc = st.mode === 'npc' && !!st.npc;
+    if (!camp && !fight && !chest && !npc && (st.mode !== 'options' || !st.opts)) return { m: st.m, wait: null };
     const key = this.key();
     if (!this.run || this.run.key !== key || this.run.st !== st) {
-      try { if (chest) { const c = chestRun(st); this.run = { st, key, m: c.mem, wait: c.wait, stuck: lootStuck(st, c) }; return this.run; } const r = fight ? menuRun(st) : camp ? campRun(st) : optRun(st); this.run = { st, key, m: r.mem, wait: r.wait }; } catch { this.run = { st, key, m: st.m, wait: null }; }
+      try { if (chest) { const c = chestRun(st); this.run = { st, key, m: c.mem, wait: c.wait, stuck: lootStuck(st, c) }; return this.run; } const r = npc ? npcRun(st) : fight ? menuRun(st) : camp ? campRun(st) : optRun(st); this.run = { st, key, m: r.mem, wait: r.wait }; } catch { this.run = { st, key, m: st.m, wait: null }; }
     }
     return this.run;
   }
-  site(): W6Site | null { const st = this.o.state(), s = this.o.surface; return !s.up() ? null : s.round?.() || (st.mode === 'combat' && s.entry?.()) ? 'fight.wait' : s.treasure?.() ? 'chest.wait' : siteOf(st.mode, this.at().wait); }
+  site(): W6Site | null { const st = this.o.state(), s = this.o.surface; return !s.up() ? null : s.round?.() || (st.mode === 'combat' && s.entry?.()) ? 'fight.wait' : s.meeting?.() ? 'npc.wait' : s.treasure?.() ? 'chest.wait' : siteOf(st.mode, this.at().wait); }
   /** what the cursor of a menu stands on, and the question (the camp's waits have neither) */
   private asks(): { ask: number; at?: number } { const w = this.at().wait as SheetWait | null; return { ask: w?.ask ?? w?.pick?.ask ?? -1, at: w?.at ?? w?.pick?.at }; }
   /** the sheet an equip order opened in a fight: some of its commands are missing, and its spells are only looked at */
   private inFight() { return this.o.state().mode === 'options' && this.o.state().opts?.sheet !== undefined; }
   private count(m: Bytes) { return Math.max(0, Math.min(6, s16(m.u16(G(-15306))))); }
-  private member() { const { m, wait } = this.at(), who = this.o.state().mode === 'combat' || this.o.state().mode === 'chest' ? (wait as MenuWait | null)?.member ?? -1 : -1; if (who >= 0) return who; const n = this.count(m), k = s16(m.u16(G(-15304))); return k >= 0 && k < n ? k : 0; }
+  private member() { const { m, wait } = this.at(), who = ['combat', 'chest', 'npc'].includes(this.o.state().mode) ? (wait as MenuWait | null)?.member ?? -1 : -1; if (who >= 0) return who; const n = this.count(m), k = s16(m.u16(G(-15304))); return k >= 0 && k < n ? k : 0; }
 
   // ---------------------------------------------------------------- the party
   private char(m: Bytes, i: number): CharView {
@@ -222,7 +249,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   }
   party(): PartyView {
     const { m } = this.at(), site = this.site(), me = this.member(), n = this.count(m), sheet = !!site && !onFrame(site), box = this.o.surface.box();
-    const asked = site === 'options.pick' ? 'pick' : site === 'sheet.who' || site === 'camp.who' || site === 'fight.who' || site === 'chest.who' ? 'who' : null, fight = !!site?.startsWith('fight'), turn = this.o.state().mode === 'combat' && !this.o.surface.round?.() ? (this.at().wait as MenuWait | null)?.member ?? null : null;
+    const asked = site === 'options.pick' ? 'pick' : site === 'sheet.who' || site === 'camp.who' || site === 'fight.who' || site === 'chest.who' || site === 'npc.who' ? 'who' : null, fight = !!site?.startsWith('fight'), turn = this.o.state().mode === 'combat' && !this.o.surface.round?.() ? (this.at().wait as MenuWait | null)?.member ?? null : null;
     const trade = site === 'sheet.menu' && !!(this.at().wait as SheetWait).items?.includes(SHEET.trade);
     return { selected: sheet ? me : fight && turn !== null && turn >= 0 ? turn : null, members: Array.from({ length: n }, (_, i) => {
       const c = this.char(m, i), select = box ? null : asked ? `${asked}.${i}` : site === 'explore' || site === 'options.menu' || site === 'sheet.menu' ? this.page(i, site) : null;
@@ -252,6 +279,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
     const st = this.o.state(), site = this.site()!, { m } = this.at(), wait = this.asks(), party = this.party(), acts = this.actions(), has = (id: string) => !!actionById(acts, id);
     if (site.startsWith('fight')) return this.fight(site, m, party, has);
     if (site.startsWith('chest')) return this.treasure(site, m, party, has);
+    if (site.startsWith('npc')) return this.meeting(site, m, party, has);
     const eff = Array.from({ length: 6 }, (_, k) => s16(m.u16(G(-18138) + 4 * k))), box = this.o.surface.box();
     const commands: FrameButton[] = OPTION.map(([k, label, tip]) => {
       const id = site === 'options.menu' ? `opt.${k}` : planId([{ id: 'options', site: 'explore' }, { id: `opt.${k}`, site: 'options.menu' }]);
@@ -319,6 +347,22 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       label: `${cap(l.name)}${l.qty > 1 ? ` x${l.qty}` : ''}`, note: `${Math.trunc(w / 10)}.${w % 10}`, icon: { atlas: 'w6item', frame: String((m.u16(G(VD.kind + 2 * k)) + 1) & 0xff), w: 8, h: 8 }, ...(here ? { action: id, drag: id, on: !pick?.off && pick?.sel === k } : {}), tip: cap(l.name) }; });
   }
 
+  /** a meeting: the person stands in the view (the game's picture), what the party may do as buttons, what is said in the game's own window; the party's gold in the pad's place */
+  private meeting(site: W6Site, m: Bytes, party: PartyView, has: (id: string) => boolean): FrameView {
+    const { ask, at } = this.asks(), s = this.o.surface, playing = site === 'npc.wait', close = playing ? (s.meeting?.()?.pause ? 'press' : null) : s.box() === 'press' ? 'press' : site === 'npc.page' ? 'page.on' : null;
+    let name = ''; for (let k = 0; k < 16 && m.u8(G(ND.record) + k); k++) name += String.fromCharCode(m.u8(G(ND.record) + k));
+    const b = (id: string, icon: IconId, label: string, tip?: string, on = false): FrameButton => ({ label, icon, ...(tip ? { tip } : {}), ...(has(id) ? { action: id } : {}), on });
+    const out: FrameView = { rows: pairs(party.members), strip: { src: 'original', ...TOP }, line: null, log: [...this.lines], commands: [], caption: cap(name.trim()),
+      panel: { label: 'The party', note: 'gold', rows: party.members.map(c => ({ label: c.name, note: String(m.u32(REC(c.id) + 20) | 0) })) },
+      ...(close || s.box() ? { notice: { src: 'original', ...ROUND, wide: true, ...(close ? { close } : {}) } } : {}) };
+    // while the person comes in or goes, the buttons stand there grey
+    if (site === 'npc.menu' || (playing && !close)) out.commands = NPC_OPTION.map(([k, icon, label, tip]) => b(`npc.${k}`, icon, label, tip, at === k));
+    else if (site === 'npc.trade') { out.ask = { text: `${party.members[this.member()]?.name} trades`, buttons: [b(`trade.${TRADE.buy}`, 'pouch', 'Buy', undefined, at === TRADE.buy), b(`trade.${TRADE.sell}`, 'exchange', 'Sell', undefined, at === TRADE.sell), b(`trade.${TRADE.give}`, 'drop', 'Give', 'Give gold, then a thing', at === TRADE.give), b(`trade.${TRADE.done}`, 'x', 'Done', undefined, at === TRADE.done)] }; if (has(`trade.${TRADE.done}`)) out.inventory = `trade.${TRADE.done}`; }
+    else if (site === 'npc.who') { out.ask = { text: `${NPC_WHO[ask]} Press a card`, buttons: [b('who.none', 'x', 'Nobody', undefined, at === -1)] }; if (has('who.none')) out.inventory = 'who.none'; }
+    else if (site === 'npc.line') out.notice = { src: 'original', ...BOTTOM, wide: true, keys: TYPING.map(([id, label, tip, icon]) => ({ label, tip, ...(icon ? { icon } : {}), ...(has(id) ? { action: id } : {}) })) };
+    return out;
+  }
+
   // ---------------------------------------------------------------- the character sheet
   private item(m: Bytes, p: number, me: number, r: number): ItemView {
     const st = this.o.state(), id = m.u16(p + 64 + 8 * r), rec = itemRecord(st.world, id); let name = ''; for (let k = 0; k < 16 && rec[k]; k++) name += String.fromCharCode(rec[k]!);
@@ -343,7 +387,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       return { id: `r${r}`, item: it ? { ...it, ...(where >= 0 ? { tip: `Equipped: ${place(where)}. The game neither drops nor trades what is worn, nor puts it in the bag: equip again without it first` } : {}) } : null, ...(where >= 0 ? { mark: '*' } : {}), ...(on ? { asked: true, cursor: at === r } : {}), on: on ? { primary: id } : {}, ...(free && it && where < 0 ? { drag: id } : {}) };
     }) };
     const none = { 'sheet.menu': `sheet.${SHEET.exit}`, 'sheet.who': 'who.none', 'sheet.item': 'row.none', 'sheet.equip': 'row.none', 'sheet.power': 'power.0', 'sheet.skills': `skill.${SKILL_EXIT}`, 'sheet.text': 'text.on', 'bag.menu': `bag.${BAG.exit}`, 'bag.item': 'bagrow.none',
-      'spell.realm': 'spell.none', 'spell.list': 'spell.none', 'spell.power': 'spell.none', 'camp.item': 'thing.none', 'camp.who': 'who.none' }[site as string];
+      'spell.realm': 'spell.none', 'spell.list': 'spell.none', 'spell.power': 'spell.none', 'camp.item': 'thing.none', 'camp.who': 'who.none', 'npc.ware': 'thing.none', 'npc.item': 'thing.none', 'npc.sell': 'deal.1', 'npc.gold': 'line.leave' }[site as string];
     const pick = wait?.pick, noneAt: Record<string, number> = { 'sheet.menu': SHEET.exit, 'sheet.power': 0, 'sheet.skills': SKILL_EXIT, 'bag.menu': BAG.exit };
     const out: SheetView = {
       worn: first, carried, ...(none ? { close: none, closeOn: pick && site !== 'sheet.skills' ? pick.off === true || pick.realm === -1 || pick.power === 0 : at !== undefined && at === (noneAt[site] ?? -1) } : {}),
@@ -357,8 +401,9 @@ export class W6GameSource implements GameViewSource<W6Extras> {
     else if (site === 'sheet.item' || site === 'bag.item') out.ask = { text: `${ROWS[ask] ?? BAG_ROWS[ask]} Press it in the list`, buttons: [stop(ask === SHEET_MSG.trade ? 'Done' : 'None')] };
     else if (site === 'sheet.equip') out.ask = { text: `${place(ask - SHEET_MSG.category)}: which item?`, note: 'The game takes everything off first, then asks for each place in turn', buttons: [stop('Nothing')] };
     else if (site === 'sheet.power') out.ask = { text: 'Use the power of the item just put on?', buttons: [{ label: 'Yes', icon: 'check', action: 'power.1', on: at === 1 }, stop('No')] };
-    else if (site === 'sheet.gold' || site === 'sheet.count') out.ask = {
-      text: site === 'sheet.gold' ? 'Trade: how much gold?' : 'Trade: how many?', entry: { text: (wait as SheetWait).typed ?? '', note: site === 'sheet.gold' ? `of ${m.u32(p + 20) | 0}; 0 goes on to the items` : `of ${m.u8(p + 70 + 8 * s16(m.u16(G(-15302))))}` },
+    else if (site === 'npc.sell') out.ask = { text: `${this.item(m, p, me, pick?.slot ?? 0).name}: ${pick?.amount} gold is offered. Sell it?`, buttons: [{ label: 'Yes', icon: 'check', action: 'deal.0', on: at === 0 }, { label: 'No', icon: 'x', action: 'deal.1', on: at === 1 }] };
+    else if (site === 'sheet.gold' || site === 'sheet.count' || site === 'npc.gold') out.ask = {
+      text: site === 'npc.gold' ? 'Give: how much gold? With none it goes on to the things' : site === 'sheet.gold' ? 'Trade: how much gold?' : 'Trade: how many?', entry: { text: (site === 'npc.gold' ? pick?.typed : (wait as SheetWait).typed) ?? '', note: site === 'npc.gold' ? `of ${m.u32(p + 20) | 0}` : site === 'sheet.gold' ? `of ${m.u32(p + 20) | 0}; 0 goes on to the items` : `of ${m.u8(p + 70 + 8 * s16(m.u16(G(-15302))))}` },
       buttons: [...[...'1234567890'].map(d => ({ label: d, action: `num.${d}` })), { label: 'Delete', icon: 'left', action: 'num.back' }, { label: 'Enter', icon: 'check', action: 'num.enter' }],
     };
     else if (site === 'bag.menu') {
@@ -378,9 +423,19 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   }
   /** the spell pick and the pick of a thing to use, as open lists */
   private chooser(out: SheetView, site: W6Site, pick: PickNote, m: Bytes, p: number, me: number, has: (id: string) => boolean, stop: (label: string) => FrameButton): void {
-    if (site === 'camp.item') {
-      out.choose = { label: 'Carried, then the bag', rows: (pick.list ?? []).map((slot, i) => { const it = this.item(m, p, me, slot), id = this.rowPlan(site, i, pick); return { label: it.name!, icon: it.icon, ...(it.count !== undefined ? { note: String(it.count) } : {}), ...(has(id) ? { action: id } : {}), on: !pick.off && pick.sel === i, tip: slot >= 10 ? 'In the bag' : 'Carried' }; }) };
-      out.ask = { text: 'Use: which item? Press it in the list', buttons: [stop('Nothing')] }; return;
+    if (site === 'npc.ware') {
+      const gold = m.u32(p + 20) | 0;
+      out.choose = { label: `For sale. ${gold} gold at hand`, empty: 'Nothing is for sale', rows: (pick.list ?? []).map((e, i) => {
+        let name = ''; for (let k = 0; k < 16 && m.u8(G(TR.names) + 16 * e + k); k++) name += String.fromCharCode(m.u8(G(TR.names) + 16 * e + k));
+        // LAB_1978: the kind of thing, or that this member cannot use it (class, race and sex bits)
+        const bit = (a: number, n: number) => (m.u8(a + (n >> 3)) >> (n & 7)) & 1, kind = m.u8(G(TR.kind) + e), price = m.u32(G(TR.price) + 4 * e) | 0, fits = !!(bit(G(TR.cls) + 2 * e, m.u8(p + 415)) && bit(G(TR.race) + 2 * e, m.u8(p + 413)) && bit(G(TR.sex) + e, m.u8(p + 414))), id = this.rowPlan(site, i, pick), dear = price > gold;
+        return { label: `${cap(name)}${m.u8(G(TR.stack) + kind) === 1 ? ` x${m.u16(G(TR.count) + 2 * e)}` : ''}`, note: String(price), icon: { atlas: 'w6item', frame: String((m.u8(G(TR.mark) + e) + 1) & 0xff), w: 8, h: 8 }, on: !pick.off && pick.sel === i, tip: `${cap(name)}: ${this.words(fits ? 0x60e + kind : 0x61f) ?? ''}${dear ? '. More than the gold at hand' : ''}`, ...(!dear && has(id) ? { action: id } : {}) };
+      }) };
+      out.ask = { text: 'Buy: which one? Press it in the list', buttons: [stop('Done')] }; return;
+    }
+    if (site === 'camp.item' || site === 'npc.item') {
+      out.choose = { label: 'Carried, then the bag', empty: 'Nothing is carried', rows: (pick.list ?? []).map((slot, i) => { const it = this.item(m, p, me, slot), id = this.rowPlan(site, i, pick); return { label: it.name!, icon: it.icon, ...(it.count !== undefined ? { note: String(it.count) } : {}), ...(has(id) ? { action: id } : {}), on: !pick.off && pick.sel === i, tip: slot >= 10 ? 'In the bag' : 'Carried' }; }) };
+      out.ask = { text: `${site === 'npc.item' ? NPC_ITEM[pick.ask ?? -1] : 'Use: which item?'} Press it in the list`, buttons: [stop(pick.ask === 0x5ed ? 'Done' : 'Nothing')] }; return;
     }
     const realm = pick.realm ?? -1, left = (r: number) => s16(m.u16(p + 40 + 4 * r)), name = (k: number) => this.words(SHEET_MAGIC_MSG.spell + k) ?? `Spell ${k + 1}`;
     const tabs = REALMS.map((label, r) => ({ label, note: `${left(r)}/${s16(m.u16(p + 42 + 4 * r))}`, on: r === realm, ...(site !== 'spell.power' && r !== realm && has(`spell.realm.${r}`) ? { action: `spell.realm.${r}` } : {}) }));
@@ -397,7 +452,7 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   }
   /** the presses that take row `i` of the open list: into the list, the cursor there, take it */
   private rowPlan(site: W6Site, i: number, pick: PickNote): string {
-    const at: W6Site = site === 'spell.realm' ? 'spell.list' : site, id = site === 'camp.item' ? 'thing' : site === 'chest.trap' ? 'trap' : 'spell', here = site === 'spell.realm' ? 0 : pick.off ? -1 : pick.sel ?? 0;
+    const at: W6Site = site === 'spell.realm' ? 'spell.list' : site, id = site === 'camp.item' || site === 'npc.item' || site === 'npc.ware' ? 'thing' : site === 'chest.trap' ? 'trap' : 'spell', here = site === 'spell.realm' ? 0 : pick.off ? -1 : pick.sel ?? 0;
     return planId([...(site === 'spell.realm' ? [{ id: `spell.realm.${pick.realm}`, site } as PlanStep] : []), ...(i !== here ? [{ id: `${id}.to.${i}`, site: at }] : []), { id: `${id}.take`, site: at }]);
   }
   /** power `k`: marked by the first press, taken by the second */
@@ -423,8 +478,8 @@ export class W6GameSource implements GameViewSource<W6Extras> {
   actions(): UiAction[] {
     const site = this.site(), box = this.o.surface.box(), out: UiAction[] = [];
     const add = (id: string, cmd: W6Cmd | W6Cmd[] | null, label: string, keys: string[] = []) => out.push({ id, cmd, keys, label });
-    if (box === 'press' || (site && (this.o.surface.round?.() || site === 'chest.wait'))) add('press', null, 'Go on', ['Enter']);
-    if (!site || box || site === 'fight.wait' || site === 'chest.wait') return out;
+    if (box === 'press' || (site && (this.o.surface.round?.() || site === 'chest.wait' || (site === 'npc.wait' && this.o.surface.meeting?.()?.pause)))) add('press', null, 'Go on', ['Enter']);
+    if (!site || box || site === 'fight.wait' || site === 'chest.wait' || site === 'npc.wait') return out;
     const { m, wait } = this.at(), n = this.count(m);
     if (site === 'explore') {
       for (const [id, dir, keys] of [['forward', 'forward', ['KeyW', 'ArrowUp']], ['back', 'back', ['KeyS', 'ArrowDown']], ['left', 'left', ['KeyA']], ['right', 'right', ['KeyD']]] as const) add(`move.${id}`, { kind: 'move', dir }, `Step ${id}`, [...keys]);
@@ -432,18 +487,18 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       add('options', { kind: 'options', paced: true }, 'Options menu', ['Enter']);
     }
     const prefix = { 'options.menu': 'opt', 'options.pick': 'pick', 'sheet.menu': 'sheet', 'sheet.who': 'who', 'sheet.item': 'row', 'sheet.equip': 'row', 'sheet.power': 'power', 'sheet.skills': 'skill', 'bag.menu': 'bag', 'bag.item': 'bagrow',
-      'fight.menu': 'order', 'fight.mode': 'mode', 'fight.parry': 'parry', 'fight.confirm': 'go', 'fight.target': 'foe', 'fight.who': 'who', 'chest.menu': 'chest', 'chest.who': 'who' }[site as string];
+      'fight.menu': 'order', 'fight.mode': 'mode', 'fight.parry': 'parry', 'fight.confirm': 'go', 'fight.target': 'foe', 'fight.who': 'who', 'chest.menu': 'chest', 'chest.who': 'who', 'npc.menu': 'npc', 'npc.who': 'who', 'npc.trade': 'trade', 'npc.sell': 'deal' }[site as string];
     if (prefix) ((wait as SheetWait | null)?.items ?? wait?.pick?.items ?? []).forEach((v, k) => { const r = wait!.regions[k]; if (r) add(`${prefix}.${v < 0 ? 'none' : v}`, { kind: 'menuClick', x: r[0] * 8 + 4, y: r[1] * 8 + 4 }, v < 0 ? 'None' : `${prefix} ${v}`); });
     const at = (k: number): W6Cmd | null => { const r = wait?.regions[k]; return r ? { kind: 'menuClick', x: r[0] * 8 + 4, y: r[1] * 8 + 4 } : null; }, region = (id: string, k: number, label: string) => { const c = at(k); if (c) add(id, c, label); };
     if (site === 'sheet.text') add('text.on', { kind: 'menuClick', x: 160, y: 100 }, 'Go on', ['Enter']);
-    if (site === 'chest.page') add('page.on', { kind: 'menuClick', x: 160, y: 176 }, 'Go on', ['Enter']);
+    if (site === 'chest.page' || site === 'npc.page') add('page.on', { kind: 'menuClick', x: 160, y: 176 }, 'Go on', ['Enter']);
     if (site === 'chest.loot') {
       // a press marks a thing, a second one takes it (LAB_1D2D)
       const q = wait!.pick!, k = q.list!.length; q.list!.forEach(i => { const c = at(i); if (c) add(`loot.${i}`, !q.off && q.sel === i ? c : [c, c], `Take ${i + 1}`); });
       region('loot.exit', k, 'Leave the rest'); if (this.run?.stuck) add('loot.back', { kind: 'lootLeave' }, 'Put everything back', ['Escape']);
     }
     if (site === 'camp.who') { for (let i = 0; i < n; i++) region(`who.${i}`, i, `Member ${i + 1}`); region('who.none', n, 'Nobody'); }
-    const pick = site === 'sheet.skills' || site.startsWith('fight') || (site.startsWith('chest') && site !== 'chest.trap') ? undefined : wait?.pick, rows = pick?.list ?? [], wants: [string, string][] = [];
+    const pick = site === 'sheet.skills' || site.startsWith('fight') || (site.startsWith('chest') && site !== 'chest.trap') || (site.startsWith('npc') && site !== 'npc.ware' && site !== 'npc.item') ? undefined : wait?.pick, rows = pick?.list ?? [], wants: [string, string][] = [];
     if (pick) {
       // the cursor to row `i`: the arrows' presses all at once, none of which leaves the list
       const list = (id: string, up: number, down: number, take: number, none: number) => {
@@ -452,12 +507,17 @@ export class W6GameSource implements GameViewSource<W6Extras> {
       };
       if (site === 'spell.realm' || site === 'spell.list') { for (let r = 0; r < 6; r++) region(`spell.realm.${r}`, r, REALMS[r]!); region('spell.none', 6, 'No spell'); }
       if (site === 'spell.list') list('spell', 7, 8, 9, -1);
-      if (site === 'camp.item') list('thing', 1, 2, 0, 3);
+      if (site === 'camp.item' || site === 'npc.item' || site === 'npc.ware') list('thing', 1, 2, 0, 3);
       if (site === 'chest.trap') list('trap', 1, 2, 0, -1);
       if (site === 'spell.power') { const max = pick.max ?? 1; for (let k = 1; k <= max; k++) { region(`spell.power.${k}`, k - 1, `Power ${k}`); wants.push([this.powerPlan(k, pick), `Power ${k}`]); } region('spell.none', max, 'No spell'); }
       else rows.forEach((_, i) => wants.push([this.rowPlan(site, i, pick), `Row ${i + 1}`]));
     }
-    if (site === 'sheet.gold' || site === 'sheet.count') { for (const d of '0123456789') add(`num.${d}`, { kind: 'menuKey', key: d.charCodeAt(0) }, d, [`Digit${d}`]); add('num.back', { kind: 'menuKey', key: 8 }, 'Delete', ['Backspace']); add('num.enter', { kind: 'menuKey', key: 13 }, 'Enter', ['Enter']); }
+    if (site === 'npc.line') {
+      for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') add(`type.${c}`, { kind: 'menuKey', key: c.charCodeAt(0) }, c);
+      add('type.space', { kind: 'menuKey', key: 0x20 }, 'Space'); add('type.back', { kind: 'menuKey', key: 8 }, 'Delete', ['Backspace']); add('type.enter', { kind: 'menuKey', key: 13 }, 'Enter', ['Enter']);
+    }
+    if (site === 'npc.line' || site === 'npc.gold') add('line.leave', { kind: 'npcLeave' }, 'End', ['Escape']);
+    if (site === 'sheet.gold' || site === 'sheet.count' || site === 'npc.gold') { for (const d of '0123456789') add(`num.${d}`, { kind: 'menuKey', key: d.charCodeAt(0) }, d, [`Digit${d}`]); add('num.back', { kind: 'menuKey', key: 8 }, 'Delete', ['Backspace']); add('num.enter', { kind: 'menuKey', key: 13 }, 'Enter', ['Enter']); }
     // the guarded plans the sections may name (a plan's first press is one of the actions above)
     const plan = (id: string | null, label: string) => { if (id && out.some(a => a.id === parsePlan(id)[0]!.id)) out.push({ id, cmd: null, keys: [], label, plan: parsePlan(id).map(q => ({ id: q.id, when: q.site })) }); };
     for (const [id, label] of wants) plan(id, label);

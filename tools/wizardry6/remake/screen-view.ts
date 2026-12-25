@@ -78,6 +78,8 @@ export interface W6ScreenPicture {
   menuWait?: MenuWait | null;
   /** in an NPC meeting: what it waits for */
   npcWait?: NpcWait | null;
+  /** the meeting's memory at the point the picture shows (at `npcStop`, else at the wait) */
+  npcMem?: MenuBytes;
   /** SPELL / USE outside combat: what it waits for */
   campWait?: CampWait | null;
   /** an in-game puzzle: what it waits for */
@@ -194,11 +196,11 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
     screen.flush();
   }
   // an NPC meeting (npc-run.ts): LAB_1A1F's windows and the meeting replayed with the player's inputs so far, on this screen
-  let npcWait: NpcWait | null = null;
+  let npcWait: NpcWait | null = null, npcMem: MenuBytes | undefined;
   if (st.mode === 'npc' && st.npc) {
     // `npcStop`: the replay stops at that timed scene call (the shell is playing a pause or a slide: the display as it stands, no flush)
     let stopped = false;
-    try { npcWait = runNpc(m, st.npc, npcDeps(st), { screen, windows }, npcStop === undefined ? undefined : stopHooks(npcStop)).wait; } catch (e) { stopped = e === NPC_STOP; /* else the engine refused that input */ }
+    try { npcWait = runNpc(m, st.npc, npcDeps(st), { screen, windows }, mem => { npcMem = mem; return npcStop === undefined ? {} : stopHooks(npcStop); }).wait; } catch (e) { stopped = e === NPC_STOP; /* else the engine refused that input */ }
     if (!stopped) screen.flush();
   }
   // SPELL / USE outside combat (camp-run.ts): LAB_1DA6 replayed with the player's inputs so far, on this screen
@@ -236,5 +238,5 @@ export function playScreenOf(st: W6State, sidestep = false, draw?: Uint8Array, t
     screen.flush();
   }
   if (st.mode !== 'create') drawTop(st, { screen, windows }, toggle);
-  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait } : {}), ...(st.mode === 'camp' ? { campWait } : {}), ...(st.mode === 'chest' ? { chestWait, chestMem } : {}), ...(st.mode === 'puzzle' ? { puzzleWait } : {}), ...(st.mode === 'options' ? { optWait, rest } : {}), ...(st.mode === 'levelup' ? { levelWait } : {}) };
+  return { screen, windows, indices: screen.indices(), ...(combat ? { combat, menuWait } : {}), ...(st.mode === 'npc' ? { npcWait, npcMem } : {}), ...(st.mode === 'camp' ? { campWait } : {}), ...(st.mode === 'chest' ? { chestWait, chestMem } : {}), ...(st.mode === 'puzzle' ? { puzzleWait } : {}), ...(st.mode === 'options' ? { optWait, rest } : {}), ...(st.mode === 'levelup' ? { levelWait } : {}) };
 }

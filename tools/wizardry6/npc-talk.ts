@@ -24,6 +24,7 @@ import type { W6Bytes } from './combat-screen';
 import type { W6Screen, W6Win, W6PlayWindows } from './screen';
 import { regionsOf } from './combat-menu';
 import type { NpcCtx, NpcInput, NpcWait } from './npc';
+import { NPC_LINE, type NpcNote } from './npc';
 
 type Msg = (id: number) => string | undefined;
 type Gen<T> = Generator<NpcWait, T, NpcInput>;
@@ -288,7 +289,7 @@ export const TALK_HANDLE = 0x00057876;
  * mode 1: a digit) is added when the line is shorter than `max` (else sound 0); every other key is ignored. Clicks are not read.
  * Remake addition (user's decision 2026-12-24; the game has no such exit): the input `{ leave }` empties the line and returns true.
  */
-export function* lineInput(t: T, w: W6Win, out: B, max: number, colour: number, mode: number): Gen<boolean> {
+export function* lineInput(t: T, w: W6Win, out: B, max: number, colour: number, mode: number, note?: NpcNote): Gen<boolean> {
   const { s } = t.io.ui;
   let x = w.cx, len = 0;
   const y = w.cy;
@@ -297,7 +298,7 @@ export function* lineInput(t: T, w: W6Win, out: B, max: number, colour: number, 
   for (;;) {
     let k = -1;
     while (k < 0) {
-      const inp = yield { kind: 'line', regions: regionsOf(t.c.m, t.c.a4) };
+      const inp = yield { kind: 'line', regions: regionsOf(t.c.m, t.c.a4), ...note, ...(note?.pick && mode === 1 ? { pick: { ...note.pick, typed: String.fromCharCode(...out.subarray(0, len)) } } : {}) };
       if ('key' in inp) { k = inp.key & 0xff; if (k >= 0x61 && k < 0x80) k &= 0xdf; }
       if ('leave' in inp) { s.gotoxy(w, x, y); s.putText(w, 0x20, 1); out[0] = 0; return true; }
     }
@@ -734,7 +735,7 @@ export function* talk(c: NpcCtx, io: TalkIO, fx: Effect[], who: number): Gen<voi
     s.putsText(w, fr.subarray(PR), 1);
     w.cx = (w.cx + 1) & 0xff;
     const b = fr.subarray(LN);
-    if (yield* lineInput(t, w, b, max, 6, 0)) break;   // Esc (remake addition): the talk ends as by words of leave, back to the option menu
+    if (yield* lineInput(t, w, b, max, 6, 0, { pick: { ask: NPC_LINE.talk }, member: who })) break;   // Esc (remake addition): the talk ends as by words of leave, back to the option menu
     newline(t);
     punctuation(t, b);
     const L = strlen(b);
@@ -780,7 +781,7 @@ export function* talkReply(c: NpcCtx, io: TalkIO, fx: Effect[], who: number, op:
     s.putsText(w, p, 1);
     w.cx = (w.cx + 1) & 0xff;
     const b = buf(256);
-    if ((yield* lineInput(t, w, b, max, 6, 0)) && arg !== 1) return TURNED_AWAY;   // with arg = 1 Esc is an empty line: the game's own miss
+    if ((yield* lineInput(t, w, b, max, 6, 0, { pick: { ask: NPC_LINE.question }, member: who })) && arg !== 1) return TURNED_AWAY;   // with arg = 1 Esc is an empty line: the game's own miss
     newline(t);
     const L = strlen(b); b[L] = 0x20; b[L + 1] = 0;
     normalise(t, b);

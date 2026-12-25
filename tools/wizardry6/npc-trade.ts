@@ -21,7 +21,7 @@ import type { W6Win } from './screen';
 import { printMessage, memberBox, statusTablesFrom } from './screen';
 import { centred } from './msgwin';
 import { substitute } from './combat-menu';
-import { ND, npcInput, npcMenu, row18Line, stockList, type NpcCtx, type NpcInput, type NpcUi, type NpcWait } from './npc';
+import { ND, NPC_LINE, npcInput, npcMenu, row18Line, stockList, type NpcCtx, type NpcInput, type NpcUi, type NpcWait } from './npc';
 import { giveItem, removeRow, type ScriptIO } from './npc-script';
 import { lineInput, type TalkIO } from './npc-talk';
 
@@ -198,11 +198,11 @@ function itemRows(t: T, w2: W6Win, who: number, sel: number, hi: number): void {
 }
 /** the list window's moves (LAB_1957 / LAB_198A): keys 1 cancel, 2 up, 3 back from cancel, 4 down, 5 choose; clicks: the row, the arrows,
  *  cancel. Returns the row (-1 for an empty list), or null for the cancel */
-function* pickLoop(t: T, count: () => number, draw: (sel: number, cancel: number) => void, sel0: number): Gen<number | null> {
+function* pickLoop(t: T, count: () => number, draw: (sel: number, cancel: number) => void, sel0: number, note: { who: number; ask: number; list: () => number[] }): Gen<number | null> {
   let sel = sel0, cancel = 0, k = 0;
   do {
     draw(sel, cancel);
-    const r = yield* npcInput(t.c, G(t, ND.keys));
+    const r = yield* npcInput(t.c, G(t, ND.keys), 'menu', undefined, { pick: { list: note.list(), sel, off: cancel === 1, ask: note.ask }, member: note.who });
     k = r.v;
     if (r.click) { if (k === 0) k = 5; else if (k === 1) k = 2; else if (k === 2) k = 4; else if (k === 3) { cancel = 1; k = 5; } }
     if (k === 1) { if (cancel !== 1) cancel = 1; }
@@ -250,7 +250,7 @@ export function* itemPick(t: T, win: W6Win, who: number, msg: number, slot0: num
   const r = yield* pickLoop(t, () => W(t, TR.listN), (sl, cn) => {
     s.gotoxy(win, 7, 3);
     if (cn === 1) { s.putsText(win, cancel, -3); itemRows(t, w2, who, sl, 0); } else { s.putsTile(win, cancel, 3); itemRows(t, w2, who, sl, 1); }
-  }, sel);
+  }, sel, { who, ask: msg, list: () => Array.from({ length: Math.max(0, W(t, TR.listN)) }, (_, i) => W(t, TR.list + 2 * i)) });
   s.destroy(w2, 0);
   return r === null ? -1 : W(t, TR.list + 2 * r);
 }
@@ -315,7 +315,7 @@ function* stockPick(t: T, win: W6Win, who: number, sel0: number): Gen<number> {
   return (yield* pickLoop(t, () => W(t, TR.stockN), (sl, cn) => {
     s.gotoxy(r18, cx, cy);
     if (cn === 1) { s.putsText(r18, text, -3); stockRows(t, win, who, sl, 0); } else { s.putsTile(r18, tile, 3); stockRows(t, win, who, sl, 1); }
-  }, sel)) ?? -1;
+  }, sel, { who, ask: 0x5e5, list: () => Array.from({ length: Math.max(0, W(t, TR.stockN)) }, (_, i) => W(t, TR.stockIdx + 2 * i)) })) ?? -1;
 }
 /** LAB_19A1(member, sel) (CODE+0x4643a): the price paid, the item given (LAB_1812), the stock entry cleared, event 4 */
 function* buyOne(t: T, who: number, sel: number): Gen<void> {
@@ -374,7 +374,7 @@ function* sellOne(t: T, win: W6Win, who: number, slot: number): Gen<number> {
   const text = substitute(load(t, 0x5f5), ltoa(price), 0x24);
   s.fill(win, 0x20, 3, 0); s.redraw(win);
   s.gotoxy(win, 10 - trunc((text.length + 1) / 2), 1); s.putsTile(win, text, 3);
-  const yes = yield* npcMenu(t.c, t.io.ui, win, 0x5f6, [1, 1, -1], 6, 3, 5, 1, 5, 0, 1);
+  const yes = yield* npcMenu(t.c, t.io.ui, win, 0x5f6, [1, 1, -1], 6, 3, 5, 1, 5, 0, 1, { member: who, amount: price, slot });
   if (yes !== 0) return 0;
   id = m.u16(row(t, who, slot));
   removeRow(t.c, t.fx, who, slot);
@@ -422,7 +422,7 @@ function* give(t: T, win: W6Win, who: number): Gen<number> {
     s.end(win); s.flush();
     s.gotoxy(win, x, y);
     const out = new Uint8Array(24);
-    yield* lineInput({ c: t.c, io: { ui: { s, msg } } as unknown as TalkIO, fx: t.fx } as Parameters<typeof lineInput>[0], win, out, 8, 5, 1);
+    yield* lineInput({ c: t.c, io: { ui: { s, msg } } as unknown as TalkIO, fx: t.fx } as Parameters<typeof lineInput>[0], win, out, 8, 5, 1, { pick: { ask: NPC_LINE.gold }, member: who });
     amt = 0;
     if (out[0]) {
       let v = 0;
@@ -480,7 +480,7 @@ export function* trade(t: T, who: number): Gen<void> {
     s.fill(win, 0x20, 3, 0);
     row18Line(t.io.ui, title, 0);
     s.flush();
-    choice = yield* npcMenu(t.c, t.io.ui, win, 0x5f0, opts, 4, 1, 7, 2, 5, 0, offeredBefore(opts, choice));
+    choice = yield* npcMenu(t.c, t.io.ui, win, 0x5f0, opts, 4, 1, 7, 2, 5, 0, offeredBefore(opts, choice), { member: who });
     if (choice === 0) yield* buy(t, who);
     else if (choice === 1) { if ((yield* sell(t, win, who)) === 1) choice = 3; }
     else if (choice === 2) { if ((yield* give(t, win, who)) === 1) choice = 3; }

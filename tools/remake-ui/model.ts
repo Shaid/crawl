@@ -191,7 +191,8 @@ export interface FrameView {
   /** a short list at hand while exploring (memorised spells): whose, the lines, and the way to the full screen */
   list?: { tabs: { label: string; on: boolean; action?: string; tip?: string }[]; rows: { label: string | null; action?: string; tip?: string }[]; open?: FrameButton };
   /** a text the title puts up while exploring, as a part of its own picture, and the press that takes it away */
-  notice?: { src: string; x: number; y: number; w: number; h: number; close?: string; /** a low, broad text: drawn over the place of the pad instead of under the cards */ wide?: boolean };
+  notice?: { src: string; x: number; y: number; w: number; h: number; close?: string; /** a low, broad text: drawn over the place of the pad instead of under the cards */ wide?: boolean;
+    /** a line is being typed into a broad text: a keyboard under it, 20 keys a row (an icon stands for the label) */ keys?: FrameButton[] };
   /** a band of the title's own picture that belongs above the view (spells at work, ...) */
   strip?: { src: string; x: number; y: number; w: number; h: number };
   /** the title's one-line message under the view, cut from its picture; null = the title has the line and nothing stands on it now; and what to say there meanwhile */

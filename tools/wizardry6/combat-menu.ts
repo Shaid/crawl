@@ -39,7 +39,9 @@ export type MenuInput = { key: number } | { click: [number, number] } | { tick: 
  *  one marked, the spell taken with the power marked and the highest one; the item list with the one marked (`off`: the cursor is on the cancel entry); a skill page and its skills */
 export interface PickNote { realm?: number; list?: readonly number[]; sel?: number; spell?: number; power?: number; max?: number; off?: boolean; page?: number;
   /** a menu or a target question of the order menu: what each region stands for (an option, a group, a member; -1 = none), the message it is, and the keyboard's cursor */
-  items?: readonly number[]; ask?: number; at?: number }
+  items?: readonly number[]; ask?: number; at?: number;
+  /** a meeting (npc.ts): the offer for the thing in row `slot`, and a number typed so far */
+  amount?: number; slot?: number; typed?: string }
 export interface MenuWait {
   kind: 'input' | 'pick';
   /**

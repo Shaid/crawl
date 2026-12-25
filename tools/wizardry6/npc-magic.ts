@@ -13,7 +13,7 @@
  */
 import type { Effect } from './combat';
 import type { W6Win } from './screen';
-import { Run, MD, regionsOf, hitRegion, substitute, type MenuCtx, type MenuWait, type MenuInput } from './combat-menu';
+import { Run, MD, regionsOf, hitRegion, substitute, type PickNote, type MenuCtx, type MenuWait, type MenuInput } from './combat-menu';
 import { spellPick, PD } from './combat-picks';
 import { ND, memberPick, type NpcCtx, type NpcInput, type NpcWait } from './npc';
 import { charges, useOne } from './npc-script';
@@ -26,14 +26,14 @@ const SPELLS = -31698;
 
 /** LAB_178E as the combat pick's input wait: the meeting's key string A4-7886; a click outside the regions (or a frame) runs the blink */
 class NpcPickRun extends Run {
-  override *input(prompt: MenuWait['prompt']): Generator<MenuWait, { v: number; click: boolean }, MenuInput> {
+  override *input(prompt: MenuWait['prompt'], pick?: PickNote): Generator<MenuWait, { v: number; click: boolean }, MenuInput> {
     const m = this.m;
     if (this.w(PD.blink) !== -1) this.blinkStep();
     m.w16(this.g(MD.clicked), 0);
     // LAB_1769 (the scene's step, when the meeting runs its scene), then the blink when the frame is back at its start (CODE+0x40666..0x40684)
     const idle = () => { (this.c as unknown as NpcCtx).scene?.step?.(); if (this.w(ND.scene) === -2 && this.w(PD.blink) !== -1) this.blinkStep(); };
     for (;;) {
-      const inp = yield { kind: 'input', prompt, member: -1, regions: regionsOf(m, this.c.a4) };
+      const inp = yield { kind: 'input', prompt, member: this.member, regions: regionsOf(m, this.c.a4), ...(pick ? { pick } : {}) };
       if ('key' in inp) {
         let k = inp.key & 0xff;
         if (k >= 0x61 && k < 0x80) k &= 0xdf;
@@ -62,7 +62,7 @@ function* asNpc<R>(g: Generator<MenuWait | NpcWait, R, NpcInput>): Gen<R> {
   let r = g.next();
   while (!r.done) {
     const w = r.value;
-    r = g.next(yield ('prompt' in w ? { kind: 'menu', regions: w.regions } : w));
+    r = g.next(yield (w.kind === 'input' ? { kind: 'menu', regions: w.regions, prompt: w.prompt, member: (w as MenuWait).member, ...(w.pick ? { pick: w.pick } : {}) } : w as NpcWait));
   }
   return r.value;
 }
@@ -72,6 +72,7 @@ export function* spellPickNpc(t: T, win: W6Win, who: number): Gen<number> {
   const { s, ws, msg } = t.io.ui;
   const ctx = { s, ws, cw: {} as MenuCtx['cw'], m: t.c.m, a4: t.c.a4, msg, random: t.c.random, scene: t.c.scene } as MenuCtx;
   const r = new NpcPickRun(ctx);
+  r.member = who;
   const after = function* (spell: number): Generator<MenuWait, number, MenuInput> {
     if (t.c.m.u8(t.c.a4 + SPELLS + 6 * spell + 4) !== 1) return 0;
     s.flush();

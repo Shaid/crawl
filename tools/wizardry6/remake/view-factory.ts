@@ -151,7 +151,7 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
   // already past it, so what follows (the next round's menu, the treasure) waits, and input only ends the delay under way
   let playing: { frames: RoundFrame[]; steps: number; t0: number; at: number } | null = null;
   // in an NPC meeting: its picture, slides and pauses (npc-view.ts), on its own layer; kept after the meeting ends until its last command has played
-  let npc: W6NpcScene | null = null, npcSig = '';
+  let npc: W6NpcScene | null = null, npcSig = '', npcMem: typeof chestMem = null;
   const meetings = new MeetingQueue<W6Event>();
   let chest: W6ChestScene | null = null, chestMem: { u8(a: number): number; u16(a: number): number; u32(a: number): number } | null = null;
   // WIZARD EYE's map is on screen (wizard-eye.ts): it lies on the 3D view, so the view window is the drawing BitMap's and is drawn again with each torch frame
@@ -436,7 +436,7 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
       if (!layer.busy() && !boxFirst && (key !== lastKey || !live)) {
         const pic = playScreenOf(sst, sidestep, undefined, toggle, scene ? scene.entryDone : true, blinks, npcStop, chest ? { preview: chest.preview(), view: viewIndices(off) } : st.mode === 'camp' ? { view: viewIndices(off) } : undefined);
         if (!pic) { g.drawImage(off, 0, 0); return; }
-        eye = pic.campWait?.prompt === 'eye'; chestMem = pic.chestMem ?? null;
+        eye = pic.campWait?.prompt === 'eye'; chestMem = pic.chestMem ?? null; npcMem = pic.npcMem ?? null;
         blinkOn = BLINKING.has(pic.menuWait?.prompt ?? '');
         lastKey = key; live = { screen: pic.screen, windows: pic.windows };
         resting = pic.rest ? { run: pic.rest, next: pic.rest.steps.next(), n: 0, ms: 0, heard: 0 } : null;
@@ -570,16 +570,19 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
       // debug: show message `id` through the box routine (view only; the engine is not told)
       showBox: (id: number, mode = 0) => layer.events(ctx.state() as W6State, [{ tick: 0, what: 'message', id, routine: 'box', mode }], live) };
     // for the shared screens (enhanced-view.ts): what is on the play screen now, and the way a press of theirs goes to the engine: as a click here does
-    const idle = () => !(doors || playing || resting || scanning() || layer.busy() || npc || chest?.busy() || chest?.ending || (scene && !scene.entryDone));
+    /** a meeting's slide, pause or end is still being shown (or the next meeting waits behind it) */
+    const inMeeting = () => !!npc && (npc.busy() || !!npc.ending || meetings.waiting);
+    const idle = () => !(doors || playing || resting || scanning() || layer.busy() || inMeeting() || chest?.busy() || chest?.ending || (scene && !scene.entryDone));
     return Object.assign(surface, { pointer: surface.pointer, key: surface.key, shared: {
       free: idle,
-      up: () => !!live && !doors && !resting && !npc && !eye && !grave && !!(ctx.state() as W6State).world.screenFiles,
+      up: () => !!live && !doors && !resting && !npc?.covered() && !((ctx.state() as W6State).mode === 'npc' && !npc) && !eye && !grave && !!(ctx.state() as W6State).world.screenFiles,
       line: () => (ctx.state() as W6State).mode === 'explore' && layer.lineUp(),
       round: () => (playing ? playing.frames[playing.at]!.party : null),
       treasure: () => (chest && (chest.busy() || chest.ending) ? { m: chestMem ?? (ctx.state() as W6State).m } : null),
+      meeting: () => (inMeeting() ? { m: npcMem ?? (ctx.state() as W6State).m, pause: npc!.pausing() } : null),
       entry: () => !!scene && !scene.entryDone,
       box: () => (layer.busy() ? 'press' as const : layer.windowUp() ? 'shown' as const : false as const),
-      press: () => { if (layer.busy() || scanning() || playing || chest?.busy()) surface.pointer!({ type: 'down', button: 'left', x: 0, y: 0 } as never); },
+      press: () => { if (layer.busy() || scanning() || playing || npc?.busy() || chest?.busy()) surface.pointer!({ type: 'down', button: 'left', x: 0, y: 0 } as never); },
       send: (c: W6Cmd) => {
         if (!idle()) return false;
         hurry();

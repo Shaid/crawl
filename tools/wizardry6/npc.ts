@@ -20,6 +20,7 @@
  * script table; +106 greeting message; +114 price percentage; +126..+133 always-run script indices; +134 the monster fought; +135 picture;
  * +139 stock record (section 7); +140 sound; +141 flags. Party record P(i) = A4-17922 + 432 i: +360 + n = the party's attitude byte for NPC n.
  */
+import type { PickNote } from './combat-menu';
 import type { Effect } from './combat';
 import type { W6Bytes } from './combat-screen';
 import type { W6Screen, W6Win, W6PlayWindows } from './screen';
@@ -234,14 +235,20 @@ export interface NpcWait {
   msg?: number;
   /** the region table A4-18592 up to its terminator: [x0, y0, x1, y1] in cells, inclusive */
   regions: [number, number, number, number][];
+  /** for a screen that offers the answers itself (view only, nothing of the game reads it): what the regions stand for, the stage of the spell pick, and the member who trades, casts or uses */
+  pick?: PickNote; prompt?: string; member?: number;
 }
+/** what an input wait tells beside its regions */
+export type NpcNote = Pick<NpcWait, 'pick' | 'member'>;
+/** the lines typed in a meeting, as their wait's `pick.ask` names them: TALK's, a question of the NPC's own, a gift of gold */
+export const NPC_LINE = { talk: 0x5e9, question: -2, gold: 0x62d } as const;
 
 /** LAB_178E (CODE+0x40612): a key from the string at `keys` (its index) or, in mouse mode, a click in a region (its number) */
-export function* npcInput(c: NpcCtx, keys: number, kind: NpcWait['kind'] = 'menu', msg?: number): Generator<NpcWait, { v: number; click: boolean }, NpcInput> {
+export function* npcInput(c: NpcCtx, keys: number, kind: NpcWait['kind'] = 'menu', msg?: number, note?: NpcNote): Generator<NpcWait, { v: number; click: boolean }, NpcInput> {
   const { m } = c;
   m.w16(G(c, ND.clicked), 0);
   for (;;) {
-    const inp = yield { kind, regions: regionsOf(m, c.a4), ...(msg !== undefined ? { msg } : {}) };
+    const inp = yield { kind, regions: regionsOf(m, c.a4), ...(msg !== undefined ? { msg } : {}), ...note };
     if ('key' in inp) {
       let k = inp.key & 0xff;
       if (k >= 0x61 && k < 0x80) k &= 0xdf;          // getkey upper-cases a..z
@@ -277,7 +284,7 @@ function region(c: NpcCtx, k: number, x0: number, y0: number, x1: number, y1: nu
  * `flag` 1 a cancel entry on row 18 (messages 0x7eb / 0x7ec). Returns the option index, or -1.
  */
 export function* npcMenu(c: NpcCtx, u: NpcUi, win: W6Win, msgBase: number, opts: number[], x0: number, y0: number, xstep: number, rows: number,
-  hi: number, flag: number, sel0: number): Generator<NpcWait, number, NpcInput> {
+  hi: number, flag: number, sel0: number, note?: { member?: number; amount?: number; slot?: number }): Generator<NpcWait, number, NpcInput> {
   const { s, ws } = u, { m } = c;
   const mouse = () => s16(m.u16(G(c, ND.mouse)));
   const r18 = ws.row18;
@@ -312,7 +319,8 @@ export function* npcMenu(c: NpcCtx, u: NpcUi, win: W6Win, msgBase: number, opts:
       if (sel === -1) { s.gotoxy(r18, cx, cy); s.putsText(r18, cancelText, -hi); }
       else { const { x, y } = pos(sel); s.gotoxy(win, x, y); s.putsText(win, buf[sel] ?? new Uint8Array(0), -hi); }
     }
-    const r = yield* npcInput(c, G(c, ND.keys));
+    const { member, ...more } = note ?? {};
+    const r = yield* npcInput(c, G(c, ND.keys), 'menu', undefined, { pick: { items: [...map.slice(0, count), ...(flag === 1 ? [-1] : [])], ask: msgBase, ...(mouse() === 0 ? { at: sel === -1 ? -1 : map[sel]! } : {}), ...more }, ...(member !== undefined ? { member } : {}) });
     if (r.click) { sel = r.v < count ? r.v : -1; break; }
     if (r.v === 1) { if (sel !== -1 && sel - rows >= 0) { normal(sel); sel -= rows; } }
     else if (r.v === 2) {
@@ -518,7 +526,7 @@ export function* memberPick(c: NpcCtx, u: NpcUi, msgId: number, flag: number): G
       if (sel === -1) { s.gotoxy(r18, cx, cy); s.putsText(r18, text, -5); }
       else { const { x, y } = pos(sel); s.gotoxy(win, x, y); s.putsText(win, name(sel), -5); }
     }
-    const r = yield* npcInput(c, G(c, ND.keys), 'pick', msgId);
+    const r = yield* npcInput(c, G(c, ND.keys), 'pick', msgId, { pick: { items: [...Array.from({ length: np }, (_, i) => i), ...(flag === 1 ? [-1] : [])], ask: msgId, ...(mouse() === 0 ? { at: sel } : {}) } });
     if (r.click) { sel = r.v < np ? r.v : -1; break; }
     if (r.v === 1) { if (sel !== -1 && sel % 2 > 0) { normal(sel); sel--; } }
     else if (r.v === 2) {

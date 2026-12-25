@@ -193,9 +193,14 @@ export function composeFrame(v: FrameSections, ui: FrameUi): Scene {
 
   // --- a broad text of the title, over the pad and the buttons: a press anywhere on it takes it away
   if (f.notice?.wide) {
-    const n = f.notice, r = { x: 8, y: py, w: 632, h: ph }, k = Math.min((r.w - 8) / n.w, (r.h - 24) / n.h);
-    plate(s, r, '#000000', true); s.image(n.src, n.x, n.y, n.w, n.h, r.x + Math.floor((r.w - n.w * k) / 2), r.y + 6, n.w * k, n.h * k);
+    const n = f.notice, r = { x: 8, y: py, w: 632, h: ph }, keys = n.keys ?? [], k = Math.min((r.w - 8) / n.w, (r.h - (keys.length ? 66 : 24)) / n.h);
+    plate(s, r, '#000000', true); s.image(n.src, n.x, n.y, n.w, n.h, r.x + Math.floor((r.w - n.w * k) / 2), r.y + (keys.length ? 3 : 6), n.w * k, n.h * k);
     s.regions.splice(0, s.regions.length, ...s.regions.filter(q => q.y < py || q.x >= 640));
+    keys.forEach((c, i) => {
+      const q = { x: r.x + 6 + (i % 20) * 31, y: r.y + r.h - 60 + Math.floor(i / 20) * 29, w: 30, h: 27 }, act = has(c.action) ? c.action : null;
+      plate(s, q, inside(q) && act ? '#62656d' : STONE.face); if (c.icon) s.icon(c.icon, q.x + 8, q.y + 7, 14, act ? STONE.gold : STONE.faint); else s.text(q.x + 15, q.y + 6, c.label, 14, act ? STONE.text : STONE.faint, { align: 'center' });
+      if (act) s.region(regionOf(act), q.x, q.y, q.w, q.h, c.tip);
+    });
     if (has(n.close)) { s.text(r.x + r.w / 2, r.y + r.h - 18, 'Press to go on (Return)', 12, STONE.dim, { align: 'center' }); s.region(regionOf(n.close), r.x, r.y, r.w, r.h); }
   }
 

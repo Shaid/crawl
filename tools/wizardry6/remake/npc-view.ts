@@ -230,7 +230,7 @@ export class W6NpcScene {
   }
 
   /** a window lies over the view (the closing text LAB_1835 fills the screen, and its wait loop runs no scene step): the picture stands still behind it */
-  private covered(): boolean { const t = this.target; return !!t && !t.screen.owns(t.windows.view, t.windows.view.x, t.windows.view.y); }
+  covered(): boolean { const t = this.target; return !!t && !t.screen.owns(t.windows.view, t.windows.view.x, t.windows.view.y); }
 
   /** a whole frame now (after the screen was rebuilt) */
   draw(): void { if (this.target && this.opened) frame(this.ctx()); }
