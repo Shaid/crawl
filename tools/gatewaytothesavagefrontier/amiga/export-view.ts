@@ -21,7 +21,7 @@ const DUNGEON_PALETTE = 0x7ffe - 0x7374;
 const COLOUR_TABLE = 0x7ffe - 0x6e40;
 
 /** the contents of each hunk of an AmigaDOS executable, relocations not applied */
-function hunkData(file: Uint8Array): Uint8Array[] {
+export function hunkData(file: Uint8Array): Uint8Array[] {
   const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
   const word = (o: number) => view.getUint32(o);
   if (word(0) !== 0x3f3) throw new Error('not an AmigaDOS executable');

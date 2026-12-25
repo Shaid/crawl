@@ -48,7 +48,6 @@ export const gsfEntry: EngineEntry = {
       `party from: ${v.source}`,
       ...(v.over ? [v.over] : []),
     ],
-    viewHeight: 300,
     viewFactory: async (ctx) => (await import('./view-factory.ts')).createGatewayView(ctx),
   },
 };

@@ -57,6 +57,12 @@ export function keyWhileWaiting(wait: NonNullable<View['wait']>, key: string, ty
     return only(k === 'Y' || k === 'N' ? { kind: 'answer', yes: k === 'Y' } : null);
   }
   const list = choices(wait);
+  // Escape leaves a character or camp page as its Exit does (the drop question: No)
+  if (key === 'Escape') {
+    if (wait.kind !== 'sheet' && wait.kind !== 'camp') return only(null);
+    const out = list.findIndex((c) => c.label === 'Exit' || c.label === 'No');
+    return only(out < 0 ? null : { kind: 'choose', index: out });
+  }
   if (/^[1-9]$/.test(key) && +key <= list.length) return only({ kind: 'choose', index: +key - 1 });
   if (enter && wait.kind === 'menu') return only({ kind: 'choose', index: 0 });
   const i = list.findIndex((c) => c.key === key.toUpperCase());

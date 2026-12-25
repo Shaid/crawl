@@ -92,6 +92,11 @@ export function buildGameJson(dataDir: string): GameJson {
 
   const { table, ...words } = readWords(file('GateWay'));
 
+  // image n of the frame set is leaf n (leaf 0 is its palette block)
+  const frame = glibLeaves(file('DiskA/Always.tlb')).leaves;
+  const tiles = new Uint8Array(49 * 64);
+  for (let i = 1; i < 49; i++) tiles.set(new Uint8Array(decodeGlibImage(frame[i].data).pixels.buffer, 0, 64), i * 64);
+
   return {
     scripts,
     monsters: { cha: records('DiskB/MonCha.glb'), itm: records('DiskB/MonItm.glb'), spc: records('DiskB/MonSpc.glb') },
@@ -100,6 +105,7 @@ export function buildGameJson(dataDir: string): GameJson {
     strings: records('DiskA/Strings.glb'),
     words,
     spells: b64(table),
+    screen: { tiles: b64(tiles), font: b64(file('DiskA/GateWay.fon')) },
     pictures: { pic: pictures('DiskB/Pic.tlb'), big: pictures('DiskC/BigPic.tlb'), head: pictures('DiskB/Head.tlb'), body: pictures('DiskB/Body.tlb') },
   };
 }

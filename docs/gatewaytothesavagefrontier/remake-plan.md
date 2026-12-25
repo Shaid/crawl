@@ -74,7 +74,7 @@ by the game's own command, so it is in the save as it is in the game's.
 - **Parts not ported** (combat, camp, shop, temple, vault, treasure, party
   menu) show a "not in the remake yet" wait; Return goes on as if it were
   over. Monsters are dropped, nobody is hurt, no words change.
-- Our own random numbers, screen layout and font.
+- Our own random numbers; our own words on the character and camp pages.
 
 ## Where it stands (rounds 1 and 2, 2026-12-25)
 
@@ -95,8 +95,13 @@ screen, ready, drop, halve, join, trade), `camp.ts` with
 block's before-camp and broken-off routines run around a camp the player
 makes). Routines: data-structure 12 and 13. The screens are ours (grade code).
 Not there: items' own magic, what effects do as they start and end, scrolls,
-spells with their own routine, the game's screen frame and font (the border
-tiles are in `Always.tlb`; the code that places them is not traced).
+spells with their own routine.
+
+The screen (2026-12-25) is the game's own: frames and font at 320 x 200
+(`frame.ts`, `remake/game-screen.ts`, data-structure 14). The words on the
+character and camp pages and on the gold bar are ours, as are the key letters
+and their colour; the frame's random pieces are fixed. Escape leaves those
+pages (the drop question: No).
 
 ## Rounds
 
@@ -112,10 +117,11 @@ tiles are in `Always.tlb`; the code that places them is not traced).
 7. Outdoor map, save and load, title and party assembly, the game's screen
    frame and fonts, sound.
 
-## Combat routines (located, not decoded)
+## Combat routines
 
-Addresses are image addresses; names come from position in the call tree
-(grade code at most).
+Ported and compared with the game (data-structure 15, 16; `combat.ts`,
+`battlefield.ts`; not yet used by the engine): set-up, preparation, turn order,
+to hit, harm, save, damage, one attack. The rest is located only (grade code).
 
 | Address | Role |
 |---|---|
@@ -127,3 +133,4 @@ Addresses are image addresses; names come from position in the call tree
 | `0x14144` | end of round: a minute on the clock, effects, continue or end |
 | `0x1339E` | clean-up after the fight |
 | `0x1E6D4`, `0x1D76E`, `0x1E81C` | attack, harm, saving throw (also used by scripts) |
+| `0x1888C`, `0x18C90` | the attacks on a target (ported); the wrapper around it |

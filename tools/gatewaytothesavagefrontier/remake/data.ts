@@ -14,6 +14,8 @@ export interface GameJson {
   strings: Record<string, string>;
   /** the game's word lists (from the executable's own tables) */
   words: Words;
+  /** the frame's 8x8 images (64 palette indices each, by image number) and the font (8 bytes a character) */
+  screen: { tiles: string; font: string };
   pictures: { pic: Record<string, PictureJson>; big: Record<string, PictureJson>; head: Record<string, PictureJson>; body: Record<string, PictureJson> };
 }
 

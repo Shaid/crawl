@@ -24,7 +24,7 @@ import {
   pictureCommand, typedNumber, typedText, yesNoFlags, type Picture, type Task, type WallBindings,
 } from './host.ts';
 import { passClock, type Unported } from '../camp.ts';
-import { recalculate } from '../items.ts';
+import { recalculate, sheetValues } from '../items.ts';
 import { campChoose, campOptions, campRows, campView, openCamp, type CampContext, type CampWait } from './camp-screen.ts';
 import { openSheet, refresh, sheetChoose, sheetOptions, sheetView, type SheetContext, type SheetView, type SheetWait } from './sheet.ts';
 import { findParty, nameOf, standInParty, walkerOf, type Character, type SavedParty } from './party.ts';
@@ -124,7 +124,7 @@ export interface View {
   lines: string[];
   wait: { kind: Wait['kind']; options?: string[]; what?: string } | null;
   sheet: SheetView | null;
-  party: { name: string; hp: number; max: number }[];
+  party: { name: string; hp: number; max: number; ac: number; state: 'ok' | 'other' | 'out' }[];
   current: number;
   source: string;
   over: string | null;
@@ -738,7 +738,11 @@ function view(s: State): View {
               : wait.kind === 'stub' ? { what: wait.what } : {}),
     },
     sheet: wait?.kind === 'sheet' ? sheetView(sheetContext(s), wait) : wait?.kind === 'camp' ? campView(campContext(s), wait) : null,
-    party: s.members.map((c) => ({ name: nameOf(c.record), hp: c.record[0x1a9], max: c.record[0x78] })),
+    party: s.members.map((c) => ({
+      name: nameOf(c.record), hp: c.record[0x1a9], max: c.record[0x78], ac: sheetValues(c.record).armourClass,
+      // the game colours the name by these two bytes of the record
+      state: !c.record[0x19b] ? 'out' : c.record[0x19c] === 1 ? 'other' : 'ok',
+    })),
     current: s.current, source: s.world.party.source, over: s.over,
   };
 }

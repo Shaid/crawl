@@ -2,6 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { composeScreen } from '../remake/game-screen.ts';
 import { fromBase64, toBase64, type GameJson } from '../remake/data.ts';
 import { gameData, makeGatewayEngine, type Cmd, type State, type World } from '../remake/engine.ts';
 import { readSavedGame, standInParty, walkerOf } from '../remake/party.ts';
@@ -55,7 +56,7 @@ function planes(): Uint8Array {
 
 const json: GameJson = {
   scripts: { 1: toBase64(block()) }, monsters: { cha: {}, itm: {}, spc: {} }, items: {}, itemTypes: '', strings: {},
-  pictures: { pic: {}, big: {}, head: {}, body: {} },
+  pictures: { pic: {}, big: {}, head: {}, body: {} }, screen: { tiles: toBase64(new Uint8Array(49 * 64).fill(7)), font: toBase64(new Uint8Array(768).fill(0xff)) },
   words: { classes: [], races: [], alignments: [], sexes: [], coins: [], status: [], items: ['W1'], spells: [] }, spells: '',
 };
 const viewData: ViewData = { palette: [], colourTable: [], maps: { 1: toBase64(planes()) }, walls: {}, tiles: {}, skies: [], colours: {} };
@@ -157,6 +158,34 @@ describe('the remake engine', () => {
     expect(after.hour * 60 + after.minute).toBe((before.hour * 60 + before.minute + 60) % 1440);
     pick('Exit');
     expect([s.wait, s.over]).toEqual([null, null]);
+  });
+
+  it('leaves the camp and the character screen with Escape, and draws them on the 320 x 200 screen', () => {
+    const s = engine.newGame(world, 1);
+    go(s, { kind: 'key' });
+    for (let i = 0; i < 10 && s.wait; i++) go(s, s.wait.kind === 'yesno' ? { kind: 'answer', yes: false } : s.wait.kind === 'key' ? { kind: 'key' } : s.wait.kind === 'string' || s.wait.kind === 'number' ? { kind: 'text', value: 'NOTHING' } : { kind: 'choose', index: 0 });
+    const art = { tiles: fromBase64(json.screen.tiles), font: fromBase64(json.screen.font) };
+    const esc = () => go(s, keyWhileWaiting(engine.view(s).wait!, 'Escape', '').cmd!);
+    const walk = composeScreen(art, engine.view(s), '');
+    expect([walk.window, walk.pixels.length]).toEqual([true, 64000]);
+
+    go(s, { kind: 'camp' });
+    const page = composeScreen(art, engine.view(s), '');
+    expect([page.window, page.spots.length > 0]).toEqual([false, true]);
+    go(s, { kind: 'choose', index: engine.view(s).wait!.options!.indexOf('View') });
+    esc();
+    expect(s.wait?.kind).toBe('camp');
+    esc();
+    expect(s.wait).toBeNull();
+
+    go(s, { kind: 'sheet' });
+    go(s, { kind: 'choose', index: engine.view(s).wait!.options!.indexOf('Items') });
+    esc();
+    expect(engine.view(s).sheet?.page).toBe('sheet');
+    esc();
+    expect(s.wait).toBeNull();
+    // the other questions are not answered by it
+    expect(keyWhileWaiting({ kind: 'menu', options: ['YES', 'EXIT'] }, 'Escape', '').cmd).toBeNull();
   });
 
   it('takes keys as answers', () => {

@@ -670,3 +670,96 @@ all other spell routines, saving throws, immunity, scribing scrolls.
 Not compared with the game: the camp menu itself, how the rest time is chosen
 on screen, message order on screen, which script words a rest needs beyond the
 two above.
+
+## 14. Screen frame and font (2026-12-25)
+
+The screen is 40 x 25 cells of 8 pixels. Frame routines take game units (8000
++ 4 per cell; a unit is 2 pixels) and draw through `0x48FD8(row, column, slot,
+image)`, slot `0x41` being `DiskA/Always.tlb` (loaded at `0x2C38E`). Image `n`
+of that set is leaf `n` of the container; leaf 0 is its palette block. The
+screen is drawn with the dungeon palette (9.4), whose colour 0 is dark blue.
+
+| Routine | Screen | Made of |
+|---|---|---|
+| `0x4680A` | plain page (character screen) | black fill, top edge `0x464BE`, sides `0x4654E`, gold bar box of 2 rows `0x4661E` |
+| `0x46A0E` | adventure | plain, a second black fill, bar across row 16, divider in column 16 (`0x468A6`), view border `0x4670C` (cells 2..14) |
+| `0x46858` | tall foot | foot box of 11 rows |
+| `0x46AF4` | divider in column 22 | used name `camp` in the code is ours |
+| `0x46BCE`, `0x46BDE` | bar across row 16 | without or with its end pieces |
+
+The pieces vary at random (`0x46FA2(n)`): bar pieces are image 2 (or 1 upright)
+four times in five, else one of five others; corners one of four.
+
+Confirmed: `frame.ts` gives the same draw and fill calls, with the same picks,
+as the six routines under Unicorn (`oracle/frame.py`, 6 runs each,
+`vectors/frame.json.gz`; control: other picks give other pieces). The image
+blit and the fill themselves are stubbed, so pixels are not compared.
+
+Font (code): `DiskA/GateWay.fon` is 768 bytes, 96 characters from the space,
+8 bytes each, high bit left. The loader is `0x4C412`; the glyph printer
+(`0x4C4FC`) takes character `- 0x20`. The lower-case places hold the capitals
+again. A second optional 256-byte file holds codes below `0x20`; Gateway ships
+none.
+
+Text places (code): print calls take column, row, foreground, background. The
+party list `0x28EF0` puts "Name" at (17, 2), "AC  HP" at (33, 2), members from
+row 4, AC right-aligned to column 34 and HP to column 38; the name is white for
+the chosen member, colour 4 if byte `+0x19B` is 0, 14 if `+0x19C` is 1. The
+place line `0x2ABD8` is "x,y D hh:mm" plus " search" or " camping" at (17, 15).
+The text window is columns 1..38, rows 17..22, colour 10 (`0x1D7F8`). Row 24
+is printed at y = 188 and one column to the right (`0x2BE1A`); "Press ... to
+continue" there is colour 4 on 1 (`0x34BFA`).
+
+## 15. Combat: the rules (2026-12-25)
+
+Confirmed: each routine below is ported in `tools/gatewaytothesavagefrontier/`
+`combat.ts` and compared with the game's code under Unicorn on made-up fighters
+(`oracle/combat.py`, `__tests__/combat.test.ts`; the control changes one fact
+or rule and must fail).
+
+| Routine | Rule | Cases |
+|---|---|---|
+| `0x1E8C0` | dice; the total is a byte | in all |
+| `0x1766E` | start of a round: attacks (`0x182E6`), initiative d6 + dexterity (`0x296F6`), -6 when surprised (word `0x7ECB`), outside 0..20 is 0; movement in half squares (`0x17780`) | 300 |
+| `0x13440` | next to act: highest initiative left, ties by d100 | 250 |
+| `0x1E73C` | to hit: d20 (1 misses, 20 counts as 100) + byte `+0x19E` + side bonus >= armour class byte; the party's bonus changes by area word `0x4CF4` (+2 +1 0 -1 -2) | 300 |
+| `0x1E6D4` | the other to-hit roll: d20 + bonus > `+0x19F` | 200 |
+| `0x1E81C` | save: d20, 1 fails, 20 saves, else + modifier + `+0x18B` >= `+0xDF + class` | 300 |
+| `0x2A5A4` | harm: status 4 at 0, 5 when over by 1..9, 6 beyond that or at 0 with status 1 | 300 |
+| `0x177DE` | damage dice `+0x1A2+h`, sides `+0x1A4+h`, bonus `+0x1A6+h` (byte, no floor: a penalty larger than the roll wraps) | 300 |
+| `0x198AC` | backstab: thief class, weapon kind none, 7, 8, `0x23..0x25` or `0x61`, target already attacked twice, small, facing away | 300 |
+| `0x1994A` | direction between cells | 361 |
+| `0x18EF4` | range: +2, then +3, on the armour class byte | 200 |
+| `0x1888C` | the attacks of one combatant on one target, helpless targets, large-target dice | 900 |
+| `0x1D9B6` | effect numbers asked for at each moment (`MOMENT_EFFECTS`) | all moments |
+
+The dexterity routine means to give 0 below 2 (`tstb` then `bcs`, never taken),
+so 0 and 1 give -4.
+
+Not ported: what an effect does at a moment (`0x1D88A`, `0x1E278`), the message
+text of `0x17894`, the wrapper `0x18C90` (ammunition, facing, sweeps `0x183FA`),
+target choice (`0x1ADF2`, `0x2A732`), line of sight and paths, the computer's
+turn `0x174A2`, the player's menu `0x13DFC`, the end of a round `0x14144` and
+the fight loop `0x1428C`.
+
+## 16. Combat: the battlefield of a dungeon fight (2026-12-25)
+
+Confirmed: `battlefield.ts` against `0x14BC2`, `0x153CC` and `0x15AE8` under
+Unicorn on 260 made-up maps with 2..56 combatants (`oracle/battlefield.py`;
+outputs as hashes, since they depend on tables of the executable; the test
+needs the user's file).
+
+- Ground: 50 x 25 bytes, tile number + 1, 0 off the field. 13 x 5 dungeon
+  squares around the party's are drawn, each shifted 6 cells east per square
+  and 5 cells south and east per row (a slanted projection). Each square is
+  floor plus wall pieces by the four sides (open, solid, door; `0x1468A` reads
+  both squares of a side). Under a roof, some closed squares get rubble.
+- The members start facing the other side, which stands `0x7EC1` squares ahead.
+- Placing (`0x15614`): each takes the first free, passable cell of a searching
+  pattern within an 11 x 6 patch of its side's square, spilling to up to three
+  neighbouring squares. Sizes (`+0xDE & 7`) cover 1..4 cells. A party member
+  who is down is left as a body (tile `0x1F`); a monster that finds no room
+  is taken out.
+- The game has no guard if no room exists at all; ours throws.
+
+Wilderness fields (`0x152E4`) and the combat sprites (`0x1531C`) are not ported.
