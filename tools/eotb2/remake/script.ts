@@ -5,6 +5,7 @@
  * acts on them is stepped over and reported (`skip:` host calls); one that asks about them, or the player, throws
  * `Unported`, which ends the script.
  */
+import { scriptThrow, turnFlying } from '../flight.ts';
 import { count, H, moveItems, scriptCreate, scriptDelete, scriptIdentify, takeFromParty } from '../items.ts';
 import { allWarded, anyOfClass, anyOfRace, awardExperience, carrying, hasPortrait, heal, partySize, strike } from '../member.ts';
 import { countType, createMonster, markMonster, moveMonsters } from '../monsters.ts';
@@ -267,11 +268,19 @@ function step(g: Game2, p: Cursor, op: number): void {
       });
       return;
     }
-    case -23: p.skip(7); skip(g, 'something is thrown or cast'); return;
+    case -23: {                                                  // an item (or a spell) is let fly
+      if (p.u8() === 0xdf) { p.skip(6); skip(g, 'a script casts a spell'); return; }
+      const proto = p.s8();
+      p.skip(1);
+      const block = p.u16(), dir = p.s8();
+      scriptThrow(g, proto, block, dir, p.s8());
+      return;
+    }
     case -24: {                                                  // turn
       const sub = p.s8(), n = p.u8();
       if (sub === -15) { g.w16(B.dir, (g.u16(B.dir) + n) & 3); g.w8(B.redrawView, 0xff); g.w8(B.redraw, 1); }
-      return;                                                    // -11 turns things in flight: there are none
+      else if (sub === -11) turnFlying(g, g.u16(S.block), n);
+      return;
     }
     case -25: scriptIdentify(g, p.u16()); return;
     case -26: stop('a special scene'); return;

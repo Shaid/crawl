@@ -319,5 +319,39 @@ Ports `tools/eotb2/{strike,timers}.ts`, oracle `rules_oracle/strike.py` (1,200 m
 - `0x205A0` / `0x1AAC1`: hit points, the flash, death with drops, and the type's experience (+0x1A) shared out.
 - `0x20B26` touches: poison (no save against type 0), paralysis and stone (save type 2); the save is asked with half
   the race number.
-- Not ported: the knocked-out thing (`0x1CBE5`), throwing and shooting, type flag 0x2000 (+0x12) on a struck monster.
+- Not ported here then: throwing and shooting, the knocked-out thing and type flag 0x2000; all in section 20 now.
+
+## 20. Things in flight, throwing, shooting (2026-12-26)
+
+Harness: `rules_oracle/flight.py` (750 made-up states, call for call and byte for byte), `tools/eotb2/flight.ts`.
+Reached: 245 flights ending in a step, 71 monsters and 90 members hurt by a step, 40 and 53 by the check after the
+monsters' turn, 154 wall hits; 52 + 50 throws, 38 shots, 31 upper-view throws, 39 script throws.
+
+- Ten records of 18 bytes at DS:CC5C: +0 state (1 an item, 2 a spell), +2 not yet out of the square it was let fly in,
+  +4 block, +6 quarter, +7 direction, +8 item, +0xA item type, +0xB thrower (-1 nobody), +0xC flags, +0xD range.
+- `0x1D44A` lets an item go (into the block's list with its place | 4, range 12, sound 0xB, or 0x1A for kind 7).
+  `0x1FB7B` throws (quarter from DS:2342, members 4 and 5 as 2 and 3) and fills the hand from the belt (`0x1FAB6`).
+  `0x1FC00` shoots: ammunition by the launcher's type (DS:5531); arrows (0x10) from a hand, else the quiver's list
+  (only an item at place 0 is taken); without any the result is -4. `0x1BF7E`: the upper view's halves (button records
+  57, 58) let the pointer's item go. Script instruction -23 (`0x25DA2`) makes an item from a prototype and throws it
+  with nobody as thrower (its spell branch is not ported); -24 -11 turns what flies over the script's block.
+- Timer 1 (interval 3) runs `0x27E31`: the next quarter from DS:5CFF (bit 7: the next square, its script runs with
+  flag 0x10). `0x27BC4`: a face without flag 1 stops it (a small item passes flag 2; nothing stops it in the tick it
+  was let go); the wall is then struck with click flag 0x10 (`0x25941`), so switches and buttons react.
+- `0x27CFB`: monsters on the square at that quarter (or large ones) are tried in record order, else the party. A thing
+  still in its own square meets something only when it is the party's and nobody threw it, or monsters stand there and
+  a member threw it. `0x28A34` repeats the test after every monsters' turn. `0x27DD1` ends it: item place 0..3,
+  script flag 4, sound 0x12. `0x6C2B9`: a level left brings everything down first (code).
+- `0x1F8BB` on a monster: a member's throw must hit (`0x1F55F` with dexterity, DS:32D4, instead of strength); damage
+  `0x20662` with flags 0x110 / 0x910: no strength, and what is neither thrown nor shot counts 1. Experience is shared
+  only if a member threw it.
+- `0x1F7CC` on the party: one of the two members of a column by the quarter (DS:2352, 5530); from the back quarters,
+  along the party's axis, both. Weapon dice for a weapon, else 1; no roll to hit, no save.
+- Drawing `0x618DF` (harness, `scene.py`, draw calls): after the wall of force, for every cell; one per quarter; size
+  by DS:0667; a thrown weapon seen head on or from behind uses its THROWN picture (DS:E404, map DS:2601), else its
+  floor picture; bottom line 39. Each picture is drawn between two calls of the untraced `0x6576` (size, then 0).
+- `0x1CBE5` (type flag 0x80, three times in four): from a random one of 27 places on, the first item whose type's use
+  word has bit 0x80 leaves the member. **As compiled it is put nowhere: it is gone.** (harness, `blow.py`: 31 of 600)
+- `0x20DA4` (type flag 0x2000): the monster bursts when struck; next to the party all six places take 6d6, save type 1
+  for half; then it dies. The picture effect (`0x22D19`) is not ported.
 

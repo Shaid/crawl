@@ -98,7 +98,7 @@ def narrowed(calls):
     return out
 
 # ---- made-up views ----
-def case(r, items=False, monsters=False):
+def case(r, items=False, monsters=False, flying=False):
     mem = {}
     def put(o, *b):
         for i, v in enumerate(b):
@@ -228,6 +228,33 @@ def case(r, items=False, monsters=False):
             put(at + 0x16, r.choice([0, 0, 0, 2, 0x20, 4]), r.choice([0, 0, r.randrange(256)]))
             put(at + 0x1a, r.choice([0, 1, 2]))
             put(0xa360 + 10 * b + 4, r.randrange(1, 5))
+    if flying:                                                     # things in the air, over the cells of the view
+        words(0x6dd4, [d])
+        for w in [0] + walls:                                      # mostly open: a wall hides what flies over its square
+            put(0x2178 + w, r.choice([0, 0, 0, 0, 1]))
+        put(0x6af, *[v for _ in range(4) for v in r.sample(range(5), 5)])
+        put(0x667, *[r.choice([-1, 0, 0, 1, 2]) for _ in range(72)])
+        put(0x2352, *[r.randrange(4) for _ in range(16)])
+        words(0x23ec, [r.randint(-150, 150) for _ in range(180)])
+        put(0x2590, *[r.randrange(24) for _ in range(12)])
+        put(0x2601, *[r.choice([-1, 1, 3, 5]) for _ in range(24)])
+        put(0x6c3, *[r.randrange(2) for _ in range(20)])
+        for i in range(12):
+            far(0xe404 + 4 * i, *shape())
+        for i in range(24):
+            far(0xde20 + 4 * i, *shape())
+        spots = sorted(set(cells))
+        for i in range(10):
+            o, item = 0xcc5c + 18 * i, 60 + i
+            put(o, *[0] * 18)
+            if r.random() < 0.8:
+                put(o, r.choice([1, 1, 1, 2]))
+                words(o + 4, [r.choice(spots)])
+                put(o + 6, r.randrange(4), r.randrange(4))
+                words(o + 8, [item])
+                put(o + 0xa, r.randrange(12))
+                put(o + 0xc, r.choice([0, 0, 0x40]))
+                put(0x71ca + 14 * item + 3, r.randrange(12))
     return mem, bytes(script), block, d
 
 def runs(mem):
@@ -253,7 +280,7 @@ def synthetic(x, count):
     r = random.Random('eotb2 scene')
     out = []
     for n in range(count):
-        mem, script, block, d = case(r, items=n % 2 == 1, monsters=n % 3 != 0)
+        mem, script, block, d = case(r, items=n % 2 == 1, monsters=n % 3 != 0, flying=n % 4 == 2)
         assert ds == 0x3b16
         pokes = runs(mem)
         m.uc.mem_write(ds * 16, bytes(0x10000))

@@ -112,6 +112,11 @@ The party's blows with hand weapons (right click on a hand; F and G), monsters' 
 members' clocks, poison, paralysis and stone (`dosvga/game-rules.md` § 19). Saves are version 8. Next: throwing and
 shooting, then spells and camp.
 
+## Round 8: throwing and shooting (2026-12-26)
+
+Things in flight, throwing, shooting from the quiver, the upper-view throw, script throws, their drawing, the
+knocked-out thing and the bursting monster (`dosvga/game-rules.md` § 20). Saves are version 9. Next: spells and camp.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

@@ -50,6 +50,11 @@ describe('EOB2 object pass and compass equal START.EXE', () => {
       expect(vectors.filter(v => !play(v, spoil)).length).toBeGreaterThan(5);
     }
   });
+  it('null control: things in flight drawn in another order of quarters, or without their sizes, are caught', () => {
+    for (const spoil of [(g: Game2) => g.d.fill(0, 0x6af, 0x6c3), (g: Game2) => g.d.fill(0, 0x667, 0x6af)]) {
+      expect(vectors.filter(v => !play(v, spoil)).length).toBeGreaterThan(15);
+    }
+  });
   it('null controls: the first game\'s door index, doorway rows left out, or no scatter of the items, are caught', () => {
     for (const spoil of [(g: Game2) => g.d.set(g.d.slice(0x620, 0x640).map(t => t + 1), 0x620), (g: Game2) => g.d.fill(0, 0x45e, 0x466), (g: Game2) => g.d.fill(0, 0x48e, 0x49e)]) {
       expect(vectors.filter(v => !play(v, spoil)).length).toBeGreaterThan(30);

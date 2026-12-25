@@ -12,6 +12,7 @@ import { createTables } from './create-render.ts';
 import type { CreateTables } from '../create-draw.ts';
 import type { DrawCall } from '../party-draw.ts';
 import { buttonRect, decorationRects, DOORWAY, drawCompass, drawObjects, inside, setupView, type DrawOp } from '../scene.ts';
+import { flyingStep, landFlying, throwHand } from '../flight.ts';
 import { CH, floorClick, H, linkLevelItems, loadItems, nicheClick } from '../items.ts';
 import { monsterAttack } from '../blow.ts';
 import { useHand } from '../strike.ts';
@@ -98,6 +99,8 @@ function talkButtons(ds: Uint8Array, count: number) {
 
 /** ticks between two steps of the doors: timer 12 of the program's table (DS:5CBC, function 0x27F68, interval 5) */
 const DOOR_TICKS = 5;
+/** button records of the two halves of the upper view: what the pointer holds is thrown (0x1BF7E) */
+const UPPER = [57, 58];
 
 /** what a save keeps of the data segment: everything this round's rules can change, and the wall tables */
 const KEPT: [number, number][] = [
@@ -106,6 +109,8 @@ const KEPT: [number, number][] = [
   [0xe608, 6 * 0x159], [0x6ddc, 4], [0x79a, 4], [0xcb64, 14], [0xcc18, 14], [0x6c72, 2], [0xcb78, 2], [0x6288, 2], [0x1e2c, 0x40], [0x9317, 1], [0xee3a, 1], [0xee20, 1], [0xe4c5, 1], [0xe5a4, 1],
   // monsters, their types, their timers, the step pattern's counter, the noise interval
   [M.base, M.size * M.count], [T.base, T.size * T.count], [TIMERS.base + TIMERS.size * TIMERS.first, TIMERS.size * 10], [CLOCK, 4], [WANDER.which, 4], [0xee1e, 2],
+  // timer 1 and the things in flight
+  [TIMERS.base + TIMERS.size, TIMERS.size], [0xcc5c, 0x12 * 10],
 ];
 const b64 = (a: Uint8Array) => btoa(Array.from(a, c => String.fromCharCode(c)).join(''));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -177,11 +182,14 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
           if (st.g.u8(CH.records + CH.size * c + 1) !== was) st.events.push({ type: 'message', text: `${memberName(st, c)}: ${['poisoned', 'paralysed', 'turned to stone'][Object.keys(TOUCH).indexOf(String(mask))]}.` });
         } else if (name === 'script') run(st.g, args[0]!, args[1]!);
         else if (name === 'print' && [0x5571, 0x3951, 0x396a, 0x5d31].includes(args[0]!)) say(text(world.ds, args[0]!).replace(/[\r\n]+/g, ' ').trim());
-        else if (name === 'throw' || name === 'shoot') skipped('throwing and shooting are not in the remake yet');
         else if (name === 'item.other') skipped('using that is not in the remake yet');
         else if (name === 'spell.end') return 0;                                       // no spells on the members yet
-        else if (name === 'monster.burst') skipped('what this monster does when struck is not in the remake');
-        else if (name === 'member.disarm') skipped('a monster that knocks a thing from a hand is not in the remake');
+        else if (name === 'member.disarm') {                          // the program's two lines around the thing's name
+          const at = CH.records + CH.size * args[0]!, rec = 0x71ca + 14 * args[1]!;
+          const thing = st.g.names[st.g.u8(rec + (st.g.u8(rec + 2) & 0x40 ? 1 : 0))] ?? '';
+          const line = text(world.ds, st.g.u8(at + 0x21) & 1 ? 0x3796 : 0x37a7).replace(/%s/g, text(st.g.d, at + 2));
+          say(`${line}${thing}${text(world.ds, 0x37b8)}`.replace(/[\r\n]+/g, ' ').trim());
+        } else if (name === 'burst.show') st.events.push({ type: 'message', text: 'The monster bursts.' });
         else if (name === 'armor.end') recalcArmor(st.g, args[1]!);
         else if (name === 'page.close') closePage(st.g);
         else if (name === 'monsters.cast') skipped('a monster would cast a spell: that is not in the remake yet');
@@ -222,6 +230,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
   const change = (st: Eotb2State, level: number, sub: number) => {
     const g = st.g;
     for (let i = 0; i < 64 && [0, 1, 2].some(k => g.u16(B.doors + 3 * k)); i++) g.doorStep();   // doors come to rest
+    landFlying(g, (b, f) => scripted(st, b, f));
     const kept = new Uint8Array(6 * 1024);
     for (let b = 0; b < 1024; b++) kept.set(g.d.subarray(g.block(b), g.block(b) + 6), 6 * b);
     st.left[`${g.u16(B.level)}.${g.u16(B.sub)}`] = kept;
@@ -247,6 +256,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     const facing = g.u16(B.dir) & 3;
     g.w8(H.side, st.world.ds[0x22b8 + facing]!);                 // the side the view shows (0x60000)
     for (let i = 6; i <= 9; i++) if (on(i)) return floorClick(g, i - 6, (b, f) => run(g, b, f));
+    for (const i of UPPER) if (on(i)) return throwHand(g, button(st.world.ds, i).arg);
   };
   /** a command while the party is being made */
   const make = (st: Eotb2State, c: Eotb2Cmd) => {
@@ -288,16 +298,21 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       st.pointer = null;
     }
   };
-  /** the monsters' timers, and the level's script that runs every so many steps (0x1A0D1 = DS:EE1E) */
+  /** a script started by a timer cannot hold a conversation here: it ends where it would ask */
+  const scripted = (st: Eotb2State, b: number, f: number) => {
+    try { run(st.g, b, f); } catch (e) { if (!(e instanceof Ask)) throw e; st.talk.pop(); st.events.push({ type: 'unported', text: 'a question a monster or a thrown thing set off is not asked' }); }
+  };
+  /** the things in flight (timer 1), the monsters' timers, and the level's script that runs every so many steps (0x1A0D1 = DS:EE1E) */
   const monsters = (st: Eotb2State) => {
-    const g = st.g;
-    // a script a monster starts cannot hold a conversation here: it ends where it would ask
-    const script = (b: number, f: number) => {
-      try { run(g, b, f); } catch (e) { if (!(e instanceof Ask)) throw e; st.talk.pop(); st.events.push({ type: 'unported', text: 'a question a monster set off is not asked' }); }
-    };
+    const g = st.g, script = (b: number, f: number) => scripted(st, b, f);
     st.replay = { answers: [], next: 0, skip: { messages: 0, talk: 0 }, made: { messages: 0, talk: 0 } };
     g.w32(CLOCK, st.tick);
     setupView(g, g.u16(B.party), g.u16(B.dir) & 3);             // the squares in view, which an attack looks at
+    const flight = TIMERS.base + TIMERS.size;
+    if (g.u8(flight + 0xf) && g.u32(flight + 8) < st.tick) {
+      flyingStep(g, script);
+      g.w32(flight + 8, (st.tick + g.u32(flight + 4)) >>> 0);
+    }
     runMonsterTimers(g, st.tick, script);
     runMemberTimers(g, st.tick);
     if (g.u16(0xee1e) && g.s16(B.steps) > g.s16(0xee1e)) { script(0, 0x20); g.w16(B.steps, 0); }
@@ -397,11 +412,11 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       const data = KEPT.map(([at, n]) => b64(from.d.subarray(at, at + n)));
       const left = Object.fromEntries(Object.entries(from.left).map(([k, v]) => [k, b64(v)]));
       const asked = a ? { cmd: a.cmd, answers: a.answers, waiting: st.talk.length } : null;
-      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 8, create: st.create, members: st.members, tick: st.tick, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk }));
+      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 9, create: st.create, members: st.members, tick: st.tick, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk }));
     },
     restore(world, bytes) {
       const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; members: Eotb2State['members']; create: creation.Making | null; tick: number; due: number; log: string[]; data: string[]; left: Record<string, string>; talk: Talk[]; asked: { cmd: Eotb2Cmd; answers: number[] } | null };
-      if (s.game !== 'eotb2' || s.v !== 8) throw new Error('not an EOB2 save of this version');
+      if (s.game !== 'eotb2' || s.v !== 9) throw new Error('not an EOB2 save of this version');
       const st = fresh(world);
       s.data.forEach((d, i) => st.g.d.set(unb64(d), KEPT[i]![0]));
       st.g.script = scriptData(world.levels[st.g.u16(B.level) - 1]!.inf);

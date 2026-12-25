@@ -166,7 +166,11 @@ export class Game2 extends Game {
   click(run: Run): number {
     this.w16(B.clickFlags, 0x40);
     const dir = this.u16(B.dir);
-    const b = this.step(this.u16(B.party), dir);
+    return this.hitWall(this.step(this.u16(B.party), dir), dir, run);
+  }
+  /** 0x25941: the face of block `b` that looks back along `dir`, hit with the click flags already set (a hand, a
+   * thing in flight) */
+  hitWall(b: number, dir: number, run: Run): number {
     const side = dir ^ 2;
     const type = this.s8(B.wallSpecial + this.wallAt(b, side));
     if (!type) return 0;

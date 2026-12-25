@@ -64,8 +64,7 @@ class Machine:
             seg, ofs, length = 0, 0, 4 if b[1] >> 6 == 2 or (b[1] & 0xc7) == 6 else 3 if b[1] >> 6 == 1 else 2
         else:
             return
-        launching = 0x25da2 <= addr < 0x25ead                    # throwing is not ported: its item calls are stubbed
-        if seg in (0x1000, 0x3374, 0x24ec) or (seg in REAL_SEG and not launching) or (seg, ofs) in REAL:
+        if seg in (0x1000, 0x3374, 0x24ec) or seg in REAL_SEG or (seg, ofs) in REAL:
             return
         sp = (uc.reg_read(UC_X86_REG_SS) << 4) + uc.reg_read(UC_X86_REG_SP)
         args = struct.unpack('<8H', uc.mem_read(sp, 16))

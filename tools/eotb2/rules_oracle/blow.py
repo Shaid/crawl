@@ -13,9 +13,9 @@ spec = importlib.util.spec_from_file_location("eotb2_monsters", os.path.join(HER
 MM = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(MM)
 
-REAL = {(0x1997, 0x153d), (0x1997, 0x1337), (0x1997, 0x139a), (0x1f55, 0x14ac), (0x1e24, 0x6e9), (0x1b54, 0x5d3), (0x18d7, 0x505)}
+REAL = {(0x1cbe, 5), (0x1997, 0x153d), (0x1997, 0x1337), (0x1997, 0x139a), (0x1f55, 0x14ac), (0x1e24, 0x6e9), (0x1b54, 0x5d3), (0x18d7, 0x505)}
 # (memory segment, offset): name, words recorded
-SEEN = {(0x1cbe, 5): ('member.disarm', 1), (0x1f55, 0x15d6): ('member.special', 2), (0x20e2, 0x2afb): ('member.die', 1),
+SEEN = {(0x1cbe, 0x5d1): ('member.disarm', 1), (0x31b0, 0x284): (None, 0), (0x1f55, 0x15d6): ('member.special', 2), (0x20e2, 0x2afb): ('member.die', 1),
         (0x2c9f, 0xaa): ('sound', 1), (0x20e2, 0xc6d): ('armor.end', 2), (0x20e2, 0x14a7): ('page.close', 0),
         (0x27b7, 0x6b7): ('char.timer', 5), (0x2901, 0xaf9): (None, 0), (0x2901, 0x5aa): (None, 0),
         (0x338b, 0x30f): (None, 0), (0x338b, 0x33a): (None, 0)}
@@ -69,6 +69,12 @@ def case(rng):
         w8(b + 0x1f, r(-10, 11)); w8(b + 0x25, r(100))
         w8(b + 0x145, pick((0, 0, 4, 30))); w8(b + 0x148, pick((0, 0, 4, 30)))
         w16(b + 0x149, pick((0, 0, 0x800, 0x10, 0x100, 0x40, 0x2000, 0x2950)))
+        for s in rng.sample(range(27), r(4)):                      # things that may be knocked away
+            w16(b + 0xdd + 2 * s, r(1, 9))
+    for i in range(1, 9):
+        w8(0x71ca + 14 * i + 4, r(1, 5))
+    for k in range(1, 5):
+        w16(0x946e + 16 * k + 14, pick((0, 1, 0x80, 0x81)))
     return mem, m
 
 def main():

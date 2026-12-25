@@ -17,6 +17,19 @@ import { B } from './remake/rules.ts';
 export const BLOW = { column: 0x3096, order: 0x30a6, half: 0x30d6, flags: 0x6ddc, current: 0xd0b0, pageShown: 0xe441 } as const;
 const s16 = (v: number) => (v << 16) >> 16;
 
+/** 0x1CBE5: the first thing from a random place on that can be knocked away leaves the member, and is gone */
+export function disarm(g: Game, c: number): void {
+  let s = (g.roll(1, 27, -1) << 16) >> 16;
+  for (let n = 0; n < 27; n++, s = s + 1 < 27 ? s + 1 : 0) {
+    const at = memberAt(c) + 0xdd + 2 * s, item = g.u16(at);
+    if (!item || !(g.u16(0x946e + 16 * g.s8((0x71ca + 14 * item + 4) & 0xffff) + 14) & 0x80)) continue;
+    g.w16(at, 0);
+    g.call('member.disarm', c, item);                            // the message naming it
+    break;
+  }
+  g.call('char.redraw', c);
+}
+
 /** 0x209FC: a member loses hit points; at -10 he is dead */
 export function hurt(g: Game, c: number, amount: number): void {
   const m = memberAt(c);
@@ -66,7 +79,7 @@ export function blow(g: Game, m: number, c: number): void {
   }
   if (total <= 0) return;
   const touch = g.u16(type + 0x12);
-  if (touch & 0x80 && g.roll(1, 4, -1) !== 3) g.call('member.disarm', c);      // three times in four
+  if (touch & 0x80 && g.roll(1, 4, -1) !== 3) disarm(g, c);      // three times in four
   hurt(g, c, total);
   if (touch & 0x10) {
     g.call('member.special', c, 2);

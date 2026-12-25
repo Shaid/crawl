@@ -13,6 +13,7 @@
  * Type, 46 bytes at DS:CD1A: +3..+5 hit point dice, +0x12 flags (long), +0x1E size, +0x1F attack sound, +0x20 step sound, +0x21 spells,
  * +0x22 caster class, +0x23 number of spells, +0x24 the spells.
  */
+import { flyingUpdate } from './flight.ts';
 import { blockList, make, place } from './items.ts';
 import { B, type Game2 } from './remake/rules.ts';
 
@@ -334,7 +335,7 @@ export function monsterTurn(g: Game2, group: number, run: Run): void {
       if (g.u16(o + 2) === squareOf(g, m) && g.s8(o + 5) !== g.s8(m + 5)) { g.w8(o + 5, g.u8(m + 5)); g.w8(o + 0x1b, 1); }
     }
   }
-  g.call('objects.update');
+  flyingUpdate(g, run);
 }
 
 /** 0x28119 (the scheduler's part for timers 2..5): every monster timer whose time has come runs once */

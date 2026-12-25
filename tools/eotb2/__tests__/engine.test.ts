@@ -314,6 +314,68 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     throw new Error('no monster with three open squares in front of it');
   };
 
+  it('a thing thrown into the upper view flies, comes down and can be picked up again', async () => {
+    const { world, st } = await meet(), g = st.g, party = g.u16(B.party), dir = g.u16(B.dir);
+    for (let k = 0; k < M.count; k++) g.w16(M.base + M.size * k + 2, 0);       // nobody in the way
+    for (let b = 0; b < 1024; b++) g.w16(g.block(b) + 4, g.u16(g.block(b) + 4) & ~7);
+    const item = g.u16(0xe608 + 0xdd);
+    expect(item).toBeGreaterThan(0);
+    g.w16(0xe608 + 0xdd, 0);
+    g.w16(H.hand, item);
+    engine.step(st, [{ kind: 'press', x: 4, y: 30 }]);
+    expect([g.u16(H.hand), g.u8(0xcc5c), g.u16(0xcc5c + 8)]).toEqual([0, 1, item]);
+    const rec = 0x71ca + 14 * item;
+    let shown = false;
+    for (let t = 0; t < 200 && g.u8(0xcc5c); t++) {
+      engine.step(st, []);
+      if (t === 2) {                                                             // a save in mid-air keeps it flying
+        const back = engine.restore(world, engine.save(st));
+        expect([back.g.u8(0xcc5c), back.g.u16(0xcc5c + 4)]).toEqual([1, g.u16(0xcc5c + 4)]);
+      }
+      shown ||= engine.view(st).ops.length > 0;
+    }
+    const at = g.u16(rec + 6), place4 = g.u8(rec + 5);
+    expect([g.u8(0xcc5c), place4 < 4, at !== party, shown]).toEqual([0, true, true, true]);
+    g.w16(B.party, at);
+    for (const i of [6, 7, 8, 9]) {
+      if (g.u16(H.hand)) break;
+      const r = button(world.ds, i);
+      engine.step(st, [{ kind: 'press', x: r.x + 4, y: r.y + r.h - 2 }]);
+    }
+    if (!g.u16(H.hand)) {                                                        // it lies on a far quarter: from the other side
+      engine.step(st, [{ kind: 'turn', dir: 'left' }, { kind: 'turn', dir: 'left' }]);
+      for (const i of [6, 7]) { const r = button(world.ds, i); if (!g.u16(H.hand)) engine.step(st, [{ kind: 'press', x: r.x + 4, y: r.y + r.h - 2 }]); }
+    }
+    expect([g.u16(H.hand), g.u16(B.dir) === dir || g.u16(B.dir) === (dir ^ 2)]).toEqual([item, true]);
+  });
+
+  it('arrows from the quiver reach a monster and hurt it; an empty quiver says so', async () => {
+    const { st, i } = await meet(), g = st.g;
+    const all = Array.from({ length: 599 }, (_, k) => k + 1), kind = (n: number) => g.s8(0x71ca + 14 * n + 4);
+    const bow = all.find(n => kind(n) >= 0 && (g.u16(0x946e + 16 * kind(n) + 14) & 0x7f) === 3 && g.s8(0x5531 + kind(n)) === 16)!;
+    const arrows = all.filter(n => kind(n) === 16).slice(0, 12);
+    expect([bow > 0, arrows.length]).toEqual([true, 12]);
+    const quiver = 0xe608 + 0xdd + 32;
+    arrows.forEach((a, k) => { g.w8(0x71ca + 14 * a + 5, 0); g.w16(0x71ca + 14 * a + 8, arrows[(k + 1) % 12]!); g.w16(0x71ca + 14 * a + 10, arrows[(k + 11) % 12]!); });
+    g.w16(quiver, arrows[0]!);
+    g.w16(0xe608 + 0xdd, bow);
+    g.w16(0xe608 + 0xdd + 2, 0);
+    g.w8(0x1f9a + g.s8(0xe608 + 0x22), 0xff);                                    // whatever the class, the bow is allowed
+    g.w16(M.base + M.size * i + 0xe, 500);
+    let shots = 0, flew = 0;
+    for (let t = 0; t < 3000 && shots < 12 && monster(g, i).hp === 500; t++) {
+      g.w16(0xe608 + 0x1b, 60);
+      if (!(g.u8(0xe608 + 0x20) & 1) && !g.u8(0xcc5c)) { engine.step(st, [{ kind: 'use', member: 0, hand: 0 }]); shots++; flew += g.u8(0xcc5c); }
+      else engine.step(st, []);
+    }
+    for (let t = 0; t < 100; t++) engine.step(st, []);
+    expect([shots > 0, flew, monster(g, i).hp < 500]).toEqual([true, shots, true]);
+    g.w16(quiver, 0);
+    for (let t = 0; t < 100 && g.u8(0xe608 + 0x20) & 1; t++) engine.step(st, []);
+    engine.step(st, [{ kind: 'use', member: 0, hand: 0 }]);
+    expect([g.u8(0xcc5c), g.s8(0xe608 + 0x14e)]).toEqual([0, -4]);
+  });
+
   it('a monster comes to the party and strikes it; the hit shows and passes', async () => {
     const { world, st, i } = await meet(), g = st.g;
     const far = () => distance(monster(g, i).at, g.u16(B.party));

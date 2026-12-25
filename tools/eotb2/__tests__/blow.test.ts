@@ -12,7 +12,7 @@ const WORDS: Record<string, number> = { 'member.disarm': 1, 'member.special': 2,
 
 function play(v: Vector, spoil?: (g: Game2) => void): boolean {
   const calls: (string | number)[][] = [];
-  const g = new Game2({ call: (name: string, args: number[]) => { calls.push([name, ...args.slice(0, WORDS[name] ?? args.length)]); return 0; } });
+  const g = new Game2({ call: (name: string, args: number[]) => { if (name !== 'char.redraw') calls.push([name, ...(name === 'member.disarm' ? [args[1]!] : args.slice(0, WORDS[name] ?? args.length))]); return 0; } });
   for (const [o, b] of v.mem) g.d.set(b, o);
   const before = g.d.slice();
   spoil?.(g);
@@ -32,5 +32,10 @@ describe('EOB2 monster attack equals START.EXE', () => {
     const bare = (g: Game2) => { for (let c = 0; c < 6; c++) g.w8(0xe608 + 0x159 * c + 0x1f, 10); };
     expect(vectors.filter(v => !play(v, other)).length).toBeGreaterThan(100);
     expect(vectors.filter(v => !play(v, bare)).length).toBeGreaterThan(60);
+    const held = (g: Game2) => { for (let k = 1; k < 5; k++) g.w16(0x946e + 16 * k + 14, 0); };
+    const knocked = vectors.filter(v => v.calls.some(c => c[0] === 'member.disarm')).length;
+    console.log(`blows that knock a thing away: ${knocked}`);
+    expect(vectors.filter(v => !play(v, held)).length).toBeGreaterThanOrEqual(knocked);
+    expect(knocked).toBeGreaterThan(20);
   });
 });

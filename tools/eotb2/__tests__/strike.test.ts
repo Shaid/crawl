@@ -4,18 +4,23 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { useHand } from '../strike.ts';
-import { runCharTimers, special } from '../timers.ts';
+import { clearMember } from '../member.ts';
+import { charTimer, runCharTimers, special } from '../timers.ts';
 import { Game2 } from '../remake/rules.ts';
 
 type Vector = { mem: [number, number[]][]; kind: 'hand' | 'timers' | 'special'; args: number[]; written: [number, number][]; calls: (string | number)[][] };
 const all = JSON.parse(gunzipSync(readFileSync(join(import.meta.dirname, '../rules_oracle/vectors/strike.json.gz'))).toString()) as Vector[];
 const vectors = all;
 /** how many of a call's words say something */
-const WORDS: Record<string, number> = { say: 1, print: 1, sound: 1, 'spell.end': 3, 'page.close': 0, 'monster.burst': 0, script: 2, 'item.other': 2, throw: 3, shoot: 2 };
+const WORDS: Record<string, number> = { say: 1, print: 1, sound: 1, 'spell.end': 3, 'page.close': 0, 'burst.show': 1, script: 2, 'item.other': 2 };
 
 function play(v: Vector, spoil?: (g: Game2) => void): string | null {
   const calls: (string | number)[][] = [];
   const g = new Game2({ call: (name: string, args: number[]) => {
+    if (name === 'char.redraw') return 0;
+    if (name === 'char.timer') { charTimer(g, args[0]! & 0xff, args[1]! + 0x10000 * args[2]!, args[3]! & 0xff, args[4]! & 0xff); return 0; }
+    if (name === 'member.die') { clearMember(g, args[0]!); return 0; }
+    if (name === 'armor.end') { calls.push(['spell.end', args[0]!, args[1]!, 1]); return 0; }
     if (name === 'skip:the end of a shield') calls.push(['spell.end', ...args]);
     else if (name.startsWith('skip:')) calls.push([name]);
     else calls.push([name, ...args.slice(0, WORDS[name] ?? args.length).map(a => a & 0xffff)]);

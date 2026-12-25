@@ -2,11 +2,12 @@
  * The party strikes, in `START.EXE`: 0x1DD20 (may the hand act), 0x1FDB9 (the act), 0x1F933 (melee), the roll to hit
  * (0x1F55F), the damage (0x1F6E5, 0x20662) with what some monsters shrug off, and the monster's hurt and death
  * (0x205A0, 0x1AAC1) with its drops and the experience. Compared with the program under Unicorn
- * (`rules_oracle/strike.py`); docs/eotb2/dosvga/game-rules.md section 19. Throwing and shooting are only named to the
- * host.
+ * (`rules_oracle/strike.py`); docs/eotb2/dosvga/game-rules.md section 19. Throwing and shooting are in `flight.ts`.
  */
 import { CH } from './items.ts';
-import { awardExperience } from './member.ts';
+import { shoot, throwItem } from './flight.ts';
+import { hurt } from './blow.ts';
+import { awardExperience, blowDamage } from './member.ts';
 import { distance, M, monAt, removeMonster, T, type Run } from './monsters.ts';
 import { canUse, handUsable, memberAt, P, present } from './party.ts';
 import { charTimer } from './timers.ts';
@@ -15,7 +16,7 @@ import { B, type Game2 } from './remake/rules.ts';
 /** data segment */
 export const S = {
   side: 0x9444, facing: 0x30e6, strHit: 0x3298, strDamage: 0x32bb, groupAttack: 0x3462, groupLevels: 0x3466,
-  group: 0x1ed7, resist: 0x5559, target: 0xcb70, quickDraw: 0x6ddc,
+  group: 0x1ed7, dexHit: 0x32d4, resist: 0x5559, target: 0xcb70, quickDraw: 0x6ddc,
 } as const;
 const s8 = (v: number) => (v << 24) >> 24;
 const s16 = (v: number) => (v << 16) >> 16;
@@ -39,8 +40,8 @@ function needed(g: Game2, c: number, armour: number): number {
   return s8(20 - Math.trunc(level / g.s8(S.groupLevels + group)) * g.s8(S.groupAttack + group) - armour);
 }
 
-/** 0x1F55F, the melee part (a shot takes dexterity instead: not ported) */
-export function hits(g: Game2, c: number, i: number, item: number): boolean {
+/** 0x1F55F: with `melee` strength helps, else (what flies) dexterity */
+export function hits(g: Game2, c: number, i: number, item: number, melee = true): boolean {
   if (c < 0) return true;
   const use = item ? g.u16(typeAt(kindOf(g, item)) + 14) & 0x7f : 0, m = monAt(i), type = monType(g, m);
   if (g.u8(m + 0x16) & 0x20) return true;
@@ -50,7 +51,7 @@ export function hits(g: Game2, c: number, i: number, item: number): boolean {
     if (g.u16(type + 0x10) & 0x200 && bonus <= 0) return false;
     if (g.u16(type + 0x10) & 0x1000 && bonus <= 1) return false;
   }
-  bonus += strength(g, c, S.strHit);
+  bonus += melee ? strength(g, c, S.strHit) : g.s8(S.dexHit + g.s8(memberAt(c) + 0x15));
   const need = s16(needed(g, c, g.s8(type)) - bonus);
   let roll = d(g, 1, 20, 0);
   g.w8(m + 0x16, g.u8(m + 0x16) | 1);
@@ -62,7 +63,7 @@ export function hits(g: Game2, c: number, i: number, item: number): boolean {
 export function weaponDamage(g: Game2, c: number, i: number, item: number): number {
   let total = c === -1 ? 0 : strength(g, c, S.strDamage);
   if (item) {
-    const t = typeAt(kindOf(g, item)), big = g.u16(monType(g, monAt(i)) + 0x12) & 1;
+    const t = typeAt(kindOf(g, item)), big = i >= 0 && g.u16(monType(g, monAt(i)) + 0x12) & 1;
     const dice = t + (big ? 10 : 7);
     total += d(g, g.u8(dice), g.u8(dice + 1), g.u8(t + 9));
     total += g.s8(itemAt(item) + 0xd);
@@ -71,9 +72,19 @@ export function weaponDamage(g: Game2, c: number, i: number, item: number): numb
   return total < 0 ? 0 : total;
 }
 
-/** 0x20662 for a blade: the damage and what the monster's type takes off it */
-function meleeDamage(g: Game2, c: number, i: number, item: number, magic: boolean): number {
+/** is the item a thrown weapon or a launcher (0x1F7A1) */
+export function ranged(g: Game2, item: number): boolean {
+  const use = g.u16(typeAt(kindOf(g, item)) + 14) & 0x7f;
+  return use === 2 || use === 3;
+}
+
+/**
+ * 0x20662: the damage of a weapon and what the monster's type takes off it. `flags`: 0x100 a weapon, 1 a wand-like
+ * one (magic resistance), 0x10 flying (what is neither thrown nor shot counts one); `c` -1 adds no strength
+ */
+export function monsterDamage(g: Game2, c: number, i: number, item: number, flags: number): number {
   let total = weaponDamage(g, c, i, item);
+  if ((flags & 0x110) === 0x110 && !ranged(g, item)) total = 1;
   const m = monAt(i), type = monType(g, m), resist = g.u16(type + 0x10);
   // (as compiled: the item's number, not its kind, picks the type record that is asked for an edge)
   if (resist & 0x100 && !(g.u8((typeAt(0) + 5 + 16 * item) & 0xffff) & 4)) total >>= 1;
@@ -83,8 +94,7 @@ function meleeDamage(g: Game2, c: number, i: number, item: number, magic: boolea
     if (value === 3) total >>= 1;
     if (!total) total = value;
   }
-  if (magic && d(g, 1, 100, 0) < g.s8(type + 0x2a)) total = 0;
-  const flags = 0x100 | (magic ? 1 : 0);
+  if (flags & 1 && d(g, 1, 100, 0) < g.s8(type + 0x2a)) total = 0;
   for (let k = 0; k < 6; k++) if (flags & g.u16(S.resist + 4 * k) && resist & g.u16(S.resist + 4 * k + 2)) total = 0;
   return total;
 }
@@ -103,18 +113,32 @@ function kill(g: Game2, i: number, run: Run): void {
   removeMonster(g, monAt(i), run, xp => awardExperience(g, xp));
 }
 
-/** 0x205A0: the monster loses hit points */
-export function hurtMonster(g: Game2, i: number, amount: number, run: Run): void {
+/** 0x20DA4: a monster that bursts when struck; next to it every place takes 6d6, saved against for half */
+export function burst(g: Game2, i: number): void {
+  const m = monAt(i);
+  g.w8(m + 0x16, g.u8(m + 0x16) | 2);
+  if (distance(g.u16(m + 2), g.u16(B.party)) < 2) {
+    g.call('burst.show', g.u16(B.party));
+    for (let c = 0; c < 6; c++) {
+      const points = blowDamage(g, c, { times: 6, pips: 6, add: 0, flags: 8, save: 1, onSave: 0 });
+      if (points) hurt(g, c, points);
+    }
+  } else g.call('burst.show', g.u16(m + 2));
+  g.w8(m + 0x16, g.u8(m + 0x16) & 0xfd);
+}
+
+/** 0x205A0: the monster loses hit points; `reward` shares out its experience if it dies */
+export function hurtMonster(g: Game2, i: number, amount: number, run: Run, reward = true): void {
   const m = monAt(i), square = () => g.u16(m + 2);
   const seen = () => { let v = false; for (let k = 0; k < 15; k++) if (g.u16(B.visibleBlocks + 2 * k) === square()) v = true; g.seen(square()); return v; };
   g.w16(m + 0xe, g.u16(m + 0xe) - amount);
   g.w8(m + 0x16, (g.u8(m + 0x16) & 0xf7) | 1);
   if (g.u16(monType(g, m) + 0x12) & 0x2000) {
-    g.call('monster.burst', i);
+    burst(g, i);
     seen();
     g.w16(m + 0xe, 0);
   } else if (seen()) g.w8(m + 0x16, g.u8(m + 0x16) | 2);
-  if (g.s16(m + 0xe) <= 0) kill(g, i, run);
+  if (g.s16(m + 0xe) <= 0) removeMonster(g, m, run, reward ? xp => awardExperience(g, xp) : undefined);
   else if (distance(square(), g.u16(B.party)) < 4) g.w16(m + 0x10, g.u16(B.party));
 }
 
@@ -135,7 +159,7 @@ export function melee(g: Game2, c: number, item: number, run: Run): number {
   if (g.u8(m + 0x16) & 0x20) { kill(g, i, run); g.call('print', 0x5571); return -2; }
   if (!hits(g, c, i, item)) return -1;
   g.w8(S.target, i);
-  return meleeDamage(g, c, i, item, item >= 11 && item <= 17);
+  return monsterDamage(g, c, i, item, item >= 11 && item <= 17 ? 0x101 : 0x100);
 }
 
 /** 0x1FDB9: what the hand holds is used as a weapon, and the hand is then busy */
@@ -145,8 +169,8 @@ export function attack(g: Game2, c: number, hand: number, item: number, run: Run
   if (g.u16(m + 0x149) & 0x40) g.call('spell.end', 10, c, 1);       // the unseen are seen
   const use = g.u16(typeAt(kind) + 14) & 0x7f;
   if (use === 1) { result = melee(g, c, item, run) || -1; g.call('sound', 0x20); }
-  if (use === 2) g.call('throw', c, hand, item);
-  if (use === 3) g.call('shoot', c, item);
+  if (use === 2) throwItem(g, c, hand, item);
+  if (use === 3) { result = shoot(g, c, item); g.call('char.redraw', c); }
   if (result > 0) {
     const flags = g.u8(itemAt(item) + 2);
     if (flags & 8) g.w16(m + 0x1b, g.u16(m + 0x1b) + result);
