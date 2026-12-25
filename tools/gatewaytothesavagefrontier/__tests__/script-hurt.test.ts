@@ -9,7 +9,7 @@ import { Vm, newVmState, type VmHost, type VmMember } from '../vm.ts';
 
 interface Case {
   code: number[];
-  members: { seed: number; rec: [number, number][]; able: number }[];
+  members: { seed: number; rec: [number, number][]; able: number; effects: [number, number][] }[];
   current: number;
   words: [number, number[]][];
   want: { calls: (string | number)[][]; pc: number; after: [number, number, number][] };
@@ -32,7 +32,7 @@ function record(seed: number): Uint8Array {
 }
 
 /** the dice are the game's recorded ones: `pick` hands them out in order */
-function run(c: Case, twist = 0) {
+function run(c: Case, twist = 0, deaf = false) {
   const members: VmMember[] = c.members.map((m) => {
     const rec = record(m.seed);
     rec[0x19b] = m.able;
@@ -57,7 +57,8 @@ function run(c: Case, twist = 0) {
     if (!roll || roll[1] !== n) asked ||= `die ${k}: the port throws ${n}, the game ${roll?.[1]}`;
     return roll ? (roll[2] + twist) % n : 0;
   };
-  const host = { random: pick, command: () => {}, ...scriptHurt(pick, () => {}) } as unknown as VmHost;
+  const effects = new Map(members.map((m, i) => [m.record, deaf ? [] : c.members[i].effects.map(([id, data]) => Uint8Array.from([id, 0, 0, 0, data, 0, 0, 0, 0, 0]))]));
+  const host = { random: pick, command: () => {}, ...scriptHurt(pick, () => {}, (r) => effects.get(r)!) } as unknown as VmHost;
   const state = newVmState(0x8100);
   new Vm(mem, host, members, state).step();
   return {
@@ -75,6 +76,10 @@ describe('the damage a script deals', () => {
     });
     expect([bad.length, bad.slice(0, 3)]).toEqual([0, []]);
     expect(cases.length).toBe(600);
+  });
+
+  it('differs with the effects unheard', () => {
+    expect(cases.filter((c) => JSON.stringify(run(c, 0, true).after) !== JSON.stringify(c.want.after)).length).toBeGreaterThan(3);
   });
 
   it('differs with other dice', () => {

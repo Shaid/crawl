@@ -284,6 +284,35 @@ export function leave(b: Battle, f: Fighter, status: number): void {
   if (endTurn(f)) b.env.down?.(f);
 }
 
+/** 0x1F908: on their feet again where they lie, with `hp`; false with no room there */
+export function standUp(b: Battle, f: Fighter, hp: number): boolean {
+  const c = b.combatants[numberOf(b, f) - 1];
+  if (!c) return false;
+  const gone = !c.size;
+  if (gone) {
+    c.size = f.record[0xde] & 7;
+    rebuild(b);
+  }
+  const at = footprint(b, f, 8);
+  if (at.occupant || !at.tile) {
+    if (gone) {
+      c.size = 0;
+      rebuild(b);
+    }
+    return false;
+  }
+  // the body is taken off the ground
+  const k = b.bodies.findIndex((d) => d.fighter === f);
+  if (k >= 0) {
+    const [body] = b.bodies.splice(k, 1);
+    if (!b.bodies.some((d) => d.x === body.x && d.y === body.y)) b.map[(body.y & 0xff) * FIELD.width + (body.x & 0xff)] = body.tile;
+  }
+  f.record[0x19a] = 0;
+  f.record[0x19b] = 1;
+  f.record[0x1a9] = hp;
+  return true;
+}
+
 // ---- blows
 
 /** 0x18C20: `t` is being attacked by `a` */

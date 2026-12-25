@@ -28,6 +28,13 @@ VALUES = {'roll': (0x23D0, 1), 'save': (0xB4D, 1), 'saveClass': (0xB4C, 1), 'dam
 
 
 class Moments(Casting):
+    # what a second set of effects (effects2.py) needs made up too
+    def data_for(self, e, n, default):
+        return default
+
+    def dress(self, v, values):
+        pass
+
     def moment_case(self, moment):
         g, rnd = self.g, self.r
         v = self.setup()
@@ -44,7 +51,8 @@ class Moments(Casting):
             rows = []
             for e in pool:
                 if rnd.random() < 0.25:
-                    rows.append(bytes([e, 0, 0, rnd.choice([0, 3]), rnd.choice([rnd.randrange(1, 8), 0x10 + rnd.randrange(1, 8), 0x21]), 0, 0, 0, 0, 0]))
+                    rows.append([e, rnd.choice([0, 3]), rnd.choice([rnd.randrange(1, 8), 0x10 + rnd.randrange(1, 8), 0x21])])
+            rows = [bytes([e, 0, 0, a, self.data_for(e, n, d), 0, 0, 0, 0, 0]) for e, a, d in rows]
             prev = at + 0xF2
             g.w32(prev, 0)
             for k, row in enumerate(rows):
@@ -70,6 +78,7 @@ class Moments(Casting):
                   'damage': rnd.randrange(1, 120), 'kind': rnd.choice([0, 1, 2, 4, 8, 9, 0x10, 0x11]), 'dice': rnd.randrange(1, 8),
                   'adding': rnd.choice([0, 0x34, 0x37, 0x0b, 0x21]), 'spell': rnd.choice([0, 3, 0x0F, 21, 23, 47, 51]),
                   'area': rnd.choice([0, 0, 1]), 'moves': rnd.randrange(1, 24), 'strikes': rnd.randrange(1, 5), 'unseen': 0}
+        self.dress(v, values)
         for name, (off, _) in VALUES.items():
             g.w8(self.a4(off), values[name])
         v.update(moment=moment, whom=whom, values=values)
@@ -92,6 +101,7 @@ class Moments(Casting):
 
 
 MOMENT_LISTS = [[]]
+CASES = 1600
 
 
 def main():
@@ -108,7 +118,7 @@ def main():
             MOMENT_LISTS.append(ids)
     rows, skipped = [], 0
     usable = [m for m in MOMENTS if m < len(MOMENT_LISTS) and any(e in MOMENT_LISTS[m] for e in FX)]
-    for case in range(1600):
+    for case in range(CASES):
         moment = usable[case % len(usable)]
         try:
             rows.append(w.moment_case(moment))

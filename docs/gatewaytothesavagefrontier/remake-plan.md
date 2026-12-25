@@ -137,9 +137,10 @@ Spells (data-structure 19): the level 1 and 2 ones listed there can be cast
 from the Cast choice and by monsters and Quick. Who and what a spell goes to is
 the game's target picker (data-structure 31.1): the eight directions move the
 aim, `Next` / `Prev` jump between the fighters it allows. Ours: the spell list,
-that stepping and the cursor's start, and
-effects heard only at blow and save moments in ordinary attacks (the handlers
-themselves are verified, this wiring is not).
+that stepping and the cursor's start.
+Effects are heard at every moment of an ordinary attack and of script damage
+(data-structure 34); the earlier note that only blow and save moments were
+wired is superseded.
 
 Since data-structure 25 also: the level 1 to 3 spells listed there, effect
 handlers at every moment the ported rules raise, and turning undead. Not there:
@@ -234,4 +235,27 @@ off by guards (the game's own interval and chance), so wounds carry from fight
 to fight, and some fights are far beyond them (two creatures of 8 hit dice).
 A browser run made three characters, rested, shopped from empty packs, readied,
 cast Sleep, won, and kept the roster for a new game. No undead were met.
+
+## Sound (survey 2026-12-26, not built)
+
+Grade: code (read, not harnessed, nothing played).
+
+- **One call**, `0x3B82E(n)`, asked from 36 places: 0 / 1 switch sound, 2..12
+  play sample n-2, 13 stops the song, 14 a short tune written in the code as
+  tones (`0x4FDA0(voice, period, volume)` with waits), 16 / 17 start songs 1 and
+  2, 18 waits until a sound is done, 255 stops all.
+- **Files**: `Sounds.glb` (GLIB, type `DIG8`, 11 entries, the samples of
+  calls 2..12; each entry starts with a small header whose first word looks like
+  a rate, hyp) and `GateWay.slb` (magic `SLBR`, three songs: offsets after a
+  count of 3). Songs are note tracks over `0x47D14`'s 14-byte voice table,
+  stepped by a task of the game's own (`Music.task`, timer.device) on Paula and
+  `audio.device`.
+- **Fit with the run-time rule**: a TypeScript port of the sample player and the
+  song sequencer, both checked against the original in the harness as request
+  streams (as `tools/ishar/vm/sound.ts`, `tools/mm2/rules14.ts`), samples and
+  songs extracted offline by `gsf:extract` into gitignored assets, played on the
+  shell's `ShellAudio.stream`. The 36 call sites then go into the ported rules as
+  events, checked against the calls the combat harnesses can record.
+- **Order**: 1 samples and their rate; 2 the call sites in fights and doors;
+  3 the song sequencer and the title; 4 the tone tune.
 

@@ -284,8 +284,11 @@ describe.skipIf(!existsSync(resolve(DATA, 'Save')) || !existsSync(resolve(ASSETS
   });
 
   it('a lost fight ends the game', () => {
-    const { s } = tavern(true);
+    const { real, s } = tavern(true);
     expect(s.fight).toBeNull();
     expect(s.over).toBe('no one in the party is left');
+    // the shell stops autosaving
+    expect(real.over!(s)).toBe(true);
+    expect(real.over!(tavern(false).s)).toBe(false);
   });
 });

@@ -166,6 +166,14 @@ function environment(f: Fight, json: GameJson, pick: (n: number) => number, word
       });
     },
     dropAmmo: (x, item) => { const w = who(f, x); w.items = w.items.filter((i) => i !== item); recalc(x); },
+    // 0x1EA2C: whoever strikes is seen again
+    strikes: (x) => {
+      const w = who(f, x);
+      for (const e of w.effects.filter((i) => i[0] === 0x19)) {
+        w.effects = w.effects.filter((i) => i !== e);
+        effectGone(book(f, json), x, e);
+      }
+    },
     blow: (b) => say(f, `${nameIn(f, b.attacker)} ${b.hit ? `hits ${nameIn(f, b.target)} for ${b.damage}` : `misses ${nameIn(f, b.target)}`}${b.backstab ? ' from behind' : ''}`),
     down: (x) => {
       say(f, `${nameIn(f, x)} falls`);
@@ -206,6 +214,30 @@ function book(f: Fight, json: GameJson): Spellbook {
     target: (x) => turns.targetOf(f.battle, x),
     endTurn: (x) => turns.endTurn(x),
     kill: () => player.countSides(f.battle),
+    readied: (x, slot) => recalculate(x.record, who(f, x).items, types).slots[slot] ?? null,
+    strike: (a, t) => { turns.strike(f.battle, a, t, false, null); },
+    surrender: (x) => {
+      say(f, `${nameIn(f, x)} gives up`);
+      turns.leave(f.battle, x, 4);
+      if (x.record[0x19c] === 1) f.battle.fled++;
+    },
+    standUp: (x, hp) => {
+      if (!turns.standUp(f.battle, x, hp)) return false;
+      player.countSides(f.battle);
+      return true;
+    },
+    expired: (x) => {
+      x.record[0x19a] = 6;
+      x.record[0x19b] = 0;
+      x.record[0x1a9] = 0;
+      player.countSides(f.battle);
+      say(f, `${nameIn(f, x)} falls dead`);
+      fallen(book(f, json), x);
+      turns.remove(f.battle, x);
+    },
+    tell: (what, x, t) => say(f, `${nameIn(f, x)} ${{
+      grabs: 'takes hold of', acid: 'spits acid at', diseased: 'spreads sickness to', weakened: 'grows weak', charmed: 'bends the will of', rises: 'gets up again',
+    }[what]}${t ? ` ${nameIn(f, t)}` : ''}`),
     remove: (x) => turns.remove(f.battle, x),
     say: (what, x, amount) => say(f, `${nameIn(f, x)} ${{ unaffected: 'shrugs it off', hurt: `takes ${amount}`, down: 'falls', lost: 'loses a spell', fizzle: 'fumbles the spell', healed: 'is healed', held: 'is under a spell' }[what]}`),
   };

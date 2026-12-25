@@ -1127,7 +1127,10 @@ and the stub made every reach list's direction 0.
 calls (`oracle/effects.py`, `vectors/effects.json.gz`). Silence, the two
 circles and prayer (21, 45, 46, 49) are also heard from a holder near enough.
 Handlers that read the fight get it through `EffectWorld`; the remake now
-raises every moment in ordinary attacks. Other effect numbers do nothing in
+raises every moment in ordinary attacks.
+
+> **Correction (section 34):** the rules then still lost part of what is heard
+> there; many effects monsters carry were missing. Other effect numbers do nothing in
 the port.
 
 ### 25.3 Turning undead (**confirmed**)
@@ -1481,4 +1484,63 @@ there is nothing to learn; item byte `+0x36` is cleared (confirmed,
 `oracle/identify.py`, 300 askings). The modify page's eighth field is the name,
 edited in place (code); the remake asks for a typed name of up to 15 letters
 instead.
+
+## 34. Effects inside attacks, and what monsters do with them (2026-12-26)
+
+### 34.1 Order of the moments in one attack (`0x1888C`; **confirmed**)
+
+Before the blows: helpless test; moment 11 on the one struck (13 and 16 may
+follow inside helpers). Each blow: `0x1EA2C` takes the attacker's invisibility
+off; the d20 is stored at `A4-0x23D0` (a 1 too); moment 10 on the attacker,
+16 on the one struck. A blow that lands: damage is rolled (the dice count goes
+to `-0xB4B`, the kind `-0x1A41` is cleared), moments 4 (attacker) and 5 (struck),
+then harm; one who goes down first loses the listed effects (`0x1EA6A`, their
+undoing included), then moment 13, then leaves unless that stood them up.
+Moment 2 (hand 1) or 3 (hand 2) follows on the attacker while the struck one is
+up. `-0x1A3E` counts the main hand's hits; `-0x1A42` is cleared at the start.
+A save (`0x1E81C`) keeps its result at `-0xB4E` and raises moment 12.
+
+`oracle/attacks.py`: 1,200 whole attacks between made-up fighters who carry
+effects, with every handler running as the game's code, equal the port
+(`combat.ts` + `effects.ts`; records, combat blocks, effect lists, places,
+dice, side counts, fled count). Controls: with effects unheard, and with
+invisibility kept, hundreds / dozens of attacks differ.
+
+### 34.2 The handlers added (**confirmed**: `oracle/effects2.py`, 1,300 calls)
+
+| id | what |
+|----|------|
+| 18, 26 | roll +1 against a target with bit 2 / 4 of `+0x14F` |
+| 34, 43, 44 | disease: 43 lowers `+0x11` (or puts 31 on) and lasts; 44 takes a hit point at a time |
+| 50, 54 | by damage kind: save +2, or damage doubled (50 not after a made save; 54 not under `-0xB32`) |
+| 56 | invisibility again |
+| 57, 96, 149, 155 | holds: the target gets 58 and the holder 139 / 144 / 150 / 156, whose data byte is the target's number |
+| 58 | held: no action; no movement |
+| 139, 144, 150, 156 | on the holder's turn: set attacks, one whole attack (`0x18C90`), turn over; either down: released |
+| 79, 121 | extra damage of its own kind; acid once within 3 squares |
+| 81, 94, 116, 152 | damage halved (always; weapon type flags; weapon `+0x33`; an item with word `0x89` in slot 2) |
+| 89 | one blow a round misses |
+| 97 | save bonus by the score at `+0x19` against classes 2 and 4 |
+| 99 | dying: up again with the hit points left (effect 95 for d4+1 turns, which kills when it ends) |
+| 103, 134, 148, 157 | damage added under conditions |
+| 125 | immune to four effects; a save of class 0 made |
+| 154 | a gaze that charms |
+| 158 | one badly hurt and alone gives up (monsters count in area word `0x4D03`) |
+| 159 | a hit's disease (saves or gets 34) |
+
+4, 6, 47, 48, 72, 75, 76, 85, 87, 104, 122, 123, 130, 143 are empty routines.
+Every effect the user's monsters carry now has a handler. Several others that
+only items or spells could give still have none (they do nothing).
+
+Corrections to the port found by these vectors: the script-damage and fight
+rules now agree on the stored die; a main-hand hit that poisons to death ends
+the blows; berserk and charm are undone when their holder goes down.
+
+Script damage (section 33.1): a member's effects are now heard at moments 12
+and 16 (`scripthurt.py`, 600 cases, some with effects; the earlier "not heard"
+is superseded). Not compared: the word `-0x2815` there (taken as 0).
+
+Not compared: the drawing and the facing the hold turns to (stubbed); who sets
+`-0xB32` (two routines at `0x33C98` / `0x3401E`, not ported, so it stays clear).
+The remake's messages for these are its own.
 

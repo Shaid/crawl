@@ -27,6 +27,9 @@ HEAP = SYN + 0x20000
 
 
 class Vm:
+    # run before each dispatch, for a routine that needs a table the game builds
+    prepare = None
+
     def __init__(self):
         self.M = M = Mem()
         g = M.m
@@ -72,6 +75,8 @@ class Vm:
     def run(self, case):
         M, g = self.M, self.M.m
         M.reset(bytes(REC_LEN))
+        if self.prepare:
+            self.prepare()
         fill(M)
         for base, values in case['words']:
             g.w(ADDR['words4B'] + (base - 0x4B00) * 2, b''.join(v.to_bytes(2, 'big') for v in values))
@@ -104,7 +109,9 @@ class Vm:
             for eff in m['effects']:
                 p = EFFECTS + 0x10 * ne
                 ne += 1
-                g.w(p, bytes([eff]) + bytes(15))
+                # a number, or (number, the data byte)
+                ident, data = eff if isinstance(eff, list) else (eff, 0)
+                g.w(p, bytes([ident, 0, 0, 0, data]) + bytes(11))
                 if prev is None:
                     rec[0xF2:0xF6] = p.to_bytes(4, 'big')
                 else:

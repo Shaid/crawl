@@ -85,7 +85,7 @@ export interface CombatEnv {
   /** an effect moment (0x1D9B6): effects.ts has what the listed effects do */
   moment?(f: Fighter, moment: number): void;
   /** the values the effects may change at a moment */
-  vars?: { roll: number; save: number; saveClass?: number; damage?: number; moves?: number };
+  vars?: { roll: number; save: number; saveClass?: number; damage?: number; moves?: number; strikes?: number; saved?: boolean; moving?: boolean; dice?: number; kind?: number };
   /** held, asleep and the like (0x292BC) */
   helpless?(f: Fighter): boolean;
   distance(a: Fighter, b: Fighter): number;
@@ -141,8 +141,8 @@ export const isRanged = (env: CombatEnv, f: Fighter) => (weaponType(env, f)?.[0x
 const halve = (env: CombatEnv, n: number) => (((n + (env.round & 1)) & 0xff) >> 1) & 0xff;
 
 /** moment 18: attacks or movement of a round pass through the effects */
-function atMoment(env: CombatEnv, f: Fighter, count: number): number {
-  if (env.vars) env.vars.moves = count & 0xff;
+function atMoment(env: CombatEnv, f: Fighter, count: number, moving: boolean): number {
+  if (env.vars) { env.vars.moves = count & 0xff; env.vars.moving = moving; }
   env.moment?.(f, 0x12);
   return env.vars?.moves ?? count;
 }
@@ -156,7 +156,7 @@ export function mainAttacks(env: CombatEnv, f: Fighter): void {
   const flying = isRanged(env, f) && !env.noCount && (!!f.ammo || weaponType(env, f)![14] === 0x0a);
   const ammo = flying ? f.ammo : null;
   const rate = flying ? Math.max(2, weaponType(env, f)![5]) : r[0x1a1];
-  let n = halve(env, atMoment(env, f, rate));
+  let n = halve(env, atMoment(env, f, rate, false));
   if (ammo) {
     const held = ammo[0x3a] > 1 ? ammo[0x3a] : 1;
     if (held < n && ammo[0x3a] > 0) n = held;
@@ -169,7 +169,7 @@ export function movement(env: CombatEnv, f: Fighter): number {
   let v = f.record[0x1aa];
   if (!f.record[0x19c]) v = (v + env.moveBonus) & 0xff;
   if (v < 1 || v > 0x60) v = 1;
-  return (atMoment(env, f, v) * 2) & 0xff;
+  return (atMoment(env, f, v, true) * 2) & 0xff;
 }
 
 /** 0x1766E: a member or monster at the start of a round */
@@ -182,7 +182,7 @@ export function prepare(env: CombatEnv, f: Fighter): void {
   c[C.slot] = 2;
   mainAttacks(env, f);
   const off = r[0x11e];
-  r[0x1a2] = halve(env, atMoment(env, f, off));
+  r[0x1a2] = halve(env, atMoment(env, f, off, false));
   c[C.b7] = r[0xdd];
   if (r[0x19b]) {
     const roll = dice(env, 1, 6);
@@ -214,9 +214,13 @@ export function nextActor(env: CombatEnv, list: Fighter[]): Fighter | null {
 /** 0x1E6D4: the to-hit roll of traps and the like, `bonus` against the armour class */
 export function attackRoll(env: CombatEnv, target: Fighter, bonus: number): boolean {
   let d = dice(env, 1, 20);
+  // the die is left where the effects read it, a 1 too
+  if (env.vars) env.vars.roll = d;
   if (d <= 1) return false;
   if (d === 20) d = 100;
+  if (env.vars) env.vars.roll = d;
   env.moment?.(target, 0x10);
+  if (env.vars) d = env.vars.roll;
   return s8(d) >= 0 && s8(d) + bonus > target.record[0x19f];
 }
 
@@ -227,9 +231,10 @@ const AREA_HIT = [2, 1, 0, -1, -2];
 export function toHit(env: CombatEnv, attacker: Fighter, target: Fighter, ac: number): boolean {
   env.strikes?.(attacker);
   let d = dice(env, 1, 20);
+  const vars = env.vars;
+  if (vars) vars.roll = d;
   if (d <= 1) return false;
   if (d === 20) d = 100;
-  const vars = env.vars;
   if (vars) vars.roll = d;
   env.moment?.(attacker, 0xa);
   env.moment?.(target, 0x10);
@@ -243,13 +248,16 @@ export function savingThrow(env: CombatEnv, target: Fighter, save: number, modif
   let d = dice(env, 1, 20);
   // the die is kept for the effects even when it settles the matter
   if (env.vars) env.vars.save = d;
+  if (env.vars) env.vars.saved = d !== 1;
   if (d === 1) return false;
   if (d === 20) return true;
   d = (d + s8(modifier) + s8(target.record[0x18b])) & 0xff;
   if (env.vars) { env.vars.save = d; env.vars.saveClass = save; }
   env.moment?.(target, 0xc);
   if (env.vars) d = env.vars.save;
-  return d >= target.record[0xdf + s8(save)];
+  const made = d >= target.record[0xdf + s8(save)];
+  if (env.vars) env.vars.saved = made;
+  return made;
 }
 
 /** 0x2A5A4: hit points and status after `damage` */
@@ -311,7 +319,12 @@ export function damageRoll(env: CombatEnv, attacker: Fighter, target: Fighter, s
     v = (factor * v) & 0xff;
   }
   const vars = env.vars;
-  if (vars) vars.damage = v;
+  if (vars) {
+    // the dice count stays where effects read it, and a blow is of no kind
+    vars.damage = v;
+    vars.dice = r[0x1a2 + slot];
+    vars.kind = 0;
+  }
   env.moment?.(attacker, 4);
   env.moment?.(target, 5);
   return vars?.damage ?? v;
@@ -361,6 +374,8 @@ export function attack(env: CombatEnv, a: Fighter, t: Fighter, fromBehind = fals
     return done;
   };
   a.combat[C.used] = 1;
+  // blows of the main hand that landed (-$1A3E); no damage yet (-$1A42)
+  if (env.vars) { env.vars.strikes = 0; env.vars.damage = 0; }
 
   if (env.helpless?.(t)) {
     for (let guard = 0; guard < 255 && !r[0x1a0 + a.combat[C.slot]]; guard++) a.combat[C.slot] = (a.combat[C.slot] - 1) & 0xff;
@@ -401,9 +416,11 @@ export function attack(env: CombatEnv, a: Fighter, t: Fighter, fromBehind = fals
       if (!hit && env.helpless?.(t)) hit = true;
       if (!hit) continue;
       landed = true;
+      if (hand === 1 && env.vars) env.vars.strikes = ((env.vars.strikes ?? 0) + 1) & 0xff;
       land(env, a, t, true, damageRoll(env, a, t, hand), kind === 2);
       if (t.record[0x19b]) env.moment?.(a, hand + 1);
-      else over = true;
+      // what the attacker's effects do on a hit (poison) may be what ends it
+      if (!t.record[0x19b]) over = true;
       // the game goes on to the other hand even then
       if (!r[0x19b]) r[0x1a0 + hand] = 0;
     }

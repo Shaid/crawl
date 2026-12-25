@@ -53,6 +53,17 @@ export interface Spellbook {
   kill?(f: Fighter): void;
   /** 0x2A8D2 */
   endTurn?(f: Fighter): void;
+  /** record +0x156 + 4 * slot */
+  readied?(f: Fighter, slot: number): Uint8Array | null;
+  /** an effect that kills when it runs out took `f` */
+  expired?(f: Fighter): void;
+  /** 0x18C90: a whole attack of one combatant on another */
+  strike?(a: Fighter, t: Fighter): void;
+  /** 0x1E998 with status 4 */
+  surrender?(f: Fighter): void;
+  /** 0x1F908: up again where they stand */
+  standUp?(f: Fighter, hp: number): boolean;
+  tell?(what: 'grabs' | 'acid' | 'diseased' | 'weakened' | 'charmed' | 'rises', f: Fighter, t?: Fighter): void;
 }
 
 /** what the effect handlers find of the fight, over a spell book */
@@ -74,7 +85,10 @@ export function effectWorld(book: Spellbook, actor: () => Fighter | null, hear: 
     data: (f, id) => book.effects(f).find((e) => e[0] === id) ?? null,
     remove: (f, id) => {
       const at = book.effects(f).findIndex((e) => e[0] === id);
-      if (at >= 0) book.setEffects(f, book.effects(f).filter((_, k) => k !== at));
+      if (at < 0) return;
+      const gone = book.effects(f)[at];
+      book.setEffects(f, book.effects(f).filter((_, k) => k !== at));
+      if (gone[5]) effectGone(book, f, gone);
     },
     // silence, the circles and prayer: the first holder near enough (0x1D88A)
     held: (f, id) => {
@@ -85,6 +99,19 @@ export function effectWorld(book: Spellbook, actor: () => Fighter | null, hear: 
       return null;
     },
     target: (f) => book.target?.(f) ?? null,
+    number: book.all ? (f) => book.all!().indexOf(f) + 1 : undefined,
+    nth: book.all ? (n) => book.all!()[n - 1] ?? null : undefined,
+    // the items' places are those of recalculate(): slot 2 is the third readied one
+    readied: (f, slot) => book.readied?.(f, slot) ?? null,
+    strike: (a, t) => book.strike?.(a, t),
+    round: () => book.env.round,
+    // only one badly hurt, with no more than one left on their side (0x21B96)
+    surrender: (f) => {
+      const r = f.record;
+      if (r[0x19b] && r[0x1a9] < 20 && book.env.counts[r[0x19c]] <= 1) book.surrender?.(f);
+    },
+    standUp: book.standUp ? (f, hp) => book.standUp!(f, hp) : undefined,
+    tell: (what, f, t) => book.tell?.(what, f, t),
     recalc: (f) => book.recalc?.(f),
     add: (f, id, turns, level, ends) => book.setEffects(f, [...book.effects(f), makeEffect(id, turns, level, ends)]),
     hurt: (t, amount) => wound(book, t, amount, hear),
@@ -124,10 +151,8 @@ export function takeOff(book: Spellbook, f: Fighter, e: Uint8Array): void {
   effectGone(book, f, e);
 }
 
-/** what an effect carried, once it is off the list (taken or run out) */
-export function effectGone(book: Spellbook, f: Fighter, e: Uint8Array): void {
-  withAttributes(book, f, (c, limits) => recalcAfter(c, e[0], limits));
-  // berserk over: back to the side of before
+/** berserk or charm over: back to the side of before */
+function restoreSide(f: Fighter, e: Uint8Array): void {
   if (e[0] === 0x89) {
     if (f.record[0xf7] === 0xb3) f.record[0xf7] = 0;
     f.record[0x19c] = e[4];
@@ -136,6 +161,19 @@ export function effectGone(book: Spellbook, f: Fighter, e: Uint8Array): void {
     f.record[0x19c] = (e[4] & 0x40) >> 6;
     if (f.record[0xf7] === 0xb3) f.record[0xf7] = 0;
   }
+}
+
+/** a hold that ends lets the held one go (only one put on to be undone) */
+function release(book: Pick<Spellbook, 'effects' | 'setEffects' | 'all'>, e: Uint8Array): void {
+  if ((e[0] !== 139 && e[0] !== 144 && e[0] !== 150 && e[0] !== 156) || !e[5]) return;
+  const held = book.all?.()[e[4] - 1];
+  if (held) book.setEffects(held, book.effects(held).filter((x) => x[0] !== 58 && !(e[0] === 139 && x[0] === 13)));
+}
+
+/** what an effect carried, once it is off the list (taken or run out) */
+export function effectGone(book: Spellbook, f: Fighter, e: Uint8Array): void {
+  withAttributes(book, f, (c, limits) => recalcAfter(c, e[0], limits));
+  restoreSide(f, e);
   if (e[0] === HAMMER) {
     const items = book.items?.(f);
     const at = items?.findIndex(isHammer) ?? -1;
@@ -145,6 +183,9 @@ export function effectGone(book: Spellbook, f: Fighter, e: Uint8Array): void {
     }
   }
   if (e[0] === 0x28) endCloud(book, f, e);
+  release(book, e);
+  // up again only for so long (0x5F)
+  if (e[0] === 95 && e[5] && f.record[0x19b]) book.expired?.(f);
 }
 
 /**
@@ -444,7 +485,7 @@ function wound(book: Spellbook, t: Fighter, amount: number, hear: (f: Fighter, w
 }
 
 /** 0x1EA6A: what going down ends */
-export function fallen(book: Pick<Spellbook, 'effects' | 'setEffects' | 'lostWhenDown' | 'field'>, f: Fighter): void {
+export function fallen(book: Pick<Spellbook, 'effects' | 'setEffects' | 'lostWhenDown' | 'field' | 'all'>, f: Fighter): void {
   for (let i = 1; i < 20; i++) {
     const id = book.lostWhenDown[i];
     const at = book.effects(f).findIndex((e) => e[0] === id);
@@ -452,6 +493,8 @@ export function fallen(book: Pick<Spellbook, 'effects' | 'setEffects' | 'lostWhe
     const gone = book.effects(f)[at];
     book.setEffects(f, book.effects(f).filter((_, k) => k !== at));
     if (id === CLOUDING) endCloud(book, f, gone);
+    release(book, gone);
+    restoreSide(f, gone);
   }
 }
 

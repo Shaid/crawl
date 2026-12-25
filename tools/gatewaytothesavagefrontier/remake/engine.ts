@@ -380,7 +380,7 @@ function hostFor(s: State, ev: Ev[]): VmHost {
     ...scriptHurt((n) => random(s, n), (record, amount, slain) => {
       const name = nameOf(record);
       say(s, ev, slain ? `${name} is slain.` : `${name} takes ${amount} damage.`, 'line');
-    }),
+    }, (record) => s.members.find((c) => c.record === record)?.effects ?? []),
     removeItem: (m, item) => {
       const c = s.members.find((x) => x.record === m.record);
       if (c) c.items.splice(c.items.indexOf(item), 1);
@@ -1141,6 +1141,8 @@ export function makeGatewayEngine(data: GameData | null): Engine<World, State, C
       return ev;
     },
     view,
+    // nobody left, or the script's game over: the last good autosave stays
+    over: (s) => !!s.over,
     save,
     restore,
     coverage,
