@@ -10,7 +10,7 @@
  *
  * A dungeon fight is remake/fight.ts.
  *
- * Not ported: fights outdoors, temples, companions, selling, timed
+ * Not ported: fights outdoors, companions, identifying, timed
  * effects, the outdoor map's own drawing. Each says so when a script reaches it, and the script goes on (a stand-in of ours, not
  * the game's behaviour).
  */
@@ -33,7 +33,7 @@ import { openSheet, refresh, sheetChoose, sheetOptions, sheetView, type SheetCon
 import { findParty, nameOf, standInParty, walkerOf, type Character, type SavedParty } from './party.ts';
 import type { ViewData } from '../level-view.ts';
 import { openTrade, tradeChoose, tradeIntro, tradeOptions, type Place, type TradeContext, type TradeWait } from './trade.ts';
-import { emptyPile, guestsCut, scriptTreasure, type Pile } from '../treasure.ts';
+import { emptyPile, joinLoot, guestsCut, scriptTreasure, type Pile } from '../treasure.ts';
 import { monsterItems } from '../monsters.ts';
 
 export const ENGINE_ID = 'gsf';
@@ -215,6 +215,11 @@ function tradeContext(s: State, place: Place): TradeContext {
   return {
     members: s.members, current: s.current, pile: place === 'vault' ? s.vault : s.pile,
     factor: word(s, 0x7f6d), data: exeData(s.world), words: s.world.game.json.words,
+    dice: (count, sides) => {
+      let sum = 0;
+      for (let i = 0; i < count; i++) sum += 1 + random(s, sides);
+      return sum;
+    },
     recalc: (c) => { recalculate(c.record, c.items, types); },
   };
 }
@@ -222,8 +227,8 @@ function tradeContext(s: State, place: Place): TradeContext {
 /** a shop, the vault or a treasure opens; an empty treasure does not */
 function enter(s: State, ev: Ev[], place: Place): void {
   const ctx = tradeContext(s, place);
-  // the shop starts with no money lying about; guests take their part of a treasure first
-  if (place === 'shop') s.pile.coins.fill(0);
+  // a shop and a temple start with no money lying about; guests take their part of a treasure first
+  if (place === 'shop' || place === 'temple') s.pile.coins.fill(0);
   if (place === 'treasure') {
     guestsCut(s.members.map((c) => c.record), s.pile.coins);
     if (!s.pile.items.length && !s.pile.coins.some((c) => c)) return;
@@ -395,7 +400,7 @@ function hostFor(s: State, ev: Ev[]): VmHost {
           }
           if (area(s, 0x4cfc) === 1) { setArea(s, 0x4cfc, 0); enter(s, ev, 'vault'); }
           else if (word(s, 0x7f6c) === 1) { setWord(s, 0x7f6c, 0); enter(s, ev, 'shop'); }
-          else if (word(s, 0x7ee2) === 1) { setWord(s, 0x7ee2, 0); stub(s, ev, 'the temple'); }
+          else if (word(s, 0x7ee2) === 1) { setWord(s, 0x7ee2, 0); enter(s, ev, 'temple'); }
           else enter(s, ev, 'treasure');
           return;
         }
@@ -626,6 +631,7 @@ function answer(s: State, cmd: Cmd, ev: Ev[]): boolean {
       }
       const label = cmd.kind === 'choose' ? fightOptions(f)[cmd.index] : undefined;
       if (label === undefined && !(cmd.kind === 'key' && f.asking === 'after')) return false;
+      if (f.asking === 'after' && f.result) s.pile = joinLoot(f.result, s.pile);
       if (fightChoose(f, label ?? '', s.current)) return false;
       endFight(s, ev);
       break;
@@ -636,6 +642,7 @@ function answer(s: State, cmd: Cmd, ev: Ev[]): boolean {
       s.current = step.current;
       s.mem.record = s.members[s.current].record;
       for (const line of step.say) say(s, ev, line, 'line');
+      for (const u of step.unported ?? []) ev.push({ type: 'unported', what: `${u.what} of effect ${u.effect}` });
       s.wait = step.wait;
       if (step.wait) return false;
       if (wait.place !== 'vault') s.pile = emptyPile();
@@ -910,9 +917,9 @@ const coverage = (): CoverageRow[] => [
   { area: 'level 1 and 2 combat spells and the computer’s choice of spell', grade: 'harness' },
   { area: 'who a spell goes to (our lists), effects heard in ordinary attacks', grade: 'stub', note: 'our own' },
   { area: 'other spells, most effect moments, clouds, turning undead, item use, outdoor fights', grade: 'open' },
-  { area: 'money, taking and buying, random treasure', grade: 'harness' },
-  { area: 'shop, vault and treasure menus; the vault kept in the save', grade: 'stub', note: 'our own' },
-  { area: 'temples, selling and appraising, companions, effects, sound', grade: 'open' },
+  { area: 'money, buying, selling, appraising, random treasure, temple services', grade: 'harness' },
+  { area: 'shop, temple, vault and treasure menus; the vault kept in the save', grade: 'stub', note: 'our own' },
+  { area: 'identifying, companions, effects, sound', grade: 'open' },
 ];
 
 /** `data`: the extracted files (amiga/export-engine.ts); null: detection only */

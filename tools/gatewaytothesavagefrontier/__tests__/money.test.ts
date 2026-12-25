@@ -84,3 +84,49 @@ describe('money and treasure against the routines', () => {
     expect(bought).toBeGreaterThan(50);
   });
 });
+
+describe('appraising and selling against the routines', () => {
+  const a = JSON.parse(gunzipSync(readFileSync(new URL('../vectors/appraise.json.gz', import.meta.url))).toString());
+
+  it('appraises, keeps and sells stones', () => {
+    for (const [before, keys, rolls, after, items, left] of a.stones) {
+      const r = bytes(before);
+      const coins = [0, 0, 0, 0, 0, 0, 0];
+      const got: Uint8Array[] = [];
+      let k = 0, used = 0;
+      const dice = () => rolls[used++];
+      while (t.stonesOf(r, 'gem') || t.stonesOf(r, 'jewel')) {
+        const key = keys[k++];
+        if (key === 'E' || key === undefined) break;
+        const kind = key === 'G' ? 'gem' : key === 'J' ? 'jewel' : null;
+        if (!kind || !t.stonesOf(r, kind)) continue;
+        const value = t.appraise(r, kind, dice);
+        const may = t.canKeep(r);
+        // what is kept is counted by the game's recalculation, which the harness replaces
+        if (keys[k++] === 'K' && may) t.keepStone(got, kind, value);
+        else t.sellStone(r, value, coins);
+      }
+      expect(hex(r)).toBe(after);
+      expect(got.map(body)).toEqual(items);
+      expect(coins).toEqual(left);
+      expect(used).toBe(rolls.length);
+    }
+  });
+
+  const sales = (shift = 0) => (a.sales as [string, string, string, number, number[]][]).filter(([before, item, after, count, left]) => {
+    const r = bytes(before);
+    r[0x18d] = (r[0x18d] + shift) & 0xff;
+    const coins = [0, 0, 0, 0, 0, 0, 0];
+    const it = bytes(item);
+    const items = [it];
+    t.sellItem(r, items, it, coins);
+    r[0x18d] = (r[0x18d] - shift) & 0xff;
+    return hex(r) !== after || items.length !== count || coins.join() !== left.join();
+  }).length;
+
+  it('sells items', () => {
+    expect(sales()).toBe(0);
+    // control: with a heavier load some of the money cannot be carried
+    expect(sales(120)).toBeGreaterThan(0);
+  });
+});

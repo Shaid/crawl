@@ -404,7 +404,6 @@ function finish(f: Fight): void {
   else {
     say(f, 'Victory.');
     say(f, `${result.experience} experience for everyone.`);
-    if (!hasTreasure(result)) say(f, 'Nothing to pick up.');
   }
 }
 

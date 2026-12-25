@@ -76,7 +76,7 @@ by the game's own command, so it is in the save as it is in the game's.
 - **Shop, vault and treasure menus** are ours (`remake/trade.ts`): taking
   coins takes as many of one kind as the member can carry, and no amount is
   typed. The money and item rules are the game's (data-structure 20).
-- **Parts not ported** (fights outdoors, temple, selling, party menu) show a "not in the remake yet" wait; Return goes on as if it were
+- **Parts not ported** (fights outdoors, party menu) show a "not in the remake yet" wait; Return goes on as if it were
   over. Monsters are dropped, nobody is hurt, no words change.
 - Our own random numbers; our own words on the character and camp pages.
 
@@ -172,4 +172,13 @@ dungeon map, the party menu, a companion joining, engine routine 0x80F.
 A browser run (saves made by the bot, put into a shell slot) cast a spell in
 a fight and opened a shop and the vault; refused a purchase for want of money
 and stored a member's coins. Return now also takes a spell's target.
+
+With the temple, selling and appraising in (same 40 seeds): 277 fights (260
+won, 17 parties destroyed), no error, no save that loads differently. It stops
+at: fights outside a dungeon map 79, the party menu 51, a companion joining 34,
+engine routine 0x80F 29. A browser run showed the treasure page (share, the
+item list) and the temple's services on states made from bot saves.
+
+**Next:** the outdoor map, the wilderness field and outdoor fights; not
+started (it is what keeps play inside two script blocks).
 

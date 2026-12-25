@@ -219,5 +219,117 @@ def main():
     print('bought', sum(1 for b in buys if b[0] == 'buy' and b[4]), 'of', sum(1 for b in buys if b[0] == 'buy'))
 
 
+
+
+def appraising():
+    """0x37926 and 0x30D1E with scripted answers; a second vector file."""
+    g = Gsf()
+    r = random.Random(22)
+    a4 = g.a4
+    heap = [HEAP]
+    rolls, keys = [], []
+    used = []
+
+    def dice():
+        n, sides = g.calls[-1][1], g.calls[-1][2]
+        v = sum(r.randrange(1, sides + 1) for _ in range(n))
+        rolls.append(v)
+        return v
+
+    def rand():
+        v = r.randrange(g.calls[-1][1])
+        rolls.append(v + 1)          # as one die of that many sides
+        return v
+
+    def alloc():
+        out, size = g.calls[-1][1], g.calls[-1][2]
+        p = heap[0]
+        heap[0] += (size + 1) & ~1
+        g.w(p, bytes(size))
+        g.w32(out, p)
+        return 0
+
+    def menu():
+        k = keys.pop(0) if keys else 'E'
+        used.append(k)
+        return ord(k)
+
+    g.stub_at(g.jt(0x7EAE), 'dice', 'bb', ret=dice)
+    g.stub_at(0x46FA2, 'rand', 'w', ret=rand)
+    g.stub_at(0x38F5E, 'alloc', 'lw', ret=alloc)
+    g.stub_at(0x35F12, 'menu', ret=menu)
+    g.stub_at(0x34B96, 'yes', ret=ord('Y'))
+    for off in (0x7E12, 0x7DEE, 0x7860, 0x7B84, 0x7DAC):      # 0x29AFA below is -0x7DBE
+        g.stub(off, f's{off:x}')
+    g.stub_at(0x39000, 'text', ret=SYN + 0x3F000)      # an empty string
+    def digits():                                     # number to text: leaves an empty string
+        g.w8(g.calls[-1][2], 0)
+        return 0
+
+    g.stub_at(0x39078, 'digits', 'wl', ret=digits)
+    for at in (0x39286, 0x29AFA, 0x2BF46, 0x2BF02, 0x2BE1A):
+        g.stub_at(at, f's{at:x}')
+
+    def member():
+        rec = bytearray(RECORD)
+        struct.pack_into('>5H', rec, 0xFC, *[r.randrange(3000) for _ in range(5)])
+        struct.pack_into('>2H', rec, 0x106, r.choice([0, 1, 3, 9]), r.choice([0, 1, 2, 5]))
+        for at in range(0x10, 0x1E):
+            rec[at] = r.randrange(3, 22)
+        rec[0x13] = r.randrange(0, 101)
+        rec[0x150] = r.choice([0, 3, 15, 16])
+        struct.pack_into('>H', rec, 0x18C, r.choice([r.randrange(200), r.randrange(1200, 2200), r.randrange(9000)]))
+        return rec
+
+    def chain(head):
+        out, p = [], g.r32(head)
+        while p and len(out) < 40:
+            b = g.r(p, ITEM)
+            out.append((b[:0x2A] + bytes(4) + b[0x2E:]).hex())
+            p = g.r32(p + 0x2A)
+        return out
+
+    def clear(rec):
+        b = bytearray(rec)
+        b[0x152:0x156] = bytes(4)
+        return b.hex()
+
+    stones, sales = [], []
+    for _ in range(500):
+        rec = member()
+        g.w(RECS, bytes(rec))
+        g.w32(a4 - 0x2A1A, RECS)
+        g.w(a4 - 0x1A3A, bytes(28))
+        heap[0] = HEAP
+        rolls.clear()
+        used.clear()
+        keys[:] = [r.choice('GGGJJJKKSSE') for _ in range(r.randrange(1, 24))]
+        before = clear(rec)
+        g.call(0x37926, ('l', SYN + 0x100), count=4_000_000)
+        stones.append([before, list(used), list(rolls), clear(g.r(RECS, RECORD)), chain(RECS + 0x152),
+                       list(struct.unpack('>7i', g.r(a4 - 0x1A3A, 28)))])
+    for _ in range(500):
+        rec = member()
+        it = bytearray(ITEM)
+        it[0x2E] = r.choice([r.randrange(0x5E), 0x49, 0x1C])
+        it[0x3A] = r.choice([0, 1, 2, 10, 40, 200])
+        struct.pack_into('>H', it, 0x3C, r.choice([0, 1, r.randrange(400), r.randrange(20000), r.randrange(65536)]))
+        g.w(ITEMS, bytes(it))
+        struct.pack_into('>I', rec, 0x152, ITEMS)
+        g.w(RECS, bytes(rec))
+        g.w32(a4 - 0x2A1A, RECS)
+        g.w(a4 - 0x1A3A, bytes(28))
+        heap[0] = HEAP
+        before = clear(rec)
+        g.call(0x30D1E, ('l', ITEMS), count=4_000_000)
+        sales.append([before, it.hex(), clear(g.r(RECS, RECORD)), len(chain(RECS + 0x152)),
+                      list(struct.unpack('>7i', g.r(a4 - 0x1A3A, 28)))])
+    path = OUT.with_name('appraise.json.gz')
+    path.write_bytes(gzip.compress(json.dumps({'stones': stones, 'sales': sales}, separators=(',', ':')).encode(), mtime=0))
+    print(len(stones), 'appraisals,', len(sales), 'sales;', path.stat().st_size, 'bytes;',
+          'kept', sum(len(s[4]) for s in stones))
+
+
 if __name__ == '__main__':
     main()
+    appraising()

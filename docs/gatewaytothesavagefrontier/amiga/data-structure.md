@@ -881,8 +881,44 @@ property records), `__tests__/money.test.ts`. **confirmed** unless marked.
   user's file at run time).
 - Shares and guests' parts are cut to bytes or words as the game does it
   (a guest takes only the low byte of its part per coin kind).
-- Not ported: selling and appraising (`0x37926`), the menu's detect-magic
-  spell, temple services (`0x435E0`), naming (`0x28D70`, the remake uses
-  `itemName`). Not checked: whether the game adds a script's pile to the loot
-  of a fight that follows; the remake does not.
+- Not ported: the menu's detect-magic spell, naming (`0x28D70`, the remake
+  uses `itemName`), the question a shop asks before buying a scroll that still
+  holds a spell (`0x30192`).
+- **A script's treasure joins the next fight's loot** (code). The fight's
+  collector `0x39AF0` adds the monsters' coins to the seven words and puts
+  their items in front of the list; only the script's clear command
+  (`0x2D8C0`) empties it in between. When no one of the party's side is left
+  standing and a member has status 3, `0x3A194` drops the whole pile.
 
+  > **Correction:** an earlier version said this was not checked; the remake
+  > did not add it.
+
+## 21. Temple, appraising and selling (2026-12-25)
+
+**confirmed** unless marked.
+
+| Routine | Address | Port | Harness |
+|---|---|---|---|
+| temple menu | `0x437AC` (code) | `remake/trade.ts` | |
+| service menu and the ten services | `0x435E0`, `0x42EAA`..`0x4355A` | `temple.ts` | `oracle/temple.py`, 3,000 cases |
+| appraise | `0x37926` | `treasure.ts` `appraise`, `keepStone`, `sellStone` | `oracle/money.py`, 500 |
+| offer and sale | `0x30D1E` | `offer`, `sellItem` | `oracle/money.py`, 500 |
+
+- Fees in gold, in list order: blindness 1000, disease 1000, wounds 100 / 350 /
+  600 / 5000, poison 1000, raising 5500, curse 3500, stone 2000. The character
+  pays if able, else the pile. Where the character shows nothing of the kind
+  the priest asks first, and takes the fee anyway.
+- Wounds: 1d8, 2d8+1, 3d8+3; the dearest restores all but 1-4 of what is
+  missing and lifts blindness, the six diseases and effect 0x44, then
+  recomputes intelligence and wisdom.
+- Raising leaves 1 hit point. One who was also poisoned loses nothing more;
+  otherwise constitution drops by 1 and, from 14 up, hit points above the
+  rolled ones are reduced by a share that depends on the class levels.
+- Lifting a curse removes effect 0x24, else makes the first cursed item
+  unreadied. When that item carries an ability (byte `+0x41` over 0x7F) the
+  game recomputes all abilities (`0x1ED54`); **not ported**, those cases are
+  left out of the comparison.
+- A gem appraises to 10..5000 by a d100, jewellery to 100..11999 by a d100 and
+  a second roll. A stone is kept as an item (with room for it) or sold at once
+  for platinum (value / 5).
+- A shop offers half an item's value word, times quantity / 20 for bundles.

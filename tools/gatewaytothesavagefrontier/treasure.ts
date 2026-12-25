@@ -11,6 +11,15 @@ import { capacity, tooMuch } from './items.ts';
 export interface Pile { coins: number[]; items: Uint8Array[] }
 export const emptyPile = (): Pile => ({ coins: [0, 0, 0, 0, 0, 0, 0], items: [] });
 
+/** what a script had laid out joins the loot of the fight that follows, behind the monsters' things, or is lost when it is not won (code, 0x39AF0 and 0x3A194); gives the pile as it is left */
+export function joinLoot(result: { coins: number[]; treasure: Uint8Array[]; lost: boolean; fled: boolean }, pile: Pile): Pile {
+  if (!result.lost && !result.fled) {
+    pile.coins.forEach((c, i) => { result.coins[i] += c; });
+    result.treasure.push(...pile.items);
+  }
+  return emptyPile();
+}
+
 /** `count` dice of `sides`, summed */
 export type Dice = (count: number, sides: number) => number;
 
@@ -164,32 +173,40 @@ export const money = (r: Uint8Array, values: readonly number[]) =>
   inGold(Array.from({ length: 5 }, (_, k) => get(r, COINS + 2 * k)), values);
 
 /**
- * 0x3B346: buy one item. The buyer's own money pays first, then the pile's.
- * The money left is turned into the two largest coins.
+ * Paying a price in gold (0x3B346, 0x42D6E): the character's own money, else
+ * the pile's; the money left is turned into the two largest coins. `deliver`
+ * runs first and may refuse. 'poor': neither has enough.
  */
-export function buy(
-  r: Uint8Array, items: Uint8Array[], item: Uint8Array, factor: number, coins: number[], values: readonly number[], recalc: () => void,
-): 'bought' | 'laden' | 'poor' {
-  const cost = price(item, factor);
+export function pay(
+  r: Uint8Array, cost: number, coins: number[], values: readonly number[], deliver: () => boolean = () => true,
+): 'paid' | 'refused' | 'poor' {
   const own = money(r, values);
   if (cost <= own) {
-    if (!takeItem(r, items, item, recalc)) return 'laden';
+    if (!deliver()) return 'refused';
     const change = own - cost;
     for (let k = 0; k < 5; k++) set(r, COINS + 2 * k, 0);
     set(r, COINS + 8, Math.floor(change / 5));
     set(r, COINS + 6, change % 5);
-    return 'bought';
+    return 'paid';
   }
   const held = inGold(coins, values);
   if (cost <= held) {
-    if (!takeItem(r, items, item, recalc)) return 'laden';
+    if (!deliver()) return 'refused';
     const change = held - cost;
     for (let k = 0; k < 5; k++) coins[k] = 0;
     coins[4] = Math.floor(change / 5);
     coins[3] = change % 5;
-    return 'bought';
+    return 'paid';
   }
   return 'poor';
+}
+
+/** 0x3B346: buy one item */
+export function buy(
+  r: Uint8Array, items: Uint8Array[], item: Uint8Array, factor: number, coins: number[], values: readonly number[], recalc: () => void,
+): 'bought' | 'laden' | 'poor' {
+  const paid = pay(r, price(item, factor), coins, values, () => takeItem(r, items, item, recalc));
+  return paid === 'paid' ? 'bought' : paid === 'refused' ? 'laden' : 'poor';
 }
 
 /** 0x370B4: a new item's plus */
@@ -333,4 +350,61 @@ export function scriptTreasure(
     return;
   }
   for (let i = 0; i < n - 0x80; i++) pile.items.unshift(makeItem(randomType(dice), dice, data));
+}
+
+// ---- appraising and selling ----
+
+export type Stone = 'gem' | 'jewel';
+/** where a member counts gems and jewellery */
+export const STONES: Record<Stone, number> = { gem: 0x106, jewel: 0x108 };
+export const stonesOf = (r: Uint8Array, kind: Stone) => get(r, STONES[kind]);
+
+/** 0x37926: take one stone and say what it is worth; `dice(1, n)` */
+export function appraise(r: Uint8Array, kind: Stone, dice: Dice): number {
+  set(r, STONES[kind], get(r, STONES[kind]) - 1);
+  const d = dice(1, 100);
+  if (kind === 'gem') return d <= 25 ? 10 : d <= 50 ? 50 : d <= 70 ? 100 : d <= 90 ? 500 : d <= 99 ? 1000 : 5000;
+  const [sides, base] = d <= 10 ? [900, 100] : d <= 20 ? [1000, 200] : d <= 40 ? [1500, 300] : d <= 50 ? [2500, 500]
+    : d <= 70 ? [5000, 1000] : d <= 90 ? [6000, 2000] : [10000, 2000];
+  return (dice(1, sides) - 1 + base) & 0xffff;
+}
+
+/** a member keeps an appraised stone as a thing only with room for it */
+export const canKeep = (r: Uint8Array) => room(r, 1) === null && r[0x150] < 16;
+
+export function keepStone(items: Uint8Array[], kind: Stone, value: number): void {
+  const it = new Uint8Array(0x42);
+  it[0x32] = kind === 'gem' ? 0x65 : 0xd6;
+  it[0x2e] = 0x46;
+  set(it, 0x3c, value);
+  set(it, 0x38, 1);
+  items.push(it);
+}
+
+/** 0x36474: a stone sold pays in the largest coin; what cannot be carried goes to the pile */
+export function sellStone(r: Uint8Array, value: number, coins: number[]): void {
+  const n = Math.floor(value / 5);
+  const over = room(r, n);
+  hand(r, 4, over === null ? n : over);
+  if (over !== null) coins[4] = s32(coins[4] + n - over);
+}
+
+/** 0x30D1E: what a shop offers for an item */
+export function offer(item: Uint8Array): number {
+  const half = get(item, 0x3c) >> 1;
+  return item[0x3a] > 1 ? Math.floor(((item[0x3a] * half) & 0xffff) / 20) : half;
+}
+
+/** the offer is taken: the two largest coins, what cannot be carried to the pile (the game leaves the weight to recalculation) */
+export function sellItem(r: Uint8Array, items: Uint8Array[], item: Uint8Array, coins: number[]): number {
+  const price_ = offer(item);
+  items.splice(items.indexOf(item), 1);
+  const large = Math.floor(price_ / 5);
+  const rest = price_ % 5;
+  const over = room(r, large + rest);
+  const carried = over === null || over > large ? large : over;
+  add(r, COINS + 8, carried);
+  if (over !== null && over <= large) coins[4] = s32(coins[4] + large - over);
+  add(r, COINS + 6, rest);
+  return price_;
 }
