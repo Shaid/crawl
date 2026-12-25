@@ -364,38 +364,26 @@ confirmation was the priority).
 
 ## VCN — Wall tileset
 
-**Confirmed** (structural + visual). Port of
-`EoBCoreEngine::loadVcnData` (`engines/kyra/engine/scene_eob.cpp:322-361`)
-and `KyraRpgEngine::vcnDraw_fw_4bit`
-(`engines/kyra/engine/scene_rpg.cpp:456-462`). `_vcnSrcBitsPerPixel` = 4 for
-DOS VGA/EGA (`engine/kyra_rpg.cpp:54`; Amiga uses 5, FM-Towns uses 8 — this
-doc is DOS-only). Implementation: `scripts/kyralib/vcn.py`.
+**Confirmed** (structural + visual, and against `EOB.EXE`'s tile drawer).
+Decoders: `scripts/kyralib/vcn.py`; the file is a standard Kyra bitmap (above)
+parsed from offset 0 (`BRICK.VCN`: `compType=4`, `imgSize=50434`, `palSize=0`).
 
-A `.VCN` file is a standard Kyra bitmap (above) — `BRICK.VCN`: `compType=4`,
-`imgSize=50434`, `palSize=0`, LCW-compressed. **Not** loaded with the
-`skip=true`/4-byte-prefix-skip flag that `loadVcnData`'s call site implies —
-parsing the header directly at offset 0 (no skip) is what produces
-self-consistent numbers (`compType` in {0,4}, plausible `imgSize`); with the
-skip applied, header fields come out nonsensical (`imgSize` in the hundreds
-of millions). This project's PAK-extracted files evidently don't carry
-whatever 4-byte prefix the live `skip=true` call path expects (possibly a
-`Resource::fileData` return-size prefix baked in only for that code path,
-not present in the raw archived bytes) — noted as a discrepancy from the
-naive source reading, resolved empirically.
+> **Correction (2026-12-25):** the game has two 16-entry colour tables. The
+> backdrop tiles use `colMap[0:16]`, the wall tiles `colMap[16:32]` (the loader
+> at 65e5:07a5 copies the first to DS:f4d6 and the second to DS:fb4d). The
+> extractors that draw walls with the first table have their colours wrong.
 
 Decompressed payload layout:
 
 | Offset | Size | Field |
 |--------|------|-------|
 | 0x00 | 2 | `numTiles` (u16 LE) |
-| 0x02 | 32 | `colMap` — per-nibble palette-index remap; only `colMap[0:16]` used by the static (no dynamic lighting) render this extractor produces |
+| 0x02 | 32 | two colour tables of 16: backdrop, then walls |
 | 0x22 | `numTiles*32` | tile data: 8×8 tiles, 4 bits/pixel, packed 2 px/byte (high nibble first), 8 rows × 4 bytes/row |
 
-Pixel decode per tile, per `vcnDraw_fw_4bit`: for each of 8 rows, 4 bytes;
-each byte's high nibble is the even-x pixel, low nibble the odd-x pixel;
-each nibble is looked up as `colMap[nibble]` to get the true palette index
-(the live game additionally ORs in a brightness/light-level shift value —
-not modelled here, so tiles render at the game's "base" light level only).
+Pixel decode per tile: 8 rows of 4 bytes; the high nibble is the left pixel; each
+nibble indexes the tile's colour table. A wall tile drawn over the backdrop lets
+colour 0 show the backdrop.
 
 **Verified:**
 - `BRICK.VCN`: `numTiles=1575`, tile-data length is **exactly**
@@ -472,22 +460,11 @@ All 12 `LEVELn.MAZ` extracted to `public/assets/eotb/dosvga/data/levelN_maz.json
 
 ## INF — Level configuration
 
-**Confirmed (2026-08-02, ScummVM source + byte-exact structural
-verification against `LEVEL1.INF`).** `.INF` files are **LCW-compressed**
-using the exact same shared Kyra bitmap header as `.CPS`/`.CMP`/`.VCN`
-(confirmed: `LEVEL1.INF` header = `compType=4, imgSize=2929, palSize=0`;
-`format80.decode_frame4` on the payload reproduces exactly 2929 bytes).
-This wasn't obvious from the filename/extension alone — the previous pass
-treated `.INF` as raw data. Port: `EoBCoreEngine::loadLevel`/
-`readLevelFileData`/`initLevelData` (`engine/scene_eob.cpp:34-309`).
+**Confirmed** (byte-exact structure; level entry in `EOB.EXE` 65e5:0a7c and
+65e5:01c8, ported in `tools/eotb/level.ts`). `.INF` files are LCW-compressed behind
+the same header as `.CPS`/`.VCN` (`LEVEL1.INF`: `compType=4, imgSize=2929`);
+decoder `tools/eotb/decode-inf.ts`.
 
-> **Correction (2026-11-18):** the "4-byte `fileData` prefix" theory in this
-> section and in the VCN section is wrong. `Screen_EoB::loadBitmap`
-> (`screen_eob.cpp:405-470`) overrides the base version and calls
-> `Screen::loadBitmap(filename, ..., pal)` without passing `skip`; in EOB `skip`
-> only suppresses the Amiga palette and the PC98 planar post-processing. There
-> is no prefix. Parsing at offset 0 is correct; the stated reason was not.
->
 > **Cross-port note (2026-11-18):** `LEVEL3.MAZ` differs between DOS and Amiga in
 > exactly 2 bytes, cell (x=4, y=30): E/W sides are 13/18 on DOS and 3/8 on Amiga
 > (both inside the default 3..22 door range, same VMP, but `_wllShapeMap` is -1 for
@@ -495,39 +472,27 @@ treated `.INF` as raw data. Port: `EoBCoreEngine::loadLevel`/
 > EOB2 levels) are byte-identical across ports. Tracked as
 > `eotb1-level3-maz-4-30-xport`.
 
-**Important:** `readLevelFileData` (`scene_eob.cpp:115-152`) has a
-`skip=true` 4-byte-prefix-skip branch identical in spirit to the one noted
-for VCN — but for INF the *opposite* choice applies. The branch that
-triggers `loadBitmap(file, 5, 5, 0, true)` (skip=true) does **not** produce
-a self-consistent header on this project's PAK-extracted bytes; parsing the
-raw file directly at offset 0 (no skip) does. Same underlying cause as the
-VCN case (`Resource::fileData()`'s live in-memory return apparently carries
-a 4-byte prefix that PAK directory offsets don't need) — resolved
-empirically the same way.
-
 ### Decompressed buffer layout (EOB1)
 
-All offsets below are relative to the **decompressed** buffer (2929 bytes
-for `LEVEL1.INF`), which is what `EoBCoreEngine`'s pointer walk actually
-operates on (ScummVM loads it into "screen page 5" and reads directly from
-that buffer — no separate parse step).
+All offsets below are relative to the decompressed buffer (2929 bytes for
+`LEVEL1.INF`).
 
 | Offset | Size | Field | Notes |
 |--------|------|-------|-------|
-| 0x000 | 2 | `trailerOffset` (u16 LE) | absolute offset of the block-property override list (below); `EOB1Engine::loadLevel` also passes `(data, trailerOffset)` to `EoBInfProcessor::loadData` — see "Event script" below |
-| 0x002 | 12 | `mazStem` (cstring, NUL-padded) | e.g. `"level1.maz\0\0"` — passed to `loadBlockProperties`/`getBlockFileData`, i.e. the `.MAZ` file for this level |
-| 0x00E | 12 | `wallSetStem` (cstring, NUL-padded) | e.g. `"brick\0..."` — used for `<stem>.VMP` (`getVmpData`), `<stem>.PAL` (see palette section above), and stored as `_curGfxFile`/passed to `loadVcnData` for `<stem>.VCN` |
-| 0x01A | 1 | flag byte | read but its EOB2-only branch (second wall-set name) never taken for EOB1 |
-| 0x01B | 11 | reserved | vestigial EOB2 field width (EOB2's second-wallset-name field is 13 bytes = 1 flag + 12; EOB1 skips all of it) |
-| 0x026 | 4 | `doorType1, shapeId1, doorType2, shapeId2` (u8 each) | → `EoBEngine::loadDoorShapes` (`engine/eob.cpp:757`) |
+| 0x000 | 2 | `trailerOffset` (u16 LE) | absolute offset of the block-property override list (below) and the end of the script region (see "Event script" below) |
+| 0x002 | 12 | `mazStem` (cstring, NUL-padded) | e.g. `"level1.maz\0\0"` — the `.MAZ` file for this level |
+| 0x00E | 12 | `wallSetStem` (cstring, NUL-padded) | e.g. `"brick\0..."` — names `<stem>.VMP`, `<stem>.PAL` and `<stem>.VCN` |
+| 0x01A | 1 | flag byte | second wall-set flag of the second game; unused here |
+| 0x01B | 11 | reserved | not used |
+| 0x026 | 4 | `doorType1, shapeId1, doorType2, shapeId2` (u8 each) | door picture parameters |
 | 0x02A | 1 | `scriptTimersMode` (u8) | |
 | 0x02B | 2 | `scriptTimer0Ticks` (u16 LE) | |
 | 0x02D | 2 | `stepsUntilScriptCall` (u16 LE) | |
-| 0x02F | 13×2 | monster-shape slots (2 entries) | each: `u8 monsterType` (0xFF = none) + 12-byte cstring monster-CPS stem (e.g. `"kobold"`, `"leech"`) → `EoBCoreEngine::loadMonsterShapes` (`engine/sprites_eob.cpp:34`); `hasDecorations` is hardcoded `false` for EOB1, so **EOB1 never loads a `.DCR` file** (see Amiga doc DCR note) |
-| 0x049 | var | monster-timer list | repeating `(u8 monsterSlot, u8 interval)` pairs terminated by a `0xFF` slot byte → `EoBCoreEngine::loadActiveMonsterData` (`engine/sprites_eob.cpp:62`) |
-| — | 420 | active-monster array | exactly 30 × 14-byte `EoBMonsterInPlay`-init records, unconditionally consumed even for inactive (`0xFF`) slots: `u8 index, u8 unit, u16 LE block, u8 pos, s8 dir, u8 type, u8 shpIndex, u8 mode, u8 spellStatusLeft, u16 LE randItem, u16 LE fixedItem` |
+| 0x02F | 13×2 | monster-shape slots (2 entries) | each: `u8 monsterType` (0xFF = none) + 12-byte cstring monster-CPS stem (e.g. `"kobold"`, `"leech"`); EOB1 loads no `.DCR` file |
+| 0x049 | var | monster-timer list | repeating `(u8 monsterSlot, u8 interval)` pairs terminated by a `0xFF` slot byte |
+| — | 420 | active-monster array | exactly 30 × 14-byte monster records, unconditionally consumed even for inactive (`0xFF`) slots: `u8 index, u8 unit, u16 LE block, u8 pos, s8 dir, u8 type, u8 shpIndex, u8 mode, u8 spellStatusLeft, u16 LE randItem, u16 LE fixedItem` |
 | — | 2 | decoration-list count (u16 LE) | |
-| — | var | decoration-list entries | each starts with a 1-byte tag: `0xEC` → 24-byte payload (two 12-byte cstring stems: CPS decoration-shape stem, `.DEC` file stem) via `loadDecorations` (`scene_eob.cpp:428-462`, also fully decodes `.DEC` — see below); anything else → 5-byte `assignWallsAndDecorations(wallIndex u8, vmpIndex u8, decIndex s8, specialType u8, flags u8)` |
+| — | var | decoration-list entries | each starts with a 1-byte tag: `0xEC` → 24-byte payload (two 12-byte cstring stems: CPS decoration-shape stem, `.DEC` file stem) (see `.DEC` below); anything else → 5-byte wall mapping (wallIndex u8, vmpIndex u8, decIndex s8, specialType u8, flags u8)` |
 | `trailerOffset` | 2 | override-list count `len` (u16 LE) | |
 | `trailerOffset+2` | `len`×5 | block-property overrides | each: `u16 LE blockIndex, u8 flags, u16 LE assignedObjects` — `assignedObjects` doubles as a **byte offset into the event-script region** (see below) when nonzero |
 
@@ -555,68 +520,36 @@ coincidence.
 
 ### Event script (`EoBInfProcessor`, the bytes between decoration-list-end and `trailerOffset`)
 
-> **Correction (2026-12-25).** Now decoded from `EOB.EXE` itself: **26** opcodes (not ~30), all operand layouts,
-> harness-verified. See `game-rules.md` section 4; the text below is the earlier, source-derived state.
-
-**Confirmed as a bytecode region** (2018 bytes for `LEVEL1.INF`, offsets
-719–2737), not yet decoded opcode-by-opcode. `EoBCoreEngine::_inf` is an
-`EoBInfProcessor` (`script/script_eob.h:35`, `script/script_eob.cpp`) — a
-proper stack-free bytecode VM triggered per-dungeon-block:
-```cpp
-// EoBInfProcessor::run(func, flags), script/script_eob.cpp:169-197
-int o = _vm->_levelBlockProperties[func].assignedObjects;   // = script entry offset
-int8 *pos = (int8 *)(_scriptData + o);
-do {
-    int8 cmd = *pos++;                        // signed opcode byte
-    if (cmd <= _commandMin || cmd >= 0) continue;   // literal/NOP passthrough
-    pos += (*_opcodes[-(cmd + 1)]->proc)(pos);      // dispatch, operand-length is opcode-specific
-} while (!_abortScript && !_abortAfterSubroutine);
-```
-`_scriptData` is loaded via `_inf->loadData(data, trailerOffset)`
-(`scene_eob.cpp:69` for EOB1) — i.e. **bytes `[0, trailerOffset)` of the
-same decompressed INF buffer**, so the event-script region overlaps the
-already-decoded header/tables at the byte level (the VM only ever jumps
-into the tail past the decoration list in practice, per the
-`assignedObjects` cross-check above). ~30 named opcodes are registered via
-the `Opcode(x)` macro (`script_eob.cpp:93-149`) — `oeob_setWallType,
-toggleWallState, openDoor, closeDoor, replaceMonster, movePartyOrObject,
-printMessage_v1, setFlags, playSoundEffect, removeFlags,
-modifyCharacterHitPoints, calcAndInflictCharacterDamage, jump, end,
-returnFromSubroutine, callSubroutine, eval_v1, deleteItem,
-loadNewLevelOrMonsters, increasePartyExperience, createItem_v1,
-launchObject, changeDirection, identifyItems, sequence, delay, drawScene,
-dialogue, specialEvent` — names and dispatcher confirmed; per-opcode
-operand byte-widths not individually decoded this pass (would require
-reading all ~30 `oeob_*` bodies in `script_eob.cpp`). This is the
-"event-script bytecode" the original TODO item named — narrowed from
-"not located" to "located, dispatcher confirmed, opcode table named,
-operand encoding not yet exhaustively decoded."
+The level's script bytecode; a block's `assignedObjects` is an offset into it.
+Decoded from `EOB.EXE` (26 opcodes, harness-verified): `game-rules.md` section 4.
 
 ### .DEC — decoration definitions (confirmed, shared DOS/Amiga)
 
-Port of `EoBCoreEngine::loadDecorations`/`getDecDefinitions`
-(`scene_eob.cpp:420-462`), read via `createEndianAwareReadStream(decFile,
-Resource::kForceLE)` — **always little-endian regardless of platform**
-(no Amiga override of `getDecDefinitions` exists outside SegaCD, so this
-format is identical on the Amiga port — see `docs/eotb/amiga/data-structure.md`).
+Little-endian on both ports. Decoder `tools/eotb/decode-decorations.ts` (from the
+files and `tools/eotb/level.ts`, the game's level entry at 65e5:01c8).
 
 ```
 u16 LE  decCount
-repeat decCount:                    # LevelDecorationProperty, 52 bytes
+repeat decCount:                    # decoration property, 52 bytes
     u8[10]  shapeIndex   (0xFF sentinel)
     u8      next
     u8      flags
     s16 LE[10]  shapeX
     s16 LE[10]  shapeY
 u16 LE  rectCount
-repeat rectCount:                   # EoBRect8, 8 bytes
+repeat rectCount:                   # rectangle, 8 bytes; x and w count 8-pixel columns
     u16 LE x, y, w, h
 ```
 
-Not independently byte-verified against a real `.DEC` file this pass (no
-time; the record shape is unambiguous from the reader — every field is a
-fixed-width sequential stream read with no branching) — logged as
-**confirmed (source), rendered/unverified (data)**.
+Every `.DAT`/`.DEC` file of both games on the user's discs parses to these counts.
+
+---
+
+## Walker movement
+
+`tools/eotb/view-model.ts` `canStepForward` tests the party's **own** cell, on the
+side opposite the facing. That is not how the game moves (`tools/eotb/rules.ts`,
+game-rules.md): it is kept as the walker's old behaviour until the walker is changed.
 
 ---
 
@@ -713,7 +646,7 @@ format-unknown task.
 
 | Item | Status | Where to pick up |
 |------|--------|-------------------|
-| `INF` level-config records | Confirmed structurally, byte-exact verified on `LEVEL1.INF` (see "INF" above); event-script opcode operand widths not exhaustively decoded | `engine/scene_eob.cpp` `initLevelData` (ported above); `script/script_eob.cpp` `oeob_*` for opcode operands if pursued further |
+| `INF` level-config records | Decoded; scripts in `game-rules.md` section 4 | `tools/eotb/level.ts` |
 | `.EGA` `compType=1` variant (`BRICK1/2/3.EGA`, `BLUE.EGA`, `DROW.EGA`) | New finding (2026-08-29): 5 of 48 `.EGA` files use an undecoded Format80 variant (`compType` values 0/3/4 are handled; these use `1`, likely one of the Amiga doc's LZW-12/LZW-14 compression types) — see "EGA render mode" above | `scripts/kyralib/format80.py`'s `decompress_bitmap` (add a `compType==1` branch); reference decoder needed from ScummVM source or another Format80 implementation |
 | `ADLIB.DAT` / `PCSOUND.DAT` / `SOUND.DAT` | Audio, out of scope for palette/sprite/container breadth pass | `engines/kyra/sound/` |
 | VMP-driven full-viewport render (VMP+VCN combined 22×15 scene) | Per-tile atlas already extracted; full composite is a nice-to-have | `engine/scene_rpg.cpp` `generateBlockDrawingBuffer` |

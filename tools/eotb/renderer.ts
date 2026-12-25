@@ -1,91 +1,20 @@
 /**
- * Eye of the Beholder (Amiga) first-person view compositor.
+ * The first-person view of Eye of the Beholder: the backdrop, the walls and the wall decorations. Our own code.
  *
- * **Where this sits relative to `@seer-project/dungeon`'s slot-table
- * family (the hypothesis `docs/walker-map-format-future-decision.md`
- * asked to test):** the LOW-level raster primitive (`IndexedSurface`,
- * `blend: 'mask'` blitting) generalises to EOB fine and is reused
- * directly below. The HIGH-level `SlotTableFile`/`compositeDrawList`
- * schema does NOT fit cleanly: that schema assumes one whole pre-composed
- * piece per depth/lateral slot (`front:<lateral>:<depth>`), but EOB's
- * `.VMP` format is a **per-8x8-tile mosaic** -- each of the 25 fixed
- * screen positions (`decode-vmp.ts`'s `WALL_RENDER_SLOTS`) is itself
- * built from a small grid of individually-indexed tiles (`widthBlocks` x
- * `heightBlocks`, with a `skip` stride between VMP-array rows), not one
- * placeable image. Baking each (position, wallType) combination into a
- * pre-composed atlas frame ahead of time was considered and rejected: it
- * would just be this same per-tile loop run once at export time instead
- * of once per render, for no real benefit, since the tile blit here is
- * already cheap (25 positions x <=96 tiles worst case). So this renders
- * directly from the decoded `.VCN` tile array + `.VMP` index table every
- * frame, using `IndexedSurface.blit`'s `mask` blend (tile index 0 =
- * transparent, per `docs/eotb/amiga/eotb-vcn-spec.md` "A palette index of
- * 0 is treated as transparent") as the one piece of shared-package reuse.
+ * Walls follow the compositor of the DOS executable (`EOB.EXE`, overlay unit 679a routine 044b, and the tile drawer
+ * behind it), checked against that routine under Unicorn (`view_oracle/walls.py`, `__tests__/renderer.test.ts`):
+ * the view is a map of 22 x 15 tiles; the backdrop fills it (mirrored when x + y + facing is odd); each visible wall
+ * face then puts its tiles into a second map in a fixed order, a later face replacing an earlier one; a tile with the
+ * z bit shows the backdrop through its colour 0, any other wall tile is opaque. The faces shown (`decode-vmp.ts`
+ * slots) depend on doors and, for two wall numbers, on the level.
  *
- * Not modelled (documented gaps, not silent guesses): VMP's per-tile
- * `zMask` flag ("only draw onto transparent pixels below" -- an
- * intra-layer seam-avoidance hint, drawing every tile unconditionally in
- * strict back-to-front order gets visually close but isn't verified
- * pixel-identical); door open/closed state (the `.MAZ` wallType byte is
- * static per this pass, see `decode-maze.ts`'s module doc).
- *
- * **Wall decorations (`drawWallDecorations`, 2026-08-29 -- extended to
- * both roles this session): real, verified.** `EoBCoreEngine::
- * drawDecorations` (`engines/kyra/engine/scene_eob.cpp:667-716`, fetched
- * fresh and re-verified line-by-line this session, not trusted from
- * paraphrase) draws TWO roles per visible cell per frame: `i=0` ("Down",
- * the wall directly facing the viewer -- this project's `-south`-suffixed
- * slots) and `i=1` ("Right"/"Left", the side walls of cells further down
- * the corridor -- this project's `-east`/`-west` slots). Both are now
- * implemented in one unified pass over `resolved` (see `dsc-tables.ts`'s
- * module doc for the full source excerpt and derivation).
- *
- * **Corrects this session's own starting assumption**: the `ix<0`
- * flag-driven mirror-flip (`flg & 1 || (flg & 2 && _wllProcessFlag)`) is
- * gated `(i == 0) &&` in the real source -- i.e. it is a FRONT-role-only
- * mechanism, not a side-role one. Side-role mirroring instead comes for
- * free from `DSC_SHAPE_INDEX`'s own static sign at `i=1` (negative for
- * every `-west`-suffixed cell, positive for every `-east`-suffixed one --
- * see `dsc-tables.ts`); the `ix<0` mirrored-DRAW formula itself is
- * unconditional on `i`, only the extra flag-driven negation is
- * front-role-only.
- *
- * `_wllProcessFlag` (gating `flg & 2`) has no static source in this game
- * and is omitted rather than defaulted: a whole-corpus census of all 5
- * real `.DAT` files' `DecorationProperty.flags` (198 properties total)
- * found bit `0x02` set on **zero** records (`0x01`: 18/198 -- BRICK 10,
- * BLUE 3, DROW 1, GREEN 0, XANATHA 4; `0x04`: 21/198 -- BRICK 6, BLUE 4,
- * DROW 3, GREEN 2, XANATHA 6), so `flg & 2` cannot fire on any real EOB1
- * Amiga decoration and isn't modelled at all (not left in as dead
- * inert-by-default code). The `flags & 4` alternate-coordinate path
- * (`_dscShapeCoords`, `dsc-tables.ts`'s `DSC_SHAPE_COORDS`, 180 real
- * `kEoB1DscShapeCoordsAmiga` entries) IS real and DOES occur in the
- * corpus (the 21/198 count above) and is implemented, front-role only
- * (side role never reaches this branch -- see `dsc-tables.ts`).
- *
- * A shape's real pixel width for the mirrored-draw formula (`176 -
- * shapeX[shpIx] - (shapeData[2] << 3)` in the real source, where
- * `shapeData[2]<<3` is the shape's own encoded-header pixel width) is
- * substituted here with `rect.w`. `decodeDecorations` converts the on-disk
- * 8-px column units (`x`/`w`) to pixels (2026-11 correction: the old text
- * here said the raw values were already pixels, which drew every decoration
- * at 1/8 width), so `rect.w` is the pixel width `shapeData[2]<<3` names.
- *
- * What's real and verified: the `.DAT` decoration-property/rect format
- * (`decode-decorations.ts`, 0 residue against all 5 real files), which
- * decoration-load's `.CPS`/`.DAT` pair is active for a given wall-mapping
- * record (`decode-inf.ts`'s `resolveWallDecorationAssignments`, using
- * real interleaved record order -- not the file's simple presence), and
- * every table this rendering path reads (`DSC_SHAPE_INDEX`/`DSC_SHAPE_X`/
- * `DSC_SHAPE_COORDS`, all ScummVM's own literal Amiga-extracted
- * `create_kyradat` byte arrays). See `docs/eotb/amiga/data-structure.md`
- * § "Decoration overlays" (its 2026-11 correction: the earlier pixel-diff
- * "verification" there was circular and must be redone against the corrected units).
+ * Decorations are placed by the game's tables (`dsc-tables.ts`; `scene.ts` is the port of the game's own object
+ * pass). Unlike `scene.ts`, this draws them after all walls without the game's column clipping, which needs tables
+ * that are not held here.
  */
-import { IndexedSurface, type BlitSource } from '@seer-project/dungeon';
+import { IndexedSurface } from '@seer-project/dungeon';
 import type { VcnData } from './decode-vcn.ts';
-import type { VmpData, VmpTileRef } from './decode-vmp.ts';
-import { WALL_RENDER_SLOTS } from './decode-vmp.ts';
+import { WALL_RENDER_SLOTS, type VmpData, type VmpTileRef, type WallRenderSlot } from './decode-vmp.ts';
 import { resolveWallTypes, type Facing } from './view-model.ts';
 import type { MazeData } from './decode-maze.ts';
 import type { DecorationData } from './decode-decorations.ts';
@@ -95,196 +24,156 @@ import { DSC_SHAPE_INDEX, DSC_SHAPE_X, DSC_SHAPE_COORDS, CELL_LETTERS } from './
 
 export const VIEWPORT_W = 176;
 export const VIEWPORT_H = 120;
-const TILE = 8;
-const BACKDROP_W = 22;
 
-function tileSource(vcn: VcnData, ref: VmpTileRef): BlitSource {
-  const data = vcn.tiles[ref.tileIndex]!;
-  return { data, width: TILE, height: TILE, mask: maskFor(data) };
+const COLS = 22;
+const ROWS = 15;
+/** the view map type of the door walls */
+const DOOR_TYPE = 3;
+
+/** the order the game puts the faces in */
+const DRAW_ORDER = [
+  'A-east', 'G-west', 'B-east', 'F-west', 'C-east', 'E-west', 'B-south', 'F-south', 'C-south', 'E-south', 'D-south',
+  'H-east', 'L-west', 'I-east', 'K-west', 'I-south', 'K-south', 'J-south', 'M-east', 'O-west', 'M-south', 'O-south',
+  'N-south', 'P-east', 'Q-west',
+];
+const SLOTS = new Map(WALL_RENDER_SLOTS.map(s => [s.label, s]));
+
+/** side faces that give way to the door frame of the face across the view behind them */
+const DOOR_PARTNER: Record<string, string> = { 'B-east': 'C-south', 'F-west': 'E-south' };
+/** faces across the view that are left out when the wall is a door: a door shows only straight ahead */
+const NO_DOOR_FRONT = new Set(['B-south', 'F-south', 'C-south', 'E-south', 'I-south', 'K-south', 'M-south', 'O-south']);
+
+export interface ViewRules {
+  /** is this wall number a door? Default: its view map type is the door type */
+  door?: (wallIndex: number) => boolean;
+  /** the level number; without it the two level-dependent wall numbers are drawn like any other */
+  level?: number;
 }
 
-const maskCache = new WeakMap<Uint8Array, Uint8Array>();
-function maskFor(tile: Uint8Array): Uint8Array {
-  let mask = maskCache.get(tile);
-  if (!mask) {
-    mask = new Uint8Array(tile.length);
-    for (let i = 0; i < tile.length; i++) mask[i] = tile[i] === 0 ? 0 : 1;
-    maskCache.set(tile, mask);
-  }
-  return mask;
+/** wall numbers the two faces beside the party leave out on some levels */
+function hiddenByLevel(label: string, wall: number, level: number): boolean {
+  if (label !== 'P-east' && label !== 'Q-west') return false;
+  if (level >= 7 && level <= 9) return label === 'Q-west' && (wall === 23 || wall === 24);
+  return level > 3 && wall === (label === 'P-east' ? 24 : 23);
 }
 
-/** Draw the 22x15 backdrop (ceiling/floor), optionally horizontally mirrored per-cell (`docs/eotb/amiga/eotb-vmp-spec.md` "background is horizontally flipped when party.x & party.y & party.direction == 1"). */
-export function drawBackdrop(surface: IndexedSurface, vcn: VcnData, vmp: VmpData, xflip: boolean): void {
-  for (let bx = 0; bx < BACKDROP_W; bx++) {
-    const col = vmp.backdrop[xflip ? BACKDROP_W - 1 - bx : bx]!;
-    for (let by = 0; by < col.length; by++) {
-      const ref = col[by]!;
-      const mirror = ref.mirrorX !== xflip;
-      surface.blit(tileSource(vcn, ref), 0, 0, TILE, TILE, bx * TILE, by * TILE, mirror, 'mask');
-    }
-  }
-}
-
-/**
- * Draw one of the 25 fixed wall positions for a given wallType (1-6; 0 = no wall, caller should skip). A slot is
- * `widthBlocks` x `heightBlocks` tiles read row by row from the wall type's 431-entry run; `flipX` slots are the
- * mirror image (columns reversed, every tile's mirror bit inverted).
- *
- * Corrected 2026-12-25: the table had width and height exchanged and the mirror sense was inverted to compensate,
- * which drew fragments instead of walls (check: a straight corridor renders as one, `docs/eotb/remake-plan.md`).
- */
-export function drawWallSlot(surface: IndexedSurface, vcn: VcnData, vmp: VmpData, slotIndex: number, wallType: number): void {
-  if (wallType < 1 || wallType > 6) return;
-  const slot = WALL_RENDER_SLOTS[slotIndex]!;
-  const run = vmp.wallTiles[wallType - 1]!;
-  let offset = slot.baseOffset;
+/** every tile of a slot: screen column and row, entry of the wall run, and whether it is mirrored */
+function slotTiles(slot: WallRenderSlot, run: VmpTileRef[], put: (at: number, ref: VmpTileRef) => void) {
+  const left = slot.offsetInViewport % COLS;
+  const top = Math.floor(slot.offsetInViewport / COLS);
   for (let row = 0; row < slot.heightBlocks; row++) {
     for (let col = 0; col < slot.widthBlocks; col++) {
-      const blockIndex = slot.offsetInViewport + (slot.flipX ? slot.widthBlocks - 1 - col : col) + row * BACKDROP_W;
-      const xpos = blockIndex % BACKDROP_W;
-      const ypos = Math.floor(blockIndex / BACKDROP_W);
-      const ref = run[offset]!;
-      const mirror = ref.mirrorX !== slot.flipX;
-      surface.blit(tileSource(vcn, ref), 0, 0, TILE, TILE, xpos * TILE, ypos * TILE, mirror, 'mask');
-      offset++;
+      const from = slot.flipX ? slot.widthBlocks - 1 - col : col;
+      const ref = run[slot.baseOffset + row * (slot.widthBlocks + slot.skip) + from]!;
+      // a zero word leaves the cell as it was
+      if (!ref.tileIndex && !ref.mirrorX && !ref.zMask) continue;
+      put((top + row) * COLS + left + col, slot.flipX ? { ...ref, mirrorX: !ref.mirrorX } : ref);
     }
-    offset += slot.skip;
   }
 }
 
-/** A decoded decoration shape sheet -- one wallset-referenced `.CPS` file, 320x200 palette indices (`decode-cps.ts`'s `CpsImage.indices`, same shape). */
+/** the wall layer of the view: 22 x 15 entries, row by row, null where the backdrop shows */
+export function wallLayer(
+  maze: MazeData, x: number, y: number, facing: Facing, vmp: Pick<VmpData, 'wallTiles'>, wallTypeMap?: Uint8Array, rules: ViewRules = {},
+): (VmpTileRef | null)[] {
+  const faces = new Map(resolveWallTypes(maze, x, y, facing, wallTypeMap).map(r => [r.slot.label, r]));
+  const door = rules.door ?? ((wall: number) => (wallTypeMap ? wallTypeMap[wall] : wall) === DOOR_TYPE);
+  const layer: (VmpTileRef | null)[] = Array(COLS * ROWS).fill(null);
+  for (const label of DRAW_ORDER) {
+    let face = faces.get(label)!;
+    const wall = face.rawWallIndex;
+    if (wall === 0) continue;
+    const partner = DOOR_PARTNER[label];
+    if (partner) {
+      const behind = faces.get(partner)!;
+      if (door(behind.rawWallIndex)) face = behind;
+      else if (door(wall)) continue;
+    } else if (NO_DOOR_FRONT.has(label) && door(wall)) continue;
+    if (rules.level !== undefined && hiddenByLevel(label, wall, rules.level)) continue;
+    // view map types 1..6; a set of the second game may hold fewer
+    const run = vmp.wallTiles[face.wallType - 1];
+    if (run) slotTiles(SLOTS.get(label)!, run, (at, ref) => { layer[at] = ref; });
+  }
+  return layer;
+}
+
+function drawTile(surface: IndexedSurface, tiles: Uint8Array[], ref: VmpTileRef, at: number, seeThrough: boolean) {
+  const data = tiles[ref.tileIndex];
+  if (!data) throw new Error(`view: tile ${ref.tileIndex} of ${tiles.length}`);
+  const source = { data, width: 8, height: 8, mask: seeThrough ? data.map(v => (v ? 1 : 0)) : undefined };
+  surface.blit(source, 0, 0, 8, 8, (at % COLS) * 8, Math.floor(at / COLS) * 8, ref.mirrorX, seeThrough ? 'mask' : 'replace');
+}
+
+export function drawBackdrop(surface: IndexedSurface, vcn: Pick<VcnData, 'tiles'>, vmp: Pick<VmpData, 'backdrop'>, xflip: boolean): void {
+  for (let row = 0; row < ROWS; row++) {
+    for (let col = 0; col < COLS; col++) {
+      const ref = vmp.backdrop[xflip ? COLS - 1 - col : col]![row]!;
+      drawTile(surface, vcn.tiles, xflip ? { ...ref, mirrorX: !ref.mirrorX } : ref, row * COLS + col, false);
+    }
+  }
+}
+
+/** the entries `wallLayer` returns, onto a surface that holds the backdrop */
+export function drawWallLayer(surface: IndexedSurface, vcn: Pick<VcnData, 'tiles' | 'wallTiles'>, layer: (VmpTileRef | null)[]): void {
+  layer.forEach((ref, at) => {
+    if (ref) drawTile(surface, vcn.wallTiles ?? vcn.tiles, ref, at, ref.zMask);
+  });
+}
+
+/** one face on its own, over what the surface already holds */
+export function drawWallSlot(
+  surface: IndexedSurface, vcn: Pick<VcnData, 'tiles' | 'wallTiles'>, vmp: Pick<VmpData, 'wallTiles'>,
+  slotIndex: number, wallType: number,
+): void {
+  const slot = WALL_RENDER_SLOTS[slotIndex];
+  if (!slot) throw new Error(`drawWallSlot: no slot ${slotIndex}`);
+  const run = vmp.wallTiles[wallType - 1];
+  if (!run) return;
+  slotTiles(slot, run, (at, ref) => drawTile(surface, vcn.wallTiles ?? vcn.tiles, ref, at, ref.zMask));
+}
+
+/** a picture the decoration rectangles cut from: one palette index per pixel, 0 transparent */
 export interface DecorationSheet {
   width: number;
   height: number;
   indices: Uint8Array;
 }
 
-/**
- * Which `drawDecorations` role (`i` in the real source) a resolved slot's
- * label suffix belongs to -- `-south` is `i=0` (front/"Down"), `-east`/
- * `-west` are `i=1` (side/"Right"-or-"Left"). `null` for a slot with
- * neither suffix (shouldn't happen for real `WALL_RENDER_SLOTS` entries,
- * defensive only).
- */
-function decorationRole(label: string): 0 | 1 | null {
-  if (label.endsWith('-south')) return 0;
-  if (label.endsWith('-east') || label.endsWith('-west')) return 1;
-  return null;
-}
-
-/**
- * Draw both wall-decoration roles for one resolved pose --
- * `EoBCoreEngine::drawDecorations` (`engines/kyra/engine/scene_eob.cpp:
- * 667-716`), both `i=0` (front/"Down") and `i=1` (side/"Right"-or-"Left")
- * -- see this module's doc comment for the full derivation, the flag-flip
- * front-role-only correction, and the `_wllProcessFlag`/`flags & 4`
- * findings.
- *
- * A single pass over `resolved` (rather than two separate passes, one per
- * role) preserves `WALL_RENDER_SLOTS`'s existing back-to-front authoring
- * order across both roles combined -- that order already interleaves a
- * cell's `-east`/`-west` and `-south` slots correctly (e.g. `B-east`
- * before `B-south`), so no extra per-cell grouping is needed.
- *
- * `wallDecorations` is the level's `wallIndex -> {cpsFile, decIndex}`
- * table (`decode-inf.ts`'s `resolveWallDecorationAssignments`);
- * `decorations`/`sheets` are the active wall-set's decoration property/
- * rect table and decoded `.CPS` shape sheets (both from
- * `export-dungeon.ts`'s per-wall-set export).
- */
 export function drawWallDecorations(
   surface: IndexedSurface,
   resolved: ReturnType<typeof resolveWallTypes>,
   wallDecorations: Record<number, WallDecorationAssignment>,
   decorations: DecorationData,
   sheets: Record<string, DecorationSheet>,
+  /** (x + y + facing) & 1: front decorations with flag 2 are mirrored when it is set */
+  parity = 0,
 ): void {
-  for (const { slot, rawWallIndex, cellLetter } of resolved) {
-    const role = decorationRole(slot.label);
-    if (role === null) continue;
-    const cellIndex = CELL_LETTERS.indexOf(cellLetter);
-    if (cellIndex < 0) continue;
-    const assignment = wallDecorations[rawWallIndex];
-    if (!assignment) continue;
-    const sheet = sheets[assignment.cpsFile];
-    if (!sheet) continue;
-
-    const s = cellIndex * 2 + role;
-    const baseIx = DSC_SHAPE_INDEX[s];
-    if (baseIx === undefined) continue;
-
-    for (const prop of decorationChain(decorations, assignment.decIndex)) {
-      // `ix` is recomputed fresh from the static table for every chained
-      // property in the real source too (never accumulates across
-      // iterations) -- the front-role-only flag-driven negation
-      // (`_wllProcessFlag`'s `flags & 2` term omitted: never set in this
-      // corpus, see module doc) is the only per-property mutation.
-      let ix = baseIx;
-      if (role === 0 && prop.flags & 1) ix = -ix;
-      const shpIx = Math.abs(ix) - 1;
-      if (shpIx < 0 || shpIx > 9) continue; // degenerate (cellIndex,role) combo with no real depth-slot entry (e.g. G's side role) -- defensive, matches the shapeIndex==0xFFFF "nothing to draw" treatment below.
-
-      const shapeIdx = prop.shapeIndex[shpIx];
-      if (shapeIdx === undefined || shapeIdx === 0xffff) continue;
-      const rect = decorations.rects[shapeIdx];
-      if (!rect || rect.w === 0 || rect.h === 0) continue;
-
-      let x = 0;
-      if (role === 0) {
-        if (prop.flags & 4) {
-          x += DSC_SHAPE_COORDS[cellIndex * 10 + 8]!; // (cellIndex*5+4)<<1, see dsc-tables.ts.
-        } else {
-          x += DSC_SHAPE_X[cellIndex]!;
-        }
-      }
-      // else (role===1): x stays 0 -- side-role placement carries no
-      // per-cell translation, it's entirely the property's own shapeX.
-
-      let mirror = false;
-      if (ix < 0) {
-        x += VIEWPORT_W - prop.shapeX[shpIx]! - rect.w;
-        mirror = true;
-      } else {
-        x += prop.shapeX[shpIx]!;
-      }
-      const finalX = x;
-      const finalY = prop.shapeY[shpIx]!;
-      const src: BlitSource = {
-        data: sheet.indices,
-        width: sheet.width,
-        height: sheet.height,
-        mask: maskForRegion(sheet, rect.x, rect.y, rect.w, rect.h),
-      };
-      surface.blit(src, rect.x, rect.y, rect.w, rect.h, finalX, finalY, mirror, 'mask');
+  const masks = new Map<DecorationSheet, Uint8Array>();
+  for (const face of resolved) {
+    const assigned = wallDecorations[face.rawWallIndex];
+    const sheet = assigned && sheets[assigned.cpsFile];
+    if (!assigned || !sheet) continue;
+    const cell = CELL_LETTERS.indexOf(face.cellLetter);
+    const front = face.slot.label.endsWith('south');
+    const index = DSC_SHAPE_INDEX[2 * cell + (front ? 0 : 1)]!;
+    if (!index) continue;
+    let mask = masks.get(sheet);
+    if (!mask) masks.set(sheet, mask = sheet.indices.map(v => (v ? 1 : 0)));
+    const source = { data: sheet.indices, width: sheet.width, height: sheet.height, mask };
+    for (const record of decorationChain(decorations, assigned.decIndex)) {
+      const flags = front ? record.flags : 0;
+      const signed = flags & 1 || (flags & 2 && parity) ? -index : index;
+      const k = Math.abs(signed) - 1;
+      const rect = decorations.rects[record.shapeIndex[k]!];
+      if (!rect) continue;
+      const mirrored = signed < 0;
+      let x = mirrored ? VIEWPORT_W - record.shapeX[k]! - rect.w : record.shapeX[k]!;
+      if (front) x += flags & 4 ? DSC_SHAPE_COORDS[cell * 10 + 8]! : DSC_SHAPE_X[cell]!;
+      surface.blit(source, rect.x, rect.y, rect.w, rect.h, x, record.shapeY[k]!, mirrored, 'mask');
     }
   }
 }
 
-const decorationMaskCache = new WeakMap<Uint8Array, Map<string, Uint8Array>>();
-/** Palette index 0 = transparent, same convention as `maskFor` above -- built once per (sheet, rect) and cached, since the same rect is redrawn every pose. */
-function maskForRegion(sheet: DecorationSheet, rx: number, ry: number, rw: number, rh: number): Uint8Array {
-  let byRect = decorationMaskCache.get(sheet.indices);
-  if (!byRect) {
-    byRect = new Map();
-    decorationMaskCache.set(sheet.indices, byRect);
-  }
-  const key = `${rx},${ry},${rw},${rh}`;
-  let mask = byRect.get(key);
-  if (!mask) {
-    mask = new Uint8Array(sheet.width * sheet.height);
-    for (let row = 0; row < rh; row++) {
-      for (let col = 0; col < rw; col++) {
-        const idx = (ry + row) * sheet.width + (rx + col);
-        mask[idx] = sheet.indices[idx] === 0 ? 0 : 1;
-      }
-    }
-    byRect.set(key, mask);
-  }
-  return mask;
-}
-
-/** Render one full pose (backdrop + all populated wall slots, farthest-first) onto a fresh viewport-sized surface. `wallTypeMap` is the level's real `rawWallIndex -> vmpIndex` table (`decode-inf.ts`'s `buildWallTypeMap`). Decoration overlay params are optional -- omit to render walls only (unchanged pre-decoration behaviour). */
 export function renderView(
   maze: MazeData,
   x: number,
@@ -298,16 +187,15 @@ export function renderView(
     decorations: DecorationData;
     sheets: Record<string, DecorationSheet>;
   },
+  rules?: ViewRules,
 ): IndexedSurface {
   const surface = new IndexedSurface(VIEWPORT_W, VIEWPORT_H);
-  surface.clear(0);
-  const xflip = (x & y & facing) === 1;
-  drawBackdrop(surface, vcn, vmp, xflip);
-  const resolved = resolveWallTypes(maze, x, y, facing, wallTypeMap);
-  // WALL_RENDER_SLOTS is already authored back-to-front (A-G, then H-L, then M-O, then P/Q last).
-  resolved.forEach(({ wallType }, i) => drawWallSlot(surface, vcn, vmp, i, wallType));
+  const parity = (x + y + facing) & 1;
+  drawBackdrop(surface, vcn, vmp, parity === 1);
+  drawWallLayer(surface, vcn, wallLayer(maze, x, y, facing, vmp, wallTypeMap, rules));
   if (decorationParams) {
-    drawWallDecorations(surface, resolved, decorationParams.wallDecorations, decorationParams.decorations, decorationParams.sheets);
+    const { wallDecorations, decorations, sheets } = decorationParams;
+    drawWallDecorations(surface, resolveWallTypes(maze, x, y, facing, wallTypeMap), wallDecorations, decorations, sheets, parity);
   }
   return surface;
 }

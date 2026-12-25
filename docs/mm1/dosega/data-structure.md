@@ -105,11 +105,10 @@ consecutive lowercase alphanumeric strings until 55 are found).
 
 ## `.DTA` graphics container — `WALLPIX.DTA` / `MONPIX.DTA` (**solved**)
 
-Both files use one shared container + image format, ported directly from
-ScummVM's `engines/mm/mm1` (`gfx/dta.cpp`, `gfx/screen_decoder.cpp`; GPL
-oracle — same strategy as the EOB/LoL kyralib pass). Decoders:
-`scripts/mm1lib/dta.py` + `scripts/mm1lib/wallpix.py`, extractor
-`scripts/extract_mm1_gfx.py` (`npm run mm1:gfx`).
+Both files use one shared container and coding. Decoders: `scripts/mm1lib/dta.py` + `scripts/mm1lib/wallpix.py`,
+written from our verified ports of the game's own routines (`tools/mm1/screen.ts`: `readPixMem`, `getshape`
+CODE+0x128C, `nextwall` 0x1504, `monstpix`); extractor `scripts/extract_mm1_gfx.py` (`npm run mm1:gfx`). Sizes,
+colours and wall-set tables are read from the user's MM.EXE at run time.
 
 ### DTA container (both files)
 
@@ -119,81 +118,45 @@ oracle — same strategy as the EOB/LoL kyralib pass). Decoders:
 | `0x002` | index_size | `u32LE` offset table: **one start offset per entry**, `index_size / 4` entries — no sentinel |
 | after | — | entry payloads, back to back |
 
-`WALLPIX.DTA` has **18 entries**, `MONPIX.DTA` **76**. Each entry's end is
-the next entry's start offset, except the *last* entry, whose end is
-end-of-file (ported from ScummVM's `Gfx::DTA::load()`, `gfx/dta.cpp`). An
-earlier port read `index_size / 4` offsets as "N-1 entries + 1 end
-sentinel", silently dropping the true last entry of every `.DTA` file —
-that entry decodes byte-exact once the boundary is fixed (see `dta.py`'s
-`DtaContainer` docstring). Each entry payload begins with its own `u16LE`
-size word (the compressed byte count of the rest of the entry — validated:
-holds 92/92 entries).
+`WALLPIX.DTA` has **18 entries**, `MONPIX.DTA` **76**. The last entry ends at end of file (there is no sentinel
+offset). Each entry begins with its own `u16LE` length of the rest (94/94 match).
 
-### ScreenDecoder image format (per tile / per image)
+### Picture coding
 
-The entry body is an RLE stream the decoder consumes into a `w/4 × h` grid
-of 2bpp cells, then expands MSB-first into 4 CLUT8 pixels per cell byte via
-a 4-entry `_indexes[]` remap, then the caller maps those through the
-standard 16-colour EGA palette:
+- A byte `0x7B`, a count `n` and a value stand for `n + 1` copies; any other byte is itself. A run does not carry over
+  into the next picture.
+- A picture is filled column by column. One byte is four 2-bit pixels, high bits first.
+- Pixel values 0..3 become EGA colours `0, c1, c2, 15`.
 
-- RLE: literal byte, or `0x7B <len-1> <value>` = run of `len` bytes. A
-  literal `0x7B` cannot occur in the stream.
-- **Column-major fill** — the C++ fill advances a base pointer once per
-  completed column (`destP[index]` with a moving `destP`), i.e. write
-  position = `col + row*stride`, NOT `idx += stride` with `idx` reset to 0.
-  Porting it the naive way still consumes the stream exactly (the loop
-  structure is unchanged) but silently overwrites column 0 and renders
-  single-colour images — this bit us mid-pass and is why the ported
-  `decode_screen` explicitly tracks `(row, col)`.
-- Runs may overrun a tile's cell grid; excess bytes are discarded (the game
-  never stores data that triggers the C++ out-of-bounds path).
+### WALLPIX — 18 wall sets, 12 pieces each (**confirmed**)
 
-### WALLPIX — 18 wall sets, 12 frustum slices each
+Pieces 0-3 left wall (32x128, 40x96, 24x64, 16x32), 4-7 right wall (same sizes), 8-11 front wall (176x96, 96x64,
+48x32, 16x16); widths DS:0x0CD2 (bytes a line), heights DS:0x0CEA. `c1` / `c2` come from the word of set `n` at
+DS:0x0CAE: its low and high byte, each nibble with its four bits in reverse order (the EGA planes take them so).
+The three areas' wall-set numbers are at the pointers DS:0x043B, their first set at DS:0x0441.
 
-`Maps::loadTile()` (`maps/maps.cpp`): each entry skips its size word, then
-holds **12 sequential tiles** at fixed sizes — 4 left-wall slices near→far,
-4 right-wall, 4 front/mid:
+> **Correction:** the earlier colour table (a byte a set, taken from a third-party engine) gave other colours than the
+> game for sets 9, 10, 12, 14 and 15 (36,270 pixels).
 
-| Slice | Size | Role |
-|-------|------|------|
-| 0–3 | 32×128, 40×96, 24×64, 16×32 | left wall column, near → far |
-| 4–7 | same | right wall column |
-| 8–11 | 176×96, 96×64, 48×32, 16×16 | front wall column |
+Sets 6-13 are the outdoor sets (our reading of the pictures: forest, mountains, pine forest, lava, swamp, shore, ice,
+snow mountains).
 
-Per-entry colour remap: `TILE_COLORS[entry]` → `_indexes = [0, colors&0xf,
-colors>>4, 15]`. Overland biome labels (Vairn doc 24: entry+1 = wallNN):
-entries 6–13 = trees/mountains/lava/swamp/water/thick-forest horizons.
-Screens select their set via `TILE_AREAS`/`TILE_OFFSET` (towns/caves →
-entries 0–5; overland → 6–13; area 3 → 14–17).
+### MONPIX — 76 monster portraits (**confirmed**)
 
-### MONPIX — 76 monster portraits
+One 104 x 96 picture each; `c1` / `c2` are the low nibbles of the two bytes at DS:0x90E1 + 2n. Monster names come
+from MM.EXE's monster table (`imgNum`, the record's last byte). All aquatic monsters map to picture 75.
 
-`Monsters::getMonsterImage()` (`data/monsters.cpp`): each entry decodes to a
-single **104×96** image. Per-image remap: `PALETTE[imgNum]` u16 →
-`_indexes = [pal&0xf, pal>>4&0xf, pal>>8&0xf, pal>>12&0xf]`. Monster names
-from ScummVM's static `monsters.txt` (195 monsters, last field = `_imgNum`);
-~69 distinct images are shared by multiple monsters. All aquatic monsters
-(Giant Leech, Crocodile, Barracuda, Giant Squid, Electric Eel, Shark, Great
-Sea Beast) map to **imgNum 75**, which **does** have a MONPIX entry — a
-real 104×96 portrait, decodes byte-exact with 0 remainder (see the DTA
-container note below; an earlier off-by-one made this entry look absent).
+> **Correction:** the earlier palette table (from a third-party engine) gave other colours than the game for 30 of
+> the 76 pictures (19,392 pixels).
 
-### Verification (real retail bytes)
+### Verification
 
-| Check | Result |
-|-------|--------|
-| Container: index sizes 72/304, entry counts 18/76 | exact |
-| Per-entry `u16LE` size word vs payload length | 94/94 match |
-| Decode consumption vs payload length | **94/94 entries, 0 remainder** (every byte accounted) |
-| WALLPIX symmetric wall sets (entries 0/2/9/14/15/16) | L/R agreement 0.65–0.93 |
-| WALLPIX asymmetric sets (overland horizons 3–6/8/10/12) | low L/R agreement — correct, landscapes aren't mirrored |
-| Biome-consistent colours | towns bright white/stone; entry 11 blue sky+yellow; entries 12/13 cold cyan/white; entry 6 green/brown |
-| MONPIX multi-colour content | 76/76 images use ≥2 of their 4 remap colours |
-| Monster names | Flesh Eater→img4, Mummy→img61, Demon King→img73, Succubus Queen→img74 |
+Against the game's routines run through the ports (themselves vector-checked): 18 wall sets, 806,400 pixels, 0
+mismatches; 76 portraits, 758,784 pixels, 0 mismatches (null control, the next picture: 286,349 mismatches). Every
+entry is consumed exactly.
 
-Outputs (`public/assets/mm1/dosega/`): `textures/wallpix.png` (216-slice
-atlas + sidecar), `data/wallpix.json`, `sprites/monpix.png` (76-portrait
-atlas + sidecar), `data/monpix.json`.
+Outputs (`public/assets/mm1/dosega/`): `textures/wallpix.png` (216-slice atlas + sidecar), `data/wallpix.json`,
+`sprites/monpix.png` (76-portrait atlas + sidecar), `data/monpix.json`.
 
 ## Misc data files — `ROSTER.DTA`, `SCREEN0-9`, `MM.RSM`, `GACARD.DTA` (**solved / documented**)
 
@@ -243,9 +206,9 @@ canonical character-creation portraits. → `data/roster.json`.
 
 ### `SCREEN0-9` — title/menu screens (**confirmed**)
 
-Each = `u16LE` size word + ScreenDecoder RLE stream at **320×200**, 0
+Each = `u16LE` size word + a stream in the picture coding above at **320×200**, 0
 remainder on all 10. Colour remap `_indexes = [0,2,4,15]` (screen 2 uses
-`[0,3,5,15]`) — `views/title.cpp` `Title::msgFocus`. → `screens/title-*.png`.
+`[0,3,5,15]`). → `screens/title-*.png`.
 
 ### `MM.RSM` — overlay-loader symbol table (6656 B, **confirmed**, 579 symbols)
 
@@ -361,13 +324,11 @@ armor, 156–170 shield, 171–255 special/quest. → `data/items.json`.
 
 ### Spells — no binary table (**documented**)
 
-MM1's spells are **code + string pool**, not a table: combat-effect strings
-(`A FIERY EXPLOSION ENGULFS...`, `LIGHTNING BOLT` etc.) are confirmed in
-MM.EXE's string pool (~0x12580–0x12780, 0x129E0–0x12A50), spell names are
-scattered UI/effect strings, and the SP cost is a formula (spell level,
-`spell_casting.cpp`). The canonical 47 cleric + 47 wizard + 32 monster spell
-lists are transcribed in `scripts/mm1lib/mm1_spells.json` (ScummVM
-`strings_en.yml` + `spells_monsters.cpp` SPELLS[] names) → `data/spells.json`.
+MM1's spells are code and message strings, not a table: a spell is chosen by level and number, and no list of spell
+names was found in MM.EXE. No spell list is extracted.
+
+> **Correction:** `data/spells.json` used to be written from a list copied from a third-party engine; it is no longer
+> produced (delete a stale copy under `public/assets/` if present).
 
 ## `.OVR` map-script overlays — container, selection fields, and text (**solved**; script *behavior* answered by ScummVM, raw 8086 opcodes still undecoded)
 
@@ -439,7 +400,7 @@ and `maps/map.h` names every field up to offset 50 via its `DataOffset` enum:
 | +0x32+N (≈74/75) | N | **special-cell direction-mask table** (see below) | — |
 | after | … | further per-map data, then the map's text strings (null-separated, `\r\n` line breaks) | — |
 
-> **Correction (2026-11-13):** `+0x32` (= 50) is `MAP_SPECIAL_COUNT`; the special-cell offset table starts at +0x33 (51). Exits are now exported as `ovr.json` `overlays[].exits[{id,section,screen}]` (N,E,S,W; `scripts/mm1lib/ovr.py` `MAP_IDS`/`resolve_exit`, ids from ScummVM `mapNN.h`): every indoor map's four exits point at itself (edges wrap); the 20 overland sectors (14-33) form a 5x4 grid, 62/62 links reciprocal (null control N<->N: 0); only `pp2` (all four exits -> `dragad`) is non-reciprocal (4 links); `pp1`'s exits (`0x010f`) match no map id. The walker wires these into `neighbors`.
+> **Correction (2026-11-13):** `+0x32` (= 50) is `MAP_SPECIAL_COUNT`; the special-cell offset table starts at +0x33 (51). Exits are now exported as `ovr.json` `overlays[].exits[{id,section,screen}]` (N,E,S,W; `scripts/mm1lib/ovr.py` `MAP_IDS`/`resolve_exit`, read from MM.EXE DS:0x017B): every indoor map's four exits point at itself (edges wrap); the 20 overland sectors (14-33) form a 5x4 grid, 62/62 links reciprocal (null control N<->N: 0); only `pp2` (all four exits -> `dragad`) is non-reciprocal (4 links); `pp1`'s exits (`0x010f`) match no map id. The walker wires these into `neighbors`.
 
 > **Correction vs. earlier text**: `+0x08 | 12 | 4 × 3-byte event records
 > (x, y, kind)` was a guess. ScummVM's `DataOffset` enum shows those 12

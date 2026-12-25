@@ -6,22 +6,20 @@ portraits) to `public/assets/mm1/dosega/`.
 Usage: python3 scripts/extract_mm1_gfx.py [dataDir]
 
 `dataDir` defaults to `data/mm1/dosega` (GOG DOS install). The decoders are
-direct ports of ScummVM's `engines/mm/mm1` loaders (see `scripts/mm1lib/dta.py`
-and `docs/mm1/dosega/data-structure.md` for the format spec and the
-verification evidence).
+`scripts/mm1lib/` (from the game's own routines); colours, sizes and monster
+names are read from the user's MM.EXE in the same directory.
 
 Outputs:
   textures/wallpix.png + .json  — shelf-packed atlas of all 216 frustum slices
                                   (18 entries x 12), frames wallNN_<role><d>
   data/wallpix.json             — per-entry colours, biome labels, slice rects
   sprites/monpix.png + .json    — 76 monster portraits (104x96) grid atlas,
-                                  named by img number + ScummVM monster names
+                                  named by img number + the game's monster names
   data/monpix.json              — per-image palettes + all monster names
 """
 from __future__ import annotations
 
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -33,22 +31,16 @@ from PIL import Image  # noqa: E402
 from mm1lib.dta import EGA_RGB  # noqa: E402
 from mm1lib.wallpix import SLICE_ROLES, decode_monpix, decode_wallpix  # noqa: E402
 from bclib.paths import write_manifest, write_platform_index  # noqa: E402
+from extract_mm1_tables import decode_monsters  # noqa: E402
 
 ATLAS_MAX_W = 1024
 
 
-def parse_monster_names(path: Path) -> dict[int, list[str]]:
-    """ScummVM `monsters.txt`: name + 16 comma fields, the last is `_imgNum`."""
+def monster_names(data_dir: Path) -> dict[int, list[str]]:
+    """Picture number -> the names of the monsters that use it, from MM.EXE's monster table (written there in capitals)."""
     img_to_names: dict[int, list[str]] = {}
-    for line in path.read_text(errors='replace').splitlines():
-        m = re.match(r'"([^"]*)"\s*,(.*)', line)
-        if not m:
-            continue
-        name = m.group(1).rstrip()
-        vals = [int(v.strip()) for v in m.group(2).split(',')]
-        if not vals:
-            continue
-        img_to_names.setdefault(vals[-1], []).append(name)
+    for monster in decode_monsters((data_dir / 'MM.EXE').read_bytes()):
+        img_to_names.setdefault(monster['imgNum'], []).append(monster['name'].title())
     return img_to_names
 
 
@@ -112,7 +104,7 @@ def main() -> None:
 
     # ---------- MONPIX: 76 monster portraits at 104x96 ----------
     mon = decode_monpix(data_dir / 'MONPIX.DTA')
-    names = parse_monster_names(REPO / 'scripts' / 'mm1lib' / 'mm1_monsters.txt')
+    names = monster_names(data_dir)
     mw, mh = mon['width'], mon['height']
     mcols = 10
     mrows = (len(mon['images']) + mcols - 1) // mcols

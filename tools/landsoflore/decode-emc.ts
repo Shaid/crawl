@@ -1,170 +1,99 @@
 /**
- * Lands of Lore `LEVELn.INI` EMC2 script bytecode disassembler --
- * `docs/landsoflore/TODO.md`'s `lol-text-script-data` row: the `TEXT`/
- * `ORDR` string-pool and function-order chunks are already decoded
- * (`decode-ini.ts`); this decodes the `DATA` chunk, the actual bytecode,
- * into readable mnemonics. Ported directly from ScummVM's real
- * interpreter source, not guessed:
+ * Disassembler for the script files (`FORM EMC2`: `.INF`, `.INI`) of Lands of Lore.
  *
- * - Container + per-chunk byte order: `engines/kyra/script/script.cpp`
- *   `EMCInterpreter::callback` -- `DATA`/`ORDR` are big-endian `u16` arrays
- *   (`READ_BE_UINT16`), consistent with `decode-ini.ts`'s already-verified
- *   BE `TEXT` chunk size prefix. `DATA`'s own chunk starts with a BE `u32`
- *   size, same convention as `TEXT`.
- * - Per-instruction decode: `EMCInterpreter::run` (`script.cpp:187-219`).
- *   One BE `u16` `code` per instruction:
- *     `opcode = (code >> 8) & 0x1F`
- *     `code & 0x8000` -> opcode forced to 0 (`jmp`), `param = code & 0x7FFF`
- *     `code & 0x4000` -> `param = (int8)code` (sign-extended low byte)
- *     `code & 0x2000` -> `param` = the *next* BE `u16` word (wide immediate)
- *     else            -> `param = 0`
- *   19 opcodes (0-18), all generic/shared across every Kyra-engine game
- *   (jmp, setRetValue, pushRetOrPos, push, push, pushReg, pushBPNeg,
- *   pushBPAdd, popRetOrPos, popReg, popBPNeg, popBPAdd, addSP, subSP,
- *   sysCall, ifNotJmp, negate, eval, setRetAndJmp) -- `EMCInterpreter`'s
- *   constructor, `script.cpp:29-56`.
- * - `sysCall`'s `param` indexes a 190-entry, LOL-specific table of named
- *   engine callbacks -- `LoLEngine::setupOpcodeTable`, `engines/kyra/
- *   script/script_lol.cpp:2682-2875` (the exact `Opcode(olol_*)`/
- *   `OpcodeUnImpl()` push order = the syscall ID). Extracted verbatim
- *   below, including the real `OpcodeUnImpl()` gaps (ids 5, 23, 41, 42,
- *   64, 65, 75, 116, 117, 124, 142, 143, 147, 159, 160 -- reserved slots
- *   the game never wired up, not gaps in this port's own extraction).
+ * Our own code, from the game's interpreter in the retail DOS `MAIN.EXE` (offsets are file offsets): the loader at
+ * 0x12B94 (chunks `TEXT`, `ORDR`, `DATA`) and the step function at 0x12F20 with its table of 19 operations at 0x133C6
+ * and of 18 binary operators at 0x133A2. The names below are ours. The instruction split is checked against the game's
+ * own code (`emc_oracle.py`, vectors/emc-decode.json); what each operation does is read from the code, not run.
  *
- * This disassembles control flow and named engine calls; it does not
- * *execute* scripts (no stack/register/branch simulation) -- turning this
- * into a real interpreter, if ever wanted, is separate follow-on work.
+ * `DATA` is a list of big-endian words. The top bit set: a jump to the word number in the other 15 bits. Otherwise bits
+ * 8..12 are the operation and its parameter is the signed low byte (bit 14), else the next word (bit 13), else 0.
+ * Code positions, in jumps and in `ORDR` (one start per function, 0xFFFF for none; the first word at the start is
+ * skipped), count words.
+ *
+ * The stack holds 100 words and grows downwards, with 30 variables beside it. A call to a function of the game's own
+ * (operation 14) names it by number only: what the numbers do has not been worked out.
  */
 
-const GENERIC_OPCODES = [
-  'jmp', 'setRetValue', 'pushRetOrPos', 'push', 'push', 'pushReg',
-  'pushBPNeg', 'pushBPAdd', 'popRetOrPos', 'popReg', 'popBPNeg', 'popBPAdd',
-  'addSP', 'subSP', 'sysCall', 'ifNotJmp', 'negate', 'eval', 'setRetAndJmp',
+/** names of the game's native functions: none has been derived, so calls stay numbers */
+export const LOL_SYSCALLS: (string | null)[] = [];
+
+const MNEMONICS = [
+  'jump',            // 0: continue at word `param`
+  'set_result',      // 1: result = param
+  'push_result',     // 2: param 0: push the result; 1: push the return position and the frame (start of a call)
+  'push',            // 3: push param
+  'push',            // 4: the same code as 3
+  'push_var',        // 5: push variable `param`
+  'push_local',      // 6: push frame word `param` below the saved frame
+  'push_arg',        // 7: push argument `param` (1 = first above the frame)
+  'pop',             // 8: param 0: result = pop; 1: return from a call
+  'pop_var',         // 9
+  'pop_local',       // 10
+  'pop_arg',         // 11
+  'drop',            // 12: discard `param` words
+  'reserve',         // 13: make room for `param` words
+  'call',            // 14: result = native function (param & 0xFF)
+  'jump_if_zero',    // 15: pop; if zero continue at word (param & 0x7FFF)
+  'unary',           // 16: param 0 not, 1 negate, 2 complement
+  'binary',          // 17: pop right, pop left: and or eq ne lt le gt ge add sub mul div shr shl band bor mod xor
+  'leave',           // 18: result = pop, then return
 ] as const;
 
-/** `LoLEngine::setupOpcodeTable` push order, `script_lol.cpp:2682-2875` -- index = syscall id. `null` = a real `OpcodeUnImpl()` slot (reserved, never implemented by the game). */
-export const LOL_SYSCALLS: (string | null)[] = [
-  'olol_setWallType', 'olol_getWallType', 'olol_drawScene', 'olol_rollDice',
-  'olol_moveParty', null, 'olol_delay', 'olol_setGameFlag',
-  'olol_testGameFlag', 'olol_loadLevelGraphics', 'olol_loadBlockProperties', 'olol_loadMonsterShapes',
-  'olol_deleteHandItem', 'olol_allocItemPropertiesBuffer', 'olol_setItemProperty', 'olol_makeItem',
-  'olol_placeMoveLevelItem', 'olol_createLevelItem', 'olol_getItemPara', 'olol_getCharacterStat',
-  'olol_setCharacterStat', 'olol_loadLevelShapes', 'olol_closeLevelShapeFile', null,
-  'olol_loadDoorShapes', 'olol_initAnimStruct', 'olol_playAnimationPart', 'olol_freeAnimStruct',
-  'olol_getDirection', 'olol_characterSurpriseFeedback', 'olol_setMusicTrack', 'olol_setSequenceButtons',
-  'olol_setDefaultButtonState', 'olol_checkRectForMousePointer', 'olol_clearDialogueField', 'olol_setupBackgroundAnimationPart',
-  'olol_startBackgroundAnimation', 'olol_fadeToBlack', 'olol_fadePalette', 'olol_loadBitmap',
-  'olol_stopBackgroundAnimation', null, null, 'olol_getGlobalScriptVar',
-  'olol_setGlobalScriptVar', 'olol_getGlobalVar', 'olol_setGlobalVar', 'olol_triggerDoorSwitch',
-  'olol_checkEquippedItemScriptFlags', 'olol_setDoorState', 'olol_updateBlockAnimations', 'olol_assignLevelDecorationShape',
-  'olol_resetBlockShapeAssignment', 'olol_copyRegion', 'olol_initMonster', 'olol_fadeClearSceneWindow',
-  'olol_fadeSequencePalette', 'olol_redrawPlayfield', 'olol_loadNewLevel', 'olol_getNearestMonsterFromCharacter',
-  'olol_dummy0', 'olol_loadMonsterProperties', 'olol_battleHitSkillTest', 'olol_inflictDamage',
-  null, null, 'olol_moveMonster', 'olol_setupDialogueButtons',
-  'olol_giveTakeMoney', 'olol_checkMoney', 'olol_setScriptTimer', 'olol_createHandItem',
-  'olol_playAttackSound', 'olol_addRemoveCharacter', 'olol_giveItem', null,
-  'olol_loadTimScript', 'olol_runTimScript', 'olol_releaseTimScript', 'olol_initSceneWindowDialogue',
-  'olol_restoreAfterSceneWindowDialogue', 'olol_getItemInHand', 'olol_checkMagic', 'olol_giveItemToMonster',
-  'olol_loadLangFile', 'olol_playSoundEffect', 'olol_processDialogue', 'olol_stopTimScript',
-  'olol_getWallFlags', 'olol_changeMonsterStat', 'olol_getMonsterStat', 'olol_releaseMonsterShapes',
-  'olol_playCharacterScriptChat', 'olol_update', 'olol_playEnvironmentalSfx', 'olol_healCharacter',
-  'olol_drawExitButton', 'olol_loadSoundFile', 'olol_playMusicTrack', 'olol_deleteMonstersFromBlock',
-  'olol_countBlockItems', 'olol_characterSkillTest', 'olol_countAllMonsters', 'olol_playEndSequence',
-  'olol_stopPortraitSpeechAnim', 'olol_setPaletteBrightness', 'olol_calcInflictableDamage', 'olol_getInflictedDamage',
-  'olol_checkForCertainPartyMember', 'olol_printMessage', 'olol_deleteLevelItem', 'olol_calcInflictableDamagePerItem',
-  'olol_distanceAttack', 'olol_removeCharacterEffects', 'olol_checkInventoryFull', 'olol_moveBlockObjects',
-  null, null, 'olol_addSpellToScroll', 'olol_playDialogueText',
-  'olol_playDialogueTalkText', 'olol_checkMonsterTypeHostility', 'olol_setNextFunc', 'olol_dummy1',
-  null, 'olol_suspendMonster', 'olol_setScriptTextParameter', 'olol_triggerEventOnMouseButtonClick',
-  'olol_printWindowText', 'olol_countSpecificMonsters', 'olol_updateBlockAnimations2', 'olol_checkPartyForItemType',
-  'olol_blockDoor', 'olol_resetTimDialogueState', 'olol_getItemOnPos', 'olol_removeLevelItem',
-  'olol_savePage5', 'olol_restorePage5', 'olol_initDialogueSequence', 'olol_restoreAfterDialogueSequence',
-  'olol_setSpecialSceneButtons', 'olol_restoreButtonsAfterSpecialScene', null, null,
-  'olol_prepareSpecialScene', 'olol_restoreAfterSpecialScene', 'olol_assignCustomSfx', null,
-  'olol_findAssignedMonster', 'olol_checkBlockForMonster', 'olol_crossFadeRegion', 'olol_calcCoordinatesAddDirectionOffset',
-  'olol_resetPortraitsAndDisableSysTimer', 'olol_enableSysTimer', 'olol_checkNeedSceneRestore', 'olol_getNextActiveCharacter',
-  'olol_paralyzePoisonCharacter', 'olol_drawCharPortrait', 'olol_removeInventoryItem', null,
-  null, 'olol_getAnimationLastPart', 'olol_assignSpecialGuiShape', 'olol_findInventoryItem',
-  'olol_restoreFadePalette', 'olol_calcNewBlockPosition', 'olol_getSelectedCharacter', 'olol_setHandItem',
-  'olol_drinkBezelCup', 'olol_changeItemTypeOrFlag', 'olol_placeInventoryItemInHand', 'olol_castSpell',
-  'olol_pitDrop', 'olol_increaseSkill', 'olol_paletteFlash', 'olol_restoreMagicShroud',
-  'olol_dummy1', 'olol_disableControls', 'olol_enableControls', 'olol_shakeScene',
-  'olol_gasExplosion', 'olol_calcNewBlockPosition', 'olol_crossFadeScene', 'olol_updateDrawPage2',
-  'olol_setMouseCursor', 'olol_characterSays', 'olol_queueSpeech', 'olol_getItemPrice',
-  'olol_getLanguage', 'olol_dummy0',
-];
-
 export interface EmcInstruction {
-  /** Byte offset within the DATA chunk's payload (word-address * 2), matching jmp target units. */
+  /** word number in `DATA` */
   offset: number;
   opcode: number;
   mnemonic: string;
+  /** the low byte is signed; a parameter word and a jump target are not */
   param: number;
-  /** Resolved syscall name, only set when mnemonic === 'sysCall'. */
   syscall?: string;
 }
 
-function findChunk(data: Uint8Array, tag: string): Uint8Array {
-  const [a, b, c, d] = [tag.charCodeAt(0), tag.charCodeAt(1), tag.charCodeAt(2), tag.charCodeAt(3)];
-  for (let i = 0; i + 8 <= data.length; i++) {
-    if (data[i] === a && data[i + 1] === b && data[i + 2] === c && data[i + 3] === d) {
-      const size = (data[i + 4]! << 24) | (data[i + 5]! << 16) | (data[i + 6]! << 8) | data[i + 7]!;
-      return data.subarray(i + 8, i + 8 + size);
-    }
+/** The bytes of the first `DATA` chunk, found by walking the chunks. */
+function dataChunk(data: Uint8Array): Uint8Array {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const id = (at: number) => String.fromCharCode(...data.subarray(at, at + 4));
+  let at = data.length >= 12 && id(0) === 'FORM' ? 12 : 0;
+  while (at + 8 <= data.length) {
+    const size = view.getUint32(at + 4, false);
+    if (id(at) === 'DATA') return data.subarray(at + 8, at + 8 + size);
+    at += 8 + size + (size & 1);
   }
-  throw new Error(`decodeEmc: no "${tag}" chunk found`);
+  throw new Error('decodeEmc: no "DATA" chunk found');
 }
 
-/** Disassemble a `LEVELn.INI`'s `DATA` chunk into a flat instruction list (word-indexed offsets, matching real `jmp` targets). */
 export function disassembleEmc(data: Uint8Array): EmcInstruction[] {
-  const chunk = findChunk(data, 'DATA');
-  if (chunk.length % 2 !== 0) throw new Error(`decodeEmc: DATA chunk size ${chunk.length} is not a whole number of words`);
-  const words = new Uint16Array(chunk.length / 2);
-  for (let i = 0; i < words.length; i++) words[i] = (chunk[i * 2]! << 8) | chunk[i * 2 + 1]!;
+  const code = dataChunk(data);
+  if (code.length % 2 !== 0) throw new Error(`decodeEmc: DATA chunk size ${code.length} is not a whole number of words`);
+  const count = code.length / 2;
+  const word = (i: number) => (code[2 * i]! << 8) | code[2 * i + 1]!;
 
-  const instructions: EmcInstruction[] = [];
-  let i = 0;
-  while (i < words.length) {
-    const wordOffset = i;
-    const code = words[i++]!;
-    let opcode = (code >> 8) & 0x1f;
-    let param: number;
-    if (code & 0x8000) {
+  const out: EmcInstruction[] = [];
+  for (let i = 0; i < count; i++) {
+    const offset = i;
+    const w = word(i);
+    let opcode = (w >> 8) & 0x1f;
+    let param = 0;
+    if (w & 0x8000) {
       opcode = 0;
-      param = code & 0x7fff;
-    } else if (code & 0x4000) {
-      param = (code << 24) >> 24; // sign-extend low byte as int8
-    } else if (code & 0x2000) {
-      if (i >= words.length) throw new Error(`decodeEmc: wide-immediate opcode at word ${wordOffset} truncated`);
-      param = words[i++]!;
-    } else {
-      param = 0;
+      param = w & 0x7fff;
+    } else if (w & 0x4000) {
+      param = (w << 24) >> 24;
+    } else if (w & 0x2000) {
+      if (++i >= count) throw new Error(`decodeEmc: the parameter word of word ${offset} is missing`);
+      param = word(i);
     }
-    if (opcode > 18) throw new Error(`decodeEmc: opcode ${opcode} out of range (0-18) at word ${wordOffset}, code=0x${code.toString(16)}`);
-    const mnemonic = GENERIC_OPCODES[opcode]!;
-    const inst: EmcInstruction = { offset: wordOffset, opcode, mnemonic, param };
-    // op_sysCall reads its id as `const uint8 id = _parameter` (script.cpp) --
-    // reinterpret a sign-extended negative param as an unsigned byte here too,
-    // unlike every other opcode (push etc. keep signed param as-is, verified
-    // against real script data: negative push values like -1 are legitimate
-    // sentinel arguments, not a decode bug).
-    if (mnemonic === 'sysCall') {
-      const id = param & 0xff;
-      inst.syscall = LOL_SYSCALLS[id] ?? `<unimplemented:${id}>`;
+    if (opcode >= MNEMONICS.length) {
+      throw new Error(`decodeEmc: opcode ${opcode} out of range (0-18) at word ${offset}, code=0x${w.toString(16)}`);
     }
-    instructions.push(inst);
+    out.push({ offset, opcode, mnemonic: MNEMONICS[opcode]!, param });
   }
-  return instructions;
+  return out;
 }
 
-/** Render a disassembly listing, `jmp`/`ifNotJmp` targets shown as `-> word N`. */
 export function formatDisassembly(instructions: EmcInstruction[]): string {
   return instructions
-    .map((inst) => {
-      const base = `${inst.offset.toString().padStart(5)}: ${inst.mnemonic}`;
-      if (inst.mnemonic === 'sysCall') return `${base}(${inst.param}) ; ${inst.syscall}`;
-      if (inst.mnemonic === 'jmp' || inst.mnemonic === 'ifNotJmp') return `${base} -> word ${inst.param}`;
-      return `${base} ${inst.param}`;
-    })
+    .map((i) => `${String(i.offset).padStart(5)}: ${i.syscall ?? i.mnemonic} ${i.param}`)
     .join('\n');
 }

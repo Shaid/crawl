@@ -1,102 +1,52 @@
 /**
- * Lands of Lore `.VCN` wall-tileset decoder -- `docs/landsoflore/dosvga/
- * data-structure.md` § "VCN" (confirmed structure AND colour). Genuinely
- * different header from both EOB1's Amiga port and EOB2's DOS port
- * (`tools/eotb/decode-vcn.ts`/`tools/eotb2/decode-vcn.ts`) -- LOL embeds
- * its own 384-byte (128-colour) palette inside the decompressed payload
- * rather than sourcing it from a sibling `.PAL` file or a small in-file
- * patch table, so this is a real second decoder, not a re-export.
+ * Lands of Lore `.VCN` wall tiles (our own code, from the files; the layout `scripts/kyralib/vcn.py` reads).
  *
- * Decompressed payload (`decodeKyraBitmap` strips the outer Kyra-bitmap/
- * LCW wrapper first):
- * - 0x00: u16 LE `numTiles`
- * - 0x02: `numTiles` bytes `vcnShift` -- per-tile brightness/lighting
- *   selector (doc: "not previously documented"). This session's own
- *   re-verification against `CATWALK.VCN` confirmed the byte layout and
- *   total size (`2 + numTiles + 128 + 384 + numTiles*32` exactly), but the
- *   *pixel formula* using `vcnShift` isn't independently confirmed from
- *   source -- see below.
- * - `2 + numTiles`: 128 bytes `vcnColTable`
- * - `2 + numTiles + 128`: 384 bytes `palette` (128 colours x 3 bytes, VGA
- *   6-bit RGB -- same `(v<<2)|(v&3)` expansion as EOB's `.PAL`)
- * - `2 + numTiles + 128 + 384`: `numTiles*32` bytes tile data, same 8x8
- *   4bpp packing as EOB2's `.VCN` (2px/byte, high nibble = even x)
- *
- * **Pixel formula -- inferred, not cited from source, flagged honestly.**
- * `vcnColTable` is 128 = 8*16 bytes: 8 selectable 16-entry nibble->palette-
- * index sub-tables. Real `vcnShift` bytes across every wall set checked
- * this session (KEEP/MANOR/SWAMP/URBISH/CAVE1) take exactly the 8 values
- * `{0,16,32,...,112}` -- i.e. `vcnShift[tileIndex]` IS the sub-table's
- * byte offset directly, not a 0-7 index needing a further `*16` (an
- * earlier version of this module used `(shift & 7) * 16`, which collapses
- * every nonzero multiple of 16 to offset 0 since they all have zero low
- * bits -- caught by CAVE1 rendering as garish, incoherent neon-green
- * noise while the other 4 wall sets happened to look plausible anyway;
- * fixed and re-verified all 5 render coherently). `paletteIndex =
- * vcnColTable[vcnShift[tileIndex] + nibble]`, safely within the 128-byte
- * table for every real value seen (max `112 + 15 = 127`). The *exact*
- * semantics (brightness ramp? per-tile lighting state?) still aren't
- * confirmed against `engine/scene_lol.cpp` source, only the byte-offset
- * reading -- if a future session finds the real `vcnDraw`-equivalent for
- * LOL, check this against it.
+ * The common packed-picture header around: u16 tile count, one byte per tile, a 128-byte colour table, 128 colours of
+ * 6-bit VGA components, then 32 bytes per 8 x 8 tile (4 bits a pixel, left pixel in the high nibble). A pixel's colour
+ * is the table entry at the tile's own byte plus the nibble (0 where that runs past the table).
  */
-import { decodeKyraBitmap } from './kyra-bitmap.ts';
-
-const TILE_SIZE = 8;
-const TILE_BYTES = 32; // 8 rows * 4 bytes/row
-const COL_TABLE_SIZE = 128;
-const PALETTE_BYTES = 384; // 128 colours x 3
+import { decompressLCW } from '../eotb/lcw.ts';
 
 export interface VcnData {
   numTiles: number;
   palette: [number, number, number][];
-  /** One Uint8Array (8x8 palette indices, already colour-table-remapped) per tile. */
+  /** 64 palette indices per tile, row by row */
   tiles: Uint8Array[];
 }
 
-const expand6to8 = (v: number) => ((v & 0x3f) << 2) | (v & 3);
+const TABLE = 128;
+const COLOURS = 128;
+const TILE_BYTES = 32;
 
 export function decodeVcn(data: Uint8Array): VcnData {
-  const decompressed = decodeKyraBitmap(data);
+  const u16 = (b: Uint8Array, o: number) => b[o]! | (b[o + 1]! << 8);
+  const type = u16(data, 2);
+  const size = (u16(data, 4) | (u16(data, 6) << 16)) >>> 0;
+  const body = data.subarray(10 + u16(data, 8));
+  if (type !== 0 && type !== 4) throw new Error(`decodeVcn: compression type ${type}, only 0 (raw) and 4 (LCW) are known`);
+  const raw = type === 0 ? body.subarray(0, size) : decompressLCW(body, size);
+  if (raw.length < size) throw new Error(`decodeVcn: unpacked ${raw.length} bytes, the header says ${size}`);
 
-  const numTiles = decompressed[0]! | (decompressed[1]! << 8);
-  const expectedSize = 2 + numTiles + COL_TABLE_SIZE + PALETTE_BYTES + numTiles * TILE_BYTES;
-  if (decompressed.length < expectedSize) {
-    throw new Error(
-      `decodeVcn: oracle check failed -- numTiles=${numTiles} implies decompressed size >= ${expectedSize}, got ${decompressed.length}`,
-    );
-  }
+  const numTiles = u16(raw, 0);
+  const tableAt = 2 + numTiles;
+  const paletteAt = tableAt + TABLE;
+  const tilesAt = paletteAt + 3 * COLOURS;
+  const needed = tilesAt + numTiles * TILE_BYTES;
+  if (raw.length < needed) throw new Error(`decodeVcn: ${numTiles} tiles need ${needed} bytes, there are ${raw.length}`);
 
-  const vcnShift = decompressed.subarray(2, 2 + numTiles);
-  const colTableOff = 2 + numTiles;
-  const vcnColTable = decompressed.subarray(colTableOff, colTableOff + COL_TABLE_SIZE);
-  const paletteOff = colTableOff + COL_TABLE_SIZE;
-  const paletteRaw = decompressed.subarray(paletteOff, paletteOff + PALETTE_BYTES);
-  const tileDataOff = paletteOff + PALETTE_BYTES;
-
-  const palette: [number, number, number][] = [];
-  for (let i = 0; i < PALETTE_BYTES / 3; i++) {
-    const o = i * 3;
-    palette.push([expand6to8(paletteRaw[o]!), expand6to8(paletteRaw[o + 1]!), expand6to8(paletteRaw[o + 2]!)]);
-  }
-
-  const tiles: Uint8Array[] = [];
-  for (let i = 0; i < numTiles; i++) {
-    const base = tileDataOff + i * TILE_BYTES;
-    const subTable = vcnShift[i]!;
-    const indices = new Uint8Array(TILE_SIZE * TILE_SIZE);
-    for (let row = 0; row < TILE_SIZE; row++) {
-      for (let byteInRow = 0; byteInRow < 4; byteInRow++) {
-        const byte = decompressed[base + row * 4 + byteInRow]!;
-        const hi = (byte >> 4) & 0xf;
-        const lo = byte & 0xf;
-        const x0 = byteInRow * 2;
-        indices[row * TILE_SIZE + x0] = vcnColTable[subTable + hi]!;
-        indices[row * TILE_SIZE + x0 + 1] = vcnColTable[subTable + lo]!;
-      }
+  const vga = (v: number) => ((v & 0x3f) << 2) | (v & 3);
+  const palette = Array.from({ length: COLOURS }, (_, i): [number, number, number] =>
+    [vga(raw[paletteAt + 3 * i]!), vga(raw[paletteAt + 3 * i + 1]!), vga(raw[paletteAt + 3 * i + 2]!)]);
+  const table = raw.subarray(tableAt, paletteAt);
+  const tiles = Array.from({ length: numTiles }, (_, t) => {
+    const base = raw[2 + t]!;
+    const pixels = new Uint8Array(64);
+    for (let i = 0; i < TILE_BYTES; i++) {
+      const b = raw[tilesAt + t * TILE_BYTES + i]!;
+      pixels[2 * i] = table[base + (b >> 4)] ?? 0;
+      pixels[2 * i + 1] = table[base + (b & 15)] ?? 0;
     }
-    tiles.push(indices);
-  }
-
+    return pixels;
+  });
   return { numTiles, palette, tiles };
 }

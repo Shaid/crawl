@@ -11,14 +11,14 @@ import type { EotbView } from './engine';
 import type { Gfx } from './levels';
 import { shrunk } from './play.ts';
 
-export interface WallSetJson { numTiles: number; palette: [number, number, number][]; tiles: number[][]; vmp: { header: number; backdrop: [number, boolean, boolean][][]; wallTiles: [number, boolean, boolean][][] } }
+export interface WallSetJson { numTiles: number; palette: [number, number, number][]; tiles: number[][]; /** the tiles in the walls' colours (absent in older extractions) */ wallTiles?: number[][]; vmp: { header: number; backdrop: [number, boolean, boolean][][]; wallTiles: [number, boolean, boolean][][] } }
 export interface WallSet { vcn: VcnData; vmp: VmpData; palette: [number, number, number][] }
 export interface Image { width: number; height: number; data: Uint8ClampedArray }
 export interface Text { x: number; y: number; s: string; light?: boolean }
 
 const ref = (t: [number, boolean, boolean]): VmpTileRef => ({ tileIndex: t[0], mirrorX: t[1], zMask: t[2] });
 export const parseWallSet = (j: WallSetJson): WallSet => ({
-  vcn: { numTiles: j.numTiles, patchColors: [], tiles: j.tiles.map(t => Uint8Array.from(t)) },
+  vcn: { numTiles: j.numTiles, patchColors: [], tiles: j.tiles.map(t => Uint8Array.from(t)), ...(j.wallTiles ? { wallTiles: j.wallTiles.map(t => Uint8Array.from(t)) } : {}) },
   vmp: { header: j.vmp.header, backdrop: j.vmp.backdrop.map(c => c.map(ref)), wallTiles: j.vmp.wallTiles.map(c => c.map(ref)) },
   palette: j.palette,
 });

@@ -19,34 +19,12 @@ BOTH wrapped in an extra outer Kyra-bitmap/LCW layer that EOB's raw
 .VMP/.MAZ files don't have — kyralib.vcn.parse_vmp auto-detects this;
 .CMZ is decompressed once via kyralib.format80 then parsed identically to
 an EOB .MAZ via kyralib.maze. LOL also introduces a new format, .SHP
-(multi-frame creature/UI sprites) — kyralib.shp, ported from ScummVM's
-Screen_v2::getPtrToShape + Screen::drawShape's scanline decoder.
+(multi-frame creature/UI sprites) — kyralib.shp, from the files.
 
-2026-08-02 update: the VCN wall-tile colour question is now resolved. The
-real 128-colour palette is embedded in the .VCN file itself, past a
-per-tile shift table and a 128-byte col_table this extractor previously
-stopped short of (see kyralib.vcn.parse_vcn_lol and the doc's "VCN — Wall
-tileset" section) — CATWALK now renders in real colour.
-
-2026-09-02 update: SHP monster sprite colour is now resolved too, via real
-ScummVM source (LoLEngine::loadMonsterShapes/drawMonster,
-engine/sprites_lol.cpp) rather than the monster->level mapping this
-extractor was previously waiting on. A monster's DEFAULT rendered
-appearance (`m->flags & 7 == 0`, the common case) draws with the shape's
-own embedded `color_table[c]` values completely unmodified — no per-level
-remap is ever applied to the base pose; that only happens for a rarer
-"damage/status flag" 1-of-7 palette-shift variant this extractor does not
-attempt to reproduce (see kyralib.shp.compute_monster_brightness_palettes).
-What *is* still level-dependent is the RGB each palette index resolves to:
-SHP files carry no RGB of their own, only indices into whatever
-`_screen->getPalette(0)` currently holds, which VCN — Wall tileset — is a
-per-level embedded palette. MONSTER.PAK's four creatures (LIZARD/ORC/TREZ/
-CABAL) are confirmed NOT to be CATWALK/level 1's own monster (L01.PAK
-ships a separate GUARD.SHP for that) — a genuinely shared/global pool used
-across multiple levels with no single canonical palette recoverable from
-static data alone. This extractor renders them against CATWALK.VCN's
-already-confirmed palette as a representative stand-in (documented as
-such, not as ground truth) rather than continuing to withhold colour.
+The wall tiles use the 128-colour palette embedded in the .VCN file
+(kyralib.vcn.parse_vcn_lol). Which level palette belongs to each creature of the
+shared MONSTER.PAK is not known: they are drawn with CATWALK.VCN's as a
+stand-in. Shape colour indices are used as the shape's own colour table gives them.
 """
 from __future__ import annotations
 
@@ -229,13 +207,7 @@ def extract_shp_sprites(root: Path, pak_rel: str, stem: str, rgba_pal: np.ndarra
     # main()), not a canonical per-monster palette -- see
     # docs/landsoflore/dosvga/data-structure.md "SHP" for why no single
     # canonical palette exists for MONSTER.PAK's shared creature pool.
-    # Shape/silhouette decode itself was already confirmed byte-exact
-    # (every shape's scanline stream consumes exactly its declared
-    # frame_size) before this session; only the missing palette source
-    # changed here. Decoded VGA index values used directly, with NO
-    # per-monster brightness remap (that mechanism -- now implemented in
-    # kyralib.shp.compute_monster_brightness_palettes -- only applies to a
-    # rarer damage/status-flag draw variant, not the default pose).
+    # Indices go through each shape's own colour table only.
     sprites = []
     for i, s in enumerate(shapes):
         idx = decode_shape_indices(s)

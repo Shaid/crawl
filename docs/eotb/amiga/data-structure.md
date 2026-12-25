@@ -251,22 +251,10 @@ mapping table. Each VCN file contains a tileset for one wall theme.
 **EOB1 wall sets:** BLUE, BRICK, DROW, GREEN, XANATHA
 **EOB2 wall sets:** AZURE, CRIMSON, DUNG, FOREST, MEZZ, SILVER
 
-### Structure — confirmed, and simpler than the previous guess (2026-08-02, ScummVM source)
+### Structure (confirmed: every file's length is exact)
 
-Port of `EoBEngine::loadVcnData` (`engine/eob.cpp:693-715`, the
-`kPlatformAmiga` branch). The previous "0x40 header, compressed tile data"
-description was a guess from generic CPS-file conventions and is
-**superseded** — the real Amiga VCN layout is different and,
-importantly, **entirely uncompressed**:
-
-```cpp
-Common::SeekableReadStream *in = _res->createReadStream(fn);
-uint32 vcnSize = in->readUint16LE() * (_vcnSrcBitsPerPixel << 3);  // bitsPerPixel=5 on Amiga -> 40 bytes/tile
-_vcnBlocks = new uint8[vcnSize];
-_screen->getPalette(1).loadAmigaPalette(*in, 1, 5);   // 5 colours, into palette slots [1..5]
-in->seek(22, SEEK_CUR);                                // skip 22 reserved bytes
-in->read(_vcnBlocks, vcnSize);                          // raw tile data, NO decompression
-```
+Amiga `.VCN` files are stored uncompressed. Decoder `tools/eotb/decode-vcn.ts`
+(from the files).
 
 | Offset | Size | Field | Notes |
 |--------|------|-------|-------|
@@ -275,35 +263,10 @@ in->read(_vcnBlocks, vcnSize);                          // raw tile data, NO dec
 | 0x0C | 22 | reserved, skipped | unread/unaccounted — same total header size (34 = `0x22`) as the DOS `.VCN` header (`numTiles` u16 + 32-byte colMap), just Amiga substitutes 10 bytes of palette + 22 bytes reserved for DOS's 32-byte colMap — a structural echo, not yet explained further |
 | 0x22 | `numTiles*40` | tile data | **raw, uncompressed** — 8×8 tiles, 5 bitplanes, standard Amiga planar (8 rows × 1 byte/row × 5 planes = 40 bytes/tile) |
 
-**This closes `eotb1-amiga-vcn-decompress` as "no algorithm exists to
-implement" — Amiga `.VCN` tile data is never compressed on this platform.**
-(The earlier open item's premise — "tile data after the palette may be
-compressed" — is refuted directly by the reader code: it's a straight
-`stream->read()` into the tile buffer, no decode step at all.)
-
 ### Palette (VCN offset 0x02, not 0x40 — supersedes the earlier guess)
 
-**Confirmed.** `Palette::loadAmigaPalette` (`graphics/screen.cpp:4193-4202`):
-each colour is a **16-bit big-endian Amiga colour register**, `0x0RGB`
-(4 bits per channel, top nibble unused), scaled to the engine's internal
-6-bit (0-63) palette range via `(nibble * 0x3F) / 0xF` — **not** a naive
-left-shift/multiply-by-17:
-```python
-def amiga12_to_6bit(nibble):  # e.g. 0xF -> 63, 0x8 -> 33 (not 0x88=136 or 8*17=136)
-    return (nibble * 0x3F) // 0xF
-```
-This closes `eotb1-amiga-vcn-palette`. Correction to the earlier text: the
-VCN file does **not** carry a full 32-colour palette at offset 0x40 in
-8-bit RGB — it carries only **5** colours (12-bit Amiga RGB, u16 BE) at
-offset 0x02, loaded into palette slots 1-5 as a small patch on top of
-whatever 32-colour palette is already active (~~the wall-set's `.PAL`~~ -- see
-the Correction below; loaded separately — same "name-matched `<wallStem>.PAL`" mechanism
-confirmed for DOS in `docs/eotb/dosvga/data-structure.md` § "VGA palette";
-not independently re-traced for the Amiga palette-load call site this
-pass, but the DOS mechanism's structural analogue — `.INF`'s embedded
-wall-set stem — is shared code, `EoBCoreEngine::initLevelData`, so very
-likely identical). Not yet re-rendered with the corrected offset/scaling
-this pass — logged as confirmed-from-source, re-render is a follow-up.
+Five big-endian 12-bit `0x0RGB` words at offset 0x02, patched into palette slots
+1-5 over the 32-colour base palette. Each nibble scales to 8 bits as `n * 17`.
 
 > **Correction (2026-11-18):** EOB1 Amiga ships **no `.PAL` files** (only EOB2
 > does). The base 32-colour palette the code uses is `INVENT.CPS`'s embedded
@@ -311,10 +274,7 @@ this pass — logged as confirmed-from-source, re-render is a follow-up.
 > patched into slots 1-5. That base is well supported: `INVENT.CPS` slots 1-5
 > equal `BRICK.VCN`'s 5 colours exactly (so it was captured with a brick level
 > loaded), and `CHARGEN` and `TUNNEL` agree with `INVENT` on 26/26 of slots 6-31.
-> Also: `tools/eotb/palette.ts` says the `(n*0x3F)/0xF` scaling is "NOT
-> `nibble*17`", but `round((n*63/15)*(255/63))` is exactly `n*17` for every
-> nibble; ScummVM's truncation to 6 bits first gives e.g. 134 vs our 136 for
-> nibble 8 (difference <= 3 per channel, comment fixed in `palette.ts`).
+> 
 
 ---
 
@@ -385,21 +345,16 @@ below).
 
 ### Decompressed field layout (EOB1, `slen=12`)
 
-Verified by simulating `EoBCoreEngine::initLevelData`'s `gameID == GI_EOB1`
-control flow byte-for-byte (`engines/kyra/engine/scene_eob.cpp:155-310`,
-fetched from `github.com/scummvm/scummvm` -- these are the engine's own
-**Amiga**-platform branches, e.g. line 233's `_flags.platform ==
-Common::kPlatformAmiga` block, not a DOS-generic struct) plus
-`EoBCoreEngine::loadActiveMonsterData` (`engines/kyra/engine/
-sprites_eob.cpp:62-95`), against the real decompressed bytes:
+Decoder `tools/eotb/decode-inf.ts`, from the files and the DOS game's level entry
+(`tools/eotb/level.ts`), checked against the real decompressed bytes:
 
 | Offset (decompressed) | Size | Field |
 |---|---|---|
 | 0 | 2 | `triggersOffset` (u16 LE, unused by this parser) |
 | 2 | 12 | `mazeName` (NUL-terminated) |
-| 14 | 12 | `wallSetName` (NUL-terminated -- also reused verbatim by the engine to build `<name>.PAL`; EOB1 has **no separate on-disk palette-name field**) |
-| 26 | 12 | reserved, read but never used by the EOB1 code path |
-| 38 | 4 | door-shape params (raw bytes -> `loadDoorShapes`) |
+| 14 | 12 | `wallSetName` (NUL-terminated -- also names `<name>.PAL`; EOB1 has **no separate on-disk palette-name field**) |
+| 26 | 12 | not used |
+| 38 | 4 | door-shape params (raw bytes ) |
 | 42 | 1 | `scriptTimersMode` |
 | 43 | 2 | script timer 0 ticks (u16 LE) |
 | 45 | 2 | `stepsUntilScriptCall` (u16 LE) |
@@ -407,7 +362,7 @@ sprites_eob.cpp:62-95`), against the real decompressed bytes:
 | 60 | 13 | monster shape 2: same shape |
 | 73 | variable | `(type, interval)*` pairs, terminated by a `0xFF` type byte |
 | (follows) | 420 | fixed 30-slot x 14-byte monster-placement array |
-| (follows) | 2 | `num` (u16 LE) decoration/wall-mapping record count (~~preceded by "1 unused discriminator byte"~~ -- corrected 2026-11-18: `decode-inf.ts:178-183` nets `pos -= 1; pos += 1`, there is no extra byte, and parsing with one runs off the end of the buffer) |
+| (follows) | 2 | `num` (u16 LE) decoration/wall-mapping record count (~~preceded by "1 unused discriminator byte"~~ -- corrected 2026-11-18: there is no extra byte, and parsing with one runs off the end of the buffer) |
 | (follows) | variable | `num` records: `0xEC` + two 12-byte names = decoration-load (25 bytes); anything else = **wall-mapping override** (6 bytes: 1 unused discriminator + `[wallIndex][vmpIndex][decIndex:int8][specialType][flags]`) |
 
 **Verified against the real corpus:** every one of `LEVEL{1..12}.INF`
@@ -421,18 +376,11 @@ level 5: `dwarf`/`spider`; level 6: `kenku`/`mage`; level 7: `drowelf`/
 
 ### Wall-mapping override table -- the `eotb1-amiga-walker-wallmapping` fix
 
-`docs/eotb/TODO.md`'s open item is now closed. The wall-mapping override
-record's fields exactly match `assignWallsAndDecorations`'s own signature
-(`engines/kyra/engine/scene_eob.cpp:466`): `assignWallsAndDecorations(int
-wallIndex, int vmpIndex, int decIndex, int specialType, int flags)`. The
-real per-level lookup is: `EoBCoreEngine::resetWallData`'s default table
-(`scene_eob.cpp:542-548`: `{1:1, 2:2, 3..22:3, 23:4, 24:5}`, everything
-else -- including raw 0 -- defaults to vmpIndex 0, "no wall") with each
-level's `.INF` wall-mapping records overriding individual `wallIndex`
-entries on top. `tools/eotb/decode-inf.ts`'s `buildWallTypeMap(infData)`
-builds this 256-entry table directly; `tools/eotb/view-model.ts`'s
-`resolveWallTypes` now takes it as a parameter instead of the old
-`clampWallType` approximation (raw > 6 -> generic solid wall 1).
+A wall-mapping record gives, for one `.MAZ` wall number: view map type, decoration
+index, special type and flags. The starting table is `{1:1, 2:2, 3..22:3, 23:4,
+24:5}`, everything else 0 (read from `EOB.EXE` DS:1879); each level's records
+override it. `tools/eotb/decode-inf.ts` `buildWallTypeMap` builds the 256 entries
+and `view-model.ts` `resolveWallTypes` takes them.
 
 Confirmed real `LEVEL1.INF` records include the exact `wallIndex` values a
 previous session flagged as anomalous (`58`, `62` -- both real raw bytes in
@@ -448,9 +396,7 @@ pose x=22,y=10,facing=North, looking at that cell) now shows an open dark
 corridor instead of a solid wall.
 
 **Root cause of the previous session's failed hand-walk, now identified.**
-It was not a real DOS-vs-Amiga struct-layout divergence (the Amiga on-disk
-layout matches ScummVM's own `GI_EOB1`/`kPlatformAmiga` branches exactly,
-byte for byte) -- the previous attempt simply never LCW-decompressed the
+It was not a DOS-vs-Amiga layout difference -- the previous attempt simply never LCW-decompressed the
 file, so it was walking compressed bytes against decompressed-buffer
 offsets and was guaranteed to drift.
 

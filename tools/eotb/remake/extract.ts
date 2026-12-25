@@ -25,13 +25,9 @@ const vga = (v: number) => ((v & 0x3f) << 2) | (v & 3);
 export function wallSet(vcnFile: Uint8Array, vmpFile: Uint8Array, pal: Uint8Array) {
   const vcn = unpack(vcnFile);
   const numTiles = vcn[0]! | (vcn[1]! << 8);
-  const colMap = vcn.subarray(2, 18);
-  const tiles: number[][] = [];
-  for (let t = 0; t < numTiles; t++) {
-    const px: number[] = [];
-    for (let i = 0; i < 32; i++) { const b = vcn[34 + t * 32 + i]!; px.push(colMap[b >> 4]!, colMap[b & 15]!); }
-    tiles.push(px);
-  }
+  // two colour tables: the first for the backdrop, the second for the walls
+  const coloured = (at: number) => Array.from({ length: numTiles }, (_, t) => Array.from({ length: 64 }, (_, i) => { const b = vcn[34 + t * 32 + (i >> 1)]!; return vcn[at + (i & 1 ? b & 15 : b >> 4)]!; }));
+  const tiles = coloured(2), wallColours = coloured(18);
   const u16 = (o: number) => vmpFile[o]! | (vmpFile[o + 1]! << 8);
   const entries = Array.from({ length: u16(0) }, (_, i) => u16(2 + 2 * i));
   const ref = (e: number): [number, boolean, boolean] => [e & 0x3fff, (e & 0x4000) !== 0, (e & 0x8000) !== 0];
@@ -39,7 +35,7 @@ export function wallSet(vcnFile: Uint8Array, vmpFile: Uint8Array, pal: Uint8Arra
   const backdrop = Array.from({ length: 22 }, (_, x) => Array.from({ length: 15 }, (_, y) => ref(entries[y * 22 + x]!)));
   const wallTiles = Array.from({ length: 6 }, (_, w) => entries.slice(330 + 431 * w, 330 + 431 * (w + 1)).map(ref));
   const palette = Array.from({ length: 256 }, (_, i): [number, number, number] => (i * 3 + 2 < pal.length ? [vga(pal[i * 3]!), vga(pal[i * 3 + 1]!), vga(pal[i * 3 + 2]!)] : [0, 0, 0]));
-  return { numTiles, palette, tiles, vmp: { header: entries.length, backdrop, wallTiles } };
+  return { numTiles, palette, tiles, wallTiles: wallColours, vmp: { header: entries.length, backdrop, wallTiles } };
 }
 
 export const LEVELS = 12;

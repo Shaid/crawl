@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """
-Extract MM1's items / monsters / spells tables to `public/assets/mm1/dosega/`.
+Extract MM1's items and monsters tables to `public/assets/mm1/dosega/`.
 
 Usage: python3 scripts/extract_mm1_tables.py [dataDir]
 
-Both item and monster tables are embedded in MM.EXE (file offsets below);
-spells have no binary table in MM1 (they are code + combat-effect strings) —
-the spell lists come from ScummVM's transcription (`scripts/mm1lib/
-mm1_spells.json`, sourced from its `strings_en.yml` + `spells_monsters.cpp`).
+Both item and monster tables are embedded in MM.EXE (file offsets below).
+Spells are not extracted: the game holds no table of spell names (a spell is
+chosen by level and number).
 
   ITEMS    MM.EXE +0x19B2A, 255 x 24 B
     [0..13] name (14 chars, uppercase, space-padded)
@@ -23,9 +22,7 @@ mm1_spells.json`, sourced from its `strings_en.yml` + `spells_monsters.cpp`).
     [26] resistances, [27] bonusOnTouch, [28] specialAbility,
     [29] specialThreshold, [30] counterFlags, [31] imgNum
 
-Verified byte-exact against ScummVM's static items.txt (255/255) and
-monsters.txt (195/195) on the GOG retail exe — see docs/mm1/dosega/
-data-structure.md.
+The record layout is documented in docs/mm1/dosega/data-structure.md.
 """
 from __future__ import annotations
 
@@ -132,24 +129,12 @@ def main() -> None:
         'monsters': monsters,
     }, indent=2))
 
-    spells = json.loads((REPO / 'scripts' / 'mm1lib' / 'mm1_spells.json').read_text())
-    (out / 'data' / 'spells.json').write_text(json.dumps({
-        'note': spells['note'],
-        'source': spells['source'],
-        'cleric': [{'id': i, 'name': n} for i, n in enumerate(spells['cleric'])],
-        'wizard': [{'id': i, 'name': n} for i, n in enumerate(spells['wizard'])],
-        'monster': [{'id': i + 1, 'name': n} for i, n in enumerate(spells['monster'])],
-    }, indent=2))
-
     print(f"  ITEMS:    {len(items)} records @ MM.EXE+0x{ITEM_TABLE_OFF:x} ({ITEM_REC} B each)")
     print(f"  MONSTERS: {len(monsters)} records @ MM.EXE+0x{MON_TABLE_OFF:x} ({MON_REC} B each)")
-    print(f"  SPELLS:   {len(spells['cleric'])} cleric + {len(spells['wizard'])} wizard + "
-          f"{len(spells['monster'])} monster (ScummVM transcription; no binary table)")
 
     write_manifest([
         {'name': 'data/items', 'sprites': 0, 'hasPalette': False, 'png': '', 'kind': 'data', 'data': 'data/items.json'},
         {'name': 'data/monsters', 'sprites': 0, 'hasPalette': False, 'png': '', 'kind': 'data', 'data': 'data/monsters.json'},
-        {'name': 'data/spells', 'sprites': 0, 'hasPalette': False, 'png': '', 'kind': 'data', 'data': 'data/spells.json'},
     ], 'mm1', 'dosega')
     write_platform_index([{'game': 'mm1', 'platform': 'dosega'}])
     print('  manifest + platform index updated')

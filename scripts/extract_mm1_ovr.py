@@ -48,7 +48,7 @@ SLUGS = ['sorpigal', 'portsmit', 'algary', 'dusk', 'erliquin',
 
 
 def wallpix_entry(area_table: int, lane_id: int) -> int | None:
-    """Resolve a lane id to a WALLPIX entry index (maps.cpp loadTile)."""
+    """Resolve a lane id to a WALLPIX entry index (tools/mm1/screen.ts getshape)."""
     if not (1 <= area_table <= 3):
         return None
     arr = TILE_AREAS[area_table - 1]
@@ -56,8 +56,7 @@ def wallpix_entry(area_table: int, lane_id: int) -> int | None:
     for v in arr:
         if v == lane_id:
             if ctr >= 19:
-                # maps.cpp: ctr==19 -> reused entry 0 (ctr>19 sets a distinct
-                # _loadFlag in the original but still resolves to entry 0)
+                # past the 18 sets the game draws set 0 (dimmed above 19)
                 return 0
             return ctr - 1
         ctr += 1

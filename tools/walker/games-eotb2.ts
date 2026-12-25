@@ -48,10 +48,11 @@ async function loadWallSet(assetBase: string, name: string): Promise<{ vcn: VcnD
     numTiles: number;
     palette: [number, number, number][];
     tiles: number[][];
+    wallTiles?: number[][];
     vmp: { backdrop: [number, boolean, boolean][][]; wallTiles: [number, boolean, boolean][][] };
   }>(`${assetBase}/wallsets/${name.toLowerCase()}.json`);
   return {
-    vcn: { numTiles: j.numTiles, colMap: new Uint8Array(0), tiles: j.tiles.map((t) => Uint8Array.from(t)) },
+    vcn: { numTiles: j.numTiles, colMap: new Uint8Array(0), tiles: j.tiles.map((t) => Uint8Array.from(t)), ...(j.wallTiles ? { wallTiles: j.wallTiles.map((t) => Uint8Array.from(t)) } : {}) },
     vmp: {
       backdrop: j.vmp.backdrop.map((col) => col.map(refFrom)),
       wallTiles: j.vmp.wallTiles.map((run) => run.map(refFrom)),

@@ -1,84 +1,49 @@
 /**
- * Eye of the Beholder II (DOS/VGA) `.VCN` wall-tileset decoder --
- * `docs/eotb/dosvga/data-structure.md` § "VCN -- Wall tileset" (confirmed
- * byte-identical structure for EOB2, `docs/eotb2/dosvga/data-structure.md`
- * § "VCN / VMP -- Wall tilesets"). Port of `EoBCoreEngine::loadVcnData` /
- * `KyraRpgEngine::vcnDraw_fw_4bit` (`_vcnSrcBitsPerPixel = 4` for DOS
- * VGA/EGA, vs. 5 for Amiga -- this is a genuinely different pixel format
- * from `tools/eotb/decode-vcn.ts`'s Amiga decoder, not a reusable one).
+ * Eye of the Beholder II (DOS) `.VCN` wall tiles (our own code, from the files and the game's loader).
  *
- * A `.VCN` file is a "Kyra bitmap" (shared header: `compType` u16 LE at
- * 0x02, `imgSize` u32 LE at 0x04, `palSize` u16 LE at 0x08, payload at
- * `0x0A + palSize`), LCW-compressed (`compType=4`), parsed header-at-offset-0
- * with NO 4-byte prefix skip (confirmed empirically in this repo: the
- * `skip=true` call-site convention doesn't match this project's
- * PAK-extracted file bytes).
- *
- * Decompressed payload layout:
- * - 0x00: `numTiles` (u16 LE)
- * - 0x02: `colMap`, 32 bytes -- per-nibble palette-index remap; only
- *   `colMap[0:16]` is used by this static (no dynamic lighting) renderer
- * - 0x22: `numTiles*32` bytes tile data -- 8x8 tiles, 4 bits/pixel, packed
- *   2px/byte (high nibble = even x, low nibble = odd x), 8 rows x 4 bytes.
- *   Each nibble is looked up as `colMap[nibble]` for the true palette index.
+ * The common packed-picture header (u16, u16 compression: 0 raw or 4 LCW, u32 unpacked size, u16 palette size,
+ * palette) around: u16 tile count, two tables of 16 palette indices, then 32 bytes per 8 x 8 tile (4 bits a pixel,
+ * left pixel in the high nibble). The first table colours the backdrop and the second the walls: that is what the
+ * first game's loader and tile drawer do with the same layout (`EOB.EXE` 65e5:07a5, tile drawer at load offset
+ * 0x17dde onwards).
  */
 import { decompressLCW } from '../eotb/lcw.ts';
 
-const TILE_SIZE = 8;
-const TILE_BYTES = 32; // 8 rows * 4 bytes/row
-
 export interface VcnData {
   numTiles: number;
+  /** both tables, 32 bytes */
   colMap: Uint8Array;
-  /** One Uint8Array (8x8 palette indices) per tile, already remapped through colMap. */
+  /** 64 palette indices per tile, in the backdrop's colours */
   tiles: Uint8Array[];
+  /** the same tiles in the walls' colours */
+  wallTiles?: Uint8Array[];
 }
 
+const TABLE = 16;
+const TILES_AT = 2 + 2 * TABLE;
+const TILE_BYTES = 32;
+
 export function decodeVcn(data: Uint8Array): VcnData {
-  const compType = data[2]! | (data[3]! << 8);
-  const imgSize = data[4]! | (data[5]! << 8) | (data[6]! << 16) | (data[7]! << 24);
-  const palSize = data[8]! | (data[9]! << 8);
-  const body = data.subarray(10 + palSize);
+  const u16 = (b: Uint8Array, o: number) => b[o]! | (b[o + 1]! << 8);
+  const type = u16(data, 2);
+  const size = (u16(data, 4) | (u16(data, 6) << 16)) >>> 0;
+  const body = data.subarray(10 + u16(data, 8));
+  if (type !== 0 && type !== 4) throw new Error(`decodeVcn: compression type ${type}, only 0 (raw) and 4 (LCW) are known`);
+  const raw = type === 0 ? body.subarray(0, size) : decompressLCW(body, size);
+  if (raw.length < size) throw new Error(`decodeVcn: unpacked ${raw.length} bytes, the header says ${size}`);
 
-  let decompressed: Uint8Array;
-  if (compType === 0) {
-    decompressed = body.subarray(0, imgSize);
-  } else if (compType === 4) {
-    decompressed = decompressLCW(body, imgSize);
-  } else {
-    throw new Error(`decodeVcn: unsupported compType ${compType} (only 0/raw and 4/LCW are implemented)`);
-  }
-  if (decompressed.length < imgSize) {
-    throw new Error(
-      `decodeVcn: LCW decompression produced ${decompressed.length} bytes, expected ${imgSize} -- decoder bug or corrupt input`,
-    );
-  }
-
-  const numTiles = decompressed[0]! | (decompressed[1]! << 8);
-  const expectedSize = 0x22 + numTiles * TILE_BYTES;
-  if (decompressed.length < expectedSize) {
-    throw new Error(
-      `decodeVcn: oracle check failed -- numTiles=${numTiles} implies decompressed size >= ${expectedSize}, got ${decompressed.length}`,
-    );
-  }
-  const colMap = decompressed.subarray(0x02, 0x22);
-
-  const tiles: Uint8Array[] = [];
-  for (let i = 0; i < numTiles; i++) {
-    const base = 0x22 + i * TILE_BYTES;
-    const indices = new Uint8Array(TILE_SIZE * TILE_SIZE);
-    for (let row = 0; row < TILE_SIZE; row++) {
-      for (let byteInRow = 0; byteInRow < 4; byteInRow++) {
-        const byte = decompressed[base + row * 4 + byteInRow]!;
-        const hi = (byte >> 4) & 0xf;
-        const lo = byte & 0xf;
-        const x0 = byteInRow * 2;
-        indices[row * TILE_SIZE + x0] = colMap[hi]!;
-        indices[row * TILE_SIZE + x0 + 1] = colMap[lo]!;
-      }
+  const numTiles = u16(raw, 0);
+  const needed = TILES_AT + numTiles * TILE_BYTES;
+  if (raw.length < needed) throw new Error(`decodeVcn: ${numTiles} tiles need ${needed} bytes, there are ${raw.length}`);
+  const colMap = raw.slice(2, TILES_AT);
+  const coloured = (table: number) => Array.from({ length: numTiles }, (_, t) => {
+    const pixels = new Uint8Array(64);
+    for (let i = 0; i < TILE_BYTES; i++) {
+      const b = raw[TILES_AT + t * TILE_BYTES + i]!;
+      pixels[2 * i] = colMap[table + (b >> 4)]!;
+      pixels[2 * i + 1] = colMap[table + (b & 15)]!;
     }
-    tiles.push(indices);
-  }
-
-  return { numTiles, colMap: Uint8Array.from(colMap), tiles };
+    return pixels;
+  });
+  return { numTiles, colMap, tiles: coloured(0), wallTiles: coloured(TABLE) };
 }

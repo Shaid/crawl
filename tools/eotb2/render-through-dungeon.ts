@@ -50,7 +50,7 @@ function loadWallSet(name: string): { vcn: VcnData; vmp: VmpData; palette: [numb
   const j = JSON.parse(readFileSync(resolve(ASSET_DIR, 'wallsets', `${name.toLowerCase()}.json`), 'utf8'));
   const toRef = (t: [number, boolean, boolean]): VmpTileRef => ({ tileIndex: t[0], mirrorX: t[1], zMask: t[2] });
   return {
-    vcn: { numTiles: j.numTiles, colMap: new Uint8Array(0), tiles: j.tiles.map((t: number[]) => Uint8Array.from(t)) },
+    vcn: { numTiles: j.numTiles, colMap: new Uint8Array(0), tiles: j.tiles.map((t: number[]) => Uint8Array.from(t)), wallTiles: j.wallTiles?.map((t: number[]) => Uint8Array.from(t)) },
     vmp: {
       backdrop: j.vmp.backdrop.map((c: [number, boolean, boolean][]) => c.map(toRef)),
       wallTiles: j.vmp.wallTiles.map((r: [number, boolean, boolean][]) => r.map(toRef)),

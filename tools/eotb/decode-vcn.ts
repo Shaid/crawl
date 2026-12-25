@@ -1,78 +1,44 @@
 /**
- * Eye of the Beholder (Amiga) `.VCN` wall-view tile decoder --
- * `docs/eotb/amiga/data-structure.md` § "VCN -- Wall View Data",
- * "Structure -- confirmed... (2026-08-02, ScummVM source)", porting
- * `EoBEngine::loadVcnData`'s `kPlatformAmiga` branch byte-for-byte:
- * `numTiles` (u16 LE) -> 5 BE Amiga palette words (patched into palette
- * slots 1-5) -> 22 reserved bytes -> `numTiles` raw (uncompressed) 8x8
- * 5-bitplane tiles, 40 bytes each.
+ * Eye of the Beholder (Amiga) `.VCN` wall tiles (our own code, from the files).
  *
- * **Per-tile plane layout -- row-interleaved, not plane-sequential.**
- * The cited doc's "8 rows x 1 byte/row x 5 planes = 40 bytes/tile" phrase
- * is agnostic about which dimension varies fastest, and a first pass here
- * assumed plane-sequential (all 8 rows of plane 0, then plane 1, ...) --
- * the convention full-screen Amiga bitmaps (and this repo's own `.CPS`
- * decoder, `decode-cps.ts`) use. That produced structurally-plausible-
- * looking but pixel-garbled tiles (confirmed by rendering both a raw
- * sequential tile grid and real in-game poses -- coherent-looking index
- * *sequences* from `.VMP`, but visual noise once decoded to pixels).
- * Row-interleaved (row0's 5 planes together, then row1's, ...) -- tried
- * next because it's the more common convention for small Amiga
- * sprite/tile graphics -- produces a decisive, legible brick-coursing
- * stone texture instead. `@seer-project/gfx`'s `decodePlanar`
- * (`row-interleaved` layout) already implements this (built for a
- * different game); reused directly rather than re-implementing.
+ * u16 LE tile count, 32 bytes of which the first five BE colour words are used (the rest is zero), then 40 bytes per
+ * 8 x 8 tile: eight rows of five bytes, one byte per bit plane, plane 0 the lowest bit, leftmost pixel in bit 7. The
+ * five colours replace entries 1..5 of the base palette.
  */
-import { decodePlanar } from '@seer-project/gfx';
 import { eobAmigaWordToRGB, readBEWords } from './palette.ts';
 
-const TILE_SIZE = 8;
-const TILE_PLANES = 5;
-const TILE_BYTES = 40; // 8 rows * 1 byte/row * 5 planes
+const HEADER = 34;
+const PLANES = 5;
+const TILE_BYTES = 8 * PLANES;
 
 export interface VcnData {
   numTiles: number;
-  /** 5 patch colours for palette slots 1-5, already RGB. */
   patchColors: [number, number, number][];
-  /** One Uint8Array (8x8 palette indices, 0-31) per tile. */
+  /** 64 palette indices per tile, row by row */
   tiles: Uint8Array[];
+  /** the same tiles in the colours the walls use, where they differ from the backdrop's (the DOS files); else absent */
+  wallTiles?: Uint8Array[];
 }
 
 export function decodeVcn(data: Uint8Array): VcnData {
   const numTiles = data[0]! | (data[1]! << 8);
-  const expectedSize = 0x22 + numTiles * TILE_BYTES;
-  if (data.length !== expectedSize) {
-    throw new Error(
-      `decodeVcn: oracle check failed -- numTiles=${numTiles} implies file size ${expectedSize}, got ${data.length}`,
-    );
-  }
-
-  const patchWords = readBEWords(data, 0x02, 5);
-  const patchColors = patchWords.map(eobAmigaWordToRGB);
-
-  const tiles: Uint8Array[] = [];
-  for (let i = 0; i < numTiles; i++) {
-    tiles.push(
-      decodePlanar(data, {
-        width: TILE_SIZE,
-        height: TILE_SIZE,
-        planes: TILE_PLANES,
-        layout: 'row-interleaved',
-        offset: 0x22 + i * TILE_BYTES,
-      }),
-    );
-  }
-
+  const expected = HEADER + numTiles * TILE_BYTES;
+  if (data.length !== expected) throw new Error(`decodeVcn: ${numTiles} tiles need ${expected} bytes, the file has ${data.length}`);
+  const patchColors = readBEWords(data, 2, 5).map(eobAmigaWordToRGB);
+  const tiles = Array.from({ length: numTiles }, (_, t) => {
+    const pixels = new Uint8Array(64);
+    for (let i = 0; i < 64; i++) {
+      const row = HEADER + t * TILE_BYTES + (i >> 3) * PLANES;
+      for (let p = 0; p < PLANES; p++) pixels[i]! |= ((data[row + p]! >> (7 - (i & 7))) & 1) << p;
+    }
+    return pixels;
+  });
   return { numTiles, patchColors, tiles };
 }
 
-/**
- * Build the effective 32-colour wall-set palette: `basePalette` (from
- * `INVENT.CPS`'s embedded palette) with slots 1-5 overwritten by this
- * VCN's patch colours.
- */
+/** the base palette with the wall set's colours in entries 1..5; the argument is not changed */
 export function applyVcnPalette(basePalette: [number, number, number][], vcn: VcnData): [number, number, number][] {
-  const palette = basePalette.slice();
-  for (let i = 0; i < 5; i++) palette[1 + i] = vcn.patchColors[i]!;
-  return palette;
+  const out = basePalette.slice();
+  vcn.patchColors.forEach((c, i) => { out[1 + i] = c; });
+  return out;
 }

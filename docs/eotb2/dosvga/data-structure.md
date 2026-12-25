@@ -264,32 +264,9 @@ question is unaffected by this finding.
 
 ## INF — Level configuration (EOB2 header preamble, root-caused 2026-08-29)
 
-**Superseding the previous "offsets don't match" open item.** EOB1's
-documented fixed offsets (`docs/eotb/dosvga/data-structure.md` § "INF" →
-"Decompressed buffer layout (EOB1)": `mazStem` at 0x002, `wallSetStem` at
-0x00E, both 12-byte cstrings) were never wrong for EOB1 — they just don't
-transfer unmodified to EOB2. **EOB2 genuinely has a different, longer
-header preamble and wider stem fields**, confirmed straight from
-ScummVM's `EoBCoreEngine::initLevelData` (`engine/scene_eob.cpp`, fetched
-fresh this pass):
-
-```cpp
-const uint8 *data = _screen->getCPagePtr(5) + 2;   // skip trailerOffset (u16 @ 0x000)
-const uint8 *pos = data;                            // = buffer + 2
-int slen = (_flags.gameID == GI_EOB1) ? 12 : 13;     // <-- the key difference: EOB2's stems are 13 bytes
-// (sub-level chaining, skipped for sub == 0 — the only case documented here)
-pos += 2;                                            // buffer + 4
-if (*pos++ == 0xEC || _flags.gameID == GI_EOB1) {     // tag byte @ 0x004; *pos++ always executes (evaluation order)
-    if (_flags.gameID == GI_EOB1) pos -= 3;           // EOB1 only: undoes the +2/+1 above -> mazStem @ buffer+2
-    loadBlockProperties(pos);                         // EOB2: pos = buffer+5 here -> mazStem @ 0x005
-    pos += slen;                                      // -> wallSetStem @ 0x005+13 = 0x012 (EOB2 only)
-    ...
-    pos += slen;                                      // -> second-field flag byte @ 0x012+13 = 0x01F (EOB2 only)
-    if (*pos++ != 0xFF && _flags.gameID == GI_EOB2) {  // optional second wall-set-name field
-        tmpStr = format(paletteFilePattern, pos);      // second stem @ 0x020
-        pos += 13;
-    }
-```
+EOB1's fixed offsets (`docs/eotb/dosvga/data-structure.md` § "INF") do not apply
+to EOB2, which has a longer header and 13-byte name fields. Decoder
+`tools/eotb2/decode-inf.ts` (from the files and `START.EXE`'s initial wall tables).
 
 **EOB2's real decompressed-buffer offsets** (all absolute, sub == 0):
 
@@ -313,40 +290,13 @@ optional second field is present (flag `0x01`) in exactly `LEVEL10`-
 as `eotb2-dos-cps-palette-second-field`, confirmed from two angles at
 once as the task brief predicted.**
 
-**Root cause, stated plainly:** it's a genuine EOB2-specific header
-preamble, not a doc error — `slen` (the cstring field width) is
-game-gated in ScummVM's own source (`12` for EOB1, `13` for EOB2), and
-EOB2 additionally reads one extra tag byte plus a 2-byte sub-level-chain
-field before the first stem even starts, none of which EOB1's code path
-retains (the `pos -= 3` line for `GI_EOB1` specifically discards them).
-Both games' documented offsets are now correct **for their own game** —
-they were never meant to be shared, and this doc's earlier framing (which
-called EOB2's numbers a deviation from "the" INF layout) is corrected
-here to "EOB1 and EOB2 have different, both-now-fully-decoded INF header
-preambles."
-
-**`tools/eotb2/decode-inf.ts` now uses this fixed-offset struct as its
-primary decoder** (regression-verified against all 16 files, plus a new
-test locking in the second-wall-set-stem finding), falling back to the
-previous token-scan only if a future/malformed file fails the fixed-offset
-sanity checks (tag byte, cstring printability, known wall-set name).
-**Closes `eotb2-dos-inf-header-offsets-dont-match` and
-`eotb2-dos-cps-palette-second-field`.**
-
 ### Sub-level chaining (found 2026-09-02, not covered by `decode-inf.ts`)
 
-`.INF` files chain to one or more further block-properties records —
-ScummVM's own `sub`-loop argument in `initLevelData`, which
-`tools/eotb2/decode-inf.ts` explicitly scopes out (its own doc comment:
-"sub-level chaining loop skipped here for sub == 0, the only case this
-module handles"). Derived directly from real bytes this session (source
-only sketches the loop in a comment, doesn't give the exact arithmetic):
-a fixed reference point `data = payload[2:]` (absolute offset 2, right
-after the file's own leading 2-byte field); each block's own leading u16
-LE value, read *before* that block's tag byte, gives `next_tag_offset =
-data_base(2) + that_value + 2`. A chain value of `0`/`0xFFFF`, or one that
-doesn't resolve to another valid `0xEC`-tagged/`.maz`-suffixed/known-
-wall-set block, ends the walk.
+`.INF` files chain to further sub-levels. The u16 before a sub-level's `0xEC` tag
+is the offset of its end, counted from byte 2; the next sub-level, if any, has its
+own such word two bytes past that position. `scripts/kyralib/inf.py`
+`parse_inf2_sublevels` (from the files) walks the chain and takes each sub-level's
+names and monster picture loads.
 
 **Verified against all 16 real `LEVELn.INF` files** (`scripts/kyralib/
 inf.py::parse_inf2_sublevels` + its use in `scripts/extract_eotb2_dosvga
@@ -361,14 +311,9 @@ sub1 → `ant`, `LEVEL7` sub1 → `wasp`, `LEVEL8` sub1 → `cleric1`,
 `LEVEL11` sub1 → `guardian`, `LEVEL16` sub1 → `dran`/`dragon` — raising
 the total resolved monster-stem count from 24 (sub==0 only) to 29.
 
-> **Correction (2026-11-18, source + bytes):** sub-levels are not just extra
-> monster slots. `EoBCoreEngine::loadLevel(level, sub)` (`scene_eob.cpp:35-53`)
-> calls `resetWallData()` then `for (i=0; i<=sub; i++) initLevelData(i)`, so
-> blocks **stack cumulatively** on the wall-mapping/decoration layer;
-> `initLevelData` (`:155-163`) walks `pos = data + READ_LE_UINT16(pos)` with
-> `data = page+2`, which source-confirms the chain arithmetic derived
-> empirically above. `sub` is the operand of the level-change script opcode
-> (`script_eob.cpp:1288-1319`), so sub 1 is a reachable game state. Levels 1, 3,
+> **Correction (2026-11-18, bytes; the stacking rule is from a third-party engine, not checked in the game):** sub-levels are not just extra
+A sub-level's wall-mapping and decoration records are
+> applied on top of those of the earlier ones (hypothesis). Levels 1, 3,
 > 7, 8, 11, 16 have a second block with 5-24 wall-mapping records each plus
 > extra decoration loads (`brown3` on L3, `crimson2` on L16); on L3 six of the
 > 16 wall indices mapped by both blocks are mapped differently in sub 1. Raw MAZ
@@ -540,49 +485,13 @@ non-tile area; not investigated further.) **Closes `eotb2-dos-dec-format`.**
 > predate this fix and were not units-checked. See
 > `docs/eotb/amiga/data-structure.md` § "Decoration overlays".
 
-Ports EOB1's just-shipped wall-decoration-overlay renderer
-(`docs/eotb/amiga/data-structure.md`'s equivalent section,
-`tools/eotb/decode-decorations.ts` + `tools/eotb/renderer.ts`'s
-`drawWallDecorations`) to EOB2 DOS/VGA. `resolveWallDecorationAssignments`
-in `tools/eotb2/decode-inf.ts` is the EOB2 counterpart of EOB1's
-`resolveWallDecorationAssignments` — same shared `EoBCoreEngine::
-assignWallsAndDecorations(wallIndex, vmpIndex, decIndex, specialType,
-flags)` semantics, confirmed identical between the two games' engine
-code, but reached via a genuinely different `.INF` record-stream shape
-past the header this session had to derive fresh (EOB2's `slen=13`
-header preamble, see "INF — Level configuration" above, only covers the
-fixed portion; everything after it — door-shapes, monster-shapes,
-monster-properties, then the wall-mapping/decoration-load stream — is a
-separate variable-length record walk not previously decoded for EOB2).
-
-**Record stream, past the fixed 0x005-0x020 header** (derived from fresh
-`engines/kyra/engine/scene_eob.cpp`/`darkmoon.cpp` source, ScummVM
-`master`):
-
-```
-[fixed header, see "INF — Level configuration" above]
-cstring[13]  soundFile
-loop x2:               # door-shape records (open/closed per door type)
-    ...
-u16 LE       stepsUntilScriptCall
-loop x2:                # monster-shape records
-    ...
-loop until 0xFF byte:    # monster-property records, variable length
-    ...
-u8           tag2                 # must be 0xEC for the block-properties/decoration stream to follow
-u16 LE       num                  # record count
-repeat num:
-    u8       recordTag
-    if recordTag == <decoration-load tag>:
-        cstring[13]  cpsFile
-        cstring[13]  decFile
-    else:                          # wall-mapping override record
-        u8   wallIndex
-        u8   vmpIndex
-        s8   decIndex              # -1 = no decoration
-        u8   specialType
-        u8   flags
-```
+EOB2 draws decorations like EOB1: `tools/eotb2/renderer.ts` uses the drawer of
+`tools/eotb/renderer.ts`, taking each wall's table from the decoration file its
+record names. `resolveWallDecorationAssignments` (`tools/eotb2/decode-inf.ts`)
+reads the level's record list: `u8 0xEC`, `u16` count, then records that are either
+`0xEC` + two 13-byte names (sheet, `.dec` file) = decoration load, or `0xFB` +
+wall number, view map type, decoration index (signed, -1 none), special type, flags.
+The list is found by this shape; the door and monster data before it are not walked.
 
 **Verified byte-exact against all 16 real `LEVELn.INF` files** (see
 `tools/eotb2/decode-inf.ts`'s `parseInfLevelData`/`resolveWallDecoration
@@ -596,18 +505,8 @@ levels combined — cross-checked two independent ways, both 0 mismatches:
    earlier in the same stream) matches one of the 9 real `.DCR` files
    (§ ".DCR" above).
 
-**DSC-table byte-identity cross-check.** The per-cell shape-index/
-shape-X-offset/block-map constants (`DSC_SHAPE_INDEX`, `DSC_SHAPE_X`,
-`DSC_BLOCK_MAP`) EOB1's decoration renderer already uses
-(`tools/eotb/dsc-tables.ts`) are reused **directly, unmodified, read-only**
-rather than re-transcribed for EOB2 — confirmed this session by
-fresh-fetching ScummVM's `devtools/create_kyradat/resources/eob2_dos.h`
-and diffing `kEoB2DscShapeIndexDOS`/`kEoB2DscXDOS`/`kEoB2DscBlockMapDOS`
-against the already-shipped EOB1-Amiga values: **byte-identical**, all
-36/18/12 entries, zero deviations. This is expected (both games share the
-`EoBCoreEngine::drawSceneShapes` cell-layout constants verbatim — the DSC
-tables describe render geometry, not per-game asset content) but was
-verified rather than assumed.
+The decoration layout tables are the same in `START.EXE` (DS:23ec coords, 05bf shape
+x, 059b shape index, 22b8 block map) as `tools/eotb/dsc-tables.ts`.
 
 **Genuine EOB2-specific structural quirk: `decFile` is not always the
 level's own navigable `wallSetStem`.** `LEVEL10`-`LEVEL14` use
@@ -634,11 +533,8 @@ referenced by the 308 resolved assignments (`BROWN1/2`, `FOREST`,
 `MEZZ1/2`, `SILVER1/2`, `AZURE1/2`, `CRIMSON`) decompress to exactly
 `320*200 = 64000` bytes with 0 residue.
 
-**Scope: front/"Down" role only**, matching EOB1's own current
-`renderer.ts` scope (side roles — `-east`/`-west` slots — are an
-already-acknowledged EOB1 gap, not newly introduced here; no new TODO
-row needed for EOB2 specifically since it inherits, rather than adds to,
-that gap).
+> **Correction (2026-12-25):** side faces are drawn too, and the flags are applied
+> (1 mirror, 2 mirror on odd x+y+facing, 4 the alternate x), as `START.EXE` does.
 
 **Render verification (real corpus data, offline).** Using
 `tools/eotb2/render-through-dungeon.ts` with `decorationParams` wired
