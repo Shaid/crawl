@@ -4,15 +4,17 @@
  * game's round order (0x1428C), stopping where the player has to answer. The
  * whole fight is plain data, so a save can be made at any stop.
  *
- * Ours: the menus' wording and keys, the list of targets to aim at, who a
- * spell goes to (the game's counts and ranges, our lists), the treasure page
+ * Ours: the menus' wording and keys, the list of targets to aim at, how the
+ * spell cursor steps from one to the next (who and what a spell may be aimed
+ * at is the game's picker, aim.ts), the treasure page
  * (share / take) and the log lines. Spells: those of casting.ts, out of the
  * memory or out of items; turning undead. Not ported: the other spells, the
  * the other clouds (0x1C), the game speed.
  */
 import { hitDiceLimits } from '../recalc.ts';
+import { addPick, aimAt, aimShape, beginPicks, computerAim, pickTargets, type Aim, type Picked } from '../aim.ts';
 import { buildField, muster, placeAll, readTables, type Encounter, type FieldEnv } from '../battlefield.ts';
-import { C, movement, nextActor, prepare, savingThrow, type CombatEnv, type Fighter } from '../combat.ts';
+import { C, dice, movement, nextActor, prepare, savingThrow, type CombatEnv, type Fighter } from '../combat.ts';
 import { casterLevel, expireEffects, spellRow } from '../camp.ts';
 import { castInFight, chooseSpell, effectWorld, endangersFriends, fits, forget, fallen, inCloud, effectGone, rangeOf, COMBAT_SPELLS, type Spellbook } from '../casting.ts';
 import { moment as effectsAt, working, type EffectEnv } from '../effects.ts';
@@ -21,7 +23,7 @@ import { itemName, recalculate, sheetValues, tooMuch } from '../items.ts';
 import { chooseItem, isScroll, itemSpell, scrollSpells, useItem } from '../itemuse.ts';
 import { monsterEffects, monsterItems, monsterRecord, scale } from '../monsters.ts';
 import * as player from '../player.ts';
-import { footprint, opponents, reachList, sizeOf, readTurnTables, distance, type Cloud, type TurnTables } from '../sight.ts';
+import { footprint, inField, opponents, reachList, sizeOf, readTurnTables, distance, type Cloud, type TurnTables } from '../sight.ts';
 import * as turns from '../turns.ts';
 import { mayTurn, turnUndead } from '../turning.ts';
 import { arm, chooseWeapon } from '../weapon.ts';
@@ -66,7 +68,9 @@ export interface Fight {
   /** those the player set to Quick this round (ours: the game keeps them so until Space) */
   quick: number[];
   /** a spell being aimed by the player; `item`: its place in the actor's pack when it comes out of one */
-  casting: { id: number; chosen: number[]; pending: boolean; item?: number } | null;
+  casting: { id: number; chosen: number[]; pending: boolean; item?: number; left: number; size: number } | null;
+  /** the square a spell is being aimed at */
+  cursor?: { x: number; y: number };
   /** the scroll chosen to read from */
   reading?: number;
 }
@@ -145,7 +149,7 @@ function environment(f: Fight, json: GameJson, pick: (n: number) => number, word
     },
     castPending: (x, spell) => {
       x.combat[C.spell] = 0;
-      cast(f, json, x, spell, autoTargets(f, json, x, spell), true);
+      cast(f, json, x, spell, computerPick(f, json, x, spell), true);
     },
     clouds: (x) => inCloud(book(f, json), x),
     pick, itemTypes: types, counts, inFight: true, round, surprise: words.surprise, moveBonus: words.moveBonus,
@@ -178,11 +182,6 @@ const spellsOf = (json: GameJson) => {
   return (v.spells ??= fromBase64(json.spells));
 };
 const spellName = (json: GameJson, id: number) => json.words.spells[id] || `spell ${id}`;
-/** spells that go to the other side */
-const HARMFUL = new Set([2, 4, 9, 10, 15, 20, 21, 23, 25, 27, 33, 34, 38, 40, 44, 47, 49, 51, 55, 94, 100]);
-/** dispel magic may be aimed at anybody */
-const EITHER = new Set([41, 46]);
-
 function book(f: Fight, json: GameJson): Spellbook {
   const { data, types } = fixed(json);
   const rearm = (x: Fighter) => { arm(f.battle.env, x, recalculate(x.record, who(f, x).items, types).slots); };
@@ -235,48 +234,23 @@ export function castable(_f: Fight, json: GameJson, x: Fighter): number[] {
   return [...new Set(ids)];
 }
 
-/** how a spell picks: an area's radius, or a number of targets; 0 targets: the caster */
-function shape(json: GameJson, id: number): { radius: number | null; count: number } {
-  const b = spellRow(spellsOf(json), id)[6], mode = b & 0xf;
-  if (mode === 0) return { radius: null, count: 0 };
-  if (mode >= 8 && mode < 15) return { radius: b & 7, count: 1 };
-  return { radius: null, count: (mode & 3) + 1 };
+/** the computer's (and Quick's) choice: the game's picker (aim.ts) */
+function computerPick(f: Fight, json: GameJson, x: Fighter, id: number, item = false): Picked | null {
+  const table = spellsOf(json), env = f.battle.env;
+  return pickTargets(f.battle, x, id, {
+    table, item, computer: true, dice: (n, sides) => dice(env, n, sides),
+    aim: () => computerAim(f.battle, x, table, id, item),
+  });
 }
 
 const near = (f: Fight, from: Fighter, range: number) =>
   reachList(f.battle, from.x, from.y, sizeOf(f.battle, from), range, 0xff, false)
     .map((e) => f.battle.combatants[e.id - 1].fighter).filter((t) => t.record[0x19b]);
 
-/** who the spell may be aimed at, nearest first */
-function aimable(f: Fight, json: GameJson, x: Fighter, id: number, item = false): number[] {
-  const range = rangeOf(spellsOf(json), x.record, id, item);
-  const enemy = HARMFUL.has(id);
-  const side = (t: Fighter) => EITHER.has(id) || (t.record[0x19c] !== x.record[0x19c]) === enemy;
-  const list = [...(enemy ? [] : [x]), ...near(f, x, range).filter((t) => t !== x && side(t))];
-  return list.map((t) => f.fighters.indexOf(t));
-}
-
-/** those caught when a spell is aimed at `at` */
-function caught(f: Fight, json: GameJson, at: Fighter, id: number): Fighter[] {
-  const { radius } = shape(json, id);
-  if (radius === null) return [at];
-  return [at, ...near(f, at, radius).filter((t) => t !== at)];
-}
-
-/** the computer's (and Quick's) choice of targets: ours */
-function autoTargets(f: Fight, json: GameJson, x: Fighter, id: number, item = false): Fighter[] {
-  const { radius, count } = shape(json, id);
-  if (!count) return [x];
-  let list = aimable(f, json, x, id, item).map((i) => f.fighters[i]);
-  if (id === 3) list = list.filter((t) => t.record[0x1a9] < t.record[0x78]).sort((a, b) => a.record[0x1a9] - b.record[0x1a9]);
-  if (!list.length) return [];
-  return radius === null ? list.slice(0, count) : caught(f, json, list[0], id);
-}
-
 /** cast now; `spend`: called off still uses it up */
-function cast(f: Fight, json: GameJson, x: Fighter, id: number, targets: Fighter[], spend = false): void {
+function cast(f: Fight, json: GameJson, x: Fighter, id: number, picked: Picked | null, spend = false): void {
   say(f, `${nameIn(f, x)} casts ${spellName(json, id)}`);
-  castInFight(book(f, json), x, id, targets, spend);
+  castInFight(book(f, json), x, id, picked?.targets ?? [], spend, picked ?? undefined);
   player.countSides(f.battle);
 }
 
@@ -307,14 +281,14 @@ function itemSpells(f: Fight, x: Fighter, item: Uint8Array): number[] {
 const usableItems = (f: Fight, x: Fighter) => who(f, x).items.map((_, i) => i).filter((i) => itemSpells(f, x, who(f, x).items[i]).length);
 
 /** 0x30A88 in a fight: the casting, and what it costs */
-function useNow(f: Fight, json: GameJson, x: Fighter, item: Uint8Array, spell: number, targets: Fighter[]): void {
+function useNow(f: Fight, json: GameJson, x: Fighter, item: Uint8Array, spell: number, picked: Picked | null): void {
   const side = who(f, x), env = f.battle.env, table = spellsOf(json);
   say(f, `${nameIn(f, x)} calls on ${itemName(item, json.words.items, false, false).trim()}`);
   const out = useItem({
     types: env.itemTypes, record: x.record, items: side.items, item, chosen: spell, inFight: true,
     fightSpell: (s) => !!spellRow(table, s)[0xb],
     cast: (s) => {
-      castInFight({ ...book(f, json), fromItem: true }, x, s, targets);
+      castInFight({ ...book(f, json), fromItem: true }, x, s, picked?.targets ?? [], false, picked ?? undefined);
       return false;
     },
     endTurn: () => turns.endTurn(x), pick: env.pick,
@@ -342,9 +316,9 @@ function computerUse(f: Fight, json: GameJson, x: Fighter): boolean {
   if (!item) return false;
   const spell = itemSpell(item);
   if (!COMBAT_SPELLS.has(spell)) return false;
-  const targets = autoTargets(f, json, x, spell, true);
-  if (!targets.length) return false;
-  useNow(f, json, x, item, spell, targets);
+  const picked = computerPick(f, json, x, spell, true);
+  if (!picked) return false;
+  useNow(f, json, x, item, spell, picked);
   return true;
 }
 
@@ -357,36 +331,103 @@ function computerCast(f: Fight, json: GameJson, x: Fighter): boolean {
     friendsNear: (at, spell) => friendsCaught(f, json, x, at, spell),
   }, x);
   if (!id || !COMBAT_SPELLS.has(id)) return false;
-  const targets = autoTargets(f, json, x, id);
-  if (!targets.length) return false;
+  const picked = computerPick(f, json, x, id);
+  if (!picked) return false;
   if (delayed(f, json, x, id)) return true;
-  cast(f, json, x, id, targets);
+  cast(f, json, x, id, picked);
   turns.endTurn(x);
   return true;
 }
 
-/** the player's spell is on its way */
-function release(f: Fight, json: GameJson, x: Fighter, id: number, targets: Fighter[]): void {
+/** the player's spell is on its way; null: called off */
+function release(f: Fight, json: GameJson, x: Fighter, id: number, picked: Picked | null): void {
   const { pending, item } = f.casting!;
   f.casting = null;
+  f.cursor = undefined;
   if (item !== undefined) {
-    useNow(f, json, x, who(f, x).items[item], id, targets);
+    useNow(f, json, x, who(f, x).items[item], id, picked);
     return advance(f);
   }
   if (!pending && delayed(f, json, x, id)) return advance(f);
   x.combat[C.spell] = 0;
-  cast(f, json, x, id, targets, pending);
+  cast(f, json, x, id, picked, pending);
   turns.endTurn(x);
   advance(f);
 }
 
+/** what the game allows the cursor to take where it stands */
+function aimed(f: Fight, x: Fighter, at = f.cursor!): Aim | null {
+  const c = f.casting!, table = spellsOf(f.json!);
+  return aimAt(f.battle, x, at.x, at.y, rangeOf(table, x.record, c.id, c.item !== undefined), aimShape(table, c.id).kind === 'area', c.id !== 0x53);
+}
+
+/** those the cursor may jump to, nearest first (the stepping is ours) */
+function candidates(f: Fight, x: Fighter): { x: number; y: number; who: number }[] {
+  const lying = f.battle.bodies.map((d) => ({ x: d.x, y: d.y, who: f.fighters.indexOf(d.fighter) }));
+  const standing = f.fighters.map((t, who) => ({ x: t.x, y: t.y, who })).filter((t) => f.battle.combatants[t.who].size);
+  return [...standing, ...lying]
+    .filter((t) => !f.casting!.chosen.includes(t.who) && aimed(f, x, t)?.target === f.fighters[t.who])
+    .sort((a, b) => distance(f.battle, x, f.fighters[a.who]) - distance(f.battle, x, f.fighters[b.who]) || a.who - b.who);
+}
+
+function moveCursor(f: Fight, x: Fighter, at: { x: number; y: number }): void {
+  f.cursor = { x: at.x, y: at.y };
+  const t = aimed(f, x)?.target;
+  f.target = t ? f.fighters.indexOf(t) : -1;
+  turns.recentre(f.battle, at.x, at.y, 3);
+}
+
 function aimSpell(f: Fight, json: GameJson, x: Fighter, id: number, pending: boolean, item?: number): void {
-  f.casting = { id, chosen: [], pending, ...(item === undefined ? {} : { item }) };
-  if (!shape(json, id).count) return release(f, json, x, id, [x]);
-  const list = aimable(f, json, x, id, item !== undefined);
-  f.target = list.length ? list[0] : -1;
-  if (f.target >= 0) player.lookAt(f.battle, f.fighters[f.target]);
+  const table = spellsOf(json), env = f.battle.env;
+  const need = beginPicks({ table, item: item !== undefined, dice: (n, sides) => dice(env, n, sides) }, x, id);
+  f.casting = { id, chosen: [], pending, left: need.left, size: 0, ...(item === undefined ? {} : { item }) };
+  if (aimShape(table, id).kind === 'self') return release(f, json, x, id, { targets: [x], x: x.x, y: x.y });
   f.asking = 'target';
+  // a spell the table marks as seeking an opponent starts the cursor on one
+  const seeks = !!spellRow(table, id)[0xe];
+  f.cursor = { x: x.x, y: x.y };
+  const list = candidates(f, x);
+  moveCursor(f, x, (seeks ? list.find((t) => f.fighters[t.who].record[0x19c] !== x.record[0x19c]) : list.find((t) => f.fighters[t.who] === x)) ?? list[0] ?? x);
+}
+
+/** the player's answer while aiming a spell (0x192B2) */
+function aimChoice(f: Fight, json: GameJson, x: Fighter, label: string): void {
+  const c = f.casting!, table = spellsOf(json), shape = aimShape(table, c.id);
+  const chosen = () => c.chosen.map((i) => f.fighters[i]);
+  const picked = (targets: Fighter[]): Picked => {
+    const last = targets[targets.length - 1] ?? x;
+    return { targets, x: last.x, y: last.y };
+  };
+  if (label === 'Next' || label === 'Prev') {
+    const list = candidates(f, x);
+    const at = list.findIndex((t) => t.x === f.cursor!.x && t.y === f.cursor!.y);
+    const k = at < 0 ? (label === 'Next' ? 0 : list.length - 1) : (at + (label === 'Next' ? 1 : list.length - 1)) % list.length;
+    if (list[k]) moveCursor(f, x, list[k]);
+    return;
+  }
+  if (label === 'Pick') {
+    const aim = aimed(f, x)!;
+    if (shape.kind === 'area' || shape.kind === 'one') {
+      return release(f, json, x, c.id, pickTargets(f.battle, x, c.id, { table, computer: false, dice: () => 0, aim: () => aim }));
+    }
+    const picks = { targets: chosen(), x: x.x, y: x.y, left: c.left, size: c.size, done: false };
+    addPick(table, picks, c.id, aim, false);
+    c.chosen = picks.targets.map((t) => f.fighters.indexOf(t));
+    c.left = picks.left;
+    c.size = picks.size;
+    const more = candidates(f, x);
+    if (picks.done || !more.length) return release(f, json, x, c.id, picked(picks.targets));
+    moveCursor(f, x, more[0]);
+    return;
+  }
+  // Done or Exit: whatever was chosen goes off; the sleep kind goes off even on nobody
+  if (c.chosen.length || shape.kind === 'weak') return release(f, json, x, c.id, picked(chosen()));
+  // breaking off still costs the item its turn and charge
+  if (c.pending || c.item !== undefined) return release(f, json, x, c.id, null);
+  f.casting = null;
+  f.cursor = undefined;
+  turns.recentre(f.battle, x.x, x.y, 0);
+  f.asking = 'turn';
 }
 
 const copyOf = (c: Character): Character => ({ record: c.record.slice(), items: c.items.map((i) => i.slice()), effects: c.effects.map((e) => e.slice()) });
@@ -558,7 +599,7 @@ export function options(f: Fight): string[] {
     case 'use': return [...usableItems(f, x!).map((i, k) => `${String.fromCharCode(65 + k)} ${itemName(who(f, x!).items[i], f.json!.words.items, false, false).trim()}`), 'Exit'];
     case 'scroll': return [...itemSpells(f, x!, who(f, x!).items[f.reading!]).map((id, i) => `${String.fromCharCode(65 + i)} ${spellName(f.json!, id)}`), 'Exit'];
     case 'spell': return [...castable(f, f.json!, x!).map((id, i) => `${String.fromCharCode(65 + i)} ${spellName(f.json!, id)}`), 'Exit'];
-    case 'target': return ['Next', 'Prev', ...(f.target >= 0 ? ['Pick'] : []), ...(f.casting!.chosen.length ? ['Done'] : []), 'Exit'];
+    case 'target': return ['Next', 'Prev', ...(aimed(f, x!) && !f.casting!.chosen.includes(f.target) ? ['Pick'] : []), ...(f.casting!.chosen.length ? ['Done'] : []), 'Exit'];
     case 'move': return ['Undo', 'Done'];
     case 'done': return [
       ...(!ranged(f, x!) ? ['Guard'] : []), 'Delay', 'Quit', ...(turns.bandage(b, false) ? ['Bandage'] : []), 'Exit',
@@ -582,7 +623,11 @@ export function question(f: Fight): string {
     case 'goOn': return 'Fight on?';
     case 'spell': case 'scroll': return 'Which spell?';
     case 'use': return 'Which item?';
-    case 'target': return f.target < 0 ? 'Nobody in reach' : `${spellName(f.json!, f.casting!.id)} on ${nameIn(f, f.fighters[f.target])}`;
+    case 'target': {
+      const name = spellName(f.json!, f.casting!.id);
+      if (f.target >= 0) return `${name} on ${nameIn(f, f.fighters[f.target])}`;
+      return aimed(f, f.fighters[f.actor]) ? `${name} on this square` : `${name}: cannot be aimed there`;
+    }
     case 'aim': return f.target < 0 ? 'No target' : `Target: ${nameIn(f, f.fighters[f.target])}`;
     case 'move': return `Steps left: ${f.fighters[f.actor].combat[C.movement] >> 1}`;
     default: return '';
@@ -628,6 +673,12 @@ function walk(f: Fight, dir: number, answer: { ally?: boolean; flee?: boolean })
 
 /** a direction key: walking, or starting to */
 export function direct(f: Fight, dir: number): boolean {
+  if (f.asking === 'target') {
+    // the eight directions move the aim
+    const at = { x: f.cursor!.x + f.battle.tables.dx[dir], y: f.cursor!.y + f.battle.tables.dy[dir] };
+    if (inField(at.x, at.y)) moveCursor(f, f.fighters[f.actor], at);
+    return true;
+  }
   if (f.asking === 'turn') {
     const x = f.fighters[f.actor];
     if (!x.combat[C.movement]) return false;
@@ -694,29 +745,9 @@ export function choose(f: Fight, label: string, member = 0): boolean {
       else aimSpell(f, f.json!, x!, itemSpells(f, x!, who(f, x!).items[f.reading!])[label.charCodeAt(0) - 65], false, f.reading);
       break;
     }
-    case 'target': {
-      const c = f.casting!, json = f.json!;
-      const list = aimable(f, json, x!, c.id, c.item !== undefined).filter((i) => !c.chosen.includes(i)), at = list.indexOf(f.target);
-      if (label === 'Next' || label === 'Prev') {
-        f.target = list[(at + (label === 'Next' ? 1 : list.length - 1)) % list.length] ?? -1;
-        if (f.target >= 0) player.lookAt(b, f.fighters[f.target]);
-      } else if (label === 'Pick') {
-        c.chosen.push(f.target);
-        const left = list.filter((i) => i !== f.target);
-        const { radius, count } = shape(json, c.id);
-        if (radius !== null) release(f, json, x!, c.id, caught(f, json, f.fighters[f.target], c.id));
-        else if (c.chosen.length >= count || !left.length) release(f, json, x!, c.id, c.chosen.map((i) => f.fighters[i]));
-        else f.target = left[0];
-      } else if (label === 'Done') release(f, json, x!, c.id, c.chosen.map((i) => f.fighters[i]));
-      // breaking off still costs the item its turn and charge
-      else if (c.pending || c.item !== undefined) release(f, json, x!, c.id, []);
-      else {
-        f.casting = null;
-        turns.recentre(b, x!.x, x!.y, 0);
-        f.asking = 'turn';
-      }
+    case 'target':
+      aimChoice(f, f.json!, x!, label);
       break;
-    }
     case 'move':
       if (label === 'Undo') player.undoMove(b, x!, f.from!);
       player.endMove(x!);
@@ -872,7 +903,7 @@ export function fightView(f: Fight, json: GameJson): FightView {
     if (col < 0 || row < 0 || col >= WINDOW_SQUARES || row >= WINDOW_SQUARES) return;
     figures.push(figure(f, i, col, row, fixed(json).data));
   });
-  const at = (f.asking === 'aim' || f.asking === 'target') && f.target >= 0 ? f.fighters[f.target] : f.actor >= 0 ? f.fighters[f.actor] : null;
+  const at = f.asking === 'target' && f.cursor ? f.cursor : f.asking === 'aim' && f.target >= 0 ? f.fighters[f.target] : f.actor >= 0 ? f.fighters[f.actor] : null;
   const me = f.actor >= 0 ? f.fighters[f.actor] : null;
   return {
     dungeon: !f.wild, flooded: !!f.words.noMissiles,
@@ -908,7 +939,7 @@ export function saveFight(f: Fight, members: Character[]): unknown {
     asking: f.asking, actor: f.actor, from: f.from, pending: f.pending, target: f.target, log: f.log,
     result: f.result && { ...f.result, treasure: f.result.treasure.map(toBase64), removed: f.result.removed.map(at) },
     clouds: (f.clouds ?? []).map((c) => ({ ...c, owner: at(c.owner) })),
-    ground: f.ground, ending: f.ending, words: f.words, quick: f.quick, casting: f.casting, reading: f.reading, wild: f.wild,
+    ground: f.ground, ending: f.ending, words: f.words, quick: f.quick, casting: f.casting, cursor: f.cursor, reading: f.reading, wild: f.wild,
   };
 }
 
@@ -926,7 +957,7 @@ export function restoreFight(j: any, json: GameJson, members: Character[], pick:
   const f: Fight = {
     who: people, fighters, battle: null as unknown as turns.Battle, asking: j.asking, actor: j.actor, from: j.from, pending: j.pending,
     target: j.target, log: j.log, result: j.result && { ...j.result, treasure: j.result.treasure.map(fromBase64), removed: j.result.removed.map((i: number) => fighters[i]) },
-    ground: j.ground, ending: j.ending, words: j.words, quick: j.quick, casting: j.casting ?? null, reading: j.reading ?? undefined, wild: !!j.wild, json,
+    ground: j.ground, ending: j.ending, words: j.words, quick: j.quick, casting: j.casting ?? null, cursor: j.cursor ?? undefined, reading: j.reading ?? undefined, wild: !!j.wild, json,
   };
   const s = j.battle;
   f.battle = turns.battle({

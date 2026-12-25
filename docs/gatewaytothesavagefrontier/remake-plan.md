@@ -129,14 +129,15 @@ so a save works mid-fight. The script continues afterwards with the game's
 words set (17).
 
 Ours, not the game's: the menu wording and letters, the list of targets when
-aiming (enemies nearest first), Return takes the target, Escape, the side panel
+aiming an attack (enemies nearest first), Return takes the target, Escape, the side panel
 and message log, the after-fight treasure page (share the coins evenly, take
 things one at a time), "Quick" lasting one round, a stop after 4,000 turns.
 
 Spells (data-structure 19): the level 1 and 2 ones listed there can be cast
-from the Cast choice and by monsters and Quick. Ours: the spell list, who a
-spell can be aimed at (the game's range and counts, nearest first), area spells
-catching everyone within the radius, the computer's and Quick's targets, and
+from the Cast choice and by monsters and Quick. Who and what a spell goes to is
+the game's target picker (data-structure 31.1): the eight directions move the
+aim, `Next` / `Prev` jump between the fighters it allows. Ours: the spell list,
+that stepping and the cursor's start, and
 effects heard only at blow and save moments in ordinary attacks (the handlers
 themselves are verified, this wiring is not).
 
@@ -215,8 +216,11 @@ roster that the save holds and the shell's store for the title keeps as well, so
 a new game finds them. Adding one leaves the roster entry, dropping deletes it,
 the same name overwrites (our choices).
 
-**Next:** modify and change class; a play of the opening against the running
-game.
+Modify and "Switch class" are in the party menu (data-structure 31.3-31.4;
+renaming is not).
+
+**Next:** the level 4 and 5 spells a party can reach; a play of the opening
+against the running game.
 
 **Items and made parties (2026-12-26).** Potions, wands and scrolls can be used
 in a fight (turn menu) and from the character page (data-structure 26). The

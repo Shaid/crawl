@@ -31,6 +31,32 @@ export function scrollSpells(r: Uint8Array, readMagic: boolean, types: Uint8Arra
   return [0x3f, 0x40, 0x41].filter((at) => item[at]).map((at) => item[at] & 0x7f);
 }
 
+/**
+ * 0x3C8A8, modes 3 and 6: the list the scribe command offers, off every
+ * scroll in the pack in order, a spell once for every time it is written.
+ * `marked`: only those waiting to be copied (mode 6). A heading (the game
+ * puts one wherever the spell level changes) is null.
+ */
+export function scrollList(r: Uint8Array, readMagic: boolean, types: Uint8Array, table: Uint8Array, items: readonly Uint8Array[], marked: boolean): ({ id: number; marked: boolean } | null)[] {
+  const out: ({ id: number; marked: boolean } | null)[] = [];
+  let level = -1;
+  for (const item of items) {
+    if (!isScroll(types, item)) continue;
+    // looking at a scroll unveils it for those who can
+    scrollSpells(r, readMagic, types, item);
+    if (item[0x36]) continue;
+    for (const at of [0x3f, 0x40, 0x41]) {
+      const v = item[at];
+      if (marked ? v <= 0x80 : !v) continue;
+      const id = v & 0x7f;
+      if (table[id * 16 + 1] !== level) out.push(null);
+      level = table[id * 16 + 1];
+      out.push({ id, marked: v > 0x7f });
+    }
+  }
+  return out;
+}
+
 /** 0x45EFE / 0x45F52: a human's first class among the old or the present levels */
 function firstClass(r: Uint8Array, base: number): number {
   if (r[0x74] !== 7) return 0x11;

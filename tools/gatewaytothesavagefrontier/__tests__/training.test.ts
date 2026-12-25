@@ -82,20 +82,20 @@ describe('the hall in the remake', () => {
     let roll = 0;
     return {
       members: [{ record, items: found.items.map(bytes), effects: [] }], current: 0, trainer: found.trainer, noBegin: 0, data: hunks[found.table],
-      spellNames: Array.from({ length: 101 }, (_, i) => `S${i}`), dice: (count: number) => found.dice[roll++]?.[2] ?? count, refresh: () => {},
+      spellNames: Array.from({ length: 101 }, (_, i) => `S${i}`), classNames: Array.from({ length: 17 }, (_, i) => `C${i}`), types: new Uint8Array(16 * 100), dice: (count: number) => found.dice[roll++]?.[2] ?? count, refresh: () => {},
     };
   };
 
   it('asks, charges and raises through its pages', () => {
     const record = bytes(found.record), c = ctx(record);
     const menu = partyMenu(c);
-    expect(menu.options).toEqual(['Train', 'Next character', 'Go on', 'Company']);
+    expect(menu.options.filter((o) => o !== 'Switch class')).toEqual(['Train', 'Next character', 'Modify', 'Go on', 'Company']);
     const agree = partyChoose(c, menu, 0).wait!;
     expect([agree.page, agree.options]).toEqual(['agree', ['Yes', 'No']]);
     const after = partyChoose(c, agree, 0).wait!;
     expect(['menu', 'learn']).toContain(after.page);
     expect(hex(record)).toBe(found.out);
-    expect(partyChoose(c, partyMenu(c), 2).wait).toBeNull();
+    expect(partyChoose(c, partyMenu(c), partyMenu(c).options.indexOf('Go on')).wait).toBeNull();
   });
 
   it('takes nothing when the answer is no', () => {

@@ -3,12 +3,15 @@
  * party-menu.ts and training.ts (the game's); the pages and words are ours.
  */
 import { partyLines } from '../party-menu.ts';
-import { goldOf, learn, learnable, levelUp, payFee, TRAIN_FEE, trainingOffer } from '../training.ts';
+import {
+  beginModify, changeClass, classChoices, dropModified, goldOf, keepModified, learn, learnable, levelUp, mayModify, modifyStep,
+  payFee, TRAIN_FEE, trainingOffer, type Modifying,
+} from '../training.ts';
 import { nameOf, type Character } from './party.ts';
 
 export interface PartyWait {
   kind: 'party';
-  page: 'menu' | 'payer' | 'agree' | 'learn';
+  page: 'menu' | 'payer' | 'agree' | 'learn' | 'class' | 'modify';
   options: string[];
   /** who pays */
   payer?: number;
@@ -16,6 +19,9 @@ export interface PartyWait {
   mask?: number;
   /** the spells offered */
   spells?: number[];
+  /** the classes offered */
+  classes?: number[];
+  modify?: Modifying;
 }
 
 export interface PartyContext {
@@ -26,6 +32,9 @@ export interface PartyContext {
   noBegin: number;
   data: Uint8Array;
   spellNames: readonly string[];
+  classNames: readonly string[];
+  /** the item types */
+  types: Uint8Array;
   dice: (count: number, sides: number) => number;
   refresh: (c: Character) => void;
 }
@@ -41,11 +50,26 @@ export interface PartyStep {
 export const COMPANY = 'Company';
 
 export function partyMenu(ctx: PartyContext): PartyWait {
+  const r = ctx.members[ctx.current]?.record;
   const lines = partyLines({
-    kinds: ctx.members.map((c) => c.record[0xf7]), current: ctx.current, trainer: ctx.trainer, noBegin: ctx.noBegin,
-    load: false, canChange: false, human: false,
+    kinds: ctx.members.map((c) => c.record[0xf7]), current: r ? ctx.current : -1, trainer: ctx.trainer, noBegin: ctx.noBegin,
+    // 0x45FF2: human; 0x45EFE: no class put by
+    load: false, canChange: !!r && r[0x74] === 7, human: !!r && !r.subarray(0x112, 0x119).some((v) => v > 0 && v < 0x80),
   });
-  return { kind: 'party', page: 'menu', options: [...(lines.includes('train') ? ['Train', 'Next character'] : []), 'Go on', COMPANY] };
+  return {
+    kind: 'party', page: 'menu', options: [
+      ...(lines.includes('train') ? ['Train'] : []), ...(lines.includes('train') || ctx.members.length > 1 ? ['Next character'] : []),
+      ...(lines.includes('changeClass') ? ['Switch class'] : []), ...(lines.includes('modify') ? ['Modify'] : []), 'Go on', COMPANY,
+    ],
+  };
+}
+
+const ABILITIES = ['Strength', 'Intelligence', 'Wisdom', 'Dexterity', 'Constitution', 'Charisma', 'Hit points'];
+
+/** the editor's page: the field the cursor is on, and what it stands at */
+function editing(r: Uint8Array, m: Modifying): [PartyWait, string] {
+  const value = m.field === 6 ? `${r[0x78]}` : `${r[0x11 + 2 * m.field]}${m.field === 0 && r[0x1c] ? `/${String(r[0x1c] % 100).padStart(2, '0')}` : ''}`;
+  return [{ kind: 'party', page: 'modify', options: ['Next', 'Previous', 'Add', 'Sub', 'Keep', 'Exit'], modify: m }, `${ABILITIES[m.field]}: ${value}`];
 }
 
 const REFUSALS = { status: 'is in no state to train.', class: 'finds no teacher for that calling here.', experience: 'has more to learn on the road first.' };
@@ -72,6 +96,17 @@ export function partyChoose(ctx: PartyContext, w: PartyWait, index: number): Par
         current = (current + 1) % ctx.members.length;
         return menu(`${name()} steps forward.`);
       }
+      if (label === 'Modify') {
+        if (!mayModify(who().record)) return menu(`${name()} has seen too much to be remade.`);
+        const [wait, line] = editing(who().record, beginModify(who().record));
+        return step(wait, line);
+      }
+      if (label === 'Switch class') {
+        const classes = classChoices(who().record, ctx.data);
+        if (!classes.length) return menu(`${name()} is fit for no other calling.`);
+        return step({ kind: 'party', page: 'class', options: [...classes.map((id) => ctx.classNames[id]), 'Cancel'], classes },
+          `What will ${name()} become?`);
+      }
       if (who().record[0x19a]) return menu(`${name()} ${REFUSALS.status}`);
       if (goldOf(who().record, ctx.data) >= TRAIN_FEE) return examine(current);
       return step({ kind: 'party', page: 'payer', options: [...ctx.members.map((c) => nameOf(c.record)), 'Nobody'] },
@@ -92,6 +127,28 @@ export function partyChoose(ctx: PartyContext, w: PartyWait, index: number): Par
       const spells = ask ? learnable(c.record, ctx.data) : [];
       if (!spells.length) return menu(done);
       return step({ kind: 'party', page: 'learn', options: spells.map((id) => ctx.spellNames[id]), spells }, done, 'Which spell will be learnt?');
+    }
+    case 'class': {
+      if (label === 'Cancel') return menu();
+      const c = who();
+      changeClass(c.record, c.items, w.classes![index], ctx.data, ctx.types);
+      ctx.refresh(c);
+      return menu(`${name()} takes up a new calling: ${label}.`);
+    }
+    case 'modify': {
+      const c = who(), m = { ...w.modify! };
+      if (label === 'Keep' || label === 'Exit') {
+        if (label === 'Keep') keepModified(c.record, ctx.data);
+        else dropModified(c.record, m);
+        ctx.refresh(c);
+        return menu(label === 'Keep' ? `${name()} is remade.` : `${name()} stays as before.`);
+      }
+      // the game's editor also stops at the name; ours does not rename
+      if (label === 'Next') m.field = (m.field + 1) % 7;
+      else if (label === 'Previous') m.field = (m.field + 6) % 7;
+      else modifyStep(c.record, m.field, label === 'Add', ctx.data);
+      const [wait, line] = editing(c.record, m);
+      return step(wait, line);
     }
     case 'learn':
       learn(who().record, w.spells![index]);

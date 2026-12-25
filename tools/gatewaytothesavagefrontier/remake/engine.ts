@@ -264,7 +264,7 @@ function partyContext(s: State): PartyContext {
   const camp = campContext(s);
   return {
     members: s.members, current: s.current, trainer: word(s, 0x7ea8), noBegin: area(s, 0x4cfd), data: exeData(s.world),
-    spellNames: s.world.game.json.words.spells, dice: camp.dice, refresh: (c) => refresh(sheetContext(s), c),
+    spellNames: s.world.game.json.words.spells, classNames: s.world.game.json.words.classes, types: camp.types, dice: camp.dice, refresh: (c) => refresh(sheetContext(s), c),
   };
 }
 
@@ -1088,13 +1088,14 @@ const coverage = (): CoverageRow[] => [
   { area: 'fights, indoors and out: the ground, round order, both sides’ turns, blows, moving, guarding, fleeing, morale, weapon choice, monsters, end of fight, experience, treasure', grade: 'harness' },
   { area: 'fight menus, aim list, treasure page, the fight screen’s layout', grade: 'stub', note: 'our own' },
   { area: 'level 1 and 2 combat spells and the computer’s choice of spell', grade: 'harness' },
-  { area: 'who a spell goes to (our lists), effects heard in ordinary attacks', grade: 'stub', note: 'our own' },
+  { area: 'who and what a spell is aimed at; the scroll list; modify and changing class', grade: 'harness' },
+  { area: 'stepping the aim between fighters, effects heard in ordinary attacks', grade: 'stub', note: 'our own' },
   { area: 'other spells, most effect moments, the level 5 cloud, turning undead, item use', grade: 'open' },
   { area: 'money, buying, selling, appraising, random treasure, temple services', grade: 'harness' },
   { area: 'shop, temple, vault and treasure menus; the vault kept in the save', grade: 'stub', note: 'our own' },
   { area: 'making a character: tables, dice, ability limits, starting levels, spells and money; who may be added', grade: 'harness' },
   { area: 'the company’s pages; no picture editor beyond head and body', grade: 'stub', note: 'our own' },
-  { area: 'identifying, effects, sound, modify, change class', grade: 'open' },
+  { area: 'identifying, effects, sound, renaming', grade: 'open' },
 ];
 
 /** `data`: the extracted files (amiga/export-engine.ts); null: detection only */

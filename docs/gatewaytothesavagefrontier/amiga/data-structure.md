@@ -1326,5 +1326,74 @@ scrolls the times and packs differ):
 - in a rest (`0x12F70`) a marked spell is copied before any is memorised, and
   comes off the scroll; a scroll thrown away ends the walk over the pack.
 
-Which spells the camp screen offers (those the member can read on the carried
-scrolls) is our choice; the game's list routine was not traced for this.
+Which spells the camp screen offers was our own choice when this section was
+written; it is now the game's list (31.2).
+
+## 31. The target picker, the scroll list, modify and change class (2026-12-26)
+
+All **confirmed** against the game's own routines under Unicorn on made-up
+fighters, characters and tables, unless marked.
+
+### 31.1 The target picker `0x192B2` (`aim.ts`, `oracle/aim.py`)
+
+500 aimings of the player's cursor `0x1A3E8` and 900 whole picks (player and
+computer). Byte 6 of a spell row, low four bits, says how it picks:
+
+| Low bits | Picks |
+|----------|-------|
+| 0 | the caster |
+| 1-4, 6, 7 | up to (byte & 3) + 1 fighters, one aim each; a repeat is refused (player) or uses up a choice (computer) |
+| 5 | fighters while a budget lasts: spell `0x4F` has the caster's level of it and counts by record `+0xDE` (0, 1, 2, 2, 4), others roll 2d4 and count by `+0xE5` (1, 1, 2, 4, 8). The one that goes over is still taken, and the spell is cast even on nobody |
+| 8-14 | a square; everybody a line reaches within (byte & 7) of it |
+| 15 | one fighter |
+
+- The cursor (`0x1A3E8`) allows a square when a line reaches it, the line's
+  length / 2 is within the spell's reach, and the ground is not solid; a fighter
+  there (standing, or lying on ground `0x1F`) must be seen. An empty square only
+  for the area kind; no fighter at all for spell `0x53`.
+- The computer (`0x1911C`): with row byte `0xE` set it takes a new target as an
+  attacker would (`0x1ADF2`), and passes by a helpless one if byte `0xA` is one
+  of the holding effects 51, 52, 53, 31; otherwise the caster, or for spell 3
+  the one `0x18F6C` finds to heal.
+- Calling off after some are chosen casts on those (code).
+- Area spells go off at the aimed square (`-0x1A1A`), not at the first fighter:
+  `castInFight` takes it (the fireball, the cloud, dispel magic's clouds).
+- Null controls: another reach, the empty-square flag, the fighter flag, or
+  another picking kind each change many results.
+- Ours in the remake: the cursor's keys, the order `Next` / `Prev` step
+  through, where it starts (an opponent when byte `0xE` is set, else the
+  caster). A slow spell is aimed again when it goes off (casting time: code).
+
+### 31.2 The scroll list `0x3C8A8`, modes 3 and 6 (`itemuse.ts` `scrollList`)
+
+500 lists (`oracle/scrolls.py`). Every item of class 11-13 in pack order, each
+of its three spell bytes `+0x3F..+0x41` that is not zero (mode 6: above `0x80`,
+the marked ones), a spell once for every time it is written, a heading where
+the level changes. A scroll the member cannot read (16's read-magic rule) is
+passed over; one they can is unveiled.
+
+### 31.3 Change class `0x45B8E` (`training.ts`, `oracle/changeclass.py`)
+
+1,200 cases, list and record. The party menu offers it in a training hall to a
+human (`+0x74` 7) with no class put by (code, 23.2). The classes listed are
+the race's (`A4-0x6ABA`, 14 bytes a race) other than the present one, where
+the present class's chief attributes (minimum 9 or more in `A4-0x690A`) are 15
+or better, the new one's 17 or better, and the alignment is one it allows.
+Then: experience 0, the old level to `+0x112+old`, `+0xE6` = `+0xE5`, `+0xE5`
+= 1, the new class at 1, spell slots and memorised spells cleared (a cleric
+gets one first level slot, a mage four known spells), values worked out again,
+thief skills too, and items the classes may not use are put away unless byte
+`+0x37` is set. No fee.
+
+### 31.4 Modify `0x2368C` (`training.ts`, `oracle/modify.py`)
+
+1,500 scripted sessions; the name field was answered with Return and is not
+ported. Allowed only while experience is exactly the class's start (3000 for
+classes 0-7; 1000 for 9 and 15; 1500 for 8, 10-14, 16). Fields: six abilities,
+then hit points. Abilities stay between the race's bounds (`A4-0x6B3A`,
+strength by sex) and above the class minimum; strength past the race's most
+turns into exceptional strength for classes 2-4; hit points stay between the
+least (`0x2336A`) and most (`0x23424`). `Keep` recounts a cleric's slots, sets
+`+0xF8`, stores the hit points without the constitution bonus at `+0x12D` and
+copies the abilities to their other byte; `Exit` puts the old values back.
+With no class at all the game divides by zero.

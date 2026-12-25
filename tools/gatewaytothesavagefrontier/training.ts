@@ -6,6 +6,7 @@
  * data hunk; A4 = data + 0x7FFE and every table is named by its A4 offset.
  */
 import { canMemorise } from './camp.ts';
+import { alignmentsFor } from './creation.ts';
 import { oldClassActive } from './script-mem.ts';
 import { coinValues, inGold } from './treasure.ts';
 
@@ -13,7 +14,7 @@ const AT = (a4: number) => 0x7ffe - a4;
 export const TABLES = {
   xp: 0x67be, masks: 0x5eae, hpCap: 0x5e9d, oldMasks: 0x5eb6, hpCount: 0x6d5a, hpSides: 0x6d52, conBonus: 0x67d8, maxLevel: 0x4cdc,
   attack: 0x5f1e, cleric: 0x678a, paladin: 0x6604, ranger: 0x6582, mage: 0x6500, saves: 0x639e, thief: 0x6122, thiefRace: 0x60ba,
-  thiefDex: 0x607a, coins: 0x6196, spells: 0x58de,
+  thiefDex: 0x607a, coins: 0x6196, spells: 0x58de, classLists: 0x6aba, classMin: 0x690a, raceLimits: 0x6b3a,
 } as const;
 
 const XP = 0x128, LEVEL = 0x10a, OLD = 0x112, KNOWN = 0x78, COINS = 0xfc;
@@ -338,3 +339,189 @@ export function learnable(r: Uint8Array, data: Uint8Array): number[] {
 }
 
 export const learn = (r: Uint8Array, id: number) => { r[KNOWN + id] = 1; };
+
+/** 0x45FA6 / 0x45F52: a human's first present class, and its level */
+const nowClass = (r: Uint8Array) => {
+  let k = 0;
+  while (k < 7 && !r[LEVEL + k]) k++;
+  return k;
+};
+
+/**
+ * 0x45A2C: whether a human may take up `cls`: another one of the race's, the
+ * old class's chief attributes 15 or better, the new one's 17 or better, and
+ * an alignment the new one allows.
+ */
+export function mayBecome(r: Uint8Array, cls: number, at: number, data: Uint8Array): boolean {
+  const now = nowClass(r);
+  // the game compares the class at this place of the list, not the one asked about
+  if (now === u8(data, TABLES.classLists, r[0x74] * 14 + 1 + at)) return false;
+  const meets = (of: number, floor: number) => [0, 1, 2, 3, 4, 5].every((k) => u8(data, TABLES.classMin, of * 6 + k) < 9 || r[0x10 + 2 * k] > floor);
+  return meets(now, 14) && meets(cls, 16) && alignmentsFor(data, cls).includes(r[0x11c]);
+}
+
+/** 0x45B8E: the classes the 'change class' command lists for a member (empty: none) */
+export function classChoices(r: Uint8Array, data: Uint8Array): number[] {
+  const row = r[0x74] * 14, out: number[] = [];
+  for (let at = 0; at < u8(data, TABLES.classLists, row); at++) {
+    const cls = u8(data, TABLES.classLists, row + 1 + at);
+    if (mayBecome(r, cls, at, data)) out.push(cls);
+  }
+  return out;
+}
+
+/**
+ * 0x45B8E once a class is picked: the old levels are put by, the new class
+ * starts at 1 with no experience, and what may not be used any more is put away.
+ */
+export function changeClass(r: Uint8Array, items: readonly Uint8Array[], cls: number, data: Uint8Array, types: Uint8Array): void {
+  setLong(r, XP, 0);
+  r[0x11d] = 2;
+  const old = nowClass(r);
+  r[OLD + old] = r[LEVEL + old];
+  r[0xe6] = r[0xe5];
+  r[0xe5] = 1;
+  r[LEVEL + old] = 0;
+  r[LEVEL + cls] = 1;
+  r.fill(0, 0x12e, 0x140);
+  if (cls === 0) r[0x12e] = 1;
+  if (cls === 5) for (const at of [0x13a, 0x83, 0x84, 0x8a, 0x8d]) r[at] = 1;
+  r[0x75] = cls;
+  r.fill(0, 0x1e, 0x72);
+  levelValues(r, items, data);
+  // worked out again whatever the class (0x454FA, 0x4580C)
+  thiefSkills(r, items, data);
+  for (const item of items) if (!(types[item[0x2e] * 16 + 0xd] & r[0x12c]) && !item[0x37]) item[0x35] = 0;
+}
+
+/** 0x2368C: the experience a class (by number) starts with, none for others */
+const startXp = (cls: number) => (cls < 8 ? 3000 : cls === 9 || cls === 15 ? 1000 : cls < 17 ? 1500 : -1);
+
+/** only one who has not yet gained anything may be modified */
+export const mayModify = (r: Uint8Array): boolean => startXp(r[0x75]) === long(r, XP);
+
+/** 0x22FD2: constitution's hit points a level for a class */
+function conMod(r: Uint8Array, cls: number): number {
+  const con = r[0x19];
+  if (con === 3) return -2;
+  if (con < 7) return -1;
+  if (con < 15) return 0;
+  if (con < 17) return con - 14;
+  return cls >= 2 && cls <= 4 ? con - 14 : 2;
+}
+
+/** 0x2336A: the fewest hit points the editor allows */
+function leastHp(r: Uint8Array, data: Uint8Array): number {
+  let levels = 0, count = 0;
+  for (let cls = 0; cls < CLASSES; cls++) {
+    const level = s8(r[LEVEL + cls]);
+    if (level <= 0) continue;
+    levels = (levels + level + (cls === 4 || cls === 7 ? 1 : 0)) & 0xff;
+    count++;
+  }
+  const bonus = constitutionBonus(r, data);
+  if (bonus < 0 && -bonus + count >= levels) return 1;
+  return count ? Math.trunc((levels + bonus) / count) & 0xff : 0;
+}
+
+/** 0x23424: the most hit points */
+function mostHp(r: Uint8Array, data: Uint8Array): number {
+  // by class: what is added to the constitution figure, and a level more for two of them
+  const DIE = [8, 8, 10, 10, 8, 4, 6, 4], EXTRA = [0, 0, 0, 0, 1, 0, 0, 1];
+  // past the last hit die the figure is set, not added
+  const PAST = [(n: number) => 2 * n + 0x48, () => 0x70, (n: number) => 3 * n + 0x5a, (n: number) => 3 * n + 0x5a,
+    (n: number) => 2 * n + 0x58, (n: number) => n + 0x2c, (n: number) => 2 * n + 0x3c, () => 0x48];
+  let sum = 0, count = 0;
+  for (let cls = 0; cls < CLASSES; cls++) {
+    const level = s8(r[LEVEL + cls]);
+    if (level <= 0) continue;
+    const cap = u8(data, TABLES.hpCap, cls);
+    count++;
+    sum = (level < cap ? sum + (conMod(r, cls) + DIE[cls]) * (level + EXTRA[cls]) : PAST[cls](level - cap + 1)) & 0xff;
+  }
+  return count ? Math.trunc(sum / count) & 0xff : 0;
+}
+
+export interface Modifying {
+  /** 0..5 the six abilities, 6 hit points (the name field is the caller's) */
+  field: number;
+  /** abilities, exceptional strength and hit points as they were */
+  before: { abilities: number[]; exceptional: number; hp: number };
+}
+
+export const beginModify = (r: Uint8Array): Modifying => ({
+  field: 0,
+  before: { abilities: [0, 1, 2, 3, 4, 5].map((k) => r[0x11 + 2 * k]), exceptional: r[0x1c], hp: r[KNOWN] },
+});
+
+/** 'Add' and 'Sub' on the field the cursor is on */
+export function modifyStep(r: Uint8Array, field: number, up: boolean, data: Uint8Array): void {
+  if (field === 6) {
+    r[KNOWN] += up ? 1 : -1;
+    const limit = up ? mostHp(r, data) : leastHp(r, data);
+    if (up ? r[KNOWN] > limit : limit > r[KNOWN]) r[KNOWN] = limit;
+    r[0x1a9] = r[KNOWN];
+    return;
+  }
+  const at = 0x11 + 2 * field;
+  const row = TABLES.raceLimits, race = r[0x74] * 16, sex = r[0x11a];
+  r[at] += up ? 1 : -1;
+  if (field === 0) {
+    if (up) {
+      const most = u8(data, row, race + 2 + sex);
+      if (r[at] > most) {
+        // past 18 a warrior gains exceptional strength instead
+        if (r[at] > 18 && [2, 3, 4].some((c) => s8(r[LEVEL + c]) > 0) && u8(data, row, race + 4 + sex) > r[0x1c]) r[0x1c]++;
+        r[at] = most;
+      }
+    } else if (r[0x1c]) {
+      r[0x1c]--;
+      r[at]++;
+    } else r[at] = Math.max(r[at], u8(data, row, race + sex));
+  } else {
+    const bound = u8(data, row, race + 4 + 2 * field + (up ? 1 : 0));
+    r[at] = up ? Math.min(r[at], bound) : Math.max(r[at], bound);
+  }
+  if (!up) r[at] = Math.max(r[at], u8(data, TABLES.classMin, r[0x75] * 6 + field));
+  if (field === 2 && r[0x12e]) r[0x12e] = 1;
+  if (field === 4) {
+    const limit = up ? leastHp(r, data) : mostHp(r, data);
+    if (up ? limit > r[KNOWN] : limit < r[KNOWN]) r[KNOWN] = limit;
+    r[0x1a9] = r[KNOWN];
+  }
+}
+
+/** 'Keep' */
+export function keepModified(r: Uint8Array, data: Uint8Array): void {
+  // 0x453E4 with its argument set: the cleric's slots from the start
+  const cleric = (oldClassActive(r) * s8(r[OLD]) + s8(r[LEVEL])) & 0xff;
+  if (s8(cleric) > 0) {
+    r.fill(0, 0x12f, 0x133);
+    r[0x12e] = 1;
+    for (let level = 2; level <= cleric; level++) {
+      for (let k = 1; k <= 5; k++) r[0x12e + k - 1] += u8(data, TABLES.cleric, level * 6 + k);
+    }
+    wisdomSlots(r);
+  }
+  r[0xf8] = 1;
+  let bonus = 0, count = 0;
+  for (let cls = 0; cls < CLASSES; cls++) {
+    const level = s8(r[LEVEL + cls]);
+    if (level <= 0) continue;
+    const cap = u8(data, TABLES.hpCap, cls);
+    const times = level >= cap ? cap - 1 : level + (cls === 4 ? 1 : 0);
+    bonus = (bonus + conMod(r, cls) * times) & 0xff;
+    count++;
+  }
+  r[0x12d] = r[KNOWN] - (count ? Math.trunc(bonus / count) : 0);
+  for (let k = 0; k < 6; k++) r[0x10 + 2 * k] = r[0x11 + 2 * k];
+  r[0x1d] = r[0x1c];
+}
+
+/** 'Exit': everything back */
+export function dropModified(r: Uint8Array, m: Modifying): void {
+  m.before.abilities.forEach((v, k) => { r[0x11 + 2 * k] = v; });
+  r[0x1c] = m.before.exceptional;
+  r[KNOWN] = m.before.hp;
+  r[0x1a9] = m.before.hp;
+}

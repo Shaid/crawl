@@ -1,7 +1,7 @@
 /**
  * Casting in a fight: 0x3CFAA, the common spell routine 0x3CD54, damage
  * 0x1F488, adding an effect 0x1F79A and the routines of the level 1 and 2
- * combat spells. Choosing the targets (0x192B2) is the caller's.
+ * combat spells. Choosing the targets (0x192B2) is aim.ts.
  */
 import { ready, recalculate } from './items.ts';
 import { oldClassActive } from './script-mem.ts';
@@ -486,7 +486,7 @@ function common(c: Cast, list: (Fighter | null)[], opts: { damage?: number; type
 }
 
 /** the routines by spell number (table at A4-0x9B6) */
-function routine(c: Cast, chosen: Fighter[]): void {
+function routine(c: Cast, chosen: Fighter[], spot: { x: number; y: number }): void {
   const { book, id, caster, env } = c;
   const list: (Fighter | null)[] = chosen.slice();
   const level = () => casterLevel(caster.record, id, book.table, book.fromItem);
@@ -519,8 +519,7 @@ function routine(c: Cast, chosen: Fighter[]): void {
       c.w.dice = n;
       c.w.area = true;
       // indoors the game takes everybody round the aimed square itself
-      const at = chosen[0];
-      common(c, book.around?.(at.x, at.y, 2) ?? list, { damage: dice(env, n, 6), type: 9 });
+      common(c, book.around?.(spot.x, spot.y, 2) ?? list, { damage: dice(env, n, 6), type: 9 });
       return;
     }
     // haste and slow: as many of one side as the caster has levels; the opposite spell is only ended
@@ -616,7 +615,7 @@ function routine(c: Cast, chosen: Fighter[]): void {
         }
         if (any) book.say?.('healed', t);
       }
-      if (chosen.length) dispelClouds(c, chosen[0], mine);
+      dispelClouds(c, spot, mine);
       return;
     }
     // charm: a person, no more than one hit die's worth over it
@@ -686,7 +685,7 @@ function routine(c: Cast, chosen: Fighter[]): void {
       return;
     }
     case 34: {
-      if (chosen.length) stinkingCloud(c, chosen[0]);
+      stinkingCloud(c, spot);
       return;
     }
     case 4: c.w.dice = 1; common(c, list, { damage: dice(env, 1, 8), type: 8 }); return;
@@ -738,22 +737,23 @@ export interface Casting {
 }
 
 /**
- * 0x3CFAA in a fight. `chosen` is what the picker gave (empty: called off);
- * `spend` whether calling off still uses the spell up.
+ * 0x3CFAA in a fight. `chosen` is what the picker gave and `spot` the square
+ * it aimed at (nobody and no square: called off); `spend` whether calling off
+ * still uses the spell up.
  */
-export function castInFight(book: Spellbook, caster: Fighter, id: number, chosen: Fighter[], spend = false): Casting {
+export function castInFight(book: Spellbook, caster: Fighter, id: number, chosen: Fighter[], spend = false, spot?: { x: number; y: number }): Casting {
   const env = book.env;
   if (has(book, caster, 0x4a) && dice(env, 1, 2) === 1) {
     book.say?.('fizzle', caster);
     return { cast: false };
   }
-  if (!chosen.length) {
+  if (!chosen.length && !spot) {
     if (spend && !book.fromItem) forget(caster, id);
     return { cast: false };
   }
   removeAll(book, caster, 0x19);
   if (!book.fromItem) forget(caster, id);
-  routine(start(book, caster, id), chosen);
+  routine(start(book, caster, id), chosen, spot ?? chosen[0]);
   return { cast: true };
 }
 

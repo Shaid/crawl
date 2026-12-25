@@ -4,7 +4,7 @@
  * option words and messages are ours, as are the choice of the time to rest
  * (the game's own suggestion, then whole hours added or taken off).
  */
-import { isScroll, scrollSpells } from '../itemuse.ts';
+import { isScroll, scrollList } from '../itemuse.ts';
 import { settleAttributes } from '../recalc.ts';
 import { canMemorise, cast, castSupported, freeSlots, memorise, forgetPending, forgetScribing, rest, scribe, type ScribeResult, spellRow, targetKind, timeToRest, type Dice } from '../camp.ts';
 import type { Words } from './data.ts';
@@ -62,11 +62,10 @@ export function choosable(ctx: CampContext, c: Character): { id: number; free: n
 const memorisedOf = (c: Character) => Array.from(c.record.subarray(0x1e, 0x1e + 0x54)).filter((v) => v > 0 && v < 0x80);
 const pendingOf = (c: Character) => Array.from(c.record.subarray(0x1e, 0x1e + 0x54)).filter((v) => v > 0x7f).map((v) => v - 0x80);
 
-/** what the scrolls a member carries show (with read magic on, or to a cleric) */
-function onScrolls(ctx: CampContext, c: Character): number[] {
+/** the game's list off the scrolls a member carries (0x3C8A8): a row a writing */
+function onScrolls(ctx: CampContext, c: Character): { id: number; marked: boolean }[] {
   const readMagic = c.effects.some((e) => e[0] === 0x10);
-  const ids = c.items.filter((i) => isScroll(ctx.types, i)).flatMap((i) => scrollSpells(c.record, readMagic, ctx.types, i));
-  return [...new Set(ids)];
+  return scrollList(c.record, readMagic, ctx.types, ctx.spells, c.items, false).filter((e) => e !== null);
 }
 
 /** the spells marked on scrolls, waiting for a rest */
@@ -108,7 +107,7 @@ export function campView(ctx: CampContext, w: CampWait): SheetView {
         items: choosable(ctx, c).map((s) => `level ${spellRow(ctx.spells, s.id)[1]}  ${spellName(ctx, s.id)}  (${s.free} free)`),
       };
     case 'scribe':
-      return { ...base, page: 'items', lines: [`to copy: ${names(marked(ctx, c))}`], items: onScrolls(ctx, c).map((id) => spellName(ctx, id)) };
+      return { ...base, page: 'items', lines: [`to copy: ${names(marked(ctx, c))}`], items: onScrolls(ctx, c).map((e) => `level ${spellRow(ctx.spells, e.id)[1]}  ${spellName(ctx, e.id)}${e.marked ? '  *' : ''}`) };
     case 'cast':
       return { ...base, page: 'items', items: memorisedOf(c).map((id) => spellName(ctx, id) + (castSupported(ctx.spells, id) ? '' : ' (not from here)')) };
     case 'target': return { ...base, page: 'sheet', lines: [`${spellName(ctx, w.spell)} on whom?`] };
@@ -197,7 +196,7 @@ export function campChoose(ctx: CampContext, w: CampWait, index: number): CampSt
         forgetScribing(c.items, ctx.types);
         return to({});
       }
-      const id = onScrolls(ctx, c)[w.item];
+      const id = onScrolls(ctx, c)[w.item]?.id;
       if (!id) return to({ note: 'There is no scroll to read.' });
       return to({ note: SCRIBED[scribe(c.record, c.items, id, ctx.spells, ctx.types)] });
     }
