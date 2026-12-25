@@ -71,7 +71,12 @@ The interpreter (`tools/eotb2/remake/script.ts`, `rules_oracle/script.py`), stai
 timer's rate; `dosvga/game-rules.md` §§ 6-7. Scripts that ask about items, monsters, characters or a conversation stop
 and say so.
 
-Round 3: door pictures and decorations (and with them the button's own place), then the compass.
+## Round 3: the picture (2026-12-26)
+
+Door leaves and buttons, decorations, the wall of force and the compass (`tools/eotb2/scene.ts`,
+`rules_oracle/scene.py`), and clicks that test the program's own rectangles; `dosvga/game-rules.md` § 8.
+
+Round 4: items (most script stops), then the party.
 
 ## After that
 

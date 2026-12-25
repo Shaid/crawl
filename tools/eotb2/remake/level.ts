@@ -5,7 +5,96 @@
  * into the low three bits of the square flags), items, decorations, door pictures, timers, later sub-levels.
  */
 import { parseInfLevelData, type InfLevelData } from '../decode-inf.ts';
+import { V } from '../scene.ts';
 import { B, type Game2 } from './rules.ts';
+
+/** a rectangle of a 320 x 200 page; x and w in 8-pixel columns */
+export interface Shape { page: string; x: number; y: number; w: number; h: number }
+/** the program keeps far pointers to its shapes in the data segment; here they are these numbers */
+const KIND = { decor: 1, leaf: 2, button: 3, force: 4, compass: 5 } as const;
+const shapeId = (kind: number, i: number) => kind * 0x10000 + i;
+
+/** the two door entries behind the names of a (sub-)level's header: where each starts and its picture page */
+function doorEntries(own: Uint8Array): { at: number; page: string }[] {
+  const out: { at: number; page: string }[] = [];
+  let p = 5 + 13 + 13;                                            // behind the maze and wall set names
+  if (own[p++] !== 0xff) p += 13;                                 // a palette of its own
+  p += 13;                                                        // the sound set
+  for (let i = 0; i < 2; i++) {
+    const tag = own[p]!;
+    if (tag !== 0xec && tag !== 0xea) { p += 1; continue; }
+    let page = '';
+    for (let k = p + 1; k < p + 14 && own[k]; k++) page += String.fromCharCode(own[k]!);
+    out.push({ at: p, page: page.toUpperCase() });
+    p += 65;                                                      // name, number, kind, flag, three shapes, two buttons
+  }
+  return out;
+}
+export const doorPages = (own: Uint8Array) => doorEntries(own).map(e => e.page);
+
+/**
+ * The pictures of a level and the tables that name them: the level's doors (0x69D15), its decorations (0x69AB8, from
+ * the `.DEC` tables: u16 count, 52-byte records, u16 count, rectangles of four words) and the fixed ones cut from
+ * DECORATE (wall of force, compass). Call after `loadLevel2`; `inf` is the whole file, `dec(name)` a table file.
+ * Returns shape number -> where the picture is.
+ */
+export function installShapes2(g: Game2, inf: Uint8Array, sub: number, dec: (name: string) => Uint8Array): Map<number, Shape> {
+  const own = inf.subarray(subLevels(inf)[sub]! - 2), shapes = new Map<number, Shape>();
+  const u16 = (b: Uint8Array, o: number) => b[o]! | (b[o + 1]! << 8);
+  const put = (table: number, id: number, s: Shape) => { if (s.w && s.h) { shapes.set(id, s); g.w32(table, id); } };
+  g.d.fill(0, V.doorShapes, V.doorShapes + 24);
+  g.d.fill(0, V.buttons, V.buttons + 36);
+  g.d.fill(0, V.decorShapes, V.decorShapes + 4 * 300);
+  for (let i = 0; i < 6; i++) {
+    const r = 0xfd6 + 6 * i;
+    put(V.forceShapes + 4 * i, shapeId(KIND.force, i), { page: 'DECORATE', x: g.u8(r), y: g.u8(r + 1), w: g.u8(r + 2), h: g.u8(r + 3) });
+  }
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) {
+    put(V.compass + 4 * (i * 4 + j), shapeId(KIND.compass, i * 4 + j), { page: 'DECORATE', x: j * 3, y: g.u8(0xfbb + i), w: 3, h: g.u8(0xfb8 + i) });
+  }
+  for (const { at: p, page } of doorEntries(own)) {
+    const t = own[p + 14]!;
+    g.w16(V.doorKind + 2 * t, own[p + 15]!);
+    g.w16(V.noButton + 2 * t, own[p + 16]!);
+    let q = p + 17;
+    const rect = (o: number): Shape => ({ page, x: u16(own, o), y: u16(own, o + 2), w: u16(own, o + 4), h: u16(own, o + 6) });
+    for (let k = 0; k < 3; k++, q += 8) put(V.doorShapes + 4 * (3 * t + k), shapeId(KIND.leaf, 3 * t + k), rect(q));
+    for (let k = 0; k < 2; k++, q += 12) {
+      put(V.buttons + 6 * (3 * t + k), shapeId(KIND.button, 3 * t + k), rect(q));
+      g.w8(V.buttons + 6 * (3 * t + k) + 4, own[q + 8]!);
+      g.w8(V.buttons + 6 * (3 * t + k) + 5, own[q + 10]!);
+    }
+  }
+  // decorations, in the order of the record list
+  let cps = '', table: Uint8Array = new Uint8Array(4), count = 0;
+  for (const r of parseInfLevelData(own).records) {
+    if (r.kind === 'decoration-load') {
+      cps = r.record.cpsFile.toUpperCase().replace(/\..*$/, '');
+      table = dec(r.record.decFile.toUpperCase());
+      continue;
+    }
+    const w = r.record.wallIndex;
+    let at = r.record.decIndex;
+    if (at === -1 || at === 0xff) { g.w8(B.wallShape + w, 0); continue; }
+    g.w8(B.wallShape + w, count + 1);
+    const rects = 2 + 52 * u16(table, 0) + 2;
+    for (let guard = 0; guard < 80 && count < 61; guard++) {
+      const rec = V.decor + V.decorSize * count;
+      g.d.set(table.subarray(2 + 52 * at, 2 + 52 * at + 52), rec);
+      for (let k = 0; k < 10; k++) {
+        const s = g.u8(rec + k);
+        if (s === 0xff || g.u32(V.decorShapes + 4 * s)) continue;
+        const o = rects + 8 * s;
+        put(V.decorShapes + 4 * s, shapeId(KIND.decor, s), { page: cps, x: u16(table, o), y: u16(table, o + 2), w: u16(table, o + 4), h: u16(table, o + 6) });
+      }
+      count++;
+      at = g.u8(rec + 10);
+      if (!at) break;
+      g.w8(rec + 10, count + 1);
+    }
+  }
+  return shapes;
+}
 
 /** how many sub-levels a level's `.INF` chains: the word at 2 leads to the next, measured from byte 2 */
 export function subLevels(inf: Uint8Array): number[] {

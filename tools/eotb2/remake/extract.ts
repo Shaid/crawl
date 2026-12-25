@@ -1,14 +1,15 @@
 /**
  * Offline extractor for the EOB2 (DOS) remake: from the user's files into gitignored
  * `public/assets/eotb2/dosvga/engine/`: levels.json (level scripts and mazes, unpacked), wallsets/ (tiles, view map,
- * palette) and screen.json (the play screen's picture). The play path only loads these.
+ * palette), screen.json (the play screen's picture) and gfx.json (the pages doors, decorations and the compass are cut
+ * from, and the decoration tables). The play path only loads these.
  *   npx tsx tools/eotb2/remake/extract.ts [dataDir] [outDir]
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { unpack } from '../../eotb/remake/extract.ts';
 import { decompressInf, parseInfLevelData } from '../decode-inf.ts';
-import { subLevels } from './level.ts';
+import { doorPages, subLevels } from './level.ts';
 import { decodeVcn } from '../decode-vcn.ts';
 import { decodeVmp, type VmpTileRef } from '../decode-vmp.ts';
 import { decodePal } from '../palette.ts';
@@ -47,6 +48,23 @@ export function extract(dataDir: string, outDir: string): { levels: number; wall
       vmp: { header: 0, backdrop: vmp.backdrop.map(refs), wallTiles: vmp.wallTiles.map(refs) },
     }));
   }
+  // the pictures the object pass and the compass are cut from, and the decoration tables
+  const pages = new Set(['DECORATE']), dats = new Set<string>();
+  for (const l of levels) {
+    const inf = new Uint8Array(Buffer.from(l.inf, 'base64'));
+    for (const at of subLevels(inf)) {
+      const own = inf.subarray(at - 2);
+      for (const page of doorPages(own)) pages.add(page);
+      for (const r of parseInfLevelData(own).decorationLoads) {
+        pages.add(r.cpsFile.toUpperCase().replace(/\..*$/, ''));
+        dats.add(r.decFile.toUpperCase());
+      }
+    }
+  }
+  writeFileSync(join(outDir, 'gfx.json'), JSON.stringify({
+    pages: Object.fromEntries([...pages].map(n => [n, b64(unpack(read(`${n}.CPS`)))])),
+    dats: Object.fromEntries([...dats].map(n => [n, b64(read(n))])),
+  }));
   writeFileSync(join(outDir, 'levels.json'), JSON.stringify({ levels }));
   writeFileSync(join(outDir, 'screen.json'), JSON.stringify({ playfield: b64(unpack(read('PLAYFLD.CPS'))) }));
   return { levels: LEVELS, wallSets: sets.size };

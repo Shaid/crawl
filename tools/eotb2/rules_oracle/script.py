@@ -36,7 +36,13 @@ class Machine:
             uc.mem_write(base, b)
         self.data = bytes(uc.mem_read(self.ds * 16, 0x10000))
         uc.hook_add(UC_HOOK_CODE, self._code)
+        for low, high in ((0x27659, 0x276a0), (0x27900, 0x27980)):       # the two waits on the clock: let it run there
+            uc.hook_add(UC_HOOK_CODE, self._tick, begin=low, end=high)
         uc.hook_add(UC_HOOK_MEM_WRITE, self._write, begin=self.ds * 16, end=self.ds * 16 + 0xffff)
+
+    def _tick(self, uc, addr, size, ud):
+        for at in (self.ds * 16 + 0x667c, self.ds * 16 + 0x6684):      # the game clock and the timers' clock
+            uc.mem_write(at, ((struct.unpack('<I', uc.mem_read(at, 4))[0] + 1) & 0xffffffff).to_bytes(4, 'little'))
 
     def _write(self, uc, access, addr, size, value, ud):
         ip = (uc.reg_read(UC_X86_REG_CS) << 4) + uc.reg_read(UC_X86_REG_IP)

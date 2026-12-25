@@ -1,20 +1,27 @@
 /**
- * Eye of the Beholder II: walking the levels, with their scripts as far as `script.ts` goes. The rules are `rules.ts`
- * and `script.ts` (checked against START.EXE), the level entry `level.ts`. There is no monster, item, character or camp
+ * Eye of the Beholder II: walking the levels, with their scripts as far as `script.ts` goes. The rules are `rules.ts`,
+ * `script.ts` and `scene.ts` (checked against START.EXE), the level entry `level.ts`. There is no monster, item, character or camp
  * code; the view says so.
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { readDataSegment, readStart } from './exe.ts';
-import { loadLevel2, scriptData } from './level.ts';
+import { buttonRect, decorationRects, DOORWAY, drawCompass, drawObjects, inside, setupView, type DrawOp } from '../scene.ts';
+import { installShapes2, loadLevel2, scriptData, type Shape } from './level.ts';
 import { run, S } from './script.ts';
 import { B, Game2 } from './rules.ts';
 
 export interface LevelFile { inf: Uint8Array; subs: { maze: Uint8Array; set: string }[] }
-export interface Eotb2World { ds: Uint8Array; start: { level: number; block: number; dir: number }; levels: LevelFile[] }
+/** unpacked picture pages (320 x 200) and decoration tables, from `npm run eotb2:extract` */
+export interface Eotb2Gfx { pages: Record<string, Uint8Array>; dats: Record<string, Uint8Array> }
+export interface Eotb2World { gfx: Eotb2Gfx | null; ds: Uint8Array; start: { level: number; block: number; dir: number }; levels: LevelFile[] }
 export interface Eotb2State {
   world: Eotb2World; g: Game2; events: Eotb2Event[]; log: string[]; tick: number; /** when the door timer next runs */ due: number;
   /** squares (walls and flags, 6 bytes each) of the levels that have been left, by `level.sub` */
   left: Record<string, Uint8Array>;
+  /** shape number -> where its picture is, for the current level */
+  shapes: Map<number, Shape>;
+  /** where the mouse is while a press is being handled; null for a key, which touches whatever is ahead */
+  pointer: { x: number; y: number } | null;
 }
 export type Eotb2Cmd =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' } | { kind: 'turn'; dir: 'left' | 'right' }
@@ -27,6 +34,8 @@ export interface Eotb2View {
   doorAhead: 'open' | 'closed' | 'moving' | null;
   buttons: Record<number, { x: number; y: number; w: number; h: number }>;
   log: string[];
+  /** door leaves, buttons and decorations in the program's draw order and clips; the compass in screen pixels */
+  ops: DrawOp[]; compass: { ptr: number; x: number; y: number }[]; shapes: Map<number, Shape>;
 }
 
 /** DS:39B8, 0x3C bytes each: the program's button records (rectangle at +0x1E); 50-55 step and turn, 59 the view */
@@ -49,9 +58,19 @@ const KEPT: [number, number][] = [
 const b64 = (a: Uint8Array) => btoa(Array.from(a, c => String.fromCharCode(c)).join(''));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
-export function makeEotb2Engine(levels: LevelFile[] | null): Engine<Eotb2World, Eotb2State, Eotb2Cmd, Eotb2Event, Eotb2View> {
+export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null = null): Engine<Eotb2World, Eotb2State, Eotb2Cmd, Eotb2Event, Eotb2View> {
   const fresh = (world: Eotb2World): Eotb2State => {
-    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, left: {} } as unknown as Eotb2State;
+    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, left: {}, shapes: new Map(), pointer: null } as unknown as Eotb2State;
+    const header = (p: number) => st.shapes.get(p) ?? { h: 0, w: 0 };
+    /** does the pointer touch what the handler asks about? A key (no pointer) always does */
+    const hit = (name: string, args: number[]) => {
+      const p = st.pointer, g = st.g;
+      if (!p) return true;
+      if (name === 'hit') return g.u16(B.clickFlags) !== 0x40 || decorationRects(g, args[0]!, header).some(r => inside(r, p.x, p.y));
+      if (name === 'hit.door') return inside(DOORWAY, p.x, p.y);
+      const facing = g.u16(B.dir) & 3, ahead = g.step(g.u16(B.party), facing);
+      return inside(buttonRect(g, g.s8(g.block(ahead) + (facing ^ 2)), header), p.x, p.y);
+    };
     const text = (b: Uint8Array, at: number) => {
       let t = '';
       for (let i = at; b[i] && t.length < 400; i++) if (b[i]! >= 32) t += String.fromCharCode(b[i]!);
@@ -67,7 +86,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null): Engine<Eotb2World, 
         else if (name === 'timer.on') st.due = st.tick + DOOR_TICKS;
         else if (name === 'level.load') change(st, args[0]!, args[1]!);
         else if (name.startsWith('skip:')) skipped(`${name.slice(5)}: not in the remake`);
-        else if (name.startsWith('hit')) return 1;       // no decoration or button picture to aim at: the view counts
+        else if (name.startsWith('hit')) return hit(name, args) ? 1 : 0;
         else if (name.startsWith('wall.special')) skipped(`what this wall does (special type ${name.slice(12)}) is not in the remake`);
         return 0;
       },
@@ -76,12 +95,17 @@ export function makeEotb2Engine(levels: LevelFile[] | null): Engine<Eotb2World, 
     st.g.w16(0x71c6, S.seg);                                     // the far pointer to the script data: its segment
     return st;
   };
+  const shapes = (st: Eotb2State, inf: Uint8Array, sub: number) => {
+    const g = st.world.gfx;
+    st.shapes = g ? installShapes2(st.g, inf, sub, n => g.dats[n] ?? new Uint8Array(4)) : new Map();
+  };
   /** walls, tables and script data of a level; squares left behind come back as they were */
   const enter = (st: Eotb2State, level: number, sub = 0) => {
     const l = st.world.levels[level - 1], s = l?.subs[sub];
     if (!l || !s) throw new Error(`EOB2 has no level ${level} sub-level ${sub}`);
     st.g.d.set(st.world.ds.subarray(B.wallVmp, B.wallVmp + 0x140), B.wallVmp);
     loadLevel2(st.g, level, l.inf, s.maze, sub);
+    shapes(st, l.inf, sub);
     const kept = st.left[`${level}.${sub}`];
     if (kept) for (let b = 0; b < 1024; b++) st.g.d.set(kept.subarray(6 * b, 6 * b + 6), st.g.block(b));
   };
@@ -99,10 +123,12 @@ export function makeEotb2Engine(levels: LevelFile[] | null): Engine<Eotb2World, 
     else if (c.kind === 'turn') g.turn(c.dir);
     else if (c.kind === 'click') g.click(script);
     else {
+      st.pointer = { x: c.x, y: c.y };
       for (const [i, cmd] of Object.entries(PAD)) {
         const r = button(st.world.ds, Number(i));
-        if (c.x >= r.x && c.x < r.x + r.w && c.y >= r.y && c.y < r.y + r.h) { act(st, cmd); return; }
+        if (c.x >= r.x && c.x < r.x + r.w && c.y >= r.y && c.y < r.y + r.h) { act(st, cmd); break; }
       }
+      st.pointer = null;
     }
   };
   return {
@@ -117,7 +143,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null): Engine<Eotb2World, 
       const exe = files.read('START.EXE');
       if (!exe) throw new Error('START.EXE is missing');
       if (!levels) throw new Error('EOB2 levels are not extracted: run `npm run eotb2:extract`');
-      return { ds: readDataSegment(exe), start: readStart(exe), levels };
+      return { gfx, ds: readDataSegment(exe), start: readStart(exe), levels };
     },
     newGame(world, seed, opts) {
       const st = fresh(world), g = st.g, o = (opts ?? {}) as { level?: number; block?: number; dir?: number };
@@ -145,7 +171,10 @@ export function makeEotb2Engine(levels: LevelFile[] | null): Engine<Eotb2World, 
     view(st) {
       const g = st.g, party = g.u16(B.party), facing = g.u16(B.dir) & 3, level = g.u16(B.level);
       const ahead = g.step(party, facing), wall = g.s8(g.block(ahead) + (facing ^ 2)), flags = g.flagsOf(wall);
+      setupView(g, party, facing);
+      const ops = st.shapes.size ? drawObjects(g, p => st.shapes.get(p) ?? { h: 0, w: 0 }) : [];
       return {
+        ops, compass: drawCompass(g), shapes: st.shapes,
         level, wallSet: st.world.levels[level - 1]!.subs[g.u16(B.sub)]!.set, x: party & 31, y: party >> 5, facing,
         walls: Uint8Array.from({ length: 4096 }, (_, i) => g.u8(g.block(i >> 2) + (i & 3))),
         vmp: g.d.slice(B.wallVmp, B.wallVmp + 256), doors: Array.from({ length: 256 }, (_, w) => (g.flagsOf(w) & 8) !== 0),
@@ -165,6 +194,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null): Engine<Eotb2World, 
       const st = fresh(world);
       s.data.forEach((d, i) => st.g.d.set(unb64(d), KEPT[i]![0]));
       st.g.script = scriptData(world.levels[st.g.u16(B.level) - 1]!.inf);
+      shapes(st, world.levels[st.g.u16(B.level) - 1]!.inf, st.g.u16(B.sub));
       st.left = Object.fromEntries(Object.entries(s.left).map(([k, v]) => [k, unb64(v)]));
       st.tick = s.tick;
       st.due = s.due;
@@ -175,9 +205,10 @@ export function makeEotb2Engine(levels: LevelFile[] | null): Engine<Eotb2World, 
       return [
         { area: 'Stepping, turning, passability, walls of force', grade: 'harness' },
         { area: 'Level entry: walls, square flags, wall tables, sub-levels', grade: 'harness' },
-        { area: 'Walls of the view', grade: 'harness', note: 'the tile map; decorations and door pictures are not drawn' },
-        { area: 'Doors: buttons, moving, switches that change a wall', grade: 'harness', note: 'where to aim is a guess' },
-        { area: 'Door pictures', grade: 'stub', note: 'a labelled panel, only in the face straight ahead' },
+        { area: 'Walls of the view', grade: 'harness', note: 'the tile map' },
+        { area: 'Doors: buttons, moving, switches that change a wall', grade: 'harness', note: 'clicks test the program\'s own rectangles' },
+        { area: 'Door leaves, buttons, decorations, wall of force, compass', grade: 'harness', note: 'draw calls; no pixels compared' },
+        { area: 'Teleporter sparkle', grade: 'open', note: 'not drawn' },
         { area: 'Level scripts: walls, doors, flags, messages, teleports, stairs', grade: 'harness' },
         { area: 'Script questions about items, monsters, characters, conversations', grade: 'open', note: 'the script stops and says so' },
         { area: 'Squares kept when a level is left', grade: 'code', note: 'the program\'s own storing is not ported' },

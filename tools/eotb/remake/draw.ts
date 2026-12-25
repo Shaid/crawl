@@ -30,7 +30,7 @@ export const parseWallSet = (j: WallSetJson): WallSet => ({
 interface Rect { x: number; y: number; w: number; h: number }
 
 /** copy a rectangle of a 320 x 200 page; colour 0 is transparent unless `solid` */
-function blit(out: Image, set: WallSet, page: Uint8Array | undefined, src: Rect, x: number, y: number, clip: Rect, mirror = false, solid = false, flash = false) {
+export function blit(out: Image, set: WallSet, page: Uint8Array | undefined, src: Rect, x: number, y: number, clip: Rect, mirror = false, solid = false, flash = false) {
   if (!page) return;
   for (let j = 0; j < src.h; j++) {
     const ty = y + j;

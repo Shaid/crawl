@@ -4,7 +4,7 @@
  * Level data come from `npm run eotb2:extract`.
  */
 import type { EngineEntry } from '../../remake/registry';
-import { makeEotb2Engine, type Eotb2Cmd, type Eotb2Event, type Eotb2View, type LevelFile } from './engine';
+import { makeEotb2Engine, type Eotb2Cmd, type Eotb2Event, type Eotb2Gfx, type Eotb2View, type LevelFile } from './engine';
 
 const k = (cmd: Eotb2Cmd) => ({ cmd, repeat: cmd.kind !== 'click' });
 export const EOTB2_KEYMAP: Record<string, { cmd: Eotb2Cmd; repeat: boolean }> = {
@@ -23,6 +23,10 @@ interface LevelsJson { levels: { inf: string; subs: { maz: string; set: string }
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 export const parseLevels = (j: LevelsJson): LevelFile[] => j.levels.map(l => ({ inf: unb64(l.inf), subs: l.subs.map(s => ({ maze: unb64(s.maz), set: s.set })) }));
 
+export interface GfxJson { pages: Record<string, string>; dats: Record<string, string> }
+const each = (r: Record<string, string>) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, unb64(v)]));
+export const parseGfx = (j: GfxJson): Eotb2Gfx => ({ pages: each(j.pages), dats: each(j.dats) });
+
 export const eotb2Entry: EngineEntry = {
   id: 'eotb2',
   title: 'Eye of the Beholder II (DOS), walking and level scripts',
@@ -31,11 +35,12 @@ export const eotb2Entry: EngineEntry = {
   engine: makeEotb2Engine(null),
   bind: async assets => {
     const j = await assets.json<LevelsJson>('levels.json');
-    return makeEotb2Engine(j ? parseLevels(j) : null);
+    const g = await assets.json<GfxJson>('gfx.json');
+    return makeEotb2Engine(j ? parseLevels(j) : null, g ? parseGfx(g) : null);
   },
   hints: {
     keymap: EOTB2_KEYMAP,
-    help: 'W/S step, A/D sidestep, Q/E turn, Space or a click on the view uses the wall ahead; the arrows on the screen work by click. Stairs and switches work where the level script needs nothing else. There are no monsters, items, camp, party or conversations yet.',
+    help: 'W/S step, A/D sidestep, Q/E turn; Space uses the wall ahead, a click on the view must be on the button or switch itself; the arrows on the screen work by click. Stairs and switches work where the level script needs nothing else. There are no monsters, items, camp, party or conversations yet.',
     describeEvent,
     hud: (v: Eotb2View) => [`level ${v.level} (${v.wallSet})  x ${v.x} y ${v.y}  facing ${'NESW'[v.facing]}`,
       ...(v.doorAhead ? [`door ahead: ${v.doorAhead}`] : []), 'no monsters or items; stand-in party'],

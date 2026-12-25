@@ -62,15 +62,37 @@ facing south (`0x1CBA6`, code).
   the special scenes (0xE6, 0xE2); a conversation that asks for an answer (0xE3 0xD8).
 
 Coverage: 1,480 made-up scripts equal (20 more did not return in the harness). Of the user's scripted squares, run
-once each from a fresh entry with trigger-matching flags: 721 leave the same walls, flags and party as the program,
-244 stop at something not ported (164 items, 45 characters, 15 answers, 10 monsters, 10 other), 82 did not return in
-the harness and are not compared.
+once each from a fresh entry with trigger-matching flags: 755 leave the same walls, flags and party as the program,
+274 stop at something not ported (171 items, 45 characters, 21 special scenes, 20 answers, 11 monsters, 6 other), 18
+did not return in the harness and are not compared. Most of those that first did not return were waiting on one of the
+two clocks (0x667C, the wait instruction; 0x6684, the special scene), which the harness now advances inside the two
+waiting routines; what keeps the last 18 has not been looked into beyond the run loop.
 
 ## 7. Door timer
 
 Timer 12 of the program's table (DS:5BFC, 16 bytes each) calls `0x27F68` every 5 clock ticks.
 
-## 8. Not established
+## 8. Doors, decorations and the compass in the view (harness, draw calls)
 
-Door and decoration drawing, the compass, where on a door the button is, the storing of a level that is left (the
-remake keeps walls and square flags; the program's own routine is not ported), monsters, items, characters, camp.
+Object pass: main loop `0x61E44` (cell order DS:0711), column clip `0x6009C`, decorations `0x612E4`, doors `0x6166A`
+with the doorway rows `0x602A2`, wall of force (wall 0x4A) `0x61D2A`; compass `0x61F7A`. Ported in
+`tools/eotb2/scene.ts`.
+
+- Doors: a wall number's door type (DS:0620) and the cell's depth pick the leaf and button (`type * 3 + 2 - depth`).
+  Kind 0 draws one leaf that rises, kind 1 a fixed picture and a rising leaf, kind 2 two halves that part (DS:9366,
+  from the level's header). A button is drawn when the wall's decoration byte is 0xFF.
+- Pictures: the header's two door entries (65 bytes each: tag, picture page, type, kind, no-button flag, three leaf
+  rectangles, two button rectangles with their places) `0x69D15`; decorations from the `.DEC` tables (u16 count, 52-byte
+  records chained by byte 10, u16 count, rectangles of four words) `0x69AB8`; wall of force and compass from
+  DECORATE.CPS `0x69047`.
+- Clicks: a door button is its picture widened by 4 on each side (`0x25568`), a decoration its picture widened by 3
+  (`0x24FC8`, only for flags 0x40), a doorway without a button 40..136 x 16..88 (`0x258CD`).
+
+Compared: 200 made-up views and their compass call for call, 100 made-up click tables, the start-up cuts, and 960
+views of the user's sixteen levels (first sub-level) facing a door or decoration (2,305 shapes), by hash. Pixels are
+not compared with the running game.
+
+## 9. Not established
+
+The storing of a level that is left (the remake keeps walls and square flags; the program's own routine is not ported),
+the teleporter's sparkle, monsters, items, characters, camp.

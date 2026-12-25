@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { button, makeEotb2Engine } from '../remake/engine.ts';
 import { extract } from '../remake/extract.ts';
-import { parseLevels } from '../remake/shell-entry.ts';
+import { parseGfx, parseLevels } from '../remake/shell-entry.ts';
 import { B } from '../remake/rules.ts';
 
 const DATA = join(import.meta.dirname, '../../../data/eotb2/dosvga');
@@ -14,8 +14,9 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
   const out = existsSync(DATA) ? mkdtempSync(join(tmpdir(), 'eotb2-')) : '';
   const made = existsSync(join(DATA, 'START.EXE')) ? extract(DATA, out) : { levels: 0, wallSets: 0 };
   const levels = out ? parseLevels(JSON.parse(readFileSync(join(out, 'levels.json'), 'utf8'))) : [];
+  const gfx = out ? parseGfx(JSON.parse(readFileSync(join(out, 'gfx.json'), 'utf8'))) : null;
   if (out) rmSync(out, { recursive: true, force: true });
-  const engine = makeEotb2Engine(levels);
+  const engine = makeEotb2Engine(levels, gfx);
   const files = { has: () => true, size: () => 1, read: (n: string) => new Uint8Array(readFileSync(join(DATA, n))) };
 
   it('walks from the new game\'s square, turns by a press on the pad and opens what it may', async () => {
@@ -72,5 +73,32 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
     const again = engine.restore(world, engine.save(moved!));
     expect(engine.view(again)).toEqual(engine.view(moved!));
     expect(engine.save(again)).toEqual(engine.save(moved!));
+  });
+  it('a door button opens its door only when the click is on it', async () => {
+    const world = await engine.load(files, 'dosvga');
+    // every closed door that faces a free square and has a button picture, until one is found
+    let tried = 0;
+    for (let level = 1; level <= 16 && !tried; level++) {
+      const probe = engine.newGame(world, 1, { level });
+      for (let b = 0; b < 1024 && !tried; b++) {
+        for (let d = 0; d < 4; d++) {
+          const g = probe.g, wall = g.s8(g.block(b) + (d ^ 2));
+          if ((g.flagsOf(wall) & 0x28) !== 0x28 || g.s8(B.wallShape + wall) !== -1 || g.s8(B.wallSpecial + wall) !== 1) continue;
+          const from = g.step(b, d ^ 2), st = engine.newGame(world, 1, { level, block: from, dir: d });
+          const view = engine.view(st);
+          // the button: the last shape of the doorway straight ahead that is not a leaf
+          const button = view.ops.flatMap(o => (o.op === 'shape' && o.ptr >>> 16 === 3 ? [o] : [])).at(-1);
+          if (!button) continue;
+          const shape = view.shapes.get(button.ptr)!;
+          engine.step(st, [{ kind: 'press', x: 4, y: 110 }]);             // on the view, beside the button
+          expect(st.g.u16(B.doors)).toBe(0);
+          engine.step(st, [{ kind: 'press', x: button.x + shape.w * 4, y: button.y + (shape.h >> 1) }]);
+          expect(st.g.u16(B.doors)).toBe(b);
+          tried++;
+          break;
+        }
+      }
+    }
+    expect(tried).toBe(1);
   });
 });
