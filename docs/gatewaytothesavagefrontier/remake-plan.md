@@ -51,7 +51,9 @@ script -> if a block was loaded: entry, step, look (data-structure 8.2, 10).
 
 Answers that scripts compare with typed text, and the questions out of the
 manual, stay in the user's extracted script data: never in a view model, a
-save, a log or a test.
+log or a test. A save holds the script block only as what a game has changed
+in it, and no string buffers. What the player types is put into script memory
+by the game's own command, so it is in the save as it is in the game's.
 
 ## Sharing with the siblings
 
@@ -62,6 +64,30 @@ save, a log or a test.
 - Champions, Death Knights and Dark Queen have different code. Share the
   engine skeleton and UI, not rules or the VM semantics, until each is
   harnessed.
+
+## Deliberate differences from the game
+
+- **Wizard-locked door.** The game's bash loop never returns when the first
+  member cannot succeed (data-structure 10.2). The remake treats that as a
+  failed bash and asks the door question again (the offer stays withdrawn
+  where the game withdrew it).
+- **Parts not ported** (combat, camp, shop, temple, vault, treasure, party
+  menu) show a "not in the remake yet" wait; Return goes on as if it were
+  over. Monsters are dropped, nobody is hurt, no words change.
+- Our own random numbers, screen layout and font.
+
+## Where it stands (rounds 1 and 2, 2026-12-25)
+
+`remake/`: `engine.ts` (contract, tasks and waits), `host.ts` (commands and
+run order, harness), `party.ts` (saved games and characters), `data.ts`,
+`screen.ts`, `view-factory.ts`, `shell-entry.ts`; own page `index.html` /
+`dev.ts` (the real shell with this title added). Data:
+`npx tsx tools/gatewaytothesavagefrontier/amiga/export-engine.ts`.
+Checked: the first town (block 1) starts with the user's saved party, runs its
+opening scripts and is walked (137 squares reached by a tour that answers
+every question), loads another block, and saves and loads at any wait; a
+headless browser run walked, saved and loaded with ordinary keys.
+Not checked: nothing is compared with the running game.
 
 ## Rounds
 

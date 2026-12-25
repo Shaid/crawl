@@ -9,6 +9,7 @@ import { w6Entry } from '../wizardry6/remake/shell-entry';
 import { mm1Entry } from '../mm1/remake/shell-entry';
 import { eotb1Entry } from '../eotb/remake/shell-entry';
 import { isharEntry } from '../ishar/remake/shell-entry';
+import { gsfEntry } from '../gatewaytothesavagefrontier/remake/shell-entry';
 import { m1m2Entry } from '../mm1-on-mm2/shell-entry';
 
 export const registry = new Registry([
@@ -18,5 +19,6 @@ export const registry = new Registry([
   mm1Entry,
   eotb1Entry,   // round 1: walking, doors and scripts only
   isharEntry,   // round 1: Ishar 1 boots its own scripts and walks
+  gsfEntry,   // rounds 1-2: walking and scripts, no combat
   m1m2Entry,   // dev: MM1 on the MM2 engine (non-canonical), needs both titles' files
 ]);

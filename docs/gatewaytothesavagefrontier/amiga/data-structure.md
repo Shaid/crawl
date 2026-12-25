@@ -314,7 +314,7 @@ five are by these call sites (grade C).
 | 0A | pickMember | 1 | current = member `v & 0x7F`; bit 7: also drop a member marked by the 0x7C00 / 0x7D00 writes; a number past the party sets the "missed" cell read at 0x7D00 | H (the drop is a stubbed call) |
 | 0B | addMonsters | 3 | monster id, count, picture: append to the party list (at most 0x3F); below difficulty 5 (word 0x4CF4) hit points are scaled by (difficulty + 2) / 4 | C |
 | 0C | showEncounter | 3 | sprite, distance, picture: distance in 0x7EC0, what can be seen in 0x7EC1 | C |
-| 0E | picture | 1 | show picture `v` (0xFF: back to the view) | C |
+| 0E | picture | 1 | show picture `v` (0xFF: back to the view) | H (11) |
 | 0F, 10 | inputNumber, inputString | 2 | prompt, address: typed value to the address | C |
 | 11, 12 | print, printPage | 1 | number or text into the text window; 12 clears it first | C |
 | 13 | return | 0 | pop; with an empty stack it stops | H |
@@ -323,21 +323,21 @@ five are by these call sites (grade C).
 | 16-1B | ifEqual .. ifAtLeast | 0 | if the flag is off, skip one command | H |
 | 1C | clearMonsters | 0 | empty the monster list and the items on the ground | C |
 | 20 | loadScript | 1 | load another script block and restart | C |
-| 21 | loadMap | 3 | first operand: load that map (values 0xFF / 0x7F: not) | C |
+| 21 | loadMap | 3 | first operand: load that map (values 0xFF / 0x7F: not) | H (11) |
 | 24 | encounter | 0 | with monsters loaded: combat; without: vault (word 0x4CFC = 1), shop (0x7F6C = 1), temple (0x7EE2 = 1), else the treasure screen | C |
 | 25, 26 | onGoto, onGosub | 2 + n | index, count, n addresses; an index past the count does nothing | H |
 | 27 | treasure | 8 | seven coin amounts and an item set (below 0x80: item block; above: that many random items; 0xFF: none) | C |
 | 2A | readIndexed | 3 | third = value at (first + second) | H |
-| 2B | menuAcross | 2 + n | address, count, n texts | C |
+| 2B | menuAcross | 2 + n | address, count, n texts | H (11) |
 | 2D | engineCall | 1 | a fixed engine routine chosen by the number: 0x0809 wait for key, 0x2E10 move/redraw party, 0x6803 animate picture, 0x8000 / 0x8001 combat picture, 0xB200 sound (by word 0x3DE), 0xC018 recompute the wall seen, 0x080C, 0x080F, 0xC01E | C |
 | 2E | damage | 5 | flags, dice count (bit 7: the member after the current one), sides, bonus, extra; details in `vm.ts` | H |
 | 2F, 30 | and, or | 3 | result byte to third; flags compare 0 with the result | H |
 | 32 | findItem | 4 | any member holds an item of type a (0: any); b not 0: item bytes +0x30..+0x32 must be d, c, b | H |
 | 33 | newLine | 0 | next line in the text window | C |
-| 34 | passTime | 2 | amount, unit: advance the clock (7 words from 0x4BC6) and age effects | C |
+| 34 | passTime | 2 | amount, unit: advance the clock (7 words from 0x4BC6) and age effects | H (11) |
 | 35 | writeIndexed | 3 | value to (second + third) | H |
 | 36 | addCompanion | 2 | monster id, morale: joins the party (at most 8), +0xF7 = morale/2 or 0x80 | C |
-| 37 | loadWalls | 3 | load wall sets into slots 1..3 (0xFF: none) | C |
+| 37 | loadWalls | 3 | load wall sets into slots 1..3 (0xFF: none) | H (11) |
 | 38 | program | 1 | 0: party menu; 3: game over; 8: ending sequence; 9: camp | C |
 | 39 | askMember | 1 | prompt text; the player picks the current member | C |
 | 3A | pause | 0 | wait by the game speed | C |
@@ -527,3 +527,58 @@ minute, ten minutes, hour, day, month, year. `0x1298C(count, word)` adds one
 unit at a time and carries once per word per unit; the year word is not taken
 down, so every unit after year 256 ages the party again. After adding,
 `0x12702` expires timed effects (not ported).
+
+## 11. Saved files, run order and the commands handed out (2026-12-25)
+
+### 11.1 Character data
+
+A `.guy` file is one character: the 0x1B2-byte record, then its items when the
+long at record `+0x152` is not 0 (0x42 bytes each, the next one present while
+the long at item `+0x2A` is not 0), then its effects when the long at `+0xF2`
+is not 0 (10 bytes each, link at `+6`). Writer `0x32B50`, reader `0x330CE`.
+All six shipped files parse to their exact length. **confirmed** (closed
+structure).
+
+`savgamX.dat` (writer and reader around `0x3379E` / `0x33A1C`): area letter
+(1), the script words `0x4B00` (0x800), `0x7C00` (0x800), `0x7A00` (0x400),
+the script block (0x1E00), x, y, facing and one byte (8), previous mode (1),
+mode (1), three wall-slot pairs (12), member count (word), then each member as
+above. The shipped saved game parses to its exact length with 6 members.
+**confirmed** (closed structure; the field names are from the code).
+
+### 11.2 A new game
+
+The set-up (`0x2C4C0`) puts the party at x 7, y 13, facing north, offers all
+three door attempts and leaves the level word 0, which makes the main loop
+load script block 1 (**code**). Block 1's entry script then places the party
+itself.
+
+### 11.3 Run order (**confirmed**, `oracle/host.py`)
+
+First run of a new game: entry, then the level word `0x4BF2`. After a command
+loaded another block (`0x2E97C`): entry, level word, step, look; a further
+load restarts this. Forward key (`0x2EBF4`..`0x2EC86`): step script; if it
+loaded a block, the sequence above and no step; else copy the position to
+`0x4BF0` / `0x4BF1`, move, look script. Loading a block (`0x1C36A`) zeroes
+words `0x4C00`..`0x4C1F` and `0x7F79`..`0x7F82` (not when a saved game's block
+is taken up again), sets `0x4BE5` = 0, `0x4BE6` = 1, `0x7ED2` = `0x7ED3` = 0
+and `0x7EE1` = 0xFF.
+
+> **Correction to 10.1:** while the look script runs for the Look command,
+> word `0x7ECA` holds 1; afterwards its search bit is put back (**code**,
+> `0x2EB8C`).
+
+### 11.4 The commands (**confirmed** unless marked)
+
+| Command | Behaviour |
+|---|---|
+| loadMap `0x21` | first operand; 0xFF and 0x7F do nothing; else word `0x4BC5` = block, map loaded, word `0x7EC9` = 0 |
+| loadWalls `0x37` | first operand 0x7F: set 0 into slot 1 only. Words `0x4BE7` and `0x4BE8` both not 0: first into slot 1, third into slot 3, 0xFF skipped. Else operand i into slot i, 0xFF clears the slot |
+| picture `0x0E` | 0xFF: back to the view. Word `0x7EE1` = 0xFF: a value of 0x78 or more is a `BigPic.tlb` picture, less a `Pic.tlb` picture. Else head (`0x7EE1`) over body (value) |
+| menuAcross `0x2B` | stores the option's number from 0; Return stores 0 |
+| inputString `0x10` | upper case (at most 40 characters is **code**), nothing becomes one space |
+| passTime `0x34` | clock routine (amount, unit) |
+| engine call `0x080C` | yes / no; flags compare the key with `N` |
+| menuDown `0x15` | stores the line's number from 0 (**code**) |
+| showEncounter `0x0C` | word `0x7EC0` = distance, `0x7EC1` = the lesser of it and the open squares ahead, at most 2 (**code**) |
+| engine calls | `0x0809` wait for a key, `0x2E10` redraw, `0xC01E` party one square forward, `0xC018` wall seen, `0x6803` next picture frame, `0xB200` sound, `0x080F` money change for the current member (**code**) |

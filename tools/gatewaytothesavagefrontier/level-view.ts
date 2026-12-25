@@ -24,6 +24,9 @@ const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const UNIVERSAL_BLOCK = 203;
 const SKY_TILE_BLOCK = 202;
 
+/** what a running game knows better than the static reads: the planes with its door bits, the script block (the wrap rule) and the sky / floor words */
+export interface LiveMap { planes?: Uint8Array; script?: number; words?: { open?: number; roof?: number } }
+
 export class LevelView {
   private readonly data: ViewData;
   private readonly banks = new Map<number, Uint8Array>();
@@ -42,10 +45,10 @@ export class LevelView {
   }
 
   /** RGBA of the 88x88 view, or null if the level has no map or no wall set to show */
-  render(level: number, x: number, y: number, facing: Facing, binding: WallBinding = {}, hour = 12): Uint8ClampedArray<ArrayBuffer> | null {
-    const planes = this.data.maps[level];
+  render(level: number, x: number, y: number, facing: Facing, binding: WallBinding = {}, hour = 12, live: LiveMap = {}): Uint8ClampedArray<ArrayBuffer> | null {
+    const planes = live.planes ?? this.data.maps[level];
     if (!planes) return null;
-    const map = { planes: bytes(planes), level };
+    const map = { planes: typeof planes === 'string' ? bytes(planes) : planes, level: live.script ?? level };
     const slots = newWallSlots();
     const blocks = [UNIVERSAL_BLOCK, 0, 0, 0, SKY_TILE_BLOCK];
     for (const [i, set] of [binding.slot1, binding.slot2, binding.slot3].entries()) {
@@ -54,7 +57,7 @@ export class LevelView {
     }
     if (!blocks[1] && !blocks[2] && !blocks[3]) return null;
 
-    const words = this.data.colours[level] ?? {};
+    const words = live.words ?? this.data.colours[level] ?? {};
     const word = squareAt(map, x, y) > 0x7f ? words.roof : words.open;
     const sources: PaintSources = {
       tile: (bank, index) => {
