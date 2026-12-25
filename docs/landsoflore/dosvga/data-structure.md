@@ -178,6 +178,8 @@ question too** (same root cause, same fix — see "SHP" section below).
 
 ## VMP — Viewport tile-index map (LCW-compressed, unlike EOB)
 
+> **Correction (2026-12-25):** the backdrop part (22 x 15 references) is stored row by row. `decode-vmp.ts` read it column by column, which drew ceiling and floor as vertical streaks; fixed.
+
 **Confirmed, with one real format difference from EOB.** EOB's `.VMP`
 files are raw/uncompressed (`u16 count` + array, straight from the file's
 first byte). LOL's are wrapped in the same outer Kyra-bitmap/LCW header as

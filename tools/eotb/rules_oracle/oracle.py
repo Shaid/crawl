@@ -78,14 +78,15 @@ class Emu:
         uc.reg_write(UC_X86_REG_CS, cs)
         uc.reg_write(UC_X86_REG_IP, ip)
 
-    def run(self, addr, args, pokes, script=b'', rets=()):
+    def run(self, addr, args, pokes, script=b'', rets=(), keep=False):
         """far call of `addr` with word args; returns (ax, writes, calls)"""
         uc = self.uc
-        uc.mem_write(DS * 16, self.ds0)
-        for o, b in pokes:
-            uc.mem_write(DS * 16 + o, bytes.fromhex(b))
-        uc.mem_write(SCRIPT * 16, bytes(0x10000))
-        uc.mem_write(SCRIPT * 16, script)
+        if not keep:   # keep: a second call on the memory the first one left
+            uc.mem_write(DS * 16, self.ds0)
+            for o, b in pokes:
+                uc.mem_write(DS * 16 + o, bytes.fromhex(b))
+            uc.mem_write(SCRIPT * 16, bytes(0x10000))
+            uc.mem_write(SCRIPT * 16, script)
         uc.mem_write(STACK * 16, bytes(0x10000))
         before = bytes(uc.mem_read(DS * 16, 0x10000))
         seg, ofs = [int(v, 16) for v in addr.split(':')]

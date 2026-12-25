@@ -97,9 +97,42 @@ The new game starts on level 1, block 490, facing north (1acd:1040).
 
 ## 6. Not traced
 
-Item, monster, character and spell routines; the timer scheduler; character creation; combat; save files.
+Monster, character creation, combat and spell routines; using an item; the timer scheduler and clock rate.
 
 ## 7. Not ported in level entry
 
-Graphics loading, decoration frame chains, monster timers, floor items, and the reload of a visited level (the engine
-keeps the level's walls and monsters and recounts them, as 65e5:109d does; *code*, not compared with the original).
+Monster shapes and timers, and the reload of a visited level (the engine keeps the level's walls and monsters and
+recounts them, as 65e5:109d does; *code*, not compared with the original).
+
+## 8. Items (*harness*; `items.ts`, `rules_oracle/items.py`)
+
+Records: 14 bytes at DS:8DD0 (name unidentified, name, flags: 0x20 cursed / 0x40 identified, icon, type, position
+0..3 or 8 = niche, block s16: -1 free, -2 quiver, two list links, level, value). A block's list head is the word at
++5 of its record; lists are circular. Types: 16 bytes at DS:A9F0 (+0 slot mask, +5 class usage). Harnessed: place
+1bd2:01d0, remove 02b9, count 0385, identify 040e, place behind 0458, delete on block 04aa, copy 089e, destroy in hand
+0106, inventory click 0ba0, hand click 0c8e, level link 65e5:0951, floor click 1acd:0644, niche 222e:06d0. The unit
+vectors are synthetic. Hand click and niche redraw / recalculation calls are recorded, not executed.
+
+Saved game (65e5:15b9, *code*): 6 x 243 character bytes (DS:F580), 0x40 bytes of party state (DS:FBC8), 500 item
+records, 12 x 2040 level bytes, 3 bytes, 0x60 bytes of item types (DS:AD20). The remake takes characters and items only.
+
+## 9. Objects over the walls (*harness*; `scene.ts`, `rules_oracle/scene.py`)
+
+679a:1e18 walks 18 view cells in the order at DS:7278; per cell: column clip (679a:0097) from the walls ahead, then
+decorations (1091), floor and niche items (0ad0), door (1411; four drawing kinds by level range). Compared: every draw
+and clip call with its arguments on 96 synthetic views over all 12 levels, all tables randomised. A clip equal to the
+one in force is ignored: the original re-applies it or not by an unset stack byte. Monsters (0d1b), flying objects
+(19c4) and teleporters (1d20) are not ported.
+
+Decoration records (65e5:01c8, *harness*): the `.DAT` chain of 52-byte records is copied to DS:E06A, links renumbered,
+and `wallShape` keeps the 1-based first slot. Where each picture is cut from (*code*, rendered): `DOOR.CPS` with the
+rectangles at DS:6840 (leaf) / 68A0 (button) and button places at DS:6900, indexed by the door bytes at `.INF` +38;
+decorations from the CPS named in the `.INF` with the rectangles after the `.DAT` records; floor items from `ITEML1` /
+`ITEMS1` with the tables at DS:64F8 / 6534 / 65AC / 65B0 / 65B8.
+
+## 10. Screen buttons (*code*)
+
+Records of 0x3c bytes from DS:3A62: rectangle at +0x1e (x, y, w, h), far callback +0x30, argument +0x38. Used by the
+remake for presses: 6-9 floor places, 10-13 portraits, 14-17 hands, 22-46 inventory slots, 49 close, 50-55 movement,
+59 wall, 60-61 previous / next member. The original's dispatcher (which list is live on which screen, priority where
+rectangles overlap) is not traced. The view is drawn at screen (0, 0).

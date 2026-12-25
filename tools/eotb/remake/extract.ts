@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parsePak } from './pak.ts';
 import { decompressLCW } from '../lcw.ts';
+import { parseInfLevelData } from '../decode-inf.ts';
 
 /** the common Kyra bitmap header: u16 size, u16 type (0 raw, 4 LCW), u32 unpacked size, u16 palette size */
 export function unpack(data: Uint8Array): Uint8Array {
@@ -70,7 +71,25 @@ export function extract(dataDir: string, outDir: string): number {
   for (const s of ['BRICK', 'BLUE', 'DROW', 'GREEN', 'XANATHA']) {
     writeFileSync(join(outDir, 'wallsets', `${s.toLowerCase()}.json`), JSON.stringify(wallSet(need(files, `${s}.VCN`), need(files, `${s}.VMP`), need(files, `${s}.PAL`))));
   }
+  writeFileSync(join(outDir, 'gfx.json'), JSON.stringify(graphics(files)));
   return LEVELS;
+}
+
+/** the 320 x 200 pages the view and the play screen cut pictures from, the decoration tables and the item files */
+export function graphics(files: Map<string, Uint8Array>) {
+  const b64 = (a: Uint8Array) => Buffer.from(a).toString('base64');
+  const pages = new Set(['DOOR', 'ITEML1', 'ITEMS1', 'ITEMICN', 'PLAYFLD', 'INVENT', 'CHARGENA']), dats = new Set<string>();
+  for (const l of levelFiles(files)) {
+    for (const r of parseInfLevelData(l.inf).decorationLoads) {
+      pages.add(r.cpsFile.toUpperCase().replace(/\..*$/, ''));
+      dats.add(r.decFile.toUpperCase());
+    }
+  }
+  return {
+    pages: Object.fromEntries([...pages].map(n => [n, b64(unpack(need(files, `${n}.CPS`)))])),
+    dats: Object.fromEntries([...dats].map(n => [n, b64(need(files, n))])),
+    items: b64(need(files, 'ITEM.DAT')), itemTypes: b64(need(files, 'ITEMTYPE.DAT')),
+  };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.dirname, 'extract.ts')) {

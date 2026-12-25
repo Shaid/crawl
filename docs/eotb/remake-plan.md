@@ -28,6 +28,13 @@ EOB1: RNG, movement, doors, wall clicks, 26 script opcodes, fresh level entry, a
 `tools/eotb/remake/` with walking, level changes, save/load and the view. Renderer fixed for both games.
 No party, items, monsters or combat.
 
+## Round 2 (done)
+
+EOB1: items (13 routines) and the object pass of the view (decorations, door leaves, floor items) harnessed; play screen
+with party panels, inventory page, hands, floor places and movement buttons; party from the data directory's saved game,
+else a labelled stand-in. Not done: using items, plate / throw clicks, camp button, compass needle, the game's fonts and
+message texts.
+
 ## Rules work list
 
 1. Items: records, block lists, `items.*` routines, niches, plates, pointer / inventory (the most frequent script calls).
@@ -39,7 +46,6 @@ No party, items, monsters or combat.
 
 ## Rounds
 
-2. EOB1 items and the play screen (hands, inventory, floor items, plates) with real door and decoration art.
 3. EOB1 party and monsters. 4. EOB1 combat, spells, camp; a play audit.
 5. EOB2 on the core: its script interpreter and level entry, walking. 6. EOB2 remaining rules; party transfer.
 

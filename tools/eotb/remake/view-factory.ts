@@ -1,12 +1,17 @@
-/** The shell picture: the first-person view at 1.5 times, centred on the 320 x 200 canvas. A click uses the wall ahead. */
+/**
+ * The shell picture: the game's 320 x 200 play screen (or, without the extracted pages, the bare view). Every press
+ * goes to the engine as screen coordinates; the engine matches it against the game's button rectangles.
+ */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import type { EotbView } from './engine';
-import { drawView, parseWallSet, type WallSet, type WallSetJson } from './draw';
+import { drawScreen, drawView, parseWallSet, type Image, type Text, type WallSet, type WallSetJson } from './draw';
+import { parseGfx, type Gfx, type GfxJson } from './levels';
 
 export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
   const c = ctx.canvas.getContext('2d')!;
   const sets = new Map<string, WallSet | null>();
   const small = document.createElement('canvas');
+  const gfx: Gfx | null = await fetch(`${ctx.assetBase}/gfx.json`).then(r => (r.ok ? r.json() as Promise<GfxJson> : null)).then(j => j && parseGfx(j)).catch(() => null);
   const load = (name: string) => {
     sets.set(name, null);
     fetch(`${ctx.assetBase}/wallsets/${name.toLowerCase()}.json`)
@@ -15,27 +20,41 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
       .catch(e => ctx.setStatus(`wall set ${name}: ${e}`));
   };
   let last = '';
+  const put = (p: Image, x: number, y: number, w: number, h: number, texts: Text[]) => {
+    small.width = p.width; small.height = p.height;
+    const s = small.getContext('2d')!;
+    const img = s.createImageData(p.width, p.height);
+    img.data.set(p.data);
+    s.putImageData(img, 0, 0);
+    s.font = '7px monospace';
+    s.textBaseline = 'top';
+    for (const t of texts) { s.fillStyle = t.light ? '#ddd' : '#000'; s.fillText(t.s, t.x, t.y); }
+    c.fillStyle = '#000';
+    c.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    c.imageSmoothingEnabled = false;
+    c.drawImage(small, x, y, w, h);
+  };
+  // the game's button records, read by the screen layout through the view
+  let buttons: EotbView['buttons'] = [];
+  const full = () => ctx.canvas.width / 320;
   return {
     render(view) {
       const v = view as EotbView;
       const set = sets.get(v.wallSet);
       if (set === undefined) load(v.wallSet);
       if (!set) return;
-      const key = `${v.level} ${v.x} ${v.y} ${v.facing} ${v.doorAhead} ${v.walls.join('')} ${v.vmp.join('')}`;
+      buttons = v.buttons;
+      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.members, v.page, v.held, v.log, v.walls.join(''), v.vmp.join('')]);
       if (key === last) return;
       last = key;
-      const p = drawView(v, set);
-      small.width = p.width; small.height = p.height;
-      const img = small.getContext('2d')!.createImageData(p.width, p.height);
-      img.data.set(p.data);
-      small.getContext('2d')!.putImageData(img, 0, 0);
-      c.fillStyle = '#000';
-      c.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-      c.imageSmoothingEnabled = false;
-      c.drawImage(small, 28, 10, 264, 180);
+      if (!gfx) { put(drawView(v, set, null), 28, 10, 264, 180, []); return; }
+      const { image, texts } = drawScreen(v, set, gfx, i => buttons[i]!);
+      put(image, 0, 0, 320 * full(), 200 * full(), texts);
     },
     pointer(e) {
-      if (e.type === 'down' && e.x >= 28 && e.x < 292 && e.y >= 10 && e.y < 190) ctx.command({ kind: 'click' });
+      if (e.type !== 'down') return;
+      if (gfx) ctx.command({ kind: 'press', x: Math.floor(e.x / full()), y: Math.floor(e.y / full()) });
+      else if (e.x >= 28 && e.x < 292 && e.y >= 10 && e.y < 190) ctx.command({ kind: 'click' });
     },
     dispose() { /* nothing added to the page */ },
   };

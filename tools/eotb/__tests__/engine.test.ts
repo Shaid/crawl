@@ -3,8 +3,9 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { makeEotb1Engine, type EotbCmd, type EotbEvent, type EotbState } from '../remake/engine.ts';
-import { levelFiles, readPaks, wallSet } from '../remake/extract.ts';
-import { drawView, parseWallSet } from '../remake/draw.ts';
+import { graphics, levelFiles, readPaks, wallSet } from '../remake/extract.ts';
+import { drawScreen, drawView, parseWallSet } from '../remake/draw.ts';
+import { parseGfx } from '../remake/levels.ts';
 import { run } from '../script.ts';
 import { A } from '../rules.ts';
 import { fileSetFromMap } from '../../remake/engine.ts';
@@ -117,5 +118,85 @@ describe.skipIf(!have)('EOB1 engine on the retail files', () => {
     const p = drawView(v, set);
     expect([p.width, p.height]).toEqual([176, 120]);
     expect(new Set(Array.from({ length: p.width * p.height }, (_, i) => p.data[4 * i]! * 65536 + p.data[4 * i + 1]! * 256 + p.data[4 * i + 2]!)).size).toBeGreaterThan(8);
+  });
+});
+
+describe.skipIf(!have)('EOB1 engine with items and pictures', () => {
+  const paks = have ? readPaks(dir) : new Map<string, Uint8Array>();
+  const names = ['EOB.EXE', 'EOBDATA3.PAK', 'EOBDATA6.PAK', 'EOBDATA.SAV'].filter(n => existsSync(resolve(dir, n)));
+  const files = fileSetFromMap(new Map(have ? names.map(n => [n, new Uint8Array(readFileSync(resolve(dir, n)))]) : []));
+  const g = have ? graphics(paks) : null;
+  const eng = makeEotb1Engine(have ? levelFiles(paks) : null, g && parseGfx(g));
+  const world = () => eng.load(files, 'dosvga') as ReturnType<typeof eng.newGame>['world'];
+  const slotsFull = (v: ReturnType<typeof eng.view>) => v.page!.icons.filter(n => n !== null).length;
+
+  it.skipIf(!names.includes('EOBDATA.SAV'))('takes the party of the saved game', () => {
+    const v = eng.view(eng.newGame(world(), 1));
+    expect(v.party).toBe('save');
+    expect(v.members.filter(Boolean).length).toBeGreaterThanOrEqual(4);
+    expect(v.buttons[14]).toMatchObject({ x: 216, y: 10 });
+  });
+
+  it('the stand-in party is labelled', () => {
+    const v = eng.view(eng.newGame(world(), 1, { party: 'stand-in' }));
+    expect([v.party, v.members[0]!.name]).toEqual(['stand-in', 'STAND-IN 1']);
+  });
+
+  it('an item goes from a slot to the pointer, to the floor and back; presses reach the same routines', () => {
+    const st = eng.newGame(world(), 1);
+    eng.step(st, [{ kind: 'open', char: 0 }]);
+    const before = slotsFull(eng.view(st));
+    expect(before).toBeGreaterThan(0);
+    const slot = eng.view(st).page!.icons.findIndex((n, i) => i >= 2 && i < 16 && n !== null);
+    const r = eng.view(st).buttons[22 + slot]!;
+    eng.step(st, [{ kind: 'press', x: r.x + 4, y: r.y + 4 }]);
+    const held = eng.view(st).held;
+    expect(held).not.toBeNull();
+    expect(slotsFull(eng.view(st))).toBe(before - 1);
+    eng.step(st, [{ kind: 'close' }]);
+    const floor = eng.view(st).buttons[6]!;
+    const ops = eng.view(st).ops.filter(o => o.op === 'shape').length;
+    eng.step(st, [{ kind: 'press', x: floor.x + 40, y: floor.y + 8 }]);
+    expect(eng.view(st).held).toBeNull();
+    const after = eng.view(st);
+    expect(after.ops.filter(o => o.op === 'shape').length).toBeGreaterThanOrEqual(ops);
+    const saved = eng.save(st), back = eng.restore(world(), saved);
+    expect(Buffer.from(eng.save(back)).equals(Buffer.from(saved))).toBe(true);
+    eng.step(back, [{ kind: 'press', x: floor.x + 40, y: floor.y + 8 }]);
+    expect(eng.view(back).held).toBe(held);
+  });
+
+  it('every level draws from all four directions; every shape the draw calls name has a picture', () => {
+    let shapes = 0, missing = 0, doorsSeen = 0;
+    for (let level = 1; level <= 12; level++) {
+      const st = eng.newGame(world(), 1, { level });
+      for (let b = 0; b < 1024; b += 3) {
+        for (let d = 0; d < 4; d++) {
+          st.g.w16(A.party, b);
+          st.g.w16(A.dir, d);
+          eng.step(st, [{ kind: 'turn', dir: 'left' }]);
+          for (const o of eng.view(st).ops) {
+            if (o.op !== 'shape') continue;
+            shapes++;
+            const s = st.shapes.get(o.ptr);
+            if (!s || !s.w || !s.h) missing++;
+            else if (o.ptr >>> 16 === 2) doorsSeen++;
+          }
+        }
+      }
+    }
+    expect(shapes).toBeGreaterThan(1000);
+    expect(doorsSeen).toBeGreaterThan(50);
+    expect(missing / shapes).toBeLessThan(0.01);
+    console.log(`eotb1: ${shapes} shapes drawn, ${missing} without a picture, ${doorsSeen} door leaves`);
+  }, 240_000);
+
+  it('the play screen composes', () => {
+    const st = eng.newGame(world(), 1);
+    const v = eng.view(st);
+    const set = parseWallSet(wallSet(paks.get('BRICK.VCN')!, paks.get('BRICK.VMP')!, paks.get('BRICK.PAL')!));
+    const { image, texts } = drawScreen(v, set, parseGfx(g!), i => v.buttons[i]!);
+    expect([image.width, image.height]).toEqual([320, 200]);
+    expect(texts.length).toBeGreaterThan(4);
   });
 });

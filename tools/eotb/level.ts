@@ -55,6 +55,67 @@ function initMonster(g: Game, r: { index: number; unit: number; block: number; p
   moveMonster(g, rec, r.block, r.dir);
 }
 
+/** where a decoration picture is cut from: a CPS page, x and w in 8-pixel columns, y and h in rows */
+export interface DecorationShape { cps: string; x: number; y: number; w: number; h: number }
+export const DECOR = { records: 0xe06a, size: 52, max: 80, used: 0xf538, shapes: 0xefd4 } as const;
+
+/**
+ * 65e5:01c8: the wall mapping's decoration. The record chain starting at `decoration` is copied from the DAT file
+ * into the level's array (its links renumbered), and the wall keeps the 1-based first slot. Returns the shape
+ * numbers the chain names, in the order the original cuts them.
+ */
+export function assignDecoration(g: Game, wall: number, decoration: number, dat: Uint8Array): number[] {
+  const shapes: number[] = [];
+  if (decoration === 0xff) { g.w8(A.wallShape + wall, 0); return shapes; }
+  g.w8(A.wallShape + wall, g.u16(DECOR.used) + 1);
+  const rec = (i: number) => dat.subarray(2 + DECOR.size * i, 2 + DECOR.size * (i + 1));
+  for (let id = decoration; id !== -1 && g.u16(DECOR.used) < DECOR.max;) {
+    const n = g.u16(DECOR.used), r = rec(id);
+    for (let i = 0; i < DECOR.size; i++) g.w8(DECOR.records + DECOR.size * n + i, r[i] ?? 0);
+    for (let k = 0; k < 10; k++) if ((r[k] ?? 0xff) !== 0xff) shapes.push(r[k]!);
+    g.w16(DECOR.used, n + 1);
+    const next = ((r[10] ?? 0) << 24) >> 24;
+    if (next) { g.w8(DECOR.records + DECOR.size * n + 10, n + 2); id = next; } else id = -1;
+  }
+  return shapes;
+}
+
+/** every decoration of a level, in file order (65e5:004f for the files, 01c8 per mapping); shape number -> where it is cut from */
+export function loadDecorations(g: Game, inf: Uint8Array, file: (name: string) => Uint8Array): Map<number, DecorationShape> {
+  const out = new Map<number, DecorationShape>();
+  let p = infRecords(inf);
+  const count = inf[p]! | (inf[p + 1]! << 8);
+  p += 2;
+  g.w16(DECOR.used, 0);
+  let cps = '', dat = new Uint8Array(4);
+  for (let i = 0; i < count; i++) {
+    if (inf[p++] === 0xec) {
+      cps = name(inf, p).toUpperCase();
+      dat = file(name(inf, p + 12).toUpperCase()) as Uint8Array<ArrayBuffer>;
+      p += 24;
+      continue;
+    }
+    const wall = inf[p]!;
+    if (wall < A.wallCount) {
+      const rects = 2 + DECOR.size * (dat[0]! | (dat[1]! << 8)) + 2;
+      for (const n of assignDecoration(g, wall, inf[p + 2]!, dat)) {
+        if (out.has(n)) continue;                      // the first cut of a number stays
+        const u16 = (o: number) => dat[rects + 8 * n + o]! | (dat[rects + 8 * n + o + 1]! << 8);
+        out.set(n, { cps, x: u16(0), y: u16(2), w: u16(4), h: u16(6) });
+      }
+    }
+    p += 5;
+  }
+  return out;
+}
+
+/** offset of the record count in an `.INF`: after the header, the monster timers and the 30 monsters */
+function infRecords(inf: Uint8Array): number {
+  let p = 2 + 12 + 24 + 4 + 5 + 26;
+  for (let guard = 0; guard < 64 && inf[p++] !== 0xff; guard++) p++;
+  return p + 0x1a4;
+}
+
 export function loadLevel(g: Game, level: number, inf: Uint8Array, maz: Uint8Array): LevelHeader {
   g.w16(A.level, level);
   g.script = inf;

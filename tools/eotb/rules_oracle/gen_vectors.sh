@@ -9,3 +9,5 @@ for spec in rand:100 roll:300 pass_:400 move:400 turn:40 door:600 click:600 vm:1
 done
 # level load on the retail levels (needs the extracted levels.json): hashes only
 $PY level.py
+$PY items.py
+$PY scene.py

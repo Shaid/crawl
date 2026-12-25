@@ -8,6 +8,7 @@ import { A, Game, clickWall } from '../rules.ts';
 import { OPCODES, EVAL_OPS, run } from '../script.ts';
 import { readDataSegment } from '../remake/exe.ts';
 import { loadLevel } from '../level.ts';
+import * as items from '../items.ts';
 
 const root = resolve(__dirname, '../../..');
 const EXE = resolve(root, 'data/eotb/dosvga/EOB.EXE');
@@ -124,5 +125,63 @@ describe.skipIf(!have || !existsSync(LEVELS))('level load equals the original on
   it('null control: another seed gives other monsters', () => {
     const r = rows()[0]!;
     expect(hashes(1, r.seed + 1).monsters).not.toBe(r.monsters);
+  });
+});
+
+/** item vectors: the port's writes and the calls that matter (graphics calls of the original are not compared) */
+const itemOps = { ...items } as unknown as Record<string, (g: Game, ...a: unknown[]) => unknown>;
+const KEPT = new Set(['script', 'hit', 'msg', 'char.redraw', 'slot.redraw', 'char.recalc']);
+const callKey = (c: [string, number[]]) => (c[0] === 'msg' ? 'msg' : c[0] === 'slot.redraw' ? `slot ${c[1][0]}` : c[0] === 'hit' ? 'hit' : `${c[0]} ${c[1].join()}`);
+function checkItem(v: Vector): string {
+  const calls: [string, number[]][] = [];
+  const rets = [...(v.rets ?? [])];
+  const d = ds0.slice();
+  for (const [o, hex] of v.pokes) d.set(Buffer.from(hex, 'hex'), o);
+  const g = new Game({
+    call: (name, args) => {
+      if (name === 'item.picked') return 0;
+      calls.push([name.startsWith('msg.') ? 'msg' : name, args]);
+      return name === 'hit' ? rets.shift() ?? 0 : 0;
+    },
+  }, d);
+  const before = d.slice();
+  tamper?.(d);
+  const [fn, ...a] = v.port as [string, ...number[]];
+  const run = (b: number, f: number) => { calls.push(['script', [b & 0xffff, f]]); };
+  const op = itemOps[fn]!;
+  const out = fn === 'floorClick' || fn === 'nicheClick' ? op(g, ...a, run) : op(g, ...a);
+  const want = before.slice();
+  for (const [o, hex] of v.writes) want.set(Buffer.from(hex, 'hex'), o);
+  tamper?.(want);
+  for (let i = 0; i < 0x10000; i++) if (want[i] !== d[i] && !(i >= 0xfe00 && i < 0xff00)) return `byte ${i.toString(16)}: ${d[i]} != ${want[i]}`;
+  if (typeof out === 'number' && ['remove', 'count', 'make', 'deleteHand', 'nicheClick'].includes(fn) && (out & 0xffff) !== v.ax) return `result ${out} != ${v.ax}`;
+  const got = calls.map(callKey).join(';'), exp = (v.calls as [string, number[]][]).filter(c => KEPT.has(c[0])).map(callKey).join(';');
+  return got === exp ? '' : `calls ${got} != ${exp}`;
+}
+const UNITS = ['place', 'remove', 'count', 'identify', 'placeEnd', 'delete', 'make', 'deleteHand', 'link', 'inv', 'handSlot', 'floor', 'niche'];
+const itemFailures = (u: string) => load(`item-${u}`).map((v, i) => [i, checkItem(v), v.port.join(' ')] as const).filter(f => f[1]);
+
+describe.skipIf(!have)('EOB1 item routines equal the original code', () => {
+  for (const u of UNITS) {
+    it(u, () => {
+      expect(load(`item-${u}`).length).toBeGreaterThan(40);
+      expect(itemFailures(u).slice(0, 4)).toEqual([]);
+    });
+  }
+  describe('null controls', () => {
+    const spoil = (f: (d: Uint8Array) => void) => () => { tamper = f; return () => { tamper = undefined; }; };
+    const cases: [string, string, () => () => void][] = [
+      ['floor positions reversed', 'floor', spoil(d => d.set(d.slice(0x36c0, 0x36d0).reverse(), 0x36c0))],
+      ['slot masks reversed', 'inv', spoil(d => d.set(d.slice(0x1c8d, 0x1c8d + 54).reverse(), 0x1c8d))],
+      ['every class may use everything', 'inv', spoil(d => d.fill(0xff, 0x1231, 0x1241))],
+      ['every item small', 'niche', spoil(d => d.fill(0, 0x181f, 0x181f + 40))],
+      ['every list member a level further', 'link', spoil(d => { d[0xfbc8] = d[0xfbc8]! + 1; })],
+    ];
+    for (const [name, unit, mutate] of cases) {
+      it(name, () => {
+        const undo = mutate();
+        try { expect(itemFailures(unit).length).toBeGreaterThan(0); } finally { undo(); }
+      });
+    }
   });
 });

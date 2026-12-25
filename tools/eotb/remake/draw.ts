@@ -1,12 +1,19 @@
-/** The 176 x 120 first-person picture of one view, from the walker's EOB compositor (DOM-free). */
+/**
+ * The first-person view (walls from the walker's EOB compositor, then decorations, doors and floor items by the draw
+ * calls of `../scene.ts`) and the 320 x 200 play screen around it, DOM-free. The screen is the game's pages and button
+ * rectangles; where a picture or a line of text goes inside a panel is the remake's choice.
+ */
 import { renderView } from '../renderer.ts';
 import type { VcnData } from '../decode-vcn.ts';
 import type { VmpData, VmpTileRef } from '../decode-vmp.ts';
 import type { Facing } from '../view-model.ts';
 import type { EotbView } from './engine';
+import type { Gfx } from './levels';
 
 export interface WallSetJson { numTiles: number; palette: [number, number, number][]; tiles: number[][]; vmp: { header: number; backdrop: [number, boolean, boolean][][]; wallTiles: [number, boolean, boolean][][] } }
 export interface WallSet { vcn: VcnData; vmp: VmpData; palette: [number, number, number][] }
+export interface Image { width: number; height: number; data: Uint8ClampedArray }
+export interface Text { x: number; y: number; s: string; light?: boolean }
 
 const ref = (t: [number, boolean, boolean]): VmpTileRef => ({ tileIndex: t[0], mirrorX: t[1], zMask: t[2] });
 export const parseWallSet = (j: WallSetJson): WallSet => ({
@@ -15,19 +22,71 @@ export const parseWallSet = (j: WallSetJson): WallSet => ({
   palette: j.palette,
 });
 
-/** RGBA, 176 x 120 */
-export function drawView(v: EotbView, set: WallSet): { width: number; height: number; data: Uint8ClampedArray } {
-  const maze = { width: 32, height: 32, cells: Array.from({ length: 1024 }, (_, i) => v.walls.subarray(4 * i, 4 * i + 4)) };
-  const s = renderView(maze, v.x, v.y, v.facing as Facing, set.vcn, set.vmp, v.vmp);
-  const data = new Uint8ClampedArray(s.width * s.height * 4);
-  for (let i = 0; i < s.width * s.height; i++) data.set([...(set.palette[s.data[i]!] ?? [0, 0, 0]), 255], i * 4);
-  // the door leaf is not decoded yet: a plain hatched shutter over a door that is not fully open (a placeholder)
-  if (v.doorAhead !== null && v.doorAhead < 1) {
-    const bottom = 24 + Math.round(64 * (1 - v.doorAhead));
-    for (let y = 24; y < bottom; y++) for (let x = 56; x < 120; x++) {
-      const c = (x + y) & 8 ? 96 : 72;
-      data.set([c, c, c, 255], (y * s.width + x) * 4);
+interface Rect { x: number; y: number; w: number; h: number }
+
+/** copy a rectangle of a 320 x 200 page; colour 0 is transparent unless `solid` */
+function blit(out: Image, set: WallSet, page: Uint8Array | undefined, src: Rect, x: number, y: number, clip: Rect, mirror = false, solid = false) {
+  if (!page) return;
+  for (let j = 0; j < src.h; j++) {
+    const ty = y + j;
+    if (ty < clip.y || ty >= clip.y + clip.h || ty < 0 || ty >= out.height) continue;
+    for (let i = 0; i < src.w; i++) {
+      const tx = x + i;
+      if (tx < clip.x || tx >= clip.x + clip.w || tx < 0 || tx >= out.width) continue;
+      const c = page[(src.y + j) * 320 + src.x + (mirror ? src.w - 1 - i : i)] ?? 0;
+      if (c || solid) out.data.set([...(set.palette[c] ?? [0, 0, 0]), 255], (ty * out.width + tx) * 4);
     }
   }
-  return { width: s.width, height: s.height, data };
+}
+
+/** RGBA, 176 x 120 */
+export function drawView(v: EotbView, set: WallSet, gfx: Gfx | null = null): Image {
+  const maze = { width: 32, height: 32, cells: Array.from({ length: 1024 }, (_, i) => v.walls.subarray(4 * i, 4 * i + 4)) };
+  const s = renderView(maze, v.x, v.y, v.facing as Facing, set.vcn, set.vmp, v.vmp);
+  const out: Image = { width: s.width, height: s.height, data: new Uint8ClampedArray(s.width * s.height * 4) };
+  for (let i = 0; i < s.width * s.height; i++) out.data.set([...(set.palette[s.data[i]!] ?? [0, 0, 0]), 255], i * 4);
+  let clip: Rect = { x: 0, y: 0, w: 176, h: 120 };
+  for (const op of v.ops) {
+    if (op.op === 'clip') { clip = { x: op.x * 8, y: op.y, w: Math.max(0, op.w * 8), h: Math.max(0, op.h) }; continue; }
+    const shape = v.shapes.get(op.ptr);
+    if (shape) blit(out, set, gfx?.pages[shape.page], { x: shape.x * 8, y: shape.y, w: shape.w * 8, h: shape.h }, op.x, op.y, clip, op.mirror);
+  }
+  return out;
+}
+
+/** the play screen: RGBA 320 x 200 and the lines of text over it */
+export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: number) => Rect): { image: Image; texts: Text[] } {
+  const out: Image = { width: 320, height: 200, data: new Uint8ClampedArray(320 * 200 * 4) };
+  const whole = { x: 0, y: 0, w: 320, h: 200 };
+  const texts: Text[] = [];
+  blit(out, set, gfx.pages.PLAYFLD, whole, 0, 0, whole, false, true);
+  const view = drawView(v, set, gfx);
+  for (let y = 0; y < view.height; y++) out.data.set(view.data.subarray(y * view.width * 4, (y + 1) * view.width * 4), y * 320 * 4);
+  const icon = (n: number | null | undefined, x: number, y: number) => {
+    if (n !== null && n !== undefined) blit(out, set, gfx.pages.ITEMICN, { x: (n % 20) * 16, y: Math.floor(n / 20) * 16, w: 16, h: 16 }, x, y, whole);
+  };
+  const portrait = (n: number, x: number, y: number) => blit(out, set, gfx.pages.CHARGENA, { x: (n % 10) * 32, y: Math.floor(n / 10) * 32, w: 32, h: 32 }, x, y, whole);
+  if (v.page) {
+    const m = v.members[v.page.char];
+    blit(out, set, gfx.pages.INVENT, { x: 176, y: 0, w: 144, h: 168 }, 176, 0, whole, false, true);
+    if (m) {
+      portrait(m.portrait, rect(49).x, rect(49).y);
+      texts.push({ x: 219, y: 6, s: m.name }, { x: 250, y: 17, s: `${m.hp} of ${m.max}` });
+    }
+    v.page.icons.forEach((n, slot) => { if (slot < 25) { const r = rect(22 + slot); icon(n, r.x, r.y); } });
+  } else {
+    v.members.forEach((m, c) => {
+      if (!m || c > 3) return;                           // the screen of a party of four
+      const name = rect(18 + c), face = rect(10 + c), hand = rect(14 + c);
+      texts.push({ x: name.x + 2, y: name.y + 1, s: m.name }, { x: face.x, y: face.y + 34, s: `HP ${m.hp}/${m.max}` });
+      portrait(m.portrait, face.x, face.y);
+      icon(m.hands[0], hand.x + 8, hand.y);
+      icon(m.hands[1], hand.x + 8, hand.y + 16);
+    });
+  }
+  icon(v.held, 270, 181);                              // the item on the pointer, shown in the message bar
+  // the compass needle is not placed yet (the picture always shows north): the direction in words
+  texts.push({ x: 120, y: 122, s: `facing ${'NESW'[v.facing]}`, light: true });
+  v.log.forEach((s, i) => texts.push({ x: 6, y: 179 + 7 * i, s: s.slice(0, 62), light: true }));
+  return { image: out, texts };
 }
