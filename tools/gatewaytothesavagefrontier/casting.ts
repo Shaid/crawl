@@ -90,7 +90,7 @@ export function effectWorld(book: Spellbook, actor: () => Fighter | null, hear: 
 /** the spells ported here */
 export const COMBAT_SPELLS = new Set([
   1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 29, 30, 32, 33, 38, 42, 44, 45, 47, 48, 49, 50, 52, 53, 54, 55,
-  58, 71, 94, 100,
+  58, 71, 94, 100, 31, 37, 39, 40, 41, 46,
 ]);
 
 const s8 = (v: number) => (v << 24) >> 24;
@@ -277,6 +277,50 @@ function routine(c: Cast, chosen: Fighter[]): void {
       });
       common(c, kept);
       for (const t of kept) if (t) moment(c.effects, c.w, t, 0x12);
+      return;
+    }
+    // cause disease: its effect has something to do when it ends
+    case 40: common(c, list, { ends: 1 }); return;
+    // cure blindness, cure disease: each takes one effect of its kind from the first chosen
+    case 37: case 39: {
+      const t = chosen[0];
+      if (!t) return;
+      const cure = (effect: number) => {
+        const list = book.effects(t);
+        const at = list.findIndex((e) => e[0] === effect);
+        if (at < 0) return false;
+        if (list[at][5]) book.unported?.(effect);
+        book.setEffects(t, list.filter((_, k) => k !== at));
+        return true;
+      };
+      let any = false;
+      if (id === 37) any = cure(0x21);
+      else {
+        any = cure(0x22);
+        if (cure(0x2b)) { any = true; cure(0x2c); cure(0x1f); }
+        if (cure(0x32)) { any = true; cure(0x39); }
+      }
+      if (any) book.say?.('healed', t);
+      return;
+    }
+    // dispel magic: every effect that is not for good may go, by the two levels
+    case 41: case 46: {
+      const mine = level();
+      // the game's quirk: it goes over the first one chosen once for every one chosen
+      for (let n = 0; n < chosen.length; n++) {
+        const t = chosen[0];
+        let any = false;
+        for (const e of [...book.effects(t)]) {
+          if (e[4] === 0xff) continue;
+          const theirs = e[4] & 0x0f;
+          const chance = (mine > theirs ? (mine - theirs) * 5 + 50 : mine < theirs ? 50 - (theirs - mine) * 2 : 50) & 0xff;
+          if (dice(env, 1, 100) > chance) continue;
+          if (e[5]) book.unported?.(e[0]);
+          book.setEffects(t, book.effects(t).filter((x) => x !== e));
+          any = true;
+        }
+        if (any) book.say?.('healed', t);
+      }
       return;
     }
     case 4: c.w.dice = 1; common(c, list, { damage: dice(env, 1, 8), type: 8 }); return;

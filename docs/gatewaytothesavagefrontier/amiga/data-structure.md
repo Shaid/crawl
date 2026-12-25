@@ -1166,3 +1166,45 @@ Use entries in the turn menu and on the character page. From the character
 page a spell that only works in a fight is refused without spending the item;
 that is our choice. Scribing is not ported.
 
+## 27. Rest interruptions, one random meeting, and more spells (2026-12-26)
+
+### 27.1 What breaks off a rest
+
+**Confirmed** by reading the code (no new harness); `0x131A4`:
+
+- The chance is area word `0x7ED3` (in 100) and the wait is word `0x7ED2`, in
+  five-minute steps; 0 means never. The block's scripts set both, and loading a
+  block clears them (`0x1C36A`, `blockLoaded`). The remake does the same.
+- **Correction:** the step counter (`A4-0x2964`) is not per rest. It carries
+  from one rest to the next and only starting or loading a game clears it
+  (`0x2C546`, `0x2C848`). The port and the remake now keep it (not saved, so a
+  loaded game starts at 0, as in the game). It makes no difference where the
+  wait is 1, as on the town squares tried.
+- `0x120CC` is the camp's automatic-healing command, not the rest: it refuses
+  where the chance is exactly 100. It is not in the remake.
+
+### 27.2 A meeting with two creatures of 8 hit dice
+
+**Code** (one traced run of the play bot, block 21): the step script picks by
+place and rolls. The square's event byte (`0xC04F & 0x7F`) is the zone; after
+at least 3 steps a d100 is compared with a per-zone table, the zone selects the
+monster, and the count is a roll (2 or 3 here). Nothing on that path reads the
+party's level or strength. A choice menu is offered before the fight; only the
+branch the bot took was followed. The remake runs the same script (the
+commands on the path, `random`, `readIndexed`, `onGoto` and the arithmetic,
+are among the harnessed ones; `addMonsters` is 23.1).
+
+### 27.3 More spells in fights
+
+**Confirmed** (`oracle/spells.py`, synthetic fighters; 1,500 castings committed
+over all spells): 31 (knock: the message only in a fight), 37 and 39 (cures,
+on the first one chosen), 40 (cause disease, its effect marked for an end
+handler), 41 and 46 (dispel magic: every effect whose data byte is not `0xFF`,
+chance 50, plus 5 a level above, less 2 a level below). Dispel has a quirk,
+kept: it goes over the **first** one chosen once for each one chosen, so the
+others are untouched.
+
+Not ported in dispel: removing clouds (the remake has none) and end handlers of
+removed effects (reported as unported). Friends (14) was tried and left out:
+its effect recalculates charisma through `0x1ED54`, which is not ported.
+

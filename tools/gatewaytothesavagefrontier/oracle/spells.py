@@ -25,7 +25,8 @@ OUT = Path(__file__).resolve().parent.parent / 'vectors/spells.json.gz'
 
 PICKER, EFFECTS, HEAP = SYN + 0x33000, SYN + 0x34000, SYN + 0x36000
 SPELLS = [1, 2, 3, 4, 6, 7, 8, 9, 15, 16, 17, 19, 20, 21, 23, 5, 11, 18, 22, 24, 25, 29, 30, 32, 33, 38, 42, 44, 45,
-          47, 48, 49, 50, 52, 53, 54, 55, 58, 71, 94, 100]
+          47, 48, 49, 50, 52, 53, 54, 55, 58, 71, 94, 100,
+          31, 37, 39, 40, 41, 46]
 # effects put on made-up fighters: the ones whose handlers the port has, and
 # the immunities the game's monsters carry
 FX = [1, 2, 8, 9, 10, 17, 20, 25, 53, 73, 82, 84, 93, 105, 106, 108, 109, 110, 111, 112, 113, 133,
@@ -115,9 +116,13 @@ class Casting(World):
             fx = [e for e in FX if rnd.random() < (0.02 if i == caster else 0.06)]
             if i == caster and rnd.random() < 0.05:
                 fx.append(0x4A)
+            # what the cures look for, and effects of many levels for dispel
+            if ident in (37, 39):
+                fx += [e for e in (33, 34, 43, 44, 31, 50, 57) if rnd.random() < 0.3 and e not in fx]
             rows = []
             for k, e in enumerate(fx):
-                rows.append(bytes([e, 0, 0, rnd.choice([0, 3]), rnd.randrange(1, 8), 0, 0, 0, 0, 0]))
+                level = rnd.choice([0xFF, rnd.randrange(1, 16), rnd.randrange(1, 16)]) if ident in (41, 46) else rnd.randrange(1, 8)
+                rows.append(bytes([e, 0, 0, rnd.choice([0, 3]), level, 0, 0, 0, 0, 0]))
             prev = at + 0xF2
             g.w32(prev, 0)
             for k, row in enumerate(rows):
@@ -131,7 +136,7 @@ class Casting(World):
         others = [i for i in range(n)]
         few = lambda k: rnd.randrange(1, min(k, n) + 1)
         many = {1: n, 2: n, 21: few(n), 23: few(4), 49: few(4), 94: few(4), 9: 1, 42: n, 44: few(2),
-                47: few(n), 48: n, 55: n, 100: few(3)}.get(ident, 1)
+                47: few(n), 48: n, 55: n, 100: few(3), 41: few(n), 46: few(n)}.get(ident, 1)
         self.chosen = rnd.sample(others, many) if rnd.random() > 0.04 else []
         v['spell'], v['chosen'] = ident, list(self.chosen)
         self.caught = None

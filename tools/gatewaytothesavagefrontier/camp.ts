@@ -152,6 +152,11 @@ export interface RestContext {
   clock: number[];
   /** A4-0x29D4: five-minute steps since the last healing */
   healCounter: number;
+  /**
+   * A4-0x2964: steps since the last check for an interruption. It is carried from
+   * one rest to the next; only starting or loading a game clears it.
+   */
+  checkCounter?: number;
   /** script words 0x7ED2 (steps between checks) and 0x7ED3 (chance in 100 of an interruption) */
   interval: number;
   chance: number;
@@ -208,7 +213,6 @@ export function rest(ctx: RestContext): RestResult {
   const out: RestResult = { interrupted: false, learned: [], healed: false, log: [] };
   const counters = members.map(() => 0);
   let tick = 0;
-  let check = 0;
   const study = (c: Member, i: number, prepared: boolean) => {
     if (!c.record[0x19b] || !ctx.study) return;
     counters[i] = (memoriseNext(c, i, table, out.learned, prepared) * 3) & 0xff;
@@ -232,8 +236,8 @@ export function rest(ctx: RestContext): RestResult {
         study(c, i, true);
       });
     }
-    if (ctx.interval > 0 && ++check >= ctx.interval) {
-      check = 0;
+    if (ctx.interval > 0 && (ctx.checkCounter = ((ctx.checkCounter ?? 0) + 1) & 0xffff) >= ctx.interval) {
+      ctx.checkCounter = 0;
       if (ctx.dice(1, 100) <= ctx.chance) out.interrupted = true;
     }
   }

@@ -109,6 +109,8 @@ export interface State {
   over: string | null;
   /** five-minute steps of rest since the last healing */
   healCounter: number;
+  /** the rest's interruption counter: never saved, as the game clears it when a game is loaded */
+  checkCounter?: number;
   /** the rest was broken off: the block's routine for that runs next */
   disturbed: boolean;
 }
@@ -348,7 +350,7 @@ function campContext(s: State): CampContext {
   return {
     members: s.members, words: s.world.game.json.words, spells: t,
     clock: Array.from({ length: 7 }, (_, i) => area(s, 0x4bc6 + i)),
-    healCounter: s.healCounter, interval: word(s, 0x7ed2), chance: word(s, 0x7ed3),
+    healCounter: s.healCounter, checkCounter: s.checkCounter ?? 0, interval: word(s, 0x7ed2), chance: word(s, 0x7ed3),
     dice: (count, sides) => {
       let sum = 0;
       for (let i = 0; i < count; i++) sum += 1 + random(s, sides);
@@ -805,6 +807,7 @@ function answer(s: State, cmd: Cmd, ev: Ev[]): boolean {
       const step = campChoose(ctx, wait, cmd.index);
       setClock(s, ctx.clock);
       if (step.healCounter !== undefined) s.healCounter = step.healCounter;
+      if (step.checkCounter !== undefined) s.checkCounter = step.checkCounter;
       for (const line of step.said ?? []) say(s, ev, line, 'line');
       for (const what of step.unported ?? []) ev.push({ type: 'unported', what });
       if (step.view) {

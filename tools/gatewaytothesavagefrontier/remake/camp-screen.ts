@@ -30,6 +30,7 @@ export interface CampContext {
   spells: Uint8Array;
   clock: number[];
   healCounter: number;
+  checkCounter?: number;
   interval: number;
   chance: number;
   dice: Dice;
@@ -102,6 +103,7 @@ export interface CampStep {
   disturbed?: boolean;
   /** the clock and the healing counter moved */
   healCounter?: number;
+  checkCounter?: number;
 }
 
 function doCast(ctx: CampContext, w: CampWait, spell: number, target: number): CampStep {
@@ -139,7 +141,7 @@ export function campChoose(ctx: CampContext, w: CampWait, index: number): CampSt
       if (!w.minutes) return to({ note: 'Choose how long first.' });
       const time = [0, w.minutes % 10, Math.floor(w.minutes / 10) % 6, Math.floor(w.minutes / 60) % 24, Math.floor(w.minutes / 1440), 0, 0];
       const run = {
-        members: ctx.members, table: ctx.spells, time, clock: ctx.clock, healCounter: ctx.healCounter,
+        members: ctx.members, table: ctx.spells, time, clock: ctx.clock, healCounter: ctx.healCounter, checkCounter: ctx.checkCounter,
         interval: ctx.interval, chance: ctx.chance, study: true, dice: ctx.dice,
       };
       const res = rest(run);
@@ -147,7 +149,7 @@ export function campChoose(ctx: CampContext, w: CampWait, index: number): CampSt
       if (res.healed) said.push('The party is healing.');
       said.push(res.interrupted ? 'The rest is broken off!' : 'The party has rested.');
       const unported = [...new Set(res.log.map((l) => `${l.what} of effect ${l.effect}`))];
-      const common = { said, unported, healCounter: run.healCounter };
+      const common = { said, unported, healCounter: run.healCounter, checkCounter: run.checkCounter };
       if (res.interrupted) return { wait: null, disturbed: true, ...common };
       return { wait: { ...w, page: 'main', note: said[said.length - 1] }, ...common };
     }

@@ -95,6 +95,23 @@ describe('camp', () => {
     for (const c of v.rest.filter((x) => x.memorised.length).slice(0, 50)) expect(runRest(c, 0).memorised).toEqual([]);
   });
 
+  it('carries the wait for an interruption from one rest to the next', () => {
+    // three steps of the four between two checks: nothing is rolled in the first rest, once early in the second
+    const rolled: number[] = [];
+    const three = (checkCounter: number) => {
+      let n = 0;
+      const ctx = { members: [], table, time: [0, 5, 1, 0, 0, 0, 0], clock: [0, 0, 0, 0, 0, 0, 0], healCounter: 0, checkCounter, interval: 4, chance: 0, study: false, dice: () => { n++; return 100; } };
+      rest(ctx);
+      rolled.push(n);
+      return ctx.checkCounter;
+    };
+    expect(three(three(0))).toBe(2);
+    expect(rolled).toEqual([0, 1]);
+    // control: started from nothing the second rest rolls nothing
+    three(0);
+    expect(rolled[2]).toBe(0);
+  });
+
   it('computes the time needed, what may be memorised and the order of the list', () => {
     for (const c of v.need) {
       const members = c.members.map(member);
