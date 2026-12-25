@@ -113,3 +113,6 @@ reload the first "Load" offers that new game. The player's named slots are not o
 
 Round 11: the camp's windows, the hit points and the food bar are the game's (`dosvga/game-rules.md` § 19); re-run
 `npm run eotb:extract` (`gfx.json` gains `camp`). Saves are unchanged. Level 3 was not taken up.
+
+Round 13: the camp's Preferences and Game Options work (`dosvga/game-rules.md` § 19.1); Save and Load Game use the
+shell slot `eob save`. Saves are unchanged. Level 3 was not taken up.

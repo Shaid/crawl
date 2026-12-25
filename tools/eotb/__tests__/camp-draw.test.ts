@@ -28,7 +28,10 @@ function run(unit: string, v: Vector, d: Uint8Array): [draw.CampOp[], draw.CampO
     const w = who.ch < 0 ? { text: who.text } : camp.openScribe(g, who.ch, camp.scrolls(g));
     if ('text' in w) draw.message(c, w.text);
     else draw.scribe(c, w.lines.map(l => l.spell));
-  } else if (unit === 'bars') draw.pageBars(c, a, b);
+  } else if (unit === 'bars') {
+    c.page = g.u16(0x8115);
+    if (cc) draw.pageBars(c, a, b); else draw.hitPoints(c, a, b, false);
+  }
   else {
     draw.who(c, a, n => !!(g.u8(0xf580 + 0xf3 * n + 1) & 1));
   }

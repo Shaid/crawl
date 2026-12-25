@@ -426,3 +426,35 @@ export function* restSteps(g: Game, key: () => boolean): Generator<RestStop, boo
   if (need === 0 && !near) g.call('camp.done');
   return near;
 }
+
+/** what dropping a member does to the maze: an item put on a square, and the quiver's list taken apart */
+export interface DropHost {
+  place(head: number, block: number, item: number, pos: number): void;
+  take(head: number): number;
+}
+/**
+ * 62a9:0000 with 1d1c:035a: the member's things fall on the party's square (each to a place by a d2 and the facing;
+ * slot 16 is the quiver, emptied last), and the record changes places with the sixth member, or the fifth, when one of
+ * the first four leaves.
+ */
+export function dropMember(g: Game, ch: number, host: DropHost): void {
+  const o = chr(ch);
+  if (ch < 0 || !(g.u8(o + 1) & 1)) return;
+  g.w8(o + 1, 0);
+  const block = g.u16(0xfbca), head = (0xb899 + 9 * block) & 0xffff;
+  const fall = (item: number) => host.place(head, block, item, g.s8(0x1a1b + 4 * g.u16(0xfbcc) + g.roll(1, 2, -1)) & 0xffff);
+  for (let s = 0; s < 27; s++) {
+    const item = g.u16(o + 0x77 + 2 * s);
+    if (s !== 16 && item) fall(item);
+  }
+  while (g.u16(o + 0x97)) {
+    const item = host.take(o + 0x97);
+    if (item) fall(item);
+  }
+  if (g.u8(0xa99a) === ch) g.w8(0xa99a, 0);
+  if (ch >= 4) return;
+  const other = chr(g.u8(chr(5) + 1) & 1 ? 5 : 4);
+  const mine = g.d.slice(o, o + 0xf3);
+  g.d.copyWithin(o, other, other + 0xf3);
+  g.d.set(mine, other);
+}

@@ -81,6 +81,13 @@ export function menu(c: CampCtx, n: number, title?: number): Button[] {
   return buttons;
 }
 
+/** the four lines of the preferences menu (62a9:1acd writes them over its messages 17-20): on is message 21, off 22 */
+export function preference(g: Game, id: number, message: (id: number) => string): string {
+  const [at, on] = id === 17 ? [0x648d, g.u16(0x80e8) !== 0] : id === 18 ? [0x649c, g.u16(0x80e6) !== 0]
+    : id === 19 ? [0x64ac, g.u8(0xf43c) !== 0] : [0x64c0, g.u16(0x814a) === 0];
+  return format(cstr(g, at), message(on ? 21 : 22));
+}
+
 /** 62a9:13f7: a message in its own small window (window 11) */
 export function message(c: CampCtx, id: number): void {
   const g = c.g, w = windowOf(g, 11);
@@ -170,14 +177,30 @@ export function bar(c: CampCtx, x: number, y: number, value: number, max: number
   if (part < w) c.ops.push(['fill', c.page, x + part, y, x + w, y + h - 1, back]);
 }
 
-/** 2547:033f and 04a0 on the character page: the hit points (words, or a bar by the game's preference) and the food bar */
-export function pageBars(c: CampCtx, ch: number, back: number): void {
-  const g = c.g, o = chr(ch);
-  if (g.u8(0xf43c)) {
+/**
+ * 2547:033f: a member's hit points, as words or (by the game's preference) as a bar. On the character page they stand
+ * beside the label of its picture; on the play screen at the member's box, with a label of the game's.
+ */
+export function hitPoints(c: CampCtx, ch: number, back: number, page: boolean): void {
+  const g = c.g, o = chr(ch), bars = !!g.u8(0xf43c);
+  let x = 0xfa, y = 0x10, w = 0x33, h = 5;
+  if (!page) {
+    x = g.u8(0x5d24 + (ch & 1)) + (g.u16(0x8115) === 0 ? 0xb0 : 0);
+    y = g.u8(0x5d26 + (ch >> 1));
+    w = 0x26; h = 3;
+  }
+  if (bars) {
     const value = g.s8(o + 0x1b) + 10, max = g.s8(o + 0x1c) + 10;
     const state = value <= 10 ? 2 : Math.trunc(max / 3) > value ? 1 : 0;
-    bar(c, 0xfa, 0x10, value, max, 0x33, 5, g.u8(0x5d1c + state), back);
-  } else c.ops.push(['plain', c.page, format(cstr(g, 0x5d55), g.s8(o + 0x1b), g.s8(o + 0x1c)), 0xfa, 0x10, 0xc, c.colours.face]);
-  const food = g.u8(o + 0x23);
+    if (!page) c.ops.push(['plain', c.page, cstr(g, 0x5d52), x - 0xd, y - 1, 0xc, c.colours.face]);
+    bar(c, x, y, value, max, w, h, g.u8(0x5d1c + state), back);
+  } else c.ops.push(['plain', c.page, format(cstr(g, 0x5d55), g.s8(o + 0x1b), g.s8(o + 0x1c)), page ? x : x - 0xd, page ? y : y - 1, 0xc, c.colours.face]);
+}
+
+/** 2547:033f and 04a0 on the character page: the hit points and the food bar */
+export function pageBars(c: CampCtx, ch: number, back: number): void {
+  const g = c.g;
+  hitPoints(c, ch, back, true);
+  const food = g.u8(chr(ch) + 0x23);
   bar(c, 0xfa, 0x19, food, 100, 0x33, 5, g.u8(0x5d29 + (food < 0x14 ? 2 : food < 0x21 ? 1 : 0)), back);
 }

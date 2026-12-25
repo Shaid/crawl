@@ -35,6 +35,8 @@ export type EotbCmd = Press
   | { kind: 'cast'; level: number; index: number } | { kind: 'book-close' } | { kind: 'target'; char: number }
   /** make camp, and a line of the camp's window (the other button takes one back where that means something) */
   | { kind: 'camp' } | { kind: 'camp-line'; line: number; right?: boolean }
+  /** the front end's answer to a slot the camp asked for (`view().slot`) */
+  | { kind: 'slot-done'; ok: boolean }
   /** a typed key while a new member's name is asked */
   | { kind: 'name-key'; key: string };
 export type EotbEvent =
@@ -67,6 +69,8 @@ export interface EotbState {
   /** the open spell book, and whether a spell waits for its target */
   book: { char: number; cleric: boolean; level: number } | null; pick: boolean;
   camp: CampScreen | null;
+  /** the camp's Save or Load Game waits for the front end's save slot; not part of a save */
+  slot: 'save' | 'load' | null;
 }
 export interface EotbMember {
   name: string; hp: number; max: number; portrait: number; hands: (number | null)[];
@@ -98,6 +102,7 @@ export interface EotbView {
   book: { char: number; cleric: boolean; level: number; spells: { level: number; index: number; spell: number; name: string }[] } | null;
   pick: boolean;
   camp: CampView | null;
+  slot: 'save' | 'load' | null;
   log: string[];
   party: 'save' | 'stand-in' | 'made' | 'none';
   /** the creation screen, when a party is being made */
@@ -255,7 +260,7 @@ const shapeSize = (st: EotbState) => (n: number) => st.shapes.get(st.g.u32(0xefd
 
 function fresh(world: EotbWorld): EotbState {
   const g: Game = new Game(host(() => st), world.ds.slice());   // the host reads `st` only when a rule calls out
-  const st: EotbState = { g, events: [], stored: {}, world, names: [], shapes: new Map(), log: [], party: 'none', anim: [], book: null, pick: false, camp: null, create: null, cursor: 0, createKeys: false, swap: null, info: false, rest: null, pending: null, meeting: null, won: false, pointer: null };
+  const st: EotbState = { g, events: [], stored: {}, world, names: [], shapes: new Map(), log: [], party: 'none', anim: [], book: null, pick: false, camp: null, slot: null, create: null, cursor: 0, createKeys: false, swap: null, info: false, rest: null, pending: null, meeting: null, won: false, pointer: null };
   return st;
 }
 
@@ -408,8 +413,8 @@ function view(st: EotbState): EotbView {
     compass,
     level, wallSet: headerName(st.world.levels[level - 1]!.inf, 14), x: block & 31, y: block >> 5, facing, walls: storeLevel(g).walls, vmp, doorAhead,
     ops, shapes: st.shapes,
-    members: members(g), page, bars: page && st.world.gfx?.camp ? pageBars(g, st.world.gfx, char) : null, pick: st.pick,
-    camp: campView(st), create: createView(st), meeting: meetingView(st),
+    members: members(g), page, bars: st.world.gfx?.camp && (page || g.u8(0xf43c)) ? hpBars(g, st.world.gfx, page ? char : null) : null, pick: st.pick,
+    camp: campView(st), slot: st.slot, create: createView(st), meeting: meetingView(st),
     swap: st.swap === null ? null : { char: st.swap, word: dsText(g, 0x5d82) }, info: page && st.info ? infoLines(g, char) : null,
     markWords: [[0x5d61], [0x5d66], [0x5d6b, 0x5d71], [0x5d77, 0x5d7a]].map(lines => lines.map(at => cString(g, at))),
     book: st.book && { ...st.book, spells: spells.memorised(g, st.book.char, st.book.cleric) }, held: icon(g, g.u16(items.I.hand)), log: st.log.slice(), party: st.party,
@@ -447,10 +452,11 @@ export function swapMembers(g: Game, a: number, b: number): void {
   spells.refreshTimers(g);
 }
 
-/** 2547:033f / 04a0: the colour behind an empty bar is set at run time (6513:0937), 0x85 in VGA */
-function pageBars(g: Game, gfx: Gfx, ch: number): draw.CampOp[] {
+/** 2547:033f / 04a0: the page's bars, or each member's on the play screen; the colour behind an empty bar is 0x85 (VGA) */
+function hpBars(g: Game, gfx: Gfx, page: number | null): draw.CampOp[] {
   const c = draw.campContext(g, gfx.camp!, () => '', draw.VGA_COLOURS);
-  draw.pageBars(c, ch, 0x85);
+  if (page !== null) draw.pageBars(c, page, 0x85);
+  else for (let n = 0; n < 4; n++) if (g.u8(A.chars + 0xf3 * n + 1) & 1) draw.hitPoints(c, n, 0x85, false);
   return c.ops;
 }
 /** the numbers on the second side of the inventory page */

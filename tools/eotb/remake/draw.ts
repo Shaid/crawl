@@ -166,7 +166,8 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
     v.members.forEach((m, c) => {
       if (!m || c > 3) return;                           // the screen of a party of four
       const name = rect(18 + c), face = rect(10 + c), hand = rect(14 + c);
-      texts.push({ x: name.x + 2, y: name.y + 1, s: v.swap?.char === c ? v.swap.word : m.name, ...(v.camp?.window?.dim.includes(c) ? { dim: true } : {}) }, { x: face.x, y: face.y + 34, s: `HP ${m.hp}/${m.max}` });
+      texts.push({ x: name.x + 2, y: name.y + 1, s: v.swap?.char === c ? v.swap.word : m.name, ...(v.camp?.window?.dim.includes(c) ? { dim: true } : {}) });
+      if (!v.bars) texts.push({ x: face.x, y: face.y + 34, s: `HP ${m.hp}/${m.max}` });
       portrait(m.portrait, face.x, face.y);
       icon(m.hands[0], hand.x + 8, hand.y);
       icon(m.hands[1], hand.x + 8, hand.y + 16);
@@ -184,6 +185,7 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
       });
     });
   }
+  if (!v.page && v.bars && gfx.font) paintCamp(out, set, gfx.font, v.bars);
   icon(v.held, 270, 181);                              // the item on the pointer, shown in the message bar
   for (const p of v.compass) blit(out, set, gfx.pages.DECORATE, { x: p.sx, y: p.sy, w: p.w, h: p.h }, p.x, p.y, whole);
   if (v.book) {                                          // the book at its own buttons; the colours are the remake's

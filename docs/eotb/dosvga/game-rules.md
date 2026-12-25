@@ -417,5 +417,18 @@ The colours are set by `6513:0937`; VGA: face `0x84`, light `0x82`, dark `0x87` 
 character page FONT6 (*code*, seen to fit the pictures).
 
 Not from the game: the names of those who cannot are drawn in dark blue (the game covers them with a shape from a
-picture page that was not traced), the key mark on a member's box, the hours' line during a rest, and `Preferences` / `Game Options`, which
-are drawn and do nothing.
+picture page that was not traced), the key mark on a member's box, and the hours' line during a rest.
+
+### 19.1 Preferences and Game Options (round 13; menus *harness* as drawing, actions *code*)
+
+`62a9:1acd` names each menu as it shows it: `Camp:` (message 56), `Game Options:` (58), `Preferences:` (57).
+* **Preferences:** four lines written over messages 17-20 with ON (21) or OFF (22): tunes `DS:80E8`, sounds `80E6`,
+  bar graphs `F43C`, mouse `814A == 0` (switched only when `8148`, a mouse found). Bar graphs turn the hit points into
+  bars on the play screen and the character page (`2547:033f`, *harness*). The remake has no sound, so the first two
+  only keep their setting.
+* **Game Options:** load (asks, message 55), save (asks, 54; then 14 saved or 15 failed; 16 a failed load), drop a
+  character (refused with message 45 for fewer than five; the drop itself is *harness*, `rules_oracle/drop.py`: the
+  things fall on the party's square, then the sixth or fifth member takes the place), quit (asks, 46). The game keeps one
+  save; here it is the shell's slot `eob save`. A page cannot exit, so quitting says to use New game. No protection
+  question stands on these paths.
+* Leaving the camp with spells still to be learnt says so (message 44, `62a9:20db`).

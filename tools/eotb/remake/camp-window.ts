@@ -13,8 +13,6 @@ import type { EotbState } from './engine.ts';
 export interface CampHit { x: number; y: number; w: number; h: number; line?: number; level?: number }
 export interface CampWindow { ops: draw.CampOp[]; hits: CampHit[]; /** members whose names are greyed */ dim: number[] }
 
-/** the main menu's buttons for the remake's five lines: rest, memorise, pray, scribe, exit */
-const MAIN = [0, 1, 2, 3, 6];
 const JOBS = { memorize: 0x17, pray: 0x1a, scribe: 0x31 } as const;
 const chr = (n: number) => 0xf580 + 0xf3 * n;
 
@@ -22,17 +20,34 @@ const chr = (n: number) => 0xf580 + 0xf3 * n;
 export function campWindow(st: EotbState, s: CampScreen, cursor: number, restTitle: string): CampWindow | null {
   const gfx = st.world.gfx;
   if (!gfx?.camp || !gfx.font8) return null;
-  const g = st.g, c = draw.campContext(g, gfx.camp, id => gfx.text.messages[id] ?? '', draw.VGA_COLOURS);
+  const g = st.g, said = (id: number) => gfx.text.messages[id] ?? '';
+  // the preference lines are written over their messages before the menu is drawn
+  const c = draw.campContext(g, gfx.camp, id => (s.at === 'prefs' && id >= 17 && id <= 20 ? draw.preference(g, id, said) : said(id)), draw.VGA_COLOURS);
   const hits: CampHit[] = [], dim: number[] = [];
   const hit = (b: draw.Button | undefined, what: { line?: number; level?: number }) => { if (b) hits.push({ x: b.x, y: b.y, w: b.w, h: b.h, ...what }); };
   const mark = (b: draw.Button | undefined) => { if (b) draw.button(c, b, false, true, true); };
   const row = (i: number, line: number) => hits.push({ x: 6, y: 0x32 + 9 * i, w: 0xa3, h: 9, line });
 
-  if (s.at === 'menu') {
-    const b = draw.menu(c, 0);
-    MAIN.forEach((n, line) => hit(b[n], { line }));
-    mark(b[MAIN[cursor] ?? -1]);
-    if (s.note) draw.message(c, s.note);
+  // 62a9:1acd names a menu by its place: the main one 'Camp:', the others after themselves
+  const listed = (n: number, title: number, note?: number) => {
+    const b = draw.menu(c, n, title);
+    b.forEach((k, line) => hit(k, { line }));
+    mark(b[cursor]);
+    if (note) draw.message(c, note);
+  };
+  if (s.at === 'menu') listed(0, 56, s.note);
+  else if (s.at === 'options') listed(1, 58, s.note);
+  else if (s.at === 'prefs') listed(2, 57);
+  else if (s.at === 'confirm') {
+    draw.menu(c, 1, 58);                                      // the question stands over the menu it was asked from
+    draw.ask(c, s.id, cursor === 1 ? 1 : 0).forEach((k, line) => hit(k, { line }));
+  } else if (s.at === 'drop') {
+    const b = draw.who(c, 0x35, n => !!(g.u8(chr(n) + 1) & 1));
+    s.members.forEach((n, line) => hit(b.find(k => k.index === 18 + n), { line }));
+    const exit = b.find(k => k.index === 17);
+    hit(exit, { line: s.members.length });
+    const k = b.find(x => x.index === 18 + (s.members[cursor] ?? -99));
+    if (k) c.ops.push(['box', 0, k.x, k.y, k.x + k.w - 1, k.y + k.h - 1, 6, 6, -1]); else mark(exit);
   } else if (s.at === 'who') {
     const b = draw.menu(c, 3, JOBS[s.job]);
     const out = draw.whoStrangers(g, JOBS[s.job]);
@@ -66,7 +81,7 @@ export function campWindow(st: EotbState, s: CampScreen, cursor: number, restTit
     hit(exit, { line: s.w.lines.length });
     if (cursor === s.w.lines.length) mark(exit);
   } else {
-    draw.menu(c, 0);                                          // the hours' line in a box over the camp's window is the remake's
+    draw.menu(c, 0, 56);                                      // the hours' line in a box over the camp's window is the remake's
     draw.box(c, 8, 16, 168, 24, false, false);
     c.ops.push(['text', 0, restTitle, 13, 25, 15, 0]);
   }

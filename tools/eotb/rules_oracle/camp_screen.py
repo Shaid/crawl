@@ -175,19 +175,23 @@ def u_scribe(r, e):
     return dict(args=[ch], ops=ops, script=[], **case)
 
 def u_bars(r, e):
-    """the character page's hit points and food bar, with synthetic colours and words"""
+    """the hit points (play screen or character page) and the page's food bar, with synthetic places, colours and words"""
     case = scene(r)
     ch = r.randrange(6)
     o = 0xf580 + 0xf3 * ch
     hp_max = r.randint(1, 90)
     back = r.randint(1, 200)
+    page = r.randrange(2)
     case['pokes'] += [poke(o + 1, 1), poke(o + 0x1b, r.choice([hp_max, r.randint(-9, hp_max), 0, 1]) & 255), poke(o + 0x1c, hp_max),
-                      poke(o + 0x23, r.choice([0, 1, 19, 20, 32, 33, 100, r.randint(0, 100)])), w16(0xfb44, 1), poke(0xa99a, ch),
+                      poke(o + 0x23, r.choice([0, 1, 19, 20, 32, 33, 100, r.randint(0, 100)])), w16(0xfb44, page), poke(0xa99a, ch),
                       poke(0xf43c, r.randrange(2)), poke(0xfb7a, back), poke(0x5d1c, *[r.randint(1, 250) for _ in range(3)]),
-                      poke(0x5d29, *[r.randint(1, 250) for _ in range(3)]), poke(0x5d55, *b'%d; %d', 0)]
+                      poke(0x5d29, *[r.randint(1, 250) for _ in range(3)]), poke(0x5d55, *b'%d; %d', 0), poke(0x5d52, *b'QZ', 0),
+                      poke(0x5d24, *[r.randint(20, 60) for _ in range(2)]), poke(0x5d26, *[r.randint(20, 120) for _ in range(3)]),
+                      w16(0x8115, r.choice([0, 0, 2]))]
     ops = e.screen('2547:033f', [ch], case)
-    ops += e.screen('2547:04a0', [ch], case)
-    return dict(args=[ch, back], ops=ops, script=[], **case)
+    if page:
+        ops += e.screen('2547:04a0', [ch], case)
+    return dict(args=[ch, back, page], ops=ops, script=[], **case)
 
 UNITS = {
     'menu': (unit('62a9:1153', lambda r: ([r.randrange(7)], {})), 60),

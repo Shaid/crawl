@@ -70,7 +70,7 @@ describe.skipIf(!have)('EOB1 resting in play', () => {
     step(st, [{ kind: 'camp' }]);
     const hits = () => eng.view(st).camp!.window!.hits;
     const press = (h: { x: number; y: number }) => step(st, [{ kind: 'press', x: h.x + 2, y: h.y + 2 }]);
-    expect(hits().map(h => h.line)).toEqual([0, 1, 2, 3, 4]);
+    expect(hits().map(h => h.line)).toEqual([0, 1, 2, 3, 4, 5, 6]);
     step(st, [{ kind: 'press', x: 300, y: 190 }]);          // beside every button
     expect(st.camp?.at).toBe('menu');
     press(hits()[2]!);                                      // pray
@@ -82,8 +82,55 @@ describe.skipIf(!have)('EOB1 resting in play', () => {
     expect(st.camp?.at === 'memorise' && st.camp.w.level).toBe(1);
     press(hits().at(-1)!);                                  // exit
     expect(st.camp?.at).toBe('menu');
-    press(hits()[4]!);
+    press(hits()[6]!);
     expect(st.camp).toBeNull();
+  });
+
+  it('game options ask before the front end saves or loads, and say what came of it', () => {
+    const st = start();
+    const line = (n: number) => step(st, [{ kind: 'camp-line', line: n }]);
+    step(st, [{ kind: 'camp' }]);
+    line(5);
+    expect(st.camp?.at).toBe('options');
+    line(1); line(1);                                       // save, no
+    expect(st.slot).toBeNull();
+    line(1); line(0);                                       // save, yes
+    expect(st.slot).toBe('save');
+    step(st, [{ kind: 'slot-done', ok: true }]);
+    expect(st.camp).toEqual({ at: 'options', note: 14 });
+    step(st, [{ kind: 'close' }]);                          // back to the main menu
+    expect(st.camp?.at).toBe('menu');
+    line(5); line(0); line(0);
+    expect(st.slot).toBe('load');
+    step(st, [{ kind: 'slot-done', ok: false }]);
+    expect(st.camp).toEqual({ at: 'options', note: 16 });
+    line(2);
+    expect(eng.save(st).length).toBeGreaterThan(0);
+  });
+
+  it('a party of four cannot drop a character; of six the others move up', () => {
+    const st = start();
+    const line = (n: number) => step(st, [{ kind: 'camp-line', line: n }]);
+    step(st, [{ kind: 'camp' }]);
+    line(5); line(2);
+    expect(st.camp).toEqual({ at: 'options', note: 45 });
+    for (const n of [4, 5]) st.g.d.copyWithin(C(n), C(0), C(1));
+    line(2);
+    expect(st.camp?.at).toBe('drop');
+    line(1);
+    expect(st.camp?.at).toBe('options');
+    expect([0, 1, 2, 3, 4, 5].map(n => st.g.u8(C(n) + 1) & 1)).toEqual([1, 1, 1, 1, 1, 0]);
+  });
+
+  it('preferences switch and are saved with the game', () => {
+    const st = start();
+    const line = (n: number) => step(st, [{ kind: 'camp-line', line: n }]);
+    step(st, [{ kind: 'camp' }]);
+    line(4);
+    expect(eng.view(st).camp!.lines.length).toBe(5);
+    line(2);
+    expect(st.g.u8(0xf43c)).toBe(1);
+    expect(eng.restore(st.world, eng.save(st)).g.u8(0xf43c)).toBe(1);
   });
 
   it('a game saved during a rest comes back at the camp menu', () => {

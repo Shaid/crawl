@@ -3,9 +3,12 @@
  * goes to the engine as screen coordinates; the engine matches it against the game's button rectangles.
  */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
-import type { EotbView } from './engine';
+import type { EotbState, EotbView } from './engine';
 import { drawScreen, drawView, parseWallSet, type Image, type Text, type WallSet, type WallSetJson } from './draw';
 import { parseGfx, type Gfx, type GfxJson } from './levels';
+
+/** the name of the front end's slot the camp saves to and loads from */
+export const SAVE_SLOT = 'eob save';
 
 export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
   const c = ctx.canvas.getContext('2d')!;
@@ -37,9 +40,22 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
   // the game's button records, read by the screen layout through the view
   let buttons: EotbView['buttons'] = [], naming = false, picking = false;
   const full = () => ctx.canvas.width / 320;
+  // the camp's Save and Load Game: the game keeps one save, here one slot of the front end
+  let slotBusy = false;
+  const useSlot = async (job: 'save' | 'load') => {
+    let ok = false;
+    try {
+      // the saved game opens outside the camp, as a loaded one does in the original
+      if (job === 'save' && ctx.saveSlot) { ctx.saveSlot(SAVE_SLOT, { ...(ctx.state() as EotbState), camp: null, slot: null }); ok = true; }
+      else if (job === 'load' && ctx.loadSlot) ok = await ctx.loadSlot(SAVE_SLOT);
+    } catch { ok = false; }
+    slotBusy = false;
+    if (job === 'save' || !ok) ctx.command({ kind: 'slot-done', ok });
+  };
   return {
     render(view) {
       const v = view as EotbView;
+      if (v.slot && !slotBusy) { slotBusy = true; queueMicrotask(() => { void useSlot(v.slot!); }); }
       const set = sets.get(v.wallSet);
       if (set === undefined) load(v.wallSet);
       if (!set) return;
