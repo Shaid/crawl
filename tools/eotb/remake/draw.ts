@@ -127,6 +127,19 @@ export function write(out: Image, set: WallSet, font: Uint8Array, t: Text): void
   if (t.light) { put(-1, 0, 12); put(0, 1, 12); put(-1, 1, 12); put(0, 0, 15); } else put(0, 0, t.dim ? 0x87 : 12);
 }
 
+/** 17a9:010c / 2bb1:0002: the game's pointer, a cell of the icon page: the arrow (cell 0) held by its corner, or the
+ * item in hand held by its middle. 16 x 16, colour 0 transparent */
+export function pointerShape(set: WallSet, gfx: Gfx, icon: number | null): { data: Uint8ClampedArray; hot: number } | null {
+  const page = gfx.pages.ITEMICN, n = icon !== null && icon > 0 ? icon : 0;
+  if (!page) return null;
+  const data = new Uint8ClampedArray(16 * 16 * 4);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const c = page[(Math.floor(n / 20) * 16 + y) * 320 + (n % 20) * 16 + x] ?? 0;
+    if (c) data.set([...(set.palette[c] ?? [0, 0, 0]), 255], (y * 16 + x) * 4);
+  }
+  return { data, hot: n ? 8 : 0 };
+}
+
 /** the play screen: RGBA 320 x 200 and the lines of text over it */
 export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: number) => Rect): { image: Image; texts: Text[] } {
   const out: Image = { width: 320, height: 200, data: new Uint8ClampedArray(320 * 200 * 4) };
@@ -158,10 +171,7 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
         for (let j = 0; j < 5; j++) for (let i = 0; i < 64; i++) out.data.set(i < (m.food * 64) / 100 ? [60, 170, 60, 255] : [40, 40, 60, 255], ((26 + j) * 320 + 248 + i) * 4);
       }
     }
-    if (v.info) {                                          // the other side: the panel's lines are the remake's layout
-      for (let j = 36; j < 148; j++) for (let i = 178; i < 318; i++) out.data.set([60, 52, 44, 255], (j * 320 + i) * 4);
-      v.info.forEach((s, i) => texts.push({ x: 182, y: 40 + 9 * i, s: s.slice(0, 22), light: true }));
-    } else v.page.icons.forEach((n, slot) => { if (slot < 25) { const r = rect(22 + slot); icon(n, r.x, r.y); } });
+    if (!v.info) v.page.icons.forEach((n, slot) => { if (slot < 25) { const r = rect(22 + slot); icon(n, r.x, r.y); } });
   } else {
     v.members.forEach((m, c) => {
       if (!m || c > 3) return;                           // the screen of a party of four

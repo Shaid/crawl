@@ -17,6 +17,7 @@ function run(unit: string, v: Vector, d: Uint8Array): [draw.CampOp[], draw.CampO
   let want = v.ops;
   if (unit === 'menu') draw.menu(c, a);
   else if (unit === 'message') draw.message(c, a);
+  else if (unit === 'info') draw.infoPage(c, a);
   // the question and its first mark; what the presses redraw is the loop's
   else if (unit === 'ask') { draw.ask(c, a); want = v.ops.slice(0, c.ops.length); }
   else if (unit === 'line') draw.spellLine(c, a, (b << 16) >> 16, !!cc, !!dd, !!e);
@@ -57,6 +58,9 @@ describe('EOB1 camp windows equal the original code', () => {
       expect(failed.length).toBe(0);
     });
   }
+  it('null control: a wizard\'s intelligence off by one on the second side', () => {
+    expect(all.info!.filter(v => check('info', v, d => { const o = 0xf580 + 0xf3 * v.args[0]! + 0x11; d[o] = d[o]! + 1; })).length).toBe(all.info!.length);
+  });
   it('null control: another face colour is told apart', () => {
     expect(all.menu!.filter(v => check('menu', v, d => { d[0xf57e] = d[0xf57e]! ^ 1; })).length).toBe(all.menu!.length);
   });

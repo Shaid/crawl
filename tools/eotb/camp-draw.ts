@@ -198,6 +198,36 @@ export function hitPoints(c: CampCtx, ch: number, back: number, page: boolean): 
 }
 
 /** 2547:033f and 04a0 on the character page: the hit points and the food bar */
+/** the second side of the character page (the stretch at file 189c5 of the page routine): three erased places of the
+ * pack's picture, class, alignment, race, the abilities, armour class, and level and experience for each class. The
+ * panel's colour is set by the program at start-up (B4 in VGA) */
+export function infoPage(c: CampCtx, ch: number, back = c.g.u8(0xfb7b)): void {
+  const g = c.g, o = chr(ch);
+  for (let i = 0; i < 3; i++) c.ops.push(['fill', c.page, g.u16(0x5d39 + 2 * i), g.u8(0x5d3f + i), g.u16(0x5d42 + 2 * i), g.u8(0x5d48 + i), back]);
+  const say = (kind: 'text' | 'plain', s: string, x: number, y: number, ink: number) => c.ops.push([kind, c.page, s, x, y, ink, back]);
+  const listed = (table: number, i: number) => cstr(g, g.u16(table + 4 * i)), word = (at: number) => cstr(g, at);
+  say('text', word(0x5dbd), 0xb7, 0x2a, 0xf);
+  say('plain', listed(0x11dd, g.s8(o + 0x20)), 0xb7, 0x37, 0xc);
+  say('plain', listed(0x1240, g.s8(o + 0x21)), 0xb7, 0x3e, 0xc);
+  say('plain', listed(0x11ad, g.s8(o + 0x1f)), 0xb7, 0x45, 0xc);
+  for (let i = 0; i < 6; i++) say('plain', listed(0x1195, i), 0xb7, 0x52 + 7 * i, 0xc);
+  say('plain', word(0x5dcc), 0xb7, 0x7c, 0xc);
+  say('plain', word(0x5dd8), 0xef, 0x8a, 0xc);
+  say('plain', word(0x5ddc), 0x116, 0x8a, 0xc);
+  // 1a72:0468: strength 18 carries its percentage, a full hundred written as 00
+  const str = g.s8(o + 0xd), pct = g.s8(o + 0xf);
+  say('plain', pct > 0 ? format(word(0x36a4), str, pct === 100 ? 0 : pct) : format(word(0x36ac), str), 0x113, 0x52, 0xf);
+  [0x11, 0x13, 0x15, 0x17, 0x19, 0x1d].forEach((at, i) => say('plain', String(g.s8(o + at)), 0x113, 0x59 + 7 * i, 0xf));
+  for (let i = 0; i < 3; i++) {
+    const cls = g.s8(0x35d4 + 4 * g.s8(o + 0x20) + i);                    // 1a72:0509
+    if (cls === -1) continue;
+    const y = 0x91 + 7 * i, xp = String(g.u32(o + 0x27 + 4 * i) | 0), level = String(g.s8(o + 0x24 + i));
+    say('plain', listed(0x1219, cls), 0xb7, y, 0xc);
+    say('plain', xp, 0xf7 - 3 * xp.length, y, 0xf);
+    say('plain', level, 0x11e - 3 * level.length, y, 0xf);
+  }
+}
+
 export function pageBars(c: CampCtx, ch: number, back: number): void {
   const g = c.g;
   hitPoints(c, ch, back, true);

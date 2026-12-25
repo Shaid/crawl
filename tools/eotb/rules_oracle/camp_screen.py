@@ -72,14 +72,14 @@ class Screen(Emu):
         uc.reg_write(UC_X86_REG_CS, cs)
         uc.reg_write(UC_X86_REG_IP, ip)
 
-    def screen(self, addr, args, case, script=()):
+    def screen(self, addr, args, case, script=(), **run):
         self.ops, self.script, self.next, self.stopped = [], list(script), 0, False
         uc = self.uc
         uc.mem_write(0x308e0, b''.join(bytes(r) for r in case['tables']['buttons']))
         uc.mem_write(STRINGS, b''.join(s.encode() + b'\0' for s in case['strings']).ljust(0x680, b'\0')[:0x680])
         uc.mem_write(ALLOC * 16, bytes(0x2000))
         try:
-            self.run(addr, args, case['pokes'])
+            self.run(addr, args, case['pokes'], **run)
         except RuntimeError:
             if not self.stopped:
                 raise
@@ -193,7 +193,42 @@ def u_bars(r, e):
         ops += e.screen('2547:04a0', [ch], case)
     return dict(args=[ch, back, page], ops=ops, script=[], **case)
 
+def u_info(r, e):
+    """the second side of the character page: the stretch 0x189C5-0x18D28 of the page routine, with the character's far
+    pointer in its frame; labels, names, formats, places and the member are made up"""
+    case = scene(r)
+    ch = r.randrange(6)
+    o = 0xf580 + 0xf3 * ch
+    at = [0x7000]
+    def word(w):
+        here = at[0]
+        case['pokes'].append(poke(here, *w.encode(), 0))
+        at[0] += len(w) + 1
+        return here
+    def far(table, n):
+        case['pokes'].append(poke(table, *le16(*[v for _ in range(n) for v in (word(words(r, 3, 9)), DS)])))
+    for table, n in ((0x11dd, 15), (0x1240, 9), (0x11ad, 12), (0x1195, 6), (0x1219, 6)):
+        far(table, n)
+    for label in (0x5dbd, 0x5dcc, 0x5dd8, 0x5ddc):
+        case['pokes'].append(poke(label, *words(r, 3, 6).encode(), 0))
+    case['pokes'] += [poke(0x36a4, *b'%d;%02d', 0), poke(0x36ac, *b'<%d>', 0), w16(0xfb7b, r.randint(1, 250)),
+                      poke(0x5d39, *le16(*[r.randrange(1, 300) for _ in range(3)])), poke(0x5d42, *le16(*[r.randrange(1, 300) for _ in range(3)])),
+                      poke(0x5d3f, *[r.randrange(1, 190) for _ in range(3)]), poke(0x5d48, *[r.randrange(1, 190) for _ in range(3)])]
+    case['pokes'].append(poke(0x35d4, *[r.choice([0, 1, 2, 4, 0xff, 0xff]) for _ in range(64)]))
+    case['pokes'] += [poke(o + 1, 1), poke(o + 0x1f, r.randrange(12), r.randrange(15), r.randrange(9))]
+    pct = r.choice([0, 0, 1, 50, 100, 7])
+    case['pokes'] += [poke(o + 0xd, r.randrange(3, 25)), poke(o + 0xf, pct), poke(o + 0x1d, r.randrange(-10, 11) & 255)]
+    for k in (0x11, 0x13, 0x15, 0x17, 0x19):
+        case['pokes'].append(poke(o + k, r.randrange(3, 25)))
+    for i in range(3):
+        case['pokes'] += [poke(o + 0x24 + i, r.randrange(1, 20)), poke(o + 0x27 + 4 * i, *struct.pack('<I', r.choice([0, 9, 2500, 100000, 1234567])))]
+    stretch = lambda f: 0x10000 + f - 0x2800
+    lin0, end = stretch(0x189c5), stretch(0x18d28)
+    ops = e.screen('%x:%x' % (lin0 >> 4, lin0 & 15), [], case, until=end, bp=0xf100, stack=((0xf0fc, le16(o, DS)),))
+    return dict(args=[ch], ops=ops, script=[], **case)
+
 UNITS = {
+    'info': (u_info, 60),
     'menu': (unit('62a9:1153', lambda r: ([r.randrange(7)], {})), 60),
     'message': (unit('62a9:13f7', lambda r: ([r.randrange(1, 60)], {})), 20),
     'ask': (unit('62a9:243a', lambda r: ([r.randrange(1, 60)], {}), ask_codes), 30),

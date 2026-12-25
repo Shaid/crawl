@@ -5,7 +5,7 @@
 import { loadClips, type EotbMixer } from './sound.ts';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import type { EotbState, EotbView } from './engine';
-import { drawScreen, drawView, parseWallSet, type Image, type Text, type WallSet, type WallSetJson } from './draw';
+import { drawScreen, drawView, pointerShape, parseWallSet, type Image, type Text, type WallSet, type WallSetJson } from './draw';
 import { parseGfx, type Gfx, type GfxJson } from './levels';
 
 /** the name of the front end's slot the camp saves to and loads from */
@@ -49,6 +49,18 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
   // the game's button records, read by the screen layout through the view
   let buttons: EotbView['buttons'] = [], naming = false, picking = false;
   const full = () => ctx.canvas.width / 320;
+  // the game's pointer in place of the browser's, where a mouse has been seen over the picture
+  let mouse: { x: number; y: number } | null = null;
+  const arrow = document.createElement('canvas');
+  arrow.width = arrow.height = 16;
+  const putPointer = (set: WallSet, icon: number | null) => {
+    const p = mouse && gfx && pointerShape(set, gfx, icon);
+    if (!p || !mouse) return;
+    const a = arrow.getContext('2d')!, img = a.createImageData(16, 16), k = full();
+    img.data.set(p.data);
+    a.putImageData(img, 0, 0);
+    c.drawImage(arrow, (mouse.x - p.hot) * k, (mouse.y - p.hot) * k, 16 * k, 16 * k);
+  };
   // the camp's Save and Load Game: the game keeps one save, here one slot of the front end
   let slotBusy = false;
   const useSlot = async (job: 'save' | 'load') => {
@@ -94,13 +106,14 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
       naming = v.create?.at === 'name';
       picking = v.create?.at === 'pick' && v.create.lines.at(-1)?.text === 'PLAY';
       if (v.create?.stars) Object.assign(v.create, { frame: Math.floor(performance.now() / 110) % 10 });
-      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.members, v.page, v.held, v.book, v.pick, v.camp, v.create, v.meeting, v.swap, v.info, v.log, v.over, v.walls.join(''), v.vmp.join('')]);
+      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.members, v.page, v.held, v.book, v.pick, v.camp, v.create, v.meeting, v.swap, v.info, v.log, v.over, v.walls.join(''), v.vmp.join(''), mouse]);
       if (key === last) return;
       last = key;
       if (!gfx) { put(drawView(v, set, null), 28, 10, 264, 180, []); return; }
-      const { image, texts } = drawScreen(v, set, gfx, i => buttons[i]!);
+      const { image, texts } = drawScreen(mouse ? { ...v, held: null } : v, set, gfx, i => buttons[i]!);
       put(image, 0, 0, 320 * full(), 200 * full(), texts);
       if (v.over) overBox(v.over);
+      putPointer(set, v.held);
     },
     key(e) {
       // the game's own shortcut on the finished party's screen
@@ -112,10 +125,14 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
       return true;
     },
     pointer(e) {
+      if (gfx && !e.touch && e.x >= 0) {
+        mouse = { x: Math.floor(e.x / full()), y: Math.floor(e.y / full()) };
+        if (ctx.canvas.style.cursor !== 'none') ctx.canvas.style.cursor = 'none';
+      } else if (e.touch) mouse = null;
       if (e.type !== 'down') return;
       if (gfx) ctx.command({ kind: 'press', x: Math.floor(e.x / full()), y: Math.floor(e.y / full()), ...(e.button === 'right' ? { right: true } : {}) });
       else if (e.x >= 28 && e.x < 292 && e.y >= 10 && e.y < 190) ctx.command({ kind: 'click' });
     },
-    dispose() { gone = true; stream?.stop(); },
+    dispose() { gone = true; stream?.stop(); ctx.canvas.style.cursor = ''; },
   };
 }

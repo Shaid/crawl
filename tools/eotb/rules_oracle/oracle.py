@@ -78,7 +78,7 @@ class Emu:
         uc.reg_write(UC_X86_REG_CS, cs)
         uc.reg_write(UC_X86_REG_IP, ip)
 
-    def run(self, addr, args, pokes, script=b'', rets=(), keep=False, until=None):
+    def run(self, addr, args, pokes, script=b'', rets=(), keep=False, until=None, bp=0, stack=()):
         """far call of `addr` with word args; returns (ax, writes, calls)"""
         uc = self.uc
         if not keep:   # keep: a second call on the memory the first one left
@@ -95,7 +95,9 @@ class Emu:
         uc.mem_write(STACK * 16 + sp, frame)
         uc.reg_write(UC_X86_REG_SS, STACK)
         uc.reg_write(UC_X86_REG_SP, sp)
-        uc.reg_write(UC_X86_REG_BP, 0)
+        for o, b in stack:                     # a stretch of a routine: the locals it was to have set up
+            uc.mem_write(STACK * 16 + o, b)
+        uc.reg_write(UC_X86_REG_BP, bp)
         uc.reg_write(UC_X86_REG_DS, DS)
         uc.reg_write(UC_X86_REG_ES, DS)
         uc.reg_write(UC_X86_REG_CS, seg)

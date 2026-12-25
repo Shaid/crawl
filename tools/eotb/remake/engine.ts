@@ -115,7 +115,7 @@ export interface EotbView {
   create: CreateView | null;
   meeting: MeetingView | null;
   /** the words over a member's box while a swap waits, and the second side of the inventory page */
-  swap: { char: number; word: string } | null; info: string[] | null;
+  swap: { char: number; word: string } | null; info: boolean;
   /** the game's button rectangles by record number, for the screen layout */
   buttons: { x: number; y: number; w: number; h: number }[];
   /** the three parts of the compass for the way the party faces (679a:1ede) */
@@ -440,9 +440,9 @@ function view(st: EotbState): EotbView {
     compass,
     level, wallSet: headerName(st.world.levels[level - 1]!.inf, 14), x: block & 31, y: block >> 5, facing, walls: storeLevel(g).walls, vmp, doorAhead,
     ops, shapes: st.shapes,
-    members: members(g), page, bars: st.world.gfx?.camp && (page || g.u8(0xf43c)) ? hpBars(g, st.world.gfx, page ? char : null) : null, pick: st.pick,
+    members: members(g), page, bars: st.world.gfx?.camp && (page || g.u8(0xf43c)) ? hpBars(g, st.world.gfx, page ? char : null, st.info) : null, pick: st.pick,
     camp: campView(st), slot: st.slot, create: createView(st), meeting: meetingView(st),
-    swap: st.swap === null ? null : { char: st.swap, word: dsText(g, 0x5d82) }, info: page && st.info ? infoLines(g, char) : null,
+    swap: st.swap === null ? null : { char: st.swap, word: dsText(g, 0x5d82) }, info: !!(page && st.info),
     markWords: [[0x5d61], [0x5d66], [0x5d6b, 0x5d71], [0x5d77, 0x5d7a]].map(lines => lines.map(at => cString(g, at))),
     book: st.book && { ...st.book, spells: spells.memorised(g, st.book.char, st.book.cleric) }, held: icon(g, g.u16(items.I.hand)), log: st.log.slice(), party: st.party,
     buttons: Array.from({ length: 90 }, (_, i) => buttonRect(g, i)),
@@ -484,22 +484,15 @@ export function swapMembers(g: Game, a: number, b: number): void {
 }
 
 /** 2547:033f / 04a0: the page's bars, or each member's on the play screen; the colour behind an empty bar is 0x85 (VGA) */
-function hpBars(g: Game, gfx: Gfx, page: number | null): draw.CampOp[] {
+function hpBars(g: Game, gfx: Gfx, page: number | null, info: boolean): draw.CampOp[] {
   const c = draw.campContext(g, gfx.camp!, () => '', draw.VGA_COLOURS);
-  if (page !== null) draw.pageBars(c, page, 0x85);
+  if (page !== null) {
+    if (info) draw.infoPage(c, page, 0xb4);                  // the page's other side goes under the same bars
+    draw.pageBars(c, page, 0x85);
+  }
   else for (let n = 0; n < 4; n++) if (g.u8(A.chars + 0xf3 * n + 1) & 1) draw.hitPoints(c, n, 0x85, false);
   return c.ops;
 }
-/** the numbers on the second side of the inventory page */
-function infoLines(g: Game, ch: number): string[] {
-  const o = A.chars + CHARS.size * ch, listed = (table: number, i: number) => dsText(g, g.u16(table + 4 * i));
-  const levels = [0, 1, 2].map(i => g.u8(o + 0x24 + i)).filter(Boolean), xp = [0, 1, 2].slice(0, levels.length).map(i => g.u32(o + 0x27 + 4 * i));
-  const pct = g.u8(o + 0xf);
-  return [dsText(g, 0x5dbd), listed(0x11dd, g.s8(o + 0x20)), listed(0x1240, g.s8(o + 0x21)), listed(0x11ad, g.s8(o + 0x1f)),
-    `STR ${g.u8(o + 0xd)}${pct ? `/${pct % 100}` : ''}`, `INT ${g.u8(o + 0x11)}  WIS ${g.u8(o + 0x13)}`, `DEX ${g.u8(o + 0x15)}  CON ${g.u8(o + 0x17)}`, `CHA ${g.u8(o + 0x19)}`,
-    `${dsText(g, 0x5dcc)} ${g.s8(o + 0x1d)}`, `${dsText(g, 0x5ddc)} ${levels.join('/')}`, `${dsText(g, 0x5dd8)} ${xp.join('/')}`];
-}
-
 /** one command; presses and keys end in the same routines */
 function act(st: EotbState, c: EotbCmd, runner: (b: number, f: number) => void): void {
   const g = st.g;

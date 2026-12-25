@@ -301,7 +301,8 @@ by strength. As compiled, the comparison of two members adds the standing best's
 font `FONT6.FNT` with its drop shadow (182c:0898). A struck monster is drawn all colour 15 (679a:0fec).
 
 **Name swap** (1acd:02a8, *code*): press one name, then another; the records change places and the second stands
-highlighted. The second side of the inventory page shows the game's labels with the remake's layout.
+highlighted. The second side of the inventory page was the
+remake's layout until round 20 (§ 25).
 
 ## 15. Round 7: resting in time, meetings, message window
 
@@ -547,5 +548,33 @@ table's types 7 to 9 have null handlers in the program and no level uses them.
   were done with hit points topped up, which a player cannot do.
 - Level 4's maze-changing scripts agree with the original in 276 runs on varied states. The way down there has not been
   walked; a bounded walk through the engine's commands (220,000 states) did not find it.
+  **Correction (round 20):** that walk dropped every state that had changed level, so a way down it found was thrown
+  away. See § 26.
 - To overlay the port's data segment on the oracle's, poke only the bytes the game changed (the load image holds the
   relocated far pointers) and set the script pointer at DS:8DCA.
+
+## 25. Round 20: the second side of the character page, the pointer
+
+**Second side** (*harness*, `camp_screen.py` unit `info`, 60 made-up members; `camp-draw.ts` `infoPage`): the stretch
+at file 0x189C5-0x18D28 of the page routine (the character's far pointer at [bp-4]; DS:FB44 = 1 takes the items
+side instead). Three fills (tables DS:5D39 / 5D3F / 5D42 / 5D48) erase the picture's pack in the panel colour DS:FB7B
+(set at start-up, B4h in VGA), then class (DS:11DD), alignment (1240), race (11AD), six ability labels (1195) and
+values (strength 18 with its percentage, 100 written `00`: 1a72:0468), armour class, and for each class of the
+combination (DS:35D4) its name (1219), experience ending at x 0xF7 and level at 0x11E, three pixels a digit each
+side. Hit points and the food bar are the same as on the items side.
+
+**Pointer** (*code*): 17a9:010c. The shape table at DS:DDE4 is cut from `ITEMICN` in 16 x 16 cells; with nothing in
+hand the pointer is cell 0 (an arrow) held at its corner, with an item its icon held at (8, 8). Not ported: the
+other colours of an item found magical (flag 0x80 of the record with DS:FBD2 bit 0). The remake draws it where a
+mouse is over the picture; by touch the item in hand stays in the message bar.
+
+## 26. Round 20: the way down from level 4 (no route is written here)
+
+- A walk over the engine's commands that keeps level changes finds it at once. No fault of the engine or of the port
+  was found: the answer plays from the arrival state with the whole party standing, and every one of its movement and
+  click calls (1acd:04f8 and following, 222e:0933) on the same states, scripts and host calls live, changes the same
+  bytes in `EOB.EXE`; the last one reaches the same level store and load with the same arrival square and facing.
+- The arrival state itself still comes from level 3 with hit points topped up (§ 24).
+- In the harness a movement that draws text needs a `retf` behind the far pointers at DS:8052, 80CA, 806A and 8062,
+  and waits for the timer after a level load: stop at 65e5:0a7c.
+
