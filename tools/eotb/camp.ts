@@ -16,7 +16,7 @@ export const W = {
   used: 0xfde7,            // picks per level
   picks: 0xfdec,           // per spell: wanted, already memorised
 } as const;
-const fit = (g: Game, ch: number, what: number): boolean => {
+export const fit = (g: Game, ch: number, what: number): boolean => {
   const c = chr(ch), f = g.u8(c + 1), hp = g.s8(c + 0x1b);
   return !!(what & 1 ? f & 1 : 1) && !(what & 2 && hp <= -10) && !(what & 4 && hp <= 0) && !(what & 8 && f & 4) && !(what & 0x10 && f & 2);
 };
@@ -309,19 +309,31 @@ const present = (g: Game, at: number, len: number, v: number): number => {
   return -1;
 };
 
-/** 6b9b:0000; true when monsters broke it off */
+/** where the rest stops for the host: a question, or the hour counter redrawn (the game waits 10 frames there) */
+export type RestStop = { ask: number } | { hours: number };
+
+/** 6b9b:0000 run to its end at once; true when monsters broke it off */
 export function rest(g: Game, camp: Camp): boolean {
+  const steps = restSteps(g, () => camp.key());
+  let r = steps.next();
+  while (!r.done) r = steps.next('ask' in r.value ? camp.ask(r.value.ask) : false);
+  return r.value;
+}
+
+/** 6b9b:0000 as it passes: each question is answered by the value handed to `next` */
+export function* restSteps(g: Game, key: () => boolean): Generator<RestStop, boolean, boolean> {
   if (monstersNear(g)) return true;
-  if ([0, 1, 2, 3, 4, 5].some(c => fit(g, c, 1) && !fit(g, c, 0x10)) && !camp.ask(0x3b)) return false;
+  if ([0, 1, 2, 3, 4, 5].some(c => fit(g, c, 1) && !fit(g, c, 0x10)) && !(yield { ask: 0x3b })) return false;
   const count = [0, 1, 2, 3, 4, 5].map(i => g.u8(0x7f40 + i));
   let healing = false, onUntilHealed = false, need = mostHurt(g);
   if (need > 0) for (let c = 0; c < 6; c++) {
     const o = chr(c);
-    if (classPlace(g, c, 2) !== -1 && g.s8(o + 0x1b) > 0 && g.u8(o + 2) && g.u8(o + 0x23)) { healing = camp.ask(0x28); break; }
+    if (classPlace(g, c, 2) !== -1 && g.s8(o + 0x1b) > 0 && g.u8(o + 2) && g.u8(o + 0x23)) { healing = yield { ask: 0x28 }; break; }
   }
   need = mostHurt(g);
   let hours = 0, step = 0, near = false;
   g.call('camp.hours', hours);
+  yield { hours };
   for (;;) {
     step++;
     for (let c = 0; c < 6; c++) {
@@ -365,6 +377,7 @@ export function rest(g: Game, camp: Camp): boolean {
       hours++;
       g.w32(A.clock, (g.u32(A.clock) + 0x7ff8) >>> 0);
       g.call('camp.hours', hours);
+      yield { hours };
       for (let c = 0; c < 6; c++) if (fit(g, c, 1) && !fit(g, c, 0x10)) g.call('damage.b', c, 10);     // poison
       if (hours % 8 === 0) {
         let asked = false;
@@ -390,23 +403,25 @@ export function rest(g: Game, camp: Camp): boolean {
           }
         }
         if (asked) {                                        // someone starves
-          const on = camp.ask(0x2f);
+          const on = yield { ask: 0x2f };
           g.call('camp.hours', hours);
+          yield { hours };
           if (!on) { need = 0; break; }
         }
         need = mostHurt(g);
       }
     }
     if (!studying(g) && !onUntilHealed && need > 0) {
-      onUntilHealed = camp.ask(0x29);
+      onUntilHealed = yield { ask: 0x29 };
       g.call('camp.hours', hours);
+      yield { hours };
       if (!onUntilHealed) break;
     }
-    if (camp.key()) break;
+    if (key()) break;
     near = monstersNear(g);
     if (!studying(g) && !onUntilHealed && !healing) break;
     if (!studying(g) && need === 0) break;
-    if (camp.key() || near) break;
+    if (key() || near) break;
   }
   if (need === 0 && !near) g.call('camp.done');
   return near;

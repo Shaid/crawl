@@ -10,6 +10,7 @@ import type { Facing } from '../view-model.ts';
 import type { EotbView } from './engine';
 import type { Gfx } from './levels';
 import { BOOK, shrunk } from './play.ts';
+import { MEETING_TEXT } from './meeting-screen.ts';
 import { CAMP_PANEL } from './camp-screen.ts';
 
 export interface WallSetJson { numTiles: number; palette: [number, number, number][]; tiles: number[][]; /** the tiles in the walls' colours (absent in older extractions) */ wallTiles?: number[][]; vmp: { header: number; backdrop: [number, boolean, boolean][][]; wallTiles: [number, boolean, boolean][][] } }
@@ -85,6 +86,7 @@ export function drawView(v: EotbView, set: WallSet, gfx: Gfx | null = null): Ima
   return out;
 }
 
+export const MESSAGES = { x: 8, y: 179, step: 6, lines: 3, columns: 45 } as const;
 /** break at spaces into lines of at most `width` characters */
 export function wrap(s: string, width: number): string[] {
   const out: string[] = [];
@@ -94,6 +96,14 @@ export function wrap(s: string, width: number): string[] {
     else out.push(word);
   }
   return out;
+}
+
+/** 69a0:00a1: which figures a meeting shows, as (cell, x, y) with x the middle and y the foot; after a raising, that one */
+function figures(n: number, npc: number | null): [number, number, number][] {
+  const extra: [number, number, number][] = npc === null ? [] : [[[9, 8, 8, 9, 9, 10][npc]!, 116, 104], [[13, 11, 12, 14, 15, 16][npc]!, 116, [52, 49, 49, 52, 52, 69][npc]!]];
+  if (n === 1) return npc === null ? [[0, 88, 104]] : [[0, 60, 104], [5, 116, 104]];
+  if (n === 2) return npc === null ? [[3, 88, 104]] : [[3, 60, 104], ...(npc < 6 ? extra : [])];
+  return ([[[2, 88, 104]], [], [], [[7, 88, 104]], [[6, 88, 104]], [[18, 88, 88]], [[17, 88, 104]], [[4, 88, 104]]] as [number, number, number][][])[n]!;
 }
 
 /**
@@ -126,7 +136,9 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
   const icon = (n: number | null | undefined, x: number, y: number) => {
     if (n !== null && n !== undefined) blit(out, set, gfx.pages.ITEMICN, { x: (n % 20) * 16, y: Math.floor(n / 20) * 16, w: 16, h: 16 }, x, y, whole);
   };
-  const portrait = (n: number, x: number, y: number) => blit(out, set, gfx.pages.CHARGENA, { x: (n % 10) * 32, y: Math.floor(n / 10) * 32, w: 32, h: 32 }, x, y, whole);
+  // the faces made with a member are on CHARGENA; those of the people met (numbers below 0) along the foot of OUTTAKE
+  const portrait = (n: number, x: number, y: number) => n >= 0 ? blit(out, set, gfx.pages.CHARGENA, { x: (n % 10) * 32, y: Math.floor(n / 10) * 32, w: 32, h: 32 }, x, y, whole)
+    : blit(out, set, gfx.pages.OUTTAKE, { x: (-n - 1) * 32, y: 160, w: 32, h: 32 }, x, y, whole, false, true);
   /** the splash of a blow (2547:0af8 on a face, 2547:0642 on a hand), cut from the THROWN page */
   const splash = (sy: number, h: number, x: number, y: number) => blit(out, set, gfx.pages.THROWN, { x: 128, y: sy, w: 40, h }, x, y, whole);
   const centred = (s: string, x: number, y: number) => texts.push({ x: x - 3 * s.length, y, s, light: true });
@@ -192,7 +204,26 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
       texts.push({ x: 8, y: y + 1, s: l.text, light: true });
     });
   }
-  v.log.flatMap(s => wrap(s, 38)).slice(-3).forEach((s, i) => texts.push({ x: 6, y: 179 + 7 * i, s, light: true }));
+  if (v.meeting) {          // a meeting: the game's figures stand in the dungeon view and its lower screen is cleared for words
+    const page = gfx.pages.OUTTAKE, cells = gfx.meetings.cells;
+    const fill = (x: number, y: number, w: number, h: number, c: number[]) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) out.data.set(c, (j * 320 + i) * 4); };
+    for (const [cell, x, y] of figures(v.meeting.n, v.meeting.npc)) {
+      const at = 4 * cell, w = cells[at + 2]! * 8, h = cells[at + 3]!;
+      blit(out, set, page, { x: cells[at]! * 8, y: cells[at + 1]!, w, h }, x - w / 2, y - h, { x: 0, y: 0, w: 176, h: 120 });
+    }
+    fill(0, 121, 320, 79, [0, 0, 0, 255]);                 // 69a0:021c
+    const t = MEETING_TEXT, m = v.meeting;
+    for (let i = texts.length - 1; i >= 0; i--) if (texts[i]!.y >= 114) texts.splice(i, 1);
+    m.lines.forEach((s, i) => texts.push({ x: t.x, y: t.top + t.step * i, s, light: true }));
+    m.choices.forEach((s, i) => {
+      const y = t.top + t.step * (m.lines.length + i);
+      if (i === m.cursor) fill(t.x - 2, y - 1, 312, t.step, [90, 74, 40, 255]);
+      texts.push({ x: t.x + 4, y, s, light: true });
+    });
+    if (m.more) texts.push({ x: 280, y: t.top + t.step * (t.rows - 1), s: 'MORE', light: true });
+  }
+  // the game's message window (entry 7 of its window table): x 8, y 179, 272 x 18, so three lines of 6, 45 characters
+  if (!v.meeting) v.log.flatMap(s => wrap(s, MESSAGES.columns)).slice(-MESSAGES.lines).forEach((s, i) => texts.push({ x: MESSAGES.x, y: MESSAGES.y + MESSAGES.step * i, s, light: true }));
   if (!gfx.font) return { image: out, texts };
   for (const t of texts) write(out, set, gfx.font, t);
   return { image: out, texts: [] };

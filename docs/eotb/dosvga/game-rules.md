@@ -292,3 +292,29 @@ font `FONT6.FNT` with its drop shadow (182c:0898). A struck monster is drawn all
 
 **Name swap** (1acd:02a8, *code*): press one name, then another; the records change places and the second stands
 highlighted. The second side of the inventory page shows the game's labels with the remake's layout.
+
+## 15. Round 7: resting in time, meetings, message window
+
+**Message window** (*code*: window table entry 7 at DS:00AF): x 8, y 179, 272 x 18: three lines of 6, 45 characters.
+
+**Rest** (*harness* for the steps, *code* for the pace): the routine shows the hour count and waits 10 frames at each
+hour (2a16:000b), and asks the keyboard at every step (2aad:038e). It runs no monster turns: a monster stops a rest
+only by being near when the routine looks, so one that was not there at the start cannot appear later.
+
+**Meetings** (`meetings.ts`, `rules_oracle/meetings.py`, 480 vectors on made-up parties, templates and answers, two
+null controls): script E6 numbers 0..7 (69a0:0924, 0b58, 0eb9, 0f77, 102c, 1087, 10a6, 119e), with the offer to join
+(0828), the full party (067b), the joining (070e), the dead and the bones (0bbe, 0c9d, 0dbb), giving and taking items
+(08d2, 1d1c:01ca) and dismissal (1d1c:035a). Character templates are 0xf3-byte records at DS:7298; their portrait
+numbers are -1..-9 and the faces stand along the foot of OUTTAKE.CPS (y 160). Figures: cells at DS:7B2B, anchored at
+their middle and foot in the 3D view (69a0:00a1, *code*); the lower screen is cleared for the words (69a0:021c).
+Texts are TEXT.DAT's (word offsets, then strings). Three of 483 generated runs did not return from the original and
+were left out. The remake starts a meeting when the script that called for it has run out (the original runs it in the
+middle of the script). Numbers 8 and 9 are not ported; 10 is silent.
+
+## 16. The bot (`remake/longplay.ts`)
+
+Ordinary commands only, map read for path finding, save and load after a death, no typed answers. From a new game
+(seeds 1-3, about 200,000 commands each) it never left level 1 (at most 159 squares): no error and no unported call
+on the way after the empty pick-up message was fixed. With `--warp N` (a party put on level N at level 1's start
+square, so often in rock or beside nothing: a shortcut for finding faults, not play) levels 2-12 showed two unported
+calls, both on level 9: `object.spell` (a monster's spell striking an object in flight) and `item.break`.

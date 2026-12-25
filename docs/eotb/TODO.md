@@ -17,5 +17,6 @@ full evidence and paths-tried tables — this file is pointers only.
 | eotb1-remake-creation-edit | open | The creation screen's ability editor, the game's own creation pictures and layout | `dosvga/game-rules.md` § 14 | 2026-12-25 game-re |
 | eotb1-remake-clicks | open | Live button lists and overlap order not traced | `dosvga/game-rules.md` § 13 | 2026-12-25 game-re |
 | eotb1-remake-screen | open | Food bar, pointer sprite, the camp's and the character page's own layout | `dosvga/game-rules.md` § 13, 14 | 2026-12-25 game-re |
-| eotb1-remake-special-e6 | open | Script E6: 10 is silent; scenes 0..9 (meetings, sequences) are not ported | `dosvga/game-rules.md` § 14 | 2026-12-25 game-re |
-| eotb1-remake-rest-live | open | A rest runs at once: no passing hours on screen, a key cannot break it off | `dosvga/game-rules.md` § 14 | 2026-12-25 game-re |
+| eotb1-remake-special-e6 | open | Scenes 8 and 9 (the longer sequences) are not ported | `dosvga/game-rules.md` § 15 | 2026-12-25 game-re |
+| eotb1-remake-bot-level1 | open | The bot does not get off level 1: unknown whether the bot lacks a move (item on plate, niche, order of switches) or the engine does | `dosvga/game-rules.md` § 16 | 2026-12-25 game-re |
+| eotb1-remake-unported-l9 | open | `object.spell` and `item.break` are unported calls (level 9, warped bot) | `dosvga/game-rules.md` § 16 | 2026-12-25 game-re |

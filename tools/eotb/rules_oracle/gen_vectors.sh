@@ -18,3 +18,4 @@ $PY revisit.py
 $PY spells.py
 $PY camp.py
 $PY chargen.py
+$PY meetings.py

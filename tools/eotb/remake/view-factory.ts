@@ -45,7 +45,7 @@ export async function createEotbView(ctx: ViewContext): Promise<ViewSurface> {
       if (!set) return;
       buttons = v.buttons;
       naming = v.create?.portrait !== undefined;
-      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.members, v.page, v.held, v.book, v.pick, v.camp, v.create, v.swap, v.info, v.log, v.walls.join(''), v.vmp.join('')]);
+      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.members, v.page, v.held, v.book, v.pick, v.camp, v.create, v.meeting, v.swap, v.info, v.log, v.walls.join(''), v.vmp.join('')]);
       if (key === last) return;
       last = key;
       if (!gfx) { put(drawView(v, set, null), 28, 10, 264, 180, []); return; }

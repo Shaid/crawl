@@ -20,8 +20,10 @@ import { handFree, useHand } from '../combat.ts';
 import { charFire, charTimer, hunger, partyExperience, ring, shuffle } from '../chars.ts';
 import { monsterTurn, noticeAll, runTimers, scriptTimer, TIMER_FN } from '../monsters.ts';
 import { readDataSegment, readStart } from './exe.ts';
+import { actMeeting, meetingView, resumeMeeting, startMeeting, type Meeting, type MeetingView } from './meeting-screen.ts';
+import { MEETINGS } from '../meetings.ts';
 import { createPick, createView, nameKey, openCreation, type CreateScreen } from './create-screen.ts';
-import { actCamp, campLineAt, campView, openCamp, spellName, type CampScreen, type CampView } from './camp-screen.ts';
+import { actCamp, campLineAt, campView, openCamp, restTick, spellName, type CampScreen, type CampView, type Resting } from './camp-screen.ts';
 
 export interface LevelFile { maze: Uint8Array; inf: Uint8Array }
 export interface EotbWorld { ds: Uint8Array; start: { block: number; dir: number }; levels: LevelFile[]; gfx: Gfx | null; save: Uint8Array | null }
@@ -49,6 +51,10 @@ export interface EotbState {
   create: CreateScreen | null; cursor: number;
   /** the member whose name was pressed first, and whether the inventory page shows the character's numbers */
   swap: number | null; info: boolean;
+  /** a rest under way */
+  rest: Resting | null;
+  /** a meeting a level script called up (E6): one waiting for the step to end, and the one on screen */
+  pending: number | null; meeting: Meeting | null;
   /** what only the picture shows for a few ticks: a monster's attack pose, or its flash when hit; not saved */
   anim: { monster: number; pose: number; from: number; until: number }[];
   /** the open spell book, and whether a spell waits for its target */
@@ -87,6 +93,7 @@ export interface EotbView {
   party: 'save' | 'stand-in' | 'made' | 'none';
   /** the creation screen, when a party is being made */
   create: CampView | null;
+  meeting: MeetingView | null;
   /** the words over a member's box while a swap waits, and the second side of the inventory page */
   swap: { char: number; word: string } | null; info: string[] | null;
   /** the game's button rectangles by record number, for the screen layout */
@@ -151,7 +158,7 @@ function host(st: () => EotbState) {
       if (name === 'spell.book') { s.book = { char: args[0]!, cleric: !!args[2], level: 0 }; return 0; }
       // the game's own words, from the data segment of the user's program
       const said = sayings(s, name, args);
-      if (said !== null) { ev.push({ type: 'message', text: said }); return 0; }
+      if (said !== null) { if (said) ev.push({ type: 'message', text: said }); return 0; }   // an empty answer: nothing is printed
       // the pictures the original draws on the spot, each for its eight ticks
       if (name === 'view.draw') {
         for (let i = 0; i < 30; i++) {
@@ -199,8 +206,12 @@ function host(st: () => EotbState) {
       if (name === 'hand.set') { items.setHand(g, args[0]!); return 0; }
       if (name === 'char.recalc') { spells.armorClass(g, args[0]!, handFree); return 0; }
       if (name === 'char.redraw' || name === 'slot.redraw') return 0;
-      // script opcode E6: 10 is the cut-scene on the way down, a picture only; the others are meetings not ported yet
-      if (name === 'special') { if (args[0] !== 10) ev.push({ type: 'unported', what: `scene ${args[0]}` }); return 0; }
+      // script opcode E6: 0..7 are meetings, 10 the cut-scene on the way down (a picture only), 8 and 9 not ported
+      if (name === 'special') {
+        if (MEETINGS[args[0]!]) s.pending = args[0]!;
+        else if (args[0] !== 10) ev.push({ type: 'unported', what: `scene ${args[0]}` });
+        return 0;
+      }
       if (name === 'monsters.turn') { monsterTurn(g, args[0]!); return 0; }
       if (!SILENT.has(name)) ev.push({ type: 'unported', what: name });
       return 0;
@@ -210,7 +221,7 @@ function host(st: () => EotbState) {
 
 function fresh(world: EotbWorld): EotbState {
   const g: Game = new Game(host(() => st), world.ds.slice());   // the host reads `st` only when a rule calls out
-  const st: EotbState = { g, events: [], stored: {}, world, names: [], shapes: new Map(), log: [], party: 'none', anim: [], book: null, pick: false, camp: null, create: null, cursor: 0, swap: null, info: false };
+  const st: EotbState = { g, events: [], stored: {}, world, names: [], shapes: new Map(), log: [], party: 'none', anim: [], book: null, pick: false, camp: null, create: null, cursor: 0, swap: null, info: false, rest: null, pending: null, meeting: null };
   return st;
 }
 
@@ -245,7 +256,7 @@ function sayings(st: EotbState, name: string, args: number[]): string | null {
   if (name === 'msg.casts') return dsText(g, 0x599d, who(), spell());
   if (name === 'msg.spellEnds') return dsText(g, 0x57d9, who(), spell());
   if (name === 'msg.classCannot') return `${who()} ${dsText(g, 0x39fc)}`;
-  if (name === 'item.picked') return args[0] ? `${itemName(st, args[0])} ${dsText(g, 0x94)}` : null;
+  if (name === 'item.picked') return args[0] ? `${itemName(st, args[0])} ${dsText(g, 0x94)}` : '';
   if (name === 'status.shown') return dsText(g, 0x55da, who(), dsText(g, args[2]!));
   if (name === 'potion.text') {
     let at = 0x3893;                                        // a row of adjectives: the potion's number picks one
@@ -302,7 +313,7 @@ function members(g: Game): (EotbMember | null)[] {
   return Array.from({ length: CHARS.count }, (_, c) => {
     const o = A.chars + CHARS.size * c;
     if (!(g.u8(o + CHARS.flags) & 1)) return null;
-    return { name: memberName(g, c), food: g.u8(o + 0x23), hurt: g.u8(o + 0xe7), marks: [g.s8(o + 0xe8), g.s8(o + 0xe9)], hp: g.s8(o + CHARS.hp), max: g.u8(o + CHARS.max), portrait: g.u8(o + CHARS.portrait), hands: [0, 1].map(k => icon(g, g.u16(items.invAddr(c, k)))) };
+    return { name: memberName(g, c), food: g.u8(o + 0x23), hurt: g.u8(o + 0xe7), marks: [g.s8(o + 0xe8), g.s8(o + 0xe9)], hp: g.s8(o + CHARS.hp), max: g.u8(o + CHARS.max), portrait: g.s8(o + CHARS.portrait), hands: [0, 1].map(k => icon(g, g.u16(items.invAddr(c, k)))) };
   });
 }
 
@@ -342,7 +353,7 @@ function view(st: EotbState): EotbView {
     level, wallSet: headerName(st.world.levels[level - 1]!.inf, 14), x: block & 31, y: block >> 5, facing, walls: storeLevel(g).walls, vmp, doorAhead,
     ops, shapes: st.shapes,
     members: members(g), page, pick: st.pick,
-    camp: campView(st), create: createView(st),
+    camp: campView(st), create: createView(st), meeting: meetingView(st),
     swap: st.swap === null ? null : { char: st.swap, word: dsText(g, 0x5d82) }, info: page && st.info ? infoLines(g, char) : null,
     markWords: [[0x5d61], [0x5d66], [0x5d6b, 0x5d71], [0x5d77, 0x5d7a]].map(lines => lines.map(at => cString(g, at))),
     book: st.book && { ...st.book, spells: spells.memorised(g, st.book.char, st.book.cleric) }, held: icon(g, g.u16(items.I.hand)), log: st.log.slice(), party: st.party,
@@ -411,6 +422,7 @@ function act(st: EotbState, c: EotbCmd, runner: (b: number, f: number) => void):
   const member = (ch: number) => !!(g.u8(A.chars + CHARS.size * ch + CHARS.flags) & 1);
   const paged = () => g.u8(items.I.view) === 1;
   if (st.create) { actCreate(st, c); return; }
+  if (st.meeting) { actMeeting(st, c); return; }
   if (st.camp) {                                                  // the camp is a window of its own
     const screen = () => st.camp && `${st.camp.at}${st.camp.at === 'memorise' ? st.camp.w.level : ''}`;
     const before = screen();
@@ -538,7 +550,11 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
       st.events = [];
       try {
         for (const c of cmds) act(st, c, runner);
-        if (!st.camp && !st.create) tick(st, runner);       // the game waits while the camp or the creation is open
+        if (st.meeting) { /* the game waits for the meeting */ }
+        else if (!st.camp && !st.create) tick(st, runner);  // the game waits while the camp or the creation is open
+        else restTick(st);
+        // a meeting begins when the script that called for it has run out
+        if (st.pending !== null && !st.meeting) { const n = st.pending; st.pending = null; startMeeting(st, n); }
       } catch (e) {
         st.events.push({ type: 'error', text: e instanceof Error ? e.message : String(e) });
       }
@@ -549,7 +565,8 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
     view,
     save(st) {
       // only what differs from the user's own data segment: the tables of the executable stay out of the save
-      const base = st.world.ds, d = st.g.d, runs: [number, string][] = [];
+      // during a meeting: the segment as it was before it, and the answers given
+      const base = st.world.ds, d = st.meeting?.before ?? st.g.d, runs: [number, string][] = [];
       for (let i = 0; i < d.length; i++) {
         if (d[i] === base[i]) continue;
         let j = i + 1;
@@ -557,11 +574,11 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
         runs.push([i, b64(d.subarray(i, j))]);
         i = j;
       }
-      return new TextEncoder().encode(JSON.stringify({ v: 6, camp: st.camp, create: st.create, cursor: st.cursor, swap: st.swap, info: st.info, level: st.g.u16(A.level), runs, stored: st.stored, log: st.log, party: st.party, pick: st.pick }));
+      return new TextEncoder().encode(JSON.stringify({ v: 7, meeting: st.meeting && { n: st.meeting.n, answers: st.meeting.answers, top: st.meeting.top }, camp: st.camp, create: st.create, cursor: st.cursor, swap: st.swap, info: st.info, level: st.g.u16(A.level), runs, stored: st.stored, log: st.log, party: st.party, pick: st.pick }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; runs: [number, string][]; stored: EotbState['stored']; log: string[]; party: EotbState['party']; pick: boolean; camp: CampScreen | null; create: CreateScreen | null; cursor: number; swap: number | null; info: boolean };
-      if (s.v !== 6 || !world.levels[s.level - 1]) throw new Error('unknown EOB1 save');
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; runs: [number, string][]; stored: EotbState['stored']; log: string[]; party: EotbState['party']; pick: boolean; camp: CampScreen | null; create: CreateScreen | null; cursor: number; swap: number | null; info: boolean; meeting: { n: number; answers: number[]; top: number } | null };
+      if (s.v !== 7 || !world.levels[s.level - 1]) throw new Error('unknown EOB1 save');
       const st = fresh(world);
       // the records themselves are in the save; only the names are read again
       if (world.gfx) st.names = loadItems(new Game({ call: () => 0 }, new Uint8Array(0x10000)), world.gfx);
@@ -570,13 +587,15 @@ export function makeEotb1Engine(levels: LevelFile[] | null, gfx: Gfx | null = nu
       st.log = s.log;
       st.party = s.party;
       st.pick = s.pick;
-      st.camp = s.camp;
+      st.rest = null;
+      st.camp = s.camp && (s.camp.at === 'rest' || s.camp.at === 'ask') ? { at: 'menu' } : s.camp;
       st.create = s.create;
       st.cursor = s.cursor;
       st.swap = s.swap;
       st.info = s.info;
       st.g.script = world.levels[s.level - 1]!.inf;
       prepare(st, s.level);
+      if (s.meeting) { resumeMeeting(st, s.meeting.n, s.meeting.answers, s.meeting.top); st.cursor = s.cursor; }
       return st;
     },
     coverage: () => [

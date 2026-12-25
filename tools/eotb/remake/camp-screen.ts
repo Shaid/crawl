@@ -1,20 +1,22 @@
 /**
  * The camp as the remake shows it: the steps are the game's (`../camp.ts`, harnessed), the window's layout is the
  * remake's and its words are the game's where it has them (`gfx.json`, extracted from the user's EOB.EXE).
- * A rest runs at once; a question it asks puts the data segment back and runs the rest again with the answers so far.
+ * A rest passes hour by hour on the timer; any key or click breaks it off, as the game's key check does. The game runs
+ * no monster turns while resting: monsters stop a rest only by being near when it looks.
  */
 import { A, type Game } from '../rules.ts';
 import * as camp from '../camp.ts';
 import { I } from '../items.ts';
 import { SPELLS } from '../spells.ts';
-import { memberName, type EotbCmd, type EotbState } from './engine.ts';
+import { dsText, memberName, type EotbCmd, type EotbState } from './engine.ts';
 
 export type CampScreen =
   | { at: 'menu'; note?: number }
   | { at: 'who'; job: camp.CampJob; members: number[] }
   | { at: 'memorise'; w: camp.MemoriseWindow }
   | { at: 'scribe'; w: camp.ScribeWindow }
-  | { at: 'ask'; id: number; answers: number[] };
+  | { at: 'ask'; id: number }
+  | { at: 'rest' };
 export interface CampLine { text: string; right?: boolean }
 export interface CampView { title: string[]; lines: CampLine[]; cursor: number; /** where the first line is */ top?: number; /** how many of the lines can be picked, when not all */ choices?: number; portrait?: number }
 
@@ -56,6 +58,7 @@ function campLines(st: EotbState): Omit<CampView, 'cursor'> | null {
   if (!s) return null;
   if (s.at === 'menu') return { title: s.note ? textLines(text(st, s.note)) : ['Camp:'], lines: MENU.map(id => ({ text: text(st, id) })) };
   if (s.at === 'who') return { title: [text(st, s.job === 'scribe' ? 49 : 23), s.job === 'memorize' ? 'memorize spells?' : s.job === 'pray' ? 'pray for spells?' : 'to scribe?'].flatMap(textLines), lines: [...s.members.map(c => ({ text: memberName(g, c) })), { text: text(st, 8) }] };
+  if (s.at === 'rest') return { title: [dsText(st.g, 0x7f80).replace(/%-?\d*d/, String(st.rest?.hours ?? 0))], lines: [] };
   if (s.at === 'ask') return { title: textLines(text(st, s.id)), lines: [{ text: text(st, 38) }, { text: text(st, 39) }] };
   if (s.at === 'memorise') {
     const w = s.w;
@@ -89,42 +92,54 @@ function toMember(st: EotbState, job: camp.CampJob, chosen: number | null): void
   st.camp = { at: 'memorise', w: camp.openMemorise(g, got.ch, job === 'pray') };
 }
 
-class Asked extends Error {
-  id: number;
-  constructor(id: number) { super('the game asks'); this.id = id; }
+/** a rest under way: not saved, so a game saved during one comes back with the camp's menu */
+export interface Resting { steps: ReturnType<typeof camp.restSteps>; wait: number; hours: number; stop: boolean }
+/** the game shows each hour for 10 frames of 70 a second (2a16:000b): 3 of the timer's ticks */
+const HOUR_TICKS = 3;
+
+function startRest(st: EotbState): void {
+  const g = st.g;
+  const rest: Resting = { steps: null as never, wait: 0, hours: 0, stop: false };
+  const say = (text: string) => st.events.push({ type: 'message', text });
+  const proxy = new Proxy(g, {
+    get(t, k) {
+      if (k === 'call') return (name: string, ...args: number[]) => {
+        const f = st.world.gfx?.text;
+        if (name === 'camp.hours') return 0;
+        if (name === 'camp.learnt') say(fill((args[2] ? f?.prayed : f?.memorised) || '%s learns %s', memberName(g, args[0]!), spellName(g, args[1]!)));
+        else if (name === 'camp.healed') say(fill(f?.healed || '%s heals %s', memberName(g, args[0]!), memberName(g, args[1]!)));
+        else if (name === 'camp.done') say(textLines(text(st, 43)).join(' '));
+        else if (name === 'camp.monsters') say(textLines(f?.camped ?? '').join(' ') || 'Monsters are near.');
+        else return t.call(name, ...args);
+        return 0;
+      };
+      const v = Reflect.get(t, k) as unknown;
+      return typeof v === 'function' ? v.bind(t) : v;
+    },
+  });
+  rest.steps = camp.restSteps(proxy, () => rest.stop);
+  st.rest = rest;
+  st.camp = { at: 'rest' };
+  goOn(st, false);
 }
-function runRest(st: EotbState, answers: number[]): void {
-  const g = st.g, before = g.d.slice(), events = st.events.length, anim = st.anim.length;
-  let n = 0, hours = 0;
-  const rested = st.events;
-  try {
-    const near = camp.rest(new Proxy(g, {
-      get(t, k) {
-        if (k === 'call') return (name: string, ...args: number[]) => {
-          if (name === 'camp.hours') { hours = args[0]!; return 0; }
-          if (name === 'camp.learnt') {
-            const f = st.world.gfx?.text;
-            rested.push({ type: 'message', text: fill((args[2] ? f?.prayed : f?.memorised) || '%s learns %s', memberName(g, args[0]!), spellName(g, args[1]!)) });
-            return 0;
-          }
-          if (name === 'camp.healed') { rested.push({ type: 'message', text: fill(st.world.gfx?.text.healed || '%s heals %s', memberName(g, args[0]!), memberName(g, args[1]!)) }); return 0; }
-          if (name === 'camp.done') { rested.push({ type: 'message', text: textLines(text(st, 43)).join(' ') }); return 0; }
-          if (name === 'camp.monsters') { rested.push({ type: 'message', text: textLines(st.world.gfx?.text.camped ?? '').join(' ') || 'Monsters are near.' }); return 0; }
-          return t.call(name, ...args);
-        };
-        const v = Reflect.get(t, k) as unknown;
-        return typeof v === 'function' ? v.bind(t) : v;
-      },
-    }), { ask: id => { if (n < answers.length) return !!answers[n++]; throw new Asked(id); }, key: () => false });
-    if (hours) rested.push({ type: 'message', text: `Rested ${hours} hours.` });
-    st.camp = near ? null : { at: 'menu' };
-  } catch (e) {
-    if (!(e instanceof Asked)) throw e;
-    g.d.set(before);
-    st.events.length = events;
-    st.anim.length = anim;
-    st.camp = { at: 'ask', id: e.id, answers };
+
+/** run the rest to its next stop; `answer` is for the question it stood at */
+function goOn(st: EotbState, answer: boolean): void {
+  const rest = st.rest!, r = rest.steps.next(answer);
+  if (r.done) {
+    st.rest = null;
+    st.camp = r.value ? null : { at: 'menu' };
+  } else if ('ask' in r.value) st.camp = { at: 'ask', id: r.value.ask };
+  else {
+    rest.hours = r.value.hours;
+    rest.wait = HOUR_TICKS;
+    st.camp = { at: 'rest' };
   }
+}
+
+/** one tick of the timer with a rest under way */
+export function restTick(st: EotbState): void {
+  if (st.rest && st.camp?.at === 'rest' && --st.rest.wait <= 0) goOn(st, false);
 }
 
 const keyLine = (c: EotbCmd): { line: number; right?: boolean } | 'back' | { turn: 1 | -1 } | null => {
@@ -140,13 +155,17 @@ const keyLine = (c: EotbCmd): { line: number; right?: boolean } | 'back' | { tur
 export function actCamp(st: EotbState, c: EotbCmd): void {
   const g = st.g, s = st.camp;
   if (!s) return;
+  if (s.at === 'rest') {                                       // any key or click is the game's "stop"
+    if (c.kind !== 'name-key' && st.rest) st.rest.stop = true;
+    return;
+  }
   let k = keyLine(c);
   if (c.kind === 'press') {
     const line = campLineAt(c.x, c.y);
     k = line === null ? (c.right ? 'back' : null) : { line, right: c.right };
   }
   // the up and down keys move a cursor over the lines, the use key picks; the floor key X takes a spell back
-  const lines = campView(st)!.lines.length;
+  const lines = campView(st)!.lines.length || 1;
   if (c.kind === 'move' && (c.dir === 'forward' || c.dir === 'back')) { st.cursor = (st.cursor + (c.dir === 'back' ? 1 : lines - 1)) % lines; return; }
   if (c.kind === 'click') k = { line: st.cursor };
   if (c.kind === 'floor' && c.sub === 1) k = { line: st.cursor, right: true };
@@ -155,7 +174,7 @@ export function actCamp(st: EotbState, c: EotbCmd): void {
     if (k === 'back') st.camp = null;
     else if ('line' in k) {
       const id = MENU[k.line];
-      if (id === 2) runRest(st, []);
+      if (id === 2) startRest(st);
       else if (id === 3) toMember(st, 'memorize', null);
       else if (id === 4) toMember(st, 'pray', null);
       else if (id === 5) {
@@ -175,7 +194,7 @@ export function actCamp(st: EotbState, c: EotbCmd): void {
   }
   if (s.at === 'ask') {
     const yes = k !== 'back' && 'line' in k && k.line === 0, no = k === 'back' || ('line' in k && k.line === 1);
-    if (yes || no) runRest(st, [...s.answers, yes ? 1 : 0]);
+    if (yes || no) goOn(st, yes);
     return;
   }
   if (s.at === 'memorise') {

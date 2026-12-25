@@ -5,11 +5,13 @@ const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 export const parseLevels = (j: LevelsJson): LevelFile[] => j.levels.map(l => ({ inf: unb64(l.inf), maze: unb64(l.maz) }));
 
 /** `engine/gfx.json` */
-export interface Gfx { pages: Record<string, Uint8Array>; dats: Record<string, Uint8Array>; items: Uint8Array; itemTypes: Uint8Array; text: GameText; font: Uint8Array | null }
-export interface GfxJson { pages: Record<string, string>; dats: Record<string, string>; items: string; itemTypes: string; text?: GameText; font?: string }
+export interface Gfx { pages: Record<string, Uint8Array>; dats: Record<string, Uint8Array>; items: Uint8Array; itemTypes: Uint8Array; text: GameText; font: Uint8Array | null; meetings: MeetingData }
+export interface GfxJson { pages: Record<string, string>; dats: Record<string, string>; items: string; itemTypes: string; text?: GameText; font?: string; meetings?: MeetingData }
 /** the camp's messages by the game's numbers, and the formats of what is learnt and healed while resting */
+export interface MeetingData { story: string[]; cells: number[] }
 export interface GameText { messages: string[]; prayed: string; memorised: string; healed: string; camped: string }
 const all = (o: Record<string, string>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, unb64(v)]));
 export const parseGfx = (j: GfxJson): Gfx => ({ pages: all(j.pages), dats: all(j.dats), items: unb64(j.items), itemTypes: unb64(j.itemTypes),
+  meetings: j.meetings ?? { story: [], cells: [] },
   text: j.text ?? { messages: [], prayed: '', memorised: '', healed: '', camped: '' },
   font: j.font ? unb64(j.font) : null });

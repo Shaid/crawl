@@ -70,9 +70,17 @@ export function extract(dataDir: string, outDir: string): number {
   for (const s of ['BRICK', 'BLUE', 'DROW', 'GREEN', 'XANATHA']) {
     writeFileSync(join(outDir, 'wallsets', `${s.toLowerCase()}.json`), JSON.stringify(wallSet(need(files, `${s}.VCN`), need(files, `${s}.VMP`), need(files, `${s}.PAL`))));
   }
-  writeFileSync(join(outDir, 'gfx.json'), JSON.stringify({ ...graphics(files), text: gameText(readFileSync(join(dataDir, 'EOB.EXE'))),
+  const exe = readFileSync(join(dataDir, 'EOB.EXE'));
+  writeFileSync(join(outDir, 'gfx.json'), JSON.stringify({ ...graphics(files), text: gameText(exe), meetings: meetingData(files, exe),
     font: b64(readFileSync(join(dataDir, 'FONT6.FNT'))) }));
   return LEVELS;
+}
+
+/** the story texts of `TEXT.DAT` (a table of word offsets, then the strings) and the cells of the meetings' picture page */
+export function meetingData(files: Map<string, Uint8Array>, exe: Uint8Array) {
+  const t = need(files, 'TEXT.DAT'), u16 = (at: number) => t[at]! | (t[at + 1]! << 8);
+  const story = Array.from({ length: u16(0) >> 1 }, (_, i) => { let s = ''; for (let k = u16(2 * i); k < t.length && t[k]; k++) s += String.fromCharCode(t[k]!); return s; });
+  return { story, cells: Array.from(readDataSegment(exe).slice(0x7b2b, 0x7b77)) };
 }
 
 /** where the camp's messages stand in the loaded program (segment 2003 above the load address), and in the data segment */
@@ -88,7 +96,7 @@ export function gameText(exe: Uint8Array): GameText {
 /** the 320 x 200 pages the view and the play screen cut pictures from, the decoration tables and the item files */
 export function graphics(files: Map<string, Uint8Array>) {
   const b64 = (a: Uint8Array) => Buffer.from(a).toString('base64');
-  const pages = new Set(['DOOR', 'ITEML1', 'ITEMS1', 'THROWN', 'ITEMICN', 'PLAYFLD', 'INVENT', 'CHARGENA', 'DECORATE']), dats = new Set<string>();
+  const pages = new Set(['DOOR', 'ITEML1', 'ITEMS1', 'THROWN', 'ITEMICN', 'PLAYFLD', 'INVENT', 'CHARGENA', 'DECORATE', 'OUTTAKE']), dats = new Set<string>();
   for (const l of levelFiles(files)) {
     for (const m of monsterPages(l.inf)) pages.add(m.page);
     for (const r of parseInfLevelData(l.inf).decorationLoads) {

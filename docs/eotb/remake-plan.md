@@ -63,6 +63,12 @@ saved-game party is kept only for tests. Saves are v6. Browser pass with ordinar
 camp, memorise, pray, rest, switches, fight, cast, take damage, save, load (no console errors). Not seen there: a
 death, scribing, a force door, the name swap, the second inventory side.
 
+## Round 7 (done in part)
+
+Three-line message window, a rest that passes hour by hour and stops at a key, meetings 0..7, the long-play bot, and
+the first comparison with EOB2 (`docs/eotb2/remake-plan.md`). Not done: the button dispatcher (`eotb1-remake-clicks`),
+the game's own creation and camp layouts and the ability editor, scenes 8 and 9.
+
 ## Rules work list
 
 1. Items: records, block lists, `items.*` routines, niches, plates, pointer / inventory (the most frequent script calls).
