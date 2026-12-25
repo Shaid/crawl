@@ -10,6 +10,7 @@
  *   walls/<NN>.json  bank 0 (static view) of WallNN.VGM: 42 AmSp sprites (4 planes + mask)
  *   buildings-w<W>z<Z>.json  every building entrance's interior as captiveII's entry sequence +
  *                    BuildingGen leave it: size, cell planes, start pose, locked doors, wall set, palette
+ *   objects-w<W>z<Z>-<set>.json  the vector objects of those interiors (export-objects.ts, run apart)
  *
  *   npx tsx tools/liberation/cd32/export-walker.ts
  * Spec: docs/liberation/cd32/data-structure.md.
@@ -22,6 +23,7 @@ import { splitCaptive, readEngineTables, readBackdrop, readInteriorFlags, viewPa
 import { parseVgm } from './view-model.ts';
 import { runGen } from './verify-view.ts';
 import { entrances, runBuildings } from './buildings.ts';
+import { layerSet } from './objects.ts';
 
 /** Exported zones: world 0 (a new game's world word; +0x22756 path leaves it 0), zones 0..8 (CityGen's 9-entry zone table; 9+ do not terminate). Zone 8 is where a new game starts (+0x227A0). */
 export const EXPORT_ZONES: Array<{ world: number; zone: number }> = Array.from({ length: 9 }, (_, z) => ({ world: 0, zone: z }));
@@ -53,7 +55,7 @@ export function exportWalker(): { zones: number; walls: number; buildings: numbe
       if (b.type === 0xffff) { console.log(`  zone ${zone}: the entrance at ${doors[i]!.x},${doors[i]!.y} does not finish generating; left out`); return []; }
       walls.add(b.wall);
       if (!cmaps.includes(b.cmap)) cmaps.push(b.cmap);
-      return [{ ...doors[i]!, wall: b.wall, pal: cmaps.indexOf(b.cmap), w: b.w, h: b.h, layers: b.layers, planes: b64(b.planes), start: b.start, locked: b.locked }];
+      return [{ ...doors[i]!, wall: b.wall, set: layerSet(b), pal: cmaps.indexOf(b.cmap), w: b.w, h: b.h, layers: b.layers, planes: b64(b.planes), start: b.start, locked: b.locked, things: b.things }];
     });
     nBuildings += buildings.length;
     writeJson(resolve(out, `buildings-w${world}z${zone}.json`), { palettes: cmaps.map((c) => viewPalette(img, c)), buildings }, false);

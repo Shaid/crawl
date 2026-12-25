@@ -25,3 +25,12 @@ and BuildingGen for each entrance (1 = from the underworld); `LIB_VIEWS` and
 `LIB_MOVES` given with it then run indoors in the last building built. An
 entrance that does not finish within 30M instructions is written with type
 0xFFFF. Checked by `npx tsx tools/liberation/cd32/verify-interior.ts [n]`.
+
+`LIB_OBJ=1` loads the game's `libs/` (math, tridee, vector), runs their init and
+captiveII's object setup, and draws the vector objects with them; their blitter
+writes (`$DFF058`) are carried out by `blitter.h` (area and line modes).
+`LIB_SPRITES=<file>` with `LIB_SPRITEOUT` renders single window entries: one
+request per line, `idx cell facing p1 p2 pos partyX partyY partyZ` (idx -1 reads
+a whole 75-byte window from the next line). Checked by
+`npx tsx tools/liberation/cd32/verify-objects.ts [world] [zone] [buildings] [poses]`;
+the walker's layers are written by `export-objects.ts`.

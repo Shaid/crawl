@@ -19,8 +19,11 @@
  * Walker choices: there are no droids, so the die roll that lets one catch a
  * ledge is taken as passed and fall damage does not exist; an unlocked door
  * opens at once (the game swings it open over some ticks); locked doors stay
- * shut. Not done: vector objects (doors, signs, people, droids, props) are not
- * drawn, so a shut door is invisible; lifts/traps are stood on without effect;
+ * shut. Indoors the game's vector objects (doors, lifts, furniture, fittings)
+ * are placed from layers its own code and 3D libraries drew offline
+ * (export-objects.ts), where that was run for the building; they are still
+ * pictures of the closed, resting state. Not done: objects in the street
+ * (signs, people, droids), animation; lifts/traps are stood on without effect;
  * the map edge does not change zone; the type-6 texture phase is frozen at tick 0.
  */
 import type { KeyStateLike, Pose, DrawItem, RGBAColor, PieceBankLookup } from '@seer-project/dungeon';
@@ -30,7 +33,8 @@ import {
   fillWindow, composeView, chunky, FWD, MAP, VIEW_W, VIEW_H,
   type EngineTables, type Sprite, type CityZone,
 } from '../liberation/cd32/view-model.ts';
-import { fillInterior, composeInterior, interiorMove, openDoor, type Interior } from '../liberation/cd32/interior.ts';
+import { fillInterior, composeInterior, interiorMove, openDoor, viewLayers, type Interior } from '../liberation/cd32/interior.ts';
+import { decodeLayers, type Layer, type LayerFile } from '../liberation/cd32/objects.ts';
 import { move, newParty, type MoveOp, type PartyState } from '../liberation/cd32/move.ts';
 import { decodeEngine, decodeWall, decodeZone, fromB64, type BuildingJson, type BuildingsJson, type EngineJson, type ZoneMeta, type ZoneJson, type WallSpriteJson } from '../liberation/cd32/walker-data.ts';
 
@@ -70,13 +74,15 @@ export interface Indoors {
   buildings: BuildingJson[];
   walls: Map<number, Sprite[]>;
   palettes: RGBAColor[][];
+  /** the vector objects of a building's layer file (export-objects.ts); null when it was not exported */
+  objects?: (set: string) => Promise<Map<string, Layer> | null>;
 }
 
 /** The building the party is in: its own copy of the cells (doors change them). */
-interface Inside { b: Interior; locked: Set<number>; bank0: Sprite[]; palette: RGBAColor[]; entry: BuildingJson }
+interface Inside { b: Interior; locked: Set<number>; bank0: Sprite[]; palette: RGBAColor[]; entry: BuildingJson; layers: Map<string, Layer> | null }
 
 export function interiorOf(j: BuildingJson): Interior {
-  return { w: j.w, h: j.h, layers: j.layers, planes: fromB64(j.planes), start: j.start };
+  return { w: j.w, h: j.h, layers: j.layers, planes: fromB64(j.planes), start: j.start, things: j.things };
 }
 
 const STEP_DELTA = [[-1, 0], [0, -1], [1, 0], [0, 1]] as const; // W N E S
@@ -172,7 +178,10 @@ export class LiberationView implements GameView {
     const bank0 = entry && this.indoors!.walls.get(entry.wall);
     if (!entry || !bank0) { this.message = 'A building entrance (no interior was exported for it).'; return false; }
     const b = interiorOf(entry);
-    this.inside = { b, locked: new Set(entry.locked), bank0, palette: this.indoors!.palettes[entry.pal]!, entry };
+    const inside: Inside = { b, locked: new Set(entry.locked), bank0, palette: this.indoors!.palettes[entry.pal]!, entry, layers: null };
+    this.inside = inside;
+    // the layers arrive a moment later; the view is redrawn every frame
+    if (entry.set && this.indoors!.objects) void this.indoors!.objects(entry.set).then((l) => { inside.layers = l; });
     this.party = newParty(b.start.x, b.start.y, b.start.z, b.start.facing);
     this.message = 'You go inside.';
     return true;
@@ -225,8 +234,9 @@ export class LiberationView implements GameView {
   /** 192x100 colour indices for the current pose (exposed for tests). */
   frame(): Uint8Array {
     if (this.inside) {
-      const { b, bank0 } = this.inside, p = this.party;
-      return chunky(composeInterior(this.tables, bank0, fillInterior(this.tables, this.indoors!.flags, b, p.x, p.y, p.z, p.facing)));
+      const { b, bank0, layers } = this.inside, p = this.party, flags = this.indoors!.flags;
+      return chunky(composeInterior(this.tables, bank0, fillInterior(this.tables, flags, b, p.x, p.y, p.z, p.facing),
+        layers ? viewLayers(layers, flags, b, p.x, p.y, p.z, p.facing) : undefined));
     }
     const win = fillWindow(this.tables, this.zone, this.pose_.x, this.pose_.y, this.party.z, this.pose_.facing);
     return chunky(composeView(this.tables, this.bank0, win, 0, this.backdrop));
@@ -267,7 +277,13 @@ export async function loadLiberationView(assetBase: string, levelId: number, sta
   if (bj && engine.indoorFlags) {
     const used = [...new Set(bj.buildings.map((b) => b.wall))];
     const sets = await Promise.all(used.map(async (n) => [n, decodeWall(await fetchJSON<WallSpriteJson[]>(wallUrl(n)))] as const));
-    indoors = { flags: engine.indoorFlags, buildings: bj.buildings, walls: new Map(sets), palettes: bj.palettes.map(rgba) };
+    const loaded = new Map<string, Promise<Map<string, Layer> | null>>();
+    const objects = (set: string) => {
+      let p = loaded.get(set);
+      if (!p) loaded.set(set, p = fetchJSON<LayerFile>(`${w}/objects-w${meta.world}z${meta.zone}-${set}.json`).then(decodeLayers).catch(() => null));
+      return p;
+    };
+    indoors = { flags: engine.indoorFlags, buildings: bj.buildings, walls: new Map(sets), palettes: bj.palettes.map(rgba), objects };
   }
   const start: Pose = startPose && startPose.level === meta.id ? startPose
     : { level: meta.id, x: meta.start.x, y: meta.start.y, facing: (meta.start.facing & 3) as Pose['facing'] };

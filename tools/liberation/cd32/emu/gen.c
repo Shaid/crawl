@@ -54,8 +54,10 @@ unsigned int m68k_read_disassembler_8(unsigned int a){return m68k_read_memory_8(
 unsigned int m68k_read_disassembler_16(unsigned int a){return m68k_read_memory_16(a);}
 unsigned int m68k_read_disassembler_32(unsigned int a){return m68k_read_memory_32(a);}
 void m68k_write_memory_8(unsigned int a,unsigned int v){a&=0xffffff;mem[a]=v;}
-void m68k_write_memory_16(unsigned int a,unsigned int v){a&=0xffffff;mem[a]=v>>8;mem[a+1]=v;}
-void m68k_write_memory_32(unsigned int a,unsigned int v){a&=0xffffff;mem[a]=v>>24;mem[a+1]=v>>16;mem[a+2]=v>>8;mem[a+3]=v;}
+#include "blitter.h"
+static int blitting; /* only with the object libraries loaded: the generator runs keep their old memory */
+void m68k_write_memory_16(unsigned int a,unsigned int v){a&=0xffffff;mem[a]=v>>8;mem[a+1]=v;if(a==0xDFF058&&blitting)blit(v&0xffff);}
+void m68k_write_memory_32(unsigned int a,unsigned int v){m68k_write_memory_16(a,v>>16);m68k_write_memory_16(a+2,v&0xffff);}
 void m68k_write_memory_32_pd(unsigned int a,unsigned int v){m68k_write_memory_32(a,v);}
 unsigned int m68k_int_ack_callback(int l){return M68K_INT_ACK_AUTOVECTOR;}
 
@@ -111,6 +113,8 @@ static int loadhunks(const char*name,unsigned base,unsigned*bases){
 #undef U
 }
 
+#define LIBS 0x2C0000
+static unsigned libbase[3]; static const char*libname[3]={"math.library","tridee.library","vector.library"};
 static int lvo(unsigned pc){
   unsigned base;
   if(pc<EXEC&&pc>=EXEC-0x1000)base=EXEC; else if(pc<DOS&&pc>=DOS-0x1000)base=DOS;
@@ -118,11 +122,13 @@ static int lvo(unsigned pc){
   int off=(int)pc-(int)base;unsigned d0=R(M68K_REG_D0),d1=R(M68K_REG_D1),d2=R(M68K_REG_D2),d3=R(M68K_REG_D3),a1=R(M68K_REG_A1);
   if(base==EXEC){
     if(off==-198){unsigned n=(d0+7)&~7u;unsigned p=heap;heap+=n+8;memset(mem+p,0,n);W(M68K_REG_D0,p);}
+    else if(off==-216){W(M68K_REG_D0,0x400000);}
     else if(off==-210||off==-414||off==-132||off==-138){}
-    else if(off==-552||off==-408){char n[64];cstr(a1,n,64);W(M68K_REG_D0,strcmp(n,"dos.library")?OTHER:DOS);}
+    else if(off==-552||off==-408){char n[64];cstr(a1,n,64);unsigned v=strcmp(n,"dos.library")?OTHER:DOS;
+      for(int i=0;i<3;i++)if(libbase[i]&&!strcmp(n,libname[i]))v=libbase[i];W(M68K_REG_D0,v);}
     else {fprintf(stderr,"unhandled exec LVO %d\n",off);exit(2);}
   } else if(base==DOS){
-    if(off==-30||off==-84){int i;for(i=1;i<16&&fh[i];i++);FILE*f=openname(d1);if(!f)W(M68K_REG_D0,0);else{fh[i]=f;W(M68K_REG_D0,(off==-84?0x100:0)+i);}}
+    if(off==-30||off==-84){int i;for(i=1;i<16&&fh[i];i++);FILE*f=openname(d1);if(getenv("LIB_FILES")){char n[256];cstr(d1,n,256);fprintf(stderr,"open %s %s\n",n,f?"ok":"missing");}if(!f)W(M68K_REG_D0,0);else{fh[i]=f;W(M68K_REG_D0,(off==-84?0x100:0)+i);}}
     else if(off==-36||off==-90){unsigned k=d1&0xff;if(k<16&&fh[k]){fclose(fh[k]);fh[k]=0;}}
     else if(off==-42){size_t n=fread(mem+d2,1,d3,fh[d1]);W(M68K_REG_D0,n);}
     else if(off==-102){FILE*f=fh[d1&0xff];long c=ftell(f);fseek(f,0,SEEK_END);long s=ftell(f);fseek(f,c,SEEK_SET);memset(mem+d2,0,260);wr32(d2+4,(unsigned)-3);wr32(d2+124,s);W(M68K_REG_D0,1);}
@@ -132,7 +138,7 @@ static int lvo(unsigned pc){
   else {fprintf(stderr,"unhandled library LVO %d\n",off);exit(2);}
   unsigned sp=R(M68K_REG_SP);W(M68K_REG_PC,rd32(sp));W(M68K_REG_SP,sp+4);return 1;
 }
-static unsigned lastpc; static unsigned stopat; static int noobj=1; static FILE*blog;
+static unsigned ring[32]; static int rp; static unsigned lastpc; static unsigned stopat; static int noobj=1; static FILE*blog;
 static int moving; static int stepret; static int soundstubs;
 static void rts(void){unsigned sp=R(M68K_REG_SP);W(M68K_REG_PC,rd32(sp));W(M68K_REG_SP,sp+4);}
 static long budget=300000000L; static int soft,hung;
@@ -151,8 +157,22 @@ static void call(unsigned pc){
     if(blog&&p==CAP+0x259F8){unsigned a2=R(M68K_REG_A2);fprintf(blog,"%02x%02x%02x%02x d5=%d\n",mem[a2],mem[a2+1],mem[a2+2],mem[a2+3],(signed char)R(M68K_REG_D5));}
     if(noobj&&p==CAP+0x256B6){W(M68K_REG_PC,CAP+0x25698);continue;} /* skip (2012) vector-object handler */
     if(noobj&&p==CAP+0x27C5C){rts();continue;}                       /* skip type 1/2 door/sign objects */
-    if(p<0x1000){unsigned sp=R(M68K_REG_SP);fprintf(stderr,"wild PC %x (last +%x, stack +%x +%x)\n",p,lastpc-CAP,rd32(sp)-CAP,rd32(sp+4)-CAP);exit(3);}lastpc=p;
+    if(noobj&&p==CAP+0x27B4C){rts();continue;}                       /* indoor type 5 wall: its fitting */
+    if(p<0x1000||p>=MEM_SIZE||(p>=0x80000&&p<PG)||p>=LIBS+0x40000){unsigned sp=R(M68K_REG_SP);fprintf(stderr,"wild PC %x (last +%x, stack +%x +%x)\n",p,lastpc-CAP,rd32(sp)-CAP,rd32(sp+4)-CAP);for(int i=0;i<32;i++){unsigned q=ring[(rp+i)&31];fprintf(stderr,q<0x200000?"+%x ":"@%x ",q<0x200000?q-CAP:q);}fprintf(stderr,"\n");exit(3);}lastpc=p;ring[rp++&31]=p;
     m68k_execute(1);if(++n>budget){if(soft){hung=1;W(M68K_REG_SP,sp0+4);break;}fprintf(stderr,"timeout at pc %x\n",R(M68K_REG_PC));exit(4);}}
+}
+/* load libs/<name> from the game's disk, build its jump table and run its init (RTF_AUTOINIT) */
+static void loadlib(int i){
+  char path[1024];const char*dd=datadir;snprintf(path,sizeof path,"%s/libs",dd);datadir=path;
+  unsigned hb[8];unsigned at=LIBS+i*0x10000;int nh=loadhunks(libname[i],at+0x1000,hb);(void)nh;datadir=dd;
+  unsigned rt=0;for(unsigned a=hb[0];a<hb[0]+0x400;a+=2)if(m68k_read_memory_16(a)==0x4AFC&&rd32(a+2)==a){rt=a;break;}
+  if(!rt||!(mem[rt+10]&0x80)){fprintf(stderr,"%s: no auto-init romtag\n",libname[i]);exit(1);}
+  unsigned init=rd32(rt+22),size=rd32(init),funcs=rd32(init+4),ifn=rd32(init+12);
+  unsigned base=at+0x800;memset(mem+base,0,size);
+  for(int k=0;rd32(funcs+4*k)!=0xffffffffu;k++){wr16(base-6*(k+1),0x4EF9);wr32(base-6*(k+1)+2,rd32(funcs+4*k));}
+  libbase[i]=base;
+  W(M68K_REG_D0,base);W(M68K_REG_A0,hb[0]);W(M68K_REG_A6,EXEC);call(ifn);
+  W(M68K_REG_A6,base);call(base-6);          /* Open */
 }
 int main(int argc,char**argv){
   if(argc<5){fprintf(stderr,"usage: gen <data-dir> <world> <zone> <out.bin>\n");return 1;}
@@ -238,6 +258,17 @@ int main(int argc,char**argv){
     for(int b=0;b<4;b++){unsigned s=A5+1542+10*b;wr32(s,bank[b]);wr32(s+4,VTAB+b*0x400);wr16(s+8,0xffff); /* fast RAM -> CPU blitters */
       W(M68K_REG_A4,s);W(M68K_REG_A5,A5);call(CAP+0x25208);}
     wr32(A5+1198,VIEW);
+    if(!noobj){
+      /* the game's own 3D libraries and its set-up of the object renderer */
+      for(int i=0;i<3;i++){loadlib(i);}
+      blitting=1;
+      vecstub=1;wr32(A5+336,DOS);wr32(A5+340,EXEC);wr32(A5+352,libbase[2]);wr32(A5+356,libbase[1]);wr32(A5+13472,libbase[0]);
+      wr32(4,EXEC);   /* captiveII +0x2A152 reads the exec base here */
+      W(M68K_REG_A5,A5);call(CAP+0x2A152);
+      W(M68K_REG_A5,A5);call(CAP+0x29F70);
+      W(M68K_REG_A5,A5);call(CAP+0x29FD2);
+      W(M68K_REG_A5,A5);call(CAP+0x24EE2);
+    }
     FILE*vo=fopen(getenv("LIB_VIEWOUT"),"wb");if(getenv("LIB_BLITLOG"))blog=fopen(getenv("LIB_BLITLOG"),"w");
     char*buf=strdup(views);
     for(char*tk=strtok(buf,";");tk;tk=strtok(0,";")){
@@ -252,6 +283,31 @@ int main(int argc,char**argv){
       fwrite(mem+VIEW,1,0x3840,vo);
     }
     fclose(vo);
+    /* LIB_SPRITES=<requests> LIB_SPRITEOUT: object layers (line format: README.md). The window is
+     * set to type 9 (nothing drawn) except one cell. Types above 7 (object slots): the view over
+     * an all-set and an all-clear backdrop; walls 0-7: the view with and without the objects. */
+    if(getenv("LIB_SPRITES")){
+      int nolib=noobj;
+      FILE*rq=fopen(getenv("LIB_SPRITES"),"r"),*so=fopen(getenv("LIB_SPRITEOUT"),"wb");
+      int idx,cell,f,p1,p2,pos,px,py,pz;unsigned char win0[75];static unsigned char*bss;
+      while(fscanf(rq,"%d %d %d %d %d %d %d %d %d",&idx,&cell,&f,&p1,&p2,&pos,&px,&py,&pz)==9){
+        for(int k=0;k<2;k++){
+          int wallcell=(cell&0x3f)<=7;
+          if(k==0&&!bss){bss=malloc(0x10000);memcpy(bss,mem+A5,0x10000);}
+          if(bss)memcpy(mem+A5,bss,0x10000);   /* no object state carries from one render to the next */
+          wr16(A5+1584,px);wr16(A5+1586,py);wr16(A5+1588,pz);W(M68K_REG_A5,A5);call(CAP+0x2528E);
+          wr16(A5+1928,f&3);W(M68K_REG_A5,A5);call(CAP+0x27F8E);
+          if(idx<0){if(!k){for(int i=0;i<75;i++){int v;fscanf(rq,"%d",&v);win0[i]=v;}}memcpy(mem+A5+566,win0,75);wallcell=0;}
+          else{memset(mem+A5+566,9,75);mem[A5+566+idx]=cell;
+            wr16(A5+792+2*idx,pos);}
+          memset(mem+VIEW,0,0x3840);if(wallcell||!k)memset(mem+VIEW+5*2400,0xff,2400);
+          noobj=nolib||(wallcell&&k);
+          stopat=CAP+0x256BA;W(M68K_REG_A5,A5);call(CAP+0x255FA);stopat=0;noobj=nolib;
+          fwrite(mem+VIEW,1,0x3840,so);
+        }
+      }
+      fclose(rq);fclose(so);
+    }
   }
   const char*moves=getenv("LIB_MOVES");
   if(moves){

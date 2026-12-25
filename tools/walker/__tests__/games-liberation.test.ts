@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { walkerStep, loadLiberationView } from '../games-liberation.ts';
 import { interiorCommand, interiorMove, openDoor, fillInterior, type Interior } from '../../liberation/cd32/interior.ts';
 import { entrances } from '../../liberation/cd32/buildings.ts';
+import { addLayers, blitLayer, decodeLayers, layerFrom, layerKey, type LayerFile } from '../../liberation/cd32/objects.ts';
 import { decodeEngine, decodeZone } from '../../liberation/cd32/walker-data.ts';
 import { command, move, newParty, cellInfo, type PartyState } from '../../liberation/cd32/move.ts';
 import {
@@ -269,5 +270,39 @@ describe.skipIf(!hasData)('Liberation real data', () => {
     expect([r.winOk, r.viewOk]).toEqual([r.views, r.views]);
     expect(r.commands).toBeGreaterThan(500);
     expect(r.results['door'] ?? 0).toBeGreaterThan(0);
+  });
+});
+
+describe('Liberation object layers (synthetic)', () => {
+  it('cuts the drawn pixels of a view and puts them back', () => {
+    const view = new Uint8Array(6 * PLANE_BYTES), drawn = new Uint8Array(192 * 100);
+    for (const [x, y, c] of [[10, 5, 63], [13, 7, 0], [11, 6, 21]] as const) {
+      drawn[y * 192 + x] = 1;
+      for (let p = 0; p < 6; p++) if ((c >> p) & 1) view[p * PLANE_BYTES + y * 24 + (x >> 3)]! |= 0x80 >> (x & 7);
+    }
+    const l = layerFrom(view, drawn)!;
+    expect([l.x, l.y, l.w, l.h]).toEqual([10, 5, 4, 3]);
+    const back = new Uint8Array(6 * PLANE_BYTES);
+    blitLayer(back, l);
+    expect(back).toEqual(view);
+    const all = new Uint8Array(6 * PLANE_BYTES).fill(0xff);
+    blitLayer(all, l); // colour 0 is drawn, everything else is kept
+    expect(all[7 * 24 + 1]).toBe(0xff & ~(0x80 >> 5));
+    expect(layerFrom(view, new Uint8Array(192 * 100))).toBeNull();
+  });
+  it('keys a wall by the object list only for type 5; an object slot by its cell data', () => {
+    const w = { p1: 1, p2: 2, raise: 0, thing: 0x102 };
+    expect(layerKey(3, 0x85, 1, w)).toBe('3,5,1,258');
+    expect(layerKey(3, 0x01, 1, w)).toBe('3,1,1');
+    expect(layerKey(3, 0x20, 1, w)).toBe('3,32,1,1,2,0,258');
+  });
+  it('shares equal pictures in a layer file and remembers empty ones', () => {
+    const f: LayerFile = { layers: [], keys: {} };
+    const pic = { x: 1, y: 2, w: 2, h: 1, pix: Uint8Array.of(7, 255) };
+    addLayers(f, ['a', 'b', 'c'], new Map([['a', pic], ['b', pic]]));
+    expect([f.layers.length, f.keys]).toEqual([1, { a: 0, b: 0, c: -1 }]);
+    const m = decodeLayers(f);
+    expect(m.get('b')).toEqual(pic);
+    expect(m.has('c')).toBe(false);
   });
 });

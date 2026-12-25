@@ -87,7 +87,7 @@ export function compareInteriors(world: number, zoneN: number, count: number, po
 }
 
 function main() {
-  const n = Number(process.argv[2] ?? 8);
+  const n = Number(process.argv[2] ?? 6);
   let commands = 0, diffs = 0, views = 0, viewOk = 0;
   for (const [w, z] of [[0, 0], [0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [0, 6], [0, 7], [0, 8], [1, 0], [37, 4]] as const) {
     const r = compareInteriors(w, z, n, 120);

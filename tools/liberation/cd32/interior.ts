@@ -8,12 +8,15 @@
  */
 import { applyVisibility, blit, PLANE_BYTES, type EngineTables, type Sprite } from './view-model.ts';
 import type { MoveOp, MoveResult, PartyState } from './move.ts';
+import { blitLayer, layerKey, type Layer } from './objects.ts';
 
 export interface Interior {
   w: number; h: number; layers: number;
   /** 3 x (w*h*layers) cells: index = plane*size + (z*h + y)*w + x */
   planes: Uint8Array;
   start: { x: number; y: number; z: number; facing: number };
+  /** furnished cells (types 0x20-0x22 are drawn from this list): cell -> object id << 8 | flags */
+  things?: Readonly<Record<number, number>>;
 }
 
 /** The 4096-byte-per-plane generator buffer -> the used cells only. */
@@ -29,12 +32,10 @@ const index = (b: Interior, x: number, y: number, z: number) => (z * b.h + y) * 
 export const rawCell = (b: Interior, x: number, y: number, z: number) =>
   (x < 0 || y < 0 || z < 0 || x >= b.w || y >= b.h || z >= b.layers ? 1 : b.planes[index(b, x, y, z)]!);
 
-/**
- * The 75-byte view window indoors: raw cell bytes, 0x01 (wall) outside the
- * building; standing on a stair cell (type flags bit 3) looks one layer higher.
- */
-export function fillInterior(t: EngineTables, flags: number[], b: Interior, x: number, y: number, z: number, facing: number): Uint8Array {
-  const win = new Uint8Array(75).fill(0x01);
+/** The cell each of the 75 window entries shows (index into one plane), -1 outside the building. */
+export function windowCells(flags: number[], b: Interior, x: number, y: number, z: number, facing: number): Int32Array {
+  const out = new Int32Array(75).fill(-1);
+  // standing on a stair cell (type flags bit 3) looks one layer higher
   const d7 = z + (flags[rawCell(b, x, y, z) & 0x3f]! & 8 ? 1 : 0);
   let ox: number, oy: number, sx: number, sy: number;
   switch (facing & 3) {
@@ -52,10 +53,26 @@ export function fillInterior(t: EngineTables, flags: number[], b: Interior, x: n
       if (cy < 0 || cy >= b.h) continue;
       for (let c = 0; c < 5; c++) {
         const cx = ox + c;
-        if (cx >= 0 && cx < b.w) win[l * 25 + base + r * sy + c * sx] = b.planes[index(b, cx, cy, layer)]!;
+        if (cx >= 0 && cx < b.w) out[l * 25 + base + r * sy + c * sx] = index(b, cx, cy, layer);
       }
     }
   }
+  return out;
+}
+
+/** Where window entry `idx` lies from the party (x, y, layer), for a facing. */
+export function slotOffset(idx: number, facing: number): [number, number, number] {
+  const base = [0, 20, 24, 4][facing & 3]!, k = idx % 25;
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
+    const [sx, sy, ox, oy] = [[1, 5, -2, -4], [-5, 1, 0, -2], [-1, -5, -2, 0], [5, -1, -4, -2]][facing & 3]!;
+    if (base + r * sy! + c * sx! === k) return [ox! + c, oy! + r, Math.floor(idx / 25) - 1];
+  }
+  return [0, 0, 0];
+}
+
+/** The 75-byte view window indoors: raw cell bytes, 0x01 (wall) outside the building. */
+export function fillInterior(t: EngineTables, flags: number[], b: Interior, x: number, y: number, z: number, facing: number): Uint8Array {
+  const win = Uint8Array.from(windowCells(flags, b, x, y, z, facing), (i) => (i < 0 ? 0x01 : b.planes[i]!));
   applyVisibility(win, t.vis);
   return win;
 }
@@ -67,15 +84,38 @@ export function interiorBackdrop(): Uint8Array {
   return v;
 }
 
-/** The slot walk with the indoor handlers: window values 0-7 draw, types 1 and 5 in the upper colour set. */
-export function composeInterior(t: EngineTables, bank0: Sprite[], win: Uint8Array): Uint8Array {
+/** The object layer of a window cell, if one is drawn there (objects.ts). */
+export type LayerOf = (idx: number, cell: number) => Layer | undefined;
+
+/** The layers of one view, looked up by what the game's handlers read (objects.ts, `layerKey`). */
+export function viewLayers(layers: ReadonlyMap<string, Layer>, flags: number[], b: Interior, x: number, y: number, z: number, facing: number): LayerOf {
+  const cells = windowCells(flags, b, x, y, z, facing), n = size(b);
+  const raise = flags[rawCell(b, x, y, z) & 0x3f]! & 8 ? 1 : 0;
+  return (idx, cell) => {
+    const i = cells[idx]!;
+    const wall = i < 0 ? undefined : { p1: b.planes[n + i]!, p2: b.planes[2 * n + i]!, raise, thing: b.things?.[i] ?? 0 };
+    return layers.get(layerKey(idx, cell, facing, wall));
+  };
+}
+
+/**
+ * The slot walk with the indoor handlers: window values 0-7 draw, types 1 and 5
+ * in the upper colour set; object slots and the objects on walls come from `layers`.
+ */
+export function composeInterior(t: EngineTables, bank0: Sprite[], win: Uint8Array, layers?: LayerOf): Uint8Array {
   const view = interiorBackdrop();
   for (const e of t.slots) {
-    if (e.obj || !e.rec) continue;
     const v = win[e.idx]!;
+    if (e.obj || !e.rec) {
+      const l = layers?.(e.idx, v);
+      if (l) blitLayer(view, l);
+      continue;
+    }
     if (v > 7 || (e.nbr >= 0 && win[e.nbr]! <= 8)) continue;
     const s = bank0[e.rec.spr & 0x3f];
     if (s) blit(view, s, e.rec, (v & 7) === 1 || (v & 7) === 5 ? 0 : -1, t);
+    const l = layers?.(e.idx, v);
+    if (l) blitLayer(view, l);
   }
   return view;
 }

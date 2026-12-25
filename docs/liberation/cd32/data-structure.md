@@ -170,10 +170,63 @@ taxi 4, backpack 176). Entries not yet decoded; taxi shows an embedded
 **confirmed** IFF tiling (chunk walk ends exactly at EOF):
 `FORM O3DG { OFFS, n × FORM VCDO { EXVL, PLST, [VSPR] }, VFTX }`.
 `.x3d` files are a single bare `FORM VCDO`. `Demo.vfx` starts `VFTX` (a
-standalone fill-texture table). Prefix digit `0`–`3` = architectural style
+standalone fill-texture table). Prefix digit `0`-`3` = architectural style
 (`captiveII` opens `:%Liberation.FNT`, `:0CityVectors.x3g` etc. with the digit
-substituted). Chunk semantics (vertex list, polygon list, sprite attachments,
-fill textures) are hypotheses from the names.
+substituted).
+
+**EXVL** (**confirmed** as to the record size only): big-endian u16 count `n`,
+then `n` records of 16 bytes, then 0 to 74 further bytes (0 in 293 of 367
+chunks; meaning open). Over 38 files no chunk is shorter than `2 + 16n`, and
+words 4-7 of all 7,808 records are zero (a different stride would not give
+that). Words 0-2 are non-zero in 88-97% of records and read as coordinates,
+word 3 in 20% (**hypothesis**: x, y, z, flags).
+
+`PLST`, `VSPR`, `VFTX`, `OFFS` and the EXVL tail are **not decoded**. The
+walker does not need them: it shows the objects as the game's own code and
+libraries draw them (next section).
+
+### Vector objects indoors (2026-12-25) — **confirmed** (the walker's composite equals the game's)
+
+captiveII draws objects with three libraries on its disk (`libs/math.library`,
+`tridee.library`, `vector.library`). The harness loads them, runs their init
+and the game's setup (`+0x2A152`, `+0x29F70`, `+0x29FD2`) and room-set loader
+(`+0x24EE2`), and emulates the blitter they draw with (`emu/blitter.h`: area
+and line modes). **Offline tooling only; nothing of it runs in play.**
+
+Where an object comes from in the slot walk `+0x2564E`:
+
+| Source | Code | Chosen by |
+|---|---|---|
+| object slot (window value above 7) | `(2012)` table `+0x266F8` | cell type and byte, planes 1 and 2, the building's object list, party position |
+| wall type 5 with a list entry | `+0x27B46` (after the wall itself) | the object list entry; shown from one side |
+
+The **object list** BuildingGen leaves at `(8098,A5)`: u16 count, then
+`{u16 cell, u8 id, u8 flags}`. The game takes the first entry of a cell
+(`+0x26AFE`, `+0x27B68`). Indoor walls of other types draw no object.
+
+**Layers.** `buildings.ts` `renderLayers` draws one window entry at a time,
+from a party position that shows it: an object slot over an all-set and an
+all-clear backdrop (drawn pixels = those equal in both), a wall fitting as the
+difference between the view with and without it. `objects.ts` `layerKey` names
+what a picture depends on; layers are shared per (wall set, building type,
+room), the pair `+0x24EE2` loads object sets for.
+
+**Check** (`verify-objects.ts`, world 0 zone 8, one building each of 3 types,
+200 random poses each): the composer with layers equals the game's full view
+with its libraries running in **600 of 600** (all 3 x 64 x 100 x 6 bits).
+Null controls: without layers 215 equal (the views with no object in sight),
+with the next facing's layers 201. Closed and opened doors are both exported. World 0 zone 2 (3 more types): 600
+of 600 again (without 211, turned 192). Through the exported files and the
+walker's decoders: 400 of 400 on 4 buildings of zone 8 (without layers 132).
+**Export:** `export-objects.ts 0 <zone>` adds to
+`objects-w<W>z<Z>-<set>.json`; so far 15 of zone 8's buildings (13 files,
+24 MB). The buildings file carries each object list (`things`).
+What is **not** independent: the reference uses the same blitter emulation, so
+this proves the layering, not the emulation. The pictures show framed doors,
+lifts and furniture; no comparison with a real machine or screenshot.
+
+Not covered: animation (a door swings open in the game), droids and people,
+and the street's objects.
 
 ### Audio
 - `Samples.BIN`, `Samples0/1.BIN`: u16 count + count × `FORM 8SVX`
@@ -378,8 +431,11 @@ has inside (`+0x5364`).
 **Export.** `export-walker.ts` writes every entrance of world 0, zones 0-8:
 1,030 interiors, 66 wall sets. Two entrances (zone 2 at 5,28; zone 5 at
 32,16) do not finish within 30 million instructions in the harness and are
-left out; the cause is **open**.
+left out; the cause is **open**. A third, world 1 zone 0 at 34,54, generates
+but its indoor view or movement run does not finish: `verify-interior.ts` with
+7 or more buildings per zone stops there (its default is now 6, the count the
+figures above were taken with).
 
 **Not done:** CityGen, PlotGen and BuildingGen are still the game's code run
-at export time; none is ported to TypeScript. Vector objects (which include
-whatever a shut door looks like) are not drawn.
+at export time; none is ported to TypeScript. Vector objects indoors: next
+section but one (§ "Vector objects indoors").

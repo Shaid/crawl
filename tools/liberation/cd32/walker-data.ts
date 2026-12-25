@@ -31,6 +31,9 @@ export function decodeZone(meta: ZoneMeta, j: ZoneJson): CityZone {
 
 export interface BuildingJson {
   x: number; y: number; under: boolean; wall: number; pal: number;
+  /** object layer file of this building (export-objects.ts) */
+  set?: string;
+  things?: Record<number, number>;
   w: number; h: number; layers: number; planes: string;
   start: { x: number; y: number; z: number; facing: number }; locked: number[];
 }

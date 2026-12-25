@@ -41,6 +41,10 @@ view positions (render routine reached from the VGM loader at
 seamlessly; user screenshot for colour.
 
 ## Phase 3 — vector objects (`FORM O3DG`)
+Indoor objects are on screen (2026-12-25) by running the game's code and
+libraries offline and layering the result (data-structure.md "Vector objects
+indoors"). What follows is the decode an own renderer would need; only the
+EXVL record size is established.
 Decode `EXVL`/`PLST`/`VSPR`/`VFTX` against `vector.library`/`tridee.library`
 (small, self-contained). Oracle: closed meshes, symmetric droids/people,
 `.x3d` single-object files as test cases.
