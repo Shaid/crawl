@@ -8,20 +8,20 @@
  * spell goes to (the game's counts and ranges, our lists), the treasure page
  * (share / take) and the log lines. Spells: those of casting.ts, out of the
  * memory or out of items; turning undead. Not ported: the other spells, the
- * clouds, the game speed.
+ * the other clouds (0x1C), the game speed.
  */
 import { hitDiceLimits } from '../recalc.ts';
 import { buildField, muster, placeAll, readTables, type Encounter, type FieldEnv } from '../battlefield.ts';
 import { C, movement, nextActor, prepare, savingThrow, type CombatEnv, type Fighter } from '../combat.ts';
-import { casterLevel, spellRow } from '../camp.ts';
-import { castInFight, chooseSpell, effectWorld, endangersFriends, fits, forget, fallen, rangeOf, COMBAT_SPELLS, type Spellbook } from '../casting.ts';
+import { casterLevel, expireEffects, spellRow } from '../camp.ts';
+import { castInFight, chooseSpell, effectWorld, endangersFriends, fits, forget, fallen, inCloud, effectGone, rangeOf, COMBAT_SPELLS, type Spellbook } from '../casting.ts';
 import { moment as effectsAt, working, type EffectEnv } from '../effects.ts';
 import { endOfRound, settle, AFTER_EFFECTS, type Result } from '../fight.ts';
 import { itemName, recalculate, sheetValues, tooMuch } from '../items.ts';
 import { chooseItem, isScroll, itemSpell, scrollSpells, useItem } from '../itemuse.ts';
 import { monsterEffects, monsterItems, monsterRecord, scale } from '../monsters.ts';
 import * as player from '../player.ts';
-import { footprint, opponents, reachList, sizeOf, readTurnTables, distance, type TurnTables } from '../sight.ts';
+import { footprint, opponents, reachList, sizeOf, readTurnTables, distance, type Cloud, type TurnTables } from '../sight.ts';
 import * as turns from '../turns.ts';
 import { mayTurn, turnUndead } from '../turning.ts';
 import { arm, chooseWeapon } from '../weapon.ts';
@@ -38,6 +38,8 @@ export interface Side extends Character {
 export type Asking = 'turn' | 'move' | 'done' | 'aim' | 'ally' | 'flee' | 'goOn' | 'after' | 'treasure' | 'spell' | 'target' | 'use' | 'scroll';
 
 export interface Fight {
+  /** stinking clouds lying on the field */
+  clouds?: Cloud[];
   /** the game's data the fight runs on (not saved) */
   json?: GameJson;
   who: Side[];
@@ -143,6 +145,7 @@ function environment(f: Fight, json: GameJson, pick: (n: number) => number, word
       x.combat[C.spell] = 0;
       cast(f, json, x, spell, autoTargets(f, json, x, spell), true);
     },
+    clouds: (x) => inCloud(book(f, json), x),
     pick, itemTypes: types, counts, inFight: true, round, surprise: words.surprise, moveBonus: words.moveBonus,
     partyHit: words.partyHit, monsterHit: words.monsterHit, areaHit: words.difficulty, distance: () => 0,
     helpless: (x) => helpless.some((id) => has(x, id)),
@@ -180,6 +183,7 @@ function book(f: Fight, json: GameJson): Spellbook {
   const { data } = fixed(json);
   return {
     env: f.battle.env,
+    field: { ground: f.battle, dungeon: !f.wild, clouds: (f.clouds ??= []), bodies: f.battle.bodies },
     table: spellsOf(json),
     items: (x) => who(f, x).items,
     limits: hitDiceLimits(fromBase64(json.exeData)),
@@ -465,6 +469,7 @@ export function advance(f: Fight): void {
     const x = b.gotAway ? null : nextActor(b.env, f.fighters);
     if (!x) {
       let asked = false;
+      roundPasses(f, f.json!);
       const end = endOfRound(b, () => { asked = true; return false; });
       if (end.dying) say(f, 'A comrade is dying');
       if (end.over) {
@@ -492,6 +497,19 @@ export function advance(f: Fight): void {
   // a guard of ours
   say(f, 'The fight breaks off.');
   finish(f);
+}
+
+/**
+ * The clock step the end of a round begins with (0x1298C: one turn off every
+ * timed effect), and what an effect that ran out leaves behind.
+ */
+function roundPasses(f: Fight, json: GameJson): void {
+  const before = f.who.map((w) => [...w.effects]);
+  expireEffects(f.who, 1, 1);
+  const spells = book(f, json);
+  f.who.forEach((w, i) => {
+    for (const e of before[i]) if (!w.effects.includes(e)) effectGone(spells, f.fighters[i], e);
+  });
 }
 
 function finish(f: Fight): void {
@@ -879,6 +897,7 @@ export function saveFight(f: Fight, members: Character[]): unknown {
     },
     asking: f.asking, actor: f.actor, from: f.from, pending: f.pending, target: f.target, log: f.log,
     result: f.result && { ...f.result, treasure: f.result.treasure.map(toBase64), removed: f.result.removed.map(at) },
+    clouds: (f.clouds ?? []).map((c) => ({ ...c, owner: at(c.owner) })),
     ground: f.ground, ending: f.ending, words: f.words, quick: f.quick, casting: f.casting, reading: f.reading, wild: f.wild,
   };
 }
@@ -913,5 +932,6 @@ export function restoreFight(j: any, json: GameJson, members: Character[], pick:
     bodies: s.bodies.map((d: { who: number; x: number; y: number; tile: number }) => ({ fighter: fighters[d.who], x: d.x, y: d.y, tile: d.tile })),
   });
   b.env.noCount = s.areaNoCount;
+  f.clouds = (j.clouds ?? []).map((c: Omit<Cloud, 'owner'> & { owner: number }) => ({ ...c, owner: fighters[c.owner] }));
   return f;
 }

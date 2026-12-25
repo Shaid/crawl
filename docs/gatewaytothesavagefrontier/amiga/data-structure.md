@@ -1241,3 +1241,48 @@ item names in the fight carried the readied mark.
 choices, one that fights and one that leaves; both work in the remake (leaving
 returns to walking on the same square).
 
+
+## 29. Lightning and the stinking cloud
+
+`casting.ts` (spells 51 and 34, `inCloud`, `endCloud`, the cloud part of
+dispel). Confirmed against the game under Unicorn (`oracle/spells.py`, the
+dungeon battlefield): `vectors/spells.json.gz`, `lightning.json.gz` (400
+bolts among walls), `clouds.json.gz` (150 clouds, then ended or dispelled).
+Null controls: with no wall throwing back, more than 20 bolts differ; with
+the cloud left lying, more than 50 of the 150 differ. Drawing is not
+compared.
+
+Lightning `0x3F33C` -> `0x3EFDC` (one square) and `0x3F0BA` (the run):
+
+- damage is one d6 per caster level; the save is for half;
+- it strikes the aimed square, then runs on away from the caster for a length
+  of 14 (straight step 2, diagonal 3), striking whoever it passes;
+- in a dungeon (area word `0x4BE6` is 1) a wall throws it back once per
+  contact; thrown back within 8 of the caster for the first time, it gets 8
+  more;
+- a creature whose record name begins "SH" is healed by the amount.
+
+Stinking cloud `0x3E1B0`: a 2 x 2 patch of ground `0x1E` (squares that are
+walls or off the field stay as they are), a node on list `A4-0x2962` keeping
+the ground under it, effect `0x28` on the caster for caster-level turns
+(data byte: level + 16 x the cloud's number). Ending that effect (`0x204F6`)
+restores the ground (a body square where one lies) and lays the other clouds
+down again.
+
+Standing in it (`0x1E42C`, also run at each round end and on entering):
+unless effect `0x1F`, `0x20`, `0x6F` or `0x7D` is on, a save against class 0.
+Made: effect `0x1E` for 1 turn (`0x20054`: no spell or attack choice this
+turn, armour bytes `+0x1A0` / `+0x19F` 2 worse, floor `0x32`). Failed:
+effect `0x1F` for 1d4+1 turns (helpless).
+
+Dispel magic (end of `0x3E988`): over the nine squares round the aim, each
+cloud node not yet tried goes by a d100 roll on the two levels; a failed one
+is marked and not tried again.
+
+Round end (`0x14144`) begins with `0x1298C(1, 1)`: one turn off every timed
+effect. The remake had left this out of fights; `remake/fight.ts`
+`roundPasses` now runs it (code: the expiry itself is harnessed, section
+13.1; the wiring is ours). The game clock shown outside is still not advanced
+by fight rounds.
+
+Not ported: the cloud of ground `0x1C` (effect `0x5B`, a level 5 spell).

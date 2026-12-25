@@ -34,8 +34,23 @@ export interface Ground {
   occupancy: Uint8Array;
 }
 
+/** one stinking cloud on the field: its square and the three east and south of it */
+export interface Cloud {
+  owner: Fighter;
+  /** which of its owner's clouds this is */
+  index: number;
+  x: number;
+  y: number;
+  /** the ground under the four squares */
+  saved: number[];
+  /** false: the square took no cloud (a wall, off the field) */
+  on: boolean[];
+  /** dispel magic has failed on it: it is not tried again */
+  held: boolean;
+}
+
 const s8 = (v: number) => (v << 24) >> 24;
-const inField = (x: number, y: number) => x >= 0 && x < FIELD.width && y >= 0 && y < FIELD.height;
+export const inField = (x: number, y: number) => x >= 0 && x < FIELD.width && y >= 0 && y < FIELD.height;
 export const tileAt = (g: Ground, x: number, y: number) => (inField(x, y) ? g.map[y * FIELD.width + x] : 0);
 
 export interface Stepper {

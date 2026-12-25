@@ -3,10 +3,13 @@
  * 0x1F488, adding an effect 0x1F79A and the routines of the level 1 and 2
  * combat spells. Choosing the targets (0x192B2) is the caller's.
  */
+import { oldClassActive } from './script-mem.ts';
+import { FIELD } from './battlefield.ts';
+import { footprint, inField, stepper, type Cloud, type Ground } from './sight.ts';
 import { recalcAfter, recalcStat, strengthen, type Recalc } from './recalc.ts';
 import { heal, casterLevel, duration, makeEffect, spellRow, turnsOf } from './camp.ts';
 import { C, harm, savingThrow, toHit, type CombatEnv, type Fighter } from './combat.ts';
-import { moment, working, type EffectEnv, type EffectWorld, type Working } from './effects.ts';
+import { applyEffect, moment, working, type EffectEnv, type EffectWorld, type Working } from './effects.ts';
 
 export interface Spellbook {
   env: CombatEnv;
@@ -20,6 +23,8 @@ export interface Spellbook {
   adjacent(f: Fighter): number;
   /** recalculate after an attack-roll spell (0x29300) */
   recalc?(f: Fighter): void;
+  /** the field, for what flies across it; `dungeon`: walls throw a bolt back (area word 0x4BE6 is 1) */
+  field?: { ground: Ground; dungeon: boolean; clouds?: Cloud[]; bodies?: readonly { x: number; y: number }[] };
   /** 0x1ED54 and what it needs (recalc.ts): the combatant's items and the class limits */
   items?(f: Fighter): readonly Uint8Array[];
   limits?: Uint8Array;
@@ -74,6 +79,7 @@ export function effectWorld(book: Spellbook, actor: () => Fighter | null, hear: 
       return null;
     },
     target: (f) => book.target?.(f) ?? null,
+    recalc: (f) => book.recalc?.(f),
     add: (f, id, turns, level, ends) => book.setEffects(f, [...book.effects(f), makeEffect(id, turns, level, ends)]),
     kill: (f) => {
       const r = f.record;
@@ -100,16 +106,195 @@ function withAttributes<T>(book: Spellbook, f: Fighter, run: (c: Recalc, limits:
 }
 const NO_LIMITS = new Uint8Array(8).fill(255);
 
-/** 0x1E2C4: one effect off, and the attribute it carried made up again */
-function takeOff(book: Spellbook, f: Fighter, e: Uint8Array): void {
+/** 0x1E2C4: one effect off, and what it carried (an attribute, a cloud) undone */
+export function takeOff(book: Spellbook, f: Fighter, e: Uint8Array): void {
   book.setEffects(f, book.effects(f).filter((x) => x !== e));
+  effectGone(book, f, e);
+}
+
+/** what an effect carried, once it is off the list (taken or run out) */
+export function effectGone(book: Spellbook, f: Fighter, e: Uint8Array): void {
   withAttributes(book, f, (c, limits) => recalcAfter(c, e[0], limits));
+  if (e[0] === 0x28) endCloud(book, f, e);
+}
+
+/**
+ * 0x3EFDC and 0x3F0BA: a bolt of lightning. It strikes where it was aimed, runs
+ * on away from the caster for seven squares, striking whoever it passes, and in
+ * a dungeon comes back off a wall.
+ */
+function bolt(c: Cast, aim: { x: number; y: number }, amount: number): void {
+  const { book, caster, env, w } = c;
+  const field = book.field;
+  if (!field) return;
+  const g = field.ground;
+  const cell = (x: number, y: number) => {
+    const inside = inField(x, y);
+    return { occ: inside ? g.occupancy[y * FIELD.width + x] : 0, tile: inside ? g.map[y * FIELD.width + x] : 0 };
+  };
+  const cost = (tile: number) => g.tables.tiles[tile * 4];
+  /** what is on a square is struck; true: it is a wall that throws the bolt back */
+  const zap = (x: number, y: number, last: number, bounced: boolean) => {
+    const { occ, tile } = cell(x, y);
+    const back = !!tile && cost(tile) === 0xff && field.dungeon && !bounced;
+    if (occ && occ !== last) {
+      const t = g.combatants[occ - 1].fighter;
+      w.kind = 0xc;
+      // a creature whose name begins "SH" (the game's test) is healed by it
+      if (t.record[0] === 0x53 && t.record[1] === 0x48) heal(t.record, amount);
+      else damage(c, t, amount, 2, savingThrow(env, t, 4, 0));
+      w.kind = 0;
+    }
+    return back;
+  };
+  zap(aim.x, aim.y, 0, false);
+  const from = { x: caster.x, y: caster.y };
+  if (from.x === aim.x && from.y === aim.y) return;
+  let { x: ax, y: ay } = aim;
+  let { occ: last, tile } = cell(ax, ay);
+  let occ = last, used = 0, sign = 1, mayStretch = true, bounced = false, left = 14;
+  const s16 = (v: number) => (v << 16) >> 16;
+  while (left > 0) {
+    const tx = s16((ax - from.x) * sign * left + ax), ty = s16((ay - from.y) * sign * left + ay);
+    const line = stepper(g.tables, ax, ay, tx, ty);
+    for (;;) {
+      if (!(line.x === tx && line.y === ty)) {
+        for (;;) {
+          const moved = line.step();
+          ({ occ, tile } = cell(line.x, line.y));
+          if (cost(tile) === 1) bounced = false;
+          if (!moved || (occ && occ !== last) || !tile || cost(tile) > 1 || line.length >= left) break;
+        }
+      }
+      if (!tile) left = 0;
+      bounced = zap(line.x, line.y, last, bounced);
+      last = occ;
+      if (bounced) {
+        ax = line.x;
+        ay = line.y;
+        const home = stepper(g.tables, ax, ay, from.x, from.y);
+        while (home.step());
+        // thrown back close to the caster it goes further
+        if (mayStretch && home.length <= 8) line.length = (line.length + 8) & 0xff;
+        sign = -sign;
+        mayStretch = false;
+        last = 0;
+      }
+      const delta = (line.length - used) & 0xff;
+      left = delta >= left ? 0 : left - delta;
+      used = line.length;
+      if (bounced || !left) break;
+    }
+  }
+}
+
+/** the four squares of a cloud, from its own: here, east, south-east, south */
+const CLOUD_AT: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 1]];
+const CLOUD = 0x1e, BODY = 0x1f, CLOUDING = 0x28;
+
+const squares = (cloud: Cloud) => CLOUD_AT.map(([dx, dy]) => ({ x: cloud.x + dx, y: cloud.y + dy }));
+
+/**
+ * 0x204F6, the end of effect 0x28: its cloud goes, the ground comes back (a
+ * body where one lies) and the other clouds are laid down again.
+ */
+export function endCloud(book: Pick<Spellbook, 'field'>, owner: Fighter, effect: Uint8Array): void {
+  const field = book.field;
+  if (!field?.clouds) return;
+  const at = field.clouds.findIndex((c) => c.owner === owner && c.index === effect[4] >> 4);
+  if (at < 0) return;
+  const map = field.ground.map;
+  const gone = field.clouds[at];
+  squares(gone).forEach((s, k) => {
+    if (!gone.on[k]) return;
+    map[s.y * FIELD.width + s.x] = field.bodies?.some((b) => b.x === s.x && b.y === s.y) ? BODY : gone.saved[k];
+  });
+  field.clouds.splice(at, 1);
+  for (const other of field.clouds) {
+    squares(other).forEach((s, k) => { if (other.on[k]) map[s.y * FIELD.width + s.x] = CLOUD; });
+  }
+}
+
+/**
+ * 0x1E42C: somebody stands in a stinking cloud. A made save leaves them
+ * coughing for the turn, a failed one helpless for 1d4 + 1 rounds.
+ */
+export function inCloud(book: Spellbook, f: Fighter): void {
+  const field = book.field;
+  if (!field || !f.record[0x19b]) return;
+  const under = footprint(field.ground, f, 8);
+  if (under.cloudB) book.unported?.(0x5b);
+  if (!under.cloudA || [0x1f, 0x20, 0x6f, 0x7d].some((e) => has(book, f, e))) return;
+  // whose cloud it is: its moments are judged by them
+  const owner = field.clouds?.find((c) => squares(c).some((s, k) => c.on[k] && s.x === f.x && s.y === f.y))?.owner ?? f;
+  const c = start(book, owner, 34);
+  const saved = savingThrow(c.env, f, 0, 0);
+  const effect = saved ? 0x1e : 0x1f;
+  addEffect(c, f, effect, saved ? 1 : (dice(c.env, 1, 4) + 1) & 0xff, 0xff, 0, 0, saved);
+  if (has(book, f, effect)) applyEffect(c.effects, c.w, effect, f);
+}
+
+/** 0x3E1B0: the cloud laid where it was aimed, and everybody under it */
+function stinkingCloud(c: Cast, aim: { x: number; y: number }): void {
+  const { book, caster } = c;
+  const field = book.field;
+  if (!field?.clouds) return;
+  const g = field.ground, clouds = field.clouds;
+  const level = casterLevel(caster.record, c.id, book.table, book.fromItem);
+  const index = clouds.filter((x) => x.owner === caster).length & 0xff;
+  book.setEffects(caster, [...book.effects(caster), makeEffect(CLOUDING, level, (level + (index << 4)) & 0xff, 1)]);
+  const cloud: Cloud = { owner: caster, index, x: aim.x, y: aim.y, saved: [], on: [], held: false };
+  const stands: number[] = [];
+  clouds.push(cloud);
+  squares(cloud).forEach((s, k) => {
+    const inside = inField(s.x, s.y);
+    const at = s.y * FIELD.width + s.x;
+    let under = inside ? g.map[at] : 0;
+    stands.push(inside ? g.occupancy[at] : 0);
+    cloud.on[k] = under > 0 && g.tables.tiles[under * 4] < 0xff;
+    if (under === CLOUD) {
+      // the ground another cloud keeps for this square
+      for (const other of clouds) {
+        if (other === cloud) continue;
+        squares(other).forEach((o, j) => { if (other.on[j] && o.x === s.x && o.y === s.y && other.saved[j] !== CLOUD) under = other.saved[j]; });
+      }
+    } else if (under === BODY) {
+      const body = field.bodies?.find((b) => b.x === s.x && b.y === s.y) as { tile?: number } | undefined;
+      if (body?.tile !== undefined) under = body.tile;
+    }
+    cloud.saved[k] = under;
+    if (cloud.on[k]) g.map[at] = CLOUD;
+  });
+  for (const n of new Set(stands)) if (n) inCloud(book, g.combatants[n - 1].fighter);
+}
+
+/**
+ * The end of 0x3E988 (dispel magic on the field): each cloud on the nine
+ * squares round the aim may go, by its owner's level against the dispeller's.
+ */
+function dispelClouds(c: Cast, aim: { x: number; y: number }, mine: number): void {
+  const { book, env, caster } = c;
+  const clouds = book.field?.clouds;
+  if (!clouds) return;
+  for (const [dx, dy] of [[0, 0], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]]) {
+    for (const cloud of [...clouds]) {
+      const x = aim.x + dx, y = aim.y + dy;
+      if (book.field!.ground.map[y * FIELD.width + x] !== CLOUD) continue;
+      if (cloud.held || !squares(cloud).some((s, k) => cloud.on[k] && s.x === aim.x + dx && s.y === aim.y + dy)) continue;
+      const r = cloud.owner.record;
+      const theirs = ((oldClassActive(caster.record) ? 1 : 0) * s8(r[0x117]) + s8(r[0x10f])) & 0xff;
+      const chance = (mine > theirs ? (mine - theirs) * 5 + 50 : mine < theirs ? 50 - (theirs - mine) * 2 : 50) & 0xff;
+      if (dice(env, 1, 100) > chance) { cloud.held = true; continue; }
+      const e = book.effects(cloud.owner).find((x) => x[0] === CLOUDING && x[4] >> 4 === cloud.index);
+      if (e) takeOff(book, cloud.owner, e);
+    }
+  }
 }
 
 /** the spells ported here */
 export const COMBAT_SPELLS = new Set([
   1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 29, 30, 32, 33, 38, 42, 44, 45, 47, 48, 49, 50, 52, 53, 54, 55,
-  58, 71, 94, 100, 12, 13, 14, 35, 31, 37, 39, 40, 41, 46,
+  58, 71, 94, 100, 34, 51, 12, 13, 14, 35, 31, 37, 39, 40, 41, 46,
 ]);
 
 const s8 = (v: number) => (v << 24) >> 24;
@@ -185,11 +370,14 @@ function damage(c: Cast, t: Fighter, amount: number, kind: number, saved: boolea
 }
 
 /** 0x1EA6A: what going down ends */
-export function fallen(book: Pick<Spellbook, 'effects' | 'setEffects' | 'lostWhenDown'>, f: Fighter): void {
+export function fallen(book: Pick<Spellbook, 'effects' | 'setEffects' | 'lostWhenDown' | 'field'>, f: Fighter): void {
   for (let i = 1; i < 20; i++) {
     const id = book.lostWhenDown[i];
     const at = book.effects(f).findIndex((e) => e[0] === id);
-    if (at >= 0) book.setEffects(f, book.effects(f).filter((_, k) => k !== at));
+    if (at < 0) continue;
+    const gone = book.effects(f)[at];
+    book.setEffects(f, book.effects(f).filter((_, k) => k !== at));
+    if (id === CLOUDING) endCloud(book, f, gone);
   }
 }
 
@@ -346,6 +534,14 @@ function routine(c: Cast, chosen: Fighter[]): void {
       common(c, list, { level: dice(env, 2, 4), ends: 1 });
       withAttributes(book, caster, (w, limits) => recalcStat(w, 5, limits));
       return;
+    // lightning: a die of six a level, at whoever was aimed at
+    case 51: {
+      const at = chosen[0];
+      if (!at) return;
+      const n = level();
+      bolt(c, at, dice(env, n, 6));
+      return;
+    }
     // dispel magic: every effect that is not for good may go, by the two levels
     case 41: case 46: {
       const mine = level();
@@ -358,12 +554,17 @@ function routine(c: Cast, chosen: Fighter[]): void {
           const theirs = e[4] & 0x0f;
           const chance = (mine > theirs ? (mine - theirs) * 5 + 50 : mine < theirs ? 50 - (theirs - mine) * 2 : 50) & 0xff;
           if (dice(env, 1, 100) > chance) continue;
-          if (e[5] && ![0x0c, 0x0e, 0x26, 0x92].includes(e[0])) book.unported?.(e[0]);
+          if (e[5] && ![0x0c, 0x0e, 0x26, 0x28, 0x92].includes(e[0])) book.unported?.(e[0]);
           takeOff(book, t, e);
           any = true;
         }
         if (any) book.say?.('healed', t);
       }
+      if (chosen.length) dispelClouds(c, chosen[0], mine);
+      return;
+    }
+    case 34: {
+      if (chosen.length) stinkingCloud(c, chosen[0]);
       return;
     }
     case 4: c.w.dice = 1; common(c, list, { damage: dice(env, 1, 8), type: 8 }); return;

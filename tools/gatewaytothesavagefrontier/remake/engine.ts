@@ -1072,7 +1072,7 @@ const coverage = (): CoverageRow[] => [
   { area: 'fight menus, aim list, treasure page, the fight screen’s layout', grade: 'stub', note: 'our own' },
   { area: 'level 1 and 2 combat spells and the computer’s choice of spell', grade: 'harness' },
   { area: 'who a spell goes to (our lists), effects heard in ordinary attacks', grade: 'stub', note: 'our own' },
-  { area: 'other spells, most effect moments, clouds, turning undead, item use', grade: 'open' },
+  { area: 'other spells, most effect moments, the level 5 cloud, turning undead, item use', grade: 'open' },
   { area: 'money, buying, selling, appraising, random treasure, temple services', grade: 'harness' },
   { area: 'shop, temple, vault and treasure menus; the vault kept in the save', grade: 'stub', note: 'our own' },
   { area: 'making a character: tables, dice, ability limits, starting levels, spells and money; who may be added', grade: 'harness' },

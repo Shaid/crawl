@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from unicorn import UC_HOOK_CODE  # noqa: E402
-from ai import RECORDS, RSIZE, COMBAT, CSIZE, World  # noqa: E402
+from ai import AREA, FIELD, H, RECORDS, RSIZE, COMBAT, CSIZE, W, World  # noqa: E402
 from gsf import SYN  # noqa: E402
 
 COMMITTED = 1500
@@ -26,7 +26,7 @@ OUT = Path(__file__).resolve().parent.parent / 'vectors/spells.json.gz'
 PICKER, EFFECTS, HEAP = SYN + 0x33000, SYN + 0x34000, SYN + 0x36000
 SPELLS = [1, 2, 3, 4, 6, 7, 8, 9, 15, 16, 17, 19, 20, 21, 23, 5, 11, 18, 22, 24, 25, 29, 30, 32, 33, 38, 42, 44, 45,
           47, 48, 49, 50, 52, 53, 54, 55, 58, 71, 94, 100,
-          31, 37, 39, 40, 41, 46, 12, 13, 14, 35]
+          31, 37, 39, 40, 41, 46, 12, 13, 14, 35, 51, 34]
 # effects put on made-up fighters: the ones whose handlers the port has, and
 # the immunities the game's monsters carry
 FX = [1, 2, 8, 9, 10, 17, 20, 25, 53, 73, 82, 84, 93, 105, 106, 108, 109, 110, 111, 112, 113, 133,
@@ -34,10 +34,12 @@ FX = [1, 2, 8, 9, 10, 17, 20, 25, 53, 73, 82, 84, 93, 105, 106, 108, 109, 110, 1
 
 
 class Casting(World):
+    bolts = False
+
     def __init__(self):
         super().__init__(player=True)
         g = self.g
-        for at in (0x1D9B6, 0x292BC, 0x2A564, 0x1E2C4, 0x299B0, 0x1EA2C, 0x38F5E, 0x39286):
+        for at in (0x1D9B6, 0x292BC, 0x2A564, 0x1E2C4, 0x299B0, 0x1EA2C, 0x38F5E, 0x39286, 0x1E42C):
             if at in g.stubs:
                 g.uc.hook_del(g.stubs.pop(at))
         for at in (0x29B22, 0x42466, 0x29D7C, 0x40340, 0x2A3BC, 0x39000):
@@ -93,7 +95,7 @@ class Casting(World):
             at = g.r32(at + 6)
         return out
 
-    def case(self, ident):
+    def case(self, ident, then=None):
         g, rnd = self.g, self.r
         v = self.setup()
         n, caster = len(v['f']), v['actor']
@@ -149,6 +151,31 @@ class Casting(World):
         self.chosen = rnd.sample(others, many) if rnd.random() > 0.04 else []
         v['spell'], v['chosen'] = ident, list(self.chosen)
         self.caught = None
+        for off in (0x2962, 0x2952):
+            g.w(self.a4(off), bytes(4))
+        g.w16(AREA + (0x4BE6 - 0x4B00) * 2, 0)
+        if ident == 51:
+            # a dungeon or not; a few whom lightning heals
+            v['dungeon'] = rnd.choice([0, 1, 1, 1, 2])
+            g.w16(AREA + (0x4BE6 - 0x4B00) * 2, v['dungeon'])
+            if self.bolts:
+                # walls all about, for it to come back off
+                v['dungeon'] = rnd.choice([0, 1, 1, 1, 1, 1])
+                g.w16(AREA + (0x4BE6 - 0x4B00) * 2, v['dungeon'])
+                m = bytearray.fromhex(v['map'])
+                taken = {(f['x'] + dx, f['y'] + dy) for f in v['f'] for dx in (0, 1) for dy in (0, 1)}
+                ax, ay = (v['f'][v['chosen'][0]]['x'], v['f'][v['chosen'][0]]['y']) if v['chosen'] else (0, 0)
+                if v['chosen']:
+                    for _ in range(60):
+                        x, y = ax + rnd.randrange(-6, 7), ay + rnd.randrange(-6, 7)
+                        if 0 <= x < W and 0 <= y < H and (x, y) not in taken:
+                            m[y * W + x] = 1
+                g.w(FIELD + 9, bytes(m))
+                v['map'] = m.hex()
+            for i, f in enumerate(v['f']):
+                if rnd.random() < 0.08:
+                    g.w(RECORDS + i * 0x200, b'SH')
+                    f['record'] = bytearray(g.r(RECORDS + i * 0x200, RSIZE)).hex()
         g.w32(self.a4(0x2A1A), RECORDS + caster * 0x200)
         g.w32(self.a4(0x293E), PICKER)
         for off, size in ((0xB36, 4), (0x1A17, 2), (0x1A42, 3), (0xB4E, 4), (0x9F2, 1)):
@@ -156,6 +183,16 @@ class Casting(World):
         self.picks.clear()
         g.calls.clear()
         g.call(0x3CFAA, ('b', ident), ('b', 0), ('b', 1), ('l', SYN + 0x32000), count=20_000_000)
+        if then == 'end':
+            # the cloud's effect taken off the caster
+            g.call(0x1E2C4, ('l', RECORDS + caster * 0x200), ('b', 0x28), ('l', 0), count=20_000_000)
+        elif then:
+            for off, size in ((0xB36, 4), (0x1A42, 3), (0xB4E, 4)):
+                g.w(self.a4(off), bytes(size))
+            g.w32(self.a4(0x2A1A), RECORDS + caster * 0x200)
+            g.call(0x3CFAA, ('b', then), ('b', 0), ('b', 1), ('l', SYN + 0x32000), count=20_000_000)
+        if then:
+            v['then'] = then
         out = self.after(v)
         if self.caught is not None:
             out['caught'] = self.caught
@@ -173,7 +210,30 @@ class Casting(World):
         return out
 
 
+def bolts():
+    """lightning alone, in walled rooms: vectors/lightning.json.gz"""
+    w = Casting()
+    w.bolts = True
+    rows = [w.case(51) for _ in range(400)]
+    out = OUT.parent / 'lightning.json.gz'
+    out.write_bytes(gzip.compress(json.dumps({'casts': rows}, separators=(',', ':')).encode(), mtime=0))
+    print(len(rows), 'bolts;', out.stat().st_size, 'bytes')
+
+
+def clouds():
+    """a cloud laid, then ended or dispelled: vectors/clouds.json.gz"""
+    w = Casting()
+    rows = [w.case(34, ['end', 41, 46][k % 3]) for k in range(150)]
+    out = OUT.parent / 'clouds.json.gz'
+    out.write_bytes(gzip.compress(json.dumps({'casts': rows}, separators=(',', ':')).encode(), mtime=0))
+    print(len(rows), 'clouds;', out.stat().st_size, 'bytes')
+
+
 def main():
+    if 'clouds' in sys.argv:
+        return clouds()
+    if 'bolts' in sys.argv:
+        return bolts()
     w = Casting()
     rows, skipped = [], 0
     for case in range(3000):

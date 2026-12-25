@@ -72,6 +72,8 @@ export interface EffectWorld {
   held(f: Fighter, id: number): Uint8Array | null;
   /** whom the combatant has picked (combat block +0x0C) */
   target(f: Fighter): Fighter | null;
+  /** 0x29300 */
+  recalc?(f: Fighter): void;
   /** 0x1E91A */
   add(f: Fighter, id: number, turns: number, level: number, ends: number): void;
   /** 0x1E1A8 with status 6 */
@@ -206,6 +208,16 @@ function fought(env: EffectEnv, world: EffectWorld, w: Working, id: number, f: F
       const turns = (roll(env, 8) + roll(env, 8)) & 0xff;
       const t = world.target(f);
       if (t && !env.save(t, 0, 0)) world.add(t, 0x34, turns, 0xc, 0);
+      return true;
+    }
+    // coughing in a cloud: no spells for the turn, and easier to hit
+    case 30: {
+      f.combat[1] = 0;
+      f.combat[2] = 0;
+      world.recalc?.(f);
+      const r = f.record;
+      r[0x1a0] = r[0x1a0] > 0x34 ? r[0x1a0] - 2 : 0x32;
+      r[0x19f] = r[0x1a0];
       return true;
     }
     case 28: {
