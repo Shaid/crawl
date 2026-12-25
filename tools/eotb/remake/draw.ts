@@ -18,7 +18,7 @@ import { drawCreation } from './create-render.ts';
 export interface WallSetJson { numTiles: number; palette: [number, number, number][]; tiles: number[][]; /** the tiles in the walls' colours (absent in older extractions) */ wallTiles?: number[][]; vmp: { header: number; backdrop: [number, boolean, boolean][][]; wallTiles: [number, boolean, boolean][][] } }
 export interface WallSet { vcn: VcnData; vmp: VmpData; palette: [number, number, number][] }
 export interface Image { width: number; height: number; data: Uint8ClampedArray }
-export interface Text { x: number; y: number; s: string; light?: boolean }
+export interface Text { x: number; y: number; s: string; light?: boolean; /** greyed: the face's dark blue */ dim?: boolean }
 
 const ref = (t: [number, boolean, boolean]): VmpTileRef => ({ tileIndex: t[0], mirrorX: t[1], zMask: t[2] });
 export const parseWallSet = (j: WallSetJson): WallSet => ({
@@ -124,7 +124,7 @@ export function write(out: Image, set: WallSet, font: Uint8Array, t: Text): void
       }
     }
   };
-  if (t.light) { put(-1, 0, 12); put(0, 1, 12); put(-1, 1, 12); put(0, 0, 15); } else put(0, 0, 12);
+  if (t.light) { put(-1, 0, 12); put(0, 1, 12); put(-1, 1, 12); put(0, 0, 15); } else put(0, 0, t.dim ? 0x87 : 12);
 }
 
 /** the play screen: RGBA 320 x 200 and the lines of text over it */
@@ -166,7 +166,7 @@ export function drawScreen(v: EotbView, set: WallSet, gfx: Gfx, rect: (button: n
     v.members.forEach((m, c) => {
       if (!m || c > 3) return;                           // the screen of a party of four
       const name = rect(18 + c), face = rect(10 + c), hand = rect(14 + c);
-      texts.push({ x: name.x + 2, y: name.y + 1, s: v.swap?.char === c ? v.swap.word : m.name }, { x: face.x, y: face.y + 34, s: `HP ${m.hp}/${m.max}` });
+      texts.push({ x: name.x + 2, y: name.y + 1, s: v.swap?.char === c ? v.swap.word : m.name, ...(v.camp?.window?.dim.includes(c) ? { dim: true } : {}) }, { x: face.x, y: face.y + 34, s: `HP ${m.hp}/${m.max}` });
       portrait(m.portrait, face.x, face.y);
       icon(m.hands[0], hand.x + 8, hand.y);
       icon(m.hands[1], hand.x + 8, hand.y + 16);

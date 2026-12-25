@@ -369,6 +369,12 @@ thief, cleric, mage. It reads the maze and scripts to choose what is worth tryin
 * **Scripts against the original** (*harness*, round 8): every scripted block of levels 1-3 under trigger flags 1, 2, 4,
   8 and 0x40, 1,075 runs of `222e:1da8`: no difference.
 
+* **Round 12:** the search now keeps what it has seen and what it has still to try between runs (`--memory FILE`, in
+  `build/`; `--avoid L:SQUARE`). Level 3: a further wall-click comparison on seven states from it (*harness*), 1,396
+  clicks, 140 changing the maze or the hand, no difference; with the port's hand emptied 27 differ. The search saw 402
+  squares and no way down; a resumed run of 37,656 further tries added none, so what is missing is a kind of action the
+  search does not try, not more of the same (*hypothesis*: it only picks up item types a script asks to see in the hand).
+
 ## 18. Round 10: the creation screens (*harness* unless marked)
 
 `create-draw.ts` ports the screens of unit 6000 as lists of the game's own drawing calls (page copy 29f3:000e, shape
@@ -410,6 +416,6 @@ own drawing calls; pixels are not compared with the running game.
 The colours are set by `6513:0937`; VGA: face `0x84`, light `0x82`, dark `0x87` (*code*). Camp text is FONT8, the
 character page FONT6 (*code*, seen to fit the pictures).
 
-Not from the game: the chequer over the names of those who cannot (the game cuts a shape from a picture page that was
-not traced), the key mark on a member's box, the hours' line during a rest, and `Preferences` / `Game Options`, which
+Not from the game: the names of those who cannot are drawn in dark blue (the game covers them with a shape from a
+picture page that was not traced), the key mark on a member's box, the hours' line during a rest, and `Preferences` / `Game Options`, which
 are drawn and do nothing.

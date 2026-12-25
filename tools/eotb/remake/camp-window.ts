@@ -11,7 +11,7 @@ import type { EotbState } from './engine.ts';
 
 /** a place to click: a line of the window (as the camp's commands number them) or a level of the memorising window */
 export interface CampHit { x: number; y: number; w: number; h: number; line?: number; level?: number }
-export interface CampWindow { ops: draw.CampOp[]; hits: CampHit[] }
+export interface CampWindow { ops: draw.CampOp[]; hits: CampHit[]; /** members whose names are greyed */ dim: number[] }
 
 /** the main menu's buttons for the remake's five lines: rest, memorise, pray, scribe, exit */
 const MAIN = [0, 1, 2, 3, 6];
@@ -23,7 +23,7 @@ export function campWindow(st: EotbState, s: CampScreen, cursor: number, restTit
   const gfx = st.world.gfx;
   if (!gfx?.camp || !gfx.font8) return null;
   const g = st.g, c = draw.campContext(g, gfx.camp, id => gfx.text.messages[id] ?? '', draw.VGA_COLOURS);
-  const hits: CampHit[] = [];
+  const hits: CampHit[] = [], dim: number[] = [];
   const hit = (b: draw.Button | undefined, what: { line?: number; level?: number }) => { if (b) hits.push({ x: b.x, y: b.y, w: b.w, h: b.h, ...what }); };
   const mark = (b: draw.Button | undefined) => { if (b) draw.button(c, b, false, true, true); };
   const row = (i: number, line: number) => hits.push({ x: 6, y: 0x32 + 9 * i, w: 0xa3, h: 9, line });
@@ -36,11 +36,8 @@ export function campWindow(st: EotbState, s: CampScreen, cursor: number, restTit
   } else if (s.at === 'who') {
     const b = draw.menu(c, 3, JOBS[s.job]);
     const out = draw.whoStrangers(g, JOBS[s.job]);
-    // the game greys the names of those who cannot with a shape of its own; the chequer is the remake's
-    for (const n of out) if (g.u8(chr(n) + 1) & 1) {
-      const x = g.u8(0x62f2 + n) * 8, y = g.u8(0x62f8 + n);
-      for (let j = 0; j < 8; j++) for (let i = j & 1; i < 64; i += 2) c.ops.push(['fill', 0, x + i, y + j, x + i, y + j, c.colours.face]);
-    }
+    // the game covers the names of those who cannot with a shape of its own; the remake draws those names at half strength
+    for (const n of out) if (g.u8(chr(n) + 1) & 1) dim.push(n);
     s.members.forEach((n, line) => hit(b.find(k => k.index === 18 + n), { line }));
     const exit = b.find(k => k.index === 17);
     hit(exit, { line: s.members.length });
@@ -73,7 +70,7 @@ export function campWindow(st: EotbState, s: CampScreen, cursor: number, restTit
     draw.box(c, 8, 16, 168, 24, false, false);
     c.ops.push(['text', 0, restTitle, 13, 25, 15, 0]);
   }
-  return { ops: c.ops, hits };
+  return { ops: c.ops, hits, dim };
 }
 
 export const campHitAt = (w: CampWindow, x: number, y: number): CampHit | undefined =>

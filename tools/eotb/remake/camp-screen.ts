@@ -172,6 +172,7 @@ export function actCamp(st: EotbState, c: EotbCmd): void {
         return;
       }
       k = h?.line === undefined ? (c.right ? 'back' : null) : { line: h.line, right: c.right };
+      if (h?.line !== undefined && (s.at === 'memorise' || s.at === 'scribe')) st.cursor = h.line;   // the mark follows the press
     } else {
       const line = campLineAt(c.x, c.y);
       k = line === null ? (c.right ? 'back' : null) : { line, right: c.right };

@@ -4,16 +4,20 @@
  * is itself a playthrough; `verify` plays it again from the start. It reads the maze and the scripts to choose what is
  * worth trying and changes neither. It types no answers to anything.
  *
- *   npx tsx tools/eotb/remake/solver.ts [--seed N] [--to LEVEL] [--nodes N] [--seconds N] [--chains FILE] [--hop] [--trace]
+ *   npx tsx tools/eotb/remake/solver.ts [--seed N] [--to LEVEL] [--nodes N] [--seconds N] [--chains FILE] [--hop] [--memory FILE] [--avoid L:SQUARE,...] [--trace]
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { makeEotb1Engine, type EotbCmd, type EotbState } from './engine.ts';
 import { levelFiles, graphics, meetingData, gameText, readPaks } from './extract.ts';
 import { parseGfx } from './levels.ts';
 import { fileSetFromMap } from '../../remake/engine.ts';
 import { A } from '../rules.ts';
+
+/** what a search of one level keeps between runs: what it has seen and the states it has still to try */
+export interface Memory { level: number; squares: number[]; keys: string[]; tried: [string, number][]; open: { save: string; chain: Action[]; score: number }[] }
 
 /** item records, the item on the pointer, the member records and what this needs of them */
 const ITEMS = 0x8dd0, HAND = 0xfbce, CHAR = 0xf580, CSIZE = 0xf3, INV = 0x77, SLOTS = 27;
@@ -303,20 +307,28 @@ export function makeSolver(dir: string, seed: number) {
   };
 
   /** best-first from `from` until the party stands on a lower level. It lets go of the thread twice a second (a test runner has its own messages to answer); do nothing else with this solver meanwhile */
-  async function descend(from: Uint8Array, maxNodes: number, until: number, trace: boolean, avoid: ReadonlySet<string> = new Set()): Promise<Found> {
+  async function descend(from: Uint8Array, maxNodes: number, until: number, trace: boolean, avoid: ReadonlySet<string> = new Set(), memory?: Partial<Memory>): Promise<Found> {
     st = eng.restore(world, from);
     const level = st.g.u16(A.level);
     interface Node { save: Uint8Array; chain: Action[]; score: number }
-    const seenSquares = new Set<number>(), keys = new Set<string>([key()]), tried = new Map<string, number>();
-    const open: Node[] = [{ save: from, chain: [], score: 0 }];
+    const old = memory?.level === level ? memory : undefined;
+    const seenSquares = new Set<number>(old?.squares), keys = new Set<string>(old?.keys ?? [key()]), tried = new Map<string, number>(old?.tried);
+    const open: Node[] = old?.open ? old.open.map(n => ({ save: new Uint8Array(gunzipSync(Buffer.from(n.save, 'base64'))), chain: n.chain, score: n.score })) : [{ save: from, chain: [], score: 0 }];
+    /** note what there is to go on from, for a later run */
+    const keep = (unfinished?: Node) => {
+      if (!memory) return;
+      if (unfinished) open.unshift(unfinished);
+      Object.assign(memory, { level, squares: [...seenSquares], keys: [...keys], tried: [...tried], open: open.map(n => ({ save: gzipSync(n.save, { level: 1 }).toString('base64'), chain: n.chain, score: n.score })) });
+    };
     let frontier: Found['frontier'];
     let held = Date.now(), nodes = 0, best = '', widest = from, width = 0, wide: Action[] = [];
     while (open.length && nodes < maxNodes && Date.now() < until) {
       open.sort((a, b) => b.score - a.score || a.chain.length - b.chain.length);
       const node = open.shift()!;
       st = eng.restore(world, node.save);
+      let cut = false;
       for (const a of actions()) {
-        if (nodes >= maxNodes || Date.now() >= until) break;
+        if ((cut = nodes >= maxNodes || Date.now() >= until)) break;
         nodes++;
         if (Date.now() - held > 500) { await new Promise<void>(r => setImmediate(r)); held = Date.now(); }
         st = eng.restore(world, node.save);
@@ -324,7 +336,7 @@ export function makeSolver(dir: string, seed: number) {
         for (let i = 0; i < 20 && screens(); i++);
         const chain = [...node.chain, a], now = st.g.u16(A.level);
         // an arrival named in `avoid` (`level:square`) was found to lead nowhere
-        if (now > level && !avoid.has(`${now}:${st.g.u16(A.party)}`)) return { chain, levels: [level, now], nodes, save: eng.save(st), best };
+        if (now > level && !avoid.has(`${now}:${st.g.u16(A.party)}`)) { const save = eng.save(st); keep(node); return { chain, levels: [level, now], nodes, save, best }; }
         if (now !== level) continue;
         const k = key();
         if (keys.has(k)) continue;
@@ -345,7 +357,10 @@ export function makeSolver(dir: string, seed: number) {
           if (trace) console.log(`  node ${nodes}: +${fresh} (${best}) after ${JSON.stringify(a)}`);
         }
       }
+      // a state whose actions were not all tried stays on the list
+      if (cut) { open.unshift(node); break; }
     }
+    keep();
     return { chain: [], levels: [level], nodes, save: null, best: `${best}; ${open.length ? 'budget spent' : 'nothing left to try'}`, stuck: [JSON.stringify(wide), ...edges(widest)], frontier };
   }
 
@@ -398,10 +413,16 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const until = Date.now() + arg('seconds', 80) * 1000, chains: Action[][] = file && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as Action[][] : [];
   let save = s.start(), level = 1;
   if (chains.length) ({ save, level } = s.replay(chains));
+  // `--avoid level:square,...`: arrivals found to lead nowhere
+  const av = process.argv.indexOf('--avoid'), avoid = new Set(av > 0 ? process.argv[av + 1]!.split(',') : []);
   // `--hop`: a search that runs out goes on from its frontier, with what it did to get there kept
   const hop = process.argv.includes('--hop');
+  // `--memory FILE`: the search of the level reached is taken up where the last run left it (FILE is large: keep it in build/)
+  const mi = process.argv.indexOf('--memory'), memFile = mi > 0 ? process.argv[mi + 1]! : '';
+  const memory: Partial<Memory> = memFile && existsSync(memFile) ? JSON.parse(readFileSync(memFile, 'utf8')) as Memory : {};
   while (level < arg('to', 13) && Date.now() < until) {
-    const f = await s.descend(save, arg('nodes', 4000), until, trace);
+    const f = await s.descend(save, arg('nodes', 4000), until, trace, avoid, memFile ? memory : undefined);
+    if (memFile) writeFileSync(memFile, JSON.stringify(memory));
     if (!f.save) {
       console.log(`level ${level}: no way down found (${f.nodes} tries, ${f.best})`);
       if (trace) console.log(f.stuck!.join('\n'));
