@@ -275,6 +275,21 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
     }
   });
 
+  it('a hand holding a thing with nothing to do says so, whichever such use it is', async () => {
+    const world = await engine.load(files, 'dosvga');
+    for (const use of [4, 8, 12, 13, 15, 16]) {
+      const st = engine.newGame(world, 1, { party: 'ready' }), g = st.g;
+      const item = g.u16(CH.records + CH.inventory) || 1;
+      g.w16(CH.records + CH.inventory, item);
+      const type = 0x946e + 16 * g.u8(0x71ca + 14 * item + 4);
+      g.w16(type + 14, use);
+      g.w16(type + 6, 0);                                      // no class is kept from it
+      g.w8(0x1f9a + g.u8(CH.records + 0x22), 0xff);
+      const events = engine.step(st, [{ kind: 'use', member: 0, hand: 0 }]);
+      expect([use, events.map(e => e.type)]).toEqual([use, ['message']]);
+    }
+  });
+
   it('asks for a new party or the saved one, and a made party walks in with its gear', async () => {
     const world = await engine.load(files, 'dosvga');
     const st = engine.newGame(world, 7), at = () => engine.view(st).create?.at;

@@ -5,22 +5,23 @@
  * and then tried on the walls; a conversation is tried with every answer.
  *
  * Debug aids, which a player does not have: the party is the saved or stand-in one (`party: 'ready'`), hit points and
- * food are topped up before every action, and the monsters are taken out. It reads the maze to choose what to try.
+ * food are topped up before every action, and the monsters die at once (and drop what they carry). It reads the maze to choose what to try.
  * Its routes go to `--routes FILE`, which belongs under `build/`; nothing printed tells a way or an answer.
  *
- *   npx tsx tools/eotb2/remake/solver.ts [--seconds N] [--states N] [--seed N] [--warp LEVEL] [--routes FILE] [--saves DIR] [--from SAVE]
+ *   npx tsx tools/eotb2/remake/solver.ts [--seconds N] [--states N] [--seed N] [--warp LEVEL] [--routes FILE] [--saves DIR] [--from SAVE] [--record FILE]
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CH, H } from '../items.ts';
-import { M } from '../monsters.ts';
+import { M, removeMonster } from '../monsters.ts';
 import { extract } from './extract.ts';
 import { makeEotb2Engine, type Eotb2Cmd, type Eotb2State } from './engine.ts';
+import { recorder } from './record.ts';
 import { button, LISTS, listed } from './party-state.ts';
 import { B } from './rules.ts';
-import { S } from './script.ts';
+import { run, S } from './script.ts';
 import { parseGfx, parseLevels } from './shell-entry.ts';
 
 const PACK = 2, PACK_END = 16, FLOOR = [6, 7, 8, 9], UPPER = 57;
@@ -41,6 +42,7 @@ export async function makeExplorer(dir: string, seed: number) {
   /** what stopped a script, said a piece is missing, or went wrong, with how often */
   const met = new Map<string, number>();
   let st!: Eotb2State;
+  const record = recorder(2500);
   const g = () => st.g;
   const here = () => `${g().u16(B.level)}.${g().u16(B.sub)}`;
   const send = (c: Eotb2Cmd | null) => {
@@ -65,8 +67,12 @@ export async function makeExplorer(dir: string, seed: number) {
     }
   };
   const clear = () => {
-    for (let i = 0; i < M.count; i++) { g().w16(M.base + M.size * i + 2, 0); g().w16(M.base + M.size * i + 0xe, 0); }
-    for (let b = 0; b < 1024; b++) g().w8(g().block(b) + 4, g().u8(g().block(b) + 4) & ~7);
+    // each dies as if the party had killed it: it drops what it carries, and squares hear of its going
+    for (let i = 0; i < M.count; i++) {
+      const m = M.base + M.size * i;
+      if (g().s16(m + 0xe) <= 0 || !g().u16(m + 2)) continue;
+      removeMonster(g(), m, (b, f) => { try { run(g(), b, f); } catch { /* a script that would ask is not asked */ } });
+    }
   };
   const doorsMoving = () => [0, 1, 2].some(k => g().u16(B.doors + 3 * k));
   const settle = () => { send(null); for (let i = 0; i < 60 && doorsMoving(); i++) send(null); };
@@ -247,9 +253,9 @@ export async function makeExplorer(dir: string, seed: number) {
   }
 
   return {
-    world, engine, met,
-    newGame(warp?: number) { st = engine.newGame(world, seed, { party: 'ready', ...(warp ? { level: warp } : {}) }); kit = inPack(); return here(); },
-    restore(save: Uint8Array) { st = engine.restore(world, save); return here(); },
+    world, engine, met, record,
+    newGame(warp?: number) { st = engine.newGame(world, seed, { party: 'ready', ...(warp ? { level: warp } : {}) }); kit = inPack(); record.attach(st.g); return here(); },
+    restore(save: Uint8Array) { st = engine.restore(world, save); record.attach(st.g); return here(); },
     walk,
     get state() { return st; },
   };
@@ -298,6 +304,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       queue.push({ level: e.to, save: e.save, from, kinds: e.kinds });
     }
     if (routes) writeFileSync(routes, JSON.stringify({ seed: arg('seed', 1), warp, found }));
+  }
+  const ri = process.argv.indexOf('--record');
+  if (ri > 0) {
+    writeFileSync(process.argv[ri + 1]!, JSON.stringify(x.record.records));
+    console.log(`script runs and wall hits seen ${x.record.runs}, kept ${x.record.records.length} (rules_oracle/replay.py)`);
   }
   console.log(`levels reached: ${[...reached].sort((p, q) => parseFloat(p) - parseFloat(q)).join(' ')}; arrivals not walked: ${queue.length}`);
   for (const [what, n] of x.met) console.log(`${what} x${n}`);

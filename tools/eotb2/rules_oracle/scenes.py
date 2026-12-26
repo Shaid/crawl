@@ -23,13 +23,15 @@ ST.REAL.update({(0x1e24, 0x6e9), (0x1e24, 0x212)})
 
 UNIT = 0x6c80
 JOIN_SCENE, RAISE = 0x6d16c - UNIT * 16, 0x6d835 - UNIT * 16
+MEETINGS = {'join': JOIN_SCENE, 'second': 0x6d1a2 - UNIT * 16, 'third': 0x6d230 - UNIT * 16}
 MENU, NEAR_QUIET = 0x6cc2a, (0x6c9dd, 0x6cb3e, 0x6ca2c)
 # calls of this unit's own scenes into the runtime and the pictures
 ST.SEEN.update({(0x2c9f, 0xaa): ('sound', 1)})
-ST.QUIET.update({(0x1000, 0x7ff2), (0x18d7, 0x657), (0x18d7, 0x505)})
+ST.QUIET.update({(0x1000, 0x7ff2), (0x18d7, 0x657), (0x18d7, 0x4d2)})
+ST.REAL.add((0x18d7, 0x505))                                       # the dice
 NPCS = 0x347a0
 
-answer = [0]
+answer = [0]                                                      # the answers to come, one for each menu
 menus = []
 
 def far_return(uc):                                               # `push cs; call`
@@ -47,7 +49,7 @@ def menu(uc, addr, size, ud):
     sp = far_return(uc)
     base, count = struct.unpack('<HH', uc.mem_read(sp + 4, 4))
     menus.append(count & 0xff)
-    uc.reg_write(UC_X86_REG_AX, answer[0])
+    uc.reg_write(UC_X86_REG_AX, answer[min(len(menus), len(answer)) - 1])
 
 def companions():
     rng, out = random.Random(7), bytearray()
@@ -87,6 +89,7 @@ def case(rng, kind):
         w16(rec + 6, 0xffff if i > 44 else 0xfffe)
     # a few records free for the copies, the companions' items among the others
     for i in (41, 42, 43, 44): w16(0x71ca + 14 * i + 6, pick((0xfffe, 0xfffe, 0xfffe, 0xffff)))
+    w16(0x6dd4, r(4)); w16(0x6962, r(65536)); w16(0x6964, r(65536))
     w16(0x6dd6, pick((0, 0, r(1, 40)))); w8(0x6655, pick((0, 0, 1)))
     w16(0x6e26, pick((0, 0, 4))); w16(0x6e28, 0); w8(0x62a5, 0)
     w8(0xe5c0, 0)
@@ -106,23 +109,23 @@ def main():
     # the portraits' loader, through a pointer in the data segment: a bare far return
     m.uc.mem_write(0x90000, b'\xcb')
     rng, out, failed = random.Random(71), [], {}
-    while len(out) < 240:
-        kind = 'join' if len(out) < 100 else 'raise'
+    while len(out) < 400:
+        kind = ('join', 'raise', 'second', 'third')[0 if len(out) < 100 else 1 if len(out) < 240 else 2 if len(out) < 320 else 3]
         mem = case(rng, kind)
-        answer[0] = rng.randrange(2) if kind == 'join' else rng.randrange(4)
+        answer[:] = [rng.randrange(4)] if kind == 'raise' else [rng.randrange(2), rng.randrange(2)]
         del menus[:]
         pokes = dict(mem)
         for o in (0x6592,):
             pokes.update({o: 0, o + 1: 0, o + 2: 0x00, o + 3: 0x90})
         try:
-            res = m.call(ST.MM.runs(pokes), (UNIT, JOIN_SCENE if kind == 'join' else RAISE), [])
+            res = m.call(ST.MM.runs(pokes), (UNIT, RAISE if kind == 'raise' else MEETINGS[kind]), [])
         except Exception as e:
             failed[str(e)] = failed.get(str(e), 0) + 1
             continue
         if res is None or (kind == 'raise' and answer[0] >= menus[0]):
             failed[kind] = failed.get(kind, 0) + 1
             continue
-        out.append(dict(mem=ST.MM.runs(mem), kind=kind, answer=answer[0], menus=list(menus), written=res))
+        out.append(dict(mem=ST.MM.runs(mem), kind=kind, answer=answer[0], answers=list(answer), menus=list(menus), written=res))
     with gzip.GzipFile(os.path.join(HERE, 'vectors', 'scenes.json.gz'), 'w', mtime=0) as f:
         f.write(json.dumps(dict(npcs=list(npcs), cases=out), separators=(',', ':')).encode())
     print('vectors', len(out), 'dropped', failed, 'unmodelled', sorted(m.unknown))

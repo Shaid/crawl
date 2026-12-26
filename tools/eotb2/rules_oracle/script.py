@@ -22,7 +22,7 @@ REAL = {(0x1e24, 5), (0x1e24, 0x12f), (0x1e24, 0x91), (0x1e24, 0x869), (0x18d7, 
         # the item pointer: read, store, put
         (0x1e24, 0x352), (0x1e24, 0x37c), (0x18ae, 0x197)}
 REAL |= {(0x1e24, 0x6e9), (0x1e24, 0x1be), (0x1e24, 0xbbc), (0x1e24, 0x148),     # is a member there; rings; who carries
-         (0x20e2, 0x2afb)}                                                     # what a death clears
+         (0x20e2, 0x2afb), (0x20e2, 0x84a)}                                    # what a death clears; a spell let fly
 REAL_SEG = (0x1cbe, 0x1f55, 0x1b54, 0x1997, 0x2a68)            # the item lists; members; class tables; monsters; distance
 ASK, SAY = (0x3af4, 0xac), (0x3af4, 0x2f)                     # the two dialogue screens
 # calls recorded in a vector: name and how many argument words say something
@@ -363,6 +363,13 @@ def case(rng):
     put_tables(w8, w16)
     put_members(rng, w8, w16)
     put_monsters(rng, w8, w16, blocks)
+    for i in range(40):                                           # a made-up launch table: spell, range, flags, kind
+        for k, v in enumerate((rng.randrange(30), rng.randrange(1, 12), rng.randrange(4), rng.randrange(16))):
+            w8(0x2558 + 4 * i + k, v)
+    for i in range(12):
+        w8(0x5a9d + i, rng.randrange(4))
+    for i in range(10):                                           # some things already fly
+        w8(0xcc5c + 18 * i, rng.choice([0, 0, 0, 1]))
     main = blocks[2]
     party, dr = rng.choice([blocks[3], main, rng.randrange(1024)]), rng.randrange(4)
     CASE['level'] = rng.randrange(1, 17)
@@ -458,7 +465,8 @@ def load_items(loader, level):
 def state_of(mem, read):
     block = lambda b: mem[0xa360 + 10 * b:0xa360 + 10 * b + 10]
     return b''.join(block(b)[:8] for b in range(1024)) + b''.join(
-        read(o, n) for o, n in ((0x6dd2, 4), (0x6de2, 0x48), (0x71ca, 8400), (0x6dd6, 2), (0x6e2a, 900)))
+        read(o, n) for o, n in ((0x6dd2, 4), (0x6de2, 0x48), (0x71ca, 8400), (0x6dd6, 2), (0x6e2a, 900),
+                                *((0xcc5c + 18 * i, 14) for i in range(10))))       # the flights but for their far pointers
 
 def seed_flags(flags16):
     mask = ((flags16 & 0xfff8) >> 3) | 0xe0

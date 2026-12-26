@@ -34,6 +34,8 @@ export class Game2 extends Game {
   constructor(host: Host, d: Uint8Array = new Uint8Array(0x10000)) { super(host, d, EOB2_PROFILE); }
   /** set by a front end: a script that reaches something not ported ends there and says what (else it throws) */
   onStop?: (what: string) => void;
+  /** for comparing play with the program: told before a script run or a hit on a wall, and again when it has ended */
+  tap?: (kind: 'script' | 'wall', block: number, arg: number) => () => void;
   /** the program's image past its data segment (segment as in the file): the spell table, for what flies */
   far?: (segment: number, offset: number) => number;
   /** the number of the spell taking effect: a register the area routine reads without setting it */
@@ -180,18 +182,20 @@ export class Game2 extends Game {
     if (!type) return 0;
     const mask = ((this.u16(this.block(b) + 4) & 0xf8) >> 3) | 0xe0;
     if (!(this.u16(B.clickFlags) & mask) || type < 1) return 0;
+    const ended = this.tap?.('wall', b, dir);
     const r = this.handle(type, b, side, run);
     this.w16(B.clickFlags, 0);
     this.w8(B.redraw, 1);
+    if (r) ended?.();                            // a press that missed the thing changes nothing: not compared
     return r;
   }
   /** the handlers of the table at DS:5A75 that are ported: door button (1), switches (2-4, 8), stuck door (6), 7 and 9 */
   private handle(type: number, block: number, side: number, run: Run): number {
     const flags = this.u16(B.clickFlags);
-    const script = (delta: number) => {
+    const script = (delta: number, ran = this.u16(B.clickFlags)) => {
       if (!this.call('hit', this.s8(B.wallShape + this.wallAt(block, side)))) return 0;   // 0x24FC8
       if (delta) { this.bump(this.block(block) + side, delta); this.w8(B.redraw, 1); }
-      run(block, this.u16(B.clickFlags));
+      run(block, ran);
       return 1;
     };
     const stuck = () => {                                        // 0x258CD
@@ -206,7 +210,7 @@ export class Game2 extends Game {
         this.toggleDoor(block);
         this.call('sound', 6);
         return 1;
-      case 2: case 8: return script(0);
+      case 2: case 8: return script(0, 0x40);                    // 0x25649 hands the script 0x40, whatever hit
       case 3: return script(1);
       case 4: return script(-1);
       case 6: return stuck();

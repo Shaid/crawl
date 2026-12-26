@@ -187,6 +187,20 @@ walks were not compared with `START.EXE`; the comparison of every scripted squar
 Of the scenes that stopped scripts, those met on the way are ported: a companion asking to join, and raising the dead
 (game-rules section 30).
 
+## Round 17: scripted spells, switches, and play compared with the program (2026-12-26)
+
+- Spells cast by a script are let fly; wall switches of types 2 and 8 hand their script 0x40 (a fault: thrown things did
+  not set them off); the hand uses with nothing to do print their line (game-rules section 31).
+- The explorer's monsters now die and drop what they carry, where before they vanished with it.
+- `solver.ts --record FILE` and `rules_oracle/replay.py` run the script runs and wall hits of a walk again in
+  `START.EXE`: no difference on the walks tried.
+- The three companions' meetings (script instruction 0xE6, kinds 0 to 2) are ported.
+- Level 2 has more than one way in. One leads to a small room where the actions tried leave the same state in the
+  program as in the port and no script found from there changes its walls; what the program expects of the player
+  there is not established. The level's main part is walked (138 squares, states left untried).
+- From a new game the explorer reaches levels 4, 1, 5, 6 and 2, and no further: a key for a level 6 lock lies where it
+  cannot yet get.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

@@ -5,7 +5,8 @@
  * acts on them is stepped over and reported (`skip:` host calls); one that asks about them, or the player, throws
  * `Unported`, which ends the script.
  */
-import { scriptThrow, turnFlying } from '../flight.ts';
+import { launchSpell } from '../burst.ts';
+import { F, scriptThrow, turnFlying } from '../flight.ts';
 import { count, H, moveItems, scriptCreate, scriptDelete, scriptIdentify, takeFromParty } from '../items.ts';
 import { allWarded, anyOfClass, anyOfRace, awardExperience, carrying, hasPortrait, heal, partySize, strike } from '../member.ts';
 import { countType, createMonster, markMonster, moveMonsters } from '../monsters.ts';
@@ -269,7 +270,13 @@ function step(g: Game2, p: Cursor, op: number): void {
       return;
     }
     case -23: {                                                  // an item (or a spell) is let fly
-      if (p.u8() === 0xdf) { p.skip(6); skip(g, 'a script casts a spell'); return; }
+      if (p.u8() === 0xdf) {                                     // 0x25E61: a spell of the launch table, cast by nobody
+        const spell = p.s8();
+        p.skip(1);
+        const block = p.u16(), dir = p.s8(), quarter = p.s8();
+        launchSpell(g, -1, spell, block, g.s8(F.scriptFrom + 2 * dir + quarter), dir);
+        return;
+      }
       const proto = p.s8();
       p.skip(1);
       const block = p.u16(), dir = p.s8();
@@ -285,7 +292,7 @@ function step(g: Game2, p: Cursor, op: number): void {
     case -25: scriptIdentify(g, p.u16()); return;
     case -26: {                                                  // conversations the program holds itself
       const kind = p.u8();
-      if (kind === 0) g.call('scene.join');                       // a companion asks to join (`../scenes.ts`)
+      if (kind <= 2) g.call('scene.meeting', kind);               // companions met (`../scenes.ts`)
       else if (kind === 0xff) skip(g, 'a sequence is shown');    // 0x695A1 writes nothing of the game's (read, not run)
       else stop(`a special scene (E6 kind ${kind})`);
       return;
@@ -318,6 +325,7 @@ export function run(g: Game2, block: number, flags: number, limit = 100_000): vo
   const rec = g.block(block), start = g.u16(rec + 8);
   if (!start) return;
   if (!(flags & (((g.u16(rec + 4) & 0xfff8) >> 3) | 0xe0))) return;
+  const ended = g.tap?.('script', block, flags);
   g.w8(S.answer, 0);
   g.w16(S.block, block);
   g.w16(S.trigger, flags);
@@ -331,6 +339,7 @@ export function run(g: Game2, block: number, flags: number, limit = 100_000): vo
       const op = p.s8();
       if (op < 0 && op > -31) step(g, p, op);
     } while (!g.u8(S.abort) && !g.u16(S.moved));
+    ended?.();
   } catch (e) {
     if (!(e instanceof Unported) || !g.onStop) throw e;
     g.onStop(e.message);

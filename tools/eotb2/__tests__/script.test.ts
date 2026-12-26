@@ -37,7 +37,8 @@ function play(v: Vector, script = Uint8Array.from(Buffer.from(v.script, 'hex')))
   g.names = v.names;
   run(g, v.block, v.flags);
   if (JSON.stringify(calls) !== JSON.stringify(v.calls)) return `calls ${JSON.stringify(calls)} for ${JSON.stringify(v.calls)}`;
-  const at = g.d.findIndex((c, i) => c !== expected[i]);
+  // bytes 14 to 17 of a flying record are the far pointer to its routine, which the port keeps as a number
+  const at = g.d.findIndex((c, i) => c !== expected[i] && !(i >= 0xcc5c && i < 0xcc5c + 180 && (i - 0xcc5c) % 18 >= 14));
   return at < 0 ? null : `byte ${at.toString(16)}: ${g.d[at]} for ${expected[at]} (script ${v.script.slice(28)})`;
 }
 const safe = (f: () => string | null) => { try { return f(); } catch (e) { return String(e); } };
@@ -51,6 +52,13 @@ describe('EOB2 script interpreter equals START.EXE', () => {
     expect(all.filter(stops).length).toBeLessThan(10);
     const wrong = all.filter(r => r !== null && !stops(r));
     expect([wrong.length, wrong.slice(0, 3)]).toEqual([0, []]);
+  });
+  it('made-up scripts let spells fly, and a port that lets none is caught', () => {
+    // a spell let fly shows as a flying record of the second sort (2) newly written
+    const cast = vectors.filter(v => v.writes.some(([o, h]) => o <= 0xcc5c + 162 && o >= 0xcc5c && (o - 0xcc5c) % 18 === 0 && h.startsWith('02')));
+    console.log(`made-up scripts that let a spell fly: ${cast.length}`);
+    expect(cast.length).toBeGreaterThan(20);
+    for (const v of cast) expect(safe(() => play(v, Uint8Array.from(Buffer.from(v.script, 'hex'), (b, i) => (i < 14 ? b : b === 0xdf ? 0xea : b))))).not.toBeNull();
   });
   it('null control: scripts with their set and clear flag instructions exchanged are caught', () => {
     const swapped = (v: Vector) => Uint8Array.from(Buffer.from(v.script, 'hex'), (b, i) => (i < 14 ? b : b === 0xf7 ? 0xf5 : b === 0xf5 ? 0xf7 : b));
@@ -95,7 +103,8 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 level scripts equal 
         }
         const block = (i: number) => { const at = g.block(i); return [...g.d.subarray(at, at + 8)]; };
         const state = Uint8Array.from([...Array.from({ length: 1024 }, (_, i) => block(i)).flat(), ...g.d.subarray(B.party, B.party + 4), ...g.d.subarray(S.levelFlags, S.levelFlags + 0x48),
-          ...g.d.subarray(B.items, B.items + 8400), ...g.d.subarray(H.hand, H.hand + 2), ...g.d.subarray(M.base, M.base + M.size * M.count), ...g.d.subarray(0xe608, 0xe608 + 6 * 0x159)]);
+          ...g.d.subarray(B.items, B.items + 8400), ...g.d.subarray(H.hand, H.hand + 2), ...g.d.subarray(M.base, M.base + M.size * M.count),
+          ...Array.from({ length: 10 }, (_, i) => [...g.d.subarray(0xcc5c + 18 * i, 0xcc5c + 18 * i + 14)]).flat(), ...g.d.subarray(0xe608, 0xe608 + 6 * 0x159)]);
         if (createHash('sha256').update(state).digest('hex').slice(0, 16) === sha) same++;
         else wrong.push(`${level}:${b}`);
       }

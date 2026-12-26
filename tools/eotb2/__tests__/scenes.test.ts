@@ -3,10 +3,11 @@ import { readFileSync } from 'node:fs';
 import { join as path } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { ABORT, join, raise, raiseOffers } from '../scenes.ts';
+import { ABORT, meeting, raise, raiseOffers } from '../scenes.ts';
 import { Game2 } from '../remake/rules.ts';
 
-type Vector = { mem: [number, number[]][]; kind: 'join' | 'raise'; answer: number; menus: number[]; written: [number, number][] };
+type Vector = { mem: [number, number[]][]; kind: 'join' | 'raise' | 'second' | 'third'; answer: number; answers: number[]; menus: number[]; written: [number, number][] };
+const KIND = { join: 0, second: 1, third: 2 };
 const { npcs, cases } = JSON.parse(gunzipSync(readFileSync(path(import.meta.dirname, '../rules_oracle/vectors/scenes.json.gz'))).toString()) as { npcs: number[]; cases: Vector[] };
 const far = (_segment: number, offset: number) => npcs[offset] ?? 0;
 
@@ -14,9 +15,10 @@ function play(v: Vector, spoil = false): string | null {
   const g = new Game2({ call: (name: string) => { if (name === 'item.picked') return 0; return 0; } });
   for (const [o, b] of v.mem) g.d.set(b, o);
   const before = g.d.slice();
-  if (v.kind === 'join') {
-    // the first answer takes the companion in and marks the flag, the other changes nothing
-    if (v.answer === (spoil ? 1 : 0)) { join(g, far, 0); g.w16(0x6e26, g.u16(0x6e26) | 0x40); }
+  if (v.kind !== 'raise') {
+    let asked = 0;
+    meeting(g, far, KIND[v.kind], { ask: () => 1 + (v.answers[Math.min(asked++, v.answers.length - 1)]! ^ (spoil ? 1 : 0)), show: () => {}, full: () => {} });
+    if (asked !== v.menus.length) return `menus ${asked} for ${v.menus.length}`;
   } else {
     const offers = raiseOffers(g, far, 'ABORT');
     if (offers.length !== v.menus[0]) return `offers ${offers.length} for ${v.menus[0]}`;
@@ -32,15 +34,16 @@ function play(v: Vector, spoil = false): string | null {
 }
 
 describe('the scenes that change the party', () => {
-  for (const kind of ['join', 'raise'] as const) {
+  for (const kind of ['join', 'second', 'third', 'raise'] as const) {
     const these = cases.filter(v => v.kind === kind);
     it(`${kind}: ${these.length} made-up states equal the program`, () => {
       for (const [i, v] of these.entries()) expect(play(v), `case ${i}`).toBeNull();
     });
     it(`${kind}: the wrong choice does not pass`, () => {
-      const chosen = these.filter(v => (kind === 'join' ? v.answer === 0 : v.answer < v.menus[0]! - 1));
+      // where the first answer changes something: the second meeting's refusal and the third's turn always do
+      const chosen = these.filter(v => (kind === 'raise' ? v.answer < v.menus[0]! - 1 : kind === 'join' ? v.answer === 0 : true));
       expect(chosen.length).toBeGreaterThan(20);
-      expect(chosen.filter(v => play(v, true) !== null).length).toBeGreaterThan(chosen.length * 0.9);
+      expect(chosen.filter(v => play(v, true) !== null).length).toBeGreaterThan(chosen.length * (kind === 'third' ? 0.7 : 0.9));
     });
   }
 });

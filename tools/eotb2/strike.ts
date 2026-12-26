@@ -240,7 +240,9 @@ export function useHand(g: Game2, c: number, hand: number, run: Run): void {
   if (!canUse(g, item, c)) { g.call('print', (m + 2) & 0xffff); g.call('print', 0x3951); return; }
   if (!item && h === -1) return;
   const use = g.u16(typeAt(kindOf(g, item)) + 14) & 0x7f;
-  if (use === 0) g.call('print', 0x396a);
+  if (use === 0 || use === 16) g.call('print', 0x396a);
+  else if (use === 4 || use === 8 || use === 12 || use === 13 || use === 15) g.call('print', 0x3993);    // the switch at 0x1DE89
+  else if (use === 17) { /* nothing */ }
   else if (use <= 3) { if (!g.u8(P.view)) attack(g, c, hand, item, run); }
   else g.call('item.other', c, hand, use);
   // what a hand does is shown to the wall ahead (a blade only from the front): its script runs with flag 0x100

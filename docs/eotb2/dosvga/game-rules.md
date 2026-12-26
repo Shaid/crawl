@@ -637,13 +637,35 @@ that path is not ported.
 **Instruction 0xE6** (`0x6D3AE`): kind 0 to 2 are conversations of the program's own, 0xFF and 0xFE are longer
 sequences. Kind 0 (`0x6D16C`): a companion asks to join; on yes the first companion joins and the global flag 0x40 is
 set (harness for what changes; which texts are shown, 1 to 3 of `TEXT.DAT`, is code grade). Kind 0xFF (`0x695A1`) is
-stepped over: a read of its writes found nothing of the game's (read, not run). Kinds 1, 2 and 0xFE still end a script.
+stepped over: a read of its writes found nothing of the game's (read, not run). Kind 0xFE still ends a script.
+
+Kinds 1 (`0x6D1A2`) and 2 (`0x6D230`) are meetings of the same shape (harness for what changes; texts code grade). Each
+opens with a question of the program's. Kind 1: one answer leads to the second companion asking to join, the other sets
+global flag 0x20. Kind 2: one answer rolls one die of two sides and either shows a line or has the third companion ask
+to join, then sets flag 8; the other turns the party north.
 
 **Instruction 0xE2 kind 3** (`0x6D835`): raising the dead. The list holds the members at exactly -10 hit points, the
 bones carried (named from the companion's record) and a line that calls it off. A dead member gets 1 hit point; bones
 bring the companion in as above (harness).
 
-Of the scripted squares of section 6: 1025 equal, 4 stop (0xE6 kinds 1 and 2, 0xE2 kinds 1 and 4), none differ.
+Of the scripted squares of section 6: the four that stopped on 2026-12-26 are down to 0xE2 kinds 1 and 4; none differ.
 
-**Met in play, not ported.** A script that casts a spell is stepped over (met often on file levels 7 and 11).
+## 31. Spells cast by a script, wall switches, the other hand uses (2026-12-26)
+
+**A spell cast by a script** (instruction 0xE9 with 0xDF, `0x25E61`): spell, a skipped byte, block, direction, a
+quarter. The quarter goes through the table `DS:5A9D` (four per direction) and the spell of the launch table is let fly
+by nobody (`0x2166A`). Harness: made-up scripts, and the scripted squares of section 6, whose comparison now includes
+the ten flying records (without their far pointers).
+
+**Wall switches.** The handlers of types 2 and 8 (`0x25649`) hand the square's script the value 0x40, whatever hit the
+switch. Types 3, 4 (`0x25693`, `0x256F1`), 7 and 9 (`0x25924`) hand on the value that hit. The port handed it on for
+types 2 and 8 too, so a thrown thing on such a switch did not do what a hand does.
+
+**Hand uses** (switch at `0x1DE29`): 0 and 16 print the string at `DS:396A`; 4, 8, 12, 13 and 15 that at `DS:3993`; 17
+does nothing. Code grade.
+
+**Play compared with the program.** `remake/record.ts` keeps each script run and wall hit of play with the state before
+and after; `rules_oracle/replay.py` runs the same with `START.EXE`'s routines from that state. Explorer walks
+(`remake/solver.ts --record`), up to 2,500 distinct runs each: no difference. Presses beside a thing are left out, since
+the replay answers every rectangle test with yes (those tests have their own vectors).
 

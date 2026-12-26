@@ -119,3 +119,37 @@ export function raise(g: Game2, far: Far, code: number): boolean {
   if (code >= 0) { g.w8(at(code) + 0x1b, 1); g.w8(at(code) + 0x1c, 0); return true; }
   return join(g, far, -code - 1);
 }
+
+/** what a conversation of the program's puts on screen: a numbered text of TEXT.DAT, with two answers or with none */
+export interface Talking {
+  /** the answer from 1; `labels` is where the data segment keeps the two buttons' words */
+  ask(text: number, labels: number): number;
+  show(text: number): void;
+  /** the party is too full for the companion: whom to drop is not ported */
+  full(): void;
+}
+const YES_NO = 0x146e;
+const mark = (g: Game2, bit: number) => g.w16(0x6e26, g.u16(0x6e26) | bit);
+
+/** 0x6D054: companion `npc` asks to join; true when the answer was yes (also with no room left) */
+function companion(g: Game2, far: Far, ui: Talking, npc: number, question: number, yes: number, no: number): boolean {
+  if (ui.ask(question, YES_NO) !== 1) { ui.show(no); return false; }
+  ui.show(yes);
+  if (!join(g, far, npc)) ui.full();
+  return true;
+}
+
+/** instruction 0xE6, kinds 0 to 2 (0x6D2CB: 0x6D16C, 0x6D1A2, 0x6D230) */
+export function meeting(g: Game2, far: Far, kind: number, ui: Talking): void {
+  if (kind === 0) {
+    if (companion(g, far, ui, 0, 1, 3, 2)) mark(g, 0x40);
+  } else if (kind === 1) {
+    if (ui.ask(4, 0x14a7) === 1) companion(g, far, ui, 1, 5, 6, 7);
+    else mark(g, 0x20);
+  } else if (ui.ask(8, 0x14af) === 1) {
+    if (g.roll(1, 2, -1)) ui.show(9);
+    else companion(g, far, ui, 2, 0x66, 0x67, 0x68);
+    mark(g, 8);
+  } else g.w16(0x6dd4, 0);                                        // turned away: the party faces north
+}
+

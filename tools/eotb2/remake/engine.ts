@@ -8,7 +8,7 @@ import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { monsterCast } from '../burst.ts';
 import { expireForces } from '../near.ts';
 import { useThing } from '../use.ts';
-import { join, raise, raiseOffers } from '../scenes.ts';
+import { meeting, raise, raiseOffers } from '../scenes.ts';
 import { farReader, readDataSegment, readStart } from './exe.ts';
 import { bookButton, button, handUnder, held, memberButton, newParty, panelCalls, pressParty, screenBytes } from './party-state.ts';
 import { bookLine, bookPage, bookTab, chooseTarget, closeBook, endSpell, openBook, BOOK, SAY as SPELL_SAY } from '../spells.ts';
@@ -201,16 +201,14 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       call: (name, args) => {
         // messages in the user's own words: a script's, and the program's for a door that will not give (DS:5BD2)
         if (name === 'print' && args[1] === 1) say(text(st.g.script, args[0]!));
-        else if (name === 'scene.join') {
-          // 0x6D16C: the question (texts 1 to 3 of TEXT.DAT, yes and no from the program's strings), then the first
-          // companion joins and a mark is set for the scripts, or not
+        else if (name === 'scene.meeting') {
+          // texts of TEXT.DAT, answers from the program's strings
           const word = (at: number) => cstr(world.ds, world.ds[at]! | (world.ds[at + 1]! << 8));
-          const yes = ask(talkLine(world.talkText, 1), [word(0x146e), word(0x1472)]) === 1;
-          page({ text: talkLine(world.talkText, yes ? 3 : 2), answers: [cstr(world.ds, 0x15f3)] });
-          if (yes) {
-            if (!join(st.g, world.far, 0)) skipped('choosing whom to drop for a companion is not in the remake yet');
-            st.g.w16(S.globalFlags, st.g.u16(S.globalFlags) | 0x40);
-          }
+          const show = (n: number) => page({ text: talkLine(world.talkText, n), answers: [cstr(world.ds, 0x15f3)] });
+          meeting(st.g, world.far, args[0]!, {
+            ask: (n, at) => ask(talkLine(world.talkText, n), [word(at), word(at + 4)]), show,
+            full: () => skipped('choosing whom to drop for a companion is not in the remake yet'),
+          });
         } else if (name === 'scene.raise') {                          // 0x6D835
           const offers = raiseOffers(st.g, world.far, cstr(world.ds, 0x1661));
           const chosen = offers[ask('', offers.map(o => o.name)) - 1]!;
@@ -234,7 +232,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
           special(st.g, c, mask);
           if (st.g.u8(CH.records + CH.size * c + 1) !== was) st.events.push({ type: 'message', text: `${memberName(st, c)}: ${['poisoned', 'paralysed', 'turned to stone'][Object.keys(TOUCH).indexOf(String(mask))]}.` });
         } else if (name === 'script') run(st.g, args[0]!, args[1]!);
-        else if (name === 'print' && [0x5571, 0x3951, 0x396a, 0x5d31, 0x3146].includes(args[0]!)) say(text(world.ds, args[0]!).replace(/[\r\n]+/g, ' ').trim());
+        else if (name === 'print' && [0x5571, 0x3951, 0x396a, 0x5d31, 0x3146, 0x3993].includes(args[0]!)) say(text(world.ds, args[0]!).replace(/[\r\n]+/g, ' ').trim());
         else if (name === 'item.other') {
           // 0x1DE5B: a mage's book (5) or a priest's symbol (6) used on the party panel opens the spell book; scrolls,
           // wands, potions and the like are `use.ts`
