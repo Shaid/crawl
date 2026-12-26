@@ -56,6 +56,7 @@
     "mm2:pcgfx": "npx tsx tools/mm2/decode-pc-graphics.ts data/mm2/dosega",
     "mm3:dos": "python3 scripts/extract_mm3_dos.py",
     "mm3:amiga": "python3 scripts/extract_mm3_amiga.py",
+    "mm3:extract": "python3 tools/mm3/remake/extract.py",
     "ishar:inventory": "npx tsx tools/ishar/amigaaga/inventory.ts",
     "ishar2:inventory": "npx tsx tools/ishar2/amigaaga/inventory.ts",
     "ishar3:inventory": "npx tsx tools/ishar3/amigaaga/inventory.ts",

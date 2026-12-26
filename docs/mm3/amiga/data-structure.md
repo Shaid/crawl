@@ -98,6 +98,14 @@ Python ring semantics. Structural invariant for reference: every LZ
 entry also consumes exactly `size-8` input bytes and produces exactly the
 declared output size (552/553 with the raw entry excluded).
 
+## `mm3.cur` inside `global.cc` — confirmed (2026-12-26)
+
+The entry of `global.cc` with key `0x27E1` (208,919 bytes unpacked) is itself a directory of 241 entries in the same
+10-byte format: the game's current-game archive. `maze%02u.dat` x106 (832 bytes), `maze%02u.bin` x66, `.evt`,
+`maze.pty` (918 bytes), `maze.chr` (30 x 304), `maze.nam` (31 bytes). Reader: `tools/mm3/remake/current.py`; use
+`game-rules.md` 21.4. Wall-sheet cells are raw bitplanes: a mask plane and 5 colour planes, or one mask row for all
+lines and 5 planes (`tools/mm3/remake/extract.py`).
+
 ## Screens — 320×200 5-plane (32-colour) — confirmed
 
 40000-byte payloads (13 across the corpus) are 5 sequential bitplanes of

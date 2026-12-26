@@ -1,0 +1,118 @@
+/**
+ * The indoor 3-D view of Might & Magic III (Amiga): the wall sampler `OV4+0x778/0xA7A/0xAE0`, the composer's floor and near
+ * scenery (`OV4+0x3314`) and the wall builder (`OV4+0x2ACE`), over the game's own memory (`Mem`). They write the game's
+ * draw list at A4+0x21FE; `drawList` reads it back the way the blitter `R+0x2398` does. Verified under Unicorn
+ * (rules_oracle/rules7.py, __tests__/walk.test.ts). The decision tables are generated (`view-tables.ts`).
+ *
+ * Not ported: monsters, objects, spell effects in the view and the outdoor view (their loops must be empty here).
+ */
+import { g, type Mem } from './rules-mem';
+import { cellAt, wallAt, BLOCK, MAZE, W } from './walk';
+import { GROUND, MIDDLE, SAMPLES, WALLS_FAR, WALLS_NEAR, type Graph, type Item } from './view-tables';
+
+export const LIST = 0x21fe;
+/** pointers to the loaded sprite sheets (and two other A4 slots the list names) */
+export const SHEET = { wall1: 0xc6a, wall2: 0xc6e, wall3: 0xc72, wall4: 0xc76, sky: 0xc86 } as const;
+
+const s8 = (v: number) => (v << 24) >> 24;
+const s16 = (v: number) => (v << 16) >> 16;
+const u8 = (m: Mem, d: number) => m.r8(g(d));
+export interface ViewOpts { noLight?: boolean; noOcclusion?: boolean; oneFrameTorch?: boolean }
+
+/** `OV4+0x778`: clear the view's flags; `0xA7A`: the light; `0xAE0`: sample the walls ahead */
+export function sampleView(m: Mem, o: ViewOpts = {}): void {
+  for (let d = 0x6fde; d <= 0x709a; d++) m.w8(g(d), 0);
+  m.w8(g(0xd3e), 0);
+  if (u8(m, W.events)) light(m, o);
+  const f = u8(m, W.facing), px = u8(m, W.x), py = u8(m, W.y);
+  const read = (i: number, mask: number) => wallAt(m,
+    s16(px + s8(u8(m, W.dx + f * 0x2e + i))), s16(py + s8(u8(m, W.dy + f * 0x2e + i))), mask);
+  const value = (i: number) => read(i, m.r16(g(W.mask + f * 0x58 + i * 2))) >> m.r16(g(W.shift + f * 0x58 + i * 2));
+  // the hint for a hidden way: a wall 1 or 3 ahead with a map square behind it
+  const ahead = value(2);
+  if ((ahead === 1 || ahead === 3) && read(7, 0x7777) !== 0x1111) m.w8(g(0xd3e), 1);
+  SAMPLES.forEach((flags, i) => {
+    const v = value(i);
+    for (const d of flags[v] ?? []) m.w8(g(d), u8(m, d) + 1);
+  });
+  m.w8(g(0x706e), u8(m, MAZE + 0x200 + py * 16 + px) & 0x20);
+}
+
+function light(m: Mem, o: ViewOpts): void {
+  if (cellAt(m, u8(m, W.x), u8(m, W.y), 8) && m.r16(g(-0x1324))) m.w16(g(-0x1324), m.r16(g(-0x1324)) - 1);
+  const dark = !m.r16(g(-0x1324)) && u8(m, MAZE + s8(u8(m, W.block)) * BLOCK + 0x30d) === 0;
+  m.w8(g(0x21fb), dark && !o.noLight ? 4 : 0);
+}
+
+/** the list writer: `at` is the A4 displacement of the last word written */
+class List {
+  private at = 0x2218;
+  private readonly m: Mem; private readonly o: ViewOpts;
+  constructor(m: Mem, o: ViewOpts) { this.m = m; this.o = o; }
+  word(v: number) { this.at += 2; this.m.w16(g(this.at), v & 0xffff); }
+  private long(v: number) { this.at += 2; this.m.w32(g(this.at), v); this.at += 2; }
+  sheet(d: number) { this.word(0xffff); this.long(this.m.r32(g(d))); }
+  item(it: Item) {
+    if ('sheet' in it) return this.sheet(it.sheet);
+    const [x, y, flags, frame] = it;
+    this.word(x); this.word(y); this.word(flags);
+    this.word(frame === 'torch' ? (this.o.oneFrameTorch ? 1 : u8(this.m, -0x3303) + 1) : frame);
+  }
+  run(graph: Graph) {
+    for (let n = graph.root; n >= 0;) {
+      const node = graph.nodes[n];
+      if ('d' in node) { for (const it of node.d) this.item(it); n = node.n; }
+      else n = (this.o.noOcclusion ? node.f.some(d => u8(this.m, d)) : node.f.every(d => u8(this.m, d))) ? node.t : node.e;
+    }
+  }
+}
+
+/** `OV4+0x3314` with no monsters, objects or effects: animation counters, the sky and floor, the scenery, then the walls */
+export function composeIndoor(m: Mem, o: ViewOpts = {}): void {
+  for (let i = 0; i < 8; i++) m.w8(g(0x333a + i), u8(m, 0x21e8 + i) - 1);
+  const count = (d: number, n: number) => m.w8(g(d), ((u8(m, d) + 1) & 0xff) % n);
+  count(-0x332b, 18); count(-0x332a, 18); count(-0x3329, 18); count(-0x3303, 3);
+  const w = (d: number, v: number) => m.w16(g(d), v);
+  w(0x220c, 0xffff); w(LIST, 0xffff); w(0x2212, 8); w(0x2206, 8); w(0x2204, 8); w(0x2210, 0); w(0x220e, 0); w(0x220a, 0);
+  w(0x2202, 0); w(0x2200, 0); w(0x2218, 0x1d); w(0x2214, 0x43); w(0x2208, 0x4000); w(0x2216, 0x4000);
+  m.w32(g(0x2200), m.r32(g(SHEET.sky)));
+  m.w32(g(0x220e), m.r32(g(SHEET.wall4)));
+  const list = new List(m, o);
+  list.run(GROUND);
+  list.sheet(SHEET.wall3);
+  list.run(MIDDLE);
+  list.sheet(SHEET.wall2);
+  list.run(WALLS_FAR);
+  list.sheet(SHEET.wall1);
+  list.run(WALLS_NEAR);
+  list.word(0xffff); list.word(0); list.word(0);
+}
+
+/** one redraw of an indoor view */
+export function redrawIndoor(m: Mem, o: ViewOpts = {}): void {
+  sampleView(m, o);
+  composeIndoor(m, o);
+}
+
+export interface Draw { sheet: number; x: number; y: number; flags: number; frame: number }
+/**
+ * The list as the blitter reads it. A header is a marker word, then a sheet pointer (0 = the end of the list). Straight
+ * after a header only 0xFFFF starts the next header; after a drawn item any negative word does.
+ */
+export function drawList(m: Mem): Draw[] {
+  const out: Draw[] = [];
+  let at = LIST, sheet = 0, fresh = false;
+  for (let n = 0; n < 2000; n++) {
+    const first = m.r16(g(at));
+    if (fresh ? first === 0xffff : (first & 0x8000) !== 0) {
+      sheet = m.r32(g(at + 2)); at += 6;
+      if (!sheet) return out;
+      fresh = true;
+      continue;
+    }
+    fresh = false;
+    out.push({ sheet, x: s16(first), y: s16(m.r16(g(at + 2))), flags: m.r16(g(at + 4)), frame: m.r16(g(at + 6)) });
+    at += 8;
+  }
+  return out;
+}

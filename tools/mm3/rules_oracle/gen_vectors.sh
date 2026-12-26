@@ -41,3 +41,10 @@ for spec in skillcheck:3000:120 "$@"; do
   $PY rules6.py $unit generated/$unit.json --n $n
   $PY rules6.py subset generated/$unit.json vectors/$unit.json.gz --n $sub
 done
+# pass 7 units (rules7.py): walking, map edges and blocks, the indoor view's draw list; the user's maps by hash only
+for spec in view:1500:150 walk:6000:700 cross:3000:300 blocks:600:16 startsq:200:60; do
+  IFS=: read unit n sub <<<"$spec"
+  $PY rules7.py $unit generated/$unit.json --n $n
+  $PY rules7.py subset generated/$unit.json vectors/$unit.json.gz --n $sub
+done
+$PY rules7.py retailview generated/retailview.json

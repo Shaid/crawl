@@ -811,11 +811,11 @@ export function advanceClock(m: Mem, minutes: number, opts: { noInterest?: boole
  * +0x120..0x122 (dead/stone/eradicated timers: ++, 0 becomes 0xFF), and +0x11C (++ mod 4) advance; +0x11D / +0x11B / +0x11E / +0x115 clear and +0x115 takes +0x11A.
  * Then the clock advances (advanceClock), then +0x11D (1-in-3 save 82DC(char,0), else -1) and +0x11E (1-in-5, -1) count down. Finally, when OV4+0x10346 answers
  * non-zero and the day/night state ((min >= 0x12C && min < 0x4EC) ? day : night) differs from A4+0x715E, OV4+0xBFB2(map) is called (logged).
- * `io.save` scripts the OV4+0x82DC answers; `io.night` the OV4+0x10346 answer.
+ * `io.save` scripts the OV4+0x82DC answers (a list) or makes them (play); `io.night` the OV4+0x10346 answer.
  */
-export function timePasses(m: Mem, minutes: number, io: { save: number[]; night: number }, opts: { noAgeTick?: boolean; noCountdown?: boolean } = {}): Call[] {
+export function timePasses(m: Mem, minutes: number, io: { save: number[] | ((member: number, kind: number) => number); night: number }, opts: { noAgeTick?: boolean; noCountdown?: boolean } = {}): Call[] {
   const calls: Call[] = [];
-  const save = (i: number, k: number): number => { calls.push(['save', [i, k]]); return io.save.length ? io.save.shift()! : 0; };
+  const save = (i: number, k: number): number => { calls.push(['save', [i, k]]); return typeof io.save === 'function' ? io.save(i, k) : io.save.length ? io.save.shift()! : 0; };
   const d6 = s16(minutes);
   const acc = m.r16(g(-0x131a));
   const bucket = (v: number) => Math.trunc(v / 0x1e0);

@@ -31,7 +31,7 @@ What a remake rules core can take **as is** (harness-verified against the retail
 | **Map events and shops (pass 5)** | event executor `OV4+0xE16E` (lock gate, trap, pick roll, XP, rewards); OV7 item command venue modes: sell, repair, identify, buy, recharge, discard, duplicate, enchant | **19.2, 19.3, 19.4** |
 | Tables | all 22 `Mon*.dat` tables byte-exact in DATA; 60 rule tables + 77 spells exported to `rules-tables.json` | 3, 16 |
 
-**Code-read only (not harnessed):** the player-command dispatcher internals (`R+0xC166`), the item-picker UI `OV7+0xF1C` (it selects the item and dispatches the item command by mode; the rule content is in 19.3/19.4), Detect Magic (item-command mode 3: display only), the spell 24 / 37 display screens (19.7), the Arena `OV5+0x27C8` (19.7), the event-action processor `OV4+0x9B86` beyond the lock/reward part.
+**Code-read only (not harnessed):** the item-picker UI `OV7+0xF1C` (it selects the item and dispatches the item command by mode; the rule content is in 19.3/19.4), Detect Magic (item-command mode 3: display only), the spell 24 / 37 display screens (19.7), the Arena `OV5+0x27C8` (19.7), the event-action processor `OV4+0x9B86` beyond the lock/reward part.
 
 **Pass 6 (section 20):** party skill check `OV4+0x102B6` harnessed (3,000), the absent list re-examined from the footprint side (20.4), starting state and the event stat engine located (20.2, 20.3). **Open (ids in `docs/mm3/TODO.md`; smallest steps in 20.5):** new-game initial party gold/gems/food (BSS zero, file-borne, blocked on a file the corpus lacks);  map and attrib header bytes beyond the loader; encounter groups for the Arena; the per-opcode effects of the event action processor.
 
@@ -62,7 +62,7 @@ Everything in the status table is expressed as pure functions over the character
 - `mm3-rules-monster-ai` - **done as far as the code allows**: monster turn, turn order, round loop, volley, run command, weapon breaking, loader are harnessed. Surprise, morale/flee, monster spells, call-for-help/reinforcement: absent by a closed code census (19.7), a search result and not a proof. Open (low): the Arena's monster picker `OV5+0x27C8`, the event action that resets a monster slot `OV4+0xAA9A`.
 - `mm3-rules-monster-damage` - **done**: the generator is composed inside `OV4+0x136E2` (19.5). Open (UI only): `OV4+0` group compaction after a kill.
 - `mm3-rules-spells` - **done (75/77 harness + 4 item-command spells)**; spells 24 and 37 are display screens (19.7), Detect Magic is a display mode.
-- `mm3-rules-world` - creation, lock/chest event executor, shops, thievery, rest, clock, traps, training harnessed; **pass 6: the party skill check harnessed (20.1)**. Open: new-game starting gold/gems/food (blocked on the game file, 20.2), map/attrib header bytes beyond the loader, door bash (absent).
+- `mm3-rules-world` - creation, lock/chest event executor, shops, thievery, rest, clock, traps, training harnessed; **pass 6: the party skill check harnessed (20.1)**. Open: map/attrib header bytes beyond the loader, door bash (absent).
 - `mm3-rules-tables` - done (16); class names resolved (19.1).
 
 ## 10. The monster's turn (harness) — `R+0xA1DC(monster id)`, 3,000 vectors
@@ -89,7 +89,7 @@ Shows the encounter picture, then calls `R+0xA1DC(id)` for every non-`0xFF` id i
 Actors: party positions `0..n-1` (speed = `R+0xD064(char, 4, 0)`, the Speed attribute) then one entry per non-empty monster group (the group's last member's `Spd[id]`, `u8 A4-0x6012`). The order `A4+0x331E[12]` (`0xFF` = unused) lists actor indices by **speed descending, ties by actor index** (party first). When a turn is in progress (`A4-0x3308 != 0xFF`) the actor that held the turn is searched again in the new order and `A4-0x3308` points to its new position (unchanged if the entry at that position is still the same actor; left alone when not found).
 
 ### 11.2 Round loop (code) — `R+0x11FA0`
-`R+0x12150` = "round over": no actor with a clear flag in `A4+0x3312[12]` remains who can still act (members with worst condition 0xB..0xF never can; monsters always can). The loop: if no monsters or no party -> mode `A4-0x104A = 1`; mark the previous actor done (`A4+0x3312`), advance `A4-0x3308 = (A4-0x3308 + 1) mod (n + groups)`, actor `A4-0x3309 = order[...]`; if the round is over rebuild the order (`OV4+0x1307C`), reset `A4-0x3309/-0x3308 = 0xFF` and clear the flags (new round); a party actor whose worst condition is 8 (asleep) or 0xB..0xF **loses the turn** (same set that blocks casting, 14.1); a capable party actor waits for the player's command (`R+0xC166`); a monster actor (`A4-0x3309 >= n`) runs `R+0xA1DC(0)`, and `A4-0x3307 != 0` ends the battle. Initiative is therefore re-evaluated only when the round is over or a monster dies (12).
+`R+0x12150` = "round over": no actor with a clear flag in `A4+0x3312[12]` remains who can still act (members with worst condition 0xB..0xF never can; monsters always can). The loop: if no monsters or no party -> mode `A4-0x104A = 1`; mark the previous actor done (`A4+0x3312`), advance `A4-0x3308 = (A4-0x3308 + 1) mod (n + groups)`, actor `A4-0x3309 = order[...]`; if the round is over rebuild the order (`OV4+0x1307C`), reset `A4-0x3309/-0x3308 = 0xFF` and clear the flags (new round); a party actor whose worst condition is 8 (asleep) or 0xB..0xF **loses the turn** (same set that blocks casting, 14.1); a capable party actor gets the call `R+0xC166(actor)` (correction 2026-12-26: it only highlights that character's portrait, A4-0x3302; where the command is then read is not traced); a monster actor (`A4-0x3309 >= n`) runs `R+0xA1DC(0)`, and `A4-0x3307 != 0` ends the battle. Initiative is therefore re-evaluated only when the round is over or a monster dies (12).
 
 ## 12. Damage to a monster (harness) — `OV4+0x136E2(char, dmg, mode)`, 3,000 vectors
 `mode 0` melee (called with the total of 6.4), `2` fixed, `3` item/thrown, other values = spell kinds (`A4+0x332E`). Target slot `u8 A4-0x3F2B`. In order:
@@ -138,7 +138,7 @@ Table `COMBAT_SPELLS` in `rules3.ts` holds (damage, kind, area, cue, animation) 
 Arrow form when `A4+0x332A == 1`; otherwise a **magic-resistance roll `rand(1, casterLevel + 100) < Magi[id]` cancels the spell**; a fixed damage `A4+0x3330` is applied as is; with `3330 == 0` the kind lists at `A4-0x3C5A`, `-0x3C55`, `-0x3C48`, `-0x3C3B`, `-0x3C23`, `-0x3C6A`, `-0x3C0D` select the effect: status kinds set the monster's status word unless the monster save `OV4+0x82B0` succeeds; finger of death kills (HP, mode 2); Holy Word takes max HP from the HP table (mode 2); Turn Undead deals 25; Mass Distortion halves HP (min 1); Disintegrate uses the HP table and above 0x96 becomes 0x32 with kind 6. The result goes to `OV4+0x136E2` (section 12) then `OV4+0x1307C` (11.1). Null controls: no magic resistance roll, monsters never save.
 
 ### 17.4 Round loop and encounters (harness for the loop, code for the rest)
-- **Harness (3,000 each, roundloop 1,227):** `R+0xC7F8` wipe test sets `A4-0x3307` to 1 only when every member is in a condition 0xB..0xF (asleep 8 and the confusion types 9, 0xA still count as alive); `R+0x12150` (round over); `R+0x12276` (all down: every member asleep or 0xB..0xF; 9 and 0xA can still be commanded); `R+0x12206` compaction of the party order table with the done flags; `R+0x11FA0` itself with the player command `R+0xC166(actor)` and the monster turn `R+0xA1DC(0)` as logged stubs and the real turn-order builder (11.1). Behaviour: no groups or no party -> mode 1; mark the previous actor done, advance `A4-0x3308` modulo (party size + groups), take `A4-0x3309 = order[...]`; if the round is over and every member is down, rebuild the order, reset both indices to 0xFF and clear the 12 done flags; downed members lose their turn; a monster actor calls the monster turn and a wiped party ends the battle. Random inconsistent states can make the game's own loop spin forever (vectors skip those). Null controls: wiped party does not stop, downed members not skipped, plus constant/absent results for each helper.
+- **Harness (3,000 each, roundloop 1,227):** `R+0xC7F8` wipe test sets `A4-0x3307` to 1 only when every member is in a condition 0xB..0xF (asleep 8 and the confusion types 9, 0xA still count as alive); `R+0x12150` (round over); `R+0x12276` (all down: every member asleep or 0xB..0xF; 9 and 0xA can still be commanded); `R+0x12206` compaction of the party order table with the done flags; `R+0x11FA0` itself with `R+0xC166(actor)` and the monster turn `R+0xA1DC(0)` as logged stubs and the real turn-order builder (11.1). Behaviour: no groups or no party -> mode 1; mark the previous actor done, advance `A4-0x3308` modulo (party size + groups), take `A4-0x3309 = order[...]`; if the round is over and every member is down, rebuild the order, reset both indices to 0xFF and clear the 12 done flags; downed members lose their turn; a monster actor calls the monster turn and a wiped party ends the battle. Random inconsistent states can make the game's own loop spin forever (vectors skip those). Null controls: wiped party does not stop, downed members not skipped, plus constant/absent results for each helper.
 - **Code:** monsters come from the map file through the loader `OV4+0x14348(map)`: records x, y, a type byte (`>> 2` plus 0x28, else the default table `A4-0x3E9B[(map == 0x68 ? 0x40 : map)*3 + flags]`) and facing; HP from the table `A4-0x6120`; a timer `rand(0, A4-0x4210[type])`; at most 0xAA monsters (count `A4+0x1F72`; arrays `A4+0xF42` x, `A4+0xDEE` y, `A4+0x173A` id, `A4+0x188E` status, `A4+0x1492` HP). **Groups are positional, not size-based:** the visible-group builder (`OV4+0x84B8..0x92BE`) makes the group heads from the monsters in the 3 x 4 squares ahead, so "group size" is however many map monsters stand on those squares. The list `A4+0x1F4E[36]` filled by `R+0xC51x` registers monsters with line of sight (`R+0xC3EA`) for the opening volley (10.4): **ranged attacks, not surprise**. Mode 5 is set at `R+0xFF72` (rest) and mode 2 at `R+0x11506` (battle start).
 - **Absent (searched):** no routine for surprise, flee, morale, monster spell casting, call-for-help or reinforcements was found in the monster turn, the round loop or the start code, and the executable holds no message string for surprise/flee/bribe/surrender/reinforce. The player's own run/flee command is not located. Status: **absent as far as searched**, not proven absent in code that is reached only through data.
 
@@ -227,6 +227,10 @@ Callers (code, from the listings): `k = 6` (root `+0x8716`, `+0x9D6A`, `+0x1017E
 ### 20.2 New-game starting gold / gems / food (code; still **open** as a value)
 The three party pools are the globals `u32 A4-0x1308` (gold), `u32 A4-0x1304` (gems), `u16 A4-0x1318` (food); they lie in the **BSS tail** of the DATA hunk (DATA offsets `0x6CF6/0x6CFA/0x6CE6`, beyond the 25,156 stored bytes), i.e. **0 at program start**. A sweep of all nine code hunks for any instruction that writes an immediate or a clear to those displacements finds none (`move.l #imm`, `move.w #imm`, `clr`), and the only writers are: the shops / bank / training payments (harnessed, 15, 19.3), the kill rewards (12), the event stat engine (`OV4+0xD940/0xD948/0xDA30`, 20.3) and the pool edit of OV8 (`OV8+0x5A2/0x5FC`). The save-game and roster files (`MM3-GAMES:save%02d.mm3`, the roster file, `OV3+0x75A` load screen, `OV3+0x1560` save) are read into the global block wholesale, so a *new* party's pools are either 0 or come from a file the retail corpus does not contain (the installer writes `MM3-GAMES:`). **Blocked** on that file; smallest next step: one fresh-game memory snapshot (or the installer's `MM3-GAMES` directory) read at `A4-0x1308/-0x1304/-0x1318`. Not guessed.
 
+> **Correction (2026-12-26):** the new-game pools are not missing from the corpus. `global.cc` holds the current-game
+> directory `mm3.cur` as one of its entries (section 21.4); its `maze.pty` is the party block `A4-0x1672`, gold, gems
+> and food included. The values are read from the user's file and are not written here.
+
 ### 20.3 The event stat engine `OV4+0xCB20(id, value, id2, value2, who)` (located, not harnessed)
 A two-phase routine (about 5.5 KB, up to `OV4+0xE16E`): phase 1 jump table `OV4+0xD02E` (95 ids) takes `value` **away** (HP `+0x128`, the 1-byte stats `+0x22/+0x24/+0x26`, a skill `+0x27+n` / resist `+0x39+n` cleared, gold `+0x12C`, the word `A4-0x131C` ...), phase 2 table `OV4+0xD766` (indexed by `id2`) **gives or sets** `value2` (the same fields; sets use `move.b d4,...` = `+0x10..+0x13`, adds on `+0x126/+0x128/+0x22/+0x24/+0x26`, the pools `A4-0x1308/-0x1304/-0x1318` at `+0xD940/+0xD948/+0xDA30`). It is the effect side of the map-event "trade" opcodes; the lock/reward part is harnessed (19.2). Not ported: ~190 handlers, none with rules beyond the field arithmetic shown.
 
@@ -239,8 +243,45 @@ A two-phase routine (about 5.5 KB, up to `OV4+0xE16E`): phase 1 jump table `OV4+
 Together with the static census (no other code references the slot arrays) this closes the *absent* items for the pipeline as exercised: **monster-side surprise, flee/morale, monster spells and call-for-help are absent from every harnessed path and from every code reference to the slot arrays** (still not a proof for code that reaches the arrays through a computed pointer, which this compiler does not emit for these globals). Door **bash**: unchanged (absent; no string or second roll). Re-run: `python3 tools/mm3/rules_oracle/audit_monster_reads.py`.
 
 ### 20.5 What stays open, and the smallest next step
-- **Starting gold/gems/food:** blocked on a file the corpus does not contain (20.2). Smallest step: one fresh-game snapshot of `A4-0x1308/-0x1304/-0x1318`.
+- **Starting gold/gems/food:** closed 2026-12-26 (20.2 correction, 21.4).
 - **Event stat engine `OV4+0xCB20`** (20.3): ~190 field handlers in two jump tables (`0xD02E`, `0xD766`); a harness is straightforward (stub nothing but the prompt `0xC678` and the UI) but the TS port is a 190-case table; it adds field arithmetic only. Smallest step: harness the engine for the pool ids first (gold, gems, food, HP, conditions) and port those cases.
 - **Party step terrain gate** (`OV4+0x7300..0x7A00`, 20.1): the gate uses the harnessed `partySkill`; the rest of the step (walk test `0x3DA`, the 12-way terrain jump table at `0x7966`) is not harnessed. Smallest step: harness the step function entry with the walk test stubbed per terrain code.
 - **Arena `OV5+0x27C8`**: a file picker and menu (`%s.mon`), UI. **Event monster-reset** (`OV4+0xAA9A..0xAB50`): a handler inside the unharnessed square-action processor `0x9B86`; mid-function entry is the way (as MM2's Hall).
 - **Spells 24 and 37:** display screens (19.7); not rules.
+
+## 21. Main loop, walking and the indoor view (2026-12-26)
+
+Harness: `rules_oracle/rules7.py`; ports `tools/mm3/walk.ts`, `view.ts`; tests `__tests__/walk.test.ts`
+(strict footprint, null controls). Full sets: view 1,500, walk 6,000, map edges 3,000, block loader 600, start square
+200; the user's maps 1..40, 1,920 views, draw list equal by hash. Views and walks are on made-up maps.
+
+### 21.1 The loop (code)
+The main loop is `OV4+0x722E`: key wait `0x72A8` (`R+0x6F46`), dispatch `0x7C52`, after the command `0x7D2E`: if
+`A4-0x32E1` is set, the square's events (`OV4+0x9B86`, preceded by the edge crossing `0x98B4`), then `OV4+0x4AB4`.
+Movement codes: `0xF0` turn left, `0xF1` right, `0xF2` forward, `0xF3` back, `0xF4` / `0xF5` strafe, `0x20` wait.
+Facing 0 north (y+1), 1 south, 2 east (x+1), 3 west.
+
+### 21.2 Walking (harness)
+Turns set the facing and the events flag. A step tests one wall mask per facing and direction, runs the clock tick
+and moves. A side is four bits: bit 3 blocks, the low three are the kind. Forward into a blocking side of kind 2 indoors is a **locked door**: a member is picked (`OV4+0xC222`; 0 for a party of
+one), 1 in 4 a trap, then thievery + rand(1,20) against the block's byte `+0x311`; success gives level x difficulty x
+10 experience and writes value 6 (open) on both sides. So a lock can be picked by walking into it (door *bash* stays
+absent). Outdoors, blocked terrain classes are opened by party skills, swimming by skill 14; `A4-0x165D` bypasses.
+One map (`A4+0x241` = 0x16) has two guarded halls that send the party back while their monsters live.
+Coverage in the vectors: 23 opened locks, 8 failed, 7 nobody picked, 11 traps, 10 skill passes, 50 hall turn-backs.
+
+### 21.3 View (harness for the list, code for the blit)
+`OV4+0xAE0` samples 44 wall values ahead into flag bytes; `OV4+0x3314` and `0x2ACE` decide from them which sheet,
+frame, position and flags go to the draw list at `A4+0x21FE`. The decisions are transcribed by
+`rules_oracle/gen_view_tables.py` into `view-tables.ts`; the vectors reach 636 of 638 graph nodes and all 308 sample
+values. Sheet slot `A4+0xC6A + 4(n-1)` holds `<series>wl<n>.vga`; the sky is `day.vga` / `night.vga` (day is minutes
+`0x12C..0x4EB`). A list entry is x, y, flags, frame; a header is a negative word and a sheet pointer, 0 ends.
+`R+0x2398` draws it: flag bit 0 mirrors, bit 1 clips to the view window. Not ported: monsters, objects, effects, the
+outdoor composer `OV4+0x5068`.
+
+### 21.4 The starting state (code)
+`global.cc` entry with key `0x27E1` is a nested directory of 241 files, the game's `mm3.cur`: `maze<NN>.dat`
+(832 bytes), `.bin`, `.evt`, `maze.pty` (918 bytes, loaded whole to `A4-0x1672`: party count, roster numbers
+`-0x1670`, facing `-0x1668`, x, y, map, town, time, food, gold, gems), `maze.chr` (30 records of 304 bytes) and
+`maze.nam` (`R+0x7F3E..0x7FBE`). Party slot *i* is the roster record named by the party block.
+

@@ -10,6 +10,7 @@ import { mm1Entry } from '../mm1/remake/shell-entry';
 import { eotb1Entry } from '../eotb/remake/shell-entry';
 import { eotb2Entry } from '../eotb2/remake/shell-entry';
 import { lolEntry } from '../landsoflore/remake/shell-entry';
+import { mm3Entry } from '../mm3/remake/shell-entry';
 import { isharEntry } from '../ishar/remake/shell-entry';
 import { gsfEntry } from '../gatewaytothesavagefrontier/remake/shell-entry';
 import { tsfEntry } from '../treasureofthesavagefrontier/remake/shell-entry';
@@ -25,6 +26,7 @@ export const registry = new Registry([
   eotb1Entry,
   eotb2Entry,   // walking, level scripts, items, making a party, fights, camp, most spells, scrolls, wands, potions, sound, the ending
   lolEntry,   // walking, doors, level scripts in part; walls only
+  mm3Entry,   // walking indoors, locks, map edges; no events, monsters or outdoor view yet
   isharEntry,   // round 1: Ishar 1 boots its own scripts and walks
   gsfEntry,   // walking, scripts, camp, dungeon fights without spells
   tsfEntry,   // walking and first scripts; no party or fights
