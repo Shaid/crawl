@@ -44,7 +44,8 @@ export type SubScreen =
   | { screen: 'message' } | { screen: 'number' }
   /** the item screen of the fight's own use command (`OV7+0x0F1C(member, 7)`) */
   | { screen: 'items'; wait: ItemWait; mode?: ItemMode }
-  | { screen: 'page'; member: number };
+  | { screen: 'page'; member: number }
+  | { screen: 'exchange'; member: number };
 
 /** spells the port cannot carry out in full: Identify and Detect Monster (their lists are not ported) and the four that go to the item overlay */
 export const UNPORTED_SPELLS = new Set([24, 37]);
@@ -234,7 +235,8 @@ export function itemHost(m: Mem, host: FightHost, engine: (anim: number) => void
 
 /** a member's page out of a fight (`OV7+0x0A96`) */
 export function openMember(m: Mem, host: FightHost, who: number): void {
-  memberPage(m, who, { ...itemHost(m, host, spellEngine(m, host)), page: member => host.nextKey({ screen: 'page', member }) });
+  memberPage(m, who, { ...itemHost(m, host, spellEngine(m, host)), page: member => host.nextKey({ screen: 'page', member }),
+    exchange: member => host.nextKey({ screen: 'exchange', member }) });
 }
 
 /** `R+0x1173A`: the use command. The turn is spent only when an item was used. */

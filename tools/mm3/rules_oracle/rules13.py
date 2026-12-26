@@ -103,6 +103,7 @@ def gen(rnd, n):
             v = Rc.run(e.ov(7, 0xF1C), ((CH + 0x130 * member, 4), mode), setup, ret_bits=32, max_insn=2_000_000, stops=(0xfffffe,))
         except Exception as x:
             failed.append(str(x)[:90]); assert len(failed) < 30 + n // 5, failed[:5]; continue
+        moved = [e.r8(e.g(d)) for i in range(8) for d in (-0xc78 + i * 0x130, -0xc78 + i * 0x130 + 0x12f, -0x1670 + i, 0xc29 + 4 * i)]
         init = {int(a): x for a, x in v['init'].items()}
         init.update({int(a): x for a, x in v['wpre'].items() if int(a) not in init})
         own, ri = {}, []
@@ -182,6 +183,7 @@ def venue(rnd, n):
             v = Rc.run(e.ov(7, 0xF1C), ((CH + 0x130 * member, 4), mode), setup, ret_bits=32, max_insn=2_000_000, stops=(0xfffffe,))
         except Exception as x:
             failed.append(f'{mode}: {str(x)[:90]}'); assert len(failed) < 30 + n // 5, failed[:5]; continue
+        moved = [e.r8(e.g(d)) for i in range(8) for d in (-0xc78 + i * 0x130, -0xc78 + i * 0x130 + 0x12f, -0x1670 + i, 0xc29 + 4 * i)]
         init = {int(a): x for a, x in v['init'].items()}
         init.update({int(a): x for a, x in v['wpre'].items() if int(a) not in init})
         own, ri = {}, []
@@ -204,10 +206,11 @@ def venue(rnd, n):
     print('other bytes written (not compared):', sorted((hex(d), c) for d, c in other.items() if c > 0)[:60])
     return out
 
-# the keys of the member page it can be given: the others open the quick reference, exchange places or a stat box
+# the keys of the member page it can be given: the others open the quick reference or a stat box
 PAGE = (201, 201, 202, 203, 204, 208, 73, 73, 20, 70, 65, 49, 32)
+SWAPS = PAGE + (69, 69, 69, 69, 22, 23)  # keys under 20 open stat boxes, which wait for keys of their own
 
-def pages(rnd, n):
+def pages(rnd, n, alphabet=PAGE):
     """OV7+0x0A96(n) with the item screen stood in for: each call records its member and returns a scripted one, or none (used)"""
     e = build(); Rc = Rec(e); out = []; pristine = None
     e.back = []; e.seen = []
@@ -217,33 +220,36 @@ def pages(rnd, n):
         x = e2.back.pop(0) if e2.back else 0
         return 0 if x < 0 else CH + 0x130 * x
     e.stub(e.ov(7, 0xF1C), 'items', fn=items, argfn=lambda e2, sp: [], quiet=True)
-    quiet(e, e.ov(7, 0x1DF2), 'draw'); quiet(e, e.ov(7, 0x2EE2), 'panel')
+    quiet(e, e.ov(7, 0x1DF2), 'draw'); quiet(e, e.ov(7, 0x2EE2), 'panel'); quiet(e, e.ov(7, 0x2660), 'prompt')
     while len(out) < n:
         e.reset(); e.uc.ctl_flush_tb()
         if pristine is None: pristine = bytes(e.uc.mem_read(DATA_BASE, DATA_LEN))
-        keys = [rnd.choice(PAGE) for _ in range(rnd.randrange(0, 12))] + [27]
+        keys = [rnd.choice(alphabet) for _ in range(rnd.randrange(0, 12))] + [27] * (1 if alphabet is PAGE else 2)
         back = [rnd.choice((-1, 0, 1, 2)) for _ in keys]
         count = rnd.choice((1, 3, 6, 8)); size = rnd.randrange(1, count + 1); mode = rnd.choice((1, 1, 2))
         order = list(range(count)); rnd.shuffle(order)
         who = rnd.randrange(size if mode == 2 else count)
         def setup(e):
             sb(e, -0x104a, mode); sb(e, -0x1672, count); sb(e, 0x1f74, size)
+            for i in range(8):
+                sb(e, -0xc78 + i * 0x130, 0x40 + i); sb(e, -0xc78 + i * 0x130 + 0x12f, 0x60 + i); sb(e, -0x1670 + i, 0x10 + i); sb(e, 0xc29 + 4 * i, 0x20 + i)
             for i, v in enumerate((order + [0xff] * 9)[:9]): sb(e, -0xc81 + i, v)
             for d in (-0x339e, -0x35a0, -0x33a5, -0x32e1, -0x1049): sb(e, d, 0)
         e.keys[:] = keys; e.done.clear(); e.seen.clear(); e.back[:] = back
         v = Rc.run(e.ov(7, 0xA96), (who,), setup, max_insn=2_000_000, stops=(0xfffffe,))
+        moved = [e.r8(e.g(d)) for i in range(8) for d in (-0xc78 + i * 0x130, -0xc78 + i * 0x130 + 0x12f, -0x1670 + i, 0xc29 + 4 * i)]
         init = {int(a): x for a, x in v['init'].items()}
         init.update({int(a): x for a, x in v['wpre'].items() if int(a) not in init})
         own = {str(a - A4V): x for a, x in init.items() if a - A4V in (-0x104a, -0x1672, 0x1f74, -0x33a5, -0x32e1) or -0xc81 <= a - A4V < -0xc78}
         fin = sorted((int(a) - A4V, x) for a, x in v['fin'].items() if int(a) - A4V in (-0x104a, -0x33a5, -0x32e1))
-        out.append({'keys': keys, 'back': back, 'who': who, 'used': len(e.done), 'returned': e.stop_pc is None, 'calls': list(e.seen), 'own': own, 'fin': fin})
+        out.append({'keys': keys, 'back': back, 'who': who, 'used': len(e.done), 'returned': e.stop_pc is None, 'calls': list(e.seen), 'own': own, 'fin': fin, 'moved': moved})
     print('pages', len(out), 'item screens opened', sum(len(r['calls']) for r in out), 'returned', sum(1 for r in out if r['returned']))
     return out
 
 def main():
     n = int(sys.argv[sys.argv.index('--n') + 1]) if '--n' in sys.argv else 200
     out = sys.argv[1]
-    unit = pages if '--pages' in sys.argv else venue if '--venue' in sys.argv else gen
+    unit = (lambda r, k: pages(r, k, SWAPS)) if '--exchange' in sys.argv else pages if '--pages' in sys.argv else venue if '--venue' in sys.argv else gen
     data = json.dumps(unit(random.Random(13), n), separators=(',', ':'))
     if out.endswith('.gz'):
         with gzip.GzipFile(out, 'w', mtime=0) as f: f.write(data.encode())

@@ -133,6 +133,14 @@ mouse: walking and turning on the view, a portrait's member page, rest, a fight'
 window boxes and their text, the yellow lines marking who acts, key buttons; a typed answer needs the keyboard. Not
 compared with the running game. Not done this round: information screen, exchange, missiles.
 
+## Round 15 (2026-12-27): information, exchange, fight reports
+
+Done: the information screen and exchange of places (`game-rules.md` 36); a fight no longer keeps a message window over
+the monsters (a report of ours for 2 s); a pressed panel button shows its second frame for a moment (code grade).
+Not done: missiles and spell pictures (8 slots at `A4+0x21E8`, phase copy `-0x333A`; a loop in each of several layers of
+both composers, sheet `A4+0xDCA`, per-slot tables from `-0x3373`; slots filled near `R+0xC560`), spells 24 and 37, item
+power 76, stat boxes.
+
 ## What is still missing from fights
 
 | Piece | State |

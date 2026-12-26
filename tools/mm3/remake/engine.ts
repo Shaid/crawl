@@ -8,6 +8,7 @@
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { DATA_BASE, DATA_LEN, ImageMem } from '../image-mem.ts';
 import { g, type Mem } from '../rules-mem.ts';
+import { information } from '../info.ts';
 import { buttonRects, partyList, portraitRects, FRAME, MAIN_TABLE, PANEL, type Rect } from '../frame.ts';
 import { worstCondition, charLevel, getStat, maxHp, maxSp, armourClass, savingThrow, CHAR0, CHAR_SIZE, SEED } from '../rules.ts';
 import { advanceClock, timePasses } from '../rules3.ts';
@@ -27,8 +28,8 @@ import { runSquare, type AskKind, type SquareIo } from './squares.ts';
 
 export const EXE_NAME = 'Might&MagicIII';
 /** `world.json` of `npm run mm3:extract` */
-export interface WorldJson { version: number; mazes: Record<string, string>; party: string; roster: string; events: Record<string, string>; bins: Record<string, string>; texts: Record<string, string>; pictures: Record<string, string>; seriesOfMap: number[]; series: Record<string, string>; skies: string[]; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; outdoorSheets?: Record<string, string>; tavern?: string; spldesc?: string; jester?: string }
-export interface Mm3World { tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; data: Uint8Array; mazes: Map<number, Uint8Array>; events: Map<number, Uint8Array>; bins: Map<number, Uint8Array>; texts: Map<number, Uint8Array>; words: string[]; pictures: Record<string, string>; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; outdoorSheets: Record<string, string>; party: Uint8Array; roster: Uint8Array; series: (map: number) => string }
+export interface WorldJson { version: number; mazes: Record<string, string>; party: string; roster: string; events: Record<string, string>; bins: Record<string, string>; texts: Record<string, string>; pictures: Record<string, string>; seriesOfMap: number[]; series: Record<string, string>; skies: string[]; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; weekdays?: string[]; outdoorSheets?: Record<string, string>; tavern?: string; spldesc?: string; jester?: string }
+export interface Mm3World { tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; data: Uint8Array; mazes: Map<number, Uint8Array>; events: Map<number, Uint8Array>; bins: Map<number, Uint8Array>; texts: Map<number, Uint8Array>; words: string[]; pictures: Record<string, string>; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; outdoorSheets: Record<string, string>; weekdays: string[]; party: Uint8Array; roster: Uint8Array; series: (map: number) => string }
 
 export type Mm3Cmd = { kind: 'move'; code: number } | { kind: 'pick'; who: number } | { kind: 'yes'; yes: boolean } | { kind: 'type'; text: string } | { kind: 'fight'; code: number };
 /** a command of a fight stopped at one of its screens: the keys so far are played again from the memory before it */
@@ -85,7 +86,7 @@ function makeWorld(files: FileSet, j: WorldJson): Mm3World {
     bins: new Map(Object.entries(j.bins).map(([k, v]) => [Number(k), unb64(v)])),
     events: new Map(Object.entries(j.events).map(([k, v]) => [Number(k), unb64(v)])),
     texts: new Map(Object.entries(j.texts).map(([k, v]) => [Number(k), unb64(v)])),
-    pictures: j.pictures, monsterPictures: j.monsterPictures, monsterNames: j.monsterNames, spellNames: j.spellNames, itemNames: j.itemNames,
+    pictures: j.pictures, monsterPictures: j.monsterPictures, monsterNames: j.monsterNames, spellNames: j.spellNames, itemNames: j.itemNames, weekdays: j.weekdays ?? [],
     words: dataStrings(exe, Array.from({ length: 13 }, (_, i) => 0x7ffe - 0x46ea + 4 * i)),
     series: map => j.series[String(j.seriesOfMap[map - 1] ?? 0)] ?? 'twn',
   };
@@ -172,7 +173,7 @@ const lost = (m: ImageMem) => m.r8(g(-0x3307)) !== 0;
 function meet(st: Mm3State, turn: Turn) {
   const { m } = st;
   if (lost(m) || inFight(m) || m.r8(g(-0x33a9)) || !engaged(m)) return;
-  turn.say('A fight! A attack, F quick, B block, R run, C cast, O quick action, 1-3 target.');
+  turn.say('A fight!');
   if (!startFight(m, fightHost(st, turn))) ending(st, turn);
 }
 function ending(st: Mm3State, turn: Turn) {
@@ -214,7 +215,8 @@ function absent(st: Mm3State, turn: Turn, what: string) {
   turn.say(`Not in the remake yet: ${what}.`);
 }
 /** what a command code of the program's dispatcher does in a fight here */
-const ABSENT: Record<number, string> = { 7: 'the information screen', 73: 'the information screen' };
+/** the information screen's codes: the button (in a fight) and the key */
+const INFO = new Set([7, 73]);
 /** the quick reference (in a fight, code 8 or Q): our own layout of numbers the ported rules give; it takes no turn */
 const QUICK = new Set([8, 81]);
 const quickLines = (m: ImageMem) => Array.from({ length: m.r8(g(W.count)) }, (_, i) => {
@@ -249,7 +251,7 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   if (!sub) for (let i = 0; i < 8 && splashing(m); i++) compose(m);
   const inside = inFight(m);
   if (inside && QUICK.has(code)) { st.window = quickLines(m); return; }
-  if (inside && ABSENT[code]) { absent(st, turn, ABSENT[code]!); emit(); return; }
+  if (INFO.has(code)) { st.window = infoLines(st); return; }
   const before = m.bytes.slice(), told = st.told, had = experience(m), keys = sub?.keys ?? [];
   let used = 0;
   const map = m.r8(g(W.map)), at = m.r16(g(W.x));
@@ -303,6 +305,7 @@ function subLines(st: Mm3State, s: SubScreen): string[] {
   const { m } = st;
   const cost = (who: number, spell: number) => { const c = spellCost(m, chr(who), spell); return `${c.sp} sp${c.gems ? `, ${c.gems} gems` : ''}`; };
   const action = (who: number) => ['attack', 'cast', 'block', 'run'][m.r8(chr(who) + 0x7c)] ?? 'nothing';
+  if (s.screen === 'exchange') return [`Change ${member(m, s.member).name}'s place with whose?`, '1-8 who   Esc leave'];
   if (s.screen === 'spell') {
     const spell = m.r8(chr(s.member) + 0x7b);
     return [`${member(m, s.member).name} may cast:`, spell < 0x4d ? `${spellName(st, spell)} (${cost(s.member, spell)})` : 'no spell chosen', 'C cast   N choose another   Esc leave'];
@@ -347,6 +350,12 @@ function itemLines(st: Mm3State, w: ItemWait, mode?: number): string[] {
 }
 
 /** a member's page in our own layout; the numbers come from the program's verified routines */
+function infoLines(st: Mm3State): string[] {
+  const i = information(st.m);
+  return [`${st.world.weekdays[i.weekday] ?? ''}sday  ${i.hour}:${String(i.minute).padStart(2, '0')} ${i.pm ? 'pm' : 'am'}`, `Day ${i.day}  Year ${i.year}`,
+    ...(i.effects.length ? i.effects.map(e => (e.value === null ? e.label : `${e.label}  ${e.value}`)) : ['No spell is on the party.'])];
+}
+
 function pageLines(st: Mm3State, i: number): string[] {
   const { m } = st, c = chr(i), who = member(m, i), stat = (k: number) => getStat(m, c, k, 0);
   return [`${who.name}  level ${who.level}${who.condition ? `  ${who.condition}` : ''}`,
@@ -354,7 +363,7 @@ function pageLines(st: Mm3State, i: number): string[] {
     `AC ${armourClass(m, c, 0)}   XP ${m.r32(c + 0x12c)}`,
     `Mgt ${stat(0)}  Int ${stat(1)}  Per ${stat(2)}`, `End ${stat(3)}  Spd ${stat(4)}  Acy ${stat(5)}`, `Lck ${stat(6)}`,
     `Party: gold ${m.r32(g(-0x1308))} gems ${m.r32(g(-0x1304))} food ${m.r16(g(-0x1318))}`,
-    'I items   1-8 another   Esc'];
+    'I items   E change places   1-8 another   Esc'];
 }
 
 function itemMessage(st: Mm3State, msg: ItemMsg): string {
@@ -678,7 +687,9 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'a member\'s page', grade: 'harness', note: 'its keys; the layout and values shown are ours' },
   { area: 'casting outside a fight', grade: 'code', note: 'the spell handlers are verified' },
   { area: 'rest', grade: 'harness', note: 'what the monsters do during it is our wiring' },
-  { area: 'fight: information screens, the quick reference', grade: 'open' },
+  { area: 'information screen: day, time, effects in force', grade: 'harness', note: 'labels and layout ours' },
+  { area: 'member page: exchanging places', grade: 'harness' },
+  { area: 'quick reference', grade: 'open', note: 'ours stands in' },
   { area: 'monsters\' shots and their volley', grade: 'code', note: 'routines harnessed on their own; missiles are not drawn' },
   { area: 'spells that open a display of their own (two)', grade: 'open' },
   { area: 'character creation, the roster, the game\'s own screen frame and menus', grade: 'open' },

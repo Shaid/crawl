@@ -676,3 +676,20 @@ null control: sheet marks shifted by one give under 10 matches). The maximum-hit
 with made-up values. The program's text interpreter, window borders, pressed-button frames and the animated border
 figures (`*.brd`) are not ported.
 
+## 36. Information screen, exchange of places, fight reports (2026-12-27)
+
+**Information** (`OV4+0xBE26`, effects `OV4+0x92D2`): the day's name (table `A4-0x4422` by day mod 10), the time on a
+12-hour clock, day and year, then the effects in force in this order: the words at `A4-0x1324`, `-0x1322`, `-0x1320`,
+`-0x131E`, `-0x131C`, the byte at `-0x1660` (each with its value) and the flag at `-0x165D`. Harness:
+`rules_oracle/rules18.py` (300 made-up states: the values handed to the formatting routine; `tools/mm3/info.ts`; null
+control: values read one byte off, 0 equal). The window and the labels are the remake's.
+
+**Member page** (`OV7+0x0A96`): beyond section 28, keys `E` and 22 exchange places (`OV7+0x24F6`), `Q` and 21 the quick
+reference, 0..19 a stat box (waits for a key of its own; not ported), 23 and Esc leave. The exchange takes a key 201..208
+(Esc or 6 cancels) and swaps the two records (0x130 bytes), roster places (`A4-0x1670`) and portrait addresses by place
+number, in a fight too. Harness: `rules13.py --exchange` (400 key scripts; records marked at both ends;
+`__tests__/items.test.ts`; null control: 0 equal).
+
+**Fight reports.** No string of the executable reports a blow, hit or miss (searched by pattern; grade code): the results
+show on the monsters and the strip. The remake's one-line report is its own and goes after 2 s.
+

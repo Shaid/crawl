@@ -9,6 +9,9 @@ import { MM3_KEYMAP, panelKey } from './keys';
 /** the commands the nine buttons stand for outside a fight, as their keys (`OV4+0x7C52`) */
 const OUTSIDE = [...'SCRBDVMIQ'].map(c => c.charCodeAt(0));
 
+/** how long our report of a fight's last event stays; ours, the program has no such line */
+const REPORT_MS = 2000;
+
 export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   const c = ctx.canvas.getContext('2d')!;
   const r = await fetch(`${ctx.assetBase}/sheets.json`);
@@ -22,6 +25,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   /** the palette's colour nearest to one of ours */
   const ink = (r: number, g: number, b: number) => sheets.palette.map(([x, y, z], i) => [(x - r) ** 2 + (y - g) ** 2 + (z - b) ** 2, i]).sort((p, q) => p[0]! - q[0]!)[0]![1]!;
   const white = ink(235, 235, 235), black = ink(0, 0, 0), grey = ink(90, 90, 110), yellow = ink(240, 220, 60), red = ink(230, 70, 70);
+  let spoken = { said: '', line: '', until: 0 }, pressed = { button: -1, until: 0 };
   let shown: Mm3View | null = null, hot: { rect: Rect; code: string }[] = [];
   return {
     // the mouse does what the program's areas do (`R+0x6F46`): the view walks and turns, a portrait opens its member, the nine
@@ -43,6 +47,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (v.ask || v.screen) return;
       const button = rectAt(v.frame.buttons, e.x, e.y);
       if (button >= 0) {
+        if (button < 9) pressed = { button, until: performance.now() + 200 };
         // in a fight the button's number is the command; outside one it stands for a letter (`OV4+0x7C52`)
         const code = v.fight ? button : OUTSIDE[button];
         if (code !== undefined) ctx.command({ kind: 'fight', code });
@@ -79,12 +84,17 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const early = Math.floor((performance.now() - flashAt) / 200);
       const showing = early < v.flash.length ? v.flash[early]! : null;
       const step = v.frames.length > 1 ? Math.floor(performance.now() / 200) % v.frames.length : 0;
-      const key = `${showing ? `f${early}` : step}:${JSON.stringify(v)}${typed}`;
+      const last2 = v.log[v.log.length - 1] ?? '', said = `${v.log.length}:${last2}:${v.minutes}:${v.fight?.actor}`;
+      if (said !== spoken.said) spoken = { said, line: last2, until: performance.now() + REPORT_MS };
+      const key = `${showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
       if (key === last) return;
       last = key;
       screen.set(back);
       paintView(screen, sheets, { ...v, draws: showing ?? v.frames[step] ?? v.draws });
-      paintList(screen, sheets, [...v.frame.panel, ...v.frame.strip], d => frameSheet(d.sheet, v.frame.roster, sheets.faces));
+      // a pressed button shows the second frame of its pair for a moment
+      const down = performance.now() < pressed.until ? v.frame.buttons[pressed.button] : undefined;
+      const panelList = v.frame.panel.map(d => (down && d.x === down[0] && d.y === down[1] && d.sheet !== v.frame.panel[0]?.sheet ? { ...d, frame: d.frame + 1 } : d));
+      paintList(screen, sheets, [...panelList, ...v.frame.strip], d => frameSheet(d.sheet, v.frame.roster, sheets.faces));
       shown = v;
       hot = [];
       const text = (t: string, x: number, y: number, ink = white, f: Font = small) => drawText(screen, f, x, y, t, ink);
@@ -132,9 +142,14 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         }
       }
       const asked2 = v.ask && v.ask.kind !== 'svc' && v.ask.kind !== 'shop' ? [v.ask.label, ...(v.ask.kind === 'text' ? [`> ${typed}_`] : [])] : [];
-      const lines = v.screen?.lines ?? [...v.window, ...asked2];
+      // The program prints no line for a blow in a fight: what happens shows on the monsters and the health bars. Our report
+      // of a command's last event is one line at the foot of the view, gone after a moment, so the monsters stay in sight.
+      const report = !v.screen && !v.ask && !v.lost && v.fight !== null;
+      // in a fight only a list of ours that was asked for (quick reference, information) stays up
+      const lines = v.screen?.lines ?? [...(report ? v.window.filter(l => !v.log.includes(l)) : v.window), ...asked2];
       bottom = panel(v.lost ? [...lines, 'The party has fallen.'] : lines, bottom);
-      if (!lines.length) panel(v.log.slice(-2), 138);
+      if (report && !lines.length && performance.now() < spoken.until) panel(wrapText(large, spoken.line, 206).slice(-2), 138);
+      else if (!lines.length && !v.fight) panel(v.log.slice(-2), 138);
       for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
       c.putImageData(image, 0, 0);
     },
