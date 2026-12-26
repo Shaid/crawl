@@ -1,30 +1,8 @@
-/** the program's dispatcher codes behind the letters of a fight */
-/** the keys of a command's screens, as the codes the program reads */
-function screenKey(kind: string, code: string): number | null {
-  const digit = /^(?:Digit|Numpad)(\d)$/.exec(code)?.[1];
-  const enter = code === 'Enter' || code === 'NumpadEnter';
-  if (code === 'Escape') return 27;
-  const member = /^F([1-8])$/.exec(code)?.[1];
-  if (kind === 'items') {
-    // Y and N answer the throw-away question; digits pick a row, F1-F8 a member
-    const keys: Record<string, number> = { KeyE: 69, KeyR: 82, KeyU: 85, KeyD: 68, KeyY: 89, KeyN: 78, PageUp: 242, PageDown: 243, Space: 13 };
-    return member ? 200 + Number(member) : digit && digit !== '0' ? 48 + Number(digit) : enter ? 13 : keys[code] ?? null;
-  }
-  if (kind === 'page') return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : code === 'KeyI' ? 73 : null;
-  if (kind === 'number') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : null;
-  if (kind === 'message') return enter || code === 'Space' ? 13 : null;
-  if (kind === 'spell') return member ? 200 + Number(member) : digit && digit >= '1' && digit <= '8' ? 200 + Number(digit) : code === 'KeyC' ? 67 : code === 'KeyN' ? 78 : null;
-  if (kind === 'book') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : code === 'ArrowUp' ? 0 : code === 'ArrowDown' ? 1 : code === 'PageUp' ? 222 : code === 'PageDown' ? 223 : null;
-  if (kind === 'member') return digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
-  if (kind === 'element') return ({ KeyF: 70, KeyE: 69, KeyC: 67, KeyA: 65 } as Record<string, number>)[code] ?? null;
-  return code === 'KeyN' ? 78 : enter ? 13 : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
-}
-const FIGHT_KEYS: Record<string, number> = { KeyF: 70, KeyA: 65, KeyB: 66, KeyR: 82, KeyC: 67, KeyU: 85, KeyO: 79, KeyI: 73, Digit1: 49, Digit2: 50, Digit3: 51 };
-
-/** The shell picture: the program's view draw list in its window, and the remake's own panel beside and under it. */
+//** The shell picture: the program's view draw list in its window, and the remake's own panel beside and under it. */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { paintView, type SheetsJson } from './draw';
 import type { Mm3View } from './engine';
+import { panelKey } from './keys';
 
 export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   const c = ctx.canvas.getContext('2d')!;
@@ -38,38 +16,9 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     // a typed answer is collected here and sent whole
     key(e) {
       if (e.ctrl || e.alt || e.meta) return false;
-      // in a fight the letters are commands, not steps
-      // a command's screen takes every key, so none of them walks or turns
-      if (!asked && screenOpen) {
-        const code = screenKey(screenOpen, e.code);
-        if (e.type === 'down' && code !== null) ctx.command({ kind: 'fight', code });
-        return true;
-      }
-      if (fighting && !asked && e.code in FIGHT_KEYS) {
-        if (e.type === 'down') ctx.command({ kind: 'fight', code: FIGHT_KEYS[e.code]! });
-        return true;
-      }
-      // out of a fight: C casts, F1-F8 or 1-8 open a member's page
-      if (!fighting && !asked) {
-        const n = /^(?:F|Digit)([1-8])$/.exec(e.code)?.[1];
-        if (e.code === 'KeyC' || e.code === 'KeyR' || n) {
-          if (e.type === 'down') ctx.command({ kind: 'fight', code: n ? 200 + Number(n) : e.code === 'KeyR' ? 82 : 67 });
-          return true;
-        }
-      }
-      if (asked?.kind === 'shop') {
-        // the item screen's keys, and the letters of the shelves and the deals
-        const letter = /^Key([WAMSFI])$/.exec(e.code)?.[1];
-        // the guild's spell list also takes 0 for the tenth row and the arrows
-        const extra = e.code === 'Digit0' ? 48 : e.code === 'ArrowUp' ? 0 : e.code === 'ArrowDown' ? 1 : null;
-        const code = letter ? letter.charCodeAt(0) : extra ?? screenKey('items', e.code) ?? (e.code === 'Enter' ? 13 : null);
-        if (e.type === 'down' && code !== null) ctx.command({ kind: 'fight', code });
-        return true;
-      }
-      if (asked?.kind === 'svc') {
-        const n = /^(?:F|Digit|Numpad)([1-8])$/.exec(e.code)?.[1], letter = /^Key([A-Z])$/.exec(e.code)?.[1];
-        const code = n ? 200 + Number(n) : e.code === 'Escape' ? 27 : letter ? letter.charCodeAt(0) : e.code === 'Space' || e.code === 'Enter' ? 32 : null;
-        if (e.type === 'down' && code !== null) ctx.command({ kind: 'fight', code });
+      const now = panelKey({ ask: asked?.kind ?? null, screen: screenOpen, fight: fighting }, e.code);
+      if (now !== undefined) {
+        if (e.type === 'down' && now !== null) ctx.command(now);
         return true;
       }
       if (asked?.kind !== 'text') return false;
@@ -116,7 +65,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         c.fillRect(10, 134 - menu.length * 9, 212, menu.length * 9 + 6);
         menu.forEach((line, i) => text(line, 13, 137 - (menu.length - i) * 9, '#eef'));
       }
-      if (v.fight) ['A attack', 'F quick', 'B block', 'R run', 'C cast', 'O quick act', '1-3 target'].forEach((t, i) => text(t, 238, 84 + i * 8, '#99a'));
+      if (v.fight) ['A attack', 'F quick', 'B block', 'R run', 'C cast', 'O quick act', 'Q party', '1-3 target'].forEach((t, i) => text(t, 238, 76 + i * 8, '#99a'));
       if (v.lost) { c.fillStyle = '#111d'; c.fillRect(44, 62, 132, 16); text('The party has fallen.', 54, 66, '#f77'); }
       v.party.forEach((m, i) => {
         const x = 8 + (i % 4) * 78, y = 144 + Math.floor(i / 4) * 18;

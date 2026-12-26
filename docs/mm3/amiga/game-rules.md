@@ -631,3 +631,23 @@ under the party, 600 made-up fights equal, 100 committed. Monsters' walking was 
 pictures from the record. A placement file may name a picture slot it does not fill: the program then reads a byte past
 its data segment, which is unknown; the remake reads 0 and puts such an object out of sight (ours).
 
+## 34. What the play audit found (2026-12-27)
+
+A bot with a new game's party and a player's keys (`tools/mm3/remake/longplay.ts`) found these; all were faults of the
+remake, not rules of the game.
+
+- **Items given by a square were lost.** The script's reward call is the hand-out `OV4+0x13E14` (section 29; the
+  harness of the event runner names the same address). The engine now runs the port after a square. A random item among
+  them (`R+0xB83A`) is now made where the program makes it, before it is read into the finds (the earlier port only
+  logged the call, so the harness could not see it).
+- **A spell offered by a square** (`OV4+0xC382`, harness, `tools/mm3/stats.ts` `learnSpell`): if no present member's
+  school list holds the spell the party is told; else yes / no, then who, again while the one picked cannot (-1
+  leaves); the pick's flag for that place of the list is set. 500 made-up cases equal (questions, result, marks); null
+  control: a port that lets any class learn differs.
+- **The script's `OV4+0xFE5C`** is the clock routine already ported (`advanceClock`); it is now called, as are the
+  pack's tidying (`+0xEFBA`) and item removal (`+0xF08A`).
+- **A rest that may kill** (a member with an attribute below 1) asks first (code, the rest routine's port); the engine
+  had answered no by itself. An arrival after a rest can ask its own question, which threw.
+- **Quick reference** (in a fight, Q): a page of our own from the ported numbers (code; the program's page is not
+  ported).
+

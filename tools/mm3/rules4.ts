@@ -16,7 +16,7 @@ const BUF_1280 = 0x1000000 - 0x1280;
 
 export const REST = { count: -0x1672, mode: -0x104a, x: -0x1667, y: -0x1666, map: 0xdb9, food: -0x1318, outdoors: -0x3305, redraw: -0x32e1 } as const;
 /** scripted inputs of the harness: walk-test result (OV4+0x57C), yes/no answers (R+0x8A40), per-tick "interrupted" flags (OV4+0x108EC) */
-export interface RestIo { walk: number[]; yn: number[]; ticks: number[]; tick?: () => void }
+export interface RestIo { ask?: () => number; walk: number[]; yn: number[]; ticks: number[]; tick?: () => void }
 export interface RestOpts { noFoodGate?: boolean; noInterrupt?: boolean; noSleep?: boolean }
 
 /**
@@ -38,7 +38,7 @@ export function rest(m: Mem, io: RestIo, opts: RestOpts = {}): Call[] {
     for (let k = 0; k <= 6; k++) {
       if (u16(getStat(m, chr(i), k, 0)) < 1) {
         calls.push(['yesno', [0x100c0, 0]]);
-        if (!(io.yn.length ? io.yn.shift()! : 0)) return calls;
+        if (!(io.ask ? io.ask() : io.yn.length ? io.yn.shift()! : 0)) return calls;
         break outer;
       }
     }

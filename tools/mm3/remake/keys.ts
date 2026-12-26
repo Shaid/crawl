@@ -1,0 +1,55 @@
+/** What a key means while a screen of the program's is up, a fight is on, or the party stands still: a player's keys only. */
+import type { Mm3Cmd } from './engine';
+
+/** the program's dispatcher codes behind the letters of a fight */
+/** the keys of a command's screens, as the codes the program reads */
+function screenKey(kind: string, code: string): number | null {
+  const digit = /^(?:Digit|Numpad)(\d)$/.exec(code)?.[1];
+  const enter = code === 'Enter' || code === 'NumpadEnter';
+  if (code === 'Escape') return 27;
+  const member = /^F([1-8])$/.exec(code)?.[1];
+  if (kind === 'items') {
+    // Y and N answer the throw-away question; digits pick a row, F1-F8 a member
+    const keys: Record<string, number> = { KeyE: 69, KeyR: 82, KeyU: 85, KeyD: 68, KeyY: 89, KeyN: 78, PageUp: 242, PageDown: 243, Space: 13 };
+    return member ? 200 + Number(member) : digit && digit !== '0' ? 48 + Number(digit) : enter ? 13 : keys[code] ?? null;
+  }
+  if (kind === 'page') return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : code === 'KeyI' ? 73 : null;
+  if (kind === 'number') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : null;
+  if (kind === 'message') return enter || code === 'Space' ? 13 : null;
+  if (kind === 'spell') return member ? 200 + Number(member) : digit && digit >= '1' && digit <= '8' ? 200 + Number(digit) : code === 'KeyC' ? 67 : code === 'KeyN' ? 78 : null;
+  if (kind === 'book') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : code === 'ArrowUp' ? 0 : code === 'ArrowDown' ? 1 : code === 'PageUp' ? 222 : code === 'PageDown' ? 223 : null;
+  if (kind === 'member') return digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
+  if (kind === 'element') return ({ KeyF: 70, KeyE: 69, KeyC: 67, KeyA: 65 } as Record<string, number>)[code] ?? null;
+  return code === 'KeyN' ? 78 : enter ? 13 : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
+}
+const FIGHT_KEYS: Record<string, number> = { KeyF: 70, KeyA: 65, KeyB: 66, KeyR: 82, KeyC: 67, KeyU: 85, KeyO: 79, KeyI: 73, KeyQ: 81, Digit1: 49, Digit2: 50, Digit3: 51 };
+
+export interface KeyState { ask: string | null; screen: string | null; fight: boolean }
+/**
+ * `undefined`: the key is not the panel's (the shell's key map takes it); `null`: the panel swallows it;
+ * otherwise the command it gives.
+ */
+export function panelKey({ ask, screen, fight }: KeyState, code: string): Mm3Cmd | null | undefined {
+  const cmd = (n: number | null): Mm3Cmd | null => (n === null ? null : { kind: 'fight', code: n });
+  // a command's screen takes every key, so none of them walks or turns
+  if (!ask && screen) return cmd(screenKey(screen, code));
+  // in a fight the letters are commands, not steps
+  if (fight && !ask && code in FIGHT_KEYS) return cmd(FIGHT_KEYS[code]!);
+  // out of a fight: C casts, R rests, F1-F8 or 1-8 open a member's page
+  if (!fight && !ask) {
+    const n = /^(?:F|Digit)([1-8])$/.exec(code)?.[1];
+    if (code === 'KeyC' || code === 'KeyR' || n) return cmd(n ? 200 + Number(n) : code === 'KeyR' ? 82 : 67);
+  }
+  if (ask === 'shop') {
+    // the item screen's keys, and the letters of the shelves and the deals
+    const letter = /^Key([WAMSFI])$/.exec(code)?.[1];
+    // the guild's spell list also takes 0 for the tenth row and the arrows
+    const extra = code === 'Digit0' ? 48 : code === 'ArrowUp' ? 0 : code === 'ArrowDown' ? 1 : null;
+    return cmd(letter ? letter.charCodeAt(0) : extra ?? screenKey('items', code) ?? (code === 'Enter' ? 13 : null));
+  }
+  if (ask === 'svc') {
+    const n = /^(?:F|Digit|Numpad)([1-8])$/.exec(code)?.[1], letter = /^Key([A-Z])$/.exec(code)?.[1];
+    return cmd(n ? 200 + Number(n) : code === 'Escape' ? 27 : letter ? letter.charCodeAt(0) : code === 'Space' || code === 'Enter' ? 32 : null);
+  }
+  return undefined;
+}

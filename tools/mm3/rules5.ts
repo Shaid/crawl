@@ -103,7 +103,9 @@ const OV4_PTR = (off: number) => 0x2000000 + 4 * 0x100000 + off;
 /** OV4+0xE16E lock kinds (word at A4-0x1046 + 12*object): kind -> party cue / trap sound; kind 0x14 is gated (no pick attempt), other kinds are not locks */
 export const LOCK_CUE: Record<number, number> = { 0x04: 0x14, 0x0c: 0x2a, 0x12: 0x2a, 0x14: 0x14, 0x17: 0x14, 0x21: 0x2b, 0x26: 0x14, 0x28: 0x2b };
 /** scripted inputs of the harness: the member picker OV4+0xC222 (0xFFFF = cancelled) and the script executor OV4+0xCB20 results */
-export interface EventIo { picks: number[]; cb: number[] }
+export interface EventIo {
+  /** `R+0xB83A`: make a random item of the type into the record buffer, before it is read into the finds */
+  gen?: (type: number, buf: number) => void; picks: number[]; cb: number[] }
 export interface EventOpts { noTrap?: boolean; noXp?: boolean; flatCap?: boolean }
 /**
  * OV4+0xE16E(code0, param0, code1, param1, code2, param2, extra): the map-event executor for chests and gated objects.
@@ -172,6 +174,7 @@ export function eventActions(m: Mem, io: EventIo, acts: ReadonlyArray<readonly [
       append();
       const a3 = g(-0x2f8);
       calls.push(['itemgen', [param & 0xff, 0x1000000 + (a3 - g(0)), 0]]);
+      io.gen?.(param & 0xff, a3);
       const buf = g(-0x2f8);
       for (const [base, off] of [[0x70d6, 0x90], [0x70cc, 0xa3], [0x70c2, 0xb6], [0x70b8, 0xc9], [0x70ae, 0xdc], [0x70a4, 0xef]] as const) m.w8(g(base) + cnt() - 1, m.r8(buf + off));
     } else {

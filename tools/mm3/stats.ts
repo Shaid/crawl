@@ -4,6 +4,8 @@
  * in the harness (`rules_oracle/rules8.py`).
  */
 import { g, type Mem } from './rules-mem';
+import { CHAR0, CHAR_SIZE } from './rules.ts';
+import { schoolOf, spellOfSchool } from './spellbook.ts';
 
 export interface FieldHost { call(name: string, args: number[]): number }
 
@@ -254,3 +256,30 @@ export function setField(m: Mem, h: FieldHost, id: number, value: number, who: n
     case 0x5e: m.w8(w(-0x165d), v); break;
   }
 }
+
+/** what the teaching of a spell asks of the player */
+export interface LearnHost { nobody(): void; wants(): boolean; pick(): number; cannot(member: number): void; learned(member: number): void }
+/**
+ * `OV4+0xC382(spell)`: a square offers a spell. If nobody's school holds it, the party is told; else it may take it, and
+ * picks who (again while the one picked cannot; -1 leaves). The pick's place in the school's list is marked. 1 = learned.
+ */
+export function learnSpell(m: Mem, spell: number, h: LearnHost, o: { anySchool?: boolean } = {}): number {
+  const count = m.r8(g(-0x1672));
+  const place = (i: number): number => {
+    const c = g(CHAR0) + i * CHAR_SIZE, cls = m.r8(c + 0x13);
+    if (!o.anySchool && ![1, 2, 3, 4, 8, 9].includes(cls)) return -1;
+    const school = schoolOf(m, c);
+    for (let k = 0; k < 36; k++) if (spellOfSchool(m, school, k) === spell) return k;
+    return -1;
+  };
+  const can = Array.from({ length: 8 }, (_, i) => (i < count ? place(i) : -1));
+  if (can.every(k => k < 0)) { h.nobody(); return 0; }
+  if (!h.wants()) return 0;
+  for (;;) {
+    const who = h.pick();
+    if (who < 0) return 0;
+    if (can[who]! >= 0) { m.w8(g(CHAR0) + who * CHAR_SIZE + 0x53 + can[who]!, 1); h.learned(who); return 1; }
+    h.cannot(who);
+  }
+}
+

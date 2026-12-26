@@ -44,7 +44,7 @@ function necessary(m: Mem, id: number): boolean {
   return false;
 }
 /** `OV4+0xF08A` */
-function removeItem(m: Mem, c: number, slot: number): void {
+export function removeItem(m: Mem, c: number, slot: number): void {
   for (const p of [0x90, 0x7d, 0xef, 0xdc, 0xc9, 0xb6, 0xa3]) m.w8(c + p + slot, 0);
 }
 

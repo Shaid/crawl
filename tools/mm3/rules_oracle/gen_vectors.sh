@@ -92,3 +92,4 @@ PY
 .venv/bin/python paint.py outviews generated/outpaintviews.json
 .venv/bin/python rules12.py generated/fightout.json --n 600 --outdoor --full
 .venv/bin/python rules12.py subset generated/fightout.json vectors/fightout.json.gz --n 100 --outdoor
+.venv/bin/python rules16.py vectors/learn.json.gz --n 500

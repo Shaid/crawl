@@ -4,11 +4,13 @@
  * `ask`; the engine replays the whole command once it has the answer.
  */
 import { runSquareEvents, BUF, FMT, LOCAL, type EventHost } from '../events.ts';
-import { setField, takeGive, testField, type FieldHost } from '../stats.ts';
+import { learnSpell, setField, takeGive, testField, type FieldHost } from '../stats.ts';
 import { g } from '../rules-mem.ts';
 import { armourClass, charLevel, getStat, maxHp, maxSp, randRange, CHAR0, CHAR_SIZE } from '../rules.ts';
 import { generateItem, pay } from '../rules2.ts';
 import { trapDamage } from '../rules4.ts';
+import { compactPack, handOut } from '../loot.ts';
+import { removeItem } from '../items.ts';
 import { eventActions } from '../rules5.ts';
 import { runTown } from './town.ts';
 import { partySkill } from '../rules6.ts';
@@ -29,6 +31,8 @@ export interface SquareIo {
   /** the tavern's strings (`tavern.bin`) */
   tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; spellName(id: number): string;
   time(minutes: number): void;
+  /** `OV4+0xFE5C`: the clock goes on by so many minutes, without the members' ageing tick */
+  advance(minutes: number): void;
   endEffects(mode: number): void;
   itemName(id: number): string;
   /** the destination words a typed answer is compared with: read from the user's executable, never shown or kept */
@@ -44,6 +48,24 @@ const BLANK = /[\x00-\x08\x0e-\x1f]/g;
 export const plain = (s: string) => s
   .replace(/[\x09\x0b]\d{3}/g, ' ').replace(/\x0c(\d\d|[dD])/g, '').replace(/\x03./g, ' ').replace(/[\r\n\x0a]/g, ' ').replace(BLANK, '').replace(/\s+/g, ' ').trim();
 /* eslint-enable no-control-regex */
+
+/** `OV4+0x13E14` after a square's script: what it gave goes into the packs and the purse */
+export function takeFinds(m: ImageMem, io: Pick<SquareIo, 'say' | 'itemName'>): void {
+  handOut(m, {
+    redraw: () => {},
+    // packs full and something that must be taken: the program opens the item screen; here the finds wait (ours)
+    discard: () => { io.say('Every pack is full: something here cannot be taken yet.'); return false; },
+    note: e => {
+      const c = g(CHAR0);
+      if (e.e === 'gold') io.say(`You find ${e.gold} gold and ${e.gems} gems.`);
+      else {
+        let who = '';
+        for (let k = 0; k < 16 && m.r8(c + e.member * CHAR_SIZE + k); k++) who += String.fromCharCode(m.r8(c + e.member * CHAR_SIZE + k));
+        io.say(`${who} takes: ${io.itemName(e.item)}.`);
+      }
+    },
+  });
+}
 
 export function runSquare(m: ImageMem, io: SquareIo): boolean {
   if (m.r16(g(0x334a)) === 0) return false;
@@ -84,8 +106,16 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
         case 'trap': trapDamage(m, a[0]!, a[1]!, a[2]!); return 0;
         case 'fb83a': generateItem(m, a[0]!, chr(who(a[1]!)), a[2]!); return 0;
         case 'fc934': return 0;
-        case 'efba': return 0;                              // the pack is tidied: not ported, the slot order stays
-        case 'f08a': absent('taking an item out of a pack'); return 0;
+        case 'efba': compactPack(m, a[0]!); return 0;
+        case 'f08a': removeItem(m, a[0]!, a[1]!); return 0;
+        case 'ffe5c': io.advance(a[0]!); return 0;
+        case 'fc382': return learnSpell(m, a[0]!, {
+          nobody: () => { io.say('No one here can learn what is taught at this place.'); },
+          wants: () => Number(io.ask('yesno', 'A spell is taught here. Will one of you learn it? (Y / N)')) !== 0,
+          pick: () => Number(io.ask('pick', 'Who learns it? (1-8, Esc)')),
+          cannot: i => io.say(`${read(chr(i), 16)} cannot learn it.`),
+          learned: i => io.say(`${read(chr(i), 16)} learns ${io.spellName(a[0]!)}.`),
+        });
         default: absent('a change to the party'); return 0;
       }
     },
@@ -100,12 +130,12 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
     const r = eventActions(m, {
       picks: { length: 1, shift: ask } as unknown as number[],
       cb: { length: 1, shift: () => { const [c, v] = scripted[k++]!; return takeGive(m, field, 0, 0, c, v, extra); } } as unknown as number[],
+      gen: (type, buf) => generateItem(m, type, buf, 0),
     }, acts, extra);
     for (const [name, args] of r.calls) {
       if (name === 'trap') { io.say('A trap springs!'); trapDamage(m, args[0] as number, args[1] as number, args[2] as number); }
       else if (name === 'cue') { io.say('The lock gives way.'); io.sound(args[0] as number); }
       else if (name === 'msg') io.say('The lock holds.');
-      else if (name === 'itemgen') absent('handing out found items');
     }
     return r.ret;
   };
@@ -149,14 +179,7 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
           // OV5+0x23B2 (code): the speaker's name is the line's text; a zero second argument asks yes or no
           io.window(`${plain(read(g(BUF.line)))}: ${plain(read(g(BUF.title)))}`, false);
           return a[1] === 0 ? Number(io.ask('yesno', 'Yes or no? (Y / N)')) : 0;
-        case 'reward': {
-          const gold = m.r32(g(0x70a0)), gems = m.r32(g(0x709c)), items = m.r8(g(0x709b));
-          m.w32(g(-0x1308), (m.r32(g(-0x1308)) + gold) >>> 0); m.w32(g(-0x1304), (m.r32(g(-0x1304)) + gems) >>> 0);
-          m.w32(g(0x70a0), 0); m.w32(g(0x709c), 0); m.w8(g(0x709b), 0);
-          if (gold || gems) io.say(`You find ${gold} gold and ${gems} gems.`);
-          if (items) absent('handing out found items');
-          return 0;
-        }
+        case 'reward': takeFinds(m, io); return 0;
         case 'ebcc': return 0;
         case 'fbef6': absent('what this square asks for'); return 0;
         default:

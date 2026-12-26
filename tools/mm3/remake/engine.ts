@@ -9,7 +9,7 @@ import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { DATA_BASE, DATA_LEN, ImageMem } from '../image-mem.ts';
 import { g, type Mem } from '../rules-mem.ts';
 import { worstCondition, charLevel, getStat, maxHp, maxSp, armourClass, savingThrow, CHAR0, CHAR_SIZE, SEED } from '../rules.ts';
-import { timePasses } from '../rules3.ts';
+import { advanceClock, timePasses } from '../rules3.ts';
 import { restock } from '../services.ts';
 import { endEffects, objectHere, recoverMonsters, skyMap } from '../loop.ts';
 import { rest, stepTick, thievery, trapDamage } from '../rules4.ts';
@@ -211,7 +211,13 @@ function absent(st: Mm3State, turn: Turn, what: string) {
   turn.say(`Not in the remake yet: ${what}.`);
 }
 /** what a command code of the program's dispatcher does in a fight here */
-const ABSENT: Record<number, string> = { 7: 'the information screen', 73: 'the information screen', 8: 'the quick reference', 81: 'the quick reference' };
+const ABSENT: Record<number, string> = { 7: 'the information screen', 73: 'the information screen' };
+/** the quick reference (in a fight, code 8 or Q): our own layout of numbers the ported rules give; it takes no turn */
+const QUICK = new Set([8, 81]);
+const quickLines = (m: ImageMem) => Array.from({ length: m.r8(g(W.count)) }, (_, i) => {
+  const c = chr(i), p = member(m, i);
+  return `${i + 1} ${p.name.slice(0, 11)}  L${p.level} hp ${p.hp}/${maxHp(m, c)} sp ${p.sp}/${maxSp(m, c)} ac ${armourClass(m, c, 0)}${p.condition ? ` ${p.condition}` : ''}`;
+});
 const spellName = (st: Mm3State, spell: number) => st.world.spellNames[String(spell)] ?? 'a spell';
 const experience = (m: ImageMem) => Array.from({ length: m.r8(g(W.count)) }, (_, i) => m.r32(chr(i) + 0x12c));
 /** the code our shell sends for resting out of a fight (the program's key R, which in a fight runs) */
@@ -239,6 +245,7 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   // the program redraws while it waits, so the last command's splats are gone by the next key
   if (!sub) for (let i = 0; i < 8 && splashing(m); i++) compose(m);
   const inside = inFight(m);
+  if (inside && QUICK.has(code)) { st.window = quickLines(m); return; }
   if (inside && ABSENT[code]) { absent(st, turn, ABSENT[code]!); emit(); return; }
   const before = m.bytes.slice(), told = st.told, had = experience(m), keys = sub?.keys ?? [];
   let used = 0;
@@ -406,6 +413,7 @@ function arrive(st: Mm3State, turn: Turn) {
       tavern: world.tavern, spldesc: world.spldesc, jester: world.jester,
       spellName: id => world.spellNames[id] ?? `spell ${id}`,
       time: n => turn.time(n),
+      advance: n => clockCalls(st, turn, advanceClock(m, n)),
       endEffects: mode => endEffects(m, mode),
       itemName: id => itemName(st, id),
       loadMap: map => {
@@ -465,7 +473,8 @@ function command(st: Mm3State, code: number | null, answers: (number | string)[]
   st.window = [];
   revision.set(st, (revision.get(st) ?? 0) + 1);
   try {
-    if (code !== null) move(st, code, turn, out);
+    if (code === REST_KEY) restParty(st, turn);
+    else if (code !== null) move(st, code, turn, out);
     arrive(st, turn);
   } catch (e) {
     if (!(e instanceof NeedInput)) throw e;
@@ -483,19 +492,14 @@ function command(st: Mm3State, code: number | null, answers: (number | string)[]
 
 /** minutes go by, with what the clock's routine leaves to its callers */
 /** rest (`R+0xFEA6`, verified); the ten ticks run the monsters here, and one reaching the party breaks the rest off (ours) */
-function restParty(st: Mm3State, out: Mm3Event[]) {
+function restParty(st: Mm3State, turn: Turn) {
   const { m } = st;
-  const turn: Turn = {
-    say: text => { out.push({ type: 'message', text }); st.log = [...st.log, text].slice(-LOG); },
-    ask: () => { throw new Error('no question while resting'); },
-    sound: n => out.push({ type: 'sound', n }),
-    time: minutes => passTime(st, minutes, turn),
-  };
-  revision.set(st, (revision.get(st) ?? 0) + 1);
-  st.window = [];
   const food = m.r16(g(-0x1318));
   let broken = false;
+  let refused = false;
   const calls = rest(m, {
+    // a member below 1 in an attribute may die of it: the program asks first
+    ask: () => { refused = turn.ask('yesno', 'Some of the party may die in their sleep. Rest anyway? (Y / N)') === 0; return refused ? 0 : 1; },
     walk: [cellAt(m, m.r8(g(W.x)), m.r8(g(W.y)), 4)], yn: [], ticks: [],
     tick: () => {
       for (const [what, args] of stepTick(m)) {
@@ -510,15 +514,21 @@ function restParty(st: Mm3State, out: Mm3Event[]) {
     else if (what === 'b64a') endEffects(m, args[0] as number);
   }
   if (calls.some(([what]) => what === 'sprintf')) turn.say(`The party rests and eats ${food - m.r16(g(-0x1318))} food.`);
+  else if (refused) turn.say('The party stays awake.');
   else if (broken) turn.say('The rest is broken off!');
   else turn.say('This is no place to rest, or too dangerous to try.');
-  arrive(st, turn);
 }
 
 function passTime(st: Mm3State, minutes: number, turn: Turn) {
   const { m } = st;
   const night = skyMap(m);
-  for (const [what, args] of timePasses(m, minutes, { save: (i, k) => savingThrow(m, chr(i), k), night: night ? 1 : 0 })) {
+  clockCalls(st, turn, timePasses(m, minutes, { save: (i, k) => savingThrow(m, chr(i), k), night: night ? 1 : 0 }));
+}
+
+/** what the clock's routines leave to their callers */
+function clockCalls(st: Mm3State, turn: Turn, calls: ReturnType<typeof timePasses>) {
+  const { m } = st;
+  for (const [what, args] of calls) {
     if (what === 'b64a') endEffects(m, args[0] as number);
     // OV4+0xC704 at dawn: hirelings (roster numbers from 20) want their pay
     else if (what === 'c704' && Array.from({ length: m.r8(g(W.count)) }, (_, i) => m.r8(g(-0x1670 + i))).some(id => id >= 20)) turn.say('The hirelings\' pay is not in the remake yet.');
@@ -701,7 +711,7 @@ export function makeMm3Engine(json: WorldJson | null): Engine<Mm3World, Mm3State
           else if (cmd.kind === 'pick' && cmd.who >= 0 && cmd.who < 3) fight(st, 49 + cmd.who, out);
         } else if (st.sub) {
           if (cmd.kind === 'fight') { const sub = st.sub; fight(st, sub.code, out, { ...sub, keys: [...sub.keys, cmd.code] }); }
-        } else if (cmd.kind === 'fight' && cmd.code === REST_KEY) restParty(st, out);
+        } else if (cmd.kind === 'fight' && cmd.code === REST_KEY) command(st, REST_KEY, [], out);
         else if (cmd.kind === 'fight') fight(st, cmd.code, out);
         else if (cmd.kind === 'pick' && cmd.who >= 0) fight(st, 201 + cmd.who, out);
         else if (cmd.kind === 'move' && (Object.values(MOVE) as number[]).includes(cmd.code)) command(st, cmd.code, [], out);

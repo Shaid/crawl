@@ -105,6 +105,26 @@ doors. The composer proved to be a straight run of squares, so its table is read
 graph. In the browser: the way out, turning and walking outside, a fight met there, save and reload, and the way back
 into the town; night and several maps were looked at as rendered pictures, not in the browser.
 
+## Round 13 (2026-12-27): play audit
+
+`npx tsx tools/mm3/remake/longplay.ts --seed N --seeds K --steps N` (player's keys only; repros in gitignored
+`build/mm3-longplay/`). Fixed: `game-rules.md` 34. After the fixes the bot's party reaches level 3 from a new game
+(training by the hall), and no run has an exception, a stuck wait or save / load drift.
+
+### Survey: the screen's frame, party strip, font and sound (nothing ported)
+
+| Piece | What it needs |
+|---|---|
+| Frame | `back.raw` in `game.cc` (40,000 B: 320x200, five planes; rendered with the game palette it is the play frame with the view window black). Loaded by root code near `R+0xC0AC` |
+| Command buttons | `main.icn` (18 pictures), `combat.icn` (19), `cpanel.icn` (2), `confirm.icn` (4), `scroll.icn` (6), `esc.icn` (2); `.icn` format already decoded. Loaded near `R+0x5EE8` / `+0x5F04`, `OV1+0xFA`, `OV4+0xB962` |
+| Party strip | portraits `%s%d.fac` (`R+0x8C8E`), health bars `hpbars.icn` (5) and `global.icn` (25), loaded at `OV3+0x7DE` / `+0x82A` |
+| Font | the Amiga disk font `fonts/mm3.font` (sizes 8 and 9, about 1.5 KB each) |
+| Music | `*.mx` files (12-46 KB, magic `MXTX`), one per kind of place (the map loader picks by map number), others for services and the title; the player is the program's own, in the root hunk (reader near `R+0x52F0`, `audio.device`). Format not read |
+| Sound effects | `fx.mx` (same magic, 12,890 B); the sound numbers the ports already note index it (hyp). `zwooom.snd` belongs to the introduction |
+
+Order suggested: frame and party strip (pictures already decodable; the draw routines need the harness), font, then
+the `.mx` format.
+
 ## What is still missing from fights
 
 | Piece | State |
@@ -118,7 +138,8 @@ into the town; night and several maps were looked at as rendered pictures, not i
 | Items (U) | harness as a whole, wired; item power 76 not ported |
 | Item screen, wear / take off / give / throw away | harness (modes 0-8), wired |
 | Member page | keys harness; layout is the remake's (numbers from verified routines, the page's own sums not compared); Q, E, stat boxes missing |
-| Information screens (I, Q) | not ported |
+| Quick reference | our own page (Q in a fight) |
+| Information screen (I) | not ported |
 | Casting outside a fight | screen by code, handlers verified; travel spells use the map change; not compared as a whole |
 | Rest | rules harness; the ten ticks' wiring is ours |
 | Sound, the program's own panel, spell pictures, messages and death screen | not ported; the key waits after a failed spell and after each find are skipped |
@@ -126,7 +147,7 @@ into the town; night and several maps were looked at as rendered pictures, not i
 
 ## Missing, in the order of rounds
 
-3. **Left of rounds 9-10:** spells 24 and 37; item power 76; quick reference and exchange; the arena,
+3. **Left of rounds 9-10:** spells 24 and 37; item power 76; exchange; the arena,
    the inn's roster screen.
 4. **The rest of the view**: the game's screen frame and party strip.
 5. **Services**: done but for those in line 3 (round 10).
