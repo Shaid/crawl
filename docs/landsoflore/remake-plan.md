@@ -150,6 +150,15 @@ round for two or three; (3) one shared routine for the flying pictures, after wh
   Not reached: the level 3 event that the joining condition asks for. Added on the way: wall click type 6, script
   functions 31, 32, 40, 125, 126, 179, 180. Function 90 is met and not ported.
 
+## Round 22: functions from the scripts, level 22
+
+- Done: game-rules § 4.15. All 29 levels are extracted.
+- Not started: playing level 3 to the event the companion waits for, and the next spell.
+- For a fresh agent: the bot and its tools are in `build/lol-remake/r21/` (`bot.ts`; `AID=1` refills health,
+  `SMART=1` holds level 1 on the first pass, `GUARD=` names steps it must not take, `LV=1` prints level changes).
+  It loops at a way that sends the party back unless told (`GUARD`): teach it that first. A run of about 3,000
+  actions takes 3 to 5 minutes; over that it can end with no output.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size

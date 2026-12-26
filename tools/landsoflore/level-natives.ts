@@ -205,3 +205,57 @@ export function lockParty(g: { f8(a: number): number; fw8(a: number, v: number):
   }
   return 1;
 }
+
+/** script functions 90, 103, 104, 110 and 133 (harness): they read a wall, the members, the monsters and the pack.
+ *  Null for any other number. `arg` is the script's argument, unsigned. */
+export function lookNative(
+  g: { u8(a: number): number; u16(a: number): number; f8(a: number): number; f16(a: number): number },
+  k: number, arg: (i: number) => number, host: { size(): number; roll(times: number, sides: number): number },
+): number | null {
+  const member = (m: number) => 0x362d + 0x82 * m, s8 = (v: number) => (v << 24) >> 24, s16 = (v: number) => (v << 16) >> 16;
+  if (k === 90) {                                        // 0fbe:0110: the table byte for a block side's wall
+    const wall = g.u8(0x8203 + 10 * arg(0) + (arg(1) & 3));
+    return g.u8((0x531e + s8(wall)) & 0xffff);
+  }
+  if (k === 103) {                                       // 0fbe:1e6c: the member who manages a skill, or -1
+    let best = 0, who = 0xffff;
+    for (let m = 0; m < host.size(); m++) {
+      const score = s16((s8(g.f8(member(m) + 0x66 + arg(0))) + s8(g.f8(member(m) + 0x69 + arg(0)))) * 10 + arg(1) + 0x19);
+      if (score > best) { best = score; who = m; }
+    }
+    return host.roll(1, 100) > best ? 0xffff : who;
+  }
+  if (k === 104) {                                       // 0fbe:1f05: monsters left (with hit points, not in state 13)
+    let n = 0;
+    for (let i = 0; i < 30; i++) if (s16(g.f16(0x15fa + 0x2e * i + 0x1d)) > 0 && g.f8(0x15fa + 0x2e * i + 0x14) !== 13) n++;
+    return n;
+  }
+  if (k === 110) {                                       // 0fbe:1f4e: is that one of the party?
+    for (let m = 0; m < 4; m++) if (g.f16(member(m)) & 9 && g.f16(member(m) + 0x0e) === arg(0)) return 1;
+    return 0;
+  }
+  if (k === 133) {                                       // 0fbe:27f6: does anybody have a thing of a kind?
+    const kind = arg(1), kindOf = (item: number) => g.f16(0x1cfd + 16 * item + 0x0c);
+    if (!arg(2)) {
+      for (let i = 0; i < 0x30; i++) { const item = g.u16(0x7fe6 + 2 * i); if (item && kindOf(item) === kind) return 1; }
+      if (kindOf(g.u16(0x8048)) === kind) return 1;
+    }
+    const all = arg(0) === 0xffff;
+    for (let m = all ? 0 : s16(arg(0)); m <= (all ? 3 : s16(arg(0))); m++) {
+      if (m < 0 || m >= 4 || !(g.f16(member(m)) & 1)) continue;
+      for (let slot = 0; slot < 11; slot++) {
+        const item = g.f16(member(m) + 0x50 + 2 * slot);
+        if (item && kindOf(item) === kind) return 1;
+      }
+    }
+    return 0;
+  }
+  return null;
+}
+
+/** script function 4 (`0fbe:0168`): the movement button of a number (harness). 0 to 3 step forward, right, back,
+ *  left; 4 and 5 turn left and right; 6 to 9 step north, east, south, west. From 10 it is something else (`130a:0001`). */
+export function padAction(n: number, facing: number): 'forward' | 'right' | 'back' | 'left' | 'turnLeft' | 'turnRight' | null {
+  const i = n >= 6 && n <= 9 ? (n - 6 - facing) & 3 : n;
+  return (['forward', 'right', 'back', 'left', 'turnLeft', 'turnRight'] as const)[i] ?? null;
+}

@@ -305,20 +305,23 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
 
   it('every level draws from every side without a fault', async () => {
     const { engine, world } = await setup();
-    let shapes = 0, clipped = 0;
+    let shapes = 0, clipped = 0, empty = 0;
     for (const l of world.levels) {
       const s = engine.newGame(world, 1, { level: l.level }) as LolState;
       for (let b = 0; b < 0x400; b += 7) {
         s.g.w16(0x7fd0, b); s.g.w16(0x7fdf, b & 3);
         const v = engine.view(s);
         for (const o of v.ops) {
-          if (o.op === 'shape') { shapes++; expect(v.shapes[o.d.ptr - 1]).toBeDefined(); }
+          if (o.op === 'shape') { shapes++; if (!o.d.ptr) empty++; else expect(v.shapes[o.d.ptr - 1]).toBeDefined(); }
           else if (o.op === 'clip') clipped++;
         }
       }
     }
     expect(shapes).toBeGreaterThan(500);
     expect(clipped).toBeGreaterThan(500);
+    // one view from a filler square of level 22 asks for a shape at no address; the program's own routines make the
+    // same call on that state (`rules_oracle/view_levels.py 22`)
+    expect(empty).toBe(1);
   });
 
   it('every extracted level loads', async () => {

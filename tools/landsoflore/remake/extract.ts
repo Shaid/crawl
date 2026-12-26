@@ -40,14 +40,16 @@ for (const n of numbers) {
 
 mkdirSync(join(out, 'wallsets'), { recursive: true });
 /** the twelve sets the program's name tables list (DS:0cf6 and 0d26) */
-const DECO_SETS = ['KEEP', 'FOREST1', 'MANOR', 'CAVE1', 'SWAMP', 'URBISH', 'MINE1', 'TOWER1', 'YVEL', 'CATWALK', 'RUIN', 'CIMMERIA'];
+const DECO_SETS = ['KEEP', 'FOREST1', 'MANOR', 'CAVE1', 'SWAMP', 'URBISH', 'MINE1', 'TOWER1', 'YVEL1', 'YVEL2', 'CATWALK', 'RUIN', 'CIMMERIA'];
+/** the archive a set is in: one holds both of the sets with a numbered pair of pictures */
+const archive = (set: string) => (/^YVEL\d$/.test(set) ? 'YVEL' : set);
 const sets = [...new Set([...levels.map(l => l.wallSet.toUpperCase()), ...DECO_SETS])];
 const deco: DecoJson = { dats: {}, shps: {} };
-ensureExtracted(iso, CACHE_DIR, sets.map(s => `DATA/${s}.PAK`));
+ensureExtracted(iso, CACHE_DIR, [...new Set(sets.map(s => `DATA/${archive(s)}.PAK`))]);
 const done = new Set<string>();
 for (const set of sets) {
   try {
-    const files = readPak(readFileSync(join(CACHE_DIR, 'DATA', `${set}.PAK`)));
+    const files = readPak(readFileSync(join(CACHE_DIR, 'DATA', `${archive(set)}.PAK`)));
     for (const [name, data] of files) {
       if (name.endsWith('.DAT')) deco.dats[name] = b64(data);
       if (!name.endsWith('.SHP')) continue;

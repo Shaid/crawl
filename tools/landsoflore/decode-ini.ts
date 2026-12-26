@@ -33,7 +33,7 @@
  */
 const KNOWN_WALL_SETS = [
   'CATWALK', 'KEEP', 'CIMMERIA', 'MANOR', 'MINE1', 'RUIN', 'SWAMP',
-  'TOWER1', 'URBISH', 'YVEL', 'FOREST1', 'CAVE1',
+  'TOWER1', 'URBISH', 'YVEL', 'YVEL1', 'FOREST1', 'CAVE1',
 ];
 
 function findTextChunk(data: Uint8Array): Uint8Array {

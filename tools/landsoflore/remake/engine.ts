@@ -11,7 +11,7 @@ import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
 import { campButton, floorButtons, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
-import { giveItem, levelNative, killInBlock, swingSound, scriptTimers, setParty, useUp, lockParty } from '../level-natives.ts';
+import { giveItem, levelNative, killInBlock, swingSound, scriptTimers, setParty, useUp, lockParty, lookNative, padAction } from '../level-natives.ts';
 import { campEnd, campPass, campStart, type CampHost, type CampState } from '../camp.ts';
 import { clearAt, clearMonsters, monsterTimer, MONSTER_TIMERS, TURN_STATE } from '../monster-turn.ts';
 import { changePoints, hurt, monsterBlow, partyLost, shockAll, timedTick } from '../monster-blow.ts';
@@ -965,6 +965,17 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 59 || k === 40) { s.g.w16(0x20d5, 0); return 1; }
   if (k === 125 || k === 126) return 1;
   if (k === 169) { setHand(s.g, e.arg(0), hand(s)); return 1; }
+  const seen = lookNative(s.g, k, i => e.arg(i), { size: () => partySize(s.g), roll: (times, sides) => s.g.roll(times, sides) });
+  if (seen !== null) return seen;
+  if (k === 76) return giveItem(s.g, e.arg(0), e.arg(1), e.arg(2)) ? 1 : 0;
+  // 4 presses a movement button; a script that a step would start does not run inside this one (ours)
+  if (k === 4) {
+    const a = padAction(e.sarg(0), s.g.u16(L.dir));
+    if (a === null) note(s, 'A scripted action of another kind is not ported yet.');
+    else if (a === 'turnLeft' || a === 'turnRight') s.g.turn(a === 'turnLeft' ? 'left' : 'right', BUTTON);
+    else s.g.step(a, BUTTON);
+    return 1;
+  }
   if (k === 179) return lockParty(s.g, e.arg(0));
   if (k === 180) return lockParty(s.g, null);
   // 31 and 32 set up and take down a clickable picture area with its own pointer: drawing only, stood in for (code)

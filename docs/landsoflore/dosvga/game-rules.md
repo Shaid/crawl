@@ -558,6 +558,18 @@ its opening conversation starts on the first turn. The remake had spent that pre
 still ends a scene that no script ended once the party leaves the square (**ours**). Whether some other part of the
 program's input holds the keys back was not checked in a running game.
 
+### 4.15 More script functions, the level with two wall sets (2026-12-27)
+
+Script functions 4, 76, 90, 103, 104, 110 and 133 are ported (**harness**, `rules_oracle/partyfn.py`, 400 made-up cases,
+none without verdict; the movement routines, the die, the party's size and the maker and packer under 76 are stood in
+for). A script that a scripted step would start does not run inside the running one (**ours**; the program's may).
+A probe of every function called by the scripts of levels 1 to 5 leaves one unhandled: 117 (`0fbe:22fb`), which
+goes through the things and monsters on a block and needs the flying things.
+
+Level 22 loads its walls from one archive holding two numbered sets (`YVEL1`, `YVEL2`); the export had looked for a set
+without a number and left the level out. Its 588 sampled views draw with the same calls as the program
+(`view-census.ts 7`, `view_levels.py 22`; null control 0 equal). Switching to the second set in play is not ported.
+
 ## 5. Clocks
 
 The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are
@@ -637,7 +649,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 78 | `0fbe:1910` | 91 | 0 | load a timed animation script (.TIM) | code |
 | 80 | `0fbe:19e1` | 89 | 0 | release a timed animation script | code |
 | 117 | `0fbe:22fb` | 89 | 0 | - | open |
-| 4 | `0fbe:0168` | 85 | 0 | one of the pad and interface actions (step, turn) by number | code |
+| 4 | `0fbe:0168` | 85 | 0 | press the movement button of a number: step, turn, or step to a compass direction; 10 to 13 not ported | harness, ported |
 | 34 | `0fbe:0aa2` | 85 | 0 | clear the text window | code |
 | 2 | `0fbe:014b` | 80 | 0 | redraw the view | stand-in (code) |
 | 12 | `0fbe:0322` | 68 | 12 | delete the item in hand | harness, ported |
@@ -649,7 +661,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 60 | `2d2c:00ca` | 71 | 0 | change level: the new level, the square and the direction | harness, ported |
 | 42 | `0fbe:0d17` | 69 | 0 | - | open |
 | 58 | `0fbe:11db` | 64 | 3 | - | open |
-| 103 | `0fbe:1e6c` | 67 | 0 | - | open |
+| 103 | `0fbe:1e6c` | 67 | 0 | the member who manages a skill, against a die, or -1 | harness, ported |
 | 65 | `0fbe:155a` | 55 | 11 | - | harness, ported |
 | 57 | `0fbe:11cb` | 58 | 6 | - | open |
 | 122 | `0fbe:24e9` | 60 | 0 | a spoken line with its text | code |
@@ -685,12 +697,12 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 92 | `0fbe:1c17` | 18 | 5 | - | harness, ported |
 | 150 | `0fbe:2a1f` | 21 | 1 | - | open |
 | 24 | `2d2c:00a2` | 21 | 0 | load the door pictures and set what each door stage lets through | harness, ported |
-| 133 | `0fbe:27f6` | 21 | 0 | - | open |
+| 133 | `0fbe:27f6` | 21 | 0 | does anybody have a thing of a kind (pack, hand, worn) | harness, ported |
 | 136 | `0fbe:2922` | 21 | 0 | - | open |
 | 141 | `2d5f:00a2` | 21 | 0 | - | open |
 | 46 | `0fbe:0d8c` | 20 | 0 | set one of the level's 16 global words | harness, ported |
 | 187 | `0fbe:33b5` | 9 | 11 | speak a recorded line, stop it, or ask whether one plays | code, stepped over |
-| 110 | `0fbe:1f4e` | 19 | 0 | - | open |
+| 110 | `0fbe:1f4e` | 19 | 0 | is the member of that number in the party | harness, ported |
 | 135 | `0fbe:28cc` | 19 | 0 | - | open |
 | 155 | `2d5f:00ca` | 18 | 0 | - | open |
 | 20 | `0fbe:079e` | 1 | 16 | - | open |
@@ -711,7 +723,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 185 | `0fbe:33a8` | 13 | 0 | - | open |
 | 37 | `0fbe:0c40` | 10 | 2 | screen pages swapped (drawing) | code, stepped over |
 | 38 | `0fbe:0c4d` | 10 | 2 | screen pages swapped back (drawing) | code, stepped over |
-| 76 | `0fbe:1870` | 12 | 0 | - | open |
+| 76 | `0fbe:1870` | 12 | 0 | make a thing and put it in the pack; dropped again when the pack is full | harness (stand-ins under it), ported |
 | 172 | `0fbe:2f13` | 12 | 0 | - | open |
 | 176 | `0fbe:2f7d` | 1 | 10 | - | open |
 | 189 | `0fbe:3457` | 11 | 0 | - | open |
@@ -735,8 +747,8 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 173 | `0fbe:2f3f` | 0 | 5 | cast a spell for a thing or a member | harness, ported |
 | 190 | `0fbe:34b8` | 5 | 0 | the language of the texts (DS:20db, signed) | harness, ported |
 | 64 | `0fbe:151c` | 0 | 4 | - | harness, ported |
-| 90 | `0fbe:0110` | 4 | 0 | - | open |
-| 104 | `0fbe:1f05` | 4 | 0 | - | open |
+| 90 | `0fbe:0110` | 4 | 0 | the table byte (DS:531e) for the wall on a side of a block | harness, ported |
+| 104 | `0fbe:1f05` | 4 | 0 | how many monsters are left | harness, ported |
 | 131 | `0fbe:2725` | 4 | 0 | - | open |
 | 143 | `2d5f:00ac` | 4 | 0 | - | open |
 | 151 | `0fbe:2a97` | 4 | 0 | - | open |
