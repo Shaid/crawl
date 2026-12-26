@@ -669,3 +669,47 @@ and after; `rules_oracle/replay.py` runs the same with `START.EXE`'s routines fr
 (`remake/solver.ts --record`), up to 2,500 distinct runs each: no difference. Presses beside a thing are left out, since
 the replay answers every rectangle test with yes (those tests have their own vectors).
 
+
+## 32. Sound (2026-12-26)
+
+**Driver** (*harness*). `START.EXE`'s first code segment is the first game's AdLib driver (`docs/eotb/dosvga/game-rules.md`
+section 21): the same 74 commands, its routines and variables 0x87A further on (init 0x47F1, play 0x4886, timer
+0x46E0), the program data read to 0x2C6 with 250 program and 250 instrument offsets (turned into addresses at 0x2AA),
+priority byte at 0x250. One difference in behaviour: commands 1 (repeat) and 4 (jump) take a signed distance from where
+they stand, not an address. `tools/eotb/sound/adl-driver.ts` runs both by a profile. Port writes and the driver's memory
+equal the program's on 40 made-up programs (113,851 writes) and on the 649 sound numbers of the ten `*.ADL` files that
+name a program (142,386 writes, 2,400 timer interrupts each). Jumps taken as addresses, or a moved note table, fail.
+
+**Files** (*confirmed* by the above). `<set>.ADL`: 120 bytes, sound number to program (0xFA and up: none), then the
+program data. A level's set is named in its `.INF` header behind the palette name.
+
+**Requests** (*harness*, 1,800 made-up requests, 1,100 plays). 0x2CA9A plays at once. 0x2A314 takes a square: it plays
+the sound stored by the request before it, then stores its own with volume `(15 - distance) << 4` (distance: the longer
+of the two differences plus half the shorter); from 16 squares nothing is stored. 0x2A300 is 0x2A314 at the party's
+square. Before a stored sound starts, 0x2CAB1 rewrites the program's level byte L and priority from the volume v:
+`p = ((L << 2) ^ 0xFF) * v`, level `(p >> 10) ^ 0x3F`, priority `p >> 11`. Nothing is asked for with the Sounds
+preference (DS:65FA) off.
+
+**Main loop** (*code*). Each pass ends with a request for sound 0 at the party (0x1CAE8), which lets a stored sound out.
+Before it, when a clock time has passed, sound 0x1B or 0x1C is asked for near the party (0x1CA4C); it draws on the dice
+and is not in the remake.
+
+**In the remake** (*code*). `npm run eotb2:sound` renders the seven dungeon sets (164 clips, 32 MB, gitignored);
+`remake/sound.ts` mixes them by the first game's voice rules. As there, a clip stands for a program: levels become a
+gain of 0.75 dB a step, and the OPL2 model is our own. Seen in a browser: clips of the level's set started and were
+pulled by the shell's audio stream. **Nobody has listened.**
+
+## 33. The end of the game (survey, 2026-12-26)
+
+*Code* only, nothing ported. The monster death routine (0x1AAC1) has the end in it (0x1AB8F): on level 16, sub-level 1,
+a monster whose type has flag 4. The first time it does not die: it gets 150 hit points, its phase and type index go up
+by one and a picture effect is called (2AD7:0039, run-time segment). The second time the program calls two routines of
+one overlay unit (entries at 0x71070 and 0x72396), then 215F:0000, and exits.
+
+The first routine loads `DRAGON1.CPS`. The second reads `CREDITS.TXT`, the palettes `FINALE_%d.PAL` and the sound sets
+`FINALE1` and `FINALE2`; the data segment holds a table of picture names beside them (0x1BB2 on: `HURRY1`, `HURRY2`,
+`DESTROY0` to `3`, `CREDITS2`, `CREDITS3`, `HEROES`, `THANKS`), whose use was not traced.
+
+For the remake: the two-stage rule in `removeMonster`; an end state in the engine; the pictures, palettes and text
+exported to gitignored assets; the two sound sets rendered like the others; and the order, timing and fades of the two
+routines traced, which is the larger part.

@@ -44,6 +44,17 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
     }
     expect(seen.size).toBeGreaterThan(20);
   });
+  it('asks for the level\'s sounds: a step into a wall, by the camp\'s preference', async () => {
+    const world = await engine.load(files, 'dosvga');
+    const bump = (on: number) => {
+      const st = engine.newGame(world, 1, { party: 'ready' }), g = st.g, ahead = g.step(g.u16(B.party), g.u16(B.dir) & 3);
+      for (let k = 0; k < 4; k++) g.w8(g.block(ahead) + k, 1);
+      g.w16(0x65fa, on);
+      return engine.step(st, [{ kind: 'move', dir: 'forward' }]).flatMap(e => (e.type === 'sound' ? [[e.set, e.id, e.distance]] : []));
+    };
+    expect(bump(1)).toEqual([['forest', 29, undefined]]);
+    expect(bump(0)).toEqual([]);
+  });
   it('takes an item from underfoot by a press, keeps it through a save and puts it back', async () => {
     const world = await engine.load(files, 'dosvga');
     let done = 0;

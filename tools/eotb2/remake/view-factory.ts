@@ -14,6 +14,8 @@ import type { Eotb2State } from './engine';
 import type { Eotb2View } from './engine';
 import { drawCreation } from './create-render';
 import type { CreateTables } from '../create-draw.ts';
+import { loadSets, type Eotb2Mixer } from './sound.ts';
+import type { Eotb2Event } from './engine';
 import { recolour, type MonsterOp } from '../scene.ts';
 import { parseGfx, type GfxJson } from './shell-entry';
 
@@ -78,9 +80,19 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
     const screen = drawCreation({ pages: gfx.pages, font: gfx.dats['FONT8.FNT']!, small: gfx.dats['FONT6.FNT']! }, tables, v.create, frame);
     if (screen) paint(rgba(set, screen, 320, 200), k);
   };
+  // the sounds: clips of `npm run eotb2:sound` on one stream; without them, or without an audio service, nothing
+  let mixer: Eotb2Mixer | null = null, stream: { stop(): void } | null = null, gone = false;
+  if (ctx.audio?.stream) void loadSets(`${ctx.assetBase}/sound`).then(m => {
+    if (!m || gone) return;
+    mixer = m;
+    stream = ctx.audio!.stream(m, { tag: 'eob2 sound', leadMs: 60, chunk: 1024 });
+    (globalThis as { __eotb2Sound?: Eotb2Mixer }).__eotb2Sound = m;      // the browser check looks here
+  });
   return {
-    render(view) {
+    render(view, frame) {
       const v = view as Eotb2View;
+      for (const e of (frame?.events ?? []) as Eotb2Event[]) if (e.type === 'sound') { mixer?.use(e.set); mixer?.request(e.id, e.distance); }
+      mixer?.flush();
       making = v.create?.at ?? null;
       if (v.create) { renderCreation(v); return; }
       const set = sets.get(v.wallSet);
@@ -186,6 +198,6 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       ctx.command({ kind: 'name-key', key: letter });
       return true;
     },
-    dispose() { ctx.canvas.style.cursor = ''; },
+    dispose() { gone = true; stream?.stop(); ctx.canvas.style.cursor = ''; },
   };
 }

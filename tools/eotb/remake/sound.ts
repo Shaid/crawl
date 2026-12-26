@@ -26,7 +26,7 @@ export class EotbMixer {
   /** what was started (the browser check reads it) */
   readonly started: { sound: number; gain: number }[] = [];
   readonly rate: number;
-  private clips: Map<number, Clip>;
+  protected clips: Map<number, Clip>;
   constructor(rate: number, clips: Map<number, Clip>) { this.rate = rate; this.clips = clips; }
 
   /** one request of the engine; `distance` is set for a request by distance */
@@ -41,10 +41,16 @@ export class EotbMixer {
   flush(): void { this.request(0, 0); }
 
   private start(sound: number, distance: number): void {
+    const e = this.clips.get(sound)?.entry;
+    if (e) this.voice(sound, distance > 0 ? distanceGain(distance, e.level) : 1, distance > 0 ? 0x20 - distance : null);
+  }
+
+  /** a sound takes its voices at `gain`; `topPriority` is the rank of its first voice when the request set one */
+  protected voice(sound: number, gain: number, topPriority: number | null): void {
     const clip = this.clips.get(sound);
     if (!clip) return;
     const e = clip.entry, mine = new Map(Object.entries(e.channels).map(([c, p]) => [Number(c), p]));
-    if (distance > 0 && mine.has(e.top)) mine.set(e.top, 0x20 - distance);
+    if (topPriority !== null && mine.has(e.top)) mine.set(e.top, topPriority);
     for (const [c, priority] of [...mine]) {
       const holder = this.voices.find(v => v.holds.has(c));
       if (!holder) continue;
@@ -53,7 +59,6 @@ export class EotbMixer {
     }
     for (let i = this.voices.length - 1; i >= 0; i--) if (!this.voices[i]!.holds.size) this.voices.splice(i, 1);
     if (!mine.size) return;
-    const gain = distance > 0 ? distanceGain(distance, e.level) : 1;
     this.voices.push({ sound, pcm: clip.pcm, at: 0, gain, holds: mine });
     this.started.push({ sound, gain });
     if (this.started.length > 64) this.started.shift();

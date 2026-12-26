@@ -201,6 +201,21 @@ Of the scenes that stopped scripts, those met on the way are ported: a companion
 - From a new game the explorer reaches levels 4, 1, 5, 6 and 2, and no further: a key for a level 6 lock lies where it
   cannot yet get.
 
+## Round 18: sound, the two stuck places, the ending surveyed (2026-12-26)
+
+- The sound driver is the first game's (game-rules section 32). `npm run eotb2:sound`; the ports' sound calls are heard,
+  near and by square, and the camp's Sounds preference stops them. Not listened to by anyone.
+- Everything found that changes a wall or moves the party: the party's steps (and the one wall type that vanishes behind
+  it), the weapon that breaks a wall, the wall of force and its end, doors moving, closing and being worked, the three
+  wall handlers that change a wall, a monster breaking a door, the script's set and toggle wall and its two ways of
+  moving the party, a new game and the level loader. The port has each. The camp's story event after a long rest writes
+  neither. The search was for stores addressed by the block table and by the party's word; a store through another
+  pointer would not show, so this is no proof that there is none.
+- So both stuck places stay open: nothing on the list changes the room's walls from inside it (no monster of that level
+  can work its door), and no script was found that changes the walls round the level 6
+  key and leaves the party on that level.
+- The end of the game is located and surveyed (section 33).
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

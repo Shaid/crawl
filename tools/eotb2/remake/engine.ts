@@ -30,7 +30,8 @@ import { charTimer, CLOCK, rearmTimers, runMemberTimers, special, TOUCH } from '
 import { clearMember } from '../member.ts';
 import { closePage, present, recalcArmor } from '../party.ts';
 import { M, monAt, noticeAll, runMonsterTimers, T, TIMERS, WANDER } from '../monsters.ts';
-import { installShapes2, loadLevel2, scriptData, type Shape } from './level.ts';
+import { installShapes2, loadLevel2, scriptData, soundSet, type Shape } from './level.ts';
+import { distance } from '../../eotb/monsters.ts';
 import { run, S } from './script.ts';
 import { B, Game2 } from './rules.ts';
 
@@ -62,14 +63,17 @@ export interface Eotb2State {
   replay: { answers: number[]; next: number; skip: Seen; made: Seen };
 }
 export interface Talk { text: string; answers: string[] }
-interface Seen { messages: number; talk: number }
+interface Seen { messages: number; talk: number; sounds: number }
 interface Snapshot { d: Uint8Array; script: Uint8Array; left: Record<string, Uint8Array>; shapes: Map<number, Shape>; log: string[]; due: number }
 class Ask extends Error {}
 export type Eotb2Cmd =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' } | { kind: 'turn'; dir: 'left' | 'right' }
   | { kind: 'click' } | { kind: 'press'; x: number; y: number; right?: boolean } | { kind: 'use'; member: number; hand: number } | { kind: 'answer'; n: number } | { kind: 'name-key'; key: string }
   | { kind: 'camp' } | { kind: 'rest' } | { kind: 'slot-done'; ok: boolean };
-export type Eotb2Event = { type: 'message' | 'unported' | 'error'; text: string } | { type: 'blocked' };
+export type Eotb2Event = { type: 'message' | 'unported' | 'error'; text: string } | { type: 'blocked' }
+  /** a request for a sound of the level's set; `distance` is there for a request by square, which sounds with the next
+   * such request or at the pass's end (`Eotb2Mixer.flush`) */
+  | { type: 'sound'; set: string; id: number; distance?: number };
 export interface Eotb2View {
   /** the camp's window as the program's drawing calls, null outside the camp */
   camp: Op[] | null; resting: boolean; slot: 'save' | 'load' | null;
@@ -159,7 +163,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     return line.replace(/\s+/g, ' ').trim();
   };
   const fresh = (world: Eotb2World): Eotb2State => {
-    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, left: {}, shapes: new Map(), pointer: null, members: 'saved', create: null, talk: [], cursor: 0, asked: null, camp: null, rest: null, broken: false, slot: null, choosing: false, replay: { answers: [], next: 0, skip: { messages: 0, talk: 0 }, made: { messages: 0, talk: 0 } } } as unknown as Eotb2State;
+    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, left: {}, shapes: new Map(), pointer: null, members: 'saved', create: null, talk: [], cursor: 0, asked: null, camp: null, rest: null, broken: false, slot: null, choosing: false, replay: { answers: [], next: 0, skip: { messages: 0, talk: 0, sounds: 0 }, made: { messages: 0, talk: 0, sounds: 0 } } } as unknown as Eotb2State;
     const header = (p: number) => st.shapes.get(p) ?? { h: 0, w: 0 };
     /** does the pointer touch what the handler asks about? A key (no pointer) always does */
     const hit = (name: string, args: number[]) => {
@@ -197,10 +201,21 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       throw new Ask();
     };
     const label = (at: number) => (at ? text(st.g.script, at) : '');
+    /** 0x2CA9A (no block) and 0x2A314: nothing is asked for with the camp's Sounds preference off */
+    const sound = (id: number, block?: number) => {
+      const r = st.replay, l = st.world.levels[st.g.u16(B.level) - 1];
+      if (!st.g.u16(0x65fa) || !l) return;
+      r.made.sounds++;
+      if (r.skip.sounds) { r.skip.sounds--; return; }
+      st.events.push({ type: 'sound', set: soundSet(l.inf), id: (id << 24) >> 24, ...(block === undefined ? {} : { distance: block ? distance(st.g.u16(B.party), block) : 0 }) });
+    };
     st.g = new Game2({
       call: (name, args) => {
         // messages in the user's own words: a script's, and the program's for a door that will not give (DS:5BD2)
-        if (name === 'print' && args[1] === 1) say(text(st.g.script, args[0]!));
+        // 'sound.door' alone is 0x2A300, a request by square at the party's; with a square it is 0x2A314 itself
+        if (name === 'sound') sound(args[0]!);
+        else if (name === 'sound.at' || name === 'sound.door') sound(args[0]!, args[1] ?? st.g.u16(B.party));
+        else if (name === 'print' && args[1] === 1) say(text(st.g.script, args[0]!));
         else if (name === 'scene.meeting') {
           // texts of TEXT.DAT, answers from the program's strings
           const word = (at: number) => cstr(world.ds, world.ds[at]! | (world.ds[at + 1]! << 8));
@@ -406,7 +421,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
   const back = (st: Eotb2State, s: Snapshot) => { st.g.d.set(s.d); st.g.script = s.script; st.left = { ...s.left }; st.shapes = s.shapes; st.log = [...s.log]; st.due = s.due; };
   /** run a command; if a script asks for an answer it has not got, the game stays where it asked */
   const attempt = (st: Eotb2State, cmd: Eotb2Cmd, before: Snapshot, answers: number[], seen: Seen) => {
-    st.replay = { answers, next: 0, skip: { ...seen }, made: { messages: 0, talk: 0 } };
+    st.replay = { answers, next: 0, skip: { ...seen }, made: { messages: 0, talk: 0, sounds: 0 } };
     st.asked = null;
     try {
       act(st, cmd);
@@ -425,7 +440,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
   /** the things in flight (timer 1), the monsters' timers, and the level's script that runs every so many steps (0x1A0D1 = DS:EE1E) */
   const monsters = (st: Eotb2State) => {
     const g = st.g, script = (b: number, f: number) => scripted(st, b, f);
-    st.replay = { answers: [], next: 0, skip: { messages: 0, talk: 0 }, made: { messages: 0, talk: 0 } };
+    st.replay = { answers: [], next: 0, skip: { messages: 0, talk: 0, sounds: 0 }, made: { messages: 0, talk: 0, sounds: 0 } };
     g.w32(CLOCK, st.tick);
     setupView(g, g.u16(B.party), g.u16(B.dir) & 3);             // the squares in view, which an attack looks at
     const flight = TIMERS.base + TIMERS.size;
@@ -492,7 +507,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
           else if (st.talk.length) converse(st, c);
           else if (st.camp) camping(st, c);
           else if (st.choosing) choosing(st, c);
-          else if (c.kind !== 'answer') attempt(st, c, snapshot(st), [], { messages: 0, talk: 0 });
+          else if (c.kind !== 'answer') attempt(st, c, snapshot(st), [], { messages: 0, talk: 0, sounds: 0 });
         }
         if (st.camp) {
           if (!cmds.length) restTick(campHost(st));                 // an hour passes in a tick
@@ -560,7 +575,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       st.log = s.log;
       st.talk = s.talk;
       st.create = s.create;
-      if (s.asked) attempt(st, s.asked.cmd, snapshot(st), s.asked.answers, { messages: 0, talk: 0 });
+      if (s.asked) attempt(st, s.asked.cmd, snapshot(st), s.asked.answers, { messages: 0, talk: 0, sounds: 0 });
       st.events = [];
       return st;
     },
@@ -602,7 +617,8 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         { area: 'Camp windows: what is drawn', grade: 'harness', note: 'drawing calls; no pixels compared, frames painted by ours' },
         { area: 'Camp windows: their order, buttons and keys', grade: 'code', note: 'the member marks are ours; no dropping of a character' },
         { area: 'The spell book, and the 31 spells that act at once on the party or a member, with their end', grade: 'harness', note: 'on made-up state' },
-        { area: 'Attack spells, scrolls, wands, potions, sound', grade: 'open', note: 'a spell not ported says so and is not used up' },
+        { area: 'Attack spells, scrolls, wands, potions', grade: 'open', note: 'a spell not ported says so and is not used up' },
+        { area: 'Sound: the driver and what a request comes to', grade: 'harness', note: 'clips through our own OPL2 model; not listened to; no background sound' },
       ];
     },
   };

@@ -33,6 +33,15 @@ function doorEntries(own: Uint8Array): { at: number; page: string }[] {
 }
 export const doorPages = (own: Uint8Array) => doorEntries(own).map(e => e.page);
 
+/** the name of the sound files a (sub-)level asks for, behind the maze, wall set and palette names of its header */
+export function soundSet(inf: Uint8Array, sub = 0): string {
+  const own = inf.subarray(subLevels(inf)[sub]! - 2);
+  let p = 5 + 13 + 13, name = '';
+  if (own[p++] !== 0xff) p += 13;
+  for (let i = p; i < p + 13 && own[i]; i++) name += String.fromCharCode(own[i]!);
+  return name.toLowerCase();
+}
+
 /**
  * The pictures of a level and the tables that name them: the level's doors (0x69D15), its decorations (0x69AB8, from
  * the `.DEC` tables: u16 count, 52-byte records, u16 count, rectangles of four words) and the fixed ones cut from

@@ -20,7 +20,7 @@ async function main() {
   });
   setInterval(() => {
     const events = engine.step(state, cmds.splice(0, 1)) as Eotb2Event[];
-    for (const e of events) log.textContent = `${describeEvent(e)}\n${log.textContent ?? ''}`;
+    for (const e of events) if (describeEvent(e) !== null) log.textContent = `${describeEvent(e)}\n${log.textContent ?? ''}`;
     const view = engine.view(state);
     surface.render(view, { dtMs: 55, ticks: 1, events });
     hud.textContent = eotb2Entry.hints.hud!(view).join(' | ');

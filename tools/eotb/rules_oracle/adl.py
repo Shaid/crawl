@@ -6,29 +6,33 @@ No byte of the game reaches the file: the results are SHA-256 of the port writes
 import gzip, hashlib, json, os, random, struct, sys
 from unicorn import *
 from unicorn.x86_const import *
-from exe import Exe
-
-X = Exe()
-CS, DATA, SENTSEG, SENT, STACK = 0x1000, 0x416, 0x9800, 0xfff0, 0x9000
+CS, SENTSEG, SENT, STACK = 0x1000, 0x9800, 0xfff0, 0x9000
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHUNK = 200      # interrupts per hash
+
+def image(*path):
+    b = open(os.path.join(HERE, '..', '..', '..', 'data', *path), 'rb').read()
+    return b[struct.unpack_from('<H', b, 8)[0] * 16:]
+
+# this program's driver: where things are. The second game's (tools/eotb2/rules_oracle/adl.py) replaces it.
+P = dict(exe=('eotb', 'dosvga', 'EOB.EXE'), shift=0, data=0x416, programs=150, fixup=0x3fa, relative=False, silent=150)
 
 class Drv:
     def __init__(self, data):
         self.uc = uc = Uc(UC_ARCH_X86, UC_MODE_16)
         uc.mem_map(0, 0x100000)
-        for base, b in X.blocks():
-            uc.mem_write(base, b)
+        k = P['shift']
+        uc.mem_write(CS * 16, image(*P['exe'])[:0x10000])      # the driver is the first code segment
         for delay in (0x4cd0, 0x4ce0):             # the chip's settling loops only read the status port
-            uc.mem_write(CS * 16 + delay, b'\xc3')
-        uc.mem_write(CS * 16 + DATA, data)
+            uc.mem_write(CS * 16 + delay + k, b'\xc3')
+        uc.mem_write(CS * 16 + P['data'], data)
         self.ports = bytearray()
         uc.hook_add(UC_HOOK_INSN, self._out, None, 1, 0, UC_X86_INS_OUT)
         uc.hook_add(UC_HOOK_INSN, lambda *a: 0, None, 1, 0, UC_X86_INS_IN)
         uc.hook_add(UC_HOOK_INTR, lambda *a: None)     # DOS: get and set the timer vector
-        self.call(0x3f77)
-        self.call(0x3fa)                           # as after loading: the two tables' offsets become addresses
-        uc.mem_write(CS * 16 + 0x3b66, struct.pack('<HH', SENT, SENTSEG))   # where the BIOS timer is chained to
+        self.call(0x3f77 + k)
+        self.call(P['fixup'])                      # as after loading: the two tables' offsets become addresses
+        uc.mem_write(CS * 16 + 0x3b66 + k, struct.pack('<HH', SENT, SENTSEG))   # where the BIOS timer is chained to
 
     def _out(self, uc, port, size, value, ud):
         if port in (0x388, 0x389):
@@ -50,8 +54,10 @@ class Drv:
 
     def state(self):
         """the driver's variables (without the saved vectors) and the program data"""
-        m = bytes(self.uc.mem_read(CS * 16, 0x3e31))
-        return m[0x3a0:0x3a1] + m[DATA:0x3b66] + m[0x3b6e:0x3e31]
+        k = P['shift']
+        m = bytes(self.uc.mem_read(CS * 16, 0x3e31 + k))
+        pr = 0x250 if k else 0x3a0
+        return m[pr:pr + 1] + m[P['data']:0x3b66 + k] + m[0x3b6e + k:0x3e31 + k]
 
 def run(data, script, ticks, trace=False):
     """script: [tick, program] pairs in tick order; -> one hash per CHUNK interrupts and the writes counted"""
@@ -62,8 +68,8 @@ def run(data, script, ticks, trace=False):
     full = []
     for t in range(ticks):
         while pending and pending[0][0] == t:
-            d.call(0x400c, [pending.pop(0)[1]])
-        d.call(0x3e66, interrupt=True)
+            d.call(0x400c + P['shift'], [pending.pop(0)[1]])
+        d.call(0x3e66 + P['shift'], interrupt=True)
         if d.ports:
             h.update(struct.pack('<I', t) + bytes(d.ports))
             writes += len(d.ports) // 2
@@ -98,10 +104,13 @@ def program(r, me, base):
     for _ in range(r.randrange(4, 26)):
         k = r.randrange(34)
         if k < 8: play()
-        elif k == 8: cmd(0, r.randrange(1, 4)); back = at(); play(); cmd(1, back & 255, back >> 8)
+        elif k == 8:
+            cmd(0, r.randrange(1, 4)); back = at(); play()
+            to = back - (at() + 3) if P['relative'] else back
+            cmd(1, to & 255, (to >> 8) & 255)
         elif k == 9:
             cmd(3, r.randrange(4))
-            to = at() + 5                # a jump over two bytes that are never read
+            to = 2 if P['relative'] else at() + 5      # a jump over two bytes that are never read
             cmd(4, to & 255, to >> 8); out.extend([0x88, 0xff])
         elif k == 10: cmd(5, 0); out.pop(); subs.append(len(out)); out.extend([0, 0])
         elif k == 11: cmd(7, r.choice([0, 0x10, 0xf0])); cmd(12, r.choice([0, 1, 5, -3, -11]))
@@ -150,9 +159,10 @@ def program(r, me, base):
 
 def made(seed):
     r = random.Random(seed)
-    data = bytearray(600)
+    n, DATA = P['programs'], P['data']
+    data = bytearray(4 * n)
     for i in range(INSTRUMENTS):
-        struct.pack_into('<H', data, 300 + 2 * i, len(data))
+        struct.pack_into('<H', data, 2 * n + 2 * i, len(data))
         data += bytes(r.randrange(256) for _ in range(11))
     for i in range(PROGRAMS):
         base = DATA + len(data)
@@ -189,12 +199,16 @@ def pak_files():
             start = end
     return out
 
-def main():
-    out = {'made': [], 'user': []}
+def made_runs():
+    out = []
     for seed in range(40):
         data, script, ticks = made(9000 + seed)
         hashes, writes = run(data, script, ticks)
-        out['made'].append(dict(data=data.hex(), script=script, ticks=ticks, hashes=hashes, writes=writes))
+        out.append(dict(data=data.hex(), script=script, ticks=ticks, hashes=hashes, writes=writes))
+    return out
+
+def main():
+    out = {'made': made_runs(), 'user': []}
     f = pak_files()['ADLIB.DAT']
     table, data = f[:120], f[120:120 + 13000]
     for n in range(120):

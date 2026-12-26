@@ -5,7 +5,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { AdlDriver, INTERRUPT_HZ, driverImage, splitSoundFile } from './adl-driver.ts';
+import { AdlDriver, EOB1_ADL, INTERRUPT_HZ, driverImage, splitSoundFile, type AdlProfile } from './adl-driver.ts';
 import { Opl2, RATE } from './opl2.ts';
 import { readPaks } from '../remake/extract.ts';
 import { wavBytes } from '../../remake/audio.ts';
@@ -15,10 +15,10 @@ import type { SoundEntry, SoundIndex } from '../remake/sound.ts';
 export const CLIP_RATE = Math.round(RATE / 2);
 const LONGEST = 12, QUIET = 0.15;
 
-export function renderSound(exe: Uint8Array, data: Uint8Array, program: number): { samples: Float32Array; channels: Record<number, number>; top: number; priority: number; level: number } {
+export function renderSound(exe: Uint8Array, data: Uint8Array, program: number, profile: AdlProfile = EOB1_ADL): { samples: Float32Array; channels: Record<number, number>; top: number; priority: number; level: number } {
   const chip = new Opl2();
   let reg = 0;
-  const driver = new AdlDriver(driverImage(exe, data), (port, v) => { if (port === 0x388) reg = v; else chip.write(reg, v); });
+  const driver = new AdlDriver(driverImage(exe, data, profile), (port, v) => { if (port === 0x388) reg = v; else chip.write(reg, v); }, profile);
   driver.init();
   const top = driver.param(program, 0), priority = driver.param(program, 1), level = driver.param(program, 3);
   driver.play(program);
@@ -27,7 +27,7 @@ export function renderSound(exe: Uint8Array, data: Uint8Array, program: number):
   while (out.length < LONGEST * CLIP_RATE && !(quiet > QUIET * CLIP_RATE && !driver.busy)) {
     driver.interrupt();
     for (let c = 0; c < 10; c++) {
-      const at = driver.m[0x3e31 + 2 * c]! | driver.m[0x3e32 + 2 * c]! << 8;
+      const at = driver.m[driver.channelTable + 2 * c]! | driver.m[driver.channelTable + 2 * c + 1]! << 8;
       if (driver.m[at + 5]) channels[c] = Math.max(channels[c] ?? 0, driver.m[at + 8]!);
     }
     for (due += RATE / INTERRUPT_HZ; due >= 1; due--) {
