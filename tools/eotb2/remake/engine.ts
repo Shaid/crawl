@@ -12,7 +12,9 @@ import { createTables } from './create-render.ts';
 import type { CreateTables } from '../create-draw.ts';
 import type { DrawCall } from '../party-draw.ts';
 import { buttonRect, decorationRects, DOORWAY, drawCompass, drawObjects, inside, setupView, type DrawOp } from '../scene.ts';
-import { restSteps } from '../camp.ts';
+import { campInput, campOps, openCamp, restTick, slotDone, startRest, type Camp, type CampHost, type CampInput } from './camp-screen.ts';
+import type { RestStop } from '../camp.ts';
+import type { Op } from '../camp-draw.ts';
 import { flyingStep, landFlying, throwHand } from '../flight.ts';
 import { CH, floorClick, H, linkLevelItems, loadItems, nicheClick } from '../items.ts';
 import { monsterAttack } from '../blow.ts';
@@ -46,6 +48,8 @@ export interface Eotb2State {
   /** a script has asked: the game as it was before the command, the command, and the answers given so far. The command
    * is run again with them; `seen` = what the player has already been shown of it */
   asked: { before: Snapshot; cmd: Eotb2Cmd; answers: number[]; seen: Seen } | null;
+  /** the camp: its window, the rest under way, whether a key has broken it off, and a save slot waited for */
+  camp: Camp | null; rest: Generator<RestStop, boolean, boolean> | null; broken: boolean; slot: 'save' | 'load' | null;
   replay: { answers: number[]; next: number; skip: Seen; made: Seen };
 }
 export interface Talk { text: string; answers: string[] }
@@ -54,9 +58,12 @@ interface Snapshot { d: Uint8Array; script: Uint8Array; left: Record<string, Uin
 class Ask extends Error {}
 export type Eotb2Cmd =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' } | { kind: 'turn'; dir: 'left' | 'right' }
-  | { kind: 'click' } | { kind: 'press'; x: number; y: number; right?: boolean } | { kind: 'use'; member: number; hand: number } | { kind: 'answer'; n: number } | { kind: 'name-key'; key: string } | { kind: 'rest' };
+  | { kind: 'click' } | { kind: 'press'; x: number; y: number; right?: boolean } | { kind: 'use'; member: number; hand: number } | { kind: 'answer'; n: number } | { kind: 'name-key'; key: string }
+  | { kind: 'camp' } | { kind: 'rest' } | { kind: 'slot-done'; ok: boolean };
 export type Eotb2Event = { type: 'message' | 'unported' | 'error'; text: string } | { type: 'blocked' };
 export interface Eotb2View {
+  /** the camp's window as the program's drawing calls, null outside the camp */
+  camp: Op[] | null; resting: boolean; slot: 'save' | 'load' | null;
   level: number; wallSet: string; x: number; y: number; facing: number;
   walls: Uint8Array; vmp: Uint8Array; doors: boolean[];
   /** the door in the face ahead, null when there is none */
@@ -85,6 +92,8 @@ export const PAD: Record<number, Eotb2Cmd> = {
   50: { kind: 'move', dir: 'forward' }, 51: { kind: 'move', dir: 'back' }, 52: { kind: 'move', dir: 'left' },
   53: { kind: 'move', dir: 'right' }, 54: { kind: 'turn', dir: 'left' }, 55: { kind: 'turn', dir: 'right' }, 59: { kind: 'click' },
 };
+/** the program's button record for the camp, at the lower right */
+const CAMP_BUTTON = 5;
 /** text `n` (from 1) of TEXT.DAT: a table of word offsets, then zero-ended strings */
 export function talkLine(file: Uint8Array | null, n: number): string {
   let t = '';
@@ -112,6 +121,8 @@ const KEPT: [number, number][] = [
   [M.base, M.size * M.count], [T.base, T.size * T.count], [TIMERS.base + TIMERS.size * TIMERS.first, TIMERS.size * 10], [CLOCK, 4], [WANDER.which, 4], [0xee1e, 2],
   // timer 1 and the things in flight
   [TIMERS.base + TIMERS.size, TIMERS.size], [0xcc5c, 0x12 * 10],
+  // added with the camp, at the end so that older saves still load: its sounds switch and its waiting mark
+  [0x65fa, 2], [0x6d42, 1],
 ];
 const b64 = (a: Uint8Array) => btoa(Array.from(a, c => String.fromCharCode(c)).join(''));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -125,7 +136,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     return t || 'A member';
   };
   const fresh = (world: Eotb2World): Eotb2State => {
-    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, left: {}, shapes: new Map(), pointer: null, members: 'saved', create: null, talk: [], cursor: 0, asked: null, replay: { answers: [], next: 0, skip: { messages: 0, talk: 0 }, made: { messages: 0, talk: 0 } } } as unknown as Eotb2State;
+    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, left: {}, shapes: new Map(), pointer: null, members: 'saved', create: null, talk: [], cursor: 0, asked: null, camp: null, rest: null, broken: false, slot: null, replay: { answers: [], next: 0, skip: { messages: 0, talk: 0 }, made: { messages: 0, talk: 0 } } } as unknown as Eotb2State;
     const header = (p: number) => st.shapes.get(p) ?? { h: 0, w: 0 };
     /** does the pointer touch what the handler asks about? A key (no pointer) always does */
     const hit = (name: string, args: number[]) => {
@@ -257,6 +268,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     }
     const g = st.g, on = (i: number) => { const r = button(st.world.ds, i); return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; };
     if (pressParty(g, st.world.ds, x, y)) return;
+    if (on(CAMP_BUTTON)) return openCamp(campHost(st));
     for (const [i, cmd] of Object.entries(PAD)) if (cmd.kind !== 'click' && on(Number(i))) return act(st, cmd);
     if (on(59) && g.click((b, f) => run(g, b, f))) return;
     const facing = g.u16(B.dir) & 3;
@@ -275,25 +287,26 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     st.create = null;
     st.members = done === 'made' ? 'made' : newParty(st.g, st.world.save, st.world.far);
   };
-  /**
-   * Rest until there is nothing left to gain. The camp's windows are not ported, so its questions are answered here:
-   * heal and go on, but do not rest a poisoned party and stop when somebody starves
-   */
-  const camp = (st: Eotb2State) => {
-    const g = st.g, say = (text: string) => st.events.push({ type: 'message', text });
-    g.w32(CLOCK, st.tick);
-    setupView(g, g.u16(B.party), g.u16(B.dir) & 3);
-    const steps = restSteps(g, (b, f) => scripted(st, b, f), () => false);
-    let r = steps.next(false), hours = 0;
-    while (!r.done) {
-      if ('hours' in r.value) hours = r.value.hours;
-      else if (r.value.ask === 0x3b) say('Somebody is poisoned: the party does not rest.');
-      else if (r.value.ask === 0x2f) say('Somebody is starving: the rest ends.');
-      r = steps.next('ask' in r.value && (r.value.ask === 0x28 || r.value.ask === 0x29));
-      if (hours > 24 * 30) break;                                            // nothing here rests for a month
+  /** the camp's host: its window and rest are fields of the state, its calls are answered as a script's are */
+  const campHost = (st: Eotb2State): CampHost => ({
+    g: st.g, run: (block, flags) => scripted(st, block, flags), say: text => st.events.push({ type: 'message', text }),
+    get camp() { return st.camp; }, set camp(v) { st.camp = v; },
+    get rest() { return st.rest; }, set rest(v) { st.rest = v; },
+    get key() { return st.broken; }, set key(v) { st.broken = v; },
+    get slot() { return st.slot; }, set slot(v) { st.slot = v; },
+  });
+  /** a command while the camp stands */
+  const camping = (st: Eotb2State, c: Eotb2Cmd) => {
+    const h = campHost(st), kinds = { forward: 'up', back: 'down', left: 'left', right: 'right' } as const;
+    const input: CampInput | null = c.kind === 'move' ? { kind: kinds[c.dir] } : c.kind === 'turn' ? { kind: c.dir }
+      : c.kind === 'click' ? { kind: 'take' } : c.kind === 'press' ? { kind: 'press', x: c.x, y: c.y, ...(c.right ? { right: true } : {}) }
+        : c.kind === 'name-key' ? (c.key === 'Escape' ? { kind: 'back' } : c.key === 'Backspace' ? { kind: 'give' } : null)
+          : c.kind === 'camp' ? { kind: 'back' } : null;
+    if (c.kind === 'slot-done') slotDone(h, c.ok);
+    else if (input) {
+      setupView(st.g, st.g.u16(B.party), st.g.u16(B.dir) & 3);
+      campInput(h, st.world.far, input);
     }
-    st.tick = g.u32(CLOCK);
-    say(`Rested ${hours} ${hours === 1 ? 'hour' : 'hours'}${r.done && r.value ? ', and were disturbed' : ''}.`);
   };
   const act = (st: Eotb2State, c: Eotb2Cmd): void => {
     const g = st.g, script = (b: number, f: number) => run(g, b, f);
@@ -301,7 +314,10 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     else if (c.kind === 'turn') g.turn(c.dir);
     else if (c.kind === 'click') g.click(script);
     else if (c.kind === 'name-key') return;
-    else if (c.kind === 'rest') camp(st);
+    else if (c.kind === 'camp' || c.kind === 'rest') {
+      openCamp(campHost(st));
+      if (c.kind === 'rest') startRest(campHost(st));
+    } else if (c.kind === 'slot-done') return;
     else if (c.kind === 'use') use(st, c.member, c.hand);
     else if (c.kind === 'press') {
       st.pointer = { x: c.x, y: c.y };
@@ -396,9 +412,13 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
           if (fallen(st)) break;
           if (st.create) make(st, c);
           else if (st.talk.length) converse(st, c);
+          else if (st.camp) camping(st, c);
           else if (c.kind !== 'answer') attempt(st, c, snapshot(st), [], { messages: 0, talk: 0 });
         }
-        if (!st.talk.length && !st.create && !fallen(st)) {
+        if (st.camp) {
+          if (!cmds.length) restTick(campHost(st));                 // an hour passes in a tick
+          if (st.camp) st.tick = st.g.u32(CLOCK);
+        } else if (!st.talk.length && !st.create && !fallen(st)) {
           if (++st.tick >= st.due) { st.g.doorStep(); st.due = st.tick + DOOR_TICKS; }
           monsters(st);
         }
@@ -419,6 +439,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       const ops = st.shapes.size ? drawObjects(g, p => st.shapes.get(p) ?? { h: 0, w: 0 }) : [];
       return {
         ops, compass: drawCompass(g), shapes: st.shapes,
+        camp: st.camp ? campOps(campHost(st), st.world.far) : null, resting: st.camp?.at === 'rest', slot: st.slot,
         held: held(g), page: g.u8(0xee3a), panel: panelCalls(g),
         create: st.create ? creation.createView(g, st.world.tables, st.create) : null,
         talk: st.talk[0] ? { text: st.talk[0].text, answers: talkButtons(st.world.ds, st.talk[0].answers.length).map((b, i) => ({ ...b, label: st.talk[0]!.answers[i]!, lit: i === st.cursor })) } : null,
@@ -492,7 +513,10 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         { area: 'Creation screens: what is drawn, the face row, changing the numbers, the lists', grade: 'harness', note: 'drawing calls; no pixels compared' },
         { area: 'Creation screens: their order, clicks and keys', grade: 'code', note: 'the first question and the key mark on the sheet buttons are the remake\'s' },
         { area: 'Using and eating things', grade: 'open' },
-        { area: 'Camp, spells, combat, sound', grade: 'open' },
+        { area: 'Camp: resting, memorising, praying, scribing', grade: 'harness', note: 'on made-up state' },
+        { area: 'Camp windows: what is drawn', grade: 'harness', note: 'drawing calls; no pixels compared, frames painted by ours' },
+        { area: 'Camp windows: their order, buttons and keys', grade: 'code', note: 'the member marks are ours; no dropping of a character' },
+        { area: 'Casting, combat spells, sound', grade: 'open' },
       ];
     },
   };

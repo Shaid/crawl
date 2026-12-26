@@ -128,6 +128,12 @@ memorising and casting are next.
 The rules equal the program on made-up state (game-rules section 22); no window calls them yet. The message line's font
 is traced to FONT6 by code (section 23). Next: the camp's windows.
 
+## Round 11: the camp's windows (2026-12-26)
+
+The camp opens from its button or C: rest with its questions (a key breaks it off), memorise, pray, scribe,
+preferences, save and load (one shell slot). Drawing calls equal the program's; the main loop is read from the code.
+Next: casting.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

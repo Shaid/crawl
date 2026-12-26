@@ -387,9 +387,40 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     g.w16(m + 0x1b, g.s16(m + 0x1d) - 3);
     g.w8(m + 0x25, 100);
     g.w8(0x3262 + 3 * g.s8(m + 0x22), 2);                                        // its first class prays
-    const tick = st.tick, events = engine.step(st, [{ kind: 'rest' }]);
+    const tick = st.tick, events = [...engine.step(st, [{ kind: 'rest' }])];
+    for (let n = 0; n < 2000 && st.camp?.at === 'rest'; n++) events.push(...engine.step(st, st.camp.ask === null ? [] : [{ kind: 'click' }]));
     expect([g.s8(m + 0x89), g.s16(m + 0x1d) - g.s16(m + 0x1b), st.tick > tick + 0x7ff8]).toEqual([5, 0, true]);
     expect(events.filter(e => e.type === 'message').some(e => e.type === 'message' && e.text.includes('prayed for'))).toBe(true);
+  });
+
+  it('C makes camp: praying by its windows, a rest that a key breaks off, save asks for the slot', async () => {
+    const { st } = await meet(), g = st.g;
+    for (let k = 0; k < M.count; k++) g.w16(M.base + M.size * k + 2, 0);
+    const m = 0xe608, say = (cmd: Parameters<typeof engine.step>[1][number]) => engine.step(st, [cmd]);
+    g.w8(0x3262 + 3 * g.s8(m + 0x22), 2);                                        // its first class prays
+    g.w8(0x1f9a + g.s8(m + 0x22), 0x14);
+    for (let i = 0; i < 80; i++) g.w8(m + 0x89 + i, 0);
+    for (let c = 1; c < 6; c++) g.w8(m + 0x159 * c + 1, 0);
+    g.w8(m + 1, 1); g.w16(m + 0x1b, 20); g.w16(m + 0x1d, 30); g.w8(m + 0x25, 100); g.w8(m + 0x26, 12); g.w8(m + 0x13, 16);
+    say({ kind: 'camp' });
+    expect(st.camp).toEqual({ at: 'menu', cursor: 0 });
+    expect(engine.view(st).camp!.filter(o => o[0] === 'text').length).toBeGreaterThan(5);
+    say({ kind: 'move', dir: 'back' }); say({ kind: 'move', dir: 'back' });       // the praying line
+    say({ kind: 'click' });
+    expect(st.camp?.at).toBe('spells');
+    say({ kind: 'click' });                                                      // the first line
+    say({ kind: 'name-key', key: 'Escape' });
+    expect([st.camp?.at, Array.from({ length: 80 }, (_, i) => g.s8(m + 0x89 + i)).some(v => v < 0)]).toEqual(['menu', true]);
+    say({ kind: 'press', x: 20, y: 24 });                                        // the rest line
+    expect(st.camp?.at).toBe('rest');
+    engine.step(st, []); engine.step(st, []);
+    for (let n = 0; n < 5 && st.camp?.at === 'rest'; n++) { say(st.camp.ask === null ? { kind: 'move', dir: 'left' } : { kind: 'name-key', key: 'Escape' }); engine.step(st, []); }
+    expect(st.camp?.at).toBe('menu');
+    st.camp = { at: 'options', cursor: 1 };
+    say({ kind: 'click' });
+    expect(st.slot).toBe('save');
+    say({ kind: 'slot-done', ok: true });
+    expect([st.slot, engine.restore(st.world, engine.save(st)).camp]).toEqual([null, null]);
   });
 
   it('a monster comes to the party and strikes it; the hit shows and passes', async () => {

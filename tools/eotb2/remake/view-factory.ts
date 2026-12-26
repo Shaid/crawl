@@ -7,13 +7,17 @@ import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { blit, parseWallSet, pointerShape, shrinkPicture, type WallSet, type WallSetJson } from '../../eotb/remake/draw';
 import { renderView } from '../../eotb/renderer.ts';
 import type { Facing } from '../../eotb/view-model.ts';
+import { paintCamp } from './camp-paint';
 import { paintParty } from './paint';
+import type { Eotb2State } from './engine';
 import type { Eotb2View } from './engine';
 import { drawCreation } from './create-render';
 import type { CreateTables } from '../create-draw.ts';
 import { recolour, type MonsterOp } from '../scene.ts';
 import { parseGfx, type GfxJson } from './shell-entry';
 
+/** the name of the front end's slot the camp saves to and loads from */
+const SAVE_SLOT = 'eob2 save';
 export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
   const c = ctx.canvas.getContext('2d')!;
   const get = async <T>(p: string) => {
@@ -46,6 +50,18 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
     c.imageSmoothingEnabled = false;
     c.drawImage(small, 0, 0, w * k, h * k);
   };
+  // the camp's Save and Load Game: the game keeps one save, here one slot of the front end
+  let slotBusy = false;
+  const over = document.createElement('canvas');
+  const useSlot = async (job: 'save' | 'load') => {
+    let ok = false;
+    try {
+      if (job === 'save' && ctx.saveSlot) { ctx.saveSlot(SAVE_SLOT, { ...(ctx.state() as Eotb2State), camp: null, rest: null, slot: null }); ok = true; }
+      else if (job === 'load' && ctx.loadSlot) ok = await ctx.loadSlot(SAVE_SLOT);
+    } catch { ok = false; }
+    slotBusy = false;
+    if (job === 'save' || !ok) ctx.command({ kind: 'slot-done', ok });
+  };
   // the game's pointer in place of the browser's, where a mouse has been seen over the picture
   let mouse: { x: number; y: number } | null = null;
   /** the creation's pages use the colours of the first level's wall set */
@@ -69,7 +85,8 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       const set = sets.get(v.wallSet);
       if (set === undefined) load(v.wallSet);
       if (!set) return;
-      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.page, v.panel, v.talk, mouse, v.walls.join('')]);
+      if (v.slot && !slotBusy) { slotBusy = true; queueMicrotask(() => { void useSlot(v.slot!); }); }
+      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.page, v.panel, v.talk, v.camp, mouse, v.walls.join('')]);
       if (key === last) return;
       last = key;
       const k = ctx.canvas.width / 320;
@@ -106,8 +123,19 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       const box = (x: number, y: number, w: number, h: number, colour: string) => { c.fillStyle = colour; c.fillRect(x * k, y * k, w * k, h * k); };
       box(0, 177, 320, 23, '#000');
       // the program prints its messages in FONT6 (game-rules section 23), which has one set of shapes for both cases
-      const lines = [...v.log, 'No spells yet; R rests.'].slice(-3).map(t => t.toUpperCase());
+      const lines = [...v.log, 'No spells yet; C makes camp.'].slice(-3).map(t => t.toUpperCase());
       lines.forEach((t, i) => text(t, 4, 178 + 7 * i, i === lines.length - 1 ? '#aaa' : '#fff', 6));
+      if (v.camp) {
+        // the camp's windows go over the finished picture, with the first font as the camp's loop sets it
+        const full = rgba(set, new Uint8Array(64000), 320, 200);
+        full.data.fill(0);
+        paintCamp(full, set.palette, gfx.dats['FONT8.FNT']!, v.camp);
+        over.width = 320; over.height = 200;
+        const o = over.getContext('2d')!, img = o.createImageData(320, 200);
+        img.data.set(full.data);
+        o.putImageData(img, 0, 0);
+        c.drawImage(over, 0, 0, 320 * k, 200 * k);
+      }
       if (v.over) {
         box(0, 121, 320, 29, '#000');
         text(v.over, 8, 132, '#fff', 7);
@@ -145,6 +173,7 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
     },
     key(e) {                                                   // letters of a name, while the party is made
       if (e.type !== 'down') return false;
+      if (!making && (e.code === 'Escape' || e.code === 'Backspace')) { ctx.command({ kind: 'name-key', key: e.code }); return true; }
       // the two front members strike with their main hand
       if (!making && (e.code === 'KeyF' || e.code === 'KeyG')) { ctx.command({ kind: 'use', member: e.code === 'KeyF' ? 0 : 1, hand: 0 }); return true; }
       if (!making) return false;

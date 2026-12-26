@@ -412,3 +412,21 @@ Not ported: the camp's windows, main menu, preferences, save and load (**code** 
 `START.EXE` loads `FONT6.FNT` (name at `DS:2FD6`) into the pointer at `DS:9342`, and the end of start-up makes it the
 current font (`0x18C62`). The camp's messages set it again before they print in window 7. **Code**, not run; that every
 routine which switches to the other font switches back is not checked. `FONT6` has one set of shapes for both cases.
+
+## 24. Camp: the windows
+
+Port `tools/eotb2/camp-draw.ts`, harness `rules_oracle/camp_draw.py` (310 made-up cases: menus, messages, questions,
+the spell window over key presses, the chooser, the scroll list, the rest's hours). The **drawing calls** are
+**confirmed** for these cases; no pixels are compared.
+
+- Buttons: 10 bytes each at file segment `0x243E` (word id, x, y, width, height, key code, flags). Words: zero-ended
+  strings at file segment `0x28F7`, taken by number. Menus: five bytes at `DS:0B98` (title, window, first button, how
+  many, title colour). Window places: 16 bytes each at `DS:1CFC`.
+- The spell window has level buttons for six levels; the seventh level is reached with the right arrow and its tab
+  lies outside the menu's buttons.
+- The preferences are two lines, Sounds (`DS:65FA`) and Bar Graphs (`DS:E4C5`).
+
+**Code** only (main loop `0x66BBC`, not harnessed): which button does what, the order of the windows, the message
+before leaving with spells still waiting, and the keys. In the remake: a message waits for a press instead of a timed
+pause; the member who cannot act has no grey shape; the mark on the member list is ours; dropping a character and
+quitting are not ported.
