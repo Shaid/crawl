@@ -11,6 +11,7 @@ import { eotb1Entry } from '../eotb/remake/shell-entry';
 import { eotb2Entry } from '../eotb2/remake/shell-entry';
 import { isharEntry } from '../ishar/remake/shell-entry';
 import { gsfEntry } from '../gatewaytothesavagefrontier/remake/shell-entry';
+import { tsfEntry } from '../treasureofthesavagefrontier/remake/shell-entry';
 import { ap2Entry } from '../abandonedplaces2/remake/shell-entry';
 import { theronsQuestEntry } from '../theronsquest/remake/shell-entry';
 import { m1m2Entry } from '../mm1-on-mm2/shell-entry';
@@ -24,6 +25,7 @@ export const registry = new Registry([
   eotb2Entry,   // walking, level scripts, items, making a party, fights; no spells or camp
   isharEntry,   // round 1: Ishar 1 boots its own scripts and walks
   gsfEntry,   // walking, scripts, camp, dungeon fights without spells
+  tsfEntry,   // walking only; no scripts, party or fights
   ap2Entry,   // exploring, items, party making, monsters and melee; no missiles or spells
   theronsQuestEntry,   // exploring with one hand: doors, switches, objects; no champions or combat
   m1m2Entry,   // dev: MM1 on the MM2 engine (non-canonical), needs both titles' files

@@ -272,6 +272,8 @@ export function composeView(scene: ViewScene, rules: ViewRules = VIEW_RULES): Dr
 export const WINDOW = { x: 16, y: 16, width: 88, height: 88 } as const;
 
 export interface PaintSources {
+  /** how a title names a tile (default: `tileRef`) */
+  ref?: (tile: number) => { bank: number; index: number } | null;
   /** 64 colour indices of a tile in bank 0..4, 0xFF transparent */
   tile(bank: number, index: number): Uint8Array | undefined;
   /** image of Sky.tlb: drawn at (x - hotX, y - hotY) */
@@ -297,7 +299,7 @@ export function paintView(ops: readonly DrawOp[], sources: PaintSources): Uint8A
         for (let x = 0; x < op.width; x++) put(op.x - WINDOW.x + x, op.y - WINDOW.y + y, op.colour);
       }
     } else if (op.kind === 'tile') {
-      const ref = tileRef(op.tile);
+      const ref = (sources.ref ?? tileRef)(op.tile);
       const pixels = ref && sources.tile(ref.bank, ref.index);
       if (pixels) blit(op.cellX * 8 - WINDOW.x, op.cellY * 8 - WINDOW.y, 8, 8, pixels);
     } else {

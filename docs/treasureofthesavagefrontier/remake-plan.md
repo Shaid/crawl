@@ -88,6 +88,22 @@ hunk, so both must be located. The saved game is shorter than Gateway's (10,221
 against 16,621 bytes) and Gateway's reader rejects it; it also opens with a
 byte 2 and script words from offset 1, but its party layout is not decoded.
 
+## Round 3 (2026-12-26): shell entry `tsf`, walking
+
+`npm run tsf:extract`, then shell entry `tsf` (`remake/`): 29 dungeon maps,
+walking and turning, the 3D view, save and load.
+
+- **Palette** (confirmed, `oracle/palette.py`): 32 colours of 8 bits a gun at
+  data A4-0x7234, handed to the loader 0x46AEE by 0x10040.
+- **Sky colour** (confirmed): the 16 bytes at A4-0x7112, indexed by script word
+  0x4BFD (open) or 0x4BFE (roofed), in 0x1A2A0; the floor colour is 8.
+- **Start** (code): the new game sets x 7, y 13, facing north (0x4D8C4). Which
+  map it loads is not traced.
+- **Not the game:** the screen layout, the stand-in party, `[` / `]` to change
+  maps, noon as the starting time. Sky and roof words are static script reads.
+- Seen in the shell in a headless browser (walking and turning on map 16; save
+  and load are tested in Node only). Pixels are not compared with the game.
+
 ## Decision
 
 1. **Own modules** for script memory and for whatever reads or writes named

@@ -47,15 +47,15 @@ export function hunkData(file: Uint8Array): Uint8Array[] {
 
 const b64 = (b: ArrayBufferView) => Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString('base64');
 
-function glibById(path: string): Map<number, Uint8Array> {
+export function glibById(path: string): Map<number, Uint8Array> {
   const { data, container } = loadGlibFile(readFileSync(path));
   return new Map(decodeGlibIndex(data, container).map(({ id, blockIndex }) => [id, readBlock(data, container.blocks[blockIndex])]));
 }
 
-const image = (g: GlibImage) => ({ width: g.width, height: g.height, x: g.hotX, y: g.hotY, pixels: b64(g.pixels) });
+export const image = (g: GlibImage) => ({ width: g.width, height: g.height, x: g.hotX, y: g.hotY, pixels: b64(g.pixels) });
 
 /** block id -> the block's 8x8 tiles, 64 colour indices each */
-function tileBanks(path: string, out: Record<number, string>): void {
+export function tileBanks(path: string, out: Record<number, string>): void {
   const { data, container } = loadGlibFile(readFileSync(path));
   for (const { id, blockIndex } of decodeGlibIndex(data, container)) {
     const unpacked = decompressGlibBlock(data, container.blocks[blockIndex]);
