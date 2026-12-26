@@ -36,6 +36,8 @@ export class Game2 extends Game {
   onStop?: (what: string) => void;
   /** the program's image past its data segment (segment as in the file): the spell table, for what flies */
   far?: (segment: number, offset: number) => number;
+  /** the number of the spell taking effect: a register the area routine reads without setting it */
+  effectNumber = 0;
   /** ITEM.DAT's names, by the name numbers in the records; scripts compare them (`items.ts` `loadItems`) */
   names: string[] = [];
 

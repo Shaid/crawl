@@ -8,6 +8,8 @@ import { memberAt, present, recalcArmor, levelOf } from './party.ts';
 import { clearMember, heal } from './member.ts';
 import { charTimer, dropTimer, rearmTimers } from './timers.ts';
 import { launchSpell } from './burst.ts';
+import { spendThing, thingDone } from './use.ts';
+import { burningHands, coneOfCold, conjure, fear, onOne, touch, unconjure } from './near.ts';
 import { B, type Game2 } from './remake/rules.ts';
 
 export type Far = (segment: number, offset: number) => number;
@@ -24,11 +26,13 @@ export const PRIEST = 33;
 const TABLE = 0x29a6, SIZE = 25, TURNING = 62, UNSEEN = 10, WAIT = 0x48, WAIT_KIND = 11, ASKED = 0x800;
 /** the program's strings used here (data segment) */
 export const SAY = { cast: 0x5817, onTarget: 0x5825, hasIt: 0x582a, partyHasIt: 0x5859, wears: 0x574e, choose: 0x571d, abort: 0x573d,
-  nothing: 0x5711, armor: 0x58e2, aid: 0x5966 } as const;
+  nothing: 0x5711, armor: 0x58e2, aid: 0x5966,
+  tooFar: 0x577e, noOne: 0x5766, noStone: 0x594c, noShock: 0x5912, noTouch: 0x5929, noBlade: 0x5997,
+  handsFull: 0x57bd, armed: 0x57e8 } as const;
 
 /** entry flags */
 export const F = { member: 1, armor: 2, party: 4, timed: 8, notTwice: 0x10, ask: 0x20, redrawAll: 0x40, partyNotTwice: 0x50,
-  eachMember: 0x200, evenDown: 0x800 } as const;
+  eachMember: 0x200, weapon: 0x400, evenDown: 0x800 } as const;
 
 export interface Entry { n: number; name: number; flags: number; timer: { a: number; b: number; c: number; reuse: number } | null; sound: number; mask: number }
 export function entry(far: Far, n: number): Entry {
@@ -87,7 +91,7 @@ function spellTimer(g: Game2, spell: number, a: number, b: number, c: number, re
 
 /** the spells that fly: from the party's square, in the quarter of the caster's place, the way the party looks */
 const flies = (index: number): Handler => (g, _t, c) => launchSpell(g, c, index, g.u16(B.party), g.u8(BOOK.missile), g.u16(B.dir));
-const HANDLERS: Record<number, Handler> = {
+export const HANDLERS: Record<number, Handler> = {
   1: (g, t, c) => {                                                  // armor
     const m = memberAt(t);
     g.w8(m + M.shield, levelOf(g, c, false) + 8);
@@ -104,6 +108,13 @@ const HANDLERS: Record<number, Handler> = {
   },
   4: flies(0), 11: flies(1), 13: flies(2), 15: flies(3), 17: flies(4), 20: flies(5), 24: flies(6),
   [PRIEST + 8]: flies(3), [PRIEST + 21]: flies(7),
+  2: (g, _t, c, far) => burningHands(g, far, c),
+  6: (g, t, c) => conjure(g, 6, t, c), 18: (g, t, c) => conjure(g, 18, t, c), [PRIEST + 7]: (g, t, c) => conjure(g, PRIEST + 7, t, c),
+  19: g => fear(g), 23: (g, _t, c) => coneOfCold(g, c),
+  26: (g, _t, c) => onOne(g, 26, c), 27: (g, _t, c) => onOne(g, 27, c), 30: (g, _t, c) => onOne(g, 30, c), 31: (g, _t, c) => onOne(g, 31, c),
+  [PRIEST + 23]: (g, _t, c) => onOne(g, 30, c),
+  [PRIEST + 2]: (g, _t, c) => touch(g, c, 1, 8, 0), [PRIEST + 15]: (g, _t, c) => touch(g, c, 2, 8, 1),
+  [PRIEST + 19]: (g, _t, c) => touch(g, c, 3, 8, 3), [PRIEST + 25]: (g, _t, c) => touch(g, c, -1, -1, -1),
   10: none,                                                          // invisibility
   12: dispel,
   14: none, 16: none, 21: none,                                      // haste, invisibility 10', improved invisibility
@@ -150,7 +161,13 @@ const HANDLERS: Record<number, Handler> = {
   [PRIEST + 31]: none,                                               // mystic defense
 };
 /** what a spell's end does beyond taking its marks away */
-const ENDS: Record<number, (g: Game2, c: number) => void> = {
+export const ENDS: Record<number, (g: Game2, c: number) => void> = {
+  6: unconjure, [PRIEST + 7]: unconjure,
+  18: (g, c) => {                                                   // the points it lent go
+    const m = memberAt(c);
+    if (g.s16(m + M.hp) > g.s16(m + M.hpMax)) g.w16(m + M.hp, g.u16(m + M.hpMax));
+    unconjure(g, c);
+  },
   [PRIEST + 6]: (g, c) => {                                          // aid: its points go
     const m = memberAt(c);
     g.w16(m + M.hp, g.u16(m + M.hp) - g.s8(m + M.aid));
@@ -183,6 +200,7 @@ export function endSpell(g: Game2, far: Far, n: number, c: number, said: boolean
 /** 0x227BC: spell `n` takes hold, on the member at DS:CBC2 */
 export function effect(g: Game2, far: Far, n: number): void {
   const e = entry(far, n), t = g.s8(BOOK.target), c = g.s8(BOOK.member), m = memberAt(t);
+  g.effectNumber = n;
   g.call('sound', e.sound);
   if (e.flags & F.ask) g.call('spell.say', SAY.onTarget, (m + M.name) & 0xffff);
   let held = false;
@@ -199,9 +217,12 @@ export function effect(g: Game2, far: Far, n: number): void {
     if (e.flags & F.armor) recalcArmor(g, t);
     if (e.flags & 0x20a0) g.call('char.redraw', t);
   }
-  // the caster's hands wait 72 ticks before the next
-  g.w8(memberAt(c) + M.hands, g.u8(memberAt(c) + M.hands) | 4);
-  charTimer(g, c, WAIT, WAIT_KIND, 1);
+  // a thing's cast ends with its hand busy; else the caster's hands wait 72 ticks before the next
+  if (g.u16(BOOK.fromThing)) thingDone(g);
+  else {
+    g.w8(memberAt(c) + M.hands, g.u8(memberAt(c) + M.hands) | 4);
+    charTimer(g, c, WAIT, WAIT_KIND, 1);
+  }
   g.w16(BOOK.asking, n);
   g.call('script', g.u16(0x6dd2), ASKED);
   g.w16(BOOK.asking, 0);
@@ -224,13 +245,19 @@ function spend(g: Game2): void {
  * 0x2252E: the page's member casts spell `n` from the book. A spell that is not ported says so and nothing is used.
  * A spell for one member stops to ask which (the answer goes to `chooseTarget`); returns whether it is asking
  */
-export function castSpell(g: Game2, far: Far, n: number): boolean {
+export function castSpell(g: Game2, far: Far, n: number, hand = -1): boolean {
   const c = g.s8(BOOK.member), e = entry(far, n);
   g.w8(BOOK.spell, n);
   if (!ported(n)) { g.call('skip:this spell (it is not used up)'); return false; }
   if (e.flags & 0x100 && effects(g, c) & 0x40) endSpell(g, far, UNSEEN, c, true);
   g.w8(BOOK.missile, g.u8(BOOK.spellWall + 4 * g.u16(0x6dd4) + (c <= 3 ? c : c - 2)));
+  if (e.flags & F.weapon) {
+    const held = [0, 1].map(h => g.u16(memberAt(c) + M.items + 2 * h));
+    if (held[0] && held[1]) { g.call('spell.say', SAY.handsFull); return false; }
+    if (held.some(i => i >= 11 && i <= 17)) { g.call('spell.say', SAY.armed); return false; }
+  }
   if (n !== TURNING && !g.u16(BOOK.fromThing)) spend(g);
+  if (hand !== -1) spendThing(g, c, hand);
   g.call('spell.say', SAY.cast, (memberAt(c) + M.name) & 0xffff, e.name);
   if (e.flags & F.ask) { g.call('spell.say', SAY.choose); return true; }
   g.w8(BOOK.target, c);
@@ -244,7 +271,11 @@ export function castSpell(g: Game2, far: Far, n: number): boolean {
  */
 export function chooseTarget(g: Game2, far: Far, who: number): boolean {
   g.w8(BOOK.target, who);
-  if (who < 0) { g.call('spell.say', SAY.abort); return false; }
+  if (who < 0) {
+    g.call('spell.say', SAY.abort);
+    if (g.u16(BOOK.fromThing)) thingDone(g);
+    return false;
+  }
   if (!(g.u8(memberAt(who) + 1) & 1)) return true;
   effect(g, far, g.s8(BOOK.spell));
   return false;

@@ -6,6 +6,7 @@
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { monsterCast } from '../burst.ts';
+import { useThing } from '../use.ts';
 import { farReader, readDataSegment, readStart } from './exe.ts';
 import { bookButton, button, handUnder, held, memberButton, newParty, panelCalls, pressParty, screenBytes } from './party-state.ts';
 import { bookLine, bookPage, bookTab, chooseTarget, closeBook, endSpell, openBook, BOOK, SAY as SPELL_SAY } from '../spells.ts';
@@ -213,11 +214,20 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         } else if (name === 'script') run(st.g, args[0]!, args[1]!);
         else if (name === 'print' && [0x5571, 0x3951, 0x396a, 0x5d31, 0x3146].includes(args[0]!)) say(text(world.ds, args[0]!).replace(/[\r\n]+/g, ' ').trim());
         else if (name === 'item.other') {
-          // 0x1DE5B: a mage's book (5) or a priest's symbol (6) used on the party panel opens the spell book
-          if (args[2] !== 5 && args[2] !== 6) skipped('using that is not in the remake yet');
-          else if (!st.g.u8(0xee3a)) openBook(st.g, args[0]!, args[2] === 6);
+          // 0x1DE5B: a mage's book (5) or a priest's symbol (6) used on the party panel opens the spell book; scrolls,
+          // wands, potions and the like are `use.ts`
+          if (args[2] === 5 || args[2] === 6) { if (!st.g.u8(0xee3a)) openBook(st.g, args[0]!, args[2] === 6); }
+          else if ([9, 10, 14, 18, 19, 20].includes(args[2]!)) { if (useThing(st.g, world.far, args[0]!, args[1]!, args[2]!)) st.choosing = true; }
+          else skipped('using that is not in the remake yet');
         } else if (name === 'spell.end') endSpell(st.g, world.far, args[0]!, args[1]!, !!args[2]);
         else if (name === 'spell.say') say(spellLine(st, args));
+        else if (name === 'potion.say') {                             // the strings at DS:3720 stand back to back
+          let at = 0x3720;
+          for (let k = 0; k < args[2]!; k++) { while (st.g.d[at]) at++; at++; }
+          const of = [memberName(st, args[1]!), cstr(st.g.d, at)];
+          let i = 0;
+          say(cstr(world.ds, args[0]!).replace(/%s/g, () => of[i++]!).replace(/\s+/g, ' ').trim());
+        }
         else if (name === 'camp.learnt') say(`${memberName(st, args[0]!)} has ${args[2] ? 'prayed for' : 'memorised'} a spell.`);
         else if (name === 'camp.healed') say(`${memberName(st, args[0]!)} heals ${memberName(st, args[1]!)}.`);
         else if (name === 'camp.message') say(args[0] === 0x2b ? 'The party is healed.' : text(world.ds, args[0]!).replace(/[\r\n]+/g, ' ').trim());

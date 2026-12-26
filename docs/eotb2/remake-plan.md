@@ -146,6 +146,12 @@ The flying attack spells, their harm to monsters and members, monsters' spells, 
 (`burst.ts`, game-rules §26). Next: the spells on the squares ahead, touches, conjured weapons and one-monster spells,
 then scrolls, wands and potions.
 
+## Round 14: spells on what is near; scrolls, wands, potions (2026-12-26)
+
+Done: `near.ts`, `use.ts`; compared with `START.EXE` on made-up state (`game-rules.md` §§ 27-28). Seen in the browser:
+a fireball scroll, a lightning wand, a healing potion. Open: the burst's particle picture, turning, wall of force, the
+spell some monsters launch (flying kind 9), uses 7 and 11.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

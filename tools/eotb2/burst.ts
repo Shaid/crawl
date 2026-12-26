@@ -71,7 +71,7 @@ export function struck(g: Game2, far: Far, block: number, pos: number, dir: numb
  * 0x1AA42: after an area, the monsters hurt in sight fall. The panels are marked for drawing when one was hurt, or (as
  * compiled, the register that says so is the caller's) when `was` is not zero: the spell's kind of harm
  */
-function settle(g: Game2, was: number, run: Run): void {
+export function settle(g: Game2, was: number, run: Run): void {
   let any = was !== 0;
   for (let i = 0; i < M.count; i++) {
     const m = monAt(i);
@@ -104,7 +104,7 @@ export function damageWhere(g: Game2, far: Far, o: number, times: number, pips: 
     for (const i of list) {
       const points = amount();
       if (aimed && !hits(g, by, i, 0, false)) continue;
-      monsterBlow(g, i, points, kind, save, onSave, run);
+      monsterBlow(g, i, 0, 0, points, kind, save, onSave, run);
       hit = 1;
     }
     settle(g, kind, run);
@@ -156,7 +156,7 @@ export function impact(g: Game2, far: Far, o: number, run: Run): number {
       return hit;
     }
     case 3: {                                                                       // hold person
-      if (g.u16(o + 4) !== g.u16(B.party)) { let any = 0; for (const i of list()) any |= holdMonster(g, i, true); return any; }
+      if (g.u16(o + 4) !== g.u16(B.party)) { let any = 0; for (const i of list()) any |= holdMonster(g, i, 0, true, 4, run); return any; }
       let left = g.roll(1, 4, 0), c = g.roll(1, 6, 0);
       for (let k = 0; k < 6; k++) {
         if (present(g, c, 3)) { special(g, c, 4, 4); left--; }
@@ -165,7 +165,7 @@ export function impact(g: Game2, far: Far, o: number, run: Run): number {
       }
       return 1;
     }
-    case 6: { let any = 0; for (const i of list()) any |= holdMonster(g, i, false); return any; } // hold monster
+    case 6: { let any = 0; for (const i of list()) any |= holdMonster(g, i, 1, true, 4, run); return any; } // hold monster
     case 7: return damageWhere(g, far, o, 6, 8, 0, 0, run);                         // flame strike
     case 8: {                                                                       // a monsters' spell (number 63)
       if (!(g.u16(BURST.party + 2) & BURST.defend)) return damageWhere(g, far, o, 12, 10, 6, 0, run);

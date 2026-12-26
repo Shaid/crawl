@@ -8,7 +8,7 @@ import { CH } from './items.ts';
 import { shoot, throwItem } from './flight.ts';
 import { hurt } from './blow.ts';
 import { awardExperience, blowDamage, halved, saveNeed } from './member.ts';
-import { distance, M, monAt, removeMonster, T, type Run } from './monsters.ts';
+import { direction, distance, M, monAt, removeMonster, T, tryStep, type Run } from './monsters.ts';
 import { canUse, handUsable, memberAt, P, present } from './party.ts';
 import { charTimer } from './timers.ts';
 import { B, type Game2 } from './remake/rules.ts';
@@ -104,10 +104,10 @@ const monsterSaves = (g: Game2, i: number, save: number) => save !== 5 && s16(g.
 /** 0x1ECB6 */
 const resists = (g: Game2, i: number) => d(g, 1, 100, 0) < g.s8(monType(g, monAt(i)) + 0x2a);
 
-/** 0x20808 for what is no weapon (0x20662): a spell's `points` on monster `i`; `flags` 0x800 shares out experience */
-export function monsterBlow(g: Game2, i: number, points: number, flags: number, save: number, onSave: number, run: Run): void {
+/** 0x20808 for what is no weapon (0x20662): a spell's dice on monster `i`; `flags` 0x800 shares out experience */
+export function monsterBlow(g: Game2, i: number, times: number, pips: number, add: number, flags: number, save: number, onSave: number, run: Run): void {
   const resist = g.u16(monType(g, monAt(i)) + 0x10);
-  let total = s16(g.roll(0, 0, points));
+  let total = s16(g.roll(times, pips, add));
   if (monsterSaves(g, i, save)) total = halved(total, onSave);
   if (resist & 0x2000) total >>= 1;
   if (flags & 1 && resists(g, i)) total = 0;
@@ -115,15 +115,33 @@ export function monsterBlow(g: Game2, i: number, points: number, flags: number, 
   if (total > 0) hurtMonster(g, i, total, run, !!(flags & 0x800));
 }
 
+/** 0x19B49: a monster that is not waiting or held turns from the party and steps away */
+function flee(g: Game2, i: number, run: Run): void {
+  const m = monAt(i);
+  if ([7, 8, 10].includes(g.s8(m + 8))) return;
+  g.w8(m + 8, 0);
+  g.w8(m + 0xb, 0x14);
+  const away = s16(direction(g, g.u16(m + 2), g.u16(B.party)) ^ 4) >> 1;
+  g.w8(m + 0x16, g.u8(m + 0x16) | 8);
+  tryStep(g, m, 0xffff, away, run);
+}
+
 /**
- * 0x20C4E with a hold (spell kinds 0 and 1): a monster of the kind stands still unless it resists or saves against
- * paralysis. -1 when magic cannot touch it, 0 when it saves, else 1
+ * 0x20C4E: what a spell does to monster `i` besides harm. `kind` 0 holds persons, 1 and 2 hold monsters (and anything),
+ * 3 kills unless the type is proof, 4 kills, 5 turns to stone, 6 makes it flee. With `check`, magic resistance can
+ * stop it (-1); 0 when it saves against `save`, else 1
  */
-export function holdMonster(g: Game2, i: number, person: boolean): number {
-  const m = monAt(i), type = monType(g, m);
-  if (resists(g, i) || g.u16(type + 0x10) & 0x10) return -1;
-  if (monsterSaves(g, i, 4)) return 0;
-  if (g.u16(type + 0x16) & (person ? 1 : 2) && !(g.u16(type + 0x10) & 2)) { g.w8(m + 8, 10); g.w8(m + 0xb, 15); }
+export function holdMonster(g: Game2, i: number, kind: number, check: boolean, save: number, run: Run): number {
+  const m = monAt(i), type = monType(g, m), proof = (bit: number) => !!(g.u16(type + 0x10) & bit);
+  if (check && (resists(g, i) || proof(0x10))) return -1;
+  if (monsterSaves(g, i, save)) return 0;
+  if (kind <= 2) {
+    const fits = kind === 1 ? g.u16(type + 0x16) & 2 : kind === 0 ? g.u16(type + 0x16) & 1 : 1;
+    if (fits && !proof(2)) { g.w8(m + 8, 10); g.w8(m + 0xb, 15); }
+  } else if (kind === 3) { if (!proof(8)) hurtMonster(g, i, 1000, run, true); }
+  else if (kind === 4) hurtMonster(g, i, 1000, run, true);
+  else if (kind === 5) { g.w8(m + 0x16, g.u8(m + 0x16) | 0x20); g.w8(B.redraw, 1); }
+  else if (kind === 6 && !proof(4)) flee(g, i, run);
   return 1;
 }
 

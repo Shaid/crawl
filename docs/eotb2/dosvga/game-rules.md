@@ -544,3 +544,44 @@ section 8 and four larger ones (9 to 12, 48 x 32, from x 64 of the THROWN page),
 **Not ported or not checked.** The burst's picture (0x22D19); the sound of a hold on the party; the message names of
 the holds. Spells on the squares ahead, touches, conjured weapons, one-monster spells, turning, wall of force,
 scrolls, wands and potions.
+
+## 27. Spells on what is near (2026-12-26)
+
+`tools/eotb2/near.ts`, compared with `START.EXE` under Unicorn on made-up state (`rules_oracle/near.py`, 802 cases;
+confidence: confirmed, routines only).
+
+- Area spells on the squares ahead: every monster on a square takes `monsterBlow`; the square's monsters are then
+  settled (`0x1AA42`). The one on one square is settled with a register it does not set, which in a cast holds the
+  spell's number, so the panels are always marked for drawing; the port keeps that.
+- One-monster spells ask for a monster in the front rank facing the caster; most look two squares for the higher
+  priest spells and one otherwise, and stop at a wall. The stone spell does not test for the wall.
+- Wounding touches need the caster in front, a monster faced and a to-hit roll.
+- Conjured weapons (items 11 to 17) need a free hand and no conjured weapon already; their end takes them back, and
+  one of them also clips hit points to the maximum.
+
+Not ported: turning the dead (`0x24B59`), the wall of force (`0x24443`), the two seeing spells and resurrection; the
+removal of a wall of force by another spell (through `DS:DF10`).
+
+## 28. Using scrolls, wands and potions (2026-12-26)
+
+The hand routine `0x1DD20` switches on the item type's use word (bits 0 to 6). `tools/eotb2/use.ts`, compared with the
+program on made-up state (`rules_oracle/use.py`, 700 cases, from `0x1DD20` and from the member choice `0x215FF`;
+confirmed, routines only; types and item values made up).
+
+| use | what |
+|-----|------|
+| 9, 10 | scroll: casts the spell in the item's value through `0x22A93`; not while a character page is shown |
+| 14 | potion (`0x1DA2F`): the value picks one of eight; the thing is gone; four of them last (4 + d4) x 546 ticks or set an effect bit |
+| 18 | wand (`0x1DC62`): value 0 says it is empty; else the spell from the table at `DS:377E`; value 5 is spell 64 |
+| 19 | something read (`0x1DCCC`): a line of text and a sound |
+| 20 | two single things (`0x1DEFD`): one hurts its user, the other casts spell 55; both are used up |
+
+A cast from a thing (`DS:71C8` = hand + 1) spends nothing from the lists, uses up the thing (`0x22485`: scrolls go; a
+wand's low six bits of item byte 2 are its charges) and ends by busying that hand for 18 ticks and putting the book's
+member back (`0x20FFF`). Spells for conjured weapons are refused before anything is spent when the hands are full.
+
+Not ported: uses 7 and 11 (`0x1BB3:7B1`, `0x3AF4:9D`), and eating, which is not a use of a hand (the dispatcher has no
+food case).
+
+Picture of a burst (`0x22D19`): read, not ported. It is a sound, a visibility test per view square and one of four
+calls of the particle animation `0x20E2:2117`, which would have to be ported for anything to show.

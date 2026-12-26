@@ -444,7 +444,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     expect([g.s16(mon + 0xe) < 200, flying(), st.log.join(' ').includes('bursts')]).toEqual([true, 0, true]);
   });
 
-  it('a holy symbol in a hand opens the book: a healing spell asks whom, a blessing runs out, an attack spell is kept', async () => {
+  it('a holy symbol in a hand opens the book: a healing spell asks whom, a blessing runs out, a spell not ported is kept', async () => {
     const { st } = await meet(), g = st.g;
     for (let k = 0; k < M.count; k++) g.w16(M.base + M.size * k + 2, 0);
     const m = 0xe608, say = (cmd: Parameters<typeof engine.step>[1][number]) => engine.step(st, [cmd]);
@@ -452,7 +452,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     for (let c = 1; c < 6; c++) g.w8(m + 0x159 * c + 1, 0);
     g.w8(m + 1, 1); g.w16(m + 0x1b, 5); g.w16(m + 0x1d, 30); g.w8(m + 0x26, 5); g.w32(m + 0x149, 0); g.w8(m + 0x20, 0);
     for (let i = 0; i < 80; i++) g.w8(m + 0x89 + i, 0);
-    [3, 1, 2].forEach((n, i) => g.w8(m + 0x89 + i, n));                          // cure, bless, a wound spell
+    [3, 1, 29].forEach((n, i) => g.w8(m + 0x89 + i, n));                         // cure, bless, turning (not ported)
     const symbol = Array.from({ length: 599 }, (_, i) => i + 1).find(i => g.s8(0x71ca + 14 * i + 4) === 0x1e)!;
     g.w16(m + 0xdd, symbol);
     g.w8(0x1f9a + g.s8(m + 0x22), 0xff);                                         // whatever the class, it may hold it
@@ -461,9 +461,9 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     expect(book()?.filter(o => o[0] === 'text').length).toBeGreaterThan(2);
     const line = (n: number) => say({ kind: 'press', x: 80, y: 133 + 6 * n });
     line(2);                                                                     // not ported: said, nothing spent
-    expect([list(0), list(1), list(2), st.log.join(' ').includes('not in the remake')]).toEqual([3, 1, 2, true]);
+    expect([list(0), list(1), list(2), st.log.join(' ').includes('not in the remake')]).toEqual([3, 1, 29, true]);
     line(0);
-    expect([engine.view(st).choosing, list(0), list(1), list(8)]).toEqual([true, 1, 2, -3]);
+    expect([engine.view(st).choosing, list(0), list(1), list(8)]).toEqual([true, 1, 29, -3]);
     const back = engine.restore(st.world, engine.save(st));
     expect([back.choosing, engine.view(back).book?.length]).toEqual([true, book()!.length]);
     say({ kind: 'press', x: 200, y: 20 });                                       // the first member's box
@@ -480,6 +480,37 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     expect([g.u32(0x6ddc) & 0x400, st.log.length > 0]).toEqual([0, true]);
     say({ kind: 'press', x: 100, y: 172 });                                      // the bottom line shuts the book
     expect(book()).toBeNull();
+  });
+
+  it('a potion, a wand and a scroll in a hand are used up as the game does it, and the potion wears off', async () => {
+    const { st } = await meet(), g = st.g;
+    for (let k = 0; k < M.count; k++) g.w16(M.base + M.size * k + 2, 0);
+    const m = 0xe608;
+    g.w8(m + 1, 1); g.w16(m + 0x1b, 5); g.w16(m + 0x1d, 30); g.w32(m + 0x149, 0); g.w8(m + 0x20, 0);
+    g.w8(0x1f9a + g.s8(m + 0x22), 0xff);                                         // whatever the class, it may hold them
+    const item = (n: number) => 0x71ca + 14 * n;
+    const find = (use: number) => Array.from({ length: 599 }, (_, i) => i + 1).find(i => (g.u16(0x946e + 16 * g.u8(item(i) + 4) + 14) & 0x7f) === use)!;
+    const use = (n: number) => { g.w8(m + 0x20, 0); g.w16(m + 0xdd, n); return engine.step(st, [{ kind: 'use', member: 0, hand: 0 }]); };
+    const potion = find(14), strength = g.u8(m + 0xd);
+    g.w8(item(potion) + 0xd, 0);                                                 // a giant's strength
+    use(potion);
+    expect([g.u16(m + 0xdd), g.u8(m + 0xd), st.log.length > 0]).toEqual([0, 22, true]);
+    for (let t = 0; t < 8 * 546 + 10; t++) engine.step(st, []);
+    expect(g.u8(m + 0xd)).toBe(strength);
+    const wand = find(18);
+    g.w8(item(wand) + 0xd, 1); g.w8(item(wand) + 2, 2);                          // two charges
+    use(wand);
+    expect([g.u16(m + 0xdd), g.u8(item(wand) + 2) & 0x3f, g.u16(0x71c8)]).toEqual([wand, 1, 0]);
+    use(wand);
+    expect([g.u16(m + 0xdd), st.log.join(' ').includes('not in the remake')]).toEqual([0, false]);
+    const scroll = find(10);
+    g.w8(item(scroll) + 0xd, 36);                                                // a priest's healing, out of a scroll
+    use(scroll);
+    expect(engine.view(st).choosing).toBe(true);
+    const back = engine.restore(st.world, engine.save(st));
+    expect(back.choosing).toBe(true);
+    engine.step(st, [{ kind: 'press', x: 200, y: 20 }]);                         // the first member's box
+    expect([engine.view(st).choosing, g.u16(m + 0xdd), g.s16(m + 0x1b) > 5, g.u16(0x71c8)]).toEqual([false, 0, true, 0]);
   });
 
   it('a monster comes to the party and strikes it; the hit shows and passes', async () => {
