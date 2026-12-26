@@ -651,3 +651,28 @@ remake, not rules of the game.
 - **Quick reference** (in a fight, Q): a page of our own from the ported numbers (code; the program's page is not
   ported).
 
+## 35. The play screen (2026-12-27)
+
+The screen is the picture `back.raw` (320x200, five planes one after another, the game palette), with draw lists painted over
+it by the sprite painter of section 24. All offsets are root-hunk offsets unless a hunk is named. Sheets are `.icn` / `.fac`
+files (same cell format as monsters).
+
+| Part | Where | Grade |
+|---|---|---|
+| Control panel: the list at `A4-0x2AD4` (stored in the data segment): `global.icn` frame 0 at (232,77), then nine buttons of the button sheet, frames 0,2,..16, three by three at x 234/261/288, y 77/98/119. The sheet is `main.icn`, in a fight `combat.icn` (`R+0x1231E`) | `OV4+0xB8C8` | code |
+| Party strip: faces, spell-effect marks (`protect.icn`, member bytes `+0x102..0x105`), empty places (`restore.icn`), health bars (`hpbars.icn`) | `R+0xD1AE` | harness |
+| Portrait files: roster place < 20 = one of five names and a number 1-4, else `hire<n>.fac`; a face frame above 4 is `dse.fac` frame - 5 | `R+0x8C20`, `R+0xD1AE` | harness (names), code (load) |
+| Button and portrait hit tests; the far edge of an area is outside it | `R+0x7712`, `R+0x78D0` | harness |
+| Six movement areas on the view (not in a fight) | `R+0x7102` | code |
+| Main table `-0x3238` (x words), `-0x321C` (y), `-0x320F` (width), `-0x3202` (height): nine buttons, one area on the view, three bars (targets in a fight) | `R+0x12506` | code |
+| The buttons outside a fight stand for the letters S C R / B D V / M I Q; in a fight the button number is the command | `OV4+0x7C52` | code |
+| Text: AmigaOS disk font `mm3.font`, sizes 8 and 9; a window starts with 9 | `OV1+0x28C`, `R+0x494` | code |
+
+Health bar frame: current < 1: 4; above the maximum: 3; equal: 0; at least a quarter (maximum >> 2): 1; else 2.
+
+Oracle: `rules_oracle/rules17.py` -> `vectors/frame.json.gz` (400 made-up parties with random tables and sheet marks, 1,500
+hit-test cases, 30 roster places); port `tools/mm3/frame.ts`, test `__tests__/frame.test.ts` (400/400, 1,500/1,500, 30/30;
+null control: sheet marks shifted by one give under 10 matches). The maximum-hit-point routine is stubbed in the harness
+with made-up values. The program's text interpreter, window borders, pressed-button frames and the animated border
+figures (`*.brd`) are not ported.
+

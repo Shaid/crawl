@@ -1,18 +1,56 @@
-//** The shell picture: the program's view draw list in its window, and the remake's own panel beside and under it. */
+//** The shell picture: the program's play screen (backdrop, view, control panel, party strip) with our own windows inside the view's opening, in the game's font. */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
-import { paintView, type SheetsJson } from './draw';
+import { frameSheet, paintList, paintView, type ScreenJson } from './draw';
+import { drawText, loadFont, textWidth, wrapText, type Font } from './font';
+import { rectAt, viewAreaAt, type Rect } from '../frame';
 import type { Mm3View } from './engine';
-import { panelKey } from './keys';
+import { MM3_KEYMAP, panelKey } from './keys';
+
+/** the commands the nine buttons stand for outside a fight, as their keys (`OV4+0x7C52`) */
+const OUTSIDE = [...'SCRBDVMIQ'].map(c => c.charCodeAt(0));
 
 export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   const c = ctx.canvas.getContext('2d')!;
   const r = await fetch(`${ctx.assetBase}/sheets.json`);
   if (!r.ok) throw new Error(`sheets.json: ${r.status}; run \`npm run mm3:extract\``);
-  const sheets = await r.json() as SheetsJson;
+  const sheets = await r.json() as ScreenJson;
   const screen = new Uint8Array(320 * 200), image = c.createImageData(320, 200);
   let last = '', typed = '', asked: Mm3View['ask'] = null, fighting = false, screenOpen: string | null = null;
   let flashed = '', flashAt = 0;
+  const back = Uint8Array.from(atob(sheets.back), ch => ch.charCodeAt(0));
+  const small = loadFont(sheets.fonts['8']), large = loadFont(sheets.fonts['9']);
+  /** the palette's colour nearest to one of ours */
+  const ink = (r: number, g: number, b: number) => sheets.palette.map(([x, y, z], i) => [(x - r) ** 2 + (y - g) ** 2 + (z - b) ** 2, i]).sort((p, q) => p[0]! - q[0]!)[0]![1]!;
+  const white = ink(235, 235, 235), black = ink(0, 0, 0), grey = ink(90, 90, 110), yellow = ink(240, 220, 60), red = ink(230, 70, 70);
+  let shown: Mm3View | null = null, hot: { rect: Rect; code: string }[] = [];
   return {
+    // the mouse does what the program's areas do (`R+0x6F46`): the view walks and turns, a portrait opens its member, the nine
+    // buttons give their commands; our own questions have a row of key buttons
+    pointer(e) {
+      const v = shown;
+      if (!v || e.type !== 'down' || e.button !== 'left') return;
+      const state = { ask: v.ask?.kind ?? null, screen: v.screen?.kind ?? null, fight: v.fight !== null };
+      const send = (code: string) => { const cmd = panelKey(state, code) ?? MM3_KEYMAP[code]?.cmd; if (cmd) ctx.command(cmd); };
+      const key = hot.find(h => rectAt([h.rect], e.x, e.y) === 0);
+      if (key) { send(key.code); return; }
+      const who = rectAt(v.frame.portraits, e.x, e.y);
+      if (who >= 0) {
+        if (v.ask?.kind === 'pick') ctx.command({ kind: 'pick', who });
+        else if (v.ask || v.screen) send(`F${who + 1}`);
+        else ctx.command({ kind: 'fight', code: 201 + who });
+        return;
+      }
+      if (v.ask || v.screen) return;
+      const button = rectAt(v.frame.buttons, e.x, e.y);
+      if (button >= 0) {
+        // in a fight the button's number is the command; outside one it stands for a letter (`OV4+0x7C52`)
+        const code = v.fight ? button : OUTSIDE[button];
+        if (code !== undefined) ctx.command({ kind: 'fight', code });
+        return;
+      }
+      const move = v.fight ? 0 : viewAreaAt(e.x, e.y);
+      if (move) ctx.command({ kind: 'move', code: move });
+    },
     // a typed answer is collected here and sent whole
     key(e) {
       if (e.ctrl || e.alt || e.meta) return false;
@@ -44,54 +82,75 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const key = `${showing ? `f${early}` : step}:${JSON.stringify(v)}${typed}`;
       if (key === last) return;
       last = key;
-      screen.fill(0);
+      screen.set(back);
       paintView(screen, sheets, { ...v, draws: showing ?? v.frames[step] ?? v.draws });
+      paintList(screen, sheets, [...v.frame.panel, ...v.frame.strip], d => frameSheet(d.sheet, v.frame.roster, sheets.faces));
+      shown = v;
+      hot = [];
+      const text = (t: string, x: number, y: number, ink = white, f: Font = small) => drawText(screen, f, x, y, t, ink);
+      const box = (x: number, y: number, w: number, h: number, ink: number) => { for (let row = y; row < y + h; row++) screen.fill(ink, row * 320 + x, row * 320 + x + w); };
+      if (v.dark) text('It is dark.', 88, 66, white, large);
+      // the engaged monsters on the three bars beside the view, lettered; the colour of a name is its health
+      v.fight?.foes.forEach((f, i) => {
+        const at = v.frame.buttons[10 + i];
+        if (f && at) { box(at[0], at[1], at[2] + 3, at[3], black); text(`${v.fight!.target === i ? '>' : ' '}${i + 1} ${f.name.slice(0, 12)}`, at[0] + 2, at[1] + 1, { full: white, hurt: yellow, low: red }[f.health]); }
+      });
+      const actor = v.fight ? v.frame.portraits[v.fight.actor] : undefined;
+      if (actor) { const [x, y, w, h] = actor; box(x, y - 2, w, 1, yellow); box(x, y + h + 8, w, 1, yellow); }
+      // our own windows stay inside the view's opening, so the panel and the party are never covered
+      const panel = (lines: string[], bottom: number) => {
+        const room = Math.floor((bottom - 12) / large.ysize), some = lines.flatMap(t => wrapText(large, t, 206)).slice(-room);
+        if (!some.length) return bottom;
+        const h = some.length * large.ysize + 4, top = bottom - h;
+        box(10, top, 212, h, black);
+        some.forEach((line, i) => text(line, 13, top + 2 + i * large.ysize, white, large));
+        return top;
+      };
+      let bottom = 138;
+      if (v.ask || screenOpen) {
+        const offered = keyRow(v);
+        if (offered.length) {
+          let x = 12;
+          const rows: [string, string][][] = [[]];
+          for (const k of offered) {
+            const w = textWidth(large, k[0]) + 8;
+            if (x + w > 222) { rows.push([]); x = 12; }
+            rows[rows.length - 1]!.push(k);
+            x += w;
+          }
+          bottom -= rows.length * 12;
+          rows.forEach((row, r) => {
+            let at = 12;
+            for (const [label, code] of row) {
+              const w = textWidth(large, label) + 6, y = bottom + r * 12;
+              box(at, y, w, 11, grey);
+              text(label, at + 3, y + 1, white, large);
+              hot.push({ rect: [at, y, w, 11], code });
+              at += w + 2;
+            }
+          });
+        }
+      }
+      const asked2 = v.ask && v.ask.kind !== 'svc' && v.ask.kind !== 'shop' ? [v.ask.label, ...(v.ask.kind === 'text' ? [`> ${typed}_`] : [])] : [];
+      const lines = v.screen?.lines ?? [...v.window, ...asked2];
+      bottom = panel(v.lost ? [...lines, 'The party has fallen.'] : lines, bottom);
+      if (!lines.length) panel(v.log.slice(-2), 138);
       for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
       c.putImageData(image, 0, 0);
-      c.textBaseline = 'top';
-      c.font = '8px monospace';
-      const text = (t: string, x: number, y: number, colour = '#ddd') => { c.fillStyle = colour; c.fillText(t, x, y); };
-      if (v.dark) text('It is dark.', 88, 66);
-      text(`Map ${v.map}  ${v.x},${v.y}  ${['North', 'South', 'East', 'West'][v.facing]}`, 232, 10);
-      text(`Day ${v.day}  Year ${v.year}`, 232, 20);
-      text(`${String(Math.floor(v.minutes / 60)).padStart(2, '0')}:${String(v.minutes % 60).padStart(2, '0')}`, 232, 30);
-      // the engaged monsters, lettered; the colour of a name is its health, the arrow whom a blow goes to
-      v.fight?.foes.forEach((f, i) => {
-        if (f) text(`${v.fight!.target === i ? '>' : ' '}${i + 1} ${f.name.slice(0, 13)}`, 232, 48 + i * 10, { full: '#eee', hurt: '#dc4', low: '#e55' }[f.health]);
-      });
-      const menu = v.screen?.lines;
-      if (menu) {
-        c.fillStyle = '#111e';
-        c.fillRect(10, 134 - menu.length * 9, 212, menu.length * 9 + 6);
-        menu.forEach((line, i) => text(line, 13, 137 - (menu.length - i) * 9, '#eef'));
-      }
-      if (v.fight) ['A attack', 'F quick', 'B block', 'R run', 'C cast', 'O quick act', 'Q party', '1-3 target'].forEach((t, i) => text(t, 238, 76 + i * 8, '#99a'));
-      if (v.lost) { c.fillStyle = '#111d'; c.fillRect(44, 62, 132, 16); text('The party has fallen.', 54, 66, '#f77'); }
-      v.party.forEach((m, i) => {
-        const x = 8 + (i % 4) * 78, y = 144 + Math.floor(i / 4) * 18;
-        text(`${v.fight?.actor === i ? '*' : i + 1} ${m.name.slice(0, 14)}`, x, y, v.fight?.actor === i ? '#ff6' : m.dead ? '#a55' : '#ddd');
-        text(m.condition ? `${m.hp} hp ${m.condition}` : `${m.hp} hp  ${m.sp} sp`, x + 8, y + 8, m.condition ? '#c97' : '#9a9');
-      });
-      const lines = [...v.window, ...(v.ask && v.ask.kind !== 'svc' && v.ask.kind !== 'shop' ? [v.ask.label, ...(v.ask.kind === 'text' ? [`> ${typed}_`] : [])] : [])].flatMap(t => wrap(t, 42));
-      if (lines.length) {
-        const shown = lines.slice(-14), h = shown.length * 9 + 6;
-        c.fillStyle = '#111c';
-        c.fillRect(10, 138 - h, 212, h);
-        shown.forEach((line, i) => text(line, 13, 141 - h + i * 9, '#eee'));
-      }
-      v.log.slice(-4).flatMap(t => wrap(t, 62)).slice(-2).forEach((line, i) => text(line, 8, 181 + i * 9, '#cc9'));
     },
     dispose() {},
   };
 }
 
-/** words into lines of at most `n` characters */
-function wrap(t: string, n: number): string[] {
-  const out: string[] = [];
-  let line = '';
-  for (const w of t.split(' ')) {
-    if (line && line.length + w.length + 1 > n) { out.push(line); line = ''; }
-    line = line ? `${line} ${w}` : w;
-  }
-  return line ? [...out, line] : out;
+/** the keys a waiting question takes, as buttons for the mouse: what the key map itself answers to */
+function keyRow(v: Mm3View): [string, string][] {
+  const state = { ask: v.ask?.kind ?? null, screen: v.screen?.kind ?? null, fight: v.fight !== null };
+  const codes: [string, string][] = [['Esc', 'Escape'], ...'YN123456789ABCDEFGHIJKLMOPQRSTUVWXZ'.split('').map((c): [string, string] => [c, c >= '0' && c <= '9' ? `Digit${c}` : `Key${c}`])];
+  const ask = v.ask?.kind;
+  return codes.filter(([label, code]) => {
+    const own = panelKey(state, code);
+    if (own !== undefined) return own !== null;
+    // left to the shell's key map: a yes / no question and a choice of member
+    return ask === 'yesno' ? label === 'Y' || label === 'N' : ask === 'pick' && (label === 'Esc' || (label >= '1' && label <= String(v.party.length)));
+  });
 }

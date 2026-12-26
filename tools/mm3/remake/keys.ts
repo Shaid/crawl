@@ -1,5 +1,6 @@
 /** What a key means while a screen of the program's is up, a fight is on, or the party stands still: a player's keys only. */
 import type { Mm3Cmd } from './engine';
+import { MOVE } from '../walk.ts';
 
 /** the program's dispatcher codes behind the letters of a fight */
 /** the keys of a command's screens, as the codes the program reads */
@@ -53,3 +54,14 @@ export function panelKey({ ask, screen, fight }: KeyState, code: string): Mm3Cmd
   }
   return undefined;
 }
+
+/** the shell's key map for what `panelKey` leaves to it */
+const move = (code: number) => ({ cmd: { kind: 'move', code } as Mm3Cmd, repeat: true });
+const pick = (who: number) => ({ cmd: { kind: 'pick', who } as Mm3Cmd, repeat: false });
+export const MM3_KEYMAP: Record<string, { cmd: Mm3Cmd; repeat: boolean }> = {
+  KeyW: move(MOVE.forward), ArrowUp: move(MOVE.forward), KeyS: move(MOVE.back), ArrowDown: move(MOVE.back),
+  KeyQ: move(MOVE.left), ArrowLeft: move(MOVE.left), KeyE: move(MOVE.right), ArrowRight: move(MOVE.right),
+  KeyA: move(MOVE.strafeLeft), KeyD: move(MOVE.strafeRight), Space: move(MOVE.wait),
+  KeyY: { cmd: { kind: 'yes', yes: true }, repeat: false }, KeyN: { cmd: { kind: 'yes', yes: false }, repeat: false },
+  ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`Digit${i + 1}`, pick(i)])), Escape: pick(-1),
+};

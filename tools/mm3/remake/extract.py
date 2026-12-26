@@ -39,6 +39,22 @@ def hunks(path):
         elif t == 0x3f2: p += 4
         else: return out
 
+def font(path):
+    """an AmigaOS disk font: one hunk holding a DiskFontHeader and its TextFont; pointers count from the hunk's start"""
+    b = open(path, 'rb').read()
+    assert struct.unpack_from('>I', b, 0)[0] == 0x3f3 and struct.unpack_from('>I', b, 0x18)[0] == 0x3e9
+    h = b[0x20:]
+    assert struct.unpack_from('>H', h, 18)[0] == 0x0f80
+    tf = 4 + 14 + 8 + 32            # the return code, the header's node, id / revision / segment and the name
+    ysize = struct.unpack_from('>H', h, tf + 20)[0]
+    baseline = struct.unpack_from('>H', h, tf + 26)[0]
+    lo, hi = h[tf + 32], h[tf + 33]
+    data, modulo, loc, space, kern = struct.unpack_from('>IHIII', h, tf + 34)
+    count = hi - lo + 2             # one more for the missing-character glyph
+    words = lambda at, n, signed: list(struct.unpack_from('>%d%s' % (n, 'h' if signed else 'H'), h, at)) if at else []
+    return {'ysize': ysize, 'baseline': baseline, 'lo': lo, 'hi': hi, 'modulo': modulo, 'data': base64.b64encode(h[data:data + modulo * ysize]).decode(),
+            'loc': words(loc, 2 * count, False), 'space': words(space, count, True), 'kern': words(kern, count, True)}
+
 def main():
     code, data = hunks(os.path.join(DATA, 'Might&MagicIII'))[:2]
     d = data['data']
@@ -71,11 +87,12 @@ def main():
         name, payload = entry[0], entry[1]
         named.setdefault(name.lower(), payload)
     sheets = {}
-    def add(name):
+    def add(name, quiet=False):
         # a name the list of names does not hold is found by its hash
         raw = named.get(name.lower()) or keyed.get(amiga_hash(name))
         if raw is None:
-            print('  no file', name); return
+            if not quiet: print('  no file', name)
+            return
         sheets[name.lower()] = b64(raw)
     for s in series.values():
         for n in range(1, 5): add('%swl%d.vga' % (s, n))
@@ -116,8 +133,22 @@ def main():
                'seriesOfMap': series_of, 'wallOrder': order, 'series': series, 'skies': skies, 'outdoorSheets': outdoor_sheets},
               open(os.path.join(OUT, 'world.json'), 'w'), separators=(',', ':'))
 
+    # the play screen: its backdrop, the panel and strip sheets, the portraits and the game's own disk font
+    for n in ('global.icn', 'main.icn', 'combat.icn', 'protect.icn', 'hpbars.icn', 'restore.icn', 'dse.fac'): add(n)
+    faces = [string_at(-0x43fa + 4 * k) for k in range(5)]
+    for f in faces:
+        for n in range(1, 5): add('%s%d.fac' % (f, n))
+    for n in range(10): add('hire%d.fac' % n, quiet=True)
+    back = named.get('back.raw') or keyed.get(amiga_hash('back.raw'))
+    assert back and len(back) == 40000
+    screen = bytearray(320 * 200)
+    for p in range(5):
+        for y in range(200):
+            for x in range(320):
+                if back[p * 8000 + y * 40 + (x >> 3)] & (0x80 >> (x & 7)): screen[y * 320 + x] |= 1 << p
     pal = json.load(open(os.path.join(REPO, 'public', 'assets', 'mm3', 'amiga', 'palettes', 'game.json')))
     json.dump({'palette': [c['rgb'] for c in pal['colors']], 'files': sheets,
+               'faces': faces, 'back': b64(bytes(screen)), 'fonts': {str(n): font(os.path.join(DATA, 'fonts', 'mm3', str(n))) for n in (8, 9)},
                # the program's size-reduction tables, read by the painter
                'tables': b64(d[:0x1800])}, open(os.path.join(OUT, 'sheets.json'), 'w'), separators=(',', ':'))
     print('mm3 engine assets: %d maze records, %d sheets -> %s' % (len(mazes), len(sheets), os.path.relpath(OUT, REPO)))

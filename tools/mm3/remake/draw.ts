@@ -3,9 +3,15 @@ import { paintCell, prepare, type Cell } from '../paint.ts';
 import type { Draw } from '../view.ts';
 import { SHEET } from '../view.ts';
 import { sheetMark, type Mm3View } from './engine.ts';
+import { FRAME, faceFile } from '../frame.ts';
+import type { FontJson } from './font.ts';
 
 /** `sheets.json`: the palette, the picture files' own bytes and the program's size-reduction tables */
-export interface SheetsJson { palette: [number, number, number][]; files: Record<string, string>; tables: string }
+export interface SheetsJson {
+  palette: [number, number, number][]; files: Record<string, string>; tables: string;
+}
+/** what the play screen needs besides: the program's five portrait names, the backdrop as colour indices, the two disk fonts */
+export interface ScreenJson extends SheetsJson { faces: string[]; back: string; fonts: Record<'8' | '9', FontJson> }
 export const CLEAR = 255;
 
 const files = new WeakMap<SheetsJson, Map<string, Uint8Array>>();
@@ -38,11 +44,23 @@ export function sheetName(mark: number, v: Pick<Mm3View, 'series' | 'night' | 'p
 
 /** paint the list; returns the items that named no picture */
 export function paintView(screen: Uint8Array, sheets: SheetsJson, v: Pick<Mm3View, 'series' | 'night' | 'draws' | 'pictures' | 'ground'>): Draw[] {
+  return paintList(screen, sheets, v.draws, d => sheetName(d.sheet, v));
+}
+
+/** which file stands behind a sheet of the control panel's and the party strip's lists */
+export function frameSheet(mark: number, roster: readonly number[], faces: readonly string[]): string | null {
+  for (let i = 0; i < 8; i++) if (mark === sheetMark(FRAME.portrait + 4 * i)) return faceFile(roster[i] ?? 0, faces);
+  const names: [number, string][] = [[FRAME.dead, 'dse.fac'], [FRAME.protect, 'protect.icn'], [FRAME.restore, 'restore.icn'], [FRAME.bars, 'hpbars.icn'],
+    [FRAME.global, 'global.icn'], [FRAME.buttons, 'main.icn'], [FRAME.fight, 'combat.icn']];
+  return names.find(([slot]) => mark === sheetMark(slot))?.[1] ?? null;
+}
+
+export function paintList(screen: Uint8Array, sheets: SheetsJson, list: readonly Draw[], nameOf: (d: Draw) => string | null): Draw[] {
   const missed: Draw[] = [], data = bytesOf(sheets.tables);
   // an item with flag bit 7 after a second run of the same file draws the cell prepared before it
   let last: Cell | null = null;
-  for (const d of v.draws) {
-    const name = sheetName(d.sheet, v), bytes = name ? file(sheets, name) : null;
+  for (const d of list) {
+    const name = nameOf(d), bytes = name ? file(sheets, name) : null;
     if (!bytes) { missed.push(d); continue; }
     const cell: Cell | null = d.again && d.flags & 0x80 ? last : prepare(bytes, d.frame, d.flags, data);
     if (!cell) continue;

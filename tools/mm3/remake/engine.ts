@@ -8,6 +8,7 @@
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { DATA_BASE, DATA_LEN, ImageMem } from '../image-mem.ts';
 import { g, type Mem } from '../rules-mem.ts';
+import { buttonRects, partyList, portraitRects, FRAME, MAIN_TABLE, PANEL, type Rect } from '../frame.ts';
 import { worstCondition, charLevel, getStat, maxHp, maxSp, armourClass, savingThrow, CHAR0, CHAR_SIZE, SEED } from '../rules.ts';
 import { advanceClock, timePasses } from '../rules3.ts';
 import { restock } from '../services.ts';
@@ -49,6 +50,8 @@ export interface Member { name: string; level: number; hp: number; sp: number; d
 /** the engaged monsters in the order the program letters them, whose turn it is and whom a blow goes to */
 export interface FightView { screen: { kind: SubScreen['screen']; lines: string[] } | null; actor: number; target: number; foes: ({ name: string; health: 'full' | 'hurt' | 'low' } | null)[] }
 export interface Mm3View {
+  /** the program's control panel and party strip as draw lists, the click areas, and the roster place behind each portrait */
+  frame: { panel: Draw[]; strip: Draw[]; buttons: Rect[]; portraits: Rect[]; roster: number[] };
   map: number; x: number; y: number; facing: number; outdoor: boolean; ground: string[] | null; series: string; night: boolean; minutes: number; day: number; year: number;
   draws: Draw[];
   /** the list as the composer's next redraws make it, one animation cycle (the first entry is `draws`) */
@@ -64,7 +67,7 @@ export interface Mm3View {
 }
 
 /** the values the port stands in for the sheet pointers the list names */
-export const sheetMark = (slot: number) => 0x00aa0000 + slot;
+export const sheetMark = (slot: number) => (0x00aa0000 + slot) >>> 0;
 
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const b64 = (b: Uint8Array) => { let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); };
@@ -633,8 +636,17 @@ export function viewOf(st: Mm3State): Mm3View {
   const drawn = animation(st);
   // the map's ground pictures as the loader names them: seven by the record's bytes 0x300..0x306, then the water
   const ground = outdoor ? [...Array.from({ length: 7 }, (_, i) => world.outdoorSheets[String(m.r8(g(-0xde) + 0x300 + i))] ?? ''), 'water'].map(n => (n ? `${n}.vga` : '')) : null;
+  // the play screen's lists: the sheet addresses the program keeps for them are stood in for by marks
+  m.w32(g(PANEL.global), sheetMark(FRAME.global));
+  m.w32(g(PANEL.buttons), sheetMark(inFight(m) ? FRAME.fight : FRAME.buttons));
+  m.w32(g(FRAME.bars), sheetMark(FRAME.bars));
+  const frame = {
+    panel: drawList(m, PANEL.list), strip: partyList(m, sheetMark),
+    buttons: buttonRects(m, g(MAIN_TABLE[0]), g(MAIN_TABLE[1]), g(MAIN_TABLE[2]), g(MAIN_TABLE[3])), portraits: portraitRects(m),
+    roster: Array.from({ length: 8 }, (_, i) => m.r8(g(-0x1670) + i)),
+  };
   return {
-    map, x: m.r8(g(W.x)), y: m.r8(g(W.y)), facing: m.r8(g(W.facing)), outdoor, series: world.series(map),
+    frame, map, x: m.r8(g(W.x)), y: m.r8(g(W.y)), facing: m.r8(g(W.facing)), outdoor, series: world.series(map),
     night: !(minutes >= 0x12c && minutes < 0x4ec), minutes, day: m.r8(g(-0x1327)), year: m.r16(g(-0x1326)),
     ground, draws: drawList(m), frames: drawn.frames, flash: drawn.flash, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, lost: lost(m),
     pictures: st.pictures, dark: m.r8(g(0x21fb)) !== 0,

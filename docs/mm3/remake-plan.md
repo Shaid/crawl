@@ -125,6 +125,14 @@ into the town; night and several maps were looked at as rendered pictures, not i
 Order suggested: frame and party strip (pictures already decodable; the draw routines need the harness), font, then
 the `.mx` format.
 
+## Round 14 (2026-12-27): the game's screen
+
+Done: backdrop, control panel, party strip (portraits, bars), click areas, the disk font; our windows stay inside the view's
+opening, foe names on the three bars, key buttons under our questions (`game-rules.md` 35). Seen in a headless browser by
+mouse: walking and turning on the view, a portrait's member page, rest, a fight's attack button. Ours, not the program's:
+window boxes and their text, the yellow lines marking who acts, key buttons; a typed answer needs the keyboard. Not
+compared with the running game. Not done this round: information screen, exchange, missiles.
+
 ## What is still missing from fights
 
 | Piece | State |

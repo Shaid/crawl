@@ -162,9 +162,9 @@ export interface Draw { sheet: number; x: number; y: number; flags: number; fram
  * The list as the blitter reads it. A header is a marker word, then a sheet pointer (0 = the end of the list). Straight
  * after a header only 0xFFFF starts the next header; after a drawn item any negative word does.
  */
-export function drawList(m: Mem): Draw[] {
+export function drawList(m: Mem, list: number = LIST): Draw[] {
   const out: Draw[] = [];
-  let at = LIST, sheet = 0, fresh = false, again = false;
+  let at = list, sheet = 0, fresh = false, again = false;
   for (let n = 0; n < 2000; n++) {
     const first = m.r16(g(at));
     if (fresh ? first === 0xffff : (first & 0x8000) !== 0) {
