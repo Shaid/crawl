@@ -43,7 +43,7 @@ export function copyRegion(r: TimRun, a: number[]): void {
 export interface TimPorts {
   /** the `.TIM` file of that name, or nothing */
   file(name: string): Uint8Array | undefined;
-  say(string: number): void;
+  say(string: number, args?: number[]): void;
   clearText(): void;
   /** the labels of the answer buttons, by string number */
   buttons(strings: number[]): void;

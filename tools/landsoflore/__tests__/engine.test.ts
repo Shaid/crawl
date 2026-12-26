@@ -51,6 +51,8 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     const { engine, world } = await setup();
     const s = engine.newGame(world, 3) as LolState;
     wander(engine, s, 300);
+    // the walk can end inside a conversation, which takes every command: read it to its end first
+    for (let i = 0; i < 400; i++) engine.step(s, [{ kind: i % 2 ? 'answer' : 'more' }]);
     // the walk may have changed level by a script of its own, so take the level it ended on
     const at = s.level, before = s.g.ds.slice(0x8203, 0x8203 + 0x2800);
     engine.step(s, [{ kind: 'level', step: 1 }]);

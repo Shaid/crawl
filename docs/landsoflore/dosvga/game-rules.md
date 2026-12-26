@@ -153,7 +153,20 @@ open and close a conversation (DS:7fd6 bits 1, 2); 135 `0fbe:28cc` arms its butt
 `0fbe:1ad1` lets go of a picture buffer (**hyp**, nothing done). 134 `0fbe:28b5` notes a timed script in DS:4be0 for the
 click handler `13e8:0200`, which runs the level script with flag 0x40: not ported. In the engine (`remake/tim-run.ts`)
 a pass is made each 50 ms: 3 ticks of the 60 Hz clock the delays count (§5, **code**). The copies keep no pixels
-(**hyp**). How a shop's choices are taken is not ported: any command leaves a shop (the remake's addition).
+(**hyp**).
+
+**Shops** (2026-12-27). The far byte 0x44 says that a person's or shop's screen is open: 81 / 146 / 154 set it,
+82 / 147 / 155 clear it, 156 reads it (**code**). While it is set a click runs the script of the square ahead with flag
+0x40, and that script asks function 33 whether the pointer is inside each thing's rectangle (`0845:038e`, edges
+included; **code**). Money is the signed word DS:81e0 with five coin piles at DS:9bc: receive `2d0e:01e7`, pay
+`2d0e:0291` (no more than there is), price `0fbe:3457`, "row full" `0fbe:22dc`, take a kind out of the row
+`0c59:0410` (all **harness**, `money.py`, 460 cases). The panel's piles and sum are drawn from `2d0e:0000` (**code**,
+not compared). The numbers of a line spoken by function 122 follow its string number on the script's stack
+(**code**). One purchase has been made by mouse from a prepared state (the shop screen declared open); no way to
+that screen by walking has been found, and only two level functions both test and take money. No general sale was
+found in the scripts (one function takes the held thing and moves money; not tried). Sound, portraits and page
+effects of a shop (26, 36, 42, 57, 58, 99, 100, 106, 140 to 143, 188) are silent stand-ins (**hyp**). Leaving a shop
+by walking is the remake's addition.
 
 ### 4.4 The play screen (2026-12-27)
 
@@ -213,7 +226,8 @@ list at +6 and at +8 the facing the draw list was sorted for (5: none).
 - Clicks: record 49 (`0ca0:07e9`) paints the items of the square ahead and the party's own, each in one colour, on the
   hidden page (+0x23c2), reads the colour under the mouse (21 offsets) and takes that item; records 45 to 48
   (`0ca0:08af`) put the held one down in a quarter of the view. The record list's order (**code**): movement areas, 49,
-  the wall ahead (62), 45 to 48; so the step-back area covers the view from row 110 down.
+  the wall ahead (62), 45 to 48; so the step-back area covers the view from row 110 down. **Confirmed by the user** from memory of the original
+  (2026-12-27; not compared side by side): clicking low in the view steps the party back.
 
 Painting: on made-up shapes 193 cases equal the drawer pixel for pixel; on the user's levels as they stand at a new
 game 2,641 different draw lists with something on the floor are equal by picture hash (one without verdict; shifted

@@ -16,7 +16,8 @@ import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
 import { addMember, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
-import { clickPlace, deleteHand, drawRow, HAND, itemIcon, itemProperty, makeInHand, ROW, scrollRow, type HandHost, type RowOp } from '../inventory.ts';
+import { MONEY, pay, PILES, price, receive, rowFull, swapFromRow } from '../money.ts';
+import { clickPlace, deleteHand, drawRow, HAND, itemIcon, itemProperty, kindOf, makeInHand, ROW, scrollRow, setHand, type HandHost, type RowOp } from '../inventory.ts';
 import { champions, named, emptyTalk, fontOf, getString, say, textNative, windowOf, type BoxLine, type Buttons, type Talk, type TextAssets } from './talk.ts';
 import { copyRegion, openPicture, emptyTimRun, timArm, timLoad, timStep, TIM_TICKS, type Part, type Picture, type TimPorts, type TimRun } from './tim-run.ts';
 
@@ -58,6 +59,8 @@ export interface LolView {
   panels: { x: number; face: number; ops: (PanelOp & { text?: number[] })[] }[];
   /** the nine places of the inventory row, and the picture of the thing in the hand (0: empty) */
   row: RowOp[]; hand: number;
+  /** the credits and how many coins lie in each of the five piles of the money panel */
+  money: { amount: number; piles: number[] };
   /** the champions' names while none is chosen */
   choose: number[][] | null;
   /** the dialogue window while a conversation is open, cleared to its colour */
@@ -193,7 +196,7 @@ function timPorts(s: LolState): TimPorts {
   const text = (id: number) => getString(s.g, s.world.text, s.level, id);
   return {
     file: name => s.world.tims?.[name],
-    say: id => { const m = named(text(id), [], [partyName(s)]); say(s.g, s.world.text, s.talk, m.line, m.args); },
+    say: (id, args = []) => { const m = named(text(id), args, [partyName(s)]); say(s.g, s.world.text, s.talk, m.line, m.args); },
     clearText: () => { s.talk.lines = []; s.talk.x = 0; s.talk.line = 0; },
     buttons: ids => { s.talk.buttons = ids.length ? { labels: ids.map(id => [...text(id)]), selected: 1 } : null; },
     buttonCount: () => s.talk.buttons?.labels.length ?? 0,
@@ -212,8 +215,12 @@ function exitLabel(s: LolState, i: number): LolView['label'] {
   return { x: x - pad - tw, y: y - 9, w: pad + tw, h: 9, text: [...text], tx: x - (pad >> 1) - tw + 1, ty: y - 7 };
 }
 
+/** the far byte that says a person or a shop is on the screen */
+const SCENE = 0x44;
+
 /** the start and the end of a conversation: the text window changes, and what was drawn over the view goes */
 function scene(s: LolState, on: boolean): void {
+  s.g.fs[SCENE] = on ? 1 : 0;
   s.g.w16(0x7fd6, on ? s.g.u16(0x7fd6) | 3 : 0);
   if (!on) { s.tim.pics = {}; s.tim.parts = []; s.tim.palette = null; s.tim.label = null; s.talk.buttons = null; s.talk.lines = []; s.talk.x = 0; s.talk.line = 0; }
 }
@@ -234,13 +241,23 @@ function timNative(k: number, s: LolState, e: EmcState, ask: { tim: Held['tim'] 
   if (k === 55) { copyRegion(s.tim, [0, 1, 2, 3, 4, 5, 6, 7].map(i => e.sarg(i))); return 1; }
   if (k === 81) { scene(s, true); return 1; }
   if (k === 82) { scene(s, false); return 1; }        // 2d5f:1645
+  // the far byte 0x44 is set while the screen is a person's or a shop's: 81 and 146 set it, 82 and 147 clear it,
+  // 154 and 155 do only that, 156 reads it (code)
+  if (k === 146 || k === 154) { s.g.fs[SCENE] = 1; return 1; }
+  if (k === 147 || k === 155) { s.g.fs[SCENE] = 0; if (k === 147) scene(s, false); return 1; }
+  if (k === 156) return s.g.fs[SCENE]!;
+  if (k === 33) {                                        // `0845:038e`: is the pointer inside, edges included
+    const p = s.pointer;
+    return p && p.x >= e.sarg(0) && p.x <= e.sarg(2) && p.y >= e.sarg(1) && p.y <= e.sarg(3) ? 1 : 0;
+  }
   // 25 (2d5f:1135) opens an animation (name, slot, x, y, ?, flags); 27 frees it (the picture stays, as above)
   if (k === 25) { openPicture(s.tim, timPorts(s), e.arg(1), `${scriptText(s, e.arg(0)).toUpperCase()}.WSA`, e.sarg(2), e.sarg(3), e.arg(5)); return 1; }
   if (k === 27) return 1;
   // 98 (2d5f:179b) draws the button that says how to leave
   if (k === 98) { s.tim.label = e.arg(0); return 1; }
   // 122 (0fbe:24e9): a spoken line with its text (no speech in the remake); 34 (0fbe:0aa2): the text window cleared
-  if (k === 122) { timPorts(s).say(e.arg(0)); return 1; }
+  // the numbers its text takes follow it on the script's stack (seen with a shop's price; code)
+  if (k === 122) { timPorts(s).say(e.arg(0), [1, 2, 3, 4, 5, 6, 7].map(i => e.arg(i))); return 1; }
   if (k === 34) { timPorts(s).clearText(); return 1; }
   if (k === 89) return 1;                                // lets go of a timed script's picture buffer (hyp): nothing to do
   if (k === 134) return 1;                               // the script the click handler of 13e8:0200 runs
@@ -420,7 +437,7 @@ const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const SAVED: [number, number][] = [[L.blocks, 0x2800], [0x804c, 0x100], [L.party, 0x20], [L.doors, 12], [L.seed, 4], [0x8048, 2],
   [GLOBALS, 32], [0x81d8, 0x30], [0x20d7, 2], [0x4ee0, 4 * 0xb5],
   // the wall tables, and the decorations' slots, pictures and counts (a level script may load more)
-  [0x531e, 0xf0], [0x5412, 0x640 + 0x48 * 64], [0x4b46, 4]];
+  [0x531e, 0xf0], [0x5412, 0x640 + 0x48 * 64], [0x4b46, 4], [0x9bc, 6]];
 
 const partyName = (s: LolState): Uint8Array => champions(s.world.exe)[Math.max(0, s.champion)]!;
 
@@ -452,6 +469,7 @@ function floor(s: LolState): FloorHost {
     ...hand(s),
     blockScript: (block, flags, item) => {
       const outer = s.emc;                               // the program gives the call an interpreter of its own
+      s.emc = null;
       runScript(s, block, flags, item);
       s.emc = outer;
     },
@@ -495,6 +513,8 @@ function takeFromView(s: LolState, at: { x: number; y: number }): boolean {
 }
 
 /** script functions 12, 15 to 18 and 73; null for any other */
+const SHOW_ONLY = new Set([26, 36, 42, 57, 58, 99, 100, 106, 140, 141, 142, 143, 188]);
+
 function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 16) {                                        // an item that exists (the offsets are bytes)
     placeInLevel(s.g, e.arg(0), e.arg(1), e.arg(2), e.arg(3) & 0xff, e.arg(4) & 0xff, e.arg(5), floor(s));
@@ -509,6 +529,13 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 15) return makeItem(s.g, e.arg(0), e.arg(1), e.arg(2));
   if (k === 73) return makeInHand(s.g, e.arg(0), e.arg(1), hand(s));
   if (k === 18) return itemProperty(s.g, e.arg(0), e.arg(1), hand(s));
+  if (k === 70) { if (e.sarg(0) < 0) pay(s.g, -e.arg(0)); else receive(s.g, e.arg(0)); return 1; }
+  if (k === 189) return price(s.world.exe, e.arg(0));
+  if (k === 116) return rowFull(s.g) ? 1 : 0;
+  if (k === 172) return swapFromRow(s.g, e.arg(0), i => setHand(s.g, i, hand(s)), i => kindOf(s.g, i));
+  // sound (36, 42, 57, 58, 99, 100, 106), portraits (26), the pages of a scene (140 to 143) and the speaking of a sum (188): nothing a
+  // script reads back and nothing the remake shows (hyp, by name of the calls)
+  if (SHOW_ONLY.has(k)) return 1;
   return null;
 }
 
@@ -603,11 +630,14 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
               const i = buttonPlaces(b.labels.length, windowOf(s.g, 5)).findIndex(p => at.x >= p.x && at.x <= p.x + BUTTON_BOX.w && at.y >= p.y && at.y <= p.y + BUTTON_BOX.h);
               if (i >= 0) answer(i + 1);
             }
-          } else if (s.g.u16(0x7fd6) & 2 && s.tim.parts.length) {
-            // a shop left on the screen: how the program takes its choices is not known, so any command leaves
-            // (the remake's addition; a click on the drawn button is one)
-            scene(s, false);
-            note(s, 'Buying waits for items: you step away.');
+          } else if (s.g.fs[SCENE] && (c.kind === 'click' || c.kind === 'move' || c.kind === 'turn')) {
+            // a scene left on the screen (a shop): a click goes to the script of the square ahead, which looks where
+            // the pointer is (`2d5f:002a`, code). Walking away is the remake's own way out.
+            if (c.kind === 'click') {
+              s.pointer = c.at ?? null;
+              runScript(s, s.g.newBlock(s.g.u16(L.party), s.g.u16(L.dir)), 0x40);
+              s.pointer = null;
+            } else scene(s, false);
           } else if (c.kind === 'more' || c.kind === 'answer' || c.kind === 'select' || c.kind === 'champion') continue;
           else if (c.kind === 'move') s.g.step(c.dir, BUTTON);
           else if (c.kind === 'turn') s.g.turn(c.dir, BUTTON);
@@ -624,6 +654,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
             if (!used && q >= 0 && s.g.u16(HAND)) putDown(floorView(s, viewMemory(s)), q, s.g.newBlock(s.g.u16(L.party), s.g.u16(L.dir)), floor(s));
           }
           else {
+            if (s.g.fs[SCENE]) scene(s, false);               // the remake's level keys leave a shop too
             const i = s.world.levels.findIndex(l => l.level === s.level);
             const next = s.world.levels[(i + c.step + s.world.levels.length) % s.world.levels.length]!;
             jump(s, next.level);
@@ -640,7 +671,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
           const r = timStep(s.tim, timPorts(s), tim.slot);
           if (r.ended || !tim.loop) resume(s, r.choice);
         }
-        if (!s.held && !s.talk.pages.length && !(s.g.u16(0x7fd6) & 2)) { s.tim.pics = {}; s.tim.parts = []; }
+        if (!s.held && !s.talk.pages.length && !(s.g.u16(0x7fd6) & 2) && !s.g.fs[SCENE]) { s.tim.pics = {}; s.tim.parts = []; }
         if (!s.held && !s.talk.pages.length && s.tick - s.doorsAt >= DOOR_TICKS) { s.doorsAt = s.tick; s.g.doorTimer(); }
       } catch (e) {
         s.events.push({ type: 'error', text: e instanceof Error ? e.message : String(e) });
@@ -667,6 +698,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         tiles: tileLayers(g.ds), ops: drawn, compass: g.u16(0x806a) & 0x4000 ? s.compassOps.slice() : [], pad: padButtons(exe), hasCompass: !!(g.u16(0x806a) & 0x4000),
         label: s.tim.label === null ? null : exitLabel(s, s.tim.label),
         choose: s.champion < 0 ? champions(exe).map(n => [...n]) : null, panels: panels(s), row: drawRow(g, hand(s)), hand: itemIcon(g, g.u16(HAND), hand(s)),
+        money: { amount: s16(g.u16(MONEY)), piles: [0, 1, 2, 3, 4].map(i => (g.u8(PILES + i) << 24) >> 24) },
         textBack: g.u16(0x7fd6) & 2 && (s.talk.lines.length || s.talk.pages.length || s.talk.buttons) ? { ...windowOf(g, 4), colour: windowOf(g, 4).bg } : null,
         pictures: Object.values(s.tim.pics).filter(p => p.frame >= 0), parts: s.tim.parts.slice(), palette: s.tim.palette, shapes: s.shapes.slice(), shade: s.shade,
         box: {
@@ -679,12 +711,12 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 4, champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
+        v: 4, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
     restore(world, bytes) {
-      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number; party?: [string, string]; row?: string };
+      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number; party?: [string, string]; row?: string; scene?: number };
       if (j.v !== 3 && j.v !== 4) throw new Error('not a save of this version');
       const s = makeState(world);
       loadLevel(s, j.level);
@@ -696,6 +728,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       // loading the level above ran its set-up scripts again: their text is dropped, the saved box put back
       s.talk = j.talk ?? emptyTalk(); s.held = j.held ?? null; s.tim = j.tim ?? emptyTimRun(); s.shade = j.shade ?? s.shade;
       s.champion = j.champion ?? 0;
+      s.g.fs[SCENE] = j.scene ?? 0;
       if (j.row) s.g.ds.set(unb64(j.row), ROW);
       if (j.party) { const [r, i] = j.party.map(unb64); s.g.fs.set(r!, RECORDS); s.g.fs.set(i!, ITEMS); } else if (s.champion >= 0) join(s, s.champion);
       s.events = [];

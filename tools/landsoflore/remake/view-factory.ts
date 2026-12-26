@@ -81,7 +81,7 @@ export interface Frame { pixels: Uint8Array; shapes: BlitShape[] }
  * program makes from the right half of the same picture, `2d2c` unit +0x4a0: code), the compass, and the colour of
  * the dialogue window in a conversation (hyp). The needle's shadow is darkened by us, not by the program's table.
  */
-export function composeFrame(v: Pick<LolView, 'compass' | 'textBack' | 'hasCompass'>, frame: Frame): Uint8Array {
+export function composeFrame(v: Pick<LolView, 'compass' | 'textBack' | 'hasCompass'>, frame: Frame, purse?: { money: LolView['money']; font: Font }): Uint8Array {
   const screen = frame.pixels.slice();
   if (v.hasCompass) for (let y = 0; y < 32; y++) screen.set(frame.pixels.subarray((32 + y) * SCREEN_W + 112, (32 + y) * SCREEN_W + 144), y * SCREEN_W + 288);
   const all: Window = { x: 0, y: 0, w: SCREEN_W / 8, h: SCREEN_H };
@@ -96,10 +96,22 @@ export function composeFrame(v: Pick<LolView, 'compass' | 'textBack' | 'hasCompa
       if (c && to >= 0 && to < screen.length) screen[to] = op.shade ? 1 : c;
     }
   }
+  // the purse (`2d0e` +0): five piles of coins, a coin a line of five colours, and the sum over them (code)
+  if (purse) {
+    const { amount, piles } = purse.money;
+    piles.forEach((n, i) => {
+      for (let k = 0; k < 5 && n > 0; k++) for (let y = PILE_Y[i]! - (n - 1); y <= PILE_Y[i]!; y++) screen[y * SCREEN_W + PILE_X[i]! + k] = COIN[k]!;
+    });
+    const text = [...String(amount)].map(c => c.charCodeAt(0)), x = 305 - (textWidth(purse.font, text, { letter: 0, line: 0 }) >> 1);
+    drawText(screen, purse.font, text, x, 98, 0xfe, 0, { letter: 0, line: 0 }, [0, 0xfe, 0xfe, 0xfe]);
+  }
   const t = v.textBack;
   if (t) for (let y = t.y; y < Math.min(SCREEN_H, t.y + t.h); y++) screen.fill(t.colour, y * SCREEN_W + t.x * 8, y * SCREEN_W + (t.x + t.w) * 8);
   return screen;
 }
+
+/** where the piles stand (DS:9c1, 9cb) and the colours of a coin's edge */
+const PILE_X = [296, 308, 299, 305, 302], PILE_Y = [115, 115, 116, 116, 117], COIN = [0xd2, 0xd1, 0xd0, 0xd1, 0xd2];
 
 /**
  * The members' panels on the screen (`0a21:022b`): each is 66 x 34 at y 143. The pieces and their places are the
@@ -225,7 +237,7 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
       c.fillStyle = '#000';
       c.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
       c.drawImage(small, AT.x * k, AT.y * k, W * k, H * k);
-      const screen = composeFrame(v, frame);
+      const screen = composeFrame(v, frame, { money: v.money, font });
       composePanels(screen, v.panels, faces, frame.shapes, font);
       composeRow(screen, v.row, frame.shapes, icons);
       const fimg = pc.createImageData(320, 200);
