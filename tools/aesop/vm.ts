@@ -122,8 +122,11 @@ export function decodeClassJson(raw: {
   };
 }
 
-/** Memory spaces an effective-address value can point into. */
-export const Space = { Invalid: 0, Code: 8, Stack: 9, Static: 10, Extern: 11 } as const;
+/**
+ * Memory spaces an effective-address value can point into. INTERP.EXE's pointers are linear ones, above 0xFFFF and not
+ * negative, and EOB3's scripts tell a string's address from a resource number that way, so the codes keep that.
+ */
+export const Space = { Invalid: 0, Code: 1, Stack: 2, Static: 3, Extern: 4 } as const;
 export type Space = (typeof Space)[keyof typeof Space];
 
 /** Address value: space in bits 28-31, owner (class for Code, object for Static/Extern) in 16-27, offset in 0-15. */

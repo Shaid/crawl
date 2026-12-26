@@ -988,7 +988,8 @@ Table with sites and state: `docs/eotb3/remake-plan.md`.
 - Boot: the program named on the command line is created as object 2000 and sent `create` (0); its handler is the whole
   game and returns only to quit. `create_program(-1, class)` takes a free slot of 2000..2047.
 - `destroy_object`: message 1, then the object's requests and windows go.
-- `load_range` (0x137d0): per slot, a record with class -1 destroys the object; another class replaces it; a new object
+- `load_range` (0x137d0): per slot, a record with class -1 destroys the object; another class replaces it; the same
+  class keeps it but loses its requests and windows; a new object
   is allocated and sent `create` **before** the record's bytes are copied over its statics, then `restore` (2) if asked.
 - `resume_level(n)`: `LVLnn.TMP`, slots 1000..1999. `change_level(a, b)`: save a, load b. `restore_items(slot)`:
   `ITEMS_ss.BIN`, slots 0..999, after dropping requests. `restore_level_objects(slot, n)`: copy the other levels'
@@ -1018,11 +1019,30 @@ and calls: every window buffer, the DAC, the fade and tint tables and the text p
   width x height bytes). `%0`..`%9` set ink 15 from ten bytes at 0x3110c. Justification 2 centres each line.
 - **`hash_rectangle`** leaves out the rectangle's last row; **lines** step the short side by a 32-bit fraction.
 - **`SAVEGAME.DIR`** is a text file, one title a line, at most 26 characters kept; `savegame_title` returns an address
-  into the buffer and the scripts pass it to `print` as the format. How the program's resource lookup takes an address
-  is not traced (hyp: it prints the string).
-- **Not harnessed** (code): the fades (only their end state is kept), pointer and key events (0x15cc0, 0x15e60,
-  0x15bf0), `distance`, `seek_direction`, `step_X` / `step_Y` / `step_FDIR`, the string functions,
-  `visible_bitmap_rect`.
+  into the buffer.
+  > **Correction (2026-12-26, round 3):** the scripts do not pass that address to `print`. They compare it with 65535
+  > and call `sprint` for anything larger, `print` for a resource number (class `menu`); `print` itself (0x17500)
+  > looks its argument up as a resource and aborts unless the text starts with `S:`. The remake's addresses were
+  > negative numbers and took the wrong branch; they are positive and above 65535 now, as linear pointers are.
+- **Not harnessed** (code): the fades (only their end state is kept), key events, `visible_bitmap_rect`.
+
+### 11.6 Grid, spells, effects, input (2026-12-26): harness (`vm_oracle/natives.py`, `input.py`)
+
+- `step_square_X(x, quarter, dir)` / `step_square_Y(y, quarter, dir)` (0x17a10 / 0x17a50): quarters 0 and 1 are the
+  north half, odd quarters the east half; the coordinate moves one square when the step leaves the quarter's side.
+  `step_region(quarter, dir)` (0x17ab0): `quarter ^ 2` for directions 0 and 2, `^ 1` for 1 and 3.
+- Character spell arrays: the first school starts 10 bytes into the array, the second 0x6e. `spell_request(full,
+  have, school, n)` (0x17b80) is 1 if one of the first `n` entries has `full != -1` and `have < full`.
+  `spell_list(spells, school, level, out, most)` (0x17bf0): ten entries a level; each spell is listed once per copy
+  held, up to `most`.
+- `strval` (0x11070): blanks, sign, then `'c`, `0x..`, `0b..` (no sign) or decimal digits; -1 when there is none.
+- `magic_field(slot, a, b, shift)` (0x17ca0): a frame of 64x50 about a portrait, on page 1; solid with one of `a`,
+  `b`, alternating dashes with both or neither; colours 0x23 and 0x37 plus `shift` (-1: none).
+- `do_dots` (0x17ef0) and `do_ice` (0x18410) are particle animations: the page is the same after them as before.
+- Input: the pointer handler (0x15cc0), the buttons (0x15e60) and the timer (0x15bf0) post what `remake/input.ts`
+  posts (300 made-up runs; keys not compared).
+- **Windows go with their objects** (0x165d0): `release_window`; a slot reloaded with the same class releases its
+  windows; `restore_items` and `resume_items` release those of every object below 2000 (code).
 
 ## Still open
 

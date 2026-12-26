@@ -11,6 +11,35 @@ export interface Screen { gfx: Gfx; mouse: Mouse; pointer: Pointer }
 const DX = [[0, 0, 0, 0], [0, 1, 0, -1], [0, 0, 0, 0], [-1, 0, 1, 0], [0, -1, 0, 1], [1, 0, -1, 0]];
 const DY = [[0, 0, 0, 0], [-1, 0, 1, 0], [0, 0, 0, 0], [0, -1, 0, 1], [1, 0, -1, 0], [0, 1, 0, -1]];
 
+/** where the two schools start in a character's spell arrays */
+const MAGE_AT = 10, PRIEST_AT = 0x6e;
+
+/** 0x11070: blanks, a sign, then 'c (the character), 0x.. or 0b.. (no sign), or decimal digits; -1 for none */
+function numberOf(text: string): number {
+  let t = text.replace(/^[\t-\r ]+/, '');
+  const minus = t[0] === '-';
+  if (minus || t[0] === '+') t = t.slice(1);
+  if (t[0] === "'") return (t.charCodeAt(1) << 24) >> 24;
+  const base = t.startsWith('0x') ? 16 : t.startsWith('0b') ? 2 : 10;
+  if (base === 10) {
+    const d = /^[0-9]+/.exec(t);
+    return d ? Number(d[0]) * (minus ? -1 : 1) | 0 : -1;
+  }
+  let v = 0;
+  for (const c of t.slice(2).toUpperCase()) {
+    const d = '0123456789ABCDEF'.indexOf(c);
+    if (d < 0 || d >= base) return -1;
+    v = (Math.imul(v, base) + d) | 0;
+  }
+  return v;
+}
+
+function signed(vm: Interpreter, addr: number, length: number): Int8Array {
+  const at = vm.resolveAddr(addr);
+  if (!at) throw new Error('spells of no memory');
+  return new Int8Array(at.buf.buffer, at.buf.byteOffset + at.at, Math.min(length, at.buf.length - at.at));
+}
+
 /** 0x17890 / 0x17930: a coordinate after a move of kind 0..9; kinds 7..9 are compound */
 function step(t: number[][], v: number, dir: number, kind: number, dist: number): number {
   if (!dist) return v;
@@ -67,8 +96,8 @@ export function screenFunctions(s: Screen): Record<string, HostFn> {
     text_refresh_window: (_h, [t, w]) => g().textRefresh(t!, w!),
     get_text_x: (_h, [t]) => g().textX(t!), get_text_y: (_h, [t]) => g().textY(t!),
     home: (_h, [t]) => g().home(t!),
-    // the program also prints strings it holds by address (saved-game titles); how INTERP.EXE's resource lookup takes an address is not traced (hyp)
-    print: (h, [t, fmt, ...args], vm) => g().format(t!, fmt! < 0 ? bytes(h.string(vm, fmt!)) : g().stringResource(fmt!), args, a => bytes(h.string(vm, a))),
+    // `print` takes a resource number; for a string held by address the scripts call `sprint` (they test > 65535)
+    print: (h, [t, fmt, ...args], vm) => g().format(t!, g().stringResource(fmt!), args, a => bytes(h.string(vm, a))),
     sprint: (h, [t, fmt, ...args], vm) => g().format(t!, bytes(h.string(vm, fmt!)), args, a => bytes(h.string(vm, a))),
     crout: (_h, [t]) => g().print(t!, Uint8Array.of(10)),
     dprint: none,
@@ -87,7 +116,7 @@ export function screenFunctions(s: Screen): Record<string, HostFn> {
       while (i < x.length && x[i] === y[i]) i++;
       return (x.charCodeAt(i) || 0) - (y.charCodeAt(i) || 0);
     },
-    strval: (h, [a], vm) => (a ? parseInt(h.string(vm, a), 10) || 0 : -1),
+    strval: (h, [a], vm) => (a ? numberOf(h.string(vm, a)) : -1),
     envval: () => -1, // the remake has no environment
 
     set_mouse_pointer: (_h, [table, number, hx, hy]) => { Object.assign(s.pointer, { table, number, hx, hy }); },
@@ -103,6 +132,34 @@ export function screenFunctions(s: Screen): Record<string, HostFn> {
     seek_direction: (_h, [x0, y0, x1, y1]) => [[7, 6, 5], [0, -1, 4], [1, 2, 3]][Math.sign(x1! - x0!) + 1]![Math.sign(y1! - y0!) + 1]!,
     flush_cache: none, thrash_cache: none,
     step_X: (_h, [v, dir, kind, dist]) => step(DX, v!, dir!, kind!, dist!),
+    // 0x17a10 / 0x17a50: a step between the four quarters of a square (0, 1 north; odd ones east) is a kind 2 step
+    step_square_X: (_h, [v, quarter, dir]) => (dir === 1 || dir === 3 ? step(DX, v!, dir, 2, (quarter! & 1) ^ Number(dir === 3)) : v!),
+    step_square_Y: (_h, [v, quarter, dir]) => (dir === 0 ? step(DY, v!, dir, 2, Number((quarter! >>> 0) < 2))
+      : dir === 2 ? step(DY, v!, dir, 2, Number((quarter! >>> 0) >= 2)) : v!),
+    // 0x17ab0: the quarter of the next square that a step in `dir` enters
+    step_region: (_h, [quarter, dir]) => ((dir! >>> 0) > 3 ? quarter! : quarter! ^ (dir! & 1 ? 1 : 2)),
+
+    // 0x17b80: does a character lack (byte below `full`, and `full` not -1) any of the first `n` spells
+    spell_request: (_h, [full, have, priest, n], vm) => {
+      const from = priest ? PRIEST_AT : MAGE_AT, a = signed(vm, full!, from + n!), b = signed(vm, have!, from + n!);
+      for (let i = from; i < from + n!; i++) if (a[i] !== -1 && b[i]! < a[i]!) return 1;
+      return 0;
+    },
+    // 0x17bf0: the spells of a level (ten each), each as often as it is held, at most `most` of them
+    spell_list: (_h, [spells, priest, level, out, most], vm) => {
+      const from = priest ? PRIEST_AT : MAGE_AT, base = (level! - 1) * 10, held = signed(vm, spells!, from + base + 10);
+      const list: number[] = [];
+      for (let j = 0; j < 10 && list.length !== most; j++) {
+        for (let k = 0; k < held[from + base + j]! && list.length !== most; k++) list.push(base + j);
+      }
+      write(vm, out!, Uint8Array.from(list));
+      return list.length;
+    },
+    magic_field: (_h, [slot, red, yellow, sparkle]) => g().magicField(slot!, red!, yellow!, sparkle!),
+    // 0x17ef0 / 0x18410: particles flying over the view. The page is as before when they end (harness); the flight
+    // itself takes time and is not shown
+    do_dots: none,
+    do_ice: none,
     step_Y: (_h, [v, dir, kind, dist]) => step(DY, v!, dir!, kind!, dist!),
     step_FDIR: (_h, [dir, kind]) => (kind === 1 ? (dir! + 3) & 3 : kind === 3 ? (dir! + 1) & 3 : dir!),
   };

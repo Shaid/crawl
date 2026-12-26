@@ -18,6 +18,12 @@ export function eotb3View(ctx: ViewContext): ViewSurface {
   const cursor = ctx.canvas.style.cursor;
   ctx.canvas.style.cursor = 'none';
   const send = (c: Eotb3Cmd) => ctx.command(c);
+  // the game's own saved games stay with the shell, as they would stay on the disk
+  const kept = ctx.store?.get('disk');
+  if (kept) {
+    try { send({ kind: 'disk', files: JSON.parse(kept) as Record<string, string> }); } catch { ctx.setStatus('the saved games kept here could not be read'); }
+  }
+  let saved = -1;
   const clamp = (v: number, max: number) => Math.max(0, Math.min(max, Math.floor(v)));
   return {
     render(view) {
@@ -28,6 +34,10 @@ export function eotb3View(ctx: ViewContext): ViewSurface {
         image.data[4 * i + 3] = 255;
       }
       g.putImageData(image, 0, 0);
+      if (saved >= 0 && v.saved !== saved) {
+        try { ctx.store?.set('disk', JSON.stringify(v.disk())); } catch { ctx.setStatus('no room to keep the saved game beyond this visit'); }
+      }
+      saved = v.saved;
       if (v.stopped) ctx.setStatus(`the game's program stopped: ${v.stopped}`);
     },
     pointer(e: SurfacePointer) {

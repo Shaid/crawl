@@ -5,7 +5,7 @@ own verified TypeScript VM (`docs/remake-architecture.md`, "Engine script byteco
 runtime functions in TypeScript, an offline export of every resource, and the shell. No rule is ported one by one, and
 no interpreter of machine code runs in play.
 
-## Where it stands (round 2, 2026-12-26)
+## Where it stands (round 3, 2026-12-26)
 
 | Piece | State | Grade |
 |---|---|---|
@@ -13,10 +13,12 @@ no interpreter of machine code runs in play.
 | Events (`remake/events.ts`) | notify, cancel, post, flush, dispatch | harness (400 made-up call sequences) |
 | Windows, pictures, palette, text (`remake/gfx.ts`) | 34 natives | harness (210 made-up cases) |
 | Objects, level and item files, saved-game directory (`remake/host.ts`) | create, destroy, load / save stream, restore | code |
-| Pointer, keys, timer (`remake/input.ts`), grid and string functions | posted as the handlers do | code |
-| Export and shell | `npm run eotb3:extract`; `remake/{engine,view-factory,shell-entry}.ts`; needs one line in `tools/remake/engines.ts` | run in a headless browser |
-| In the game | main menu, restore of the ready-made party, turning and steps in the forest level, VM save and load | seen; nothing further tried |
-| Sound, introduction, party creation | not started | open |
+| Pointer and timer events (`remake/input.ts`) | posted as the handlers do | harness (300 made-up input runs); keys code |
+| Grid steps, spell lists, field frame, strings (`remake/runtime-gfx.ts`) | `natives.py` | harness (3,700 calls, 60 frames) |
+| `do_dots` / `do_ice` | not shown; the page is the same after them as before (39 runs) | harness for the end state |
+| Export and shell | `npm run eotb3:extract`; entry in `tools/remake/engines.ts`; the game's own saves are kept in the shell's title store | run in a headless browser |
+| In the game | menu, ready-made party, walking, fights up to the death of the party and the game's own game-over screen, camp, memorising, rest refused near monsters, the game's save and restore (also after a reload), exit; a player bot of 48,000 actions | seen; no level change reached |
+| Sound, introduction, party creation, party transfer | not started | open |
 
 Census of the 376 class objects (`npx tsx tools/eotb3/remake/census.ts`): 1,154 handlers, 73,823 reachable
 instructions, no decode failure, 83 of 88 opcodes used (LADA, SADA, LEAA, LXDA, BRK are not), 118 runtime functions
@@ -29,9 +31,11 @@ called.
    into gitignored `public/assets/eotb3/dosvga/engine/`); windows and pages, `draw_bitmap` (with scale and fade),
    `set_palette`, the text functions (font formats: `docs/dungeonhack/dosvga/data-structure.md` section 5), mouse and key
    events, a first `Engine` and shell entry. Result: the menu and the dungeon drawn by the game's code, clickable.
-3. **Walking.** Start a game from the shipped quick-start save, move, doors, switches, level changes, save and load in
-   the shell; drawing calls compared with `INTERP.EXE`'s own natives under the harness (clipping, scale, mirroring).
-4. **Play on level 1.** Items, inventory, fights, spells, camp; a player bot and a browser audit.
+3. (done) **Play pass and runtime functions.** A player bot and browser runs on the first level (the quick start's,
+   level file 3); the grid, spell and string functions and the input handlers compared under the harness. Found and
+   fixed: windows lost at each restore; the script's `> 65535` test for a string address; the camp's exit leaving a
+   frozen picture.
+4. **Ways off the first level** (doors, keys, the two exits), items and spells used with intent; Items, inventory, fights, spells, camp; a player bot and a browser audit.
 5. **Start-up and polish.** Party creation (`CHARGEN` is a separate real-mode program, not bytecode: a port of its own),
    the introduction and endings (`CINE.EXE`, the GFF files), sound.
 
@@ -48,6 +52,8 @@ called.
 
 ## Risks
 
+- **Timer** (code): `init_interface` registers 0x15bf0 and sets 60 Hz (0x1e17f: 1,000,000 / 60 us); every second call
+  posts the timer event with the half count, so 30 counts a second; the remake's step is 33 ms.
 - **Timing.** The original's loops run as fast as the machine; where a script waits by polling instead of dispatching,
   the host must give up its slice (`run(budget)` already stops after a number of instructions).
 - **The loader is not harnessed**: the harness builds its own class tables, so inheritance order and static layout rest
@@ -103,9 +109,9 @@ with the shipped code, C written from the code (some do nothing on purpose), N n
 | 11 | `peekmem` | read low memory (carries state across programs) | 1 | start | C |
 | 10 | `pokemem` | write it | 7 | start | C |
 | 8 | `envval` | read an environment variable | 2 | start | C |
-| 7 | `strval` | number in a string | 3 | text | C |
-| 6 | `string_compare` | compare two strings | 4 | save | C |
-| 5 | `string_len` | length of a string | 1 | save | C |
+| 7 | `strval` | number in a string | 3 | text | H |
+| 6 | `string_compare` | compare two strings | 4 | save | H |
+| 5 | `string_len` | length of a string | 1 | save | H |
 | 2 | `copy_string` | copy a string | 3 | save | C |
 | 0 | `load_string` | read a string resource | 1 | text | C |
 | 1 | `load_resource` | pin a resource | 1 | walk | C |
@@ -114,19 +120,19 @@ with the shipped code, C written from the code (some do nothing on purpose), N n
 | 17 | `diagnose` | diagnostics | 1 | none | N |
 | 9 | `beep` | PC speaker beep | 4 | sound | N |
 | | **Movement on the grid** | | | | |
-| 101 | `step_X` | x after a step of a kind and direction | 28 | walk | C |
-| 102 | `step_Y` | y after a step | 28 | walk | C |
-| 103 | `step_FDIR` | facing after a turn or diagonal | 1 | walk | C |
-| 104 | `step_square_X` | x within the four-part square | 1 | fight | N |
-| 105 | `step_square_Y` | y within the square | 1 | fight | N |
-| 106 | `step_region` | sub-square after a step | 1 | fight | N |
-| 107 | `distance` | distance between two squares | 10 | fight | C |
-| 108 | `seek_direction` | direction from one square to another | 6 | fight | C |
-| 109 | `spell_request` | spell list bookkeeping | 2 | fight | N |
-| 110 | `spell_list` | build a character's spell list | 1 | fight | N |
-| 111 | `magic_field` | shimmer effect over a rectangle | 1 | fight | N |
-| 112 | `do_dots` | particle effect | 4 | fight | N |
-| 113 | `do_ice` | ice effect | 1 | fight | N |
+| 101 | `step_X` | x after a step of a kind and direction | 28 | walk | H |
+| 102 | `step_Y` | y after a step | 28 | walk | H |
+| 103 | `step_FDIR` | facing after a turn or diagonal | 1 | walk | H |
+| 104 | `step_square_X` | x within the four-part square | 1 | fight | H |
+| 105 | `step_square_Y` | y within the square | 1 | fight | H |
+| 106 | `step_region` | sub-square after a step | 1 | fight | H |
+| 107 | `distance` | distance between two squares | 10 | fight | H |
+| 108 | `seek_direction` | direction from one square to another | 6 | fight | H |
+| 109 | `spell_request` | spell list bookkeeping | 2 | fight | H |
+| 110 | `spell_list` | build a character's spell list | 1 | fight | H |
+| 111 | `magic_field` | shimmer effect over a rectangle | 1 | fight | H |
+| 112 | `do_dots` | particle effect | 4 | fight | C |
+| 113 | `do_ice` | ice effect | 1 | fight | C |
 | | **Windows, pictures, palette** | | | | |
 | 41 | `init_graphics` | enter the graphics mode | 5 | start | C |
 | 28 | `init_interface` | set up mouse and windows | 5 | start | C |

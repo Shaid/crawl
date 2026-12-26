@@ -12,7 +12,9 @@ import type { EventState } from './events.ts';
 
 export type Eotb3Cmd =
   | { kind: 'mouse'; x: number; y: number; button?: 'left' | 'right'; down?: boolean }
-  | { kind: 'key'; code: number };
+  | { kind: 'key'; code: number }
+  /** the game's own saved files as the shell kept them from an earlier visit (`Eotb3View.disk`) */
+  | { kind: 'disk'; files: Record<string, string> };
 export type Eotb3Event =
   | { type: 'missing'; name: string }
   | { type: 'program'; name: string }
@@ -33,6 +35,9 @@ export interface Eotb3View {
   dac: Uint8Array;
   missing: [string, number][];
   stopped: string | null;
+  /** how often the game has saved, and the files of its saved games as they are now */
+  saved: number;
+  disk: () => Record<string, string>;
 }
 
 /** instructions one command may take before the machine is left to go on at the next one */
@@ -56,8 +61,10 @@ function pump(s: State, events: Eotb3Event[]): void {
   try {
     for (let restarts = 0; ; restarts++) {
       s.host.run(BUDGET);
-      if (!s.host.launched) break;
-      const args = s.host.launched.filter(a => a);
+      // no frame left: the program has ended (the camp's exit), as DOS would get the machine back
+      const ended = !s.host.launched && !s.host.sys.vm.frames.length;
+      if (!s.host.launched && !ended) break;
+      const args = ended ? ['exit'] : s.host.launched!.filter(a => a);
       events.push({ type: 'program', name: args.join(' ') });
       if (restarts >= 3) throw new Error('the program keeps replacing itself');
       s.gfx = new Gfx(s.world.res, s.world.codes, newGfx());
@@ -88,6 +95,8 @@ function fresh(world: World, seed: number): State {
 }
 
 interface Saved {
+  /** 2: the addresses in the program's memory changed their form */
+  version: 2;
   vm: ReturnType<Host['sys']['vm']['snapshot']>;
   objects: [number, number, Uint8Array][];
   events: EventState;
@@ -123,6 +132,27 @@ const reviver = (_k: string, v: unknown): unknown => (v && typeof v === 'object'
 const same = (a: Uint8Array, b: Uint8Array | undefined): boolean => !!b && a.length === b.length && a.every((x, i) => x === b[i]);
 const SLOTS = 4096;
 
+/**
+ * Every member of the party dead, by the program's own variables (kernel `player`, PC `hpts`; -10 is what a dead one
+ * holds). The game goes on to offer a saved game; the shell must not put this state over the last good one.
+ */
+function partyDead(s: State): boolean {
+  const byName = (name: string) => s.world.classes.find(c => c.name === name);
+  const kernel = byName('kernel'), pc = byName('PC');
+  const own = s.host.sys.staticsOf(0);
+  if (!kernel || !pc || !own) return false;
+  const at = s.host.sys.staticBase(kernel.number) + kernel.exportedVars.get('W:player')!;
+  let members = 0;
+  for (let i = 0; i < 6; i++) {
+    const id = own[at + 2 * i]! | (own[at + 2 * i + 1]! << 8);
+    if (s.host.sys.classOf(id) !== pc.number) continue;
+    const st = s.host.sys.staticsOf(id)!, hp = s.host.sys.staticBase(pc.number) + pc.exportedVars.get('W:hpts')!;
+    if (new DataView(st.buffer, st.byteOffset + hp, 2).getInt16(0, true) > -10) return false;
+    members++;
+  }
+  return members > 0;
+}
+
 export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3Cmd, Eotb3Event, Eotb3View> {
   return {
     id: 'eotb3',
@@ -144,7 +174,10 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
       for (const c of cmds) {
         if (s.stopped) break;
         if (c.kind === 'key') pressKey(s.host.events, c.code);
-        else {
+        else if (c.kind === 'disk') {
+          for (const [n, b] of Object.entries(c.files)) s.host.disk.set(n, unpack(b));
+          continue;
+        } else {
           moveMouse(s.host.events, s.gfx, s.mouse, c.x, c.y);
           if (c.button) setButton(s.host.events, s.gfx, s.mouse, c.button, !!c.down);
         }
@@ -157,19 +190,22 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
       const screen = s.gfx.s.windows[0]!.pixels.slice();
       const p = s.pointer;
       if (p.table >= 0 && p.hidden <= 0) s.gfx.drawPointer(screen, p.table, p.number, s.mouse.x - p.hx, s.mouse.y - p.hy);
-      return { pixels: screen, dac: s.gfx.s.dac, missing: [...s.host.missing], stopped: s.stopped };
+      const disk = (): Record<string, string> => Object.fromEntries([...s.host.disk]
+        .filter(([n, b]) => /\.(BIN|DIR)$/.test(n) && !same(b, s.world.saves.get(n))).map(([n, b]) => [n, pack(b)]));
+      return { pixels: screen, dac: s.gfx.s.dac, missing: [...s.host.missing], stopped: s.stopped, saved: s.host.saved, disk };
     },
     save(s) {
       const objects: Saved['objects'] = [];
       for (let i = 0; i < SLOTS; i++) if (s.host.sys.classOf(i) !== -1) objects.push([i, s.host.sys.classOf(i), s.host.sys.staticsOf(i)!]);
       const saved: Saved = {
-        vm: s.host.sys.vm.snapshot(), objects, events: s.host.events.s, gfx: s.gfx.s, disk: [...s.host.disk].filter(([n, b]) => !same(b, s.world.saves.get(n))), memory: [...s.host.memory],
+        version: 2, vm: s.host.sys.vm.snapshot(), objects, events: s.host.events.s, gfx: s.gfx.s, disk: [...s.host.disk].filter(([n, b]) => !same(b, s.world.saves.get(n))), memory: [...s.host.memory],
         rng: s.host.rng, mouse: s.mouse, pointer: s.pointer, ticks: s.ticks, missing: [...s.host.missing], directory: s.host.directory,
       };
       return new TextEncoder().encode(JSON.stringify(saved, replacer));
     },
     restore(w, bytes) {
       const d = JSON.parse(new TextDecoder().decode(bytes), reviver) as Saved;
+      if (d.version !== 2) throw new Error('this saved state is from an older build of the remake');
       const s = fresh(w, d.rng);
       s.gfx = new Gfx(w.res, w.codes, d.gfx);
       d.disk.forEach(([n, b]) => s.host.disk.set(n, b));
@@ -185,6 +221,7 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
       Object.assign(s, { mouse: d.mouse, pointer: d.pointer, ticks: d.ticks });
       return s;
     },
+    over: partyDead,
     coverage: (): CoverageRow[] => [
       { area: 'script interpreter and events', grade: 'harness' },
       { area: 'windows, pictures, palette, text', grade: 'harness' },

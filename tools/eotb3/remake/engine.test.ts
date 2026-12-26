@@ -33,4 +33,53 @@ describe.skipIf(!existsSync(FILE))('EOB3 engine', () => {
     // what the game asked for and did not get: sound only
     expect([...s.host.missing.keys()].filter(n => !/sound|music|sequence/.test(n))).toEqual([]);
   }, 120_000);
+
+  it('restores by the camp again and again without losing its windows, and the camp\'s exit starts the game over', () => {
+    const e = engine(), world = e.load(null as never, 'dosvga') as ReturnType<typeof parsePack>;
+    const s = e.newGame(world, 1) as State;
+    click(e, s, 160, 115);
+    click(e, s, 40, 22);
+    const panes = () => s.gfx.s.panes.filter(Boolean).length;
+    const first = panes();
+    for (let n = 0; n < 4; n++) {
+      click(e, s, 300, 193); // camp
+      click(e, s, 80, 80);   // restore
+      click(e, s, 40, 22);
+      expect(panes()).toBe(first);
+    }
+    const still = e.view(s).pixels;
+    click(e, s, 127, 133);
+    expect(same(still, e.view(s).pixels)).toBe(false);
+    expect(e.over!(s)).toBe(false);
+    const lost = e.restore(world, e.save(s)) as State;
+    const pc = world.classes.find(c => c.name === 'PC')!;
+    for (let i = 0; i < 2000; i++) {
+      if (lost.host.sys.classOf(i) !== pc.number) continue;
+      new DataView(lost.host.sys.staticsOf(i)!.buffer).setInt16(lost.host.sys.staticBase(pc.number) + pc.exportedVars.get('W:hpts')!, -10, true);
+    }
+    expect(e.over!(lost)).toBe(true);
+    click(e, s, 300, 193);
+    click(e, s, 80, 108);  // exit
+    click(e, s, 85, 90);   // confirmed
+    expect(s.stopped).toBeNull();
+    expect(s.host.sys.vm.frames.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('hands the game\'s own saved games to the shell and takes them back into a new visit', () => {
+    const e = engine(), world = e.load(null as never, 'dosvga') as ReturnType<typeof parsePack>;
+    const s = e.newGame(world, 1) as State;
+    click(e, s, 160, 115);
+    click(e, s, 40, 22);
+    expect(e.view(s).saved).toBe(0);
+    click(e, s, 300, 193); // camp
+    click(e, s, 80, 71);   // save
+    click(e, s, 80, 32);   // the second place
+    for (const code of [97, 98, 13]) { e.step(s, [{ kind: 'key', code }]); for (let i = 0; i < 30; i++) e.step(s, []); }
+    expect(e.view(s).saved).toBe(1);
+    const files = e.view(s).disk();
+    expect(Object.keys(files)).toContain('ITEMS_02.BIN');
+    const t = e.newGame(world, 2) as State;
+    e.step(t, [{ kind: 'disk', files }]);
+    for (const [n, b] of s.host.disk) if (/\.(BIN|DIR)$/.test(n)) expect(same(t.host.disk.get(n)!, b), n).toBe(true);
+  }, 120_000);
 });

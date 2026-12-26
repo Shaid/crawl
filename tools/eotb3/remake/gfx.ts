@@ -153,8 +153,11 @@ export class Gfx {
     this.s.panes[i] = null;
   }
 
+  /** 0x165d0: the windows an object made go with it; -1: those of every object below the programs (2000) */
   releaseOwned(owner: number): void {
-    this.s.panes.forEach((p, i) => { if (p?.owner === owner) this.releaseWindow(i); });
+    this.s.panes.forEach((p, i) => {
+      if (p && (owner === -1 ? p.owner >= 0 && p.owner < 2000 : p.owner === owner)) this.releaseWindow(i);
+    });
   }
 
   /** 0x146c0..: an edge of a pane, 0 when there is no such pane */
@@ -236,6 +239,22 @@ export class Gfx {
   }
 
   /** 0x1f1f0: every other dot, counted from the bottom row of the clipped rectangle, which itself is left undone */
+  /** 0x17ca0: the frame of a spell's field about a character's portrait, on the hidden page */
+  magicField(slot: number, red: number, yellow: number, sparkle: number): void {
+    const x = 176 + [8, 80][slot & 1]!, y = [2, 54, 106][slot >>> 1]!, shift = sparkle === -1 ? 0 : sparkle;
+    const a = 0x23 + shift, b = 0x37 + shift;
+    if (!red !== !yellow) { this.drawRect(1, x, y, x + 63, y + 49, red ? a : b); return; }
+    const line = (x0: number, y0: number, x1: number, y1: number, c: number): void => this.drawLine(1, x0, y0, x1, y1, c);
+    for (let i = x; i < x + 64; i += 16) {
+      if (red) { line(i, y, i + 7, y, a); line(i + 8, y + 49, i + 15, y + 49, a); }
+      if (yellow) { line(i + 8, y, i + 15, y, b); line(i, y + 49, i + 7, y + 49, b); }
+    }
+    for (let j = y; j < y + 48; j += 12) {
+      if (yellow) { line(x, j + 1, x, j + 6, b); line(x + 63, j + 7, x + 63, j + 12, b); }
+      if (red) { line(x, j + 7, x, j + 12, a); line(x + 63, j + 1, x + 63, j + 6, a); }
+    }
+  }
+
   hashRect(pane: number, x0: number, y0: number, x1: number, y1: number, color: number): void {
     const p = this.s.panes[pane];
     const c = p && clip(this.s, p);

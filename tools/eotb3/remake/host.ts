@@ -61,6 +61,9 @@ export class Host {
     this.sys.natives.set('load', f => this.stepLoad(f));
   }
 
+  /** how often the game has written its saved games (the program writes the directory with each) */
+  saved = 0;
+
   /** what INTERP.EXE does first: the object named by the command line, created as object 2000 */
   boot(program = 'start'): void {
     this.create(START_OBJECT, this.sys.classByName(program));
@@ -142,7 +145,7 @@ export class Host {
         l.step = 1;
         const have = this.sys.classOf(l.slot);
         if (have !== -1 && have !== cls) { this.destroy(l.slot); return false; }
-        if (have !== -1) this.events.drop(l.slot);
+        if (have !== -1) { this.events.drop(l.slot); this.onFree(l.slot); }
       }
       if (l.step === 1) {
         l.step = 2;
@@ -240,6 +243,7 @@ export const RUNTIME: Record<string, HostFn> = {
       out.push(13, 10);
     }
     h.disk.set(DIR_FILE, Uint8Array.from(out));
+    h.saved++;
   },
   savegame_title: (_h, [slot]) => makeAddr(Space.Code, (slot! >>> 0) * TITLE, DIRECTORY),
   save_game: (h, [slot, level]) => {
@@ -255,8 +259,8 @@ export const RUNTIME: Record<string, HostFn> = {
     h.save('ITEMS.TMP', 0, ITEMS);
     for (let n = 1; n <= LEVELS; n++) h.copy(levelBin(n, 0), levelTmp(n));
   },
-  restore_items: (h, [slot]) => { h.events.drop(-1); h.load(itemsBin(slot!), 0, ITEMS, 1); },
-  resume_items: (h, [first, last, restore]) => { h.events.drop(-1); h.load('ITEMS.TMP', first!, last!, restore!); },
+  restore_items: (h, [slot]) => { h.onFree(-1); h.events.drop(-1); h.load(itemsBin(slot!), 0, ITEMS, 1); },
+  resume_items: (h, [first, last, restore]) => { h.onFree(-1); h.events.drop(-1); h.load('ITEMS.TMP', first!, last!, restore!); },
   restore_level_objects: (h, [slot, level]) => {
     for (let n = 1; n <= LEVELS; n++) if (n !== level) h.copy(levelBin(n, slot!), levelTmp(n));
     h.load(levelBin(level!, slot!), LEVEL_FIRST, LEVEL_LAST, 1);
