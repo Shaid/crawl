@@ -40,7 +40,7 @@ export function getString(g: LolRules, a: TextAssets, level: number, id: number)
 }
 
 /** prints into the text box in `colour` (the window's own when none is given) */
-export function say(g: LolRules, a: TextAssets, t: Talk, text: Uint8Array, args: number[] = [], colour?: number): void {
+export function say(g: LolRules, a: TextAssets, t: Talk, text: Uint8Array, args: (number | Uint8Array)[] = [], colour?: number): void {
   const n = word(g, 0x7fd6) & 2 ? 4 : 3;
   if (n !== t.window) { t.window = n; t.lines = []; t.x = 0; t.line = 0; }
   const win = windowOf(g, n), font = fontOf(a);
@@ -56,19 +56,47 @@ export function say(g: LolRules, a: TextAssets, t: Talk, text: Uint8Array, args:
   t.x = p.x; t.line = p.line;
 }
 
+/**
+ * The four champions the program can start with, in the order of its command line's number (`2d2c` +0x1470: code):
+ * template ids -9, -1, -8, -5, which are records 8, 0, 7 and 4 of the table at rel 2656:0 (0x82 bytes, name at +2).
+ */
+export function champions(exe: Uint8Array): Uint8Array[] {
+  return [8, 0, 7, 4].map(i => {
+    const at = 0x3800 + 0x2656 * 16 + i * 0x82 + 2, raw = exe.subarray(at, at + 12), end = raw.indexOf(0);
+    return raw.slice(0, end < 0 ? 12 : end);
+  });
+}
+
+/**
+ * The program's own `%n` (`130a:07be`): the argument is a party member's place and the member's name is printed
+ * (code). Turned here into `%s`, which the printer port knows; `%d` and `%s` take their argument as before.
+ */
+export function named(line: Uint8Array, args: number[], party: Uint8Array[]): { line: Uint8Array; args: (number | Uint8Array)[] } {
+  const out = line.slice(), list: (number | Uint8Array)[] = [];
+  for (let i = 0; i + 1 < out.length; i++) {
+    if (out[i] !== 37 || ![100, 110, 115].includes(out[i + 1]!)) continue;
+    const a = args[list.length] ?? 0;
+    if (out[i + 1] === 110) { out[i + 1] = 115; list.push(party[a] ?? new Uint8Array(0)); }
+    else list.push(a);
+    i++;
+  }
+  return { line: out, args: list };
+}
+
 /** script functions 94, 111, 69 and 88; null for any other */
-export function textNative(k: number, s: EmcState, g: LolRules, a: TextAssets, t: Talk, level: number, sound: (id: number) => void): number | null {
+export function textNative(k: number, s: EmcState, g: LolRules, a: TextAssets, t: Talk, level: number, sound: (id: number) => void, party: Uint8Array[] = []): number | null {
   if (k === 111) {
     const type = s.arg(0), id = s.arg(1), after = s.sarg(2);
     const kind = type & 0x7fff & ~4;
-    say(g, a, t, getString(g, a, level, id), [3, 4, 5, 6, 7, 8, 9].map(i => s.arg(i)), g.u8(0x21db + kind));
+    const m = named(getString(g, a, level, id), [3, 4, 5, 6, 7, 8, 9].map(i => s.arg(i)), party);
+    say(g, a, t, m.line, m.args, g.u8(0x21db + kind));
     if (after > 0) sound(after);
     return 1;
   }
   if (k === 94) {
-    // the program puts the speaker's name through the line (there is no party yet, so the name stays empty)
-    const line = getString(g, a, level, s.arg(2));
-    say(g, a, t, line, []);
+    // a spoken line; the program hands it no arguments, so a name in it is read as the first member's (hyp)
+    const m = named(getString(g, a, level, s.arg(2)), [], party);
+    say(g, a, t, m.line, m.args);
     // a line ends; the next one starts under it
     if (t.x) say(g, a, t, Uint8Array.of(13));
     return 1;

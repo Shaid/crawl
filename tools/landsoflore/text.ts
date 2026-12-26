@@ -111,6 +111,8 @@ export type PrintOp =
 
 /** the text printer's state, as `14b3:0122` sets it up for a window */
 export interface Printer {
+  /** DS:ab49: the tab column; the program keeps it from window to window */
+  col: number;
   win: TextWindow; font: Font; sp: Spacing;
   /** DS:3644: a full box asks before it moves on; DS:284f: the characters kept free for that */
   asks: boolean; moreChars: number;
@@ -120,7 +122,7 @@ export interface Printer {
 }
 
 export function openPrinter(win: TextWindow, font: Font, sp: Spacing, asks = true, moreChars = 7): Printer {
-  return { win, font, sp, asks, moreChars, line: win.curLine, x: win.curX, fg: win.fg, bg: win.bg, shown: 0 };
+  return { win, font, sp, asks, moreChars, col: 0, line: win.curLine, x: win.curX, fg: win.fg, bg: win.bg, shown: 0 };
 }
 
 /** `14b3:0284`: `text` with its `%d` / `%s` replaced by `args`; returns what is drawn, in order */
@@ -174,6 +176,7 @@ export function printText(p: Printer, text: Uint8Array, args: (number | Uint8Arr
     width = textWidth(font, chars, sp);
     if (chars.length || p.x >= pixels) {
       p.x = 0;
+      p.col = 0;
       p.line++;
       p.shown++;
       printLine(depth + 1);
@@ -183,8 +186,17 @@ export function printText(p: Printer, text: Uint8Array, args: (number | Uint8Arr
   const feed = (c: number) => {
     if (c === 13) { printLine(0); p.shown++; p.x = 0; p.line++; return; }
     if (c === 12) { ops.push({ op: 'clear' }); p.x = 0; p.line = 0; p.shown = 0; return; }
-    // the printer's other control codes are not ported (the levels' text has none that matters)
-    if (c < 32 && c > 0) return;
+    // 9: what is pending goes out, then the next of the columns eight characters apart (`14b3` +0x467)
+    if (c === 9) {
+      printLine(0);
+      const cell = font.maxWidth + sp.letter;
+      p.col = (((p.col + 8) & 0xfff8) - 1) & 0xffff;
+      if (s16(p.col) >= Math.trunc((p.win.w * 8) / cell)) p.col = 0;
+      p.x = s16(p.col * cell);
+      return;
+    }
+    // the colour, cursor and pause codes are not ported (none is in the levels' text); every other low code is a glyph
+    if ([1, 2, 6, 19, 24, 25, 29].includes(c)) return;
     chars.push(c);
     width = s16(width + charWidth(c));
     if (p.x + width > pixels) printLine(0);
@@ -193,6 +205,7 @@ export function printText(p: Printer, text: Uint8Array, args: (number | Uint8Arr
   let next = 0;
   for (let i = 0; i < text.length && text[i]; i++) {
     const c = text[i]!, k = text[i + 1];
+    if (c === 27) { i++; feed((0x7f + (k ?? 0)) & 0xff); continue; }
     if (c === 37 && (k === 100 || k === 115)) {
       const a = args[next++];
       i++;

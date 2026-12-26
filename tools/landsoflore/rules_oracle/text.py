@@ -126,15 +126,22 @@ def main():
         e.uc.mem_write(DS * 16 + 0x3649, bytes(2))
         e.uc.mem_write(DS * 16 + 0x1f3b + 16 * 3, struct.pack('<8H', *win))
         assert e.run('14b3:0122', [3]) is not None
-        text = words(rnd.randrange(1, 40))
+        col = rnd.choice([0, 0, 7, 15, 200])      # DS:ab49, the tab column, which outlasts a window
+        e.uc.mem_write(DS * 16 + 0xab49, struct.pack('<H', col))
+        text = bytearray(words(rnd.randrange(1, 40)))
+        # the three control codes the levels use besides the line end: 3, 9 and 27 (with the byte after it)
+        for _ in range(rnd.choice([0, 0, 1, 2, 3])):
+            at, code = rnd.randrange(len(text) + 1), rnd.choice([3, 9, 27])
+            text[at:at] = bytes([code, rnd.randrange(1, 96)]) if code == 27 else bytes([code])
+        text = bytes(text)
         e.uc.mem_write(BUF * 16 + SRC, text + bytes(1))
         if e.run('14b3:0284', [SRC, BUF], count=3000000) is None:
             out['lost'] += 1
             continue
         end = struct.unpack('<2H', e.uc.mem_read(DS * 16 + 0x1f3b + 16 * 3 + 12, 4))
-        widths = font[30 + 6 + 256:30 + 6 + 256 + 128]
+        widths = font[30 + 6 + 256:30 + 6 + 256 + 256]      # codes of 128 and up read on into the next table
         out['print'].append({'height': height, 'maxWidth': font[30 + 5], 'widths': widths.hex(), 'letter': letter, 'line': line, 'win': win, 'asks': asks, 'more': more,
-                             'text': text.hex(), 'ops': e.log, 'end': end})
+                             'col': col, 'text': text.hex(), 'ops': e.log, 'end': end})
 
     for _ in range(60):
         win = [rnd.randrange(0, 100), rnd.randrange(0, 140), rnd.randrange(80, 240), rnd.randrange(20, 60), 254, 252, 0, 0]

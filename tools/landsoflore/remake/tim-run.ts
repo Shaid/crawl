@@ -15,6 +15,8 @@ export interface TimRun {
   /** the scene picture the hidden page (2 or 3) holds, none when it holds the view again; whose palette is in use */
   page: string | null; palette: string | null;
   parts: Part[];
+  /** which of the program's three places function 98's button is in */
+  label: number | null;
   slots: Record<number, { name: string; t: TimState }>;
   pics: Record<number, Picture>;
   now: number;
@@ -23,7 +25,7 @@ export interface TimRun {
   /** the reader's answer waiting to be taken: a button's number, or 1 for "read on" */
   input: number;
 }
-export const emptyTimRun = (): TimRun => ({ page: null, palette: null, parts: [], slots: {}, pics: {}, now: 0, answered: -1, choice: 0, input: 0 });
+export const emptyTimRun = (): TimRun => ({ page: null, palette: null, parts: [], label: null, slots: {}, pics: {}, now: 0, answered: -1, choice: 0, input: 0 });
 
 /**
  * `1dbc:0004` as the scripts use it (function 55, timed-script action 6): source x, y, target x, y, width, height,
@@ -61,6 +63,13 @@ function data(p: TimPorts, name: string): TimData | null {
   return parsed.get(file) ?? (parsed.set(file, loadTim(file)), parsed.get(file)!);
 }
 
+/** an animation in a slot (timed-script command 2, script function 25: both end in `2d5f:0998`) */
+export function openPicture(r: TimRun, p: Pick<TimPorts, 'file'>, slot: number, name: string, x: number, y: number, flags: number): void {
+  r.pics[slot] = { name, frame: flags & 7 ? 0 : -1, x, y, clear: !!(flags & 4) };
+  // an animation that brings colours sets them for the screen (the loader copies them out: code)
+  if ((p.file(name)?.[12] ?? 0) & 1) r.palette = name;
+}
+
 /** function 78 */
 export function timLoad(r: TimRun, p: TimPorts, slot: number, name: string): void {
   if (r.slots[slot]) return;
@@ -92,12 +101,7 @@ export function timStep(r: TimRun, p: TimPorts, slot: number): { ended: boolean;
     stopSpeech: () => {},
     random: () => p.random(),
     call(name, a) {
-      if (name === 'open') {
-        const wsa = `${timName(d, a[1]!).toUpperCase()}.WSA`;
-        r.pics[a[0]!] = { name: wsa, frame: a[5]! & 7 ? 0 : -1, x: a[2]!, y: a[3]!, clear: !!(a[5]! & 4) };
-        // an animation that brings colours sets them for the screen (the loader copies them out: code)
-        if ((p.file(wsa)?.[12] ?? 0) & 1) r.palette = wsa;
-      }
+      if (name === 'open') openPicture(r, p, a[0]!, `${timName(d, a[1]!).toUpperCase()}.WSA`, a[2]!, a[3]!, a[5]!);
       else if (name === 'frame') { const pic = r.pics[a[0]!]; if (pic) pic.frame = a[1]!; }
       // 'close' frees the animation; what it drew stays on the program's screen until the view is drawn again (hyp:
       // when the level script is done, `engine.ts`)

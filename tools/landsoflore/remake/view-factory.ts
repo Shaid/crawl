@@ -4,7 +4,8 @@
  * shade tables (`../blit.ts`). The program's frame and panels are not drawn yet.
  */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
-import { blitTiles, drawShape, SCREEN_H, SCREEN_W, shadeTables, type Window } from '../blit';
+import { blitTiles, drawShape, SCREEN_H, SCREEN_W, shadeTables, type BlitShape, type Window } from '../blit';
+import { padAt } from '../frame';
 import { BUTTON, drawText, textWidth, type Font } from '../text';
 import type { LolView } from './engine';
 import type { Wsa } from '../wsa';
@@ -69,11 +70,44 @@ export function composePictures(v: Pick<LolView, 'pictures' | 'parts'>, wsaOf: (
 
 interface Cps { pixels: Uint8Array; palette: Uint8Array | null }
 
+export interface Frame { pixels: Uint8Array; shapes: BlitShape[] }
+
+/**
+ * The play screen outside the view: the picture, the compass housing when the party has the compass (a copy the
+ * program makes from the right half of the same picture, `2d2c` unit +0x4a0: code), the compass, and the colour of
+ * the dialogue window in a conversation (hyp). The needle's shadow is darkened by us, not by the program's table.
+ */
+export function composeFrame(v: Pick<LolView, 'compass' | 'textBack' | 'hasCompass'>, frame: Frame): Uint8Array {
+  const screen = frame.pixels.slice();
+  if (v.hasCompass) for (let y = 0; y < 32; y++) screen.set(frame.pixels.subarray((32 + y) * SCREEN_W + 112, (32 + y) * SCREEN_W + 144), y * SCREEN_W + 288);
+  const all: Window = { x: 0, y: 0, w: SCREEN_W / 8, h: SCREEN_H };
+  for (const op of v.compass) {
+    const shape = frame.shapes[op.shape];
+    if (!shape) continue;
+    // drawn alone first, so that the vertical mirror (flag 2) and the shadow can be applied
+    const alone = new Uint8Array(SCREEN_W * SCREEN_H);
+    drawShape(alone, shape, 0, 0, all, (op.flags & 1) !== 0, null, 0x100, 0x100);
+    for (let y = 0; y < shape.height; y++) for (let x = 0; x < shape.width; x++) {
+      const c = alone[(op.flags & 2 ? shape.height - 1 - y : y) * SCREEN_W + x]!, to = (op.y + y) * SCREEN_W + op.x + x;
+      if (c && to >= 0 && to < screen.length) screen[to] = op.shade ? 1 : c;
+    }
+  }
+  const t = v.textBack;
+  if (t) for (let y = t.y; y < Math.min(SCREEN_H, t.y + t.h); y++) screen.fill(t.colour, y * SCREEN_W + t.x * 8, y * SCREEN_W + (t.x + t.w) * 8);
+  return screen;
+}
+
 /** the text window and its buttons on a 320 x 200 screen; the button's own frame and fill are ours */
-export function composeBox(box: LolView['box'], font: Font): Uint8Array {
+export function composeBox(box: LolView['box'], font: Font, label: LolView['label'] = null, choose: LolView['choose'] = null): Uint8Array {
   const screen = new Uint8Array(SCREEN_W * SCREEN_H);
   const print = (t: ArrayLike<number>, x: number, y: number, fg: number, bg: number) => drawText(screen, font, t, x, y, fg, bg, box.spacing, box.colours);
   for (const l of box.lines) print(l.t, l.x, l.y, l.fg, l.bg);
+  if (label) {
+    for (let r = 0; r < label.h; r++) screen.fill(251, SCREEN_W * (label.y + r) + label.x, SCREEN_W * (label.y + r) + label.x + label.w);
+    print(label.text, label.tx, label.ty, 0x90, 0);
+  }
+  // the champions, listed by the remake (the program chooses by picture in its opening)
+  choose?.forEach((name, i) => print([...name], 120, 133 + 9 * i, box.colours[1] || 0xfe, 0));
   box.buttons?.labels.forEach((label, i) => {
     const { x, y } = box.buttons!.places[i]!;
     for (let r = 0; r < BUTTON.h; r++) screen.fill(251, SCREEN_W * (y + r) + x, SCREEN_W * (y + r) + x + BUTTON.w);
@@ -95,6 +129,9 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   const panel = document.createElement('canvas');
   panel.width = 320; panel.height = 200;
   const pc = panel.getContext('2d')!;
+  const fj = await get<{ pixels: string; shapes: { w: number; h: number; t?: string; d: string }[] }>('frame.json');
+  const bytes = (d: string) => Uint8Array.from(atob(d), ch => ch.charCodeAt(0));
+  const frame: Frame = { pixels: bytes(fj.pixels), shapes: fj.shapes.map(q => ({ width: q.w, height: q.h, table: q.t === undefined ? null : bytes(q.t), data: bytes(q.d) })) };
   const sets = new Map<string, Paint | null>();
   const files = parseFiles(await get('tim.json')), wsas = new Map<string, Wsa>();
   const wsaOf = (name: string) => wsas.get(name) ?? (files[name] ? (wsas.set(name, decodeWsa(files[name]!)), wsas.get(name)) : undefined);
@@ -110,11 +147,17 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   const small = document.createElement('canvas');
   small.width = W; small.height = H;
   const s = small.getContext('2d')!;
+  let pad: LolView['pad'] = [];
+  let out: LolView['label'] = null;
+  let choosing = false;
   let reading = false;                                   // text or buttons wait: a click anywhere counts
   return {
     render(view) {
       const v = view as LolView;
       reading = v.box.more || v.box.waiting;
+      pad = v.pad;
+      out = v.label;
+      choosing = !!v.choose;
       const set = sets.get(v.wallSet);
       if (set === undefined) {
         sets.set(v.wallSet, null);
@@ -130,14 +173,18 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
       c.fillStyle = '#000';
       c.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
       c.drawImage(small, AT.x * k, AT.y * k, W * k, H * k);
+      const screen = composeFrame(v, frame);
+      const fimg = pc.createImageData(320, 200);
+      for (let i = 0; i < screen.length; i++) if (!(i % 320 >= AT.x && i % 320 < AT.x + W && i < 320 * H)) fimg.data.set([...colour(screen[i]!), 255], 4 * i);
+      pc.putImageData(fimg, 0, 0);
+      c.drawImage(panel, 0, 0, 320 * k, 200 * k);
+      c.drawImage(small, AT.x * k, AT.y * k, W * k, H * k);
+      // the remake's own note of where one is; the program shows only the compass, once found
       c.fillStyle = '#ccc';
       c.textBaseline = 'top';
-      c.textAlign = 'center';
-      c.font = `${7 * k}px monospace`;
-      c.fillText(`LEVEL ${v.level}`, 56 * k, 40 * k);
-      c.fillText(['NORTH', 'EAST', 'SOUTH', 'WEST'][v.facing]!, 56 * k, 56 * k);
-      c.font = `${6 * k}px monospace`;
-      c.fillText('No party, items or people yet.', 200 * k, 195 * k);
+      c.textAlign = 'left';
+      c.font = `${5 * k}px monospace`;
+      c.fillText(`L${v.level} ${'NESW'[v.facing]}`, 2 * k, 2 * k);
       if (v.pictures.length || v.parts.length) {
         const scene = !v.palette ? null : (v.palette.endsWith('.WSA') ? wsaOf(v.palette)?.palette : cpsOf(v.palette)?.palette) ?? null;
         // the screen's colours: the wall set's in the lower half, the play picture's above
@@ -145,7 +192,7 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
         oc.putImageData(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, 320, 200), 0, 0);
         c.drawImage(over, 0, 0, 320 * k, 200 * k);
       }
-      const box = composeBox(v.box, font), bimg = pc.createImageData(320, 200);
+      const box = composeBox(v.box, font, v.label, v.choose), bimg = pc.createImageData(320, 200);
       for (let i = 0; i < box.length; i++) if (box[i]) bimg.data.set([...colour(box[i]!), 255], 4 * i);
       pc.putImageData(bimg, 0, 0);
       c.drawImage(panel, 0, 0, 320 * k, 200 * k);
@@ -156,7 +203,7 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
     },
     pointer(e) {
       const k = ctx.canvas.width / 320, x = Math.floor(e.x / k), y = Math.floor(e.y / k);
-      if (e.type === 'down' && (reading || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y } });
+      if (e.type === 'down' && (reading || choosing || padAt(pad, x, y) || (out && x >= out.x && x < out.x + out.w && y >= out.y && y < out.y + out.h) || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y } });
     },
     dispose() {},
   };

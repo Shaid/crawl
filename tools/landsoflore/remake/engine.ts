@@ -10,9 +10,11 @@ import { EMC, EmcState, loadEmc, type EmcScript } from '../emc.ts';
 import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
-import { BUTTON as BUTTON_BOX, buttonPlaces, type Spacing } from '../text.ts';
-import { emptyTalk, getString, say, textNative, windowOf, type BoxLine, type Buttons, type Talk, type TextAssets } from './talk.ts';
-import { copyRegion, emptyTimRun, timArm, timLoad, timStep, TIM_TICKS, type Part, type Picture, type TimPorts, type TimRun } from './tim-run.ts';
+import { needleTable, padAt, padButtons, type PadButton } from '../frame.ts';
+import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
+import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
+import { champions, named, emptyTalk, fontOf, getString, say, textNative, windowOf, type BoxLine, type Buttons, type Talk, type TextAssets } from './talk.ts';
+import { copyRegion, openPicture, emptyTimRun, timArm, timLoad, timStep, TIM_TICKS, type Part, type Picture, type TimPorts, type TimRun } from './tim-run.ts';
 
 export type LolCmd =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' }
@@ -24,6 +26,7 @@ export type LolCmd =
   | { kind: 'more' }
   /** answer button 1 to 3; `select` moves the highlight as the arrow keys do */
   | { kind: 'answer'; button?: number }
+  | { kind: 'champion'; n: number }
   | { kind: 'select'; step: 1 | -1 };
 export type LolEvent = { type: 'blocked' } | { type: 'sound'; id: number } | { type: 'note'; text: string } | { type: 'error'; text: string };
 
@@ -38,6 +41,16 @@ export interface LolView {
   shade: [number, number];
   /** the pictures the timed scripts show over the view */
   pictures: Picture[];
+  /** the compass as last drawn (empty until the party has one), and the movement areas of the program's buttons */
+  compass: CompassOp[]; pad: PadButton[];
+  /** the party has the compass: the program then also copies its housing onto the frame */
+  hasCompass: boolean;
+  /** the button function 98 draws: its box, its text and where the text starts */
+  label: { x: number; y: number; w: number; h: number; text: number[]; tx: number; ty: number } | null;
+  /** the champions' names while none is chosen */
+  choose: number[][] | null;
+  /** the dialogue window while a conversation is open, cleared to its colour */
+  textBack: { x: number; y: number; w: number; h: number; colour: number } | null;
   /** parts of a scene picture copied onto the screen (under the animations), and the picture whose colours they have */
   parts: Part[]; palette: string | null;
   /** the text box: the lines to show, whether more follows, the answer buttons while one is asked for */
@@ -61,6 +74,10 @@ export interface LolState {
   /** a script stopped in function 88: which script and where */
   held: Held | null;
   tim: TimRun;
+  /** which of the four champions leads the party; -1 until chosen (any other command takes the first) */
+  champion: number;
+  /** the compass needle and what it last drew (not saved: it settles again) */
+  compass: Compass; compassOps: CompassOp[];
   /** where the pointer was when a click came */
   pointer: { x: number; y: number } | null;
 }
@@ -165,7 +182,7 @@ function timPorts(s: LolState): TimPorts {
   const text = (id: number) => getString(s.g, s.world.text, s.level, id);
   return {
     file: name => s.world.tims?.[name],
-    say: id => say(s.g, s.world.text, s.talk, text(id)),
+    say: id => { const m = named(text(id), [], [partyName(s)]); say(s.g, s.world.text, s.talk, m.line, m.args); },
     clearText: () => { s.talk.lines = []; s.talk.x = 0; s.talk.line = 0; },
     buttons: ids => { s.talk.buttons = ids.length ? { labels: ids.map(id => [...text(id)]), selected: 1 } : null; },
     buttonCount: () => s.talk.buttons?.labels.length ?? 0,
@@ -176,10 +193,18 @@ function timPorts(s: LolState): TimPorts {
   };
 }
 
+/** `2d5f:179b`: table DS:1218 (x / 2, y, padding) places the button right-aligned; its text is string 0x4033 (code) */
+function exitLabel(s: LolState, i: number): LolView['label'] {
+  const [hx, y, pad] = [0, 1, 2].map(k => s.g.ds[0x1218 + 3 * i + k]!) as [number, number, number];
+  const text = getString(s.g, s.world.text, s.level, 0x4033), font = fontOf(s.world.text);
+  const tw = textWidth(font, text, { letter: s.g.u16(0x3624), line: s.g.u16(0x3626) }), x = 2 * hx;
+  return { x: x - pad - tw, y: y - 9, w: pad + tw, h: 9, text: [...text], tx: x - (pad >> 1) - tw + 1, ty: y - 7 };
+}
+
 /** the start and the end of a conversation: the text window changes, and what was drawn over the view goes */
 function scene(s: LolState, on: boolean): void {
   s.g.w16(0x7fd6, on ? s.g.u16(0x7fd6) | 3 : 0);
-  if (!on) { s.tim.pics = {}; s.tim.parts = []; s.tim.palette = null; s.talk.buttons = null; s.talk.lines = []; s.talk.x = 0; s.talk.line = 0; }
+  if (!on) { s.tim.pics = {}; s.tim.parts = []; s.tim.palette = null; s.tim.label = null; s.talk.buttons = null; s.talk.lines = []; s.talk.x = 0; s.talk.line = 0; }
 }
 
 /** script functions 41, 55, 78 to 81, 134 and 135; null for any other */
@@ -198,6 +223,15 @@ function timNative(k: number, s: LolState, e: EmcState, ask: { tim: Held['tim'] 
   if (k === 55) { copyRegion(s.tim, [0, 1, 2, 3, 4, 5, 6, 7].map(i => e.sarg(i))); return 1; }
   if (k === 81) { scene(s, true); return 1; }
   if (k === 82) { scene(s, false); return 1; }        // 2d5f:1645
+  // 25 (2d5f:1135) opens an animation (name, slot, x, y, ?, flags); 27 frees it (the picture stays, as above)
+  if (k === 25) { openPicture(s.tim, timPorts(s), e.arg(1), `${scriptText(s, e.arg(0)).toUpperCase()}.WSA`, e.sarg(2), e.sarg(3), e.arg(5)); return 1; }
+  if (k === 27) return 1;
+  // 98 (2d5f:179b) draws the button that says how to leave
+  if (k === 98) { s.tim.label = e.arg(0); return 1; }
+  // 122 (0fbe:24e9): a spoken line with its text (no speech in the remake); 34 (0fbe:0aa2): the text window cleared
+  if (k === 122) { timPorts(s).say(e.arg(0)); return 1; }
+  if (k === 34) { timPorts(s).clearText(); return 1; }
+  if (k === 89) return 1;                                // lets go of a timed script's picture buffer (hyp): nothing to do
   if (k === 134) return 1;                               // the script the click handler of 13e8:0200 runs
   if (k === 135) { timArm(s.tim, timPorts(s), e.arg(0)); return 1; }
   return null;
@@ -218,7 +252,7 @@ function runFunction(s: LolState, e: EmcState, what: string, ini = false): void 
         if (LOADING.has(k)) return 0;
         const timed = timNative(k, s, state, ask);
         if (timed !== null) return timed;
-        const text = textNative(k, state, s.g, s.world.text, s.talk, s.level, id => s.events.push({ type: 'sound', id }));
+        const text = textNative(k, state, s.g, s.world.text, s.talk, s.level, id => s.events.push({ type: 'sound', id }), [partyName(s)]);
         if (text !== null) return text;
         s.missing[k] = (s.missing[k] ?? 0) + 1;
         const info = NATIVE_INFO[k];
@@ -359,7 +393,7 @@ function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
   const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, missing: {}, told: new Set(), kept: {}, pending: null,
-    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, tim: emptyTimRun(), pointer: null };
+    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null };
   return st;
 }
 
@@ -370,6 +404,14 @@ const SAVED: [number, number][] = [[L.blocks, 0x2800], [0x804c, 0x100], [L.party
   [GLOBALS, 32], [0x81d8, 0x30], [0x20d7, 2], [0x4ee0, 4 * 0xb5],
   // the wall tables, and the decorations' slots, pictures and counts (a level script may load more)
   [0x531e, 0xf0], [0x5412, 0x640 + 0x48 * 64], [0x4b46, 4]];
+
+const partyName = (s: LolState): Uint8Array => champions(s.world.exe)[Math.max(0, s.champion)]!;
+
+/** where the remake lists the champions, inside the text window's ground */
+export function championRow(x: number, y: number): number {
+  const i = Math.floor((y - 133) / 9);
+  return x >= 112 && x < 288 && i >= 0 && i < 4 ? i : -1;
+}
 
 export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorld, 'decos' | 'vmps' | 'text' | 'tims'>): Engine<LolWorld, LolState, LolCmd, LolEvent, LolView> {
   return {
@@ -397,6 +439,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         s.g.w16(L.party, b); s.g.w16(L.dir, d);
         note(s, 'The party stands on a square the remake chose.');
       }
+      note(s, 'Click a champion\'s name; going on without doing so takes the first.');
       return s;
     },
     step(s, cmds) {
@@ -404,7 +447,19 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       if (s.tick > 0) s.events = [];
       s.tick++;
       try {
-        for (const c of cmds) {
+        for (const given of cmds) {
+          let c = given;
+          if (s.champion < 0) {
+            // the choice the program gets from its opening (made there by a picture; here by a line of the remake)
+            const row = c.kind === 'click' && c.at ? championRow(c.at.x, c.at.y) : c.kind === 'champion' ? c.n : -1;
+            if (c.kind === 'click' || c.kind === 'champion') { if (row >= 0) s.champion = row; continue; }
+            s.champion = 0;
+          }
+          // a click on one of the program's movement areas is that move (not while text or a conversation waits)
+          if (c.kind === 'click' && c.at && !s.talk.pages.length && !s.held && !(s.g.u16(0x7fd6) & 2)) {
+            const b = padAt(padButtons(s.world.exe), c.at.x, c.at.y);
+            if (b) c = b.move === 'turnLeft' || b.move === 'turnRight' ? { kind: 'turn', dir: b.move === 'turnLeft' ? 'left' : 'right' } : { kind: 'move', dir: b.move };
+          }
           if (s.talk.pages.length) {                     // the reader has not read on yet: nothing else happens
             if (c.kind === 'more' || c.kind === 'click') s.talk.pages.shift();
           } else if (s.held) {
@@ -424,11 +479,11 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
               if (i >= 0) answer(i + 1);
             }
           } else if (s.g.u16(0x7fd6) & 2 && s.tim.parts.length) {
-            // a conversation left on the screen after its script (a shop): its own choices are not ported, so any
-            // command leaves it (the remake's addition)
+            // a shop left on the screen: how the program takes its choices is not known, so any command leaves
+            // (the remake's addition; a click on the drawn button is one)
             scene(s, false);
-            note(s, 'What this scene offers is not ported yet: you step away.');
-          } else if (c.kind === 'more' || c.kind === 'answer' || c.kind === 'select') continue;
+            note(s, 'Buying waits for items: you step away.');
+          } else if (c.kind === 'more' || c.kind === 'answer' || c.kind === 'select' || c.kind === 'champion') continue;
           else if (c.kind === 'move') s.g.step(c.dir, BUTTON);
           else if (c.kind === 'turn') s.g.turn(c.dir, BUTTON);
           else if (c.kind === 'click') { s.pointer = c.at ?? null; s.g.clickAhead(); s.pointer = null; }
@@ -439,6 +494,10 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
             s.events.push({ type: 'note', text: `Level ${next.level} (jumped to: the remake's own key).` });
           }
         }
+        const ops = swingCompass(s.compass, {
+          flags: s.g.u16(0x806a), window: s.g.u16(0x7fd6), facing: s.g.u16(L.dir) & 3, now: s.tick * TIM_TICKS, language: 0, needle: needleTable(s.world.exe),
+        });
+        if (ops.length) s.compassOps = ops;
         const tim = s.held?.tim;
         if (tim && !s.talk.pages.length) {               // the printer holds the script while there is more to read
           s.tim.now += TIM_TICKS;
@@ -468,7 +527,11 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       draw.scene();
       return {
         level: s.level, wallSet: set, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
-        tiles: tileLayers(g.ds), ops: draw.ops, pictures: Object.values(s.tim.pics).filter(p => p.frame >= 0), parts: s.tim.parts.slice(), palette: s.tim.palette, shapes: s.shapes.slice(), shade: s.shade,
+        tiles: tileLayers(g.ds), ops: draw.ops, compass: g.u16(0x806a) & 0x4000 ? s.compassOps.slice() : [], pad: padButtons(exe), hasCompass: !!(g.u16(0x806a) & 0x4000),
+        label: s.tim.label === null ? null : exitLabel(s, s.tim.label),
+        choose: s.champion < 0 ? champions(exe).map(n => [...n]) : null,
+        textBack: g.u16(0x7fd6) & 2 && (s.talk.lines.length || s.talk.pages.length || s.talk.buttons) ? { ...windowOf(g, 4), colour: windowOf(g, 4).bg } : null,
+        pictures: Object.values(s.tim.pics).filter(p => p.frame >= 0), parts: s.tim.parts.slice(), palette: s.tim.palette, shapes: s.shapes.slice(), shade: s.shade,
         box: {
           lines: s.talk.pages[0] ?? s.talk.lines, more: s.talk.pages.length > 0, waiting: !!s.held,
           colours: [...exe.subarray(0x3800 + 0x1e07 * 16 + 0xe, 0x3800 + 0x1e07 * 16 + 0x1e)],
@@ -479,12 +542,12 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 4, talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
+        v: 4, champion: s.champion, talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
     restore(world, bytes) {
-      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number] };
+      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number };
       if (j.v !== 3 && j.v !== 4) throw new Error('not a save of this version');
       const s = makeState(world);
       loadLevel(s, j.level);
@@ -495,6 +558,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       s.g.fs.set(unb64(j.door), 0x58a);
       // loading the level above ran its set-up scripts again: their text is dropped, the saved box put back
       s.talk = j.talk ?? emptyTalk(); s.held = j.held ?? null; s.tim = j.tim ?? emptyTimRun(); s.shade = j.shade ?? s.shade;
+      s.champion = j.champion ?? 0;
       s.events = [];
       return s;
     },

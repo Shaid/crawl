@@ -114,7 +114,14 @@ thing behind a door showing over the right jamb (the window is in steps of 8 pix
   the background, 1 the letter); 0 is not painted. `1f6c:0006`, harness, 220 made-up fonts.
 - Printer (`14b3:0284`, `0731`, `062d`; window set up by `14b3:0122`): breaks at the last space that fits, `\r` ends a
   line, a full box scrolls and waits first when DS:3644 is set, keeping room for DS:284f characters. Harness, 600
-  made-up texts in made-up windows. Other control codes than `\r`, form feed, `%d` and `%s` are not ported.
+  made-up texts in made-up windows.
+- Control codes (**harness**, same 600 texts): `\r` (13), form feed (12), tab (9: what is pending goes out, then column
+  `((c + 8) & ~7) - 1`, kept in DS:ab49 and zeroed when a line wraps) and 27 (the glyph 0x7f above the next byte); 3 and
+  other unlisted low codes are glyphs. Not ported, none in the levels' text: 1, 2, 6, 19, 24, 25, 29 (colours, cursor,
+  pause).
+- `%n` in a level string (`130a:07be`, **code**): the argument is a party member's place; the member's name is printed
+  (`remake/talk.ts` `named`). Function 94 passes no arguments; the remake takes the first member (**hyp**). No
+  speaker's name is printed otherwise: the speaker is shown by picture.
 - Function 94 (speaker, ?, string), 111 (type, string, sound, seven values; colour DS:21db + type, sound DS:21d6 +
   type) and 69 (number of buttons, three strings) as read from the code. The text window is 3, or 4 when DS:7fd6 bit 1
   is set; the buttons are 74 x 9 along the bottom of window 5 (`13e8:0903`, harness).
@@ -122,8 +129,7 @@ thing behind a door showing over the right jamb (the window is in steps of 8 pix
   script at the call (its stack and position, in the save) and hands the number back.
 
 The remake's own: screenfuls wait in a queue instead of stopping the script, a new line starts after a spoken one, the
-button's frame and fill, keys 1 to 3. The speaker's name, speech, portraits and palette changes are left out. A line
-asked for by a timed script (`.TIM`, functions 78 to 80) does not appear yet.
+button's frame and fill, keys 1 to 3. Speech, portraits and palette changes are left out.
 
 ### 4.3 Timed scripts and conversations (2026-12-27)
 
@@ -141,9 +147,34 @@ colours sets them for the screen (**code**; rendered correctly for six scenes of
 
 Script functions (**code**): 41 `0fbe:0c8a` loads a scene picture into the hidden page; 55 `0fbe:1126` copies a part
 of a page; 78 / 79 / 80 load, run (argument 2: until the end) and release a timed script; 81 / 82 `2d5f:160a` / `1645`
-open and close a conversation (DS:7fd6 bits 1, 2); 135 `0fbe:28cc` arms its buttons; 134 is not ported. In the engine
-(`remake/tim-run.ts`) a pass is made each 50 ms (3 game ticks, **hyp** that delays are 60 Hz ticks). The copies keep
-no pixels (**hyp**). A shop left on screen is closed by the next command (the remake's addition).
+open and close a conversation (DS:7fd6 bits 1, 2); 135 `0fbe:28cc` arms its buttons. 25 `2d5f:1135` opens an animation,
+27 `2d5f:11e8` frees it, 98 `2d5f:179b` draws the button saying how to leave (place from table DS:1218, text string
+0x4033), 122 `0fbe:24e9` speaks a line with its text, 34 `0fbe:0aa2` clears the text window (all **code**); 89
+`0fbe:1ad1` lets go of a picture buffer (**hyp**, nothing done). 134 `0fbe:28b5` notes a timed script in DS:4be0 for the
+click handler `13e8:0200`, which runs the level script with flag 0x40: not ported. In the engine (`remake/tim-run.ts`)
+a pass is made each 50 ms: 3 ticks of the 60 Hz clock the delays count (§5, **code**). The copies keep no pixels
+(**hyp**). How a shop's choices are taken is not ported: any command leaves a shop (the remake's addition).
+
+### 4.4 The play screen (2026-12-27)
+
+- Picture `PLAYFLD.CPS`; the unit `2d2c` draws over it (**code**). With DS:806a & 0x4000 (the compass) the housing is
+  copied from x = 112 (English), 152 or 224, y = 32, to (288, 0), 32 x 32.
+- Compass (`compass.ts`; **harness**, `rules_oracle/compass.py`, 3,000 made-up states): draw and swing of unit `2cda`
+  (+0x1e6d, +0x1fcb). Dial = `GAMESHP.SHP` shape 22 + language at (294, 3); needle = one of 32 entries at rel
+  24dc:0104 (shape, dx, dy, flags), shadow at (298 + dx, 9 + dy), needle at (299 + dx, 8 + dy). The needle springs to
+  `facing << 6` every 3 ticks. The remake darkens the shadow its own way (**hyp**).
+- Click areas (`frame.ts`; records read from the user's program, **code**): 22-byte records at rel 2568:0000, the play
+  screen's list at 25eb:0000; callbacks in segment 09aa are the six moves (pad at x 11 to 75, y 131 to 169, and six
+  strips of the view). A new game has no compass.
+- The remake's own: its level and facing note in the top left corner, the fill behind a conversation (**hyp**).
+
+### 4.5 The champion (2026-12-27)
+
+Nine 0x82-byte templates at rel 2656:0000 (name +2, face +0xd, id +0xe); the party is four such records at
+2803:362d (bit 0 of +0: present). The new game (`2d2c:135f`, **code**) takes a number 0 to 3 from the command line and
+adds template id -9, -1, -8 or -5. The remake lists the four names (read from the user's program) until one is clicked;
+any other command takes the first. It writes no character record yet. DS:4ee0 (stride 0xb5) is not the characters: its
+writers (`2d5f` +0x953 to +0xdc6, `057f:0437`) open and close animation slots.
 
 ## 5. Clocks
 
@@ -199,8 +230,8 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 73 | `0fbe:181b` | 204 | 3 | make an item and put it in the empty hand | code |
 | 55 | `0fbe:1126` | 200 | 3 | copy a rectangle of the screen | code |
 | 148 | `2d2c:00b6` | 199 | 4 | load a named file (067a:084d) | hyp |
-| 25 | `2d5f:00d9` | 175 | 0 | text or speech over a picture (2d5f:1135) | hyp |
-| 98 | `2d5f:0106` | 174 | 0 | a picture effect on the screen | hyp |
+| 25 | `2d5f:00d9` | 175 | 0 | open an animation in a slot (2d5f:1135) | code |
+| 98 | `2d5f:0106` | 174 | 0 | draw the button that says how to leave | code |
 | 35 | `0fbe:0b0f` | 173 | 0 | set the eight words of one of a character's entries (16 bytes each, from +0x15) | harness, ported |
 | 111 | `0fbe:1fa0` | 131 | 8 | print a message | code |
 | 99 | `0fbe:1df1` | 134 | 0 | sound or music call | hyp |
@@ -215,7 +246,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 80 | `0fbe:19e1` | 89 | 0 | release a timed animation script | code |
 | 117 | `0fbe:22fb` | 89 | 0 | - | open |
 | 4 | `0fbe:0168` | 85 | 0 | one of the pad and interface actions (step, turn) by number | code |
-| 34 | `0fbe:0aa2` | 85 | 0 | - | open |
+| 34 | `0fbe:0aa2` | 85 | 0 | clear the text window | code |
 | 2 | `0fbe:014b` | 80 | 0 | redraw the view | code |
 | 12 | `0fbe:0322` | 68 | 12 | delete the item in hand | code |
 | 63 | `2d2c:00a7` | 78 | 1 | - | open |
@@ -229,7 +260,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 103 | `0fbe:1e6c` | 67 | 0 | - | open |
 | 65 | `0fbe:155a` | 55 | 11 | - | open |
 | 57 | `0fbe:11cb` | 58 | 6 | - | open |
-| 122 | `0fbe:24e9` | 60 | 0 | - | open |
+| 122 | `0fbe:24e9` | 60 | 0 | a spoken line with its text | code |
 | 72 | `0fbe:17d9` | 59 | 0 | - | open |
 | 96 | `0fbe:1a93` | 57 | 0 | - | open |
 | 114 | `0fbe:2188` | 54 | 3 | - | open |
@@ -241,7 +272,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 95 | `0fbe:1cea` | 40 | 2 | - | open |
 | 139 | `2d5f:0098` | 42 | 0 | - | open |
 | 70 | `0fbe:1784` | 40 | 1 | - | open |
-| 89 | `0fbe:1ad1` | 41 | 0 | - | open |
+| 89 | `0fbe:1ad1` | 41 | 0 | let go of a picture buffer | hyp |
 | 138 | `2d5f:0093` | 40 | 0 | - | open |
 | 107 | `2d2c:00c5` | 39 | 0 | - | open |
 | 146 | `2d5f:00bb` | 37 | 0 | - | open |

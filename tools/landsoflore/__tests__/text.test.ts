@@ -11,7 +11,7 @@ type Op = (string | number)[];
 interface Vectors {
   unpack: { firsts: string; seconds: string; raw: string; out: string }[];
   draw: { font: string; letter: number; line: number; text: string; colours: string; x: number; y: number; fg: number; bg: number; n: number; r: string }[];
-  print: { height: number; maxWidth: number; widths: string; letter: number; line: number; win: number[]; asks: boolean; more: number; text: string; ops: Op[]; end: number[] }[];
+  print: { height: number; maxWidth: number; widths: string; letter: number; line: number; win: number[]; asks: boolean; more: number; col: number; text: string; ops: Op[]; end: number[] }[];
   buttons: { win: number[]; n: number; step: number; y: number; x: number }[];
 }
 
@@ -38,6 +38,7 @@ describe.skipIf(!existsSync(path))('Lands of Lore text against the program', () 
     const font = { height: c.height, maxWidth: c.maxWidth, width: (ch: number) => widths[ch] ?? 0 } as Font;
     const [x, y, w, h, fg, bg, curX, curLine] = c.win as [number, number, number, number, number, number, number, number];
     const p = openPrinter({ x, y, w, h, fg, bg, curX: curX + extra, curLine }, font, { letter: c.letter, line: c.line }, c.asks, c.more);
+    p.col = c.col;
     const ops = printText(p, hex(c.text)).map(o => o.op === 'print'
       ? ['print', Buffer.from(o.text).toString('hex'), o.x & 0xffff, o.y & 0xffff, o.fg, o.bg] : [o.op]);
     return { ops, end: [p.x & 0xffff, p.line] };
