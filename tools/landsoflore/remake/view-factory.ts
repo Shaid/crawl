@@ -126,6 +126,21 @@ export function composePanels(screen: Uint8Array, panels: LolView['panels'], fac
   }
 }
 
+const WHOLE: Window = { x: 0, y: 0, w: SCREEN_W / 8, h: SCREEN_H };
+
+export function composeThing(screen: Uint8Array, icons: BlitShape[], n: number, x: number, y: number): void {
+  const s = icons[n];
+  if (s) drawShape(screen, s, x, y, WHOLE, false, null, 0x100, 0x100);
+}
+
+/** the inventory row (`0c59` +0x55): the place's ground, every other one mirrored, and the thing in it */
+export function composeRow(screen: Uint8Array, row: LolView['row'], shapes: BlitShape[], icons: BlitShape[]): void {
+  for (const p of row) {
+    if (shapes[4]) drawShape(screen, shapes[4], p.x, 179, WHOLE, p.mirror, null, 0x100, 0x100);
+    if (p.icon) composeThing(screen, icons, p.icon, p.x + 1, 180);
+  }
+}
+
 /** the text window and its buttons on a 320 x 200 screen; the button's own frame and fill are ours */
 export function composeBox(box: LolView['box'], font: Font, label: LolView['label'] = null, choose: LolView['choose'] = null): Uint8Array {
   const screen = new Uint8Array(SCREEN_W * SCREEN_H);
@@ -162,7 +177,8 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   const fj = await get<{ pixels: string; shapes: { w: number; h: number; t?: string; d: string }[] }>('frame.json');
   const bytes = (d: string) => Uint8Array.from(atob(d), ch => ch.charCodeAt(0));
   const shape = (q: ShapeJson): BlitShape => ({ width: q.w, height: q.h, table: q.t === undefined ? null : bytes(q.t), data: bytes(q.d) });
-  const faces = (await get<PartyJson>('party.json')).faces.map(f => f.map(shape));
+  const pj = await get<PartyJson>('party.json');
+  const faces = pj.faces.map(f => f.map(shape)), icons = pj.icons.map(shape);
   const frame: Frame = { pixels: bytes(fj.pixels), shapes: fj.shapes.map(shape) };
   const sets = new Map<string, Paint | null>();
   const files = parseFiles(await get('tim.json')), wsas = new Map<string, Wsa>();
@@ -182,6 +198,7 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   let pad: LolView['pad'] = [];
   let out: LolView['label'] = null;
   let choosing = false;
+  const mouse = { x: 160, y: 100 };
   let reading = false;                                   // text or buttons wait: a click anywhere counts
   return {
     render(view) {
@@ -207,11 +224,20 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
       c.drawImage(small, AT.x * k, AT.y * k, W * k, H * k);
       const screen = composeFrame(v, frame);
       composePanels(screen, v.panels, faces, frame.shapes, font);
+      composeRow(screen, v.row, frame.shapes, icons);
       const fimg = pc.createImageData(320, 200);
       for (let i = 0; i < screen.length; i++) if (!(i % 320 >= AT.x && i % 320 < AT.x + W && i < 320 * H)) fimg.data.set([...colour(screen[i]!), 255], 4 * i);
       pc.putImageData(fimg, 0, 0);
       c.drawImage(panel, 0, 0, 320 * k, 200 * k);
       c.drawImage(small, AT.x * k, AT.y * k, W * k, H * k);
+      // the thing in the hand goes with the pointer, over everything, as the program's pointer does (hot spot ours)
+      if (v.hand) {
+        const held = new Uint8Array(320 * 200), himg = pc.createImageData(320, 200);
+        composeThing(held, icons, v.hand, mouse.x - 10, mouse.y - 10);
+        for (let i = 0; i < held.length; i++) if (held[i]) himg.data.set([...colour(held[i]!), 255], 4 * i);
+        pc.putImageData(himg, 0, 0);
+        c.drawImage(panel, 0, 0, 320 * k, 200 * k);
+      }
       // the remake's own note of where one is; the program shows only the compass, once found
       c.fillStyle = '#ccc';
       c.textBaseline = 'top';
@@ -236,7 +262,8 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
     },
     pointer(e) {
       const k = ctx.canvas.width / 320, x = Math.floor(e.x / k), y = Math.floor(e.y / k);
-      if (e.type === 'down' && (reading || choosing || padAt(pad, x, y) || (out && x >= out.x && x < out.x + out.w && y >= out.y && y < out.y + out.h) || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y } });
+      mouse.x = x; mouse.y = y;
+      if (e.type === 'down' && (reading || choosing || padAt(pad, x, y) || y >= 179 || (out && x >= out.x && x < out.x + out.w && y >= out.y && y < out.y + out.h) || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y } });
     },
     dispose() {},
   };

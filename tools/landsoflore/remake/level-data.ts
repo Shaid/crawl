@@ -34,7 +34,7 @@ export const parseFiles = (j: Record<string, string>): Record<string, Uint8Array
 
 /** everything the engine reads besides the user's program */
 export interface ShapeJson { w: number; h: number; t?: string; d: string }
-export interface PartyJson { faces: ShapeJson[][]; /** base64: the program's start-up script */ onetime: string }
+export interface PartyJson { faces: ShapeJson[][]; icons: ShapeJson[]; /** base64: the program's start-up script */ onetime: string }
 
 export async function loadAssets(json: <T>(path: string) => Promise<T | null | undefined>) {
   const lj = await json<LevelsJson>('levels.json'), dj = await json<DecoJson>('deco.json');

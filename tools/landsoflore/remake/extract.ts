@@ -79,6 +79,8 @@ const shape = (s: ReturnType<typeof decodeShp>[number]) => ({ w: s.width, h: s.h
 // the champions' face pictures, and the script that sets up the kinds of item
 writeFileSync(join(out, 'party.json'), JSON.stringify({
   faces: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => decodeShp(general.get(`FACE0${i}.SHP`)!).map(shape)),
+  // the pictures of things, as the inventory row and the pointer show them
+  icons: decodeShp(pak('STARTUP.PAK').get('ITEMICN.SHP')!).map(shape),
   onetime: b64(pak('STARTUP.PAK').get('ONETIME.INF')!),
 }));
 // the play screen's picture, and the compass shapes of GAMESHP.SHP (22..33: a dial per language, nine needles)

@@ -183,6 +183,17 @@ names a kind, an item is made (`07bc:012d`) and its number written back. `2d46:0
 `ONETIME.INF` function 0 with script functions 13 and 14 (13 bytes each, **code**). The new game's other set-up writes
 of `2d2c:135f` are not applied.
 
+**Hand and inventory row** (`tools/landsoflore/inventory.ts`; **harness** `rules_oracle/items.py`, 1,200 made-up cases).
+The hand is DS:8048, the row 48 item numbers at DS:7fe6, the first of the nine shown DS:8046. `0845:0acf` sets the hand
+(a kind with flag 0x80 runs its script with 0x400 first; unless DS:806a & 0x200 a line, string 0x403e, names the thing).
+A click on a place (`0c59` +0x15f) changes hand and place over; kinds 0x119 and 0xdc together make 0x118. The arrows
+(+0xef) step by one, by nine with the button flag 0x1000. Places are drawn at y = 179 from x = 106, 21 apart, ground =
+`GAMESHP` 4, mirrored at even places, the thing from `ITEMICN.SHP` (`0845:0c08`: picture = kind byte 2, plus the item's
+low flags less 1 for kinds with 0x200). Script functions 12 (the held thing is gone), 15 (make), 73 (make into the
+empty hand) and 18 (18 properties of an item) are ported. The click areas are records 50-58, 60, 61 (**code**).
+Picking up from the view (`0ca0:07e9`) reads the item under the pointer from a picture page the view's drawer writes,
+so it needs the drawing of items first; putting down is `0ca0:08af` (records 45-48).
+
 **Panel** (`0a21:022b` with `00ec`, `000b`, `0845:00ac`; **harness**, 1,800 made-up members): 66 x 34 at y = 143, x from
 `0a21:0a0c` (one member: 167). Face = `FACEnn.SHP` frame from +0x10, forced to 1 by flags 0x1108, 14 further on at half
 hit points or less; two bars (magic +0x3d / +0x3f, hit points +0x39 / +0x3b, the second one changing colour at a half
@@ -238,11 +249,11 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 56 | `0fbe:1239` | 307 | 1 | place a monster | hyp |
 | 14 | `2d50:0043` | 0 | 285 | - | open |
 | 28 | `0fbe:0a4a` | 274 | 5 | the party's direction | harness, ported |
-| 18 | `0fbe:04a8` | 199 | 60 | a property of an item | code |
+| 18 | `0fbe:04a8` | 199 | 60 | a property of an item | harness, ported |
 | 17 | `0fbe:03fc` | 228 | 0 | make an item and put it into the level | code |
 | 83 | `0fbe:1a1d` | 211 | 0 | the item in hand | harness, ported |
 | 26 | `0fbe:08cb` | 209 | 0 | animate a character's portrait | hyp |
-| 73 | `0fbe:181b` | 204 | 3 | make an item and put it in the empty hand | code |
+| 73 | `0fbe:181b` | 204 | 3 | make an item and put it in the empty hand | harness, ported |
 | 55 | `0fbe:1126` | 200 | 3 | copy a rectangle of the screen | code |
 | 148 | `2d2c:00b6` | 199 | 4 | load a named file (067a:084d) | hyp |
 | 25 | `2d5f:00d9` | 175 | 0 | open an animation in a slot (2d5f:1135) | code |
@@ -254,7 +265,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 27 | `2d5f:00de` | 121 | 0 | free a loaded animation | code |
 | 100 | `0fbe:1e0e` | 121 | 0 | sound or music call | hyp |
 | 49 | `0fbe:0f94` | 111 | 0 | open or shut the door of a block | harness, ported |
-| 15 | `0fbe:0341` | 108 | 2 | make an item | code |
+| 15 | `0fbe:0341` | 108 | 2 | make an item | harness, ported |
 | 69 | `0fbe:170f` | 103 | 0 | set up to three answer buttons | code |
 | 6 | `0fbe:0273` | 90 | 2 | wait a number of ticks | code |
 | 78 | `0fbe:1910` | 91 | 0 | load a timed animation script (.TIM) | code |
@@ -263,7 +274,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 4 | `0fbe:0168` | 85 | 0 | one of the pad and interface actions (step, turn) by number | code |
 | 34 | `0fbe:0aa2` | 85 | 0 | clear the text window | code |
 | 2 | `0fbe:014b` | 80 | 0 | redraw the view | code |
-| 12 | `0fbe:0322` | 68 | 12 | delete the item in hand | code |
+| 12 | `0fbe:0322` | 68 | 12 | delete the item in hand | harness, ported |
 | 63 | `2d2c:00a7` | 78 | 1 | - | open |
 | 11 | `2d2c:0093` | 76 | 1 | - | open |
 | 79 | `0fbe:19ad` | 77 | 0 | run a timed animation script | hyp |

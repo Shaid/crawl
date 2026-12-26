@@ -41,12 +41,12 @@ export function clearItems(g: PartyMemory): void {
 }
 
 /** a new item of a kind, in no place yet; 0 when no record is free (the program then drops a far one: not ported) */
-export function makeItem(g: PartyMemory, kind: number, flags = 0): number {
+export function makeItem(g: PartyMemory, kind: number, flags = 0, more = 0): number {
   for (let i = 1; i < ITEM_COUNT; i++) {
     const at = ITEMS + i * ITEM;
     if (!(word(g.fs, at + 0x0e) & 0x8000)) continue;
     g.fs.fill(0, at, at + ITEM);
-    put(g.fs, at + 0x0c, kind); put(g.fs, at + 0x0e, flags & 0x1fff); g.fs[at + 0x0b] = 0xff;
+    put(g.fs, at + 0x0c, kind); put(g.fs, at + 0x0e, (flags & 0x1fff) | more); g.fs[at + 0x0b] = 0xff;
     return i;
   }
   return 0;

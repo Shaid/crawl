@@ -2,8 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { padAt, padButtons } from '../frame.ts';
-import { ITEMS, partySize, record } from '../party.ts';
+import { padAt, padButtons, rowButtons } from '../frame.ts';
+import { HAND, ROW } from '../inventory.ts';
+import { ITEMS, makeItem, partySize, record } from '../party.ts';
 import { makeLolEngine, championRow, type LolState, type LolView } from '../remake/engine.ts';
 import { loadAssets } from '../remake/level-data.ts';
 import { champions, named } from '../remake/talk.ts';
@@ -80,5 +81,28 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore play fra
       expect(panel.ops.filter(o => o.op === 'face' || o.op === 'shape').length).toBeGreaterThan(2);
       expect((engine.view(engine.restore(world, engine.save(s))) as LolView).panels).toEqual([panel]);
     }
+  });
+
+  it('the inventory row by its own areas: a thing goes from the hand to a place and back, and is saved', async () => {
+    const { engine, world } = await setup();
+    const s = engine.newGame(world, 3) as LolState;
+    engine.step(s, [{ kind: 'champion', n: 0 }]);
+    const areas = rowButtons(world.exe);
+    expect(areas.map(a => a.place)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, null, null]);
+    const item = makeItem(s.g, 5);
+    s.g.w16(HAND, item);
+    const click = (i: number) => engine.step(s, [{ kind: 'click', at: { x: areas[i]!.x + 3, y: areas[i]!.y + 3 } }]);
+    click(2);
+    expect([s.g.u16(HAND), s.g.u16(ROW + 4)]).toEqual([0, item]);
+    expect((engine.view(s) as LolView).row[2]!.icon).toBeGreaterThan(0);
+    // the right arrow moves the row one on, so the thing stands one place further left
+    click(10);
+    expect((engine.view(s) as LolView).row[1]!.icon).toBeGreaterThan(0);
+    const t = engine.restore(world, engine.save(s)) as LolState;
+    expect((engine.view(t) as LolView).row).toEqual((engine.view(s) as LolView).row);
+    click(1);
+    expect(s.g.u16(HAND)).toBe(item);
+    expect((engine.view(s) as LolView).hand).toBeGreaterThan(0);
+    expect((engine.view(engine.restore(world, engine.save(s))) as LolView).hand).toBe((engine.view(s) as LolView).hand);
   });
 });

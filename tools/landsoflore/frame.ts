@@ -26,6 +26,21 @@ export function padButtons(exe: Uint8Array): PadButton[] {
   throw new Error('padButtons: the button list does not end');
 }
 
+/** the inventory row's areas: records 50..58 its nine places, 60 and 61 the arrows (code) */
+export interface RowButton { x: number; y: number; w: number; h: number; place: number | null; step: number }
+
+export function rowButtons(exe: Uint8Array): RowButton[] {
+  const record = (id: number, i: number) => {
+    const at = HEADER + 0x2568 * 16 + 22 * id + 2 * i;
+    return exe[at]! | (exe[at + 1]! << 8);
+  };
+  return [50, 51, 52, 53, 54, 55, 56, 57, 58, 60, 61].map(id => ({
+    x: record(id, 5), y: record(id, 6), w: record(id, 7), h: record(id, 8),
+    place: id < 60 ? id - 50 : null, step: id === 60 ? -1 : id === 61 ? 1 : 0,
+  }));
+}
+export const rowAt = (row: RowButton[], x: number, y: number) => row.find(b => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h);
+
 export const padAt = (pad: PadButton[], x: number, y: number) => pad.find(b => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h);
 
 export function needleTable(exe: Uint8Array): (i: number) => { shape: number; dx: number; dy: number; flags: number } {
