@@ -934,13 +934,75 @@ The walker's step tables, region first-colours and `LVLnn.TMP` loader were first
   All 14 `LVLnn.TMP` files: exactly slots 1000..1999 in order, `size==0` iff class free, record walk ends at EOF (14/14; 2,144 live objects). `parse_lvl_tmp` was rewritten from this layout: `levels.json` is **byte-identical** (sha256 `4c30c024...`) to the previous output, and 28,696 walker frames (every open cell x 4 facings, 14 levels, engine composite hashed) are identical to the pre-swap render. Unverified: the walker's relink of placed objects into the `lvlobj` cell chains (engine.ts `placeObjects`) is its own stand-in for the restore handlers' work, not game-verified.
 - Remaining ThirdEye cross-check mentions live in `scripts/eotb3lib/*.py` (resource/bitmap/CPS/palette-region readers), outside this change.
 
+## 11. The shipped interpreter (2026-12-26)
+
+`EYE.BAT` runs `AESOP.EXE` (a memory check), which starts `INTERP.EXE` under DOS/4GW: "AESOP/32 Runtime Host
+Interpreter V1.00", a Watcom LE image, not packed (object 1 code at 0x10000, object 2 data at 0x30000; loader with
+fixups: `tools/eotb3/vm_oracle/le.py`). Addresses below are these virtual addresses. No interpreter source was read for
+this section.
+
+### 11.1 The core (0x1c2f4)
+
+`core(object, message, vector)`; one byte per opcode, jump table of 256 at 0x1d0d8 (88 real entries). Value slots are
+32 bits on a stack that grows down. **harness** (`vm_oracle/harness.py` runs the core on made-up classes;
+`gen_vectors.py`, 726 cases, 87 of 88 opcodes, BRK missed; `tools/aesop/vm.ts` agrees on all, after 463 differences
+before the fixes):
+
+| Behaviour | Note |
+|---|---|
+| `DIV`, `MOD` | the dividend is zero-extended to 64 bits, then a signed divide: a negative one reads as 2^32 + a; quotient out of range or zero divisor faults |
+| `SHL`, `SHR` | count taken modulo 32 |
+| `AIM` | unsigned 16 x 16 multiply, high half dropped; `AIS` shifts the 16-bit index in 32 bits |
+| array indices | auto and code tables: signed 16-bit; static and extern arrays: unsigned 16-bit |
+| extern object | low 16 bits of the slot; `SXAS` stores the array index in the slot's high word (so accesses nest) |
+| `LEXA` | ignores the array index |
+| `SEND` | object with low word 0xFFFF, absent object or unhandled message: -1 |
+| `PASS` | with no inherited handler nothing is popped: the last argument stays on top |
+| `END` inside a procedure | ends the whole handler (code) |
+| parameters inside a procedure | would read the caller's stack (code; the generator avoids it) |
+
+Not covered: the loader that builds the class tables (inheritance order, static layout, import binding), and locals
+that are read before they are written (zero in our VM).
+
+### 11.2 Runtime functions
+
+Special resource 3 maps each name to a byte offset into the native table at 0x30d00 (133 entries, plus
+`send_message` / `pass_message`, which compile to `SEND` / `PASS`). Natives are cdecl `f(argc, a1, ...)`.
+Table with sites and state: `docs/eotb3/remake-plan.md`.
+
+### 11.3 Events (0x15160 to 0x15af0): harness (`vm_oracle/events.py`, 400 cases, 2,190 deliveries)
+
+- Queue: ring of 128 records `{type, owner, parameter}` of 12 bytes at 0x36d30; a full ring loses the oldest.
+  `post_event(owner, type, parameter)`, `flush_event_queue(owner, type, parameter)` (-1 is any).
+- Requests: 768 records of 24 bytes at 0x37730, one list per event type (heads at 0x37330; type 0 holds the free ones),
+  appended at the tail. `notify(client, message, type, parameter)`, `cancel` with the same four (-1 is any; for type 1
+  the parameter test is "at least").
+- `dispatch_event`: takes the oldest; a type 1..31 event goes to the back while one of type 32..255 waits. Each request
+  whose parameter is -1, equals the event's (type 1: is at most it) gets `message(parameter, owner)`. The test uses the
+  event's own parameter, the two arguments come from globals that a nested dispatch overwrites.
+- Types posted by the input code (code): 1 timer, 2 pointer moved, 3 / 4 pointer enters / leaves a window, 5..16 button
+  changes (global and per window), 17 key (ASCII, or the BIOS word for keys without one).
+
+### 11.4 Objects and files (code)
+
+- Boot: the program named on the command line is created as object 2000 and sent `create` (0); its handler is the whole
+  game and returns only to quit. `create_program(-1, class)` takes a free slot of 2000..2047.
+- `destroy_object`: message 1, then the object's requests and windows go.
+- `load_range` (0x137d0): per slot, a record with class -1 destroys the object; another class replaces it; a new object
+  is allocated and sent `create` **before** the record's bytes are copied over its statics, then `restore` (2) if asked.
+- `resume_level(n)`: `LVLnn.TMP`, slots 1000..1999. `change_level(a, b)`: save a, load b. `restore_items(slot)`:
+  `ITEMS_ss.BIN`, slots 0..999, after dropping requests. `restore_level_objects(slot, n)`: copy the other levels'
+  `LVLxx_ss.BIN` to `.TMP`, load n.
+
+---
+
 ## Still open
 
 | Item | Status | Notes |
 |---|---|---|
 | EYE.RES bitmap ↔ palette resolution — remaining 33/312 | open | §4.2 — mechanism (5 DAC regions) confirmed; 279/312 (89%) per `docs/eotb3/TODO.md` (this row was stale at 265/312, 85%) bitmaps resolved to real colour. Remaining: the "outtake" family's 80-colour DAC placement formula (19), a few `PAL_WALLS`-region bitmaps that reuse a theme palette without a matching name (26, e.g. the `"Temple ..."` family likely reusing `"Marble palette"`), 2 other mismatches. |
 | DARK.GFF / LICH.GFF colour accuracy | rendered, not confirmed | §5 — no embedded PAL block, no oracle (ThirdEye only hand-codes INTRO.GFF's sequence); pixel-usage-profile analysis and cross-file palette comparison both investigated this pass without resolving it. `CHARGEN.PALETTE.COL` fallback remains unverified. |
-| AESOP bytecode (SOP code objects) | not attempted | 376 code objects live inside EYE.RES (per ThirdEye); this is game logic, not asset data, and out of scope for an asset-extraction pass — ThirdEye's `daesop` disassembler already covers this ground. §9.5 confirms the residual `unknown` classification bucket is predominantly this same category (SOP class objects without an `.IMPT`/`.EXPT` suffix), not overlooked asset content. |
+| AESOP bytecode (SOP code objects) | run, not decompiled | superseded 2026-12-26: the remake runs it (section 11, `docs/eotb3/remake-plan.md`). Old note: 376 code objects live inside EYE.RES (per ThirdEye); this is game logic, not asset data, and out of scope for an asset-extraction pass — ThirdEye's `daesop` disassembler already covers this ground. §9.5 confirms the residual `unknown` classification bucket is predominantly this same category (SOP class objects without an `.IMPT`/`.EXPT` suffix), not overlooked asset content. |
 | GFF `ACF`/`MERR`/`*SEQ` tag blocks, and EYE.RES `iff_cue` resources | not decoded | Likely error-message tables + cutscene/outtake playback sequencing (ThirdEye's `gffi.cpp getSequence()` hand-codes INTRO.GFF's sequence rather than parsing a `*SEQ` block, suggesting these aren't a generic data format ThirdEye itself fully cracked either). §9.4 identified a second family of the same kind of data (`EYE.RES`'s `FORM....XDIR`-wrapped `iff_cue` resources, 66 of them) but didn't decode its `CAT ` payload either. Out of scope this pass — not visual/audio asset content. |
 | `CHARGEN/EOSPREFS.DAT` (6 B) | not decoded | Too small/low-value to prioritize (`03 00 00 00 01 00` — plausibly two u16/u32 fields; not attempted). |
 | `SAVEGAME/*.TMP`/`*.BIN` extractor | not written | Format is documented (§8, citing ThirdEye) and spot-verified against our files, but no committed extractor — this is save state, not a shipped asset. |

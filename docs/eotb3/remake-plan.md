@@ -1,0 +1,193 @@
+# Eye of the Beholder III: browser remake plan
+
+Started 2026-12-26. The game is AESOP/16 bytecode in `EYE.RES` run by `INTERP.EXE`. The bytecode may run in play on our
+own verified TypeScript VM (`docs/remake-architecture.md`, "Engine script bytecode"), so the remake is: the VM, the
+runtime functions in TypeScript, an offline export of every resource, and the shell. No rule is ported one by one, and
+no interpreter of machine code runs in play.
+
+## Where it stands (round 1)
+
+| Piece | State | Grade |
+|---|---|---|
+| VM (`tools/aesop/vm.ts`, shared with the walkers) | every opcode but BRK; explicit, saveable call stack | harness (726 made-up programs, `tools/eotb3/vm_oracle/`) |
+| Events (`remake/events.ts`) | notify, cancel, post, flush, dispatch | harness (400 made-up call sequences) |
+| Objects, level and item files (`remake/host.ts`) | create, destroy, the load / save stream, the restore natives | code; all 14 shipped level files load through the game's restore handlers |
+| Start-up | the game's own `start` object reaches its main menu and waits | code |
+| Windows, pictures, text, mouse, sound | not started | open |
+| Export, shell entry | not started | open |
+
+Census of the 376 class objects (`npx tsx tools/eotb3/remake/census.ts`): 1,154 handlers, 73,823 reachable
+instructions, no decode failure, 83 of 88 opcodes used (LADA, SADA, LEAA, LXDA, BRK are not), 118 runtime functions
+called.
+
+## Rounds
+
+1. (done) Survey, interpreter harness, VM fixes, events, objects, restore.
+2. **Screen and input.** `npm run eotb3:extract` (classes, bitmaps, palettes, fonts, strings, the initial SAVEGAME files
+   into gitignored `public/assets/eotb3/dosvga/engine/`); windows and pages, `draw_bitmap` (with scale and fade),
+   `set_palette`, the text functions (font formats: `docs/dungeonhack/dosvga/data-structure.md` section 5), mouse and key
+   events, a first `Engine` and shell entry. Result: the menu and the dungeon drawn by the game's code, clickable.
+3. **Walking.** Start a game from the shipped quick-start save, move, doors, switches, level changes, save and load in
+   the shell; drawing calls compared with `INTERP.EXE`'s own natives under the harness (clipping, scale, mirroring).
+4. **Play on level 1.** Items, inventory, fights, spells, camp; a player bot and a browser audit.
+5. **Start-up and polish.** Party creation (`CHARGEN` is a separate real-mode program, not bytecode: a port of its own),
+   the introduction and endings (`CINE.EXE`, the GFF files), sound.
+
+## Decisions
+
+- **The copy protection is not run.** It is the handler of message 313 of class `camp` ("copy protection dialog"), sent
+  from one place: class `frstrail`, message 374 ("copy protect trigger", the send is at code offset 1084). That handler
+  sets its own flag after the send and ends, so leaving the handler out is the path of a passed check. The host removes
+  the handler at load (`LEFT_OUT` in `remake/host.ts`); it was not disassembled, printed or decoded.
+- The introduction is another program (`launch`): the start object is restarted with the low-memory word it had written,
+  as on DOS, so the shell skips the film and gets the main menu.
+- A save is the VM call stack, the object statics, the event queue and request lists, and the files the game wrote.
+- `dispatch_event` with an empty queue suspends the machine until input or a timer tick arrives.
+
+## Risks
+
+- **Text and windows** are the largest unwritten part (about 30 functions). Only `draw_bitmap` without scaling has been
+  used so far.
+- **Timing.** The original's loops run as fast as the machine; where a script waits by polling instead of dispatching,
+  the host must give up its slice (`run(budget)` already stops after a number of instructions).
+- **The loader is not harnessed**: the harness builds its own class tables, so inheritance order and static layout rest
+  on the walker's frames and the level files loading cleanly.
+- **A new party** needs `CHARGEN`; until then the shipped quick-start party is the only one.
+- **Uninitialised locals** are zero in our VM and left-over stack in the original.
+
+## Runtime functions
+
+`#` is the function's place in INTERP.EXE's native table (at 0x30d00; `EYE.RES` special table 3 maps names to it).
+"sites" counts call instructions in the class objects. "needed for" is the first step that wants it. "ours": H compared
+with the shipped code, C written from the code (or, for "walker", present in `tools/eotb3/engine.ts` only), N not yet.
+
+| # | name | what it does | sites | needed for | ours |
+|---|---|---|---|---|---|
+| | **Events, objects, programs** | | | | |
+| 19 | `notify` | ask for message m on object c when an event of a type and parameter arrives | 301 | start | H |
+| 20 | `cancel` | withdraw such requests | 85 | start | H |
+| 22 | `post_event` | queue an event | 65 | start | H |
+| 25 | `dispatch_event` | deliver the oldest event (waits when none) | 9 | start | H |
+| 21 | `drain_event_queue` | deliver until empty | 1 | walk | H |
+| 26 | `flush_event_queue` | remove pending events | 0 | walk | H |
+| 27 | `flush_input_events` | remove pending input events | 13 | start | H |
+| 24 | `peek_event` | is an event pending | 0 | walk | C |
+| 97 | `create_program` | make an object (-1: next program slot) and send create | 37 | start | C |
+| 98 | `destroy_object` | send destroy, drop the object and its requests | 31 | start | C |
+| 127 | `launch` | replace the running program by another (intro, chargen) | 6 | start | C |
+| 118 | `suspend_game` | write items and level to the temporary files | 3 | save | C |
+| | **Level and item files** | | | | |
+| 126 | `create_initial_binary_files` | convert shipped text saves (nothing to do) | 2 | start | C |
+| 124 | `read_initial_items` | load the initial items | 1 | start | C |
+| 125 | `write_initial_tempfiles` | make the temporary files of a new game | 1 | start | C |
+| 122 | `restore_items` | load the items of a save slot | 1 | save | C |
+| 123 | `restore_level_objects` | load a slot's level, copy the others to temporary files | 1 | save | C |
+| 119 | `resume_items` | reload items from the temporary file | 2 | walk | C |
+| 120 | `resume_level` | load a level's temporary file | 1 | walk | C |
+| 121 | `change_level` | save one level, load another | 1 | walk | C |
+| 117 | `save_game` | write a save slot | 1 | save | N |
+| 114 | `read_save_directory` | read the save names | 1 | save | N |
+| 116 | `write_save_directory` | write the save names | 1 | save | N |
+| 115 | `savegame_title` | name of a save slot | 8 | save | N |
+| 128 | `open_transfer_file` | Eye of the Beholder II party file: open | 2 | start | N |
+| 129 | `close_transfer_file` | close it | 1 | start | N |
+| 130 | `player_attrib` | a field of a transferred character | 16 | start | N |
+| 131 | `item_attrib` | a field of a transferred item | 3 | start | N |
+| 132 | `arrow_count` | arrows in a transferred party | 1 | start | N |
+| | **Arithmetic, memory, strings** | | | | |
+| 12 | `rnd` | random number in a range (Watcom rand) | 50 | walk | C |
+| 13 | `dice` | n dice of s sides plus a bonus | 45 | fight | C |
+| 14 | `absv` | absolute value | 16 | start | C |
+| 15 | `minv` | smaller of two | 12 | walk | C |
+| 16 | `maxv` | larger of two | 16 | walk | C |
+| 11 | `peekmem` | read low memory (carries state across programs) | 1 | start | C |
+| 10 | `pokemem` | write it | 7 | start | C |
+| 8 | `envval` | read an environment variable | 2 | start | N |
+| 7 | `strval` | number in a string | 3 | text | N |
+| 6 | `string_compare` | compare two strings | 4 | save | N |
+| 5 | `string_len` | length of a string | 1 | save | N |
+| 2 | `copy_string` | copy a string | 3 | save | N |
+| 0 | `load_string` | read a string resource | 1 | text | N |
+| 1 | `load_resource` | pin a resource | 1 | walk | N |
+| 99 | `flush_cache` | release cached resources | 2 | walk | N |
+| 100 | `thrash_cache` | cache diagnostics | 1 | none | N |
+| 17 | `diagnose` | diagnostics | 1 | none | N |
+| 9 | `beep` | PC speaker beep | 4 | sound | N |
+| | **Movement on the grid** | | | | |
+| 101 | `step_X` | x after a step of a kind and direction | 28 | walk | C (walker) |
+| 102 | `step_Y` | y after a step | 28 | walk | C (walker) |
+| 103 | `step_FDIR` | facing after a turn or diagonal | 1 | walk | N |
+| 104 | `step_square_X` | x within the four-part square | 1 | fight | N |
+| 105 | `step_square_Y` | y within the square | 1 | fight | N |
+| 106 | `step_region` | sub-square after a step | 1 | fight | N |
+| 107 | `distance` | distance between two squares | 10 | fight | N |
+| 108 | `seek_direction` | direction from one square to another | 6 | fight | N |
+| 109 | `spell_request` | spell list bookkeeping | 2 | fight | N |
+| 110 | `spell_list` | build a character's spell list | 1 | fight | N |
+| 111 | `magic_field` | shimmer effect over a rectangle | 1 | fight | N |
+| 112 | `do_dots` | particle effect | 4 | fight | N |
+| 113 | `do_ice` | ice effect | 1 | fight | N |
+| | **Windows, pictures, palette** | | | | |
+| 41 | `init_graphics` | enter the graphics mode | 5 | start | N |
+| 28 | `init_interface` | set up mouse and windows | 5 | start | N |
+| 54 | `shutdown_graphics` | leave graphics | 2 | none | N |
+| 29 | `shutdown_interface` | leave the interface | 2 | none | N |
+| 62 | `assign_subwindow` | make a window inside another | 54 | start | C (walker) |
+| 63 | `release_window` | free a window | 17 | start | N |
+| 64 | `get_x1` | window left edge | 4 | start | N |
+| 66 | `get_y1` | window top | 4 | start | N |
+| 65 | `get_x2` | window right | 4 | start | N |
+| 67 | `get_y2` | window bottom | 6 | start | N |
+| 68 | `set_x1` | set the left edge (clipping) | 17 | walk | C (walker) |
+| 69 | `set_x2` | set the right edge | 19 | walk | C (walker) |
+| 70 | `set_y1` | set the top | 6 | walk | N |
+| 71 | `set_y2` | set the bottom | 6 | walk | N |
+| 49 | `draw_bitmap` | draw a shape, scaled and mirrored, with a fade table | 122 | start | C (walker, unscaled) |
+| 50 | `visible_bitmap_rect` | the rectangle a shape would cover | 3 | walk | N |
+| 51 | `set_palette` | load a palette resource into a colour region | 65 | start | C (walker) |
+| 53 | `wipe_window` | fill a window | 22 | walk | N |
+| 46 | `fill_rectangle` | fill a rectangle | 6 | walk | N |
+| 45 | `draw_rectangle` | outline | 1 | walk | N |
+| 43 | `draw_line` | line | 10 | walk | N |
+| 47 | `hash_rectangle` | dithered fill (disabled items) | 4 | items | N |
+| 52 | `refresh_window` | show a drawn page | 47 | start | N |
+| 58 | `pixel_fade` | dissolve one page into another | 2 | start | N |
+| 59 | `color_fade` | fade the palette | 2 | start | N |
+| 60 | `light_fade` | darken colours | 6 | walk | N |
+| 55 | `wait_vertical_retrace` | wait for the next frame | 2 | walk | N |
+| | **Text** | | | | |
+| 72 | `text_window` | bind text output to a window | 19 | start | N |
+| 73 | `text_style` | font and layout | 50 | start | N |
+| 75 | `text_color` | text colours | 198 | start | N |
+| 74 | `text_xy` | cursor position | 64 | start | N |
+| 77 | `get_text_x` | cursor x | 5 | text | N |
+| 78 | `get_text_y` | cursor y | 4 | text | N |
+| 80 | `print` | formatted text | 403 | start | N |
+| 81 | `sprint` | formatted text into a string | 42 | text | N |
+| 82 | `dprint` | debug text | 11 | none | N |
+| 84 | `crout` | line break | 35 | text | N |
+| 85 | `char_width` | width of a character | 1 | text | N |
+| 86 | `font_height` | height of the font | 6 | text | N |
+| 76 | `text_refresh_window` | refresh the text's window | 2 | text | N |
+| 87 | `solid_bar_graph` | bar (hit points) | 3 | walk | N |
+| | **Input** | | | | |
+| 30 | `set_mouse_pointer` | pointer shape | 5 | start | N |
+| 31 | `set_wait_pointer` | busy pointer | 3 | start | N |
+| 32 | `standby_cursor` | wait cursor | 5 | walk | N |
+| 33 | `resume_cursor` | back to normal | 4 | walk | N |
+| 34 | `show_mouse` | show the pointer | 12 | start | N |
+| 35 | `hide_mouse` | hide it | 13 | walk | N |
+| 38 | `lock_mouse` | freeze it | 2 | walk | N |
+| 39 | `unlock_mouse` | release it | 3 | walk | N |
+| 36 | `mouse_XY` | pointer position | 5 | walk | N |
+| 37 | `mouse_in_window` | is the pointer in a window | 6 | walk | N |
+| 40 | `getkey` | wait for a key | 1 | text | N |
+| | **Sound and sequences** | | | | |
+| 88 | `init_sound` | start the sound drivers | 6 | start | N |
+| 89 | `shutdown_sound` | stop them | 2 | none | N |
+| 95 | `set_sound_status` | sound on or off | 5 | sound | N |
+| 91 | `sound_effect` | play an effect | 155 | sound | N |
+| 90 | `load_sound_block` | load a level's effects | 15 | sound | N |
+| 93 | `load_music` | load music | 21 | sound | N |
+| 94 | `unload_music` | free it | 23 | sound | N |
+| 92 | `play_sequence` | play a music sequence | 21 | sound | N |

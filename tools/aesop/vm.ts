@@ -47,6 +47,8 @@
  *  - A call frame is: [argument slots][auto area (auto_size bytes)][operand
  *    stack]. Parameter k lives at `argBase + 4k`; an auto variable with
  *    compiled offset `o` lives at `autoBase - o`.
+ *  - Edge behaviour (division, shifts, 16-bit indices, sends nobody handles) is that of the shipped core,
+ *    compared case by case in tools/eotb3/vm_oracle/ (2026-12-26).
  *  - `SEND`: `[obj][arg1..argN] SEND n msg` leaves the handler's result in the
  *    `obj` slot. `CALL`: `[fn][arg1..argN] CALL n` leaves the runtime
  *    function's result in the `fn` slot. `PASS n` has no object slot.
@@ -89,7 +91,7 @@ export class VmError extends Error {}
 
 const STACK_BYTES = 32768;
 const STACK_GUARD = 256;
-const MAX_DEPTH = 120;
+const MAX_FRAMES = 1024;
 
 export type RuntimeCall = (vm: Interpreter, name: string, args: Value[], obj: ObjectSystem) => Value;
 
@@ -224,10 +226,13 @@ const Op = {
   BRK: 0x57,
 } as const;
 
-/** One executing handler/procedure. */
-interface Frame {
+/**
+ * The call stack is data (no JavaScript recursion), so a running program can be suspended between any two
+ * instructions, saved and resumed: the game's main loop is inside a message handler and never returns.
+ */
+export interface SopFrame {
+  native?: undefined;
   cls: SopClassData;
-  code: Uint8Array;
   pc: number;
   /** address of parameter 0 */
   argBase: number;
@@ -239,14 +244,34 @@ interface Frame {
   statics: Uint8Array | null;
   staticBase: number;
   msg: number;
+  /** where the caller wants the result; -1: the host's `result` */
+  resultAt: number;
+  /** a procedure (JSR): END inside it leaves the whole handler */
+  proc: boolean;
+  /** an object to free when this handler returns (destroy_object) */
+  frees?: number;
 }
+
+/** A host function that sends several messages one after another (dispatch_event): plain data plus a registered step. */
+export interface NativeFrame {
+  native: string;
+  data: unknown;
+  /** first free stack address for what it calls */
+  free: number;
+}
+
+export type Frame = SopFrame | NativeFrame;
 
 export class Interpreter {
   readonly stk = new Uint8Array(STACK_BYTES);
   private readonly dv = new DataView(this.stk.buffer);
-  /** first free stack address for a nested call */
+  /** first free stack address for a new call */
   private free = 0;
-  private xarr = 0;
+  readonly frames: Frame[] = [];
+  /** the value returned by the last handler whose caller is the host */
+  result = 0;
+  /** set by a runtime function that waits for the outside world: `run` returns after the current call */
+  suspend = false;
   steps = 0;
   maxSteps = 200_000_000;
   private readonly sys: ObjectSystem;
@@ -257,38 +282,100 @@ export class Interpreter {
 
   private rd(a: number): number { return this.dv.getInt32(a, true); }
   private wr(a: number, v: number): void { this.dv.setInt32(a, v | 0, true); }
+  // array indices and object numbers are 16-bit in the shipped core
+  private sx(a: number): number { return this.dv.getInt16(a, true); }
+  private zx(a: number): number { return this.dv.getUint16(a, true); }
 
-  /**
-   * Run one handler of `cls` (offset `handler` of its auto_size word) on object
-   * `objIndex` and return the value left in its top slot.
-   */
-  execute(cls: SopClassData, handler: number, objIndex: number, args: Value[], statics: Uint8Array | null,
-    staticBase: number, msg = -1): Value {
+  /** Push a handler (offset `handler` of its auto_size word) of `cls` on object `objIndex`. */
+  call(cls: SopClassData, handler: number, objIndex: number, args: Value[], statics: Uint8Array | null,
+    staticBase: number, msg: number, resultAt: number): SopFrame {
     const base = this.free;
     if (base + 4 * args.length + STACK_GUARD > this.stk.length) throw new VmError('stack overflow');
     args.forEach((v, i) => this.wr(base + 4 * i, v));
-    const f = this.enter(cls, handler, base, args.length, objIndex, statics, staticBase, msg);
-    const saved = this.free;
-    try {
-      return this.run(f);
-    } finally {
-      this.free = saved;
-    }
+    return this.enter(cls, handler, base, args.length, objIndex, statics, staticBase, msg, resultAt);
+  }
+
+  /** Push a registered host continuation above everything now on the stack. */
+  callNative(native: string, data: unknown): void {
+    this.frames.push({ native, data, free: this.free });
   }
 
   private enter(cls: SopClassData, at: number, argBase: number, argc: number, objIndex: number,
-    statics: Uint8Array | null, staticBase: number, msg: number): Frame {
+    statics: Uint8Array | null, staticBase: number, msg: number, resultAt: number, proc = false): SopFrame {
     const code = cls.code;
     const autoSize = code[at]! | (code[at + 1]! << 8);
     const autoStart = argBase + 4 * argc;
     const autoBase = autoStart + autoSize;
-    if (autoBase + 4 + STACK_GUARD > this.stk.length) throw new VmError('stack overflow');
+    if (autoBase + 4 + STACK_GUARD > this.stk.length || this.frames.length >= MAX_FRAMES) throw new VmError('stack overflow');
     this.stk.fill(0, autoStart, autoBase + 4);
     this.dv.setUint16(autoBase - 2, objIndex & 0xffff, true); // THIS, the 2-byte auto at offset 2
-    return { cls, code, pc: at + 2, argBase, autoBase, sp: autoBase, objIndex, statics, staticBase, msg };
+    const f: SopFrame = { cls, pc: at + 2, argBase, autoBase, sp: autoBase, objIndex, statics, staticBase, msg, resultAt, proc };
+    this.frames.push(f);
+    return f;
   }
 
-  private autoAddr(f: Frame, off: number): number {
+  private leave(value: number): void {
+    const f = this.frames.pop() as SopFrame;
+    this.free = f.argBase;
+    if (f.frees !== undefined) this.sys.destroy(f.frees);
+    if (f.resultAt < 0) this.result = value;
+    else this.wr(f.resultAt, value);
+  }
+
+  /**
+   * Run until only `floor` frames remain (true), or until a runtime function suspends or `budget` instructions
+   * have run (false; call again to go on).
+   */
+  run(floor = 0, budget = Infinity): boolean {
+    let left = budget;
+    while (this.frames.length > floor) {
+      const f = this.frames[this.frames.length - 1]!;
+      if (f.native !== undefined) {
+        this.free = f.free;
+        if (this.sys.stepNative(f)) this.frames.splice(this.frames.lastIndexOf(f), 1);
+      } else {
+        left = this.exec(f, left);
+      }
+      if (this.suspend) { this.suspend = false; return false; }
+      if (left <= 0) return false;
+    }
+    return true;
+  }
+
+  /** Drop every frame above `floor` (after an error), giving its stack space back. */
+  unwind(floor: number): void {
+    const f = this.frames[floor];
+    if (f) this.free = f.native !== undefined ? f.free : f.argBase;
+    this.frames.length = Math.min(floor, this.frames.length);
+  }
+
+  /** `frames` as plain data, for a save made while the program is suspended. */
+  snapshot(): { stack: Uint8Array; frames: unknown[] } {
+    let top = 0;
+    const frames = this.frames.map(f => {
+      if (f.native !== undefined) return { ...f };
+      top = Math.max(top, f.sp + 8);
+      const rest: Record<string, unknown> = { ...f, cls: f.cls.number };
+      delete rest.statics; // found again from the object number
+      return rest;
+    });
+    return { stack: this.stk.slice(0, Math.min(top, this.stk.length)), frames };
+  }
+
+  load(s: { stack: Uint8Array; frames: unknown[] }): void {
+    this.stk.fill(0);
+    this.stk.set(s.stack);
+    this.frames.length = 0;
+    this.suspend = false;
+    for (const raw of s.frames as (NativeFrame | (Omit<SopFrame, 'cls' | 'statics'> & { cls: number }))[]) {
+      if (raw.native !== undefined) { this.frames.push({ ...raw }); continue; }
+      const cls = this.sys.classes.get(raw.cls);
+      if (!cls) throw new VmError(`no class ${raw.cls}`);
+      this.frames.push({ ...raw, cls, statics: this.sys.staticsOf(raw.objIndex) });
+    }
+  }
+
+  private autoAddr(f: SopFrame, off: number): number {
     // parameters were compiled as 0, -4, -8 ... (as u16); autos as positive end offsets
     // (autos start at offset 2, so 0 is the first parameter)
     if (off === 0) return f.argBase;
@@ -310,7 +397,7 @@ export class Interpreter {
   }
 
   /** Resolve an extern operand to (target object's statics, byte offset of the variable). */
-  private extern(f: Frame, imp: number, obj: number): { b: Uint8Array; at: number } | null {
+  private extern(f: SopFrame, imp: number, obj: number): { b: Uint8Array; at: number } | null {
     const e = f.cls.externs.get(imp);
     if (!e) throw new VmError(`bad extern operand ${imp} in class ${f.cls.name}`);
     const st = this.sys.staticsOf(obj);
@@ -322,13 +409,15 @@ export class Interpreter {
     throw new VmError(`extern ${e.tag} not exported by class ${e.source} (from ${f.cls.name})`);
   }
 
-  private run(f: Frame): number {
-    const code = f.code;
+  /** Run one frame until it calls, returns, suspends or the budget ends; returns the budget left. */
+  private exec(f: SopFrame, left: number): number {
+    const code = f.cls.code;
     const dv = this.dv;
     let pc = f.pc;
     let sp = f.sp;
     for (;;) {
       if (++this.steps > this.maxSteps) throw new VmError('step limit exceeded');
+      if (left-- <= 0) { f.pc = pc; f.sp = sp; return 0; }
       const op = code[pc++]!;
       switch (op) {
         case Op.BRT: { const t = this.u16(code, pc); pc = this.rd(sp) !== 0 ? t : pc + 2; break; }
@@ -367,14 +456,19 @@ export class Interpreter {
             case Op.ADD: r = a + b; break;
             case Op.SUB: r = a - b; break;
             case Op.MUL: r = Math.imul(a, b); break;
-            case Op.DIV: r = b === 0 ? 0 : Math.trunc(a / b); break;
-            case Op.MOD: r = b === 0 ? 0 : a % b; break;
-            case Op.EXP: { r = 1; for (let i = 0; i < b; i++) r = Math.imul(r, a); break; }
+            case Op.DIV: case Op.MOD: {
+              // the dividend is zero-extended to 64 bits before the signed divide: a negative one reads as 2^32 + a
+              const u = a >>> 0, q = Math.trunc(u / b);
+              if (b === 0 || q > 0x7fffffff || q < -0x80000000) throw new VmError(`divide fault in ${f.cls.name}+${pc - 1}`);
+              r = op === Op.DIV ? q : u % b;
+              break;
+            }
+            case Op.EXP: { r = 1; for (let i = b & 0xffff; i > 0; i--) r = Math.imul(r, a); break; }
             case Op.BAND: r = a & b; break;
             case Op.BOR: r = a | b; break;
             case Op.XOR: r = a ^ b; break;
-            case Op.SHL: r = b >= 32 || b < 0 ? 0 : a << b; break;
-            case Op.SHR: r = b >= 32 || b < 0 ? 0 : a >>> b; break;
+            case Op.SHL: r = a << b; break; // the processor takes the low five bits of the count
+            case Op.SHR: r = a >>> b; break;
             case Op.LT: r = a < b ? 1 : 0; break;
             case Op.LE: r = a <= b ? 1 : 0; break;
             case Op.EQ: r = a === b ? 1 : 0; break;
@@ -396,9 +490,13 @@ export class Interpreter {
           for (let i = 0; i < argc; i++) args.push(this.rd(fnSlot + 4 + 4 * i));
           const name = f.cls.runtimeFns.get(this.rd(fnSlot));
           this.free = sp + 4;
-          const r = this.sys.runtime(this, name ?? `?${this.rd(fnSlot)}`, args);
           sp = fnSlot;
-          this.wr(sp, r);
+          f.pc = pc; f.sp = sp;
+          const depth = this.frames.length;
+          // a runtime function that pushes a call writes this slot itself when that call returns
+          const r = this.sys.runtime(this, name ?? `?${this.rd(fnSlot)}`, args, fnSlot);
+          if (this.frames.length === depth || r !== 0) this.wr(sp, r);
+          if (this.frames.length !== depth || this.suspend) return left;
           break;
         }
         case Op.SEND: {
@@ -409,9 +507,9 @@ export class Interpreter {
           const args: number[] = [];
           for (let i = 0; i < argc; i++) args.push(this.rd(slot + 4 + 4 * i));
           this.free = sp + 4;
-          const r = this.sys.send(this.rd(slot), msg, args);
-          sp = slot;
-          this.wr(sp, r);
+          f.pc = pc; f.sp = sp = slot;
+          if (this.sys.invoke(this.rd(slot), msg, args, slot)) return left;
+          this.wr(sp, -1);
           break;
         }
         case Op.PASS: {
@@ -420,30 +518,34 @@ export class Interpreter {
           const args: number[] = [];
           for (let i = 0; i < argc; i++) args.push(this.rd(slot + 4 + 4 * i));
           this.free = sp + 4;
-          const r = this.sys.pass(f.objIndex, f.msg, f.cls, args);
-          sp = slot;
-          this.wr(sp, r);
-          break;
+          const next = this.sys.inherited(f.objIndex, f.msg, f.cls);
+          if (!next) break; // no inherited handler: the arguments stay on the stack, the last one on top
+          f.pc = pc; f.sp = slot;
+          this.call(next.def, next.offset, f.objIndex, args, f.statics, this.sys.staticBase(next.def.number), f.msg, slot);
+          return left;
         }
         case Op.JSR: {
           const target = this.u16(code, pc);
-          pc += 2;
-          const child = this.enter(f.cls, target, sp + 4, 0, f.objIndex, f.statics, f.staticBase, f.msg);
-          this.dv.setUint16(child.autoBase - 2, this.dv.getUint16(f.autoBase - 2, true), true);
-          if (this.sys.depthEnter() > MAX_DEPTH) throw new VmError('call depth exceeded');
-          let r: number;
-          try { r = this.run(child); } finally { this.sys.depthLeave(); }
-          this.wr(sp, r);
-          break;
+          f.pc = pc + 2; f.sp = sp;
+          this.free = sp + 4;
+          this.enter(f.cls, target, sp + 4, 0, f.objIndex, f.statics, f.staticBase, f.msg, sp, true);
+          return left;
         }
-        case Op.RTS: case Op.END: return this.rd(sp);
-        case Op.AIM: { const m = this.u16(code, pc); pc += 2; const b = this.rd(sp); sp -= 4; this.wr(sp, this.rd(sp) + Math.imul(b, m)); break; }
-        case Op.AIS: { const s = code[pc++]!; const b = this.rd(sp); sp -= 4; this.wr(sp, this.rd(sp) + (b << s)); break; }
+        case Op.RTS: this.leave(this.rd(sp)); return left;
+        case Op.END: {
+          const value = this.rd(sp);
+          while ((this.frames[this.frames.length - 1] as SopFrame).proc) this.frames.pop();
+          this.leave(value);
+          return left;
+        }
+        // AIM multiplies in 16 bits and drops the high half; AIS shifts the 16-bit index in 32 bits
+        case Op.AIM: { const m = this.u16(code, pc); pc += 2; const b = this.zx(sp); sp -= 4; this.wr(sp, this.rd(sp) + (Math.imul(b, m) & 0xffff)); break; }
+        case Op.AIS: { const s = code[pc++]!; const b = this.zx(sp); sp -= 4; this.wr(sp, this.rd(sp) + (b << s)); break; }
 
         case Op.LTBA: case Op.LTWA: case Op.LTDA: {
           const base = this.u16(code, pc); pc += 2;
           const sz = op === Op.LTBA ? 1 : op === Op.LTWA ? 2 : 4;
-          this.wr(sp, this.memRead(code, base + this.rd(sp), sz));
+          this.wr(sp, this.memRead(code, base + this.sx(sp), sz));
           break;
         }
         case Op.LETA: this.wr(sp, makeAddr(Space.Code, this.u16(code, pc), f.cls.number)); pc += 2; break;
@@ -460,12 +562,12 @@ export class Interpreter {
           break;
         }
         case Op.LABA: case Op.LAWA: case Op.LADA: {
-          const a = this.autoAddr(f, this.u16(code, pc)) + this.rd(sp); pc += 2;
+          const a = this.autoAddr(f, this.u16(code, pc)) + this.sx(sp); pc += 2;
           this.wr(sp, this.memRead(this.stk, a, op === Op.LABA ? 1 : op === Op.LAWA ? 2 : 4));
           break;
         }
         case Op.SABA: case Op.SAWA: case Op.SADA: {
-          const a = this.autoAddr(f, this.u16(code, pc)) + this.rd(sp - 4); pc += 2;
+          const a = this.autoAddr(f, this.u16(code, pc)) + this.sx(sp - 4); pc += 2;
           const v = this.rd(sp);
           this.memWrite(this.stk, a, op === Op.SABA ? 1 : op === Op.SAWA ? 2 : 4, v);
           sp -= 4; this.wr(sp, v);
@@ -486,13 +588,13 @@ export class Interpreter {
         }
         case Op.LSBA: case Op.LSWA: case Op.LSDA: {
           const o = this.u16(code, pc); pc += 2;
-          this.wr(sp, f.statics ? this.memRead(f.statics, f.staticBase + o + this.rd(sp), op === Op.LSBA ? 1 : op === Op.LSWA ? 2 : 4) : 0);
+          this.wr(sp, f.statics ? this.memRead(f.statics, f.staticBase + o + this.zx(sp), op === Op.LSBA ? 1 : op === Op.LSWA ? 2 : 4) : 0);
           break;
         }
         case Op.SSBA: case Op.SSWA: case Op.SSDA: {
           const o = this.u16(code, pc); pc += 2;
           const v = this.rd(sp);
-          if (f.statics) this.memWrite(f.statics, f.staticBase + o + this.rd(sp - 4), op === Op.SSBA ? 1 : op === Op.SSWA ? 2 : 4, v);
+          if (f.statics) this.memWrite(f.statics, f.staticBase + o + this.zx(sp - 4), op === Op.SSBA ? 1 : op === Op.SSWA ? 2 : 4, v);
           sp -= 4; this.wr(sp, v);
           break;
         }
@@ -501,40 +603,40 @@ export class Interpreter {
         // ---- extern (variable of another object; object index in the slot below any array/value)
         case Op.LXB: case Op.LXW: case Op.LXD: {
           const imp = this.u16(code, pc); pc += 2;
-          const t = this.extern(f, imp, this.rd(sp));
+          const t = this.extern(f, imp, this.zx(sp));
           this.wr(sp, t ? this.memRead(t.b, t.at, op === Op.LXB ? 1 : op === Op.LXW ? 2 : 4) : 0);
           break;
         }
         case Op.SXB: case Op.SXW: case Op.SXD: {
           const imp = this.u16(code, pc); pc += 2;
           const v = this.rd(sp);
-          const t = this.extern(f, imp, this.rd(sp - 4));
+          const t = this.extern(f, imp, this.zx(sp - 4));
           if (t) this.memWrite(t.b, t.at, op === Op.SXB ? 1 : op === Op.SXW ? 2 : 4, v);
           sp -= 4; this.wr(sp, v);
           break;
         }
         case Op.LXBA: case Op.LXWA: case Op.LXDA: {
           const imp = this.u16(code, pc); pc += 2;
-          const t = this.extern(f, imp, this.rd(sp));
-          this.wr(sp, t ? this.memRead(t.b, t.at + this.xarr, op === Op.LXBA ? 1 : op === Op.LXWA ? 2 : 4) : 0);
+          const t = this.extern(f, imp, this.zx(sp));
+          this.wr(sp, t ? this.memRead(t.b, t.at + this.zx(sp + 2), op === Op.LXBA ? 1 : op === Op.LXWA ? 2 : 4) : 0);
           break;
         }
         case Op.SXBA: case Op.SXWA: case Op.SXDA: {
           const imp = this.u16(code, pc); pc += 2;
           const v = this.rd(sp);
-          const t = this.extern(f, imp, this.rd(sp - 4));
-          if (t) this.memWrite(t.b, t.at + this.xarr, op === Op.SXBA ? 1 : op === Op.SXWA ? 2 : 4, v);
+          const t = this.extern(f, imp, this.zx(sp - 4));
+          if (t) this.memWrite(t.b, t.at + this.zx(sp - 2), op === Op.SXBA ? 1 : op === Op.SXWA ? 2 : 4, v);
           sp -= 4; this.wr(sp, v);
           break;
         }
         case Op.LEXA: {
           const imp = this.u16(code, pc); pc += 2;
-          const obj = this.rd(sp);
+          const obj = this.zx(sp);
           const t = this.extern(f, imp, obj);
-          this.wr(sp, t ? makeAddr(Space.Extern, t.at + this.xarr, obj) : 0);
+          this.wr(sp, t ? makeAddr(Space.Extern, t.at, obj) : 0); // no array index here, as in the core
           break;
         }
-        case Op.SXAS: this.xarr = this.rd(sp); sp -= 4; break;
+        case Op.SXAS: { const i = this.zx(sp); sp -= 4; dv.setUint16(sp + 2, i, true); break; }
 
         case Op.LECA: this.wr(sp, makeAddr(Space.Code, this.u16(code, pc), f.cls.number)); pc += 2; break;
         case Op.SOLE: this.wr(sp, this.sys.lookup(this.rd(sp))); break;
@@ -551,7 +653,7 @@ export class Interpreter {
     let buf: Uint8Array | null | undefined;
     if (space === Space.Code) buf = this.sys.classes.get(obj)?.code;
     else if (space === Space.Stack) buf = this.stk;
-    else if (space === Space.Static) buf = this.sys.staticsOf(obj);
+    else if (space === Space.Static || space === Space.Extern) buf = this.sys.staticsOf(obj);
     return buf ? { buf, at: offset } : null;
   }
 
@@ -574,10 +676,12 @@ export class ObjectSystem {
   readonly byName = new Map<string, number>();
   private readonly objects = new Map<number, { cn: number; statics: Uint8Array }>();
   private readonly baseCache = new Map<number, number>();
-  private depth = 0;
-  private readonly vm = new Interpreter(this);
-  private readonly msgStack: number[] = [];
+  readonly vm = new Interpreter(this);
   runtimeFn: RuntimeCall = () => 0;
+  /** host continuations by name; each returns true when it has nothing more to do */
+  readonly natives = new Map<string, (frame: NativeFrame) => boolean>();
+  /** the stack slot of the runtime call now being served: where a pushed message should put its result */
+  callSlot = -1;
   /** runtime functions that were called without a registered implementation, by name */
   readonly unknownCalls = new Map<string, number>();
 
@@ -594,7 +698,8 @@ export class ObjectSystem {
   }
 
   /** Dispatch a runtime (host) function; unknown ones are counted and return 0. */
-  runtime(vm: Interpreter, name: string, args: Value[]): Value {
+  runtime(vm: Interpreter, name: string, args: Value[], slot = -1): Value {
+    this.callSlot = slot;
     const r = this.runtimeFn(vm, name, args, this);
     return r | 0;
   }
@@ -679,39 +784,39 @@ export class ObjectSystem {
     return null;
   }
 
-  currentMessage(_vm: Interpreter): number { return this.msgStack[this.msgStack.length - 1] ?? -1; }
+  stepNative(f: NativeFrame): boolean {
+    const step = this.natives.get(f.native);
+    if (!step) throw new VmError(`no host continuation ${f.native}`);
+    return step(f);
+  }
 
-  depthEnter(): number { return ++this.depth; }
-  depthLeave(): void { this.depth--; }
+  /** Push the handler for `msg` of object `obj` if there is one; run it with `vm.run`. */
+  invoke(obj: number, msg: number, args: Value[], resultAt = -1): SopFrame | null {
+    const o = (obj & 0xffff) === 0xffff ? undefined : this.objects.get(obj);
+    const h = o && this.resolve(o.cn, msg);
+    if (!o || !h) return null;
+    return this.vm.call(h.def, h.offset, obj, args, o.statics, this.staticBase(h.def.number), msg, resultAt);
+  }
 
-  /** Send `msg` to object `obj`; an absent object or an unhandled message yields 0. */
+  /** PASS: the next handler for `msg` above class `from`, if any. */
+  inherited(obj: number, msg: number, from: SopClassData): { def: SopClassData; offset: number } | null {
+    return from.parent >= 0 && this.objects.has(obj) ? this.resolve(from.parent, msg) : null;
+  }
+
+  /**
+   * Send from the host and run to the end (suspensions are run through); an absent object or an unhandled
+   * message yields -1. Inside a runtime function use `invoke`, which does not recurse.
+   */
   send(obj: number, msg: number, args: Value[]): Value {
-    const o = this.objects.get(obj);
-    if (!o) return 0;
-    const h = this.resolve(o.cn, msg);
-    if (!h) return 0;
-    return this.runHandler(obj, msg, h.def, h.offset, args);
-  }
-
-  /** `pass_message`: run the next handler for `msg` above class `from`. */
-  pass(obj: number, msg: number, from: SopClassData, args: Value[]): Value {
-    if (from.parent < 0 || !this.objects.has(obj)) return 0;
-    const h = this.resolve(from.parent, msg);
-    if (!h) return 0;
-    return this.runHandler(obj, msg, h.def, h.offset, args);
-  }
-
-  private runHandler(obj: number, msg: number, def: SopClassData, offset: number, args: Value[]): Value {
-    const o = this.objects.get(obj)!;
-    if (this.depthEnter() > MAX_DEPTH) { this.depthLeave(); throw new VmError('call depth exceeded'); }
-    const top = this.depth === 1;
-    if (top) this.vm.steps = 0;
-    this.msgStack.push(msg);
+    const floor = this.vm.frames.length;
+    if (!floor) this.vm.steps = 0;
+    if (!this.invoke(obj, msg, args)) return -1;
     try {
-      return this.vm.execute(def, offset, obj, args, o.statics, this.staticBase(def.number), msg);
-    } finally {
-      this.msgStack.pop();
-      this.depthLeave();
+      while (!this.vm.run(floor)) { /* a host-side send has no one to wait for */ }
+    } catch (e) {
+      this.vm.unwind(floor);
+      throw e;
     }
+    return this.vm.result;
   }
 }
