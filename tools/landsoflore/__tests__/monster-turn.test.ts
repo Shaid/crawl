@@ -8,12 +8,14 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { LolRules, loadSegments } from '../rules';
 import { monsterTimer } from '../monster-turn';
-import { changePoints, monsterBlow, partyLost, shockAll, timedTick, type BlowHost } from '../monster-blow';
+import { changePoints, monsterBlow, partyLost, shockAll, special, timedTick } from '../monster-blow';
+import { attack, attackNative, type AttackHost } from '../attack';
+import { EmcState } from '../emc';
 
 type Out = [string, ...number[]];
 type Poke = [string, number, string];
-interface Step { h?: number[]; a: number; i: Poke[]; w: Poke[]; c: Out[]; lost?: number }
-interface World { i: Poke[]; s: Step[] }
+interface Step { m?: number; h?: number[]; a: number; i: Poke[]; w: Poke[]; c: Out[]; lost?: number }
+interface World { i: Poke[]; s: Step[]; /** fights: each kind of thing's script and type, and the made-up scripts */ kinds?: [number, number][]; code?: string; order?: number[] }
 const EXE = join(__dirname, '../../../data/landsoflore/dosvga/MAIN.EXE');
 const read = (name: string) => JSON.parse(gunzipSync(readFileSync(join(__dirname, `../rules_oracle/vectors/${name}.json.gz`))).toString()) as World[];
 const all = read('turns'), fights = read('fights');
@@ -31,7 +33,24 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
   put(g, world.i);
   const want = { ds: g.ds.slice(), fs: g.fs.slice() };
   let calls: Out[] = [];
-  const host: BlowHost = {
+  const script = { code: hex(world.code ?? ''), order: world.order ?? [], text: new Uint8Array(0) };
+  // `07bc:047f`: the item's function of the script file, if it asks to hear of this event
+  const tell = (member: number, item: number, flags: number, target: number, wait: number) => {
+    calls.push(['itemScript', member, item, flags]);
+    const n = item ? world.kinds![g.f16(0x1cfd + 16 * item + 0x0c)]![0] : 3, e = new EmcState(script);
+    e.reset();
+    if (n === 0xff || !e.start(n) || !(flags & e.mask())) return;
+    [flags, member, item, target, wait].forEach((v, i) => e.setVariable(i, v & 0xffff));
+    for (let step = 0; step < 500 && e.step((k, s) => attackNative(g, k, s, host)!); step++);
+  };
+  const host: AttackHost = {
+    far: (seg, ofs) => exe[0x3800 + seg * 16 + ofs] ?? 0,
+    attackScript: (m, item, target, wait) => tell(m, item, 0x400, target, wait),
+    blockBlow: (block, member, item, target, wait) => { calls.push(['blockBlow', block, 0x400, member, item, target, wait & 0xffff]); },
+    barrier: () => { calls.push(['barrier']); },
+    soundAt: (id, block) => { calls.push(['hitSound', id, block]); },
+    levelGained: () => { calls.push(['cry', 0x76]); },
+    kindByte: (kind, at) => world.kinds![kind]![at === 0x0a ? 1 : 0],
     kind: () => undefined, itemScript: () => {}, taken: () => {},
     blockScript: (b, f, i) => { calls.push(['script', b, f, i]); },
     sound: (id, b) => { calls.push(['sound', id, b]); },
@@ -40,7 +59,7 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
     // in a fight the whole blow runs; else the program's to-hit is a stub that only says who struck
     blow: at => { if (fight) monsterBlow(g, at, host); else calls.push(['blow', (at - 0x15fa) / 0x2e]); },
     classWord: (m, o) => g.f16(g.f16(0x362d + 0x82 * m + 0x13) + o),
-    memberItemScript: (m, item, event) => { calls.push(['itemScript', m, item, event]); },
+    memberItemScript: (m, item, event) => tell(m, item, event, 0, 0),
     deleteItem: item => { calls.push(['delete', item]); },
     timedEnd: () => { calls.push(['timedEnd']); },
     shot: (_, code) => { calls.push(['shot', code & 0xc000 ? code & 0x3fff : code]); if (fight && code === 1) shockAll(g, host); },
@@ -49,16 +68,20 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
   for (const [n, step] of world.s.entries()) {
     put(g, step.i);
     put(want, step.i);
+    // a control's change goes to both sides before the program's writes: only what is worked out from it can differ
     twist(g);
+    twist(want as unknown as LolRules);
     put(want, step.w);
     calls = [];
     if (step.a === 3) changePoints(g, step.h![0]!, !!step.h![1], step.h![2]!, step.h![3]!);
     else if (step.a === 2) timedTick(g, host);
+    else if (step.a === 4) attack(g, step.m!, host);
+    else if (step.a === 5) special(g, step.h![0]!, step.h![1]!, step.h![2]!, host);
     else monsterTimer(g, step.a, far, host);
     if (JSON.stringify(calls) !== JSON.stringify(step.c)) return n;
     if (DS_PARTS.some(([a, b]) => !Buffer.from(g.ds.subarray(a, b)).equals(Buffer.from(want.ds.subarray(a, b))))) return n;
     if (!Buffer.from(g.fs).equals(Buffer.from(want.fs))) return n;
-    if (fight && (g.u16(0x20d1) !== (want.ds[0x20d1]! | (want.ds[0x20d2]! << 8)) || (step.a !== 3 && Number(partyLost(g)) !== (step.lost ? 1 : 0)))) return n;
+    if (fight && (g.u16(0x20d1) !== (want.ds[0x20d1]! | (want.ds[0x20d2]! << 8)) || (step.a !== 3 && step.a !== 5 && Number(partyLost(g)) !== (step.lost ? 1 : 0)))) return n;
   }
   return -1;
 }
@@ -74,6 +97,7 @@ describe.skipIf(!existsSync(EXE))('the monsters\' turn', () => {
   });
 
   it.each([
+    // (the change goes to the port's side and to the expectation alike: see `play`)
     // doors and walls decide fewer of the runs than the party and the dice do
     ['the party one square off', (g: LolRules) => { g.ds[0x7fd0] ^= 1; g.ds[0x7fd3] ^= 1; }, 200],
     ['another generator word', (g: LolRules) => { g.ds[0x3842] ^= 0x10; }, 200],
@@ -94,10 +118,14 @@ describe.skipIf(!existsSync(EXE))('the monsters\' blows', () => {
     expect(bad.slice(0, 8)).toEqual([]);
   });
 
+  const members = (f: (g: LolRules, at: number) => void) => (g: LolRules) => { for (let m = 0; m < 4; m++) f(g, 0x362d + 0x82 * m); };
   it.each([
-    ['better armour', (g: LolRules) => { for (let m = 0; m < 4; m++) g.fs[0x362d + 0x82 * m + 0x37] ^= 0x40; }, 40],
+    // armour decides little here: most harm is far above it
+    ['better armour', members((g, at) => { g.fs[at + 0x38] ^= 0x02; g.fs[at + 0x49] ^= 0x04; }), 2],
     ['another difficulty', (g: LolRules) => { g.ds[0x7fda] ^= 0x10; }, 20],
-    ['every member a point stronger', (g: LolRules) => { for (let m = 0; m < 4; m++) g.fs[0x362d + 0x82 * m + 0x39]! += 1; }, 100],
+    ['every member a point stronger', members((g, at) => { g.fs[at + 0x39] ^= 1; }), 20],
+    ['other skills', members((g, at) => { g.fs[at + 0x69] ^= 0x20; g.fs[at + 0x6a] ^= 0x20; g.fs[at + 0x6b] ^= 0x20; }), 20],
+    ['monsters guarded otherwise', (g: LolRules) => { for (let k = 0; k < 3; k++) for (let j = 0; j < 8; j++) g.fs[0x1b5e + 0x53 * k + 0x29 + 2 * j] ^= 0x01; }, 10],
   ] as const)('null control: %s differs', (_, twist, least) => {
     expect(fights.filter(w => play(exe(), w, twist, true) >= 0).length).toBeGreaterThan(least);
   });

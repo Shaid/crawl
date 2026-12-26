@@ -65,7 +65,7 @@ for (const set of sets) {
 }
 const pak = (name: string) => readPak(readFileSync(join(CACHE_DIR, 'DATA', name)));
 // the pictures of things lying on the floor, and of things thrown
-for (const name of ['ITEMSHP.SHP', 'THROWN.SHP']) deco.shps[name] = decodeShp(pak('STARTUP.PAK').get(name)!).map(s => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) }));
+for (const name of ['ITEMSHP.SHP', 'THROWN.SHP', 'GAMESHP.SHP']) deco.shps[name] = decodeShp(pak('STARTUP.PAK').get(name)!).map(s => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) }));
 // the monsters' pictures: in the levels' own archives and in MONSTER.PAK
 ensureExtracted(iso, CACHE_DIR, ['DATA/MONSTER.PAK']);
 for (const name of [...numbers.map(n => `L${two(n)}.PAK`), 'MONSTER.PAK']) {

@@ -12,7 +12,9 @@ import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
 import { floorButtons, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
 import { clearMonsters, monsterTimer, MONSTER_TIMERS, TURN_STATE } from '../monster-turn.ts';
-import { changePoints, monsterBlow, partyLost, shockAll, timedTick, type BlowHost } from '../monster-blow.ts';
+import { changePoints, monsterBlow, partyLost, shockAll, timedTick } from '../monster-blow.ts';
+import { attack, attackNative, type AttackHost } from '../attack.ts';
+import { BLOOD } from '../monsters.ts';
 import { deleteItem } from '../inventory.ts';
 import { defineKind, drawMonster, placeMonster, setShapes, FRAMES, KIND, KINDS, MONSTERS, PARTS, SLOT, VARIANTS, type MonsterView } from '../monsters.ts';
 import { drawItems, pickAt, pickDraws, pickUp, placeInLevel, placeLevel, putDown, storeLevel, type FloorHost, type FloorView } from '../floor.ts';
@@ -39,6 +41,8 @@ export type LolCmd =
   | { kind: 'champion'; n: number }
   /** a place of the inventory row (0 to 8 of those shown), or one of its arrows */
   | { kind: 'row'; place: number }
+  /** the weapon button of a member's panel (the program's button records 7 to 10: a left click) */
+  | { kind: 'attack'; member: number }
   | { kind: 'rowScroll'; step: -1 | 1 }
   | { kind: 'select'; step: 1 | -1 };
 export type LolEvent = { type: 'blocked' } | { type: 'sound'; id: number } | { type: 'note'; text: string } | { type: 'error'; text: string };
@@ -290,6 +294,10 @@ function runFunction(s: LolState, e: EmcState, what: string, ini = false): void 
         if (native) return native(s.g, state);
         // 2d2c:1613 loads the wall set: the files are chosen at export, its second and third word are the shading
         if (k === 9) { s.shade = [state.arg(1), state.arg(2)]; return 1; }
+        // a sound (ITEM.INF's swing and miss): nothing is read back and nothing sounds yet
+        if (k === 87) return 1;
+        const strike = attackNative(s.g, k, state, fighting(s));
+        if (strike !== null) return strike;
         const beast = monsterNative(k, s, state);
         if (beast !== null) return beast;
         if (LOADING.has(k)) return 0;
@@ -337,15 +345,16 @@ function resume(s: LolState, chosen: number): void {
 }
 
 /** 0845:1343: a level function runs when its event mask holds one of the flags */
-function runScript(s: LolState, fn: number, flags: number, item = 0): void {
+function runScript(s: LolState, fn: number, flags: number, item = 0, member = 0xffff, target = 0, wait = 0): void {
   if (s.emc) return;                                     // a script's own natives do not start another here
   const e = new EmcState(s.script);
   e.reset();
   if (!e.start(fn) || !(flags & e.mask())) return;
   e.setVariable(0, flags);
-  e.setVariable(1, 0xffff);
+  e.setVariable(1, member);
   e.setVariable(2, item);
-  e.setVariable(3, 0);
+  e.setVariable(3, target);
+  e.setVariable(4, wait & 0xffff);
   e.setVariable(5, fn);
   e.setVariable(6, (s.g.u8(L.lastDir) << 24) >> 24);
   runFunction(s, e, `script ${fn}`);
@@ -391,6 +400,7 @@ function loadLevel(s: LolState, n: number): void {
   g.ds.fill(0, PARTS, PARTS + 3 * 512);
   // the pictures and records of the level left are dropped, then the wall table's own set is loaded
   s.shapes = [];
+  setMark(s);
   g.ds.fill(0, 0x5412, 0x5a52 + 0x48 * 64);
   wallTableSet(s, files.wll[0]! | (files.wll[1]! << 8));
   g.loadWalls(files.wll, 1);
@@ -492,7 +502,7 @@ function hand(s: LolState): HandHost {
 const itemCode = new WeakMap<Uint8Array, EmcScript>();
 
 /** `07bc:047f`: a kind's own script, with an interpreter of its own */
-function itemScript(s: LolState, member: number, item: number, flags: number): void {
+function itemScript(s: LolState, member: number, item: number, flags: number, target = 0, wait = 0): void {
   const file = s.world.itemScript;
   if (!file) return;
   let code = itemCode.get(file);
@@ -501,7 +511,7 @@ function itemScript(s: LolState, member: number, item: number, flags: number): v
   e.reset();
   const fn = item ? s.world.kinds?.[kindOf(s.g, item)]?.[7] ?? 0 : 3;
   if (fn === 0xff || !e.start(fn) || !(flags & e.mask())) return;
-  [flags, member, item, 0, 0].forEach((v, i) => e.setVariable(i, v & 0xffff));
+  [flags, member, item, target, wait].forEach((v, i) => e.setVariable(i, v & 0xffff));
   s.emc = null; s.held = null;
   runFunction(s, e, `item script ${fn}`);
   if (s.held) note(s, 'What this thing does waits for something the remake cannot give it here.');
@@ -636,6 +646,38 @@ function monsterNative(k: number, s: LolState, e: EmcState): number | null {
   return null;
 }
 
+/** what the ported fighting rules (`monster-blow.ts`, `attack.ts`) call out to */
+function fighting(s: LolState): AttackHost {
+  const g = s.g, sound = (id: number) => { s.events.push({ type: 'sound', id }); };
+  const h: AttackHost = {
+    ...floor(s), sound, cry: sound, soundAt: sound, levelGained: (m, skill) => { sound(0x76); note(s, `A level is gained (member ${m + 1}, skill ${skill + 1}).`); },
+    far: farByte(s.world.exe),
+    door: b => g.doorStart(b, 1),
+    classWord: classFromImage(g, s.world.exe),
+    kindByte: (kind, at) => s.world.kinds?.[kind]?.[at] ?? 0,
+    memberItemScript: (m, item, event) => itemScript(s, m, item, event),
+    deleteItem: item => deleteItem(g, item),
+    blow: at => monsterBlow(g, at, h),
+    shot: (_, code) => { if (code === 1) shockAll(g, h); else note(s, 'A monster uses a ranged attack. This kind is not in yet.'); },
+    attackScript: (m, item, target, wait) => itemScript(s, m, item, 0x400, target, wait),
+    blockBlow: (block, member, item, target, wait) => runScript(s, block, 0x400, item, member, target, wait),
+    barrier: () => note(s, 'A wall of this kind cannot be struck yet.'),
+  };
+  return h;
+}
+
+/** `0ca0:0012`: a click on a weapon button */
+function strike(s: LolState, member: number): void {
+  attack(s.g, member, fighting(s));
+}
+
+/** the mark of a blow is shape 6 of `GAMESHP.SHP`, held at far 00be (the program's shape list starts at far 00a6) */
+function setMark(s: LolState): void {
+  if (!s.world.decos.shps['GAMESHP.SHP']) return;
+  const id = addShape(s, 'GAMESHP.SHP', 6);
+  s.g.fs.set([id & 0xff, id >> 8, id >>> 16, id >>> 24], BLOOD);
+}
+
 const EFFECTS_PERIOD = 15;
 
 /** the two monster timers and the one of the members' timed effects, run on the program's clock (`0c21:000a`: due when
@@ -643,23 +685,14 @@ const EFFECTS_PERIOD = 15;
  *  runs, which changes nothing but its phase (ours) */
 function runTimers(s: LolState): void {
   const g = s.g, far = farByte(s.world.exe);
-  let host: BlowHost | null = null;
-  const blows = (): BlowHost => {
+  let host: AttackHost | null = null;
+  const blows = (): AttackHost => {
     if (host) return host;
     // noticing reads the columns the party's view left open (the program draws as it goes; here: before the turns)
     const view = viewDraw(viewMemory(s));
     view.walls(g.u16(L.party), g.u16(L.dir));
     view.scene();
-    const h: BlowHost = {
-      ...floor(s), sound: id => { s.events.push({ type: 'sound', id }); }, cry: id => { s.events.push({ type: 'sound', id }); },
-      door: b => g.doorStart(b, 1),
-      classWord: classFromImage(g, s.world.exe),
-      memberItemScript: (m, item, event) => itemScript(s, m, item, event),
-      deleteItem: item => deleteItem(g, item),
-      blow: at => monsterBlow(g, at, h),
-      shot: (_, code) => { if (code === 1) shockAll(g, h); else note(s, 'A monster uses a ranged attack. This kind is not in yet.'); },
-    };
-    return (host = h);
+    return (host = fighting(s));
   };
   for (let t = 0; t < TIM_TICKS; t++) {
     s.clock++;
@@ -694,7 +727,7 @@ function loadMonsterShapes(s: LolState, file: string, slot: number, anim: number
 }
 
 /** script functions 12, 15 to 18 and 73; null for any other */
-const SHOW_ONLY = new Set([26, 36, 42, 57, 58, 99, 100, 106, 140, 141, 142, 143, 188]);
+const SHOW_ONLY = new Set([26, 36, 42, 74, 181, 57, 58, 99, 100, 106, 140, 141, 142, 143, 188]);
 
 function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 16) {                                        // an item that exists (the offsets are bytes)
@@ -720,7 +753,7 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 189) return price(s.world.exe, e.arg(0));
   if (k === 116) return rowFull(s.g) ? 1 : 0;
   if (k === 172) return swapFromRow(s.g, e.arg(0), i => setHand(s.g, i, hand(s)), i => kindOf(s.g, i));
-  // sound (36, 42, 57, 58, 99, 100, 106), portraits (26), the pages of a scene (140 to 143) and the speaking of a sum (188): nothing a
+  // sound (36, 42, 57, 58, 74, 99, 100, 106), a picture effect (181), portraits (26), the pages of a scene (140 to 143) and the speaking of a sum (188): nothing a
   // script reads back and nothing the remake shows (hyp, by name of the calls)
   if (SHOW_ONLY.has(k)) return 1;
   return null;
@@ -794,6 +827,12 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
             const b = rowAt(rowButtons(s.world.exe), c.at.x, c.at.y);
             if (b) c = b.place === null ? { kind: 'rowScroll', step: b.step as -1 | 1 } : { kind: 'row', place: b.place };
           }
+          // the weapon buttons of the panels (the program puts records 7 to 10 at the panel's +0x2c, row 0x8f)
+          if (c.kind === 'click' && c.at && !s.talk.pages.length && !s.held && s.page < 0) {
+            const { x, y } = c.at, m = panelPlaces(partySize(s.g)).findIndex(p => x >= p + 0x2c && x < p + 0x42 && y >= 0x8f && y < 0xa0);
+            if (m >= 0) c = { kind: 'attack', member: m };
+          }
+          if (c.kind === 'attack') { if (!s.held && !s.talk.pages.length && !s.g.fs[SCENE] && c.member < partySize(s.g)) strike(s, c.member); continue; }
           if (c.kind === 'row') { clickPlace(s.g, c.place, hand(s)); continue; }
           if (c.kind === 'rowScroll') { scrollRow(s.g, c.step); continue; }
           if (s.page >= 0) {                              // the page is in front: no walking and no view
@@ -945,6 +984,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       s.page = j.page ?? -1;
       if (j.row) s.g.ds.set(unb64(j.row), ROW);
       if (j.party) { const [r, i] = j.party.map(unb64); s.g.fs.set(r!, RECORDS); s.g.fs.set(i!, ITEMS); } else if (s.champion >= 0) join(s, s.champion);
+      setMark(s);
       s.events = [];
       return s;
     },
@@ -961,7 +1001,8 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         { area: 'monsters', grade: 'harness', note: 'kinds, placing, the view and their turn (noticing, walking, chasing, waiting before a blow) on the program\'s clock; when they are paused and what a level left keeps of them is ours' },
         { area: 'monsters\' blows, hit points, falling, the lost party', grade: 'harness', note: 'to hit, damage, special effects, the members\' timed effects; of the ranged attacks only the first special one; what the program shows when the party is lost is not ported' },
         { area: 'things on the floor, in the hand and in the inventory row', grade: 'harness', note: 'lists, drawing, picking up and putting down; which click area is tried first is read from the code; things still flying are not drawn' },
-        { area: 'the party\'s attacks, magic, shops, sound', grade: 'open' },
+        { area: 'the party\'s attack, death of monsters, experience', grade: 'harness', note: 'with made-up weapon scripts; the user\'s ITEM.INF is run in play but not compared; the click areas and the mark of a blow are read from the code' },
+        { area: 'magic, shops, sound', grade: 'open' },
       ];
     },
   };

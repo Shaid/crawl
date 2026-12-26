@@ -395,19 +395,42 @@ All of this is **harness** unless graded otherwise.
 | `0bbc:0744`, `0143` | the members' timed effects: five places per member, counted down by timer record 3 (period 15); kind 4 does 1 or 2 harm and starts again |
 | `2cf4` +0x01ba | the party is lost when nobody present has hit points. The main loop asks after each fall (DS:20d1) |
 
-**Vectors** (`rules_oracle/turns.py fights`): 300 made-up worlds with parties of 1 to 4, the monsters' turns and the
-effects tick run by turns with no reset until the party is lost or the runs end, with direct calls of `0a21:06fd` in
-between: 14,133 runs, 44 parties lost, all equal in the far segment, the compared parts of the data segment, the word
-of the fall and the lost test. Each effect number was taken between 1 and 8 times (thin for some). The first run of the
-comparison found the signed protection product and two other faults. Controls: armour, difficulty or one hit point more
-each make runs differ. One change to the program in the harness: `0a21:06fd`'s bar animation, which waits for a
-timer, is jumped over. The first special ranged attack (code 1: everyone loses what is in the hands and takes 20
-harm) is in the same comparison.
+**Vectors:** `rules_oracle/turns.py fights`, see §4.10 (the same runs hold both sides of a fight).
 
 **Read, not ported (code):** when the party is lost the program plays a tune, runs a scene and shows a menu
 (`2d5f` +0x06e1, `2d56` +0x13a9); with harm of a kind with bit 0x40 it instead gets the members up again, which no
 ported source of harm uses. **Ours:** the remake says the party has fallen, takes no more commands and reports
 `over`, so the shell stops autosaving. The effects timer always runs (the program stops it when no effect is left).
+
+### 4.10 The party's attack (2026-12-27, `tools/landsoflore/attack.ts`, `monster-blow.ts`)
+
+**Harness** unless graded otherwise.
+
+| Routine | What it does |
+|---|---|
+| `0ca0:0012` | the click on a weapon. A member with a state bit of 0x314c is not ready. A wall ahead with flag 0x10 takes the blow (`2d1b` +0x0a2b, not ported). Each thing in places 0 to 3 runs its kind's script with event 0x400, the target and a wait word (0, -10, ...), then the block's script is told (`0845:1343`, the place read again); with nothing there, the same with item 0 (the bare hand, function 3). Then recovery: 4 ticks of the effects timer if damage is still shown, else `070c:012a` of 8, plus 4; halved for thing 0xe6; flag 4; a timed effect of kind 1 |
+| `070c:027a` | the target: the nearest monster of the block ahead that is not dying, measured from the member's place |
+| script functions 64, 65, 92, 108, 109, 113 | to hit (`044a`); hurt (`07f5`, member -1: everyone); a monster's field; the eight harms (`0793`); two dice of a size (`07e3`); one harm (`06a3`) |
+| `070c:07f5`, a monster | not one dying; hit points, the damage mark +0x1b and its offsets +0x11 / +0x12; the kind's answer; sound; death is state 13, and the attacker's skill gets the kind's most hit points as experience. Every blow by a member also earns its damage, and for skill 0 the damage shows at the hand (+0x44) |
+| `0d6c:0d2a` | the kind's answer, by a chance of byte +0x4e and number +0x4f: 1 keeps and 2 destroys a weapon whose kind byte +10 matches the harm (the thing taken off is the first of any place: a quirk, kept), 3 is roused (state 9), 4 and 5 heal by the damage for one kind of harm, 6 counts |
+| `070c:00cf`, `2cf4` +0x0025 | experience by skill (dwords from record +0x6c); a level while the sum reaches the entry of the table at the start of the far segment: skill 0 gives 4 dice of 6 hit points, skill 1 two, skill 2 magic (a die of 8 plus 17, times the class word +0xc) and one die |
+
+**The click areas** (**code**): records 7 to 10 of the button table, event flag 0x100 (the left button), 22 x 17 at the
+panel's +0x2c, row 0x8f. The records below it (11 to 14) are the magic button, not ported. **The mark of a blow** is
+shape 6 of `GAMESHP.SHP` (the program's loader puts that file's shapes at far 00a6 on: **code**).
+
+**Vectors** (`rules_oracle/turns.py fights`): 300 made-up worlds with parties of 1 to 4; monsters' turns, the effects
+tick, clicks on weapons, calls of `0a21:06fd` and of the special effects, one after another on the same memory until
+the party is lost or the runs end: 15,625 runs, 4,233 clicks, 52 deaths reported to the block script, 50 levels
+gained, all equal in the far segment, the compared parts of the data segment and the calls out. The weapon scripts are
+made up and run by the program's own loader and interpreter (`07bc:047f`). Special effects 1 to 10: 99 to 145 cases
+each; kinds' answers: 5 to 24 each. The user's `ITEM.INF` was not run in the comparison. One change to the program:
+`06fd`'s bar animation is jumped over.
+
+Controls change both the port's memory and the expected one before the program's writes are laid over it, so only
+results can differ: armour 4 of 300 worlds (armour decides little here), difficulty 191, a hit point 122, skills 91,
+monsters' guards 18. (Before round 16 such controls changed only the port's side and could not fail; the figures for
+the turns were measured again: party square 369 of 400, generator 342, doors 56.)
 
 ## 5. Clocks
 
@@ -491,7 +514,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 42 | `0fbe:0d17` | 69 | 0 | - | open |
 | 58 | `0fbe:11db` | 64 | 3 | - | open |
 | 103 | `0fbe:1e6c` | 67 | 0 | - | open |
-| 65 | `0fbe:155a` | 55 | 11 | - | open |
+| 65 | `0fbe:155a` | 55 | 11 | - | harness, ported |
 | 57 | `0fbe:11cb` | 58 | 6 | - | open |
 | 122 | `0fbe:24e9` | 60 | 0 | a spoken line with its text | code |
 | 72 | `0fbe:17d9` | 59 | 0 | - | open |
@@ -523,7 +546,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 127 | `0fbe:25d1` | 25 | 1 | - | open |
 | 140 | `2d5f:009d` | 26 | 0 | - | open |
 | 132 | `0fbe:2798` | 25 | 0 | - | open |
-| 92 | `0fbe:1c17` | 18 | 5 | - | open |
+| 92 | `0fbe:1c17` | 18 | 5 | - | harness, ported |
 | 150 | `0fbe:2a1f` | 21 | 1 | - | open |
 | 24 | `2d2c:00a2` | 21 | 0 | load the door pictures and set what each door stage lets through | harness, ported |
 | 133 | `0fbe:27f6` | 21 | 0 | - | open |
@@ -562,12 +585,12 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 152 | `0fbe:2aff` | 10 | 0 | - | open |
 | 163 | `0fbe:2e01` | 9 | 0 | - | open |
 | 178 | `2d5f:00ed` | 9 | 0 | - | open |
-| 109 | `0fbe:20c5` | 0 | 8 | - | open |
+| 109 | `0fbe:20c5` | 0 | 8 | - | harness, ported |
 | 123 | `0fbe:254c` | 8 | 0 | - | open |
 | 188 | `0fbe:342b` | 8 | 0 | - | open |
 | 75 | `2d74:002a` | 7 | 0 | - | open |
 | 112 | `0fbe:20df` | 4 | 3 | - | open |
-| 113 | `0fbe:2126` | 0 | 6 | - | open |
+| 113 | `0fbe:2126` | 0 | 6 | - | harness, ported |
 | 179 | `2d5f:00e3` | 6 | 0 | - | open |
 | 181 | `0fbe:30f8` | 5 | 1 | - | open |
 | 97 | `0fbe:1d58` | 3 | 2 | - | open |
@@ -575,7 +598,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 142 | `2d5f:00a7` | 5 | 0 | - | open |
 | 173 | `0fbe:2f3f` | 0 | 5 | - | open |
 | 190 | `0fbe:34b8` | 5 | 0 | - | open |
-| 64 | `0fbe:151c` | 0 | 4 | - | open |
+| 64 | `0fbe:151c` | 0 | 4 | - | harness, ported |
 | 90 | `0fbe:0110` | 4 | 0 | - | open |
 | 104 | `0fbe:1f05` | 4 | 0 | - | open |
 | 131 | `0fbe:2725` | 4 | 0 | - | open |
@@ -595,7 +618,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 184 | `0fbe:336f` | 2 | 1 | - | open |
 | 50 | `0fbe:0fe7` | 2 | 0 | - | open |
 | 93 | `0fbe:333f` | 2 | 0 | - | open |
-| 108 | `0fbe:2087` | 0 | 2 | - | open |
+| 108 | `0fbe:2087` | 0 | 2 | - | harness, ported |
 | 120 | `2d86:0034` | 1 | 1 | - | open |
 | 164 | `2d46:004d` | 2 | 0 | - | open |
 | 171 | `0fbe:05fa` | 0 | 2 | - | open |

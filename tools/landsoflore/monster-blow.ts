@@ -6,7 +6,7 @@
  * (`rules_oracle/turns.py fights`).
  */
 import { drop } from './floor.ts';
-import { monsterAt } from './monsters.ts';
+import { direction, monsterAt, setState } from './monsters.ts';
 import type { TurnHost, TurnMemory } from './monster-turn.ts';
 
 export interface BlowHost extends TurnHost {
@@ -14,10 +14,18 @@ export interface BlowHost extends TurnHost {
   classWord(member: number, at: number): number;
   /** `07bc:047f`: an item's own script, told that it was taken off */
   memberItemScript(member: number, item: number, event: number): void;
+  /** a byte of a thing's kind (the 13-byte records of ITEM.INF's table) */
+  kindByte(kind: number, at: number): number;
   /** `07bc:044c` */
   deleteItem(item: number): void;
   /** `2d1b:0043`: the end of the eighth timed effect (not ported) */
   timedEnd?(member: number): void;
+  /** `067a:027f`: a sound at a place */
+  soundAt?(id: number, block: number): void;
+  /** `067a:0401` for a member's level gained */
+  levelGained?(member: number, skill: number): void;
+  /** the far segment's constant tables, for the monster's change of state when it dies */
+  far(seg: number, ofs: number): number;
 }
 
 const RECORDS = 0x362d, RECORD = 0x82, ITEMS = 0x1cfd;
@@ -34,17 +42,19 @@ const mulSigned = (a: number, b: number) => {
   return f < 0 ? -r & 0xffff : r;
 };
 
+/** a fighter's id: a member's number, or bit 15 and a monster's */
+const monster = (id: number) => monsterAt(id & 0x7fff);
+const kindOfMonster = (g: TurnMemory, id: number) => g.f16(monster(id) + 0x21);
+
 /** a fighter's own words, from the pointer `070c:01b6` returns: a member's record from +0x13, a kind's from +0x14 (so
  *  the eight harms are at +4 and the eight guards at +0x14 of it) */
 function own(g: TurnMemory, id: number, o: number): number {
-  return id & 0x8000 ? g.f16(g.f16(monsterAt(id & 0x7fff) + 0x21) + 0x14 + o) : g.f16(at(id) + 0x13 + o);
+  return id & 0x8000 ? g.f16(kindOfMonster(g, id) + 0x14 + o) : g.f16(at(id) + 0x13 + o);
 }
 
-/** what that pointer points at: a member's class record, or the kind's shares; returns a reader */
-function figures(g: TurnMemory, id: number, h: BlowHost): (o: number) => number {
-  if (!(id & 0x8000)) return o => h.classWord(id, o);
-  const k = g.f16(monsterAt(id & 0x7fff) + 0x21), base = g.f16(k + 0x14);
-  return o => g.f16(base + o);
+/** what that pointer points at: a member's class record, or the kind's shares (through the kind's own pointer) */
+function figure(g: TurnMemory, id: number, o: number, h: BlowHost): number {
+  return id & 0x8000 ? g.f16(g.f16(kindOfMonster(g, id) + 0x14) + o) : h.classWord(id, o);
 }
 
 /** `070c:03b1`: the member standing nearest to a place, or -1 */
@@ -69,15 +79,22 @@ export function nearest(g: TurnMemory, x: number, y: number): number {
   return found;
 }
 
-/** `070c:044a` for a monster's blow at a member: 0 missed, 1 hit, 2 a hit nothing guards against */
-export function toHit(g: TurnMemory, monster: number, m: number, h: BlowHost): number {
-  if (m === -1) return 0;
-  const attack = figures(g, 0x8000 | monster, h), guard = figures(g, m, h);
-  const sure = 100 - s8(g.f8(g.f16(monsterAt(monster) + 0x21) + 0x3d));
+/** `070c:044a`: 0 missed, 1 hit, 2 a hit nothing guards against. `skill` is the member's skill used */
+export function toHit(g: TurnMemory, attacker: number, target: number, skill: number, h: BlowHost): number {
+  if (target === 0xffff || target === -1) return 0;
+  if (attacker === 0xffff) return 1;
+  if (target & 0x8000 && s8(g.f8(monster(target) + 0x14)) >= 13) return 0;
+  let sure: number;
+  if (attacker & 0x8000) sure = 100 - s8(g.f8(kindOfMonster(g, attacker) + 0x3d));
+  else {
+    const have = s8(g.f8((at(attacker) + 0x66 + skill) & 0xffff)), extra = s8(g.f8((at(attacker) + 0x69 + skill) & 0xffff));
+    sure = 100 - (have + (skill === 1 ? 3 : 1) * extra);
+  }
+  if (target & 0x8000) w(g, monster(target) + 0x19, g.f16(monster(target) + 0x19) | 0x10);
   const roll = g.roll(1, 100);
-  if (s16(roll) >= s16(sure)) return 2;
-  const v = mul256(guard(6), g.f16(0x3e + 2 * difficulty(g)));
-  const of = attack(0);
+  if (s16(roll) >= s16(sure & 0xffff)) return 2;
+  const v = mul256(figure(g, target, 6, h), g.f16(0x3e + 2 * difficulty(g)));
+  const of = figure(g, attacker, 0, h);
   const need = of ? Math.floor((v * 256) / of) & 0xffff : 0;
   return s16(roll) < s16(need) ? 0 : 1;
 }
@@ -91,25 +108,28 @@ export function protection(g: TurnMemory, id: number, h: BlowHost): number {
   return mul256(mul256((g.f16(at(id) + 0x37) + g.f16(at(id) + 0x4c)) & 0xffff, h.classWord(id, 4)), g.f16(at(id) + 0x48));
 }
 
-/** `070c:0793` with `06a3`: a monster's eight kinds of harm against a member */
-export function harm(g: TurnMemory, monster: number, m: number, hit: number, h: BlowHost): number {
-  const attack = figures(g, 0x8000 | monster, h);
-  let sum = 0;
-  for (let i = 0; i < 8; i++) {
-    let v = mul256(own(g, 0x8000 | monster, 4 + 2 * i), attack(2));
-    if (!v) continue;
-    v = mulSigned(v, own(g, m, 0x14 + 2 * i));
-    if (hit !== 2 && v) {
-      // (the product is taken as a signed word before it is divided)
-      const part = s16((protection(g, m, h) << 7) & 0xffff);
-      let q = s16(Math.trunc(part / s16(v)));
-      if (q > 0xd9) q = 0xd9;
-      v = mulSigned(v, (0x100 - q) & 0xffff);
-      if (s16(v) < 2) v = 2;
-    }
-    if (v === 1) v = 2;
-    sum = (sum + v) & 0xffff;
+/** `070c:06a3`: one kind of harm of one fighter against another. `type` chooses the guard (bit 0x80: the ninth) */
+export function harmOne(g: TurnMemory, attacker: number, target: number, value: number, type: number, hit: number, h: BlowHost): number {
+  let v = mul256(value, attacker === 0xffff ? 0x100 : figure(g, attacker, 2, h));
+  if (!v) return 0;
+  if (!(attacker & 0x8000)) v = mul256(v, g.f16((at(attacker) + 0x46) & 0xffff));
+  if (!v) return 0;
+  v = mulSigned(v, own(g, target, type & 0x80 ? 0x22 : (0x14 + 2 * type) & 0xffff));
+  if (hit !== 2 && v) {
+    // (the product is taken as a signed word before it is divided)
+    const part = s16((protection(g, target, h) << 7) & 0xffff);
+    let q = s16(Math.trunc(part / s16(v)));
+    if (q > 0xd9) q = 0xd9;
+    v = mulSigned(v, (0x100 - q) & 0xffff);
+    if (s16(v) < 2) v = 2;
   }
+  return v === 1 ? 2 : v;
+}
+
+/** `070c:0793`: the eight kinds of harm of one fighter against another */
+export function harm(g: TurnMemory, attacker: number, target: number, hit: number, h: BlowHost): number {
+  let sum = 0;
+  for (let i = 0; i < 8; i++) sum = (sum + harmOne(g, attacker, target, own(g, attacker, 4 + 2 * i), i, hit, h)) & 0xffff;
   return sum;
 }
 
@@ -155,7 +175,7 @@ export function fallDown(g: TurnMemory, m: number, why: number): void {
 }
 
 /** `0a21:0997`: does the member wear or hold a thing of a kind? */
-function wears(g: TurnMemory, m: number, kind: number): boolean {
+export function wears(g: TurnMemory, m: number, kind: number): boolean {
   for (let i = 0; i < 11; i++) {
     const item = g.f16(at(m) + 0x50 + 2 * i);
     if (item && g.f16(ITEMS + 16 * item + 0x0c) === kind) return true;
@@ -163,18 +183,114 @@ function wears(g: TurnMemory, m: number, kind: number): boolean {
   return false;
 }
 
-/** `070c:07f5`, a member as the target; the damage done, 0 for one not there or already down */
-export function hurt(g: TurnMemory, m: number, damage: number, type: number, h: BlowHost): number {
-  const flags = g.f16(at(m));
-  if (!(flags & 1) || flags & 8) return 0;
-  if (!(flags & 0x1000)) h.cry?.(s8(g.f8(at(m) + 0x12)) & 0xffff);
-  face(g, m, 6, 4);
-  if (type === 4 && wears(g, m, 0xe5)) damage = (s16(damage) >> 2) & 0xffff;
-  changePoints(g, m, false, -damage & 0xffff, 1);
-  if (s16(g.f16(at(m) + 0x39)) <= 0) fallDown(g, m, type);
-  else {
-    w(g, at(m) + 0x42, damage);
-    timed(g, m, 2, 4, true);
+/** `070c:00cf` with `2cf4:0025`: experience for a member's skill, and the levels it brings */
+export function experience(g: TurnMemory, m: number, skill: number, amount: number, h: BlowHost): void {
+  if (m & 0x8000 || g.f16(at(m)) & 8) return;
+  const dword = (a: number) => g.f16(a) | (g.f16(a + 2) << 16);
+  const slot = (at(m) + 0x6c + 4 * skill) & 0xffff;
+  const sum = (dword(slot) + amount) | 0;
+  w(g, slot, sum); w(g, slot + 2, sum >>> 16);
+  const add = (field: number, v: number) => w(g, at(m) + field, g.f16(at(m) + field) + v);
+  for (let n = 0; n < 200; n++) {
+    const level = s8(g.f8(at(m) + 0x66 + skill));
+    // the experience each level asks for stands at the start of the far segment
+    if (dword((4 * level) & 0xffff) > dword(slot)) return;
+    g.fw8(at(m) + 0x66 + skill, g.f8(at(m) + 0x66 + skill) + 1);
+    flag(g, m, (0x200 << skill) & 0xffff);
+    let points = 0;
+    if (skill === 0) points = g.roll(4, 6);
+    else if (skill === 2) {
+      const magic = mul256(g.roll(1, 8) + 0x11, h.classWord(m, 0x0c));
+      add(0x3d, magic); add(0x3f, magic);
+      points = g.roll(1, 6);
+    } else if (skill === 1) points = g.roll(2, 6);
+    if (skill <= 2) { add(0x39, points); add(0x3b, points); }
+    h.levelGained?.(m, skill);
+  }
+}
+
+/** `0d6c:1383` */
+function alarm(g: TurnMemory, a: number, time: number, h: BlowHost): void {
+  w(g, a + 0x19, g.f16(a + 0x19) | 8);
+  g.fw8(a + 0x17, direction(h.far, g.f16(a + 7), g.f16(a + 9), g.u16(0x7fd2), g.u16(0x7fd4)) ^ 4);
+  setState(g, a, 9, h.far, h);
+  g.fw8(a + 0x15, time);
+}
+
+/** `0d6c:0d2a`: what a kind does when a member hurts it, by a chance in a hundred */
+function struck(g: TurnMemory, a: number, m: number, type: number, skill: number, damage: number, h: BlowHost): void {
+  const k = g.f16(a + 0x21);
+  if (s16(g.roll(1, 100)) > s8(g.f8(k + 0x4e))) return;
+  const heal = () => {
+    w(g, a + 0x1d, g.f16(a + 0x1d) + damage);
+    if (s16(g.f16(a + 0x1d)) >= s16(g.f16(k + 0x3a))) w(g, a + 0x1d, g.f16(k + 0x3a));
+  };
+  const how = s8(g.f8(k + 0x4f));
+  switch (how) {
+    case 1: case 2: {                                    // keeps (1) or spoils (2) the weapon
+      if ((type & 0x3f) === 2 || skill) return;
+      for (let i = 0; i < 3; i++) {
+        const item = g.f16(at(m) + 0x50 + 2 * i);
+        if (!item || (h.kindByte(g.f16(ITEMS + 16 * item + 0x0c), 0x0a) & 0x3f) !== type) continue;
+        // (the thing taken off is the first of any place; the one kept or destroyed is the one that matched)
+        take(g, m, 0x7ff, h);
+        if (s8(g.f8(k + 0x4f)) === 1) carry(g, a, item);
+        else h.deleteItem(item);
+      }
+      break;
+    }
+    case 3: if (type & 0x80) alarm(g, a, 0x1e, h); break;
+    case 4: if (type === 3) heal(); break;
+    case 5: if (type & 0x80) heal(); break;
+    case 6: if ((type & 0x84) === 0x84) g.fw8(a + 0x25, g.f8(a + 0x25) + 1); break;
+  }
+}
+
+/** `070c:07f5`: a member or a monster is hurt. `skill`: the attacker's skill that earns the experience. Returns the
+ *  damage done, 0 for one not there, down or dying */
+export function hurt(g: TurnMemory, target: number, damage: number, attacker: number, skill: number, type: number, h: BlowHost): number {
+  if (target & 0x8000) {
+    const a = monster(target);
+    if (s8(g.f8(a + 0x14)) >= 13) return 0;
+    const most = () => g.f16(g.f16(a + 0x21) + 0x3a);
+    if (s16(damage) > 0) {
+      w(g, a + 0x1d, g.f16(a + 0x1d) - damage);
+      w(g, a + 0x1b, 0x8000 | damage);
+      w(g, a + 0x19, g.f16(a + 0x19) | 0x10);
+      g.fw8(a + 0x11, g.roll(1, 24) - 12);
+      g.fw8(a + 0x12, g.roll(1, 24) - 12);
+      if (s16(g.f16(a + 0x1d)) >= s16(most())) w(g, a + 0x1d, most());
+      if (s16(g.f16(a + 0x1d)) <= 0) w(g, a + 0x1d, 0);
+      if (!(attacker & 0x8000)) struck(g, a, attacker, type, skill, damage, h);
+      h.soundAt?.(g.f8(g.f16(a + 0x21) + 0x52), g.f16(a + 5));
+      h.redraw?.(g.f16(a + 5));
+      if (s16(g.f16(a + 0x1d)) <= 0) {
+        w(g, a + 0x1d, 0);
+        if (!(attacker & 0x8000)) experience(g, attacker, skill, s16(most()), h);
+        setState(g, a, 13, h.far, h);
+      }
+    } else {
+      w(g, a + 0x1d, g.f16(a + 0x1d) - damage);
+      damage = 0;
+      if (s16(g.f16(a + 0x1d)) >= s16(most())) w(g, a + 0x1d, most());
+      if (s16(g.f16(a + 0x1d)) <= 1) w(g, a + 0x1d, 1);
+    }
+  } else {
+    const flags = g.f16(at(target));
+    if (!(flags & 1) || flags & 8) return 0;
+    if (!(flags & 0x1000)) h.cry?.(s8(g.f8(at(target) + 0x12)) & 0xffff);
+    face(g, target, 6, 4);
+    if (type === 4 && wears(g, target, 0xe5)) damage = (s16(damage) >> 2) & 0xffff;
+    changePoints(g, target, false, -damage & 0xffff, 1);
+    if (s16(g.f16(at(target) + 0x39)) <= 0) fallDown(g, target, type);
+    else {
+      w(g, at(target) + 0x42, damage);
+      timed(g, target, 2, 4, true);
+    }
+  }
+  if (!(attacker & 0x8000)) {
+    if (!skill) w(g, at(attacker) + 0x44, g.f16(at(attacker) + 0x44) + damage);
+    experience(g, attacker, skill, s16(damage), h);
   }
   return damage;
 }
@@ -190,6 +306,13 @@ function take(g: TurnMemory, m: number, mask: number, h: BlowHost): number {
     return item;
   }
   return 0;
+}
+
+/** `58bb:1d11`: a monster takes a thing, at the end of what it carries */
+function carry(g: TurnMemory, a: number, item: number): void {
+  let link = a + 0x28;
+  for (let n = 0; g.f16(link) && n < 400; n++) link = ITEMS + 16 * g.f16(link);
+  w(g, link, item); w(g, ITEMS + 16 * item, 0);
 }
 
 /** `2d00:0025` +0x007b: a condition takes hold of a member, by a chance in a hundred */
@@ -211,10 +334,7 @@ export function special(g: TurnMemory, monster: number, m: number, damage: numbe
   switch (s8(g.f8(k + 0x4d))) {
     case 1: {                                            // takes a thing and keeps it
       const item = take(g, m, 0x7ff, h);
-      if (!item) break;
-      let link = a + 0x28;
-      for (let n = 0; g.f16(link) && n < 400; n++) link = ITEMS + 16 * g.f16(link);
-      w(g, link, item); w(g, ITEMS + 16 * item, 0);
+      if (item) carry(g, a, item);
       break;
     }
     case 2: afflict(g, m, 0x80, 0x88, 100); break;
@@ -243,22 +363,22 @@ export function shockAll(g: TurnMemory, h: BlowHost): void {
     if (!(g.f16(at(m)) & 1)) continue;
     const item = take(g, m, 0xf, h);
     if (item) drop(g, item, g.u16(0x7fd2), g.u16(0x7fd4), 0, true, h);
-    hurt(g, m, 0x14, 2, h);
+    hurt(g, m, 0x14, 0x8000, 0, 2, h);
   }
 }
 
 /** `0d6c:0f1e` between the attack's cry and the wait: the whole blow of monster record `rec` */
 export function monsterBlow(g: TurnMemory, rec: number, h: BlowHost): void {
   const n = s8(g.f8(rec + 0x16)), m = nearest(g, g.f16(rec + 7), g.f16(rec + 9));
-  const hit = toHit(g, n, m, h);
+  const by = 0x8000 | n, hit = toHit(g, by, m, 0, h);
   if (!hit) return;
-  const damage = g.roll(2, harm(g, n, m, hit, h));
-  hurt(g, m, damage, 0, h);
+  const damage = g.roll(2, harm(g, by, m, hit, h));
+  hurt(g, m, damage, 0x8000, 0, 0, h);
   special(g, n, m, damage, h);
 }
 
 /** `070c:012a` for a member: the wait until the hands are ready again */
-function recovery(g: TurnMemory, m: number, v: number, h: BlowHost): number {
+export function recovery(g: TurnMemory, m: number, v: number, h: BlowHost): number {
   const of = h.classWord(m, 8);
   let out = of ? Math.floor((v * 256) / of) & 0xffff : 0;
   out = mul256(out, g.f16(0x32 + 2 * difficulty(g)));
@@ -285,7 +405,7 @@ export function timedTick(g: TurnMemory, h: BlowHost): void {
         case 2: w(g, at(m) + 0x42, 0); break;
         case 3: flag(g, m, 0, 0x40); break;
         case 4:                                          // poison: a little harm, and again
-          if (hurt(g, m, g.roll(1, 2), 0x80, h)) g.fw8(timeAt, 10);
+          if (hurt(g, m, g.roll(1, 2), 0x8000, 0, 0x80, h)) g.fw8(timeAt, 10);
           break;
         case 5: flag(g, m, 0, 0x100); break;
         case 6: face(g, m, 0, 0); break;

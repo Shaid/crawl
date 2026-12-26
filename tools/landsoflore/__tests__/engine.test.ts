@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeLolEngine, type LolState } from '../remake/engine.ts';
+import { panelPlaces } from '../party.ts';
+import { reach } from '../attack.ts';
 import { loadAssets } from '../remake/level-data.ts';
 
 const ROOT = join(import.meta.dirname, '../../..');
@@ -90,6 +92,51 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     expect(s.g.u16(0x7fdf)).toBe(facing);
     const t = engine.restore(world, engine.save(s)) as LolState;
     expect(engine.over!(t)).toBe(true);
+  });
+
+  it('a click on the weapon in a panel strikes: a monster is hurt, dies, leaves what it carried, and teaches', async () => {
+    const { engine, world } = await setup();
+    const s = engine.newGame(world, 1, { level: 6 }) as LolState;
+    engine.step(s, [{ kind: 'champion', n: 0 }, { kind: 'turn', dir: 'left' }]);
+    // the weapon button: the only member's panel, its +0x2c, the program's row
+    const at = { x: panelPlaces(1)[0]! + 0x2c + 4, y: 0x8f + 4 };
+    const live = Array.from({ length: 30 }, (_, i) => 0x15fa + 0x2e * i).filter(a => s.g.f16(a + 0x1d));
+    let monster = 0;
+    for (const a of live) for (let d = 0; d < 4 && !monster; d++) {
+      const b = s.g.f16(a + 5), near = s.g.newBlock(b, d);
+      if (!s.g.passable(near, d)) continue;
+      s.g.w16(0x7fd0, near); s.g.w16(0x7fdf, d ^ 2);
+      s.g.w16(0x7fd2, ((near & 31) << 8) | 0x80); s.g.w16(0x7fd4, ((near >> 5) << 8) | 0x80);
+      monster = a;
+    }
+    // (two may share the square: the one the blow reaches is followed)
+    monster = 0x15fa + 0x2e * (reach(s.g, s.g.newBlock(s.g.u16(0x7fd0), s.g.u16(0x7fdf)), 0) & 0x7fff);
+    // a champion made handy and strong, so that the fight is short
+    s.g.fs[0x362d + 0x69] = 90; s.g.fs.set([14, 0], 0x362d + 0x17);
+    // a thing for it to carry (item 300, of no particular kind)
+    s.g.fs.fill(0, 0x1cfd + 16 * 300, 0x1cfd + 16 * 301);
+    s.g.fs.set([300 & 0xff, 300 >> 8], monster + 0x28);
+    const hp = s.g.f16(monster + 0x1d), skills = () => s.g.fs.slice(0x362d + 0x6c, 0x362d + 0x78);
+    const before = skills();
+    let saved: Uint8Array | null = null, hurtAt = 0;
+    for (let t = 0; t < 6000 && s.g.f16(monster + 0x1d); t++) {
+      s.g.fs.set([200, 0], 0x3666);                      // the party is kept standing
+      const events = engine.step(s, [{ kind: 'click', at }]);
+      expect(events.filter(e => e.type === 'error')).toEqual([]);
+      if (!saved && s.g.f16(monster + 0x1d) < hp && s.g.f16(monster + 0x1d)) { saved = engine.save(s); hurtAt = s.g.f16(monster + 0x1d); }
+    }
+    expect(s.g.f16(monster + 0x1d)).toBe(0);
+    expect(skills()).not.toEqual(before);
+    // the body lies some turns; then what was carried is in the square's list
+    const block = s.g.f16(monster + 5);
+    const listed = () => { for (let id = s.g.u16(0x8207 + 10 * block), n = 0; id && n < 60; n++) { if (id === 300) return true; id = s.g.f16(id & 0x8000 ? 0x15fa + 0x2e * (id & 0x7fff) : 0x1cfd + 16 * id); } return false; };
+    for (let t = 0; t < 900 && !listed(); t++) engine.step(s, []);
+    expect(listed()).toBe(true);
+    // the save made in the fight goes back into it
+    expect(saved).not.toBeNull();
+    const t = engine.restore(world, saved!) as LolState;
+    expect(t.g.f16(monster + 0x1d)).toBe(hurtAt);
+    engine.step(t, []);
   });
 
   it('the level\'s monsters are placed, drawn, saved, and shut the square they stand on', async () => {
