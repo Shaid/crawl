@@ -19,12 +19,16 @@ import { partySkill } from '../rules6.ts';
 import { cellAt, crossEdges, loadBlocks, walk, MOVE, W, type BlockHost, type WalkHost } from '../walk.ts';
 import { composeIndoor, composeOutdoor, drawList, redrawIndoor, redrawOutdoor, missileMark, missileOf, SHEET, type Draw } from '../view.ts';
 import { engaged, FIGHT, fightCommand, castOutside, openMember, itemHost, monstersAct, partyShoot, SHOOT_KEY, startFight, type FightEvent, type FightHost, type SubScreen } from '../fight.ts';
-import { itemScreen, type ItemMsg, type ItemWait } from '../items.ts';
+import { itemScreen, type ItemHost, type ItemMsg, type ItemWait } from '../items.ts';
 import { spellCost } from '../rules2.ts';
 import { dataHunkOf, dataStrings } from './data-hunk.ts';
 import { SONG_FILES, type SoundSet } from '../sound/director.ts';
 import type { ServiceSong } from '../sound/tables.ts';
 import { serviceOfAsk } from './town.ts';
+import { toEntrance } from '../fight.ts';
+import { statLines, statWords, type StatWords } from './statbox-text.ts';
+import { arena } from '../arena.ts';
+import { detectList, endingScore, hallWave, identify, payHirelings, saveParty, statBox } from '../rules7.ts';
 import { InnMem, ROSTER_AT, ROSTER_BYTES, runInn, type InnView, type InnWords } from './inn.ts';
 import { partyToRoster } from '../roster.ts';
 import { loadSquareData } from '../events.ts';
@@ -33,8 +37,8 @@ import { runSquare, type AskKind, type SquareIo } from './squares.ts';
 
 export const EXE_NAME = 'Might&MagicIII';
 /** `world.json` of `npm run mm3:extract` */
-export interface WorldJson { version: number; mazes: Record<string, string>; party: string; roster: string; events: Record<string, string>; bins: Record<string, string>; texts: Record<string, string>; pictures: Record<string, string>; seriesOfMap: number[]; series: Record<string, string>; skies: string[]; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; weekdays?: string[]; outdoorSheets?: Record<string, string>; tavern?: string; spldesc?: string; jester?: string }
-export interface Mm3World { tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; data: Uint8Array; mazes: Map<number, Uint8Array>; events: Map<number, Uint8Array>; bins: Map<number, Uint8Array>; texts: Map<number, Uint8Array>; /** the user's song files and the executable they are read with */ sound?: SoundSet; /** the program's words for race, sex, class and alignment */ inn: InnWords; words: string[]; pictures: Record<string, string>; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; outdoorSheets: Record<string, string>; weekdays: string[]; party: Uint8Array; roster: Uint8Array; series: (map: number) => string }
+export interface WorldJson { version: number; mazes: Record<string, string>; party: string; roster: string; events: Record<string, string>; bins: Record<string, string>; texts: Record<string, string>; pictures: Record<string, string>; seriesOfMap: number[]; series: Record<string, string>; skies: string[]; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; weekdays?: string[]; outdoorSheets?: Record<string, string>; tavern?: string; spldesc?: string; jester?: string; awards?: string }
+export interface Mm3World { /** the words of the member page's stat boxes */ stat: StatWords; tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; data: Uint8Array; mazes: Map<number, Uint8Array>; events: Map<number, Uint8Array>; bins: Map<number, Uint8Array>; texts: Map<number, Uint8Array>; /** the user's song files and the executable they are read with */ sound?: SoundSet; /** the program's words for race, sex, class and alignment */ inn: InnWords; words: string[]; pictures: Record<string, string>; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; outdoorSheets: Record<string, string>; weekdays: string[]; party: Uint8Array; roster: Uint8Array; series: (map: number) => string }
 
 export type Mm3Cmd = { kind: 'move'; code: number } | { kind: 'pick'; who: number } | { kind: 'yes'; yes: boolean } | { kind: 'type'; text: string } | { kind: 'fight'; code: number };
 /** a command of a fight stopped at one of its screens: the keys so far are played again from the memory before it */
@@ -98,6 +102,7 @@ function makeWorld(files: FileSet, j: WorldJson): Mm3World {
   if (!exe) throw new Error(`${EXE_NAME} is missing`);
   return {
     data: dataHunkOf(exe).slice(),
+    stat: statWords(exe, dataHunkOf(exe), unb64(j.awards ?? '')),
     sound: { exe, files: new Map(SONG_FILES.flatMap(n => { const f = files.read(n); return f ? [[n, f] as const] : []; })) },
     mazes: new Map(Object.entries(j.mazes).map(([k, v]) => [Number(k), unb64(v)])),
     party: unb64(j.party), roster: unb64(j.roster), tavern: unb64(j.tavern ?? ''), spldesc: unb64(j.spldesc ?? ''), jester: unb64(j.jester ?? ''), outdoorSheets: j.outdoorSheets ?? {},
@@ -181,6 +186,13 @@ export function enterMap(st: Mm3State, map: number, from: number | null) {
     m.w8(g(0x3344), b[1]!);
     let at = 2;
     for (const [d, n] of keptRanges(m)) { m.put(d, b.subarray(at, at + n)); at += n; }
+    // ours: a hall whose next wave has come keeps that wave's pictures
+    if (m.r8(g(0x241)) === 0x16) {
+      for (let i = 1; i < Math.min(56, m.r8(g(0x1f72))); i++) {
+        const group = m.r16(g(0x11ea) + 2 * i), type = m.r16(g(0x173a) + 2 * i);
+        if (group < 3 && (type === m.r8(g(-0x3dce) + group) || type === m.r8(g(-0x3dcb) + group))) st.pictures[5 + group] = world.monsterPictures[String(type)] ?? '';
+      }
+    }
   }
   loadSquares(st, map);
 }
@@ -225,6 +237,8 @@ function fightHost(st: Mm3State, turn: Turn): FightHost {
     nextKey: () => { throw new Error('a screen outside a command'); },
     discard: () => { turn.say('Every pack is full: the finds are left where they are.'); return false; },
     calls: calls => { for (const [what, args] of calls) if (what === 'cue') turn.sound(args[0] as number); },
+    // the one question a rest may ask cannot be put in the middle of a spell: ours answers yes
+    rest: () => restParty(st, { ...turn, ask: () => 1 }),
     note: (e: FightEvent) => {
       if (e.e === 'attack') turn.say(e.killed ? `${name(e.member)} kills the ${foeName(st, e.type)}.` : e.damage ? `${name(e.member)} hits the ${foeName(st, e.type)} for ${e.damage}.` : `${name(e.member)} misses.`);
       else if (e.e === 'cast') turn.say(`${name(e.member)} casts ${spellName(st, e.spell)}.`);
@@ -238,6 +252,7 @@ function fightHost(st: Mm3State, turn: Turn): FightHost {
       else if (e.e === 'item') turn.say(itemMessage(st, e.msg));
       else if (e.e === 'absent') absent(st, turn, e.what);
       else if (e.e === 'shot') turn.say('Something shoots at the party!');
+      else if (e.e === 'failed') turn.say('The spell has nothing to work on.');
     },
   };
 }
@@ -288,9 +303,18 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   const inside = inFight(m);
   if (inside && QUICK.has(code)) { st.window = quickLines(m); return; }
   if (INFO.has(code)) { st.window = infoLines(st); return; }
-  const before = m.bytes.slice(), told = st.told, had = experience(m), keys = sub?.keys ?? [];
+  const before = m.bytes.slice(), told = st.told, had = experience(m), keys = sub?.keys ?? [], pictures = st.pictures, kept = st.kept;
   let used = 0;
   const map = m.r8(g(W.map)), at = m.r16(g(W.x));
+  let loaded = map;
+  const load = (to: number) => {
+    m.w8(g(W.map), to);
+    m.w8(g(W.block), 0);
+    loadBlocks(m, to, blockHost(st));
+    m.w8(g(W.outdoors), isOutdoor(to) ? 1 : 0);
+    enterMap(st, to, loaded);
+    loaded = to;
+  };
   const base = fightHost(st, turn);
   const host: FightHost = {
     ...base,
@@ -306,8 +330,11 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     },
     calls: calls => {
       base.calls!(calls);
-      // `OV4+0x97E6(n)`: the party is put on another map, which is loaded when the command is done
-      for (const [what, args] of calls) if (what === 'ov4_97e6') m.w8(g(W.map), args[0]!);
+      // `OV4+0x97E6(n)`: the party is put on another map; `OV4+0x0060`: on the map's entrance
+      for (const [what, args] of calls) {
+        if (what === 'ov4_97e6') load(args[0] as number);
+        else if (what === 'ov4_60') toEntrance(m);
+      }
     },
   };
   let over = false;
@@ -324,6 +351,8 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     const lines = subLines(st, e.screen);
     m.bytes.set(before);
     st.told = told;
+    st.pictures = pictures;
+    st.kept = kept;
     st.sub = { code, keys, kind: e.screen.screen, lines, said: events.length };
     return;
   }
@@ -334,7 +363,7 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   emit();
   if (inside) return;
   const now = m.r8(g(W.map));
-  if (now !== map) { m.w8(g(W.outdoors), isOutdoor(now) ? 1 : 0); enterMap(st, now, map); }
+  if (now !== loaded) load(now);
   if (now !== map || m.r16(g(W.x)) !== at) command(st, null, [], out);
   else redraw(m);
 }
@@ -355,6 +384,18 @@ function subLines(st: Mm3State, s: SubScreen): string[] {
   }
   if (s.screen === 'items') return itemLines(st, s.wait, s.mode);
   if (s.screen === 'page') return pageLines(st, s.member);
+  if (s.screen === 'stat') {
+    const c = chr(s.member);
+    const words = statLines(st.world.stat, statBox(m, c, s.box, { awards: st.world.stat.kinds }), { at: c, name: member(m, s.member).name });
+    // box 14 is the awards: with none the program's list is blank
+    return [...words, ...(s.box === 14 && words.length < 2 ? ['None yet.'] : []), 'Press Enter.'];
+  }
+  if (s.screen === 'identify') {
+    const lines = (identify(m) ?? []).flatMap(f => (f ? [`${foeName(st, f.type)}  hp ${f.hp}  ac ${f.ac}`,
+      `  attacks ${f.attacks}  ${st.world.stat.names.get(m.r32(g(-0x45a2) + 4 * f.special)) ?? ''}`] : []));
+    return [...lines, 'Press Enter.'];
+  }
+  if (s.screen === 'detect') return [...detectLines(m), 'Press Enter.'];
   if (s.screen === 'number') return ['Type a number, then Enter.', 'Esc to give up'];
   if (s.screen === 'member') return ['On whom? 1-8, Esc to give up'];
   if (s.screen === 'element') return ['Which element?', 'F fire  E electricity  C cold  A acid', 'Esc to give up'];
@@ -395,14 +436,24 @@ function infoLines(st: Mm3State): string[] {
     ...(i.effects.length ? i.effects.map(e => (e.value === null ? e.label : `${e.label}  ${e.value}`)) : ['No spell is on the party.'])];
 }
 
+/** the program's little map of spell 37: the party's arrow in the middle, the number of monsters on a square around it */
+function detectLines(m: ImageMem): string[] {
+  const rows = Array.from({ length: 7 }, () => new Array<string>(7).fill('.'));
+  const list = detectList(m);
+  for (let i = 0; i + 4 < list.length && list[i] !== 0x1f; i += 4) rows[(list[i + 1]! - 25) / 7]![(list[i]! - 5) / 9] = String(list[i + 3]);
+  rows[3]![3] = '^v><'[m.r8(g(W.facing))] ?? '*';
+  return ['Monsters about:', ...rows.map(r => r.join(' '))];
+}
+
 function pageLines(st: Mm3State, i: number): string[] {
   const { m } = st, c = chr(i), who = member(m, i), stat = (k: number) => getStat(m, c, k, 0);
-  return [`${who.name}  level ${who.level}${who.condition ? `  ${who.condition}` : ''}`,
-    `HP ${who.hp}/${maxHp(m, c)}   SP ${who.sp}/${maxSp(m, c)}`,
-    `AC ${armourClass(m, c, 0)}   XP ${m.r32(c + 0x12c)}`,
-    `Mgt ${stat(0)}  Int ${stat(1)}  Per ${stat(2)}`, `End ${stat(3)}  Spd ${stat(4)}  Acy ${stat(5)}`, `Lck ${stat(6)}`,
-    `Party: gold ${m.r32(g(-0x1308))} gems ${m.r32(g(-0x1304))} food ${m.r16(g(-0x1318))}`,
-    'I items   E change places   1-8 another   Esc'];
+  const row = (...cells: string[]) => cells.map(t => t.padEnd(13)).join('').trimEnd();
+  // the letters are the program's twenty stat boxes in its order (ours); ten lines is what fits over the key buttons
+  return [`${who.name}${who.condition ? `  ${who.condition}` : ''}`,
+    row(`A Mgt ${stat(0)}`, `B Int ${stat(1)}`, `C Per ${stat(2)}`), row(`D End ${stat(3)}`, `F Spd ${stat(4)}`, `G Acy ${stat(5)}`),
+    row(`H Lck ${stat(6)}`, 'J Age', `K Lvl ${who.level}`), row(`L AC ${armourClass(m, c, 0)}`, `M HP ${who.hp}/${maxHp(m, c)}`, `N SP ${who.sp}/${maxSp(m, c)}`),
+    row('O Resist', 'P Skills', 'Q Awards'), row(`R XP ${m.r32(c + 0x12c)}`, `S Gold ${m.r32(g(-0x1308))}`, `T Gems ${m.r32(g(-0x1304))}`), row(`U Food ${m.r16(g(-0x1318))}`, 'V Condition'),
+    'I items   E places   1-8 who   Esc'];
 }
 
 function itemMessage(st: Mm3State, msg: ItemMsg): string {
@@ -461,8 +512,44 @@ function arrive(st: Mm3State, turn: Turn) {
       ask: turn.ask, say: turn.say, sound: turn.sound, words: world.words, cross,
       window: (text, more) => { st.window = more ? [...st.window, text] : [text]; },
       screen: lines => { st.window = lines; },
+      ending: () => finish(st, turn),
+      discard: () => {
+        turn.say('The packs are full, and there is something that must be taken.');
+        const was = m.r8(g(-0x104a));
+        m.w8(g(-0x104a), 1);
+        let notes = '';
+        const host: ItemHost = {
+          key: w => {
+            io.screen([...itemLines(st, w, 8), ...(notes ? [notes] : [])]);
+            const k = Number(turn.ask('shop', 'The packs are full.'));
+            notes = '';
+            return k;
+          },
+          note: msg => { notes = itemMessage(st, msg); },
+          use: () => {},
+          sound: n => turn.sound(n),
+        };
+        itemScreen(m, chr(0), 8, host);
+        m.w8(g(-0x104a), was);
+        io.screen([]);
+      },
+      arena: () => {
+        const r = arena(m, {
+          enter: () => {
+            io.screen(['The arena. Its fights grow with each one won.', 'Go in and fight? (Y / N)']);
+            const yes = Number(turn.ask('yesno', 'The arena. (Y / N)')) !== 0;
+            io.screen([]);
+            return yes;
+          },
+          loadMap: () => io.loadMap(m.r8(g(-0x1665))),
+          entrance: () => toEntrance(m),
+          pictures: (slot, type) => { st.pictures[5 + slot] = world.monsterPictures[String(type)] ?? ''; },
+        });
+        if (r.how === 'won') turn.say(`The arena is won: ${r.wins} in all, and ${r.wins * 1000} experience to each.`);
+        else if (r.how === 'unfinished') turn.say('The arena\'s fight is not finished.');
+      },
       inn: () => {
-        partyToRoster(new InnMem(m, st.roster), ROSTER_AT);   // signing in writes the party out (code)
+        saveAtSignIn(st);
         runInn(m, st.roster, { words: world.inn, ask: turn.ask, panel: v => { st.inn = v && { ...v, shown: partyNow(m) }; }, sound: turn.sound });
       },
       tavern: world.tavern, spldesc: world.spldesc, jester: world.jester,
@@ -487,6 +574,37 @@ function arrive(st: Mm3State, turn: Turn) {
   if (m.r8(g(-0x32e0))) { monstersAct(m, fightHost(st, turn)); redraw(m); }
   meet(st, turn);
   m.w8(g(W.events), 0);
+}
+
+/** the program's save (`OV4+0x14B04`) as far as the remake holds it: the members, and those who left, go into the roster */
+function saveAtSignIn(st: Mm3State) {
+  const { m } = st;
+  // ours: a saved game from before the second count was kept right is not allowed to drop members
+  if (m.r8(g(-0x1671)) < m.r8(g(W.count))) m.w8(g(-0x1671), m.r8(g(W.count)));
+  saveParty(new InnMem(m, st.roster), ROSTER_AT);
+}
+
+/** the game is finished (`OV4+0xB306..`): the party is saved, marked and scored; the program then shows its ending film */
+function finish(st: Mm3State, turn: Turn) {
+  const { m } = st;
+  saveAtSignIn(st);
+  m.w8(g(-0x1664), 1);
+  m.w8(g(-0x1663), 1);
+  // the program adds the time played to the score; the remake does not keep it
+  const score = endingScore(m, m.r32(g(-0x1300)));
+  m.w32(g(-0x35a6), score);
+  st.window = ['The quest is done: this is the end of the game.', `Score: ${score}`, 'The ending film is not in the remake.', 'The party is in the roster; you may play on.'];
+  turn.say(`The game is won. Score: ${score}.`);
+}
+
+/** debug aid for tests: the party is put on a map, loaded as a map change loads it */
+export function putOnMap(st: Mm3State, map: number): void {
+  const { m } = st, from = m.r8(g(W.map));
+  m.w8(g(W.map), map);
+  m.w8(g(W.block), 0);
+  loadBlocks(m, map, blockHost(st));
+  m.w8(g(W.outdoors), isOutdoor(map) ? 1 : 0);
+  enterMap(st, map, from);
 }
 
 export function newGame(world: Mm3World, seed: number): Mm3State {
@@ -607,7 +725,14 @@ function clockCalls(st: Mm3State, turn: Turn, calls: ReturnType<typeof timePasse
   for (const [what, args] of calls) {
     if (what === 'b64a') endEffects(m, args[0] as number);
     // OV4+0xC704 at dawn: hirelings (roster numbers from 20) want their pay
-    else if (what === 'c704' && Array.from({ length: m.r8(g(W.count)) }, (_, i) => m.r8(g(-0x1670 + i))).some(id => id >= 20)) turn.say('The hirelings\' pay is not in the remake yet.');
+    else if (what === 'c704') {
+      const names = new Map(Array.from({ length: m.r8(g(W.count)) }, (_, i) => [m.r8(g(-0x1670) + i), member(m, i).name] as const));
+      for (const p of payHirelings(m)) {
+        const who = names.get(p.id) ?? 'A hireling';
+        if (p.how === 'paid') turn.say(`${who} takes ${p.price} gold in wages.`);
+        else if (p.how === 'left') turn.say(`There is not ${p.price} gold for ${who}'s wages: ${who} leaves.`);
+      }
+    }
     else if (what === 'bfb2') m.w8(g(0x715e), m.r16(g(-0x131a)) >= 0x12c && m.r16(g(-0x131a)) < 0x4ec ? 0 : 1);
     else if (what === 'mapreset') { st.kept = {}; restock(m); }        // `R+0xC1E6`: the shops' shelves
     else if (what === 'flag') { const at = (args[0] as number) + ((args[1] as number) >> 3); m.w8(at, m.r8(at) & ~(0x80 >> ((args[1] as number) & 7))); }
@@ -637,6 +762,14 @@ function move(st: Mm3State, code: number, turn: Turn, out: Mm3Event[]) {
     level: who => charLevel(m, chr(who)),
     trap: (damage, kind, who) => { turn.say('A trap springs from the lock!'); trapDamage(m, damage, kind, who); },
     message: () => turn.say('The way is still guarded.'),
+    wave: second => {
+      const types = second ? -0x3dcb : -0x3dce;
+      for (let i = 0; i < 3; i++) {
+        st.pictures[5 + i] = st.world.monsterPictures[String(m.r8(g(types) + i))] ?? '';
+        hallWave(m, second !== 0, i);
+      }
+      turn.say('The guards are down, and more come.');
+    },
     // 'monster view' (the redraw of nearby monsters after a turn): `arrive` redraws after every command
     missing: what => { if (what !== 'monster view') turn.say(`Not in the remake yet: ${what}.`); },
   };
@@ -751,7 +884,10 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'monsters moving towards the party (indoors)', grade: 'harness', note: 'when the move runs after a step is code-read; their shots are resolved by the volley' },
   { area: 'square events: scripts, their field tests, gifts and takes', grade: 'harness', note: 'runner and field routines; how the engine answers their calls is code grade' },
   { area: 'town services: smithy (buy, sell, repair, identify), guild, training, temple, bank, inn, tavern, jester, shop restocking', grade: 'harness', note: 'whole screens with keys; the pages are ours, and after signing in the party walks out again' },
-  { area: 'town services: the guild; found items in scripts, the ending', grade: 'stub', note: 'named when a square asks for them; a speaker\'s yes / no question is code grade' },
+  { area: 'the arena', grade: 'harness', note: 'the routine whole; its question and words are ours' },
+  { area: 'the ending: the item test and the score', grade: 'harness', note: 'the party saved, marked and scored; the time played is not in the score' },
+  { area: 'the ending film', grade: 'open', note: 'not ported (overlay 2)' },
+  { area: 'a speaker\'s yes / no question', grade: 'code' },
   { area: 'fight: attack, block, run, target, turn, round order, the monsters\' turns', grade: 'harness', note: 'whole made-up fights; screen and sound are our own' },
   { area: 'after a fight: the hand-out of finds', grade: 'harness', note: 'the screen for full packs is harness grade, how it is opened code grade' },
   { area: 'fight: casting, the spell list, the quick action', grade: 'harness', note: 'rules and keys; screens are our own' },
@@ -763,9 +899,12 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'member page: exchanging places', grade: 'harness' },
   { area: 'quick reference', grade: 'open', note: 'ours stands in' },
   { area: 'monsters\' shots and their volley', grade: 'code', note: 'routines harnessed on their own; missiles drawn as the composer lists them, how long a step shows is ours' },
-  { area: 'spells that open a display of their own (two)', grade: 'open' },
+  { area: 'spells that open a display of their own (two)', grade: 'harness', note: 'what they list; the windows are ours' },
+  { area: 'member page: the twenty stat boxes', grade: 'harness', note: 'the text calls, printed with the program\'s own strings; layout ours' },
+  { area: 'hirelings\' pay at dawn, leaving, and the save at sign-in', grade: 'harness', note: 'the save\'s files and map state are not ported' },
+  { area: 'the guarded halls\' next wave', grade: 'harness', note: 'the monsters; the reload of their pictures is code grade' },
   { area: 'the inn\'s roster screen and character creation: what each key does', grade: 'harness', note: 'whole screens with scripted keys; the pages are ours. Signing in writing the party into the roster is code grade' },
-  { area: 'the game\'s own menus and page layouts; hirelings\' pay', grade: 'open' },
+  { area: 'the game\'s own menus and page layouts', grade: 'open' },
   { area: 'music and effects: the player, the effect switch, the maps\' songs', grade: 'harness', note: 'audio.device requests and the player\'s memory; the four channels as we play them are code grade, not compared with a machine, and nobody has listened' },
   { area: 'when songs change (services, party death), which fight and shop sounds reach the player', grade: 'code' },
   { area: 'copy protection', grade: 'open', note: 'not run' },

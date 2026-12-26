@@ -147,7 +147,7 @@ export interface TownHost {
 export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): number {
   const service = serviceName(n);
   if (!service) {
-    io.say(`Not in the remake yet: ${n === 7 ? 'the arena' : 'what lies behind this door'}.`);
+    io.say('Not in the remake yet: what lies behind this door.');
     if (n < DOOR.length) leave(m, DOOR[n]!);
     else m.w16(g(0x334a), 0);                             // no place outside is known: the script stops here
     return 0;

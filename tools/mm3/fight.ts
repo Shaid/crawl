@@ -31,6 +31,7 @@ export type FightEvent =
   /** the program aimed at a place nobody holds (a quirk after some ran): what it then reads and writes is unknown */
   | { e: 'astray' }
   | { e: 'absent'; what: string }
+  | { e: 'failed' }
   | { e: 'item'; msg: ItemMsg } | { e: 'used'; member: number; spell: number } | { e: 'cast'; member: number; spell: number }
   | { e: 'unpaid'; member: number; spell: number; why: 'sp' | 'gems' | 'blocked' | 'combat' }
   | { e: 'found'; member: number; item: number; slot: number }
@@ -42,13 +43,12 @@ export type SubScreen =
   | { screen: 'member' } | { screen: 'element' }
   | { screen: 'quick'; member: number }
   | { screen: 'message' } | { screen: 'number' }
+  /** the windows of spells 24 and 37 */
+  | { screen: 'identify' } | { screen: 'detect' } | { screen: 'stat'; member: number; box: number }
   /** the item screen of the fight's own use command (`OV7+0x0F1C(member, 7)`) */
   | { screen: 'items'; wait: ItemWait; mode?: ItemMode }
   | { screen: 'page'; member: number }
   | { screen: 'exchange'; member: number };
-
-/** spells the port cannot carry out in full: Identify and Detect Monster (their lists are not ported) and the four that go to the item overlay */
-export const UNPORTED_SPELLS = new Set([24, 37]);
 
 export interface FightHost {
   /** the program's redraw: the view flags again, then which monsters are seen and engaged */
@@ -64,6 +64,8 @@ export interface FightHost {
   /** the comparison leaves the volley out (`+0xC5FA` is compared on its own) */
   noVolley?: boolean;
   note?(e: FightEvent): void;
+  /** Super Shelter rests the party */
+  rest?(): void;
   /** what a spell asked of the rest of the program (map change, rest, redraws), in the order it asked */
   calls?(calls: ReadonlyArray<readonly [string, number[]]>): void;
 }
@@ -160,7 +162,7 @@ function wait(m: Mem): void {
 }
 
 /** `OV4+0x0060`: back to the way in of the map */
-function toEntrance(m: Mem) {
+export function toEntrance(m: Mem) {
   const b = s8(u8(m, 0x6fdd)), v = b & 0xffff;
   const at = u8(m, -0xde + b * 0x340 + 0x313);
   w8(m, -0x1667, (at & 15) + (v === 0 || v === 2 ? 0 : 16));
@@ -233,7 +235,6 @@ export function itemHost(m: Mem, host: FightHost, engine: (anim: number) => void
     use: power => {
       const spell = itemPowerSpell(m, power), user = m.r32(g(0x3270));
       host.note?.({ e: 'used', member: chrIndex(user), spell });
-      if (UNPORTED_SPELLS.has(spell)) { host.note?.({ e: 'absent', what: 'that item' }); return; }
       const r = itemSpell(m, spellIo(m, host, spell), power, {
         engine, redraw: () => host.redraw(),
         refused: () => { host.note?.({ e: 'unpaid', member: chrIndex(user), spell, why: 'combat' }); message(m, host); },
@@ -247,7 +248,8 @@ export function itemHost(m: Mem, host: FightHost, engine: (anim: number) => void
 /** a member's page out of a fight (`OV7+0x0A96`) */
 export function openMember(m: Mem, host: FightHost, who: number): void {
   memberPage(m, who, { ...itemHost(m, host, spellEngine(m, host)), page: member => host.nextKey({ screen: 'page', member }),
-    exchange: member => host.nextKey({ screen: 'exchange', member }) });
+    exchange: member => host.nextKey({ screen: 'exchange', member }),
+    stat: (member, box) => { host.nextKey({ screen: 'stat', member, box }); } });
 }
 
 /** `R+0x1173A`: the use command. The turn is spent only when an item was used. */
@@ -260,7 +262,6 @@ function useScreen(m: Mem, host: FightHost): boolean {
 
 function doCast(m: Mem, host: FightHost, screen = false, who = actor(m)): boolean {
   const spell = m.r8(who + 0x7b);
-  if (spell < 0x4d && UNPORTED_SPELLS.has(spell)) { host.note?.({ e: 'absent', what: 'that spell' }); return false; }
   // said only when it can be paid for, tested as `OV8+0x534` tests it
   const cost = spellCost(m, who, spell), signed = (v: number) => (v << 16) >> 16;
   if (spell < 0x4d && signed(cost.sp) <= signed(m.r16(who + 0x128)) && (signed(cost.gems) >>> 0) <= m.r32(g(-0x1304))) host.note?.({ e: 'cast', member: chrIndex(who), spell });
@@ -294,6 +295,8 @@ const spellIo = (m: Mem, host: FightHost, spell: number): CastIo => ({
     }
   },
   walkAt: (x, y, mask) => wallAt(m, x, y, mask),
+  show: s => { if (s) host.nextKey({ screen: s === 24 ? 'identify' : 'detect' }); else host.note?.({ e: 'failed' }); },
+  rest: () => host.rest?.(),
 });
 
 /**

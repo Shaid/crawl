@@ -115,7 +115,9 @@ def main():
             add(pictures[str(v)])
     # the monsters' pictures: three numbers for each map (the loader's table), and the splats of hits and misses
     monster_pictures = {}
-    for v in sorted({d[0x7ffe - 0x3e9b + i] for i in range(0x41 * 3)} - {0xff}):
+    # also the types the guarded halls bring on and the arena draws from
+    types = {d[0x7ffe - 0x3e9b + i] for i in range(0x41 * 3)} | set(d[0x7ffe - 0x3dce: 0x7ffe - 0x3dce + 6]) | set(d[0x7ffe - 0x2184: 0x7ffe - 0x2184 + 0x52])
+    for v in sorted(types - {0xff}):
         if 0x7ffe - 0x4d2e + 4 * v in ptr_hunk:
             monster_pictures[str(v)] = string_at(-0x4d2e + 4 * v).lower() + '.mon'
             add(monster_pictures[str(v)])
@@ -129,7 +131,7 @@ def main():
     monster_names = {str(t): string_at(-0x4bea + 4 * t) for t in range(90) if 0x7ffe - 0x4bea + 4 * t in ptr_hunk}
     assert named.get('spldesc.bin') and named.get('jester.bin')
     weekdays = [string_at(-0x4422 + 4 * k) for k in range(10)]
-    json.dump({'version': 1, 'weekdays': weekdays, 'tavern': b64(named.get('tavern.bin', b'')), 'spldesc': b64(named['spldesc.bin']), 'jester': b64(named['jester.bin']), 'mazes': mazes, 'party': b64(party), 'roster': b64(roster),
+    json.dump({'version': 1, 'weekdays': weekdays, 'tavern': b64(named.get('tavern.bin', b'')), 'spldesc': b64(named['spldesc.bin']), 'jester': b64(named['jester.bin']), 'awards': b64(named.get('award.bin') or keyed[amiga_hash('award.bin')]), 'mazes': mazes, 'party': b64(party), 'roster': b64(roster),
                'bins': {k: b64(m) for k, m in bins.items()}, 'pictures': pictures, 'monsterPictures': monster_pictures, 'monsterNames': monster_names, 'spellNames': spell_names, 'itemNames': item_names,
                'events': {str(i): b64(m) for i in range(1, 121) for m in [member('maze%02d.evt' % i)] if m},
                'texts': {str(i): b64(m) for i in range(1, 121) for m in [texts.get('text%02d.maz' % i)] if m},

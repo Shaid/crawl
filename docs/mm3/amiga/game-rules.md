@@ -763,3 +763,43 @@ keys) and 368 creation screens (10,328 keys); 32 more creation cases have no ver
   its own stack frame (no verdict for the 32 cases that reach it; the port does nothing there).
 - **Not traced:** `OV4+0x14B04` at sign-in (the remake writes the party into the roster there, code grade). The member
   page reached from the roster screen is `OV7+0xA96`; the remake shows its own summary.
+
+## 39. Smaller routines, the two display spells, the arena and the ending (2026-12-27)
+
+Routines run whole on made-up state (`rules_oracle/rules22.py`, ports `tools/mm3/rules7.ts` and `arena.ts`,
+`__tests__/rules7.test.ts`): 2,700 cases (456 committed), all equal, none without a verdict. Grade **harness** for
+what each routine writes and asks to be shown; drawing, files and messages are stubbed, and every table of words is
+made up. Each of the nine units has at least one null control that differs.
+
+- **Hirelings' pay** (`OV4+0xC704`, at dawn): for each member from roster place 20 up, 20 x level squared. One who is
+  dead, stone or gone is counted as paid and costs nothing. One who cannot be paid leaves: the party closes up
+  (`R+0xBE54`), the count drops and the record goes to the place behind the last member. Nothing happens in mode 9.
+- **Save** (`OV4+0x14B04`; sign-in, the save command and the ending): the members go into the roster; those in places
+  from the count up to the count left at the roster screen (`A4-0x1671`) go in with the last town as theirs and are
+  struck from the party list. The files and the map state it also writes are stubbed and not ported.
+- **Guarded halls' next wave** (`OV4+0x13D44(second, group)`): the group's slots take a new type, a new timer and full
+  hit points; status is cleared, places stay. The caller loads three new monster pictures (code).
+- **Spell 24** (`OV8+0x0CB0`): fails with a message when nothing is engaged; else shows each engaged group's hit
+  points, armour class, attacks and special. **Spell 37** (`OV8+0x140A`): a 7 x 7 map about the party, the monsters on
+  each square counted up to three, the party's arrow; the icon list is left at `A4+0x21FE` (compared by the cast
+  vectors). This corrects 19.7's "no rules content" only in that both are now ported.
+- **Stat boxes** (`OV7+0x2F42(member, 0..19)`): keys 0..19 on the member page. Compared as the list of text calls
+  (format by its place in the overlay, arguments); the remake prints them with the program's own strings
+  (`remake/statbox-text.ts`, code grade).
+- **Arena** (`OV5+0x2858`): with monsters left alive, the party goes to the map's entrance; with all of them dead,
+  every member's win count (`+0x4E`) goes up by one and experience by 1,000 x that, and the party leaves. With no
+  monsters it asks at the door, then places one monster of type number `wins + 5` in a list read from the data segment
+  and two groups of 1..party-size monsters of lower types (the second group's list place halved).
+- **Ending:** the gate (`OV4+0xEBCC`, event opcode 0x1E) wants more than five of six item numbers (table
+  `A4-0x3D99`, repeats counted) in the packs. A typed-word square (opcode 0x15) reaches the same end for one of its
+  words. Then (`OV4+0xB306..0xB3C6`): save, two flags, score = (mean total experience / 10,000) x 100,000 + hours x 100
+  + minutes of the time played, and the program returns to the ending film (`OV2+0x2BA`, not ported) and then the
+  roster screen.
+
+**In the remake, ours:** the time played is not kept (the score's time part is only what a saved game holds), the
+game goes on where the party stands instead of at the roster screen, the film is a text window, the arena's question
+and words, the windows of the two spells, the letters for the twenty boxes, and the reload of a second wave's pictures
+when a map is entered again. Spell-driven map changes (returning to the entrance, travel to another map, the rest of
+Super Shelter) were recorded by the ports and ignored by the engine until now; they are answered (code grade). The one
+question a rest may ask is answered yes inside Super Shelter. A square's find with every pack full now opens the item
+screen (mode 8, verified) instead of dropping the find.

@@ -161,7 +161,7 @@ The inn's roster screen and creation (`roster.ts`, game-rules section 38) run in
 signing in: our pages with the game's faces and font, keys and mouse, a typed name. The thirty roster records are part
 of the saved game (save version 6; 5 still loads); a new game holds the shipped party and roster. In a browser: a
 character was made by mouse, taken along, walked, saved and loaded. `longplay.ts --made N` plays with made characters.
-Not done: spells 24 and 37, the member page's stat boxes, hirelings' pay.
+Spells 24 and 37, the stat boxes and hirelings' pay followed in round 20.
 
 ## What is still missing from fights
 
@@ -169,28 +169,52 @@ Not done: spells 24 and 37, the member page's stat boxes, hirelings' pay.
 |---|---|
 | Round loop, order, blows, block, run, target, turn, end of fight | harness as a whole, wired |
 | Casting screen, spell list, pickers, quick cast and its chooser | harness as a whole, wired |
-| Spells 24, 37 | not carried out; say so, no cost |
+| Spells 24, 37 | harness, wired (our windows) |
 | Spells 4, 55, 57, 66 | harness, wired through item-screen modes 3-6 |
 | Hand-out of finds | harness, wired; full-pack screen harness, its opening code; the program's two other callers not read |
 | Monsters' shots and the volley | wired; missiles drawn (harness), the wait for the flight is code |
 | Party shots outside a fight (S) | wired, code |
 | Items (U) | harness as a whole, wired, item power 76 included |
 | Item screen, wear / take off / give / throw away | harness (modes 0-8), wired |
-| Member page | keys harness; layout is the remake's (numbers from verified routines, the page's own sums not compared); Q, E, stat boxes missing |
+| Member page | keys harness; layout is the remake's (numbers from verified routines, the page's own sums not compared); E and the stat boxes wired (harness); the program's Q missing |
 | Quick reference | our own page (Q in a fight) |
-| Information screen (I) | not ported |
+| Information screen (I) | harness, wired |
 | Casting outside a fight | screen by code, handlers verified; travel spells use the map change; not compared as a whole |
 | Rest | rules harness; the ten ticks' wiring is ours |
 | Sound, the program's own panel, spell pictures other than missiles, messages and death screen | not ported; the key waits after a failed spell and after each find are skipped |
 | Fights out of doors | harness (600 made-up fights), wired |
 
-## Missing, in the order of rounds
+## Round 20 (2026-12-27): the last small rules, and can the game be finished
 
-3. **Left of rounds 9-10:** spells 24 and 37; item power 76; exchange; the arena,
-   the inn's roster screen.
-4. **The rest of the view**: the game's screen frame and party strip.
-5. **Services**: done but for those in line 3 (round 10).
-6. **Creation** and the roster; sound and music are in (Round 18).
+Ported and compared (game-rules section 39): hirelings' pay, the save at sign-in, spells 24 and 37, the member page's
+twenty stat boxes, the arena, the guarded halls' next wave, the ending's item test and score. Fixed: spell-driven map
+changes were recorded and ignored by the engine; a find with every pack full was dropped; the name prompt covered the
+attribute list. Re-run `npm run mm3:extract` (award names, pictures of the monsters the arena and the halls bring).
+
+## Order of work to a finished game
+
+Found by going through the ports' host calls and the event commands of the user's maps (106 maze records), not by
+play. **The game can be brought to its end in the remake**, in the sense that the ending's conditions are compared and
+answered: the gate square with what it wants, and the typed-word squares, set the program's flags and score. It has
+been reached only from a prepared state, never by playing through; the ending film is a text window; and whether every
+quest on the way can be carried out has not been established.
+
+What is left, nothing of it standing between the party and the end:
+
+| Order | Piece | How many places | Can play go on without it |
+|---|---|---|---|
+| 1 | A play-through: nobody has finished the quests by play | the whole game | unknown |
+| 2 | The ending film (`OV2+0x2BA`, about 22 pictures and 22 texts; a round of its own) | 1 gate square, 6 typed-word squares | yes: text window, score |
+| 3 | Map state: what a map held is kept by a rule of ours, not the program's file (monsters' places; the program forgets types and hit points) | every map | yes, but the two differ |
+| 4 | Time played, so the score's last part | the ending | yes |
+| 5 | The program's message windows, their key waits and its death screen; quick reference | everywhere | yes: our lines |
+| 6 | Spell pictures other than missiles | fights and casting | yes |
+| 7 | Listening to music and effects against a machine | everywhere | yes |
+| 8 | Copy protection | not run | yes |
+
+Checked and empty: every teleport destination exists; the script commands and field numbers the user's maps use all
+have a port (the two "not in the remake" answers left in `squares.ts` and `town.ts` cannot be reached by that data);
+services 0 to 8 are all answered.
 
 ## Risks
 

@@ -3,6 +3,9 @@ import type { Mm3Cmd } from './engine';
 import { MOVE } from '../walk.ts';
 
 /** the program's dispatcher codes behind the letters of a fight */
+/** the keys of the member page's stat boxes, in the program's order */
+export const STAT_KEYS = [...'ABCDFGHJKLMNOPQRSTUV'].map(c => `Key${c}`);
+
 /** the keys of a command's screens, as the codes the program reads */
 function screenKey(kind: string, code: string): number | null {
   const digit = /^(?:Digit|Numpad)(\d)$/.exec(code)?.[1];
@@ -14,6 +17,9 @@ function screenKey(kind: string, code: string): number | null {
     const keys: Record<string, number> = { KeyE: 69, KeyR: 82, KeyU: 85, KeyD: 68, KeyY: 89, KeyN: 78, PageUp: 242, PageDown: 243, Space: 13 };
     return member ? 200 + Number(member) : digit && digit !== '0' ? 48 + Number(digit) : enter ? 13 : keys[code] ?? null;
   }
+  if (kind === 'stat' || kind === 'identify' || kind === 'detect') return enter || code === 'Space' ? 13 : null;
+  // the page's twenty stat boxes by letter
+  if (kind === 'page' && STAT_KEYS.includes(code)) return STAT_KEYS.indexOf(code);
   if (kind === 'page') return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : code === 'KeyI' ? 73 : code === 'KeyE' ? 69 : null;
   if (kind === 'exchange') return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
   if (kind === 'number') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : null;

@@ -4,6 +4,7 @@
  * the real routine read under Unicorn (tools/mm3/rules_oracle/rules3.py); the UI/animation leaves are logged or
  * quiet stubs in the harness and are not modelled.  `OVn+` = overlay segment n; A4 = DATA + 0x7FFE.
  */
+import { detectList } from './rules7.ts';
 import { type Mem, g } from './rules-mem.ts';
 import { type Call, CHAR0, CHAR_SIZE, charLevel, damageChar, maxHp, partyHit, getStat, randRange, simpleCheck, worstCondition } from './rules.ts';
 import { castPay, castRefund, initiative } from './rules2.ts';
@@ -15,7 +16,7 @@ const chr = (i: number) => g(CHAR0) + i * CHAR_SIZE;
 
 /** scripted inputs of the harness: key presses (R+0x6F46), number-entry results (R+0xB6AA), walkability answers (OV4+0x3DA) */
 /** `next` asks for a key when the list `keys` is not used */
-export interface CastIo { keys: number[]; nums: number[]; walk: number[]; next?: () => number; number?: () => number; walkAt?: (x: number, y: number, mask: number) => number; /** the item screen a spell opens (`OV7+0x0F1C`); without it the call is logged */ items?: (ch: number, mode: number) => void }
+export interface CastIo { keys: number[]; nums: number[]; walk: number[]; next?: () => number; number?: () => number; walkAt?: (x: number, y: number, mask: number) => number; /** the window of spell 24 or 37 is up until a key */ show?: (spell: number) => void; /** Super Shelter's rest, run while the program's mode says so */ rest?: () => void; /** the item screen a spell opens (`OV7+0x0F1C`); without it the call is logged */ items?: (ch: number, mode: number) => void }
 export interface CastOpts { noHeal?: boolean; noRefund?: boolean; areaPlusOne?: boolean; noCombatRefusal?: boolean; engine?: (anim: number) => void; redraw?: () => void; refused?: () => void; caster?: number }
 
 // ---- A4 globals used by the handlers ----
@@ -314,7 +315,7 @@ addHandlers({
     const m = c.m;
     if (!mapFlag(c, 0x317)) return;
     const prev = m.r8(g(S.mode)); m.w8(g(S.mode), 0xc);
-    c.cue(0x34); c.calls.push(['fea6', []]);
+    c.cue(0x34); c.calls.push(['fea6', []]); c.io.rest?.();
     m.w8(g(S.mode), prev);
   },
   // 0x1C80 Town Portal: a number 1..5 (R+0xB6AA; larger answers ask again, 0 cancels) = town map for OV4+0x97E6
@@ -442,6 +443,19 @@ function combatHandler(spell: number): H {
   };
 }
 for (const k of Object.keys(COMBAT_SPELLS)) HANDLERS[Number(k)] = combatHandler(Number(k));
+// 0x0CB0 Identify Monster: with nothing engaged the spell is only said to have failed
+HANDLERS[24] = c => {
+  if (![0x1f73, -0x1ba, -0x1b9].some(d => c.m.r8(g(d)))) { c.io.show?.(0); return; }
+  c.cue(0x14); c.io.show?.(24);
+};
+// 0x140A Detect Monster
+HANDLERS[37] = c => {
+  // the icon list is left in the program's scratch buffer: a header, then the icons from word 7
+  const at = (i: number) => g(0x21fe) + 2 * i;
+  c.m.w16(at(0), 0xffff); c.m.w16(at(3), 4); c.m.w16(at(4), 0x18);
+  detectList(c.m).forEach((w, i) => c.m.w16(at(7 + i), w));
+  c.cue(0x14); c.io.show?.(37);
+};
 
 /** spells the cast command refuses in battle (A4-0x104A == 2): refund, nothing else. */
 export const NO_COMBAT = new Set([17, 23, 33, 41, 45, 50, 53, 61]);

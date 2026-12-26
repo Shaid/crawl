@@ -12,6 +12,7 @@ import { trapDamage } from '../rules4.ts';
 import { compactPack, handOut } from '../loot.ts';
 import { removeItem } from '../items.ts';
 import { eventActions } from '../rules5.ts';
+import { endingItems } from '../rules7.ts';
 import { runTown } from './town.ts';
 import { partySkill } from '../rules6.ts';
 import { crossEdges, setWall, startSquare, wallAt, type CrossHost } from '../walk.ts';
@@ -30,6 +31,12 @@ export interface SquareIo {
   screen(lines: string[]): void;
   /** the inn's roster screen, after signing in; absent in a host without a roster */
   inn?(): void;
+  /** the game is finished: what the program does before and after its ending film */
+  ending?(): void;
+  /** every pack is full and a needed thing was found (`OV4+0x13FD0`): the item screen until there is room */
+  discard?(): void;
+  /** the arena (`OV5+0x2858`) */
+  arena?(): void;
   /** the tavern's strings (`tavern.bin`) */
   tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; spellName(id: number): string;
   time(minutes: number): void;
@@ -52,11 +59,14 @@ export const plain = (s: string) => s
 /* eslint-enable no-control-regex */
 
 /** `OV4+0x13E14` after a square's script: what it gave goes into the packs and the purse */
-export function takeFinds(m: ImageMem, io: Pick<SquareIo, 'say' | 'itemName'>): void {
+export function takeFinds(m: ImageMem, io: Pick<SquareIo, 'say' | 'itemName' | 'discard'>): void {
   handOut(m, {
     redraw: () => {},
-    // packs full and something that must be taken: the program opens the item screen; here the finds wait (ours)
-    discard: () => { io.say('Every pack is full: something here cannot be taken yet.'); return false; },
+    discard: () => {
+      if (!io.discard) return false;
+      io.discard();
+      return true;
+    },
     note: e => {
       const c = g(CHAR0);
       if (e.e === 'gold') io.say(`You find ${e.gold} gold and ${e.gems} gems.`);
@@ -182,15 +192,16 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
           io.window(`${plain(read(g(BUF.line)))}: ${plain(read(g(BUF.title)))}`, false);
           return a[1] === 0 ? Number(io.ask('yesno', 'Yes or no? (Y / N)')) : 0;
         case 'reward': takeFinds(m, io); return 0;
-        case 'ebcc': return 0;
-        case 'fbef6': absent('what this square asks for'); return 0;
+        case 'ebcc': return endingItems(m) ? 1 : 0;
+        case 'fbef6': io.say('Something is still missing: what is wanted here has not all been brought.'); return 0;
         default:
+          if (name === 'svc7' && io.arena) { io.arena(); return 0; }
           if (name.startsWith('svc')) return runTown(m, io, Number(name.slice(3)), { time: io.time, endEffects: io.endEffects, itemName: io.itemName, spellName: io.spellName });
           return 0;                                          // screen redraws and buffers of the program's own screen
       }
     },
   };
 
-  if (runSquareEvents(m, host).ending) absent('the end of the game');
+  if (runSquareEvents(m, host).ending) { if (io.ending) io.ending(); else absent('the end of the game'); }
   return missing;
 }

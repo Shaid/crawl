@@ -99,6 +99,12 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       p.classes.forEach((k, i) => press(`${p.column === 0 && p.cursor === i ? '>' : ' '}${k.name}`, 82, 11 + i * 9, HIT_KEY + 8 + i, p.cls === i ? yellow : k.offered ? white : grey));
       p.aligns.forEach((a, i) => press(`${p.column === 1 && p.cursor === i ? '>' : ' '}${a}`, 160, 11 + i * 10, HIT_KEY + 18 + i, p.align === i ? yellow : white));
       let x = 12;
+      // the name is typed where the buttons were, below the list of attributes (none of the buttons works then)
+      if (p.stage === 'name') {
+        text('Name (10 letters), then Enter:', 12, 119, yellow, large);
+        text(`> ${typed}_`, 12, 129, white, large);
+        return;
+      }
       for (const [label, code] of [['Roll', 32], ['Create', 67], ['<', 242], ['>', 243], ['Back', 27]] as const) x = button(label, x, 119 - (p.notes.length ? 10 : 0), code);
       if (p.stage === 'swap') text('Exchange with which? (Esc)', 12, 129, yellow, large);
       else p.notes.slice(-1).forEach(n => text(n, 12, 129, yellow, large));
@@ -233,7 +239,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       // of a command's last event is one line at the foot of the view, gone after a moment, so the monsters stay in sight.
       const report = !v.screen && !v.ask && !v.lost && v.fight !== null;
       // in a fight only a list of ours that was asked for (quick reference, information) stays up
-      const lines = v.screen?.lines ?? [...(report ? v.window.filter(l => !v.log.includes(l)) : v.window), ...asked2];
+      const naming = v.inn?.screen === 'create' && v.inn.stage === 'name';
+      const lines = naming ? [] : v.screen?.lines ?? [...(report ? v.window.filter(l => !v.log.includes(l)) : v.window), ...asked2];
       bottom = panel(v.lost ? [...lines, 'The party has fallen.'] : lines, bottom);
       if (report && !lines.length && performance.now() < spoken.until) panel(wrapText(large, spoken.line, 206).slice(-2), 138);
       else if (!lines.length && !v.fight && !v.inn) panel(v.log.slice(-2), 138);

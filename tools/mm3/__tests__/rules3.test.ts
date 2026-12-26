@@ -40,32 +40,28 @@ function differs(name: string, run: Run, opts: { skip?: (v: any) => boolean } = 
   expect(bad).toBeGreaterThan(0);
 }
 
-/** spells whose handler is only a UI display (Identify Monster, Detect Monster): not ported, not asserted */
-const UNPORTED = new Set([24, 37]);
 const castRun = (o: R.CastOpts = {}): Run => (m, v) => R.castCommand(m, { keys: [...v.keys], nums: [...v.nums], walk: [...v.walk] }, o);
-const skipUnported = (v: any) => UNPORTED.has(v.args[0]);
 
-describe('cast command OV8+0x252E and the per-spell handlers (every spell 0..76 but the two UI displays)', () => {
+describe('cast command OV8+0x252E and the per-spell handlers (every spell 0..76)', () => {
   it('matches the game: gate, payment, refund on cancel, handler effects, logged callees, write sets', () => {
-    const n = exact('cast', castRun(), { skip: skipUnported, min: 150 });
+    const n = exact('cast', castRun(), { min: 150 });
     expect(n).toBeGreaterThan(150);
   });
   it('every ported spell was exercised, including a successful cast', () => {
     const V = load('cast');
     for (let s = 0; s < 77; s++) {
-      if (UNPORTED.has(s)) continue;
       const vs = V.filter((v: any) => v.args[0] === s);
       expect(vs.length, `spell ${s}`).toBeGreaterThanOrEqual(1);
       expect(vs.some((v: any) => v.ret === 1), `spell ${s} cast`).toBe(true);
     }
   });
-  it('the handler table covers exactly the 75 ported spells', () => {
-    for (let s = 0; s < 77; s++) expect(!!R.HANDLERS[s], `spell ${s}`).toBe(!UNPORTED.has(s));
+  it('the handler table covers all 77 spells', () => {
+    for (let s = 0; s < 77; s++) expect(!!R.HANDLERS[s], `spell ${s}`).toBe(true);
   });
-  it('null control: healing spells without the heal', () => differs('cast', castRun({ noHeal: true }), { skip: skipUnported }));
-  it('null control: cancelling a picker without the refund', () => differs('cast', castRun({ noRefund: true }), { skip: skipUnported }));
-  it('null control: combat area off by one', () => differs('cast', castRun({ areaPlusOne: true }), { skip: skipUnported }));
-  it('null control: the world spells are castable in battle', () => differs('cast', castRun({ noCombatRefusal: true }), { skip: skipUnported }));
+  it('null control: healing spells without the heal', () => differs('cast', castRun({ noHeal: true })));
+  it('null control: cancelling a picker without the refund', () => differs('cast', castRun({ noRefund: true })));
+  it('null control: combat area off by one', () => differs('cast', castRun({ areaPlusOne: true })));
+  it('null control: the world spells are castable in battle', () => differs('cast', castRun({ noCombatRefusal: true })));
 });
 
 describe('combat spell engine OV4+0xE6EA (groups, ranks, single / group / all, arrow form)', () => {

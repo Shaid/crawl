@@ -31,3 +31,5 @@ Pass 3 (`rules3.py`): cast command + 75 spell handlers (`cast`), combat spell en
 Sound (`rules20.py`): the player in the root hunk with exec, dos and audio.device stubbed. `synth` runs made-up songs, effects and commands tick by tick and records the audio.device requests and a digest of the player's memory (committed); `retail` does the same on the user's songs (hashes, gitignored); `effects` runs the effect switch, its gate and the map-song chain and records the program's constants (gitignored). `npx tsx tools/mm3/sound/render.ts` writes WAV pieces to build/mm3-remake/sound/.
 
 Roster and creation (`rules21.py OUT.json.gz --n N`): the inn's roster screen and the creation screen run whole with scripted keys; drawing, files and sound stubbed.
+
+Smaller routines (`rules22.py OUT.json.gz --n N`): ending gate and score, hirelings' pay, save, halls' wave, spells 24 and 37, stat boxes, arena; drawing, files and messages stubbed, word tables made up.

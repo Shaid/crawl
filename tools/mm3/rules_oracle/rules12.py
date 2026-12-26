@@ -17,8 +17,8 @@ from emu import load_exe
 KEYS = (2, 2, 2, 65, 0, 70, 5, 66, 4, 82, 49, 50, 51, 10, 11, 12, 240, 241)
 CASTERS = (1, 2, 3, 4, 8, 9)
 USE = (49, 50, 51, 52, 85, 85, 85, 69, 82, 68, 2, 89, 27, 201, 0xc9, 0xca, 1, 0)
-# spells the port does not carry out (fight.ts UNPORTED_SPELLS); those that open the item screen are weighted up
-SPELLS = [n for n in range(77) if n not in (24, 37)] + [0xff, 3, 5, 10, 46, 49, 63, 64, 68, 75] + [4, 55, 57, 66] * 4
+# the spells cast in these fights; those that open the item screen are weighted up
+SPELLS = list(range(77)) + [0xff, 3, 5, 10, 46, 49, 63, 64, 68, 75] + [4, 55, 57, 66] * 4
 
 def script(rnd):
     """command codes with the keys of the casting screen, the spell book, the pickers and the quick-action chooser"""

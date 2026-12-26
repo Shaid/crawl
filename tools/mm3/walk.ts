@@ -31,6 +31,8 @@ export interface WalkHost {
   level(member: number): number;
   trap(damage: number, kind: number, target: number): void;
   message(id: string): void;
+  /** the guarded halls' next wave (`OV4+0x13D44`): `second` for the second hall */
+  wave?(second: number): void;
   /** a part of the program that is not ported was reached */
   missing(what: string): void;
 }
@@ -163,7 +165,7 @@ function advance(m: Mem, facing: number, h: WalkHost, o: WalkOpts): void {
     const hall = (flag: number, from: number, to: number, back: [number, number], msg: string, both: boolean): boolean => {
       if (alive(from, to)) { m.w8(g(W.x), back[0]); m.w8(g(W.y), back[1]); h.message(msg); after(m, h); return true; }
       if (both) { m.w8(g(-0x33a2), 1); m.w8(g(-0x33a1), 1); }
-      h.missing('hall cleared scene');
+      if (h.wave) h.wave(both ? 0 : 1); else h.missing('hall cleared scene');
       if (!both) m.w8(g(flag), 1);
       return false;
     };

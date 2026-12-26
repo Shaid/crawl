@@ -1,6 +1,6 @@
 /**
  * A member's page `OV7+0x0A96(n)`: its keys (I or the fourth button the item screen `OV7+0x0F1C(member, 0)`, 1-8
- * another member, Esc out). The page's layout, the stat boxes, the quick reference and exchanging places are not ported.
+ * another member, Esc out). The stat boxes (keys 0..19) are `rules7.ts` `statBox`; the page's layout and the quick reference are not ported.
  */
 import { g, type Mem } from './rules-mem';
 import { CHAR0, CHAR_SIZE } from './rules';
@@ -12,6 +12,8 @@ export interface MemberHost extends ItemHost {
   exchange?(member: number): number;
   /** the harness comparison stands in for the item screen */
   items?(ch: number): { used: boolean; member: number };
+  /** a stat box (`OV7+0x2F42`, keys 0..19); it waits for a key */
+  stat?(member: number, box: number): void;
 }
 
 export function memberPage(m: Mem, who: number, host: MemberHost): void {
@@ -31,6 +33,7 @@ export function memberPage(m: Mem, who: number, host: MemberHost): void {
       m.w8(g(-0x104a), 10);
       continue;
     }
+    if (k >= 0 && k < 20) { host.stat?.(c, k); continue; }
     if (k !== 73 && k !== 20) continue;
     m.w8(g(-0x104a), mode);
     // using from the page is barred in a fight

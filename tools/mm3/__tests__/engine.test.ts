@@ -143,7 +143,12 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     expect(engine.view(st).screen?.kind).toBe('spell');
     sends(st, [78]);
     expect(engine.view(st).screen?.kind).toBe('book');
-    sends(st, [49, 13, 67, 201, 70, 13, 27]);
+    sends(st, [49, 13, 67]);
+    expect(engine.view(st).screen).toBeNull();
+    // Light asks for nobody, so 201 is a member's page; there 13 is the fourteenth stat box, as in the program
+    sends(st, [201, 70, 13]);
+    expect(engine.view(st).screen?.kind).toBe('stat');
+    sends(st, [27, 27]);
     expect(engine.view(st).screen).toBeNull();
   });
   it('rests: the party eats and its points come back', () => {
