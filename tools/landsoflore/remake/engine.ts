@@ -25,6 +25,9 @@ export interface LolView {
   tiles: Uint16Array; ops: ViewOp[];
   /** the pictures the shape operations name (a pointer is a place in this list, from 1) */
   shapes: ShapeRef[];
+  /** the distance shading the level's script asks for: the colour things fade to, the percent lost per level. A
+   *  shape operation's `table` is its light level counted from 1 */
+  shade: [number, number];
 }
 export interface ShapeRef { file: string; index: number }
 
@@ -39,6 +42,7 @@ export interface LolState {
   pending: number | null;
   /** the pictures loaded so far, the loaded decoration set and the program's cache of it */
   shapes: ShapeRef[]; cache: Uint8Array; datName: string; shpName: string; doorName: string;
+  shade: [number, number];
   /** where the pointer was when a click came */
   pointer: { x: number; y: number } | null;
 }
@@ -50,7 +54,7 @@ const BUTTON = { flags: 0, needsMember: 0 };
 /** the level-start function of a level script (the program calls it with every event bit) */
 const INIT = 0x400;
 /** functions of the `.INI` scripts that load files the export has already taken out */
-const LOADING = new Set([9, 10, 11, 22, 63, 86, 107, 148]);
+const LOADING = new Set([10, 11, 22, 63, 86, 107, 148]);
 
 function host(st: () => LolState) {
   return (name: string, args: number[]): number => {
@@ -145,6 +149,8 @@ function runFunction(s: LolState, e: EmcState, what: string): void {
       const live = e.step((k, state) => {
         const native = NATIVES[k];
         if (native) return native(s.g, state);
+        // 2d2c:1613 loads the wall set: the files are chosen at export, its second and third word are the shading
+        if (k === 9) { s.shade = [state.arg(1), state.arg(2)]; return 1; }
         if (LOADING.has(k)) return 0;
         s.missing[k] = (s.missing[k] ?? 0) + 1;
         const info = NATIVE_INFO[k];
@@ -263,7 +269,7 @@ function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
   const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, missing: {}, told: new Set(), kept: {}, pending: null,
-    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', pointer: null };
+    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], pointer: null };
   return st;
 }
 
@@ -334,12 +340,14 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         far: (seg, ofs) => exe[0x3800 + seg * 16 + ofs] ?? 0,
         shape: ptr => shapeSize(s, ptr),
       };
+      // the eight light tables are not built here: their pointers carry the level, counted from 1, to the painter
+      for (let i = 0; i < 8; i++) { g.w16(0x7c72 + 4 * i, i + 1); g.w16(0x7c74 + 4 * i, 0); }
       const draw = viewDraw(m);
       draw.walls(block, g.u16(L.dir));
       draw.scene();
       return {
         level: s.level, wallSet: set, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
-        tiles: tileLayers(g.ds), ops: draw.ops, shapes: s.shapes.slice(),
+        tiles: tileLayers(g.ds), ops: draw.ops, shapes: s.shapes.slice(), shade: s.shade,
       };
     },
     save(s) {
@@ -367,7 +375,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         { area: 'level scripts', grade: 'harness', note: `the interpreter and ${Object.keys(NATIVES).length} of the game's functions; the others are reported and do nothing` },
         { area: 'level loading and level changes', grade: 'code', note: 'wall table and the level-change function harness; the order of a level\'s start read from the code' },
         { area: 'what a level keeps when left', grade: 'hyp', note: 'squares and global words; the program\'s own store is not traced' },
-        { area: '3D view', grade: 'harness', note: 'walls, decorations and doors as the program\'s draw calls; painting them is ours (no shading, no frame); no items or monsters' },
+        { area: '3D view', grade: 'harness', note: 'walls, decorations and doors as the program\'s draw calls; painted by ports of the drawer, tile blitter and shade tables (harness); no frame yet; no items or monsters' },
         { area: 'party, items, monsters, combat, magic, shops, dialogue, sound', grade: 'open' },
       ];
     },

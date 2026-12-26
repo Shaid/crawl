@@ -1,8 +1,10 @@
 /** The `.SHP` shape container (layout: docs/landsoflore/dosvga/data-structure.md), for the export. */
 import { decompressLCW } from '../../eotb/lcw.ts';
+import type { BlitShape } from '../blit.ts';
 import { decodeKyraBitmap } from '../kyra-bitmap.ts';
 
-export interface Shape { width: number; height: number; /** palette indices, 0 transparent */ pixels: Uint8Array }
+/** a picture as the program's drawer reads it (`../blit.ts`): its colour table, if it has one, and the pixel stream */
+export type Shape = BlitShape;
 
 export function decodeShp(file: Uint8Array): Shape[] {
   // most are packed like a picture (compression 0 or 4 at byte 2); the others are the plain container itself
@@ -17,15 +19,6 @@ export function decodeShp(file: Uint8Array): Shape[] {
     const table = flags & 1 ? p.subarray(pos, (pos += length)) : null;
     const body = p.subarray(pos, at + size);
     const data = flags & 2 ? body : decompressLCW(body, unpacked);
-    const pixels = new Uint8Array(width * height);
-    for (let y = 0, n = 0; y < height; y++) {
-      for (let x = 0; x < width && n < data.length;) {
-        const v = data[n++]!;
-        if (!v) { x += data[n++]!; continue; }
-        const c = table && v < table.length ? table[v]! : v;
-        pixels[y * width + x++] = c === 0xff ? 0 : c;
-      }
-    }
-    return { width, height, pixels };
+    return { width, height, table: table && table.slice(), data: data.slice() };
   });
 }

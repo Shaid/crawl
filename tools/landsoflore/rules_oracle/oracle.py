@@ -782,6 +782,11 @@ def shape_call(emu, a):
     return 0
 
 
+def window_call(emu, a):
+    """1e9a:000b(window, column, row, columns, rows): it writes the window table, which the view reads back"""
+    emu.uc.mem_write(DS * 16 + 0x1f3b + 16 * a[0], struct.pack('<4H', *a[1:]))
+
+
 def shape_args(a):
     f = a[6]
     return a[:7 + (2 if f & 0x8000 else 0) + (3 if f & 0x100 else 0) + (2 if f & 0x1000 else 0) + 2]
@@ -797,7 +802,7 @@ def g_view(e):
         e.unstub()
         e.uc.mem_write(BUF * 16 + VMP_AT, words([vmp_word(i, seed) for i in range(330 + 431 * 3)]))
         e.stub('1fd6:000a', 'shape', 16, shape_call)
-        e.stub('1e9a:000b', 'clip', 5)
+        e.stub('1e9a:000b', 'clip', 5, window_call)
         e.stub('0845:04ec', None, 2, lambda emu, a: a[0] | (a[1] << 16))
         e.stub('0845:0631', None, 0)
         e.stub(unit(0x2cda, 0x22ae), 'things', 2)

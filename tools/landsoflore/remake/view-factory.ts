@@ -1,54 +1,40 @@
 /**
  * The shell picture: the 176 x 120 view where the program puts it (columns 14 to 35 of its 320 x 200 screen), painted
- * from the engine's own draw list (`../view-draw.ts`): the backdrop's tiles, the walls' tiles over them, then the
- * decorations and door leaves in the program's order with their clip windows, mirrored and scaled as asked. The
- * painting itself is ours (nearest pixel, no distance shading); the program's frame and panels are not drawn yet.
+ * from the engine's own draw list (`../view-draw.ts`) by the ports of the program's tile blitter, shape drawer and
+ * shade tables (`../blit.ts`). The program's frame and panels are not drawn yet.
  */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
+import { blitTiles, drawShape, SCREEN_H, SCREEN_W, shadeTables, type Window } from '../blit';
 import type { LolView } from './engine';
 import type { Decos, SetJson } from './level-data';
 
 const AT = { x: 112, y: 0 }, W = 176, H = 120;
 
-export interface Paint { palette: [number, number, number][]; tiles: Uint8Array[] }
-export const paintSet = (j: SetJson): Paint => ({ palette: j.palette, tiles: j.tiles.map(t => Uint8Array.from(atob(t), x => x.charCodeAt(0))) });
+export interface Paint { palette: [number, number, number][]; tiles: Uint8Array[]; /** by colour and weight */ shades: Map<string, Uint8Array[]> }
+export const paintSet = (j: SetJson): Paint => ({ palette: j.palette, tiles: j.tiles.map(t => Uint8Array.from(atob(t), x => x.charCodeAt(0))), shades: new Map() });
+
+function shadesOf(set: Paint, [colour, weight]: [number, number]): Uint8Array[] {
+  const key = `${colour},${weight}`;
+  let t = set.shades.get(key);
+  if (!t) set.shades.set(key, t = shadeTables(set.palette.flatMap(c => c.map(v => v >> 2)), colour, weight));
+  return t;
+}
 
 /** the view as palette indices */
 export function composeView(v: LolView, set: Paint, decos: Decos): Uint8Array {
-  const out = new Uint8Array(W * H);
-  for (const [from, opaque] of [[330, true], [0, false]] as const) {
-    for (let i = 0; i < 330; i++) {
-      const word = v.tiles[from + i]!;
-      if (!opaque && !word) continue;
-      const tile = set.tiles[word & 0x3fff];
-      if (!tile) continue;
-      const tx = (i % 22) * 8, ty = Math.floor(i / 22) * 8;
-      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
-        const p = tile[8 * y + (word & 0x4000 ? 7 - x : x)]!;
-        if (p || opaque) out[(ty + y) * W + tx + x] = p;
-      }
-    }
-  }
-  let box = { x0: 0, y0: 0, x1: W, y1: H };
-  const s16 = (n: number) => (n << 16) >> 16;
+  const screen = new Uint8Array(SCREEN_W * SCREEN_H);
+  blitTiles(screen, v.tiles, set.tiles);
+  let win: Window = { x: AT.x / 8, y: AT.y, w: W / 8, h: H };
+  const shades = shadesOf(set, v.shade);
   for (const o of v.ops) {
-    if (o.op === 'clip') {
-      const x0 = (s16(o.x) - 14) * 8, y0 = s16(o.y);
-      box = { x0: Math.max(0, x0), y0: Math.max(0, y0), x1: Math.min(W, x0 + s16(o.w) * 8), y1: Math.min(H, y0 + s16(o.h)) };
-      continue;
-    }
+    if (o.op === 'clip') { win = o; continue; }
     if (o.op !== 'shape') continue;
     const d = o.d, ref = v.shapes[d.ptr - 1], shape = ref && decos.shps[ref.file]?.[ref.index];
     if (!shape) continue;
-    const w = (shape.width * d.sw) >> 8, h = (shape.height * d.sh) >> 8, left = d.x - AT.x, top = d.y - AT.y;
-    for (let y = Math.max(0, box.y0 - top); y < h && top + y < box.y1; y++) {
-      for (let x = Math.max(0, box.x0 - left); x < w && left + x < box.x1; x++) {
-        const sx = Math.floor((x * 256) / d.sw), sy = Math.floor((y * 256) / d.sh);
-        const p = shape.pixels[sy * shape.width + (d.flags & 1 ? shape.width - 1 - sx : sx)];
-        if (p) out[(top + y) * W + left + x] = p;
-      }
-    }
+    drawShape(screen, shape, d.x, d.y, win, (d.flags & 1) !== 0, d.table ? shades[d.table - 1] ?? null : null, d.sw, d.sh);
   }
+  const out = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) out.set(screen.subarray((AT.y + y) * SCREEN_W + AT.x, (AT.y + y) * SCREEN_W + AT.x + W), y * W);
   return out;
 }
 

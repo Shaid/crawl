@@ -7,13 +7,13 @@ import struct
 import sys
 from pathlib import Path
 
-from oracle import BUF, DIR, DS, FAR, PARTY, SHAPES_AT, VMP_AT, X, Emu, shape_args, unit
+from oracle import BUF, DIR, DS, FAR, PARTY, SHAPES_AT, VMP_AT, X, Emu, shape_args, unit, window_call
 
 turn = 1 if '--null' in sys.argv else 0
 data = json.loads((Path(__file__).resolve().parents[3] / 'build/lol-remake/view-census.json').read_text())
 e = Emu()
 e.stub('1fd6:000a', 'shape', 16)
-e.stub('1e9a:000b', 'clip', 5)
+e.stub('1e9a:000b', 'clip', 5, window_call)
 e.stub('0845:04ec', None, 2, lambda emu, a: a[0] | (a[1] << 16))
 e.stub('0845:0631', None, 0)
 e.stub(unit(0x2cda, 0x22ae), 'things', 2)

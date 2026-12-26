@@ -125,8 +125,11 @@ export function view(m: ViewMemory) {
   }
 
   // ---- 2cda:008b and 00f3: the columns of the view a slot may draw in ---------------------------------------------
-  const clip = (win: number, x: number, y: number, w: number, h: number) =>
+  // the window call writes the program's window table (1e9a:000b), which the doorway's next call reads back
+  const clip = (win: number, x: number, y: number, w: number, h: number) => {
+    [x, y, w, h].forEach((v, i) => w16(0x1f3b + 16 * win + 2 * i, v));
     ops.push({ op: 'clip', win, x: x & 0xffff, y: y & 0xffff, w: w & 0xffff, h: h & 0xffff });
+  };
 
   function doorway(slot: number, win: number): [number, number] {
     let depth = s8(u8(0xa0 + slot));

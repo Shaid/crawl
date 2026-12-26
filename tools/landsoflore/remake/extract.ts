@@ -45,7 +45,7 @@ for (const set of sets) {
     for (const [name, data] of files) {
       if (name.endsWith('.DAT')) deco.dats[name] = b64(data);
       if (!name.endsWith('.SHP')) continue;
-      try { deco.shps[name] = decodeShp(data).map(s => ({ w: s.width, h: s.height, p: b64(s.pixels) })); }
+      try { deco.shps[name] = decodeShp(data).map(s => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) })); }
       catch (e) { console.log(`  shapes ${name}: ${(e as Error).message}`); }
     }
     const vcn = decodeVcn(files.get(`${set}.VCN`)!), vmp = decodeKyraBitmap(files.get(`${set}.VMP`)!);

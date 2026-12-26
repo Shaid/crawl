@@ -290,8 +290,10 @@ records:
 
 Pixel data is one line after another: a byte other than 0 is one pixel (an index into
 the colour table where there is one), a 0 is followed by a count of transparent
-pixels. Colour 255 is treated as nothing drawn by the extractor (the game's drawing
-routine has not been read).
+pixels. The extractor keeps the stored stream and the table.
+
+> **Correction (2026-12-26):** colour 255 is an ordinary colour to the program's drawer
+> (`dosvga/game-rules.md` 4.1); the extractor no longer makes it transparent.
 
 **Verified:** 1284 shapes in every `.SHP` the container decoder opens: offsets, sizes
 and pixel counts agree for every flag value met. Seven level `.SHP` files have another

@@ -1,4 +1,6 @@
 /** what `npm run lol:extract` writes under `public/assets/landsoflore/dosvga/engine/` (from the user's files; gitignored) */
+import type { BlitShape } from '../blit.ts';
+
 export interface LevelJson { level: number; wallSet: string; /** base64: the unpacked grid, the wall table, the level script */ cmz: string; wll: string; inf: string; ini: string }
 export interface LevelsJson { levels: LevelJson[] }
 export interface LevelFiles { level: number; wallSet: string; cmz: Uint8Array; wll: Uint8Array; inf: Uint8Array; ini: Uint8Array }
@@ -8,11 +10,11 @@ export const parseLevels = (j: LevelsJson): LevelFiles[] =>
   j.levels.map(l => ({ level: l.level, wallSet: l.wallSet, cmz: unb64(l.cmz), wll: unb64(l.wll), inf: unb64(l.inf), ini: unb64(l.ini) }));
 
 /** a wall set's decoration files: the records (`.DAT`) and the pictures (`.SHP`), by file name */
-export interface DecoJson { dats: Record<string, string>; shps: Record<string, { w: number; h: number; p: string }[]> }
-export interface Decos { dats: Record<string, Uint8Array>; shps: Record<string, { width: number; height: number; pixels: Uint8Array }[]> }
+export interface DecoJson { dats: Record<string, string>; shps: Record<string, { w: number; h: number; /** the picture's colour table */ t?: string; /** the pixel stream */ d: string }[]> }
+export interface Decos { dats: Record<string, Uint8Array>; shps: Record<string, BlitShape[]> }
 export const parseDecos = (j: DecoJson): Decos => ({
   dats: Object.fromEntries(Object.entries(j.dats).map(([n, d]) => [n, unb64(d)])),
-  shps: Object.fromEntries(Object.entries(j.shps).map(([n, l]) => [n, l.map(s => ({ width: s.w, height: s.h, pixels: unb64(s.p) }))])),
+  shps: Object.fromEntries(Object.entries(j.shps).map(([n, l]) => [n, l.map(s => ({ width: s.w, height: s.h, table: s.t === undefined ? null : unb64(s.t), data: unb64(s.d) }))])),
 });
 
 /** a wall set as extracted: tiles, palette and the map's words */

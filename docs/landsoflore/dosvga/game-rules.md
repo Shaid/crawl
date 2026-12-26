@@ -68,10 +68,41 @@ The screen is 320 x 200; the view is window 13: columns 14 to 35, rows 0 to 119.
   (+0x32) words, the next record (+0x46), flags (+0x47: 1 two mirrored halves, 2 and 4 mirroring, 8 front only).
 - The wall table's first word picks the level's decoration set from two name lists (DS:0cf6 pictures, 0d26 records).
 
-Compared with the program: every call to the shape drawer (1fd6:000a) and to the window setter (1e9a:000b) and the
-tile words, on made-up views; and on the user's levels (`view-census.ts`, `view_levels.py`; see section 8). Not
-ported: the tile blitter, the shape drawer (painting is the remake's own, without the distance shading), monsters,
+- The window call writes the window table (DS:1f3b, 16 bytes a window: column, row, columns, rows), and the doorway
+  call reads the columns back from it: a door is clipped to the rows of the doorway **and** to the columns still open
+  for its square (harness).
+
+> **Correction (2026-12-26):** the port did not write the window table, so a doorway reset the columns to the whole
+> view: a thing behind a door ran over the jambs. The call comparison could not see it, because the harness stubbed the
+> window call without writing either. With the fix, 432 of 28,672 pictures of the user's levels (every 4th square)
+> differ from the old ones.
+
+Compared with the program: every call to the shape drawer (1fd6:000a) and to the window setter and the tile words, on
+made-up views; and on the user's levels (`view-census.ts`, `view_levels.py`; see section 8). Not ported: monsters,
 items, the frame and compass.
+
+### 4.1 Painting (`tools/landsoflore/blit.ts`)
+
+- Tile blitter `1aff:00b9` (harness): 22 x 15 cells at screen column 112. A wall word **replaces** the backdrop's tile
+  (its colour 0 is painted); only a word with bit 15 is laid over the backdrop with colour 0 clear. Bit 14 mirrors.
+  Tile pixels are 4 bits, high nibble left, mapped through the 128-byte table at 1aff:0039 with the tile's base.
+- Shape drawer `1fd6:000a` with flags 0x104 / 0x105 (harness): clipped to the window table's entry; scaled by summing
+  `sw` per source pixel and writing on each whole 256; a source 0 starts a run of clear pixels; then the shape's own
+  colour table, then the shade table; a result of 0 is not written. Colour 255 is an ordinary colour. The drawer's
+  other flag bits are not ported (the view does not use them).
+- Shade tables: script function 9 (2d2c:1613 -> 2d2c:062b) gives the colour things fade to and a percent per level.
+  Level `n` of 0..6 moves each of the wall set's first 128 colours `(100 - n * percent)`% of the way (scaled to 255)
+  and takes the nearest of colours 1..127 (`1b43:0109`, harness; the percent formula is code). Level 7 and the colours
+  from 128 up are unchanged. A decoration record with flag bit 0 uses the level of its depth, others level 7.
+
+Checked: 1500 made-up shapes, 12 made-up tile layers and 40 made-up shade tables, pixel for pixel (`blit.py`,
+`__tests__/blit.test.ts`); on the user's levels 11,004 different draw lists (28,672 views plus a walk to a door that is
+then opened) painted equally by the program's blitter and drawer and by the port (`paint-census.ts`,
+`rules_oracle/paint_levels.py`); painting every shape one column to the right changes 931 of 2,000.
+
+Seen in the view and equal to the program: thin posts (tall narrow shapes of the level's decoration set, at the
+corners of walls), small pictures in the middle of walls (26 x 22 shapes of the set), and on level 1 four columns of a
+thing behind a door showing over the right jamb (the window is in steps of 8 pixels).
 
 ## 5. Clocks
 

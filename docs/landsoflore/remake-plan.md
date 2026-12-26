@@ -15,7 +15,7 @@ Started 2026-12-26. Rules from the user's `MAIN.EXE` only (`dosvga/game-rules.md
 ## Missing, in the order proposed
 
 1. **Text and dialogue.** `.TLC` / `LANDS.ENG`, functions 94, 111, 69, 78 to 80 (`.TIM` animation scripts); 98, 25, 27.
-2. **The screen.** The play frame, compass and font; the distance shading.
+2. **The screen.** The play frame, compass and font.
 3. **Party and items.** Character records (0xb5 bytes at DS:4ee0, code), choosing a champion, inventory, items on the
    floor and in the hand (functions 15, 17, 73), shops.
 4. **Monsters and combat.** Monster records and their timers (56), attacks, damage, death.
@@ -29,7 +29,7 @@ Started 2026-12-26. Rules from the user's `MAIN.EXE` only (`dosvga/game-rules.md
 - `.TIM` animation scripts are a second small language.
 - Speech is in the `.TLK` archives (30 files, hundreds of MB): leave it until last.
 - Monsters and spell effects run off the program's timer table (DS:2298), of which only the door's record is read.
-- The view's draw calls equal the program's; the painting of them is the remake's own.
+- Monsters and items in the view will need the drawer's other flag bits (only 0x104 / 0x105 are ported).
 
 ## What carries over from Eye of the Beholder
 
