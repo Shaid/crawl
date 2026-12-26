@@ -13,7 +13,7 @@ function screenKey(kind: string, code: string): number | null {
   if (kind === 'page') return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : code === 'KeyI' ? 73 : null;
   if (kind === 'number') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : null;
   if (kind === 'message') return enter || code === 'Space' ? 13 : null;
-  if (kind === 'spell') return code === 'KeyC' ? 67 : code === 'KeyN' ? 78 : null;
+  if (kind === 'spell') return member ? 200 + Number(member) : digit && digit >= '1' && digit <= '8' ? 200 + Number(digit) : code === 'KeyC' ? 67 : code === 'KeyN' ? 78 : null;
   if (kind === 'book') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : code === 'ArrowUp' ? 0 : code === 'ArrowDown' ? 1 : code === 'PageUp' ? 222 : code === 'PageDown' ? 223 : null;
   if (kind === 'member') return digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
   if (kind === 'element') return ({ KeyF: 70, KeyE: 69, KeyC: 67, KeyA: 65 } as Record<string, number>)[code] ?? null;
@@ -60,7 +60,9 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (asked?.kind === 'shop') {
         // the item screen's keys, and the letters of the shelves and the deals
         const letter = /^Key([WAMSFI])$/.exec(e.code)?.[1];
-        const code = letter ? letter.charCodeAt(0) : screenKey('items', e.code) ?? (e.code === 'Enter' ? 13 : null);
+        // the guild's spell list also takes 0 for the tenth row and the arrows
+        const extra = e.code === 'Digit0' ? 48 : e.code === 'ArrowUp' ? 0 : e.code === 'ArrowDown' ? 1 : null;
+        const code = letter ? letter.charCodeAt(0) : extra ?? screenKey('items', e.code) ?? (e.code === 'Enter' ? 13 : null);
         if (e.type === 'down' && code !== null) ctx.command({ kind: 'fight', code });
         return true;
       }

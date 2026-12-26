@@ -114,3 +114,37 @@ describe.skipIf(!present)('mm3 town services in the engine', () => {
     expect(st.m.r8(g(-0x1327))).toBe((day + 1) % 100);
   });
 });
+
+describe.skipIf(!present)('mm3 guild, jester and shop restocking in the engine', () => {
+  const engine = makeMm3Engine(present ? JSON.parse(readFileSync(`${ASSETS}/world.json`, 'utf8')) as WorldJson : null);
+  const files = fileSetFromMap(new Map(present ? [['Might&MagicIII', new Uint8Array(readFileSync(EXE))], ['global.cc', new Uint8Array(1)]] : []));
+  const world = () => engine.load(files, 'amiga') as ReturnType<typeof engine.load> & object;
+
+  it('buys a spell at the guild for a member, and keeps it through a save', () => {
+    const st = engine.newGame(world() as never, 1);
+    const ev = st.world.events.get(st.m.r8(g(W.map)))!;
+    let at = -1;
+    for (let i = 0; i < ev.length; i += ev[i]! + 1) if (ev[i + 5] === 0x11 && ev[i + 6] === 2) { at = i; break; }
+    expect(at).toBeGreaterThanOrEqual(0);
+    st.m.w8(g(W.x), ev[at + 1]!); st.m.w8(g(W.y), ev[at + 2]!); st.m.w8(g(W.facing), ev[at + 3]! < 4 ? ev[at + 3]! : 0);
+    st.m.w16(g(-0x131a), 1300); st.m.w8(g(0x715e), 1);
+    // prepared: membership for every member and gold to spend
+    for (let i = 0; i < 6; i++) for (let k = 0x39; k < 0x3e; k++) st.m.w8(g(CHAR0) + i * 0x130 + k, 1);
+    st.m.w32(g(-0x1308), 100_000);
+    for (let t = 0; t < 5 && !st.ask; t++) engine.step(st, [{ kind: 'move', code: MOVE.left }]);
+    expect(st.ask?.kind).toBe('svc');
+    const caster = [0, 1, 2, 3, 4, 5].find(i => [3, 4].includes(st.m.r8(g(CHAR0) + i * 0x130 + 0x13)))!;
+    st.m.w8(g(CHAR0) + caster * 0x130 + 0x23, 5);     // a new character already knows all there is at level 1
+    const flags = (s: Mm3State) => Array.from({ length: 36 }, (_, k) => s.m.r8(g(CHAR0) + caster * 0x130 + 0x53 + k)).filter(Boolean).length;
+    const had = flags(st), steps = (s: Mm3State, ...codes: number[]) => { for (const code of codes) engine.step(s, [{ kind: 'fight', code }]); };
+    steps(st, 0x59, 201 + caster, 0x42);
+    expect(st.ask?.kind, engine.view(st).window.join('\n')).toBe('shop');
+    steps(st, 0x31);
+    steps(st, 0x59);
+    const back = engine.restore(world() as never, engine.save(st));
+    steps(back, 27, 27);
+    expect(back.ask, engine.view(back).window.join('\n')).toBeNull();
+    expect(flags(back)).toBe(had + 1);
+    expect(back.m.r32(g(-0x1308))).toBeLessThan(100_000);
+  });
+});

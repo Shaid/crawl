@@ -75,6 +75,28 @@ Game-rules section 32. Smithy (buy, sell, repair, identify), training, temple, b
 doors; spells 4, 55, 57, 66; the full-pack screen. Browser-checked by keys: buy, take off and wear, sell, save and
 reload, a temple donation, the training hall's refusal (no level gain was seen in the browser; the harness covers it).
 
+## Round 11 (2026-12-27): the rest of the town
+
+Game-rules 32.1-32.2: guild, jester, shop restocking. Browser-checked by keys (party prepared for it: guild
+membership, level 5 casters, gold, experience): a spell bought and cast, a level gained, a deposit, the inn, a drink.
+Not done: the inn's roster screen, the arena.
+
+## Outdoors: survey and order of work (round 11; sizes read from the program, meanings partly hyp)
+
+| Piece | State |
+|---|---|
+| Movement, turning, terrain skills | ported in `walk.ts`, compared outdoors too (35 % of the walking vectors) |
+| Edges between maps | `crossEdges` / `loadBlocks`, compared |
+| View `OV4+0x5068` | 72-byte head: sampler `+0x778`, light `+0xA7A`, monsters `+0x8460` / `+0x8AEE`, composer `+0x50B2`. Head's parts shared with indoors |
+| Composer `OV4+0x50B2..0x7216` | one routine of about 8.5 KB: animation counters and 8 missile slots, then flag tests and draw items; 128 calls of `wallAt`, about 156 branches, random picks for moving water and the like (`R+0x14C22`) |
+| Sheets | the four pointers `A4+0xC6A..0xC76` hold other pictures outdoors; which file each takes is not read |
+| Square word (`wallAt`) | bits 0-2: terrain kind, looked up in the block's trailer (`+0x2FF + kind`) for the party skill that opens it; mask `0x70`: zero blocks without flying; mask `0x7000`: a second class opened by skill 14 (hyp: meanings) |
+| Monsters outdoors | positions and timers loaded as indoors; `R+0x98CA` (their movement) was compared only on indoor cases; fights outdoors not read |
+
+Order: (1) the composer's draw list, by the generator used indoors (`rules_oracle/gen_view_tables.py`) if the
+routine proves loop-free after its head, with the sheet loading; (2) monsters in the outdoor view and their movement
+outdoors; (3) outdoor fights; (4) the town's way out and back walked in the browser.
+
 ## What is still missing from fights
 
 | Piece | State |
@@ -96,8 +118,8 @@ reload, a temple donation, the training hall's refusal (no level gain was seen i
 
 ## Missing, in the order of rounds
 
-3. **Left of rounds 9-10:** spells 24 and 37; item power 76; quick reference and exchange; guild, service 7, arena,
-   shop restocking, the inn's roster screen.
+3. **Left of rounds 9-10:** spells 24 and 37; item power 76; quick reference and exchange; the arena,
+   the inn's roster screen.
 4. **The rest of the view**: the outdoor composer `OV4+0x5068`, the game's screen frame and party strip.
 5. **Services**: done but for those in line 3 (round 10).
 6. **Creation** and the roster; **sound and music** (`.mx` format is open).

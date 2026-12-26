@@ -10,14 +10,17 @@ import { g } from '../rules-mem.ts';
 import type { ImageMem } from '../image-mem.ts';
 import { plain, type SquareIo } from './squares.ts';
 
-const NAMES = { smithy: 'the smithy', bank: 'the bank', inn: 'the inn', tavern: 'the tavern', temple: 'the temple', training: 'the training hall' } as const;
+const NAMES = { guild: 'the guild', jester: 'the jester', smithy: 'the smithy', bank: 'the bank', inn: 'the inn', tavern: 'the tavern', temple: 'the temple', training: 'the training hall' } as const;
 const SAID = {
   closed: 'The door is shut at this hour.', short: 'You do not have enough for that.', blocked: 'That one is in no state to do it.',
   full: 'The food packs are full already.', empty: 'There is nothing there to move.',
 };
 
+/** the text blocks and names the screens quote, all from the user's files */
+interface Words { tavern(i: number): string; spell(i: number): string; about(i: number): string; joke(i: number): string }
+
 /** what the screen says, newest notes last */
-function lines(m: ImageMem, s: ServiceScreen, tavern: readonly string[], notes: readonly string[]): string[] {
+function lines(m: ImageMem, s: ServiceScreen, words: Words, notes: readonly string[]): string[] {
   const c = g(CHAR0) + s.member * CHAR_SIZE;
   let name = '';
   for (let k = 0; k < 16 && m.r8(c + k); k++) name += String.fromCharCode(m.r8(c + k));
@@ -25,7 +28,23 @@ function lines(m: ImageMem, s: ServiceScreen, tavern: readonly string[], notes: 
   const purse = `Gold ${gold}   Gems ${gems}`;
   const out: string[] = [];
   if (s.stage === 'door') out.push(`This is ${NAMES[s.service]}. Go in? (Y / N)`);
-  else if (s.service === 'training') {
+  else if (s.service === 'jester') out.push(words.joke(s.info!.string!), '(any key)');
+  else if (s.service === 'guild') {
+    const i = s.info;
+    if (s.stage === 'about') out.push(words.about(0x4c + m.r8(g(-0x1665))), '(any key)');
+    else if (s.stage === 'menu') {
+      const member = m.r8(c + 0x38 + m.r8(g(0xdb8))) !== 0;
+      out.push('The guild. F1-F8 or 1-8: who; Esc: leave.', purse, `${name}:`, ...(member ? ['B: buy spells', 'G: about this guild'] : ['Not a member here.']), 'S: read about spells');
+    } else if (s.stage === 'spell') {
+      out.push(words.about(i!.spell!), i!.browse ? '(any key; Y buys)' : `Buy ${words.spell(i!.spell!)} for ${i!.price} gold? (Y / N)`, `Gold ${gold}`);
+    } else {
+      const list = i!.spells!;
+      out.push(`${i!.browse ? 'Spells' : 'For sale'}: ${name}. Gold ${gold}`);
+      if (!list.caster) out.push('Not one who casts spells.');
+      else if (!list.total) out.push('Nothing to learn here now.');
+      out.push(...list.rows.map((r, k) => `${(k + 1) % 10}  ${words.spell(r.spell)}  ${r.price}`), '1-9, 0 pick   Up / Down scroll   Esc');
+    }
+  } else if (s.service === 'training') {
     const i = s.info!;
     out.push('Training. F1-F8 or 1-8: who; Esc: leave.', purse, `${name}, level ${m.r8(c + 0x23)}:`,
       i.costs ? `T: train for ${i.costs.train} gold.` : i.capped ? 'This hall can teach no higher level.' : `${i.need} more experience is needed.`);
@@ -46,7 +65,7 @@ function lines(m: ImageMem, s: ServiceScreen, tavern: readonly string[], notes: 
     if (s.stage === 'menu') out.push('The tavern. F1-F8 or 1-8: who; Esc: leave.', `${purse}   Food ${food}`, `${name}:`, 'D: a drink (1 gold)   F: food', 'T: tip the barman (1 gold)   R: rumours');
     else {
       const said = s.info!.said!;
-      out.push(said === 'good' ? `${name} enjoys the drink.` : said === 'drunk' ? `${name} is too drunk for that.` : said === 'drink' ? 'The barman wants a drink bought first.' : plain(tavern[s.info!.string!] ?? ''), '(any key)');
+      out.push(said === 'good' ? `${name} enjoys the drink.` : said === 'drunk' ? `${name} is too drunk for that.` : said === 'drink' ? 'The barman wants a drink bought first.' : words.tavern(s.info!.string!), '(any key)');
     }
   }
   return [...out, ...notes];
@@ -106,24 +125,26 @@ export interface TownHost {
   itemName(id: number): string;
   time(minutes: number): void;
   endEffects(mode: number): void;
+  spellName(id: number): string;
 }
 
 /** the value the square's script looks at */
 export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): number {
   const service = serviceName(n);
   if (!service) {
-    io.say(`Not in the remake yet: ${n === 2 ? 'the guild' : 'what lies behind this door'}.`);
+    io.say(`Not in the remake yet: ${n === 7 ? 'the arena' : 'what lies behind this door'}.`);
     if (n < DOOR.length) leave(m, DOOR[n]!);
     else m.w16(g(0x334a), 0);                             // no place outside is known: the script stops here
     return 0;
   }
   let notes: string[] = [];
-  let tables: string[] | null = null;
-  const tavern = () => (tables ??= new TextDecoder('latin1').decode(io.tavern).split('\0'));
-  const show = (s: ServiceScreen) => io.screen(lines(m, s, service === 'tavern' ? tavern() : [], notes));
+  const block = (bytes: Uint8Array) => { let parts: string[] | null = null; return (i: number) => plain((parts ??= new TextDecoder('latin1').decode(bytes).split('\0'))[i] ?? ''); };
+  const words: Words = { tavern: block(io.tavern), spell: host.spellName, about: block(io.spldesc), joke: block(io.jester) };
+  const show = (s: ServiceScreen) => io.screen(lines(m, s, words, notes));
   const key = (s: ServiceScreen) => {
     show(s);
-    const k = Number(io.ask('svc', `In ${NAMES[service]}.`));
+    // the guild's lists take digits as rows, not as members
+    const k = Number(io.ask(s.stage === 'spells' || s.stage === 'spell' ? 'shop' : 'svc', `In ${NAMES[service]}.`));
     notes = [];
     return k;
   };

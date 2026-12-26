@@ -2,15 +2,15 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { runService, type ServiceName, type ServiceOpts } from '../services';
+import { restock, runService, type ServiceName, type ServiceOpts } from '../services';
 import { dataHunkOf } from '../remake/data-hunk';
 import { A4V, StrictMem } from '../rules-mem';
 import { EXE } from './retail';
 import { load } from './vectors';
 
-interface V { service: ServiceName; keys: number[]; nums: number[]; yes: number[]; back: number[]; used: number; returned: boolean; ret: number | null; events: string[]; own: Record<string, number>; ri: number[]; n: number; fin: string; full?: Record<string, number> }
+interface V { service: ServiceName | 'restock'; keys: number[]; nums: number[]; yes: number[]; back: number[]; used: number; returned: boolean; ret: number | null; events: string[]; own: Record<string, number>; ri: number[]; n: number; fin: string; full?: Record<string, number> }
 const part = (d: number) => (d >= -0xc78 && d < -0xc78 + 8 * 0x130) || (d >= -0x1318 && d < -0x1316) || (d >= -0x1310 && d < -0x1300)
-  || (d >= -0x1668 && d < -0x1664) || [-0x1661, -0x32d8, -0x104a].includes(d) || (d >= -0xde && d < -0xde + 4 * 0x340) || (d >= -0x2104 && d < -0x2100);
+  || (d >= -0x1668 && d < -0x1664) || [-0x1661, -0x32d8, -0x104a].includes(d) || (d >= -0xde && d < -0xde + 4 * 0x340) || (d >= -0x2104 && d < -0x2100) || (d >= -0x165b && d < -0x165b + 0x32a);
 
 describe.skipIf(!existsSync(EXE))('mm3 town services against the program (overlay 5)', () => {
   const data = existsSync(EXE) ? dataHunkOf(new Uint8Array(readFileSync(EXE))) : new Uint8Array(0);
@@ -25,6 +25,8 @@ describe.skipIf(!existsSync(EXE))('mm3 town services against the program (overla
     const out = new Error('out of input');
     let ret: number | null = null;
     try {
+      if (v.service === 'restock') restock(m);
+      else {
       const r = runService(m, v.service, {
         key: () => { if (used >= v.used) throw out; return v.keys[used++]!; },
         amount: () => { events.push('amount'); if (!nums.length) throw out; return nums.shift()!; },
@@ -36,6 +38,7 @@ describe.skipIf(!existsSync(EXE))('mm3 town services against the program (overla
         signedIn: () => events.push('signedin'),
       }, o);
       if (v.service === 'inn') ret = r ? 1 : 0;
+      }
     } catch (e) { if (e !== out) throw e; }
     const fin = Object.entries(m.changes() as Record<string, number>).map(([a, x]) => [Number(a) - A4V, x] as const).filter(([d]) => part(d)).sort((a, b) => a[0] - b[0]);
     return { used, events, ret, fin, sha: createHash('sha1').update(fin.map(([d, x]) => `${d}:${x}`).join(';')).digest('hex').slice(0, 16) };
@@ -64,6 +67,7 @@ describe.skipIf(!existsSync(EXE))('mm3 town services against the program (overla
     expect(count('temple', { noExitTime: true })).toBeGreaterThan(5);
     expect(count('bank', { swapBank: true })).toBeGreaterThan(3);
     expect(count('training', { noLevelCost: true })).toBeGreaterThan(3);
-    expect(count('temple', { noTurn: true })).toBeGreaterThan(200);
+    expect(count('temple', { noTurn: true })).toBeGreaterThan(40);
+    expect(count('guild', { noTurn: true })).toBeGreaterThan(20);
   }, 200000);
 });

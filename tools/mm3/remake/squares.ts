@@ -27,7 +27,7 @@ export interface SquareIo {
   /** the whole text of a service's screen, in place of the window */
   screen(lines: string[]): void;
   /** the tavern's strings (`tavern.bin`) */
-  tavern: Uint8Array;
+  tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; spellName(id: number): string;
   time(minutes: number): void;
   endEffects(mode: number): void;
   itemName(id: number): string;
@@ -160,7 +160,7 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
         case 'ebcc': return 0;
         case 'fbef6': absent('what this square asks for'); return 0;
         default:
-          if (name.startsWith('svc')) return runTown(m, io, Number(name.slice(3)), { time: io.time, endEffects: io.endEffects, itemName: io.itemName });
+          if (name.startsWith('svc')) return runTown(m, io, Number(name.slice(3)), { time: io.time, endEffects: io.endEffects, itemName: io.itemName, spellName: io.spellName });
           return 0;                                          // screen redraws and buffers of the program's own screen
       }
     },

@@ -2,12 +2,12 @@
 // Compared with the program's routines under Unicorn with scripted keys (rules_oracle/rules14.py). Every table is read from
 // the data segment; the drawing and the program's own words are not here.
 import { g, type Mem } from './rules-mem.ts';
-import { charLevel, maxHp, CHAR0, CHAR_SIZE, randRange } from './rules.ts';
-import { castBlocked, pay } from './rules2.ts';
+import { charLevel, maxHp, maxSp, CHAR0, CHAR_SIZE, randRange } from './rules.ts';
+import { castBlocked, generateItem, pay, spellPrice } from './rules2.ts';
 import { levelUp, trainEligibility } from './rules4.ts';
 
-/** service numbers of opcode 0x11; 2 (guild), 7 and 8 are not here */
-export const SERVICE = { bank: 0, smithy: 1, inn: 3, tavern: 4, temple: 5, training: 6 } as const;
+/** service numbers of opcode 0x11; 7 (the arena, `OV5+0x2858`) is not here */
+export const SERVICE = { bank: 0, smithy: 1, guild: 2, inn: 3, tavern: 4, temple: 5, training: 6, jester: 8 } as const;
 export type ServiceName = keyof typeof SERVICE;
 /** the door kind of each service number: the row of the program's places outside the doors (`OV5+0x266E`; 6 is fixed) */
 export const DOOR = [6, 1, 5, 4, 3, 2, 0] as const;
@@ -17,10 +17,10 @@ export const serviceName = (n: number) => (Object.keys(SERVICE) as ServiceName[]
 export interface ServiceScreen {
   service: ServiceName;
   /** 'door': enter? 'menu': the service; 'deposit' / 'withdraw': the bank's second menu; 'text': something said, any key */
-  stage: 'door' | 'menu' | 'deposit' | 'withdraw' | 'text';
+  stage: 'door' | 'menu' | 'deposit' | 'withdraw' | 'text' | 'spells' | 'spell' | 'about';
   /** party position of the member being served */
   member: number;
-  info?: { costs?: Record<string, number>; need?: number; capped?: boolean; said?: 'good' | 'drunk' | 'drink' | 'tip' | 'rumour'; string?: number };
+  info?: { costs?: Record<string, number>; need?: number; capped?: boolean; said?: 'good' | 'drunk' | 'drink' | 'tip' | 'rumour'; string?: number; spells?: GuildList; spell?: number; price?: number; browse?: boolean };
 }
 export interface ServiceHost {
   /** the next key: the program's button numbers, letters in capitals, 27, and 201..208 for a member */
@@ -39,6 +39,8 @@ export interface ServiceHost {
   /** `OV4+0x14B04` after signing in at the inn: the program's roster screen */
   signedIn(): void;
 }
+/** the guild's spell list as it is shown: rows of spell numbers from `top`, and the school (which prices) */
+export interface GuildList { rows: { spell: number; price: number }[]; top: number; total: number; caster: boolean; more: boolean }
 /** switches the comparison turns off to show it can tell */
 export interface ServiceOpts { noExitTime?: boolean; noLevelCost?: boolean; swapBank?: boolean; noTurn?: boolean }
 
@@ -278,12 +280,120 @@ function smithy(m: Mem, h: ServiceHost, o: ServiceOpts) {
 }
 
 /** the service of event opcode 0x11; the value is what the event script looks at (the inn: the party signed in) */
+const GUILD_SCHOOL: Record<number, number> = { 1: 0, 2: 1, 3: 0, 4: 1, 8: 2, 9: 2 };
+/** `OV4+0xF178`, buying: the places of the school's list this town's guild offers the member (`all`: known ones too) */
+function guildOffer(m: Mem, c: number, all: boolean): { places: number[]; school: number; caster: boolean; more: boolean } {
+  const school = GUILD_SCHOOL[m.r8(c + 0x13)];
+  const caster = !!maxSp(m, c);
+  // (sic) one with no spell points is told so, but the list is made and can be bought from all the same
+  if (school === undefined) return { places: [], school: 0, caster, more: false };
+  const level = charLevel(m, c), cap = u8(m, -0x3ab4 + here(m) - 1);
+  let groups = s16(level) <= cap ? level : cap;
+  if (school === 2) groups = Math.min(groups, 15);
+  const places: number[] = [];
+  let base = 0;
+  for (let group = 0; group < groups; group++) {
+    const n = u8(m, -0x42af + school * 17 + group);
+    for (let i = 0; i < n; i++) if (!m.r8(c + 0x53 + base + i) || all) places.push(base + i);
+    base += n;
+  }
+  return { places, school, caster, more: s16(level) <= s16(groups) };
+}
+
+/** `OV4+0xF5B6` in the guild: buy (`B`) or read about (`S`) the spells on offer */
+function spellList(m: Mem, h: ServiceHost, member: number, browse: boolean) {
+  const c = chr(member);
+  let top = 0, offer = guildOffer(m, c, browse);
+  const spellAt = (place: number) => u8(m, -0x427c + offer.school * 36 + place);
+  // Paladins, Archers and Rangers (classes 1, 2, 9) pay double: the program's two jump tables set the flag for them alone
+  const price = (spell: number) => spellPrice(m, spell, [1, 2, 9].includes(m.r8(c + 0x13)) ? 1 : 0) & 0xffff;
+  const clamp = () => { if (top > offer.places.length - 10) top = offer.places.length - 10; if (top < 1) top = 0; };
+  const screen = (stage: 'spells' | 'spell', spell?: number): ServiceScreen => ({
+    service: 'guild', stage, member, info: {
+      browse, ...(spell === undefined ? {} : { spell, price: price(spell) }),
+      spells: { top, total: offer.places.length, caster: offer.caster, more: offer.more, rows: offer.places.slice(top, top + 10).map(p => ({ spell: spellAt(p), price: price(spellAt(p)) })) },
+    },
+  });
+  for (;;) {
+    const k = h.key(screen('spells'));
+    let row = 0;
+    if (k === 0 || k === 242) { top = Math.max(0, top - 1); }
+    else if (k === 1 || k === 243) { top++; clamp(); }
+    else if (k >= 2 && k <= 11) row = k - 1;
+    else if (k >= 0x31 && k <= 0x39) row = k - 0x30;
+    else if (k === 0x30) row = 10;
+    else if (k === 12 || k === ESC) return;
+    else if (k === 13 || k === 0x53) { if (u8(m, -0x1c4)) top = Math.max(0, top - 10); else top += 10; clamp(); }
+    else if (k === 14 || k === 223) { top += 10; clamp(); }
+    else if (k === 222) { top = Math.max(0, top - 10); clamp(); }
+    if (!row || !offer.places.length || row > offer.places.length) continue;
+    const place = offer.places[top + row - 1] ?? 0, spell = spellAt(place);
+    // `R+0x8A40`: button 0 or Y yes; 1, Esc or N no; when only reading, any other key is no too
+    const about = screen('spell', spell);
+    let a = h.key(about);
+    while (!browse && a !== 0 && a !== 0x59 && a !== 1 && a !== ESC && a !== 0x4e) a = h.key(about);
+    // (sic) a yes while only reading buys all the same, membership or not
+    if (a !== 0 && a !== 0x59) continue;
+    if (!pay(m, 0, price(spell), 0).ok) { h.say('short'); continue; }
+    m.w8(c + 0x53 + place, m.r8(c + 0x53 + place) + 1);
+    offer = guildOffer(m, c, browse);
+    clamp();
+  }
+}
+
+function guild(m: Mem, h: ServiceHost, o: ServiceOpts) {
+  // (sic) the other way round from the smithy and the training hall: open only while the night flag is set
+  if (!night(m)) { closed(m, h, DOOR[2]); return; }
+  if (enter(h, 'guild')) {
+    let member = 0;
+    for (;;) {
+      const k = h.key({ service: 'guild', stage: 'menu', member });
+      const c = chr(member), belongs = () => !!m.r8(c + 0x38 + town(m));
+      if (k === 0 || k === ESC) break;
+      if (k === 1 || k === 0x47) { if (belongs()) h.key({ service: 'guild', stage: 'about', member }); }
+      else if (k === 2 || k === 0x42) {
+        if (castBlocked(m, c).blocked) h.say('blocked');
+        else if (belongs()) spellList(m, h, member, false);
+      } else if (k === 3 || k === 0x53) spellList(m, h, member, true);
+      else if (k >= 201 && k <= 208 && k - 201 < size(m)) member = k - 201;
+    }
+    if (!o.noExitTime) h.time(0x3c);
+  }
+  leave(m, DOOR[2], o);
+}
+
+/** `OV5+0x27C8`: a joke from `jester.bin`, picked by the program's dice; any key */
+function jester(m: Mem, h: ServiceHost) {
+  h.key({ service: 'jester', stage: 'about', member: 0, info: { string: randRange(m, 0, 0x5e) } });
+}
+
+/** `R+0xC1E6`: every shop's shelves are filled anew (the clock does this on day 1, 11, 21, ... of the year) */
+export function restock(m: Mem) {
+  const t = { shop: -0x165b, b: -0x15d4, c: -0x154d, d: -0x14c6, item: -0x143f, f: -0x13b8 };
+  for (let i = 0; i < 0x32a; i++) m.w8(g(t.shop + i), 0);
+  for (let town = 0; town < 5; town++) for (let cat = 0; cat < 3; cat++) for (let i = 0; i < 9; i++) {
+    const k = town * 27 + cat * 9 + i;
+    if (u8(m, -0x3fb6 + k)) {
+      m.w8(g(t.item + k), u8(m, -0x3fb6 + k));
+      m.w8(g(t.c + k), u8(m, -0x41b6 + k));
+      if (cat === 2) { m.w8(g(t.shop + k), u8(m, -0x5655 + town * 9 + i)); m.w8(g(t.f + k), u8(m, -0x412f + town * 9 + i)); }
+      continue;
+    }
+    const rec = g(-0x2f8);
+    generateItem(m, u8(m, -0x53b6 + town), rec, 0);
+    m.w8(g(t.item + k), randRange(m, u8(m, -0x53b1 + cat), u8(m, -0x53ae + cat)));
+    for (const [to, from] of [[t.c, 0xb6], [t.f, 0xef], [t.b, 0xa3], [t.d, 0xc9], [t.shop, 0x90]] as const) m.w8(g(to + k), m.r8(rec + from));
+  }
+}
+
 export function runService(m: Mem, service: ServiceName, h: ServiceHost, o: ServiceOpts = {}): boolean {
   if (service === 'training') training(m, h, o);
   else if (service === 'temple') temple(m, h, o);
   else if (service === 'bank') bank(m, h, o);
   else if (service === 'smithy') smithy(m, h, o);
   else if (service === 'tavern') tavern(m, h, o);
+  else if (service === 'guild') guild(m, h, o);
+  else if (service === 'jester') jester(m, h);
   else return inn(m, h, o);
   return false;
 }

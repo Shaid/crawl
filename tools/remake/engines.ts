@@ -28,7 +28,7 @@ export const registry = new Registry([
   eotb2Entry,   // walking, level scripts, items, making a party, fights, camp, most spells, scrolls, wands, potions, sound, the ending
   eotb3Entry,   // the game's own scripts: menu, ready-made party, walking; no sound or party creation
   lolEntry,   // walking, doors, level scripts in part; walls only
-  mm3Entry,   // indoors: walking, events, fights, items, casting, rest, town services but the guild; no outdoor view yet
+  mm3Entry,   // indoors: walking, events, fights, items, casting, rest, town services; no outdoor view yet
   isharEntry,   // round 1: Ishar 1 boots its own scripts and walks
   gsfEntry,   // walking, scripts, camp, dungeon fights without spells
   tsfEntry,   // walking and first scripts; no party or fights

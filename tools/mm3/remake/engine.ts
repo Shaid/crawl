@@ -10,6 +10,7 @@ import { ImageMem } from '../image-mem.ts';
 import { g, type Mem } from '../rules-mem.ts';
 import { worstCondition, charLevel, getStat, maxHp, maxSp, armourClass, savingThrow, CHAR0, CHAR_SIZE, SEED } from '../rules.ts';
 import { timePasses } from '../rules3.ts';
+import { restock } from '../services.ts';
 import { endEffects, objectHere, recoverMonsters, skyMap } from '../loop.ts';
 import { rest, stepTick, thievery, trapDamage } from '../rules4.ts';
 import { partySkill } from '../rules6.ts';
@@ -25,8 +26,8 @@ import { runSquare, type AskKind, type SquareIo } from './squares.ts';
 
 export const EXE_NAME = 'Might&MagicIII';
 /** `world.json` of `npm run mm3:extract` */
-export interface WorldJson { version: number; mazes: Record<string, string>; party: string; roster: string; events: Record<string, string>; bins: Record<string, string>; texts: Record<string, string>; pictures: Record<string, string>; seriesOfMap: number[]; series: Record<string, string>; skies: string[]; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; tavern?: string }
-export interface Mm3World { tavern: Uint8Array;  data: Uint8Array; mazes: Map<number, Uint8Array>; events: Map<number, Uint8Array>; bins: Map<number, Uint8Array>; texts: Map<number, Uint8Array>; words: string[]; pictures: Record<string, string>; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; party: Uint8Array; roster: Uint8Array; series: (map: number) => string }
+export interface WorldJson { version: number; mazes: Record<string, string>; party: string; roster: string; events: Record<string, string>; bins: Record<string, string>; texts: Record<string, string>; pictures: Record<string, string>; seriesOfMap: number[]; series: Record<string, string>; skies: string[]; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; tavern?: string; spldesc?: string; jester?: string }
+export interface Mm3World { tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; data: Uint8Array; mazes: Map<number, Uint8Array>; events: Map<number, Uint8Array>; bins: Map<number, Uint8Array>; texts: Map<number, Uint8Array>; words: string[]; pictures: Record<string, string>; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; party: Uint8Array; roster: Uint8Array; series: (map: number) => string }
 
 export type Mm3Cmd = { kind: 'move'; code: number } | { kind: 'pick'; who: number } | { kind: 'yes'; yes: boolean } | { kind: 'type'; text: string } | { kind: 'fight'; code: number };
 /** a command of a fight stopped at one of its screens: the keys so far are played again from the memory before it */
@@ -79,7 +80,7 @@ function makeWorld(files: FileSet, j: WorldJson): Mm3World {
   return {
     data: dataHunkOf(exe).slice(),
     mazes: new Map(Object.entries(j.mazes).map(([k, v]) => [Number(k), unb64(v)])),
-    party: unb64(j.party), roster: unb64(j.roster), tavern: unb64(j.tavern ?? ''),
+    party: unb64(j.party), roster: unb64(j.roster), tavern: unb64(j.tavern ?? ''), spldesc: unb64(j.spldesc ?? ''), jester: unb64(j.jester ?? ''),
     bins: new Map(Object.entries(j.bins).map(([k, v]) => [Number(k), unb64(v)])),
     events: new Map(Object.entries(j.events).map(([k, v]) => [Number(k), unb64(v)])),
     texts: new Map(Object.entries(j.texts).map(([k, v]) => [Number(k), unb64(v)])),
@@ -400,7 +401,8 @@ function arrive(st: Mm3State, turn: Turn) {
       ask: turn.ask, say: turn.say, sound: turn.sound, words: world.words, cross,
       window: (text, more) => { st.window = more ? [...st.window, text] : [text]; },
       screen: lines => { st.window = lines; },
-      tavern: world.tavern,
+      tavern: world.tavern, spldesc: world.spldesc, jester: world.jester,
+      spellName: id => world.spellNames[id] ?? `spell ${id}`,
       time: n => turn.time(n),
       endEffects: mode => endEffects(m, mode),
       itemName: id => itemName(st, id),
@@ -525,7 +527,7 @@ function passTime(st: Mm3State, minutes: number, turn: Turn) {
     // OV4+0xC704 at dawn: hirelings (roster numbers from 20) want their pay
     else if (what === 'c704' && Array.from({ length: m.r8(g(W.count)) }, (_, i) => m.r8(g(-0x1670 + i))).some(id => id >= 20)) turn.say('The hirelings\' pay is not in the remake yet.');
     else if (what === 'bfb2') m.w8(g(0x715e), m.r16(g(-0x131a)) >= 0x12c && m.r16(g(-0x131a)) < 0x4ec ? 0 : 1);
-    else if (what === 'mapreset') st.kept = {};
+    else if (what === 'mapreset') { st.kept = {}; restock(m); }        // `R+0xC1E6`: the shops' shelves
     else if (what === 'flag') { const at = (args[0] as number) + ((args[1] as number) >> 3); m.w8(at, m.r8(at) & ~(0x80 >> ((args[1] as number) & 7))); }
   }
 }
@@ -646,7 +648,7 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'monsters seen and drawn in the indoor view', grade: 'harness' },
   { area: 'monsters moving towards the party (indoors)', grade: 'harness', note: 'when the move runs after a step is code-read; their shots do nothing yet' },
   { area: 'square events: scripts, their field tests, gifts and takes', grade: 'harness', note: 'runner and field routines; how the engine answers their calls is code grade' },
-  { area: 'town services: smithy (buy, sell, repair, identify), training, temple, bank, inn, tavern', grade: 'harness', note: 'whole screens with keys; the pages are ours, and after signing in the party walks out again' },
+  { area: 'town services: smithy (buy, sell, repair, identify), guild, training, temple, bank, inn, tavern, jester, shop restocking', grade: 'harness', note: 'whole screens with keys; the pages are ours, and after signing in the party walks out again' },
   { area: 'town services: the guild; found items in scripts, the ending', grade: 'stub', note: 'named when a square asks for them; a speaker\'s yes / no question is code grade' },
   { area: 'fight: attack, block, run, target, turn, round order, the monsters\' turns', grade: 'harness', note: 'whole made-up fights; screen and sound are our own' },
   { area: 'after a fight: the hand-out of finds', grade: 'harness', note: 'the screen for full packs is harness grade, how it is opened code grade' },

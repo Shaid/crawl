@@ -12,7 +12,7 @@ from harness import Rec
 from rules2 import party, sb, sw, CH
 from rules3 import quiet, R
 
-SERVICES = {'bank': 0x7B2, 'smithy': 0x219E, 'inn': 0xEF2, 'tavern': 0x1046, 'temple': 0x174C, 'training': 0x1D9C}
+SERVICES = {'bank': 0x7B2, 'smithy': 0x219E, 'inn': 0xEF2, 'tavern': 0x1046, 'temple': 0x174C, 'training': 0x1D9C, 'guild': 0xC72, 'jester': 0x27C8, 'restock': None}
 # screen, loading and text leaves (root)
 UI = (0x3BC, 0x188A, 0x1B50, 0x5EB2, 0xBFDA, 0xBF7E, 0xBFAE, 0xC038, 0xC11E, 0x6346, 0x9CCE, 0x81A8, 0x7940, 0x7EDC, 0xD1AE,
       0x94CC, 0xE2, 0x86A8, 0x971C, 0xC166, 0x13C10, 0x13F02, 0x14DCC, 0xB7F4, 0x945E, 0x1E, 0x6998, 0x6AD4, 0x7712, 0x78D0, 0xC934, 0xBE2A)
@@ -22,6 +22,7 @@ def build():
     for a in UI: quiet(e, R(a), f'ui{a:x}')
     for d in ((4, 0xB8A2), (4, 0xB8C8), (4, 0xC040), (4, 0x97E6), (4, 0)): quiet(e, e.ov(*d), 'ov')
     quiet(e, R(0x794C), 'ui794c')
+    e.uc.mem_write(e.ov(5, 0x27D4), b'\x4e\x71\x4e\x71')      # the joke: one OS library call (WaitTOF) taken out
     e.keys = []; e.nums = []; e.yes = []; e.events = []; e.used = 0
     def stop(e2):
         e2.stop_pc = 1; e2.uc.emu_stop(); return 0
@@ -33,6 +34,7 @@ def build():
     def yes(e2, sp):
         e2.events.append('confirm'); return e2.yes.pop(0) if e2.yes else stop(e2)
     none = lambda e2, sp: []
+    e.stub(R(0x6F46), 'rawkey', fn=key, argfn=none, quiet=True)
     e.back = []
     def items(e2, sp):
         sp = e2.uc.reg_read(UC_M68K_REG_A7)
@@ -55,6 +57,13 @@ def build():
 def script(rnd, service, n):
     out = [] if rnd.random() < .04 else [rnd.choice((0, 0x59, 0x59, 0, 5, 77))]
     if rnd.random() < .05: out = [rnd.choice((1, 27, 0x4e))]
+    if service == 'restock': return []
+    if service == 'jester': return [0]
+    if service == 'guild':
+        pool = (2, 2, 2, 0x42, 3, 0x53, 1, 0x47, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 27, 0x30, 0x31, 0x32, 0x39,
+                0x59, 0x59, 0x59, 0x4e, 222, 223, 242, 243, 201, 203, 208)
+        out += [rnd.choice(pool) for _ in range(rnd.randrange(0, 40))]
+        return out + [27, 27, 27, 27] if rnd.random() < .9 else out
     pool = {'bank': (0, 0, 1, 1, 0x44, 0x57, 0, 1, 0, 1, 0x45, 0x4f, 2, 27, 9),
             'inn': (0, 1),
             'smithy': (2, 2, 3, 3, 0x42, 0x49, 9, 65),
@@ -102,6 +111,24 @@ def setup_for(rnd, service, info):
                 e.w8(a + 0x23, rnd.choice((1, 1, 2, 3))); e.w8(a + 0x24, 0)
                 e.w32(a + 0x12c, rnd.choice((100_000, 2_000_000, 90_000_000)))
                 for off in range(0x113, 0x123): e.w8(a + off, 0)
+        if service == 'guild':
+            sb(e, 0x715e, 0 if rnd.random() < .08 else 1)
+            for d in (-0x1c4,): sb(e, d, rnd.randrange(2))
+            for k in range(8):
+                a = CH + 0x130 * k
+                e.w8(a + 0x13, rnd.choice((0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 4, 8)))
+                for off in range(0x39, 0x3e): e.w8(a + off, rnd.choice((0, 1, 1, 1)))
+                e.w8(a + 0x7a, rnd.choice((0, 1, 1, 1)))
+                e.w8(a + 0x23, rnd.choice((1, 2, 3, 5, 8, 12, 20, 40, 100)))
+                for off in range(0x53, 0x53 + 36): e.w8(a + off, rnd.choice((0, 0, 0, 1, 255)))
+                for off in range(0x113, 0x123): e.w8(a + off, 0)
+                if rnd.random() < .1: e.w8(a + 0x113 + rnd.randrange(16), rnd.randrange(1, 9))
+                e.w8(a + 0x15, 0); e.w8(a + 0x17, 0)
+            if rnd.random() < .8: e.w32(g(-0x1308), rnd.choice((2000, 30000, 2_000_000)))
+        if service == 'restock':
+            e.w32(g(-0x2104), rnd.getrandbits(32))
+            for k in range(0x32a):
+                sb(e, -0x165b + k, rnd.randrange(256))
         if service == 'training' and rnd.random() < .7: e.w32(g(-0x1308), rnd.choice((40, 100, 30000, 2_000_000)))
     return setup
 
@@ -109,7 +136,7 @@ SEEDS = None
 def parts(d):
     def r(a, n): return a <= d < a + n
     return (r(-0xc78, 8 * 0x130) or r(-0x1318, 2) or r(-0x1310, 16) or r(-0x1668, 4) or d in (-0x1661, -0x32d8, -0x104a)
-            or r(-0xde, 4 * 0x340) or r(-0x2104, 4))
+            or r(-0xde, 4 * 0x340) or r(-0x2104, 4) or r(-0x165b, 0x32a))
 
 def gen(rnd, n):
     from emu import load_exe
@@ -125,7 +152,7 @@ def gen(rnd, n):
         e.back[:] = back
         e.keys[:] = keys; e.nums[:] = nums; e.yes[:] = yes; e.events.clear(); e.used = 0
         try:
-            v = Rc.run(e.ov(5, SERVICES[service]), (), setup_for(rnd, service, {}), ret_bits=16, max_insn=4_000_000, stops=(0xfffffe,))
+            v = Rc.run(R(0xC1E6) if service == 'restock' else e.ov(5, SERVICES[service]), (), setup_for(rnd, service, {}), ret_bits=16, max_insn=4_000_000, stops=(0xfffffe,))
         except Exception as x:
             failed.append(f'{service}: {str(x)[:90]}'); assert len(failed) < 30 + n // 5, failed[:5]; continue
         init = {int(a): x for a, x in v['init'].items()}

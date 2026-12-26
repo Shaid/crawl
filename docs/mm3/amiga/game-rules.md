@@ -530,7 +530,10 @@ fight's use command (mode 0 with the member keys off).
 
 Event opcode 0x11 asks for a service: 0 bank (`OV5+0x7B2`), 1 smithy (`+0x219E`), 2 guild (`+0xC72`), 3 inn
 (`+0xEF2`), 4 tavern (`+0x1046`), 5 temple (`+0x174C`), 6 training (`+0x1D9C`), 7 (`+0x2858`, not identified),
-8 arena (`+0x27C8`). Ported: 0, 1, 3, 4, 5, 6 (`tools/mm3/services.ts`).
+8 the jester (`+0x27C8`); 7 is the arena (`+0x2858`). Ported: all but 7 (`tools/mm3/services.ts`).
+
+> **Correction (round 11):** round 10 had 8 as the arena and 7 as unidentified. `+0x27C8` shows a random joke from
+> `jester.bin`; `+0x2858` loads the arena's text and sets up a fight.
 
 **Harness** (`rules_oracle/rules14.py`: whole screens with scripted keys on made-up state; 1,800 runs, 300 per
 service, all equal, 360 committed). Stubbed: drawing and messages, `R+0xB6AA` (number entry), the food yes/no
@@ -563,7 +566,33 @@ committed; a null control that does not put the shop shelves back differs).
   finds handed out inside a command; elsewhere they are left.
 
 **In the engine (code grade):** the screens' words and layout are ours; the inn signs the party in, keeps the map
-and puts it outside (the program's roster screen and where it resumes are not modelled); the shops are never
-restocked (`R+0xC1E6`, run by the clock on day % 10 == 1, is not ported); guild, service 7 and arena say they are
-not in yet and put the party outside.
+and puts it outside at the inn's own door; the arena says it is not in yet and puts the party outside.
+
+### 32.1 Guild, jester, shop restocking (2026-12-27)
+
+**Harness** (`rules14.py`: 2,700 runs, 300 for each of the nine entries, 0 left out, all equal; 540 committed).
+
+- **Guild** (`OV5+0xC72`) is open only while the night flag `A4+0x715E` is set (the other way round from the
+  smithy). Keys: 1 or `G` the guild's description (members only), 2 or `B` buy (members, not in conditions 8 or
+  11-15), 3 or `S` read about spells (anyone). Membership is the character's byte `+0x38 + town`.
+- **The list** (`OV4+0xF5B6` / `+0xF178`): the school's groups up to the character's level, capped per map
+  (`A4-0x3AB4`), 15 for the third school. `B` shows unknown spells, `S` all. Rows 1-9 and 0; keys 0 / 242 and
+  1 / 243 scroll, 222 / 223 / 14 page, 13 / `S` page by the shift byte `A4-0x1C4`.
+- **Price** `+0xF13E(spell, flag)`: the flag is set for classes 1, 2 and 9 only (the two jump tables), which pay
+  double.
+- **Quirks of the program, kept:** a yes (button 0 or `Y`) while only reading buys the spell all the same, members or
+  not; one with a spell school but no spell points is told he casts nothing and can still buy by row.
+- **Jester:** `rand(0, 94)` picks the line.
+- **Restocking** `R+0xC1E6`: clears the six shelf tables; a slot with a fixed item (`A4-0x3FB6`) is copied from
+  the program's tables, any other gets `generateItem` at the town's level and then a random item number for its
+  category. The remake runs it on the clock's signal; it does so after the clock's other work, so the dice may be
+  taken in another order than the program's (code, not compared).
+
+### 32.2 The inn's way back (code)
+
+The inn sets the party's town bytes, a day, and `A4-0x1665 = 0`, then leaves (`+0x26C4`, which with map 0 reads two
+bytes before the inn's table as the new x, y). The roster screen `OV3+0x77A` follows. Its exit (`+0xDC8`) needs one
+able member and writes only the party list and `A4-0x1665 = A4-0x1661`; no position. Whether something later moves
+the party was not traced, and the program was not watched doing it. The remake does not have the roster screen and
+puts the party at the inn's own door.
 
