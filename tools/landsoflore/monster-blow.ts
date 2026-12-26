@@ -164,14 +164,19 @@ export function face(g: TurnMemory, m: number, frame: number, time: number): voi
 export function fallDown(g: TurnMemory, m: number, why: number): void {
   w(g, at(m) + 0x39, 0);
   flag(g, m, 8);
+  endKinds(g, m, 1, 5);
+  g.w16(0x20d1, why);
+}
+
+/** `0bbc:0365`: the marks and the timed effects of the kinds from `first` to `last` end */
+export function endKinds(g: TurnMemory, m: number, first: number, last: number): void {
   const clear = [0x4, 0, 0x40, 0x80, 0x100];
-  for (let kind = 1; kind <= 5; kind++) {
+  for (let kind = first; kind <= last; kind++) {
     if (kind === 2) w(g, at(m) + 0x42, 0);
     else flag(g, m, 0, clear[kind - 1]);
     if (kind === 1) w(g, at(m) + 0x44, 0);
     for (let i = 0; i < 5; i++) if (s8(g.f8(at(m) + 0x7d + i)) === kind) { g.fw8(at(m) + 0x7d + i, 0); g.fw8(at(m) + 0x78 + i, 0); }
   }
-  g.w16(0x20d1, why);
 }
 
 /** `0a21:0997`: does the member wear or hold a thing of a kind? */

@@ -101,8 +101,36 @@ spell units around `1d03` to `1d9d`, several thousand bytes) is not surveyed.
 8. Play: a player who avoids or divides the group on level 2, weapons and armour put on, then magic (most usable
    things are spells).
 
+## Survey: magic (2026-12-27)
+
+Sizes are those of the overlay unit, code and its own tables together.
+
+| Spell number | Routine (unit, size) | Reached by | State |
+|---|---|---|---|
+| (casting, buttons, choice) | `0ca0`, `2d8a` (1,211) | panel, functions 173, 84 | ported, harness |
+| 0 | `2d83` (942) | known from the start | ported, harness; picture not |
+| 1 | `2d18` (1,779) | a level-1 script (function 120); function 97 | ported, harness; picture not |
+| 2 | `2d1b` (3,173) | things, later scripts | not ported |
+| 3 | `2d03` (2,495) | things, later scripts | not ported |
+| 4 | `2d15` (1,107) | things, later scripts | not ported |
+| 5 | `2d4d` (569) | things, later scripts | not ported |
+| 6 | `2d28` (1,091) | things, later scripts | not ported |
+| 8 | `2d07` (499) | things, later scripts | not ported |
+| 9 | `2d99` (968) | things, later scripts | not ported |
+| 12, 16 (no record filled) | `2d9d` (658), `2d12` (671) | not seen | not looked at |
+| 7 | none | - | not looked at |
+
+Functions things' own scripts share with magic: 97, 171, 173, 84, 167 ported and compared; 37, 38 draw only;
+120 learns a spell; 129 is a wait a key cuts short (a stand-in that says at once); 130 says a line; 158 was not met;
+170, 150, 176 (one thing each) open.
+
+Order of work: (1) done: buttons, costs, spells 0 and 1, the functions above; (2) spells by when a player gets them:
+read which scripts teach 2 to 6 on later levels and port in that order, about a unit of 600 to 3,000 bytes each, one
+round for two or three; (3) one shared routine for the flying pictures, after which each spell's own picture is small.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size
-(8 from the table above, plus 1 for what using an item does; 3 left after round 16); spells for both sides 2 to 3 more. The survey reads outlines only, so a routine that
+(8 from the table above, plus 1 for what using an item does; 2 left after round 19); the other spells about 4 more (survey above),
+monsters' spells not surveyed. The survey reads outlines only, so a routine that
 turns out to lean on unported drawing or sound can add a round.

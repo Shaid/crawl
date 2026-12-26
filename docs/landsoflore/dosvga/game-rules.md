@@ -501,6 +501,34 @@ equal in every step, and the lone champion fell in 61 of them. So the loss is th
 that stands and strikes there, not the port's. **Not** established: whether level 2 can be passed by other play (the
 bot has no tactics), and nothing was compared with the running game.
 
+### 4.13 Magic (2026-12-27, `tools/landsoflore/magic.ts`)
+
+Harness: `rules_oracle/turns.py magic` runs made-up fights in which the members also press the magic controls; 60
+worlds, committed in `vectors/magic.json.gz`. Compared after every step: the far segment, the listed parts of the data
+segment (both generators, the cast record at `4d78`, the list at `81f2`, the word at `23ba`) and the calls out
+(sounds, the magic lines, the request for a choice). Drawing, waits and the two animation files are stubbed.
+
+| Routine | What | Grade |
+|---|---|---|
+| `0ca0:0662` | magic button: nothing for a member whose flags meet `314c`; if the weakest strength can be paid, flag `10` toggles and `23ba` names the member | harness |
+| `0ca0:06cb` | strength button (strength = (pointer y - 0x90) / 8): busy flag 4, the cast, a timed effect of kind 1 (the recovery) and experience for skill 2 of strength squared; a refused cast takes the busy flag off again | harness |
+| `0845:1280`, `122b` | the cost check with its line; how many of the four strengths can be paid (dims the rest of the list) | `1280` harness, `122b` code |
+| `0ca0:079a` | any other click while the strengths stand shuts them (the program then puts the click back in its queue) | harness |
+| `2d8a:002a>02ad` (the unit's cast routine) | record of the cast at `4d78`; spells marked so are refused facing a wall; a caster below zero is a thing (no cost, no check); then the spell's routine from the table at DS:1424 | harness |
+| `2d83:0020` | first spell: the first block up to four ahead with monsters (`0845:0c7e`), the nearest in it (`070c:027a`), one kind of harm (type 5, nothing guards), then six sparks placed with 12 draws of the C library generator | harness (pictures not) |
+| `2d18:002a` | healing: 16 frames, each a point or more; the share per frame is worked in 16 bits, so a gain of 128 or more wraps and gives only a point a frame. The two strongest strengths also end poison | harness |
+| `2d8a:00c4`, `0184`, `00e3` | the choice of who is healed; a member's panel chooses, any other click gives it up and pays back | harness |
+| `2d86:0647` | learning a spell (7 places; a full list loses its first) | harness |
+| `0ca0:04dc` | the thing in hand used on a member (now `inventory.ts` `useOnMember`), compared whole with the thing's own script left out | harness |
+| `2d2c:135f` (one part) | a new game knows the first spell alone | code |
+
+The spells' records are 28 bytes each in the program's own file at segment `27dd` + 0x10 (the listing shows the
+relocated `37dd`): name string, four magic costs, two unused words, four costs in hit points, two words, the routine's
+number and a flag. Ten records are filled. The port reads them from the user's file.
+
+Not ported: the other eight spells, every spell picture (the log says what a cast did, in our words), the lines the
+program prints for blows and levels.
+
 ## 5. Clocks
 
 The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are
@@ -638,18 +666,18 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 53 | `2d2c:00d4` | 14 | 0 | load a decoration record | harness, ported |
 | 54 | `2d2c:00cf` | 14 | 0 | set the decoration number of the door walls | harness, ported |
 | 71 | `0fbe:17b8` | 14 | 0 | is the number at most the word at DS:81e0 | harness, ported |
-| 130 | `0fbe:269d` | 0 | 14 | - | open |
+| 130 | `0fbe:269d` | 0 | 14 | somebody's words | code, ported (words only) |
 | 116 | `0fbe:22dc` | 13 | 0 | - | open |
 | 156 | `2d5f:00cf` | 13 | 0 | - | open |
 | 185 | `0fbe:33a8` | 13 | 0 | - | open |
-| 37 | `0fbe:0c40` | 10 | 2 | - | open |
-| 38 | `0fbe:0c4d` | 10 | 2 | - | open |
+| 37 | `0fbe:0c40` | 10 | 2 | screen pages swapped (drawing) | code, stepped over |
+| 38 | `0fbe:0c4d` | 10 | 2 | screen pages swapped back (drawing) | code, stepped over |
 | 76 | `0fbe:1870` | 12 | 0 | - | open |
 | 172 | `0fbe:2f13` | 12 | 0 | - | open |
 | 176 | `0fbe:2f7d` | 1 | 10 | - | open |
 | 189 | `0fbe:3457` | 11 | 0 | - | open |
 | 16 | `0fbe:037f` | 10 | 0 | put an existing item on a square | harness, ported |
-| 59 | `0fbe:122c` | 6 | 4 | - | open |
+| 59 | `0fbe:122c` | 6 | 4 | the play screen comes back after a full picture | code, ported |
 | 134 | `0fbe:28b5` | 10 | 0 | - | open |
 | 152 | `0fbe:2aff` | 10 | 0 | - | open |
 | 163 | `0fbe:2e01` | 9 | 0 | - | open |
@@ -657,15 +685,15 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 109 | `0fbe:20c5` | 0 | 8 | - | harness, ported |
 | 123 | `0fbe:254c` | 8 | 0 | is the first monster with a tag no longer waiting | harness, ported |
 | 188 | `0fbe:342b` | 8 | 0 | - | open |
-| 75 | `2d74:002a` | 7 | 0 | - | open |
+| 75 | `2d74:002a` | 7 | 0 | somebody joins the party, or leaves it | code, ported (the adding is the harnessed one) |
 | 112 | `0fbe:20df` | 4 | 3 | an item is used up: taken off its square if it lies on one, then freed | harness, ported |
 | 113 | `0fbe:2126` | 0 | 6 | - | harness, ported |
 | 179 | `2d5f:00e3` | 6 | 0 | - | open |
 | 181 | `0fbe:30f8` | 5 | 1 | - | open |
-| 97 | `0fbe:1d58` | 3 | 2 | - | open |
+| 97 | `0fbe:1d58` | 3 | 2 | heal by a thing: a member or all | harness, ported |
 | 124 | `0fbe:25aa` | 5 | 0 | set the word at DS:20d7 | harness, ported |
 | 142 | `2d5f:00a7` | 5 | 0 | - | open |
-| 173 | `0fbe:2f3f` | 0 | 5 | - | open |
+| 173 | `0fbe:2f3f` | 0 | 5 | cast a spell for a thing or a member | harness, ported |
 | 190 | `0fbe:34b8` | 5 | 0 | - | open |
 | 64 | `0fbe:151c` | 0 | 4 | - | harness, ported |
 | 90 | `0fbe:0110` | 4 | 0 | - | open |
@@ -676,26 +704,26 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 153 | `0fbe:2ba4` | 4 | 0 | - | open |
 | 157 | `0fbe:2c12` | 4 | 0 | - | open |
 | 158 | `0fbe:2c5c` | 3 | 1 | - | open |
-| 167 | `0fbe:2eca` | 3 | 1 | - | open |
+| 167 | `0fbe:2eca` | 3 | 1 | the block beside a block | harness, ported |
 | 180 | `2d5f:00e8` | 4 | 0 | - | open |
 | 31 | `2d5f:0124` | 3 | 0 | - | open |
 | 32 | `2d5f:0129` | 3 | 0 | - | open |
 | 115 | `0fbe:2290` | 2 | 1 | - | open |
-| 129 | `0fbe:2647` | 0 | 3 | - | open |
+| 129 | `0fbe:2647` | 0 | 3 | has a key or click cut the wait short | stand-in: at once |
 | 165 | `0fbe:2e3f` | 3 | 0 | - | open |
 | 182 | `2d0a:002f` | 3 | 0 | - | open |
 | 184 | `0fbe:336f` | 2 | 1 | - | open |
 | 50 | `0fbe:0fe7` | 2 | 0 | - | open |
 | 93 | `0fbe:333f` | 2 | 0 | - | open |
 | 108 | `0fbe:2087` | 0 | 2 | - | harness, ported |
-| 120 | `2d86:0034` | 1 | 1 | - | open |
+| 120 | `2d86:0034` | 1 | 1 | the party learns a spell | harness, ported (the routine; the argument passing is read) |
 | 164 | `2d46:004d` | 2 | 0 | - | open |
-| 171 | `0fbe:05fa` | 0 | 2 | - | open |
+| 171 | `0fbe:05fa` | 0 | 2 | change a thing's kind or value | harness, ported |
 | 186 | `2d5f:0138` | 2 | 0 | - | open |
 | 13 | `2d50:003e` | 0 | 1 | - | open |
 | 62 | `0fbe:1515` | 0 | 1 | - | open |
 | 74 | `0fbe:308b` | 0 | 1 | the sound of a swing with a kind of thing | harness, ported |
-| 84 | `0fbe:3244` | 0 | 1 | - | open |
+| 84 | `0fbe:3244` | 0 | 1 | can the member pay for a spell | harness, ported |
 | 101 | `0fbe:334b` | 1 | 0 | - | open |
 | 105 | `0fbe:3282` | 1 | 0 | - | open |
 | 121 | `0fbe:24b4` | 1 | 0 | - | open |
@@ -706,7 +734,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 160 | `0fbe:2cf4` | 1 | 0 | - | open |
 | 166 | `0fbe:2e7d` | 1 | 0 | - | open |
 | 168 | `0fbe:2ec1` | 1 | 0 | - | open |
-| 169 | `0fbe:2ef6` | 0 | 1 | - | open |
+| 169 | `0fbe:2ef6` | 0 | 1 | a thing is put in the hand | code, ported |
 | 170 | `2cef:0039` | 0 | 1 | - | open |
 | 175 | `2d5f:00d4` | 1 | 0 | - | open |
 | 177 | `0fbe:3081` | 1 | 0 | - | open |

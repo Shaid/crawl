@@ -41,10 +41,10 @@ function faces(g: TurnMemory, frame: number, time: number): void {
   for (let m = 0; m < 4; m++) if (g.f16(at(m)) & 1) face(g, m, frame, time);
 }
 
-/** `070c:0a8f`: a sleeper gains a hit point; one at none does not come round */
-function heal(g: TurnMemory, m: number, amount: number): void {
+/** `070c:0a8f`: a member gains hit points; one at none comes round only if `evenDown` (resting passes it clear) */
+export function heal(g: TurnMemory, m: number, amount: number, evenDown = false): void {
   const a = at(m);
-  if (s16(g.f16(a + 0x39)) <= 0) return;
+  if (s16(g.f16(a + 0x39)) <= 0 && !evenDown) return;
   let hp = s16(g.f16(a + 0x39)) + Math.max(1, amount);
   hp = Math.max(1, Math.min(hp, s16(g.f16(a + 0x3b))));
   g.fw8(a + 0x39, hp); g.fw8(a + 0x3a, hp >> 8);

@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { makeLolEngine, type LolState } from '../remake/engine.ts';
+import { learnSpell } from '../magic';
+import { companion, makeLolEngine, type LolState } from '../remake/engine.ts';
 import { panelPlaces } from '../party.ts';
 import { reach } from '../attack.ts';
 import { loadAssets } from '../remake/level-data.ts';
@@ -166,6 +167,59 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     // nobody short of anything: no camp
     engine.step(s, [{ kind: 'rest' }]);
     expect(s.camp).toBeNull();
+  });
+
+  it('magic by the panel\'s own places: the list, a strength, a healing and the choice of who', async () => {
+    const { engine, world } = await setup();
+    const s = engine.newGame(world, 4) as LolState;
+    engine.step(s, [{ kind: 'champion', n: 0 }]);
+    for (let i = 0; i < 6000 && (i < 100 || s.talk.pages.length || s.held || s.g.u16(0x7fd6) & 2 || s.g.fs[0]); i++)
+      engine.step(s, i % 40 !== 39 ? [] : [s.talk.buttons ? { kind: 'answer' } : s.held || s.talk.pages.length ? { kind: 'more' } : { kind: 'turn', dir: 'left' }]);
+    const at = 0x362d, x = engine.view(s).panels[0]!.x + 0x30, click = (cx: number, cy: number) => engine.step(s, [{ kind: 'click', at: { x: cx, y: cy } }]);
+    const free = () => { for (let i = 0; i < 500 && s.g.f16(at) & 4; i++) engine.step(s, []); };
+    expect(engine.view(s).spells).toHaveLength(1);
+    const magic = s.g.f16(at + 0x3d);
+    click(x, 0xa5);
+    expect(s.g.f16(at) & 0x10).toBe(0x10);
+    click(x, 0x94);
+    expect(s.g.f16(at) & 0x10).toBe(0);
+    expect(s.g.f16(at + 0x3d)).toBeLessThan(magic);
+    free();
+    // the second spell, as a level's script would teach it (the champion has 32 points of magic, enough for it)
+    expect(learnSpell(s.g, 1, () => {})).toBe(true);
+    expect(learnSpell(s.g, 1, () => {})).toBe(false);
+    expect(engine.view(s).spells).toHaveLength(2);
+    click(0x20, 0x0f + 9 + 2);
+    expect(engine.view(s).spells[1]!.selected).toBe(true);
+    s.g.fw8(at + 0x39, 2); s.g.fw8(at + 0x3a, 0);
+    const before = s.g.f16(at + 0x3d);
+    click(x, 0xa5);
+    click(x, 0x94);
+    expect(s.pick).toBe(true);
+    expect(s.g.f16(at + 0x39)).toBe(2);
+    const t = engine.restore(world, engine.save(s)) as LolState;
+    expect(t.pick).toBe(true);
+    // walking gives the choice up, and the points come back
+    const block = t.g.u16(0x7fd0);
+    engine.step(t, [{ kind: 'move', dir: 'forward' }]);
+    expect(t.pick).toBe(false);
+    expect(t.g.u16(0x7fd0)).toBe(block);
+    expect(t.g.f16(at + 0x3d)).toBe(before);
+    click(x, 0xa5);                   // the panel's click chooses the member
+    expect(s.pick).toBe(false);
+    expect(s.g.f16(at + 0x39)).toBeGreaterThan(2);
+  });
+
+  it('a companion joins and leaves as script function 75 has it', async () => {
+    const { engine, world } = await setup();
+    const s = engine.newGame(world, 2) as LolState;
+    engine.step(s, [{ kind: 'champion', n: 0 }]);
+    const before = engine.view(s).panels.length;
+    // any template that is not the champion's
+    for (let id = 1; id < 10 && engine.view(s).panels.length === before; id++) companion(s, id);
+    expect(engine.view(s).panels).toHaveLength(before + 1);
+    companion(s, -((s.g.f16(0x362d + 0x82 + 0x0e) << 16) >> 16));
+    expect(engine.view(s).panels).toHaveLength(before);
   });
 
   it('the level\'s monsters are placed, drawn, saved, and shut the square they stand on', async () => {

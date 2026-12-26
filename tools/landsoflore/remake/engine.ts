@@ -22,11 +22,12 @@ import { defineKind, drawMonster, placeMonster, setShapes, FRAMES, KIND, KINDS, 
 import { drawItems, pickAt, pickDraws, pickUp, placeInLevel, placeLevel, putDown, storeLevel, type FloorHost, type FloorView } from '../floor.ts';
 import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
+import { chosenSpell, closeList, itemFunction, learnSpell, magicButton, newList, pickMember, pickNone, spellTable, strengthButton, within, type MagicHost, type Spell } from '../magic.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
 import { addMember, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
 import { backdrop, classFromImage, drawPage, drawSlot, memberField, PLACES, setMemberField, slotClick, type PageOp } from '../invpage.ts';
 import { MONEY, pay, PILES, price, receive, rowFull, swapFromRow } from '../money.ts';
-import { clickPlace, deleteHand, drawRow, HAND, itemIcon, itemProperty, kindOf, makeInHand, ROW, scrollRow, setHand, type HandHost, type RowOp } from '../inventory.ts';
+import { clickPlace, deleteHand, drawRow, HAND, itemIcon, itemProperty, kindOf, makeInHand, ROW, scrollRow, setHand, useOnMember, type HandHost, type RowOp } from '../inventory.ts';
 import { champions, named, emptyTalk, fontOf, getString, say, textNative, windowOf, type BoxLine, type Buttons, type Talk, type TextAssets } from './talk.ts';
 import { copyRegion, openPicture, emptyTimRun, timArm, timLoad, timStep, TIM_TICKS, type Part, type Picture, type TimPorts, type TimRun } from './tim-run.ts';
 
@@ -35,6 +36,12 @@ export type LolCmd =
   | { kind: 'turn'; dir: 'left' | 'right' }
   /** the camp's button */
   | { kind: 'rest' }
+  /** the magic button of a member's panel, one of its four strength buttons, a line of the spell list, and the member
+   *  chosen for a healing (-1: none) */
+  | { kind: 'magic'; member: number }
+  | { kind: 'strength'; member: number; power: number }
+  | { kind: 'spell'; line: number }
+  | { kind: 'who'; member: number }
   /** use the thing in hand on a member (the right button on its panel in the program) */
   | { kind: 'use'; member: number }
   | { kind: 'click'; at?: { x: number; y: number }; alt?: boolean }
@@ -80,6 +87,10 @@ export interface LolView {
   money: { amount: number; piles: number[] };
   /** a member's inventory page: which backdrop, and what is written and drawn on it, in page coordinates */
   page: { backdrop: number; ops: (PageOp & { text?: number[]; picture?: number })[] } | null;
+  /** the spells the party knows, as the list at the top left names them, the chosen one marked */
+  spells: { text: number[]; selected: boolean }[];
+  /** a healing waits for a click on the member it is for */
+  pick: boolean;
   /** the champions' names while none is chosen */
   choose: number[][] | null;
   /** the dialogue window while a conversation is open, cleared to its colour */
@@ -113,6 +124,8 @@ export interface LolState {
   tim: TimRun;
   /** which of the four champions leads the party; -1 until chosen (any other command takes the first) */
   champion: number;
+  /** a healing waits for the member to be chosen; who cast last */
+  pick: boolean; caster: number;
   /** the compass needle and what it last drew (not saved: it settles again) */
   compass: Compass; compassOps: CompassOp[];
   /** where the pointer was when a click came */
@@ -485,7 +498,7 @@ function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
   const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, clock: 0, due: [...MONSTER_TIMERS.first], effectsDue: 0, camp: null, missing: {}, told: new Set(), kept: {}, pending: null,
-    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null, page: -1 };
+    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, pick: false, caster: 0, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null, page: -1 };
   return st;
 }
 
@@ -497,7 +510,9 @@ const PAGE_X = 112;
 const SAVED: [number, number][] = [[L.blocks, 0x2800], [0x804c, 0x100], [L.party, 0x20], [L.doors, 12], [L.seed, 4], [0x8048, 2],
   [GLOBALS, 32], [0x81d8, 0x30], [0x20d7, 2], [0x4ee0, 4 * 0xb5],
   // the wall tables, and the decorations' slots, pictures and counts (a level script may load more)
-  [0x531e, 0xf0], [0x5412, 0x640 + 0x48 * 64], [0x4b46, 4], [0x9bc, 6]];
+  [0x531e, 0xf0], [0x5412, 0x640 + 0x48 * 64], [0x4b46, 4], [0x9bc, 6],
+  // the cast under way and whose list is open (the list of spells and the line chosen lie in the parts above)
+  [0x4d78, 12], [0x23ba, 2]];
 
 const partyName = (s: LolState): Uint8Array => champions(s.world.exe)[Math.max(0, s.champion)]!;
 
@@ -505,14 +520,102 @@ const partyName = (s: LolState): Uint8Array => champions(s.world.exe)[Math.max(0
 const CHAMPION_IDS = [-9, -1, -8, -5];
 
 /** the chosen champion joins, as the program's new game has it */
+const spellCache = new WeakMap<Uint8Array, Spell[]>();
+const spellsOf = (exe: Uint8Array) => spellCache.get(exe) ?? spellCache.set(exe, spellTable(exe)).get(exe)!;
+
+/** a line of the game's own about magic, with the caster's name where it asks for one */
+function magicLine(s: LolState, id: number, member = -1): void {
+  const g = s.g, name = member < 0 ? null : g.fs.subarray(RECORDS + RECORD * member + 2, RECORDS + RECORD * member + 13);
+  say(g, s.world.text, s.talk, getString(g, s.world.text, s.level, id), name ? [name.subarray(0, Math.max(0, name.indexOf(0)))] : []);
+}
+
+/** the panels wait for who is healed while the flag is set (the program swaps its buttons for those of the choice) */
+function magic(s: LolState): MagicHost {
+  const h = fighting(s);
+  return {
+    ...h, cry: h.cry!, spells: spellsOf(s.world.exe),
+    message: id => magicLine(s, id, id === 0x4043 ? s.caster : -1),
+    chosen: () => {}, levels: () => {}, restore: () => { s.pick = false; }, pick: () => { s.pick = true; },
+    unported: () => note(s, 'This spell does not work in the remake yet.'),
+  };
+}
+
+/** the magic commands; true when the command was one of them or is held back by a choice that waits */
+function cast(s: LolState, c: LolCmd): boolean {
+  if (s.pick) {                       // only the choice of a member counts; anything else gives it up
+    if (c.kind === 'who' && c.member >= 0 && c.member < partySize(s.g)) pickMember(s.g, c.member, magic(s));
+    else pickNone(s.g, magic(s));
+    return true;
+  }
+  if (c.kind === 'who') return true;
+  if (c.kind !== 'magic' && c.kind !== 'strength' && c.kind !== 'spell') return false;
+  if (s.held || s.talk.pages.length || s.g.fs[SCENE] || s.page >= 0) return true;
+  if (c.kind === 'spell') {           // `0ca0:0630`: a line of the list is chosen
+    if (s.g.u8(0x81f2 + c.line) !== 0xff) s.g.w8(0x7fd9, c.line);
+    return true;
+  }
+  if (c.member >= partySize(s.g)) return true;
+  s.caster = c.member;
+  if (c.kind === 'magic') magicButton(s.g, c.member, magic(s));
+  else {
+    const g = s.g, hp = () => Array.from({ length: 30 }, (_, i) => (g.f16(0x15fa + 0x2e * i + 0x1d) << 16) >> 16), before = hp(), had = g.f16(RECORDS + RECORD * c.member + 0x3d);
+    strengthButton(g, c.member, c.power & 3, magic(s));
+    // the program flies a picture across the view (not ported): the log says what came of the cast (ours)
+    if (g.f16(RECORDS + RECORD * c.member + 0x3d) !== had) {
+      const harm = hp().reduce((n, v, i) => n + Math.max(0, before[i]! - v), 0);
+      s.events.push({ type: 'note', text: harm ? `A spell is thrown and takes ${harm} points from what stands ahead.` : 'A spell is thrown.' });
+    }
+  }
+  return true;
+}
+
+/** a click on the magic controls, by the program's button records (11 to 15, 71 to 74 and 81 to 84) */
+function magicClick(s: LolState, x: number, y: number): LolCmd | null {
+  const places = panelPlaces(partySize(s.g));
+  if (s.pick) return { kind: 'who', member: y >= 0x8f && y < 0x8f + 0x22 ? places.findIndex(p => x >= p && x < p + 0x42) : -1 };
+  const open = s.g.u16(0x23ba);
+  if (open < 4 && s.g.f16(RECORDS + RECORD * open) & 0x10) {
+    const p = places[open]!;
+    if (x >= p + 0x2c && x < p + 0x42 && y >= 0x90 && y < 0xb0) return { kind: 'strength', member: open, power: (y - 0x90) >> 3 };
+    closeList(s.g);                   // any other click shuts it and counts as usual
+    return null;
+  }
+  const m = places.findIndex(p => x >= p + 0x2c && x < p + 0x42);
+  if (m >= 0 && y >= 0xa0 && y < 0xb1) return { kind: 'magic', member: m };
+  if (x >= 0x18 && x < 0x18 + 0x3d && y >= 0x0f && y < 0x0f + 4 * 9) {
+    const line = Math.floor((y - 0x0f) / 9);
+    if (s.g.u8(0x81f2 + line) !== 0xff) return { kind: 'spell', line };
+  }
+  return null;
+}
+
 function join(s: LolState, n: number): void {
   s.champion = n;
+  newList(s.g);
+  s.g.w8(0x7fd9, 0);
   addMember(s.g, partyTables(s.world.exe), CHAMPION_IDS[n]!, {
     dice: (times, sides) => s.g.roll(times, sides),
     faces: () => { /* the faces are extracted before play */ },
     // the program tells each of a joining member's things that it has been put on (`2d74` +0x28: code)
     itemScript: (m, item) => itemScript(s, m, item, 0x80),
   });
+}
+
+/** script function 75: the template of that number joins (as a champion does, harness), or the member of the number
+ *  taken away from nought leaves (code; the places of those who stay are not moved up, as in the program) */
+export function companion(s: LolState, id: number): void {
+  if (id >= 0) {
+    addMember(s.g, partyTables(s.world.exe), id, {
+      dice: (times, sides) => s.g.roll(times, sides),
+      faces: () => {},
+      itemScript: (m, item) => itemScript(s, m, item, 0x80),
+    });
+    return;
+  }
+  for (let m = 0; m < 4; m++) {
+    const a = RECORDS + RECORD * m;
+    if (s.g.f16(a) & 1 && s.g.f16(a + 0x0e) === -id) { s.g.fw8(a, s.g.f8(a) & 0xfe); if (s.g.ds[0x7fe3] === m) s.g.ds[0x7fe3] = 0; return; }
+  }
 }
 
 function hand(s: LolState): HandHost {
@@ -526,21 +629,15 @@ function hand(s: LolState): HandHost {
 
 const itemCode = new WeakMap<Uint8Array, EmcScript>();
 
-/** `0ca0:04dc`: the thing in hand is used on a member; its own script hears 0x400, then the square's */
+/** `0ca0:04dc`: the thing in hand is used on a member; its own script hears of it, then the square's (harness) */
 function useOn(s: LolState, member: number): void {
-  const g = s.g, item = g.u16(HAND);
-  if (!item) return;
-  const kind = s.world.kinds?.[kindOf(g, item)], flags = (kind?.[3] ?? 0) | ((kind?.[4] ?? 0) << 8);
-  const line = (id: number, args: Uint8Array[] = []) => say(g, s.world.text, s.talk, getString(g, s.world.text, s.level, id), args);
-  if (!(flags & 1)) { line(flags & 8 ? 0x4029 : flags & 0x10 ? 0x402a : 0x402b); return; }
-  const a = RECORDS + RECORD * member;
-  if (g.f16(a) & 8 && !(flags & 0x20)) {
-    const name = g.fs.subarray(a + 2, a + 13);
-    line(0x402c, [name.subarray(0, Math.max(0, name.indexOf(0)))]);
-    return;
-  }
-  itemScript(s, member, item, 0x400);
-  floor(s).blockScript(g.u16(L.party), 0x400, item);
+  const g = s.g;
+  useOnMember(g, member, {
+    kind: k => s.world.kinds?.[k],
+    line: (id, name) => say(g, s.world.text, s.talk, getString(g, s.world.text, s.level, id), name ? [name] : []),
+    itemScript: (m, item, flags) => itemScript(s, m, item, flags),
+    blockScript: (b, f, i) => floor(s).blockScript(b, f, i),
+  });
 }
 
 /** `07bc:047f`: a kind's own script, with an interpreter of its own */
@@ -563,7 +660,7 @@ function itemScript(s: LolState, member: number, item: number, flags: number, ta
 const imageByte = (exe: Uint8Array) => (seg: number, at: number) => exe[0x3800 + seg * 16 + at] ?? 0;
 
 /** where the places of the open page stand on the screen (the program's table; the page is 112 to the right) */
-function pagePlaces(s: LolState): { slot: number; x: number; y: number }[] {
+export function pagePlaces(s: LolState): { slot: number; x: number; y: number }[] {
   const out: { slot: number; x: number; y: number }[] = [];
   for (let slot = 0; slot < PLACES; slot++) {
     const ops: PageOp[] = [];
@@ -819,7 +916,7 @@ function loadMonsterShapes(s: LolState, file: string, slot: number, anim: number
 }
 
 /** script functions 12, 15 to 18 and 73; null for any other */
-const SHOW_ONLY = new Set([26, 36, 42, 74, 181, 57, 58, 99, 100, 106, 140, 141, 142, 143, 188]);
+const SHOW_ONLY = new Set([26, 36, 37, 38, 42, 74, 181, 57, 58, 99, 100, 106, 140, 141, 142, 143, 188]);
 
 function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 16) {                                        // an item that exists (the offsets are bytes)
@@ -832,6 +929,19 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
     return item;
   }
   if (k === 12) return deleteHand(s.g, hand(s));
+  // 75 (2d74:0162): somebody joins the party, or (a negative number) leaves it
+  if (k === 75) { companion(s, e.sarg(0)); return 1; }
+  if (k === 120) { learnSpell(s.g, e.arg(0), id => magicLine(s, id)); return 1; }
+  // a thing's own script heals, changes a thing, casts, asks a price or looks beside a block (harness)
+  if (k === 97 || k === 171 || k === 173 || k === 84 || k === 167) return itemFunction(s.g, k, i => e.arg(i), magic(s));
+  // a wait that a key or click cuts short, some of them without any other end: here it has come at once (ours; the
+  // words stay in the text window)
+  if (k === 129) return 1;
+  // the play screen comes back after a full picture (code: drawing and this word)
+  if (k === 59) { s.g.w16(0x20d5, 0); return 1; }
+  if (k === 169) { setHand(s.g, e.arg(0), hand(s)); return 1; }
+  // somebody's words (code; who is shown speaking is not worked out)
+  if (k === 130) { say(s.g, s.world.text, s.talk, getString(s.g, s.world.text, s.level, e.arg(2)), []); return 1; }
   if (k === 112) return useUp(s.g, e.arg(0), floor(s));
   // a recorded voice: the remake plays none, so one asked about is never still playing
   if (k === 187) return e.arg(0) === 0xffff ? 0 : 1;
@@ -859,8 +969,7 @@ function panels(s: LolState): LolView['panels'] {
   const exe = s.world.exe, at = panelPlaces(partySize(s.g)), icons = partyTables(exe).icons;
   return at.map((x, m) => ({
     x, face: Math.abs((record(s.g, m)[14]! | (record(s.g, m)[15]! << 8)) << 16 >> 16),
-    // reach 4: the part of the magic picture that the level of skill darkens is not worked out (not ported)
-    ops: drawPanel(s.g, m, icons, { window: s.g.u16(0x7fd6), current: s.g.ds[0x7fe3]!, casting: s.g.u16(0x4d66), reach: 4, kinds: k => s.world.kinds?.[k] })
+    ops: drawPanel(s.g, m, icons, { window: s.g.u16(0x7fd6), current: s.g.ds[0x7fe3]!, casting: s.g.u16(0x4d66), reach: within(s.g, m, chosenSpell(s.g), spellsOf(exe)), kinds: k => s.world.kinds?.[k] })
       .map(o => (o.op === 'label' ? { ...o, text: [...getString(s.g, s.world.text, s.level, o.string)] } : o)),
   }));
 }
@@ -918,6 +1027,8 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
             if (c.kind === 'click' || c.kind === 'champion') { if (row >= 0 && row < 4) join(s, row); continue; }
             join(s, 0);
           }
+          if (c.kind === 'click' && c.at && !s.talk.pages.length && !s.held && s.page < 0) c = magicClick(s, c.at.x, c.at.y) ?? c;
+          if (cast(s, c)) continue;
           if (c.kind === 'click' && c.at && !s.talk.pages.length && !s.held && pageClick(s, c.at.x, c.at.y)) continue;
           // the inventory row, by the program's own areas
           if (c.kind === 'click' && c.at && !s.talk.pages.length && !s.held) {
@@ -998,7 +1109,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
             const q = inView ? areas.quarters.findIndex(k => inArea(k, at!.x, at!.y)) : -1;
             if (!used && q >= 0 && s.g.u16(HAND)) putDown(floorView(s, viewMemory(s)), q, s.g.newBlock(s.g.u16(L.party), s.g.u16(L.dir)), floor(s));
           }
-          else {
+          else if (c.kind === 'level') {
             if (s.g.fs[SCENE]) scene(s, false);               // the remake's level keys leave a shop too
             const i = s.world.levels.findIndex(l => l.level === s.level);
             const next = s.world.levels[(i + c.step + s.world.levels.length) % s.world.levels.length]!;
@@ -1052,7 +1163,11 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         level: s.level, wallSet: set, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
         tiles: tileLayers(g.ds), ops: drawn, compass: g.u16(0x806a) & 0x4000 ? s.compassOps.slice() : [], pad: padButtons(exe), hasCompass: !!(g.u16(0x806a) & 0x4000),
         label: s.tim.label === null ? null : exitLabel(s, s.tim.label),
-        choose: s.champion < 0 ? champions(exe).map(n => [...n]) : null, panels: panels(s), page: pageView(s), row: drawRow(g, hand(s)), hand: itemIcon(g, g.u16(HAND), hand(s)),
+        spells: s.champion < 0 ? [] : [0, 1, 2, 3].flatMap(i => {
+          const n = g.u8(0x81f2 + i), r = n === 0xff ? undefined : spellsOf(exe)[n];
+          return r ? [{ text: [...getString(g, s.world.text, s.level, r.name)], selected: g.u8(0x7fd9) === i }] : [];
+        }),
+        pick: s.pick, choose: s.champion < 0 ? champions(exe).map(n => [...n]) : null, panels: panels(s), page: pageView(s), row: drawRow(g, hand(s)), hand: itemIcon(g, g.u16(HAND), hand(s)),
         money: { amount: s16(g.u16(MONEY)), piles: [0, 1, 2, 3, 4].map(i => (g.u8(PILES + i) << 24) >> 24) },
         textBack: g.u16(0x7fd6) & 2 && (s.talk.lines.length || s.talk.pages.length || s.talk.buttons) ? { ...windowOf(g, 4), colour: windowOf(g, 4).bg } : null,
         pictures: Object.values(s.tim.pics).filter(p => p.frame >= 0), parts: s.tim.parts.slice(), palette: s.tim.palette, shapes: s.shapes.slice(), shade: s.shade, ghost: s.world.levels.find(l => l.level === s.level)!.tlc,
@@ -1066,7 +1181,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 5, page: s.page, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters)] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
+        v: 5, pick: s.pick, caster: s.caster, page: s.page, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters)] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
@@ -1075,7 +1190,9 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       if (j.v !== 5) throw new Error('not a save of this version');
       const s = makeState(world);
       loadLevel(s, j.level);
-      SAVED.forEach(([at], i) => s.g.ds.set(unb64(j.ds[i]!), at));
+      SAVED.forEach(([at], i) => { if (j.ds[i] !== undefined) s.g.ds.set(unb64(j.ds[i]!), at); });
+      // a save from before magic: a champion knows the first spell
+      if (j.ds.length < SAVED.length) { newList(s.g); s.g.w16(0x23ba, 0xffff); }
       s.kept = Object.fromEntries(Object.entries(j.kept).map(([n, [b, g, m]]) => [n, { blocks: unb64(b), globals: unb64(g), monsters: m ? unb64(m) : undefined }]));
       s.tick = j.tick; s.doorsAt = j.doorsAt; s.missing = j.missing;
       s.shapes = j.shapes; s.cache = unb64(j.cache); [s.datName, s.shpName, s.doorName] = j.names;
@@ -1096,6 +1213,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       // loading the level above ran its set-up scripts again: their text is dropped, the saved box put back
       s.talk = j.talk ?? emptyTalk(); s.held = j.held ?? null; s.tim = j.tim ?? emptyTimRun(); s.shade = j.shade ?? s.shade;
       s.champion = j.champion ?? 0;
+      s.pick = !!(j as { pick?: boolean }).pick; s.caster = (j as { caster?: number }).caster ?? 0;
       s.g.fs[SCENE] = j.scene ?? 0;
       s.page = j.page ?? -1;
       if (j.row) s.g.ds.set(unb64(j.row), ROW);
@@ -1118,7 +1236,8 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         { area: 'monsters\' blows, hit points, falling, the lost party', grade: 'harness', note: 'to hit, damage, special effects, the members\' timed effects; of the ranged attacks only the first special one; what the program shows when the party is lost is not ported' },
         { area: 'things on the floor, in the hand and in the inventory row', grade: 'harness', note: 'lists, drawing, picking up and putting down; which click area is tried first is read from the code; things still flying are not drawn' },
         { area: 'the party\'s attack, death of monsters, experience', grade: 'harness', note: 'with made-up weapon scripts; the user\'s ITEM.INF is run in play but not compared; the click areas and the mark of a blow are read from the code' },
-        { area: 'magic, shops, sound', grade: 'open' },
+        { area: 'magic', grade: 'harness', note: 'the panel\'s buttons, costs, the first two spells and the healing\'s choice; the other spells and every spell picture are not ported' },
+        { area: 'shops, sound', grade: 'open' },
       ];
     },
   };

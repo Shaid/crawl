@@ -13,12 +13,13 @@ import { attack, attackNative, type AttackHost } from '../attack';
 import { NATIVES } from '../natives';
 import { EmcState } from '../emc';
 import { swingSound } from '../level-natives';
-import { itemProperty, setHand, type HandHost } from '../inventory';
+import { itemProperty, setHand, useOnMember, type HandHost } from '../inventory';
 import { memberField, setMemberField } from '../invpage';
+import { closeList, itemFunction, learnSpell, magicButton, pickMember, pickNone, spellTable, strengthButton, type MagicHost } from '../magic';
 
 type Out = [string, ...number[]];
 type Poke = [string, number, string];
-interface Step { m?: number; h?: number[]; a: number; i: Poke[]; w: Poke[]; c: Out[]; lost?: number }
+interface Step { r?: number; m?: number; h?: number[]; a: number; i: Poke[]; w: Poke[]; c: Out[]; lost?: number }
 interface World { i: Poke[]; s: Step[]; /** fights: each kind of thing's script and type, and the made-up scripts */ kinds?: [number, number][]; code?: string; order?: number[] }
 const EXE = join(__dirname, '../../../data/landsoflore/dosvga/MAIN.EXE');
 const read = (name: string) => JSON.parse(gunzipSync(readFileSync(join(__dirname, `../rules_oracle/vectors/${name}.json.gz`))).toString()) as World[];
@@ -31,7 +32,7 @@ const DS_PARTS: [number, number][] = [[0x1f3b + 16 * 13, 0x1f3b + 16 * 14], [0x2
 let ran = 0;
 
 /** a world played through; the number of the first run that differs, or -1 */
-function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () => {}, fight = false, image = false): number {
+function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () => {}, fight = false, image = false, parts = DS_PARTS): number {
   const { ds, fs } = loadSegments(exe);
   const g = new LolRules({ call: () => 0 }, ds, fs);
   const put = (to: { ds: Uint8Array; fs: Uint8Array }, pokes: Poke[]) => {
@@ -89,6 +90,11 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
     shot: (_, code) => { calls.push(['shot', code & 0xc000 ? code & 0x3fff : code]); if (fight && code === 1) shockAll(g, host); },
   };
   const far = (seg: number, ofs: number) => exe[0x3800 + seg * 16 + ofs] ?? 0;
+  const magic: MagicHost = Object.assign(host, {
+    spells: spellTable(exe), cry: host.cry!,
+    message: (id: number) => { calls.push(['msg', id]); }, chosen: () => {}, levels: (m: number) => { calls.push(['levels', m]); },
+    restore: () => {}, pick: () => { calls.push(['pick']); }, unported: () => { calls.push(['unported']); },
+  });
   for (const [n, step] of world.s.entries()) {
     put(g, step.i);
     put(want, step.i);
@@ -100,10 +106,22 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
     if (step.a === 3) changePoints(g, step.h![0]!, !!step.h![1], step.h![2]!, step.h![3]!);
     else if (step.a === 2) timedTick(g, host);
     else if (step.a === 4) attack(g, step.m!, host);
+    else if (step.a === 6) strengthButton(g, step.h![0]!, step.h![1]!, magic);
+    else if (step.a === 7) { if (step.h![0]! < 0) pickNone(g, magic); else pickMember(g, step.h![0]!, magic); }
+    else if (step.a === 8) magicButton(g, step.h![0]!, magic);
+    else if (step.a === 9) { learnSpell(g, step.h![0]!, magic.message); closeList(g); }
+    else if (step.a === 11) { if (itemFunction(g, step.h![0]!, i => step.h![i + 1]!, magic) !== step.r) return n; }
+    else if (step.a === 12) useOnMember(g, step.h![0]!, {
+      kind: () => Uint8Array.from([0, 0, 0, step.h![1]! & 0xff, step.h![1]! >> 8, 0, 0, 0, 0, 0, 0, 0, 0]),
+      line: id => { calls.push(['msg', id]); },
+      itemScript: (m, item, flags) => { calls.push(['itemScript', m, item, flags]); },
+      blockScript: (b, f, i) => { calls.push(['blockBlow', b, f, step.h![0]!, i, 0, 0]); },
+    });
+    else if (step.a === 10) { /* the list is put back for the casts that follow */ }
     else if (step.a === 5) special(g, step.h![0]!, step.h![1]!, step.h![2]!, host);
     else monsterTimer(g, step.a, far, host);
     if (JSON.stringify(calls) !== JSON.stringify(step.c)) return n;
-    if (DS_PARTS.some(([a, b]) => !Buffer.from(g.ds.subarray(a, b)).equals(Buffer.from(want.ds.subarray(a, b))))) return n;
+    if (parts.some(([a, b]) => !Buffer.from(g.ds.subarray(a, b)).equals(Buffer.from(want.ds.subarray(a, b))))) return n;
     if (!Buffer.from(g.fs).equals(Buffer.from(want.fs))) return n;
     if (fight && (g.u16(0x20d1) !== (want.ds[0x20d1]! | (want.ds[0x20d2]! << 8)) || (step.a !== 3 && step.a !== 5 && Number(partyLost(g)) !== (step.lost ? 1 : 0)))) return n;
   }
@@ -152,6 +170,33 @@ describe.skipIf(!existsSync(EXE))('the monsters\' blows', () => {
     ['monsters guarded otherwise', (g: LolRules) => { for (let k = 0; k < 3; k++) for (let j = 0; j < 8; j++) g.fs[0x1b5e + 0x53 * k + 0x29 + 2 * j] ^= 0x01; }, 10],
   ] as const)('null control: %s differs', (_, twist, least) => {
     expect(fights.filter(w => play(exe(), w, twist, true) >= 0).length).toBeGreaterThan(least);
+  });
+});
+
+describe.skipIf(!existsSync(EXE))('magic in fights', () => {
+  const exe = () => readFileSync(EXE);
+  const casts = read('magic');
+  // the cast under way (`4d78`) and the member whose list is open
+  const parts: [number, number][] = [...DS_PARTS, [0x23ba, 0x23bc], [0x4d78, 0x4d84], [0x81f2, 0x81f9]];
+
+  it('equals the program run for run: the buttons, the spell that harms, the healing and its choice, a spell learnt', () => {
+    const steps = casts.flatMap(w => w.s);
+    expect(steps.filter(s => s.a === 6).length).toBeGreaterThan(250);
+    expect(steps.filter(s => s.a === 6 && s.c.some(c => c[0] === 'cry' && c[1] === 0x48)).length).toBeGreaterThan(50);
+    expect(steps.filter(s => s.a === 7 && s.h![0]! >= 0).length).toBeGreaterThan(40);
+    expect(steps.filter(s => s.a === 7 && s.h![0]! < 0).length).toBeGreaterThan(10);
+    for (const k of [97, 171, 173, 84, 167]) expect(steps.filter(s => s.a === 11 && s.h![0] === k).length).toBeGreaterThan(20);
+    expect(steps.filter(s => s.a === 12 && s.c.some(c => c[0] === 'itemScript')).length).toBeGreaterThan(40);
+    for (const line of [0x4029, 0x402a, 0x402b, 0x402c, 0x4040, 0x4041, 0x4043, 0x4179, 0x4257, 0x42d0]) expect(steps.filter(s => s.c.some(c => c[0] === 'msg' && c[1] === line)).length).toBeGreaterThan(5);
+    expect(casts.map((w, i) => [i, play(exe(), w, undefined, true, false, parts)]).filter(([, n]) => n! >= 0).slice(0, 8)).toEqual([]);
+  });
+
+  it.each([
+    ['another word of the second generator', (g: LolRules) => { g.ds[0x3e0d] ^= 0x10; }, 20],
+    ['every member a point short of magic', (g: LolRules) => { for (let m = 0; m < 4; m++) g.fs[0x362d + 0x82 * m + 0x3d] ^= 1; }, 20],
+    ['walls that stop a spell', (g: LolRules) => { for (let w = 0; w < 0xf0; w++) g.ds[0x531e + w] ^= 1; }, 10],
+  ] as const)('null control: %s differs', (_, twist, least) => {
+    expect(casts.filter(w => play(exe(), w, twist, true, false, parts) >= 0).length).toBeGreaterThan(least);
   });
 });
 

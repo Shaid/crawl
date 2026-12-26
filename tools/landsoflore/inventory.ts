@@ -118,3 +118,29 @@ export function itemProperty(g: HandMemory, i: number, n: number, h: HandHost): 
     default: return 0xffff;
   }
 }
+
+export interface UseHost {
+  kind(k: number): ItemKind | undefined;
+  /** a line of the game's own by its string number, with a member's name where it takes one */
+  line(id: number, name?: Uint8Array): void;
+  /** `07bc:047f`: the thing's own script hears of it */
+  itemScript(member: number, item: number, flags: number): void;
+  /** `0845:1343`: then the square's script */
+  blockScript(block: number, flags: number, item: number): void;
+}
+
+/** `0ca0:04dc`: the thing in hand is used on a member */
+export function useOnMember(g: HandMemory & { f8(a: number): number; f16(a: number): number }, member: number, h: UseHost): void {
+  const item = g.u16(HAND);
+  if (!item) return;
+  const flags = kindWord(h.kind(kindOf(g, item)), 3);
+  if (!(flags & 1)) { h.line(flags & 8 ? 0x4029 : flags & 0x10 ? 0x402a : 0x402b); return; }
+  const a = 0x362d + 0x82 * member;
+  if (g.f16(a) & 8 && !(flags & 0x20)) {
+    const name = Uint8Array.from({ length: 11 }, (_, i) => g.f8(a + 2 + i));
+    h.line(0x402c, name.subarray(0, Math.max(0, name.indexOf(0))));
+    return;
+  }
+  h.itemScript(member, item, 0x400);
+  h.blockScript(g.u16(0x7fd0), 0x400, item);
+}

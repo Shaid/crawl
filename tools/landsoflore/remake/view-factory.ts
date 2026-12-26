@@ -287,6 +287,8 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
       const screen = composeFrame(v, frame, { money: v.money, font });
       composePanels(screen, v.panels, faces, frame.shapes, font);
       composeRow(screen, v.row, frame.shapes, icons);
+      // the list of spells at the top left (the program's button lines at 24, 15 and every 9 rows)
+      v.spells.forEach((l, i) => { const fg = l.selected ? 0x84 : 1; drawText(screen, font, l.text, 0x18, 0x0f + 9 * i, fg, 0, { letter: -2, line: 0 }, [0, fg, fg, fg]); });
       paged = !!v.page;
       if (v.page) composePage(screen, v.page, pages[v.page.backdrop - 1], frame.shapes, icons, font);
       const fimg = pc.createImageData(320, 200);

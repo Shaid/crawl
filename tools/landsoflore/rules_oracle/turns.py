@@ -25,9 +25,9 @@ from pathlib import Path
 from collections import Counter
 
 from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_BP, UC_X86_REG_BX, UC_X86_REG_SP, UC_X86_REG_SS
+from unicorn.x86_const import UC_X86_REG_BP, UC_X86_REG_BX, UC_X86_REG_SP, UC_X86_REG_SS, UC_X86_REG_CS, UC_X86_REG_IP
 
-from oracle import HERE, BUF, DS, SEGS, STACK, X, Emu, addr, native_addr, save
+from oracle import HERE, BUF, DS, SEGS, STACK, X, Emu, addr, emc_args, native_addr, save
 
 rnd = random.Random('lol monster turns')
 BLOCKS, ITEMS, MONSTERS, KINDS = 0x8203, 0x1cfd, 0x15fa, 0x1b5e
@@ -56,8 +56,10 @@ def main():
         sys.argv = [sys.argv[0], 'items', *sys.argv[3:]]
     if sys.argv[1:2] == ['items']:
         own = json.loads((HERE.parents[2] / 'build/lol-remake/r17/iteminf.json').read_text())
-    fights = own is not None or sys.argv[1:2] == ['fights']
-    args = sys.argv[2 if sys.argv[1:2] in (['fights'], ['items']) else 1:]
+    # `magic`: fights in which the members also cast
+    magic = sys.argv[1:2] == ['magic']
+    fights = own is not None or magic or sys.argv[1:2] == ['fights']
+    args = sys.argv[2 if sys.argv[1:2] in (['fights'], ['items'], ['magic']) else 1:]
     worlds = int(args[0]) if args else (300 if fights else 400)
     e = Emu()
     reached, states, effects, answers = Counter(), Counter(), Counter(), Counter()
@@ -111,6 +113,34 @@ def main():
     if not fights:
         e.stub('070c:07f5', None, 5)
     e.stub(addr_of('2da0:002a'), None, 0, note('shot', lambda a: [4]))
+
+    if magic:
+        e.stub(addr_of('2ceb:0020'), None, 0)
+        e.stub(addr_of('2ceb:0034'), None, 1, note('levels', lambda a: [a[0]]))
+        e.stub(addr_of('2ceb:0039'), None, 0, note('pick', lambda a: []))
+        # only the lines of the magic routines are recorded (the blows' own lines are not ported)
+        def line(emu, a):
+            if a[0] in (0x4029, 0x402a, 0x402b, 0x402c, 0x4040, 0x4041, 0x4043, 0x4179, 0x4257, 0x42d0):
+                emu.drawn.append(['msg', a[0]])
+        e.stub('0845:06f8', None, 1, line)
+        e.stub('2169:0945', None, 1)                      # a mouse button put back in the queue
+        e.stub(addr_of('2d86:002a'), None, 3)             # the picture of a spell learnt
+        # the pictures: screen pages, the animation file, the shapes and the waits between frames
+        for where in ('1ebc:00e7', '1ebc:00fe', '1ebc:0111', '1ebc:01ec', '215f:001d', '215f:0003', '2279:025b',
+                      '0845:0d5e', '0845:15d9', '0845:08aa', '1dbc:0004', '1e74:000f', '1e59:001d', '1fd6:000a'):
+            e.stub(where, None, 1)
+        e.stub(addr_of('2dfd:0020'), None, 0, lambda emu, a: (BUF << 16) | 0x5000)
+        e.stub(addr_of('2dfd:0025'), None, 0)
+        e.stub(addr_of('2dfd:002a'), None, 0)
+
+        # the line for too little magic is shown when the voice says to (no voice is played)
+        e.stub('154c:0057', None, 3, lambda emu, a: 1)
+
+        def ticked(uc, a, size, ud):    # the timer interrupt's count of ticks to wait is run down at once
+            uc.mem_write(DS * 16 + 0x3850, bytes(4))
+        for unit_call, at in (('2d83:0020', 0x35e), ('2d18:002a', 0x5b0)):
+            a = addr_of(unit_call)[0] * 16 + at
+            e.uc.hook_add(UC_HOOK_CODE, ticked, None, a, a)
 
     for name, where in ROUTINES.items():
         s, o = addr(where)
@@ -433,7 +463,12 @@ def main():
         if fights:
             made['members'] = sum(1 for m in range(4) if e.w(SEGS['fs'] * 16 + 0x362d + 0x82 * m) & 1)
         start = [p for p in e.inputs if p[0] != 'buf']
-        steps, first = [], rnd.randrange(2)
+        if magic:       # the two spells the first levels give, and the healing pictures taken as loaded
+            e.poke('ds', 0x81f2, [0, 1, 0xff, 0xff, 0xff, 0xff, 0xff])
+            e.poke('ds', 0x0b0a, struct.pack('<H', 1))
+            e.uc.mem_write(BUF * 16 + 0x5000, struct.pack('<6H', 0, 7, 0, 0, 32, 32))
+            start = [p for p in e.inputs if p[0] != 'buf']
+        steps, first, waiting, walled = [], rnd.randrange(2), False, None
         for t in range(420 if start_file else 48 if fights else 24):
             e.inputs, e.drawn = [], []
             if t and not start_file and rnd.random() < 0.2:
@@ -461,17 +496,52 @@ def main():
                 if rnd.random() < 0.85:
                     face_a_monster()
                 e.poke('buf', 0x238, struct.pack('<H', member))
+            how = None
+            if walled:                          # the wall of the step before is taken away again
+                e.poke('ds', walled[0], walled[1])
+                walled = None
+            if magic and waiting:               # the choice of who is healed, or giving it up
+                member = None
+                if rnd.random() < 0.75:
+                    arg, how = 7, [rnd.randrange(made['members'])]
+                    e.poke('buf', 0x238, struct.pack('<H', how[0]))
+                else:
+                    arg, how = 7, [-1]
+                waiting = False
+            elif magic and arg == 4 and rnd.random() < 0.65:
+                arg = 6 if rnd.random() < 0.75 else 8
+                power, at = rnd.randrange(4), 0x362d + 0x82 * member
+                e.poke('ds', 0x7fd9, [rnd.randrange(2)])
+                e.poke('ds', 0x2f12, struct.pack('<H', 0x90 + 8 * power + rnd.randrange(8)))
+                e.poke('fs', at + 0x3d, struct.pack('<HH', rnd.choice([0, 3, 5, 12, 30, 70, 200]), rnd.choice([30, 80, 200])))
+                how = [member, power]
+                if rnd.random() < 0.15:         # a mark that stops a spell stands on the block ahead
+                    ahead = (e.w(DS * 16 + PARTY) + e.w(DS * 16 + 0x2236 + 2 * e.w(DS * 16 + DIR) % 8)) & 0x3ff
+                    at9 = BLOCKS + 10 * ahead + 9
+                    walled = (at9, bytes(e.uc.mem_read(DS * 16 + at9, 1)))
+                    e.poke('ds', at9, [walled[1][0] | 0x10])
+                member = None
             e.uc.mem_write(STACK * 16 + 0xc000, bytes(0x3000))
-            run = (lambda: e.run('0ca0:0012', [0x200, BUF], count=3000000)) if arg == 4 else (
+            run = (lambda: e.run('0ca0:06cb', [0x200, BUF], count=3000000)) if arg == 6 else (
+                lambda: e.run('0ca0:0662', [0x200, BUF], count=3000000)) if arg == 8 else (
+                lambda: e.run(addr_of('2d8a:0034') if how[0] >= 0 else addr_of('2d8a:002f'), [0x200, BUF], count=3000000)) if arg == 7 else (
+                lambda: e.run('0ca0:0012', [0x200, BUF], count=3000000)) if arg == 4 else (
                 lambda: e.run('0bbc:0143', [], count=3000000)) if arg == 2 else (lambda: e.run('0bbc:000a', [arg], count=3000000))
             if run() is None:
+                if magic:
+                    print('no verdict at', arg, how, hex(e.uc.reg_read(UC_X86_REG_CS) - X.load), hex(e.uc.reg_read(UC_X86_REG_IP)), getattr(e, 'why', None))
                 lost += 1
                 break
             parts = DS_PARTS + ([(0x20d1, 0x20d3), (0x7fe3, 0x7fe4)] if fights else [])
+            if magic:
+                parts += [(0x23ba, 0x23bc), (0x4d78, 0x4d84), (0x81f2, 0x81f9)]
+                waiting = arg == 6 and any(c[0] == 'pick' for c in e.drawn)
             w = [c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)]
             step = dict(a=arg, i=[p for p in e.inputs if p[0] != 'buf'], w=w, c=e.drawn)
             if member is not None:
                 step['m'] = member
+            if how is not None:
+                step['h'] = how
             if fights:
                 e.drawn = []
                 step['lost'] = e.run(addr_of('2cf4:0020'), [0], count=300000)
@@ -480,6 +550,74 @@ def main():
                     steps.append(step)
                     break
             steps.append(step)
+            if magic and t % 5 == 2:
+                # a script function of a thing's script, with made-up values
+                e.inputs, e.drawn = [], []
+                k, m = rnd.choice([97, 97, 171, 173, 173, 84, 167]), rnd.randrange(made['members'])
+                held = [e.w(SEGS['fs'] * 16 + 0x362d + 0x82 * m + 0x50 + 2 * j) for j in range(11)]
+                values = {97: [m if rnd.random() < 0.8 else 0xffff, rnd.choice([0, 1, 2, 3, 5, 30, 200]), rnd.randrange(2), rnd.randrange(2)],
+                          171: [rnd.choice([i for i in held if i] + [0, 0xffff, 5]), rnd.choice([4, 15, 15, 2]), rnd.randrange(0x10000)],
+                          173: [m if rnd.random() < 0.6 else 0x10000 - 1 - m, rnd.randrange(2), rnd.randrange(4)],
+                          84: [m, rnd.randrange(8), rnd.randrange(4)],
+                          167: [rnd.randrange(1024), rnd.randrange(4)]}[k]
+                if k == 171 and values[1] == 4:     # a kind the made-up table has
+                    values[2] = rnd.randrange(1, 60)
+                if values[0] == 0xffff and k == 97 and not values[3]:
+                    values[0] = m
+                e.poke('fs', 0x362d + 0x82 * m + 0x3d, struct.pack('<H', rnd.choice([0, 5, 30, 90])))
+                emc_args(e, values)
+                pokes = [p for p in e.inputs if p[0] != 'buf']
+                e.uc.mem_write(STACK * 16 + 0xc000, bytes(0x3000))
+                r = e.run(native_addr(k), [0, BUF], count=3000000)
+                assert r is not None, (k, values)
+                w = [c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)]
+                steps.append(dict(a=11, h=[k, *values], r=r, i=pokes, w=w, c=e.drawn, lost=0))
+            if magic and t % 9 == 4:
+                # a spell is learnt into a made-up list (`2d86:0647`), and the strength buttons are closed (`0ca0:079a`)
+                e.inputs, e.drawn = [], []
+                known = rnd.sample(range(10), rnd.randrange(8))
+                if rnd.random() < 0.15:
+                    known = rnd.sample(range(2, 9), 7)
+                e.poke('ds', 0x81f2, (known + [0xff] * 7)[:7])
+                spell, who = rnd.randrange(3), rnd.randrange(made['members'])
+                flags = e.w(SEGS['fs'] * 16 + 0x362d + 0x82 * who)
+                e.poke('fs', 0x362d + 0x82 * who, struct.pack('<H', flags | 0x10))
+                e.poke('ds', 0x23ba, struct.pack('<H', who))
+                e.uc.mem_write(STACK * 16 + 0xc000, bytes(0x3000))
+                pokes = [p for p in e.inputs if p[0] != 'buf']
+                here = addr_of('2d86:002a')
+                assert e.run((here[0], 0x647), [spell, 0], count=200000) is not None
+                kept = lambda: [c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)]
+                w = kept()                              # (`changes` speaks of the last run only)
+                assert e.run('0ca0:079a', [0x200, BUF], count=200000) is not None
+                w += kept()
+                steps.append(dict(a=9, h=[spell], i=pokes, w=w, c=e.drawn, lost=0))
+                e.poke('ds', 0x81f2, [0, 1, 0xff, 0xff, 0xff, 0xff, 0xff])
+                steps.append(dict(a=10, i=[['ds', 0x81f2, '0001ffffffffff']], w=[], c=[], lost=0))
+            if magic and t % 5 == 4:
+                # the thing in hand used on a member (`0ca0:04dc`), with the kind's flags made up
+                e.inputs, e.drawn = [], []
+                m = rnd.randrange(made['members'])
+                held = [e.w(SEGS['fs'] * 16 + 0x362d + 0x82 * m + 0x50 + 2 * j) for j in range(11)]
+                item = rnd.choice([i for i in held if i] + [0])
+                flags = rnd.choice([0, 1, 1, 1, 1, 0x21, 8, 0x10, 9, 0x18])
+                e.poke('ds', 0x8048, struct.pack('<H', item))
+                table = struct.unpack('<HH', bytes(e.uc.mem_read(DS * 16 + 0x7fb2, 4)))
+                of = e.w(SEGS['fs'] * 16 + 0x1cfd + 16 * item + 0x0c)
+                rec = table[1] * 16 + table[0] + 13 * of
+                was = bytes(e.uc.mem_read(rec, 13))
+                e.uc.mem_write(rec + 3, struct.pack('<H', flags))
+                e.uc.mem_write(rec + 7, b'\xff')         # no script of its own here: who is told what is the point
+                at = 0x362d + 0x82 * m
+                if rnd.random() < 0.3:
+                    e.poke('fs', at, struct.pack('<H', e.w(SEGS['fs'] * 16 + at) | 8))
+                e.poke('buf', 0x238, struct.pack('<H', m))
+                pokes = [p for p in e.inputs if p[0] != 'buf']
+                e.uc.mem_write(STACK * 16 + 0xc000, bytes(0x3000))
+                assert e.run('0ca0:04dc', [0x200, BUF], count=3000000) is not None
+                e.uc.mem_write(rec, was)
+                w = [c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)]
+                steps.append(dict(a=12, h=[m, flags], i=pokes, w=w, c=e.drawn, lost=0))
             if fights and not start_file and t % 7 == 3:
                 # a blow's special effect on its own (`0d6c:0acc`), so that each kind of it has many cases
                 alive = [i for i in range(30) if e.w(SEGS['fs'] * 16 + MONSTERS + 0x2e * i + 0x21)]
@@ -506,7 +644,13 @@ def main():
         print('item fights:', len(out), 'worlds,', sum(len(v['s']) for v in out), 'runs,', lost, 'without verdict;', 'clicks', sum(1 for v in out for s in v['s'] if s['a'] == 4))
         return
     if not start_file:
-        save('fights' if fights else 'turns', out, lost)
+        save('magic' if magic else 'fights' if fights else 'turns', out, lost)
+    if magic:
+        casts = [(s, {c[0] for c in s['c']}) for v in out for s in v['s'] if s['a'] in (6, 7, 8)]
+        print('strength buttons', sum(1 for s, _ in casts if s['a'] == 6), 'struck', sum(1 for s, k in casts if s['a'] == 6 and 'cry' in k),
+              'asked who', sum(1 for _, k in casts if 'pick' in k), 'chosen', sum(1 for s, _ in casts if s['a'] == 7 and s['h'][0] >= 0),
+              'given up', sum(1 for s, _ in casts if s['a'] == 7 and s['h'][0] < 0), 'magic buttons', sum(1 for s, _ in casts if s['a'] == 8),
+              'lines', dict(Counter(c[1] for s, _ in casts for c in s['c'] if c[0] == 'msg')))
     if fights:
         print('special effects by number', sorted(effects.items()))
         print('answers to a blow by number, levels', answers.most_common())
