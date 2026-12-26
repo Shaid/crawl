@@ -624,3 +624,26 @@ the plate button of the page (button record 47, `0x1C3E6`; the button wiring is 
 5 change the party and 0xE6 (`0x6D3AE`) is not traced: these still end the script. Of the scripted squares run as in
 section 6: 1023 equal, 6 stop (three 0xE6, three 0xE2 of kinds 1, 3 and 4), none differ. The harness stubs what a scene
 calls, so for kind 6 this count is not a test of the scene itself.
+
+## 30. A companion joining, the dead raised, and what a first playthrough meets (2026-12-26)
+
+**Taking a companion in** (`0x6CF1B`, harness `rules_oracle/scenes.py`, port `scenes.ts`). The companions stand in the
+program's image as member records (file segment 0x247A, one 0x159-byte record each). The record is copied into the first
+place with no member (the place's portrait pointer is kept), the armour class is worked out, and the items the record
+lists in its first 25 slots are copied into free item records. `0x6CE67` first takes every item of type 0x21 and value
+"companion + 1" (the bones) out of the packs and the pointer (`0x1E452`). With six in the party it asks whom to drop:
+that path is not ported.
+
+**Instruction 0xE6** (`0x6D3AE`): kind 0 to 2 are conversations of the program's own, 0xFF and 0xFE are longer
+sequences. Kind 0 (`0x6D16C`): a companion asks to join; on yes the first companion joins and the global flag 0x40 is
+set (harness for what changes; which texts are shown, 1 to 3 of `TEXT.DAT`, is code grade). Kind 0xFF (`0x695A1`) is
+stepped over: a read of its writes found nothing of the game's (read, not run). Kinds 1, 2 and 0xFE still end a script.
+
+**Instruction 0xE2 kind 3** (`0x6D835`): raising the dead. The list holds the members at exactly -10 hit points, the
+bones carried (named from the companion's record) and a line that calls it off. A dead member gets 1 hit point; bones
+bring the companion in as above (harness).
+
+Of the scripted squares of section 6: 1025 equal, 4 stop (0xE6 kinds 1 and 2, 0xE2 kinds 1 and 4), none differ.
+
+**Met in play, not ported.** A script that casts a spell is stepped over (met often on file levels 7 and 11).
+

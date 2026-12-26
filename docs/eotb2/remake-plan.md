@@ -161,6 +161,32 @@ Missing before the game can be played from start to end, roughly in order: the s
 to find what blocks (none has been made); the ending (not traced); the squares the harness never finished (18);
 resurrection and the seeing spells; sound.
 
+## Round 16: a first playthrough; a companion joining, raising the dead (2026-12-26)
+
+`remake/solver.ts` explores with a player's commands, breadth-first over a level's states, a level change being an
+outcome (the first game's method). It is not a playthrough to the end. Debug aids, which a player does not have: the
+party is the saved or stand-in one, hit points and food are topped up before every action, monsters are taken out.
+Routes stay under `build/`.
+
+    npx tsx tools/eotb2/remake/solver.ts [--seconds N] [--states N] [--warp LEVEL] [--from SAVE] [--saves DIR] [--routes FILE]
+
+From a new game it reaches file levels 4, 1 (both sub-levels), 5, 6 and 2. It stops:
+
+| Where | What was seen | Cause |
+|---|---|---|
+| Level 6 | 7 squares; with keys put in the packs (debug aid), 85 squares and no new level | the explorer does not get the key; past that, not established (states left untried) |
+| Level 1 | 130 squares, states left untried | explorer: whether something is missed there is not established |
+| Level 2 | a room with no action that changes anything | not established (the remake, the explorer, or the game's own design) |
+| Level 4, 5 | walked | nothing seen |
+
+Levels not reached were entered by debug warp and explored briefly: 3, 7, 8 (both sub-levels), 9 to 16. Levels 7 and 11
+ran into scripts that cast a spell (not ported, stepped over). No engine error was raised anywhere. The states of these
+walks were not compared with `START.EXE`; the comparison of every scripted square from a fresh level entry
+(`__tests__/script.test.ts`) stands.
+
+Of the scenes that stopped scripts, those met on the way are ported: a companion asking to join, and raising the dead
+(game-rules section 30).
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

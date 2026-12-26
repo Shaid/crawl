@@ -12,6 +12,7 @@ import { button, makeEotb2Engine } from '../remake/engine.ts';
 import { extract } from '../remake/extract.ts';
 import { parseGfx, parseLevels } from '../remake/shell-entry.ts';
 import { scriptData } from '../remake/level.ts';
+import { CH } from '../items.ts';
 
 const DATA = join(import.meta.dirname, '../../../data/eotb2/dosvga');
 
@@ -239,6 +240,39 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
     engine.step(st, [{ kind: 'move', dir: 'forward' }]);
     engine.step(st, [{ kind: 'turn', dir: 'right' }, { kind: 'click' }]);
     expect(flag(st)).toBe(true);
+  });
+
+  it('plays the two scenes that change the party: a companion asks to join, and the dead are raised', async () => {
+    const world = { ...(await engine.load(files, 'dosvga')) };
+    // made-up texts for the three lines the first scene shows; the script runs one scene then the other
+    const lines = ['made up one', 'made up two', 'made up three'];
+    let at = 2 * lines.length;
+    const table = lines.flatMap(l => { const was = at; at += l.length + 1; return [was & 0xff, was >> 8]; });
+    world.talkText = Uint8Array.from([...table, ...lines.flatMap(l => [...Buffer.from(`${l}\0`)])]);
+    const home = world.start.level - 1, inf = world.levels[home]!.inf.slice();
+    scriptData(inf).set([2, 0, 0, 0, 0, 0, 0xe6, 0, 0xe2, 3, 0, 0xf1]);
+    world.levels = world.levels.map((l, i) => (i === home ? { ...l, inf } : l));
+    for (const join of [true, false]) {
+      const st = engine.newGame(world, 1, { party: 'ready' }), g = st.g, ahead = g.step(g.u16(B.party), g.u16(B.dir) & 3);
+      const member = (c: number) => CH.records + CH.size * c;
+      const count = () => [0, 1, 2, 3, 4, 5].filter(c => g.u8(member(c) + 1) & 1).length;
+      for (let k = 0; k < 4; k++) g.w8(g.block(ahead) + k, 0);
+      g.w16(g.block(ahead) + 4, g.u16(g.block(ahead) + 4) | 0xfff8);
+      g.w16(g.block(ahead) + 8, 6);
+      g.w32(0x6e26, 0);
+      g.w16(member(1) + 0x1b, -10 & 0xffff);
+      const had = count();
+      engine.step(st, [{ kind: 'move', dir: 'forward' }]);
+      expect(engine.view(st).talk?.text).toBe('made up one');
+      engine.step(st, [{ kind: 'answer', n: join ? 1 : 2 }]);
+      expect(engine.view(st).talk?.text).toBe(join ? 'made up three' : 'made up two');
+      engine.step(st, [{ kind: 'answer', n: 1 }]);
+      // the list: the one dead member, then the line that calls it off
+      expect(engine.view(st).talk?.answers.length).toBe(2);
+      expect([count(), !!(st.g.u16(0x6e26) & 0x40)]).toEqual([had + (join ? 1 : 0), join]);
+      engine.step(st, [{ kind: 'answer', n: 1 }]);
+      expect([engine.view(st).talk, st.g.s16(member(1) + 0x1b), count()]).toEqual([null, 1, had + (join ? 1 : 0)]);
+    }
   });
 
   it('asks for a new party or the saved one, and a made party walks in with its gear', async () => {

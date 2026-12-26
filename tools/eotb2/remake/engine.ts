@@ -8,6 +8,7 @@ import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { monsterCast } from '../burst.ts';
 import { expireForces } from '../near.ts';
 import { useThing } from '../use.ts';
+import { join, raise, raiseOffers } from '../scenes.ts';
 import { farReader, readDataSegment, readStart } from './exe.ts';
 import { bookButton, button, handUnder, held, memberButton, newParty, panelCalls, pressParty, screenBytes } from './party-state.ts';
 import { bookLine, bookPage, bookTab, chooseTarget, closeBook, endSpell, openBook, BOOK, SAY as SPELL_SAY } from '../spells.ts';
@@ -114,6 +115,8 @@ export function talkLine(file: Uint8Array | null, n: number): string {
 const cstr = (b: Uint8Array, at: number) => { let s = ''; for (let i = at; b[i] && s.length < 80; i++) if (b[i]! >= 32 || b[i] === 13) s += String.fromCharCode(b[i]!); return s; };
 /** the answers' buttons: columns from the program's table at DS:1484 (two answers use its entries 0-1, three 2-4); the row is ours */
 function talkButtons(ds: Uint8Array, count: number) {
+  // a longer list (the dead to raise) stands in rows of three above the last one; that layout is ours
+  if (count > 3) return Array.from({ length: count }, (_, i) => ({ x: ds[0x1486 + (i % 3)]!, y: 187 - 9 * (Math.ceil(count / 3) - 1 - Math.floor(i / 3)), w: 0x5f, h: 9 }));
   const first = count === 3 ? 2 : 0;
   return Array.from({ length: count }, (_, i) => ({ x: count === 1 ? 113 : ds[0x1484 + first + i]!, y: 187, w: 0x5f, h: 9 }));
 }
@@ -186,18 +189,36 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       if (r.skip.talk) r.skip.talk--;
       else st.talk.push(t);
     };
+    /** the answer given before (from 1), or the question is put and the command stops to run again with it */
+    const ask = (t: string, answers: string[]): number => {
+      const r = st.replay, given = r.answers[r.next];
+      if (given !== undefined) { r.next++; return given; }
+      st.talk.push({ text: t, answers });
+      throw new Ask();
+    };
     const label = (at: number) => (at ? text(st.g.script, at) : '');
     st.g = new Game2({
       call: (name, args) => {
         // messages in the user's own words: a script's, and the program's for a door that will not give (DS:5BD2)
         if (name === 'print' && args[1] === 1) say(text(st.g.script, args[0]!));
+        else if (name === 'scene.join') {
+          // 0x6D16C: the question (texts 1 to 3 of TEXT.DAT, yes and no from the program's strings), then the first
+          // companion joins and a mark is set for the scripts, or not
+          const word = (at: number) => cstr(world.ds, world.ds[at]! | (world.ds[at + 1]! << 8));
+          const yes = ask(talkLine(world.talkText, 1), [word(0x146e), word(0x1472)]) === 1;
+          page({ text: talkLine(world.talkText, yes ? 3 : 2), answers: [cstr(world.ds, 0x15f3)] });
+          if (yes) {
+            if (!join(st.g, world.far, 0)) skipped('choosing whom to drop for a companion is not in the remake yet');
+            st.g.w16(S.globalFlags, st.g.u16(S.globalFlags) | 0x40);
+          }
+        } else if (name === 'scene.raise') {                          // 0x6D835
+          const offers = raiseOffers(st.g, world.far, cstr(world.ds, 0x1661));
+          const chosen = offers[ask('', offers.map(o => o.name)) - 1]!;
+          if (!raise(st.g, world.far, chosen.code)) skipped('choosing whom to drop for a companion is not in the remake yet');
+        }
         else if (name === 'dialogue.say') page({ text: talkLine(world.talkText, args[0]!), answers: [label(args[1]!) || 'more'] });
         else if (name === 'dialogue.ask') {
-          const r = st.replay, given = r.answers[r.next];
-          const answers = args.slice(1).filter(a => a).map(label);
-          if (given !== undefined) { r.next++; return given; }
-          st.talk.push({ text: talkLine(world.talkText, args[0]!), answers });
-          throw new Ask();
+          return ask(talkLine(world.talkText, args[0]!), args.slice(1).filter(a => a).map(label));
         } else if (name === 'print' && args[0] === 0x5bd2) say(text(world.ds, 0x5bd2));
         else if (name === 'say' && args[0] !== 0x55cf) {              // (0x55cf: said by the touch itself)
           const at = CH.records + CH.size * args[1]! + 2;
@@ -557,6 +578,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         { area: 'Script questions and instructions about items', grade: 'harness' },
         { area: 'Script questions and instructions about the members: healing, damage, saving throws, experience and levels', grade: 'harness' },
         { area: 'Conversations: what the script shows and asks', grade: 'harness', note: 'the calls; the screen\'s layout and keys are read from the code' },
+        { area: 'A companion joining, raising the dead', grade: 'harness', note: 'what changes; the screens are ours, whom to drop from a full party is not in' },
         { area: 'Script questions and instructions about monsters: count, create, move, mark', grade: 'harness' },
         { area: 'Special scenes', grade: 'open', note: 'the script stops and says so' },
         { area: 'Squares kept when a level is left', grade: 'code', note: 'the program\'s own storing is not ported' },
