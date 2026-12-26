@@ -5,6 +5,7 @@
  * saved game. There is no monster, spell or camp code; the view says so.
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
+import { monsterCast } from '../burst.ts';
 import { farReader, readDataSegment, readStart } from './exe.ts';
 import { bookButton, button, handUnder, held, memberButton, newParty, panelCalls, pressParty, screenBytes } from './party-state.ts';
 import { bookLine, bookPage, bookTab, chooseTarget, closeBook, endSpell, openBook, BOOK, SAY as SPELL_SAY } from '../spells.ts';
@@ -25,7 +26,7 @@ import { useHand } from '../strike.ts';
 import { charTimer, CLOCK, rearmTimers, runMemberTimers, special, TOUCH } from '../timers.ts';
 import { clearMember } from '../member.ts';
 import { closePage, present, recalcArmor } from '../party.ts';
-import { M, noticeAll, runMonsterTimers, T, TIMERS, WANDER } from '../monsters.ts';
+import { M, monAt, noticeAll, runMonsterTimers, T, TIMERS, WANDER } from '../monsters.ts';
 import { installShapes2, loadLevel2, scriptData, type Shape } from './level.ts';
 import { run, S } from './script.ts';
 import { B, Game2 } from './rules.ts';
@@ -210,7 +211,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
           special(st.g, c, mask);
           if (st.g.u8(CH.records + CH.size * c + 1) !== was) st.events.push({ type: 'message', text: `${memberName(st, c)}: ${['poisoned', 'paralysed', 'turned to stone'][Object.keys(TOUCH).indexOf(String(mask))]}.` });
         } else if (name === 'script') run(st.g, args[0]!, args[1]!);
-        else if (name === 'print' && [0x5571, 0x3951, 0x396a, 0x5d31].includes(args[0]!)) say(text(world.ds, args[0]!).replace(/[\r\n]+/g, ' ').trim());
+        else if (name === 'print' && [0x5571, 0x3951, 0x396a, 0x5d31, 0x3146].includes(args[0]!)) say(text(world.ds, args[0]!).replace(/[\r\n]+/g, ' ').trim());
         else if (name === 'item.other') {
           // 0x1DE5B: a mage's book (5) or a priest's symbol (6) used on the party panel opens the spell book
           if (args[2] !== 5 && args[2] !== 6) skipped('using that is not in the remake yet');
@@ -230,7 +231,9 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         } else if (name === 'burst.show') st.events.push({ type: 'message', text: 'The monster bursts.' });
         else if (name === 'armor.end') recalcArmor(st.g, args[1]!);
         else if (name === 'page.close') closePage(st.g);
-        else if (name === 'monsters.cast') skipped('a monster would cast a spell: that is not in the remake yet');
+        else if (name === 'monsters.cast') monsterCast(st.g, world.far, monAt(args[0]!), (args[1]! << 24) >> 24);
+        else if (name === 'burst') st.events.push({ type: 'message', text: 'The spell bursts.' });
+        else if (name === 'party.redraw') return 0;
         else if (name.startsWith('skip:')) skipped(`${name.slice(5)}: not in the remake`);
         else if (name.startsWith('hit')) return hit(name, args) ? 1 : 0;
         else if (name === 'wall.special10') return nicheClick(st.g, args[0]!, args[1]!, (b, f) => run(st.g, b, f));
@@ -238,6 +241,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         return 0;
       },
     }, world.ds.slice());
+    st.g.far = world.far;
     st.g.onStop = what => skipped(`the script stops at ${what}`);
     st.g.w16(0x71c6, S.seg);                                     // the far pointer to the script data: its segment
     st.g.names = loadItems(st.g, world.items, world.itemTypes);

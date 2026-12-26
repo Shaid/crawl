@@ -471,11 +471,11 @@ higher priest protects less.
 | m1 armour, m5 shield, m7 blur, m10/m16/m21 invisibility (three), m14 haste | ported | - |
 | m3, p4 detect magic | ported | (the items' glow is the panel's, already drawn) |
 | m9 identify, m12/p11 dispel magic, m22 remove curse, m28 stone to flesh | ported | the screen's flash for dispel is not drawn |
-| p1 bless, p5/p18 protection from evil, p12 vestment, p13 prayer, p31 the second defence | ported | p31 is read by monsters' casting, which is not ported |
+| p1 bless, p5/p18 protection from evil, p12 vestment, p13 prayer, p31 the second defence | ported | p31 is read by the monsters' spell number 63 (section 26) |
 | p3/p16/p20 cures, p26 heal, p28 laying on hands, p6 aid, p22 raise dead | ported | - |
 | p9 slow poison, p10 create food, p14 remove paralysis, p17 neutralize poison | ported | - |
 | m8 detect invisibility, m29/p24 true seeing | not | only what is drawn changes (party bit; DS:21A6) |
-| m4, m11, m13, m15, m17, m20, m24, p8, p21 | not | things in flight that burst (0x20920 and each impact routine) |
+| m4, m11, m13, m15, m17, m20, m24, p8, p21 | ported | section 26; the burst's picture |
 | m2, m19, m23 | not | hurting the monsters in the squares ahead |
 | m6, m18, p7 | not | conjured weapons (item types 0x33..0x39, items 11..17) |
 | p2, p15, p19, p23, p25 | not | the touch on the monster ahead (0x20E20+0xDDB) |
@@ -483,7 +483,8 @@ higher priest protects less.
 | p29 turning the undead | not | the monsters' turning |
 | m25 wall of force | not | a wall put on the level, with its end |
 | p27 resurrection | not | its entry has no routine and no flags |
-| monsters' casting and throwing, scrolls, wands, potions | not | 0x2252E's other callers (item cast: DS:71C8) |
+| monsters' casting and throwing | ported | section 26 |
+| scrolls, wands, potions | not | 0x2252E's other callers (item cast: DS:71C8) |
 
 A spell not ported says so and is not used up (the remake's behaviour, not the program's).
 
@@ -491,3 +492,55 @@ A spell not ported says so and is not used up (the remake's behaviour, not the p
 with its input code; the keyboard's cursor in the book is not ported. The shape laid over the arrows is not known (the
 remake draws its own chequer), and the grid over waiting lines is taken to be the one that covers a waiting hand
 (hypothesis). Flashes and sounds are not ported. The book's closing on a fall is code grade.
+
+## 26. Spells that fly, and monsters' casting (2026-12-26)
+
+Port `tools/eotb2/burst.ts`; the flight is section 20's. Harness `rules_oracle/burst.py`: 780 cases on made-up
+monsters, members, flying records, a made-up launch table and made-up monster types (launch, flight step, the check
+after the monsters' turn, monsters' casting), written bytes and calls compared. Addresses as in section 25.
+
+**Launch table (confirmed).** DS:2558, four bytes an entry: spell number, range (0xFF: none), flags, shape. Entries
+0..8 carry the spells mage 4, 11, 13, 15 (and priest 8), 17, 20, 24, priest 21 and number 63. A cast sends entry 0..7
+from the party's square, in the quarter of the caster's place (DS:E440), the way the party looks (0x2166A: ten records
+shared with thrown things, state 2; the record also keeps a far pointer to the spell's routine).
+
+**Flight (confirmed).** A spell's record is in no square's item list. Every step, and after every monsters' turn, the
+spell's own routine is asked (0x27CFB calls the pointer); non-zero ends the flight. A wall stops it; with flag 0x20 it
+then bursts.
+
+**The harm (confirmed, 0x21735).** Record flags: 0x1 the nearest monster of the square, 0x2 all of them and every
+member, 0x4 each must be hit, 0x8 a saving throw of type 4 that halves (without it no saving throw), 0x10 hurts whom
+it finds whoever threw it, 0x40 a burst when it has met something. The kind of harm is the spell entry's word +0x17,
+with 0x800 (experience shared) when a member cast it. Dice are rolled for each target, times a multiplier.
+Monsters (0x20808): the saving throw with the type's level as a fighter's, halved again for types that need a magic
+weapon, magic resistance, then the type's immunities. While an area is struck, the monsters hurt in sight fall only
+when all have been struck (DS:E5A2). Members (0x2098E): the saving throw, the ring, the damage of section 14. Without
+flag 0x2 one member is struck, chosen from the record's quarter; entry 0 (magic missile) is stopped by a shield spell.
+
+| Entry | Spell | Dice x multiplier | Other |
+|---|---|---|---|
+| 0 | magic missile | 1d4+1 x (level - 1) / 2, at least 1 | |
+| 1 | acid arrow | 2d4 x level / 3 | |
+| 2 | fireball | 1d6 x level | |
+| 3 | hold person | none | monsters of the kind: resistance, then a save, then held; on the party 1d4 members from a random place save against paralysis |
+| 4 | lightning | 1d6 x level | goes on after hitting |
+| 5 | ice storm | 1d6 x level | and again on the four squares of DS:58A2 |
+| 6 | hold monster | none | monsters only |
+| 7 | flame strike | 6d8 | |
+| 8 | number 63 | 12d10+6 | with the party's second defence up: 4d10+6, and the defence is used up |
+
+The level is the caster's (0x211B0; for a monster 5, or 9 from level 7 on). The multiplied dice are kept in a signed
+byte.
+
+**Monsters' casting (confirmed, 0x1A2CC and the end of 0x1A333).** The entry of the type's list that section 17 picks:
+negative, a thing is made from that prototype and thrown from the monster's square and quarter; 0 to 19, that entry
+of the launch table flies, with its spell's sound; 20, the holding gaze: each member saves against paralysis (save
+type 1) or is held. A monster's spell meets nothing on its own square. A type whose caster kind is neither 1 nor 2
+takes its list entry from an unset stack word (program behaviour; the remake takes the first).
+
+**Drawing.** A flying spell's missile is drawn by section 20's routine (`scene.py`). Its shapes are the nine of
+section 8 and four larger ones (9 to 12, 48 x 32, from x 64 of the THROWN page), cut at 0x68E1A.
+
+**Not ported or not checked.** The burst's picture (0x22D19); the sound of a hold on the party; the message names of
+the holds. Spells on the squares ahead, touches, conjured weapons, one-monster spells, turning, wall of force,
+scrolls, wands and potions.

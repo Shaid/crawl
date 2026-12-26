@@ -3,12 +3,13 @@
  * let fly (0x1D44A), its flight (timer 1: 0x27E31, 0x27BC4), what it meets (0x27CFB, a monster 0x1F8BB, the party
  * 0x1F7CC), its end (0x27DD1), the throw into the upper view (0x1BF7E) and the thrown item of script instruction -23.
  * Compared with the program under Unicorn (`rules_oracle/flight.py`); docs/eotb2/dosvga/game-rules.md section 20.
- * Records of spells in flight are stepped as the program does; nothing here makes one.
+ * Records of spells in flight are stepped here; `burst.ts` makes them and says what they do.
  */
 import { blockList, CH, H, make, place, remove } from './items.ts';
 import { hurt } from './blow.ts';
 import { M, monAt, type Run } from './monsters.ts';
 import { memberAt, present } from './party.ts';
+import { impact } from './burst.ts';
 import { hits, hurtMonster, monsterDamage, ranged, weaponDamage } from './strike.ts';
 import { B, type Game2 } from './remake/rules.ts';
 
@@ -156,7 +157,7 @@ function meets(g: Game2, o: number, block: number, pos: number, run: Run): boole
     const from = g.u16(o + 4), by = g.s8(o + 0xb);
     if (!(from === g.u16(B.party) && by < 0) && !(g.u8(g.block(from) + 4) & 7 && by >= 0)) return false;
   }
-  if (g.u8(o) === 2) return false;                               // a spell's own routine
+  if (g.u8(o) === 2) return impact(g, g.far!, o, run) !== 0;       // the spell's own routine
   if (g.u8(g.block(block) + 4) & 7) {
     for (let i = 0; i < M.count; i++) {
       const m = monAt(i);
@@ -217,7 +218,7 @@ export function flyingStep(g: Game2, run: Run): void {
       if (on) run(block, 0x10);
       if (meets(g, o, block, pos, run)) done = true;
     } else {
-      if (g.u8(o + 0xc) & 0x20 && !meets(g, o, g.u16(o + 4), g.s8(o + 6), run)) g.call('skip:a spell that bursts where it stops');
+      if (g.u8(o + 0xc) & 0x20 && !meets(g, o, g.u16(o + 4), g.s8(o + 6), run)) g.call('burst', g.u16(o + 4), g.u16(o + 8));
       done = true;
     }
     if (done) finish(g, o, run);

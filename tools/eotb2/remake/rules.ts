@@ -34,6 +34,8 @@ export class Game2 extends Game {
   constructor(host: Host, d: Uint8Array = new Uint8Array(0x10000)) { super(host, d, EOB2_PROFILE); }
   /** set by a front end: a script that reaches something not ported ends there and says what (else it throws) */
   onStop?: (what: string) => void;
+  /** the program's image past its data segment (segment as in the file): the spell table, for what flies */
+  far?: (segment: number, offset: number) => number;
   /** ITEM.DAT's names, by the name numbers in the records; scripts compare them (`items.ts` `loadItems`) */
   names: string[] = [];
 

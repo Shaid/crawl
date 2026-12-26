@@ -7,7 +7,8 @@
 import { memberAt, present, recalcArmor, levelOf } from './party.ts';
 import { clearMember, heal } from './member.ts';
 import { charTimer, dropTimer, rearmTimers } from './timers.ts';
-import type { Game2 } from './remake/rules.ts';
+import { launchSpell } from './burst.ts';
+import { B, type Game2 } from './remake/rules.ts';
 
 export type Far = (segment: number, offset: number) => number;
 
@@ -84,6 +85,8 @@ function spellTimer(g: Game2, spell: number, a: number, b: number, c: number, re
   charTimer(g, g.s8(BOOK.target), Math.imul(b, a + c * level) >>> 0, -spell & 0xff, reuse);
 }
 
+/** the spells that fly: from the party's square, in the quarter of the caster's place, the way the party looks */
+const flies = (index: number): Handler => (g, _t, c) => launchSpell(g, c, index, g.u16(B.party), g.u8(BOOK.missile), g.u16(B.dir));
 const HANDLERS: Record<number, Handler> = {
   1: (g, t, c) => {                                                  // armor
     const m = memberAt(t);
@@ -99,6 +102,8 @@ const HANDLERS: Record<number, Handler> = {
       if (item) g.w8(at, g.u8(at) | 0x40);
     }
   },
+  4: flies(0), 11: flies(1), 13: flies(2), 15: flies(3), 17: flies(4), 20: flies(5), 24: flies(6),
+  [PRIEST + 8]: flies(3), [PRIEST + 21]: flies(7),
   10: none,                                                          // invisibility
   12: dispel,
   14: none, 16: none, 21: none,                                      // haste, invisibility 10', improved invisibility

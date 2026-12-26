@@ -108,13 +108,19 @@ export function damage(g: Game2, c: number, amount: number): void {
   }
 }
 
+/** 0x20574: what a saved blow comes to */
+export const halved = (points: number, onSave: number) => (onSave === 0 || onSave === 1 ? points >> 1 : onSave === 3 ? 0 : points);
+/** 0x1B54D: what a member of `group` at `level` must roll to save against `type` */
+export function saveNeed(g: Game2, group: number, level: number, type: number): number {
+  const at = Math.min(level, g.s8(T.levelCap + group));
+  const step = s8(s8(Math.trunc(at / g.s8(T.perStep + group))) + s8(g.s8(T.typeStride + group) * type));
+  return g.s8((g.u16(T.saves + 4 * group) + step) & 0xffff);
+}
 /** 0x204DA: saving throw of `type` (5 = none) */
 export function saves(g: Game2, c: number, type: number, raceShift = 0): boolean {
   if (type === 5) return false;
-  const o = rec(c), group = g.s8(T.group + g.s8(o + M.cls));
-  const level = Math.min(g.s8(o + M.level), g.s8(T.levelCap + group));
-  const step = s8(s8(Math.trunc(level / g.s8(T.perStep + group))) + s8(g.s8(T.typeStride + group) * type));
-  let need = g.s8((g.u16(T.saves + 4 * group) + step) & 0xffff);
+  const o = rec(c);
+  let need = saveNeed(g, g.s8(T.group + g.s8(o + M.cls)), g.s8(o + M.level), type);
   const race = g.s8(o + M.race) >> raceShift, con = g.s8(o + M.con);
   if (((race === 3 || race === 5) && (type === 0 || type === 1 || type === 4)) || (race === 4 && (type === 1 || type === 4))) need -= g.s8(T.conSave + con);
   return s16(g.roll(1, 20, 0)) >= need;
@@ -131,7 +137,7 @@ export interface Blow { times: number; pips: number; add: number; flags: number;
 export function blowDamage(g: Game2, c: number, b: Blow): number {
   const o = rec(c);
   let points = s16(g.roll(b.times, b.pips, b.add));
-  if (b.save !== 5 && saves(g, c, b.save)) points = b.onSave === 0 || b.onSave === 1 ? points >> 1 : b.onSave === 3 ? 0 : points;
+  if (b.save !== 5 && saves(g, c, b.save)) points = halved(points, b.onSave);
   if (b.flags & 4 && ringOf(g, c, 3)) points = 0;
   if (b.flags & 0x400) {
     if (g.u16(o + M.effects) & 0x2000) points = 0;

@@ -145,11 +145,11 @@ export const TOUCH: Record<number, { say: number; save: number; delay: number; w
 };
 
 /** 0x20B26: a monster's special touch: `mask` is the bit of the member's flags it sets */
-export function special(g: Game2, c: number, mask: number): void {
+export function special(g: Game2, c: number, mask: number, save = TOUCH[mask]!.save): void {
   const m = memberAt(c), touch = TOUCH[mask]!;
   if (g.u8(m + 1) & mask) return;
   if (!present(g, c, 3)) return;
-  if (touch.save !== 5 && saves(g, c, touch.save, 1)) return;
+  if (save !== 5 && saves(g, c, save, 1)) return;
   if (mask & 8) { clearMember(g, c); g.w8(m + 1, (g.u8(m + 1) & 1) | 8); }
   else g.w8(m + 1, g.u8(m + 1) | mask);
   if (mask & 0xc && g.u8(BLOW.pageShown) && g.s8(BLOW.current) === c) g.call('page.close');

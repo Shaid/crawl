@@ -7,7 +7,7 @@
 import { CH } from './items.ts';
 import { shoot, throwItem } from './flight.ts';
 import { hurt } from './blow.ts';
-import { awardExperience, blowDamage } from './member.ts';
+import { awardExperience, blowDamage, halved, saveNeed } from './member.ts';
 import { distance, M, monAt, removeMonster, T, type Run } from './monsters.ts';
 import { canUse, handUsable, memberAt, P, present } from './party.ts';
 import { charTimer } from './timers.ts';
@@ -99,6 +99,34 @@ export function monsterDamage(g: Game2, c: number, i: number, item: number, flag
   return total;
 }
 
+/** 0x1B54D as a monster saves (0x204DA): group 0, its type's level, no race or constitution */
+const monsterSaves = (g: Game2, i: number, save: number) => save !== 5 && s16(g.roll(1, 20, 0)) >= saveNeed(g, 0, g.s8(monType(g, monAt(i)) + 2), save);
+/** 0x1ECB6 */
+const resists = (g: Game2, i: number) => d(g, 1, 100, 0) < g.s8(monType(g, monAt(i)) + 0x2a);
+
+/** 0x20808 for what is no weapon (0x20662): a spell's `points` on monster `i`; `flags` 0x800 shares out experience */
+export function monsterBlow(g: Game2, i: number, points: number, flags: number, save: number, onSave: number, run: Run): void {
+  const resist = g.u16(monType(g, monAt(i)) + 0x10);
+  let total = s16(g.roll(0, 0, points));
+  if (monsterSaves(g, i, save)) total = halved(total, onSave);
+  if (resist & 0x2000) total >>= 1;
+  if (flags & 1 && resists(g, i)) total = 0;
+  for (let k = 0; k < 6; k++) if (flags & g.u16(S.resist + 4 * k) && resist & g.u16(S.resist + 4 * k + 2)) total = 0;
+  if (total > 0) hurtMonster(g, i, total, run, !!(flags & 0x800));
+}
+
+/**
+ * 0x20C4E with a hold (spell kinds 0 and 1): a monster of the kind stands still unless it resists or saves against
+ * paralysis. -1 when magic cannot touch it, 0 when it saves, else 1
+ */
+export function holdMonster(g: Game2, i: number, person: boolean): number {
+  const m = monAt(i), type = monType(g, m);
+  if (resists(g, i) || g.u16(type + 0x10) & 0x10) return -1;
+  if (monsterSaves(g, i, 4)) return 0;
+  if (g.u16(type + 0x16) & (person ? 1 : 2) && !(g.u16(type + 0x10) & 2)) { g.w8(m + 8, 10); g.w8(m + 0xb, 15); }
+  return 1;
+}
+
 /** 0x1B299: whom a front member faces on a square, -1 for nobody */
 export function facing(g: Game2, c: number, block: number): number {
   const slots = [-1, -1, -1, -1, -1, -1, -1, -1];
@@ -137,7 +165,10 @@ export function hurtMonster(g: Game2, i: number, amount: number, run: Run, rewar
     burst(g, i);
     seen();
     g.w16(m + 0xe, 0);
-  } else if (seen()) g.w8(m + 0x16, g.u8(m + 0x16) | 2);
+  } else if (seen()) {
+    g.w8(m + 0x16, g.u8(m + 0x16) | 2);
+    if (g.u8(0xe5a2)) return;                       // an area is being struck: the dead fall when it is done
+  }
   if (g.s16(m + 0xe) <= 0) removeMonster(g, m, run, reward ? xp => awardExperience(g, xp) : undefined);
   else if (distance(square(), g.u16(B.party)) < 4) g.w16(m + 0x10, g.u16(B.party));
 }

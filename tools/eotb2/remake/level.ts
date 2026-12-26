@@ -71,6 +71,7 @@ export function installShapes2(g: Game2, inf: Uint8Array, sub: number, dec: (nam
   for (let i = 0; i < 26; i++) put(V.itemShapes + 4 * (15 + i), shapeId(KIND.item, 15 + i), { page: 'ITEMS1', x: (i >> 3) * 4, y: (i & 7) * 24, w: 4, h: 24 });
   // what a thrown weapon looks like from behind and head on, and the spells' missiles (THROWN)
   for (let i = 0; i < 9; i++) put(V.flyShapes + 4 * i, shapeId(KIND.thrown, i), { page: 'THROWN', x: (i >> 3) * 4, y: (i & 7) * 24, w: 4, h: 24 });
+  for (let i = 0; i < 4; i++) put(V.flyShapes + 4 * (9 + i), shapeId(KIND.thrown, 9 + i), { page: 'THROWN', x: 8, y: i * 32, w: 6, h: 32 });   // the larger missiles
   monsterShapes(g, levelMonsters(inf, sub).sets, put, dec);
   // decorations, in the order of the record list
   let cps = '', table: Uint8Array = new Uint8Array(4), count = 0;

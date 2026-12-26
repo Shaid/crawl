@@ -140,6 +140,12 @@ The spell book under the view, the 31 spells that act at once on the party or a 
 timers and their ends (`dosvga/game-rules.md` section 25). Next: the attack spells and monsters' casting, which share
 the things in flight; then scrolls, wands and potions.
 
+## Round 13: spells that fly, and monsters' casting (2026-12-26)
+
+The flying attack spells, their harm to monsters and members, monsters' spells, thrown things and holding gaze
+(`burst.ts`, game-rules §26). Next: the spells on the squares ahead, touches, conjured weapons and one-monster spells,
+then scrolls, wands and potions.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).
