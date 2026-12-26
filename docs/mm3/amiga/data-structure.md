@@ -344,3 +344,41 @@ as 320×200 atlases with a 32-swatch palette bar.
 > `palette-candidates.json` (0x4AC0/0x4B1C/0x4B8A) and the 0x48E0/0x4B5A
 > "warm/cold" readings are still retracted — 0x48E0 *is* a real palette
 > (credits-0), but 0x4B1C/0x4B8A/0x4AC0 are not palettes.
+
+## Sound files `*.mx` (magic `MXTX`)
+
+Parser `tools/mm3/sound/mx.ts`. Grade: layout read from the loader `R+0x52C4` (code); all 16 of the user's files parse to
+their last byte (confirmed for the sizes; the meaning of the fields below that are only named is not).
+
+| Offset | Size | Field | Notes |
+|---|---|---|---|
+| 0 | 4 | `MXTX` | |
+| 4 | 2 | tempo | to `$1CD2` |
+| 6 | 2 | flags | bit 0 to `$1CD0` (audio filter); bit 1 sets bit 3 of `$1CE1` / `$1C70`; bit 15: 256 bytes of note follow |
+| | 2 | tracks | exact count |
+| | | track | long count of events, then 6 bytes each; kept in the table at `$1C2C` (pointer, count) |
+| | 2 | instruments | exact count |
+| | 20 | instrument header | words: slot (0..63, index into the 22-byte table `$1488`), to `+0x12`, to `+0x10`, octaves; long first-part and repeat lengths; counts of two envelopes |
+| | 4 x n | envelope A, envelope B | two words a point |
+| | | samples | for each octave: first part then repeat, both lengths doubling |
+
+`fx.mx` holds no track, only instruments in slots 15 to 19; songs carry their own copies of these beside theirs.
+
+### The player (read in part, not ported)
+
+All in the root hunk; offsets are from its start.
+
+| Routine | What it does |
+|---|---|
+| `0x3FEC` / `0x416E` | open audio.device and set up 16 voices (`$1AD8`, 0x14 bytes each), 4 channels (`$1A08`, 0x34 bytes) and the IORequests / close |
+| `0x4A84` | start the song: stop, seek (`0x4A04`), set tempo (`0x45BA`) and filter (`0x460E`), flag `$1CE1` bit 0 |
+| `0x463E` | the tick: events of 6 bytes (note on `< 0x80`, `0x80` tempo, `0xA0` markers and loops, `0xB0` controls `0x39C6`, `0xC0` instrument `0x45A2`, `0xE0` bend `0x3B64`, `0xFF` end), note ends, voice updates `0x38C4` |
+| `0x41DA` | note on: channel allocation `0x34B2`, pitch `0x35DA`, the BeginIO requests for first part and repeat |
+| `0x4D80` | software interrupt for commands 1 (effect note), 2 (raw sample, one or two channels), 3 (stop it), 4 (still playing?), 5 (seek) |
+| `0x4BB6`, `0x4C20` | the callers of commands 1 and 2 |
+| `0x52C4`, `0x523E` | load a file / free it |
+
+**Effects** (code). The program's sound call `F_971C(n)` reaches the switch at `0x611A`, whose arms push five constants
+(note, instrument slot, length, volume, priority) and call `0x4BB6`: an effect is one note on an `fx.mx` instrument,
+so the numbers the ports note index that switch, not the file. The constants are the program's data: read them from the
+executable at load.
