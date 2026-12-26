@@ -33,7 +33,8 @@ export function pictureCalls(ds: Uint8Array, last: string | null, name: string, 
 }
 
 /** a part of a picture on the screen: pixels */
-export interface Blit { file: string; sx: number; sy: number; x: number; y: number; w: number; h: number }
+/** `key`: colour 0 lets what is under it show; `fade`: it comes in by the program's dissolve */
+export interface Blit { file: string; sx: number; sy: number; x: number; y: number; w: number; h: number; key?: boolean; fade?: boolean }
 /** what those calls leave on the screen, in the order to draw it: the pages between are followed through */
 export function pictureBlits(ds: Uint8Array, calls: PictureCall[], name: string): Blit[] {
   const frame = String.fromCharCode(...ds.subarray(FRAME.name, ds.indexOf(0, FRAME.name)));
@@ -42,9 +43,43 @@ export function pictureBlits(ds: Uint8Array, calls: PictureCall[], name: string)
   for (const c of calls) {
     if (c[0] === 'load') { spare = c[1] === 'frame' ? frame : name; continue; }
     const [op, sx, sy, x, y, w, h, src, to] = c;
-    const u = op === 'copy' ? 8 : 1;
-    const moved = src === 2 ? [{ file: spare, sx: sx * u, sy, x: x * u, y, w: w * u, h }] : pages.get(src) ?? [];
+    const u = op === 'copy' ? 8 : 1, fade = op === 'dissolve' ? { fade: true } : {};
+    const moved = src === 2 ? [{ file: spare, sx: sx * u, sy, x: x * u, y, w: w * u, h, ...fade }] : pages.get(src) ?? [];
     pages.set(to, [...(pages.get(to) ?? []), ...moved]);
   }
   return pages.get(0) ?? [];
+}
+
+/** the conversation's text window (window 9 of the table at DS:1CFC) in the small font: pixels, characters a line */
+export const TALK = { x: 8, y: 125, pitch: 6, cols: 50 } as const;
+/** the lines a text takes there */
+export function talkRows(text: string): string[] {
+  const rows = [''];
+  for (const w of text.replace(/\n/g, ' \n ').split(/[ \t\r]+/).filter(Boolean)) {
+    if (w === '\n') { if (rows.at(-1)) rows.push(''); continue; }
+    if (`${rows.at(-1)} ${w}`.length > TALK.cols && rows.at(-1)) rows.push(w);
+    else rows[rows.length - 1] = `${rows.at(-1)} ${w}`.trim();
+  }
+  if (rows.length > 1 && !rows.at(-1)) rows.pop();
+  return rows;
+}
+
+/** ticks a dissolve takes here: the program's (at 0x6E080) draws as fast as the machine can, so this is a choice */
+export const DISSOLVE = 6;
+/** the order it draws in, as a share of its whole, for each pixel of a `w` by `h` piece: columns and rows shuffled,
+ * then `h` passes, each taking one pixel of every column, a row further on in the next column. The shuffles are ours */
+export function dissolveOrder(w: number, h: number): Float32Array {
+  let seed = 1;
+  const shuffled = (n: number) => {
+    const a = Array.from({ length: n }, (_, i) => i);
+    for (let i = 0; i < n; i++) {
+      seed = (Math.imul(seed, 0x343fd) + 0x269ec3) >>> 0;
+      const j = (seed >>> 16) % n;
+      [a[i], a[j]] = [a[j]!, a[i]!];
+    }
+    return a;
+  };
+  const cols = shuffled(w), rows = shuffled(h), out = new Float32Array(w * h);
+  for (let pass = 0; pass < h; pass++) for (let x = 0; x < w; x++) out[rows[(x + pass) % h]! * w + cols[x]!] = pass / h;
+  return out;
 }

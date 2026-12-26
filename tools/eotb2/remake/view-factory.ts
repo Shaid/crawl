@@ -3,6 +3,7 @@
  * against START.EXE) with doors and decorations from `scene.ts`, the compass and the party's panel or pages
  * (`paint.ts`), and what the remake has not got, said in words.
  */
+import { DISSOLVE, dissolveOrder, TALK, talkRows, type Blit } from '../picture.ts';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { words } from '../../eotb/remake/create-render';
 import { blit, parseWallSet, pointerShape, shrinkPicture, type WallSet, type WallSetJson } from '../../eotb/remake/draw';
@@ -37,6 +38,8 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
   let making: string | null = null, spin = 0;
   const sets = new Map<string, WallSet | null>();
   let last = '', reelShown = '', reelStarted = 0;
+  // the doorway animation under way: which one, since when, how far it has sounded
+  let portalShown = 0, portalStarted = 0, portalHeard = 0;
   const load = (name: string) => {
     sets.set(name, null);
     get<WallSetJson>(`wallsets/${encodeURIComponent(name)}.json`).then(j => { sets.set(name, parseWallSet(j)); last = ''; }).catch(e => ctx.setStatus(String(e)));
@@ -134,13 +137,32 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
         return;
       }
       if (v.slot && !slotBusy) { slotBusy = true; queueMicrotask(() => { void useSlot(v.slot!); }); }
+      const portal = v.portal;
+      const wait = (s: { blits: Blit[]; wait: number }) => s.wait + (s.blits.some(b => b.fade) ? DISSOLVE : 0);
+      let into = 0;                                                // ticks into the step shown
+      if (portal && portal.n !== portalShown) { portalShown = portal.n; portalStarted = performance.now(); portalHeard = 0; }
       // how far the conversation's pictures have got: a step stands for its wait (55 ms a tick, assumed)
       const reel = v.talk?.picture;
       const reelId = reel ? JSON.stringify(reel) : '';
       if (reelId !== reelShown) { reelShown = reelId; reelStarted = performance.now(); }
       let step = reel ? Math.min(reel.from, reel.steps.length - 1) : 0;
-      if (reel) for (let t = (performance.now() - reelStarted) / 55; step < reel.steps.length - 1 && t >= reel.steps[step]!.wait; step++) t -= reel.steps[step]!.wait;
-      const key = JSON.stringify([step, v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.page, v.panel, v.talk, v.camp, v.book, mouse, v.walls.join('')]);
+      let shownFor = 0;
+      if (reel) {
+        let t = (performance.now() - reelStarted) / 55;
+        for (; step < reel.steps.length - 1 && t >= wait(reel.steps[step]!); step++) t -= wait(reel.steps[step]!);
+        shownFor = t;
+      }
+      let doorway = -1;                                            // the step it stands at; -1 when there is none
+      if (portal) {
+        let t = (performance.now() - portalStarted) / 55, i = 0;
+        for (; i < portal.steps.length && t >= wait(portal.steps[i]!); i++) t -= wait(portal.steps[i]!);
+        into = t;
+        if (i < portal.steps.length) doorway = i;
+        for (; doorway >= 0 && portalHeard <= doorway; portalHeard++) if (portal.set) for (const id of portal.steps[portalHeard]!.sounds) { mixer?.use(portal.set); mixer?.request(id); }
+      }
+      // a dissolve redraws each tick until it is done
+      const fading = Math.floor(Math.min(DISSOLVE, reel ? shownFor : DISSOLVE)) + Math.floor(Math.min(DISSOLVE, doorway === 0 ? into : DISSOLVE)) * 100;
+      const key = JSON.stringify([step, doorway, fading, v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.page, v.panel, v.talk, v.camp, v.book, mouse, v.walls.join('')]);
       if (key === last) return;
       last = key;
       const k = ctx.canvas.width / 320;
@@ -169,6 +191,24 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
         blit(scene, set, small?.page ?? own, small?.src ?? src, op.x, op.y, clip, op.mirror, false, look.tint === 'hit');
       }
       paint(scene, k);
+      /** `age`: ticks since the blit's step began */
+      const part = (b: Blit, age: number) => {
+        const sheet = gfx.pages[b.file.toUpperCase()];
+        if (!sheet || !b.w || !b.h) return;
+        const cut = new Uint8Array(b.w * b.h);
+        for (let y = 0; y < b.h; y++) cut.set(sheet.subarray((b.sy + y) * 320 + b.sx, (b.sy + y) * 320 + b.sx + b.w), y * b.w);
+        over.width = b.w; over.height = b.h;
+        const o = over.getContext('2d')!, img = o.createImageData(b.w, b.h);
+        img.data.set(rgba(set, cut, b.w, b.h).data);
+        if (b.key) for (let i = 0; i < cut.length; i++) if (!cut[i]) img.data[4 * i + 3] = 0;
+        if (b.fade && age < DISSOLVE) {
+          const order = dissolveOrder(b.w, b.h);
+          for (let i = 0; i < cut.length; i++) if (order[i]! >= age / DISSOLVE) img.data[4 * i + 3] = 0;
+        }
+        o.putImageData(img, 0, 0);
+        c.drawImage(over, b.x * k, b.y * k, b.w * k, b.h * k);
+      };
+      if (portal && doorway >= 0) portal.steps.slice(0, doorway + 1).forEach((s, i) => s.blits.forEach(b => part(b, i < doorway ? DISSOLVE : into)));
       const text = (t: string, x: number, y: number, colour = '#fff', size = 6) => {
         c.font = `${size * k}px monospace`;
         c.textBaseline = 'top';
@@ -195,30 +235,11 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
         box(0, 121, 320, 29, '#000');
         text(v.over, 8, 132, '#fff', 7);
       }
-      if (reel) {
-        for (const b of reel.steps.slice(0, step + 1).flatMap(s => s.blits)) {
-          const sheet = gfx.pages[b.file.toUpperCase()];
-          if (!sheet || !b.w || !b.h) continue;
-          const cut = new Uint8Array(b.w * b.h);
-          for (let y = 0; y < b.h; y++) cut.set(sheet.subarray((b.sy + y) * 320 + b.sx, (b.sy + y) * 320 + b.sx + b.w), y * b.w);
-          over.width = b.w; over.height = b.h;
-          const o = over.getContext('2d')!, img = o.createImageData(b.w, b.h);
-          img.data.set(rgba(set, cut, b.w, b.h).data);
-          o.putImageData(img, 0, 0);
-          c.drawImage(over, b.x * k, b.y * k, b.w * k, b.h * k);
-        }
-      }
+      if (reel) reel.steps.slice(0, step + 1).forEach((s, i) => s.blits.forEach(b => part(b, i < step ? DISSOLVE : shownFor)));
       if (v.talk) {
-        // the program prints a conversation in FONT6 (capitals only) under the view; the buttons' places are partly ours
+        // the program prints a conversation in FONT6 (capitals only) under the view; ten lines at most
         const lower = new Uint8Array(64000), font = gfx.dats['FONT6.FNT']!, spoken = v.talk.text.trim().length > 0, wide = font[259]!;
-        const rows = [''];
-        for (const w of v.talk.text.replace(/\n/g, ' \n ').split(/[ \t\r]+/).filter(Boolean)) {
-          if (w === '\n') { if (rows.at(-1)) rows.push(''); continue; }
-          if ((rows.at(-1) + ' ' + w).length > Math.floor(312 / wide) && rows.at(-1)) rows.push(w);
-          else rows[rows.length - 1] = `${rows.at(-1)} ${w}`.trim();
-        }
-        const top = Math.min(187, ...v.talk.answers.map(a => a.y));
-        rows.slice(-Math.floor((top - 122) / 7)).forEach((t, i) => words(lower, font, t.toUpperCase(), 4, 122 + 7 * i, 15, 0, false));
+        talkRows(v.talk.text).slice(-10).forEach((t, i) => words(lower, font, t.toUpperCase(), TALK.x, TALK.y + TALK.pitch * i, 15, 0, false));
         const paintPart = (x: number, y: number, w: number, h: number) => {
           const cut = new Uint8Array(w * h);
           for (let r = 0; r < h; r++) cut.set(lower.subarray((y + r) * 320 + x, (y + r) * 320 + x + w), r * w);

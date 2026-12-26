@@ -649,10 +649,9 @@ sixth member, or the fifth (harness for what changes; the camp's screens are cod
 
 **Instruction 0xE6** (`0x6D3AE`): kind 0 to 2 are conversations of the program's own, 0xFF and 0xFE are longer
 sequences. Kind 0 (`0x6D16C`): a companion asks to join; on yes the first companion joins and the global flag 0x40 is
-set (harness for what changes; which texts are shown, 1 to 3 of `TEXT.DAT`, is code grade). Kinds 0xFF
-(`0x695A1`) and 0xFE (`0x6DA5A`) are stepped over: a read of their writes found nothing of the game's but the draw page
-(read, not run). With 0xFE stepped over, the scripted squares of section 6 give 1027 equal, 2 stopped, none different
-(the harness stubs what the sequences draw).
+set (harness for what changes; which texts are shown, 1 to 3 of `TEXT.DAT`, is code grade). Kind 0xFE
+(`0x6DA5A`) is an animation ("The doorway animation" below). Kind 0xFF (`0x695A1`) is the program's check out of the
+manual: it is not ported, by rule, and the script goes on as after a passed check. Neither writes game state (read).
 
 Kinds 1 (`0x6D1A2`) and 2 (`0x6D230`) are meetings of the same shape (harness for what changes; texts code grade). Each
 opens with a question of the program's. Kind 1: one answer leads to the second companion asking to join, the other sets
@@ -760,15 +759,22 @@ linear), which members get a face (flag byte +1 bit 0), and the picture on scree
 A member who lies unconscious (0 to -9 hit points) is still struck: `0x1AEAD` passes over only the dead (-10) and the
 turned to stone, so a monster keeps at the first fallen member of its order until that one dies. Checked from the
 engine's own state in the program: 24 monsters of several levels, four kinds of seeds and states, 432 attacks, the same
-member for the same damage in all. (105 of the states
-differ in other bytes; that this is only what the harness stubs - seed, timers, special touches - is assumed, not shown.)
+member for the same damage in all.
+
+With only the sound and drawing calls stubbed (`2c9f:00aa`, `2901:0af9`, `31b0:0284`) and everything else the
+program's own, the 432 states have **no differing byte** in the data segment (*confirmed*, round 30). The 105 states
+that differed before came from the comparison: the special touches were stubbed, and the engine's data segment, whose
+far pointers are unrelocated, was laid over the loaded one whole, so saving throws read the wrong table. To run the
+program on engine state: take the loaded data segment and lay over it only the bytes that differ from the file's.
 
 ## The answer buttons and the pointed member (2026-12-26)
 
-**Answer buttons** (*code*, `0x6CC2A`, `0x6CBC3`): 95 by 9, x from DS:1484, y from DS:1492 under the printed text
-(line number plus one, times DS:6289, plus DS:F106 and 4), rows of three 12 lines apart; the pointed one's words are in
-colour 9, the others' in 15. The remake has the sizes, the columns and the row step; its rows stand at the bottom of
-the screen, since the program's text position was not traced.
+**Answer buttons** (*code*): 95 by 9. A single button (`0x6CA2C`) stands at a fixed place, x from DS:147C and y from
+DS:1480 (221, 189). Two or three answers (`0x6CC2A`, `0x6CBC3`) hang under the text: y is the line number plus one,
+times the font's height (DS:6289, 6 for FONT6), plus the window's top (DS:F106) plus 4; x from DS:1484, y offsets from
+DS:1492, rows of three 12 lines apart. The pointed one's words are in colour 9, the others' in 15. The window is number
+9 of the table at DS:1CFC (x 8, y 125, 304 by 64 pixels: 50 characters, 10 lines). The remake follows these; how the
+program wraps a line is not compared.
 
 **Pointed member** of the camp's choosers (*code*, `0x1E791`): a one-pixel box from the table at DS:545C, its colour
 taken from the list at DS:23CC, one entry a tick. The remake draws it in the list's first colour, without flashing.
@@ -796,5 +802,18 @@ make the moving pictures.
 messages as well as the TEXT.DAT ones. Before this the remake showed only the TEXT.DAT lines and lost the rest behind
 its own box.
 
-In the remake the pictures, frames and clears are followed; a tick of a wait is taken as 55 ms (assumed); the fade is
-not drawn; the text is FONT6 as the game's messages, while the buttons' places are partly the remake's.
+In the remake the pictures, frames and clears are followed; a tick of a wait is taken as 55 ms (assumed); text and buttons
+are placed as above.
+
+**The dissolve** (flag 2; *code*, `0x6E080`): the piece's columns and rows are shuffled, then one pass per row puts one
+pixel of every column, a row further on in the next column. It has no waits, so its length is the machine's. The remake
+draws in that order with its own shuffles over 6 ticks (chosen).
+
+## The doorway animation (0xE6 0xFE, 2026-12-26)
+
+`0x6DA5A`, port `tools/eotb2/portal.ts`. Two pictures of the user's (names at DS:1667 and DS:166F): arch and pillar
+shapes cut from the first, ten middle frames of 64 by 77 in the second. A first sight dissolves in over the view, stands
+30 ticks, then the pairs listed at DS:1505 (arch frame, middle frame or none) follow at 2 ticks each with their sounds,
+until a byte of 0x80 or more. *Confirmed* by the calls (`rules_oracle/portal.py`: 60 made-up lists, and the program's
+own by hash). The remake plays it over the view as it is after the script; frames were looked at, and seen in a browser
+started by a temporary hook. No playthrough has reached one: its squares ask for things the party must carry.

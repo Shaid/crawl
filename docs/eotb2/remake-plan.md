@@ -319,3 +319,17 @@ the code), the save format, XGA.OVL, the spell list beyond EOB1's.
 - The camp's mark on the pointed member is the program's box (not flashing); answer rows are 12 lines apart.
 - Not done: the burst's particles (`0x22F37`, read: up to 150 pixel particles that also read the screen), the rising
   animation, a picture's dissolve, where the program hangs the answers, the long sequences of 0xE6.
+
+## Round 30 (2026-12-26)
+
+- The monster attack equals the program with no differing byte (the earlier 105 came from the comparison itself).
+- The doorway animation (0xE6 0xFE) is ported (`portal.ts`); re-run `npm run eotb2:extract`. 0xE6 0xFF is the manual
+  check and stays out.
+- Conversation text and answer buttons stand where the program puts them; a picture dissolves in.
+- Not done, by choice: the burst's particles and the rising animation (short effects that change nothing; the particles
+  read the screen back and would need their own comparison).
+
+## Picking this up again
+
+EOB2 is paused until the user has played it. The open rows in `TODO.md` stand in the order a player would notice them;
+start with what the user reports. Before a browser check run `npm run eotb2:extract` (and `npm run eotb2:sound`).

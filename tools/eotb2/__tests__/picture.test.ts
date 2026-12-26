@@ -30,7 +30,7 @@ describe("a script's picture", () => {
     const shown = (last: string | null, flags: number, place = 0) => pictureBlits(ds, pictureCalls(ds, last, 'p', { place, x: 20, y: 96, flags }), 'p');
     const frame = { file: 'f', sx: 0, sy: 0, x: 0, y: 0, w: 184, h: 121 }, picture = { file: 'p', sx: 160, sy: 96, x: 8, y: 8, w: 160, h: 96 };
     expect(shown(null, 0)).toEqual([frame, picture]);
-    expect(shown(null, 2)).toEqual([frame, picture]);
+    expect(shown(null, 2)).toEqual([frame, { ...picture, fade: true }]);        // flag 2: it dissolves in
     expect(shown('p', 0)).toEqual([picture]);
     expect(shown(null, 1)).toEqual([picture]);
     expect(shown(null, 0, 1)).toEqual([{ file: 'p', sx: 160, sy: 96, x: 0, y: 0, w: 320, h: 121 }]);

@@ -299,7 +299,8 @@ function step(g: Game2, p: Cursor, op: number): void {
     case -26: {                                                  // conversations the program holds itself
       const kind = p.u8();
       if (kind <= 2) g.call('scene.meeting', kind);               // companions met (`../scenes.ts`)
-      else if (kind >= 0xfe) skip(g, 'a sequence is shown');     // 0x695A1 / 0x6DA5A write nothing of the game's (read, not run)
+      else if (kind === 0xfe) g.call('portal');                    // 0x6DA5A: an animation (`../portal.ts`)
+      else if (kind === 0xff) skip(g, 'a check out of the manual is not asked'); // 0x695A1
       else stop(`a special scene (E6 kind ${kind})`);
       return;
     }

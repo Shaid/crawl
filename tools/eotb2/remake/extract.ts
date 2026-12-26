@@ -71,6 +71,7 @@ export function extract(dataDir: string, outDir: string): { levels: number; wall
   }
   // the pictures the scripts show in conversations (instruction 0xE3 with 0xD3) and their frame
   pages.add('BORDER');
+  pages.add('PORTALA').add('PORTALB');                           // the animation of 0xE6 0xFE (`../portal.ts`)
   for (const l of levels) {
     const inf = new Uint8Array(Buffer.from(l.inf, 'base64'));
     for (let p = 0; p + 22 <= inf.length; p++) {

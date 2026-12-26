@@ -9,7 +9,8 @@ import { monsterCast } from '../burst.ts';
 import { expireForces } from '../near.ts';
 import { useThing } from '../use.ts';
 import { AMBIENT, ambientSound, ambientStart } from '../loop.ts';
-import { pictureBlits, pictureCalls, type Blit } from '../picture.ts';
+import { pictureBlits, pictureCalls, TALK, talkRows, type Blit } from '../picture.ts';
+import { portalSteps, type PortalStep } from '../portal.ts';
 import { choosable, choose, join, meeting, NOBODY, raise, raiseOffers } from '../scenes.ts';
 import { farReader, readDataSegment, readStart } from './exe.ts';
 import { bookButton, button, handUnder, held, memberButton, newParty, panelCalls, pressParty, screenBytes } from './party-state.ts';
@@ -55,6 +56,7 @@ export interface Eotb2State {
   pointer: { x: number; y: number } | null;
   /** conversation screens waiting to be read or answered, and the answer the cursor stands on */
   talk: Talk[]; cursor: number;
+  portal?: Portal;
   /** a script has asked: the game as it was before the command, the command, and the answers given so far. The command
    * is run again with them; `seen` = what the player has already been shown of it */
   asked: { before: Snapshot; cmd: Eotb2Cmd; answers: number[]; seen: Seen } | null;
@@ -70,6 +72,9 @@ export interface Talk { text: string; answers: string[]; picture?: Shown }
 /** a conversation's pictures: what each step draws over the one before, and how long it stands (in the program's ticks);
  * `from` is the first step this page has not been shown before */
 export interface Shown { steps: { blits: Blit[]; wait: number }[]; from: number }
+/** the doorway animation, played once by the view: `n` counts them, `set` is the sound set of the level it began on;
+ * no part of a save */
+export interface Portal { n: number; set: string; steps: PortalStep[] }
 interface Seen { messages: number; talk: number; sounds: number }
 interface Snapshot { d: Uint8Array; script: Uint8Array; left: Record<string, Uint8Array>; shapes: Map<number, Shape>; log: string[]; due: number }
 class Ask extends Error {}
@@ -103,6 +108,7 @@ export interface Eotb2View {
   page: number; panel: DrawCall[];
   /** the conversation screen on show, with its buttons and where they are */
   talk: { text: string; answers: { label: string; x: number; y: number; w: number; h: number; lit: boolean }[]; picture?: Shown } | null;
+  portal?: Portal;
   /** the creation screens while the party is being made */
   create: creation.CreateView | null;
   /** the portrait number of each of the six places */
@@ -128,12 +134,14 @@ export function talkLine(file: Uint8Array | null, n: number): string {
 
 const cstr = (b: Uint8Array, at: number) => { let s = ''; for (let i = at; b[i] && s.length < 80; i++) if (b[i]! >= 32 || b[i] === 13) s += String.fromCharCode(b[i]!); return s; };
 /** the answers' buttons: columns from the program's table at DS:1484 (two answers use its entries 0-1, three 2-4); the row is ours */
-function talkButtons(ds: Uint8Array, count: number) {
-  // a longer list stands in the program's rows of three, 12 lines apart (DS:1484, DS:1492); that the last row is
-  // at 187 is ours (the program hangs the rows under the text)
-  if (count > 3) return Array.from({ length: count }, (_, i) => ({ x: ds[0x1486 + (i % 3)]!, y: 187 - 12 * (Math.ceil(count / 3) - 1 - Math.floor(i / 3)), w: 0x5f, h: 9 }));
-  const first = count === 3 ? 2 : 0;
-  return Array.from({ length: count }, (_, i) => ({ x: count === 1 ? 113 : ds[0x1484 + first + i]!, y: 187, w: 0x5f, h: 9 }));
+/** one answer: the program's fixed button (DS:147C, DS:1480). More: under the text's last line (`0x6CC2A`), columns
+ * from DS:1484, rows of three 12 lines apart */
+function talkButtons(ds: Uint8Array, count: number, text: string) {
+  const at = (o: number) => ds[o]! | (ds[o + 1]! << 8);
+  if (count === 1) return [{ x: at(0x147c), y: at(0x1480), w: 0x5f, h: 9 }];
+  const y = TALK.y + 4 + TALK.pitch * talkRows(text).length;
+  // past three, rows of three; the program's table starts two answers at its first pair of columns, others at the next
+  return Array.from({ length: count }, (_, i) => ({ x: ds[0x1484 + (count === 2 ? 0 : 2) + (i % 3)]!, y: Math.min(y + 12 * Math.floor(i / 3), 191), w: 0x5f, h: 9 }));
 }
 
 /** ticks between two steps of the doors: timer 12 of the program's table (DS:5CBC, function 0x27F68, interval 5) */
@@ -256,6 +264,9 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
           const file = text(st.g.script, at).slice(0, 12);
           reel.steps.push({ blits: pictureBlits(world.ds, pictureCalls(world.ds, loaded, file, { place, x, y, flags }), file), wait: 0 });
           loaded = file;
+        } else if (name === 'portal') {
+          const l = st.world.levels[st.g.u16(B.level) - 1];
+          if (l) st.portal = { n: (st.portal?.n ?? 0) + 1, set: st.g.u16(0x65fa) ? soundSet(l.inf) : '', steps: portalSteps(world.ds) };
         } else if (name === 'picture.wait') { const last = reel.steps.at(-1); if (last) last.wait += args[0]!; }
         else if (name === 'game.won') st.won = true;                  // 0x71070 and 0x72396 follow, then the program ends
         else if (name === 'monster.reborn') sound(0x38);              // the change's animation (0x68A3E) is not ported
@@ -509,7 +520,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     if ((c.kind === 'move' || c.kind === 'turn') && (c.dir === 'left' || c.dir === 'right')) st.cursor = (st.cursor + (c.dir === 'left' ? count - 1 : 1)) % count;
     else if (c.kind === 'click') chosen = st.cursor + 1;
     else if (c.kind === 'answer') chosen = c.n >= 1 && c.n <= count ? c.n : 0;
-    else if (c.kind === 'press') chosen = 1 + talkButtons(st.world.ds, count).findIndex(b => c.x >= b.x && c.x < b.x + b.w && c.y >= b.y && c.y < b.y + b.h);
+    else if (c.kind === 'press') chosen = 1 + talkButtons(st.world.ds, count, st.talk[0]!.text).findIndex(b => c.x >= b.x && c.x < b.x + b.w && c.y >= b.y && c.y < b.y + b.h);
     if (!chosen) return;
     st.talk.shift();
     st.cursor = 0;
@@ -593,7 +604,8 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         held: held(g), page: g.u8(0xee3a), panel: panelCalls(g),
         book: g.u8(BOOK.open) ? bookOps(g).map((o): BookPaintOp => (o[0] === 'text' ? ['text', cstr(g.d, o[1]), o[2], o[3], o[4], o[5]] : o)) : null, choosing: st.choosing,
         create: st.create ? creation.createView(g, st.world.tables, st.create) : null,
-        talk: st.talk[0] ? { text: st.talk[0].text, picture: st.talk[0].picture, answers: talkButtons(st.world.ds, st.talk[0].answers.length).map((b, i) => ({ ...b, label: st.talk[0]!.answers[i]!, lit: i === st.cursor })) } : null,
+        portal: st.portal,
+        talk: st.talk[0] ? { text: st.talk[0].text, picture: st.talk[0].picture, answers: talkButtons(st.world.ds, st.talk[0].answers.length, st.talk[0].text).map((b, i) => ({ ...b, label: st.talk[0]!.answers[i]!, lit: i === st.cursor })) } : null,
         portraits: [0, 1, 2, 3, 4, 5].map(c => g.s8(CH.records + CH.size * c + 0x24)),
         level, wallSet: st.world.levels[level - 1]!.subs[g.u16(B.sub)]!.set, x: party & 31, y: party >> 5, facing,
         walls: Uint8Array.from({ length: 4096 }, (_, i) => g.u8(g.block(i >> 2) + (i & 3))),
