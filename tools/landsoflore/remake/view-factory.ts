@@ -4,7 +4,7 @@
  * shade tables (`../blit.ts`). The program's frame and panels are not drawn yet.
  */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
-import { blitTiles, drawShape, SCREEN_H, SCREEN_W, shadeTables, type BlitShape, type Window } from '../blit';
+import { blitTiles, drawItemShape, drawShape, SCREEN_H, SCREEN_W, shadeTables, type BlitShape, type Window } from '../blit';
 import { padAt } from '../frame';
 import { BUTTON, drawText, textWidth, type Font } from '../text';
 import type { LolView } from './engine';
@@ -35,7 +35,10 @@ export function composeView(v: LolView, set: Paint, decos: Decos): Uint8Array {
     if (o.op !== 'shape') continue;
     const d = o.d, ref = v.shapes[d.ptr - 1], shape = ref && decos.shps[ref.file]?.[ref.index];
     if (!shape) continue;
-    drawShape(screen, shape, d.x, d.y, win, (d.flags & 1) !== 0, d.table ? shades[d.table - 1] ?? null : null, d.sw, d.sh);
+    const shade = d.table ? shades[d.table - 1] ?? null : null;
+    // flag 0x20: an item on the floor, placed by its middle; 0x2000: its colour 255 darkens the floor under it
+    if (d.flags & 0x20) drawItemShape(screen, shape, d.x, d.y, win, shade, d.sw, d.sh, d.flags & 0x2000 ? shades[4]! : null);
+    else drawShape(screen, shape, d.x, d.y, win, (d.flags & 1) !== 0, shade, d.sw, d.sh);
   }
   const out = new Uint8Array(W * H);
   for (let y = 0; y < H; y++) out.set(screen.subarray((AT.y + y) * SCREEN_W + AT.x, (AT.y + y) * SCREEN_W + AT.x + W), y * W);

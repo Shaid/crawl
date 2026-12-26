@@ -61,8 +61,10 @@ for (const set of sets) {
     done.add(set.toLowerCase());
   } catch (e) { console.log(`  wall set ${set}: ${(e as Error).message}`); }
 }
-writeFileSync(join(out, 'deco.json'), JSON.stringify(deco));
 const pak = (name: string) => readPak(readFileSync(join(CACHE_DIR, 'DATA', name)));
+// the pictures of things lying on the floor, and of things thrown
+for (const name of ['ITEMSHP.SHP', 'THROWN.SHP']) deco.shps[name] = decodeShp(pak('STARTUP.PAK').get(name)!).map(s => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) }));
+writeFileSync(join(out, 'deco.json'), JSON.stringify(deco));
 const general = pak('GENERAL.PAK');
 writeFileSync(join(out, 'text.json'), JSON.stringify({
   global: b64(pak('STARTUP.PAK').get('LANDS.ENG')!), levels: strings, font: b64(general.get('FONT9PN.FNT')!),

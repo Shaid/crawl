@@ -271,7 +271,7 @@ export function view(m: ViewMemory) {
     }
   }
 
-  return { ops, walls, scene };
+  return { ops, walls, scene, span };
 }
 
 /** the two layers of tile words `walls` leaves: the walls (first 330) and the backdrop (the next 330) */

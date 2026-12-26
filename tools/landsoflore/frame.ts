@@ -39,6 +39,18 @@ export function rowButtons(exe: Uint8Array): RowButton[] {
     place: id < 60 ? id - 50 : null, step: id === 60 ? -1 : id === 61 ? 1 : 0,
   }));
 }
+/** the view's own areas (records 45..49, from the view's left edge): four quarters to put a thing down, the whole of
+ *  it to take one up (code) */
+export function floorButtons(exe: Uint8Array): { quarters: PadArea[]; view: PadArea } {
+  const area = (id: number): PadArea => {
+    const u = (i: number) => { const at = HEADER + 0x2568 * 16 + 22 * id + 2 * i; return exe[at]! | (exe[at + 1]! << 8); };
+    return { x: 112 + u(5), y: u(6), w: u(7), h: u(8) };
+  };
+  return { quarters: [45, 46, 47, 48].map(area), view: area(49) };
+}
+export interface PadArea { x: number; y: number; w: number; h: number }
+export const inArea = (b: PadArea, x: number, y: number) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+
 export const rowAt = (row: RowButton[], x: number, y: number) => row.find(b => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h);
 
 export const padAt = (pad: PadButton[], x: number, y: number) => pad.find(b => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h);

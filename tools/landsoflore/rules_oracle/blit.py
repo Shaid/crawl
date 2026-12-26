@@ -15,6 +15,7 @@ from unicorn import UC_HOOK_CODE
 
 from oracle import BUF, DS, HERE, X, Emu, addr
 
+SHADOW_AT = 0x8200
 SCREEN = 0xa000                  # a made-up page segment
 ROWS_AT, SHAPE_AT, SHADE_AT, PAL_AT, OUT_AT = 0x100, 0x1000, 0x8000, 0x9000, 0x9400
 TILES = 0x7000                   # segment of the made-up tile pixels
@@ -47,6 +48,20 @@ def draw_shape(e, shape, x, y, win, mirror, shade, sw, sh):
     e.uc.mem_write(BUF * 16 + SHADE_AT, shade)
     e.uc.mem_write(DS * 16 + 0x1f3b + 16 * 13, struct.pack('<4H', *(v & 0xffff for v in win)))
     args = [0, SHAPE_AT, BUF, x, y, 13, 0x105 if mirror else 0x104, SHADE_AT, BUF, 1, sw, sh]
+    return e.run('1fd6:000a', args, count=3000000)
+
+
+def draw_item(e, shape, x, y, win, shade, sw, sh, shadow, value):
+    """an item on the floor: flags 0x2124, or 0xa124 with a table of one colour for the pick page"""
+    e.uc.mem_write(BUF * 16 + SHAPE_AT, shape)
+    e.uc.mem_write(BUF * 16 + SHADE_AT, shade)
+    e.uc.mem_write(BUF * 16 + SHADOW_AT, shadow)
+    e.uc.mem_write(DS * 16 + 0x1f3b + 16 * 13, struct.pack('<4H', *(v & 0xffff for v in win)))
+    extra = []
+    if value is not None:
+        e.uc.mem_write(DS * 16 + 0x500, bytes([value]) * 15)
+        extra = [0x4ff, DS]
+    args = [0, SHAPE_AT, BUF, x, y, 13, 0x2124 | (0x8000 if extra else 0), *extra, SHADE_AT, BUF, 1, sw, sh, SHADOW_AT, BUF]
     return e.run('1fd6:000a', args, count=3000000)
 
 
@@ -83,7 +98,7 @@ def made_shape():
 
 def main():
     e = painter()
-    out = {'shapes': [], 'tiles': [], 'fade': [], 'lost': 0}
+    out = {'shapes': [], 'tiles': [], 'fade': [], 'items': [], 'lost': 0}
     for k in range(1500):
         shape, record = made_shape()
         win = (rnd.choice([14, 14, rnd.randrange(14, 30)]), rnd.choice([0, 0, rnd.randrange(60)]),
@@ -100,6 +115,28 @@ def main():
         p = screen(e)
         out['shapes'].append({**shape, 'x': x, 'y': y, 'win': win, 'mirror': mirror, 'shade': shade and shade.hex(),
                               'sw': sw, 'sh': sh, 'n': sum(1 for b in p if b), 'r': hashlib.sha1(p).hexdigest()})
+    for k in range(400):
+        shape, record = made_shape()
+        if shape['table'] is None:
+            continue
+        table = bytearray.fromhex(shape['table'])
+        for i in rnd.sample(range(1, 16), rnd.randrange(0, 4)):
+            table[i] = 0xff                          # the colour that darkens
+        record = record[:10] + bytes(table) + record[26:]
+        shape['table'] = table.hex()
+        win = (14, 0, 22, 120)
+        sw = sh = rnd.choice([0x100, 0x80, 0xc0, 0x60, 0x40, rnd.randrange(1, 0x140), 0])
+        x, y = rnd.randrange(60, 340), rnd.randrange(-20, 160)
+        shade = bytes([0] + [rnd.randrange(1, 256) for _ in range(254)] + [255])
+        shadow = bytes(rnd.randrange(1, 255) for _ in range(256))
+        value = rnd.choice([None, None, rnd.randrange(1, 140)])
+        clear(e, 9)
+        if draw_item(e, record, x, y, win, shade, sw, sh, shadow, value) is None:
+            out['lost'] += 1
+            continue
+        p = screen(e)
+        out['items'].append({**shape, 'x': x, 'y': y, 'win': win, 'shade': shade.hex(), 'shadow': shadow.hex(), 'value': value,
+                             'sw': sw, 'sh': sh, 'n': sum(1 for b in p if b != 9), 'r': hashlib.sha1(p).hexdigest()})
     for k in range(12):
         n = 24
         tiles = bytes(rnd.choice([0, rnd.randrange(256)]) for _ in range(32 * n))
@@ -136,7 +173,7 @@ def main():
     path = HERE / 'vectors' / 'blit.json.gz'
     path.write_bytes(gzip.compress(json.dumps(out, separators=(',', ':')).encode(), mtime=0))
     print(f"{len(out['shapes'])} shapes ({sum(1 for v in out['shapes'] if v['n'])} painted something),"
-          f" {len(out['tiles'])} tile layers, {len(out['fade'])} shade tables, {out['lost']} without verdict,"
+          f" {len(out['items'])} items ({sum(1 for v in out['items'] if v['n'])} painted something), {len(out['tiles'])} tile layers, {len(out['fade'])} shade tables, {out['lost']} without verdict,"
           f' {path.stat().st_size} bytes')
 
 

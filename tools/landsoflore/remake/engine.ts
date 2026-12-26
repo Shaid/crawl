@@ -10,7 +10,9 @@ import { EMC, EmcState, loadEmc, type EmcScript } from '../emc.ts';
 import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
-import { needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
+import { floorButtons, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
+import { drawItems, pickAt, pickDraws, pickUp, placeInLevel, placeLevel, putDown, storeLevel, type FloorHost, type FloorView } from '../floor.ts';
+import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
 import { addMember, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
@@ -303,13 +305,15 @@ function resume(s: LolState, chosen: number): void {
 }
 
 /** 0845:1343: a level function runs when its event mask holds one of the flags */
-function runScript(s: LolState, fn: number, flags: number): void {
+function runScript(s: LolState, fn: number, flags: number, item = 0): void {
   if (s.emc) return;                                     // a script's own natives do not start another here
   const e = new EmcState(s.script);
   e.reset();
   if (!e.start(fn) || !(flags & e.mask())) return;
   e.setVariable(0, flags);
   e.setVariable(1, 0xffff);
+  e.setVariable(2, item);
+  e.setVariable(3, 0);
   e.setVariable(5, fn);
   e.setVariable(6, (s.g.u8(L.lastDir) << 24) >> 24);
   runFunction(s, e, `script ${fn}`);
@@ -327,6 +331,7 @@ function changeLevel(s: LolState): void {
 const GLOBALS = 0x8114;
 function keepLevel(s: LolState): void {
   if (!s.level) return;
+  storeLevel(s.g);                                       // the floor's things are kept with the items, not the squares
   s.kept[s.level] = { blocks: s.g.ds.slice(L.blocks, L.blocks + 0x2800), globals: s.g.ds.slice(GLOBALS, GLOBALS + 32) };
 }
 
@@ -386,6 +391,7 @@ function enter(s: LolState, n: number): void {
   loadLevel(s, n);
   if (!kept) runIni(s, n, 1);
   if (kept) { s.g.ds.set(kept.blocks, L.blocks); s.g.ds.set(kept.globals, GLOBALS); }
+  placeLevel(s.g);
   runScript(s, INIT, 0xffff);
 }
 
@@ -440,8 +446,65 @@ function hand(s: LolState): HandHost {
   };
 }
 
-/** script functions 12, 15, 73 and 18; null for any other */
+/** what a thing coming to or leaving a square asks of the engine: the square's own level script, as `0845:1343` */
+function floor(s: LolState): FloorHost {
+  return {
+    ...hand(s),
+    blockScript: (block, flags, item) => {
+      const outer = s.emc;                               // the program gives the call an interpreter of its own
+      runScript(s, block, flags, item);
+      s.emc = outer;
+    },
+  };
+}
+
+function viewMemory(s: LolState): ViewMemory {
+  const exe = s.world.exe, g = s.g;
+  // the eight light tables are not built here: their pointers carry the level, counted from 1, to the painter
+  for (let i = 0; i < 8; i++) { g.w16(0x7c72 + 4 * i, i + 1); g.w16(0x7c74 + 4 * i, 0); }
+  return { g, vmp: s.world.vmps[s.world.levels.find(l => l.level === s.level)!.wallSet]!, far: (seg, ofs) => exe[0x3800 + seg * 16 + ofs] ?? 0, shape: ptr => shapeSize(s, ptr) };
+}
+
+function floorView(s: LolState, m: ViewMemory): FloorView {
+  return {
+    g: s.g, far: m.far, kind: hand(s).kind,
+    height: ptr => shapeSize(s, ptr).height,
+    picture: (thrown, n) => addShape(s, thrown ? 'THROWN.SHP' : 'ITEMSHP.SHP', n),
+  };
+}
+
+/** `0ca0:07e9`: the pick page is painted, the colour under the mouse read, and that thing taken up */
+function takeFromView(s: LolState, at: { x: number; y: number }): boolean {
+  const g = s.g;
+  if (g.u16(0x7fd6) & 1 || g.u16(HAND)) return false;
+  const m = viewMemory(s), draw = viewDraw(m);
+  draw.walls(g.u16(L.party), g.u16(L.dir));
+  draw.scene();
+  const page = new Uint8Array(SCREEN_W * SCREEN_H);
+  let win = { x: 0, y: 0, w: 0, h: 0 };
+  pickDraws(floorView(s, m), slot => {
+    draw.span(slot, 13);
+    const w = (i: number) => g.u16(0x1f3b + 16 * 13 + 2 * i);
+    win = { x: w(0), y: w(1), w: w(2), h: w(3) };
+  }, (_, d) => {
+    const ref = s.shapes[d.ptr - 1], shape = ref && s.world.decos.shps[ref.file]?.[ref.index];
+    if (shape) drawItemShape(page, shape, d.x, d.y, win, null, d.sw, d.sh, null, d.value);
+  });
+  const value = pickAt(g, (x, y) => page[y * SCREEN_W + x] ?? 0, at.x, at.y);
+  return !!value && pickUp(g, value, g.newBlock(g.u16(L.party), g.u16(L.dir)), floor(s));
+}
+
+/** script functions 12, 15 to 18 and 73; null for any other */
 function itemNative(k: number, s: LolState, e: EmcState): number | null {
+  if (k === 16) {                                        // an item that exists (the offsets are bytes)
+    placeInLevel(s.g, e.arg(0), e.arg(1), e.arg(2), e.arg(3) & 0xff, e.arg(4) & 0xff, e.arg(5), floor(s));
+    return 1;
+  }
+  if (k === 17) {                                        // a new one: kind, flags, more flags, then where
+    const item = makeItem(s.g, e.arg(0), e.arg(1), e.arg(2));
+    if (item) placeInLevel(s.g, item, e.arg(3), e.arg(4), e.arg(5), e.arg(6), e.arg(7), floor(s));
+    return item;
+  }
   if (k === 12) return deleteHand(s.g, hand(s));
   if (k === 15) return makeItem(s.g, e.arg(0), e.arg(1), e.arg(2));
   if (k === 73) return makeInHand(s.g, e.arg(0), e.arg(1), hand(s));
@@ -548,7 +611,18 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
           } else if (c.kind === 'more' || c.kind === 'answer' || c.kind === 'select' || c.kind === 'champion') continue;
           else if (c.kind === 'move') s.g.step(c.dir, BUTTON);
           else if (c.kind === 'turn') s.g.turn(c.dir, BUTTON);
-          else if (c.kind === 'click') { s.pointer = c.at ?? null; s.g.clickAhead(); s.pointer = null; }
+          else if (c.kind === 'click') {
+            // the program's list order (code): the view takes a thing up (record 49), then the wall ahead has the click
+            // (62), then a held thing is put down in a quarter of the floor (45..48)
+            const at = c.at, areas = floorButtons(s.world.exe);
+            const inView = !!at && inArea(areas.view, at.x, at.y);
+            if (inView && takeFromView(s, at!)) continue;
+            s.pointer = at ?? null;
+            const used = s.g.clickAhead();
+            s.pointer = null;
+            const q = inView ? areas.quarters.findIndex(k => inArea(k, at!.x, at!.y)) : -1;
+            if (!used && q >= 0 && s.g.u16(HAND)) putDown(floorView(s, viewMemory(s)), q, s.g.newBlock(s.g.u16(L.party), s.g.u16(L.dir)), floor(s));
+          }
           else {
             const i = s.world.levels.findIndex(l => l.level === s.level);
             const next = s.world.levels[(i + c.step + s.world.levels.length) % s.world.levels.length]!;
@@ -577,19 +651,20 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       const g = s.g, block = g.u16(L.party);
       const exe = s.world.exe;
       const set = s.world.levels.find(l => l.level === s.level)!.wallSet;
-      const m: ViewMemory = {
-        g, vmp: s.world.vmps[set]!,
-        far: (seg, ofs) => exe[0x3800 + seg * 16 + ofs] ?? 0,
-        shape: ptr => shapeSize(s, ptr),
-      };
-      // the eight light tables are not built here: their pointers carry the level, counted from 1, to the painter
-      for (let i = 0; i < 8; i++) { g.w16(0x7c72 + 4 * i, i + 1); g.w16(0x7c74 + 4 * i, 0); }
-      const draw = viewDraw(m);
+      const draw = viewDraw(viewMemory(s));
       draw.walls(block, g.u16(L.dir));
       draw.scene();
+      // the item pass, in its place among the other draws (the drawer's own order; it sorts a square's list anew)
+      const floorOps = floorView(s, viewMemory(s));
+      const drawn = draw.ops.flatMap((o): ViewOp[] => {
+        if (o.op !== 'items') return [o];
+        const out: ViewOp[] = [];
+        drawItems(floorOps, o.slot, d => out.push({ op: 'shape', d: { ...d, page: 0 } }));
+        return out;
+      });
       return {
         level: s.level, wallSet: set, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
-        tiles: tileLayers(g.ds), ops: draw.ops, compass: g.u16(0x806a) & 0x4000 ? s.compassOps.slice() : [], pad: padButtons(exe), hasCompass: !!(g.u16(0x806a) & 0x4000),
+        tiles: tileLayers(g.ds), ops: drawn, compass: g.u16(0x806a) & 0x4000 ? s.compassOps.slice() : [], pad: padButtons(exe), hasCompass: !!(g.u16(0x806a) & 0x4000),
         label: s.tim.label === null ? null : exitLabel(s, s.tim.label),
         choose: s.champion < 0 ? champions(exe).map(n => [...n]) : null, panels: panels(s), row: drawRow(g, hand(s)), hand: itemIcon(g, g.u16(HAND), hand(s)),
         textBack: g.u16(0x7fd6) & 2 && (s.talk.lines.length || s.talk.pages.length || s.talk.buttons) ? { ...windowOf(g, 4), colour: windowOf(g, 4).bg } : null,
@@ -634,8 +709,9 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         { area: 'level loading and level changes', grade: 'code', note: 'wall table and the level-change function harness; the order of a level\'s start read from the code' },
         { area: 'what a level keeps when left', grade: 'hyp', note: 'squares and global words; the program\'s own store is not traced' },
         { area: 'text and answers', grade: 'harness', note: 'unpacking, the font, line breaking and button places; which window and colour a line takes is read from the code; no speech, speaker names or portraits; answers asked from a timed script (.TIM) are not reached yet' },
-        { area: '3D view', grade: 'harness', note: 'walls, decorations and doors as the program\'s draw calls; painted by ports of the drawer, tile blitter and shade tables (harness); no frame yet; no items or monsters' },
-        { area: 'party, items, monsters, combat, magic, shops, timed animation scripts, sound', grade: 'open' },
+        { area: '3D view', grade: 'harness', note: 'walls, decorations and doors as the program\'s draw calls; painted by ports of the drawer, tile blitter and shade tables (harness); things on the floor (the item pass, harness); no monsters' },
+        { area: 'things on the floor, in the hand and in the inventory row', grade: 'harness', note: 'lists, drawing, picking up and putting down; which click area is tried first is read from the code; things still flying are not drawn' },
+        { area: 'party, monsters, combat, magic, shops, timed animation scripts, sound', grade: 'open' },
       ];
     },
   };

@@ -67,6 +67,8 @@ for job in jobs:
         e.uc.mem_write(DS * 16 + 0x1f3b + 16 * 13, struct.pack('<4H', *(v & 0xffff for v in window)))
         level = table - 1 if table else 7
         args = [0, 0, SHAPE, x + null, y, 13, flags, 256 * level, TABLES, 1, sw, sh]
+        if flags & 0x2000:                               # an item on the floor: the table that darkens under it
+            args += [256 * 4, TABLES]
         ok = e.run('1fd6:000a', args, count=3000000) is not None
         shapes += 1
     if not ok:

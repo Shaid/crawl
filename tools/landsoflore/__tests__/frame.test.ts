@@ -105,4 +105,62 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore play fra
     expect((engine.view(s) as LolView).hand).toBeGreaterThan(0);
     expect((engine.view(engine.restore(world, engine.save(s))) as LolView).hand).toBe((engine.view(s) as LolView).hand);
   });
+
+  it('a thing the level placed: taken up from the view, stored, put down, taken again, saved', async () => {
+    const { engine, world } = await setup();
+    const s = engine.newGame(world, 3, { level: 2 }) as LolState;
+    engine.step(s, [{ kind: 'champion', n: 0 }]);
+    const click = (x: number, y: number) => engine.step(s, [{ kind: 'click', at: { x, y } }]);
+    const things = () => (engine.view(s) as LolView).ops.flatMap(o => (o.op === 'shape' && o.d.flags & 0x20 && o.d.sw ? [o.d] : []));
+    const lying = () => Array.from({ length: 0x400 }, (_, b) => b).filter(b => s.g.u16(0x8203 + 10 * b + 4));
+    /** the party is set down a step before a square that holds something (the test's own move), and clicks what it sees */
+    const take = () => {
+      for (const b of lying()) {
+        for (let d = 0; d < 4; d++) {
+          const from = (b - [-32, 1, 32, -1][d]! + 0x400) & 0x3ff;
+          s.g.w16(0x7fd0, from); s.g.w16(0x7fd2, ((from & 31) << 8) | 0x80); s.g.w16(0x7fd4, ((from >> 5) << 8) | 0x80); s.g.w16(0x7fdf, d);
+          for (const t of things()) {
+            click(t.x, t.y);
+            if (s.g.u16(HAND)) return s.g.u16(HAND);
+          }
+        }
+      }
+      return 0;
+    };
+    const item = take();
+    expect(item).toBeGreaterThan(0);
+    const onSquare = (b: number) => {
+      const out: number[] = [];
+      for (let id = s.g.u16(0x8203 + 10 * b + 4), n = 0; id && n < 100; n++) {
+        const at = id & 0x8000 ? 0x15fa + 0x2e * (id & 0x7fff) : ITEMS + 16 * id;
+        out.push(id);
+        id = s.g.fs[at]! | (s.g.fs[at + 1]! << 8);
+      }
+      return out;
+    };
+    expect(lying().flatMap(onSquare)).not.toContain(item);
+    const areas = rowButtons(world.exe);
+    const row = () => click(areas[0]!.x + 3, areas[0]!.y + 3);
+    row();
+    expect([s.g.u16(HAND), s.g.u16(ROW)]).toEqual([0, item]);
+    row();
+    expect(s.g.u16(HAND)).toBe(item);
+    // the lower left quarter of the view: the party's own square
+    // (the pad's own area for stepping back covers the view from row 110 down and is tried first)
+    click(112 + 44, 105);
+    expect(s.g.u16(HAND)).toBe(0);
+    const here = s.g.u16(0x7fd0);
+    expect(onSquare(here)).toContain(item);
+    const saved = engine.save(s), t = engine.restore(world, saved) as LolState;
+    expect((engine.view(t) as LolView).ops).toEqual((engine.view(s) as LolView).ops);
+    // left and taken up again on another level and back: the thing is still there
+    engine.step(t, [{ kind: 'level', step: 1 }]);
+    engine.step(t, [{ kind: 'level', step: -1 }]);
+    let found = false;
+    for (let id = t.g.u16(0x8203 + 10 * here + 4), n = 0; id && n < 100; n++) {
+      if (id === item) found = true;
+      id = t.g.fs[(id & 0x8000 ? 0x15fa + 0x2e * (id & 0x7fff) : ITEMS + 16 * id)]! | (t.g.fs[(id & 0x8000 ? 0x15fa + 0x2e * (id & 0x7fff) : ITEMS + 16 * id) + 1]! << 8);
+    }
+    expect(found).toBe(true);
+  });
 });

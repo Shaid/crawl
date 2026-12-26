@@ -191,8 +191,33 @@ A click on a place (`0c59` +0x15f) changes hand and place over; kinds 0x119 and 
 `GAMESHP` 4, mirrored at even places, the thing from `ITEMICN.SHP` (`0845:0c08`: picture = kind byte 2, plus the item's
 low flags less 1 for kinds with 0x200). Script functions 12 (the held thing is gone), 15 (make), 73 (make into the
 empty hand) and 18 (18 properties of an item) are ported. The click areas are records 50-58, 60, 61 (**code**).
-Picking up from the view (`0ca0:07e9`) reads the item under the pointer from a picture page the view's drawer writes,
-so it needs the drawing of items first; putting down is `0ca0:08af` (records 45-48).
+
+#### Things on the floor (2026-12-27)
+
+Port `tools/landsoflore/floor.ts`, **harness** (`rules_oracle/floor.py`: 1,100 made-up cases, 0 without verdict;
+draws compared as calls of `1fd6:000a`). Items and monsters begin alike: +0 next in the block's list, +2 next in its
+draw list, +4 height, +5 block, +7 x, +9 y (words). A block record (10 bytes from DS:8203) has its list at +4, its draw
+list at +6 and at +8 the facing the draw list was sorted for (5: none).
+
+- Lists (unit `080e`): insert behind the monsters, prepend a chain, remove, the n-th drawn item, sorted insert into
+  and removal from the draw list (key: height, then farther first).
+- `07bc:0272` drops (quarter of the square unless the height is set; with the script flag the item gets 0x4000 and the
+  square's level script runs with flag 0x80); `07bc:0367` unlinks (flag 0x100). Both index the item table directly, so
+  they are for items only.
+- `130a:0052` puts an item on a square of this level or another. Script function 16 (`0fbe:037f`) does it to an item
+  that exists, function 17 (`0fbe:03fc`, eight arguments) to a new one.
+- A level left stamps each square's first item with level and block (the rest stay chained to it) and empties the
+  lists (`58bb` +0x10d5); entering puts them back and clears every item's draw link (+0x1172).
+- View: `2cda` +0x1655 draws a square's items, centred, flags 0x2124 (colour 255 of a shape darkens the floor through
+  shade table 4). Pictures: `ITEMSHP.SHP` by the byte table at `27b1:004c`, or `THROWN.SHP` for kinds with flag 0x40.
+- Clicks: record 49 (`0ca0:07e9`) paints the items of the square ahead and the party's own, each in one colour, on the
+  hidden page (+0x23c2), reads the colour under the mouse (21 offsets) and takes that item; records 45 to 48
+  (`0ca0:08af`) put the held one down in a quarter of the view. The record list's order (**code**): movement areas, 49,
+  the wall ahead (62), 45 to 48; so the step-back area covers the view from row 110 down.
+
+Painting: on made-up shapes 193 cases equal the drawer pixel for pixel; on the user's levels as they stand at a new
+game 2,641 different draw lists with something on the floor are equal by picture hash (one without verdict; shifted
+one column, 294 of 300 differ). Not ported: the pictures of things still flying (kind flag 0x1000).
 
 **Panel** (`0a21:022b` with `00ec`, `000b`, `0845:00ac`; **harness**, 1,800 made-up members): 66 x 34 at y = 143, x from
 `0a21:0a0c` (one member: 167). Face = `FACEnn.SHP` frame from +0x10, forced to 1 by flags 0x1108, 14 further on at half
@@ -250,7 +275,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 14 | `2d50:0043` | 0 | 285 | - | open |
 | 28 | `0fbe:0a4a` | 274 | 5 | the party's direction | harness, ported |
 | 18 | `0fbe:04a8` | 199 | 60 | a property of an item | harness, ported |
-| 17 | `0fbe:03fc` | 228 | 0 | make an item and put it into the level | code |
+| 17 | `0fbe:03fc` | 228 | 0 | make an item and put it into the level | harness, ported |
 | 83 | `0fbe:1a1d` | 211 | 0 | the item in hand | harness, ported |
 | 26 | `0fbe:08cb` | 209 | 0 | animate a character's portrait | hyp |
 | 73 | `0fbe:181b` | 204 | 3 | make an item and put it in the empty hand | harness, ported |
@@ -349,7 +374,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 172 | `0fbe:2f13` | 12 | 0 | - | open |
 | 176 | `0fbe:2f7d` | 1 | 10 | - | open |
 | 189 | `0fbe:3457` | 11 | 0 | - | open |
-| 16 | `0fbe:037f` | 10 | 0 | - | open |
+| 16 | `0fbe:037f` | 10 | 0 | put an existing item on a square | harness, ported |
 | 59 | `0fbe:122c` | 6 | 4 | - | open |
 | 134 | `0fbe:28b5` | 10 | 0 | - | open |
 | 152 | `0fbe:2aff` | 10 | 0 | - | open |
