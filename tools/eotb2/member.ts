@@ -71,7 +71,7 @@ export function clearMember(g: Game2, c: number): void {
   for (let i = 0; i < 4; i++) g.w8(o + M.shield + i, 0);
   for (let i = 0; i < 10; i++) {
     const kind = g.s8(o + M.timerKind + i);
-    if (kind < 0) g.call('skip:the end of a spell on a member who dies');
+    if (kind < 0) g.call('spell.end', -kind, c, 0);
     g.w32(o + M.timers + 4 * i, 0);
     g.w8(o + M.timerKind + i, 0);
   }

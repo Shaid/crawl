@@ -430,3 +430,64 @@ the spell window over key presses, the chooser, the scroll list, the rest's hour
 before leaving with spells still waiting, and the keys. In the remake: a message waits for a press instead of a timed
 pause; the member who cannot act has no grey shape; the mark on the member list is ours; dropping a character and
 quitting are not ported.
+
+## 25. The spell book and the spells that act at once (2026-12-26)
+
+Port `tools/eotb2/spells.ts` (rules) and `book-draw.ts` (drawing). Harness `rules_oracle/spells.py`: 1,530 cases on
+made-up members, items and lists (book open, tab, page, line, close; member choice; end of a spell; the members'
+timers; armour class; drawing), with written bytes, strings, sounds and script runs compared. Addresses are memory
+addresses of the harness image (file segment + 0x1000).
+
+**The book (confirmed).** A hand's item of use 5 (a mage's book) or 6 (a priest's symbol), on the party panel only,
+opens it (0x21D16). Open flag DS:E441, member DS:D0B0, priest DS:E4C6, level DS:CD16, line DS:936A, second six DS:D0AB;
+level, line and second six are kept per member at +0x151, +0x150, +0x152. While open, the button lists at DS:5038
+are entries 38..91 (party view), 158..217 (a member's page), 218..250 (figures) in place of 0..37, 92..138, 139..157;
+their first buttons are the book's: records 62..66 and 94 level tabs, 67..72 the six lines, 95 the arrows (party view
+only), 89 the bottom line. The book shuts on a name click, when a page closes it, and when its member falls, is held
+or turns to stone. Drawing: 0x21F47 (six tabs, list box, the bottom line, two arrows, six lines, a grid over them
+while the member's hands wait, a shape over the arrows when there are no further lines).
+
+**A cast (confirmed, 0x2252E).** Lines do nothing while bit 2 of the member's +0x20 is set. The line's spell (a
+priest's number plus 33) has a 25-byte entry at segment 0x39A6: +0 name, +4 routine, +8 flags, +0xA timer record,
++0xE end routine, +0x12 sound, +0x13 effect bit (32 bits). Flags: 0x1 the member's effects, 0x2 armour class, 0x4 the
+party's effects (DS:6DDC), 0x8 a timer, 0x10 not twice, 0x20 asks for a member, 0x40 all panels redrawn, 0x80 a flash,
+0x100 an attack (it ends invisibility), 0x200 every member, 0x400 a conjured weapon, 0x800 with 0x200 the fallen too.
+A cast from the book moves the spell out of its place in the level's ten and puts its negative at place 8 (waiting for
+a rest); spell 29 of the priests is not used up. A spell for one member is used up before the member is chosen, and
+calling the choice off does not give it back. A spell that finds its mark already there is used up, the hands still
+wait. The wait is 72 ticks (a member timer of kind 11). A spell's timer is the record's `B * (A + C * level)` ticks,
+a member timer whose kind is the spell's number negated; when it falls due 0x21A8D says so and takes the marks away.
+The cast ends by running the square's script with flag 0x800 and the spell's number in DS:CD18.
+
+Program behaviour kept as it is: ending a spell that changes armour class recomputes it for the last spell's member
+(DS:CBC2), not the member concerned; a second aid on one member ends the first and gives nothing; neutralize poison
+drops the timer of spell 34, which is bless; the vestment effect's level bonus is added to the armour class, so a
+higher priest protects less.
+
+**Census of the spells** (mage numbers 1..31, priest 1..31; "ported" = the cast, its routine, its marks and its end):
+
+| Spell (mage / priest) | State | What it still needs |
+|---|---|---|
+| m1 armour, m5 shield, m7 blur, m10/m16/m21 invisibility (three), m14 haste | ported | - |
+| m3, p4 detect magic | ported | (the items' glow is the panel's, already drawn) |
+| m9 identify, m12/p11 dispel magic, m22 remove curse, m28 stone to flesh | ported | the screen's flash for dispel is not drawn |
+| p1 bless, p5/p18 protection from evil, p12 vestment, p13 prayer, p31 the second defence | ported | p31 is read by monsters' casting, which is not ported |
+| p3/p16/p20 cures, p26 heal, p28 laying on hands, p6 aid, p22 raise dead | ported | - |
+| p9 slow poison, p10 create food, p14 remove paralysis, p17 neutralize poison | ported | - |
+| m8 detect invisibility, m29/p24 true seeing | not | only what is drawn changes (party bit; DS:21A6) |
+| m4, m11, m13, m15, m17, m20, m24, p8, p21 | not | things in flight that burst (0x20920 and each impact routine) |
+| m2, m19, m23 | not | hurting the monsters in the squares ahead |
+| m6, m18, p7 | not | conjured weapons (item types 0x33..0x39, items 11..17) |
+| p2, p15, p19, p23, p25 | not | the touch on the monster ahead (0x20E20+0xDDB) |
+| m26, m27, m30, m31 | not | one monster ahead |
+| p29 turning the undead | not | the monsters' turning |
+| m25 wall of force | not | a wall put on the level, with its end |
+| p27 resurrection | not | its entry has no routine and no flags |
+| monsters' casting and throwing, scrolls, wands, potions | not | 0x2252E's other callers (item cast: DS:71C8) |
+
+A spell not ported says so and is not used up (the remake's behaviour, not the program's).
+
+**Not checked.** The book's button rectangles are read from the program's records but the presses were not compared
+with its input code; the keyboard's cursor in the book is not ported. The shape laid over the arrows is not known (the
+remake draws its own chequer), and the grid over waiting lines is taken to be the one that covers a waiting hand
+(hypothesis). Flashes and sounds are not ported. The book's closing on a fall is code grade.

@@ -4,6 +4,7 @@
  */
 import { CH, H } from '../items.ts';
 import * as create from '../create.ts';
+import { closeBook } from '../spells.ts';
 import * as party from '../party.ts';
 import { Painter, type DrawCall } from '../party-draw.ts';
 import { importParty, parseSave } from '../save.ts';
@@ -71,6 +72,31 @@ export function handUnder(g: Game2, ds: Uint8Array, x: number, y: number): { c: 
   return null;
 }
 
+/** the button lists while the book is open, for the three views; its buttons come first in each */
+const BOOK_LISTS = [[38, 54], [158, 60], [218, 33]] as const;
+export type BookButton = { what: 'tab' | 'line'; arg: number } | { what: 'page' | 'close' };
+const within = (r: { x: number; y: number; w: number; h: number }, x: number, y: number) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+/** the open book's button at (x, y), null when the press is not the book's */
+export function bookButton(ds: Uint8Array, view: number, x: number, y: number): BookButton | null {
+  for (const i of listed(ds, BOOK_LISTS[view] ?? BOOK_LISTS[0])) {
+    const r = button(ds, i);
+    if (!within(r, x, y)) continue;
+    if (i >= 62 && i <= 66 || i === 94) return { what: 'tab', arg: r.arg };
+    if (i >= 67 && i <= 72) return { what: 'line', arg: r.arg };
+    if (i === 95) return { what: 'page' };
+    if (i === 89) return { what: 'close' };
+  }
+  return null;
+}
+/** while a spell asks for its member (list 258): the member's box, -1 for the place that calls it off */
+export function memberButton(ds: Uint8Array, x: number, y: number): number | null {
+  for (const i of listed(ds, [258, 7])) {
+    const r = button(ds, i);
+    if (within(r, x, y)) return r.arg === 0xffff ? -1 : r.arg;
+  }
+  return null;
+}
+
 /** a left press on the party panel or the page; false when no button of theirs is there */
 export function pressParty(g: Game2, ds: Uint8Array, x: number, y: number): boolean {
   const view = g.u8(party.P.view), list = listed(ds, view === 0 ? LISTS.main : view === 1 ? LISTS.page : LISTS.figures);
@@ -80,7 +106,7 @@ export function pressParty(g: Game2, ds: Uint8Array, x: number, y: number): bool
     if (view === 0) {
       if (i >= 10 && i <= 13 || i === 79 || i === 80) party.openPage(g, r.arg);
       else if (i >= 14 && i <= 17 || i === 81 || i === 82) { if (party.present(g, r.arg)) party.handClick(g, r.arg, party.handAt(g, r.arg, y)); }
-      else if (i >= 18 && i <= 21 || i === 83 || i === 84) party.nameClick(g, r.arg);
+      else if (i >= 18 && i <= 21 || i === 83 || i === 84) { if (party.present(g, r.arg)) closeBook(g); party.nameClick(g, r.arg); }
       else continue;
     } else if (i >= 22 && i <= 46 || i === 85 || i === 86) party.slotClick(g, r.arg);
     else if (i === 48) party.turnPage(g);

@@ -423,6 +423,42 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     expect([st.slot, engine.restore(st.world, engine.save(st)).camp]).toEqual([null, null]);
   });
 
+  it('a holy symbol in a hand opens the book: a healing spell asks whom, a blessing runs out, an attack spell is kept', async () => {
+    const { st } = await meet(), g = st.g;
+    for (let k = 0; k < M.count; k++) g.w16(M.base + M.size * k + 2, 0);
+    const m = 0xe608, say = (cmd: Parameters<typeof engine.step>[1][number]) => engine.step(st, [cmd]);
+    const list = (i: number) => g.s8(m + 0x89 + i);
+    for (let c = 1; c < 6; c++) g.w8(m + 0x159 * c + 1, 0);
+    g.w8(m + 1, 1); g.w16(m + 0x1b, 5); g.w16(m + 0x1d, 30); g.w8(m + 0x26, 5); g.w32(m + 0x149, 0); g.w8(m + 0x20, 0);
+    for (let i = 0; i < 80; i++) g.w8(m + 0x89 + i, 0);
+    [3, 1, 2].forEach((n, i) => g.w8(m + 0x89 + i, n));                          // cure, bless, a wound spell
+    const symbol = Array.from({ length: 599 }, (_, i) => i + 1).find(i => g.s8(0x71ca + 14 * i + 4) === 0x1e)!;
+    g.w16(m + 0xdd, symbol);
+    g.w8(0x1f9a + g.s8(m + 0x22), 0xff);                                         // whatever the class, it may hold it
+    say({ kind: 'use', member: 0, hand: 0 });
+    const book = () => engine.view(st).book;
+    expect(book()?.filter(o => o[0] === 'text').length).toBeGreaterThan(2);
+    const line = (n: number) => say({ kind: 'press', x: 80, y: 133 + 6 * n });
+    line(2);                                                                     // not ported: said, nothing spent
+    expect([list(0), list(1), list(2), st.log.join(' ').includes('not in the remake')]).toEqual([3, 1, 2, true]);
+    line(0);
+    expect([engine.view(st).choosing, list(0), list(1), list(8)]).toEqual([true, 1, 2, -3]);
+    const back = engine.restore(st.world, engine.save(st));
+    expect([back.choosing, engine.view(back).book?.length]).toEqual([true, book()!.length]);
+    say({ kind: 'press', x: 200, y: 20 });                                       // the first member's box
+    expect([engine.view(st).choosing, g.s16(m + 0x1b) > 5, g.u8(m + 0x20) & 4]).toEqual([false, true, 4]);
+    line(0);
+    expect(list(0)).toBe(1);                                                     // the hands still wait
+    for (let t = 0; t < 80; t++) engine.step(st, []);
+    expect(g.u8(m + 0x20) & 4).toBe(0);
+    line(0);                                                                     // the blessing
+    expect([g.u32(0x6ddc) & 0x400, list(7), list(8)]).toEqual([0x400, -3, -1]);
+    for (let t = 0; t < 6 * 546 + 10; t++) engine.step(st, []);
+    expect([g.u32(0x6ddc) & 0x400, st.log.length > 0]).toEqual([0, true]);
+    say({ kind: 'press', x: 100, y: 172 });                                      // the bottom line shuts the book
+    expect(book()).toBeNull();
+  });
+
   it('a monster comes to the party and strikes it; the hit shows and passes', async () => {
     const { world, st, i } = await meet(), g = st.g;
     const far = () => distance(monster(g, i).at, g.u16(B.party));

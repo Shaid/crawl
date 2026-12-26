@@ -6,7 +6,10 @@
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { farReader, readDataSegment, readStart } from './exe.ts';
-import { button, handUnder, held, newParty, panelCalls, pressParty, screenBytes } from './party-state.ts';
+import { bookButton, button, handUnder, held, memberButton, newParty, panelCalls, pressParty, screenBytes } from './party-state.ts';
+import { bookLine, bookPage, bookTab, chooseTarget, closeBook, endSpell, openBook, BOOK, SAY as SPELL_SAY } from '../spells.ts';
+import { bookOps } from '../book-draw.ts';
+import type { BookPaintOp } from './book-paint.ts';
 import * as creation from './creation.ts';
 import { createTables } from './create-render.ts';
 import type { CreateTables } from '../create-draw.ts';
@@ -19,7 +22,7 @@ import { flyingStep, landFlying, throwHand } from '../flight.ts';
 import { CH, floorClick, H, linkLevelItems, loadItems, nicheClick } from '../items.ts';
 import { monsterAttack } from '../blow.ts';
 import { useHand } from '../strike.ts';
-import { charTimer, CLOCK, runMemberTimers, special, TOUCH } from '../timers.ts';
+import { charTimer, CLOCK, rearmTimers, runMemberTimers, special, TOUCH } from '../timers.ts';
 import { clearMember } from '../member.ts';
 import { closePage, present, recalcArmor } from '../party.ts';
 import { M, noticeAll, runMonsterTimers, T, TIMERS, WANDER } from '../monsters.ts';
@@ -50,6 +53,8 @@ export interface Eotb2State {
   asked: { before: Snapshot; cmd: Eotb2Cmd; answers: number[]; seen: Seen } | null;
   /** the camp: its window, the rest under way, whether a key has broken it off, and a save slot waited for */
   camp: Camp | null; rest: Generator<RestStop, boolean, boolean> | null; broken: boolean; slot: 'save' | 'load' | null;
+  /** a cast spell waits for the member it is for */
+  choosing: boolean;
   replay: { answers: number[]; next: number; skip: Seen; made: Seen };
 }
 export interface Talk { text: string; answers: string[] }
@@ -64,6 +69,8 @@ export type Eotb2Event = { type: 'message' | 'unported' | 'error'; text: string 
 export interface Eotb2View {
   /** the camp's window as the program's drawing calls, null outside the camp */
   camp: Op[] | null; resting: boolean; slot: 'save' | 'load' | null;
+  /** the open spell book's drawing calls, null when shut; whether a spell is asking for its member */
+  book: BookPaintOp[] | null; choosing: boolean;
   level: number; wallSet: string; x: number; y: number; facing: number;
   walls: Uint8Array; vmp: Uint8Array; doors: boolean[];
   /** the door in the face ahead, null when there is none */
@@ -101,6 +108,7 @@ export function talkLine(file: Uint8Array | null, n: number): string {
   return t;
 }
 
+const cstr = (b: Uint8Array, at: number) => { let s = ''; for (let i = at; b[i] && s.length < 80; i++) if (b[i]! >= 32 || b[i] === 13) s += String.fromCharCode(b[i]!); return s; };
 /** the answers' buttons: columns from the program's table at DS:1484 (two answers use its entries 0-1, three 2-4); the row is ours */
 function talkButtons(ds: Uint8Array, count: number) {
   const first = count === 3 ? 2 : 0;
@@ -123,6 +131,8 @@ const KEPT: [number, number][] = [
   [TIMERS.base + TIMERS.size, TIMERS.size], [0xcc5c, 0x12 * 10],
   // added with the camp, at the end so that older saves still load: its sounds switch and its waiting mark
   [0x65fa, 2], [0x6d42, 1],
+  // added with casting: whether the book is open, whose it is and where, and the spell waiting for its member
+  [BOOK.open, 1], [BOOK.priest, 1], [BOOK.member, 1], [BOOK.level, 1], [BOOK.line, 1], [BOOK.page, 1], [BOOK.spell, 1],
 ];
 const b64 = (a: Uint8Array) => btoa(Array.from(a, c => String.fromCharCode(c)).join(''));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -135,8 +145,15 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     for (let i = CH.records + CH.size * c + 2; st.g.u8(i) && t.length < 11; i++) t += String.fromCharCode(st.g.u8(i));
     return t || 'A member';
   };
+  /** a line of casting in the user's words: the program's string with the names put in */
+  const spellLine = (st: Eotb2State, args: number[]) => {
+    const [at, ...names] = args as [number, ...number[]], of = (p: number) => cstr(st.g.d, p);
+    let i = 0;
+    const line = at === SPELL_SAY.onTarget ? of(names[0]!) + cstr(st.world.ds, at) : cstr(st.world.ds, at).replace(/%s/g, () => of(names[i++]!));
+    return line.replace(/\s+/g, ' ').trim();
+  };
   const fresh = (world: Eotb2World): Eotb2State => {
-    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, left: {}, shapes: new Map(), pointer: null, members: 'saved', create: null, talk: [], cursor: 0, asked: null, camp: null, rest: null, broken: false, slot: null, replay: { answers: [], next: 0, skip: { messages: 0, talk: 0 }, made: { messages: 0, talk: 0 } } } as unknown as Eotb2State;
+    const st = { world, events: [] as Eotb2Event[], log: [] as string[], tick: 0, due: 0, left: {}, shapes: new Map(), pointer: null, members: 'saved', create: null, talk: [], cursor: 0, asked: null, camp: null, rest: null, broken: false, slot: null, choosing: false, replay: { answers: [], next: 0, skip: { messages: 0, talk: 0 }, made: { messages: 0, talk: 0 } } } as unknown as Eotb2State;
     const header = (p: number) => st.shapes.get(p) ?? { h: 0, w: 0 };
     /** does the pointer touch what the handler asks about? A key (no pointer) always does */
     const hit = (name: string, args: number[]) => {
@@ -187,15 +204,19 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         else if (name === 'monsters.update') noticeAll(st.g);
         else if (name === 'monsters.attack') monsterAttack(st.g, args[0]!);
         else if (name === 'char.timer') charTimer(st.g, args[0]! & 0xff, args[1]! + 0x10000 * args[2]!, args[3]! & 0xff, args[4]! & 0xff);
-        else if (name === 'member.die') { clearMember(st.g, args[0]!); st.events.push({ type: 'message', text: `${memberName(st, args[0]!)} has fallen.` }); }
+        else if (name === 'member.die') { clearMember(st.g, args[0]!); rearmTimers(st.g); st.events.push({ type: 'message', text: `${memberName(st, args[0]!)} has fallen.` }); }
         else if (name === 'member.special') {
           const c = args[0]!, mask = args[1]!, was = st.g.u8(CH.records + CH.size * c + 1);
           special(st.g, c, mask);
           if (st.g.u8(CH.records + CH.size * c + 1) !== was) st.events.push({ type: 'message', text: `${memberName(st, c)}: ${['poisoned', 'paralysed', 'turned to stone'][Object.keys(TOUCH).indexOf(String(mask))]}.` });
         } else if (name === 'script') run(st.g, args[0]!, args[1]!);
         else if (name === 'print' && [0x5571, 0x3951, 0x396a, 0x5d31].includes(args[0]!)) say(text(world.ds, args[0]!).replace(/[\r\n]+/g, ' ').trim());
-        else if (name === 'item.other') skipped('using that is not in the remake yet');
-        else if (name === 'spell.end') return 0;                                       // no spells on the members yet
+        else if (name === 'item.other') {
+          // 0x1DE5B: a mage's book (5) or a priest's symbol (6) used on the party panel opens the spell book
+          if (args[2] !== 5 && args[2] !== 6) skipped('using that is not in the remake yet');
+          else if (!st.g.u8(0xee3a)) openBook(st.g, args[0]!, args[2] === 6);
+        } else if (name === 'spell.end') endSpell(st.g, world.far, args[0]!, args[1]!, !!args[2]);
+        else if (name === 'spell.say') say(spellLine(st, args));
         else if (name === 'camp.learnt') say(`${memberName(st, args[0]!)} has ${args[2] ? 'prayed for' : 'memorised'} a spell.`);
         else if (name === 'camp.healed') say(`${memberName(st, args[0]!)} heals ${memberName(st, args[1]!)}.`);
         else if (name === 'camp.message') say(args[0] === 0x2b ? 'The party is healed.' : text(world.ds, args[0]!).replace(/[\r\n]+/g, ' ').trim());
@@ -260,6 +281,19 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     setupView(st.g, st.g.u16(B.party), st.g.u16(B.dir) & 3);
     useHand(st.g, c, hand, (b, f) => run(st.g, b, f));
   };
+  /** a press on the open spell book; false when it is not the book's */
+  const pressBook = (st: Eotb2State, x: number, y: number) => {
+    const g = st.g, b = g.u8(BOOK.open) ? bookButton(st.world.ds, g.u8(0xee3a), x, y) : null;
+    if (!b) return false;
+    if (b.what === 'tab') bookTab(g, b.arg);
+    else if (b.what === 'page') bookPage(g);
+    else if (b.what === 'close') closeBook(g);
+    else if ('arg' in b) {
+      setupView(g, g.u16(B.party), g.u16(B.dir) & 3);
+      st.choosing = bookLine(g, st.world.far, b.arg);
+    }
+    return true;
+  };
   const press = (st: Eotb2State, x: number, y: number, right = false) => {
     if (right) {
       const at = handUnder(st.g, st.world.ds, x, y);
@@ -267,8 +301,9 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       return;
     }
     const g = st.g, on = (i: number) => { const r = button(st.world.ds, i); return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; };
+    if (pressBook(st, x, y)) return;
     if (pressParty(g, st.world.ds, x, y)) return;
-    if (on(CAMP_BUTTON)) return openCamp(campHost(st));
+    if (on(CAMP_BUTTON)) { closeBook(g); return openCamp(campHost(st)); }
     for (const [i, cmd] of Object.entries(PAD)) if (cmd.kind !== 'click' && on(Number(i))) return act(st, cmd);
     if (on(59) && g.click((b, f) => run(g, b, f))) return;
     const facing = g.u16(B.dir) & 3;
@@ -308,6 +343,13 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       campInput(h, st.world.far, input);
     }
   };
+  /** a command while a spell asks for whom: a member's box, or Escape to call it off (the spell stays spent) */
+  const choosing = (st: Eotb2State, c: Eotb2Cmd) => {
+    const who = c.kind === 'press' ? memberButton(st.world.ds, c.x, c.y) : c.kind === 'name-key' && c.key === 'Escape' ? -1 : null;
+    if (who === null) return;
+    setupView(st.g, st.g.u16(B.party), st.g.u16(B.dir) & 3);
+    st.choosing = chooseTarget(st.g, st.world.far, who);
+  };
   const act = (st: Eotb2State, c: Eotb2Cmd): void => {
     const g = st.g, script = (b: number, f: number) => run(g, b, f);
     if (c.kind === 'move') { if (!g.move(c.dir, script)) st.events.push({ type: 'blocked' }); }
@@ -315,6 +357,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     else if (c.kind === 'click') g.click(script);
     else if (c.kind === 'name-key') return;
     else if (c.kind === 'camp' || c.kind === 'rest') {
+      closeBook(g);
       openCamp(campHost(st));
       if (c.kind === 'rest') startRest(campHost(st));
     } else if (c.kind === 'slot-done') return;
@@ -413,6 +456,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
           if (st.create) make(st, c);
           else if (st.talk.length) converse(st, c);
           else if (st.camp) camping(st, c);
+          else if (st.choosing) choosing(st, c);
           else if (c.kind !== 'answer') attempt(st, c, snapshot(st), [], { messages: 0, talk: 0 });
         }
         if (st.camp) {
@@ -422,6 +466,9 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
           if (++st.tick >= st.due) { st.g.doorStep(); st.due = st.tick + DOOR_TICKS; }
           monsters(st);
         }
+        // the book shuts when its member falls, is held or turns to stone (0x20B09, 0x20BD7)
+        const reader = CH.records + CH.size * st.g.u8(BOOK.member);
+        if (st.g.u8(BOOK.open) && (st.g.s16(reader + 0x1b) <= 0 || st.g.u8(reader + 1) & 0xc)) closeBook(st.g);
       } catch (e) {
         st.events.push({ type: 'error', text: e instanceof Error ? e.message : String(e) });
       }
@@ -441,6 +488,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         ops, compass: drawCompass(g), shapes: st.shapes,
         camp: st.camp ? campOps(campHost(st), st.world.far) : null, resting: st.camp?.at === 'rest', slot: st.slot,
         held: held(g), page: g.u8(0xee3a), panel: panelCalls(g),
+        book: g.u8(BOOK.open) ? bookOps(g).map((o): BookPaintOp => (o[0] === 'text' ? ['text', cstr(g.d, o[1]), o[2], o[3], o[4], o[5]] : o)) : null, choosing: st.choosing,
         create: st.create ? creation.createView(g, st.world.tables, st.create) : null,
         talk: st.talk[0] ? { text: st.talk[0].text, answers: talkButtons(st.world.ds, st.talk[0].answers.length).map((b, i) => ({ ...b, label: st.talk[0]!.answers[i]!, lit: i === st.cursor })) } : null,
         portraits: [0, 1, 2, 3, 4, 5].map(c => g.s8(CH.records + CH.size * c + 0x24)),
@@ -460,10 +508,10 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       const data = KEPT.map(([at, n]) => b64(from.d.subarray(at, at + n)));
       const left = Object.fromEntries(Object.entries(from.left).map(([k, v]) => [k, b64(v)]));
       const asked = a ? { cmd: a.cmd, answers: a.answers, waiting: st.talk.length } : null;
-      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 9, create: st.create, members: st.members, tick: st.tick, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk }));
+      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 9, create: st.create, members: st.members, tick: st.tick, choosing: st.choosing, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; members: Eotb2State['members']; create: creation.Making | null; tick: number; due: number; log: string[]; data: string[]; left: Record<string, string>; talk: Talk[]; asked: { cmd: Eotb2Cmd; answers: number[] } | null };
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; members: Eotb2State['members']; create: creation.Making | null; tick: number; due: number; log: string[]; data: string[]; left: Record<string, string>; talk: Talk[]; asked: { cmd: Eotb2Cmd; answers: number[] } | null; choosing?: boolean };
       if (s.game !== 'eotb2' || s.v !== 9) throw new Error('not an EOB2 save of this version');
       const st = fresh(world);
       s.data.forEach((d, i) => st.g.d.set(unb64(d), KEPT[i]![0]));
@@ -471,6 +519,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       shapes(st, world.levels[st.g.u16(B.level) - 1]!.inf, st.g.u16(B.sub));
       st.left = Object.fromEntries(Object.entries(s.left).map(([k, v]) => [k, unb64(v)]));
       st.members = s.members;
+      st.choosing = !!s.choosing;
       st.tick = s.tick;
       st.due = s.due;
       st.log = s.log;
@@ -500,7 +549,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         { area: 'Monsters\' turn: noticing, moving, turning, doors, places on a square', grade: 'harness', note: 'on made-up monsters' },
         { area: 'A monster\'s attack: whom it picks, hit, damage, a member\'s fall', grade: 'harness', note: 'on made-up members; the mark is the panel\'s own, timed in shell ticks' },
         { area: 'The party\'s blows with what a hand holds, monsters\' death, drops, experience and levels', grade: 'harness', note: 'on made-up state' },
-        { area: 'Poison, paralysis and stone from a touch; the members\' own clocks', grade: 'harness', note: 'spells and potions running out are not ported' },
+        { area: 'Poison, paralysis and stone from a touch; the members\' own clocks', grade: 'harness', note: 'potions running out are not ported' },
         { area: 'Knocking a thing from a hand, throwing and shooting, monsters\' spells', grade: 'open', note: 'said in the log' },
         { area: 'Items on the floor and in niches: the files, the lists, their pictures', grade: 'harness', note: 'draw calls; no pixels compared' },
         { area: 'Picking up and putting down on the floor and in niches', grade: 'harness' },
@@ -516,7 +565,8 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         { area: 'Camp: resting, memorising, praying, scribing', grade: 'harness', note: 'on made-up state' },
         { area: 'Camp windows: what is drawn', grade: 'harness', note: 'drawing calls; no pixels compared, frames painted by ours' },
         { area: 'Camp windows: their order, buttons and keys', grade: 'code', note: 'the member marks are ours; no dropping of a character' },
-        { area: 'Casting, combat spells, sound', grade: 'open' },
+        { area: 'The spell book, and the 31 spells that act at once on the party or a member, with their end', grade: 'harness', note: 'on made-up state' },
+        { area: 'Attack spells, scrolls, wands, potions, sound', grade: 'open', note: 'a spell not ported says so and is not used up' },
       ];
     },
   };

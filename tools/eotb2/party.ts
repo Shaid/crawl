@@ -58,6 +58,21 @@ export function handUsable(g: Game, c: number, hand: number): number {
   return use && use < 4 && g.s8(typeAt(g, second) + 6) ? 0 : may;
 }
 
+/** which of a member's three classes is `want` (0x1B5DC), -1 for none */
+export const classPlace = (g: Game, c: number, want: number): number => [0, 1, 2].findIndex(i => g.s8(0x3262 + 3 * g.s8(memberAt(c) + 0x22) + i) === want);
+/**
+ * 0x211B0 and 0x2121C: the level a spell is cast at. A thing's spell (DS:71C8) is cast at 9, nobody's (a monster's)
+ * at 5 or 9 by DS:6DCE; a paladin casts a priest's spell at eight under his level
+ */
+export function levelOf(g: Game, c: number, priest: boolean): number {
+  if (g.u16(0x71c8)) return 9;
+  if (c === -1) return g.s16(0x6dce) >= 7 ? 9 : 5;
+  const level = (at: number) => g.s8(memberAt(c) + 0x26 + at), own = classPlace(g, c, priest ? 2 : 1);
+  if (own !== -1) return level(own);
+  const paladin = priest ? classPlace(g, c, 4) : -1;
+  return paladin !== -1 && level(paladin) > 8 ? level(paladin) - 8 : 1;
+}
+
 /** 0x20247 */
 export function recalcArmor(g: Game, c: number): void {
   const m = memberAt(c), ac = m + 0x1f, dex = g.u16(P.dexArmor + 2 * g.s8(m + 0x15));
@@ -84,8 +99,11 @@ export function recalcArmor(g: Game, c: number): void {
     else g.w8(m + 0x145, 0);
   }
   if (g.u16(m + 0x149) & 8 && g.s8(ac) > 4) g.w8(ac, 4);
-  // with the vestment effect the program adds a third of the caster's level beyond five; the level routine is not ported
-  if (g.u16(m + 0x149) & MAGIC_VEST) { g.call('skip:armour of the vestment effect'); if (g.s8(ac) > 5) g.w8(ac, 5); }
+  // the vestment effect holds the armour class at 5, plus a third of the priest's level beyond five (as the program adds)
+  if (g.u16(m + 0x149) & MAGIC_VEST) {
+    const level = levelOf(g, c, true), most = 5 + (level > 5 ? Math.trunc((level - 5) / 3) : 0);
+    if (g.s8(ac) > most) g.w8(ac, most);
+  }
   if (g.s8(ac) < -10) g.w8(ac, 0xf6);
 }
 

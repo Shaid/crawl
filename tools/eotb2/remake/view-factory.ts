@@ -7,6 +7,7 @@ import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { blit, parseWallSet, pointerShape, shrinkPicture, type WallSet, type WallSetJson } from '../../eotb/remake/draw';
 import { renderView } from '../../eotb/renderer.ts';
 import type { Facing } from '../../eotb/view-model.ts';
+import { paintBook } from './book-paint';
 import { paintCamp } from './camp-paint';
 import { paintParty } from './paint';
 import type { Eotb2State } from './engine';
@@ -86,15 +87,16 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       if (set === undefined) load(v.wallSet);
       if (!set) return;
       if (v.slot && !slotBusy) { slotBusy = true; queueMicrotask(() => { void useSlot(v.slot!); }); }
-      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.page, v.panel, v.talk, v.camp, mouse, v.walls.join('')]);
+      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.page, v.panel, v.talk, v.camp, v.book, mouse, v.walls.join('')]);
       if (key === last) return;
       last = key;
       const k = ctx.canvas.width / 320;
       const shown = page.slice(0, 64000), work = new Uint8Array(64000);
       work.set(gfx.pages.INVENT?.subarray(0, 64000) ?? []);
       paintParty(shown, work, { pages: gfx.pages, font: gfx.dats['FONT6.FNT'], portraits: v.portraits }, v.panel);
+      if (v.book) paintBook(shown, gfx.dats['FONT6.FNT']!, gfx.pages.DECORATE, v.book);
       const screen = rgba(set, shown, 320, 200);
-      for (const c of v.compass) {
+      for (const c of v.book ? [] : v.compass) {                  // the open book covers the compass
         const s = v.shapes.get(c.ptr);
         if (s) blit(screen, set, gfx.pages[s.page], { x: s.x * 8, y: s.y, w: s.w * 8, h: s.h }, c.x, c.y, { x: 0, y: 0, w: 320, h: 200 });
       }
@@ -123,7 +125,7 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       const box = (x: number, y: number, w: number, h: number, colour: string) => { c.fillStyle = colour; c.fillRect(x * k, y * k, w * k, h * k); };
       box(0, 177, 320, 23, '#000');
       // the program prints its messages in FONT6 (game-rules section 23), which has one set of shapes for both cases
-      const lines = [...v.log, 'No spells yet; C makes camp.'].slice(-3).map(t => t.toUpperCase());
+      const lines = [...v.log, v.choosing ? 'Click a member, or Escape.' : 'C makes camp. Right click a spell book to cast.'].slice(-3).map(t => t.toUpperCase());
       lines.forEach((t, i) => text(t, 4, 178 + 7 * i, i === lines.length - 1 ? '#aaa' : '#fff', 6));
       if (v.camp) {
         // the camp's windows go over the finished picture, with the first font as the camp's loop sets it

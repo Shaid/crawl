@@ -103,11 +103,29 @@ export function runCharTimers(g: Game2, c: number): void {
     if (what < 0) g.call('spell.end', -what, c, 1);
     else expire(g, c, what);
   }
+  rearm(g, c, false);
+}
+
+/** the member's timer waits for the next thing due, or stops; `count` also starts its wait from now */
+function rearm(g: Game2, c: number, count: boolean): void {
   let next = 0xffffffff;
   for (let i = 0; i < SLOTS; i++) { const at = g.u32(due(c, i)); if (at && at < next) next = at; }
   const t = timerOf(c);
   if (next !== 0xffffffff) g.w32(t + 4, (next - g.u32(CLOCK)) >>> 0);
-  else { g.w32(t + 4, next); setTimer(g, t, 0); }
+  else g.w32(t + 4, next);
+  if (next === 0xffffffff) setTimer(g, t, 0);
+  else if (count) setTimer(g, t, 1);
+}
+
+/** 0x288E6: what a member was waiting for under `what` is forgotten, and 0x287E5 sets every member's timer anew */
+export function dropTimer(g: Game2, c: number, what: number): void {
+  for (let i = 0; i < SLOTS; i++) if (g.s8(code(c, i)) === what) { g.w8(code(c, i), 0); g.w32(due(c, i), 0); }
+  rearmTimers(g);
+}
+
+/** 0x287E5: every member's timer is set for what is due next */
+export function rearmTimers(g: Game2): void {
+  for (let m = 0; m < 6; m++) if (present(g, m, 1)) rearm(g, m, true);
 }
 
 /** 0x2813F, for the members: every one of their timers whose time has come */

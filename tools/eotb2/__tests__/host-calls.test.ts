@@ -13,7 +13,7 @@ const calls = (src: string) => [...new Set([...src.matchAll(/g\.call\('([^']+)'/
 describe('EOB2 host calls of the monster and attack ports', () => {
   it('are each answered by the engine or listed', () => {
     const engine = read('remake/engine.ts');
-    const made = ['monsters.ts', 'blow.ts', 'strike.ts', 'timers.ts', 'flight.ts', 'camp.ts', 'camp-spells.ts', 'camp-draw.ts'].flatMap(f => calls(read(f)));
+    const made = ['monsters.ts', 'blow.ts', 'strike.ts', 'timers.ts', 'flight.ts', 'camp.ts', 'camp-spells.ts', 'camp-draw.ts', 'spells.ts', 'book-draw.ts', 'member.ts'].flatMap(f => calls(read(f)));
     expect(made.length).toBeGreaterThan(8);
     expect(made.filter(n => !SILENT[n] && !n.startsWith('skip:') && !engine.includes(`name === '${n}'`))).toEqual([]);
   });

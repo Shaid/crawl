@@ -134,6 +134,12 @@ The camp opens from its button or C: rest with its questions (a key breaks it of
 preferences, save and load (one shell slot). Drawing calls equal the program's; the main loop is read from the code.
 Next: casting.
 
+## Round 12: casting (2026-12-26)
+
+The spell book under the view, the 31 spells that act at once on the party or a member, their member choice, their
+timers and their ends (`dosvga/game-rules.md` section 25). Next: the attack spells and monsters' casting, which share
+the things in flight; then scrolls, wands and potions.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).
