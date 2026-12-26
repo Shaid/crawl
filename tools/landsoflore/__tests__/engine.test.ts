@@ -379,4 +379,30 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     const bad = world.levels.filter(l => { try { engine.newGame(world, 1, { level: l.level }); return false; } catch { return true; } });
     expect(bad.map(l => l.level)).toEqual([]);
   });
+
+  it('the later spells are cast, shown, and the light of one of them is saved and goes out', async () => {
+    const { engine, world } = await setup();
+    for (const spell of [2, 5, 6]) {
+      const s = engine.newGame(world, 3, { level: spell === 2 ? 11 : 2 }) as LolState;
+      engine.step(s, [{ kind: 'champion', n: 0 }]);
+      learnSpell(s.g, spell, () => {});
+      s.g.w8(0x7fd9, 1);
+      s.g.fs.set([0x20, 3, 0xe8, 3], 0x362d + 0x3d);
+      s.talk.pages.length = 0; s.held = null; s.g.fs[0x44] = 0;
+      const before = s.g.f16(0x362d + 0x3d);
+      engine.step(s, [{ kind: 'magic', member: 0 }]);
+      engine.step(s, [{ kind: 'strength', member: 0, power: 2 }]);
+      expect(s.g.f16(0x362d + 0x3d), `spell ${spell}`).toBeLessThan(before);
+      const calls = engine.view(s).spell!.calls;
+      expect(calls.some(c => c[0] === 'load'), `spell ${spell}`).toBe(true);
+      expect(calls.filter(c => c[0] === 'anim').every(c => Number(c[2]) >= Number(c[1])), `spell ${spell}: frames`).toBe(true);
+      expect(Object.keys(s.missing)).toEqual([]);
+      if (spell !== 2) continue;
+      expect(s.g.u16(0x8080) & 4).toBe(4);
+      const again = engine.restore(world, engine.save(s)) as LolState;
+      expect(again.g.u16(0x8080) & 4).toBe(4);
+      for (let i = 0; i < 3000 && again.g.u16(0x8080) & 4; i++) engine.step(again, []);
+      expect(again.g.u16(0x8080) & 4, 'the light goes out').toBe(0);
+    }
+  });
 });

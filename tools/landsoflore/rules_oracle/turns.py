@@ -58,11 +58,14 @@ def main():
     if sys.argv[1:2] == ['items']:
         own = json.loads((HERE.parents[2] / 'build/lol-remake/r17/iteminf.json').read_text())
     # `magic`: fights in which the members also cast
-    magic = sys.argv[1:2] == ['magic']
+    # `spells`: the same, with the later spells in the list (`SPELLS=2,6`), their own drawing stubbed by name only
+    spells = sys.argv[1:2] == ['spells']
+    taught = [int(v) for v in os.environ.get('SPELLS', '2,6,5').split(',')]
+    magic = spells or sys.argv[1:2] == ['magic']
     # `flying`: fights in which things fly: monsters' ranged attacks, throws, script launches and function 117
     flying = sys.argv[1:2] == ['flying']
     fights = own is not None or magic or flying or sys.argv[1:2] == ['fights']
-    args = sys.argv[2 if sys.argv[1:2] in (['fights'], ['items'], ['magic'], ['flying']) else 1:]
+    args = sys.argv[2 if sys.argv[1:2] in (['fights'], ['items'], ['magic'], ['spells'], ['flying']) else 1:]
     worlds = int(args[0]) if args else (90 if flying else 300 if fights else 400)
     e = Emu()
     reached, states, effects, answers = Counter(), Counter(), Counter(), Counter()
@@ -86,9 +89,11 @@ def main():
         e.stub('0845:03d4', None, 1)
         e.stub(addr_of('2d5f:0075'), None, 4)
         e.stub(addr_of('2d56:0034'), None, 0)
-        e.stub(addr_of('2d1b:0043'), None, 0, note('timedEnd', lambda a: []))
+        if not spells:
+            e.stub(addr_of('2d1b:0043'), None, 0, note('timedEnd', lambda a: []))
         e.stub('067a:027f', None, 2, note('hitSound', lambda a: [a[0], a[1]]))
-        e.stub(addr_of('2d1b:0052'), None, 2, note('barrier', lambda a: []))
+        if not spells:
+            e.stub(addr_of('2d1b:0052'), None, 2, note('barrier', lambda a: []))
 
         def told(uc, a, size, ud):      # an item's script is being asked: who, which thing, which event
             sp = uc.reg_read(UC_X86_REG_SS) * 16 + uc.reg_read(UC_X86_REG_SP)
@@ -152,6 +157,40 @@ def main():
         for unit_call, at in (('2d83:0020', 0x35e), ('2d18:002a', 0x5b0)):
             a = addr_of(unit_call)[0] * 16 + at
             e.uc.hook_add(UC_HOOK_CODE, ticked, None, a, a)
+
+    if spells:
+        # what the spells' own routines draw with: screen, palettes and files. Only the calls that say what is shown are
+        # noted: the file asked for, and each run of an animation or fade (0845:0d5e)
+        for where in ('1ef2:001c', '1ef2:02c0', '0845:02c6', '0845:1430', '1dbc:0017', '231c:0008', '231c:0048', '203b:0203'):
+            e.stub(where, None, 1)
+        e.stub('067a:02c7', None, 0)
+        for where in ('2d46:0020', '2d46:0025'):
+            e.stub(addr_of(where), None, 0, lambda emu, a: BUF << 16)
+
+        def cstring(seg, ofs):
+            return bytes(e.uc.mem_read(seg * 16 + ofs, 16)).split(b'\0')[0].decode('latin1')
+
+        # (the two first spells use the same players; only the later spells' own units are noted here)
+        units = {addr_of(w)[0] for w in ('2d1b:0020', '2d28:0020', '2d4d:0020')}
+
+        def ours(emu):
+            sp = emu.uc.reg_read(UC_X86_REG_SS) * 16 + emu.uc.reg_read(UC_X86_REG_SP)
+            return struct.unpack('<H', emu.uc.mem_read(sp + 2, 2))[0] in units
+
+        def loaded(emu, a):
+            if ours(emu):
+                emu.drawn.append(['load', cstring(a[1], a[0]).lower()])
+            return (BUF << 16) | 0x5000
+        e.stub(addr_of('2dfd:0020'), None, 2, loaded)
+
+        def shown(emu, a):
+            if not ours(emu):
+                return
+            if a[0] or a[1]:        # an animation: frames to `to`, ticks a frame, place, whether it is taken away after
+                emu.drawn.append(['anim', a[2], a[3], a[4], a[5], a[6], a[14]])
+            else:                   # a fade of the palette over a number of ticks
+                emu.drawn.append(['fade', a[13]])
+        e.stub('0845:0d5e', None, 15, shown)
 
     for name, where in ROUTINES.items():
         s, o = addr(where)
@@ -508,11 +547,31 @@ def main():
         else:
             px, py, area, odds = world()
             made = party() if fights else {}
+            if spells:      # the palettes the light swaps, kept out of the way
+                e.poke('ds', 0x4bcc, struct.pack('<HH', 0x6000, BUF))
+                e.poke('ds', 0xadea, struct.pack('<HH', 0x6400, BUF))
+                e.poke('ds', 0x540e, struct.pack('<HH', 0x6800, BUF))
+                made['spells'] = 1
+                # the program's tables of these spells are written over with made-up numbers, so that no vector holds
+                # a number of the user's program: harm, dice, the light's time, sounds, frames of the pictures
+                w16 = lambda values: struct.pack(f'<{len(values)}H', *values)
+                e.poke('ds', 0x0b46, w16([rnd.randrange(1, 90) for _ in range(3)]))
+                e.poke('ds', 0x0b4e, [rnd.randrange(1, 120) for _ in range(4)])
+                e.poke('ds', 0x0b53, [rnd.randrange(1, 9) for _ in range(4)])
+                e.poke('ds', 0x0b58, [rnd.randrange(2, 30) for _ in range(4)])
+                e.poke('ds', 0x0b5d, [rnd.randrange(0, 60) for _ in range(4)])
+                e.poke('ds', 0x0c8a, w16([rnd.randrange(1, 200) for _ in range(4)]))
+                e.poke('ds', 0x0ff8, w16([rnd.randrange(1, 250) for _ in range(4)]))
+                for k in range(4):
+                    e.poke('ds', 0x0c70 + 4 * k, [rnd.randrange(1, 12), 0])
+                    e.poke('ds', 0x0c72 + 4 * k, w16([rnd.randrange(1, 200)]))
+                    e.poke('ds', 0x0fc4 + 10 * k, w16([rnd.randrange(30) for _ in range(4)] + [rnd.randrange(1, 200)]))
         if fights:
             made['members'] = sum(1 for m in range(4) if e.w(SEGS['fs'] * 16 + 0x362d + 0x82 * m) & 1)
         start = [p for p in e.inputs if p[0] != 'buf']
+        known = (taught + [0, 1] if spells else [0, 1])[:7]
         if magic:       # the two spells the first levels give, and the healing pictures taken as loaded
-            e.poke('ds', 0x81f2, [0, 1, 0xff, 0xff, 0xff, 0xff, 0xff])
+            e.poke('ds', 0x81f2, (known + [0xff] * 7)[:7])
             e.poke('ds', 0x0b0a, struct.pack('<H', 1))
             e.uc.mem_write(BUF * 16 + 0x5000, struct.pack('<6H', 0, 7, 0, 0, 32, 32))
             start = [p for p in e.inputs if p[0] != 'buf']
@@ -558,19 +617,39 @@ def main():
                 else:
                     arg, how = 7, [-1]
                 waiting = False
-            elif magic and arg == 4 and rnd.random() < 0.65:
+            elif magic and arg == 4 and rnd.random() < (0.75 if spells else 0.65):
                 arg = 6 if rnd.random() < 0.75 else 8
                 power, at = rnd.randrange(4), 0x362d + 0x82 * member
-                e.poke('ds', 0x7fd9, [rnd.randrange(2)])
+                line = rnd.randrange(2)
+                if spells:
+                    line = rnd.randrange(len(taught)) if rnd.random() < 0.85 else rnd.randrange(len(known))
+                    if rnd.random() < 0.7:
+                        face_a_monster()
+                e.poke('ds', 0x7fd9, [line])
                 e.poke('ds', 0x2f12, struct.pack('<H', 0x90 + 8 * power + rnd.randrange(8)))
-                e.poke('fs', at + 0x3d, struct.pack('<HH', rnd.choice([0, 3, 5, 12, 30, 70, 200]), rnd.choice([30, 80, 200])))
+                e.poke('fs', at + 0x3d, struct.pack('<HH', rnd.choice([0, 8, 15, 30, 80, 200, 200] if spells else [0, 3, 5, 12, 30, 70, 200]), rnd.choice([30, 80, 200])))
                 how = [member, power]
+                if spells:
+                    how.append(known[line])
                 if rnd.random() < 0.15:         # a mark that stops a spell stands on the block ahead
                     ahead = (e.w(DS * 16 + PARTY) + e.w(DS * 16 + 0x2236 + 2 * e.w(DS * 16 + DIR) % 8)) & 0x3ff
                     at9 = BLOCKS + 10 * ahead + 9
                     walled = (at9, bytes(e.uc.mem_read(DS * 16 + at9, 1)))
                     e.poke('ds', at9, [walled[1][0] | 0x10])
                 member = None
+            if spells and rnd.random() < 0.05:        # the dark level, and the two other levels the spells ask about
+                e.poke('ds', LEVEL, [rnd.choice([0x0b, 0x0b, 0x0b, 0x16, 0x1d, 2])])
+            if spells and rnd.random() < 0.08:        # a light about to go out
+                at = 0x362d + 0x82 * rnd.randrange(made['members'])
+                e.poke('fs', at + 0x7d, [8])
+                e.poke('fs', at + 0x78, [1])
+                e.poke('ds', 0x8080, [rnd.choice([0, 4, 4, 5]), 0])
+                arg = 2
+                member = how = None
+            if spells and arg == 4 and rnd.random() < 0.15:        # a blow at a mark on the square ahead
+                ahead = (e.w(DS * 16 + PARTY) + e.w(DS * 16 + 0x2236 + 2 * e.w(DS * 16 + DIR) % 8)) & 0x3ff
+                at9 = BLOCKS + 10 * ahead + 9
+                e.poke('ds', at9, [e.uc.mem_read(DS * 16 + at9, 1)[0] | 0x10])
             e.uc.mem_write(STACK * 16 + 0xc000, bytes(0x3000))
             run = (lambda: e.run('0ca0:06cb', [0x200, BUF], count=3000000)) if arg == 6 else (
                 lambda: e.run('0ca0:0662', [0x200, BUF], count=3000000)) if arg == 8 else (
@@ -621,6 +700,8 @@ def main():
                 parts += [(0x4dcc, 0x4e54), (0x8048, 0x804a), (0x7fb6, 0x7fb8)]
             if magic:
                 parts += [(0x23ba, 0x23bc), (0x4d78, 0x4d84), (0x81f2, 0x81f9)]
+            if spells:
+                parts += [(0x0b44, 0x0b46), (0x8080, 0x8082), (0x0c6e, 0x0c70), (0x0ff6, 0x0ff8), (0x2144, 0x2146), (0x7fb6, 0x7fb8)]
                 waiting = arg == 6 and any(c[0] == 'pick' for c in e.drawn)
             w = [c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)]
             step = dict(a=arg, i=[p for p in e.inputs if p[0] != 'buf'], w=w, c=e.drawn)
@@ -636,7 +717,7 @@ def main():
                     steps.append(step)
                     break
             steps.append(step)
-            if magic and t % 5 == 2:
+            if magic and not spells and t % 5 == 2:
                 # a script function of a thing's script, with made-up values
                 e.inputs, e.drawn = [], []
                 k, m = rnd.choice([97, 97, 171, 173, 173, 84, 167]), rnd.randrange(made['members'])
@@ -658,7 +739,7 @@ def main():
                 assert r is not None, (k, values)
                 w = [c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)]
                 steps.append(dict(a=11, h=[k, *values], r=r, i=pokes, w=w, c=e.drawn, lost=0))
-            if magic and t % 9 == 4:
+            if magic and not spells and t % 9 == 4:
                 # a spell is learnt into a made-up list (`2d86:0647`), and the strength buttons are closed (`0ca0:079a`)
                 e.inputs, e.drawn = [], []
                 known = rnd.sample(range(10), rnd.randrange(8))
@@ -680,7 +761,7 @@ def main():
                 steps.append(dict(a=9, h=[spell], i=pokes, w=w, c=e.drawn, lost=0))
                 e.poke('ds', 0x81f2, [0, 1, 0xff, 0xff, 0xff, 0xff, 0xff])
                 steps.append(dict(a=10, i=[['ds', 0x81f2, '0001ffffffffff']], w=[], c=[], lost=0))
-            if magic and t % 5 == 4:
+            if magic and not spells and t % 5 == 4:
                 # the thing in hand used on a member (`0ca0:04dc`), with the kind's flags made up
                 e.inputs, e.drawn = [], []
                 m = rnd.randrange(made['members'])
@@ -732,11 +813,21 @@ def main():
         print('item fights:', len(out), 'worlds,', sum(len(v['s']) for v in out), 'runs,', lost, 'without verdict;', 'clicks', sum(1 for v in out for s in v['s'] if s['a'] == 4))
         return
     if not start_file:
-        save('flying' if flying else 'magic' if magic else 'fights' if fights else 'turns', out, lost)
+        save('flying' if flying else 'spells' if spells else 'magic' if magic else 'fights' if fights else 'turns', out, lost)
     if flying:
         tally(out)
         print('worlds cut short, nobody\'s sum of harms (no verdict from there on):', dropped)
         print('flights', sorted(ends.items()))
+    if spells:
+        casts = [s for v in out for s in v['s'] if s['a'] == 6]
+        paid = [s for s in casts if any(c[0] in ('cry', 'load') for c in s['c'])]
+        print('casts by (spell, strength)', sorted(Counter((s['h'][2], s['h'][1]) for s in casts).items()))
+        print('came off', sorted(Counter((s['h'][2], s['h'][1]) for s in paid).items()))
+        print('monsters harmed or felled', sorted(Counter((s['h'][2], s['h'][1]) for s in paid if any(c[0] == 'fs' and 0x15fa <= c[1] < 0x1b5e for c in s['w'])).items()))
+        runs = [s for v in out for s in v['s']]
+        print('drawing calls', dict(Counter(c[0] + (':' + c[1] if c[0] == 'load' else '') for s in runs for c in s['c'] if c[0] in ('load', 'anim', 'fade'))),
+              'blows at ice', sum(1 for s in runs if s['a'] == 4 and any(c[0] == 'load' for c in s['c'])),
+              'lights out', sum(1 for s in runs if s['a'] == 2 and any(c[0] == 'fs' and c[1] > 0x362d for c in s['w']) and any(c[0] == 'ds' and c[1] == 0x8080 for c in s['w'])))
     if magic:
         casts = [(s, {c[0] for c in s['c']}) for v in out for s in v['s'] if s['a'] in (6, 7, 8)]
         print('strength buttons', sum(1 for s, _ in casts if s['a'] == 6), 'struck', sum(1 for s, k in casts if s['a'] == 6 and 'cry' in k),

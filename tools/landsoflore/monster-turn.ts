@@ -298,7 +298,7 @@ function wander(g: TurnMemory, at: number, far: Far, h: TurnHost): void {
 }
 
 /** `070c:05fa`: the fallen monster leaves the level */
-function fall(g: TurnMemory, at: number, far: Far, h: TurnHost): void {
+export function fall(g: TurnMemory, at: number, far: Far, h: TurnHost): void {
   setState(g, at, 14, far, h);
   dropCarried(g, at, h);
   h.redraw?.(blockOf(g, at));

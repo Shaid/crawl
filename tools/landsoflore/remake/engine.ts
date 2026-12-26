@@ -24,6 +24,7 @@ import { drawItems, drop, placeOf, pickAt, pickDraws, pickUp, placeInLevel, plac
 import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
 import { chosenSpell, closeList, itemFunction, learnSpell, magicButton, newList, pickMember, pickNone, spellTable, strengthButton, within, type MagicHost, type Spell } from '../magic.ts';
+import { breakIce, lightOut } from '../spells.ts';
 import { healTables, healTint, wsaHead, type PicCall } from '../spell-picture.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
 import { addMember, removeMember, startGoods, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
@@ -538,7 +539,9 @@ const SAVED: [number, number][] = [[L.blocks, 0x2800], [0x804c, 0x100], [L.party
   // the wall tables, and the decorations' slots, pictures and counts (a level script may load more)
   [0x531e, 0xf0], [0x5412, 0x640 + 0x48 * 64], [0x4b46, 4], [0x9bc, 6],
   // the cast under way and whose list is open (the list of spells and the line chosen lie in the parts above)
-  [0x4d78, 12], [0x23ba, 2]];
+  [0x4d78, 12], [0x23ba, 2],
+  // the light of the second spell on its level
+  [0x8080, 2]];
 
 const partyName = (s: LolState): Uint8Array => champions(s.world.exe)[Math.max(0, s.champion)]!;
 
@@ -572,12 +575,14 @@ function magic(s: LolState): MagicHost {
   const heads = ['SPARK1.WSA', 'SPARK2.WSA'].map(n => s.world.tims?.[n]);
   const out = (call: PicCall) => {
     if (s.spell?.tick !== s.tick) s.spell = { n: (s.spell?.n ?? 0) + 1, tick: s.tick, calls: [], panels: {} };
+    if (call[0] === 'sound') s.events.push({ type: 'sound', id: Number(call[1]) });
     if (call[0] === 'panel') s.spell.panels[s.spell.calls.length] = panels(s)[Number(call[1])]!;
     s.spell.calls.push(call);
   };
   return {
     picture: { out, heads: heads[0] && heads[1] ? [wsaHead(heads[0]), wsaHead(heads[1])] : null, tables: healTables(exe) },
     ...h, cry: h.cry!, spells: spellsOf(s.world.exe),
+    frames: name => { const file = s.world.tims?.[name.toUpperCase()]; return file ? wsaHead(file).count : 0; },
     message: id => magicLine(s, id, id === 0x4043 ? s.caster : -1),
     chosen: () => {}, levels: () => {}, restore: () => { s.pick = false; }, pick: () => { s.pick = true; },
     unported: () => note(s, 'This spell does not work in the remake yet.'),
@@ -847,7 +852,8 @@ function fighting(s: LolState): FlyHost {
     },
     attackScript: (m, item, target, wait) => itemScript(s, m, item, 0x400, target, wait),
     blockBlow: (block, member, item, target, wait) => runScript(s, block, 0x400, item, member, target, wait),
-    barrier: () => note(s, 'A wall of this kind cannot be struck yet.'),
+    barrier: () => breakIce(g, magic(s)),
+    timedEnd: () => lightOut(g, magic(s)),
   };
   return h;
 }
@@ -1326,7 +1332,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         { area: 'things on the floor, in the hand and in the inventory row', grade: 'harness', note: 'lists, drawing, picking up and putting down; which click area is tried first is read from the code' },
         { area: 'things in flight (thrown, shot, moved by scripts)', grade: 'harness', note: 'flight, what stops it, landing and who is struck; the click areas that throw are read from the code' },
         { area: 'the party\'s attack, death of monsters, experience', grade: 'harness', note: 'with made-up weapon scripts; the user\'s ITEM.INF is run in play but not compared; the click areas and the mark of a blow are read from the code' },
-        { area: 'magic', grade: 'harness', note: 'the panel\'s buttons, costs, the first two spells and the healing\'s choice; the other spells and every spell picture are not ported' },
+        { area: 'magic', grade: 'harness', note: 'the panel\'s buttons, costs, spells 0, 1, 2, 5, 6 and 7 and the healing\'s choice; other spells are not ported; spell pictures play but are not compared by pixels' },
         { area: 'shops, sound', grade: 'open' },
       ];
     },

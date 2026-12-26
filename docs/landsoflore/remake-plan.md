@@ -186,6 +186,18 @@ round for two or three; (3) one shared routine for the flying pictures, after wh
   a party that only stands and strikes falls once; the bot moves on instead. Whether the group can be killed there
   is not established (the harness stops after 200 steps). Next: a bot that draws them into a corridor.
 
+## Round 25: spells (2026-12-27)
+
+- Done: spells 2, 5, 6 and 7 with their pictures' calls (rules § 4.18); the mark spell 2 leaves and the blow that
+  breaks it; the light on level 11, saved. Wired: `npm run lol:extract` now carries their animations.
+- Order used: the level scripts teach only spells 0 and 1 directly; the others come from books among the things, and
+  the scripts place those for 2, 6 and 5 (in that order by level).
+- Left: spells 3 (`2d03`, 2,495 bytes), 4 (`2d15`, 1,107), 8 and 9 (`2d07`, 499; only things cast them in the scripts
+  read); the thing kinds that cast (their scripts run already, so each spell ported serves them); item-script functions
+  62, 158, 176; level 11's light and dark as a picture.
+- Harness: a new spell needs its unit in `units` in `turns.py`, its drawing callees stubbed, its tables made up, and
+  its words of the data segment added to the compared parts.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size

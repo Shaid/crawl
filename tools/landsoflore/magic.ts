@@ -3,13 +3,14 @@
  * cost (`0845:1280`, `122b`), the casting (`2d8a:002ad`), and the two spells the first levels give: the one a new
  * champion knows (`2d83:0000`, harm to what stands ahead) and the healing one (`2d18:0172`, with the choice of a
  * member, `2d8a:00c4`, `0184`, `00e3`). Compared with `MAIN.EXE` under Unicorn (`rules_oracle/turns.py magic`).
- * Their pictures are in `spell-picture.ts`. The pictures are in `spell-picture.ts`. The other spells are not ported.
+ * Their pictures are in `spell-picture.ts`. Later spells are in `spells.ts`; those not there yet say so.
  */
 import { reach } from './attack.ts';
 import { heal } from './camp.ts';
 import { healTables, sparkPicture, type Picture, type WsaHead } from './spell-picture.ts';
 import type { TurnMemory } from './monster-turn.ts';
-import { changePoints, endKinds, experience, harmOne, hurt, timed, type BlowHost } from './monster-blow.ts';
+import { changePoints, endKinds, experience, harmOne, hurt, timed } from './monster-blow.ts';
+import { spell2, spell5, spell6, type SpellHost } from './spells.ts';
 
 /** the party's memory, with the C library's dice (`0000:0a6a`) */
 export type Mem = TurnMemory & { rand(): number };
@@ -30,7 +31,7 @@ export function spellTable(exe: Uint8Array): Spell[] {
   });
 }
 
-export interface MagicHost extends BlowHost {
+export interface MagicHost extends Omit<SpellHost, 'picture'> {
   spells: Spell[];
   /** a line of the game's own, by its string number */
   message(id: number): void;
@@ -160,7 +161,11 @@ export function cast(g: Mem, caster: number, spell: number, power: number, h: Ma
   const who = s16(g.u16(CAST + 6)), strength = g.u16(CAST + 8);
   if (r.fn === 0) spark(g, who, strength, h);
   else if (r.fn === 1) { if (strength < 3) { h.message(0x4040); h.pick(); } else healing(g, -1, strength, h); }
-  else h.unported?.(spell);
+  else if (r.fn === 2) spell2(g, who, strength, h);
+  else if (r.fn === 5) spell5(g, who, strength, h);
+  else if (r.fn === 6) spell6(g, who, strength, h);
+  // (number 7 has no routine in the program's table: it is paid for and nothing happens)
+  else if (r.fn !== 7) h.unported?.(spell);
   return true;
 }
 
@@ -202,6 +207,7 @@ function spark(g: Mem, caster: number, power: number, h: MagicHost): void {
     if (struck) hurt(g, target, harmOne(g, caster, target, sparkHarm(g, power), 5, 2, h), caster, 2, 5, h);
     return { depth, struck };
   });
+  g.w16(0x7fb6, 1);
 }
 
 /** `2d18:0172`: healing, one member (`target`) or all (-1), over sixteen frames */

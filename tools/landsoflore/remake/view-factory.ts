@@ -262,7 +262,7 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   let before: Uint8Array | null = null, seen = -1, playing = 0, latest: LolView | null = null;
   const spellArt = (): SpellArt | null => {
     const a = wsaOf('SPARK1.WSA'), b = wsaOf('SPARK2.WSA'), heal = decos.shps['HEAL.SHP'], little = decos.shps['HEALI.SHP'];
-    return a && b && heal && little ? { sparks: [a, b], heal, small: little } : null;
+    return a && b && heal && little ? { sparks: [a, b], heal, small: little, file: n => wsaOf(n.toUpperCase()) } : null;
   };
   /** the screen's 256 colours, VGA 6-bit: the wall set's below 128, the play picture's from there (hyp) */
   const screenPalette = (set: Paint) => Array.from({ length: 768 }, (_, i) => (i < 384 && set.palette[i / 3 | 0] ? set.palette[i / 3 | 0]![i % 3]! >> 2 : text.palette[i]!));
@@ -279,14 +279,20 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
     const pixels = composeView(v, set, decos);
     for (let y = 0; y < H; y++) screen.set(pixels.subarray(y * W, (y + 1) * W), (AT.y + y) * SCREEN_W + AT.x);
   };
-  const show = (screen: Uint8Array, set: Paint) => {
+  const show = (screen: Uint8Array, set: Paint, tone = 0) => {
     const img = pc.createImageData(320, 200), k = ctx.canvas.width / 320;
     for (let i = 0; i < screen.length; i++) {
       const inView = i % 320 >= AT.x && i % 320 < AT.x + W && i < 320 * H;
       // the program has one palette: the wall set's below 128, the play picture's from there, wherever they are drawn
       // (a spell picture puts its own colours in the view and see-through colours on the panels)
       const n = screen[i]!;
-      img.data.set([...(n < 128 && (inView || n) ? set.palette[n] ?? [0, 0, 0] : colour(n)), 255], 4 * i);
+      let rgb = n < 128 && (inView || n) ? set.palette[n] ?? [0, 0, 0] : colour(n);
+      // a spell turns the colours below 128 to blue (`2d1b:015f`: no red, green the mean, blue twice it)
+      if (tone && n < 128) {
+        const mean = Math.trunc((rgb[0]! + rgb[1]! + rgb[2]!) / 3), to = [0, mean, Math.min(255, 2 * mean)];
+        rgb = rgb.map((c, k) => Math.round(c + (to[k]! - c) * tone));
+      }
+      img.data.set([...rgb, 255], 4 * i);
     }
     pc.putImageData(img, 0, 0);
     c.imageSmoothingEnabled = false;
@@ -304,7 +310,7 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
     let i = 0;
     const next = () => {
       const f = frames[i++]!;
-      show(f.screen, set);
+      show(f.screen, set, f.tone);
       if (i < frames.length) { playing = window.setTimeout(next, f.ticks * 1000 / 60); return; }
       playing = 0;
       draw(latest!);

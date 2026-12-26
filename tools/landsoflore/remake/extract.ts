@@ -87,8 +87,8 @@ const scenes = execFileSync('7z', ['l', '-ba', iso], { encoding: 'utf8' }).split
 ensureExtracted(iso, CACHE_DIR, scenes);
 const tims: Record<string, string> = {};
 for (const scene of scenes) for (const [name, data] of readPak(readFileSync(join(CACHE_DIR, scene)))) if (/\.(TIM|WSA|CPS)$/.test(name)) tims[name] = b64(data);
-// the thrown spell's two animations go with them
-for (const name of ['SPARK1.WSA', 'SPARK2.WSA']) tims[name] = b64(general.get(name)!);
+// the spells' animations go with them
+for (const name of ['SPARK1.WSA', 'SPARK2.WSA', 'SNOW.WSA', 'ICE.WSA', 'SHATTER.WSA', ...[1, 2, 3, 4].flatMap(n => [`MISTS${n}.WSA`, `LITNING${n}.WSA`])]) tims[name] = b64(general.get(name)!);
 writeFileSync(join(out, 'tim.json'), JSON.stringify(tims));
 const backdrop = (name: string) => {
   for (const p of [general, pak('STARTUP.PAK')]) { const f = p.get(name); if (f) return f; }

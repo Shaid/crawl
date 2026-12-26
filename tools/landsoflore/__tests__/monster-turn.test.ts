@@ -17,12 +17,13 @@ import { itemProperty, setHand, useOnMember, type HandHost } from '../inventory'
 import { memberField, setMemberField } from '../invpage';
 import { deleteItem } from '../inventory';
 import { flyingTimer, landThrown, launchNative, monsterShot, moveContents, throwHand, type FlyHost } from '../flying';
+import { breakIce, lightOut } from '../spells';
 import { closeList, itemFunction, learnSpell, magicButton, pickMember, pickNone, spellTable, strengthButton, type MagicHost } from '../magic';
 
 type Out = [string, ...number[]];
 type Poke = [string, number, string];
 interface Step { r?: number; m?: number; h?: number[]; a: number; i: Poke[]; w: Poke[]; c: Out[]; lost?: number }
-interface World { i: Poke[]; s: Step[]; /** fights: each kind of thing's script and type, and the made-up scripts */ kinds?: [number, number][]; code?: string; order?: number[]; /** things fly in this one */ flying?: number; flags?: number[] }
+interface World { i: Poke[]; s: Step[]; /** fights: each kind of thing's script and type, and the made-up scripts */ kinds?: [number, number][]; code?: string; order?: number[]; /** things fly in this one */ flying?: number; /** the later spells are cast in this one */ spells?: number; flags?: number[] }
 const EXE = join(__dirname, '../../../data/landsoflore/dosvga/MAIN.EXE');
 const read = (name: string) => JSON.parse(gunzipSync(readFileSync(join(__dirname, `../rules_oracle/vectors/${name}.json.gz`))).toString()) as World[];
 const all = read('turns'), fights = read('fights');
@@ -72,7 +73,7 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
     far: (seg, ofs) => exe[0x3800 + seg * 16 + ofs] ?? 0,
     attackScript: (m, item, target, wait) => tell(m, item, 0x400, target, wait),
     blockBlow: (block, member, item, target, wait) => { calls.push(['blockBlow', block, 0x400, member, item, target, wait & 0xffff]); },
-    barrier: () => { calls.push(['barrier']); },
+    barrier: () => { if (world.spells) breakIce(g, magic); else calls.push(['barrier']); },
     soundAt: (id, block) => { calls.push(['hitSound', id, block]); },
     levelGained: () => { calls.push(['cry', 0x76]); },
     kindByte: (kind, at) => (at === 3 || at === 4 ? (world.flags![kind]! >> (8 * (at - 3))) & 0xff : world.kinds![kind]![at === 0x0a ? 1 : 0]!),
@@ -90,7 +91,7 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
     memberItemScript: (m, item, event) => tell(m, item, event, 0, 0),
     // where things fly the records are really freed, so that the next launch takes the same one as the program
     deleteItem: item => { calls.push(['delete', item]); if (world.flying) deleteItem(g, item); },
-    timedEnd: () => { calls.push(['timedEnd']); },
+    timedEnd: () => { if (world.spells) lightOut(g, magic); else calls.push(['timedEnd']); },
     shot: (at, code, facing) => {
       if (world.flying) {
         // (code 1 and 4 leave a mark in the program's run; the call for help, 3, leaves none here)
@@ -106,6 +107,9 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
     spells: spellTable(exe), cry: host.cry!,
     message: (id: number) => { calls.push(['msg', id]); }, chosen: () => {}, levels: (m: number) => { calls.push(['levels', m]); },
     restore: () => {}, pick: () => { calls.push(['pick']); }, unported: () => { calls.push(['unported']); },
+    // the later spells' pictures: the calls the program makes too (the made-up animations have seven frames)
+    frames: () => 7,
+    picture: world.spells ? { out: (c: (string | number)[]) => { if (['load', 'anim', 'fade'].includes(c[0] as string)) calls.push(c as Out); }, heads: null, tables: { large: () => [], small: () => [] } } : undefined,
   });
   for (const [n, step] of world.s.entries()) {
     put(g, step.i);
@@ -214,6 +218,32 @@ describe.skipIf(!existsSync(EXE))('magic in fights', () => {
     ['walls that stop a spell', (g: LolRules) => { for (let w = 0; w < 0xf0; w++) g.ds[0x531e + w] ^= 1; }, 10],
   ] as const)('null control: %s differs', (_, twist, least) => {
     expect(casts.filter(w => play(exe(), w, twist, true, false, parts) >= 0).length).toBeGreaterThan(least);
+  });
+});
+
+describe.skipIf(!existsSync(EXE))('the later spells in fights', () => {
+  const exe = () => readFileSync(EXE);
+  const casts = read('spells');
+  // and the spell pictures' word, and the marks the light leaves
+  const parts: [number, number][] = [...DS_PARTS, [0x23ba, 0x23bc], [0x4d78, 0x4d84], [0x81f2, 0x81f9], [0x0b44, 0x0b46], [0x8080, 0x8082], [0x0c6e, 0x0c70], [0x0ff6, 0x0ff8], [0x2144, 0x2146], [0x7fb6, 0x7fb8]];
+  const bad = (twist?: (g: LolRules) => void) => casts.map((w, i) => [i, play(exe(), w, twist, true, false, parts)]).filter(([, n]) => n! >= 0);
+
+  it('equals the program run for run, with its calls for the pictures', () => {
+    const steps = casts.flatMap(w => w.s);
+    // casts that took their cost, by spell and strength: each must be there
+    for (const spell of [2, 5, 6]) for (let power = 0; power < 4; power++) {
+      expect(steps.filter(s => s.a === 6 && s.h![2] === spell && s.h![1] === power && s.c.some(c => c[0] === 'load' && String(c[1]) !== 'shatter.wsa')).length + (spell === 2 && power === 0 ? steps.filter(s => s.a === 6 && s.h![2] === 2 && s.h![1] === 0 && s.c.some(c => c[0] === 'cry' && Number(c[1]) === 0x47)).length : 0), `spell ${spell} strength ${power}`).toBeGreaterThan(15);
+    }
+    expect(steps.filter(s => s.a === 4 && s.c.some(c => c[0] === 'cry' && c[1] === 0xa6)).length).toBeGreaterThan(5);
+    expect(bad().slice(0, 8)).toEqual([]);
+  });
+
+  it.each([
+    ['another word of the second generator', (g: LolRules) => { g.ds[0x3e0d] ^= 0x10; }, 10],
+    ['another number in the tables of harm', (g: LolRules) => { for (let i = 0; i < 4; i++) { g.ds[0x0b46 + 2 * i] ^= 2; g.ds[0x0b53 + i] ^= 1; g.ds[0x0ff8 + 2 * i] ^= 2; g.ds[0x0c8a + 2 * i] ^= 2; } }, 20],
+    ['walls that stop a spell', (g: LolRules) => { for (let w = 0; w < 0xf0; w++) g.ds[0x531e + w] ^= 1; }, 10],
+  ] as const)('null control: %s differs', (_, twist, least) => {
+    expect(bad(twist).length).toBeGreaterThan(least);
   });
 });
 

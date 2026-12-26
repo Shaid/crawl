@@ -532,7 +532,7 @@ The spells' records are 28 bytes each in the program's own file at segment `27dd
 relocated `37dd`): name string, four magic costs, two unused words, four costs in hit points, two words, the routine's
 number and a flag. Ten records are filled. The port reads them from the user's file.
 
-Not ported: the other eight spells (spells 0 and 1 have their pictures, § 4.14), the lines the
+Not ported here: spells 3, 4, 8 and 9 (2, 5, 6 and 7 are in § 4.18; spells 0 and 1 have their pictures, § 4.14), the lines the
 program prints for blows and levels.
 
 ### 4.14 Spell pictures, a wall click, locked controls (2026-12-27)
@@ -630,6 +630,36 @@ shapes by the side it is seen from (the fourth side is the third mirrored) and t
 see-through, upside down). A thing no flight holds is not drawn. **Harness** by draw calls (75 flying draws of the
 990 floor cases; a turned flight differs in 20 of 225) and the upside-down blit by pixels (`blit.py`, 24 cases;
 drawn upright 22 differ). Seen once in the browser. Not compared with the running game.
+
+### 4.18 Spells 2, 5, 6 and 7 (2026-12-27, round 25; `tools/landsoflore/spells.ts`)
+
+Harness: `SPELLS=2,6,5 turns.py spells 150` (committed `vectors/spells.json.gz`): 150 made-up worlds, 7,965 runs,
+1,149 strength buttons, none without verdict. The spells' own tables in the data segment (harm, dice, the light's time,
+sounds, frames of the pictures) are written over with made-up numbers in each world, so the vectors hold none of the
+program's. Compared: the far segment, the listed parts of the data segment (with `0b44`, `0c6e`, `0ff6`, `2144`,
+`7fb6`, `8080`), and in order the sounds asked for, the block script calls, the animation file asked for, and every
+run of an animation or palette fade (`0845:0d5e`) with its frames, ticks, place and restore flag. Spell 2 took its cost
+at every strength (25 to 59 casts each), 5 and 6 too (21 to 39). Null controls (another generator word, other numbers
+in the harm tables, other walls) differ. 40 casts lit the dark level, 73 blows broke a mark.
+
+| Spell | Routine | What the program does | Grade |
+|---|---|---|---|
+| 2 | `2d1b:03a5` | on level 11 lights the level (timed effect of kind 8; word `8080` bit 4). Strengths 0 to 2: one size of harm, kind 3, to the monsters of the square ahead (`2d8a:0047`: only to the first if it is large, except on level 22). Strength 3: dice of harm to each (`2d1b:0843`), one that would die is taken away at once; a mark (bit 4 of the square's byte +9) is put on the square and broken again if one is left standing | harness |
+| 2 | `2d1b:0a2b` | the party's blow at a marked square breaks the mark instead of striking | harness |
+| 2 | `2d1b:078f` | the light goes out: word `8080` bit 4 off, on level 11 a palette fade | harness (the fade call); the palettes themselves are not compared and the light and dark of level 11 are not drawn by the remake |
+| 5 | `2d4d:0027` | one size of harm, kind 0x80, ahead, with the word `2144` up so nothing is redrawn; then its two runs of pictures | harness |
+| 6 | `2d28:0027` | its picture four times, then one size of harm, kind 5, ahead; leaves word `7fb6` set | harness |
+| 7 | none | the table has no routine: the cost is paid | code; cost and dispatch as for the others |
+
+Quirks kept: the block script of a monster taken away by spell 2 is told the next monster of the list, not that one.
+The first spell also leaves `7fb6` set (`2d83:03a4`); the port had missed it (found by these vectors, fixed).
+
+**Pictures as played** (`remake/spell-play.ts`): the calls above are compared; what draws them is ours and **code**:
+frames painted with the level's see-through tables over the screen as it was, the palette fade of spell 2 (colours
+below 128: no red, green the mean, blue twice it, from `2d1b:015f`), the per-frame hook of spell 6 (`2d28:0230`, a
+palette flicker and its sound) not ported, one sound at the start instead. Seen in the browser for spells 2 (strengths
+1 and 3), 5 and 6 (strength 3); colours looked right. Spell 6's picture runs over the edge of the view's opening; whether
+the game clips it is not compared. Nothing is compared with the running game.
 
 ## 5. Clocks
 

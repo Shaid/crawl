@@ -7,7 +7,8 @@ import { blitFrame, tintRect, tintTable, type PicCall } from '../spell-picture';
 import type { Wsa } from '../wsa';
 import type { LolView } from './engine';
 
-export interface SpellArt { sparks: [Wsa, Wsa]; heal: BlitShape[]; small: BlitShape[] }
+export interface SpellArt { sparks: [Wsa, Wsa]; heal: BlitShape[]; small: BlitShape[]; /** by file name, as a `load` call says it */ file?(name: string): Wsa | null | undefined }
+export interface SpellFrame { screen: Uint8Array; ticks: number; /** how far the view's colours are turned to blue, 0 to 1 */ tone?: number }
 export interface SpellStage {
   /** the screen before the cast, as colour numbers (not changed) */
   before: Uint8Array;
@@ -22,12 +23,15 @@ export interface SpellStage {
 const WHOLE: Window = { x: 0, y: 0, w: SCREEN_W / 8, h: SCREEN_H };
 
 /** the pictures of the list: the screen at every wait and the ticks (of 60 a second) it stays; the last is the end */
-export function spellFrames(spell: NonNullable<LolView['spell']>, art: SpellArt, stage: SpellStage): { screen: Uint8Array; ticks: number }[] {
+export function spellFrames(spell: NonNullable<LolView['spell']>, art: SpellArt, stage: SpellStage): SpellFrame[] {
   const front = stage.before.slice(), back = stage.before.slice(), kept = stage.before.slice();
   const page = (n: number) => (n === 0 ? front : back);
   const tint = tintTable(stage.palette, spell.tint.mul, spell.tint.add);
   const ghost = { rows: stage.tlc, zero: false };
-  const out: { screen: Uint8Array; ticks: number }[] = [];
+  const out: SpellFrame[] = [];
+  let loaded: Wsa | null | undefined, tone = 0, toneTo = 0;
+  // what an animation's frames are drawn over: the screen before the first of them (not the frame before)
+  let clean: Uint8Array | null = null;
   let current = front;
   const rect = (from: Uint8Array, x: number, y: number, w: number, h: number) => {
     const r = new Uint8Array(w * h);
@@ -37,10 +41,32 @@ export function spellFrames(spell: NonNullable<LolView['spell']>, art: SpellArt,
   spell.calls.forEach((call: PicCall, at) => {
     const [op, ...a] = call as [string, ...number[]];
     if (op === 'keep') kept.set(front);
-    else if (op === 'back') page(a[0]!).set(kept);
+    else if (op === 'back') { page(a[0]!).set(kept); clean = null; }
     else if (op === 'page') current = page(a[0]!);
-    else if (op === 'view') stage.view(front);
-    else if (op === 'wait') out.push({ screen: front.slice(), ticks: a[0]! });
+    else if (op === 'view') { stage.view(front); clean = null; }
+    else if (op === 'wait') out.push({ screen: front.slice(), ticks: a[0]!, tone });
+    else if (op === 'load') loaded = art.file?.(String(a[0]));
+    else if (op === 'tone') toneTo = String(a[0]) === 'blue' ? 1 : 0;
+    else if (op === 'fade') {
+      // the palette goes over in steps (the program's `2d1b:06f9`, by the timer)
+      const from = tone, ticks = a[0]!;
+      for (let t = 4; t <= ticks; t += 4) out.push({ screen: front.slice(), ticks: 4, tone: from + (toneTo - from) * (t / ticks) });
+      tone = toneTo;
+    } else if (op === 'anim') {
+      const [from, to, ticks, x, y, restore] = a as [number, number, number, number, number, number];
+      const w = loaded, under: Uint8Array = (clean ??= front.slice());
+      // (`0845:0d5e`: the first frame always; `to` is left out going up and is the last going down)
+      for (let f = from, up = from <= to; w;) {
+        const frame = w.frames[f % w.frames.length];
+        if (frame) {
+          front.set(under);
+          blitFrame(front, frame, w.width, w.height, x + w.x, y + w.y, stage.tlc);
+          out.push({ screen: front.slice(), ticks: Math.max(1, ticks), tone });
+        }
+        if (up ? ++f >= to : --f < to) break;
+      }
+      if (restore) front.set(under);
+    }
     else if (op === 'copy') {
       const [x, y, dx, dy, w, h, src, dst] = a as [number, number, number, number, number, number, number, number];
       const from = rect(page(src), x, y, w, h), to = page(dst);
@@ -62,6 +88,6 @@ export function spellFrames(spell: NonNullable<LolView['spell']>, art: SpellArt,
     } else if (op === 'tint') tintRect(back, rect(back, 0, 0, a[2]!, a[3]!), a[0]!, a[1]!, a[2]!, a[3]!, tint);
     else if (op === 'panel') { const p = spell.panels[at]; if (p) stage.panel(current, p); }
   });
-  out.push({ screen: front.slice(), ticks: 0 });
+  out.push({ screen: front.slice(), ticks: 0, tone });
   return out;
 }
