@@ -42,10 +42,32 @@ describe.skipIf(!existsSync(EXE))('mm3 sprite painter', () => {
   });
 });
 
+/** made-up draw lists through the program's `R+0x2398` (`rules_oracle/paint.py lists`) */
+describe('mm3 draw list painting', () => {
+  interface L { list: string; sheets: string[]; sha: string }
+  const lists = load('paintlists') as L[];
+  const bad = (forget = false) => lists.filter(v => {
+    const bytes = Buffer.from(v.list, 'base64');
+    const byte = (a: number) => bytes[a - g(LIST)] ?? 0;
+    const mem = { r8: byte, r16: (a: number) => (byte(a) << 8) | byte(a + 1), r32: (a: number) => ((byte(a) << 24) | (byte(a + 1) << 16) | (byte(a + 2) << 8) | byte(a + 3)) >>> 0 } as Mem;
+    let draws = drawList(mem);
+    // what a list without its empty headers would say: the same sheet as the item before
+    if (forget) draws = draws.map((d, i) => ({ ...d, again: d.sheet === draws[i - 1]?.sheet }));
+    const screen = new Uint8Array(64000);
+    paintView(screen, { palette: [], tables: '', files: { a: v.sheets[0]!, b: v.sheets[1]! } }, { series: '', night: false, draws, pictures: ['a', 'b'] });
+    return createHash('sha1').update(screen).digest('hex').slice(0, 16) !== v.sha;
+  }).length;
+  it('redraws the last cell only where the program does, empty headers counted', () => {
+    expect(lists.length).toBe(60);
+    expect(bad()).toBe(0);
+    expect(bad(true)).toBeGreaterThan(10);
+  });
+});
+
 /** the user's views, composed and painted by the program (`rules_oracle/paint.py views`): hashes only, never committed */
 const VIEWS = 'tools/mm3/rules_oracle/generated/paintviews.json';
 const SHEETS = 'public/assets/mm3/amiga/engine/sheets.json';
-interface Retail { pictures: string[]; objects: number[]; withObjects: number; series: string; night: number; marks: Record<string, number>; skyAt: number; list: string; sha: string }
+interface Retail { pictures: string[]; objects: number[]; withObjects: number; series: string; night: number; withMonsters: number; engaged: number; monsters: number[]; splats: number; marks: Record<string, number>; skyAt: number; list: string; sha: string }
 
 describe.skipIf(!existsSync(VIEWS) || !existsSync(SHEETS))("mm3 painter on the user's views", () => {
   it('paints what the program paints', () => {
@@ -57,11 +79,12 @@ describe.skipIf(!existsSync(VIEWS) || !existsSync(SHEETS))("mm3 painter on the u
       const byte = (a: number) => list[a - g(LIST)] ?? 0;
       const mem = { r8: byte, r16: (a: number) => (byte(a) << 8) | byte(a + 1), r32: (a: number) => ((byte(a) << 24) | (byte(a + 1) << 16) | (byte(a + 2) << 8) | byte(a + 3)) >>> 0 } as Mem;
       // the program's file addresses, named as the engine's marks
-      const marks = new Map<number, number>([...(v.objects ?? []).map((at, i): [number, number] => [at, sheetMark(0xc4a + 4 * i)]), ...Object.entries(v.marks).map(([d, at]): [number, number] => [at, sheetMark(Number(d))]), [v.skyAt, sheetMark(SHEET.sky)]]);
+      const marks = new Map<number, number>([...(v.objects ?? []).map((at, i): [number, number] => [at, sheetMark(0xc4a + 4 * i)]), ...Object.entries(v.marks).map(([d, at]): [number, number] => [at, sheetMark(Number(d))]), [v.skyAt, sheetMark(SHEET.sky)], ...v.monsters.map((at, i): [number, number] => [at, sheetMark(0xc5e + 4 * i)]), [v.splats, sheetMark(0xcaa)]]);
       const draws = drawList(mem).map(d => ({ ...d, sheet: marks.get(d.sheet) ?? 0 }));
       mirrored += draws.filter(d => d.flags & 1).length;
       const screen = new Uint8Array(64000).fill(255);
-      expect(paintView(screen, sheets, { series: v.series, night: v.night !== 0, draws, pictures: v.pictures })).toEqual([]);
+      // a picture the program's disk does not hold under the table's name is left out by both
+      expect(paintView(screen, sheets, { series: v.series, night: v.night !== 0, draws, pictures: v.pictures }).filter(d => d.sheet)).toEqual([]);
       if (screen.every(c => c === 255)) blank++;
       for (let i = 0; i < screen.length; i++) if (screen[i] === 255) screen[i] = 0;
       if (createHash('sha1').update(screen).digest('hex').slice(0, 16) !== v.sha) bad++;
@@ -69,6 +92,8 @@ describe.skipIf(!existsSync(VIEWS) || !existsSync(SHEETS))("mm3 painter on the u
     expect(views.length).toBeGreaterThan(300);
     expect(mirrored).toBeGreaterThan(100);
     expect(views.filter(v => v.withObjects > 0).length).toBeGreaterThan(200);
+    expect(views.filter(v => v.withMonsters > 0).length).toBeGreaterThan(400);
+    expect(views.filter(v => v.engaged > 0).length).toBeGreaterThan(100);
     expect({ bad, blank }).toEqual({ bad: 0, blank: 0 });
   });
 });

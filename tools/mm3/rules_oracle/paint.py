@@ -196,10 +196,10 @@ def views(path):
     p = Painter()
     e = p.e
     for name, d in V.VIEW_STUBS.items():
-        if name in ('groups', 'near', 'far'): continue          # the object routines run
+        if name in ('groups', 'views', 'near', 'far'): continue   # the object and monster routines run
         e.stub(V.jt(e, d), name, nargs=0, quiet=True)
     FILES = 0x800000                                     # their own block: the sets do not fit beside the screen
-    e.uc.mem_map(FILES, 0x200000)
+    e.uc.mem_map(FILES, 0x400000)
     where, at = {}, FILES
     for k, b in files.items():
         where[k] = at; e.uc.mem_write(at, b); at += (len(b) + 1) & ~1
@@ -218,10 +218,13 @@ def views(path):
             picks = list(bin_[at + 1:at + 6])
             objects = [tuple(struct.unpack('>bbb', bin_[i:i + 3])) for i in range(at + 6, len(bin_) - 2, 3)]
         names = [world['pictures'].get(str(v), '') for v in picks]
-        for turn in range(24):
+        monsters = [] if not bin_ else [tuple(bin_[i:i + 3]) for i in range(0, bin_.index(0xff), 3)]
+        mnames = [world['monsterPictures'].get(str(e.r8(e.g(-0x3e9b) + (mid - 1) * 3 + i)), '') for i in range(3)]
+        for turn in range(36):
             x, y, f = rnd.randrange(16), rnd.randrange(16), rnd.randrange(4)
-            if objects and turn % 3:                            # one to three steps short of an object, facing it
-                ox, oy, _ = rnd.choice(objects)
+            things = [(o[0], o[1]) for o in (objects if turn % 2 else []) or monsters or objects]
+            if things and turn % 3:                             # up to three steps short of an object or monster, facing it
+                ox, oy = rnd.choice(things)
                 dx, dy = ((0, 1), (0, -1), (1, 0), (-1, 0))[f]
                 back = rnd.randrange(4)
                 x, y = (ox - dx * back) & 15, (oy - dy * back) & 15
@@ -233,6 +236,17 @@ def views(path):
             e.w16(e.g(-0x1324), 1)
             e.w32(e.g(0xdca), 0)
             for i in range(8): e.w8(e.g(0x21e8) + i, 0)
+            e.w8(e.g(0x1f72), len(monsters))
+            for i, (mx, my, b) in enumerate(monsters):
+                slot, kind = b & 3, (b >> 2) + 0x28 if b >> 2 else e.r8(e.g(-0x3e9b) + (mid - 1) * 3 + (b & 3))
+                for d, v in ((0xf42, mx), (0xdee, my), (0x11ea, slot), (0x173a, kind), (0x1096, rnd.randrange(max(1, e.r8(e.g(-0x4210) + kind)))), (0x188e, 0), (0x133e, 0)):
+                    e.w16(e.g(d) + 2 * i, v & 0xffff)
+            for i, name in enumerate(mnames): e.w32(e.g(0xc5e) + 4 * i, where.get(name, 0))
+            e.w32(e.g(0xcaa), where['charpow.icn'])
+            for d in (-0x332b, -0x332a, -0x3329): e.w8(e.g(d), rnd.randrange(12))
+            for k in range(12):                                 # some of the hits and misses showing
+                e.w8(e.g(0x1e8c) + k, rnd.choice((0, 0, 3))); e.w8(e.g(0x713c) + k, rnd.choice((0, 1, 2))); e.w8(e.g(0x1e98) + k, rnd.choice((0, 1, 2)))
+            for d in (0x7124, 0x7126, 0x7128, 0x710c, 0x710e, 0x7110): e.w16(e.g(d), rnd.choice((0, 1, 2)))
             e.w8(e.g(0x3344), len(objects))
             for i, (ox, oy, kind) in enumerate(objects):
                 rec_at = e.g(-0x1042) + 12 * i
@@ -252,16 +266,52 @@ def views(path):
                 skipped += 1; continue
             lst = bytes(e.uc.mem_read(e.g(0x21fe), 0x900))
             shown = sum(1 for d in list(range(0x3265, 0x3270)) + [-0x1044] if e.r8(e.g(d)))
-            out.append({'pictures': names, 'objects': [where.get(n, 0) for n in names], 'withObjects': shown, 'map': mid, 'x': x, 'y': y, 'f': f, 'night': night, 'series': s,
+            seen = sum(1 for d in list(range(0x324e, 0x3265)) + [0x1f73, -0x1ba, -0x1b9] if e.r8(e.g(d)))
+            near = sum(1 for d in (0x1f73, -0x1ba, -0x1b9) if e.r8(e.g(d)))
+            out.append({'withMonsters': seen, 'engaged': near, 'monsters': [where.get(n, 0) for n in mnames], 'splats': where['charpow.icn'],
+                        'pictures': names + mnames, 'objects': [where.get(n, 0) for n in names], 'withObjects': shown, 'map': mid, 'x': x, 'y': y, 'f': f, 'night': night, 'series': s,
                         'marks': {str(d): where[f'{s}wl{n}.vga'] for n, d in zip((1, 2, 3, 4), V.SHEETS)},
                         'skyAt': where['night.vga' if night else 'day.vga'], 'list': base64.b64encode(lst).decode(),
                         'sha': hashlib.sha1(p.screen()).hexdigest()[:16]})
     json.dump(out, open(path, 'w'), separators=(',', ':'))
-    print('views', len(out), 'with objects', sum(1 for v in out if v['withObjects']), 'no verdict', skipped)
+    print('views', len(out), 'with objects', sum(1 for v in out if v['withObjects']), 'with monsters', sum(1 for v in out if v['withMonsters']),
+          'engaged', sum(1 for v in out if v['engaged']), 'no verdict', skipped)
+
+def lists(path, n):
+    """made-up draw lists through R+0x2398: two made-up sheets, headers with no, one or two items, and the reuse bit"""
+    from emu import A4V
+    rnd, out = random.Random(2398), []
+    p = Painter(); e = p.e
+    marks = (0x00aa0c4a, 0x00aa0c4e)                      # the engine's names for two object pictures
+    at = (SHEET, SHEET + 0x8000)
+    while len(out) < n:
+        sheets = [sheet(rnd, [(cell(rnd, rnd.randrange(8), rnd.randrange(8), rnd.randrange(8, 33), rnd.randrange(17, 49), 'rle'), None) for _ in range(3)]) for _ in range(2)]
+        mine, theirs, drawn, last = bytearray(), bytearray(), 0, 0
+        for _ in range(rnd.randrange(3, 9)):
+            k = last if rnd.random() < .6 else 1 - last
+            last = k
+            mine += struct.pack('>HI', 0xffff, marks[k]); theirs += struct.pack('>HI', 0xffff, at[k])
+            for _ in range(rnd.choice((0, 0, 1, 1, 2))):
+                flags = (0x80 if drawn and rnd.random() < .7 else 0)
+                item = struct.pack('>hhHH', rnd.randrange(16, 140), rnd.randrange(16, 90), flags, rnd.randrange(3))
+                mine += item; theirs += item; drawn += 1
+        end = struct.pack('>HI', 0xffff, 0)
+        mine += end; theirs += end
+        for a, b in zip(at, sheets): e.uc.mem_write(a, b)
+        e.uc.mem_write(e.g(0x21fe), bytes(theirs))
+        p.clear(0)
+        e.uc.mem_write(DATA_BASE + 0x1426, bytes(4)); e.uc.mem_write(DATA_BASE + 0x1486, bytes(1))
+        e.call(CODE_BASE + 0x2398, ((A4V + 0x21fe, 4), (BITMAP, 4)), max_insn=20_000_000)
+        out.append({'list': base64.b64encode(mine).decode(), 'sheets': [base64.b64encode(s).decode() for s in sheets], 'sha': hashlib.sha1(p.screen()).hexdigest()[:16]})
+    with gzip.GzipFile(path, 'w', mtime=0) as f:
+        f.write(json.dumps(out, separators=(',', ':')).encode())
+    print('lists', len(out))
 
 def main():
     cmd = sys.argv[1]
     n = int(sys.argv[sys.argv.index('--n') + 1]) if '--n' in sys.argv else 600
+    if cmd == 'lists':
+        lists(sys.argv[2], n); return
     if cmd == 'views':
         views(sys.argv[2]); return
     if cmd == 'subset':

@@ -63,6 +63,9 @@ done
 # pass 10 (the sprite painter, pixels)
 .venv/bin/python paint.py cases generated/paint.json --n 700
 .venv/bin/python paint.py subset generated/paint.json vectors/paint.json.gz --n 700
-# pass 11 (the indoor view with objects in it; replaces pass 7's view unit)
-.venv/bin/python rules10.py generated/objview.json --n 1500
+.venv/bin/python paint.py lists vectors/paintlists.json.gz --n 60
+# pass 11 (the indoor view with objects and monsters in it; replaces pass 7's view unit) and the monsters' movement
+.venv/bin/python rules10.py generated/objview.json --n 2000
 .venv/bin/python rules10.py subset generated/objview.json vectors/objview.json.gz --n 200
+.venv/bin/python rules11.py generated/mmove.json --n 3000
+.venv/bin/python rules11.py subset generated/mmove.json vectors/mmove.json.gz --n 300

@@ -4,10 +4,11 @@
  * draw list at A4+0x21FE; `drawList` reads it back the way the blitter `R+0x2398` does. Verified under Unicorn
  * (rules_oracle/rules7.py, __tests__/walk.test.ts). The decision tables are generated (`view-tables.ts`).
  *
- * Objects are in `objects.ts`. Not ported: monsters, spell effects in the view and the outdoor view.
+ * Objects are in `objects.ts`, monsters in `monsters-view.ts`. Not ported: spell effects in the view and the outdoor view.
  */
 import { g, type Mem } from './rules-mem';
-import { objectLayer, objectsSeen, stepFrames, FAR, MID, NEAR, HERE, type Writer } from './objects';
+import { objectLayer, objectsSeen, stepFrames, FAR, MID, NEAR, HERE, type Spot, type Writer } from './objects';
+import { monsterLayer, monstersSeen, FAR_MONSTERS, MID_MONSTERS, NEAR_MONSTERS, HERE_MONSTERS, type MonsterSpot } from './monsters-view';
 import { cellAt, wallAt, BLOCK, MAZE, W } from './walk';
 import { GROUND, MIDDLE, SAMPLES, WALLS_FAR, WALLS_NEAR, type Graph, type Item } from './view-tables';
 
@@ -68,7 +69,13 @@ class List implements Writer {
   }
 }
 
-/** `OV4+0x3314` without monsters or effects: animation counters, the sky and floor, the scenery, the walls and the objects between them */
+/** one of the four layers between the walls: its objects, then its monsters */
+function layer(m: Mem, list: Writer, objects: readonly Spot[], monsters: readonly MonsterSpot[]) {
+  objectLayer(m, list, objects);
+  monsterLayer(m, list, monsters);
+}
+
+/** `OV4+0x3314` without spell effects: animation counters, the sky and floor, the scenery, the walls and what stands between them */
 export function composeIndoor(m: Mem, o: ViewOpts = {}): void {
   stepFrames(m);
   for (let i = 0; i < 8; i++) m.w8(g(0x333a + i), u8(m, 0x21e8 + i) - 1);
@@ -81,16 +88,16 @@ export function composeIndoor(m: Mem, o: ViewOpts = {}): void {
   m.w32(g(0x220e), m.r32(g(SHEET.wall4)));
   const list = new List(m, o);
   list.run(GROUND);
-  objectLayer(m, list, FAR);
+  layer(m, list, FAR, FAR_MONSTERS);
   list.sheet(SHEET.wall3);
   list.run(MIDDLE);
-  objectLayer(m, list, MID);
+  layer(m, list, MID, MID_MONSTERS);
   list.sheet(SHEET.wall2);
   list.run(WALLS_FAR);
-  objectLayer(m, list, NEAR);
+  layer(m, list, NEAR, NEAR_MONSTERS);
   list.sheet(SHEET.wall1);
   list.run(WALLS_NEAR);
-  objectLayer(m, list, [HERE]);
+  layer(m, list, [HERE], HERE_MONSTERS);
   list.word(0xffff); list.word(0); list.word(0);
 }
 
@@ -98,27 +105,31 @@ export function composeIndoor(m: Mem, o: ViewOpts = {}): void {
 export function redrawIndoor(m: Mem, o: ViewOpts = {}): void {
   sampleView(m, o);
   objectsSeen(m);
+  monstersSeen(m);
   composeIndoor(m, o);
 }
 
 /** `first` marks the item straight after a sheet header */
-export interface Draw { sheet: number; x: number; y: number; flags: number; frame: number; first?: boolean }
+/** `again`: the header over this item names the same sheet as the header before it (`R+0x23CE`), empty headers counted */
+export interface Draw { sheet: number; x: number; y: number; flags: number; frame: number; again?: boolean }
 /**
  * The list as the blitter reads it. A header is a marker word, then a sheet pointer (0 = the end of the list). Straight
  * after a header only 0xFFFF starts the next header; after a drawn item any negative word does.
  */
 export function drawList(m: Mem): Draw[] {
   const out: Draw[] = [];
-  let at = LIST, sheet = 0, fresh = false;
+  let at = LIST, sheet = 0, fresh = false, again = false;
   for (let n = 0; n < 2000; n++) {
     const first = m.r16(g(at));
     if (fresh ? first === 0xffff : (first & 0x8000) !== 0) {
-      sheet = m.r32(g(at + 2)); at += 6;
-      if (!sheet) return out;
+      const next = m.r32(g(at + 2)); at += 6;
+      if (!next) return out;
+      again = next === sheet;
+      sheet = next;
       fresh = true;
       continue;
     }
-    out.push({ sheet, x: s16(first), y: s16(m.r16(g(at + 2))), flags: m.r16(g(at + 4)), frame: m.r16(g(at + 6)), ...(fresh ? { first: true } : {}) });
+    out.push({ sheet, x: s16(first), y: s16(m.r16(g(at + 2))), flags: m.r16(g(at + 4)), frame: m.r16(g(at + 6)), ...(again ? { again } : {}) });
     fresh = false;
     at += 8;
   }

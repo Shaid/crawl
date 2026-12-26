@@ -336,7 +336,7 @@ height, width (words) and its planes: a mask plane, then five colour planes.
 | high byte 0..3 | run-length planes (a count of words to copy, or its complement to skip, 0xFFFF ends; the overlay goes on top), drawn at full, 3/4, 1/2 or 1/4 size. 3/4 keeps three rows of four and packs four bytes into three through tables in the data segment (`+0xE20`..), 1/2 keeps every other row (`+0xD20`), 1/4 every fourth (`+0x920`..) |
 | low bit 0 | mirrored: rows reversed, then moved left by (row bytes x 8 - full width), also when shrunk |
 | low bits 0..6, any | clipped to columns 8..223; rows are never clipped |
-| low bit 7 | after a second header for the same file: draw the cell prepared last |
+| low bit 7 | when this header names the same file as the one before it (a header with no item under it counts, e.g. a splat with nothing showing): draw the cell prepared last |
 
 Grade: **harness** by pixels (`rules_oracle/paint.py`, `paint.ts`, `__tests__/paint.test.ts`): 700 made-up sprites in
 all six modes, and 480 views of the user's indoor maps (walls and sky only, compared by hash, never committed). The
@@ -370,3 +370,55 @@ Grade: **harness**, 1,500 made-up views (200 committed, `rules_oracle/rules10.py
 the same vectors replace the earlier object-less view vectors), and the user's maps painted by pixels (section 24;
 hashes only). The remake plays the composer's redraws as the animation; how often the program redraws when idle is not
 known (ours: 5 a second).
+
+## 26. Monsters in the view and their movement (2026-12-27)
+
+**Seen and engaged, `OV4+0x8AEE`** (`tools/mm3/monsters-view.ts`, tables generated into `monster-tables.ts`; harness).
+Flags `A4+0x324E..0x3264`, `A4-0x1BA`, `A4-0x1B9`, `A4+0x1F73` are cleared, then every monster (count `A4+0x1F72`) is
+tested against 12 cells (entries of the offset tables `A4-0x25E4` x / `A4-0x252C` y). A cell with view flags that open
+it marks the monster seen (`A4+0x133E[i] = 1`) and gives it the first free of up to three slots (flag = index + 1).
+The first entry is the party's own cell: its slots `A4+0x1F73`, `-0x1BA`, `-0x1B9` are the engaged monsters A, B, C.
+
+**Drawing** (the four monster parts of `OV4+0x10922`, `+0x11754`, `+0x11FF2`, `+0x126E2`; harness). Each occupied slot
+adds one item from picture slot `A4+0xC5E[A4+0x11EA[i]]`: frame `A4-0x3328[A4+0x1096[i]]`, position by slot (some
+slots move when a neighbour is taken). Kinds with `u8 A4-0x3D93[type]` also bob by `A4-0x334F` / `-0x333D` indexed by
+the counters `A4-0x332B/-0x332A/-0x3329`. A splat counter `A4+0x1E8C+n` adds a miss (`A4+0x713C+n`) and a hit
+(`A4+0x1E98+n`) picture from `charpow.icn` (`A4+0xCAA`) and counts down. Monster pictures are `<name>.mon` by the
+three numbers of the map in `A4-0x3E9B` through the pointer table `A4-0x4D2E`.
+One name in that table (picture number 41, maps 5, 27, 54) matches no file of the archive: **open**.
+
+**Movement, `CODE+0x98CA`** (`tools/mm3/monsters-move.ts`; harness). Seen monsters in the 7 by 7 cells around the
+party take one step towards it, in two passes: facing north or east tries the diagonal table first, south or west the
+straight one. A cell holds monsters of total size below 4 (`A4-0x5628[type]`); held ones stay. The wall test
+`OV4+0x3DA` starts its block search at block 0. A kind with `u8 A4-0x5C34[type]` in line with the party calls
+`CODE+0xC522(type, x, y)` (a shot): **not ported**, returned as a list.
+
+The main loop runs it after a map load; after a party step `OV4+0x108EC` sets `A4-0x32E0 = 3` and the third redraw of
+the sampler runs it (code). The engine runs it once right after the step.
+
+**Verification.** 2,000 made-up views with objects and monsters (200 committed): 0 differences. 3,000 made-up
+movement cases (300 committed): 0 differences, shots included. Null controls (no monsters, animation offsets changed,
+no walls, every monster too big, facing reversed) differ.
+
+## 27. The battle command dispatcher `R+0x115F0..0x119BE` (2026-12-27, code)
+
+`jt -0x7F0E` returns a code; the chain from `R+0x118C6` dispatches it. Read from the targets, not run.
+
+| Code (key) | Target | Command |
+|---|---|---|
+| 0, 70 `F` | `R+0x11D2C` | fight: the member's quick action (`+0x7C`): melee `OV4+0x13282` or cast |
+| 1, 67 `C` | `OV8+0x252E`, then `F_C166` | cast (rules harnessed) |
+| 2, 65 `A` | `OV4+0x13282` mode 0 | attack (harnessed) |
+| 3, 85 `U` | `OV7+0x0F1C` | use an item (picker, code only) |
+| 4, 82 `R` | `R+0x11ECC` | run (harnessed) |
+| 5, 66 `B` | `R+0x11F28` | block: sets `A4+0x1F76[member]` |
+| 6, 79 `O` | `R+0x1235C` | choose the quick action (hyp) |
+| 7, 73 `I` | `OV4+0xBE26` | information (date and time) |
+| 8, 81 `Q` | `R+0xA698` | quick reference |
+| 9 | `OV4+0xB90C` | character page (hyp) |
+| 10-18, 49-51 `1`-`3` | | choose the target monster (`A4-0x3F2B`, `A4+0x715C`) |
+| 201-208 | `OV7+0x0A96` | open member n (F1-F8, hyp) |
+| 240, 241 | | turn left / right |
+
+After a command `R+0x12150` says whether the round is over. `R+0x11B6E` writes the panel naming the engaged monsters.
+

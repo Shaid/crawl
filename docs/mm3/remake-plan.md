@@ -45,24 +45,33 @@ monster lists (`+0x8AEE`, `+0x126E2`).
 
 Objects are placed, drawn and animated as the program does it (`objects.ts`, `amiga/game-rules.md` 25). Next: monsters.
 
+## Round 6 (2026-12-27): monsters seen, drawn and walking
+
+Ported and compared (game-rules section 26): the places and engaged count `+0x8AEE`, the monster parts of the four
+layers with splats, `.mon` pictures in the extract, movement `R+0x98CA` with its wall test. In the shell the monsters
+of an indoor map are drawn and come to the party after a step; the first arrival is said once and the party walks on.
+Outdoor maps: nothing is drawn and nobody moves. Command dispatcher traced (section 27).
+
 ## Before a first fight can be played
 
 | Piece | State |
 |---|---|
 | Monsters placed by the loader, held states, timers | harness, wired |
-| Monsters seen: places in the view, engaged count `+0x8AEE` | not ported (about 3.3 KB of code) |
-| Monsters drawn: their parts of the four layers, attack frames, hit splats, `.mon` pictures | not ported; the painter is done |
-| Monster movement `R+0x98CA` | not read |
+| Monsters seen: places in the view, engaged count `+0x8AEE` | harness, wired |
+| Monsters drawn: four layers, animation, `.mon` pictures | harness, wired |
+| Attack poses and hit splats | drawing harnessed; nothing sets their counters until fights are wired |
+| Monster movement `R+0x98CA` | harness, wired (indoors) |
+| Monsters' shots `R+0xC522` / `+0xC5FA`, missiles in the view (`A4+0x21E8`) | not ported; a shot does nothing |
 | Turn order, round loop, monster's turn, damage both ways, kill rewards, loot, XP, run | harness, not wired |
-| The player's battle command input and its dispatch (attack, shoot, cast, use, block, run) | not ported (attack, cast and run rules are) |
+| The player's battle command dispatch | traced (code); not ported |
+| Item use, quick action, block in battle | read only / not ported |
 | Spells in battle | 75 of 77 handlers harnessed, not wired; the spell choosing screen not ported |
-| Battle messages, monster names and health colours on screen | not ported |
-| Party dead, fight won, what follows | partly harnessed (wipe check), screens not ported |
+| Battle panel: monster names, health colours, messages | not ported |
+| Party dead, fight won, what follows | wipe check only; screens not ported |
 
 ## Missing, in the order of rounds
 
-3. **The view's contents and the outdoor view**: pictures of the objects and monsters the loader places, their
-   draw loops in `OV4+0x3314`, the outdoor composer `OV4+0x5068`, the game's screen frame and party strip.
+3. **The rest of the view**: the outdoor composer `OV4+0x5068`, the game's screen frame and party strip.
 4. **Battle**: the round loop, turn order, monster turn and damage are harnessed; missing are the player's command
    input, the menus and the drawing.
 5. **Services**: inn, training, temple, shops, bank, camp/rest, the character page, spells and items.
@@ -70,8 +79,7 @@ Objects are placed, drawn and animated as the program does it (`objects.ts`, `am
 
 ## Risks
 
-- The outdoor composer and the monster draw loops are large; the decision-graph generator used for the indoor tables
-  may not fit them.
+- The outdoor composer is large; the decision-graph generator used for the indoor tables may not fit it.
 - The draw list's blit modes (flag bits 0x8000 / 0x4000) are understood only as far as the indoor view needs.
 - Events reach into most services, so named stubs remain; list every host call the port makes against what
   the engine answers.

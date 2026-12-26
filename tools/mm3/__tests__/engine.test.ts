@@ -57,6 +57,18 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     expect(place()).toBe(before);
   });
 
+  it('lets a monster walk up to the party, says so once, and lets the party go on', () => {
+    const st = engine.newGame(world() as never, 1), { x, y } = engine.view(st);
+    const m = st.m, word = (base: number, i: number, v: number) => m.w16(g(base) + 2 * i, v);
+    // the start map's monsters are put aside for one made-up one behind the party's square
+    m.w8(g(0x1f72), 1);
+    for (const [base, v] of [[0xf42, x - 1], [0xdee, y], [0x11ea, 0], [0x1096, 0], [0x188e, 0], [0x133e, 1], [0x1492, 1], [0x173a, 1]] as const) word(base, 0, v);
+    for (const [wx, facing] of [[x - 1, 1], [x, 1], [x, 3], [x + 1, 3]] as const) setWall(m, wx, y, facing, 0);
+    const events = [] as ReturnType<typeof engine.step>;
+    for (let i = 0; i < 6; i++) events.push(...engine.step(st, [{ kind: 'move', code: i % 2 ? MOVE.back : MOVE.forward }]));
+    expect(events.filter(e => e.type === 'message' && /reached the party/.test(e.text)).length).toBe(1);
+  });
+
   it('wanders, saves and restores to the same play', () => {
     const w = world() as never;
     const sheets = JSON.parse(readFileSync(`${ASSETS}/sheets.json`, 'utf8')) as SheetsJson;

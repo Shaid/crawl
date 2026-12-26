@@ -23,6 +23,9 @@ function file(sheets: SheetsJson, name: string): Uint8Array | null {
 export function sheetName(mark: number, v: Pick<Mm3View, 'series' | 'night' | 'pictures'>): string | null {
   const object = [0, 1, 2, 3, 4].find(i => sheetMark(0xc4a + 4 * i) === mark);
   if (object !== undefined) return v.pictures[object] || null;
+  const monster = [0, 1, 2].find(i => sheetMark(0xc5e + 4 * i) === mark);
+  if (monster !== undefined) return v.pictures[5 + monster] || null;
+  if (mark === sheetMark(0xcaa)) return 'charpow.icn';
   if (mark === sheetMark(SHEET.sky)) return v.night ? 'night.vga' : 'day.vga';
   const n = [SHEET.wall1, SHEET.wall2, SHEET.wall3, SHEET.wall4].findIndex(s => sheetMark(s) === mark);
   return n < 0 ? null : `${v.series}wl${n + 1}.vga`;
@@ -32,13 +35,11 @@ export function sheetName(mark: number, v: Pick<Mm3View, 'series' | 'night' | 'p
 export function paintView(screen: Uint8Array, sheets: SheetsJson, v: Pick<Mm3View, 'series' | 'night' | 'draws' | 'pictures'>): Draw[] {
   const missed: Draw[] = [], data = bytesOf(sheets.tables);
   // an item with flag bit 7 after a second run of the same file draws the cell prepared before it
-  let sheet = 0, same = false, last: Cell | null = null;
+  let last: Cell | null = null;
   for (const d of v.draws) {
-    if (d.sheet !== sheet) { same = false; sheet = d.sheet; }
-    else if (d.first) same = true;
     const name = sheetName(d.sheet, v), bytes = name ? file(sheets, name) : null;
     if (!bytes) { missed.push(d); continue; }
-    const cell: Cell | null = same && d.flags & 0x80 ? last : prepare(bytes, d.frame, d.flags, data);
+    const cell: Cell | null = d.again && d.flags & 0x80 ? last : prepare(bytes, d.frame, d.flags, data);
     if (!cell) continue;
     last = cell;
     paintCell(screen, cell, d.x, d.y, d.flags);

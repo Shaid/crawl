@@ -1,7 +1,7 @@
 /**
  * The objects in the indoor view: where each one is seen (`OV4+0x8460`), its place in the draw list (the object parts of
  * the four layers `OV4+0x10922`, `+0x11754`, `+0x11FF2`, `+0x126E2`) and the animation counters the composer steps.
- * Verified under Unicorn (rules_oracle/rules10.py, __tests__/objects.test.ts). The layers' monsters are not ported.
+ * Verified under Unicorn (rules_oracle/rules10.py, __tests__/objects.test.ts). The layers' monsters follow their objects (`monsters-view.ts`).
  */
 import { g, type Mem } from './rules-mem';
 import { PLACES, type Place } from './object-tables';
@@ -57,7 +57,6 @@ export function objectLayer(m: Mem, list: Writer, spots: readonly Spot[]): void 
     list.word(u8(m, -0x331d + m.r16(rec + 6)));
     m.w16(g(-0x35a8), 0x80);
   }
-  m.w16(g(-0x35a8), 0);
 }
 
 /** the composer's first loops: every object's picture, and every free monster's, moves on one frame */
