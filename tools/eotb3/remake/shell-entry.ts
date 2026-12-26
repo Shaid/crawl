@@ -15,7 +15,7 @@ export const eotb3Entry: EngineEntry = {
     return makeEotb3Engine(j ? parsePack(j) : null);
   },
   hints: {
-    help: 'Play with the mouse, as on DOS. The menu\'s "Continue the Quest" lists the saved games; the first is the ready-made party. No sound, no introduction, no party creation yet.',
+    help: 'Play with the mouse, as on DOS. The second line of the menu lists the saved games; the first is the ready-made party. No sound, no introduction, no party creation yet.',
     describeEvent: (e: Eotb3Event) => (e.type === 'missing' ? `(not yet in the remake: ${e.name})`
       : e.type === 'error' ? `The game's program stopped: ${e.text}` : '(another program was asked for; the game starts again)'),
     viewFactory: eotb3View,
