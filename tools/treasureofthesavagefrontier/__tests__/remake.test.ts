@@ -40,7 +40,7 @@ describe.skipIf(!existsSync(join(dir, 'Treasure')))('treasures walking', () => {
     }
   });
 
-  it('runs the start block: a menu, a picture, another block, and the same through save and load', () => {
+  it('runs the start block: a menu, a picture, a question, and the same through save and load', () => {
     const engine = makeTreasureEngine(data);
     const cmd = (k: string) => (k === 'W' ? { kind: 'move', dir: 'forward' } : k === 'A' ? { kind: 'move', dir: 'left' }
       : k === 'D' ? { kind: 'move', dir: 'right' } : k === '_' ? { kind: 'key' } : { kind: 'choose', n: Number(k) - 1 }) as Cmd;
@@ -49,6 +49,8 @@ describe.skipIf(!existsSync(join(dir, 'Treasure')))('treasures walking', () => {
       const waits = new Set<string>();
       for (const k of keys) {
         if (reload) s = engine.restore(data, engine.save(s));
+        // text waits before a command that is not itself the answer
+        for (let i = 0; i < 20 && k !== '_' && s.run.wait?.kind === 'key'; i++) engine.step(s, [{ kind: 'key' }]);
         engine.step(s, [cmd(k)]);
         if (s.run.wait) waits.add(s.run.wait.kind);
       }
@@ -56,8 +58,10 @@ describe.skipIf(!existsSync(join(dir, 'Treasure')))('treasures walking', () => {
       return { x, y, facing, block, picture, wait, waits: [...waits].sort() };
     };
     for (const reload of [false, true]) {
-      expect(play('W1WWAWWWWDW', reload)).toEqual({ x: 3, y: 9, facing: 0, block: 16, picture: 28, wait: 'key', waits: ['key', 'menu'] });
-      expect(play('W1WAWWWWWWWWW2_', reload).block).toBe(51);
+      // the path ends at a yes/no question
+      expect(play('W1WWAWWWWDW', reload)).toEqual({ x: 3, y: 9, facing: 0, block: 16, picture: 28, wait: 'menu', waits: ['ask', 'menu'] });
+      // both answers at the gate end with the clear-and-stop command: no other block is loaded
+      expect(play('W1WAWWWWWWWWWW2__', reload)).toMatchObject({ x: 0, y: 11, block: 16, wait: null });
     }
   });
 });

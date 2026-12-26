@@ -161,6 +161,42 @@ script (Gateway's order; not re-traced here).
   leaving block 16 for block 51 (the wilderness, not drawn). No stairs to a
   second dungeon map were met.
 
+> **Correction (round 7):** command names in this round and in round 5's count
+> came from the other titles' tables. 0x1D is a wait for Return, 0x22 a yes/no
+> question and 0x23 clear-and-stop: there is no party strength or surprise
+> command among them. 0x2C is a delay, 0x21 loads a map, 0x31 is the second
+> menu command, and 0x27 (treasure) was stopping the script, not passed. The
+> change to block 51 came from passing over 0x23 and was not the game's.
+
+## Round 7 (2026-12-26): the party, the waits and the colours
+
+- **Commands** (confirmed, `oracle/text.py`, the handlers run by the
+  dispatcher): 0x1D waits for Return (0x30F78); 0x22 asks yes or no (0x30E80)
+  and stores `Y` or `N` in script word 0x59; 0x23 clears the text window,
+  redraws and stops. There is no handler for 0x1E, 0x1F, 0x29. The operand
+  counts the handlers load agree with `goldbox-ecl-exe.ts` (0x25-0x27, 0x2B,
+  0x31 are lists whose last first operand counts the rest).
+- **Colour marks** (confirmed, `oracle/text.py`, routine 0x276B2): `%` and one
+  of `0-9A-F` sets the text colour and is not shown; 0 shows as 8, 6 and 7 as
+  15, 11 as 3. The number stays for later text (area word +0x72); a new game
+  sets 10 (code, 0x4D816).
+- **Character record** (0x1B2 bytes; items 0x42, effects 10): the `.guy` files
+  and the saved game parse to their exact lengths with Gateway's reader
+  (confirmed). Saved game (writer 0x2F8FE): area letter, 0x800, 0x800, the long
+  0x0000CA99, 0x668 bytes of script words, 8 + 1 + 1 bytes, 12 bytes of wall
+  slots, member count, members (`remake/party.ts`).
+- **recalculate** (0x24700, `oracle/items.py`): the program's own routine
+  changes no byte of any saved character, so the record offsets and `ITEMS.DAT`
+  (16 bytes a type, loaded at A4-0x19A8) are right; without their items the
+  item count and weight change. Gateway's `recalculate` agrees in only 389 of
+  600 made-up cases (mostly +0x19F; also +0x18A, +0x18B, +0x19E, +0x1A0, the
+  damage dice, +0x1AA), so it is not shared; the port is not written, since
+  nothing in the engine changes items yet.
+- **Seen in the shell:** the saved party's names, armour class (60 - +0x19E)
+  and hit points, green script text, a picture with a yes/no question.
+- **Not done:** the game's frame and font; a way off block 16 (a search of
+  3,800 states from the start reached no other block; it was not exhausted).
+
 ## Decision
 
 1. **Own modules** for script memory and for whatever reads or writes named

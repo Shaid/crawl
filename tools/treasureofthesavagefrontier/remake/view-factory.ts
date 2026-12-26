@@ -3,6 +3,7 @@ import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { loadWallSetTreasures, composeTreasureView } from '../view.ts';
 import { newWallSlots, paintView, squareAt, WINDOW } from '../../gatewaytothesavagefrontier/view.ts';
 import { fromBase64, type State, type View } from './engine.ts';
+import { PEN_MARK } from './script.ts';
 
 /** tile blocks of bank 0 (every wall set uses it) */
 const UNIVERSAL_BLOCK = 203;
@@ -45,7 +46,7 @@ export function createTreasureView(ctx: ViewContext): ViewSurface {
     render(view) {
       const v = view as View;
       const data = (ctx.state() as State).data;
-      const key = JSON.stringify([v.map, v.x, v.y, v.facing, v.hour, v.message, v.lines, v.picture, v.wait, v.choices]);
+      const key = JSON.stringify([v.map, v.x, v.y, v.facing, v.hour, v.message, v.lines, v.picture, v.wait, v.choices, v.party]);
       if (!data || key === last) return;
       last = key;
       small.getContext('2d')!.putImageData(new ImageData(renderView(data, v), WINDOW.width, WINDOW.height), 0, 0);
@@ -67,20 +68,42 @@ export function createTreasureView(ctx: ViewContext): ViewSurface {
       c.fillStyle = '#ccc';
       c.font = '8px monospace';
       c.fillText(`Map ${v.map}  ${v.x},${v.y} ${DIRECTIONS[v.facing]}`, 142, 12);
-      c.fillText(`${String(v.hour).padStart(2, '0')}:${String(v.minute).padStart(2, '0')}  stand-in party`, 142, 22);
-      // the script's text under the picture, then the choices
-      const rows: string[] = [];
+      c.fillText(`${String(v.hour).padStart(2, '0')}:${String(v.minute).padStart(2, '0')}`, 142, 22);
+      // name, armour class and hit points
+      v.party.forEach((m, i) => c.fillText(`${m.name.padEnd(15).slice(0, 15)} ${String(m.ac).padStart(3)} ${String(m.hp).padStart(3)}`, 142, 40 + 9 * i));
+      v.choices.forEach((l, i) => c.fillText(`${i + 1} ${l.split('').filter((ch) => ch.charCodeAt(0) < PEN_MARK).join('')}`, 142, 120 + 9 * i));
+      // the script's text under the picture, in the colours its marks ask for
+      const rows: { text: string; pen: number }[][] = [];
+      let pen = 10;
       for (const line of v.lines) {
-        let row = '';
+        let row: { text: string; pen: number }[] = [];
+        let length = 0;
         for (const word of line.split(' ')) {
-          if (row && row.length + word.length >= 64) { rows.push(row); row = ''; }
-          row += (row ? ' ' : '') + word;
+          const bare = [...word].filter((ch) => ch.charCodeAt(0) < PEN_MARK).length;
+          if (length && length + bare >= 64) { rows.push(row); row = []; length = 0; }
+          let text = length ? ' ' : '';
+          for (const ch of word) {
+            const code = ch.charCodeAt(0);
+            if (code < PEN_MARK) { text += ch; continue; }
+            if (text) row.push({ text, pen });
+            text = '';
+            pen = code - PEN_MARK;
+          }
+          if (text) row.push({ text, pen });
+          length += bare + (length ? 1 : 0);
         }
-        if (row) rows.push(row);
+        if (length) rows.push(row);
       }
-      rows.slice(-5).forEach((l, i) => c.fillText(l, 4, 148 + 9 * i));
-      v.choices.forEach((l, i) => c.fillText(`${i + 1} ${l}`, 142, 40 + 10 * i));
-      if (v.wait === 'key') c.fillText('Return to go on', 142, 130);
+      rows.slice(-5).forEach((row, i) => {
+        let x = 4;
+        for (const run of row) {
+          c.fillStyle = `rgb(${(data.palette[run.pen] ?? [204, 204, 204]).join(',')})`;
+          c.fillText(run.text, x, 148 + 9 * i);
+          x += c.measureText(run.text).width;
+        }
+      });
+      c.fillStyle = '#ccc';
+      if (v.wait === 'key') c.fillText('Return to go on', 142, 140);
       c.fillText(v.message.slice(0, 66), 4, 196);
       // a picture drawn into the view must not stay for the next one
       last = picture ? '' : last;

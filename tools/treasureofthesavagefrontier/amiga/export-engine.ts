@@ -9,7 +9,7 @@
  * are checked by oracle/palette.py. Wall sets per map are the executable's
  * table (goldbox-ecl.ts); the sky and roof words are static reads of the scripts.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { loadGlibFile } from '../../shared/goldbox-glib-codecs.ts';
 import { glibLeaves } from '../../shared/goldbox-glib-catalog.ts';
@@ -17,6 +17,8 @@ import { decodeGlibImage, isGlibPaletteBlock, readGlibPalette } from '../../shar
 import { readBlock } from '../../shared/goldbox-glib.ts';
 import { TREASURE_EXE_WALLSETS } from '../../shared/goldbox-ecl.ts';
 import { glibById, image, tileBanks } from '../../gatewaytothesavagefrontier/amiga/export-view.ts';
+import { readCharacter } from '../../gatewaytothesavagefrontier/remake/party.ts';
+import { readSavedGame } from '../remake/party.ts';
 
 export const PALETTE_AT = 0x7ffe - 0x71d4;
 export const COLOUR_TABLE_AT = 0x7ffe - 0x7112;
@@ -48,6 +50,17 @@ export function dataHunk(file: Uint8Array): Uint8Array {
 }
 
 const b64 = (b: ArrayBufferView) => Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString('base64');
+
+/** the first saved game under save/, else the characters saved there one by one */
+function savedParty(dataDir: string) {
+  const dir = resolve(dataDir, 'save');
+  if (!existsSync(dir)) return [];
+  const names = readdirSync(dir).sort();
+  const game = names.find((n) => /^savgam[a-j]\.dat$/i.test(n));
+  const members = game ? readSavedGame(new Uint8Array(readFileSync(resolve(dir, game))))
+    : names.filter((n) => /\.guy$/i.test(n)).slice(0, 6).map((n) => readCharacter(new Uint8Array(readFileSync(resolve(dir, n))), 0).character);
+  return members.map((m) => ({ record: b64(m.record), items: m.items.map(b64), effects: m.effects.map(b64) }));
+}
 
 export function exportEngineData(dataDir: string, outDir: string): void {
   const data = dataHunk(readFileSync(resolve(dataDir, 'Treasure')));
@@ -101,7 +114,7 @@ export function exportEngineData(dataDir: string, outDir: string): void {
 
   const sets = Object.fromEntries(Object.entries(TREASURE_EXE_WALLSETS).filter(([id]) => maps[Number(id)]));
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(resolve(outDir, 'engine.json'), JSON.stringify({ palette, colourTable, maps, walls, tiles, skies, sets, colours, scripts, pictures }));
+  writeFileSync(resolve(outDir, 'engine.json'), JSON.stringify({ palette, colourTable, maps, walls, tiles, skies, sets, colours, scripts, pictures, party: savedParty(dataDir) }));
   console.log(`tsf: ${Object.keys(maps).length} maps, ${Object.keys(walls).length} wall sets, ${Object.keys(tiles).length} tile blocks, ${skies.length} sky images`);
 }
 

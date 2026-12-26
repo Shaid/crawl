@@ -1,6 +1,10 @@
 /**
  * The scripts as the shell engine runs them.
  *
+ * The wait for Return (0x1D), the yes/no question (0x22), the clear-and-stop
+ * (0x23) and the colour marks are checked against the game's code
+ * (oracle/text.py).
+ *
  * The computing commands are the checked machine (`../vm.ts`). Text, pictures,
  * the horizontal menu, block loading and map loading are this file's own
  * (code grade: operand counts from the executable's table, goldbox-ecl-exe.ts).
@@ -10,12 +14,13 @@
  */
 import { OPCODE_TABLE_TSF } from '../../shared/goldbox-ecl-exe.ts';
 import { newVmState, unpackString, type VmHost, type VmMember, type VmState } from '../../gatewaytothesavagefrontier/vm.ts';
-import { newGlobals, scriptRead, scriptReadString, scriptWrite, type ScriptMemory } from '../script-mem.ts';
+import { newGlobals, scriptRead, scriptReadString, type ScriptMemory } from '../script-mem.ts';
 import { CHECKED, treasureVm } from '../vm.ts';
+import { standInParty, type Character } from './party.ts';
 
 export type Phase = 'entry' | 'step' | 'look' | 'move';
 /** a menu keeps the address of its command, so that its choices can be read again after a load */
-export type Wait = { kind: 'key' } | { kind: 'menu'; at: number };
+export type Wait = { kind: 'key' } | { kind: 'ask' } | { kind: 'menu'; at: number };
 
 export interface Runner {
   block: number;
@@ -31,6 +36,8 @@ export interface Runner {
   unread: boolean;
   picture: number | null;
   seed: number;
+  /** the colour number the last mark in the text left (10 in a new game, 0x4D816) */
+  pen: number;
 }
 
 export interface RunnerHost {
@@ -46,22 +53,18 @@ export interface RunnerHost {
   note(text: string): void;
 }
 
-export const STAND_IN = 6;
-
-export function newRunner(seed: number): Runner {
-  const members: VmMember[] = Array.from({ length: STAND_IN }, (_, i) => {
-    const record = new Uint8Array(0x1b2);
-    [...`STAND-IN ${i + 1}`].forEach((c, k) => { record[k] = c.charCodeAt(0); });
-    record[0x19b] = 1;
-    return { record, items: [], effects: [] };
-  });
+/** a run for the saved party's characters, or for the stand-ins when there are none */
+export function newRunner(seed: number, party: readonly Character[] = []): Runner {
+  const members: VmMember[] = (party.length ? party : standInParty())
+    .map((c) => ({ record: c.record.slice(), items: c.items.map((i) => i.slice()), effects: c.effects.map((e) => e[0]) }));
   const mem: ScriptMemory = {
     words: new Uint16Array(0x800), script: new Uint8Array(0x3700), globals: newGlobals(),
-    partySize: STAND_IN, record: members[0].record, members: members.map((m) => m.record), effectsOf: () => [],
+    partySize: members.length, record: members[0].record, members: members.map((m) => m.record),
+    effectsOf: (record) => members.find((m) => m.record === record)?.effects ?? [],
   };
   const engine = new Uint16Array(0x400);
-  engine[0x33e] = STAND_IN;
-  return { block: 0, mem, engine, members, vm: null, queue: [], wait: null, lines: [], unread: false, picture: null, seed };
+  engine[0x33e] = members.length;
+  return { block: 0, mem, engine, members, vm: null, queue: [], wait: null, lines: [], unread: false, picture: null, seed, pen: 10 };
 }
 
 export function loadBlock(r: Runner, host: RunnerHost, id: number): boolean {
@@ -122,18 +125,39 @@ export function menuAt(r: Runner, pc: number): { to: number; choices: string[]; 
   return { to: head.ops[0].word, choices: tail.ops.map((o) => shown(r, o)), next: tail.next };
 }
 
+/** the screen colour for a mark's number (0x277A6) */
+export const penColour = (n: number) => (n === 0 ? 8 : n === 6 || n === 7 ? 15 : n === 11 ? 3 : n);
+/** in `Runner.lines` a character from here on sets the colour of what follows */
+export const PEN_MARK = 0xe000;
+
+/** `%` and a digit 0-9 or A-F in stored text changes the colour and is not shown (0x276B2) */
+export function marked(text: string, pen: number): { text: string; pen: number } {
+  let out = String.fromCharCode(PEN_MARK + penColour(pen));
+  for (let i = 0; i < text.length; i++) {
+    const digit = text[i] === '%' ? '0123456789ABCDEF'.indexOf(text[i + 1] || ' ') : -1;
+    if (digit < 0) out += text[i];
+    else {
+      pen = digit;
+      out += String.fromCharCode(PEN_MARK + penColour(pen));
+      i++;
+    }
+  }
+  return { text: out, pen };
+}
+
 function say(r: Runner, text: string): void {
   if (!r.lines.length) r.lines.push('');
-  // `%` and a letter are marks in the stored text, taken to be colour changes (hyp): not shown
-  r.lines[r.lines.length - 1] += text.replace(/%[A-Z]/g, '');
+  const next = marked(text, r.pen);
+  r.pen = next.pen;
+  r.lines[r.lines.length - 1] += next.text;
   r.unread = true;
 }
 
 /** commands passed over, and what the player is told (our words; '' says nothing) */
 export const PASSED: Record<number, string> = {
-  0x0b: '', 0x0c: 'An encounter belongs here; passed over.', 0x0d: '', 0x1c: '', 0x1d: '', 0x21: '',
-  0x22: '', 0x23: '', 0x24: 'A fight belongs here; passed over.', 0x27: 'Treasure; not taken.',
-  0x2c: 'A parley belongs here; passed over.', 0x2d: '', 0x2e: 'Damage; not applied.', 0x34: '', 0x36: 'Someone would join; passed over.',
+  0x0b: '', 0x0c: 'An encounter belongs here; passed over.', 0x0d: '', 0x1c: '',
+  0x24: 'A fight belongs here; passed over.', 0x27: 'Treasure; not taken.',
+  0x2c: '', 0x2d: '', 0x2e: 'Damage; not applied.', 0x34: '', 0x36: 'Someone would join; passed over.',
   0x37: '', 0x38: 'A part of the program (training, camp or the like) belongs here; passed over.', 0x39: '', 0x3c: '', 0x3d: '',
   0x3e: '', 0x41: '', 0x43: '',
 };
@@ -148,19 +172,24 @@ function command(r: Runner, host: RunnerHost): boolean {
     return !vm.stopped;
   }
   const info = OPCODE_TABLE_TSF[op];
-  if (op === 0x2b) {
+  // the two menu commands share one handler
+  if (op === 0x2b || op === 0x31) {
     const menu = menuAt(r, at);
     vm.pc = menu.next;
     r.wait = { kind: 'menu', at };
     return false;
   }
-  if (!info || info.dynamicTailHeadCount !== undefined) {
+  // the vertical menu (0x15) has no handler of the usual shape
+  if (!info || op === 0x15) {
     host.note(`The script stops here: command ${op} is not in the remake.`);
     vm.stopped = true;
     return false;
   }
-  const { ops, next } = operands(r, at, info.n);
-  vm.pc = next;
+  const head = info.dynamicTailHeadCount;
+  const read = operands(r, at, head ?? info.n);
+  const { ops } = read;
+  // a list command: the last of the first operands counts the ones that follow
+  vm.pc = head === undefined ? read.next : operands(r, (read.next - 1) & 0xffff, value(r, ops[head - 1]) & 0xff).next;
   switch (op) {
     case 0x11:
       say(r, shown(r, ops[0]));
@@ -188,9 +217,30 @@ function command(r: Runner, host: RunnerHost): boolean {
       r.unread = false;
       r.wait = { kind: 'key' };
       return false;
-    case 0x42:
-      host.loadMap(value(r, ops[0]) & 0xff);
+    // both load a map by their first operand; 0xFF and 0x7F keep the one there is
+    case 0x21:
+    case 0x42: {
+      const id = value(r, ops[0]) & 0xff;
+      if (id !== 0xff && id !== 0x7f) host.loadMap(id);
       return true;
+    }
+    // waits for Return
+    case 0x1d:
+      r.unread = false;
+      r.wait = { kind: 'key' };
+      return false;
+    // asks yes or no; the answer's letter goes to script word 0x59
+    case 0x22:
+      r.unread = false;
+      r.wait = { kind: 'ask' };
+      return false;
+    // clears the text and ends the script
+    case 0x23:
+      r.lines = [];
+      r.unread = false;
+      r.picture = null;
+      vm.stopped = true;
+      return false;
     case 0x20: {
       const id = value(r, ops[0]) & 0xff;
       r.mem.words[0x16] = id;
@@ -207,8 +257,6 @@ function command(r: Runner, host: RunnerHost): boolean {
       vm.stopped = true;
       return false;
     default:
-      // party strength reads as nothing; surprise answers no
-      if (op === 0x1d && ops[0]) scriptWrite(r.mem, ops[0].word, 0);
       if (PASSED[op]) host.note(PASSED[op]);
       return true;
   }

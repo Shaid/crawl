@@ -4,7 +4,7 @@
  *
  * The step, the walls and the clock are the checked ports (`../rules.ts`,
  * `../view.ts`); the scripts run on `script.ts` (what that passes over is
- * listed there). Locked doors are not opened; the party is a stand-in. The
+ * listed there). Locked doors are not opened. The party is the user's saved one. The
  * start square, facing and block are the new game's (code, images 0x4D8C4 and
  * 0x2A4E6).
  */
@@ -15,6 +15,8 @@ import { scriptWrite } from '../script-mem.ts';
 import { forward, sideAt, turn } from '../rules.ts';
 import { wallAtTreasures } from '../view.ts';
 import { loadBlock, menuAt, newRunner, pump, type Runner, type RunnerHost } from './script.ts';
+import { standInParty, type Character } from './party.ts';
+import { nameOf } from '../../gatewaytothesavagefrontier/remake/party.ts';
 
 export const ENGINE_ID = 'tsf';
 export const START = { x: 7, y: 13, facing: 0 as Facing };
@@ -32,6 +34,8 @@ export interface TreasureData {
   colours: Record<string, { open?: number; roof?: number }>;
   scripts: Record<string, string>;
   pictures: Record<string, { width: number; height: number; pixels: string; palette?: number[][] }>;
+  /** the user's saved characters; empty without a save */
+  party?: { record: string; items: string[]; effects: string[] }[];
 }
 
 export const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -59,9 +63,13 @@ export interface View {
   day: number; hour: number; minute: number;
   block: number; lines: string[]; picture: number | null;
   wait: 'key' | 'menu' | null; choices: string[];
+  party: { name: string; ac: number; hp: number }[];
 }
 
 export const mapIds = (data: TreasureData | null) => Object.keys(data?.maps ?? {}).map(Number).sort((a, b) => a - b);
+
+const partyOf = (data: TreasureData | null): Character[] => (data?.party ?? [])
+  .map((c) => ({ record: fromBase64(c.record), items: c.items.map(fromBase64), effects: c.effects.map(fromBase64) }));
 
 function loadMap(s: State, id: number): boolean {
   if (!s.data?.maps[id]) return false;
@@ -132,7 +140,7 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
       return data;
     },
     newGame(world, seed) {
-      const s: State = { data: world, map: 0, planes: new Uint8Array(1024), ...START, run: newRunner(seed), message: '' };
+      const s: State = { data: world, map: 0, planes: new Uint8Array(1024), ...START, run: newRunner(seed, partyOf(world)), message: '' };
       // noon, so that the sky is the day's
       s.run.mem.words[8] = 12;
       if (world) enter(s, START_MAP, []);
@@ -149,6 +157,9 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
             const menu = menuAt(run, wait.at);
             if (c.n < 0 || c.n >= menu.choices.length) continue;
             scriptWrite(run.mem, menu.to, c.n);
+          } else if (wait.kind === 'ask') {
+            if (c.kind !== 'choose' || (c.n !== 0 && c.n !== 1)) continue;
+            scriptWrite(run.mem, 0x59, c.n ? 0x4e : 0x59);
           } else if (c.kind !== 'key') continue;
           run.wait = null;
           run.unread = false;
@@ -181,7 +192,10 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
       const menu = run.wait?.kind === 'menu' ? menuAt(run, run.wait.at) : null;
       return {
         map, planes, x, y, facing, message, day: clock[4], hour: clock[3], minute: clock[2] * 10 + clock[1],
-        block: run.block, lines: [...run.lines], picture: run.picture, wait: run.wait?.kind ?? null, choices: menu?.choices ?? [],
+        block: run.block, lines: [...run.lines], picture: run.picture,
+        wait: run.wait && (run.wait.kind === 'key' ? 'key' : 'menu'),
+        choices: run.wait?.kind === 'ask' ? ['Yes', 'No'] : menu?.choices ?? [],
+        party: run.members.map((m) => ({ name: nameOf(m.record), ac: 60 - m.record[0x19e], hp: m.record[0x1a9] })),
       };
     },
     // only what differs from the block as stored goes into a save, and no text
@@ -193,15 +207,22 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
       const words: [number, number][] = [];
       run.mem.words.forEach((v, i) => { if (v) words.push([i, v]); });
       const vm = run.vm && { pc: run.vm.pc, stack: run.vm.stack, flags: run.vm.flags };
+      // the party's records as they differ from the saved game's
+      const start = partyOf(s.data);
+      const members: [number, number, number][] = [];
+      run.members.forEach((m, k) => {
+        const from = start[k]?.record ?? standInParty()[k].record;
+        m.record.forEach((v, i) => { if (v !== from[i]) members.push([k, i, v]); });
+      });
       return new TextEncoder().encode(JSON.stringify({
-        version: 2, map: s.map, x: s.x, y: s.y, facing: s.facing, block: run.block, changed, words, vm,
+        version: 3, members, pen: run.pen, map: s.map, x: s.x, y: s.y, facing: s.facing, block: run.block, changed, words, vm,
         queue: run.queue, wait: run.wait, picture: run.picture, seed: run.seed,
       }));
     },
     restore(world, bytes) {
       const j = JSON.parse(new TextDecoder().decode(bytes));
-      if (j.version !== 1 && j.version !== 2) throw new Error(`unknown save version ${j.version}`);
-      const s: State = { data: world, map: 0, planes: new Uint8Array(1024), x: j.x, y: j.y, facing: j.facing, run: newRunner(j.seed ?? 1), message: '' };
+      if (j.version < 1 || j.version > 3) throw new Error(`unknown save version ${j.version}`);
+      const s: State = { data: world, map: 0, planes: new Uint8Array(1024), x: j.x, y: j.y, facing: j.facing, run: newRunner(j.seed ?? 1, partyOf(world)), message: '' };
       const run = s.run;
       loadMap(s, j.map);
       loadBlock(run, host(s, []), j.block ?? j.map);
@@ -209,6 +230,8 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
         run.mem.words.set(j.clock ?? [], 5);
         return s;
       }
+      for (const [k, i, v] of j.members ?? []) if (run.members[k]) run.members[k].record[i] = v;
+      run.pen = j.pen ?? run.pen;
       for (const [i, v] of j.changed) run.mem.script[i] = v;
       for (const [i, v] of j.words) run.mem.words[i] = v;
       if (j.vm) run.vm = { ...newVmState(j.vm.pc), stack: j.vm.stack, flags: j.vm.flags };
@@ -223,10 +246,12 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
         { area: 'start map, square and facing', grade: 'code', note: "the block's entry script, which may move the party, does not run; [ and ] change maps (remake shortcut)" },
         { area: 'script computing commands', grade: 'harness' },
         { area: 'script text, pictures, horizontal menu, map and block loading', grade: 'code' },
-        { area: 'encounters, fights, treasure, parley, surprise, party strength, damage', grade: 'stub', note: 'passed over; party strength reads as 0' },
+        { area: 'script waits, yes/no question, colour marks', grade: 'harness' },
+        { area: 'encounters, fights, treasure, damage, companions', grade: 'stub', note: 'passed over' },
         { area: 'typed answers', grade: 'open', note: 'the script stops there' },
         { area: 'locked doors', grade: 'open' },
-        { area: 'party, items, combat', grade: 'stub', note: 'a stand-in party; no saved game is read' },
+        { area: 'the saved party', grade: 'code', note: 'read from the saved game at extraction; stand-ins without one' },
+        { area: 'items, combat, derived character values', grade: 'open' },
         { area: 'wilderness', grade: 'open' },
         { area: 'screen layout, frame, font, sound', grade: 'stub', note: 'our own layout, no frame art, no sound' },
       ];

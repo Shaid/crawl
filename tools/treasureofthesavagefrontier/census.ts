@@ -12,6 +12,9 @@ import { glibById } from '../gatewaytothesavagefrontier/amiga/export-view.ts';
 import { COMMANDS } from '../gatewaytothesavagefrontier/vm.ts';
 import { CHECKED } from './vm.ts';
 
+/** what this game's handlers do where the other titles' tables have another name */
+const NAMES: Record<number, string> = { 0x1d: 'waitReturn', 0x22: 'askYesNo', 0x23: 'clearAndStop', 0x2c: 'delay' };
+
 export function census(dataDir: string) {
   const counts = new Map<number, number>();
   let blocks = 0;
@@ -37,6 +40,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const covered = rows.filter(([c]) => CHECKED.has(c)).reduce((n, r) => n + r[1], 0);
   console.log(`${blocks} blocks, ${total} commands reached, ${unknown} unknown or desynchronised; ${covered} by checked commands, ${total - covered} stand-ins`);
   for (const [cmd, n] of rows.filter(([c]) => !CHECKED.has(c))) {
-    console.log(`  0x${cmd.toString(16).padStart(2, '0')} ${(COMMANDS[cmd] ?? OPCODE_TABLE_TSF[cmd]?.name ?? '?').padEnd(16)} ${n}`);
+    console.log(`  0x${cmd.toString(16).padStart(2, '0')} ${(NAMES[cmd] ?? COMMANDS[cmd] ?? OPCODE_TABLE_TSF[cmd]?.name ?? '?').padEnd(16)} ${n}`);
   }
 }
