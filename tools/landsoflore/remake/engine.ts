@@ -16,6 +16,7 @@ import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
 import { addMember, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
+import { backdrop, classFromImage, drawPage, drawSlot, PLACES, slotClick, type PageOp } from '../invpage.ts';
 import { MONEY, pay, PILES, price, receive, rowFull, swapFromRow } from '../money.ts';
 import { clickPlace, deleteHand, drawRow, HAND, itemIcon, itemProperty, kindOf, makeInHand, ROW, scrollRow, setHand, type HandHost, type RowOp } from '../inventory.ts';
 import { champions, named, emptyTalk, fontOf, getString, say, textNative, windowOf, type BoxLine, type Buttons, type Talk, type TextAssets } from './talk.ts';
@@ -61,6 +62,8 @@ export interface LolView {
   row: RowOp[]; hand: number;
   /** the credits and how many coins lie in each of the five piles of the money panel */
   money: { amount: number; piles: number[] };
+  /** a member's inventory page: which backdrop, and what is written and drawn on it, in page coordinates */
+  page: { backdrop: number; ops: (PageOp & { text?: number[]; picture?: number })[] } | null;
   /** the champions' names while none is chosen */
   choose: number[][] | null;
   /** the dialogue window while a conversation is open, cleared to its colour */
@@ -72,9 +75,11 @@ export interface LolView {
 }
 export interface ShapeRef { file: string; index: number }
 
-export interface LolWorld { levels: LevelFiles[]; exe: Uint8Array; decos: Decos; vmps: Record<string, Uint16Array>; text: TextAssets; /** the timed scripts and their pictures */ tims?: Record<string, Uint8Array>; /** the kinds of item, and the face pictures for the view */ kinds?: Uint8Array[]; faces?: unknown }
+export interface LolWorld { levels: LevelFiles[]; exe: Uint8Array; decos: Decos; vmps: Record<string, Uint16Array>; text: TextAssets; /** the timed scripts and their pictures */ tims?: Record<string, Uint8Array>; /** the kinds of item, and the face pictures for the view */ kinds?: Uint8Array[]; faces?: unknown; /** the things' own scripts (`ITEM.INF`), and the members' page backdrops */ itemScript?: Uint8Array; pages?: Uint8Array[] }
 
 export interface LolState {
+  /** the member whose inventory page is open, or -1 */
+  page: number;
   world: LolWorld; level: number; g: LolRules; script: EmcScript; emc: EmcState | null;
   events: LolEvent[]; tick: number; doorsAt: number; missing: Record<number, number>; told: Set<string>;
   /** what a level left behind keeps: its squares and its 16 global words, by level number */
@@ -427,13 +432,15 @@ function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
   const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, missing: {}, told: new Set(), kept: {}, pending: null,
-    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null };
+    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null, page: -1 };
   return st;
 }
 
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 /** the fields of the data segment a game in progress changes and a save holds */
+const PAGE_X = 112;
+
 const SAVED: [number, number][] = [[L.blocks, 0x2800], [0x804c, 0x100], [L.party, 0x20], [L.doors, 12], [L.seed, 4], [0x8048, 2],
   [GLOBALS, 32], [0x81d8, 0x30], [0x20d7, 2], [0x4ee0, 4 * 0xb5],
   // the wall tables, and the decorations' slots, pictures and counts (a level script may load more)
@@ -450,16 +457,96 @@ function join(s: LolState, n: number): void {
   addMember(s.g, partyTables(s.world.exe), CHAMPION_IDS[n]!, {
     dice: (times, sides) => s.g.roll(times, sides),
     faces: () => { /* the faces are extracted before play */ },
-    itemScript: () => { /* a kind's own script is not ported */ },
+    // the event a joining member's things are told of is taken to be "put on" (hyp)
+    itemScript: (m, item) => itemScript(s, m, item, 0x80),
   });
 }
 
 function hand(s: LolState): HandHost {
   return {
     kind: k => s.world.kinds?.[k],
-    itemScript: () => note(s, 'What this thing does of itself is not ported.'),
+    itemScript: (m, item) => itemScript(s, m, item, 0x400),      // `0845:0acf` tells it of being taken up (code)
     // the program's own line (string 0x403e) with the thing's name in it
     taken: name => say(s.g, s.world.text, s.talk, getString(s.g, s.world.text, s.level, 0x403e), [getString(s.g, s.world.text, s.level, name)]),
+  };
+}
+
+const itemCode = new WeakMap<Uint8Array, EmcScript>();
+
+/** `07bc:047f`: a kind's own script, with an interpreter of its own */
+function itemScript(s: LolState, member: number, item: number, flags: number): void {
+  const file = s.world.itemScript;
+  if (!file) return;
+  let code = itemCode.get(file);
+  if (!code) itemCode.set(file, code = loadEmc(file));
+  const e = new EmcState(code), outer = s.emc, waiting = s.held;
+  e.reset();
+  const fn = item ? s.world.kinds?.[kindOf(s.g, item)]?.[7] ?? 0 : 3;
+  if (fn === 0xff || !e.start(fn) || !(flags & e.mask())) return;
+  [flags, member, item, 0, 0].forEach((v, i) => e.setVariable(i, v & 0xffff));
+  s.emc = null; s.held = null;
+  runFunction(s, e, `item script ${fn}`);
+  if (s.held) note(s, 'What this thing does waits for something the remake cannot give it here.');
+  s.emc = outer; s.held = waiting;
+}
+
+const imageByte = (exe: Uint8Array) => (seg: number, at: number) => exe[0x3800 + seg * 16 + at] ?? 0;
+
+/** where the places of the open page stand on the screen (the program's table; the page is 112 to the right) */
+function pagePlaces(s: LolState): { slot: number; x: number; y: number }[] {
+  const out: { slot: number; x: number; y: number }[] = [];
+  for (let slot = 0; slot < PLACES; slot++) {
+    const ops: PageOp[] = [];
+    drawSlot(s.g, s.page, slot, ops, imageByte(s.world.exe));
+    const o = ops[0];
+    if (o?.op === 'shape') out.push({ slot, x: o.x + PAGE_X, y: o.y });
+  }
+  return out;
+}
+
+function openPage(s: LolState, m: number): void {
+  s.page = m;
+  s.g.ds[0x7fe3] = m;
+  s.g.w16(0x4d66, 1);
+  s.g.w16(0x7fd6, s.g.u16(0x7fd6) | 0xc);
+}
+
+function closePage(s: LolState): void {
+  s.page = -1;
+  s.g.w16(0x4d66, 0);
+  s.g.w16(0x7fd6, s.g.u16(0x7fd6) & ~0xc);
+}
+
+/** a click that belongs to the members' faces or to the open page; false when it is for something else */
+function pageClick(s: LolState, x: number, y: number): boolean {
+  const n = partySize(s.g), at = panelPlaces(n);
+  const face = at.findIndex(p => y >= 143 && y < 177 && x >= p && x < p + 33);
+  if (face >= 0) { openPage(s, face); return true; }
+  if (s.page < 0) return false;
+  // the button that says how to leave (its place in the backdrop picture; the box is read off the picture)
+  if (x >= PAGE_X + 161 && x < PAGE_X + 203 && y >= 99 && y < 115) { closePage(s); return true; }
+  const hit = pagePlaces(s).find(p => x >= p.x && x < p.x + (p.slot < 9 ? 20 : 12) && y >= p.y && y < p.y + (p.slot < 9 ? 19 : 12));
+  if (!hit) return x >= PAGE_X && x < PAGE_X + 208 && y < 120;
+  const text = (id: number) => getString(s.g, s.world.text, s.level, id);
+  const r = slotClick(s.g, s.page, s.page, hit.slot, {
+    kind: k => s.world.kinds?.[k], hold: i => setHand(s.g, i, hand(s)), script: (m, i, flags) => itemScript(s, m, i, flags),
+  });
+  if (r.kind !== 'swap') for (const [fmt, ...args] of r.lines) say(s.g, s.world.text, s.talk, text(fmt!), args.map(text));
+  return true;
+}
+
+/** the open page as it is drawn, with the program's strings */
+function pageView(s: LolState): LolView['page'] {
+  if (s.page < 0) return null;
+  const text = (id: number) => [...getString(s.g, s.world.text, s.level, id)];
+  const r = record(s.g, s.page), end = r.indexOf(0, 2);
+  // a mark's width is taken as 16 (the conditions that show marks do not arise yet)
+  const ops = drawPage(s.g, s.page, classFromImage(s.g, s.world.exe), imageByte(s.world.exe), () => 16);
+  return {
+    backdrop: backdrop(s.g, s.page),
+    ops: ops.map(o => o.op === 'text' ? { ...o, text: text(o.string) }
+      : o.op === 'name' ? { ...o, text: [...r.subarray(2, end < 0 ? 13 : end)] }
+      : o.op === 'icon' ? { ...o, picture: itemIcon(s.g, o.item, hand(s)) } : o),
   };
 }
 
@@ -600,6 +687,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
             if (c.kind === 'click' || c.kind === 'champion') { if (row >= 0 && row < 4) join(s, row); continue; }
             join(s, 0);
           }
+          if (c.kind === 'click' && c.at && !s.talk.pages.length && !s.held && pageClick(s, c.at.x, c.at.y)) continue;
           // the inventory row, by the program's own areas
           if (c.kind === 'click' && c.at && !s.talk.pages.length && !s.held) {
             const b = rowAt(rowButtons(s.world.exe), c.at.x, c.at.y);
@@ -607,6 +695,10 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
           }
           if (c.kind === 'row') { clickPlace(s.g, c.place, hand(s)); continue; }
           if (c.kind === 'rowScroll') { scrollRow(s.g, c.step); continue; }
+          if (s.page >= 0) {                              // the page is in front: no walking and no view
+            if (c.kind === 'level') closePage(s);
+            else if (!s.talk.pages.length && !s.held) { if (c.kind === 'move' || c.kind === 'turn') closePage(s); continue; }
+          }
           // a click on one of the program's movement areas is that move (not while text or a conversation waits)
           if (c.kind === 'click' && c.at && !s.talk.pages.length && !s.held && !(s.g.u16(0x7fd6) & 2)) {
             const b = padAt(padButtons(s.world.exe), c.at.x, c.at.y);
@@ -697,7 +789,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         level: s.level, wallSet: set, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
         tiles: tileLayers(g.ds), ops: drawn, compass: g.u16(0x806a) & 0x4000 ? s.compassOps.slice() : [], pad: padButtons(exe), hasCompass: !!(g.u16(0x806a) & 0x4000),
         label: s.tim.label === null ? null : exitLabel(s, s.tim.label),
-        choose: s.champion < 0 ? champions(exe).map(n => [...n]) : null, panels: panels(s), row: drawRow(g, hand(s)), hand: itemIcon(g, g.u16(HAND), hand(s)),
+        choose: s.champion < 0 ? champions(exe).map(n => [...n]) : null, panels: panels(s), page: pageView(s), row: drawRow(g, hand(s)), hand: itemIcon(g, g.u16(HAND), hand(s)),
         money: { amount: s16(g.u16(MONEY)), piles: [0, 1, 2, 3, 4].map(i => (g.u8(PILES + i) << 24) >> 24) },
         textBack: g.u16(0x7fd6) & 2 && (s.talk.lines.length || s.talk.pages.length || s.talk.buttons) ? { ...windowOf(g, 4), colour: windowOf(g, 4).bg } : null,
         pictures: Object.values(s.tim.pics).filter(p => p.frame >= 0), parts: s.tim.parts.slice(), palette: s.tim.palette, shapes: s.shapes.slice(), shade: s.shade,
@@ -711,12 +803,12 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 4, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
+        v: 4, page: s.page, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
     restore(world, bytes) {
-      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number; party?: [string, string]; row?: string; scene?: number };
+      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number; party?: [string, string]; row?: string; scene?: number; page?: number };
       if (j.v !== 3 && j.v !== 4) throw new Error('not a save of this version');
       const s = makeState(world);
       loadLevel(s, j.level);
@@ -729,6 +821,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       s.talk = j.talk ?? emptyTalk(); s.held = j.held ?? null; s.tim = j.tim ?? emptyTimRun(); s.shade = j.shade ?? s.shade;
       s.champion = j.champion ?? 0;
       s.g.fs[SCENE] = j.scene ?? 0;
+      s.page = j.page ?? -1;
       if (j.row) s.g.ds.set(unb64(j.row), ROW);
       if (j.party) { const [r, i] = j.party.map(unb64); s.g.fs.set(r!, RECORDS); s.g.fs.set(i!, ITEMS); } else if (s.champion >= 0) join(s, s.champion);
       s.events = [];

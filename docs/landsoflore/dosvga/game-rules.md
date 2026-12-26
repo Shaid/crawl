@@ -241,6 +241,29 @@ darkened by flags; numbers at +0x44 and +0x42; the frame of the current member. 
 picture is out of reach) is taken as 4. How a greyed face or a darkened part looks is the remake's (**hyp**). DS:4ee0 (stride 0xb5) is not the characters: its
 writers (`2d5f` +0x953 to +0xdc6, `057f:0437`) open and close animation slots.
 
+### 4.6 The inventory page (2026-12-27, `tools/landsoflore/invpage.ts`)
+
+A click on a member's face opens it (`2d22:0039`, +0x07be: DS:4d66 = 1, DS:7fd6 bits 4 and 8); the button on the
+picture closes it (+0x06ed). Eleven places are words at the member's record +0x50; a kind's word +5 says which places
+it fits. A click (+0x0a4d): a thing that does not fit is answered with the first place it does go to (+0x0980), an
+empty place clicked with an empty hand is named (+0x0a29), otherwise hand and place change over and the things' own
+scripts are told (0x100, then 0x80). Values (+0x0000): might = the sum of the eight words at +0x17 plus +0x4a (with no
+sum: the class's word +0x10, without +0x4a), scaled (`a * b >> 8`) by the class's word +2 and the member's +0x46;
+protection (`070c:000a`) likewise from +0x37 + +0x4c, class word +4, +0x48; skills +0x66 + +0x69. The page
+(+0x03cd with 0111, 0862, 0b8e): name, five values, the places (positions by layout from `27b1:0160` / `016a`, byte
++0x0d chooses), marks for conditions, three experience bars against the thresholds at far DS:0000. All **harness**
+(`invpage.py`, 480 cases; drawing by its calls, not pixels).
+
+**A kind's own script** (`07bc:047f`): function number = the kind's byte +7 (3 with no item) of `ITEM.INF`; variables
+0 to 4 = event, member, item, two more; it runs while the event is in the mask before the function (**harness**, 200
+cases). Events: 0x80 put on, 0x100 taken off, 0x400 taken into the hand (**code**). Of the functions the item script
+calls, several are not ported (19 and 20, reading and setting a member's fields, among them), so **a thing's effect on
+its wearer does not happen yet**.
+
+In the remake (**code**, seen by mouse with a save and reload): the page is the left 208 x 120 of `invent<n>.cps` at
+column 112; how print flags 4 to 6 set text, the click boxes and the face's click area are read, not compared. The
++/- animation after a change (+0x0237) is not shown.
+
 ## 5. Clocks
 
 The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are

@@ -148,6 +148,28 @@ export function composeThing(screen: Uint8Array, icons: BlitShape[], n: number, 
   if (s) drawShape(screen, s, x, y, WHOLE, false, null, 0x100, 0x100);
 }
 
+/**
+ * A member's inventory page: the left 208 x 120 of its backdrop picture at column 112, then the program's prints and
+ * shapes (their places harnessed; which part of the picture is shown and how flags 4 to 6 set text are read, not
+ * compared).
+ */
+export function composePage(screen: Uint8Array, page: NonNullable<LolView['page']>, picture: Uint8Array | undefined,
+  shapes: BlitShape[], icons: BlitShape[], font: Font): void {
+  const X = 112, all: Window = { x: 0, y: 0, w: SCREEN_W / 8, h: SCREEN_H }, spacing = { letter: 0, line: 0 };
+  if (picture) for (let y = 0; y < 120; y++) screen.set(picture.subarray(y * SCREEN_W, y * SCREEN_W + 208), y * SCREEN_W + X);
+  const print = (t: number[], x: number, y: number, fg: number, flags: number) => {
+    const w = textWidth(font, t, spacing);
+    drawText(screen, font, t, X + x - (flags & 2 ? w : flags & 1 ? w >> 1 : 0), y, fg, 0, spacing, [0, fg, fg, fg]);
+  };
+  for (const o of page.ops) {
+    if (o.op === 'text' || o.op === 'name') print(o.text ?? [], o.x, o.y, o.colour, o.flags);
+    else if (o.op === 'value') print([...String(o.value)].map(c => c.charCodeAt(0)), o.x, o.y, o.colour, o.flags);
+    else if (o.op === 'shape') { const s = shapes[o.shape]; if (s) drawShape(screen, s, X + o.x, o.y, all, false, null, 0x100, 0x100); }
+    else if (o.op === 'icon') composeThing(screen, icons, o.picture ?? 0, X + o.x, o.y);
+    else for (let y = o.y1; y <= o.y2; y++) screen.fill(o.colour, y * SCREEN_W + X + o.x1, y * SCREEN_W + X + o.x2 + 1);
+  }
+}
+
 /** the inventory row (`0c59` +0x55): the place's ground, every other one mirrored, and the thing in it */
 export function composeRow(screen: Uint8Array, row: LolView['row'], shapes: BlitShape[], icons: BlitShape[]): void {
   for (const p of row) {
@@ -193,7 +215,7 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   const bytes = (d: string) => Uint8Array.from(atob(d), ch => ch.charCodeAt(0));
   const shape = (q: ShapeJson): BlitShape => ({ width: q.w, height: q.h, table: q.t === undefined ? null : bytes(q.t), data: bytes(q.d) });
   const pj = await get<PartyJson>('party.json');
-  const faces = pj.faces.map(f => f.map(shape)), icons = pj.icons.map(shape);
+  const faces = pj.faces.map(f => f.map(shape)), icons = pj.icons.map(shape), pages = pj.pages.map(bytes);
   const frame: Frame = { pixels: bytes(fj.pixels), shapes: fj.shapes.map(shape) };
   const sets = new Map<string, Paint | null>();
   const files = parseFiles(await get('tim.json')), wsas = new Map<string, Wsa>();
@@ -212,7 +234,7 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   const s = small.getContext('2d')!;
   let pad: LolView['pad'] = [];
   let out: LolView['label'] = null;
-  let choosing = false;
+  let choosing = false, paged = false;
   const mouse = { x: 160, y: 100 };
   let reading = false;                                   // text or buttons wait: a click anywhere counts
   return {
@@ -240,11 +262,13 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
       const screen = composeFrame(v, frame, { money: v.money, font });
       composePanels(screen, v.panels, faces, frame.shapes, font);
       composeRow(screen, v.row, frame.shapes, icons);
+      paged = !!v.page;
+      if (v.page) composePage(screen, v.page, pages[v.page.backdrop - 1], frame.shapes, icons, font);
       const fimg = pc.createImageData(320, 200);
-      for (let i = 0; i < screen.length; i++) if (!(i % 320 >= AT.x && i % 320 < AT.x + W && i < 320 * H)) fimg.data.set([...colour(screen[i]!), 255], 4 * i);
+      for (let i = 0; i < screen.length; i++) if (v.page || !(i % 320 >= AT.x && i % 320 < AT.x + W && i < 320 * H)) fimg.data.set([...colour(screen[i]!), 255], 4 * i);
       pc.putImageData(fimg, 0, 0);
       c.drawImage(panel, 0, 0, 320 * k, 200 * k);
-      c.drawImage(small, AT.x * k, AT.y * k, W * k, H * k);
+      if (!v.page) c.drawImage(small, AT.x * k, AT.y * k, W * k, H * k);   // an open page lies over the view
       // the thing in the hand goes with the pointer, over everything, as the program's pointer does (hot spot ours)
       if (v.hand) {
         const held = new Uint8Array(320 * 200), himg = pc.createImageData(320, 200);
@@ -278,7 +302,7 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
     pointer(e) {
       const k = ctx.canvas.width / 320, x = Math.floor(e.x / k), y = Math.floor(e.y / k);
       mouse.x = x; mouse.y = y;
-      if (e.type === 'down' && (reading || choosing || padAt(pad, x, y) || y >= 179 || (out && x >= out.x && x < out.x + out.w && y >= out.y && y < out.y + out.h) || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y } });
+      if (e.type === 'down' && (reading || choosing || padAt(pad, x, y) || y >= 143 || paged || (out && x >= out.x && x < out.x + out.w && y >= out.y && y < out.y + out.h) || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y } });
     },
     dispose() {},
   };

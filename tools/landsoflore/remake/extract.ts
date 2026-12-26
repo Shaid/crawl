@@ -77,6 +77,10 @@ ensureExtracted(iso, CACHE_DIR, scenes);
 const tims: Record<string, string> = {};
 for (const scene of scenes) for (const [name, data] of readPak(readFileSync(join(CACHE_DIR, scene)))) if (/\.(TIM|WSA|CPS)$/.test(name)) tims[name] = b64(data);
 writeFileSync(join(out, 'tim.json'), JSON.stringify(tims));
+const backdrop = (name: string) => {
+  for (const p of [general, pak('STARTUP.PAK')]) { const f = p.get(name); if (f) return f; }
+  throw new Error(`${name} is in neither archive`);
+};
 const shape = (s: ReturnType<typeof decodeShp>[number]) => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) });
 // the champions' face pictures, and the script that sets up the kinds of item
 writeFileSync(join(out, 'party.json'), JSON.stringify({
@@ -84,6 +88,9 @@ writeFileSync(join(out, 'party.json'), JSON.stringify({
   // the pictures of things, as the inventory row and the pointer show them
   icons: decodeShp(pak('STARTUP.PAK').get('ITEMICN.SHP')!).map(shape),
   onetime: b64(pak('STARTUP.PAK').get('ONETIME.INF')!),
+  // the things' own scripts, and the backdrops of the members' pages
+  itemScript: b64(pak('STARTUP.PAK').get('ITEM.INF')!),
+  pages: [1, 2, 3, 4, 5, 6].map(i => b64(decodeKyraBitmap(backdrop(`INVENT${i}.CPS`)))),
 }));
 // the play screen's picture, and the compass shapes of GAMESHP.SHP (22..33: a dial per language, nine needles)
 writeFileSync(join(out, 'frame.json'), JSON.stringify({

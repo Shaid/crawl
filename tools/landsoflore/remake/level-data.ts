@@ -34,7 +34,7 @@ export const parseFiles = (j: Record<string, string>): Record<string, Uint8Array
 
 /** everything the engine reads besides the user's program */
 export interface ShapeJson { w: number; h: number; t?: string; d: string }
-export interface PartyJson { faces: ShapeJson[][]; icons: ShapeJson[]; /** base64: the program's start-up script */ onetime: string }
+export interface PartyJson { faces: ShapeJson[][]; icons: ShapeJson[]; /** base64: the program's start-up script */ onetime: string; /** the things' own scripts */ itemScript: string; /** `invent1..6.cps` */ pages: string[] }
 
 export async function loadAssets(json: <T>(path: string) => Promise<T | null | undefined>) {
   const lj = await json<LevelsJson>('levels.json'), dj = await json<DecoJson>('deco.json');
@@ -51,5 +51,5 @@ export async function loadAssets(json: <T>(path: string) => Promise<T | null | u
   if (!sj) return null;
   const pj = await json<PartyJson>('party.json');
   if (!pj) return null;
-  return { levels, decos: parseDecos(dj), vmps, text: parseText(tj), tims: parseFiles(sj), kinds: itemKinds(unb64(pj.onetime)), faces: pj.faces };
+  return { levels, decos: parseDecos(dj), vmps, text: parseText(tj), tims: parseFiles(sj), kinds: itemKinds(unb64(pj.onetime)), faces: pj.faces, itemScript: unb64(pj.itemScript), pages: pj.pages.map(unb64) };
 }

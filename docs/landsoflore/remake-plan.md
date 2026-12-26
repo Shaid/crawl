@@ -17,7 +17,7 @@ Started 2026-12-26. Rules from the user's `MAIN.EXE` only (`dosvga/game-rules.md
 1. **Rest of the conversations.** Timed scripts, pictures, the leave button and the frame are in (game-rules 4.3, 4.4); a shop's clicks and money work (game-rules 4.3, Shops); left: how play reaches the selling screen, `.TLC`.
 2. **The screen.** The panels the program draws over the frame (spell list, portraits; money is in).
 3. **Items.** The champion's record, starting items, panel, hand, inventory row and floor items are in (game-rules 4.5). Next:
-   the inventory page, item kinds' scripts.
+   the effects of items' own scripts (the inventory page is in, game-rules 4.6).
 4. **Monsters and combat.** Monster records and their timers (56), attacks, damage, death.
 5. **Magic, camp and rest, automap, saving as the game does.**
 6. **Sound and music** (AdLib; `tools/eotb/sound/` may carry over: compare the driver first).
@@ -37,7 +37,67 @@ By vectors: the random number (500/500) and the dice within a signed byte (480/4
 unchanged. Same ideas, not the same code: the 32 x 32 torus, the wall-number property tables, the wall-set picture
 formats and the view's 25 wall positions. Run vectors before sharing any of it; the script language is different.
 
+## Survey: monsters and combat (2026-12-27)
+
+Addresses are `seg:ofs` as `rules_oracle/listing.py` takes them; sizes are bytes to the next routine. Grades here are
+**code** (read in outline, not run) unless marked **hyp** (named from the calls it makes). Nothing below is harnessed.
+
+**Data.** 30 monster records of 0x2e bytes at far DS:15fa (ids have bit 15); 5 kind records of 0x53 bytes at
+far DS:1b5e; both set by the level's `.INI` (functions 11: shapes, 63: a kind, 56: a monster), which the engine now
+skips. Record: +0 next in block list, +2 next in draw list, +5 block, +7 x, +9 y, +0x0b walk frame, +0x0c / +0x0e the
+square it is after, +0x11 / +0x12 shake after a blow, +0x14 state (0 to 14), +0x15 frame or countdown, +0x16 state
+argument, +0x19 flags, +0x1b damage shown, +0x1d hit points, +0x1f turn counter, +0x21 far pointer to the kind,
++0x25 to +0x27 ranged-attack counters. Kind: +0x3a most hit points, +0x3c turns between acts, +0x3e flags (0x40 heals).
+
+**Clock.** Timers 1 and 2 of the table at DS:2298 call `0bbc:000a` with period 6, each for every other monster.
+`0d6c:189f` counts +0x1f up to the kind's +0x3c, then acts on the state.
+
+**Drawing.** The view's monster pass is at +0x120b of the view unit (1,098 bytes), called from the item pass at +0x1655
+(ported for items; monsters are a stub there). Shapes and palette come from function 11 (`2d2c:0093`).
+
+**Blows.** Monster on member: `0d6c:1183` (chase) calls `0d6c:0f1e`, which uses `070c:044a` (does it hit) and
+`070c:07f5` (damage; also used for damage to monsters). Member on monster: a click on the weapon (`0ca0:0012`) runs
+the thing's own script from `ITEM.INF` (`07bc:047f`); the script's functions 64, 65, 108, 109 and 113 are
+`070c:044a`, `07f5`, `0793`, `07e3` and `06a3`.
+
+**Death and drops.** State 13 runs the death frames and a level script; `0d6c:0034` puts down what the monster
+carried. Experience is taken to be in `0a21:06fd` (**hyp**).
+
+| Routine | Bytes | Does | Needs | Grade |
+|---|---|---|---|---|
+| `2d2c:00a7` | 839 | define a monster kind | script stack | code |
+| `2d2c:0093` | 108 (+619) | load monster shapes and colours | shape files | hyp |
+| `0fbe:1239` + `0d6c:0338` | 613 | place a monster, find a free spot in the square | block lists | hyp |
+| view +0x120b | 1,098 | draw the monsters of a square | kinds, shapes, scale tables | hyp |
+| `0bbc:000a` | 64 | timer: run half the monsters | timers | code |
+| `0d6c:189f` | 810 | one monster's turn (state switch) | all of `0d6c` | code |
+| `0d6c:05f4`, `059d`, `089e`, `0742` | 334, 87, 247, 348 | may it step, walk, move between squares | walls, doors | hyp |
+| `0d6c:0995` | 311 | change state | | hyp |
+| `0d6c:1050`, `1183`, `0109` | 307, 284, 324 | wait to strike, chase, notice the party | | hyp |
+| `0d6c:12fc`, `129f`, `13c5`, `1419`, `1354` | 88, 93, 84, 338, 47 | the other states | | hyp |
+| `0d6c:0f1e`, `0acc`, `0d2a` | 173, 604, 500 | a monster's blow and its special effects | members, items | hyp |
+| `070c:044a`, `07f5` | 432, 666 | to hit, damage, death | members, kinds, dice | code |
+| `070c:0253`, `012a`, `009f` | 39, 140, 48 | whom a member's blow can reach, recovery | | hyp |
+| `0ca0:0012`, `07bc:047f` | 445, 172 | the attack click and the item's script | `ITEM.INF`, interpreter (ported) | code |
+| `070c:06a3`, `0793`, `07e3` | 240, 80, 18 | more script functions of a blow | | hyp |
+| `0d6c:0034` | 63 | a dead monster's things | floor items (ported) | hyp |
+| `0a21:06fd`, `0997` | 666, 117 | experience and levels | member record | hyp |
+| `0d6c:1630`, `156b` | 623, 197 | ranged attacks and spells of monsters | missiles | hyp |
+| `0bbc:0143` | 545 | timed effects on members | timers | hyp |
+
+The unit `0d6c` is 28 routines, 7,107 bytes; `070c` 18 routines, 2,820 bytes. Magic for members (spell book and the
+spell units around `1d03` to `1d9d`, several thousand bytes) is not surveyed.
+
+**Order of work, one round each unless said:**
+1. Monsters defined, placed and drawn in the view, compared by draw calls and pixels.
+2. The monster turn: timers, states, walking and chasing (2 rounds).
+3. The monster's attack, damage to members, falling and game over.
+4. The attack click, `ITEM.INF`, damage to monsters, death, drops, experience (2 rounds).
+5. Ranged attacks and timed effects.
+6. A round of playing the first levels through, fixing what stops.
+
 ## Estimate
 
-Level 1 playable with texts, the frame and its people speaking: about 2 to 3 rounds of this size. The first three
-levels with a party, items and fights: about 8 to 12 rounds.
+The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size
+(8 from the table above, plus 1 for what items' scripts do); spells for both sides 2 to 3 more. The survey reads outlines only, so a routine that
+turns out to lean on unported drawing or sound can add a round.
