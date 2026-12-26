@@ -53,6 +53,17 @@ describe('EOB2 script interpreter equals START.EXE', () => {
     const wrong = all.filter(r => r !== null && !stops(r));
     expect([wrong.length, wrong.slice(0, 3)]).toEqual([0, []]);
   });
+  it('goes past the two long sequences of instruction 0xE6, which change nothing', () => {
+    for (const kind of [0xff, 0xfe]) {
+      const g = new Game2({ call: () => 0 });
+      const block = 40;
+      g.w16(B.level, 1);
+      g.w16(g.block(block) + 8, 1);
+      g.script = Uint8Array.from([0, 0xe6, kind, 0xf7, 0xef, 3, 0xf1]);   // the sequence, set level flag 3, end
+      run(g, block, 0x40);
+      expect(g.u32(S.levelFlags + 4)).toBe(8);
+    }
+  });
   it('made-up scripts let spells fly, and a port that lets none is caught', () => {
     // a spell let fly shows as a flying record of the second sort (2) newly written
     const cast = vectors.filter(v => v.writes.some(([o, h]) => o <= 0xcc5c + 162 && o >= 0xcc5c && (o - 0xcc5c) % 18 === 0 && h.startsWith('02')));

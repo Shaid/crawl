@@ -223,6 +223,25 @@ the autosave are in (`game-rules.md` section 33). Re-run `npm run eotb2:extract`
 `npm run eotb2:sound` (about five minutes: the two music loops are long). Tried in the browser from a prepared save
 (monster placed, weakened and held still, hit points topped up).
 
+## Round 20: the map of level changes (2026-12-26)
+
+A map of every level change in the scripts was built (in gitignored `build/eotb-remake/map/`; it holds routes and stays
+there). Counts only here.
+
+- 1016 level-change instructions make 68 level-to-level pairs (sub-levels counted apart) on 133 squares. 65 pairs are
+  real; the other 3 are a script shared with a sub-level that has no wall to work it from.
+- All 65 work in the port from one action away (party placed, a needed thing put on the pointer; 102 of the 133
+  squares). This shows the link's script, not that the square can be got to.
+- One recorded level change per square, run again in `START.EXE` (96 records): the same level asked for in all, none
+  different. The replay compares only the level asked, and blanks the old level's scripts once it is.
+- Instruction 0xE6 kind 0xFE no longer ends a script (it had ended 12 of the pairs).
+- The only way into level 16 from another level without already being there is from level 15.
+- The explorer, run level by level from the state the one before left, goes 4, 5, 1, 2. Level 2 to 3 was not found in
+  one run (195,000 states, 62,000 untried). Run from the arrival on later levels, it did not find 3 to 6, 6 to 15, 15 to
+  16 (both arrivals on 15: every state tried) or 16 to 16.1. None of these is shown to be a fault of the port.
+- The two old stuck places are side ways: nothing inside the level 2 room opens it (read from the scripts and walls, not
+  proven), and level 6 has other arrivals, from one of which the level 5 stairs are reached from inside.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

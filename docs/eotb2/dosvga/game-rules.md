@@ -316,7 +316,7 @@ Ports `tools/eotb2/{strike,timers}.ts`, oracle `rules_oracle/strike.py` (1,200 m
 - `0x20662`: weapon dice (other dice against a large type), strength, enchantment; flag 0x100 halves without an edge
   (**as compiled, the item's number picks the type record asked**), 0x2000 cuts unenchanted blades, magic resistance
   (type +0x2A) stops items 11..17.
-- `0x205A0` / `0x1AAC1`: hit points, the flash, death with drops, and the type's experience (+0x1A) shared out.
+- `0x205A0` / `0x1AABE`: hit points, the flash, death with drops, and the type's experience (+0x1A) shared out.
 - `0x20B26` touches: poison (no save against type 0), paralysis and stone (save type 2); the save is asked with half
   the race number.
 - Not ported here then: throwing and shooting, the knocked-out thing and type flag 0x2000; all in section 20 now.
@@ -636,8 +636,10 @@ that path is not ported.
 
 **Instruction 0xE6** (`0x6D3AE`): kind 0 to 2 are conversations of the program's own, 0xFF and 0xFE are longer
 sequences. Kind 0 (`0x6D16C`): a companion asks to join; on yes the first companion joins and the global flag 0x40 is
-set (harness for what changes; which texts are shown, 1 to 3 of `TEXT.DAT`, is code grade). Kind 0xFF (`0x695A1`) is
-stepped over: a read of its writes found nothing of the game's (read, not run). Kind 0xFE still ends a script.
+set (harness for what changes; which texts are shown, 1 to 3 of `TEXT.DAT`, is code grade). Kinds 0xFF
+(`0x695A1`) and 0xFE (`0x6DA5A`) are stepped over: a read of their writes found nothing of the game's but the draw page
+(read, not run). With 0xFE stepped over, the scripted squares of section 6 give 1027 equal, 2 stopped, none different
+(the harness stubs what the sequences draw).
 
 Kinds 1 (`0x6D1A2`) and 2 (`0x6D230`) are meetings of the same shape (harness for what changes; texts code grade). Each
 opens with a question of the program's. Kind 1: one answer leads to the second companion asking to join, the other sets

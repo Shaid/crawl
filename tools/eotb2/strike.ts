@@ -1,7 +1,7 @@
 /**
  * The party strikes, in `START.EXE`: 0x1DD20 (may the hand act), 0x1FDB9 (the act), 0x1F933 (melee), the roll to hit
  * (0x1F55F), the damage (0x1F6E5, 0x20662) with what some monsters shrug off, and the monster's hurt and death
- * (0x205A0, 0x1AAC1) with its drops and the experience. Compared with the program under Unicorn
+ * (0x205A0, 0x1AABE) with its drops and the experience. Compared with the program under Unicorn
  * (`rules_oracle/strike.py`); docs/eotb2/dosvga/game-rules.md section 19. Throwing and shooting are in `flight.ts`.
  */
 import { CH } from './items.ts';

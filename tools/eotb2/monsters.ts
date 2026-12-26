@@ -388,7 +388,7 @@ export function addMonster(g: Game2, e: MonsterEntry, run: Run): void {
 
 // ------------------------------------------------------------------ what a level's script does with monsters
 /**
- * 0x1AAC1: the monster is dead, what it carries falls (the first thing one time in ten), the party learns from it
+ * 0x1AABE: the monster is dead, what it carries falls (the first thing one time in ten), the party learns from it
  * (`reward`), and its record leaves the map. On level 16, sub-level 1, a type with flag 4 does not leave (0x1AB8F):
  * a monster of the first type rises again as the next one, any other ends the game (`../finale.ts`).
  */

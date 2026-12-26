@@ -18,6 +18,7 @@ spec.loader.exec_module(S)
 STATE = ((0xa360, 0x2800), (0x71ca, 8400), (0x2218, 0xa0), (0x6de1, 1), (0x6de2, 0x48), (0x6dce, 8), (0x6962, 4), (0x6dd6, 2),
          (0x6e2a, 900), (0xe608, 6 * 0x159), (0x946c, 2), (0xe59e, 2), (0xe4d4, 40), (0xcc5c, 180), (0x5a28, 2), (0xe5c8, 2))
 IN_RECT = ((0x18d7, 0xad7), (0x3269, 0x213))                     # is the pointer on the thing: it is
+SEQUENCES = (0x695a1, 0x6da5a)                                    # instruction 0xE6's two long scenes, shown and left
 
 def compared(o):
     """what both keep the same way: each block's first 8 bytes, the party, flags, items, the item in hand, monsters, the
@@ -30,12 +31,22 @@ def compared(o):
 
 class Machine(S.Machine):
     def _code(self, uc, addr, size, ud):
+        if addr in SEQUENCES:                                     # a far routine entered by `push cs; call`
+            sp = (uc.reg_read(UC_X86_REG_SS) << 4) + uc.reg_read(UC_X86_REG_SP)
+            ip, cs = struct.unpack('<HH', uc.mem_read(sp, 4))
+            uc.reg_write(UC_X86_REG_SP, uc.reg_read(UC_X86_REG_SP) + 4)
+            uc.reg_write(UC_X86_REG_CS, cs)
+            uc.reg_write(UC_X86_REG_IP, ip)
+            return
         b = bytes(uc.mem_read(addr, 5))
         if b[0] == 0x9a and struct.unpack_from('<HH', b, 1)[::-1] in IN_RECT:
             uc.reg_write(UC_X86_REG_AX, 1)
             uc.reg_write(UC_X86_REG_IP, uc.reg_read(UC_X86_REG_IP) + 5)
             return
         S.Machine._code(self, uc, addr, size, ud)
+        if self.calls and self.calls[-1][0] == 'level.load':        # the new level is not read here: the square arrived
+            for blk in range(1024):                                 # on must not run the old level's script again
+                uc.mem_write(self.ds * 16 + 0xa360 + 10 * blk + 8, bytes(2))
 
     def hit(self, pokes, script, block, direction):
         uc = self.uc
@@ -81,6 +92,8 @@ def main():
             got = m.hit([*pokes, (0xdf4c, struct.pack('<H', r['flags']))], script, r['block'], r['arg'])
         if got is None:
             lost += 1
+            if os.environ.get('LOST'):
+                print('lost', level, r['kind'], r['to'], hex(m.uc.reg_read(UC_X86_REG_CS)), hex(m.uc.reg_read(UC_X86_REG_IP)), m.calls[-3:])
             continue
         loads = [c for c in m.calls if c[0] == 'level.load']
         if r['to'] is not None or loads:
