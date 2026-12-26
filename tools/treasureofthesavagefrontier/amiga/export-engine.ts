@@ -4,8 +4,8 @@
  *
  * Usage: npm run tsf:extract [dataDir]
  *
- * The dungeon palette is the program's own (data hunk, A4-0x7234, loaded by
- * 0x10040) and so is the sky colour table (A4-0x7112, read by 0x1A2A0); both
+ * The dungeon palette is the program's own (screen mode 3's, data hunk
+ * A4-0x71D4) and so is the sky colour table (A4-0x7112, read by 0x1A2A0); both
  * are checked by oracle/palette.py. Wall sets per map are the executable's
  * table (goldbox-ecl.ts); the sky and roof words are static reads of the scripts.
  */
@@ -17,7 +17,7 @@ import { readBlock } from '../../shared/goldbox-glib.ts';
 import { TREASURE_EXE_WALLSETS } from '../../shared/goldbox-ecl.ts';
 import { glibById, image, tileBanks } from '../../gatewaytothesavagefrontier/amiga/export-view.ts';
 
-export const PALETTE_AT = 0x7ffe - 0x7234;
+export const PALETTE_AT = 0x7ffe - 0x71d4;
 export const COLOUR_TABLE_AT = 0x7ffe - 0x7112;
 
 /** the resident data hunk (the second) of the overlaid executable, relocations not applied */

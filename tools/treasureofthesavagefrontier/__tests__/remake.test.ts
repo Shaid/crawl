@@ -28,7 +28,7 @@ describe.skipIf(!existsSync(join(dir, 'Treasure')))('treasures walking', () => {
   it('walks, draws, saves and loads', () => {
     const engine = makeTreasureEngine(data);
     const s = engine.newGame(data, 1);
-    expect([s.x, s.y, s.facing]).toEqual([START.x, START.y, START.facing]);
+    expect([s.map, s.x, s.y, s.facing]).toEqual([16, START.x, START.y, START.facing]);
     engine.step(s, [{ kind: 'move', dir: 'forward' }]);
     expect([s.x, s.y]).toEqual([7, 12]);
     expect(new Set(renderView(data, engine.view(s))).size).toBeGreaterThan(3);

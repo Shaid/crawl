@@ -1,9 +1,11 @@
 """The dungeon palette and the sky colour, as the program sets them.
 
-0x10040 hands the 96 bytes at A4-0x7234 to the palette loader (0x46AEE);
-0x1A2A0 picks the sky colour from the 16 bytes at A4-0x7112 by script word
-0x4BFD (open square) or 0x4BFE (roofed) before drawing the view. Writes a hash
-of the loaded palette and, on a made-up table, the colours picked.
+The wall set loader and drawer select screen mode 3 (0x10056 sets A4-0x723A).
+The mode switch 0x100C6 then loads that mode's 96 bytes with 0x46AEE: mode 0 is
+at A4-0x7234, mode 3 (the dungeon) at A4-0x71D4. 0x1A2A0 picks the sky colour
+from the 16 bytes at A4-0x7112 by script word 0x4BFD (open square) or 0x4BFE
+(roofed). Writes a hash of the loaded dungeon palette and, on a made-up table,
+the colours picked.
 
     tools/mm2/rules_oracle/.venv/bin/python tools/treasureofthesavagefrontier/oracle/palette.py
 """
@@ -23,10 +25,16 @@ def main():
     a4 = g.a4
     loaded, square = [], [0]
     g.stub_at(0x46AEE, 'load', 'l', ret=lambda: loaded.append(bytes(g.r(g.calls[-1][1], 96))) or 0)
-    g.w16(a4 - 0x7238, 1)
-    g.w16(a4 - 0x723A, 0)
-    g.call(0x10040)
-    assert loaded[0] == bytes(g.r(a4 - 0x7234, 96))
+    for mode, table_at in ((0, 0x7234), (3, 0x71D4)):
+        loaded.clear()
+        g.w16(a4 - 0x7238, 1)
+        g.w16(a4 - 0x723A, mode)
+        if mode == 3:
+            g.w16(a4 - 0x723A, 0)
+            g.call(0x10056)
+        g.call(0x100C6)
+        assert loaded == [bytes(g.r(a4 - table_at, 96))], mode
+    dungeon = loaded[0]
 
     g.stub_at(0x3E4B4, 'square', 'bb', ret=lambda: square[0])
     g.stub_at(0x3EA7E, 'view', '')
@@ -45,8 +53,8 @@ def main():
         g.w8(a4 - 0x2A44, 0)
         g.call(0x1A2A0)
         cases.append([opened, roofed, sq, g.r(a4 - 0x2A34, 1)[0], g.r(a4 - 0x2A33, 1)[0]])
-    OUT.write_text(json.dumps({'palette': hashlib.sha256(loaded[0]).hexdigest(), 'table': list(table), 'cases': cases}) + '\n')
-    print(len(cases), 'cases; palette loaded from A4-0x7234')
+    OUT.write_text(json.dumps({'palette': hashlib.sha256(dungeon).hexdigest(), 'table': list(table), 'cases': cases}) + '\n')
+    print(len(cases), 'cases; mode 3 loads A4-0x71D4')
 
 
 if __name__ == '__main__':

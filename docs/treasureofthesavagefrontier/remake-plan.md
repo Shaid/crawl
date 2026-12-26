@@ -94,7 +94,9 @@ byte 2 and script words from offset 1, but its party layout is not decoded.
 walking and turning, the 3D view, save and load.
 
 - **Palette** (confirmed, `oracle/palette.py`): 32 colours of 8 bits a gun at
-  data A4-0x7234, handed to the loader 0x46AEE by 0x10040.
+  data A4-0x71D4, screen mode 3.
+  > **Correction (round 4):** round 3 used the table at A4-0x7234, which is
+  > mode 0's; its pictures had the wrong colours.
 - **Sky colour** (confirmed): the 16 bytes at A4-0x7112, indexed by script word
   0x4BFD (open) or 0x4BFE (roofed), in 0x1A2A0; the floor colour is 8.
 - **Start** (code): the new game sets x 7, y 13, facing north (0x4D8C4). Which
@@ -103,6 +105,18 @@ walking and turning, the 3D view, save and load.
   maps, noon as the starting time. Sky and roof words are static script reads.
 - Seen in the shell in a headless browser (walking and turning on map 16; save
   and load are tested in Node only). Pixels are not compared with the game.
+
+## Round 4 (2026-12-26): colours and the start block
+
+- **Colours.** The wall tiles have 5 planes; the tiles of `walls.tlb` use 26
+  colour numbers. The wall set loader selects screen mode 3 (0x10056) and the
+  mode switch 0x100C6 loads A4-0x71D4 for it (both run under the harness). The
+  tiles were not drawn through the program's own drawing routine.
+- **Start block** (code): the run-block routine takes script word 0x16 as the
+  block; when it is 0 it loads 16 (0x10), or 4 while the flag at A4-0xF43 is
+  set, which the new game clears (0x4D950). Block loader 0x1B006, block number
+  in the byte at A4+0x2A0.
+- **Not started:** the script commands, and the game's frame and font.
 
 ## Decision
 
