@@ -20,6 +20,8 @@ execFileSync(join(root, 'tools/mm2/rules_oracle/.venv/bin/python'), [join(import
 const captured = JSON.parse(readFileSync(join(cache, 'index.json'), 'utf8')) as Record<string, { ticks: number; rate: number; loop: [number, number] | null }>;
 mkdirSync(out, { recursive: true });
 const index: MusicIndex = { rate: CLIP_RATE, tracks: {} };
+const clips = new Map<string, Float32Array>();
+let peak = 1;
 for (const [id, c] of Object.entries(captured)) {
   const w = readFileSync(join(cache, `${id}.bin`)), chip = new Opl2(), clip: number[] = [];
   let at = 0, due = 0, pair: number | null = null;
@@ -28,12 +30,14 @@ for (const [id, c] of Object.entries(captured)) {
     for (due += RATE / c.rate; due >= 1; due--) {
       const v = chip.sample();
       if (pair === null) pair = v;
-      else { clip.push(Math.max(-1, Math.min(1, pair + v))); pair = null; }
+      else { clip.push(pair + v); peak = Math.max(peak, Math.abs(pair + v)); pair = null; }
     }
   }
-  writeFileSync(join(out, `${id}.wav`), wavBytes(Float32Array.from(clip), CLIP_RATE));
+  clips.set(id, Float32Array.from(clip));
   const sec = (t: number): number => Math.round(t / c.rate * CLIP_RATE);
   index.tracks[id] = { loop: c.loop ? [sec(c.loop[0]), sec(c.loop[1])] : null };
 }
+// one scale for all, so that the loudest is not cut off and the pieces keep their balance
+for (const [id, clip] of clips) writeFileSync(join(out, `${id}.wav`), wavBytes(clip.map(v => v / peak), CLIP_RATE));
 writeFileSync(join(out, 'index.json'), JSON.stringify(index));
-console.log(`${Object.keys(index.tracks).length} clips -> ${out}`);
+console.log(`${Object.keys(index.tracks).length} clips -> ${out}, scaled by 1/${peak.toFixed(2)}`);
