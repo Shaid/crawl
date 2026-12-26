@@ -5,6 +5,12 @@ the view's column tables) stay in its image and are read from the user's file on
 Calls out (level script, sounds, a door, a blow, a shot) are stubs that note their arguments.
 
   <python with unicorn> turns.py [worlds]              -> vectors/turns.json.gz
+  <python with unicorn> turns.py fights [worlds]       -> vectors/fights.json.gz
+
+`fights` adds a made-up party and lets the blows through to the program's own routines (to hit, damage, the member's
+hit points, falling, the special effects), with the members' timed effects (`0bbc:0143`) run in between and the test
+for a lost party (`2cf4` +0x01ba) after each run. One change to the program: `0a21:06fd`'s bar animation, which waits
+for a timer interrupt, is jumped over (the test for a conversation at +0x07b3 is made to succeed always).
 """
 import random
 import struct
@@ -12,7 +18,7 @@ import sys
 from collections import Counter
 
 from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_BP, UC_X86_REG_SS
+from unicorn.x86_const import UC_X86_REG_BP, UC_X86_REG_BX, UC_X86_REG_SS
 
 from oracle import DS, SEGS, STACK, X, Emu, addr, save
 
@@ -23,16 +29,22 @@ PARTY, PARTYX, DIR, LEVEL = 0x7fd0, 0x7fd2, 0x7fdf, 0x7fe5
 DS_PARTS = [(0x1f3b + 16 * 13, 0x1f3b + 16 * 14), (0x20d3, 0x20d5), (0x247d, 0x2481), (0x3842, 0x3845), (0x3e0c, 0x3e10),
             (0x4004, 0x4060), (0x4a9c, 0x4ae4), (0x4d5e, 0x4d62), (0x4d84, 0x4dcc), (BLOCKS, BLOCKS + 0x2800)]
 STATES = [0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 6, 7, 7, 7, 7, 7, 8, 9, 10, 11, 12, 13, 14, 16]
-ROUTINES = dict(notice='0d6c:0109', steer='0d6c:05f4', walk='0d6c:089e', clear='0d6c:059d', move='0d6c:0742',
+ROUTINES = dict(tohit='070c:044a', harm='070c:06a3', hurt='070c:07f5', down='070c:0664', special='0d6c:0acc',
+                timed='0bbc:0744', poison='0a21:0997', paralyse='54bd:0000', afflict='54bd:007b', notice='0d6c:0109', steer='0d6c:05f4', walk='0d6c:089e', clear='0d6c:059d', move='0d6c:0742',
                 attack='0d6c:0f1e', flanked='0d6c:0fea', sidestep='0d6c:1050', chase='0d6c:1183', idle='0d6c:129f',
                 standing='0d6c:12fc', fall='0d6c:1354', guard='0d6c:13c5', wander='0d6c:1419', sight='0d6c:156b',
                 ranged='0d6c:1630', state='0d6c:0995')
 
 
+CLASS = 0x3000
+
+
 def main():
-    worlds = int(sys.argv[1]) if len(sys.argv) > 1 else 400
+    fights = sys.argv[1:2] == ['fights']
+    args = sys.argv[2 if fights else 1:]
+    worlds = int(args[0]) if args else (300 if fights else 400)
     e = Emu()
-    reached, states = Counter(), Counter()
+    reached, states, effects = Counter(), Counter(), Counter()
 
     def note(name, pick):
         return lambda emu, a: emu.drawn.append([name, *pick(a)])
@@ -41,23 +53,46 @@ def main():
     e.stub('0845:1343', None, 5, note('script', lambda a: [a[0], a[1], a[3]]))
     e.stub('067a:02f5', None, 2, note('sound', lambda a: [a[0], a[1]]))
     e.stub('067a:0401', None, 2, note('cry', lambda a: [a[0]]))
-    e.stub('070c:044a', None, 3, note('blow', lambda a: [a[0] & 0x7fff]))
+    if fights:
+        e.stub('154c:0057', None, 3)
+        e.stub('0a21:022b', None, 1)
+        e.stub('0845:08a5', None, 6)
+        e.stub('0bbc:06d1', None, 3)
+        e.stub('0bbc:070e', None, 2)
+        e.stub('0a21:05ce', None, 0)
+        e.stub(addr_of('2d22:0034'), None, 2)
+        e.stub('0845:03d4', None, 1)
+        e.stub(addr_of('2d5f:0075'), None, 4)
+        e.stub(addr_of('2d56:0034'), None, 0)
+        e.stub(addr_of('2d1b:0043'), None, 0, note('timedEnd', lambda a: []))
+        e.stub(addr_of('07bc:047f'), None, 5, note('itemScript', lambda a: [a[0], a[1], a[2]]))
+        e.stub('07bc:044c', None, 1, note('delete', lambda a: [a[0]]))
+        s, o = addr('0a21:07b3')
+        assert e.uc.mem_read(s * 16 + o, 1) == b'\x74'
+        e.uc.mem_write(s * 16 + o, b'\x90\x90')
+    else:
+        e.stub('070c:044a', None, 3, note('blow', lambda a: [a[0] & 0x7fff]))
     e.stub('13e8:03e9', None, 2, note('door', lambda a: [a[0]]))
     e.stub('0845:04ec', None, 2, lambda emu, a: a[0] | (a[1] << 16))
     e.stub('0845:0631', None, 2)
     # a ranged attack: each kind's first call out names it
     e.stub('07bc:012d', None, 3, note('shot', lambda a: [a[0]]))
     e.stub('0845:06f8', None, 1)
-    e.stub('0845:01c4', None, 3, note('shot', lambda a: [3]))
+    e.stub('0845:01c4', None, 3, None if fights else note('shot', lambda a: [3]))
     e.stub('17d6:0006', None, 1, note('shot', lambda a: [1]))
     e.stub(addr_of('2d28:0034'), None, 4)
-    e.stub(addr_of('2d46:0048'), None, 3)
-    e.stub('070c:07f5', None, 5)
+    if not fights:
+        e.stub(addr_of('2d46:0048'), None, 3)
+    if not fights:
+        e.stub('070c:07f5', None, 5)
     e.stub(addr_of('2da0:002a'), None, 0, note('shot', lambda a: [4]))
 
     for name, where in ROUTINES.items():
         s, o = addr(where)
         e.uc.hook_add(UC_HOOK_CODE, lambda uc, a, size, n: reached.update([n]), name, s * 16 + o, s * 16 + o)
+    s, o = addr('0d6c:0b0e')          # the special effect's jump: the kind's number less one is in BX
+    e.uc.hook_add(UC_HOOK_CODE, lambda uc, a, size, ud: effects.update([uc.reg_read(UC_X86_REG_BX) + 1]), None,
+                  s * 16 + o, s * 16 + o)
     s, o = addr('0d6c:19a0')
 
     def at_switch(uc, a, size, ud):
@@ -81,10 +116,62 @@ def main():
         struct.pack_into('<H', rec, 0x3e, bits)
         struct.pack_into('<H', rec, 0x44, rnd.randrange(1, 4))
         for j in range(5):
-            struct.pack_into('<H', rec, 0x46 + 2 * j, rnd.choice([0x8005, 0x4007, 0x2001, 1, 3, 4, 7]))
+            struct.pack_into('<H', rec, 0x46 + 2 * j, rnd.choice([0x8005, 0x4007, 0x2001, 1, 4, 7] if fights
+                                                              else [0x8005, 0x4007, 0x2001, 1, 3, 4, 7]))
         rec[0x50] = rnd.choice([0, 5, 9])
         rec[0x51] = rnd.randrange(1, 100)
+        if fights:
+            # the kind's figures: attack and the share that multiplies a kind of harm, its guard; the eight harms
+            for o, choices in ((2, [0x40, 0x100, 0x200]), (4, [0x40, 0x100, 0x200]), (8, [0x40, 0x80, 0x100])):
+                struct.pack_into('<H', rec, o, rnd.choice(choices))
+            for j in range(8):
+                struct.pack_into('<H', rec, 0x18 + 2 * j, rnd.choice([0, 0, 0, 2, 5, 12, 30]))
+                struct.pack_into('<H', rec, 0x28 + 2 * j, rnd.choice([0x100, 0x100, 0x80, 0x200, 0, 0xff00, 0xff80]))
+            struct.pack_into('<H', rec, 0x38, rnd.choice([0, 5, 20, 200]))
+            rec[0x3d] = rnd.choice([0, 5, 20, 100])
+            rec[0x4c] = rnd.choice([0, 40, 100, 100])
+            rec[0x4d] = rnd.randrange(0, 12)
         e.poke('fs', at, rec)
+
+    def party():
+        for k in range(4):
+            cls = bytearray(0x24)
+            struct.pack_into('<HHHHH', cls, 0, 0x100, 0x100, rnd.choice([0x40, 0x100, 0x200]),
+                             rnd.choice([0, 20, 100, 400]), rnd.choice([0x40, 0x100, 0x180]))
+            e.poke('fs', CLASS + 0x30 * k, cls)
+        here = rnd.choice([1, 1, 2, 3, 4])
+        items = rnd.sample(range(40, 120), 44)
+        for m in range(4):
+            r = bytearray(0x82)
+            if m < here:
+                struct.pack_into('<H', r, 0, 1 | rnd.choice([0, 0, 0, 0, 8, 0x80, 0x100, 0x1000, 0x40, 4]))
+            r[0x0d] = rnd.randrange(4)
+            r[0x10] = rnd.randrange(8)
+            r[0x11] = rnd.choice([0, 0, 2, 6])
+            r[0x12] = rnd.randrange(1, 90)
+            struct.pack_into('<HH', r, 0x13, CLASS + 0x30 * m, 0x2803 + X.load)
+            hp = rnd.choice([1, 8, 25, 60, 200])
+            for o, v in ((0x37, rnd.choice([0, 10, 80, 300])), (0x39, hp if rnd.random() < 0.9 else 0), (0x3b, hp + rnd.choice([0, 20])),
+                         (0x3d, rnd.choice([0, 5, 30])), (0x3f, 40), (0x44, rnd.choice([0, 0, 0, 3])),
+                         *((0x27 + 2 * j, rnd.choice([0x100, 0x100, 0x80, 0x200, 0, 0xff00, 0xff80])) for j in range(8)),
+                         (0x46, 0x100), (0x48, rnd.choice([0x80, 0x100, 0x200])), (0x4c, rnd.choice([0, 5, 40]))):
+                struct.pack_into('<H', r, o, v)
+            for i in range(11):
+                if rnd.random() < 0.35:
+                    it = items.pop()
+                    struct.pack_into('<H', r, 0x50 + 2 * i, it)
+                    rec = bytearray(16)
+                    struct.pack_into('<H', rec, 0x0c, rnd.choice([1, 7, 30, 0xe1, 0xe5]) if rnd.random() < 0.3 else rnd.randrange(1, 60))
+                    e.poke('fs', ITEMS + 16 * it, rec)
+            r[0x67] = rnd.choice([0, 2, 5, 9])
+            for i in range(5):
+                if rnd.random() < 0.25:
+                    r[0x7d + i] = rnd.randrange(1, 9)
+                    r[0x78 + i] = rnd.choice([1, 2, 3, 6])
+            e.poke('fs', 0x362d + 0x82 * m, r)
+        e.poke('fs', 0x32, struct.pack('<4H', *(rnd.choice([0x80, 0x100, 0x200]) for _ in range(4))))
+        e.poke('fs', 0x3e, struct.pack('<4H', *(rnd.choice([0x80, 0x100, 0x200]) for _ in range(4))))
+        e.poke('ds', 0x20d1, struct.pack('<H', 0xffff))
 
     def point(bx, by):
         pick = lambda: rnd.choice([0x80, 0x80, 0x80, 0x40, 0xc0, 0x60, 0xa0, 0x00])
@@ -134,11 +221,11 @@ def main():
         for i in range(30):
             if i not in chosen:
                 e.poke('fs', MONSTERS + 0x2e * i + 0x14, [0x10])
-        hunting = rnd.random() < 0.4
+        hunting = rnd.random() < (0.85 if fights else 0.4)
         items = rnd.sample(range(1, 40), 10)
         for i in chosen:
             bx, by = px + rnd.randrange(-3, 4), py + rnd.randrange(-3, 4)
-            if rnd.random() < 0.35:
+            if rnd.random() < (0.7 if fights else 0.35):
                 bx, by = px + rnd.choice([0, 0, 1, -1]), py + rnd.choice([1, -1, 0, 0])
                 if rnd.random() < 0.7 and bx != px and by != py:
                     by = py
@@ -160,6 +247,8 @@ def main():
             state = 7 if hunting and rnd.random() < 0.7 else rnd.choice(STATES)
             if near and rnd.random() < 0.3:
                 state = rnd.choice([5, 8])
+            if fights and near and rnd.random() < 0.6:
+                state = 7
             rec[0x10] = rnd.randrange(8)
             rec[0x0b] = rnd.randrange(4)
             rec[0x13] = rnd.randrange(4)
@@ -168,7 +257,7 @@ def main():
             rec[0x16] = i
             rec[0x17] = rnd.randrange(8) if rnd.random() < 0.4 else rnd.choice([0, 2, 4, 6])
             rec[0x18] = rec[0x17] >> 1 if rnd.random() < 0.8 else rnd.randrange(4)
-            if near and rnd.random() < 0.6:
+            if near and rnd.random() < (0.9 if fights else 0.6):
                 rec[0x17] = face
                 rec[0x18] = face >> 1
             struct.pack_into('<H', rec, 0x19, rnd.choice([0, 0, 0, 0, 2, 8, 0x10, 0x20, 0x23]))
@@ -196,9 +285,11 @@ def main():
         e.reset()
         e.drawn = []
         px, py, area, odds = world()
+        if fights:
+            party()
         start = e.inputs
         steps, first = [], rnd.randrange(2)
-        for t in range(24):
+        for t in range(48 if fights else 24):
             e.inputs, e.drawn = [], []
             if t and rnd.random() < 0.2:
                 dx, dy = rnd.choice([(1, 0), (-1, 0), (0, 1), (0, -1)])
@@ -208,15 +299,36 @@ def main():
             if rnd.random() < 0.05:
                 walls_of(rnd.choice(area), 0.5)
             arg = (first + t) & 1
+            if fights and t % 5 == 4:
+                arg = 2
             e.uc.mem_write(STACK * 16 + 0xc000, bytes(0x3000))
-            if e.run('0bbc:000a', [arg], count=3000000) is None:
+            if (e.run('0bbc:0143', [], count=3000000) if arg == 2 else e.run('0bbc:000a', [arg], count=3000000)) is None:
                 lost += 1
                 break
-            w = [c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in DS_PARTS)]
-            steps.append(dict(a=arg, i=e.inputs, w=w, c=e.drawn))
+            parts = DS_PARTS + ([(0x20d1, 0x20d3)] if fights else [])
+            w = [c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)]
+            step = dict(a=arg, i=e.inputs, w=w, c=e.drawn)
+            if fights:
+                e.drawn = []
+                step['lost'] = e.run(addr_of('2cf4:0020'), [0], count=300000)
+                assert step['lost'] is not None
+                if step['lost']:
+                    steps.append(step)
+                    break
+            steps.append(step)
+            if fights and t % 11 == 7:
+                # `0a21:06fd` as a script function calls it (a step of its own)
+                how = [rnd.randrange(4), rnd.randrange(2), rnd.choice([0, 1, 5, 30, 0xffff, 0xfff0, 300]), rnd.choice([0, 0, 1, 2])]
+                e.uc.mem_write(STACK * 16 + 0xc000, bytes(0x3000))
+                assert e.run('0a21:06fd', how, count=300000) is not None
+                e.drawn = []
+                steps.append(dict(a=3, h=how, i=[], w=[c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)], c=[], lost=0))
         if steps:
             out.append(dict(i=start, s=steps))
-    save('turns', out, lost)
+    save('fights' if fights else 'turns', out, lost)
+    if fights:
+        print('special effects by number', sorted(effects.items()))
+        print('worlds lost', sum(1 for v in out if v['s'][-1]['lost']), 'timer runs', sum(1 for v in out for s in v['s'] if s['a'] == 2))
     print('runs', sum(len(v['s']) for v in out))
     print('states at the switch', sorted(states.items()))
     print('routines entered', dict(reached))

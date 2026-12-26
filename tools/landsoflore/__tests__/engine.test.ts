@@ -68,6 +68,30 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     expect(s.g.fs.slice(0x15fa, 0x1b5e)).toEqual(monsters);
   });
 
+  it('a party left standing to the monsters is lost, and a save of it stays lost', async () => {
+    const { engine, world } = await setup();
+    const s = engine.newGame(world, 1, { level: 6 }) as LolState;
+    engine.step(s, [{ kind: 'champion', n: 0 }, { kind: 'turn', dir: 'left' }]);
+    s.g.w16(0x3666, 1);
+    const live = Array.from({ length: 30 }, (_, i) => 0x15fa + 0x2e * i).filter(at => s.g.f16(at + 0x1d));
+    const notes: string[] = [];
+    // beside each monster in turn until one has struck the last hit point away
+    for (let n = 0; n < live.length * 4 && !engine.over!(s); n++) {
+      const at = live[n >> 2]!, b = s.g.f16(at + 5), d = n & 3, near = s.g.newBlock(b, d);
+      if (!s.g.passable(near, d)) continue;
+      s.g.w16(0x7fd0, near); s.g.w16(0x7fdf, d ^ 2);
+      s.g.w16(0x7fd2, ((near & 31) << 8) | 0x80); s.g.w16(0x7fd4, ((near >> 5) << 8) | 0x80);
+      for (let t = 0; t < 400 && !engine.over!(s); t++) notes.push(...engine.step(s, []).flatMap(e => (e.type === 'note' || e.type === 'error' ? [e.text] : [])));
+    }
+    expect(engine.over!(s)).toBe(true);
+    expect(notes.some(t => t.includes('fallen'))).toBe(true);
+    const facing = s.g.u16(0x7fdf);
+    engine.step(s, [{ kind: 'turn', dir: 'left' }]);
+    expect(s.g.u16(0x7fdf)).toBe(facing);
+    const t = engine.restore(world, engine.save(s)) as LolState;
+    expect(engine.over!(t)).toBe(true);
+  });
+
   it('the level\'s monsters are placed, drawn, saved, and shut the square they stand on', async () => {
     const { engine, world } = await setup();
     const s = engine.newGame(world, 1) as LolState;
@@ -95,7 +119,7 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     expect(engine.view(t)).toEqual(engine.view(s));
   });
 
-  it('a monster notices the party, walks up to it, and a save made on the way goes on the same', async () => {
+  it('a monster notices the party, walks up to it and hurts, and a save made on the way goes on the same', async () => {
     const { engine, world } = await setup();
     const live = (s: LolState) => Array.from({ length: 30 }, (_, i) => 0x15fa + 0x2e * i).filter(at => s.g.f16(at + 0x1d));
     const where = (s: LolState) => live(s).map(at => [s.g.f16(at + 7), s.g.f16(at + 9), s.g.f8(at + 0x14)]);
@@ -113,13 +137,13 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
         if (!s.g.passable(near, d) || !s.g.passable(far, d)) continue;
         s.g.w16(0x7fd0, far); s.g.w16(0x7fdf, d ^ 2);
         s.g.w16(0x7fd2, ((far & 31) << 8) | 0x80); s.g.w16(0x7fd4, ((far >> 5) << 8) | 0x80);
-        const before = where(s);
+        const before = where(s), hp = s.g.f16(0x3666);
         let save: Uint8Array | null = null, ticks = 0;
         for (; ticks < 1200; ticks++) {
           const events = engine.step(s, []);
           if (events.some(e => e.type === 'error')) throw new Error(JSON.stringify(events));
           if (ticks === 15) save = engine.save(s);
-          if (events.some(e => e.type === 'note' && e.text.includes('strikes'))) { reached = ticks + 1; break; }
+          if (s.g.f16(0x3666) < hp) { reached = ticks + 1; break; }
         }
         if (!reached) continue;
         moved = where(s).filter((m, i) => String(m) !== String(before[i])).length;

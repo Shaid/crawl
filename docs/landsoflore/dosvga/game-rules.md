@@ -261,7 +261,7 @@ functions 18, 19 and 20 (the three kinds of item whose script has those events).
 field and 20 (`0fbe:079e`) sets it: fields 0 state word, 1 byte +0x0d, 5 to 9 the words +0x39, +0x3b, +0x3d, +0x3f,
 +0x37, 10 a place, 11 a skill's level with its addition, 12 the words from +0x27, 13 the might words (+0x25 with index
 bit 0x80, else +0x17 on), 14 a skill's addition, 15 the word +0x0e (**harness**, 600 cases). Setting 5 or 7 (hit points,
-magic) goes through `0a21:06fd`, not ported: a note says so. A joining member's things are told "put on" (`2d74` +0x28,
+magic) goes through `0a21:06fd` (§4.9). A joining member's things are told "put on" (`2d74` +0x28,
 **code**), so starting gear counts from the start. Functions called only when a thing is taken into the hand or used
 are partly not ported.
 
@@ -363,8 +363,8 @@ in a column the view's own routine (`2cda:00f3`) finds open, **with whatever the
 routine's cache** (a quirk, kept). Walking: up to eight directions are tried in the order of one of two tables that
 alternate; a kind with flag 0x80 opens a door in its way; flag 0x400 never walks.
 
-**Not ported:** the blow (`070c:044a` onward; the port calls `blow` where the program starts it, and goes on to state
-8 as after a miss) and what a ranged attack sends out (`shot`; its counters and dice are ported).
+The blow itself is §4.9. **Not ported:** most of what a ranged attack sends out (`shot`; its counters and dice are
+ported).
 
 **Vectors** (`rules_oracle/turns.py`): 400 made-up worlds (walls, three kinds, 1 to 10 monsters, the party moving),
 24 timer runs each with no reset between them, 9,600 runs: all equal in the far segment, the compared parts of the
@@ -376,8 +376,38 @@ differ.
 
 **In the engine:** the timers run three program ticks to an engine tick; the view's column routine is run before the
 turns (the program leaves its cache by drawing). Monsters wait while text, a question or a scene is on the screen and
-until a champion is chosen (**ours**; what stops the program's timers is not traced). A blow and a ranged attack are
-said once. Level 1's four monsters are all in state 1 and stand until woken.
+until a champion is chosen (**ours**; what stops the program's timers is not traced). A ranged attack that is not in
+is said once. Level 1's four monsters are all in state 1 and stand until woken.
+
+### 4.9 The monster's blow, the members' harm (2026-12-27, `tools/landsoflore/monster-blow.ts`)
+
+All of this is **harness** unless graded otherwise.
+
+| Routine | What it does |
+|---|---|
+| `070c:03b1` | the member struck: of those present with hit points, the nearest to the monster (their places in the party's square, table DS:1f12, turned by the facing) |
+| `070c:044a` | to hit: a roll of 1..100; at or over 100 - kind byte +0x3d it hits unguarded (result 2). Else the member's class word +6, times the difficulty's factor (fs:003e), divided by the kind's figure, is what the roll has to reach (result 1, else 0) |
+| `070c:0793`, `06a3` | damage: the sum over eight kinds of harm (kind words from +0x18, times the kind's share), each times the member's word from record +0x27; for result 1 the protection (`000a`) takes away up to 0xd9/256, its product being taken as a signed word before the division. The blow does 2 dice of that many sides (`07e3`) |
+| `070c:07f5` | a member hurt: not one that is down; cry, face 6, hit points, then either down, or the damage mark +0x42 and a timed effect of kind 2; kind of harm 4 is quartered for a member wearing thing 0xe5 |
+| `0a21:06fd` | hit points or magic set (mode 0), changed (1) or set from the most (2), kept in 0..most; hit points at 0 set flag 8. Script function 20 uses mode 0 |
+| `070c:0664`, `0bbc:0365` | a member falls: hit points 0, flag 8, the effects of kinds 1 to 5 end |
+| `0d6c:0acc` | by a chance of kind byte +0x4c, the effect of kind +0x4d: 1 takes a thing and keeps it, 2 a condition (flag 0x80, timed), 3 a thing of place 5 is gone, 4 a thing drops out of the hands, 6 drinks the magic, 8 a condition (flag 0x100), 9 the monster heals by the damage, 10 everyone by chance another condition (flag 0x40); 5 and 7 do nothing |
+| `0bbc:0744`, `0143` | the members' timed effects: five places per member, counted down by timer record 3 (period 15); kind 4 does 1 or 2 harm and starts again |
+| `2cf4` +0x01ba | the party is lost when nobody present has hit points. The main loop asks after each fall (DS:20d1) |
+
+**Vectors** (`rules_oracle/turns.py fights`): 300 made-up worlds with parties of 1 to 4, the monsters' turns and the
+effects tick run by turns with no reset until the party is lost or the runs end, with direct calls of `0a21:06fd` in
+between: 14,133 runs, 44 parties lost, all equal in the far segment, the compared parts of the data segment, the word
+of the fall and the lost test. Each effect number was taken between 1 and 8 times (thin for some). The first run of the
+comparison found the signed protection product and two other faults. Controls: armour, difficulty or one hit point more
+each make runs differ. One change to the program in the harness: `0a21:06fd`'s bar animation, which waits for a
+timer, is jumped over. The first special ranged attack (code 1: everyone loses what is in the hands and takes 20
+harm) is in the same comparison.
+
+**Read, not ported (code):** when the party is lost the program plays a tune, runs a scene and shows a menu
+(`2d5f` +0x06e1, `2d56` +0x13a9); with harm of a kind with bit 0x40 it instead gets the members up again, which no
+ported source of harm uses. **Ours:** the remake says the party has fallen, takes no more commands and reports
+`over`, so the shell stops autosaving. The effects timer always runs (the program stops it when no effect is left).
 
 ## 5. Clocks
 

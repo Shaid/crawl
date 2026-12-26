@@ -93,7 +93,7 @@ spell units around `1d03` to `1d9d`, several thousand bytes) is not surveyed.
 **Order of work, one round each unless said:**
 1. ~~Monsters defined, placed and drawn in the view~~: done, round 13 (game-rules 4.7).
 2. ~~The monster turn: timers, states, walking and chasing~~: done, round 14 (game-rules 4.8).
-3. The monster's attack, damage to members, falling and game over.
+3. ~~The monster's attack, damage to members, falling and game over~~: done, round 15 (game-rules 4.9).
 4. The attack click, `ITEM.INF`, damage to monsters, death, drops, experience (2 rounds).
 5. Ranged attacks and timed effects.
 6. A round of playing the first levels through, fixing what stops.
@@ -101,5 +101,5 @@ spell units around `1d03` to `1d9d`, several thousand bytes) is not surveyed.
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size
-(8 from the table above, plus 1 for what using an item does); spells for both sides 2 to 3 more. The survey reads outlines only, so a routine that
+(8 from the table above, plus 1 for what using an item does; 5 left after round 15); spells for both sides 2 to 3 more. The survey reads outlines only, so a routine that
 turns out to lean on unported drawing or sound can add a round.

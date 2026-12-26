@@ -269,7 +269,12 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
         sets.set(v.wallSet, null);
         void get<SetJson>(`wallsets/${v.wallSet}.json`).then(j => sets.set(v.wallSet, paintSet(j)), e => ctx.setStatus(String(e)));
       }
-      if (!set) return;
+      if (!set) {
+        // a level not fetched yet (after a load): a dark picture, not the last level's
+        c.fillStyle = '#000';
+        c.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+        return;
+      }
       const pixels = composeView(v, set, decos);
       const img = s.createImageData(W, H);
       for (let i = 0; i < W * H; i++) img.data.set([...(set.palette[pixels[i]!] ?? [0, 0, 0]), 255], 4 * i);

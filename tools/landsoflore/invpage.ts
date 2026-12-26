@@ -204,7 +204,7 @@ export function memberField(g: PageMemory, m: number, field: number, i: number):
 }
 
 /** script function 20 (`0fbe:079e`): sets one; false for hit points and magic (fields 5 and 7), which the program
- * changes with `0a21:06fd` (not ported) */
+ * changes with `0a21:06fd` (`monster-blow.ts` `changePoints`, the caller's part) */
 export function setMemberField(g: PageMemory, m: number, field: number, i: number, v: number): boolean {
   const f = g.fs, r = rec(m), put = (o: number) => putWord(f, (r + o) & 0xffff, v);
   switch (field) {
