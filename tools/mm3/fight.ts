@@ -6,8 +6,10 @@
  */
 import { g, type Mem } from './rules-mem';
 import { monsterAttack, meleeRound, damageChar, worstCondition, CHAR0, CHAR_SIZE } from './rules';
-import { monsterTurn, initiative, monsterDamage, generateItem } from './rules2';
-import { roundLoop, roundOver, wipeCheck } from './rules3';
+import { spellCost, monsterTurn, initiative, monsterDamage, generateItem } from './rules2';
+import { roundLoop, roundOver, wipeCheck, castCommand, combatEngine, spellHit } from './rules3';
+import { handOut } from './loot';
+import { knownSpells, schoolOf, spellOfSchool } from './spellbook';
 import { runCommand } from './rules4';
 import { encounterVolley } from './rules5';
 import { monstersMove, wallAt, type Shot } from './monsters-move';
@@ -26,15 +28,31 @@ export type FightEvent =
   | { e: 'shot'; type: number }
   /** the program aimed at a place nobody holds (a quirk after some ran): what it then reads and writes is unknown */
   | { e: 'astray' }
-  | { e: 'absent'; what: string };
+  | { e: 'absent'; what: string }
+  | { e: 'cast'; member: number; spell: number }
+  | { e: 'unpaid'; member: number; spell: number; why: 'sp' | 'gems' | 'blocked' | 'combat' }
+  | { e: 'found'; member: number; item: number; slot: number }
+  | { e: 'gold'; gold: number; gems: number };
+
+export type SubScreen =
+  | { screen: 'spell'; member: number }
+  | { screen: 'book'; member: number; spells: number[]; page: number; chosen: number }
+  | { screen: 'member' } | { screen: 'element' }
+  | { screen: 'quick'; member: number }
+  | { screen: 'message' };
+
+/** spells the port cannot carry out in full: Identify and Detect Monster (their lists are not ported) and the four that go to the item overlay */
+export const UNPORTED_SPELLS = new Set([4, 24, 37, 55, 57, 66]);
 
 export interface FightHost {
   /** the program's redraw: the view flags again, then which monsters are seen and engaged */
   redraw(): void;
   /** `OV4+0x10386(1)`: a minute goes by */
   time(): void;
-  /** `OV4+0x13E14`: hand over what was found */
-  finds(): void;
+  /** a key inside one of the sub-screens (spells, a member or element, the quick action) */
+  nextKey(screen: SubScreen): number;
+  /** `OV7+0x0F1C(char, 8)`: every pack is full and a needed item was found; false = leave the finds where they are */
+  discard(): boolean;
   /** the comparison leaves the volley out (`+0xC5FA` is compared on its own) */
   noVolley?: boolean;
   note?(e: FightEvent): void;
@@ -129,16 +147,6 @@ function toEntrance(m: Mem) {
   w8(m, -0x1667, (at & 15) + (v === 0 || v === 2 ? 0 : 16));
   w8(m, -0x1666, (at >> 4) + (v === 0 || v === 1 ? 0 : 16));
 }
-/**
- * `OV4+0x13E14`, its purse only: the gold and gems of the finds join the party's (its items are not handed out here).
- * Code-read (`OV4+0x141B6..0x141CE`).
- */
-export function takeFinds(m: Mem): void {
-  if (!(u8(m, 0x709b) || m.r32(g(0x70a0)) || m.r32(g(0x709c)))) return;
-  m.w32(g(-0x1308), (m.r32(g(-0x1308)) + m.r32(g(0x70a0))) >>> 0);
-  m.w32(g(-0x1304), (m.r32(g(-0x1304)) + m.r32(g(0x709c))) >>> 0);
-  m.w32(g(0x70a0), 0); m.w32(g(0x709c), 0); w8(m, 0x709b, 0);
-}
 /** `R+0x11A8C` on: those left lying when the others got away die, then the board is cleared and the finds handed over */
 function leave(m: Mem, host: FightHost): void {
   if (u8(m, -0x3307)) {
@@ -152,7 +160,7 @@ function leave(m: Mem, host: FightHost): void {
     }
   }
   host.redraw();
-  host.finds();
+  handOut(m, host);
   w8(m, -0x104a, 1);
   w8(m, -0x32e1, 1);
   w8(m, 0x1f74, u8(m, -0x1672));
@@ -160,8 +168,130 @@ function leave(m: Mem, host: FightHost): void {
   w8(m, -0x3f2b, 0xff);
 }
 
+const chrIndex = (ch: number) => (ch - g(CHAR0)) / CHAR_SIZE;
+
+/** `OV8+0x0472` and its like: a message that waits for a key, in a mode of its own */
+function message(m: Mem, host: FightHost) {
+  const mode = u8(m, -0x104a);
+  w8(m, -0x104a, 0xff);
+  host.nextKey({ screen: 'message' });
+  w8(m, -0x104a, mode);
+}
+/** `OV8+0x252E` once the spell is chosen: pay, run the handler, and the combat engine with its hits */
+function doCast(m: Mem, host: FightHost, screen = false): boolean {
+  const who = actor(m), spell = m.r8(who + 0x7b);
+  if (spell < 0x4d && UNPORTED_SPELLS.has(spell)) { host.note?.({ e: 'absent', what: 'that spell' }); return false; }
+  // said only when it can be paid for, tested as `OV8+0x534` tests it
+  const cost = spellCost(m, who, spell), signed = (v: number) => (v << 16) >> 16;
+  if (spell < 0x4d && signed(cost.sp) <= signed(m.r16(who + 0x128)) && (signed(cost.gems) >>> 0) <= m.r32(g(-0x1304))) host.note?.({ e: 'cast', member: chrIndex(who), spell });
+  // `OV4+0xE6EA` keeps "a monster has been struck" in the register the resolver passes on as damage when it sets none
+  // (a disintegrate turned into plain harm hurts every later target by 1)
+  let struckOne = 0;
+  const hit = () => {
+    const t = u8(m, -0x3f2b), caster = m.r32(g(0x3270));
+    const blows = spellHit(m, caster, 1, { stale: struckOne });
+    struckOne = 1;
+    for (const [what, args] of blows) {
+      if (what === 'call1307C') initiative(m);
+      if (what !== 'apply136E2') continue;
+      // read only when a blow lands: a resisted spell leaves them untouched
+      const type = m.r16(g(0x173a) + 2 * t), before = m.r16(g(0x1492) + 2 * t);
+      let left = before, killed = false;
+      monsterDamage(m, caster, args[1]!, args[2]!, (kind, buf) => generateItem(m, kind, buf, 0), {
+        redraw: () => {
+          if (m.r16(g(0xf42) + 2 * t) === 0x80) killed = true; else left = m.r16(g(0x1492) + 2 * t);
+          host.redraw();
+        },
+      });
+      host.note?.({ e: 'attack', member: chrIndex(caster), monster: t, type, damage: killed ? before : before - left, killed });
+    }
+  };
+  let refused = false;
+  const { ret } = castCommand(m, { keys: [], nums: [], walk: [], next: () => host.nextKey(picker(spell)) }, {
+    redraw: () => host.redraw(),
+    // the battle refusal is a message that waits for a key
+    refused: () => { refused = true; host.note?.({ e: 'unpaid', member: chrIndex(who), spell, why: 'combat' }); if (screen) message(m, host); },
+    engine: anim => { combatEngine(m, anim, [], { hit, redraw: () => host.redraw(), walkAt: (x, y, mask) => wallAt(m, x, y, mask), done: () => handOut(m, host) }); },
+  });
+  // a spell refused in battle is refunded; one not paid for never started
+  if (!ret && !refused) host.note?.({ e: 'unpaid', member: chrIndex(who), spell, why: ((spellCost(m, who, spell).sp << 16) >> 16) > ((m.r16(who + 0x128) << 16) >> 16) ? 'sp' : 'gems' });
+  return ret !== 0;
+}
+const picker = (spell: number): SubScreen => ([5, 15, 49, 68].includes(spell) ? { screen: 'element' } : { screen: 'member' });
+
+/**
+ * `OV4+0xF5B6` in the mode that chooses the spell to cast: keys only, its drawing is not ported. The program runs it in
+ * the game's own mode, so in a fight the party's number keys, which would show another member's book, do nothing.
+ */
+function spellBook(m: Mem, host: FightHost, who: number) {
+  const spells = knownSpells(m, who);
+  let page = 0, chosen = -1;
+  const clamp = () => { if (page > spells.length - 10) page = spells.length - 10; if (page < 1) page = 0; };
+  for (;;) {
+    const n = spells.length;
+    const k = host.nextKey({ screen: 'book', member: chrIndex(who), spells: spells.map(i => spellOfSchool(m, schoolOf(m, who), i)), page, chosen });
+    if (k === 12 || k === 27) return;
+    if (k === 13 || k === 15 || k === 83) { if (chosen >= 0) break; }
+    else if (k === 0 || k === 242) { page = Math.max(0, page - 1); }
+    else if (k === 1 || k === 243) { page++; clamp(); }
+    else if (k === 14 || k === 223) { page += 10; clamp(); }
+    else if (k === 222) { page = Math.max(0, page - 10); }
+    else {
+      const row = k >= 2 && k <= 11 ? k - 2 : k >= 49 && k <= 57 ? k - 49 : k === 48 ? 9 : -1;
+      if (row < 0 || row + 1 > n) continue;
+      const at = row + page;
+      chosen = at === chosen ? -1 : at;
+    }
+  }
+  // a row past the end of the list reads the cleared bytes after it: the school's first spell
+  m.w8(who + 0x7b, spellOfSchool(m, schoolOf(m, who), spells[chosen] ?? 0));
+}
+
+/** `OV8+0x252E(0)`: the casting screen: cast the chosen spell, choose another, or leave; true when a spell was cast */
+function castScreen(m: Mem, host: FightHost): boolean {
+  const mode = u8(m, -0x104a), moved = u8(m, -0x32e0);
+  w8(m, -0x104a, 3); w8(m, -0x32e0, 0);
+  let cast = false;
+  const who = actor(m);
+  for (;;) {
+    const k = host.nextKey({ screen: 'spell', member: chrIndex(who) });
+    if (k === 2 || k === 27) break;
+    if (k === 1 || k === 78) {
+      w8(m, -0x104a, mode); spellBook(m, host, who); w8(m, -0x104a, 3);
+      continue;
+    }
+    if (k !== 0 && k !== 67) continue;
+    const spell = m.r8(who + 0x7b);
+    if (spell >= 0x4d) continue;
+    // `OV4+0xB840`: asleep, paralysed and worse cannot cast
+    const c = (worstCondition(m, who) & 0xff) - 8;
+    if (c === 0 || (c >= 3 && c < 8)) { host.note?.({ e: 'unpaid', member: chrIndex(who), spell, why: 'blocked' }); continue; }
+    w8(m, -0x104a, mode);
+    let refused = false;
+    cast = doCast(m, { ...host, note: e => { if ((e.e === 'unpaid' && e.why === 'combat') || e.e === 'absent') refused = true; host.note?.(e); } }, true);
+    // not paid for: the program says so and waits for a key
+    if (!cast && !refused) message(m, host);
+    w8(m, -0x104a, 3);
+    if (cast) break;
+  }
+  w8(m, -0x104a, mode); w8(m, -0x32e0, moved);
+  if (cast && u8(m, -0x33a0)) w8(m, -0x33a0, 0);
+  return cast;
+}
+
+/** `R+0x1235C`: choose what the quick action does */
+function quickScreen(m: Mem, host: FightHost) {
+  let who = actor(m);
+  for (;;) {
+    const k = host.nextKey({ screen: 'quick', member: chrIndex(who) });
+    if (k === 1 || k === 78) m.w8(who + 0x7c, ((m.r8(who + 0x7c) + 1) & 0xff) % 4);
+    else if (k === 0 || k === 13 || k === 27) return;
+    else if (k >= 201 && k <= 208 && k - 201 < u8(m, 0x1f74)) who = chr(k - 201);
+  }
+}
+
 /** the codes of the dispatcher that are ported */
-export const FIGHT = { fight: 0, attack: 2, run: 4, block: 5, target: [10, 11, 12], left: 240, right: 241 } as const;
+export const FIGHT = { fight: 0, cast: 1, attack: 2, run: 4, block: 5, quick: 6, target: [10, 11, 12], left: 240, right: 241 } as const;
 const TURN = { 240: [3, 2, 0, 1], 241: [2, 3, 1, 0] } as const;
 
 /** `CODE+0x122DE`: every equipped item of the first 30 kinds is marked broken (code-read) */
@@ -202,11 +332,12 @@ export function fightCommand(m: Mem, code: number, host: FightHost): FightStep {
   };
   if (code === 0 || code === 70) {
     const quick = m.r8(actor(m) + 0x7c);
-    // the quick action of casting (1) is not ported: the member keeps the turn
-    if (quick === 1) { host.note?.({ e: 'absent', what: 'casting a quick spell' }); wait(m); return 'wait'; }
     if (quick === 0) attack(m, host); else if (quick === 2) block(); else if (quick === 3) run();
+    else if (quick === 1 && !doCast(m, host)) attack(m, host);
     advance(m, host);
   } else if (code === 2 || code === 65) { attack(m, host); advance(m, host); }
+  else if (code === 1 || code === 67) { if (castScreen(m, host)) advance(m, host); }
+  else if (code === 6 || code === 79) quickScreen(m, host);
   else if (code === 5 || code === 66) { block(); advance(m, host); }
   else if (code === 4 || code === 82) {
     run();

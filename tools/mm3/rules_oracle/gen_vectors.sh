@@ -70,4 +70,5 @@ done
 .venv/bin/python rules11.py generated/mmove.json --n 3000
 .venv/bin/python rules11.py subset generated/mmove.json vectors/mmove.json.gz --n 300
 .venv/bin/python rules12.py generated/fight.json --n 1500 --full
-.venv/bin/python rules12.py subset generated/fight.json vectors/fight.json.gz --n 250
+.venv/bin/python rules12.py subset generated/fight.json vectors/fight.json.gz --n 170
+.venv/bin/python rules12.py handout vectors/handout.json.gz --n 300

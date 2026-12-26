@@ -1,4 +1,16 @@
 /** the program's dispatcher codes behind the letters of a fight */
+/** the keys of a command's screens, as the codes the program reads */
+function screenKey(kind: string, code: string): number | null {
+  const digit = /^(?:Digit|Numpad)(\d)$/.exec(code)?.[1];
+  const enter = code === 'Enter' || code === 'NumpadEnter';
+  if (code === 'Escape') return 27;
+  if (kind === 'message') return enter || code === 'Space' ? 13 : null;
+  if (kind === 'spell') return code === 'KeyC' ? 67 : code === 'KeyN' ? 78 : null;
+  if (kind === 'book') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : code === 'ArrowUp' ? 0 : code === 'ArrowDown' ? 1 : code === 'PageUp' ? 222 : code === 'PageDown' ? 223 : null;
+  if (kind === 'member') return digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
+  if (kind === 'element') return ({ KeyF: 70, KeyE: 69, KeyC: 67, KeyA: 65 } as Record<string, number>)[code] ?? null;
+  return code === 'KeyN' ? 78 : enter ? 13 : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
+}
 const FIGHT_KEYS: Record<string, number> = { KeyF: 70, KeyA: 65, KeyB: 66, KeyR: 82, KeyC: 67, KeyU: 85, KeyO: 79, KeyI: 73, Digit1: 49, Digit2: 50, Digit3: 51 };
 
 /** The shell picture: the program's view draw list in its window, and the remake's own panel beside and under it. */
@@ -12,13 +24,19 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   if (!r.ok) throw new Error(`sheets.json: ${r.status}; run \`npm run mm3:extract\``);
   const sheets = await r.json() as SheetsJson;
   const screen = new Uint8Array(320 * 200), image = c.createImageData(320, 200);
-  let last = '', typed = '', asked: Mm3View['ask'] = null, fighting = false;
+  let last = '', typed = '', asked: Mm3View['ask'] = null, fighting = false, screenOpen: string | null = null;
   let flashed = '', flashAt = 0;
   return {
     // a typed answer is collected here and sent whole
     key(e) {
       if (e.ctrl || e.alt || e.meta) return false;
       // in a fight the letters are commands, not steps
+      // a command's screen takes every key, so none of them walks or turns
+      if (fighting && !asked && screenOpen) {
+        const code = screenKey(screenOpen, e.code);
+        if (e.type === 'down' && code !== null) ctx.command({ kind: 'fight', code });
+        return true;
+      }
       if (fighting && !asked && e.code in FIGHT_KEYS) {
         if (e.type === 'down') ctx.command({ kind: 'fight', code: FIGHT_KEYS[e.code]! });
         return true;
@@ -35,6 +53,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const v = view as Mm3View;
       asked = v.ask;
       fighting = v.fight !== null;
+      screenOpen = v.fight?.screen?.kind ?? null;
       // the composer's redraws, played back; how fast the machine ran them is not known
       // a hit or miss shows once, ahead of the loop
       const hit = JSON.stringify(v.flash);
@@ -61,7 +80,13 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       v.fight?.foes.forEach((f, i) => {
         if (f) text(`${v.fight!.target === i ? '>' : ' '}${i + 1} ${f.name.slice(0, 13)}`, 232, 48 + i * 10, { full: '#eee', hurt: '#dc4', low: '#e55' }[f.health]);
       });
-      if (v.fight) ['A attack', 'F quick', 'B block', 'R run', '1-3 target'].forEach((t, i) => text(t, 238, 86 + i * 9, '#99a'));
+      const menu = v.fight?.screen?.lines;
+      if (menu) {
+        c.fillStyle = '#111e';
+        c.fillRect(10, 134 - menu.length * 9, 212, menu.length * 9 + 6);
+        menu.forEach((line, i) => text(line, 13, 137 - (menu.length - i) * 9, '#eef'));
+      }
+      if (v.fight) ['A attack', 'F quick', 'B block', 'R run', 'C cast', 'O quick act', '1-3 target'].forEach((t, i) => text(t, 238, 84 + i * 8, '#99a'));
       if (v.lost) { c.fillStyle = '#111d'; c.fillRect(44, 62, 132, 16); text('The party has fallen.', 54, 66, '#f77'); }
       v.party.forEach((m, i) => {
         const x = 8 + (i % 4) * 78, y = 144 + Math.floor(i / 4) * 18;

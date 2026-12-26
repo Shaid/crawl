@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { fightCommand, startFight, type FightHost } from '../fight';
+import { handOut } from '../loot';
 import { monstersSeen } from '../monsters-view';
 import { dataHunkOf } from '../remake/data-hunk';
 import { A4V, StrictMem } from '../rules-mem';
@@ -22,9 +23,13 @@ describe.skipIf(!existsSync(EXE))('mm3 fights against the program', () => {
     for (const [d, x] of Object.entries(v.own)) init[A4V + Number(d)] = x;
     const m = new StrictMem(init, {});
     astray = false;
-    const host: FightHost = { redraw: () => monstersSeen(m), time: () => {}, finds: () => {}, noVolley: true, note: e => { if (e.e === 'astray') astray = true; } };
-    let over = !startFight(m, host), used = 0;
-    while (!over && used < v.used) over = fightCommand(m, keys[used++]!, host) === 'over';
+    let used = 0;
+    const host: FightHost = { redraw: () => monstersSeen(m), time: () => {}, nextKey: () => { if (used >= v.used) throw new Error('out of keys'); return keys[used++]!; }, discard: () => true, noVolley: true, note: e => { if (e.e === 'astray' || e.e === 'absent') astray = true; } };
+    let over = !startFight(m, host);
+    // a sub-screen still waiting when the script ends stops both at the same key
+    try {
+      while (!over && used < v.used) over = fightCommand(m, keys[used++]!, host) === 'over';
+    } catch (e) { if ((e as Error).message !== 'out of keys') throw e; }
     const c = m.changes() as Record<string, number>;
     return { m, over, used, changes: c };
   };
@@ -61,6 +66,28 @@ describe.skipIf(!existsSync(EXE))('mm3 fights against the program', () => {
     }).length;
     expect(differs).toBeGreaterThan(30);
   }, 300000);
+});
+
+describe.skipIf(!existsSync(EXE))('mm3 hand-out of finds against the program (OV4+0x13E14)', () => {
+  const data = existsSync(EXE) ? dataHunkOf(new Uint8Array(readFileSync(EXE))) : new Uint8Array(0);
+  const vectors = load('handout') as Pick<V, 'own' | 'ri' | 'n' | 'fin'>[];
+  const run = (v: (typeof vectors)[number], discard: boolean) => {
+    const init: Record<string, number> = {};
+    for (const d of v.ri) init[A4V + d] = data[0x7ffe + d] ?? 0;
+    for (const [d, x] of Object.entries(v.own)) init[A4V + Number(d)] = x;
+    const m = new StrictMem(init, {});
+    handOut(m, { redraw: () => {}, discard: () => discard });
+    const fin = Object.entries(m.changes() as Record<string, number>).map(([a, x]) => [Number(a) - A4V, x] as const).filter(([d]) => part(d)).sort((a, b) => a[0] - b[0]);
+    return createHash('sha1').update(fin.map(([d, x]) => `${d}:${x}`).join(';')).digest('hex').slice(0, 16);
+  };
+  it('fills the packs and the purse as the program does', () => {
+    expect(vectors.length).toBeGreaterThanOrEqual(200);
+    // the item screen is stubbed in the harness, so the program goes on to place the item
+    expect(vectors.filter(v => run(v, true) !== v.fin).length).toBe(0);
+  }, 120000);
+  it('notices a hand-out that leaves the item screen unanswered', () => {
+    expect(vectors.filter(v => run(v, false) !== v.fin).length).toBeGreaterThan(0);
+  }, 120000);
 });
 
 const within = (d: number, a: number, n: number) => d >= a && d < a + n;

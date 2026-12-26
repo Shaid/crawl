@@ -96,6 +96,31 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     expect(rest.some(t => / kills the /.test(t))).toBe(true);
     expect(engine.view(st).lost).toBe(false);
   });
+  const sends = (st: Mm3State, codes: number[]) => codes.flatMap(code => engine.step(st, [{ kind: 'fight', code }])).flatMap(e => (e.type === 'message' ? [e.text] : []));
+  it('casts from the spell list, with a save at its screen, and sets the quick action', () => {
+    const st = brawl(60000);
+    for (let i = 0; i < 40 && !(engine.view(st).fight!.actor >= 0 && st.m.r8(g(-0xc78) + engine.view(st).fight!.actor * 0x130 + 0x7a) && engine.view(st).party[engine.view(st).fight!.actor]!.sp > 1); i++) sends(st, [66]);
+    const who = engine.view(st).fight!.actor, sp = engine.view(st).party[who]!.sp;
+    sends(st, [79]);
+    expect(engine.view(st).fight!.screen?.kind).toBe('quick');
+    sends(st, [78, 13]);
+    expect(st.m.r8(g(-0xc78) + who * 0x130 + 0x7c)).toBeGreaterThan(0);
+    sends(st, [67]);
+    expect(engine.view(st).fight!.screen?.kind).toBe('spell');
+    const copy = engine.restore(world() as never, engine.save(st)) as Mm3State;
+    sends(st, [78]);
+    expect(engine.view(st).fight!.screen!.lines.length).toBeGreaterThan(2);
+    const said = sends(st, [49, 13]);
+    expect(engine.view(st).fight!.screen?.kind).toBe('spell');
+    // cast it; answer whatever it asks with the first choice
+    for (const code of [67, 201, 70, 13, 27]) if (engine.view(st).fight?.screen) said.push(...sends(st, [code]));
+    expect(engine.view(st).fight?.screen ?? null).toBeNull();
+    expect(said.some(t => / casts |cannot|Not enough|Not in the remake/.test(t))).toBe(true);
+    expect(engine.view(st).party[who]!.sp).toBeLessThanOrEqual(sp);
+    sends(copy, [27]);
+    expect(engine.view(copy).fight!.screen).toBeNull();
+  });
+
   it('lets the party run', () => {
     const st = brawl(5000);
     st.m.w8(g(-0xde) + 0x307, 101);                       // a made-up certain escape

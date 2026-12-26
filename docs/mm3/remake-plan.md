@@ -58,25 +58,30 @@ Game-rules section 28. Indoors a fight can be won, lost and run from: A attack, 
 target, arrows turn. The panel (names coloured by health, target mark, whose turn), the messages and the layout are
 the remake's. `over(state)` reports a lost game. Fights save and load.
 
+## Round 8 (2026-12-27): casting and the finds
+
+Game-rules section 29. C opens the casting screen (N the spell list), O sets the quick action, found items and the
+purse are handed out, experience is told. The screens are the remake's; a command waiting at one is saved.
+
 ## What is still missing from fights
 
 | Piece | State |
 |---|---|
-| Round loop, order, blows both ways, block, run, target, turn, end of fight | harness as a whole, wired |
+| Round loop, order, blows, block, run, target, turn, end of fight | harness as a whole, wired |
+| Casting screen, spell list, pickers, quick cast and its chooser | harness as a whole, wired |
+| Spells 4, 24, 37, 55, 57, 66 | not carried out; say so, no cost |
+| Hand-out of finds | harness, wired; the screen for full packs not ported; the program's two other callers not read |
 | Monsters' shots and the volley | wired; missiles are not drawn |
-| Gold and gems of the finds | code; wired |
-| Found items hand-out `OV4+0x13E14`, XP shown to the player | not ported (XP is awarded by the ported kill) |
-| Casting (quick action 1 and C) | handlers harnessed; the spell choosing screen not ported |
-| Items (U), quick-action chooser (O), information screens (I, Q), member view | not ported |
-| Hit splats | wired; timing against the program's redraws not compared |
-| Sound, the program's own panel, messages and death screen | not ported |
+| Items (U), information screens (I, Q), member view and equipping | not ported |
+| Casting outside a fight | not ported (the screen picks its caster differently and world spells move maps) |
+| Sound, the program's own panel, spell pictures, messages and death screen | not ported |
 | Fights out of doors | not ported (no outdoor view or movement) |
 
 ## Missing, in the order of rounds
 
-3. **Casting and items in fights**, then the found-item hand-out.
+3. **Items in fights and the member page** with equipping; casting outside a fight.
 4. **The rest of the view**: the outdoor composer `OV4+0x5068`, the game's screen frame and party strip.
-5. **Services**: inn, training, temple, shops, bank, camp/rest, the character page.
+5. **Services**: inn, training, temple, shops, bank, camp/rest.
 6. **Creation** and the roster; **sound and music** (`.mx` format is open).
 
 ## Risks

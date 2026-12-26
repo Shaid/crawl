@@ -14,8 +14,9 @@ const u16 = (v: number) => v & 0xffff;
 const chr = (i: number) => g(CHAR0) + i * CHAR_SIZE;
 
 /** scripted inputs of the harness: key presses (R+0x6F46), number-entry results (R+0xB6AA), walkability answers (OV4+0x3DA) */
-export interface CastIo { keys: number[]; nums: number[]; walk: number[] }
-export interface CastOpts { noHeal?: boolean; noRefund?: boolean; areaPlusOne?: boolean; noCombatRefusal?: boolean }
+/** `next` asks for a key when the list `keys` is not used */
+export interface CastIo { keys: number[]; nums: number[]; walk: number[]; next?: () => number }
+export interface CastOpts { noHeal?: boolean; noRefund?: boolean; areaPlusOne?: boolean; noCombatRefusal?: boolean; engine?: (anim: number) => void; redraw?: () => void; refused?: () => void }
 
 // ---- A4 globals used by the handlers ----
 export const S = {
@@ -73,7 +74,7 @@ class Ctx {
   o: CastOpts;
   constructor(m: Mem, io: CastIo, o: CastOpts) { this.m = m; this.io = io; this.o = o; }
   cue(id: number) { this.calls.push(['cue', [id]]); }
-  key(): number { return this.io.keys.length ? this.io.keys.shift()! : 0x1b; }
+  key(): number { return this.io.next ? this.io.next() : this.io.keys.length ? this.io.keys.shift()! : 0x1b; }
   caster(): number { return this.m.r32(g(S.caster)); }
 }
 
@@ -123,7 +124,7 @@ function heal(c: Ctx, ch: number, amount: number): void {
     let i = 0;
     while (i < m.r8(g(S.count)) && chr(i) !== ch) i++;
     const sv = m.r8(g(S.saved32e0)); m.w8(g(S.saved32e0), 0);
-    for (let f = 0; f < 4; f++) c.calls.push(['redraw', []]);
+    for (let f = 0; f < 4; f++) { c.calls.push(['redraw', []]); c.o.redraw?.(); }
     m.w8(g(S.saved32e0), sv);
   }
   if (s16(m.r16(ch + 0x126)) > 0) m.w8(ch + 0x11f, 0);
@@ -432,6 +433,7 @@ function combatHandler(spell: number): H {
     }
     if (cue >= 0) c.cue(cue);
     c.calls.push(['engine', [anim, m.r16(g(S.dmg)), m.r16(g(S.kind)), m.r16(g(S.area))]]);
+    c.o.engine?.(anim);
     if (spell === 64) {
       // Moon Ray also heals every member rand(1,30)
       for (let i = 0; i < m.r8(g(S.count)); i++) { c.cue(0x34); const r = randRange(m, 1, 0x1e); heal(c, chr(i), r); }
@@ -460,7 +462,7 @@ export function castCommand(m: Mem, io: CastIo, o: CastOpts = {}): { ret: number
     m.w32(g(S.caster), ch);
     m.w8(g(S.mode), prev);
     if (spell < 0x4d) {
-      if (prev === 2 && NO_COMBAT.has(spell) && !o.noCombatRefusal) { castRefund(m, m.r32(g(S.caster)), spell); ret = 0; }
+      if (prev === 2 && NO_COMBAT.has(spell) && !o.noCombatRefusal) { castRefund(m, m.r32(g(S.caster)), spell); ret = 0; o.refused?.(); }
       else { const h = HANDLERS[spell]; if (h) h(c, spell); else throw new Error('unported spell ' + spell); }
     }
     m.w8(g(S.mode), 3);
@@ -485,7 +487,7 @@ const WEAPON_DMG = 0x330c;
  * `Magi[id]` (u8 A4-0x590A) cancels the spell when `rand(1, casterLevel+100) < Magi`; a fixed damage A4+0x3330 is applied as is; with 3330 == 0 the kind A4+0x332E
  * selects the effect (status word set unless the monster saves, kill, half HP, ...).
  */
-export function spellHit(m: Mem, caster: number, mode: number, opts: { noMagi?: boolean; noSave?: boolean; fullHolyWord?: boolean } = {}): Call[] {
+export function spellHit(m: Mem, caster: number, mode: number, opts: { noMagi?: boolean; noSave?: boolean; fullHolyWord?: boolean; stale?: number } = {}): Call[] {
   const calls: Call[] = [];
   const apply = (d5: number, d6: number) => { calls.push(['apply136E2', [caster, u16(d5), u16(d6)]]); calls.push(['call1307C', []]); };
   const d6in = u16(mode);
@@ -514,7 +516,7 @@ export function spellHit(m: Mem, caster: number, mode: number, opts: { noMagi?: 
   if (m.r16(g(S.dmg)) !== 0) { apply(m.r16(g(S.dmg)), d6in); return calls; }
   const kind = m.r16(g(S.kind));
   const k = u16(kind - 7);
-  if (k >= 10) { apply(0, d6in); return calls; }   // kinds 0..6 with no damage: the game passes a stale register (not modelled; the harness keeps it 0)
+  if (k >= 10) { apply(opts.stale ?? 0, d6in); return calls; }   // kinds 0..6 with no damage: the game passes its caller's register (`stale`)
   const inList = (disp: number, len: number) => { for (let i = 0; i < len; i++) if (m.r8(g(disp) + i) === id) return true; return false; };
   const resistOrStatus = () => {
     if (opts.noSave || simpleCheck(m, id) === 0) m.w16(g(0x188e) + 2 * slot, m.r16(g(S.kind)));
@@ -580,10 +582,16 @@ const RANKS = [[0x1f73, -0x1ba, -0x1b9], [0x3264, 0x3259, 0x3252], [0x3261, 0x32
  * 1 covers the three groups of the front rank, any other value continues through ranks 2..4 while an animation resource is loaded (A4+0xDCA).
  * `anim == 0xB` is the arrow form (needs a member who can shoot, `A4+0x332A = 1`). `walk` = scripted OV4+0x3DA answers.
  */
-export function combatEngine(m: Mem, anim: number, walk: number[], opts: { noRanks?: boolean; stopAfterGroup?: boolean } = {}): Call[] {
+export function combatEngine(m: Mem, anim: number, walk: number[], opts: {
+  noRanks?: boolean; stopAfterGroup?: boolean;
+  /** what the harness stubs: one monster is struck (`A4-0x3F2B`), the redraw, the wall test ahead */
+  hit?: () => void; redraw?: () => void; walkAt?: (x: number, y: number, mask: number) => number;
+  /** the program's last call here, `OV4+0x13E14` (the hand-out of finds; logged under its short name) */
+  done?: () => void;
+} = {}): Call[] {
   const calls: Call[] = [];
   const caster = () => m.r32(g(S.caster));
-  const w = walk.length ? walk.shift()! : 0;
+  const w = opts.walkAt ? opts.walkAt(m.r8(g(-0x1667)), m.r8(g(-0x1666)), 0x70) : walk.length ? walk.shift()! : 0;
   calls.push(['walk', [m.r8(g(-0x1667)), m.r8(g(-0x1666)), 0x70]]);
   m.w8(g(-0x33a6), w === 0 ? 1 : 0);
   if (u16(anim) === 0xb) {
@@ -605,12 +613,13 @@ export function combatEngine(m: Mem, anim: number, walk: number[], opts: { noRan
   const end = (): Call[] => {
     m.w16(g(-0x351a), 0); m.w8(g(-0x3f2b), a3); m.w8(g(0x715c), saved715);
     calls.push(['ov4_3e14', []]);
+    opts.done?.();
     return calls;
   };
   load(RANKS[0]);
   m.w8(g(0x715c), 0xff);
   if (m.r8(g(-0x3f2b)) !== 0xff) { m.w8(g(0x715c), saved715 - 1); ids[0] = (a3 + 1) & 0xff; }
-  calls.push(['redraw', []]);
+  calls.push(['redraw', []]); opts.redraw?.();
   let d5 = 0;
   const runRank = (): 'stop' | 'go' => {
     for (let d4 = 0; d4 < 3; d4++) {
@@ -618,7 +627,7 @@ export function combatEngine(m: Mem, anim: number, walk: number[], opts: { noRan
       if (ids[d4]) {
         for (let i = 0; i < 8; i++) m.w8(g(0x3332) + i, 0);
         m.w8(g(-0x3f2b), ids[d4] - 1);
-        calls.push(['hit', [caster(), 1, m.r8(g(-0x3f2b))]]);
+        calls.push(['hit', [caster(), 1, m.r8(g(-0x3f2b))]]); opts.hit?.();
         d5 = 1;
         if (m.r16(g(S.area)) === 0 || opts.stopAfterGroup) { finish(); return 'stop'; }
       }
@@ -630,7 +639,7 @@ export function combatEngine(m: Mem, anim: number, walk: number[], opts: { noRan
   if (opts.noRanks) { finish(); return end(); }
   for (let r = 1; r < 4; r++) {
     if (!m.r32(g(0xdca))) { finish(); return end(); }
-    calls.push(['redraw', []]);
+    calls.push(['redraw', []]); opts.redraw?.();
     load(RANKS[r]);
     if (r < 3) { if (runRank() === 'stop') return end(); }
     else {
@@ -640,7 +649,7 @@ export function combatEngine(m: Mem, anim: number, walk: number[], opts: { noRan
         if (ids[d4]) {
           for (let i = 0; i < 8; i++) m.w8(g(0x3332) + i, 0);
           m.w8(g(-0x3f2b), ids[d4] - 1);
-          calls.push(['hit', [caster(), 1, m.r8(g(-0x3f2b))]]);
+          calls.push(['hit', [caster(), 1, m.r8(g(-0x3f2b))]]); opts.hit?.();
           d5 = 1;
           if (m.r16(g(S.area)) === 0) { finish(); return end(); }
         }

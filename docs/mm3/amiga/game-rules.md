@@ -448,3 +448,37 @@ Entered by the redraw (`OV4+0x001E..0x004C`) when a monster is engaged, mode `A4
 
 Not compared: the panel, messages and sounds (the remake's own words), casting, items, the quick-action chooser,
 the information screens, the volley inside these vectors (`+0xC5FA` is stubbed there; section 19 has it).
+
+## 29. Casting in a fight and the hand-out (2026-12-27, harness)
+
+Compared as part of whole made-up fights (`rules_oracle/rules12.py`): the casting screen, spell list, pickers,
+quick-action chooser and hand-out run for real, fed from one script of keys. 1,500 fights:
+1,454 equal, 46 no verdict (a quirk aiming past the data, or a spell the port does not carry out), 1 more left out
+by the harness (instruction cap); 170 committed. The hand-out also alone: `OV4+0x13E14` on 300 made-up cases, all equal.
+**Stale damage (harness):** a combat spell that sets no damage for its kind hands the resolver its caller's register,
+in practice 1 once another monster has been struck (a disintegrate that became plain harm).
+
+- **Casting screen `OV8+0x252E(0)`** (code 1 / 67): 0 or 67 casts the chosen spell (`+0x7B`, below 77), 1 or 78 opens
+  the list, 2 or 27 leaves. Asleep or condition 11..15 cannot cast. A spell not paid for, or refused in battle, shows
+  a message that waits for a key (the screen stays open). A cast, even one cancelled at a picker, uses the turn.
+- **Quick action 1** (`OV8+0x252E(1)`): no condition test and no message wait, except the battle refusal message
+  of the handlers; a failed quick cast falls through to blows.
+- **Spell list `OV4+0xF5B6`** with `OV4+0xF178` (casting mode): only for a member with maximum spell points (`R+0xAC46`).
+  School by class: 1, 3 -> 0; 2, 4 -> 1; 8, 9 -> 2. Groups of places: 17 (15 for classes 8, 9), sizes at `A4-0x42AF`
+  (17 a school); the spell of a place at `A4-0x427C` (36 a school); known flags `+0x53`. Keys: 0 / 1 and 242 / 243
+  scroll a line, 222 / 223 (and 14) ten; 2..11 or the digits choose a row, again to unmark; 13, 15, 83 take it;
+  12, 27 leave. A digit past the last shown row but inside the list length takes the school's first spell.
+  In a fight the list runs in the game's mode, so the party's number keys (another member's book) do nothing.
+- **Quick-action chooser `R+0x1235C`** (code 6 / 79): 1 or 78 steps `+0x7C` through 0..3, 201.. another member,
+  0, 13, 27 leave. Does not use the turn.
+- **Combat spells:** `OV4+0xE6EA` with each hit resolved by `OV4+0x13282` and `+0x136E2`; its last call is the
+  hand-out below. The hit animation that keeps the far ranks reachable (`A4+0xDCA`) is taken as still loaded (hyp).
+- **Hand-out `OV4+0x13E14`** (`tools/mm3/loot.ts`): waits while any monster is in any visible rank (mode 9 apart).
+  Each found item goes into the last slot (`+0xED` and its six companions) of the first member with that slot empty
+  who is not asleep or worse, else of anyone with it empty; the pack is then closed up (`OV4+0xEFBA`). With every
+  pack full, items not in the 16 needed ones (`A4-0x55CE`) are lost; a needed one opens the item screen
+  `OV7+0x0F1C` (not ported: the remake leaves the finds). If in that case no slot anywhere could be emptied, the
+  program fills every member's 16 condition bytes with 1. Then gold and gems join the purse.
+
+Not compared, and not carried out by the port: spells 24 and 37 (their lists) and 4, 55, 57, 66 (the item overlay);
+a fight that reaches one gives no verdict, and the remake says so and takes no cost.
