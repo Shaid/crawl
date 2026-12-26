@@ -1,0 +1,47 @@
+/** The in-shell view: the program's own 320x200 screen on the shell's canvas; pointer and keys go to the program. */
+import type { SurfaceKey, SurfacePointer, ViewContext, ViewSurface } from '../../remake/registry.ts';
+import type { Eotb3Cmd, Eotb3View } from './engine.ts';
+
+/** what the BIOS gives for the keys that are not a character */
+const KEYS: Record<string, number> = {
+  ArrowUp: 0x4800, ArrowDown: 0x5000, ArrowLeft: 0x4b00, ArrowRight: 0x4d00, Home: 0x4700, End: 0x4f00, PageUp: 0x4900, PageDown: 0x5100,
+  Insert: 0x5200, Delete: 0x5300, F1: 0x3b00, F2: 0x3c00, F3: 0x3d00, F4: 0x3e00, F5: 0x3f00, F6: 0x4000, F7: 0x4100, F8: 0x4200,
+  Enter: 13, NumpadEnter: 13, Escape: 27, Backspace: 8, Tab: 9,
+};
+
+export function eotb3View(ctx: ViewContext): ViewSurface {
+  ctx.canvas.width = 320;
+  ctx.canvas.height = 200;
+  const g = ctx.canvas.getContext('2d');
+  if (!g) throw new Error('no canvas');
+  const image = g.createImageData(320, 200);
+  const cursor = ctx.canvas.style.cursor;
+  ctx.canvas.style.cursor = 'none';
+  const send = (c: Eotb3Cmd) => ctx.command(c);
+  const clamp = (v: number, max: number) => Math.max(0, Math.min(max, Math.floor(v)));
+  return {
+    render(view) {
+      const v = view as Eotb3View;
+      for (let i = 0; i < 64000; i++) {
+        const c = v.pixels[i]! * 3;
+        for (let k = 0; k < 3; k++) image.data[4 * i + k] = (v.dac[c + k]! << 2) | (v.dac[c + k]! >> 4);
+        image.data[4 * i + 3] = 255;
+      }
+      g.putImageData(image, 0, 0);
+      if (v.stopped) ctx.setStatus(`the game's program stopped: ${v.stopped}`);
+    },
+    pointer(e: SurfacePointer) {
+      const at = { kind: 'mouse' as const, x: clamp(e.x, 319), y: clamp(e.y, 199) };
+      if (e.type === 'move' || e.button === 'middle') send(at);
+      else send({ ...at, button: e.button, down: e.type === 'down' });
+    },
+    key(e: SurfaceKey) {
+      if (e.ctrl || e.meta || e.alt) return false;
+      const code = KEYS[e.code] ?? (e.key?.length === 1 && e.key.charCodeAt(0) >= 32 && e.key.charCodeAt(0) < 127 ? e.key.charCodeAt(0) : 0);
+      if (!code) return false;
+      if (e.type === 'down') send({ kind: 'key', code });
+      return true;
+    },
+    dispose() { ctx.canvas.style.cursor = cursor; },
+  };
+}

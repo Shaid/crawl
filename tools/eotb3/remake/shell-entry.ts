@@ -1,0 +1,23 @@
+/** EOB3's registration for the generic shell. Register with one line in tools/remake/engines.ts. Needs `npm run eotb3:extract`. */
+import type { EngineEntry } from '../../remake/registry.ts';
+import { makeEotb3Engine, type Eotb3Event } from './engine.ts';
+import { parsePack, type PackFile } from './pack.ts';
+import { eotb3View } from './view-factory.ts';
+
+export const eotb3Entry: EngineEntry = {
+  id: 'eotb3',
+  title: 'Eye of the Beholder III (DOS), the game\'s own scripts',
+  dataDirs: ['eotb3/dosvga'],
+  assetBase: '/assets/eotb3/dosvga/engine',
+  engine: makeEotb3Engine(null),
+  async bind(assets) {
+    const j = await assets.json<PackFile>('game.json');
+    return makeEotb3Engine(j ? parsePack(j) : null);
+  },
+  hints: {
+    help: 'Play with the mouse, as on DOS. The menu\'s "Continue the Quest" lists the saved games; the first is the ready-made party. No sound, no introduction, no party creation yet.',
+    describeEvent: (e: Eotb3Event) => (e.type === 'missing' ? `(not yet in the remake: ${e.name})`
+      : e.type === 'error' ? `The game's program stopped: ${e.text}` : '(another program was asked for; the game starts again)'),
+    viewFactory: eotb3View,
+  },
+};

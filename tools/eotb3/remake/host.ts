@@ -4,7 +4,7 @@
  * of INTERP.EXE (docs/eotb3/dosvga/data-structure.md section 11). A function that is not here is counted by name in
  * `missing` and answers 0; nothing is guessed.
  */
-import { Interpreter, ObjectSystem, type NativeFrame, type SopClassData, type Value } from '../../aesop/vm.ts';
+import { Interpreter, ObjectSystem, Space, makeAddr, type NativeFrame, type SopClassData, type Value } from '../../aesop/vm.ts';
 import { Events, type Dispatch } from './events.ts';
 
 export const START_OBJECT = 2000; // the program object the interpreter creates at boot
@@ -17,6 +17,8 @@ export type HostFn = (host: Host, args: Value[], vm: Interpreter) => Value | voi
 
 interface Load { file: string; slot: number; last: number; pos: number; restore: number; step: number; rec?: { cls: number; at: number; size: number } }
 
+/** SAVEGAME.DIR in memory (12 titles of 27 bytes); a pseudo class holds it so that the program can point into it */
+const DIRECTORY = 0xffe, TITLE = 27, DIR_SIZE = 12 * TITLE, DIR_FILE = 'SAVEGAME.DIR';
 const two = (n: number): string => String(n).padStart(2, '0');
 const ITEMS = 999, LEVEL_FIRST = 1000, LEVEL_LAST = 1999, LEVELS = 14;
 
@@ -33,10 +35,14 @@ export class Host {
   launched: string[] | null = null;
 
   readonly extra: Record<string, HostFn>;
+  readonly directory: Uint8Array;
 
   constructor(classes: Iterable<SopClassData>, extra: Record<string, HostFn> = {}) {
     this.extra = extra;
     for (const c of classes) this.sys.addClass(c);
+    this.directory = new Uint8Array(DIR_SIZE);
+    this.sys.addClass({ number: DIRECTORY, name: '(save directory)', staticSize: 0, parent: -1, handlers: new Map(), exportedVars: new Map(),
+      runtimeFns: new Map(), externs: new Map(), code: this.directory });
     for (const [name, msg] of Object.entries(LEFT_OUT)) {
       const c = this.sys.classes.get(this.sys.byName.get(name) ?? -1);
       c?.handlers.delete(msg);
@@ -91,7 +97,11 @@ export class Host {
   private free(index: number): void {
     this.sys.destroy(index);
     this.events.drop(index);
+    this.onFree(index);
   }
+
+  /** the screen lets go of an object's windows */
+  onFree: (index: number) => void = () => {};
 
   // -- events --------------------------------------------------------------
 
@@ -210,6 +220,34 @@ export const RUNTIME: Record<string, HostFn> = {
   create_program: (h, [index, cls]) => h.create(index!, cls!),
   destroy_object: (h, [index]) => h.destroy(index!, h.sys.callSlot),
   launch: (h, args, vm) => { h.launched = args.map(a => (a ? h.string(vm, a) : '')); vm.suspend = true; },
+
+  // a text file, a title a line: read as 0x114a0 reads a line (26 characters kept, CR dropped, the rest of the line passed over); the line ends written back are ours
+  read_save_directory: h => {
+    const file = h.disk.get(DIR_FILE) ?? new Uint8Array();
+    h.directory.fill(0);
+    for (let slot = 0, at = 0; slot < 12; slot++) {
+      for (let n = 0; at < file.length;) {
+        const c = file[at++]!;
+        if (c === 10) break;
+        if (c !== 13 && n < TITLE - 1) h.directory[slot * TITLE + n++] = c;
+      }
+    }
+  },
+  write_save_directory: h => {
+    const out: number[] = [];
+    for (let slot = 0; slot < 12; slot++) {
+      for (let n = 0; n < TITLE && h.directory[slot * TITLE + n]; n++) out.push(h.directory[slot * TITLE + n]!);
+      out.push(13, 10);
+    }
+    h.disk.set(DIR_FILE, Uint8Array.from(out));
+  },
+  savegame_title: (_h, [slot]) => makeAddr(Space.Code, (slot! >>> 0) * TITLE, DIRECTORY),
+  save_game: (h, [slot, level]) => {
+    h.save(itemsBin(slot!), 0, ITEMS);
+    h.save(levelBin(level!, slot!), LEVEL_FIRST, LEVEL_LAST);
+    for (let n = 1; n <= LEVELS; n++) if (n !== level) h.copy(levelTmp(n), levelBin(n, slot!));
+    return 1;
+  },
 
   create_initial_binary_files: () => {}, // the .BIN files are shipped; nothing is converted
   read_initial_items: h => h.load(itemsBin(0), 0, ITEMS, 0),

@@ -996,6 +996,34 @@ Table with sites and state: `docs/eotb3/remake-plan.md`.
 
 ---
 
+### 11.5 Screen, pictures and text (2026-12-26): harness (`vm_oracle/gfx.py`, 210 cases, 34 natives; 1,200 run once)
+
+`tools/eotb3/remake/gfx.ts` against the natives and the VFX routines inside them, on made-up shapes, fonts, palettes
+and calls: every window buffer, the DAC, the fade and tint tables and the text positions equal after each call.
+
+- **Windows.** Pane records `{window, x0, y0, x1, y1}` of 20 bytes at 0x355b8 (300; a pane number is what the scripts
+  pass), window records `{buffer, x0, y0, x1, y1}` at 0x351d0 (50). `init_graphics` (0x140c0) makes window 0 (the
+  screen, 320x200) and window 1 (a hidden page). Every drawing native takes screen coordinates.
+- **`draw_bitmap`** (0x16820, 0x144a0; args page, table, number, x, y, scale, flip, region, level). Scale 0 and flip 0:
+  a plain draw. A non-zero scale (256 = 1:1) also applies the region's fade table `level`; a level above 10 forces the
+  scale to 256. A shrunk picture is centred on the full one. Flip 3 moves by (w-2, h-2), flips 1 and 2 by w-1 / h-1.
+  Scaled or mirrored pictures go through VFX's transform (0x1fe66): 16.16 steps over the rectangle, colour 255 left
+  out; its rows count from the clipped origin (a pane that starts off the window shifts them), and a one-column
+  result takes its texel from the second edge.
+- **`set_palette`** (0x16980): resource = u16 count, u16 offset of 6-bit RGB, 11 u16 offsets of fade lists. Effect
+  tables 11-15 are nearest-brightness matches into colour ramps of region 0; the lookup tables lie at 0x3bfd0 to
+  0x3d360 and 0x3f860.
+- **Text** (0x3d3e0, 32 records of 0x124 bytes: pane, x, y, font, justification, 256 ink translations, 255 = none).
+  Fonts are VFX fonts (count +4, height +8, background +12, u32 offset per character; a glyph is u32 width and
+  width x height bytes). `%0`..`%9` set ink 15 from ten bytes at 0x3110c. Justification 2 centres each line.
+- **`hash_rectangle`** leaves out the rectangle's last row; **lines** step the short side by a 32-bit fraction.
+- **`SAVEGAME.DIR`** is a text file, one title a line, at most 26 characters kept; `savegame_title` returns an address
+  into the buffer and the scripts pass it to `print` as the format. How the program's resource lookup takes an address
+  is not traced (hyp: it prints the string).
+- **Not harnessed** (code): the fades (only their end state is kept), pointer and key events (0x15cc0, 0x15e60,
+  0x15bf0), `distance`, `seek_direction`, `step_X` / `step_Y` / `step_FDIR`, the string functions,
+  `visible_bitmap_rect`.
+
 ## Still open
 
 | Item | Status | Notes |

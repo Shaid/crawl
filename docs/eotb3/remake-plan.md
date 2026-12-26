@@ -5,16 +5,18 @@ own verified TypeScript VM (`docs/remake-architecture.md`, "Engine script byteco
 runtime functions in TypeScript, an offline export of every resource, and the shell. No rule is ported one by one, and
 no interpreter of machine code runs in play.
 
-## Where it stands (round 1)
+## Where it stands (round 2, 2026-12-26)
 
 | Piece | State | Grade |
 |---|---|---|
-| VM (`tools/aesop/vm.ts`, shared with the walkers) | every opcode but BRK; explicit, saveable call stack | harness (726 made-up programs, `tools/eotb3/vm_oracle/`) |
+| VM (`tools/aesop/vm.ts`, shared with the walkers) | every opcode but BRK; explicit, saveable call stack | harness (726 made-up programs) |
 | Events (`remake/events.ts`) | notify, cancel, post, flush, dispatch | harness (400 made-up call sequences) |
-| Objects, level and item files (`remake/host.ts`) | create, destroy, the load / save stream, the restore natives | code; all 14 shipped level files load through the game's restore handlers |
-| Start-up | the game's own `start` object reaches its main menu and waits | code |
-| Windows, pictures, text, mouse, sound | not started | open |
-| Export, shell entry | not started | open |
+| Windows, pictures, palette, text (`remake/gfx.ts`) | 34 natives | harness (210 made-up cases) |
+| Objects, level and item files, saved-game directory (`remake/host.ts`) | create, destroy, load / save stream, restore | code |
+| Pointer, keys, timer (`remake/input.ts`), grid and string functions | posted as the handlers do | code |
+| Export and shell | `npm run eotb3:extract`; `remake/{engine,view-factory,shell-entry}.ts`; needs one line in `tools/remake/engines.ts` | run in a headless browser |
+| In the game | main menu, restore of the ready-made party, turning and steps in the forest level, VM save and load | seen; nothing further tried |
+| Sound, introduction, party creation | not started | open |
 
 Census of the 376 class objects (`npx tsx tools/eotb3/remake/census.ts`): 1,154 handlers, 73,823 reachable
 instructions, no decode failure, 83 of 88 opcodes used (LADA, SADA, LEAA, LXDA, BRK are not), 118 runtime functions
@@ -23,7 +25,7 @@ called.
 ## Rounds
 
 1. (done) Survey, interpreter harness, VM fixes, events, objects, restore.
-2. **Screen and input.** `npm run eotb3:extract` (classes, bitmaps, palettes, fonts, strings, the initial SAVEGAME files
+2. (done) **Screen and input.** `npm run eotb3:extract` (classes, bitmaps, palettes, fonts, strings, the initial SAVEGAME files
    into gitignored `public/assets/eotb3/dosvga/engine/`); windows and pages, `draw_bitmap` (with scale and fade),
    `set_palette`, the text functions (font formats: `docs/dungeonhack/dosvga/data-structure.md` section 5), mouse and key
    events, a first `Engine` and shell entry. Result: the menu and the dungeon drawn by the game's code, clickable.
@@ -46,8 +48,6 @@ called.
 
 ## Risks
 
-- **Text and windows** are the largest unwritten part (about 30 functions). Only `draw_bitmap` without scaling has been
-  used so far.
 - **Timing.** The original's loops run as fast as the machine; where a script waits by polling instead of dispatching,
   the host must give up its slice (`run(budget)` already stops after a number of instructions).
 - **The loader is not harnessed**: the harness builds its own class tables, so inheritance order and static layout rest
@@ -58,8 +58,8 @@ called.
 ## Runtime functions
 
 `#` is the function's place in INTERP.EXE's native table (at 0x30d00; `EYE.RES` special table 3 maps names to it).
-"sites" counts call instructions in the class objects. "needed for" is the first step that wants it. "ours": H compared
-with the shipped code, C written from the code (or, for "walker", present in `tools/eotb3/engine.ts` only), N not yet.
+"sites" counts call instructions in the class objects. "needed for" is the first step that wants it. "ours" (updated in round 2): H compared
+with the shipped code, C written from the code (some do nothing on purpose), N not yet.
 
 | # | name | what it does | sites | needed for | ours |
 |---|---|---|---|---|---|
@@ -85,10 +85,10 @@ with the shipped code, C written from the code (or, for "walker", present in `to
 | 119 | `resume_items` | reload items from the temporary file | 2 | walk | C |
 | 120 | `resume_level` | load a level's temporary file | 1 | walk | C |
 | 121 | `change_level` | save one level, load another | 1 | walk | C |
-| 117 | `save_game` | write a save slot | 1 | save | N |
-| 114 | `read_save_directory` | read the save names | 1 | save | N |
-| 116 | `write_save_directory` | write the save names | 1 | save | N |
-| 115 | `savegame_title` | name of a save slot | 8 | save | N |
+| 117 | `save_game` | write a save slot | 1 | save | C |
+| 114 | `read_save_directory` | read the save names | 1 | save | C |
+| 116 | `write_save_directory` | write the save names | 1 | save | C |
+| 115 | `savegame_title` | name of a save slot | 8 | save | C |
 | 128 | `open_transfer_file` | Eye of the Beholder II party file: open | 2 | start | N |
 | 129 | `close_transfer_file` | close it | 1 | start | N |
 | 130 | `player_attrib` | a field of a transferred character | 16 | start | N |
@@ -102,85 +102,85 @@ with the shipped code, C written from the code (or, for "walker", present in `to
 | 16 | `maxv` | larger of two | 16 | walk | C |
 | 11 | `peekmem` | read low memory (carries state across programs) | 1 | start | C |
 | 10 | `pokemem` | write it | 7 | start | C |
-| 8 | `envval` | read an environment variable | 2 | start | N |
-| 7 | `strval` | number in a string | 3 | text | N |
-| 6 | `string_compare` | compare two strings | 4 | save | N |
-| 5 | `string_len` | length of a string | 1 | save | N |
-| 2 | `copy_string` | copy a string | 3 | save | N |
-| 0 | `load_string` | read a string resource | 1 | text | N |
-| 1 | `load_resource` | pin a resource | 1 | walk | N |
-| 99 | `flush_cache` | release cached resources | 2 | walk | N |
-| 100 | `thrash_cache` | cache diagnostics | 1 | none | N |
+| 8 | `envval` | read an environment variable | 2 | start | C |
+| 7 | `strval` | number in a string | 3 | text | C |
+| 6 | `string_compare` | compare two strings | 4 | save | C |
+| 5 | `string_len` | length of a string | 1 | save | C |
+| 2 | `copy_string` | copy a string | 3 | save | C |
+| 0 | `load_string` | read a string resource | 1 | text | C |
+| 1 | `load_resource` | pin a resource | 1 | walk | C |
+| 99 | `flush_cache` | release cached resources | 2 | walk | C |
+| 100 | `thrash_cache` | cache diagnostics | 1 | none | C |
 | 17 | `diagnose` | diagnostics | 1 | none | N |
 | 9 | `beep` | PC speaker beep | 4 | sound | N |
 | | **Movement on the grid** | | | | |
-| 101 | `step_X` | x after a step of a kind and direction | 28 | walk | C (walker) |
-| 102 | `step_Y` | y after a step | 28 | walk | C (walker) |
-| 103 | `step_FDIR` | facing after a turn or diagonal | 1 | walk | N |
+| 101 | `step_X` | x after a step of a kind and direction | 28 | walk | C |
+| 102 | `step_Y` | y after a step | 28 | walk | C |
+| 103 | `step_FDIR` | facing after a turn or diagonal | 1 | walk | C |
 | 104 | `step_square_X` | x within the four-part square | 1 | fight | N |
 | 105 | `step_square_Y` | y within the square | 1 | fight | N |
 | 106 | `step_region` | sub-square after a step | 1 | fight | N |
-| 107 | `distance` | distance between two squares | 10 | fight | N |
-| 108 | `seek_direction` | direction from one square to another | 6 | fight | N |
+| 107 | `distance` | distance between two squares | 10 | fight | C |
+| 108 | `seek_direction` | direction from one square to another | 6 | fight | C |
 | 109 | `spell_request` | spell list bookkeeping | 2 | fight | N |
 | 110 | `spell_list` | build a character's spell list | 1 | fight | N |
 | 111 | `magic_field` | shimmer effect over a rectangle | 1 | fight | N |
 | 112 | `do_dots` | particle effect | 4 | fight | N |
 | 113 | `do_ice` | ice effect | 1 | fight | N |
 | | **Windows, pictures, palette** | | | | |
-| 41 | `init_graphics` | enter the graphics mode | 5 | start | N |
-| 28 | `init_interface` | set up mouse and windows | 5 | start | N |
-| 54 | `shutdown_graphics` | leave graphics | 2 | none | N |
-| 29 | `shutdown_interface` | leave the interface | 2 | none | N |
-| 62 | `assign_subwindow` | make a window inside another | 54 | start | C (walker) |
-| 63 | `release_window` | free a window | 17 | start | N |
-| 64 | `get_x1` | window left edge | 4 | start | N |
-| 66 | `get_y1` | window top | 4 | start | N |
-| 65 | `get_x2` | window right | 4 | start | N |
-| 67 | `get_y2` | window bottom | 6 | start | N |
-| 68 | `set_x1` | set the left edge (clipping) | 17 | walk | C (walker) |
-| 69 | `set_x2` | set the right edge | 19 | walk | C (walker) |
-| 70 | `set_y1` | set the top | 6 | walk | N |
-| 71 | `set_y2` | set the bottom | 6 | walk | N |
-| 49 | `draw_bitmap` | draw a shape, scaled and mirrored, with a fade table | 122 | start | C (walker, unscaled) |
-| 50 | `visible_bitmap_rect` | the rectangle a shape would cover | 3 | walk | N |
-| 51 | `set_palette` | load a palette resource into a colour region | 65 | start | C (walker) |
-| 53 | `wipe_window` | fill a window | 22 | walk | N |
-| 46 | `fill_rectangle` | fill a rectangle | 6 | walk | N |
-| 45 | `draw_rectangle` | outline | 1 | walk | N |
-| 43 | `draw_line` | line | 10 | walk | N |
-| 47 | `hash_rectangle` | dithered fill (disabled items) | 4 | items | N |
-| 52 | `refresh_window` | show a drawn page | 47 | start | N |
-| 58 | `pixel_fade` | dissolve one page into another | 2 | start | N |
-| 59 | `color_fade` | fade the palette | 2 | start | N |
-| 60 | `light_fade` | darken colours | 6 | walk | N |
-| 55 | `wait_vertical_retrace` | wait for the next frame | 2 | walk | N |
+| 41 | `init_graphics` | enter the graphics mode | 5 | start | C |
+| 28 | `init_interface` | set up mouse and windows | 5 | start | C |
+| 54 | `shutdown_graphics` | leave graphics | 2 | none | C |
+| 29 | `shutdown_interface` | leave the interface | 2 | none | C |
+| 62 | `assign_subwindow` | make a window inside another | 54 | start | H |
+| 63 | `release_window` | free a window | 17 | start | H |
+| 64 | `get_x1` | window left edge | 4 | start | H |
+| 66 | `get_y1` | window top | 4 | start | H |
+| 65 | `get_x2` | window right | 4 | start | H |
+| 67 | `get_y2` | window bottom | 6 | start | H |
+| 68 | `set_x1` | set the left edge (clipping) | 17 | walk | H |
+| 69 | `set_x2` | set the right edge | 19 | walk | H |
+| 70 | `set_y1` | set the top | 6 | walk | H |
+| 71 | `set_y2` | set the bottom | 6 | walk | H |
+| 49 | `draw_bitmap` | draw a shape, scaled and mirrored, with a fade table | 122 | start | H |
+| 50 | `visible_bitmap_rect` | the rectangle a shape would cover | 3 | walk | C |
+| 51 | `set_palette` | load a palette resource into a colour region | 65 | start | H |
+| 53 | `wipe_window` | fill a window | 22 | walk | H |
+| 46 | `fill_rectangle` | fill a rectangle | 6 | walk | H |
+| 45 | `draw_rectangle` | outline | 1 | walk | H |
+| 43 | `draw_line` | line | 10 | walk | H |
+| 47 | `hash_rectangle` | dithered fill (disabled items) | 4 | items | H |
+| 52 | `refresh_window` | show a drawn page | 47 | start | H |
+| 58 | `pixel_fade` | dissolve one page into another | 2 | start | C |
+| 59 | `color_fade` | fade the palette | 2 | start | C |
+| 60 | `light_fade` | darken colours | 6 | walk | C |
+| 55 | `wait_vertical_retrace` | wait for the next frame | 2 | walk | C |
 | | **Text** | | | | |
-| 72 | `text_window` | bind text output to a window | 19 | start | N |
-| 73 | `text_style` | font and layout | 50 | start | N |
-| 75 | `text_color` | text colours | 198 | start | N |
-| 74 | `text_xy` | cursor position | 64 | start | N |
-| 77 | `get_text_x` | cursor x | 5 | text | N |
-| 78 | `get_text_y` | cursor y | 4 | text | N |
-| 80 | `print` | formatted text | 403 | start | N |
-| 81 | `sprint` | formatted text into a string | 42 | text | N |
-| 82 | `dprint` | debug text | 11 | none | N |
-| 84 | `crout` | line break | 35 | text | N |
-| 85 | `char_width` | width of a character | 1 | text | N |
-| 86 | `font_height` | height of the font | 6 | text | N |
-| 76 | `text_refresh_window` | refresh the text's window | 2 | text | N |
-| 87 | `solid_bar_graph` | bar (hit points) | 3 | walk | N |
+| 72 | `text_window` | bind text output to a window | 19 | start | H |
+| 73 | `text_style` | font and layout | 50 | start | H |
+| 75 | `text_color` | text colours | 198 | start | H |
+| 74 | `text_xy` | cursor position | 64 | start | H |
+| 77 | `get_text_x` | cursor x | 5 | text | H |
+| 78 | `get_text_y` | cursor y | 4 | text | H |
+| 80 | `print` | formatted text | 403 | start | H |
+| 81 | `sprint` | formatted text into a string | 42 | text | H |
+| 82 | `dprint` | debug text | 11 | none | C |
+| 84 | `crout` | line break | 35 | text | H |
+| 85 | `char_width` | width of a character | 1 | text | H |
+| 86 | `font_height` | height of the font | 6 | text | H |
+| 76 | `text_refresh_window` | refresh the text's window | 2 | text | H |
+| 87 | `solid_bar_graph` | bar (hit points) | 3 | walk | H |
 | | **Input** | | | | |
-| 30 | `set_mouse_pointer` | pointer shape | 5 | start | N |
-| 31 | `set_wait_pointer` | busy pointer | 3 | start | N |
-| 32 | `standby_cursor` | wait cursor | 5 | walk | N |
-| 33 | `resume_cursor` | back to normal | 4 | walk | N |
-| 34 | `show_mouse` | show the pointer | 12 | start | N |
-| 35 | `hide_mouse` | hide it | 13 | walk | N |
-| 38 | `lock_mouse` | freeze it | 2 | walk | N |
-| 39 | `unlock_mouse` | release it | 3 | walk | N |
-| 36 | `mouse_XY` | pointer position | 5 | walk | N |
-| 37 | `mouse_in_window` | is the pointer in a window | 6 | walk | N |
+| 30 | `set_mouse_pointer` | pointer shape | 5 | start | C |
+| 31 | `set_wait_pointer` | busy pointer | 3 | start | C |
+| 32 | `standby_cursor` | wait cursor | 5 | walk | C |
+| 33 | `resume_cursor` | back to normal | 4 | walk | C |
+| 34 | `show_mouse` | show the pointer | 12 | start | C |
+| 35 | `hide_mouse` | hide it | 13 | walk | C |
+| 38 | `lock_mouse` | freeze it | 2 | walk | C |
+| 39 | `unlock_mouse` | release it | 3 | walk | C |
+| 36 | `mouse_XY` | pointer position | 5 | walk | C |
+| 37 | `mouse_in_window` | is the pointer in a window | 6 | walk | C |
 | 40 | `getkey` | wait for a key | 1 | text | N |
 | | **Sound and sequences** | | | | |
 | 88 | `init_sound` | start the sound drivers | 6 | start | N |

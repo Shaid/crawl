@@ -4,7 +4,7 @@
  * Plain data, so it goes into a save as it is.
  */
 export interface Event { type: number; owner: number; param: number }
-export interface Listener { id: number; client: number; msg: number; param: number }
+export interface Listener { id: number; client: number; msg: number; param: number; flags?: number }
 export interface Delivery { client: number; msg: number; args: [number, number] }
 
 export const QUEUE_SIZE = 128;
@@ -76,6 +76,13 @@ export class Events {
   }
 
   pending(): boolean { return this.s.queue.length > 0; }
+
+  /** like `post`, but a pending event of the type takes the new value instead (timer, pointer movement) */
+  postOver(type: number, param: number): void {
+    const e = this.s.queue.find(q => q.type === type);
+    if (e) e.param = param;
+    else this.post(-1, type, param);
+  }
 
   /** take the oldest event; null when nothing is to be delivered */
   begin(): Dispatch | null {
