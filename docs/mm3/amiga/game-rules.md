@@ -741,3 +741,25 @@ program does; pairing them with other pictures reads past the picture and gives 
 > x/y tables for the program's constants and refilled them from the executable, so 198 of 200 rows failed wherever
 > `generated/outview.json` was absent. `rules7.scrub` now removes a byte only when it equals the file's.
 > `MM3_COMMITTED=1` runs the tests on the committed sets alone, as a fresh checkout does.
+
+## 38. The inn's roster screen and creation as screens (2026-12-27)
+
+`OV3+0x776` (the screen) and `OV6+0xA1C` (creation), run whole with scripted keys on made-up state
+(`rules_oracle/rules21.py`, ports `tools/mm3/roster.ts`). Grade **harness**: what was asked and shown (by the place of
+its format string), the roster, party, pools and flags, and for creation the dice, equal on 400 roster screens (7,015
+keys) and 368 creation screens (10,328 keys); 32 more creation cases have no verdict (below). Four null controls differ.
+
+- **List:** hirelings (places 20-29) of this town whose flag at `A4-0x1331` is set, then the own characters (0-19) of
+  this town; four on view, up and down move by four. A party leaving needs one member who is not a hireling.
+- **Adding:** clicks 7-10 or keys 49-52. At most 8, of them 6 own. A hireling is priced at 20 x (level + bonus)
+  squared in the question, but 100 x level gold is taken. A seventh member who is a hireling is refused only when every
+  one of the seven is a hireling.
+- **Removing** (by party place) writes the party back to the roster first. **Deleting** refuses a hireling and a
+  character carrying one of the sixteen needed items, asks, clears the record and writes the roster.
+- **Creation:** a free place fixes race (place / 4) and sex (place & 1). Keys: roll, create, back, previous / next
+  portrait, Tab (other column), Enter (take), arrows, a letter per attribute then a second letter (the two are
+  exchanged, classes worked out anew, choices dropped), or a click. A created character goes into the roster only.
+- **Not reproduced:** with no class offered the program's cursor is 0xFF and "up" scans on past the ten classes into
+  its own stack frame (no verdict for the 32 cases that reach it; the port does nothing there).
+- **Not traced:** `OV4+0x14B04` at sign-in (the remake writes the party into the roster there, code grade). The member
+  page reached from the roster screen is `OV7+0xA96`; the remake shows its own summary.

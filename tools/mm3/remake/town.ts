@@ -3,6 +3,7 @@
  * A key, an amount or an answer not yet given is asked for through `SquareIo`, and the command is played again with it.
  */
 import type { ServiceSong } from '../sound/tables.ts';
+import { INN_LABEL, NAME_LABEL } from './inn.ts';
 import { DOOR, leave, runService, serviceName, type ServiceScreen } from '../services.ts';
 import { worstCondition, CHAR0, CHAR_SIZE } from '../rules.ts';
 import { itemScreen, type ItemMsg, type ItemWait } from '../items.ts';
@@ -127,6 +128,7 @@ function dealt(msg: ItemMsg, item: (id: number) => string): string {
 export function serviceOfAsk(label: string): ServiceSong | null {
   if (label === AMOUNT) return 'bank';
   if (label === FOOD) return 'tavern';
+  if (label === INN_LABEL || label === NAME_LABEL) return 'roster';
   if (label === SMITHY) return 'smithy';
   const name = (Object.keys(NAMES) as (keyof typeof NAMES)[]).find(k => label === `In ${NAMES[k]}.`);
   return name && name !== 'jester' ? name : null;
@@ -161,7 +163,7 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
     notes = [];
     return k;
   };
-  // the inn writes its place outside before the party is signed out to the roster, which the remake does not have
+  // the inn writes its place outside before the party is signed out to the roster; its screen follows the service
   let signed: { x: number; y: number } | null = null;
   const home = m.r8(g(-0x1665)), facing = m.r8(g(-0x1668));
   runService(m, service, {
@@ -196,9 +198,11 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
     signedIn: () => { signed = { x: m.r8(g(-0x1667)), y: m.r8(g(-0x1666)) }; io.say('The party is signed in here. A day passes.'); },
   });
   if (signed) {
-    // ours: the party walks straight out again, turned from the door
     const at: { x: number; y: number } = signed;
-    m.w8(g(-0x1665), home);
+    // the roster screen (the program sets the map to 0 first, and the screen's exit names the map again)
+    if (io.inn) { m.w8(g(-0x1665), 0); io.screen([]); io.inn(); }
+    // ours: the party then stands where it came in, turned from the door
+    if (!m.r8(g(-0x1665))) m.w8(g(-0x1665), home);
     m.w8(g(-0x1667), at.x); m.w8(g(-0x1666), at.y); m.w8(g(-0x1668), facing ^ 1);
   }
   io.screen([]);

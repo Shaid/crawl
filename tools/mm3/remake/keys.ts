@@ -50,6 +50,17 @@ export function panelKey({ ask, screen, fight }: KeyState, code: string): Mm3Cmd
     const extra = code === 'Digit0' ? 48 : code === 'ArrowUp' ? 0 : code === 'ArrowDown' ? 1 : null;
     return cmd(letter ? letter.charCodeAt(0) : extra ?? screenKey('items', code) ?? (code === 'Enter' ? 13 : null));
   }
+  if (ask === 'inn') {
+    // the roster screen: 1-4 the listed, F1-F8 the party; C create, D delete, R remove, E leave; the arrows scroll
+    const n = /^F([1-8])$/.exec(code)?.[1], d = /^(?:Digit|Numpad)([1-8])$/.exec(code)?.[1], letter = /^Key([CDREX])$/.exec(code)?.[1];
+    return cmd(n ? 200 + Number(n) : d ? (screen === 'pickRemove' ? 200 : 48) + Number(d) : letter ? letter.charCodeAt(0)
+      : code === 'ArrowUp' ? 242 : code === 'ArrowDown' ? 243 : code === 'Escape' ? 27 : code === 'Space' ? 32 : null);
+  }
+  if (ask === 'create') {
+    const letter = /^Key([RCMIPESAL])$/.exec(code)?.[1];
+    const keys: Record<string, number> = { Escape: 27, Enter: 13, NumpadEnter: 13, Tab: 9, Space: 32, ArrowUp: 240, ArrowDown: 241, ArrowLeft: 242, ArrowRight: 243 };
+    return cmd(letter ? letter.charCodeAt(0) : keys[code] ?? null);
+  }
   if (ask === 'svc') {
     const n = /^(?:F|Digit|Numpad)([1-8])$/.exec(code)?.[1], letter = /^Key([A-Z])$/.exec(code)?.[1];
     return cmd(n ? 200 + Number(n) : code === 'Escape' ? 27 : letter ? letter.charCodeAt(0) : code === 'Space' || code === 'Enter' ? 32 : null);

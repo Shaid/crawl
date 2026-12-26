@@ -18,7 +18,7 @@ import { crossEdges, setWall, startSquare, wallAt, type CrossHost } from '../wal
 import type { ImageMem } from '../image-mem.ts';
 
 /** 'svc': a key of a town service's screen; 'shop': one of the smithy's item screen */
-export type AskKind = 'pick' | 'yesno' | 'text' | 'svc' | 'shop';
+export type AskKind = 'pick' | 'yesno' | 'text' | 'svc' | 'shop' | 'inn' | 'create';
 export interface SquareIo {
   /** an answer the player gave, or a request for one (throws) */
   ask(kind: AskKind, label: string): number | string;
@@ -28,6 +28,8 @@ export interface SquareIo {
   sound(n: number): void;
   /** the whole text of a service's screen, in place of the window */
   screen(lines: string[]): void;
+  /** the inn's roster screen, after signing in; absent in a host without a roster */
+  inn?(): void;
   /** the tavern's strings (`tavern.bin`) */
   tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; spellName(id: number): string;
   time(minutes: number): void;

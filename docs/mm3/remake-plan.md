@@ -155,6 +155,14 @@ The player (`sound/player.ts`), the effect switch and song choice (`sound/tables
 No assets to regenerate: the shell reads the `.mx` files and the executable from the user's data. `npx tsx
 tools/mm3/sound/render.ts` writes WAV pieces to build/mm3-remake/sound/. Open: listening to it, `mm3-remake-music`.
 
+## Round 19 (2026-12-27): the roster and character creation
+
+The inn's roster screen and creation (`roster.ts`, game-rules section 38) run in the engine (`remake/inn.ts`) after
+signing in: our pages with the game's faces and font, keys and mouse, a typed name. The thirty roster records are part
+of the saved game (save version 6; 5 still loads); a new game holds the shipped party and roster. In a browser: a
+character was made by mouse, taken along, walked, saved and loaded. `longplay.ts --made N` plays with made characters.
+Not done: spells 24 and 37, the member page's stat boxes, hirelings' pay.
+
 ## What is still missing from fights
 
 | Piece | State |

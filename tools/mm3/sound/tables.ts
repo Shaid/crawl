@@ -36,9 +36,9 @@ export function codeHunks(exe: Uint8Array): { root: Uint8Array; overlays: Uint8A
 }
 
 export interface EffectNote { note: number | { from: number; to: number }; instrument: number; length: number; velocity: number; side: number }
-export type ServiceSong = 'bank' | 'smithy' | 'guild' | 'inn' | 'tavern' | 'temple' | 'training';
+export type ServiceSong = 'bank' | 'smithy' | 'guild' | 'inn' | 'tavern' | 'temple' | 'training' | 'roster';
 /** where each service copies its song's name (overlay 5) */
-const SERVICE_SITES: Record<ServiceSong, number> = { bank: 0x7ea, smithy: 0x21cc, guild: 0xc9a, inn: 0xef8, tavern: 0x107e, temple: 0x1754, training: 0x1dd8 };
+const SERVICE_SITES: Record<Exclude<ServiceSong, 'roster'>, number> = { bank: 0x7ea, smithy: 0x21cc, guild: 0xc9a, inn: 0xef8, tavern: 0x107e, temple: 0x1754, training: 0x1dd8 };
 
 export interface SoundTables {
   periods: Uint8Array;
@@ -129,6 +129,7 @@ export function soundTables(exe: Uint8Array): SoundTables {
 
   const ov5 = reader(overlays[5]!);
   const services = Object.fromEntries(Object.entries(SERVICE_SITES).map(([k, at]) => [k, ov5.name(at)])) as Record<ServiceSong, string>;
+  services.roster = reader(overlays[3]!).name(0x91c);   // the roster screen's own song (overlay 3)
 
   return {
     periods: root.slice(0x3c76, 0x3c76 + 0x202),

@@ -109,6 +109,9 @@ describe.skipIf(!present)('mm3 town services in the engine', () => {
     const st = atDoor(INN, 600);
     const map = engine.view(st).map, day = st.m.r8(g(-0x1327));
     steps(st, letter('Y'));
+    // the roster screen follows; E leaves it
+    expect(engine.view(st).inn?.screen).toBe('roster');
+    steps(st, letter('E'));
     expect(st.ask).toBeNull();
     expect(engine.view(st).map).toBe(map);
     expect(st.m.r8(g(-0x1327))).toBe((day + 1) % 100);

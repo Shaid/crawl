@@ -2,7 +2,9 @@
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { frameSheet, paintList, paintView, type ScreenJson } from './draw';
 import { drawText, loadFont, textWidth, wrapText, type Font } from './font';
-import { rectAt, viewAreaAt, type Rect } from '../frame';
+import { faceFile, rectAt, viewAreaAt, type Rect } from '../frame';
+import { HIT_KEY } from '../roster';
+import { ATTRIBUTES, type InnView } from './inn';
 import type { Mm3View } from './engine';
 import { MM3_KEYMAP, panelKey } from './keys';
 import { Mm3Sound } from '../sound/director';
@@ -30,7 +32,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   const ink = (r: number, g: number, b: number) => sheets.palette.map(([x, y, z], i) => [(x - r) ** 2 + (y - g) ** 2 + (z - b) ** 2, i]).sort((p, q) => p[0]! - q[0]!)[0]![1]!;
   const white = ink(235, 235, 235), black = ink(0, 0, 0), grey = ink(90, 90, 110), yellow = ink(240, 220, 60), red = ink(230, 70, 70);
   let spoken = { said: '', line: '', until: 0 }, pressed = { button: -1, until: 0 };
-  let shown: Mm3View | null = null, hot: { rect: Rect; code: string }[] = [];
+  let shown: Mm3View | null = null, hot: { rect: Rect; code: string; n?: number }[] = [];
   // the game's music and effects from the user's files; without them (or without audio) there is silence
   let sound: Mm3Sound | null = null, stream: { stop(): void } | null = null;
   const set = (ctx.state() as Mm3State | undefined)?.world.sound;
@@ -50,16 +52,68 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     ctx.setStatus(`Music ${music ? 'on' : 'off'}, effects ${effects ? 'on' : 'off'}.`);
     return true;
   };
+  const screenOf = (v: Mm3View) => v.screen?.kind ?? (v.inn?.screen === 'roster' ? v.inn.stage : null);
+  const portrait = (place: number, x: number, y: number) => paintList(screen, sheets, [{ sheet: place, x, y, flags: 0, frame: 0 }], d => faceFile(d.sheet, sheets.faces));
+  type Box = (x: number, y: number, w: number, h: number, ink: number) => void;
+  type Text = (t: string, x: number, y: number, ink?: number, f?: Font) => number;
+  /** the roster screen, creation and a member's page, over the view's opening: our layout, the game's faces and font */
+  const innPage = (p: InnView, box: Box, text: Text) => {
+    box(8, 8, 216, 132, black);
+    /** a line that is also a key for the mouse */
+    const press = (label: string, x: number, y: number, code: number, colour = white) => {
+      const w = textWidth(large, label) + 4;
+      text(label, x + 2, y, colour, large);
+      hot.push({ rect: [x, y, w, large.ysize], code: '', n: code });
+      return x + w + 4;
+    };
+    const button = (label: string, x: number, y: number, code: number) => {
+      const w = textWidth(large, label) + 6;
+      box(x, y - 1, w, 11, grey);
+      text(label, x + 3, y, white, large);
+      hot.push({ rect: [x, y - 1, w, 11], code: '', n: code });
+      return x + w + 2;
+    };
+    const notes = (list: string[]) => list.slice(-2).forEach((n, i) => text(n.slice(0, 48), 12, 118 + i * 10, yellow, large));
+    if (p.screen === 'member') {
+      portrait(p.place, 188, 12);
+      p.lines.forEach((line, i) => text(line, 12, 12 + i * 9, white, large));
+    } else if (p.screen === 'roster') {
+      text(p.stage === 'list' ? `The roster   gold ${p.gold}` : p.stage === 'pickDelete' ? 'Strike off whom?  (1-4, Esc)' : 'Who stays behind?  (F1-F8, Esc)', 12, 11, yellow, large);
+      p.rows.forEach((r, j) => {
+        const x = 11 + (j & 1) * 106, y = 24 + (j >> 1) * 36;
+        portrait(r.place, x, y);
+        text(`${j + 1} ${r.name.slice(0, 9)}`, x + 35, y + 2, r.here ? yellow : white, large);
+        text(`${r.cls.slice(0, 9)} ${r.level}`, x + 35, y + 13, grey, large);
+        if (r.here) text('in party', x + 35, y + 23, yellow);
+        hot.push({ rect: [x, y, 104, 33], code: '', n: 7 + j });
+      });
+      let x = 12;
+      for (const [label, code] of [['New', 67], ['Delete', 68], ['Remove', 82], ['<', 242], ['>', 243], ['Leave', 69]] as const) x = button(label, x, 101, code);
+      if (p.stage !== 'list') button('Esc', 188, 11, 27);
+      notes(p.notes);
+    } else {
+      portrait(p.place, 12, 11);
+      text(p.race, 48, 13, white, large);
+      text(p.sex, 48, 24, white, large);
+      p.stats.forEach((s, i) => press(`${p.stage === 'swap' && p.first === i ? '*' : ''}${ATTRIBUTES[i]!.slice(0, 5)} ${s}`, 11, 46 + i * 10, HIT_KEY + 1 + i, p.stage === 'swap' ? yellow : white));
+      p.classes.forEach((k, i) => press(`${p.column === 0 && p.cursor === i ? '>' : ' '}${k.name}`, 82, 11 + i * 9, HIT_KEY + 8 + i, p.cls === i ? yellow : k.offered ? white : grey));
+      p.aligns.forEach((a, i) => press(`${p.column === 1 && p.cursor === i ? '>' : ' '}${a}`, 160, 11 + i * 10, HIT_KEY + 18 + i, p.align === i ? yellow : white));
+      let x = 12;
+      for (const [label, code] of [['Roll', 32], ['Create', 67], ['<', 242], ['>', 243], ['Back', 27]] as const) x = button(label, x, 119 - (p.notes.length ? 10 : 0), code);
+      if (p.stage === 'swap') text('Exchange with which? (Esc)', 12, 129, yellow, large);
+      else p.notes.slice(-1).forEach(n => text(n, 12, 129, yellow, large));
+    }
+  };
   return {
     // the mouse does what the program's areas do (`R+0x6F46`): the view walks and turns, a portrait opens its member, the nine
     // buttons give their commands; our own questions have a row of key buttons
     pointer(e) {
       const v = shown;
       if (!v || e.type !== 'down' || e.button !== 'left') return;
-      const state = { ask: v.ask?.kind ?? null, screen: v.screen?.kind ?? null, fight: v.fight !== null };
+      const state = { ask: v.ask?.kind ?? null, screen: screenOf(v), fight: v.fight !== null };
       const send = (code: string) => { const cmd = panelKey(state, code) ?? MM3_KEYMAP[code]?.cmd; if (cmd) ctx.command(cmd); };
       const key = hot.find(h => rectAt([h.rect], e.x, e.y) === 0);
-      if (key) { send(key.code); return; }
+      if (key) { if (key.n !== undefined) ctx.command({ kind: 'fight', code: key.n }); else send(key.code); return; }
       const who = rectAt(v.frame.portraits, e.x, e.y);
       if (who >= 0) {
         if (v.ask?.kind === 'pick') ctx.command({ kind: 'pick', who });
@@ -105,7 +159,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       }
       asked = v.ask;
       fighting = v.fight !== null;
-      screenOpen = v.screen?.kind ?? null;
+      screenOpen = screenOf(v);
       // the composer's redraws, played back; how fast the machine ran them is not known
       // a hit or miss shows once, ahead of the loop
       // missiles fly first, one redraw a step; the state is already the one after they landed
@@ -148,8 +202,9 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         some.forEach((line, i) => text(line, 13, top + 2 + i * large.ysize, white, large));
         return top;
       };
+      if (v.inn) innPage(v.inn, box, text);
       let bottom = 138;
-      if (v.ask || screenOpen) {
+      if ((v.ask && v.ask.kind !== 'inn' && v.ask.kind !== 'create') || v.screen) {
         const offered = keyRow(v);
         if (offered.length) {
           let x = 12;
@@ -173,7 +228,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
           });
         }
       }
-      const asked2 = v.ask && v.ask.kind !== 'svc' && v.ask.kind !== 'shop' ? [v.ask.label, ...(v.ask.kind === 'text' ? [`> ${typed}_`] : [])] : [];
+      const asked2 = v.ask && v.ask.kind !== 'svc' && v.ask.kind !== 'shop' && v.ask.kind !== 'inn' && v.ask.kind !== 'create' ? [v.ask.label, ...(v.ask.kind === 'text' ? [`> ${typed}_`] : [])] : [];
       // The program prints no line for a blow in a fight: what happens shows on the monsters and the health bars. Our report
       // of a command's last event is one line at the foot of the view, gone after a moment, so the monsters stay in sight.
       const report = !v.screen && !v.ask && !v.lost && v.fight !== null;
@@ -181,7 +236,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const lines = v.screen?.lines ?? [...(report ? v.window.filter(l => !v.log.includes(l)) : v.window), ...asked2];
       bottom = panel(v.lost ? [...lines, 'The party has fallen.'] : lines, bottom);
       if (report && !lines.length && performance.now() < spoken.until) panel(wrapText(large, spoken.line, 206).slice(-2), 138);
-      else if (!lines.length && !v.fight) panel(v.log.slice(-2), 138);
+      else if (!lines.length && !v.fight && !v.inn) panel(v.log.slice(-2), 138);
       for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
       c.putImageData(image, 0, 0);
     },

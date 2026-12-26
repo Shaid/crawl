@@ -104,3 +104,4 @@ PY
 .venv/bin/python rules20.py synth vectors/sound.json.gz --n 48
 .venv/bin/python rules20.py retail generated/soundretail.json
 .venv/bin/python rules20.py effects generated/soundeffects.json
+.venv/bin/python rules21.py vectors/roster.json.gz --n 220

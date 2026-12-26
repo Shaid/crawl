@@ -1,7 +1,7 @@
 /**
  * A player bot for the MM3 engine: a new game, the party as it comes, a player's keys only.
  *
- *   npx tsx tools/mm3/remake/longplay.ts [--seed N] [--seeds K] [--steps N]
+ *   npx tsx tools/mm3/remake/longplay.ts [--seed N] [--seeds K] [--steps N] [--made N]
  *
  * It walks, answers yes / no (never a typed answer), fights, rests, opens services and member pages and now and then
  * searches (on copies of the game, commands a player has) for a service, the way out or a map it has not seen. It
@@ -22,7 +22,7 @@ const ASSETS = 'public/assets/mm3/amiga/engine';
 export interface Report {
   seed: number; steps: number; games: number; failures: { kind: 'exception' | 'stuck' | 'drift'; step: number; game: number; detail: string }[];
   absent: Record<string, number>; maps: number[]; services: Record<string, number>; screens: Record<string, number>;
-  fights: number; deaths: number; topLevel: number; xp: number; trained: number; rests: number;
+  made?: number; fights: number; deaths: number; topLevel: number; xp: number; trained: number; rests: number;
 }
 
 export function loadEngine() {
@@ -34,7 +34,7 @@ export function loadEngine() {
 /** the key a player presses, as the shell reads it: the view's screens first, then the key map */
 export function keyCommand(v: Mm3View, code: string): Mm3Cmd | null {
   if (v.ask?.kind === 'text') return code === 'Enter' ? { kind: 'type', text: '' } : code === 'KeyX' ? { kind: 'type', text: 'x' } : null;
-  const p = panelKey({ ask: v.ask?.kind ?? null, screen: v.screen?.kind ?? null, fight: v.fight !== null }, code);
+  const p = panelKey({ ask: v.ask?.kind ?? null, screen: v.screen?.kind ?? (v.inn?.screen === 'roster' ? v.inn.stage : null), fight: v.fight !== null }, code);
   return p !== undefined ? p : MM3_KEYMAP[code]?.cmd ?? null;
 }
 
@@ -43,7 +43,7 @@ const digits = (n: number) => Array.from({ length: n }, (_, i) => `Digit${i + 1}
 const fkeys = Array.from({ length: 8 }, (_, i) => `F${i + 1}`);
 const PANEL = [...letters('ABCDEFGHIKLMNOPRSTUWXY'), ...digits(9), 'Digit0', ...fkeys, 'Enter', 'Space', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'];
 
-export function play(seed: number, steps: number, loaded = loadEngine()): Report {
+export function play(seed: number, steps: number, loaded = loadEngine(), made = 0): Report {
   const { engine, world } = loaded;
   let r = seed * 2654435761 >>> 0 || 1;
   const rnd = (n: number) => { r ^= r << 13; r >>>= 0; r ^= r >>> 17; r ^= r << 5; r >>>= 0; return r % n; };
@@ -52,7 +52,7 @@ export function play(seed: number, steps: number, loaded = loadEngine()): Report
   const maps = new Set<number>(), seen = new Map<string, number>();
   let st!: Mm3State, keys: string[] = [], plan: string[] = [], held = 0, lastSig = '', same = 0, inScreen = 0, lastRest = 0, was: Mm3View;
   const start = () => { report.games++; st = engine.newGame(world, seed * 100 + report.games); keys = []; plan = []; was = engine.view(st); same = 0; };
-  const clone = (s: Mm3State): Mm3State => { const m = new ImageMem(); m.bytes.set(s.m.bytes); return { ...s, m, log: [...s.log], told: [...s.told], kept: { ...s.kept } }; };
+  const clone = (s: Mm3State): Mm3State => { const m = new ImageMem(); m.bytes.set(s.m.bytes); return { ...s, m, roster: s.roster.slice(), log: [...s.log], told: [...s.told], kept: { ...s.kept } }; };
   /** the keys to the nearest place where `goal` holds, searched on copies */
   const search = (goal: (v: Mm3View) => boolean, limit: number): string[] => {
     const queue: [Mm3State, string[]][] = [[clone(st), []]], done = new Set<string>();
@@ -74,6 +74,9 @@ export function play(seed: number, steps: number, loaded = loadEngine()): Report
   /** the members the training hall would take (the sum it shows), read from the game */
   const eligible = () => Array.from({ length: st.m.r8(g(-0x1672)) }, (_, i) => i).filter(i => trainEligibility(st.m, g(-0xc78) + i * 0x130).ret === 0 && st.m.r16(g(-0xc78) + i * 0x130 + 0x126) !== 0);
   const choose = (v: Mm3View): string => {
+    // the inn's roster and creation: a player's keys for those screens; mostly out again after a while
+    if (v.ask?.kind === 'inn') return ++inScreen > 6 + rnd(30) ? 'KeyE' : pick(['Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyC', 'KeyR', 'KeyD', 'ArrowUp', 'ArrowDown', 'F1', 'F6', 'Escape']);
+    if (v.ask?.kind === 'create') return ++inScreen > 10 + rnd(30) ? 'Escape' : pick(['Space', 'Enter', 'Enter', 'KeyC', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'KeyM', 'KeyS', 'KeyL']);
     if (v.screen || v.ask?.kind === 'svc' || v.ask?.kind === 'shop') {
       // a door is mostly taken; in the hall the one who can train is chosen and trained
       const text = [...v.window, ...(v.screen?.lines ?? [])].join(' ');
@@ -116,7 +119,42 @@ export function play(seed: number, steps: number, loaded = loadEngine()): Report
     }
     for (const line of [...v.window, ...(v.screen?.lines ?? [])]) if (/not (yet )?in the|in the remake/i.test(line)) tally(report.absent, line);
   };
+  /**
+   * `made`: before the bot takes over, sign in at the first town's inn (put at its door: a debug warp), make `made`
+   * characters and take them in place of as many of the shipped party, all with a player's commands
+   */
+  const prologue = () => {
+    const ev = st.world.events.get(st.m.r8(g(-0x1665)))!;
+    let at = 0;
+    while (at < ev.length && !(ev[at + 5] === 0x11 && ev[at + 6] === 3)) at += ev[at]! + 1;
+    st.m.w8(g(-0x1667), ev[at + 1]!); st.m.w8(g(-0x1666), ev[at + 2]!); st.m.w8(g(-0x1668), ev[at + 3]! < 4 ? ev[at + 3]! : 0);
+    st.m.w16(g(-0x131a), 600); st.m.w8(g(0x715e), 0);
+    const go = (code: string) => { keys.push(code); const c = keyCommand(engine.view(st), code); if (c) engine.step(st, [c]); };
+    for (let t = 0; t < 5 && !st.ask; t++) go('KeyQ');
+    go('KeyY');
+    for (let k = 0; k < made; k++) {
+      go('KeyR'); go('F1');
+      go('KeyC');
+      for (let i = 0; i < 40; i++) { const p = engine.view(st).inn; if (p?.screen === 'create' && p.classes.some(c => c.offered)) break; go('Space'); }
+      go('Enter'); go('Enter'); go('KeyC');
+      const name = `MADE${String.fromCharCode(65 + k)}`;
+      const c = keyCommand(engine.view(st), 'Enter');
+      if (c) engine.step(st, [{ kind: 'type', text: name }]);
+      go('Escape');
+      for (let i = 0; i < 8; i++) {
+        const p = engine.view(st).inn;
+        if (p?.screen !== 'roster') break;
+        const j = p.rows.findIndex(r => r.name === name);
+        if (j >= 0) { go(`Digit${j + 1}`); break; }
+        go('ArrowDown');
+      }
+    }
+    go('KeyE');
+    report.made = engine.view(st).party.filter(p => p.name.startsWith('MADE')).length;
+    was = engine.view(st);
+  };
   start();
+  if (made) prologue();
   for (held = 0; held < steps; held++) {
     if (was!.lost) { report.deaths++; start(); continue; }
     const code = choose(was!);
@@ -166,7 +204,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const arg = (n: string, d: number) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : Number(process.argv[i + 1]); };
   const loaded = loadEngine();
   for (let k = 0; k < arg('seeds', 1); k++) {
-    const report = play(arg('seed', 1) + k, arg('steps', 3000), loaded);
+    const report = play(arg('seed', 1) + k, arg('steps', 3000), loaded, arg('made', 0));
     mkdirSync('build/mm3-longplay', { recursive: true });
     writeFileSync(`build/mm3-longplay/report-${report.seed}.json`, JSON.stringify(report, null, 1));
     console.log(JSON.stringify(report));
