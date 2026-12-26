@@ -27,7 +27,11 @@ export interface ViewMemory {
   shape(ptr: number): { height: number; width: number };
 }
 
-export interface ShapeDraw { ptr: number; x: number; y: number; flags: number; table: number; sw: number; sh: number; page: number }
+export interface ShapeDraw {
+  ptr: number; x: number; y: number; flags: number; table: number; sw: number; sh: number; page: number
+  /** monsters: whether the light table is applied, the colour variant's table, a table made for the blow's mark */
+  count?: number; frame?: number; made?: Uint8Array
+}
 export type ViewOp =
   | { op: 'clip'; win: number; x: number; y: number; w: number; h: number }
   | { op: 'things'; slot: number; pass: number }

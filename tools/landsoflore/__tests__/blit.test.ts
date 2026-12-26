@@ -11,11 +11,12 @@ const hash = (p: Uint8Array) => createHash('sha1').update(p).digest('hex');
 
 interface Shape { w: number; h: number; table: string | null; data: string; x: number; y: number; win: number[]; mirror: boolean; shade: string | null; sw: number; sh: number; n: number; r: string }
 interface Item extends Shape { shade: string; shadow: string; value: number | null }
+interface Monster extends Omit<Shape, 'mirror' | 'shade'> { flags: number; frame: string | null; shade: string; count: number; rows: string; ghost: string; shadow: string }
 interface Tiles { words: number[]; tiles: string; base: string; lut: string; r: string }
 interface Fade { pal: string; colour: number; ratio: number; table: string }
 
 describe.skipIf(!existsSync(path))('Lands of Lore painting against the program', () => {
-  const v = JSON.parse(gunzipSync(readFileSync(path)).toString()) as { shapes: Shape[]; tiles: Tiles[]; fade: Fade[]; items: Item[] };
+  const v = JSON.parse(gunzipSync(readFileSync(path)).toString()) as { shapes: Shape[]; tiles: Tiles[]; fade: Fade[]; items: Item[]; monsters: Monster[] };
   const shape = (s: Shape, dx = 0) => {
     const screen = new Uint8Array(64000);
     const [x, y, w, h] = s.win as [number, number, number, number];
@@ -53,6 +54,31 @@ describe.skipIf(!existsSync(path))('Lands of Lore painting against the program',
     // null control: without the darkening some of the plain ones differ
     const plain = v.items.filter(s => s.n && s.value === null && s.table!.includes('ff'));
     expect(plain.filter(s => item(s, false) === s.r).length).toBeLessThan(plain.length / 2);
+  });
+  it('monsters: the flag words of their pass', () => {
+    const draw = (s: Monster, twist: 'none' | 'ghost' | 'mirror' | 'frame') => {
+      const screen = new Uint8Array(64000).fill(9);
+      const [x, y, w, h] = s.win as [number, number, number, number];
+      const rows = new Uint8Array(256 + 20 * 256);
+      rows.set(hex(s.rows));
+      for (let n = 0; n < 10; n++) rows.set(hex(s.ghost), 256 + 512 * n);
+      const own = hex(s.frame && twist !== 'frame' ? s.frame : s.table!);
+      const shape = { width: s.w, height: s.h, table: own, data: hex(s.data) };
+      const ghost = { rows: s.flags & 0x1000 && twist !== 'ghost' ? rows : null, zero: !s.count };
+      const shade = s.count ? hex(s.shade) : null, shadow = s.flags & 0x2000 ? hex(s.shadow) : null;
+      const mirror = !!(s.flags & 1) !== (twist === 'mirror'), win = { x, y, w, h };
+      if (s.flags & 0x20) drawItemShape(screen, shape, s.x, s.y, win, shade, s.sw, s.sh, shadow, undefined, mirror, ghost);
+      else drawShape(screen, shape, s.x, s.y, win, mirror, shade, s.sw, s.sh, shadow, ghost);
+      return hash(screen);
+    };
+    expect(v.monsters.length).toBeGreaterThan(150);
+    expect(v.monsters.filter(s => draw(s, 'none') !== s.r).length).toBe(0);
+    const seen = v.monsters.filter(s => s.n > 20);
+    for (const [twist, among] of [['ghost', (s: Monster) => !!(s.flags & 0x1000)], ['mirror', () => true], ['frame', (s: Monster) => !!s.frame]] as const) {
+      const these = seen.filter(among);
+      expect(these.length).toBeGreaterThan(20);
+      expect(these.filter(s => draw(s, twist) === s.r).length).toBeLessThan(these.length / 4);
+    }
   });
   it('tile blitter', () => {
     expect(v.tiles.map(t => tiles(t, t.words))).toEqual(v.tiles.map(t => t.r));

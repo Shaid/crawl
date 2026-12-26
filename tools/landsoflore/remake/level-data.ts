@@ -3,13 +3,13 @@ import { itemKinds } from './kinds.ts';
 import type { BlitShape } from '../blit.ts';
 import type { TextAssets } from './talk.ts';
 
-export interface LevelJson { level: number; wallSet: string; /** base64: the unpacked grid, the wall table, the level script */ cmz: string; wll: string; inf: string; ini: string }
+export interface LevelJson { level: number; wallSet: string; /** base64: the unpacked grid, the wall table, the level script */ cmz: string; wll: string; inf: string; ini: string; tlc?: string }
 export interface LevelsJson { levels: LevelJson[] }
-export interface LevelFiles { level: number; wallSet: string; cmz: Uint8Array; wll: Uint8Array; inf: Uint8Array; ini: Uint8Array }
+export interface LevelFiles { level: number; wallSet: string; cmz: Uint8Array; wll: Uint8Array; inf: Uint8Array; ini: Uint8Array; /** `.TLC`: the two tables of a see-through monster */ tlc?: Uint8Array }
 
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 export const parseLevels = (j: LevelsJson): LevelFiles[] =>
-  j.levels.map(l => ({ level: l.level, wallSet: l.wallSet, cmz: unb64(l.cmz), wll: unb64(l.wll), inf: unb64(l.inf), ini: unb64(l.ini) }));
+  j.levels.map(l => ({ level: l.level, wallSet: l.wallSet, cmz: unb64(l.cmz), wll: unb64(l.wll), inf: unb64(l.inf), ini: unb64(l.ini), tlc: l.tlc ? unb64(l.tlc) : undefined }));
 
 /** a wall set's decoration files: the records (`.DAT`) and the pictures (`.SHP`), by file name */
 export interface DecoJson { dats: Record<string, string>; shps: Record<string, { w: number; h: number; /** the picture's colour table */ t?: string; /** the pixel stream */ d: string }[]> }

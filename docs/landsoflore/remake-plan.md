@@ -18,7 +18,7 @@ Started 2026-12-26. Rules from the user's `MAIN.EXE` only (`dosvga/game-rules.md
 2. **The screen.** The panels the program draws over the frame (spell list, portraits; money is in).
 3. **Items.** The champion's record, starting items, panel, hand, inventory row and floor items are in (game-rules 4.5). Next:
    what items do when used (the inventory page and what worn things count are in, game-rules 4.6).
-4. **Monsters and combat.** Monster records and their timers (56), attacks, damage, death.
+4. **Monsters and combat.** Placed and drawn (game-rules 4.7); their turns, attacks, damage, death are open.
 5. **Magic, camp and rest, automap, saving as the game does.**
 6. **Sound and music** (AdLib; `tools/eotb/sound/` may carry over: compare the driver first).
 
@@ -51,6 +51,8 @@ argument, +0x19 flags, +0x1b damage shown, +0x1d hit points, +0x1f turn counter,
 
 **Clock.** Timers 1 and 2 of the table at DS:2298 call `0bbc:000a` with period 6, each for every other monster.
 `0d6c:189f` counts +0x1f up to the kind's +0x3c, then acts on the state.
+
+Round 13 ported and compared the definition, placing and drawing rows below (game-rules 4.7); the rest stands.
 
 **Drawing.** The view's monster pass is at +0x120b of the view unit (1,098 bytes), called from the item pass at +0x1655
 (ported for items; monsters are a stub there). Shapes and palette come from function 11 (`2d2c:0093`).
@@ -89,7 +91,7 @@ The unit `0d6c` is 28 routines, 7,107 bytes; `070c` 18 routines, 2,820 bytes. Ma
 spell units around `1d03` to `1d9d`, several thousand bytes) is not surveyed.
 
 **Order of work, one round each unless said:**
-1. Monsters defined, placed and drawn in the view, compared by draw calls and pixels.
+1. ~~Monsters defined, placed and drawn in the view~~: done, round 13 (game-rules 4.7).
 2. The monster turn: timers, states, walking and chasing (2 rounds).
 3. The monster's attack, damage to members, falling and game over.
 4. The attack click, `ITEM.INF`, damage to monsters, death, drops, experience (2 rounds).

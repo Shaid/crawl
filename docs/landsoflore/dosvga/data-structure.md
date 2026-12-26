@@ -323,8 +323,10 @@ zeros, or nothing when its offset is 0). `tools/landsoflore/wsa.ts`; game-rules 
 |------|-------|
 | ~~SHP colour re-render~~ | **Closed 2026-09-02** — see the "SHP" section's "Colour — closed" subsection above. All 5 assets (`catwalk_vcn.png` + the 4 monster SHP atlases) now render in real colour; the 4 monster atlases use `CATWALK.VCN`'s palette as a representative (not per-monster-canonical) stand-in, since `MONSTER.PAK`'s creatures aren't tied to any one level. |
 | Most of the 209-file ISO (level PAKs `L02-L29`, `O00A-O29A`, `CIMMERIA/KEEP/MANOR/...PAK`, `FRE`/`GER` language sets, `MUSIC.PAK`, `VOC.PAK`, 29 of 30 `.TLK` files) | Only a representative subset was extracted this session per the breadth-first mandate — every format needed to decode the rest (PAK/CPS/VCN/VMP/CMZ/SHP/WLL/TLK) is now confirmed, so pulling more files through the same pipeline is mechanical, not exploratory. |
-| `ITEM.INF`, `LEVEL1.INF`, `.TLC`, `.INI`, `.LM` (language string tables) | Text/scripting data, out of scope for the palette/sprite/container breadth pass. |
+| `ITEM.INF`, `LEVEL1.INF`, `.INI`, `.LM` (language string tables) | Text/scripting data, out of scope for the palette/sprite/container breadth pass. |
 | EMC2 script bytecode | Instructions split from the game's own interpreter (`tools/landsoflore/decode-emc.ts`; loader at MAIN.EXE file 0x12B94, step function 0x12F20); scripts are not run and the native calls stay numbers. |
+
+`LEVELnn.TLC` (5,376 bytes, not packed) is the pair of tables for see-through monsters: `game-rules.md` § 4.7.
 
 ---
 

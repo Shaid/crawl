@@ -7,6 +7,7 @@ import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { blitTiles, drawItemShape, drawShape, SCREEN_H, SCREEN_W, shadeTables, type BlitShape, type Window } from '../blit';
 import { padAt } from '../frame';
 import { BUTTON, drawText, textWidth, type Font } from '../text';
+import { variantTables } from '../monsters';
 import type { LolView } from './engine';
 import type { Wsa } from '../wsa';
 import type { Decos, SetJson } from './level-data';
@@ -24,6 +25,19 @@ function shadesOf(set: Paint, [colour, weight]: [number, number]): Uint8Array[] 
   return t;
 }
 
+/** the colour table of a frame's variant: `name` holds the frame's place in the list and where the table begins */
+function variantOf(v: LolView, decos: Decos, name: number, length: number): Uint8Array | null {
+  const ref = v.shapes[(name >>> 16) - 1], file = ref && decos.shps[ref.file];
+  const own = file?.[ref!.index]?.table, strip = file?.[16];
+  if (!own || !strip) return null;
+  // shape 16 drawn at the top left of an empty page, as the program does to read it
+  const page = new Uint8Array(SCREEN_W * SCREEN_H);
+  drawShape(page, strip, 0, 0, { x: 0, y: 0, w: SCREEN_W / 8, h: SCREEN_H }, false, null, 0x100, 0x100);
+  const tables = variantTables((x, y) => page[y * SCREEN_W + x]!, [own.length, ...own]);
+  const at = name & 0xffff;
+  return at + length <= tables.length ? tables.subarray(at, at + length) : null;
+}
+
 /** the view as palette indices */
 export function composeView(v: LolView, set: Paint, decos: Decos): Uint8Array {
   const screen = new Uint8Array(SCREEN_W * SCREEN_H);
@@ -36,9 +50,15 @@ export function composeView(v: LolView, set: Paint, decos: Decos): Uint8Array {
     const d = o.d, ref = v.shapes[d.ptr - 1], shape = ref && decos.shps[ref.file]?.[ref.index];
     if (!shape) continue;
     const shade = d.table ? shades[d.table - 1] ?? null : null;
-    // flag 0x20: an item on the floor, placed by its middle; 0x2000: its colour 255 darkens the floor under it
-    if (d.flags & 0x20) drawItemShape(screen, shape, d.x, d.y, win, shade, d.sw, d.sh, d.flags & 0x2000 ? shades[4]! : null);
-    else drawShape(screen, shape, d.x, d.y, win, (d.flags & 1) !== 0, shade, d.sw, d.sh);
+    // flag 0x20: placed by its middle (an item, a monster's body); 0x2000: its colour 255 darkens the floor under it.
+    // Monsters: 0x8000 a colour variant's table, 0x1000 see-through; `count` 0: no light table
+    let painted = d.frame ? { ...shape, table: variantOf(v, decos, d.frame, shape.table?.length ?? 0) ?? shape.table } : shape;
+    let light = d.count === 0 ? null : shade;
+    if (d.made) { painted = shape; light = d.count ? d.made : null; }
+    const extra = d.count === undefined ? null : { rows: d.flags & 0x1000 ? v.ghost ?? null : null, zero: d.count === 0 };
+    const mirror = (d.flags & 1) !== 0;
+    if (d.flags & 0x20) drawItemShape(screen, painted, d.x, d.y, win, light, d.sw, d.sh, d.flags & 0x2000 ? shades[4]! : null, undefined, mirror, extra);
+    else drawShape(screen, painted, d.x, d.y, win, mirror, light, d.sw, d.sh, null, extra);
   }
   const out = new Uint8Array(W * H);
   for (let y = 0; y < H; y++) out.set(screen.subarray((AT.y + y) * SCREEN_W + AT.x, (AT.y + y) * SCREEN_W + AT.x + W), y * W);

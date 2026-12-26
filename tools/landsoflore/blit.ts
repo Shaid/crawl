@@ -13,9 +13,15 @@ export interface Window { x: number; y: number; w: number; h: number }
 export const SCREEN_W = 320, SCREEN_H = 200;
 const s16 = (n: number) => (n << 16) >> 16;
 
+/** how a monster's picture differs from an item's. `rows` (flag 0x1000, see-through): a level's `.TLC` file (256 row
+ *  numbers, then rows of 256 colours); a colour whose row number is under 128 is replaced by that row's colour for what
+ *  lies behind, and the darkening is not done. `zero`: colour 0 is written too (the program's routines without a light
+ *  table do) */
+export interface Ghost { rows: Uint8Array | null; zero: boolean }
+
 /** `1fd6:000a` with flags 0x104 (0x105: mirrored); `screen` is 320 x 200 palette indices */
 export function drawShape(screen: Uint8Array, shape: BlitShape, x: number, y: number, win: Window, mirror: boolean,
-  shade: Uint8Array | null, sw: number, sh: number, shadow: Uint8Array | null = null): void {
+  shade: Uint8Array | null, sw: number, sh: number, shadow: Uint8Array | null = null, ghost: Ghost | null = null): void {
   const scale = (v: number, f: number) => ((v * (f & 0xffff)) >>> 8) & 0xffff;
   const winX = s16(win.x << 3), winW = s16(win.w << 3), top = s16(win.y), bottom = s16(win.y + win.h);
   const data = shape.data;
@@ -109,9 +115,13 @@ export function drawShape(screen: Uint8Array, shape: BlitShape, x: number, y: nu
           if (dh && !(dh & 0x80)) {
             let c = shape.table ? shape.table[al] ?? 0 : al;
             // flag 0x2000: colour 255 darkens what is there instead of covering it
-            if (shadow && c === 0xff) c = shadow[screen[dest] ?? 0]!;
+            if (shadow && !ghost?.rows && c === 0xff) c = shadow[screen[dest] ?? 0]!;
             else if (shade) c = shade[c]!;
-            if (c && dest >= 0 && dest < screen.length) screen[dest] = c;
+            if (ghost?.rows) {
+              const row = ghost.rows[c]!;
+              if (!(row & 0x80)) c = ghost.rows[256 + 256 * row + (screen[dest] ?? 0)] ?? 0;
+            }
+            if ((c || ghost?.zero) && dest >= 0 && dest < screen.length) screen[dest] = c;
             dest += step;
             dx = (dx - 0x100) & 0xffff;
             if (!--cx) break;
@@ -147,14 +157,15 @@ export function drawShape(screen: Uint8Array, shape: BlitShape, x: number, y: nu
 }
 
 /**
- * An item on the floor (flags 0x2124, the pick page's 0xa124): the place is the shape's middle. `value` paints every
- * pixel one colour.
+ * A shape placed by its middle (flag 0x20): an item on the floor (flags 0x2124, the pick page's 0xa124) or a monster.
+ * `value` paints every pixel one colour.
  */
 export function drawItemShape(screen: Uint8Array, shape: BlitShape, x: number, y: number, win: Window,
-  shade: Uint8Array | null, sw: number, sh: number, shadow: Uint8Array | null, value?: number): void {
+  shade: Uint8Array | null, sw: number, sh: number, shadow: Uint8Array | null, value?: number, mirror = false,
+  ghost: Ghost | null = null): void {
   const half = (v: number, f: number) => (((v * (f & 0xffff)) >>> 8) & 0xffff) >> 1;
   const painted = value === undefined ? shape : { ...shape, table: new Uint8Array(16).fill(value, 0, 16) };
-  drawShape(screen, painted, s16(x - half(shape.width, sw)), s16(y - half(shape.height, sh)), win, false, shade, sw, sh, shadow);
+  drawShape(screen, painted, s16(x - half(shape.width, sw)), s16(y - half(shape.height, sh)), win, mirror, shade, sw, sh, shadow, ghost);
 }
 
 /** `1aff:00b9`: 22 x 15 cells at screen column 112. `words` is the two layers `walls` leaves: 330 wall words, then

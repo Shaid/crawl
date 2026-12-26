@@ -269,6 +269,63 @@ In the remake (**code**, seen by mouse with a save and reload): the page is the 
 column 112; how print flags 4 to 6 set text, the click boxes and the face's click area are read, not compared. The
 +/- animation after a change (+0x0237) is not shown.
 
+### 4.7 Monsters: kinds, placing, the view (2026-12-27, `tools/landsoflore/monsters.ts`)
+
+**Data** (far segment; **harness** unless marked). 30 monsters of 0x2e bytes at 15fa (object number with bit 15), 5
+kinds of 0x53 bytes at 1b5e, per shape slot (64 bytes) sixteen variant-table pointers from 040a and sixteen frame
+pointers from 04ca, byte 53 + slot how frames are chosen (0 to 3). Data segment from 7672: the parts a monster may
+wear, 512 bytes a slot (4 parts x 16 frames x pointer and two words; the words are read and not used).
+
+| Monster | Meaning |
+|---|---|
+| +0, +2 | next in the square's list, in the draw list |
+| +4, +5, +7, +9 | height (2), block, x, y |
+| +0b, +13 | step picture (0xff none), walk frame (advances when the place changes) |
+| +0c, +0e, +10 | the place it is after, the facing kept |
+| +14, +15, +16 | state (0 to 14), frame or countdown, own number |
+| +17, +18 | direction (0 to 7), facing of the pictures |
+| +19 | flags: low three bits a colour variant; 0x20 it drops what it holds when it dies |
+| +1b, +1d | damage shown, hit points |
+| +20, +21 | kind number, far pointer to the kind |
+| +25, +27, +28, +2a..+2d | counters, first item carried, worn parts (number + 1) |
+
+A kind (`0fbe:1980`, function 63, 42 arguments): +0 shape slot, +1 the widest of its sixteen frames (its size), +2..+12
+shares of 256 made from percentages, +14 a pointer to +2, +18..+36 two groups of eight words, +3a most hit points, +3c
+1, +3e flags, +42..+52 small fields. Flag bits seen used: 0x100, 0x200 (stands on its own middle), 0x800 (see-through),
+0xc000 (colour of the blow's mark).
+
+**Shapes** (`2d2c:0093`, function 11: file name, slot, how frames are chosen; `58bb:0baa`): shapes 0-15 are the frames,
+16 a strip of colours, 17-80 the worn parts (4 x 16). A frame has eight colour variants (`58bb:09cb`): column 0 of the
+strip holds the colours that may change, columns 1 to 8 what a variant makes of them (0: unchanged).
+
+**Placing** (`0fbe:1239`, function 56: block, x and y in it, facing, kind, flags, state, four parts): refused (0xffff)
+without room (`0d6c:0338`: walls of the squares the body reaches into, other monsters closer than the two sizes, the
+party) or a free record. Hit points are the kind's most, times the difficulty's share (far 2c), times (192 + 1..128)
+/ 256 (not for kind 2 on level 12), at least 1. `+27` is a die whose sides come from `070c:012a`, which for a monster
+reads a byte at the member's place in the table (0x3694 + 0x82 x monster number, so beyond the four members): a
+quirk, kept; what lies there during play is **hyp**. Then the state (`0d6c:0995`: 7 takes the party's place; a waiting
+monster, state 1, that wakes wakes all of state 1; 13 and 14 are death) and the move into the square (`0d6c:0742`).
+
+**View** (`2cda` +0x120b, from the item pass, slots under 15). The side seen is DS:052f[4 x direction + facing] (bit
+0x10 mirrors); four ways of choosing the frame (+0x0fe4, +0x1094, +0x1186, +0x1125); placed by its middle with the
+floor's darkening, the frame's variant table if the colour bits are set, then the worn parts at the same top left. A
+see-through kind is drawn through the level's `.TLC` file: 256 bytes (a row number per colour, 128 and up: the colour
+stays) and 20 rows of 256 (the colour to show, by what lies behind). A monster with `+1b` set also gets a mark of the
+blow (the shape at far 00be); its drawing calls are **harness**, but no blow happens yet and the engine has no shape
+for it.
+
+Two faults of the program, not reproduced: a monster with no frame to show places the mark by a local it has not set;
+a see-through monster's worn part would run a drawing routine that leaves two words on the stack (**code**).
+
+**Vectors** (`rules_oracle/monsters.py`, made-up): definition 40, shape bookkeeping 40, variants 60 x 16, room 200,
+state 200, move 120, placing 170, view 180; drawer flag words of the pass 370 (`blit.py`). On the user's levels as a new
+game leaves them: 3,264 different views with monsters painted by the port and by the program's drawer (variant tables
+made by the program's routine): 3,262 equal; the other 2 hold a wall decoration whose stored picture is shorter than
+its size, so the program reads what the last unpacked shape left (with that buffer emptied they are equal too).
+
+In the remake: monsters are placed by the levels' scripts and drawn; they shut their square; they do not move, strike
+or die. What a level left keeps of its monsters is ours, as is clearing them when another level is loaded.
+
 ## 5. Clocks
 
 The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are
@@ -313,7 +370,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 33 | `0fbe:0a52` | 477 | 0 | is the pointer inside a rectangle | code |
 | 3 | `0fbe:0053` | 433 | 6 | dice | harness, ported |
 | 48 | `0fbe:0e81` | 396 | 8 | set one of the game's variables by number (square, direction, item in hand, ...) | harness, ported |
-| 56 | `0fbe:1239` | 307 | 1 | place a monster | hyp |
+| 56 | `0fbe:1239` | 307 | 1 | place a monster | harness, ported |
 | 14 | `2d50:0043` | 0 | 285 | - | open |
 | 28 | `0fbe:0a4a` | 274 | 5 | the party's direction | harness, ported |
 | 18 | `0fbe:04a8` | 199 | 60 | a property of an item | harness, ported |
@@ -342,8 +399,8 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 34 | `0fbe:0aa2` | 85 | 0 | clear the text window | code |
 | 2 | `0fbe:014b` | 80 | 0 | redraw the view | code |
 | 12 | `0fbe:0322` | 68 | 12 | delete the item in hand | harness, ported |
-| 63 | `2d2c:00a7` | 78 | 1 | - | open |
-| 11 | `2d2c:0093` | 76 | 1 | - | open |
+| 63 | `2d2c:00a7` | 78 | 1 | define a monster kind | harness, ported |
+| 11 | `2d2c:0093` | 76 | 1 | load a kind's shapes | harness, ported |
 | 79 | `0fbe:19ad` | 77 | 0 | run a timed animation script | hyp |
 | 47 | `0fbe:0dd3` | 69 | 6 | read one of the game's variables by number | harness, ported |
 | 106 | `0fbe:1f39` | 73 | 0 | - | open |

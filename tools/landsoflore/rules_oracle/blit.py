@@ -65,6 +65,68 @@ def draw_item(e, shape, x, y, win, shade, sw, sh, shadow, value):
     return e.run('1fd6:000a', args, count=3000000)
 
 
+GHOST_ROWS, FRAME_AT = 0xc000, 0xb800
+
+
+def draw_monster(e, shape, x, y, win, flags, frame, shade, count, ghost, sw, sh, shadow):
+    """a monster's body or part: `flags` from the view's pass, with the arguments they ask for"""
+    e.uc.mem_write(BUF * 16 + SHAPE_AT, shape)
+    e.uc.mem_write(BUF * 16 + SHADE_AT, shade)
+    e.uc.mem_write(BUF * 16 + SHADOW_AT, shadow)
+    e.uc.mem_write(BUF * 16 + GHOST_ROWS, ghost)
+    e.uc.mem_write(DS * 16 + 0x1f3b + 16 * 13, struct.pack('<4H', *(v & 0xffff for v in win)))
+    args = [0, SHAPE_AT, BUF, x, y, 13, flags]
+    if flags & 0x8000:
+        e.uc.mem_write(BUF * 16 + FRAME_AT, frame)
+        args += [FRAME_AT, BUF]
+    args += [SHADE_AT, BUF, count]
+    if flags & 0x1000:
+        args += [GHOST_ROWS, BUF, GHOST_ROWS + 256, BUF]
+    args += [sw, sh]
+    if flags & 0x2000:
+        args += [SHADOW_AT, BUF]
+    return e.run('1fd6:000a', args, count=3000000)
+
+
+def monsters(e, out):
+    """the flag words of the monster pass"""
+    out['monsters'] = []
+    for k in range(750):
+        shape, record = made_shape()
+        if shape['table'] is None:
+            continue
+        table = bytearray(bytes.fromhex(shape['table']))
+        for i in rnd.sample(range(1, 16), rnd.randrange(0, 3)):
+            table[i] = rnd.choice([0xff, 0])
+        record = record[:10] + bytes(table) + record[26:]
+        shape['table'] = table.hex()
+        ghosted = k % 3 == 0
+        # (no see-through part: with a light table the program's routine for it leaves two words on the stack)
+        part = k % 4 == 0 and not ghosted
+        count = rnd.choice([1, 1, 0]) if not ghosted else rnd.choice([0, 0, 1])
+        flags = (0x104 if part else 0x2124) | (0x1000 if ghosted else 0) | rnd.randrange(2)
+        frame = None
+        if not part and rnd.random() < 0.4:
+            flags |= 0x8000
+            frame = bytes([0] + [rnd.randrange(256) for _ in range(15)])
+        shade = bytes([0] + [rnd.choice([rnd.randrange(1, 256)] * 9 + [0]) for _ in range(254)] + [255])
+        shadow = bytes(rnd.randrange(1, 255) for _ in range(256))
+        rows = bytes(rnd.choice([0xff, 0x80, rnd.randrange(20)]) for _ in range(256))
+        ghost = rows + bytes(rnd.getrandbits(8) for _ in range(512)) * 10
+        sw = sh = rnd.choice([0x100, 0x80, 0xc0, 0x60, 0x40, rnd.randrange(1, 0x180)])
+        x, y = rnd.randrange(60, 340), rnd.randrange(-20, 160)
+        win = (14, 0, 22, 120)
+        clear(e, 9)
+        if draw_monster(e, record, x, y, win, flags, frame, shade, count, ghost, sw, sh, shadow) is None:
+            out['lost'] += 1
+            continue
+        p = screen(e)
+        out['monsters'].append({**shape, 'x': x, 'y': y, 'win': win, 'flags': flags, 'frame': frame and frame.hex(),
+                                'shade': shade.hex(), 'count': count, 'rows': rows.hex(), 'ghost': ghost[256:768].hex(),
+                                'shadow': shadow.hex(), 'sw': sw, 'sh': sh, 'n': sum(1 for b in p if b != 9),
+                                'r': hashlib.sha1(p).hexdigest()})
+
+
 def run_tiles(e, words, tiles, base, lut):
     """`words` 660 layer words, `tiles` 32 bytes each, `base` a byte per tile, `lut` 128 bytes"""
     e.uc.mem_write(TILES * 16, tiles)
@@ -170,10 +232,11 @@ def main():
             continue
         out['fade'].append({'pal': pal.hex(), 'colour': colour, 'ratio': ratio,
                             'table': bytes(e.uc.mem_read(BUF * 16 + OUT_AT, 255)).hex()})
+    monsters(e, out)
     path = HERE / 'vectors' / 'blit.json.gz'
     path.write_bytes(gzip.compress(json.dumps(out, separators=(',', ':')).encode(), mtime=0))
     print(f"{len(out['shapes'])} shapes ({sum(1 for v in out['shapes'] if v['n'])} painted something),"
-          f" {len(out['items'])} items ({sum(1 for v in out['items'] if v['n'])} painted something), {len(out['tiles'])} tile layers, {len(out['fade'])} shade tables, {out['lost']} without verdict,"
+          f" {len(out['items'])} items ({sum(1 for v in out['items'] if v['n'])} painted something), {len(out['monsters'])} monster shapes ({sum(1 for v in out['monsters'] if v['n'])}), {len(out['tiles'])} tile layers, {len(out['fade'])} shade tables, {out['lost']} without verdict,"
           f' {path.stat().st_size} bytes')
 
 

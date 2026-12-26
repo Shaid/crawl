@@ -29,7 +29,8 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
   it('walks on level 1 and a save goes on as the game does', async () => {
     const { engine, world } = await setup();
     const s = engine.newGame(world, 5) as LolState;
-    expect(wander(engine, s, 400)).toBeGreaterThan(5);
+    // (monsters stand where the level placed them and do not move yet, so they shut some ways)
+    expect(wander(engine, s, 400)).toBeGreaterThan(3);
     const t = engine.restore(world, engine.save(s));
     expect(engine.view(t)).toEqual(engine.view(s));
     wander(engine, s, 200, 400); wander(engine, t, 200, 400);
@@ -54,12 +55,43 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     // the walk can end inside a conversation, which takes every command: read it to its end first
     for (let i = 0; i < 400; i++) engine.step(s, [{ kind: i % 2 ? 'answer' : 'more' }]);
     // the walk may have changed level by a script of its own, so take the level it ended on
-    const at = s.level, before = s.g.ds.slice(0x8203, 0x8203 + 0x2800);
+    // a block's draw list and the direction it was sorted for are a cache of the view's, sorted anew after a change
+    const blocks = () => s.g.ds.slice(0x8203, 0x8203 + 0x2800).filter((_, i) => i % 10 < 6 || i % 10 > 8);
+    const at = s.level, before = blocks(), monsters = s.g.fs.slice(0x15fa, 0x1b5e);
+    expect([...before].some((v, i) => i % 7 === 5 && v & 0x80)).toBe(true);   // a square names a monster
     engine.step(s, [{ kind: 'level', step: 1 }]);
     expect(s.level).not.toBe(at);
     engine.step(s, [{ kind: 'level', step: -1 }]);
     expect(s.level).toBe(at);
-    expect(s.g.ds.slice(0x8203, 0x8203 + 0x2800)).toEqual(before);
+    expect(blocks()).toEqual(before);
+    expect(s.g.fs.slice(0x15fa, 0x1b5e)).toEqual(monsters);
+  });
+
+  it('the level\'s monsters are placed, drawn, saved, and shut the square they stand on', async () => {
+    const { engine, world } = await setup();
+    const s = engine.newGame(world, 1) as LolState;
+    const live = Array.from({ length: 30 }, (_, i) => 0x15fa + 0x2e * i).filter(at => s.g.f16(at + 0x1d));
+    expect(live.length).toBeGreaterThan(0);
+    for (const at of live) {
+      const b = s.g.f16(at + 5);
+      expect(s.g.passable(b, 0)).toBe(false);
+    }
+    // looked at from two squares away along each open side, a monster's frames are among the shapes drawn
+    let seen = 0;
+    for (const at of live) {
+      const b = s.g.f16(at + 5);
+      for (let d = 0; d < 4; d++) {
+        s.g.w16(0x7fd0, s.g.newBlock(b, d ^ 2)); s.g.w16(0x7fdf, d);
+        const here = s.g.u16(0x7fd0);
+        s.g.w16(0x7fd2, ((here & 31) << 8) | 0x80); s.g.w16(0x7fd4, ((here >> 5) << 8) | 0x80);
+        const v = engine.view(s);
+        seen += v.ops.filter(o => o.op === 'shape' && o.d.count !== undefined).length;
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
+    const t = engine.restore(world, engine.save(s)) as LolState;
+    expect(t.g.fs.slice(0x15fa, 0x1cfd)).toEqual(s.g.fs.slice(0x15fa, 0x1cfd));
+    expect(engine.view(t)).toEqual(engine.view(s));
   });
 
   it('every level draws from every side without a fault', async () => {

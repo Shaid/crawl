@@ -1,8 +1,9 @@
 """The program's tile blitter and shape drawer on the draw lists of the user's levels, against the remake's picture
 (`npx tsx tools/landsoflore/paint-census.ts` first). The shade tables are made by the program's routine too. Prints
-counts only. `--null` paints every shape one column to the right.
+counts only. `--null` paints every shape one column to the right. `--clear-unpack`
+empties the program's unpacking buffer before each shape.
 
-  <python with unicorn> paint_levels.py [--null] [--from N --to M]
+  <python with unicorn> paint_levels.py [--null] [--clear-unpack] [--from N --to M]
 """
 import base64
 import hashlib
@@ -11,10 +12,11 @@ import struct
 import sys
 
 from blit import OUT_AT, ROWS_AT, SCREEN, TILES, painter
-from oracle import BUF, DS, HERE, addr
+from oracle import BUF, DS, FAR, HERE, addr
 
 data = json.loads((HERE.parents[2] / 'build/lol-remake/paint-census.json').read_text())
 null = '--null' in sys.argv
+clear = '--clear-unpack' in sys.argv
 arg = lambda name, d: int(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else d
 jobs = data['jobs'][arg('--from', 0):arg('--to', len(data['jobs']))]
 b = base64.b64decode
@@ -39,8 +41,31 @@ def shade_tables(name, palette, colour, weight):
     return out
 
 
+VSEG, ROWS, FRAME = 0xe000, 0xc000, 0xf000     # a free segment: frame records, ghost tables, one variant table
+made = {}
+
+
+def variant_tables(st, file):
+    """the program's own routine on a file's sixteen frames and its strip of colours (58bb:09cb)"""
+    if file not in made:
+        records = [b(r) for r in st['shapes'][file]]
+        if len(records) < 17:                        # no strip of colours: a variant is the frame's own colours
+            made[file] = [rec[11:11 + rec[10]] * 8 for rec in records]
+            return made[file]
+        for i in range(16):
+            e.uc.mem_write(VSEG * 16 + 0x800 * i, records[i])
+            e.uc.mem_write(FAR * 16 + 0x4ca + 4 * i, struct.pack('<HH', 0x800 * i, VSEG))
+            e.uc.mem_write(FAR * 16 + 0x40a + 4 * i, struct.pack('<HH', 0x8000 + 0x400 * i, VSEG))
+        e.uc.mem_write(SHAPE * 16, records[16])
+        e.uc.mem_write(DS * 16 + 0x7fcc, struct.pack('<HH', 0, SCREEN))
+        assert e.run((0x68bb, 0x09cb), [0, 0, SHAPE], count=20000000) is not None
+        made[file] = [bytes(e.uc.mem_read(VSEG * 16 + 0x8000 + 0x400 * i, 8 * records[i][10])) for i in range(16)]
+    return made[file]
+
+
 equal = different = lost = shapes = 0
 bad = set()
+kinds = __import__('collections').Counter()
 for job in jobs:
     st = data['sets'][job['set']]
     if loaded != job['set']:
@@ -52,6 +77,9 @@ for job in jobs:
     if key not in tables:
         tables[key] = shade_tables(job['set'], b(st['palette']), *job['shade'])
     e.uc.mem_write(TABLES * 16, b''.join(tables[key]))
+    for op in job['ops']:                            # first: making the tables clears a page
+        if op[0] == 'shape' and op[10]:
+            variant_tables(st, op[10][0])
     e.uc.mem_write(SCREEN * 16, bytes(64000))
     e.uc.mem_write(DS * 16 + 0x404c, b(job['words']))
     ok = e.run('1aff:00b9', [0, TILES, 0x404c, DS, OUT_AT + 0x200, BUF, 0], count=3000000) is not None
@@ -62,12 +90,27 @@ for job in jobs:
         if op[0] == 'clip':
             window = op[1:]
             continue
-        _, file, index, x, y, flags, table, sw, sh = op
+        _, file, index, x, y, flags, table, sw, sh, count, variant = op
+        frame_table = None
+        if variant:
+            vfile, vframe, at = variant
+            record = b(st['shapes'][file][index])
+            frame_table = variant_tables(st, vfile)[vframe][at:at + record[10]]
         e.uc.mem_write(SHAPE * 16, b(st['shapes'][file][index]))
+        if clear:                                    # else a short stream reads what the last packed shape left there
+            e.uc.mem_write(UNPACK * 16, bytes(0x8000))
         e.uc.mem_write(DS * 16 + 0x1f3b + 16 * 13, struct.pack('<4H', *(v & 0xffff for v in window)))
         level = table - 1 if table else 7
-        args = [0, 0, SHAPE, x + null, y, 13, flags, 256 * level, TABLES, 1, sw, sh]
-        if flags & 0x2000:                               # an item on the floor: the table that darkens under it
+        args = [0, 0, SHAPE, x + null, y, 13, flags]
+        if frame_table is not None:
+            e.uc.mem_write(VSEG * 16 + FRAME, frame_table)
+            args += [FRAME, VSEG]
+        args += [256 * level, TABLES, 1 if count is None else count]
+        if flags & 0x1000:                               # see-through: the level's .TLC
+            e.uc.mem_write(VSEG * 16 + ROWS, b(data['tlcs'][str(job['level'])]))
+            args += [ROWS, VSEG, ROWS + 256, VSEG]
+        args += [sw, sh]
+        if flags & 0x2000:                               # on the floor: the table that darkens under it
             args += [256 * 4, TABLES]
         ok = e.run('1fd6:000a', args, count=3000000) is not None
         shapes += 1
@@ -81,5 +124,8 @@ for job in jobs:
     else:
         different += 1
         bad.add(job['level'])
+        kinds.update(hex(o[5]) + ('v' if o[10] else '') for o in job['ops'] if o[0] == 'shape' and o[9] is not None)
+if different:
+    print('monster flag words in the different pictures:', dict(kinds))
 print(f'pictures: {equal} equal, {different} different, {lost} without verdict ({shapes} shapes painted by the program);'
       f' levels with a difference: {sorted(bad)}')

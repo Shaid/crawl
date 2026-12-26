@@ -33,7 +33,9 @@ for (const n of numbers) {
   let wallSet = '';
   try { wallSet = ini ? decodeIniWallSet(ini) : ''; } catch { wallSet = ''; }
   if (!cmz || !wll || !inf || !wallSet) { console.log(`  level ${n}: left out (files or wall set missing)`); continue; }
-  levels.push({ level: n, wallSet: wallSet.toLowerCase(), cmz: b64(decodeKyraBitmap(cmz)), wll: b64(wll), inf: b64(inf), ini: b64(ini!) });
+  // the two tables of a see-through monster
+  const tlc = files.get(`LEVEL${two(n)}.TLC`);
+  levels.push({ level: n, wallSet: wallSet.toLowerCase(), cmz: b64(decodeKyraBitmap(cmz)), wll: b64(wll), inf: b64(inf), ini: b64(ini!), tlc: tlc ? b64(tlc) : undefined });
 }
 
 mkdirSync(join(out, 'wallsets'), { recursive: true });
@@ -64,6 +66,11 @@ for (const set of sets) {
 const pak = (name: string) => readPak(readFileSync(join(CACHE_DIR, 'DATA', name)));
 // the pictures of things lying on the floor, and of things thrown
 for (const name of ['ITEMSHP.SHP', 'THROWN.SHP']) deco.shps[name] = decodeShp(pak('STARTUP.PAK').get(name)!).map(s => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) }));
+// the monsters' pictures: in the levels' own archives and in MONSTER.PAK
+ensureExtracted(iso, CACHE_DIR, ['DATA/MONSTER.PAK']);
+for (const name of [...numbers.map(n => `L${two(n)}.PAK`), 'MONSTER.PAK']) {
+  for (const [file, data] of pak(name)) if (file.endsWith('.SHP')) deco.shps[file] ??= decodeShp(data).map(s => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) }));
+}
 writeFileSync(join(out, 'deco.json'), JSON.stringify(deco));
 const general = pak('GENERAL.PAK');
 writeFileSync(join(out, 'text.json'), JSON.stringify({

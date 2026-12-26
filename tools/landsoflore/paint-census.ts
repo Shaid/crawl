@@ -6,7 +6,7 @@
  * the gitignored `build/lol-remake/`. (That the draw lists are the program's is `view-census.ts`.)
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decompressLCW } from '../eotb/lcw.ts';
 import { decodeKyraBitmap } from './kyra-bitmap.ts';
@@ -32,10 +32,15 @@ for (const set of ['KEEP', 'FOREST1', 'MANOR', 'CAVE1', 'SWAMP', 'URBISH', 'MINE
   for (const [name, data] of readPak(readFileSync(join(CACHE, 'DATA', `${set}.PAK`)))) files.set(name, data);
 }
 for (const [name, data] of readPak(readFileSync(join(CACHE, 'DATA', 'STARTUP.PAK')))) if (/^(ITEMSHP|THROWN)\.SHP$/.test(name)) files.set(name, data);
+for (const name of [...Array.from({ length: 29 }, (_, i) => `L${String(i + 1).padStart(2, '0')}.PAK`), 'MONSTER.PAK']) {
+  if (existsSync(join(CACHE, 'DATA', name))) for (const [n, data] of readPak(readFileSync(join(CACHE, 'DATA', name)))) if (n.endsWith('.SHP') && !files.has(n)) files.set(n, data);
+}
 const file = (name: string) => files.get(name)!;
-/** `--floor`: only the squares from which something lying on a new game's level can be seen */
-const floorOnly = process.argv.includes('--floor');
-let onFloor = 0;
+/** `--floor`: only the squares from which something lying on a new game's level can be seen; `--monsters`: the same for
+ *  the monsters of a new game's level */
+const floorOnly = process.argv.includes('--floor'), monstersOnly = process.argv.includes('--monsters');
+let onFloor = 0, beasts = 0, variants = 0, ghosts = 0;
+const tlcs: Record<number, string> = {};
 /** the records of a shape file as they lie in it */
 const records = (name: string) => {
   const f = file(name), kind = f[2]! | (f[3]! << 8);
@@ -60,10 +65,11 @@ for (const l of assets.levels) {
     paints[name] = paintSet(json<SetJson>(`wallsets/${l.wallSet}.json`));
   }
   const s = engine.newGame({ exe, ...assets }, 1, { level: l.level }) as LolState;
-  if (floorOnly) {
+  if (l.tlc) tlcs[l.level] = b64(l.tlc);
+  if (floorOnly || monstersOnly) {
     // every square within three steps of one that holds something, in all four directions
     const near = new Set<number>();
-    for (let b = 0; b < 0x400; b++) if (s.g.u16(0x8203 + 10 * b + 4)) {
+    for (let b = 0; b < 0x400; b++) if (monstersOnly ? s.g.u16(0x8203 + 10 * b + 4) & 0x8000 : s.g.u16(0x8203 + 10 * b + 4)) {
       for (let r = -3; r <= 3; r++) for (let c = -3; c <= 3; c++) near.add((b + 32 * r + c) & 0x3ff);
     }
     for (const b of near) for (let d = 0; d < 4; d++) {
@@ -76,7 +82,7 @@ for (const l of assets.levels) {
   }
 }
 // a new game walked up to the first door, which is then used: the door at every height on its way
-if (!floorOnly) {
+if (!floorOnly && !monstersOnly) {
   const s = engine.newGame({ exe, ...assets }, 1) as LolState;
   const level = s.level, name = assets.levels.find(l => l.level === level)!.wallSet.toUpperCase();
   for (let i = 0; i < 5; i++) { engine.step(s, [{ kind: 'move', dir: 'forward' }]); paint(s, level, name); }
@@ -91,22 +97,35 @@ function paint(s: LolState, level: number, name: string): void {
     if (o.op !== 'shape') return [];
     const r = v.shapes[o.d.ptr - 1];
     if (!r || !assets.decos.shps[r.file]?.[r.index]) return [];
-    return [['shape', r.file, r.index, o.d.x, o.d.y, o.d.flags, o.d.table, o.d.sw, o.d.sh]];
+    const named = o.d.frame ? v.shapes[(o.d.frame >>> 16) - 1] : undefined;
+    const variant = named ? [named.file, named.index, o.d.frame! & 0xffff] : null;
+    return [['shape', r.file, r.index, o.d.x, o.d.y, o.d.flags, o.d.table, o.d.sw, o.d.sh, o.d.count ?? null, variant]];
   });
   const words = b64(new Uint8Array(v.tiles.buffer));
-  const key = createHash('sha1').update(JSON.stringify([name, v.shade, words, ops])).digest('hex');
+  const own = ops.filter(o => o[0] === 'shape' && o[9] !== null);
+  const key = createHash('sha1').update(JSON.stringify([name, v.shade, words, ops, own.some(o => (o[5] as number) & 0x1000) ? level : 0])).digest('hex');
   const items = ops.filter(o => o[0] === 'shape' && /^(ITEMSHP|THROWN)/.test(o[1] as string)).length;
   if (floorOnly && !items) return;
+  if (monstersOnly && !own.length) return;
   if (seen.has(key)) return;
   seen.add(key);
   onFloor += items;
+  beasts += own.length;
+  variants += own.filter(o => o[10]).length;
+  ghosts += own.filter(o => (o[5] as number) & 0x1000).length;
+  for (const o of own) {
+    // the strip of colours and the sixteen frames, for the program to make the variant tables from
+    const t = o[10] as [string, number, number] | null;
+    if (t) sets[name]!.shapes[t[0]] ??= records(t[0]);
+  }
   for (const o of ops) if (o[0] === 'shape') sets[name]!.shapes[o[1] as string] ??= records(o[1] as string);
   const picture = composeView(v, paints[name]!, assets.decos);
   high += picture.filter(p => p >= 128).length;
   jobs.push({ level, set: name, shade: v.shade, words, ops, r: createHash('sha1').update(picture).digest('hex') });
 }
 mkdirSync('build/lol-remake', { recursive: true });
-writeFileSync('build/lol-remake/paint-census.json', JSON.stringify({ sets, jobs }));
+writeFileSync('build/lol-remake/paint-census.json', JSON.stringify({ sets, jobs, tlcs }));
 if (floorOnly) console.log(`items drawn in the lists: ${onFloor}`);
+if (monstersOnly) console.log(`monster shapes drawn in the lists: ${beasts} (${variants} with a variant table, ${ghosts} see-through)`);
 console.log(`${assets.levels.length} levels, ${views} views, ${jobs.length} different draw lists; ${high} pixels above colour 127;`
   + ` shading (colour, weight): ${[...new Set(jobs.map(j => String((j as { shade: number[] }).shade)))].join(' ')}`);
