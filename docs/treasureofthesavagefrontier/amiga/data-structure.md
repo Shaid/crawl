@@ -149,6 +149,12 @@ respectively) — the same shape as this title's own working
 `diska/Walls.tlb` — strong circumstantial evidence for a separate,
 non-WALLDEF overland sky/terrain/random-encounter renderer.
 
+> **Correction (2026-12-26).** The overlay calls can be resolved from the file:
+> each is a stub `BSR.W manager; DC.B node, 0; DC.W offset` in the data hunk,
+> and the `HUNK_OVERLAY` table lists, per node, how many stubs belong to each
+> hunk (`tools/treasureofthesavagefrontier/oracle/tsf.py`, which runs the
+> routines). The dead end described below no longer holds.
+
 > **Correction (2026-09-02, `amiga-disasm` pass, independently re-verified
 > against real bytes this session): the real overland renderer's SELECTOR
 > mechanism is now CONFIRMED, and it fully explains why every prior static

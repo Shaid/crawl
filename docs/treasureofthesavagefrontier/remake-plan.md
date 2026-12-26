@@ -1,0 +1,76 @@
+# Treasures of the Savage Frontier: remake plan
+
+Round 1 (2026-12-26): what carries over from the Gateway remake. No remake
+code yet.
+
+## Harness
+
+`tools/treasureofthesavagefrontier/oracle/`:
+
+| File | What it does |
+|---|---|
+| `tsf.py` | Loads the overlay executable: resident root and all six overlay nodes at once, each hunk at its own address; rewrites the 59 overlay call stubs (`BSR.W manager; DC.B node, 0; DC.W offset`, in the data hunk) into `JMP`, in the order the `HUNK_OVERLAY` table gives (**confirmed**: every stub found carries the node number the table says) |
+| `match.py` | Matches Gateway's routines to these by instruction shape and pairs their A4 offsets and calls (`build/tsf/match.json`) |
+| `shim/gsf.py`, `run.py` | Runs a Gateway oracle unchanged on the Treasures routines and compares its output with Gateway's committed vectors. `TSF_NULL=1` turns the short branches of the routine under test about |
+
+A4 is the data hunk + `0x7FFE`, as in Gateway, but Treasures also addresses
+variables **above** A4.
+
+## What carries over
+
+Shape (instructions with all numbers masked), over the 282 Gateway routines
+its oracles name: 179 identical, 39 nearly (0.9 and up), 30 loosely (0.7 and
+up), 34 weak or not found. **Shape says nothing about behaviour.**
+
+Vectors, the only thing that counts:
+
+| Gateway oracle | Result on Treasures | Null control |
+|---|---|---|
+| `choice` | same, 600 of 600 | yes: 6 of 600 with branches turned about |
+| `scrolls` | same, 500 of 500 | inconclusive (the branch flip changed nothing) |
+| `moments` | differs: 155 of 174 | - |
+| `monsters` | differs: 60 of 180 | - |
+| `song` | differs: 22 of 124 | - |
+| all the others (41) | **no verdict**: the harness did not get through | - |
+
+"No verdict" is not "differs". The runs stop on a variable or routine the map
+does not hold, or on a pointer the oracle did not set because Treasures keeps
+it elsewhere. Each needs its own look.
+
+Per module, routines by shape (identical / nearly / loosely / weak):
+
+| Module | | Module | | Module | |
+|---|---|---|---|---|---|
+| ai | 41/6/3/6 | combat | 28/2/3/4 | creation | 28/6/2/2 |
+| camp | 27/7/5/4 | money | 20/3/4/7 | training | 16/2/1/1 |
+| spells | 14/4/3/1 | aim | 13/3/0/0 | temple | 13/3/2/3 |
+| vm | 12/2/3/3 | modify | 11/3/3/0 | player | 10/2/0/1 |
+| battlefield | 9/3/2/1 | view | 8/1/2/3 | weapon | 8/4/1/1 |
+| script memory | 2/0/0/6 | move | 5/1/1/4 | overland | 5/0/0/2 |
+
+## The script address space is different
+
+Grade **code** (the address classifier `0x1A4E4` and the read routine
+`0x1ADB4`). Gateway's scripts see words at `0x4B00`, `0x7A00`, `0x7C00` and the
+script block at `0x8000`. Treasures accepts `1..0x334`, `0x401..0x800` and
+`0x8000..0xB6B0`, and reports anything else. So every party and area word has
+another address, and the read and write routines have another shape (6 of the 8
+script memory routines match weakly or not at all).
+
+## Decision
+
+1. **Own modules** for script memory and for whatever reads or writes named
+   script words (the script machine's host, the fight's aftermath, training's
+   and camp's words). No address table makes Gateway's `script-mem.ts` fit.
+2. **Profile, module by module, earned by vectors.** A rules module of
+   Gateway's is shared only once its own oracle passes on Treasures with the
+   record offsets and table addresses moved; then its numbers go into a
+   profile (as `tools/eotb/rules.ts` does) with Gateway's as the default, so
+   Gateway's vectors and saves stay as they are. Until then it is a port of its
+   own beside Gateway's. Nothing of Gateway's is touched in this round.
+3. **Order:** script memory (own harness), script commands (operand counts are
+   in `tools/shared/goldbox-ecl-exe.ts`), the step and doors, the view; then
+   shell entry `tsf`.
+
+Not looked at: whether the saved party's record is laid out as Gateway's (the
+monster vectors differ, which may be layout or rules).
