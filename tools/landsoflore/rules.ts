@@ -274,6 +274,21 @@ export class LolRules {
     if (!this.u16(L.doorHandled)) { this.call('delay', 0xf); this.call('doorSwitch', b, side, 0); }
     return 1;
   }
+  /** 13e8:0261: a wall that takes the thing in the hand: it comes to lie at the near edge of that square, at height 8,
+   *  and the hand is empty (the host does both) */
+  wallTakes(b: number, side: number): number {
+    if (!this.onShape(b, side) || !this.u16(0x8048)) return 0;
+    // (0x80, 0xff) within the square, turned with the party (`1aff:03b4`)
+    const d = this.u16(L.dir);
+    let x = 0x80, y = 0xff;
+    if (d) {
+      if (d & 1) [x, y] = [y, x];
+      if (d !== 1) y = (0x100 - y) & 0xffff;
+      if (d !== 3) x = (0x100 - x) & 0xffff;
+    }
+    this.call('wallTakes', b, x, y);
+    return 1;
+  }
   /** 13e8:02fa: a click on the wall ahead, by the wall's special type (1 to 6, the table at DS:282c) */
   clickAhead(): number {
     const d = this.u16(L.dir);

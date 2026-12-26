@@ -11,7 +11,7 @@ import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
 import { campButton, floorButtons, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
-import { giveItem, levelNative, killInBlock, swingSound, scriptTimers, setParty, useUp } from '../level-natives.ts';
+import { giveItem, levelNative, killInBlock, swingSound, scriptTimers, setParty, useUp, lockParty } from '../level-natives.ts';
 import { campEnd, campPass, campStart, type CampHost, type CampState } from '../camp.ts';
 import { clearAt, clearMonsters, monsterTimer, MONSTER_TIMERS, TURN_STATE } from '../monster-turn.ts';
 import { changePoints, hurt, monsterBlow, partyLost, shockAll, timedTick } from '../monster-blow.ts';
@@ -19,10 +19,11 @@ import { attack, attackNative, type AttackHost } from '../attack.ts';
 import { BLOOD, moveMonster, setState, type MonsterHost } from '../monsters.ts';
 import { deleteItem } from '../inventory.ts';
 import { defineKind, drawMonster, placeMonster, setShapes, FRAMES, KIND, KINDS, MONSTERS, PARTS, SLOT, VARIANTS, type MonsterView } from '../monsters.ts';
-import { drawItems, pickAt, pickDraws, pickUp, placeInLevel, placeLevel, putDown, storeLevel, type FloorHost, type FloorView } from '../floor.ts';
+import { drawItems, drop, placeOf, pickAt, pickDraws, pickUp, placeInLevel, placeLevel, putDown, storeLevel, type FloorHost, type FloorView } from '../floor.ts';
 import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
 import { chosenSpell, closeList, itemFunction, learnSpell, magicButton, newList, pickMember, pickNone, spellTable, strengthButton, within, type MagicHost, type Spell } from '../magic.ts';
+import { healTables, healTint, wsaHead, type PicCall } from '../spell-picture.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
 import { addMember, removeMember, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
 import { backdrop, classFromImage, drawPage, drawSlot, memberField, PLACES, setMemberField, slotClick, type PageOp } from '../invpage.ts';
@@ -91,6 +92,9 @@ export interface LolView {
   spells: { text: number[]; selected: boolean }[];
   /** a healing waits for a click on the member it is for */
   pick: boolean;
+  /** the last spell picture: the program's drawing calls, the members' panels as they stood at each panel call (by the
+   *  call's place in the list) and the healing's tint. `n` counts up: the shell plays a picture once */
+  spell: (SpellPicture & { tint: { mul: number; add: number[] } }) | null;
   /** the champions' names while none is chosen */
   choose: number[][] | null;
   /** the dialogue window while a conversation is open, cleared to its colour */
@@ -101,6 +105,7 @@ export interface LolView {
   box: { lines: BoxLine[]; more: boolean; waiting: boolean; /** the font's 16 colours and its spacing */ colours: number[]; spacing: Spacing; buttons: (Buttons & { places: { x: number; y: number }[] }) | null };
 }
 export interface ShapeRef { file: string; index: number }
+export interface SpellPicture { n: number; calls: PicCall[]; panels: Record<number, LolView['panels'][number]> }
 
 export interface LolWorld { levels: LevelFiles[]; exe: Uint8Array; decos: Decos; vmps: Record<string, Uint16Array>; text: TextAssets; /** the timed scripts and their pictures */ tims?: Record<string, Uint8Array>; /** the kinds of item, and the face pictures for the view */ kinds?: Uint8Array[]; faces?: unknown; /** the things' own scripts (`ITEM.INF`), and the members' page backdrops */ itemScript?: Uint8Array; pages?: Uint8Array[] }
 
@@ -126,6 +131,8 @@ export interface LolState {
   champion: number;
   /** a healing waits for the member to be chosen; who cast last */
   pick: boolean; caster: number;
+  /** the spell picture recorded last, and the tick it was recorded in (not saved) */
+  spell: (SpellPicture & { tick: number }) | null;
   /** the compass needle and what it last drew (not saved: it settles again) */
   compass: Compass; compassOps: CompassOp[];
   /** where the pointer was when a click came */
@@ -165,7 +172,13 @@ function host(st: () => LolState) {
       case 'special3': return s.g.lever(args[0]!, args[1]!, -1);
       case 'special4': return s.g.niche(args[0]!);
       case 'special5': return s.g.doorButton(args[0]!, args[1]!);
-      case 'special6': note(s, 'A wall of this kind is not ported yet.'); return 0;
+      case 'special6': return s.g.wallTakes(args[0]!, args[1]!);
+      case 'wallTakes': {
+        const [x, y] = placeOf(args[0]!, args[1]!, args[2]!);
+        drop(s.g, s.g.u16(HAND), x, y, 8, true, floor(s));
+        setHand(s.g, 0, hand(s));
+        return 0;
+      }
       case 'killMonsters': {
         const g = s.g, to: MonsterHost = { ...floor(s), sound: id => { s.events.push({ type: 'sound', id }); } };
         killInBlock(g, args[0]!, { state: (at, v) => setState(g, at, v, farByte(s.world.exe), to), move: (at, x, y) => moveMonster(g, at, x, y, to) });
@@ -502,7 +515,7 @@ function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
   const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, clock: 0, due: [...MONSTER_TIMERS.first], effectsDue: 0, camp: null, missing: {}, told: new Set(), kept: {}, pending: null,
-    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, pick: false, caster: 0, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null, page: -1 };
+    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, pick: false, spell: null, caster: 0, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null, page: -1 };
   return st;
 }
 
@@ -535,8 +548,17 @@ function magicLine(s: LolState, id: number, member = -1): void {
 
 /** the panels wait for who is healed while the flag is set (the program swaps its buttons for those of the choice) */
 function magic(s: LolState): MagicHost {
-  const h = fighting(s);
+  const h = fighting(s), exe = s.world.exe;
+  // the panels' places, where the program keeps them for the pictures (2803:3625)
+  panelPlaces(partySize(s.g)).forEach((x, m) => { s.g.fw8(0x3625 + 2 * m, x); s.g.fw8(0x3626 + 2 * m, x >> 8); });
+  const heads = ['SPARK1.WSA', 'SPARK2.WSA'].map(n => s.world.tims?.[n]);
+  const out = (call: PicCall) => {
+    if (s.spell?.tick !== s.tick) s.spell = { n: (s.spell?.n ?? 0) + 1, tick: s.tick, calls: [], panels: {} };
+    if (call[0] === 'panel') s.spell.panels[s.spell.calls.length] = panels(s)[Number(call[1])]!;
+    s.spell.calls.push(call);
+  };
   return {
+    picture: { out, heads: heads[0] && heads[1] ? [wsaHead(heads[0]), wsaHead(heads[1])] : null, tables: healTables(exe) },
     ...h, cry: h.cry!, spells: spellsOf(s.world.exe),
     message: id => magicLine(s, id, id === 0x4043 ? s.caster : -1),
     chosen: () => {}, levels: () => {}, restore: () => { s.pick = false; }, pick: () => { s.pick = true; },
@@ -564,7 +586,7 @@ function cast(s: LolState, c: LolCmd): boolean {
   else {
     const g = s.g, hp = () => Array.from({ length: 30 }, (_, i) => (g.f16(0x15fa + 0x2e * i + 0x1d) << 16) >> 16), before = hp(), had = g.f16(RECORDS + RECORD * c.member + 0x3d);
     strengthButton(g, c.member, c.power & 3, magic(s));
-    // the program flies a picture across the view (not ported): the log says what came of the cast (ours)
+    // what came of the cast, in the log (ours)
     if (g.f16(RECORDS + RECORD * c.member + 0x3d) !== had) {
       const harm = hp().reduce((n, v, i) => n + Math.max(0, before[i]! - v), 0);
       s.events.push({ type: 'note', text: harm ? `A spell is thrown and takes ${harm} points from what stands ahead.` : 'A spell is thrown.' });
@@ -939,8 +961,14 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
   // words stay in the text window)
   if (k === 129) return 1;
   // the play screen comes back after a full picture (code: drawing and this word)
-  if (k === 59) { s.g.w16(0x20d5, 0); return 1; }
+  // 40 (0fbe:0c6a) is the same after a fade; 125 (2d77:0020) only answers 1; 126 (0fbe:25c4) redraws (code)
+  if (k === 59 || k === 40) { s.g.w16(0x20d5, 0); return 1; }
+  if (k === 125 || k === 126) return 1;
   if (k === 169) { setHand(s.g, e.arg(0), hand(s)); return 1; }
+  if (k === 179) return lockParty(s.g, e.arg(0));
+  if (k === 180) return lockParty(s.g, null);
+  // 31 and 32 set up and take down a clickable picture area with its own pointer: drawing only, stood in for (code)
+  if (k === 31 || k === 32) return 1;
   // somebody's words (code; who is shown speaking is not worked out)
   if (k === 130) { say(s.g, s.world.text, s.talk, getString(s.g, s.world.text, s.level, e.arg(2)), []); return 1; }
   if (k === 112) return useUp(s.g, e.arg(0), floor(s));
@@ -1087,14 +1115,22 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
               const i = buttonPlaces(b.labels.length, windowOf(s.g, 5)).findIndex(p => at.x >= p.x && at.x <= p.x + BUTTON_BOX.w && at.y >= p.y && at.y <= p.y + BUTTON_BOX.h);
               if (i >= 0) answer(i + 1);
             }
-          } else if (s.g.fs[SCENE] && (c.kind === 'click' || c.kind === 'move' || c.kind === 'turn')) {
+          } else if (s.g.fs[SCENE] && c.kind === 'click') {
             // a scene left on the screen (a shop): a click goes to the script of the square ahead, which looks where
-            // the pointer is (`2d5f:002a`, code). Walking away is the remake's own way out.
-            if (c.kind === 'click') {
-              s.pointer = c.at ?? null;
-              runScript(s, s.g.newBlock(s.g.u16(L.party), s.g.u16(L.dir)), 0x40);
-              s.pointer = null;
-            } else scene(s, false);
+            // the pointer is (`2d5f:002a`, code)
+            s.pointer = c.at ?? null;
+            runScript(s, s.g.newBlock(s.g.u16(L.party), s.g.u16(L.dir)), 0x40);
+            s.pointer = null;
+          } else if (s.g.fs[SCENE] && (c.kind === 'move' || c.kind === 'turn')) {
+            // the program's movement does not look at the scene byte (code): the party steps or turns, and the
+            // scripts for leaving or turning run (the opening of level 1 starts that way)
+            const at = s.g.u16(L.party);
+            if (c.kind === 'move') s.g.step(c.dir, BUTTON);
+            else s.g.turn(c.dir, BUTTON);
+            if (!s.held && !s.talk.pages.length && s.g.fs[SCENE]) {
+              s.tim.pics = {}; s.tim.parts = [];                  // the program draws the view over them
+              if (s.g.u16(L.party) !== at) scene(s, false);       // left the square: the scene ends (ours)
+            }
           } else if (c.kind === 'more' || c.kind === 'answer' || c.kind === 'select' || c.kind === 'champion') continue;
           else if (c.kind === 'move') s.g.step(c.dir, BUTTON);
           else if (c.kind === 'turn') s.g.turn(c.dir, BUTTON);
@@ -1168,6 +1204,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
           const n = g.u8(0x81f2 + i), r = n === 0xff ? undefined : spellsOf(exe)[n];
           return r ? [{ text: [...getString(g, s.world.text, s.level, r.name)], selected: g.u8(0x7fd9) === i }] : [];
         }),
+        spell: s.spell ? { n: s.spell.n, calls: s.spell.calls, panels: s.spell.panels, tint: healTint(exe) } : null,
         pick: s.pick, choose: s.champion < 0 ? champions(exe).map(n => [...n]) : null, panels: panels(s), page: pageView(s), row: drawRow(g, hand(s)), hand: itemIcon(g, g.u16(HAND), hand(s)),
         money: { amount: s16(g.u16(MONEY)), piles: [0, 1, 2, 3, 4].map(i => (g.u8(PILES + i) << 24) >> 24) },
         textBack: g.u16(0x7fd6) & 2 && (s.talk.lines.length || s.talk.pages.length || s.talk.buttons) ? { ...windowOf(g, 4), colour: windowOf(g, 4).bg } : null,

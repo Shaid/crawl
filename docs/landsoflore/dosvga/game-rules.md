@@ -24,7 +24,7 @@ Default data segment 0x2e2d; a second data segment 0x2803 (0x3885 bytes: monster
 | map coordinates | 1aff:030e | | 200 |
 | step, four pad buttons, two turns | 09aa:0458, 0197, 01e4, 0219, 026a, 02bb, 033f | calls in order and memory | 2100 |
 | door switch, door start, door timer | 13e8:0358, 03e9, 0bbc:004a | three moving doors at DS:4ed0 | 900 |
-| wall clicks and their dispatcher | 13e8:00d4, 011c, 017c, 01dc, 01f1, 02fa | types 1 to 5 by the wall's click type; 6 (13e8:0261) not ported | 1600 |
+| wall clicks and their dispatcher | 13e8:00d4, 011c, 017c, 01dc, 01f1, 02fa | types 1 to 5 by the wall's click type; 6 (13e8:0261) in § 4.14 | 1600 |
 | wall table loader | 2d2c:14a0 | `.WLL` records into five tables | 80 |
 | script interpreter | 0f28:032c, 035f, 04a0 | 550 made-up scripts, 23,232 steps, 1,385 native calls | 550 |
 | script functions | see section 9 | 9 from round 1, then 35, 45, 46, 47, 71, 124, 21, 24, 53, 54 | 2600 |
@@ -166,7 +166,7 @@ not compared). The numbers of a line spoken by function 122 follow its string nu
 that screen by walking has been found, and only two level functions both test and take money. No general sale was
 found in the scripts (one function takes the held thing and moves money; not tried). Sound, portraits and page
 effects of a shop (26, 36, 42, 57, 58, 99, 100, 106, 140 to 143, 188) are silent stand-ins (**hyp**). Leaving a shop
-by walking is the remake's addition.
+by walking: § 4.14.
 
 ### 4.4 The play screen (2026-12-27)
 
@@ -526,8 +526,37 @@ The spells' records are 28 bytes each in the program's own file at segment `27dd
 relocated `37dd`): name string, four magic costs, two unused words, four costs in hit points, two words, the routine's
 number and a flag. Ten records are filled. The port reads them from the user's file.
 
-Not ported: the other eight spells, every spell picture (the log says what a cast did, in our words), the lines the
+Not ported: the other eight spells (spells 0 and 1 have their pictures, § 4.14), the lines the
 program prints for blows and levels.
+
+### 4.14 Spell pictures, a wall click, locked controls (2026-12-27)
+
+**Spell pictures** (`tools/landsoflore/spell-picture.ts`, `remake/spell-play.ts`). The thrown spell is `2d83:0020`, the
+healing `2d18:002a`, both built on `0845:0d5e` (play a range of an animation's frames at a place). **Harness**
+(`rules_oracle/pictures.py`, 285 made-up cases, none without verdict): the drawing calls in order with their
+arguments, the frame copy with transparency and see-through tables (`1ddc:0026` flags 5), the tint through a table
+(`19c9:1100`) and the building of that table (`2ce1:0043`, `19c9:12a2`). Entries 0 to 3 of a built table are not
+compared: the program reads its stack there. The healing picture's frame tables are read from the user's program.
+The order of pages, waits (60 a second) and copies as the remake plays them is **code**; the whole played picture is
+not compared with the game by pixels, and monsters are not paused while it runs. The screen's one palette is the wall
+set's below colour 128 and the play picture's from there: **code** (a spell picture shows correct colours in the
+browser only so), not compared. Other bits of the drawer's flag word are not ported.
+
+**Wall click type 6** is `13e8:0261` (**harness**, `walltakes.py`, 120 cases, the hit test and the two calls stood
+in for): with a thing in hand and the pointer on the wall's decoration, the thing is put into the quarter of that
+square facing the party.
+
+**Script functions 179 and 180** (`2d5f:00e3`, `00e8`) lock and free the controls: flag 0x2000 on every member present
+and a byte at `2803:0048` (**harness**, 80 cases). The greyed buttons are not drawn. 31 and 32 set up and take down a
+picture area with its own pointer: a stand-in that does nothing (**code**).
+40 clears the same word as 59 after a fade, 125 only answers 1, 126 redraws: stand-ins with no drawing (**code**).
+
+**Moving while a scene is up.** The program's movement does not read the scene byte `2803:0044`; the readers are the
+pointer highlight, the button drawing, function 156 and two unit routines (**code**, a byte search of the program).
+So the party steps and turns, and the scripts for leaving and turning run; level 1's set-up leaves the byte set and
+its opening conversation starts on the first turn. The remake had spent that press on clearing the scene. The remake
+still ends a scene that no script ended once the party leaves the square (**ours**). Whether some other part of the
+program's input holds the keys back was not checked in a running game.
 
 ## 5. Clocks
 

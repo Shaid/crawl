@@ -190,3 +190,18 @@ export function killInBlock(g: LevelMemory, block: number, io: Pick<LevelMonster
   }
   return n;
 }
+
+/**
+ * Script functions 179 and 180 (`2d5f:00e3`, `00e8`): the controls are locked and freed. While locked every member
+ * present carries flag 0x2000, so none acts; the byte `2803:0048` says so (2 when the argument has bit 1), and nothing
+ * is locked while `2803:0045` is set. The greyed buttons are drawing (left to the view).
+ */
+export function lockParty(g: { f8(a: number): number; fw8(a: number, v: number): void }, how: number | null): number {
+  if (how !== null && g.f8(0x45)) return 0;
+  g.fw8(0x48, how === null ? 0 : how & 2 ? 2 : 1);
+  for (let m = 0; m < 4; m++) {
+    const at = 0x362d + 0x82 * m;
+    if (g.f8(at) & 1) g.fw8(at + 1, how === null ? g.f8(at + 1) & 0xdf : g.f8(at + 1) | 0x20);
+  }
+  return 1;
+}

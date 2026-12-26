@@ -8,6 +8,7 @@ import { blitTiles, drawItemShape, drawShape, SCREEN_H, SCREEN_W, shadeTables, t
 import { padAt } from '../frame';
 import { BUTTON, drawText, textWidth, type Font } from '../text';
 import { variantTables } from '../monsters';
+import { spellFrames, type SpellArt } from './spell-play';
 import type { LolView } from './engine';
 import type { Wsa } from '../wsa';
 import type { Decos, SetJson } from './level-data';
@@ -257,80 +258,137 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   let choosing = false, paged = false;
   const mouse = { x: 160, y: 100 };
   let reading = false;                                   // text or buttons wait: a click anywhere counts
-  return {
-    render(view) {
-      const v = view as LolView;
-      reading = v.box.more || v.box.waiting;
-      pad = v.pad;
-      out = v.label;
-      choosing = !!v.choose;
-      const set = sets.get(v.wallSet);
-      if (set === undefined) {
-        sets.set(v.wallSet, null);
-        void get<SetJson>(`wallsets/${v.wallSet}.json`).then(j => sets.set(v.wallSet, paintSet(j)), e => ctx.setStatus(String(e)));
-      }
-      if (!set) {
-        // a level not fetched yet (after a load): a dark picture, not the last level's
-        c.fillStyle = '#000';
-        c.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-        return;
-      }
-      const pixels = composeView(v, set, decos);
-      const img = s.createImageData(W, H);
-      for (let i = 0; i < W * H; i++) img.data.set([...(set.palette[pixels[i]!] ?? [0, 0, 0]), 255], 4 * i);
-      s.putImageData(img, 0, 0);
-      const k = ctx.canvas.width / 320;
-      c.imageSmoothingEnabled = false;
+  // a spell's picture: the screen as colour numbers as last drawn, and the pictures being played
+  let before: Uint8Array | null = null, seen = -1, playing = 0, latest: LolView | null = null;
+  const spellArt = (): SpellArt | null => {
+    const a = wsaOf('SPARK1.WSA'), b = wsaOf('SPARK2.WSA'), heal = decos.shps['HEAL.SHP'], little = decos.shps['HEALI.SHP'];
+    return a && b && heal && little ? { sparks: [a, b], heal, small: little } : null;
+  };
+  /** the screen's 256 colours, VGA 6-bit: the wall set's below 128, the play picture's from there (hyp) */
+  const screenPalette = (set: Paint) => Array.from({ length: 768 }, (_, i) => (i < 384 && set.palette[i / 3 | 0] ? set.palette[i / 3 | 0]![i % 3]! >> 2 : text.palette[i]!));
+  /** the play screen and the view in it, as colour numbers */
+  const screenOf = (v: LolView, set: Paint): Uint8Array => {
+    const screen = composeFrame(v, frame, { money: v.money, font });
+    composePanels(screen, v.panels, faces, frame.shapes, font);
+    composeRow(screen, v.row, frame.shapes, icons);
+    v.spells.forEach((l, i) => { const fg = l.selected ? 0x84 : 1; drawText(screen, font, l.text, 0x18, 0x0f + 9 * i, fg, 0, { letter: -2, line: 0 }, [0, fg, fg, fg]); });
+    viewInto(screen, v, set);
+    return screen;
+  };
+  const viewInto = (screen: Uint8Array, v: LolView, set: Paint) => {
+    const pixels = composeView(v, set, decos);
+    for (let y = 0; y < H; y++) screen.set(pixels.subarray(y * W, (y + 1) * W), (AT.y + y) * SCREEN_W + AT.x);
+  };
+  const show = (screen: Uint8Array, set: Paint) => {
+    const img = pc.createImageData(320, 200), k = ctx.canvas.width / 320;
+    for (let i = 0; i < screen.length; i++) {
+      const inView = i % 320 >= AT.x && i % 320 < AT.x + W && i < 320 * H;
+      // the program has one palette: the wall set's below 128, the play picture's from there, wherever they are drawn
+      // (a spell picture puts its own colours in the view and see-through colours on the panels)
+      const n = screen[i]!;
+      img.data.set([...(n < 128 && (inView || n) ? set.palette[n] ?? [0, 0, 0] : colour(n)), 255], 4 * i);
+    }
+    pc.putImageData(img, 0, 0);
+    c.imageSmoothingEnabled = false;
+    c.drawImage(panel, 0, 0, 320 * k, 200 * k);
+  };
+  /** plays a new spell picture; true while one runs */
+  const spellRuns = (v: LolView, set: Paint): boolean => {
+    latest = v;
+    if (playing) return true;
+    const n = v.spell?.n ?? 0, fresh = seen >= 0 && n > seen;
+    seen = n;
+    const art = fresh && v.spell ? spellArt() : null;
+    if (!art || !before || v.page) return false;
+    const frames = spellFrames(v.spell!, art, { before, view: s => viewInto(s, latest!, set), panel: (s, p) => composePanels(s, [p], faces, frame.shapes, font), tlc: v.ghost ?? null, palette: screenPalette(set) });
+    let i = 0;
+    const next = () => {
+      const f = frames[i++]!;
+      show(f.screen, set);
+      if (i < frames.length) { playing = window.setTimeout(next, f.ticks * 1000 / 60); return; }
+      playing = 0;
+      draw(latest!);
+    };
+    next();
+    return true;
+  };
+  const draw = (view: unknown) => {
+    const v = view as LolView;
+    reading = v.box.more || v.box.waiting;
+    pad = v.pad;
+    out = v.label;
+    choosing = !!v.choose;
+    const set = sets.get(v.wallSet);
+    if (set === undefined) {
+      sets.set(v.wallSet, null);
+      void get<SetJson>(`wallsets/${v.wallSet}.json`).then(j => sets.set(v.wallSet, paintSet(j)), e => ctx.setStatus(String(e)));
+    }
+    if (!set) {
+      // a level not fetched yet (after a load): a dark picture, not the last level's
       c.fillStyle = '#000';
       c.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-      c.drawImage(small, AT.x * k, AT.y * k, W * k, H * k);
-      const screen = composeFrame(v, frame, { money: v.money, font });
-      composePanels(screen, v.panels, faces, frame.shapes, font);
-      composeRow(screen, v.row, frame.shapes, icons);
-      // the list of spells at the top left (the program's button lines at 24, 15 and every 9 rows)
-      v.spells.forEach((l, i) => { const fg = l.selected ? 0x84 : 1; drawText(screen, font, l.text, 0x18, 0x0f + 9 * i, fg, 0, { letter: -2, line: 0 }, [0, fg, fg, fg]); });
-      paged = !!v.page;
-      if (v.page) composePage(screen, v.page, pages[v.page.backdrop - 1], frame.shapes, icons, font);
-      const fimg = pc.createImageData(320, 200);
-      for (let i = 0; i < screen.length; i++) if (v.page || !(i % 320 >= AT.x && i % 320 < AT.x + W && i < 320 * H)) fimg.data.set([...colour(screen[i]!), 255], 4 * i);
-      pc.putImageData(fimg, 0, 0);
+      return;
+    }
+    if (spellRuns(v, set)) return;
+    before = screenOf(v, set);
+    const pixels = composeView(v, set, decos);
+    const img = s.createImageData(W, H);
+    for (let i = 0; i < W * H; i++) img.data.set([...(set.palette[pixels[i]!] ?? [0, 0, 0]), 255], 4 * i);
+    s.putImageData(img, 0, 0);
+    const k = ctx.canvas.width / 320;
+    c.imageSmoothingEnabled = false;
+    c.fillStyle = '#000';
+    c.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    c.drawImage(small, AT.x * k, AT.y * k, W * k, H * k);
+    const screen = composeFrame(v, frame, { money: v.money, font });
+    composePanels(screen, v.panels, faces, frame.shapes, font);
+    composeRow(screen, v.row, frame.shapes, icons);
+    // the list of spells at the top left (the program's button lines at 24, 15 and every 9 rows)
+    v.spells.forEach((l, i) => { const fg = l.selected ? 0x84 : 1; drawText(screen, font, l.text, 0x18, 0x0f + 9 * i, fg, 0, { letter: -2, line: 0 }, [0, fg, fg, fg]); });
+    paged = !!v.page;
+    if (v.page) composePage(screen, v.page, pages[v.page.backdrop - 1], frame.shapes, icons, font);
+    const fimg = pc.createImageData(320, 200);
+    for (let i = 0; i < screen.length; i++) if (v.page || !(i % 320 >= AT.x && i % 320 < AT.x + W && i < 320 * H)) fimg.data.set([...colour(screen[i]!), 255], 4 * i);
+    pc.putImageData(fimg, 0, 0);
+    c.drawImage(panel, 0, 0, 320 * k, 200 * k);
+    if (!v.page) c.drawImage(small, AT.x * k, AT.y * k, W * k, H * k);   // an open page lies over the view
+    // the thing in the hand goes with the pointer, over everything, as the program's pointer does (hot spot ours)
+    if (v.hand) {
+      const held = new Uint8Array(320 * 200), himg = pc.createImageData(320, 200);
+      composeThing(held, icons, v.hand, mouse.x - 10, mouse.y - 10);
+      for (let i = 0; i < held.length; i++) if (held[i]) himg.data.set([...colour(held[i]!), 255], 4 * i);
+      pc.putImageData(himg, 0, 0);
       c.drawImage(panel, 0, 0, 320 * k, 200 * k);
-      if (!v.page) c.drawImage(small, AT.x * k, AT.y * k, W * k, H * k);   // an open page lies over the view
-      // the thing in the hand goes with the pointer, over everything, as the program's pointer does (hot spot ours)
-      if (v.hand) {
-        const held = new Uint8Array(320 * 200), himg = pc.createImageData(320, 200);
-        composeThing(held, icons, v.hand, mouse.x - 10, mouse.y - 10);
-        for (let i = 0; i < held.length; i++) if (held[i]) himg.data.set([...colour(held[i]!), 255], 4 * i);
-        pc.putImageData(himg, 0, 0);
-        c.drawImage(panel, 0, 0, 320 * k, 200 * k);
-      }
-      // the remake's own note of where one is; the program shows only the compass, once found
+    }
+    // the remake's own note of where one is; the program shows only the compass, once found
+    c.fillStyle = '#ccc';
+    c.textBaseline = 'top';
+    c.textAlign = 'left';
+    c.font = `${5 * k}px monospace`;
+    c.fillText(`L${v.level} ${'NESW'[v.facing]}`, 2 * k, 2 * k);
+    if (v.pictures.length || v.parts.length) {
+      const scene = !v.palette ? null : (v.palette.endsWith('.WSA') ? wsaOf(v.palette)?.palette : cpsOf(v.palette)?.palette) ?? null;
+      // the screen's colours: the wall set's in the lower half, the play picture's above
+      const rgba = composePictures(v, wsaOf, cpsOf, (i, shared) => { const own = scene ?? shared; return own ? [0, 1, 2].map(n => (own[3 * i + n]! << 2) | (own[3 * i + n]! >> 4)) : i < 128 && set.palette[i] ? [...set.palette[i]!] : colour(i); });
+      oc.putImageData(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, 320, 200), 0, 0);
+      c.drawImage(over, 0, 0, 320 * k, 200 * k);
+    }
+    const box = composeBox(v.box, font, v.label, v.choose), bimg = pc.createImageData(320, 200);
+    for (let i = 0; i < box.length; i++) if (box[i]) bimg.data.set([...colour(box[i]!), 255], 4 * i);
+    pc.putImageData(bimg, 0, 0);
+    c.drawImage(panel, 0, 0, 320 * k, 200 * k);
+    if (v.box.more || (v.box.waiting && !v.box.buttons)) {
       c.fillStyle = '#ccc';
-      c.textBaseline = 'top';
-      c.textAlign = 'left';
-      c.font = `${5 * k}px monospace`;
-      c.fillText(`L${v.level} ${'NESW'[v.facing]}`, 2 * k, 2 * k);
-      if (v.pictures.length || v.parts.length) {
-        const scene = !v.palette ? null : (v.palette.endsWith('.WSA') ? wsaOf(v.palette)?.palette : cpsOf(v.palette)?.palette) ?? null;
-        // the screen's colours: the wall set's in the lower half, the play picture's above
-        const rgba = composePictures(v, wsaOf, cpsOf, (i, shared) => { const own = scene ?? shared; return own ? [0, 1, 2].map(n => (own[3 * i + n]! << 2) | (own[3 * i + n]! >> 4)) : i < 128 && set.palette[i] ? [...set.palette[i]!] : colour(i); });
-        oc.putImageData(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, 320, 200), 0, 0);
-        c.drawImage(over, 0, 0, 320 * k, 200 * k);
-      }
-      const box = composeBox(v.box, font, v.label, v.choose), bimg = pc.createImageData(320, 200);
-      for (let i = 0; i < box.length; i++) if (box[i]) bimg.data.set([...colour(box[i]!), 255], 4 * i);
-      pc.putImageData(bimg, 0, 0);
-      c.drawImage(panel, 0, 0, 320 * k, 200 * k);
-      if (v.box.more || (v.box.waiting && !v.box.buttons)) {
-        c.fillStyle = '#ccc';
-        c.fillText('(more)', 300 * k, 182 * k);
-      }
-    },
+      c.fillText('(more)', 300 * k, 182 * k);
+    }
+};
+  return {
+    render: draw,
     pointer(e) {
       const k = ctx.canvas.width / 320, x = Math.floor(e.x / k), y = Math.floor(e.y / k);
       mouse.x = x; mouse.y = y;
       if (e.type === 'down' && (reading || choosing || padAt(pad, x, y) || y >= 143 || paged || (out && x >= out.x && x < out.x + out.w && y >= out.y && y < out.y + out.h) || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y }, ...(e.button === 'right' ? { alt: true } : {}) });
     },
-    dispose() {},
+    dispose() { window.clearTimeout(playing); playing = 0; },
   };
 }

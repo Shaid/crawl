@@ -71,8 +71,10 @@ ensureExtracted(iso, CACHE_DIR, ['DATA/MONSTER.PAK']);
 for (const name of [...numbers.map(n => `L${two(n)}.PAK`), 'MONSTER.PAK']) {
   for (const [file, data] of pak(name)) if (file.endsWith('.SHP')) deco.shps[file] ??= decodeShp(data).map(s => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) }));
 }
-writeFileSync(join(out, 'deco.json'), JSON.stringify(deco));
 const general = pak('GENERAL.PAK');
+// the healing spell's pictures
+for (const name of ['HEAL.SHP', 'HEALI.SHP']) deco.shps[name] = decodeShp(general.get(name)!).map(s => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) }));
+writeFileSync(join(out, 'deco.json'), JSON.stringify(deco));
 writeFileSync(join(out, 'text.json'), JSON.stringify({
   global: b64(pak('STARTUP.PAK').get('LANDS.ENG')!), levels: strings, font: b64(general.get('FONT9PN.FNT')!),
   /** the play picture's own 256 colours, VGA 6-bit */
@@ -83,6 +85,8 @@ const scenes = execFileSync('7z', ['l', '-ba', iso], { encoding: 'utf8' }).split
 ensureExtracted(iso, CACHE_DIR, scenes);
 const tims: Record<string, string> = {};
 for (const scene of scenes) for (const [name, data] of readPak(readFileSync(join(CACHE_DIR, scene)))) if (/\.(TIM|WSA|CPS)$/.test(name)) tims[name] = b64(data);
+// the thrown spell's two animations go with them
+for (const name of ['SPARK1.WSA', 'SPARK2.WSA']) tims[name] = b64(general.get(name)!);
 writeFileSync(join(out, 'tim.json'), JSON.stringify(tims));
 const backdrop = (name: string) => {
   for (const p of [general, pak('STARTUP.PAK')]) { const f = p.get(name); if (f) return f; }

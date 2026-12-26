@@ -29,6 +29,18 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     return squares.size;
   };
 
+  it('turning with the opening scene up turns and runs the square’s script', async () => {
+    const { engine, world } = await setup();
+    const s = engine.newGame(world, 5) as LolState;
+    engine.step(s, [{ kind: 'champion', n: 0 }]);
+    const facing = () => s.g.u16(0x7fdf);
+    const was = facing();
+    expect(s.g.fs[0x44]).toBe(1);
+    engine.step(s, [{ kind: 'turn', dir: 'right' }]);
+    expect(facing()).toBe((was + 1) & 3);
+    expect(s.held).not.toBeNull();
+  });
+
   it('walks on level 1 and a save goes on as the game does', async () => {
     const { engine, world } = await setup();
     const s = engine.newGame(world, 5) as LolState;

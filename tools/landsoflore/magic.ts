@@ -3,10 +3,11 @@
  * cost (`0845:1280`, `122b`), the casting (`2d8a:002ad`), and the two spells the first levels give: the one a new
  * champion knows (`2d83:0000`, harm to what stands ahead) and the healing one (`2d18:0172`, with the choice of a
  * member, `2d8a:00c4`, `0184`, `00e3`). Compared with `MAIN.EXE` under Unicorn (`rules_oracle/turns.py magic`).
- * The other spells are not ported.
+ * Their pictures are in `spell-picture.ts`. The pictures are in `spell-picture.ts`. The other spells are not ported.
  */
 import { reach } from './attack.ts';
 import { heal } from './camp.ts';
+import { healTables, sparkPicture, type Picture, type WsaHead } from './spell-picture.ts';
 import type { TurnMemory } from './monster-turn.ts';
 import { changePoints, endKinds, experience, harmOne, hurt, timed, type BlowHost } from './monster-blow.ts';
 
@@ -42,6 +43,8 @@ export interface MagicHost extends BlowHost {
   restore(): void;
   /** the panels wait to be clicked: who is healed */
   pick(): void;
+  /** the pictures: where the program's drawing calls go, the two animations' heads and the healing's frame tables */
+  picture?: { out: Picture; heads: [WsaHead, WsaHead] | null; tables: ReturnType<typeof healTables> };
   /** a spell this port has no routine for */
   unported?(spell: number): void;
 }
@@ -171,30 +174,34 @@ function walledAhead(g: Mem): boolean {
   return !!(g.u8(BLOCKS + 10 * b + 9) & 0x10) || !!(wallFlags(g, b, dir) & 1);
 }
 
-/** `0845:0c7e`: the first block, up to four on, that holds monsters, or the wall that stops the look; 0xffff if none */
-function look(g: Mem): number {
+/** `0845:0c7e`: the first block, up to four on, that holds monsters, or the wall that stops the look (0xffff if
+ *  none), and how many steps the look went */
+function look(g: Mem): { block: number; depth: number } {
   const dir = g.u16(DIR);
-  let block = g.u16(PARTY);
-  for (let i = 0; i < 4; i++) {
-    if (g.u16(BLOCKS + 10 * block + 4) & 0x8000) return block;
+  let block = g.u16(PARTY), depth = 0;
+  for (; depth < 4; depth++) {
+    if (g.u16(BLOCKS + 10 * block + 4) & 0x8000) return { block, depth };
     const next = neighbour(g, block, dir);
-    if (wallFlags(g, next, dir) & 7) return next;
+    if (wallFlags(g, next, dir) & 7) return { block: next, depth };
     block = next;
   }
-  return 0xffff;
+  return { block: 0xffff, depth };
 }
 
 /** the harm of each strength of the first spell (the program's own table) */
 const sparkHarm = (g: Mem, power: number) => g.u16(0x1264 + 2 * power);
 
+/** where a member's panel stands (the program's own list, 2803:3625) */
+const panelX = (g: Mem, m: number) => s16(g.f16(0x3625 + 2 * m));
+
 /** `2d83:0000`: the first spell strikes the nearest monster of the first block ahead that has any */
 function spark(g: Mem, caster: number, power: number, h: MagicHost): void {
-  h.cry(0x48);
-  const block = look(g), target = reach(g, block, caster);
-  if (target !== 0xffff) hurt(g, target, harmOne(g, caster, target, sparkHarm(g, power), 5, 2, h), caster, 2, 5, h);
-  // the picture places six sparks with the game's own dice, two draws to a spark, and one for each strength flies
-  for (let i = 0; i < 12; i++) g.rand();
-  for (let i = 0; i <= power; i++) h.cry(0xa2);
+  sparkPicture(h.picture?.out ?? (() => {}), () => g.rand(), h.picture?.heads ?? null, panelX(g, caster), power, id => h.cry(id), () => {
+    const { block, depth } = look(g), target = reach(g, block, caster);
+    const struck = target !== 0xffff;
+    if (struck) hurt(g, target, harmOne(g, caster, target, sparkHarm(g, power), 5, 2, h), caster, 2, 5, h);
+    return { depth, struck };
+  });
 }
 
 /** `2d18:0172`: healing, one member (`target`) or all (-1), over sixteen frames */
@@ -202,18 +209,45 @@ export function healing(g: Mem, target: number, power: number, h: MagicHost): vo
   const most = power === 0 ? 25 : power === 1 ? 45 : power <= 3 ? 10000 : power, cures = power === 2 || power >= 3;
   const first = target === -1 ? 0 : target, end = target === -1 ? 4 : target + 1;
   const gain: number[] = [], left = [0, 0, 0, 0];
-  for (let m = first; m < end; m++) if (g.f16(at(m)) & 1) {
+  const out = h.picture?.out ?? (() => {});
+  const present = () => [0, 1, 2, 3].filter(m => m >= first && m < end && g.f16(at(m)) & 1);
+  // a panel's rectangle: where it is seen, and where it is kept on the second page while the frames play
+  const place = (m: number) => ({ x: panelX(g, m) - 6, y: 0x8a, kx: m * 77, ky: 32 });
+  for (const m of present()) {
     w(g, at(m) + 0x42, 0);
     const room = s16(g.f16(at(m) + 0x3b) - g.f16(at(m) + 0x39));
     gain[m] = room < s16(most) ? room : s16(most);
+    const p = place(m);
+    out(['copy', p.x, p.y, p.kx, p.ky, 77, 44, 0, 2]);
   }
+  out(['page', 2]);
   h.cry(0x44);
-  for (let frame = 0; frame < 16; frame++) for (let m = first; m < end; m++) if (g.f16(at(m)) & 1) {
-    // (16 bits, as the program has them: a gain of 128 or more wraps, and the frames then give a point each)
-    left[m] = s16((left[m]! & 0xff) + Math.trunc(s16(gain[m]! << 8) / 16));
-    heal(g, m, Math.trunc(left[m]! / 256), true);
+  const large = h.picture?.tables.large(power), small = h.picture?.tables.small(power);
+  for (let frame = 0; frame < 16; frame++) {
+    for (const m of present()) {
+      const p = place(m);
+      out(['copy', p.kx, p.ky, p.x, p.y, 77, 44, 2, 2]);
+      // (16 bits, as the program has them: a gain of 128 or more wraps, and the frames then give a point each)
+      left[m] = s16((left[m]! & 0xff) + Math.trunc(s16(gain[m]! << 8) / 16));
+      heal(g, m, Math.trunc(left[m]! / 256), true);
+      out(['panel', m]);
+      out(['shape', s8(large?.[frame] ?? 0), p.x, p.y]);
+      out(['fill', 0, 0, 31, 31]);
+      out(['small', s8(small?.[frame] ?? 0)]);
+      out(['tint', p.x + 7, p.y + 6, 32, 32]);
+      out(['copy', p.x, p.y, p.x, p.y, 77, 44, 2, 0]);
+    }
+    out(['wait', 4]);
   }
-  if (cures) for (let m = first; m < end; m++) if (g.f16(at(m)) & 1) endKinds(g, m, 4, 4);
+  for (const m of present()) {
+    const p = place(m);
+    out(['copy', p.kx, p.ky, p.x, p.y, 77, 44, 2, 2]);
+    if (cures) endKinds(g, m, 4, 4);
+    out(['panel', m]);
+    out(['copy', p.x, p.y, p.x, p.y, 77, 44, 2, 0]);
+  }
+  out(['page', 0]);
+  out(['view']);
 }
 
 /** `2d8a:0184`: a member's panel is clicked while healing waits for who */

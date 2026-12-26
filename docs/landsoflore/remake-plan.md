@@ -137,8 +137,18 @@ round for two or three; (3) one shared routine for the flying pictures, after wh
 - With one champion, as play gives it, the first fight of level 2 is won by the bot in about two runs of three.
 - Still to do: the pictures of the first two spells; a way from level 2 to the level that sets the flag (not tried:
   the bot reaches levels 2 and 5).
-- Seen, not looked into: after a champion is chosen the first arrow press is used up clearing the opening's scene
-  flag. Whether the program does the same is not known.
+- Seen: after a champion is chosen the first arrow press was used up clearing the opening's scene flag (answered in
+  round 21).
+
+## Round 21: spell pictures, the opening, the way to level 3
+
+- The pictures of the first two spells play in the view and on the panels (game-rules § 4.14).
+- The first press after choosing a champion was the remake's fault: the program turns, and the turn starts the
+  opening conversation.
+- The bot, with its health refilled and told to leave one step alone, reaches level 3 by a player's commands; the way
+  is in gitignored `build/`. Without the refill it had reached level 3 before the movement change and fell there.
+  Not reached: the level 3 event that the joining condition asks for. Added on the way: wall click type 6, script
+  functions 31, 32, 40, 125, 126, 179, 180. Function 90 is met and not ported.
 
 ## Estimate
 
