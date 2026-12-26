@@ -656,6 +656,8 @@ export interface WallsetLoadConfig {
 const DEFAULT_WALLSET_LOAD: WallsetLoadConfig = { opcode: 0x37, mode: 'load-pieces' };
 
 export interface EclDecodeOptions {
+  /** called for every command the walk decodes */
+  onInstr?(pos: number, cmd: number): void;
   /** VM address base for `eclAddrToPos` — default `0x8000`; Pool of Radiance is `0x9900` (see module doc). */
   base?: number;
   /** Opcode table to parse with — default `OPCODE_TABLE` (v1.1); Pools of Darkness needs `OPCODE_TABLE_POOLS_V13`. */
@@ -714,6 +716,7 @@ export function reachabilityScanWallsets(
       worklist.push(pos + 1);
       continue;
     }
+    options.onInstr?.(pos, instr.cmd);
 
     if (instr.cmd === wallsetLoad.opcode) {
       if (wallsetLoad.mode === 'load-pieces') {

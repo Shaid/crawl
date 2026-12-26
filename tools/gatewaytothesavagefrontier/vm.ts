@@ -66,6 +66,35 @@ export interface VmHost {
 
 interface Operand { kind: number; lo: number; hi: number }
 
+/** how a title reads and writes a script address (default: Gateway's, over its `ScriptMemory`) */
+export interface ScriptIo {
+  read(addr: number): number | undefined;
+  write(addr: number, value: number): void;
+  readString(addr: number): number[];
+  writeString(addr: number, text: Uint8Array): void;
+  /** what an operand read from memory is worth, by its kind 1 or 3 (default: the word read) */
+  fromMemory?(kind: number, word: number): number;
+  /** keeps a division's remainder (default: word 0x7F3F) */
+  remainder?(value: number): void;
+  /** operand counts the IF commands jump over (default `SKIP_OPERANDS`) */
+  skip?: readonly number[];
+}
+
+/** what the machine itself touches; `party` stands for the words from 0x7C00 */
+export interface VmMemory {
+  script: Uint8Array;
+  party: Uint16Array;
+  record: Uint8Array;
+  globals: { once7D00: number };
+}
+
+const gatewayIo = (m: ScriptMemory): ScriptIo => ({
+  read: (addr) => scriptRead(m, addr),
+  write: (addr, v) => scriptWrite(m, addr, v),
+  readString: (addr) => scriptReadString(m, addr),
+  writeString: (addr, text) => scriptWriteString(m, addr, text),
+});
+
 export interface VmState {
   pc: number;
   stack: number[];
@@ -124,16 +153,18 @@ export function unpackString(bytes: ArrayLike<number>): number[] {
   return out;
 }
 
-export class Vm {
+export class Vm<M extends VmMemory = ScriptMemory> {
   private slot = 0;
 
-  readonly mem: ScriptMemory;
+  readonly mem: M;
+  private readonly io: ScriptIo;
   readonly host: VmHost;
   readonly members: VmMember[];
   readonly state: VmState;
 
-  constructor(mem: ScriptMemory, host: VmHost, members: VmMember[], state: VmState = newVmState()) {
+  constructor(mem: M, host: VmHost, members: VmMember[], state: VmState = newVmState(), io: ScriptIo = gatewayIo(mem as unknown as ScriptMemory)) {
     this.mem = mem;
+    this.io = io;
     this.host = host;
     this.members = members;
     this.state = state;
@@ -163,7 +194,7 @@ export class Vm {
         s.strings[++this.slot] = unpackString(bytes);
       } else if (op.kind === 0x81) {
         op.hi = this.next();
-        s.strings[++this.slot] = scriptReadString(this.mem, this.word(i));
+        s.strings[++this.slot] = this.io.readString(this.word(i));
       }
     }
     s.pc = (s.pc + 1) & 0xffff;
@@ -180,7 +211,8 @@ export class Vm {
     const op = this.state.operands[i];
     if (op.kind === 0) return op.lo;
     if (op.kind === 2 || op.kind === 0x81) return this.word(i);
-    return scriptRead(this.mem, this.word(i)) ?? 0;
+    const word = this.io.read(this.word(i)) ?? 0;
+    return this.io.fromMemory ? this.io.fromMemory(op.kind, word) : word;
   }
 
   private isText(i: number): boolean {
@@ -188,7 +220,7 @@ export class Vm {
   }
 
   private write(addr: number, v: number): void {
-    scriptWrite(this.mem, addr, v);
+    this.io.write(addr, v);
   }
 
   private compare(a: number, b: number): void {
@@ -274,7 +306,8 @@ export class Vm {
         else {
           if (b === 0) throw new Error('division by zero (the game would trap)');
           r = Math.floor(a / b);
-          this.mem.party[0x33f] = a % b;
+          if (this.io.remainder) this.io.remainder(a % b);
+          else this.mem.party[0x33f] = a % b;
         }
         this.write(this.word(3), r & 0xffff);
         return;
@@ -288,7 +321,7 @@ export class Vm {
       }
       case 'store':
         this.load(2);
-        if (this.isText(1)) scriptWriteString(this.mem, this.word(2), Uint8Array.from(s.strings[1]));
+        if (this.isText(1)) this.io.writeString(this.word(2), Uint8Array.from(s.strings[1]));
         else this.write(this.word(2), this.value(1));
         return;
       case 'pickMember': {
@@ -334,7 +367,7 @@ export class Vm {
       case 'readIndexed': {
         this.load(3);
         const from = (this.word(1) + (this.value(2) & 0xff)) & 0xffff;
-        this.write(this.word(3), scriptRead(this.mem, from) ?? 0);
+        this.write(this.word(3), this.io.read(from) ?? 0);
         return;
       }
       case 'writeIndexed':
@@ -449,7 +482,7 @@ export class Vm {
 
   private skip(): void {
     const s = this.state;
-    const n = SKIP_OPERANDS[this.byte(s.pc)];
+    const n = (this.io.skip ?? SKIP_OPERANDS)[this.byte(s.pc)];
     if (n) this.load(n);
     else s.pc = (s.pc + 1) & 0xffff;
   }

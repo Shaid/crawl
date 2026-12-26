@@ -118,6 +118,24 @@ walking and turning, the 3D view, save and load.
   in the byte at A4+0x2A0.
 - **Not started:** the script commands, and the game's frame and font.
 
+## Round 5 (2026-12-26): the script machine
+
+- **Computing commands** (confirmed; `oracle/vm.py`, `vectors/vm.json.gz`,
+  `vm.ts`): Gateway's generator, runner and port, pointed at this game's
+  handlers (dispatcher 0x2A108). 29 commands equal: 0x00-0x0A, 0x13, 0x14,
+  0x16-0x1B, 0x25, 0x26, 0x2A, 0x2F, 0x30, 0x32, 0x35, 0x3B, 0x3F, 0x40.
+  Differences, now handled: an operand of kind 1 is the byte at its address
+  (kind 3 the word); a division's remainder goes to script word 0x29; the IF
+  commands skip other operand counts (measured; 1 and 25 not sampled).
+- **Not ported:** 0x0D writes an engine word here (Gateway has no handler);
+  0x2E and 0x31 read unmapped memory in the harness.
+- **Static walk** (`census.ts`): 30 blocks from their five entry points, 20,588
+  commands reached, none unknown. 13,277 are checked commands and 7,311 are
+  not: mostly text (0x11 1,091, 0x12 1,862), party strength 0x1D (1,016),
+  monsters 0x0B (601), surprise 0x23 (479), pictures 0x0E (450).
+- **The engine still runs no script.** Whether a protection question lies on
+  the start block's way in was not examined.
+
 ## Decision
 
 1. **Own modules** for script memory and for whatever reads or writes named
