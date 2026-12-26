@@ -3,6 +3,7 @@
  * experience and level gain. Ported from `START.EXE` (unit 1F55) and compared with it under Unicorn through the
  * scripts that call it (`rules_oracle/script.py`).
  */
+import { ranged, weaponDamage } from './strike.ts';
 import { CH } from './items.ts';
 import { levelHits } from './create.ts';
 import { present, recalcArmor } from './party.ts';
@@ -136,8 +137,10 @@ export interface Blow { times: number; pips: number; add: number; flags: number;
 /** 0x20854: what the blow comes to for this member */
 export function blowDamage(g: Game2, c: number, b: Blow): number {
   const o = rec(c);
-  let points = s16(g.roll(b.times, b.pips, b.add));
+  // damage out of a weapon (0x100): `pips` is the item, `times` whose strength counts when `add` is not 0
+  let points = b.flags & 0x100 ? weaponDamage(g, b.add ? b.times : -1, -1, b.pips) : s16(g.roll(b.times, b.pips, b.add));
   if (b.save !== 5 && saves(g, c, b.save)) points = halved(points, b.onSave);
+  if ((b.flags & 0x110) === 0x110 && !ranged(g, b.pips)) points = 1;
   if (b.flags & 4 && ringOf(g, c, 3)) points = 0;
   if (b.flags & 0x400) {
     if (g.u16(o + M.effects) & 0x2000) points = 0;
@@ -168,15 +171,33 @@ export function awardExperience(g: Game2, amount: number): void {
   const takers = six.filter(c => present(g, c, 3));
   if (!takers.length) return;
   const each = s16(Math.trunc(s16(amount) / takers.length));
-  for (const c of takers) {
-    const o = rec(c), cls = g.s8(o + M.cls), share = Math.trunc(each / g.s8(T.hpShare + cls)) >>> 0;
-    for (let i = 0; i < 3; i++) {
-      const single = g.s8(T.single + 3 * cls + i);
-      if (single === -1) continue;
-      g.w32(o + M.xp + 4 * i, (g.u32(o + M.xp + 4 * i) + share) >>> 0);
-      const level = s8(g.u8(o + M.level + i) + 1);
-      const need = g.u32((g.u16(T.xp + 4 * single) + 4 * (level - 1)) & 0xffff);
-      if (need !== 0xffffffff && g.u32(o + M.xp + 4 * i) > need) levelUp(g, c, i);
-    }
+  for (const c of takers) awardOne(g, c, each);
+}
+
+/** experience the member's class needs for one level more in the class of `slot`; 0xFFFFFFFF when there is none */
+function needed(g: Game2, c: number, slot: number): number {
+  const o = rec(c), single = g.s8(T.single + 3 * g.s8(o + M.cls) + slot), level = s8(g.u8(o + M.level + slot) + 1);
+  if (single === -1) return 0xffffffff;                          // no class in that slot
+  return g.u32((g.u16(T.xp + 4 * single) + 4 * (level - 1)) & 0xffff);
+}
+
+/** 0x2797D (0xE2 kind 2): for each of the member's classes, what is still missing for its next level, and one more */
+export function awardNextLevel(g: Game2, c: number): void {
+  const o = rec(c), classes = g.s8(T.hpShare + g.s8(o + M.cls));
+  for (let i = 0; i < classes; i++) {
+    const need = needed(g, c, i);
+    if (need !== 0xffffffff) awardOne(g, c, (need - g.u32(o + M.xp + 4 * i) + 1) | 0);
+  }
+}
+
+/** 0x20071: experience for one member, shared among the classes */
+function awardOne(g: Game2, c: number, amount: number): void {
+  const o = rec(c), cls = g.s8(o + M.cls), share = Math.trunc(amount / g.s8(T.hpShare + cls)) >>> 0;
+  for (let i = 0; i < 3; i++) {
+    const single = g.s8(T.single + 3 * cls + i);
+    if (single === -1) continue;
+    g.w32(o + M.xp + 4 * i, (g.u32(o + M.xp + 4 * i) + share) >>> 0);
+    const need = needed(g, c, i);
+    if (need !== 0xffffffff && g.u32(o + M.xp + 4 * i) > need) levelUp(g, c, i);
   }
 }

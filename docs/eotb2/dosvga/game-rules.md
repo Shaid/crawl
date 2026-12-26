@@ -62,8 +62,7 @@ facing south (`0x1CBA6`, code).
   conditions on walls, squares, flags, facing, trigger, answer and dice, messages, level change.
 - Monsters (§17): the two monster conditions (count on a square; how many of a type are left), create, move and mark.
 - Stepped over and reported (they act only on what the remake lacks): things thrown or cast; pictures.
-- The script ends and says why (never guessed): the special scenes (0xE6, 0xE2); damage taken from a weapon
-  (flag 0x100 of the damage instruction).
+- The script ends and says why (never guessed): a kind of 0xE6 or 0xE2 the port does not know.
 
 > **Correction:** the condition 0xF1 0xF5 was listed as "who stands on a square". It counts the members who carry an
 > item of a type and value (two words, 0xFFFF = any; `0x1EDFC`).
@@ -205,7 +204,12 @@ tables). Member fields are those of §12.
 
 - Damage (`0x20854`): the dice; a saving throw of the given type unless it is 5 (on a success: on-save 0 or 1 halve,
   3 nothing); flag 4 with a ring of type 0x2F value 3 gives nothing; flag 0x400 gives nothing to a member with effect
-  bit 0x2000 and otherwise says a line with the name. Flag 0x100 (a weapon's damage) is not ported.
+  bit 0x2000 and otherwise says a line with the name. Flag 0x100 (damage out of a weapon; a script reaches it with a
+  flags byte of 0x80 or more, which is sign-extended): the second dice number is then an item and the dice are that
+  weapon's (`0x1F6E5`, no monster), the first is the member whose strength counts when the third is not 0; with flag
+  0x10 as well, what is neither thrown nor shot counts 1 (harness, made-up scripts).
+- A script's message may name a member (`0x262FD`): the script's member (DS:931C), else the first living one from a
+  random place on.
 - Saving throw (`0x204DA`): the need comes from the class group's table (pointer DS:3238, level cap DS:3250, levels per
   step DS:3256, step per type DS:325C); some races take a constitution bonus (DS:5545) off; d20 >= need saves.
 - Losing hit points (`0x209FF`): at -10 or less the member dies (hp -10, effects, timers and shields cleared, strength
@@ -635,8 +639,13 @@ calls, so for kind 6 this count is not a test of the scene itself.
 program's image as member records (file segment 0x247A, one 0x159-byte record each). The record is copied into the first
 place with no member (the place's portrait pointer is kept), the armour class is worked out, and the items the record
 lists in its first 25 slots are copied into free item records. `0x6CE67` first takes every item of type 0x21 and value
-"companion + 1" (the bones) out of the packs and the pointer (`0x1E452`). With six in the party it asks whom to drop:
-that path is not ported.
+"companion + 1" (the bones) out of the packs and the pointer (`0x1E452`). With six in the party it asks whom to drop
+(or turns the companion away, and then nothing is taken).
+
+**Dropping a member** (`0x1E67C`; harness): the member's presence byte is cleared, everything carried falls on the
+party's square (the quiver's arrows last; the place on the square by facing, DS:2342, and a die). The camp's Drop
+Character (`0x65020`, `0x66F1A`) offers it with five or more in the party, and fills an empty front place with the
+sixth member, or the fifth (harness for what changes; the camp's screens are code grade).
 
 **Instruction 0xE6** (`0x6D3AE`): kind 0 to 2 are conversations of the program's own, 0xFF and 0xFE are longer
 sequences. Kind 0 (`0x6D16C`): a companion asks to join; on yes the first companion joins and the global flag 0x40 is
@@ -654,11 +663,18 @@ to join, then sets flag 8; the other turns the party north.
 bones carried (named from the companion's record) and a line that calls it off. A dead member gets 1 hit point; bones
 bring the companion in as above (harness).
 
+**Instruction 0xE2 kinds 1, 2 and 4** (`0x6D41D`, `0x2797D`, `0x27A38`; harness, `vectors/scenes-party.json.gz`).
+Kind 1 asks for a living member or nobody and leaves the answer in DS:6D7C (99 for nobody), where the script reads it.
+Kind 2 gives the member named there, for each class, the experience still missing for the next level and one more
+(a class already past it yields a negative amount, divided with its sign). Kind 4 brings a companion in from the
+bones, as above.
+
 **Instruction 0xE2 kind 5** (`0x27A59`): the party loses every item of two fixed type-and-value pairs, by two calls
 of `0x1E452` (port `takeAll`, `scenes.ts`). Confirmed: a made-up test, and one script of the user's that uses it run
 again in `START.EXE` (equal; `rules_oracle/script.py` now runs `0x1E452` for real).
 
-Of the scripted squares of section 6: the four that stopped on 2026-12-26 are down to 0xE2 kinds 1 and 4; none differ.
+With kinds 1, 2 and 4 ported no scene kind the port knows of stops a script; the scripted squares of section 6 were
+not counted again.
 
 ## 31. Spells cast by a script, wall switches, the other hand uses (2026-12-26)
 

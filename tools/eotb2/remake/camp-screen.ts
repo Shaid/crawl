@@ -8,6 +8,8 @@ import { buttonAt, Draw, nothingShown, type Far, type Op } from '../camp-draw.ts
 import { restSteps, type RestStop } from '../camp.ts';
 import * as spells from '../camp-spells.ts';
 import type { Run } from '../monsters.ts';
+import { present } from '../party.ts';
+import { campDrop } from '../scenes.ts';
 import type { Game2 } from './rules.ts';
 
 /** the program's numbers for its words and questions */
@@ -18,7 +20,7 @@ const MENUS = ['menu', 'options', 'prefs'] as const;
 export type Camp =
   | { at: 'menu' | 'options' | 'prefs'; cursor: number }
   | { at: 'message'; id: number; then: 'menu' | 'options' | 'close' }
-  | { at: 'who'; job: spells.CampAsk; offered: number[]; cursor: number }
+  | { at: 'who'; job: spells.CampAsk | typeof DROP; offered: number[]; cursor: number }
   | { at: 'spells'; w: spells.SpellWindow }
   | { at: 'scribe'; member: number; scrolls: spells.ScrollEntry[]; cursor: number }
   | { at: 'rest'; hours: number; ask: number | null; cursor: number };
@@ -50,6 +52,8 @@ const buttonsOf = (g: Game2, n: number) => Array.from({ length: g.u8(0x0b98 + 5 
 const inside = (far: Far, b: number, x: number, y: number) => { const r = buttonAt(far, b); return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; };
 
 function message(h: CampHost, id: number, then: 'menu' | 'options' | 'close' = 'menu'): void { h.camp = { at: 'message', id, then }; }
+/** the program's line asking whom to drop, and the one saying that the party is too small (0x66F1A) */
+const DROP = 0x35, TOO_FEW = 0x2d;
 const menu = (h: CampHost, at: (typeof MENUS)[number] = 'menu', cursor = 0) => { h.camp = { at, cursor }; };
 /** leaving the camp: spells still waiting for a rest are mentioned first */
 function leave(h: CampHost): void {
@@ -73,7 +77,7 @@ function resume(h: CampHost, answer: boolean): void {
     return;
   }
   h.rest = null;
-  h.say(`Rested ${c.hours} ${c.hours === 1 ? 'hour' : 'hours'}.`);
+  if (c.hours) h.say(`Rested ${c.hours} ${c.hours === 1 ? 'hour' : 'hours'}.`);
   if (r.value) h.camp = null;                                    // broken off by something near: the camp is left
   else {
     h.g.w8(A.waiting, 0);
@@ -88,8 +92,9 @@ export function restTick(h: CampHost): void {
 /** what the message words and the bars switch of the preferences read */
 const prefs = (g: Game2): [boolean, boolean, boolean, boolean] => [false, g.u16(A.sounds) !== 0, g.u8(A.bars) !== 0, false];
 
-function choose(h: CampHost, job: spells.CampAsk, member?: number): void {
+function choose(h: CampHost, job: spells.CampAsk | typeof DROP, member?: number): void {
   const g = h.g;
+  if (job === DROP) { campDrop(g, member!); menu(h, 'options'); return; }
   let offered: number[] = [];
   const r = spells.chooseMember(g, job, who => { offered = who; return member ?? -1; });
   if (member === undefined && offered.length > 1) { h.camp = { at: 'who', job, offered, cursor: 0 }; return; }
@@ -116,7 +121,11 @@ function choice(h: CampHost, button: number): void {
   else if (button === 6) leave(h);
   else if (button === 7) h.slot = 'load';
   else if (button === 8) h.slot = 'save';
-  else if (button === 9) h.say('Dropping a character is not in the remake.');
+  else if (button === 9) {
+    const there = [0, 1, 2, 3, 4, 5].filter(c => present(g, c, 1));
+    if (there.length < 5) message(h, TOO_FEW, 'options');
+    else h.camp = { at: 'who', job: DROP, offered: there, cursor: 0 };
+  }
   else if (button === 10) h.say('To quit, close the page; the camp can save first.');
   else if (button === 11 || button === 14) menu(h);
   else if (button === 12) g.w16(A.sounds, g.u16(A.sounds) ? 0 : 1);

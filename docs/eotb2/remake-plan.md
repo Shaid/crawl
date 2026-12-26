@@ -279,10 +279,19 @@ explorer did not have, or were too large for its searches. No fault of the port 
 - The 776 made-up script vectors and the level hashes regenerate byte for byte.
 - 0xE2 kinds 1 and 4 were not needed and are not ported.
 
+## Round 27: the last scenes, and a pass in the browser (2026-12-26)
 
-1. Items, then monsters and combat, then spells and camp (the character record map comes first).
-2. Creation and the import of an EOB1 party.
-3. EOB2's own parts with nothing to share: dialogue scenes, sub-levels and the portals.
+Done: scene 0xE2 kinds 1, 2 and 4, whom to drop from a full party, the camp's Drop Character, script damage out of a
+weapon, the member's name in script messages (they said "someone").
+
+Browser pass by keys and clicks from a new game, saved party, monsters left alive, the driver reading the save only to
+steer: walking, several conversations, fights, levels changed, wall presses, a rest with its question, a meal, a save,
+a reload and a load. No console errors. Not reached: a forced door, a member's death.
+
+Noted and left:
+- A script's picture or sequence (0xE9 sub-kind 0xD3) is not shown; it is told in the shell's log only now.
+- A reload starts at the new game screen; the autosave is off unless chosen (the shell's setting).
+- Not done: the burst's particles, the rising animation, the main loop's background sound.
 
 ## Not looked at
 

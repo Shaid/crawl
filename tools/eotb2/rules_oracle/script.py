@@ -182,7 +182,7 @@ def instruction(rng, blocks, base, depth):
     if op == 12:
         return o + bytes([rng.choice([0xff, r(6)]), rng.randrange(-20, 30) & 0xff])
     if op == 13:                                                  # who, dice, flags, saving throw, what a save does
-        return o + bytes([rng.choice([0xff, r(6)]), r(1, 5), r(1, 9), r(6), rng.choice([0, 4, 8, 2, 6]), rng.choice([0, 1, 2, 3, 4, 5]), r(4)])
+        return o + bytes([rng.choice([0xff, r(6)]), r(1, 5), r(1, 9), r(6), rng.choice([0, 4, 8, 2, 6, 0x80, 0x90, 0x94]), rng.choice([0, 1, 2, 3, 4, 5]), r(4)])
     if op == 14:                                                  # jump over a few bytes that must not run
         junk = bytes([0x100 - 9, 0x100 - 16, r(32)])
         return o + word(base + 3 + len(junk)) + junk
@@ -407,6 +407,12 @@ def case(rng):
             w16(0xa360 + 10 * b + 8, start)
     flags = rng.choice([1, 2, 0x20, 0x40, 0x80])
     w16(0xa360 + 10 * main + 4, rng.choice([0x08, 0x10, 0xfff8, 0]))
+    other = random.Random(rng.random())                           # damage out of a weapon: dice and strength tables
+    for k in range(5):
+        for o, v in ((7, other.randrange(1, 4)), (8, other.randrange(2, 9)), (9, other.randrange(4))):
+            w8(0x946e + 16 * k + o, v)
+    for k in range(-9, 26):
+        w8(0x32bb + k, other.randrange(1, 8) if k >= 0 else other.randrange(0, 90) if k < -4 else other.randrange(1, 8))
     return mem, bytes(script), main, flags
 
 def runs(mem):

@@ -8,8 +8,9 @@
 import { launchSpell } from '../burst.ts';
 import { F, scriptThrow, turnFlying } from '../flight.ts';
 import { count, H, moveItems, scriptCreate, scriptDelete, scriptIdentify, takeFromParty } from '../items.ts';
-import { allWarded, anyOfClass, anyOfRace, awardExperience, carrying, hasPortrait, heal, partySize, strike } from '../member.ts';
+import { allWarded, anyOfClass, anyOfRace, awardExperience, awardNextLevel, carrying, hasPortrait, heal, partySize, strike } from '../member.ts';
 import { countType, createMonster, markMonster, moveMonsters } from '../monsters.ts';
+import { present } from '../party.ts';
 import { takeAll } from '../scenes.ts';
 import { B, type Game2 } from './rules.ts';
 
@@ -188,8 +189,13 @@ function step(g: Game2, p: Cursor, op: number): void {
     case -8: {                                                   // message
       const text = p.u16();
       p.skip(2);
-      if (g.u8(S.who) === 0xff) g.roll(1, 6, 0xff);              // the member whose name a text may use
-      g.call('print', textAt(g, text), 1);      // the second word marks the script's own text
+      // 0x262FD: whose name the text may use: the script's member, else the first living one from a random place on
+      let who = g.u8(S.who);
+      if (who === 0xff) {
+        who = (g.roll(1, 6, 0xff) << 16) >> 16;
+        for (let k = 0; k < 6 && !present(g, who, 3); k++) who = (who + 1) % 6;
+      }
+      g.call('print', textAt(g, text), 1, who); // the second word marks the script's own text
       g.call('print', 0x5bf9);
       return;
     }
@@ -221,7 +227,6 @@ function step(g: Game2, p: Cursor, op: number): void {
     }
     case -13: {                                                  // damage
       const who = p.s8(), times = p.s8(), pips = p.s8(), add = p.s8(), flags = p.s8(), save = p.s8(), onSave = p.s8();
-      if (flags & 0x100) stop('damage out of a weapon');
       for (const c of who === -1 ? [0, 1, 2, 3, 4, 5] : [who]) strike(g, c, { times, pips, add, flags, save, onSave });
       return;
     }
@@ -317,7 +322,10 @@ function step(g: Game2, p: Cursor, op: number): void {
       if (kind === 6) { skip(g, 'an animation is shown'); return; }  // writes nothing of the game's (read, not run)
       if (kind === 3) { g.call('scene.raise'); return; }          // the dead are raised (`../scenes.ts`)
       if (kind === 5) { takeAll(g, 46, 5); takeAll(g, 46, 6); return; } // 0x27A59: two things leave the party
-      stop(`a special scene (E2 kind ${kind})`); return;           // 1, 2 and 4 are not in the remake
+      if (kind === 1) { g.call('scene.choose'); return; }          // somebody is chosen (or nobody)
+      if (kind === 2) { const c = g.s8(S.answer); if (c >= 0 && c < 6) awardNextLevel(g, c); return; } // 0x2797D
+      if (kind === 4) { g.call('scene.return'); return; }          // 0x27A38: a companion joins from the bones
+      stop(`a special scene (E2 kind ${kind})`); return;
     }
   }
 }

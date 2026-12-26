@@ -8,7 +8,7 @@ import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { monsterCast } from '../burst.ts';
 import { expireForces } from '../near.ts';
 import { useThing } from '../use.ts';
-import { meeting, raise, raiseOffers } from '../scenes.ts';
+import { choosable, choose, join, meeting, NOBODY, raise, raiseOffers } from '../scenes.ts';
 import { farReader, readDataSegment, readStart } from './exe.ts';
 import { bookButton, button, handUnder, held, memberButton, newParty, panelCalls, pressParty, screenBytes } from './party-state.ts';
 import { bookLine, bookPage, bookTab, chooseTarget, closeBook, endSpell, openBook, BOOK, SAY as SPELL_SAY } from '../spells.ts';
@@ -179,10 +179,10 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       const facing = g.u16(B.dir) & 3, ahead = g.step(g.u16(B.party), facing);
       return inside(buttonRect(g, g.s8(g.block(ahead) + (facing ^ 2)), header), p.x, p.y);
     };
-    const text = (b: Uint8Array, at: number) => {
+    const text = (b: Uint8Array, at: number, name = 'someone') => {
       let t = '';
       for (let i = at; b[i] && t.length < 400; i++) if (b[i]! >= 32) t += String.fromCharCode(b[i]!);
-      return t.replace(/%s/g, 'someone');
+      return t.replace(/%s/g, name);
     };
     const skipped = (what: string) => st.events.push({ type: 'unported', text: what });
     /** a command run again after an answer must not show a second time what it showed the first */
@@ -206,6 +206,9 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       throw new Ask();
     };
     const label = (at: number) => (at ? text(st.g.script, at) : '');
+    const named = (c: number) => text(st.g.d, CH.records + CH.size * c + 2);
+    /** 0x6CE67: the party is full: whom to drop (the program's line and its way out, DS:1598 and DS:14A0) */
+    const whom = () => ask(cstr(world.ds, 0x1598), [...[0, 1, 2, 3, 4, 5].map(named), cstr(world.ds, 0x14a0)]) - 1;
     /** 0x2CA9A (no block) and 0x2A314: nothing is asked for with the camp's Sounds preference off */
     const sound = (id: number, block?: number) => {
       const r = st.replay, l = st.world.levels[st.g.u16(B.level) - 1];
@@ -222,20 +225,24 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         else if (name === 'game.won') st.won = true;                  // 0x71070 and 0x72396 follow, then the program ends
         else if (name === 'monster.reborn') sound(0x38);              // the change's animation (0x68A3E) is not ported
         else if (name === 'sound.at' || name === 'sound.door') sound(args[0]!, args[1] ?? st.g.u16(B.party));
-        else if (name === 'print' && args[1] === 1) say(text(st.g.script, args[0]!));
+        else if (name === 'print' && args[1] === 1) say(text(st.g.script, args[0]!, text(st.g.d, CH.records + CH.size * args[2]! + 2)));
         else if (name === 'scene.meeting') {
           // texts of TEXT.DAT, answers from the program's strings
           const word = (at: number) => cstr(world.ds, world.ds[at]! | (world.ds[at + 1]! << 8));
           const show = (n: number) => page({ text: talkLine(world.talkText, n), answers: [cstr(world.ds, 0x15f3)] });
           meeting(st.g, world.far, args[0]!, {
             ask: (n, at) => ask(talkLine(world.talkText, n), [word(at), word(at + 4)]), show,
-            full: () => skipped('choosing whom to drop for a companion is not in the remake yet'),
+            whom,
           });
         } else if (name === 'scene.raise') {                          // 0x6D835
           const offers = raiseOffers(st.g, world.far, cstr(world.ds, 0x1661));
           const chosen = offers[ask('', offers.map(o => o.name)) - 1]!;
-          if (!raise(st.g, world.far, chosen.code)) skipped('choosing whom to drop for a companion is not in the remake yet');
-        }
+          raise(st.g, world.far, chosen.code, whom);
+        } else if (name === 'scene.choose') {                         // 0x6D41D
+          const places = choosable(st.g);
+          const n = ask('', [...places.map(named), cstr(world.ds, 0x163b)]);
+          choose(st.g, places[n - 1] ?? NOBODY);
+        } else if (name === 'scene.return') join(st.g, world.far, 4, whom); // 0x27A38
         else if (name === 'dialogue.say') page({ text: talkLine(world.talkText, args[0]!), answers: [label(args[1]!) || 'more'] });
         else if (name === 'dialogue.ask') {
           return ask(talkLine(world.talkText, args[0]!), args.slice(1).filter(a => a).map(label));
@@ -530,7 +537,8 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         st.events.push({ type: 'error', text: e instanceof Error ? e.message : String(e) });
       }
       for (const e of st.events) {
-        if (e.type === 'unported') st.log.push(`${e.text[0]!.toUpperCase()}${e.text.slice(1)}.`);
+        // a picture left out changes nothing a player must act on: it is told in the shell's log only
+        if (e.type === 'unported' && !e.text.startsWith('a picture')) st.log.push(`${e.text[0]!.toUpperCase()}${e.text.slice(1)}.`);
         else if (e.type === 'message') st.log.push(e.text);
       }
       st.log.splice(0, st.log.length - 2);
@@ -601,7 +609,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         { area: 'Script questions and instructions about items', grade: 'harness' },
         { area: 'Script questions and instructions about the members: healing, damage, saving throws, experience and levels', grade: 'harness' },
         { area: 'Conversations: what the script shows and asks', grade: 'harness', note: 'the calls; the screen\'s layout and keys are read from the code' },
-        { area: 'A companion joining, raising the dead', grade: 'harness', note: 'what changes; the screens are ours, whom to drop from a full party is not in' },
+        { area: 'A companion joining, raising the dead', grade: 'harness', note: 'what changes; the screens are ours' },
         { area: 'Script questions and instructions about monsters: count, create, move, mark', grade: 'harness' },
         { area: 'Special scenes', grade: 'open', note: 'the script stops and says so' },
         { area: 'Squares kept when a level is left', grade: 'code', note: 'the program\'s own storing is not ported' },
@@ -625,7 +633,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         { area: 'Using and eating things', grade: 'open' },
         { area: 'Camp: resting, memorising, praying, scribing', grade: 'harness', note: 'on made-up state' },
         { area: 'Camp windows: what is drawn', grade: 'harness', note: 'drawing calls; no pixels compared, frames painted by ours' },
-        { area: 'Camp windows: their order, buttons and keys', grade: 'code', note: 'the member marks are ours; no dropping of a character' },
+        { area: 'Camp windows: their order, buttons and keys', grade: 'code', note: 'the member marks are ours' },
         { area: 'The spell book, and the 31 spells that act at once on the party or a member, with their end', grade: 'harness', note: 'on made-up state' },
         { area: 'Attack spells, scrolls, wands, potions', grade: 'open', note: 'a spell not ported says so and is not used up' },
         { area: 'Sound: the driver and what a request comes to', grade: 'harness', note: 'clips through our own OPL2 model; not listened to; no background sound' },
