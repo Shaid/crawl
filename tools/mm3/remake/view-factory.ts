@@ -24,11 +24,13 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     render(view) {
       const v = view as Mm3View;
       asked = v.ask;
-      const key = JSON.stringify(v) + typed;
+      // the composer's redraws, played back; how fast the machine ran them is not known
+      const step = v.frames.length > 1 ? Math.floor(performance.now() / 200) % v.frames.length : 0;
+      const key = `${step}:${JSON.stringify(v)}${typed}`;
       if (key === last) return;
       last = key;
       screen.fill(0);
-      if (!v.outdoor) paintView(screen, sheets, v);
+      if (!v.outdoor) paintView(screen, sheets, { ...v, draws: v.frames[step] ?? v.draws });
       for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
       c.putImageData(image, 0, 0);
       c.textBaseline = 'top';
@@ -51,7 +53,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         c.fillRect(10, 138 - h, 212, h);
         shown.forEach((line, i) => text(line, 13, 141 - h + i * 9, '#eee'));
       }
-      v.log.slice(-2).forEach((line, i) => text(line.slice(0, 62), 8, 181 + i * 9, '#cc9'));
+      v.log.slice(-2).flatMap(t => wrap(t, 62)).slice(-2).forEach((line, i) => text(line, 8, 181 + i * 9, '#cc9'));
     },
     dispose() {},
   };

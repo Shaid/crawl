@@ -41,8 +41,8 @@ for spec in skillcheck:3000:120 "$@"; do
   $PY rules6.py $unit generated/$unit.json --n $n
   $PY rules6.py subset generated/$unit.json vectors/$unit.json.gz --n $sub
 done
-# pass 7 units (rules7.py): walking, map edges and blocks, the indoor view's draw list; the user's maps by hash only
-for spec in view:1500:150 walk:6000:700 cross:3000:300 blocks:600:16 startsq:200:60; do
+# pass 7 units (rules7.py): walking, map edges and blocks (the view is pass 11); the user's maps by hash only
+for spec in walk:6000:700 cross:3000:300 blocks:600:16 startsq:200:60; do
   IFS=: read unit n sub <<<"$spec"
   $PY rules7.py $unit generated/$unit.json --n $n
   $PY rules7.py subset generated/$unit.json vectors/$unit.json.gz --n $sub
@@ -63,3 +63,6 @@ done
 # pass 10 (the sprite painter, pixels)
 .venv/bin/python paint.py cases generated/paint.json --n 700
 .venv/bin/python paint.py subset generated/paint.json vectors/paint.json.gz --n 700
+# pass 11 (the indoor view with objects in it; replaces pass 7's view unit)
+.venv/bin/python rules10.py generated/objview.json --n 1500
+.venv/bin/python rules10.py subset generated/objview.json vectors/objview.json.gz --n 200

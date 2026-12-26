@@ -13,7 +13,7 @@ import { endEffects, objectHere, recoverMonsters, skyMap } from '../loop.ts';
 import { stepTick, thievery, trapDamage } from '../rules4.ts';
 import { partySkill } from '../rules6.ts';
 import { crossEdges, loadBlocks, walk, MOVE, W, type BlockHost, type WalkHost } from '../walk.ts';
-import { drawList, redrawIndoor, SHEET, type Draw } from '../view.ts';
+import { composeIndoor, drawList, redrawIndoor, SHEET, type Draw } from '../view.ts';
 import { dataHunkOf, dataStrings } from './data-hunk.ts';
 import { loadSquareData } from '../events.ts';
 import { flagSet, loadMap } from '../rules4.ts';
@@ -21,8 +21,8 @@ import { runSquare, type AskKind, type SquareIo } from './squares.ts';
 
 export const EXE_NAME = 'Might&MagicIII';
 /** `world.json` of `npm run mm3:extract` */
-export interface WorldJson { version: number; mazes: Record<string, string>; party: string; roster: string; events: Record<string, string>; bins: Record<string, string>; texts: Record<string, string>; seriesOfMap: number[]; series: Record<string, string>; skies: string[] }
-export interface Mm3World { data: Uint8Array; mazes: Map<number, Uint8Array>; events: Map<number, Uint8Array>; bins: Map<number, Uint8Array>; texts: Map<number, Uint8Array>; words: string[]; party: Uint8Array; roster: Uint8Array; series: (map: number) => string }
+export interface WorldJson { version: number; mazes: Record<string, string>; party: string; roster: string; events: Record<string, string>; bins: Record<string, string>; texts: Record<string, string>; pictures: Record<string, string>; seriesOfMap: number[]; series: Record<string, string>; skies: string[] }
+export interface Mm3World { data: Uint8Array; mazes: Map<number, Uint8Array>; events: Map<number, Uint8Array>; bins: Map<number, Uint8Array>; texts: Map<number, Uint8Array>; words: string[]; pictures: Record<string, string>; party: Uint8Array; roster: Uint8Array; series: (map: number) => string }
 
 export type Mm3Cmd = { kind: 'move'; code: number } | { kind: 'pick'; who: number } | { kind: 'yes'; yes: boolean } | { kind: 'type'; text: string };
 /** a command waiting for input: `code` null = the arrival at the start square */
@@ -34,11 +34,18 @@ export interface Mm3State {
   kept: Record<number, string>;
   /** the player has been told that fights are not in */
   warned: boolean;
+  /** the five object pictures the loader named for this map (the program reuses those bytes for text afterwards) */
+  pictures: string[];
 }
 export interface Member { name: string; level: number; hp: number; sp: number; dead: boolean }
 export interface Mm3View {
   map: number; x: number; y: number; facing: number; outdoor: boolean; series: string; night: boolean; minutes: number; day: number; year: number;
-  draws: Draw[]; dark: boolean; party: Member[]; log: string[]; ask: { kind: AskKind; label: string } | null; window: string[];
+  draws: Draw[];
+  /** the list as the composer's next redraws make it, one animation cycle (the first entry is `draws`) */
+  frames: Draw[][];
+  /** the files behind the five object picture slots */
+  pictures: string[];
+  dark: boolean; party: Member[]; log: string[]; ask: { kind: AskKind; label: string } | null; window: string[];
 }
 
 /** the values the port stands in for the sheet pointers the list names */
@@ -60,6 +67,7 @@ function makeWorld(files: FileSet, j: WorldJson): Mm3World {
     bins: new Map(Object.entries(j.bins).map(([k, v]) => [Number(k), unb64(v)])),
     events: new Map(Object.entries(j.events).map(([k, v]) => [Number(k), unb64(v)])),
     texts: new Map(Object.entries(j.texts).map(([k, v]) => [Number(k), unb64(v)])),
+    pictures: j.pictures,
     words: dataStrings(exe, Array.from({ length: 13 }, (_, i) => 0x7ffe - 0x46ea + 4 * i)),
     series: map => j.series[String(j.seriesOfMap[map - 1] ?? 0)] ?? 'twn',
   };
@@ -109,6 +117,8 @@ export function enterMap(st: Mm3State, map: number, from: number | null) {
   const { mem, loads } = staged(m, files);
   m.w32(g(0xcb6), 0);
   loadMap(mem, map - 1, { loads });
+  st.pictures = Array.from({ length: 5 }, (_, i) => world.pictures[String(m.r8(g(-0x1280) + i))] ?? '');
+  for (let i = 0; i < 5; i++) m.w32(g(0xc4a) + 4 * i, sheetMark(0xc4a + 4 * i));   // the loader's object pictures
   const kept = st.kept[map];
   if (kept) {
     const b = unb64(kept);
@@ -190,7 +200,7 @@ export function newGame(world: Mm3World, seed: number): Mm3State {
   m.w32(g(SEED), seed >>> 0);
   for (const d of Object.values(SHEET)) m.w32(g(d), sheetMark(d));
   const map = m.r8(g(W.map));
-  const st: Mm3State = { world, m, log: [], ask: null, window: [], kept: {}, warned: false };
+  const st: Mm3State = { world, m, log: [], ask: null, window: [], kept: {}, warned: false, pictures: [] };
   loadBlocks(m, map, blockHost(st));
   m.w8(g(W.block), 0);
   m.w8(g(W.outdoors), isOutdoor(map) ? 1 : 0);
@@ -202,7 +212,7 @@ export function newGame(world: Mm3World, seed: number): Mm3State {
 
 /** one command (or the arrival alone, `code` null), rolled back and left waiting if it needs an answer */
 function command(st: Mm3State, code: number | null, answers: (number | string)[], out: Mm3Event[]) {
-  const bytes = st.m.bytes.slice(), log = st.log, window = st.window, kept = st.kept, warned = st.warned;
+  const bytes = st.m.bytes.slice(), log = st.log, window = st.window, kept = st.kept, warned = st.warned, pictures = st.pictures;
   let used = 0;
   const turn: Turn = {
     say: text => { out.push({ type: 'message', text }); st.log = [...st.log, text].slice(-LOG); },
@@ -213,6 +223,7 @@ function command(st: Mm3State, code: number | null, answers: (number | string)[]
     sound: n => out.push({ type: 'sound', n }),
   };
   st.window = [];
+  revision.set(st, (revision.get(st) ?? 0) + 1);
   try {
     if (code !== null) move(st, code, turn, out);
     arrive(st, turn);
@@ -222,6 +233,7 @@ function command(st: Mm3State, code: number | null, answers: (number | string)[]
     st.m.bytes.set(bytes);
     st.kept = kept;
     st.warned = warned;
+    st.pictures = pictures;
     st.log = log;
     st.window = window;
     st.ask = { code, answers, kind: e.kind, label: e.label, window: e.window };
@@ -281,6 +293,25 @@ function member(m: ImageMem, i: number): Member {
   return { name, level: charLevel(m, c), hp: (m.r16(c + 0x126) << 16) >> 16, sp: m.r16(c + 0x128), dead: (m.r8(c + 0x120) | m.r8(c + 0x121) | m.r8(c + 0x122)) !== 0 };
 }
 
+const cycles = new WeakMap<Mm3State, { of: number; frames: Draw[][] }>();
+const revision = new WeakMap<Mm3State, number>();
+/** what the composer draws when it runs again and again while nothing else happens, worked on a copy of memory */
+function animation(st: Mm3State): Draw[][] {
+  const of = revision.get(st) ?? 0, kept = cycles.get(st);
+  if (kept && kept.of === of) return kept.frames;
+  const copy = new ImageMem();
+  copy.bytes.set(st.m.bytes);
+  const frames = [drawList(copy)], first = JSON.stringify(frames[0]);
+  while (frames.length < 24) {
+    composeIndoor(copy);
+    const next = drawList(copy);
+    if (JSON.stringify(next) === first) break;
+    frames.push(next);
+  }
+  cycles.set(st, { of, frames });
+  return frames;
+}
+
 export function viewOf(st: Mm3State): Mm3View {
   const { m, world } = st;
   const outdoor = m.r8(g(W.outdoors)) !== 0;
@@ -289,7 +320,8 @@ export function viewOf(st: Mm3State): Mm3View {
   return {
     map, x: m.r8(g(W.x)), y: m.r8(g(W.y)), facing: m.r8(g(W.facing)), outdoor, series: world.series(map),
     night: !(minutes >= 0x12c && minutes < 0x4ec), minutes, day: m.r8(g(-0x1327)), year: m.r16(g(-0x1326)),
-    draws: outdoor ? [] : drawList(m), dark: m.r8(g(0x21fb)) !== 0,
+    draws: outdoor ? [] : drawList(m), frames: outdoor ? [] : animation(st),
+    pictures: st.pictures, dark: m.r8(g(0x21fb)) !== 0,
     party: Array.from({ length: m.r8(g(W.count)) }, (_, i) => member(m, i)),
     log: st.log, ask: st.ask && { kind: st.ask.kind, label: st.ask.label }, window: st.ask ? st.ask.window : st.window,
   };
@@ -304,7 +336,8 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'outdoor view', grade: 'open' },
   { area: 'map loader: monsters and objects placed, the object a chest lock names', grade: 'harness' },
   { area: 'monsters and objects kept when a map is left', grade: 'code', note: 'ours; the program\'s map state save is not ported' },
-  { area: 'monsters and objects in the view', grade: 'open' },
+  { area: 'objects in the view, their places and animation', grade: 'harness', note: 'the rate the frames change at is ours' },
+  { area: 'monsters in the view', grade: 'open' },
   { area: 'monsters moving', grade: 'open' },
   { area: 'square events: scripts, their field tests, gifts and takes', grade: 'harness', note: 'runner and field routines; how the engine answers their calls is code grade' },
   { area: 'town services, found items, the ending', grade: 'stub', note: 'named when a square asks for them; a speaker\'s yes / no question is code grade' },
@@ -356,14 +389,14 @@ export function makeMm3Engine(json: WorldJson | null): Engine<Mm3World, Mm3State
         runs.push([i, b64(a.subarray(i, j))]);
         i = j;
       }
-      return new TextEncoder().encode(JSON.stringify({ v: 3, runs, log: st.log, ask: st.ask, window: st.window, kept: st.kept, warned: st.warned }));
+      return new TextEncoder().encode(JSON.stringify({ v: 4, runs, log: st.log, ask: st.ask, window: st.window, kept: st.kept, warned: st.warned, pictures: st.pictures }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; runs: [number, string][]; log: string[]; ask: Ask | null; window: string[]; kept: Record<number, string>; warned: boolean };
-      if (s.v !== 3) throw new Error(`MM3 save version ${s.v}`);
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; runs: [number, string][]; log: string[]; ask: Ask | null; window: string[]; kept: Record<number, string>; warned: boolean; pictures: string[] };
+      if (s.v !== 4) throw new Error(`MM3 save version ${s.v}`);
       const m = image(world);
       for (const [at, data] of s.runs) m.bytes.set(unb64(data), at);
-      return { world, m, log: s.log, ask: s.ask, window: s.window, kept: s.kept, warned: s.warned };
+      return { world, m, log: s.log, ask: s.ask, window: s.window, kept: s.kept, warned: s.warned, pictures: s.pictures };
     },
     coverage: () => COVERAGE,
   };

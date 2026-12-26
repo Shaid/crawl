@@ -196,9 +196,8 @@ def views(path):
     p = Painter()
     e = p.e
     for name, d in V.VIEW_STUBS.items():
-        at = V.jt(e, d)
-        if name in ('near', 'far'): e.stub(at, name, fn=lambda e2, sp: e2.r32(sp), nargs=0, quiet=True)
-        else: e.stub(at, name, nargs=0, quiet=True)
+        if name in ('groups', 'near', 'far'): continue          # the object routines run
+        e.stub(V.jt(e, d), name, nargs=0, quiet=True)
     FILES = 0x800000                                     # their own block: the sets do not fit beside the screen
     e.uc.mem_map(FILES, 0x200000)
     where, at = {}, FILES
@@ -211,8 +210,21 @@ def views(path):
         rec = maze(mid)
         s = series(mid)
         if f'{s}wl1.vga' not in where: continue
-        for _ in range(12):
+        bin_ = base64.b64decode(world['bins'].get(str(mid), ''))
+        picks, objects = [0xff] * 5, []
+        if bin_:
+            at = 0
+            while bin_[at] != 0xff: at += 3
+            picks = list(bin_[at + 1:at + 6])
+            objects = [tuple(struct.unpack('>bbb', bin_[i:i + 3])) for i in range(at + 6, len(bin_) - 2, 3)]
+        names = [world['pictures'].get(str(v), '') for v in picks]
+        for turn in range(24):
             x, y, f = rnd.randrange(16), rnd.randrange(16), rnd.randrange(4)
+            if objects and turn % 3:                            # one to three steps short of an object, facing it
+                ox, oy, _ = rnd.choice(objects)
+                dx, dy = ((0, 1), (0, -1), (1, 0), (-1, 0))[f]
+                back = rnd.randrange(4)
+                x, y = (ox - dx * back) & 15, (oy - dy * back) & 15
             night = rnd.randrange(2)
             e.uc.mem_write(e.g(V.MAZE), rec + bytes(V.BLOCK * 3))
             for d, v in zip(V.SHEETS, [where[f'{s}wl{n}.vga'] for n in (1, 2, 3, 4)] + [where['night.vga' if night else 'day.vga']]): e.w32(e.g(d), v)
@@ -221,20 +233,31 @@ def views(path):
             e.w16(e.g(-0x1324), 1)
             e.w32(e.g(0xdca), 0)
             for i in range(8): e.w8(e.g(0x21e8) + i, 0)
+            e.w8(e.g(0x3344), len(objects))
+            for i, (ox, oy, kind) in enumerate(objects):
+                rec_at = e.g(-0x1042) + 12 * i
+                slot = picks[kind] if 0 <= kind < 5 else 0
+                period = e.r8(e.g(-0x3eda) + picks[kind]) if 0 <= kind < 5 and picks[kind] != 0xff else 1
+                for off, v in ((0, oy), (2, ox), (4, kind), (6, rnd.randrange(max(1, period))), (8, picks[kind] if 0 <= kind < 5 else 0), (10, 0)): e.w16(rec_at + off, v & 0xffff)
+            for i, name in enumerate(names): e.w32(e.g(0xc4a) + 4 * i, where.get(name, 0))
+            e.w8(e.g(0x6fdc), rnd.choice((f, f, (f + 1) % 4)))
+            e.w16(e.g(-0x35a8), 0)
             try:
                 e.call(e.ov(4, 0), max_insn=5_000_000)
                 p.clear(0)
                 e.uc.mem_write(DATA_BASE + 0x1426, bytes(4)); e.uc.mem_write(DATA_BASE + 0x1486, bytes(1))
                 e.call(CODE_BASE + 0x2398, ((V.A4V + 0x21fe, 4), (BITMAP, 4)), max_insn=50_000_000)
-            except Exception:
+            except Exception as ex:
+                if skipped < 24: print('no verdict: map', mid, 'at', hex(e.uc.reg_read(17)), str(ex)[:80])
                 skipped += 1; continue
-            lst = bytes(e.uc.mem_read(e.g(0x21fe), 0x700))
-            out.append({'map': mid, 'x': x, 'y': y, 'f': f, 'night': night, 'series': s,
+            lst = bytes(e.uc.mem_read(e.g(0x21fe), 0x900))
+            shown = sum(1 for d in list(range(0x3265, 0x3270)) + [-0x1044] if e.r8(e.g(d)))
+            out.append({'pictures': names, 'objects': [where.get(n, 0) for n in names], 'withObjects': shown, 'map': mid, 'x': x, 'y': y, 'f': f, 'night': night, 'series': s,
                         'marks': {str(d): where[f'{s}wl{n}.vga'] for n, d in zip((1, 2, 3, 4), V.SHEETS)},
                         'skyAt': where['night.vga' if night else 'day.vga'], 'list': base64.b64encode(lst).decode(),
                         'sha': hashlib.sha1(p.screen()).hexdigest()[:16]})
     json.dump(out, open(path, 'w'), separators=(',', ':'))
-    print('views', len(out), 'no verdict', skipped)
+    print('views', len(out), 'with objects', sum(1 for v in out if v['withObjects']), 'no verdict', skipped)
 
 def main():
     cmd = sys.argv[1]

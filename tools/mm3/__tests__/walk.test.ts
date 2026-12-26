@@ -53,7 +53,7 @@ const view = (o: ViewOpts) => (v: Vec) => same(v, m => { redrawIndoor(m, o); });
 const walked = (o: WalkOpts) => (v: Vec) => same(v, m => { const calls: [string, number[]][] = []; walk(m, v.meta.key, hostFor(v, calls), o); return calls; });
 
 describe.skipIf(!present)('mm3 indoor view against the program', () => {
-  const vs: Vec[] = present ? vectors('view') : [];
+  const vs: Vec[] = present ? vectors('objview') : [];
   it('writes the same flags and draw list', () => expect(differs(vs, view({}))).toBe(0));
   it('null controls differ', () => {
     for (const o of [{ noLight: true }, { noOcclusion: true }, { oneFrameTorch: true }]) expect(differs(vs, view(o))).toBeGreaterThan(0);

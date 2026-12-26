@@ -65,13 +65,6 @@ def main():
 
     texts = {e[0].lower(): e[1] for e in load_named_entries(DATA)}
     os.makedirs(OUT, exist_ok=True)
-    json.dump({'version': 1, 'mazes': mazes, 'party': b64(party), 'roster': b64(roster),
-               'bins': {str(i): b64(m) for i in range(1, 121) for m in [member('maze%02d.bin' % i)] if m},
-               'events': {str(i): b64(m) for i in range(1, 121) for m in [member('maze%02d.evt' % i)] if m},
-               'texts': {str(i): b64(m) for i in range(1, 121) for m in [texts.get('text%02d.maz' % i)] if m},
-               'seriesOfMap': series_of, 'wallOrder': order, 'series': series, 'skies': skies},
-              open(os.path.join(OUT, 'world.json'), 'w'), separators=(',', ':'))
-
     named = {}
     for entry in load_named_entries(DATA):
         name, payload = entry[0], entry[1]
@@ -85,6 +78,26 @@ def main():
     for s in series.values():
         for n in range(1, 5): add('%swl%d.vga' % (s, n))
     for s in skies: add(s if '.' in s else s + '.sky')
+    # the objects' pictures: the five a placement file names after its monsters, through the program's name table
+    bins = {str(i): m for i in range(1, 121) for m in [member('maze%02d.bin' % i)] if m}
+    used = set()
+    for m in bins.values():
+        at = 0
+        while m[at] != 0xff: at += 3
+        used |= set(m[at + 1:at + 6]) - {0xff}
+    used.add(0x3e)                                       # what the loader puts in place of 0x2A after three quests
+    pictures = {}
+    for v in sorted(used):
+        if 0x7ffe - 0x46a6 + 4 * v in ptr_hunk:
+            pictures[str(v)] = string_at(-0x46a6 + 4 * v).lower() + '.pic'
+            add(pictures[str(v)])
+    json.dump({'version': 1, 'mazes': mazes, 'party': b64(party), 'roster': b64(roster),
+               'bins': {k: b64(m) for k, m in bins.items()}, 'pictures': pictures,
+               'events': {str(i): b64(m) for i in range(1, 121) for m in [member('maze%02d.evt' % i)] if m},
+               'texts': {str(i): b64(m) for i in range(1, 121) for m in [texts.get('text%02d.maz' % i)] if m},
+               'seriesOfMap': series_of, 'wallOrder': order, 'series': series, 'skies': skies},
+              open(os.path.join(OUT, 'world.json'), 'w'), separators=(',', ':'))
+
     pal = json.load(open(os.path.join(REPO, 'public', 'assets', 'mm3', 'amiga', 'palettes', 'game.json')))
     json.dump({'palette': [c['rgb'] for c in pal['colors']], 'files': sheets,
                # the program's size-reduction tables, read by the painter

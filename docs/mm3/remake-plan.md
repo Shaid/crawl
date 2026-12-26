@@ -41,6 +41,24 @@ The sprite painter is ported and equal by pixels, and the engine draws with it (
 Next: the object lists (`+0x8460`, `+0x11FF2`: regular enough for a table generator like the wall tables'), then the
 monster lists (`+0x8AEE`, `+0x126E2`).
 
+## Round 5 (2026-12-26): objects in the view
+
+Objects are placed, drawn and animated as the program does it (`objects.ts`, `amiga/game-rules.md` 25). Next: monsters.
+
+## Before a first fight can be played
+
+| Piece | State |
+|---|---|
+| Monsters placed by the loader, held states, timers | harness, wired |
+| Monsters seen: places in the view, engaged count `+0x8AEE` | not ported (about 3.3 KB of code) |
+| Monsters drawn: their parts of the four layers, attack frames, hit splats, `.mon` pictures | not ported; the painter is done |
+| Monster movement `R+0x98CA` | not read |
+| Turn order, round loop, monster's turn, damage both ways, kill rewards, loot, XP, run | harness, not wired |
+| The player's battle command input and its dispatch (attack, shoot, cast, use, block, run) | not ported (attack, cast and run rules are) |
+| Spells in battle | 75 of 77 handlers harnessed, not wired; the spell choosing screen not ported |
+| Battle messages, monster names and health colours on screen | not ported |
+| Party dead, fight won, what follows | partly harnessed (wipe check), screens not ported |
+
 ## Missing, in the order of rounds
 
 3. **The view's contents and the outdoor view**: pictures of the objects and monsters the loader places, their

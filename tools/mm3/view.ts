@@ -4,9 +4,10 @@
  * draw list at A4+0x21FE; `drawList` reads it back the way the blitter `R+0x2398` does. Verified under Unicorn
  * (rules_oracle/rules7.py, __tests__/walk.test.ts). The decision tables are generated (`view-tables.ts`).
  *
- * Not ported: monsters, objects, spell effects in the view and the outdoor view (their loops must be empty here).
+ * Objects are in `objects.ts`. Not ported: monsters, spell effects in the view and the outdoor view.
  */
 import { g, type Mem } from './rules-mem';
+import { objectLayer, objectsSeen, stepFrames, FAR, MID, NEAR, HERE, type Writer } from './objects';
 import { cellAt, wallAt, BLOCK, MAZE, W } from './walk';
 import { GROUND, MIDDLE, SAMPLES, WALLS_FAR, WALLS_NEAR, type Graph, type Item } from './view-tables';
 
@@ -45,12 +46,12 @@ function light(m: Mem, o: ViewOpts): void {
 }
 
 /** the list writer: `at` is the A4 displacement of the last word written */
-class List {
+class List implements Writer {
   private at = 0x2218;
   private readonly m: Mem; private readonly o: ViewOpts;
   constructor(m: Mem, o: ViewOpts) { this.m = m; this.o = o; }
   word(v: number) { this.at += 2; this.m.w16(g(this.at), v & 0xffff); }
-  private long(v: number) { this.at += 2; this.m.w32(g(this.at), v); this.at += 2; }
+  long(v: number) { this.at += 2; this.m.w32(g(this.at), v); this.at += 2; }
   sheet(d: number) { this.word(0xffff); this.long(this.m.r32(g(d))); }
   item(it: Item) {
     if ('sheet' in it) return this.sheet(it.sheet);
@@ -67,8 +68,9 @@ class List {
   }
 }
 
-/** `OV4+0x3314` with no monsters, objects or effects: animation counters, the sky and floor, the scenery, then the walls */
+/** `OV4+0x3314` without monsters or effects: animation counters, the sky and floor, the scenery, the walls and the objects between them */
 export function composeIndoor(m: Mem, o: ViewOpts = {}): void {
+  stepFrames(m);
   for (let i = 0; i < 8; i++) m.w8(g(0x333a + i), u8(m, 0x21e8 + i) - 1);
   const count = (d: number, n: number) => m.w8(g(d), ((u8(m, d) + 1) & 0xff) % n);
   count(-0x332b, 18); count(-0x332a, 18); count(-0x3329, 18); count(-0x3303, 3);
@@ -79,18 +81,23 @@ export function composeIndoor(m: Mem, o: ViewOpts = {}): void {
   m.w32(g(0x220e), m.r32(g(SHEET.wall4)));
   const list = new List(m, o);
   list.run(GROUND);
+  objectLayer(m, list, FAR);
   list.sheet(SHEET.wall3);
   list.run(MIDDLE);
+  objectLayer(m, list, MID);
   list.sheet(SHEET.wall2);
   list.run(WALLS_FAR);
+  objectLayer(m, list, NEAR);
   list.sheet(SHEET.wall1);
   list.run(WALLS_NEAR);
+  objectLayer(m, list, [HERE]);
   list.word(0xffff); list.word(0); list.word(0);
 }
 
 /** one redraw of an indoor view */
 export function redrawIndoor(m: Mem, o: ViewOpts = {}): void {
   sampleView(m, o);
+  objectsSeen(m);
   composeIndoor(m, o);
 }
 

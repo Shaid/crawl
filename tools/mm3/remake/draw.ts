@@ -20,14 +20,16 @@ function file(sheets: SheetsJson, name: string): Uint8Array | null {
 }
 
 /** which extracted file stands behind a sheet of the list */
-export function sheetName(mark: number, v: Pick<Mm3View, 'series' | 'night'>): string | null {
+export function sheetName(mark: number, v: Pick<Mm3View, 'series' | 'night' | 'pictures'>): string | null {
+  const object = [0, 1, 2, 3, 4].find(i => sheetMark(0xc4a + 4 * i) === mark);
+  if (object !== undefined) return v.pictures[object] || null;
   if (mark === sheetMark(SHEET.sky)) return v.night ? 'night.vga' : 'day.vga';
   const n = [SHEET.wall1, SHEET.wall2, SHEET.wall3, SHEET.wall4].findIndex(s => sheetMark(s) === mark);
   return n < 0 ? null : `${v.series}wl${n + 1}.vga`;
 }
 
 /** paint the list; returns the items that named no picture */
-export function paintView(screen: Uint8Array, sheets: SheetsJson, v: Pick<Mm3View, 'series' | 'night' | 'draws'>): Draw[] {
+export function paintView(screen: Uint8Array, sheets: SheetsJson, v: Pick<Mm3View, 'series' | 'night' | 'draws' | 'pictures'>): Draw[] {
   const missed: Draw[] = [], data = bytesOf(sheets.tables);
   // an item with flag bit 7 after a second run of the same file draws the cell prepared before it
   let sheet = 0, same = false, last: Cell | null = null;
