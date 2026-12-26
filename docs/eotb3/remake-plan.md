@@ -5,7 +5,7 @@ own verified TypeScript VM (`docs/remake-architecture.md`, "Engine script byteco
 runtime functions in TypeScript, an offline export of every resource, and the shell. No rule is ported one by one, and
 no interpreter of machine code runs in play.
 
-## Where it stands (round 6, 2026-12-27)
+## Where it stands (round 7, 2026-12-27)
 
 | Piece | State | Grade |
 |---|---|---|
@@ -25,7 +25,9 @@ no interpreter of machine code runs in play.
 | Old shell saves | a save from before the sound says so once | code |
 | Party creation: rules (`remake/chargen.ts`, `maker.ts`) | menu lines, dice, rolls, hit-point bounds, gear, armour class, first spells, the party file's read part | harness (`chargen_oracle/chargen.py`); order of calls code; screens open |
 | Party file natives (`remake/transfer.ts`) | the game reads `CREATE.SAV` and builds the four | harness (150 made-up files, 9,000 calls) |
-| Music (`load_music`, `play_sequence`), introduction, the maker's screens, EOB2 transfer as a choice | | open |
+| The maker's screens (`remake/maker-draw.ts`, `maker-flow.ts`) | behind the menu's third line; four made by mouse and keys, into the game, walking, both kinds of save and restore | drawing calls harness; order, clicks and keys code; seen in a headless browser |
+| EOB2 party take-over (menu's fourth line) | the user's EOB2 save, copied at export, goes through the game's own screens | run; members not compared |
+| Music (`load_music`, `play_sequence`), introduction | | open |
 
 Census of the 376 class objects (`npx tsx tools/eotb3/remake/census.ts`): 1,154 handlers, 73,823 reachable
 instructions, no decode failure, 83 of 88 opcodes used (LADA, SADA, LEAA, LXDA, BRK are not), 118 runtime functions
@@ -75,6 +77,21 @@ called.
   opens `CHARGEN\CREATE.SAV` and builds the party.
 - Checked beside the harness: our armour class for the four members of the shipped `CREATE.SAV` equals the stored one.
 - Left: the screens (race, class, alignment, portrait, name, ability editor), then the menu's third line leads to them.
+
+**Screens and order (round 7, 2026-12-27).** `maker-draw.ts` lists the program's own drawing calls; its routines equal
+`CHGEN.EXE`'s on made-up tables and members (`chargen_oracle/screens.py`: buttons, boxes, names, sheet, stars, prompt,
+the three lists, the face row, the ability editor, the view of a made member; drawing calls and the bytes written, not
+pixels). The screens are the unit EOB2 has, at other addresses; the faces differ (39 male and 26 female through two
+tables, no face is taken twice over, portraits from `CHARPICS.BMP`). The program's quirk is kept: up from the first
+field of the editor lands on the second. `maker-flow.ts` has the order of screens, clicks and keys (code grade, read at
+6000:0688, 03bc, 0db6, 0ec6); ours are Escape back to the menu from the first screen, the name line, the mark that the
+keys move, and going back with Escape or the right button. The maker runs in the program's place and its state is in
+the save (the changed bytes of its data segment). The game's text window used for the lists is window 2 (code).
+
+**Taking over a party.** The export copies the user's `data/eotb2/dosvga/EOBDATA0.SAV`, if present, to the engine's
+`TRANSFER.SAV`; the menu's fourth line then does the rest through the party-file natives. Run with a made-up file (test)
+and once with the user's (counts only).
+
 
 ## Decisions
 

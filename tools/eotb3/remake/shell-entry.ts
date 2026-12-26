@@ -15,9 +15,9 @@ export const eotb3Entry: EngineEntry = {
     return makeEotb3Engine(j ? parsePack(j) : null);
   },
   hints: {
-    help: 'Play with the mouse, as on DOS. The second line of the menu lists the saved games; the first is the ready-made party. Sound effects only: no music, no introduction, no party creation yet.',
+    help: 'Play with the mouse, as on DOS. The second line of the menu lists the saved games; the first is the ready-made party. The third line makes a party of your own (Escape on its first screen goes back); the fourth takes over your saved party of the second game, if the export found one. Sound effects only: no music, no introduction.',
     describeEvent: (e: Eotb3Event) => (e.type === 'note' ? e.text : e.type === 'missing' ? `(not yet in the remake: ${e.name})`
-      : e.type === 'error' ? `The game's program stopped: ${e.text}` : '(another program was asked for; the game starts again)'),
+      : e.type === 'error' ? `The game's program stopped: ${e.text}` : /chgen/i.test(e.name) ? 'The character maker.' : '(another program was asked for; the game starts again)'),
     viewFactory: eotb3View,
   },
 };

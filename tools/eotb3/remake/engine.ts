@@ -10,6 +10,9 @@ import { moveMouse, pressKey, setButton, tick, type Mouse } from './input.ts';
 import { screenFunctions, type Pointer, type Screen } from './runtime-gfx.ts';
 import type { World } from './pack.ts';
 import type { EventState } from './events.ts';
+import { DS } from './chargen.ts';
+import { makerInput, makerScreen, openMaker, restoreMaker, saveMaker, type Making, type SavedMaking } from './maker-flow.ts';
+import { drawMaker } from './maker-render.ts';
 
 export type Eotb3Cmd =
   | { kind: 'mouse'; x: number; y: number; button?: 'left' | 'right'; down?: boolean }
@@ -32,12 +35,16 @@ export interface State extends Screen {
   /** functions already reported */
   told: Set<string>;
   stopped: string | null;
+  /** the character maker while it runs; the game's program waits behind it */
+  making: Making | null;
 }
 
 export interface Eotb3View {
   /** 320x200 colour numbers and the 768 palette bytes (6 bits each), the pointer already on top */
   pixels: Uint8Array;
   dac: Uint8Array;
+  /** the character maker is up; it draws no pointer, so the page shows its own */
+  maker: boolean;
   missing: [string, number][];
   stopped: string | null;
   /** how often the game has saved, and the files of its saved games as they are now */
@@ -62,8 +69,8 @@ function makeHost(world: World, screen: Screen, from?: Host): Host {
 }
 
 /**
- * Run until the program waits. `launch` replaces it by another program; the introduction and the character maker are
- * programs of their own which the remake does not have, so the game is started again, as DOS would after them.
+ * Run until the program waits. `launch` replaces it by another program. The character maker is our port of it, run in
+ * the program's place; the introduction the remake does not have, so the game is started again, as DOS would after it.
  */
 function pump(s: State, events: Eotb3Event[]): void {
   if (s.stopped) return;
@@ -75,7 +82,7 @@ function pump(s: State, events: Eotb3Event[]): void {
       if (!s.host.launched && !ended) break;
       const args = ended ? ['exit'] : s.host.launched!.filter(a => a);
       events.push({ type: 'program', name: args.join(' ') });
-      if (args.some(a => /chgen/i.test(a))) events.push({ type: 'note', text: 'Making a new party is not in the remake yet: the ready-made party can be played.' });
+      if (args.some(a => /chgen/i.test(a))) { s.making = openMaker(s.world.maker, s.host.rng); return; }
       if (restarts >= 3) throw new Error('the program keeps replacing itself');
       s.gfx = new Gfx(s.world.res, s.world.codes, newGfx());
       s.host = makeHost(s.world, s, s.host);
@@ -95,7 +102,7 @@ function pump(s: State, events: Eotb3Event[]): void {
 
 function fresh(world: World, seed: number): State {
   const s = {
-    world, ticks: 0, silentSave: false, sound: newSound(), res: world.res, told: new Set<string>(), stopped: null,
+    world, ticks: 0, silentSave: false, sound: newSound(), res: world.res, told: new Set<string>(), stopped: null, making: null,
     gfx: new Gfx(world.res, world.codes), mouse: { x: 160, y: 100, left: false, right: false } as Mouse,
     pointer: { table: -1, number: 0, hx: 0, hy: 0, hidden: 0 } as Pointer,
   } as unknown as State;
@@ -120,6 +127,7 @@ interface Saved {
   missing: [string, number][];
   directory: Uint8Array;
   sound?: SoundState;
+  making?: SavedMaking;
 }
 
 /** bytes as (run length, value) pairs, in base64: pictures and level files are mostly runs */
@@ -177,6 +185,25 @@ export function startWithParty(s: State, file: Uint8Array): Eotb3Event[] {
   return events;
 }
 
+/** one command while the maker is up: keys and button presses are its own, the pointer only moves */
+function making(s: State, c: Eotb3Cmd, events: Eotb3Event[]): void {
+  const m = s.making!;
+  if (c.kind === 'mouse') {
+    Object.assign(s.mouse, { x: c.x, y: c.y, left: false, right: false });
+    if (!c.button || !c.down) return;
+  } else if (c.kind !== 'key') return;
+  const done = makerInput(m, c.kind === 'key' ? { key: c.code } : { press: [c.x, c.y], right: c.button === 'right' });
+  if (!done) return;
+  s.host.rng = m.g.u32(DS.seed) || 1;
+  s.making = null;
+  if (done === 'quit') {
+    // the word CHGEN leaves when no party is made: the game goes to its menu
+    s.host.memory.set(1264, 0x494e5452);
+    s.host.launched = ['sop.exe'];
+    pump(s, events);
+  } else events.push(...startWithParty(s, done.file));
+}
+
 export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3Cmd, Eotb3Event, Eotb3View> {
   return {
     id: 'eotb3',
@@ -201,33 +228,37 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
       }
       for (const c of cmds) {
         if (s.stopped) break;
-        if (c.kind === 'key') pressKey(s.host.events, c.code);
-        else if (c.kind === 'disk') {
+        if (c.kind === 'disk') {
           for (const [n, b] of Object.entries(c.files)) s.host.disk.set(n, unpack(b));
           continue;
-        } else {
+        }
+        if (s.making) { making(s, c, events); continue; }        // the program is not run while the maker is up
+        if (c.kind === 'key') pressKey(s.host.events, c.code);
+        else {
           moveMouse(s.host.events, s.gfx, s.mouse, c.x, c.y);
           if (c.button) setButton(s.host.events, s.gfx, s.mouse, c.button, !!c.down);
         }
         pump(s, events);
       }
-      if (!s.stopped) { tick(s.host.events, ++s.ticks); pump(s, events); }
+      if (s.making) s.ticks++;                                   // the game's program and its timer wait
+      else if (!s.stopped) { tick(s.host.events, ++s.ticks); pump(s, events); }
       return events;
     },
     view(s) {
-      const screen = s.gfx.s.windows[0]!.pixels.slice();
+      const art = s.world.makerArt;
+      const screen = s.making ? drawMaker(art, s.world.maker, makerScreen(s.making), s.ticks >> 2) : s.gfx.s.windows[0]!.pixels.slice();
       const p = s.pointer;
-      if (p.table >= 0 && p.hidden <= 0) s.gfx.drawPointer(screen, p.table, p.number, s.mouse.x - p.hx, s.mouse.y - p.hy);
+      if (!s.making && p.table >= 0 && p.hidden <= 0) s.gfx.drawPointer(screen, p.table, p.number, s.mouse.x - p.hx, s.mouse.y - p.hy);
       const disk = (): Record<string, string> => Object.fromEntries([...s.host.disk]
         .filter(([n, b]) => /\.(BIN|DIR)$/.test(n) && !same(b, s.world.saves.get(n))).map(([n, b]) => [n, pack(b)]));
-      return { pixels: screen, dac: s.gfx.s.dac, missing: [...s.host.missing], stopped: s.stopped, saved: s.host.saved, disk, sounds: s.sound.played, sample: s.world.res };
+      return { pixels: screen, maker: !!s.making, dac: s.making ? art.palette : s.gfx.s.dac, missing: [...s.host.missing], stopped: s.stopped, saved: s.host.saved, disk, sounds: s.sound.played, sample: s.world.res };
     },
     save(s) {
       const objects: Saved['objects'] = [];
       for (let i = 0; i < SLOTS; i++) if (s.host.sys.classOf(i) !== -1) objects.push([i, s.host.sys.classOf(i), s.host.sys.staticsOf(i)!]);
       const saved: Saved = {
         version: 2, vm: s.host.sys.vm.snapshot(), objects, events: s.host.events.s, gfx: s.gfx.s, disk: [...s.host.disk].filter(([n, b]) => !same(b, s.world.saves.get(n))), memory: [...s.host.memory],
-        sound: s.sound, rng: s.host.rng, mouse: s.mouse, pointer: s.pointer, ticks: s.ticks, missing: [...s.host.missing], directory: s.host.directory,
+        making: s.making ? saveMaker(s.world.maker, s.making) : undefined, sound: s.sound, rng: s.host.rng, mouse: s.mouse, pointer: s.pointer, ticks: s.ticks, missing: [...s.host.missing], directory: s.host.directory,
       };
       return new TextEncoder().encode(JSON.stringify(saved, replacer));
     },
@@ -247,6 +278,7 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
       if (d.sound) s.sound = d.sound; else s.silentSave = true;
       s.host.events.s = d.events;
       s.host.sys.vm.load(d.vm);
+      if (d.making) s.making = restoreMaker(w.maker, d.making);
       Object.assign(s, { mouse: d.mouse, pointer: d.pointer, ticks: d.ticks });
       return s;
     },
@@ -256,7 +288,8 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
       { area: 'windows, pictures, palette, text', grade: 'harness' },
       { area: 'objects, level files, grid steps, input', grade: 'code' },
       { area: 'sound effects', grade: 'harness' },
-      { area: 'music, party creation, introduction', grade: 'open' },
+      { area: 'party creation (screens and rules; order of steps)', grade: 'code' },
+      { area: 'music, introduction', grade: 'open' },
     ],
   };
 }

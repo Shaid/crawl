@@ -37,6 +37,7 @@ export function eotb3View(ctx: ViewContext): ViewSurface {
         image.data[4 * i + 3] = 255;
       }
       g.putImageData(image, 0, 0);
+      ctx.canvas.style.cursor = v.maker ? 'default' : 'none';   // the maker draws no pointer of its own
       if (saved >= 0 && v.saved !== saved) {
         try { ctx.store?.set('disk', JSON.stringify(v.disk())); } catch { ctx.setStatus('no room to keep the saved game beyond this visit'); }
       }
