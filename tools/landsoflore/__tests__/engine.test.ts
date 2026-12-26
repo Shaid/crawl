@@ -11,6 +11,7 @@ import { loadAssets } from '../remake/level-data.ts';
 const ROOT = join(import.meta.dirname, '../../..');
 const EXE = join(ROOT, 'data/landsoflore/dosvga/MAIN.EXE');
 const LEVELS = join(ROOT, 'public/assets/landsoflore/dosvga/engine/levels.json');
+import { startGoods } from '../party.ts';
 
 describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine', () => {
   const setup = async () => {
@@ -39,6 +40,55 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     engine.step(s, [{ kind: 'turn', dir: 'right' }]);
     expect(facing()).toBe((was + 1) & 3);
     expect(s.held).not.toBeNull();
+  });
+
+  it('a step ends a conversation left on the screen, and leaves a bare scene byte to the scripts', async () => {
+    const { engine, world } = await setup();
+    // the byte with the conversation's bit, and the byte alone with the bit a level script keeps of its own
+    for (const [quiet, byte, after] of [[3, 0, 0], [1, 1, 1]] as const) {
+      const s = engine.newGame(world, 5) as LolState;
+      engine.step(s, [{ kind: 'champion', n: 0 }]);
+      // past the opening square: its scripts have their own say
+      const b = Array.from({ length: 0x400 }, (_, i) => i).find(i => [0, 1, 2, 3].every(x => !s.g.wall(i, x)) && s.g.passable(s.g.newBlock(i, 0), 0) && !s.g.u8(0x8208 + 10 * i))!;
+      s.g.w16(0x7fd0, b); s.g.w16(0x7fdf, 0); s.g.w16(0x7fd2, ((b & 31) << 8) | 0x80); s.g.w16(0x7fd4, ((b >> 5) << 8) | 0x80);
+      s.script = { code: new Uint8Array(0), order: [], text: new Uint8Array(0) };
+      s.g.fs[0x44] = 1; s.g.w16(0x7fd6, quiet);
+      engine.step(s, [{ kind: 'move', dir: 'forward' }]);
+      expect(s.g.u16(0x7fd0)).not.toBe(b);
+      expect([s.g.fs[0x44], s.g.u16(0x7fd6)]).toEqual([byte, after]);
+    }
+  });
+
+  it('a script that asks whether a voice is still playing is told no', async () => {
+    const { engine, world } = await setup();
+    for (const [ask, answer] of [[-2, 0], [-1, 1]] as const) {
+      const s = engine.newGame(world, 5) as LolState;
+      engine.step(s, [{ kind: 'champion', n: 0 }]);
+      const b = Array.from({ length: 0x400 }, (_, i) => i).find(i => [0, 1, 2, 3].every(x => !s.g.wall(i, x)) && s.g.passable(s.g.newBlock(i, 0), 0) && !s.g.u8(0x8208 + 10 * i))!;
+      s.g.w16(0x7fd0, b); s.g.w16(0x7fdf, 0); s.g.w16(0x7fd2, ((b & 31) << 8) | 0x80); s.g.w16(0x7fd4, ((b >> 5) << 8) | 0x80);
+      s.g.fs[0x44] = 0; s.g.w16(0x7fd6, 0);
+      // made up: push the question, call 187, hand its answer to the flag function as flag 1000's value, return
+      const words = [0x0001, 0x4300 | (ask & 0xff), 0x4ebb, 0x4c01, 0x4200, 0x2300, 1000, 0x4e07, 0x4c02, 0x4801];
+      const order = new Array<number>(0x400).fill(0xffff);
+      order[s.g.newBlock(b, 0)] = 0;
+      s.script = { code: Uint8Array.from(words.flatMap(w => [w >> 8, w & 0xff])), order, text: new Uint8Array(0) };
+      const flag = () => (s.g.u16(0x804c + 2 * (1000 >> 4)) >> (1000 & 15)) & 1;
+      s.g.w16(0x804c + 2 * (1000 >> 4), answer ? 0 : 1 << (1000 & 15));
+      engine.step(s, [{ kind: 'move', dir: 'forward' }]);
+      expect(flag()).toBe(answer);
+    }
+  });
+
+  it('a new game has the program’s purse and carried things', async () => {
+    const { engine, world } = await setup();
+    const s = engine.newGame(world, 9) as LolState, goods = startGoods(world.exe);
+    expect(s.g.u16(0x81e0)).toBe(goods.money);
+    expect(goods.money).toBeGreaterThan(0);
+    const kinds = Array.from({ length: 3 }, (_, i) => s.g.f16(0x1cfd + 16 * s.g.u16(0x7fe6 + 2 * i) + 0x0c));
+    expect(kinds).toEqual(goods.kinds);
+    expect(new Set(kinds).size).toBe(3);
+    const t = engine.restore(world, engine.save(s));
+    expect([t.g.u16(0x81e0), t.g.u16(0x81e2), t.g.u16(0x7fe6)]).toEqual([goods.money, goods.word, s.g.u16(0x7fe6)]);
   });
 
   it('walks on level 1 and a save goes on as the game does', async () => {

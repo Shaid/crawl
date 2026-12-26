@@ -92,15 +92,15 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore play fra
     const item = makeItem(s.g, 5);
     s.g.w16(HAND, item);
     const click = (i: number) => engine.step(s, [{ kind: 'click', at: { x: areas[i]!.x + 3, y: areas[i]!.y + 3 } }]);
-    click(2);
-    expect([s.g.u16(HAND), s.g.u16(ROW + 4)]).toEqual([0, item]);
-    expect((engine.view(s) as LolView).row[2]!.icon).toBeGreaterThan(0);
+    click(4);                                          // (the first three hold the new game's things)
+    expect([s.g.u16(HAND), s.g.u16(ROW + 8)]).toEqual([0, item]);
+    expect((engine.view(s) as LolView).row[4]!.icon).toBeGreaterThan(0);
     // the right arrow moves the row one on, so the thing stands one place further left
     click(10);
-    expect((engine.view(s) as LolView).row[1]!.icon).toBeGreaterThan(0);
+    expect((engine.view(s) as LolView).row[3]!.icon).toBeGreaterThan(0);
     const t = engine.restore(world, engine.save(s)) as LolState;
     expect((engine.view(t) as LolView).row).toEqual((engine.view(s) as LolView).row);
-    click(1);
+    click(3);
     expect(s.g.u16(HAND)).toBe(item);
     expect((engine.view(s) as LolView).hand).toBeGreaterThan(0);
     expect((engine.view(engine.restore(world, engine.save(s))) as LolView).hand).toBe((engine.view(s) as LolView).hand);
@@ -140,9 +140,9 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore play fra
     };
     expect(lying().flatMap(onSquare)).not.toContain(item);
     const areas = rowButtons(world.exe);
-    const row = () => click(areas[0]!.x + 3, areas[0]!.y + 3);
+    const row = () => click(areas[4]!.x + 3, areas[4]!.y + 3);     // a free place
     row();
-    expect([s.g.u16(HAND), s.g.u16(ROW)]).toEqual([0, item]);
+    expect([s.g.u16(HAND), s.g.u16(ROW + 8)]).toEqual([0, item]);
     row();
     expect(s.g.u16(HAND)).toBe(item);
     // the lower left quarter of the view: the party's own square

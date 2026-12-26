@@ -225,6 +225,10 @@ describe.skipIf(!existsSync(EXE) || !existsSync(PLAY))('a fight from a state of 
   it('equals the program blow for blow', () => {
     const exe = readFileSync(EXE), worlds = JSON.parse(gunzipSync(readFileSync(PLAY)).toString()) as World[];
     expect(worlds.map((w, i) => [i, play(exe, w, undefined, true, true)]).filter(([, n]) => n! >= 0).slice(0, 8)).toEqual([]);
+    // null control: another word of the second generator must show
+    const twisted = worlds.filter(w => play(exe, w, g => { g.ds[0x3e0d] ^= 0x10; }, true, true) >= 0).length;
+    console.log('control differs in', twisted);
+    expect(twisted).toBeGreaterThan(worlds.length / 2);
     const at = (w: World, o: number) => { const { fs } = loadSegments(exe); for (const [seg, ofs, h] of [...w.i, ...w.s.flatMap(x => x.w)]) if (seg === 'fs') fs.set(hex(h), ofs); return fs[o]! | (fs[o + 1]! << 8); };
     const lost = worlds.filter(w => w.s.at(-1)!.lost).length, hp = worlds.map(w => at(w, 0x362d + 0x39));
     const dealt = worlds.map(w => {

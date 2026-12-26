@@ -25,7 +25,7 @@ import { newCompass, swingCompass, type Compass, type CompassOp } from '../compa
 import { chosenSpell, closeList, itemFunction, learnSpell, magicButton, newList, pickMember, pickNone, spellTable, strengthButton, within, type MagicHost, type Spell } from '../magic.ts';
 import { healTables, healTint, wsaHead, type PicCall } from '../spell-picture.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
-import { addMember, removeMember, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
+import { addMember, removeMember, startGoods, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
 import { backdrop, classFromImage, drawPage, drawSlot, memberField, PLACES, setMemberField, slotClick, type PageOp } from '../invpage.ts';
 import { MONEY, pay, PILES, price, receive, rowFull, swapFromRow } from '../money.ts';
 import { clickPlace, deleteHand, drawRow, HAND, itemIcon, itemProperty, kindOf, makeInHand, ROW, scrollRow, setHand, useOnMember, type HandHost, type RowOp } from '../inventory.ts';
@@ -536,6 +536,15 @@ const partyName = (s: LolState): Uint8Array => champions(s.world.exe)[Math.max(0
 /** the template numbers of the four champions, in the order of the list (`2d2c` +0x1470: code) */
 const CHAMPION_IDS = [-9, -1, -8, -5];
 
+/** `2d2c:135f` (code): the starting money, three things in the first places of the carried row, and the eight words of
+ *  variable 6. The numbers are read from the program, not written here */
+function newGoods(s: LolState): void {
+  const g = s.g, goods = startGoods(s.world.exe);
+  receive(g, goods.money);
+  goods.kinds.forEach((kind, i) => g.w16(ROW + 2 * i, makeItem(g, kind)));
+  for (let i = 0; i < 8; i++) g.w16(0x81e2 + 2 * i, goods.word);
+}
+
 /** the chosen champion joins, as the program's new game has it */
 const spellCache = new WeakMap<Uint8Array, Spell[]>();
 const spellsOf = (exe: Uint8Array) => spellCache.get(exe) ?? spellCache.set(exe, spellTable(exe)).get(exe)!;
@@ -983,8 +992,9 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
   // somebody's words (code; who is shown speaking is not worked out)
   if (k === 130) { say(s.g, s.world.text, s.talk, getString(s.g, s.world.text, s.level, e.arg(2)), []); return 1; }
   if (k === 112) return useUp(s.g, e.arg(0), floor(s));
-  // a recorded voice: the remake plays none, so one asked about is never still playing
-  if (k === 187) return e.arg(0) === 0xffff ? 0 : 1;
+  // a recorded voice (`0fbe:33b5`, code): -2 asks whether one is playing, and here none ever is; -1 stops it and
+  // answers 1. Scripts wait in a loop on the question, so the wrong answer to it freezes them
+  if (k === 187) return e.arg(0) === 0xfffe ? 0 : 1;
   if (k === 15) return makeItem(s.g, e.arg(0), e.arg(1), e.arg(2));
   if (k === 73) return makeInHand(s.g, e.arg(0), e.arg(1), hand(s));
   if (k === 18) return itemProperty(s.g, e.arg(0), e.arg(1), hand(s));
@@ -1038,9 +1048,11 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     newGame(world, seed, opts) {
       const s = makeState(world), o = (opts ?? {}) as { level?: number };
       s.g.w16(L.seed, seed); s.g.w16(L.seed + 2, seed >>> 16);
-      // the program's new game (2d2c:135f, code): the party flags, then level 1; the level's set-up places the party
+      // the program's new game (2d2c:135f, code): the party flags, the purse, the things the party starts with, the
+      // words of variable 6, then level 1; the level's set-up places the party
       clearItems(s.g);
       s.g.w16(0x7fda, s.g.u16(0x7fda) | 0x1b);
+      newGoods(s);
       if ((o.level ?? 1) === 1) enter(s, 1);
       else jump(s, o.level!);
       if (!s.g.u16(L.party)) {
@@ -1140,7 +1152,10 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
             else s.g.turn(c.dir, BUTTON);
             if (!s.held && !s.talk.pages.length && s.g.fs[SCENE]) {
               s.tim.pics = {}; s.tim.parts = [];                  // the program draws the view over them
-              if (s.g.u16(L.party) !== at) scene(s, false);       // left the square: the scene ends (ours)
+              // a conversation no script ended ends when the party leaves the square (ours). The byte alone (function
+              // 154) is the scripts' to clear: ending it here would zero DS:7fd6, and the script that then unlocks
+              // the controls would find its bit gone
+              if (s.g.u16(L.party) !== at && s.g.u16(0x7fd6) & 2) scene(s, false);
             }
           } else if (c.kind === 'more' || c.kind === 'answer' || c.kind === 'select' || c.kind === 'champion') continue;
           else if (c.kind === 'move') s.g.step(c.dir, BUTTON);

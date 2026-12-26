@@ -16,6 +16,7 @@ hit points, falling, the special effects), with the members' timed effects (`0bb
 for a lost party (`2cf4` +0x01ba) after each run. One change to the program: `0a21:06fd`'s bar animation, which waits
 for a timer interrupt, is jumped over (the test for a conversation at +0x07b3 is made to succeed always).
 """
+import os
 import random
 import gzip
 import json
@@ -469,7 +470,7 @@ def main():
             e.uc.mem_write(BUF * 16 + 0x5000, struct.pack('<6H', 0, 7, 0, 0, 32, 32))
             start = [p for p in e.inputs if p[0] != 'buf']
         steps, first, waiting, walled = [], rnd.randrange(2), False, None
-        for t in range(420 if start_file else 48 if fights else 24):
+        for t in range(int(os.environ.get("STEPS", 420)) if start_file else 48 if fights else 24):
             e.inputs, e.drawn = [], []
             if t and not start_file and rnd.random() < 0.2:
                 dx, dy = rnd.choice([(1, 0), (-1, 0), (0, 1), (0, -1)])

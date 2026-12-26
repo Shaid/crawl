@@ -159,6 +159,23 @@ round for two or three; (3) one shared routine for the flying pictures, after wh
   It loops at a way that sends the party back unless told (`GUARD`): teach it that first. A run of about 3,000
   actions takes 3 to 5 minutes; over that it can end with no output.
 
+## Round 23: through level 3 and back
+
+- A player bot reaches the level 3 event and goes on to the companion joining on level 1, from a new game, by the
+  engine's commands, with three debug aids: health (and a fallen champion) restored before every command, magic
+  refilled, and the purse topped up once where the way asks for money. 15 of 15 runs (champion 0, 2, 3: seeds 1 to 3;
+  champion 1: seeds 1 to 6), about 3,000 commands each. The bot also knows from the level scripts where the events
+  are and in what order to visit them; a player does not.
+- Without aids: 0 of 12. All 12 reach the level 3 event and fall on the way on; 12 more that step away from monsters
+  instead of fighting fall too.
+- Fixed: game-rules § 4.16. The last comparison of a level 3 fight with the program is there too.
+- The bot and its tools: `build/lol-remake/r23/` (`bot.ts`; `AID=1` health, `AID=2` also magic, `PURSE=1`, `START=`
+  resumes a checkpoint `cp-<tag>-g<n>`, `SECONDS=` ends a run cleanly; `batch2.sh`). A run takes seconds now (it no
+  longer draws the view to see what waits).
+- Not done: the next spell the scripts teach; unaided play with better tactics (rest before the walk back, more than
+  one way of taking a corridor).
+
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size

@@ -21,6 +21,21 @@ export interface PartyTables {
   icons: Uint8Array;
 }
 
+/** where the program's new game (`2d2c:135f`) holds its numbers, as file offsets of the instructions: the push of the
+ *  starting money, the three pushes of the kinds of the things carried, and the load of the word of variable 6 */
+const NEW_MONEY = 0x47246, NEW_KINDS = [0x47254, 0x47265, 0x47276], NEW_WORD = 0x472f5;
+
+/** the numbers of a new game, read from the program's instructions; an instruction not found where expected throws */
+export function startGoods(exe: Uint8Array): { money: number; kinds: number[]; word: number } {
+  const need = (at: number, opcode: number[]) => {
+    if (!opcode.every((b, i) => exe[at + i] === b)) throw new Error('the new game of this MAIN.EXE is not laid out as known');
+    return at + opcode.length;
+  };
+  const u16 = (at: number) => exe[at]! | (exe[at + 1]! << 8);
+  const money = exe[need(NEW_MONEY, [0x66, 0x6a])]!;
+  return { money, kinds: NEW_KINDS.map(at => u16(need(at, [0x68]))), word: u16(need(NEW_WORD, [0xb8])) };
+}
+
 export function partyTables(exe: Uint8Array): PartyTables {
   const at = (s: number) => HEADER + s * 16;
   return { templates: exe.slice(at(TEMPLATES), at(TEMPLATES) + 9 * RECORD), icons: exe.slice(at(CLASSES) + 0x4d, at(CLASSES) + 0x4d + 0x100) };

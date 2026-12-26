@@ -43,7 +43,12 @@ bytes and a bonus; this program takes words). No other EOB routine was run here.
 
 **New game** (2d2c:135f, code): the party flags get bits 0x1b, the level byte DS:7fe5 is 1 and the level change below
 runs. The party block was cleared at program start, so **the square and direction come from the data**: function 1 of
-`LEVEL1.INI`, which runs on a first visit, sets them with script function 48. No square is written by the program.
+`LEVEL1.INI`, which runs on a first visit, sets them with script function 48. No square is written by the program. Before the
+level the same routine (**code**) receives the starting money (`2d0e:01e7`), makes three things with `07bc:012d` and
+writes them into the first three places of the carried row, clears the spell list to the one first spell, and sets the
+eight words of variable 6. The remake reads those numbers from the program's instructions (`startGoods`, which throws
+if the instructions are not where expected); it had left the money and the things out until round 23. The settings
+bytes the routine also writes (DS:81fd to 8201) are not applied.
 
 **Level change** (2d2c:11d6, code): the `.WLL` table (with its decoration set), then `LEVELn.INI` function 0 and, if the
 level has not been visited (bit mask DS:81f9), function 1; a visited level's stored state is brought back
@@ -570,6 +575,30 @@ Level 22 loads its walls from one archive holding two numbered sets (`YVEL1`, `Y
 without a number and left the level out. Its 588 sampled views draw with the same calls as the program
 (`view-census.ts 7`, `view_levels.py 22`; null control 0 equal). Switching to the second set in play is not ported.
 
+### 4.16 Playing through level 3 (2026-12-27, round 23)
+
+Three faults of the remake, found by playing by commands from a new game:
+
+- **A scene byte without a conversation.** Script functions 154 and 155 set and clear the far byte 0x44 alone. The
+  remake ended "a scene left on the screen" whenever the party stepped off the square, which zeroes DS:7fd6 as
+  function 82 does; a level script keeps a bit of its own there (variable 8) while the controls are locked, found it
+  gone and never unlocked them. The remake now does this only when the conversation's bit (2) is set. That the
+  program's movement leaves both alone is **code** (§ 4.14). Test with a null control.
+- **Function 187** (`0fbe:33b5`, **code**): argument -2 asks whether a recorded line is playing, -1 stops it and answers
+  1. The stand-in had them the wrong way round, and a script that waits in a loop for the line to end did not end. No
+  voice is played, so the answer to the question is 0. Test with a null control.
+- **New game:** money and carried things (§ 3).
+
+**A fight from play, again.** A state on level 3 with one champion was laid over the program (`turns.py start`,
+`STEPS=` for a longer run): 100 runs of 420 steps and 30 runs of 1,600 steps, the port equal in every step
+(41,920 and 40,010 runs of the schedule; the null control differs in 30 of 30). The champion fell in 2 of the 100 and
+9 of the 30. The party stands and strikes in this schedule and does not move; play with movement was not compared.
+The things such monsters take in a blow (§ 4.9, effect 1) are the program's rule.
+
+**Not in yet, and met here:** most ranged attacks. The engine says so when one is made, so the level is easier in the
+remake than it would be with them.
+
+
 ## 5. Clocks
 
 The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are
@@ -701,7 +730,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 136 | `0fbe:2922` | 21 | 0 | - | open |
 | 141 | `2d5f:00a2` | 21 | 0 | - | open |
 | 46 | `0fbe:0d8c` | 20 | 0 | set one of the level's 16 global words | harness, ported |
-| 187 | `0fbe:33b5` | 9 | 11 | speak a recorded line, stop it, or ask whether one plays | code, stepped over |
+| 187 | `0fbe:33b5` | 9 | 11 | speak a recorded line, stop it, or ask whether one plays | code; no line is played, the two questions answered |
 | 110 | `0fbe:1f4e` | 19 | 0 | is the member of that number in the party | harness, ported |
 | 135 | `0fbe:28cc` | 19 | 0 | - | open |
 | 155 | `2d5f:00ca` | 18 | 0 | - | open |
