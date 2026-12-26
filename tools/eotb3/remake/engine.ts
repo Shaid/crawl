@@ -5,7 +5,7 @@
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine.ts';
 import { Gfx, newGfx, type GfxState } from './gfx.ts';
 import { Host } from './host.ts';
-import { newSound, type Played, type SoundState } from './sound.ts';
+import { newSound, stopMusic, type Played, type SoundState } from './sound.ts';
 import { moveMouse, pressKey, setButton, tick, type Mouse } from './input.ts';
 import { screenFunctions, type Pointer, type Screen } from './runtime-gfx.ts';
 import type { World } from './pack.ts';
@@ -53,6 +53,8 @@ export interface Eotb3View {
   /** the latest sound requests and the samples they name (unsigned 8-bit, 8000 Hz) */
   sounds: Played[];
   sample: (id: number) => Uint8Array;
+  /** the music that should be playing */
+  music?: { seq: number; id: number };
 }
 
 /** instructions one command may take before the machine is left to go on at the next one */
@@ -82,8 +84,12 @@ function pump(s: State, events: Eotb3Event[]): void {
       if (!s.host.launched && !ended) break;
       const args = ended ? ['exit'] : s.host.launched!.filter(a => a);
       events.push({ type: 'program', name: args.join(' ') });
+      stopMusic(s.sound);                                       // the program that played it has ended
       if (args.some(a => /chgen/i.test(a))) { s.making = openMaker(s.world.maker, s.host.rng); return; }
       if (restarts >= 3) throw new Error('the program keeps replacing itself');
+      // a program's start resets the mouse driver, which centres the pointer: the next place the shell gives is a move,
+      // so a line under a pointer that has not moved since the last program still takes a click
+      Object.assign(s.mouse, { x: 160, y: 100, left: false, right: false });
       s.gfx = new Gfx(s.world.res, s.world.codes, newGfx());
       s.host = makeHost(s.world, s, s.host);
       s.host.boot();
@@ -251,7 +257,7 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
       if (!s.making && p.table >= 0 && p.hidden <= 0) s.gfx.drawPointer(screen, p.table, p.number, s.mouse.x - p.hx, s.mouse.y - p.hy);
       const disk = (): Record<string, string> => Object.fromEntries([...s.host.disk]
         .filter(([n, b]) => /\.(BIN|DIR)$/.test(n) && !same(b, s.world.saves.get(n))).map(([n, b]) => [n, pack(b)]));
-      return { pixels: screen, maker: !!s.making, dac: s.making ? art.palette : s.gfx.s.dac, missing: [...s.host.missing], stopped: s.stopped, saved: s.host.saved, disk, sounds: s.sound.played, sample: s.world.res };
+      return { pixels: screen, maker: !!s.making, dac: s.making ? art.palette : s.gfx.s.dac, missing: [...s.host.missing], stopped: s.stopped, saved: s.host.saved, disk, sounds: s.sound.played, sample: s.world.res, music: s.sound.music };
     },
     save(s) {
       const objects: Saved['objects'] = [];
@@ -289,7 +295,8 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
       { area: 'objects, level files, grid steps, input', grade: 'code' },
       { area: 'sound effects', grade: 'harness' },
       { area: 'party creation (screens and rules; order of steps)', grade: 'code' },
-      { area: 'music, introduction', grade: 'open' },
+      { area: 'music (clips from the user\'s own driver, npm run eotb3:sound)', grade: 'code' },
+      { area: 'introduction', grade: 'open' },
     ],
   };
 }

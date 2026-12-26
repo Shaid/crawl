@@ -3,7 +3,7 @@ import type { Interpreter } from '../../aesop/vm.ts';
 import type { HostFn } from './host.ts';
 import type { Gfx } from './gfx.ts';
 import type { Mouse } from './input.ts';
-import { loadSoundBlock, setSoundStatus, soundEffect, type SoundState } from './sound.ts';
+import { loadSoundBlock, playSequence, setSoundStatus, soundEffect, stopMusic, type SoundState } from './sound.ts';
 
 export interface Pointer { table: number; number: number; hx: number; hy: number; hidden: number }
 export interface Screen { gfx: Gfx; mouse: Mouse; pointer: Pointer; sound: SoundState; ticks: number; res: (id: number) => Uint8Array }
@@ -57,8 +57,8 @@ export function screenFunctions(s: Screen): Record<string, HostFn> {
     // the screen is there from the start
     // the sound driver is there from the start too
     init_sound: none, shutdown_sound: none,
-    // the music is not played
-    load_music: none, unload_music: none,
+    // the music driver is there too; of play_sequence's three arguments the first is the AdLib one
+    load_music: none, unload_music: () => stopMusic(s.sound), play_sequence: (_h, [adlib]) => playSequence(s.sound, adlib!),
     set_sound_status: (_h, [on]) => setSoundStatus(s.sound, on!),
     load_sound_block: (_h, [first, , table], vm) => {
       const at = vm.resolveAddr(table!);

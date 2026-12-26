@@ -13,6 +13,8 @@ export interface SoundState {
   seq: number;
   /** the latest requests, for whoever plays them; `id` 0: every voice is stopped */
   played: Played[];
+  /** the music asked for last (`id` 0: none) */
+  music?: { seq: number; id: number };
 }
 export const SOUND_RATE = 8000;
 const VOICES = 4, KEPT = 16;
@@ -44,9 +46,19 @@ export function soundEffect(s: SoundState, n: number, now: number, length: (id: 
   }
 }
 
+/** play_sequence (0x1a1e0): the AdLib sequence takes the place of the one before, unless sound is off */
+export function playSequence(s: SoundState, id: number): void {
+  if (s.on) s.music = { seq: ++s.seq, id };
+}
+export function stopMusic(s: SoundState): void {
+  if (s.music?.id) s.music = { seq: ++s.seq, id: 0 };
+}
+
+/** set_sound_status (0x1a5e0): turned off, the sequence and every voice stop */
 export function setSoundStatus(s: SoundState, on: number): void {
   s.on = !!on;
   if (s.on) return;
+  stopMusic(s);
   s.busy = [0, 0, 0, 0];
   request(s, 0, 0);
 }

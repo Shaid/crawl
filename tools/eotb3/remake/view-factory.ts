@@ -2,6 +2,7 @@
 import type { SurfaceKey, SurfacePointer, ViewContext, ViewSurface } from '../../remake/registry.ts';
 import type { Eotb3Cmd, Eotb3View } from './engine.ts';
 import { SOUND_RATE } from './sound.ts';
+import { musicPlayer } from './music.ts';
 
 /** what the BIOS gives for the keys that are not a character */
 const KEYS: Record<string, number> = {
@@ -27,6 +28,7 @@ export function eotb3View(ctx: ViewContext): ViewSurface {
   let saved = -1;
   // sounds asked for before this surface was there are not played
   let heard = -1;
+  const music = musicPlayer('/assets/eotb3/dosvga/music', ctx.audio);
   const clamp = (v: number, max: number) => Math.max(0, Math.min(max, Math.floor(v)));
   return {
     render(view) {
@@ -42,6 +44,7 @@ export function eotb3View(ctx: ViewContext): ViewSurface {
         try { ctx.store?.set('disk', JSON.stringify(v.disk())); } catch { ctx.setStatus('no room to keep the saved game beyond this visit'); }
       }
       saved = v.saved;
+      music.follow(v.music);
       for (const p of v.sounds) {
         if (heard < 0 || p.seq <= heard) continue;
         if (!p.id) ctx.audio?.stop();
@@ -65,6 +68,6 @@ export function eotb3View(ctx: ViewContext): ViewSurface {
       if (e.type === 'down') send({ kind: 'key', code });
       return true;
     },
-    dispose() { ctx.canvas.style.cursor = cursor; },
+    dispose() { music.stop(); ctx.canvas.style.cursor = cursor; },
   };
 }

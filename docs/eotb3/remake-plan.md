@@ -5,7 +5,7 @@ own verified TypeScript VM (`docs/remake-architecture.md`, "Engine script byteco
 runtime functions in TypeScript, an offline export of every resource, and the shell. No rule is ported one by one, and
 no interpreter of machine code runs in play.
 
-## Where it stands (round 7, 2026-12-27)
+## Where it stands (round 8, 2026-12-27)
 
 | Piece | State | Grade |
 |---|---|---|
@@ -27,7 +27,8 @@ no interpreter of machine code runs in play.
 | Party file natives (`remake/transfer.ts`) | the game reads `CREATE.SAV` and builds the four | harness (150 made-up files, 9,000 calls) |
 | The maker's screens (`remake/maker-draw.ts`, `maker-flow.ts`) | behind the menu's third line; four made by mouse and keys, into the game, walking, both kinds of save and restore | drawing calls harness; order, clicks and keys code; seen in a headless browser |
 | EOB2 party take-over (menu's fourth line) | the user's EOB2 save, copied at export, goes through the game's own screens | run; members not compared |
-| Music (`load_music`, `play_sequence`), introduction | | open |
+| Music (`play_sequence`; `remake/music.ts`) | clips from the user's own driver run offline, started, looped and stopped as the program asks | driver itself for the writes; stop rules code; our OPL2 model |
+| Introduction | | open |
 
 Census of the 376 class objects (`npx tsx tools/eotb3/remake/census.ts`): 1,154 handlers, 73,823 reachable
 instructions, no decode failure, 83 of 88 opcodes used (LADA, SADA, LEAA, LXDA, BRK are not), 118 runtime functions
@@ -51,17 +52,21 @@ called.
 5. **Start-up and polish.** Party creation (`CHARGEN` is a separate real-mode program, not bytecode: a port of its own),
    the introduction and endings (`CINE.EXE`, the GFF files), sound.
 
-## Music: survey (2026-12-26)
+## Music (2026-12-27)
 
-- Miles AIL drivers. `INTERP.EXE` runs under DOS/4GW and loads the 32-bit drivers (`A32ADLIB.DLL` 19,968 B for
-  music, `A32SBDG.DLL` for samples; the `.ADV` files are the real-mode ones): code / file names.
-- The music is XMIDI (`FORM XDIR` / `XMID`): 66 sequences in `EYE.RES`. Instruments: `STDPATCH.AD` (5,162 B).
-- `play_sequence` (0x1a1e0) picks one of its arguments by the sound-device setting and hands the sequence to the
-  driver; `load_music` (0x1a350) loads the driver's timbres.
-- To port: an XMIDI sequencer and the driver's voice allocation, volume and pitch tables, feeding our OPL2 model
-  (`tools/eotb/sound/opl2.ts`). `adl-driver.ts` there is Westwood's format and does not apply. The oracle would be
-  `A32ADLIB.DLL` under Unicorn, comparing port writes as for EOB1. Estimate: one full round. The vendor is said to have
-  released the AIL 2 source later; its terms are not checked, and it was not read.
+- Miles AIL 2: XMIDI, 66 sequences in `EYE.RES`, instruments in `STDPATCH.AD`; the sequencer is inside the driver
+  (`A32ADLIB.DLL`, an LX image with a table of functions by AIL number; loader `tools/eotb3/music_oracle/lx.py`).
+- **What plays now.** `npm run eotb3:sound` runs the user's own driver under Unicorn, offline
+  (`music_oracle/capture.py`, needs the venv of `tools/mm2/rules_oracle`), in the order `play_sequence` (0x1a1e0) calls
+  it: register, ask for and install each timbre, start, serve at the driver's 120 Hz. The port writes go through our
+  OPL2 model (`eotb/sound/opl2.ts`) into clips. All 66 capture with no missing timbre; the 63 without an endless loop
+  end one tick after the length read from their events; 3 loop (a second pass of the loop is the clip's loop). The OPL2
+  model has never been compared with a chip.
+- `play_sequence(a1, a2, a3)`: the first is the AdLib sequence (the third is silent on AdLib: the speaker's, code). A
+  new one replaces the old; sound off, `unload_music` (code) and the end of the program stop it. The menu and the
+  ready-made start ask for none; levels ask on certain squares.
+- **Open.** A TypeScript port of the sequencer and driver, compared with these captures by port writes, so that the
+  export needs no Python.
 
 ## Party creation (2026-12-27)
 

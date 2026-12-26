@@ -127,13 +127,13 @@ describe.skipIf(!existsSync(FILE))('EOB3 engine', () => {
     const type = (text: string) => { for (const c of text) key(c.charCodeAt(0)); key(13); };
     for (let i = 0; i < 100; i++) e.step(s, []);
     const at = () => s.making?.step.at;
-    click(e, s, 160, 127); // the menu's third line
+    click(e, s, 160, 124); // the menu's third line
     expect(at()).toBe('pick');
     expect(e.view(s).maker).toBe(true); // no pointer of the game's: the page shows its own
     key(27); // nobody made yet: back to the menu at once
     for (let i = 0; i < 100; i++) e.step(s, []);
     expect(at()).toBeUndefined();
-    click(e, s, 160, 124); // the pointer has to move for the menu to take the line under it
+    click(e, s, 160, 124); // the same place as before: the restart centred the pointer, so this is a move
 
     const names = ['Orlo', 'Vessa', 'Brannic', 'Tilde'], boxes = [[20, 70], [84, 70], [20, 134], [84, 134]] as const;
     boxes.forEach(([x, y], k) => {
