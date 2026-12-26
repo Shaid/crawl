@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { fileSetFromMap } from '../../remake/engine';
-import { makeMm3Engine, type Mm3Cmd, type Mm3State, type WorldJson } from '../remake/engine';
+import { enterMap, makeMm3Engine, type Mm3Cmd, type Mm3State, type WorldJson } from '../remake/engine';
 import { paintView, type SheetsJson } from '../remake/draw';
 import { g } from '../rules-mem';
 import { MOVE, setWall, W } from '../walk';
@@ -84,6 +84,30 @@ describe.skipIf(!present)('mm3 shell engine', () => {
 describe.skipIf(!present)('mm3 engine: squares run their scripts', () => {
   const engine = makeMm3Engine(present ? JSON.parse(readFileSync(`${ASSETS}/world.json`, 'utf8')) as WorldJson : null);
   const files = fileSetFromMap(new Map(present ? [['Might&MagicIII', new Uint8Array(readFileSync(EXE))], ['global.cc', new Uint8Array(1)]] : []));
+  it('every map is placed by the loader, and what it holds is kept while the party is away', () => {
+    const w = engine.load(files, 'amiga') as never;
+    const st = engine.newGame(w, 3);
+    let maps = 0, monsters = 0, objects = 0, at = st.m.r8(g(W.map));
+    for (const map of st.world.bins.keys()) {
+      enterMap(st, map, at);
+      at = map; maps++;
+      monsters += st.m.r8(g(0x1f72)); objects += st.m.r8(g(0x3344));
+    }
+    console.log('mm3 loader: maps', maps, 'monsters', monsters, 'objects', objects);
+    expect(monsters).toBeGreaterThan(100);
+    expect(objects).toBeGreaterThan(100);
+    // change one monster's hit points, leave, come back
+    const first = st.world.bins.keys().next().value!;
+    enterMap(st, first, at);
+    st.m.w16(g(0x1492), 1);
+    const places = () => Array.from({ length: st.m.r8(g(0x3344)) }, (_, i) => st.m.r16(g(-0x1042) + 12 * i)).join();
+    const before = places();
+    enterMap(st, at, first);
+    enterMap(st, first, at);
+    expect(st.m.r16(g(0x1492))).toBe(1);
+    expect(places()).toBe(before);
+  });
+
   /**
    * The party set down on every scripted square of the start map, from every side. Counts only: no text is read here.
    */

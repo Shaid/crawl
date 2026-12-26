@@ -301,3 +301,24 @@ One field number 0..0x63 for test `OV4+0xDBBA(field, value, mode >= / == / <=, m
 
 ### 22.4 What the engine answers (code)
 `remake/squares.ts`. Wired: text windows, signs, yes/no, member and typed input (the command is replayed with the answer), fields, wall edits, teleports and map changes, traps, chests (`eventActions`), gold and gems rewards. Said to the player as missing: the services behind opcode 0x11, found items, pack changes, the ending. Typed answers are compared in memory with the line's strings or the 13 words at `A4-0x46EA` of the user's executable; none is stored or shown. A census run of every scripted record of the 66 maps (11,030 arrivals, yes answered at first then no) ended without an exception.
+
+## 23. The loop around the map loader (2026-12-26)
+
+The map loader (section 21, `rules4.ts` `loadMap`) now runs in the remake on every map change. Ported for it
+(`tools/mm3/loop.ts`, `rules_oracle/rules9.py`, made-up state; each test has a null control):
+
+| Routine | What it does | Grade |
+|---|---|---|
+| `OV4+0x14AB4`, after each command | a monster with a held state (`A4+0x188E`) clears it when `rand(1, type + 50) <= type` | harness, 600 |
+| `OV4+0xB64A(keep)`, at dawn | ends 19 effect bytes of every member, five party timers and three party flags | harness, 400 |
+| `OV4+0x10346` | the maps whose sky changes with the hour: 0-5, 0x18-0x1C, and above 0x28 except 0x69 and 0x6A | harness, all 256 |
+| the start of `OV4+0x8460` | `A4-0x1044` = index + 1 of the object on the party's square (what a square's lock event names); objects with picture 0x15 or 0x38 start a sound | harness, 1,200 |
+
+`OV4+0xC704` (also at dawn) walks the party for roster numbers 20 and up, the hirelings, and takes their pay (code; not
+ported). `OV4+0xBFB2` loads the day or night sky (code). The rest of `OV4+0x8460` and `OV4+0x8AEE` fill the view's
+object and monster slots; `8AEE` also counts the monsters on the party's square into `A4+0x1F73`, which the main loop
+(root `+0x11A44`) reads before going on (code; not ported).
+
+In the remake, monsters do not move (`R+0x98CA` is not ported), a monster on the party's square is only named once, and
+what a map held is kept by the engine when the party leaves and put back on return. The program's own map state save
+(before the loader, `A4-0x3398`) is not ported, so this is our rule, as is emptying that store at the program's map reset.

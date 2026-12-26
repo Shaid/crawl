@@ -1,7 +1,7 @@
 """`npm run mm3:extract`: what the MM3 (Amiga) engine needs, from the user's files into the gitignored
 public/assets/mm3/amiga/engine/.
 
-  world.json    the maze records and event scripts of the game's own starting state (mm3.cur inside global.cc), the
+  world.json    the maze records, placement files and event scripts of the game's own starting state (mm3.cur inside global.cc), the
                 maps' text files, its party block and its roster, and which wall set each map draws with (the engine reads constant tables from the executable itself)
   sheets.json   the indoor wall sets and skies as colour-index frames (with each cell's own offset), and the game's palette
 """
@@ -67,6 +67,7 @@ def main():
     texts = {e[0].lower(): e[1] for e in load_named_entries(DATA)}
     os.makedirs(OUT, exist_ok=True)
     json.dump({'version': 1, 'mazes': mazes, 'party': b64(party), 'roster': b64(roster),
+               'bins': {str(i): b64(m) for i in range(1, 121) for m in [member('maze%02d.bin' % i)] if m},
                'events': {str(i): b64(m) for i in range(1, 121) for m in [member('maze%02d.evt' % i)] if m},
                'texts': {str(i): b64(m) for i in range(1, 121) for m in [texts.get('text%02d.maz' % i)] if m},
                'seriesOfMap': series_of, 'wallOrder': order, 'series': series, 'skies': skies},

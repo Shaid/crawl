@@ -30,7 +30,7 @@ for spec in rest:3000:50 itemprice:3000:80 itemprice2:1500:30 trainelig:2000:20 
   $PY rules4.py subset generated/$unit.json vectors/$unit.json.gz --n $sub
 done
 # pass 5 units (rules5.py): character creation (class requirements, roll, record build), map event / lock executor, OV7 shop flows
-for spec in classreq:1500:20 rollstats:1500:20 cbuild:1500:40 event:2500:60 shopop:3000:60 mondmgfull:3000:40 enchant:2000:40 volley:2500:50 breakweapons:1000:30 "$@"; do
+for spec in classreq:1500:20 rollstats:1500:20 cbuild:1500:40 event:2500:60 shopop:3500:80 mondmgfull:3000:40 enchant:2000:40 volley:2500:50 breakweapons:1000:30 "$@"; do
   IFS=: read unit n sub <<<"$spec"
   $PY rules5.py $unit generated/$unit.json --n $n
   $PY rules5.py subset generated/$unit.json vectors/$unit.json.gz --n $sub
@@ -53,4 +53,10 @@ for spec in events:3000 index:40 cond:2500 take:2500 set:2500; do
   IFS=: read unit n <<<"$spec"
   $PY rules8.py $unit generated/$unit.json --n $n
   $PY rules8.py subset generated/$unit.json vectors/$unit.json.gz --n $n
+done
+# pass 9 (the loop around the map loader)
+for spec in recover:600 effects:400 skymap:256 ahead:1200; do
+  u=${spec%:*}; n=${spec#*:}
+  .venv/bin/python rules9.py "$u" "generated/$u.json" --n "$n"
+  .venv/bin/python rules9.py subset "generated/$u.json" "vectors/$u.json.gz" --n "$n"
 done

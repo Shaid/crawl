@@ -26,9 +26,18 @@ load, nothing of it is run), with the ported routines working on it. Saves hold 
 
 Not done from the round: the loop calls of `mm3-remake-loop` (only quest flags and the walking message were settled).
 
+## Round 3 (2026-12-26): the map's monsters and objects
+
+| Part | Grade | Where |
+|---|---|---|
+| Map loader run on every map change; chest locks now name their object | harness (loader), code (calls) | `remake/engine.ts`, `loop.ts` |
+| Held states, dawn, sky maps, object on the square | harness | `loop.ts`, `rules_oracle/rules9.py` |
+
+Not done: pictures of monsters and objects, the outdoor view, the frame and font. The party can stand on a monster.
+
 ## Missing, in the order of rounds
 
-3. **The view's contents and the outdoor view**: objects and monsters from `maze<N>.bin` (loader harnessed), their
+3. **The view's contents and the outdoor view**: pictures of the objects and monsters the loader places, their
    draw loops in `OV4+0x3314`, the outdoor composer `OV4+0x5068`, the game's screen frame and party strip.
 4. **Battle**: the round loop, turn order, monster turn and damage are harnessed; missing are the player's command
    input, the menus and the drawing.
